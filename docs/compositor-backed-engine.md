@@ -2176,8 +2176,9 @@ with no API change when the backend swaps.
   crate's `watchdog`/`scripts` unit tests, `tests/a4_watchdog.rs` and
   `t/2105-jawn-web-engine.t`.
 - External scripts through `Network` with house policy: allowed origins/types,
-  response caps, no credentials to foreign origins, optional SRI, refusal of
-  blocked/mixed content, and no library download into the engine tree.
+  response caps, no credentials to foreign origins, optional SRI (landed
+  2026-12-24 below), refusal of blocked/mixed content, and no library download
+  into the engine tree.
 - Event hooks: `DOMContentLoaded` and `load` fire after parse/deferred scripts;
   document/script ordering stays deterministic.
 - ES modules: module resolution over the same fetch policy, static
@@ -2205,7 +2206,7 @@ with no API change when the backend swaps.
   suspends everything while hidden; `Page::install_timer_host_functions`,
   `pump_async_at`, `next_wakeup_ms`, `set_visible` and `has_animation_frames`
   expose the idle contract. Unhandled-rejection console reporting and a
-  heap-level frame pacer remain.
+  heap-level frame pacer landed 2026-12-24 below.
 - `setTimeout`/`setInterval`/`clear*` on a monotonic clock behind host
   functions and a thin shim; no busy ticking, coalesced deadlines, a minimum
   resolution, and a cap on nested/short timers.
@@ -2235,7 +2236,8 @@ with no API change when the backend swaps.
   and `__jawn_dom_dispatch_js`/`Page::dispatch_event_to_js` (engine events reach
   JS listeners), plus curated `navigator` and `console`.
   `getBoundingClientRect`/`clientWidth`/`clientHeight`/`getComputedStyle`
-  landed 2026-12-24 below; full focus/keyboard event bridging remains.
+  landed 2026-12-24 below; the engine-to-JS focus/keyboard event bridge landed
+  below too.
 - Finish the bindings: control state (`value`/`checked`/`selected`/`files`/
   validity/selection/caret/IME preedit) and `input`/`change`/`beforeinput`/
   composition events reach JS; focus/blur and `activeElement` mirror the
@@ -2306,8 +2308,9 @@ answer (not as a standards-shaped promise).
   floors), and `getComputedStyle` reports our result; the goal is a readable,
   house-consistent page, not pixel parity.
 - Resource policy: caps on script bytes, response bodies, DOM nodes, storage,
-  timers, jobs and per-page CPU time; over-budget scripts are stopped and
-  reported, never allowed to burn the roadmap idle budget.
+  timers, jobs and per-page CPU time (the DOM node cap landed 2026-12-24
+  below); over-budget scripts are stopped and reported, never allowed to burn
+  the roadmap idle budget.
 - Privacy: no fingerprintable surface beyond what a house capability explicitly
   grants; page errors/console go through the privacy filter before the log.
 - Tests: one test per refusal (third-party cookie, over-quota storage, blocked
@@ -2639,7 +2642,7 @@ in-flight `scripts.rs`/`timers.rs`/`policy.rs`/`dom_bindings.rs` hunks.
   closing the "regex/template literals at shim load" blocker the prototype/setter
   bullet named. SpiderMonkey stays the default real-page backend and `jawnjs`
   stays opt-in; running the shims under the host pump (not just parsing them)
-  is the next A4.6 increment.
+  landed 2026-12-24 below.
 
 - **A5 SameSite and third-party cookie policy landed 2026-12-24:**
   `CookiePolicy` gains `block_third_party` (`house()`/`strict()` on,
@@ -2898,3 +2901,49 @@ in-flight `scripts.rs`/`timers.rs`/`policy.rs`/`dom_bindings.rs` hunks.
   and rollback budget), and `UpdateCadence` with failure backoff, staging,
   activation and quarantine rollback after repeated startup crashes. Tests:
   crate `update` tests and `t/2135-jawn-web-a6-slices-2.t`.
+
+### A4 five slices landed 2026-12-24
+
+- **A4.1 Subresource Integrity landed 2026-12-24:** `src/scripts.rs` parses a
+  script element's `integrity` attribute into `ScriptSpec.integrity` and
+  verifies fetched bytes before evaluation through
+  `verify_subresource_integrity`/`parse_integrity_metadata` (dependency-free
+  SHA-256, SHA-384 and SHA-512, standard or base64url digests, multiple
+  tokens, `?options` ignored). A mismatch or a present attribute with no
+  supported digest is refused under the `integrity` phase; an empty attribute
+  passes. Tests: crate `scripts` tests and
+  `t/2132-jawn-web-a4-five-slices.t`.
+- **A4.2 frame pacer landed 2026-12-24:** `src/timers.rs` gains `FramePacer`
+  (default 16 ms interval, clamped 1–1000 ms) behind `TimerQueue`: queued
+  `requestAnimationFrame` callbacks coalesce into one presented frame,
+  subsequent frames wait out the interval from the last presentation, hidden
+  views keep callbacks queued and an idle or hidden queue has no deadline;
+  `next_deadline` includes the paced frame deadline so the host loop wakes for
+  it. `Page` exposes `set_frame_interval_ms`/`frame_interval_ms`/
+  `presented_frames`/`next_frame_ms`. Tests: crate `timers`/`lib` tests and
+  `t/2132-jawn-web-a4-five-slices.t`.
+- **A4.3 engine event bridge landed 2026-12-24:** `Dom` records dispatched
+  events (`begin_event_trace`/`take_event_trace`) and `events.rs` appends to
+  the trace; `dom_bindings::forward_event_to_js` feeds the JS shim
+  (`__jawn_dom_dispatch_js`) without re-dispatching to Rust listeners, and
+  `Page::forward_dom_events_to_js` wraps an action. Engine-side
+  `focus_node`/`blur_active`/`tab_focus_next`/`tab_focus_previous`/
+  `key_down_to_js`/`key_up_to_js`/`click_to_js` forward blur/focus/in, key,
+  beforeinput/input and click events to JS listeners once and in order. Tests:
+  crate `dom_bindings` tests and `t/2132-jawn-web-a4-five-slices.t`.
+- **A4.4 DOM node cap landed 2026-12-24:** `src/html.rs` adds
+  `parse_with_limit`/`count_nodes`/`truncate_document` (default 100,000
+  nodes); `Dom` carries `max_nodes` with `parse_with_limit`, `set_max_nodes`
+  (trimming an over-cap document), `try_create_element`/`try_create_text`/
+  `try_create_comment` and cap checks on `set_inner_html`,
+  `insert_adjacent_html` and `clone_node`; host `createElement`/`createTextNode`/
+  `createComment` return the boundary error at the cap. `PagePolicy.max_dom_nodes`
+  (first party 200,000, untrusted 20,000) is applied by `Page::apply_policy`.
+  Tests: crate `html`/`dom` tests and `t/2132-jawn-web-a4-five-slices.t`.
+- **A4.6 jawnjs shim built-ins landed 2026-12-24:** `engine/crates/jawnjs`
+  adds `Object.assign`, `String.fromCharCode`, `String.prototype.substring`/
+  `charCodeAt`/`lastIndexOf` and `Array.prototype.sort` (default string order
+  and a user comparator); every house shim executes on `jawnjs` with its host
+  functions installed (DOM shim through `Page::run_page`), and module star
+  re-export (`Object.assign(__exports, ...)`) works. Tests: crate `jawnjs`
+  tests and `t/2132-jawn-web-a4-five-slices.t`.

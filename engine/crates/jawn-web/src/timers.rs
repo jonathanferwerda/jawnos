@@ -10,6 +10,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use crate::runtime::{JsError, JsRuntime, JsValue};
+use crate::Page;
 
 pub type TimerId = u64;
 
@@ -19,6 +20,10 @@ pub const MIN_TIMER_DELAY_MS: u64 = 4;
 pub const MAX_TIMER_DELAY_MS: u64 = 24 * 60 * 60 * 1000;
 /// Default per-page cap on live timers and queued animation frames.
 pub const DEFAULT_MAX_TIMERS: usize = 64;
+/// Default minimum gap between presented animation frames (about 60 fps).
+pub const DEFAULT_FRAME_INTERVAL_MS: u64 = 16;
+pub const MIN_FRAME_INTERVAL_MS: u64 = 1;
+pub const MAX_FRAME_INTERVAL_MS: u64 = 1000;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum TimerError {
@@ -41,6 +46,97 @@ impl std::error::Error for TimerError {}
 
 pub fn clamp_delay_ms(delay_ms: u64) -> u64 {
     delay_ms.clamp(MIN_TIMER_DELAY_MS, MAX_TIMER_DELAY_MS)
+}
+
+/// Frame pacing for callback-driven animation (A4.2). A page's queued
+/// `requestAnimationFrame` callbacks are coalesced into one presented frame,
+/// and a new request is held until the frame interval since the last
+/// presentation has elapsed. An interval of zero/one still never busy-ticks
+/// because a pacer with no queued callbacks has no deadline.
+#[derive(Clone, Debug)]
+pub struct FramePacer {
+    interval_ms: u64,
+    last_frame_ms: Option<u64>,
+    due_ms: Option<u64>,
+    presented: u64,
+}
+
+impl Default for FramePacer {
+    fn default() -> FramePacer {
+        FramePacer::new()
+    }
+}
+
+impl FramePacer {
+    pub fn new() -> FramePacer {
+        FramePacer::with_interval(DEFAULT_FRAME_INTERVAL_MS)
+    }
+
+    pub fn with_interval(interval_ms: u64) -> FramePacer {
+        FramePacer {
+            interval_ms: interval_ms.clamp(MIN_FRAME_INTERVAL_MS, MAX_FRAME_INTERVAL_MS),
+            last_frame_ms: None,
+            due_ms: None,
+            presented: 0,
+        }
+    }
+
+    pub fn interval_ms(&self) -> u64 {
+        self.interval_ms
+    }
+
+    pub fn set_interval_ms(&mut self, interval_ms: u64) {
+        self.interval_ms = interval_ms.clamp(MIN_FRAME_INTERVAL_MS, MAX_FRAME_INTERVAL_MS);
+        if let (Some(last), Some(due)) = (self.last_frame_ms, self.due_ms) {
+            let earliest = last.saturating_add(self.interval_ms);
+            self.due_ms = Some(due.max(earliest));
+        }
+    }
+
+    /// Note that at least one callback is queued at `now_ms`; the earliest
+    /// presentation is the end of the interval after the previous presented
+    /// frame (or after this request when no frame has been presented yet).
+    pub fn request(&mut self, now_ms: u64) {
+        let earliest = match self.last_frame_ms {
+            Some(last) => last.saturating_add(self.interval_ms),
+            None => now_ms.saturating_add(self.interval_ms),
+        };
+        let due = now_ms.max(earliest);
+        self.due_ms = Some(match self.due_ms {
+            Some(existing) => existing.min(due),
+            None => due,
+        });
+    }
+
+    /// The page has no callbacks left; drop the deadline but keep the last
+    /// presentation time so a rapid re-request stays paced.
+    pub fn cancel(&mut self) {
+        self.due_ms = None;
+    }
+
+    pub fn next_deadline(&self) -> Option<u64> {
+        self.due_ms
+    }
+
+    pub fn is_due(&self, now_ms: u64) -> bool {
+        if self.due_ms.is_none() {
+            return false;
+        }
+        // The first frame has no interval to wait out; later frames are held
+        // until the interval after the previous presentation elapsed.
+        self.last_frame_ms.is_none() || self.due_ms.map_or(false, |due| now_ms >= due)
+    }
+
+    /// Record one presented frame and clear the pending deadline.
+    pub fn present(&mut self, now_ms: u64) {
+        self.last_frame_ms = Some(now_ms);
+        self.due_ms = None;
+        self.presented = self.presented.saturating_add(1);
+    }
+
+    pub fn presented_frames(&self) -> u64 {
+        self.presented
+    }
 }
 
 #[derive(Debug, Default)]
@@ -132,6 +228,7 @@ struct TimerState {
     now_ms: u64,
     visible: bool,
     max_timers: usize,
+    pacer: FramePacer,
 }
 
 /// The per-page timer and animation-frame queue. Clones share one queue so
@@ -160,6 +257,7 @@ impl TimerQueue {
                 now_ms: 0,
                 visible: true,
                 max_timers: max_timers.max(1),
+                pacer: FramePacer::new(),
             })),
         }
     }
@@ -249,7 +347,18 @@ impl TimerQueue {
         if !state.visible {
             return None;
         }
-        state.timers.iter().map(|entry| entry.due_ms).min()
+        let timer_due = state.timers.iter().map(|entry| entry.due_ms).min();
+        let frame_due = if state.rafs.is_empty() {
+            None
+        } else {
+            state.pacer.next_deadline()
+        };
+        match (timer_due, frame_due) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (Some(a), None) => Some(a),
+            (None, Some(b)) => Some(b),
+            (None, None) => None,
+        }
     }
 
     /// Remove and return every timer due at `now_ms` in `(due, id)` order.
@@ -299,6 +408,8 @@ impl TimerQueue {
             return false;
         }
         state.rafs.push(id);
+        let now = state.now_ms;
+        state.pacer.request(now);
         true
     }
 
@@ -306,7 +417,11 @@ impl TimerQueue {
         let mut state = self.lock();
         let before = state.rafs.len();
         state.rafs.retain(|pending| *pending != id);
-        state.rafs.len() != before
+        let changed = state.rafs.len() != before;
+        if changed && state.rafs.is_empty() {
+            state.pacer.cancel();
+        }
+        changed
     }
 
     pub fn has_animation_frames(&self) -> bool {
@@ -314,14 +429,34 @@ impl TimerQueue {
         state.visible && !state.rafs.is_empty()
     }
 
-    /// Drain queued animation-frame callbacks for a presented frame. Hidden
-    /// views keep them queued and return nothing.
+    /// Drain queued animation-frame callbacks for a presented frame. The
+    /// pacer holds them until the frame interval has elapsed; hidden views
+    /// keep them queued and return nothing.
     pub fn take_animation_frames(&self) -> Vec<u64> {
         let mut state = self.lock();
-        if !state.visible {
+        if !state.visible || state.rafs.is_empty() {
             return Vec::new();
         }
-        state.rafs.drain(..).collect()
+        let now = state.now_ms;
+        if !state.pacer.is_due(now) {
+            return Vec::new();
+        }
+        let rafs: Vec<u64> = state.rafs.drain(..).collect();
+        state.pacer.present(now);
+        rafs
+    }
+
+    /// Set the minimum gap between presented animation frames.
+    pub fn set_frame_interval_ms(&self, interval_ms: u64) {
+        self.lock().pacer.set_interval_ms(interval_ms);
+    }
+
+    pub fn frame_interval_ms(&self) -> u64 {
+        self.lock().pacer.interval_ms()
+    }
+
+    pub fn frame_pacer(&self) -> FramePacer {
+        self.lock().pacer.clone()
     }
 
     /// True when the page has no pending wakeups: hidden, or no timers and no
@@ -535,6 +670,31 @@ pub fn install_host_functions(
     Ok(())
 }
 
+impl Page {
+    /// Set the minimum gap between presented animation frames (host control).
+    pub fn set_frame_interval_ms(&self, interval_ms: u64) {
+        self.timers.set_frame_interval_ms(interval_ms);
+    }
+
+    pub fn frame_interval_ms(&self) -> u64 {
+        self.timers.frame_interval_ms()
+    }
+
+    /// The number of frames the pacer has presented so far.
+    pub fn presented_frames(&self) -> u64 {
+        self.timers.frame_pacer().presented_frames()
+    }
+
+    /// The next animation-frame deadline, if callbacks are queued for a
+    /// visible view. `None` when idle or hidden.
+    pub fn next_frame_ms(&self) -> Option<u64> {
+        if !self.timers.is_visible() {
+            return None;
+        }
+        self.timers.frame_pacer().next_deadline()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -699,5 +859,64 @@ mod tests {
             runtime.call_global("__jawn_clock_now", &[]).unwrap(),
             JsValue::Number(50.0)
         );
+    }
+
+    #[test]
+    fn frame_pacer_coalesces_callbacks_to_one_frame_per_interval() {
+        let queue = TimerQueue::new();
+        queue.set_now(100);
+        assert!(queue.request_animation_frame(1));
+        assert!(queue.request_animation_frame(2));
+        assert_eq!(queue.next_deadline(), Some(116));
+        assert_eq!(queue.take_animation_frames(), vec![1, 2]);
+        assert_eq!(queue.frame_pacer().presented_frames(), 1);
+        assert_eq!(queue.take_animation_frames(), Vec::<u64>::new());
+
+        // A callback requested straight after a frame waits out the interval.
+        assert!(queue.request_animation_frame(3));
+        assert_eq!(queue.next_deadline(), Some(116));
+        queue.set_now(115);
+        assert!(queue.take_animation_frames().is_empty());
+        assert!(queue.has_animation_frames());
+        queue.set_now(116);
+        assert_eq!(queue.take_animation_frames(), vec![3]);
+        assert_eq!(queue.frame_pacer().presented_frames(), 2);
+        assert_eq!(queue.next_deadline(), None);
+    }
+
+    #[test]
+    fn frame_pacer_hidden_and_idle_views_have_no_wakeups() {
+        let queue = TimerQueue::new();
+        queue.set_now(40);
+        assert_eq!(queue.next_deadline(), None, "idle has no wakeup");
+        assert!(queue.request_animation_frame(7));
+        assert_eq!(queue.next_deadline(), Some(56));
+        queue.set_visible(false);
+        assert_eq!(queue.next_deadline(), None, "hidden suspends frames");
+        assert!(queue.take_animation_frames().is_empty());
+        queue.set_visible(true);
+        assert_eq!(queue.next_deadline(), Some(56));
+        assert!(queue.cancel_animation_frame(7));
+        assert_eq!(queue.next_deadline(), None, "cancelled frames drop the wakeup");
+        queue.set_frame_interval_ms(33);
+        assert_eq!(queue.frame_interval_ms(), 33);
+        queue.set_frame_interval_ms(0);
+        assert_eq!(queue.frame_interval_ms(), MIN_FRAME_INTERVAL_MS);
+    }
+
+    #[test]
+    fn page_next_wakeup_includes_the_paced_frame_deadline() {
+        let page = crate::Page::parse("<html><body></body></html>");
+        page.timers.set_now(200);
+        assert_eq!(page.next_wakeup_ms(), None);
+        assert!(page.timers.request_animation_frame(4));
+        assert_eq!(page.next_wakeup_ms(), Some(216));
+        assert_eq!(page.next_frame_ms(), Some(216));
+        assert_eq!(page.timers.take_animation_frames(), vec![4]);
+        assert_eq!(page.presented_frames(), 1);
+        assert_eq!(page.next_wakeup_ms(), None);
+        page.set_visible(false);
+        assert!(page.timers.request_animation_frame(5));
+        assert_eq!(page.next_frame_ms(), None);
     }
 }

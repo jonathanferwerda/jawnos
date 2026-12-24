@@ -30,6 +30,8 @@ pub struct ScriptSpec {
     pub async_: bool,
     /// The element's `nonce` attribute for a CSP nonce source, when present.
     pub nonce: Option<String>,
+    /// The element's `integrity` attribute for subresource integrity, when present.
+    pub integrity: Option<String>,
 }
 
 impl ScriptSpec {
@@ -101,6 +103,10 @@ fn collect_specs(nodes: &[Node], out: &mut Vec<ScriptSpec>) {
                 .attr("nonce")
                 .map(|value| value.trim().to_string())
                 .filter(|value| !value.is_empty());
+            let integrity = element
+                .attr("integrity")
+                .map(|value| value.trim().to_string())
+                .filter(|value| !value.is_empty());
             out.push(ScriptSpec {
                 src,
                 code,
@@ -108,6 +114,7 @@ fn collect_specs(nodes: &[Node], out: &mut Vec<ScriptSpec>) {
                 defer,
                 async_,
                 nonce,
+                integrity,
             });
         } else {
             collect_specs(&element.children, out);
@@ -194,6 +201,204 @@ pub(crate) struct LoadedScript {
     pub(crate) module: bool,
     pub(crate) base_url: String,
     pub(crate) module_id: String,
+}
+
+/// One parsed subresource-integrity digest token.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct IntegrityMetadata {
+    pub algorithm: String,
+    pub digest: Vec<u8>,
+}
+
+/// Parse an `integrity` attribute into the supported sha256/sha384/sha512
+/// digests it names. Malformed and unsupported tokens are skipped; an empty
+/// result means the attribute names no digest the engine can check.
+pub fn parse_integrity_metadata(value: &str) -> Vec<IntegrityMetadata> {
+    let mut out = Vec::new();
+    for token in value.split_whitespace() {
+        let token = token.split('?').next().unwrap_or(token);
+        let Some((algorithm, encoded)) = token.split_once('-') else {
+            continue;
+        };
+        let algorithm = algorithm.to_ascii_lowercase();
+        let expected_len = match algorithm.as_str() {
+            "sha256" => 32,
+            "sha384" => 48,
+            "sha512" => 64,
+            _ => continue,
+        };
+        let Some(digest) = crate::pins::decode_base64(encoded) else {
+            continue;
+        };
+        if digest.len() != expected_len {
+            continue;
+        }
+        out.push(IntegrityMetadata { algorithm, digest });
+    }
+    out
+}
+
+/// Verify fetched bytes against a `integrity` attribute (Subresource
+/// Integrity). An empty attribute passes; a present attribute must name at
+/// least one supported digest and match at least one of them.
+pub fn verify_subresource_integrity(value: &str, bytes: &[u8]) -> Result<(), String> {
+    if value.trim().is_empty() {
+        return Ok(());
+    }
+    let metadata = parse_integrity_metadata(value);
+    if metadata.is_empty() {
+        return Err(
+            "integrity metadata has no supported sha256/sha384/sha512 digest".to_string(),
+        );
+    }
+    let matched = metadata.iter().any(|entry| {
+        let computed: Vec<u8> = match entry.algorithm.as_str() {
+            "sha256" => crate::pins::sha256(bytes).to_vec(),
+            "sha384" => sha384(bytes),
+            "sha512" => sha512(bytes),
+            _ => return false,
+        };
+        computed.len() == entry.digest.len()
+            && computed
+                .iter()
+                .zip(&entry.digest)
+                .fold(0u8, |acc, (a, b)| acc | (a ^ b))
+                == 0
+    });
+    if matched {
+        Ok(())
+    } else {
+        Err("script content does not match its integrity attribute".to_string())
+    }
+}
+
+fn sha384(data: &[u8]) -> Vec<u8> {
+    sha512_family(
+        data,
+        [
+            0xcbbb9d5dc1059ed8,
+            0x629a292a367cd507,
+            0x9159015a3070dd17,
+            0x152fecd8f70e5939,
+            0x67332667ffc00b31,
+            0x8eb44a8768581511,
+            0xdb0c2e0d64f98fa7,
+            0x47b5481dbefa4fa4,
+        ],
+        48,
+    )
+}
+
+fn sha512(data: &[u8]) -> Vec<u8> {
+    sha512_family(
+        data,
+        [
+            0x6a09e667f3bcc908,
+            0xbb67ae8584caa73b,
+            0x3c6ef372fe94f82b,
+            0xa54ff53a5f1d36f1,
+            0x510e527fade682d1,
+            0x9b05688c2b3e6c1f,
+            0x1f83d9abfb41bd6b,
+            0x5be0cd19137e2179,
+        ],
+        64,
+    )
+}
+
+fn sha512_family(data: &[u8], iv: [u64; 8], out_len: usize) -> Vec<u8> {
+    const K: [u64; 80] = [
+        0x428a2f98d728ae22, 0x7137449123ef65cd, 0xb5c0fbcfec4d3b2f,
+        0xe9b5dba58189dbbc, 0x3956c25bf348b538, 0x59f111f1b605d019,
+        0x923f82a4af194f9b, 0xab1c5ed5da6d8118, 0xd807aa98a3030242,
+        0x12835b0145706fbe, 0x243185be4ee4b28c, 0x550c7dc3d5ffb4e2,
+        0x72be5d74f27b896f, 0x80deb1fe3b1696b1, 0x9bdc06a725c71235,
+        0xc19bf174cf692694, 0xe49b69c19ef14ad2, 0xefbe4786384f25e3,
+        0x0fc19dc68b8cd5b5, 0x240ca1cc77ac9c65, 0x2de92c6f592b0275,
+        0x4a7484aa6ea6e483, 0x5cb0a9dcbd41fbd4, 0x76f988da831153b5,
+        0x983e5152ee66dfab, 0xa831c66d2db43210, 0xb00327c898fb213f,
+        0xbf597fc7beef0ee4, 0xc6e00bf33da88fc2, 0xd5a79147930aa725,
+        0x06ca6351e003826f, 0x142929670a0e6e70, 0x27b70a8546d22ffc,
+        0x2e1b21385c26c926, 0x4d2c6dfc5ac42aed, 0x53380d139d95b3df,
+        0x650a73548baf63de, 0x766a0abb3c77b2a8, 0x81c2c92e47edaee6,
+        0x92722c851482353b, 0xa2bfe8a14cf10364, 0xa81a664bbc423001,
+        0xc24b8b70d0f89791, 0xc76c51a30654be30, 0xd192e819d6ef5218,
+        0xd69906245565a910, 0xf40e35855771202a, 0x106aa07032bbd1b8,
+        0x19a4c116b8d2d0c8, 0x1e376c085141ab53, 0x2748774cdf8eeb99,
+        0x34b0bcb5e19b48a8, 0x391c0cb3c5c95a63, 0x4ed8aa4ae3418acb,
+        0x5b9cca4f7763e373, 0x682e6ff3d6b2b8a3, 0x748f82ee5defb2fc,
+        0x78a5636f43172f60, 0x84c87814a1f0ab72, 0x8cc702081a6439ec,
+        0x90befffa23631e28, 0xa4506cebde82bde9, 0xbef9a3f7b2c67915,
+        0xc67178f2e372532b, 0xca273eceea26619c, 0xd186b8c721c0c207,
+        0xeada7dd6cde0eb1e, 0xf57d4f7fee6ed178, 0x06f067aa72176fba,
+        0x0a637dc5a2c898a6, 0x113f9804bef90dae, 0x1b710b35131c471b,
+        0x28db77f523047d84, 0x32caab7b40c72493, 0x3c9ebe0a15c9bebc,
+        0x431d67c49c100d4c, 0x4cc5d4becb3e42b6, 0x597f299cfc657e2a,
+        0x5fcb6fab3ad6faec, 0x6c44198c4a475817,
+    ];
+    let mut state = iv;
+    let bit_len = (data.len() as u128) * 8;
+    let mut message = data.to_vec();
+    message.push(0x80);
+    while message.len() % 128 != 112 {
+        message.push(0);
+    }
+    message.extend_from_slice(&bit_len.to_be_bytes());
+    for chunk in message.chunks_exact(128) {
+        let mut w = [0u64; 80];
+        for (index, word) in w.iter_mut().take(16).enumerate() {
+            let mut bytes = [0u8; 8];
+            bytes.copy_from_slice(&chunk[index * 8..index * 8 + 8]);
+            *word = u64::from_be_bytes(bytes);
+        }
+        for i in 16..80 {
+            let s0 = w[i - 15].rotate_right(1)
+                ^ w[i - 15].rotate_right(8)
+                ^ (w[i - 15] >> 7);
+            let s1 = w[i - 2].rotate_right(19)
+                ^ w[i - 2].rotate_right(61)
+                ^ (w[i - 2] >> 6);
+            w[i] = w[i - 16]
+                .wrapping_add(s0)
+                .wrapping_add(w[i - 7])
+                .wrapping_add(s1);
+        }
+        let [mut a, mut b, mut c, mut d, mut e, mut f, mut g, mut h] = state;
+        for i in 0..80 {
+            let s1 = e.rotate_right(14) ^ e.rotate_right(18) ^ e.rotate_right(41);
+            let ch = (e & f) ^ (!e & g);
+            let t1 = h
+                .wrapping_add(s1)
+                .wrapping_add(ch)
+                .wrapping_add(K[i])
+                .wrapping_add(w[i]);
+            let s0 = a.rotate_right(28) ^ a.rotate_right(34) ^ a.rotate_right(39);
+            let maj = (a & b) ^ (a & c) ^ (b & c);
+            let t2 = s0.wrapping_add(maj);
+            h = g;
+            g = f;
+            f = e;
+            e = d.wrapping_add(t1);
+            d = c;
+            c = b;
+            b = a;
+            a = t1.wrapping_add(t2);
+        }
+        state[0] = state[0].wrapping_add(a);
+        state[1] = state[1].wrapping_add(b);
+        state[2] = state[2].wrapping_add(c);
+        state[3] = state[3].wrapping_add(d);
+        state[4] = state[4].wrapping_add(e);
+        state[5] = state[5].wrapping_add(f);
+        state[6] = state[6].wrapping_add(g);
+        state[7] = state[7].wrapping_add(h);
+    }
+    let mut out = Vec::with_capacity(64);
+    for word in state {
+        out.extend_from_slice(&word.to_be_bytes());
+    }
+    out.truncate(out_len);
+    out
 }
 
 fn max_scripts_failure(report: &mut ScriptReport, limit: usize, skipped: usize) {
@@ -360,6 +565,11 @@ fn load_script(
                     policy.max_script_bytes
                 ),
             ));
+        }
+        if let Some(integrity) = &spec.integrity {
+            if let Err(message) = verify_subresource_integrity(integrity, &response.body) {
+                return Err((resolved, "integrity", message));
+            }
         }
         let code = String::from_utf8_lossy(&response.body).into_owned();
         let module_id = resolved.clone();
@@ -835,5 +1045,72 @@ mod tests {
             .failures
             .iter()
             .any(|failure| failure.message.contains("module scripts are refused")));
+    }
+
+    #[test]
+    fn integrity_verifies_sha256_sha384_and_sha512() {
+        let cases = [
+            ("sha256", "ungWv48Bz+pBQUDeXa4iI7ADYaOWF3qctBD/YfIAFa0="),
+            ("sha384", "ywB1P0WjXou1oD1pmsZQBycsMqsO3tFjGotgWkP/W+2AhgcroefMI1i67KE0yCWn"),
+            ("sha512", "3a81oZNherrMQXNJriBBMRLm+k6JqX6iCp7u5ktV05ohkpkqJ0/BqDa6PCOj/uu9RU1EI2Q86A4qmslPpUyknw=="),
+        ];
+        for (algorithm, digest) in cases {
+            let value = format!("{algorithm}-{digest}");
+            assert!(verify_subresource_integrity(&value, b"abc").is_ok(), "{value}");
+            assert!(verify_subresource_integrity(&value, b"abd").is_err(), "{value}");
+            let metadata = parse_integrity_metadata(&value);
+            assert_eq!(metadata.len(), 1);
+            assert_eq!(metadata[0].algorithm, algorithm);
+        }
+        // Any matching digest among several is enough, and options are ignored.
+        let combined = "md5-ignored sha256-ungWv48Bz+pBQUDeXa4iI7ADYaOWF3qctBD/YfIAFa0=?foo sha384-ywB1P0WjXou1oD1pmsZQBycsMqsO3tFjGotgWkP/W+2AhgcroefMI1i67KE0yCWn";
+        assert!(verify_subresource_integrity(combined, b"abc").is_ok());
+        // A present attribute with no supported digest is refused, not ignored.
+        assert!(verify_subresource_integrity("md5-AAAA", b"abc").is_err());
+        assert!(verify_subresource_integrity("", b"abc").is_ok());
+    }
+
+    #[test]
+    fn external_script_integrity_matches_and_refuses_on_mismatch() {
+        let good = crate::pins::base64_encode(&crate::pins::sha256(b"external()"));
+        let transport = ScriptedTransport::new(vec![Ok(response(200, b"external()"))]);
+        let page = page_with_network(
+            &format!(
+                "<script src=\"/one.js\" integrity=\"sha256-{good}\"></script>"
+            ),
+            transport,
+        );
+        let mut runtime = RecordingRuntime::new();
+        let report = run_document_scripts(
+            &page,
+            "https://example.test/index.html",
+            &mut runtime,
+            &ScriptPolicy::house(),
+            0,
+        );
+        assert_eq!(report.executed, 1, "{report:?}");
+        assert!(report.failures.is_empty(), "{report:?}");
+
+        let transport = ScriptedTransport::new(vec![Ok(response(200, b"tampered()"))]);
+        let page = page_with_network(
+            &format!(
+                "<script src=\"/one.js\" integrity=\"sha256-{good}\"></script>"
+            ),
+            transport,
+        );
+        let mut runtime = RecordingRuntime::new();
+        let report = run_document_scripts(
+            &page,
+            "https://example.test/index.html",
+            &mut runtime,
+            &ScriptPolicy::house(),
+            0,
+        );
+        assert_eq!(report.executed, 0, "{report:?}");
+        assert_eq!(report.skipped, 1, "{report:?}");
+        assert!(report
+            .failures
+            .iter()
+            .any(|failure| failure.phase == "integrity" && failure.message.contains("integrity")));
     }
 }

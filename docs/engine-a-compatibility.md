@@ -1124,3 +1124,40 @@ resolves `font-size` `em`/`rem`, a percentage of the parent scale,
   and rollback budget), and `UpdateCadence` with failure backoff, staging,
   activation and quarantine rollback after repeated startup crashes. Tests:
   crate `update` tests and `t/2135-jawn-web-a6-slices-2.t`.
+
+## 18. A4 five slices landed 2026-12-24
+
+- **A4.1 Subresource Integrity landed 2026-12-24:** `src/scripts.rs` parses
+  `integrity` (`ScriptSpec.integrity`) and verifies fetched bytes through
+  `verify_subresource_integrity`/`parse_integrity_metadata` with dependency-free
+  SHA-256/SHA-384/SHA-512 digests (standard or base64url, multiple tokens); a
+  mismatch or an attribute with no supported digest is refused under the
+  `integrity` phase. Tests: crate `scripts` tests and
+  `t/2132-jawn-web-a4-five-slices.t`.
+- **A4.2 frame pacer landed 2026-12-24:** `src/timers.rs` adds `FramePacer`
+  (default 16 ms, clamped 1–1000 ms) behind `TimerQueue`: `requestAnimationFrame`
+  callbacks coalesce to one presented frame, later frames wait the interval,
+  hidden/idle views have no wakeup, and `next_deadline` includes the frame
+  deadline; `Page` exposes `set_frame_interval_ms`/`frame_interval_ms`/
+  `presented_frames`/`next_frame_ms`. Tests: crate `timers`/`lib` tests and
+  `t/2132-jawn-web-a4-five-slices.t`.
+- **A4.3 engine event bridge landed 2026-12-24:** `Dom` event tracing plus
+  `dom_bindings::forward_event_to_js` and `Page::forward_dom_events_to_js`
+  forward engine-side focus/blur, key and click events (and their default
+  beforeinput/input/change events) to JS listeners exactly once and in order;
+  `focus_node`/`blur_active`/`tab_focus_next`/`tab_focus_previous`/
+  `key_down_to_js`/`key_up_to_js`/`click_to_js` are the host entry points. Tests:
+  crate `dom_bindings` tests and `t/2132-jawn-web-a4-five-slices.t`.
+- **A4.4 DOM node cap landed 2026-12-24:** `src/html.rs` adds
+  `parse_with_limit`/`count_nodes`/`truncate_document` (default 100,000); `Dom`
+  carries `max_nodes` with `parse_with_limit`/`set_max_nodes` and fallible
+  creation, and `set_inner_html`/`insert_adjacent_html`/`clone_node` refuse
+  over-cap growth; `PagePolicy.max_dom_nodes` (200,000 first party, 20,000
+  untrusted) is applied by `Page::apply_policy`. Tests: crate `html`/`dom` tests
+  and `t/2132-jawn-web-a4-five-slices.t`.
+- **A4.6 jawnjs shim built-ins landed 2026-12-24:** `engine/crates/jawnjs` adds
+  `Object.assign`, `String.fromCharCode`, `String.prototype.substring`/
+  `charCodeAt`/`lastIndexOf` and `Array.prototype.sort`; every house shim
+  executes on `jawnjs` (DOM shim through `Page::run_page`) and module star
+  re-export works. Tests: crate `jawnjs` tests and
+  `t/2132-jawn-web-a4-five-slices.t`.

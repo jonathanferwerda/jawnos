@@ -242,6 +242,8 @@ pub struct PagePolicy {
     pub max_timers: usize,
     /// Maximum response body bytes a page fetch/XHR/download may accept.
     pub max_response_bytes: usize,
+    /// Maximum live DOM nodes a page may hold (elements, text and comments).
+    pub max_dom_nodes: usize,
     /// Stylesheet size/rule/declaration caps.
     pub styles: StylePolicy,
     /// Console log caps: distinct entries, bytes per message, messages per drain.
@@ -263,6 +265,7 @@ impl PagePolicy {
             house_stylesheet: false,
             max_timers: 512,
             max_response_bytes: 16 * 1024 * 1024,
+            max_dom_nodes: 200_000,
             styles: StylePolicy::permissive(),
             console_entries: 128,
             console_message_bytes: 2048,
@@ -282,6 +285,7 @@ impl PagePolicy {
             house_stylesheet: true,
             max_timers: 64,
             max_response_bytes: 2 * 1024 * 1024,
+            max_dom_nodes: 20_000,
             styles: StylePolicy::house(),
             console_entries: 64,
             console_message_bytes: 1024,

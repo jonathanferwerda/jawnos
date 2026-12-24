@@ -83,8 +83,58 @@ pub fn is_void_tag(tag: &str) -> bool {
     VOID_TAGS.contains(&tag)
 }
 
+/// Default cap on nodes in one page's live DOM (A4.4 resource policy).
+pub const DEFAULT_MAX_NODES: usize = 100_000;
+
 /// Parse one HTML fragment/document into a tolerant tree.
 pub fn parse(html: &str) -> Document {
+    parse_with_limit(html, DEFAULT_MAX_NODES)
+}
+
+/// Parse and keep at most `max_nodes` nodes (elements and text) in document
+/// order. Nodes past the cap are dropped so an oversized document cannot grow
+/// the live DOM without bound.
+pub fn parse_with_limit(html: &str, max_nodes: usize) -> Document {
+    let mut document = parse_unbounded(html);
+    truncate_document(&mut document, max_nodes);
+    document
+}
+
+/// Count the element and text nodes in a parsed forest.
+pub fn count_nodes(nodes: &[Node]) -> usize {
+    let mut total = 0usize;
+    for node in nodes {
+        total += 1;
+        if let Node::Element(element) = node {
+            total += count_nodes(&element.children);
+        }
+    }
+    total
+}
+
+/// Keep the first `max_nodes` nodes of a document in pre-order, dropping the
+/// rest. The document root itself is not counted.
+pub fn truncate_document(document: &mut Document, max_nodes: usize) {
+    let mut budget = max_nodes;
+    keep_within_limit(&mut document.children, &mut budget);
+}
+
+fn keep_within_limit(nodes: &mut Vec<Node>, budget: &mut usize) {
+    let mut index = 0usize;
+    while index < nodes.len() {
+        if *budget == 0 {
+            nodes.truncate(index);
+            return;
+        }
+        *budget -= 1;
+        if let Node::Element(element) = &mut nodes[index] {
+            keep_within_limit(&mut element.children, budget);
+        }
+        index += 1;
+    }
+}
+
+fn parse_unbounded(html: &str) -> Document {
     let mut stack = vec![Element::new("#document")];
     let mut index = 0usize;
     while index < html.len() {
@@ -789,5 +839,21 @@ mod tests {
         );
         let empty = parse("<plaintext>");
         assert_eq!(element(&empty.children[0]).text_content(), "");
+    }
+
+    #[test]
+    fn parse_with_limit_truncates_nodes_in_document_order() {
+        let html_text = "<p id=\"a\">1</p><p id=\"b\">2</p><p id=\"c\">3</p>";
+        let full = parse(html_text);
+        assert_eq!(count_nodes(&full.children), 6);
+        let limited = parse_with_limit(html_text, 3);
+        assert_eq!(count_nodes(&limited.children), 3);
+        assert_eq!(element(&limited.children[0]).attr("id"), Some("a"));
+        assert_eq!(element(&limited.children[0]).text_content(), "1");
+        assert_eq!(element(&limited.children[1]).attr("id"), Some("b"));
+        let mut truncated = full.clone();
+        truncate_document(&mut truncated, 2);
+        assert_eq!(count_nodes(&truncated.children), 2);
+        assert_eq!(element(&truncated.children[0]).attr("id"), Some("a"));
     }
 }

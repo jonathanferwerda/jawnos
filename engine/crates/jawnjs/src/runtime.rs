@@ -189,6 +189,7 @@ impl Runtime {
         let own_names = rt.native_function(Some("getOwnPropertyNames"), object_get_own_names);
         let descriptor = rt.native_function(Some("getOwnPropertyDescriptor"), object_get_own_descriptor);
         let freeze = rt.native_function(Some("freeze"), object_freeze);
+        let assign = rt.native_function(Some("assign"), object_assign);
         rt.set_prop(object_ctor, "defineProperty", Value::Obj(define_property));
         rt.set_prop(object_ctor, "defineProperties", Value::Obj(define_properties));
         rt.set_prop(object_ctor, "create", Value::Obj(create));
@@ -196,6 +197,7 @@ impl Runtime {
         rt.set_prop(object_ctor, "getOwnPropertyNames", Value::Obj(own_names));
         rt.set_prop(object_ctor, "getOwnPropertyDescriptor", Value::Obj(descriptor));
         rt.set_prop(object_ctor, "freeze", Value::Obj(freeze));
+        rt.set_prop(object_ctor, "assign", Value::Obj(assign));
         let array_ctor = rt.native_function(Some("Array"), array_constructor);
         let array_is_array = rt.native_function(Some("isArray"), array_is_array);
         rt.set_prop(array_ctor, "isArray", Value::Obj(array_is_array));
@@ -214,6 +216,8 @@ impl Runtime {
         let map_ctor = rt.native_function(Some("Map"), map_constructor);
         let set_ctor = rt.native_function(Some("Set"), set_constructor);
         let string_ctor = rt.native_function(Some("String"), string_constructor);
+        let from_char_code = rt.native_function(Some("fromCharCode"), string_from_char_code);
+        rt.set_prop(string_ctor, "fromCharCode", Value::Obj(from_char_code));
         let number_ctor = rt.native_function(Some("Number"), number_constructor);
         let math = rt.alloc(ObjKind::Object);
         let floor_fn = rt.native_function(Some("floor"), math_floor);
@@ -1472,6 +1476,46 @@ impl Runtime {
                     Err(Signal::fatal("unshift on non-array"))
                 }
             }
+            "sort" => {
+                let elements = {
+                    let object = self.heap[id.0].borrow();
+                    match &object.kind {
+                        ObjKind::Array(elements) => elements.clone(),
+                        _ => return Err(Signal::fatal("sort on non-array")),
+                    }
+                };
+                let comparator = args.first().cloned().unwrap_or(Value::Undefined);
+                let sorted = if self.is_function(&comparator) {
+                    // Insertion sort keeps the comparison fallible and stable.
+                    let mut sorted: Vec<Value> = Vec::with_capacity(elements.len());
+                    for item in elements {
+                        let mut pos = sorted.len();
+                        while pos > 0 {
+                            let order = self.call_value(
+                                comparator.clone(),
+                                Value::Undefined,
+                                &[sorted[pos - 1].clone(), item.clone()],
+                                false,
+                            )?;
+                            if to_number(&order) > 0.0 {
+                                pos -= 1;
+                            } else {
+                                break;
+                            }
+                        }
+                        sorted.insert(pos, item);
+                    }
+                    sorted
+                } else {
+                    let mut sorted = elements;
+                    sorted.sort_by(|a, b| to_string_value(a).cmp(&to_string_value(b)));
+                    sorted
+                };
+                if let ObjKind::Array(elements) = &mut self.heap[id.0].borrow_mut().kind {
+                    *elements = sorted;
+                }
+                Ok(Value::Obj(id))
+            }
             _ => Err(Signal::Throw(self.error_value(
                 "TypeError",
                 &format!("array method {key} is not implemented"),
@@ -1521,6 +1565,62 @@ impl Runtime {
                 Ok(Value::Str(chars[begin..end].iter().collect()))
             }
             "trim" => Ok(Value::Str(text.trim().to_string())),
+            "substring" => {
+                let chars: Vec<char> = text.chars().collect();
+                let len = chars.len();
+                let clamp = |value: Option<&Value>, default: usize| -> usize {
+                    match value {
+                        Some(value) => {
+                            let n = to_number(value);
+                            if !n.is_finite() || n <= 0.0 {
+                                0
+                            } else {
+                                (n as usize).min(len)
+                            }
+                        }
+                        None => default,
+                    }
+                };
+                let mut start = clamp(args.first(), 0);
+                let mut end = clamp(args.get(1), len);
+                if start > end {
+                    std::mem::swap(&mut start, &mut end);
+                }
+                Ok(Value::Str(chars[start..end].iter().collect()))
+            }
+            "charCodeAt" => {
+                let index = to_number(&arg0);
+                if !index.is_finite() || index < 0.0 {
+                    return Ok(Value::Num(f64::NAN));
+                }
+                Ok(Value::Num(match text.chars().nth(index as usize) {
+                    Some(ch) => ch as u32 as f64,
+                    None => f64::NAN,
+                }))
+            }
+            "lastIndexOf" => {
+                let needle = to_string_value(&arg0);
+                let haystack = match args.get(1) {
+                    Some(value) => {
+                        let position = to_number(value);
+                        if !position.is_finite() || position < 0.0 {
+                            String::new()
+                        } else {
+                            let chars: Vec<char> = text.chars().collect();
+                            let limit = (position as usize)
+                                .saturating_add(needle.chars().count())
+                                .min(chars.len());
+                            chars[..limit].iter().collect()
+                        }
+                    }
+                    None => text.to_string(),
+                };
+                let index = match haystack.rfind(&needle) {
+                    Some(byte_index) => haystack[..byte_index].chars().count() as f64,
+                    None => -1.0,
+                };
+                Ok(Value::Num(index))
+            }
             "split" => {
                 let parts: Vec<String> = match args.first().map(to_string_value) {
                     None => vec![text.to_string()],
@@ -2085,6 +2185,25 @@ fn string_constructor(
     Ok(Value::Str(to_string_value(&args[0])))
 }
 
+fn string_from_char_code(
+    _rt: &mut Runtime,
+    args: &[Value],
+    _this: Value,
+    _new: bool,
+) -> Result<Value, Signal> {
+    let mut out = String::new();
+    for arg in args {
+        let code = to_number(arg);
+        if code.is_finite() {
+            let code = (code as i64).rem_euclid(65536) as u32;
+            if let Some(ch) = char::from_u32(code) {
+                out.push(ch);
+            }
+        }
+    }
+    Ok(Value::Str(out))
+}
+
 fn number_constructor(
     _rt: &mut Runtime,
     args: &[Value],
@@ -2547,6 +2666,33 @@ fn object_keys(
     let keys = object_key_list(rt, id, false);
     let array = rt.alloc(ObjKind::Array(keys.into_iter().map(Value::Str).collect()));
     Ok(Value::Obj(array))
+}
+
+fn object_assign(
+    rt: &mut Runtime,
+    args: &[Value],
+    _this: Value,
+    _new: bool,
+) -> Result<Value, Signal> {
+    let target = match args.first() {
+        Some(Value::Obj(id)) => *id,
+        _ => {
+            return Err(Signal::Throw(
+                rt.error_value("TypeError", "Object.assign target must be an object"),
+            ))
+        }
+    };
+    for source in args.iter().skip(1) {
+        let Value::Obj(source_id) = source else {
+            continue;
+        };
+        let keys = object_key_list(rt, *source_id, false);
+        for key in keys {
+            let value = rt.read_member(Value::Obj(*source_id), &key)?;
+            rt.write_member(Value::Obj(target), &key, value)?;
+        }
+    }
+    Ok(Value::Obj(target))
 }
 
 fn object_get_own_names(
@@ -3435,5 +3581,46 @@ mod tests {
         // The default function prototype carries a constructor back-reference.
         let ctor = rt.eval("Animal.prototype.constructor === Animal").unwrap();
         assert_eq!(ctor, Value::Bool(true));
+    }
+
+    #[test]
+    fn object_assign_string_and_array_builtins_for_shims() {
+        let mut rt = Runtime::new();
+        rt.eval("var target = { a: 1 }; Object.assign(target, { b: 2 }, { a: 3, c: 4 });")
+            .unwrap();
+        assert_eq!(rt.eval("target.a + target.b + target.c").unwrap(), Value::Num(9.0));
+        rt.eval("var t2 = {}; Object.assign(t2, { x: 'y' });").unwrap();
+        assert_eq!(rt.eval("t2.x").unwrap(), Value::Str("y".to_string()));
+
+        assert_eq!(
+            rt.eval("'abcdef'.substring(1, 4)").unwrap(),
+            Value::Str("bcd".to_string())
+        );
+        assert_eq!(
+            rt.eval("'abcdef'.substring(4, 1)").unwrap(),
+            Value::Str("bcd".to_string()),
+            "substring swaps reversed bounds"
+        );
+        assert_eq!(rt.eval("'A'.charCodeAt(0)").unwrap(), Value::Num(65.0));
+        assert!(matches!(rt.eval("'A'.charCodeAt(5)").unwrap(), Value::Num(n) if n.is_nan()));
+        assert_eq!(
+            rt.eval("String.fromCharCode(65, 66, 67)").unwrap(),
+            Value::Str("ABC".to_string())
+        );
+        assert_eq!(
+            rt.eval("'abcabc'.lastIndexOf('b')").unwrap(),
+            Value::Num(4.0)
+        );
+        assert_eq!(rt.eval("'abc'.lastIndexOf('z')").unwrap(), Value::Num(-1.0));
+
+        assert_eq!(
+            rt.eval("var arr = [3, 1, 2]; arr.sort(); arr.join(',')").unwrap(),
+            Value::Str("1,2,3".to_string())
+        );
+        assert_eq!(
+            rt.eval("var nums = [10, 2, 1]; nums.sort(function(a, b) { return a - b; }); nums.join(',')")
+                .unwrap(),
+            Value::Str("1,2,10".to_string())
+        );
     }
 }

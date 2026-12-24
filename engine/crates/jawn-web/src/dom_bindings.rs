@@ -15,9 +15,10 @@ use std::sync::{Arc, Mutex};
 
 use crate::console_log::{ConsoleLevel, ConsoleLog};
 use crate::dom::{Dom, NodeId, NodeKind};
-use crate::events::Event;
+use crate::events::{Event, Modifiers};
 use crate::layout_api::LayoutBindings;
 use crate::runtime::{JsError, JsRuntime, JsValue};
+use crate::Page;
 
 /// Largest string a single DOM host call accepts (A4.5).
 const MAX_BINDING_STRING_BYTES: usize = 8 * 1024 * 1024;
@@ -1355,15 +1356,21 @@ pub(crate) fn install_dom_host_functions_with_policy_and_console(
     });
     dom_host!(runtime, slot, "__jawn_dom_create_element", |dom, args| {
         let tag = arg_str(args, 0, "tag name")?;
-        Ok(JsValue::Number(dom.create_element(&tag) as f64))
+        dom.try_create_element(&tag)
+            .map(|node| JsValue::Number(node as f64))
+            .map_err(|error| JsError::new(error.to_string()))
     });
     dom_host!(runtime, slot, "__jawn_dom_create_text", |dom, args| {
         let text = arg_str(args, 0, "text")?;
-        Ok(JsValue::Number(dom.create_text(&text) as f64))
+        dom.try_create_text(&text)
+            .map(|node| JsValue::Number(node as f64))
+            .map_err(|error| JsError::new(error.to_string()))
     });
     dom_host!(runtime, slot, "__jawn_dom_create_comment", |dom, args| {
         let text = arg_str(args, 0, "text")?;
-        Ok(JsValue::Number(dom.create_comment(&text) as f64))
+        dom.try_create_comment(&text)
+            .map(|node| JsValue::Number(node as f64))
+            .map_err(|error| JsError::new(error.to_string()))
     });
     dom_host!(runtime, slot, "__jawn_dom_append_child", |dom, args| {
         let parent = arg_id(args, 0, "parent")?;
@@ -1801,6 +1808,142 @@ pub(crate) fn install_dom_host_functions_with_policy_and_console(
     runtime.eval(DOM_SHIM_JS)?;
     runtime.drain_jobs()?;
     Ok(DomBindingGuard { slot })
+}
+
+/// Forward one DOM event to the JS shim listeners (`__jawn_dom_dispatch_js`)
+/// without re-dispatching it through the Rust listener store. Used by the
+/// engine-side event bridge after a `Dom` action already dispatched the event.
+pub fn forward_event_to_js(
+    runtime: &mut dyn JsRuntime,
+    target: NodeId,
+    event: &Event,
+) -> Result<(), String> {
+    let modifiers = (event.modifiers.shift as u8)
+        | ((event.modifiers.ctrl as u8) << 1)
+        | ((event.modifiers.alt as u8) << 2)
+        | ((event.modifiers.meta as u8) << 3);
+    let optional_string = |value: &Option<String>| {
+        value
+            .clone()
+            .map(JsValue::String)
+            .unwrap_or(JsValue::Undefined)
+    };
+    let optional_number = |value: Option<u32>| {
+        value
+            .map(|number| JsValue::Number(number as f64))
+            .unwrap_or(JsValue::Undefined)
+    };
+    let args = [
+        JsValue::Number(target as f64),
+        JsValue::String(event.kind.clone()),
+        JsValue::Bool(event.bubbles),
+        JsValue::Bool(event.cancelable),
+        optional_string(&event.detail),
+        optional_string(&event.key),
+        JsValue::Number(modifiers as f64),
+        optional_string(&event.input_type),
+        optional_string(&event.data),
+        JsValue::Number(event.button as f64),
+        JsValue::Number(event.buttons as f64),
+        JsValue::Number(event.client_x as f64),
+        JsValue::Number(event.client_y as f64),
+        JsValue::Number(event.screen_x as f64),
+        JsValue::Number(event.screen_y as f64),
+        JsValue::Number(event.delta_x as f64),
+        JsValue::Number(event.delta_y as f64),
+        optional_number(event.pointer_id),
+        optional_string(&event.pointer_type),
+        event
+            .is_primary
+            .map(JsValue::Bool)
+            .unwrap_or(JsValue::Undefined),
+        event
+            .related_target
+            .map(|node| JsValue::Number(node as f64))
+            .unwrap_or(JsValue::Undefined),
+        event
+            .submitter
+            .map(|node| JsValue::Number(node as f64))
+            .unwrap_or(JsValue::Undefined),
+    ];
+    let outcome = crate::containment::contain("dispatch", || {
+        runtime.call_global("__jawn_dom_dispatch_js", &args)?;
+        runtime.drain_jobs()
+    });
+    match outcome {
+        Ok(Ok(())) => Ok(()),
+        Ok(Err(error)) => Err(error.message),
+        Err(message) => Err(message),
+    }
+}
+
+impl Page {
+    /// Run a DOM action that dispatches events (focus, key, click) and forward
+    /// every event it dispatched to the JS listeners, exactly once and in
+    /// dispatch order. The Rust listener store has already seen each event.
+    pub fn forward_dom_events_to_js<R>(
+        &mut self,
+        runtime: &mut dyn JsRuntime,
+        action: impl FnOnce(&mut Dom) -> R,
+    ) -> R {
+        self.dom.begin_event_trace();
+        let result = action(&mut self.dom);
+        let events = self.dom.take_event_trace();
+        for (target, event) in events {
+            if let Err(message) = forward_event_to_js(runtime, target, &event) {
+                self.crashes.record("dispatch", message);
+            }
+        }
+        result
+    }
+
+    /// Focus a node from the engine side and forward the resulting
+    /// blur/focusout/focus/focusin events to JS listeners.
+    pub fn focus_node(&mut self, runtime: &mut dyn JsRuntime, node: NodeId) -> bool {
+        self.forward_dom_events_to_js(runtime, |dom| dom.focus(node))
+    }
+
+    /// Clear engine focus and forward blur/focusout to JS listeners.
+    pub fn blur_active(&mut self, runtime: &mut dyn JsRuntime) -> bool {
+        self.forward_dom_events_to_js(runtime, |dom| dom.blur())
+    }
+
+    /// Tab order focus from the engine side, forwarding focus events.
+    pub fn tab_focus_next(&mut self, runtime: &mut dyn JsRuntime) -> Option<NodeId> {
+        self.forward_dom_events_to_js(runtime, |dom| dom.focus_next())
+    }
+
+    pub fn tab_focus_previous(&mut self, runtime: &mut dyn JsRuntime) -> Option<NodeId> {
+        self.forward_dom_events_to_js(runtime, |dom| dom.focus_previous())
+    }
+
+    /// Dispatch a keydown from the engine side and forward its default-action
+    /// events (beforeinput/input/change/focus moves) to JS listeners.
+    pub fn key_down_to_js(
+        &mut self,
+        runtime: &mut dyn JsRuntime,
+        node: NodeId,
+        key: &str,
+        modifiers: Modifiers,
+    ) -> Event {
+        self.forward_dom_events_to_js(runtime, |dom| dom.key_down(node, key, modifiers))
+    }
+
+    pub fn key_up_to_js(
+        &mut self,
+        runtime: &mut dyn JsRuntime,
+        node: NodeId,
+        key: &str,
+        modifiers: Modifiers,
+    ) -> Event {
+        self.forward_dom_events_to_js(runtime, |dom| dom.key_up(node, key, modifiers))
+    }
+
+    /// Dispatch a click from the engine side (form/link defaults included)
+    /// and forward its events to JS listeners.
+    pub fn click_to_js(&mut self, runtime: &mut dyn JsRuntime, node: NodeId) -> Event {
+        self.forward_dom_events_to_js(runtime, |dom| dom.click(node))
+    }
 }
 
 #[cfg(test)]
@@ -2501,5 +2644,74 @@ mod tests {
                 .unwrap(),
             JsValue::Bool(false)
         );
+    }
+
+    #[test]
+    fn engine_focus_key_and_click_events_reach_js_listeners_once() {
+        use std::sync::{Arc, Mutex};
+
+        let calls: Arc<Mutex<Vec<Vec<JsValue>>>> = Arc::new(Mutex::new(Vec::new()));
+        let recorded = Arc::clone(&calls);
+        let mut runtime = RecordingRuntime::new();
+        runtime
+            .define_host_function(
+                "__jawn_dom_dispatch_js",
+                Box::new(move |args| {
+                    recorded.lock().unwrap().push(args.to_vec());
+                    Ok(JsValue::Undefined)
+                }),
+            )
+            .unwrap();
+
+        let mut page = Page::parse(
+            "<input id=\"name\"><button id=\"go\">Go</button>",
+        );
+        let input = page.dom.get_element_by_id("name").unwrap();
+        let button = page.dom.get_element_by_id("go").unwrap();
+        let native_focus = Arc::new(Mutex::new(0usize));
+        let native_counter = Arc::clone(&native_focus);
+        page.dom.add_event_listener(input, "focus", false, move |_event, _dom| {
+            *native_counter.lock().unwrap() += 1;
+        });
+
+        assert!(page.focus_node(&mut runtime, input));
+        let kinds = |calls: &Arc<Mutex<Vec<Vec<JsValue>>>>| -> Vec<String> {
+            calls
+                .lock()
+                .unwrap()
+                .iter()
+                .map(|args| match args.get(1) {
+                    Some(JsValue::String(kind)) => kind.clone(),
+                    _ => String::new(),
+                })
+                .collect()
+        };
+        assert_eq!(*native_focus.lock().unwrap(), 1, "native listener sees one focus");
+        assert_eq!(
+            kinds(&calls),
+            vec!["focus".to_string(), "focusin".to_string()],
+            "JS listeners see focus then focusin once"
+        );
+
+        calls.lock().unwrap().clear();
+        page.key_down_to_js(&mut runtime, input, "a", Modifiers::default());
+        let key_kinds = kinds(&calls);
+        assert!(key_kinds.contains(&"keydown".to_string()), "{key_kinds:?}");
+        assert!(key_kinds.contains(&"beforeinput".to_string()), "{key_kinds:?}");
+        assert!(key_kinds.contains(&"input".to_string()), "{key_kinds:?}");
+
+        calls.lock().unwrap().clear();
+        assert!(page.tab_focus_next(&mut runtime).is_some());
+        let tab_kinds = kinds(&calls);
+        assert!(tab_kinds.contains(&"blur".to_string()), "{tab_kinds:?}");
+        assert!(tab_kinds.contains(&"focus".to_string()), "{tab_kinds:?}");
+
+        calls.lock().unwrap().clear();
+        page.click_to_js(&mut runtime, button);
+        assert!(kinds(&calls).contains(&"click".to_string()));
+
+        calls.lock().unwrap().clear();
+        assert!(page.blur_active(&mut runtime));
+        assert!(kinds(&calls).contains(&"blur".to_string()));
     }
 }

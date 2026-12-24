@@ -94,7 +94,7 @@ pub use audio::{
     AudioContext, AudioError, AudioSink, RecordingAudioSink, RenderedAudio, Waveform,
     JAWNOS_WEB_AUDIO_SHIM_JS,
 };
-pub use dom_bindings::DOM_SHIM_JS;
+pub use dom_bindings::{forward_event_to_js, DOM_SHIM_JS};
 pub use console_log::{
     privacy_filter_text, ConsoleEntry, ConsoleLevel, ConsoleLog, PrivacyFilter,
     DEFAULT_CONSOLE_ENTRIES, DEFAULT_CONSOLE_MESSAGE_BYTES, DEFAULT_CONSOLE_MESSAGES,
@@ -115,14 +115,16 @@ pub use download::{
 pub use dynamic_assets::{
     AssetFailure, DynamicAssetReport, MAX_DYNAMIC_PASSES, MAX_DYNAMIC_STYLE_BYTES,
 };
-pub use events::{Event, EventPhase, Listener, ListenerCallback, ListenerId};
+pub use events::{Event, EventPhase, Listener, ListenerCallback, ListenerId, Modifiers};
 pub use forms::{ElementState, FormSubmission};
 pub use hardening::{
     host_call_depth, install_integrity, validate_host_name, validate_host_string,
     with_host_boundary, BoundaryError, HostArguments, ReentrancyGuard,
     INTEGRITY_JS, MAX_HOST_NAME_BYTES, MAX_HOST_REENTRANCY_DEPTH, MAX_HOST_STRING_BYTES,
 };
-pub use html::{Document, Element, Node};
+pub use html::{
+    count_nodes, parse_with_limit, truncate_document, Document, Element, Node, DEFAULT_MAX_NODES,
+};
 pub use indexeddb::{IndexedDb, IndexedDbError, StoreOptions, INDEXEDDB_SHIM_JS};
 pub use content_process::{ContentProcessOutcome, ContentProcessSession};
 pub use ipc::{IpcChannel, IpcError, IpcMessage, IPC_PROTOCOL_VERSION, MAX_IPC_LINE_BYTES};
@@ -178,8 +180,9 @@ pub use runtime::{
     RuntimeCapabilities, CONFORMANCE_SCRIPTS,
 };
 pub use scripts::{
-    classify_script_type, collect_inline_scripts, collect_script_specs, run_document_scripts,
-    ScriptFailure, ScriptKind, ScriptReport, ScriptSpec, LIFECYCLE_JS,
+    classify_script_type, collect_inline_scripts, collect_script_specs,
+    parse_integrity_metadata, run_document_scripts, verify_subresource_integrity,
+    IntegrityMetadata, ScriptFailure, ScriptKind, ScriptReport, ScriptSpec, LIFECYCLE_JS,
 };
 #[cfg(feature = "spidermonkey")]
 pub use spidermonkey::SpiderMonkeyRuntime;
@@ -202,8 +205,9 @@ pub use style::{
     AlignItems, ComputedStyle, Display, Edges, FlexDirection, JustifyContent,
 };
 pub use timers::{
-    clamp_delay_ms, install_host_functions as install_timer_host_functions, HouseClock,
-    TimerError, TimerId, TimerQueue, DEFAULT_MAX_TIMERS, MAX_TIMER_DELAY_MS, MIN_TIMER_DELAY_MS,
+    clamp_delay_ms, install_host_functions as install_timer_host_functions, FramePacer,
+    HouseClock, TimerError, TimerId, TimerQueue, DEFAULT_FRAME_INTERVAL_MS, DEFAULT_MAX_TIMERS,
+    MAX_FRAME_INTERVAL_MS, MAX_TIMER_DELAY_MS, MIN_FRAME_INTERVAL_MS, MIN_TIMER_DELAY_MS,
     TIMER_SHIM_JS,
 };
 pub use containment::{contain, CrashLog, CrashReport, MAX_CRASH_REPORTS};
@@ -428,6 +432,7 @@ impl Page {
         self.cookies.set_policy(policy.cookies.clone());
         self.storage.set_policy(policy.storage.clone());
         self.timers.set_max_timers(policy.max_timers);
+        self.dom.set_max_nodes(policy.max_dom_nodes);
         self.style_policy = policy.styles.clone();
         self.network.set_max_response_bytes(policy.max_response_bytes);
         self.permission_policy = match policy.trust {

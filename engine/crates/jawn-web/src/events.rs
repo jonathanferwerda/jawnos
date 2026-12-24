@@ -406,6 +406,9 @@ impl Dom {
         }
 
         event.current_target = None;
+        if let Some(trace) = &mut self.event_trace {
+            trace.push((target, event.clone()));
+        }
         event
     }
 

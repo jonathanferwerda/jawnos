@@ -308,6 +308,8 @@ pub struct Dom {
     pub(crate) mutations: Vec<MutationRecord>,
     pub(crate) revision: u64,
     pub(crate) invalidation: Invalidation,
+    pub(crate) event_trace: Option<Vec<(NodeId, crate::events::Event)>>,
+    pub(crate) max_nodes: usize,
 }
 
 impl Default for Dom {
@@ -334,10 +336,12 @@ impl Dom {
             mutations: Vec::new(),
             revision: 0,
             invalidation: Invalidation::NONE,
+            event_trace: None,
+            max_nodes: html::DEFAULT_MAX_NODES,
         }
     }
 
-    /// Parse an HTML document into a live DOM.
+    /// Parse an HTML document into a live DOM with a node budget (A4.4).
     pub fn parse(html_text: &str) -> Dom {
         let document = html::parse(html_text);
         let mut dom = Dom::new();
@@ -345,8 +349,56 @@ impl Dom {
         dom
     }
 
+    /// Parse an HTML document keeping at most `max_nodes` live nodes.
+    pub fn parse_with_limit(html_text: &str, max_nodes: usize) -> Dom {
+        let max_nodes = max_nodes.max(1);
+        let document = html::parse_with_limit(html_text, max_nodes.saturating_sub(1));
+        let mut dom = Dom::new();
+        dom.max_nodes = max_nodes;
+        dom.add_html_children(DOCUMENT, &document.children);
+        dom
+    }
+
+    /// The page's live-DOM node cap.
+    pub fn max_nodes(&self) -> usize {
+        self.max_nodes
+    }
+
+    pub fn node_count(&self) -> usize {
+        self.nodes.len()
+    }
+
+    pub fn at_node_limit(&self) -> bool {
+        self.nodes.len() >= self.max_nodes
+    }
+
+    pub fn remaining_nodes(&self) -> usize {
+        self.max_nodes.saturating_sub(self.nodes.len())
+    }
+
+    /// Lower (or raise) the live-DOM node cap. A document already over a
+    /// lowered cap is trimmed to the first `max_nodes` nodes in document
+    /// order; listeners and form state are reset because the live DOM is
+    /// rebuilt. Call this from the host policy before page script runs.
+    pub fn set_max_nodes(&mut self, max_nodes: usize) {
+        let max_nodes = max_nodes.max(1);
+        if self.nodes.len() <= max_nodes {
+            self.max_nodes = max_nodes;
+            return;
+        }
+        let mut document = self.to_document();
+        html::truncate_document(&mut document, max_nodes.saturating_sub(1));
+        let mut rebuilt = Dom::new();
+        rebuilt.max_nodes = max_nodes;
+        rebuilt.add_html_children(DOCUMENT, &document.children);
+        *self = rebuilt;
+    }
+
     fn add_html_children(&mut self, parent: NodeId, nodes: &[HtmlNode]) {
         for node in nodes {
+            if self.nodes.len() >= self.max_nodes {
+                break;
+            }
             match node {
                 HtmlNode::Text(text) => {
                     let id = self.create_text(text);
@@ -365,8 +417,7 @@ impl Dom {
     }
 
     /// The style/layout work queued by mutations since the last `take_invalidation`.
-    pub fn invalidation(&self) -> Invalidation {
-        self.invalidation
+    pub fn invalidation(&self) -> Invalidation {        self.invalidation
     }
 
     /// Consume the pending invalidation flags.
@@ -381,6 +432,23 @@ impl Dom {
     /// Monotonic mutation counter (0 until the first mutation).
     pub fn revision(&self) -> u64 {
         self.revision
+    }
+
+    /// Start recording dispatched events so a host can forward engine-side
+    /// focus/keyboard/input events to JS listeners without re-dispatching
+    /// them through the Rust listener store (A4.3).
+    pub fn begin_event_trace(&mut self) {
+        self.event_trace = Some(Vec::new());
+    }
+
+    /// Stop recording and return the events dispatched since
+    /// `begin_event_trace` in dispatch order.
+    pub fn take_event_trace(&mut self) -> Vec<(NodeId, crate::events::Event)> {
+        self.event_trace.take().unwrap_or_default()
+    }
+
+    pub fn is_tracing_events(&self) -> bool {
+        self.event_trace.is_some()
     }
 
     /// Take the mutation records queued since the last call.
@@ -932,7 +1000,11 @@ impl Dom {
     /// Replace `node`'s children with an HTML fragment.
     pub fn set_inner_html(&mut self, node: NodeId, html_text: &str) -> Result<(), DomError> {
         self.check_parent(node)?;
-        let document = html::parse(html_text);
+        let remaining = self.remaining_nodes();
+        let document = html::parse_with_limit(html_text, remaining.saturating_add(1));
+        if html::count_nodes(&document.children) > remaining {
+            return Err(DomError::new("DOM node limit reached"));
+        }
         let removed: Vec<NodeId> = self.nodes[node].children.drain(..).collect();
         for &child in &removed {
             self.nodes[child].parent = None;
@@ -990,7 +1062,14 @@ impl Dom {
             }
             _ => return Err(DomError::new("unknown insertion position")),
         };
-        let document = html::parse(html_text);
+        let remaining = self.remaining_nodes();
+        if remaining == 0 {
+            return Err(DomError::new("DOM node limit reached"));
+        }
+        let document = html::parse_with_limit(html_text, remaining);
+        if html::count_nodes(&document.children).saturating_add(1) > remaining {
+            return Err(DomError::new("DOM node limit reached"));
+        }
         let holder = self.create_element("#fragment");
         self.add_html_children(holder, &document.children);
         let inserted: Vec<NodeId> = self.nodes[holder].children.clone();
@@ -1007,6 +1086,10 @@ impl Dom {
         };
         let kind = dom_node.kind.clone();
         let children = if deep { dom_node.children.clone() } else { Vec::new() };
+        let needed = if deep { self.subtree_size(node) } else { 1 };
+        if self.nodes.len().saturating_add(needed) > self.max_nodes {
+            return Err(DomError::new("DOM node limit reached"));
+        }
         let clone = match kind {
             NodeKind::Document => return Err(DomError::new("the document root cannot be cloned")),
             NodeKind::Text(text) => self.create_text(&text),
@@ -1028,6 +1111,17 @@ impl Dom {
 
     // ---- construction and mutation --------------------------------------
 
+    fn subtree_size(&self, node: NodeId) -> usize {
+        let Some(dom_node) = self.nodes.get(node) else {
+            return 0;
+        };
+        1 + dom_node
+            .children
+            .iter()
+            .map(|&child| self.subtree_size(child))
+            .sum::<usize>()
+    }
+
     pub fn create_element(&mut self, tag: &str) -> NodeId {
         let id = self.nodes.len();
         self.nodes.push(DomNode {
@@ -1036,6 +1130,14 @@ impl Dom {
             kind: NodeKind::Element(DomElement::new(tag)),
         });
         id
+    }
+
+    /// Create an element under the page's node cap.
+    pub fn try_create_element(&mut self, tag: &str) -> Result<NodeId, DomError> {
+        if self.at_node_limit() {
+            return Err(DomError::new("DOM node limit reached"));
+        }
+        Ok(self.create_element(tag))
     }
 
     pub fn create_text(&mut self, text: &str) -> NodeId {
@@ -1048,6 +1150,13 @@ impl Dom {
         id
     }
 
+    pub fn try_create_text(&mut self, text: &str) -> Result<NodeId, DomError> {
+        if self.at_node_limit() {
+            return Err(DomError::new("DOM node limit reached"));
+        }
+        Ok(self.create_text(text))
+    }
+
     pub fn create_comment(&mut self, text: &str) -> NodeId {
         let id = self.nodes.len();
         self.nodes.push(DomNode {
@@ -1056,6 +1165,13 @@ impl Dom {
             kind: NodeKind::Comment(text.to_string()),
         });
         id
+    }
+
+    pub fn try_create_comment(&mut self, text: &str) -> Result<NodeId, DomError> {
+        if self.at_node_limit() {
+            return Err(DomError::new("DOM node limit reached"));
+        }
+        Ok(self.create_comment(text))
     }
 
     /// Append `child` to `parent` (detaching it from any previous parent).
@@ -2091,5 +2207,39 @@ mod tests {
         assert!(!dom.matches(c, "input[type=\"text\"]"));
         assert!(dom.matches(c, "input[type=\"text\" i]"));
         assert_eq!(dom.query_selector("p:lang(fr)"), Some(a));
+    }
+
+    #[test]
+    fn node_cap_limits_parse_creation_html_insertion_and_cloning() {
+        let spans: String = (0..20).map(|_| "<span>x</span>").collect();
+        let mut dom = Dom::parse_with_limit(&spans, 5);
+        assert_eq!(dom.max_nodes(), 5);
+        assert!(dom.node_count() <= 5, "count {}", dom.node_count());
+        assert!(dom.at_node_limit());
+        assert!(dom.try_create_element("div").is_err());
+
+        let mut dom = Dom::parse_with_limit("<div id=\"d\"></div>", 10);
+        let d = dom.get_element_by_id("d").unwrap();
+        assert!(dom.set_inner_html(d, "<span>a</span>").is_ok());
+        let mut tight = Dom::parse_with_limit("<div id=\"d\"></div>", 5);
+        let d = tight.get_element_by_id("d").unwrap();
+        let refused = tight.set_inner_html(d, "<span>a</span><span>b</span>");
+        assert!(refused.is_err(), "{refused:?}");
+        assert!(refused.unwrap_err().message.contains("DOM node limit"));
+        assert!(tight
+            .insert_adjacent_html(d, "beforeend", "<i>a</i><i>b</i>")
+            .is_err());
+
+        let mut dom = Dom::parse_with_limit("<div id=\"d\"><span>a</span></div>", 10);
+        let d = dom.get_element_by_id("d").unwrap();
+        dom.set_max_nodes(dom.node_count());
+        assert!(dom.clone_node(d, true).is_err());
+
+        let mut dom = Dom::parse(&spans);
+        let before = dom.node_count();
+        dom.set_max_nodes(5);
+        assert!(before > 5);
+        assert!(dom.node_count() <= 5, "trimmed count {}", dom.node_count());
+        assert!(dom.get_element_by_id("d").is_none());
     }
 }
