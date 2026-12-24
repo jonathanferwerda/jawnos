@@ -327,6 +327,8 @@ pub struct ComputedStyle {
     pub line_height: LineHeight,
     /// List item marker style (inherited).
     pub list_style: ListStyle,
+    /// Box opacity in hundredths (100 = opaque); applies to the whole subtree.
+    pub opacity: i32,
     /// First-line indent in pixels (inherited).
     pub text_indent: i32,
     /// Inline-level vertical alignment (inline-block boxes).
@@ -417,6 +419,7 @@ impl ComputedStyle {
             white_space: WhiteSpace::Normal,
             line_height: LineHeight::Normal,
             list_style: ListStyle::Disc,
+            opacity: 100,
             text_indent: 0,
             vertical_align: VerticalAlign::Baseline,
             margin: Edges::default(),
@@ -471,6 +474,7 @@ impl ComputedStyle {
             white_space: inherited.white_space,
             line_height: inherited.line_height,
             list_style: inherited.list_style,
+            opacity: 100,
             text_indent: inherited.text_indent,
             vertical_align: VerticalAlign::Baseline,
             margin: Edges::default(),
@@ -918,6 +922,13 @@ fn apply_declaration(style: &mut ComputedStyle, declaration: &Declaration) {
                         break;
                     }
                     _ => {}
+                }
+            }
+        }
+        "opacity" => {
+            if let Ok(opacity) = value.trim().parse::<f32>() {
+                if opacity.is_finite() {
+                    style.opacity = (opacity.clamp(0.0, 1.0) * 100.0).round() as i32;
                 }
             }
         }
@@ -1977,6 +1988,34 @@ mod tests {
         assert_eq!(default_ul.list_style, ListStyle::Disc);
         let default_ol = ComputedStyle::for_tag("ol", &ComputedStyle::initial());
         assert_eq!(default_ol.list_style, ListStyle::Decimal);
+    }
+
+    #[test]
+    fn parses_opacity_and_does_not_inherit() {
+        let sheet = StyleSheet::parse(".h { opacity: 0.5 } .z { opacity: 0 } .o { opacity: 1 }");
+        let half = compute_style(
+            &el("div", &[("class", "h")]),
+            &[],
+            &ComputedStyle::initial(),
+            &sheet,
+        );
+        assert_eq!(half.opacity, 50);
+        let child = compute_style(&el("span", &[]), &[], &half, &sheet);
+        assert_eq!(child.opacity, 100);
+        let zero = compute_style(
+            &el("div", &[("class", "z")]),
+            &[],
+            &ComputedStyle::initial(),
+            &sheet,
+        );
+        assert_eq!(zero.opacity, 0);
+        let opaque = compute_style(
+            &el("div", &[("class", "o")]),
+            &[],
+            &half,
+            &sheet,
+        );
+        assert_eq!(opaque.opacity, 100);
     }
 
     #[test]

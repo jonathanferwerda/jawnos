@@ -676,6 +676,7 @@ impl<'a> Layout<'a> {
         out: &mut Vec<Node>,
     ) -> i32 {
         let marker = self.pending_marker.take();
+        let node_start = out.len();
         let margin = resolve_edges(style.margin, style.margin_percent, available_width);
         let padding = resolve_edges(style.padding, style.padding_percent, available_width);
         let border = style.border;
@@ -913,6 +914,12 @@ impl<'a> Layout<'a> {
                         Color::rgba(128, 128, 128, 255),
                     ));
                 }
+            }
+        }
+        if style.opacity < 100 {
+            let opacity = style.opacity.clamp(0, 100);
+            for node in &mut out[node_start..] {
+                node.color.a = ((node.color.a as i32 * opacity) / 100) as u8;
             }
         }
         margin.top + box_height + margin.bottom
@@ -3852,5 +3859,25 @@ mod tests {
         let sheet = StyleSheet::parse(".sc { width: 20px; height: 10px; overflow: scroll; }");
         let frame = render_frame(&document, &sheet, 24, 16);
         assert_ne!(frame.pixel(17, 2), Color::WHITE, "scroll always shows a bar");
+    }
+
+    #[test]
+    fn opacity_blends_the_block_and_its_children() {
+        let document = parse("<div class=\"o\"><div class=\"c\"></div></div>");
+        let sheet = StyleSheet::parse(
+            ".o { opacity: 0.5; } .c { width: 6px; height: 4px; background: #ff0000; }",
+        );
+        let frame = render_frame(&document, &sheet, 10, 8);
+        assert_eq!(frame.pixel(1, 1), Color::rgba(255, 128, 128, 255));
+        let sheet = StyleSheet::parse(
+            ".o { opacity: 0.5; } .c { width: 6px; height: 4px; background: #ff0000; opacity: 0.5; }",
+        );
+        let frame = render_frame(&document, &sheet, 10, 8);
+        assert_ne!(frame.pixel(1, 1), Color::rgba(255, 128, 128, 255));
+        let sheet = StyleSheet::parse(
+            ".o { opacity: 1; } .c { width: 6px; height: 4px; background: #ff0000; }",
+        );
+        let frame = render_frame(&document, &sheet, 10, 8);
+        assert_eq!(frame.pixel(1, 1), Color::rgba(255, 0, 0, 255));
     }
 }

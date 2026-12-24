@@ -1582,6 +1582,12 @@ channel) remain.
   `scroll` always). Tests: the crate's
   `overflow_auto_paints_a_vertical_scrollbar_when_content_overflows` test and
   `t/2105-jawn-web-engine.t`.
+- **A3 opacity landed 2026-12-23:** `src/style.rs` parses `opacity` (clamped
+  to 0–1, stored in hundredths, not inherited); `src/layout.rs` scales the
+  alpha of a block's box, scrollbar and descendants, so nested opacity
+  compounds. Tests: the crate's opacity tests (`parses_opacity_and_does_not_inherit`,
+  `opacity_blends_the_block_and_its_children`) and
+  `t/2105-jawn-web-engine.t`.
 - **A5 cache heuristic freshness landed 2026-12-23:** `src/cache.rs` gives a
   response with `Last-Modified` and no explicit freshness a heuristic lifetime
   of 10% of its age at store time (capped at one day); `Cache-Control`

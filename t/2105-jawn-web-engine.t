@@ -773,7 +773,7 @@ if (!length $cargo) {
 }
 
 SKIP: {
-	skip 'no cargo toolchain on this machine', 195 unless length $cargo;
+	skip 'no cargo toolchain on this machine', 196 unless length $cargo;
 
 	my $target = tempdir(CLEANUP => 1);
 	local $ENV{'CARGO_TARGET_DIR'} = $target;
@@ -858,6 +858,8 @@ SKIP: {
 		'the list markers test ran');
 	like($out, qr/overflow_auto_paints_a_vertical_scrollbar_when_content_overflows/,
 		'the overflow scrollbar test ran');
+	like($out, qr/opacity_blends_the_block_and_its_children/,
+		'the opacity test ran');
 	like($out, qr/tab_order_follows_tabindex_and_moves_focus/,
 		'the tab-order focus test ran');
 	like($out, qr/selector_validity_pseudo_classes_follow_constraints/,
@@ -1421,6 +1423,15 @@ like($doc, qr/A3 overflow scrollbars landed 2026-12-23/,
 like(read_file("$root/docs/engine-a-compatibility.md"),
 	qr/A3 overflow scrollbars landed 2026-12-23/,
 	'and the acceptance plan records overflow scrollbars');
+
+like(read_file("$crate/src/layout.rs"),
+	qr/fn opacity_blends_the_block_and_its_children/,
+	'and opacity blends a block and its children');
+like($doc, qr/A3 opacity landed 2026-12-23/,
+	'and the design note records opacity');
+like(read_file("$root/docs/engine-a-compatibility.md"),
+	qr/A3 opacity landed 2026-12-23/,
+	'and the acceptance plan records opacity');
 
 like(read_file("$crate/src/cache.rs"),
 	qr/fn heuristic_freshness_uses_ten_percent_of_last_modified_age/,
