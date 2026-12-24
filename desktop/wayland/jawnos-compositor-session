@@ -35,8 +35,19 @@ export XCURSOR_SIZE=${XCURSOR_SIZE:-31}
 export XDG_CURRENT_DESKTOP=${XDG_CURRENT_DESKTOP:-jawnos}
 export XDG_SESSION_TYPE=wayland
 
+# The compositor, its services and systemd --user units all use one socket.
+if [ -z "${JAWNOS_COMPOSITOR_SOCKET:-}" ]; then
+	if [ -n "${XDG_RUNTIME_DIR:-}" ]; then
+		JAWNOS_COMPOSITOR_SOCKET=$XDG_RUNTIME_DIR/jawnos-compositor.sock
+	else
+		JAWNOS_COMPOSITOR_SOCKET=/tmp/jawnos-compositor-$(id -u).sock
+	fi
+fi
+export JAWNOS_COMPOSITOR_SOCKET
+
 if [ "$DRY_RUN" = 1 ]; then
 	printf 'root: %s\n' "$JAWNOS_ROOT"
+	printf 'socket: %s\n' "$JAWNOS_COMPOSITOR_SOCKET"
 	printf 'build: sh %s --if-stale %s\n' \
 		"$JAWNOS_ROOT/desktop/compositor/build.sh" "$COMPOSITOR"
 	printf 'build-lock: sh %s --if-stale %s\n' \

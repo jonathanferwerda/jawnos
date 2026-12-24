@@ -49,6 +49,9 @@ like($session_src, qr/XCURSOR_SIZE=\$\{XCURSOR_SIZE:-31\}/,
 like($session_src, qr/XDG_CURRENT_DESKTOP=\$\{XDG_CURRENT_DESKTOP:-jawnos\}/,
 	'and the JawnOS desktop name');
 like($session_src, qr/XDG_SESSION_TYPE=wayland/, 'and the Wayland session type');
+like($session_src, qr/JAWNOS_COMPOSITOR_SOCKET=.*jawnos-compositor\.sock/,
+	'it exports one compositor socket path for the session');
+like($session_src, qr/export JAWNOS_COMPOSITOR_SOCKET/, 'and exports it to the services');
 like($session_src, qr/desktop\/compositor\/build\.sh/, 'it builds the compositor when missing');
 like($session_src, qr/build\.sh" --if-stale/, 'and rebuilds a stale compositor on session start');
 like($session_src, qr/desktop\/compositor\/build-lock\.sh/, 'and the padlock lock surface');
@@ -61,6 +64,8 @@ is($? >> 8, 0, 'the session wrapper supports dry-run') or diag($dry);
 like($dry, qr/desktop\/compositor\/build\/jawnos-compositor/,
 	'the dry-run names the compositor binary');
 like($dry, qr/--startup/, 'the dry-run includes --startup');
+like($dry, qr/^socket: .*jawnos-compositor\.sock$/m,
+	'and names the exported compositor socket');
 like($dry, qr/jawnos-compositor-session-services/,
 	'and points --startup at the services script');
 like($dry, qr/build-lock:.*jawnos-lock-ui/,
@@ -78,6 +83,8 @@ like($services_src, qr/\[ "\$rc" -ne 3 \] && return 0/,
 	'retrying jawnos-usage when the old session still holds the lock');
 like($services_src, qr/WAYLAND_DISPLAY XDG_CURRENT_DESKTOP XDG_SESSION_TYPE/,
 	'exporting the session type to systemd --user');
+like($services_src, qr/XDG_RUNTIME_DIR JAWNOS_COMPOSITOR_SOCKET/,
+	'along with the compositor socket path');
 like($services_src, qr/jawnos-session/, 'it starts the existing session script');
 like($services_src, qr/jawnos-wallpaper/, 'and the wallpaper helper');
 like($services_src, qr/jawnos-shell/, 'and the session bar');

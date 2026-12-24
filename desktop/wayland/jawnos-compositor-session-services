@@ -19,8 +19,8 @@ export XDG_CURRENT_DESKTOP=${XDG_CURRENT_DESKTOP:-jawnos}
 export XDG_SESSION_TYPE=wayland
 
 if [ "$DRY_RUN" = 1 ]; then
-	echo "dbus-update-activation-environment --systemd WAYLAND_DISPLAY XDG_CURRENT_DESKTOP XDG_SESSION_TYPE XDG_RUNTIME_DIR"
-	echo "systemctl --user import-environment WAYLAND_DISPLAY XDG_CURRENT_DESKTOP XDG_SESSION_TYPE XDG_RUNTIME_DIR"
+	echo "dbus-update-activation-environment --systemd WAYLAND_DISPLAY XDG_CURRENT_DESKTOP XDG_SESSION_TYPE XDG_RUNTIME_DIR JAWNOS_COMPOSITOR_SOCKET"
+	echo "systemctl --user import-environment WAYLAND_DISPLAY XDG_CURRENT_DESKTOP XDG_SESSION_TYPE XDG_RUNTIME_DIR JAWNOS_COMPOSITOR_SOCKET"
 	echo "$POLKIT"
 	echo "$JAWNOS_ROOT/desktop/wayland/jawnos-session"
 	echo "$JAWNOS_ROOT/desktop/jawnos-wallpaper"
@@ -36,12 +36,12 @@ fi
 if command -v dbus-update-activation-environment >/dev/null 2>&1; then
 	dbus-update-activation-environment --systemd \
 		WAYLAND_DISPLAY XDG_CURRENT_DESKTOP XDG_SESSION_TYPE \
-		XDG_RUNTIME_DIR 2>/dev/null || true
+		XDG_RUNTIME_DIR JAWNOS_COMPOSITOR_SOCKET 2>/dev/null || true
 fi
 if command -v systemctl >/dev/null 2>&1; then
 	systemctl --user import-environment \
 		WAYLAND_DISPLAY XDG_CURRENT_DESKTOP XDG_SESSION_TYPE \
-		XDG_RUNTIME_DIR 2>/dev/null || true
+		XDG_RUNTIME_DIR JAWNOS_COMPOSITOR_SOCKET 2>/dev/null || true
 fi
 
 pids=""

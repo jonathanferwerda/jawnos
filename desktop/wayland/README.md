@@ -92,7 +92,10 @@ Adjust the `~/jawnos` paths in `sway.conf` to wherever the tree lives on the box
 
 The JawnOS compositor session uses the same helpers with its own lock surface
 (`desktop/compositor/lock_ui.c`, built by `desktop/compositor/build-lock.sh`
-into `jawnos-lock-ui`). See `docs/jawnos-compositor-handoff.md` for the build,
+into `jawnos-lock-ui`). The session wrapper exports one
+`JAWNOS_COMPOSITOR_SOCKET` (default `$XDG_RUNTIME_DIR/jawnos-compositor.sock`)
+and the services script passes it to systemd --user, so every helper and unit
+uses the same compositor socket. See `docs/jawnos-compositor-handoff.md` for the build,
 IPC and session-lock contracts.
 
 ## The session bar (`jawnos-shell`)
