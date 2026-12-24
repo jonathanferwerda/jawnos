@@ -723,4 +723,15 @@ like(read_file("$root/docs/engine-a-compatibility.md"),
 	qr/HTML named entity breadth landed 2026-12-23/,
 	'and the acceptance plan records entity breadth');
 
- done_testing();
+ like(read_file("$crate/src/style.rs"), qr/pub enum BoxSizing/,
+	'box-sizing and min/max-height are modelled');
+like(read_file("$crate/src/layout.rs"),
+	qr/fn border_box_width_includes_padding_and_border/,
+	'border-box widths and height limits lay out');
+like($doc, qr/A3 box-sizing and height limits landed 2026-12-23/,
+	'and the design note records the sizing slice');
+like(read_file("$root/docs/engine-a-compatibility.md"),
+	qr/A3 box-sizing and height limits landed 2026-12-23/,
+	'and the acceptance plan records sizing');
+
+done_testing();

@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-24
 
+- v0.1.7034 - engine: jawn-web box-sizing and min/max-height
 - v0.1.7033 - engine: jawn-web A2 disabled legend, optgroup options and select index
 - v0.1.7032 - engine: jawn-web text ellipsize helper
 - v0.1.7031 - docs gate: require a doc update with a changed source path

@@ -61,6 +61,13 @@ pub enum AlignItems {
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum BoxSizing {
+    #[default]
+    ContentBox,
+    BorderBox,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Position {
     #[default]
     Static,
@@ -255,6 +262,12 @@ pub struct ComputedStyle {
     pub max_width: Option<Length>,
     /// Optional explicit content height in pixels.
     pub height: Option<i32>,
+    /// `width`/`height` counting only content (`content-box` default) or the
+    /// full padding+border box (`border-box`).
+    pub box_sizing: BoxSizing,
+    /// Minimum and maximum content heights in pixels.
+    pub min_height: Option<i32>,
+    pub max_height: Option<i32>,
     pub flex_direction: FlexDirection,
     /// Whether a row flex container breaks its items onto multiple lines.
     pub flex_wrap: FlexWrap,
@@ -313,6 +326,9 @@ impl ComputedStyle {
             min_width: None,
             max_width: None,
             height: None,
+            box_sizing: BoxSizing::ContentBox,
+            min_height: None,
+            max_height: None,
             flex_direction: FlexDirection::Row,
             flex_wrap: FlexWrap::NoWrap,
             justify_content: JustifyContent::FlexStart,
@@ -354,6 +370,9 @@ impl ComputedStyle {
             min_width: None,
             max_width: None,
             height: None,
+            box_sizing: BoxSizing::ContentBox,
+            min_height: None,
+            max_height: None,
             flex_direction: FlexDirection::Row,
             flex_wrap: FlexWrap::NoWrap,
             justify_content: JustifyContent::FlexStart,
@@ -748,6 +767,21 @@ fn apply_declaration(style: &mut ComputedStyle, declaration: &Declaration) {
         "height" => {
             if let Some(px) = parse_length(value) {
                 style.height = Some(px.max(0));
+            }
+        }
+        "box-sizing" => match value.to_ascii_lowercase().as_str() {
+            "border-box" => style.box_sizing = BoxSizing::BorderBox,
+            "content-box" => style.box_sizing = BoxSizing::ContentBox,
+            _ => {}
+        },
+        "min-height" => {
+            if let Some(px) = parse_length(value) {
+                style.min_height = Some(px.max(0));
+            }
+        }
+        "max-height" => {
+            if let Some(px) = parse_length(value) {
+                style.max_height = Some(px.max(0));
             }
         }
         "border" => {
@@ -1392,6 +1426,30 @@ mod tests {
 
     fn style_sheet_empty() -> StyleSheet {
         StyleSheet::default()
+    }
+
+    #[test]
+    fn parses_box_sizing_and_min_max_height() {
+        let sheet = StyleSheet::parse(
+            ".b { box-sizing: border-box; min-height: 12px; max-height: 40px } .c { box-sizing: content-box }",
+        );
+        let border = compute_style(
+            &el("div", &[("class", "b")]),
+            &[],
+            &ComputedStyle::initial(),
+            &sheet,
+        );
+        assert_eq!(border.box_sizing, BoxSizing::BorderBox);
+        assert_eq!(border.min_height, Some(12));
+        assert_eq!(border.max_height, Some(40));
+        let content = compute_style(
+            &el("div", &[("class", "c")]),
+            &[],
+            &ComputedStyle::initial(),
+            &sheet,
+        );
+        assert_eq!(content.box_sizing, BoxSizing::ContentBox);
+        assert_eq!(content.min_height, None);
     }
 
     #[test]

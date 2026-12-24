@@ -20,7 +20,7 @@ use crate::css::StyleSheet;
 use crate::html::{Document, Element, Node as HtmlNode};
 use crate::text::{self, TextEngine, TextPiece};
 use crate::style::{
-    compute_style, AlignItems, Clear, ComputedStyle, Display, Edges, FlexDirection, FlexWrap,
+    compute_style, AlignItems, BoxSizing, Clear, ComputedStyle, Display, Edges, FlexDirection, FlexWrap,
     FloatSide, GridTrack, JustifyContent, Length, Position,
 };
 
@@ -621,7 +621,14 @@ impl<'a> Layout<'a> {
         let box_y = y + margin.top;
         let outer_width = (available_width - margin.left - margin.right).max(0);
         let mut content_width = match style.width {
-            Some(width) => resolve_length(width, available_width),
+            Some(width) => {
+                let declared = resolve_length(width, available_width);
+                if style.box_sizing == BoxSizing::BorderBox {
+                    (declared - padding.left - padding.right - border.left - border.right).max(0)
+                } else {
+                    declared
+                }
+            }
             None => {
                 (outer_width - border.left - border.right - padding.left - padding.right).max(0)
             }
@@ -693,7 +700,13 @@ impl<'a> Layout<'a> {
                 &mut children,
             )
         };
-        let content_height = content_height.max(style.height.unwrap_or(0));
+        let mut content_height = content_height.max(style.height.unwrap_or(0));
+        if let Some(min_height) = style.min_height {
+            content_height = content_height.max(min_height);
+        }
+        if let Some(max_height) = style.max_height {
+            content_height = content_height.min(max_height);
+        }
         let box_height = border.top + padding.top + content_height + padding.bottom + border.bottom;
         if let Some(background) = style.background {
             if border_width > 0 && box_height > 0 {
@@ -2824,6 +2837,35 @@ mod tests {
         assert_eq!(frame.pixel(34, 17), Color::rgba(0, 0, 255, 255));
         assert_eq!(frame.pixel(28, 14), Color::WHITE);
         assert_eq!(frame.pixel(10, 20), Color::WHITE);
+    }
+
+    #[test]
+    fn border_box_width_includes_padding_and_border() {
+        let document = parse("<div class=\"b\"></div>");
+        let sheet = StyleSheet::parse(
+            ".b { box-sizing: border-box; width: 20px; padding: 3px; border: 2px solid #000000; background: #ff0000; }",
+        );
+        let frame = render_frame(&document, &sheet, 40, 30);
+        // Total border box is 20 wide: 2 border + 3 padding each side, 10 content.
+        assert_eq!(frame.pixel(0, 0), Color::rgba(0, 0, 0, 255));
+        assert_eq!(frame.pixel(19, 0), Color::rgba(0, 0, 0, 255));
+        assert_eq!(frame.pixel(20, 0), Color::WHITE);
+        assert_eq!(frame.pixel(5, 5), Color::rgba(255, 0, 0, 255));
+        assert_eq!(frame.pixel(14, 5), Color::rgba(255, 0, 0, 255));
+    }
+
+    #[test]
+    fn min_and_max_height_clamp_the_box() {
+        let document = parse("<div class=\"a\"></div><div class=\"b\"></div>");
+        let sheet = StyleSheet::parse(
+            ".a { height: 4px; min-height: 12px; background: #ff0000; } \
+             .b { height: 20px; max-height: 8px; background: #00ff00; }",
+        );
+        let frame = render_frame(&document, &sheet, 40, 40);
+        assert_eq!(frame.pixel(0, 11), Color::rgba(255, 0, 0, 255));
+        assert_eq!(frame.pixel(0, 12), Color::rgba(0, 255, 0, 255));
+        assert_eq!(frame.pixel(0, 19), Color::rgba(0, 255, 0, 255));
+        assert_eq!(frame.pixel(0, 20), Color::WHITE);
     }
 
     #[test]
