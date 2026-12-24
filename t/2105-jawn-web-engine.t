@@ -643,6 +643,8 @@ SKIP: {
 		'the IndexedDB host function test ran');
 	like($out, qr/page_indexeddb_round_trips_through_the_page_api/,
 		'the page IndexedDB test ran');
+	like($out, qr/handshake_negotiates_a_requested_subprotocol/,
+		'the WebSocket subprotocol tests ran');
 }
 
 SKIP: {
@@ -722,6 +724,12 @@ like($doc, qr/HTML named entity breadth landed 2026-12-23/,
 like(read_file("$root/docs/engine-a-compatibility.md"),
 	qr/HTML named entity breadth landed 2026-12-23/,
 	'and the acceptance plan records entity breadth');
+# WebSocket subprotocol and close reason slice.
+like($doc, qr/WebSocket subprotocols and close reason landed 2026-12-23/,
+	'and records the WebSocket subprotocol slice');
+like(read_file("$root/docs/engine-a-compatibility.md"),
+	qr/WebSocket subprotocols and close reason landed 2026-12-23/,
+	'and records the WebSocket subprotocol slice');
 
  like(read_file("$crate/src/style.rs"), qr/pub enum BoxSizing/,
 	'box-sizing and min/max-height are modelled');

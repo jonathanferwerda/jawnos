@@ -797,6 +797,19 @@ channel) remain.
   `Upgrade`, `Connection` or `Sec-WebSocket-Key`. Tests: the crate's
   `handshake_headers_carry_page_origin_and_cookies` and
   `t/2105-jawn-web-engine.t`.
+- **A5 WebSocket subprotocols and close reason landed 2026-12-23:**
+  `Sec-WebSocket-Protocol` is accepted from the page
+  (`new WebSocket(url, protocols)`), token-validated in
+  `handshake_request_with_headers`, offered by the hub and selected by the
+  server; `WebSocket::protocol`/`WebSocketHub::protocol` and
+  `__jawn_ws_protocol` expose the negotiated protocol (the shim sets
+  `ws.protocol` on `open` and rejects an unrequested server choice). Close
+  frames carry their reason through `parse_close_reason`, `close_reason` on the
+  socket/hub and the JS `CloseEvent.reason`. Tests: the crate's
+  `handshake_negotiates_a_requested_subprotocol`,
+  `close_reason_parses_from_the_close_frame`,
+  `hub_negotiates_subprotocol_and_delivers_the_close_reason` and
+  `t/2105-jawn-web-engine.t`.
 - **A2 DOM + events started 2026-12-23:** `src/dom.rs` turns the parsed tree
   into a live arena DOM (`NodeId` handles, parent/child links,
   `append_child`/`insert_before`/`replace_child`/`remove_child`, attribute
@@ -1238,7 +1251,7 @@ channel) remain.
   backend (V8 optional; `jawnjs` is the long-term own runtime), CSS
   breadth,
   form control layout/focus/IME,
-  WebSocket host transports/cookies, the async IndexedDB API shim,
+  the async IndexedDB API shim,
   media/canvas/WebAudio, RTC/capture, WebAuthn and the Android host/bridges.
 - Keep the reference engines (Servo, WPE WebKit, WebKitGTK, Qt WebEngine,
   Android WebView) as measured oracles and fallbacks for matrix rows; their

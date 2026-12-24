@@ -293,6 +293,10 @@ is green; their builds are comparisons, not the base.
    `Origin` and matching `Cookie` header (HttpOnly included; `wss://` matches
    Secure cookies) on every handshake; extra headers allow only `Origin` and
    `Cookie` so page values cannot replace the handshake fields.
+   **A5 WebSocket subprotocols and close reason landed 2026-12-23:** the page
+   `Sec-WebSocket-Protocol` list is token-validated and offered on the
+   handshake, the server's choice is validated and exposed as `ws.protocol`,
+   and Close-frame reasons reach `CloseEvent.reason`.
    **SpiderMonkey backend landed 2026-12-23:** opt-in feature `spidermonkey`
    links system SpiderMonkey 128 through `c/spidermonkey_shim.cpp` (`build.rs`;
    `MOZJS_INCLUDE_DIR`/`MOZJS_LIB_DIR`), with eval, host callbacks, global calls
@@ -382,7 +386,7 @@ is green; their builds are comparisons, not the base.
    hardening the SpiderMonkey backend (V8 optional;
    `jawnjs` long-term, locked 2026-12-23); CSS
    breadth,
-   form control layout/focus/IME; WebSocket host transports/cookies;
+   form control layout/focus/IME;
    the async IndexedDB API shim; media/canvas/WebAudio; RTC/capture; WebAuthn;
    Android host and bridges.
 3. **Reference oracle builds.** Keep a Servo/WPE WebKit/WebKitGTK/Qt WebEngine/

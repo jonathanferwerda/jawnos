@@ -26,8 +26,22 @@ use crate::storage::{parse_origin, CookieJar};
 /// functions.
 pub const WEBSOCKET_SHIM_JS: &str = r#"
 (function () {
-  function WebSocket(url) {
+  function WebSocket(url, protocols) {
+    if (protocols !== undefined && typeof protocols !== 'string' && !Array.isArray(protocols)) {
+      throw new Error('WebSocket protocols must be a string or an array');
+    }
+    var list = protocols === undefined ? [] : (Array.isArray(protocols) ? protocols : [protocols]);
+    var seen = {};
+    var clean = [];
+    for (var i = 0; i < list.length; i++) {
+      var item = String(list[i]).trim();
+      if (!/^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/.test(item)) {
+        throw new Error('invalid WebSocket subprotocol: ' + item);
+      }
+      if (!seen[item]) { seen[item] = true; clean.push(item); }
+    }
     this.url = String(url);
+    this.protocol = "";
     this.readyState = 0;
     this.bufferedAmount = 0;
     this.onopen = null;
@@ -35,7 +49,7 @@ pub const WEBSOCKET_SHIM_JS: &str = r#"
     this.onclose = null;
     this.onerror = null;
     this._listeners = {};
-    this._id = __jawn_ws_open(this.url);
+    this._id = __jawn_ws_open(this.url, clean.join(','));
     var self = this;
     var name = "__jawn_ws_cb_" + this._id;
     globalThis[name] = function (type, data) {
@@ -50,7 +64,7 @@ pub const WEBSOCKET_SHIM_JS: &str = r#"
         var event = {
           type: "close",
           code: code === 0 ? 1006 : code,
-          reason: "",
+          reason: data === null || data === undefined ? "" : String(data),
           wasClean: code > 0,
           target: self,
           currentTarget: self
@@ -68,6 +82,10 @@ pub const WEBSOCKET_SHIM_JS: &str = r#"
           currentTarget: self
         });
         return;
+      }
+      if (type === "open") {
+        var selected = __jawn_ws_protocol(self._id);
+        self.protocol = selected === null || selected === undefined ? "" : String(selected);
       }
       self._fire(type, { type: type, target: self, currentTarget: self });
     };
@@ -406,6 +424,22 @@ pub fn parse_close_code(payload: &[u8]) -> Option<u16> {
     }
 }
 
+/// The reason text from a Close frame payload (empty when absent).
+pub fn parse_close_reason(payload: &[u8]) -> String {
+    if payload.len() <= 2 {
+        return String::new();
+    }
+    String::from_utf8_lossy(&payload[2..]).into_owned()
+}
+
+/// An HTTP token (`Sec-WebSocket-Protocol` members follow this grammar).
+fn is_token(value: &str) -> bool {
+    !value.is_empty()
+        && value
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || b"!#$%&'*+-.^_`|~".contains(&byte))
+}
+
 /// Build a Close frame payload for a code and reason (capped at 123 bytes).
 pub fn close_payload(code: u16, reason: &str) -> Vec<u8> {
     let mut payload = code.to_be_bytes().to_vec();
@@ -574,10 +608,11 @@ pub fn handshake_request(ws_url: &str, client_key: &str) -> Result<HttpRequest, 
     handshake_request_with_headers(ws_url, client_key, &HeaderMap::new())
 }
 
-/// Build the Upgrade request with extra handshake headers (the page `Origin`
-/// and the matching `Cookie` header). Only `Origin` and `Cookie` are accepted
-/// from `extra`, so page-controlled headers cannot replace the WebSocket
-/// handshake fields (`Upgrade`, `Connection`, `Sec-WebSocket-Key`).
+/// Build the Upgrade request with extra handshake headers (the page `Origin`,
+/// the matching `Cookie` header and requested `Sec-WebSocket-Protocol` list).
+/// Only those three are accepted from `extra`, so page-controlled headers
+/// cannot replace the WebSocket handshake fields (`Upgrade`, `Connection`,
+/// `Sec-WebSocket-Key`).
 pub fn handshake_request_with_headers(
     ws_url: &str,
     client_key: &str,
@@ -609,6 +644,15 @@ pub fn handshake_request_with_headers(
             headers.insert("Origin", value);
         } else if name.eq_ignore_ascii_case("cookie") && !value.is_empty() {
             headers.insert("Cookie", value);
+        } else if name.eq_ignore_ascii_case("sec-websocket-protocol") {
+            let protocols: Vec<&str> = value
+                .split(',')
+                .map(str::trim)
+                .filter(|item| !item.is_empty())
+                .collect();
+            if !protocols.is_empty() && protocols.len() <= 16 && protocols.iter().all(|p| is_token(p)) {
+                headers.insert("Sec-WebSocket-Protocol", &protocols.join(", "));
+            }
         }
     }
     Ok(HttpRequest {
@@ -744,6 +788,9 @@ pub struct WebSocket {
     assembler: MessageAssembler,
     state: WebSocketState,
     close_code: Option<u16>,
+    close_reason: String,
+    /// The subprotocol the server selected during the handshake, if any.
+    protocol: Option<String>,
 }
 
 impl WebSocket {
@@ -782,6 +829,17 @@ impl WebSocket {
         extra: &HeaderMap,
     ) -> Result<WebSocket, WebSocketError> {
         let request = handshake_request_with_headers(url, key, extra)?;
+        let requested: Vec<String> = request
+            .headers
+            .get("sec-websocket-protocol")
+            .map(|value| {
+                value
+                    .split(',')
+                    .map(|item| item.trim().to_string())
+                    .filter(|item| !item.is_empty())
+                    .collect()
+            })
+            .unwrap_or_default();
         let wire = request.to_http1().map_err(WebSocketError::from)?;
         stream.write_all(&wire)?;
         stream.flush()?;
@@ -793,6 +851,17 @@ impl WebSocket {
                 let response = HttpResponse::parse_http1(&buffer[..head_end], url)
                     .map_err(WebSocketError::from)?;
                 validate_handshake(&response, key)?;
+                let selected = response
+                    .header("sec-websocket-protocol")
+                    .map(|value| value.trim().to_string())
+                    .filter(|value| !value.is_empty());
+                if let Some(selected) = &selected {
+                    if !requested.iter().any(|protocol| protocol == selected) {
+                        return Err(WebSocketError::Protocol(format!(
+                            "server selected unrequested subprotocol {selected:?}"
+                        )));
+                    }
+                }
                 let leftover = buffer[head_end..].to_vec();
                 return Ok(WebSocket {
                     stream,
@@ -800,6 +869,8 @@ impl WebSocket {
                     assembler: MessageAssembler::new(),
                     state: WebSocketState::Open,
                     close_code: None,
+                    close_reason: String::new(),
+                    protocol: selected,
                 });
             }
             let read = stream.read(&mut temporary)?;
@@ -828,6 +899,15 @@ impl WebSocket {
 
     pub fn close_code(&self) -> Option<u16> {
         self.close_code
+    }
+
+    pub fn close_reason(&self) -> &str {
+        &self.close_reason
+    }
+
+    /// The subprotocol the server selected during the handshake, if any.
+    pub fn protocol(&self) -> Option<&str> {
+        self.protocol.as_deref()
     }
 
     pub fn send_text(&mut self, text: &str) -> Result<(), WebSocketError> {
@@ -891,6 +971,7 @@ impl WebSocket {
                 match frame.opcode {
                     OpCode::Close => {
                         self.close_code = parse_close_code(&frame.payload);
+                        self.close_reason = parse_close_reason(&frame.payload);
                         if self.state == WebSocketState::Open {
                             let _ = self.send_frame(OpCode::Close, frame.payload);
                         }
@@ -928,6 +1009,7 @@ impl WebSocket {
                 match frame.opcode {
                     OpCode::Close => {
                         self.close_code = parse_close_code(&frame.payload);
+                        self.close_reason = parse_close_reason(&frame.payload);
                         if self.state == WebSocketState::Open {
                             let _ = self.send_frame(OpCode::Close, frame.payload);
                         }
@@ -1149,6 +1231,7 @@ fn handshake_extra_headers(
     cookies: Option<&CookieJar>,
     ws_url: &str,
     now: u64,
+    protocols: &[String],
 ) -> HeaderMap {
     let mut headers = HeaderMap::new();
     if let Some(origin) = page_origin_header(page_url) {
@@ -1161,6 +1244,14 @@ fn handshake_extra_headers(
                 headers.insert("Cookie", &cookie);
             }
         }
+    }
+    let offered: Vec<&str> = protocols
+        .iter()
+        .map(|protocol| protocol.as_str())
+        .filter(|protocol| is_token(protocol))
+        .collect();
+    if !offered.is_empty() {
+        headers.insert("Sec-WebSocket-Protocol", &offered.join(", "));
     }
     headers
 }
@@ -1202,6 +1293,9 @@ struct WsConnection {
     handler: Option<String>,
     error: Option<String>,
     close_code: Option<u16>,
+    close_reason: String,
+    protocols: Vec<String>,
+    protocol: Option<String>,
     events: VecDeque<(String, String)>,
 }
 
@@ -1270,6 +1364,19 @@ impl WebSocketHub {
     }
 
     pub fn create(&self, url: &str) -> u32 {
+        self.create_with_protocols(url, &[])
+    }
+
+    /// Create a connection requesting `protocols` (`Sec-WebSocket-Protocol`).
+    /// Invalid tokens are dropped; the server's selected protocol is exposed
+    /// by `protocol(id)` after the handshake.
+    pub fn create_with_protocols(&self, url: &str, protocols: &[String]) -> u32 {
+        let protocols: Vec<String> = protocols
+            .iter()
+            .map(|protocol| protocol.trim().to_string())
+            .filter(|protocol| is_token(protocol))
+            .take(16)
+            .collect();
         let mut state = self.lock();
         let url = resolve_websocket_url(state.page_url.as_deref(), url);
         let id = state.next_id;
@@ -1283,6 +1390,9 @@ impl WebSocketHub {
                 handler: None,
                 error: None,
                 close_code: None,
+                close_reason: String::new(),
+                protocols,
+                protocol: None,
                 events: VecDeque::new(),
             },
         );
@@ -1334,6 +1444,14 @@ impl WebSocketHub {
         self.lock().connections.remove(&id);
     }
 
+    pub fn close_reason(&self, id: u32) -> String {
+        self.lock()
+            .connections
+            .get(&id)
+            .map(|connection| connection.close_reason.clone())
+            .unwrap_or_default()
+    }
+
     pub fn ready_state(&self, id: u32) -> WebSocketState {
         self.lock()
             .connections
@@ -1347,6 +1465,14 @@ impl WebSocketHub {
             .get(&id)
             .and_then(|connection| connection.close_code)
             .unwrap_or(0)
+    }
+
+    /// The subprotocol the server selected for this connection, if any.
+    pub fn protocol(&self, id: u32) -> Option<String> {
+        self.lock()
+            .connections
+            .get(&id)
+            .and_then(|connection| connection.protocol.clone())
     }
 
     pub fn error(&self, id: u32) -> Option<String> {
@@ -1368,14 +1494,14 @@ impl WebSocketHub {
             let mut state = self.lock();
             let ids: Vec<u32> = state.connections.keys().copied().collect();
             for id in ids {
-                let connect_url = match state.connections.get(&id) {
+                let (connect_url, protocols) = match state.connections.get(&id) {
                     Some(connection)
                         if connection.socket.is_none()
                             && connection.state == WebSocketState::Connecting =>
                     {
-                        Some(connection.url.clone())
+                        (Some(connection.url.clone()), connection.protocols.clone())
                     }
-                    _ => None,
+                    _ => (None, Vec::new()),
                 };
                 if let Some(url) = connect_url {
                     let extra = handshake_extra_headers(
@@ -1383,12 +1509,14 @@ impl WebSocketHub {
                         state.cookies.as_ref(),
                         &url,
                         now_seconds(),
+                        &protocols,
                     );
                     let result = (state.connector)(&url, &extra);
                     if let Some(connection) = state.connections.get_mut(&id) {
                         match result {
                             Ok(mut socket) => {
                                 let _ = socket.set_nonblocking();
+                                connection.protocol = socket.protocol().map(str::to_string);
                                 connection.socket = Some(socket);
                                 connection.state = WebSocketState::Open;
                                 connection
@@ -1417,6 +1545,7 @@ impl WebSocketHub {
                     let mut pending: Vec<(String, String)> = Vec::new();
                     let mut closed = false;
                     let mut close_code: Option<u16> = None;
+                    let mut close_reason: Option<String> = None;
                     let mut error_text = None;
                     if let Some(socket) = connection.socket.as_mut() {
                         for _ in 0..16 {
@@ -1432,8 +1561,10 @@ impl WebSocketHub {
                                 }
                                 Ok(WebSocketPoll::Closed) => {
                                     close_code = socket.close_code();
+                                    let reason = socket.close_reason().to_string();
+                                    close_reason = Some(reason.clone());
                                     closed = true;
-                                    pending.push(("close".to_string(), String::new()));
+                                    pending.push(("close".to_string(), reason));
                                     break;
                                 }
                                 Ok(WebSocketPoll::Pending) => break,
@@ -1449,6 +1580,9 @@ impl WebSocketHub {
                     }
                     if let Some(code) = close_code {
                         connection.close_code = Some(code);
+                    }
+                    if let Some(reason) = close_reason {
+                        connection.close_reason = reason;
                     }
                     if let Some(error) = error_text {
                         connection.error = Some(error);
@@ -1497,7 +1631,26 @@ impl WebSocketHub {
                     .first()
                     .and_then(JsValue::as_str)
                     .ok_or_else(|| JsError::new("WebSocket URL must be a string"))?;
-                Ok(JsValue::Number(hub.create(url) as f64))
+                let offered = args.get(1).and_then(JsValue::as_str).unwrap_or("");
+                let protocols: Vec<String> = offered
+                    .split(',')
+                    .map(|protocol| protocol.trim().to_string())
+                    .filter(|protocol| !protocol.is_empty())
+                    .collect();
+                Ok(JsValue::Number(
+                    hub.create_with_protocols(url, &protocols) as f64,
+                ))
+            }),
+        )?;
+        let hub = self.clone();
+        runtime.define_host_function(
+            "__jawn_ws_protocol",
+            Box::new(move |args| {
+                let id = ws_id_arg(args.first())?;
+                Ok(match hub.protocol(id) {
+                    Some(protocol) => JsValue::String(protocol),
+                    None => JsValue::Null,
+                })
             }),
         )?;
         let hub = self.clone();
@@ -2110,5 +2263,139 @@ mod tests {
         let message = client.recv_message().unwrap().unwrap();
         assert_eq!(message, WebSocketMessage::Text("echo me".to_string()));
         server.join().unwrap();
+    }
+
+    #[test]
+    fn handshake_negotiates_a_requested_subprotocol() {
+        let key = "dGhlIHNhbXBsZSBub25jZQ==";
+        let accept = accept_key(key);
+        let response_with = |protocol: &str| {
+            format!(
+                "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: {accept}\r\nSec-WebSocket-Protocol: {protocol}\r\n\r\n"
+            )
+        };
+        let extra = || {
+            let mut headers = HeaderMap::new();
+            headers.insert("Sec-WebSocket-Protocol", "chat, superchat");
+            headers
+        };
+        let request =
+            handshake_request_with_headers("ws://example.com/ws", key, &extra()).unwrap();
+        assert_eq!(
+            request.headers.get("sec-websocket-protocol"),
+            Some("chat, superchat")
+        );
+        // Invalid protocol tokens drop the header so nothing injects.
+        let mut bad = HeaderMap::new();
+        bad.insert("Sec-WebSocket-Protocol", "chat, bad token");
+        let request = handshake_request_with_headers("ws://example.com/ws", key, &bad).unwrap();
+        assert_eq!(request.headers.get("sec-websocket-protocol"), None);
+
+        let stream = MemoryStream::new();
+        stream.feed(response_with("chat").as_bytes());
+        let socket = WebSocket::handshake_with_key_and_headers(
+            Box::new(stream.clone()),
+            "ws://example.com/ws",
+            key,
+            &extra(),
+        )
+        .unwrap();
+        assert_eq!(socket.protocol(), Some("chat"));
+
+        let stream = MemoryStream::new();
+        stream.feed(response_with("other").as_bytes());
+        let error = match WebSocket::handshake_with_key_and_headers(
+            Box::new(stream.clone()),
+            "ws://example.com/ws",
+            key,
+            &extra(),
+        ) {
+            Ok(_) => panic!("an unrequested subprotocol must be rejected"),
+            Err(error) => error,
+        };
+        assert!(
+            error.to_string().contains("unrequested subprotocol"),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn close_reason_parses_from_the_close_frame() {
+        let payload = close_payload(1000, "bye now");
+        assert_eq!(parse_close_code(&payload), Some(1000));
+        assert_eq!(parse_close_reason(&payload), "bye now");
+        assert_eq!(parse_close_reason(&payload[..1]), "");
+        assert_eq!(parse_close_reason(&[]), "");
+    }
+
+    #[test]
+    fn hub_negotiates_subprotocol_and_delivers_the_close_reason() {
+        let key = "dGhlIHNhbXBsZSBub25jZQ==";
+        let accept = accept_key(key);
+        let seen = Arc::new(Mutex::new(Vec::<String>::new()));
+        let captured = seen.clone();
+        let hub = WebSocketHub::with_headers_connector(move |_url, headers| {
+            captured.lock().unwrap().push(
+                headers
+                    .get("sec-websocket-protocol")
+                    .unwrap_or("")
+                    .to_string(),
+            );
+            let stream = MemoryStream::new();
+            let mut incoming = format!(
+                "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: {accept}\r\nSec-WebSocket-Protocol: chat\r\n\r\n"
+            )
+            .into_bytes();
+            incoming.extend_from_slice(
+                &Frame {
+                    fin: true,
+                    opcode: OpCode::Close,
+                    payload: close_payload(1000, "bye"),
+                }
+                .encode(None),
+            );
+            stream.feed(&incoming);
+            WebSocket::handshake_with_key_and_headers(
+                Box::new(stream.clone()),
+                "ws://example.com/ws",
+                key,
+                headers,
+            )
+        });
+        let id = hub.create_with_protocols("ws://example.com/ws", &["chat".to_string()]);
+        let mut runtime = RecordingRuntime::new();
+        let events = Arc::new(Mutex::new(Vec::<(String, String)>::new()));
+        let captured_events = events.clone();
+        runtime
+            .define_host_function(
+                "ws_probe",
+                Box::new(move |args| {
+                    let event = args
+                        .first()
+                        .and_then(JsValue::as_str)
+                        .unwrap_or("")
+                        .to_string();
+                    let data = args
+                        .get(1)
+                        .and_then(JsValue::as_str)
+                        .unwrap_or("")
+                        .to_string();
+                    captured_events.lock().unwrap().push((event, data));
+                    Ok(JsValue::Undefined)
+                }),
+            )
+            .unwrap();
+        hub.set_handler(id, "ws_probe");
+        hub.pump(&mut runtime, 16).unwrap();
+        assert_eq!(seen.lock().unwrap().clone(), vec!["chat".to_string()]);
+        assert_eq!(hub.protocol(id), Some("chat".to_string()));
+        assert_eq!(hub.close_reason(id), "bye");
+        let events = events.lock().unwrap().clone();
+        assert!(
+            events
+                .iter()
+                .any(|(event, data)| event == "close" && data == "bye"),
+            "{events:?}"
+        );
     }
 }

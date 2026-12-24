@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-24
 
+- v0.1.7037 - engine: jawn-web WebSocket subprotocols and close reason
 - v0.1.7036 - stage: delete runs and configurable run retention
 - v0.1.7035 - compositor: float clamp and edge resize, Sway pointer extras, PPM maxval scaling and session display lookup
 - v0.1.7034 - engine: jawn-web box-sizing and min/max-height
