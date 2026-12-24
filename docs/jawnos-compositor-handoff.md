@@ -133,6 +133,10 @@ Commands (text lines):
   fixed mode, else a custom mode), then re-lay out layers, the usable area and
   the background; `{"ok":true,"name":"HDMI-1","mode":"1366x768"}`. A bad
   mode or unknown output is `{"ok":false,"error":"..."}`.
+- `output <name> scale <S>` — set one output's scale factor (0.5..4) at
+  runtime and re-lay out layers, the usable area and the background;
+  `{"ok":true,"name":"HDMI-1","scale":1.50}`. A bad scale or unknown output
+  is `{"ok":false,"error":"..."}`.
 - `output <name> enable|disable` — enable or disable one output at runtime;
   enabling commits the output and attaches its scene output/layout entry
   (at the configured position when present), disabling detaches both and
@@ -173,9 +177,9 @@ trees. `screenshot` includes the background rect.
 `PAGE_APPS` and `TASKBAR_SKIP_APPS` as before; `action()` whitelist is
 `focus`, `close`, `fullscreen`, `floating`; `switch_desk()` accepts numeric
 desk ids only for the compositor. `page_surface_app_id(window_id)` builds the
-`jawnos-window:` app_id a content surface advertises; `outputs()` and
-`output_mode(name, width, height)` wrap the display-mode commands and
-`jawnos-compositor-ctl` exposes the same pair for scripts.
+`jawnos-window:` app_id a content surface advertises; `outputs()`,
+`output_mode(name, width, height)` and `output_scale(name, scale)` wrap the
+display-mode commands and `jawnos-compositor-ctl` exposes the same set for scripts.
 
 ### Screen capture and portal
 

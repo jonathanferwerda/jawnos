@@ -166,10 +166,15 @@ like($ipc_h, qr/bool \(\*output_mode\)\(void \*data, const char \*name, int widt
 	'and sets an output mode');
 like($ipc_h, qr/bool \(\*output_enable\)\(void \*data, const char \*name, bool enabled,/,
 	'and enables or disables an output');
+like($ipc_h, qr/bool \(\*output_scale\)\(void \*data, const char \*name, double scale,/,
+	'and sets an output scale');
 like($ipc_c, qr/strcmp\(cmd, "outputs"\) == 0/, 'outputs is a command');
 like($ipc_c, qr/strcmp\(cmd, "output"\) == 0/, 'output is a command');
 like($ipc_c, qr/usage: output <name> mode <WxH>/, 'output documents its grammar');
 like($ipc_c, qr/\| output <name> enable\|disable/, 'and the enable/disable form');
+like($ipc_c, qr/strcmp\(tokens\[2\], "scale"\) == 0/,
+	'output also takes a scale factor');
+like($ipc_c, qr/bad scale \(want 0\.5\.\.4\)/, 'with a 0.5..4 range check');
 like($ipc_c, qr/parse_mode_wh\(tokens\[3\], &w, &h\)/, 'and validates the WxH mode');
 like($ipc_c, qr/\\"mode_width\\":%d/, 'outputs reports the current mode');
 like($ipc_c, qr/\\"modes\\":\[/, 'and the offered modes');
@@ -178,18 +183,24 @@ like($main_c, qr/static bool ipc_output_mode_cb\(void \*data, const char \*name,
 	'and sets one output mode');
 like($main_c, qr/static bool ipc_output_enable_cb\(void \*data, const char \*name,/,
 	'and enables or disables one output');
+like($main_c, qr/static bool ipc_output_scale_cb\(void \*data, const char \*name, double scale,/,
+	'and sets one output scale');
 like($main_c, qr/wlr_output_state_set_custom_mode\(&state, width, height, 0\)/,
 	'with a custom mode fallback');
 like($main_c, qr/\.outputs = ipc_outputs_cb,/, 'the outputs callback is registered');
 like($main_c, qr/\.output_mode = ipc_output_mode_cb,/, 'and the output-mode callback');
 like($main_c, qr/\.output_enable = ipc_output_enable_cb,/, 'and the output-enable callback');
+like($main_c, qr/\.output_scale = ipc_output_scale_cb,/, 'and the output-scale callback');
 like($client, qr/^def outputs\(path=None\):/m, 'the client lists outputs');
 like($client, qr/^def output_mode\(name, width, height, path=None, timeout=2\.0\):/m,
 	'and sets an output mode');
 like($client, qr/^def output_enable\(name, enabled, path=None, timeout=2\.0\):/m,
 	'and enables or disables one');
+like($client, qr/^def output_scale\(name, scale, path=None, timeout=2\.0\):/m,
+	'and sets an output scale');
 like($ctl_py, qr/sub\.add_parser\("outputs"/, 'compositor-ctl prints outputs');
 like($ctl_py, qr/sub\.add_parser\("output"/, 'and sets an output mode');
+like($ctl_py, qr/def parse_scale\(text\):/, 'and parses a scale factor');
 like($display, qr/COMPOSITOR_SOCKET=/, 'jawnos-display finds the compositor socket');
 like($display, qr/^compositor_once\(\) \{/m, 'and configures outputs through the compositor');
 like($display, qr/^compositor_enable_output\(\) \{/m,

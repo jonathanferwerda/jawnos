@@ -2538,6 +2538,38 @@ static bool ipc_output_mode_cb(void *data, const char *name, int width,
 	return true;
 }
 
+static bool ipc_output_scale_cb(void *data, const char *name, double scale,
+		double *applied_scale, char *err, size_t errlen) {
+	struct jw_server *server = data;
+	struct jw_output *output = name != NULL
+		? output_by_name(server, name) : NULL;
+	if (output == NULL) {
+		snprintf(err, errlen, "no such output");
+		return false;
+	}
+	if (!(scale >= 0.5 && scale <= 4.0)) {
+		snprintf(err, errlen, "bad scale (want 0.5..4)");
+		return false;
+	}
+	struct wlr_output *wlr_output = output->wlr_output;
+	struct wlr_output_state state;
+	wlr_output_state_init(&state);
+	wlr_output_state_set_scale(&state, scale);
+	if (!wlr_output_commit_state(wlr_output, &state)) {
+		wlr_output_state_finish(&state);
+		snprintf(err, errlen, "could not set scale %.2f", scale);
+		return false;
+	}
+	wlr_output_state_finish(&state);
+	wlr_log(WLR_INFO, "output %s scale %.2f", wlr_output->name,
+		wlr_output->scale);
+	if (applied_scale != NULL) {
+		*applied_scale = wlr_output->scale;
+	}
+	output_relayout(server);
+	return true;
+}
+
 static bool ipc_output_enable_cb(void *data, const char *name,
 		bool enabled, char *err, size_t errlen) {
 	struct jw_server *server = data;
@@ -2869,6 +2901,7 @@ static void ipc_start(struct jw_server *server) {
 		.page_snapshot = ipc_page_snapshot_cb,
 		.outputs = ipc_outputs_cb,
 		.output_mode = ipc_output_mode_cb,
+		.output_scale = ipc_output_scale_cb,
 		.output_enable = ipc_output_enable_cb,
 	};
 	server->ipc = jw_ipc_create(server->wl_display, &server->wm, &ops,

@@ -394,6 +394,26 @@ def output_mode(name, width, height, path=None, timeout=2.0):
             "mode": str(res.get("mode") or "%dx%d" % (w, h))}
 
 
+def output_scale(name, scale, path=None, timeout=2.0):
+    """Set one output's scale factor (0.5..4) over the compositor IPC."""
+    ident = str(name or "").strip()
+    if not ident or any(ch.isspace() for ch in ident):
+        return {"ok": False, "error": "bad output"}
+    try:
+        value = float(scale)
+    except (TypeError, ValueError):
+        return {"ok": False, "error": "bad scale"}
+    if not (value >= 0.5 and value <= 4.0):
+        return {"ok": False, "error": "bad scale"}
+    res = request("output %s scale %g" % (ident, value), timeout=timeout,
+                  path=path)
+    if not res.get("ok"):
+        return {"ok": False,
+                "error": res.get("error") or "could not set the scale"}
+    return {"ok": True, "name": ident,
+            "scale": _float(res.get("scale"), value)}
+
+
 def dpms(on, path=None, timeout=2.0):
     """Turn the compositor's outputs on (True) or off (False)."""
     if not isinstance(on, bool):

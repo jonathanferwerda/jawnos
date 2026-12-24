@@ -613,6 +613,45 @@ class OutputTests(unittest.TestCase):
         self.assertEqual(compositor_ipc.output_enable("HDMI 1", True)["error"],
                          "bad output")
 
+    def test_output_scale_sends_name_and_scale(self):
+        fake = FakeCompositor([
+            {"ok": True, "name": "HDMI-1", "scale": 1.5},
+            {"ok": True, "name": "HDMI-1", "scale": 2.0},
+        ])
+        out = io.StringIO()
+        try:
+            res = compositor_ipc.output_scale("HDMI-1", 1.5,
+                                              path=fake.path)
+            self.assertTrue(res["ok"])
+            self.assertAlmostEqual(res["scale"], 1.5)
+            with mock.patch("sys.stdout", out):
+                self.assertEqual(compositor_ctl.main([
+                    "output", "HDMI-1", "scale", "2",
+                    "--socket", fake.path]), 0)
+            self.assertEqual(fake.requests, [
+                "output HDMI-1 scale 1.5",
+                "output HDMI-1 scale 2",
+            ])
+            self.assertIn("HDMI-1 scale 2", out.getvalue())
+        finally:
+            fake.close()
+        self.assertEqual(compositor_ipc.output_scale("", 1.5)["error"],
+                         "bad output")
+        self.assertEqual(compositor_ipc.output_scale("HDMI 1", 1.5)["error"],
+                         "bad output")
+        self.assertEqual(compositor_ipc.output_scale("HDMI-1", 0.4)["error"],
+                         "bad scale")
+        self.assertEqual(compositor_ipc.output_scale("HDMI-1", 9)["error"],
+                         "bad scale")
+        self.assertEqual(compositor_ipc.output_scale("HDMI-1", "x")["error"],
+                         "bad scale")
+        self.assertEqual(compositor_ctl.main([
+            "output", "HDMI-1", "scale", "bad", "--socket",
+            "/nonexistent/x.sock"]), 2)
+        self.assertEqual(compositor_ctl.parse_scale("1.5"), 1.5)
+        self.assertIsNone(compositor_ctl.parse_scale("bad"))
+        self.assertIsNone(compositor_ctl.parse_scale("9"))
+
     def test_compositor_ctl_outputs_json_and_output_main(self):
         fake = FakeCompositor([
             {"ok": True, "outputs": [

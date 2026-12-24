@@ -125,7 +125,7 @@ and input resets idle.
   wallpaper, shell, usage, idle, polkit).
 - The window socket (see `ipc.h`) serves `list`/`status`, `focus`, `close`,
   `fullscreen`, `floating`, `minimize`, `move`, `desk`, `cycle`, `snapshot`,
-  `screenshot`, `dpms`, `outputs`, `output <name> mode <WxH>`, `background`,
+  `screenshot`, `dpms`, `outputs`, `output <name> mode <WxH>`, `output <name> scale <S>`, `background`,
   `page-windows clear`, `page-window`, `page-focus` and `page-snapshot` as
   one-line JSON. `desktop/jawnos_desktop/compositor_ipc.py` is the shared
   client; `native_windows.py` and the Guide's `scripts/desktop_x11.pl` use it
@@ -136,9 +136,10 @@ and input resets idle.
   else custom; scale 0.5..4; `position` places the output in the layout, else
   auto; a disabled output is neither enabled nor placed and gives its usable
   area back). `outputs` lists the layout box, current mode, scale and offered
-  modes; `output <name> mode <WxH>` / `output <name> enable|disable` change it
-  at runtime and re-lay out layers, the usable area and the background.
-  `jawnos-display` uses that pair on the compositor session
+  modes; `output <name> mode <WxH>` / `output <name> scale <S>` /
+  `output <name> enable|disable` change it at runtime and re-lay out layers,
+  the usable area and the background. `jawnos-display` uses the mode/enable
+  pair on the compositor session
   (`jawnos-compositor-ctl outputs [--json]` / `output <name> mode <WxH>` /
   `output <name> enable|disable`).
 - `background plain <#RRGGBB>` or `background image <ppm> [<#RRGGBB>]` sets

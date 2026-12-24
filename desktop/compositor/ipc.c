@@ -389,8 +389,31 @@ static void handle_request(struct jw_ipc *ipc, char *line, struct sbuf *sb) {
 				enabled ? "true" : "false");
 			return;
 		}
+		if (ntok == 4 && strcmp(tokens[2], "scale") == 0) {
+			char *end = NULL;
+			double scale = strtod(tokens[3], &end);
+			if (end == tokens[3]
+					|| (end != NULL && *end != '\0')
+					|| !(scale >= 0.5 && scale <= 4.0)) {
+				json_error(sb, "bad scale (want 0.5..4)");
+				return;
+			}
+			double applied = 0.0;
+			char err[256] = {0};
+			if (ipc->ops.output_scale == NULL
+					|| !ipc->ops.output_scale(ipc->ops.data, tokens[1],
+						scale, &applied, err, sizeof(err))) {
+				json_error(sb, err[0] != '\0' ? err
+					: "could not set the output scale");
+				return;
+			}
+			sbuf_append(sb, "{\"ok\":true,\"name\":");
+			sbuf_json_string(sb, tokens[1]);
+			sbuf_appendf(sb, ",\"scale\":%.2f}\n", applied);
+			return;
+		}
 		if (ntok != 4 || strcmp(tokens[2], "mode") != 0) {
-			json_error(sb, "usage: output <name> mode <WxH> | output <name> enable|disable");
+			json_error(sb, "usage: output <name> mode <WxH> | output <name> scale <S> | output <name> enable|disable");
 			return;
 		}
 		if (!parse_mode_wh(tokens[3], &w, &h)) {

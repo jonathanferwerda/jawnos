@@ -29,6 +29,11 @@ def output_mode(name, width, height, path=None):
     return compositor_ipc.output_mode(name, width, height, path=path)
 
 
+def output_scale(name, scale, path=None):
+    """Set one output's scale factor over the compositor socket."""
+    return compositor_ipc.output_scale(name, scale, path=path)
+
+
 def output_enable(name, enabled, path=None):
     """Enable or disable one output over the compositor socket."""
     return compositor_ipc.output_enable(name, enabled, path=path)
@@ -48,6 +53,17 @@ def parse_mode(text):
     if width < 1 or height < 1:
         return None
     return width, height
+
+
+def parse_scale(text):
+    """Parse a scale factor 0.5..4; returns a float or None."""
+    try:
+        value = float(str(text or "").strip())
+    except (TypeError, ValueError):
+        return None
+    if not (value >= 0.5 and value <= 4.0):
+        return None
+    return value
 
 
 def main(argv=None):
@@ -76,8 +92,8 @@ def main(argv=None):
                       help="compositor IPC socket path")
     out = sub.add_parser("output", help="set one output's mode or enable state")
     out.add_argument("name", help="output name, e.g. HDMI-1")
-    out.add_argument("setting", choices=("mode", "enable", "disable"))
-    out.add_argument("value", nargs="?", help="mode as WxH, e.g. 1366x768")
+    out.add_argument("setting", choices=("mode", "scale", "enable", "disable"))
+    out.add_argument("value", nargs="?", help="mode as WxH or scale as a number, e.g. 1366x768 or 1.5")
     out.add_argument("--socket", default=None,
                      help="compositor IPC socket path")
     args = parser.parse_args(argv)
@@ -120,6 +136,13 @@ def main(argv=None):
                 return 2
             answer = output_mode(args.name, parsed[0], parsed[1],
                                  path=args.socket)
+        elif args.setting == "scale":
+            parsed = parse_scale(args.value)
+            if parsed is None:
+                sys.stderr.write("jawnos-compositor-ctl: bad scale: %s\n"
+                                 % args.value)
+                return 2
+            answer = output_scale(args.name, parsed, path=args.socket)
         else:
             answer = output_enable(args.name, args.setting == "enable",
                                    path=args.socket)
@@ -134,6 +157,10 @@ def main(argv=None):
         if args.setting == "mode":
             sys.stdout.write("%s %s\n" % (answer.get("name", args.name),
                                            answer.get("mode", args.value)))
+        elif args.setting == "scale":
+            sys.stdout.write("%s scale %g\n" % (
+                answer.get("name", args.name),
+                float(answer.get("scale", args.value))))
         else:
             sys.stdout.write("%s %s\n" % (
                 answer.get("name", args.name),
