@@ -984,7 +984,8 @@ impl Dom {
     }
 
     /// Focus a focusable element: blur the previous active element, then
-    /// dispatch a non-bubbling `focus` event.
+    /// dispatch a non-bubbling `focus` and a bubbling `focusin` carrying the
+    /// previous element as `related_target`.
     pub fn focus(&mut self, node: NodeId) -> bool {
         if node >= self.len() || !self.is_focusable(node) {
             return false;
@@ -992,29 +993,49 @@ impl Dom {
         if self.active_element == Some(node) {
             return true;
         }
-        self.blur();
+        let previous = self.active_element;
+        if previous.is_some() {
+            self.blur_toward(Some(node));
+        }
         self.active_element = Some(node);
-        self.dispatch_event(
-            node,
-            Event::new("focus")
-                .with_bubbles(false)
-                .with_cancelable(false),
-        );
+        let mut focus = Event::new("focus")
+            .with_bubbles(false)
+            .with_cancelable(false);
+        let mut focusin = Event::new("focusin")
+            .with_bubbles(true)
+            .with_cancelable(false);
+        if let Some(previous) = previous {
+            focus = focus.with_related_target(previous);
+            focusin = focusin.with_related_target(previous);
+        }
+        self.dispatch_event(node, focus);
+        self.dispatch_event(node, focusin);
         true
     }
 
-    /// Clear the active element and dispatch a non-bubbling `blur` event.
+    /// Clear the active element, dispatching a non-bubbling `blur` then a
+    /// bubbling `focusout`.
     pub fn blur(&mut self) -> bool {
+        self.blur_toward(None)
+    }
+
+    fn blur_toward(&mut self, next: Option<NodeId>) -> bool {
         let Some(previous) = self.active_element.take() else {
             return false;
         };
         self.commit_value(previous);
-        self.dispatch_event(
-            previous,
-            Event::new("blur")
-                .with_bubbles(false)
-                .with_cancelable(false),
-        );
+        let mut blur = Event::new("blur")
+            .with_bubbles(false)
+            .with_cancelable(false);
+        let mut focusout = Event::new("focusout")
+            .with_bubbles(true)
+            .with_cancelable(false);
+        if let Some(next) = next {
+            blur = blur.with_related_target(next);
+            focusout = focusout.with_related_target(next);
+        }
+        self.dispatch_event(previous, blur);
+        self.dispatch_event(previous, focusout);
         true
     }
 }
@@ -1880,5 +1901,47 @@ mod tests {
         );
         assert!(!dom.composition_commit(area, "x"));
         assert!(!dom.composition_start(readonly));
+    }
+
+    #[test]
+    fn focusin_and_focusout_bubble_with_related_target() {
+        let mut dom = Dom::parse(
+            "<form id=\"f\"><input id=\"a\" name=\"a\"><input id=\"c\" name=\"c\"></form>",
+        );
+        let form = dom.get_element_by_id("f").unwrap();
+        let a = dom.get_element_by_id("a").unwrap();
+        let c = dom.get_element_by_id("c").unwrap();
+        let seen = Rc::new(RefCell::new(Vec::<String>::new()));
+        for kind in ["focus", "blur", "focusin", "focusout"] {
+            let sink = seen.clone();
+            dom.add_event_listener(form, kind, false, move |event, _| {
+                sink.borrow_mut().push(format!(
+                    "form:{}:target={:?}:related={:?}",
+                    event.kind, event.target, event.related_target
+                ));
+            });
+        }
+        for kind in ["focus", "blur"] {
+            let sink = seen.clone();
+            dom.add_event_listener(a, kind, false, move |event, _| {
+                sink.borrow_mut().push(format!("a:{}", event.kind));
+            });
+        }
+
+        assert!(dom.focus(a));
+        assert!(dom.focus(c));
+        assert!(dom.blur());
+        assert_eq!(
+            *seen.borrow(),
+            vec![
+                "a:focus".to_string(),
+                format!("form:focusin:target=Some({a}):related=None"),
+                "a:blur".to_string(),
+                format!("form:focusout:target=Some({a}):related=Some({c})"),
+                format!("form:focusin:target=Some({c}):related=Some({a})"),
+                format!("form:focusout:target=Some({c}):related=None"),
+            ],
+            "focus/blur stay non-bubbling; focusin/focusout bubble with relatedTarget"
+        );
     }
 }

@@ -805,6 +805,16 @@ channel) remain.
   crate's forms tests (`selection_caret_insert_and_delete_edit_the_value`,
   `ime_composition_events_and_commit_insert_text`) and
   `t/2105-jawn-web-engine.t`.
+- **A2 focus events and relatedTarget started 2026-12-23:** `Event` gains
+  `related_target` (`with_related_target`) and a `cancel_bubble` flag with
+  `Event::cancel_bubble()` (also set by `stop_propagation` and
+  `stop_immediate_propagation`, reset per dispatch); `Dom::focus` and `blur`
+  dispatch non-bubbling `focus`/`blur` then bubbling `focusin`/`focusout`
+  carrying the previous/next element as `related_target` in spec order (blur,
+  focusout, focus, focusin). Tests: the crate's events/forms tests
+  (`cancel_bubble_stops_propagation_and_related_target_is_kept`,
+  `focusin_and_focusout_bubble_with_related_target`) and
+  `t/2105-jawn-web-engine.t`.
 - **A1 protocol screen platform started 2026-12-23:** the generic Manager
   `UiState` stream route (`GET /manager/ui/state`, `WEBSOCKET
   /manager/ui/stream` in `lib/JawnOS/Controller/manager_ui.pm` +

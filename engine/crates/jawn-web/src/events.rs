@@ -39,6 +39,10 @@ pub struct Event {
     pub default_prevented: bool,
     pub propagation_stopped: bool,
     pub immediate_stopped: bool,
+    /// The DOM `cancelBubble` flag; setting it stops further propagation.
+    pub cancel_bubble: bool,
+    /// The other node involved in the event (`focusout`'s new target, ...).
+    pub related_target: Option<NodeId>,
     /// The dispatch path: target, parent, ..., document root.
     pub path: Vec<NodeId>,
     /// Free-form payload for host events (`input` value, key name, ...).
@@ -57,6 +61,8 @@ impl Event {
             default_prevented: false,
             propagation_stopped: false,
             immediate_stopped: false,
+            cancel_bubble: false,
+            related_target: None,
             path: Vec::new(),
             detail: None,
         }
@@ -77,6 +83,11 @@ impl Event {
         self
     }
 
+    pub fn with_related_target(mut self, node: NodeId) -> Event {
+        self.related_target = Some(node);
+        self
+    }
+
     pub fn prevent_default(&mut self) {
         if self.cancelable {
             self.default_prevented = true;
@@ -84,15 +95,22 @@ impl Event {
     }
 
     /// Stop propagation to the next node; remaining listeners on the current
-    /// target still run.
+    /// target still run. Sets the DOM `cancelBubble` flag too.
     pub fn stop_propagation(&mut self) {
         self.propagation_stopped = true;
+        self.cancel_bubble = true;
     }
 
     /// Stop dispatch immediately, including other listeners on the same target.
     pub fn stop_immediate_propagation(&mut self) {
         self.propagation_stopped = true;
         self.immediate_stopped = true;
+        self.cancel_bubble = true;
+    }
+
+    /// The `cancelBubble = true` shorthand for [`Event::stop_propagation`].
+    pub fn cancel_bubble(&mut self) {
+        self.stop_propagation();
     }
 
     /// The dispatch path (target to root) captured when dispatch started.
@@ -188,6 +206,7 @@ impl Dom {
         event.default_prevented = false;
         event.propagation_stopped = false;
         event.immediate_stopped = false;
+        event.cancel_bubble = false;
 
         // The path is target, parent, ..., document root.
         let mut path = vec![target];
@@ -462,5 +481,39 @@ mod tests {
         assert_eq!(*hits.borrow(), 0);
         dom.dispatch_event(field, Event::new("focus").with_bubbles(true));
         assert_eq!(*hits.borrow(), 1);
+    }
+
+    #[test]
+    fn cancel_bubble_stops_propagation_and_related_target_is_kept() {
+        let mut dom = Dom::parse("<div id=\"outer\"><button id=\"go\">Go</button></div>");
+        let outer = dom.get_element_by_id("outer").unwrap();
+        let go = dom.get_element_by_id("go").unwrap();
+        let seen = Rc::new(RefCell::new(Vec::<String>::new()));
+        let outer_seen = seen.clone();
+        dom.add_event_listener(outer, "click", false, move |event, _| {
+            outer_seen
+                .borrow_mut()
+                .push(format!("outer:related={:?}", event.related_target));
+        });
+        let inner_seen = seen.clone();
+        dom.add_event_listener(go, "click", false, move |event, _| {
+            event.cancel_bubble();
+            inner_seen.borrow_mut().push(format!(
+                "inner:cancel={}:related={:?}",
+                event.cancel_bubble, event.related_target
+            ));
+        });
+        let event = dom.dispatch_event(go, Event::new("click").with_related_target(outer));
+        assert!(event.cancel_bubble && event.propagation_stopped);
+        assert_eq!(event.related_target, Some(outer));
+        assert_eq!(
+            *seen.borrow(),
+            vec![format!("inner:cancel=true:related=Some({outer})")],
+            "the outer bubble never runs"
+        );
+
+        let mut stopped = Event::new("click");
+        stopped.stop_propagation();
+        assert!(stopped.cancel_bubble && stopped.propagation_stopped);
     }
 }

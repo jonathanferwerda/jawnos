@@ -226,6 +226,8 @@ like($doc, qr/A2 input events and file inputs started 2026-12-23/,
 	'and the input-events/file-input slice');
 like($doc, qr/A2 IME composition and text editing started 2026-12-23/,
 	'and the IME composition/text editing slice');
+like($doc, qr/A2 focus events and relatedTarget started 2026-12-23/,
+	'and the focus events/relatedTarget slice');
 like($doc, qr/A5 origin storage landed 2026-12-23/,
 	'and records the origin storage slice');
 like($doc, qr/A5 fetch core landed 2026-12-23/,
@@ -283,6 +285,9 @@ like(read_file("$root/docs/engine-a-compatibility.md"),
 	qr/A2 IME composition and text editing started 2026-12-23/,
 	'and its IME composition/text editing slice');
 like(read_file("$root/docs/engine-a-compatibility.md"),
+	qr/A2 focus events and relatedTarget started 2026-12-23/,
+	'and its focus events/relatedTarget slice');
+like(read_file("$root/docs/engine-a-compatibility.md"),
 	qr/A5 origin storage landed 2026-12-23/,
 	'and records the origin storage slice');
 like(read_file("$root/docs/engine-a-compatibility.md"),
@@ -306,7 +311,7 @@ if (!length $cargo) {
 }
 
 SKIP: {
-	skip 'no cargo toolchain on this machine', 41 unless length $cargo;
+	skip 'no cargo toolchain on this machine', 43 unless length $cargo;
 
 	my $target = tempdir(CLEANUP => 1);
 	local $ENV{'CARGO_TARGET_DIR'} = $target;
@@ -375,6 +380,10 @@ SKIP: {
 		'the selection/edit test ran');
 	like($out, qr/ime_composition_events_and_commit_insert_text/,
 		'the IME composition test ran');
+	like($out, qr/cancel_bubble_stops_propagation_and_related_target_is_kept/,
+		'the cancelBubble/relatedTarget test ran');
+	like($out, qr/focusin_and_focusout_bubble_with_related_target/,
+		'the focusin/focusout test ran');
 	like($out, qr/storage_and_cookie_host_functions_cross_the_runtime_seam/,
 		'the origin storage tests ran');
 	like($out, qr/profile_persists_cookies_and_local_storage_and_drops_session_state/,

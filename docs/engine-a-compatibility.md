@@ -194,6 +194,10 @@ is green; their builds are comparisons, not the base.
    `composition_update`/`composition_commit`/`composition_cancel`/
    `composition_text` dispatching bubbled `compositionstart`/
    `compositionupdate`/`compositionend` events.
+   **A2 focus events and relatedTarget started 2026-12-23:** `Event` gains
+   `related_target`/`cancel_bubble` (`with_related_target`/`cancel_bubble`),
+   and `focus`/`blur` dispatch non-bubbling `focus`/`blur` then bubbling
+   `focusin`/`focusout` with `relatedTarget`.
    **Runtime seam landed 2026-12-23:** `src/runtime.rs` defines the
    object-safe `JsRuntime` trait, values/errors/host callbacks and the
    dependency-free `NullRuntime`; `Page::run_scripts` evaluates `<script>`
