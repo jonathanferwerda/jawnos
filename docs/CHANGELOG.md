@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-24
 
+- v0.1.7099 - engine: jawn-web cookie name prefix rules
 - v0.1.7098 - office: Writer image alignment and floating-anchor fidelity
 - v0.1.7097 - engine: jawn-web CSS text-decoration
 - v0.1.7096 - restart: bounded pull-marker grace before status restart request

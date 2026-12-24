@@ -488,6 +488,9 @@ is green; their builds are comparisons, not the base.
    **A5 public-suffix cookie protection landed 2026-12-23:** `is_public_suffix`
    rejects single-label TLDs and common multi-label public suffixes as cookie
    `Domain` attributes (`co.uk`, `github.io`, ...).
+   **A5 cookie name prefixes landed 2026-12-23:** `__Secure-` cookies require
+   `Secure`, and `__Host-` cookies require `Secure`, `Path=/` and no `Domain`
+   attribute.
    **A5 download history persistence landed 2026-12-23:**
    `DownloadManager::save_to_path`/`load_from_path` persist download history
    atomically and refuse malformed files; `Page::save_downloads`/`load_downloads`

@@ -939,6 +939,8 @@ SKIP: {
 		'the rejection log test ran');
 	like($out, qr/rejection_host_function_and_microtask_shim_cross_the_seam/,
 		'the rejection host-function test ran');
+	like($out, qr/cookie_name_prefixes_require_secure_host_and_root_path/,
+		'the cookie prefix test ran');
 }
 
 SKIP: {
@@ -1148,5 +1150,11 @@ like($doc, qr/A4\.1 script watchdog landed 2026-12-24/,
 like(read_file("$root/docs/engine-a-compatibility.md"),
 	qr/A4\.1 script watchdog landed 2026-12-24/,
 	'and the acceptance plan records the watchdog slice');
+# Cookie name prefix slice.
+like($doc, qr/A5 cookie name prefixes landed 2026-12-23/,
+	'and records the cookie prefix slice');
+like(read_file("$root/docs/engine-a-compatibility.md"),
+	qr/A5 cookie name prefixes landed 2026-12-23/,
+	'and records the cookie prefix slice');
 
  done_testing();

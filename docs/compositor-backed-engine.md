@@ -1557,6 +1557,13 @@ channel) remain.
   crate's storage tests (`refuses_a_single_label_domain_attribute`,
   `refuses_a_multi_label_public_suffix_domain_attribute`) and
   `t/2105-jawn-web-engine.t`.
+- **A5 cookie name prefixes landed 2026-12-23:** `CookieJar::store_set_cookie`
+  and `store_cookie_from_script` enforce the RFC 6265bis name prefixes:
+  `__Secure-` cookies require `Secure`, and `__Host-` cookies also require
+  `Path=/` with no `Domain` attribute (host-only); the prefix match is
+  case-sensitive. Tests: the crate's
+  `cookie_name_prefixes_require_secure_host_and_root_path` and
+  `t/2105-jawn-web-engine.t`.
 - **A5 download history persistence landed 2026-12-23:** `src/download.rs` adds
   `DownloadManager::save_to_path`/`load_from_path` (versioned binary format,
   atomic temp file + rename) persisting ids, URLs, safe filenames, content

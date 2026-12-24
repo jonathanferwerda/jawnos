@@ -536,6 +536,7 @@ impl CookieJar {
         // HttpOnly is only honoured from a real HTTP Set-Cookie response;
         // document.cookie cannot set the attribute.
         let http_only = from_http && http_only;
+        let has_domain_attribute = domain_attr.is_some();
         let (host_only, domain) = match domain_attr {
             Some(domain) => {
                 // Refuse public suffixes (a TLD such as "com" or a multi-label
@@ -557,6 +558,30 @@ impl CookieJar {
             None => (true, origin.host.clone()),
         };
         let path = path.unwrap_or_else(|| default_cookie_path(&request_path));
+        // RFC 6265bis cookie name prefixes: `__Secure-` requires Secure and
+        // `__Host-` also requires Path=/ with no Domain attribute (host-only).
+        if let Some(prefix) = ["__Secure-", "__Host-"]
+            .iter()
+            .find(|prefix| name.starts_with(**prefix))
+        {
+            if !secure {
+                return Err(CookieError::InvalidCookie(format!(
+                    "{prefix} cookie must be Secure"
+                )));
+            }
+            if *prefix == "__Host-" {
+                if has_domain_attribute {
+                    return Err(CookieError::InvalidCookie(
+                        "__Host- cookie must not set Domain".to_string(),
+                    ));
+                }
+                if path != "/" {
+                    return Err(CookieError::InvalidCookie(
+                        "__Host- cookie must use Path=/".to_string(),
+                    ));
+                }
+            }
+        }
         let expires_at = match max_age {
             Some(seconds) if seconds > 0 => Some(now.saturating_add(seconds as u64)),
             Some(_) => None,
@@ -1986,5 +2011,53 @@ mod tests {
             storage.set_item("https://example.com", StorageArea::Local, "x", "y"),
             Err(StorageError::QuotaExceeded { .. })
         ));
+    }
+
+    #[test]
+    fn cookie_name_prefixes_require_secure_host_and_root_path() {
+        let jar = CookieJar::new();
+        let url = "https://example.com/";
+        assert!(jar
+            .store_set_cookie(url, "__Secure-a=1; Secure; Path=/", 100)
+            .is_ok());
+        assert!(matches!(
+            jar.store_set_cookie(url, "__Secure-b=2; Path=/", 100),
+            Err(CookieError::InvalidCookie(_))
+        ));
+        assert!(jar
+            .store_set_cookie(url, "__Host-a=1; Secure; Path=/", 100)
+            .is_ok());
+        assert!(jar.header_for("https://example.com/", 100).contains("__Host-a=1"));
+        assert!(matches!(
+            jar.store_set_cookie(url, "__Host-b=2; Path=/", 100),
+            Err(CookieError::InvalidCookie(_))
+        ));
+        assert!(matches!(
+            jar.store_set_cookie(
+                url,
+                "__Host-c=3; Secure; Path=/; Domain=example.com",
+                100
+            ),
+            Err(CookieError::InvalidCookie(_))
+        ));
+        assert!(matches!(
+            jar.store_set_cookie(url, "__Host-d=4; Secure; Path=/app", 100),
+            Err(CookieError::InvalidCookie(_))
+        ));
+        assert!(matches!(
+            jar.store_set_cookie("https://example.com/app/page", "__Host-e=5; Secure", 100),
+            Err(CookieError::InvalidCookie(_))
+        ));
+        // Prefix names are case-sensitive: lower case is an ordinary cookie.
+        assert!(jar.store_set_cookie(url, "__secure-f=6; Path=/", 100).is_ok());
+        assert!(jar.store_set_cookie(url, "__host-g=7; Path=/", 100).is_ok());
+        // Script cookies follow the same prefix rules.
+        assert!(matches!(
+            jar.store_cookie_from_script(url, "__Host-s=1; Path=/", 100),
+            Err(CookieError::InvalidCookie(_))
+        ));
+        assert!(jar
+            .store_cookie_from_script(url, "__Host-t=2; Secure; Path=/", 100)
+            .is_ok());
     }
 }
