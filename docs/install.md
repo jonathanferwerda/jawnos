@@ -24,7 +24,7 @@ perl scripts/jawnos_deps.pl --desktop # also check/install the desktop's Qt WebE
 ## What you can install today
 
 - **Docker (a server).** `docker compose up -d --build` builds and runs the same tree as a headless house on <https://127.0.0.1:45545/>.
-- **The Linux desktop app.** `./desktop/install.sh` installs the app, CLI and dashboard under `~/.local`; the three commands also run in place from a checkout. The tree ships no prebuilt desktop package.
+- **The Linux desktop app.** `./desktop/install.sh` installs the app, CLI and dashboard under `~/.local` and installs any missing distro packages through `scripts/jawnos_deps.pl --desktop --install`; the three commands also run in place from a checkout. The tree ships no prebuilt desktop package.
 - **The JawnOS OS image.** `desktop/mkosi/` is the image seed (Arch first, Debian second): `perl scripts/mkosi_build.pl` builds one artefact that boots as a live USB and installs to disk. The built image is published from jawnos.ca (dl.jawnos.ca).
 - **Windows.** `installer/windows/` builds a per-user `JawnOS-<version>-Setup.exe` (Inno Setup 6) over a bundled Strawberry Perl runtime, and a native per-user MSI with WiX. The current build carries a **self-signed test signature** (`CN=JawnOS Test Signing`), so Windows reports an untrusted publisher; a CA-issued certificate is still to come.
 - **Android and Termux.** The Android app plus its runtime, or the Termux build below.
@@ -46,7 +46,7 @@ The panel answers on <https://127.0.0.1:45545/>; setup, ports, volumes, host med
 ./desktop/install.sh
 ```
 
-It installs the desktop app, CLI and dashboard under `~/.local`; the same commands run in place from a checkout. The app is the Qt WebEngine view, and video wants the VA-API driver named above. Details: [`../desktop/README.md`](../desktop/README.md).
+It installs the desktop app, CLI and dashboard under `~/.local`; the same commands run in place from a checkout. Missing distro packages (PySide6 Qt WebEngine, WebKitGTK, the colour emoji font, PyGObject/dbus/BlueZ) are installed through `scripts/jawnos_deps.pl --desktop --install` before the installer prints Done.; `--no-deps` leaves them for you. The app is the Qt WebEngine view, and video wants the VA-API driver named above. Details: [`../desktop/README.md`](../desktop/README.md).
 
 ## JawnOS OS image
 

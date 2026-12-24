@@ -24,17 +24,18 @@ measured 2026-11-09 at v0.1.2491 (35–36 processes, 899 routes, 335 test files)
 |---|---|---|
 | 1 | Define "great" with numbers | the table below has targets and a review date |
 | 2 | Battery/process experiment | idle CPU < 3% of one core, PSS < 800 MB, one feature shipped while doing it |
-| 3 | Desktop install on a clean VM | **done 2026-12-02** — VM103 boots the installed JawnOS OS image from disk, but `desktop/install.sh` on a plain distro still needs packages (below) |
+| 3 | Desktop install on a clean VM | **done 2026-12-02** — VM103 boots the installed JawnOS OS image from disk; `desktop/install.sh` installs missing distro packages through `scripts/jawnos_deps.pl --desktop --install` (below) |
 
 **Step 3 evidence (2026-12-02).** VM103 (`jawn-image`) is the OS image written to its own disk:
 `lsblk` shows `sda1` vfat `JAWNOS-ESP`, `sda2` ext4 `jawnos-root`, and `sda3` ext4
 `jawnos-state-img` mounted at `/home/jawn`; `/etc/os-release` says `PRETTY_NAME="JawnOS"`, the tree
 is `/home/jawn/jawnos` (VERSION 0.1.1941) with `./perl/President.pl` workers running from it, and
 there is no `~/.local/share/jawnos/desktop`. That proves the **live-image / install-to-disk** path,
-where the image carries the packages. It is **not** the distro path: `desktop/install.sh` still
-warns that `python3-gi`, `python3-dbus` and `bluez` are missing and tells you to install them with
-your package manager (`desktop/install.sh:58-68`). So "one command; no manual distro packages"
-holds for the image, not for `desktop/install.sh` on a plain distro.
+where the image carries the packages. On the distro path `desktop/install.sh` now keeps the
+"one command; no manual distro packages" promise: when the dependency checker reports a missing
+desktop extra it runs `scripts/jawnos_deps.pl --desktop --install` (using sudo) and re-checks
+before it prints Done.; `--no-deps` keeps the old report-and-stop path
+(`desktop/install.sh:376-412`).
 
 ## What great looks like
 

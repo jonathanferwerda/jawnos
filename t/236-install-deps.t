@@ -22,6 +22,15 @@ sub slurp { my $t = read_file("$root/$_[0]"); return defined $t ? $t : '' }
 my $install = slurp('desktop/install.sh');
 my $deps = slurp('scripts/jawnos_deps.pl');
 
+# --- one command installs the missing distro packages -----------------------
+like($install, qr/WITH_DEPS=1/, 'missing dependencies are installed by default');
+like($install, qr/--no-deps\) WITH_DEPS=0/, '--no-deps opts out of the automatic install');
+my ($auto) = $install =~ /(if \[ "\$WITH_DEPS" -eq 1 \]; then.*?\n\t\tfi)/s;
+ok(length $auto, 'the final verdict has an automatic dependency install branch');
+like($auto, qr/jawnos_deps\.pl" --desktop --install/, 'it runs the checker installer');
+like($auto, qr/jawnos_deps\.pl" --desktop --report/, 'and re-reports after installing');
+like($auto, qr/DESKTOP_INCOMPLETE=0/, 'a successful install clears the earlier warning flag');
+
 # --- the emoji guard does not need fc-list ----------------------------------
 # `command -v fc-list && ...` skipped the check on exactly the clean machine
 # this guard exists for, because fontconfig is pulled in by PySide6.
@@ -46,6 +55,7 @@ ok(length $verdict, 'the installer ends with a final verdict');
 like($verdict, qr/jawnos_deps\.pl"?\s+--desktop\s+--report/,
 	'it runs the dependency checker for the desktop set');
 like($verdict, qr/--desktop\s+--install/, 'it prints the exact install command');
+like($verdict, qr/--no-deps/, 'and names the opt-out when it was used');
 like($verdict, qr/exit 1/, 'and exits nonzero instead of printing Done.');
 
 # --- the desktop dependency set names the BLE bridge ------------------------

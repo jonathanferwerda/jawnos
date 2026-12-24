@@ -3,6 +3,8 @@
 # (except the optional --input-access grant, which needs sudo once).
 #
 #   ./desktop/install.sh                 # app + CLI + dashboard into ~/.local
+#                                        # (installs missing distro dependencies too)
+#   ./desktop/install.sh --no-deps       # skip the automatic dependency install
 #   ./desktop/install.sh --autostart     # also start the BLE bridge and app/site time at login
 #   ./desktop/install.sh --systemd       # also install systemd --user units
 #   ./desktop/install.sh --input-access  # let the desk read all keyboards/mice
@@ -29,6 +31,7 @@ WITH_SYSTEMD=0
 WITH_INPUT_ACCESS=0
 WITH_HEADLESS=0
 WITH_WALLET=0
+WITH_DEPS=1
 for arg in "$@"; do
 	case "$arg" in
 		--autostart) WITH_AUTOSTART=1 ;;
@@ -36,8 +39,9 @@ for arg in "$@"; do
 		--input-access) WITH_INPUT_ACCESS=1 ;;
 		--with-wallet|--wallet) WITH_WALLET=1 ;;
 		--headless|--server) WITH_HEADLESS=1 ;;
+		--no-deps) WITH_DEPS=0 ;;
 		-h|--help)
-			sed -n '2,14p' "$0"
+			sed -n '2,17p' "$0"
 			exit 0
 			;;
 		*) echo "install.sh: unknown option $arg" >&2; exit 2 ;;
@@ -374,16 +378,32 @@ fi
 # box without PySide6/Qt WebEngine installs "successfully" and then jawnos-desktop
 # exits with an error. Ask the dependency checker -- the same list this installer
 # reads -- and refuse to claim success while it names a missing desktop extra.
+# One command is the promise, so by default install the missing packages through
+# the checker (which uses sudo); --no-deps keeps the old report-and-stop path.
 if [ "$WITH_HEADLESS" -eq 0 ] && [ -f "$REPO_ROOT/scripts/jawnos_deps.pl" ]; then
 	report_rc=0
 	report=$("${PERL:-perl}" "$REPO_ROOT/scripts/jawnos_deps.pl" --desktop --report 2>&1) || report_rc=$?
 	if [ "$report_rc" -ne 0 ] || [ "$DESKTOP_INCOMPLETE" -eq 1 ]; then
-		echo
-		echo "$report"
-		echo "install.sh: the desktop app cannot run until its dependencies are installed."
-		echo "  Install them with:"
-		echo "    perl $REPO_ROOT/scripts/jawnos_deps.pl --desktop --install"
-		exit 1
+		if [ "$WITH_DEPS" -eq 1 ]; then
+			echo
+			echo "install.sh: installing the missing desktop dependencies..."
+			if "${PERL:-perl}" "$REPO_ROOT/scripts/jawnos_deps.pl" --desktop --install; then
+				DESKTOP_INCOMPLETE=0
+				report_rc=0
+				report=$("${PERL:-perl}" "$REPO_ROOT/scripts/jawnos_deps.pl" --desktop --report 2>&1) || report_rc=$?
+			fi
+		fi
+		if [ "$report_rc" -ne 0 ] || [ "$DESKTOP_INCOMPLETE" -eq 1 ]; then
+			echo
+			echo "$report"
+			echo "install.sh: the desktop app cannot run until its dependencies are installed."
+			echo "  Install them with:"
+			echo "    perl $REPO_ROOT/scripts/jawnos_deps.pl --desktop --install"
+			if [ "$WITH_DEPS" -eq 0 ]; then
+				echo "  (or re-run without --no-deps)"
+			fi
+			exit 1
+		fi
 	fi
 fi
 
