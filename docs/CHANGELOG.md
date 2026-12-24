@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-24
 
+- v0.1.7026 - compositor: session bar lists and focuses windows over the compositor IPC
 - v0.1.7025 - engine: jawn-web HTML optional end tag closing
 - v0.1.7024 - engine: jawn-web text Cyrillic glyph coverage
 - v0.1.7023 - compositor: relaunch the padlock lock surface when it exits while still locked

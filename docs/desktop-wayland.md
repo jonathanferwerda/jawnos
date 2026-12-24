@@ -115,9 +115,12 @@ Not started in the Sway session: `xfce4-session`, `xfwm4`, `xfce4-panel`,
 - **Sway window list in the bar:** `sway_windows()` (pure helper in
   `shell.py`) lists visible Sway windows and `Shell.apply_windows` draws one
   taskbar button each (icon, elided app name, focused state); a press runs
-  `swaymsg [con_id=N] focus`. The bar itself, the floating voice widget,
-  scratchpad and hidden windows are skipped. Tests: `t/2090-sway-window-list.t`,
-  `desktop/tests/test_shell_windows.py`.
+  `native_windows.action(id, "focus")` over Sway or the compositor IPC. On the
+  JawnOS compositor the bar lists `compositor_ipc.windows()` through
+  `bar_windows()` and reads the focused app with
+  `usage.focused_detail_from_compositor()`. The bar itself, the floating voice
+  widget, scratchpad and hidden windows are skipped. Tests:
+  `t/2090-sway-window-list.t`, `desktop/tests/test_shell_windows.py`.
 - **Native apps in the start menu:** `desktop/jawnos_desktop/native_apps.py`
   scans XDG `.desktop` entries, filters NoDisplay/Hidden/TryExec/OnlyShowIn,
   maps freedesktop categories to the JawnOS shelves and launches by catalogue

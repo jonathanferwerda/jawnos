@@ -47,6 +47,7 @@ import threading
 import time
 
 from . import DESKTOP_DIR
+from . import compositor_ipc
 from . import usage
 from . import native_windows
 from .native_windows import TASKBAR_SKIP_APPS, sway_windows
@@ -393,6 +394,27 @@ def _icon_candidates(key):
 def _sway_quote(text):
     """Quote one Sway command argument (names may contain spaces or quotes)."""
     return '"' + str(text).replace("\\", "\\\\").replace('"', '\\"') + '"'
+
+
+def bar_windows(rows, skip_apps=TASKBAR_SKIP_APPS):
+    """Shape compositor window rows for the session bar's native list."""
+    skip = set(skip_apps or ())
+    out = []
+    for row in rows or []:
+        if not isinstance(row, dict):
+            continue
+        app = str(row.get("app") or "").strip()
+        if not app or app in skip:
+            continue
+        out.append({
+            "id": row.get("id"),
+            "app": app,
+            "name": str(row.get("name") or row.get("title") or app),
+            "focused": bool(row.get("focused")),
+            "floating": bool(row.get("floating")),
+            "minimized": bool(row.get("minimized")),
+        })
+    return out
 
 
 def _sway_env():
@@ -828,9 +850,9 @@ class Shell(QWidget):
     def _focus_window(self, con_id):
         def focus():
             try:
-                usage.swaymsg(["-t", "command", "[con_id=%d] focus" % int(con_id)])
+                native_windows.action(con_id, "focus")
             except Exception as exc:
-                LOG.debug("focusing Sway window %s failed: %s", con_id, exc)
+                LOG.debug("focusing window %s failed: %s", con_id, exc)
 
         threading.Thread(target=focus, name="jawnos-shell-focus",
                          daemon=True).start()
@@ -1193,13 +1215,15 @@ class _Worker(threading.Thread):
     # ---- main loop -------------------------------------------------------
 
     def run(self):
-        if usage.swaymsg_available():
-            self._sway_reader = threading.Thread(
-                target=self._read_sway, name="jawnos-shell-sway", daemon=True)
-            self._sway_reader.start()
-        else:
-            LOG.warning("swaymsg was not found; the workspace and focus "
-                        "indicators stay empty")
+        if not compositor_ipc.available():
+            if usage.swaymsg_available():
+                self._sway_reader = threading.Thread(
+                    target=self._read_sway, name="jawnos-shell-sway",
+                    daemon=True)
+                self._sway_reader.start()
+            else:
+                LOG.warning("swaymsg was not found; the workspace and focus "
+                            "indicators stay empty")
 
         self._refresh_sway()
         self._refresh_notices()
@@ -1276,8 +1300,25 @@ class _Worker(threading.Thread):
             if not self.stop.is_set():
                 self.stop.wait(5)
 
+    def _refresh_compositor(self):
+        key, title, ok = usage.focused_detail_from_compositor()
+        if not ok:
+            return
+        windows = bar_windows(compositor_ipc.windows())
+        if key in TASKBAR_SKIP_APPS:
+            key, title = self._last_focus
+        elif key:
+            self._last_focus = (key, title or "")
+        else:
+            title = ""
+        self._emit(self.signals.sway, [], key or "", title)
+        self._emit(self.signals.windows, windows)
+
     def _refresh_sway(self):
         self._last_sway = time.monotonic()
+        if compositor_ipc.available():
+            self._refresh_compositor()
+            return
         if not usage.swaymsg_available():
             return
         try:

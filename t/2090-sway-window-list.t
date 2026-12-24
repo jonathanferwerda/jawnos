@@ -38,7 +38,19 @@ like($src, qr/def apply_windows\(self, windows\):/, 'the bar builds a button per
 like($src, qr/button\.setProperty\("win", True\)/, 'each button wears the window-list property');
 like($src, qr/button\.setProperty\("active", bool\(win\.get\("focused"\)\)\)/,
 	'and marks the focused window');
-like($src, qr/\[con_id=%d\] focus/, 'pressing a button focuses the Sway window');
+like($src, qr/native_windows\.action\(con_id, "focus"\)/,
+	'pressing a button focuses the window through the shared action');
+like($native, qr/\[con_id=%d\] %s/, 'which builds the Sway criteria command');
+like($src, qr/^def bar_windows\(rows, skip_apps=TASKBAR_SKIP_APPS\):/m,
+	'and shapes compositor window rows for the session bar');
+like($src, qr/^    def _refresh_compositor\(self\):/m,
+	'with a compositor refresh path');
+like($src, qr/compositor_ipc\.windows\(\)/,
+	'listing native windows from the compositor IPC');
+like($src, qr/usage\.focused_detail_from_compositor\(\)/,
+	'and the focused app from the compositor too');
+like($src, qr/if compositor_ipc\.available\(\):/,
+	'preferring the compositor over Sway');
 like($src, qr/self\.signals\.windows, windows\)/,
 	'the Sway refresh emits the visible windows');
 like($src, qr/def _window_menu\(self, con_id, global_pos\):/,

@@ -102,6 +102,21 @@ class WindowListTests(unittest.TestCase):
         self.assertEqual(shell.sway_windows([]), [])
         self.assertEqual(shell.sway_windows({}), [])
 
+    def test_compositor_bar_rows_skip_panel_apps(self):
+        rows = shell.bar_windows([
+            {"id": 1, "app": "jawnos-session", "name": "JawnOS"},
+            {"id": 2, "app": "foot", "name": "shell", "focused": True},
+            {"id": 3, "app": "jawnos-voice-widget", "name": "Jawn"},
+            {"id": 4, "app": "", "name": "blank"},
+            "bad",
+        ])
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]["id"], 2)
+        self.assertEqual(rows[0]["app"], "foot")
+        self.assertTrue(rows[0]["focused"])
+        self.assertFalse(rows[0]["minimized"])
+        self.assertEqual(shell.bar_windows(None), [])
+
 
 if __name__ == "__main__":
     unittest.main()
