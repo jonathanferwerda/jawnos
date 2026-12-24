@@ -5,6 +5,9 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-24
 
+- v0.1.7116 - docs: note the mail rail authz/CSRF hardening in the naming docs
+- docs: accept no-doc reasons for the security authz/CSRF guards
+- security: close guest/visitor authz gaps on top-level rails
 - v0.1.7115 - office: restore and read a revision by its uuid
 - v0.1.7114 - stage: fail a program step when local play/resume does not play
 - v0.1.7113 - engine: jawn-web accessibility ARIA states and role breadth

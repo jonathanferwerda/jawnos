@@ -137,3 +137,7 @@ gives no Job Object equivalent for the guard. That would stop the native path
 and take `docs/migration-roadmap.md` (roadmap §10). **Q8 is proven** on a real
 Windows runner, and the macOS backend is a design risk rather than a measured
 one until a Mac or macOS runners exist.
+
+## Security hardening note
+
+`lib/JawnOS/Manager/Part25.pm` (`mail_checker`): the `incoming_data` settings sync now applies only to house (resident/citizen) sessions; guest/visitor tickets cannot push mail settings through the `/mail/homepage_form` poll. This is an authorization tightening only - mail settings remain house configuration, the dedicated POST endpoints already required the citizen rung, and no route, API, schema or normal mail flow changes.

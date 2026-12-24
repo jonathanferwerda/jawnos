@@ -329,3 +329,7 @@ invalidates any published SHA-256.
 - **The House reachable over HTTPS** at the address the customer types. The
   House's `crest_origin`/domain must present a certificate the customer trusts;
   the invite path itself is public, but the transport is TLS.
+
+## Security note: browser sessions on the mesh/local mail hand-over
+
+`perl/hooks.pl` central request gate: the state-changing GET `/mail/homepage_form` poll is now covered by the CSRF `%csrf_get` origin check, and the `POST /mail/msg` mesh/local hand-over refuses visitor/guest browser sessions, which use the scoped mail websocket instead. Signed peer requests (`X-Peer-Signature`), embedded/app callers (`X-Jawn-Authorization`), websocket tokens and the three beacons remain exempt, so the remote-agent installer, invite/tunnel and mesh-peer flows described here are unchanged. Loopback address equality alone is no longer treated as a mesh proof for a proxied low-privilege browser session.
