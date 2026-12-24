@@ -106,6 +106,16 @@ pub enum Pattern {
     Object(Vec<(String, Pattern)>),
 }
 
+/// One function parameter: a name, a default value, a rest parameter, or a
+/// destructuring pattern with an optional default.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Param {
+    Name(String),
+    Default(String, Expr),
+    Rest(String),
+    Pattern(Pattern, Option<Expr>),
+}
+
 /// The body of an arrow function: a single expression or a block.
 #[derive(Debug, Clone, PartialEq)]
 pub enum ArrowBody {
@@ -132,11 +142,11 @@ pub enum Expr {
     Spread(Box<Expr>),
     Function {
         name: Option<String>,
-        params: Vec<String>,
+        params: Vec<Param>,
         body: Vec<Stmt>,
     },
     Arrow {
-        params: Vec<String>,
+        params: Vec<Param>,
         body: ArrowBody,
     },
     Call {
@@ -219,7 +229,7 @@ pub enum Stmt {
     Var(VarKind, Vec<(String, Option<Expr>)>),
     Function {
         name: String,
-        params: Vec<String>,
+        params: Vec<Param>,
         body: Vec<Stmt>,
     },
     Expr(Expr),

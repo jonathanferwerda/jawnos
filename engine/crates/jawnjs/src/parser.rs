@@ -345,11 +345,31 @@ impl Parser {
         Ok(Stmt::Function { name, params, body })
     }
 
-    fn parse_params(&mut self) -> Result<Vec<String>, JsError> {
+    fn parse_params(&mut self) -> Result<Vec<Param>, JsError> {
         self.expect_punct("(")?;
         let mut params = Vec::new();
         while !self.at_punct(")") {
-            params.push(self.expect_ident()?);
+            if self.eat_punct("...") {
+                params.push(Param::Rest(self.expect_ident()?));
+                break;
+            }
+            if self.at_punct("[") || self.at_punct("{") {
+                let pattern = self.parse_pattern()?;
+                let default = if self.eat_punct("=") {
+                    Some(self.parse_assignment()?)
+                } else {
+                    None
+                };
+                params.push(Param::Pattern(pattern, default));
+            } else {
+                let name = self.expect_ident()?;
+                if self.eat_punct("=") {
+                    let default = self.parse_assignment()?;
+                    params.push(Param::Default(name, default));
+                } else {
+                    params.push(Param::Name(name));
+                }
+            }
             if !self.eat_punct(",") {
                 break;
             }
@@ -992,33 +1012,6 @@ impl Parser {
     }
 
     /// Lookahead for a parenthesized arrow parameter list followed by `=>`.
-    fn arrow_params_ahead(&self) -> bool {
-        let mut index = self.pos;
-        if !matches!(self.tokens.get(index), Some(Tok::Punct(p)) if p == "(") {
-            return false;
-        }
-        index += 1;
-        if matches!(self.tokens.get(index), Some(Tok::Punct(p)) if p == ")") {
-            index += 1;
-        } else {
-            loop {
-                if !matches!(self.tokens.get(index), Some(Tok::Ident(_))) {
-                    return false;
-                }
-                index += 1;
-                match self.tokens.get(index) {
-                    Some(Tok::Punct(p)) if p == "," => index += 1,
-                    Some(Tok::Punct(p)) if p == ")" => {
-                        index += 1;
-                        break;
-                    }
-                    _ => return false,
-                }
-            }
-        }
-        matches!(self.tokens.get(index), Some(Tok::Punct(p)) if p == "=>")
-    }
-
     fn parse_arrow_body(&mut self) -> Result<ArrowBody, JsError> {
         if self.at_punct("{") {
             Ok(ArrowBody::Block(self.parse_block_body()?))
@@ -1090,27 +1083,23 @@ impl Parser {
                 if self.eat_punct("=>") {
                     let body = self.parse_arrow_body()?;
                     return Ok(Expr::Arrow {
-                        params: vec![name],
+                        params: vec![Param::Name(name)],
                         body,
                     });
                 }
                 Ok(Expr::Ident(name))
             }
             Tok::Punct(p) if p == "(" => {
-                if self.arrow_params_ahead() {
-                    self.bump();
-                    let mut params = Vec::new();
-                    while !self.at_punct(")") {
-                        params.push(self.expect_ident()?);
-                        if !self.eat_punct(",") {
-                            break;
-                        }
+                let saved = self.pos;
+                let saved_depth = self.depth;
+                if let Ok(params) = self.parse_params() {
+                    if self.eat_punct("=>") {
+                        let body = self.parse_arrow_body()?;
+                        return Ok(Expr::Arrow { params, body });
                     }
-                    self.expect_punct(")")?;
-                    self.expect_punct("=>")?;
-                    let body = self.parse_arrow_body()?;
-                    return Ok(Expr::Arrow { params, body });
                 }
+                self.pos = saved;
+                self.depth = saved_depth;
                 self.bump();
                 if self.at_punct("{") {
                     let object = self.parse_object()?;

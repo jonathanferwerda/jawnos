@@ -961,6 +961,54 @@ impl Canvas2D {
             .put_image_region(x, y, image.width, image.height, &image.pixels);
     }
 
+    /// `drawImage` from another canvas: copy a source rectangle into a
+    /// destination rectangle, scaling by nearest neighbour and applying the
+    /// current clip, transform box and global alpha.
+    pub fn draw_canvas(
+        &mut self,
+        source: &Canvas,
+        sx: i32,
+        sy: i32,
+        sw: i32,
+        sh: i32,
+        dx: i32,
+        dy: i32,
+        dw: i32,
+        dh: i32,
+    ) {
+        if sw <= 0 || sh <= 0 || dw <= 0 || dh <= 0 {
+            return;
+        }
+        let corners = self.transformed_rect(dx, dy, dw, dh);
+        let min_x = corners.iter().map(|point| point.0).min().unwrap_or(0);
+        let max_x = corners.iter().map(|point| point.0).max().unwrap_or(0);
+        let min_y = corners.iter().map(|point| point.1).min().unwrap_or(0);
+        let max_y = corners.iter().map(|point| point.1).max().unwrap_or(0);
+        let width = (max_x - min_x).max(1);
+        let height = (max_y - min_y).max(1);
+        let source_width = source.width() as i32;
+        let source_height = source.height() as i32;
+        let alpha = self.global_alpha;
+        self.apply_clip();
+        for row in 0..height {
+            for column in 0..width {
+                let u = sx + column * sw / width;
+                let v = sy + row * sh / height;
+                if u < 0 || v < 0 || u >= source_width || v >= source_height {
+                    continue;
+                }
+                if let Some(mut color) = source.pixel(u as u32, v as u32) {
+                    if color.a == 0 {
+                        continue;
+                    }
+                    color.a = (color.a as u32 * alpha as u32 / 255) as u8;
+                    self.canvas
+                        .fill_rect(min_x + column, min_y + row, 1, 1, color);
+                }
+            }
+        }
+    }
+
     /// The current transform as `[a, b, c, d, e, f]`.
     pub fn current_transform(&self) -> [f64; 6] {
         [
@@ -1575,6 +1623,33 @@ impl CanvasHub {
         Ok(scene.insert(node))
     }
 
+    /// Composite canvas `source` onto canvas `dest` (`drawImage`).
+    pub fn draw_canvas(
+        &self,
+        dest: u32,
+        source: u32,
+        sx: i32,
+        sy: i32,
+        sw: i32,
+        sh: i32,
+        dx: i32,
+        dy: i32,
+        dw: i32,
+        dh: i32,
+    ) -> Result<(), JsError> {
+        let source_canvas = {
+            let state = self.lock();
+            state
+                .contexts
+                .get(&source)
+                .map(|context| context.canvas().clone())
+        }
+        .ok_or_else(|| JsError::new(format!("unknown source canvas id {source}")))?;
+        self.with_context(dest, |ctx| {
+            ctx.draw_canvas(&source_canvas, sx, sy, sw, sh, dx, dy, dw, dh)
+        })
+    }
+
     fn with_context<R>(
         &self,
         id: u32,
@@ -1759,6 +1834,24 @@ impl CanvasHub {
                     pixels,
                 };
                 hub.with_context(id, |ctx| ctx.put_image_data(x, y, &image))?;
+                Ok(JsValue::Undefined)
+            }),
+        )?;
+        let hub = self.clone();
+        runtime.define_host_function(
+            "__jawn_canvas_draw_canvas",
+            Box::new(move |args| {
+                let dest = id_arg(args.first())?;
+                let source = id_arg(args.get(1))?;
+                let sx = i32_arg(args.get(2), "canvas drawImage sx")?;
+                let sy = i32_arg(args.get(3), "canvas drawImage sy")?;
+                let sw = i32_arg(args.get(4), "canvas drawImage sw")?;
+                let sh = i32_arg(args.get(5), "canvas drawImage sh")?;
+                let dx = i32_arg(args.get(6), "canvas drawImage dx")?;
+                let dy = i32_arg(args.get(7), "canvas drawImage dy")?;
+                let dw = i32_arg(args.get(8), "canvas drawImage dw")?;
+                let dh = i32_arg(args.get(9), "canvas drawImage dh")?;
+                hub.draw_canvas(dest, source, sx, sy, sw, sh, dx, dy, dw, dh)?;
                 Ok(JsValue::Undefined)
             }),
         )?;
@@ -2159,7 +2252,7 @@ pub const JAWNOS_CANVAS_SHIM_JS: &str = r##"
   }
   function makeContext(id, width, height) {
     var ctx = {
-      canvas: { width: width, height: height },
+      canvas: { width: width, height: height, _id: id },
       _id: id,
       _fillStyle: "#000000",
       _strokeStyle: "#000000",
@@ -2206,6 +2299,31 @@ pub const JAWNOS_CANVAS_SHIM_JS: &str = r##"
         for (var i = 0; i < data.length; i++) { parts.push(Number(data[i])); }
         __jawn_canvas_put_image_data(
           this._id, Number(x), Number(y), width, height, parts.join(",")
+        );
+      },
+      createImageData: function (width, height) {
+        var w = Math.max(0, Math.floor(Number(width) || 0));
+        var h = Math.max(0, Math.floor(Number(height) || 0));
+        var data = [];
+        for (var i = 0; i < w * h * 4; i++) { data.push(0); }
+        return { width: w, height: h, data: data };
+      },
+      drawImage: function (source, a, b, c, d, e, f, g, h) {
+        if (!source || source._id === undefined) { return; }
+        var sw = Number(source.width) || 0;
+        var sh = Number(source.height) || 0;
+        var args;
+        if (arguments.length === 3) {
+          args = [0, 0, sw, sh, Number(a), Number(b), sw, sh];
+        } else if (arguments.length === 5) {
+          args = [0, 0, sw, sh, Number(a), Number(b), Number(c), Number(d)];
+        } else {
+          args = [Number(a), Number(b), Number(c), Number(d), Number(e), Number(f), Number(g), Number(h)];
+        }
+        __jawn_canvas_draw_canvas(
+          this._id, source._id,
+          args[0], args[1], args[2], args[3],
+          args[4], args[5], args[6], args[7]
         );
       },
       beginPath: function () { __jawn_canvas_begin_path(this._id); },
@@ -2365,6 +2483,7 @@ pub const JAWNOS_CANVAS_SHIM_JS: &str = r##"
       return {
         width: size[0],
         height: size[1],
+        _id: id,
         getContext: function (type) {
           return String(type) === "2d" ? ctx : null;
         },
@@ -3485,5 +3604,123 @@ mod tests {
                 .unwrap(),
             JsValue::String("[255,0,0,255]".into())
         );
+    }
+
+    #[test]
+    fn canvas_draw_canvas_scales_and_applies_global_alpha() {
+        let mut source = Canvas2D::new(4, 4);
+        source.set_fill_style("#ff0000");
+        source.fill_rect(1, 1, 1, 1);
+        let mut dest = Canvas2D::new(8, 8);
+        dest.draw_canvas(source.canvas(), 1, 1, 1, 1, 2, 2, 2, 2);
+        assert_eq!(
+            dest.canvas().pixel(2, 2),
+            Some(Color::rgba(255, 0, 0, 255))
+        );
+        assert_eq!(
+            dest.canvas().pixel(3, 3),
+            Some(Color::rgba(255, 0, 0, 255))
+        );
+        assert_eq!(dest.canvas().pixel(4, 4), Some(Color::TRANSPARENT));
+        assert_eq!(dest.canvas().pixel(1, 1), Some(Color::TRANSPARENT));
+        let mut faded = Canvas2D::new(4, 4);
+        faded.set_global_alpha(128);
+        faded.draw_canvas(source.canvas(), 0, 0, 4, 4, 0, 0, 4, 4);
+        let pixel = faded.canvas().pixel(1, 1).unwrap();
+        assert!(pixel.a > 0 && pixel.a < 255, "global alpha fades drawImage");
+    }
+
+    #[test]
+    fn canvas_draw_image_and_create_image_data_cross_the_seam() {
+        use crate::runtime::test_support::RecordingRuntime;
+        let hub = CanvasHub::new();
+        let mut runtime = RecordingRuntime::new();
+        hub.install_host_functions(&mut runtime).unwrap();
+        let shim = runtime
+            .evals
+            .iter()
+            .find(|script| script.contains("jawnosCanvas"))
+            .unwrap();
+        for needle in [
+            "drawImage: function",
+            "createImageData: function",
+            "__jawn_canvas_draw_canvas",
+        ] {
+            assert!(shim.contains(needle), "{needle} missing from the canvas shim");
+        }
+        let source = runtime
+            .call_global("__jawn_canvas_create", &[2.0.into(), 2.0.into()])
+            .unwrap()
+            .as_f64()
+            .unwrap();
+        runtime
+            .call_global(
+                "__jawn_canvas_fill_style",
+                &[source.into(), "#ff0000".into()],
+            )
+            .unwrap();
+        runtime
+            .call_global(
+                "__jawn_canvas_fill_rect",
+                &[source.into(), 1.0.into(), 1.0.into(), 1.0.into(), 1.0.into()],
+            )
+            .unwrap();
+        let dest = runtime
+            .call_global("__jawn_canvas_create", &[4.0.into(), 4.0.into()])
+            .unwrap()
+            .as_f64()
+            .unwrap();
+        runtime
+            .call_global(
+                "__jawn_canvas_draw_canvas",
+                &[
+                    dest.into(),
+                    source.into(),
+                    0.0.into(),
+                    0.0.into(),
+                    2.0.into(),
+                    2.0.into(),
+                    1.0.into(),
+                    1.0.into(),
+                    2.0.into(),
+                    2.0.into(),
+                ],
+            )
+            .unwrap();
+        assert_eq!(
+            runtime
+                .call_global("__jawn_canvas_pixel", &[dest.into(), 2.0.into(), 2.0.into()])
+                .unwrap(),
+            JsValue::String("[255,0,0,255]".into())
+        );
+        assert_eq!(
+            runtime
+                .call_global("__jawn_canvas_pixel", &[dest.into(), 3.0.into(), 3.0.into()])
+                .unwrap(),
+            JsValue::String("[0,0,0,0]".into())
+        );
+        assert_eq!(
+            runtime
+                .call_global("__jawn_canvas_pixel", &[dest.into(), 1.0.into(), 1.0.into()])
+                .unwrap(),
+            JsValue::String("[0,0,0,0]".into())
+        );
+        assert!(runtime
+            .call_global(
+                "__jawn_canvas_draw_canvas",
+                &[
+                    dest.into(),
+                    999.0.into(),
+                    0.0.into(),
+                    0.0.into(),
+                    1.0.into(),
+                    1.0.into(),
+                    0.0.into(),
+                    0.0.into(),
+                    1.0.into(),
+                    1.0.into(),
+                ],
+            )
+            .is_err());
     }
 }

@@ -49,7 +49,7 @@ pub enum Func {
 /// A closure defined by page script.
 #[derive(Clone)]
 pub struct UserFn {
-    params: Vec<String>,
+    params: Vec<Param>,
     body: Vec<Stmt>,
     env: Rc<RefCell<Env>>,
     arrow: bool,
@@ -890,6 +890,49 @@ impl Runtime {
                 self.error_value("TypeError", "value is not iterable"),
             )),
         }
+    }
+
+    fn bind_params(
+        &mut self,
+        params: &[Param],
+        args: &[Value],
+        env: &Rc<RefCell<Env>>,
+    ) -> Result<(), Signal> {
+        for (index, param) in params.iter().enumerate() {
+            match param {
+                Param::Name(name) => {
+                    let value = args.get(index).cloned().unwrap_or(Value::Undefined);
+                    env.borrow_mut().vars.insert(name.clone(), value);
+                }
+                Param::Default(name, expr) => {
+                    let value = match args.get(index) {
+                        Some(value) if !matches!(value, Value::Undefined) => value.clone(),
+                        _ => self.eval_expr(expr, env)?,
+                    };
+                    env.borrow_mut().vars.insert(name.clone(), value);
+                }
+                Param::Rest(name) => {
+                    let rest: Vec<Value> = if index < args.len() {
+                        args[index..].to_vec()
+                    } else {
+                        Vec::new()
+                    };
+                    let array = self.alloc(ObjKind::Array(rest));
+                    env.borrow_mut().vars.insert(name.clone(), Value::Obj(array));
+                }
+                Param::Pattern(pattern, default) => {
+                    let value = match args.get(index) {
+                        Some(value) if !matches!(value, Value::Undefined) => value.clone(),
+                        _ => match default {
+                            Some(expr) => self.eval_expr(expr, env)?,
+                            None => Value::Undefined,
+                        },
+                    };
+                    self.bind_pattern(pattern, value, env)?;
+                }
+            }
+        }
+        Ok(())
     }
 
     fn bind_pattern(
@@ -1737,10 +1780,7 @@ impl Runtime {
                         .vars
                         .insert("arguments".to_string(), arguments);
                 }
-                for (index, param) in user.params.iter().enumerate() {
-                    let value = args.get(index).cloned().unwrap_or(Value::Undefined);
-                    call_env.borrow_mut().vars.insert(param.clone(), value);
-                }
+                self.bind_params(&user.params, args, &call_env)?;
                 let this_value = if is_new {
                     let object = self.alloc(ObjKind::Object);
                     let proto = self.get_prop(id, "prototype");
@@ -3440,7 +3480,7 @@ fn function_constructor(
             for name in to_string_value(arg).split(',') {
                 let name = name.trim();
                 if !name.is_empty() {
-                    params.push(name.to_string());
+                    params.push(Param::Name(name.to_string()));
                 }
             }
         }
@@ -5343,6 +5383,84 @@ mod tests {
             rt.eval("Math.abs(Math.cos(0) - 1) < 0.0001 && Math.PI > 3")
                 .unwrap(),
             Value::Bool(true)
+        );
+    }
+
+    #[test]
+    fn default_parameters_apply_for_missing_or_undefined_arguments() {
+        let mut rt = Runtime::new();
+        assert_eq!(
+            rt.eval("function add(a, b = 2) { return a + b; } add(1)")
+                .unwrap(),
+            Value::Num(3.0)
+        );
+        assert_eq!(
+            rt.eval("function add2(a, b = 2) { return a + b; } add2(1, 10)")
+                .unwrap(),
+            Value::Num(11.0)
+        );
+        assert_eq!(
+            rt.eval("var f = (a = 3) => a * 2; f()").unwrap(),
+            Value::Num(6.0)
+        );
+        assert_eq!(
+            rt.eval("var g = (a, b = a + 1) => b; g(4)").unwrap(),
+            Value::Num(5.0)
+        );
+        assert_eq!(
+            rt.eval("function h(a = 7) { return a; } h(undefined)")
+                .unwrap(),
+            Value::Num(7.0)
+        );
+    }
+
+    #[test]
+    fn rest_parameters_collect_remaining_arguments() {
+        let mut rt = Runtime::new();
+        assert_eq!(
+            rt.eval("function collect(first, ...rest) { return first + ':' + rest.join(','); } collect('a', 'b', 'c')")
+                .unwrap(),
+            Value::Str("a:b,c".to_string())
+        );
+        assert_eq!(
+            rt.eval("function collect2(first, ...rest) { return rest.length; } collect2('a')")
+                .unwrap(),
+            Value::Num(0.0)
+        );
+        assert_eq!(
+            rt.eval("var tail = (...xs) => xs.length; tail(1, 2, 3)")
+                .unwrap(),
+            Value::Num(3.0)
+        );
+        assert_eq!(
+            rt.eval("function build(...xs) { return xs; } var built = build(1, 2); built[1]")
+                .unwrap(),
+            Value::Num(2.0)
+        );
+    }
+
+    #[test]
+    fn destructuring_parameters_bind_objects_and_arrays() {
+        let mut rt = Runtime::new();
+        assert_eq!(
+            rt.eval("function nameOf({ name }) { return name; } nameOf({ name: 'Ada' })")
+                .unwrap(),
+            Value::Str("Ada".to_string())
+        );
+        assert_eq!(
+            rt.eval("function pair([a, b]) { return a + b; } pair([2, 3])")
+                .unwrap(),
+            Value::Num(5.0)
+        );
+        assert_eq!(
+            rt.eval("var f = ({ x, y: z } = { x: 1, y: 2 }) => x + z; f()")
+                .unwrap(),
+            Value::Num(3.0)
+        );
+        assert_eq!(
+            rt.eval("function nested({ a: [b] }) { return b; } nested({ a: [9] })")
+                .unwrap(),
+            Value::Num(9.0)
         );
     }
 }

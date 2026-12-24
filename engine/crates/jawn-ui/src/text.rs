@@ -60,6 +60,8 @@ pub struct TextStyle {
     pub align: TextAlign,
     /// Extra pixels between glyphs at scale 1.
     pub tracking: i32,
+    /// Extra pixels after each space at scale 1 (CSS `word-spacing`).
+    pub word_spacing: i32,
     /// Baseline-to-baseline step at scale 1; 0 keeps the default `LINE_STEP`.
     pub line_height: i32,
     /// Draw a line under each shaped line.
@@ -83,6 +85,7 @@ impl TextStyle {
             scale: scale.max(1),
             align: TextAlign::Left,
             tracking: 0,
+            word_spacing: 0,
             line_height: 0,
             underline: false,
             strikethrough: false,
@@ -96,6 +99,7 @@ impl TextStyle {
             scale: scale.max(1),
             align: TextAlign::Left,
             tracking: 0,
+            word_spacing: 0,
             line_height: 0,
             underline: false,
             strikethrough: false,
@@ -110,6 +114,11 @@ impl TextStyle {
 
     pub fn with_tracking(mut self, tracking: i32) -> TextStyle {
         self.tracking = tracking;
+        self
+    }
+
+    pub fn with_word_spacing(mut self, word_spacing: i32) -> TextStyle {
+        self.word_spacing = word_spacing;
         self
     }
 
@@ -988,7 +997,7 @@ fn shape_line(line: &str, style: &TextStyle) -> (Vec<ShapedGlyph>, i32) {
                 }
             }
         };
-        x += base + style.tracking;
+        x += base + style.tracking + if ch == ' ' { style.word_spacing } else { 0 };
         prev = Some(ch);
     }
     let count = glyphs.len() as i32;
@@ -996,7 +1005,11 @@ fn shape_line(line: &str, style: &TextStyle) -> (Vec<ShapedGlyph>, i32) {
         0
     } else {
         match style.family {
-            FontFamily::Mono => count * (GLYPH_ADVANCE + style.tracking) - 1 - style.tracking,
+            FontFamily::Mono => {
+                let spaces = glyphs.iter().filter(|glyph| glyph.ch == ' ').count() as i32;
+                count * (GLYPH_ADVANCE + style.tracking) - 1 - style.tracking
+                    + spaces * style.word_spacing
+            }
             FontFamily::Proportional => glyphs
                 .iter()
                 .map(|glyph| glyph.x + glyph.ink)
@@ -1397,6 +1410,37 @@ mod tests {
             );
         }
         assert_eq!(text_size_styled("AB", &TextStyle::mono(1).with_tracking(2)), (13, 7));
+    }
+
+    #[test]
+    fn word_spacing_widens_spaces_in_measure_and_draw() {
+        let plain = TextStyle::mono(1);
+        let spaced = plain.with_word_spacing(4);
+        assert_eq!(text_size_styled("A B", &plain), (17, 7));
+        assert_eq!(text_size_styled("A B", &spaced), (21, 7));
+        let prop = TextStyle::proportional(1);
+        let prop_spaced = prop.with_word_spacing(5);
+        assert_eq!(
+            text_size_styled("A B", &prop_spaced).0,
+            text_size_styled("A B", &prop).0 + 5
+        );
+        let mut frame = FrameBuffer::new(40, 8);
+        draw_text_styled(
+            &mut frame,
+            Rect::new(0, 0, 40, 8),
+            "A B",
+            &spaced,
+            Color::WHITE,
+        );
+        let mut shifted = false;
+        for y in 0..8 {
+            for x in 15..22 {
+                if frame.pixel(x, y) != Color::TRANSPARENT {
+                    shifted = true;
+                }
+            }
+        }
+        assert!(shifted, "word spacing shifts the second word");
     }
 
     #[test]

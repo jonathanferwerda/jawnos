@@ -24,7 +24,7 @@ my $ast = read_file("$jawnjs/src/ast.rs");
 like($ast, qr/pub enum ArrowBody\b/, 'the arrow body AST exists');
 like($ast, qr/    Arrow \{/, 'and the Arrow expression variant');
 my $parser = read_file("$jawnjs/src/parser.rs");
-like($parser, qr/fn arrow_params_ahead\b/, 'the parser lookahead finds arrow params');
+like($parser, qr/if let Ok\(params\) = self\.parse_params\(\)/, 'the parser speculatively parses arrow params');
 like($parser, qr/fn parse_arrow_body\b/, 'and parses expression and block bodies');
 my $runtime = read_file("$jawnjs/src/runtime.rs");
 like($runtime, qr/arrow: bool/, 'user functions record arrow lexical bindings');

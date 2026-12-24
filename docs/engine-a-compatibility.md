@@ -2008,3 +2008,37 @@ and `src/layout_api.rs` reports `clip`. Tests: the crate's `parses_overflow`,
   `windows_1252_decodes_the_c1_range_and_utf16_both_orders` and
   `t/2151-jawn-web-a5-five-slices.t`.
 
+## 35. A4/A7/A3 next five slices landed 2026-12-24
+
+- **A4.6 jawnjs default parameters landed 2026-12-24:** `Param::Default`
+  parses `function f(a = 1)` and `(a = 1) => ...` (later defaults see earlier
+  parameters) and binds the default only for a missing or `undefined`
+  argument; the parenthesized arrow lookahead is now a speculative parse so
+  default expressions and patterns work. Tests:
+  `default_parameters_apply_for_missing_or_undefined_arguments` and
+  `t/2155-jawn-web-five-slices-6.t`.
+- **A4.6 jawnjs rest parameters landed 2026-12-24:** `Param::Rest` parses a
+  trailing `...name` in functions, methods and arrows and binds the remaining
+  arguments as an array (empty when none remain). Tests:
+  `rest_parameters_collect_remaining_arguments` and
+  `t/2155-jawn-web-five-slices-6.t`.
+- **A4.6 jawnjs destructuring parameters landed 2026-12-24:**
+  `Param::Pattern` accepts array/object patterns with an optional default in
+  functions, methods and arrows (`function f({ name })`, `([a, b]) => ...`)
+  and binds them through `bind_pattern`. Tests:
+  `destructuring_parameters_bind_objects_and_arrays` and
+  `t/2155-jawn-web-five-slices-6.t`.
+- **A7 canvas `drawImage` and `createImageData` landed 2026-12-24:**
+  `Canvas2D::draw_canvas`/`CanvasHub::draw_canvas` scale a source canvas
+  region into a destination rectangle (nearest neighbour, current clip,
+  transform box and global alpha), `__jawn_canvas_draw_canvas` carries it
+  through the shim `drawImage` (3/5/9-argument forms), and the shim adds
+  `createImageData`. Tests: `canvas_draw_canvas_scales_and_applies_global_alpha`,
+  `canvas_draw_image_and_create_image_data_cross_the_seam` and
+  `t/2155-jawn-web-five-slices-6.t`.
+- **A3 jawn-ui text word spacing landed 2026-12-24:** `TextStyle` gains
+  `word_spacing` and `with_word_spacing`, and `jawn-ui` shaping/measurement
+  adds the spacing after each space in mono and proportional families. Tests:
+  `word_spacing_widens_spaces_in_measure_and_draw` and
+  `t/2155-jawn-web-five-slices-6.t`.
+
