@@ -420,6 +420,8 @@ like($doc, qr/A2 SubmitEvent submitter and image coordinates started 2026-12-23/
 	'and the SubmitEvent submitter/image coordinates slice');
 like($doc, qr/A2 mouse move and dblclick dispatch started 2026-12-23/,
 	'and the mouse move/dblclick dispatch slice');
+like($doc, qr/A2 implicit form submission on Enter started 2026-12-23/,
+	'and the implicit Enter submission slice');
 like($doc, qr/A5 origin storage landed 2026-12-23/,
 	'and records the origin storage slice');
 like($doc, qr/A5 fetch core landed 2026-12-23/,
@@ -616,6 +618,9 @@ like(read_file("$root/docs/engine-a-compatibility.md"),
 	qr/A2 mouse move and dblclick dispatch started 2026-12-23/,
 	'and its mouse move/dblclick dispatch slice');
 like(read_file("$root/docs/engine-a-compatibility.md"),
+	qr/A2 implicit form submission on Enter started 2026-12-23/,
+	'and its implicit Enter submission slice');
+like(read_file("$root/docs/engine-a-compatibility.md"),
 	qr/A5 origin storage landed 2026-12-23/,
 	'and records the origin storage slice');
 like(read_file("$root/docs/engine-a-compatibility.md"),
@@ -654,7 +659,7 @@ if (!length $cargo) {
 }
 
 SKIP: {
-	skip 'no cargo toolchain on this machine', 98 unless length $cargo;
+	skip 'no cargo toolchain on this machine', 99 unless length $cargo;
 
 	my $target = tempdir(CLEANUP => 1);
 	local $ENV{'CARGO_TARGET_DIR'} = $target;
@@ -771,6 +776,8 @@ SKIP: {
 		'the image submit coordinates test ran');
 	like($out, qr/mouse_over_out_enter_leave_and_dblclick_dispatch/,
 		'the mouse move/dblclick dispatch test ran');
+	like($out, qr/enter_implicitly_submits_a_form_via_its_default_button/,
+		'the implicit Enter submission test ran');
 	like($out, qr/storage_and_cookie_host_functions_cross_the_runtime_seam/,
 		'the origin storage tests ran');
 	like($out, qr/profile_persists_cookies_and_local_storage_and_drops_session_state/,

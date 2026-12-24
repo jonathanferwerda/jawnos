@@ -291,6 +291,9 @@ is green; their builds are comparisons, not the base.
    `mouse_over`/`mouse_out`/`mouse_enter`/`mouse_leave` dispatch pointer
    events with `related_target` and coordinates, and `double_click`
    dispatches `dblclick`.
+   **A2 implicit form submission on Enter started 2026-12-23:**
+   `default_submit_button`/`implicit_submit` click the default submit button
+   or submit a single-input form from Enter on a text input.
    **Runtime seam landed 2026-12-23:** `src/runtime.rs` defines the
    object-safe `JsRuntime` trait, values/errors/host callbacks and the
    dependency-free `NullRuntime`; `Page::run_scripts` evaluates `<script>`

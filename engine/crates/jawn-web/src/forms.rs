@@ -992,6 +992,9 @@ impl Dom {
             "Enter" => {
                 if self.is_text_editable(node) {
                     self.commit_value(node);
+                    if self.tag(node) == Some("input") {
+                        self.implicit_submit(node);
+                    }
                 }
                 return event;
             }
@@ -1479,6 +1482,50 @@ impl Dom {
             self.attr(node, "value").unwrap_or("").to_string()
         };
         vec![(name.to_string(), value)]
+    }
+
+    /// The form's default submit button: the first submit button (or image)
+    /// in tree order.
+    pub fn default_submit_button(&self, form: NodeId) -> Option<NodeId> {
+        if self.tag(form) != Some("form") {
+            return None;
+        }
+        self.form_elements(form).into_iter().find(|&control| match self.tag(control) {
+            Some("button") => {
+                let kind = self
+                    .attr(control, "type")
+                    .unwrap_or("submit")
+                    .to_ascii_lowercase();
+                kind.is_empty() || kind == "submit"
+            }
+            Some("input") => matches!(self.input_type(control).as_str(), "submit" | "image"),
+            _ => false,
+        })
+    }
+
+    /// Implicit form submission from Enter on a single-line input: click the
+    /// default submit button when there is one, otherwise submit the form when
+    /// at most one text input blocks implicit submission.
+    pub fn implicit_submit(&mut self, node: NodeId) -> bool {
+        let Some(form) = self.form_owner(node) else {
+            return false;
+        };
+        if let Some(button) = self.default_submit_button(form) {
+            let event = self.click(button);
+            return !event.default_prevented;
+        }
+        let blocking = self
+            .form_elements(form)
+            .into_iter()
+            .filter(|&control| {
+                self.tag(control) == Some("input")
+                    && matches!(
+                        self.input_type(control).as_str(),
+                        "text" | "search" | "url" | "tel" | "email" | "password" | "number"
+                    )
+            })
+            .count();
+        blocking <= 1 && self.submit_form(form).is_some()
     }
 
     /// Reset a form's controls: dispatch a cancelable `reset`, then drop the
@@ -3534,5 +3581,57 @@ mod tests {
         let submission = dom.submit_form(form).unwrap();
         assert_eq!(submission.data, vec![("q".to_string(), "hi".to_string())]);
         assert_eq!(events.borrow().last(), Some(&"None".to_string()));
+    }
+
+    #[test]
+    fn enter_implicitly_submits_a_form_via_its_default_button() {
+        let mut dom = Dom::parse(
+            "<form id=\"with\" action=\"/one\"><input id=\"q\" name=\"q\"><input name=\"r\"><button id=\"go\" name=\"go\" value=\"1\">Go</button></form>\
+             <form id=\"two\" action=\"/two\"><input id=\"a\" name=\"a\"><input name=\"b\"><textarea id=\"ta\" name=\"ta\"></textarea></form>\
+             <form id=\"one\" action=\"/three\"><input id=\"only\" name=\"only\"></form>",
+        );
+        let with = dom.get_element_by_id("with").unwrap();
+        let go = dom.get_element_by_id("go").unwrap();
+        let q = dom.get_element_by_id("q").unwrap();
+        let two = dom.get_element_by_id("two").unwrap();
+        let a = dom.get_element_by_id("a").unwrap();
+        let ta = dom.get_element_by_id("ta").unwrap();
+        let one = dom.get_element_by_id("one").unwrap();
+        let only = dom.get_element_by_id("only").unwrap();
+
+        assert_eq!(dom.default_submit_button(with), Some(go));
+        assert_eq!(dom.default_submit_button(two), None);
+
+        let submitted = Rc::new(RefCell::new(Vec::<String>::new()));
+        for (label, form) in [("with", with), ("two", two), ("one", one)] {
+            let sink = submitted.clone();
+            let label = label.to_string();
+            dom.add_event_listener(form, "submit", false, move |event, _| {
+                sink.borrow_mut().push(format!("{}:{:?}", label, event.submitter));
+            });
+        }
+
+        dom.key_down(q, "Enter", Modifiers::default());
+        dom.key_down(a, "Enter", Modifiers::default());
+        dom.key_down(ta, "Enter", Modifiers::default());
+        dom.key_down(only, "Enter", Modifiers::default());
+        assert_eq!(
+            *submitted.borrow(),
+            vec![
+                format!("with:Some({go})"),
+                "one:None".to_string(),
+            ],
+            "the default button clicks (submitter set); two blocking inputs and a textarea do not auto-submit"
+        );
+
+        let blocked = Rc::new(RefCell::new(false));
+        let flag = blocked.clone();
+        dom.add_event_listener(go, "click", false, move |event, _| {
+            *flag.borrow_mut() = true;
+            event.prevent_default();
+        });
+        dom.key_down(q, "Enter", Modifiers::default());
+        assert!(*blocked.borrow());
+        assert_eq!(submitted.borrow().len(), 2, "a prevented default button blocks the submit");
     }
 }

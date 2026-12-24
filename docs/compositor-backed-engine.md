@@ -1088,6 +1088,15 @@ channel) remain.
   bitmask. Tests: the crate's events test
   (`mouse_over_out_enter_leave_and_dblclick_dispatch`) and
   `t/2105-jawn-web-engine.t`.
+- **A2 implicit form submission on Enter started 2026-12-23:**
+  `Dom::default_submit_button` finds a form's first submit button (or
+  image) and `implicit_submit` clicks it (honouring a prevented click) or,
+  with no default button and at most one blocking text input, submits the
+  form; `key_down` Enter on an `<input>` commits the value and calls
+  `implicit_submit` (textareas and multi-input forms stay put). Tests: the
+  crate's forms test
+  (`enter_implicitly_submits_a_form_via_its_default_button`) and
+  `t/2105-jawn-web-engine.t`.
 - **A1 protocol screen platform started 2026-12-23:** the generic Manager
   `UiState` stream route (`GET /manager/ui/state`, `WEBSOCKET
   /manager/ui/stream` in `lib/JawnOS/Controller/manager_ui.pm` +
