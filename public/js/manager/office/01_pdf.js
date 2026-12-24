@@ -468,6 +468,7 @@ function officePdfPaintForms(page, viewport, idx) {
 }
 
 function officePdfSave() {
+	if (typeof officeRemoteReadOnly == 'function' && officeRemoteReadOnly()) { return; }
 	var state = officePdf;
 	if (!state || !window.PDFLib) { return; }
 	var win = state.win;

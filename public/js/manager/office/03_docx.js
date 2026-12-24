@@ -96,6 +96,7 @@ function officeDocxPreview(file, ext, win) {
 	});
 
 	function importDocx() {
+		if (typeof officeRemoteReadOnly == 'function' && officeRemoteReadOnly()) { return; }
 		var parseInPage = function(buffer, parsedOverride) {
 			var runParse = function() {
 				if (!window.JSZip && !parsedOverride) {

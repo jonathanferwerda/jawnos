@@ -638,7 +638,10 @@ worked example of a Guide/controller write over shared app data.
   or `remove`; `name` (label or wire name) or `index` (1-based) picks the card;
   `control` and `value` set one control; `bypass` is `1`, `0` or empty (toggle).
   The Guide reaches them with the `app` tool like any other app action, and
-  `capabilities` lists them.
+  `capabilities` lists them. The same file also carries the `office_app`
+  actions (`documents`, `document`, `variables`, `create`, `import`, `export`),
+  with verify clauses on the three writes read back through `document`
+  (`t/office-guide-actions.t`).
 - **Controller**: `GET /music/remote_effects` and `POST /music/remote_effect`
   in `perl/Music/09_remote_control.pl`, relayed to the target like the other
   remote routes. They call the same helpers as the app-bridge twins in

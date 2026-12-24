@@ -19,6 +19,7 @@
 	return $bytes . ' B';
 }; %>
 <div id="office"
+	class="<%= $remote ? 'office_remote_read' : '' %>"
 	data-file="<%= $file %>"
 	data-name="<%= $sel->{'name'} || '' %>"
 	data-type="<%= $sel->{'type'} || '' %>"
@@ -27,6 +28,7 @@
 	data-start-surface="<%= $start_surface || 'sheet' %>"
 	data-last-document="<%= $last_document || '' %>"
 	data-last-kind="<%= $last_kind || '' %>"
+	data-remote_uuid="<%= $remote_uuid || '' %>"
 	data-folder="<%= $folder || '' %>">
 <style>
 	#office {
@@ -60,6 +62,17 @@
 	#office .office_ribbon_new { font-weight: 600; }
 	#office .office_ribbon_spacer { flex: 1 1 auto; }
 	#office select.office_saved_open { max-width: 16em; }
+	#office select.office_machine_select { max-width: 14em; }
+	#office.office_remote_read #office_new, #office.office_remote_read #office_save,
+	#office.office_remote_read #office_document_history, #office.office_remote_read #office_privacy,
+	#office.office_remote_read #office_replace, #office.office_remote_read #office_print,
+	#office.office_remote_read #office_open_with, #office.office_remote_read #office_search,
+	#office.office_remote_read #office_saved_open, #office.office_remote_read .office_templates,
+	#office.office_remote_read .office_retention, #office.office_remote_read #office_asset_gc,
+	#office.office_remote_read .office_writer_import, #office.office_remote_read .office_sheet_import,
+	#office.office_remote_read .office_sheet_import_xlsx, #office.office_remote_read .office_slides_import,
+	#office.office_remote_read [data-pdf="save"], #office.office_remote_read .office_history_restore { display: none !important; }
+	#office #office_remote_notice { font-size: 12px; color: var(--ink); opacity: .9; padding: 4px 2px 0; }
 	#office .office_search { width: 12em; max-width: 24vw; box-sizing: border-box; border: 1px solid var(--line); background: var(--panel); color: var(--ink); border-radius: calc(var(--jawnos-corner, 12px) * .5); padding: 5px 8px; font: inherit; }
 	#office #office_search_results { position: absolute; top: 52px; right: 12px; z-index: 70; width: min(380px, 90vw); max-height: 62%; overflow: auto; display: flex; flex-direction: column; gap: 4px; padding: 8px; background: var(--panel); border: 1px solid var(--line); border-radius: calc(var(--jawnos-corner, 12px) * .6); box-shadow: 0 6px 22px rgba(0,0,0,.28); }
 	#office #office_search_results[hidden] { display: none; }
@@ -334,6 +347,7 @@
 		#office .office_ribbon button { flex: 0 0 auto; font-size: 0; padding: 7px 9px; }
 		#office .office_ribbon_icon { margin-right: 0; height: 18px; width: 18px; }
 		#office select.office_saved_open { flex: 0 0 auto; max-width: 36vw; }
+		#office select.office_machine_select { flex: 0 0 auto; max-width: 30vw; }
 		#office .office_search { flex: 0 0 auto; max-width: 32vw; }
 		#office .office_slides_body { padding: 6px; gap: 6px; flex-direction: column; }
 		#office .office_slides_rail { flex: 0 0 auto; flex-direction: row; overflow-x: auto; overflow-y: hidden; width: 100%; }
@@ -346,6 +360,12 @@
 </style>
 	<div class="office_ribbon" role="toolbar" aria-label="<%= &subs::ui('Office') %>">
 		<button id="office_new" class="hover office_ribbon_new" hint="<%= &subs::ui('New blank document') %>"><img class="office_ribbon_icon" src="<%= &subs::icon_for('/images/decipherable/plus.png') %>" alt=""><%= &subs::ui('New') %></button>
+		<select id="office_machine_select" class="office_machine_select hover" aria-label="<%= &subs::ui('Office machine') %>" hint="<%= &subs::ui('Read another machine\'s office files, read-only') %>">
+			<option value=""><%= &subs::ui('This machine') %></option>
+			<% foreach my $rm ( @{ $machines || [] } ) { %>
+				<option value="<%= $rm->{'uuid'} || '' %>"<% if (($remote_uuid || '') eq ($rm->{'uuid'} || '')) { %> selected="selected"<% } %>><%= $rm->{'hostname'} || $rm->{'fqdn'} || $rm->{'ip'} || ($rm->{'uuid'} || '') %></option>
+			<% } %>
+		</select>
 		<button class="office_tab hover" data-surface="writer" hint="<%= &subs::ui('Writer') %>"><img class="office_ribbon_icon" src="<%= &subs::icon_for('/images/decipherable/note.png') %>" alt=""><%= &subs::ui('Writer') %></button>
 		<button class="office_tab hover" data-surface="sheet" hint="<%= &subs::ui('Spreadsheet') %>"><img class="office_ribbon_icon" src="<%= &subs::icon_for('/images/decipherable/spreadsheet.png') %>" alt=""><%= &subs::ui('Spreadsheet') %></button>
 		<button class="office_tab hover" data-surface="slides" hint="<%= &subs::ui('Presentation') %>"><img class="office_ribbon_icon" src="<%= &subs::icon_for('/images/decipherable/monitor.png') %>" alt=""><%= &subs::ui('Presentation') %></button>
@@ -368,6 +388,9 @@
 	<% } %>
 	<div id="office_search_results" hidden></div>
 	<div id="office_history_panel" hidden></div>
+	<% if ($remote) { %>
+		<div id="office_remote_notice" class="office_note"><%= &subs::ui('Reading files from another machine — read-only.') %><% if (defined $remote_host && length $remote_host) { %> <strong><%= $remote_host %></strong><% } %></div>
+	<% } %>
 	<div class="office_body">
 		<div class="office_main">
 			<div class="office_selected">

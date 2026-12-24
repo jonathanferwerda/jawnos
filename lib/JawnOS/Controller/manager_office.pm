@@ -88,6 +88,62 @@ my $office_asset_private = sub {
 # the variables and asset routes.
 my $office_private_locked = $office_asset_private;
 
+# Preview Content-Types by extension, used for the local read and a relayed one.
+my %OFFICE_PREVIEW_MIME = (
+	pdf  => 'application/pdf',
+	docx => 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+	docm => 'application/vnd.ms-word.document.macroEnabled.12',
+	dotx => 'application/vnd.openxmlformats-officedocument.wordprocessingml.template',
+	xlsx => 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+	xlsm => 'application/vnd.ms-excel.sheet.macroEnabled.12',
+	xltx => 'application/vnd.openxmlformats-officedocument.spreadsheetml.template',
+	pptx => 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+	pptm => 'application/vnd.ms-powerpoint.presentation.macroEnabled.12',
+	ppsx => 'application/vnd.openxmlformats-officedocument.presentationml.slideshow',
+	odt  => 'application/vnd.oasis.opendocument.text',
+	ods  => 'application/vnd.oasis.opendocument.spreadsheet',
+	odp  => 'application/vnd.oasis.opendocument.presentation',
+	doc  => 'application/msword',
+	xls  => 'application/vnd.ms-excel',
+	ppt  => 'application/vnd.ms-powerpoint',
+	csv  => 'text/csv; charset=UTF-8',
+	tsv  => 'text/tab-separated-values; charset=UTF-8',
+);
+
+# Remote reads (docs/office-roadmap.md §3.3, Phase 5): a read route asked for
+# a peer (remote_uuid) relays the same request over the signed peer rail, and
+# the peer answers from its own files. A relayed request carries remoted=yes
+# and never relays again. Returns 1 when this helper rendered the answer.
+my $office_remote_read = sub {
+	my ($c, $opts) = @_;
+	$opts = {} unless ref $opts eq 'HASH';
+	my $remote_uuid = $c->param('remote_uuid') || '';
+	return 0 unless !ref $remote_uuid && length $remote_uuid
+		&& ($c->param('remoted') || '') ne 'yes';
+	my $result = eval { &subs::remote_relay_request($c) };
+	unless (defined $result && length $result) {
+		if ($opts->{'binary'}) {
+			$c->render(text => 'remote file not found', status => 502);
+		}
+		else {
+			$c->render(json => { status => 'error', error => 'That machine did not answer.' });
+		}
+		return 1;
+	}
+	if ($opts->{'binary'}) {
+		$c->res->headers->content_type($opts->{'content_type'} || 'application/octet-stream');
+		$c->res->headers->header('X-Content-Type-Options' => 'nosniff');
+		$c->res->headers->header('Cache-Control' => 'private, no-store');
+		$c->res->headers->header('Content-Disposition' => 'inline');
+		$c->render(data => $result);
+	}
+	else {
+		$c->res->headers->content_type('application/json; charset=utf-8');
+		$c->render(data => $result);
+	}
+	return 1;
+};
+
 my $office_asset_dir = sub {
 	my ($document_uuid) = @_;
 	my $base = &subs::setting_grabber({ app => 'misc', setting => 'document_location' });
@@ -128,6 +184,10 @@ my $office_blank_model = sub {
 # GET /manager/office_app
 sub action_99960 {
 	my $c = shift;
+	return if $office_remote_read->($c);
+	my $remote_uuid = $c->param('remote_uuid') || '';
+	$remote_uuid = '' if ref $remote_uuid;
+	my $remote = (($c->param('remoted') || '') eq 'yes') ? 1 : 0;
 	my $settings = &subs::settings_grabber({ app => 'ide' });
 	my $folder = $c->param('folder') // '';
 	$folder = $settings->{'folder_selector'} // '' unless length $folder;
@@ -236,6 +296,30 @@ sub action_99960 {
 
 	my $folder_label = &folders_display_name($folder);
 	$folder_label = $folder unless defined $folder_label && length $folder_label;
+	# The machine picker and a remote read's own name. A peer that has not
+	# been updated renders no row for itself (it is "self" there); keep the
+	# toolbar naming the machine being read.
+	my $machines = eval { &subs::remote_machine_lister({ self => 'no' }) } || [];
+	$machines = [ @{$machines} ] if ref $machines ne 'ARRAY';
+	my $remote_host = '';
+	if (length $remote_uuid) {
+		my ($own) = grep { ($_->{'uuid'} || '') eq $remote_uuid } @{$machines};
+		if ($own) {
+			$remote_host = $own->{'hostname'} || $own->{'fqdn'} || $own->{'ip'} || '';
+		}
+		else {
+			my $rm = eval { &subs::db_select('remote_machines', undef, { uuid => $remote_uuid })->hashes->[0] } || {};
+			my $label = $rm->{'hostname'} || $rm->{'fqdn'} || $rm->{'ip'} || '';
+			if (!length $label && $remote) {
+				$label = `hostname`;
+				chomp $label;
+			}
+			$label = $remote_uuid unless length $label;
+			push @{$machines}, { uuid => $remote_uuid, hostname => $label };
+			$remote_host = $label;
+		}
+	}
+	$remote_host = '' unless $remote;
 	my $window = eval {
 		my $contents = $c->render_to_string(
 			template => 'apps/office_app',
@@ -248,6 +332,10 @@ sub action_99960 {
 			last_document => $last_document,
 			last_kind => $last_kind,
 			retention => eval { require JawnOS::Office::Store; JawnOS::Office::Store::office_revision_retain() } || 50,
+			machines => $machines,
+			remote_uuid => $remote_uuid,
+			remote => $remote,
+			remote_host => $remote_host,
 		);
 		&window_maker({
 			user_agent => $c->param('user_agent'),
@@ -275,6 +363,13 @@ sub action_99960 {
 sub action_99961 {
 	my $c = shift;
 	my $file = $c->param('file') // '';
+	$file = '' if ref $file;
+	my ($ext_hint) = $file =~ /\.([A-Za-z0-9]+)$/;
+	$ext_hint = lc($ext_hint // '');
+	return if $office_remote_read->($c, {
+		binary => 1,
+		content_type => $OFFICE_PREVIEW_MIME{$ext_hint} || 'application/octet-stream',
+	});
 	my $real = length $file ? eval { abs_path($file) } : undef;
 	unless (defined $real && -f $real && &subs::media_path_allowed($real) && $real !~ /\.enc$/i) {
 		$c->render(text => 'not found', status => 404);
@@ -294,27 +389,7 @@ sub action_99961 {
 		$c->render(text => 'too large', status => 413);
 		return;
 	}
-	my %mime = (
-		pdf  => 'application/pdf',
-		docx => 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
-		docm => 'application/vnd.ms-word.document.macroEnabled.12',
-		dotx => 'application/vnd.openxmlformats-officedocument.wordprocessingml.template',
-		xlsx => 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-		xlsm => 'application/vnd.ms-excel.sheet.macroEnabled.12',
-		xltx => 'application/vnd.openxmlformats-officedocument.spreadsheetml.template',
-		pptx => 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
-		pptm => 'application/vnd.ms-powerpoint.presentation.macroEnabled.12',
-		ppsx => 'application/vnd.openxmlformats-officedocument.presentationml.slideshow',
-		odt  => 'application/vnd.oasis.opendocument.text',
-		ods  => 'application/vnd.oasis.opendocument.spreadsheet',
-		odp  => 'application/vnd.oasis.opendocument.presentation',
-		doc  => 'application/msword',
-		xls  => 'application/vnd.ms-excel',
-		ppt  => 'application/vnd.ms-powerpoint',
-		csv  => 'text/csv; charset=UTF-8',
-		tsv  => 'text/tab-separated-values; charset=UTF-8',
-	);
-	my $mime = $mime{$ext} || 'application/octet-stream';
+	my $mime = $OFFICE_PREVIEW_MIME{$ext} || 'application/octet-stream';
 	my $bytes = eval { read_file($real, binmode => ':raw') };
 	unless (defined $bytes && length $bytes) {
 		$c->render(text => 'not found', status => 404);

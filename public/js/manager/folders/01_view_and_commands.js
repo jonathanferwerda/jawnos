@@ -341,7 +341,7 @@ function foldersFileOpener(state) {
 					}
 				}
 				else if (typeof officeOpenFile === 'function') {
-					officeOpenFile(office_file, response['office_type'] || 'office', response['office_surface']);
+					officeOpenFile(office_file, response['office_type'] || 'office', response['office_surface'], '', (st && st['remote_uuid']) || '');
 				}
 			}
 		}

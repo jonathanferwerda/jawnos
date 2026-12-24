@@ -552,6 +552,27 @@ push @gb::app_actions_fallback, (
 		},
 	},
 	{
+		app => 'office_app', do => 'document', kind => 'read',
+		method => 'get', route => '/manager/office_app/document',
+		params => {
+			uuid => 'the document uuid',
+		},
+		required => { uuid => 'the document to read' },
+		desc => 'read one house Office document by its uuid',
+		speech => sub {
+			my ($d) = @_;
+			my $doc = (ref $d->{'document'} eq 'HASH') ? $d->{'document'} : {};
+			my $kind = $doc->{'kind'} // '';
+			my %word = (writer => 'document', sheet => 'spreadsheet', slides => 'presentation');
+			my $title = $doc->{'title'} // '';
+			my $say = 'That is the ' . ($word{$kind} || 'Office document');
+			$say .= ' "' . $title . '"' if length $title;
+			my $v = $doc->{'version'};
+			$say .= ' at version ' . $v if defined $v && length "$v";
+			return $say . '.';
+		},
+	},
+	{
 		app => 'office_app', do => 'create', kind => 'write',
 		method => 'post', route => '/manager/office_app/document',
 		params => {
@@ -561,6 +582,13 @@ push @gb::app_actions_fallback, (
 		required => { kind => 'the kind of document (writer, sheet or slides)' },
 		confirm => 'I can create that Office document. Confirm it and I will.',
 		desc => 'create a blank house Office document as a writer page, spreadsheet or presentation',
+		verify => {
+			do => 'document',
+			field => 'document.uuid',
+			equals => '$result.uuid',
+			miss => 'the document was not created',
+			read_params => { uuid => '$result.uuid' },
+		},
 		speech => sub {
 			my ($d, $p) = @_;
 			my $kind = (ref $p eq 'HASH') ? ($p->{'kind'} // '') : '';
@@ -579,6 +607,13 @@ push @gb::app_actions_fallback, (
 		required => { file => 'the file to import' },
 		confirm => 'I can import that file into Office. Confirm it and I will.',
 		desc => 'import a CSV or TSV file as a house spreadsheet document',
+		verify => {
+			do => 'document',
+			field => 'document.uuid',
+			equals => '$result.uuid',
+			miss => 'the imported document was not stored',
+			read_params => { uuid => '$result.uuid' },
+		},
 		speech => sub {
 			my ($d) = @_;
 			my $n = 0 + ($d->{'rows'} // 0);
@@ -595,6 +630,13 @@ push @gb::app_actions_fallback, (
 		required => { uuid => 'the spreadsheet document to export' },
 		confirm => 'I can export that spreadsheet. Confirm it and I will.',
 		desc => 'export a spreadsheet document as CSV or TSV text',
+		verify => {
+			do => 'document',
+			field => 'document.kind',
+			equals => 'sheet',
+			miss => 'the spreadsheet could not be read back',
+			read_params => { uuid => '$result.uuid' },
+		},
 		speech => sub {
 			my ($d) = @_;
 			my $name = $d->{'filename'} // '';

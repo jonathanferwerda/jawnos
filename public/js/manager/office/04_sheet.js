@@ -97,6 +97,7 @@ function officeSheetCsvFormat(file) {
 }
 
 function officeSheetImport(file, format, onDone) {
+	if (typeof officeRemoteReadOnly == 'function' && officeRemoteReadOnly()) { return; }
 	var win = officeWindowResolve();
 	$.ajax({
 		url: '/manager/office_app/import',
@@ -1308,6 +1309,7 @@ function officeSheetPreview(file, win) {
 				var xlsxFileExt = ((String(file || '').match(/\.([A-Za-z0-9]+)$/) || [])[1] || '').toLowerCase();
 				if (xlsxFileExt === 'xlsx' || xlsxFileExt === 'xls') {
 					var importXlsx = function() {
+						if (typeof officeRemoteReadOnly == 'function' && officeRemoteReadOnly()) { return; }
 						var handleBuilt = function(built) {
 						if (!built || !built.model) { return; }
 						var modelJson = '';

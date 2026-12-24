@@ -60,6 +60,7 @@ function officeNewWindowState() {
 		officeSelected: null,
 		officeSurfaceFilter: '',
 		officeAppointmentUuid: '',
+		officeRemoteUuid: '',
 		officeReplaceArmed: 0,
 		seeded: false,
 		// the surface editor and its dirty/save state
@@ -117,7 +118,7 @@ function officeSessionField(name) {
 		}
 	});
 }
-[ 'officeSelected', 'officeSurfaceFilter', 'officeAppointmentUuid', 'officeReplaceArmed',
+[ 'officeSelected', 'officeSurfaceFilter', 'officeAppointmentUuid', 'officeRemoteUuid', 'officeReplaceArmed',
   'officePdf',
   'officeSheetEdit', 'officeSheetDocument', 'officeSheetMode', 'officeSheetXlsxStyledCells',
   'officeSheetVariables', 'officeSheetVariablesUuid',
@@ -200,6 +201,7 @@ function officeWindowSeed(id, w) {
 	else { slot.officeSelected = null; }
 	slot.officeSurfaceFilter = root.length ? (root.attr('data-start-surface') || '') : '';
 	slot.officeAppointmentUuid = '';
+	slot.officeRemoteUuid = root.length ? (root.attr('data-remote_uuid') || '') : '';
 }
 
 // Release one window's live session: its save timers, the grid's animation
@@ -505,10 +507,13 @@ function officeOpener(timestamp) {
 
 // The lazy entry the IDE and Folders call. An open Office window previews the
 // file in place; otherwise the route draws a fresh window with the file picked.
-function officeOpenFile(file, type, surface, appointmentUuid) {
+function officeOpenFile(file, type, surface, appointmentUuid, remoteUuid) {
 	if (!file) { return; }
+	var wantRemote = remoteUuid ? String(remoteUuid) : '';
 	var win = officeFrontWindow();
-	if (win.length) {
+	var winRoot = win.length ? $(win[0].querySelectorAll('#office')) : $();
+	var winRemote = winRoot.length ? (winRoot.attr('data-remote_uuid') || '') : '';
+	if (win.length && winRemote === wantRemote) {
 		officeWindowBind(win);
 		officeAppointmentUuid = appointmentUuid || '';
 		officeRoot().attr('data-appointment_uuid', officeAppointmentUuid);
@@ -520,16 +525,18 @@ function officeOpenFile(file, type, surface, appointmentUuid) {
 		officePreviewLoad(file, type || (row.attr('data-type') || 'office'), surface || (row.attr('data-surface') || ''), name, size, win);
 		return;
 	}
+	var openData = {
+		file: file,
+		window_maker: 'yes',
+		timestamp: Date.now(),
+		user_agent: navigator.userAgent
+	};
+	if (wantRemote) { openData.remote_uuid = wantRemote; }
 	$.ajax({
 		url: '/manager/office_app',
 		type: 'GET',
 		dataType: 'json',
-		data: {
-			file: file,
-			window_maker: 'yes',
-			timestamp: Date.now(),
-			user_agent: navigator.userAgent
-		},
+		data: openData,
 		success: function(response) {
 			if (!response) { return; }
 			if (response.error) {
@@ -542,10 +549,59 @@ function officeOpenFile(file, type, surface, appointmentUuid) {
 			var opened = id ? $('#' + id) : $('.wind[app="office_app"]').last();
 			officeWindowBind(opened);
 			officeAppointmentUuid = appointmentUuid || '';
+			officeRemoteUuid = wantRemote;
 			setTimeout(function() { officeBind(opened); }, 0);
 		}
 	});
 }
+
+// Read-only guard for a window reading another machine's files: no save, new,
+// import or write route is allowed from it.
+function officeRemoteReadOnly(win) {
+	officeWindowBind(win);
+	if (!(typeof officeRemoteUuid !== 'undefined' && officeRemoteUuid)) { return false; }
+	officeStatus(jawnosT('Files from another machine are read-only here.'), true, win);
+	return true;
+}
+
+// Switch this Office window to another machine's file list (or back to this
+// machine): ask for the window markup for that peer and refresh in place.
+function officeSwitchMachine(remoteUuid, win) {
+	var w = officeWindowBind(win);
+	var current = officeWindowNow();
+	var data = {
+		window_maker: 'yes',
+		timestamp: Date.now(),
+		user_agent: navigator.userAgent
+	};
+	if (remoteUuid) { data.remote_uuid = remoteUuid; }
+	$.ajax({
+		url: '/manager/office_app',
+		type: 'GET',
+		dataType: 'json',
+		data: data,
+		success: function(response) {
+			if (!response || response.error) {
+				officeWindowBind(w);
+				officeStatus((response && response.error) || jawnosT('That machine did not answer.'), true, w);
+				return;
+			}
+			var markup = response.window || response;
+			windowMaker(markup, null, current);
+			var next = officeWindowResolve(current);
+			if (!next.length) { next = officeWindowNow(); }
+			officeWindowBind(next);
+			officeBind(next);
+		},
+		error: function(xhr) {
+			officeStatus((xhr && xhr.responseJSON && xhr.responseJSON.error) || jawnosT('That machine did not answer.'), true, w);
+		}
+	});
+}
+
+$(document).on('change', '#office_machine_select', function() {
+	officeSwitchMachine(String($(this).val() || ''), $(this).closest('.wind[app="office_app"]'));
+});
 
 function officeBind(win) {
 	var w = officeWindowBind(win);
@@ -559,6 +615,7 @@ function officeBind(win) {
 		size: root.attr('data-size') || ''
 	};
 	officeSurfaceFilter = officeSelected.surface || root.attr('data-start-surface') || '';
+	officeRemoteUuid = root.attr('data-remote_uuid') || '';
 	root.attr('data-appointment_uuid', officeAppointmentUuid || '');
 	officeTabsPaint();
 	officeFileFilter();
@@ -566,6 +623,9 @@ function officeBind(win) {
 	officeSavedPopulate();
 	if (officeSelected.file) {
 		officePreviewLoad(officeSelected.file, officeSelected.type, officeSelected.surface, officeSelected.name, officeSelected.size, w);
+	}
+	else if (officeRemoteUuid) {
+		officeStatus(jawnosT('Choose a file in the list to read it from that machine.'), false, w);
 	}
 	else {
 		// Where the person left off: a blank page of that surface (a blank
@@ -757,6 +817,7 @@ function officeOpenHouseDocument(uuid, kind, win) {
 // New: a blank house document on the surface asked for (default: the surface
 // on screen), created through the document route and opened in its editor.
 function officeNewBlank(kind, win) {
+	if (typeof officeRemoteReadOnly == 'function' && officeRemoteReadOnly(win)) { return; }
 	var w = officeWindowBind(win);
 	kind = officeSurfaceKind(kind) || officeSurfaceKind(officeActiveKind()) || 'sheet';
 	var model = officeBlankModelFor(kind);
@@ -843,6 +904,7 @@ function officeSavedPopulate(win) {
 	officeWindowBind(win);
 	var picker = officePick('#office_saved_open');
 	if (!picker.length) { return; }
+	if (typeof officeRemoteUuid !== 'undefined' && officeRemoteUuid) { picker.empty(); return; }
 	$.ajax({
 		url: '/manager/office_app/documents',
 		type: 'GET',

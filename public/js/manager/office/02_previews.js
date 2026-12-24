@@ -120,7 +120,10 @@ function officeEnsurePdfLib(ok, fail) {
 
 function officeFetch(file, ok, fail) {
 	var request = new XMLHttpRequest();
-	request.open('GET', '/manager/office_app/file?file=' + encodeURIComponent(file) + '&timestamp=' + Date.now(), true);
+	var url = '/manager/office_app/file?file=' + encodeURIComponent(file) + '&timestamp=' + Date.now();
+	var remote = (typeof officeRemoteUuid !== 'undefined' && officeRemoteUuid) ? String(officeRemoteUuid) : '';
+	if (remote) { url += '&remote_uuid=' + encodeURIComponent(remote); }
+	request.open('GET', url, true);
 	request.responseType = 'arraybuffer';
 	request.onload = function() {
 		if (request.status === 200 && request.response) { ok(request.response); }

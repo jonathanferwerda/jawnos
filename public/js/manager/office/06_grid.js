@@ -1178,6 +1178,10 @@ function officeGridSaveFailed(state, callbacks, message, isConflict) {
 function officeGridSave(manual, onDone) {
 	if (typeof manual == 'function') { onDone = manual; manual = true; }
 	if (manual === undefined) { manual = true; }
+	if (typeof officeRemoteReadOnly == 'function' && officeRemoteReadOnly()) {
+		if (typeof onDone == 'function') { onDone(false); }
+		return;
+	}
 	var done = (typeof onDone == 'function') ? onDone : function() {};
 	var state = officeSheetEdit;
 	var win = officeWindowResolve();

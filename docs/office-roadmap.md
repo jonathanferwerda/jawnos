@@ -1,6 +1,6 @@
 # Office — Writer, Spreadsheet and Presentation — roadmap
 
-**Status:** under way, 2026-12-09. Phase 0 landed as v0.1.4926; Phase 1's first slice (the
+**Status:** complete — 2026-12-24. Phase 0 landed as v0.1.4926; Phase 1's first slice (the
 Office window with DOCX/XLSX/PDF previews) is in the tree, and the PDF surface now marks up, fills
 forms, reorders pages and saves a copy. Phase 2's first slice — the document core with
 version-checked saves and a CSV import/export round-trip — is in the tree, and its editable
@@ -19,7 +19,9 @@ open starts on a blank page of the surface last used (remembered server-side). A
 (`office_asset` upload and read routes) and the Office app actions the Guide and Coding agent may call
 are in the tree on top of that. Spreadsheet hidden rows and columns, cell hyperlinks, an XLSX
 chart/pivot import report, PDF text wrapping beside a floating Writer picture and off-thread
-(Web Worker) document parsing are in the tree on top of that (2026-12-24).
+(Web Worker) document parsing are in the tree on top of that (2026-12-24). Remote reads
+(the machine picker reading a peer's office files read-only) and the Guide's office actions
+reading their writes back live are in the tree on top of that (2026-12-24); Phase 5 is complete.
 **Entry point:** `docs/roadmap.md`.
 **Working rule:** this document is updated in the same landing as any Office work. A change that
 moves a phase, a trust rule, the file map or a landing note edits this file before it is queued.
@@ -892,7 +894,9 @@ close-out note above.)*
   `/manager/office_app/restore` with the chosen revision's uuid
   (`office_document_restore_by_revision`), so a conflict copy sharing its base version with an
   ordinary revision restores the exact row picked; the current version stays in history. Remote
-  reads remain.)*
+  reads landed 2026-12-24: the ribbon's machine picker and a remote Folders file open relay
+  `GET /manager/office_app` and `GET /manager/office_app/file` over the signed peer rail and the
+  remote window is read-only.)*
 - Search across documents and their text; templates. *(Search landed: `office_document_search` in
   `JawnOS::Office::Store` matches title and model text, `GET /manager/office_app/search`
   serves it, and the ribbon's **Search documents** field opens a result in the window; a private
@@ -911,6 +915,21 @@ close-out note above.)*
   `office_app` setting `revision_retain` (5–500, default 50) on every prune, and
   `POST /manager/office_app/retention` saves it from the Office window's **Revisions kept** field
   under Files. Asset GC landed 2026-12-10 as the dry-run script `scripts/office_asset_gc.pl`.)*
+
+**Remote reads and Guide actions live (2026-12-24).** The Office ribbon's machine picker (and a
+file opened from a remote Folders window) sends `remote_uuid` to `GET /manager/office_app` and
+`GET /manager/office_app/file`; the routes relay the same request over the signed peer rail
+(`subs::remote_relay_request`) and a relayed render carries `remoted=yes` so it never relays
+again. A remote window is read-only: its root carries `data-remote_uuid`, New/Save/Import/PDF
+Save a copy/Private/Replace/History/Search/Saved and the template/retention controls are hidden,
+and the JS guards refuse a save, new blank, import or PDF save from it. Folders passes its remote
+machine with the file it opens. The Guide read-back work adds the `office_app_document` read
+action (`GET /manager/office_app/document`) and verify clauses for `office_app_create`,
+`office_app_import` and `office_app_export` (read the document uuid / kind back), with the
+generated registry, hand-written fallback speech and golden fixture in step. `t/office-remote-reads.t`
+and `t/office-guide-actions.t` drive the real routes, the relay and the live app-action bridge
+(confirmation staging, create, document read, variables, CSV import and export, verification and
+errors). **Phase 5 is complete (2026-12-24).**
 
 **Done when:** a private document is invisible while locked and sealed at rest; two devices
 produce a conflict revision instead of losing one; the Guide creates a document without ever
@@ -1018,9 +1037,9 @@ t/office-revisions.t                     version checks and conflicts
    slices (above) are also in the tree, with chart-data editing and free shape placement on top.
    Phase 4 is closed out (see the Phase 4 close-out note): Writer PDF export, true full-screen
    Present mode, and nested groups verified. Asset GC landed as a dry-run script
-   (`scripts/office_asset_gc.pl`). Next, concretely: Phase 5's remaining work (remote reads and the
-   Guide actions' live behaviour), now that sync/conflict review, search/templates and
-   revision-retention settings are in the tree.
+   (`scripts/office_asset_gc.pl`). Phase 5 is complete (2026-12-24): the machine picker reads a
+   peer's office files read-only and the Guide's office actions verify their writes; no named
+   work remains in the plan.
 
 The first landing is safe on its own: a person with a `.docx` in Folders gets a read-only notice
 instead of mojibake, and Save cannot write it.

@@ -3147,6 +3147,21 @@ our @app_actions_generated = (
 	},
 	{
 		app => 'office_app',
+		do => 'document',
+		kind => 'read',
+		method => 'get',
+		route => '/manager/office_app/document',
+		desc => 'read one house Office document by its uuid',
+		params => {
+			'uuid' => 'the document uuid',
+		},
+		required => {
+			'uuid' => 'the document to read',
+		},
+		speaks => 1,
+	},
+	{
+		app => 'office_app',
 		do => 'create',
 		kind => 'write',
 		method => 'post',
@@ -3160,6 +3175,15 @@ our @app_actions_generated = (
 			'kind' => 'the kind of document (writer, sheet or slides)',
 		},
 		confirm => 'I can create that Office document. Confirm it and I will.',
+		verify => {
+			'do' => 'document',
+			'equals' => '$result.uuid',
+			'field' => 'document.uuid',
+			'miss' => 'the document was not created',
+			'read_params' => {
+				'uuid' => '$result.uuid',
+			},
+		},
 		speaks => 1,
 	},
 	{
@@ -3178,6 +3202,15 @@ our @app_actions_generated = (
 			'file' => 'the file to import',
 		},
 		confirm => 'I can import that file into Office. Confirm it and I will.',
+		verify => {
+			'do' => 'document',
+			'equals' => '$result.uuid',
+			'field' => 'document.uuid',
+			'miss' => 'the imported document was not stored',
+			'read_params' => {
+				'uuid' => '$result.uuid',
+			},
+		},
 		speaks => 1,
 	},
 	{
@@ -3195,6 +3228,15 @@ our @app_actions_generated = (
 			'uuid' => 'the spreadsheet document to export',
 		},
 		confirm => 'I can export that spreadsheet. Confirm it and I will.',
+		verify => {
+			'do' => 'document',
+			'equals' => 'sheet',
+			'field' => 'document.kind',
+			'miss' => 'the spreadsheet could not be read back',
+			'read_params' => {
+				'uuid' => '$result.uuid',
+			},
+		},
 		speaks => 1,
 	},
 );
