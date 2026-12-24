@@ -1019,3 +1019,37 @@ crate's `parses_visibility_and_inherits_with_override`,
   `Date` (with `Date.now`/`parse`/`UTC` and the native prototype), and
   `performance.timeOrigin` uses the house clock. Tests: crate `timers`/`lib`
   tests and `t/2129-jawn-web-five-slices-2.t`.
+
+## 16. A6 next five slices landed 2026-12-24
+
+- **A6 URL site keys and view routing landed 2026-12-24:** `SiteKey::from_url`
+  builds canonical origin/profile keys from page URLs (scheme/host lowercased,
+  default ports dropped; opaque/malformed URLs refused with
+  `ProcessError::InvalidUrl`); `ProcessTable` gains `acquire_url`,
+  `bind_view`/`bind_view_url`, `view_process`, `release_view` and `views_for`,
+  and releasing a process drops its window bindings. Tests: crate `process`
+  tests and `t/2130-jawn-web-a6-slices.t`.
+- **A6 content-process IPC line channel landed 2026-12-24:** `IpcChannel<S>`
+  frames `IpcMessage` lines over any `Read + Write` stream (Unix socket pair
+  or in-memory buffer), bounds reads, maps EOF/IO to typed `IpcError` values,
+  and implements `hello`/`accept_handshake` (protocol-version and
+  site/profile check) plus `ping`. Tests: crate `ipc` tests and
+  `t/2130-jawn-web-a6-slices.t`.
+- **A6 sandbox launch specification landed 2026-12-24:** `ProcessLaunch`
+  encodes `CONTENT_PROCESS_FLAG`, `--ipc-stdio`, site/profile/sandbox args,
+  read/write roots and devices, builds a cleared-environment `Command`, and
+  `spawn` pipes stdin/stdout for the IPC channel. Tests: crate `process` tests
+  and `t/2130-jawn-web-a6-slices.t`.
+- **A6 restart backoff landed 2026-12-24:** `ProcessSupervisor::with_backoff`
+  adds exponential restart cooldown capped at `max_backoff_ms`;
+  `mark_crashed_at` returns the next allowed restart time, `restart_due`
+  checks it, `recover_at` refuses with `ProcessError::RestartCooldown` until
+  due, and `last_crash_ms`/`next_restart_ms` expose the timestamps. Tests:
+  crate `process` tests and `t/2130-jawn-web-a6-slices.t`.
+- **A6 permission host bridge landed 2026-12-24:** `PermissionBroker` shares
+  state across clones, adds non-recording `check`, and
+  `install_host_functions` registers `__jawn_permission_request`/`_query` plus
+  `JAWNOS_PERMISSIONS_SHIM_JS` (`navigator.permissions.query` and
+  `jawnosPermissions.request`); `Page` owns a broker, default untrusted policy,
+  and `apply_policy` maps trust to the house permission policy. Tests: crate
+  `permissions`/`lib` tests and `t/2130-jawn-web-a6-slices.t`.

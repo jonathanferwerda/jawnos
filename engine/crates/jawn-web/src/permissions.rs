@@ -9,6 +9,10 @@
 
 use std::collections::BTreeMap;
 use std::fmt;
+use std::sync::{Arc, Mutex, MutexGuard};
+
+use crate::runtime::{JsError, JsRuntime, JsValue};
+use crate::timers::HouseClock;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Permission {
@@ -188,8 +192,8 @@ pub struct PermissionPrompt {
     pub expires_at_ms: u64,
 }
 
-#[derive(Clone, Debug)]
-pub struct PermissionBroker {
+#[derive(Debug)]
+struct BrokerState {
     decisions: BTreeMap<(String, Permission), PermissionDecision>,
     requests: Vec<PermissionRequest>,
     prompts: Vec<PermissionPrompt>,
@@ -197,9 +201,9 @@ pub struct PermissionBroker {
     prompt_timeout_ms: u64,
 }
 
-impl Default for PermissionBroker {
-    fn default() -> PermissionBroker {
-        PermissionBroker {
+impl Default for BrokerState {
+    fn default() -> BrokerState {
+        BrokerState {
             decisions: BTreeMap::new(),
             requests: Vec::new(),
             prompts: Vec::new(),
@@ -209,89 +213,116 @@ impl Default for PermissionBroker {
     }
 }
 
+/// Per-page permission broker; clones share the same state so host functions
+/// and the host dialog see one set of decisions and prompts.
+#[derive(Clone, Debug)]
+pub struct PermissionBroker {
+    inner: Arc<Mutex<BrokerState>>,
+}
+
+impl Default for PermissionBroker {
+    fn default() -> PermissionBroker {
+        PermissionBroker {
+            inner: Arc::new(Mutex::new(BrokerState::default())),
+        }
+    }
+}
+
 impl PermissionBroker {
     pub fn new() -> PermissionBroker {
         PermissionBroker::default()
     }
 
-    pub fn set_prompt_timeout_ms(&mut self, timeout_ms: u64) {
-        self.prompt_timeout_ms = timeout_ms;
+    fn lock(&self) -> MutexGuard<'_, BrokerState> {
+        self.inner
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+    }
+
+    pub fn set_prompt_timeout_ms(&self, timeout_ms: u64) {
+        self.lock().prompt_timeout_ms = timeout_ms;
     }
 
     pub fn prompt_timeout_ms(&self) -> u64 {
-        self.prompt_timeout_ms
+        self.lock().prompt_timeout_ms
     }
 
     /// Resolve a request and, when the policy says `Prompt`, queue one
     /// pending prompt for the host's dialog (deduplicated per origin and
     /// permission). The prompt expires after `prompt_timeout_ms`.
     pub fn request_with_prompt(
-        &mut self,
+        &self,
         origin: &str,
         permission: Permission,
         policy: &PermissionPolicy,
         user_gesture: bool,
         now_ms: u64,
     ) -> PermissionDecision {
-        let decision = self.request(origin, permission, policy, user_gesture);
+        let mut state = self.lock();
+        let decision = Self::decide_request(&mut state, origin, permission, policy, user_gesture);
         if decision != PermissionDecision::Prompt {
             return decision;
         }
-        if let Some(existing) = self
+        let timeout_ms = state.prompt_timeout_ms;
+        if let Some(existing) = state
             .prompts
             .iter_mut()
             .find(|prompt| prompt.origin == origin && prompt.permission == permission)
         {
             if existing.expires_at_ms <= now_ms {
-                existing.expires_at_ms = now_ms.saturating_add(self.prompt_timeout_ms);
+                existing.expires_at_ms = now_ms.saturating_add(timeout_ms);
             }
             return decision;
         }
-        let id = self.next_prompt_id.max(1);
-        self.next_prompt_id = id.wrapping_add(1).max(1);
-        self.prompts.push(PermissionPrompt {
+        let id = state.next_prompt_id.max(1);
+        state.next_prompt_id = id.wrapping_add(1).max(1);
+        state.prompts.push(PermissionPrompt {
             id,
             origin: origin.to_string(),
             permission,
             user_gesture,
-            expires_at_ms: now_ms.saturating_add(self.prompt_timeout_ms),
+            expires_at_ms: now_ms.saturating_add(timeout_ms),
         });
         decision
     }
 
-    pub fn prompts(&self) -> &[PermissionPrompt] {
-        &self.prompts
+    pub fn prompts(&self) -> Vec<PermissionPrompt> {
+        self.lock().prompts.clone()
     }
 
-    pub fn prompt_for(&self, origin: &str, permission: Permission) -> Option<&PermissionPrompt> {
-        self.prompts
+    pub fn prompt_for(&self, origin: &str, permission: Permission) -> Option<PermissionPrompt> {
+        self.lock()
+            .prompts
             .iter()
             .find(|prompt| prompt.origin == origin && prompt.permission == permission)
+            .cloned()
     }
 
     /// Answer a pending prompt: `Allow`/`Deny` stores the decision for the
     /// origin and permission and returns the pair; `Prompt` is refused.
     pub fn answer_prompt(
-        &mut self,
+        &self,
         id: u64,
         decision: PermissionDecision,
         now_ms: u64,
     ) -> Result<(String, Permission), PermissionError> {
-        let Some(index) = self.prompts.iter().position(|prompt| prompt.id == id) else {
+        let mut state = self.lock();
+        let Some(index) = state.prompts.iter().position(|prompt| prompt.id == id) else {
             return Err(PermissionError::PromptNotFound(id));
         };
-        let prompt = self.prompts.remove(index);
+        let prompt = state.prompts.remove(index);
         if prompt.expires_at_ms <= now_ms {
             return Err(PermissionError::PromptExpired(id));
         }
         match decision {
             PermissionDecision::Allow | PermissionDecision::Deny => {
-                self.decisions
+                state
+                    .decisions
                     .insert((prompt.origin.clone(), prompt.permission), decision);
                 Ok((prompt.origin, prompt.permission))
             }
             PermissionDecision::Prompt => {
-                self.prompts.insert(index, prompt);
+                state.prompts.insert(index, prompt);
                 Err(PermissionError::InvalidDecision(decision))
             }
         }
@@ -299,39 +330,39 @@ impl PermissionBroker {
 
     /// Drop prompts whose timeout passed; the host treats each as denied for
     /// that request (no permanent decision is stored).
-    pub fn expire_prompts(&mut self, now_ms: u64) -> Vec<PermissionPrompt> {
+    pub fn expire_prompts(&self, now_ms: u64) -> Vec<PermissionPrompt> {
+        let mut state = self.lock();
         let mut expired = Vec::new();
-        let mut keep = Vec::with_capacity(self.prompts.len());
-        for prompt in self.prompts.drain(..) {
+        let mut keep = Vec::with_capacity(state.prompts.len());
+        for prompt in state.prompts.drain(..) {
             if prompt.expires_at_ms <= now_ms {
                 expired.push(prompt);
             } else {
                 keep.push(prompt);
             }
         }
-        self.prompts = keep;
+        state.prompts = keep;
         expired
     }
 
-    pub fn clear_prompts(&mut self) -> usize {
-        let before = self.prompts.len();
-        self.prompts.clear();
+    pub fn clear_prompts(&self) -> usize {
+        let mut state = self.lock();
+        let before = state.prompts.len();
+        state.prompts.clear();
         before
     }
 
-    /// Resolve a request. A stored decision wins; otherwise the policy decides
-    /// (with the gesture rule) and the attempt is recorded.
-    pub fn request(
-        &mut self,
+    fn decide_request(
+        state: &mut BrokerState,
         origin: &str,
         permission: Permission,
         policy: &PermissionPolicy,
         user_gesture: bool,
     ) -> PermissionDecision {
         let key = (origin.to_string(), permission);
-        if let Some(decision) = self.decisions.get(&key) {
+        if let Some(decision) = state.decisions.get(&key) {
             let decision = *decision;
-            self.requests.push(PermissionRequest {
+            state.requests.push(PermissionRequest {
                 origin: origin.to_string(),
                 permission,
                 decision,
@@ -341,7 +372,7 @@ impl PermissionBroker {
             return decision;
         }
         let decision = policy.decide(permission, user_gesture);
-        self.requests.push(PermissionRequest {
+        state.requests.push(PermissionRequest {
             origin: origin.to_string(),
             permission,
             decision,
@@ -351,9 +382,42 @@ impl PermissionBroker {
         decision
     }
 
+    /// Resolve a request. A stored decision wins; otherwise the policy decides
+    /// (with the gesture rule) and the attempt is recorded.
+    pub fn request(
+        &self,
+        origin: &str,
+        permission: Permission,
+        policy: &PermissionPolicy,
+        user_gesture: bool,
+    ) -> PermissionDecision {
+        let mut state = self.lock();
+        Self::decide_request(&mut state, origin, permission, policy, user_gesture)
+    }
+
+    /// Answer the permission's current state without recording a request or
+    /// queuing a prompt (used by `navigator.permissions.query`).
+    pub fn check(
+        &self,
+        origin: &str,
+        permission: Permission,
+        policy: &PermissionPolicy,
+        user_gesture: bool,
+    ) -> PermissionDecision {
+        let state = self.lock();
+        if let Some(decision) = state
+            .decisions
+            .get(&(origin.to_string(), permission))
+            .copied()
+        {
+            return decision;
+        }
+        policy.decide(permission, user_gesture)
+    }
+
     /// Store a person's allow/deny decision for one origin and permission.
     pub fn decide(
-        &mut self,
+        &self,
         origin: &str,
         permission: Permission,
         decision: PermissionDecision,
@@ -363,7 +427,9 @@ impl PermissionBroker {
         }
         match decision {
             PermissionDecision::Allow | PermissionDecision::Deny => {
-                self.decisions.insert((origin.to_string(), permission), decision);
+                self.lock()
+                    .decisions
+                    .insert((origin.to_string(), permission), decision);
                 Ok(())
             }
             PermissionDecision::Prompt => Err(PermissionError::InvalidDecision(decision)),
@@ -371,38 +437,148 @@ impl PermissionBroker {
     }
 
     pub fn decision(&self, origin: &str, permission: Permission) -> Option<PermissionDecision> {
-        self.decisions
+        self.lock()
+            .decisions
             .get(&(origin.to_string(), permission))
             .copied()
     }
 
-    pub fn forget(&mut self, origin: &str, permission: Permission) -> bool {
-        self.decisions
+    pub fn forget(&self, origin: &str, permission: Permission) -> bool {
+        self.lock()
+            .decisions
             .remove(&(origin.to_string(), permission))
             .is_some()
     }
 
-    pub fn clear_origin(&mut self, origin: &str) -> usize {
-        let before = self.decisions.len();
-        self.decisions.retain(|(key_origin, _), _| key_origin != origin);
-        before - self.decisions.len()
+    pub fn clear_origin(&self, origin: &str) -> usize {
+        let mut state = self.lock();
+        let before = state.decisions.len();
+        state
+            .decisions
+            .retain(|(key_origin, _), _| key_origin != origin);
+        before - state.decisions.len()
     }
 
-    pub fn clear(&mut self) {
-        self.decisions.clear();
+    pub fn clear(&self) {
+        self.lock().decisions.clear();
     }
 
-    pub fn requests(&self) -> &[PermissionRequest] {
-        &self.requests
+    pub fn requests(&self) -> Vec<PermissionRequest> {
+        self.lock().requests.clone()
     }
 
     pub fn decisions(&self) -> Vec<(String, Permission, PermissionDecision)> {
-        self.decisions
+        self.lock()
+            .decisions
             .iter()
             .map(|((origin, permission), decision)| (origin.clone(), *permission, *decision))
             .collect()
     }
+
+    /// Register the `__jawn_permission_*` host functions for `origin` under
+    /// `policy` (read through `clock`) and evaluate
+    /// `JAWNOS_PERMISSIONS_SHIM_JS`.
+    pub fn install_host_functions(
+        &self,
+        origin: &str,
+        policy: &PermissionPolicy,
+        clock: &HouseClock,
+        runtime: &mut dyn JsRuntime,
+    ) -> Result<(), JsError> {
+        let broker = self.clone();
+        let scope_origin = origin.to_string();
+        let request_policy = policy.clone();
+        let request_clock = clock.clone();
+        runtime.define_host_function(
+            "__jawn_permission_request",
+            Box::new(move |args| {
+                let name = string_arg(args.first(), "permission name")?;
+                let permission = Permission::parse(&name)
+                    .ok_or_else(|| JsError::new(format!("unknown permission {name:?}")))?;
+                let user_gesture = bool_arg(args.get(1));
+                let decision = broker.request_with_prompt(
+                    &scope_origin,
+                    permission,
+                    &request_policy,
+                    user_gesture,
+                    request_clock.now_ms(),
+                );
+                Ok(JsValue::String(decision.as_str().to_string()))
+            }),
+        )?;
+        let broker = self.clone();
+        let scope_origin = origin.to_string();
+        let query_policy = policy.clone();
+        runtime.define_host_function(
+            "__jawn_permission_query",
+            Box::new(move |args| {
+                let name = string_arg(args.first(), "permission name")?;
+                let permission = Permission::parse(&name)
+                    .ok_or_else(|| JsError::new(format!("unknown permission {name:?}")))?;
+                let user_gesture = bool_arg(args.get(1));
+                let decision = broker.check(&scope_origin, permission, &query_policy, user_gesture);
+                Ok(JsValue::String(decision.as_str().to_string()))
+            }),
+        )?;
+        runtime.eval(JAWNOS_PERMISSIONS_SHIM_JS)?;
+        Ok(())
+    }
 }
+
+fn string_arg(value: Option<&JsValue>, what: &str) -> Result<String, JsError> {
+    value
+        .and_then(JsValue::as_str)
+        .map(|text| text.to_string())
+        .ok_or_else(|| JsError::new(format!("{what} must be a string")))
+}
+
+fn bool_arg(value: Option<&JsValue>) -> bool {
+    match value {
+        Some(JsValue::Bool(value)) => *value,
+        Some(JsValue::Number(value)) => *value != 0.0,
+        _ => false,
+    }
+}
+
+/// JavaScript shim exposing `navigator.permissions.query` and the house
+/// `jawnosPermissions.request` helper over the permission host functions.
+pub const JAWNOS_PERMISSIONS_SHIM_JS: &str = r#"
+(function () {
+  function nameOf(options) {
+    if (typeof options === "string") { return options; }
+    if (options && typeof options === "object" && typeof options.name === "string") {
+      return options.name;
+    }
+    return "";
+  }
+  function stateOf(decision) {
+    if (decision === "allow") { return "granted"; }
+    if (decision === "deny") { return "denied"; }
+    return "prompt";
+  }
+  if (typeof globalThis.navigator === "undefined" || globalThis.navigator === null) {
+    globalThis.navigator = {};
+  }
+  globalThis.navigator.permissions = {
+    query: function (descriptor) {
+      try {
+        var decision = String(__jawn_permission_query(nameOf(descriptor), false));
+        return Promise.resolve({ state: stateOf(decision) });
+      } catch (error) {
+        return Promise.reject(error);
+      }
+    }
+  };
+  globalThis.jawnosPermissions = {
+    request: function (name, gesture) {
+      return String(__jawn_permission_request(String(name), !!gesture));
+    },
+    query: function (name, gesture) {
+      return String(__jawn_permission_query(String(name), !!gesture));
+    }
+  };
+})();
+"#;
 
 #[cfg(test)]
 mod tests {
@@ -411,7 +587,7 @@ mod tests {
     #[test]
     fn untrusted_policy_denies_by_default_and_prompts_need_a_gesture() {
         let policy = PermissionPolicy::house_untrusted();
-        let mut broker = PermissionBroker::new();
+        let broker = PermissionBroker::new();
         assert_eq!(
             broker.request("https://example.test", Permission::Camera, &policy, false),
             PermissionDecision::Deny
@@ -448,7 +624,7 @@ mod tests {
     #[test]
     fn first_party_policy_allows_house_actions_and_gates_stored_decisions() {
         let policy = PermissionPolicy::first_party();
-        let mut broker = PermissionBroker::new();
+        let broker = PermissionBroker::new();
         assert_eq!(
             broker.request("https://house.test", Permission::ClipboardRead, &policy, false),
             PermissionDecision::Allow
@@ -502,7 +678,7 @@ mod tests {
     #[test]
     fn prompts_queue_dedupe_answer_store_and_expire() {
         let policy = PermissionPolicy::first_party();
-        let mut broker = PermissionBroker::new();
+        let broker = PermissionBroker::new();
         broker.set_prompt_timeout_ms(500);
         assert_eq!(
             broker.request_with_prompt(
@@ -520,7 +696,7 @@ mod tests {
         assert_eq!(prompt.expires_at_ms, 600);
         assert_eq!(
             broker.prompt_for("https://house.test", Permission::Camera),
-            Some(&prompt)
+            Some(prompt.clone())
         );
 
         // A repeat request for the same origin and permission reuses the prompt.
@@ -620,5 +796,83 @@ mod tests {
         assert_eq!(Permission::Camera.as_str(), "camera");
         assert_eq!(PermissionDecision::parse("granted"), Some(PermissionDecision::Allow));
         assert_eq!(PermissionDecision::Deny.as_str(), "deny");
+    }
+
+    #[test]
+    fn permission_host_functions_cross_the_runtime_seam() {
+        use crate::runtime::test_support::RecordingRuntime;
+
+        let broker = PermissionBroker::new();
+        let policy = PermissionPolicy::first_party();
+        let clock = HouseClock::fixed(500);
+        let mut runtime = RecordingRuntime::new();
+        broker
+            .install_host_functions("https://house.test", &policy, &clock, &mut runtime)
+            .unwrap();
+        let shim = runtime
+            .evals
+            .iter()
+            .find(|script| script.contains("navigator.permissions"))
+            .expect("the permissions shim is installed");
+        assert!(shim.contains("jawnosPermissions"));
+        assert!(shim.contains("__jawn_permission_request"));
+        assert!(shim.contains("__jawn_permission_query"));
+
+        assert_eq!(
+            broker.check(
+                "https://house.test",
+                Permission::Camera,
+                &policy,
+                false
+            ),
+            PermissionDecision::Prompt
+        );
+        assert!(broker.requests().is_empty(), "check does not record a request");
+        assert_eq!(
+            runtime
+                .call_global(
+                    "__jawn_permission_query",
+                    &["camera".into(), JsValue::Bool(false)]
+                )
+                .unwrap(),
+            JsValue::String("prompt".into())
+        );
+        assert_eq!(
+            runtime
+                .call_global(
+                    "__jawn_permission_request",
+                    &["camera".into(), JsValue::Bool(false)]
+                )
+                .unwrap(),
+            JsValue::String("prompt".into())
+        );
+        let prompt = broker
+            .prompt_for("https://house.test", Permission::Camera)
+            .expect("the request queued a prompt");
+        assert_eq!(prompt.expires_at_ms, 500 + DEFAULT_PROMPT_TIMEOUT_MS);
+        broker
+            .answer_prompt(prompt.id, PermissionDecision::Allow, 500)
+            .unwrap();
+        assert_eq!(
+            runtime
+                .call_global(
+                    "__jawn_permission_query",
+                    &["camera".into(), JsValue::Bool(false)]
+                )
+                .unwrap(),
+            JsValue::String("allow".into())
+        );
+        assert_eq!(
+            runtime
+                .call_global(
+                    "__jawn_permission_request",
+                    &["camera".into(), JsValue::Bool(true)]
+                )
+                .unwrap(),
+            JsValue::String("allow".into())
+        );
+        assert!(runtime
+            .call_global("__jawn_permission_request", &["bogus".into()])
+            .is_err());
     }
 }

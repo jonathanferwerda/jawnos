@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-24
 
+- v0.1.7179 - engine: jawn-web A6 next five slices (site keys, IPC channel, sandbox launch, restart backoff, permission bridge)
 - v0.1.7178 - AI: read Vercel AI Gateway credits in Cost panel
 - v0.1.7177 - compositor: jawnos-coordinator bar placement rule
 - v0.1.7176 - docs_gate: read the accepted map from --rev so a branch-added reason lands

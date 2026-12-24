@@ -122,7 +122,7 @@ pub use hardening::{
 };
 pub use html::{Document, Element, Node};
 pub use indexeddb::{IndexedDb, IndexedDbError, StoreOptions, INDEXEDDB_SHIM_JS};
-pub use ipc::{IpcError, IpcMessage, IPC_PROTOCOL_VERSION, MAX_IPC_LINE_BYTES};
+pub use ipc::{IpcChannel, IpcError, IpcMessage, IPC_PROTOCOL_VERSION, MAX_IPC_LINE_BYTES};
 pub use layout::{document_height, layout_element_boxes, render_frame, render_scene, ElementBox};
 pub use media::{
     MediaElement, MediaError, MediaEvent, MediaHub, MediaKind, MediaState, JAWNOS_MEDIA_SHIM_JS,
@@ -150,11 +150,11 @@ pub use routes::{
 pub use policy::{PagePolicy, PageTrust, ScriptPolicy, StylePolicy};
 pub use permissions::{
     Permission, PermissionBroker, PermissionDecision, PermissionError, PermissionPolicy,
-    PermissionPrompt, PermissionRequest, DEFAULT_PROMPT_TIMEOUT_MS,
+    PermissionPrompt, PermissionRequest, DEFAULT_PROMPT_TIMEOUT_MS, JAWNOS_PERMISSIONS_SHIM_JS,
 };
 pub use process::{
-    ProcessError, ProcessId, ProcessPolicy, ProcessSpec, ProcessState, ProcessSupervisor,
-    ProcessTable, SandboxProfile, SiteKey,
+    ProcessError, ProcessId, ProcessLaunch, ProcessPolicy, ProcessSpec, ProcessState,
+    ProcessSupervisor, ProcessTable, SandboxProfile, SiteKey, CONTENT_PROCESS_FLAG,
 };
 pub use rejections::{
     install_host_functions as install_rejection_host_functions, Rejection, RejectionLog,
@@ -255,6 +255,8 @@ pub struct Page {
     pub csp: ContentSecurityPolicy,
     pub clipboard: Clipboard,
     pub history: History,
+    pub permissions: PermissionBroker,
+    permission_policy: PermissionPolicy,
 }
 
 impl Default for Page {
@@ -290,6 +292,8 @@ impl Default for Page {
             csp: ContentSecurityPolicy::new(),
             clipboard: Clipboard::new(),
             history: History::new(),
+            permissions: PermissionBroker::new(),
+            permission_policy: PermissionPolicy::house_untrusted(),
         }
     }
 }
@@ -334,6 +338,8 @@ impl Page {
             csp,
             clipboard: Clipboard::new(),
             history: History::new(),
+            permissions: PermissionBroker::new(),
+            permission_policy: PermissionPolicy::house_untrusted(),
         }
     }
 
@@ -416,6 +422,10 @@ impl Page {
         self.timers.set_max_timers(policy.max_timers);
         self.style_policy = policy.styles.clone();
         self.network.set_max_response_bytes(policy.max_response_bytes);
+        self.permission_policy = match policy.trust {
+            PageTrust::FirstParty => PermissionPolicy::first_party(),
+            PageTrust::Untrusted => PermissionPolicy::house_untrusted(),
+        };
         self.console = ConsoleLog::with_limits(
             policy.console_entries,
             policy.console_message_bytes,
@@ -664,6 +674,28 @@ impl Page {
         self.clipboard.install_host_functions(runtime)
     }
 
+    /// Set the permission policy applied to page permission requests.
+    pub fn set_permission_policy(&mut self, policy: PermissionPolicy) {
+        self.permission_policy = policy;
+    }
+
+    pub fn permission_policy(&self) -> &PermissionPolicy {
+        &self.permission_policy
+    }
+
+    /// Register the page's permission host functions for `url` and evaluate
+    /// `JAWNOS_PERMISSIONS_SHIM_JS`.
+    pub fn install_permission_host_functions(
+        &self,
+        url: &str,
+        runtime: &mut dyn JsRuntime,
+    ) -> Result<(), JsError> {
+        let origin = origin_of(url)
+            .ok_or_else(|| JsError::new(format!("invalid page URL: {url}")))?;
+        self.permissions
+            .install_host_functions(&origin, &self.permission_policy, &self.clock, runtime)
+    }
+
     /// Register the page's session-history host functions for `url`.
     pub fn install_history_host_functions(
         &self,
@@ -866,6 +898,7 @@ impl Page {
         self.install_history_host_functions(url, runtime)?;
         self.install_clipboard_host_functions(runtime)?;
         self.install_url_host_functions(runtime)?;
+        self.install_permission_host_functions(url, runtime)?;
         self.run_scripts(runtime)
     }
 
@@ -928,6 +961,7 @@ impl Page {
         self.install_websocket_host_functions(url, runtime)?;
         self.install_timer_host_functions(runtime, now)?;
         self.install_rejection_host_functions(runtime)?;
+        self.install_permission_host_functions(url, runtime)?;
         let (mut report, slot) = {
             let console = self.console.clone();
             let layout_bindings = self.layout_bindings();
@@ -1053,6 +1087,7 @@ impl Page {
         self.install_history_host_functions(url, runtime)?;
         self.install_clipboard_host_functions(runtime)?;
         self.install_url_host_functions(runtime)?;
+        self.install_permission_host_functions(url, runtime)?;
         self.install_route_bridge(runtime, transport)?;
         self.run_scripts(runtime)
     }
@@ -1081,6 +1116,7 @@ impl Page {
         self.install_history_host_functions(url, runtime)?;
         self.install_clipboard_host_functions(runtime)?;
         self.install_url_host_functions(runtime)?;
+        self.install_permission_host_functions(url, runtime)?;
         self.run_scripts_in_dom(url, runtime)
     }
 
@@ -1108,6 +1144,7 @@ impl Page {
         self.install_history_host_functions(url, runtime)?;
         self.install_clipboard_host_functions(runtime)?;
         self.install_url_host_functions(runtime)?;
+        self.install_permission_host_functions(url, runtime)?;
         self.install_route_bridge(runtime, transport)?;
         self.run_scripts_in_dom(url, runtime)
     }
@@ -1296,7 +1333,8 @@ mod tests {
         assert!(runtime.evals[13].contains("globalThis.history"));
         assert!(runtime.evals[14].contains("navigator.clipboard"));
         assert!(runtime.evals[15].contains("globalThis.URL"));
-        assert_eq!(runtime.evals[16], "first()");
+        assert!(runtime.evals[16].contains("navigator.permissions"));
+        assert_eq!(runtime.evals[17], "first()");
         runtime
             .call_global("__jawn_cookie_set", &["sid=7; Path=/".into()])
             .unwrap();
@@ -1331,6 +1369,35 @@ mod tests {
                 .unwrap(),
             JsValue::Bool(true)
         );
+    }
+
+    #[test]
+    fn page_permission_wiring_uses_the_page_url_and_policy() {
+        use crate::runtime::test_support::RecordingRuntime;
+
+        let mut page = Page::parse("");
+        page.set_permission_policy(PermissionPolicy::first_party());
+        let mut runtime = RecordingRuntime::new();
+        page.install_permission_host_functions("https://house.test/app", &mut runtime)
+            .unwrap();
+        assert!(runtime
+            .evals
+            .iter()
+            .any(|script| script.contains("navigator.permissions")));
+        let decision = runtime
+            .call_global(
+                "__jawn_permission_request",
+                &["camera".into(), JsValue::Bool(false)],
+            )
+            .unwrap();
+        assert_eq!(decision, JsValue::String("prompt".into()));
+        assert_eq!(page.permissions.prompts().len(), 1);
+        assert_eq!(
+            page.permissions.prompts()[0].origin,
+            "https://house.test"
+        );
+        page.apply_policy(&PagePolicy::untrusted());
+        assert_eq!(page.permission_policy(), &PermissionPolicy::house_untrusted());
     }
 
     #[test]
@@ -1369,8 +1436,9 @@ mod tests {
         assert!(runtime.evals[13].contains("globalThis.history"));
         assert!(runtime.evals[14].contains("navigator.clipboard"));
         assert!(runtime.evals[15].contains("globalThis.URL"));
-        assert_eq!(runtime.evals[16], ROUTE_SHIM_JS.trim());
-        assert_eq!(runtime.evals[17], "first()");
+        assert!(runtime.evals[16].contains("navigator.permissions"));
+        assert_eq!(runtime.evals[17], ROUTE_SHIM_JS.trim());
+        assert_eq!(runtime.evals[18], "first()");
         let result = runtime
             .call_global(
                 "jawnos_route",

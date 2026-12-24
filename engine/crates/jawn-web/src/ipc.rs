@@ -8,6 +8,9 @@
 
 use std::collections::BTreeMap;
 use std::fmt;
+use std::io::{Read, Write};
+
+use crate::process::SiteKey;
 
 /// Longest IPC line accepted (bytes, before the trailing newline).
 pub const MAX_IPC_LINE_BYTES: usize = 1024 * 1024;
@@ -22,6 +25,9 @@ pub enum IpcError {
     MissingField(String),
     BadField { field: String, message: String },
     UnknownType(String),
+    Io(String),
+    Closed,
+    Handshake(String),
 }
 
 impl fmt::Display for IpcError {
@@ -36,6 +42,9 @@ impl fmt::Display for IpcError {
                 write!(f, "IPC field {field:?} is invalid: {message}")
             }
             IpcError::UnknownType(kind) => write!(f, "unknown IPC message type {kind:?}"),
+            IpcError::Io(message) => write!(f, "IPC stream error: {message}"),
+            IpcError::Closed => f.write_str("IPC stream closed before an answer"),
+            IpcError::Handshake(message) => write!(f, "IPC handshake refused: {message}"),
         }
     }
 }
@@ -246,6 +255,166 @@ impl IpcMessage {
                 id: required_u64(&fields, "id")?,
             }),
             other => Err(IpcError::UnknownType(other.to_string())),
+        }
+    }
+}
+
+/// A line-framed IPC connection between the host and one content process.
+///
+/// `send` writes one JSON line per message and flushes; `recv` reads bounded
+/// lines into `IpcMessage` values. The stream can be a Unix socket pair, an
+/// in-memory buffer in tests, or any other `Read + Write` transport.
+pub struct IpcChannel<S> {
+    stream: S,
+    pending: Vec<u8>,
+    max_line_bytes: usize,
+}
+
+impl<S: Read + Write> IpcChannel<S> {
+    pub fn new(stream: S) -> IpcChannel<S> {
+        IpcChannel::with_limit(stream, MAX_IPC_LINE_BYTES)
+    }
+
+    pub fn with_limit(stream: S, max_line_bytes: usize) -> IpcChannel<S> {
+        IpcChannel {
+            stream,
+            pending: Vec::new(),
+            max_line_bytes: max_line_bytes.max(1),
+        }
+    }
+
+    pub fn into_inner(self) -> S {
+        self.stream
+    }
+
+    pub fn stream(&self) -> &S {
+        &self.stream
+    }
+
+    /// Write one message as a JSON line and flush it.
+    pub fn send(&mut self, message: &IpcMessage) -> Result<(), IpcError> {
+        let line = message.to_line()?;
+        if line.len() > self.max_line_bytes {
+            return Err(IpcError::TooLarge {
+                limit: self.max_line_bytes,
+            });
+        }
+        self.stream
+            .write_all(line.as_bytes())
+            .map_err(|error| IpcError::Io(error.to_string()))?;
+        self.stream
+            .write_all(b"\n")
+            .map_err(|error| IpcError::Io(error.to_string()))?;
+        self.stream
+            .flush()
+            .map_err(|error| IpcError::Io(error.to_string()))?;
+        Ok(())
+    }
+
+    /// Read the next complete line and decode it. A line over the limit is a
+    /// typed `TooLarge` error, and EOF before any line is `Closed`.
+    pub fn recv(&mut self) -> Result<IpcMessage, IpcError> {
+        loop {
+            if let Some(newline) = self.pending.iter().position(|&byte| byte == b'\n') {
+                let mut line: Vec<u8> = self.pending.drain(..=newline).collect();
+                line.pop();
+                if line.last() == Some(&b'\r') {
+                    line.pop();
+                }
+                let text = String::from_utf8(line).map_err(|_| {
+                    IpcError::InvalidJson("IPC line is not valid UTF-8".to_string())
+                })?;
+                return IpcMessage::from_line(&text);
+            }
+            if self.pending.len() > self.max_line_bytes {
+                self.pending.clear();
+                return Err(IpcError::TooLarge {
+                    limit: self.max_line_bytes,
+                });
+            }
+            let mut buffer = [0u8; 4096];
+            let read = self
+                .stream
+                .read(&mut buffer)
+                .map_err(|error| IpcError::Io(error.to_string()))?;
+            if read == 0 {
+                if self.pending.is_empty() {
+                    return Err(IpcError::Closed);
+                }
+                let text = String::from_utf8(std::mem::take(&mut self.pending))
+                    .map_err(|_| IpcError::InvalidJson("IPC line is not valid UTF-8".to_string()))?;
+                let trimmed = text.trim();
+                if trimmed.is_empty() {
+                    return Err(IpcError::Closed);
+                }
+                return IpcMessage::from_line(trimmed);
+            }
+            self.pending.extend_from_slice(&buffer[..read]);
+        }
+    }
+
+    /// Content-process side of the handshake: send `hello` and wait for `ready`.
+    pub fn hello(&mut self, site: &str, profile: &str) -> Result<u64, IpcError> {
+        self.send(&IpcMessage::Hello {
+            version: IPC_PROTOCOL_VERSION,
+            site: site.to_string(),
+            profile: profile.to_string(),
+        })?;
+        match self.recv()? {
+            IpcMessage::Ready { process_id } => Ok(process_id),
+            IpcMessage::Shutdown { reason } => Err(IpcError::Handshake(format!(
+                "content process shut down during handshake: {reason}"
+            ))),
+            other => Err(IpcError::Handshake(format!(
+                "expected ready, got {}",
+                other.type_name()
+            ))),
+        }
+    }
+
+    /// Host side of the handshake: require a `hello` for the negotiated
+    /// protocol version and expected site/profile, then answer `ready`.
+    pub fn accept_handshake(
+        &mut self,
+        expected: &SiteKey,
+        process_id: u64,
+    ) -> Result<IpcMessage, IpcError> {
+        let hello = self.recv()?;
+        let IpcMessage::Hello {
+            version,
+            site,
+            profile,
+        } = &hello
+        else {
+            return Err(IpcError::Handshake(format!(
+                "expected hello, got {}",
+                hello.type_name()
+            )));
+        };
+        if *version != IPC_PROTOCOL_VERSION {
+            return Err(IpcError::Handshake(format!(
+                "unsupported protocol version {version}"
+            )));
+        }
+        if site != &expected.origin || profile != &expected.profile {
+            return Err(IpcError::Handshake(format!(
+                "hello site {site}:{profile} does not match {}:{}",
+                expected.origin, expected.profile
+            )));
+        }
+        self.send(&IpcMessage::Ready { process_id })?;
+        Ok(hello)
+    }
+
+    /// Send a ping and wait for the matching pong.
+    pub fn ping(&mut self, id: u64) -> Result<(), IpcError> {
+        self.send(&IpcMessage::Ping { id })?;
+        match self.recv()? {
+            IpcMessage::Pong { id: got } if got == id => Ok(()),
+            other => Err(IpcError::Handshake(format!(
+                "expected pong {id}, got {}",
+                other.type_name()
+            ))),
         }
     }
 }
@@ -733,5 +902,121 @@ mod tests {
                 value: "tab\tquote\"".to_string(),
             }
         );
+    }
+
+    #[test]
+    fn channel_sends_and_receives_lines_and_bounds_them() {
+        use std::io::Cursor;
+
+        let mut bytes = Vec::new();
+        let message = IpcMessage::Surface {
+            window_id: 3,
+            width: 640,
+            height: 480,
+            format: "argb8888".to_string(),
+        };
+        let line = message.to_line().unwrap();
+        bytes.extend_from_slice(line.as_bytes());
+        bytes.extend_from_slice(b"\r\n");
+        bytes.extend_from_slice(
+            IpcMessage::Pong { id: 7 }.to_line().unwrap().as_bytes(),
+        );
+        let mut channel = IpcChannel::new(Cursor::new(bytes));
+        assert_eq!(channel.recv().unwrap(), message);
+        assert_eq!(channel.recv().unwrap(), IpcMessage::Pong { id: 7 });
+        assert!(matches!(channel.recv(), Err(IpcError::Closed)));
+
+        let mut oversized = IpcChannel::with_limit(Cursor::new(vec![b'x'; 64]), 8);
+        assert!(matches!(
+            oversized.recv(),
+            Err(IpcError::TooLarge { limit: 8 })
+        ));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn unix_socket_pair_handshakes_and_exchanges_messages() {
+        use std::os::unix::net::UnixStream;
+        use std::thread;
+
+        let (host_stream, child_stream) = UnixStream::pair().unwrap();
+        let mut host = IpcChannel::new(host_stream);
+        let child = thread::spawn(move || {
+            let mut channel = IpcChannel::new(child_stream);
+            assert_eq!(
+                channel.hello("https://example.test", "default").unwrap(),
+                9
+            );
+            channel
+                .send(&IpcMessage::Action {
+                    window_id: 2,
+                    kind: "press".to_string(),
+                    target: "clock.refresh".to_string(),
+                    value: "".to_string(),
+                })
+                .unwrap();
+            channel.ping(3).unwrap();
+        });
+        let site = SiteKey::new("https://example.test", "default");
+        let hello = host.accept_handshake(&site, 9).unwrap();
+        assert_eq!(
+            hello,
+            IpcMessage::Hello {
+                version: IPC_PROTOCOL_VERSION,
+                site: "https://example.test".to_string(),
+                profile: "default".to_string(),
+            }
+        );
+        assert_eq!(
+            host.recv().unwrap(),
+            IpcMessage::Action {
+                window_id: 2,
+                kind: "press".to_string(),
+                target: "clock.refresh".to_string(),
+                value: "".to_string(),
+            }
+        );
+        assert_eq!(host.recv().unwrap(), IpcMessage::Ping { id: 3 });
+        host.send(&IpcMessage::Pong { id: 3 }).unwrap();
+        child.join().unwrap();
+    }
+
+    #[test]
+    fn handshake_refuses_wrong_site_version_and_greeting() {
+        use std::io::Cursor;
+
+        let wrong_site = IpcMessage::Hello {
+            version: IPC_PROTOCOL_VERSION,
+            site: "https://other.test".to_string(),
+            profile: "default".to_string(),
+        };
+        let mut channel = IpcChannel::new(Cursor::new(
+            format!("{}\n", wrong_site.to_line().unwrap()).into_bytes(),
+        ));
+        assert!(matches!(
+            channel.accept_handshake(&SiteKey::new("https://example.test", "default"), 1),
+            Err(IpcError::Handshake(_))
+        ));
+
+        let old_version = IpcMessage::Hello {
+            version: IPC_PROTOCOL_VERSION + 1,
+            site: "https://example.test".to_string(),
+            profile: "default".to_string(),
+        };
+        let mut channel = IpcChannel::new(Cursor::new(
+            format!("{}\n", old_version.to_line().unwrap()).into_bytes(),
+        ));
+        assert!(matches!(
+            channel.accept_handshake(&SiteKey::new("https://example.test", "default"), 1),
+            Err(IpcError::Handshake(_))
+        ));
+
+        let mut channel = IpcChannel::new(Cursor::new(
+            format!("{}\n", IpcMessage::Ping { id: 1 }.to_line().unwrap()).into_bytes(),
+        ));
+        assert!(matches!(
+            channel.accept_handshake(&SiteKey::new("https://example.test", "default"), 1),
+            Err(IpcError::Handshake(_))
+        ));
     }
 }
