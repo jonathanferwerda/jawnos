@@ -569,6 +569,49 @@ impl Runtime {
 
     // ----- statements ---------------------------------------------------
 
+    fn for_each_keys(&self, value: &Value) -> Vec<String> {
+        match value {
+            Value::Str(text) => (0..text.chars().count()).map(|i| i.to_string()).collect(),
+            Value::Obj(id) => object_key_list(self, *id, false),
+            _ => Vec::new(),
+        }
+    }
+
+    fn for_each_values(&mut self, value: &Value) -> Result<Vec<Value>, Signal> {
+        match value {
+            Value::Str(text) => Ok(text.chars().map(|ch| Value::Str(ch.to_string())).collect()),
+            Value::Obj(id) => {
+                let (items, pairs) = {
+                    let object = self.heap[id.0].borrow();
+                    match &object.kind {
+                        ObjKind::Array(elements) => (Some(elements.clone()), None),
+                        ObjKind::Set(items) => (Some(items.clone()), None),
+                        ObjKind::Map(entries) => (None, Some(entries.clone())),
+                        _ => (None, None),
+                    }
+                };
+                if let Some(items) = items {
+                    return Ok(items);
+                }
+                if let Some(entries) = pairs {
+                    return Ok(entries
+                        .into_iter()
+                        .map(|(key, value)| {
+                            let pair = self.alloc(ObjKind::Array(vec![key, value]));
+                            Value::Obj(pair)
+                        })
+                        .collect());
+                }
+                Err(Signal::Throw(
+                    self.error_value("TypeError", "value is not iterable"),
+                ))
+            }
+            _ => Err(Signal::Throw(
+                self.error_value("TypeError", "value is not iterable"),
+            )),
+        }
+    }
+
     fn exec_stmts(
         &mut self,
         stmts: &[Stmt],
@@ -692,6 +735,62 @@ impl Runtime {
                     }
                     if let Some(update) = update {
                         self.eval_expr(update, &env)?;
+                    }
+                }
+                Ok(Value::Undefined)
+            }
+            Stmt::Switch { test, cases } => {
+                let discriminant = self.eval_expr(test, &env)?;
+                let mut matched = None;
+                let mut default_index = None;
+                for (index, case) in cases.iter().enumerate() {
+                    match &case.test {
+                        Some(label) => {
+                            let value = self.eval_expr(label, &env)?;
+                            if strict_eq(&discriminant, &value) {
+                                matched = Some(index);
+                                break;
+                            }
+                        }
+                        None => default_index = Some(index),
+                    }
+                }
+                let Some(begin) = matched.or(default_index) else {
+                    return Ok(Value::Undefined);
+                };
+                for case in &cases[begin..] {
+                    match self.exec_stmts(&case.body, env.clone()) {
+                        Ok(_) => {}
+                        Err(Signal::Break) => break,
+                        Err(other) => return Err(other),
+                    }
+                }
+                Ok(Value::Undefined)
+            }
+            Stmt::ForEach {
+                kind,
+                decl: _,
+                target,
+                iterable,
+                body,
+            } => {
+                let value = self.eval_expr(iterable, &env)?;
+                let items: Vec<Value> = match kind {
+                    ForEachKind::In => self
+                        .for_each_keys(&value)
+                        .into_iter()
+                        .map(Value::Str)
+                        .collect(),
+                    ForEachKind::Of => self.for_each_values(&value)?,
+                };
+                for item in items {
+                    self.tick()?;
+                    env.borrow_mut().vars.insert(target.clone(), item);
+                    match self.exec_stmt(body, env.clone()) {
+                        Ok(_) => {}
+                        Err(Signal::Break) => break,
+                        Err(Signal::Continue) => {}
+                        Err(other) => return Err(other),
                     }
                 }
                 Ok(Value::Undefined)
@@ -3622,5 +3721,48 @@ mod tests {
                 .unwrap(),
             Value::Str("1,2,10".to_string())
         );
+    }
+
+    #[test]
+    fn switch_matches_cases_falls_through_and_runs_default() {
+        let mut rt = Runtime::new();
+        rt.eval("var out = ''; var n = 2; switch (n) { case 1: out += 'a'; break; case 2: out += 'b'; case 3: out += 'c'; break; default: out += 'd'; }")
+            .unwrap();
+        assert_eq!(rt.eval("out").unwrap(), Value::Str("bc".to_string()));
+        rt.eval("var other = ''; switch (9) { case 1: other = 'x'; break; default: other = 'fallback'; }")
+            .unwrap();
+        assert_eq!(rt.eval("other").unwrap(), Value::Str("fallback".to_string()));
+        rt.eval("var idle = 'keep'; switch (7) { case 1: idle = 'no'; }")
+            .unwrap();
+        assert_eq!(rt.eval("idle").unwrap(), Value::Str("keep".to_string()));
+        rt.eval("var label = ''; switch ('two') { case 'one': label = '1'; break; case 'two': label = '2'; break; }")
+            .unwrap();
+        assert_eq!(rt.eval("label").unwrap(), Value::Str("2".to_string()));
+    }
+
+    #[test]
+    fn for_in_and_for_of_iterate_keys_and_values() {
+        let mut rt = Runtime::new();
+        rt.eval("var keys = ''; for (var k in { a: 1, b: 2 }) { keys += k; }")
+            .unwrap();
+        assert_eq!(rt.eval("keys").unwrap(), Value::Str("ab".to_string()));
+        rt.eval("var sum = 0; for (var n of [1, 2, 3]) { sum += n; }")
+            .unwrap();
+        assert_eq!(rt.eval("sum").unwrap(), Value::Num(6.0));
+        rt.eval("var chars = ''; for (var ch of 'abc') { chars += ch; }")
+            .unwrap();
+        assert_eq!(rt.eval("chars").unwrap(), Value::Str("abc".to_string()));
+        rt.eval("var set = new Set([4, 5]); var total = 0; for (var s of set) { total += s; }")
+            .unwrap();
+        assert_eq!(rt.eval("total").unwrap(), Value::Num(9.0));
+        rt.eval("var map = new Map([['x', 1], ['y', 2]]); var pair = ''; for (var e of map) { pair += e[0]; }")
+            .unwrap();
+        assert_eq!(rt.eval("pair").unwrap(), Value::Str("xy".to_string()));
+        rt.eval("var stop = ''; for (var ch of 'abcd') { if (ch === 'c') { break; } stop += ch; }")
+            .unwrap();
+        assert_eq!(rt.eval("stop").unwrap(), Value::Str("ab".to_string()));
+        rt.eval("var skip = ''; for (var n2 of [1, 2, 3]) { if (n2 === 2) { continue; } skip += n2; }")
+            .unwrap();
+        assert_eq!(rt.eval("skip").unwrap(), Value::Str("13".to_string()));
     }
 }

@@ -1575,29 +1575,11 @@ fn default_display(tag: &str) -> Display {
 pub fn parse_color(value: &str) -> Option<Color> {
     let value = value.trim();
     let lower = value.to_ascii_lowercase();
-    let named = match lower.as_str() {
-        "transparent" => Some(Color::TRANSPARENT),
-        "black" => Some(Color::BLACK),
-        "white" => Some(Color::WHITE),
-        "red" => Some(Color::RED),
-        "green" => Some(Color::rgba(0, 128, 0, 255)),
-        "lime" => Some(Color::rgba(0, 255, 0, 255)),
-        "blue" => Some(Color::rgba(0, 0, 255, 255)),
-        "yellow" => Some(Color::rgba(255, 255, 0, 255)),
-        "gray" | "grey" => Some(Color::rgba(128, 128, 128, 255)),
-        "silver" => Some(Color::rgba(192, 192, 192, 255)),
-        "purple" => Some(Color::rgba(128, 0, 128, 255)),
-        "orange" => Some(Color::rgba(255, 165, 0, 255)),
-        "navy" => Some(Color::rgba(0, 0, 128, 255)),
-        "teal" => Some(Color::rgba(0, 128, 128, 255)),
-        "aqua" => Some(Color::rgba(0, 255, 255, 255)),
-        "fuchsia" | "magenta" => Some(Color::rgba(255, 0, 255, 255)),
-        "maroon" => Some(Color::rgba(128, 0, 0, 255)),
-        "olive" => Some(Color::rgba(128, 128, 0, 255)),
-        _ => None,
-    };
-    if named.is_some() {
-        return named;
+    if lower == "transparent" {
+        return Some(Color::TRANSPARENT);
+    }
+    if let Some(color) = named_color(&lower) {
+        return Some(color);
     }
     if let Some(hex) = value.strip_prefix('#') {
         let digits: Vec<char> = hex.chars().collect();
@@ -1635,43 +1617,283 @@ pub fn parse_color(value: &str) -> Option<Color> {
     }
     if let Some(open) = value.find('(') {
         let name = value[..open].trim().to_ascii_lowercase();
-        if name != "rgb" && name != "rgba" {
-            return None;
-        }
         let inner = value[open + 1..].strip_suffix(')')?;
         let parts: Vec<&str> = inner
-            .split(|ch: char| ch == ',' || ch.is_ascii_whitespace())
+            .split(|ch: char| ch == ',' || ch == '/' || ch.is_ascii_whitespace())
             .filter(|part| !part.is_empty())
             .collect();
         if parts.len() < 3 {
             return None;
         }
-        let channel = |text: &str| -> Option<u8> {
-            if let Some(percent) = text.strip_suffix('%') {
-                let value = percent.trim().parse::<f32>().ok()?;
-                Some(((value * 255.0) / 100.0).round().clamp(0.0, 255.0) as u8)
-            } else {
-                let value = text.trim().parse::<f32>().ok()?;
-                Some(value.round().clamp(0.0, 255.0) as u8)
-            }
-        };
-        let r = channel(parts[0])?;
-        let g = channel(parts[1])?;
-        let b = channel(parts[2])?;
-        let a = if parts.len() >= 4 {
-            if let Some(percent) = parts[3].strip_suffix('%') {
-                let value = percent.trim().parse::<f32>().ok()?;
-                ((value * 255.0) / 100.0).round().clamp(0.0, 255.0) as u8
-            } else {
-                let value = parts[3].trim().parse::<f32>().ok()?;
-                (value * 255.0).round().clamp(0.0, 255.0) as u8
-            }
+        let alpha = if parts.len() >= 4 {
+            parse_alpha(parts[3])?
         } else {
             255
         };
-        return Some(Color::rgba(r, g, b, a));
+        match name.as_str() {
+            "rgb" | "rgba" => {
+                let channel = |text: &str| -> Option<u8> {
+                    if let Some(percent) = text.strip_suffix('%') {
+                        let value = percent.trim().parse::<f32>().ok()?;
+                        Some(((value * 255.0) / 100.0).round().clamp(0.0, 255.0) as u8)
+                    } else {
+                        let value = text.trim().parse::<f32>().ok()?;
+                        Some(value.round().clamp(0.0, 255.0) as u8)
+                    }
+                };
+                let r = channel(parts[0])?;
+                let g = channel(parts[1])?;
+                let b = channel(parts[2])?;
+                return Some(Color::rgba(r, g, b, alpha));
+            }
+            "hsl" | "hsla" => {
+                let hue = parse_hue(parts[0])?;
+                let saturation = parse_percentage(parts[1])?;
+                let lightness = parse_percentage(parts[2])?;
+                let (r, g, b) = hsl_to_rgb(hue, saturation, lightness);
+                return Some(Color::rgba(r, g, b, alpha));
+            }
+            _ => return None,
+        }
     }
     None
+}
+
+fn parse_alpha(text: &str) -> Option<u8> {
+    let text = text.trim();
+    let value = if let Some(percent) = text.strip_suffix('%') {
+        percent.trim().parse::<f32>().ok()? / 100.0
+    } else {
+        text.parse::<f32>().ok()?
+    };
+    if !value.is_finite() {
+        return None;
+    }
+    Some((value * 255.0).round().clamp(0.0, 255.0) as u8)
+}
+
+fn parse_percentage(text: &str) -> Option<f32> {
+    let text = text.trim();
+    let value = if let Some(percent) = text.strip_suffix('%') {
+        percent.trim().parse::<f32>().ok()?
+    } else {
+        text.parse::<f32>().ok()?
+    };
+    if !value.is_finite() {
+        return None;
+    }
+    Some(value.clamp(0.0, 100.0))
+}
+
+fn parse_hue(text: &str) -> Option<f32> {
+    let lower = text.trim().to_ascii_lowercase();
+    let (number, multiplier) = if let Some(deg) = lower.strip_suffix("deg") {
+        (deg.parse::<f32>().ok()?, 1.0)
+    } else if let Some(turn) = lower.strip_suffix("turn") {
+        (turn.parse::<f32>().ok()?, 360.0)
+    } else if let Some(grad) = lower.strip_suffix("grad") {
+        (grad.parse::<f32>().ok()?, 0.9)
+    } else if let Some(rad) = lower.strip_suffix("rad") {
+        (
+            rad.parse::<f32>().ok()?,
+            180.0 / std::f32::consts::PI,
+        )
+    } else {
+        (lower.parse::<f32>().ok()?, 1.0)
+    };
+    if !number.is_finite() {
+        return None;
+    }
+    Some((number * multiplier).rem_euclid(360.0))
+}
+
+fn hsl_to_rgb(hue: f32, saturation: f32, lightness: f32) -> (u8, u8, u8) {
+    let h = hue.rem_euclid(360.0) / 360.0;
+    let s = (saturation / 100.0).clamp(0.0, 1.0);
+    let l = (lightness / 100.0).clamp(0.0, 1.0);
+    if s == 0.0 {
+        let value = (l * 255.0).round().clamp(0.0, 255.0) as u8;
+        return (value, value, value);
+    }
+    let q = if l < 0.5 { l * (1.0 + s) } else { l + s - l * s };
+    let p = 2.0 * l - q;
+    let channel = |t: f32| -> f32 {
+        let t = if t < 0.0 {
+            t + 1.0
+        } else if t > 1.0 {
+            t - 1.0
+        } else {
+            t
+        };
+        if t < 1.0 / 6.0 {
+            p + (q - p) * 6.0 * t
+        } else if t < 0.5 {
+            q
+        } else if t < 2.0 / 3.0 {
+            p + (q - p) * (2.0 / 3.0 - t) * 6.0
+        } else {
+            p
+        }
+    };
+    let to_byte = |value: f32| -> u8 { (value * 255.0).round().clamp(0.0, 255.0) as u8 };
+    (
+        to_byte(channel(h + 1.0 / 3.0)),
+        to_byte(channel(h)),
+        to_byte(channel(h - 1.0 / 3.0)),
+    )
+}
+
+fn named_color(name: &str) -> Option<Color> {
+    let rgb = |hex: u32| {
+        Color::rgba(
+            ((hex >> 16) & 0xFF) as u8,
+            ((hex >> 8) & 0xFF) as u8,
+            (hex & 0xFF) as u8,
+            255,
+        )
+    };
+    Some(match name {
+        "aliceblue" => rgb(0xF0F8FF),
+        "antiquewhite" => rgb(0xFAEBD7),
+        "aqua" | "cyan" => rgb(0x00FFFF),
+        "aquamarine" => rgb(0x7FFFD4),
+        "azure" => rgb(0xF0FFFF),
+        "beige" => rgb(0xF5F5DC),
+        "bisque" => rgb(0xFFE4C4),
+        "black" => rgb(0x000000),
+        "blanchedalmond" => rgb(0xFFEBCD),
+        "blue" => rgb(0x0000FF),
+        "blueviolet" => rgb(0x8A2BE2),
+        "brown" => rgb(0xA52A2A),
+        "burlywood" => rgb(0xDEB887),
+        "cadetblue" => rgb(0x5F9EA0),
+        "chartreuse" => rgb(0x7FFF00),
+        "chocolate" => rgb(0xD2691E),
+        "coral" => rgb(0xFF7F50),
+        "cornflowerblue" => rgb(0x6495ED),
+        "cornsilk" => rgb(0xFFF8DC),
+        "crimson" => rgb(0xDC143C),
+        "darkblue" => rgb(0x00008B),
+        "darkcyan" => rgb(0x008B8B),
+        "darkgoldenrod" => rgb(0xB8860B),
+        "darkgray" | "darkgrey" => rgb(0xA9A9A9),
+        "darkgreen" => rgb(0x006400),
+        "darkkhaki" => rgb(0xBDB76B),
+        "darkmagenta" => rgb(0x8B008B),
+        "darkolivegreen" => rgb(0x556B2F),
+        "darkorange" => rgb(0xFF8C00),
+        "darkorchid" => rgb(0x9932CC),
+        "darkred" => rgb(0x8B0000),
+        "darksalmon" => rgb(0xE9967A),
+        "darkseagreen" => rgb(0x8FBC8F),
+        "darkslateblue" => rgb(0x483D8B),
+        "darkslategray" | "darkslategrey" => rgb(0x2F4F4F),
+        "darkturquoise" => rgb(0x00CED1),
+        "darkviolet" => rgb(0x9400D3),
+        "deeppink" => rgb(0xFF1493),
+        "deepskyblue" => rgb(0x00BFFF),
+        "dimgray" | "dimgrey" => rgb(0x696969),
+        "dodgerblue" => rgb(0x1E90FF),
+        "firebrick" => rgb(0xB22222),
+        "floralwhite" => rgb(0xFFFAF0),
+        "forestgreen" => rgb(0x228B22),
+        "fuchsia" | "magenta" => rgb(0xFF00FF),
+        "gainsboro" => rgb(0xDCDCDC),
+        "ghostwhite" => rgb(0xF8F8FF),
+        "gold" => rgb(0xFFD700),
+        "goldenrod" => rgb(0xDAA520),
+        "gray" | "grey" => rgb(0x808080),
+        "green" => rgb(0x008000),
+        "greenyellow" => rgb(0xADFF2F),
+        "honeydew" => rgb(0xF0FFF0),
+        "hotpink" => rgb(0xFF69B4),
+        "indianred" => rgb(0xCD5C5C),
+        "indigo" => rgb(0x4B0082),
+        "ivory" => rgb(0xFFFFF0),
+        "khaki" => rgb(0xF0E68C),
+        "lavender" => rgb(0xE6E6FA),
+        "lavenderblush" => rgb(0xFFF0F5),
+        "lawngreen" => rgb(0x7CFC00),
+        "lemonchiffon" => rgb(0xFFFACD),
+        "lightblue" => rgb(0xADD8E6),
+        "lightcoral" => rgb(0xF08080),
+        "lightcyan" => rgb(0xE0FFFF),
+        "lightgoldenrodyellow" => rgb(0xFAFAD2),
+        "lightgray" | "lightgrey" => rgb(0xD3D3D3),
+        "lightgreen" => rgb(0x90EE90),
+        "lightpink" => rgb(0xFFB6C1),
+        "lightsalmon" => rgb(0xFFA07A),
+        "lightseagreen" => rgb(0x20B2AA),
+        "lightskyblue" => rgb(0x87CEFA),
+        "lightslategray" | "lightslategrey" => rgb(0x778899),
+        "lightsteelblue" => rgb(0xB0C4DE),
+        "lightyellow" => rgb(0xFFFFE0),
+        "lime" => rgb(0x00FF00),
+        "limegreen" => rgb(0x32CD32),
+        "linen" => rgb(0xFAF0E6),
+        "maroon" => rgb(0x800000),
+        "mediumaquamarine" => rgb(0x66CDAA),
+        "mediumblue" => rgb(0x0000CD),
+        "mediumorchid" => rgb(0xBA55D3),
+        "mediumpurple" => rgb(0x9370DB),
+        "mediumseagreen" => rgb(0x3CB371),
+        "mediumslateblue" => rgb(0x7B68EE),
+        "mediumspringgreen" => rgb(0x00FA9A),
+        "mediumturquoise" => rgb(0x48D1CC),
+        "mediumvioletred" => rgb(0xC71585),
+        "midnightblue" => rgb(0x191970),
+        "mintcream" => rgb(0xF5FFFA),
+        "mistyrose" => rgb(0xFFE4E1),
+        "moccasin" => rgb(0xFFE4B5),
+        "navajowhite" => rgb(0xFFDEAD),
+        "navy" => rgb(0x000080),
+        "oldlace" => rgb(0xFDF5E6),
+        "olive" => rgb(0x808000),
+        "olivedrab" => rgb(0x6B8E23),
+        "orange" => rgb(0xFFA500),
+        "orangered" => rgb(0xFF4500),
+        "orchid" => rgb(0xDA70D6),
+        "palegoldenrod" => rgb(0xEEE8AA),
+        "palegreen" => rgb(0x98FB98),
+        "paleturquoise" => rgb(0xAFEEEE),
+        "palevioletred" => rgb(0xDB7093),
+        "papayawhip" => rgb(0xFFEFD5),
+        "peachpuff" => rgb(0xFFDAB9),
+        "peru" => rgb(0xCD853F),
+        "pink" => rgb(0xFFC0CB),
+        "plum" => rgb(0xDDA0DD),
+        "powderblue" => rgb(0xB0E0E6),
+        "purple" => rgb(0x800080),
+        "rebeccapurple" => rgb(0x663399),
+        "red" => rgb(0xFF0000),
+        "rosybrown" => rgb(0xBC8F8F),
+        "royalblue" => rgb(0x4169E1),
+        "saddlebrown" => rgb(0x8B4513),
+        "salmon" => rgb(0xFA8072),
+        "sandybrown" => rgb(0xF4A460),
+        "seagreen" => rgb(0x2E8B57),
+        "seashell" => rgb(0xFFF5EE),
+        "sienna" => rgb(0xA0522D),
+        "silver" => rgb(0xC0C0C0),
+        "skyblue" => rgb(0x87CEEB),
+        "slateblue" => rgb(0x6A5ACD),
+        "slategray" | "slategrey" => rgb(0x708090),
+        "snow" => rgb(0xFFFAFA),
+        "springgreen" => rgb(0x00FF7F),
+        "steelblue" => rgb(0x4682B4),
+        "tan" => rgb(0xD2B48C),
+        "teal" => rgb(0x008080),
+        "thistle" => rgb(0xD8BFD8),
+        "tomato" => rgb(0xFF6347),
+        "turquoise" => rgb(0x40E0D0),
+        "violet" => rgb(0xEE82EE),
+        "wheat" => rgb(0xF5DEB3),
+        "white" => rgb(0xFFFFFF),
+        "whitesmoke" => rgb(0xF5F5F5),
+        "yellow" => rgb(0xFFFF00),
+        "yellowgreen" => rgb(0x9ACD32),
+        _ => return None,
+    })
 }
 
 /// Parse a `border`/`border-<side>` value: a width (`0`, `4px`, or `none`),
@@ -2090,6 +2312,46 @@ mod tests {
             Some(Color::rgba(10, 20, 30, 128))
         );
         assert_eq!(parse_color("nonsense"), None);
+    }
+
+    #[test]
+    fn parses_hsl_and_full_named_colors() {
+        assert_eq!(
+            parse_color("hsl(0, 100%, 50%)"),
+            Some(Color::rgba(255, 0, 0, 255))
+        );
+        assert_eq!(
+            parse_color("hsl(120 100% 50%)"),
+            Some(Color::rgba(0, 255, 0, 255))
+        );
+        assert_eq!(
+            parse_color("hsla(240, 100%, 50%, 0.5)"),
+            Some(Color::rgba(0, 0, 255, 128))
+        );
+        assert_eq!(
+            parse_color("hsl(0.5turn 100% 50%)"),
+            Some(Color::rgba(0, 255, 255, 255))
+        );
+        assert_eq!(
+            parse_color("hsl(0, 0%, 50%)"),
+            Some(Color::rgba(128, 128, 128, 255))
+        );
+        assert_eq!(
+            parse_color("rebeccapurple"),
+            Some(Color::rgba(0x66, 0x33, 0x99, 255))
+        );
+        assert_eq!(
+            parse_color("cornflowerblue"),
+            Some(Color::rgba(0x64, 0x95, 0xED, 255))
+        );
+        assert_eq!(
+            parse_color("salmon"),
+            Some(Color::rgba(250, 128, 114, 255))
+        );
+        assert_eq!(
+            parse_color("rgb(255 0 0 / 50%)"),
+            Some(Color::rgba(255, 0, 0, 128))
+        );
     }
 
     #[test]

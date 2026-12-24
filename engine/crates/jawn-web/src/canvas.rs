@@ -15,7 +15,10 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex, MutexGuard};
 
-use jawn_ui::{Color, ImageData, Node, NodeId, Rect, Scene};
+use jawn_ui::{
+    draw_text_styled, text_size_styled, Color, FontFamily, ImageData, Node, NodeId, Rect, Scene,
+    TextAlign, TextStyle, GLYPH_HEIGHT,
+};
 
 use crate::runtime::{JsError, JsRuntime, JsValue};
 use crate::style::parse_color;
@@ -327,6 +330,26 @@ impl Canvas {
     }
 }
 
+impl jawn_ui::RenderTarget for Canvas {
+    fn clear(&mut self, color: Color) {
+        self.pixels.fill(0);
+        if color.a != 0 {
+            Canvas::fill_rect(self, 0, 0, self.width as i32, self.height as i32, color);
+        }
+    }
+
+    fn clear_rect(&mut self, rect: Rect, color: Color) {
+        Canvas::clear_rect(self, rect.x, rect.y, rect.width, rect.height);
+        if color.a != 0 {
+            Canvas::fill_rect(self, rect.x, rect.y, rect.width, rect.height, color);
+        }
+    }
+
+    fn fill_rect(&mut self, rect: Rect, color: Color) {
+        Canvas::fill_rect(self, rect.x, rect.y, rect.width, rect.height, color);
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum PathCommand {
     MoveTo(i32, i32),
@@ -515,6 +538,11 @@ struct Canvas2DState {
     global_alpha: u8,
     transform: Affine,
     clip_bounds: Option<(i32, i32, i32, i32)>,
+    font: String,
+    font_scale: i32,
+    font_family: FontFamily,
+    text_align: String,
+    text_baseline: String,
 }
 
 /// A Canvas 2D drawing state over one [`Canvas`].
@@ -530,6 +558,11 @@ pub struct Canvas2D {
     clip_bounds: Option<(i32, i32, i32, i32)>,
     path: Vec<PathCommand>,
     saved: Vec<Canvas2DState>,
+    font: String,
+    font_scale: i32,
+    font_family: FontFamily,
+    text_align: String,
+    text_baseline: String,
 }
 
 impl Canvas2D {
@@ -545,6 +578,11 @@ impl Canvas2D {
             clip_bounds: None,
             path: Vec::new(),
             saved: Vec::new(),
+            font: "10px sans-serif".to_string(),
+            font_scale: 1,
+            font_family: FontFamily::Proportional,
+            text_align: "start".to_string(),
+            text_baseline: "alphabetic".to_string(),
         }
     }
 
@@ -688,6 +726,125 @@ impl Canvas2D {
         self.global_alpha = alpha;
     }
 
+    pub fn font(&self) -> &str {
+        &self.font
+    }
+
+    pub fn text_align(&self) -> &str {
+        &self.text_align
+    }
+
+    pub fn text_baseline(&self) -> &str {
+        &self.text_baseline
+    }
+
+    /// Set the canvas `font` (`<px>px <family>`); returns false when no size
+    /// parses. The house bitmap font maps pixels to its 7px glyph scale.
+    pub fn set_font(&mut self, value: &str) -> bool {
+        let trimmed = value.trim();
+        if trimmed.is_empty() {
+            return false;
+        }
+        let lower = trimmed.to_ascii_lowercase();
+        let mut scale = None;
+        for token in trimmed.split_whitespace() {
+            let token_lower = token.to_ascii_lowercase();
+            let pixels = if let Some(px) = token_lower.strip_suffix("px") {
+                px.trim().parse::<f32>().ok()
+            } else if let Some(pt) = token_lower.strip_suffix("pt") {
+                pt.trim().parse::<f32>().ok().map(|pt| pt * 96.0 / 72.0)
+            } else {
+                None
+            };
+            if let Some(px) = pixels {
+                if px.is_finite() && px > 0.0 {
+                    scale = Some(((px / GLYPH_HEIGHT as f32).round() as i32).clamp(1, 64));
+                    break;
+                }
+            }
+        }
+        let Some(scale) = scale else {
+            return false;
+        };
+        self.font_scale = scale;
+        self.font_family = if lower.contains("mono") {
+            FontFamily::Mono
+        } else {
+            FontFamily::Proportional
+        };
+        self.font = lower;
+        true
+    }
+
+    pub fn set_text_align(&mut self, value: &str) -> bool {
+        let lower = value.trim().to_ascii_lowercase();
+        if matches!(lower.as_str(), "start" | "left" | "center" | "right" | "end") {
+            self.text_align = lower;
+            true
+        } else {
+            false
+        }
+    }
+
+    pub fn set_text_baseline(&mut self, value: &str) -> bool {
+        let lower = value.trim().to_ascii_lowercase();
+        if matches!(
+            lower.as_str(),
+            "alphabetic" | "top" | "middle" | "bottom" | "hanging" | "ideographic"
+        ) {
+            self.text_baseline = lower;
+            true
+        } else {
+            false
+        }
+    }
+
+    fn text_style(&self) -> TextStyle {
+        let style = match self.font_family {
+            FontFamily::Mono => TextStyle::mono(self.font_scale),
+            FontFamily::Proportional => TextStyle::proportional(self.font_scale),
+        };
+        style.with_align(TextAlign::Left)
+    }
+
+    /// Measure `text` under the current `font` in device pixels.
+    pub fn measure_text(&self, text: &str) -> i32 {
+        text_size_styled(text, &self.text_style()).0
+    }
+
+    /// `fillText`: paint `text` with the current fill style, alignment,
+    /// baseline and transform.
+    pub fn fill_text(&mut self, text: &str, x: i32, y: i32) {
+        if text.is_empty() {
+            return;
+        }
+        let style = self.text_style();
+        let (width, height) = text_size_styled(text, &style);
+        if width <= 0 || height <= 0 {
+            return;
+        }
+        let origin_x = match self.text_align.as_str() {
+            "center" => x - width / 2,
+            "right" | "end" => x - width,
+            _ => x,
+        };
+        let origin_y = match self.text_baseline.as_str() {
+            "top" | "hanging" => y,
+            "middle" => y - height / 2,
+            _ => y - height,
+        };
+        let (dx, dy) = self.transform.apply(origin_x as f64, origin_y as f64);
+        let bounds = Rect::new(
+            dx.round().clamp(i32::MIN as f64, i32::MAX as f64) as i32,
+            dy.round().clamp(i32::MIN as f64, i32::MAX as f64) as i32,
+            width.max(1),
+            height.max(1),
+        );
+        let color = self.applied(self.fill_style);
+        self.apply_clip();
+        draw_text_styled(&mut self.canvas, bounds, text, &style, color);
+    }
+
     /// The current transform as `[a, b, c, d, e, f]`.
     pub fn current_transform(&self) -> [f64; 6] {
         [
@@ -806,6 +963,11 @@ impl Canvas2D {
             global_alpha: self.global_alpha,
             transform: self.transform,
             clip_bounds: self.clip_bounds,
+            font: self.font.clone(),
+            font_scale: self.font_scale,
+            font_family: self.font_family,
+            text_align: self.text_align.clone(),
+            text_baseline: self.text_baseline.clone(),
         });
     }
 
@@ -820,6 +982,11 @@ impl Canvas2D {
                 self.global_alpha = state.global_alpha;
                 self.transform = state.transform;
                 self.clip_bounds = state.clip_bounds;
+                self.font = state.font;
+                self.font_scale = state.font_scale;
+                self.font_family = state.font_family;
+                self.text_align = state.text_align;
+                self.text_baseline = state.text_baseline;
                 true
             }
             None => false,
@@ -1296,6 +1463,59 @@ impl CanvasHub {
         )?;
         let hub = self.clone();
         runtime.define_host_function(
+            "__jawn_canvas_font",
+            Box::new(move |args| {
+                let id = id_arg(args.first())?;
+                let font = string_arg(args.get(1), "canvas font")?;
+                Ok(JsValue::Bool(hub.with_context(id, |ctx| ctx.set_font(&font))?))
+            }),
+        )?;
+        let hub = self.clone();
+        runtime.define_host_function(
+            "__jawn_canvas_text_align",
+            Box::new(move |args| {
+                let id = id_arg(args.first())?;
+                let align = string_arg(args.get(1), "canvas textAlign")?;
+                Ok(JsValue::Bool(
+                    hub.with_context(id, |ctx| ctx.set_text_align(&align))?,
+                ))
+            }),
+        )?;
+        let hub = self.clone();
+        runtime.define_host_function(
+            "__jawn_canvas_text_baseline",
+            Box::new(move |args| {
+                let id = id_arg(args.first())?;
+                let baseline = string_arg(args.get(1), "canvas textBaseline")?;
+                Ok(JsValue::Bool(
+                    hub.with_context(id, |ctx| ctx.set_text_baseline(&baseline))?,
+                ))
+            }),
+        )?;
+        let hub = self.clone();
+        runtime.define_host_function(
+            "__jawn_canvas_fill_text",
+            Box::new(move |args| {
+                let id = id_arg(args.first())?;
+                let text = string_arg(args.get(1), "canvas fillText text")?;
+                let x = i32_arg(args.get(2), "canvas fillText x")?;
+                let y = i32_arg(args.get(3), "canvas fillText y")?;
+                hub.with_context(id, |ctx| ctx.fill_text(&text, x, y))?;
+                Ok(JsValue::Undefined)
+            }),
+        )?;
+        let hub = self.clone();
+        runtime.define_host_function(
+            "__jawn_canvas_measure_text",
+            Box::new(move |args| {
+                let id = id_arg(args.first())?;
+                let text = string_arg(args.get(1), "canvas measureText text")?;
+                let width = hub.with_context(id, |ctx| ctx.measure_text(&text))?;
+                Ok(JsValue::Number(width as f64))
+            }),
+        )?;
+        let hub = self.clone();
+        runtime.define_host_function(
             "__jawn_canvas_translate",
             Box::new(move |args| {
                 let id = id_arg(args.first())?;
@@ -1678,6 +1898,9 @@ pub const JAWNOS_CANVAS_SHIM_JS: &str = r##"
       _strokeStyle: "#000000",
       _lineWidth: 1,
       _globalAlpha: 1,
+      _font: "10px sans-serif",
+      _textAlign: "start",
+      _textBaseline: "alphabetic",
       fillRect: function (x, y, w, h) {
         __jawn_canvas_fill_rect(this._id, Number(x), Number(y), Number(w), Number(h));
       },
@@ -1686,6 +1909,12 @@ pub const JAWNOS_CANVAS_SHIM_JS: &str = r##"
       },
       strokeRect: function (x, y, w, h) {
         __jawn_canvas_stroke_rect(this._id, Number(x), Number(y), Number(w), Number(h));
+      },
+      fillText: function (text, x, y) {
+        __jawn_canvas_fill_text(this._id, String(text), Number(x), Number(y));
+      },
+      measureText: function (text) {
+        return { width: Number(__jawn_canvas_measure_text(this._id, String(text))) };
       },
       beginPath: function () { __jawn_canvas_begin_path(this._id); },
       moveTo: function (x, y) {
@@ -1802,6 +2031,30 @@ pub const JAWNOS_CANVAS_SHIM_JS: &str = r##"
       set: function (value) {
         __jawn_canvas_global_alpha(this._id, Math.round(Number(value) * 255));
         this._globalAlpha = Number(value);
+      }
+    });
+    Object.defineProperty(ctx, "font", {
+      get: function () { return this._font; },
+      set: function (value) {
+        if (__jawn_canvas_font(this._id, String(value))) {
+          this._font = String(value);
+        }
+      }
+    });
+    Object.defineProperty(ctx, "textAlign", {
+      get: function () { return this._textAlign; },
+      set: function (value) {
+        if (__jawn_canvas_text_align(this._id, String(value))) {
+          this._textAlign = String(value);
+        }
+      }
+    });
+    Object.defineProperty(ctx, "textBaseline", {
+      get: function () { return this._textBaseline; },
+      set: function (value) {
+        if (__jawn_canvas_text_baseline(this._id, String(value))) {
+          this._textBaseline = String(value);
+        }
       }
     });
     return ctx;
@@ -2601,5 +2854,103 @@ mod tests {
                 ]
             )
             .is_err());
+    }
+
+    #[test]
+    fn canvas_text_draws_glyphs_measures_and_aligns() {
+        let mut context = Canvas2D::new(40, 20);
+        assert!(context.set_fill_style("#ffffff"));
+        assert!(context.set_font("7px monospace"));
+        assert_eq!(context.font(), "7px monospace");
+        assert_eq!(context.measure_text("A"), 5);
+        assert!(context.set_text_baseline("top"));
+        context.fill_text("A", 0, 0);
+        assert_eq!(
+            context.canvas().pixel(2, 0),
+            Some(Color::rgba(255, 255, 255, 255))
+        );
+        assert_eq!(context.canvas().pixel(0, 0), Some(Color::TRANSPARENT));
+
+        let mut right = Canvas2D::new(40, 20);
+        right.set_fill_style("#ffffff");
+        right.set_font("7px monospace");
+        right.set_text_baseline("top");
+        assert!(right.set_text_align("right"));
+        right.fill_text("A", 10, 0);
+        assert_eq!(
+            right.canvas().pixel(7, 0),
+            Some(Color::rgba(255, 255, 255, 255))
+        );
+        assert_eq!(right.canvas().pixel(2, 0), Some(Color::TRANSPARENT));
+
+        let mut big = Canvas2D::new(40, 40);
+        assert!(big.set_font("14px monospace"));
+        assert_eq!(big.measure_text("A"), 10);
+        assert!(!big.set_font("no size here"));
+
+        context.save();
+        assert!(context.set_font("14px monospace"));
+        assert!(context.set_text_align("center"));
+        assert!(context.restore());
+        assert_eq!(context.font(), "7px monospace");
+        assert_eq!(context.text_align(), "start");
+        assert_eq!(context.text_baseline(), "top");
+    }
+
+    #[test]
+    fn canvas_text_host_functions_cross_the_seam() {
+        use crate::runtime::test_support::RecordingRuntime;
+        let hub = CanvasHub::new();
+        let mut runtime = RecordingRuntime::new();
+        hub.install_host_functions(&mut runtime).unwrap();
+        let shim = runtime
+            .evals
+            .iter()
+            .find(|script| script.contains("jawnosCanvas"))
+            .unwrap();
+        for needle in ["fillText: function", "measureText: function", "__jawn_canvas_fill_text"] {
+            assert!(shim.contains(needle), "{needle} missing from the canvas shim");
+        }
+        let id = runtime
+            .call_global("__jawn_canvas_create", &[24.0.into(), 16.0.into()])
+            .unwrap()
+            .as_f64()
+            .unwrap();
+        assert_eq!(
+            runtime
+                .call_global("__jawn_canvas_font", &[id.into(), "7px monospace".into()])
+                .unwrap(),
+            JsValue::Bool(true)
+        );
+        assert_eq!(
+            runtime
+                .call_global("__jawn_canvas_measure_text", &[id.into(), "A".into()])
+                .unwrap(),
+            JsValue::Number(5.0)
+        );
+        runtime
+            .call_global(
+                "__jawn_canvas_fill_style",
+                &[id.into(), "#ffffff".into()],
+            )
+            .unwrap();
+        runtime
+            .call_global(
+                "__jawn_canvas_text_baseline",
+                &[id.into(), "top".into()],
+            )
+            .unwrap();
+        runtime
+            .call_global(
+                "__jawn_canvas_fill_text",
+                &[id.into(), "A".into(), 0.0.into(), 0.0.into()],
+            )
+            .unwrap();
+        assert_eq!(
+            runtime
+                .call_global("__jawn_canvas_pixel", &[id.into(), 2.0.into(), 0.0.into()])
+                .unwrap(),
+            JsValue::String("[255,255,255,255]".into())
+        );
     }
 }

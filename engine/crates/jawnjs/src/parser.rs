@@ -44,6 +44,9 @@ fn kw_name(kw: Kw) -> &'static str {
         Kw::Else => "else",
         Kw::While => "while",
         Kw::For => "for",
+        Kw::Switch => "switch",
+        Kw::Case => "case",
+        Kw::Default => "default",
         Kw::Break => "break",
         Kw::Continue => "continue",
         Kw::Throw => "throw",
@@ -115,6 +118,10 @@ impl Parser {
 
     fn at_kw(&self, kw: Kw) -> bool {
         matches!(self.peek(), Tok::Kw(k) if *k == kw)
+    }
+
+    fn at_ident(&self, value: &str) -> bool {
+        matches!(self.peek(), Tok::Ident(name) if name == value)
     }
 
     fn eat_punct(&mut self, value: &str) -> bool {
@@ -235,6 +242,9 @@ impl Parser {
         if self.at_kw(Kw::For) {
             return self.parse_for();
         }
+        if self.at_kw(Kw::Switch) {
+            return self.parse_switch();
+        }
         if self.at_kw(Kw::Break) {
             self.bump();
             self.skip_semicolon();
@@ -327,6 +337,9 @@ impl Parser {
     fn parse_for(&mut self) -> Result<Stmt, JsError> {
         self.expect_kw(Kw::For)?;
         self.expect_punct("(")?;
+        if let Some(stmt) = self.try_parse_for_each()? {
+            return Ok(stmt);
+        }
         let init = if self.at_punct(";") {
             None
         } else if self.at_kw(Kw::Var) || self.at_kw(Kw::Let) || self.at_kw(Kw::Const) {
@@ -377,6 +390,80 @@ impl Parser {
             update,
             body,
         })
+    }
+
+    fn try_parse_for_each(&mut self) -> Result<Option<Stmt>, JsError> {
+        let saved = self.pos;
+        let decl = if self.at_kw(Kw::Var) {
+            self.bump();
+            Some(VarKind::Var)
+        } else if self.at_kw(Kw::Let) {
+            self.bump();
+            Some(VarKind::Let)
+        } else if self.at_kw(Kw::Const) {
+            self.bump();
+            Some(VarKind::Const)
+        } else {
+            None
+        };
+        let target = match self.peek() {
+            Tok::Ident(name) => name.clone(),
+            _ => {
+                self.pos = saved;
+                return Ok(None);
+            }
+        };
+        self.bump();
+        let kind = if self.at_kw(Kw::In) {
+            self.bump();
+            ForEachKind::In
+        } else if self.at_ident("of") {
+            self.bump();
+            ForEachKind::Of
+        } else {
+            self.pos = saved;
+            return Ok(None);
+        };
+        let iterable = self.parse_expression()?;
+        self.expect_punct(")")?;
+        let body = Box::new(self.parse_statement()?);
+        Ok(Some(Stmt::ForEach {
+            kind,
+            decl,
+            target,
+            iterable,
+            body,
+        }))
+    }
+
+    fn parse_switch(&mut self) -> Result<Stmt, JsError> {
+        self.expect_kw(Kw::Switch)?;
+        self.expect_punct("(")?;
+        let test = self.parse_expression()?;
+        self.expect_punct(")")?;
+        self.expect_punct("{")?;
+        let mut cases = Vec::new();
+        while !self.at_punct("}") {
+            let label = if self.at_kw(Kw::Case) {
+                self.bump();
+                let expr = self.parse_expression()?;
+                self.expect_punct(":")?;
+                Some(expr)
+            } else if self.at_kw(Kw::Default) {
+                self.bump();
+                self.expect_punct(":")?;
+                None
+            } else {
+                return self.err("expected case or default in switch");
+            };
+            let mut body = Vec::new();
+            while !self.at_punct("}") && !self.at_kw(Kw::Case) && !self.at_kw(Kw::Default) {
+                body.push(self.parse_statement()?);
+            }
+            cases.push(SwitchCase { test: label, body });
+        }
+        self.expect_punct("}")?;
+        Ok(Stmt::Switch { test, cases })
     }
 
     fn parse_try(&mut self) -> Result<Stmt, JsError> {

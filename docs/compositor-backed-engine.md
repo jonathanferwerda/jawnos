@@ -3264,3 +3264,47 @@ compiled for Android.
   `dom_host_functions_refuse_reentrant_calls_past_the_depth_cap`,
   `host_boundary_refuses_deep_reentrancy_and_recovers` and
   `t/2144-jawn-web-a4-five-slices-2.t`.
+
+### A3/A4/A5/A7 next five slices landed 2026-12-24
+
+- **A4.6 jawnjs `switch` statement landed 2026-12-24:** the lexer tokenizes
+  `switch`/`case`/`default`, `ast.rs` adds `SwitchCase` and `Stmt::Switch`,
+  the parser builds case/default arms with fall-through statement lists and
+  `runtime.rs` evaluates the discriminant with strict equality, starts at the
+  first matching case or `default`, falls through until `break`, and leaves
+  state unchanged when nothing matches. Tests:
+  `switch_matches_cases_falls_through_and_runs_default` and
+  `t/2143-jawn-web-five-slices-4.t`.
+- **A4.6 jawnjs `for...in`/`for...of` loops landed 2026-12-24:**
+  `ForEachKind`, `Stmt::ForEach` and `try_parse_for_each` recognize
+  `for (var k in obj)`, bare `for (k in obj)` and contextual `of`; the runtime
+  walks own enumerable keys (`for_each_keys`) for `in` and array, string, Set
+  and Map entries (`for_each_values`) for `of`, honouring `break`/`continue`.
+  Tests: `for_in_and_for_of_iterate_keys_and_values` and
+  `t/2143-jawn-web-five-slices-4.t`.
+- **A7 canvas 2D text (`fillText`/`measureText`) landed 2026-12-24:**
+  `Canvas` implements the `jawn-ui` `RenderTarget` and `Canvas2D` gains
+  `font`/`textAlign`/`textBaseline`, `measure_text` and `fill_text` over the
+  house bitmap text (with `save`/`restore` carrying the text state);
+  `__jawn_canvas_font`/`_text_align`/`_text_baseline`/`_fill_text`/
+  `_measure_text` and the `jawnosCanvas` shim expose `fillText` and a
+  `measureText()` width. Tests: `canvas_text_draws_glyphs_measures_and_aligns`,
+  `canvas_text_host_functions_cross_the_seam` and
+  `t/2143-jawn-web-five-slices-4.t`.
+- **A5 web encodings (`atob`/`btoa`, `TextEncoder`/`TextDecoder`) landed 2026-12-24:**
+  `src/encoding.rs` adds a dependency-free base64 codec,
+  binary-string `btoa`/`atob`, UTF-8 `text_encode` and label-aware
+  `text_decode` (UTF-8 and Latin-1/ASCII), host functions and the
+  `ENCODING_SHIM_JS` globals; `Page::install_encoding_host_functions` installs
+  them on the full page and script paths. Tests:
+  `base64_roundtrips_padding_and_whitespace`,
+  `btoa_and_atob_carry_binary_strings`,
+  `text_encoder_and_decoder_cover_utf8_and_latin1`,
+  `encoding_host_functions_and_shim_cross_the_seam` and
+  `t/2143-jawn-web-five-slices-4.t`.
+- **A3 CSS `hsl()`/`hsla()` and full named colours landed 2026-12-24:**
+  `style.rs` `parse_color` converts HSL/HSLA (degrees, `deg`/`turn`/`grad`/
+  `rad`, percentages, alpha numbers/percent, slash separators) and resolves
+  the complete CSS named colour table (including `rebeccapurple` and both
+  gray/grey spellings). Tests: `parses_hsl_and_full_named_colors` and
+  `t/2143-jawn-web-five-slices-4.t`.

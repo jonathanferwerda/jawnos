@@ -175,6 +175,21 @@ pub enum ForInit {
     Expr(Expr),
 }
 
+/// Whether a `for...in` or `for...of` loop walks keys or values.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ForEachKind {
+    In,
+    Of,
+}
+
+/// One `case` (or `default`) arm of a `switch` statement.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SwitchCase {
+    /// The case label; `None` is `default`.
+    pub test: Option<Expr>,
+    pub body: Vec<Stmt>,
+}
+
 /// A statement node.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Stmt {
@@ -201,6 +216,17 @@ pub enum Stmt {
         init: Option<ForInit>,
         test: Option<Expr>,
         update: Option<Expr>,
+        body: Box<Stmt>,
+    },
+    Switch {
+        test: Expr,
+        cases: Vec<SwitchCase>,
+    },
+    ForEach {
+        kind: ForEachKind,
+        decl: Option<VarKind>,
+        target: String,
+        iterable: Expr,
         body: Box<Stmt>,
     },
     Break,

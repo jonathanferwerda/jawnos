@@ -35,6 +35,7 @@ mod csp;
 mod css;
 mod dom;
 mod dom_bindings;
+mod encoding;
 mod download;
 mod dynamic_assets;
 mod events;
@@ -181,6 +182,10 @@ pub use rtc::{
     CaptureConstraints, CaptureKind, CaptureTrack, ConnectionState, DataChannelState,
     DescriptionKind, IceCandidate, IceState, RtcConnection, RtcDataChannel, RtcError, RtcHub,
     SessionDescription, SignalingState, TrackKind, JAWNOS_RTC_SHIM_JS,
+};
+pub use encoding::{
+    atob, base64_decode, base64_encode, btoa, text_decode, text_encode, EncodingError,
+    ENCODING_SHIM_JS,
 };
 pub use url_api::{
     percent_decode_component, percent_encode_component, Url, UrlError, UrlSearchParams,
@@ -787,6 +792,14 @@ impl Page {
         crate::url_api::install_host_functions(runtime)
     }
 
+    /// Register the base64 and `TextEncoder`/`TextDecoder` host functions and shim.
+    pub fn install_encoding_host_functions(
+        &self,
+        runtime: &mut dyn JsRuntime,
+    ) -> Result<(), JsError> {
+        crate::encoding::install_host_functions(runtime)
+    }
+
     /// Drive the page's async work for one host-loop turn: stream queued XHR
     /// chunks, poll WebSocket events, fire due timers and animation frames,
     /// then drain promise jobs.
@@ -972,6 +985,7 @@ impl Page {
         self.install_history_host_functions(url, runtime)?;
         self.install_clipboard_host_functions(runtime)?;
         self.install_url_host_functions(runtime)?;
+        self.install_encoding_host_functions(runtime)?;
         self.install_permission_host_functions(url, runtime)?;
         self.install_sandbox_host_functions(runtime)?;
         self.run_scripts(runtime)
@@ -1031,6 +1045,7 @@ impl Page {
         self.mark_initial_dynamic_assets();
         let style_report = self.load_dynamic_styles(url, &policy.scripts, now);
         self.install_storage_host_functions(url, runtime)?;
+        self.install_encoding_host_functions(runtime)?;
         self.install_network_host_functions(url, runtime)?;
         self.install_xhr_host_functions(url, runtime)?;
         self.install_websocket_host_functions(url, runtime)?;
@@ -1163,6 +1178,7 @@ impl Page {
         self.install_history_host_functions(url, runtime)?;
         self.install_clipboard_host_functions(runtime)?;
         self.install_url_host_functions(runtime)?;
+        self.install_encoding_host_functions(runtime)?;
         self.install_permission_host_functions(url, runtime)?;
         self.install_sandbox_host_functions(runtime)?;
         self.install_route_bridge(runtime, transport)?;
@@ -1193,6 +1209,7 @@ impl Page {
         self.install_history_host_functions(url, runtime)?;
         self.install_clipboard_host_functions(runtime)?;
         self.install_url_host_functions(runtime)?;
+        self.install_encoding_host_functions(runtime)?;
         self.install_permission_host_functions(url, runtime)?;
         self.install_sandbox_host_functions(runtime)?;
         self.run_scripts_in_dom(url, runtime)
@@ -1222,6 +1239,7 @@ impl Page {
         self.install_history_host_functions(url, runtime)?;
         self.install_clipboard_host_functions(runtime)?;
         self.install_url_host_functions(runtime)?;
+        self.install_encoding_host_functions(runtime)?;
         self.install_permission_host_functions(url, runtime)?;
         self.install_sandbox_host_functions(runtime)?;
         self.install_route_bridge(runtime, transport)?;
@@ -1412,9 +1430,10 @@ mod tests {
         assert!(runtime.evals[13].contains("globalThis.history"));
         assert!(runtime.evals[14].contains("navigator.clipboard"));
         assert!(runtime.evals[15].contains("globalThis.URL"));
-        assert!(runtime.evals[16].contains("navigator.permissions"));
-        assert!(runtime.evals[17].contains("jawnosSandbox"));
-        assert_eq!(runtime.evals[18], "first()");
+        assert!(runtime.evals[16].contains("globalThis.TextEncoder"));
+        assert!(runtime.evals[17].contains("navigator.permissions"));
+        assert!(runtime.evals[18].contains("jawnosSandbox"));
+        assert_eq!(runtime.evals[19], "first()");
         runtime
             .call_global("__jawn_cookie_set", &["sid=7; Path=/".into()])
             .unwrap();
@@ -1609,10 +1628,11 @@ mod tests {
         assert!(runtime.evals[13].contains("globalThis.history"));
         assert!(runtime.evals[14].contains("navigator.clipboard"));
         assert!(runtime.evals[15].contains("globalThis.URL"));
-        assert!(runtime.evals[16].contains("navigator.permissions"));
-        assert_eq!(runtime.evals[17], JAWNOS_SANDBOX_SHIM_JS.trim());
-        assert_eq!(runtime.evals[18], ROUTE_SHIM_JS.trim());
-        assert_eq!(runtime.evals[19], "first()");
+        assert!(runtime.evals[16].contains("globalThis.TextEncoder"));
+        assert!(runtime.evals[17].contains("navigator.permissions"));
+        assert_eq!(runtime.evals[18], JAWNOS_SANDBOX_SHIM_JS.trim());
+        assert_eq!(runtime.evals[19], ROUTE_SHIM_JS.trim());
+        assert_eq!(runtime.evals[20], "first()");
         let result = runtime
             .call_global(
                 "jawnos_route",
