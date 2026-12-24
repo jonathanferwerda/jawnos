@@ -64,7 +64,7 @@ is($? >> 8, 0, 'the session wrapper supports dry-run') or diag($dry);
 like($dry, qr/desktop\/compositor\/build\/jawnos-compositor/,
 	'the dry-run names the compositor binary');
 like($dry, qr/--startup/, 'the dry-run includes --startup');
-like($dry, qr/^socket: .*jawnos-compositor\.sock$/m,
+like($dry, qr/^socket: .*jawnos-compositor.*\.sock$/m,
 	'and names the exported compositor socket');
 like($dry, qr/jawnos-compositor-session-services/,
 	'and points --startup at the services script');

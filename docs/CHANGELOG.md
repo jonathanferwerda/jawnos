@@ -5,6 +5,12 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-24
 
+- v0.1.7027 - compositor session: accept the fallback socket name in the dry-run check
+- compositor Guide: pass page-surface visible/surface/occluded flags through the desktop reader
+- compositor session: export the compositor IPC socket path to the session and systemd --user
+- compositor content views: refresh solo view title when its page window title changes
+- compositor wallpaper: picture pick key honours opacity/colour and --once exits 0 when current
+- compositor: jawnos-display --scale and list scale/transform
 - v0.1.7026 - compositor: session bar lists and focuses windows over the compositor IPC
 - v0.1.7025 - engine: jawn-web HTML optional end tag closing
 - v0.1.7024 - engine: jawn-web text Cyrillic glyph coverage
