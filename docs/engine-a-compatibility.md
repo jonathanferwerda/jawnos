@@ -150,6 +150,9 @@ is green; their builds are comparisons, not the base.
    composes accented Latin-1 letters from ASCII bases with diacritics and
    shapes the Latin-1 ligatures/symbols; unknown characters still fall back to
    `?`.
+   **A3 text bidi seam started 2026-12-23:** `src/bidi.rs` detects the
+   paragraph direction and resolves explicit embeddings, numbers and neutrals
+   into levels, then returns visual runs flagged reversed for odd levels.
    **Single-line flexbox landed 2026-12-23:** `display: flex`/`inline-flex`,
    direction, `flex-wrap` (wrap/wrap-reverse), justify-content, align-items,
    gap, grow/shrink/basis and the `flex` shorthand resolve in `src/style.rs`;

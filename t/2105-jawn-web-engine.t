@@ -84,6 +84,8 @@ like(read_file("$crate/src/style.rs"), qr/pub enum FlexDirection/,
 	'flexbox style properties are modelled');
 like(read_file("$crate/src/layout.rs"), qr/fn layout_flex_row/,
 	'and row/column flex containers lay out');
+like(read_file("$crate/src/bidi.rs"), qr/pub fn visual_runs/,
+	'the bidi seam resolves visual runs');
 like(read_file("$crate/src/style.rs"), qr/pub enum FloatSide/,
 	'float and clear properties are modelled');
 like(read_file("$crate/src/layout.rs"),
@@ -230,6 +232,8 @@ like($doc, qr/A3 text line-break and whitespace classes landed 2026-12-23/,
 	'and records the text line-break slice');
 like($doc, qr/A3 text Latin-1 glyph coverage landed 2026-12-23/,
 	'and records the Latin-1 glyph slice');
+like($doc, qr/A3 text bidi seam started 2026-12-23/,
+	'and records the bidi seam');
 like($doc, qr/A5 durable profile store landed 2026-12-23/,
 	'and records the durable profile slice');
 like($doc, qr/A5 XHR timeout and withCredentials landed 2026-12-23/,
@@ -303,6 +307,9 @@ like(read_file("$root/docs/engine-a-compatibility.md"),
 like(read_file("$root/docs/engine-a-compatibility.md"),
 	qr/A3 text Latin-1 glyph coverage landed 2026-12-23/,
 	'and records the Latin-1 glyph slice');
+like(read_file("$root/docs/engine-a-compatibility.md"),
+	qr/A3 text bidi seam started 2026-12-23/,
+	'and records the bidi seam');
 like(read_file("$root/docs/engine-a-compatibility.md"),
 	qr/A2 DOM follow-up started 2026-12-23/,
 	'and its follow-up');
@@ -394,6 +401,8 @@ SKIP: {
 		'the text line-break tests ran');
 	like($out, qr/soft_hyphen_breaks_with_a_visible_hyphen/,
 		'the soft-hyphen test ran');
+	like($out, qr/bidi_detects_paragraph_direction_and_strong_runs/,
+		'the bidi seam tests ran');
 	like($out, qr/mutation_records_cover_child_attributes_and_character_data/,
 		'the mutation record test ran');
 	like($out, qr/focus_and_blur_track_the_active_element/,

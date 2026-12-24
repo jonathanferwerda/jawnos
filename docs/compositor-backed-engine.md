@@ -581,6 +581,15 @@ channel) remain.
   hyphen are blank, and characters outside the table still fall back to `?`.
   Tests: `latin1_accented_letters_compose_and_draw`,
   `latin1_symbols_have_distinct_glyphs` and `t/2101-jawn-ui-engine.t`.
+- **A3 text bidi seam started 2026-12-23:** `src/bidi.rs` adds `Direction`,
+  `paragraph_direction` (first strong character, LTR default) and
+  `visual_runs` (UAX #9 subset: explicit LRE/RLE/LRO/RLO/LRI/RLI/FSI/PDI/PDF
+  embeddings, W7 European numbers, N1/N2 neutral runs and I1/I2 level raising,
+  then L2 reordering into visual runs flagged `reversed` for odd levels).
+  Exported from the crate root for layout to paint mixed-direction text. Tests:
+  `bidi_detects_paragraph_direction_and_strong_runs`,
+  `bidi_reorders_rtl_numbers_and_explicit_embeddings` and
+  `t/2105-jawn-web-engine.t`.
 - **A3 flexbox landed 2026-12-23:** `src/style.rs` parses `display: flex`/
   `inline-flex`, `flex-direction` (row/column and their reverses),
   `justify-content` (flex-start/end, center, space-between/around/evenly),

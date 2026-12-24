@@ -14,6 +14,7 @@
 //! HTTPS and `wss://`). Images, media and full form-control layout are later
 //! slices while the legacy engines stay the fallback.
 
+mod bidi;
 mod cache;
 mod css;
 mod dom;
@@ -36,6 +37,7 @@ mod xhr;
 
 use jawn_ui::{FrameBuffer, Scene};
 
+pub use bidi::{paragraph_direction, visual_runs, Direction, VisualRun};
 pub use cache::{CacheLookup, HttpCache};
 pub use dom_bindings::DOM_SHIM_JS;
 pub use css::{
