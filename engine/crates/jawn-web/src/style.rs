@@ -83,6 +83,12 @@ pub enum WhiteSpace {
     #[default]
     Normal,
     Nowrap,
+    /// Preserve spaces and line feeds; never wrap.
+    Pre,
+    /// Preserve spaces and line feeds; wrap at preserved spaces.
+    PreWrap,
+    /// Collapse spaces like `normal`, but keep line feeds.
+    PreLine,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -849,6 +855,9 @@ fn apply_declaration(style: &mut ComputedStyle, declaration: &Declaration) {
         "white-space" => match value.to_ascii_lowercase().as_str() {
             "normal" => style.white_space = WhiteSpace::Normal,
             "nowrap" => style.white_space = WhiteSpace::Nowrap,
+            "pre" => style.white_space = WhiteSpace::Pre,
+            "pre-wrap" => style.white_space = WhiteSpace::PreWrap,
+            "pre-line" => style.white_space = WhiteSpace::PreLine,
             _ => {}
         },
         "text-indent" => {
@@ -1793,6 +1802,28 @@ mod tests {
             &sheet,
         );
         assert_eq!(normal.white_space, WhiteSpace::Normal);
+    }
+
+    #[test]
+    fn parses_pre_whitespace_modes_and_inherits() {
+        let sheet = StyleSheet::parse(
+            ".p { white-space: pre } .pw { white-space: pre-wrap } .pl { white-space: pre-line }",
+        );
+        for (class, mode) in [
+            ("p", WhiteSpace::Pre),
+            ("pw", WhiteSpace::PreWrap),
+            ("pl", WhiteSpace::PreLine),
+        ] {
+            let styled = compute_style(
+                &el("div", &[("class", class)]),
+                &[],
+                &ComputedStyle::initial(),
+                &sheet,
+            );
+            assert_eq!(styled.white_space, mode);
+            let child = compute_style(&el("span", &[]), &[], &styled, &sheet);
+            assert_eq!(child.white_space, mode);
+        }
     }
 
     #[test]

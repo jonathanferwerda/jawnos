@@ -475,6 +475,8 @@ is green; their builds are comparisons, not the base.
    blockquotes get UA sizes, margins and indentation that CSS can override.
    **A3 vertical margin collapsing landed 2026-12-23:** adjacent block
    siblings collapse their vertical margins to the larger.
+   **A3 white-space pre modes landed 2026-12-23:** `pre`, `pre-wrap` and
+   `pre-line` preserve spaces and line feeds, wrapping only `pre-wrap`.
    **A5 cache heuristic freshness landed 2026-12-23:** a response without
    explicit freshness gets 10% of its `Last-Modified` age (capped at one day)
    as a heuristic lifetime; explicit headers still override it.

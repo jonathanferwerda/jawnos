@@ -458,7 +458,7 @@ impl<'a> Layout<'a> {
                         parent_style.font_scale,
                         None,
                         parent_style.text_decoration,
-                        parent_style.white_space == WhiteSpace::Nowrap,
+                        parent_style.white_space,
                     ));
                 }
                 HtmlNode::Element(element) => {
@@ -1033,7 +1033,7 @@ impl<'a> Layout<'a> {
                             sized.font_scale,
                             None,
                             sized.text_decoration,
-                            sized.white_space == WhiteSpace::Nowrap,
+                            sized.white_space,
                         )],
                         0,
                         0,
@@ -1116,7 +1116,7 @@ impl<'a> Layout<'a> {
                             item.style.font_scale,
                             None,
                             item.style.text_decoration,
-                            item.style.white_space == WhiteSpace::Nowrap,
+                            item.style.white_space,
                         )],
                         cell_x,
                         y_pos,
@@ -1467,7 +1467,7 @@ impl<'a> Layout<'a> {
                             sized.font_scale,
                             None,
                             sized.text_decoration,
-                            sized.white_space == WhiteSpace::Nowrap,
+                            sized.white_space,
                         )],
                         0,
                         0,
@@ -1535,7 +1535,7 @@ impl<'a> Layout<'a> {
                                 item.style.font_scale,
                                 None,
                                 item.style.text_decoration,
-                                item.style.white_space == WhiteSpace::Nowrap,
+                                item.style.white_space,
                             )],
                             positions[i],
                             y_pos,
@@ -1612,7 +1612,7 @@ impl<'a> Layout<'a> {
                             item_style.font_scale,
                             None,
                             item_style.text_decoration,
-                            item_style.white_space == WhiteSpace::Nowrap,
+                            item_style.white_space,
                         )],
                         0,
                         0,
@@ -1742,7 +1742,7 @@ impl<'a> Layout<'a> {
                             item.style.font_scale,
                             None,
                             item.style.text_decoration,
-                            item.style.white_space == WhiteSpace::Nowrap,
+                            item.style.white_space,
                         )],
                         x_pos,
                         positions[i],
@@ -1799,7 +1799,7 @@ impl<'a> Layout<'a> {
                     style.font_scale,
                     Some(span),
                     style.text_decoration,
-                    style.white_space == WhiteSpace::Nowrap,
+                    style.white_space,
                 )),
                 HtmlNode::Element(child_element) => {
                     let child_style =
@@ -1833,7 +1833,7 @@ impl<'a> Layout<'a> {
 }
 
 enum InlineItem {
-    Text(String, Color, i32, Option<usize>, TextDecoration, bool),
+    Text(String, Color, i32, Option<usize>, TextDecoration, WhiteSpace),
     Break,
     Atomic(InlineAtomic),
 }
@@ -2213,57 +2213,93 @@ fn layout_inline(
         line_x += indent;
         line_width = (line_width - indent).max(1);
     }
+    let flow = LineFlow { x, y, width, align, floats, spans };
     for item in items {
         match item {
             InlineItem::Break => {
                 finished.push(std::mem::replace(&mut current, LineState::new()));
             }
-            InlineItem::Text(text, color, scale, span, decoration, nowrap) => {
-                let wrap_width = if *nowrap { i32::MAX / 4 } else { line_width };
-                for piece in text::engine().pieces(text) {
-                    match piece {
-                        TextPiece::Space => {
-                            current.pending_space = true;
-                            current.pending_span = *span;
-                            current.pending_decoration = Some(*decoration);
+            InlineItem::Text(text, color, scale, span, decoration, white_space) => {
+                let white_space = *white_space;
+                let wrap_width = if matches!(white_space, WhiteSpace::Nowrap | WhiteSpace::Pre) {
+                    i32::MAX / 4
+                } else {
+                    line_width
+                };
+                let preserve = matches!(white_space, WhiteSpace::Pre | WhiteSpace::PreWrap);
+                let keep_newlines = matches!(
+                    white_space,
+                    WhiteSpace::Pre | WhiteSpace::PreWrap | WhiteSpace::PreLine
+                );
+                let segments: Vec<&str> = if keep_newlines {
+                    text.split('\n').collect()
+                } else {
+                    vec![text.as_str()]
+                };
+                for (index, segment) in segments.iter().enumerate() {
+                    if preserve {
+                        for chunk in preserved_chunks(segment) {
+                            emit_preserved(
+                                chunk,
+                                *color,
+                                *scale,
+                                *span,
+                                *decoration,
+                                wrap_width,
+                                &mut current,
+                                &mut finished,
+                            );
+                            drain_finished(
+                                &mut finished,
+                                &flow,
+                                &mut cursor,
+                                &mut emitted,
+                                &mut line_x,
+                                &mut line_width,
+                                out,
+                            );
                         }
-                        TextPiece::Word(word) => emit_word(
-                            &word,
-                            *color,
-                            *scale,
-                            *span,
-                            *decoration,
-                            wrap_width,
-                            &mut current,
-                            &mut finished,
-                        ),
+                    } else {
+                        for piece in text::engine().pieces(segment) {
+                            match piece {
+                                TextPiece::Space => {
+                                    current.pending_space = true;
+                                    current.pending_span = *span;
+                                    current.pending_decoration = Some(*decoration);
+                                }
+                                TextPiece::Word(word) => emit_word(
+                                    &word,
+                                    *color,
+                                    *scale,
+                                    *span,
+                                    *decoration,
+                                    wrap_width,
+                                    &mut current,
+                                    &mut finished,
+                                ),
+                            }
+                            drain_finished(
+                                &mut finished,
+                                &flow,
+                                &mut cursor,
+                                &mut emitted,
+                                &mut line_x,
+                                &mut line_width,
+                                out,
+                            );
+                        }
                     }
-                    while !finished.is_empty() {
-                        let line = finished.remove(0);
-                        cursor += line.finish(
-                            line_x,
-                            y + cursor,
-                            line_width,
-                            align,
-                            spans,
+                    if index + 1 < segments.len() {
+                        finished.push(std::mem::replace(&mut current, LineState::new()));
+                        drain_finished(
+                            &mut finished,
+                            &flow,
+                            &mut cursor,
+                            &mut emitted,
+                            &mut line_x,
+                            &mut line_width,
                             out,
                         );
-                        emitted += 1;
-                        line_x = x;
-                        line_width = width;
-                        if let Some(ctx) = floats {
-                            let (left, avail, new_y) = ctx.free_region(
-                                x,
-                                width,
-                                y + cursor,
-                                GLYPH_HEIGHT + 1,
-                            );
-                            if new_y > y + cursor {
-                                cursor = new_y - y;
-                            }
-                            line_x = x + left;
-                            line_width = avail;
-                        }
                     }
                 }
             }
@@ -2279,33 +2315,15 @@ fn layout_inline(
                     &mut current,
                     &mut finished,
                 );
-                while !finished.is_empty() {
-                    let line = finished.remove(0);
-                    cursor += line.finish(
-                        line_x,
-                        y + cursor,
-                        line_width,
-                        align,
-                        spans,
-                        out,
-                    );
-                    emitted += 1;
-                    line_x = x;
-                    line_width = width;
-                    if let Some(ctx) = floats {
-                        let (left, avail, new_y) = ctx.free_region(
-                            x,
-                            width,
-                            y + cursor,
-                            GLYPH_HEIGHT + 1,
-                        );
-                        if new_y > y + cursor {
-                            cursor = new_y - y;
-                        }
-                        line_x = x + left;
-                        line_width = avail;
-                    }
-                }
+                drain_finished(
+                    &mut finished,
+                    &flow,
+                    &mut cursor,
+                    &mut emitted,
+                    &mut line_x,
+                    &mut line_width,
+                    out,
+                );
             }
         }
     }
@@ -2313,6 +2331,106 @@ fn layout_inline(
         cursor += current.finish(line_x, y + cursor, line_width, align, spans, out);
     }
     cursor
+}
+
+/// Where the lines of one inline formatting context start and how wide they are.
+struct LineFlow<'a> {
+    x: i32,
+    y: i32,
+    width: i32,
+    align: TextAlign,
+    floats: Option<&'a FloatContext>,
+    spans: &'a [InlineSpan],
+}
+
+/// Finish queued lines, advancing the cursor and re-basing the line box on
+/// any floats it slips past.
+fn drain_finished(
+    finished: &mut Vec<LineState>,
+    flow: &LineFlow,
+    cursor: &mut i32,
+    emitted: &mut usize,
+    line_x: &mut i32,
+    line_width: &mut i32,
+    out: &mut Vec<Node>,
+) {
+    while !finished.is_empty() {
+        let line = finished.remove(0);
+        *cursor += line.finish(*line_x, flow.y + *cursor, *line_width, flow.align, flow.spans, out);
+        *emitted += 1;
+        *line_x = flow.x;
+        *line_width = flow.width;
+        if let Some(ctx) = flow.floats {
+            let (left, avail, new_y) = ctx.free_region(
+                flow.x,
+                flow.width,
+                flow.y + *cursor,
+                GLYPH_HEIGHT + 1,
+            );
+            if new_y > flow.y + *cursor {
+                *cursor = new_y - flow.y;
+            }
+            *line_x = flow.x + left;
+            *line_width = avail;
+        }
+    }
+}
+
+/// Split a preserved-whitespace run into wrap chunks: each word together with
+/// the spaces that follow it, so a break never drops a preserved space.
+fn preserved_chunks(text: &str) -> Vec<String> {
+    let mut chunks: Vec<String> = Vec::new();
+    let mut current = String::new();
+    let mut has_word = false;
+    for ch in text.chars() {
+        if ch == ' ' || ch == '\t' {
+            current.push(' ');
+        } else {
+            if has_word && current.ends_with(' ') {
+                chunks.push(std::mem::take(&mut current));
+                has_word = false;
+            }
+            current.push(ch);
+            has_word = true;
+        }
+    }
+    if !current.is_empty() {
+        chunks.push(current);
+    }
+    chunks
+}
+
+/// Place one preserved-whitespace chunk, wrapping only when the mode allows.
+fn emit_preserved(
+    text: String,
+    color: Color,
+    scale: i32,
+    span: Option<usize>,
+    decoration: TextDecoration,
+    width: i32,
+    current: &mut LineState,
+    lines: &mut Vec<LineState>,
+) {
+    let chunk_width = text::engine().width(&text, scale);
+    if !current.pieces.is_empty() && current.width + chunk_width > width {
+        lines.push(std::mem::replace(current, LineState::new()));
+    }
+    current.pending_space = false;
+    current.pending_span = None;
+    current.pending_decoration = None;
+    current.pieces.push(Piece {
+        text,
+        color,
+        scale,
+        width: chunk_width,
+        span,
+        decoration,
+        vertical_align: VerticalAlign::Baseline,
+        height: 0,
+        nodes: None,
+    });
+    current.width += chunk_width;
+    current.max_scale = current.max_scale.max(scale);
 }
 
 fn emit_atomic(
@@ -3196,6 +3314,46 @@ mod tests {
         let texts = scene_text_nodes(&scene);
         let first_y = texts[0].0.y;
         assert!(texts.iter().any(|(rect, _, _, _)| rect.y != first_y));
+    }
+
+    #[test]
+    fn white_space_pre_preserves_spaces_and_newlines() {
+        let document = parse("<pre class=\"p\">  a   b\nc</pre>");
+        let sheet = StyleSheet::parse(".p { white-space: pre; }");
+        let scene = render_scene(&document, &sheet, 80, 40);
+        let texts = scene_text_nodes(&scene);
+        assert_eq!(texts[0].1, "  a   ");
+        assert_eq!(texts[1].1, "b");
+        assert_eq!(
+            texts[1].0.x,
+            text::engine().width("  a   ", 1),
+            "preserved spaces keep their advance"
+        );
+        assert_eq!(texts[2].1, "c");
+        assert!(texts[2].0.y > texts[0].0.y);
+    }
+
+    #[test]
+    fn white_space_pre_wrap_wraps_while_preserving_spaces() {
+        let document = parse("<p class=\"p\">aa   bb   cc</p>");
+        let sheet = StyleSheet::parse(".p { white-space: pre-wrap; width: 30px; }");
+        let scene = render_scene(&document, &sheet, 60, 40);
+        let texts = scene_text_nodes(&scene);
+        assert!(texts.len() >= 2);
+        assert!(texts.iter().any(|(_, text, _, _)| text.contains("aa   ")));
+        let first_y = texts[0].0.y;
+        assert!(texts.iter().any(|(rect, _, _, _)| rect.y > first_y));
+    }
+
+    #[test]
+    fn white_space_pre_line_keeps_newlines_but_collapses_spaces() {
+        let document = parse("<p class=\"p\">a   b\nc</p>");
+        let sheet = StyleSheet::parse(".p { white-space: pre-line; }");
+        let scene = render_scene(&document, &sheet, 80, 40);
+        let texts = scene_text_nodes(&scene);
+        assert!(texts.iter().all(|(_, text, _, _)| !text.contains("   ")));
+        let first_y = texts[0].0.y;
+        assert!(texts.iter().any(|(rect, _, _, _)| rect.y > first_y));
     }
 
     #[test]

@@ -1537,6 +1537,14 @@ channel) remain.
   the adjacent margin chain. Tests:
   `adjacent_block_margins_collapse_to_the_larger` and
   `t/2105-jawn-web-engine.t`.
+- **A3 white-space pre modes landed 2026-12-23:** `src/style.rs` parses and
+  inherits `white-space: pre`, `pre-wrap` and `pre-line`; `src/layout.rs`
+  preserves spaces and line feeds in the pre modes, wraps only `pre-wrap`,
+  and keeps collapsed spaces with line feeds in `pre-line`. Tests:
+  `white_space_pre_preserves_spaces_and_newlines`,
+  `white_space_pre_wrap_wraps_while_preserving_spaces`,
+  `white_space_pre_line_keeps_newlines_but_collapses_spaces` and
+  `t/2105-jawn-web-engine.t`.
 - **A5 cache heuristic freshness landed 2026-12-23:** `src/cache.rs` gives a
   response with `Last-Modified` and no explicit freshness a heuristic lifetime
   of 10% of its age at store time (capped at one day); `Cache-Control`
