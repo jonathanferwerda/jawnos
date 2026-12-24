@@ -3289,6 +3289,15 @@ def main(argv=None):
                                  % (ident, exc))
             return None
 
+    def _content_view_title(entry, row):
+        title = content_views.surface_title(row)
+        if not title:
+            return
+        try:
+            entry["view"].setWindowTitle(title)
+        except Exception:
+            pass
+
     def content_views_refresh():
         if not content_view_state["views"]:
             return
@@ -3305,6 +3314,7 @@ def main(argv=None):
                 _content_view_show(entry, False)
                 continue
             entry["comp"] = comp
+            _content_view_title(entry, comp)
             _content_view_show(entry, content_views.should_show(comp))
 
     def content_views_sync(rows, active_desk=None):
@@ -3323,6 +3333,7 @@ def main(argv=None):
                 _content_view_open(row)
                 continue
             entry["row"] = dict(row)
+            _content_view_title(entry, row)
             _content_view_show(entry, content_views.should_show(row))
         content_views_refresh()
 

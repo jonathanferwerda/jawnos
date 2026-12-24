@@ -56,6 +56,9 @@ like($qt, qr{solo\.setWindowTitle\(content_views\.surface_title\(row\)\)},
 like($qt, qr{window\.jawnos_solo_view = 1;},
 	'marking the solo page before document scripts run');
 like($qt, qr{def content_views_refresh\(}, 'it refreshes visibility from the compositor');
+like($qt, qr{def _content_view_title\(entry, row\):}, 'and keeps each solo view title in step with its row');
+like($qt, qr{_content_view_title\(entry, row\)}, 'on page-window updates');
+like($qt, qr{_content_view_title\(entry, comp\)}, 'and on compositor refreshes');
 like($qt, qr{_content_view_show\(entry, content_views\.should_show\(comp\)\)},
 	'hiding occluded or hidden views');
 like($qt, qr{window\.jawnosHostSurfaceSet},
