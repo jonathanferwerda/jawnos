@@ -839,6 +839,110 @@ impl ProcessSupervisor {
     }
 }
 
+/// Host-side coordinator for the content-process split: owns the view/process
+/// table, the isolation policy and the crash/restart supervisor so the host
+/// opens views, routes IPC, observes crashes and cleans up terminated
+/// processes in one place.
+#[derive(Clone, Debug)]
+pub struct ProcessHost {
+    pub policy: ProcessPolicy,
+    pub table: ProcessTable,
+    pub supervisor: ProcessSupervisor,
+}
+
+impl ProcessHost {
+    pub fn new(policy: ProcessPolicy, supervisor: ProcessSupervisor) -> ProcessHost {
+        ProcessHost {
+            policy,
+            table: ProcessTable::new(),
+            supervisor,
+        }
+    }
+
+    /// Route a window to its page URL's content process and start supervising
+    /// a newly created process.
+    pub fn open_view(
+        &mut self,
+        window_id: u64,
+        url: &str,
+        profile: impl Into<String>,
+        now_ms: u64,
+    ) -> Result<ProcessId, ProcessError> {
+        let site = SiteKey::from_url(url, profile)
+            .ok_or_else(|| ProcessError::InvalidUrl(url.to_string()))?;
+        let id = self.table.bind_view(window_id, site, &self.policy)?;
+        match self.supervisor.state(id) {
+            None => {
+                self.supervisor.start(id);
+                self.supervisor.mark_running_at(id, now_ms)?;
+            }
+            Some(ProcessState::Starting) => {
+                self.supervisor.mark_running_at(id, now_ms)?;
+            }
+            Some(_) => {}
+        }
+        Ok(id)
+    }
+
+    /// Drop a window's routing binding without tearing down the process.
+    pub fn close_view(&mut self, window_id: u64) -> Option<ProcessId> {
+        self.table.release_view(window_id)
+    }
+
+    /// Check that an inbound IPC message from `sender` names only a window it
+    /// owns.
+    pub fn route_message(
+        &self,
+        sender: ProcessId,
+        message: &crate::ipc::IpcMessage,
+    ) -> Result<(), ProcessError> {
+        self.table.check_ipc_sender(sender, message)
+    }
+
+    /// Record a content-process crash and return the next allowed restart
+    /// time. Once the restart budget is spent the process is released from
+    /// the view table.
+    pub fn process_crashed(
+        &mut self,
+        id: ProcessId,
+        now_ms: u64,
+        reason: &str,
+    ) -> Option<u64> {
+        let next = self
+            .supervisor
+            .mark_crashed_at_with_reason(id, now_ms, reason);
+        if next.is_none() {
+            self.supervisor.terminate(id);
+            self.table.release(id);
+        }
+        next
+    }
+
+    /// Recover a crashed process when its backoff cooldown has elapsed.
+    pub fn restart_due(
+        &mut self,
+        id: ProcessId,
+        now_ms: u64,
+    ) -> Result<Option<ProcessState>, ProcessError> {
+        if !self.supervisor.restart_due(id, now_ms) {
+            return Ok(None);
+        }
+        Ok(Some(self.supervisor.recover_at(id, now_ms)?))
+    }
+
+    /// Let the supervisor observe a running process's stability window.
+    pub fn observe_running(&mut self, id: ProcessId, now_ms: u64) -> bool {
+        self.supervisor.observe_running_at(id, now_ms)
+    }
+
+    /// Terminate and remove a content process and all its view bindings.
+    pub fn release_process(&mut self, id: ProcessId) -> bool {
+        let released = self.table.release(id);
+        let terminated = self.supervisor.terminate(id);
+        released || terminated
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1216,5 +1320,54 @@ mod tests {
         plain.mark_crashed_at(id, 10);
         plain.recover_at(id, 10).unwrap();
         assert!(!plain.observe_running_at(id, 999_999));
+    }
+
+    #[test]
+    fn process_host_routes_messages_crashes_restarts_and_cleans_up() {
+        use crate::ipc::IpcMessage;
+
+        let mut host = ProcessHost::new(
+            ProcessPolicy::default(),
+            ProcessSupervisor::with_backoff(1, 100, 500).with_stability(1_000),
+        );
+        let id = host
+            .open_view(7, "https://a.test/x", "default", 1_000)
+            .unwrap();
+        let other = host
+            .open_view(8, "https://b.test/", "default", 1_000)
+            .unwrap();
+        assert_ne!(id, other);
+        assert_eq!(host.table.view_process(7), Some(id));
+        let frame = IpcMessage::Frame {
+            window_id: 7,
+            sequence: 1,
+            damage: None,
+        };
+        assert!(host.route_message(id, &frame).is_ok());
+        assert!(matches!(
+            host.route_message(other, &frame),
+            Err(ProcessError::WindowOwnership { .. })
+        ));
+
+        assert_eq!(host.process_crashed(id, 2_000, "oom"), Some(2_100));
+        assert_eq!(host.supervisor.last_crash_reason(id), Some("oom"));
+        assert_eq!(host.restart_due(id, 2_099).unwrap(), None);
+        assert_eq!(
+            host.restart_due(id, 2_100).unwrap(),
+            Some(ProcessState::Running)
+        );
+        assert_eq!(host.close_view(7), Some(id));
+        assert_eq!(host.table.view_process(7), None);
+
+        assert_eq!(host.process_crashed(id, 3_000, "again"), None);
+        assert_eq!(
+            host.supervisor.state(id),
+            Some(ProcessState::Terminated)
+        );
+        assert!(host.table.spec(id).is_none(), "terminated process is released");
+        assert!(host.table.view_process(8) == Some(other));
+        assert!(!host.release_process(ProcessId(99)));
+        assert!(host.release_process(other));
+        assert_eq!(host.table.process_count(), 0);
     }
 }

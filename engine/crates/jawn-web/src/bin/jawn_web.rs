@@ -3,6 +3,9 @@
 //!   jawn-web render [--width N] [--height N] [--out FILE] [--url URL] [--runtime NAME] [FILE]
 //!   jawn-web host   [--width N] [--height N] [--seconds N] [--title TEXT] [--url URL]
 //!                   [--runtime NAME] [--first-party] [--route-bridge] [FILE]
+//!   jawn-web --content-process --ipc-stdio --site ORIGIN --profile PROFILE
+//!                   [--sandbox NAME] [--no-network] [--no-route-bridge]
+//!                   [--read-root PATH] [--write-root PATH] [--device NAME]
 //!
 //! `render` writes a binary PPM (to stdout without `--out`). `host` presents the
 //! page in one Wayland toplevel through `jawn-ui`'s Wayland adapter and stays
@@ -73,6 +76,36 @@ fn ppm(frame: &jawn_ui::FrameBuffer) -> Vec<u8> {
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let raw_args: Vec<String> = std::env::args().skip(1).collect();
+    if raw_args.iter().any(|arg| arg == jawn_web::CONTENT_PROCESS_FLAG) {
+        let config = match jawn_web::parse_content_process_args(&raw_args) {
+            Ok(Some(config)) => config,
+            Ok(None) => unreachable!("the content-process flag was present"),
+            Err(error) => {
+                eprintln!("jawn-web: {error}");
+                std::process::exit(2);
+            }
+        };
+        if !config.ipc_stdio {
+            eprintln!("jawn-web: content-process mode expects --ipc-stdio");
+            std::process::exit(2);
+        }
+        return match jawn_web::run_content_process_stdio(&config) {
+            Ok(jawn_web::ContentProcessOutcome::Shutdown(reason)) => {
+                eprintln!("jawn-web: content process shutdown: {reason}");
+                Ok(())
+            }
+            Ok(jawn_web::ContentProcessOutcome::Closed) => Ok(()),
+            Ok(jawn_web::ContentProcessOutcome::Crash(reason)) => {
+                eprintln!("jawn-web: content process crash: {reason}");
+                std::process::exit(1);
+            }
+            Err(error) => {
+                eprintln!("jawn-web: content process IPC error: {error}");
+                std::process::exit(1);
+            }
+        };
+    }
     let mut mode = String::from("host");
     let mut seen_mode = false;
     let mut width: u32 = 480;
@@ -87,7 +120,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut first_party = false;
     let mut route_bridge = false;
 
-    let mut args = std::env::args().skip(1);
+    let mut args = raw_args.into_iter();
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "render" | "host" if !seen_mode => {

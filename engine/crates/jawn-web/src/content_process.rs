@@ -1,15 +1,16 @@
-//! Content-process session loop for `jawn-web` (A6).
+//! Content-process session and launch plumbing for `jawn-web` (A6).
 //!
 //! A spawned content process opens an `IpcChannel` to the host, sends `hello`
 //! and waits for `ready`, then serves host messages until `shutdown`, a crash
-//! notice or EOF. The session is a pure state machine over `IpcChannel`, so the
-//! same code serves a Unix socket pair, the binary's stdio pipes or an
-//! in-memory test stream.
+//! notice or EOF. The same session code serves a Unix socket pair, the
+//! binary's stdin/stdout pipes or an in-memory test stream; the host side can
+//! spawn a child from a `ProcessLaunch` and wrap its pipes in one channel.
 
-use std::io::{Read, Write};
+use std::io::{self, Read, Write};
+use std::process::{Child, ChildStdin, ChildStdout, ExitStatus};
 
 use crate::ipc::{IpcChannel, IpcError, IpcMessage};
-use crate::process::SiteKey;
+use crate::process::{ProcessLaunch, SandboxProfile, SiteKey, CONTENT_PROCESS_FLAG};
 
 /// Why a content-process session stopped.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -17,6 +18,218 @@ pub enum ContentProcessOutcome {
     Shutdown(String),
     Crash(String),
     Closed,
+}
+
+/// The parsed launch configuration of a content process.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ContentProcessConfig {
+    pub site: SiteKey,
+    pub sandbox: SandboxProfile,
+    pub ipc_stdio: bool,
+}
+
+impl ContentProcessConfig {
+    pub fn validate(&self) -> Result<(), String> {
+        if self.site.origin.trim().is_empty() || self.site.profile.trim().is_empty() {
+            return Err("content process needs a site origin and profile".to_string());
+        }
+        self.sandbox
+            .validate()
+            .map_err(|error| error.to_string())?;
+        Ok(())
+    }
+}
+
+/// Parse the content-process command line (arguments after argv[0]). Returns
+/// `Ok(None)` when `--content-process` is absent so the host binary keeps its
+/// normal mode.
+pub fn parse_content_process_args(
+    args: &[String],
+) -> Result<Option<ContentProcessConfig>, String> {
+    if !args.iter().any(|arg| arg == CONTENT_PROCESS_FLAG) {
+        return Ok(None);
+    }
+    let mut origin: Option<String> = None;
+    let mut profile: Option<String> = None;
+    let mut sandbox_name = "untrusted".to_string();
+    let mut read_roots = Vec::new();
+    let mut write_roots = Vec::new();
+    let mut devices = Vec::new();
+    let mut network = true;
+    let mut route_bridge = true;
+    let mut ipc_stdio = false;
+    let mut index = 0;
+    while index < args.len() {
+        let arg = args[index].as_str();
+        index += 1;
+        match arg {
+            CONTENT_PROCESS_FLAG => {}
+            "--ipc-stdio" => ipc_stdio = true,
+            "--site" => origin = Some(next_value(args, &mut index, "--site")?),
+            "--profile" => profile = Some(next_value(args, &mut index, "--profile")?),
+            "--sandbox" => sandbox_name = next_value(args, &mut index, "--sandbox")?,
+            "--no-network" => network = false,
+            "--no-route-bridge" => route_bridge = false,
+            "--read-root" => read_roots.push(next_value(args, &mut index, "--read-root")?),
+            "--write-root" => write_roots.push(next_value(args, &mut index, "--write-root")?),
+            "--device" => devices.push(next_value(args, &mut index, "--device")?),
+            other => {
+                return Err(format!("unknown content-process option: {other}"));
+            }
+        }
+    }
+    let origin = origin.ok_or_else(|| "--site is required in content-process mode".to_string())?;
+    let profile = profile.unwrap_or_else(|| "default".to_string());
+    let config = ContentProcessConfig {
+        site: SiteKey::new(origin, profile),
+        sandbox: SandboxProfile {
+            name: sandbox_name,
+            filesystem_read_roots: read_roots,
+            filesystem_write_roots: write_roots,
+            network,
+            devices,
+            route_bridge,
+        },
+        ipc_stdio,
+    };
+    config.validate()?;
+    Ok(Some(config))
+}
+
+fn next_value(args: &[String], index: &mut usize, flag: &str) -> Result<String, String> {
+    match args.get(*index) {
+        Some(value) => {
+            *index += 1;
+            Ok(value.clone())
+        }
+        None => Err(format!("{flag} wants a value")),
+    }
+}
+
+/// A duplex stdio stream for the binary's content-process mode: reads stdin
+/// and writes stdout, each line framed by `IpcChannel`.
+pub struct StdioStream {
+    stdin: io::Stdin,
+    stdout: io::Stdout,
+}
+
+impl StdioStream {
+    pub fn new() -> StdioStream {
+        StdioStream {
+            stdin: io::stdin(),
+            stdout: io::stdout(),
+        }
+    }
+}
+
+impl Read for StdioStream {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        self.stdin.read(buf)
+    }
+}
+
+impl Write for StdioStream {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        self.stdout.write(buf)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.stdout.flush()
+    }
+}
+
+/// A spawned child's stdin/stdout joined as one duplex stream for `IpcChannel`.
+pub struct ChildStdio {
+    stdin: ChildStdin,
+    stdout: ChildStdout,
+}
+
+impl ChildStdio {
+    pub fn new(stdin: ChildStdin, stdout: ChildStdout) -> ChildStdio {
+        ChildStdio { stdin, stdout }
+    }
+}
+
+impl Read for ChildStdio {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        self.stdout.read(buf)
+    }
+}
+
+impl Write for ChildStdio {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        self.stdin.write(buf)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.stdin.flush()
+    }
+}
+
+/// A spawned content process plus its line-framed IPC channel.
+pub struct SpawnedContentProcess {
+    pub child: Child,
+    pub channel: IpcChannel<ChildStdio>,
+}
+
+impl SpawnedContentProcess {
+    /// Spawn a content process from `launch` (piped stdin/stdout) and wrap its
+    /// pipes in an `IpcChannel`.
+    pub fn spawn(launch: &ProcessLaunch) -> io::Result<SpawnedContentProcess> {
+        let mut child = launch.spawn()?;
+        let stdin = child.stdin.take().ok_or_else(|| {
+            io::Error::new(
+                io::ErrorKind::Other,
+                "content process stdin is not piped",
+            )
+        })?;
+        let stdout = child.stdout.take().ok_or_else(|| {
+            io::Error::new(
+                io::ErrorKind::Other,
+                "content process stdout is not piped",
+            )
+        })?;
+        Ok(SpawnedContentProcess {
+            child,
+            channel: IpcChannel::new(ChildStdio::new(stdin, stdout)),
+        })
+    }
+
+    /// Host-side handshake: wait for `hello`, verify the site/profile, and
+    /// answer `ready` with `process_id`.
+    pub fn accept_handshake(
+        &mut self,
+        expected: &SiteKey,
+        process_id: u64,
+    ) -> Result<IpcMessage, IpcError> {
+        self.channel.accept_handshake(expected, process_id)
+    }
+
+    pub fn send(&mut self, message: &IpcMessage) -> Result<(), IpcError> {
+        self.channel.send(message)
+    }
+
+    pub fn recv(&mut self) -> Result<IpcMessage, IpcError> {
+        self.channel.recv()
+    }
+
+    pub fn shutdown(&mut self, reason: &str) -> Result<(), IpcError> {
+        self.channel.send(&IpcMessage::Shutdown {
+            reason: reason.to_string(),
+        })
+    }
+
+    pub fn try_wait(&mut self) -> io::Result<Option<ExitStatus>> {
+        self.child.try_wait()
+    }
+
+    pub fn wait(&mut self) -> io::Result<ExitStatus> {
+        self.child.wait()
+    }
+
+    pub fn kill(&mut self) -> io::Result<()> {
+        self.child.kill()
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -109,9 +322,86 @@ impl ContentProcessSession {
     }
 }
 
+/// Run a content-process session over the current process's stdin/stdout.
+pub fn run_content_process_stdio(
+    config: &ContentProcessConfig,
+) -> Result<ContentProcessOutcome, IpcError> {
+    let mut channel = IpcChannel::new(StdioStream::new());
+    let mut session = ContentProcessSession::new(config.site.clone());
+    session.run(&mut channel)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn parse_content_process_args_builds_site_and_sandbox() {
+        let args: Vec<String> = [
+            "--content-process",
+            "--ipc-stdio",
+            "--site",
+            "https://example.test",
+            "--profile",
+            "work",
+            "--sandbox",
+            "kiosk",
+            "--no-network",
+            "--no-route-bridge",
+            "--read-root",
+            "/assets",
+            "--write-root",
+            "/tmp/jawn",
+            "--device",
+            "camera",
+        ]
+        .iter()
+        .map(|value| value.to_string())
+        .collect();
+        let config = parse_content_process_args(&args).unwrap().unwrap();
+        assert_eq!(
+            config.site,
+            SiteKey::new("https://example.test", "work")
+        );
+        assert_eq!(config.sandbox.name, "kiosk");
+        assert!(!config.sandbox.network);
+        assert!(!config.sandbox.route_bridge);
+        assert_eq!(config.sandbox.filesystem_read_roots, vec!["/assets"]);
+        assert_eq!(config.sandbox.filesystem_write_roots, vec!["/tmp/jawn"]);
+        assert_eq!(config.sandbox.devices, vec!["camera"]);
+        assert!(config.ipc_stdio);
+        assert!(parse_content_process_args(&["--render".to_string()])
+            .unwrap()
+            .is_none());
+    }
+
+    #[test]
+    fn parse_content_process_args_refuses_missing_or_invalid_values() {
+        assert!(parse_content_process_args(&["--content-process".to_string()]).is_err());
+        let missing = parse_content_process_args(&[
+            "--content-process".to_string(),
+            "--site".to_string(),
+        ])
+        .unwrap_err();
+        assert!(missing.contains("--site wants a value"), "{missing}");
+        let bad_root = parse_content_process_args(&[
+            "--content-process".to_string(),
+            "--site".to_string(),
+            "https://example.test".to_string(),
+            "--read-root".to_string(),
+            "relative".to_string(),
+        ])
+        .unwrap_err();
+        assert!(bad_root.contains("sandbox"), "{bad_root}");
+        let unknown = parse_content_process_args(&[
+            "--content-process".to_string(),
+            "--site".to_string(),
+            "https://example.test".to_string(),
+            "--bogus".to_string(),
+        ])
+        .unwrap_err();
+        assert!(unknown.contains("unknown"), "{unknown}");
+    }
 
     #[test]
     fn handle_answers_pings_and_records_every_message() {
@@ -200,5 +490,26 @@ mod tests {
             message,
             IpcMessage::Input { window_id: 2, .. }
         )));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn spawned_process_handshakes_and_shuts_down_over_pipes() {
+        let site = SiteKey::new("https://example.test", "default");
+        let script = r#"printf '%s\n' '{"type":"hello","version":1,"site":"https://example.test","profile":"default"}'; read ready; read shutdown"#;
+        let launch = ProcessLaunch {
+            program: "/bin/sh".to_string(),
+            args: vec!["-c".to_string(), script.to_string()],
+            env: Vec::new(),
+            working_directory: None,
+            site: site.clone(),
+            sandbox: SandboxProfile::untrusted(),
+        };
+        let mut spawned = SpawnedContentProcess::spawn(&launch).unwrap();
+        let hello = spawned.accept_handshake(&site, 21).unwrap();
+        assert!(matches!(hello, IpcMessage::Hello { version: 1, .. }));
+        spawned.shutdown("host closed").unwrap();
+        let status = spawned.wait().unwrap();
+        assert!(status.success());
     }
 }

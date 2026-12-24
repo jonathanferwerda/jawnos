@@ -126,7 +126,10 @@ pub use html::{
     count_nodes, parse_with_limit, truncate_document, Document, Element, Node, DEFAULT_MAX_NODES,
 };
 pub use indexeddb::{IndexedDb, IndexedDbError, StoreOptions, INDEXEDDB_SHIM_JS};
-pub use content_process::{ContentProcessOutcome, ContentProcessSession};
+pub use content_process::{
+    parse_content_process_args, run_content_process_stdio, ChildStdio, ContentProcessConfig,
+    ContentProcessOutcome, ContentProcessSession, SpawnedContentProcess, StdioStream,
+};
 pub use ipc::{IpcChannel, IpcError, IpcMessage, IPC_PROTOCOL_VERSION, MAX_IPC_LINE_BYTES};
 pub use layout::{document_height, layout_element_boxes, render_frame, render_scene, ElementBox};
 pub use media::{
@@ -158,7 +161,7 @@ pub use permissions::{
     PermissionPrompt, PermissionRequest, DEFAULT_PROMPT_TIMEOUT_MS, JAWNOS_PERMISSIONS_SHIM_JS,
 };
 pub use process::{
-    ProcessError, ProcessId, ProcessLaunch, ProcessPolicy, ProcessSpec, ProcessState,
+    ProcessError, ProcessHost, ProcessId, ProcessLaunch, ProcessPolicy, ProcessSpec, ProcessState,
     ProcessSupervisor, ProcessTable, SandboxProfile, SiteKey, CONTENT_PROCESS_FLAG,
     MAX_SANDBOX_DEVICES, MAX_SANDBOX_ROOTS,
 };
@@ -707,6 +710,22 @@ impl Page {
             .ok_or_else(|| JsError::new(format!("invalid page URL: {url}")))?;
         self.permissions
             .install_host_functions(&origin, &self.permission_policy, &self.clock, runtime)
+    }
+
+    /// Expire timed-out permission prompts at the house clock; each expired
+    /// prompt is recorded as a denied request.
+    pub fn expire_permission_prompts(&self) -> Vec<PermissionPrompt> {
+        self.permissions.expire_prompts(self.clock.now_ms())
+    }
+
+    /// Answer a pending permission prompt on the page's broker at the house
+    /// clock.
+    pub fn answer_permission_prompt(
+        &self,
+        id: u64,
+        decision: PermissionDecision,
+    ) -> Result<(String, Permission), PermissionError> {
+        self.permissions.answer_prompt(id, decision, self.clock.now_ms())
     }
 
     /// Register the page's session-history host functions for `url`.
@@ -1411,6 +1430,62 @@ mod tests {
         );
         page.apply_policy(&PagePolicy::untrusted());
         assert_eq!(page.permission_policy(), &PermissionPolicy::house_untrusted());
+    }
+
+    #[test]
+    fn page_expires_and_answers_permission_prompts_on_the_house_clock() {
+        use crate::runtime::test_support::RecordingRuntime;
+
+        let mut page = Page::parse("");
+        page.clock.set_fixed_ms(Some(10_000));
+        page.set_permission_policy(PermissionPolicy::first_party());
+        let mut runtime = RecordingRuntime::new();
+        page.install_permission_host_functions("https://house.test/app", &mut runtime)
+            .unwrap();
+        assert_eq!(
+            runtime
+                .call_global(
+                    "__jawn_permission_request",
+                    &["camera".into(), JsValue::Bool(false)],
+                )
+                .unwrap(),
+            JsValue::String("prompt".into())
+        );
+        let prompt = page.permissions.prompts()[0].clone();
+        assert_eq!(prompt.expires_at_ms, 10_000 + DEFAULT_PROMPT_TIMEOUT_MS);
+        assert!(page.expire_permission_prompts().is_empty());
+
+        page.clock.advance_ms(DEFAULT_PROMPT_TIMEOUT_MS as i64 + 1);
+        let expired = page.expire_permission_prompts();
+        assert_eq!(expired.len(), 1);
+        assert_eq!(expired[0].id, prompt.id);
+        assert!(page.permissions.requests().iter().any(|request| {
+            request.permission == Permission::Camera
+                && request.decision == PermissionDecision::Deny
+                && !request.stored
+        }));
+        assert_eq!(page.permissions.prompts().len(), 0);
+
+        assert_eq!(
+            runtime
+                .call_global(
+                    "__jawn_permission_request",
+                    &["camera".into(), JsValue::Bool(false)],
+                )
+                .unwrap(),
+            JsValue::String("prompt".into())
+        );
+        let fresh = page.permissions.prompts()[0].clone();
+        assert_eq!(
+            page.answer_permission_prompt(fresh.id, PermissionDecision::Allow)
+                .unwrap(),
+            ("https://house.test".to_string(), Permission::Camera)
+        );
+        assert_eq!(
+            page.permissions.decision("https://house.test", Permission::Camera),
+            Some(PermissionDecision::Allow)
+        );
+        assert_eq!(page.permissions.prompts().len(), 0);
     }
 
     #[test]

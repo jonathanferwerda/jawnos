@@ -329,13 +329,22 @@ impl PermissionBroker {
     }
 
     /// Drop prompts whose timeout passed; the host treats each as denied for
-    /// that request (no permanent decision is stored).
+    /// that request (no permanent decision is stored) and the timeout is
+    /// recorded as a denied request.
     pub fn expire_prompts(&self, now_ms: u64) -> Vec<PermissionPrompt> {
         let mut state = self.lock();
         let mut expired = Vec::new();
-        let mut keep = Vec::with_capacity(state.prompts.len());
-        for prompt in state.prompts.drain(..) {
+        let existing = std::mem::take(&mut state.prompts);
+        let mut keep = Vec::with_capacity(existing.len());
+        for prompt in existing {
             if prompt.expires_at_ms <= now_ms {
+                state.requests.push(PermissionRequest {
+                    origin: prompt.origin.clone(),
+                    permission: prompt.permission,
+                    decision: PermissionDecision::Deny,
+                    user_gesture: prompt.user_gesture,
+                    stored: false,
+                });
                 expired.push(prompt);
             } else {
                 keep.push(prompt);

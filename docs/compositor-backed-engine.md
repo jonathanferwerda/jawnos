@@ -3035,3 +3035,36 @@ compiled for Android.
   shim (`JawnNativeUiJni.cpp` pattern) is the remaining app half. Tests:
   `jni_bridge_contract_validates_and_crosses_the_js_shim` and
   `t/2133-jawn-web-a8-five-slices.t`.
+
+### A6 third five slices landed 2026-12-24
+
+- **A6 content-process argument and sandbox parsing landed 2026-12-24:**
+  `src/content_process.rs` adds `ContentProcessConfig` and
+  `parse_content_process_args`, turning the launch flags
+  (`--content-process`, `--ipc-stdio`, `--site`, `--profile`, `--sandbox`,
+  `--no-network`, `--no-route-bridge`, `--read-root`, `--write-root`,
+  `--device`) into a `SiteKey` and validated `SandboxProfile`. Tests: crate
+  `content_process` tests and `t/2136-jawn-web-a6-slices-3.t`.
+- **A6 content-process stdio binary entry landed 2026-12-24:**
+  `StdioStream` and `run_content_process_stdio` connect
+  `ContentProcessSession` to stdin/stdout, and `src/bin/jawn_web.rs` handles
+  `--content-process` before host mode, running the handshake/serve loop and
+  exiting cleanly on shutdown (or nonzero on crash/IPC error). Tests: crate
+  `content_process` tests, `cargo check --features wayland --bin jawn-web` and
+  `t/2136-jawn-web-a6-slices-3.t`.
+- **A6 spawned child IPC channel landed 2026-12-24:** `ChildStdio` and
+  `SpawnedContentProcess::spawn` wrap a `ProcessLaunch` child's piped
+  stdin/stdout in an `IpcChannel` with `accept_handshake`, `send`, `recv`,
+  `shutdown`, `try_wait`, `wait` and `kill`. Tests: crate `content_process`
+  tests and `t/2136-jawn-web-a6-slices-3.t`.
+- **A6 process host coordinator landed 2026-12-24:** `ProcessHost` combines
+  `ProcessPolicy`, `ProcessTable` and `ProcessSupervisor` for `open_view`,
+  `close_view`, `route_message`, `process_crashed`, `restart_due`,
+  `observe_running` and `release_process`, releasing a process whose restart
+  budget is spent. Tests: crate `process` tests and
+  `t/2136-jawn-web-a6-slices-3.t`.
+- **A6 permission prompt pump landed 2026-12-24:** `PermissionBroker::expire_prompts`
+  records a denied request for each timed-out prompt without a permanent
+  decision, and `Page::expire_permission_prompts` /
+  `Page::answer_permission_prompt` run expiry and answers on the house clock.
+  Tests: crate `permissions`/`lib` tests and `t/2136-jawn-web-a6-slices-3.t`.
