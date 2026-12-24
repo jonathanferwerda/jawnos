@@ -91,6 +91,16 @@ pub enum WhiteSpace {
     PreLine,
 }
 
+/// How words may break inside a line: `normal`, `overflow-wrap: break-word`
+/// (break an overlong word) or `word-break: break-all`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum WordBreak {
+    #[default]
+    Normal,
+    BreakWord,
+    BreakAll,
+}
+
 /// The `line-height` property: `normal`, a unitless multiplier or a length.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum LineHeight {
@@ -397,6 +407,8 @@ pub struct ComputedStyle {
     pub text_decoration: TextDecoration,
     /// Whether text wraps at the containing block width (inherited).
     pub white_space: WhiteSpace,
+    /// Word breaking (`word-break`/`overflow-wrap`), inherited.
+    pub word_break: WordBreak,
     /// Line box height override (inherited).
     pub line_height: LineHeight,
     /// List item marker style (inherited).
@@ -497,6 +509,7 @@ impl ComputedStyle {
             text_transform: TextTransform::None,
             text_decoration: TextDecoration::default(),
             white_space: WhiteSpace::Normal,
+            word_break: WordBreak::Normal,
             line_height: LineHeight::Normal,
             list_style: ListStyle::Disc,
             opacity: 100,
@@ -555,6 +568,7 @@ impl ComputedStyle {
             text_transform: inherited.text_transform,
             text_decoration: inherited.text_decoration,
             white_space: inherited.white_space,
+            word_break: inherited.word_break,
             line_height: inherited.line_height,
             list_style: inherited.list_style,
             opacity: 100,
@@ -1021,6 +1035,33 @@ fn apply_declaration(style: &mut ComputedStyle, declaration: &Declaration) {
             "pre" => style.white_space = WhiteSpace::Pre,
             "pre-wrap" => style.white_space = WhiteSpace::PreWrap,
             "pre-line" => style.white_space = WhiteSpace::PreLine,
+            _ => {}
+        },
+        "word-break" => match value.to_ascii_lowercase().as_str() {
+            "break-all" => style.word_break = WordBreak::BreakAll,
+            "break-word" => {
+                if style.word_break != WordBreak::BreakAll {
+                    style.word_break = WordBreak::BreakWord;
+                }
+            }
+            "normal" | "keep-all" => {
+                if style.word_break == WordBreak::BreakAll {
+                    style.word_break = WordBreak::Normal;
+                }
+            }
+            _ => {}
+        },
+        "overflow-wrap" | "word-wrap" => match value.to_ascii_lowercase().as_str() {
+            "normal" => {
+                if style.word_break == WordBreak::BreakWord {
+                    style.word_break = WordBreak::Normal;
+                }
+            }
+            "break-word" | "anywhere" => {
+                if style.word_break != WordBreak::BreakAll {
+                    style.word_break = WordBreak::BreakWord;
+                }
+            }
             _ => {}
         },
         "line-height" => {
@@ -2514,6 +2555,37 @@ mod tests {
         let sheet = StyleSheet::parse("p { text-align: justify; }");
         let style = compute_style(&el("p", &[]), &[], &ComputedStyle::initial(), &sheet);
         assert_eq!(style.text_align, TextAlign::Justify);
+    }
+
+    #[test]
+    fn parses_word_break_and_overflow_wrap_and_inherits() {
+        let sheet = StyleSheet::parse(
+            ".all { word-break: break-all; }\n\
+             .word { overflow-wrap: break-word; }\n\
+             .wrap { word-wrap: break-word; }\n\
+             .mixed { word-break: break-all; overflow-wrap: break-word; }\n\
+             .plain { word-break: break-all; word-break: normal; }",
+        );
+        let class = |name: &str| {
+            compute_style(
+                &el("p", &[("class", name)]),
+                &[],
+                &ComputedStyle::initial(),
+                &sheet,
+            )
+        };
+        assert_eq!(class("all").word_break, WordBreak::BreakAll);
+        assert_eq!(class("word").word_break, WordBreak::BreakWord);
+        assert_eq!(class("wrap").word_break, WordBreak::BreakWord);
+        assert_eq!(class("mixed").word_break, WordBreak::BreakAll);
+        assert_eq!(class("plain").word_break, WordBreak::Normal);
+        let child = compute_style(
+            &el("span", &[]),
+            &[],
+            &class("all"),
+            &StyleSheet::parse(""),
+        );
+        assert_eq!(child.word_break, WordBreak::BreakAll);
     }
 
     #[test]

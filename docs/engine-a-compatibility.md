@@ -963,3 +963,13 @@ Tests: `jawn-ui`'s `alignment_offsets_each_line_inside_bounds`, the crate's
 `parses_text_align_justify`,
 `text_align_justify_spreads_words_on_wrapped_lines` and
 `t/2105-jawn-web-engine.t`.
+
+**A3 word-break and overflow-wrap landed 2026-12-24:**
+`engine/crates/jawn-web/src/style.rs` parses `word-break` and
+`overflow-wrap`/`word-wrap` into the inherited `WordBreak` mode;
+`src/layout.rs` (`emit_broken_word`) hard-breaks overflowing `break-all` words
+and overlong `break-word` words while normal words wrap whole. Tests: the
+crate's `parses_word_break_and_overflow_wrap_and_inherits`,
+`word_break_break_all_wraps_inside_words`,
+`overflow_wrap_break_word_breaks_only_overlong_words` and
+`t/2105-jawn-web-engine.t`.

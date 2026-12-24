@@ -2737,3 +2737,15 @@ in-flight `scripts.rs`/`timers.rs`/`policy.rs`/`dom_bindings.rs` hunks.
   `parses_text_align_justify`,
   `text_align_justify_spreads_words_on_wrapped_lines` and
   `t/2105-jawn-web-engine.t`.
+
+- **A3 word-break and overflow-wrap landed 2026-12-24:** `src/style.rs` parses
+  `word-break` (`normal`/`keep-all`/`break-all`/`break-word`) and
+  `overflow-wrap`/`word-wrap` (`normal`/`break-word`/`anywhere`) into the
+  inherited `WordBreak` mode (break-all dominates); `src/layout.rs` hard-breaks
+  a word between characters when it overflows a `break-all` line or when a
+  `break-word` word is wider than its line, splitting long words into full-line
+  pieces while normal words still wrap whole. Tests: the crate's
+  `parses_word_break_and_overflow_wrap_and_inherits`,
+  `word_break_break_all_wraps_inside_words`,
+  `overflow_wrap_break_word_breaks_only_overlong_words` and
+  `t/2105-jawn-web-engine.t`.

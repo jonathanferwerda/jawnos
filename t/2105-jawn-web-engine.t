@@ -1734,5 +1734,15 @@ like($doc, qr/A3 text-align justify landed 2026-12-24/,
 like(read_file("$root/docs/engine-a-compatibility.md"),
 	qr/A3 text-align justify landed 2026-12-24/,
 	'and the acceptance plan records text-align justify');
+# A3 word-break and overflow-wrap slice.
+like(read_file("$crate/src/style.rs"), qr/pub enum WordBreak/,
+	'word-break and overflow-wrap are modelled');
+like(read_file("$crate/src/layout.rs"), qr/fn emit_broken_word/,
+	'and layout hard-breaks overlong words');
+like($doc, qr/A3 word-break and overflow-wrap landed 2026-12-24/,
+	'and the design note records word breaking');
+like(read_file("$root/docs/engine-a-compatibility.md"),
+	qr/A3 word-break and overflow-wrap landed 2026-12-24/,
+	'and the acceptance plan records word breaking');
 
  done_testing();

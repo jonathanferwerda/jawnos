@@ -24,7 +24,7 @@ use crate::style::{
     compute_style, AlignItems, BorderStyle, BoxSizing, Clear, ComputedStyle, Display, Edges,
     FlexDirection, FlexWrap, FloatSide, GridLine, GridTrack, JustifyContent, Length, LineHeight,
     ListStyle, MAX_GRID_TRACKS, Overflow, Position, TextDecoration, TextTransform, VerticalAlign,
-    WhiteSpace,
+    WhiteSpace, WordBreak,
 };
 
 /// Layout one document into a retained scene of `width` × `height` pixels.
@@ -814,6 +814,7 @@ impl<'a> Layout<'a> {
                         parent_style.text_decoration,
                         parent_style.white_space,
                         line_height_px(parent_style),
+                        parent_style.word_break,
                     ));
                 }
                 HtmlNode::Element(element) => {
@@ -1508,6 +1509,7 @@ impl<'a> Layout<'a> {
                             sized.text_decoration,
                             sized.white_space,
                             line_height_px(&sized),
+                            sized.word_break,
                         )],
                         0,
                         0,
@@ -1617,6 +1619,7 @@ impl<'a> Layout<'a> {
                             item.style.text_decoration,
                             item.style.white_space,
                             line_height_px(&item.style),
+                            item.style.word_break,
                         )],
                         cell_x,
                         y_pos,
@@ -1972,6 +1975,7 @@ impl<'a> Layout<'a> {
                             sized.text_decoration,
                             sized.white_space,
                             line_height_px(&sized),
+                            sized.word_break,
                         )],
                         0,
                         0,
@@ -2043,6 +2047,7 @@ impl<'a> Layout<'a> {
                                 item.style.text_decoration,
                                 item.style.white_space,
                                 line_height_px(&item.style),
+                                item.style.word_break,
                             )],
                             positions[i],
                             y_pos,
@@ -2122,6 +2127,7 @@ impl<'a> Layout<'a> {
                             item_style.text_decoration,
                             item_style.white_space,
                             line_height_px(&item_style),
+                            item_style.word_break,
                         )],
                         0,
                         0,
@@ -2255,6 +2261,7 @@ impl<'a> Layout<'a> {
                             item.style.text_decoration,
                             item.style.white_space,
                             line_height_px(&item.style),
+                            item.style.word_break,
                         )],
                         x_pos,
                         positions[i],
@@ -2314,6 +2321,7 @@ impl<'a> Layout<'a> {
                     style.text_decoration,
                     style.white_space,
                     line_height_px(style),
+                    style.word_break,
                 )),
                 HtmlNode::Element(child_element) => {
                     let child_style =
@@ -2347,7 +2355,7 @@ impl<'a> Layout<'a> {
 }
 
 enum InlineItem {
-    Text(String, Color, i32, Option<usize>, TextDecoration, WhiteSpace, i32),
+    Text(String, Color, i32, Option<usize>, TextDecoration, WhiteSpace, i32, WordBreak),
     Break,
     Atomic(InlineAtomic),
 }
@@ -2779,7 +2787,16 @@ fn layout_inline(
             InlineItem::Break => {
                 finished.push(std::mem::replace(&mut current, LineState::new()));
             }
-            InlineItem::Text(text, color, scale, span, decoration, white_space, line_height) => {
+            InlineItem::Text(
+                text,
+                color,
+                scale,
+                span,
+                decoration,
+                white_space,
+                line_height,
+                word_break,
+            ) => {
                 let white_space = *white_space;
                 let wrap_width = if matches!(white_space, WhiteSpace::Nowrap | WhiteSpace::Pre) {
                     i32::MAX / 4
@@ -2836,6 +2853,7 @@ fn layout_inline(
                                     *span,
                                     *decoration,
                                     *line_height,
+                                    *word_break,
                                     wrap_width,
                                     &mut current,
                                     &mut finished,
@@ -3081,6 +3099,7 @@ fn emit_word(
     span: Option<usize>,
     decoration: TextDecoration,
     line_height: i32,
+    word_break: WordBreak,
     width: i32,
     current: &mut LineState,
     lines: &mut Vec<LineState>,
@@ -3092,6 +3111,40 @@ fn emit_word(
     } else {
         0
     };
+    match word_break {
+        WordBreak::BreakAll if current.width + space_width + word_width > width => {
+            emit_broken_word(
+                word,
+                color,
+                scale,
+                span,
+                decoration,
+                line_height,
+                width,
+                current,
+                lines,
+            );
+            return;
+        }
+        WordBreak::BreakWord if word_width > width => {
+            if !current.pieces.is_empty() {
+                lines.push(std::mem::replace(current, LineState::new()));
+            }
+            emit_broken_word(
+                word,
+                color,
+                scale,
+                span,
+                decoration,
+                line_height,
+                width,
+                current,
+                lines,
+            );
+            return;
+        }
+        _ => {}
+    }
     if !current.pieces.is_empty() && current.width + space_width + word_width > width {
         lines.push(std::mem::replace(current, LineState::new()));
     }
@@ -3099,11 +3152,83 @@ fn emit_word(
         if let Some((head, tail)) = engine.split_to_fit(word, scale, width) {
             current.push_word(head, color, scale, span, decoration, line_height);
             lines.push(std::mem::replace(current, LineState::new()));
-            emit_word(&tail, color, scale, span, decoration, line_height, width, current, lines);
+            emit_word(
+                &tail,
+                color,
+                scale,
+                span,
+                decoration,
+                line_height,
+                word_break,
+                width,
+                current,
+                lines,
+            );
             return;
         }
     }
     current.push_word(word.to_string(), color, scale, span, decoration, line_height);
+}
+
+/// Break a word between characters to fill the current line: `word-break:
+/// break-all` uses it whenever a word overflows, `overflow-wrap: break-word`
+/// only for a word wider than the line.
+fn emit_broken_word(
+    word: &str,
+    color: Color,
+    scale: i32,
+    span: Option<usize>,
+    decoration: TextDecoration,
+    line_height: i32,
+    width: i32,
+    current: &mut LineState,
+    lines: &mut Vec<LineState>,
+) {
+    let engine = text::engine();
+    let mut rest: String = word.to_string();
+    while !rest.is_empty() {
+        let space_width = if current.pending_space && !current.pieces.is_empty() {
+            engine.space_width(scale)
+        } else {
+            0
+        };
+        let available = if current.pieces.is_empty() {
+            width.max(1)
+        } else {
+            (width - current.width - space_width).max(0)
+        };
+        if engine.width(&rest, scale) <= available {
+            current.push_word(rest, color, scale, span, decoration, line_height);
+            return;
+        }
+        if !current.pieces.is_empty() {
+            let first: String = rest.chars().take(1).collect();
+            if engine.width(&first, scale) > available {
+                lines.push(std::mem::replace(current, LineState::new()));
+                continue;
+            }
+        }
+        let mut head = String::new();
+        let mut consumed = 0usize;
+        for ch in rest.chars() {
+            let mut probe = head.clone();
+            probe.push(ch);
+            if engine.width(&probe, scale) > available && consumed > 0 {
+                break;
+            }
+            head = probe;
+            consumed += 1;
+        }
+        if consumed == 0 {
+            consumed = 1;
+            head = rest.chars().take(1).collect();
+        }
+        rest = rest.chars().skip(consumed).collect();
+        current.push_word(head, color, scale, span, decoration, line_height);
+        if !rest.is_empty() {
+            lines.push(std::mem::replace(current, LineState::new()));
+        }
+    }
 }
 
 #[cfg(test)]
@@ -4374,6 +4499,40 @@ mod tests {
         let dd = rect_of("dd");
         assert_eq!(dd.x, 16);
         assert!(dd.y > 0);
+    }
+
+    #[test]
+    fn word_break_break_all_wraps_inside_words() {
+        let document = parse("<p class=\"b\">abcdefgh</p>");
+        let sheet = StyleSheet::parse(".b { width: 20px; word-break: break-all; }");
+        let scene = render_scene(&document, &sheet, 40, 80);
+        let texts = scene_text_nodes(&scene);
+        assert!(texts.len() > 1, "the word is split across lines");
+        for (rect, _, _, _) in &texts {
+            assert!(rect.width <= 20, "every piece fits the line");
+        }
+    }
+
+    #[test]
+    fn overflow_wrap_break_word_breaks_only_overlong_words() {
+        let document = parse(
+            "<p class=\"n\">supercalifragilistic</p><p class=\"w\">supercalifragilistic</p>",
+        );
+        let sheet = StyleSheet::parse(
+            ".n { width: 40px; } .w { width: 40px; overflow-wrap: break-word; }",
+        );
+        let scene = render_scene(&document, &sheet, 60, 120);
+        let texts = scene_text_nodes(&scene);
+        let normal: Vec<_> = texts.iter().filter(|(rect, _, _, _)| rect.y == 0).collect();
+        let wrapped: Vec<_> = texts.iter().filter(|(rect, _, _, _)| rect.y > 0).collect();
+        // Without break-word the overlong word overflows as one node.
+        assert_eq!(normal.len(), 1);
+        assert!(normal[0].0.width > 40);
+        // break-word splits it across lines, each inside the 40px box.
+        assert!(wrapped.len() > 1);
+        for (rect, _, _, _) in wrapped {
+            assert!(rect.width <= 40);
+        }
     }
 
     #[test]
