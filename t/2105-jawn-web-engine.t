@@ -1126,6 +1126,8 @@ SKIP: {
 		'the CORS preflight tests ran');
 	like($out, qr/parses_csp_directives_and_matches_sources/,
 		'the CSP tests ran');
+	like($out, qr/cookie_expires_attribute_parses_and_samesite_none_requires_secure/,
+		'the cookie Expires/SameSite test ran');
 }
 
 SKIP: {
@@ -1480,5 +1482,11 @@ like($doc, qr/A7 RTC and capture core landed 2026-12-24/,
 like(read_file("$root/docs/engine-a-compatibility.md"),
 	qr/A7 RTC and capture core landed 2026-12-24/,
 	'and the acceptance plan records the RTC/capture slice');
+# Cookie Expires and SameSite=None slice.
+like($doc, qr/cookie Expires and SameSite=None landed 2026-12-23/,
+	'and records the cookie Expires/SameSite slice');
+like(read_file("$root/docs/engine-a-compatibility.md"),
+	qr/cookie Expires and SameSite=None landed 2026-12-23/,
+	'and records the cookie Expires/SameSite slice');
 
  done_testing();

@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-24
 
+- v0.1.7133 - engine: jawn-web cookie Expires and SameSite=None rules
 - v0.1.7132 - engine: jawn-web Content Security Policy
 - engine: jawn-web CORS preflight for cross-origin requests
 - engine: jawn-web trust policy for HSTS, mixed content and secure contexts

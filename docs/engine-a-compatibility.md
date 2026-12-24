@@ -527,6 +527,9 @@ is green; their builds are comparisons, not the base.
    **A5 cookie name prefixes landed 2026-12-23:** `__Secure-` cookies require
    `Secure`, and `__Host-` cookies require `Secure`, `Path=/` and no `Domain`
    attribute.
+   **A5 cookie Expires and SameSite=None landed 2026-12-23:** `Expires`
+   dates parse to a unix expiry (when no `Max-Age`) and `SameSite=None`
+   requires `Secure`.
    **A5 download history persistence landed 2026-12-23:**
    `DownloadManager::save_to_path`/`load_from_path` persist download history
    atomically and refuse malformed files; `Page::save_downloads`/`load_downloads`

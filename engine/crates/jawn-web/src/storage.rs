@@ -222,6 +222,122 @@ fn path_matches(cookie_path: &str, request_path: &str) -> bool {
         || request_path.as_bytes().get(cookie_path.len()) == Some(&b'/')
 }
 
+/// Parse a cookie `Expires` date (RFC 1123 / RFC 850 / asctime shapes such as
+/// `Wed, 21 Oct 2015 07:28:00 GMT` or `21-Oct-15 07:28:00`) to unix seconds.
+fn parse_cookie_expires(value: &str) -> Option<u64> {
+    let normalized = value.replace([',', '-'], " ");
+    let tokens: Vec<String> = normalized
+        .split_whitespace()
+        .map(|token| token.to_ascii_lowercase())
+        .collect();
+    let month_index = tokens.iter().position(|token| month_number(token).is_some())?;
+    let month = month_number(&tokens[month_index])?;
+    let day = tokens[..month_index]
+        .iter()
+        .rev()
+        .find_map(|token| parse_date_number(token, 1, 31))?;
+    let year = tokens[month_index + 1..]
+        .iter()
+        .find_map(|token| parse_cookie_year(token))?;
+    if day > days_in_month(month, year) {
+        return None;
+    }
+    let (hour, minute, second) = tokens.iter().find_map(|token| parse_cookie_time(token))?;
+    let days = days_from_civil(year, month, day);
+    if days < 0 {
+        return None;
+    }
+    Some(
+        (days as u64) * 86_400
+            + (hour as u64) * 3_600
+            + (minute as u64) * 60
+            + second as u64,
+    )
+}
+
+fn month_number(token: &str) -> Option<u32> {
+    match token {
+        "jan" => Some(1),
+        "feb" => Some(2),
+        "mar" => Some(3),
+        "apr" => Some(4),
+        "may" => Some(5),
+        "jun" => Some(6),
+        "jul" => Some(7),
+        "aug" => Some(8),
+        "sep" => Some(9),
+        "oct" => Some(10),
+        "nov" => Some(11),
+        "dec" => Some(12),
+        _ => None,
+    }
+}
+
+fn parse_date_number(token: &str, min: u32, max: u32) -> Option<u32> {
+    if token.is_empty() || !token.bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
+    }
+    let number = token.parse::<u32>().ok()?;
+    if number >= min && number <= max {
+        Some(number)
+    } else {
+        None
+    }
+}
+
+fn parse_cookie_year(token: &str) -> Option<i32> {
+    if token.is_empty() || !token.bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
+    }
+    let number = token.parse::<i32>().ok()?;
+    match token.len() {
+        4 => Some(number),
+        2 => Some(if number >= 70 { 1900 + number } else { 2000 + number }),
+        _ => None,
+    }
+}
+
+fn parse_cookie_time(token: &str) -> Option<(u32, u32, u32)> {
+    let mut parts = token.split(':');
+    let hour = parts.next()?;
+    let minute = parts.next()?;
+    let second = parts.next()?;
+    if parts.next().is_some() {
+        return None;
+    }
+    let hour = parse_date_number(hour, 0, 23)?;
+    let minute = parse_date_number(minute, 0, 59)?;
+    let second = parse_date_number(second, 0, 60)?.min(59);
+    Some((hour, minute, second))
+}
+
+fn days_in_month(month: u32, year: i32) -> u32 {
+    match month {
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+        4 | 6 | 9 | 11 => 30,
+        2 => {
+            let leap = (year % 4 == 0 && year % 100 != 0) || year % 400 == 0;
+            if leap {
+                29
+            } else {
+                28
+            }
+        }
+        _ => 30,
+    }
+}
+
+/// Days since 1970-01-01 for a proleptic Gregorian civil date.
+fn days_from_civil(year: i32, month: u32, day: u32) -> i64 {
+    let y = year as i64 - if month <= 2 { 1 } else { 0 };
+    let era = if y >= 0 { y } else { y - 399 } / 400;
+    let yoe = y - era * 400;
+    let mp = ((month + 9) % 12) as i64;
+    let doy = (153 * mp + 2) / 5 + day as i64 - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    era * 146_097 + doe - 719_468
+}
+
 fn default_cookie_path(request_path: &str) -> String {
     if !request_path.starts_with('/') {
         return "/".to_string();
@@ -502,6 +618,7 @@ impl CookieJar {
         let mut http_only = false;
         let mut same_site = SameSite::Lax;
         let mut max_age: Option<i64> = None;
+        let mut expires_attr: Option<u64> = None;
         for attribute in parts {
             let attribute = attribute.trim();
             if attribute.is_empty() {
@@ -530,12 +647,22 @@ impl CookieJar {
                         max_age = Some(seconds);
                     }
                 }
+                "expires" => {
+                    if let Some(when) = parse_cookie_expires(&val) {
+                        expires_attr = Some(when);
+                    }
+                }
                 _ => {}
             }
         }
         // HttpOnly is only honoured from a real HTTP Set-Cookie response;
         // document.cookie cannot set the attribute.
         let http_only = from_http && http_only;
+        if same_site == SameSite::None && !secure {
+            return Err(CookieError::InvalidCookie(
+                "SameSite=None requires Secure".to_string(),
+            ));
+        }
         let has_domain_attribute = domain_attr.is_some();
         let (host_only, domain) = match domain_attr {
             Some(domain) => {
@@ -585,7 +712,7 @@ impl CookieJar {
         let expires_at = match max_age {
             Some(seconds) if seconds > 0 => Some(now.saturating_add(seconds as u64)),
             Some(_) => None,
-            None => None,
+            None => expires_attr,
         };
         let mut cookies = self.lock();
         if !from_http {
@@ -604,7 +731,9 @@ impl CookieJar {
         cookies.retain(|cookie| {
             !(cookie.name == name && cookie.domain == domain && cookie.path == path)
         });
-        if matches!(max_age, Some(seconds) if seconds <= 0) {
+        if matches!(max_age, Some(seconds) if seconds <= 0)
+            || expires_at.map_or(false, |expires| expires <= now)
+        {
             return Ok(None);
         }
         if cookies.len() >= policy.max_cookies {
@@ -2059,5 +2188,73 @@ mod tests {
         assert!(jar
             .store_cookie_from_script(url, "__Host-t=2; Secure; Path=/", 100)
             .is_ok());
+    }
+
+    #[test]
+    fn cookie_expires_attribute_parses_and_samesite_none_requires_secure() {
+        assert_eq!(
+            parse_cookie_expires("Wed, 21 Oct 2015 07:28:00 GMT"),
+            Some(1_445_412_480)
+        );
+        assert_eq!(
+            parse_cookie_expires("21-Oct-15 07:28:00"),
+            Some(1_445_412_480)
+        );
+        assert_eq!(parse_cookie_expires("Wed, 21 Oct 2015 07:28:00 GMT").unwrap(), 1_445_412_480);
+        assert_eq!(parse_cookie_expires("Thu, 31 Feb 2015 07:28:00 GMT"), None);
+        assert_eq!(parse_cookie_expires("not a date"), None);
+
+        let jar = CookieJar::new();
+        let url = "https://example.com/";
+        // Expires alone sets the expiry once the date is in the future.
+        let stored = jar
+            .store_set_cookie(
+                url,
+                "a=1; Expires=Wed, 21 Oct 2015 07:28:00 GMT; Path=/",
+                1_445_000_000,
+            )
+            .unwrap()
+            .unwrap();
+        assert_eq!(stored.expires_at, Some(1_445_412_480));
+        assert!(jar
+            .header_for(url, 1_445_400_000)
+            .contains("a=1"));
+        assert!(!jar
+            .header_for(url, 1_445_412_480)
+            .contains("a=1"));
+        // An already-expired Expires deletes/refuses the cookie.
+        assert!(jar
+            .store_set_cookie(
+                url,
+                "a=1; Expires=Wed, 21 Oct 2015 07:28:00 GMT; Path=/",
+                1_445_412_480,
+            )
+            .unwrap()
+            .is_none());
+        assert!(!jar.header_for(url, 1_445_400_000).contains("a=1"));
+        // Max-Age wins over Expires.
+        let stored = jar
+            .store_set_cookie(
+                url,
+                "b=2; Max-Age=60; Expires=Wed, 21 Oct 2015 07:28:00 GMT",
+                100,
+            )
+            .unwrap()
+            .unwrap();
+        assert_eq!(stored.expires_at, Some(160));
+
+        assert!(matches!(
+            jar.store_set_cookie(url, "s=1; SameSite=None; Path=/", 100),
+            Err(CookieError::InvalidCookie(_))
+        ));
+        assert!(matches!(
+            jar.store_cookie_from_script(url, "s=1; SameSite=None; Path=/", 100),
+            Err(CookieError::InvalidCookie(_))
+        ));
+        let stored = jar
+            .store_set_cookie(url, "s=1; SameSite=None; Secure; Path=/", 100)
+            .unwrap()
+            .unwrap();
+        assert_eq!(stored.same_site, SameSite::None);
     }
 }

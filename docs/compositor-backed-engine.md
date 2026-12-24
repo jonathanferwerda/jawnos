@@ -1679,6 +1679,14 @@ channel) remain.
   case-sensitive. Tests: the crate's
   `cookie_name_prefixes_require_secure_host_and_root_path` and
   `t/2105-jawn-web-engine.t`.
+- **A5 cookie Expires and SameSite=None landed 2026-12-23:** `src/storage.rs`
+  parses the `Expires` attribute (IMF-fixdate / RFC 850 / asctime shapes,
+  two- and four-digit years) as a unix expiry when `Max-Age` is absent
+  (`Max-Age` still wins) and treats an already-expired `Expires` as deletion;
+  `SameSite=None` without `Secure` is refused for HTTP and script cookies.
+  Tests: the crate's
+  `cookie_expires_attribute_parses_and_samesite_none_requires_secure` and
+  `t/2105-jawn-web-engine.t`.
 - **A5 download history persistence landed 2026-12-23:** `src/download.rs` adds
   `DownloadManager::save_to_path`/`load_from_path` (versioned binary format,
   atomic temp file + rename) persisting ids, URLs, safe filenames, content
