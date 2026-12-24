@@ -178,4 +178,28 @@ sub run_program {
 		'both speeches are carried');
 }
 
+# ---- a local play failure is a structured result for a program step --------
+{
+	local *Manager::guide_resolve_action = sub { return $_[0] };
+	local *help::learned_verbs = sub { return [] };
+	local *help::binding_verb_names = sub { return [] };
+	local *Manager::_guide_definition_lookup = sub { return undef };
+	local *subs::setting_grabber = sub { return 'on' };
+	local *Manager::remote_machine_by_words = sub { return '' };
+	local *Manager::music_remote_row = sub { return undef };
+	local *subs::signatorial_designer = sub { return 'sig-phone' };
+	local *Manager::help_music_file = sub { return { found => 0 } };
+
+	my $miss = Manager::remote_command_execute(ProgramPlayController->new,
+		{ action => 'play_music', query => 'elliott smith' }, { structured => 1 });
+	is(ref $miss, 'HASH', 'a structured local library miss returns a result hash');
+	is($miss->{'ok'}, 0, 'the local miss is marked not ok');
+	like($miss->{'speech'} // '', qr/found nothing to play/i, 'the speech carries the miss');
+
+	my $bare = Manager::remote_command_execute(ProgramPlayController->new,
+		{ action => 'play_music', query => 'elliott smith' });
+	ok(!ref($bare), 'without the structured opt the answer is the speech string');
+	like($bare, qr/found nothing to play/i, 'the string answer is unchanged');
+}
+
 done_testing();

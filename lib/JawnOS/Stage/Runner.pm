@@ -681,9 +681,12 @@ sub _music_step {
 	}
 	elsif (defined $reply) {
 		$speech = _text($reply);
-		# A local play has no structured result. Its one known miss is a
-		# failure, not a speech that happened to be printed.
-		$ok = length $speech && $speech !~ /\A\s*found nothing to play\b/i ? 1 : 0;
+		# A local play/resume answers with a speech string, not the named path's
+		# result hash. Classify the known local failure speeches (a library miss,
+		# a resume the player would not start, an empty player) as a failed step;
+		# the success answers ("now playing", "Resumed", "Already playing") match none.
+		my $local_failed = $speech =~ /found nothing to play|still paused|nothing loaded to resume|nothing to resume|could not (?:resume|play|start)|unable to (?:resume|play|start)|failed to (?:resume|play|start)/i;
+		$ok = (length $speech && !$local_failed) ? 1 : 0;
 	}
 	else {
 		$ok = 0;

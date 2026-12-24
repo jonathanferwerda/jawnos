@@ -1105,7 +1105,12 @@ sub remote_command_execute($c, $action, $opts = undef) {
 			return &_guide_primitive_execute($c, 'play_music', \%p, $action, {});
 		}
 		my $r = help_music_file($c, $action->{'query'}, $action->{'shuffle'}, $action->{'add'});
-		return 'found nothing to play for "' . $action->{'query'} . '"' unless $r->{'found'};
+		my $miss = 'found nothing to play for "' . $action->{'query'} . '"';
+		unless ($r->{'found'}) {
+			return { ok => 0, local => 1, error => $miss, speech => $miss }
+				if ref $opts eq 'HASH' && $opts->{'structured'};
+			return $miss;
+		}
 		my $list = ($r->{'files'} && scalar @{$r->{'files'}}) ? $r->{'files'} : [ $r->{'file'} ];
 		# A named track starts inside the queue the player already has when it
 		# holds that row, and otherwise opens on this list at the row. An album,
