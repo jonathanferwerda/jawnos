@@ -38,6 +38,8 @@ pub const JQUERY_SUPPORTED_API: &[&str] = &[
     "noConflict",
     "parseHTML",
     "proxy",
+    "queue",
+    "dequeue",
     // deferred / Ajax
     "Deferred",
     "when",
@@ -56,6 +58,7 @@ pub const JQUERY_SUPPORTED_API: &[&str] = &[
     "getJSON",
     "getScript",
     "param",
+    "load",
     // selection / traversal
     "find",
     "children",
@@ -105,6 +108,8 @@ pub const JQUERY_SUPPORTED_API: &[&str] = &[
     "empty",
     "clone",
     "replaceWith",
+    "wrap",
+    "unwrap",
     // CSS / layout
     "css",
     "width",
@@ -121,6 +126,17 @@ pub const JQUERY_SUPPORTED_API: &[&str] = &[
     "show",
     "hide",
     "toggle",
+    "delay",
+    "animate",
+    "stop",
+    "finish",
+    "fadeIn",
+    "fadeOut",
+    "fadeToggle",
+    "fadeTo",
+    "slideDown",
+    "slideUp",
+    "slideToggle",
     // events
     "on",
     "off",
@@ -1802,6 +1818,345 @@ pub const JQUERY_SHIM_JS: &str = r#"
   };
   jQuery.getScript = function (url, success) {
     return ajaxHelper('GET', url, undefined, success, 'script');
+  };
+
+  // ----- effects, queues, wrapping and Ajax load (A4.8.3b) ------------
+  var animations = Object.create(null);
+  var fxQueues = Object.create(null);
+
+  function initialStyle(node, prop, name) {
+    var raw = node.style ? node.style.getPropertyValue(prop) : '';
+    if (!raw) {
+      var computed = g.getComputedStyle ? g.getComputedStyle(node) : {};
+      raw = computed[name] !== undefined ? computed[name] : computed[prop];
+    }
+    if (raw === undefined || raw === null || raw === '') {
+      if (prop === 'opacity') raw = '1';
+      else if (prop === 'width' || prop === 'height') {
+        var rect = node.getBoundingClientRect();
+        raw = (prop === 'width' ? rect.width : rect.height) + 'px';
+      } else {
+        raw = '0px';
+      }
+    }
+    return String(raw);
+  }
+  function splitUnit(raw) {
+    var text = String(raw);
+    var num = parseFloat(text);
+    if (isNaN(num)) num = 0;
+    var unit = text.replace(/^[-+0-9.eE]+/, '');
+    return { num: num, unit: unit };
+  }
+  function applySpecs(node, specs, fraction) {
+    for (var i = 0; i < specs.length; i++) {
+      var spec = specs[i];
+      var value = spec.from + (spec.to - spec.from) * fraction;
+      if (node.style) node.style.setProperty(spec.prop, String(value) + spec.unit);
+    }
+  }
+  function normalizeDuration(duration, complete) {
+    if (typeof duration === 'function') return { ms: 400, complete: duration };
+    if (typeof duration === 'string') {
+      if (duration === 'fast') duration = 200;
+      else if (duration === 'slow') duration = 600;
+    }
+    var ms = Number(duration);
+    if (isNaN(ms) || ms < 0) ms = 400;
+    return { ms: ms, complete: complete };
+  }
+  function runAnimation(node, properties, duration, complete) {
+    var timing = normalizeDuration(duration, complete);
+    var names = Object.keys(properties);
+    var specs = [];
+    for (var i = 0; i < names.length; i++) {
+      var name = names[i];
+      var prop = cssName(name);
+      var targetRaw = properties[name];
+      var currentRaw = initialStyle(node, prop, name);
+      var current = splitUnit(currentRaw);
+      var target;
+      if (typeof targetRaw === 'number') {
+        target = { num: targetRaw, unit: prop === 'opacity' ? '' : (current.unit || 'px') };
+      } else {
+        target = splitUnit(targetRaw);
+        if (!target.unit && prop !== 'opacity') target.unit = current.unit || 'px';
+      }
+      specs.push({
+        prop: prop,
+        from: parseFloat(currentRaw) || 0,
+        to: target.num,
+        unit: prop === 'opacity' ? '' : target.unit
+      });
+    }
+    if (timing.ms <= 0 || typeof setTimeout !== 'function') {
+      applySpecs(node, specs, 1);
+      if (typeof timing.complete === 'function') timing.complete.call(node);
+      return null;
+    }
+    var key = 'n' + node._id;
+    var state = { timer: null, specs: specs, complete: timing.complete, done: false };
+    animations[key] = state;
+    var elapsed = 0;
+    function finish() {
+      if (state.done) return;
+      state.done = true;
+      if (state.timer !== null && typeof clearTimeout === 'function') clearTimeout(state.timer);
+      applySpecs(node, specs, 1);
+      animations[key] = null;
+      if (typeof timing.complete === 'function') timing.complete.call(node);
+    }
+    state.finish = finish;
+    function step() {
+      if (state.done) return;
+      elapsed += 16;
+      var fraction = elapsed / timing.ms;
+      if (fraction >= 1) {
+        finish();
+        return;
+      }
+      applySpecs(node, specs, fraction);
+      state.timer = setTimeout(step, 16);
+    }
+    state.timer = setTimeout(step, 16);
+    return state;
+  }
+
+  JQ.prototype.animate = function (properties, duration, easing, complete) {
+    if (typeof easing === 'function') {
+      complete = easing;
+      easing = undefined;
+    }
+    if (typeof duration === 'function') {
+      complete = duration;
+      duration = undefined;
+    }
+    for (var i = 0; i < this.length; i++) {
+      if (isNode(this[i]) && this[i].style) runAnimation(this[i], properties, duration, complete);
+    }
+    return this;
+  };
+  JQ.prototype.stop = function (clearQueue, jumpToEnd) {
+    for (var i = 0; i < this.length; i++) {
+      var node = this[i];
+      if (!isNode(node)) continue;
+      var key = 'n' + node._id;
+      var state = animations[key];
+      if (state && !state.done) {
+        if (state.timer !== null && typeof clearTimeout === 'function') clearTimeout(state.timer);
+        state.done = true;
+        if (jumpToEnd) applySpecs(node, state.specs, 1);
+        animations[key] = null;
+        if (typeof state.complete === 'function') state.complete.call(node);
+      }
+      if (clearQueue) fxQueues['n' + node._id + ':fx'] = [];
+    }
+    return this;
+  };
+  JQ.prototype.finish = function () {
+    return this.stop(true, true);
+  };
+  JQ.prototype.fadeIn = function (duration, complete) {
+    for (var i = 0; i < this.length; i++) {
+      (function (node) {
+        if (!isNode(node) || !node.style) return;
+        if (node.style.getPropertyValue('display') === 'none') node.style.removeProperty('display');
+        node.style.setProperty('opacity', '0');
+        runAnimation(node, { opacity: 1 }, duration, complete);
+      })(this[i]);
+    }
+    return this;
+  };
+  JQ.prototype.fadeOut = function (duration, complete) {
+    for (var i = 0; i < this.length; i++) {
+      (function (node) {
+        if (!isNode(node) || !node.style) return;
+        runAnimation(node, { opacity: 0 }, duration, function () {
+          node.style.setProperty('display', 'none');
+          if (typeof complete === 'function') complete.call(node);
+        });
+      })(this[i]);
+    }
+    return this;
+  };
+  JQ.prototype.fadeToggle = function (duration, complete) {
+    for (var i = 0; i < this.length; i++) {
+      var node = this[i];
+      if (!isNode(node) || !node.style) continue;
+      var hidden = node.style.getPropertyValue('display') === 'none'
+        || node.style.getPropertyValue('opacity') === '0';
+      this.eq(i)[hidden ? 'fadeIn' : 'fadeOut'](duration, complete);
+    }
+    return this;
+  };
+  JQ.prototype.fadeTo = function (duration, opacity, complete) {
+    for (var i = 0; i < this.length; i++) {
+      if (isNode(this[i]) && this[i].style) {
+        runAnimation(this[i], { opacity: Number(opacity) }, duration, complete);
+      }
+    }
+    return this;
+  };
+  JQ.prototype.slideDown = function (duration, complete) {
+    for (var i = 0; i < this.length; i++) {
+      (function (node) {
+        if (!isNode(node) || !node.style) return;
+        if (node.style.getPropertyValue('display') === 'none') node.style.removeProperty('display');
+        var rect = node.getBoundingClientRect();
+        var height = rect.height;
+        if (!height) {
+          node.style.removeProperty('height');
+          if (typeof complete === 'function') complete.call(node);
+          return;
+        }
+        node.style.setProperty('height', '0px');
+        runAnimation(node, { height: String(height) + 'px' }, duration, function () {
+          node.style.removeProperty('height');
+          if (typeof complete === 'function') complete.call(node);
+        });
+      })(this[i]);
+    }
+    return this;
+  };
+  JQ.prototype.slideUp = function (duration, complete) {
+    for (var i = 0; i < this.length; i++) {
+      (function (node) {
+        if (!isNode(node) || !node.style) return;
+        var rect = node.getBoundingClientRect();
+        var height = rect.height || parseFloat(initialStyle(node, 'height', 'height')) || 0;
+        if (!height) {
+          node.style.setProperty('display', 'none');
+          if (typeof complete === 'function') complete.call(node);
+          return;
+        }
+        runAnimation(node, { height: '0px' }, duration, function () {
+          node.style.setProperty('height', '0px');
+          node.style.setProperty('display', 'none');
+          if (typeof complete === 'function') complete.call(node);
+        });
+      })(this[i]);
+    }
+    return this;
+  };
+  JQ.prototype.slideToggle = function (duration, complete) {
+    for (var i = 0; i < this.length; i++) {
+      var node = this[i];
+      if (!isNode(node) || !node.style) continue;
+      var hidden = node.style.getPropertyValue('display') === 'none';
+      this.eq(i)[hidden ? 'slideDown' : 'slideUp'](duration, complete);
+    }
+    return this;
+  };
+
+  function queueKey(node, name) {
+    return 'n' + node._id + ':' + name;
+  }
+  function dequeueNode(node, name) {
+    var key = queueKey(node, name);
+    var queue = fxQueues[key];
+    if (!queue || queue.length === 0) return;
+    var fn = queue.shift();
+    var called = false;
+    function next() {
+      if (called) return;
+      called = true;
+      dequeueNode(node, name);
+    }
+    try { fn.call(node, next); }
+    catch (error) { next(); }
+  }
+  JQ.prototype.queue = function (name, fn) {
+    if (typeof name === 'function') {
+      fn = name;
+      name = 'fx';
+    }
+    var queueName = String(name || 'fx');
+    if (typeof fn !== 'function') {
+      var first = this[0];
+      if (!isNode(first)) return [];
+      var existing = fxQueues[queueKey(first, queueName)];
+      return existing ? existing.slice() : [];
+    }
+    for (var i = 0; i < this.length; i++) {
+      if (!isNode(this[i])) continue;
+      var key = queueKey(this[i], queueName);
+      var queue = fxQueues[key];
+      if (!queue) {
+        queue = [];
+        fxQueues[key] = queue;
+      }
+      var wasEmpty = queue.length === 0;
+      queue.push(fn);
+      if (wasEmpty) dequeueNode(this[i], queueName);
+    }
+    return this;
+  };
+  JQ.prototype.dequeue = function (name) {
+    var queueName = String(name || 'fx');
+    for (var i = 0; i < this.length; i++) {
+      if (isNode(this[i])) dequeueNode(this[i], queueName);
+    }
+    return this;
+  };
+  JQ.prototype.delay = function (ms, name) {
+    var wait = Number(ms) || 0;
+    return this.queue(name || 'fx', function (next) {
+      if (typeof setTimeout === 'function') setTimeout(function () { next(); }, wait);
+      else next();
+    });
+  };
+
+  JQ.prototype.wrap = function (wrapper) {
+    for (var i = 0; i < this.length; i++) {
+      (function (node) {
+        if (!isNode(node) || !node.parentNode) return;
+        var content;
+        if (typeof wrapper === 'function') content = wrapper.call(node);
+        else content = wrapper;
+        var items = toNodes(content);
+        if (!items.length) return;
+        var element = items[0];
+        if (items.length && i > 0) element = element.cloneNode(true);
+        node.parentNode.insertBefore(element, node);
+        var target = element;
+        while (target.children && target.children.length) target = target.children[0];
+        target.appendChild(node);
+      })(this[i]);
+    }
+    return this;
+  };
+  JQ.prototype.unwrap = function () {
+    var seen = Object.create(null);
+    for (var i = 0; i < this.length; i++) {
+      var node = this[i];
+      if (!isNode(node) || !node.parentNode || !node.parentNode.parentNode) continue;
+      var parent = node.parentNode;
+      if (seen[parent._id]) continue;
+      seen[parent._id] = true;
+      var grand = parent.parentNode;
+      var kids = parent.children ? parent.children.slice() : [];
+      for (var j = 0; j < kids.length; j++) grand.insertBefore(kids[j], parent);
+      grand.removeChild(parent);
+    }
+    return this;
+  };
+
+  JQ.prototype.load = function (url, data, callback) {
+    if (typeof url === 'function') return this.on('load', url);
+    if (typeof data === 'function') {
+      callback = data;
+      data = undefined;
+    }
+    var collection = this;
+    jQuery.get(url, data, undefined, 'html').done(function (text, status, xhr) {
+      for (var i = 0; i < collection.length; i++) {
+        var node = collection[i];
+        if (!isNode(node)) continue;
+        node.innerHTML = typeof text === 'string' ? text : '';
+        if (typeof callback === 'function') callback.call(node, text, status, xhr);
+      }
+    });
+    return this;
   };
 
   g.$ = jQuery;

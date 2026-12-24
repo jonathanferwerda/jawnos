@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-24
 
+- v0.1.7235 - engine: jawn-web A4.8.3b native jQuery effects, wrapping, queue and load
 - v0.1.7234 - mcp: survey rows in Configure -> Plat -> Coding and a repeat-answer breaker
 - v0.1.7233 - engine: jawn-web five slices (jawnjs default/rest/destructuring params, canvas drawImage/createImageData, jawn-ui word spacing)
 - v0.1.7232 - oracle: cross-engine parity fixture (jawn-web, Chromium, Qt WebEngine)

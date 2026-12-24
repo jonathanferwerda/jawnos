@@ -56,11 +56,14 @@ for my $name (qw(ajax then fail done post)) {
 }
 for my $name (qw(stop animate fadeIn fadeOut finish slideToggle load wrap unwrap queue)) {
     my $row = $api{$name};
-    ok($row && $row->{count} > 0, "inventory finds the remaining row .$name")
-        or diag("missing remaining row: $name");
-    ok($row && !$row->{implemented}, ".$name is still marked needed")
-        or diag(".$name unexpectedly marked implemented");
+    ok($row && $row->{count} > 0, "inventory finds the effects/wrapping row .$name")
+        or diag("missing effects/wrapping row: $name");
+    ok($row && $row->{implemented}, ".$name is marked implemented")
+        or diag(".$name is not in JQUERY_SUPPORTED_API");
 }
+my @needed = grep { $_->{count} > 0 && !$_->{implemented} } @{ $data->{api} || [] };
+is(scalar(@needed), 0, 'no used jQuery API rows remain needed')
+    or diag('needed: ' . join(', ', map { $_->{name} } @needed));
 my %static_names = map { $_->{name} => $_ } @{ $data->{static} || [] };
 for my $name (qw(ajax each post trim get isArray extend getJSON grep map contains)) {
     ok($static_names{$name} && $static_names{$name}{count} > 0,
@@ -93,6 +96,9 @@ for my $needle (qw(jQuery.Deferred jQuery.when jQuery.ajax jQuery.ajaxSetup jQue
     like($source, qr/\Q$needle\E/, "the native core defines $needle");
 }
 like($source, qr/function encodeParam/, 'the core has its own URL parameter encoder for jawnjs');
+for my $needle (qw(JQ.prototype.animate JQ.prototype.stop JQ.prototype.finish JQ.prototype.queue JQ.prototype.wrap JQ.prototype.unwrap JQ.prototype.load)) {
+    like($source, qr/\Q$needle\E/, "the native core defines $needle");
+}
 unlike($source, qr/jQuery v3\.6\.1/, 'upstream jQuery source is not embedded');
 
 my $bindings = read_file($dom_bindings);
@@ -104,6 +110,7 @@ my $test_src = read_file($rust_test);
 like($test_src, qr/page_dom_install_registers_the_native_jquery_core/, 'the installer is tested');
 like($test_src, qr/jawnjs_runs_the_native_jquery_core/, 'the native core runs on jawnjs');
 like($test_src, qr/jawnjs_runs_native_jquery_deferred_and_ajax/, 'the Ajax/Deferred layer is tested');
+like($test_src, qr/jawnjs_runs_native_jquery_effects_wrapping_queue_and_load/, 'the effects/wrapping layer is tested');
 
 my $harness_src = read_file($harness);
 like($harness_src, qr/jquery_native/, 'the compatibility harness names the jQuery row');
@@ -121,7 +128,8 @@ like($compat_src, qr/^## A4\.8 native jQuery-compatible core/m, 'the matrix has 
 like($compat_src, qr/14,\d{3}/, 'the matrix records the measured selector call count');
 like($compat_src, qr/\| `\.attr` \|[^\n]*implemented/, 'the matrix marks .attr implemented');
 like($compat_src, qr/\| `\.ajax` \|[^\n]*implemented/, 'the matrix marks .ajax implemented');
-like($compat_src, qr/\| `\.stop` \|[^\n]*needed/, 'the matrix marks .stop needed');
+like($compat_src, qr/\| `\.stop` \|[^\n]*implemented/, 'the matrix marks .stop implemented');
 like($compat_src, qr/A4\.8\.3 Ajax\/Deferred landed/, 'the matrix records the A4.8.3 slice');
+like($compat_src, qr/A4\.8\.3b effects\/wrapping\/queue\/load landed/, 'the matrix records the A4.8.3b slice');
 
 done_testing();

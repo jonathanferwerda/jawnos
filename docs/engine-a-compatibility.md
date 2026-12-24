@@ -121,7 +121,7 @@ time.
 templates; vendored libraries skipped) and found 14,485 `$()`/`jQuery()`
 selector calls in 308 files. Method rows below are the highest-count regex
 hits; `implemented` is read from `JQUERY_SUPPORTED_API` in
-`engine/crates/jawn-web/src/jquery.rs` (93 used rows implemented, 10 needed).
+`engine/crates/jawn-web/src/jquery.rs` (103 used rows implemented, 0 needed).
 
 | Row | Matches / files | Status |
 | --- | --- | --- |
@@ -154,7 +154,7 @@ hits; `implemented` is read from `JQUERY_SUPPORTED_API` in
 | `.fail` | 316 / 73 | implemented (Deferred/Ajax) |
 | `.post` | 294 / 71 | implemented (Ajax) |
 | `.trigger` | 289 / 104 | implemented |
-| `.stop` | 99 / 33 | needed (animated effects) |
+| `.stop` | 99 / 33 | implemented |
 
 Static `$.` rows: `$.ajax` 1,117 / 199 implemented, `$.each` 939 / 125
 implemented, `$.post` 281 / 69 implemented, `$.trim` 253 / 72 implemented,
@@ -181,9 +181,13 @@ headers/contentType/dataType/beforeSend/dataFilter/success/error/complete/
 statusCode/timeout/withCredentials/context, jqXHR abort/headers/status fields)
 and `$.get`/`$.post`/`$.getJSON`/`$.getScript`. Tests:
 `jawnjs_runs_native_jquery_deferred_and_ajax` (fake XHR, no network).
-Remaining: animated effects (`.stop`, `.animate`, `.fadeIn`, `.fadeOut`,
-`.finish`, `.slideToggle`), `.load`, `.wrap`/`.unwrap`, `.queue` and
-origin-policy gating (A4.8.4).
+**A4.8.3b effects/wrapping/queue/load landed 2026-12-24:** `animate`
+(property interpolation, duration/easing/complete, timer-backed, `stop`/
+`finish`), `fadeIn`/`fadeOut`/`fadeToggle`/`fadeTo`, `slideDown`/`slideUp`/
+`slideToggle`, `delay`, `queue`/`dequeue`, `wrap`/`unwrap`, and Ajax `.load`
+(url/data/callback or event shorthand). Tests:
+`jawnjs_runs_native_jquery_effects_wrapping_queue_and_load`. All 103 used
+matrix rows are now implemented; origin-policy gating remains A4.8.4.
 
 ## 3. A engine build and acceptance plan
 

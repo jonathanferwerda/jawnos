@@ -240,4 +240,86 @@ mod jawnjs_core {
             )
         );
     }
+
+    #[test]
+    fn jawnjs_runs_native_jquery_effects_wrapping_queue_and_load() {
+        let html = r#"<html><body>
+<div id="box">box</div>
+<div id="wrapme">wrap me</div>
+<div id="target"></div>
+<script>
+  var out = [];
+  var box = document.getElementById('box');
+  $('#box').animate({ width: '20px', opacity: 0.5 }, 0);
+  out.push('anim:' + box.style.getPropertyValue('width') + '/' + box.style.getPropertyValue('opacity'));
+  $('#box').fadeOut(0);
+  out.push('fadeout:' + box.style.getPropertyValue('display'));
+  $('#box').fadeIn(0);
+  out.push('fadein:' + (box.style.getPropertyValue('display') || 'shown') + '/' + box.style.getPropertyValue('opacity'));
+  $('#box').fadeTo(0, 0.25);
+  out.push('fadeto:' + box.style.getPropertyValue('opacity'));
+  $('#box').slideDown(0);
+  $('#box').slideUp(0);
+  out.push('slideup:' + box.style.getPropertyValue('display'));
+  $('#box').slideToggle(0);
+  out.push('slidetoggle:' + (box.style.getPropertyValue('display') === 'none' ? 'hidden' : 'shown'));
+  var stopped = false;
+  $('#box').animate({ width: '50px' }, 40, function () { stopped = true; });
+  $('#box').stop(true, true);
+  out.push('stop:' + box.style.getPropertyValue('width') + ':' + stopped);
+  var finished = false;
+  $('#box').animate({ width: '30px' }, 40, function () { finished = true; });
+  $('#box').finish();
+  out.push('finish:' + box.style.getPropertyValue('width') + ':' + finished);
+  var q = [];
+  $('#box').queue(function (next) { q.push('a'); next(); })
+    .queue(function (next) { q.push('b'); next(); });
+  out.push('queue:' + q.join('') + ':' + $('#box').queue().length);
+  $('#wrapme').wrap('<div class="wrapper"></div>');
+  out.push('wrap:' + $('#wrapme').parent().attr('class'));
+  $('#wrapme').unwrap();
+  out.push('unwrap:' + (document.querySelector('.wrapper') === null));
+
+  function FakeXHR() {
+    this.status = 0;
+    this.statusText = '';
+    this.readyState = 0;
+    this.responseText = '';
+  }
+  FakeXHR.prototype.open = function (method, url) { this.url = url; };
+  FakeXHR.prototype.setRequestHeader = function () {};
+  FakeXHR.prototype.getResponseHeader = function () { return null; };
+  FakeXHR.prototype.getAllResponseHeaders = function () { return ''; };
+  FakeXHR.prototype.abort = function () {};
+  FakeXHR.prototype.send = function () {
+    this.readyState = 4;
+    this.status = 200;
+    this.statusText = 'OK';
+    this.responseText = '<b id="loaded">hi</b>';
+    if (typeof this.onload === 'function') this.onload.call(this, { type: 'load', target: this });
+  };
+  globalThis.XMLHttpRequest = FakeXHR;
+  var loaded = '';
+  $('#target').load('https://jawnos.test/frag.html', function (text, status) {
+    loaded = status + ':' + this.innerHTML;
+  });
+  out.push('load:' + loaded);
+  out.push('loaded-html:' + document.querySelector('#loaded').textContent);
+  globalThis.__jq_fx_result = out.join('|');
+</script></body></html>"#;
+        let mut page = Page::parse(html);
+        let mut runtime = select_runtime(Some("jawnjs")).expect("jawnjs backend");
+        let policy = PagePolicy::first_party();
+        let report = page
+            .run_page("https://jawnos.test/manager", &mut *runtime, &policy, 0)
+            .expect("page runs");
+        assert!(report.ok(), "script failures: {:?}", report.failures);
+        assert_eq!(
+            runtime.eval("globalThis.__jq_fx_result").unwrap(),
+            JsValue::String(
+                "anim:20px/0.5|fadeout:none|fadein:shown/1|fadeto:0.25|slideup:none|slidetoggle:shown|stop:50px:true|finish:30px:true|queue:ab:0|wrap:wrapper|unwrap:true|load:success:<b id=\"loaded\">hi</b>|loaded-html:hi"
+                    .to_string()
+            )
+        );
+    }
 }
