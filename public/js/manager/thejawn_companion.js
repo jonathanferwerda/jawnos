@@ -1665,6 +1665,10 @@ function thejawnCompanionWatchDock() {
 	if (!dock) { return; }
 	thejawnCompanionDockWatcher = new MutationObserver(function () {
 		thejawnCompanionScheduleDodge();
+		/* the bubble rides the keys' top edge while they are up, and the dock's
+		   class change is the signal to lift it or give it back its own size */
+		var el = thejawnCompanionEl();
+		if (el.length) { thejawnBubblePlace(el); }
 	});
 	thejawnCompanionDockWatcher.observe(dock, { attributes: true, attributeFilter: ['hidden', 'aria-hidden', 'class', 'style'] });
 }
@@ -3315,13 +3319,62 @@ function thejawnBubbleHide(force) {
 	thejawnCompanionRefreshAttentive();
 }
 
+/* The band a soft keyboard takes off the foot of the glass: the in-app dock's
+   published height while it is up (the same --soft_kb_h the search row reads),
+   or a native keyboard that shrank the visual viewport without shrinking the
+   layout viewport, as Android's adjustResize does. Returns pixels, else 0. */
+function thejawnCompanionKeyboardLift() {
+	if (typeof document === 'undefined') { return 0; }
+	var innerH = (typeof window !== 'undefined' && window.innerHeight) ? window.innerHeight : 0;
+	var body = document.body;
+	if (body && body.classList && body.classList.contains('soft_kb_open')) {
+		var h = 0;
+		try {
+			h = parseFloat(window.getComputedStyle(body).getPropertyValue('--soft_kb_h')) || 0;
+		} catch (err) { h = 0; }
+		if (!(h > 0)) {
+			var dockTop = thejawnCompanionDockTop();
+			if (dockTop && innerH > dockTop) { h = innerH - dockTop; }
+		}
+		if (h > 0) { return h; }
+	}
+	var view = thejawnCompanionVisualViewport();
+	var bandBottom = thejawnCompanionNum(view.top, 0) + thejawnCompanionNum(view.h, 0);
+	if (innerH > 0 && bandBottom > 0 && innerH - bandBottom > 120) {
+		return innerH - bandBottom;
+	}
+	return 0;
+}
+
+/* Lift the bubble into the strip just above the keys while the keyboard is up,
+   the same fixed strip the search row takes: pinned left and right, its foot on
+   the keys' top edge. Returns true when the keys own its place; removing the
+   class on the frame they go returns it to its own size beside his face. */
+function thejawnBubbleAnchor(bubble, lift) {
+	if (!bubble || !bubble.length) { return false; }
+	var node = bubble[0];
+	if (!(lift > 0)) {
+		bubble.removeClass('thejawn_bubble_kb');
+		if (node && node.style && node.style.removeProperty) { node.style.removeProperty('--thejawn_bubble_kb'); }
+		return false;
+	}
+	bubble.addClass('thejawn_bubble_kb');
+	if (node && node.style && node.style.setProperty) {
+		node.style.setProperty('--thejawn_bubble_kb', Math.round(lift) + 'px');
+	}
+	return true;
+}
+
 /* Hang the bubble on the side of his face that stays on the glass and covers
    the fewest clickable controls. Called on show, after a drag and on resize; a
    hidden bubble has nothing to place. The glass is the visual viewport, so a
-   phone keyboard's shorter pane counts as the edge. */
+   phone keyboard's shorter pane counts as the edge; while the keys are up the
+   bubble rides their top edge instead (the search row's lifted strip) so it
+   never flashes while the keyed container resizes. */
 function thejawnBubblePlace(el) {
 	var bubble = el.find('.thejawn_bubble');
 	if (!bubble.length || bubble.attr('hidden')) { return; }
+	if (thejawnBubbleAnchor(bubble, thejawnCompanionKeyboardLift())) { return; }
 	var view = thejawnCompanionVisualViewport();
 	/* The in-app keyboard dock covers the foot of the glass without
 	   shrinking the visual viewport; the bubble (and its input) must be

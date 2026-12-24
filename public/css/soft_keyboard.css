@@ -124,6 +124,32 @@ body.soft_kb_open .soft_kb_search_lifted {
 	box-shadow: 0 -6px 20px rgba(0, 0, 0, .22);
 }
 
+/* The speech bubble lifts into the same strip while a soft keyboard or IME is
+   open: the companion script pins it over the keys, so it stops chasing his
+   face while the keyed container resizes and flashes. Its foot rests on the
+   keys' top edge; when the keys go the class is removed and the bubble returns
+   to its own size beside or above him. */
+#thejawn_companion .thejawn_bubble.thejawn_bubble_kb {
+	position: fixed !important;
+	left: 10px !important;
+	right: 10px !important;
+	top: auto !important;
+	bottom: var(--thejawn_bubble_kb, 0px) !important;
+	width: auto !important;
+	max-width: none !important;
+	max-height: calc(100vh - var(--thejawn_bubble_kb, 0px) - 16px);
+	overflow-y: auto;
+	margin: 0 !important;
+	transform: none !important;
+	opacity: 1 !important;
+	box-sizing: border-box;
+}
+/* No tail while it rides the keys: it is no longer pointing at his mouth. */
+#thejawn_companion .thejawn_bubble.thejawn_bubble_kb::before,
+#thejawn_companion .thejawn_bubble.thejawn_bubble_kb::after {
+	display: none !important;
+}
+
 /* A finger dragged across a field selects from where it landed, so the field
    owns a sideways gesture rather than the page's pan. A drag up or down still
    scrolls the page (pan-y), so scrolling past a field does not grab it, raise

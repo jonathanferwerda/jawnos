@@ -794,7 +794,12 @@ mood ladder, the corner choice and the edge spots are pure helpers
 
 **A phone has a keyboard.** The glass is the visual viewport. A focused bubble waits out the
 keyboard animation and steps him — and the bubble above him — back into the visible band on
-`visualViewport` resize or scroll. When any other text field takes focus on a touch screen the
+`visualViewport` resize or scroll. While the soft keyboard or IME is open — the in-app dock's
+`--soft_kb_h` or a native keyboard that shrank the visual viewport — the speech bubble anchors to
+the keyboard's top edge across the glass as a fixed strip, the same way the search row lifts
+(`thejawnCompanionKeyboardLift`, `thejawnBubbleAnchor`, `.thejawn_bubble_kb`), so it no longer
+flashes as the keyed container resizes; when the keys go it returns to its usual size beside or
+above him. When any other text field takes focus on a touch screen the
 companion dodges to the upper band (about a fifth down) before the keyboard finishes opening, and
 returns to the spot it left when the field blurs; a drag during that time wins. The tap beat is
 timed by the companion itself (320ms) rather than the browser's `dblclick`, so a slow double tap
