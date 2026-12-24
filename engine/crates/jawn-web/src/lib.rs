@@ -14,8 +14,9 @@
 //! WebSocket client (`websocket.rs`; the optional `native-tls` feature adds
 //! HTTPS and `wss://`), an accessibility tree (`accessibility.rs`), a
 //! download manager (`download.rs`), an origin-scoped IndexedDB core
-//! (`indexeddb.rs`), Cache Storage (`cache_storage.rs`) and a Canvas 2D core
-//! rasterizer (`canvas.rs`). Images,
+//! (`indexeddb.rs`), Cache Storage (`cache_storage.rs`), a Canvas 2D core
+//! rasterizer (`canvas.rs`) and a default-deny service-worker guard
+//! (`service_worker.rs`). Images,
 //! media and full form-control layout are later
 //! slices while the legacy engines stay the fallback.
 
@@ -43,6 +44,7 @@ mod runtime;
 mod scripts;
 #[cfg(feature = "spidermonkey")]
 mod spidermonkey;
+mod service_worker;
 mod storage;
 mod style;
 mod text;
@@ -110,11 +112,14 @@ pub use scripts::{
 };
 #[cfg(feature = "spidermonkey")]
 pub use spidermonkey::SpiderMonkeyRuntime;
+pub use service_worker::{
+    ServiceWorkerAttempt, ServiceWorkerError, ServiceWorkerGuard, ServiceWorkerRegistration,
+    SERVICE_WORKER_SHIM_JS,
+};
 pub use storage::{
-    load_profile, origin_of, parse_origin, save_profile, url_path, Cookie, CookieError, CookieJar,
-    CookiePolicy, Origin, Profile, SameSite, Storage, StorageArea, StorageError, StoragePolicy,
-    DEFAULT_STORAGE_QUOTA_BYTES,
-    STORAGE_SHIM_JS,
+    is_public_suffix, load_profile, origin_of, parse_origin, save_profile, url_path, Cookie,
+    CookieError, CookieJar, CookiePolicy, Origin, Profile, SameSite, Storage, StorageArea,
+    StorageError, StoragePolicy, DEFAULT_STORAGE_QUOTA_BYTES, STORAGE_SHIM_JS,
 };
 pub use style::{
     AlignItems, ComputedStyle, Display, Edges, FlexDirection, JustifyContent,
@@ -147,6 +152,7 @@ pub struct Page {
     pub timers: TimerQueue,
     house_stylesheet: bool,
     pub cache_storage: CacheStorage,
+    pub service_workers: ServiceWorkerGuard,
 }
 
 impl Default for Page {
@@ -164,6 +170,7 @@ impl Default for Page {
             timers: TimerQueue::new(),
             house_stylesheet: false,
             cache_storage: CacheStorage::new(),
+            service_workers: ServiceWorkerGuard::new(),
         }
     }
 }
@@ -186,6 +193,7 @@ impl Page {
             timers: TimerQueue::new(),
             house_stylesheet: false,
             cache_storage: CacheStorage::new(),
+            service_workers: ServiceWorkerGuard::new(),
         }
     }
 
@@ -297,6 +305,16 @@ impl Page {
         self.downloads.record(url, response)
     }
 
+    /// Persist the page's download history to a file atomically.
+    pub fn save_downloads(&self, path: impl AsRef<std::path::Path>) -> std::io::Result<usize> {
+        self.downloads.save_to_path(path)
+    }
+
+    /// Load a download-history file; a corrupt file leaves the history unchanged.
+    pub fn load_downloads(&self, path: impl AsRef<std::path::Path>) -> std::io::Result<usize> {
+        self.downloads.load_from_path(path)
+    }
+
     /// Fetch `url` and record the response as a download.
     pub fn download_url(&self, url: &str, init: &RequestInit) -> Result<DownloadId, NetError> {
         let now = std::time::SystemTime::now()
@@ -349,6 +367,16 @@ impl Page {
         self.indexeddb.install_host_functions(&origin, runtime)
     }
 
+    /// Persist the page's IndexedDB databases to a file atomically.
+    pub fn save_indexeddb(&self, path: impl AsRef<std::path::Path>) -> std::io::Result<usize> {
+        self.indexeddb.save_to_path(path)
+    }
+
+    /// Load an IndexedDB file into the page; a corrupt file leaves it unchanged.
+    pub fn load_indexeddb(&self, path: impl AsRef<std::path::Path>) -> std::io::Result<usize> {
+        self.indexeddb.load_from_path(path)
+    }
+
     /// Register the page's Cache Storage host functions for `url`'s origin.
     pub fn install_cache_storage_host_functions(
         &self,
@@ -358,6 +386,15 @@ impl Page {
         let origin = origin_of(url)
             .ok_or_else(|| JsError::new(format!("invalid page URL: {url}")))?;
         self.cache_storage.install_host_functions(&origin, runtime)
+    }
+
+    /// Register the page's `navigator.serviceWorker` guard for `url`.
+    pub fn install_service_worker_host_functions(
+        &self,
+        url: &str,
+        runtime: &mut dyn JsRuntime,
+    ) -> Result<(), JsError> {
+        self.service_workers.install_host_functions(url, runtime)
     }
 
     /// Drive the page's async work for one host-loop turn: stream queued XHR
@@ -442,6 +479,7 @@ impl Page {
         self.install_websocket_host_functions(url, runtime)?;
         self.install_indexeddb_host_functions(url, runtime)?;
         self.install_cache_storage_host_functions(url, runtime)?;
+        self.install_service_worker_host_functions(url, runtime)?;
         self.run_scripts(runtime)
     }
 
@@ -553,6 +591,7 @@ impl Page {
         self.install_websocket_host_functions(url, runtime)?;
         self.install_indexeddb_host_functions(url, runtime)?;
         self.install_cache_storage_host_functions(url, runtime)?;
+        self.install_service_worker_host_functions(url, runtime)?;
         self.install_route_bridge(runtime, transport)?;
         self.run_scripts(runtime)
     }
@@ -571,6 +610,7 @@ impl Page {
         self.install_websocket_host_functions(url, runtime)?;
         self.install_indexeddb_host_functions(url, runtime)?;
         self.install_cache_storage_host_functions(url, runtime)?;
+        self.install_service_worker_host_functions(url, runtime)?;
         self.run_scripts_in_dom(url, runtime)
     }
 
@@ -588,6 +628,7 @@ impl Page {
         self.install_websocket_host_functions(url, runtime)?;
         self.install_indexeddb_host_functions(url, runtime)?;
         self.install_cache_storage_host_functions(url, runtime)?;
+        self.install_service_worker_host_functions(url, runtime)?;
         self.install_route_bridge(runtime, transport)?;
         self.run_scripts_in_dom(url, runtime)
     }
@@ -738,7 +779,9 @@ mod tests {
         assert!(runtime.evals[3].contains("globalThis.WebSocket"));
         assert!(runtime.evals[4].contains("globalThis.jawnosIDB"));
         assert!(runtime.evals[5].contains("globalThis.jawnosCaches"));
-        assert_eq!(runtime.evals[6], "first()");
+        assert!(runtime.evals[6].contains("navigator"));
+        assert!(runtime.evals[6].contains("serviceWorker"));
+        assert_eq!(runtime.evals[7], "first()");
         runtime
             .call_global("__jawn_cookie_set", &["sid=7; Path=/".into()])
             .unwrap();
@@ -794,8 +837,10 @@ mod tests {
         assert!(runtime.evals[3].contains("globalThis.WebSocket"));
         assert!(runtime.evals[4].contains("globalThis.jawnosIDB"));
         assert!(runtime.evals[5].contains("globalThis.jawnosCaches"));
-        assert_eq!(runtime.evals[6], ROUTE_SHIM_JS.trim());
-        assert_eq!(runtime.evals[7], "first()");
+        assert!(runtime.evals[6].contains("navigator"));
+        assert!(runtime.evals[6].contains("serviceWorker"));
+        assert_eq!(runtime.evals[7], ROUTE_SHIM_JS.trim());
+        assert_eq!(runtime.evals[8], "first()");
         let result = runtime
             .call_global(
                 "jawnos_route",

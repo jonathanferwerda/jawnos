@@ -10,11 +10,18 @@
 
 use std::collections::BTreeMap;
 use std::fmt;
+use std::fs;
+use std::io;
+use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::runtime::{JsError, JsRuntime, JsValue};
 
 const MAX_KEY_BYTES: usize = 1024;
+const IDB_MAGIC: &[u8] = b"JWIDB1";
+const MAX_IDB_FILE_BYTES: usize = 64 * 1024 * 1024;
+const MAX_IDB_COUNT: usize = 1_000_000;
 
 /// Options for one object store when a database is opened.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -98,6 +105,54 @@ impl IndexedDb {
         self.inner
             .lock()
             .unwrap_or_else(|poison| poison.into_inner())
+    }
+
+    /// Persist every origin's databases and records to `path` atomically (temp
+    /// file + rename) in a versioned binary format; returns the record count.
+    pub fn save_to_path(&self, path: impl AsRef<Path>) -> io::Result<usize> {
+        let (out, count) = {
+            let root = self.lock();
+            encode_indexeddb(&root)
+        };
+        let path = path.as_ref();
+        if let Some(parent) = path.parent() {
+            if !parent.as_os_str().is_empty() {
+                fs::create_dir_all(parent)?;
+            }
+        }
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|elapsed| elapsed.as_nanos())
+            .unwrap_or(0);
+        let file_name = path
+            .file_name()
+            .map(|name| name.to_string_lossy().into_owned())
+            .unwrap_or_else(|| "indexeddb".to_string());
+        let temp = path.with_file_name(format!(
+            ".{file_name}.{}.{nanos}.tmp",
+            std::process::id()
+        ));
+        if let Err(error) = fs::write(&temp, &out) {
+            let _ = fs::remove_file(&temp);
+            return Err(error);
+        }
+        if let Err(error) = fs::rename(&temp, path) {
+            let _ = fs::remove_file(&temp);
+            return Err(error);
+        }
+        Ok(count)
+    }
+
+    /// Replace the live IndexedDB contents with the file at `path`; a malformed
+    /// or truncated file returns `InvalidData` without changing current entries.
+    pub fn load_from_path(&self, path: impl AsRef<Path>) -> io::Result<usize> {
+        let bytes = fs::read(path)?;
+        if bytes.len() > MAX_IDB_FILE_BYTES {
+            return Err(invalid_data("indexeddb file is too large"));
+        }
+        let (loaded, count) = decode_indexeddb(&bytes)?;
+        *self.lock() = loaded;
+        Ok(count)
     }
 
     /// Open (create or reuse) `name` for `origin`, adding any missing stores.
@@ -557,6 +612,165 @@ fn json_array(items: &[String]) -> String {
     format!("[{}]", quoted.join(","))
 }
 
+fn invalid_data(message: &str) -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidData, message)
+}
+
+fn write_u32(out: &mut Vec<u8>, value: u32) {
+    out.extend_from_slice(&value.to_le_bytes());
+}
+
+fn write_u64(out: &mut Vec<u8>, value: u64) {
+    out.extend_from_slice(&value.to_le_bytes());
+}
+
+fn write_str(out: &mut Vec<u8>, value: &str) {
+    write_u32(out, value.len() as u32);
+    out.extend_from_slice(value.as_bytes());
+}
+
+fn encode_indexeddb(root: &BTreeMap<String, BTreeMap<String, Database>>) -> (Vec<u8>, usize) {
+    let mut out = Vec::new();
+    out.extend_from_slice(IDB_MAGIC);
+    let mut records = 0usize;
+    write_u32(&mut out, root.len() as u32);
+    for (origin, databases) in root {
+        write_str(&mut out, origin);
+        write_u32(&mut out, databases.len() as u32);
+        for (database_name, database) in databases {
+            write_str(&mut out, database_name);
+            write_u32(&mut out, database.stores.len() as u32);
+            for (store_name, store) in &database.stores {
+                write_str(&mut out, store_name);
+                match &store.key_path {
+                    Some(path) => {
+                        out.push(1);
+                        write_str(&mut out, path);
+                    }
+                    None => out.push(0),
+                }
+                out.push(if store.auto_increment { 1 } else { 0 });
+                write_u64(&mut out, store.next_key);
+                write_u32(&mut out, store.records.len() as u32);
+                for (key, value) in &store.records {
+                    write_str(&mut out, key);
+                    write_str(&mut out, value);
+                    records += 1;
+                }
+            }
+        }
+    }
+    (out, records)
+}
+
+struct Reader<'a> {
+    bytes: &'a [u8],
+    pos: usize,
+}
+
+impl<'a> Reader<'a> {
+    fn take(&mut self, length: usize) -> io::Result<&'a [u8]> {
+        if self.pos.checked_add(length).map_or(true, |end| end > self.bytes.len()) {
+            return Err(invalid_data("indexeddb file is truncated"));
+        }
+        let slice = &self.bytes[self.pos..self.pos + length];
+        self.pos += length;
+        Ok(slice)
+    }
+
+    fn u8(&mut self) -> io::Result<u8> {
+        Ok(self.take(1)?[0])
+    }
+
+    fn u32(&mut self) -> io::Result<u32> {
+        let bytes = self.take(4)?;
+        Ok(u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]))
+    }
+
+    fn u64(&mut self) -> io::Result<u64> {
+        let bytes = self.take(8)?;
+        Ok(u64::from_le_bytes([
+            bytes[0], bytes[1], bytes[2], bytes[3], bytes[4], bytes[5], bytes[6], bytes[7],
+        ]))
+    }
+
+    fn count(&mut self) -> io::Result<usize> {
+        let value = self.u32()? as usize;
+        if value > MAX_IDB_COUNT {
+            return Err(invalid_data("indexeddb file count is too large"));
+        }
+        Ok(value)
+    }
+
+    fn string(&mut self) -> io::Result<String> {
+        let length = self.u32()? as usize;
+        let bytes = self.take(length)?;
+        String::from_utf8(bytes.to_vec()).map_err(|_| invalid_data("indexeddb string is not UTF-8"))
+    }
+}
+
+fn decode_indexeddb(
+    bytes: &[u8],
+) -> io::Result<(BTreeMap<String, BTreeMap<String, Database>>, usize)> {
+    if !bytes.starts_with(IDB_MAGIC) {
+        return Err(invalid_data("indexeddb file has the wrong magic"));
+    }
+    let mut reader = Reader {
+        bytes: &bytes[IDB_MAGIC.len()..],
+        pos: 0,
+    };
+    let origin_count = reader.count()?;
+    let mut root = BTreeMap::new();
+    let mut records = 0usize;
+    for _ in 0..origin_count {
+        let origin = reader.string()?;
+        let database_count = reader.count()?;
+        let mut databases = BTreeMap::new();
+        for _ in 0..database_count {
+            let database_name = reader.string()?;
+            let store_count = reader.count()?;
+            let mut stores = BTreeMap::new();
+            for _ in 0..store_count {
+                let store_name = reader.string()?;
+                let key_path = match reader.u8()? {
+                    0 => None,
+                    1 => Some(reader.string()?),
+                    _ => return Err(invalid_data("indexeddb key_path flag is invalid")),
+                };
+                let auto_increment = match reader.u8()? {
+                    0 => false,
+                    1 => true,
+                    _ => return Err(invalid_data("indexeddb auto_increment flag is invalid")),
+                };
+                let next_key = reader.u64()?;
+                let record_count = reader.count()?;
+                let mut store_records = BTreeMap::new();
+                for _ in 0..record_count {
+                    let key = reader.string()?;
+                    let value = reader.string()?;
+                    store_records.insert(key, value);
+                    records += 1;
+                }
+                stores.insert(
+                    store_name,
+                    ObjectStore {
+                        key_path,
+                        auto_increment,
+                        next_key,
+                        records: store_records,
+                    },
+                );
+            }
+            databases.insert(database_name, Database { stores });
+        }
+        root.insert(origin, databases);
+    }
+    if reader.pos != reader.bytes.len() {
+        return Err(invalid_data("indexeddb file has trailing bytes"));
+    }
+    Ok((root, records))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -732,5 +946,102 @@ mod tests {
         assert!(page
             .install_indexeddb_host_functions("not a url", &mut runtime)
             .is_err());
+    }
+
+    fn temp_indexeddb_path(tag: &str) -> std::path::PathBuf {
+        std::env::temp_dir().join(format!(
+            "jawn-web-indexeddb-{tag}-{}-{}.bin",
+            std::process::id(),
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map(|elapsed| elapsed.as_nanos())
+                .unwrap_or(0)
+        ))
+    }
+
+    #[test]
+    fn indexeddb_persists_to_disk_and_loads_back() {
+        let db = IndexedDb::new();
+        db.open(
+            ORIGIN,
+            "notes",
+            &[("notes", StoreOptions::new().key_path("id").auto_increment())],
+        )
+        .unwrap();
+        db.put(ORIGIN, "notes", "notes", None, "first").unwrap();
+        db.put(ORIGIN, "notes", "notes", Some("custom"), "second")
+            .unwrap();
+        db.open(
+            "https://other.com",
+            "settings",
+            &[("kv", StoreOptions::new())],
+        )
+        .unwrap();
+        db.put("https://other.com", "settings", "kv", Some("theme"), "dark")
+            .unwrap();
+        let path = temp_indexeddb_path("roundtrip");
+        assert_eq!(db.save_to_path(&path).unwrap(), 3);
+        let loaded = IndexedDb::new();
+        assert_eq!(loaded.load_from_path(&path).unwrap(), 3);
+        assert_eq!(loaded.databases(ORIGIN), vec!["notes"]);
+        assert_eq!(loaded.store_names(ORIGIN, "notes").unwrap(), vec!["notes"]);
+        assert_eq!(
+            loaded.entries(ORIGIN, "notes", "notes").unwrap(),
+            vec![
+                ("1".to_string(), "first".to_string()),
+                ("custom".to_string(), "second".to_string()),
+            ]
+        );
+        assert_eq!(
+            loaded
+                .get("https://other.com", "settings", "kv", "theme")
+                .unwrap()
+                .as_deref(),
+            Some("dark")
+        );
+        assert_eq!(
+            loaded.put(ORIGIN, "notes", "notes", None, "third").unwrap(),
+            "2",
+            "auto-increment state persists across the round trip"
+        );
+        let page = Page::parse("<p>hi</p>");
+        page.indexeddb.load_from_path(&path).unwrap();
+        assert_eq!(
+            page.save_indexeddb(&path).unwrap(),
+            3,
+            "page helpers save and load IndexedDB"
+        );
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn corrupt_indexeddb_files_are_rejected_without_touching_state() {
+        let db = IndexedDb::new();
+        db.open(ORIGIN, "app", &[("kv", StoreOptions::new())])
+            .unwrap();
+        db.put(ORIGIN, "app", "kv", Some("theme"), "dark")
+            .unwrap();
+        let path = temp_indexeddb_path("bad");
+        std::fs::write(&path, b"not an indexeddb file").unwrap();
+        let error = db.load_from_path(&path).unwrap_err();
+        assert_eq!(error.kind(), std::io::ErrorKind::InvalidData);
+        assert_eq!(
+            db.get(ORIGIN, "app", "kv", "theme").unwrap().as_deref(),
+            Some("dark"),
+            "a failed load keeps existing records"
+        );
+        let valid = temp_indexeddb_path("truncated");
+        db.save_to_path(&valid).unwrap();
+        let mut bytes = std::fs::read(&valid).unwrap();
+        bytes.truncate(bytes.len() - 1);
+        std::fs::write(&valid, bytes).unwrap();
+        let error = db.load_from_path(&valid).unwrap_err();
+        assert_eq!(error.kind(), std::io::ErrorKind::InvalidData);
+        assert_eq!(
+            db.get(ORIGIN, "app", "kv", "theme").unwrap().as_deref(),
+            Some("dark")
+        );
+        let _ = std::fs::remove_file(&path);
+        let _ = std::fs::remove_file(&valid);
     }
 }

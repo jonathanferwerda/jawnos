@@ -149,6 +149,59 @@ pub fn url_path(url: &str) -> String {
     }
 }
 
+/// True for a public suffix that must not be accepted as a cookie `Domain`
+/// attribute: every single-label name (a TLD) plus a built-in subset of common
+/// multi-label public suffixes. This is a pragmatic backstop until the full
+/// Public Suffix List ships with the engine.
+const PUBLIC_SUFFIXES: &[&str] = &[
+    "ac.jp",
+    "ac.nz",
+    "ac.uk",
+    "amazonaws.com",
+    "appspot.com",
+    "azurewebsites.net",
+    "blogspot.com",
+    "cloudfront.net",
+    "co.il",
+    "co.in",
+    "co.jp",
+    "co.kr",
+    "co.nz",
+    "co.uk",
+    "co.za",
+    "com.au",
+    "com.br",
+    "com.cn",
+    "com.hk",
+    "com.mx",
+    "com.sg",
+    "com.tr",
+    "firebaseapp.com",
+    "github.io",
+    "gitlab.io",
+    "gov.uk",
+    "herokuapp.com",
+    "ne.jp",
+    "net.au",
+    "net.nz",
+    "org.au",
+    "org.nz",
+    "org.uk",
+    "pages.dev",
+    "web.app",
+    "workers.dev",
+];
+
+/// True when `domain` is a public suffix (a single-label TLD or a known
+/// multi-label suffix) and therefore cannot be a cookie Domain attribute.
+pub fn is_public_suffix(domain: &str) -> bool {
+    let domain = domain.trim().trim_start_matches('.').to_ascii_lowercase();
+    if domain.is_empty() {
+        return true;
+    }
+    !domain.contains('.') || PUBLIC_SUFFIXES.contains(&domain.as_str())
+}
+
 fn domain_matches(host: &str, domain: &str) -> bool {
     if host == domain {
         return true;
@@ -485,14 +538,12 @@ impl CookieJar {
         let http_only = from_http && http_only;
         let (host_only, domain) = match domain_attr {
             Some(domain) => {
-                // Minimal public-suffix backstop: a single-label Domain is a
-                // TLD (e.g. "com"); accepting it would hand the cookie to every
-                // host in that TLD. Browsers use the Public Suffix List; until
-                // the engine ships one, refuse single-label domains. Multi-label
-                // public suffixes (co.uk, ...) still await the PSL.
-                if !domain.contains('.') {
+                // Refuse public suffixes (a TLD such as "com" or a multi-label
+                // suffix such as "co.uk") as a Domain attribute, so a cookie
+                // cannot become a supercookie for an entire public suffix.
+                if is_public_suffix(&domain) {
                     return Err(CookieError::InvalidCookie(format!(
-                        "refusing cookie for top-level domain {domain:?}"
+                        "refusing cookie for public suffix {domain:?}"
                     )));
                 }
                 if !domain_matches(&origin.host, &domain) {
@@ -1682,12 +1733,39 @@ mod tests {
     fn refuses_a_single_label_domain_attribute() {
         let jar = CookieJar::new();
         // A TLD Domain would make the cookie a supercookie for every .com host.
+        assert!(is_public_suffix("com"));
         assert!(matches!(
             jar.store_set_cookie("https://evil.com/", "x=1; Domain=com", 0),
             Err(CookieError::InvalidCookie(_))
         ));
         // The parent domain itself is still allowed.
         jar.store_set_cookie("https://example.com/", "x=1; Domain=example.com", 0)
+            .unwrap();
+    }
+
+    #[test]
+    fn refuses_a_multi_label_public_suffix_domain_attribute() {
+        let jar = CookieJar::new();
+        assert!(is_public_suffix("co.uk"));
+        assert!(is_public_suffix("github.io"));
+        assert!(!is_public_suffix("example.co.uk"));
+        // A public-suffix Domain would hand the cookie to every host under it.
+        assert!(matches!(
+            jar.store_set_cookie("https://evil.co.uk/", "x=1; Domain=co.uk", 0),
+            Err(CookieError::InvalidCookie(_))
+        ));
+        assert!(matches!(
+            jar.store_set_cookie("https://evil.github.io/", "x=1; Domain=github.io", 0),
+            Err(CookieError::InvalidCookie(_))
+        ));
+        // The registrable parent domain and host-only cookies still work.
+        jar.store_set_cookie(
+            "https://app.example.co.uk/",
+            "x=1; Domain=example.co.uk",
+            0,
+        )
+        .unwrap();
+        jar.store_set_cookie("https://foo.co.uk/", "host=1; Path=/", 0)
             .unwrap();
     }
 

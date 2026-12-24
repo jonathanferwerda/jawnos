@@ -461,6 +461,21 @@ is green; their builds are comparisons, not the base.
    module scripts through it; `src/dom_bindings.rs` adds policy-gated `on*`
    inline handlers (`__jawn_dom_inline_handler(s)`, invokeInline hook). Dynamic
    `import()`, live bindings and full export syntax remain.
+   **A5 service-worker guard landed 2026-12-23:** `src/service_worker.rs` adds
+   a default-deny `ServiceWorkerGuard` (origin allowlist, same-origin script and
+   scope, scope capped to the script directory, attempt log) with the
+   `__jawn_sw_*` host functions and `navigator.serviceWorker` shim, wired into
+   `Page::service_workers` and `run_scripts_for_url*`.
+   **A5 IndexedDB persistence landed 2026-12-23:** `IndexedDb::save_to_path`/
+   `load_from_path` persist origins, stores, options and records atomically and
+   refuse malformed files; `Page::save_indexeddb`/`load_indexeddb` expose it.
+   **A5 public-suffix cookie protection landed 2026-12-23:** `is_public_suffix`
+   rejects single-label TLDs and common multi-label public suffixes as cookie
+   `Domain` attributes (`co.uk`, `github.io`, ...).
+   **A5 download history persistence landed 2026-12-23:**
+   `DownloadManager::save_to_path`/`load_from_path` persist download history
+   atomically and refuse malformed files; `Page::save_downloads`/`load_downloads`
+   expose it.
 2. **Next own slices.** House UI protocol screens for the Manager's own apps
    (**started 2026-12-23:** the generic Manager `UiState` stream route and line
    transport landed with Clock as the first protocol screen, the

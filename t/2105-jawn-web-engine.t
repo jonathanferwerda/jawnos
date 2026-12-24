@@ -283,6 +283,26 @@ like(read_file("$crate/src/modules.rs"), qr/pub fn run_entry_module/,
 	'and evaluates a module graph');
 like(read_file("$crate/src/dom_bindings.rs"), qr/install_dom_host_functions_with_policy/,
 	'DOM bindings gate inline handlers by the script policy');
+like(read_file("$crate/src/service_worker.rs"), qr/pub struct ServiceWorkerGuard/,
+	'the service-worker guard is present');
+like(read_file("$crate/src/service_worker.rs"), qr/pub const SERVICE_WORKER_SHIM_JS/,
+	'with a navigator.serviceWorker shim');
+like(read_file("$crate/src/lib.rs"), qr/pub fn install_service_worker_host_functions/,
+	'and page service-worker wiring');
+like(read_file("$crate/src/indexeddb.rs"), qr/pub fn save_to_path/,
+	'IndexedDB persists to disk');
+like(read_file("$crate/src/indexeddb.rs"), qr/pub fn load_from_path/,
+	'and loads back');
+like(read_file("$crate/src/lib.rs"), qr/pub fn save_indexeddb/,
+	'with page IndexedDB persistence helpers');
+like(read_file("$crate/src/storage.rs"), qr/pub fn is_public_suffix/,
+	'public suffixes are refused as cookie domains');
+like(read_file("$crate/src/lib.rs"), qr/is_public_suffix,/,
+	'and exported');
+like(read_file("$crate/src/download.rs"), qr/pub fn save_to_path/,
+	'download history persists to disk');
+like(read_file("$crate/src/lib.rs"), qr/pub fn save_downloads/,
+	'with page download persistence helpers');
 
 my $doc = read_file("$root/docs/compositor-backed-engine.md");
 unlike($doc, qr/Write a full browser engine from scratch/,
@@ -352,6 +372,14 @@ like($doc, qr/A5 downloads landed 2026-12-23/,
 	'and records the download manager slice');
 like($doc, qr/A5 IndexedDB core landed 2026-12-23/,
 	'and records the IndexedDB core slice');
+like($doc, qr/A5 service-worker guard landed 2026-12-23/,
+	'and records the service-worker guard');
+like($doc, qr/A5 IndexedDB persistence landed 2026-12-23/,
+	'and records IndexedDB persistence');
+like($doc, qr/A5 public-suffix cookie protection landed 2026-12-23/,
+	'and records public-suffix cookie protection');
+like($doc, qr/A5 download history persistence landed 2026-12-23/,
+	'and records download history persistence');
 like($doc, qr/A2 DOM follow-up started 2026-12-23/,
 	'and its follow-up slice');
 like($doc, qr/A2 selectors and observers started 2026-12-23/,
@@ -464,6 +492,18 @@ like(read_file("$root/docs/engine-a-compatibility.md"),
 like(read_file("$root/docs/engine-a-compatibility.md"),
 	qr/A5 IndexedDB core landed 2026-12-23/,
 	'and its IndexedDB core slice');
+like(read_file("$root/docs/engine-a-compatibility.md"),
+	qr/A5 service-worker guard landed 2026-12-23/,
+	'and records the service-worker guard');
+like(read_file("$root/docs/engine-a-compatibility.md"),
+	qr/A5 IndexedDB persistence landed 2026-12-23/,
+	'and records IndexedDB persistence');
+like(read_file("$root/docs/engine-a-compatibility.md"),
+	qr/A5 public-suffix cookie protection landed 2026-12-23/,
+	'and records public-suffix cookie protection');
+like(read_file("$root/docs/engine-a-compatibility.md"),
+	qr/A5 download history persistence landed 2026-12-23/,
+	'and records download history persistence');
 like(read_file("$root/docs/engine-a-compatibility.md"),
 	qr/Single-line flexbox landed 2026-12-23/,
 	'and records the flexbox slice');
@@ -861,6 +901,16 @@ SKIP: {
 		'the module failure containment test ran');
 	like($out, qr/inline_handler_policy_and_attribute_lookup_follow_the_install_flag/,
 		'the inline-handler policy test ran');
+	like($out, qr/service_worker_guard_refuses_untrusted_origin_and_records_attempt/,
+		'the service-worker guard test ran');
+	like($out, qr/run_scripts_for_url_installs_the_service_worker_guard/,
+		'the page service-worker wiring test ran');
+	like($out, qr/indexeddb_persists_to_disk_and_loads_back/,
+		'the IndexedDB persistence test ran');
+	like($out, qr/refuses_a_multi_label_public_suffix_domain_attribute/,
+		'the public-suffix cookie test ran');
+	like($out, qr/downloads_persist_to_disk_and_load_back/,
+		'the download history persistence test ran');
 }
 
 SKIP: {

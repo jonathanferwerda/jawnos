@@ -13,8 +13,13 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::net::HttpResponse;
+
+const DOWNLOAD_MAGIC: &[u8] = b"JWDL1";
+const MAX_DOWNLOAD_FILE_BYTES: usize = 64 * 1024 * 1024;
+const MAX_DOWNLOAD_COUNT: usize = 100_000;
 
 /// Identifier of one recorded download.
 pub type DownloadId = u64;
@@ -157,6 +162,177 @@ impl DownloadManager {
         fs::write(&path, &download.bytes)?;
         Ok(path)
     }
+
+    /// Persist the download history to `path` atomically (versioned binary
+    /// format, temp file + rename); returns the download count.
+    pub fn save_to_path(&self, path: impl AsRef<Path>) -> io::Result<usize> {
+        let (out, count) = {
+            let state = self.lock();
+            encode_downloads(&state)
+        };
+        let path = path.as_ref();
+        if let Some(parent) = path.parent() {
+            if !parent.as_os_str().is_empty() {
+                fs::create_dir_all(parent)?;
+            }
+        }
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|elapsed| elapsed.as_nanos())
+            .unwrap_or(0);
+        let file_name = path
+            .file_name()
+            .map(|name| name.to_string_lossy().into_owned())
+            .unwrap_or_else(|| "downloads".to_string());
+        let temp = path.with_file_name(format!(
+            ".{file_name}.{}.{nanos}.tmp",
+            std::process::id()
+        ));
+        if let Err(error) = fs::write(&temp, &out) {
+            let _ = fs::remove_file(&temp);
+            return Err(error);
+        }
+        if let Err(error) = fs::rename(&temp, path) {
+            let _ = fs::remove_file(&temp);
+            return Err(error);
+        }
+        Ok(count)
+    }
+
+    /// Replace the live download history with the file at `path`; a malformed
+    /// or truncated file returns `InvalidData` without touching current entries.
+    pub fn load_from_path(&self, path: impl AsRef<Path>) -> io::Result<usize> {
+        let bytes = fs::read(path)?;
+        if bytes.len() > MAX_DOWNLOAD_FILE_BYTES {
+            return Err(invalid_data("download file is too large"));
+        }
+        let loaded = decode_downloads(&bytes)?;
+        let count = loaded.downloads.len();
+        *self.lock() = loaded;
+        Ok(count)
+    }
+}
+
+fn invalid_data(message: &str) -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidData, message)
+}
+
+fn write_u32(out: &mut Vec<u8>, value: u32) {
+    out.extend_from_slice(&value.to_le_bytes());
+}
+
+fn write_u64(out: &mut Vec<u8>, value: u64) {
+    out.extend_from_slice(&value.to_le_bytes());
+}
+
+fn write_str(out: &mut Vec<u8>, value: &str) {
+    write_u32(out, value.len() as u32);
+    out.extend_from_slice(value.as_bytes());
+}
+
+fn encode_downloads(state: &DownloadState) -> (Vec<u8>, usize) {
+    let mut out = Vec::new();
+    out.extend_from_slice(DOWNLOAD_MAGIC);
+    write_u64(&mut out, state.next_id);
+    write_u32(&mut out, state.downloads.len() as u32);
+    for download in &state.downloads {
+        write_u64(&mut out, download.id);
+        write_str(&mut out, &download.url);
+        write_str(&mut out, &download.filename);
+        write_str(&mut out, &download.content_type);
+        out.push(if download.attachment { 1 } else { 0 });
+        write_u32(&mut out, download.bytes.len() as u32);
+        out.extend_from_slice(&download.bytes);
+    }
+    (out, state.downloads.len())
+}
+
+struct DownloadReader<'a> {
+    bytes: &'a [u8],
+    pos: usize,
+}
+
+impl<'a> DownloadReader<'a> {
+    fn take(&mut self, length: usize) -> io::Result<&'a [u8]> {
+        if self
+            .pos
+            .checked_add(length)
+            .map_or(true, |end| end > self.bytes.len())
+        {
+            return Err(invalid_data("download file is truncated"));
+        }
+        let slice = &self.bytes[self.pos..self.pos + length];
+        self.pos += length;
+        Ok(slice)
+    }
+
+    fn u8(&mut self) -> io::Result<u8> {
+        Ok(self.take(1)?[0])
+    }
+
+    fn u32(&mut self) -> io::Result<u32> {
+        let bytes = self.take(4)?;
+        Ok(u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]))
+    }
+
+    fn u64(&mut self) -> io::Result<u64> {
+        let bytes = self.take(8)?;
+        Ok(u64::from_le_bytes([
+            bytes[0], bytes[1], bytes[2], bytes[3], bytes[4], bytes[5], bytes[6], bytes[7],
+        ]))
+    }
+
+    fn string(&mut self) -> io::Result<String> {
+        let length = self.u32()? as usize;
+        let bytes = self.take(length)?;
+        String::from_utf8(bytes.to_vec()).map_err(|_| invalid_data("download string is not UTF-8"))
+    }
+}
+
+fn decode_downloads(bytes: &[u8]) -> io::Result<DownloadState> {
+    if !bytes.starts_with(DOWNLOAD_MAGIC) {
+        return Err(invalid_data("download file has the wrong magic"));
+    }
+    let mut reader = DownloadReader {
+        bytes: &bytes[DOWNLOAD_MAGIC.len()..],
+        pos: 0,
+    };
+    let next_id = reader.u64()?;
+    let count = reader.u32()? as usize;
+    if count > MAX_DOWNLOAD_COUNT {
+        return Err(invalid_data("download file count is too large"));
+    }
+    let mut downloads = Vec::with_capacity(count.min(1024));
+    let mut max_id: DownloadId = 0;
+    for _ in 0..count {
+        let id = reader.u64()?;
+        let url = reader.string()?;
+        let filename = reader.string()?;
+        let content_type = reader.string()?;
+        let attachment = match reader.u8()? {
+            0 => false,
+            1 => true,
+            _ => return Err(invalid_data("download attachment flag is invalid")),
+        };
+        let length = reader.u32()? as usize;
+        let body = reader.take(length)?.to_vec();
+        max_id = max_id.max(id);
+        downloads.push(Download {
+            id,
+            url,
+            filename,
+            content_type,
+            bytes: body,
+            attachment,
+        });
+    }
+    if reader.pos != reader.bytes.len() {
+        return Err(invalid_data("download file has trailing bytes"));
+    }
+    Ok(DownloadState {
+        next_id: next_id.max(max_id.saturating_add(1)).max(1),
+        downloads,
+    })
 }
 
 /// True when the response carries `Content-Disposition: attachment`.
@@ -485,5 +661,71 @@ mod tests {
             "https://example.com/other.txt",
             &response("https://example.com/other.txt", &[], b"x"),
         ), id + 1);
+    }
+
+    #[test]
+    fn downloads_persist_to_disk_and_load_back() {
+        let manager = DownloadManager::new();
+        let attachment = response(
+            "https://example.com/report.pdf",
+            &[
+                ("content-disposition", "attachment; filename=\"report.pdf\""),
+                ("content-type", "application/pdf"),
+            ],
+            b"PDF-BYTES",
+        );
+        let inline = response(
+            "https://example.com/page.html",
+            &[("content-type", "text/html")],
+            b"<p>hi</p>",
+        );
+        let first = manager.record("https://example.com/report.pdf", &attachment);
+        let second = manager.record("https://example.com/page.html", &inline);
+        let path = temp_dir("history").join("downloads.bin");
+        assert_eq!(manager.save_to_path(&path).unwrap(), 2);
+        let loaded = DownloadManager::new();
+        assert_eq!(loaded.load_from_path(&path).unwrap(), 2);
+        assert_eq!(loaded.list(), manager.list());
+        assert_eq!(loaded.get(first).unwrap().bytes, b"PDF-BYTES");
+        assert!(loaded.get(first).unwrap().attachment);
+        assert!(!loaded.get(second).unwrap().attachment);
+        assert_eq!(
+            loaded.record("https://example.com/next.txt", &inline),
+            second + 1,
+            "ids continue after the loaded history"
+        );
+        let page = Page::parse("<p>hi</p>");
+        page.load_downloads(&path).unwrap();
+        assert_eq!(page.save_downloads(&path).unwrap(), 2);
+        let _ = std::fs::remove_file(&path);
+        if let Some(parent) = path.parent() {
+            let _ = std::fs::remove_dir_all(parent);
+        }
+    }
+
+    #[test]
+    fn corrupt_download_files_are_rejected_without_touching_state() {
+        let manager = DownloadManager::new();
+        let download = response("https://example.com/a.txt", &[], b"keep");
+        manager.record("https://example.com/a.txt", &download);
+        let path = temp_dir("bad-history").join("downloads.bin");
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, b"not a download file").unwrap();
+        let error = manager.load_from_path(&path).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::InvalidData);
+        assert_eq!(manager.len(), 1, "a failed load keeps existing downloads");
+        assert_eq!(manager.get(1).unwrap().bytes, b"keep");
+        let valid = temp_dir("truncated-history").join("downloads.bin");
+        manager.save_to_path(&valid).unwrap();
+        let mut bytes = std::fs::read(&valid).unwrap();
+        bytes.truncate(bytes.len() - 1);
+        std::fs::write(&valid, bytes).unwrap();
+        let error = manager.load_from_path(&valid).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::InvalidData);
+        assert_eq!(manager.get(1).unwrap().bytes, b"keep");
+        let _ = std::fs::remove_file(&path);
+        let _ = std::fs::remove_file(&valid);
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
+        let _ = std::fs::remove_dir_all(valid.parent().unwrap());
     }
 }

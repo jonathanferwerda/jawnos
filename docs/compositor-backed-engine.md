@@ -1470,6 +1470,46 @@ channel) remain.
   and the dispatch hook runs `on*` attributes only when
   `ScriptPolicy::allow_inline_handlers` is set. Dynamic `import()`, live
   bindings and full export syntax remain.
+- **A5 service-worker guard landed 2026-12-23:** `src/service_worker.rs` adds a
+  default-deny `ServiceWorkerGuard`: an origin allowlist, same-origin script and
+  scope checks, a scope capped to the script's directory, registration storage
+  and an attempt log; `__jawn_sw_*` host functions and
+  `SERVICE_WORKER_SHIM_JS` install promise-based `navigator.serviceWorker`
+  (`register`/`getRegistration`/`getRegistrations`/`unregister`). `Page` owns
+  `service_workers` and `run_scripts_for_url*` installs the guard. Tests: the
+  crate's service-worker tests
+  (`service_worker_guard_refuses_untrusted_origin_and_records_attempt`,
+  `service_worker_guard_enforces_same_origin_and_scope_below`,
+  `service_worker_host_functions_cross_the_runtime_seam`,
+  `run_scripts_for_url_installs_the_service_worker_guard`) and
+  `t/2105-jawn-web-engine.t`.
+- **A5 IndexedDB persistence landed 2026-12-23:** `src/indexeddb.rs` adds
+  `IndexedDb::save_to_path`/`load_from_path` (versioned length-prefixed binary
+  format written atomically through a temp file and rename), persisting origins,
+  databases, store options, auto-increment state and records; malformed,
+  truncated or oversized files are refused with `InvalidData` without touching
+  the live store. `Page::save_indexeddb`/`load_indexeddb` expose it to the
+  host. Tests: the crate's indexeddb tests
+  (`indexeddb_persists_to_disk_and_loads_back`,
+  `corrupt_indexeddb_files_are_rejected_without_touching_state`) and
+  `t/2105-jawn-web-engine.t`.
+- **A5 public-suffix cookie protection landed 2026-12-23:** `src/storage.rs`
+  adds `is_public_suffix` with a built-in subset of common multi-label public
+  suffixes beside single-label TLDs; `CookieJar::store_set_cookie` refuses any
+  public-suffix `Domain` attribute (`com`, `co.uk`, `github.io`, ...), while
+  registrable parent domains and host-only cookies still work. Tests: the
+  crate's storage tests (`refuses_a_single_label_domain_attribute`,
+  `refuses_a_multi_label_public_suffix_domain_attribute`) and
+  `t/2105-jawn-web-engine.t`.
+- **A5 download history persistence landed 2026-12-23:** `src/download.rs` adds
+  `DownloadManager::save_to_path`/`load_from_path` (versioned binary format,
+  atomic temp file + rename) persisting ids, URLs, safe filenames, content
+  types, attachment flags and bytes; malformed, truncated or oversized files
+  are refused with `InvalidData` without touching the live history.
+  `Page::save_downloads`/`load_downloads` expose both. Tests: the crate's
+  download tests (`downloads_persist_to_disk_and_load_back`,
+  `corrupt_download_files_are_rejected_without_touching_state`) and
+  `t/2105-jawn-web-engine.t`.
 - Next slices: finishing the protocol screen platform (remaining app ports),
   the remaining A4 items (script watchdog/instruction budget,
   unhandled-rejection console, layout-visible
