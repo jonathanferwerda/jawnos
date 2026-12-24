@@ -117,6 +117,15 @@ Firewall: UFW allows `3478/udp`, `3478/tcp` and `49160:49260/udp`. If the OVH
 network firewall is enabled it must allow the same; UFW alone is not enough
 behind it.
 
+`443/tcp` is **rate limited at the edge** since 2026-12-23: the broad
+`ufw allow 443/tcp` rule (v4 and v6) was replaced with `ufw limit 443/tcp`,
+which drops new TCP connections from one source after more than 6 in 30 s. The
+API and the signaling WebSocket are long-lived and infrequent, so house traffic
+is unaffected; `443/udp` (QUIC), the `8022/tcp` admin SSH rule locked to the
+admin `/24`, and the TURN/SFU media ports were left untouched. Rollback:
+`yes | ufw delete limit 443/tcp && yes | ufw allow 443/tcp` restores the original
+open v4+v6 allow.
+
 ### Media (SFU)
 
 LiveKit 1.13.11 is the switch's SFU, added after the adapter landed in
@@ -625,10 +634,10 @@ and TCP.
   tarball younger than 14 days. `Persistent=true` catches a missed 04:20 on the
   next boot, but a laptop lost or offline past the window is a real gap. Add a
   second destination before treating the data as durable.
-- **No rate limiting.** The upstream README says "TLS, rate limiting, metrics —
+- **Edge UFW rate limit added 2026-12-23** (`ufw limit 443/tcp`, new-connection throttle; see the firewall section). The upstream README still notes "TLS, rate limiting, metrics —
   not yet (run behind a proxy)". Caddy terminates TLS and routes, but this
   Caddyfile has no rate limit; signatures and nonces stop forgery and replay, not
-  volume. Add an edge limit if abusive traffic appears.
+  volume. The UFW edge limit is the first throttle; a per-request app/Caddy limit and the debug log level below remain the deeper fix.
 - **Debug request logging.** `lib/junderground/router.ex:23` is
   `plug(Plug.Logger, log: :debug)`. Every path and status goes to the journal;
   bodies and signatures do not. Paths include handles and admin routes. Lower it

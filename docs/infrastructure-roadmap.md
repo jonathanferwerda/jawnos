@@ -627,7 +627,8 @@ longer the control URL; it serves the switch. The items below record the 2026-11
 - [x] **Backups:** `junderground-backup.timer` stages a tarball of `/var/lib/junderground`
       (six DETS tables plus `server.key`) at 03:20 UTC with 14-day retention; the laptop pulls it
       at 04:20. The off-box copy is that one laptop, so it is not yet two independent copies.
-- [ ] **Rate limiting:** the public `/v1/*` endpoint has none, and the service logs every request at
+- [x] **Edge rate limit:** UFW `limit 443/tcp` applied on the VPS 2026-12-23 (>6 new TCP conns/30s per source); `8022` admin SSH (locked to the admin `/24`), `443/udp` QUIC and the TURN/SFU media ports untouched; runbook and rollback in `docs/junderground-vps.md`.
+- [ ] **App-layer rate limit + debug logging:** the public `/v1/*` endpoint still has no per-request limit (the UFW rule is connection-level and coarse), and the service logs every request at
       debug level (`Plug.Logger, log: :debug`).
 - **Exit:** the switch serves the apex, media runs over TURN or the SFU, the data is backed up and
       the endpoint is rate limited. Deploy, data and backup detail: `docs/junderground-vps.md`.

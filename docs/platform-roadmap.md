@@ -54,7 +54,7 @@ Accepted 2026-11-08, unless marked otherwise.
 | D7 | Qt WebEngine stays the default UI engine; WebKitGTK is an opt-in second engine behind the host seam | **amended 2026-12-12** | `docs/webengine-interface.md` §6 as taken: `engine.py` capability registry, probed RTC with a Qt sidecar where a build has none; Ladybird deferred (not embeddable, not packaged). The long-term A-engine direction with B as the current checkpoint is `docs/compositor-backed-engine.md`; Qt stays the default until that engine clears the matrix. |
 | D8 | Keep Perl for this roadmap | **accepted for now** | The Go migration is the alternative if the Windows process model proves too expensive. |
 | D9 | Direct distribution first, not the App Store or Microsoft Store | **accepted 2026-11-11** | The Windows artifact is the project's signed `Setup.exe`, not a Store package; macOS sandbox would block child processes and broad file access. |
-| D10 | **Windows first; macOS (P2) deferred** until a Mac or a macOS CI runner exists | **accepted 2026-11-10** | Windows has a real box (VM200) and carries the process-model risk that P0 named; macOS cannot be measured without hardware or runners, so P2 waits rather than blocking P3. |
+| D10 | **Windows first; macOS deferred** until a Mac or a macOS CI runner exists | **accepted 2026-11-10** | Windows has a real box (VM200) and carries the process-model risk that P0 named; macOS cannot be measured without hardware or runners, so P2 waits rather than blocking P3. |
 
 ## 3. Resolved questions (2026-11-08)
 
@@ -356,29 +356,7 @@ model have already landed (P3, below).
   noise is gone (`Domain/Say.pm`, v0.1.2547) and the TLS PEM pair is normalized to LF (v0.1.2551).
 
 **Exit:** Linux suite green, no behaviour change, and the platform interface is small enough to port.
-Met on Linux. The macOS bodies, and the Windows bodies other than the runner/server/job path, are
-P2/P3.
-
-### P2 — macOS native — DEFERRED (no Mac; resumes when hardware or a macOS runner exists)
-
-**Blocked (2026-11-10):** there is no Mac, and the current CI plan has no macOS runner
-(`docs/platform-go-no-go.md:46-49`), so nothing in this phase can be measured. **Not blocked:**
-the backends can be written and fixture-tested on Linux the way `Process`, `Net` and `Mdns`
-already are; the tree copy, the launchd item and the entitlement list can be prepared; and the
-packaging and signing scripts can be written. Only the acceptance run and notarization need the
-machine.
-
-- Implement the platform modules: `ps`/`sysctl` for processes, `ifconfig`/`route`/`netstat` for the
-  network, `dns-sd` for mDNS, `/dev/cu.*` for serial, CUPS for printing, CoreAudio for audio and
-  volume, CoreBluetooth for BLE, `pbcopy`/`open`/`osascript` for the small surfaces.
-- Package a notarized `.app` with a relocatable Perl 5.40 and the pinned modules; copy the tree to
-  `~/Library/Application Support/JawnOS`; menu bar, LaunchAgent, Sparkle-style updates.
-- Entitlements: Bluetooth, local network, microphone, camera, user-selected files; hardened runtime;
-  sign every dylib.
-- Acceptance: a `device=computer` house on a real Mac, `t/185`, the web UI, BLE, audio, serial,
-  printing and LAN discovery.
-
-**Exit:** the macOS app passes the capability matrix's `Must` rows on real hardware.
+Met on Linux. The Windows bodies other than the runner/server/job path are P3.
 
 ### P3 — Windows native — IN PROGRESS on VM200
 

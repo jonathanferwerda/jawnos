@@ -7,6 +7,8 @@ Moved out of `AGENTS.md` (a per-task reference, not an every-request map).
 
 ## Next up (deferred)
 
+> **Triage 2026-12-23:** the three items below were re-checked against the live claim board and remain open with no active claim or worktree. The board is the live authority — run `perl scripts/agent_claim.pl list` before starting; this is a point-in-time review, not a claim reservation.
+
 - **House key — operational finish (no code left)**: Phase 2 shipped in v0.1.940–v0.1.959. The
   password is login-only (a bootstrap session never resolves the data key), `K_house` is wrapped to
   each device's key, and recovery is the paper code or 3-of-5 Shamir shares — there is no
@@ -51,7 +53,7 @@ Moved out of `AGENTS.md` (a per-task reference, not an every-request map).
   store and twelve app windows on 2026-12-17. `'strict-dynamic'` is deliberately not used:
   `'self'` still admits the same-origin external scripts and the blob worker, only inline
   script needs the nonce, and a route that renders untrusted HTML cannot inherit a nonce it
-  did not ask for. The Table/phone Qt pass and the overlay/worker templates are the
-  remaining verification (the Table was on an older tree when enforcement landed). Out of
+  did not ask for. The phone Qt pass and the overlay/worker templates are the
+  remaining verification. Out of
   scope: `style-src 'unsafe-inline'` (2,124 `style=` attributes, 111 `<style>` blocks) and
   `'unsafe-eval'` (Cesium).

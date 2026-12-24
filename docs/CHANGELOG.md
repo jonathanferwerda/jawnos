@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-24
 
+- v0.1.7102 - docs: deferred roadmap triage, IT Strip/macOS P2 removal, VPS edge rate-limit record
 - v0.1.7101 - compositor: fix resize edge occlusion by higher floating windows
 - v0.1.7100 - engine: jawn-web A5 async IndexedDB API shim
 - v0.1.7099 - engine: jawn-web cookie name prefix rules

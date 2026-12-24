@@ -10,8 +10,7 @@ measured 2026-11-09 at v0.1.2491 (35–36 processes, 899 routes, 335 test files)
 1. **Perl stays the server.** No full rewrite. The measured reasons: regex is a wash, the request
    floor is irrelevant at house volume, the monolith is already split (`Manager.pl` is 24 lines),
    and 335 test files already guard behaviour.
-2. **The Windows/macOS work continues in parallel** (`docs/platform-roadmap.md`). It is active and
-   is not blocked by anything here.
+2. **Windows native is the active platform lane** (`docs/platform-roadmap.md`); macOS is deferred until a Mac or macOS CI runner exists (D10).
 3. **Engine path: B checkpoint now, A long-term.** The web UI stays the fallback while the
    compositor-backed engine is built: B is the native engine spine and one native screen on table,
    laptop and phone; A is JawnOS's own `jawn-web` engine that renders arbitrary HTML/CSS/JS
@@ -63,7 +62,7 @@ navigation applied at most every five seconds.
 |---|---|
 | Perl server | **kept** — no rewrite this season |
 | Full rewrite (Go or Rust) | **deferred**; revisit only on the triggers below |
-| Windows/macOS roadmap | **active** (`docs/platform-roadmap.md`) |
+| Windows roadmap | **active** (`docs/platform-roadmap.md`); macOS deferred on hardware (D10) |
 | Native UI / engine | **B checkpoint now; A long-term** — Rust engine spine in `engine/crates/jawn-ui`; A is JawnOS's own `jawn-web` engine in `engine/crates/jawn-web`; language-neutral seam, see `docs/compositor-backed-engine.md` |
 | OS image (`desktop/mkosi`) | **built**; VM103 runs the installed image (install evidence above); further image work not this season |
 | Prolog/Datalog reasoning layer | **first slice built** — a bounded, stratified Datalog evaluator plus the read-only Health derivation and its shared projection; the Health window renders it, the voice, Guide, associate, peer rail and wrist read it behind their own gates, the Handbook Today ghost line carries the unprompted rest hint, the clothesline rail leads with a per-request Rest? pill, and a greeting-only voice turn carries the hint. See `docs/affect-roadmap.md` |
@@ -99,7 +98,7 @@ or a one-line reason in `scripts/docs_gate_accepted.json`).
 
 | Doc | Status | Read it for |
 |---|---|---|
-| `docs/platform-roadmap.md` | **active** | Windows/macOS native install (current work) |
+| `docs/platform-roadmap.md` | **active** | Windows native install (current work); macOS deferred (D10) |
 | `docs/desktop-wayland.md` | **under way** | the Sway desktop session for the table and laptop: decisions, session shape, native apps and windows, migration order |
 | `docs/compositor-backed-engine.md` | **active** | A web-engine destination, B checkpoint, Rust engine spine, per-window surfaces, slices and CPU targets |
 | `docs/roadmap-handoff.md` | **active** | the remaining feature plan and the multi-user/tenancy design (long; sections listed there) |
@@ -115,7 +114,6 @@ or a one-line reason in `scripts/docs_gate_accepted.json`).
 | `docs/studio-audio-roadmap.md` | **under way** | the native audio engine and the house patchbay |
 | `docs/stage-roadmap.md` | **under way** | the Stage AV console: page, `run_scene`, table-backed stores with delete/tombstone, IR/Sound/network/Yamaha/pin drivers, receiver presets, opt-in engine DSP with next-transport arming and the patchbay master rack, alias; PWM/light cues, lighting engine, shows and other vendors open |
 | `docs/refresh-roadmap.md` | **done — forward floor 0; Sys cadence wired** | how few shipped updates need a page refresh: the metric, the shell floor, the widget/chunk swap, Stages 0–6, the shell-purity gate and the Sys cadence |
-| `docs/it-strip-roadmap.md` | **deferred** | the USB strip idea |
 | `docs/platform-p0.md`, `docs/platform-go-no-go.md` | **historical** | the measured P0 record |
 
 ## Not this season
