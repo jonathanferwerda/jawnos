@@ -72,6 +72,8 @@ like($ide, qr/id="ide_claims"/, 'claims mode renders a claims pane');
 like($ide, qr{include 'apps/intelligence/claim_board'}, 'the claims pane reuses the shared board partial');
 like($ide, qr/data-signature=/, 'the pane carries the board signature for a no-flash first poll');
 like($ide, qr/ideClaimsBoot/, 'the template boots the claims poll in claims mode');
+like($ide, qr/claim_whiteboard/, 'the claims pane styles the whiteboard');
+like($ide, qr/\.wb_col/, 'the whiteboard columns are styled');
 like($ide, qr/data-ide-mode=/, 'the window carries the current mode');
 like($ide, qr/data-ide-folder=/, 'the current folder rides the switch, so the tree is not reset');
 like($ide, qr/hint="Files"/, 'the Files control keeps its on-screen word');

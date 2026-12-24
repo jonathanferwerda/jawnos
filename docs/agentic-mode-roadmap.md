@@ -49,7 +49,8 @@ The visible product, using today's run API.
   navbar.
 - `[x]` Claims mode (the shared claim board) is the IDE's third mode beside Files and Agent;
   the board was removed from the Intelligence app and the relay push nudges an open IDE Claims
-  pane (`ideClaimsPushed`).
+  pane (`ideClaimsPushed`). Its job board is a whiteboard with To do, Ongoing (planning,
+  building, testing) and Completed columns.
 - `[x]` `templates/apps/ide_agent.html.ep`: conversation rail + inline chat.
 - `[x]` `public/js/manager/ide_agent.js`: list, select, hydrate, reattach,
   mode toggle; reuse the `codingChat*` renderers.

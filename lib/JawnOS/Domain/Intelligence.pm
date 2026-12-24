@@ -394,7 +394,7 @@ my $_job_run = sub {
 		delete @ENV{qw(GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_COMMON_DIR)};
 		$ENV{'GIT_DIR'} = $repo->{'common'};
 		$ENV{'GIT_WORK_TREE'} = $repo->{'root'};
-		$pid = eval { open3($in, $out, $err, $^X, $script, 'list', '--json') };
+		$pid = eval { open3($in, $out, $err, $^X, $script, 'list', '--all', '--json') };
 	}
 	return undef unless $pid;
 	close $in;
@@ -552,8 +552,16 @@ my $_claim_view = sub {
 			parent_id => $_claim_text->($j->{'parent_id'}),
 			claim_id => $_claim_text->($j->{'claim_id'}),
 			claimed_by => $_claim_text->($j->{'claimed_by'}),
+			completed_by => $_claim_text->($j->{'completed_by'}),
 		};
 	}
+	# The whiteboard shows every active job and the newest completed ones; an
+	# unbounded done history would bloat the live board's payload and signature.
+	my @active_jobs = grep { ($_->{'status'} // 'open') ne 'done' } @jobs;
+	my @done_jobs   = reverse
+		grep { ($_->{'status'} // '') eq 'done' } @jobs;
+	@done_jobs = @done_jobs[0 .. 39] if @done_jobs > 40;
+	@jobs = (@active_jobs, @done_jobs);
 	my $unclaimed = scalar grep { !length ($_->{'claim'} // '') } @worktrees;
 	my $hard = scalar grep { $_->{'kind'} eq 'hard' } @overlaps;
 	my $strip = sub {

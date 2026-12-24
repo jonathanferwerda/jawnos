@@ -281,4 +281,53 @@ like($out, qr/--auto-close requires --parent/, 'usage names parent requirement')
 is($rc, 1, 'missing parent refused');
 like($out, qr/no parent job/, 'missing parent named');
 
+# 13. In-progress phases: take --status, status moves, filters, reopen.
+($rc, $out) = job_cmd($repo, 'post', '--json', '--title', 'phase walk', '--label', 'job', '--agent', 'agent-a');
+is($rc, 0, 'phase job posted');
+my $phase_job = $JSON->decode($out)->{job};
+my $phid = $phase_job->{id};
+
+($rc, $out) = job_cmd($repo, 'take', '--id', $phid, '--status', 'planning', '--agent', 'agent-a', '--json');
+is($rc, 0, 'take --status planning succeeds');
+is($JSON->decode($out)->{job}{status}, 'planning', 'take sets the planning phase');
+
+($rc, $out) = job_cmd($repo, 'status', '--id', $phid, '--status', 'building', '--agent', 'agent-a', '--json');
+is($rc, 0, 'status moves to building');
+is($JSON->decode($out)->{job}{status}, 'building', 'the building phase is returned');
+is(json_file("$jobs_dir/$phid.json")->{status}, 'building', 'the job file carries the building phase');
+
+($rc, $out) = job_cmd($repo, 'list', '--status', 'building', '--json');
+is($JSON->decode($out)->{count}, 1, 'list --status building finds the job');
+($rc, $out) = job_cmd($repo, 'list', '--status', 'planning', '--json');
+is($JSON->decode($out)->{count}, 0, 'no job is planning now');
+
+($rc, $out) = job_cmd($repo, 'status', '--id', $phid, '--status', 'testing', '--agent', 'agent-a');
+is($rc, 0, 'status moves to testing');
+like($out, qr/status -> testing/, 'status prints the new phase');
+
+($rc, $out) = job_cmd($repo, 'status', '--id', $phid, '--status', 'done', '--agent', 'agent-a');
+is($rc, 2, 'status cannot finish a job');
+like($out, qr/use complete/, 'the refusal points at complete');
+
+($rc, $out) = job_cmd($repo, 'take', '--id', $phid, '--status', 'done', '--agent', 'agent-a');
+is($rc, 2, 'take --status done is refused');
+like($out, qr/take --status must be/, 'take names the in-progress phases');
+
+($rc, $out) = job_cmd($repo, 'status', '--id', $phid, '--status', 'open', '--agent', 'agent-a');
+is($rc, 0, 'status moves a job back to open');
+my $reopened_open = json_file("$jobs_dir/$phid.json");
+is($reopened_open->{status}, 'open', 'the job is back in the backlog');
+ok(!defined $reopened_open->{claimed_by}, 'leaving in-progress clears the claimant');
+
+($rc, $out) = job_cmd($repo, 'complete', '--id', $phid, '--agent', 'agent-a');
+is($rc, 0, 'the phase job completes');
+($rc, $out) = job_cmd($repo, 'status', '--id', $phid, '--status', 'building', '--agent', 'agent-a');
+is($rc, 1, 'a done job cannot move to an in-progress phase');
+like($out, qr/done; reopen it with --status open first/, 'the refusal explains how to reopen');
+($rc, $out) = job_cmd($repo, 'status', '--id', $phid, '--status', 'open', '--agent', 'agent-a');
+is($rc, 0, 'a done job can be reopened to open');
+my $reopened = json_file("$jobs_dir/$phid.json");
+is($reopened->{status}, 'open', 'reopened job is open');
+ok(!defined $reopened->{completed_by}, 'reopening clears the completed fields');
+
 done_testing;

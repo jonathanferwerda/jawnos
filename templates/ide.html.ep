@@ -189,7 +189,20 @@
 	#ide_claims .claim_stale .intelligence_sub { margin-bottom:4px; }
 	#ide_claims .intelligence_list { list-style:none; margin:0; padding:0; display:flex; flex-direction:column; gap:4px; }
 	#ide_claims .intelligence_list li { font-size:13px; padding:4px 8px; border:1px solid var(--line); border-radius:8px; background:var(--panel-2, var(--panel)); overflow-wrap:anywhere; }
-	#ide_claims .claim_jobs .claim_job_status { font-size:11px; padding:1px 7px; border-radius:999px; border:1px solid var(--line); margin-left:6px; }
+	#ide_claims .claim_job_status { font-size:11px; padding:1px 7px; border-radius:999px; border:1px solid var(--line); background:var(--panel); white-space:nowrap; }
+	#ide_claims .claim_job_status_claimed, #ide_claims .claim_job_status_planning, #ide_claims .claim_job_status_building, #ide_claims .claim_job_status_testing { border-color:var(--accent, #3b7ddd); }
+	#ide_claims .claim_job_status_done { opacity:.7; }
+	#ide_claims .claim_whiteboard { display:grid; grid-template-columns:repeat(auto-fit, minmax(210px, 1fr)); gap:12px; align-items:start; margin-top:8px; }
+	#ide_claims .wb_col { display:flex; flex-direction:column; gap:8px; min-width:0; padding:8px; border:1px solid var(--line); border-radius:10px; background:var(--panel-2, var(--panel)); }
+	#ide_claims .wb_col_head { display:flex; align-items:center; justify-content:space-between; font-weight:600; font-size:13px; }
+	#ide_claims .wb_count { font-variant-numeric:tabular-nums; opacity:.7; font-weight:normal; }
+	#ide_claims .wb_empty { font-size:12px; opacity:.55; padding:2px 2px 4px; }
+	#ide_claims .wb_card { display:flex; flex-direction:column; gap:5px; padding:8px 10px; border:1px solid var(--line); border-left:3px solid var(--line); border-radius:8px; background:var(--panel); min-width:0; }
+	#ide_claims .wb_col_ongoing .wb_card { border-left-color:var(--accent, #3b7ddd); }
+	#ide_claims .wb_col_done .wb_card { opacity:.82; }
+	#ide_claims .wb_card_head { display:flex; align-items:baseline; justify-content:space-between; gap:8px; }
+	#ide_claims .wb_id { font-family:monospace; font-size:11.5px; opacity:.7; }
+	#ide_claims .wb_title { font-size:13.5px; overflow-wrap:anywhere; }
 </style>
 
 <div id="ide" class="theme_surface ide_root" data-ide-mode="<%= $ide_mode %>" data-ide-sidebar="open" data-ide-folder="<%= $settings->{'folder_selector'} %>" style="background-color:<%= $background_colour || 'var(--panel)' %>;">

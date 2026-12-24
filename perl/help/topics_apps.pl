@@ -380,7 +380,7 @@ $topic{'ide'} = {
 		],
 		steps => [
 			'Choose Files for the project tree and editor, Agent for the conversation rail and the inline chat, or Claims for the shared claim board.',
-			'Claims shows the live claim board: active agents and their goals, worktrees and branches, and overlap or stale warnings; it refreshes itself while the tab is open.',
+			'Claims shows the work whiteboard and the live claim board: jobs as cards in To do, Ongoing (planning, building, testing) and Completed columns, plus active agents and their goals, worktrees and branches, and overlap or stale warnings; it refreshes itself while the tab is open.',
 			'Press Detach to stay on the build this window loaded while you review; a script change waits as the update note. Press it again to follow new builds.',
 			'Open the IDE and choose a file from the project tree; unfold a folder to see what is in it.',
 			'Edit with syntax colouring and the code helpers.',

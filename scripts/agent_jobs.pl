@@ -3,7 +3,7 @@
 #
 # Jobs are the backlog layer beside ephemeral worktree claims. A claim answers
 # "who is editing this checkout right now"; a job answers "what needs doing,
-# what label does it carry, and is it open, claimed or done". Jobs persist in
+# what label does it carry, and is it open, in progress or done". Jobs persist in
 # <git-common-dir>/agent-claims/jobs/ and are never removed by claim release or
 # TTL pruning. Agents post bugs, risks, gaps, caveats and future work, take a
 # job when they start it, link it to the active claim, and mark it completed
@@ -86,8 +86,9 @@ my ($root, $common) = repo();
 if    ($cmd eq 'post')               { cmd_post($root, $common) }
 elsif ($cmd eq 'list' || $cmd eq 'jobs') { cmd_list($root, $common) }
 elsif ($cmd eq 'take')               { cmd_take($root, $common) }
+elsif ($cmd eq 'status')             { cmd_status($root, $common) }
 elsif ($cmd eq 'complete' || $cmd eq 'done') { cmd_complete($root, $common) }
-else { fail(2, "unknown command '$cmd' (want post, list, jobs, take or complete)") }
+else { fail(2, "unknown command '$cmd' (want post, list, jobs, take, status or complete)") }
 
 sub usage {
 	my ($code) = @_;
@@ -99,17 +100,21 @@ agent_jobs.pl - persistent jobs/issues on the shared claim board
                                     [--label bug,critical] [--label gap]
                                     [--paths a,b,c] [--task slug] [--agent ID]
                                     [--parent JOB_ID] [--auto-close] [--json]
-  perl scripts/agent_jobs.pl list [--status active|open|claimed|done|all]
+  perl scripts/agent_jobs.pl list [--status active|open|claimed|planning|building|testing|done|all]
                                     [--label NAME] [--id N] [--all] [--json]
   perl scripts/agent_jobs.pl jobs [same filters as list]
-  perl scripts/agent_jobs.pl take --id N [--claim CLAIM_ID] [--agent ID] [--json]
+  perl scripts/agent_jobs.pl take --id N [--claim CLAIM_ID] [--status planning|building|testing]
+                                     [--agent ID] [--json]
   perl scripts/agent_jobs.pl complete --id N [--agent ID] [--json]
+  perl scripts/agent_jobs.pl status --id N --status open|claimed|planning|building|testing
+                                     [--agent ID] [--json]
 
 Jobs are stored in <git-common-dir>/agent-claims/jobs/, beside the ephemeral
 claim files. Claims still answer who is editing which paths; jobs answer what
-needs doing, what it is labelled, and whether it is open, claimed or done.
+needs doing, what it is labelled, and whether it is open, in progress (claimed,
+planning, building or testing) or done.
 Labels are free-form. Common labels: bug, critical, risk, gap, caveat, job,
-roadmap, follow-up. list defaults to active jobs (open and claimed); --all or
+roadmap, follow-up. list defaults to active jobs (open and the in-progress phases); --all or
 --status all includes completed jobs. take links a job to this worktree's
 active claim, or to --claim ID; complete marks it done without releasing the
 claim, so the normal landing/release flow still owns claim cleanup. --parent links a caveat/risk/gap/sub-job to its owning job; --auto-close marks an explicit child to close with that parent. Completion reports unresolved linked and path-overlapping caveats; only auto-close children are closed automatically.
@@ -386,7 +391,7 @@ sub job_matches {
 }
 
 sub job_sort {
-	my %rank = (open => 0, claimed => 1, done => 2);
+	my %rank = (open => 0, planning => 1, claimed => 1, building => 1, testing => 1, done => 2);
 	my $ra = $rank{ lc($a->{'status'} // 'open') } // 3;
 	my $rb = $rank{ lc($b->{'status'} // 'open') } // 3;
 	return $ra <=> $rb || ($a->{'id'} // '') cmp ($b->{'id'} // '');
@@ -412,7 +417,7 @@ sub print_job {
 		print ' (auto-close with parent)' if $j->{'auto_close_with_parent'};
 		print "\n";
 	}
-	if ($status eq 'claimed') {
+	if ($status eq 'claimed' || $status eq 'planning' || $status eq 'building' || $status eq 'testing') {
 		my $who = $j->{'claimed_by'} // $j->{'created_by'} // '?';
 		my $cid = $j->{'claim_id'};
 		my $when = $j->{'claimed_at'} // $j->{'updated_at'} // time;
@@ -496,8 +501,8 @@ sub cmd_list {
 	my @jobs  = read_jobs($jdir);
 	my $status = defined $opt{'status'} && length $opt{'status'} ? lc $opt{'status'}
 		: ($opt{'all'} ? 'all' : 'active');
-	my %allowed = map { $_ => 1 } qw(active all open claimed done completed);
-	fail(2, "unknown status '$status' (want active, open, claimed, done or all)")
+	my %allowed = map { $_ => 1 } qw(active all open claimed planning building testing done completed);
+	fail(2, "unknown status '$status' (want active, open, claimed, planning, building, testing, done or all)")
 		unless $allowed{$status};
 	my @labels = split_labels(@{ $opt{'label'} || [] });
 	my $id     = defined $opt{'id'} && length $opt{'id'} ? pad_id($opt{'id'}) : undef;
@@ -531,6 +536,13 @@ sub cmd_take {
 	my $agent = defined $opt{'agent'} && length $opt{'agent'} ? $opt{'agent'} : default_agent();
 	my $id    = defined $opt{'id'} && length $opt{'id'} ? pad_id($opt{'id'}) : undef;
 	fail(2, 'take wants --id JOB_ID') unless defined $id;
+	my $phase = 'claimed';
+	if (defined $opt{'status'} && length $opt{'status'}) {
+		$phase = lc $opt{'status'};
+		my %in_progress = map { $_ => 1 } qw(claimed planning building testing);
+		fail(2, "take --status must be claimed, planning, building or testing (got '$phase')")
+			unless $in_progress{$phase};
+	}
 	my $explicit_claim = defined $opt{'claim'} && length $opt{'claim'} ? pad_id($opt{'claim'}) : undef;
 	my $branch = current_branch();
 
@@ -548,7 +560,7 @@ sub cmd_take {
 			$claim_id = $found_claim->{'id'} if $found_claim;
 		}
 		my $now = time;
-		$job->{'status'}     = 'claimed';
+		$job->{'status'}     = $phase;
 		$job->{'claimed_by'} = $agent;
 		$job->{'claimed_at'} = $job->{'claimed_at'} || $now;
 		$job->{'updated_at'} = $now;
@@ -568,6 +580,58 @@ sub cmd_take {
 	} else {
 		print "  no active claim linked; run agent_claim.pl claim --goal \"$job->{'title'}\" --paths ... before editing\n";
 	}
+}
+
+sub cmd_status {
+	my ($root, $common) = @_;
+	my $board = board_dir($common);
+	my $jdir  = jobs_dir($board);
+	my $agent = defined $opt{'agent'} && length $opt{'agent'} ? $opt{'agent'} : default_agent();
+	my $id    = defined $opt{'id'} && length $opt{'id'} ? pad_id($opt{'id'}) : undef;
+	my $target = defined $opt{'status'} && length $opt{'status'} ? lc $opt{'status'} : '';
+	fail(2, 'status wants --id JOB_ID and --status') unless defined $id && length $target;
+	fail(2, "status cannot set '$target' (use complete --id $id to finish a job)")
+		if $target eq 'done' || $target eq 'completed';
+	my %allowed = map { $_ => 1 } qw(open claimed planning building testing);
+	fail(2, "unknown status '$target' (want open, claimed, planning, building or testing)")
+		unless $allowed{$target};
+	my $branch = current_branch();
+
+	my ($job, $claim_id);
+	with_lock($board, sub {
+		my @jobs = read_jobs($jdir);
+		($job) = grep { ($_->{'id'} // '') eq $id } @jobs;
+		fail(1, "no job $id") unless $job;
+		my $cur = lc($job->{'status'} // 'open');
+		my $now = time;
+		if ($cur eq 'done' && $target ne 'open') {
+			fail(1, "job $id is done; reopen it with --status open first");
+		}
+		if ($target eq 'open') {
+			$job->{'status'} = 'open';
+			delete @{$job}{qw(claimed_by claimed_at claim_id worktree branch completed_by completed_at completed_claim_id auto_closed_by_job)};
+			$job->{'updated_at'} = $now;
+		} else {
+			$job->{'status'} = $target;
+			if (!defined $job->{'claimed_by'} || !length $job->{'claimed_by'}) {
+				$job->{'claimed_by'} = $agent;
+				$job->{'claimed_at'} = $job->{'claimed_at'} || $now;
+				$job->{'worktree'}   = $root;
+				$job->{'branch'}     = $branch if length $branch;
+				my $found = find_worktree_claim($board, $root);
+				$claim_id = $found->{'id'} if $found;
+				$job->{'claim_id'}   = $claim_id if defined $claim_id;
+			}
+			$job->{'updated_at'} = $now;
+		}
+		write_job($jdir, $job);
+	});
+
+	if ($opt{'json'}) {
+		print $JSON_ONE->encode({ ok => JSON::PP::true, job => $job, claim_id => $claim_id }), "\n";
+		return;
+	}
+	print "job $id  status -> $job->{'status'}  ", ($job->{'title'} // ''), "\n";
 }
 
 sub cmd_complete {

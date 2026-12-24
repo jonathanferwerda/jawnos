@@ -120,6 +120,14 @@ subs::preload($_) for qw(
 	is(scalar @{ $empty->{'active'} }, 0, 'an empty board has no active claims');
 	is(scalar @{ $empty->{'jobs'} }, 0, 'an empty board has no jobs');
 	is($empty->{'counts'}->{'active'}, 0, 'and its count is zero');
+
+	my $phases = &subs::intelligence_claim_board(raw => { ttl => 100, jobs => [
+		{ id => '00000010', title => 'planning one', status => 'planning', labels => [], parent_id => undef, claim_id => undef, claimed_by => 'a', completed_by => undef },
+		{ id => '00000011', title => 'done one', status => 'done', labels => [], parent_id => undef, claim_id => undef, claimed_by => 'a', completed_by => 'a' },
+	] }, now => $now, ttl => 100);
+	is($phases->{'jobs'}->[0]->{'status'}, 'planning', 'an in-progress phase is carried');
+	is($phases->{'jobs'}->[1]->{'status'}, 'done', 'a completed job is carried');
+	is($phases->{'jobs'}->[1]->{'completed_by'}, 'a', 'completed_by is carried');
 }
 
 # ---------------------------------------------------------------- role groups
@@ -620,7 +628,11 @@ subs::preload($_) for qw(
 	like $partial, qr/claim_bar.*width:/, 'each claim draws its age bar';
 	like $partial, qr/Overlap/, 'an overlapping claim is called out';
 	like $partial, qr/Stale claims/, 'stale claims are listed apart';
-	like $partial, qr/Agent jobs/, 'persistent jobs are listed on the board';
+	like $partial, qr/claim_whiteboard/, 'persistent jobs render as a whiteboard';
+	like $partial, qr/wb_col_<%=/, 'the whiteboard renders a column per state';
+	like $partial, qr/key => 'ongoing'/, 'the columns include ongoing';
+	like $partial, qr/'To do'.*'Ongoing'.*'Completed'/s, 'the columns run To do, Ongoing and Completed';
+	like $partial, qr/wb_card/, 'jobs are cards on the whiteboard';
 	like $partial, qr/claim_job_status/, 'job rows carry status classes';
 	like $partial, qr/refreshed.*expires/s, 'the bars name their axis';
 	my $domain = read_file("$FindBin::Bin/../lib/JawnOS/Domain/Intelligence.pm");

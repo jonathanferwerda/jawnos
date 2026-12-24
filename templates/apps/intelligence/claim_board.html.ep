@@ -52,23 +52,40 @@
 		<% } %>
 	</div>
 	<% } %>
-	<% if (@{$jobs}) { %>
-	<div class='claim_stale claim_jobs'>
-		<div class='intelligence_sub'><%= &subs::ui('Agent jobs') %></div>
-		<ul class='intelligence_list'>
-			<% foreach my $j (@{$jobs}) { %>
-			<li>
-				<span class='intelligence_name'><%= $j->{'id'} %> · <%= $j->{'title'} %></span>
-				<span class='claim_job_status claim_job_status_<%= $j->{'status'} %>'><%= $j->{'status'} %></span>
-				<% if (ref $j->{'labels'} eq 'ARRAY' && @{ $j->{'labels'} }) { %>
-				<div class='claim_paths'><% foreach my $l (@{ $j->{'labels'} }) { %><span class='claim_path'><%= $l %></span><% } %></div>
-				<% } %>
-				<% if (length($j->{'parent_id'} // '')) { %><div class='claim_meta'><%= &subs::ui('parent') %> <%= $j->{'parent_id'} %></div><% } %>
-			</li>
+	<% my @jobs_todo = grep { (($_->{'status'} // 'open') eq 'open') } @{$jobs};
+	my @jobs_ongoing = grep { my $s = $_->{'status'} // 'open'; $s ne 'open' && $s ne 'done' } @{$jobs};
+	my @jobs_done = grep { (($_->{'status'} // '') eq 'done') } @{$jobs};
+	my @cols = (
+		{ key => 'todo',    label => &subs::ui('To do'),     jobs => \@jobs_todo },
+		{ key => 'ongoing', label => &subs::ui('Ongoing'),   jobs => \@jobs_ongoing },
+		{ key => 'done',    label => &subs::ui('Completed'), jobs => \@jobs_done },
+	); %>
+	<div class="claim_whiteboard" role="group" aria-label="<%= &subs::ui('Whiteboard') %>">
+		<% foreach my $col (@cols) { %>
+		<div class="wb_col wb_col_<%= $col->{'key'} %>" data-wb-col="<%= $col->{'key'} %>">
+			<div class="wb_col_head"><span><%= $col->{'label'} %></span><span class="wb_count"><%= scalar @{$col->{'jobs'}} %></span></div>
+			<% if (!@{$col->{'jobs'}}) { %>
+			<div class="wb_empty"><%= &subs::ui('Nothing here') %></div>
 			<% } %>
-		</ul>
+			<% foreach my $j (@{$col->{'jobs'}}) { %>
+			<% my $st = $j->{'status'} // 'open'; %>
+			<div class="wb_card" data-job-id="<%= $j->{'id'} %>" data-status="<%= $st %>">
+				<div class="wb_card_head">
+					<span class="wb_id"><%= $j->{'id'} %></span>
+					<span class="claim_job_status claim_job_status_<%= $st %>"><%= $st %></span>
+				</div>
+				<div class="wb_title"><%= $j->{'title'} %></div>
+				<% if (ref $j->{'labels'} eq 'ARRAY' && @{ $j->{'labels'} }) { %>
+				<div class="claim_paths"><% foreach my $l (@{ $j->{'labels'} }) { %><span class="claim_path"><%= $l %></span><% } %></div>
+				<% } %>
+				<% if (length($j->{'parent_id'} // '')) { %><div class="claim_meta"><%= &subs::ui('parent') %> <%= $j->{'parent_id'} %></div><% } %>
+				<% if (length($j->{'claimed_by'} // '')) { %><div class="claim_meta"><%= &subs::ui('claimed by') %> <%= $j->{'claimed_by'} %></div><% } %>
+				<% if (length($j->{'completed_by'} // '')) { %><div class="claim_meta"><%= &subs::ui('completed by') %> <%= $j->{'completed_by'} %></div><% } %>
+			</div>
+			<% } %>
+		</div>
+		<% } %>
 	</div>
-	<% } %>
 	<% if (!@{$active}) { %>
 		<p class="intelligence_empty"><%= &subs::ui('No agent is claiming work right now.') %></p>
 	<% } else { %>

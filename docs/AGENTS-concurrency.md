@@ -151,12 +151,16 @@ are the shared playbook for what agents should build, fix, verify or watch for.
   [--label bug,critical] [--label risk] [--paths a,b] [--task slug] [--json]`. Labels are
   free-form; shared vocabulary includes `bug`, `critical`, `risk`, `gap`, `caveat`, `follow-up`,
   `roadmap` and `job`. `--paths` names affected files without claiming them.
-- **Read the whiteboard:** `list` (or `jobs`) shows open and claimed jobs; `--all` includes
-  completed jobs, `--status open|claimed|done|all` filters by state, `--label NAME` narrows by
+- **Read the whiteboard:** `list` (or `jobs`) shows active jobs (open and the in-progress phases); `--all` includes
+  completed jobs, `--status open|claimed|planning|building|testing|done|all` filters by state, `--label NAME` narrows by
   label, `--id N` selects one job, and `--json` returns machine form. The default active list hides
-  completed jobs; it does not delete them.
-- **Take and complete:** make the normal file claim first, then `take --id N`; the job links to
-  this worktree's active claim, or to `--claim ID`, and becomes `claimed`. After the work lands,
+  completed jobs; it does not delete them. The IDE's Claims pane renders them as a whiteboard:
+  **To do** (open), **Ongoing** (planning, building, testing and claimed) and **Completed** (done).
+- **Take, phase and complete:** make the normal file claim first, then `take --id N`; the job links to
+  this worktree's active claim, or to `--claim ID`, and becomes `claimed`. `take --status
+  planning|building|testing` starts it in that phase, and `status --id N --status
+  planning|building|testing|claimed|open` moves it as the work proceeds (`--status open` returns it to
+  the backlog and reopens a done job). After the work lands,
   `complete --id N` marks it `done` and records the agent, time and originating claim. Repeating
   `complete` is idempotent; a done job is not silently re-taken. Release the file claim through the
   normal landing/release flow; job history persists.
@@ -169,7 +173,7 @@ are the shared playbook for what agents should build, fix, verify or watch for.
   `auto_closed`, `open_children` and `related_open` for future MCP/UI surfaces.
 - **Current surface:** agents can use the `jawnos_jobs` MCP tool (`list`, `post`, `take`,
   `complete`), `jawnos_run`, or a plain shell (`perl scripts/agent_jobs.pl ...`).
-  `jawnos_claim` / `jawnos_claims` cover claims, messages, check, prune and inbox; the IDE's Claims pane also lists open and claimed jobs. Job files are ignored by claim list, prune and
+  `jawnos_claim` / `jawnos_claims` cover claims, messages, check, prune and inbox; the IDE's Claims pane renders the whiteboard (To do, Ongoing with planning/building/testing, Completed). Job files are ignored by claim list, prune and
   release.
 
 ## The changelog is written by the lander
