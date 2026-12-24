@@ -101,14 +101,53 @@ impl From<&str> for JsValue {
 /// A script or host-call failure reported by a runtime backend.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct JsError {
+    /// Error kind (ECMAScript `name`, e.g. `Error`, `TypeError`).
+    pub name: String,
     pub message: String,
+    /// Optional backend-supplied stack trace.
+    pub stack: Option<String>,
 }
 
 impl JsError {
     pub fn new(message: impl Into<String>) -> JsError {
         JsError {
+            name: "Error".to_string(),
             message: message.into(),
+            stack: None,
         }
+    }
+
+    pub fn with_name(name: impl Into<String>, message: impl Into<String>) -> JsError {
+        JsError {
+            name: name.into(),
+            message: message.into(),
+            stack: None,
+        }
+    }
+
+    pub fn type_error(message: impl Into<String>) -> JsError {
+        JsError::with_name("TypeError", message)
+    }
+
+    pub fn range_error(message: impl Into<String>) -> JsError {
+        JsError::with_name("RangeError", message)
+    }
+
+    pub fn reference_error(message: impl Into<String>) -> JsError {
+        JsError::with_name("ReferenceError", message)
+    }
+
+    pub fn syntax_error(message: impl Into<String>) -> JsError {
+        JsError::with_name("SyntaxError", message)
+    }
+
+    pub fn with_stack(mut self, stack: impl Into<String>) -> JsError {
+        self.stack = Some(stack.into());
+        self
+    }
+
+    pub fn is_named(&self, name: &str) -> bool {
+        self.name == name
     }
 
     pub fn unavailable(reason: &str) -> JsError {
@@ -118,7 +157,11 @@ impl JsError {
 
 impl fmt::Display for JsError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(&self.message)
+        if self.name.is_empty() || self.name == "Error" {
+            f.write_str(&self.message)
+        } else {
+            write!(f, "{}: {}", self.name, self.message)
+        }
     }
 }
 
@@ -391,6 +434,23 @@ mod tests {
     fn js_error_displays_its_message() {
         let error = JsError::unavailable("test");
         assert!(format!("{error}").contains("test"));
+    }
+
+    #[test]
+    fn js_error_constructors_carry_name_message_and_stack() {
+        let error = JsError::type_error("bad input").with_stack("at line 2");
+        assert_eq!(error.name, "TypeError");
+        assert_eq!(error.message, "bad input");
+        assert_eq!(error.stack.as_deref(), Some("at line 2"));
+        assert!(error.is_named("TypeError"));
+        assert_eq!(format!("{error}"), "TypeError: bad input");
+        assert_eq!(JsError::range_error("range").name, "RangeError");
+        assert_eq!(JsError::reference_error("missing").name, "ReferenceError");
+        assert_eq!(JsError::syntax_error("parse").name, "SyntaxError");
+        let plain = JsError::new("plain");
+        assert_eq!(plain.name, "Error");
+        assert_eq!(plain.stack, None);
+        assert_eq!(format!("{plain}"), "plain");
     }
 
     #[test]

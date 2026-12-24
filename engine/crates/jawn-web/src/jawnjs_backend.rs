@@ -56,7 +56,11 @@ fn from_seam(value: &JsValue) -> JawnValue {
 }
 
 fn map_error(error: JawnJsError) -> JsError {
-    JsError::new(error.message)
+    let mut mapped = JsError::with_name(error.name, error.message);
+    if let Some(stack) = error.stack {
+        mapped = mapped.with_stack(stack);
+    }
+    mapped
 }
 
 impl JsRuntime for JawnJsRuntime {
@@ -91,7 +95,13 @@ impl JsRuntime for JawnJsRuntime {
                 let seam_args: Vec<JsValue> = args.iter().map(to_seam).collect();
                 match callback(&seam_args) {
                     Ok(value) => Ok(from_seam(&value)),
-                    Err(error) => Err(JawnJsError::new(error.message)),
+                    Err(error) => {
+                        let mut mapped = JawnJsError::with_name(error.name, error.message);
+                        if let Some(stack) = error.stack {
+                            mapped = mapped.with_stack(stack);
+                        }
+                        Err(mapped)
+                    }
                 }
             }),
         )
@@ -108,7 +118,18 @@ impl JsRuntime for JawnJsRuntime {
     }
 
     fn drain_jobs(&mut self) -> Result<(), JsError> {
-        self.inner.drain_jobs().map_err(map_error)
+        self.inner.drain_jobs().map_err(map_error)?;
+        let pending = self.inner.take_unhandled_rejections();
+        for reason in pending {
+            // Report through the page shim so onunhandledrejection, the
+            // RejectionLog and the house console see it; a bare runtime with
+            // no shim installed simply has nothing to report to.
+            let _ = self
+                .inner
+                .call_global("__jawn_report_rejection", &[JawnValue::Str(reason)]);
+            let _ = self.inner.drain_jobs();
+        }
+        Ok(())
     }
 
     fn set_watchdog(&mut self, budget: WatchdogBudget) -> Result<(), JsError> {

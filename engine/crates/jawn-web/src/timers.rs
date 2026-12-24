@@ -9,6 +9,7 @@ use std::fmt;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
+use crate::hardening::with_host_boundary;
 use crate::runtime::{JsError, JsRuntime, JsValue};
 use crate::Page;
 
@@ -619,51 +620,84 @@ pub fn install_host_functions(
     runtime.define_host_function(
         "__jawn_timer_set",
         Box::new(move |args| {
-            let id = timer_id_arg(args, 0)?;
-            let delay = delay_arg(args, 1);
-            let repeat = repeat_arg(args, 2);
-            let ok = timers.set_timer(id, delay, repeat).is_ok();
-            Ok(JsValue::Bool(ok))
+            with_host_boundary(args, 3, 3, |arguments| {
+                arguments
+                    .number(0)
+                    .map_err(|error| JsError::new(error.to_string()))?;
+                arguments
+                    .number(1)
+                    .map_err(|error| JsError::new(error.to_string()))?;
+                let id = timer_id_arg(args, 0)?;
+                let delay = delay_arg(args, 1);
+                let repeat = repeat_arg(args, 2);
+                let ok = timers.set_timer(id, delay, repeat).is_ok();
+                Ok(JsValue::Bool(ok))
+            })
         }),
     )?;
     let timers = queue.clone();
     runtime.define_host_function(
         "__jawn_timer_clear",
         Box::new(move |args| {
-            let id = timer_id_arg(args, 0)?;
-            Ok(JsValue::Bool(timers.clear(id)))
+            with_host_boundary(args, 1, 1, |arguments| {
+                arguments
+                    .number(0)
+                    .map_err(|error| JsError::new(error.to_string()))?;
+                let id = timer_id_arg(args, 0)?;
+                Ok(JsValue::Bool(timers.clear(id)))
+            })
         }),
     )?;
     let timers = queue.clone();
     runtime.define_host_function(
         "__jawn_raf_request",
         Box::new(move |args| {
-            let id = timer_id_arg(args, 0)?;
-            Ok(JsValue::Bool(timers.request_animation_frame(id)))
+            with_host_boundary(args, 1, 1, |arguments| {
+                arguments
+                    .number(0)
+                    .map_err(|error| JsError::new(error.to_string()))?;
+                let id = timer_id_arg(args, 0)?;
+                Ok(JsValue::Bool(timers.request_animation_frame(id)))
+            })
         }),
     )?;
     let timers = queue.clone();
     runtime.define_host_function(
         "__jawn_raf_cancel",
         Box::new(move |args| {
-            let id = timer_id_arg(args, 0)?;
-            Ok(JsValue::Bool(timers.cancel_animation_frame(id)))
+            with_host_boundary(args, 1, 1, |arguments| {
+                arguments
+                    .number(0)
+                    .map_err(|error| JsError::new(error.to_string()))?;
+                let id = timer_id_arg(args, 0)?;
+                Ok(JsValue::Bool(timers.cancel_animation_frame(id)))
+            })
         }),
     )?;
     let house_clock = clock.clone();
     runtime.define_host_function(
         "__jawn_clock_now",
-        Box::new(move |_args| Ok(JsValue::Number(house_clock.now_ms() as f64))),
+        Box::new(move |args| {
+            with_host_boundary(args, 0, 0, |_| {
+                Ok(JsValue::Number(house_clock.now_ms() as f64))
+            })
+        }),
     )?;
     let origin_epoch_ms = clock.now_ms() as f64;
     let start = Instant::now();
     runtime.define_host_function(
         "__jawn_perf_now",
-        Box::new(move |_args| Ok(JsValue::Number(start.elapsed().as_secs_f64() * 1000.0))),
+        Box::new(move |args| {
+            with_host_boundary(args, 0, 0, |_| {
+                Ok(JsValue::Number(start.elapsed().as_secs_f64() * 1000.0))
+            })
+        }),
     )?;
     runtime.define_host_function(
         "__jawn_perf_origin",
-        Box::new(move |_args| Ok(JsValue::Number(origin_epoch_ms))),
+        Box::new(move |args| {
+            with_host_boundary(args, 0, 0, |_| Ok(JsValue::Number(origin_epoch_ms)))
+        }),
     )?;
     runtime.eval(TIMER_SHIM_JS)?;
     runtime.drain_jobs()?;
@@ -793,6 +827,49 @@ mod tests {
         assert!(runtime
             .call_global("__jawn_timer_set", &[0.0.into(), 10.0.into(), 0.0.into()])
             .is_err());
+    }
+
+    #[test]
+    fn timer_host_functions_validate_arguments_and_reentrancy_at_the_boundary() {
+        let queue = TimerQueue::new();
+        let mut runtime = RecordingRuntime::new();
+        install_host_functions(&queue, &HouseClock::fixed(10), &mut runtime).unwrap();
+        let error = runtime
+            .call_global(
+                "__jawn_timer_set",
+                &[1.0.into(), f64::NAN.into(), 0.0.into()],
+            )
+            .unwrap_err();
+        assert!(
+            error.message.contains("finite number"),
+            "{}",
+            error.message
+        );
+        let error = runtime
+            .call_global("__jawn_clock_now", &[1.0.into()])
+            .unwrap_err();
+        assert!(error.message.contains("arguments"), "{}", error.message);
+        let error = runtime
+            .call_global("__jawn_raf_request", &[])
+            .unwrap_err();
+        assert!(error.message.contains("arguments"), "{}", error.message);
+        let mut held = Vec::new();
+        for _ in 0..crate::hardening::MAX_HOST_REENTRANCY_DEPTH {
+            held.push(crate::hardening::ReentrancyGuard::enter().unwrap());
+        }
+        let error = runtime
+            .call_global("__jawn_timer_clear", &[1.0.into()])
+            .unwrap_err();
+        assert!(
+            error.message.contains("re-entrancy"),
+            "{}",
+            error.message
+        );
+        drop(held);
+        assert_eq!(
+            runtime.call_global("__jawn_clock_now", &[]).unwrap(),
+            JsValue::Number(10.0)
+        );
     }
 
     #[test]

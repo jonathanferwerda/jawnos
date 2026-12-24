@@ -1632,3 +1632,35 @@ and `src/layout_api.rs` reports `clip`. Tests: the crate's `parses_overflow`,
   and refuses a cross-site `Navigate` URL with a `Crash` reply
   (`refused_navigations`) while same-site and relative URLs load. Tests: crate
   `content_process` tests and `t/2152-jawn-web-a6-slices-7.t`.
+## 28. A4 error, rejection, caps, timer boundary and Promise slices landed 2026-12-24
+
+- **A4.0 `JsError` name/stack landed 2026-12-24:** `runtime.rs` extends
+  `JsError` with `name`/`stack` and typed constructors; `jawnjs` extracts
+  `name`/`message`/`stack` from thrown error objects and `jawnjs_backend`
+  preserves them. Tests: `js_error_constructors_carry_name_message_and_stack`,
+  `thrown_errors_carry_name_message_and_stack` and
+  `t/2147-jawn-web-a4-five-slices-3.t`.
+- **A4.2 automatic unhandled-rejection tracking landed 2026-12-24:** `jawnjs`
+  marks handled promises and collects unhandled rejections once per promise,
+  and `JawnJsRuntime::drain_jobs` reports them through
+  `__jawn_report_rejection`. Tests:
+  `unhandled_rejections_are_tracked_once_and_handled_ones_are_not`,
+  `jawnjs_reports_unhandled_rejections_and_maps_errors` and
+  `t/2147-jawn-web-a4-five-slices-3.t`.
+- **A4.4 WebSocket frame/message caps landed 2026-12-24:**
+  `MAX_FRAME_PAYLOAD_BYTES` and `MAX_MESSAGE_BYTES` cap inbound frames and
+  reassembled messages. Tests:
+  `decode_frame_refuses_payloads_over_the_frame_cap`,
+  `message_assembler_refuses_messages_over_its_limit` and
+  `t/2147-jawn-web-a4-five-slices-3.t`.
+- **A4.5 timer/clock host boundary landed 2026-12-24:** timer, rAF, clock and
+  performance host functions enter `hardening::with_host_boundary`. Tests:
+  `timer_host_functions_validate_arguments_and_reentrancy_at_the_boundary`,
+  `timer_host_functions_enforce_the_boundary` and
+  `t/2147-jawn-web-a4-five-slices-3.t`.
+- **A4.6 jawnjs Promise constructor/chaining/combinators landed 2026-12-24:**
+  `new Promise(executor)`, chained `then`/`catch`/`finally`, and
+  `Promise.all`/`race`/`allSettled`. Tests:
+  `promise_constructor_chains_and_combinators`,
+  `jawnjs_promise_constructor_and_combinators_cross_the_seam` and
+  `t/2147-jawn-web-a4-five-slices-3.t`.

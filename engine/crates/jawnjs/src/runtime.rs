@@ -73,12 +73,30 @@ pub enum ObjKind {
 }
 
 /// Promise settlement and reactions.
+#[derive(Clone)]
 pub enum PromiseState {
     Pending {
-        reactions: Vec<(Value, Value)>,
+        reactions: Vec<Reaction>,
     },
     Fulfilled(Value),
     Rejected(Value),
+}
+
+/// One reaction attached by `then`/`catch`/`finally`.
+#[derive(Clone)]
+pub struct Reaction {
+    pub on_fulfilled: Value,
+    pub on_rejected: Value,
+    pub derived: Option<ObjId>,
+}
+
+/// One queued promise microtask.
+#[derive(Clone)]
+struct PromiseJob {
+    callback: Value,
+    argument: Value,
+    derived: Option<ObjId>,
+    fulfilled: bool,
 }
 
 /// An accessor property descriptor (getter/setter function ids).
@@ -96,6 +114,8 @@ pub struct ObjectData {
     pub accessors: BTreeMap<String, Accessor>,
     /// Prototype object for property/method lookup (`new`/`Object.create`).
     pub prototype: Option<ObjId>,
+    /// Whether a promise has had a reaction attached (A4.2 rejection tracking).
+    pub promise_handled: bool,
 }
 
 /// Internal control flow: JS throws, function returns, loop signals and fatal
@@ -126,12 +146,15 @@ pub struct Runtime {
     /// Shared `Function.prototype` (carries `call`/`apply`) linked as the
     /// internal prototype of every function object.
     function_proto: ObjId,
-    jobs: VecDeque<(Value, Value)>,
+    /// Shared `Promise.prototype` linked as the prototype of promise objects.
+    promise_proto: ObjId,
+    jobs: VecDeque<PromiseJob>,
     steps: u64,
     max_steps: u64,
     call_depth: usize,
     max_call_depth: usize,
     console_lines: Vec<String>,
+    unhandled_rejections: Vec<String>,
 }
 
 impl Default for Runtime {
@@ -152,12 +175,14 @@ impl Runtime {
             global_env,
             global_obj: ObjId(0),
             function_proto: ObjId(usize::MAX),
+            promise_proto: ObjId(usize::MAX),
             jobs: VecDeque::new(),
             steps: 0,
             max_steps: DEFAULT_MAX_STEPS,
             call_depth: 0,
             max_call_depth: DEFAULT_MAX_CALL_DEPTH,
             console_lines: Vec::new(),
+            unhandled_rejections: Vec::new(),
         };
         let global = rt.alloc(ObjKind::Global);
         rt.global_obj = global;
@@ -174,6 +199,8 @@ impl Runtime {
         // links to it as its internal prototype (see `alloc`).
         let function_proto = rt.alloc(ObjKind::Object);
         rt.function_proto = function_proto;
+        let promise_proto = rt.alloc(ObjKind::Object);
+        rt.promise_proto = promise_proto;
         let function_call = rt.native_function(Some("call"), function_call_native);
         let function_apply = rt.native_function(Some("apply"), function_apply_native);
         rt.set_prop(function_proto, "call", Value::Obj(function_call));
@@ -234,11 +261,25 @@ impl Runtime {
         rt.set_prop(math, "min", Value::Obj(min_fn));
         let is_finite = rt.native_function(Some("isFinite"), is_finite);
         let is_nan = rt.native_function(Some("isNaN"), is_nan);
-        let promise_ctor = rt.alloc(ObjKind::Object);
+        let promise_ctor = rt.native_function(Some("Promise"), promise_constructor);
         let resolve = rt.native_function(Some("resolve"), promise_resolve);
         let reject = rt.native_function(Some("reject"), promise_reject);
+        let all = rt.native_function(Some("all"), promise_all);
+        let race = rt.native_function(Some("race"), promise_race);
+        let all_settled = rt.native_function(Some("allSettled"), promise_all_settled);
         rt.set_prop(promise_ctor, "resolve", Value::Obj(resolve));
         rt.set_prop(promise_ctor, "reject", Value::Obj(reject));
+        rt.set_prop(promise_ctor, "all", Value::Obj(all));
+        rt.set_prop(promise_ctor, "race", Value::Obj(race));
+        rt.set_prop(promise_ctor, "allSettled", Value::Obj(all_settled));
+        rt.set_prop(promise_ctor, "prototype", Value::Obj(promise_proto));
+        rt.set_prop(promise_proto, "constructor", Value::Obj(promise_ctor));
+        let proto_then = rt.native_function(Some("then"), promise_proto_then);
+        let proto_catch = rt.native_function(Some("catch"), promise_proto_catch);
+        let proto_finally = rt.native_function(Some("finally"), promise_proto_finally);
+        rt.set_prop(promise_proto, "then", Value::Obj(proto_then));
+        rt.set_prop(promise_proto, "catch", Value::Obj(proto_catch));
+        rt.set_prop(promise_proto, "finally", Value::Obj(proto_finally));
         let console = rt.alloc(ObjKind::Object);
         let log = rt.native_function(Some("log"), console_log);
         rt.set_prop(console, "log", Value::Obj(log));
@@ -306,15 +347,20 @@ impl Runtime {
     fn alloc(&mut self, kind: ObjKind) -> ObjId {
         let link_to_function = matches!(&kind, ObjKind::Function { .. })
             && self.function_proto.0 != usize::MAX;
+        let link_to_promise = matches!(&kind, ObjKind::Promise(_))
+            && self.promise_proto.0 != usize::MAX;
         let id = ObjId(self.heap.len());
         self.heap.push(RefCell::new(ObjectData {
             kind,
             props: BTreeMap::new(),
             accessors: BTreeMap::new(),
             prototype: None,
+            promise_handled: false,
         }));
         if link_to_function {
             self.heap[id.0].borrow_mut().prototype = Some(self.function_proto);
+        } else if link_to_promise {
+            self.heap[id.0].borrow_mut().prototype = Some(self.promise_proto);
         }
         id
     }
@@ -519,35 +565,79 @@ impl Runtime {
         }
     }
 
-    /// Run queued promise jobs/microtasks.
+    /// Run queued promise jobs/microtasks and collect unhandled rejections.
     pub fn drain_jobs(&mut self) -> Result<(), JsError> {
         let mut processed = 0usize;
-        while let Some((callback, argument)) = self.jobs.pop_front() {
+        while let Some(job) = self.jobs.pop_front() {
             processed += 1;
             if processed > MAX_JOBS_PER_DRAIN {
                 return Err(JsError::new("promise job budget exceeded"));
             }
-            let _ = self.call_value(
-                callback,
-                Value::Obj(self.global_obj),
-                &[argument],
-                false,
-            );
+            if self.is_function(&job.callback) {
+                match self.call_value(
+                    job.callback.clone(),
+                    Value::Undefined,
+                    &[job.argument.clone()],
+                    false,
+                ) {
+                    Ok(result) => {
+                        if let Some(derived) = job.derived {
+                            self.resolve_derived(derived, result);
+                        }
+                    }
+                    Err(Signal::Throw(reason)) => {
+                        if let Some(derived) = job.derived {
+                            self.settle_promise(derived, false, reason);
+                        }
+                    }
+                    Err(Signal::Fatal(message)) => {
+                        return Err(JsError::new(message));
+                    }
+                    Err(_) => return Err(JsError::new("promise reaction failed")),
+                }
+            } else if let Some(derived) = job.derived {
+                if job.fulfilled {
+                    self.resolve_derived(derived, job.argument);
+                } else {
+                    self.settle_promise(derived, false, job.argument);
+                }
+            }
         }
+        self.collect_unhandled_rejections();
         Ok(())
     }
 
-    fn signal_to_error(&self, signal: Signal) -> JsError {
-        match signal {
-            Signal::Throw(value) => JsError::new(self.thrown_message(&value)),
-            Signal::Fatal(message) => JsError::new(message),
-            Signal::Return(_) => JsError::new("illegal return outside a function"),
-            Signal::Break => JsError::new("illegal break outside a loop"),
-            Signal::Continue => JsError::new("illegal continue outside a loop"),
+    /// Unhandled rejection reasons collected by drains and not yet taken.
+    pub fn take_unhandled_rejections(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.unhandled_rejections)
+    }
+
+    pub fn unhandled_rejection_count(&self) -> usize {
+        self.unhandled_rejections.len()
+    }
+
+    fn collect_unhandled_rejections(&mut self) {
+        for index in 0..self.heap.len() {
+            let reason_value = {
+                let object = self.heap[index].borrow();
+                if object.promise_handled {
+                    None
+                } else {
+                    match &object.kind {
+                        ObjKind::Promise(PromiseState::Rejected(value)) => Some(value.clone()),
+                        _ => None,
+                    }
+                }
+            };
+            if let Some(value) = reason_value {
+                let reason = self.rejection_reason(&value);
+                self.heap[index].borrow_mut().promise_handled = true;
+                self.unhandled_rejections.push(reason);
+            }
         }
     }
 
-    fn thrown_message(&self, value: &Value) -> String {
+    fn rejection_reason(&self, value: &Value) -> String {
         if let Value::Obj(id) = value {
             let object = self.heap[id.0].borrow();
             if let Some(message) = object.props.get("message") {
@@ -555,6 +645,40 @@ impl Runtime {
             }
         }
         display_value(value)
+    }
+
+    fn signal_to_error(&self, signal: Signal) -> JsError {
+        match signal {
+            Signal::Throw(value) => self.thrown_error(&value),
+            Signal::Fatal(message) => JsError::new(message),
+            Signal::Return(_) => JsError::new("illegal return outside a function"),
+            Signal::Break => JsError::new("illegal break outside a loop"),
+            Signal::Continue => JsError::new("illegal continue outside a loop"),
+        }
+    }
+
+    fn thrown_error(&self, value: &Value) -> JsError {
+        if let Value::Obj(id) = value {
+            let object = self.heap[id.0].borrow();
+            let message = object
+                .props
+                .get("message")
+                .map(display_value)
+                .unwrap_or_else(|| display_value(value));
+            let name = object
+                .props
+                .get("name")
+                .map(display_value)
+                .filter(|name| !name.is_empty())
+                .unwrap_or_else(|| "Error".to_string());
+            let stack = object.props.get("stack").map(display_value);
+            return JsError {
+                name,
+                message,
+                stack,
+            };
+        }
+        JsError::new(display_value(value))
     }
 
     fn tick(&mut self) -> Result<(), Signal> {
@@ -1750,48 +1874,281 @@ impl Runtime {
             "then" => {
                 let on_fulfilled = args.first().cloned().unwrap_or(Value::Undefined);
                 let on_rejected = args.get(1).cloned().unwrap_or(Value::Undefined);
-                let new_id = self.alloc(ObjKind::Promise(PromiseState::Pending {
-                    reactions: Vec::new(),
-                }));
-                let state = {
-                    let object = self.heap[id.0].borrow();
-                    if let ObjKind::Promise(state) = &object.kind {
-                        match state {
-                            PromiseState::Fulfilled(v) => Some((true, v.clone())),
-                            PromiseState::Rejected(v) => Some((false, v.clone())),
-                            PromiseState::Pending { .. } => None,
-                        }
-                    } else {
-                        None
-                    }
-                };
-                match state {
-                    Some((fulfilled, value)) => {
-                        let handler = if fulfilled { on_fulfilled } else { on_rejected };
-                        if self.is_function(&handler) {
-                            self.jobs.push_back((handler, value));
-                        }
-                    }
-                    None => {
-                        let mut object = self.heap[id.0].borrow_mut();
-                        if let ObjKind::Promise(PromiseState::Pending { reactions }) =
-                            &mut object.kind
-                        {
-                            reactions.push((on_fulfilled, on_rejected));
-                        }
-                    }
-                }
-                Ok(Value::Obj(new_id))
+                self.attach_then(id, on_fulfilled, on_rejected)
             }
             "catch" => {
                 let on_rejected = args.first().cloned().unwrap_or(Value::Undefined);
-                self.call_promise_method(id, "then", &[Value::Undefined, on_rejected])
+                self.attach_then(id, Value::Undefined, on_rejected)
+            }
+            "finally" => {
+                let handler = args.first().cloned().unwrap_or(Value::Undefined);
+                let fulfilled_fn = self.finally_handler(handler.clone(), true);
+                let rejected_fn = self.finally_handler(handler, false);
+                self.attach_then(id, fulfilled_fn, rejected_fn)
             }
             _ => Err(Signal::Throw(self.error_value(
                 "TypeError",
                 &format!("promise method {key} is not implemented"),
             ))),
         }
+    }
+
+    fn attach_then(
+        &mut self,
+        id: ObjId,
+        on_fulfilled: Value,
+        on_rejected: Value,
+    ) -> Result<Value, Signal> {
+        self.mark_handled(id);
+        let derived = self.pending_promise();
+        self.attach_reaction(
+            id,
+            Reaction {
+                on_fulfilled,
+                on_rejected,
+                derived: Some(derived),
+            },
+        );
+        Ok(Value::Obj(derived))
+    }
+
+    fn pending_promise(&mut self) -> ObjId {
+        self.alloc(ObjKind::Promise(PromiseState::Pending {
+            reactions: Vec::new(),
+        }))
+    }
+
+    fn mark_handled(&mut self, id: ObjId) {
+        self.heap[id.0].borrow_mut().promise_handled = true;
+    }
+
+    fn promise_state(&self, id: ObjId) -> Option<PromiseState> {
+        let object = self.heap[id.0].borrow();
+        match &object.kind {
+            ObjKind::Promise(state) => Some(state.clone()),
+            _ => None,
+        }
+    }
+
+    fn is_promise(&self, value: &Value) -> Option<ObjId> {
+        if let Value::Obj(id) = value {
+            if matches!(&self.heap[id.0].borrow().kind, ObjKind::Promise(_)) {
+                return Some(*id);
+            }
+        }
+        None
+    }
+
+    fn settle_promise(&mut self, id: ObjId, fulfilled: bool, value: Value) {
+        let reactions = {
+            let mut object = self.heap[id.0].borrow_mut();
+            match &mut object.kind {
+                ObjKind::Promise(state) => match state {
+                    PromiseState::Pending { reactions } => {
+                        let taken = std::mem::take(reactions);
+                        *state = if fulfilled {
+                            PromiseState::Fulfilled(value.clone())
+                        } else {
+                            PromiseState::Rejected(value.clone())
+                        };
+                        Some(taken)
+                    }
+                    _ => None,
+                },
+                _ => None,
+            }
+        };
+        if let Some(reactions) = reactions {
+            for reaction in reactions {
+                self.schedule_reaction(fulfilled, value.clone(), reaction);
+            }
+        }
+    }
+
+    fn schedule_reaction(&mut self, fulfilled: bool, value: Value, reaction: Reaction) {
+        let handler = if fulfilled {
+            reaction.on_fulfilled
+        } else {
+            reaction.on_rejected
+        };
+        if self.is_function(&handler) {
+            self.jobs.push_back(PromiseJob {
+                callback: handler,
+                argument: value,
+                derived: reaction.derived,
+                fulfilled,
+            });
+        } else if let Some(derived) = reaction.derived {
+            self.jobs.push_back(PromiseJob {
+                callback: Value::Undefined,
+                argument: value,
+                derived: Some(derived),
+                fulfilled,
+            });
+        }
+    }
+
+    fn attach_reaction(&mut self, id: ObjId, reaction: Reaction) {
+        match self.promise_state(id) {
+            Some(PromiseState::Fulfilled(value)) => {
+                self.schedule_reaction(true, value, reaction);
+            }
+            Some(PromiseState::Rejected(value)) => {
+                self.schedule_reaction(false, value, reaction);
+            }
+            Some(PromiseState::Pending { .. }) => {
+                let mut object = self.heap[id.0].borrow_mut();
+                if let ObjKind::Promise(PromiseState::Pending { reactions }) = &mut object.kind {
+                    reactions.push(reaction);
+                }
+            }
+            None => {}
+        }
+    }
+
+    fn resolve_derived(&mut self, derived: ObjId, value: Value) {
+        if let Some(source) = self.is_promise(&value) {
+            if source == derived {
+                let error = self.error_value("TypeError", "Chaining cycle detected for promise");
+                self.settle_promise(derived, false, error);
+                return;
+            }
+            self.attach_reaction(
+                source,
+                Reaction {
+                    on_fulfilled: Value::Undefined,
+                    on_rejected: Value::Undefined,
+                    derived: Some(derived),
+                },
+            );
+            return;
+        }
+        self.settle_promise(derived, true, value);
+    }
+
+    fn native_closure<F>(&mut self, name: &str, f: F) -> Value
+    where
+        F: Fn(&mut Runtime, &[Value], Value, bool) -> Result<Value, Signal> + 'static,
+    {
+        let id = self.alloc(ObjKind::Function {
+            f: Func::Native(Rc::new(f)),
+            name: Some(name.to_string()),
+        });
+        Value::Obj(id)
+    }
+
+    fn concrete_resolve(&mut self, promise: ObjId, fulfilled: bool) -> Value {
+        let name = if fulfilled { "resolve" } else { "reject" };
+        self.native_closure(name, move |rt, args, _this, _new| {
+            let value = args.first().cloned().unwrap_or(Value::Undefined);
+            if fulfilled {
+                rt.resolve_derived(promise, value);
+            } else {
+                rt.settle_promise(promise, false, value);
+            }
+            Ok(Value::Undefined)
+        })
+    }
+
+    fn finally_handler(&mut self, handler: Value, fulfilled: bool) -> Value {
+        let name = if fulfilled {
+            "finallyFulfilled"
+        } else {
+            "finallyRejected"
+        };
+        self.native_closure(name, move |rt, args, _this, _new| {
+            let value = args.first().cloned().unwrap_or(Value::Undefined);
+            if rt.is_function(&handler) {
+                rt.call_value(handler.clone(), Value::Undefined, &[], false)?;
+            }
+            if fulfilled {
+                Ok(value)
+            } else {
+                Err(Signal::Throw(value))
+            }
+        })
+    }
+
+    fn all_fulfill_handler(
+        &mut self,
+        state: Rc<RefCell<AllState>>,
+        index: usize,
+        resolve: Value,
+    ) -> Value {
+        self.native_closure("allFulfilled", move |rt, args, _this, _new| {
+            let value = args.first().cloned().unwrap_or(Value::Undefined);
+            let finished = {
+                let mut current = state.borrow_mut();
+                if current.done {
+                    return Ok(Value::Undefined);
+                }
+                current.results[index] = value;
+                current.remaining = current.remaining.saturating_sub(1);
+                if current.remaining == 0 {
+                    current.done = true;
+                    Some(std::mem::take(&mut current.results))
+                } else {
+                    None
+                }
+            };
+            if let Some(results) = finished {
+                let array = rt.alloc(ObjKind::Array(results));
+                let _ = rt.call_value(
+                    resolve.clone(),
+                    Value::Undefined,
+                    &[Value::Obj(array)],
+                    false,
+                );
+            }
+            Ok(Value::Undefined)
+        })
+    }
+
+    fn all_settle_handler(
+        &mut self,
+        state: Rc<RefCell<AllState>>,
+        index: usize,
+        fulfilled: bool,
+        resolve: Value,
+    ) -> Value {
+        self.native_closure("allSettled", move |rt, args, _this, _new| {
+            let value = args.first().cloned().unwrap_or(Value::Undefined);
+            let entry = rt.alloc(ObjKind::Object);
+            rt.set_prop(
+                entry,
+                "status",
+                Value::Str(if fulfilled { "fulfilled" } else { "rejected" }.to_string()),
+            );
+            if fulfilled {
+                rt.set_prop(entry, "value", value);
+            } else {
+                rt.set_prop(entry, "reason", value);
+            }
+            let finished = {
+                let mut current = state.borrow_mut();
+                if current.done {
+                    return Ok(Value::Undefined);
+                }
+                current.results[index] = Value::Obj(entry);
+                current.remaining = current.remaining.saturating_sub(1);
+                if current.remaining == 0 {
+                    current.done = true;
+                    Some(std::mem::take(&mut current.results))
+                } else {
+                    None
+                }
+            };
+            if let Some(results) = finished {
+                let array = rt.alloc(ObjKind::Array(results));
+                let _ = rt.call_value(
+                    resolve.clone(),
+                    Value::Undefined,
+                    &[Value::Obj(array)],
+                    false,
+                );
+            }
+            Ok(Value::Undefined)
+        })
     }
     fn string_replace(&mut self, text: &str, args: &[Value]) -> Result<Value, Signal> {
         let search = args.first().cloned().unwrap_or(Value::Undefined);
@@ -2602,6 +2959,29 @@ fn array_proto_indexof(
     Ok(Value::Num(position.map(|i| i as f64).unwrap_or(-1.0)))
 }
 
+fn promise_constructor(
+    rt: &mut Runtime,
+    args: &[Value],
+    _this: Value,
+    _new: bool,
+) -> Result<Value, Signal> {
+    let executor = args.first().cloned().unwrap_or(Value::Undefined);
+    if !rt.is_function(&executor) {
+        return Err(Signal::Throw(
+            rt.error_value("TypeError", "Promise resolver is not a function"),
+        ));
+    }
+    let promise = rt.pending_promise();
+    let resolve = rt.concrete_resolve(promise, true);
+    let reject = rt.concrete_resolve(promise, false);
+    match rt.call_value(executor, Value::Undefined, &[resolve, reject], false) {
+        Ok(_) => {}
+        Err(Signal::Throw(reason)) => rt.settle_promise(promise, false, reason),
+        Err(other) => return Err(other),
+    }
+    Ok(Value::Obj(promise))
+}
+
 fn promise_resolve(
     rt: &mut Runtime,
     args: &[Value],
@@ -2609,7 +2989,11 @@ fn promise_resolve(
     _new: bool,
 ) -> Result<Value, Signal> {
     let value = args.first().cloned().unwrap_or(Value::Undefined);
-    let id = rt.alloc(ObjKind::Promise(PromiseState::Fulfilled(value)));
+    if rt.is_promise(&value).is_some() {
+        return Ok(value);
+    }
+    let id = rt.pending_promise();
+    rt.settle_promise(id, true, value);
     Ok(Value::Obj(id))
 }
 
@@ -2620,8 +3004,252 @@ fn promise_reject(
     _new: bool,
 ) -> Result<Value, Signal> {
     let value = args.first().cloned().unwrap_or(Value::Undefined);
-    let id = rt.alloc(ObjKind::Promise(PromiseState::Rejected(value)));
+    let id = rt.pending_promise();
+    rt.settle_promise(id, false, value);
     Ok(Value::Obj(id))
+}
+
+fn promise_proto_then(
+    rt: &mut Runtime,
+    args: &[Value],
+    this: Value,
+    _new: bool,
+) -> Result<Value, Signal> {
+    let Some(id) = rt.is_promise(&this) else {
+        return Err(Signal::Throw(
+            rt.error_value("TypeError", "Promise.prototype.then called on non-promise"),
+        ));
+    };
+    rt.call_promise_method(id, "then", args)
+}
+
+fn promise_proto_catch(
+    rt: &mut Runtime,
+    args: &[Value],
+    this: Value,
+    _new: bool,
+) -> Result<Value, Signal> {
+    let Some(id) = rt.is_promise(&this) else {
+        return Err(Signal::Throw(
+            rt.error_value("TypeError", "Promise.prototype.catch called on non-promise"),
+        ));
+    };
+    rt.call_promise_method(id, "catch", args)
+}
+
+fn promise_proto_finally(
+    rt: &mut Runtime,
+    args: &[Value],
+    this: Value,
+    _new: bool,
+) -> Result<Value, Signal> {
+    let Some(id) = rt.is_promise(&this) else {
+        return Err(Signal::Throw(
+            rt.error_value("TypeError", "Promise.prototype.finally called on non-promise"),
+        ));
+    };
+    rt.call_promise_method(id, "finally", args)
+}
+
+struct AllState {
+    remaining: usize,
+    results: Vec<Value>,
+    done: bool,
+}
+
+fn promise_iterable_elements(rt: &mut Runtime, value: &Value) -> Vec<Value> {
+    if let Value::Str(text) = value {
+        return text
+            .chars()
+            .map(|ch| Value::Str(ch.to_string()))
+            .collect();
+    }
+    if let Value::Obj(id) = value {
+        enum Extracted {
+            Set(Vec<Value>),
+            Map(Vec<(Value, Value)>),
+        }
+        let extracted = {
+            let object = rt.heap[id.0].borrow();
+            match &object.kind {
+                ObjKind::Set(items) => Some(Extracted::Set(items.clone())),
+                ObjKind::Map(entries) => Some(Extracted::Map(entries.clone())),
+                _ => None,
+            }
+        };
+        match extracted {
+            Some(Extracted::Set(items)) => return items,
+            Some(Extracted::Map(entries)) => {
+                let mut out = Vec::with_capacity(entries.len());
+                for (key, item) in entries {
+                    let pair = rt.alloc(ObjKind::Array(vec![key, item]));
+                    out.push(Value::Obj(pair));
+                }
+                return out;
+            }
+            None => {}
+        }
+    }
+    array_like_elements(rt, value).unwrap_or_default()
+}
+
+fn promise_all(
+    rt: &mut Runtime,
+    args: &[Value],
+    _this: Value,
+    _new: bool,
+) -> Result<Value, Signal> {
+    let items = promise_iterable_elements(rt, args.first().unwrap_or(&Value::Undefined));
+    let result = rt.pending_promise();
+    if items.is_empty() {
+        let empty = rt.alloc(ObjKind::Array(Vec::new()));
+        rt.settle_promise(result, true, Value::Obj(empty));
+        return Ok(Value::Obj(result));
+    }
+    let resolve_fn = rt.concrete_resolve(result, true);
+    let reject_fn = rt.concrete_resolve(result, false);
+    let count = items.len();
+    let state = Rc::new(RefCell::new(AllState {
+        remaining: count,
+        results: vec![Value::Undefined; count],
+        done: false,
+    }));
+    for (index, item) in items.into_iter().enumerate() {
+        if let Some(pid) = rt.is_promise(&item) {
+            let on_ok = rt.all_fulfill_handler(state.clone(), index, resolve_fn.clone());
+            let state_err = state.clone();
+            let reject = reject_fn.clone();
+            let on_err = rt.native_closure("allRejected", move |rt, args, _this, _new| {
+                let mut current = state_err.borrow_mut();
+                if current.done {
+                    return Ok(Value::Undefined);
+                }
+                current.done = true;
+                let reason = args.first().cloned().unwrap_or(Value::Undefined);
+                drop(current);
+                let _ = rt.call_value(reject.clone(), Value::Undefined, &[reason], false);
+                Ok(Value::Undefined)
+            });
+            rt.attach_reaction(
+                pid,
+                Reaction {
+                    on_fulfilled: on_ok,
+                    on_rejected: on_err,
+                    derived: None,
+                },
+            );
+        } else {
+            let mut current = state.borrow_mut();
+            if !current.done {
+                current.results[index] = item;
+                current.remaining = current.remaining.saturating_sub(1);
+            }
+        }
+    }
+    let finished = {
+        let mut current = state.borrow_mut();
+        if current.remaining == 0 && !current.done {
+            current.done = true;
+            Some(std::mem::take(&mut current.results))
+        } else {
+            None
+        }
+    };
+    if let Some(results) = finished {
+        let array = rt.alloc(ObjKind::Array(results));
+        rt.settle_promise(result, true, Value::Obj(array));
+    }
+    Ok(Value::Obj(result))
+}
+
+fn promise_race(
+    rt: &mut Runtime,
+    args: &[Value],
+    _this: Value,
+    _new: bool,
+) -> Result<Value, Signal> {
+    let items = promise_iterable_elements(rt, args.first().unwrap_or(&Value::Undefined));
+    let result = rt.pending_promise();
+    if items.is_empty() {
+        return Ok(Value::Obj(result));
+    }
+    let resolve_fn = rt.concrete_resolve(result, true);
+    let reject_fn = rt.concrete_resolve(result, false);
+    for item in items {
+        if let Some(pid) = rt.is_promise(&item) {
+            rt.attach_reaction(
+                pid,
+                Reaction {
+                    on_fulfilled: resolve_fn.clone(),
+                    on_rejected: reject_fn.clone(),
+                    derived: None,
+                },
+            );
+        } else {
+            rt.settle_promise(result, true, item);
+            break;
+        }
+    }
+    Ok(Value::Obj(result))
+}
+
+fn promise_all_settled(
+    rt: &mut Runtime,
+    args: &[Value],
+    _this: Value,
+    _new: bool,
+) -> Result<Value, Signal> {
+    let items = promise_iterable_elements(rt, args.first().unwrap_or(&Value::Undefined));
+    let result = rt.pending_promise();
+    if items.is_empty() {
+        let empty = rt.alloc(ObjKind::Array(Vec::new()));
+        rt.settle_promise(result, true, Value::Obj(empty));
+        return Ok(Value::Obj(result));
+    }
+    let resolve_fn = rt.concrete_resolve(result, true);
+    let count = items.len();
+    let state = Rc::new(RefCell::new(AllState {
+        remaining: count,
+        results: vec![Value::Undefined; count],
+        done: false,
+    }));
+    for (index, item) in items.into_iter().enumerate() {
+        if let Some(pid) = rt.is_promise(&item) {
+            let on_ok = rt.all_settle_handler(state.clone(), index, true, resolve_fn.clone());
+            let on_err = rt.all_settle_handler(state.clone(), index, false, resolve_fn.clone());
+            rt.attach_reaction(
+                pid,
+                Reaction {
+                    on_fulfilled: on_ok,
+                    on_rejected: on_err,
+                    derived: None,
+                },
+            );
+        } else {
+            let entry = rt.alloc(ObjKind::Object);
+            rt.set_prop(entry, "status", Value::Str("fulfilled".to_string()));
+            rt.set_prop(entry, "value", item);
+            let mut current = state.borrow_mut();
+            if !current.done {
+                current.results[index] = Value::Obj(entry);
+                current.remaining = current.remaining.saturating_sub(1);
+            }
+        }
+    }
+    let finished = {
+        let mut current = state.borrow_mut();
+        if current.remaining == 0 && !current.done {
+            current.done = true;
+            Some(std::mem::take(&mut current.results))
+        } else {
+            None
+        }
+    };
+    if let Some(results) = finished {
+        let array = rt.alloc(ObjKind::Array(results));
+        rt.settle_promise(result, true, Value::Obj(array));
+    }
+    Ok(Value::Obj(result))
 }
 
 fn console_log(
@@ -3764,5 +4392,101 @@ mod tests {
         rt.eval("var skip = ''; for (var n2 of [1, 2, 3]) { if (n2 === 2) { continue; } skip += n2; }")
             .unwrap();
         assert_eq!(rt.eval("skip").unwrap(), Value::Str("13".to_string()));
+    }
+
+    #[test]
+    fn thrown_errors_carry_name_message_and_stack() {
+        let mut rt = Runtime::new();
+        let error = rt
+            .eval("var e = new Error('boom'); e.name = 'RangeError'; e.stack = 'at line 2'; throw e;")
+            .unwrap_err();
+        assert_eq!(error.name, "RangeError");
+        assert_eq!(error.message, "boom");
+        assert_eq!(error.stack.as_deref(), Some("at line 2"));
+        assert_eq!(format!("{error}"), "RangeError: boom");
+        let plain = rt.eval("throw 'oops'").unwrap_err();
+        assert_eq!(plain.name, "Error");
+        assert_eq!(plain.message, "oops");
+        assert_eq!(plain.stack, None);
+    }
+
+    #[test]
+    fn promise_constructor_chains_and_combinators() {
+        let mut rt = Runtime::new();
+        rt.eval("var out = ''; new Promise(function (resolve) { resolve(41); }).then(function (v) { out += v + 1; });")
+            .unwrap();
+        rt.drain_jobs().unwrap();
+        assert_eq!(rt.eval("out").unwrap(), Value::Str("42".to_string()));
+
+        rt.eval("var chained = ''; Promise.resolve(2).then(function (v) { return v * 3; }).then(function (v) { chained += v; });")
+            .unwrap();
+        rt.drain_jobs().unwrap();
+        assert_eq!(rt.eval("chained").unwrap(), Value::Str("6".to_string()));
+
+        rt.eval("var caught = ''; Promise.reject('bad').catch(function (e) { caught += e; return 'ok'; }).then(function (v) { caught += v; });")
+            .unwrap();
+        rt.drain_jobs().unwrap();
+        assert_eq!(rt.eval("caught").unwrap(), Value::Str("badok".to_string()));
+
+        rt.eval("var fin = ''; Promise.resolve('v').finally(function () { fin += 'f'; }).then(function (v) { fin += v; });")
+            .unwrap();
+        rt.drain_jobs().unwrap();
+        assert_eq!(rt.eval("fin").unwrap(), Value::Str("fv".to_string()));
+
+        rt.eval("var all = ''; Promise.all([Promise.resolve(1), 2, Promise.resolve(3)]).then(function (vs) { all += vs.join('-'); });")
+            .unwrap();
+        rt.drain_jobs().unwrap();
+        assert_eq!(rt.eval("all").unwrap(), Value::Str("1-2-3".to_string()));
+
+        rt.eval("var raced = ''; Promise.race([Promise.resolve('first'), Promise.resolve('second')]).then(function (v) { raced += v; });")
+            .unwrap();
+        rt.drain_jobs().unwrap();
+        assert_eq!(rt.eval("raced").unwrap(), Value::Str("first".to_string()));
+
+        rt.eval("var settled = ''; Promise.allSettled([Promise.resolve(7), Promise.reject('x')]).then(function (rs) { settled += rs[0].status + ':' + rs[0].value + ',' + rs[1].status + ':' + rs[1].reason; });")
+            .unwrap();
+        rt.drain_jobs().unwrap();
+        assert_eq!(
+            rt.eval("settled").unwrap(),
+            Value::Str("fulfilled:7,rejected:x".to_string())
+        );
+
+        assert!(matches!(
+            rt.eval("Promise.resolve(1) instanceof Promise").unwrap(),
+            Value::Bool(true)
+        ));
+    }
+
+    #[test]
+    fn unhandled_rejections_are_tracked_once_and_handled_ones_are_not() {
+        let mut rt = Runtime::new();
+        rt.eval("Promise.reject('boom');").unwrap();
+        rt.drain_jobs().unwrap();
+        assert_eq!(
+            rt.take_unhandled_rejections(),
+            vec!["boom".to_string()]
+        );
+        rt.drain_jobs().unwrap();
+        assert!(
+            rt.take_unhandled_rejections().is_empty(),
+            "an unhandled rejection is reported once"
+        );
+        rt.eval("Promise.reject('handled').catch(function () {});")
+            .unwrap();
+        rt.drain_jobs().unwrap();
+        assert!(rt.take_unhandled_rejections().is_empty());
+        rt.eval("Promise.reject(new Error('bad'));").unwrap();
+        rt.drain_jobs().unwrap();
+        assert_eq!(
+            rt.take_unhandled_rejections(),
+            vec!["bad".to_string()]
+        );
+        rt.eval("Promise.reject('caught').then(function () {});")
+            .unwrap();
+        rt.drain_jobs().unwrap();
+        assert_eq!(
+            rt.take_unhandled_rejections(),
+            vec!["caught".to_string()]
+        );
     }
 }

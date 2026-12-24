@@ -316,6 +316,11 @@ impl Frame {
     }
 }
 
+/// Largest single WebSocket frame payload accepted from a peer (A4.4).
+pub const MAX_FRAME_PAYLOAD_BYTES: usize = 8 * 1024 * 1024;
+/// Largest reassembled WebSocket message accepted from a peer (A4.4).
+pub const MAX_MESSAGE_BYTES: usize = 16 * 1024 * 1024;
+
 /// Decode one frame from the front of `bytes`. Returns `Ok(None)` when more
 /// bytes are needed, plus the consumed length on success.
 pub fn decode_frame(bytes: &[u8]) -> Result<Option<(Frame, usize)>, WebSocketError> {
@@ -368,6 +373,11 @@ pub fn decode_frame(bytes: &[u8]) -> Result<Option<(Frame, usize)>, WebSocketErr
                 "control frame payload exceeds 125 bytes".to_string(),
             ));
         }
+    }
+    if payload_length > MAX_FRAME_PAYLOAD_BYTES {
+        return Err(WebSocketError::Protocol(format!(
+            "frame payload is {payload_length} bytes, over the {MAX_FRAME_PAYLOAD_BYTES} byte limit"
+        )));
     }
     let mask_key = if masked {
         if bytes.len() < offset + 4 {
@@ -427,15 +437,47 @@ impl WebSocketMessage {
 }
 
 /// Reassembles fragmented Text/Binary frames into messages.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug)]
 pub struct MessageAssembler {
     opcode: Option<OpCode>,
     data: Vec<u8>,
+    max_message_bytes: usize,
+}
+
+impl Default for MessageAssembler {
+    fn default() -> MessageAssembler {
+        MessageAssembler::with_limit(MAX_MESSAGE_BYTES)
+    }
 }
 
 impl MessageAssembler {
     pub fn new() -> MessageAssembler {
         MessageAssembler::default()
+    }
+
+    /// A message assembler with a custom reassembled-message byte cap.
+    pub fn with_limit(max_message_bytes: usize) -> MessageAssembler {
+        MessageAssembler {
+            opcode: None,
+            data: Vec::new(),
+            max_message_bytes: max_message_bytes.max(1),
+        }
+    }
+
+    pub fn max_message_bytes(&self) -> usize {
+        self.max_message_bytes
+    }
+
+    fn over_limit(&mut self, total: usize) -> Result<(), WebSocketError> {
+        if total > self.max_message_bytes {
+            self.opcode = None;
+            self.data.clear();
+            return Err(WebSocketError::Protocol(format!(
+                "message exceeds the {} byte limit",
+                self.max_message_bytes
+            )));
+        }
+        Ok(())
     }
 
     pub fn push(&mut self, frame: Frame) -> Result<Option<WebSocketMessage>, WebSocketError> {
@@ -444,6 +486,8 @@ impl MessageAssembler {
                 let opcode = self.opcode.ok_or_else(|| {
                     WebSocketError::Protocol("continuation without a started message".to_string())
                 })?;
+                let total = self.data.len().saturating_add(frame.payload.len());
+                self.over_limit(total)?;
                 self.data.extend_from_slice(&frame.payload);
                 if frame.fin {
                     self.opcode = None;
@@ -459,6 +503,7 @@ impl MessageAssembler {
                         "new data frame before the fragmented message finished".to_string(),
                     ));
                 }
+                self.over_limit(frame.payload.len())?;
                 if frame.fin {
                     Ok(Some(finish_message(frame.opcode, frame.payload)?))
                 } else {
@@ -2638,6 +2683,54 @@ mod tests {
                 .iter()
                 .any(|(event, data)| event == "binary" && *data == base64_encode(&[200, 201])),
             "{events:?}"
+        );
+    }
+
+    #[test]
+    fn decode_frame_refuses_payloads_over_the_frame_cap() {
+        let length = (MAX_FRAME_PAYLOAD_BYTES as u64) + 1;
+        let mut bytes = vec![0x82, 127];
+        bytes.extend_from_slice(&length.to_be_bytes());
+        let error = decode_frame(&bytes).unwrap_err();
+        assert!(error.to_string().contains("over the"), "{error}");
+        let mut at_cap = vec![0x82, 127];
+        at_cap.extend_from_slice(&(MAX_FRAME_PAYLOAD_BYTES as u64).to_be_bytes());
+        assert!(matches!(decode_frame(&at_cap), Ok(None)), "at the cap waits for bytes");
+    }
+
+    #[test]
+    fn message_assembler_refuses_messages_over_its_limit() {
+        let mut assembler = MessageAssembler::with_limit(8);
+        assert_eq!(assembler.max_message_bytes(), 8);
+        let first = Frame {
+            fin: false,
+            opcode: OpCode::Text,
+            payload: b"12345".to_vec(),
+        };
+        assert!(assembler.push(first).unwrap().is_none());
+        let second = Frame {
+            fin: true,
+            opcode: OpCode::Continuation,
+            payload: b"67890".to_vec(),
+        };
+        let error = assembler.push(second).unwrap_err();
+        assert!(error.to_string().contains("message exceeds"), "{error}");
+        let mut single = MessageAssembler::with_limit(4);
+        let frame = Frame {
+            fin: true,
+            opcode: OpCode::Binary,
+            payload: b"12345".to_vec(),
+        };
+        assert!(single.push(frame).is_err());
+        let mut ok = MessageAssembler::with_limit(8);
+        let frame = Frame {
+            fin: true,
+            opcode: OpCode::Text,
+            payload: b"12345678".to_vec(),
+        };
+        assert_eq!(
+            ok.push(frame).unwrap(),
+            Some(WebSocketMessage::Text("12345678".to_string()))
         );
     }
 }

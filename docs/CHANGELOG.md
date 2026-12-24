@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-24
 
+- v0.1.7208 - engine: jawn-web A4 next five slices (JsError name/stack, automatic rejection tracking, WebSocket caps, timer host boundary, jawnjs Promise constructor/chaining/combinators)
 - v0.1.7207 - engine: jawn-web A4.8 proposal — jQuery as a first-class jawnjs surface
 - v0.1.7206 - roadmap slices: deterministic doc slicer
 - v0.1.7205 - engine: jawn-web A6 seventh five slices (host IPC intake, crash reports, trusted origins, idle reaping, document text/guard)

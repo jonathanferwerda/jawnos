@@ -24,20 +24,43 @@ pub use runtime::{
 /// A script or host-call failure. Mirrors `jawn_web::JsError`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct JsError {
+    /// Error kind (ECMAScript `name`, e.g. `Error`, `TypeError`).
+    pub name: String,
     pub message: String,
+    /// Optional stack trace carried from the thrown error object.
+    pub stack: Option<String>,
 }
 
 impl JsError {
     pub fn new(message: impl Into<String>) -> JsError {
         JsError {
+            name: "Error".to_string(),
             message: message.into(),
+            stack: None,
         }
+    }
+
+    pub fn with_name(name: impl Into<String>, message: impl Into<String>) -> JsError {
+        JsError {
+            name: name.into(),
+            message: message.into(),
+            stack: None,
+        }
+    }
+
+    pub fn with_stack(mut self, stack: impl Into<String>) -> JsError {
+        self.stack = Some(stack.into());
+        self
     }
 }
 
 impl std::fmt::Display for JsError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(&self.message)
+        if self.name.is_empty() || self.name == "Error" {
+            f.write_str(&self.message)
+        } else {
+            write!(f, "{}: {}", self.name, self.message)
+        }
     }
 }
 

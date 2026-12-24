@@ -3574,3 +3574,52 @@ compiled for Android.
   and refuses a cross-site `Navigate` URL with a `Crash` reply
   (`refused_navigations`) while same-site and relative URLs load. Tests: crate
   `content_process` tests and `t/2152-jawn-web-a6-slices-7.t`.
+### A4 error, rejection, caps, timer boundary and Promise slices landed 2026-12-24
+
+- **A4.0 `JsError` name/stack landed 2026-12-24:** `src/runtime.rs` extends
+  `JsError` with `name`, `message`, `stack`, typed constructors
+  (`type_error`, `range_error`, `reference_error`, `syntax_error`,
+  `with_name`, `with_stack`, `is_named`) and Display (`Name: message`);
+  `jawnjs` mirrors the fields and its `thrown_error` extracts
+  `name`/`message`/`stack` from a thrown error object, and `jawnjs_backend`
+  preserves them across the seam. Tests:
+  `js_error_constructors_carry_name_message_and_stack`,
+  `thrown_errors_carry_name_message_and_stack`,
+  `jawnjs_reports_unhandled_rejections_and_maps_errors` and
+  `t/2147-jawn-web-a4-five-slices-3.t`.
+- **A4.2 automatic unhandled-rejection tracking landed 2026-12-24:** `jawnjs`
+  marks a promise handled when `then`/`catch`/`finally` attaches, settles
+  derived promises through chained reactions and collects rejected promises
+  without handlers once per rejection (`take_unhandled_rejections`/
+  `unhandled_rejection_count`); `JawnJsRuntime::drain_jobs` reports each
+  through the page's `__jawn_report_rejection` shim so
+  `onunhandledrejection`, the `RejectionLog` and the house console receive it.
+  Tests: `unhandled_rejections_are_tracked_once_and_handled_ones_are_not`,
+  `jawnjs_reports_unhandled_rejections_and_maps_errors` and
+  `t/2147-jawn-web-a4-five-slices-3.t`.
+- **A4.4 WebSocket frame and message caps landed 2026-12-24:**
+  `src/websocket.rs` adds `MAX_FRAME_PAYLOAD_BYTES` (8 MiB) and
+  `MAX_MESSAGE_BYTES` (16 MiB); `decode_frame` refuses an oversized payload
+  before allocating and `MessageAssembler` enforces a per-assembler limit
+  (`with_limit`/`max_message_bytes`) over fragmented messages, clearing
+  partial state on refusal. Tests:
+  `decode_frame_refuses_payloads_over_the_frame_cap`,
+  `message_assembler_refuses_messages_over_its_limit`,
+  `websocket_caps_refuse_oversized_frames_and_messages` and
+  `t/2147-jawn-web-a4-five-slices-3.t`.
+- **A4.5 timer and clock host boundary landed 2026-12-24:** `src/timers.rs`
+  wraps `__jawn_timer_set`/`_clear`, `__jawn_raf_request`/`_cancel`,
+  `__jawn_clock_now` and `__jawn_perf_now`/`_origin` in
+  `hardening::with_host_boundary`, enforcing arity, finite numbers and the
+  shared re-entrancy depth cap. Tests:
+  `timer_host_functions_validate_arguments_and_reentrancy_at_the_boundary`,
+  `timer_host_functions_enforce_the_boundary` and
+  `t/2147-jawn-web-a4-five-slices-3.t`.
+- **A4.6 jawnjs Promise constructor, chaining and combinators landed
+  2026-12-24:** `jawnjs` makes `Promise` a constructor (`new Promise(executor)`),
+  links promises to `Promise.prototype` (`then`/`catch`/`finally`), settles
+  derived promises through chained reactions, and adds `Promise.all`/`race`/
+  `allSettled` over arrays, strings and `Map`/`Set`. Tests:
+  `promise_constructor_chains_and_combinators`,
+  `jawnjs_promise_constructor_and_combinators_cross_the_seam` and
+  `t/2147-jawn-web-a4-five-slices-3.t`.
