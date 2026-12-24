@@ -160,6 +160,9 @@ is green; their builds are comparisons, not the base.
    `jawn-ui` composes Latin Extended-A letters (macron, breve, dot above,
    double acute, caron, ogonek/cedilla, strokes) and shapes the dotless i,
    ligatures and other Extended-A letters directly.
+   **A3 text Greek glyph coverage landed 2026-12-23:** `jawn-ui` text shapes
+   the Greek alphabet (shared-shape letters reuse the Latin glyphs, the rest
+   have their own rows).
    **Single-line flexbox landed 2026-12-23:** `display: flex`/`inline-flex`,
    direction, `flex-wrap` (wrap/wrap-reverse), justify-content, align-items,
    gap, grow/shrink/basis and the `flex` shorthand resolve in `src/style.rs`;

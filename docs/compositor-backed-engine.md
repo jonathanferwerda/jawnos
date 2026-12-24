@@ -602,6 +602,12 @@ channel) remain.
   dotless `ı`, `Ĳ ĳ`, `Œ œ`, `Ŀ ŀ`, `Ŋ ŋ`, `ŉ`, `ſ` and `ĸ` directly. Tests:
   `latin_extended_a_glyphs_compose_and_shape` and
   `t/2101-jawn-ui-engine.t`.
+- **A3 text Greek glyph coverage landed 2026-12-23:**
+  `engine/crates/jawn-ui/src/text.rs` covers Greek and Coptic (U+0370–U+03FF):
+  shared-shape letters reuse the Latin glyphs and the rest
+  (`Γ Δ Θ Λ Ξ Π Σ Φ Ψ Ω`, `α β γ δ ε ζ η θ ι κ λ μ ν ξ π ρ σ ς τ υ φ χ ψ ω`)
+  have their own 5x7 rows. Tests: `greek_glyphs_have_shapes` and
+  `t/2101-jawn-ui-engine.t`.
 - **A3 flexbox landed 2026-12-23:** `src/style.rs` parses `display: flex`/
   `inline-flex`, `flex-direction` (row/column and their reverses),
   `justify-content` (flex-start/end, center, space-between/around/evenly),

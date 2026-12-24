@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-24
 
+- v0.1.7018 - engine: jawn-web text Greek glyph coverage
 - v0.1.7017 - compositor: jawnos-compositor-ctl window, desk, cycle and capture commands
 - v0.1.7016 - engine: jawn-web DOM classList, dataset, style and closest
 - v0.1.7015 - engine: jawn-web A2 input event inputType and data fields

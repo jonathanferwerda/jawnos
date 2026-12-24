@@ -560,6 +560,70 @@ fn latin_ext_a_symbol(ch: char) -> Option<[u8; 7]> {
     Some(decode_pattern(pattern))
 }
 
+/// Greek and Coptic letters: shared shapes reuse the Latin glyphs, the rest
+/// have their own 5x7 rows.
+fn greek_symbol(ch: char) -> Option<[u8; 7]> {
+    let lookalike = match ch {
+        'Α' => Some('A'),
+        'Β' => Some('B'),
+        'Ε' => Some('E'),
+        'Ζ' => Some('Z'),
+        'Η' => Some('H'),
+        'Ι' => Some('I'),
+        'Κ' => Some('K'),
+        'Μ' => Some('M'),
+        'Ν' => Some('N'),
+        'Ο' => Some('O'),
+        'Ρ' => Some('P'),
+        'Τ' => Some('T'),
+        'Υ' => Some('Y'),
+        'Χ' => Some('X'),
+        'ο' => Some('o'),
+        'ν' => Some('v'),
+        _ => None,
+    };
+    if let Some(base) = lookalike {
+        return Some(ascii_glyph(base));
+    }
+    let pattern = match ch {
+        'Γ' => "####./#..../#..../#..../#..../#..../.....",
+        'Δ' => "..#../.#.#./.#.#./#...#/#...#/#####/.....",
+        'Θ' => "...../.###./#...#/#####/#...#/.###./.....",
+        'Λ' => "..#../.#.#./.#.#./#...#/#...#/#...#/.....",
+        'Ξ' => "...../#####/...../.###./...../#####/.....",
+        'Π' => "...../#####/#...#/#...#/#...#/#...#/.....",
+        'Σ' => "#####/#..../.#.../..#../.#.../#..../#####",
+        'Φ' => "..#../.###./#.#.#/#.#.#/.###./..#../.....",
+        'Ψ' => ".#.#./.#.#./.#.#./#####/..#../..#../.....",
+        'Ω' => "...../.###./#...#/#...#/#...#/##.##/.....",
+        'α' => "...../...../.###./#.#.#/#.#.#/.##.#/.....",
+        'β' => "...../.##../#..#./###../#..#./#..#./.##..",
+        'γ' => "...../...../#...#/#...#/.#.#./..#../..#..",
+        'δ' => "..##./.#.../.###./#...#/#...#/.###./.....",
+        'ε' => "...../...../.###./#..../.##../#..../.###.",
+        'ζ' => "..##./.#.../..#../..#../..#../..#../..#..",
+        'η' => "...../...../#..#./#..#./####./#..#./#..#.",
+        'θ' => "...../.###./#...#/#####/#...#/.###./.....",
+        'ι' => "...../...../..#../..#../..#../.###./.....",
+        'κ' => "...../...../#..#./#.#../##.../#.#../#..#.",
+        'λ' => "...../..#../.#.#./.#.#./#...#/#...#/.....",
+        'μ' => "...../...../#..#./#..#./#..#./###../#....",
+        'ξ' => "..##./.#.../..##./.#.../..##./.#.../..#..",
+        'π' => "...../...../#####/.#.#./.#.#./.#.#./.....",
+        'ρ' => "...../...../.##../#..#./#..#./.##../#....",
+        'σ' => "...../...../####./#..#./#..#./.###./.....",
+        'ς' => "...../...../.###./#..../#..../.###./..#..",
+        'τ' => "...../...../#####/..#../..#../..#../.....",
+        'υ' => "...../...../#...#/#...#/#...#/.###./.....",
+        'φ' => "..#../.###./#.#.#/#.#.#/.###./..#../..#..",
+        'χ' => "...../#...#/#...#/.#.#./..#../.#.#./#...#",
+        'ψ' => "...../.#.#./.#.#./.#.#./.###./..#../..#..",
+        'ω' => "...../...../.#.#./#.#.#/#.#.#/##.##/.....",
+        _ => return None,
+    };
+    Some(decode_pattern(pattern))
+}
+
 /// General Punctuation and common currency signs (dashes, curly quotes,
 /// ellipsis, bullets, daggers, primes, guillemets and the euro).
 fn punctuation_symbol(ch: char) -> Option<[u8; 7]> {
@@ -599,6 +663,9 @@ fn special_rows(ch: char) -> Option<[u8; 7]> {
             return Some(compose(base, accent, below, stroke));
         }
         return latin_ext_a_symbol(ch);
+    }
+    if ('\u{0370}'..='\u{03ff}').contains(&ch) {
+        return greek_symbol(ch);
     }
     punctuation_symbol(ch)
 }
@@ -924,7 +991,7 @@ mod tests {
     #[test]
     fn unknown_characters_fall_back_to_question_mark() {
         let prop = TextStyle::proportional(1);
-        assert_eq!(text_size_styled("Ω", &prop), text_size_styled("?", &prop));
+        assert_eq!(text_size_styled("中", &prop), text_size_styled("?", &prop));
         assert_eq!(text_size_styled("é\nΩ", &prop).1, 15);
     }
 
@@ -957,6 +1024,22 @@ mod tests {
         assert_ne!(glyph_rows('\u{201c}'), glyph_rows('"'));
         let prop = TextStyle::proportional(1);
         assert!(text_size_styled("\u{20ac}10", &prop).0 > text_size_styled("10", &prop).0);
+    }
+
+    #[test]
+    fn greek_glyphs_have_shapes() {
+        for ch in [
+            'Α', 'Β', 'Γ', 'Δ', 'Ε', 'Ζ', 'Η', 'Θ', 'Ι', 'Κ', 'Λ', 'Μ', 'Ν', 'Ξ', 'Ο', 'Π', 'Ρ', 'Σ',
+            'Τ', 'Υ', 'Φ', 'Χ', 'Ψ', 'Ω', 'α', 'β', 'γ', 'δ', 'ε', 'ζ', 'η', 'θ', 'ι', 'κ', 'λ', 'μ',
+            'ν', 'ξ', 'ο', 'π', 'ρ', 'σ', 'ς', 'τ', 'υ', 'φ', 'χ', 'ψ', 'ω',
+        ] {
+            assert_ne!(glyph_rows(ch), glyph_rows('?'), "{ch} has its own glyph");
+        }
+        assert_ne!(glyph_rows('Δ'), glyph_rows('A'));
+        assert_ne!(glyph_rows('Ω'), glyph_rows('O'));
+        assert_ne!(glyph_rows('λ'), glyph_rows('l'));
+        let prop = TextStyle::proportional(1);
+        assert!(text_size_styled("Ωμέγα", &prop).0 > 0);
     }
 
     #[test]

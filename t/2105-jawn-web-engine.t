@@ -236,6 +236,8 @@ like($doc, qr/A3 text punctuation and currency glyphs landed 2026-12-23/,
 	'and records the punctuation glyph slice');
 like($doc, qr/A3 text Latin Extended-A glyph coverage landed 2026-12-23/,
 	'and records the Latin Extended-A glyph slice');
+like($doc, qr/A3 text Greek glyph coverage landed 2026-12-23/,
+	'and records the Greek glyph slice');
 like($doc, qr/A3 text bidi seam started 2026-12-23/,
 	'and records the bidi seam');
 like($doc, qr/A5 durable profile store landed 2026-12-23/,
@@ -323,6 +325,9 @@ like(read_file("$root/docs/engine-a-compatibility.md"),
 like(read_file("$root/docs/engine-a-compatibility.md"),
 	qr/A3 text Latin Extended-A glyph coverage landed 2026-12-23/,
 	'and records the Latin Extended-A glyph slice');
+like(read_file("$root/docs/engine-a-compatibility.md"),
+	qr/A3 text Greek glyph coverage landed 2026-12-23/,
+	'and records the Greek glyph slice');
 like(read_file("$root/docs/engine-a-compatibility.md"),
 	qr/A3 text bidi seam started 2026-12-23/,
 	'and records the bidi seam');
