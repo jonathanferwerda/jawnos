@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-24
 
+- v0.1.7063 - engine: jawn-web DOM insertion APIs and DocumentFragment
 - v0.1.7062 - engine: jawn-web A2 click_at mouse dispatch
 - v0.1.7061 - engine: jawn-web A4 tail hardening, jawnjs runtime and harness
 - v0.1.7060 - engine: jawn-web text wrapped drawing helper

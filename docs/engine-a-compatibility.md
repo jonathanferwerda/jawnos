@@ -362,6 +362,11 @@ is green; their builds are comparisons, not the base.
    `__jawn_dom_closest` and `__jawn_dom_attr_names`; the shim builds element
    `classList`, `dataset` (camelCase `data-*`), `style` (`cssText` and
    `getPropertyValue`/`setProperty`/`removeProperty`) and `closest()`.
+   **A2 DOM insertion APIs and fragments landed 2026-12-23:**
+   `Dom::insert_adjacent_html` and the shim's `before`/`after`/`replaceWith`,
+   `prepend`/`append`/`replaceChildren`, `insertAdjacentHTML`/`Text`/`Element`
+   and `document.createDocumentFragment()` insert parsed fragments and expand
+   fragments on insert.
    **A5 XHR timeout and withCredentials landed 2026-12-23:** `src/xhr.rs` adds
    async `timeout` (fired before connect or mid-stream via `send_async_at`/
    `pump_at`) and `withCredentials` mapped to `Credentials::Include`.

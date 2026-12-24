@@ -1161,6 +1161,18 @@ channel) remain.
   ancestors with the live selector matcher. Tests: the crate's
   `class_list_attr_names_and_closest_host_functions_drive_the_dom` and
   `t/2105-jawn-web-engine.t`.
+- **A2 DOM insertion APIs and fragments landed 2026-12-23:** `src/dom.rs` adds
+  `insert_adjacent_html` (beforebegin/afterbegin/beforeend/afterend, parsed
+  fragments inserted in source order with mutation records); `src/dom_bindings.rs`
+  adds the `__jawn_dom_insert_adjacent_html`/`__jawn_dom_next_sibling` host
+  functions and `DOM_SHIM_JS` element `before`/`after`/`replaceWith`,
+  `prepend`/`append`/`replaceChildren`, `insertAdjacentHTML`/
+  `insertAdjacentText`/`insertAdjacentElement` and
+  `document.createDocumentFragment()` (nodeType 11; fragments expand when
+  appended or inserted). Tests: the crate's
+  `insert_adjacent_html_places_fragments`,
+  `insertion_apis_and_fragments_drive_the_live_dom` and
+  `t/2105-jawn-web-engine.t`.
 - **A1 real app ports landed 2026-12-23:** Music
   (`lib/JawnOS/Domain/UiMusic.pm`), Weather (`UiWeather.pm`) and Store
   (`UiStore.pm`) register protocol screens beside Clock. Music shows the

@@ -38,6 +38,7 @@ pub const DOM_SHIM_JS: &str = r#"
     var node = {
       _id: id,
       get nodeType() {
+        if (this._fragment) return 11;
         var kind = kindOf(id);
         if (kind === 'element') return 1;
         if (kind === 'text') return 3;
@@ -104,13 +105,111 @@ pub const DOM_SHIM_JS: &str = r#"
       },
       removeAttribute: function (name) { __jawn_dom_remove_attr(id, String(name)); },
       hasAttribute: function (name) { return !!__jawn_dom_has_attr(id, String(name)); },
-      appendChild: function (child) { __jawn_dom_append_child(id, child._id); return child; },
+      appendChild: function (child) {
+        if (child && child._fragment) {
+          var kids = JSON.parse(String(__jawn_dom_children(child._id))).map(wrap);
+          for (var i = 0; i < kids.length; i++) __jawn_dom_append_child(id, kids[i]._id);
+          return child;
+        }
+        __jawn_dom_append_child(id, child._id);
+        return child;
+      },
       insertBefore: function (child, reference) {
+        if (child && child._fragment) {
+          var kids = JSON.parse(String(__jawn_dom_children(child._id))).map(wrap);
+          var ref = reference ? reference._id : -1;
+          for (var i = 0; i < kids.length; i++) __jawn_dom_insert_before(id, kids[i]._id, ref);
+          return child;
+        }
         __jawn_dom_insert_before(id, child._id, reference ? reference._id : -1);
         return child;
       },
       removeChild: function (child) { __jawn_dom_remove_child(id, child._id); return child; },
       remove: function () { __jawn_dom_remove(id); },
+      prepend: function () {
+        var first = Number(__jawn_dom_child(id, 0));
+        var ref = first >= 0 ? first : -1;
+        var nodes = expandNodes(arguments);
+        for (var i = 0; i < nodes.length; i++) {
+          var nodeId = nodes[i] && nodes[i]._id !== undefined
+            ? nodes[i]._id : __jawn_dom_create_text(String(nodes[i]));
+          __jawn_dom_insert_before(id, nodeId, ref);
+        }
+      },
+      append: function () {
+        var nodes = expandNodes(arguments);
+        for (var i = 0; i < nodes.length; i++) {
+          var nodeId = nodes[i] && nodes[i]._id !== undefined
+            ? nodes[i]._id : __jawn_dom_create_text(String(nodes[i]));
+          __jawn_dom_append_child(id, nodeId);
+        }
+      },
+      replaceChildren: function () {
+        var kids = JSON.parse(String(__jawn_dom_children(id)));
+        for (var i = 0; i < kids.length; i++) __jawn_dom_remove_child(id, kids[i]);
+        this.append.apply(this, arguments);
+      },
+      before: function () {
+        var parent = Number(__jawn_dom_parent(id));
+        if (!isFinite(parent) || parent < 0) return;
+        var nodes = expandNodes(arguments);
+        for (var i = 0; i < nodes.length; i++) {
+          var nodeId = nodes[i] && nodes[i]._id !== undefined
+            ? nodes[i]._id : __jawn_dom_create_text(String(nodes[i]));
+          __jawn_dom_insert_before(parent, nodeId, id);
+        }
+      },
+      after: function () {
+        var parent = Number(__jawn_dom_parent(id));
+        if (!isFinite(parent) || parent < 0) return;
+        var next = Number(__jawn_dom_next_sibling(id));
+        var ref = next >= 0 ? next : -1;
+        var nodes = expandNodes(arguments);
+        for (var i = 0; i < nodes.length; i++) {
+          var nodeId = nodes[i] && nodes[i]._id !== undefined
+            ? nodes[i]._id : __jawn_dom_create_text(String(nodes[i]));
+          __jawn_dom_insert_before(parent, nodeId, ref);
+        }
+      },
+      replaceWith: function () {
+        var parent = Number(__jawn_dom_parent(id));
+        if (!isFinite(parent) || parent < 0) return;
+        var next = Number(__jawn_dom_next_sibling(id));
+        var ref = next >= 0 ? next : -1;
+        var nodes = expandNodes(arguments);
+        for (var i = 0; i < nodes.length; i++) {
+          var nodeId = nodes[i] && nodes[i]._id !== undefined
+            ? nodes[i]._id : __jawn_dom_create_text(String(nodes[i]));
+          __jawn_dom_insert_before(parent, nodeId, ref);
+        }
+        __jawn_dom_remove_child(parent, id);
+      },
+      insertAdjacentHTML: function (position, html) {
+        __jawn_dom_insert_adjacent_html(id, String(position), String(html));
+      },
+      insertAdjacentText: function (position, text) {
+        this.insertAdjacentElement(position,
+          wrap(__jawn_dom_create_text(String(text))));
+      },
+      insertAdjacentElement: function (position, element) {
+        if (!element || element._id === undefined) return null;
+        var where = String(position).toLowerCase();
+        if (where === 'afterbegin') {
+          var first = Number(__jawn_dom_child(id, 0));
+          __jawn_dom_insert_before(id, element._id, first >= 0 ? first : -1);
+        } else if (where === 'beforeend') {
+          __jawn_dom_append_child(id, element._id);
+        } else if (where === 'beforebegin' || where === 'afterend') {
+          var parent = Number(__jawn_dom_parent(id));
+          if (parent < 0) return null;
+          var ref = where === 'beforebegin'
+            ? Number(id) : Number(__jawn_dom_next_sibling(id));
+          __jawn_dom_insert_before(parent, element._id, ref >= 0 ? ref : -1);
+        } else {
+          return null;
+        }
+        return element;
+      },
       cloneNode: function (deep) { return wrap(__jawn_dom_clone_node(id, !!deep)); },
       matches: function (selector) { return !!__jawn_dom_matches(id, String(selector)); },
       closest: function (selector) {
@@ -254,6 +353,21 @@ pub const DOM_SHIM_JS: &str = r#"
     };
     wrappers[id] = node;
     return node;
+  }
+
+  function expandNodes(items) {
+    var out = [];
+    for (var i = 0; i < items.length; i++) {
+      var item = items[i];
+      if (item === null || item === undefined) continue;
+      if (item._fragment) {
+        var kids = JSON.parse(String(__jawn_dom_children(item._id))).map(wrap);
+        for (var j = 0; j < kids.length; j++) out.push(kids[j]);
+      } else {
+        out.push(item);
+      }
+    }
+    return out;
   }
 
   function classListFor(id) {
@@ -573,6 +687,11 @@ pub const DOM_SHIM_JS: &str = r#"
   document.createElement = function (tag) { return wrap(__jawn_dom_create_element(String(tag))); };
   document.createTextNode = function (text) { return wrap(__jawn_dom_create_text(String(text))); };
   document.createComment = function (text) { return wrap(__jawn_dom_create_comment(String(text))); };
+  document.createDocumentFragment = function () {
+    var fragment = wrap(__jawn_dom_create_element('#fragment'));
+    fragment._fragment = true;
+    return fragment;
+  };
   Object.defineProperty(document, 'documentElement', {
     get: function () { return wrap(__jawn_dom_document_element()); },
     enumerable: true
@@ -927,6 +1046,10 @@ pub(crate) fn install_dom_host_functions(
         let node = arg_id(args, 0, "node")?;
         Ok(node_id_or_none(dom.parent(node)))
     });
+    dom_host!(runtime, slot, "__jawn_dom_next_sibling", |dom, args| {
+        let node = arg_id(args, 0, "node")?;
+        Ok(node_id_or_none(dom.next_sibling(node)))
+    });
     dom_host!(runtime, slot, "__jawn_dom_child_count", |dom, args| {
         let node = arg_id(args, 0, "node")?;
         Ok(JsValue::Number(dom.children(node).len() as f64))
@@ -986,6 +1109,14 @@ pub(crate) fn install_dom_host_functions(
     dom_host!(runtime, slot, "__jawn_dom_inner_html", |dom, args| {
         let node = arg_id(args, 0, "node")?;
         Ok(JsValue::String(dom.inner_html(node)))
+    });
+    dom_host!(runtime, slot, "__jawn_dom_insert_adjacent_html", |dom, args| {
+        let node = arg_id(args, 0, "node")?;
+        let position = arg_str(args, 1, "position")?;
+        let html = arg_str(args, 2, "HTML")?;
+        dom.insert_adjacent_html(node, &position, &html)
+            .map_err(|error| JsError::new(error.to_string()))?;
+        Ok(JsValue::Undefined)
     });
     dom_host!(runtime, slot, "__jawn_dom_set_inner_html", |dom, args| {
         let node = arg_id(args, 0, "node")?;
@@ -1594,6 +1725,55 @@ mod tests {
                 .as_f64(),
             Some(-1.0)
         );
+        drop(guard);
+    }
+
+    #[test]
+    fn insertion_apis_and_fragments_drive_the_live_dom() {
+        let mut dom = Dom::parse("<div id=\"p\"><span id=\"a\">x</span></div>");
+        let mut runtime = RecordingRuntime::new();
+        let guard = install_dom_host_functions(&mut dom, "https://example.test/", &mut runtime)
+            .unwrap();
+        let shim = runtime.evals[0].clone();
+        assert!(shim.contains("insertAdjacentHTML"));
+        assert!(shim.contains("createDocumentFragment"));
+        assert!(shim.contains("replaceWith"));
+        let p = dom.get_element_by_id("p").unwrap();
+        runtime
+            .call_global(
+                "__jawn_dom_insert_adjacent_html",
+                &[
+                    (p as f64).into(),
+                    "beforeend".into(),
+                    "<b id=\"end\">e</b>".into(),
+                ],
+            )
+            .unwrap();
+        let a = dom.get_element_by_id("a").unwrap();
+        runtime
+            .call_global(
+                "__jawn_dom_insert_adjacent_html",
+                &[(a as f64).into(), "beforebegin".into(), "mid".into()],
+            )
+            .unwrap();
+        assert_eq!(
+            dom.inner_html(p),
+            "mid<span id=\"a\">x</span><b id=\"end\">e</b>"
+        );
+        let end = dom.get_element_by_id("end").unwrap();
+        assert_eq!(
+            runtime
+                .call_global("__jawn_dom_next_sibling", &[(a as f64).into()])
+                .unwrap(),
+            JsValue::Number(end as f64)
+        );
+        let error = runtime
+            .call_global(
+                "__jawn_dom_insert_adjacent_html",
+                &[(p as f64).into(), "sideways".into(), "<i></i>".into()],
+            )
+            .unwrap_err();
+        assert!(error.message.contains("insertion position"), "{}", error.message);
         drop(guard);
     }
 

@@ -951,6 +951,55 @@ impl Dom {
         Ok(())
     }
 
+    /// Insert an HTML fragment relative to `node` (`insertAdjacentHTML`):
+    /// `beforebegin`/`afterend` insert into the parent beside `node`,
+    /// `afterbegin`/`beforeend` insert into `node` itself. Returns the inserted
+    /// top-level node ids.
+    pub fn insert_adjacent_html(
+        &mut self,
+        node: NodeId,
+        position: &str,
+        html_text: &str,
+    ) -> Result<Vec<NodeId>, DomError> {
+        let position = position.to_ascii_lowercase();
+        if node >= self.nodes.len() {
+            return Err(DomError::new("unknown node"));
+        }
+        let (parent, reference) = match position.as_str() {
+            "beforebegin" => {
+                let parent = self
+                    .parent(node)
+                    .ok_or_else(|| DomError::new("no parent for beforebegin"))?;
+                self.check_parent(parent)?;
+                (parent, Some(node))
+            }
+            "afterend" => {
+                let parent = self
+                    .parent(node)
+                    .ok_or_else(|| DomError::new("no parent for afterend"))?;
+                self.check_parent(parent)?;
+                (parent, self.next_sibling(node))
+            }
+            "afterbegin" => {
+                self.check_parent(node)?;
+                (node, self.first_child(node))
+            }
+            "beforeend" => {
+                self.check_parent(node)?;
+                (node, None)
+            }
+            _ => return Err(DomError::new("unknown insertion position")),
+        };
+        let document = html::parse(html_text);
+        let holder = self.create_element("#fragment");
+        self.add_html_children(holder, &document.children);
+        let inserted: Vec<NodeId> = self.nodes[holder].children.clone();
+        for &child in &inserted {
+            self.insert_before(parent, child, reference)?;
+        }
+        Ok(inserted)
+    }
+
     /// Copy a node (deep when `deep` is true) as a detached node.
     pub fn clone_node(&mut self, node: NodeId, deep: bool) -> Result<NodeId, DomError> {
         let Some(dom_node) = self.nodes.get(node) else {
@@ -1980,5 +2029,38 @@ mod tests {
         assert_eq!(dom.query_selector("li:where(.mid, .none)"), Some(second));
         assert_eq!(dom.query_selector("li:is(.none, .mid)"), Some(second));
         assert_eq!(dom.query_selector("li:is(.none)"), None);
+    }
+
+    #[test]
+    fn insert_adjacent_html_places_fragments() {
+        let mut dom = Dom::parse(
+            "<div id=\"p\"><span id=\"a\">x</span><span id=\"b\">y</span></div>",
+        );
+        let p = dom.get_element_by_id("p").unwrap();
+        let a = dom.get_element_by_id("a").unwrap();
+        let b = dom.get_element_by_id("b").unwrap();
+        dom.insert_adjacent_html(p, "afterbegin", "<em id=\"first\">f</em>")
+            .unwrap();
+        dom.insert_adjacent_html(p, "beforeend", "<u id=\"last\">l</u>")
+            .unwrap();
+        dom.insert_adjacent_html(
+            a,
+            "beforebegin",
+            "<b id=\"before\">1</b><b id=\"before2\">2</b>",
+        )
+        .unwrap();
+        dom.insert_adjacent_html(b, "afterend", "tail").unwrap();
+        assert_eq!(
+            dom.inner_html(p),
+            "<em id=\"first\">f</em><b id=\"before\">1</b><b id=\"before2\">2</b><span id=\"a\">x</span><span id=\"b\">y</span>tail<u id=\"last\">l</u>"
+        );
+        assert_eq!(dom.text_content(p), "f12xytaill");
+        assert!(dom.insert_adjacent_html(p, "sideways", "<i></i>").is_err());
+        assert!(dom.insert_adjacent_html(0, "beforebegin", "<i></i>").is_err());
+        let before = dom.get_element_by_id("before").unwrap();
+        let before2 = dom.get_element_by_id("before2").unwrap();
+        assert_eq!(dom.next_sibling(before), Some(before2));
+        assert_eq!(dom.next_sibling(before2), Some(a));
+        assert_eq!(dom.previous_sibling(a), Some(before2));
     }
 }

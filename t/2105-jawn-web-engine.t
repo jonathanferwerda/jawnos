@@ -822,6 +822,8 @@ SKIP: {
 		'the house stylesheet test ran');
 	like($out, qr/run_page_applies_policy_and_contains_script_failures/,
 		'the policy page-run test ran');
+	like($out, qr/insert_adjacent_html_places_fragments/,
+		'the DOM insertion test ran');
 }
 
 SKIP: {
@@ -942,5 +944,11 @@ like($doc, qr/A5 cache heuristic freshness landed 2026-12-23/,
 like(read_file("$root/docs/engine-a-compatibility.md"),
 	qr/A5 cache heuristic freshness landed 2026-12-23/,
 	'and the acceptance plan records cache heuristic freshness');
+# DOM insertion and fragment slice.
+like($doc, qr/DOM insertion APIs and fragments landed 2026-12-23/,
+	'and records the DOM insertion slice');
+like(read_file("$root/docs/engine-a-compatibility.md"),
+	qr/DOM insertion APIs and fragments landed 2026-12-23/,
+	'and records the DOM insertion slice');
 
 done_testing();
