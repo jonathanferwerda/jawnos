@@ -5,6 +5,9 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-24
 
+- v0.1.7204 - ide: use the cursor set for the roadmap card detail cursor
+- ide: use the cursor set for disabled claim controls
+- transaction: themed autocomplete dropdown and wider non-private search
 - v0.1.7203 - engine: jawn-web next five slices (positioning breadth, AT-SPI/Android a11y bridge, IndexedDB indexes, WebAuthn attestation, CSS :has/focus-within)
 - v0.1.7202 - engine: jawn-web A1 Packages, Clothesline, Notifications, People and Tasks protocol screens
 - v0.1.7201 - roadmap slices: job slice fields and IDE Roadmap detail drawer

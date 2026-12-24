@@ -230,7 +230,7 @@
 	#ide_claims .claim_audit_head { display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
 	#ide_claims .claim_audit_title { flex:1 1 160px; font-size:14px; overflow-wrap:anywhere; }
 	#ide_claims .claim_audit_body { font-size:12.5px; opacity:.78; overflow-wrap:anywhere; }
-	#ide_claims .wb_card[data-job-detail] { cursor:pointer; }
+	#ide_claims .wb_card[data-job-detail] { cursor:var(--jawnos-cursor-pointer, pointer); }
 	#ide_claims .wb_card[data-job-detail]:hover, #ide_claims .wb_card[data-job-detail]:focus-visible { border-color:var(--ide-accent); outline:none; }
 	/* The Roadmap detail drawer is a sibling of the polled board so a 3s board
 	   swap never replaces it or loses the selected job. */
