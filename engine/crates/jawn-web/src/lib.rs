@@ -34,6 +34,7 @@ mod hardening;
 mod html;
 mod indexeddb;
 mod layout;
+mod modules;
 mod net;
 mod policy;
 mod route_bridge;
@@ -79,6 +80,10 @@ pub use hardening::{
 pub use html::{Document, Element, Node};
 pub use indexeddb::{IndexedDb, IndexedDbError, StoreOptions, INDEXEDDB_SHIM_JS};
 pub use layout::{document_height, render_frame, render_scene};
+pub use modules::{
+    run_entry_module, static_imports, transform_module, ModuleFailure, ModuleReport,
+    TransformedModule, MODULE_REGISTRY_GLOBAL,
+};
 pub use net::{
     resolve_url, Credentials, HeaderMap, HttpRequest, HttpResponse, NetError, Network,
     OfflineTransport, RedirectMode, RequestInit, RequestMode, ScriptedTransport, TcpTransport,
@@ -497,7 +502,12 @@ impl Page {
         self.install_websocket_host_functions(url, runtime)?;
         self.install_timer_host_functions(runtime, now)?;
         let report = {
-            let _dom = dom_bindings::install_dom_host_functions(&mut self.dom, url, runtime)?;
+            let _dom = dom_bindings::install_dom_host_functions_with_policy(
+                &mut self.dom,
+                url,
+                runtime,
+                policy.scripts.allow_inline_handlers,
+            )?;
             crate::scripts::run_document_scripts(self, url, runtime, &policy.scripts, now)
         };
         Ok(report)

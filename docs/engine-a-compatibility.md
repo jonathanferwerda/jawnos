@@ -448,6 +448,13 @@ is green; their builds are comparisons, not the base.
    **A7 canvas 2D core landed 2026-12-23:** `src/canvas.rs` adds an RGBA
    `Canvas` rasterizer (rects, lines, polygons, source-over blending) and a
    `Canvas2D` state with CSS colour styles and paths.
+   **A4.1 ES module loader and inline handlers landed 2026-12-23:**
+   `src/modules.rs` lowers top-level static `import`/`export` into
+   `globalThis.__jawn_modules`, fetches dependencies under `ScriptPolicy` with
+   cycle/depth/size limits and contained failures, and `src/scripts.rs` routes
+   module scripts through it; `src/dom_bindings.rs` adds policy-gated `on*`
+   inline handlers (`__jawn_dom_inline_handler(s)`, invokeInline hook). Dynamic
+   `import()`, live bindings and full export syntax remain.
 2. **Next own slices.** House UI protocol screens for the Manager's own apps
    (**started 2026-12-23:** the generic Manager `UiState` stream route and line
    transport landed with Clock as the first protocol screen, the

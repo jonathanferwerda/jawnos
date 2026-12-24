@@ -1445,9 +1445,19 @@ channel) remain.
   `stroke_rect_and_line_paint_once`, `fill_polygon_scanline_fills_interior`,
   `canvas2d_state_styles_paths_and_global_alpha`) and
   `t/2105-jawn-web-engine.t`. The JS canvas shim and scene presentation follow.
+- **A4.1 ES module loader and inline handlers landed 2026-12-23:**
+  `src/modules.rs` (`transform_module`, `static_imports`, `run_entry_module`)
+  lowers top-level static `import`/`export` into `globalThis.__jawn_modules`,
+  resolves and fetches dependencies under `ScriptPolicy`/`Network`, detects
+  cycles/depth/count/size, and reports contained `ModuleFailure`s;
+  `src/scripts.rs` routes module specs through it; `src/dom_bindings.rs` adds
+  `__jawn_dom_inline_handler(s)` with `install_dom_host_functions_with_policy`,
+  and the dispatch hook runs `on*` attributes only when
+  `ScriptPolicy::allow_inline_handlers` is set. Dynamic `import()`, live
+  bindings and full export syntax remain.
 - Next slices: finishing the protocol screen platform (remaining app ports),
-  the remaining A4 items (real ES module loader, inline-handler execution,
-  script watchdog/instruction budget, unhandled-rejection console, layout-visible
+  the remaining A4 items (script watchdog/instruction budget,
+  unhandled-rejection console, layout-visible
   `getBoundingClientRect`/`getComputedStyle`, hardening and per-machine
   measurements), hardening the SpiderMonkey backend (V8 optional; `jawnjs` is
   the long-term own runtime), CSS breadth, form control layout/focus/IME,

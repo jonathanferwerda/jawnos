@@ -8,6 +8,7 @@
 //! when a document shim is installed.
 
 use crate::html::{Document, Element, Node};
+use crate::modules;
 use crate::net::{resolve_url, Credentials, RequestInit, RequestMode};
 use crate::policy::ScriptPolicy;
 use crate::runtime::JsRuntime;
@@ -154,6 +155,8 @@ struct LoadedScript {
     defer: bool,
     async_: bool,
     module: bool,
+    base_url: String,
+    module_id: String,
 }
 
 fn max_scripts_failure(report: &mut ScriptReport, limit: usize, skipped: usize) {
@@ -184,8 +187,8 @@ pub fn run_document_scripts(
     let mut deferred: Vec<LoadedScript> = Vec::new();
     let mut async_scripts: Vec<LoadedScript> = Vec::new();
 
-    for spec in specs.into_iter().take(policy.max_scripts) {
-        let loaded = match load_script(page, url, &spec, policy, now) {
+    for (index, spec) in specs.into_iter().take(policy.max_scripts).enumerate() {
+        let loaded = match load_script(page, url, &spec, policy, now, index) {
             Ok(Some(loaded)) => loaded,
             Ok(None) => {
                 report.skipped += 1;
@@ -202,11 +205,11 @@ pub fn run_document_scripts(
         } else if loaded.async_ {
             async_scripts.push(loaded);
         } else {
-            evaluate_script(runtime, &loaded, &mut report);
+            evaluate_script(page, url, runtime, &loaded, policy, now, &mut report);
         }
     }
     for loaded in deferred.into_iter().chain(async_scripts.into_iter()) {
-        evaluate_script(runtime, &loaded, &mut report);
+        evaluate_script(page, url, runtime, &loaded, policy, now, &mut report);
     }
     // Best-effort lifecycle events; a missing document shim is not a failure.
     let _ = runtime.eval(LIFECYCLE_JS);
@@ -220,6 +223,7 @@ fn load_script(
     spec: &ScriptSpec,
     policy: &ScriptPolicy,
     now: u64,
+    index: usize,
 ) -> Result<Option<LoadedScript>, (String, &'static str, String)> {
     if spec.is_module() && !policy.allow_modules {
         return Err((
@@ -267,12 +271,15 @@ fn load_script(
             ));
         }
         let code = String::from_utf8_lossy(&response.body).into_owned();
+        let module_id = resolved.clone();
         Ok(Some(LoadedScript {
-            source: resolved,
+            source: resolved.clone(),
             code,
             defer: spec.defer,
             async_: spec.async_,
             module: spec.is_module(),
+            base_url: resolved,
+            module_id,
         }))
     } else {
         if !policy.allow_inline {
@@ -295,23 +302,45 @@ fn load_script(
             defer: false,
             async_: false,
             module: spec.is_module(),
+            base_url: url.to_string(),
+            module_id: format!("{url}#inline-module-{index}"),
         }))
     }
 }
 
-fn evaluate_script(runtime: &mut dyn JsRuntime, loaded: &LoadedScript, report: &mut ScriptReport) {
+fn evaluate_script(
+    page: &Page,
+    page_url: &str,
+    runtime: &mut dyn JsRuntime,
+    loaded: &LoadedScript,
+    policy: &ScriptPolicy,
+    now: u64,
+    report: &mut ScriptReport,
+) {
+    if loaded.module {
+        let module_report = modules::run_entry_module(
+            page,
+            page_url,
+            &loaded.module_id,
+            &loaded.base_url,
+            &loaded.code,
+            policy,
+            now,
+            runtime,
+        );
+        report.executed += module_report.evaluated;
+        for failure in module_report.failures {
+            report.fail(failure.source, "module", failure.message);
+        }
+        return;
+    }
     let result = runtime
         .eval(&loaded.code)
         .and_then(|_| runtime.drain_jobs());
     match result {
         Ok(()) => report.executed += 1,
         Err(error) => {
-            let source = if loaded.module {
-                format!("{} (module)", loaded.source)
-            } else {
-                loaded.source.clone()
-            };
-            report.fail(source, "eval", error.message);
+            report.fail(loaded.source.clone(), "eval", error.message);
         }
     }
 }
@@ -490,7 +519,8 @@ mod tests {
             0,
         );
         assert_eq!(report.executed, 1);
-        assert!(runtime.evals[0].contains("export const x"));
+        assert!(runtime.evals[0].contains("globalThis.__jawn_modules"));
+        assert!(runtime.evals[0].contains("const x = 1;"));
         let mut strict = ScriptPolicy::house();
         strict.allow_modules = false;
         let mut runtime = RecordingRuntime::new();

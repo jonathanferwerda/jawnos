@@ -625,6 +625,21 @@ pub const DOM_SHIM_JS: &str = r#"
     }
   }
 
+  function invokeInline(nodeId, event) {
+    if (typeof __jawn_dom_inline_handlers_allowed !== 'function' ||
+        !__jawn_dom_inline_handlers_allowed()) return;
+    var code = __jawn_dom_inline_handler(nodeId, String(event.type));
+    if (code === null || code === undefined || String(code).trim() === '') return;
+    try {
+      var handler = new Function('event', 'with (this) { ' + String(code) + '\n}');
+      handler.call(wrap(nodeId), event);
+    } catch (error) {
+      if (typeof __jawn_console === 'function') {
+        __jawn_console('error', 'inline handler: ' + String(error && error.message || error));
+      }
+    }
+  }
+
   function dispatch(targetId, event, fromNative) {
     if (!event || typeof event !== 'object') event = new Event(String(event));
     if (typeof event.type !== 'string') event.type = String(event.type || '');
@@ -650,6 +665,7 @@ pub const DOM_SHIM_JS: &str = r#"
       if (event._stopped) break;
     }
     if (!event._stopped) invoke(path[0], event, 'target');
+    if (!event._stopped) invokeInline(path[0], event);
     if (!event._stopped && event.bubbles === true) {
       for (var j = 1; j < path.length; j++) {
         invoke(path[j], event, 'bubble');
@@ -970,6 +986,17 @@ pub(crate) fn install_dom_host_functions(
     dom: &mut Dom,
     url: &str,
     runtime: &mut dyn JsRuntime,
+) -> Result<DomBindingGuard, JsError> {
+    install_dom_host_functions_with_policy(dom, url, runtime, false)
+}
+
+/// Install the DOM bindings with the script policy's inline-handler decision
+/// (A4.1): `on*` attributes run only when the policy allows inline handlers.
+pub(crate) fn install_dom_host_functions_with_policy(
+    dom: &mut Dom,
+    url: &str,
+    runtime: &mut dyn JsRuntime,
+    allow_inline_handlers: bool,
 ) -> Result<DomBindingGuard, JsError> {
     let slot = DomSlot::new(dom);
     let origin = crate::storage::parse_origin(url)
@@ -1447,6 +1474,19 @@ pub(crate) fn install_dom_host_functions(
         }
         let event = dom.dispatch_event(node, event);
         Ok(JsValue::Bool(!event.default_prevented))
+    });
+    runtime.define_host_function(
+        "__jawn_dom_inline_handlers_allowed",
+        Box::new(move |_args| Ok(JsValue::Bool(allow_inline_handlers))),
+    )?;
+    dom_host!(runtime, slot, "__jawn_dom_inline_handler", |dom, args| {
+        let node = arg_id(args, 0, "node")?;
+        let event_type = arg_str(args, 1, "event type")?.to_ascii_lowercase();
+        let attr = format!("on{event_type}");
+        Ok(match dom.attr(node, &attr) {
+            Some(code) => JsValue::String(code.to_string()),
+            None => JsValue::Null,
+        })
     });
     runtime.define_host_function(
         "__jawn_dom_environment",
@@ -2046,5 +2086,51 @@ mod tests {
             .call_global("__jawn_console", &["bogus".into(), "hello".into()])
             .is_err());
         drop(guard);
+    }
+
+    #[test]
+    fn inline_handler_policy_and_attribute_lookup_follow_the_install_flag() {
+        let mut dom = Dom::parse("<button id=\"b\" onclick=\"go()\">Go</button>");
+        let b = dom.get_element_by_id("b").unwrap();
+        let mut runtime = RecordingRuntime::new();
+        let guard = install_dom_host_functions_with_policy(
+            &mut dom,
+            "https://example.test/page",
+            &mut runtime,
+            true,
+        )
+        .unwrap();
+        assert!(runtime.evals[0].contains("invokeInline"));
+        assert!(runtime.evals[0].contains("__jawn_dom_inline_handlers_allowed"));
+        assert_eq!(
+            runtime
+                .call_global("__jawn_dom_inline_handlers_allowed", &[])
+                .unwrap(),
+            JsValue::Bool(true)
+        );
+        assert_eq!(
+            runtime
+                .call_global("__jawn_dom_inline_handler", &[(b as f64).into(), "click".into()])
+                .unwrap(),
+            JsValue::String("go()".into())
+        );
+        assert_eq!(
+            runtime
+                .call_global("__jawn_dom_inline_handler", &[(b as f64).into(), "change".into()])
+                .unwrap(),
+            JsValue::Null
+        );
+        drop(guard);
+
+        let mut dom = Dom::parse("<button onclick=\"go()\">Go</button>");
+        let mut runtime = RecordingRuntime::new();
+        let _guard =
+            install_dom_host_functions(&mut dom, "https://example.test/page", &mut runtime).unwrap();
+        assert_eq!(
+            runtime
+                .call_global("__jawn_dom_inline_handlers_allowed", &[])
+                .unwrap(),
+            JsValue::Bool(false)
+        );
     }
 }

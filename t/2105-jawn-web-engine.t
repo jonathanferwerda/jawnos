@@ -1,4 +1,4 @@
-# tests-for: engine/Cargo.toml engine/Cargo.lock engine/crates/jawn-web/ engine/crates/jawn-web/src/runtime.rs engine/crates/jawn-web/src/policy.rs engine/crates/jawn-web/src/scripts.rs engine/crates/jawn-web/src/timers.rs engine/crates/jawn-web/src/spidermonkey.rs engine/crates/jawn-web/src/storage.rs engine/crates/jawn-web/src/net.rs engine/crates/jawn-web/src/websocket.rs engine/crates/jawn-web/src/xhr.rs engine/crates/jawn-web/src/cache.rs engine/crates/jawn-web/build.rs engine/crates/jawn-web/c/spidermonkey_shim.cpp docs/compositor-backed-engine.md docs/webengine-interface.md docs/engine-a-compatibility.md
+# tests-for: engine/Cargo.toml engine/Cargo.lock engine/crates/jawn-web/ engine/crates/jawn-web/src/runtime.rs engine/crates/jawn-web/src/policy.rs engine/crates/jawn-web/src/scripts.rs engine/crates/jawn-web/src/modules.rs engine/crates/jawn-web/src/timers.rs engine/crates/jawn-web/src/spidermonkey.rs engine/crates/jawn-web/src/storage.rs engine/crates/jawn-web/src/net.rs engine/crates/jawn-web/src/websocket.rs engine/crates/jawn-web/src/xhr.rs engine/crates/jawn-web/src/cache.rs engine/crates/jawn-web/build.rs engine/crates/jawn-web/c/spidermonkey_shim.cpp docs/compositor-backed-engine.md docs/webengine-interface.md docs/engine-a-compatibility.md
 # covers:    A is JawnOS's own jawn-web engine: the first slice parses HTML and
 #            CSS, resolves a small cascade, lays out blocks and inline text and
 #            paints through the jawn-ui scene; the docs no longer reject building
@@ -277,6 +277,12 @@ like(read_file("$crate/src/storage.rs"), qr/pub struct StoragePolicy/,
 	'and storage policy');
 like(read_file("$crate/src/css.rs"), qr/HOUSE_STYLESHEET/,
 	'the house user stylesheet is present');
+like(read_file("$crate/src/modules.rs"), qr/pub fn transform_module/,
+	'the ES module loader lowers static imports and exports');
+like(read_file("$crate/src/modules.rs"), qr/pub fn run_entry_module/,
+	'and evaluates a module graph');
+like(read_file("$crate/src/dom_bindings.rs"), qr/install_dom_host_functions_with_policy/,
+	'DOM bindings gate inline handlers by the script policy');
 
 my $doc = read_file("$root/docs/compositor-backed-engine.md");
 unlike($doc, qr/Write a full browser engine from scratch/,
@@ -603,7 +609,7 @@ if (!length $cargo) {
 }
 
 SKIP: {
-	skip 'no cargo toolchain on this machine', 92 unless length $cargo;
+	skip 'no cargo toolchain on this machine', 96 unless length $cargo;
 
 	my $target = tempdir(CLEANUP => 1);
 	local $ENV{'CARGO_TARGET_DIR'} = $target;
@@ -838,6 +844,14 @@ SKIP: {
 		'the policy page-run test ran');
 	like($out, qr/insert_adjacent_html_places_fragments/,
 		'the DOM insertion test ran');
+	like($out, qr/lowers_static_imports_exports_and_collects_dependencies/,
+		'the module lowering test ran');
+	like($out, qr/evaluates_dependencies_before_the_entry_and_registers_exports/,
+		'the module graph evaluation test ran');
+	like($out, qr/reports_module_cycles_origin_refusals_and_http_failures/,
+		'the module failure containment test ran');
+	like($out, qr/inline_handler_policy_and_attribute_lookup_follow_the_install_flag/,
+		'the inline-handler policy test ran');
 }
 
 SKIP: {
@@ -873,6 +887,11 @@ like($doc, qr/A3 grid layout landed 2026-12-23/,
 	'and records the grid layout slice');
 like($doc, qr/A4 slices 0–4 landed 2026-12-23/,
 	'and records the A4 slices landed');
+like($doc, qr/A4\.1 ES module loader and inline handlers landed 2026-12-23/,
+	'and records the ES module loader and inline handlers');
+like(read_file("$root/docs/engine-a-compatibility.md"),
+	qr/A4\.1 ES module loader and inline handlers landed 2026-12-23/,
+	'and the acceptance plan records the module loader and inline handlers');
 like(read_file("$root/docs/engine-a-compatibility.md"),
 	qr/A4 slices 0–4 landed 2026-12-23/,
 	'and records the A4 slices in the acceptance plan');
