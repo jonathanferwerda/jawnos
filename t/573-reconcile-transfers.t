@@ -15,6 +15,7 @@ use lib "$FindBin::Bin/lib", "t/lib";
 use Test::More;
 use JawnOSTest;
 use File::Temp qw(tempfile);
+use File::Slurp qw(read_file);
 use Mojo::SQLite;
 
 # A throwaway database, never the live one. The reconcile reads and writes the
@@ -162,5 +163,66 @@ my $expenses = $db->query("select account, movement, total from warehouse where 
 is(scalar @{$expenses}, 1, 'an expense is one move');
 is($expenses->[0]->{'movement'}, 'expense', 'and stays an expense');
 is($expenses->[0]->{'total'}, -12, 'with its amount');
+
+# --- a lumped e-transfer splits into the transfer and its service charge ---
+reset_db();
+my $lumped = Manager::bank_reconcile_result('libro_chequing',
+	[ { timestamp => $t, amount => -6.00, type => 'Transfer',
+	    description => 'e-Transfer - Out, Koho including Service Charge of $-1.50', service_charge => 1.50 } ],
+	'Libro.screen', undef, undef, undef);
+my $split_line = $lumped->{'lines'}->[0];
+is($split_line->{'movement'}, 'transfer', 'a lumped e-transfer stays a transfer');
+is($split_line->{'principal_amount'}, -4.50, 'its principal is the transfer amount (6.00 less the 1.50 service charge)');
+is($split_line->{'fee_amount'}, -1.50, 'and the service charge is carried as a separate fee');
+
+reset_db();
+add_warehouse(uuid => 'k-3', account => 'koho', movement => 'transfer', app => 'e-transfer', total => 4.50, timestamp => $t);
+my $paired = Manager::bank_reconcile_result('libro_chequing',
+	[ { timestamp => $t, amount => -6.00, type => 'Transfer',
+	    description => 'e-Transfer - Out, Koho including Service Charge of $-1.50', service_charge => 1.50 } ],
+	'Libro.screen', undef, undef, undef);
+is($paired->{'lines'}->[0]->{'counterpart'}->{'account'}, 'koho',
+	'the lumped line pairs with the other account leg at the principal amount');
+
+reset_db();
+seed_accounts();
+Manager::budget_reconcile_apply('libro_chequing', undef, undef, [
+	{ action => 'record', amount => -6.00, principal_amount => -4.50, fee_amount => -1.50,
+	  timestamp => $t, movement => 'transfer', app => 'e-transfer',
+	  description => 'e-Transfer - Out, Koho including Service Charge of $-1.50' }
+]);
+my $split_rows = $db->query("select account, movement, total, vendor, app from warehouse where kind='money' order by movement, total")->hashes;
+is(scalar @{$split_rows}, 2, 'the lumped transfer writes the transfer and the fee as two moves');
+my ($book_transfer) = grep { $_->{'movement'} eq 'transfer' } @{$split_rows};
+my ($book_fee) = grep { $_->{'movement'} eq 'expense' } @{$split_rows};
+is($book_transfer->{'total'}, -4.50, 'the transfer carries the principal, not the lumped amount');
+is($book_fee->{'total'}, -1.50, 'the service charge is its own expense');
+is($book_fee->{'app'}, 'e-transfer', 'the fee is filed under the transfer label');
+my $bank_vendor = &subs::unformat_name('libro_chequing');
+$bank_vendor =~ s/_.*$//;
+is($book_fee->{'vendor'}, $bank_vendor, 'the fee is filed under the bank that charged it');
+
+reset_db();
+seed_accounts();
+add_warehouse(uuid => 'k-4', account => 'koho', movement => 'transfer', app => 'e-transfer', total => 4.50, timestamp => $t);
+Manager::budget_reconcile_apply('libro_chequing', undef, undef, [
+	{ action => 'record', amount => -6.00, principal_amount => -4.50, fee_amount => -1.50,
+	  timestamp => $t, movement => 'transfer', app => 'e-transfer',
+	  description => 'e-Transfer - Out, Koho including Service Charge of $-1.50' }
+]);
+my $linked = $db->query("select account, movement, total, source_uuid, uuid from warehouse where kind='money' order by movement")->hashes;
+is(scalar @{$linked}, 3, 'the existing far leg is linked and the fee added');
+my ($far_leg) = grep { $_->{'account'} eq 'koho' } @{$linked};
+my ($near_leg) = grep { $_->{'account'} eq 'libro_chequing' && $_->{'movement'} eq 'transfer' } @{$linked};
+is($near_leg->{'total'}, -4.50, 'the near leg is the principal');
+is($near_leg->{'source_uuid'}, $far_leg->{'uuid'}, 'the near leg links to the far leg');
+
+# --- the browser carries the split through to the writer --------------------
+my $tpl = read_file('templates/budget_reconcile.html.ep');
+like($tpl, qr/principal_amount=/, 'the reconcile row carries the principal amount');
+like($tpl, qr/fee_amount=/, 'and the service charge');
+my $js = read_file('public/js/manager/budget/01_reconcile_payables.js');
+like($js, qr/principal_amount: row\.attr\('principal_amount'\)/, 'the browser sends the principal to the writer');
+like($js, qr/fee_amount: row\.attr\('fee_amount'\)/, 'the browser sends the fee to the writer');
 
 done_testing();

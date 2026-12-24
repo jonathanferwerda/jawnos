@@ -125,6 +125,41 @@ my @written;
 	is(scalar @written, 1, 'the payload is written for the companion');
 }
 
+# --- a lumped e-transfer suggestion carries its split ------------------------
+{
+	my @written_split;
+	no warnings 'redefine';
+	local *subs::accessibility_for = sub { return { apps => [ { package => 'ca.libro.android', label => 'Libro', mode => 'ledger', account => 'libro_chequing' } ] } };
+	local *subs::accessibility_account_for = sub { return 'libro_chequing' };
+	local *subs::signatorial_designer = sub { return 'a' x 32 };
+	local *subs::rightNow = sub { return 1_800_000_000_000 };
+	local *subs::log_writer = sub { return 1 };
+	local *subs::accessibility_suggestions_write = sub { push @written_split, $_[0]; return 1 };
+	local *Manager::bank_reconcile_result = sub {
+		my ($account, $lines) = @_;
+		$lines->[0]->{'movement'} = 'transfer';
+		$lines->[0]->{'app_default'} = 'e-transfer';
+		$lines->[0]->{'principal_amount'} = -4.5;
+		$lines->[0]->{'fee_amount'} = -1.5;
+		return {
+			lines => $lines, outstanding => [], matched_count => 0, unmatched_count => 1,
+			covered_count => 0, delta_defined => 0, statement_balance => '', ledger_balance => 0,
+		};
+	};
+	my $res = Manager::accessibility_ledger_check({
+		package => 'ca.libro.android',
+		text => "Dec 24, 2026\ne-Transfer - Out, Koho including Service Charge of \$-1.50-\$6.00\$0.44\n",
+		account => 'libro_chequing',
+	});
+	is(scalar @{$res->{'suggestions'}}, 1, 'the lumped transfer is offered once');
+	my $s = $res->{'suggestions'}->[0];
+	is($s->{'line'}->{'principal_amount'}, -4.5, 'the suggestion carries the transfer principal');
+	is($s->{'line'}->{'fee_amount'}, -1.5, 'and the service charge');
+	like($s->{'title'}, qr/^Record transfer:/, 'the title names a transfer, not an expense');
+	like($s->{'detail'}, qr/4\.50/, 'the detail shows the principal');
+	like($s->{'detail'}, qr/1\.50 fee/, 'and the fee');
+}
+
 # --- suggestion actions -------------------------------------------------------
 {
 	my $store = {
@@ -133,7 +168,8 @@ my @written;
 			id => 'rec:1', kind => 'record_line', account => 'libro_chequing',
 			title => 'Record expense: Service Fee', amount => -4, movement => 'expense',
 			line => { timestamp => 123, description => 'Service Fee', amount => -4, movement => 'expense',
-				app_default => 'libro_chequing', suggested_app => '', suggested_vendor => '', suggested_item => '' },
+				app_default => 'libro_chequing', suggested_app => '', suggested_vendor => '', suggested_item => '',
+				principal_amount => -2.5, fee_amount => -1.5 },
 			actions => [ { id => 'record', label => 'Record' }, { id => 'dismiss', label => 'Dismiss' } ],
 		} ],
 	};
@@ -149,6 +185,8 @@ my @written;
 	is($rec->{'recorded'}, 1, 'one row is recorded');
 	is($applied[0]->[0], 'libro_chequing', 'it writes to the suggestion account');
 	is($applied[0]->[1]->[0]->{'action'}, 'record', 'it passes a record line to the reconcile writer');
+	is($applied[0]->[1]->[0]->{'principal_amount'}, -2.5, 'the principal rides through to the reconcile writer');
+	is($applied[0]->[1]->[0]->{'fee_amount'}, -1.5, 'and so does the service charge');
 	is($rec->{'suggestions'}->{'count'}, 0, 'the suggestion leaves the list');
 
 	$store = { account => 'koho', count => 1, suggestions => [ { id => 'rec:2', kind => 'record_line', account => 'koho', actions => [] } ] };

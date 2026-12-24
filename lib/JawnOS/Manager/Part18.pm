@@ -1170,8 +1170,23 @@ sub bank_reconcile_result {
 		next if $l->{'match'} || $l->{'settled'} || $l->{'covered'};
 		my $amount = defined $l->{'record_amount'} ? $l->{'record_amount'} + 0 : $l->{'amount'} + 0;
 		next if abs($amount) < 0.005;
+		# Libro prints an e-transfer's service charge inside the row's
+		# description ("including Service Charge of $-1.50"), so the scanned
+		# amount spans the transfer and its fee. When nothing is recorded for
+		# the move yet, the principal is the transfer between the accounts and
+		# the charge is its own expense: the other account's leg is the
+		# principal, not the lumped sum, and recording writes both moves.
+		my $stated_fee = ($l->{'service_charge'} || 0) + 0;
+		my $principal_amount;
+		if ($stated_fee > 0 && !$l->{'parts'} && $amount < 0
+			&& abs($stated_fee) < abs($amount) - 0.004 && &bank_line_transfer_like($l)) {
+			$principal_amount = 0 + sprintf('%.2f', $amount + $stated_fee);
+			$l->{'principal_amount'} = $principal_amount;
+			$l->{'fee_amount'} = 0 + sprintf('%.2f', -$stated_fee);
+		}
+		my $lookup_amount = defined $principal_amount ? $principal_amount : $amount;
 		my @near = grep {
-			abs((($_->{'total'} || 0) + 0) + $amount) < 0.005
+			abs((($_->{'total'} || 0) + 0) + $lookup_amount) < 0.005
 			&& abs((($_->{'timestamp'} || 0) + 0) - $l->{'timestamp'}) <= 3 * 86400000
 		} @{$counterparts};
 		$l->{'counterpart'} = $near[0] if scalar @near;
@@ -1702,10 +1717,18 @@ sub accessibility_ledger_check {
 			next;
 		}
 		my $id = 'rec:' . &subs::md5_sum(join '|', $account, $line->{'timestamp'} || 0, $line->{'description'} || '', $amount);
-		my $detail = sprintf('%s · %s%.2f%s', $date,
+		my $split_note = '';
+		if (defined $line->{'principal_amount'} && defined $line->{'fee_amount'}) {
+			$split_note = sprintf(' · %s%.2f + %s%.2f fee',
+				(($line->{'principal_amount'} || 0) < 0 ? '-' : '+'), abs($line->{'principal_amount'} + 0),
+				(($line->{'fee_amount'} || 0) < 0 ? '-' : '+'), abs($line->{'fee_amount'} + 0));
+		}
+		my $detail = sprintf('%s · %s%.2f%s%s', $date,
 			($movement eq 'income' ? '+' : '-'), abs($amount),
+			$split_note,
 			(length($line->{'suggested_app'} || '') ? ' · app ' . $line->{'suggested_app'} : ''));
-		my $title = ($amount < 0 ? 'Record expense: ' : 'Record income: ') . ($line->{'description'} || '');
+		my $what = $movement eq 'transfer' ? 'transfer' : ($amount < 0 ? 'expense' : 'income');
+		my $title = 'Record ' . $what . ': ' . ($line->{'description'} || '');
 		$title = substr($title, 0, 180);
 		push @suggestions, {
 			id       => $id,
@@ -1727,6 +1750,9 @@ sub accessibility_ledger_check {
 				suggested_app    => $line->{'suggested_app'} || '',
 				suggested_vendor => $line->{'suggested_vendor'} || '',
 				suggested_item   => $line->{'suggested_item'} || '',
+				(defined $line->{'principal_amount'} ? (principal_amount => $line->{'principal_amount'}) : ()),
+				(defined $line->{'fee_amount'} ? (fee_amount => $line->{'fee_amount'}) : ()),
+				(($line->{'counterpart'} && defined $line->{'counterpart'}->{'account'}) ? (to_account => $line->{'counterpart'}->{'account'}) : ()),
 			},
 			actions  => [ { id => 'record', label => 'Record' }, { id => 'dismiss', label => 'Dismiss' } ],
 		};
@@ -1890,7 +1916,7 @@ sub accessibility_suggestions_act {
 		my $item = &subs::unformat_name($line->{'suggested_item'} || $description);
 		my $amount = defined $line->{'amount'} ? $line->{'amount'} + 0 : ($found->{'amount'} || 0) + 0;
 		my $movement = $line->{'movement'} || $found->{'movement'} || ($amount < 0 ? 'expense' : 'income');
-		my $apply = &budget_reconcile_apply($account, undef, undef, [ {
+		my %record = (
 			action      => 'record',
 			timestamp   => $line->{'timestamp'} || &subs::rightNow(),
 			description => $description,
@@ -1900,7 +1926,12 @@ sub accessibility_suggestions_act {
 			app         => $app,
 			vendor      => $vendor,
 			item        => $item,
-		} ]);
+		);
+		foreach my $extra (qw(principal_amount fee_amount to_account)) {
+			next unless defined $line->{$extra} && !ref $line->{$extra} && length $line->{$extra};
+			$record{$extra} = $line->{$extra};
+		}
+		my $apply = &budget_reconcile_apply($account, undef, undef, [ \%record ]);
 		$recorded = ref $apply eq 'HASH' ? ($apply->{'recorded'} || 0) : 0;
 	}
 	elsif ($kind eq 'selection') {
@@ -2067,6 +2098,17 @@ sub budget_reconcile_apply {
 		next unless defined $amount && $amount != 0;
 		my $movement = $line->{'movement'} || ($amount < 0 ? 'expense' : 'income');
 		$movement = ($amount < 0 ? 'expense' : 'income') unless $movement eq 'expense' || $movement eq 'income' || $movement eq 'transfer';
+		# A lumped e-transfer (Libro writes "including Service Charge of $-1.50")
+		# moves the principal between the accounts and charges its fee as an
+		# expense of its own. A caller may name the split; when it names only
+		# the fee, the principal is what remains of the amount.
+		my $fee = (defined $line->{'fee_amount'} && $line->{'fee_amount'} ne '') ? &bank_amount_value($line->{'fee_amount'}) : undef;
+		my $principal = (defined $line->{'principal_amount'} && $line->{'principal_amount'} ne '') ? &bank_amount_value($line->{'principal_amount'}) : undef;
+		my $split_fee = ($movement eq 'transfer' && defined $fee && $fee != 0) ? -abs($fee) : 0;
+		if ($split_fee && !defined $principal) {
+			$principal = 0 + sprintf('%.2f', $amount - $split_fee);
+		}
+		my $transfer_amount = ($split_fee && defined $principal && $principal != 0 && $principal * $amount > 0) ? $principal : $amount;
 		my $app = &subs::unformat_name($line->{'app'} || $account);
 		$app = $account unless length $app;
 		my $item = (defined $line->{'item'} && length $line->{'item'}) ? $line->{'item'} : ($line->{'description'} || 'imported');
@@ -2075,10 +2117,10 @@ sub budget_reconcile_apply {
 			# A transfer recorded on the other account alone is the missing end:
 			# write just this leg and link it, so the pair the form would have
 			# written is whole and the other account keeps its balance.
-			my $other = &subs::db_query("select uuid, account from warehouse where kind='money' and type='transaction' and movement='transfer' and account != ? and abs(cast(total as real) + ?) < 0.005 and abs(cast(timestamp as integer) - cast(? as integer)) <= 3 * 86400000 order by timestamp limit 1", $account, $amount, $line->{'timestamp'})->hashes->[0];
+			my $other = &subs::db_query("select uuid, account from warehouse where kind='money' and type='transaction' and movement='transfer' and account != ? and abs(cast(total as real) + ?) < 0.005 and abs(cast(timestamp as integer) - cast(? as integer)) <= 3 * 86400000 order by timestamp limit 1", $account, $transfer_amount, $line->{'timestamp'})->hashes->[0];
 			my $dest = &subs::unformat_name($line->{'to_account'} || '');
 			if ($other) {
-				$write_leg->($line, $movement, { %{$base}, account => $account, amount => $amount, uuid => &subs::random_string_creator(40), source_uuid => $other->{'uuid'} });
+				$write_leg->($line, $movement, { %{$base}, account => $account, amount => $transfer_amount, uuid => &subs::random_string_creator(40), source_uuid => $other->{'uuid'} });
 			}
 			elsif ($dest ne '' && $dest ne $account && $known_account{$dest}) {
 				# A brand-new transfer: both ends, one out and one in, exactly as
@@ -2086,12 +2128,23 @@ sub budget_reconcile_apply {
 				# leaves the other account a hundred dollars out.
 				my $out_uuid = &subs::random_string_creator(40);
 				my $in_uuid = &subs::random_string_creator(40);
-				$write_leg->($line, $movement, { %{$base}, account => $account, amount => $amount, uuid => $out_uuid, source_uuid => $in_uuid });
-				$write_leg->($line, $movement, { %{$base}, account => $dest, amount => $amount * -1, uuid => $in_uuid, source_uuid => $out_uuid });
+				$write_leg->($line, $movement, { %{$base}, account => $account, amount => $transfer_amount, uuid => $out_uuid, source_uuid => $in_uuid });
+				$write_leg->($line, $movement, { %{$base}, account => $dest, amount => $transfer_amount * -1, uuid => $in_uuid, source_uuid => $out_uuid });
 			}
 			else {
 				# No other end is known or named; keep the end the statement proves.
-				$write_leg->($line, $movement, { %{$base}, account => $account, amount => $amount, uuid => &subs::random_string_creator(40) });
+				$write_leg->($line, $movement, { %{$base}, account => $account, amount => $transfer_amount, uuid => &subs::random_string_creator(40) });
+			}
+			if ($split_fee) {
+				# The bank's service charge is its own expense, filed under the
+				# bank named by the account (libro_chequing -> libro), as the
+				# earlier e-transfer fees are.
+				my $bank_vendor = $base->{'vendor'};
+				if (!length $bank_vendor) {
+					$bank_vendor = &subs::unformat_name($account);
+					$bank_vendor =~ s/_.*$//;
+				}
+				$write_leg->($line, 'expense', { app => $app, item => '', vendor => $bank_vendor, account => $account, amount => $split_fee, uuid => &subs::random_string_creator(40) });
 			}
 		}
 		else {

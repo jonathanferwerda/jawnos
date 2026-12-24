@@ -313,6 +313,8 @@ $(document).on('click', '#budget_reconcile_apply', function() {
 			timestamp: row.attr('timestamp'),
 			amount: row.attr('amount'),
 			record_amount: record_amount,
+			principal_amount: row.attr('principal_amount') || '',
+			fee_amount: row.attr('fee_amount') || '',
 			description: row.attr('description'),
 			action: action,
 			app: row.find('.budget_reconcile_app').val() || '',

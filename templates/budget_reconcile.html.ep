@@ -19,7 +19,7 @@
 				<% my $covered = $l->{'covered'}; %>
 				<% my $record_amount = defined $l->{'record_amount'} ? $l->{'record_amount'} : $l->{'amount'}; %>
 				<% my $parts_total = 0; $parts_total += (($_->{'total'} || 0) + 0) for @{$l->{'parts'} || []}; %>
-				<tr class="budget_reconcile_line" timestamp="<%= $l->{'timestamp'} %>" amount="<%= $l->{'amount'} %>" record_amount="<%= $record_amount %>" description="<%= $l->{'description'} %>" vendor="<%= $l->{'suggested_vendor'} %>" item="<%= $l->{'suggested_item'} %>" matched="<%= $settled ? 'yes' : 'no' %>" covered="<%= $covered ? 'yes' : 'no' %>" match_uuid="<%= $l->{'match'} ? $l->{'match'}->{'uuid'} : '' %>" near_match_uuid="<%= $l->{'near_match'} ? $l->{'near_match'}->{'uuid'} : '' %>" near_kind="<%= $l->{'near_kind'} || '' %>" near_amount="<%= $l->{'near_match'} ? $l->{'near_match'}->{'total'} : '' %>" counterpart_account="<%= $l->{'counterpart'} ? $l->{'counterpart'}->{'account'} : '' %>">
+				<tr class="budget_reconcile_line" timestamp="<%= $l->{'timestamp'} %>" amount="<%= $l->{'amount'} %>" record_amount="<%= $record_amount %>" description="<%= $l->{'description'} %>" vendor="<%= $l->{'suggested_vendor'} %>" item="<%= $l->{'suggested_item'} %>" matched="<%= $settled ? 'yes' : 'no' %>" covered="<%= $covered ? 'yes' : 'no' %>" match_uuid="<%= $l->{'match'} ? $l->{'match'}->{'uuid'} : '' %>" near_match_uuid="<%= $l->{'near_match'} ? $l->{'near_match'}->{'uuid'} : '' %>" near_kind="<%= $l->{'near_kind'} || '' %>" near_amount="<%= $l->{'near_match'} ? $l->{'near_match'}->{'total'} : '' %>" counterpart_account="<%= $l->{'counterpart'} ? $l->{'counterpart'}->{'account'} : '' %>" principal_amount="<%= defined $l->{'principal_amount'} ? $l->{'principal_amount'} : '' %>" fee_amount="<%= defined $l->{'fee_amount'} ? $l->{'fee_amount'} : '' %>">
 					<td><% if ($settled || $covered) { %>&#10003;<% } else { %><input type="checkbox" class="budget_reconcile_take" checked><% } %></td>
 					<td><span class="time" timestamp="<%= $l->{'timestamp'} %>"></span></td>
 					<td><%= $l->{'description'} %></td>
@@ -61,6 +61,9 @@
 							<% } %>
 							<% if ($l->{'parts'}) { %>
 								<div><%= &subs::ui('Already in Budget') %>: <%= &subs::price_formatter($parts_total) %> &middot; <%= &subs::ui('record') %> <%= &subs::price_formatter($record_amount) %></div>
+							<% } %>
+							<% if (defined $l->{'fee_amount'} && $l->{'fee_amount'}) { %>
+								<div><%= &subs::ui('Transfer') %> <%= &subs::price_formatter($l->{'principal_amount'}) %> &middot; <%= &subs::ui('Service') %> <%= &subs::price_formatter($l->{'fee_amount'}) %></div>
 							<% } %>
 						<% } %>
 					</td>

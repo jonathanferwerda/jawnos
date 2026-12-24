@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-24
 
+- v0.1.7209 - budget: split a lumped e-transfer service charge in reconcile
 - v0.1.7208 - engine: jawn-web A4 next five slices (JsError name/stack, automatic rejection tracking, WebSocket caps, timer host boundary, jawnjs Promise constructor/chaining/combinators)
 - v0.1.7207 - engine: jawn-web A4.8 proposal — jQuery as a first-class jawnjs surface
 - v0.1.7206 - roadmap slices: deterministic doc slicer
