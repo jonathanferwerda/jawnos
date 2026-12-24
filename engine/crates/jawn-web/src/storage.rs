@@ -946,7 +946,23 @@ impl Profile {
             ".{file_name}.{}.{nanos}.tmp",
             std::process::id()
         ));
-        if let Err(error) = fs::write(&temp, &out) {
+        // The profile holds persistent session cookies: create the temp file
+        // owner-only (0600) and fail if that unpredictable name was already
+        // created (O_EXCL), so a local user cannot pre-create or symlink it.
+        // Non-Unix falls back to the default create mode.
+        let write_temp = || -> std::io::Result<()> {
+            let mut opts = fs::OpenOptions::new();
+            opts.write(true).create_new(true);
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::OpenOptionsExt;
+                opts.mode(0o600);
+            }
+            let mut file = opts.open(&temp)?;
+            std::io::Write::write_all(&mut file, &out)?;
+            Ok(())
+        };
+        if let Err(error) = write_temp() {
             let _ = fs::remove_file(&temp);
             return Err(error);
         }
@@ -1464,6 +1480,27 @@ mod tests {
             restored.get_item("https://stale.test", StorageArea::Local, "old"),
             None
         );
+        let _ = fs::remove_file(&path);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn profile_file_is_created_owner_only() {
+        use std::os::unix::fs::PermissionsExt;
+        let path = profile_test_path("modes");
+        let jar = CookieJar::new();
+        jar.store_set_cookie(
+            "https://example.com/",
+            "sid=secret; Path=/; HttpOnly; Max-Age=3600",
+            100,
+        )
+        .unwrap();
+        let storage = Storage::new();
+        save_profile(&path, &jar, &storage, 100).unwrap();
+
+        let mode = fs::metadata(&path).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o600, "profile should be owner-only: {mode:o}");
+
         let _ = fs::remove_file(&path);
     }
 
