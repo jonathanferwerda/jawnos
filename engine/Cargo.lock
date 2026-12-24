@@ -1371,6 +1371,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "jawn-web-android"
+version = "0.1.0"
+dependencies = [
+ "jawn-ui",
+ "jawn-web",
+]
+
+[[package]]
 name = "jawnjs"
 version = "0.1.0"
 

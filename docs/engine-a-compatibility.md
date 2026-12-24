@@ -1161,3 +1161,38 @@ resolves `font-size` `em`/`rem`, a percentage of the parent scale,
   executes on `jawnjs` (DOM shim through `Page::run_page`) and module star
   re-export works. Tests: crate `jawnjs` tests and
   `t/2132-jawn-web-a4-five-slices.t`.
+
+## 19. A8 Android host five slices landed 2026-12-24
+
+- **A8 NDK r30 cross-build landed 2026-12-24:** `engine/crates/jawn-web-android`
+  builds as `libjawn_web_android.so` for `aarch64-linux-android` (API 26) with
+  the app's NDK r30 (`30.0.16248370`); `scripts/build_engine.pl --android`
+  stages it beside `libjawn_ui.so`. Verified ELF AArch64 Android 26 with the 16
+  `jawn_web_android_*` C ABI exports. Tests: `cargo test -p jawn-web-android`
+  and `t/2133-jawn-web-a8-five-slices.t`.
+- **A8 SurfaceView page host landed 2026-12-24:** `src/host.rs`
+  `AndroidPageHost` binds each page to a content process (`ProcessTable`/`SiteKey`),
+  presents damage-driven frames through a `FrameTarget` (the `AndroidSurface`
+  `ANativeWindow` adapter on device) and reloads pages onto a new site/process.
+  Tests: `surface_host_presents_only_when_dirty_and_binds_the_site` and
+  `t/2133-jawn-web-a8-five-slices.t`.
+- **A8 touch input landed 2026-12-24:** `src/input.rs` decodes Android
+  `MotionEvent` action masks, hit-tests `layout_element_boxes` paths to DOM
+  nodes, dispatches touch-typed pointer events, focuses editable controls for
+  the soft keyboard and clicks form controls with their default actions.
+  Tests: `touch_hits_laid_out_elements_focuses_inputs_and_clicks` and
+  `t/2133-jawn-web-a8-five-slices.t`.
+- **A8 IME, lifecycle and background audio landed 2026-12-24:** `src/ime.rs`
+  maps Android composition/text/delete/selection/keys onto DOM editing;
+  `src/lifecycle.rs` suspends timers and rendering on pause and pauses media
+  unless background audio is enabled (`MediaHub::pause_all_playing`). Tests:
+  `ime_composes_commits_edits_and_handles_keys`,
+  `lifecycle_suspends_timers_and_background_audio_keeps_audio_running` and
+  `t/2133-jawn-web-a8-five-slices.t`.
+- **A8 existing JNI bridges landed 2026-12-24:** `src/bridge.rs` declares the
+  existing `com/jawnos/app/Jawn*` classes and forwards validated
+  `jawnos.android.call(...)` calls over a `BridgeTransport` (first-party only;
+  C callback installed by `jawn_web_android_set_bridge`). Tests:
+  `jni_bridge_contract_validates_and_crosses_the_js_shim` and
+  `t/2133-jawn-web-a8-five-slices.t`. The app-repo JNI shim matching
+  `JawnNativeUiJni.cpp` remains the app half.

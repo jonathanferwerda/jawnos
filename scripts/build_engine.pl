@@ -344,6 +344,25 @@ if ($android) {
 	stage_file( $ui_library, $ui_staged, 0644 );
 	print "built: $ui_staged\n";
 
+	# The web engine's Android host: SurfaceView presentation, touch/IME,
+	# lifecycle and the existing Java JNI bridge contract (A8). The app shim
+	# dlopen()s libjawn_web_android.so beside libjawn_ui.so.
+	my @web_cmd = (
+		$cargo, 'build', '--manifest-path', $manifest, '--lib', '--target',
+		'aarch64-linux-android', '-p', 'jawn-web-android', '-j', '4'
+	);
+	push @web_cmd, '--release' unless $debug;
+	print "+ @web_cmd\n";
+	die "cargo build (Android web host) failed\n" unless system(@web_cmd) == 0;
+
+	my $web_library = File::Spec->catfile(
+		$target, 'aarch64-linux-android', $profile, 'libjawn_web_android.so'
+	);
+	die "cargo reported success but $web_library is missing\n" unless -f $web_library;
+	my $web_staged = File::Spec->catfile( $abi_dir, 'libjawn_web_android.so' );
+	stage_file( $web_library, $web_staged, 0644 );
+	print "built: $web_staged\n";
+
 	# The app's loader resolves DT_NEEDED by soname from the same native
 	# library directory, so the sherpa `.so`s sit beside libjawn_audio.so.
 	if ( defined $android_sherpa_dir ) {

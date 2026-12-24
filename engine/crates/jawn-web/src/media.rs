@@ -346,6 +346,34 @@ impl MediaHub {
         self.with_element(id, |element| element.pause())
     }
 
+    /// The ids of elements currently playing (used by the Android host's
+    /// background lifecycle).
+    pub fn playing_ids(&self) -> Vec<u32> {
+        let state = self.lock();
+        state
+            .elements
+            .iter()
+            .filter(|(_, element)| {
+                !element.paused && element.state == MediaState::Ready && !element.ended
+            })
+            .map(|(id, _)| *id)
+            .collect()
+    }
+
+    /// Pause every playing element; returns the ids paused. The Android host
+    /// calls this on pause when background audio is off (A8).
+    pub fn pause_all_playing(&self) -> Vec<u32> {
+        let mut state = self.lock();
+        let mut paused = Vec::new();
+        for (id, element) in state.elements.iter_mut() {
+            if !element.paused && element.state == MediaState::Ready && !element.ended {
+                element.pause();
+                paused.push(*id);
+            }
+        }
+        paused
+    }
+
     pub fn seek(&self, id: u32, time_ms: u64) -> Result<Vec<MediaEvent>, MediaError> {
         self.with_element(id, |element| element.seek(time_ms))
     }

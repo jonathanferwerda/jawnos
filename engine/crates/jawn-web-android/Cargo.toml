@@ -1,0 +1,19 @@
+[package]
+name = "jawn-web-android"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.70"
+description = "The Android host for jawn-web (A8): SurfaceView presentation, touch and IME input, app lifecycle and the existing Java JNI bridge contract."
+publish = false
+
+[lib]
+name = "jawn_web_android"
+path = "src/lib.rs"
+crate-type = ["rlib", "cdylib"]
+
+# The host owns the Android SurfaceView presentation target (jawn-ui's
+# android feature) and the own Rust JavaScript runtime behind jawn-web's
+# JsRuntime seam. Both are path-only and need no C library beyond libandroid.
+[dependencies]
+jawn-web = { path = "../jawn-web", features = ["jawnjs"] }
+jawn-ui = { path = "../jawn-ui", features = ["android"] }
