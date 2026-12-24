@@ -9,6 +9,7 @@ page itself left out) and the whitelisted actions, with a fake swaymsg runner:
 import os
 import sys
 import unittest
+from unittest import mock
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), os.pardir))
 
@@ -119,6 +120,38 @@ class ActionTests(unittest.TestCase):
             native_windows.action(12, "focus",
                                   runner=lambda args: [{"success": False}]),
             {"ok": False, "error": "could not reach the window"})
+
+    def test_compositor_minimize_and_restore(self):
+        calls = []
+
+        def request(command):
+            calls.append(command)
+            return {"ok": True}
+
+        with mock.patch.object(native_windows.compositor_ipc,
+                               "available", return_value=True), \
+                mock.patch.object(native_windows.compositor_ipc,
+                                  "request", side_effect=request):
+            self.assertEqual(
+                native_windows.action(12, "minimize"),
+                {"ok": True, "id": 12, "minimized": True})
+            self.assertEqual(calls, ["minimize 12"])
+            calls.clear()
+            self.assertEqual(
+                native_windows.action(12, "restore"),
+                {"ok": True, "id": 12, "minimized": False})
+            self.assertEqual(calls, ["minimize 12 0", "focus 12"])
+
+    def test_compositor_minimize_failure_is_reported(self):
+        with mock.patch.object(native_windows.compositor_ipc,
+                               "available", return_value=True), \
+                mock.patch.object(native_windows.compositor_ipc,
+                                  "request",
+                                  return_value={"ok": False,
+                                                "error": "no such window"}):
+            self.assertEqual(
+                native_windows.action(12, "minimize"),
+                {"ok": False, "error": "no such window"})
 
 
 class DeskTests(unittest.TestCase):

@@ -199,6 +199,12 @@ function jawnosNativeWindowMenu(tile, x, y) {
 			.text(label);
 	};
 	context.append(row('focus', jawnosNativeT('Focus')));
+	if (win.minimized === true) {
+		context.append(row('restore', jawnosNativeT('Restore')));
+	}
+	else if (win.minimized === false) {
+		context.append(row('minimize', jawnosNativeT('Minimize')));
+	}
 	context.append(row('fullscreen', jawnosNativeT('Fullscreen')));
 	context.append(row('floating', jawnosNativeT('Float')));
 	context.append(row('close', jawnosNativeT('Close')));

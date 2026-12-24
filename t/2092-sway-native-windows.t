@@ -46,6 +46,12 @@ like($module, qr/^PAGE_APPS = \("jawnos", "jawnos-desktop"\)/m,
 like($module, qr/^def windows\(runner=None, skip_apps=TASKBAR_SKIP_APPS \+ PAGE_APPS\):/m,
 	'the page-facing window list leaves the page out');
 like($module, qr/^ACTIONS = \{/m, 'the actions are a whitelist');
+like($module, qr/"minimize", "restore"/,
+	'and the compositor adds minimize and restore');
+like($module, qr/command = "minimize %d" % cid/,
+	'sending the compositor minimize command');
+like($module, qr/compositor_ipc\.request\("focus %d" % cid\)/,
+	'focusing a restored window');
 like($module, qr/"focus": "focus",\s*\n\s*"close": "kill",\s*\n\s*"fullscreen": "fullscreen toggle",\s*\n\s*"floating": "floating toggle"/,
 	'focus, close, fullscreen and floating are the whole set');
 unlike($module, qr/from PySide6|from gi\.repository/, 'the shared module imports no toolkit');
@@ -67,6 +73,10 @@ like($js, qr/function jawnosNativeTaskbarTiles\(\)/, 'the page builds native tas
 like($js, qr/function jawnosNativeDockFaces\(\)/, 'and native dock faces');
 like($js, qr/function jawnosNativeWindowMenu\(tile, x, y\)/,
 	'right-click builds the native window menu');
+like($js, qr/if \(win\.minimized === true\) \{\n\t\tcontext\.append\(row\('restore'/,
+	'with a Restore row for a minimized compositor window');
+like($js, qr/else if \(win\.minimized === false\) \{\n\t\tcontext\.append\(row\('minimize'/,
+	'and a Minimize row for a shown one');
 like($js, qr/function jawnosNativeWindowClick\(tile\)/,
 	'a press focuses the native window');
 like($windows, qr/jawnosNativeTaskbarTiles\(\)/, 'the taskbar includes the native tiles');

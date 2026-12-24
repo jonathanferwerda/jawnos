@@ -129,11 +129,12 @@ Not started in the Sway session: `xfce4-session`, `xfwm4`, `xfce4-panel`,
   Tests: `t/2091-sway-native-apps.t`, `desktop/tests/test_native_apps.py`.
 - **Native windows as JawnOS windows:** `desktop/jawnos_desktop/native_windows.py`
   holds the one Sway window list and the whitelisted actions (focus, close,
-  fullscreen, floating). The desktop bridge exposes `sway_windows` and
-  `sway_window_action` on both engines; the page polls them and
-  `public/js/manager/taskbar/02_native_windows.js` adds each native window to
-  the in-page taskbar and the dock as an ordinary tile, with a right-click menu
-  (Focus, Fullscreen, Float, Close). `jawnos-shell`'s own window buttons get the
+  fullscreen, floating), plus minimize/restore on the JawnOS compositor. The
+  desktop bridge exposes `sway_windows` and `sway_window_action` on both
+  engines; the page polls them and `public/js/manager/taskbar/02_native_windows.js`
+  adds each native window to the in-page taskbar and the dock as an ordinary
+  tile, with a right-click menu (Focus, Minimize or Restore, Fullscreen, Float,
+  Close). `jawnos-shell`'s own window buttons get the
   same right-click menu. `sway.conf` now keeps the JawnOS page as the one tiled
   window and floats native apps over it, and sets the pointer profile
   (flat/1:1) and the `breeze-cursors-snow` cursor (seat + env). Tests:

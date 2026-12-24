@@ -178,14 +178,28 @@ def _run(args, runner=None):
 
 
 def action(con_id, name, runner=None):
-    """Focus, float, fullscreen or close one native window by con_id."""
+    """Focus, float, fullscreen, minimize, restore or close one window."""
     try:
         cid = int(con_id)
     except (TypeError, ValueError):
         return {"ok": False, "error": "bad window"}
     if cid <= 0:
         return {"ok": False, "error": "bad window"}
-    command = ACTIONS.get(str(name or "").strip().lower())
+    action = str(name or "").strip().lower()
+    if runner is None and compositor_ipc.available() and action in (
+            "minimize", "restore"):
+        minimized = action == "minimize"
+        command = "minimize %d" % cid
+        if not minimized:
+            command += " 0"
+        res = compositor_ipc.request(command)
+        if not res.get("ok"):
+            return {"ok": False,
+                    "error": res.get("error") or "could not reach the window"}
+        if not minimized:
+            compositor_ipc.request("focus %d" % cid)
+        return {"ok": True, "id": cid, "minimized": minimized}
+    command = ACTIONS.get(action)
     if not command:
         return {"ok": False, "error": "unknown action"}
     if runner is None and compositor_ipc.available():
