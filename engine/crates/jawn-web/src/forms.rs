@@ -6,13 +6,49 @@
 //! checks the basic constraints (`required`, `email`, `pattern`,
 //! `minlength`/`maxlength`, number `min`/`max`), `submit_form` and `reset_form`
 //! dispatch cancelable events first, and `click` applies the default actions
-//! for checkboxes, radios, labels, submit and reset buttons.
+//! for checkboxes, radios, labels, submit and reset buttons. Editable controls
+//! keep a selection/caret and an IME preedit buffer: `insert_text`,
+//! `delete_backward`/`delete_forward` and the `composition_*` calls dispatch
+//! `beforeinput`/`input` and `compositionstart`/`compositionupdate`/
+//! `compositionend` like a host text field.
 
 use crate::dom::{Dom, NodeId};
 use crate::events::Event;
 
 /// The controls a form owns.
 pub const FORM_CONTROL_TAGS: &[&str] = &["input", "textarea", "select", "button"];
+
+/// A control's selection range in characters; the caret is an empty range.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Selection {
+    pub start: usize,
+    pub end: usize,
+}
+
+impl Selection {
+    pub fn caret(position: usize) -> Selection {
+        Selection {
+            start: position,
+            end: position,
+        }
+    }
+
+    /// A range with its ends ordered, as text selection reports them.
+    pub fn range(start: usize, end: usize) -> Selection {
+        if start <= end {
+            Selection { start, end }
+        } else {
+            Selection {
+                start: end,
+                end: start,
+            }
+        }
+    }
+
+    pub fn is_caret(&self) -> bool {
+        self.start == self.end
+    }
+}
 
 /// Live state overriding an element's markup defaults.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -25,6 +61,10 @@ pub struct ElementState {
     pub files: Option<Vec<String>>,
     /// True after a user edit until the pending `change` event commits.
     pub dirty: bool,
+    /// The caret or selected range inside a text-entry control.
+    pub selection: Option<Selection>,
+    /// Pending IME preedit text while a composition is active.
+    pub composition: Option<String>,
 }
 
 /// The data a successful submit would send.
@@ -301,6 +341,227 @@ impl Dom {
             .with_cancelable(false)
             .with_detail(detail.to_string());
         self.dispatch_event(node, event);
+    }
+
+    /// True for text-entry controls that accept a caret, edits and IME input.
+    pub fn is_text_editable(&self, node: NodeId) -> bool {
+        if self.is_disabled(node) || self.has_attr(node, "readonly") {
+            return false;
+        }
+        match self.tag(node) {
+            Some("textarea") => true,
+            Some("input") => matches!(
+                self.input_type(node).as_str(),
+                "text" | "search" | "url" | "tel" | "email" | "password" | "number"
+            ),
+            _ => false,
+        }
+    }
+
+    fn clamp_selection(&self, node: NodeId, len: usize) -> Selection {
+        let raw = self
+            .form_state
+            .get(&node)
+            .and_then(|state| state.selection)
+            .unwrap_or(Selection::caret(len));
+        Selection::range(raw.start.min(len), raw.end.min(len))
+    }
+
+    /// The selection range of an editable control; defaults to a caret at the end.
+    pub fn selection(&self, node: NodeId) -> Option<Selection> {
+        if !self.is_text_editable(node) {
+            return None;
+        }
+        let len = self.value(node).unwrap_or_default().chars().count();
+        Some(self.clamp_selection(node, len))
+    }
+
+    /// Place the caret or select a character range in an editable control.
+    pub fn set_selection(&mut self, node: NodeId, start: usize, end: usize) -> bool {
+        if !self.is_text_editable(node) {
+            return false;
+        }
+        let len = self.value(node).unwrap_or_default().chars().count();
+        let selection = Selection::range(start.min(len), end.min(len));
+        self.form_state.entry(node).or_default().selection = Some(selection);
+        true
+    }
+
+    /// Select the whole value of an editable control.
+    pub fn select_all(&mut self, node: NodeId) -> bool {
+        if !self.is_text_editable(node) {
+            return false;
+        }
+        let len = self.value(node).unwrap_or_default().chars().count();
+        self.set_selection(node, 0, len)
+    }
+
+    /// Replace the selection (or insert at the caret) as a user edit: dispatch
+    /// a cancelable `beforeinput`, update the value, dispatch `input` and move
+    /// the caret after the inserted text.
+    pub fn insert_text(&mut self, node: NodeId, text: &str) -> bool {
+        if !self.is_text_editable(node) || text.is_empty() {
+            return false;
+        }
+        let before = Event::new("beforeinput")
+            .with_bubbles(true)
+            .with_cancelable(true)
+            .with_detail("insertText");
+        if self.dispatch_event(node, before).default_prevented {
+            return false;
+        }
+        let value = self.value(node).unwrap_or_default();
+        let chars: Vec<char> = value.chars().collect();
+        let selection = self.clamp_selection(node, chars.len());
+        let mut next: String = chars[..selection.start].iter().collect();
+        next.push_str(text);
+        next.extend(chars[selection.end..].iter());
+        let caret = selection.start + text.chars().count();
+        let changed = self.edit_value(node, next);
+        if let Some(state) = self.form_state.get_mut(&node) {
+            state.selection = Some(Selection::caret(caret));
+        }
+        changed
+    }
+
+    /// Delete the selection or one character before the caret.
+    pub fn delete_backward(&mut self, node: NodeId) -> bool {
+        self.delete_edit(node, "deleteContentBackward", true)
+    }
+
+    /// Delete the selection or one character after the caret.
+    pub fn delete_forward(&mut self, node: NodeId) -> bool {
+        self.delete_edit(node, "deleteContentForward", false)
+    }
+
+    fn delete_edit(&mut self, node: NodeId, input_type: &str, backward: bool) -> bool {
+        if !self.is_text_editable(node) {
+            return false;
+        }
+        let value = self.value(node).unwrap_or_default();
+        let chars: Vec<char> = value.chars().collect();
+        let selection = self.clamp_selection(node, chars.len());
+        let (start, end, caret) = if !selection.is_caret() {
+            (selection.start, selection.end, selection.start)
+        } else if backward {
+            if selection.start == 0 {
+                return false;
+            }
+            (selection.start - 1, selection.start, selection.start - 1)
+        } else {
+            if selection.end >= chars.len() {
+                return false;
+            }
+            (selection.end, selection.end + 1, selection.end)
+        };
+        let before = Event::new("beforeinput")
+            .with_bubbles(true)
+            .with_cancelable(true)
+            .with_detail(input_type);
+        if self.dispatch_event(node, before).default_prevented {
+            return false;
+        }
+        let mut next: String = chars[..start].iter().collect();
+        next.extend(chars[end..].iter());
+        let changed = self.edit_value(node, next);
+        if let Some(state) = self.form_state.get_mut(&node) {
+            state.selection = Some(Selection::caret(caret));
+        }
+        changed
+    }
+
+    /// Begin an IME composition: dispatch a cancelable `compositionstart` and
+    /// keep an empty preedit buffer.
+    pub fn composition_start(&mut self, node: NodeId) -> bool {
+        if !self.is_text_editable(node) {
+            return false;
+        }
+        let event = Event::new("compositionstart")
+            .with_bubbles(true)
+            .with_cancelable(true);
+        if self.dispatch_event(node, event).default_prevented {
+            return false;
+        }
+        self.form_state.entry(node).or_default().composition = Some(String::new());
+        true
+    }
+
+    /// Update the IME preedit text and dispatch `compositionupdate`.
+    pub fn composition_update(&mut self, node: NodeId, text: &str) -> bool {
+        let composing = self
+            .form_state
+            .get(&node)
+            .map_or(false, |state| state.composition.is_some());
+        if !composing || !self.is_text_editable(node) {
+            return false;
+        }
+        if let Some(state) = self.form_state.get_mut(&node) {
+            state.composition = Some(text.to_string());
+        }
+        self.dispatch_event(
+            node,
+            Event::new("compositionupdate")
+                .with_bubbles(true)
+                .with_cancelable(false)
+                .with_detail(text.to_string()),
+        );
+        true
+    }
+
+    /// Commit the IME composition: dispatch `compositionend`, then insert the
+    /// committed text at the selection as a user edit (`input`).
+    pub fn composition_commit(&mut self, node: NodeId, text: &str) -> bool {
+        let composing = self
+            .form_state
+            .get(&node)
+            .map_or(false, |state| state.composition.is_some());
+        if !composing || !self.is_text_editable(node) {
+            return false;
+        }
+        if let Some(state) = self.form_state.get_mut(&node) {
+            state.composition = None;
+        }
+        self.dispatch_event(
+            node,
+            Event::new("compositionend")
+                .with_bubbles(true)
+                .with_cancelable(false)
+                .with_detail(text.to_string()),
+        );
+        if !text.is_empty() {
+            self.insert_text(node, text);
+        }
+        true
+    }
+
+    /// Cancel the IME composition: dispatch `compositionend` with empty data
+    /// and leave the value untouched.
+    pub fn composition_cancel(&mut self, node: NodeId) -> bool {
+        let composing = self
+            .form_state
+            .get(&node)
+            .map_or(false, |state| state.composition.is_some());
+        if !composing {
+            return false;
+        }
+        if let Some(state) = self.form_state.get_mut(&node) {
+            state.composition = None;
+        }
+        self.dispatch_event(
+            node,
+            Event::new("compositionend")
+                .with_bubbles(true)
+                .with_cancelable(false)
+                .with_detail(String::new()),
+        );
+        true
+    }
+
+    /// The current IME preedit text, if the control is composing.
+    pub fn composition_text(&self, node: NodeId) -> Option<String> {
+        self.form_state
+            .get(&node)
+            .and_then(|state| state.composition.clone())
     }
 
     /// Whether a checkbox or radio is checked (edited state, else `checked`).
@@ -1497,5 +1758,127 @@ mod tests {
         assert!(dom.files(file).is_empty());
         assert_eq!(dom.value(file), Some(String::new()));
         assert_eq!(dom.control_validity(file), Some(false));
+    }
+
+    #[test]
+    fn selection_caret_insert_and_delete_edit_the_value() {
+        let mut dom = Dom::parse(
+            "<form id=\"f\"><input id=\"t\" name=\"t\" value=\"hello\"><input id=\"ro\" readonly value=\"x\"><input id=\"chk\" type=\"checkbox\"></form>",
+        );
+        let form = dom.get_element_by_id("f").unwrap();
+        let input = dom.get_element_by_id("t").unwrap();
+        let readonly = dom.get_element_by_id("ro").unwrap();
+        let checkbox = dom.get_element_by_id("chk").unwrap();
+        assert_eq!(dom.selection(input), Some(Selection::caret(5)));
+        assert_eq!(dom.selection(readonly), None);
+        assert_eq!(dom.selection(checkbox), None);
+
+        let events = Rc::new(RefCell::new(Vec::<String>::new()));
+        let before_sink = events.clone();
+        dom.add_event_listener(form, "beforeinput", false, move |event, _| {
+            before_sink.borrow_mut().push(format!(
+                "before:{}",
+                event.detail.clone().unwrap_or_default()
+            ));
+        });
+        let input_sink = events.clone();
+        dom.add_event_listener(form, "input", false, move |event, _| {
+            input_sink.borrow_mut().push(format!(
+                "input:{}",
+                event.detail.clone().unwrap_or_default()
+            ));
+        });
+
+        assert!(dom.set_selection(input, 1, 4));
+        assert_eq!(dom.selection(input), Some(Selection::range(1, 4)));
+        assert!(dom.insert_text(input, "i"));
+        assert_eq!(dom.value(input), Some("hio".to_string()));
+        assert_eq!(dom.selection(input), Some(Selection::caret(2)));
+        assert_eq!(
+            *events.borrow(),
+            vec!["before:insertText".to_string(), "input:hio".to_string()]
+        );
+
+        assert!(dom.delete_backward(input));
+        assert_eq!(dom.value(input), Some("ho".to_string()));
+        assert_eq!(dom.selection(input), Some(Selection::caret(1)));
+        assert!(dom.delete_forward(input));
+        assert_eq!(dom.value(input), Some("h".to_string()));
+        assert_eq!(dom.selection(input), Some(Selection::caret(1)));
+        assert!(!dom.delete_forward(input), "nothing after the caret");
+
+        assert!(dom.select_all(input));
+        assert_eq!(dom.selection(input), Some(Selection::range(0, 1)));
+        assert!(dom.delete_backward(input), "deletes the selection");
+        assert_eq!(dom.value(input), Some(String::new()));
+        assert!(!dom.insert_text(readonly, "y"));
+        assert!(!dom.set_selection(readonly, 0, 0));
+
+        let blocked = Rc::new(RefCell::new(0usize));
+        let blocked_sink = blocked.clone();
+        dom.add_event_listener(input, "beforeinput", false, move |event, _| {
+            *blocked_sink.borrow_mut() += 1;
+            event.prevent_default();
+        });
+        assert!(!dom.insert_text(input, "z"));
+        assert_eq!(dom.value(input), Some(String::new()));
+        assert_eq!(*blocked.borrow(), 1);
+    }
+
+    #[test]
+    fn ime_composition_events_and_commit_insert_text() {
+        let mut dom = Dom::parse(
+            "<form id=\"f\"><textarea id=\"a\" name=\"a\">ab</textarea><input id=\"ro\" readonly value=\"x\"></form>",
+        );
+        let form = dom.get_element_by_id("f").unwrap();
+        let area = dom.get_element_by_id("a").unwrap();
+        let readonly = dom.get_element_by_id("ro").unwrap();
+        let events = Rc::new(RefCell::new(Vec::<String>::new()));
+        for kind in ["compositionstart", "compositionupdate", "compositionend", "input"] {
+            let sink = events.clone();
+            dom.add_event_listener(form, kind, false, move |event, _| {
+                sink.borrow_mut()
+                    .push(format!("{}:{}", event.kind, event.detail.clone().unwrap_or_default()));
+            });
+        }
+
+        assert!(!dom.composition_update(area, "x"), "not composing yet");
+        assert!(dom.composition_start(area));
+        assert_eq!(dom.composition_text(area), Some(String::new()));
+        assert!(dom.composition_update(area, "に"));
+        assert!(dom.composition_update(area, "日本"));
+        assert_eq!(dom.composition_text(area), Some("日本".to_string()));
+        assert_eq!(dom.value(area), Some("ab".to_string()), "preedit is not committed");
+        assert!(dom.composition_commit(area, "日本"));
+        assert_eq!(dom.composition_text(area), None);
+        assert_eq!(dom.value(area), Some("ab日本".to_string()));
+        assert_eq!(dom.selection(area), Some(Selection::caret(4)));
+        assert_eq!(
+            *events.borrow(),
+            vec![
+                "compositionstart:".to_string(),
+                "compositionupdate:に".to_string(),
+                "compositionupdate:日本".to_string(),
+                "compositionend:日本".to_string(),
+                "input:ab日本".to_string(),
+            ]
+        );
+
+        events.borrow_mut().clear();
+        assert!(dom.composition_start(area));
+        assert!(dom.composition_update(area, "かな"));
+        assert!(dom.composition_cancel(area));
+        assert_eq!(dom.composition_text(area), None);
+        assert_eq!(dom.value(area), Some("ab日本".to_string()));
+        assert_eq!(
+            *events.borrow(),
+            vec![
+                "compositionstart:".to_string(),
+                "compositionupdate:かな".to_string(),
+                "compositionend:".to_string(),
+            ]
+        );
+        assert!(!dom.composition_commit(area, "x"));
+        assert!(!dom.composition_start(readonly));
     }
 }

@@ -186,6 +186,14 @@ is green; their builds are comparisons, not the base.
    `<input type="file">` stores host-chosen `files`/`set_files`, validates
    `required`, contributes multi-file `form_data` and paints `Choose File` or
    the chosen names.
+   **A2 IME composition and text editing started 2026-12-23:** `src/forms.rs`
+   adds `Selection` and a per-control caret/selection with an IME preedit
+   buffer: `selection`/`set_selection`/`select_all`, `insert_text`,
+   `delete_backward`/`delete_forward` (cancelable `beforeinput`, then value
+   update and `input` with the caret moved), and `composition_start`/
+   `composition_update`/`composition_commit`/`composition_cancel`/
+   `composition_text` dispatching bubbled `compositionstart`/
+   `compositionupdate`/`compositionend` events.
    **Runtime seam landed 2026-12-23:** `src/runtime.rs` defines the
    object-safe `JsRuntime` trait, values/errors/host callbacks and the
    dependency-free `NullRuntime`; `Page::run_scripts` evaluates `<script>`

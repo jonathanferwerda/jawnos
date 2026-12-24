@@ -793,6 +793,18 @@ channel) remain.
   `checkbox_click_and_file_inputs_dispatch_and_validate`,
   `file_input_paints_names_or_choose_file`) and
   `t/2105-jawn-web-engine.t`.
+- **A2 IME composition and text editing started 2026-12-23:** `src/forms.rs`
+  adds `Selection` and a per-control caret/selection with an IME preedit
+  buffer: `selection`/`set_selection`/`select_all`, `insert_text`,
+  `delete_backward`/`delete_forward` (each dispatches a cancelable
+  `beforeinput` before updating the value and emitting `input`, with the
+  caret moved after the edit), and `composition_start`/`composition_update`/
+  `composition_commit`/`composition_cancel`/`composition_text` dispatching
+  bubbling `compositionstart`/`compositionupdate`/`compositionend` (commit
+  inserts the committed text; cancel leaves the value untouched). Tests: the
+  crate's forms tests (`selection_caret_insert_and_delete_edit_the_value`,
+  `ime_composition_events_and_commit_insert_text`) and
+  `t/2105-jawn-web-engine.t`.
 - **A1 protocol screen platform started 2026-12-23:** the generic Manager
   `UiState` stream route (`GET /manager/ui/state`, `WEBSOCKET
   /manager/ui/stream` in `lib/JawnOS/Controller/manager_ui.pm` +

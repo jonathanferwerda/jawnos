@@ -187,6 +187,10 @@ like(read_file("$crate/src/forms.rs"), qr/pub fn set_files/,
 	'file inputs store host-chosen names');
 like(read_file("$crate/src/layout.rs"), qr/Choose File/,
 	'and paint a file placeholder');
+like(read_file("$crate/src/forms.rs"), qr/pub fn insert_text/,
+	'editable controls insert text at the selection');
+like(read_file("$crate/src/forms.rs"), qr/pub fn composition_start/,
+	'and keep an IME composition preedit buffer');
 
 my $doc = read_file("$root/docs/compositor-backed-engine.md");
 unlike($doc, qr/Write a full browser engine from scratch/,
@@ -214,6 +218,8 @@ like($doc, qr/A2 validity and focus navigation started 2026-12-23/,
 	'and the validity/focus navigation slice');
 like($doc, qr/A2 input events and file inputs started 2026-12-23/,
 	'and the input-events/file-input slice');
+like($doc, qr/A2 IME composition and text editing started 2026-12-23/,
+	'and the IME composition/text editing slice');
 like($doc, qr/A5 origin storage landed 2026-12-23/,
 	'and records the origin storage slice');
 like($doc, qr/A5 fetch core landed 2026-12-23/,
@@ -265,6 +271,9 @@ like(read_file("$root/docs/engine-a-compatibility.md"),
 	qr/A2 input events and file inputs started 2026-12-23/,
 	'and its input-events/file-input slice');
 like(read_file("$root/docs/engine-a-compatibility.md"),
+	qr/A2 IME composition and text editing started 2026-12-23/,
+	'and its IME composition/text editing slice');
+like(read_file("$root/docs/engine-a-compatibility.md"),
 	qr/A5 origin storage landed 2026-12-23/,
 	'and records the origin storage slice');
 like(read_file("$root/docs/engine-a-compatibility.md"),
@@ -288,7 +297,7 @@ if (!length $cargo) {
 }
 
 SKIP: {
-	skip 'no cargo toolchain on this machine', 39 unless length $cargo;
+	skip 'no cargo toolchain on this machine', 41 unless length $cargo;
 
 	my $target = tempdir(CLEANUP => 1);
 	local $ENV{'CARGO_TARGET_DIR'} = $target;
@@ -353,6 +362,10 @@ SKIP: {
 		'the checkbox/file-input event test ran');
 	like($out, qr/file_input_paints_names_or_choose_file/,
 		'the file-input painting test ran');
+	like($out, qr/selection_caret_insert_and_delete_edit_the_value/,
+		'the selection/edit test ran');
+	like($out, qr/ime_composition_events_and_commit_insert_text/,
+		'the IME composition test ran');
 	like($out, qr/storage_and_cookie_host_functions_cross_the_runtime_seam/,
 		'the origin storage tests ran');
 	like($out, qr/tcp_transport_fetches_a_plain_http_response/,

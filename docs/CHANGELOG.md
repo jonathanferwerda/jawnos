@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-24
 
+- v0.1.6993 - engine: jawn-web A2 IME composition and text editing
 - v0.1.6992 - engine: jawn-web text line-break and whitespace classes
 - v0.1.6991 - engine: jawn-web float and clear layout
 
