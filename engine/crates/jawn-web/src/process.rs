@@ -49,7 +49,11 @@ impl SiteKey {
     /// (scheme and host lowercased, default port dropped) in `profile`.
     /// Opaque or malformed URLs have no origin and return `None`.
     pub fn from_url(url: &str, profile: impl Into<String>) -> Option<SiteKey> {
-        origin_of(url).map(|origin| SiteKey::new(origin, profile))
+        let origin = origin_of(url)?;
+        if !origin.starts_with("http://") && !origin.starts_with("https://") {
+            return None;
+        }
+        Some(SiteKey::new(origin, profile))
     }
 }
 
@@ -1300,6 +1304,16 @@ pub struct ProcessCrashReport {
     pub running_since_ms: Option<u64>,
 }
 
+/// Host-side window state observed from a content process's IPC messages.
+#[derive(Clone, Debug, Default)]
+struct HostWindowState {
+    surface: Option<crate::content_process::SurfaceInfo>,
+    last_frame_sequence: Option<u64>,
+    frames: u64,
+    inputs: u64,
+    actions: u64,
+}
+
 /// Host-side coordinator for the content-process split: owns the view/process
 /// table, the isolation policy and the crash/restart supervisor so the host
 /// opens views, routes IPC, observes crashes and cleans up terminated
@@ -1309,6 +1323,7 @@ pub struct ProcessHost {
     pub policy: ProcessPolicy,
     pub table: ProcessTable,
     pub supervisor: ProcessSupervisor,
+    windows: BTreeMap<u64, HostWindowState>,
 }
 
 impl ProcessHost {
@@ -1317,6 +1332,7 @@ impl ProcessHost {
             policy,
             table: ProcessTable::new(),
             supervisor,
+            windows: BTreeMap::new(),
         }
     }
 
@@ -1383,6 +1399,30 @@ impl ProcessHost {
         Ok(navigation)
     }
 
+    /// The last surface configured for a routed window by its content process.
+    pub fn window_surface(
+        &self,
+        window_id: u64,
+    ) -> Option<&crate::content_process::SurfaceInfo> {
+        self.windows
+            .get(&window_id)
+            .and_then(|state| state.surface.as_ref())
+    }
+
+    /// `(frames, last sequence)` recorded for a routed window.
+    pub fn window_frames(&self, window_id: u64) -> (u64, Option<u64>) {
+        self.windows.get(&window_id).map_or((0, None), |state| {
+            (state.frames, state.last_frame_sequence)
+        })
+    }
+
+    /// `(inputs, actions)` recorded for a routed window.
+    pub fn window_events(&self, window_id: u64) -> (u64, u64) {
+        self.windows
+            .get(&window_id)
+            .map_or((0, 0), |state| (state.inputs, state.actions))
+    }
+
     /// The content process currently routing a window.
     pub fn view_process(&self, window_id: u64) -> Option<ProcessId> {
         self.table.view_process(window_id)
@@ -1425,11 +1465,19 @@ impl ProcessHost {
             });
         }
         launch.sandbox.validate()?;
-        let mut spawned = crate::content_process::SpawnedContentProcess::spawn(launch)
-            .map_err(|error| ProcessError::LaunchFailed(error.to_string()))?;
-        spawned
-            .accept_handshake(&site, id.0)
-            .map_err(|error| ProcessError::LaunchFailed(error.to_string()))?;
+        let mut spawned = match crate::content_process::SpawnedContentProcess::spawn(launch) {
+            Ok(spawned) => spawned,
+            Err(error) => {
+                let message = error.to_string();
+                self.process_crashed(id, now_ms, &format!("launch failed: {message}"));
+                return Err(ProcessError::LaunchFailed(message));
+            }
+        };
+        if let Err(error) = spawned.accept_handshake(&site, id.0) {
+            let message = error.to_string();
+            self.process_crashed(id, now_ms, &format!("handshake failed: {message}"));
+            return Err(ProcessError::LaunchFailed(message));
+        }
         if self.supervisor.state(id).is_none() {
             self.supervisor.start(id);
         }
@@ -1439,7 +1487,9 @@ impl ProcessHost {
 
     /// Drop a window's routing binding without tearing down the process.
     pub fn close_view(&mut self, window_id: u64) -> Option<ProcessId> {
-        self.table.release_view(window_id)
+        let process = self.table.release_view(window_id);
+        self.windows.remove(&window_id);
+        process
     }
 
     /// Check that an inbound IPC message from `sender` names only a window it
@@ -1463,6 +1513,36 @@ impl ProcessHost {
     ) -> Result<HostMessageOutcome, ProcessError> {
         use crate::ipc::IpcMessage;
         self.route_message(sender, message)?;
+        match message {
+            IpcMessage::Surface {
+                window_id,
+                width,
+                height,
+                format,
+            } => {
+                let state = self.windows.entry(*window_id).or_default();
+                state.surface = Some(crate::content_process::SurfaceInfo {
+                    window_id: *window_id,
+                    width: *width,
+                    height: *height,
+                    format: format.clone(),
+                });
+            }
+            IpcMessage::Frame {
+                window_id, sequence, ..
+            } => {
+                let state = self.windows.entry(*window_id).or_default();
+                state.last_frame_sequence = Some(*sequence);
+                state.frames += 1;
+            }
+            IpcMessage::Input { window_id, .. } => {
+                self.windows.entry(*window_id).or_default().inputs += 1;
+            }
+            IpcMessage::Action { window_id, .. } => {
+                self.windows.entry(*window_id).or_default().actions += 1;
+            }
+            _ => {}
+        }
         Ok(match message {
             IpcMessage::Crash { process_id, reason } => {
                 if *process_id != sender.0 {
@@ -1519,8 +1599,7 @@ impl ProcessHost {
             .supervisor
             .mark_crashed_at_with_reason(id, now_ms, reason);
         if next.is_none() {
-            self.supervisor.terminate(id);
-            self.table.release(id);
+            self.release_process(id);
         }
         next
     }
@@ -1695,7 +1774,11 @@ impl ProcessHost {
 
     /// Terminate and remove a content process and all its view bindings.
     pub fn release_process(&mut self, id: ProcessId) -> bool {
+        let views = self.table.views_for(id);
         let released = self.table.release(id);
+        for window_id in views {
+            self.windows.remove(&window_id);
+        }
         let terminated = self.supervisor.terminate(id);
         released || terminated
     }
@@ -2599,8 +2682,30 @@ mod tests {
     }
 
     #[test]
+    fn site_keys_accept_only_http_and_https_urls() {
+        assert_eq!(
+            SiteKey::from_url("HTTPS://Example.TEST:443/a", "default"),
+            Some(SiteKey::new("https://example.test", "default"))
+        );
+        assert_eq!(
+            SiteKey::from_url("http://example.test:80/", "default"),
+            Some(SiteKey::new("http://example.test", "default"))
+        );
+        for url in [
+            "ftp://example.test/",
+            "javascript://example.test/",
+            "data://example.test/",
+            "about:blank",
+            "mailto:user@example.test",
+            "/relative",
+        ] {
+            assert_eq!(SiteKey::from_url(url, "default"), None, "{url}");
+        }
+    }
+
+    #[test]
     fn policies_validate_and_refuse_bad_configuration() {
-        let mut policy = ProcessPolicy::default();
+        let policy = ProcessPolicy::default();
         policy.validate().unwrap();
         let mut zero = ProcessPolicy {
             max_processes: 0,
@@ -2730,6 +2835,138 @@ mod tests {
         assert_eq!(results.len(), 1);
         assert!(matches!(results[0].1, Err(ProcessError::LaunchFailed(_))));
         assert_eq!(failing.supervisor.state(bad), Some(ProcessState::Crashed));
+    }
+
+    #[test]
+    fn host_tracks_window_surfaces_frames_inputs_and_actions() {
+        use crate::ipc::IpcMessage;
+
+        let mut host = ProcessHost::new(ProcessPolicy::default(), ProcessSupervisor::new(2));
+        let id = host
+            .open_view(7, "https://a.test/", "default", 100)
+            .unwrap();
+        let other = host
+            .open_view(8, "https://b.test/", "default", 100)
+            .unwrap();
+        assert!(host.window_surface(7).is_none());
+        assert_eq!(host.window_frames(7), (0, None));
+        assert_eq!(host.window_events(7), (0, 0));
+
+        host.ingest_message(
+            id,
+            &IpcMessage::Surface {
+                window_id: 7,
+                width: 320,
+                height: 200,
+                format: "rgba8".to_string(),
+            },
+            200,
+        )
+        .unwrap();
+        let surface = host.window_surface(7).unwrap();
+        assert_eq!(
+            (surface.width, surface.height, surface.format.as_str()),
+            (320, 200, "rgba8")
+        );
+        host.ingest_message(
+            id,
+            &IpcMessage::Frame {
+                window_id: 7,
+                sequence: 4,
+                damage: None,
+            },
+            210,
+        )
+        .unwrap();
+        host.ingest_message(
+            id,
+            &IpcMessage::Input {
+                window_id: 7,
+                kind: "key".to_string(),
+                detail: "a".to_string(),
+            },
+            220,
+        )
+        .unwrap();
+        host.ingest_message(
+            id,
+            &IpcMessage::Action {
+                window_id: 7,
+                kind: "press".to_string(),
+                target: "go".to_string(),
+                value: String::new(),
+            },
+            230,
+        )
+        .unwrap();
+        assert_eq!(host.window_frames(7), (1, Some(4)));
+        assert_eq!(host.window_events(7), (1, 1));
+
+        // Window state is dropped with its view and with its process.
+        host.ingest_message(
+            other,
+            &IpcMessage::Surface {
+                window_id: 8,
+                width: 100,
+                height: 50,
+                format: "rgba8".to_string(),
+            },
+            240,
+        )
+        .unwrap();
+        assert!(host.window_surface(8).is_some());
+        assert_eq!(host.close_view(8), Some(other));
+        assert!(host.window_surface(8).is_none());
+        assert_eq!(host.close_view_if_idle(7), (Some(id), Some(id)));
+        assert!(host.window_surface(7).is_none());
+        assert_eq!(host.window_frames(7), (0, None));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn spawn_launch_records_launch_and_handshake_failures_as_crashes() {
+        let mut host = ProcessHost::new(
+            ProcessPolicy::default(),
+            ProcessSupervisor::with_backoff(2, 100, 500),
+        );
+        let site = SiteKey::new("https://example.test", "default");
+        let id = host
+            .open_view(9, "https://example.test/page", "default", 100)
+            .unwrap();
+        let plan = host.launch_plan(id, "/bin/sh").unwrap();
+
+        let mut bad_handshake = plan.clone();
+        bad_handshake.args = vec!["-c".to_string(), "exit 3".to_string()];
+        let error = match host.spawn_launch(id, &bad_handshake, 200) {
+            Err(error) => error,
+            Ok(_) => panic!("expected a launch failure"),
+        };
+        assert!(matches!(error, ProcessError::LaunchFailed(_)));
+        assert_eq!(host.supervisor.state(id), Some(ProcessState::Crashed));
+        assert_eq!(host.supervisor.crashes(id), 1);
+        let reason = host.supervisor.last_crash_reason(id).unwrap().to_string();
+        assert!(reason.contains("handshake failed"), "{reason}");
+        assert_eq!(host.supervisor.next_restart_ms(id), Some(300));
+
+        let missing = ProcessLaunch {
+            program: "/nonexistent/jawn-web".to_string(),
+            args: Vec::new(),
+            env: Vec::new(),
+            working_directory: None,
+            site: site.clone(),
+            sandbox: plan.sandbox.clone(),
+        };
+        let error = match host.spawn_launch(id, &missing, 300) {
+            Err(error) => error,
+            Ok(_) => panic!("expected a launch failure"),
+        };
+        assert!(matches!(error, ProcessError::LaunchFailed(_)));
+        assert_eq!(host.supervisor.crashes(id), 2);
+        assert!(host
+            .supervisor
+            .last_crash_reason(id)
+            .unwrap()
+            .contains("launch failed"));
     }
 
     #[cfg(unix)]

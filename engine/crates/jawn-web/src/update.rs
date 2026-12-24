@@ -132,6 +132,9 @@ pub enum UpdateError {
     InvalidVersion(String),
     InvalidManifest(String),
     InvalidState(String),
+    ArtifactMismatch {
+        version: EngineVersion,
+    },
     NotNewer {
         current: EngineVersion,
         candidate: EngineVersion,
@@ -148,6 +151,9 @@ impl fmt::Display for UpdateError {
             }
             UpdateError::InvalidState(message) => {
                 write!(f, "invalid update state record: {message}")
+            }
+            UpdateError::ArtifactMismatch { version } => {
+                write!(f, "staged update artifact for {version} does not match its manifest digest")
             }
             UpdateError::NotNewer { current, candidate } => write!(
                 f,
@@ -526,6 +532,23 @@ impl UpdateCadence {
         Some(staged)
     }
 
+    /// Verify the staged artifact bytes against the staged manifest's digest
+    /// and size (when one was staged), then activate it. A mismatch is refused
+    /// with `ArtifactMismatch` and leaves the staged build in place.
+    pub fn activate_verified(
+        &mut self,
+        bytes: &[u8],
+    ) -> Result<Option<EngineVersion>, UpdateError> {
+        if let Some(manifest) = &self.staged_manifest {
+            if !manifest.verify_artifact(bytes) {
+                return Err(UpdateError::ArtifactMismatch {
+                    version: manifest.version,
+                });
+            }
+        }
+        Ok(self.activate())
+    }
+
     /// Mark the running build healthy: the rollback window closes.
     pub fn mark_healthy(&mut self) {
         self.startup_crashes = 0;
@@ -780,6 +803,47 @@ mod tests {
         cadence.stage(manifest.version).unwrap();
         assert!(cadence.staged_manifest().is_none());
         assert_eq!(cadence.activate(), Some(manifest.version));
+    }
+
+    #[test]
+    fn verified_activation_checks_the_staged_artifact_digest() {
+        let bytes = b"engine binary bytes";
+        let hex: String = crate::pins::sha256(bytes)
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect();
+        let manifest = UpdateManifest {
+            version: EngineVersion::new(0, 1, 7180),
+            channel: UpdateChannel::Stable,
+            sha256: hex,
+            artifact: "jawn-web-0.1.7180".to_string(),
+            size_bytes: Some(bytes.len() as u64),
+        };
+        let mut cadence =
+            UpdateCadence::new(UpdatePolicy::stable(), EngineVersion::new(0, 1, 7179)).unwrap();
+        cadence.record_manifest(1_000, manifest.clone()).unwrap();
+        assert!(matches!(
+            cadence.activate_verified(b"tampered"),
+            Err(UpdateError::ArtifactMismatch { version }) if version == manifest.version
+        ));
+        assert_eq!(cadence.current_version(), EngineVersion::new(0, 1, 7179));
+        assert_eq!(cadence.staged_version(), Some(manifest.version));
+        assert_eq!(cadence.staged_manifest(), Some(&manifest));
+
+        assert_eq!(
+            cadence.activate_verified(bytes).unwrap(),
+            Some(manifest.version)
+        );
+        assert_eq!(cadence.current_version(), manifest.version);
+        assert_eq!(cadence.staged_manifest(), None);
+
+        let mut bare =
+            UpdateCadence::new(UpdatePolicy::stable(), EngineVersion::new(0, 1, 7179)).unwrap();
+        bare.stage(EngineVersion::new(0, 1, 7180)).unwrap();
+        assert_eq!(
+            bare.activate_verified(b"anything").unwrap(),
+            Some(EngineVersion::new(0, 1, 7180))
+        );
     }
 
     #[test]

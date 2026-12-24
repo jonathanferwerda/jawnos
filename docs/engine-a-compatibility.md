@@ -1927,3 +1927,30 @@ and `src/layout_api.rs` reports `clip`. Tests: the crate's `parses_overflow`,
   `privacy_filter_redacts_url_credentials_and_query_secret_tokens`,
   `console_privacy_filter_redacts_url_and_query_credentials` and
   `t/2153-jawn-web-a4-five-slices-4.t`.
+
+## 34. A6 ninth five slices landed 2026-12-24
+
+- **A6 host window state landed 2026-12-24:** `ProcessHost` tracks per-window
+  IPC state: configured surface (`window_surface`), frame count/sequence
+  (`window_frames`) and input/action counts (`window_events`), dropping the
+  state with the view or process. Tests: crate `process` tests and
+  `t/2154-jawn-web-a6-slices-9.t`.
+- **A6 launch failure crash recording landed 2026-12-24:**
+  `ProcessHost::spawn_launch` records a spawn or handshake failure as a crash
+  (`launch failed:`/`handshake failed:` reason) through `process_crashed` and
+  still returns `LaunchFailed`. Tests: crate `process` tests and
+  `t/2154-jawn-web-a6-slices-9.t`.
+- **A6 http/https site keys landed 2026-12-24:** `SiteKey::from_url` accepts
+  only `http`/`https` URLs; ftp, javascript, data, opaque and relative URLs
+  have no isolation key (`None`). Tests: crate `process` tests and
+  `t/2154-jawn-web-a6-slices-9.t`.
+- **A6 permission file persistence landed 2026-12-24:**
+  `PermissionBroker::save_to_file` writes `export_decisions` atomically via a
+  sibling temp file and rename, `load_from_file` imports them, and I/O
+  failures surface as `PermissionError::Io`. Tests: crate `permissions` tests
+  and `t/2154-jawn-web-a6-slices-9.t`.
+- **A6 verified update activation landed 2026-12-24:**
+  `UpdateCadence::activate_verified` checks the staged artifact bytes against
+  the staged manifest's digest and size before activating, refusing a
+  mismatch with `UpdateError::ArtifactMismatch` and leaving the staged build
+  in place. Tests: crate `update` tests and `t/2154-jawn-web-a6-slices-9.t`.

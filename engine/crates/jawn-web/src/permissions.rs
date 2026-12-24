@@ -159,6 +159,7 @@ pub enum PermissionError {
     InvalidOrigin(String),
     InvalidDecision(PermissionDecision),
     InvalidStoredDecision(String),
+    Io(String),
     PromptNotFound(u64),
     PromptExpired(u64),
 }
@@ -172,6 +173,9 @@ impl fmt::Display for PermissionError {
             }
             PermissionError::InvalidStoredDecision(message) => {
                 write!(f, "invalid stored permission decision: {message}")
+            }
+            PermissionError::Io(message) => {
+                write!(f, "permission decision storage error: {message}")
             }
             PermissionError::PromptNotFound(id) => write!(f, "permission prompt {id} is not pending"),
             PermissionError::PromptExpired(id) => {
@@ -568,6 +572,30 @@ impl PermissionBroker {
         Ok(parsed.len())
     }
 
+    /// Save stored decisions to `path` atomically: write a sibling temporary
+    /// file and rename it into place. Returns the number of decisions written.
+    pub fn save_to_file(&self, path: &std::path::Path) -> Result<usize, PermissionError> {
+        let decisions = self.export_decisions();
+        let mut temp = path.as_os_str().to_os_string();
+        temp.push(format!(".tmp.{}", std::process::id()));
+        let temp = std::path::PathBuf::from(temp);
+        std::fs::write(&temp, decisions.as_bytes())
+            .map_err(|error| PermissionError::Io(error.to_string()))?;
+        if let Err(error) = std::fs::rename(&temp, path) {
+            let _ = std::fs::remove_file(&temp);
+            return Err(PermissionError::Io(error.to_string()));
+        }
+        Ok(self.lock().decisions.len())
+    }
+
+    /// Load decisions from `path`, keeping existing decisions; malformed lines
+    /// refuse the whole file and missing/unreadable files are `Io`.
+    pub fn load_from_file(&self, path: &std::path::Path) -> Result<usize, PermissionError> {
+        let text = std::fs::read_to_string(path)
+            .map_err(|error| PermissionError::Io(error.to_string()))?;
+        self.import_decisions(&text)
+    }
+
     /// Register the `__jawn_permission_*` host functions for `origin` under
     /// `policy` (read through `clock`) and evaluate
     /// `JAWNOS_PERMISSIONS_SHIM_JS`.
@@ -940,6 +968,68 @@ mod tests {
             restored.decision("https://a.test", Permission::Camera),
             Some(PermissionDecision::Deny)
         );
+    }
+
+    #[test]
+    fn decisions_save_and_load_atomically_from_a_file() {
+        use std::time::{SystemTime, UNIX_EPOCH};
+
+        let dir = std::env::temp_dir().join(format!(
+            "jawn-web-permissions-{}-{}",
+            std::process::id(),
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map(|duration| duration.as_nanos())
+                .unwrap_or(0)
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("decisions.txt");
+        let broker = PermissionBroker::new();
+        broker
+            .decide(
+                "https://a.test",
+                Permission::Camera,
+                PermissionDecision::Allow,
+            )
+            .unwrap();
+        broker
+            .decide(
+                "https://b.test",
+                Permission::Microphone,
+                PermissionDecision::Deny,
+            )
+            .unwrap();
+        assert_eq!(broker.save_to_file(&path).unwrap(), 2);
+        let temp = {
+            let mut name = path.as_os_str().to_os_string();
+            name.push(format!(".tmp.{}", std::process::id()));
+            std::path::PathBuf::from(name)
+        };
+        assert!(!temp.exists());
+
+        let restored = PermissionBroker::new();
+        assert_eq!(restored.load_from_file(&path).unwrap(), 2);
+        assert_eq!(
+            restored.decision("https://a.test", Permission::Camera),
+            Some(PermissionDecision::Allow)
+        );
+        assert_eq!(
+            restored.decision("https://b.test", Permission::Microphone),
+            Some(PermissionDecision::Deny)
+        );
+
+        std::fs::write(&path, "not a decision line").unwrap();
+        assert!(matches!(
+            restored.load_from_file(&path).unwrap_err(),
+            PermissionError::InvalidStoredDecision(_)
+        ));
+        assert!(matches!(
+            PermissionBroker::new()
+                .load_from_file(&dir.join("missing.txt"))
+                .unwrap_err(),
+            PermissionError::Io(_)
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
