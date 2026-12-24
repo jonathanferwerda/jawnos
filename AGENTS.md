@@ -168,11 +168,12 @@ One thread = one task; checkpoint in `.shots/AGENT-CHECKPOINT.md`. Rules: `docs/
 
 Task-specific procedures live in `.agents/skills/<name>/SKILL.md` (tracked in the repo). Read the
 matching one before you start that kind of work — Zed loads it with the `skill` tool, the Coding
-agent reads the file. The map stays lean; the skill carries the steps and the deep-doc pointers.
+agent reads the file.
 
 - `firmware-ota` — building, bumping and staging firmware/OTA before commit (`docs/AGENTS-firmware.md`).
 - `app-releases` — building and publishing the Android APK store (`docs/AGENTS-app-releases.md`).
 - `web-interface` — UI checks in the real Qt WebEngine, ticket login, labels (`docs/AGENTS-web.md`).
+- `login-ticket` — mint, rotate and apply the login ticket on the laptop, tablet or this machine (Zed ssh or the Coding agent's terminal `host`).
 - `desktop-webui-diagnostics` — structured diagnostics of the running jawnos-desktop page: live snapshot, Qt DevTools port, Qt probe; no screenshots (`docs/AGENTS-web.md`, `scripts/desktop_webui_probe.js`).
 - `laptop-webui-screenshot` — capture the laptop's live Qt WebEngine WebUI over ssh (display from the desktop process, probe `--screenshot` or X `import`), copy it back, show it without opening views.
 - `remote-machine` — resolve a JawnOS peer by signatorial and ssh to its current address (`scripts/remote_machine.pl list|resolve|ssh`), instead of reading `.secrets/ssh.txt` or trusting an IP.

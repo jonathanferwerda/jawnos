@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-24
 
+- v0.1.7161 - agents: login-ticket skill for minting and applying the login ticket
 - v0.1.7160 - ai: send custom endpoint caching via providerOptions.gateway
 - v0.1.7159 - ai: unify agent time and timezone prompt context
 - v0.1.7158 - ai: send caching auto and prompt cache key for custom endpoints
