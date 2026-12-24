@@ -54,6 +54,7 @@ use Probe;
 use Monitor;
 use Db;
 use Ui;
+use Oracle;
 use Budget;
 
 my %opt = (
@@ -543,6 +544,10 @@ if ($want_l3) {
 				};
 				$fatal->('l3 qtwebengine: the appointment budget light is dead in the real engine: ' . $why);
 			}
+			for my $finding (@{ Oracle::judge($w) }) {
+				$report{'warnings'}++;
+				$say->('  ' . Oracle::format_finding($finding, 'qtwebengine'));
+			}
 		}
 
 		my $r = Ui->probe(urls => \@urls, out => $out);
@@ -600,28 +605,9 @@ if ($want_l3) {
 				};
 				$fatal->("l3 chromium GET $path: $reason") if $verdict eq 'fail';
 
-				if (@{ $p->{'consoleErrors'} || [] }) {
+				for my $finding (@{ Oracle::judge($p) }) {
 					$report{'warnings'}++;
-					$say->("  warn JS $path: " . substr($p->{'consoleErrors'}->[0], 0, 110));
-				}
-				if (@{ $p->{'badAssets'} || [] }) {
-					$report{'warnings'}++;
-					$say->("  warn asset $path: " . substr($p->{'badAssets'}->[0], 0, 110));
-				}
-				if (@{ $p->{'failed'} || [] }) {
-					$report{'warnings'}++;
-					$say->("  warn net $path: " . substr($p->{'failed'}->[0], 0, 110));
-				}
-				if ($p->{'probe'}->{'overflow'}) {
-					$report{'warnings'}++;
-					$say->("  warn overflow $path");
-				}
-				my $un = ($p->{'probe'}->{'unlabeled'} || 0)
-					+ ($p->{'probe'}->{'unlabeledInputs'} || 0)
-					+ ($p->{'probe'}->{'imgsNoAlt'} || 0);
-				if ($un) {
-					$report{'warnings'}++;
-					$say->("  warn a11y $path: $un unlabelled control(s)/image(s)");
+					$say->('  ' . Oracle::format_finding($finding, $path));
 				}
 			}
 			if ($r->{'partial'}) {

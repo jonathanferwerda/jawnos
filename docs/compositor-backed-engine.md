@@ -2059,11 +2059,24 @@ channel) remain.
   `scene`/`frame`/`height`) and shares a stylesheet snapshot refreshed with
   the cascade. Tests: `tests/a4_layout_api.rs` and
   `t/2105-jawn-web-engine.t`.
+- **jawn-oracle probe and shared UI judge landed 2026-12-24:**
+  `engine/crates/jawn-web/examples/oracle_probe.rs` renders an HTML page (or
+  reads a Manager protocol `UiState` line with `--state`) and prints the
+  engine-neutral report the QA UI layer already uses (`title`, `url`,
+  `hasMenu`, `buttons`, `unlabeled`, `inputs`, `unlabeledInputs`, `imgsNoAlt`,
+  `smallTargets`, `overflow`, `nodes`), plus the element `boxes` from
+  `layout_element_boxes`, the accessibility role/name summary from
+  `build_accessibility_tree` and an optional PPM frame (`--ppm`).
+  `qa/lib/Oracle.pm` (`Oracle::judge`) is the one pure judge over that shape;
+  `qa/run.pl` l3 applies it to both the Chromium page report and the Qt
+  WebEngine report, so a new engine joins the oracle by emitting the same
+  report. Tests: `t/2154-jawn-oracle.t` and `t/64-qa-layers.t`.
 - Next slices: finishing the protocol screen platform (remaining app ports),
   the remaining A4 items (per-machine measurements), hardening the SpiderMonkey
   backend (V8 optional; `jawnjs` is the long-term own runtime), CSS breadth,
   form control layout/focus/IME, native RTC/capture transport and the Android
-  host/bridges.
+  host/bridges, and growing the jawn-oracle (cross-engine parity fixtures,
+  per-page baselines and protocol-screen sweeps).
 - Keep the reference engines (Servo, WPE WebKit, WebKitGTK, Qt WebEngine,
   Android WebView) as measured oracles and fallbacks for matrix rows; their
   probes are comparisons, not a choice of foundation.
@@ -2377,6 +2390,12 @@ answer (not as a standards-shaped promise).
 - Measurements on box/laptop/phone: SpiderMonkey startup, idle and active CPU,
   RSS/PSS and frames; V8 comparison if buildable; record the per-machine result
   before choosing the default backend.
+- Shared taste judge (`jawn-oracle`): every engine probe (Chromium, Qt
+  WebEngine, jawn-web) emits one report shape and `qa/lib/Oracle.pm` judges
+  console errors, bad assets, failed requests, overflow, unlabelled
+  controls/inputs, missing alt text and small targets; the jawn-web probe
+  (`examples/oracle_probe.rs`) also exposes boxes and the accessibility tree.
+  Baselines and protocol-screen sweeps remain.
 - Fuzz/soak corpus: malformed HTML+script, hostile host calls, fuzzed shims and
   a long-running page that must stay idle at rest.
 

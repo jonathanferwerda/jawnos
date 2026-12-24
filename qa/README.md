@@ -159,6 +159,13 @@ probe, then clicks a synthetic
 view renders that light from core, so the click must reach
 `/manager/budget/current_information`; if `budgetLight()` is missing or bound in
 a lazy chunk, l3 fails instead of reporting a green page load (v0.1.1811).
+Both reports go through the shared judge `qa/lib/Oracle.pm` (`Oracle::judge`):
+one engine-agnostic rule set for console errors, bad assets, failed requests,
+horizontal overflow, unlabelled controls/inputs, missing alt text and small
+targets. The jawn-web probe
+(`engine/crates/jawn-web/examples/oracle_probe.rs`) emits the same report shape
+from jawn-web's own layout and accessibility tree; `qa/ui/NOTES.md` names the
+keys and both modes.
 
 Status: Chromium captures all eight pages; `/manager/store` exceeds the CDP
 navigate timeout and is reported as "not captured". Qt WebEngine loads the

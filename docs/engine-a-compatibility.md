@@ -816,6 +816,17 @@ pump through the Wayland host and per-machine CPU/PSS measurements remain the
 A4.7/A4.5 exit checks; SpiderMonkey remains the default embedded backend and
 `jawnjs` is opt-in, not yet the default.
 
+**jawn-oracle probe landed 2026-12-24:**
+`engine/crates/jawn-web/examples/oracle_probe.rs` renders an HTML page (or reads
+a protocol `UiState` line) and prints the same report shape the QA UI probes
+use (`title`, `url`, `hasMenu`, `buttons`, `unlabeled`, `inputs`,
+`unlabeledInputs`, `imgsNoAlt`, `smallTargets`, `overflow`, `nodes`), plus the
+laid-out boxes, the accessibility role/name summary and an optional PPM frame.
+`qa/lib/Oracle.pm` is the shared judge over that report; `qa/run.pl` l3 uses it
+for the Chromium and Qt WebEngine reports. The cross-engine parity corpus and
+per-page baselines remain the next oracle step. Tests: `t/2154-jawn-oracle.t`
+and `t/64-qa-layers.t`.
+
 ## 6. A4.1 script watchdog landed 2026-12-24
 
 `engine/crates/jawn-web/src/watchdog.rs` adds `ScriptWatchdog`,

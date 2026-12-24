@@ -75,4 +75,7 @@ Read this when a change is visible in the WebUI.
   ring, storage summary and videos (`--expr` for one JS question, `--screenshot FILE` opt-in);
   no picture is taken unless asked. The `desktop-webui-diagnostics` skill orders the access
   paths: `webui` mode `dom`/`live` snapshot, Qt DevTools port, the Qt probe
-  (`qa/ui/webkit_probe.py`), headless Chromium probe, and `screen` as the last resort.
+  (`qa/ui/webkit_probe.py`), headless Chromium probe, and `screen` as the last resort. The QA UI probes share one judge
+  (`qa/lib/Oracle.pm`, jawn-oracle), and the jawn-web probe
+  (`engine/crates/jawn-web/examples/oracle_probe.rs`) emits the same report;
+  `qa/ui/NOTES.md` lists the keys.

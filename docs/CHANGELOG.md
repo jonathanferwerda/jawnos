@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-24
 
+- v0.1.7226 - oracle: shared UI judge and jawn-web probe
 - v0.1.7225 - mcp: survey budget - turns and minutes per thread scope, told on every read/run
 - v0.1.7224 - accessibility: file saved conversations as Chat messages per person
 - v0.1.7223 - engine: jawn-web A6 ninth five slices (window state, launch failure crashes, http site keys, permission files, verified activation)

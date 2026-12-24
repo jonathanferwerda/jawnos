@@ -16,7 +16,7 @@ use JSON::PP;
 my $qa = "$FindBin::Bin/../qa";
 
 # --- the Perl modules ---------------------------------------------------------
-for my $mod (qw(Db Ui)) {
+for my $mod (qw(Db Ui Oracle)) {
 	my $path = "$qa/lib/$mod.pm";
 	ok(-f $path, "$mod.pm exists");
 	my $rc = system($^X, '-Ilib', '-c', $path);
@@ -104,6 +104,12 @@ ok($qt_at >= 0 && $cr_at > $qt_at,
 	'Qt WebEngine runs before Chromium, so a handler that kills the tree cannot mask it');
 like($runner, qr/qtwebengine appointment budget light/,
 	'l3 fails when the appointment budget light is dead in the real engine');
+like($runner, qr/^use Oracle;/m,
+	'l3 judges every probe with the shared jawn-oracle judge');
+like($runner, qr/Oracle::judge\(\$p\)/,
+	'including the Chromium page report');
+like($runner, qr/Oracle::judge\(\$w\)/,
+	'and the Qt WebEngine report');
 
 # --- the Android runner's four fixed defects -------------------------------
 my $android = read_file("$qa/android/run.sh");

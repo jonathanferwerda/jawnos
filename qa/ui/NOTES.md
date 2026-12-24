@@ -122,3 +122,29 @@ forces the software path.
   flattering average; use it before believing a difference.
 - `--url` + `scrollpage` is the honest test of a real page; the built-in grid
   answers "how much does this property cost", not "is the Manager smooth".
+
+# jawn-oracle — one judge for every engine
+
+`qa/lib/Oracle.pm` is the shared judge: `Oracle::judge($report)` is a pure
+function over the probe report shape and returns warn-level findings
+(`console_errors`, `bad_assets`, `failed_requests`, `overflow`,
+`unlabeled_controls`, `unlabeled_inputs`, `image_alt`, `small_targets`).
+`qa/run.pl` l3 uses it for both the Chromium page report and the Qt WebEngine
+report, so the two engines are held to the same rules instead of two copies.
+The keys every probe emits are `title`, `url`, `hasMenu`, `buttons`,
+`unlabeled`, `inputs`, `unlabeledInputs`, `imgsNoAlt`, `smallTargets`,
+`overflow`, `nodes`.
+
+`engine/crates/jawn-web/examples/oracle_probe.rs` is the jawn-web probe: it
+renders an HTML page with jawn-web's own layout and accessibility tree (no
+browser or CDP) and prints the same report, plus the laid-out `boxes`, the
+accessibility role/name summary and an optional PPM frame (`--ppm FILE`):
+
+```sh
+cargo run --offline -p jawn-web --example oracle_probe -- page.html --ppm out.ppm
+cargo run --offline -p jawn-web --example oracle_probe -- --state state.json
+```
+
+`--state` reads one Manager protocol `UiState` line, so the protocol screens
+are judged by the same rules without a browser. `perl qa/run.pl --layers l3`
+reports the composite verdict.
