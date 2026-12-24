@@ -90,6 +90,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             eprintln!("jawn-web: content-process mode expects --ipc-stdio");
             std::process::exit(2);
         }
+        if let Err(error) = config.enforce_sandbox() {
+            eprintln!("jawn-web: sandbox enforcement: {error}");
+            std::process::exit(2);
+        }
         return match jawn_web::run_content_process_stdio(&config) {
             Ok(jawn_web::ContentProcessOutcome::Shutdown(reason)) => {
                 eprintln!("jawn-web: content process shutdown: {reason}");

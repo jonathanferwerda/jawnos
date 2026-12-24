@@ -64,6 +64,7 @@ mod backend;
 #[cfg(feature = "jawnjs")]
 mod jawnjs_backend;
 mod runtime;
+mod sandbox;
 mod scripts;
 #[cfg(feature = "spidermonkey")]
 mod spidermonkey;
@@ -161,9 +162,14 @@ pub use permissions::{
     PermissionPrompt, PermissionRequest, DEFAULT_PROMPT_TIMEOUT_MS, JAWNOS_PERMISSIONS_SHIM_JS,
 };
 pub use process::{
-    ProcessError, ProcessHost, ProcessId, ProcessLaunch, ProcessPolicy, ProcessSpec, ProcessState,
-    ProcessSupervisor, ProcessTable, SandboxProfile, SiteKey, CONTENT_PROCESS_FLAG,
-    MAX_SANDBOX_DEVICES, MAX_SANDBOX_ROOTS,
+    enforce_sandbox_in_process, ProcessError, ProcessHost, ProcessId, ProcessLaunch, ProcessPolicy,
+    ProcessSpec, ProcessState, ProcessSupervisor, SandboxIsolation, SandboxLimits,
+    DEFAULT_SANDBOX_CPU_MS, DEFAULT_SANDBOX_FILE_SIZE_BYTES, DEFAULT_SANDBOX_MEMORY_BYTES,
+    DEFAULT_SANDBOX_OPEN_FILES, MAX_SANDBOX_DEVICES, MAX_SANDBOX_ROOTS,
+    CONTENT_PROCESS_FLAG, ProcessTable, SandboxProfile, SiteKey,
+};
+pub use sandbox::{
+    SandboxAction, SandboxAudit, SandboxViolation, MAX_SANDBOX_VIOLATIONS,
 };
 pub use rejections::{
     install_host_functions as install_rejection_host_functions, Rejection, RejectionLog,

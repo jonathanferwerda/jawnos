@@ -10,7 +10,10 @@
 
 use std::collections::BTreeMap;
 use std::fmt;
+use std::io;
 use std::process::{Child, Command, Stdio};
+#[cfg(unix)]
+use std::os::unix::process::CommandExt;
 
 use crate::storage::origin_of;
 
@@ -20,6 +23,12 @@ pub const CONTENT_PROCESS_FLAG: &str = "--content-process";
 /// Hard caps on a sandbox profile's allowlists.
 pub const MAX_SANDBOX_ROOTS: usize = 64;
 pub const MAX_SANDBOX_DEVICES: usize = 32;
+
+/// Default per-content-process resource limits.
+pub const DEFAULT_SANDBOX_MEMORY_BYTES: u64 = 512 * 1024 * 1024;
+pub const DEFAULT_SANDBOX_OPEN_FILES: u32 = 256;
+pub const DEFAULT_SANDBOX_CPU_MS: u64 = 60_000;
+pub const DEFAULT_SANDBOX_FILE_SIZE_BYTES: u64 = 64 * 1024 * 1024;
 
 /// The unit of process isolation: an origin (scheme/host/port) in a profile.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -47,6 +56,94 @@ impl SiteKey {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct ProcessId(pub u64);
 
+/// Resource ceilings applied to a content process (`None` = unlimited).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SandboxLimits {
+    pub max_memory_bytes: Option<u64>,
+    pub max_open_files: Option<u32>,
+    pub max_cpu_ms: Option<u64>,
+    pub max_file_size_bytes: Option<u64>,
+}
+
+impl Default for SandboxLimits {
+    fn default() -> SandboxLimits {
+        SandboxLimits::unlimited()
+    }
+}
+
+impl SandboxLimits {
+    pub fn unlimited() -> SandboxLimits {
+        SandboxLimits {
+            max_memory_bytes: None,
+            max_open_files: None,
+            max_cpu_ms: None,
+            max_file_size_bytes: None,
+        }
+    }
+
+    /// The house content-process limits: 512 MiB address space, 256 open
+    /// files, 60 s CPU time and 64 MiB file writes.
+    pub fn content_process() -> SandboxLimits {
+        SandboxLimits {
+            max_memory_bytes: Some(DEFAULT_SANDBOX_MEMORY_BYTES),
+            max_open_files: Some(DEFAULT_SANDBOX_OPEN_FILES),
+            max_cpu_ms: Some(DEFAULT_SANDBOX_CPU_MS),
+            max_file_size_bytes: Some(DEFAULT_SANDBOX_FILE_SIZE_BYTES),
+        }
+    }
+
+    pub fn is_limited(&self) -> bool {
+        self.max_memory_bytes.is_some()
+            || self.max_open_files.is_some()
+            || self.max_cpu_ms.is_some()
+            || self.max_file_size_bytes.is_some()
+    }
+
+    pub fn validate(&self) -> Result<(), ProcessError> {
+        if self.max_memory_bytes == Some(0) {
+            return Err(ProcessError::InvalidSandbox(
+                "memory limit must be positive".to_string(),
+            ));
+        }
+        if self.max_open_files == Some(0) {
+            return Err(ProcessError::InvalidSandbox(
+                "open-file limit must be positive".to_string(),
+            ));
+        }
+        if self.max_cpu_ms == Some(0) {
+            return Err(ProcessError::InvalidSandbox(
+                "CPU limit must be positive".to_string(),
+            ));
+        }
+        if self.max_file_size_bytes == Some(0) {
+            return Err(ProcessError::InvalidSandbox(
+                "file-size limit must be positive".to_string(),
+            ));
+        }
+        Ok(())
+    }
+}
+
+/// Namespace and privilege isolation a content process asks for.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SandboxIsolation {
+    pub user: bool,
+    pub pid: bool,
+    pub mount: bool,
+    pub no_new_privs: bool,
+}
+
+impl Default for SandboxIsolation {
+    fn default() -> SandboxIsolation {
+        SandboxIsolation {
+            user: true,
+            pid: true,
+            mount: true,
+            no_new_privs: true,
+        }
+    }
+}
+
 /// The sandbox a content process runs under. The default for untrusted page
 /// content is the house floor: network only, no filesystem roots, no devices
 /// and no typed route bridge.
@@ -58,6 +155,8 @@ pub struct SandboxProfile {
     pub network: bool,
     pub devices: Vec<String>,
     pub route_bridge: bool,
+    pub limits: SandboxLimits,
+    pub isolation: SandboxIsolation,
 }
 
 impl SandboxProfile {
@@ -69,6 +168,8 @@ impl SandboxProfile {
             network: true,
             devices: Vec::new(),
             route_bridge: false,
+            limits: SandboxLimits::content_process(),
+            isolation: SandboxIsolation::default(),
         }
     }
 
@@ -80,6 +181,8 @@ impl SandboxProfile {
             network: true,
             devices: Vec::new(),
             route_bridge: true,
+            limits: SandboxLimits::content_process(),
+            isolation: SandboxIsolation::default(),
         }
     }
 
@@ -151,6 +254,7 @@ impl SandboxProfile {
                 ));
             }
         }
+        self.limits.validate()?;
         Ok(())
     }
 }
@@ -232,6 +336,8 @@ pub enum ProcessError {
     },
     InvalidUrl(String),
     InvalidSandbox(String),
+    SandboxEnforcement(String),
+    LaunchFailed(String),
     UnroutedWindow { window_id: u64 },
     WindowOwnership {
         window_id: u64,
@@ -276,6 +382,12 @@ impl fmt::Display for ProcessError {
             ProcessError::InvalidUrl(url) => write!(f, "page URL has no isolation origin: {url}"),
             ProcessError::InvalidSandbox(message) => {
                 write!(f, "invalid sandbox profile: {message}")
+            }
+            ProcessError::SandboxEnforcement(message) => {
+                write!(f, "sandbox enforcement failed: {message}")
+            }
+            ProcessError::LaunchFailed(message) => {
+                write!(f, "content process launch failed: {message}")
             }
             ProcessError::UnroutedWindow { window_id } => {
                 write!(f, "window {window_id} is not routed to a content process")
@@ -514,6 +626,7 @@ impl ProcessLaunch {
         ];
         if !spec.sandbox.network {
             args.push("--no-network".to_string());
+            args.push("--unshare-net".to_string());
         }
         if !spec.sandbox.route_bridge {
             args.push("--no-route-bridge".to_string());
@@ -529,6 +642,36 @@ impl ProcessLaunch {
         for device in &spec.sandbox.devices {
             args.push("--device".to_string());
             args.push(device.clone());
+        }
+        let limits = &spec.sandbox.limits;
+        if let Some(bytes) = limits.max_memory_bytes {
+            args.push("--limit-memory".to_string());
+            args.push(bytes.to_string());
+        }
+        if let Some(files) = limits.max_open_files {
+            args.push("--limit-open-files".to_string());
+            args.push(files.to_string());
+        }
+        if let Some(cpu_ms) = limits.max_cpu_ms {
+            args.push("--limit-cpu-ms".to_string());
+            args.push(cpu_ms.to_string());
+        }
+        if let Some(bytes) = limits.max_file_size_bytes {
+            args.push("--limit-file-size".to_string());
+            args.push(bytes.to_string());
+        }
+        let isolation = &spec.sandbox.isolation;
+        if isolation.user {
+            args.push("--unshare-user".to_string());
+        }
+        if isolation.pid {
+            args.push("--unshare-pid".to_string());
+        }
+        if isolation.mount {
+            args.push("--unshare-mount".to_string());
+        }
+        if isolation.no_new_privs {
+            args.push("--no-new-privs".to_string());
         }
         let env = vec![
             ("JAWNOS_SITE".to_string(), spec.site.origin.clone()),
@@ -560,12 +703,115 @@ impl ProcessLaunch {
     }
 
     /// Spawn the content process with piped stdin/stdout for the IPC line
-    /// channel; stderr is inherited so host logs keep its diagnostics.
+    /// channel; stderr is inherited so host logs keep its diagnostics. On
+    /// Unix the sandbox's resource limits and no-new-privs flag are applied in
+    /// the child before exec.
     pub fn spawn(&self) -> std::io::Result<Child> {
         let mut command = self.command();
         command.stdin(Stdio::piped()).stdout(Stdio::piped());
+        #[cfg(unix)]
+        apply_sandbox_to_command(&mut command, &self.sandbox);
         command.spawn()
     }
+}
+
+#[cfg(unix)]
+fn apply_sandbox_to_command(command: &mut Command, sandbox: &SandboxProfile) {
+    let limits = sandbox.limits.clone();
+    let no_new_privs = sandbox.isolation.no_new_privs;
+    // SAFETY: pre_exec runs between fork and exec and calls only getrlimit,
+    // setrlimit and prctl, which are async-signal-safe, with stack-owned values.
+    unsafe {
+        command.pre_exec(move || {
+            enforce_limits_raw(&limits)?;
+            if no_new_privs {
+                apply_no_new_privs()?;
+            }
+            Ok(())
+        });
+    }
+}
+
+#[cfg(unix)]
+fn set_rlimit(resource: libc::c_int, value: u64) -> io::Result<()> {
+    let mut current = libc::rlimit {
+        rlim_cur: 0,
+        rlim_max: 0,
+    };
+    if unsafe { libc::getrlimit(resource as _, &mut current) } != 0 {
+        return Err(io::Error::last_os_error());
+    }
+    let cap = if current.rlim_max == libc::RLIM_INFINITY {
+        value
+    } else {
+        value.min(current.rlim_max)
+    };
+    let limit = libc::rlimit {
+        rlim_cur: cap,
+        rlim_max: cap,
+    };
+    if unsafe { libc::setrlimit(resource as _, &limit) } == 0 {
+        Ok(())
+    } else {
+        Err(io::Error::last_os_error())
+    }
+}
+
+#[cfg(unix)]
+fn enforce_limits_raw(limits: &SandboxLimits) -> io::Result<()> {
+    if let Some(bytes) = limits.max_memory_bytes {
+        set_rlimit(libc::RLIMIT_AS as libc::c_int, bytes)?;
+    }
+    if let Some(files) = limits.max_open_files {
+        set_rlimit(libc::RLIMIT_NOFILE as libc::c_int, files as u64)?;
+    }
+    if let Some(cpu_ms) = limits.max_cpu_ms {
+        let seconds = ((cpu_ms + 999) / 1000).max(1);
+        set_rlimit(libc::RLIMIT_CPU as libc::c_int, seconds)?;
+    }
+    if let Some(bytes) = limits.max_file_size_bytes {
+        set_rlimit(libc::RLIMIT_FSIZE as libc::c_int, bytes)?;
+    }
+    Ok(())
+}
+
+#[cfg(target_os = "linux")]
+fn apply_no_new_privs() -> io::Result<()> {
+    let rc = unsafe { libc::prctl(libc::PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) };
+    if rc == 0 {
+        Ok(())
+    } else {
+        Err(io::Error::last_os_error())
+    }
+}
+
+#[cfg(all(unix, not(target_os = "linux")))]
+fn apply_no_new_privs() -> io::Result<()> {
+    Ok(())
+}
+
+/// Apply the sandbox's resource limits and no-new-privs flag to the current
+/// process (the content-process guest side).
+pub fn enforce_sandbox_in_process(sandbox: &SandboxProfile) -> Result<(), ProcessError> {
+    sandbox.validate()?;
+    #[cfg(unix)]
+    {
+        enforce_limits_raw(&sandbox.limits)
+            .map_err(|error| ProcessError::SandboxEnforcement(error.to_string()))?;
+        if sandbox.isolation.no_new_privs {
+            apply_no_new_privs()
+                .map_err(|error| ProcessError::SandboxEnforcement(error.to_string()))?;
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        if sandbox.limits.is_limited() || sandbox.isolation.no_new_privs {
+            return Err(ProcessError::SandboxEnforcement(
+                "resource limits are not enforced on this platform".to_string(),
+            ));
+        }
+    }
+    Ok(())
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -884,6 +1130,55 @@ impl ProcessHost {
         Ok(id)
     }
 
+    /// Build the sandboxed launch specification for an existing content
+    /// process.
+    pub fn launch_plan(
+        &self,
+        id: ProcessId,
+        program: impl Into<String>,
+    ) -> Result<ProcessLaunch, ProcessError> {
+        let spec = self
+            .table
+            .spec(id)
+            .ok_or(ProcessError::UnknownProcess(id))?;
+        spec.sandbox.validate()?;
+        Ok(ProcessLaunch::for_content_process(program, spec))
+    }
+
+    /// Spawn a content process from a launch matching `id`'s site, complete
+    /// the IPC handshake and mark the process running.
+    pub fn spawn_launch(
+        &mut self,
+        id: ProcessId,
+        launch: &ProcessLaunch,
+        now_ms: u64,
+    ) -> Result<crate::content_process::SpawnedContentProcess, ProcessError> {
+        let site = self
+            .table
+            .spec(id)
+            .ok_or(ProcessError::UnknownProcess(id))?
+            .site
+            .clone();
+        if launch.site != site {
+            return Err(ProcessError::SiteIsolationViolation {
+                process: id,
+                expected: site,
+                actual: launch.site.clone(),
+            });
+        }
+        launch.sandbox.validate()?;
+        let mut spawned = crate::content_process::SpawnedContentProcess::spawn(launch)
+            .map_err(|error| ProcessError::LaunchFailed(error.to_string()))?;
+        spawned
+            .accept_handshake(&site, id.0)
+            .map_err(|error| ProcessError::LaunchFailed(error.to_string()))?;
+        if self.supervisor.state(id).is_none() {
+            self.supervisor.start(id);
+        }
+        self.supervisor.mark_running_at(id, now_ms)?;
+        Ok(spawned)
+    }
+
     /// Drop a window's routing binding without tearing down the process.
     pub fn close_view(&mut self, window_id: u64) -> Option<ProcessId> {
         self.table.release_view(window_id)
@@ -1087,6 +1382,18 @@ mod tests {
             network: false,
             devices: vec!["camera".to_string()],
             route_bridge: true,
+            limits: SandboxLimits {
+                max_memory_bytes: Some(128 * 1024 * 1024),
+                max_open_files: Some(64),
+                max_cpu_ms: Some(2_000),
+                max_file_size_bytes: Some(8 * 1024 * 1024),
+            },
+            isolation: SandboxIsolation {
+                user: true,
+                pid: true,
+                mount: false,
+                no_new_privs: true,
+            },
         };
         let spec = ProcessSpec {
             id: ProcessId(5),
@@ -1104,6 +1411,15 @@ mod tests {
         assert!(launch.args.contains(&"--read-root".to_string()));
         assert!(launch.args.contains(&"--write-root".to_string()));
         assert!(launch.args.contains(&"--device".to_string()));
+        assert!(launch.args.contains(&"--limit-memory".to_string()));
+        assert!(launch.args.contains(&"--limit-open-files".to_string()));
+        assert!(launch.args.contains(&"--limit-cpu-ms".to_string()));
+        assert!(launch.args.contains(&"--limit-file-size".to_string()));
+        assert!(launch.args.contains(&"--unshare-net".to_string()));
+        assert!(launch.args.contains(&"--unshare-user".to_string()));
+        assert!(launch.args.contains(&"--unshare-pid".to_string()));
+        assert!(launch.args.contains(&"--no-new-privs".to_string()));
+        assert!(!launch.args.contains(&"--unshare-mount".to_string()));
         assert!(!launch.args.contains(&"--no-route-bridge".to_string()));
         assert!(launch
             .env
@@ -1191,6 +1507,8 @@ mod tests {
             network: true,
             devices: vec!["camera".to_string()],
             route_bridge: false,
+            limits: SandboxLimits::unlimited(),
+            isolation: SandboxIsolation::default(),
         };
         assert!(sandbox.allows_read_path("/assets/app.css"));
         assert!(sandbox.allows_read_path("/assets"));
@@ -1369,5 +1687,122 @@ mod tests {
         assert!(!host.release_process(ProcessId(99)));
         assert!(host.release_process(other));
         assert_eq!(host.table.process_count(), 0);
+    }
+
+    #[test]
+    fn sandbox_limits_validate_and_carry_presets() {
+        let limits = SandboxLimits::content_process();
+        assert!(limits.is_limited());
+        assert_eq!(limits.max_memory_bytes, Some(DEFAULT_SANDBOX_MEMORY_BYTES));
+        assert_eq!(limits.max_open_files, Some(DEFAULT_SANDBOX_OPEN_FILES));
+        assert_eq!(limits.max_cpu_ms, Some(DEFAULT_SANDBOX_CPU_MS));
+        assert_eq!(
+            limits.max_file_size_bytes,
+            Some(DEFAULT_SANDBOX_FILE_SIZE_BYTES)
+        );
+        limits.validate().unwrap();
+        assert!(!SandboxLimits::unlimited().is_limited());
+        SandboxLimits::unlimited().validate().unwrap();
+
+        let mut bad = SandboxLimits::unlimited();
+        bad.max_memory_bytes = Some(0);
+        assert!(matches!(
+            bad.validate(),
+            Err(ProcessError::InvalidSandbox(_))
+        ));
+        bad = SandboxLimits::unlimited();
+        bad.max_open_files = Some(0);
+        assert!(matches!(
+            bad.validate(),
+            Err(ProcessError::InvalidSandbox(_))
+        ));
+        bad = SandboxLimits::unlimited();
+        bad.max_cpu_ms = Some(0);
+        assert!(matches!(
+            bad.validate(),
+            Err(ProcessError::InvalidSandbox(_))
+        ));
+        bad = SandboxLimits::unlimited();
+        bad.max_file_size_bytes = Some(0);
+        assert!(matches!(
+            bad.validate(),
+            Err(ProcessError::InvalidSandbox(_))
+        ));
+
+        let mut profile = SandboxProfile::untrusted();
+        profile.limits.max_memory_bytes = Some(0);
+        assert!(matches!(
+            profile.validate(),
+            Err(ProcessError::InvalidSandbox(_))
+        ));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn spawned_process_applies_resource_limits_and_no_new_privs() {
+        let mut sandbox = SandboxProfile::untrusted();
+        sandbox.limits = SandboxLimits {
+            max_memory_bytes: None,
+            max_open_files: Some(64),
+            max_cpu_ms: Some(2_000),
+            max_file_size_bytes: Some(1024 * 1024),
+        };
+        sandbox.isolation = SandboxIsolation {
+            user: false,
+            pid: false,
+            mount: false,
+            no_new_privs: true,
+        };
+        let launch = ProcessLaunch {
+            program: "/bin/sh".to_string(),
+            args: vec![
+                "-c".to_string(),
+                "test \"$(ulimit -n)\" -le 64 && test \"$(ulimit -t)\" -le 2 && grep -q '^NoNewPrivs:[[:space:]]*1' /proc/self/status".to_string(),
+            ],
+            env: Vec::new(),
+            working_directory: None,
+            site: SiteKey::new("https://example.test", "default"),
+            sandbox,
+        };
+        let mut child = launch.spawn().unwrap();
+        assert!(child.wait().unwrap().success());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn process_host_launch_plan_and_spawn_launch_handshake() {
+        let mut host = ProcessHost::new(
+            ProcessPolicy::default(),
+            ProcessSupervisor::new(2),
+        );
+        let site = SiteKey::new("https://example.test", "default");
+        let id = host
+            .open_view(9, "https://example.test/page", "default", 100)
+            .unwrap();
+        let plan = host.launch_plan(id, "jawn-web").unwrap();
+        assert_eq!(plan.site, site);
+        plan.sandbox.validate().unwrap();
+        assert!(plan.args.contains(&"--no-new-privs".to_string()));
+
+        let script = r#"printf '%s\n' '{"type":"hello","version":1,"site":"https://example.test","profile":"default"}'; read ready; read shutdown"#;
+        let sh_launch = ProcessLaunch {
+            program: "/bin/sh".to_string(),
+            args: vec!["-c".to_string(), script.to_string()],
+            env: Vec::new(),
+            working_directory: None,
+            site: site.clone(),
+            sandbox: plan.sandbox.clone(),
+        };
+        let mut spawned = host.spawn_launch(id, &sh_launch, 200).unwrap();
+        spawned.shutdown("done").unwrap();
+        assert!(spawned.wait().unwrap().success());
+        assert_eq!(host.supervisor.state(id), Some(ProcessState::Running));
+
+        let mut wrong = sh_launch.clone();
+        wrong.site = SiteKey::new("https://other.test", "default");
+        assert!(matches!(
+            host.spawn_launch(id, &wrong, 300),
+            Err(ProcessError::SiteIsolationViolation { .. })
+        ));
     }
 }

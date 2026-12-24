@@ -15,6 +15,9 @@ jawn-ui = { path = "../jawn-ui" }
 jawnjs = { path = "../jawnjs", optional = true }
 native-tls = { version = "0.2", optional = true }
 
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
 [[example]]
 # Runs a real page with the typed route bridge installed on SpiderMonkey.
 name = "route_page"

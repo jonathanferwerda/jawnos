@@ -3119,3 +3119,39 @@ compiled for Android.
   `imported_bindings_keep_strings_comments_and_member_access_intact`,
   `live_bindings_reflect_mutation_under_jawnjs` (feature `jawnjs`) and
   `t/2134-jawn-web-five-slices-3.t`.
+
+### A6 fourth five slices landed 2026-12-24
+
+- **A6 sandbox limits and isolation model landed 2026-12-24:**
+  `SandboxProfile` gains `SandboxLimits` (memory/open-files/CPU/file-size
+  ceilings, `content_process()` defaults 512 MiB/256/60 s/64 MiB, non-zero
+  validation) and `SandboxIsolation` (user/pid/mount namespaces and
+  no-new-privs); `ProcessLaunch` emits `--limit-memory`,
+  `--limit-open-files`, `--limit-cpu-ms`, `--limit-file-size`,
+  `--unshare-user`, `--unshare-pid`, `--unshare-mount`, `--unshare-net` and
+  `--no-new-privs`. Tests: crate `process` tests and
+  `t/2137-jawn-web-a6-slices-4.t`.
+- **A6 content-process sandbox argument round-trip landed 2026-12-24:**
+  `parse_content_process_args` parses the limit and isolation flags into the
+  config's `SandboxProfile` (session round-trips it from a `ProcessLaunch`),
+  and `ContentProcessConfig::enforce_sandbox` validates and applies it before
+  the session; the binary calls it in content-process mode. Tests: crate
+  `content_process` tests and `t/2137-jawn-web-a6-slices-4.t`.
+- **A6 OS resource limit and no-new-privs enforcement landed 2026-12-24:**
+  `ProcessLaunch::spawn` applies `getrlimit`/`setrlimit` (RLIMIT_AS, NOFILE,
+  CPU, FSIZE) and `prctl(PR_SET_NO_NEW_PRIVS)` in the child before exec on
+  Unix, and `enforce_sandbox_in_process` is the guest-side path; `libc` is a
+  Unix dependency of the crate. Tests: crate `process` tests (a Linux shell
+  checks `ulimit` and `NoNewPrivs`) and `t/2137-jawn-web-a6-slices-4.t`.
+- **A6 guest sandbox audit landed 2026-12-24:** `src/sandbox.rs` adds
+  `SandboxAudit` with `allow_read`/`allow_write`/`allow_device`/
+  `allow_network`/`allow_route_bridge` checks, typed `SandboxAction`/
+  `SandboxViolation` records and a bounded violation log. Tests: crate
+  `sandbox` tests and `t/2137-jawn-web-a6-slices-4.t`.
+- **A6 process host launch and spawn landed 2026-12-24:**
+  `ProcessHost::launch_plan` builds and validates the content-process launch
+  for a process, and `ProcessHost::spawn_launch` checks the site matches,
+  spawns through `SpawnedContentProcess`, completes the handshake and marks
+  the process running; new `SandboxEnforcement`/`LaunchFailed` errors carry
+  refusals. Tests: crate `process` tests and
+  `t/2137-jawn-web-a6-slices-4.t`.

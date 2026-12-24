@@ -10,7 +10,9 @@ use std::io::{self, Read, Write};
 use std::process::{Child, ChildStdin, ChildStdout, ExitStatus};
 
 use crate::ipc::{IpcChannel, IpcError, IpcMessage};
-use crate::process::{ProcessLaunch, SandboxProfile, SiteKey, CONTENT_PROCESS_FLAG};
+use crate::process::{
+    ProcessLaunch, SandboxIsolation, SandboxLimits, SandboxProfile, SiteKey, CONTENT_PROCESS_FLAG,
+};
 
 /// Why a content-process session stopped.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -38,6 +40,14 @@ impl ContentProcessConfig {
             .map_err(|error| error.to_string())?;
         Ok(())
     }
+
+    /// Validate the config and apply its sandbox limits and no-new-privs flag
+    /// to this process before the session starts.
+    pub fn enforce_sandbox(&self) -> Result<(), String> {
+        self.validate()?;
+        crate::process::enforce_sandbox_in_process(&self.sandbox)
+            .map_err(|error| error.to_string())
+    }
 }
 
 /// Parse the content-process command line (arguments after argv[0]). Returns
@@ -58,6 +68,13 @@ pub fn parse_content_process_args(
     let mut network = true;
     let mut route_bridge = true;
     let mut ipc_stdio = false;
+    let mut limits = SandboxLimits::unlimited();
+    let mut isolation = SandboxIsolation {
+        user: false,
+        pid: false,
+        mount: false,
+        no_new_privs: false,
+    };
     let mut index = 0;
     while index < args.len() {
         let arg = args[index].as_str();
@@ -73,6 +90,27 @@ pub fn parse_content_process_args(
             "--read-root" => read_roots.push(next_value(args, &mut index, "--read-root")?),
             "--write-root" => write_roots.push(next_value(args, &mut index, "--write-root")?),
             "--device" => devices.push(next_value(args, &mut index, "--device")?),
+            "--limit-memory" => {
+                let value = next_value(args, &mut index, "--limit-memory")?;
+                limits.max_memory_bytes = Some(parse_u64_value(&value, "--limit-memory")?);
+            }
+            "--limit-open-files" => {
+                let value = next_value(args, &mut index, "--limit-open-files")?;
+                limits.max_open_files = Some(parse_u32_value(&value, "--limit-open-files")?);
+            }
+            "--limit-cpu-ms" => {
+                let value = next_value(args, &mut index, "--limit-cpu-ms")?;
+                limits.max_cpu_ms = Some(parse_u64_value(&value, "--limit-cpu-ms")?);
+            }
+            "--limit-file-size" => {
+                let value = next_value(args, &mut index, "--limit-file-size")?;
+                limits.max_file_size_bytes = Some(parse_u64_value(&value, "--limit-file-size")?);
+            }
+            "--unshare-user" => isolation.user = true,
+            "--unshare-pid" => isolation.pid = true,
+            "--unshare-mount" => isolation.mount = true,
+            "--unshare-net" => network = false,
+            "--no-new-privs" => isolation.no_new_privs = true,
             other => {
                 return Err(format!("unknown content-process option: {other}"));
             }
@@ -89,11 +127,25 @@ pub fn parse_content_process_args(
             network,
             devices,
             route_bridge,
+            limits,
+            isolation,
         },
         ipc_stdio,
     };
     config.validate()?;
     Ok(Some(config))
+}
+
+fn parse_u64_value(value: &str, flag: &str) -> Result<u64, String> {
+    value
+        .parse::<u64>()
+        .map_err(|_| format!("{flag} wants a non-negative integer"))
+}
+
+fn parse_u32_value(value: &str, flag: &str) -> Result<u32, String> {
+    value
+        .parse::<u32>()
+        .map_err(|_| format!("{flag} wants a non-negative integer"))
 }
 
 fn next_value(args: &[String], index: &mut usize, flag: &str) -> Result<String, String> {
@@ -376,6 +428,52 @@ mod tests {
     }
 
     #[test]
+    fn content_process_args_round_trip_limits_and_isolation() {
+        use crate::process::{ProcessId, ProcessSpec};
+
+        let profile = SandboxProfile {
+            name: "kiosk".to_string(),
+            filesystem_read_roots: vec!["/assets".to_string()],
+            filesystem_write_roots: vec!["/tmp/jawn".to_string()],
+            network: false,
+            devices: vec!["camera".to_string()],
+            route_bridge: true,
+            limits: SandboxLimits {
+                max_memory_bytes: Some(128 * 1024 * 1024),
+                max_open_files: Some(64),
+                max_cpu_ms: Some(2_000),
+                max_file_size_bytes: Some(8 * 1024 * 1024),
+            },
+            isolation: SandboxIsolation {
+                user: true,
+                pid: true,
+                mount: false,
+                no_new_privs: true,
+            },
+        };
+        let spec = ProcessSpec {
+            id: ProcessId(4),
+            site: SiteKey::new("https://example.test", "work"),
+            sandbox: profile.clone(),
+        };
+        let launch = ProcessLaunch::for_content_process("jawn-web", &spec);
+        assert!(launch.args.contains(&"--limit-memory".to_string()));
+        assert!(launch.args.contains(&"--limit-open-files".to_string()));
+        assert!(launch.args.contains(&"--limit-cpu-ms".to_string()));
+        assert!(launch.args.contains(&"--limit-file-size".to_string()));
+        assert!(launch.args.contains(&"--unshare-net".to_string()));
+        assert!(launch.args.contains(&"--unshare-user".to_string()));
+        assert!(launch.args.contains(&"--unshare-pid".to_string()));
+        assert!(launch.args.contains(&"--no-new-privs".to_string()));
+        assert!(!launch.args.contains(&"--unshare-mount".to_string()));
+
+        let parsed = parse_content_process_args(&launch.args).unwrap().unwrap();
+        assert_eq!(parsed.site, spec.site);
+        assert_eq!(parsed.sandbox, profile);
+        assert!(parsed.ipc_stdio);
+    }
+
+    #[test]
     fn parse_content_process_args_refuses_missing_or_invalid_values() {
         assert!(parse_content_process_args(&["--content-process".to_string()]).is_err());
         let missing = parse_content_process_args(&[
@@ -401,6 +499,15 @@ mod tests {
         ])
         .unwrap_err();
         assert!(unknown.contains("unknown"), "{unknown}");
+        let zero_limit = parse_content_process_args(&[
+            "--content-process".to_string(),
+            "--site".to_string(),
+            "https://example.test".to_string(),
+            "--limit-open-files".to_string(),
+            "0".to_string(),
+        ])
+        .unwrap_err();
+        assert!(zero_limit.contains("open-file limit"), "{zero_limit}");
     }
 
     #[test]
