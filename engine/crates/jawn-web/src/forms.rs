@@ -753,6 +753,58 @@ impl Dom {
         self.set_selection(node, 0, len)
     }
 
+    /// Select the whole value and dispatch a bubbling, non-cancelable `select`
+    /// event on the control; returns whether the selection changed.
+    pub fn select(&mut self, node: NodeId) -> bool {
+        if !self.is_text_editable(node) {
+            return false;
+        }
+        let value = self.value(node).unwrap_or_default();
+        let len = value.chars().count();
+        let before = self.clamp_selection(node, len);
+        let wanted = Selection::range(0, len);
+        if before == wanted {
+            return false;
+        }
+        self.set_selection(node, 0, len);
+        self.dispatch_event(
+            node,
+            Event::new("select")
+                .with_bubbles(true)
+                .with_cancelable(false)
+                .with_detail(value),
+        );
+        true
+    }
+
+    /// Replace the character range `start..end` (clamped and ordered) with
+    /// `replacement`, move the caret after it and update the value silently
+    /// (no `input`/`beforeinput` events). Returns whether the value changed.
+    pub fn set_range_text(
+        &mut self,
+        node: NodeId,
+        replacement: &str,
+        start: usize,
+        end: usize,
+    ) -> bool {
+        if !self.is_text_editable(node) {
+            return false;
+        }
+        let value = self.value(node).unwrap_or_default();
+        let chars: Vec<char> = value.chars().collect();
+        let range = Selection::range(start.min(chars.len()), end.min(chars.len()));
+        let mut next: String = chars[..range.start].iter().collect();
+        next.push_str(replacement);
+        next.extend(chars[range.end..].iter());
+        let changed = next != value;
+        if changed {
+            self.set_value(node, next);
+        }
+        let caret = range.start + replacement.chars().count();
+        self.set_selection(node, caret, caret);
+        changed
+    }
+
     /// Replace the selection (or insert at the caret) as a user edit: dispatch
     /// a cancelable `beforeinput`, update the value, dispatch `input` and move
     /// the caret after the inserted text.
@@ -3844,5 +3896,61 @@ mod tests {
         assert!(dom.set_value(input, "longer"));
         assert!(dom.validity(input).unwrap().too_long);
         assert_eq!(dom.control_validity(input), Some(false));
+    }
+
+    #[test]
+    fn select_event_and_set_range_text_edit_without_input_events() {
+        let mut dom = Dom::parse(
+            "<form id=\"f\"><input id=\"t\" name=\"t\" value=\"hello world\"><input id=\"ro\" readonly value=\"x\"><div id=\"d\"></div></form>",
+        );
+        let form = dom.get_element_by_id("f").unwrap();
+        let input = dom.get_element_by_id("t").unwrap();
+        let readonly = dom.get_element_by_id("ro").unwrap();
+        let div = dom.get_element_by_id("d").unwrap();
+        let events = Rc::new(RefCell::new(Vec::<String>::new()));
+        for kind in ["select", "input"] {
+            let sink = events.clone();
+            dom.add_event_listener(form, kind, false, move |event, _| {
+                sink.borrow_mut().push(format!(
+                    "{}:{:?}:{}:{}:{}",
+                    event.kind,
+                    event.target,
+                    event.detail.clone().unwrap_or_default(),
+                    event.bubbles,
+                    event.cancelable
+                ));
+            });
+        }
+
+        assert!(dom.select(input));
+        assert_eq!(dom.selection(input), Some(Selection::range(0, 11)));
+        assert!(!dom.select(input), "already fully selected");
+        assert_eq!(
+            *events.borrow(),
+            vec![format!("select:Some({input}):hello world:true:false")]
+        );
+        assert!(!dom.select(readonly));
+        assert!(!dom.select(div));
+
+        assert!(dom.set_selection(input, 2, 4));
+        assert!(dom.select(input), "selecting from a partial range notifies again");
+        events.borrow_mut().clear();
+
+        assert!(dom.set_range_text(input, "XYZ", 2, 4));
+        assert_eq!(dom.value(input), Some("heXYZo world".to_string()));
+        assert_eq!(dom.selection(input), Some(Selection::caret(5)));
+        assert!(dom.set_range_text(input, "!", 0, 0));
+        assert_eq!(dom.value(input), Some("!heXYZo world".to_string()));
+        assert_eq!(dom.selection(input), Some(Selection::caret(1)));
+        assert!(events.borrow().is_empty(), "set_range_text is silent");
+
+        assert!(dom.set_range_text(input, "X", 3, 1), "start and end are ordered");
+        assert_eq!(dom.value(input), Some("!XXYZo world".to_string()));
+        assert_eq!(dom.selection(input), Some(Selection::caret(2)));
+        assert!(dom.set_range_text(input, "X", 1, 3));
+        assert_eq!(dom.value(input), Some("!XYZo world".to_string()));
+        assert!(!dom.set_range_text(input, "X", 1, 2), "same replacement is unchanged");
+        assert!(!dom.set_range_text(readonly, "y", 0, 1));
+        assert!(!dom.set_range_text(div, "y", 0, 1));
     }
 }

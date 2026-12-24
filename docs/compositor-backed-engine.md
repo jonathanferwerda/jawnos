@@ -1119,6 +1119,14 @@ channel) remain.
   value is already full and leaves the caret after the inserted text. Tests:
   the crate's forms test (`insert_text_respects_maxlength`) and
   `t/2105-jawn-web-engine.t`.
+- **A2 select event and set_range_text started 2026-12-23:** `Dom::select`
+  selects the whole editable value and dispatches a bubbling,
+  non-cancelable `select` event (detail = value) when the selection changes;
+  `Dom::set_range_text` replaces a clamped, ordered character range, moves the
+  caret after the replacement, updates the value silently (no
+  `input`/`beforeinput`) and reports whether it changed. Tests: the crate's
+  forms test (`select_event_and_set_range_text_edit_without_input_events`)
+  and `t/2105-jawn-web-engine.t`.
 - **A1 protocol screen platform started 2026-12-23:** the generic Manager
   `UiState` stream route (`GET /manager/ui/state`, `WEBSOCKET
   /manager/ui/stream` in `lib/JawnOS/Controller/manager_ui.pm` +

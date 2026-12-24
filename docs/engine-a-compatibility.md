@@ -301,6 +301,9 @@ is green; their builds are comparisons, not the base.
    radio is valid when any radio in its name/form-owner group is checked.
    **A2 maxlength enforcement started 2026-12-23:** `insert_text` clamps
    inserted text to `maxlength` and trims the input event data.
+   **A2 select event and set_range_text started 2026-12-23:** `select`
+   selects the whole value with a bubbling `select` event and
+   `set_range_text` replaces a character range silently.
    **Runtime seam landed 2026-12-23:** `src/runtime.rs` defines the
    object-safe `JsRuntime` trait, values/errors/host callbacks and the
    dependency-free `NullRuntime`; `Page::run_scripts` evaluates `<script>`
