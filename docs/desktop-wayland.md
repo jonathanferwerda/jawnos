@@ -457,7 +457,8 @@ render/effect layer; it is not a Sway fork.
   `ext-session-lock-v1` (content hidden, black backdrop, lock surfaces on top,
   input to the lock surface, window actions and capture refused).
   `desktop/compositor/lock_ui.c` (`build-lock.sh` -> `jawnos-lock-ui`) draws
-  the padlock screen with Cairo; `desktop/jawnos-lock` drives it through the
+  the padlock screen with Cairo and drops a lock surface with its `wl_output`
+  when an output is removed; `desktop/jawnos-lock` drives it through the
   manager's `/manager/lock_session` and `/manager/security/padlock_phone_show`,
   then unlocks when `/manager/security/padlock_state` says the house is open
   (a paired phone or laptop fingerprint, recovery code, or another device's

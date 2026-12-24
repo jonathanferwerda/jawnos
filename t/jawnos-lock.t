@@ -48,6 +48,12 @@ like($ui_c, qr/ext_session_lock_surface_v1_ack_configure\(/,
 like($ui_c, qr/ext_session_lock_v1_unlock_and_destroy\(/,
 	'and unlocks through unlock_and_destroy');
 like($ui_c, qr/ext_session_lock_v1_add_listener\(/, 'it listens for locked/finished');
+like($ui_c, qr/uint32_t global_name;/, 'it tracks each output global name');
+like($ui_c, qr/^static void remove_lock_output\(/m,
+	'removing a lock surface when its output goes away');
+like($ui_c, qr/out->global_name == name/, 'from the registry global_remove handler');
+like($ui_c, qr/wl_output_destroy\(out->wl_output\)/, 'destroying the removed wl_output');
+like($ui_c, qr/remove_lock_output\(&ui, out\)/, 'and cleaning outputs at exit');
 like($ui_c, qr/rounded_rect\(/, 'it draws the padlock frame');
 like($ui_c, qr/The house is locked\./, 'with the house-locked heading');
 like($ui_c, qr/status /, 'and accepts status updates on stdin');

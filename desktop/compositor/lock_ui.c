@@ -42,6 +42,7 @@ struct lock_ui;
 struct lock_output {
 	struct wl_list link;
 	struct wl_output *wl_output;
+	uint32_t global_name;
 };
 
 struct lock_surface {
@@ -602,6 +603,11 @@ static void registry_handle_global(void *data, struct wl_registry *registry,
 		}
 		out->wl_output = wl_registry_bind(registry, name,
 			&wl_output_interface, 1);
+		if (out->wl_output == NULL) {
+			free(out);
+			return;
+		}
+		out->global_name = name;
 		wl_list_insert(ui->outputs.prev, &out->link);
 		if (ui->lock != NULL) {
 			create_lock_surface(ui, out);
@@ -613,11 +619,40 @@ static void registry_handle_global(void *data, struct wl_registry *registry,
 	}
 }
 
+static void remove_lock_output(struct lock_ui *ui, struct lock_output *out) {
+	struct lock_surface *s, *tmp;
+	wl_list_for_each_safe(s, tmp, &ui->surfaces, link) {
+		if (s->output != out->wl_output) {
+			continue;
+		}
+		if (s->lock_surface != NULL) {
+			ext_session_lock_surface_v1_destroy(s->lock_surface);
+		}
+		if (s->wl_surface != NULL) {
+			wl_surface_destroy(s->wl_surface);
+		}
+		destroy_surface_buffer(s);
+		wl_list_remove(&s->link);
+		free(s);
+	}
+	wl_list_remove(&out->link);
+	if (out->wl_output != NULL) {
+		wl_output_destroy(out->wl_output);
+	}
+	free(out);
+}
+
 static void registry_handle_global_remove(void *data,
 		struct wl_registry *registry, uint32_t name) {
-	(void)data;
+	struct lock_ui *ui = data;
 	(void)registry;
-	(void)name;
+	struct lock_output *out, *tmp;
+	wl_list_for_each_safe(out, tmp, &ui->outputs, link) {
+		if (out->global_name == name) {
+			remove_lock_output(ui, out);
+			break;
+		}
+	}
 }
 
 static const struct wl_registry_listener registry_listener = {
@@ -814,6 +849,10 @@ int main(int argc, char *argv[]) {
 		destroy_surface_buffer(s);
 		wl_list_remove(&s->link);
 		free(s);
+	}
+	struct lock_output *out, *otmp;
+	wl_list_for_each_safe(out, otmp, &ui.outputs, link) {
+		remove_lock_output(&ui, out);
 	}
 	if (ui.keyboard != NULL) wl_keyboard_release(ui.keyboard);
 	if (ui.pointer != NULL) wl_pointer_release(ui.pointer);

@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-24
 
+- v0.1.7075 - compositor lock: drop lock surfaces and outputs on output removal
 - v0.1.7074 - office: document history and conflict review in the window
 - v0.1.7073 - claim board: message priority and unread high-priority piggyback
 - v0.1.7072 - engine: jawn-web A4.1 ES module loader and inline handlers
