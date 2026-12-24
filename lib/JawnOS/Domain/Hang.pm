@@ -607,7 +607,8 @@ sub clothesline_line_tail {
 		# app has time slots of its own: a line with no registration at all
 		# does not hang
 		if (&clothesline_registered($cl)) {
-			my $running_appts = &db_query('select * from appointments where app = ? and (type = ? or type = ?) and stop_seen is null and cast(timestamp as integer) <= ?', $app, 'start', 'record', $server_time)->hashes;
+			my $running_since = $server_time - (6 * 60 * 60 * 1000);
+        my $running_appts = &db_query('select * from appointments where app = ? and (type = ? or type = ?) and stop_seen is null and cast(timestamp as integer) <= ? and cast(timestamp as integer) >= ?', $app, 'start', 'record', $server_time, $running_since)->hashes;
 			if (scalar @{$running_appts}) {
 				push @{$returner}, $app_data unless &app_hidden_now($app);
 				next;
@@ -918,6 +919,7 @@ sub clothesline_head_build {
 	# default option does not teach the line a routine of its own.
 	my $anticipation = &clothesline_sequence_anticipate($scan, $server_time, limit => 40, next_wave => $next_wave);
 	my $current_wave = $anticipation->{'current_wave'} || 0;
+    my $current_subwave = defined $anticipation->{'current_subwave'} ? $anticipation->{'current_subwave'} : 0;
 	my $anticipated = &clothesline_anticipatory_habits($anticipation->{'list'} || [], $scan, rhythms_only => 1);
 	# The line leads with the step the person is most likely to press next. The
 	# transitions of their own recent days re-rank the head, and a learned habit
@@ -930,7 +932,7 @@ sub clothesline_head_build {
 	foreach my $item ( @{$line} ) {
 		next unless ref $item eq 'HASH' && defined $item->{'app'} && length $item->{'app'};
 		next if $pool_seen{$item->{'app'}}++;
-		push @{$pool}, { app => $item->{'app'}, wave => ($current_wave || 0) };
+		push @{$pool}, { app => $item->{'app'}, wave => ($current_wave || 0), sub => $current_subwave };
 	}
 	my $ranked = &clothesline_next_step_order($scan, $server_time, $pool, head => $anticipated, %model);
 	my @leading;
@@ -949,15 +951,15 @@ sub clothesline_head_build {
 	# running app never falls off the line.
 	my $running = ($scan->{'current'} && $scan->{'current'}{'running'}) ? $scan->{'current'}{'running'} : undef;
 	if (defined $running && length $running && !grep { $_->{'app'} eq $running } @{$anticipated}) {
-		unshift @{$anticipated}, { app => $running, wave => $current_wave };
+		unshift @{$anticipated}, { app => $running, wave => $current_wave, sub => $current_subwave };
 	}
 	# The sequence, the habits and the predictor each choose a pill; the last two
 	# can name a later routine without the sequence's horizon, so the whole head is
 	# read against the day once more. A running step and one the person included
 	# are never trimmed.
-	$anticipated = &clothesline_head_horizon($anticipated, $scan, $server_time, $say, $current_wave);
+	$anticipated = &clothesline_head_horizon($anticipated, $scan, $server_time, $say, $current_wave, $current_subwave);
 	$anticipated = &clothesline_night_guard($anticipated, $scan, $server_time, $say);
-	return { head => $anticipated, wave => $current_wave, list => $anticipation->{'list'} || [] };
+	return { head => $anticipated, wave => $current_wave, subwave => $current_subwave, list => $anticipation->{'list'} || [] };
 }
 
 # The pills still inside the day's horizon. The sequence applies this to the
@@ -967,12 +969,13 @@ sub clothesline_head_build {
 # night's sleep is not offered at nine because the evening finished early. A
 # running step and one the person included are never trimmed.
 sub clothesline_head_horizon {
-	my ($anticipated, $daily, $now, $say, $current_wave) = @_;
+	my ($anticipated, $daily, $now, $say, $current_wave, $current_subwave) = @_;
 	$anticipated = [] unless ref $anticipated eq 'ARRAY';
 	return $anticipated unless ref $daily eq 'HASH' && ref $daily->{'apps'} eq 'HASH';
 	$now = &rightNow() unless defined $now && $now =~ /^\d+$/;
 	$say = {} unless ref $say eq 'HASH';
 	$current_wave = undef unless defined $current_wave && $current_wave =~ /^\d+$/;
+    $current_subwave = undef unless defined $current_subwave && $current_subwave =~ /^\d+$/;
 	my $start = (ref $daily->{'day'} eq 'HASH' && defined $daily->{'day'}{'start'}) ? $daily->{'day'}{'start'}
 		: (ref $daily->{'current'} eq 'HASH' && defined $daily->{'current'}{'start'}) ? $daily->{'current'}{'start'} : undef;
 	return $anticipated unless defined $start && $now >= $start;
@@ -988,8 +991,9 @@ sub clothesline_head_horizon {
 		my $keep = 0;
 		if (defined $app && length $app) {
 			my $wave = ref $_ eq 'HASH' && defined $_->{'wave'} && $_->{'wave'} =~ /^\d+$/ ? 0 + $_->{'wave'} : undef;
+            my $sub = ref $_ eq 'HASH' && defined $_->{'sub'} && $_->{'sub'} =~ /^\d+$/ ? 0 + $_->{'sub'} : undef;
 			if ($running->{$app} || ($say->{$app} || '') eq 'include') { $keep = 1; }
-			elsif (defined $wave && defined $current_wave && $wave <= $current_wave) { $keep = 1; }
+			elsif (defined $wave && defined $current_wave && $wave <= $current_wave && (!defined $sub || !defined $current_subwave || $sub <= $current_subwave)) { $keep = 1; }
 			else {
 				my $row = $daily->{'apps'}{$app};
 				my $hour = ref $row eq 'HASH' ? $row->{'hour'} : undef;
@@ -2213,7 +2217,8 @@ sub clothesline_anticipatory_habits {
 			$at++ if defined $hour && $hour =~ /^\d+$/ && (0 + $hour) < $new->{'hour'};
 			$wave = $out[ $at < scalar @out ? $at : scalar @out - 1 ]{'wave'} || 0;
 		}
-		splice @out, $at, 0, { app => $new->{'app'}, wave => $wave };
+		my $sub = (@out && $at < scalar @out && defined $out[$at]{'sub'}) ? $out[$at]{'sub'} : undef;
+        splice @out, $at, 0, { app => $new->{'app'}, wave => $wave, (defined $sub ? (sub => $sub) : ()) };
 	}
 	return \@out;
 }

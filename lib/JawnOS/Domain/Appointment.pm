@@ -2695,6 +2695,30 @@ sub clothesline_sequence_waves {
 	return \@waves;
 }
 
+# The finer bursts inside a main part wave. The five part-of-day waves stay the
+# curation and forecast shape; a long pause inside one part starts a subwave so
+# the head can carry the current burst and the next near one without treating a
+# whole Morning or Night as one reach. A main wave change is always a boundary;
+# a same-part pause longer than the day's own gap is the only extra split.
+sub clothesline_sequence_subwaves {
+    my ($times, $waves, $gap, $count) = @_;
+    my @sub;
+    return \@sub unless ref $times eq 'ARRAY' && ref $waves eq 'ARRAY';
+    $count = scalar @{$times} unless defined $count;
+    $gap = 90 * 60 * 1000 unless defined $gap && $gap > 0;
+    my $sub = 0;
+    for my $i ( 0 .. $count - 1 ) {
+        if ($i > 0) {
+            my $part_change = (defined $waves->[$i] && defined $waves->[$i-1] && $waves->[$i] != $waves->[$i-1]) ? 1 : 0;
+            my $pause = (defined $times->[$i] && defined $times->[$i-1] && $times->[$i] > $times->[$i-1]
+                && ($times->[$i] - $times->[$i-1]) > $gap) ? 1 : 0;
+            $sub++ if $part_change || $pause;
+        }
+        push @sub, $sub;
+    }
+    return \@sub;
+}
+
 # The app that opens the day most often: the line starts there, so a call or the
 # weather checked before the first step is not made the routine's head. A
 # profile learns its own opener, so a night shift's day does not open with the
@@ -2897,6 +2921,7 @@ sub clothesline_next_step_order {
 		push @scored, {
 			app => $app,
 			wave => (defined $c->{'wave'} ? $c->{'wave'} : 0),
+            sub => (defined $c->{'sub'} ? $c->{'sub'} : undef),
 			score => 3 * $p + 0.5 * $g + 0.2 * ($prior{$app} // 0.05),
 		};
 	}
@@ -3040,6 +3065,14 @@ sub clothesline_sequence_anticipate {
 	my $next_wave = (defined $opt{'next_wave'}) ? ($opt{'next_wave'} ? 1 : 0) : 1;
 	my $ahead = $next_wave ? 1 : 0;
 	my $horizon = (defined $opt{'horizon'} && $opt{'horizon'} > 0) ? $opt{'horizon'} : (90 * 60 * 1000);
+    my $sub_gap = (defined $opt{'subwave_gap'} && $opt{'subwave_gap'} > 0) ? $opt{'subwave_gap'}
+        : (ref $scan->{'pause'} && $scan->{'pause'} =~ /^\d+$/ && $scan->{'pause'} > 0) ? 0 + $scan->{'pause'}
+        : 90 * 60 * 1000;
+    my $subwaves;
+    if (!$all && ref $waves eq 'ARRAY' && @{$waves} && ref $canonical_times eq 'ARRAY' && @{$canonical_times}) {
+        $subwaves = &clothesline_sequence_subwaves($canonical_times, $waves, $sub_gap);
+    }
+    my $current_subwave = 0;
 
 	# Which wave the last finished step sits in: the line shows that wave's
 	# remainder and the one after it, never a wave two ahead. The wave is read
@@ -3149,6 +3182,10 @@ sub clothesline_sequence_anticipate {
 					}
 					$used{ $best->{'i'} } = 1;
 					$current_wave = $best->{'wave'} if $best->{'wave'} > $current_wave;
+        if ($subwaves && defined $subwaves->[$best->{'i'}]) {
+            my $best_sub = $subwaves->[$best->{'i'}];
+            $current_subwave = $best_sub if defined $best_sub && $best_sub > $current_subwave;
+        }
 				}
 				$anchored = 1;
 			}
@@ -3159,6 +3196,9 @@ sub clothesline_sequence_anticipate {
 				if (($left{$app} //= ($done->{$app} || 0)) > 0) {
 					$left{$app}--;
 					$current_wave = $waves->[$i] if $waves && defined $waves->[$i];
+            if ($subwaves && defined $subwaves->[$i]) {
+                $current_subwave = $subwaves->[$i] if $subwaves->[$i] > $current_subwave;
+            }
 				}
 			}
 		}
@@ -3178,6 +3218,7 @@ sub clothesline_sequence_anticipate {
 		my $app = $seq->[$i];
 		if (!$all && ($left2{$app} //= ($done->{$app} || 0)) > 0) { $left2{$app}--; next; }
 		my $wave = ($waves && defined $waves->[$i]) ? $waves->[$i] : 0;
+        my $sub = ($subwaves && defined $subwaves->[$i]) ? $subwaves->[$i] : $wave;
 		if (!$all) {
 			next if $wave < $current_wave && !$keep{$app};
 			next if $wave > $current_wave + $ahead && !$keep{$app};
@@ -3186,7 +3227,7 @@ sub clothesline_sequence_anticipate {
 		my $due = ($scan->{'apps'}{$app} && defined $scan->{'apps'}{$app}{'due'}) ? $scan->{'apps'}{$app}{'due'} : 1;
 		next unless $due || $opt{'force_due'};
 		my $off = (defined $base && $canonical_times && defined $canonical_times->[$i]) ? (0 + $canonical_times->[$i]) - $base : undef;
-		push @rows, { app => $app, wave => $wave, off => $off, keep => ($keep{$app} ? 1 : 0) };
+		push @rows, { app => $app, wave => $wave, sub => $sub, off => $off, keep => ($keep{$app} ? 1 : 0) };
 	}
 	my @out;
 	if ($all) {
@@ -3200,7 +3241,7 @@ sub clothesline_sequence_anticipate {
 		# finished early is the case this refuses. The alphabetical rest still
 		# carries what belongs at the hour. A hand-added pill is never trimmed.
 		my @timed = grep {
-			$_->{'keep'} || $_->{'wave'} <= $current_wave
+			$_->{'keep'} || ($_->{'wave'} <= $current_wave && (!defined $_->{'sub'} || $_->{'sub'} <= $current_subwave || !defined $elapsed || !defined $_->{'off'} || $_->{'off'} <= $elapsed + $horizon))
 			|| !defined $elapsed || !defined $_->{'off'}
 			|| $_->{'off'} <= $elapsed + $horizon
 		} @rows;
@@ -3230,7 +3271,7 @@ sub clothesline_sequence_anticipate {
 		}
 		@out = map { $_->[2] } sort { $a->[0] <=> $b->[0] || $a->[1] <=> $b->[1] } @keyed;
 	}
-	return { list => \@out, current_wave => $current_wave, base => $base };
+	return { list => \@out, current_wave => $current_wave, current_subwave => $current_subwave, base => $base };
 }
 
 

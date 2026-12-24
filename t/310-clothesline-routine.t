@@ -51,6 +51,12 @@ use File::Slurp qw(read_file);
 use Mojo::Collection;
 use JawnOSTest ();
 use RepoSource;
+use Mojo::JSON ();
+{
+    package FakeClotheslineRows;
+    sub new { my ($class, $rows) = @_; bless { rows => $rows }, $class }
+    sub hashes { return $_[0]{'rows'} }
+}
 
 require JawnOS::Domain::Appointment;
 require JawnOS::Domain::Hang;
@@ -158,6 +164,45 @@ my $samecanon = subs::clothesline_sequence_canonical([{ seq => [qw(a b c d)],
 	times => [ $samebase, $samebase + 600000, $samebase + (4 * 3600 * 1000), $samebase + (6 * 3600 * 1000) ] }], undef);
 is_deeply($samecanon->{'waves'}, [0, 0, 0, 1],
 	'two morning stretches stay one routine; midday is the next');
+
+# The five main waves stay broad for curation, while long pauses are subwaves
+# for the head's reach. The 230-minute morning pause splits a subwave; the part
+# change at noon is another main wave and another subwave boundary.
+my $samesub = subs::clothesline_sequence_subwaves($samecanon->{'times'}, $samecanon->{'waves'}, 90 * 60 * 1000);
+is_deeply($samecanon->{'waves'}, [0, 0, 0, 1], 'the main wave shape is still the five parts');
+is_deeply($samesub, [0, 0, 1, 2], 'a long same-part pause is a subwave, and the part change is another');
+
+# An evening burst and a small-hours waking are one Night main wave but two
+# subwaves. The far waking pills are not pulled into the evening head; after the
+# waking step is done, the rest of that subwave leads.
+my $nightbase = JawnOSTest::ts(2026, 11, 16, 22, 0);
+my @nightseq = qw(a b c d);
+my @nighttimes = ($nightbase, $nightbase + 5 * 60000, $nightbase + (4 * 3600 * 1000), $nightbase + (4 * 3600 * 1000) + 5 * 60000);
+my $nightcanon = { seq => \@nightseq, waves => [0, 0, 0, 0], times => \@nighttimes };
+my $nightscan = {
+    apps => { map { $_ => { due => 1 } } @nightseq },
+    current => { start => $nightbase },
+    done => {}, done_ms => {}, running => {},
+};
+my $nightearly = subs::clothesline_sequence_anticipate($nightscan, $nightbase + 10 * 60000,
+    limit => 10, canonical => $nightcanon, subwave_gap => 90 * 60 * 1000);
+is($nightearly->{'current_wave'}, 0, 'the evening burst is still the Night main wave');
+is($nightearly->{'current_subwave'}, 0, 'the head starts in the first Night subwave');
+is_deeply([ map { $_->{'app'} } @{$nightearly->{'list'}} ], [qw(a b)],
+    'the small-hours Night subwave is not pulled into the evening head');
+
+$nightscan->{'done'} = { a => 1, b => 1, c => 1 };
+$nightscan->{'done_ms'} = {
+    a => [$nightbase],
+    b => [$nightbase + 5 * 60000],
+    c => [$nightbase + (4 * 3600 * 1000)],
+};
+my $nightwake = subs::clothesline_sequence_anticipate($nightscan, $nightbase + (4 * 3600 * 1000) + 10 * 60000,
+    limit => 10, canonical => $nightcanon, subwave_gap => 90 * 60 * 1000);
+is($nightwake->{'current_wave'}, 0, 'a small-hours waking stays in the Night main wave');
+is($nightwake->{'current_subwave'}, 1, 'the waking burst is its own Night subwave');
+is_deeply([ map { $_->{'app'} } @{$nightwake->{'list'}} ], [qw(d)],
+    'the head carries the rest of the waking subwave, not the evening pills');
 
 # A step pressed out of order inside that routine keeps the rest of it.
 my $ooscan = {
@@ -1674,6 +1719,55 @@ my $build = subs::clothesline_head_build($build_scan, $build_at, line => [], nex
 	model => { gtotal => 1, trans => {}, from => {} });
 is_deeply([ map { $_->{'app'} } @{ $build->{'head'} } ], [qw(pee water)],
 	'the learned build leads with the day in its learned order');
+
+# A long pause inside the Night main wave is a subwave: at the evening burst
+# the small-hours burst is far away and stays out of the head.
+my $nb_base = JawnOSTest::ts(2026, 11, 16, 22, 0);
+my $nb_at = JawnOSTest::ts(2026, 11, 16, 22, 10);
+my @nb_times = ($nb_base, $nb_base + 5 * 60000, $nb_base + (4 * 3600 * 1000), $nb_base + (4 * 3600 * 1000) + 5 * 60000);
+my $nb_scan = {
+    apps => { a => { hour => 22, due => 1 }, b => { hour => 22, due => 1 }, c => { hour => 2, due => 1 }, d => { hour => 2, due => 1 } },
+    sessions => [ { seq => [qw(a b c d)], times => \@nb_times, start => $nb_base } ],
+    start_app => 'a',
+    last_two => [], done => {}, done_ms => {},
+    day => { start => $nb_base },
+    current => { start => $nb_base },
+    pause => 90 * 60 * 1000,
+};
+my $nb = subs::clothesline_head_build($nb_scan, $nb_at, line => [], next_wave => 1,
+    model => { gtotal => 1, trans => {}, from => {} });
+is($nb->{'subwave'}, 0, 'the build reports the current Night subwave');
+is_deeply([ map { $_->{'app'} } @{ $nb->{'head'} } ], [qw(a b)],
+    'the head carries the evening Night subwave, not the far small-hours burst');
+
+# A start left open past the longest routine pause is forgotten, not a running
+# pill; the tail query bounds the start at six hours.
+{
+    my $tail_at = JawnOSTest::ts(2026, 11, 16, 9, 0);
+    my @tail_queries;
+    local *subs::db_query = sub {
+        my ($sql, @args) = @_;
+        if ($sql =~ /from settings/) {
+            return FakeClotheslineRows->new([ { app => 'phone', value => Mojo::JSON::encode_json({}) } ]);
+        }
+        push @tail_queries, [ $sql, @args ];
+        return FakeClotheslineRows->new([]);
+    };
+    local *subs::settings_grabber = sub { return {} };
+    local *subs::clothesline_slot_now = sub { return [] };
+    local *subs::clothesline_slot_wears = sub { return 0 };
+    local *subs::clothesline_schedule_wears = sub { return 0 };
+    local *subs::clothesline_schedule_renew = sub { return 0 };
+    local *subs::app_hidden_now = sub { return 0 };
+    local *subs::format_name = sub { return $_[0] };
+    local *subs::unformat_name = sub { return $_[0] };
+    local *subs::clothesline_registered = sub { return 1 };
+    my $tail = subs::clothesline_line_tail($tail_at);
+    is_deeply($tail->{'line'}, [], 'a stale running start does not hang the app in the tail');
+    my ($appt) = grep { $_->[0] =~ /from appointments/ } @tail_queries;
+    ok($appt, 'the tail checked for a running appointment');
+    is($appt->[5], $tail_at - (6 * 60 * 60 * 1000), 'the running query caps a forgotten start at six hours');
+}
 
 # The scan hands the predictor the last two completed steps it needs.
 my $last_two_scan = subs::clothesline_routine_scan(
