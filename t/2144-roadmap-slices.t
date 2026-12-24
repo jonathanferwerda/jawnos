@@ -1,8 +1,8 @@
 #!/usr/bin/perl
 # tests-for: templates/apps/intelligence/claim_job.html.ep templates/apps/intelligence/claim_job_node.html.ep templates/apps/intelligence/claim_job_proposal.html.ep docs/roadmap-slices.md scripts/roadmap_slices.pl
 # covers:    the Roadmap slice detail reader and templates, the doc slicer,
-#            and the model decomposition parser, prompt, preview seam and
-#            idempotent accept posting.
+#            the model decomposition parser/prompt/seams, and the prompt builder,
+#            local/remote coding thread start and job link.
 
 use strict;
 use warnings;
@@ -25,6 +25,7 @@ subs::preload(qw(
 	intelligence_claim_job intelligence_claim_doc_section intelligence_claim_slices_validate
 	intelligence_claim_slices_parse intelligence_claim_decompose_prompt
 	intelligence_claim_job_decompose intelligence_claim_slices_post
+	intelligence_claim_prompt intelligence_claim_thread_start
 ));
 
 my $root = repo_root();
@@ -75,10 +76,10 @@ like($help, qr/Clicking a Roadmap card|Press a Roadmap card/i, 'the IDE help nam
 
 # The design doc keeps its implemented status and remaining phases.
 like($doc, qr/\*\*Status:\*\* active/, 'the design doc is active');
-like($doc, qr/Phases 1–4 landed/, 'the design doc records the landed phases');
+like($doc, qr/Phases 1–5 landed/, 'the design doc records the landed phases');
 like($doc, qr/### Phase 3 — Doc slicer \(landed\)/, 'the design doc marks the doc slicer landed');
 like($doc, qr/### Phase 4 — Model decomposition \(landed\)/, 'the design doc marks model decomposition landed');
-like($doc, qr/### Phase 5/, 'the design doc keeps the prompt/thread phase');
+like($doc, qr/### Phase 5 — Prompt builder and thread start \(landed\)/, 'the design doc marks the prompt/thread phase landed');
 like($doc, qr/### Phase 6/, 'the design doc keeps the scheduling phase');
 like($doc, qr/00000005/, 'the design doc names the first roadmap example');
 
@@ -391,8 +392,148 @@ like($proposal_tpl, qr/claim_proposal_accept/, 'the proposal template has an acc
 like($proposal_tpl, qr/Add selected slices/, 'the accept button is named');
 like($proposal_tpl, qr/claim_proposal_cancel/, 'the proposal template has a cancel button');
 
-# The design doc keeps its Phase 4 status.
-like($doc, qr/Phases 1–4 landed/, 'the design doc records Phase 4 landed');
-like($doc, qr/### Phase 4 — Model decomposition \(landed\)/, 'the design doc marks the decomposition phase landed');
+# The design doc keeps its Phase 5 status.
+like($doc, qr/Phases 1–5 landed/, 'the design doc records Phase 5 landed');
+like($doc, qr/### Phase 5 — Prompt builder and thread start \(landed\)/, 'the design doc marks the prompt/thread phase landed');
+
+# ---- the prompt builder ----------------------------------------------------
+my $prompt_detail = {
+	ok => 1, id => '00000123',
+	ancestors => [ { id => '00000001', title => 'Roadmap root', status => 'open' } ],
+	job => {
+		id => '00000123', title => 'Slice 4 - Web engine', status => 'planning',
+		body => 'Build the jawn-web engine.', acceptance => 'parity on all three machines',
+		paths => [ 'engine/crates/jawn-web' ], verify => [ 'cargo test -p jawn-web', 'perl scripts/tests_for.pl --staged --run' ],
+		source_ref => 'docs/x.md#slice-4', children => [],
+	},
+};
+my $built = &subs::intelligence_claim_prompt('00000123', detail => $prompt_detail);
+is($built->{ok}, 1, 'the prompt builder succeeds');
+my $pt = $built->{prompt} // '';
+like($pt, qr/Job: 00000123 - Slice 4 - Web engine/, 'the prompt names the job');
+like($pt, qr/Roadmap path: Roadmap root/, 'the prompt carries the roadmap path');
+like($pt, qr/Build the jawn-web engine\./, 'the prompt carries the goal');
+like($pt, qr/parity on all three machines/, 'the prompt carries acceptance');
+like($pt, qr/engine\/crates\/jawn-web/, 'the prompt carries the scope path');
+like($pt, qr/cargo test -p jawn-web/, 'the prompt carries a verify command');
+like($pt, qr/docs\/x\.md#slice-4/, 'the prompt carries the source ref');
+like($pt, qr/Work in a worktree on a branch from origin\/working/, 'the prompt carries the worktree rule');
+like($pt, qr/perl scripts\/land_enqueue\.pl --trunk working --wait/, 'the prompt carries the landing rule');
+like($pt, qr/take with id 00000123/, 'the prompt names taking the job');
+like($pt, qr/complete with id 00000123/, 'the prompt names completing the job');
+is(&subs::intelligence_claim_prompt('', detail => $prompt_detail)->{ok}, 0, 'the prompt builder refuses a missing id');
+
+# ---- starting a coding thread (local, existing, errors, remote) -----------
+($code, $out) = job_cmd('post', '--json', '--agent', 'thread-test',
+	'--title', 'thread slice', '--task', 'roadmap-thread-slice',
+	'--body', 'thread goal', '--acceptance', 'thread done',
+	'--verify', 'perl t/1.t', '--paths', 'lib/Thread.pm');
+my $th_job = $JSON->decode($out)->{job};
+my $th_id = $th_job->{id};
+my $th_detail = { ok => 1, id => $th_id, ancestors => [], job => {
+	id => $th_id, title => 'thread slice', status => 'open', body => 'thread goal',
+	acceptance => 'thread done', verify => [ 'perl t/1.t' ], paths => [ 'lib/Thread.pm' ], children => [],
+} };
+my (@enq, @notes);
+my $started = &subs::intelligence_claim_thread_start($th_id,
+	repo => $repo_ref, detail => $th_detail,
+	host_resolve => sub { return ('local', undef); },
+	signatorial => '',
+	config_get => sub { return { model => 'test-model', thinking => 'on', thinking_level => 1, folder => '' } },
+	enqueue => sub { my ($p, $c) = @_; push @enq, [ $p, $c ]; return 77 },
+	registry_note => sub { my ($c, $p) = @_; push @notes, [ $c, $p ]; });
+is($started->{ok}, 1, 'local thread start succeeds');
+is($started->{conversation}, 'slice-' . $th_id, 'the conversation is named slice-<jobid>');
+is($started->{host}, 'local', 'the thread runs locally');
+is($started->{run}, 77, 'the enqueue result is returned');
+is($started->{queued}, 1, 'the run is marked queued');
+is(scalar(@enq), 1, 'the coding queue was called once');
+is($enq[0][1], 'slice-' . $th_id, 'the enqueue used the slice conversation');
+like($enq[0][0], qr/thread slice/, 'the enqueue used the built prompt');
+like($enq[0][0], qr/thread goal/, 'the prompt carries the goal');
+is(scalar(@notes), 1, 'the coding rail was noted once');
+my $th_after = job_by_id($th_id);
+is($th_after->{thread}, 'slice-' . $th_id, 'the job records its thread');
+is($th_after->{host}, 'local', 'the job records the host');
+is($th_after->{status}, 'planning', 'the job moves to planning');
+like($th_after->{prompt}, qr/thread slice/, 'the job stores the prompt');
+my $existing = &subs::intelligence_claim_thread_start($th_id,
+	repo => $repo_ref,
+	detail => { ok => 1, id => $th_id, ancestors => [], job => { id => $th_id, title => 'thread slice', thread => 'slice-' . $th_id, host => 'local', status => 'planning' } },
+	host_resolve => sub { return ('local', undef); },
+	enqueue => sub { push @enq, [ 'again', 'again' ]; return 78 });
+is($existing->{ok}, 1, 'an existing thread is returned');
+is($existing->{existing}, 1, 'the answer marks it existing');
+is($existing->{queued}, 0, 'an existing thread queues nothing');
+is($existing->{conversation}, 'slice-' . $th_id, 'the existing conversation is named');
+is(scalar(@enq), 1, 'no second run was queued');
+
+($code, $out) = job_cmd('post', '--json', '--agent', 'thread-test',
+	'--title', 'no model slice', '--task', 'roadmap-no-model', '--body', 'x');
+my $nm_id = $JSON->decode($out)->{job}{id};
+my $no_model = &subs::intelligence_claim_thread_start($nm_id,
+	repo => $repo_ref,
+	detail => { ok => 1, id => $nm_id, ancestors => [], job => { id => $nm_id, title => 'no model slice', status => 'open' } },
+	host_resolve => sub { return ('local', undef); },
+	signatorial => '',
+	config_get => sub { return { model => '' } },
+	enqueue => sub { return 1 }, registry_note => sub {});
+is($no_model->{ok}, 0, 'a missing coding model is refused');
+like($no_model->{error}, qr/No Coding model is set/, 'the missing model error is named');
+
+my $bad_host = &subs::intelligence_claim_thread_start($nm_id,
+	repo => $repo_ref,
+	detail => { ok => 1, id => $nm_id, ancestors => [], job => { id => $nm_id, title => 'no model slice', status => 'open' } },
+	host_resolve => sub { return ('local', undef, 'unknown agent host: nope'); });
+is($bad_host->{ok}, 0, 'an unknown host is refused');
+like($bad_host->{error}, qr/unknown agent host/, 'the unknown host error is named');
+
+my (@fwd, @host_sets, @run_sets, @remote_notes);
+my $remote_detail = { ok => 1, id => $nm_id, ancestors => [], job => { id => $nm_id, title => 'remote slice', status => 'open', body => 'remote goal', children => [] } };
+my $remote = &subs::intelligence_claim_thread_start($nm_id,
+	repo => $repo_ref, detail => $remote_detail,
+	host_resolve => sub { return ('dev', { manager => 'https://dev.invalid' }, undef); },
+	config_get => sub { return { model => 'test-model', thinking => 'on', thinking_level => 1, folder => '' } },
+	host_forward => sub { my ($h, $m, $p, $params) = @_; push @fwd, [ $h, $m, $p, $params ]; return { ok => 1, run => 55 } },
+	host_set => sub { push @host_sets, [ @_ ]; },
+	run_set => sub { push @run_sets, [ @_ ]; },
+	enqueue => sub { push @enq, [ 'remote', 'remote' ]; return 99 },
+	registry_note => sub { my ($c, $p) = @_; push @remote_notes, [ $c, $p ]; });
+is($remote->{ok}, 1, 'remote thread start succeeds');
+is($remote->{host}, 'dev', 'the remote host is returned');
+is($remote->{run}, 55, 'the peer run id is returned');
+is(scalar(@fwd), 1, 'the peer heal route is forwarded once');
+is($fwd[0][0], 'dev', 'the forward names the peer');
+is($fwd[0][2], '/manager/agent/host/heal', 'the forward uses the heal route');
+is($fwd[0][3]{conversation}, 'slice-' . $nm_id, 'the forward carries the slice conversation');
+is(scalar(@host_sets), 1, 'the conversation host is stored');
+is($host_sets[0][1], 'dev', 'the stored host is the peer');
+is(scalar(@run_sets), 1, 'the run host is stored');
+is($run_sets[0][0], 55, 'the stored run is the peer run');
+is(scalar(@enq), 1, 'no local run was queued for the remote thread');
+is(scalar(@remote_notes), 1, 'the rail was noted for the remote thread');
+my $rm_after = job_by_id($nm_id);
+is($rm_after->{thread}, 'slice-' . $nm_id, 'the remote job records its thread');
+is($rm_after->{host}, 'dev', 'the remote job records the peer host');
+is($rm_after->{status}, 'planning', 'the remote job moves to planning');
+
+# An edited prompt is stored and queued instead of the built one.
+($code, $out) = job_cmd('post', '--json', '--agent', 'thread-test',
+	'--title', 'edited prompt slice', '--task', 'roadmap-edited-prompt', '--body', 'x');
+my $ep_id = $JSON->decode($out)->{job}{id};
+my @ep_enq;
+my $edited = &subs::intelligence_claim_thread_start($ep_id,
+	repo => $repo_ref,
+	detail => { ok => 1, id => $ep_id, ancestors => [], job => { id => $ep_id, title => 'edited prompt slice', status => 'open', children => [] } },
+	prompt => "edited prompt text\n",
+	host_resolve => sub { return ('local', undef); },
+	signatorial => '',
+	config_get => sub { return { model => 'test-model' } },
+	enqueue => sub { my ($p, $c) = @_; push @ep_enq, [ $p, $c ]; return 88 },
+	registry_note => sub {});
+is($edited->{ok}, 1, 'starting with an edited prompt succeeds');
+is($ep_enq[0][0], 'edited prompt text', 'the edited prompt is queued verbatim');
+is(job_by_id($ep_id)->{prompt}, 'edited prompt text', 'the edited prompt is stored on the job');
+is(&subs::intelligence_claim_thread_start('', detail => $remote_detail)->{ok}, 0, 'thread start refuses a missing id');
 
 done_testing;

@@ -55,8 +55,21 @@
 	</div>
 	<div class="claim_job_actions">
 		<button type="button" class="claim_job_decompose hover" data-job-id="<%= $j->{'id'} %>" hint="<%= &subs::ui('Ask the model for child slices') %>"><%= &subs::ui('Break into slices') %></button>
+		<button type="button" class="claim_job_prompt_open hover" data-job-id="<%= $j->{'id'} %>" hint="<%= &subs::ui('Build a reviewable coding prompt') %>"><%= &subs::ui('Make prompt') %></button>
+		<% if (length($j->{'thread'} // '')) { %>
+		<button type="button" class="claim_job_thread_open hover" data-conversation="<%= $j->{'thread'} %>" data-host="<%= $j->{'host'} || 'local' %>" hint="<%= &subs::ui('Open the coding thread') %>"><%= &subs::ui('Open thread') %></button>
+		<% } %>
 	</div>
 	<div class="claim_job_proposal" hidden></div>
+	<div class="claim_job_thread_panel" hidden>
+		<div class="intelligence_sub"><%= &subs::ui('Prompt - review before starting the coding thread') %></div>
+		<textarea class="claim_job_thread_text" rows="10" spellcheck="false" hint="<%= &subs::ui('Prompt') %>"></textarea>
+		<div class="claim_proposal_actions">
+			<button type="button" class="claim_job_thread_start hover" data-job-id="<%= $j->{'id'} %>" hint="<%= &subs::ui('Start the coding thread with this prompt') %>"><%= &subs::ui('Start thread') %></button>
+			<button type="button" class="claim_job_prompt_cancel hover" hint="<%= &subs::ui('Cancel') %>"><%= &subs::ui('Cancel') %></button>
+		</div>
+		<div class="claim_job_prompt_status intelligence_sub" aria-live="polite"></div>
+	</div>
 	<% if (length($j->{'prompt'} // '')) { %>
 	<details class="claim_job_prompt"><summary><%= &subs::ui('Prompt') %></summary><pre><%= $j->{'prompt'} %></pre></details>
 	<% } %>

@@ -1,8 +1,9 @@
 # Roadmap slices, prompts and coding threads
 
-**Status:** active — Phases 1–4 landed 2026-12-24 (job slice fields, the IDE
-Roadmap detail drawer, the deterministic doc slicer and model decomposition with
-preview/accept). Phases 5–6 are the plan below.
+**Status:** active — Phases 1–5 landed 2026-12-24 (job slice fields, the IDE
+Roadmap detail drawer, the deterministic doc slicer, model decomposition with
+preview/accept and the prompt builder / coding thread start). Phase 6 is the
+plan below.
 **Single home:** the IDE Claims → Roadmap tree, its slice records and the path
 from a slice to a coding thread.
 
@@ -124,20 +125,26 @@ through `scripts/agent_jobs.pl` (with `generated_by` `model-decompose`). Unsafe
 paths are refused; unknown dependencies are dropped; model text is never
 executed. "Break further" is the same button on any child node.
 
-### Phase 5 — Prompt builder and thread start
+### Phase 5 — Prompt builder and thread start (landed)
 
-- The prompt is built server-side from the job (`acceptance`, `paths`, `verify`,
-  source section, ancestor chain, job id) plus the repo's standing rules
-  (worktree, tests and docs in the same commit, use `agent_write`/locators, do
-  not land directly). An optional model pass tightens the goal prose; harness
-  and verification text stay deterministic. The person sees and edits the prompt
-  before starting.
-- `POST /manager/ide/claims/thread` validates the job, reuses the existing
-  `/manager/coding/heal` path (`coding_run_enqueue`, host resolution, registry
-  note) under a conversation name like `slice-<jobid>`, records `link --thread`,
-  sets the job's phase, broadcasts `agent_claims changed`, and returns the
-  conversation and host for the IDE to open in Agent mode. One live thread per
-  slice; the Coding agent takes and completes the job with its own `job` tool.
+- `intelligence_claim_prompt` builds a deterministic prompt from the slice: job
+  id and title, roadmap path, goal/body, acceptance, paths, verify commands and
+  source reference, plus the repo rules (worktree, tests in the same commit,
+  docs gate, queue the landing not a hand push, compact changed hunks) and the
+  job-board take/complete loop. `POST /manager/intelligence/claims/prompt`
+  (action `92018`) returns it for review; no model is involved and nothing is
+  written.
+- The IDE detail drawer has **Make prompt**, which shows the editable textarea,
+  and **Start thread**. `POST /manager/intelligence/claims/thread` (action
+  `92019`) calls `intelligence_claim_thread_start`: it validates the job, reuses
+  the existing heal path (`agent_host_resolve`, source-conversation config copy,
+  `agent_host_forward` or `coding_run_enqueue`, registry note) under the
+  conversation name `slice-<jobid>`, links the job (`thread`, `host`), stores the
+  edited prompt and moves the job to `planning`. It broadcasts
+  `agent_claims changed` and returns the conversation and host; the IDE opens
+  Agent mode on that conversation. One live thread per slice: an existing job
+  thread returns without queueing another run, and **Open thread** jumps to it.
+  The Coding agent takes and completes the job with its own `job` tool.
 
 ### Phase 6 — Scheduling
 
@@ -153,7 +160,7 @@ the parent's slice count reflects the tree.
 used in IDE → Claims → Roadmap, sliced by `scripts/roadmap_slices.pl` into its
 Slice 0–6 children (Slice 4 covers `jawn-web`, Slice 1 the `jawn-ui` spine).
 The roadmap-slices work itself is also a slice tree under job `00000014`
-(`Roadmap: roadmap-slices (active)`): phases 1–4 landed, phases 5–6 open, with
+(`Roadmap: roadmap-slices (active)`): phases 1–5 landed, phase 6 open, with
 a nested level under Phase 3 and Phase 4.
 
 ## Verification
@@ -162,8 +169,9 @@ a nested level under Phase 3 and Phase 4.
   `t/2120-agent-jobs-board.t`.
 - Board view fields, detail route, templates and drawer wiring:
   `t/464-intelligence-app.t`, `t/1194-ide-agent-mode.t`.
-- Doc slicer, detail reader and model decomposition/preview/accept:
-  `t/2144-roadmap-slices.t` (temp-repo fixture covering parsing, Exit
-  acceptance, idempotence, claimed protection, dry-run, strict JSON validation,
-  the model seam and idempotent accept posting).
+- Doc slicer, detail reader, model decomposition/preview/accept, prompt builder
+  and thread start: `t/2144-roadmap-slices.t` (temp-repo fixture covering
+  parsing, Exit acceptance, idempotence, claimed protection, dry-run, strict
+  JSON validation, the model seam, idempotent accept posting, prompt text and
+  the local/remote thread-start seams).
 - Help topic: `perl/help/topics_apps.pl` (topic `ide`), `t/11-help.t`.

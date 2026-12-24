@@ -290,6 +290,65 @@ sub action_92017 {
 	}, status => ($res->{'ok'} ? 200 : 400));
 }
 
+# POST /manager/intelligence/claims/prompt
+#
+# Build the reviewable prompt for one Roadmap slice. Starts nothing and writes
+# nothing; the person may edit the text before starting a coding thread.
+sub action_92018 {
+	my $c = shift;
+	my $id = $c->param('id') // '';
+	my $ans = eval { &subs::intelligence_claim_prompt($id) }
+		|| { ok => 0, error => 'The prompt could not be built.' };
+	$c->render(json => {
+		ok => ($ans->{'ok'} ? 1 : 0),
+		id => ($ans->{'id'} // $id),
+		prompt => ($ans->{'prompt'} // ''),
+		($ans->{'error'} ? (error => $ans->{'error'}) : ()),
+	}, status => ($ans->{'ok'} ? 200 : 400));
+}
+
+# POST /manager/intelligence/claims/thread
+#
+# Start one coding thread for a slice through the existing heal path: the domain
+# resolves the host, copies config from the source conversation, enqueues or
+# forwards, links the job, stores the prompt and moves it to planning. An
+# existing slice thread is returned without starting another run.
+sub action_92019 {
+	my $c = shift;
+	my $id = $c->param('id') // '';
+	my %opts;
+	my $prompt = $c->param('prompt');
+	$opts{'prompt'} = $prompt if defined $prompt && length $prompt;
+	my $source = $c->param('source') // '';
+	$source =~ s/[^A-Za-z0-9_-]//g;
+	$opts{'source'} = $source if length $source;
+	my $host = $c->param('host') // '';
+	$host =~ s/^\s+|\s+$//g;
+	$opts{'host'} = $host if length $host;
+	my %config;
+	for my $key (qw(model thinking thinking_level folder access auto_approve)) {
+		my $value = $c->param($key);
+		$config{$key} = $value if defined $value;
+	}
+	$opts{'config'} = \%config if scalar keys %config;
+	my $ans = eval { &subs::intelligence_claim_thread_start($id, %opts) }
+		|| { ok => 0, error => 'The coding thread could not be started.' };
+	if ($ans->{'ok'}) {
+		eval { &Websocket::send('server', { agent_claims => 'changed' }) };
+	}
+	$c->render(json => {
+		ok => ($ans->{'ok'} ? 1 : 0),
+		id => ($ans->{'id'} // $id),
+		conversation => ($ans->{'conversation'} // ''),
+		host => ($ans->{'host'} // 'local'),
+		run => ($ans->{'run'} // ''),
+		queued => ($ans->{'queued'} ? 1 : 0),
+		existing => ($ans->{'existing'} ? 1 : 0),
+		($ans->{'warning'} ? (warning => $ans->{'warning'}) : ()),
+		($ans->{'error'} ? (error => $ans->{'error'}) : ()),
+	}, status => ($ans->{'ok'} ? 200 : 400));
+}
+
 # POST /manager/intelligence/claims_peer
 #
 # A machine with the claim checkout relays its current board to a machine whose

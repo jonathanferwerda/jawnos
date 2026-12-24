@@ -183,7 +183,12 @@ are the shared playbook for what agents should build, fix, verify or watch for.
   `POST /manager/intelligence/claims/decompose` (action `92016`) for strict JSON child slices,
   shows them ticked as a preview, and only **Add selected slices** posts them through
   `POST /manager/intelligence/claims/decompose/accept` (action `92017`); the domain re-validates,
-  drops unsafe paths and resolves dependencies in topological order. The Roadmap
+  drops unsafe paths and resolves dependencies in topological order. **Make prompt** calls
+  `POST /manager/intelligence/claims/prompt` (action `92018`) for a deterministic prompt and
+  **Start thread** calls `POST /manager/intelligence/claims/thread` (action `92019`): the domain
+  reuses the healing host/enqueue rail under `slice-<jobid>`, links the job (`thread`, `host`),
+  stores the prompt and moves it to `planning`; the IDE opens Agent mode on it. One live thread
+  per slice; an existing thread is opened instead of queueing another run. The Roadmap
   slice/prompt/thread design is `docs/roadmap-slices.md`.
 - **Take, phase and complete:** make the normal file claim first, then `take --id N`; the job links to
   this worktree's active claim, or to `--claim ID`, and becomes `claimed`. `take --status

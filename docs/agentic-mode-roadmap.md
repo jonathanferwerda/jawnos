@@ -57,8 +57,10 @@ The visible product, using today's run API.
   drawer beside the polled board (`GET /manager/intelligence/claims/job`, action `92015`);
   slice-labelled children stay in the tree instead of the whiteboard columns. **Break into
   slices** in the drawer asks the coding-assistant role for child slices, shows a ticked
-  preview and posts only the accepted slices. The design and the remaining phases (prompt
-  builder, coding threads, scheduling) are in `docs/roadmap-slices.md`.
+  preview and posts only the accepted slices. **Make prompt** builds an editable deterministic
+  prompt and **Start thread** queues it on the coding agent, links the slice job and opens the
+  conversation in Agent mode; **Open thread** returns to an existing one. The design and the
+  remaining scheduling phase are in `docs/roadmap-slices.md`.
 - `[x]` `templates/apps/ide_agent.html.ep`: conversation rail + inline chat.
 - `[x]` `public/js/manager/ide_agent.js`: list, select, hydrate, reattach,
   mode toggle; reuse the `codingChat*` renderers.

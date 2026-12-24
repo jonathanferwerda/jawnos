@@ -1780,10 +1780,134 @@ function ideClaimProposalCancel(win) {
 	box.find('.claim_job_proposal').attr('hidden', true).empty();
 }
 
+// The prompt is built server-side from the slice, shown in an editable box, and
+// only Start thread posts it to the coding run queue. A source conversation's
+// model/access/folder choices ride along when the IDE has one selected.
+function ideClaimSourceConversation() {
+	try {
+		var sel = JSON.parse(sessionStorage.getItem('ide_agent_selected') || 'null');
+		return (sel && sel.name) ? String(sel.name) : '';
+	} catch (e) { return ''; }
+}
+
+function ideClaimPromptOpen(id, win) {
+	id = String(id || '');
+	if (!id) { return; }
+	var box = ideClaimDetailBox(win);
+	if (!box.length) { return; }
+	var panel = box.find('.claim_job_thread_panel');
+	if (!panel.length) { return; }
+	var area = panel.find('.claim_job_thread_text');
+	var status = panel.find('.claim_job_prompt_status');
+	var btn = box.find('.claim_job_prompt_open');
+	panel.removeAttr('hidden');
+	area.prop('disabled', true).val('');
+	status.text(ideAgentT('Building the prompt…'));
+	btn.prop('disabled', true);
+	$.ajax({
+		url: '/manager/intelligence/claims/prompt',
+		type: 'POST',
+		dataType: 'json',
+		data: { id: id },
+		success: function (r) {
+			if (ideClaimDetailId !== id) { return; }
+			if (r && r.ok) {
+				area.val(r.prompt || '').prop('disabled', false).focus();
+				status.text('');
+			} else {
+				area.prop('disabled', false);
+				status.text((r && r.error) || ideAgentT('The prompt could not be built.'));
+			}
+		},
+		error: function () {
+			if (ideClaimDetailId !== id) { return; }
+			area.prop('disabled', false);
+			status.text(ideAgentT('The prompt could not be built.'));
+		},
+		complete: function () { btn.prop('disabled', false); }
+	});
+}
+
+function ideClaimPromptCancel(win) {
+	var box = ideClaimDetailBox(win);
+	if (!box.length) { return; }
+	box.find('.claim_job_thread_panel').attr('hidden', true);
+	box.find('.claim_job_thread_text').val('').prop('disabled', false);
+	box.find('.claim_job_prompt_status').text('');
+}
+
+function ideClaimThreadOpen(conversation, host) {
+	conversation = String(conversation || '');
+	if (!conversation) { return; }
+	host = String(host || 'local');
+	if (typeof ideAgentRemember === 'function') { ideAgentRemember({ name: conversation, host: host }); }
+	if (typeof ideAgentModeSet === 'function') { ideAgentModeSet('agent'); }
+	else { location.reload(); }
+}
+
+function ideClaimThreadStart(id, win) {
+	id = String(id || '');
+	if (!id) { return; }
+	var box = ideClaimDetailBox(win);
+	if (!box.length) { return; }
+	var panel = box.find('.claim_job_thread_panel');
+	var area = panel.find('.claim_job_thread_text');
+	var status = panel.find('.claim_job_prompt_status');
+	var prompt = area.val() || '';
+	if (!prompt.trim()) {
+		status.text(ideAgentT('Write a prompt first.'));
+		return;
+	}
+	var btn = panel.find('.claim_job_thread_start');
+	if (btn.data('busy')) { return; }
+	btn.data('busy', 1).prop('disabled', true);
+	status.text(ideAgentT('Starting the coding thread…'));
+	var data = { id: id, prompt: prompt };
+	var source = ideClaimSourceConversation();
+	if (source) { data.source = source; }
+	$.ajax({
+		url: '/manager/intelligence/claims/thread',
+		type: 'POST',
+		dataType: 'json',
+		data: data,
+		success: function (r) {
+			if (r && r.ok && r.conversation) {
+				ideClaimThreadOpen(r.conversation, r.host || 'local');
+			} else {
+				status.text((r && r.error) || ideAgentT('The coding thread could not be started.'));
+			}
+		},
+		error: function () {
+			status.text(ideAgentT('The coding thread could not be started.'));
+		},
+		complete: function () { btn.data('busy', 0).prop('disabled', false); }
+	});
+}
+
 $(document).on('click', '.claim_job_decompose', function (e) {
 	e.preventDefault();
 	e.stopPropagation();
 	ideClaimDecompose($(this).attr('data-job-id') || ideClaimDetailId, $(this).closest('.wind'));
+});
+$(document).on('click', '.claim_job_prompt_open', function (e) {
+	e.preventDefault();
+	e.stopPropagation();
+	ideClaimPromptOpen($(this).attr('data-job-id') || ideClaimDetailId, $(this).closest('.wind'));
+});
+$(document).on('click', '.claim_job_prompt_cancel', function (e) {
+	e.preventDefault();
+	e.stopPropagation();
+	ideClaimPromptCancel($(this).closest('.wind'));
+});
+$(document).on('click', '.claim_job_thread_start', function (e) {
+	e.preventDefault();
+	e.stopPropagation();
+	ideClaimThreadStart($(this).attr('data-job-id') || ideClaimDetailId, $(this).closest('.wind'));
+});
+$(document).on('click', '.claim_job_thread_open', function (e) {
+	e.preventDefault();
+	e.stopPropagation();
+	ideClaimThreadOpen($(this).attr('data-conversation'), $(this).attr('data-host'));
 });
 $(document).on('click', '.claim_proposal_accept', function (e) {
 	e.preventDefault();

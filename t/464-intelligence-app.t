@@ -435,6 +435,14 @@ subs::preload($_) for qw(
 		'accepting a preview is 92017 POST /manager/intelligence/claims/decompose/accept');
 	like($controller, qr/sub\s+action_92017\b/, 'the controller defines the decomposition accept action');
 	like($controller, qr/intelligence_claim_slices_post\(\$id, \$slices/, 'the accept action posts through the domain');
+	like($routes, qr/\[\s*92018\s*,\s*'post'\s*,\s*'\/manager\/intelligence\/claims\/prompt'\s*,\s*'action_92018'\s*\]/,
+		'building a prompt is 92018 POST /manager/intelligence/claims/prompt');
+	like($controller, qr/sub\s+action_92018\b/, 'the controller defines the prompt builder action');
+	like($controller, qr/intelligence_claim_prompt\(\$id\)/, 'the prompt action calls the prompt domain');
+	like($routes, qr/\[\s*92019\s*,\s*'post'\s*,\s*'\/manager\/intelligence\/claims\/thread'\s*,\s*'action_92019'\s*\]/,
+		'starting a thread is 92019 POST /manager/intelligence/claims/thread');
+	like($controller, qr/sub\s+action_92019\b/, 'the controller defines the thread start action');
+	like($controller, qr/intelligence_claim_thread_start\(\$id, %opts\)/, 'the thread action calls the thread domain');
 	like($controller, qr/intelligence_spread\(\)/, 'the spread action calls the domain spread');
 	like($controller, qr/evaluation_cadence_apply\(\$app, \$cadence\)/, 'the cadence action uses the schedule arranger');
 	like($controller, qr/nightly_evaluation_days/, 'the cadence action saves the weekdays');
@@ -702,6 +710,12 @@ subs::preload($_) for qw(
 	like($domain, qr/ai_chat_role\('coding_assistant'/, 'the decomposition calls the coding-assistant role');
 	like($loader, qr/\bintelligence_claim_job_decompose\b/, 'the loader maps the decomposition preview');
 	like($loader, qr/\bintelligence_claim_slices_post\b/, 'the loader maps the accept posting');
+	like($domain, qr/sub\s+intelligence_claim_prompt\b/, 'the domain defines the prompt builder');
+	like($domain, qr/sub\s+intelligence_claim_thread_start\b/, 'the domain defines the thread start');
+	like($domain, qr/coding_run_enqueue/, 'the thread start uses the coding enqueue path');
+	like($domain, qr/agent_host_forward/, 'the thread start forwards a peer host');
+	like($loader, qr/\bintelligence_claim_prompt\b/, 'the loader maps the prompt builder');
+	like($loader, qr/\bintelligence_claim_thread_start\b/, 'the loader maps the thread start');
 	my $detail_tpl = read_file("$FindBin::Bin/../templates/apps/intelligence/claim_job.html.ep");
 	like($detail_tpl, qr/claim_job_detail_inner/, 'the job detail partial renders its inner panel');
 	like($detail_tpl, qr/Done when/, 'the detail partial names acceptance');
@@ -710,6 +724,10 @@ subs::preload($_) for qw(
 	like($detail_tpl, qr/claim_job_ancestor/, 'the detail partial offers ancestor navigation');
 	like($detail_tpl, qr/claim_job_decompose/, 'the detail partial offers Break into slices');
 	like($detail_tpl, qr/claim_job_proposal/, 'the detail partial carries the proposal container');
+	like($detail_tpl, qr/claim_job_prompt_open/, 'the detail partial offers Make prompt');
+	like($detail_tpl, qr/claim_job_thread_panel/, 'the detail partial carries the prompt panel');
+	like($detail_tpl, qr/claim_job_thread_start/, 'the prompt panel offers Start thread');
+	like($detail_tpl, qr/claim_job_thread_open/, 'the detail partial offers Open thread when a thread exists');
 	my $node_tpl = read_file("$FindBin::Bin/../templates/apps/intelligence/claim_job_node.html.ep");
 	like($node_tpl, qr/claim_slice_open/, 'a slice node opens its own detail');
 	like($node_tpl, qr/include 'apps\/intelligence\/claim_job_node'/, 'slice nodes recurse for children');
@@ -725,6 +743,7 @@ subs::preload($_) for qw(
 	like($ide_tpl, qr/ide_claim_detail/, 'the IDE carries the stable detail drawer');
 	like($ide_tpl, qr/id="ide_claim_detail"[^>]*hidden/, 'the drawer starts hidden');
 	like($ide_tpl, qr/\.claim_proposal_item/, 'the IDE styles the proposed slices');
+	like($ide_tpl, qr/\.claim_job_thread_text/, 'the IDE styles the prompt textarea');
 	my $tpl = read_file("$FindBin::Bin/../templates/apps/intelligence.html.ep");
 	unlike $tpl, qr/\.claim_board_head/, 'the claim board styles are gone from Intelligence';
 	unlike $tpl, qr/\.claim_bar > span/, 'the bar fill is gone from Intelligence (now the IDE)';

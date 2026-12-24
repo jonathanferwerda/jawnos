@@ -1151,6 +1151,204 @@ sub intelligence_claim_slices_post {
 	};
 }
 
+# Build the deterministic slice prompt: the job facts, its roadmap path and the
+# repo rules a coding thread needs. Model output never builds this text.
+my $_claim_prompt_build = sub {
+	my ($detail) = @_;
+	$detail = {} unless ref $detail eq 'HASH';
+	my $job = ref $detail->{'job'} eq 'HASH' ? $detail->{'job'} : {};
+	my $jid = $job->{'id'} // $detail->{'id'} // '';
+	my $title = $job->{'title'} // '';
+	my @anc = grep { ref $_ eq 'HASH' } @{ (ref $detail->{'ancestors'} eq 'ARRAY') ? $detail->{'ancestors'} : [] };
+	my @lines;
+	push @lines, 'You are implementing one slice of the JawnOS roadmap.';
+	push @lines, "Job: $jid - $title";
+	push @lines, 'Roadmap path: ' . join(' > ', map { $_->{'title'} // '' } @anc) if @anc;
+	my $body = $_claim_block->($job->{'body'}, 2000);
+	push @lines, "Goal:\n$body" if length $body;
+	my $acc = $_claim_block->($job->{'acceptance'}, 1000);
+	push @lines, "Done when:\n$acc" if length $acc;
+	my @paths = grep { defined && !ref } @{ (ref $job->{'paths'} eq 'ARRAY') ? $job->{'paths'} : [] };
+	push @lines, "Scope paths:\n" . join("\n", map { "- $_" } @paths) if @paths;
+	my @verify = grep { defined && !ref } @{ (ref $job->{'verify'} eq 'ARRAY') ? $job->{'verify'} : [] };
+	push @lines, "Verify:\n" . join("\n", map { "- $_" } @verify) if @verify;
+	push @lines, 'Source: ' . ($job->{'source_ref'} // '') if length($job->{'source_ref'} // '');
+	push @lines, <<'RULES';
+Repo rules:
+- Work in a worktree on a branch from origin/working; never edit the primary checkout.
+- Use the repo locators (where.pl, agent_help.pl, tests_for) and keep the change focused.
+- Add or update the tests that claim the changed paths and run them with perl scripts/tests_for.pl --staged --run.
+- Update every doc, help topic or generated map the change touches in the same commit; run perl scripts/docs_gate.pl --staged.
+- Commit in the worktree, then queue the landing with perl scripts/land_enqueue.pl --trunk working --wait; never push main or testing by hand.
+- Keep replies compact and return only the changed hunk.
+RULES
+	push @lines, "Job board:\n- Take this job before editing: the Coding agent's job verb take with id $jid (or perl scripts/agent_jobs.pl take --id $jid).\n- Complete it after the work lands: the job verb complete with id $jid (or perl scripts/agent_jobs.pl complete --id $jid).";
+	my $text = join("\n\n", @lines);
+	$text = substr($text, 0, 12000) . "\n..." if length($text) > 12000;
+	return $text;
+};
+
+# Keep the coding rail's conversation row when a slice thread starts. The
+# Manager owns the registry; a missing Manager (a bare domain test) never fails.
+my $_claim_registry_note = sub {
+	my ($conversation, $prompt, $opts) = @_;
+	if (ref $opts->{'registry_note'} eq 'CODE') {
+		$opts->{'registry_note'}->($conversation, $prompt);
+		return;
+	}
+	eval { &Manager::agent_registry_note('coding', $conversation, [ { role => 'user', content => $prompt } ]); };
+};
+
+# Build the reviewable prompt for a Roadmap slice. The person may edit it
+# before intelligence_claim_thread_start runs; this never starts a run.
+sub intelligence_claim_prompt {
+	my ($id, %opts) = @_;
+	$id = '' unless defined $id && !ref $id;
+	$id =~ s/^\s+|\s+$//g;
+	return { ok => 0, error => 'job id is required' } unless $id =~ /^\d{1,12}$/;
+	my $detail = ref $opts{'detail'} eq 'HASH' ? $opts{'detail'} : &intelligence_claim_job($id);
+	return { ok => 0, error => ($detail->{'error'} // 'could not read the job') }
+		unless ref $detail eq 'HASH' && $detail->{'ok'};
+	return { ok => 1, id => ($detail->{'id'} // $id), prompt => $_claim_prompt_build->($detail) };
+}
+
+# Start one coding thread for a slice through the existing heal path: resolve
+# the host, copy the source conversation's config, enqueue locally or forward
+# to a peer, then link the job, store the prompt and move it to planning. One
+# live thread per slice: an existing job thread is returned without queueing.
+sub intelligence_claim_thread_start {
+	my ($id, %opts) = @_;
+	$id = '' unless defined $id && !ref $id;
+	$id =~ s/^\s+|\s+$//g;
+	return { ok => 0, error => 'job id is required' } unless $id =~ /^\d{1,12}$/;
+	my $repo = ref $opts{'repo'} eq 'HASH' ? $opts{'repo'} : $_claim_repo->();
+	return { ok => 0, error => 'The job board is not in a git checkout.' } unless $repo;
+	my $detail = ref $opts{'detail'} eq 'HASH' ? $opts{'detail'} : &intelligence_claim_job($id);
+	return { ok => 0, error => ($detail->{'error'} // 'could not read the job') }
+		unless ref $detail eq 'HASH' && $detail->{'ok'};
+	my $job = (ref $detail->{'job'} eq 'HASH') ? $detail->{'job'} : {};
+	my $existing = $job->{'thread'} // '';
+	if (length $existing) {
+		return {
+			ok => 1, id => $id, conversation => $existing,
+			host => ($job->{'host'} // 'local'), existing => 1, queued => 0,
+		};
+	}
+	my $conversation = 'slice-' . $id;
+	$conversation =~ s/[^A-Za-z0-9_-]//g;
+	my $prompt = defined $opts{'prompt'} && length $opts{'prompt'} ? "$opts{'prompt'}" : '';
+	$prompt = $_claim_prompt_build->($detail) unless length $prompt;
+	$prompt =~ s/^\s+|\s+$//g;
+	return { ok => 0, error => 'the prompt is empty' } unless length $prompt;
+	$prompt = substr($prompt, 0, 16000);
+
+	my ($host, $rm, $host_err) = ('local', undef, undef);
+	if (ref $opts{'host_resolve'} eq 'CODE') {
+		($host, $rm, $host_err) = $opts{'host_resolve'}->($conversation, $opts{'host'});
+	}
+	else {
+		($host, $rm, $host_err) = &subs::agent_host_resolve($conversation, undef, $opts{'host'});
+	}
+	return { ok => 0, id => $id, error => $host_err } if defined $host_err && length $host_err;
+	$host = 'local' unless defined $host && length $host;
+
+	if (defined $opts{'source'} && length $opts{'source'} && $opts{'source'} ne $conversation) {
+		my $src = ref $opts{'config_get'} eq 'CODE'
+			? $opts{'config_get'}->($opts{'source'})
+			: &subs::coding_conversation_config($opts{'source'});
+		if (ref $src eq 'HASH') {
+			my %copy = map { $_ => $src->{$_} } grep { defined $src->{$_} } qw(model thinking thinking_level folder host access);
+			if (ref $opts{'config_set'} eq 'CODE') { $opts{'config_set'}->($conversation, \%copy); }
+			else { &subs::coding_conversation_config_set($conversation, \%copy); }
+		}
+	}
+	if (ref $opts{'config'} eq 'HASH' && scalar keys %{ $opts{'config'} }) {
+		if (ref $opts{'config_set'} eq 'CODE') { $opts{'config_set'}->($conversation, $opts{'config'}); }
+		else { &subs::coding_conversation_config_set($conversation, $opts{'config'}); }
+	}
+	my $agent = defined $opts{'agent'} && length $opts{'agent'} ? $opts{'agent'} : 'slice-thread';
+	my ($run, $queued) = ('', 0);
+
+	if ($host ne 'local' && ref $rm eq 'HASH') {
+		my $config = ref $opts{'config_get'} eq 'CODE'
+			? $opts{'config_get'}->($conversation)
+			: &subs::coding_conversation_config($conversation);
+		my %params = (
+			task => $prompt, conversation => $conversation,
+			model => ($config->{'model'} // ''), thinking => ($config->{'thinking'} // ''),
+			thinking_level => ($config->{'thinking_level'} // ''), folder => ($config->{'folder'} // ''),
+		);
+		my $reply = ref $opts{'host_forward'} eq 'CODE'
+			? $opts{'host_forward'}->($host, 'post', '/manager/agent/host/heal', \%params)
+			: &subs::agent_host_forward($host, 'post', '/manager/agent/host/heal', \%params);
+		if (ref $reply eq 'HASH' && !length($reply->{'error'} // '')) {
+			if (ref $opts{'host_set'} eq 'CODE') { $opts{'host_set'}->($conversation, $host); }
+			else { &subs::agent_host_set($conversation, $host); }
+			if (($reply->{'run'} // '') =~ /^[0-9]+$/) {
+				if (ref $opts{'run_set'} eq 'CODE') { $opts{'run_set'}->($reply->{'run'}, $host); }
+				else { &subs::agent_host_run_set($reply->{'run'}, $host); }
+			}
+			$run = $reply->{'run'} // '';
+			$queued = 1;
+			$_claim_registry_note->($conversation, $prompt, \%opts);
+		}
+		else {
+			my $err = ref $reply eq 'HASH' ? ($reply->{'error'} // '') : '';
+			return { ok => 0, id => $id, error => (length $err ? $err : 'the host did not answer') };
+		}
+	}
+	else {
+		my $mine = defined $opts{'signatorial'} ? $opts{'signatorial'} : eval { &subs::agent_host_sig() };
+		$mine = '' unless defined $mine;
+		if (length $mine) {
+			if (ref $opts{'host_set'} eq 'CODE') { $opts{'host_set'}->($conversation, $mine); }
+			else { &subs::agent_host_set($conversation, $mine); }
+		}
+		my $config = ref $opts{'config_get'} eq 'CODE'
+			? $opts{'config_get'}->($conversation)
+			: &subs::coding_conversation_config($conversation);
+		my $model = ref $config eq 'HASH' ? ($config->{'model'} // '') : '';
+		return { ok => 0, id => $id, error => 'No Coding model is set (Configure -> Platform).' }
+			unless length $model;
+		if (ref $opts{'enqueue'} eq 'CODE') {
+			$run = $opts{'enqueue'}->($prompt, $conversation);
+			$queued = 1;
+		}
+		else {
+			$run = eval { &subs::coding_run_enqueue($prompt, $conversation, undef, '') };
+			if (!$run) {
+				my $why = $@ || 'the coding queue could not be written';
+				$why =~ s/\s+/ /g;
+				return { ok => 0, id => $id, error => 'Could not queue the run: ' . $why };
+			}
+			$queued = 1;
+		}
+		$_claim_registry_note->($conversation, $prompt, \%opts);
+	}
+
+	my @warnings;
+	my ($lrc, $lout, $lerr) = $_job_exec->($repo, 'link', '--id', $id, '--thread', $conversation, '--host', $host, '--json');
+	my $lans = eval { decode_json($lout) };
+	if ($lrc != 0 || ref $lans ne 'HASH' || !$lans->{'ok'}) {
+		$lerr =~ s/\s+$// if defined $lerr;
+		push @warnings, 'could not link the job: ' . (length($lerr // '') ? $lerr : (length($lout // '') ? $lout : "exit $lrc"));
+	}
+	my (undef, $uout, $uerr) = $_job_exec->($repo, 'update', '--id', $id, '--prompt', $prompt, '--json');
+	my $uans = eval { decode_json($uout) };
+	push @warnings, 'could not store the prompt' if ref $uans ne 'HASH' || !$uans->{'ok'};
+	my $status = lc($job->{'status'} // 'open');
+	if ($status ne 'done') {
+		my ($src, $sout, $serr) = $_job_exec->($repo, 'status', '--id', $id, '--status', 'planning', '--agent', $agent, '--json');
+		my $sans = eval { decode_json($sout) };
+		push @warnings, 'could not move the job to planning' if $src != 0 || ref $sans ne 'HASH' || !$sans->{'ok'};
+	}
+	return {
+		ok => 1, id => $id, conversation => $conversation, host => $host,
+		run => $run, queued => $queued,
+		(@warnings ? (warning => join('; ', @warnings)) : ()),
+	};
+}
+
 # A house-side thumb on a job: up or down (none clears it). The job board stays
 # the owner of the file and lock; this only runs its vote command.
 sub intelligence_claim_job_vote {
