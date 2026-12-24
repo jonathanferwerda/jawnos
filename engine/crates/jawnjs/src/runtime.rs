@@ -51,6 +51,7 @@ pub struct UserFn {
     params: Vec<String>,
     body: Vec<Stmt>,
     env: Rc<RefCell<Env>>,
+    arrow: bool,
 }
 
 /// A native built-in or host callback. Receives the runtime, arguments, the
@@ -736,6 +737,35 @@ impl Runtime {
         }
     }
 
+    fn bind_pattern(
+        &mut self,
+        pattern: &Pattern,
+        value: Value,
+        env: &Rc<RefCell<Env>>,
+    ) -> Result<(), Signal> {
+        match pattern {
+            Pattern::Ident(name) => {
+                env.borrow_mut().vars.insert(name.clone(), value);
+                Ok(())
+            }
+            Pattern::Array(items) => {
+                let values = self.for_each_values(&value)?;
+                for (index, item) in items.iter().enumerate() {
+                    let item_value = values.get(index).cloned().unwrap_or(Value::Undefined);
+                    self.bind_pattern(item, item_value, env)?;
+                }
+                Ok(())
+            }
+            Pattern::Object(entries) => {
+                for (key, item) in entries {
+                    let member = self.read_member(value.clone(), key)?;
+                    self.bind_pattern(item, member, env)?;
+                }
+                Ok(())
+            }
+        }
+    }
+
     fn exec_stmts(
         &mut self,
         stmts: &[Stmt],
@@ -748,6 +778,7 @@ impl Runtime {
                     params: params.clone(),
                     body: body.clone(),
                     env: env.clone(),
+                    arrow: false,
                 };
                 let id = self.alloc(ObjKind::Function {
                     f: Func::User(user),
@@ -909,7 +940,7 @@ impl Runtime {
                 };
                 for item in items {
                     self.tick()?;
-                    env.borrow_mut().vars.insert(target.clone(), item);
+                    self.bind_pattern(target, item, &env)?;
                     match self.exec_stmt(body, env.clone()) {
                         Ok(_) => {}
                         Err(Signal::Break) => break,
@@ -917,6 +948,15 @@ impl Runtime {
                         Err(other) => return Err(other),
                     }
                 }
+                Ok(Value::Undefined)
+            }
+            Stmt::Destructure {
+                kind: _,
+                pattern,
+                init,
+            } => {
+                let value = self.eval_expr(init, &env)?;
+                self.bind_pattern(pattern, value, &env)?;
                 Ok(Value::Undefined)
             }
             Stmt::Break => Err(Signal::Break),
@@ -996,10 +1036,17 @@ impl Runtime {
             }
             Expr::Ident(name) => Ok(self.lookup_ident(env, name)),
             Expr::This => Ok(self.lookup_ident(env, "this")),
+            Expr::Spread(inner) => self.eval_expr(inner, env),
             Expr::Array(items) => {
                 let mut values = Vec::with_capacity(items.len());
                 for item in items {
-                    values.push(self.eval_expr(item, env)?);
+                    match item {
+                        Expr::Spread(inner) => {
+                            let value = self.eval_expr(inner, env)?;
+                            values.extend(self.for_each_values(&value)?);
+                        }
+                        other => values.push(self.eval_expr(other, env)?),
+                    }
                 }
                 let id = self.alloc(ObjKind::Array(values));
                 Ok(Value::Obj(id))
@@ -1032,6 +1079,20 @@ impl Runtime {
                                     .set = Some(fid);
                             }
                         }
+                        ObjectEntry::Spread(expr) => {
+                            let source = self.eval_expr(expr, env)?;
+                            if let Value::Obj(source_id) = source {
+                                let keys = object_key_list(self, source_id, false);
+                                for key in keys {
+                                    let value =
+                                        self.read_member(Value::Obj(source_id), &key)?;
+                                    self.heap[id.0]
+                                        .borrow_mut()
+                                        .props
+                                        .insert(key, value);
+                                }
+                            }
+                        }
                     }
                 }
                 Ok(Value::Obj(id))
@@ -1041,6 +1102,24 @@ impl Runtime {
                     params: params.clone(),
                     body: body.clone(),
                     env: env.clone(),
+                    arrow: false,
+                };
+                let id = self.alloc(ObjKind::Function {
+                    f: Func::User(user),
+                    name: None,
+                });
+                Ok(Value::Obj(id))
+            }
+            Expr::Arrow { params, body } => {
+                let body = match body {
+                    ArrowBody::Block(stmts) => stmts.clone(),
+                    ArrowBody::Expr(expr) => vec![Stmt::Return(Some((**expr).clone()))],
+                };
+                let user = UserFn {
+                    params: params.clone(),
+                    body,
+                    env: env.clone(),
+                    arrow: true,
                 };
                 let id = self.alloc(ObjKind::Function {
                     f: Func::User(user),
@@ -1393,6 +1472,24 @@ impl Runtime {
         }
     }
 
+    fn eval_args(
+        &mut self,
+        args: &[Expr],
+        env: &Rc<RefCell<Env>>,
+    ) -> Result<Vec<Value>, Signal> {
+        let mut values = Vec::with_capacity(args.len());
+        for arg in args {
+            match arg {
+                Expr::Spread(inner) => {
+                    let value = self.eval_expr(inner, env)?;
+                    values.extend(self.for_each_values(&value)?);
+                }
+                other => values.push(self.eval_expr(other, env)?),
+            }
+        }
+        Ok(values)
+    }
+
     fn eval_call(
         &mut self,
         callee: &Expr,
@@ -1404,10 +1501,7 @@ impl Runtime {
         if let Expr::Member { object, prop } = callee {
             let receiver = self.eval_expr(object, env)?;
             let key = self.member_key(prop, env)?;
-            let mut values = Vec::with_capacity(args.len());
-            for arg in args {
-                values.push(self.eval_expr(arg, env)?);
-            }
+            let values = self.eval_args(args, env)?;
 
             if let Value::Obj(id) = receiver {
                 let own = self.read_member(Value::Obj(id), &key)?;
@@ -1436,10 +1530,7 @@ impl Runtime {
         }
 
         let func = self.eval_expr(callee, env)?;
-        let mut values = Vec::with_capacity(args.len());
-        for arg in args {
-            values.push(self.eval_expr(arg, env)?);
-        }
+        let values = self.eval_args(args, env)?;
         let this = Value::Obj(self.global_obj);
         self.call_value(func, this, &values, is_new)
     }
@@ -1484,11 +1575,13 @@ impl Runtime {
                     return Err(Signal::fatal("call stack budget exceeded"));
                 }
                 let call_env = Self::child_env(user.env.clone());
-                let arguments = Value::Obj(self.alloc(ObjKind::Array(args.to_vec())));
-                call_env
-                    .borrow_mut()
-                    .vars
-                    .insert("arguments".to_string(), arguments);
+                if !user.arrow {
+                    let arguments = Value::Obj(self.alloc(ObjKind::Array(args.to_vec())));
+                    call_env
+                        .borrow_mut()
+                        .vars
+                        .insert("arguments".to_string(), arguments);
+                }
                 for (index, param) in user.params.iter().enumerate() {
                     let value = args.get(index).cloned().unwrap_or(Value::Undefined);
                     call_env.borrow_mut().vars.insert(param.clone(), value);
@@ -1506,10 +1599,13 @@ impl Runtime {
                     this
                 };
                 // `this` is exposed as an identifier binding for user methods.
-                call_env
-                    .borrow_mut()
-                    .vars
-                    .insert("this".to_string(), this_value.clone());
+                // Arrows keep the defining environment's `this` binding.
+                if !user.arrow {
+                    call_env
+                        .borrow_mut()
+                        .vars
+                        .insert("this".to_string(), this_value.clone());
+                }
 
                 let result = self.exec_stmts(&user.body, call_env);
                 self.call_depth = self.call_depth.saturating_sub(1);
@@ -2842,6 +2938,7 @@ fn function_constructor(
         params,
         body: program.body,
         env: rt.global_env.clone(),
+        arrow: false,
     };
     let id = rt.alloc(ObjKind::Function {
         f: Func::User(user),
@@ -4487,6 +4584,90 @@ mod tests {
         assert_eq!(
             rt.take_unhandled_rejections(),
             vec!["caught".to_string()]
+        );
+    }
+
+    #[test]
+    fn arrow_functions_parse_expressions_blocks_and_lexical_this() {
+        let mut rt = Runtime::new();
+        assert_eq!(
+            rt.eval("var add = (a, b) => a + b; add(2, 3)").unwrap(),
+            Value::Num(5.0)
+        );
+        assert_eq!(
+            rt.eval("var square = x => x * x; square(4)").unwrap(),
+            Value::Num(16.0)
+        );
+        assert_eq!(
+            rt.eval("var zero = () => 7; zero()").unwrap(),
+            Value::Num(7.0)
+        );
+        rt.eval("var block = (n) => { var t = n * 2; return t + 1; };")
+            .unwrap();
+        assert_eq!(rt.eval("block(3)").unwrap(), Value::Num(7.0));
+        rt.eval("var box = { v: 10, f: function () { var g = () => this.v + 1; return g(); } };")
+            .unwrap();
+        assert_eq!(rt.eval("box.f()").unwrap(), Value::Num(11.0));
+        rt.eval("var outer = function () { var inner = () => arguments[0]; return inner('ignored'); };")
+            .unwrap();
+        assert_eq!(
+            rt.eval("outer('arg')").unwrap(),
+            Value::Str("arg".to_string())
+        );
+        rt.eval("var obj = { v: 2, f: function () { return (function () { return this.v; }).call({ v: 9 }); } };")
+            .unwrap();
+        assert_eq!(rt.eval("obj.f()").unwrap(), Value::Num(9.0));
+    }
+
+    #[test]
+    fn destructuring_binds_arrays_objects_and_loop_targets() {
+        let mut rt = Runtime::new();
+        rt.eval("var [a, b] = [1, 2];").unwrap();
+        assert_eq!(rt.eval("a + b").unwrap(), Value::Num(3.0));
+        rt.eval("var { x, y: z } = { x: 4, y: 5 };").unwrap();
+        assert_eq!(rt.eval("x * z").unwrap(), Value::Num(20.0));
+        rt.eval("var [{ n }] = [{ n: 9 }];").unwrap();
+        assert_eq!(rt.eval("n").unwrap(), Value::Num(9.0));
+        rt.eval("var out = ''; for (const [k, v] of new Map([['a', 1], ['b', 2]])) { out += k + v; }")
+            .unwrap();
+        assert_eq!(rt.eval("out").unwrap(), Value::Str("a1b2".to_string()));
+        rt.eval("let { missing } = {};").unwrap();
+        assert_eq!(
+            rt.eval("typeof missing").unwrap(),
+            Value::Str("undefined".to_string())
+        );
+    }
+
+    #[test]
+    fn spread_expands_call_args_arrays_and_objects() {
+        let mut rt = Runtime::new();
+        assert_eq!(
+            rt.eval("var add = (a, b, c) => a + b + c; add(...[1, 2, 3])")
+                .unwrap(),
+            Value::Num(6.0)
+        );
+        assert_eq!(
+            rt.eval("var xs = [1, 2]; var ys = [0, ...xs, 3]; ys.join(',')")
+                .unwrap(),
+            Value::Str("0,1,2,3".to_string())
+        );
+        assert_eq!(
+            rt.eval("var base = { a: 1, b: 2 }; var copy = { ...base, b: 9, c: 3 }; copy.a + copy.b + copy.c")
+                .unwrap(),
+            Value::Num(13.0)
+        );
+        assert_eq!(
+            rt.eval("var chars = [...'ab']; chars.join('-')").unwrap(),
+            Value::Str("a-b".to_string())
+        );
+        assert_eq!(
+            rt.eval("var set = new Set([4, 5]); Math.max(...set)").unwrap(),
+            Value::Num(5.0)
+        );
+        assert_eq!(
+            rt.eval("var g = { get n() { return 7; } }; ({ ...g }).n")
+                .unwrap(),
+            Value::Num(7.0)
         );
     }
 }

@@ -282,6 +282,13 @@ impl Parser {
             VarKind::Const
         };
         let mut decls = Vec::new();
+        if self.at_punct("[") || self.at_punct("{") {
+            let pattern = self.parse_pattern()?;
+            self.expect_punct("=")?;
+            let init = self.parse_assignment()?;
+            self.skip_semicolon();
+            return Ok(Stmt::Destructure { kind, pattern, init });
+        }
         loop {
             let name = self.expect_ident()?;
             let init = if self.eat_punct("=") {
@@ -296,6 +303,38 @@ impl Parser {
         }
         self.skip_semicolon();
         Ok(Stmt::Var(kind, decls))
+    }
+
+    fn parse_pattern(&mut self) -> Result<Pattern, JsError> {
+        if self.eat_punct("[") {
+            let mut items = Vec::new();
+            while !self.at_punct("]") {
+                items.push(self.parse_pattern()?);
+                if !self.eat_punct(",") {
+                    break;
+                }
+            }
+            self.expect_punct("]")?;
+            Ok(Pattern::Array(items))
+        } else if self.eat_punct("{") {
+            let mut entries = Vec::new();
+            while !self.at_punct("}") {
+                let key = self.property_name()?;
+                let pattern = if self.eat_punct(":") {
+                    self.parse_pattern()?
+                } else {
+                    Pattern::Ident(key.clone())
+                };
+                entries.push((key, pattern));
+                if !self.eat_punct(",") {
+                    break;
+                }
+            }
+            self.expect_punct("}")?;
+            Ok(Pattern::Object(entries))
+        } else {
+            Ok(Pattern::Ident(self.expect_ident()?))
+        }
     }
 
     fn parse_function_decl(&mut self) -> Result<Stmt, JsError> {
@@ -406,14 +445,13 @@ impl Parser {
         } else {
             None
         };
-        let target = match self.peek() {
-            Tok::Ident(name) => name.clone(),
-            _ => {
+        let target = match self.parse_pattern() {
+            Ok(pattern) => pattern,
+            Err(_) => {
                 self.pos = saved;
                 return Ok(None);
             }
         };
-        self.bump();
         let kind = if self.at_kw(Kw::In) {
             self.bump();
             ForEachKind::In
@@ -940,13 +978,53 @@ impl Parser {
         self.expect_punct("(")?;
         let mut args = Vec::new();
         while !self.at_punct(")") {
-            args.push(self.parse_assignment()?);
+            if self.eat_punct("...") {
+                args.push(Expr::Spread(Box::new(self.parse_assignment()?)));
+            } else {
+                args.push(self.parse_assignment()?);
+            }
             if !self.eat_punct(",") {
                 break;
             }
         }
         self.expect_punct(")")?;
         Ok(args)
+    }
+
+    /// Lookahead for a parenthesized arrow parameter list followed by `=>`.
+    fn arrow_params_ahead(&self) -> bool {
+        let mut index = self.pos;
+        if !matches!(self.tokens.get(index), Some(Tok::Punct(p)) if p == "(") {
+            return false;
+        }
+        index += 1;
+        if matches!(self.tokens.get(index), Some(Tok::Punct(p)) if p == ")") {
+            index += 1;
+        } else {
+            loop {
+                if !matches!(self.tokens.get(index), Some(Tok::Ident(_))) {
+                    return false;
+                }
+                index += 1;
+                match self.tokens.get(index) {
+                    Some(Tok::Punct(p)) if p == "," => index += 1,
+                    Some(Tok::Punct(p)) if p == ")" => {
+                        index += 1;
+                        break;
+                    }
+                    _ => return false,
+                }
+            }
+        }
+        matches!(self.tokens.get(index), Some(Tok::Punct(p)) if p == "=>")
+    }
+
+    fn parse_arrow_body(&mut self) -> Result<ArrowBody, JsError> {
+        if self.at_punct("{") {
+            Ok(ArrowBody::Block(self.parse_block_body()?))
+        } else {
+            Ok(ArrowBody::Expr(Box::new(self.parse_assignment()?)))
+        }
     }
 
     fn parse_primary(&mut self) -> Result<Expr, JsError> {
@@ -1009,9 +1087,30 @@ impl Parser {
             }
             Tok::Ident(name) => {
                 self.bump();
+                if self.eat_punct("=>") {
+                    let body = self.parse_arrow_body()?;
+                    return Ok(Expr::Arrow {
+                        params: vec![name],
+                        body,
+                    });
+                }
                 Ok(Expr::Ident(name))
             }
             Tok::Punct(p) if p == "(" => {
+                if self.arrow_params_ahead() {
+                    self.bump();
+                    let mut params = Vec::new();
+                    while !self.at_punct(")") {
+                        params.push(self.expect_ident()?);
+                        if !self.eat_punct(",") {
+                            break;
+                        }
+                    }
+                    self.expect_punct(")")?;
+                    self.expect_punct("=>")?;
+                    let body = self.parse_arrow_body()?;
+                    return Ok(Expr::Arrow { params, body });
+                }
                 self.bump();
                 if self.at_punct("{") {
                     let object = self.parse_object()?;
@@ -1044,6 +1143,13 @@ impl Parser {
         self.expect_punct("[")?;
         let mut items = Vec::new();
         while !self.at_punct("]") {
+            if self.eat_punct("...") {
+                items.push(Expr::Spread(Box::new(self.parse_assignment()?)));
+                if !self.eat_punct(",") {
+                    break;
+                }
+                continue;
+            }
             if self.eat_punct(",") {
                 items.push(Expr::Lit(Lit::Null));
                 continue;
@@ -1061,6 +1167,13 @@ impl Parser {
         self.expect_punct("{")?;
         let mut entries = Vec::new();
         while !self.at_punct("}") {
+            if self.eat_punct("...") {
+                entries.push(ObjectEntry::Spread(self.parse_assignment()?));
+                if !self.eat_punct(",") {
+                    break;
+                }
+                continue;
+            }
             // `get name() {}` / `set name(v) {}`: the accessor keyword is only
             // an accessor when a property name and `(` follow (so `{ get: 1 }`
             // and a method named `get` still parse as ordinary members).

@@ -1664,3 +1664,40 @@ and `src/layout_api.rs` reports `clip`. Tests: the crate's `parses_overflow`,
   `promise_constructor_chains_and_combinators`,
   `jawnjs_promise_constructor_and_combinators_cross_the_seam` and
   `t/2147-jawn-web-a4-five-slices-3.t`.
+
+## 29. A4/A7 next five slices landed 2026-12-24
+
+- **A4.6 jawnjs arrow functions landed 2026-12-24:** `Expr::Arrow` with an
+  expression or block body parses as `x => ...`, `(a, b) => ...` and
+  `() => ...` (lookahead distinguishes arrow parameters from parenthesized
+  expressions); `UserFn` carries `arrow` so arrows keep the defining
+  environment's `this` and `arguments` bindings. Tests:
+  `arrow_functions_parse_expressions_blocks_and_lexical_this` and
+  `t/2150-jawn-web-five-slices-5.t`.
+- **A4.6 jawnjs destructuring landed 2026-12-24:** `Pattern` parses array and
+  object binding patterns (nested, with `{ key: local }` aliases) for
+  `var`/`let`/`const` declarations and `for...in`/`for...of` loop targets, and
+  `bind_pattern` binds array elements, object properties and loop values
+  recursively. Tests: `destructuring_binds_arrays_objects_and_loop_targets` and
+  `t/2150-jawn-web-five-slices-5.t`.
+- **A4.6 jawnjs spread expansion landed 2026-12-24:** `Expr::Spread` and
+  `ObjectEntry::Spread` expand iterable values in call arguments and array
+  literals and copy own enumerable properties (invoking getters) in object
+  literals. Tests: `spread_expands_call_args_arrays_and_objects` and
+  `t/2150-jawn-web-five-slices-5.t`.
+- **A7 canvas image data (`getImageData`/`putImageData`) landed 2026-12-24:**
+  `Canvas::image_region`/`put_image_region`, `Canvas2D::get_image_data`/
+  `put_image_data` (regions outside the canvas are transparent; `put` ignores
+  clip and transform) plus `__jawn_canvas_get_image_data`/
+  `__jawn_canvas_put_image_data` host functions and shim `getImageData`/
+  `putImageData`. Tests: `canvas_image_data_reads_and_replaces_regions`,
+  `canvas_image_data_host_functions_cross_the_seam` and
+  `t/2150-jawn-web-five-slices-5.t`.
+- **A7 canvas text stroke and ellipse landed 2026-12-24:**
+  `Canvas2D::stroke_text` outlines a glyph mask with the stroke style, and
+  `Canvas2D::ellipse` appends a rotated elliptical arc to the current path,
+  with `__jawn_canvas_stroke_text`/`__jawn_canvas_ellipse` host functions and
+  shim `strokeText`/`ellipse`. Tests:
+  `canvas_stroke_text_and_ellipse_draw_outlines_and_ovals`,
+  `canvas_stroke_text_and_ellipse_host_functions_cross_the_seam` and
+  `t/2150-jawn-web-five-slices-5.t`.

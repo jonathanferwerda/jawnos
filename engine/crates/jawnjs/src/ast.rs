@@ -30,6 +30,7 @@ pub enum ObjectEntry {
     Property(String, Expr),
     Getter(String, Expr),
     Setter(String, Expr),
+    Spread(Expr),
 }
 
 /// A member access property: `obj.foo` or `obj[expr]`.
@@ -97,6 +98,21 @@ pub enum AssignOp {
 }
 
 /// `++`/`--` update operators.
+/// A binding pattern for destructuring declarations and loops.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Pattern {
+    Ident(String),
+    Array(Vec<Pattern>),
+    Object(Vec<(String, Pattern)>),
+}
+
+/// The body of an arrow function: a single expression or a block.
+#[derive(Debug, Clone, PartialEq)]
+pub enum ArrowBody {
+    Expr(Box<Expr>),
+    Block(Vec<Stmt>),
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum UpdateOp {
     Increment,
@@ -113,10 +129,15 @@ pub enum Expr {
     This,
     Array(Vec<Expr>),
     Object(Vec<ObjectEntry>),
+    Spread(Box<Expr>),
     Function {
         name: Option<String>,
         params: Vec<String>,
         body: Vec<Stmt>,
+    },
+    Arrow {
+        params: Vec<String>,
+        body: ArrowBody,
     },
     Call {
         callee: Box<Expr>,
@@ -225,9 +246,14 @@ pub enum Stmt {
     ForEach {
         kind: ForEachKind,
         decl: Option<VarKind>,
-        target: String,
+        target: Pattern,
         iterable: Expr,
         body: Box<Stmt>,
+    },
+    Destructure {
+        kind: VarKind,
+        pattern: Pattern,
+        init: Expr,
     },
     Break,
     Continue,

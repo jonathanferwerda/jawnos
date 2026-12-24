@@ -103,6 +103,61 @@ impl Canvas {
         Node::image(bounds, self.image_data())
     }
 
+    /// Read a rectangular pixel region (`getImageData`); pixels outside the
+    /// canvas are transparent.
+    pub fn image_region(&self, x: i32, y: i32, width: i32, height: i32) -> ImageData {
+        let width = width.clamp(0, 4096) as u32;
+        let height = height.clamp(0, 4096) as u32;
+        let mut pixels = Vec::with_capacity((width * height) as usize);
+        for row in 0..height as i32 {
+            for column in 0..width as i32 {
+                let px = x + column;
+                let py = y + row;
+                let color = if px >= 0 && py >= 0 {
+                    self.pixel(px as u32, py as u32).unwrap_or(Color::TRANSPARENT)
+                } else {
+                    Color::TRANSPARENT
+                };
+                pixels.push(color);
+            }
+        }
+        ImageData {
+            width,
+            height,
+            pixels,
+        }
+    }
+
+    /// Replace a rectangular pixel region (`putImageData`), ignoring the clip
+    /// and transform and clipped only to the canvas bounds.
+    pub fn put_image_region(
+        &mut self,
+        x: i32,
+        y: i32,
+        width: u32,
+        height: u32,
+        pixels: &[Color],
+    ) {
+        for row in 0..height {
+            for column in 0..width {
+                let source = (row * width + column) as usize;
+                let Some(color) = pixels.get(source) else {
+                    return;
+                };
+                let px = x + column as i32;
+                let py = y + row as i32;
+                if px < 0 || py < 0 || px as u32 >= self.width || py as u32 >= self.height {
+                    continue;
+                }
+                let index = ((py as u32 * self.width + px as u32) * 4) as usize;
+                self.pixels[index] = color.r;
+                self.pixels[index + 1] = color.g;
+                self.pixels[index + 2] = color.b;
+                self.pixels[index + 3] = color.a;
+            }
+        }
+    }
+
     /// Clear a rectangle to transparent (`clearRect`).
     pub fn clear_rect(&mut self, x: i32, y: i32, width: i32, height: i32) {
         if width <= 0 || height <= 0 {
@@ -812,16 +867,14 @@ impl Canvas2D {
         text_size_styled(text, &self.text_style()).0
     }
 
-    /// `fillText`: paint `text` with the current fill style, alignment,
-    /// baseline and transform.
-    pub fn fill_text(&mut self, text: &str, x: i32, y: i32) {
+    fn text_origin(&self, text: &str, x: i32, y: i32) -> Option<(TextStyle, i32, i32, i32, i32)> {
         if text.is_empty() {
-            return;
+            return None;
         }
         let style = self.text_style();
         let (width, height) = text_size_styled(text, &style);
         if width <= 0 || height <= 0 {
-            return;
+            return None;
         }
         let origin_x = match self.text_align.as_str() {
             "center" => x - width / 2,
@@ -834,15 +887,78 @@ impl Canvas2D {
             _ => y - height,
         };
         let (dx, dy) = self.transform.apply(origin_x as f64, origin_y as f64);
-        let bounds = Rect::new(
+        Some((
+            style,
             dx.round().clamp(i32::MIN as f64, i32::MAX as f64) as i32,
             dy.round().clamp(i32::MIN as f64, i32::MAX as f64) as i32,
-            width.max(1),
-            height.max(1),
-        );
+            width,
+            height,
+        ))
+    }
+
+    /// `fillText`: paint `text` with the current fill style, alignment,
+    /// baseline and transform.
+    pub fn fill_text(&mut self, text: &str, x: i32, y: i32) {
+        let Some((style, left, top, width, height)) = self.text_origin(text, x, y) else {
+            return;
+        };
+        let bounds = Rect::new(left, top, width.max(1), height.max(1));
         let color = self.applied(self.fill_style);
         self.apply_clip();
         draw_text_styled(&mut self.canvas, bounds, text, &style, color);
+    }
+
+    /// `strokeText`: outline `text` with the current stroke style.
+    pub fn stroke_text(&mut self, text: &str, x: i32, y: i32) {
+        let Some((style, left, top, width, height)) = self.text_origin(text, x, y) else {
+            return;
+        };
+        let mut mask = Canvas::new(width as u32, height as u32);
+        draw_text_styled(
+            &mut mask,
+            Rect::new(0, 0, width, height),
+            text,
+            &style,
+            Color::WHITE,
+        );
+        let color = self.applied(self.stroke_style);
+        if color.a == 0 {
+            return;
+        }
+        self.apply_clip();
+        let filled = |px: i32, py: i32| -> bool {
+            if px < 0 || py < 0 || px >= width || py >= height {
+                return false;
+            }
+            mask.pixel(px as u32, py as u32)
+                .map(|pixel| pixel.a > 0)
+                .unwrap_or(false)
+        };
+        for py in 0..height {
+            for px in 0..width {
+                if !filled(px, py) {
+                    continue;
+                }
+                let boundary = !filled(px - 1, py)
+                    || !filled(px + 1, py)
+                    || !filled(px, py - 1)
+                    || !filled(px, py + 1);
+                if boundary {
+                    self.canvas.fill_rect(left + px, top + py, 1, 1, color);
+                }
+            }
+        }
+    }
+
+    /// `getImageData`: read a rectangular RGBA region.
+    pub fn get_image_data(&self, x: i32, y: i32, width: i32, height: i32) -> ImageData {
+        self.canvas.image_region(x, y, width, height)
+    }
+
+    /// `putImageData`: replace a rectangular pixel region.
+    pub fn put_image_data(&mut self, x: i32, y: i32, image: &ImageData) {
+        self.canvas
+            .put_image_region(x, y, image.width, image.height, &image.pixels);
     }
 
     /// The current transform as `[a, b, c, d, e, f]`.
@@ -1226,6 +1342,69 @@ impl Canvas2D {
         }
     }
 
+    /// Append an elliptical arc (optionally rotated), connecting from the
+    /// current point like `arc`.
+    pub fn ellipse(
+        &mut self,
+        cx: f64,
+        cy: f64,
+        rx: f64,
+        ry: f64,
+        rotation: f64,
+        start_angle: f64,
+        end_angle: f64,
+        anticlockwise: bool,
+    ) {
+        if !cx.is_finite()
+            || !cy.is_finite()
+            || !rx.is_finite()
+            || !ry.is_finite()
+            || !rotation.is_finite()
+            || !start_angle.is_finite()
+            || !end_angle.is_finite()
+            || rx <= 0.0
+            || ry <= 0.0
+        {
+            return;
+        }
+        let tau = std::f64::consts::TAU;
+        let mut delta = end_angle - start_angle;
+        if delta.abs() < 1e-9 {
+            delta = if anticlockwise { -tau } else { tau };
+        } else if anticlockwise {
+            while delta > 0.0 {
+                delta -= tau;
+            }
+        } else {
+            while delta < 0.0 {
+                delta += tau;
+            }
+        }
+        let transform = self.transform;
+        let point = |angle: f64| {
+            let local_x = rx * angle.cos();
+            let local_y = ry * angle.sin();
+            let x = cx + local_x * rotation.cos() - local_y * rotation.sin();
+            let y = cy + local_x * rotation.sin() + local_y * rotation.cos();
+            transform.apply(x, y)
+        };
+        let (start_x, start_y) = point(start_angle);
+        let start_x = start_x.round() as i32;
+        let start_y = start_y.round() as i32;
+        if self.current_point().is_none() {
+            self.push_move_device(start_x, start_y);
+        } else {
+            self.push_line_device(start_x, start_y);
+        }
+        let segments = ((delta.abs() / (std::f64::consts::PI / 24.0)).ceil() as usize)
+            .clamp(2, 256);
+        for step in 1..=segments {
+            let angle = start_angle + delta * step as f64 / segments as f64;
+            let (px, py) = point(angle);
+            self.push_line_device(px.round() as i32, py.round() as i32);
+        }
+    }
+
     /// Fill the current path (open subpaths close implicitly).
     pub fn fill(&mut self) {
         self.apply_clip();
@@ -1506,12 +1685,81 @@ impl CanvasHub {
         )?;
         let hub = self.clone();
         runtime.define_host_function(
+            "__jawn_canvas_stroke_text",
+            Box::new(move |args| {
+                let id = id_arg(args.first())?;
+                let text = string_arg(args.get(1), "canvas strokeText text")?;
+                let x = i32_arg(args.get(2), "canvas strokeText x")?;
+                let y = i32_arg(args.get(3), "canvas strokeText y")?;
+                hub.with_context(id, |ctx| ctx.stroke_text(&text, x, y))?;
+                Ok(JsValue::Undefined)
+            }),
+        )?;
+        let hub = self.clone();
+        runtime.define_host_function(
             "__jawn_canvas_measure_text",
             Box::new(move |args| {
                 let id = id_arg(args.first())?;
                 let text = string_arg(args.get(1), "canvas measureText text")?;
                 let width = hub.with_context(id, |ctx| ctx.measure_text(&text))?;
                 Ok(JsValue::Number(width as f64))
+            }),
+        )?;
+        let hub = self.clone();
+        runtime.define_host_function(
+            "__jawn_canvas_get_image_data",
+            Box::new(move |args| {
+                let id = id_arg(args.first())?;
+                let x = i32_arg(args.get(1), "canvas getImageData x")?;
+                let y = i32_arg(args.get(2), "canvas getImageData y")?;
+                let width = i32_arg(args.get(3), "canvas getImageData width")?;
+                let height = i32_arg(args.get(4), "canvas getImageData height")?;
+                let image = hub.with_context(id, |ctx| ctx.get_image_data(x, y, width, height))?;
+                let mut out = format!("{},{}", image.width, image.height);
+                for pixel in &image.pixels {
+                    out.push_str(&format!(",{},{},{},{}", pixel.r, pixel.g, pixel.b, pixel.a));
+                }
+                Ok(JsValue::String(out))
+            }),
+        )?;
+        let hub = self.clone();
+        runtime.define_host_function(
+            "__jawn_canvas_put_image_data",
+            Box::new(move |args| {
+                let id = id_arg(args.first())?;
+                let x = i32_arg(args.get(1), "canvas putImageData x")?;
+                let y = i32_arg(args.get(2), "canvas putImageData y")?;
+                let width = i32_arg(args.get(3), "canvas putImageData width")?.clamp(0, 4096) as u32;
+                let height = i32_arg(args.get(4), "canvas putImageData height")?.clamp(0, 4096) as u32;
+                let raw = string_arg(args.get(5), "canvas image data")?;
+                let mut bytes = Vec::new();
+                if !raw.trim().is_empty() {
+                    for part in raw.split(',') {
+                        let value: i32 = part.trim().parse().map_err(|_| {
+                            JsError::new(format!("bad canvas image byte {part:?}"))
+                        })?;
+                        if !(0..=255).contains(&value) {
+                            return Err(JsError::new(format!("canvas image byte out of range {value}")));
+                        }
+                        bytes.push(value as u8);
+                    }
+                }
+                let needed = (width * height * 4) as usize;
+                if bytes.len() < needed {
+                    return Err(JsError::new("canvas image data is too short"));
+                }
+                let pixels: Vec<Color> = bytes
+                    .chunks_exact(4)
+                    .take((width * height) as usize)
+                    .map(|chunk| Color::rgba(chunk[0], chunk[1], chunk[2], chunk[3]))
+                    .collect();
+                let image = ImageData {
+                    width,
+                    height,
+                    pixels,
+                };
+                hub.with_context(id, |ctx| ctx.put_image_data(x, y, &image))?;
+                Ok(JsValue::Undefined)
             }),
         )?;
         let hub = self.clone();
@@ -1740,6 +1988,25 @@ impl CanvasHub {
         )?;
         let hub = self.clone();
         runtime.define_host_function(
+            "__jawn_canvas_ellipse",
+            Box::new(move |args| {
+                let id = id_arg(args.first())?;
+                let cx = number_arg(args.get(1), "canvas ellipse cx")?;
+                let cy = number_arg(args.get(2), "canvas ellipse cy")?;
+                let rx = number_arg(args.get(3), "canvas ellipse rx")?;
+                let ry = number_arg(args.get(4), "canvas ellipse ry")?;
+                let rotation = number_arg(args.get(5), "canvas ellipse rotation")?;
+                let start = number_arg(args.get(6), "canvas ellipse start")?;
+                let end = number_arg(args.get(7), "canvas ellipse end")?;
+                let anticlockwise = args.get(8).and_then(JsValue::as_bool).unwrap_or(false);
+                hub.with_context(id, |ctx| {
+                    ctx.ellipse(cx, cy, rx, ry, rotation, start, end, anticlockwise)
+                })?;
+                Ok(JsValue::Undefined)
+            }),
+        )?;
+        let hub = self.clone();
+        runtime.define_host_function(
             "__jawn_canvas_fill_linear_gradient",
             Box::new(move |args| {
                 let id = id_arg(args.first())?;
@@ -1913,8 +2180,33 @@ pub const JAWNOS_CANVAS_SHIM_JS: &str = r##"
       fillText: function (text, x, y) {
         __jawn_canvas_fill_text(this._id, String(text), Number(x), Number(y));
       },
+      strokeText: function (text, x, y) {
+        __jawn_canvas_stroke_text(this._id, String(text), Number(x), Number(y));
+      },
       measureText: function (text) {
         return { width: Number(__jawn_canvas_measure_text(this._id, String(text))) };
+      },
+      getImageData: function (x, y, w, h) {
+        var raw = String(__jawn_canvas_get_image_data(
+          this._id, Number(x), Number(y), Number(w), Number(h)
+        ));
+        var parts = raw.split(",");
+        var width = Number(parts[0]);
+        var height = Number(parts[1]);
+        var data = [];
+        for (var i = 2; i < parts.length; i++) { data.push(Number(parts[i])); }
+        return { width: width, height: height, data: data };
+      },
+      putImageData: function (imageData, x, y) {
+        if (!imageData) { return; }
+        var width = Number(imageData.width) || 0;
+        var height = Number(imageData.height) || 0;
+        var data = imageData.data || [];
+        var parts = [];
+        for (var i = 0; i < data.length; i++) { parts.push(Number(data[i])); }
+        __jawn_canvas_put_image_data(
+          this._id, Number(x), Number(y), width, height, parts.join(",")
+        );
       },
       beginPath: function () { __jawn_canvas_begin_path(this._id); },
       moveTo: function (x, y) {
@@ -1942,6 +2234,12 @@ pub const JAWNOS_CANVAS_SHIM_JS: &str = r##"
         __jawn_canvas_arc(
           this._id, Number(cx), Number(cy), Number(radius),
           Number(start), Number(end), !!anticlockwise
+        );
+      },
+      ellipse: function (cx, cy, rx, ry, rotation, start, end, anticlockwise) {
+        __jawn_canvas_ellipse(
+          this._id, Number(cx), Number(cy), Number(rx), Number(ry),
+          Number(rotation), Number(start), Number(end), !!anticlockwise
         );
       },
       save: function () { __jawn_canvas_save(this._id); },
@@ -2951,6 +3249,241 @@ mod tests {
                 .call_global("__jawn_canvas_pixel", &[id.into(), 2.0.into(), 0.0.into()])
                 .unwrap(),
             JsValue::String("[255,255,255,255]".into())
+        );
+    }
+
+    #[test]
+    fn canvas_image_data_reads_and_replaces_regions() {
+        let mut context = Canvas2D::new(8, 8);
+        context.set_fill_style("#ff0000");
+        context.fill_rect(2, 2, 2, 2);
+        let data = context.get_image_data(2, 2, 2, 2);
+        assert_eq!((data.width, data.height), (2, 2));
+        assert_eq!(data.pixels[0], Color::rgba(255, 0, 0, 255));
+        assert_eq!(data.pixels[3], Color::rgba(255, 0, 0, 255));
+        let outside = context.get_image_data(-1, -1, 1, 1);
+        assert_eq!(outside.pixels[0], Color::TRANSPARENT);
+        let patch = ImageData {
+            width: 1,
+            height: 1,
+            pixels: vec![Color::rgba(0, 0, 255, 255)],
+        };
+        context.put_image_data(3, 3, &patch);
+        assert_eq!(
+            context.canvas().pixel(3, 3),
+            Some(Color::rgba(0, 0, 255, 255))
+        );
+        context.clip_rect(0, 0, 2, 2);
+        context.put_image_data(5, 5, &patch);
+        assert_eq!(
+            context.canvas().pixel(5, 5),
+            Some(Color::rgba(0, 0, 255, 255))
+        );
+    }
+
+    #[test]
+    fn canvas_image_data_host_functions_cross_the_seam() {
+        use crate::runtime::test_support::RecordingRuntime;
+        let hub = CanvasHub::new();
+        let mut runtime = RecordingRuntime::new();
+        hub.install_host_functions(&mut runtime).unwrap();
+        let shim = runtime
+            .evals
+            .iter()
+            .find(|script| script.contains("jawnosCanvas"))
+            .unwrap();
+        for needle in [
+            "getImageData: function",
+            "putImageData: function",
+            "__jawn_canvas_get_image_data",
+        ] {
+            assert!(shim.contains(needle), "{needle} missing from the canvas shim");
+        }
+        let id = runtime
+            .call_global("__jawn_canvas_create", &[4.0.into(), 4.0.into()])
+            .unwrap()
+            .as_f64()
+            .unwrap();
+        runtime
+            .call_global(
+                "__jawn_canvas_fill_style",
+                &[id.into(), "#ff0000".into()],
+            )
+            .unwrap();
+        runtime
+            .call_global(
+                "__jawn_canvas_fill_rect",
+                &[id.into(), 1.0.into(), 1.0.into(), 1.0.into(), 1.0.into()],
+            )
+            .unwrap();
+        let raw = runtime
+            .call_global(
+                "__jawn_canvas_get_image_data",
+                &[id.into(), 1.0.into(), 1.0.into(), 1.0.into(), 1.0.into()],
+            )
+            .unwrap();
+        match raw {
+            JsValue::String(text) => assert_eq!(text, "1,1,255,0,0,255"),
+            other => panic!("unexpected image data {other:?}"),
+        }
+        runtime
+            .call_global(
+                "__jawn_canvas_put_image_data",
+                &[
+                    id.into(),
+                    2.0.into(),
+                    2.0.into(),
+                    1.0.into(),
+                    1.0.into(),
+                    "0,0,255,255".into(),
+                ],
+            )
+            .unwrap();
+        assert_eq!(
+            runtime
+                .call_global("__jawn_canvas_pixel", &[id.into(), 2.0.into(), 2.0.into()])
+                .unwrap(),
+            JsValue::String("[0,0,255,255]".into())
+        );
+        assert!(runtime
+            .call_global(
+                "__jawn_canvas_put_image_data",
+                &[
+                    id.into(),
+                    0.0.into(),
+                    0.0.into(),
+                    1.0.into(),
+                    1.0.into(),
+                    "0,0,255".into(),
+                ],
+            )
+            .is_err());
+    }
+
+    #[test]
+    fn canvas_stroke_text_and_ellipse_draw_outlines_and_ovals() {
+        let mut context = Canvas2D::new(40, 20);
+        assert!(context.set_fill_style("#0000ff"));
+        assert!(context.set_stroke_style("#ff0000"));
+        assert!(context.set_font("7px monospace"));
+        assert!(context.set_text_baseline("top"));
+        context.stroke_text("A", 0, 0);
+        let mut red = 0;
+        let mut blue = 0;
+        for y in 0..7 {
+            for x in 0..5 {
+                match context.canvas().pixel(x, y) {
+                    Some(color) if color == Color::rgba(255, 0, 0, 255) => red += 1,
+                    Some(color) if color == Color::rgba(0, 0, 255, 255) => blue += 1,
+                    _ => {}
+                }
+            }
+        }
+        assert!(red > 0, "stroke text paints the glyph outline");
+        assert_eq!(blue, 0, "stroke text does not paint the fill colour");
+
+        let mut oval = Canvas2D::new(32, 32);
+        oval.set_fill_style("#00ff00");
+        oval.begin_path();
+        oval.ellipse(16.0, 16.0, 10.0, 5.0, 0.0, 0.0, std::f64::consts::TAU, false);
+        oval.fill();
+        assert_eq!(
+            oval.canvas().pixel(16, 16),
+            Some(Color::rgba(0, 255, 0, 255))
+        );
+        assert_eq!(oval.canvas().pixel(2, 2), Some(Color::TRANSPARENT));
+        assert_eq!(
+            oval.canvas().pixel(24, 16),
+            Some(Color::rgba(0, 255, 0, 255))
+        );
+    }
+
+    #[test]
+    fn canvas_stroke_text_and_ellipse_host_functions_cross_the_seam() {
+        use crate::runtime::test_support::RecordingRuntime;
+        let hub = CanvasHub::new();
+        let mut runtime = RecordingRuntime::new();
+        hub.install_host_functions(&mut runtime).unwrap();
+        let shim = runtime
+            .evals
+            .iter()
+            .find(|script| script.contains("jawnosCanvas"))
+            .unwrap();
+        for needle in [
+            "strokeText: function",
+            "ellipse: function",
+            "__jawn_canvas_stroke_text",
+        ] {
+            assert!(shim.contains(needle), "{needle} missing from the canvas shim");
+        }
+        let id = runtime
+            .call_global("__jawn_canvas_create", &[32.0.into(), 32.0.into()])
+            .unwrap()
+            .as_f64()
+            .unwrap();
+        runtime
+            .call_global(
+                "__jawn_canvas_fill_style",
+                &[id.into(), "#00ff00".into()],
+            )
+            .unwrap();
+        runtime
+            .call_global("__jawn_canvas_begin_path", &[id.into()])
+            .unwrap();
+        runtime
+            .call_global(
+                "__jawn_canvas_ellipse",
+                &[
+                    id.into(),
+                    16.0.into(),
+                    16.0.into(),
+                    10.0.into(),
+                    5.0.into(),
+                    0.0.into(),
+                    0.0.into(),
+                    std::f64::consts::TAU.into(),
+                    false.into(),
+                ],
+            )
+            .unwrap();
+        runtime
+            .call_global("__jawn_canvas_fill", &[id.into()])
+            .unwrap();
+        assert_eq!(
+            runtime
+                .call_global("__jawn_canvas_pixel", &[id.into(), 16.0.into(), 16.0.into()])
+                .unwrap(),
+            JsValue::String("[0,255,0,255]".into())
+        );
+        runtime
+            .call_global(
+                "__jawn_canvas_stroke_style",
+                &[id.into(), "#ff0000".into()],
+            )
+            .unwrap();
+        runtime
+            .call_global(
+                "__jawn_canvas_font",
+                &[id.into(), "7px monospace".into()],
+            )
+            .unwrap();
+        runtime
+            .call_global(
+                "__jawn_canvas_text_baseline",
+                &[id.into(), "top".into()],
+            )
+            .unwrap();
+        runtime
+            .call_global(
+                "__jawn_canvas_stroke_text",
+                &[id.into(), "A".into(), 0.0.into(), 0.0.into()],
+            )
+            .unwrap();
+        assert_eq!(
+            runtime
+                .call_global("__jawn_canvas_pixel", &[id.into(), 1.0.into(), 0.0.into()])
+                .unwrap(),
+            JsValue::String("[255,0,0,255]".into())
         );
     }
 }
