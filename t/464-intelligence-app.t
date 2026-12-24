@@ -1,4 +1,4 @@
-# tests-for: lib/JawnOS/Domain/Intelligence.pm lib/JawnOS/Controller/manager_intelligence.pm lib/JawnOS/Routes/manager_intelligence.pm lib/JawnOS/Routes.pm lib/JawnOS/Domain/Loader.pm templates/apps/intelligence.html.ep templates/apps/intelligence/overview.html.ep templates/apps/intelligence/agents.html.ep templates/apps/intelligence/evaluations.html.ep templates/apps/intelligence/providers.html.ep templates/apps/intelligence/cost.html.ep templates/apps/intelligence/cost_plot.html.ep templates/apps/intelligence/code_chart.html.ep templates/apps/intelligence/claim_board.html.ep templates/apps/intelligence/claim_job.html.ep templates/apps/intelligence/claim_job_node.html.ep templates/apps/intelligence/rules.html.ep templates/apps/intelligence/history.html.ep public/js/manager/intelligence.js public/js/manager/websocket/01_message_handler.js public/js/manager/shell_workspaces.js lib/JawnOS/Controller/manager_misc13.pm public/js/manager/configure/03_platform_misc.js perl/gb/01_state_and_defaults.pl perl/utility_jobs.pl templates/start_menu/start_menu.html.ep public/js/manager/manager/05_start_menu.js lib/JawnOS/Manager/Core1_tables_hooks.pm perl/gb/02_labels_and_collectives.pl perl/help/topics_apps.pl public/icons/sets/build.js public/icons/intelligence.svg t/460-icon-sets-generation.t
+# tests-for: lib/JawnOS/Domain/Intelligence.pm lib/JawnOS/Controller/manager_intelligence.pm lib/JawnOS/Routes/manager_intelligence.pm lib/JawnOS/Routes.pm lib/JawnOS/Domain/Loader.pm templates/apps/intelligence.html.ep templates/apps/intelligence/overview.html.ep templates/apps/intelligence/agents.html.ep templates/apps/intelligence/evaluations.html.ep templates/apps/intelligence/providers.html.ep templates/apps/intelligence/cost.html.ep templates/apps/intelligence/cost_plot.html.ep templates/apps/intelligence/code_chart.html.ep templates/apps/intelligence/claim_board.html.ep templates/apps/intelligence/claim_job.html.ep templates/apps/intelligence/claim_job_node.html.ep templates/apps/intelligence/claim_job_proposal.html.ep templates/apps/intelligence/rules.html.ep templates/apps/intelligence/history.html.ep public/js/manager/intelligence.js public/js/manager/websocket/01_message_handler.js public/js/manager/shell_workspaces.js lib/JawnOS/Controller/manager_misc13.pm public/js/manager/configure/03_platform_misc.js perl/gb/01_state_and_defaults.pl perl/utility_jobs.pl templates/start_menu/start_menu.html.ep public/js/manager/manager/05_start_menu.js lib/JawnOS/Manager/Core1_tables_hooks.pm perl/gb/02_labels_and_collectives.pl perl/help/topics_apps.pl public/icons/sets/build.js public/icons/intelligence.svg t/460-icon-sets-generation.t
 # covers:    The Intelligence app (lazy pills): its seven domain panels, the role grouping,
 #            empty-database tolerance, evaluation scope/cadence and history range
 #            shaping, the editable cadence/days controls, the route and
@@ -427,6 +427,14 @@ subs::preload($_) for qw(
 	like($controller, qr/sub\s+action_92015\b/, 'the controller defines the job detail action');
 	like($controller, qr/intelligence_claim_job\(\$id\)/, 'the job detail action reads one job');
 	like($controller, qr/apps\/intelligence\/claim_job/, 'the job detail action renders its partial');
+	like($routes, qr/\[\s*92016\s*,\s*'post'\s*,\s*'\/manager\/intelligence\/claims\/decompose'\s*,\s*'action_92016'\s*\]/,
+		'model decomposition is 92016 POST /manager/intelligence/claims/decompose');
+	like($controller, qr/sub\s+action_92016\b/, 'the controller defines the decomposition preview action');
+	like($controller, qr/intelligence_claim_job_decompose\(\$id/, 'the preview action calls the decomposition domain');
+	like($routes, qr/\[\s*92017\s*,\s*'post'\s*,\s*'\/manager\/intelligence\/claims\/decompose\/accept'\s*,\s*'action_92017'\s*\]/,
+		'accepting a preview is 92017 POST /manager/intelligence/claims/decompose/accept');
+	like($controller, qr/sub\s+action_92017\b/, 'the controller defines the decomposition accept action');
+	like($controller, qr/intelligence_claim_slices_post\(\$id, \$slices/, 'the accept action posts through the domain');
 	like($controller, qr/intelligence_spread\(\)/, 'the spread action calls the domain spread');
 	like($controller, qr/evaluation_cadence_apply\(\$app, \$cadence\)/, 'the cadence action uses the schedule arranger');
 	like($controller, qr/nightly_evaluation_days/, 'the cadence action saves the weekdays');
@@ -687,15 +695,28 @@ subs::preload($_) for qw(
 	like($domain, qr/sub\s+intelligence_claim_job\b/, 'the domain defines the job detail reader');
 	like($domain, qr/'tree'.*'--id'.*'--json'/s, 'the job detail reader asks the script for the bounded tree');
 	like($loader, qr/\bintelligence_claim_job\b/, 'the loader maps the job detail reader');
+	like($domain, qr/sub\s+intelligence_claim_job_decompose\b/, 'the domain defines the decomposition preview');
+	like($domain, qr/sub\s+intelligence_claim_slices_parse\b/, 'the domain defines strict slice parsing');
+	like($domain, qr/sub\s+intelligence_claim_slices_validate\b/, 'the domain validates proposed slices');
+	like($domain, qr/sub\s+intelligence_claim_slices_post\b/, 'the domain posts approved slices');
+	like($domain, qr/ai_chat_role\('coding_assistant'/, 'the decomposition calls the coding-assistant role');
+	like($loader, qr/\bintelligence_claim_job_decompose\b/, 'the loader maps the decomposition preview');
+	like($loader, qr/\bintelligence_claim_slices_post\b/, 'the loader maps the accept posting');
 	my $detail_tpl = read_file("$FindBin::Bin/../templates/apps/intelligence/claim_job.html.ep");
 	like($detail_tpl, qr/claim_job_detail_inner/, 'the job detail partial renders its inner panel');
 	like($detail_tpl, qr/Done when/, 'the detail partial names acceptance');
 	like($detail_tpl, qr/Verify/, 'the detail partial lists verify commands');
 	like($detail_tpl, qr/include 'apps\/intelligence\/claim_job_node'/, 'the detail partial walks the slice tree');
 	like($detail_tpl, qr/claim_job_ancestor/, 'the detail partial offers ancestor navigation');
+	like($detail_tpl, qr/claim_job_decompose/, 'the detail partial offers Break into slices');
+	like($detail_tpl, qr/claim_job_proposal/, 'the detail partial carries the proposal container');
 	my $node_tpl = read_file("$FindBin::Bin/../templates/apps/intelligence/claim_job_node.html.ep");
 	like($node_tpl, qr/claim_slice_open/, 'a slice node opens its own detail');
 	like($node_tpl, qr/include 'apps\/intelligence\/claim_job_node'/, 'slice nodes recurse for children');
+	my $proposal_tpl = read_file("$FindBin::Bin/../templates/apps/intelligence/claim_job_proposal.html.ep");
+	like($proposal_tpl, qr/claim_proposal_check/, 'the proposal renders tick-boxes');
+	like($proposal_tpl, qr/claim_proposal_accept/, 'the proposal has an accept button');
+	like($proposal_tpl, qr/claim_proposal_cancel/, 'the proposal has a cancel button');
 	like($partial, qr/data-job-detail=/, 'a roadmap card asks for its detail');
 	like($partial, qr/wb_card.*role="button".*tabindex="0"/, 'a roadmap card is a keyboard button');
 	like($partial, qr/eq 'slice'/, 'the whiteboard filters slice children out of the columns');
@@ -703,6 +724,7 @@ subs::preload($_) for qw(
 	my $ide_tpl = read_file("$FindBin::Bin/../templates/ide.html.ep");
 	like($ide_tpl, qr/ide_claim_detail/, 'the IDE carries the stable detail drawer');
 	like($ide_tpl, qr/id="ide_claim_detail"[^>]*hidden/, 'the drawer starts hidden');
+	like($ide_tpl, qr/\.claim_proposal_item/, 'the IDE styles the proposed slices');
 	my $tpl = read_file("$FindBin::Bin/../templates/apps/intelligence.html.ep");
 	unlike $tpl, qr/\.claim_board_head/, 'the claim board styles are gone from Intelligence';
 	unlike $tpl, qr/\.claim_bar > span/, 'the bar fill is gone from Intelligence (now the IDE)';

@@ -1,8 +1,8 @@
 # Roadmap slices, prompts and coding threads
 
-**Status:** active — Phases 1–3 landed 2026-12-24 (job slice fields, the IDE
-Roadmap detail drawer and the deterministic doc slicer). Phases 4–6 are the
-plan below.
+**Status:** active — Phases 1–4 landed 2026-12-24 (job slice fields, the IDE
+Roadmap detail drawer, the deterministic doc slicer and model decomposition with
+preview/accept). Phases 5–6 are the plan below.
 **Single home:** the IDE Claims → Roadmap tree, its slice records and the path
 from a slice to a coding thread.
 
@@ -105,16 +105,24 @@ tree: Slice 0–6 become children of job `00000005`. Because the doc mixes lande
 evidence with future plans, the slicer produces the skeleton and hands the open
 slices to Phase 4.
 
-### Phase 4 — Model decomposition
+### Phase 4 — Model decomposition (landed)
 
-A bounded `ai_chat_role('coding_assistant', ...)` call (or an evaluation role)
-reads the parent job, its ancestor chain, the source doc section, locked
-decisions, a compact crate/file outline and existing children. It returns a
-strict JSON list of slices (`key`, `title`, `goal`, `paths`, `acceptance`,
-`verify`, `depends_on`), bounded in count and never proposing already-landed
-work. The browser shows a preview; only Accept posts the children. "Break
-further" repeats the call with a child as the parent and a depth budget. Never
-execute model output; store it only through `agent_jobs.pl`.
+A bounded `ai_chat_role('coding_assistant', ...)` call reads the parent job, its
+ancestor chain, its existing children (so they are not repeated) and the source
+document section. It returns strict JSON slices (`key`, `title`, `goal`,
+`paths`, `acceptance`, `verify`, `depends_on`), bounded to 6 by default (10 max).
+`intelligence_claim_job_decompose` returns a preview only; nothing is written.
+
+The IDE's Roadmap detail drawer has **Break into slices**: it calls
+`POST /manager/intelligence/claims/decompose` (action `92016`), renders
+`templates/apps/intelligence/claim_job_proposal.html.ep` with every proposed
+slice ticked, and **Add selected slices** posts only the ticked slices through
+`POST /manager/intelligence/claims/decompose/accept` (action `92017`).
+`intelligence_claim_slices_post` re-validates, skips existing children by task
+slug or title, resolves `depends_on` keys in topological order and writes only
+through `scripts/agent_jobs.pl` (with `generated_by` `model-decompose`). Unsafe
+paths are refused; unknown dependencies are dropped; model text is never
+executed. "Break further" is the same button on any child node.
 
 ### Phase 5 — Prompt builder and thread start
 
@@ -145,7 +153,7 @@ the parent's slice count reflects the tree.
 used in IDE → Claims → Roadmap, sliced by `scripts/roadmap_slices.pl` into its
 Slice 0–6 children (Slice 4 covers `jawn-web`, Slice 1 the `jawn-ui` spine).
 The roadmap-slices work itself is also a slice tree under job `00000014`
-(`Roadmap: roadmap-slices (active)`): phases 1–3 landed, phases 4–6 open, with
+(`Roadmap: roadmap-slices (active)`): phases 1–4 landed, phases 5–6 open, with
 a nested level under Phase 3 and Phase 4.
 
 ## Verification
@@ -154,7 +162,8 @@ a nested level under Phase 3 and Phase 4.
   `t/2120-agent-jobs-board.t`.
 - Board view fields, detail route, templates and drawer wiring:
   `t/464-intelligence-app.t`, `t/1194-ide-agent-mode.t`.
-- Doc slicer and the roadmap-slices system: `t/2144-roadmap-slices.t`
-  (temp-repo fixture covering parsing, Exit acceptance, idempotence, claimed
-  protection and dry-run).
+- Doc slicer, detail reader and model decomposition/preview/accept:
+  `t/2144-roadmap-slices.t` (temp-repo fixture covering parsing, Exit
+  acceptance, idempotence, claimed protection, dry-run, strict JSON validation,
+  the model seam and idempotent accept posting).
 - Help topic: `perl/help/topics_apps.pl` (topic `ide`), `t/11-help.t`.

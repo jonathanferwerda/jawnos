@@ -1,0 +1,39 @@
+<%# The model's proposed child slices for the Roadmap detail drawer. Every item
+   starts ticked; the person reviews and accepts, which posts only the ticked
+   slices through /manager/intelligence/claims/decompose/accept. %>
+<% my $jid = defined $job_id ? "$job_id" : ''; %>
+<% my @s = grep { ref $_ eq 'HASH' } @{ (ref $slices eq 'ARRAY') ? $slices : [] }; %>
+<div class="claim_proposal_inner" data-job-id="<%= $jid %>">
+	<div class="intelligence_sub"><%= &subs::ui('Proposed slices - review before adding') %></div>
+	<% if (!@s) { %>
+	<div class="claim_proposal_empty intelligence_sub"><%= &subs::ui('No slices proposed.') %></div>
+	<% } %>
+	<% foreach my $s (@s) { %>
+	<% my %s = %{$s}; %>
+	<div class="claim_proposal_item">
+		<label class="claim_proposal_head">
+			<input type="checkbox" class="claim_proposal_check" data-key="<%= $s{'key'} // '' %>" checked>
+			<span class="claim_proposal_title"><%= $s{'title'} // '' %></span>
+			<span class="claim_proposal_key"><%= $s{'key'} // '' %></span>
+		</label>
+		<% if (length($s{'goal'} // '')) { %><div class="claim_proposal_goal"><%= $s{'goal'} %></div><% } %>
+		<% if (length($s{'acceptance'} // '')) { %><div class="claim_meta"><%= &subs::ui('Done when') %>: <%= $s{'acceptance'} %></div><% } %>
+		<% if (ref $s{'verify'} eq 'ARRAY' && @{ $s{'verify'} }) { %>
+		<div class="claim_meta"><%= &subs::ui('Verify') %>:
+			<% foreach my $v (@{ $s{'verify'} }) { %><code><%= $v %></code> <% } %>
+		</div>
+		<% } %>
+		<% if (ref $s{'paths'} eq 'ARRAY' && @{ $s{'paths'} }) { %>
+		<div class="claim_paths"><% foreach my $p (@{ $s{'paths'} }) { %><span class="claim_path"><%= $p %></span><% } %></div>
+		<% } %>
+		<% if (ref $s{'depends_on'} eq 'ARRAY' && @{ $s{'depends_on'} }) { %>
+		<div class="claim_meta"><%= &subs::ui('Depends on') %>: <%= join(', ', @{ $s{'depends_on'} }) %></div>
+		<% } %>
+	</div>
+	<% } %>
+	<div class="claim_proposal_actions">
+		<button type="button" class="claim_proposal_accept hover" data-job-id="<%= $jid %>" hint="<%= &subs::ui('Add the ticked slices to this job') %>"><%= &subs::ui('Add selected slices') %></button>
+		<button type="button" class="claim_proposal_cancel hover" hint="<%= &subs::ui('Cancel') %>"><%= &subs::ui('Cancel') %></button>
+	</div>
+	<div class="claim_proposal_status intelligence_sub" aria-live="polite"></div>
+</div>

@@ -1625,6 +1625,7 @@ function ideClaimsPushed(signature) {
 // detail; ancestors come from the server, not from the board payload.
 var ideClaimDetailId = '';
 var ideClaimDetailSeq = 0;
+var ideClaimProposal = { id: '', slices: [] };
 
 function ideClaimDetailBox(win) {
 	var w = ideWind(win);
@@ -1636,6 +1637,7 @@ function ideClaimDetailBox(win) {
 function ideClaimDetailClose(win) {
 	ideClaimDetailId = '';
 	ideClaimDetailSeq++;
+	ideClaimProposal = { id: '', slices: [] };
 	var box = ideClaimDetailBox(win);
 	if (!box.length) { return; }
 	box.attr('hidden', true).empty().removeAttr('data-job-id');
@@ -1648,6 +1650,7 @@ function ideClaimDetailOpen(id, win) {
 	if (!box.length) { return; }
 	var seq = ++ideClaimDetailSeq;
 	ideClaimDetailId = id;
+	ideClaimProposal = { id: id, slices: [] };
 	box.removeAttr('hidden').attr('data-job-id', id);
 	if (!box.find('.claim_job_detail_inner').length) {
 		box.html($('<div class="claim_job_detail_loading intelligence_sub"></div>').text(ideAgentT('Reading the roadmap item…')));
@@ -1692,6 +1695,105 @@ $(document).on('click', '.claim_slice_open, .claim_job_ancestor', function (e) {
 	e.preventDefault();
 	e.stopPropagation();
 	ideClaimDetailOpen($(this).attr('data-job-id'), $(this).closest('.wind'));
+});
+
+// Ask the coding-assistant role for child slices and show a reviewable preview;
+// only the person's ticked slices are posted, through the accept route.
+function ideClaimDecompose(id, win) {
+	id = String(id || '');
+	if (!id) { return; }
+	var box = ideClaimDetailBox(win);
+	if (!box.length) { return; }
+	var target = box.find('.claim_job_proposal');
+	if (!target.length) { return; }
+	target.removeAttr('hidden').html($('<div class="claim_proposal_loading intelligence_sub"></div>').text(ideAgentT('Asking for slices…')));
+	var btn = box.find('.claim_job_decompose');
+	btn.prop('disabled', true);
+	$.ajax({
+		url: '/manager/intelligence/claims/decompose',
+		type: 'POST',
+		dataType: 'json',
+		data: { id: id },
+		success: function (r) {
+			if (ideClaimDetailId !== id) { return; }
+			if (r && r.ok && typeof r.html === 'string') {
+				ideClaimProposal = { id: id, slices: (r.slices || []) };
+				target.html(r.html).removeAttr('hidden');
+			} else {
+				ideClaimProposal = { id: id, slices: [] };
+				target.html($('<div class="claim_proposal_status intelligence_sub"></div>').text((r && r.error) || ideAgentT('The slices could not be proposed.')));
+			}
+		},
+		error: function () {
+			if (ideClaimDetailId !== id) { return; }
+			target.html($('<div class="claim_proposal_status intelligence_sub"></div>').text(ideAgentT('The slices could not be proposed.')));
+		},
+		complete: function () { btn.prop('disabled', false); }
+	});
+}
+
+function ideClaimProposalAccept(id, win) {
+	id = String(id || '');
+	var box = ideClaimDetailBox(win);
+	if (!id || !box.length) { return; }
+	var target = box.find('.claim_job_proposal');
+	if (ideClaimProposal.id !== id || !ideClaimProposal.slices || !ideClaimProposal.slices.length) {
+		target.find('.claim_proposal_status').text(ideAgentT('No slices to add.'));
+		return;
+	}
+	var ticked = {};
+	target.find('.claim_proposal_check:checked').each(function () { ticked[$(this).attr('data-key') || ''] = 1; });
+	var chosen = ideClaimProposal.slices.filter(function (s) { return s && ticked[s.key]; });
+	if (!chosen.length) {
+		target.find('.claim_proposal_status').text(ideAgentT('Tick at least one slice.'));
+		return;
+	}
+	var btn = target.find('.claim_proposal_accept');
+	if (btn.data('busy')) { return; }
+	btn.data('busy', 1).prop('disabled', true);
+	target.find('.claim_proposal_status').text(ideAgentT('Adding the selected slices…'));
+	$.ajax({
+		url: '/manager/intelligence/claims/decompose/accept',
+		type: 'POST',
+		dataType: 'json',
+		data: { id: id, slices: JSON.stringify(chosen) },
+		success: function (r) {
+			if (r && r.ok) {
+				ideClaimProposal = { id: '', slices: [] };
+				ideClaimDetailOpen(id, win);
+				ideClaimsNudge(win);
+			} else {
+				target.find('.claim_proposal_status').text((r && r.error) || ideAgentT('The slices could not be added.'));
+			}
+		},
+		error: function () {
+			target.find('.claim_proposal_status').text(ideAgentT('The slices could not be added.'));
+		},
+		complete: function () { btn.data('busy', 0).prop('disabled', false); }
+	});
+}
+
+function ideClaimProposalCancel(win) {
+	ideClaimProposal = { id: '', slices: [] };
+	var box = ideClaimDetailBox(win);
+	if (!box.length) { return; }
+	box.find('.claim_job_proposal').attr('hidden', true).empty();
+}
+
+$(document).on('click', '.claim_job_decompose', function (e) {
+	e.preventDefault();
+	e.stopPropagation();
+	ideClaimDecompose($(this).attr('data-job-id') || ideClaimDetailId, $(this).closest('.wind'));
+});
+$(document).on('click', '.claim_proposal_accept', function (e) {
+	e.preventDefault();
+	e.stopPropagation();
+	ideClaimProposalAccept($(this).attr('data-job-id') || ideClaimDetailId, $(this).closest('.wind'));
+});
+$(document).on('click', '.claim_proposal_cancel', function (e) {
+	e.preventDefault();
+	e.stopPropagation();
+	ideClaimProposalCancel($(this).closest('.wind'));
 });
 
 $(document).on('click', '.ide_claim_pill', function (e) {

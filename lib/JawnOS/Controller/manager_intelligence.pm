@@ -226,6 +226,70 @@ sub action_92015 {
 	}, status => ($detail->{'ok'} ? 200 : 400));
 }
 
+# POST /manager/intelligence/claims/decompose
+#
+# Ask the coding-assistant role for child slices of one Roadmap job and return a
+# preview. Nothing is written until the person accepts the preview through
+# /manager/intelligence/claims/decompose/accept.
+sub action_92016 {
+	my $c = shift;
+	my $id = $c->param('id') // '';
+	my $max = $c->param('max');
+	my $ans = eval {
+		&subs::intelligence_claim_job_decompose($id, (defined $max ? (max => $max) : ()))
+	} || { ok => 0, error => 'The decomposition could not be read.' };
+	if (!$ans->{'ok'}) {
+		$c->render(json => {
+			ok => 0,
+			id => ($ans->{'id'} // $id),
+			error => ($ans->{'error'} // 'The decomposition could not be read.'),
+		}, status => 400);
+		return;
+	}
+	my $html = eval {
+		$c->render_to_string(
+			template => 'apps/intelligence/claim_job_proposal',
+			job_id => $ans->{'id'},
+			slices => $ans->{'slices'},
+		)
+	} || '';
+	$c->render(json => {
+		ok => 1,
+		id => $ans->{'id'},
+		slices => $ans->{'slices'},
+		html => $html,
+	});
+}
+
+# POST /manager/intelligence/claims/decompose/accept
+#
+# Post the slices the person ticked in the preview as children of the job. The
+# domain re-validates and posts through agent_jobs.pl; existing children are
+# skipped, so a double click cannot duplicate the tree.
+sub action_92017 {
+	my $c = shift;
+	my $id = $c->param('id') // '';
+	my $raw = $c->param('slices') // '';
+	my $slices = eval { decode_json($raw) };
+	unless (ref $slices eq 'ARRAY') {
+		$c->render(json => { ok => 0, error => 'slices must be a JSON list' }, status => 400);
+		return;
+	}
+	my $res = eval { &subs::intelligence_claim_slices_post($id, $slices, agent => 'model-decompose') }
+		|| { ok => 0, error => 'The slices could not be added.' };
+	if ($res->{'ok'}) {
+		eval { &Websocket::send('server', { agent_claims => 'changed' }) };
+	}
+	$c->render(json => {
+		ok => ($res->{'ok'} ? 1 : 0),
+		id => ($res->{'id'} // $id),
+		posted => ($res->{'posted'} || []),
+		skipped => ($res->{'skipped'} || []),
+		failed => ($res->{'failed'} || []),
+		($res->{'error'} ? (error => $res->{'error'}) : ()),
+	}, status => ($res->{'ok'} ? 200 : 400));
+}
+
 # POST /manager/intelligence/claims_peer
 #
 # A machine with the claim checkout relays its current board to a machine whose

@@ -178,7 +178,12 @@ are the shared playbook for what agents should build, fix, verify or watch for.
   walks `--auto-close` children recursively (cycle-guarded), so completing a root can close a
   flagged slice tree. `perl scripts/roadmap_slices.pl --job JOB_ID` imports a roadmap job's
   source doc `### Slice N — title` sections as labelled `slice` children (idempotent; an
-  unclaimed open child follows its source hash, a claimed child is left alone). The Roadmap
+  unclaimed open child follows its source hash, a claimed child is left alone). The detail
+  drawer's **Break into slices** asks the coding-assistant role through
+  `POST /manager/intelligence/claims/decompose` (action `92016`) for strict JSON child slices,
+  shows them ticked as a preview, and only **Add selected slices** posts them through
+  `POST /manager/intelligence/claims/decompose/accept` (action `92017`); the domain re-validates,
+  drops unsafe paths and resolves dependencies in topological order. The Roadmap
   slice/prompt/thread design is `docs/roadmap-slices.md`.
 - **Take, phase and complete:** make the normal file claim first, then `take --id N`; the job links to
   this worktree's active claim, or to `--claim ID`, and becomes `claimed`. `take --status

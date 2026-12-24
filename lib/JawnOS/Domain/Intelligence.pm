@@ -810,6 +810,347 @@ sub intelligence_claim_job {
 	return { ok => 1, id => $id, job => $job, ancestors => \@ancestors, depth => ($ans->{'depth'} // 0) };
 }
 
+# A slug for a model-proposed slice key or a document heading anchor.
+my $_claim_slug = sub {
+	my ($s) = @_;
+	$s = '' unless defined $s && !ref $s;
+	$s = lc "$s";
+	$s =~ s/[^a-z0-9]+/-/g;
+	$s =~ s/^-+|-+$//g;
+	return $s;
+};
+
+# One heading section from a roadmap document, by its anchor or heading slug.
+# Pure: the caller reads the file. An empty or unmatched anchor returns a
+# bounded copy of the whole document so a job with no section still has context.
+sub intelligence_claim_doc_section {
+	my ($raw, $anchor) = @_;
+	$raw = '' unless defined $raw && !ref $raw;
+	$anchor = '' unless defined $anchor && !ref $anchor;
+	my $max = 8000;
+	my $bounded = sub {
+		my ($t) = @_;
+		$t = substr($t, 0, $max) . "\n..." if length($t) > $max;
+		return $t;
+	};
+	$anchor =~ s/^#+//;
+	my $want = $_claim_slug->($anchor);
+	return $bounded->($raw) unless length $want;
+	my @lines = split /\r?\n/, $raw;
+	my @heads;
+	for my $i (0 .. $#lines) {
+		if ($lines[$i] =~ /^(#{1,6})\s+(.+?)\s*$/) {
+			push @heads, [ $i, length($1), $2 ];
+		}
+	}
+	for my $h (@heads) {
+		my $slug = $_claim_slug->($h->[2]);
+		next unless $slug eq $want || index($slug, "$want-") == 0;
+		my $end = scalar @lines;
+		for my $h2 (@heads) {
+			next if $h2->[0] <= $h->[0];
+			if ($h2->[1] <= $h->[1]) { $end = $h2->[0]; last; }
+		}
+		return $bounded->(join("\n", @lines[ $h->[0] .. $end - 1 ]));
+	}
+	return $bounded->($raw);
+}
+
+# Validate a model's proposed slice list into the small shape the board stores.
+# Never executes model output; unknown fields are dropped and paths must stay
+# repo-relative and free of parent-directory parts.
+sub intelligence_claim_slices_validate {
+	my ($raw, %opts) = @_;
+	my $max = (defined $opts{'max'} && $opts{'max'} =~ /^\d+$/ && $opts{'max'} > 0) ? int($opts{'max'}) : 6;
+	$max = 12 if $max > 12;
+	my $list;
+	if (ref $raw eq 'ARRAY') { $list = $raw; }
+	elsif (ref $raw eq 'HASH' && ref $raw->{'slices'} eq 'ARRAY') { $list = $raw->{'slices'}; }
+	else { return { ok => 0, error => 'the model answer was not a JSON slice list' }; }
+	return { ok => 0, error => 'the model proposed no slices' } unless @$list;
+	$list = [ @$list[0 .. ($max - 1)] ] if @$list > $max;
+	my (@out, %used_key, %by_key);
+	for my $i (0 .. $#$list) {
+		my $s = $list->[$i];
+		return { ok => 0, error => 'a proposed slice was not an object' } unless ref $s eq 'HASH';
+		my $title = $_claim_text->($s->{'title'});
+		$title = substr($title, 0, 160);
+		return { ok => 0, error => 'a proposed slice has no title' } unless length $title;
+		my $key = $_claim_slug->($s->{'key'});
+		$key = $_claim_slug->($title) unless length $key;
+		my $base = $key;
+		my $n = 2;
+		while ($used_key{$key}++) { $key = "$base-" . $n++; }
+		my $goal = $_claim_block->($s->{'goal'} // $s->{'body'}, 2000);
+		my (@paths, %seen_path);
+		for my $p (@{ (ref $s->{'paths'} eq 'ARRAY') ? $s->{'paths'} : [] }) {
+			next unless defined $p && !ref $p;
+			my $x = "$p";
+			$x =~ s/^\s+|\s+$//g;
+			$x =~ s{^\./}{};
+			$x =~ s{/+$}{};
+			next unless length $x;
+			return { ok => 0, error => "unsafe path in proposed slice: $x" }
+				if $x =~ m{^/} || $x =~ m{(?:^|/)\.\.(?:/|$)};
+			$x = substr($x, 0, 200);
+			next if $seen_path{$x}++;
+			push @paths, $x;
+			last if @paths >= 20;
+		}
+		my $acc = $_claim_block->($s->{'acceptance'}, 1000);
+		my (@verify, %seen_verify);
+		for my $v (@{ (ref $s->{'verify'} eq 'ARRAY') ? $s->{'verify'} : [] }) {
+			next unless defined $v && !ref $v;
+			my $x = $_claim_text->($v);
+			$x = substr($x, 0, 300);
+			next unless length $x && !$seen_verify{$x}++;
+			push @verify, $x;
+			last if @verify >= 10;
+		}
+		my (@deps, %seen_dep);
+		for my $d (@{ (ref $s->{'depends_on'} eq 'ARRAY') ? $s->{'depends_on'} : [] }) {
+			next unless defined $d && !ref $d;
+			my $dk = $_claim_slug->($d);
+			next unless length $dk && !$seen_dep{$dk}++;
+			push @deps, $dk;
+			last if @deps >= 10;
+		}
+		my $order = (defined $s->{'order'} && $s->{'order'} =~ /^-?\d+$/) ? int($s->{'order'}) : $i;
+		my $slice = {
+			key => $key, title => $title, goal => $goal,
+			paths => \@paths, acceptance => $acc,
+			verify => \@verify, depends_on => \@deps, order => $order,
+		};
+		push @out, $slice;
+		$by_key{$key} = $slice;
+	}
+	for my $s (@out) {
+		my @keep = grep { $_ ne $s->{'key'} && exists $by_key{$_} } @{ $s->{'depends_on'} || [] };
+		$s->{'depends_on'} = \@keep;
+	}
+	return { ok => 1, slices => \@out, max => $max };
+}
+
+# Parse a model reply into the validated slice list. Accepts a fenced JSON block
+# or a bare object/array and returns an error instead of guessing.
+sub intelligence_claim_slices_parse {
+	my ($text, %opts) = @_;
+	$text = '' unless defined $text && !ref $text;
+	my $try = sub {
+		my ($str) = @_;
+		my $d = eval { decode_json($str) };
+		return $@ ? undef : $d;
+	};
+	my $data;
+	if ($text =~ /```(?:json)?\s*(.*?)```/s) { $data = $try->($1); }
+	if (!defined $data) { my $d = $try->($text); $data = $d if defined $d; }
+	if (!defined $data) {
+		my $bi = index($text, '{');
+		my $ai = index($text, '[');
+		if ($bi >= 0 && ($ai < 0 || $bi < $ai)) {
+			my $end = rindex($text, '}');
+			$data = $try->(substr($text, $bi, $end - $bi + 1)) if $end > $bi;
+		}
+		elsif ($ai >= 0) {
+			my $end = rindex($text, ']');
+			$data = $try->(substr($text, $ai, $end - $ai + 1)) if $end > $ai;
+		}
+	}
+	return { ok => 0, error => 'the model answer was not valid JSON' } unless defined $data;
+	return &intelligence_claim_slices_validate($data, %opts);
+}
+
+# Build the bounded decomposition prompt: job facts, roadmap path, existing
+# children (so the model does not repeat them) and the source document section.
+sub intelligence_claim_decompose_prompt {
+	my ($job, $ancestors, $children, $section, %opts) = @_;
+	$job = {} unless ref $job eq 'HASH';
+	$ancestors = [] unless ref $ancestors eq 'ARRAY';
+	$children = [] unless ref $children eq 'ARRAY';
+	my $max = (defined $opts{'max'} && $opts{'max'} =~ /^\d+$/ && $opts{'max'} > 0) ? int($opts{'max'}) : 6;
+	$max = 10 if $max > 10;
+	my $system = 'You decompose roadmap work into small coding-agent slices for the JawnOS repository. Reply with strict JSON only, no prose or code fences. Do not include commands to execute; paths, checks and dependencies are data.';
+	my @out;
+	push @out, 'Roadmap job: ' . ($job->{'id'} // '') . ' - ' . ($job->{'title'} // '');
+	my $job_body = $_claim_block->($job->{'body'}, 2000);
+	push @out, "Body:\n$job_body" if length $job_body;
+	my $acc = $_claim_block->($job->{'acceptance'}, 800);
+	push @out, "Done when: $acc" if length $acc;
+	my @paths = grep { defined && !ref } @{ (ref $job->{'paths'} eq 'ARRAY') ? $job->{'paths'} : [] };
+	push @out, 'Paths: ' . join(', ', @paths) if @paths;
+	push @out, 'Source: ' . ($job->{'source_ref'} // '') if length($job->{'source_ref'} // '');
+	my @anc = grep { ref $_ eq 'HASH' } @{$ancestors};
+	push @out, 'Roadmap path: ' . join(' > ', map { $_->{'title'} // '' } @anc) if @anc;
+	my @kids = grep { ref $_ eq 'HASH' } @{$children};
+	if (@kids) {
+		my @lines = map { '- [' . ($_->{'status'} // 'open') . '] ' . ($_->{'id'} // '') . ' ' . ($_->{'title'} // '') } @kids[0 .. ($#kids > 19 ? 19 : $#kids)];
+		push @out, "Existing children (do not duplicate):\n" . join("\n", @lines);
+	}
+	my $sec = $_claim_block->($section, 6000);
+	push @out, "Source section:\n$sec" if length $sec;
+	push @out, <<"INSTR";
+Propose at most $max child slices. Return only JSON of this shape:
+{"slices":[{"key":"short-slug","title":"...","goal":"what and why","paths":["repo/relative/path"],"acceptance":"done when...","verify":["command"],"depends_on":["other-key"]}]}
+Rules: propose only open work not already landed and not one of the existing children; keep each slice independently landable and small; paths must be repo-relative; depends_on may only name keys in this list; omit a field if it does not apply.
+INSTR
+	return { system => $system, user => join("\n\n", @out), max => $max };
+}
+
+# Ask the coding-assistant role for child slices and return a preview only. The
+# person accepts the preview through intelligence_claim_slices_post; this never
+# writes the job board. model_call and detail are test seams.
+sub intelligence_claim_job_decompose {
+	my ($id, %opts) = @_;
+	$id = '' unless defined $id && !ref $id;
+	$id =~ s/^\s+|\s+$//g;
+	return { ok => 0, error => 'job id is required' } unless $id =~ /^\d{1,12}$/;
+	my $detail = ref $opts{'detail'} eq 'HASH' ? $opts{'detail'} : &intelligence_claim_job($id);
+	return { ok => 0, error => ($detail->{'error'} // 'could not read the job') }
+		unless ref $detail eq 'HASH' && $detail->{'ok'};
+	my $job = (ref $detail->{'job'} eq 'HASH') ? $detail->{'job'} : {};
+	my $children = (ref $job->{'children'} eq 'ARRAY') ? $job->{'children'} : [];
+	my $section = '';
+	if (defined $opts{'section'} && !ref $opts{'section'}) {
+		$section = "$opts{'section'}";
+	}
+	else {
+		my $ref = $job->{'source_ref'} // '';
+		my ($doc, $anchor) = $ref =~ /^([^#]+)(?:#(.*))?$/;
+		$doc = '' unless defined $doc;
+		my $repo = ref $opts{'repo'} eq 'HASH' ? $opts{'repo'} : $_claim_repo->();
+		if (length($doc) && $repo && $doc =~ /\.md$/ && $doc !~ m{^/} && $doc !~ m{(?:^|/)\.\.(?:/|$)}) {
+			my $path = "$repo->{'root'}/$doc";
+			if (-f $path && open(my $fh, '<:encoding(UTF-8)', $path)) {
+				local $/;
+				my $txt = <$fh> // '';
+				close $fh;
+				$section = &intelligence_claim_doc_section($txt, ($anchor // ''));
+			}
+		}
+	}
+	my $prompt = &intelligence_claim_decompose_prompt($job, ($detail->{'ancestors'} || []), $children, $section, max => $opts{'max'});
+	my $thinking = eval { &subs::ai_role_thinking_effective('coding_assistant') } || 'low';
+	my $messages = [
+		{ role => 'system', content => $prompt->{'system'} },
+		{ role => 'user', content => $prompt->{'user'} },
+	];
+	my ($text, $err) = ('', '');
+	if (ref $opts{'model_call'} eq 'CODE') {
+		my $r = eval { $opts{'model_call'}->($messages, 'coding_assistant', $thinking, $prompt) };
+		if ($@) { $err = "$@"; }
+		elsif (ref $r eq 'HASH') { $text = $r->{'text'} // ''; $err = $r->{'error'} // ''; }
+		else { $text = defined $r ? "$r" : ''; }
+	}
+	else {
+		eval {
+			($text, $err) = &subs::ai_chat_role('coding_assistant', $messages, $thinking);
+			1;
+		} or do { $err = "$@" unless length $err; };
+	}
+	$err =~ s/\s+$//g if defined $err;
+	if (!length($text // '')) {
+		$err = 'the decomposition model returned nothing' unless length($err // '');
+		return { ok => 0, id => $id, error => $err };
+	}
+	my $parsed = &intelligence_claim_slices_parse($text, max => $prompt->{'max'});
+	return { ok => 0, id => $id, error => ($parsed->{'error'} // 'the model answer could not be read') }
+		unless $parsed->{'ok'};
+	return {
+		ok => 1, id => $id,
+		job => { id => ($job->{'id'} // $id), title => ($job->{'title'} // '') },
+		slices => $parsed->{'slices'}, max => $parsed->{'max'},
+	};
+}
+
+# Post approved slices as children of a job. Idempotent by task slug or title,
+# resolves depends_on keys to posted ids and keeps one script writer.
+sub intelligence_claim_slices_post {
+	my ($id, $raw, %opts) = @_;
+	$id = '' unless defined $id && !ref $id;
+	$id =~ s/^\s+|\s+$//g;
+	return { ok => 0, error => 'job id is required' } unless $id =~ /^\d{1,12}$/;
+	my $valid = &intelligence_claim_slices_validate($raw, max => $opts{'max'});
+	return { ok => 0, error => ($valid->{'error'} // 'the slices could not be read') } unless $valid->{'ok'};
+	my $slices = $valid->{'slices'};
+	my $repo = ref $opts{'repo'} eq 'HASH' ? $opts{'repo'} : $_claim_repo->();
+	return { ok => 0, error => 'The job board is not in a git checkout.' } unless $repo;
+	my ($trc, $tout, $terr) = $_job_exec->($repo, 'tree', '--id', $id, '--depth', '1', '--json');
+	my $tans = eval { decode_json($tout) };
+	if ($trc != 0 || ref $tans ne 'HASH' || !$tans->{'ok'} || ref $tans->{'job'} ne 'HASH') {
+		$terr =~ s/\s+$// if defined $terr;
+		return { ok => 0, error => (length($terr // '') ? $terr : (length($tout // '') ? $tout : 'could not read the parent job')) };
+	}
+	my $parent = $tans->{'job'};
+	my $ptask = $parent->{'task'} // ('roadmap-' . $id);
+	$ptask =~ s/[^A-Za-z0-9_.-]+/-/g;
+	$ptask =~ s/^-+|-+$//g;
+	$ptask = 'roadmap-' . $id unless length $ptask;
+	my $pref = $parent->{'source_ref'} // ('job:' . $id);
+	my $agent = defined $opts{'agent'} && length $opts{'agent'} ? $opts{'agent'} : 'model-decompose';
+	my $generated = defined $opts{'generated_by'} && length $opts{'generated_by'} ? $opts{'generated_by'} : 'model-decompose';
+	my (%existing_task, %existing_title);
+	for my $k (@{ (ref $parent->{'children'} eq 'ARRAY') ? $parent->{'children'} : [] }) {
+		next unless ref $k eq 'HASH';
+		$existing_task{ $k->{'task'} // '' } = $k if length($k->{'task'} // '');
+		$existing_title{ lc($k->{'title'} // '') } = $k if length($k->{'title'} // '');
+	}
+	my (@order, %done_order);
+	my @pending = @$slices;
+	while (@pending) {
+		my $picked = 0;
+		for my $i (0 .. $#pending) {
+			my $s = $pending[$i];
+			my $ready = 1;
+			for my $d (@{ $s->{'depends_on'} || [] }) { $ready = 0 unless $done_order{$d}; }
+			if ($ready) {
+				push @order, $s;
+				$done_order{ $s->{'key'} } = 1;
+				splice(@pending, $i, 1);
+				$picked = 1;
+				last;
+			}
+		}
+		if (!$picked) { push @order, @pending; last; }
+	}
+	my (%id_by_key, @posted, @skipped, @failed);
+	for my $s (@order) {
+		my $task = "$ptask-" . $s->{'key'};
+		my $title = $s->{'title'};
+		my $ex = $existing_task{$task} || $existing_title{lc $title};
+		if ($ex) {
+			$id_by_key{ $s->{'key'} } = $ex->{'id'} if length($ex->{'id'} // '');
+			push @skipped, { id => ($ex->{'id'} // ''), key => $s->{'key'}, title => $title, task => $task, reason => 'present' };
+			next;
+		}
+		my @argv = ( 'post', '--json', '--agent', $agent,
+			'--title', $title, '--body', ($s->{'goal'} // ''),
+			'--label', 'slice', '--parent', $id, '--task', $task,
+			'--source-ref', $pref, '--generated-by', $generated,
+			'--order', ($s->{'order'} // 0) );
+		push @argv, ( '--acceptance', $s->{'acceptance'} ) if length($s->{'acceptance'} // '');
+		push @argv, ( '--paths', join(',', @{ $s->{'paths'} }) ) if ref $s->{'paths'} eq 'ARRAY' && @{ $s->{'paths'} };
+		push @argv, ( '--verify', $_ ) for @{ $s->{'verify'} || [] };
+		my @dep_ids = map { $id_by_key{$_} } grep { defined $id_by_key{$_} } @{ $s->{'depends_on'} || [] };
+		push @argv, ( '--depends-on', join(',', @dep_ids) ) if @dep_ids;
+		my ($prc, $pout, $perr) = $_job_exec->($repo, @argv);
+		my $pans = eval { decode_json($pout) };
+		if ($prc == 0 && ref $pans eq 'HASH' && ref $pans->{'job'} eq 'HASH') {
+			my $pjob = $pans->{'job'};
+			$id_by_key{ $s->{'key'} } = $pjob->{'id'};
+			push @posted, { id => $pjob->{'id'}, key => $s->{'key'}, title => $pjob->{'title'}, task => $pjob->{'task'} };
+		}
+		else {
+			push @failed, { key => $s->{'key'}, title => $title, task => $task,
+				error => (length($perr) ? $perr : (length($pout) ? $pout : "exit $prc")) };
+		}
+	}
+	return {
+		ok => (@failed ? 0 : 1),
+		(@failed ? (error => 'one or more slices could not be posted') : ()),
+		id => $id, posted => \@posted, skipped => \@skipped, failed => \@failed,
+	};
+}
+
 # A house-side thumb on a job: up or down (none clears it). The job board stays
 # the owner of the file and lock; this only runs its vote command.
 sub intelligence_claim_job_vote {

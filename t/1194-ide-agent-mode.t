@@ -159,6 +159,15 @@ like($js, qr/keydown[^\n]*wb_card\[data-job-detail\]/, 'a roadmap card is keyboa
 like($js, qr/claim_slice_open, \.claim_job_ancestor/, 'slice and ancestor rows open their own job');
 like($js, qr/\.claim_job_close/, 'the detail drawer has a close control');
 like($js, qr/#ide_claim_detail/, 'the drawer is a separate stable element');
+like($js, qr/function ideClaimDecompose/, 'Break into slices has one open function');
+like($js, qr/function ideClaimProposalAccept/, 'the proposal has one accept function');
+like($js, qr/function ideClaimProposalCancel/, 'the proposal has one cancel function');
+like($js, qr{/manager/intelligence/claims/decompose}, 'the decompose button posts the preview route');
+like($js, qr{/manager/intelligence/claims/decompose/accept}, 'accepting the preview posts the accept route');
+like($js, qr/\.claim_job_decompose/, 'the decompose button is bound');
+like($js, qr/\.claim_proposal_accept/, 'the proposal accept button is bound');
+like($js, qr/\.claim_proposal_cancel/, 'the proposal cancel button is bound');
+like($js, qr/claim_proposal_check:checked/, 'accept posts only the ticked slices');
 like($js, qr/host: host/, 'send carries the host');
 like($js, qr/ideAgentHostsShow/, 'the rail fills the machine picker from the roster');
 like($js, qr/change\.ide_agent.*ide_agent_host_pick/, 'changing the picker keeps the chosen host');

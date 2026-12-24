@@ -53,6 +53,10 @@
 		<% if (length($j->{'claimed_by'} // '')) { %><div class="claim_meta"><%= &subs::ui('claimed by') %> <%= $j->{'claimed_by'} %></div><% } %>
 		<% if (length($j->{'completed_by'} // '')) { %><div class="claim_meta"><%= &subs::ui('completed by') %> <%= $j->{'completed_by'} %></div><% } %>
 	</div>
+	<div class="claim_job_actions">
+		<button type="button" class="claim_job_decompose hover" data-job-id="<%= $j->{'id'} %>" hint="<%= &subs::ui('Ask the model for child slices') %>"><%= &subs::ui('Break into slices') %></button>
+	</div>
+	<div class="claim_job_proposal" hidden></div>
 	<% if (length($j->{'prompt'} // '')) { %>
 	<details class="claim_job_prompt"><summary><%= &subs::ui('Prompt') %></summary><pre><%= $j->{'prompt'} %></pre></details>
 	<% } %>

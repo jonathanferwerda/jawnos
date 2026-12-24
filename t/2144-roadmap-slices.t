@@ -1,8 +1,8 @@
 #!/usr/bin/perl
-# tests-for: templates/apps/intelligence/claim_job.html.ep templates/apps/intelligence/claim_job_node.html.ep docs/roadmap-slices.md scripts/roadmap_slices.pl
-# covers:    the Roadmap slice detail reader and its templates: the domain rejects a bad id,
-#            the detail partial shows acceptance/verify/tree, the node partial recurses,
-#            and the design doc keeps its status and phase plan.
+# tests-for: templates/apps/intelligence/claim_job.html.ep templates/apps/intelligence/claim_job_node.html.ep templates/apps/intelligence/claim_job_proposal.html.ep docs/roadmap-slices.md scripts/roadmap_slices.pl
+# covers:    the Roadmap slice detail reader and templates, the doc slicer,
+#            and the model decomposition parser, prompt, preview seam and
+#            idempotent accept posting.
 
 use strict;
 use warnings;
@@ -21,7 +21,11 @@ use File::Slurp qw(read_file write_file);
 use JawnOSTest;
 use RepoSource;
 
-subs::preload('intelligence_claim_job');
+subs::preload(qw(
+	intelligence_claim_job intelligence_claim_doc_section intelligence_claim_slices_validate
+	intelligence_claim_slices_parse intelligence_claim_decompose_prompt
+	intelligence_claim_job_decompose intelligence_claim_slices_post
+));
 
 my $root = repo_root();
 my $detail = read_file("$root/templates/apps/intelligence/claim_job.html.ep");
@@ -71,9 +75,9 @@ like($help, qr/Clicking a Roadmap card|Press a Roadmap card/i, 'the IDE help nam
 
 # The design doc keeps its implemented status and remaining phases.
 like($doc, qr/\*\*Status:\*\* active/, 'the design doc is active');
-like($doc, qr/Phases 1–3 landed/, 'the design doc records the landed phases');
+like($doc, qr/Phases 1–4 landed/, 'the design doc records the landed phases');
 like($doc, qr/### Phase 3 — Doc slicer \(landed\)/, 'the design doc marks the doc slicer landed');
-like($doc, qr/### Phase 4/, 'the design doc keeps the model decomposition phase');
+like($doc, qr/### Phase 4 — Model decomposition \(landed\)/, 'the design doc marks model decomposition landed');
 like($doc, qr/### Phase 5/, 'the design doc keeps the prompt/thread phase');
 like($doc, qr/### Phase 6/, 'the design doc keeps the scheduling phase');
 like($doc, qr/00000005/, 'the design doc names the first roadmap example');
@@ -263,5 +267,132 @@ my $nosec_id = $JSON->decode($out)->{job}{id};
 ($code, $out) = slicer_cmd('--job', $nosec_id, '--root', $repo, '--json');
 is($code, 1, 'a doc with no Slice headings is refused');
 like($out, qr/no '### Slice' sections/, 'the refusal names the missing headings');
+
+# ---- document section extraction ------------------------------------------
+my $sample_doc = "# Title\n\n## Section A\nAlpha line.\n\n### Sub A\nSub text.\n\n## Section B\nBeta.\n";
+my $sec_a = &subs::intelligence_claim_doc_section($sample_doc, 'section-a');
+like($sec_a, qr/^## Section A/, 'an anchor returns its heading section');
+like($sec_a, qr/Sub text/, 'a section keeps its subheadings');
+unlike($sec_a, qr/Beta/, 'a section stops at the next same-level heading');
+like(&subs::intelligence_claim_doc_section($sample_doc, 'slice-4'), qr/^# Title/, 'an unmatched anchor falls back to the whole doc');
+like(&subs::intelligence_claim_doc_section($sample_doc, ''), qr/Alpha line/, 'an empty anchor returns the whole doc');
+
+# ---- model answer parsing and validation ----------------------------------
+my $fenced = "```json\n{\"slices\":[{\"key\":\"One\",\"title\":\"First slice\",\"goal\":\"do it\",\"paths\":[\"lib/Foo.pm\",\"docs/x.md\"],\"acceptance\":\"tests pass\",\"verify\":[\"perl t/1.t\"],\"depends_on\":[\"missing\",\"one\"]},{\"title\":\"Second\",\"depends_on\":[\"one\"]},{\"key\":\"one\",\"title\":\"Duplicate key\"}]}\n```";
+my $parsed = &subs::intelligence_claim_slices_parse($fenced, max => 2);
+is($parsed->{ok}, 1, 'fenced JSON parses');
+is(scalar(@{ $parsed->{slices} }), 2, 'max caps the number of slices');
+is($parsed->{slices}[0]{key}, 'one', 'a slice key is slugified');
+is_deeply($parsed->{slices}[0]{paths}, [ 'lib/Foo.pm', 'docs/x.md' ], 'safe paths are kept');
+is_deeply($parsed->{slices}[0]{depends_on}, [], 'missing and self dependencies are dropped');
+is($parsed->{slices}[1]{key}, 'second', 'a missing key comes from the title');
+is_deeply($parsed->{slices}[1]{depends_on}, [ 'one' ], 'a known dependency is kept');
+
+my $dups = &subs::intelligence_claim_slices_parse('[{"key":"one","title":"A"},{"key":"one","title":"B"}]');
+is($dups->{ok}, 1, 'bare JSON array parses');
+is($dups->{slices}[1]{key}, 'one-2', 'a duplicate key is made unique');
+
+my $unsafe = &subs::intelligence_claim_slices_parse('[{"key":"x","title":"Bad path","paths":["../secret"]}]');
+is($unsafe->{ok}, 0, 'a parent-directory path is refused');
+like($unsafe->{error}, qr/unsafe path/, 'the refusal names the path');
+my $abs_path = &subs::intelligence_claim_slices_parse('[{"key":"x","title":"Absolute","paths":["/etc/passwd"]}]');
+is($abs_path->{ok}, 0, 'an absolute path is refused');
+my $bad_json = &subs::intelligence_claim_slices_parse('not json at all');
+is($bad_json->{ok}, 0, 'non-JSON is refused');
+like($bad_json->{error}, qr/not valid JSON/, 'the refusal names the JSON problem');
+my $empty = &subs::intelligence_claim_slices_parse('{"slices":[]}');
+is($empty->{ok}, 0, 'an empty slice list is refused');
+my $no_title = &subs::intelligence_claim_slices_parse('[{"key":"x"}]');
+is($no_title->{ok}, 0, 'a slice without a title is refused');
+
+# ---- the decomposition prompt and model seam ------------------------------
+my $decomp_detail = {
+	ok => 1, id => '00000123',
+	ancestors => [ { id => '00000001', title => 'Roadmap root', status => 'open' } ],
+	job => {
+		id => '00000123', title => 'Slice 4 - Web engine', status => 'open',
+		body => 'Build the jawn-web engine.', acceptance => 'parity on all three machines',
+		paths => [ 'engine/crates/jawn-web' ], source_ref => 'docs/x.md#slice-4',
+		children => [ { id => '00000124', title => 'Existing landed part', status => 'done' } ],
+	},
+};
+my @seen;
+my $decomposed = &subs::intelligence_claim_job_decompose('00000123',
+	detail => $decomp_detail, section => "### Slice 4\n- open work on the engine\n",
+	model_call => sub {
+		my ($messages, $role, $thinking, $prompt) = @_;
+		push @seen, { messages => $messages, role => $role, thinking => $thinking, prompt => $prompt };
+		return '{"slices":[{"key":"dom","title":"DOM slice","goal":"add the DOM","paths":["engine/crates/jawn-web/src/dom.rs"],"acceptance":"DOM tests pass","verify":["cargo test -p jawn-web"],"depends_on":[]}]}';
+	});
+is($decomposed->{ok}, 1, 'the decomposition seam returns a preview');
+is($decomposed->{id}, '00000123', 'the preview names the job');
+is(scalar(@{ $decomposed->{slices} }), 1, 'the preview carries the proposed slice');
+is($decomposed->{slices}[0]{title}, 'DOM slice', 'the preview carries the slice title');
+is(scalar(@seen), 1, 'the model seam ran once');
+is($seen[0]{role}, 'coding_assistant', 'the decomposition uses the coding-assistant role');
+my $user_msg = $seen[0]{messages}[1]{content} // '';
+like($user_msg, qr/Slice 4 - Web engine/, 'the prompt names the job');
+like($user_msg, qr/Roadmap root/, 'the prompt names the roadmap path');
+like($user_msg, qr/Existing landed part/, 'the prompt lists existing children');
+like($user_msg, qr/open work on the engine/, 'the prompt carries the source section');
+like($user_msg, qr/Return only JSON/, 'the prompt asks for strict JSON');
+like($user_msg, qr/at most 6 child slices/, 'the prompt bounds the slice count');
+
+my $model_bad = &subs::intelligence_claim_job_decompose('00000123',
+	detail => $decomp_detail, section => '', model_call => sub { return 'not json' });
+is($model_bad->{ok}, 0, 'a malformed model answer is refused');
+like($model_bad->{error}, qr/not valid JSON/, 'the malformed refusal says JSON');
+my $model_down = &subs::intelligence_claim_job_decompose('00000123',
+	detail => $decomp_detail, section => '', model_call => sub { return { error => 'model down' } });
+is($model_down->{ok}, 0, 'a model error is refused');
+like($model_down->{error}, qr/model down/, 'the model error is reported');
+is(&subs::intelligence_claim_job_decompose('', detail => $decomp_detail)->{ok}, 0, 'decompose refuses a missing id');
+
+# ---- accepting a preview posts children idempotently --------------------->
+($code, $out) = job_cmd('post', '--json', '--agent', 'model-test',
+	'--title', 'model parent', '--task', 'roadmap-model-parent', '--body', 'parent body');
+my $mp_id = $JSON->decode($out)->{job}{id};
+my $repo_ref = { root => $repo, common => "$repo/.git" };
+my $proposal = [
+	{ key => 'two', title => 'Second', goal => 'second goal', paths => [ 'lib/Two.pm' ],
+		acceptance => 'two done', verify => [ 'perl t/2.t' ], depends_on => [ 'one' ], order => 1 },
+	{ key => 'one', title => 'First', goal => 'first goal', paths => [ 'lib/One.pm' ],
+		acceptance => 'one done', verify => [ 'perl t/1.t', 'cargo test' ], depends_on => [], order => 0 },
+];
+my $posted = &subs::intelligence_claim_slices_post($mp_id, $proposal,
+	repo => $repo_ref, agent => 'model-test', generated_by => 'model:test');
+is($posted->{ok}, 1, 'accepting a preview posts its slices');
+is(scalar(@{ $posted->{posted} }), 2, 'both approved slices are posted');
+is($posted->{posted}[0]{key}, 'one', 'dependencies post first');
+is($posted->{posted}[1]{key}, 'two', 'the dependent slice posts after its dependency');
+my $one_id = $posted->{posted}[0]{id};
+my $two_id = $posted->{posted}[1]{id};
+my $one_job = job_by_id($one_id);
+my $two_job = job_by_id($two_id);
+is($one_job->{task}, 'roadmap-model-parent-one', 'the child task slug comes from the parent task and key');
+is($one_job->{parent_id}, $mp_id, 'the approved slice is a child of the parent job');
+is_deeply($one_job->{labels}, [ 'slice' ], 'the approved slice carries the slice label');
+is_deeply($one_job->{verify}, [ 'perl t/1.t', 'cargo test' ], 'verify commands are stored');
+is($one_job->{generated_by}, 'model:test', 'the generator is recorded');
+is($one_job->{source_ref}, "job:$mp_id", 'a parent with no source ref falls back to the job');
+is_deeply($two_job->{depends_on}, [ $one_id ], 'depends_on keys resolve to the posted job id');
+my $again = &subs::intelligence_claim_slices_post($mp_id, $proposal,
+	repo => $repo_ref, agent => 'model-test', generated_by => 'model:test');
+is($again->{ok}, 1, 'accepting the same preview again succeeds');
+is(scalar(@{ $again->{posted} }), 0, 'a second accept posts nothing');
+is(scalar(@{ $again->{skipped} }), 2, 'a second accept skips both present slices');
+my $no_parent = &subs::intelligence_claim_slices_post('999999', $proposal, repo => $repo_ref);
+is($no_parent->{ok}, 0, 'accepting under a missing parent is refused');
+
+# The proposal template renders the review controls.
+my $proposal_tpl = read_file("$root/templates/apps/intelligence/claim_job_proposal.html.ep");
+like($proposal_tpl, qr/claim_proposal_check/, 'the proposal template tick-boxes each slice');
+like($proposal_tpl, qr/claim_proposal_accept/, 'the proposal template has an accept button');
+like($proposal_tpl, qr/Add selected slices/, 'the accept button is named');
+like($proposal_tpl, qr/claim_proposal_cancel/, 'the proposal template has a cancel button');
+
+# The design doc keeps its Phase 4 status.
+like($doc, qr/Phases 1–4 landed/, 'the design doc records Phase 4 landed');
+like($doc, qr/### Phase 4 — Model decomposition \(landed\)/, 'the design doc marks the decomposition phase landed');
 
 done_testing;

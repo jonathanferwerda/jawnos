@@ -269,6 +269,21 @@
 	#ide_claim_detail .claim_job_status { font-size:11px; padding:1px 7px; border-radius:999px; border:1px solid var(--line); background:var(--panel); white-space:nowrap; }
 	#ide_claim_detail .claim_job_status_claimed, #ide_claim_detail .claim_job_status_planning, #ide_claim_detail .claim_job_status_building, #ide_claim_detail .claim_job_status_testing { border-color:var(--ide-accent); }
 	#ide_claim_detail .claim_job_status_done { opacity:.7; }
+	#ide_claim_detail .claim_job_actions { display:flex; gap:6px; }
+	#ide_claim_detail .claim_job_decompose, #ide_claim_detail .claim_proposal_accept, #ide_claim_detail .claim_proposal_cancel { font:inherit; font-size:12.5px; padding:4px 10px; border:1px solid var(--line); border-radius:8px; background:var(--panel-2, var(--panel)); color:inherit; cursor:var(--jawnos-cursor-pointer, pointer); }
+	#ide_claim_detail .claim_job_decompose:hover, #ide_claim_detail .claim_proposal_accept:hover, #ide_claim_detail .claim_proposal_cancel:hover { border-color:var(--ide-accent); }
+	#ide_claim_detail .claim_job_decompose:disabled, #ide_claim_detail .claim_proposal_accept:disabled { opacity:.5; cursor:default; }
+	#ide_claim_detail .claim_job_proposal { border:1px dashed var(--line); border-radius:8px; padding:8px 10px; }
+	#ide_claim_detail .claim_job_proposal[hidden] { display:none; }
+	#ide_claim_detail .claim_proposal_inner { display:flex; flex-direction:column; gap:6px; }
+	#ide_claim_detail .claim_proposal_item { display:flex; flex-direction:column; gap:4px; padding:6px 8px; border:1px solid var(--line); border-radius:8px; background:var(--panel); }
+	#ide_claim_detail .claim_proposal_head { display:flex; align-items:baseline; gap:6px; }
+	#ide_claim_detail .claim_proposal_title { font-weight:600; overflow-wrap:anywhere; }
+	#ide_claim_detail .claim_proposal_key { margin-left:auto; font-family:monospace; font-size:11.5px; opacity:.7; }
+	#ide_claim_detail .claim_proposal_goal { white-space:pre-wrap; overflow-wrap:anywhere; font-size:12.5px; }
+	#ide_claim_detail .claim_proposal_actions { display:flex; flex-wrap:wrap; gap:6px; }
+	#ide_claim_detail .claim_proposal_accept { border-color:var(--ide-accent); }
+	#ide_claim_detail .claim_proposal_status { min-height:1em; }
 </style>
 
 <div id="ide" class="theme_surface ide_root" data-ide-mode="<%= $ide_mode %>" data-ide-sidebar="open" data-ide-folder="<%= $settings->{'folder_selector'} %>" style="background-color:<%= $background_colour || 'var(--panel)' %>;">
