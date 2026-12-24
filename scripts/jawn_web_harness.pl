@@ -72,6 +72,9 @@ my @rows = (
     { id => 'backend_wiring', area => 'A4.7 backend selection + engine.py seam',
       verify => 't/2118 + tests/a47_jawnjs_wiring',
       status => { jawnjs => 'PASS', spidermonkey => 'SHIM-NEEDED', none => 'PASS' } },
+    { id => 'jquery_native', area => 'A4.8 native jQuery-compatible core (selection, traversal, DOM, events)',
+      verify => 'cargo test -p jawn-web --features jawnjs --test a48_native_jquery',
+      status => { jawnjs => 'UNKNOWN', spidermonkey => 'SHIM-NEEDED', none => 'SHIM-NEEDED' } },
 );
 
 sub machine_label {
@@ -128,9 +131,12 @@ sub run_rows {
         real_page_check => run_cargo_test(
             $cargo, '-p', 'jawn-web', '--features', 'jawnjs', '--test', 'a47_real_page'
         ),
+        jquery_native => run_cargo_test(
+            $cargo, '-p', 'jawn-web', '--features', 'jawnjs', '--test', 'a48_native_jquery'
+        ),
     );
     my @failed;
-    for my $id (qw(jawnjs_runtime shim_parse real_page_check)) {
+    for my $id (qw(jawnjs_runtime shim_parse real_page_check jquery_native)) {
         push @failed, $id unless $results{$id}{ok};
     }
     return { skipped => 0, results => \%results, failed => \@failed };

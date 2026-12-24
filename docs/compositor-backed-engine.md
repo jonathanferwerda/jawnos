@@ -2423,7 +2423,7 @@ page costs no frames and no wakeups; the house policy decisions above are
 enforced at the host boundary; `jawnjs` can run the shared corpus behind the
 same seam (it need not be the default yet).
 
-##### A4.8 — jQuery as a first-class `jawnjs` surface (proposed 2026-12-24)
+##### A4.8 — jQuery as a first-class `jawnjs` surface (Option B native core, 2026-12-24)
 
 **Question:** can jQuery be part of the JavaScript language in `jawnjs` instead
 of an external script? **Answer:** yes as a built-in library/module, not as new
@@ -2437,21 +2437,22 @@ policy. The locked `dom_jquery` decision still holds: the Manager's own screens
 use the house UI protocol; this is for arbitrary page scripts and legacy web
 content.
 
-Status: proposed, not committed and not an A4 exit gate. Compatibility target:
-`docs/engine-a-compatibility.md` `dom_jquery` row (14,997 matches / 317 files).
+**Decision (2026-12-24):** Option B, a native jQuery-compatible core built in
+Rust behind `JsRuntime` host functions; upstream jQuery 3.6.1
+(`public/js/jquery.js`, MIT, `docs/THIRD-PARTY.md` 2.9) stays the compatibility
+oracle rather than embedded source. No library download at build or run time.
+Status: building — A4.8.1 and the first native core surface landed 2026-12-24;
+not an A4 exit gate. Compatibility target: `docs/engine-a-compatibility.md`
+`dom_jquery` row (14,997 matches / 317 files).
 
-- **Option A — pinned built-in source:** embed the vendored jQuery 3.6.1 (or a
-  chosen 3.x pin) as an offline built-in resource, parsed once per process or
-  snapshotted, with its MIT notice in `docs/THIRD-PARTY.md` and a version/hash
-  pin. Fastest to full API parity; costs parse/eval startup and requires the
-  full DOM/CSSOM/event/XHR surface below.
-- **Option B — native jQuery-compatible core:** implement the measured subset
+- **Rejected — pinned built-in source (Option A):** embedding the vendored
+  jQuery 3.6.1 as an offline resource would reach parity fastest, but costs
+  parse/eval startup and puts a third-party library back in the engine tree.
+- **Chosen — native jQuery-compatible core (Option B):** the measured subset
   (`$`, selector matching, traversal/manipulation, CSS, events, data, Deferred,
   Ajax, effects) in Rust behind `JsRuntime` host functions. Smallest footprint
-  and policy/idle-native; must keep plugin/API compatibility as a named matrix.
-- **Recommendation:** measure the matrix first, then pick; if Option A is used,
-  upstream jQuery stays the conformance oracle and hot paths can move native
-  later. No library download at build or run time either way.
+  and policy/idle-native; plugin/API compatibility stays a named matrix.
+- Upstream jQuery remains the conformance probe/oracle in tests only.
 
 Prerequisites (gaps measured against today's tree):
 
@@ -2493,6 +2494,34 @@ Slices:
 `jawnjs` with no network fetch; `$`/`jQuery` is available in page scripts under
 policy with the route bridge unchanged; a page with jQuery loaded produces no
 idle timers/frames; startup and footprint are measured per machine.
+
+**Landed 2026-12-24 — A4.8.1 target matrix and the first native core surface:**
+
+- `scripts/jquery_api_inventory.pl` (`--json`, `--top N`) scans `public/js` and
+  `templates` (vendored libraries skipped): 713 files, 14,485 selector calls in
+  308 files. Top method rows: `.attr` 6,939/261, `.text` 3,588/237, `.on`
+  3,281/261, `.find` 3,192/216, `.val` 2,585/212, `.append` 2,518/180,
+  `.each` 1,684/211, `.closest` 1,262/202, `.css` 1,221/168; static `$.ajax`
+  1,117/199, `$.each` 939/125, `$.post` 281/69. The script reads
+  `JQUERY_SUPPORTED_API` from `engine/crates/jawn-web/src/jquery.rs` for the
+  `implemented`/`needed` status; the recorded rows are in
+  `docs/engine-a-compatibility.md` §2/§3 (A4.8 matrix).
+- `engine/crates/jawn-web/src/jquery.rs` (nested in `dom_bindings`, no upstream
+  source) adds `__jawn_jquery_select`, `filter`, `matches_any`, `closest`,
+  `children`, `parents` and `contains` host functions over the live `Dom`,
+  plus `JQUERY_SHIM_JS`: `$`/`jQuery` selection, traversal, attr/prop/class/
+  text/value/html, append/prepend/after/before/remove/empty/clone/replaceWith,
+  css/width/height/offset/scrollTop, on/off/one/delegate/trigger and shorthand
+  events, data cache, ready, `$.each/map/grep/extend/trim/isArray/contains`
+  (version `jawnos-native-1`). `dom_bindings` installs it after `DOM_SHIM_JS`.
+- Tests: `engine/crates/jawn-web/tests/a48_native_jquery.rs` (installer
+  registration and a real `jawnjs` page run through `Page::run_page`),
+  harness row `jquery_native` in `scripts/jawn_web_harness.pl`, and
+  `t/2146-jawn-web-a48-jquery.t`.
+- Still `needed` in the matrix: Ajax/XHR and Deferred (`.ajax`, `.then`,
+  `.done`, `.fail`, `.post`, `$.ajax`, `$.post`, `$.getJSON`), animated effects
+  (`.animate`, `.stop`, `.delay`, `.finish`), and origin-policy gating; those
+  are A4.8.3/A4.8.4.
 
 ## 5. Measurements and targets
 

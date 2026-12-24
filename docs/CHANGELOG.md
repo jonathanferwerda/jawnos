@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-24
 
+- v0.1.7222 - engine: jawn-web A4.8 native jQuery core (matrix + first surface)
 - v0.1.7221 - engine: jawn-web A4 next five slices (seam global/property/receiver calls, jawnjs heap/time budgets, built-in breadth, storage/cookie/WebSocket host boundary, console privacy URL/query filtering)
 - v0.1.7220 - engine: jawn-web A1 Office, Display, Sound, Email and Camera protocol screens
 - v0.1.7219 - engine: jawn-web next five slices 2 (:has siblings, AT-SPI walker, IndexedDB cursors, CSS calc, drag-and-drop)

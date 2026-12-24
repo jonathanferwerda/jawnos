@@ -922,6 +922,8 @@ pub const DOM_SHIM_JS: &str = r#"
     enumerable: true,
     configurable: true
   });
+  // Bridge for the native jQuery-compatible core (A4.8): ids -> wrappers.
+  globalThis.__jawn_wrap = wrap;
 })();
 "#;
 
@@ -1202,6 +1204,11 @@ macro_rules! dom_host {
         )?;
     }};
 }
+
+// A4.8 native jQuery-compatible core: nested here so it can share the DOM
+// slot, host-boundary macro and selector helpers without widening lib.rs.
+#[path = "jquery.rs"]
+mod jquery;
 
 /// Install the DOM host functions + shim for one script turn. The returned
 /// guard must outlive the script evaluation; dropping it unlinks the DOM.
@@ -1896,6 +1903,7 @@ pub(crate) fn install_dom_host_functions_with_policy_and_console(
 
     runtime.eval(DOM_SHIM_JS)?;
     runtime.drain_jobs()?;
+    jquery::install_jquery_bindings(runtime, &slot)?;
     Ok(DomBindingGuard { slot })
 }
 
