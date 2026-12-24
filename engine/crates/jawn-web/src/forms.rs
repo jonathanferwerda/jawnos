@@ -182,6 +182,101 @@ impl FormSubmission {
     }
 }
 
+/// An ordered set of name/value pairs (the DOM `FormData` interface).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct FormData {
+    entries: Vec<(String, String)>,
+}
+
+impl FormData {
+    pub fn new() -> FormData {
+        FormData::default()
+    }
+
+    pub fn from_entries(entries: Vec<(String, String)>) -> FormData {
+        FormData { entries }
+    }
+
+    /// Append a pair, keeping duplicates (like multiple files or a multi-select).
+    pub fn append(&mut self, name: &str, value: &str) {
+        self.entries.push((name.to_string(), value.to_string()));
+    }
+
+    /// Replace the first value for `name` and drop later duplicates, or append
+    /// when the name is absent.
+    pub fn set(&mut self, name: &str, value: &str) {
+        if let Some(index) = self.entries.iter().position(|(key, _)| key == name) {
+            self.entries[index].1 = value.to_string();
+            let mut seen = false;
+            self.entries.retain(|(key, _)| {
+                if key != name {
+                    return true;
+                }
+                if seen {
+                    false
+                } else {
+                    seen = true;
+                    true
+                }
+            });
+        } else {
+            self.append(name, value);
+        }
+    }
+
+    pub fn get(&self, name: &str) -> Option<&str> {
+        self.entries
+            .iter()
+            .find(|(key, _)| key == name)
+            .map(|(_, value)| value.as_str())
+    }
+
+    pub fn get_all(&self, name: &str) -> Vec<&str> {
+        self.entries
+            .iter()
+            .filter(|(key, _)| key == name)
+            .map(|(_, value)| value.as_str())
+            .collect()
+    }
+
+    pub fn has(&self, name: &str) -> bool {
+        self.entries.iter().any(|(key, _)| key == name)
+    }
+
+    pub fn delete(&mut self, name: &str) -> bool {
+        let before = self.entries.len();
+        self.entries.retain(|(key, _)| key != name);
+        self.entries.len() != before
+    }
+
+    pub fn len(&self) -> usize {
+        self.entries.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
+
+    pub fn entries(&self) -> &[(String, String)] {
+        &self.entries
+    }
+
+    pub fn into_entries(self) -> Vec<(String, String)> {
+        self.entries
+    }
+
+    /// `application/x-www-form-urlencoded` encoding of the entries.
+    pub fn to_urlencoded(&self) -> String {
+        self.entries
+            .iter()
+            .map(|(name, value)| {
+                format!("{}={}", form_url_encode(name), form_url_encode(value))
+            })
+            .collect::<Vec<_>>()
+            .join("&")
+    }
+}
+
 fn form_url_encode(text: &str) -> String {
     let mut out = String::new();
     for &byte in text.as_bytes() {
@@ -980,6 +1075,27 @@ impl Dom {
         out
     }
 
+    /// The successful controls of a form as an ordered `FormData`.
+    pub fn form_data_object(&self, form: NodeId) -> FormData {
+        self.form_data_object_with(form, None)
+    }
+
+    /// As [`Dom::form_data_object`], with an optional submitter's name/value.
+    pub fn form_data_object_with(&self, form: NodeId, submitter: Option<NodeId>) -> FormData {
+        FormData::from_entries(self.form_data_with(form, submitter))
+    }
+
+    /// The successful controls plus the submitter's name/value pair when given.
+    pub fn form_data_with(&self, form: NodeId, submitter: Option<NodeId>) -> Vec<(String, String)> {
+        let mut data = self.form_data(form);
+        if let Some(button) = submitter {
+            if let Some(entry) = self.submitter_entry(button) {
+                data.push(entry);
+            }
+        }
+        data
+    }
+
     /// Controls that fail constraint validation. Disabled and readonly
     /// controls are barred from constraint validation.
     pub fn validate_form(&self, form: NodeId) -> Vec<NodeId> {
@@ -1156,12 +1272,7 @@ impl Dom {
             .or_else(|| self.attr(form, "target"))
             .unwrap_or("")
             .to_string();
-        let mut data = self.form_data(form);
-        if let Some(button) = submitter {
-            if let Some(entry) = self.submitter_entry(button) {
-                data.push(entry);
-            }
-        }
+        let data = self.form_data_with(form, submitter);
         Some(FormSubmission {
             action,
             method,
@@ -2799,5 +2910,66 @@ mod tests {
             ],
             "input events carry inputType and data and keep the original target"
         );
+    }
+
+    #[test]
+    fn form_data_object_supports_listed_mutations_and_encoding() {
+        let mut dom = Dom::parse(
+            "<form id=\"f\"><input name=\"a\" value=\"1\"><input name=\"b\" value=\"2\"><input name=\"a\" value=\"3\"><input id=\"file\" name=\"file\" type=\"file\" multiple><button id=\"go\" name=\"go\" value=\"send\">Go</button></form>",
+        );
+        let form = dom.get_element_by_id("f").unwrap();
+        let file = dom.get_element_by_id("file").unwrap();
+        let go = dom.get_element_by_id("go").unwrap();
+        assert!(dom.set_files(file, &["x.txt", "y.txt"]));
+
+        let data = dom.form_data_object(form);
+        assert_eq!(
+            data.entries(),
+            &[
+                ("a".to_string(), "1".to_string()),
+                ("b".to_string(), "2".to_string()),
+                ("a".to_string(), "3".to_string()),
+                ("file".to_string(), "x.txt".to_string()),
+                ("file".to_string(), "y.txt".to_string()),
+            ]
+        );
+        assert_eq!(data.get("a"), Some("1"));
+        assert_eq!(data.get_all("a"), vec!["1", "3"]);
+        assert_eq!(data.get_all("file"), vec!["x.txt", "y.txt"]);
+        assert!(data.has("file") && !data.has("missing"));
+        assert_eq!(data.len(), 5);
+        assert_eq!(
+            data.to_urlencoded(),
+            "a=1&b=2&a=3&file=x.txt&file=y.txt"
+        );
+        let with_submitter = dom.form_data_object_with(form, Some(go));
+        assert_eq!(with_submitter.get("go"), Some("send"));
+        assert_eq!(with_submitter.len(), 6);
+
+        let mut edited = data.clone();
+        edited.set("a", "9");
+        assert_eq!(edited.get_all("a"), vec!["9"]);
+        assert_eq!(
+            edited.entries(),
+            &[
+                ("a".to_string(), "9".to_string()),
+                ("b".to_string(), "2".to_string()),
+                ("file".to_string(), "x.txt".to_string()),
+                ("file".to_string(), "y.txt".to_string()),
+            ]
+        );
+        edited.append("a", "10");
+        assert_eq!(edited.get_all("a"), vec!["9", "10"]);
+        edited.set("new", "v");
+        assert_eq!(edited.get("new"), Some("v"));
+        assert!(edited.delete("b"));
+        assert!(!edited.delete("missing"));
+        assert!(!edited.has("b"));
+        assert_eq!(edited.into_entries().len(), 5);
+
+        let mut empty = FormData::new();
+        assert!(empty.is_empty());
+        empty.append("k", "a b");
+        assert_eq!(empty.to_urlencoded(), "k=a+b");
     }
 }

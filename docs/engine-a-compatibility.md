@@ -240,6 +240,9 @@ is green; their builds are comparisons, not the base.
    name/value and attribute overrides.
    **A2 input event payloads started 2026-12-23:** `Event` gains
    `input_type`/`data`; `beforeinput`/`input` carry `inputType` and data.
+   **A2 FormData object started 2026-12-23:** `FormData` and
+   `form_data_object`/`form_data_with` model ordered form entries with
+   mutation and urlencoded encoding.
    **Runtime seam landed 2026-12-23:** `src/runtime.rs` defines the
    object-safe `JsRuntime` trait, values/errors/host callbacks and the
    dependency-free `NullRuntime`; `Page::run_scripts` evaluates `<script>`

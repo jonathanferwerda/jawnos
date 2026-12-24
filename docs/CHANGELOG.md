@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-24
 
+- v0.1.7028 - engine: jawn-web A2 FormData object and data builders
 - v0.1.7027 - compositor session: accept the fallback socket name in the dry-run check
 - compositor Guide: pass page-surface visible/surface/occluded flags through the desktop reader
 - compositor session: export the compositor IPC socket path to the session and systemd --user

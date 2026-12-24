@@ -947,6 +947,13 @@ channel) remain.
   crate's events/forms tests (`input_event_fields_ride_the_event`,
   `beforeinput_and_input_carry_input_type_and_data`) and
   `t/2105-jawn-web-engine.t`.
+- **A2 FormData object started 2026-12-23:** `src/forms.rs` adds `FormData`
+  (ordered name/value pairs with `append`/`set`/`get`/`get_all`/`has`/
+  `delete`/`len`/`entries`/`into_entries`/`to_urlencoded`) and
+  `Dom::form_data_object`/`form_data_object_with`/`form_data_with` (the
+  successful controls, optionally with the submitter's pair). Tests: the
+  crate's forms test (`form_data_object_supports_listed_mutations_and_encoding`)
+  and `t/2105-jawn-web-engine.t`.
 - **A1 protocol screen platform started 2026-12-23:** the generic Manager
   `UiState` stream route (`GET /manager/ui/state`, `WEBSOCKET
   /manager/ui/stream` in `lib/JawnOS/Controller/manager_ui.pm` +
