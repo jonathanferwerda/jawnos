@@ -793,6 +793,58 @@ class CtlWindowActionTests(unittest.TestCase):
             fake.close()
 
 
+class CtlPageTests(unittest.TestCase):
+    def test_ctl_page_queues_one_action(self):
+        fake = FakeCompositor([
+            {"ok": True, "id": "window_10", "action": "close"},
+        ])
+        out = io.StringIO()
+        try:
+            with mock.patch("sys.stdout", out):
+                self.assertEqual(compositor_ctl.main([
+                    "page", "window_10", "close", "--socket",
+                    fake.path]), 0)
+            self.assertEqual(fake.requests,
+                             ["page-action window_10 close"])
+            self.assertIn("close window_10", out.getvalue())
+        finally:
+            fake.close()
+
+    def test_ctl_pages_lists_rows_as_json_or_lines(self):
+        payload = {"ok": True, "active_desk": 1, "usable": [0, 0, 800, 600],
+                   "windows": [
+                       {"kind": "page", "id": "window_10", "app": "mail",
+                        "name": "Inbox", "title": "Inbox", "x": 10, "y": 20,
+                        "w": 300, "h": 200, "visible": True,
+                        "mapped": True, "focused": True, "surface": True,
+                        "occluded": False, "desk": 1, "stack": 5},
+                       {"kind": "page", "id": "window_11", "app": "notes",
+                        "name": "Notes", "title": "Notes", "x": 0, "y": 30,
+                        "w": 400, "h": 300, "visible": False,
+                        "mapped": True, "focused": False, "surface": True,
+                        "occluded": True, "desk": 1, "stack": 4},
+                   ]}
+        fake = FakeCompositor([payload, payload])
+        out = io.StringIO()
+        try:
+            with mock.patch("sys.stdout", out):
+                self.assertEqual(compositor_ctl.main([
+                    "pages", "--json", "--socket", fake.path]), 0)
+            rows = json.loads(out.getvalue())
+            self.assertEqual([r["id"] for r in rows],
+                             ["window_10", "window_11"])
+            out2 = io.StringIO()
+            with mock.patch("sys.stdout", out2):
+                self.assertEqual(compositor_ctl.main([
+                    "pages", "--socket", fake.path]), 0)
+            text = out2.getvalue()
+            self.assertIn("window_10 mail Inbox 300x200 focused", text)
+            self.assertIn("window_11 notes Notes 400x300 occluded hidden",
+                          text)
+        finally:
+            fake.close()
+
+
 class PageActionTests(unittest.TestCase):
     def test_page_actions_drains_queued_controls(self):
         fake = FakeCompositor([{"ok": True, "actions": [

@@ -150,6 +150,16 @@ def main(argv=None):
                       help="output name (default the first output)")
     shot.add_argument("--socket", default=None,
                       help="compositor IPC socket path")
+    pages = sub.add_parser("pages", help="list the reported page windows")
+    pages.add_argument("--json", action="store_true",
+                       help="print the page rows as a JSON array")
+    pages.add_argument("--socket", default=None,
+                       help="compositor IPC socket path")
+    page = sub.add_parser("page", help="send a page window a control action")
+    page.add_argument("id", help="page window id")
+    page.add_argument("action", choices=("close", "minimize", "fullscreen"))
+    page.add_argument("--socket", default=None,
+                      help="compositor IPC socket path")
     args = parser.parse_args(argv)
 
     if args.command == "outputs":
@@ -169,6 +179,26 @@ def main(argv=None):
             sys.stdout.write("%s %s %dx%d\n" % (
                 row["name"], row["mode"] or "-",
                 row["width"], row["height"]))
+        return 0
+
+    if args.command == "pages":
+        rows = compositor_ipc.page_rows(path=args.socket)
+        if args.json:
+            sys.stdout.write(json.dumps(rows) + "\n")
+            return 0
+        for row in rows:
+            flags = []
+            if row.get("focused"):
+                flags.append("focused")
+            if row.get("occluded"):
+                flags.append("occluded")
+            if not row.get("visible", True):
+                flags.append("hidden")
+            sys.stdout.write("%s %s %s %dx%d%s\n" % (
+                row.get("id") or "-", row.get("app") or "-",
+                row.get("name") or "-", row.get("width") or 0,
+                row.get("height") or 0,
+                (" " + " ".join(flags)) if flags else ""))
         return 0
 
     if args.command == "dpms":
@@ -212,6 +242,9 @@ def main(argv=None):
     elif args.command == "screenshot":
         answer = compositor_ipc.screenshot(args.path, output=args.output,
                                            ipc_path=args.socket)
+    elif args.command == "page":
+        answer = compositor_ipc.page_action(args.id, args.action,
+                                            path=args.socket)
     else:
         answer = compositor_ipc.status(path=args.socket)
 
@@ -238,6 +271,9 @@ def main(argv=None):
         sys.stdout.write("desk %s\n" % answer.get("desk", args.desk))
     elif args.command == "cycle":
         sys.stdout.write("cycled %s\n" % args.direction)
+    elif args.command == "page":
+        sys.stdout.write("%s %s\n" % (args.action,
+                                       answer.get("id", args.id)))
     elif args.command in ("snapshot", "screenshot", "status"):
         sys.stdout.write(json.dumps(answer) + "\n")
     return 0
