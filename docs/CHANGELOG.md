@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-24
 
+- v0.1.7002 - engine: jawn-web XHR timeout and withCredentials
 - v0.1.7001 - engine: jawn-web grid layout
 - v0.1.7000 - engine: break A4 into slices and tasks
 - v0.1.6999 - engine: jawn-web A2 keyboard events and editing defaults

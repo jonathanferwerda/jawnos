@@ -286,6 +286,9 @@ is green; their builds are comparisons, not the base.
    `src/dom_bindings.rs` adds `value`/`checked`/`disabled`/`name`/`type`/
    `form`/`elements` properties, `focus()`/`blur()`, `document.activeElement`
    and the `__jawn_dom_*` host functions behind them.
+   **A5 XHR timeout and withCredentials landed 2026-12-23:** `src/xhr.rs` adds
+   async `timeout` (fired before connect or mid-stream via `send_async_at`/
+   `pump_at`) and `withCredentials` mapped to `Credentials::Include`.
 2. **Next own slices.** House UI protocol screens for the Manager's own apps
    (**started 2026-12-23:** the generic Manager `UiState` stream route and line
    transport landed with Clock as the first protocol screen, the

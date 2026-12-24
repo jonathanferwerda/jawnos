@@ -1020,6 +1020,20 @@ channel) remain.
   `profile_drops_expired_cookies_on_load`,
   `corrupt_profile_files_are_rejected_without_touching_state`) and
   `t/2105-jawn-web-engine.t`.
+- **A5 XHR timeout and withCredentials landed 2026-12-23:** `src/xhr.rs` adds
+  `XmlHttpRequest::timeout_ms`/`with_credentials` with `set_timeout`/
+  `set_with_credentials`, `XhrHub::set_timeout`/`set_with_credentials`,
+  `send_async_at`/`pump_at` (explicit millisecond clock) and `pump` over the
+  system clock; an async request whose timeout expires before connect or while
+  streaming clears its response, sets status `0` and error `timeout`, and
+  delivers `readystatechange`/`timeout`/`loadend`; `withCredentials` maps to
+  `Credentials::Include` on fetch. The JS shim gains `timeout`,
+  `withCredentials`, `ontimeout`, `onprogress`, `onloadstart`/`onloadend` and
+  the `__jawn_xhr_set_timeout`/`__jawn_xhr_set_with_credentials` host
+  functions. Tests: the crate's XHR tests
+  (`xhr_async_timeout_fires_timeout_and_loadend_before_connect`,
+  `xhr_async_timeout_stops_streaming_and_fires_timeout`,
+  `xhr_host_functions_cross_the_runtime_seam`) and `t/2105-jawn-web-engine.t`.
 - Next slices: finishing the protocol screen platform (remaining app ports), hardening the SpiderMonkey
   backend (V8 optional; `jawnjs` is the long-term own runtime), CSS
   breadth,

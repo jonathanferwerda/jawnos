@@ -149,8 +149,12 @@ like(read_file("$crate/src/cache.rs"), qr/pub enum CacheLookup/,
 	'with fresh and revalidate lookups');
 like(read_file("$crate/src/xhr.rs"), qr/pub fn send_async/,
 	'XHR queues async requests');
-like(read_file("$crate/src/xhr.rs"), qr/pub fn pump/,
+like(read_file("$crate/src/xhr.rs"), qr/pub fn pump\b/,
 	'and streams them through the hub pump');
+like(read_file("$crate/src/xhr.rs"), qr/pub fn pump_at\b/,
+	'XHR has an explicit-clock timeout pump');
+like(read_file("$crate/src/xhr.rs"), qr/pub fn send_async_at\b/,
+	'and a timed async send');
 like(read_file("$crate/Cargo.toml"), qr/native-tls = \["dep:native-tls"\]/,
 	'native-tls is an opt-in feature');
 like(read_file("$crate/src/net.rs"), qr/pub struct NativeTlsTransport/,
@@ -228,6 +232,8 @@ like($doc, qr/A3 text Latin-1 glyph coverage landed 2026-12-23/,
 	'and records the Latin-1 glyph slice');
 like($doc, qr/A5 durable profile store landed 2026-12-23/,
 	'and records the durable profile slice');
+like($doc, qr/A5 XHR timeout and withCredentials landed 2026-12-23/,
+	'and records the XHR timeout slice');
 like($doc, qr/A2 DOM follow-up started 2026-12-23/,
 	'and its follow-up slice');
 like($doc, qr/A2 selectors and observers started 2026-12-23/,
@@ -285,6 +291,9 @@ like(read_file("$root/docs/engine-a-compatibility.md"),
 like(read_file("$root/docs/engine-a-compatibility.md"),
 	qr/A5 durable profile store landed 2026-12-23/,
 	'and records the durable profile slice');
+like(read_file("$root/docs/engine-a-compatibility.md"),
+	qr/A5 XHR timeout and withCredentials landed 2026-12-23/,
+	'and records the XHR timeout slice');
 like(read_file("$root/docs/engine-a-compatibility.md"),
 	qr/Single-line flexbox landed 2026-12-23/,
 	'and records the flexbox slice');
@@ -457,6 +466,8 @@ SKIP: {
 		'the HTTP cache tests ran');
 	like($out, qr/xhr_async_streaming_pumps_chunks_and_events/,
 		'the async XHR streaming test ran');
+	like($out, qr/xhr_async_timeout_fires_timeout_and_loadend_before_connect/,
+		'the XHR timeout tests ran');
 	like($out, qr/web_socket_hub_pumps_open_message_and_close_events/,
 		'the WebSocket event-loop tests ran');
 	like($out, qr/cache_persists_to_disk_and_loads_back/,

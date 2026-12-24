@@ -12,7 +12,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use crate::net::{HeaderMap, HttpResponse, NetError, Network, RequestInit, is_forbidden_response_header};
+use crate::net::{Credentials, HeaderMap, HttpResponse, NetError, Network, RequestInit, is_forbidden_response_header};
 use crate::runtime::{JsError, JsRuntime, JsValue};
 use crate::storage::CookieJar;
 
@@ -29,10 +29,16 @@ pub const XHR_SHIM_JS: &str = r#"
     this.response = "";
     this.responseURL = "";
     this._responseType = "";
+    this.timeout = 0;
+    this.withCredentials = false;
     this.onreadystatechange = null;
+    this.onloadstart = null;
+    this.onprogress = null;
     this.onload = null;
     this.onerror = null;
     this.onabort = null;
+    this.ontimeout = null;
+    this.onloadend = null;
     this._listeners = {};
     this._async = true;
     this._handlerName = null;
@@ -88,6 +94,8 @@ pub const XHR_SHIM_JS: &str = r#"
   };
   XMLHttpRequest.prototype.send = function (body) {
     var payload = (body === undefined || body === null) ? "" : String(body);
+    __jawn_xhr_set_timeout(this._id, Number(this.timeout) || 0);
+    __jawn_xhr_set_with_credentials(this._id, !!this.withCredentials);
     this._fire("loadstart");
     if (this._async) {
       var self = this;
@@ -179,6 +187,13 @@ fn now_seconds() -> u64 {
         .unwrap_or(0)
 }
 
+fn now_millis() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|elapsed| elapsed.as_millis() as u64)
+        .unwrap_or(0)
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum XhrReadyState {
     Unsent = 0,
@@ -208,6 +223,10 @@ pub struct XmlHttpRequest {
     response_type: String,
     /// Bytes of the response body exposed so far (async streaming).
     received: usize,
+    /// Milliseconds before an async request times out (`0` disables it).
+    timeout_ms: u64,
+    /// Send cookies on cross-origin requests (`XMLHttpRequest.withCredentials`).
+    with_credentials: bool,
 }
 
 impl Default for XmlHttpRequest {
@@ -222,6 +241,8 @@ impl Default for XmlHttpRequest {
             aborted: false,
             response_type: String::new(),
             received: 0,
+            timeout_ms: 0,
+            with_credentials: false,
         }
     }
 }
@@ -345,6 +366,24 @@ impl XmlHttpRequest {
         self.error.as_deref()
     }
 
+    pub fn timeout_ms(&self) -> u64 {
+        self.timeout_ms
+    }
+
+    pub fn with_credentials(&self) -> bool {
+        self.with_credentials
+    }
+
+    /// Set the async timeout in milliseconds (`0` disables it).
+    pub fn set_timeout(&mut self, millis: u64) {
+        self.timeout_ms = millis;
+    }
+
+    /// Include cookies on cross-origin requests.
+    pub fn set_with_credentials(&mut self, enabled: bool) {
+        self.with_credentials = enabled;
+    }
+
     /// Open the request: store the method/URL, clear any previous response and
     /// move to `Opened`.
     pub fn open(&mut self, method: &str, url: &str) {
@@ -391,6 +430,11 @@ impl XmlHttpRequest {
         let mut init = RequestInit::default();
         init.method = self.method.clone();
         init.headers = self.request_headers.clone();
+        init.credentials = if self.with_credentials {
+            Credentials::Include
+        } else {
+            Credentials::SameOrigin
+        };
         if let Some(body) = body {
             init.body = Some(body.as_bytes().to_vec());
         }
@@ -433,6 +477,8 @@ struct XhrState {
     page_url: String,
     /// Async send requests waiting for their first pump (body, started_at).
     queued: BTreeMap<u32, (Option<Vec<u8>>, u64)>,
+    /// Millisecond send time per pending request for timeouts.
+    started_ms: BTreeMap<u32, u64>,
     /// Requests still streaming or waiting on the transport.
     pending: BTreeSet<u32>,
     /// Global callback name per request for event delivery.
@@ -448,6 +494,7 @@ impl Default for XhrState {
             cookies: CookieJar::new(),
             page_url: String::new(),
             queued: BTreeMap::new(),
+            started_ms: BTreeMap::new(),
             pending: BTreeSet::new(),
             handlers: BTreeMap::new(),
         }
@@ -490,6 +537,7 @@ impl XhrHub {
     pub fn open(&self, id: u32, method: &str, url: &str) -> Result<(), NetError> {
         let mut state = self.lock();
         state.queued.remove(&id);
+        state.started_ms.remove(&id);
         state.pending.remove(&id);
         state.handlers.remove(&id);
         let request = state
@@ -541,9 +589,42 @@ impl XhrHub {
         request.send(&network, &page_url, &cookies, body, now)
     }
 
+    /// Set the async timeout in milliseconds (`0` disables it).
+    pub fn set_timeout(&self, id: u32, millis: u64) -> Result<(), NetError> {
+        let mut state = self.lock();
+        let request = state
+            .requests
+            .get_mut(&id)
+            .ok_or_else(|| NetError::Http(format!("unknown XMLHttpRequest id {id}")))?;
+        request.set_timeout(millis);
+        Ok(())
+    }
+
+    /// Include cookies on cross-origin requests.
+    pub fn set_with_credentials(&self, id: u32, enabled: bool) -> Result<(), NetError> {
+        let mut state = self.lock();
+        let request = state
+            .requests
+            .get_mut(&id)
+            .ok_or_else(|| NetError::Http(format!("unknown XMLHttpRequest id {id}")))?;
+        request.set_with_credentials(enabled);
+        Ok(())
+    }
+
     /// Queue a request for the next `pump`; the request stays `Opened` until
     /// then.
     pub fn send_async(&self, id: u32, body: Option<&str>, now: u64) -> Result<(), NetError> {
+        self.send_async_at(id, body, now, now_millis())
+    }
+
+    /// Queue a request with an explicit millisecond send time (for timeouts).
+    pub fn send_async_at(
+        &self,
+        id: u32,
+        body: Option<&str>,
+        now: u64,
+        now_ms: u64,
+    ) -> Result<(), NetError> {
         let mut state = self.lock();
         {
             let request = state
@@ -563,6 +644,7 @@ impl XhrHub {
         state
             .queued
             .insert(id, (body.map(|value| value.as_bytes().to_vec()), now));
+        state.started_ms.insert(id, now_ms);
         state.pending.insert(id);
         Ok(())
     }
@@ -580,6 +662,16 @@ impl XhrHub {
         runtime: &mut dyn JsRuntime,
         chunk_bytes: usize,
     ) -> Result<usize, JsError> {
+        self.pump_at(runtime, chunk_bytes, now_millis())
+    }
+
+    /// Like `pump`, with an explicit clock for async timeouts.
+    pub fn pump_at(
+        &self,
+        runtime: &mut dyn JsRuntime,
+        chunk_bytes: usize,
+        now_ms: u64,
+    ) -> Result<usize, JsError> {
         let chunk = chunk_bytes.max(1);
         let mut events: Vec<(String, &'static str)> = Vec::new();
         {
@@ -587,18 +679,46 @@ impl XhrHub {
             let ids: Vec<u32> = state.pending.iter().copied().collect();
             for id in ids {
                 let handler = state.handlers.get(&id).cloned();
+                let timed_out = {
+                    let timeout = state
+                        .requests
+                        .get(&id)
+                        .map_or(0, XmlHttpRequest::timeout_ms);
+                    timeout > 0
+                        && state
+                            .started_ms
+                            .get(&id)
+                            .map_or(false, |started| now_ms.saturating_sub(*started) >= timeout)
+                };
+                if timed_out {
+                    state.queued.remove(&id);
+                    state.started_ms.remove(&id);
+                    state.pending.remove(&id);
+                    if let Some(request) = state.requests.get_mut(&id) {
+                        request.response = None;
+                        request.error = Some("timeout".to_string());
+                        request.received = 0;
+                        request.ready_state = XhrReadyState::Done;
+                        emit_event(&mut events, &handler, "readystatechange");
+                        emit_event(&mut events, &handler, "timeout");
+                        emit_event(&mut events, &handler, "loadend");
+                    }
+                    continue;
+                }
                 if let Some((body, queued_now)) = state.queued.remove(&id) {
                     let network = state.network.clone();
                     let cookies = state.cookies.clone();
                     let page_url = state.page_url.clone();
-                    let (method, url, request_headers) = match state.requests.get(&id) {
+                    let (method, url, request_headers, with_credentials) = match state.requests.get(&id) {
                         Some(request) => (
                             request.method.clone(),
                             request.url.clone(),
                             request.request_headers.clone(),
+                            request.with_credentials,
                         ),
                         None => {
                             state.pending.remove(&id);
+                            state.started_ms.remove(&id);
                             continue;
                         }
                     };
@@ -606,6 +726,11 @@ impl XhrHub {
                     init.method = method;
                     init.headers = request_headers;
                     init.body = body;
+                    init.credentials = if with_credentials {
+                        Credentials::Include
+                    } else {
+                        Credentials::SameOrigin
+                    };
                     let result = network.fetch(&page_url, &url, &init, &cookies, queued_now);
                     let mut remove = false;
                     if let Some(request) = state.requests.get_mut(&id) {
@@ -641,6 +766,7 @@ impl XhrHub {
                     }
                     if remove {
                         state.pending.remove(&id);
+                        state.started_ms.remove(&id);
                     }
                     continue;
                 }
@@ -681,6 +807,7 @@ impl XhrHub {
                 }
                 if remove {
                     state.pending.remove(&id);
+                    state.started_ms.remove(&id);
                 }
             }
         }
@@ -694,6 +821,7 @@ impl XhrHub {
     pub fn abort(&self, id: u32) {
         let mut state = self.lock();
         state.queued.remove(&id);
+        state.started_ms.remove(&id);
         state.pending.remove(&id);
         state.handlers.remove(&id);
         if let Some(request) = state.requests.get_mut(&id) {
@@ -704,6 +832,7 @@ impl XhrHub {
     pub fn remove(&self, id: u32) {
         let mut state = self.lock();
         state.queued.remove(&id);
+        state.started_ms.remove(&id);
         state.pending.remove(&id);
         state.handlers.remove(&id);
         state.requests.remove(&id);
@@ -782,6 +911,32 @@ impl XhrHub {
                 let name = string_arg(args.get(1), "XHR header name")?;
                 let value = string_arg(args.get(2), "XHR header value")?;
                 hub.set_request_header(id, &name, &value)
+                    .map_err(|error| JsError::new(error.to_string()))?;
+                Ok(JsValue::Undefined)
+            }),
+        )?;
+        let hub = self.clone();
+        runtime.define_host_function(
+            "__jawn_xhr_set_timeout",
+            Box::new(move |args| {
+                let id = id_arg(args.first())?;
+                let millis = args
+                    .get(1)
+                    .and_then(JsValue::as_f64)
+                    .filter(|value| *value >= 0.0)
+                    .ok_or_else(|| JsError::new("XHR timeout must be a non-negative number"))?;
+                hub.set_timeout(id, millis as u64)
+                    .map_err(|error| JsError::new(error.to_string()))?;
+                Ok(JsValue::Undefined)
+            }),
+        )?;
+        let hub = self.clone();
+        runtime.define_host_function(
+            "__jawn_xhr_set_with_credentials",
+            Box::new(move |args| {
+                let id = id_arg(args.first())?;
+                let enabled = args.get(1).and_then(JsValue::as_bool).unwrap_or(false);
+                hub.set_with_credentials(id, enabled)
                     .map_err(|error| JsError::new(error.to_string()))?;
                 Ok(JsValue::Undefined)
             }),
@@ -1160,6 +1315,70 @@ mod tests {
         assert!(events.iter().any(|event| event == "error"), "{events:?}");
     }
 
+    fn probe_runtime() -> (RecordingRuntime, Arc<Mutex<Vec<String>>>) {
+        let mut runtime = RecordingRuntime::new();
+        let events = Arc::new(Mutex::new(Vec::<String>::new()));
+        let captured = events.clone();
+        runtime
+            .define_host_function(
+                "xhr_probe",
+                Box::new(move |args| {
+                    if let Some(event) = args.first().and_then(JsValue::as_str) {
+                        captured.lock().unwrap().push(event.to_string());
+                    }
+                    Ok(JsValue::Undefined)
+                }),
+            )
+            .unwrap();
+        (runtime, events)
+    }
+
+    #[test]
+    fn xhr_async_timeout_fires_timeout_and_loadend_before_connect() {
+        let (hub, requests, _cookies) =
+            configured_hub(vec![response(200, &[], "ok")]);
+        let (mut runtime, events) = probe_runtime();
+        let id = hub.create();
+        hub.open(id, "GET", "/slow").unwrap();
+        hub.set_timeout(id, 50).unwrap();
+        hub.set_handler(id, "xhr_probe");
+        hub.send_async_at(id, None, 100, 1000).unwrap();
+        hub.pump_at(&mut runtime, 4, 1050).unwrap();
+        assert_eq!(hub.ready_state(id), XhrReadyState::Done);
+        assert_eq!(hub.status(id), 0);
+        assert_eq!(hub.error(id).as_deref(), Some("timeout"));
+        assert!(requests.lock().unwrap().is_empty(), "no transport request after timeout");
+        let events = events.lock().unwrap().clone();
+        assert!(events.iter().any(|event| event == "timeout"), "{events:?}");
+        assert_eq!(events.last().map(String::as_str), Some("loadend"));
+        assert!(!events.iter().any(|event| event == "load"), "{events:?}");
+        assert_eq!(hub.pump_at(&mut runtime, 4, 1200).unwrap(), 0);
+    }
+
+    #[test]
+    fn xhr_async_timeout_stops_streaming_and_fires_timeout() {
+        let (hub, _requests, _cookies) =
+            configured_hub(vec![response(200, &[], "abcdefgh")]);
+        let (mut runtime, events) = probe_runtime();
+        let id = hub.create();
+        hub.open(id, "GET", "/stream").unwrap();
+        hub.set_timeout(id, 100).unwrap();
+        hub.set_handler(id, "xhr_probe");
+        hub.send_async_at(id, None, 100, 1000).unwrap();
+        hub.pump_at(&mut runtime, 2, 1050).unwrap();
+        assert_eq!(hub.ready_state(id), XhrReadyState::HeadersReceived);
+        hub.pump_at(&mut runtime, 2, 1100).unwrap();
+        assert_eq!(hub.ready_state(id), XhrReadyState::Done);
+        assert_eq!(hub.status(id), 0);
+        assert_eq!(hub.error(id).as_deref(), Some("timeout"));
+        assert_eq!(hub.response_text(id), "");
+        let events = events.lock().unwrap().clone();
+        assert!(events.iter().any(|event| event == "timeout"), "{events:?}");
+        assert_eq!(events.last().map(String::as_str), Some("loadend"));
+        assert!(!events.iter().any(|event| event == "load"), "{events:?}");
+        assert_eq!(hub.pump_at(&mut runtime, 2, 1200).unwrap(), 0);
+    }
+
     #[test]
     fn xhr_response_type_validates_and_exposes_host_functions() {
         let (hub, _requests, _cookies) = configured_hub(vec![
@@ -1236,6 +1455,21 @@ mod tests {
                 &[id.into(), "x-test".into(), "1".into()],
             )
             .unwrap();
+        runtime
+            .call_global(
+                "__jawn_xhr_set_timeout",
+                &[id.into(), 1500.0.into()],
+            )
+            .unwrap();
+        runtime
+            .call_global(
+                "__jawn_xhr_set_with_credentials",
+                &[id.into(), true.into()],
+            )
+            .unwrap();
+        let request = hub.request(id as u32).unwrap();
+        assert_eq!(request.timeout_ms(), 1500);
+        assert!(request.with_credentials());
         let status = runtime
             .call_global("__jawn_xhr_send", &[id.into(), "body".into()])
             .unwrap();
