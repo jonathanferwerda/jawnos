@@ -1,4 +1,4 @@
-# tests-for: scripts/jquery_api_inventory.pl scripts/jawn_web_harness.pl engine/crates/jawn-web/src/jquery.rs engine/crates/jawn-web/src/dom_bindings.rs engine/crates/jawn-web/tests/a48_native_jquery.rs docs/compositor-backed-engine.md docs/engine-a-compatibility.md t/2146-jawn-web-a48-jquery.t
+# tests-for: scripts/jquery_api_inventory.pl scripts/jawn_web_harness.pl engine/crates/jawn-web/src/jquery.rs engine/crates/jawn-web/src/dom_bindings.rs engine/crates/jawn-web/src/policy.rs engine/crates/jawn-web/src/lib.rs engine/crates/jawn-web/src/dynamic_assets.rs engine/crates/jawn-web/tests/a48_native_jquery.rs docs/compositor-backed-engine.md docs/engine-a-compatibility.md t/2146-jawn-web-a48-jquery.t
 # covers:    A4.8 native jQuery-compatible core: the measured API inventory,
 #            the first native host+shim surface, the harness row and the docs.
 
@@ -111,6 +111,8 @@ like($test_src, qr/page_dom_install_registers_the_native_jquery_core/, 'the inst
 like($test_src, qr/jawnjs_runs_the_native_jquery_core/, 'the native core runs on jawnjs');
 like($test_src, qr/jawnjs_runs_native_jquery_deferred_and_ajax/, 'the Ajax/Deferred layer is tested');
 like($test_src, qr/jawnjs_runs_native_jquery_effects_wrapping_queue_and_load/, 'the effects/wrapping layer is tested');
+like($test_src, qr/jquery_policy_gates_install_by_origin_and_reports_capability/, 'the origin policy is tested');
+like($test_src, qr/jawnjs_honors_jquery_policy_caps/, 'the animation/queue caps are tested');
 
 my $harness_src = read_file($harness);
 like($harness_src, qr/jquery_native/, 'the compatibility harness names the jQuery row');
@@ -123,6 +125,16 @@ like($roadmap, qr/A4\.8 — jQuery as a first-class/, 'the roadmap has the A4.8 
 like($roadmap, qr/Option B native core/, 'the roadmap records the native core decision');
 like($roadmap, qr/Landed 2026-12-24 — A4\.8\.1/, 'the roadmap records the landed matrix/slice');
 like($roadmap, qr/engine\/crates\/jawn-web\/src\/jquery\.rs/, 'the roadmap names the core module');
+like($roadmap, qr/A4\.8\.4 origin policy and capability report landed/, 'the roadmap records the A4.8.4 slice');
+like($roadmap, qr/JQueryPolicy/, 'the roadmap records the jQuery policy type');
+my $policy_src = read_file("$root/engine/crates/jawn-web/src/policy.rs");
+like($policy_src, qr/pub struct JQueryPolicy/, 'JQueryPolicy lives in policy.rs');
+like($policy_src, qr/pub fn allows_origin/, 'the policy checks allowed origins');
+like($policy_src, qr/pub jquery: JQueryPolicy/, 'PagePolicy carries the jQuery policy');
+my $lib_src = read_file("$root/engine/crates/jawn-web/src/lib.rs");
+like($lib_src, qr/pub fn jquery_enabled/, 'Page exposes the jQuery policy decision');
+like($lib_src, qr/pub fn jquery_capability_report/, 'Page exposes the capability report');
+like($lib_src, qr/JQueryPolicy/, 'lib re-exports JQueryPolicy');
 my $compat_src = read_file($compat);
 like($compat_src, qr/^## A4\.8 native jQuery-compatible core/m, 'the matrix has an A4.8 section');
 like($compat_src, qr/14,\d{3}/, 'the matrix records the measured selector call count');
@@ -131,5 +143,6 @@ like($compat_src, qr/\| `\.ajax` \|[^\n]*implemented/, 'the matrix marks .ajax i
 like($compat_src, qr/\| `\.stop` \|[^\n]*implemented/, 'the matrix marks .stop implemented');
 like($compat_src, qr/A4\.8\.3 Ajax\/Deferred landed/, 'the matrix records the A4.8.3 slice');
 like($compat_src, qr/A4\.8\.3b effects\/wrapping\/queue\/load landed/, 'the matrix records the A4.8.3b slice');
+like($compat_src, qr/A4\.8\.4 origin policy and capability report landed/, 'the matrix records the A4.8.4 slice');
 
 done_testing();

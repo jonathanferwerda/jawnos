@@ -2468,8 +2468,9 @@ content.
 Rust behind `JsRuntime` host functions; upstream jQuery 3.6.1
 (`public/js/jquery.js`, MIT, `docs/THIRD-PARTY.md` 2.9) stays the compatibility
 oracle rather than embedded source. No library download at build or run time.
-Status: building — A4.8.1, the first native core surface, Ajax/Deferred and the
-effects/wrapping/queue/load rows landed 2026-12-24; not an A4 exit gate. Compatibility target: `docs/engine-a-compatibility.md`
+Status: building — A4.8.1, the first native core surface, Ajax/Deferred, the
+effects/wrapping/queue/load rows and origin-policy gating landed 2026-12-24;
+not an A4 exit gate. Compatibility target: `docs/engine-a-compatibility.md`
 `dom_jquery` row (14,997 matches / 317 files).
 
 - **Rejected — pinned built-in source (Option A):** embedding the vendored
@@ -2567,8 +2568,20 @@ idle timers/frames; startup and footprint are measured per machine.
   `unwrap`, and Ajax `.load(url, data, callback)` (plus `.load(fn)` event
   shorthand). Tests: `jawnjs_runs_native_jquery_effects_wrapping_queue_and_load`
   in `engine/crates/jawn-web/tests/a48_native_jquery.rs`. Matrix: all 103 used
-  rows implemented, 0 needed. Origin-policy gating remains A4.8.4 and the
-  startup/idle/RSS measurements remain A4.8.5.
+  rows implemented, 0 needed.
+- A4.8.4 origin policy and capability report landed 2026-12-24:
+  `JQueryPolicy` in `src/policy.rs` (`enabled`, `allowed_origins`, `enabled`
+  defaults on for first-party and untrusted pages; `allow_origin`, `"*"`,
+  `disabled()`, `with_caps`), attached to `PagePolicy.jquery`; the DOM binder
+  installs `$`/`jQuery` only when `policy.jquery.allows_origin(url)` holds.
+  `JQUERY_VERSION` (`jawnos-native-1`), `jquery_capability_report(enabled)` /
+  `Page::jquery_capability_report(url)` and `Page::jquery_enabled(url)` expose
+  the capability row. `max_animations` and `max_queue` limits are passed to
+  the shim via `__jawn_jquery_limits` (excess animations apply immediately,
+  excess queue entries are dropped), so page effects stay within the timer/
+  idle budget. Tests: `jquery_policy_gates_install_by_origin_and_reports_capability`
+  and `jawnjs_honors_jquery_policy_caps` in `a48_native_jquery.rs`. Remaining:
+  A4.8.5 startup/idle/RSS measurements on box, laptop and phone.
 
 ## 5. Measurements and targets
 

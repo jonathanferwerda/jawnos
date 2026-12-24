@@ -233,6 +233,7 @@ impl Page {
         if self.dom_slot.is_none() {
             let console = self.console.clone();
             let layout_bindings = self.layout_bindings();
+            let jquery_policy = self.jquery_policy.clone();
             let guard = crate::dom_bindings::install_dom_host_functions_with_policy_and_console(
                 &mut self.dom,
                 url,
@@ -240,6 +241,7 @@ impl Page {
                 policy.allow_inline_handlers,
                 Some(console),
                 Some(layout_bindings),
+                Some(&jquery_policy),
             )?;
             self.dom_slot = Some(guard.slot());
         }

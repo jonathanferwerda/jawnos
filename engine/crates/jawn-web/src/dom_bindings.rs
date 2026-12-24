@@ -17,6 +17,7 @@ use crate::console_log::{ConsoleLevel, ConsoleLog};
 use crate::dom::{Dom, NodeId, NodeKind};
 use crate::events::{Event, Modifiers};
 use crate::layout_api::LayoutBindings;
+use crate::policy::JQueryPolicy;
 use crate::runtime::{JsError, JsRuntime, JsValue};
 use crate::Page;
 
@@ -1210,6 +1211,8 @@ macro_rules! dom_host {
 #[path = "jquery.rs"]
 mod jquery;
 
+pub use jquery::{capability_report as jquery_capability_report, JQUERY_VERSION};
+
 /// Install the DOM host functions + shim for one script turn. The returned
 /// guard must outlive the script evaluation; dropping it unlinks the DOM.
 pub(crate) fn install_dom_host_functions(
@@ -1217,7 +1220,7 @@ pub(crate) fn install_dom_host_functions(
     url: &str,
     runtime: &mut dyn JsRuntime,
 ) -> Result<DomBindingGuard, JsError> {
-    install_dom_host_functions_with_policy_and_console(dom, url, runtime, false, None, None)
+    install_dom_host_functions_with_policy_and_console(dom, url, runtime, false, None, None, None)
 }
 
 /// Install the DOM bindings with the script policy's inline-handler decision
@@ -1235,6 +1238,7 @@ pub(crate) fn install_dom_host_functions_with_policy(
         allow_inline_handlers,
         None,
         None,
+        None,
     )
 }
 
@@ -1248,6 +1252,7 @@ pub(crate) fn install_dom_host_functions_with_policy_and_console(
     allow_inline_handlers: bool,
     console: Option<ConsoleLog>,
     layout: Option<LayoutBindings>,
+    jquery_policy: Option<&JQueryPolicy>,
 ) -> Result<DomBindingGuard, JsError> {
     let slot = DomSlot::new(dom);
     let origin = crate::storage::parse_origin(url)
@@ -1903,7 +1908,13 @@ pub(crate) fn install_dom_host_functions_with_policy_and_console(
 
     runtime.eval(DOM_SHIM_JS)?;
     runtime.drain_jobs()?;
-    jquery::install_jquery_bindings(runtime, &slot)?;
+    let jquery_allowed = match jquery_policy {
+        Some(policy) => policy.allows_origin(url),
+        None => true,
+    };
+    if jquery_allowed {
+        jquery::install_jquery_bindings(runtime, &slot, jquery_policy)?;
+    }
     Ok(DomBindingGuard { slot })
 }
 
@@ -3107,6 +3118,7 @@ mod tests {
             false,
             None,
             Some(layout),
+            None,
         )
         .unwrap();
         let shim = &runtime.evals[0];

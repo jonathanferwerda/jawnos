@@ -227,6 +227,82 @@ impl StylePolicy {
     }
 }
 
+/// Native jQuery-compatible core policy (A4.8.4). `$`/`jQuery` is installed
+/// only for allowed origins; an empty allowlist admits the page's own policy
+/// default (first-party and untrusted both allow it), while an explicit list
+/// admits only those origins (or `"*"`). The caps keep animation timers and
+/// element queues bounded so a page cannot defeat the idle budget.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct JQueryPolicy {
+    pub enabled: bool,
+    pub allowed_origins: Vec<String>,
+    /// Maximum concurrent native animations; 0 makes animations immediate.
+    pub max_animations: usize,
+    /// Maximum queued functions per element; extra entries are ignored.
+    pub max_queue: usize,
+}
+
+impl JQueryPolicy {
+    /// Arbitrary web content: bounded animation/queue caps.
+    pub fn house() -> JQueryPolicy {
+        JQueryPolicy {
+            enabled: true,
+            allowed_origins: Vec::new(),
+            max_animations: 32,
+            max_queue: 16,
+        }
+    }
+
+    /// First-party Manager pages: a slightly larger budget.
+    pub fn first_party() -> JQueryPolicy {
+        JQueryPolicy {
+            enabled: true,
+            allowed_origins: Vec::new(),
+            max_animations: 64,
+            max_queue: 32,
+        }
+    }
+
+    /// No jQuery surface at all for this page.
+    pub fn disabled() -> JQueryPolicy {
+        JQueryPolicy {
+            enabled: false,
+            allowed_origins: Vec::new(),
+            max_animations: 0,
+            max_queue: 0,
+        }
+    }
+
+    pub fn allow_origin(mut self, origin: &str) -> JQueryPolicy {
+        self.allowed_origins.push(origin.to_string());
+        self
+    }
+
+    pub fn with_caps(mut self, max_animations: usize, max_queue: usize) -> JQueryPolicy {
+        self.max_animations = max_animations;
+        self.max_queue = max_queue;
+        self
+    }
+
+    /// Whether `$`/`jQuery` installs for a page at `url`.
+    pub fn allows_origin(&self, url: &str) -> bool {
+        if !self.enabled {
+            return false;
+        }
+        if self.allowed_origins.is_empty() {
+            return true;
+        }
+        let Some(origin) = parse_origin(url) else {
+            return false;
+        };
+        let page_origin = origin.as_string();
+        self.allowed_origins.iter().any(|allowed| {
+            let allowed = allowed.trim();
+            allowed == "*" || allowed.eq_ignore_ascii_case(&page_origin)
+        })
+    }
+}
+
 /// The complete house policy for one page.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PagePolicy {
@@ -234,6 +310,8 @@ pub struct PagePolicy {
     pub cookies: CookiePolicy,
     pub storage: StoragePolicy,
     pub scripts: ScriptPolicy,
+    /// Native `$`/`jQuery` surface policy (A4.8.4).
+    pub jquery: JQueryPolicy,
     /// Separate from `trust` so a first-party page can decline the bridge.
     pub allow_route_bridge: bool,
     /// Apply the house user stylesheet after site CSS.
@@ -261,6 +339,7 @@ impl PagePolicy {
             cookies: CookiePolicy::permissive(),
             storage: StoragePolicy::permissive(),
             scripts: ScriptPolicy::first_party(),
+            jquery: JQueryPolicy::first_party(),
             allow_route_bridge: true,
             house_stylesheet: false,
             max_timers: 512,
@@ -281,6 +360,7 @@ impl PagePolicy {
             cookies: CookiePolicy::house(),
             storage: StoragePolicy::house(),
             scripts: ScriptPolicy::house(),
+            jquery: JQueryPolicy::house(),
             allow_route_bridge: false,
             house_stylesheet: true,
             max_timers: 64,
@@ -301,6 +381,11 @@ impl PagePolicy {
     /// The route bridge is a first-party capability only.
     pub fn allows_route_bridge(&self) -> bool {
         self.trust == PageTrust::FirstParty && self.allow_route_bridge
+    }
+
+    /// Whether the native jQuery surface installs for a page at `url`.
+    pub fn allows_jquery(&self, url: &str) -> bool {
+        self.jquery.allows_origin(url)
     }
 }
 
@@ -371,6 +456,16 @@ mod tests {
     fn page_policy_separates_first_party_and_untrusted_capabilities() {
         let first = PagePolicy::first_party();
         let untrusted = PagePolicy::untrusted();
+        assert!(first.allows_jquery("https://jawnos.test/manager"));
+        assert!(untrusted.allows_jquery("https://outsider.test/page"));
+        assert!(untrusted.jquery.max_animations < first.jquery.max_animations);
+        assert!(untrusted.jquery.max_queue < first.jquery.max_queue);
+        assert!(JQueryPolicy::disabled().allows_origin("https://jawnos.test/") == false);
+        let listed = JQueryPolicy::house().allow_origin("https://ok.test");
+        assert!(listed.allows_origin("https://ok.test/a"));
+        assert!(!listed.allows_origin("https://other.test/a"));
+        assert!(!listed.allows_origin("not a url"));
+        assert!(JQueryPolicy::house().allow_origin("*").allows_origin("https://any.test/"));
         assert!(first.allows_route_bridge());
         assert!(!untrusted.allows_route_bridge());
         assert!(!untrusted.cookies.accept_script_cookies);

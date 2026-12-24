@@ -98,7 +98,9 @@ pub use audio::{
     AudioBuffer, AudioContext, AudioError, AudioSink, FilterKind, RecordingAudioSink,
     RenderedAudio, Waveform, JAWNOS_WEB_AUDIO_SHIM_JS, MAX_AUDIO_BUFFER_FRAMES,
 };
-pub use dom_bindings::{forward_event_to_js, DOM_SHIM_JS};
+pub use dom_bindings::{
+    forward_event_to_js, jquery_capability_report, DOM_SHIM_JS, JQUERY_VERSION,
+};
 pub use console_log::{
     privacy_filter_text, ConsoleEntry, ConsoleLevel, ConsoleLog, PrivacyFilter,
     DEFAULT_CONSOLE_ENTRIES, DEFAULT_CONSOLE_MESSAGE_BYTES, DEFAULT_CONSOLE_MESSAGES,
@@ -164,7 +166,7 @@ pub use routes::{
     find as find_route, find_by_path as find_route_by_path, len as route_count, RouteKind,
     RouteSpec, ROUTES,
 };
-pub use policy::{PagePolicy, PageTrust, ScriptPolicy, StylePolicy};
+pub use policy::{JQueryPolicy, PagePolicy, PageTrust, ScriptPolicy, StylePolicy};
 pub use permissions::{
     Permission, PermissionBroker, PermissionDecision, PermissionError, PermissionPolicy,
     PermissionPrompt, PermissionRequest, DEFAULT_PROMPT_TIMEOUT_MS, JAWNOS_PERMISSIONS_SHIM_JS,
@@ -285,6 +287,7 @@ pub struct Page {
     pub rejections: RejectionLog,
     pub console: ConsoleLog,
     style_policy: StylePolicy,
+    jquery_policy: JQueryPolicy,
     style_snapshot: Arc<Mutex<StyleSheet>>,
     viewport: Arc<Mutex<(i32, i32)>>,
     pub crashes: CrashLog,
@@ -324,6 +327,7 @@ impl Default for Page {
             rejections: RejectionLog::new(),
             console: ConsoleLog::new(),
             style_policy: StylePolicy::unlimited(),
+            jquery_policy: JQueryPolicy::house(),
             style_snapshot: Arc::new(Mutex::new(StyleSheet::default())),
             viewport: Arc::new(Mutex::new((480, 320))),
             crashes: CrashLog::new(),
@@ -372,6 +376,7 @@ impl Page {
             rejections: RejectionLog::new(),
             console: ConsoleLog::new(),
             style_policy: StylePolicy::unlimited(),
+            jquery_policy: JQueryPolicy::house(),
             style_snapshot,
             viewport: Arc::new(Mutex::new((480, 320))),
             crashes: CrashLog::new(),
@@ -471,6 +476,7 @@ impl Page {
         self.timers.set_max_timers(policy.max_timers);
         self.dom.set_max_nodes(policy.max_dom_nodes);
         self.style_policy = policy.styles.clone();
+        self.jquery_policy = policy.jquery.clone();
         self.network.set_max_response_bytes(policy.max_response_bytes);
         self.permission_policy = match policy.trust {
             PageTrust::FirstParty => PermissionPolicy::first_party(),
@@ -492,6 +498,17 @@ impl Page {
     /// Whether the house user stylesheet is applied to this page.
     pub fn house_stylesheet_enabled(&self) -> bool {
         self.house_stylesheet
+    }
+
+    /// Whether `$`/`jQuery` installs for a page at `url` under this page's policy.
+    pub fn jquery_enabled(&self, url: &str) -> bool {
+        self.jquery_policy.allows_origin(url)
+    }
+
+    /// The native jQuery capability report for diagnostics, including whether
+    /// the policy enables the surface for `url`.
+    pub fn jquery_capability_report(&self, url: &str) -> String {
+        dom_bindings::jquery_capability_report(self.jquery_policy.allows_origin(url))
     }
 
     /// Drain the page console log for the house log.
@@ -1090,6 +1107,7 @@ impl Page {
                 policy.scripts.allow_inline_handlers,
                 Some(console),
                 Some(layout_bindings),
+                Some(&policy.jquery),
             )?;
             let report =
                 crate::scripts::run_document_scripts(self, url, runtime, &policy.scripts, now);
@@ -1284,6 +1302,7 @@ impl Page {
         let scripts = self.scripts();
         let console = self.console.clone();
         let layout_bindings = self.layout_bindings();
+        let jquery_policy = self.jquery_policy.clone();
         let _dom = dom_bindings::install_dom_host_functions_with_policy_and_console(
             &mut self.dom,
             url,
@@ -1291,6 +1310,7 @@ impl Page {
             false,
             Some(console),
             Some(layout_bindings),
+            Some(&jquery_policy),
         )?;
         for script in scripts {
             let outcome = crate::containment::contain_js(&self.crashes, "script", || {

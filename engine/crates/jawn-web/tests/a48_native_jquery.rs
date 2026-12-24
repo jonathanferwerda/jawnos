@@ -5,7 +5,7 @@
 //! `#[cfg(feature = "jawnjs")]` block runs the core through the real own
 //! runtime and a live `Dom`.
 
-use jawn_web::{HostFunction, JsError, JsRuntime, JsValue, Page, PagePolicy};
+use jawn_web::{HostFunction, JQueryPolicy, JsError, JsRuntime, JsValue, Page, PagePolicy, JQUERY_VERSION};
 
 #[derive(Default)]
 struct RecorderRuntime {
@@ -61,6 +61,64 @@ fn page_dom_install_registers_the_native_jquery_core() {
             .any(|source| source.contains("g.$ = jQuery") && source.contains("jawnos-native-1")),
         "the jQuery collection shim was not evaluated"
     );
+}
+
+#[test]
+fn jquery_policy_gates_install_by_origin_and_reports_capability() {
+    let html = "<div id=\"app\">hi</div>";
+    let url = "https://allowed.test/page";
+
+    let mut denied = PagePolicy::first_party();
+    denied.jquery = JQueryPolicy::disabled();
+    let mut page = Page::parse(html);
+    let mut runtime = RecorderRuntime::default();
+    page.run_page(url, &mut runtime, &denied, 0).unwrap();
+    assert!(
+        !runtime.hosts.iter().any(|name| name.starts_with("__jawn_jquery_")),
+        "disabled policy must not register native jQuery hosts"
+    );
+    assert!(!page.jquery_enabled(url));
+    let report = page.jquery_capability_report(url);
+    assert!(report.contains("\"enabled\":false"), "{report}");
+    assert!(report.contains(JQUERY_VERSION), "{report}");
+    assert!(report.contains("\"ajax\"") && report.contains("\"effects\""), "{report}");
+
+    let mut listed = PagePolicy::untrusted();
+    listed.jquery = JQueryPolicy::house().allow_origin("https://allowed.test");
+    let mut allowed_page = Page::parse(html);
+    let mut allowed_runtime = RecorderRuntime::default();
+    allowed_page
+        .run_page(url, &mut allowed_runtime, &listed, 0)
+        .unwrap();
+    assert!(
+        allowed_runtime
+            .hosts
+            .iter()
+            .any(|name| name == "__jawn_jquery_select"),
+        "allowed origin must register the native jQuery hosts"
+    );
+    assert!(allowed_runtime
+        .hosts
+        .iter()
+        .any(|name| name == "__jawn_jquery_limits"));
+    assert!(allowed_page.jquery_enabled(url));
+    assert!(allowed_page
+        .jquery_capability_report(url)
+        .contains("\"enabled\":true"));
+
+    let mut other_page = Page::parse(html);
+    let mut other_runtime = RecorderRuntime::default();
+    other_page
+        .run_page("https://other.test/page", &mut other_runtime, &listed, 0)
+        .unwrap();
+    assert!(
+        !other_runtime
+            .hosts
+            .iter()
+            .any(|name| name == "__jawn_jquery_select"),
+        "an origin outside the allowlist must not install jQuery"
+    );
+    assert!(!other_page.jquery_enabled("https://other.test/page"));
 }
 
 #[cfg(feature = "jawnjs")]
@@ -320,6 +378,38 @@ mod jawnjs_core {
                 "anim:20px/0.5|fadeout:none|fadein:shown/1|fadeto:0.25|slideup:none|slidetoggle:shown|stop:50px:true|finish:30px:true|queue:ab:0|wrap:wrapper|unwrap:true|load:success:<b id=\"loaded\">hi</b>|loaded-html:hi"
                     .to_string()
             )
+        );
+    }
+
+    #[test]
+    fn jawnjs_honors_jquery_policy_caps() {
+        let html = r#"<html><body>
+<div id="a"></div><div id="b"></div>
+<script>
+  var doneA = false;
+  var doneB = false;
+  $('#a').animate({ width: '10px' }, 100, function () { doneA = true; });
+  $('#b').animate({ width: '40px' }, 100, function () { doneB = true; });
+  var anims = $('#b')[0].style.getPropertyValue('width') + '|' + doneA + '|' + doneB;
+  $('#a').stop(true, true);
+  var qlog = '';
+  $('#a').queue(function (next) { qlog += '1'; });
+  $('#a').queue(function (next) { qlog += '2'; next(); });
+  $('#a').queue(function (next) { qlog += '3'; next(); });
+  var queued = qlog + '|' + $('#a').queue().length;
+  globalThis.__jq_caps_result = anims + ';' + queued;
+</script></body></html>"#;
+        let mut page = Page::parse(html);
+        let mut runtime = select_runtime(Some("jawnjs")).expect("jawnjs backend");
+        let mut policy = PagePolicy::first_party();
+        policy.jquery = JQueryPolicy::house().with_caps(1, 1);
+        let report = page
+            .run_page("https://jawnos.test/manager", &mut *runtime, &policy, 0)
+            .expect("page runs");
+        assert!(report.ok(), "script failures: {:?}", report.failures);
+        assert_eq!(
+            runtime.eval("globalThis.__jq_caps_result").unwrap(),
+            JsValue::String("40px|false|true;1|1".to_string())
         );
     }
 }

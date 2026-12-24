@@ -187,7 +187,17 @@ and `$.get`/`$.post`/`$.getJSON`/`$.getScript`. Tests:
 `slideToggle`, `delay`, `queue`/`dequeue`, `wrap`/`unwrap`, and Ajax `.load`
 (url/data/callback or event shorthand). Tests:
 `jawnjs_runs_native_jquery_effects_wrapping_queue_and_load`. All 103 used
-matrix rows are now implemented; origin-policy gating remains A4.8.4.
+matrix rows are now implemented.
+
+**A4.8.4 origin policy and capability report landed 2026-12-24:**
+`JQueryPolicy` (`enabled`, `allowed_origins`, `max_animations`, `max_queue`)
+on `PagePolicy.jquery`; the DOM binder installs `$`/`jQuery` only when
+`policy.jquery.allows_origin(url)` holds. `JQUERY_VERSION`, the capability
+report (`Page::jquery_capability_report(url)`) and `Page::jquery_enabled(url)`
+expose the surface status; `__jawn_jquery_limits` bounds active animations and
+per-element queue length. Tests:
+`jquery_policy_gates_install_by_origin_and_reports_capability` and
+`jawnjs_honors_jquery_policy_caps`. Remaining: A4.8.5 measurements.
 
 ## 3. A engine build and acceptance plan
 

@@ -13,9 +13,24 @@
 //! remain named `needed` rows in `scripts/jquery_api_inventory.pl`.
 
 use crate::dom::{Dom, NodeId, DOCUMENT};
+use crate::policy::JQueryPolicy;
 use crate::runtime::{JsError, JsRuntime, JsValue};
 
 use super::{arg_optional_id, arg_str, ids_json, DomSlot};
+
+/// Version of the native jQuery-compatible surface (A4.8.4 capability report).
+pub const JQUERY_VERSION: &str = "jawnos-native-1";
+
+/// Capability report for the host/diagnostics seam. Mirrors the `$`/`jQuery`
+/// version and feature rows the native core installs, and whether the page
+/// policy enabled it.
+pub fn capability_report(enabled: bool) -> String {
+    format!(
+        "{{\"name\":\"jawnos-jquery\",\"version\":\"{}\",\"enabled\":{},\"features\":[\"selection\",\"traversal\",\"dom\",\"css\",\"events\",\"data\",\"deferred\",\"ajax\",\"effects\",\"wrapping\",\"queue\"]}}",
+        JQUERY_VERSION,
+        if enabled { "true" } else { "false" }
+    )
+}
 
 /// API rows the native core implements. `scripts/jquery_api_inventory.pl`
 /// reads this list, so the compatibility matrix reports `implemented` from
@@ -221,7 +236,19 @@ fn valid_node(dom: &Dom, id: NodeId) -> bool {
 pub(super) fn install_jquery_bindings(
     runtime: &mut dyn JsRuntime,
     slot: &DomSlot,
+    policy: Option<&JQueryPolicy>,
 ) -> Result<(), JsError> {
+    let (max_animations, max_queue) = policy
+        .map(|policy| (policy.max_animations, policy.max_queue))
+        .unwrap_or((JQueryPolicy::house().max_animations, JQueryPolicy::house().max_queue));
+    let limits = format!(
+        "{{\"version\":\"{}\",\"max_animations\":{},\"max_queue\":{}}}",
+        JQUERY_VERSION, max_animations, max_queue
+    );
+    runtime.define_host_function(
+        "__jawn_jquery_limits",
+        Box::new(move |_args| Ok(JsValue::String(limits.clone()))),
+    )?;
     jquery_host!(runtime, slot, "__jawn_jquery_select", |dom, args| {
         let root = arg_optional_id(args, 0, "root")?.unwrap_or(DOCUMENT);
         let selector = arg_str(args, 1, "selector")?;
@@ -356,6 +383,13 @@ pub const JQUERY_SHIM_JS: &str = r#"
 (function () {
   var g = globalThis;
   if (typeof g.__jawn_wrap !== 'function' || typeof g.__jawn_jquery_select !== 'function') return;
+  var CAPS = { version: 'jawnos-native-1', max_animations: 32, max_queue: 16 };
+  if (typeof g.__jawn_jquery_limits === 'function') {
+    try {
+      var loadedCaps = JSON.parse(String(g.__jawn_jquery_limits()));
+      if (loadedCaps) CAPS = loadedCaps;
+    } catch (error) {}
+  }
 
   function trimText(text) {
     return String(text === null || text === undefined ? '' : text).replace(/^\s+|\s+$/g, '');
@@ -1823,6 +1857,7 @@ pub const JQUERY_SHIM_JS: &str = r#"
   // ----- effects, queues, wrapping and Ajax load (A4.8.3b) ------------
   var animations = Object.create(null);
   var fxQueues = Object.create(null);
+  var fxRunning = Object.create(null);
 
   function initialStyle(node, prop, name) {
     var raw = node.style ? node.style.getPropertyValue(prop) : '';
@@ -1890,6 +1925,16 @@ pub const JQUERY_SHIM_JS: &str = r#"
       });
     }
     if (timing.ms <= 0 || typeof setTimeout !== 'function') {
+      applySpecs(node, specs, 1);
+      if (typeof timing.complete === 'function') timing.complete.call(node);
+      return null;
+    }
+    var active = 0;
+    var activeKeys = Object.keys(animations);
+    for (var a = 0; a < activeKeys.length; a++) {
+      if (animations[activeKeys[a]] && !animations[activeKeys[a]].done) active++;
+    }
+    if (active >= Number(CAPS.max_animations)) {
       applySpecs(node, specs, 1);
       if (typeof timing.complete === 'function') timing.complete.call(node);
       return null;
@@ -2053,13 +2098,16 @@ pub const JQUERY_SHIM_JS: &str = r#"
   }
   function dequeueNode(node, name) {
     var key = queueKey(node, name);
+    if (fxRunning[key]) return;
     var queue = fxQueues[key];
     if (!queue || queue.length === 0) return;
     var fn = queue.shift();
+    fxRunning[key] = true;
     var called = false;
     function next() {
       if (called) return;
       called = true;
+      fxRunning[key] = false;
       dequeueNode(node, name);
     }
     try { fn.call(node, next); }
@@ -2085,6 +2133,7 @@ pub const JQUERY_SHIM_JS: &str = r#"
         queue = [];
         fxQueues[key] = queue;
       }
+      if (queue.length >= Number(CAPS.max_queue)) continue;
       var wasEmpty = queue.length === 0;
       queue.push(fn);
       if (wasEmpty) dequeueNode(this[i], queueName);
@@ -2161,7 +2210,7 @@ pub const JQUERY_SHIM_JS: &str = r#"
 
   g.$ = jQuery;
   g.jQuery = jQuery;
-  g.__jawn_jquery_version = jQuery.version;
+  g.__jawn_jquery_version = CAPS.version || jQuery.version;
 })();
 "#;
 
