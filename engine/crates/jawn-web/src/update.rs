@@ -131,6 +131,7 @@ pub enum UpdateError {
     InvalidPolicy(String),
     InvalidVersion(String),
     InvalidManifest(String),
+    InvalidState(String),
     NotNewer {
         current: EngineVersion,
         candidate: EngineVersion,
@@ -144,6 +145,9 @@ impl fmt::Display for UpdateError {
             UpdateError::InvalidVersion(version) => write!(f, "invalid engine version: {version}"),
             UpdateError::InvalidManifest(message) => {
                 write!(f, "invalid update manifest: {message}")
+            }
+            UpdateError::InvalidState(message) => {
+                write!(f, "invalid update state record: {message}")
             }
             UpdateError::NotNewer { current, candidate } => write!(
                 f,
@@ -546,6 +550,141 @@ impl UpdateCadence {
         self.startup_crashes = 0;
         Some(self.current)
     }
+
+    /// Serialise the cadence state (versions, staged manifest, quarantine and
+    /// schedule counters) so the host can persist it across restarts.
+    pub fn to_record(&self) -> String {
+        let mut out = String::new();
+        out.push_str(&format!("current={}\n", self.current));
+        if let Some(staged) = self.staged {
+            out.push_str(&format!("staged={staged}\n"));
+        }
+        if let Some(previous) = self.previous {
+            out.push_str(&format!("previous={previous}\n"));
+        }
+        if !self.quarantined.is_empty() {
+            let versions: Vec<String> = self
+                .quarantined
+                .iter()
+                .map(|version| version.to_string())
+                .collect();
+            out.push_str(&format!("quarantined={}\n", versions.join(",")));
+        }
+        if let Some(last_check_ms) = self.last_check_ms {
+            out.push_str(&format!("last_check_ms={last_check_ms}\n"));
+        }
+        out.push_str(&format!(
+            "consecutive_failures={}\n",
+            self.consecutive_failures
+        ));
+        out.push_str(&format!("startup_crashes={}\n", self.startup_crashes));
+        if let Some(manifest) = &self.staged_manifest {
+            out.push_str(&format!("manifest={}\n", manifest.to_line()));
+        }
+        out
+    }
+
+    /// Restore a cadence from `to_record` output under `policy`. A missing
+    /// current version, unknown field or bad value is `InvalidState`; a staged
+    /// manifest must match the staged version.
+    pub fn from_record(policy: UpdatePolicy, record: &str) -> Result<UpdateCadence, UpdateError> {
+        let mut current = None;
+        let mut staged = None;
+        let mut previous = None;
+        let mut quarantined = BTreeSet::new();
+        let mut last_check_ms = None;
+        let mut consecutive_failures = 0u32;
+        let mut startup_crashes = 0usize;
+        let mut manifest = None;
+        for (index, line) in record.lines().enumerate() {
+            let line = line.trim();
+            if line.is_empty() || line.starts_with('#') {
+                continue;
+            }
+            let (key, value) = line.split_once('=').ok_or_else(|| {
+                UpdateError::InvalidState(format!("line {}: expected key=value", index + 1))
+            })?;
+            match key {
+                "current" => current = Some(parse_state_version(value, index)?),
+                "staged" => staged = Some(parse_state_version(value, index)?),
+                "previous" => previous = Some(parse_state_version(value, index)?),
+                "quarantined" => {
+                    for entry in value
+                        .split(',')
+                        .map(str::trim)
+                        .filter(|entry| !entry.is_empty())
+                    {
+                        quarantined.insert(parse_state_version(entry, index)?);
+                    }
+                }
+                "last_check_ms" => {
+                    last_check_ms = Some(value.parse().map_err(|_| {
+                        UpdateError::InvalidState(format!(
+                            "line {}: invalid last_check_ms {value:?}",
+                            index + 1
+                        ))
+                    })?)
+                }
+                "consecutive_failures" => {
+                    consecutive_failures = value.parse().map_err(|_| {
+                        UpdateError::InvalidState(format!(
+                            "line {}: invalid consecutive_failures {value:?}",
+                            index + 1
+                        ))
+                    })?
+                }
+                "startup_crashes" => {
+                    startup_crashes = value.parse().map_err(|_| {
+                        UpdateError::InvalidState(format!(
+                            "line {}: invalid startup_crashes {value:?}",
+                            index + 1
+                        ))
+                    })?
+                }
+                "manifest" => manifest = Some(UpdateManifest::parse(value)?),
+                other => {
+                    return Err(UpdateError::InvalidState(format!(
+                        "line {}: unknown state field {other:?}",
+                        index + 1
+                    )));
+                }
+            }
+        }
+        let current = current.ok_or_else(|| {
+            UpdateError::InvalidState("record is missing current version".to_string())
+        })?;
+        let mut cadence = UpdateCadence::new(policy, current)?;
+        cadence.staged = staged;
+        cadence.previous = previous;
+        cadence.quarantined = quarantined;
+        cadence.last_check_ms = last_check_ms;
+        cadence.consecutive_failures = consecutive_failures;
+        cadence.startup_crashes = startup_crashes;
+        match (cadence.staged, manifest) {
+            (Some(version), Some(manifest)) => {
+                if manifest.version != version {
+                    return Err(UpdateError::InvalidState(format!(
+                        "staged manifest {} does not match staged version {version}",
+                        manifest.version
+                    )));
+                }
+                cadence.staged_manifest = Some(manifest);
+            }
+            (None, Some(_)) => {
+                return Err(UpdateError::InvalidState(
+                    "record has a staged manifest without a staged version".to_string(),
+                ));
+            }
+            (Some(_), None) | (None, None) => cadence.staged_manifest = None,
+        }
+        Ok(cadence)
+    }
+}
+
+fn parse_state_version(value: &str, line: usize) -> Result<EngineVersion, UpdateError> {
+    EngineVersion::parse(value).ok_or_else(|| {
+        UpdateError::InvalidState(format!("line {}: invalid version {value:?}", line + 1))
+    })
 }
 
 #[cfg(test)]
@@ -641,6 +780,83 @@ mod tests {
         cadence.stage(manifest.version).unwrap();
         assert!(cadence.staged_manifest().is_none());
         assert_eq!(cadence.activate(), Some(manifest.version));
+    }
+
+    #[test]
+    fn cadence_state_round_trips_and_keeps_quarantine_across_restarts() {
+        let policy = UpdatePolicy::stable();
+        let manifest = UpdateManifest {
+            version: EngineVersion::new(0, 1, 7180),
+            channel: UpdateChannel::Stable,
+            sha256: "0".repeat(64),
+            artifact: "jawn-web-0.1.7180".to_string(),
+            size_bytes: Some(4096),
+        };
+        let mut cadence =
+            UpdateCadence::new(policy.clone(), EngineVersion::new(0, 1, 7179)).unwrap();
+        cadence.record_manifest(1_000, manifest.clone()).unwrap();
+        cadence.record_check_failure(2_000);
+        let record = cadence.to_record();
+        assert!(record.contains("current=0.1.7179"));
+        assert!(record.contains("staged=0.1.7180"));
+        assert!(record.contains("manifest=version=0.1.7180 channel=stable"));
+        assert!(record.contains("consecutive_failures=1"));
+        let restored = UpdateCadence::from_record(policy.clone(), &record).unwrap();
+        assert_eq!(restored.current_version(), EngineVersion::new(0, 1, 7179));
+        assert_eq!(restored.staged_version(), Some(manifest.version));
+        assert_eq!(restored.staged_manifest(), Some(&manifest));
+        assert_eq!(restored.last_check_ms(), Some(2_000));
+        assert_eq!(restored.consecutive_failures(), 1);
+        assert_eq!(restored.current_interval_ms(), cadence.current_interval_ms());
+
+        let mut activated = restored;
+        assert_eq!(activated.activate(), Some(manifest.version));
+        assert_eq!(activated.staged_manifest(), None);
+        assert_eq!(activated.record_startup_crash(), None);
+        assert_eq!(activated.record_startup_crash(), None);
+        assert_eq!(
+            activated.record_startup_crash(),
+            Some(EngineVersion::new(0, 1, 7179))
+        );
+        let record = activated.to_record();
+        assert!(record.contains("quarantined=0.1.7180"));
+        let mut restored = UpdateCadence::from_record(policy.clone(), &record).unwrap();
+        assert!(restored.is_quarantined(manifest.version));
+        assert_eq!(restored.current_version(), EngineVersion::new(0, 1, 7179));
+        assert_eq!(
+            restored.record_check(3_000, manifest.version),
+            UpdateStatus::UpToDate
+        );
+        assert_eq!(restored.staged_version(), None);
+
+        assert!(matches!(
+            UpdateCadence::from_record(policy.clone(), "staged=0.1.7180\n"),
+            Err(UpdateError::InvalidState(_))
+        ));
+        assert!(matches!(
+            UpdateCadence::from_record(policy.clone(), "current=0.1.7179\nbogus=1\n"),
+            Err(UpdateError::InvalidState(_))
+        ));
+        let valid_manifest = format!(
+            "version=0.1.7180 channel=stable sha256={} artifact=jawn-web-0.1.7180",
+            "0".repeat(64)
+        );
+        assert!(matches!(
+            UpdateCadence::from_record(
+                policy.clone(),
+                &format!("current=0.1.7179\nmanifest={valid_manifest}\n")
+            ),
+            Err(UpdateError::InvalidState(_))
+        ));
+        assert!(matches!(
+            UpdateCadence::from_record(
+                policy,
+                &format!(
+                    "current=0.1.7179\nstaged=0.1.7181\nmanifest={valid_manifest}\n"
+                )
+            ),
+            Err(UpdateError::InvalidState(_))
+        ));
     }
 
     #[test]

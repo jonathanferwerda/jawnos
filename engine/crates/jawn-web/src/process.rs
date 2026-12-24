@@ -300,6 +300,9 @@ pub struct ProcessPolicy {
     pub isolate_profiles: bool,
     pub max_processes: usize,
     pub sandbox: SandboxProfile,
+    /// Origins that always get a dedicated content process even when sites are
+    /// shared (for example a bank or a password vault).
+    pub isolated_origins: Vec<String>,
 }
 
 impl Default for ProcessPolicy {
@@ -309,7 +312,28 @@ impl Default for ProcessPolicy {
             isolate_profiles: true,
             max_processes: 16,
             sandbox: SandboxProfile::untrusted(),
+            isolated_origins: Vec::new(),
         }
+    }
+}
+
+impl ProcessPolicy {
+    /// Pin an origin to its own content process (case-insensitively deduped).
+    pub fn isolate_origin(&mut self, origin: impl Into<String>) {
+        let origin = origin.into();
+        if !self
+            .isolated_origins
+            .iter()
+            .any(|existing| existing.eq_ignore_ascii_case(&origin))
+        {
+            self.isolated_origins.push(origin);
+        }
+    }
+
+    pub fn is_isolated_origin(&self, origin: &str) -> bool {
+        self.isolated_origins
+            .iter()
+            .any(|isolated| isolated.eq_ignore_ascii_case(origin))
     }
 }
 
@@ -427,7 +451,7 @@ impl ProcessTable {
 
     fn key_for(site: &SiteKey, policy: &ProcessPolicy) -> SiteKey {
         SiteKey {
-            origin: if policy.isolate_sites {
+            origin: if policy.isolate_sites || policy.is_isolated_origin(&site.origin) {
                 site.origin.clone()
             } else {
                 "*".to_string()
@@ -1356,6 +1380,43 @@ impl ProcessHost {
         self.supervisor.observe_running_at(id, now_ms)
     }
 
+    /// Snapshot a content process for relaunch after a crash: the restart
+    /// cooldown must have elapsed and the restart budget must remain. The new
+    /// child gets a fresh launch plan from `program`, completes the handshake
+    /// and is marked running.
+    pub fn relaunch_crashed(
+        &mut self,
+        id: ProcessId,
+        program: impl Into<String>,
+        now_ms: u64,
+    ) -> Result<crate::content_process::SpawnedContentProcess, ProcessError> {
+        match self.supervisor.state(id) {
+            None => return Err(ProcessError::UnknownProcess(id)),
+            Some(ProcessState::Terminated) => {
+                return Err(ProcessError::RestartLimitReached {
+                    process: id,
+                    limit: self.supervisor.max_restarts,
+                });
+            }
+            Some(ProcessState::Crashed) => {}
+            Some(state) => {
+                return Err(ProcessError::LaunchFailed(format!(
+                    "process {} is {state:?}, not crashed",
+                    id.0
+                )));
+            }
+        }
+        if !self.supervisor.restart_due(id, now_ms) {
+            let retry_at_ms = self.supervisor.next_restart_ms(id).unwrap_or(now_ms);
+            return Err(ProcessError::RestartCooldown {
+                process: id,
+                retry_at_ms,
+            });
+        }
+        let launch = self.launch_plan(id, program)?;
+        self.spawn_launch(id, &launch, now_ms)
+    }
+
     /// Poll a spawned content process: a running child advances the stability
     /// window, while an exited child becomes a recorded crash with the exit
     /// reason and the next allowed restart time.
@@ -2006,6 +2067,103 @@ mod tests {
             host.navigate_view(7, "about:blank", "default", 400),
             Err(ProcessError::InvalidUrl(_))
         ));
+    }
+
+    #[test]
+    fn isolated_origins_get_a_dedicated_process_in_shared_mode() {
+        let mut policy = ProcessPolicy {
+            isolate_sites: false,
+            isolate_profiles: false,
+            ..ProcessPolicy::default()
+        };
+        policy.isolate_origin("https://bank.test");
+        policy.isolate_origin("HTTPS://BANK.TEST");
+        assert_eq!(policy.isolated_origins.len(), 1);
+        assert!(policy.is_isolated_origin("https://bank.test"));
+        assert!(!policy.is_isolated_origin("https://other.test"));
+
+        let mut routes = ProcessTable::new();
+        let shared = routes
+            .acquire(SiteKey::new("https://a.test", "one"), &policy)
+            .unwrap();
+        let bank = routes
+            .acquire(SiteKey::new("https://bank.test", "one"), &policy)
+            .unwrap();
+        let bank_other_profile = routes
+            .acquire(SiteKey::new("https://bank.test", "two"), &policy)
+            .unwrap();
+        let shared_b = routes
+            .acquire(SiteKey::new("https://b.test", "two"), &policy)
+            .unwrap();
+        assert_ne!(bank, shared);
+        assert_eq!(shared_b, shared);
+        assert_eq!(bank, bank_other_profile);
+        assert_eq!(
+            routes.spec(bank).unwrap().site,
+            SiteKey::new("https://bank.test", "shared")
+        );
+        assert_eq!(routes.process_count(), 2);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn process_host_relaunches_a_crashed_process_after_backoff() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let mut host = ProcessHost::new(
+            ProcessPolicy::default(),
+            ProcessSupervisor::with_backoff(2, 100, 500),
+        );
+        let id = host
+            .open_view(9, "https://example.test/page", "default", 100)
+            .unwrap();
+        assert_eq!(host.process_crashed(id, 500, "oom"), Some(600));
+
+        let path = std::env::temp_dir().join(format!(
+            "jawn-web-relaunch-{}-{}.sh",
+            std::process::id(),
+            now_nanos()
+        ));
+        let script = "#!/bin/sh\nprintf '%s\\n' '{\"type\":\"hello\",\"version\":1,\"site\":\"https://example.test\",\"profile\":\"default\"}'; read ready; read shutdown\n";
+        std::fs::write(&path, script).unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let program = path.to_string_lossy().to_string();
+
+        assert!(matches!(
+            host.relaunch_crashed(id, program.clone(), 599),
+            Err(ProcessError::RestartCooldown {
+                process,
+                retry_at_ms: 600,
+            }) if process == id
+        ));
+        let mut spawned = host.relaunch_crashed(id, program, 600).unwrap();
+        assert_eq!(host.supervisor.state(id), Some(ProcessState::Running));
+        spawned.shutdown("done").unwrap();
+        let _ = spawned.wait();
+        let _ = std::fs::remove_file(&path);
+
+        let mut limited = ProcessHost::new(ProcessPolicy::default(), ProcessSupervisor::new(1));
+        let gone = limited
+            .open_view(1, "https://a.test/", "default", 0)
+            .unwrap();
+        assert_eq!(limited.process_crashed(gone, 10, "first"), Some(10));
+        assert_eq!(limited.process_crashed(gone, 20, "second"), None);
+        assert!(matches!(
+            limited.relaunch_crashed(gone, "/bin/true", 30),
+            Err(ProcessError::RestartLimitReached { .. })
+        ));
+        assert!(matches!(
+            limited.relaunch_crashed(ProcessId(99), "/bin/true", 30),
+            Err(ProcessError::UnknownProcess(ProcessId(99)))
+        ));
+    }
+
+    #[cfg(unix)]
+    fn now_nanos() -> u128 {
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0)
     }
 
     #[cfg(unix)]

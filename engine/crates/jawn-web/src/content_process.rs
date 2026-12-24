@@ -14,6 +14,7 @@ use crate::ipc::{IpcChannel, IpcError, IpcMessage};
 use crate::process::{
     ProcessLaunch, SandboxIsolation, SandboxLimits, SandboxProfile, SiteKey, CONTENT_PROCESS_FLAG,
 };
+use crate::Page;
 
 /// Why a content-process session stopped.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -294,6 +295,15 @@ pub struct SurfaceInfo {
 }
 
 #[derive(Clone, Debug)]
+struct DocumentState {
+    url: String,
+    width: u32,
+    height: u32,
+    node_count: usize,
+    nonwhite_pixels: usize,
+}
+
+#[derive(Clone, Debug)]
 pub struct ContentProcessSession {
     pub site: SiteKey,
     pub process_id: Option<u64>,
@@ -301,6 +311,7 @@ pub struct ContentProcessSession {
     pings: u64,
     surfaces: BTreeMap<u64, SurfaceInfo>,
     frame_sequences: BTreeMap<u64, u64>,
+    documents: BTreeMap<u64, DocumentState>,
     inputs: u64,
     actions: u64,
 }
@@ -314,6 +325,7 @@ impl ContentProcessSession {
             pings: 0,
             surfaces: BTreeMap::new(),
             frame_sequences: BTreeMap::new(),
+            documents: BTreeMap::new(),
             inputs: 0,
             actions: 0,
         }
@@ -354,6 +366,24 @@ impl ContentProcessSession {
     /// The last frame sequence emitted for a window (0 before the first frame).
     pub fn frame_sequence(&self, window_id: u64) -> u64 {
         self.frame_sequences.get(&window_id).copied().unwrap_or(0)
+    }
+
+    /// The URL of the document loaded into a window through `Navigate`.
+    pub fn document_url(&self, window_id: u64) -> Option<&str> {
+        self.documents.get(&window_id).map(|doc| doc.url.as_str())
+    }
+
+    /// Metrics of the rendered document for a window:
+    /// `(width, height, node_count, nonwhite_pixels)`.
+    pub fn document_metrics(&self, window_id: u64) -> Option<(u32, u32, usize, usize)> {
+        self.documents.get(&window_id).map(|doc| {
+            (
+                doc.width,
+                doc.height,
+                doc.node_count,
+                doc.nonwhite_pixels,
+            )
+        })
     }
 
     /// Handle one host message; returns the reply to send (`ping` -> `pong`,
@@ -397,6 +427,42 @@ impl ContentProcessSession {
             IpcMessage::Action { window_id, .. } => {
                 let window_id = *window_id;
                 self.actions += 1;
+                self.handled.push(message);
+                Some(self.next_frame(window_id))
+            }
+            IpcMessage::Navigate {
+                window_id,
+                url,
+                html,
+            } => {
+                let window_id = *window_id;
+                let (width, height) = self
+                    .surfaces
+                    .get(&window_id)
+                    .map(|surface| (surface.width, surface.height))
+                    .filter(|(width, height)| *width > 0 && *height > 0)
+                    .unwrap_or((480, 320));
+                let page = Page::parse(html);
+                let frame = page.frame(width as i32, height as i32);
+                let mut nonwhite_pixels = 0usize;
+                for y in 0..height {
+                    for x in 0..width {
+                        let pixel = frame.pixel(x as i32, y as i32);
+                        if pixel.r != 255 || pixel.g != 255 || pixel.b != 255 {
+                            nonwhite_pixels += 1;
+                        }
+                    }
+                }
+                self.documents.insert(
+                    window_id,
+                    DocumentState {
+                        url: url.clone(),
+                        width,
+                        height,
+                        node_count: page.dom.node_count(),
+                        nonwhite_pixels,
+                    },
+                );
                 self.handled.push(message);
                 Some(self.next_frame(window_id))
             }
@@ -689,6 +755,64 @@ mod tests {
         assert_eq!(session.actions(), 1);
         assert_eq!(session.frame_sequence(3), 2);
         assert_eq!(session.frame_sequence(4), 1);
+    }
+
+    #[test]
+    fn navigate_loads_and_renders_a_document_at_the_surface_size() {
+        let mut session = ContentProcessSession::new(SiteKey::new(
+            "https://example.test",
+            "default",
+        ));
+        assert!(session.document_url(7).is_none());
+        assert_eq!(
+            session.handle(IpcMessage::Surface {
+                window_id: 7,
+                width: 160,
+                height: 90,
+                format: "rgba8".to_string(),
+            }),
+            Some(IpcMessage::Frame {
+                window_id: 7,
+                sequence: 1,
+                damage: None,
+            })
+        );
+        let navigate = IpcMessage::Navigate {
+            window_id: 7,
+            url: "https://example.test/".to_string(),
+            html: "<p>hello</p>".to_string(),
+        };
+        assert_eq!(
+            session.handle(navigate.clone()),
+            Some(IpcMessage::Frame {
+                window_id: 7,
+                sequence: 2,
+                damage: None,
+            })
+        );
+        assert_eq!(session.document_url(7), Some("https://example.test/"));
+        let (width, height, nodes, nonwhite) = session.document_metrics(7).unwrap();
+        assert_eq!((width, height), (160, 90));
+        assert!(nodes > 0);
+        assert!(nonwhite > 0, "the rendered document paints ink");
+        assert_eq!(session.handled().len(), 2);
+        assert_eq!(session.handled()[1], navigate);
+
+        // Without a configured surface the default 480x320 size is used.
+        assert_eq!(
+            session.handle(IpcMessage::Navigate {
+                window_id: 8,
+                url: "https://example.test/other".to_string(),
+                html: "<p>other</p>".to_string(),
+            }),
+            Some(IpcMessage::Frame {
+                window_id: 8,
+                sequence: 1,
+                damage: None,
+            })
+        );
+        let metrics = session.document_metrics(8).unwrap();
+        assert_eq!((metrics.0, metrics.1), (480, 320));
     }
 
     #[test]

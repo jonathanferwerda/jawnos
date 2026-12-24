@@ -158,6 +158,7 @@ pub struct PermissionRequest {
 pub enum PermissionError {
     InvalidOrigin(String),
     InvalidDecision(PermissionDecision),
+    InvalidStoredDecision(String),
     PromptNotFound(u64),
     PromptExpired(u64),
 }
@@ -168,6 +169,9 @@ impl fmt::Display for PermissionError {
             PermissionError::InvalidOrigin(origin) => write!(f, "invalid permission origin: {origin}"),
             PermissionError::InvalidDecision(decision) => {
                 write!(f, "permission decisions are allow or deny, not {}", decision.as_str())
+            }
+            PermissionError::InvalidStoredDecision(message) => {
+                write!(f, "invalid stored permission decision: {message}")
             }
             PermissionError::PromptNotFound(id) => write!(f, "permission prompt {id} is not pending"),
             PermissionError::PromptExpired(id) => {
@@ -484,6 +488,78 @@ impl PermissionBroker {
             .collect()
     }
 
+    /// Serialise stored allow/deny decisions as sorted `origin permission
+    /// decision` lines for persistence; prompts and the request log are not
+    /// stored.
+    pub fn export_decisions(&self) -> String {
+        let state = self.lock();
+        let mut out = String::new();
+        for ((origin, permission), decision) in &state.decisions {
+            out.push_str(origin);
+            out.push(' ');
+            out.push_str(permission.as_str());
+            out.push(' ');
+            out.push_str(decision.as_str());
+            out.push('\n');
+        }
+        out
+    }
+
+    /// Load stored decisions from `origin permission decision` lines, keeping
+    /// existing decisions. Any malformed line refuses the whole import and
+    /// leaves the decisions unchanged.
+    pub fn import_decisions(&self, text: &str) -> Result<usize, PermissionError> {
+        let mut parsed = Vec::new();
+        for (index, line) in text.lines().enumerate() {
+            let line = line.trim();
+            if line.is_empty() || line.starts_with('#') {
+                continue;
+            }
+            let mut fields = line.split_whitespace();
+            let (Some(origin), Some(permission), Some(decision)) =
+                (fields.next(), fields.next(), fields.next())
+            else {
+                return Err(PermissionError::InvalidStoredDecision(format!(
+                    "line {}: expected origin permission decision",
+                    index + 1
+                )));
+            };
+            if fields.next().is_some() {
+                return Err(PermissionError::InvalidStoredDecision(format!(
+                    "line {}: too many fields",
+                    index + 1
+                )));
+            }
+            let permission = Permission::parse(permission).ok_or_else(|| {
+                PermissionError::InvalidStoredDecision(format!(
+                    "line {}: unknown permission {permission:?}",
+                    index + 1
+                ))
+            })?;
+            let decision = PermissionDecision::parse(decision).ok_or_else(|| {
+                PermissionError::InvalidStoredDecision(format!(
+                    "line {}: unknown decision {decision:?}",
+                    index + 1
+                ))
+            })?;
+            match decision {
+                PermissionDecision::Allow | PermissionDecision::Deny => {}
+                PermissionDecision::Prompt => {
+                    return Err(PermissionError::InvalidStoredDecision(format!(
+                        "line {}: stored decisions are allow or deny, not prompt",
+                        index + 1
+                    )));
+                }
+            }
+            parsed.push(((origin.to_string(), permission), decision));
+        }
+        let mut state = self.lock();
+        for (key, decision) in &parsed {
+            state.decisions.insert(key.clone(), *decision);
+        }
+        Ok(parsed.len())
+    }
+
     /// Register the `__jawn_permission_*` host functions for `origin` under
     /// `policy` (read through `clock`) and evaluate
     /// `JAWNOS_PERMISSIONS_SHIM_JS`.
@@ -791,6 +867,65 @@ mod tests {
             Err(PermissionError::PromptExpired(_))
         ));
         assert_eq!(broker.clear_prompts(), 0);
+    }
+
+    #[test]
+    fn decisions_export_and_import_round_trip_and_reject_bad_lines() {
+        let broker = PermissionBroker::new();
+        broker
+            .decide(
+                "https://a.test",
+                Permission::Camera,
+                PermissionDecision::Allow,
+            )
+            .unwrap();
+        broker
+            .decide(
+                "https://b.test",
+                Permission::Microphone,
+                PermissionDecision::Deny,
+            )
+            .unwrap();
+        let exported = broker.export_decisions();
+        assert!(exported.contains("https://a.test camera allow"));
+        assert!(exported.contains("https://b.test microphone deny"));
+
+        let restored = PermissionBroker::new();
+        assert_eq!(restored.import_decisions(&exported).unwrap(), 2);
+        assert_eq!(
+            restored.decision("https://a.test", Permission::Camera),
+            Some(PermissionDecision::Allow)
+        );
+        assert_eq!(
+            restored.decision("https://b.test", Permission::Microphone),
+            Some(PermissionDecision::Deny)
+        );
+        // Comments and blank lines are ignored; re-import overwrites by key.
+        assert_eq!(
+            restored
+                .import_decisions("# saved\n\nhttps://a.test camera deny\n")
+                .unwrap(),
+            1
+        );
+        assert_eq!(
+            restored.decision("https://a.test", Permission::Camera),
+            Some(PermissionDecision::Deny)
+        );
+        // A malformed line refuses the whole import without changing state.
+        for bad in [
+            "https://a.test camera",
+            "https://a.test camera allow extra",
+            "https://a.test bogus allow",
+            "https://a.test camera maybe",
+            "https://a.test camera prompt",
+        ] {
+            let error = restored.import_decisions(bad).unwrap_err();
+            assert!(matches!(error, PermissionError::InvalidStoredDecision(_)));
+        }
+        assert_eq!(
+            restored.decision("https://a.test", Permission::Camera),
+            Some(PermissionDecision::Deny)
+        );
     }
 
     #[test]

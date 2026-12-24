@@ -84,6 +84,13 @@ pub enum IpcMessage {
         target: String,
         value: String,
     },
+    /// Host asks the content process to load a document into a window and
+    /// render its first frame at the window's configured surface size.
+    Navigate {
+        window_id: u64,
+        url: String,
+        html: String,
+    },
     Crash {
         process_id: u64,
         reason: String,
@@ -108,6 +115,7 @@ impl IpcMessage {
             IpcMessage::Frame { .. } => "frame",
             IpcMessage::Input { .. } => "input",
             IpcMessage::Action { .. } => "action",
+            IpcMessage::Navigate { .. } => "navigate",
             IpcMessage::Crash { .. } => "crash",
             IpcMessage::Shutdown { .. } => "shutdown",
             IpcMessage::Ping { .. } => "ping",
@@ -123,7 +131,8 @@ impl IpcMessage {
             IpcMessage::Surface { window_id, .. }
             | IpcMessage::Frame { window_id, .. }
             | IpcMessage::Input { window_id, .. }
-            | IpcMessage::Action { window_id, .. } => Some(*window_id),
+            | IpcMessage::Action { window_id, .. }
+            | IpcMessage::Navigate { window_id, .. } => Some(*window_id),
             _ => None,
         }
     }
@@ -192,6 +201,15 @@ impl IpcMessage {
                 field_str(&mut out, "target", target);
                 field_str(&mut out, "value", value);
             }
+            IpcMessage::Navigate {
+                window_id,
+                url,
+                html,
+            } => {
+                field_u64(&mut out, "windowId", *window_id);
+                field_str(&mut out, "url", url);
+                field_str(&mut out, "html", html);
+            }
             IpcMessage::Crash { process_id, reason } => {
                 field_u64(&mut out, "processId", *process_id);
                 field_str(&mut out, "reason", reason);
@@ -253,6 +271,11 @@ impl IpcMessage {
                 kind: required_str(&fields, "kind")?,
                 target: required_str(&fields, "target")?,
                 value: required_str(&fields, "value")?,
+            }),
+            "navigate" => Ok(IpcMessage::Navigate {
+                window_id: required_u64(&fields, "windowId")?,
+                url: required_str(&fields, "url")?,
+                html: required_str(&fields, "html")?,
             }),
             "crash" => Ok(IpcMessage::Crash {
                 process_id: required_u64(&fields, "processId")?,
@@ -826,6 +849,11 @@ mod tests {
                 target: "clock.refresh".to_string(),
                 value: "title \"quoted\"\nline".to_string(),
             },
+            IpcMessage::Navigate {
+                window_id: 12,
+                url: "https://example.test/app".to_string(),
+                html: "<p class=\"x\">hi</p>\n<script>1 < 2</script>".to_string(),
+            },
             IpcMessage::Crash {
                 process_id: 7,
                 reason: "panic in script".to_string(),
@@ -1072,6 +1100,15 @@ mod tests {
             }
             .window_id(),
             Some(7)
+        );
+        assert_eq!(
+            IpcMessage::Navigate {
+                window_id: 8,
+                url: "https://example.test/".to_string(),
+                html: String::new(),
+            }
+            .window_id(),
+            Some(8)
         );
         assert_eq!(IpcMessage::Ping { id: 1 }.window_id(), None);
         assert_eq!(

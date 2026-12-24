@@ -3370,3 +3370,38 @@ compiled for Android.
   `rtc_capture_frame_seam_produces_rgba_frames`,
   `rtc_data_and_capture_frame_host_functions_cross_the_seam` and
   `t/2138-jawn-web-a7-five-slices.t`.
+
+### A6 sixth five slices landed 2026-12-24
+
+- **A6 crash relaunch landed 2026-12-24:** `ProcessHost::relaunch_crashed`
+  relaunches a crashed content process after its backoff cooldown, refuses
+  before the cooldown (`RestartCooldown`) or once the budget is spent
+  (`RestartLimitReached`) or when the process is not crashed, builds a fresh
+  launch plan from the program and completes the handshake before marking it
+  running. Tests: crate `process` tests and `t/2139-jawn-web-a6-slices-6.t`.
+- **A6 isolated-origin process isolation landed 2026-12-24:**
+  `ProcessPolicy::isolated_origins` lists origins that always get their own
+  content process even in shared mode, with `isolate_origin`
+  (case-insensitive dedupe) and `is_isolated_origin`; `ProcessTable::key_for`
+  keeps a pinned origin's key separate from the shared `*` process. Tests:
+  crate `process` tests and `t/2139-jawn-web-a6-slices-6.t`.
+- **A6 content-process navigation and rendering landed 2026-12-24:**
+  `IpcMessage::Navigate { window_id, url, html }` carries a document over the
+  line protocol with escaping; `ContentProcessSession` parses it with `Page`,
+  lays out and paints a frame at the window surface size (default 480x320),
+  records the document URL, node count and non-white pixel count
+  (`document_url`/`document_metrics`) and replies with a numbered frame.
+  Tests: crate `ipc`/`content_process` tests and
+  `t/2139-jawn-web-a6-slices-6.t`.
+- **A6 permission decision persistence landed 2026-12-24:**
+  `PermissionBroker::export_decisions` writes sorted `origin permission
+  decision` lines and `import_decisions` parses them atomically (comments and
+  blank lines ignored; malformed, unknown or `prompt` lines refuse with
+  `PermissionError::InvalidStoredDecision` without changing state). Tests:
+  crate `permissions` tests and `t/2139-jawn-web-a6-slices-6.t`.
+- **A6 update state persistence landed 2026-12-24:** `UpdateCadence::to_record`
+  and `from_record` round-trip the current, staged and previous versions, the
+  staged manifest, the quarantine set, last check time, failure streak and
+  startup crash count across restarts; `UpdateError::InvalidState` names bad
+  records and mismatched staged manifests. Tests: crate `update` tests and
+  `t/2139-jawn-web-a6-slices-6.t`.
