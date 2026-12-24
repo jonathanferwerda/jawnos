@@ -237,12 +237,13 @@ pub struct Edges {
     pub left: i32,
 }
 
-/// A CSS length as declared: pixels or a percentage of the containing block's
-/// content width.
+/// A CSS length as declared: pixels, a percentage of the containing block's
+/// content width, or a `calc()` combination of both.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Length {
     Px(i32),
     Percent(i32),
+    Calc { px: i32, percent: i32 },
 }
 
 /// One track of a `grid-template-*` list: a fixed length, a percentage of the
@@ -354,6 +355,9 @@ pub fn parse_grid_template(value: &str) -> Option<GridTemplate> {
                     match parse_length_unit(&token)? {
                         Length::Px(px) => GridTrack::Px(px),
                         Length::Percent(pct) => GridTrack::Percent(pct),
+                        Length::Calc { px, percent } if percent == 0 => GridTrack::Px(px),
+                        Length::Calc { px, percent } if px == 0 => GridTrack::Percent(percent),
+                        Length::Calc { .. } => return None,
                     }
                 }
             }
@@ -2133,10 +2137,14 @@ fn apply_border_side(
     }
 }
 
-/// Parse a CSS length in pixels (`0`, `12px`, `-2px`) or a percentage of the
-/// containing block (`50%`); other units are ignored.
+/// Parse a CSS length in pixels (`0`, `12px`, `-2px`), a percentage of the
+/// containing block (`50%`) or a `calc()` expression over px/% and numbers;
+/// other units are ignored.
 pub fn parse_length_unit(value: &str) -> Option<Length> {
     let value = value.trim();
+    if value.to_ascii_lowercase().starts_with("calc(") {
+        return parse_calc_length(value);
+    }
     if let Some(percent) = value.strip_suffix('%') {
         let digits = percent.trim_start_matches('-');
         if !digits.is_empty() && digits.bytes().all(|byte| byte.is_ascii_digit()) {
@@ -2164,10 +2172,209 @@ pub fn parse_length(value: &str) -> Option<i32> {
     digits.parse::<i32>().ok()
 }
 
+#[derive(Clone, Copy)]
+enum CalcValue {
+    Number(f64),
+    Length { px: f64, pct: f64 },
+}
+
+impl CalcValue {
+    fn add(self, other: CalcValue, sign: f64) -> Option<CalcValue> {
+        match (self, other) {
+            (CalcValue::Number(a), CalcValue::Number(b)) => Some(CalcValue::Number(a + sign * b)),
+            (
+                CalcValue::Length { px: apx, pct: apct },
+                CalcValue::Length { px: bpx, pct: bpct },
+            ) => Some(CalcValue::Length {
+                px: apx + sign * bpx,
+                pct: apct + sign * bpct,
+            }),
+            _ => None,
+        }
+    }
+
+    fn multiply(self, other: CalcValue) -> Option<CalcValue> {
+        match (self, other) {
+            (CalcValue::Number(a), CalcValue::Number(b)) => Some(CalcValue::Number(a * b)),
+            (CalcValue::Number(a), CalcValue::Length { px, pct })
+            | (CalcValue::Length { px, pct }, CalcValue::Number(a)) => {
+                Some(CalcValue::Length { px: px * a, pct: pct * a })
+            }
+            _ => None,
+        }
+    }
+
+    fn divide(self, other: CalcValue) -> Option<CalcValue> {
+        match (self, other) {
+            (CalcValue::Number(a), CalcValue::Number(b)) if b != 0.0 => {
+                Some(CalcValue::Number(a / b))
+            }
+            (CalcValue::Length { px, pct }, CalcValue::Number(b)) if b != 0.0 => {
+                Some(CalcValue::Length { px: px / b, pct: pct / b })
+            }
+            _ => None,
+        }
+    }
+
+    fn is_finite(self) -> bool {
+        match self {
+            CalcValue::Number(value) => value.is_finite(),
+            CalcValue::Length { px, pct } => px.is_finite() && pct.is_finite(),
+        }
+    }
+}
+
+struct CalcParser<'a> {
+    bytes: &'a [u8],
+    pos: usize,
+}
+
+impl<'a> CalcParser<'a> {
+    fn skip_ws(&mut self) {
+        while self.pos < self.bytes.len() && self.bytes[self.pos].is_ascii_whitespace() {
+            self.pos += 1;
+        }
+    }
+
+    fn peek(&mut self) -> Option<u8> {
+        self.skip_ws();
+        self.bytes.get(self.pos).copied()
+    }
+
+    fn expression(&mut self) -> Option<CalcValue> {
+        let mut left = self.term()?;
+        loop {
+            match self.peek() {
+                Some(b'+') => {
+                    self.pos += 1;
+                    let right = self.term()?;
+                    left = left.add(right, 1.0)?;
+                }
+                Some(b'-') => {
+                    self.pos += 1;
+                    let right = self.term()?;
+                    left = left.add(right, -1.0)?;
+                }
+                _ => break,
+            }
+            if !left.is_finite() {
+                return None;
+            }
+        }
+        Some(left)
+    }
+
+    fn term(&mut self) -> Option<CalcValue> {
+        let mut left = self.factor()?;
+        loop {
+            match self.peek() {
+                Some(b'*') => {
+                    self.pos += 1;
+                    let right = self.factor()?;
+                    left = left.multiply(right)?;
+                }
+                Some(b'/') => {
+                    self.pos += 1;
+                    let right = self.factor()?;
+                    left = left.divide(right)?;
+                }
+                _ => break,
+            }
+            if !left.is_finite() {
+                return None;
+            }
+        }
+        Some(left)
+    }
+
+    fn factor(&mut self) -> Option<CalcValue> {
+        match self.peek()? {
+            b'(' => {
+                self.pos += 1;
+                let value = self.expression()?;
+                if self.peek()? != b')' {
+                    return None;
+                }
+                self.pos += 1;
+                Some(value)
+            }
+            _ => self.number_or_length(),
+        }
+    }
+
+    fn number_or_length(&mut self) -> Option<CalcValue> {
+        self.skip_ws();
+        let start = self.pos;
+        if matches!(self.bytes.get(self.pos), Some(b'+') | Some(b'-')) {
+            self.pos += 1;
+        }
+        let digits_start = self.pos;
+        while self.pos < self.bytes.len()
+            && (self.bytes[self.pos].is_ascii_digit() || self.bytes[self.pos] == b'.')
+        {
+            self.pos += 1;
+        }
+        if self.pos == digits_start {
+            return None;
+        }
+        let number: f64 = std::str::from_utf8(&self.bytes[start..self.pos])
+            .ok()?
+            .parse()
+            .ok()?;
+        if !number.is_finite() {
+            return None;
+        }
+        let unit_start = self.pos;
+        while self.pos < self.bytes.len()
+            && (self.bytes[self.pos].is_ascii_alphabetic() || self.bytes[self.pos] == b'%')
+        {
+            self.pos += 1;
+        }
+        let unit = std::str::from_utf8(&self.bytes[unit_start..self.pos])
+            .ok()?
+            .to_ascii_lowercase();
+        match unit.as_str() {
+            "" => Some(CalcValue::Number(number)),
+            "px" => Some(CalcValue::Length { px: number, pct: 0.0 }),
+            "%" => Some(CalcValue::Length { px: 0.0, pct: number }),
+            _ => None,
+        }
+    }
+}
+
+fn parse_calc_length(value: &str) -> Option<Length> {
+    let trimmed = value.trim();
+    if !trimmed.to_ascii_lowercase().starts_with("calc(") || !trimmed.ends_with(')') {
+        return None;
+    }
+    let inner = &trimmed[5..trimmed.len() - 1];
+    let mut parser = CalcParser {
+        bytes: inner.as_bytes(),
+        pos: 0,
+    };
+    let result = parser.expression()?;
+    parser.skip_ws();
+    if parser.pos != parser.bytes.len() {
+        return None;
+    }
+    let (px, percent) = match result {
+        CalcValue::Length { px, pct } => (px, pct),
+        CalcValue::Number(number) if number == 0.0 => (0.0, 0.0),
+        CalcValue::Number(_) => return None,
+    };
+    if !px.is_finite() || !percent.is_finite() {
+        return None;
+    }
+    Some(Length::Calc {
+        px: px.round() as i32,
+        percent: percent.round() as i32,
+    })
+}
+
 /// Parse a `margin` shorthand; `auto` sides become 0 and the horizontal
 /// centring flags are set for `left`/`right`.
 fn parse_margin(value: &str) -> Option<(Edges, Edges, bool, bool)> {
-    let tokens: Vec<&str> = value.split_whitespace().collect();
+    let tokens: Vec<&str> = split_length_tokens(value);
     let is_auto = |token: &str| token.eq_ignore_ascii_case("auto");
     let units: Vec<Length> = tokens
         .iter()
@@ -2211,6 +2418,10 @@ fn expand_edges(units: &[Length]) -> Option<(Edges, Edges)> {
         match unit {
             Length::Px(value) => px[index] = *value,
             Length::Percent(value) => percent[index] = *value,
+            Length::Calc { px: px_value, percent: percent_value } => {
+                px[index] = *px_value;
+                percent[index] = *percent_value;
+            }
         }
     }
     Some((
@@ -2229,9 +2440,45 @@ fn expand_edges(units: &[Length]) -> Option<(Edges, Edges)> {
     ))
 }
 
+fn split_length_tokens(value: &str) -> Vec<&str> {
+    let mut tokens = Vec::new();
+    let mut depth = 0i32;
+    let mut start: Option<usize> = None;
+    for (index, ch) in value.char_indices() {
+        match ch {
+            '(' => {
+                depth += 1;
+                if start.is_none() {
+                    start = Some(index);
+                }
+            }
+            ')' => {
+                depth -= 1;
+                if start.is_none() {
+                    start = Some(index);
+                }
+            }
+            c if c.is_whitespace() && depth == 0 => {
+                if let Some(begin) = start.take() {
+                    tokens.push(&value[begin..index]);
+                }
+            }
+            _ => {
+                if start.is_none() {
+                    start = Some(index);
+                }
+            }
+        }
+    }
+    if let Some(begin) = start {
+        tokens.push(&value[begin..]);
+    }
+    tokens
+}
+
 fn parse_edges_units(value: &str) -> Option<(Edges, Edges)> {
-    let units: Vec<Length> = value
-        .split_whitespace()
+    let units: Vec<Length> = split_length_tokens(value)
+        .into_iter()
         .map(parse_length_unit)
         .collect::<Option<Vec<Length>>>()?;
     expand_edges(&units)
@@ -2247,6 +2494,11 @@ fn set_edge_unit(px: &mut i32, percent: &mut i32, value: &str) -> bool {
         Some(Length::Percent(value)) => {
             *px = 0;
             *percent = value;
+            true
+        }
+        Some(Length::Calc { px: px_value, percent: percent_value }) => {
+            *px = px_value;
+            *percent = percent_value;
             true
         }
         None => false,
@@ -3507,5 +3759,66 @@ mod tests {
         let narrow = sheet.for_viewport(400, 800);
         let style = compute_style(&el("div", &[]), &[], &ComputedStyle::initial(), &narrow);
         assert_eq!(style.color, Color::rgba(255, 0, 0, 255));
+    }
+
+    #[test]
+    fn parses_calc_lengths_widths_and_margins() {
+        assert_eq!(
+            parse_length_unit("calc(100% - 20px)"),
+            Some(Length::Calc {
+                px: -20,
+                percent: 100
+            })
+        );
+        assert_eq!(
+            parse_length_unit("calc(50% + 10px)"),
+            Some(Length::Calc {
+                px: 10,
+                percent: 50
+            })
+        );
+        assert_eq!(
+            parse_length_unit("calc(2 * 15px)"),
+            Some(Length::Calc {
+                px: 30,
+                percent: 0
+            })
+        );
+        assert_eq!(
+            parse_length_unit("calc((100% - 10px) / 2)"),
+            Some(Length::Calc {
+                px: -5,
+                percent: 50
+            })
+        );
+        assert_eq!(
+            parse_length_unit("calc(0)"),
+            Some(Length::Calc {
+                px: 0,
+                percent: 0
+            })
+        );
+        assert_eq!(parse_length_unit("calc(5)"), None);
+        assert_eq!(parse_length_unit("calc(10px * 10px)"), None);
+        assert_eq!(parse_length_unit("calc(10px +)"), None);
+        assert_eq!(parse_length_unit("calc(10em)"), None);
+
+        let sheet = StyleSheet::parse(
+            "div { width: calc(100% - 20px); margin: calc(10px + 5%) calc(2px * 3); padding-left: calc(10% + 4px) }",
+        );
+        let style = compute_style(&el("div", &[]), &[], &ComputedStyle::initial(), &sheet);
+        assert_eq!(
+            style.width,
+            Some(Length::Calc {
+                px: -20,
+                percent: 100
+            })
+        );
+        assert_eq!(style.margin.top, 10);
+        assert_eq!(style.margin_percent.top, 5);
+        assert_eq!(style.margin.left, 6);
+        assert_eq!(style.margin_percent.left, 0);
+        assert_eq!(style.padding.left, 4);
+        assert_eq!(style.padding_percent.left, 10);
     }
 }

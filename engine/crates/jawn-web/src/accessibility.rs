@@ -963,6 +963,45 @@ fn snapshot_quote(text: &str) -> String {
     out
 }
 
+fn atspi_states(node: &AccessibilityNode) -> Vec<&'static str> {
+    let mut states: Vec<&'static str> = Vec::new();
+    if !node.disabled {
+        states.push("enabled");
+    }
+    if node.focusable {
+        states.push("focusable");
+    }
+    if node.focused {
+        states.push("focused");
+    }
+    if node.checked.is_some() {
+        states.push("checkable");
+    }
+    if node.checked == Some(true) {
+        states.push("checked");
+    }
+    if node.selected == Some(true) {
+        states.push("selected");
+    }
+    if node.expanded == Some(true) {
+        states.push("expanded");
+    }
+    if node.pressed == Some(true) {
+        states.push("pressed");
+    }
+    if node.invalid == Some(true) {
+        states.push("invalid");
+    }
+    if node.required {
+        states.push("required");
+    }
+    if node.readonly {
+        states.push("read-only");
+    }
+    states.push("showing");
+    states
+}
+
 impl AccessibilityNode {
     /// Serialize this node and its subtree as an AT-SPI-style snapshot for the
     /// Linux accessibility host shell: stable handles, role names, interfaces,
@@ -972,44 +1011,19 @@ impl AccessibilityNode {
         self.atspi_node_json(&mut next_id)
     }
 
+    /// Build a flat, handle-indexed walker over this tree for an AT-SPI host
+    /// shell. Handles match `atspi_snapshot_json` ids, so a snapshot and a
+    /// walker refer to the same nodes.
+    pub fn atspi_walker(&self) -> AtspiWalker {
+        let mut entries = Vec::new();
+        collect_atspi_walker(self, None, &mut entries);
+        AtspiWalker { entries }
+    }
+
     fn atspi_node_json(&self, next_id: &mut usize) -> String {
         let id = *next_id;
         *next_id += 1;
-        let mut states: Vec<&'static str> = Vec::new();
-        if !self.disabled {
-            states.push("enabled");
-        }
-        if self.focusable {
-            states.push("focusable");
-        }
-        if self.focused {
-            states.push("focused");
-        }
-        if self.checked.is_some() {
-            states.push("checkable");
-        }
-        if self.checked == Some(true) {
-            states.push("checked");
-        }
-        if self.selected == Some(true) {
-            states.push("selected");
-        }
-        if self.expanded == Some(true) {
-            states.push("expanded");
-        }
-        if self.pressed == Some(true) {
-            states.push("pressed");
-        }
-        if self.invalid == Some(true) {
-            states.push("invalid");
-        }
-        if self.required {
-            states.push("required");
-        }
-        if self.readonly {
-            states.push("read-only");
-        }
-        states.push("showing");
+        let states = atspi_states(self);
         let interfaces = self
             .role
             .atspi_interfaces()
@@ -1078,6 +1092,161 @@ impl AccessibilityNode {
             scrollable,
         )
     }
+}
+
+/// One node in the AT-SPI host walker, keyed by its stable snapshot handle.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AtspiEntry {
+    pub handle: usize,
+    pub parent: Option<usize>,
+    pub children: Vec<usize>,
+    pub node: Option<NodeId>,
+    pub role: Role,
+    pub name: String,
+    pub description: String,
+    pub states: Vec<String>,
+    pub level: Option<u8>,
+    pub value: Option<String>,
+}
+
+/// A flat, handle-indexed walker over the accessibility tree for the Linux
+/// AT-SPI host shell. Handles match `atspi_snapshot_json` ids; resolution and
+/// focus/activate actions run against the live DOM.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AtspiWalker {
+    entries: Vec<AtspiEntry>,
+}
+
+impl AtspiWalker {
+    pub fn len(&self) -> usize {
+        self.entries.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
+
+    pub fn root_handle(&self) -> Option<usize> {
+        if self.entries.is_empty() {
+            None
+        } else {
+            Some(1)
+        }
+    }
+
+    pub fn entries(&self) -> &[AtspiEntry] {
+        &self.entries
+    }
+
+    pub fn entry(&self, handle: usize) -> Option<&AtspiEntry> {
+        if handle == 0 {
+            return None;
+        }
+        self.entries.get(handle - 1)
+    }
+
+    pub fn handle_for_node(&self, node: NodeId) -> Option<usize> {
+        self.entries
+            .iter()
+            .find(|entry| entry.node == Some(node))
+            .map(|entry| entry.handle)
+    }
+
+    pub fn node_for_handle(&self, handle: usize) -> Option<NodeId> {
+        self.entry(handle).and_then(|entry| entry.node)
+    }
+
+    pub fn parent(&self, handle: usize) -> Option<usize> {
+        self.entry(handle).and_then(|entry| entry.parent)
+    }
+
+    pub fn children(&self, handle: usize) -> &[usize] {
+        match self.entry(handle) {
+            Some(entry) => entry.children.as_slice(),
+            None => &[],
+        }
+    }
+
+    /// The handles from the root down to `handle` (inclusive).
+    pub fn path(&self, handle: usize) -> Vec<usize> {
+        let mut path = Vec::new();
+        let mut current = Some(handle);
+        let mut guard = 0usize;
+        while let Some(id) = current {
+            if self.entry(id).is_none() || guard > self.entries.len() {
+                break;
+            }
+            path.push(id);
+            current = self.parent(id);
+            guard += 1;
+        }
+        path.reverse();
+        path
+    }
+
+    pub fn find_by_role(&self, role: Role) -> Vec<usize> {
+        self.entries
+            .iter()
+            .filter(|entry| entry.role == role)
+            .map(|entry| entry.handle)
+            .collect()
+    }
+
+    pub fn find_by_name(&self, name: &str) -> Vec<usize> {
+        self.entries
+            .iter()
+            .filter(|entry| entry.name == name)
+            .map(|entry| entry.handle)
+            .collect()
+    }
+
+    pub fn find_by_role_and_name(&self, role: Role, name: &str) -> Vec<usize> {
+        self.entries
+            .iter()
+            .filter(|entry| entry.role == role && entry.name == name)
+            .map(|entry| entry.handle)
+            .collect()
+    }
+
+    pub fn focus(&self, dom: &mut Dom, handle: usize) -> bool {
+        self.node_for_handle(handle)
+            .map_or(false, |node| focus_accessibility_node(dom, node))
+    }
+
+    pub fn activate(&self, dom: &mut Dom, handle: usize) -> bool {
+        self.node_for_handle(handle)
+            .map_or(false, |node| activate_accessibility_node(dom, node))
+    }
+}
+
+fn collect_atspi_walker(
+    node: &AccessibilityNode,
+    parent: Option<usize>,
+    entries: &mut Vec<AtspiEntry>,
+) -> usize {
+    let handle = entries.len() + 1;
+    entries.push(AtspiEntry {
+        handle,
+        parent,
+        children: Vec::new(),
+        node: node.node,
+        role: node.role,
+        name: node.name.clone(),
+        description: node.description.clone(),
+        states: atspi_states(node)
+            .into_iter()
+            .map(str::to_string)
+            .collect(),
+        level: node.level,
+        value: node.value.clone(),
+    });
+    let children: Vec<usize> = node
+        .children
+        .iter()
+        .map(|child| collect_atspi_walker(child, Some(handle), entries))
+        .collect();
+    entries[handle - 1].children = children;
+    handle
 }
 
 #[cfg(test)]
@@ -1475,5 +1644,53 @@ mod tests {
         let off = Dom::parse("<html><body><button disabled>Off</button></body></html>");
         let off_json = build_accessibility_tree(&off).android_snapshot_json();
         assert!(off_json.contains("\"enabled\":false"), "{off_json}");
+    }
+
+    #[test]
+    fn atspi_walker_resolves_handles_parents_children_and_actions() {
+        let mut dom = Dom::parse(
+            "<html><body><main><button id=\"go\" aria-label=\"Go\">Go</button>\
+             <input id=\"name\" aria-label=\"Name\">\
+             <button id=\"off\" disabled aria-label=\"Off\">Off</button>\
+             </main></body></html>",
+        );
+        let tree = build_accessibility_tree(&dom);
+        let walker = tree.atspi_walker();
+        assert_eq!(walker.len(), tree.flatten().len());
+        assert_eq!(walker.root_handle(), Some(1));
+        assert_eq!(walker.entry(1).unwrap().role, Role::Document);
+        assert_eq!(walker.parent(1), None);
+        let go = dom.get_element_by_id("go").unwrap();
+        let go_handle = walker.handle_for_node(go).unwrap();
+        assert_eq!(walker.node_for_handle(go_handle), Some(go));
+        let entry = walker.entry(go_handle).unwrap();
+        assert_eq!(entry.role, Role::Button);
+        assert_eq!(entry.name, "Go");
+        assert!(entry.states.contains(&"enabled".to_string()));
+        assert!(entry.states.contains(&"showing".to_string()));
+        assert!(walker
+            .children(entry.parent.unwrap())
+            .contains(&go_handle));
+        assert_eq!(walker.path(go_handle).first(), Some(&1));
+        assert_eq!(walker.path(go_handle).last(), Some(&go_handle));
+        assert_eq!(walker.find_by_role(Role::Button), vec![go_handle, walker.handle_for_node(dom.get_element_by_id("off").unwrap()).unwrap()]);
+        assert_eq!(walker.find_by_role_and_name(Role::Button, "Go"), vec![go_handle]);
+        assert!(walker.find_by_name("Missing").is_empty());
+        assert!(walker.entry(0).is_none());
+        assert!(walker.entry(walker.len() + 1).is_none());
+        assert_eq!(walker.node_for_handle(walker.len() + 1), None);
+        let snapshot = tree.atspi_snapshot_json();
+        assert!(snapshot.contains(&format!("\"id\":{go_handle},\"role\":\"push button\"")));
+        let input = dom.get_element_by_id("name").unwrap();
+        let input_handle = walker.handle_for_node(input).unwrap();
+        assert!(walker.focus(&mut dom, input_handle));
+        assert_eq!(dom.active_element(), Some(input));
+        assert!(walker.activate(&mut dom, go_handle));
+        let off_handle = walker
+            .handle_for_node(dom.get_element_by_id("off").unwrap())
+            .unwrap();
+        assert!(!walker.activate(&mut dom, off_handle));
+        assert!(!walker.focus(&mut dom, 0));
+        assert!(!walker.focus(&mut dom, walker.len() + 1));
     }
 }

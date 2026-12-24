@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-24
 
+- v0.1.7219 - engine: jawn-web next five slices 2 (:has siblings, AT-SPI walker, IndexedDB cursors, CSS calc, drag-and-drop)
 - v0.1.7218 - Stage: accepted reason for the rebuilt factory seed
 - Stage: rebuild factory seed for the room and show tables
 - Stage: Samsung32 IR frames in parsers and the IR save path

@@ -3804,3 +3804,43 @@ compiled for Android.
   The ABI exports `jawn_web_android_back` and `jawn_web_android_set_display`.
   Tests: `back_hides_keyboard_pops_history_and_measures_the_display` and
   `t/2145-jawn-web-a8-parity.t`.
+### A2/A3/A5/A9 next five slices landed 2026-12-24
+
+- **A3 CSS `:has(+ …)` and `:has(~ …)` sibling relative selectors landed
+  2026-12-24:** `src/css.rs` adds `HasCombinator`
+  (`Descendant`/`Child`/`NextSibling`/`SubsequentSibling`), parses
+  `:has(+ <compound>)` and `:has(~ <compound>)` alongside the existing forms,
+  and matches next/subsequent siblings on the parsed tree and the live DOM
+  (`src/dom.rs` `has_sibling_matching`). Tests:
+  `has_relative_sibling_selectors_match_next_and_following_siblings` and
+  `t/2147-jawn-web-next-five-2.t`.
+- **A9 AT-SPI host walker landed 2026-12-24:** `src/accessibility.rs` adds
+  `AtspiEntry`/`AtspiWalker` and `AccessibilityNode::atspi_walker`:
+  handle-indexed entries matching `atspi_snapshot_json` ids,
+  parent/children/path traversal, role/name lookup, and `focus`/`activate`
+  against the live DOM; `atspi_states` is shared with the snapshot. Tests:
+  `atspi_walker_resolves_handles_parents_children_and_actions` and
+  `t/2147-jawn-web-next-five-2.t`.
+- **A5 IndexedDB store key ranges and cursors landed 2026-12-24:**
+  `src/indexeddb.rs` adds `entries_in_range`/`keys_in_range`/`count_range`
+  (optional range bounds on `__jawn_idb_count`/`keys`/`entries`), store-level
+  `getAll`/`getAllKeys`/`count` ranges and `openCursor`/`openKeyCursor` with
+  `next`/`prev`/`unique` directions for stores and indexes
+  (`buildCursorRequest`, cursor `continue`/`advance`/`delete`). Tests:
+  `indexeddb_ranges_and_cursor_shim_surface` and
+  `t/2147-jawn-web-next-five-2.t`.
+- **A3 CSS `calc()` lengths landed 2026-12-24:** `src/style.rs` adds
+  `Length::Calc { px, percent }` and a recursive `calc()` parser (px/% terms,
+  numbers, `+ - * /`, parentheses), resolves calc edges in margin/padding
+  shorthands and longhands, `src/layout.rs` resolves calc against the
+  containing block, and `src/layout_api.rs` reports calc widths in
+  `getComputedStyle`. Tests: `parses_calc_lengths_widths_and_margins`,
+  `calc_width_and_margin_resolve_against_the_containing_block`,
+  `computed_style_reports_calc_widths` and `t/2147-jawn-web-next-five-2.t`.
+- **A2 drag-and-drop `DataTransfer` and drag session landed 2026-12-24:**
+  `src/events.rs` adds `DataTransfer`
+  (`setData`/`getData`/`clearData`/`types`/`items`/`files`/effect strings),
+  `Event.data_transfer`/`with_data_transfer`, and `DragSession` dispatching
+  `dragstart`/`dragenter`/`dragover`/`drop`/`dragend` with acceptance gating.
+  Tests: `drag_session_transfers_data_and_respects_acceptance` and
+  `t/2147-jawn-web-next-five-2.t`.

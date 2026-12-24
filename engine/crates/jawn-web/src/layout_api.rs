@@ -183,6 +183,19 @@ fn length_text(length: Length) -> String {
     match length {
         Length::Px(px) => format!("{px}px"),
         Length::Percent(pct) => format!("{pct}%"),
+        Length::Calc { px, percent } => {
+            if percent == 0 {
+                format!("{px}px")
+            } else if px == 0 {
+                format!("{percent}%")
+            } else {
+                format!(
+                    "calc({percent}% {} {}px)",
+                    if px < 0 { "-" } else { "+" },
+                    px.abs()
+                )
+            }
+        }
     }
 }
 
@@ -500,5 +513,20 @@ mod tests {
             computed.contains("\"overflow\":\"clip hidden\""),
             "{computed}"
         );
+    }
+
+    #[test]
+    fn computed_style_reports_calc_widths() {
+        let dom = Dom::parse("<div id=\"w\"></div>");
+        let w = dom.get_element_by_id("w").unwrap();
+        let layout = bindings("#w { width: calc(100% - 20px); }", 100, 40);
+        let computed = computed_style_json(&dom, &layout, w);
+        assert!(
+            computed.contains("\"width\":\"calc(100% - 20px)\""),
+            "{computed}"
+        );
+        let plain = bindings("#w { width: calc(10px * 2); }", 100, 40);
+        let computed = computed_style_json(&dom, &plain, w);
+        assert!(computed.contains("\"width\":\"20px\""), "{computed}");
     }
 }

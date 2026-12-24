@@ -112,6 +112,8 @@ pub struct Event {
     pub is_primary: Option<bool>,
     /// The submit button that triggered a `submit` event (`SubmitEvent.submitter`).
     pub submitter: Option<NodeId>,
+    /// The `DataTransfer` carried by drag-and-drop events.
+    pub data_transfer: Option<DataTransfer>,
 }
 
 impl Event {
@@ -146,6 +148,7 @@ impl Event {
             pointer_type: None,
             is_primary: None,
             submitter: None,
+            data_transfer: None,
         }
     }
 
@@ -229,6 +232,11 @@ impl Event {
         self
     }
 
+    pub fn with_data_transfer(mut self, data_transfer: DataTransfer) -> Event {
+        self.data_transfer = Some(data_transfer);
+        self
+    }
+
     pub fn prevent_default(&mut self) {
         if self.cancelable {
             self.default_prevented = true;
@@ -257,6 +265,225 @@ impl Event {
     /// The dispatch path (target to root) captured when dispatch started.
     pub fn composed_path(&self) -> &[NodeId] {
         &self.path
+    }
+}
+
+/// The `DataTransfer` payload carried by drag-and-drop events: ordered
+/// `(format, value)` entries, attached file names and the effect strings.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DataTransfer {
+    data: Vec<(String, String)>,
+    pub files: Vec<String>,
+    pub effect_allowed: String,
+    pub drop_effect: String,
+}
+
+impl Default for DataTransfer {
+    fn default() -> DataTransfer {
+        DataTransfer {
+            data: Vec::new(),
+            files: Vec::new(),
+            effect_allowed: "uninitialized".to_string(),
+            drop_effect: "none".to_string(),
+        }
+    }
+}
+
+impl DataTransfer {
+    pub fn new() -> DataTransfer {
+        DataTransfer::default()
+    }
+
+    /// `setData(format, value)`: formats are case-insensitive and empty
+    /// formats are ignored; setting an existing format replaces its value.
+    pub fn set_data(&mut self, format: &str, value: &str) {
+        let key = format.trim().to_ascii_lowercase();
+        if key.is_empty() {
+            return;
+        }
+        if let Some(entry) = self.data.iter_mut().find(|(name, _)| *name == key) {
+            entry.1 = value.to_string();
+        } else {
+            self.data.push((key, value.to_string()));
+        }
+    }
+
+    /// `getData(format)`: the stored value, or an empty string.
+    pub fn get_data(&self, format: &str) -> String {
+        let key = format.trim().to_ascii_lowercase();
+        self.data
+            .iter()
+            .find(|(name, _)| *name == key)
+            .map_or_else(String::new, |(_, value)| value.clone())
+    }
+
+    /// `clearData(format?)`: remove one format, or every format when `None`.
+    pub fn clear_data(&mut self, format: Option<&str>) {
+        match format {
+            Some(format) => {
+                let key = format.trim().to_ascii_lowercase();
+                self.data.retain(|(name, _)| *name != key);
+            }
+            None => self.data.clear(),
+        }
+    }
+
+    /// `types`: the stored formats in insertion order, plus `files` when any
+    /// files are attached.
+    pub fn types(&self) -> Vec<String> {
+        let mut types: Vec<String> = self.data.iter().map(|(name, _)| name.clone()).collect();
+        if !self.files.is_empty() && !types.iter().any(|name| name == "files") {
+            types.push("files".to_string());
+        }
+        types
+    }
+
+    /// The stored `(format, value)` pairs in insertion order.
+    pub fn items(&self) -> &[(String, String)] {
+        &self.data
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.data.is_empty() && self.files.is_empty()
+    }
+
+    pub fn add_file(&mut self, name: &str) {
+        self.files.push(name.to_string());
+    }
+}
+
+/// Drag-and-drop state machine over the live DOM. `start` dispatches
+/// `dragstart` with the payload; `enter`/`over` let a target accept the drag by
+/// calling `preventDefault()`, which marks it as the drop target; `drop`
+/// delivers the payload to that target; `end` dispatches `dragend` on the
+/// source and closes the session.
+#[derive(Clone, Debug)]
+pub struct DragSession {
+    data: DataTransfer,
+    source: Option<NodeId>,
+    target: Option<NodeId>,
+    accepted: bool,
+    active: bool,
+}
+
+impl Default for DragSession {
+    fn default() -> DragSession {
+        DragSession::new()
+    }
+}
+
+impl DragSession {
+    pub fn new() -> DragSession {
+        DragSession {
+            data: DataTransfer::new(),
+            source: None,
+            target: None,
+            accepted: false,
+            active: false,
+        }
+    }
+
+    /// Begin a drag from `source` with `data`; false when a `dragstart`
+    /// listener cancelled it.
+    pub fn start(&mut self, dom: &mut Dom, source: NodeId, data: DataTransfer) -> bool {
+        self.data = data;
+        self.source = Some(source);
+        self.target = None;
+        self.accepted = false;
+        self.active = true;
+        let event = dom.dispatch_event(
+            source,
+            Event::new("dragstart").with_data_transfer(self.data.clone()),
+        );
+        if event.default_prevented {
+            self.active = false;
+            return false;
+        }
+        true
+    }
+
+    pub fn data(&self) -> &DataTransfer {
+        &self.data
+    }
+
+    pub fn data_mut(&mut self) -> &mut DataTransfer {
+        &mut self.data
+    }
+
+    pub fn source(&self) -> Option<NodeId> {
+        self.source
+    }
+
+    pub fn target(&self) -> Option<NodeId> {
+        self.target
+    }
+
+    pub fn is_active(&self) -> bool {
+        self.active
+    }
+
+    /// `dragenter` over `target`; prevented means the target accepts the drag.
+    pub fn enter(&mut self, dom: &mut Dom, target: NodeId, x: i32, y: i32) -> bool {
+        if !self.active {
+            return false;
+        }
+        let event = dom.dispatch_event(
+            target,
+            Event::new("dragenter")
+                .with_client(x, y)
+                .with_data_transfer(self.data.clone()),
+        );
+        self.accepted = event.default_prevented;
+        if self.accepted {
+            self.target = Some(target);
+        }
+        self.accepted
+    }
+
+    /// `dragover` over `target`; prevented means the target accepts a drop.
+    pub fn over(&mut self, dom: &mut Dom, target: NodeId, x: i32, y: i32) -> bool {
+        if !self.active {
+            return false;
+        }
+        let event = dom.dispatch_event(
+            target,
+            Event::new("dragover")
+                .with_client(x, y)
+                .with_data_transfer(self.data.clone()),
+        );
+        self.accepted = event.default_prevented;
+        if self.accepted {
+            self.target = Some(target);
+        }
+        self.accepted
+    }
+
+    /// `drop` on `target`; delivers the payload when the last enter/over
+    /// accepted it for that target.
+    pub fn drop(&mut self, dom: &mut Dom, target: NodeId, x: i32, y: i32) -> Option<DataTransfer> {
+        if !self.active || !self.accepted || self.target != Some(target) {
+            return None;
+        }
+        dom.dispatch_event(
+            target,
+            Event::new("drop")
+                .with_client(x, y)
+                .with_data_transfer(self.data.clone()),
+        );
+        Some(self.data.clone())
+    }
+
+    /// Dispatch `dragend` on the source and finish the drag.
+    pub fn end(&mut self, dom: &mut Dom) {
+        if let Some(source) = self.source {
+            dom.dispatch_event(
+                source,
+                Event::new("dragend").with_data_transfer(self.data.clone()),
+            );
+        }
+        self.active = false;
+        self.accepted = false;
+        self.target = None;
     }
 }
 
@@ -1123,5 +1350,107 @@ mod tests {
             ],
             "mouseenter/mouseleave do not bubble; the others do"
         );
+    }
+
+    #[test]
+    fn drag_session_transfers_data_and_respects_acceptance() {
+        let mut data = DataTransfer::new();
+        data.set_data("text/plain", "hello");
+        data.set_data("text/uri-list", "https://example.test/a");
+        data.add_file("report.pdf");
+        assert_eq!(data.get_data("text/plain"), "hello");
+        assert_eq!(data.get_data("TEXT/PLAIN"), "hello");
+        assert_eq!(
+            data.types(),
+            vec![
+                "text/plain".to_string(),
+                "text/uri-list".to_string(),
+                "files".to_string()
+            ]
+        );
+        assert_eq!(data.get_data("missing"), "");
+        assert_eq!(data.items().len(), 2);
+        data.set_data("text/plain", "updated");
+        assert_eq!(data.get_data("text/plain"), "updated");
+        data.clear_data(Some("text/uri-list"));
+        assert_eq!(
+            data.types(),
+            vec!["text/plain".to_string(), "files".to_string()]
+        );
+        data.clear_data(None);
+        assert_eq!(data.types(), vec!["files".to_string()]);
+        data.set_data("", "ignored");
+        assert_eq!(data.types(), vec!["files".to_string()]);
+
+        let mut dom = Dom::parse(
+            "<div id=\"src\">Drag me</div><div id=\"dst\">Drop here</div><div id=\"nope\"></div>",
+        );
+        let src = dom.get_element_by_id("src").unwrap();
+        let dst = dom.get_element_by_id("dst").unwrap();
+        let nope = dom.get_element_by_id("nope").unwrap();
+        let seen = Rc::new(RefCell::new(Vec::new()));
+        let log = seen.clone();
+        dom.add_event_listener(src, "dragstart", false, move |event, _| {
+            log.borrow_mut().push(format!(
+                "start:{}",
+                event
+                    .data_transfer
+                    .as_ref()
+                    .unwrap()
+                    .get_data("text/plain")
+            ));
+        });
+        let log = seen.clone();
+        dom.add_event_listener(dst, "dragover", false, move |event, _| {
+            log.borrow_mut().push("over".to_string());
+            event.prevent_default();
+        });
+        let log = seen.clone();
+        dom.add_event_listener(dst, "drop", false, move |event, _| {
+            log.borrow_mut().push(format!(
+                "drop:{}",
+                event
+                    .data_transfer
+                    .as_ref()
+                    .unwrap()
+                    .get_data("text/plain")
+            ));
+        });
+        let log = seen.clone();
+        dom.add_event_listener(src, "dragend", false, move |_event, _| {
+            log.borrow_mut().push("end".to_string());
+        });
+
+        let mut session = DragSession::new();
+        let mut payload = DataTransfer::new();
+        payload.set_data("text/plain", "hello");
+        assert!(session.start(&mut dom, src, payload));
+        assert_eq!(session.source(), Some(src));
+        assert!(session.is_active());
+        assert_eq!(session.data().get_data("text/plain"), "hello");
+        assert!(!session.enter(&mut dom, nope, 1, 2));
+        assert!(session.over(&mut dom, dst, 5, 6));
+        assert_eq!(session.target(), Some(dst));
+        let delivered = session.drop(&mut dom, dst, 5, 6).unwrap();
+        assert_eq!(delivered.get_data("text/plain"), "hello");
+        session.end(&mut dom);
+        assert!(!session.is_active());
+        assert!(session.drop(&mut dom, dst, 5, 6).is_none());
+        assert_eq!(
+            *seen.borrow(),
+            vec!["start:hello", "over", "drop:hello", "end"]
+        );
+
+        let mut cancelled_dom = Dom::parse("<div id=\"s\"></div><div id=\"d\"></div>");
+        let s2 = cancelled_dom.get_element_by_id("s").unwrap();
+        let d2 = cancelled_dom.get_element_by_id("d").unwrap();
+        cancelled_dom.add_event_listener(s2, "dragstart", false, |event, _| {
+            event.prevent_default();
+        });
+        let mut cancelled = DragSession::new();
+        assert!(!cancelled.start(&mut cancelled_dom, s2, DataTransfer::new()));
+        assert!(!cancelled.is_active());
+        assert!(!cancelled.over(&mut cancelled_dom, d2, 0, 0));
+        assert!(cancelled.drop(&mut cancelled_dom, d2, 0, 0).is_none());
     }
 }

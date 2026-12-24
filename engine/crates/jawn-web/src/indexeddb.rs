@@ -456,6 +456,50 @@ impl IndexedDb {
         Ok(store_ref.records.len())
     }
 
+    /// `(key, value)` records whose primary key falls in `range`, ordered by key.
+    pub fn entries_in_range(
+        &self,
+        origin: &str,
+        db: &str,
+        store: &str,
+        range: &KeyRange,
+    ) -> Result<Vec<(String, String)>, IndexedDbError> {
+        let root = self.lock();
+        let store_ref = lookup(&root, origin, db, store)?;
+        Ok(store_ref
+            .records
+            .iter()
+            .filter(|(key, _)| range.contains(key))
+            .map(|(key, value)| (key.clone(), value.clone()))
+            .collect())
+    }
+
+    /// Primary keys in `range`, ordered by key.
+    pub fn keys_in_range(
+        &self,
+        origin: &str,
+        db: &str,
+        store: &str,
+        range: &KeyRange,
+    ) -> Result<Vec<String>, IndexedDbError> {
+        Ok(self
+            .entries_in_range(origin, db, store, range)?
+            .into_iter()
+            .map(|(key, _)| key)
+            .collect())
+    }
+
+    /// How many records have a primary key in `range`.
+    pub fn count_range(
+        &self,
+        origin: &str,
+        db: &str,
+        store: &str,
+        range: &KeyRange,
+    ) -> Result<usize, IndexedDbError> {
+        Ok(self.entries_in_range(origin, db, store, range)?.len())
+    }
+
     /// Add a secondary index on `store`. Refuses a duplicate index name and a
     /// unique index whose key path already repeats among existing records.
     pub fn create_index(
@@ -682,9 +726,13 @@ impl IndexedDb {
             Box::new(move |args| {
                 let name = string_arg(args.first(), "indexeddb database name")?;
                 let store = string_arg(args.get(1), "indexeddb store name")?;
-                let count = db
-                    .count(&scope, &name, &store)
-                    .map_err(|error| JsError::new(error.to_string()))?;
+                let count = if args.len() > 2 {
+                    let range = index_range_args(args, 2)?;
+                    db.count_range(&scope, &name, &store, &range)
+                } else {
+                    db.count(&scope, &name, &store)
+                }
+                .map_err(|error| JsError::new(error.to_string()))?;
                 Ok(JsValue::Number(count as f64))
             }),
         )?;
@@ -695,9 +743,13 @@ impl IndexedDb {
             Box::new(move |args| {
                 let name = string_arg(args.first(), "indexeddb database name")?;
                 let store = string_arg(args.get(1), "indexeddb store name")?;
-                let keys = db
-                    .keys(&scope, &name, &store)
-                    .map_err(|error| JsError::new(error.to_string()))?;
+                let keys = if args.len() > 2 {
+                    let range = index_range_args(args, 2)?;
+                    db.keys_in_range(&scope, &name, &store, &range)
+                } else {
+                    db.keys(&scope, &name, &store)
+                }
+                .map_err(|error| JsError::new(error.to_string()))?;
                 Ok(JsValue::String(json_array(&keys)))
             }),
         )?;
@@ -708,9 +760,13 @@ impl IndexedDb {
             Box::new(move |args| {
                 let name = string_arg(args.first(), "indexeddb database name")?;
                 let store = string_arg(args.get(1), "indexeddb store name")?;
-                let entries = db
-                    .entries(&scope, &name, &store)
-                    .map_err(|error| JsError::new(error.to_string()))?;
+                let entries = if args.len() > 2 {
+                    let range = index_range_args(args, 2)?;
+                    db.entries_in_range(&scope, &name, &store, &range)
+                } else {
+                    db.entries(&scope, &name, &store)
+                }
+                .map_err(|error| JsError::new(error.to_string()))?;
                 let pairs: Vec<String> = entries
                     .iter()
                     .map(|(key, value)| format!("[{},{}]", json_quote(key), json_quote(value)))
@@ -1091,22 +1147,56 @@ pub const INDEXEDDB_SHIM_JS: &str = r#"
     var db = this._db.name, store = this._store;
     return this._run(function () { return __jawn_idb_clear(db, store); });
   };
-  TransactionStore.prototype.count = function () {
-    var db = this._db.name, store = this._store;
-    return this._run(function () { return __jawn_idb_count(db, store); });
-  };
-  TransactionStore.prototype.getAllKeys = function () {
+  TransactionStore.prototype.count = function (range) {
     var db = this._db.name, store = this._store;
     return this._run(function () {
-      return JSON.parse(String(__jawn_idb_keys(db, store)));
+      var bounds = indexRangeArgs(range);
+      return __jawn_idb_count(db, store, bounds[0], bounds[1], bounds[2], bounds[3]);
     });
   };
-  TransactionStore.prototype.getAll = function () {
+  TransactionStore.prototype.getAllKeys = function (range) {
     var db = this._db.name, store = this._store;
     return this._run(function () {
-      var entries = JSON.parse(String(__jawn_idb_entries(db, store)));
+      var bounds = indexRangeArgs(range);
+      return JSON.parse(String(__jawn_idb_keys(db, store, bounds[0], bounds[1], bounds[2], bounds[3])));
+    });
+  };
+  TransactionStore.prototype.getAll = function (range) {
+    var db = this._db.name, store = this._store;
+    return this._run(function () {
+      var bounds = indexRangeArgs(range);
+      var entries = JSON.parse(String(__jawn_idb_entries(db, store, bounds[0], bounds[1], bounds[2], bounds[3])));
       return entries.map(function (pair) { return parseStored(pair[1]); });
     });
+  };
+  TransactionStore.prototype.openCursor = function (range, direction) {
+    return this._openCursor(range, direction, false);
+  };
+  TransactionStore.prototype.openKeyCursor = function (range, direction) {
+    return this._openCursor(range, direction, true);
+  };
+  TransactionStore.prototype._openCursor = function (range, direction, keysOnly) {
+    var db = this._db.name, store = this._store;
+    var dir = String(direction || 'next').toLowerCase();
+    var reverse = dir.indexOf('prev') === 0;
+    var entries = [];
+    try {
+      var bounds = indexRangeArgs(range);
+      var pairs = JSON.parse(String(__jawn_idb_entries(
+        db, store, bounds[0], bounds[1], bounds[2], bounds[3])));
+      entries = pairs.map(function (pair) {
+        return {
+          key: pair[0],
+          primaryKey: pair[0],
+          value: keysOnly ? undefined : parseStored(pair[1]),
+          delete: function () { return __jawn_idb_delete(db, store, String(pair[0])); }
+        };
+      });
+    } catch (error) {
+      entries = [];
+    }
+    if (reverse) entries.reverse();
+    return buildCursorRequest(this._tx, entries, dir);
   };
   TransactionStore.prototype.createIndex = function (name, keyPath, options) {
     options = options || {};
@@ -1166,6 +1256,114 @@ pub const INDEXEDDB_SHIM_JS: &str = r#"
       return hits.length;
     });
   };
+  IndexRef.prototype.openCursor = function (range, direction) {
+    return this._openCursor(range, direction, false);
+  };
+  IndexRef.prototype.openKeyCursor = function (range, direction) {
+    return this._openCursor(range, direction, true);
+  };
+  IndexRef.prototype._openCursor = function (range, direction, keysOnly) {
+    var db = this._db.name, store = this._store, index = this._index;
+    var dir = String(direction || 'next').toLowerCase();
+    var reverse = dir.indexOf('prev') === 0;
+    var unique = dir.indexOf('unique') >= 0;
+    var entries = [];
+    try {
+      var bounds = indexRangeArgs(range);
+      var hits = JSON.parse(String(__jawn_idb_index_entries(
+        db, store, index, bounds[0], bounds[1], bounds[2], bounds[3])));
+      var seen = {};
+      for (var i = 0; i < hits.length; i++) {
+        if (unique && seen[hits[i][0]]) continue;
+        seen[hits[i][0]] = true;
+        entries.push({
+          key: hits[i][0],
+          primaryKey: hits[i][1],
+          value: keysOnly ? undefined : parseStored(hits[i][2]),
+          delete: function () {
+            return __jawn_idb_delete(db, store, String(this.primaryKey));
+          }
+        });
+      }
+    } catch (error) {
+      entries = [];
+    }
+    if (reverse) entries.reverse();
+    return buildCursorRequest(this._tx, entries, dir);
+  };
+
+  function buildCursorRequest(tx, entries, direction) {
+    var req = {
+      result: null,
+      error: null,
+      readyState: 'pending',
+      source: null,
+      transaction: tx || null,
+      onsuccess: null,
+      onerror: null,
+      addEventListener: function (type, handler) {
+        if (type === 'success') this.onsuccess = handler;
+        else if (type === 'error') this.onerror = handler;
+      },
+      removeEventListener: function () {}
+    };
+    var index = 0;
+    var finished = false;
+    function done() {
+      if (finished) return;
+      finished = true;
+      if (tx) { tx._pending -= 1; tx._settle(); }
+    }
+    function fire() {
+      if (index >= entries.length) {
+        req.result = null;
+        req.readyState = 'done';
+        done();
+        if (typeof req.onsuccess === 'function') req.onsuccess.call(req, { target: req });
+        return;
+      }
+      var at = index;
+      var source = entries[at];
+      var cursor = {
+        key: source.key,
+        primaryKey: source.primaryKey,
+        value: source.value,
+        direction: direction || 'next',
+        delete: source.delete || function () { return false; },
+        continue: function (key) {
+          if (key !== undefined) {
+            var found = entries.length;
+            for (var i = at + 1; i < entries.length; i++) {
+              if (String(entries[i].key) === String(key)) { found = i; break; }
+            }
+            index = found;
+          } else {
+            index = at + 1;
+          }
+          Promise.resolve().then(fire);
+        },
+        advance: function (count) {
+          index = at + Math.max(1, Number(count) || 1);
+          Promise.resolve().then(fire);
+        }
+      };
+      req.result = cursor;
+      req.readyState = 'done';
+      if (typeof req.onsuccess === 'function') req.onsuccess.call(req, { target: req });
+    }
+    if (tx) tx._pending += 1;
+    Promise.resolve().then(function () {
+      try {
+        fire();
+      } catch (error) {
+        req.error = { name: 'Error', message: String(error && error.message || error) };
+        req.readyState = 'done';
+        done();
+        if (typeof req.onerror === 'function') req.onerror.call(req, { target: req });
+      }
+    });
+    return req;
+  }
 
   globalThis.IDBKeyRange = {
     only: function (value) {
@@ -2374,5 +2572,92 @@ mod tests {
             )
             .unwrap();
         assert_eq!(value, JsValue::String(r#"{"role":"user"}"#.into()));
+    }
+
+    #[test]
+    fn indexeddb_ranges_and_cursor_shim_surface() {
+        let db = IndexedDb::new();
+        db.open(ORIGIN, "app", &[("kv", StoreOptions::new())]).unwrap();
+        for (key, value) in [("a", "1"), ("b", "2"), ("c", "3"), ("d", "4")] {
+            db.put(ORIGIN, "app", "kv", Some(key), value).unwrap();
+        }
+        assert_eq!(
+            db.entries_in_range(ORIGIN, "app", "kv", &KeyRange::bound("b", "d", true, false))
+                .unwrap(),
+            vec![
+                ("b".to_string(), "2".to_string()),
+                ("c".to_string(), "3".to_string()),
+            ]
+        );
+        assert_eq!(
+            db.keys_in_range(ORIGIN, "app", "kv", &KeyRange::lower_bound("c", true))
+                .unwrap(),
+            vec!["c".to_string(), "d".to_string()]
+        );
+        assert_eq!(
+            db.count_range(ORIGIN, "app", "kv", &KeyRange::only("b"))
+                .unwrap(),
+            1
+        );
+
+        let mut runtime = RecordingRuntime::new();
+        db.install_host_functions(ORIGIN, &mut runtime).unwrap();
+        assert!(runtime
+            .evals
+            .iter()
+            .any(|script| script.contains("openCursor")));
+        assert!(runtime
+            .evals
+            .iter()
+            .any(|script| script.contains("openKeyCursor")));
+        assert!(runtime
+            .evals
+            .iter()
+            .any(|script| script.contains("buildCursorRequest")));
+        let entries = runtime
+            .call_global(
+                "__jawn_idb_entries",
+                &[
+                    "app".into(),
+                    "kv".into(),
+                    "b".into(),
+                    "d".into(),
+                    true.into(),
+                    false.into(),
+                ],
+            )
+            .unwrap();
+        assert_eq!(
+            entries,
+            JsValue::String("[[\"b\",\"2\"],[\"c\",\"3\"]]".into())
+        );
+        let keys = runtime
+            .call_global(
+                "__jawn_idb_keys",
+                &[
+                    "app".into(),
+                    "kv".into(),
+                    "c".into(),
+                    JsValue::Null,
+                    true.into(),
+                    true.into(),
+                ],
+            )
+            .unwrap();
+        assert_eq!(keys, JsValue::String("[\"c\",\"d\"]".into()));
+        let count = runtime
+            .call_global(
+                "__jawn_idb_count",
+                &[
+                    "app".into(),
+                    "kv".into(),
+                    JsValue::Null,
+                    "b".into(),
+                    true.into(),
+                    true.into(),
+                ],
+            )
+            .unwrap();
+        assert_eq!(count, JsValue::Number(2.0));
     }
 }

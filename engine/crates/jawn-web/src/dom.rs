@@ -1756,6 +1756,27 @@ impl SelectorTarget for DomTarget<'_> {
         }
         false
     }
+
+    fn has_sibling_matching(&self, compound: &CompoundSelector, following: bool) -> bool {
+        let Some(parent) = self.dom.parent(self.node) else {
+            return false;
+        };
+        let siblings = self.dom.element_children(parent);
+        let Some(position) = siblings.iter().position(|&id| id == self.node) else {
+            return false;
+        };
+        let matches = |id: NodeId| {
+            compound.matches(&DomTarget {
+                dom: self.dom,
+                node: id,
+            })
+        };
+        if following {
+            siblings[position + 1..].iter().any(|&id| matches(id))
+        } else {
+            siblings.get(position + 1).map_or(false, |&id| matches(id))
+        }
+    }
 }
 
 fn escape_text(text: &str, out: &mut String) {

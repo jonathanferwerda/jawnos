@@ -84,6 +84,12 @@ pub trait SelectorTarget {
         false
     }
 
+    /// `:has(+ <compound>)` / `:has(~ <compound>)`: a following sibling (the
+    /// next one, or any following when `following` is true) matches `compound`.
+    fn has_sibling_matching(&self, _compound: &CompoundSelector, _following: bool) -> bool {
+        false
+    }
+
     /// `:valid` / `:invalid`: `Some(true)`/`Some(false)` for a validated
     /// control or form, `None` when constraint validation does not apply.
     fn validity(&self) -> Option<bool> {
@@ -331,6 +337,15 @@ impl AnPlusB {
     }
 }
 
+/// The combinator of a `:has()` relative selector.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HasCombinator {
+    Descendant,
+    Child,
+    NextSibling,
+    SubsequentSibling,
+}
+
 /// One pseudo-class selector such as `:checked` or `:not(.hidden)`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum PseudoClass {
@@ -365,7 +380,7 @@ pub enum PseudoClass {
     Is(Vec<CompoundSelector>),
     Where(Vec<CompoundSelector>),
     Has {
-        direct: bool,
+        combinator: HasCombinator,
         selectors: Vec<CompoundSelector>,
     },
     Lang(Vec<String>),
@@ -421,9 +436,14 @@ impl PseudoClass {
             PseudoClass::Is(list) | PseudoClass::Where(list) => {
                 list.iter().any(|compound| compound.matches(element))
             }
-            PseudoClass::Has { direct, selectors } => selectors
-                .iter()
-                .any(|compound| element.has_descendant_matching(compound, *direct)),
+            PseudoClass::Has { combinator, selectors } => selectors.iter().any(|compound| {
+                match combinator {
+                    HasCombinator::Descendant => element.has_descendant_matching(compound, false),
+                    HasCombinator::Child => element.has_descendant_matching(compound, true),
+                    HasCombinator::NextSibling => element.has_sibling_matching(compound, false),
+                    HasCombinator::SubsequentSibling => element.has_sibling_matching(compound, true),
+                }
+            }),
             PseudoClass::Lang(languages) => element.language().map_or(false, |tag| {
                 let lower = tag.trim().to_ascii_lowercase();
                 languages
@@ -850,6 +870,31 @@ impl SelectorTarget for ElementTreeTarget<'_> {
             });
         }
         tree_has_descendant(self.element, self.ancestors, compound)
+    }
+
+    fn has_sibling_matching(&self, compound: &CompoundSelector, following: bool) -> bool {
+        let Some(parent) = self.ancestors.last() else {
+            return false;
+        };
+        let siblings = element_children(parent);
+        let Some(position) = siblings
+            .iter()
+            .position(|child| std::ptr::eq(*child, self.element))
+        else {
+            return false;
+        };
+        let matches = |child: &Element| {
+            let target = ElementTreeTarget {
+                element: child,
+                ancestors: self.ancestors,
+            };
+            compound.matches(&target)
+        };
+        if following {
+            siblings[position + 1..].iter().any(|child| matches(child))
+        } else {
+            siblings.get(position + 1).map_or(false, |child| matches(child))
+        }
     }
 }
 
@@ -1572,17 +1617,17 @@ fn parse_compound(word: &str) -> Option<CompoundSelector> {
                 }
                 let close = find_matching_paren(word, index)?;
                 let argument = word[index + 1..close].trim();
-                let (direct, rest) = match argument.strip_prefix('>') {
-                    Some(rest) => (true, rest.trim()),
-                    None => {
-                        if argument.starts_with('+') || argument.starts_with('~') {
-                            return None;
-                        }
-                        (false, argument)
-                    }
+                let (combinator, rest) = if let Some(rest) = argument.strip_prefix('>') {
+                    (HasCombinator::Child, rest.trim())
+                } else if let Some(rest) = argument.strip_prefix('+') {
+                    (HasCombinator::NextSibling, rest.trim())
+                } else if let Some(rest) = argument.strip_prefix('~') {
+                    (HasCombinator::SubsequentSibling, rest.trim())
+                } else {
+                    (HasCombinator::Descendant, argument)
                 };
                 let selectors = parse_compound_list(rest)?;
-                selector.pseudos.push(PseudoClass::Has { direct, selectors });
+                selector.pseudos.push(PseudoClass::Has { combinator, selectors });
                 index = close + 1;
             } else if name == "lang" {
                 if index >= bytes.len() || bytes[index] != b'(' {
@@ -2295,14 +2340,14 @@ mod tests {
     fn parses_and_matches_has_focus_within_and_placeholder_shown() {
         assert!(matches!(
             Selector::parse("div:has(span.mark)").unwrap().parts[0].pseudos[0],
-            PseudoClass::Has { direct: false, .. }
+            PseudoClass::Has { combinator: HasCombinator::Descendant, .. }
         ));
         assert!(matches!(
             Selector::parse("ul:has(> li.active)")
                 .unwrap()
                 .parts[0]
                 .pseudos[0],
-            PseudoClass::Has { direct: true, .. }
+            PseudoClass::Has { combinator: HasCombinator::Child, .. }
         ));
         assert_eq!(
             Selector::parse("div:focus-within").unwrap().parts[0].pseudos[0],
@@ -2322,8 +2367,8 @@ mod tests {
                 .pseudos[0],
             PseudoClass::PlaceholderShown
         );
-        assert!(Selector::parse("div:has(+ p)").is_none());
         assert!(Selector::parse("div:has()").is_none());
+        assert!(Selector::parse("div:has(+) ").is_none());
 
         let leaf = el("span", &[("class", "mark")]);
         let mut middle = el("section", &[]);
@@ -2368,6 +2413,61 @@ mod tests {
         assert!(Selector::parse("textarea:placeholder-shown")
             .unwrap()
             .matches(&empty_textarea, &[]));
+    }
+
+    #[test]
+    fn has_relative_sibling_selectors_match_next_and_following_siblings() {
+        assert!(matches!(
+            Selector::parse("h2:has(+ p)").unwrap().parts[0].pseudos[0],
+            PseudoClass::Has { combinator: HasCombinator::NextSibling, .. }
+        ));
+        assert!(matches!(
+            Selector::parse("h2:has(~ .note)").unwrap().parts[0].pseudos[0],
+            PseudoClass::Has { combinator: HasCombinator::SubsequentSibling, .. }
+        ));
+        let mut parent = el("div", &[]);
+        parent
+            .children
+            .push(HtmlNode::Element(el("h2", &[])));
+        parent
+            .children
+            .push(HtmlNode::Element(el("p", &[("class", "intro")])));
+        parent
+            .children
+            .push(HtmlNode::Element(el("span", &[("class", "note")])));
+        let h2_ref = match &parent.children[0] {
+            HtmlNode::Element(element) => element,
+            _ => unreachable!(),
+        };
+        let p_ref = match &parent.children[1] {
+            HtmlNode::Element(element) => element,
+            _ => unreachable!(),
+        };
+        assert!(Selector::parse("h2:has(+ p.intro)")
+            .unwrap()
+            .matches_tree(h2_ref, &[&parent]));
+        assert!(!Selector::parse("h2:has(+ span)")
+            .unwrap()
+            .matches_tree(h2_ref, &[&parent]));
+        assert!(Selector::parse("h2:has(~ .note)")
+            .unwrap()
+            .matches_tree(h2_ref, &[&parent]));
+        assert!(!Selector::parse("h2:has(~ .missing)")
+            .unwrap()
+            .matches_tree(h2_ref, &[&parent]));
+        assert!(Selector::parse("p:has(~ .note)")
+            .unwrap()
+            .matches_tree(p_ref, &[&parent]));
+
+        use crate::dom::Dom;
+        let dom = Dom::parse(
+            "<div><h2 id=\"h\"></h2><p id=\"p\" class=\"intro\"></p><span id=\"s\" class=\"note\"></span></div>",
+        );
+        let h_id = dom.get_element_by_id("h").unwrap();
+        assert!(dom.matches(h_id, "h2:has(+ p.intro)"));
+        assert!(dom.matches(h_id, "h2:has(~ .note)"));
+        assert!(!dom.matches(h_id, "h2:has(+ span)"));
+        assert!(!dom.matches(h_id, "h2:has(~ .missing)"));
     }
 
     #[test]

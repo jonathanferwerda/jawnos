@@ -572,6 +572,10 @@ fn resolve_length(length: Length, basis: i32) -> i32 {
     match length {
         Length::Px(px) => px.max(0),
         Length::Percent(pct) => (((basis as i64) * (pct as i64)) / 100).max(0) as i32,
+        Length::Calc { px, percent } => {
+            let value = px as i64 + (((basis as i64) * (percent as i64)) / 100);
+            value.max(0) as i32
+        }
     }
 }
 
@@ -5489,5 +5493,19 @@ mod tests {
             frame.pixel(shifted_shift.x, shifted_shift.y + 7),
             Color::rgba(255, 0, 0, 255)
         );
+    }
+
+    #[test]
+    fn calc_width_and_margin_resolve_against_the_containing_block() {
+        let document = parse("<div class=\"box\"></div>");
+        let sheet = StyleSheet::parse(
+            ".box { width: calc(50% + 10px); margin-left: calc(100% - 70px); height: 4px; background: #ff0000; }",
+        );
+        let frame = render_frame(&document, &sheet, 100, 20);
+        // width = 60, margin-left = 30 -> the box covers x 30..89.
+        assert_eq!(frame.pixel(30, 1), Color::rgba(255, 0, 0, 255));
+        assert_eq!(frame.pixel(29, 1), Color::WHITE);
+        assert_eq!(frame.pixel(89, 1), Color::rgba(255, 0, 0, 255));
+        assert_eq!(frame.pixel(90, 1), Color::WHITE);
     }
 }
