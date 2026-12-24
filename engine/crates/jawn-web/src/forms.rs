@@ -180,6 +180,55 @@ impl FormSubmission {
         out.push_str("--\r\n");
         out
     }
+
+    /// Build the HTTP request parts: GET/HEAD data is appended to the action
+    /// URL as a query string, other methods carry the encoded body and its
+    /// content type; a `#fragment` in the action stays last.
+    pub fn to_request(&self, boundary: &str) -> SubmissionRequest {
+        let method = self.method.to_ascii_uppercase();
+        if method == "GET" || method == "HEAD" {
+            SubmissionRequest {
+                method,
+                url: append_query(&self.action, &self.to_urlencoded()),
+                content_type: String::new(),
+                body: String::new(),
+            }
+        } else {
+            SubmissionRequest {
+                method,
+                url: self.action.clone(),
+                content_type: self.content_type(boundary),
+                body: self.encode(boundary),
+            }
+        }
+    }
+}
+
+/// A form submission ready for the transport: method, URL and encoded body.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SubmissionRequest {
+    pub method: String,
+    pub url: String,
+    pub content_type: String,
+    pub body: String,
+}
+
+fn append_query(action: &str, query: &str) -> String {
+    if query.is_empty() {
+        return action.to_string();
+    }
+    let (base, fragment) = match action.find('#') {
+        Some(index) => (&action[..index], &action[index..]),
+        None => (action, ""),
+    };
+    let separator = if !base.contains('?') {
+        "?"
+    } else if base.ends_with('?') || base.ends_with('&') {
+        ""
+    } else {
+        "&"
+    };
+    format!("{}{}{}{}", base, separator, query, fragment)
 }
 
 /// An ordered set of name/value pairs (the DOM `FormData` interface).
@@ -3149,5 +3198,54 @@ mod tests {
         assert!(!dom.reset_form(form));
         assert!(*blocked.borrow());
         assert_eq!(dom.value(out), Some("blocked".to_string()));
+    }
+
+    #[test]
+    fn submission_request_appends_get_queries_and_post_bodies() {
+        let mut dom = Dom::parse(
+            "<form id=\"f\" action=\"/search\" method=\"get\"><input name=\"q\" value=\"a b\"><input name=\"lang\" value=\"en\"><button id=\"go\" name=\"go\" value=\"1\">Go</button></form>",
+        );
+        let form = dom.get_element_by_id("f").unwrap();
+        let go = dom.get_element_by_id("go").unwrap();
+        let request = dom.submit_form_with(form, Some(go)).unwrap().to_request("BOUND");
+        assert_eq!(request.method, "GET");
+        assert_eq!(request.url, "/search?q=a+b&lang=en&go=1");
+        assert_eq!(request.body, "");
+        assert_eq!(request.content_type, "");
+
+        dom.set_attribute(form, "action", "/search?x=1#top").unwrap();
+        let request = dom
+            .submit_form_with(form, Some(go))
+            .unwrap()
+            .to_request("BOUND");
+        assert_eq!(request.url, "/search?x=1&q=a+b&lang=en&go=1#top");
+        dom.set_attribute(form, "action", "/search?x=1&#top").unwrap();
+        let request = dom
+            .submit_form_with(form, Some(go))
+            .unwrap()
+            .to_request("BOUND");
+        assert_eq!(request.url, "/search?x=1&q=a+b&lang=en&go=1#top");
+
+        dom.set_attribute(form, "method", "post").unwrap();
+        dom.set_attribute(form, "enctype", "multipart/form-data").unwrap();
+        dom.set_attribute(form, "action", "/save").unwrap();
+        let submission = dom.submit_form_with(form, Some(go)).unwrap();
+        let request = submission.to_request("BOUND");
+        assert_eq!(request.method, "POST");
+        assert_eq!(request.url, "/save");
+        assert_eq!(request.content_type, "multipart/form-data; boundary=BOUND");
+        assert!(request.body.contains("name=\"q\"\r\n\r\na b\r\n"));
+        assert!(request.body.ends_with("--BOUND--\r\n"));
+
+        let empty = FormSubmission {
+            action: "/plain".to_string(),
+            method: "get".to_string(),
+            enctype: DEFAULT_ENCTYPE.to_string(),
+            target: String::new(),
+            data: Vec::new(),
+        };
+        let request = empty.to_request("BOUND");
+        assert_eq!(request.method, "GET");
+        assert_eq!(request.url, "/plain");
     }
 }

@@ -258,6 +258,9 @@ is green; their builds are comparisons, not the base.
    **A2 form reset breadth started 2026-12-23:** `reset_form` clears all
    live state of form-owned controls, including `form="..."` controls
    outside the form.
+   **A2 submission request builder started 2026-12-23:**
+   `FormSubmission::to_request` builds method/url/content-type/body for GET
+   queries and POST bodies.
    **Runtime seam landed 2026-12-23:** `src/runtime.rs` defines the
    object-safe `JsRuntime` trait, values/errors/host callbacks and the
    dependency-free `NullRuntime`; `Page::run_scripts` evaluates `<script>`

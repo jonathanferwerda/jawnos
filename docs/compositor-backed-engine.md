@@ -1003,6 +1003,14 @@ channel) remain.
   Tests: the crate's forms test
   (`reset_form_clears_associated_outside_controls_and_all_state`) and
   `t/2105-jawn-web-engine.t`.
+- **A2 submission request builder started 2026-12-23:**
+  `FormSubmission::to_request(boundary)` returns a `SubmissionRequest`
+  (method, url, content_type, body): GET/HEAD data is appended as a
+  urlencoded query before any `#fragment` (honouring an existing `?`/`&`),
+  while other methods send the encoded body and content type. Tests: the
+  crate's forms test
+  (`submission_request_appends_get_queries_and_post_bodies`) and
+  `t/2105-jawn-web-engine.t`.
 - **A1 protocol screen platform started 2026-12-23:** the generic Manager
   `UiState` stream route (`GET /manager/ui/state`, `WEBSOCKET
   /manager/ui/stream` in `lib/JawnOS/Controller/manager_ui.pm` +
