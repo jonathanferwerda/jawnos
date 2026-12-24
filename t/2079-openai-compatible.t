@@ -245,8 +245,9 @@ is(subs::ai_custom_endpoint_url('https://api.example.com/v1', 'audio/transcripti
 		is($req->{'payload'}{'reasoning_effort'}, 'medium', 'the model reasoning_effort is the default');
 		is($req->{'payload'}{'prompt_cache_key'}, 'jawnos:help_assistant:deepseek-v4.1-flash-1214',
 			'prompt_cache_key is sent when the capability allows it');
-		is($req->{'payload'}{'caching'}, 'auto',
-			'caching: auto is sent when the capability allows it');
+		is_deeply($req->{'payload'}{'providerOptions'}, { gateway => { caching => 'auto' } },
+			'caching: auto is sent via providerOptions.gateway');
+		ok(!exists $req->{'payload'}{'caching'}, 'chat completions carries no top-level caching field');
 		my $ph1 = '[' . '[' . 'EMAIL_1' . ']' . ']';
 		my $wire = encode_json($req->{'payload'});
 		unlike($wire, qr/\Q$email\E/, 'the outbound payload hides the email address');
