@@ -201,6 +201,12 @@ like(read_file("$crate/src/text.rs"), qr/pub fn wrap_text/,
 	'the text stack wraps lines to a width');
 like(read_file("$crate/src/lib.rs"), qr/wrap_text/,
 	'and exports the wrapping helper');
+like($doc, qr/A3 text ellipsize helper landed 2026-12-23/,
+	'and records the ellipsize helper');
+like(read_file("$crate/src/text.rs"), qr/pub fn ellipsize/,
+	'the text stack ellipsizes to a width');
+like(read_file("$crate/src/lib.rs"), qr/ellipsize/,
+	'and exports the ellipsize helper');
 like($doc, qr/Manager-side Clock stream landed/,
 	'and the Manager-side Clock stream');
 like($doc, qr/First native Clock screen landed/,
@@ -217,7 +223,7 @@ if (!length $cargo) {
 }
 
 SKIP: {
-	skip 'no cargo toolchain on this machine', 10 unless length $cargo;
+	skip 'no cargo toolchain on this machine', 11 unless length $cargo;
 
 	my $target = tempdir(CLEANUP => 1);
 	local $ENV{'CARGO_TARGET_DIR'} = $target;
@@ -236,6 +242,8 @@ SKIP: {
 		'the Cyrillic glyph test ran');
 	like($out, qr/wrap_text_breaks_at_spaces_hyphens_and_cjk/,
 		'the text wrapping tests ran');
+	like($out, qr/ellipsize_fits_text_to_width_with_ellipsis/,
+		'the ellipsize test ran');
 	my $android = `'$cargo' test --offline --manifest-path '$manifest' -p jawn-ui --features android 2>&1`;
 	is($? >> 8, 0, 'cargo test -p jawn-ui --features android passes') or diag($android);
 	like($android, qr/rgba_format_premultiplies_and_honours_stride/, 'the Android conversion tests ran');

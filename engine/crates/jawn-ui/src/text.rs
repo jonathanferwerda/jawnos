@@ -1074,6 +1074,34 @@ pub fn wrap_text(text: &str, style: &TextStyle, max_width: i32) -> Vec<String> {
     lines
 }
 
+/// Fit `text`'s first line into `max_width` under `style`, appending an
+/// ellipsis when it overflows. A width too small for the ellipsis (or a
+/// non-positive width) returns an empty string.
+pub fn ellipsize(text: &str, style: &TextStyle, max_width: i32) -> String {
+    let first = text.split('\n').next().unwrap_or("");
+    if max_width <= 0 {
+        return String::new();
+    }
+    if text_size_styled(first, style).0 <= max_width {
+        return first.to_string();
+    }
+    if text_size_styled("…", style).0 > max_width {
+        return String::new();
+    }
+    let mut out = String::new();
+    for ch in first.chars() {
+        let mut trial = out.clone();
+        trial.push(ch);
+        trial.push('…');
+        if text_size_styled(&trial, style).0 > max_width {
+            break;
+        }
+        out.push(ch);
+    }
+    out.push('…');
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1246,6 +1274,19 @@ mod tests {
         assert_ne!(glyph_rows('\u{201c}'), glyph_rows('"'));
         let prop = TextStyle::proportional(1);
         assert!(text_size_styled("\u{20ac}10", &prop).0 > text_size_styled("10", &prop).0);
+    }
+
+    #[test]
+    fn ellipsize_fits_text_to_width_with_ellipsis() {
+        let style = TextStyle::mono(1);
+        assert_eq!(ellipsize("hello", &style, 100), "hello");
+        assert_eq!(ellipsize("hello", &style, 20), "he…");
+        assert_eq!(ellipsize("hello", &style, 17), "he…");
+        assert_eq!(ellipsize("hello", &style, 16), "h…");
+        assert_eq!(ellipsize("hello", &style, 4), "");
+        assert_eq!(ellipsize("hello\nworld", &style, 100), "hello");
+        assert_eq!(ellipsize("", &style, 20), "");
+        assert_eq!(ellipsize("hello", &TextStyle::mono(2), 35), "he…");
     }
 
     #[test]

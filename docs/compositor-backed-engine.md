@@ -621,6 +621,12 @@ channel) remain.
   between characters and keeps explicit `\n` paragraphs. Tests:
   `wrap_text_breaks_at_spaces_hyphens_and_cjk`,
   `wrap_text_hard_breaks_long_words` and `t/2101-jawn-ui-engine.t`.
+- **A3 text ellipsize helper landed 2026-12-23:**
+  `engine/crates/jawn-ui/src/text.rs` adds `ellipsize(text, style, max_width)`
+  (exported from the crate root): it keeps the first line, appends `…` when
+  the text overflows and returns an empty string when the width cannot hold
+  the ellipsis. Tests: `ellipsize_fits_text_to_width_with_ellipsis` and
+  `t/2101-jawn-ui-engine.t`.
 - **A3 flexbox landed 2026-12-23:** `src/style.rs` parses `display: flex`/
   `inline-flex`, `flex-direction` (row/column and their reverses),
   `justify-content` (flex-start/end, center, space-between/around/evenly),

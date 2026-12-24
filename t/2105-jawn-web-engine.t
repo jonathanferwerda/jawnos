@@ -268,6 +268,8 @@ like($doc, qr/A3 text Cyrillic glyph coverage landed 2026-12-23/,
 	'and records the Cyrillic glyph slice');
 like($doc, qr/A3 text wrapping helper landed 2026-12-23/,
 	'and records the text wrapping helper');
+like($doc, qr/A3 text ellipsize helper landed 2026-12-23/,
+	'and records the ellipsize helper');
 like($doc, qr/A3 text bidi seam started 2026-12-23/,
 	'and records the bidi seam');
 like($doc, qr/A5 durable profile store landed 2026-12-23/,
@@ -391,6 +393,9 @@ like(read_file("$root/docs/engine-a-compatibility.md"),
 like(read_file("$root/docs/engine-a-compatibility.md"),
 	qr/A3 text wrapping helper landed 2026-12-23/,
 	'and records the text wrapping helper');
+like(read_file("$root/docs/engine-a-compatibility.md"),
+	qr/A3 text ellipsize helper landed 2026-12-23/,
+	'and records the ellipsize helper');
 like(read_file("$root/docs/engine-a-compatibility.md"),
 	qr/A3 text bidi seam started 2026-12-23/,
 	'and records the bidi seam');
