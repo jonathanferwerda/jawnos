@@ -903,7 +903,7 @@ is($mres->[0]{result}{protocolVersion}, '2024-11-05', 'MCP initialize defaults p
 my $mlist;
 ($code, $mlist, $err) = run_mcp($repo, mcp_line({ jsonrpc => '2.0', id => 3, method => 'tools/list' }));
 my $tools = $mlist->[0]{result}{tools};
-is(scalar(@$tools), 15, 'MCP tools/list returns fifteen tools');
+is(scalar(@$tools), 16, 'MCP tools/list returns sixteen tools');
 my %tool_by_name = map { $_->{name} => $_ } @$tools;
 ok($tool_by_name{jawnos_privacy_scope}, 'MCP tools/list has jawnos_privacy_scope');
 ok($tool_by_name{jawnos_fetch}, 'MCP tools/list has jawnos_fetch');

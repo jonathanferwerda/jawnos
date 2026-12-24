@@ -206,6 +206,7 @@ Tools:
   once per process, and nothing is written or appended unless a note is unread;
   the Coding agent shares the same rules and sees the note on its next
   observation (its run identity is `coding-agent/<thread privacy scope>`).
+- `jawnos_jobs` — persistent agent job/issues whiteboard. Actions: `list` (the default; open and claimed jobs, with `all`, `status`, `labels` and `id` filters), `post` (`title` required; optional `body`, `labels` array, `paths`, `task`, `parent` job id and `auto_close` boolean), `take` (`id`; links the job to this worktree's active claim or an explicit `claim` id), and `complete` (`id`; marks the job done and auto-closes explicit auto-close children). `worktree`, `cwd`, `agent` and `scope` behave like the claim tools. Wraps `scripts/agent_jobs.pl`; job records live in `<git-common-dir>/agent-claims/jobs/`, persist after claim release, and output is privacy filtered.
 - `jawnos_run` — arguments `command` (required unless `job` is given), optional
   `cwd` (repo folder), `timeout` seconds (1..300, default 60), `job`, `scope`.
   Runs one shell command on the
@@ -442,6 +443,7 @@ the MCP tools (name the built-in tools exactly as your Zed version lists them;
               "jawnos_tests": true,
               "jawnos_claim": true,
               "jawnos_claims": true,
+              "jawnos_jobs": true,
               "jawnos_run": true,
               "jawnos_fetch": true,
               "spawn_agent": true,
@@ -474,6 +476,7 @@ Optionally allow the MCP tools explicitly through tool permissions:
         "mcp:jawnos-write:jawnos_tests": { "default": "allow" },
         "mcp:jawnos-write:jawnos_claim": { "default": "allow" },
         "mcp:jawnos-write:jawnos_claims": { "default": "allow" },
+        "mcp:jawnos-write:jawnos_jobs": { "default": "allow" },
         "mcp:jawnos-write:jawnos_run": { "default": "allow" },
         "mcp:jawnos-write:jawnos_fetch": { "default": "allow" },
         "mcp:jawnos-write:spawn_agent": { "default": "allow" },

@@ -1089,6 +1089,32 @@ sub tool_list {
 			},
 		},
 		{
+			name => 'jawnos_jobs',
+			description => 'Persistent agent job/issues whiteboard on the shared claim board. Actions: list (the default; open and claimed jobs, with all/status/label/id filters), post (title required; body, labels, paths, task, parent and auto_close), take (id; links the job to this worktree active claim or claim id), and complete (id; marks the job done and auto-closes explicit auto-close children). Jobs persist in agent-claims/jobs beside ephemeral worktree claims and messages; claim release and TTL prune do not remove them. Use jawnos_claim and jawnos_claims for active edit claims, check, prune, inbox and messages.',
+			inputSchema => {
+				type => 'object',
+				properties => {
+					action => { type => 'string', enum => ['list', 'post', 'take', 'complete'], description => 'list reads jobs; post creates a job; take marks it claimed and links a claim; complete marks it done' },
+					title => { type => 'string', description => 'For post: short job or issue summary' },
+					body => { type => 'string', description => 'For post: details, caveat, risk, gap or reproduction notes' },
+					labels => { type => 'array', items => { type => 'string' }, description => 'Labels such as bug, critical, risk, gap, caveat, follow-up or roadmap' },
+					paths => { type => 'array', items => { type => 'string' }, description => 'Related repo paths or globs; worktree-prefixed paths are accepted and stripped' },
+					task => { type => 'string', description => 'Optional task/feature slug for a posted job' },
+					parent => { type => 'string', description => 'For post: parent job id for a linked caveat, risk, gap or sub-job' },
+					auto_close => { type => 'boolean', description => 'For post with parent: allow complete on the parent to close this child automatically' },
+					id => { type => 'string', description => 'Job id for list filter, take or complete' },
+					claim => { type => 'string', description => 'For take: explicit claim id to link when the worktree has no active claim detected' },
+					status => { type => 'string', enum => ['active', 'open', 'claimed', 'done', 'completed', 'all'], description => 'For list: status filter; active is open and claimed, all includes done' },
+					all => { type => 'boolean', description => 'For list: include completed jobs' },
+					agent => { type => 'string', description => 'Agent id; defaults to this MCP label and thread scope' },
+					worktree => { type => 'string', description => 'Task name under .worktrees/ (for example claim-jobs-board)' },
+					cwd => { type => 'string', description => 'Repo folder or worktree root the job belongs to' },
+					scope => { type => 'string', description => 'Agent-thread privacy scope id from jawnos_privacy_scope; pass the same id on every call' },
+				},
+				additionalProperties => JSON::PP::false(),
+			},
+		},
+		{
 			name => 'spawn_agent',
 			description => 'Run a subagent that does one self-contained task with the jawnos tools '
 				. 'and returns its short summary. A subagent cannot see this thread: put exact paths, '
@@ -4322,6 +4348,34 @@ sub claim_run {
 	return (tool_result($text, ($code == 0 && !$timed) ? 0 : 1), undef);
 }
 
+sub job_script_path {
+	my ($root) = @_;
+	for my $p (
+		(defined $root && length $root ? "$root/scripts/agent_jobs.pl" : ()),
+		"$REPO/scripts/agent_jobs.pl",
+		"$PRIMARY_REAL/scripts/agent_jobs.pl",
+	) {
+		return $p if defined $p && length $p && -f $p;
+	}
+	return '';
+}
+
+sub job_run {
+	my ($root, $scope, @argv) = @_;
+	my $script = job_script_path($root);
+	return (tool_result(privacy_filter_text('scripts/agent_jobs.pl is not in this checkout', $scope), 1), undef)
+		unless length $script;
+	my ($code, $out, $err, $timed) = run_cmd_capture($root, 30, $^X, $script, @argv);
+	my $text = decode_text($out);
+	my $eout = decode_text($err);
+	$text .= (length($text) && length($eout) ? "\n" : '') . $eout if length $eout;
+	$text = privacy_filter_text($text, $scope);
+	$text = clip_text($text, $MAX_OUT, 'job output truncated');
+	$text = "(no output; exit $code)" if !length $text && ($code != 0 || $timed);
+	$text .= "\n(timed out)" if $timed;
+	return (tool_result($text, ($code == 0 && !$timed) ? 0 : 1), undef);
+}
+
 # A claim belongs to a thread: the privacy scope id is the one per-thread
 # identifier the server already has, so two threads on the same box do not read
 # as one agent. Without a scope it falls back to the environment label.
@@ -4591,6 +4645,99 @@ sub call_claims_tool {
 	return claim_run($root, $scope, @argv);
 }
 
+sub call_jobs_tool {
+	my ($args) = @_;
+	my $scope = privacy_scope_arg($args);
+	my $e = check_keys($args, qw(action title body labels paths task id claim parent status all auto_close agent worktree cwd scope));
+	return _bad_arg($e) if defined $e;
+	my $action = defined $args->{'action'} ? $args->{'action'} : 'list';
+	return _bad_arg('action must be list, post, take or complete')
+		unless is_str($action) && ($action eq 'list' || $action eq 'post' || $action eq 'take' || $action eq 'complete');
+	return _bad_arg('all must be a boolean') if exists $args->{'all'} && !is_bool($args->{'all'});
+	return _bad_arg('auto_close must be a boolean') if exists $args->{'auto_close'} && !is_bool($args->{'auto_close'});
+
+	my ($root, $err) = claim_target($args, $scope);
+	return _bad_arg(privacy_filter_text($err, $scope)) if defined $err;
+	my ($proot, $paths, $perr) = claim_paths($args, $scope, $root);
+	return _bad_arg(privacy_filter_text($perr, $scope)) if defined $perr;
+	$root = $proot if defined $proot && length $proot;
+	$root = real_path($REPO) || $REPO unless defined $root && length $root;
+	return _bad_arg('the target checkout is not readable') unless -d $root;
+
+	my $agent = defined $args->{'agent'} ? $args->{'agent'} : claim_default_agent($scope);
+	return _bad_arg('agent must be a non-empty string') unless is_str($agent) && length $agent;
+	$agent = privacy_restore_text($agent, $scope);
+
+	if ($action eq 'list') {
+		my @argv = ('list');
+		if (defined $args->{'status'} && length $args->{'status'}) {
+			my $status = privacy_restore_text($args->{'status'}, $scope);
+			return _bad_arg('status must be active, open, claimed, done, completed or all')
+				unless $status =~ /^(?:active|open|claimed|done|completed|all)$/;
+			push @argv, '--status', $status;
+		}
+		if (exists $args->{'labels'} && defined $args->{'labels'}) {
+			return _bad_arg('labels must be an array of strings') unless ref $args->{'labels'} eq 'ARRAY';
+			my @labels;
+			for my $label (@{ $args->{'labels'} }) {
+				return _bad_arg('labels must be an array of strings') unless is_str($label) && length $label;
+				push @labels, privacy_restore_text($label, $scope);
+			}
+			push @argv, '--label', join(',', @labels) if @labels;
+		}
+		if (defined $args->{'id'} && length $args->{'id'}) {
+			push @argv, '--id', privacy_restore_text($args->{'id'}, $scope);
+		}
+		push @argv, '--all' if $args->{'all'} && "$args->{'all'}" ne '0';
+		return job_run($root, $scope, @argv);
+	}
+
+	if ($action eq 'post') {
+		my $title = $args->{'title'};
+		return _bad_arg('post wants title') unless is_str($title) && length $title;
+		$title = privacy_restore_text($title, $scope);
+		return _bad_arg('title is too long') if length $title > 400;
+		my $body = defined $args->{'body'} ? $args->{'body'} : '';
+		return _bad_arg('body must be a string') unless is_str($body);
+		$body = privacy_restore_text($body, $scope);
+		return _bad_arg('body is too long') if length $body > 8000;
+		my @labels;
+		if (exists $args->{'labels'} && defined $args->{'labels'}) {
+			return _bad_arg('labels must be an array of strings') unless ref $args->{'labels'} eq 'ARRAY';
+			for my $label (@{ $args->{'labels'} }) {
+				return _bad_arg('labels must be an array of strings') unless is_str($label) && length $label;
+				my $v = privacy_restore_text($label, $scope);
+				return _bad_arg('a label is too long') if length $v > 200;
+				push @labels, $v;
+			}
+		}
+		my $task = defined $args->{'task'} ? privacy_restore_text($args->{'task'}, $scope) : undef;
+		my $parent = defined $args->{'parent'} ? privacy_restore_text($args->{'parent'}, $scope) : undef;
+		return _bad_arg('task is too long') if defined $task && length $task > 200;
+		return _bad_arg('parent is too long') if defined $parent && length $parent > 100;
+		my @argv = ('post', '--title', $title, '--agent', $agent);
+		push @argv, '--body', $body if length $body;
+		push @argv, '--label', join(',', @labels) if @labels;
+		push @argv, '--paths', join(',', @$paths) if @$paths;
+		push @argv, '--task', $task if defined $task && length $task;
+		push @argv, '--parent', $parent if defined $parent && length $parent;
+		push @argv, '--auto-close' if $args->{'auto_close'} && "$args->{'auto_close'}" ne '0';
+		return job_run($root, $scope, @argv);
+	}
+
+	my $id = $args->{'id'};
+	return _bad_arg("$action wants id") unless is_str($id) && length $id;
+	$id = privacy_restore_text($id, $scope);
+	return _bad_arg('id is too long') if length $id > 100;
+	my @argv = ($action, '--id', $id, '--agent', $agent);
+	if ($action eq 'take' && defined $args->{'claim'} && length $args->{'claim'}) {
+		my $claim = privacy_restore_text($args->{'claim'}, $scope);
+		return _bad_arg('claim is too long') if length $claim > 100;
+		push @argv, '--claim', $claim;
+	}
+	return job_run($root, $scope, @argv);
+}
+
 sub call_tool {
 	my ($name, $args) = @_;
 	if (ref $args eq 'HASH' && exists $args->{'scope'} && !defined privacy_scope_valid($args->{'scope'})) {
@@ -4607,6 +4754,7 @@ sub call_tool {
 	return call_fetch_tool($args) if $name eq 'jawnos_fetch';
 	return call_claim_tool($args) if $name eq 'jawnos_claim';
 	return call_claims_tool($args) if $name eq 'jawnos_claims';
+	return call_jobs_tool($args) if $name eq 'jawnos_jobs';
 	return call_run_tool($args) if $name eq 'jawnos_run';
 	return call_spawn_agent_tool($args) if $name eq 'spawn_agent';
 	return (undef, { code => -32602, message => "unknown tool '$name'" })
@@ -4847,7 +4995,7 @@ sub mcp_call_summary {
 		my $mc = $num->($args->{'max_chars'});
 		$sum{'max_chars'} = $mc if defined $mc;
 	}
-	elsif ($tool eq 'jawnos_claim' || $tool eq 'jawnos_claims') {
+	elsif ($tool eq 'jawnos_claim' || $tool eq 'jawnos_claims' || $tool eq 'jawnos_jobs') {
 		my $act = $str->($args->{'action'}, 20);
 		$sum{'action'} = $act if defined $act;
 		my $paths = $args->{'paths'};

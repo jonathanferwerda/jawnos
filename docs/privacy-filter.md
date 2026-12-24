@@ -70,7 +70,7 @@ embedding endpoint, so a local Ollama embedding call is untouched.
 - **Agent read tools:** `scripts/agent_write_mcp.pl` exposes `jawnos_read`,
   `jawnos_grep`, `jawnos_where`, `jawnos_semantic`, `jawnos_tests` and `jawnos_run`; all output
   is filtered. `jawnos_tests` lists or runs scoped tests and `jawnos_run` is the filtered
-  shell for ad-hoc audits/commands. Claim-board output (`jawnos_claim`, `jawnos_claims`) and
+  shell for ad-hoc audits/commands. Claim-board and persistent job-board output (`jawnos_claim`, `jawnos_claims`, `jawnos_jobs`) and
   the unread high-priority/emergency message text appended to a tool result are filtered in the
   recipient's scope; the Coding agent appends the same note to its observation and the wire
   filter covers it with the rest of the prompt.
