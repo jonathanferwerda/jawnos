@@ -12,6 +12,7 @@
 //! linear/exponential ramps, `setTargetAtTime` and `cancelScheduledValues`
 //! over the oscillator frequency and gain parameters.
 
+use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::fmt;
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -56,6 +57,130 @@ impl Waveform {
                 }
             }
         }
+    }
+}
+
+/// Biquad filter response shape for `create_biquad_filter`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FilterKind {
+    Lowpass,
+    Highpass,
+    Bandpass,
+}
+
+impl FilterKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            FilterKind::Lowpass => "lowpass",
+            FilterKind::Highpass => "highpass",
+            FilterKind::Bandpass => "bandpass",
+        }
+    }
+
+    fn parse(name: &str) -> Option<FilterKind> {
+        Some(match name.trim().to_ascii_lowercase().as_str() {
+            "lowpass" | "low-pass" => FilterKind::Lowpass,
+            "highpass" | "high-pass" => FilterKind::Highpass,
+            "bandpass" | "band-pass" => FilterKind::Bandpass,
+            _ => return None,
+        })
+    }
+}
+
+/// Direct-form-II transposed biquad state for one filter node.
+#[derive(Clone, Debug, PartialEq)]
+struct BiquadState {
+    cached: Option<(FilterKind, f64, f64)>,
+    b0: f64,
+    b1: f64,
+    b2: f64,
+    a1: f64,
+    a2: f64,
+    s1: f64,
+    s2: f64,
+}
+
+impl BiquadState {
+    fn new() -> BiquadState {
+        BiquadState {
+            cached: None,
+            b0: 1.0,
+            b1: 0.0,
+            b2: 0.0,
+            a1: 0.0,
+            a2: 0.0,
+            s1: 0.0,
+            s2: 0.0,
+        }
+    }
+
+    fn recalc(&mut self, kind: FilterKind, frequency: f64, q: f64, sample_rate: u32) {
+        let sample_rate = sample_rate.max(1) as f64;
+        let frequency = frequency.clamp(10.0, (sample_rate / 2.0 - 1.0).max(10.0));
+        let q = q.clamp(0.0001, 1000.0);
+        let w0 = std::f64::consts::TAU * frequency / sample_rate;
+        let (sin_w0, cos_w0) = w0.sin_cos();
+        let alpha = sin_w0 / (2.0 * q);
+        let a0 = 1.0 + alpha;
+        let (b0, b1, b2) = match kind {
+            FilterKind::Lowpass => ((1.0 - cos_w0) / 2.0, 1.0 - cos_w0, (1.0 - cos_w0) / 2.0),
+            FilterKind::Highpass => ((1.0 + cos_w0) / 2.0, -(1.0 + cos_w0), (1.0 + cos_w0) / 2.0),
+            FilterKind::Bandpass => (alpha, 0.0, -alpha),
+        };
+        self.b0 = b0 / a0;
+        self.b1 = b1 / a0;
+        self.b2 = b2 / a0;
+        self.a1 = (-2.0 * cos_w0) / a0;
+        self.a2 = (1.0 - alpha) / a0;
+        self.cached = Some((kind, frequency, q));
+    }
+
+    fn process(&mut self, input: f64, kind: FilterKind, frequency: f64, q: f64, sample_rate: u32) -> f64 {
+        let key = (kind, frequency.clamp(10.0, (sample_rate.max(1) as f64 / 2.0 - 1.0).max(10.0)), q.clamp(0.0001, 1000.0));
+        if self.cached != Some(key) {
+            self.recalc(kind, frequency, q, sample_rate);
+        }
+        let output = self.b0 * input + self.s1;
+        self.s1 = self.b1 * input - self.a1 * output + self.s2;
+        self.s2 = self.b2 * input - self.a2 * output;
+        output
+    }
+}
+
+/// One node's delay line (fractional delay reads, bounded max length).
+#[derive(Clone, Debug, PartialEq)]
+struct DelayState {
+    buffer: Vec<f64>,
+    position: usize,
+}
+
+impl DelayState {
+    fn new(frames: usize) -> DelayState {
+        DelayState {
+            buffer: vec![0.0; frames.max(1)],
+            position: 0,
+        }
+    }
+
+    fn process(&mut self, input: f64, delay_seconds: f64, sample_rate: u32) -> f64 {
+        let length = self.buffer.len();
+        let delay_frames = (delay_seconds.max(0.0) * sample_rate.max(1) as f64)
+            .min((length - 1) as f64);
+        let whole = delay_frames.floor() as usize;
+        let fraction = delay_frames - whole as f64;
+        let read = |buffer: &[f64], position: usize, offset: usize| -> f64 {
+            let index = (position + length - (offset % length)) % length;
+            buffer[index]
+        };
+        let output = if fraction > 1e-9 {
+            read(&self.buffer, self.position, whole) * (1.0 - fraction)
+                + read(&self.buffer, self.position, whole + 1) * fraction
+        } else {
+            read(&self.buffer, self.position, whole)
+        };
+        self.buffer[self.position] = input;
+        self.position = (self.position + 1) % length;
+        output
     }
 }
 
@@ -172,6 +297,17 @@ enum NodeKind {
     Gain {
         gain: f64,
         gain_automation: Automation,
+    },
+    BiquadFilter {
+        kind: FilterKind,
+        frequency: f64,
+        q: f64,
+        filter_state: RefCell<BiquadState>,
+    },
+    Delay {
+        delay_seconds: f64,
+        max_seconds: f64,
+        delay_state: RefCell<DelayState>,
     },
     Destination,
 }
@@ -351,6 +487,38 @@ impl AudioContext {
         )
     }
 
+    /// Create a biquad filter node (default lowpass, 350 Hz, Q 1).
+    pub fn create_biquad_filter(&self) -> u32 {
+        allocate(
+            &mut self.lock(),
+            NodeKind::BiquadFilter {
+                kind: FilterKind::Lowpass,
+                frequency: 350.0,
+                q: 1.0,
+                filter_state: RefCell::new(BiquadState::new()),
+            },
+        )
+    }
+
+    /// Create a delay node with a bounded maximum delay in seconds.
+    pub fn create_delay(&self, max_delay_seconds: f64) -> u32 {
+        let max_seconds = if max_delay_seconds.is_finite() {
+            max_delay_seconds.clamp(0.001, 2.0)
+        } else {
+            1.0
+        };
+        let mut state = self.lock();
+        let frames = (max_seconds * state.sample_rate as f64).ceil() as usize + 2;
+        allocate(
+            &mut state,
+            NodeKind::Delay {
+                delay_seconds: 0.0,
+                max_seconds,
+                delay_state: RefCell::new(DelayState::new(frames)),
+            },
+        )
+    }
+
     fn schedule(&self, id: u32, event: AutomationEvent) -> bool {
         if !event.time().is_finite() || event.time() < 0.0 {
             return false;
@@ -422,7 +590,9 @@ impl AudioContext {
             NodeKind::Gain { gain, gain_automation } => {
                 gain_automation.value_at(*gain, time).clamp(-100.0, 100.0)
             }
-            NodeKind::Destination => return None,
+            NodeKind::BiquadFilter { .. }
+            | NodeKind::Delay { .. }
+            | NodeKind::Destination => return None,
         })
     }
 
@@ -475,6 +645,99 @@ impl AudioContext {
                 _ => false,
             },
             None => false,
+        }
+    }
+
+    pub fn set_filter_type(&self, id: u32, name: &str) -> bool {
+        let Some(kind) = FilterKind::parse(name) else {
+            return false;
+        };
+        let mut state = self.lock();
+        match state.nodes.get_mut(&id) {
+            Some(node) => match &mut node.kind {
+                NodeKind::BiquadFilter { kind: current, .. } => {
+                    *current = kind;
+                    true
+                }
+                _ => false,
+            },
+            None => false,
+        }
+    }
+
+    pub fn filter_type(&self, id: u32) -> Option<FilterKind> {
+        let state = self.lock();
+        match &state.nodes.get(&id)?.kind {
+            NodeKind::BiquadFilter { kind, .. } => Some(*kind),
+            _ => None,
+        }
+    }
+
+    pub fn set_filter_frequency(&self, id: u32, frequency: f64) -> bool {
+        if !frequency.is_finite() {
+            return false;
+        }
+        let mut state = self.lock();
+        let nyquist = state.sample_rate.max(1) as f64 / 2.0;
+        match state.nodes.get_mut(&id) {
+            Some(node) => match &mut node.kind {
+                NodeKind::BiquadFilter { frequency: current, .. } => {
+                    *current = frequency.clamp(10.0, (nyquist - 1.0).max(10.0));
+                    true
+                }
+                _ => false,
+            },
+            None => false,
+        }
+    }
+
+    pub fn filter_frequency(&self, id: u32) -> Option<f64> {
+        let state = self.lock();
+        match &state.nodes.get(&id)?.kind {
+            NodeKind::BiquadFilter { frequency, .. } => Some(*frequency),
+            _ => None,
+        }
+    }
+
+    pub fn set_filter_q(&self, id: u32, q: f64) -> bool {
+        if !q.is_finite() {
+            return false;
+        }
+        let mut state = self.lock();
+        match state.nodes.get_mut(&id) {
+            Some(node) => match &mut node.kind {
+                NodeKind::BiquadFilter { q: current, .. } => {
+                    *current = q.clamp(0.0001, 1000.0);
+                    true
+                }
+                _ => false,
+            },
+            None => false,
+        }
+    }
+
+    pub fn set_delay_time(&self, id: u32, seconds: f64) -> bool {
+        if !seconds.is_finite() {
+            return false;
+        }
+        let mut state = self.lock();
+        match state.nodes.get_mut(&id) {
+            Some(node) => match &mut node.kind {
+                NodeKind::Delay { delay_seconds, max_seconds, .. } => {
+                    *delay_seconds = seconds.clamp(0.0, *max_seconds);
+                    true
+                }
+                _ => false,
+            },
+            None => false,
+        }
+    }
+
+    pub fn delay_time(&self, id: u32) -> Option<f64> {
+        let state = self.lock();
+        match &state.nodes.get(&id)?.kind {
+            NodeKind::Delay { delay_seconds, .. } => Some(*delay_seconds),
+            _ => None,
         }
     }
 
@@ -646,6 +909,58 @@ impl AudioContext {
         runtime.define_host_function(
             "__jawn_audio_create_gain",
             Box::new(move |_args| Ok(JsValue::Number(ctx.create_gain() as f64))),
+        )?;
+        let ctx = self.clone();
+        runtime.define_host_function(
+            "__jawn_audio_create_filter",
+            Box::new(move |_args| Ok(JsValue::Number(ctx.create_biquad_filter() as f64))),
+        )?;
+        let ctx = self.clone();
+        runtime.define_host_function(
+            "__jawn_audio_filter_type",
+            Box::new(move |args| {
+                let id = id_arg(args.first())?;
+                let name = string_arg(args.get(1), "audio filter type")?;
+                Ok(JsValue::Bool(ctx.set_filter_type(id, &name)))
+            }),
+        )?;
+        let ctx = self.clone();
+        runtime.define_host_function(
+            "__jawn_audio_filter_frequency",
+            Box::new(move |args| {
+                let id = id_arg(args.first())?;
+                let frequency = number_arg(args.get(1), "audio filter frequency")?;
+                Ok(JsValue::Bool(ctx.set_filter_frequency(id, frequency)))
+            }),
+        )?;
+        let ctx = self.clone();
+        runtime.define_host_function(
+            "__jawn_audio_filter_q",
+            Box::new(move |args| {
+                let id = id_arg(args.first())?;
+                let q = number_arg(args.get(1), "audio filter Q")?;
+                Ok(JsValue::Bool(ctx.set_filter_q(id, q)))
+            }),
+        )?;
+        let ctx = self.clone();
+        runtime.define_host_function(
+            "__jawn_audio_create_delay",
+            Box::new(move |args| {
+                let max_delay = args
+                    .first()
+                    .and_then(JsValue::as_f64)
+                    .unwrap_or(1.0);
+                Ok(JsValue::Number(ctx.create_delay(max_delay) as f64))
+            }),
+        )?;
+        let ctx = self.clone();
+        runtime.define_host_function(
+            "__jawn_audio_delay_time",
+            Box::new(move |args| {
+                let id = id_arg(args.first())?;
+                let seconds = number_arg(args.get(1), "audio delay time")?;
+                Ok(JsValue::Bool(ctx.set_delay_time(id, seconds)))
+            }),
         )?;
         let ctx = self.clone();
         runtime.define_host_function(
@@ -895,6 +1210,39 @@ fn sample_node(
             let gain = gain_automation.value_at(*gain, time).clamp(-100.0, 100.0);
             sum * gain
         }
+        NodeKind::BiquadFilter {
+            kind,
+            frequency,
+            q,
+            filter_state,
+        } => {
+            visiting.push(id);
+            let input: f64 = node
+                .inputs
+                .iter()
+                .map(|input| sample_node(state, *input, sample_index, visiting))
+                .sum();
+            visiting.pop();
+            filter_state
+                .borrow_mut()
+                .process(input, *kind, *frequency, *q, state.sample_rate)
+        }
+        NodeKind::Delay {
+            delay_seconds,
+            delay_state,
+            ..
+        } => {
+            visiting.push(id);
+            let input: f64 = node
+                .inputs
+                .iter()
+                .map(|input| sample_node(state, *input, sample_index, visiting))
+                .sum();
+            visiting.pop();
+            delay_state
+                .borrow_mut()
+                .process(input, *delay_seconds, state.sample_rate)
+        }
         NodeKind::Destination => {
             visiting.push(id);
             let sum: f64 = node
@@ -912,7 +1260,7 @@ fn node_automation_mut(node: &mut AudioNode) -> Option<&mut Automation> {
     match &mut node.kind {
         NodeKind::Oscillator { frequency_automation, .. } => Some(frequency_automation),
         NodeKind::Gain { gain_automation, .. } => Some(gain_automation),
-        NodeKind::Destination => None,
+        NodeKind::BiquadFilter { .. } | NodeKind::Delay { .. } | NodeKind::Destination => None,
     }
 }
 
@@ -998,6 +1346,47 @@ pub const JAWNOS_WEB_AUDIO_SHIM_JS: &str = r#"
           node.type = "sine";
           node.setType = function (name) {
             if (__jawn_audio_set_waveform(node.id, String(name))) { this.type = String(name); }
+          };
+          return node;
+        },
+        createBiquadFilter: function () {
+          var node = makeNode(__jawn_audio_create_filter(), "biquadfilter");
+          var kind = "lowpass";
+          Object.defineProperty(node, "type", {
+            get: function () { return kind; },
+            set: function (name) {
+              if (__jawn_audio_filter_type(node.id, String(name))) { kind = String(name); }
+            }
+          });
+          node.frequency = {
+            value: 350,
+            setValueAtTime: function (value) {
+              if (__jawn_audio_filter_frequency(node.id, Number(value))) {
+                this.value = Number(value);
+              }
+            }
+          };
+          node.Q = {
+            value: 1,
+            setValueAtTime: function (value) {
+              if (__jawn_audio_filter_q(node.id, Number(value))) {
+                this.value = Number(value);
+              }
+            }
+          };
+          return node;
+        },
+        createDelay: function (maxDelayTime) {
+          var node = makeNode(
+            __jawn_audio_create_delay(Number(maxDelayTime) || 1), "delay"
+          );
+          node.delayTime = {
+            value: 0,
+            setValueAtTime: function (value) {
+              if (__jawn_audio_delay_time(node.id, Number(value))) {
+                this.value = Number(value);
+              }
+            }
           };
           return node;
         },
@@ -1333,6 +1722,119 @@ mod tests {
             )
             .unwrap();
         assert_eq!(value, JsValue::Number(3.0));
+    }
+
+    #[test]
+    fn audio_biquad_filter_shapes_low_and_high_frequencies() {
+        let context = AudioContext::new(8000);
+        let destination = context.destination();
+        let oscillator = context.create_oscillator();
+        assert!(context.set_frequency(oscillator, 1500.0));
+        context.connect(oscillator, destination).unwrap();
+        context.start(oscillator);
+        let raw = context.render(4000);
+        let raw_rms = (raw.iter().map(|sample| sample * sample).sum::<f32>() / raw.len() as f32).sqrt();
+        assert!(raw_rms > 0.5, "raw oscillator RMS {raw_rms}");
+
+        let high = AudioContext::new(8000);
+        let destination = high.destination();
+        let oscillator = high.create_oscillator();
+        assert!(high.set_frequency(oscillator, 1500.0));
+        let filter = high.create_biquad_filter();
+        assert_eq!(high.filter_type(filter), Some(FilterKind::Lowpass));
+        assert!(high.set_filter_frequency(filter, 150.0));
+        assert!(high.set_filter_q(filter, 0.707));
+        assert!(high.set_filter_type(filter, "lowpass"));
+        high.connect(oscillator, filter).unwrap();
+        high.connect(filter, destination).unwrap();
+        high.start(oscillator);
+        let low = high.render(4000);
+        let low_rms = (low.iter().map(|sample| sample * sample).sum::<f32>() / low.len() as f32).sqrt();
+        assert!(low_rms < raw_rms * 0.25, "lowpass RMS {low_rms} vs raw {raw_rms}");
+
+        let pass = AudioContext::new(8000);
+        let destination = pass.destination();
+        let oscillator = pass.create_oscillator();
+        assert!(pass.set_frequency(oscillator, 1500.0));
+        let filter = pass.create_biquad_filter();
+        assert!(pass.set_filter_type(filter, "highpass"));
+        assert!(pass.set_filter_frequency(filter, 150.0));
+        pass.connect(oscillator, filter).unwrap();
+        pass.connect(filter, destination).unwrap();
+        pass.start(oscillator);
+        let highpass = pass.render(4000);
+        let high_rms = (highpass.iter().map(|sample| sample * sample).sum::<f32>() / highpass.len() as f32).sqrt();
+        assert!(high_rms > raw_rms * 0.7, "highpass RMS {high_rms} vs raw {raw_rms}");
+
+        assert!(!pass.set_filter_type(filter, "nope"));
+    }
+
+    #[test]
+    fn audio_delay_node_shifts_samples_and_clamps_time() {
+        let context = AudioContext::new(1000);
+        let destination = context.destination();
+        let oscillator = context.create_oscillator();
+        assert!(context.set_frequency(oscillator, 250.0));
+        let delay = context.create_delay(0.05);
+        assert_eq!(context.delay_time(delay), Some(0.0));
+        assert!(context.set_delay_time(delay, 0.002));
+        assert_eq!(context.delay_time(delay), Some(0.002));
+        context.connect(oscillator, delay).unwrap();
+        context.connect(delay, destination).unwrap();
+        context.start(oscillator);
+        assert_close(&context.render(6), &[0.0, 0.0, 0.0, 1.0, 0.0, -1.0]);
+        assert!(!context.set_delay_time(delay, f64::NAN));
+        assert!(context.set_delay_time(delay, 10.0));
+        assert_eq!(context.delay_time(delay), Some(0.05));
+    }
+
+    #[test]
+    fn audio_filter_and_delay_host_functions_cross_the_seam() {
+        let context = AudioContext::new(1000);
+        let mut runtime = RecordingRuntime::new();
+        context.install_host_functions(&mut runtime).unwrap();
+        let shim = runtime
+            .evals
+            .iter()
+            .find(|script| script.contains("createBiquadFilter"))
+            .expect("the filter/delay shim is installed");
+        assert!(shim.contains("createDelay"));
+        let filter = runtime
+            .call_global("__jawn_audio_create_filter", &[])
+            .unwrap()
+            .as_f64()
+            .unwrap();
+        assert_eq!(
+            runtime
+                .call_global("__jawn_audio_filter_type", &[filter.into(), "highpass".into()])
+                .unwrap(),
+            JsValue::Bool(true)
+        );
+        assert_eq!(
+            runtime
+                .call_global("__jawn_audio_filter_frequency", &[filter.into(), 800.0.into()])
+                .unwrap(),
+            JsValue::Bool(true)
+        );
+        assert_eq!(
+            runtime
+                .call_global("__jawn_audio_filter_q", &[filter.into(), 2.0.into()])
+                .unwrap(),
+            JsValue::Bool(true)
+        );
+        let delay = runtime
+            .call_global("__jawn_audio_create_delay", &[0.5.into()])
+            .unwrap()
+            .as_f64()
+            .unwrap();
+        assert_eq!(
+            runtime
+                .call_global("__jawn_audio_delay_time", &[delay.into(), 0.25.into()])
+                .unwrap(),
+            JsValue::Bool(true)
+        );
+        assert_eq!(context.filter_type(filter as u32), Some(FilterKind::Highpass));
+        assert_eq!(context.delay_time(delay as u32), Some(0.25));
     }
 
     #[test]

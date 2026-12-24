@@ -190,6 +190,7 @@ pub struct RtcDataChannel {
     pub ordered: bool,
     pub state: DataChannelState,
     pub messages: Vec<String>,
+    pub received: Vec<String>,
 }
 
 /// One peer connection's signalling, ICE and data-channel state.
@@ -382,6 +383,7 @@ impl RtcConnection {
                 ordered,
                 state,
                 messages: Vec::new(),
+                received: Vec::new(),
             },
         );
         Ok(id)
@@ -405,6 +407,61 @@ impl RtcConnection {
         }
         channel.messages.push(message.to_string());
         Ok(())
+    }
+
+    /// Deliver a text message into an open data channel's receive queue.
+    pub fn receive_data_channel(&mut self, channel_id: u32, message: &str) -> Result<(), RtcError> {
+        self.ensure_open()?;
+        if message.len() > MAX_DATA_CHANNEL_MESSAGE_BYTES {
+            return Err(RtcError::MessageTooLarge(message.len()));
+        }
+        let channel = self
+            .data_channels
+            .get_mut(&channel_id)
+            .ok_or(RtcError::UnknownDataChannel(channel_id))?;
+        if channel.state != DataChannelState::Open {
+            return Err(RtcError::InvalidState(format!(
+                "data channel is {}",
+                channel.state.as_str()
+            )));
+        }
+        channel.received.push(message.to_string());
+        Ok(())
+    }
+
+    /// Drain the pending received messages for a data channel.
+    pub fn take_data_channel_messages(&mut self, channel_id: u32) -> Result<Vec<String>, RtcError> {
+        let channel = self
+            .data_channels
+            .get_mut(&channel_id)
+            .ok_or(RtcError::UnknownDataChannel(channel_id))?;
+        Ok(std::mem::take(&mut channel.received))
+    }
+
+    /// Bytes queued for sending on a data channel.
+    pub fn buffered_amount(&self, channel_id: u32) -> Result<usize, RtcError> {
+        let channel = self
+            .data_channels
+            .get(&channel_id)
+            .ok_or(RtcError::UnknownDataChannel(channel_id))?;
+        Ok(channel.messages.iter().map(|message| message.len()).sum())
+    }
+
+    fn channel_state_json(&self, channel_id: u32) -> Result<String, RtcError> {
+        let channel = self
+            .data_channels
+            .get(&channel_id)
+            .ok_or(RtcError::UnknownDataChannel(channel_id))?;
+        Ok(format!(
+            "{{\"id\":{},\"label\":{},\"ordered\":{},\"readyState\":\"{}\",\
+             \"bufferedAmount\":{},\"received\":{}}}",
+            channel.id,
+            json_quote(&channel.label),
+            channel.ordered,
+            channel.state.as_str(),
+            channel.messages.iter().map(|message| message.len()).sum::<usize>(),
+            channel.received.len()
+        ))
     }
 
     pub fn close_data_channel(&mut self, channel_id: u32) -> bool {
@@ -553,6 +610,21 @@ pub struct CaptureTrack {
     pub frame_rate: Option<u32>,
 }
 
+/// One fake RGBA frame handed to the `jawn-video`/`jawn-audio` seam.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CaptureFrame {
+    pub track_id: u32,
+    pub width: u32,
+    pub height: u32,
+    pub frame_index: u64,
+    /// Row-major RGBA bytes (`width * height * 4`).
+    pub pixels: Vec<u8>,
+}
+
+/// Cap on the fake capture frame buffer so a huge constraint cannot allocate
+/// an unbounded frame.
+pub const MAX_CAPTURE_FRAME_PIXELS: usize = 2_000_000;
+
 #[derive(Debug, Default)]
 struct RtcHubState {
     next_connection: u32,
@@ -674,6 +746,35 @@ impl RtcHub {
         })
     }
 
+    pub fn receive_data_channel(
+        &self,
+        id: u32,
+        channel_id: u32,
+        message: &str,
+    ) -> Result<(), RtcError> {
+        self.with_connection(id, |connection| {
+            connection.receive_data_channel(channel_id, message)
+        })
+    }
+
+    pub fn take_data_channel_messages(
+        &self,
+        id: u32,
+        channel_id: u32,
+    ) -> Result<Vec<String>, RtcError> {
+        self.with_connection(id, |connection| {
+            connection.take_data_channel_messages(channel_id)
+        })
+    }
+
+    pub fn buffered_amount(&self, id: u32, channel_id: u32) -> Result<usize, RtcError> {
+        self.with_connection(id, |connection| connection.buffered_amount(channel_id))
+    }
+
+    pub fn channel_state(&self, id: u32, channel_id: u32) -> Result<String, RtcError> {
+        self.with_connection(id, |connection| connection.channel_state_json(channel_id))
+    }
+
     pub fn close_connection(&self, id: u32) -> bool {
         match self.lock().connections.get_mut(&id) {
             Some(connection) => {
@@ -774,6 +875,61 @@ impl RtcHub {
 
     pub fn stop_track(&self, id: u32) -> bool {
         self.lock().tracks.remove(&id).is_some()
+    }
+
+    pub fn set_track_enabled(&self, id: u32, enabled: bool) -> bool {
+        match self.lock().tracks.get_mut(&id) {
+            Some(track) => {
+                track.enabled = enabled;
+                true
+            }
+            None => false,
+        }
+    }
+
+    pub fn set_track_muted(&self, id: u32, muted: bool) -> bool {
+        match self.lock().tracks.get_mut(&id) {
+            Some(track) => {
+                track.muted = muted;
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// Produce a deterministic fake RGBA frame for a video capture track.
+    pub fn capture_frame(&self, track_id: u32, frame_index: u64) -> Result<CaptureFrame, RtcError> {
+        let track = self
+            .track(track_id)
+            .ok_or(RtcError::UnknownTrack(track_id))?;
+        if track.kind != TrackKind::Video {
+            return Err(RtcError::InvalidConstraint(
+                "audio capture track has no video frame".to_string(),
+            ));
+        }
+        let width = track.width.unwrap_or(640);
+        let height = track.height.unwrap_or(480);
+        if width == 0 || height == 0 || (width as usize).saturating_mul(height as usize) > MAX_CAPTURE_FRAME_PIXELS {
+            return Err(RtcError::InvalidConstraint(
+                "capture frame dimensions are out of range".to_string(),
+            ));
+        }
+        let mut pixels = Vec::with_capacity(width as usize * height as usize * 4);
+        for y in 0..height {
+            for x in 0..width {
+                let r = (x * 255 / width) as u8;
+                let g = (y * 255 / height) as u8;
+                let b = ((frame_index.wrapping_mul(17) + x as u64 + y as u64) & 0xff) as u8;
+                pixels.extend_from_slice(&[r, g, b, 255]);
+            }
+        }
+        Ok(CaptureFrame {
+            track_id,
+            width,
+            height,
+            frame_index,
+            pixels,
+        })
     }
 
     /// Register the `__jawn_rtc_*` host functions and evaluate
@@ -931,6 +1087,80 @@ impl RtcHub {
         )?;
         let hub = self.clone();
         runtime.define_host_function(
+            "__jawn_rtc_channel_state",
+            Box::new(move |args| {
+                let id = u32_arg(args.first(), "rtc connection id")?;
+                let channel = u32_arg(args.get(1), "data channel id")?;
+                let state = hub
+                    .channel_state(id, channel)
+                    .map_err(|error| JsError::new(error.to_string()))?;
+                Ok(JsValue::String(state))
+            }),
+        )?;
+        let hub = self.clone();
+        runtime.define_host_function(
+            "__jawn_rtc_receive_data",
+            Box::new(move |args| {
+                let id = u32_arg(args.first(), "rtc connection id")?;
+                let channel = u32_arg(args.get(1), "data channel id")?;
+                let message = string_arg(args.get(2), "data channel message")?;
+                hub.receive_data_channel(id, channel, &message)
+                    .map_err(|error| JsError::new(error.to_string()))?;
+                Ok(JsValue::Bool(true))
+            }),
+        )?;
+        let hub = self.clone();
+        runtime.define_host_function(
+            "__jawn_rtc_take_messages",
+            Box::new(move |args| {
+                let id = u32_arg(args.first(), "rtc connection id")?;
+                let channel = u32_arg(args.get(1), "data channel id")?;
+                let messages = hub
+                    .take_data_channel_messages(id, channel)
+                    .map_err(|error| JsError::new(error.to_string()))?;
+                Ok(JsValue::String(messages_json(&messages)))
+            }),
+        )?;
+        let hub = self.clone();
+        runtime.define_host_function(
+            "__jawn_rtc_capture_frame",
+            Box::new(move |args| {
+                let track = u32_arg(args.first(), "capture track id")?;
+                let frame_index = args
+                    .get(1)
+                    .and_then(JsValue::as_f64)
+                    .filter(|value| *value >= 0.0)
+                    .unwrap_or(0.0) as u64;
+                let frame = hub
+                    .capture_frame(track, frame_index)
+                    .map_err(|error| JsError::new(error.to_string()))?;
+                let data = crate::pins::base64_encode(&frame.pixels);
+                Ok(JsValue::String(format!(
+                    "{{\"trackId\":{},\"width\":{},\"height\":{},\"frame\":{},\"data\":\"{}\"}}",
+                    frame.track_id, frame.width, frame.height, frame.frame_index, data
+                )))
+            }),
+        )?;
+        let hub = self.clone();
+        runtime.define_host_function(
+            "__jawn_rtc_track_enabled",
+            Box::new(move |args| {
+                let id = u32_arg(args.first(), "capture track id")?;
+                let enabled = args.get(1).and_then(JsValue::as_bool).unwrap_or(true);
+                Ok(JsValue::Bool(hub.set_track_enabled(id, enabled)))
+            }),
+        )?;
+        let hub = self.clone();
+        runtime.define_host_function(
+            "__jawn_rtc_track_muted",
+            Box::new(move |args| {
+                let id = u32_arg(args.first(), "capture track id")?;
+                let muted = args.get(1).and_then(JsValue::as_bool).unwrap_or(false);
+                Ok(JsValue::Bool(hub.set_track_muted(id, muted)))
+            }),
+        )?;
+        let hub = self.clone();
+        runtime.define_host_function(
             "__jawn_rtc_stop_track",
             Box::new(move |args| {
                 let id = u32_arg(args.first(), "capture track id")?;
@@ -1056,10 +1286,30 @@ pub const JAWNOS_RTC_SHIM_JS: &str = r#"
         onopen: null,
         onclose: null,
         send: function (data) { __jawn_rtc_send_data(self._id, id, String(data)); },
+        receive: function (message) {
+          __jawn_rtc_receive_data(self._id, id, String(message));
+          return this.dispatchMessages();
+        },
+        dispatchMessages: function () {
+          var raw = JSON.parse(String(__jawn_rtc_take_messages(self._id, id)));
+          for (var i = 0; i < raw.length; i++) {
+            var event = { type: "message", data: raw[i], target: this, currentTarget: this };
+            if (typeof this.onmessage === "function") { this.onmessage.call(this, event); }
+            var list = (this._listeners.message || []).slice();
+            for (var j = 0; j < list.length; j++) { list[j].call(this, event); }
+          }
+          return raw.length;
+        },
+        state: function () {
+          return JSON.parse(String(__jawn_rtc_channel_state(self._id, id)));
+        },
         close: function () { this.readyState = "closed"; emit(this, "close", {}); },
         addEventListener: function (type, fn, options) { listen(this, type, fn, options); },
         removeEventListener: function (type, fn) { unlisten(this, type, fn); }
       };
+      Object.defineProperty(channel, "bufferedAmount", {
+        get: function () { return Number(this.state().bufferedAmount) || 0; }
+      });
       this._channels[id] = channel;
       return channel;
     },
@@ -1095,6 +1345,17 @@ pub const JAWNOS_RTC_SHIM_JS: &str = r#"
               height: Number(item.height) || undefined,
               frameRate: Number(item.frameRate) || undefined
             };
+          },
+          getFrame: function (frameIndex) {
+            return JSON.parse(String(__jawn_rtc_capture_frame(
+              item.id, Number(frameIndex) || 0
+            )));
+          },
+          setEnabled: function (value) {
+            if (__jawn_rtc_track_enabled(item.id, !!value)) { this.enabled = !!value; }
+          },
+          setMuted: function (value) {
+            if (__jawn_rtc_track_muted(item.id, !!value)) { this.muted = !!value; }
           }
         };
         out.push(track);
@@ -1181,6 +1442,18 @@ fn json_quote(text: &str) -> String {
         }
     }
     out.push('"');
+    out
+}
+
+fn messages_json(messages: &[String]) -> String {
+    let mut out = String::from("[");
+    for (index, message) in messages.iter().enumerate() {
+        if index > 0 {
+            out.push(',');
+        }
+        out.push_str(&json_quote(message));
+    }
+    out.push(']');
     out
 }
 
@@ -1462,6 +1735,139 @@ mod tests {
             .as_str()
             .unwrap()
             .contains("\"connectionState\":\"closed\""));
+    }
+
+    #[test]
+    fn rtc_data_channel_receive_queue_and_buffered_amount() {
+        let hub = RtcHub::new();
+        let caller = hub.create_connection();
+        let callee = hub.create_connection();
+        let offer = hub.create_offer(caller).unwrap();
+        let answer = answer_for(&hub, callee, &offer.sdp);
+        hub.set_remote_description(caller, DescriptionKind::Answer, &answer)
+            .unwrap();
+        let channel = hub.create_data_channel(caller, "control", true).unwrap();
+        hub.send_data_channel(caller, channel, "hi").unwrap();
+        hub.send_data_channel(caller, channel, "there").unwrap();
+        assert_eq!(hub.buffered_amount(caller, channel).unwrap(), 7);
+
+        hub.receive_data_channel(caller, channel, "one").unwrap();
+        hub.receive_data_channel(caller, channel, "two").unwrap();
+        assert_eq!(
+            hub.take_data_channel_messages(caller, channel).unwrap(),
+            vec!["one", "two"]
+        );
+        assert!(hub.take_data_channel_messages(caller, channel).unwrap().is_empty());
+        assert!(matches!(
+            hub.receive_data_channel(
+                caller,
+                channel,
+                &"x".repeat(MAX_DATA_CHANNEL_MESSAGE_BYTES + 1)
+            ),
+            Err(RtcError::MessageTooLarge(_))
+        ));
+        let state = hub.channel_state(caller, channel).unwrap();
+        assert!(state.contains("\"readyState\":\"open\""), "{state}");
+        assert!(state.contains("\"bufferedAmount\":7"), "{state}");
+
+        assert!(hub.close_connection(caller));
+        assert!(matches!(
+            hub.receive_data_channel(caller, channel, "late"),
+            Err(RtcError::InvalidState(_))
+        ));
+        assert!(matches!(
+            hub.take_data_channel_messages(caller, channel + 9),
+            Err(RtcError::UnknownDataChannel(_))
+        ));
+    }
+
+    #[test]
+    fn rtc_capture_frame_seam_produces_rgba_frames() {
+        let hub = RtcHub::new();
+        hub.allow_capture();
+        let tracks = hub
+            .get_user_media(&CaptureConstraints::default())
+            .unwrap();
+        let video = tracks.iter().find(|track| track.kind == TrackKind::Video).unwrap();
+        let audio = tracks.iter().find(|track| track.kind == TrackKind::Audio).unwrap();
+        let frame = hub.capture_frame(video.id, 0).unwrap();
+        assert_eq!((frame.width, frame.height), (640, 480));
+        assert_eq!(frame.pixels.len(), 640 * 480 * 4);
+        assert_eq!(&frame.pixels[0..4], &[0, 0, 0, 255]);
+        assert_eq!(frame.pixels[3], 255);
+        assert_eq!(&frame.pixels[4..8], &[0, 0, 1, 255]);
+        assert!(matches!(
+            hub.capture_frame(audio.id, 0),
+            Err(RtcError::InvalidConstraint(_))
+        ));
+        assert!(matches!(
+            hub.capture_frame(999, 0),
+            Err(RtcError::UnknownTrack(999))
+        ));
+        assert!(hub.set_track_enabled(video.id, false));
+        assert!(hub.set_track_muted(video.id, true));
+        let track = hub.track(video.id).unwrap();
+        assert!(!track.enabled);
+        assert!(track.muted);
+        assert!(!hub.set_track_enabled(999, true));
+        assert!(!hub.set_track_muted(999, true));
+
+        let small = hub
+            .get_user_media(&CaptureConstraints::video_only(2, 2, 30))
+            .unwrap();
+        let small = small[0].id;
+        let first = hub.capture_frame(small, 0).unwrap();
+        assert_eq!(first.pixels.len(), 16);
+        assert_eq!(&first.pixels[0..4], &[0, 0, 0, 255]);
+        assert_eq!(&first.pixels[4..8], &[127, 0, 1, 255]);
+        let second = hub.capture_frame(small, 1).unwrap();
+        assert_eq!(&second.pixels[0..4], &[0, 0, 17, 255]);
+        assert_ne!(first.pixels, second.pixels);
+    }
+
+    #[test]
+    fn rtc_data_and_capture_frame_host_functions_cross_the_seam() {
+        let hub = RtcHub::new();
+        hub.allow_capture();
+        let mut runtime = RecordingRuntime::new();
+        hub.install_host_functions(&mut runtime).unwrap();
+        let shim = runtime
+            .evals
+            .iter()
+            .find(|script| script.contains("dispatchMessages"))
+            .expect("the data-channel shim is installed");
+        assert!(shim.contains("getFrame"));
+        assert!(shim.contains("bufferedAmount"));
+        let tracks = hub
+            .get_user_media(&CaptureConstraints::video_only(2, 2, 30))
+            .unwrap();
+        let track = tracks[0].id;
+        let json = runtime
+            .call_global(
+                "__jawn_rtc_capture_frame",
+                &[(track as f64).into(), 1.0.into()],
+            )
+            .unwrap();
+        let json = json.as_str().unwrap();
+        assert!(json.contains("\"width\":2"), "{json}");
+        assert!(json.contains("\"frame\":1"), "{json}");
+        let expected = crate::pins::base64_encode(&hub.capture_frame(track, 1).unwrap().pixels);
+        assert!(json.contains(&format!("\"data\":\"{expected}\"")), "{json}");
+        assert_eq!(
+            runtime
+                .call_global("__jawn_rtc_track_enabled", &[(track as f64).into(), false.into()])
+                .unwrap(),
+            JsValue::Bool(true)
+        );
+        assert_eq!(
+            runtime
+                .call_global("__jawn_rtc_track_muted", &[(track as f64).into(), true.into()])
+                .unwrap(),
+            JsValue::Bool(true)
+        );
+        assert!(!runtime
+            .call_global("__jawn_rtc_capture_frame", &[999.0.into(), 0.0.into()])
+            .is_ok());
     }
 
     #[test]

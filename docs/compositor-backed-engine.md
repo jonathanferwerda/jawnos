@@ -3308,3 +3308,65 @@ compiled for Android.
   the complete CSS named colour table (including `rebeccapurple` and both
   gray/grey spellings). Tests: `parses_hsl_and_full_named_colors` and
   `t/2143-jawn-web-five-slices-4.t`.
+### A7 five slices landed 2026-12-24
+
+- **A7 image decode landed 2026-12-24:** `src/image_decode.rs` adds a
+  dependency-free `ImageFormat`/`decode_image`/`decode_data_url` path: PNG
+  (8-bit grayscale/RGB/palette/gray-alpha/RGBA, non-interlaced) with its own
+  stored/fixed/dynamic Huffman inflater, the five row filters, palette/tRNS
+  and Adler-32 check, plus uncompressed 24/32-bit BMP; dimensions and decoded
+  pixels are capped (`MAX_IMAGE_DIMENSION`, `MAX_IMAGE_PIXELS`) and
+  `data:image/...;base64,...` URLs decode into `jawn-ui::ImageData`. Tests:
+  `png_decodes_rgba_with_sub_and_up_filters`,
+  `png_decodes_palette_and_paeth_rows`,
+  `png_decodes_fixed_huffman_deflate_stream`,
+  `bmp_decodes_bottom_up_and_top_down_24_bit`,
+  `data_url_decodes_png_and_rejects_bad_input`,
+  `image_dimension_and_corrupt_stream_caps_are_enforced` and
+  `t/2138-jawn-web-a7-five-slices.t`.
+- **A7 WebGL shim core landed 2026-12-24:** `src/webgl.rs` adds
+  `WebGlHub`/`WebGlContext` with shader/program objects (attribute and uniform
+  locations parsed from source), vertex buffers/attributes, a colour uniform,
+  `clear`/`clearColor`/`viewport`/`enable`/`disable`, `readPixels`, and a
+  software `drawArrays` triangle rasterizer (`TRIANGLES`/`TRIANGLE_STRIP`/
+  `TRIANGLE_FAN`, interpolated colour attributes) into the shared `Canvas`
+  pixels; `scene_node`/`present` reuse the Canvas 2D scene path. Host
+  functions `__jawn_webgl_*` and `JAWNOS_WEBGL_SHIM_JS` expose the context,
+  install `WebGLRenderingContext` and let canvas `getContext("webgl")` answer
+  the non-DOS 3D previews; `Page` owns `webgl` and installs it in the script
+  runners. Tests: `webgl_context_clears_and_rasterizes_a_triangle`,
+  `webgl_shader_program_buffers_and_errors`,
+  `webgl_host_functions_and_shim_cross_the_seam` and
+  `t/2138-jawn-web-a7-five-slices.t`.
+- **A7 WebAudio filter and delay nodes landed 2026-12-24:** `src/audio.rs`
+  adds `FilterKind` (`lowpass`/`highpass`/`bandpass`), a direct-form-II
+  transposed `BiquadFilter` node and a bounded fractional `Delay` node with
+  `create_biquad_filter`/`create_delay` and type/frequency/Q/delay-time
+  setters; host functions `__jawn_audio_create_filter`/
+  `__jawn_audio_filter_*`/`__jawn_audio_create_delay`/`__jawn_audio_delay_time`
+  and the `jawnosWebAudio` shim (`createBiquadFilter`, `createDelay`) expose
+  them. Tests: `audio_biquad_filter_shapes_low_and_high_frequencies`,
+  `audio_delay_node_shifts_samples_and_clamps_time`,
+  `audio_filter_and_delay_host_functions_cross_the_seam` and
+  `t/2138-jawn-web-a7-five-slices.t`.
+- **A7 media text tracks landed 2026-12-24:** `src/media.rs` adds
+  `TextTrackKind`/`TextTrackMode`/`TextTrackCue`/`TextTrack` to
+  `MediaElement` with `add_text_track`, `add_cue`, `set_text_track_mode`,
+  `remove_cue` and `active_cues` (disabled tracks excluded, time-window
+  match), host functions `__jawn_media_add_track`/`add_cue`/`track_mode`/
+  `active_cues`/`tracks`, and `addTextTrack`/`activeTextCues` in the media
+  shim. Tests: `media_text_tracks_and_cues_activate_by_time`,
+  `media_text_track_host_functions_cross_the_seam` and
+  `t/2138-jawn-web-a7-five-slices.t`.
+- **A7 RTC data-channel inbox and capture frames landed 2026-12-24:**
+  `src/rtc.rs` adds a per-channel receive queue (`receive_data_channel`,
+  `take_data_channel_messages`, `buffered_amount`, `channel_state`), a
+  deterministic `CaptureFrame` RGBA seam for video tracks (`capture_frame`,
+  `MAX_CAPTURE_FRAME_PIXELS`) and track enabled/muted setters; host functions
+  `__jawn_rtc_receive_data`/`take_messages`/`channel_state`/
+  `capture_frame`/`track_enabled`/`track_muted` and shim
+  `dispatchMessages`/`getFrame`/`bufferedAmount` expose them. Tests:
+  `rtc_data_channel_receive_queue_and_buffered_amount`,
+  `rtc_capture_frame_seam_produces_rgba_frames`,
+  `rtc_data_and_capture_frame_host_functions_cross_the_seam` and
+  `t/2138-jawn-web-a7-five-slices.t`.

@@ -1489,3 +1489,34 @@ and `src/layout_api.rs` reports `clip`. Tests: the crate's `parses_overflow`,
   the complete CSS named colour table (including `rebeccapurple` and both
   gray/grey spellings). Tests: `parses_hsl_and_full_named_colors` and
   `t/2143-jawn-web-five-slices-4.t`.
+## 26. A7 five slices landed 2026-12-24
+
+- **A7 image decode landed 2026-12-24:** `image_decode.rs` decodes PNG
+  (8-bit, non-interlaced, stored/fixed/dynamic Huffman inflate, five row
+  filters, palette/tRNS, Adler-32) and uncompressed 24/32-bit BMP into
+  `jawn-ui::ImageData`, including `data:image/...;base64,...` URLs, with
+  dimension/pixel caps; `lib.rs` declares the module. Tests: crate
+  `image_decode` tests and `t/2138-jawn-web-a7-five-slices.t`.
+- **A7 WebGL shim core landed 2026-12-24:** `webgl.rs` adds
+  `WebGlHub`/`WebGlContext` (shaders, programs, buffers, attributes,
+  uniforms, clear/viewport, `readPixels`, software `drawArrays` rasterizing
+  into `Canvas`, scene presentation), `__jawn_webgl_*` host functions and
+  `JAWNOS_WEBGL_SHIM_JS` (`WebGLRenderingContext`); `Page.webgl` installs in
+  the runners. Tests: crate `webgl` tests and
+  `t/2138-jawn-web-a7-five-slices.t`.
+- **A7 WebAudio filter and delay nodes landed 2026-12-24:** `audio.rs` adds
+  biquad lowpass/highpass/bandpass filters and a bounded fractional delay
+  node with host functions and `createBiquadFilter`/`createDelay` shim
+  methods. Tests: crate `audio` tests and
+  `t/2138-jawn-web-a7-five-slices.t`.
+- **A7 media text tracks landed 2026-12-24:** `media.rs` adds
+  `TextTrack`/`TextTrackCue`/`TextTrackKind`/`TextTrackMode`, cue add/remove,
+  mode switching and time-window `active_cues`, host functions and
+  `addTextTrack`/`activeTextCues` shim support. Tests: crate `media` tests and
+  `t/2138-jawn-web-a7-five-slices.t`.
+- **A7 RTC data-channel inbox and capture frames landed 2026-12-24:**
+  `rtc.rs` adds receive queues, `take_data_channel_messages`,
+  `buffered_amount`, channel state, deterministic RGBA `capture_frame` for
+  video tracks and track enabled/muted setters, with host functions and shim
+  `dispatchMessages`/`getFrame`. Tests: crate `rtc` tests and
+  `t/2138-jawn-web-a7-five-slices.t`.

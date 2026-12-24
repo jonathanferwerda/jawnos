@@ -70,6 +70,7 @@ impl MediaEvent {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum MediaError {
+    UnknownTextTrack(u32),
     NotLoaded,
     Failed(String),
 }
@@ -77,6 +78,7 @@ pub enum MediaError {
 impl fmt::Display for MediaError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            MediaError::UnknownTextTrack(track) => write!(f, "unknown text track {track}"),
             MediaError::NotLoaded => f.write_str("media element has no loaded source"),
             MediaError::Failed(message) => write!(f, "media element failed: {message}"),
         }
@@ -128,6 +130,86 @@ impl MediaSink for RecordingSink {
     }
 }
 
+/// `<track>` kind for a media text track.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TextTrackKind {
+    Subtitles,
+    Captions,
+    Descriptions,
+    Chapters,
+    Metadata,
+}
+
+impl TextTrackKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            TextTrackKind::Subtitles => "subtitles",
+            TextTrackKind::Captions => "captions",
+            TextTrackKind::Descriptions => "descriptions",
+            TextTrackKind::Chapters => "chapters",
+            TextTrackKind::Metadata => "metadata",
+        }
+    }
+
+    fn parse(name: &str) -> Option<TextTrackKind> {
+        Some(match name.trim().to_ascii_lowercase().as_str() {
+            "subtitles" | "subtitle" => TextTrackKind::Subtitles,
+            "captions" => TextTrackKind::Captions,
+            "descriptions" => TextTrackKind::Descriptions,
+            "chapters" => TextTrackKind::Chapters,
+            "metadata" => TextTrackKind::Metadata,
+            _ => return None,
+        })
+    }
+}
+
+/// Visibility mode for a media text track.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TextTrackMode {
+    Disabled,
+    Hidden,
+    Showing,
+}
+
+impl TextTrackMode {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            TextTrackMode::Disabled => "disabled",
+            TextTrackMode::Hidden => "hidden",
+            TextTrackMode::Showing => "showing",
+        }
+    }
+
+    fn parse(name: &str) -> Option<TextTrackMode> {
+        Some(match name.trim().to_ascii_lowercase().as_str() {
+            "disabled" => TextTrackMode::Disabled,
+            "hidden" => TextTrackMode::Hidden,
+            "showing" => TextTrackMode::Showing,
+            _ => return None,
+        })
+    }
+}
+
+/// One timed cue in a media text track (millisecond times).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TextTrackCue {
+    pub id: u32,
+    pub start_ms: u64,
+    pub end_ms: u64,
+    pub text: String,
+}
+
+/// A `<track>`-style subtitle/caption/metadata track.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TextTrack {
+    pub id: u32,
+    pub kind: TextTrackKind,
+    pub label: String,
+    pub language: String,
+    pub mode: TextTrackMode,
+    pub cues: Vec<TextTrackCue>,
+}
+
 /// One `<audio>`/`<video>` element's playback state.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MediaElement {
@@ -144,6 +226,9 @@ pub struct MediaElement {
     /// Playback rate in hundredths (`100` = 1.0, clamped to `25..=400`).
     pub playback_rate: i32,
     pub error: Option<String>,
+    pub text_tracks: Vec<TextTrack>,
+    next_text_track: u32,
+    next_cue: u32,
 }
 
 impl MediaElement {
@@ -160,6 +245,9 @@ impl MediaElement {
             muted: false,
             playback_rate: 100,
             error: None,
+            text_tracks: Vec::new(),
+            next_text_track: 1,
+            next_cue: 1,
         }
     }
 
@@ -260,6 +348,101 @@ impl MediaElement {
         }
         self.playback_rate = clamped;
         vec![MediaEvent::RateChange]
+    }
+
+    /// Add a text track and return its id.
+    pub fn add_text_track(
+        &mut self,
+        kind: TextTrackKind,
+        label: &str,
+        language: &str,
+    ) -> u32 {
+        let id = self.next_text_track.max(1);
+        self.next_text_track = id.wrapping_add(1).max(1);
+        self.text_tracks.push(TextTrack {
+            id,
+            kind,
+            label: label.to_string(),
+            language: language.to_string(),
+            mode: TextTrackMode::Showing,
+            cues: Vec::new(),
+        });
+        id
+    }
+
+    /// Add a timed cue to a track and return the cue id.
+    pub fn add_cue(
+        &mut self,
+        track_id: u32,
+        start_ms: u64,
+        end_ms: u64,
+        text: &str,
+    ) -> Result<u32, MediaError> {
+        if end_ms < start_ms {
+            return Err(MediaError::Failed(
+                "cue end precedes start".to_string(),
+            ));
+        }
+        if text.trim().is_empty() {
+            return Err(MediaError::Failed("cue text is empty".to_string()));
+        }
+        let track = self
+            .text_tracks
+            .iter_mut()
+            .find(|track| track.id == track_id)
+            .ok_or(MediaError::UnknownTextTrack(track_id))?;
+        let id = self.next_cue.max(1);
+        self.next_cue = id.wrapping_add(1).max(1);
+        track.cues.push(TextTrackCue {
+            id,
+            start_ms,
+            end_ms,
+            text: text.to_string(),
+        });
+        Ok(id)
+    }
+
+    pub fn set_text_track_mode(&mut self, track_id: u32, mode: TextTrackMode) -> bool {
+        match self.text_tracks.iter_mut().find(|track| track.id == track_id) {
+            Some(track) => {
+                track.mode = mode;
+                true
+            }
+            None => false,
+        }
+    }
+
+    pub fn remove_cue(&mut self, track_id: u32, cue_id: u32) -> bool {
+        match self.text_tracks.iter_mut().find(|track| track.id == track_id) {
+            Some(track) => {
+                let before = track.cues.len();
+                track.cues.retain(|cue| cue.id != cue_id);
+                track.cues.len() < before
+            }
+            None => false,
+        }
+    }
+
+    /// Cues active at `time_ms` in one track, or every track when `track_id`
+    /// is `None`; disabled tracks contribute no cues.
+    pub fn active_cues(&self, track_id: Option<u32>, time_ms: u64) -> Vec<TextTrackCue> {
+        let mut out = Vec::new();
+        for track in &self.text_tracks {
+            if track.mode == TextTrackMode::Disabled {
+                continue;
+            }
+            if let Some(wanted) = track_id {
+                if track.id != wanted {
+                    continue;
+                }
+            }
+            for cue in &track.cues {
+                if cue.start_ms <= time_ms && time_ms < cue.end_ms {
+                    out.push(cue.clone());
+                }
+            }
+        }
+        out
     }
 
     /// The frame this element would hand to the media device sink.
@@ -384,6 +567,58 @@ impl MediaHub {
 
     pub fn remove(&self, id: u32) -> bool {
         self.lock().elements.remove(&id).is_some()
+    }
+
+    /// Add a `<track>`-style text track to an element's text tracks.
+    pub fn add_text_track(
+        &self,
+        id: u32,
+        kind: &str,
+        label: &str,
+        language: &str,
+    ) -> Result<u32, MediaError> {
+        let kind = TextTrackKind::parse(kind).ok_or_else(|| {
+            MediaError::Failed(format!("unknown text track kind {kind:?}"))
+        })?;
+        self.with_element(id, |element| element.add_text_track(kind, label, language))
+    }
+
+    pub fn add_cue(
+        &self,
+        id: u32,
+        track_id: u32,
+        start_ms: u64,
+        end_ms: u64,
+        text: &str,
+    ) -> Result<u32, MediaError> {
+        self.with_element(id, |element| {
+            element.add_cue(track_id, start_ms, end_ms, text)
+        })?
+    }
+
+    pub fn set_text_track_mode(
+        &self,
+        id: u32,
+        track_id: u32,
+        mode: &str,
+    ) -> Result<bool, MediaError> {
+        let mode = TextTrackMode::parse(mode).ok_or_else(|| {
+            MediaError::Failed(format!("unknown text track mode {mode:?}"))
+        })?;
+        self.with_element(id, |element| element.set_text_track_mode(track_id, mode))
+    }
+
+    pub fn active_cues(
+        &self,
+        id: u32,
+        track_id: Option<u32>,
+        time_ms: u64,
+    ) -> Result<Vec<TextTrackCue>, MediaError> {
+        self.with_element(id, |element| element.active_cues(track_id, time_ms))
+    }
+
+    pub fn text_tracks(&self, id: u32) -> Result<Vec<TextTrack>, MediaError> {
+        self.with_element(id, |element| element.text_tracks.clone())
     }
 
     /// Hand one element's current frame to the host media device sink.
@@ -610,6 +845,73 @@ impl MediaHub {
                 Ok(JsValue::Bool(hub.remove(id)))
             }),
         )?;
+        let hub = self.clone();
+        runtime.define_host_function(
+            "__jawn_media_add_track",
+            Box::new(move |args| {
+                let id = id_arg(args.first())?;
+                let kind = string_arg(args.get(1), "text track kind")?;
+                let label = string_arg(args.get(2), "text track label")?;
+                let language = string_arg(args.get(3), "text track language")?;
+                let track = hub
+                    .add_text_track(id, &kind, &label, &language)
+                    .map_err(|error| JsError::new(error.to_string()))?;
+                Ok(JsValue::Number(track as f64))
+            }),
+        )?;
+        let hub = self.clone();
+        runtime.define_host_function(
+            "__jawn_media_add_cue",
+            Box::new(move |args| {
+                let id = id_arg(args.first())?;
+                let track = id_arg(args.get(1))?;
+                let start = number_arg(args.get(2), "cue start")?.max(0.0) as u64;
+                let end = number_arg(args.get(3), "cue end")?.max(0.0) as u64;
+                let text = string_arg(args.get(4), "cue text")?;
+                let cue = hub
+                    .add_cue(id, track, start, end, &text)
+                    .map_err(|error| JsError::new(error.to_string()))?;
+                Ok(JsValue::Number(cue as f64))
+            }),
+        )?;
+        let hub = self.clone();
+        runtime.define_host_function(
+            "__jawn_media_track_mode",
+            Box::new(move |args| {
+                let id = id_arg(args.first())?;
+                let track = id_arg(args.get(1))?;
+                let mode = string_arg(args.get(2), "text track mode")?;
+                let changed = hub
+                    .set_text_track_mode(id, track, &mode)
+                    .map_err(|error| JsError::new(error.to_string()))?;
+                Ok(JsValue::Bool(changed))
+            }),
+        )?;
+        let hub = self.clone();
+        runtime.define_host_function(
+            "__jawn_media_active_cues",
+            Box::new(move |args| {
+                let id = id_arg(args.first())?;
+                let track = id_arg(args.get(1))?;
+                let time = number_arg(args.get(2), "cue time")?.max(0.0) as u64;
+                let track_id = if track == 0 { None } else { Some(track) };
+                let cues = hub
+                    .active_cues(id, track_id, time)
+                    .map_err(|error| JsError::new(error.to_string()))?;
+                Ok(JsValue::String(cues_json(&cues)))
+            }),
+        )?;
+        let hub = self.clone();
+        runtime.define_host_function(
+            "__jawn_media_tracks",
+            Box::new(move |args| {
+                let id = id_arg(args.first())?;
+                let tracks = hub
+                    .text_tracks(id)
+                    .map_err(|error| JsError::new(error.to_string()))?;
+                Ok(JsValue::String(tracks_json(&tracks)))
+            }),
+        )?;
         runtime.eval(JAWNOS_MEDIA_SHIM_JS)?;
         Ok(())
     }
@@ -709,6 +1011,77 @@ pub const JAWNOS_MEDIA_SHIM_JS: &str = r#"
           fire(this, __jawn_media_set_rate(this._id, Math.round(Number(value) * 100)));
         }
       });
+      element.textTracks = [];
+      element.addTextTrack = function (kind, label, language) {
+        var element = this;
+        var kindName = String(kind === undefined ? "subtitles" : kind);
+        var trackId = Number(__jawn_media_add_track(
+          element._id, kindName, String(label === undefined ? "" : label),
+          String(language === undefined ? "" : language)
+        ));
+        var track = {
+          _id: trackId,
+          kind: kindName,
+          label: String(label === undefined ? "" : label),
+          language: String(language === undefined ? "" : language),
+          cues: [],
+          _listeners: {},
+          oncuechange: null,
+          addCue: function (startTime, endTime, text) {
+            var startMs = Math.round(Number(startTime) * 1000);
+            var endMs = Math.round(Number(endTime) * 1000);
+            var textValue = String(text === undefined ? "" : text);
+            var cueId = Number(__jawn_media_add_cue(
+              element._id, trackId, startMs, endMs, textValue
+            ));
+            var cue = {
+              id: cueId,
+              startTime: Number(startTime),
+              endTime: Number(endTime),
+              text: textValue
+            };
+            this.cues.push(cue);
+            var event = { type: "cuechange", target: track, currentTarget: track,
+              track: track };
+            if (typeof track.oncuechange === "function") {
+              track.oncuechange.call(track, event);
+            }
+            var list = track._listeners.cuechange || [];
+            for (var i = 0; i < list.length; i++) { list[i].call(track, event); }
+            return cue;
+          },
+          activeCuesAt: function (timeMs) {
+            return JSON.parse(String(__jawn_media_active_cues(
+              element._id, trackId, Number(timeMs) || 0
+            )));
+          },
+          setMode: function (mode) {
+            var name = String(mode);
+            if (__jawn_media_track_mode(element._id, trackId, name)) {
+              this._mode = name;
+              var event = { type: "change", target: this, currentTarget: this };
+              var list = this._listeners.change || [];
+              if (typeof this.onchange === "function") { this.onchange.call(this, event); }
+              for (var i = 0; i < list.length; i++) { list[i].call(this, event); }
+            }
+          },
+          addEventListener: function (type, fn) {
+            if (!this._listeners[type]) { this._listeners[type] = []; }
+            this._listeners[type].push(fn);
+          }
+        };
+        Object.defineProperty(track, "mode", {
+          get: function () { return this._mode === undefined ? "showing" : this._mode; },
+          set: function (value) { this.setMode(String(value)); }
+        });
+        element.textTracks.push(track);
+        return track;
+      };
+      element.activeTextCues = function (timeMs) {
+        return JSON.parse(String(__jawn_media_active_cues(
+          this._id, 0, Number(timeMs) || 0
+        )));
+      };
       return element;
     }
   };
@@ -753,6 +1126,44 @@ fn json_quote(text: &str) -> String {
         }
     }
     out.push('"');
+    out
+}
+
+fn cues_json(cues: &[TextTrackCue]) -> String {
+    let mut out = String::from("[");
+    for (index, cue) in cues.iter().enumerate() {
+        if index > 0 {
+            out.push(',');
+        }
+        out.push_str(&format!(
+            "{{\"id\":{},\"startTime\":{:.3},\"endTime\":{:.3},\"text\":{}}}",
+            cue.id,
+            cue.start_ms as f64 / 1000.0,
+            cue.end_ms as f64 / 1000.0,
+            json_quote(&cue.text)
+        ));
+    }
+    out.push(']');
+    out
+}
+
+fn tracks_json(tracks: &[TextTrack]) -> String {
+    let mut out = String::from("[");
+    for (index, track) in tracks.iter().enumerate() {
+        if index > 0 {
+            out.push(',');
+        }
+        out.push_str(&format!(
+            "{{\"id\":{},\"kind\":\"{}\",\"label\":{},\"language\":{},\"mode\":\"{}\",\"cues\":{}}}",
+            track.id,
+            track.kind.as_str(),
+            json_quote(&track.label),
+            json_quote(&track.language),
+            track.mode.as_str(),
+            track.cues.len()
+        ));
+    }
+    out.push(']');
     out
 }
 
@@ -995,6 +1406,147 @@ mod tests {
         );
         assert!(runtime
             .call_global("__jawn_media_play", &[id.into()])
+            .is_err());
+    }
+
+    #[test]
+    fn media_text_tracks_and_cues_activate_by_time() {
+        let mut element = MediaElement::new(MediaKind::Video);
+        element.load("/clip.mp4", 5000);
+        let captions = element.add_text_track(TextTrackKind::Captions, "English", "en");
+        let chapters = element.add_text_track(TextTrackKind::Chapters, "Chapters", "en");
+        let hello = element.add_cue(captions, 0, 1000, "Hello").unwrap();
+        element.add_cue(captions, 500, 1500, "World").unwrap();
+        let chapter = element.add_cue(chapters, 0, 2000, "Opening").unwrap();
+        assert!(element
+            .add_cue(999, 0, 1000, "missing")
+            .is_err());
+        assert!(element.add_cue(captions, 2000, 1000, "backwards").is_err());
+        assert!(element.add_cue(captions, 0, 1000, "  ").is_err());
+
+        let at_start = element.active_cues(None, 0);
+        assert_eq!(at_start.len(), 2, "captions plus chapters at t=0");
+        assert!(at_start.iter().any(|cue| cue.text == "Hello"));
+        assert!(at_start.iter().any(|cue| cue.text == "Opening"));
+
+        let middle = element.active_cues(None, 600);
+        assert!(middle.iter().any(|cue| cue.text == "Hello"));
+        assert!(middle.iter().any(|cue| cue.text == "World"));
+
+        let only_track = element.active_cues(Some(captions), 1200);
+        assert_eq!(only_track.len(), 1);
+        assert_eq!(only_track[0].text, "World");
+        assert!(element.active_cues(None, 2500).is_empty());
+
+        assert!(element.set_text_track_mode(captions, TextTrackMode::Disabled));
+        assert!(element.active_cues(Some(captions), 600).is_empty());
+        assert!(!element.set_text_track_mode(999, TextTrackMode::Hidden));
+        assert!(element.set_text_track_mode(captions, TextTrackMode::Hidden));
+        assert_eq!(element.active_cues(Some(captions), 600).len(), 2);
+
+        assert!(element.remove_cue(captions, hello));
+        assert!(!element.remove_cue(captions, hello));
+        let remaining = element.active_cues(Some(captions), 600);
+        assert_eq!(remaining.len(), 1);
+        assert_eq!(remaining[0].text, "World");
+        assert!(element.remove_cue(chapters, chapter));
+        assert!(element.active_cues(None, 100).is_empty());
+    }
+
+    #[test]
+    fn media_text_track_host_functions_cross_the_seam() {
+        let hub = MediaHub::new();
+        let mut runtime = RecordingRuntime::new();
+        hub.install_host_functions(&mut runtime).unwrap();
+        let shim = runtime
+            .evals
+            .iter()
+            .find(|script| script.contains("addTextTrack"))
+            .expect("the text-track shim is installed");
+        assert!(shim.contains("activeTextCues"));
+        let id = runtime
+            .call_global("__jawn_media_create", &["video".into()])
+            .unwrap()
+            .as_f64()
+            .unwrap();
+        runtime
+            .call_global(
+                "__jawn_media_load",
+                &[id.into(), "/clip.mp4".into(), 5000.0.into()],
+            )
+            .unwrap();
+        let track = runtime
+            .call_global(
+                "__jawn_media_add_track",
+                &[
+                    id.into(),
+                    "captions".into(),
+                    "English".into(),
+                    "en".into(),
+                ],
+            )
+            .unwrap()
+            .as_f64()
+            .unwrap();
+        let cue = runtime
+            .call_global(
+                "__jawn_media_add_cue",
+                &[
+                    id.into(),
+                    track.into(),
+                    1000.0.into(),
+                    2000.0.into(),
+                    "Hello".into(),
+                ],
+            )
+            .unwrap();
+        assert!(cue.as_f64().unwrap() > 0.0);
+        assert_eq!(
+            runtime
+                .call_global(
+                    "__jawn_media_active_cues",
+                    &[id.into(), 0.0.into(), 1500.0.into()]
+                )
+                .unwrap(),
+            JsValue::String(
+                "[{\"id\":1,\"startTime\":1.000,\"endTime\":2.000,\"text\":\"Hello\"}]".into()
+            )
+        );
+        assert_eq!(
+            runtime
+                .call_global(
+                    "__jawn_media_active_cues",
+                    &[id.into(), track.into(), 500.0.into()]
+                )
+                .unwrap(),
+            JsValue::String("[]".into())
+        );
+        assert_eq!(
+            runtime
+                .call_global(
+                    "__jawn_media_track_mode",
+                    &[id.into(), track.into(), "disabled".into()]
+                )
+                .unwrap(),
+            JsValue::Bool(true)
+        );
+        assert_eq!(
+            runtime
+                .call_global(
+                    "__jawn_media_active_cues",
+                    &[id.into(), 0.0.into(), 1500.0.into()]
+                )
+                .unwrap(),
+            JsValue::String("[]".into())
+        );
+        let tracks = runtime
+            .call_global("__jawn_media_tracks", &[id.into()])
+            .unwrap();
+        let tracks = tracks.as_str().unwrap();
+        assert!(tracks.contains("\"kind\":\"captions\""), "{tracks}");
+        assert!(tracks.contains("\"mode\":\"disabled\""), "{tracks}");
+        assert!(runtime
+            .call_global("__jawn_media_add_track", &[id.into(), "bogus".into(), "".into(), "".into()])
             .is_err());
     }
 

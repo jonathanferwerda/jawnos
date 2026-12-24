@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-24
 
+- v0.1.7199 - engine: jawn-web A7 five slices (image decode, WebGL shim, audio filter/delay, media text tracks, RTC capture frames)
 - v0.1.7198 - engine: jawn-web five slices (jawnjs switch, jawnjs for-in/of, canvas text, web encodings, CSS hsl/named colours)
 - v0.1.7197 - engine: jawn-web A4 next five slices (module namespace re-export, noscript raw text, pointer/touch/wheel/IME bridge, storage eviction, DOM host re-entrancy guard)
 - v0.1.7196 - engine: jawn-web A6 fifth five slices (navigation switch, surface/input frames, child health, sandbox bridge, update manifests)

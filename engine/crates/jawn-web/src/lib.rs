@@ -42,6 +42,7 @@ mod events;
 mod forms;
 mod hardening;
 mod html;
+mod image_decode;
 mod indexeddb;
 mod ipc;
 mod layout;
@@ -77,6 +78,7 @@ mod timers;
 mod trust;
 mod update;
 mod webauthn;
+mod webgl;
 mod watchdog;
 mod websocket;
 mod xhr;
@@ -93,7 +95,7 @@ pub use csp::ContentSecurityPolicy;
 pub use clipboard::{Clipboard, ClipboardError, JAWNOS_CLIPBOARD_SHIM_JS};
 pub use accessibility::{build_accessibility_tree, AccessibilityNode, Role};
 pub use audio::{
-    AudioContext, AudioError, AudioSink, RecordingAudioSink, RenderedAudio, Waveform,
+    AudioContext, AudioError, AudioSink, FilterKind, RecordingAudioSink, RenderedAudio, Waveform,
     JAWNOS_WEB_AUDIO_SHIM_JS,
 };
 pub use dom_bindings::{forward_event_to_js, DOM_SHIM_JS};
@@ -127,6 +129,7 @@ pub use hardening::{
 pub use html::{
     count_nodes, parse_with_limit, truncate_document, Document, Element, Node, DEFAULT_MAX_NODES,
 };
+pub use image_decode::{decode_data_url, decode_image, ImageFormat};
 pub use indexeddb::{IndexedDb, IndexedDbError, StoreOptions, INDEXEDDB_SHIM_JS};
 pub use content_process::{
     parse_content_process_args, run_content_process_stdio, ChildStdio, ContentProcessConfig,
@@ -135,7 +138,8 @@ pub use content_process::{
 pub use ipc::{IpcChannel, IpcError, IpcMessage, IPC_PROTOCOL_VERSION, MAX_IPC_LINE_BYTES};
 pub use layout::{document_height, layout_element_boxes, render_frame, render_scene, ElementBox};
 pub use media::{
-    MediaElement, MediaError, MediaEvent, MediaHub, MediaKind, MediaState, JAWNOS_MEDIA_SHIM_JS,
+    MediaElement, MediaError, MediaEvent, MediaHub, MediaKind, MediaState, TextTrack,
+    TextTrackCue, TextTrackKind, TextTrackMode, JAWNOS_MEDIA_SHIM_JS,
 };
 pub use modules::{
     run_entry_module, static_imports, transform_module, ModuleFailure, ModuleReport,
@@ -179,14 +183,16 @@ pub use rejections::{
     MAX_REJECTION_ENTRIES, MAX_REJECTION_REASON_BYTES, MICROTASK_SHIM_JS,
 };
 pub use rtc::{
-    CaptureConstraints, CaptureKind, CaptureTrack, ConnectionState, DataChannelState,
+    CaptureConstraints, CaptureFrame, CaptureKind, CaptureTrack, ConnectionState, DataChannelState,
     DescriptionKind, IceCandidate, IceState, RtcConnection, RtcDataChannel, RtcError, RtcHub,
     SessionDescription, SignalingState, TrackKind, JAWNOS_RTC_SHIM_JS,
+    MAX_CAPTURE_FRAME_PIXELS,
 };
 pub use encoding::{
     atob, base64_decode, base64_encode, btoa, text_decode, text_encode, EncodingError,
     ENCODING_SHIM_JS,
 };
+pub use webgl::{WebGlContext, WebGlError, WebGlHub, JAWNOS_WEBGL_SHIM_JS};
 pub use url_api::{
     percent_decode_component, percent_encode_component, Url, UrlError, UrlSearchParams,
     JAWNOS_URL_SHIM_JS,
@@ -277,6 +283,7 @@ pub struct Page {
     pub media: MediaHub,
     pub audio: AudioContext,
     pub canvases: CanvasHub,
+    pub webgl: WebGlHub,
     dynamic_assets: dynamic_assets::DynamicAssetState,
     dom_slot: Option<dom_bindings::DomSlot>,
     pub rtc: RtcHub,
@@ -315,6 +322,7 @@ impl Default for Page {
             media: MediaHub::new(),
             audio: AudioContext::new(48_000),
             canvases: CanvasHub::new(),
+            webgl: WebGlHub::new(),
             dynamic_assets: dynamic_assets::DynamicAssetState::default(),
             dom_slot: None,
             rtc: RtcHub::new(),
@@ -362,6 +370,7 @@ impl Page {
             media: MediaHub::new(),
             audio: AudioContext::new(48_000),
             canvases: CanvasHub::new(),
+            webgl: WebGlHub::new(),
             dynamic_assets: dynamic_assets::DynamicAssetState::default(),
             dom_slot: None,
             rtc: RtcHub::new(),
@@ -685,6 +694,14 @@ impl Page {
         self.canvases.install_host_functions(runtime)
     }
 
+    /// Register the page's non-DOS WebGL shim host functions.
+    pub fn install_webgl_host_functions(
+        &self,
+        runtime: &mut dyn JsRuntime,
+    ) -> Result<(), JsError> {
+        self.webgl.install_host_functions(runtime)
+    }
+
     /// Register the page's RTC and capture host functions.
     pub fn install_rtc_host_functions(
         &self,
@@ -980,6 +997,7 @@ impl Page {
         self.install_media_host_functions(runtime)?;
         self.install_web_audio_host_functions(runtime)?;
         self.install_canvas_host_functions(runtime)?;
+        self.install_webgl_host_functions(runtime)?;
         self.install_rtc_host_functions(runtime)?;
         self.install_trust_host_functions(url, runtime)?;
         self.install_history_host_functions(url, runtime)?;
@@ -1173,6 +1191,7 @@ impl Page {
         self.install_media_host_functions(runtime)?;
         self.install_web_audio_host_functions(runtime)?;
         self.install_canvas_host_functions(runtime)?;
+        self.install_webgl_host_functions(runtime)?;
         self.install_rtc_host_functions(runtime)?;
         self.install_trust_host_functions(url, runtime)?;
         self.install_history_host_functions(url, runtime)?;
@@ -1204,6 +1223,7 @@ impl Page {
         self.install_media_host_functions(runtime)?;
         self.install_web_audio_host_functions(runtime)?;
         self.install_canvas_host_functions(runtime)?;
+        self.install_webgl_host_functions(runtime)?;
         self.install_rtc_host_functions(runtime)?;
         self.install_trust_host_functions(url, runtime)?;
         self.install_history_host_functions(url, runtime)?;
@@ -1234,6 +1254,7 @@ impl Page {
         self.install_media_host_functions(runtime)?;
         self.install_web_audio_host_functions(runtime)?;
         self.install_canvas_host_functions(runtime)?;
+        self.install_webgl_host_functions(runtime)?;
         self.install_rtc_host_functions(runtime)?;
         self.install_trust_host_functions(url, runtime)?;
         self.install_history_host_functions(url, runtime)?;
@@ -1425,15 +1446,16 @@ mod tests {
         assert!(runtime.evals[8].contains("globalThis.jawnosMedia"));
         assert!(runtime.evals[9].contains("globalThis.jawnosWebAudio"));
         assert!(runtime.evals[10].contains("globalThis.jawnosCanvas"));
-        assert!(runtime.evals[11].contains("globalThis.RTCPeerConnection"));
-        assert!(runtime.evals[12].contains("globalThis.jawnTrust"));
-        assert!(runtime.evals[13].contains("globalThis.history"));
-        assert!(runtime.evals[14].contains("navigator.clipboard"));
-        assert!(runtime.evals[15].contains("globalThis.URL"));
-        assert!(runtime.evals[16].contains("globalThis.TextEncoder"));
-        assert!(runtime.evals[17].contains("navigator.permissions"));
-        assert!(runtime.evals[18].contains("jawnosSandbox"));
-        assert_eq!(runtime.evals[19], "first()");
+        assert!(runtime.evals[11].contains("globalThis.jawnosWebGL"));
+        assert!(runtime.evals[12].contains("globalThis.RTCPeerConnection"));
+        assert!(runtime.evals[13].contains("globalThis.jawnTrust"));
+        assert!(runtime.evals[14].contains("globalThis.history"));
+        assert!(runtime.evals[15].contains("navigator.clipboard"));
+        assert!(runtime.evals[16].contains("globalThis.URL"));
+        assert!(runtime.evals[17].contains("globalThis.TextEncoder"));
+        assert!(runtime.evals[18].contains("navigator.permissions"));
+        assert!(runtime.evals[19].contains("jawnosSandbox"));
+        assert_eq!(runtime.evals[20], "first()");
         runtime
             .call_global("__jawn_cookie_set", &["sid=7; Path=/".into()])
             .unwrap();
@@ -1623,16 +1645,17 @@ mod tests {
         assert!(runtime.evals[8].contains("globalThis.jawnosMedia"));
         assert!(runtime.evals[9].contains("globalThis.jawnosWebAudio"));
         assert!(runtime.evals[10].contains("globalThis.jawnosCanvas"));
-        assert!(runtime.evals[11].contains("globalThis.RTCPeerConnection"));
-        assert!(runtime.evals[12].contains("globalThis.jawnTrust"));
-        assert!(runtime.evals[13].contains("globalThis.history"));
-        assert!(runtime.evals[14].contains("navigator.clipboard"));
-        assert!(runtime.evals[15].contains("globalThis.URL"));
-        assert!(runtime.evals[16].contains("globalThis.TextEncoder"));
-        assert!(runtime.evals[17].contains("navigator.permissions"));
-        assert_eq!(runtime.evals[18], JAWNOS_SANDBOX_SHIM_JS.trim());
-        assert_eq!(runtime.evals[19], ROUTE_SHIM_JS.trim());
-        assert_eq!(runtime.evals[20], "first()");
+        assert!(runtime.evals[11].contains("globalThis.jawnosWebGL"));
+        assert!(runtime.evals[12].contains("globalThis.RTCPeerConnection"));
+        assert!(runtime.evals[13].contains("globalThis.jawnTrust"));
+        assert!(runtime.evals[14].contains("globalThis.history"));
+        assert!(runtime.evals[15].contains("navigator.clipboard"));
+        assert!(runtime.evals[16].contains("globalThis.URL"));
+        assert!(runtime.evals[17].contains("globalThis.TextEncoder"));
+        assert!(runtime.evals[18].contains("navigator.permissions"));
+        assert_eq!(runtime.evals[19], JAWNOS_SANDBOX_SHIM_JS.trim());
+        assert_eq!(runtime.evals[20], ROUTE_SHIM_JS.trim());
+        assert_eq!(runtime.evals[21], "first()");
         let result = runtime
             .call_global(
                 "jawnos_route",
