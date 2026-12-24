@@ -12,6 +12,11 @@ use jawnjs::{JsError as JawnJsError, ObjId, Runtime as JawnJs, Value as JawnValu
 use crate::runtime::{
     HostFunction, JsError, JsObject, JsRuntime, JsValue, RuntimeCapabilities,
 };
+use crate::watchdog::WatchdogBudget;
+
+/// Mirrors `jawnjs`'s default per-eval instruction budget; used when the host
+/// watchdog leaves steps unlimited.
+const JAWNJS_DEFAULT_MAX_STEPS: u64 = 50_000_000;
 
 /// A [`JsRuntime`] backed by the own `jawnjs` interpreter.
 pub struct JawnJsRuntime {
@@ -104,5 +109,11 @@ impl JsRuntime for JawnJsRuntime {
 
     fn drain_jobs(&mut self) -> Result<(), JsError> {
         self.inner.drain_jobs().map_err(map_error)
+    }
+
+    fn set_watchdog(&mut self, budget: WatchdogBudget) -> Result<(), JsError> {
+        self.inner
+            .set_max_steps(budget.max_steps.unwrap_or(JAWNJS_DEFAULT_MAX_STEPS));
+        Ok(())
     }
 }

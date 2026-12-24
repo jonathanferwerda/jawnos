@@ -53,6 +53,7 @@ mod storage;
 mod style;
 mod text;
 mod timers;
+mod watchdog;
 mod websocket;
 mod xhr;
 
@@ -142,6 +143,7 @@ pub use timers::{
     clamp_delay_ms, install_host_functions as install_timer_host_functions, TimerError, TimerId,
     TimerQueue, DEFAULT_MAX_TIMERS, MAX_TIMER_DELAY_MS, MIN_TIMER_DELAY_MS, TIMER_SHIM_JS,
 };
+pub use watchdog::{ScriptWatchdog, WatchdogBudget, WatchdogLimits, WatchdogStop};
 pub use websocket::{
     accept_key, close_payload, connect_tcp, decode_frame, generate_client_key,
     handshake_request, parse_close_code, validate_handshake, Frame, MemoryStream,

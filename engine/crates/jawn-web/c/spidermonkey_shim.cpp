@@ -29,6 +29,7 @@
 #include <jsfriendapi.h>
 #include <js/PropertyDescriptor.h>
 
+#include <chrono>
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
@@ -65,7 +66,8 @@ int jw_js_eval(JwJsEngine* engine, const char* source, size_t len,
 int jw_js_call_global(JwJsEngine* engine, const char* name,
                       const JwJsValue* args, size_t argc, JwJsValue* out,
                       char** error);
-void jw_js_drain_jobs(JwJsEngine* engine);
+void jw_js_drain_jobs(JwJsEngine* engine, char** error);
+void jw_js_set_time_budget(JwJsEngine* engine, uint64_t time_ms);
 void jw_js_value_free(JwJsValue* value);
 void jw_js_string_free(char* string);
 
@@ -83,6 +85,10 @@ struct JwJsEngine {
   std::unordered_map<JSObject*, uint64_t> object_to_id;
   std::vector<std::unique_ptr<JS::PersistentRooted<JSObject*>>> objects;
   uint64_t next_object_id = 1;
+  uint64_t time_budget_ms = 0;
+  bool budget_active = false;
+  bool interrupted = false;
+  std::chrono::steady_clock::time_point deadline{};
 
   explicit JwJsEngine(JSContext* context) : cx(context), global(context) {}
 
@@ -249,6 +255,33 @@ bool jw_to_js(JwJsEngine* engine, JSContext* cx, const JwJsValue& in,
   }
 }
 
+void begin_budget(JwJsEngine* engine) {
+  engine->interrupted = false;
+  if (engine->time_budget_ms > 0) {
+    engine->deadline = std::chrono::steady_clock::now() +
+                       std::chrono::milliseconds(engine->time_budget_ms);
+    engine->budget_active = true;
+  } else {
+    engine->budget_active = false;
+  }
+}
+
+void end_budget(JwJsEngine* engine) { engine->budget_active = false; }
+
+// SpiderMonkey's slow-script watchdog: returning false stops the running
+// script with an interruption the backend reports as a budget failure.
+bool watchdog_interrupt(JSContext* cx) {
+  JwJsEngine* engine = static_cast<JwJsEngine*>(JS_GetContextPrivate(cx));
+  if (!engine || !engine->budget_active) {
+    return true;
+  }
+  if (std::chrono::steady_clock::now() >= engine->deadline) {
+    engine->interrupted = true;
+    return false;
+  }
+  return true;
+}
+
 bool host_function(JSContext* cx, unsigned argc, JS::Value* vp) {
   JS::CallArgs args = JS::CallArgsFromVp(argc, vp);
   JwJsEngine* engine =
@@ -337,6 +370,7 @@ extern "C" JwJsEngine* jw_js_new(JwHostCallback callback, void* user,
   engine->callback = callback;
   engine->user = user;
   JS_SetContextPrivate(cx, engine);
+  JS_AddInterruptCallback(cx, watchdog_interrupt);
 
   if (!JS::InitSelfHostedCode(cx)) {
     set_error(error, take_error(cx));
@@ -434,8 +468,17 @@ extern "C" int jw_js_eval(JwJsEngine* engine, const char* source, size_t len,
     return 1;
   }
   JS::RootedValue rval(cx);
-  if (!JS::Evaluate(cx, options, text, &rval)) {
-    set_error(error, take_error(cx));
+  begin_budget(engine);
+  bool ok = JS::Evaluate(cx, options, text, &rval);
+  bool interrupted = engine->interrupted;
+  engine->interrupted = false;
+  end_budget(engine);
+  if (!ok) {
+    if (interrupted) {
+      set_error(error, "script time budget exceeded; script stopped");
+    } else {
+      set_error(error, take_error(cx));
+    }
     return 1;
   }
   if (out) {
@@ -473,9 +516,16 @@ extern "C" int jw_js_call_global(JwJsEngine* engine, const char* name,
     }
   }
   JS::RootedValue rval(cx);
-  if (!JS_CallFunctionName(cx, global, name, JS::HandleValueArray(values),
-                           &rval)) {
-    if (JS_IsExceptionPending(cx)) {
+  begin_budget(engine);
+  bool ok = JS_CallFunctionName(cx, global, name, JS::HandleValueArray(values),
+                                &rval);
+  bool interrupted = engine->interrupted;
+  engine->interrupted = false;
+  end_budget(engine);
+  if (!ok) {
+    if (interrupted) {
+      set_error(error, "script time budget exceeded; script stopped");
+    } else if (JS_IsExceptionPending(cx)) {
       set_error(error, take_error(cx));
     } else {
       set_error(error, std::string("call failed: ") + name);
@@ -488,12 +538,34 @@ extern "C" int jw_js_call_global(JwJsEngine* engine, const char* name,
   return 0;
 }
 
-extern "C" void jw_js_drain_jobs(JwJsEngine* engine) {
+extern "C" int jw_js_drain_jobs(JwJsEngine* engine, char** error) {
+  if (error) {
+    *error = nullptr;
+  }
+  if (!engine) {
+    set_error(error, "null engine");
+    return 1;
+  }
+  JSAutoRealm realm(engine->cx, engine->global.get());
+  begin_budget(engine);
+  js::RunJobs(engine->cx);
+  bool interrupted = engine->interrupted;
+  engine->interrupted = false;
+  end_budget(engine);
+  if (interrupted) {
+    set_error(error, "script time budget exceeded; script stopped");
+    return 1;
+  }
+  return 0;
+}
+
+extern "C" void jw_js_set_time_budget(JwJsEngine* engine, uint64_t time_ms) {
   if (!engine) {
     return;
   }
-  JSAutoRealm realm(engine->cx, engine->global.get());
-  js::RunJobs(engine->cx);
+  engine->time_budget_ms = time_ms;
+  engine->interrupted = false;
+  engine->budget_active = false;
 }
 
 extern "C" void jw_js_value_free(JwJsValue* value) {

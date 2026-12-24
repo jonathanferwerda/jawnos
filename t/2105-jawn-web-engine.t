@@ -1103,5 +1103,30 @@ like($doc, qr/WebSocket binary messages and binaryType landed 2026-12-23/,
 like(read_file("$root/docs/engine-a-compatibility.md"),
 	qr/WebSocket binary messages landed 2026-12-23/,
 	'and records the WebSocket binary slice');
+# A4.1 script watchdog slice.
+like(read_file("$crate/src/watchdog.rs"), qr/pub struct ScriptWatchdog/,
+	'the script watchdog tracks per-script and per-turn budgets');
+like(read_file("$crate/src/watchdog.rs"), qr/pub struct WatchdogBudget/,
+	'and exposes the backend-facing budget');
+like(read_file("$crate/src/watchdog.rs"), qr/pub enum WatchdogStop/,
+	'and classifies watchdog stops');
+like(read_file("$crate/src/policy.rs"), qr/max_script_time_ms/,
+	'the script policy carries watchdog time budgets');
+like(read_file("$crate/src/scripts.rs"), qr/WatchdogStop::TurnBudget/,
+	'and the script runner reports watchdog stops and turn skips');
+like(read_file("$crate/src/runtime.rs"), qr/fn set_watchdog/,
+	'the runtime seam carries the watchdog budget hook');
+like(read_file("$crate/c/spidermonkey_shim.cpp"), qr/jw_js_set_time_budget/,
+	'and the SpiderMonkey shim sets the time budget');
+like(read_file("$crate/c/spidermonkey_shim.cpp"), qr/JS_AddInterruptCallback/,
+	'and interrupts an over-running script');
+like(read_file("$crate/src/jawnjs_backend.rs"), qr/fn set_watchdog/,
+	'and the jawnjs adapter forwards the step budget');
+ok(-f "$crate/tests/a4_watchdog.rs", 'the watchdog integration test exists');
+like($doc, qr/A4\.1 script watchdog landed 2026-12-24/,
+	'and the design note records the watchdog slice');
+like(read_file("$root/docs/engine-a-compatibility.md"),
+	qr/A4\.1 script watchdog landed 2026-12-24/,
+	'and the acceptance plan records the watchdog slice');
 
-done_testing();
+ done_testing();

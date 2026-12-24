@@ -584,9 +584,8 @@ Remaining A4 exit items: the `jawn-web` `JsRuntime` adapter for `jawnjs`,
 backend selection/capability reporting through the host binaries and
 `engine.py`, the real first-party/trusted vs untrusted page check, per-machine
 startup/idle/RSS measurements, and the leftover A4.1–A4.3 items (ES module
-loader, inline-handler execution, the embedded-backend script
-watchdog/instruction budget, unhandled-rejection console, and layout-visible
-`getBoundingClientRect`/`getComputedStyle`).
+loader, inline-handler execution, unhandled-rejection console, and
+layout-visible `getBoundingClientRect`/`getComputedStyle`).
 
 **A4.7 wiring landed 2026-12-24:** `jawn-web` now selects and reports its JS
 backend. `src/backend.rs` provides `select_runtime`, `available_runtime_names`,
@@ -601,3 +600,17 @@ degradation and conformance. The real first-party/trusted vs untrusted page
 pump through the Wayland host and per-machine CPU/PSS measurements remain the
 A4.7/A4.5 exit checks; SpiderMonkey remains the default embedded backend and
 `jawnjs` is opt-in, not yet the default.
+
+## 6. A4.1 script watchdog landed 2026-12-24
+
+`engine/crates/jawn-web/src/watchdog.rs` adds `ScriptWatchdog`,
+`WatchdogBudget`, `WatchdogLimits` and `WatchdogStop`; `ScriptPolicy` carries
+`max_script_steps`/`max_script_time_ms`/`max_turn_time_ms`; the
+`JsRuntime::set_watchdog` seam hook passes the per-script budget to the
+backend; `scripts.rs` reports a killed script under the `watchdog` phase,
+clears the budget and continues, and skips remaining scripts when the turn
+budget is spent; the SpiderMonkey shim interrupts a running
+`eval`/`call_global`/`drain_jobs` via `JS_AddInterruptCallback`, and the
+`jawnjs` adapter forwards the step cap to the interpreter budget. Tests: the
+crate's `watchdog`/`scripts` unit tests, `tests/a4_watchdog.rs` and
+`t/2105-jawn-web-engine.t`.

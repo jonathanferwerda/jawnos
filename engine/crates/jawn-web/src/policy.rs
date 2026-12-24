@@ -7,6 +7,7 @@
 //! host shell sets those decisions.
 
 use crate::storage::{parse_origin, CookiePolicy, StoragePolicy};
+use crate::watchdog::WatchdogLimits;
 
 /// Whether a page is one of the house's own screens or arbitrary web content.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -33,6 +34,13 @@ pub struct ScriptPolicy {
     pub allowed_origins: Vec<String>,
     pub max_script_bytes: usize,
     pub max_scripts: usize,
+    /// Per-script watchdog caps (0 = unlimited). The instruction budget is
+    /// reported by interpreter backends; wall time is enforced by a backend
+    /// that can interrupt a running script.
+    pub max_script_steps: u64,
+    pub max_script_time_ms: u64,
+    /// Wall-clock cap for the whole document script turn (0 = unlimited).
+    pub max_turn_time_ms: u64,
 }
 
 impl Default for ScriptPolicy {
@@ -54,6 +62,9 @@ impl ScriptPolicy {
             allowed_origins: Vec::new(),
             max_script_bytes: 2 * 1024 * 1024,
             max_scripts: 64,
+            max_script_steps: 5_000_000,
+            max_script_time_ms: 1_000,
+            max_turn_time_ms: 5_000,
         }
     }
 
@@ -69,6 +80,9 @@ impl ScriptPolicy {
             allowed_origins: Vec::new(),
             max_script_bytes: 8 * 1024 * 1024,
             max_scripts: 256,
+            max_script_steps: 50_000_000,
+            max_script_time_ms: 5_000,
+            max_turn_time_ms: 30_000,
         }
     }
 
@@ -83,12 +97,24 @@ impl ScriptPolicy {
             allowed_origins: Vec::new(),
             max_script_bytes: 0,
             max_scripts: 0,
+            max_script_steps: 0,
+            max_script_time_ms: 0,
+            max_turn_time_ms: 0,
         }
     }
 
     pub fn allow_origin(mut self, origin: &str) -> ScriptPolicy {
         self.allowed_origins.push(origin.to_string());
         self
+    }
+
+    /// The watchdog limits this policy hands to the script runner.
+    pub fn watchdog_limits(&self) -> WatchdogLimits {
+        WatchdogLimits {
+            max_script_steps: self.max_script_steps,
+            max_script_time_ms: self.max_script_time_ms,
+            max_turn_time_ms: self.max_turn_time_ms,
+        }
     }
 
     /// Whether a script URL may be fetched for `page_url`.
@@ -216,6 +242,10 @@ mod tests {
         assert!(!untrusted.cookies.accept_script_cookies);
         assert!(untrusted.house_stylesheet);
         assert!(untrusted.max_timers < first.max_timers);
+        assert!(untrusted.scripts.max_script_time_ms < first.scripts.max_script_time_ms);
+        assert!(untrusted.scripts.max_turn_time_ms <= first.scripts.max_turn_time_ms);
+        assert!(untrusted.scripts.watchdog_limits().has_any());
+        assert!(!ScriptPolicy::strict().watchdog_limits().has_any());
         let mut lowered = first.clone();
         lowered.allow_route_bridge = false;
         assert!(!lowered.allows_route_bridge());

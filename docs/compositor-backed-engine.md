@@ -1553,9 +1553,20 @@ channel) remain.
   `install_rejection_host_functions`/`take_rejections` wired into `run_page`.
   Automatic VM promise-rejection tracking (SpiderMonkey/V8/`jawnjs` tracker
   hook) remains.
+- **A4.1 script watchdog landed 2026-12-24:** `src/watchdog.rs`
+  (`ScriptWatchdog`, `WatchdogBudget`, `WatchdogLimits`, `WatchdogStop`)
+  enforces per-script instruction/time and per-turn wall-clock budgets;
+  `ScriptPolicy` carries `max_script_steps`/`max_script_time_ms`/
+  `max_turn_time_ms`; `JsRuntime::set_watchdog` passes the per-script budget to
+  the backend; `scripts.rs` reports a killed script under the `watchdog`
+  phase, clears the budget and continues with the next script, and skips
+  remaining scripts once the turn budget is spent; the SpiderMonkey shim
+  interrupts a running `eval`/`call_global`/`drain_jobs` via
+  `JS_AddInterruptCallback`, and the `jawnjs` adapter forwards the step cap to
+  the interpreter budget. Tests: the crate's `watchdog`/`scripts` unit tests,
+  `tests/a4_watchdog.rs` and `t/2105-jawn-web-engine.t`.
 - Next slices: finishing the protocol screen platform (remaining app ports),
-  the remaining A4 items (script watchdog/instruction budget,
-  layout-visible
+  the remaining A4 items (unhandled-rejection console, layout-visible
   `getBoundingClientRect`/`getComputedStyle`, hardening and per-machine
   measurements), hardening the SpiderMonkey backend (V8 optional; `jawnjs` is
   the long-term own runtime), CSS breadth, form control layout/focus/IME,
@@ -1696,8 +1707,21 @@ with no API change when the backend swaps.
   through `Network` under `ScriptPolicy` (origin allowlist/same-origin cap,
   byte/count limits, no `file:`/other schemes), modules defer and are policy-gated,
   evaluation errors are captured per script in `ScriptReport`, and guarded
-  `DOMContentLoaded`/`load` dispatch runs via `LIFECYCLE_JS`. Inline handlers,
-  a real ES module loader (`import`/`export`) and an instruction watchdog remain.
+  `DOMContentLoaded`/`load` dispatch runs via `LIFECYCLE_JS`. Inline handlers
+  and a real ES module loader (`import`/`export`) landed 2026-12-23; the
+  script watchdog landed 2026-12-24 below.
+- Landed 2026-12-24: `src/watchdog.rs` (`ScriptWatchdog`, `WatchdogBudget`,
+  `WatchdogLimits`, `WatchdogStop`) enforces per-script instruction/time and
+  per-turn wall-clock budgets: `ScriptPolicy` carries `max_script_steps`,
+  `max_script_time_ms` and `max_turn_time_ms`; `JsRuntime::set_watchdog` hands
+  the backend its per-script budget; `scripts.rs` reports a killed script
+  under the `watchdog` phase, always clears the budget and returns control,
+  and skips the document's remaining scripts once the turn budget is spent;
+  the SpiderMonkey shim installs `JS_AddInterruptCallback` and interrupts an
+  over-running `eval`/`call_global`/`drain_jobs`, and the `jawnjs` adapter
+  forwards the step cap to the interpreter's instruction budget. Tests: the
+  crate's `watchdog`/`scripts` unit tests, `tests/a4_watchdog.rs` and
+  `t/2105-jawn-web-engine.t`.
 - External scripts through `Network` with house policy: allowed origins/types,
   response caps, no credentials to foreign origins, optional SRI, refusal of
   blocked/mixed content, and no library download into the engine tree.

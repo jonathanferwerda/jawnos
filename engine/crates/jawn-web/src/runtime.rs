@@ -12,6 +12,8 @@
 
 use std::fmt;
 
+use crate::watchdog::WatchdogBudget;
+
 /// An opaque reference to a runtime-owned JavaScript object.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct JsObject(pub u64);
@@ -181,6 +183,14 @@ pub trait JsRuntime {
     fn drain_jobs(&mut self) -> Result<(), JsError> {
         Ok(())
     }
+
+    /// Configure the watchdog limits for the next script operation (`eval`,
+    /// `call_global`, `drain_jobs`). Backends that can interrupt a running
+    /// script enforce it; the default accepts the budget and does nothing.
+    fn set_watchdog(&mut self, budget: WatchdogBudget) -> Result<(), JsError> {
+        let _ = budget;
+        Ok(())
+    }
 }
 
 /// The conformance corpus every backend runs (A4.0). Scripts are
@@ -236,12 +246,14 @@ impl JsRuntime for NullRuntime {
 #[cfg(test)]
 pub(crate) mod test_support {
     use super::{HostFunction, JsError, JsRuntime, JsValue};
+    use crate::watchdog::WatchdogBudget;
 
     /// A dependency-free test runtime: records scripts in order, runs
     /// registered host functions for `name()` calls, and counts job drains.
     pub(crate) struct RecordingRuntime {
         pub evals: Vec<String>,
         pub drains: usize,
+        pub watchdogs: Vec<WatchdogBudget>,
         host: Vec<(String, HostFunction)>,
     }
 
@@ -250,6 +262,7 @@ pub(crate) mod test_support {
             RecordingRuntime {
                 evals: Vec::new(),
                 drains: 0,
+                watchdogs: Vec::new(),
                 host: Vec::new(),
             }
         }
@@ -296,6 +309,11 @@ pub(crate) mod test_support {
 
         fn drain_jobs(&mut self) -> Result<(), JsError> {
             self.drains += 1;
+            Ok(())
+        }
+
+        fn set_watchdog(&mut self, budget: WatchdogBudget) -> Result<(), JsError> {
+            self.watchdogs.push(budget);
             Ok(())
         }
     }
@@ -388,6 +406,21 @@ mod tests {
             .with_feature("host-functions");
         assert!(declared.has("promises"));
         assert!(!declared.has("modules"));
+    }
+
+    #[test]
+    fn watchdog_budget_reaches_the_runtime_seam() {
+        use crate::watchdog::WatchdogBudget;
+        let budget = WatchdogBudget {
+            max_steps: Some(100),
+            max_time_ms: Some(25),
+        };
+        assert!(NullRuntime.set_watchdog(budget).is_ok());
+        let mut recording = RecordingRuntime::new();
+        recording.set_watchdog(budget).unwrap();
+        recording.set_watchdog(WatchdogBudget::UNLIMITED).unwrap();
+        assert_eq!(recording.watchdogs, vec![budget, WatchdogBudget::UNLIMITED]);
+        assert!(WatchdogBudget::UNLIMITED.is_unlimited());
     }
 
     #[test]

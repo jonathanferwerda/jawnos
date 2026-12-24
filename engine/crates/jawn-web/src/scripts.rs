@@ -12,6 +12,7 @@ use crate::modules;
 use crate::net::{resolve_url, Credentials, RequestInit, RequestMode};
 use crate::policy::ScriptPolicy;
 use crate::runtime::JsRuntime;
+use crate::watchdog::{ScriptWatchdog, WatchdogBudget, WatchdogStop};
 use crate::Page;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -140,6 +141,19 @@ impl ScriptReport {
         self.failures.is_empty()
     }
 
+    /// Number of scripts stopped by the watchdog (turn-budget skips are not
+    /// counted as killed scripts).
+    pub fn killed(&self) -> usize {
+        self.failures
+            .iter()
+            .filter(|failure| {
+                failure.phase == WatchdogStop::ScriptTime.phase()
+                    && (failure.message.contains("script stopped")
+                        || failure.message.contains("interrupted"))
+            })
+            .count()
+    }
+
     fn fail(&mut self, source: impl Into<String>, phase: &'static str, message: impl Into<String>) {
         self.failures.push(ScriptFailure {
             source: source.into(),
@@ -184,10 +198,22 @@ pub fn run_document_scripts(
     if specs.len() > policy.max_scripts {
         max_scripts_failure(&mut report, policy.max_scripts, specs.len() - policy.max_scripts);
     }
+    let active: Vec<ScriptSpec> = specs.into_iter().take(policy.max_scripts).collect();
+    let total = active.len();
+    let mut watchdog = ScriptWatchdog::with_limits(policy.watchdog_limits());
     let mut deferred: Vec<LoadedScript> = Vec::new();
     let mut async_scripts: Vec<LoadedScript> = Vec::new();
 
-    for (index, spec) in specs.into_iter().take(policy.max_scripts).enumerate() {
+    for (index, spec) in active.into_iter().enumerate() {
+        if watchdog.turn_exhausted() {
+            report.skipped += total - index;
+            report.fail(
+                "<page>",
+                WatchdogStop::TurnBudget.phase(),
+                WatchdogStop::TurnBudget.message(),
+            );
+            break;
+        }
         let loaded = match load_script(page, url, &spec, policy, now, index) {
             Ok(Some(loaded)) => loaded,
             Ok(None) => {
@@ -205,11 +231,46 @@ pub fn run_document_scripts(
         } else if loaded.async_ {
             async_scripts.push(loaded);
         } else {
-            evaluate_script(page, url, runtime, &loaded, policy, now, &mut report);
+            evaluate_script(
+                page,
+                url,
+                runtime,
+                &loaded,
+                policy,
+                now,
+                &mut report,
+                &mut watchdog,
+            );
         }
     }
+    let mut turn_skipped = 0usize;
     for loaded in deferred.into_iter().chain(async_scripts.into_iter()) {
-        evaluate_script(page, url, runtime, &loaded, policy, now, &mut report);
+        if watchdog.turn_exhausted() {
+            report.skipped += 1;
+            turn_skipped += 1;
+            continue;
+        }
+        evaluate_script(
+            page,
+            url,
+            runtime,
+            &loaded,
+            policy,
+            now,
+            &mut report,
+            &mut watchdog,
+        );
+    }
+    if turn_skipped > 0 {
+        report.fail(
+            "<page>",
+            WatchdogStop::TurnBudget.phase(),
+            format!(
+                "{} ({} deferred/async script(s) skipped)",
+                WatchdogStop::TurnBudget.message(),
+                turn_skipped
+            ),
+        );
     }
     // Best-effort lifecycle events; a missing document shim is not a failure.
     let _ = runtime.eval(LIFECYCLE_JS);
@@ -316,7 +377,14 @@ fn evaluate_script(
     policy: &ScriptPolicy,
     now: u64,
     report: &mut ScriptReport,
+    watchdog: &mut ScriptWatchdog,
 ) {
+    let budget = watchdog.budget_for_script();
+    if let Err(error) = runtime.set_watchdog(budget) {
+        report.fail(loaded.source.clone(), WatchdogStop::ScriptTime.phase(), error.message);
+        return;
+    }
+    watchdog.begin_script();
     if loaded.module {
         let module_report = modules::run_entry_module(
             page,
@@ -328,20 +396,53 @@ fn evaluate_script(
             now,
             runtime,
         );
-        report.executed += module_report.evaluated;
+        let _ = runtime.drain_jobs();
+        watchdog.end_script();
+        let _ = runtime.set_watchdog(WatchdogBudget::UNLIMITED);
+        let mut killed = false;
         for failure in module_report.failures {
-            report.fail(failure.source, "module", failure.message);
+            if let Some(stop) = watchdog.classify_message(&failure.message) {
+                killed = true;
+                report.fail(failure.source, stop.phase(), stop.message());
+            } else {
+                report.fail(failure.source, "module", failure.message);
+            }
+        }
+        let exceeded = watchdog.script_exceeded();
+        if killed || exceeded {
+            if !killed {
+                report.fail(
+                    loaded.source.clone(),
+                    WatchdogStop::ScriptTime.phase(),
+                    WatchdogStop::ScriptTime.message(),
+                );
+            }
+        } else {
+            report.executed += module_report.evaluated;
         }
         return;
     }
     let result = runtime
         .eval(&loaded.code)
         .and_then(|_| runtime.drain_jobs());
+    watchdog.end_script();
+    let _ = runtime.set_watchdog(WatchdogBudget::UNLIMITED);
     match result {
-        Ok(()) => report.executed += 1,
-        Err(error) => {
-            report.fail(loaded.source.clone(), "eval", error.message);
+        Ok(()) => {
+            if watchdog.script_exceeded() {
+                report.fail(
+                    loaded.source.clone(),
+                    WatchdogStop::ScriptTime.phase(),
+                    WatchdogStop::ScriptTime.message(),
+                );
+            } else {
+                report.executed += 1;
+            }
         }
+        Err(error) => match watchdog.classify_error(&error) {
+            Some(stop) => report.fail(loaded.source.clone(), stop.phase(), stop.message()),
+            None => report.fail(loaded.source.clone(), "eval", error.message),
+        },
     }
 }
 
@@ -505,6 +606,88 @@ mod tests {
         let report = run_document_scripts(&page, "https://example.test/", &mut runtime, &blocked, 0);
         assert_eq!(report.executed, 0);
         assert_eq!(report.skipped, 1);
+    }
+
+    #[test]
+    fn watchdog_reports_a_budget_error_and_continues_with_the_next_script() {
+        let page = Page::parse("<script>stuck()</script><script>after()</script>");
+        let mut runtime = RecordingRuntime::new();
+        runtime
+            .define_host_function(
+                "stuck",
+                Box::new(|_| Err(crate::JsError::new("script time budget exceeded; script stopped"))),
+            )
+            .unwrap();
+        let mut policy = ScriptPolicy::house();
+        policy.max_script_time_ms = 50;
+        policy.max_script_steps = 1_000;
+        let report = run_document_scripts(
+            &page,
+            "https://example.test/",
+            &mut runtime,
+            &policy,
+            0,
+        );
+        assert_eq!(report.executed, 1, "{report:?}");
+        assert_eq!(report.killed(), 1, "{report:?}");
+        assert!(report
+            .failures
+            .iter()
+            .any(|failure| failure.phase == "watchdog"
+                && failure.message.contains("time budget")));
+        assert!(runtime.evals.iter().any(|script| script == "after()"));
+        assert!(
+            runtime
+                .watchdogs
+                .iter()
+                .any(|budget| budget.max_time_ms == Some(50)
+                    && budget.max_steps == Some(1_000)),
+            "the per-script budget reached the runtime: {:?}",
+            runtime.watchdogs
+        );
+        assert!(
+            runtime
+                .watchdogs
+                .iter()
+                .any(WatchdogBudget::is_unlimited),
+            "the budget was cleared after the script: {:?}",
+            runtime.watchdogs
+        );
+    }
+
+    #[test]
+    fn turn_budget_skips_remaining_scripts_after_a_slow_script() {
+        use std::time::Duration;
+        let page = Page::parse("<script>slow()</script><script>later()</script>");
+        let mut runtime = RecordingRuntime::new();
+        runtime
+            .define_host_function(
+                "slow",
+                Box::new(|_| {
+                    std::thread::sleep(Duration::from_millis(10));
+                    Ok(crate::JsValue::Undefined)
+                }),
+            )
+            .unwrap();
+        let mut policy = ScriptPolicy::house();
+        policy.max_script_time_ms = 5_000;
+        policy.max_turn_time_ms = 2;
+        let report = run_document_scripts(
+            &page,
+            "https://example.test/",
+            &mut runtime,
+            &policy,
+            0,
+        );
+        assert_eq!(report.executed, 1, "{report:?}");
+        assert_eq!(report.skipped, 1, "{report:?}");
+        assert!(report
+            .failures
+            .iter()
+            .any(|failure| failure.phase == "watchdog"
+                && failure.message.contains("turn time budget")));
+        assert!(!runtime.evals.iter().any(|script| script == "later()"));
+        assert_eq!(report.killed(), 0);
     }
 
     #[test]

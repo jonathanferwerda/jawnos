@@ -14,6 +14,7 @@ use crate::route_bridge::{LineRouteTransport, RouteBridge, RouteTransport};
 use crate::runtime::{
     HostFunction, JsError, JsObject, JsRuntime, JsValue, RuntimeCapabilities,
 };
+use crate::watchdog::WatchdogBudget;
 
 #[repr(C)]
 struct JwJsEngine {
@@ -82,7 +83,8 @@ extern "C" {
         out: *mut JwJsValue,
         error: *mut *mut c_char,
     ) -> c_int;
-    fn jw_js_drain_jobs(engine: *mut JwJsEngine);
+    fn jw_js_drain_jobs(engine: *mut JwJsEngine, error: *mut *mut c_char) -> c_int;
+    fn jw_js_set_time_budget(engine: *mut JwJsEngine, time_ms: u64);
     fn jw_js_value_free(value: *mut JwJsValue);
     fn jw_js_string_free(string: *mut c_char);
 }
@@ -218,7 +220,17 @@ impl JsRuntime for SpiderMonkeyRuntime {
     }
 
     fn drain_jobs(&mut self) -> Result<(), JsError> {
-        unsafe { jw_js_drain_jobs(self.engine) };
+        let mut error: *mut c_char = ptr::null_mut();
+        let status = unsafe { jw_js_drain_jobs(self.engine, &mut error) };
+        if status != 0 {
+            return Err(unsafe { take_shim_error(error) });
+        }
+        Ok(())
+    }
+
+    fn set_watchdog(&mut self, budget: WatchdogBudget) -> Result<(), JsError> {
+        let time_ms = budget.max_time_ms.unwrap_or(0);
+        unsafe { jw_js_set_time_budget(self.engine, time_ms) };
         Ok(())
     }
 }
