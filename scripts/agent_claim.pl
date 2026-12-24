@@ -10,6 +10,7 @@
 #   perl scripts/agent_claim.pl warn --paths public/js/manager/camera.js
 #   perl scripts/agent_claim.pl claim --goal "..." --paths lib/Coop.pm --shared
 #   perl scripts/agent_claim.pl message --to 00000001 --text "changing Coop.pm"
+#   perl scripts/agent_claim.pl message --to 00000001 --text "stop" --priority high
 #   perl scripts/agent_claim.pl inbox [--all] [--json]
 #   perl scripts/agent_claim.pl release
 #   perl scripts/agent_claim.pl release --id 7
@@ -35,7 +36,9 @@
 # allowed; one-sided --shared does not admit an overlap. --force claims over a
 # conflict and records the claim ids it overrode. Agents can leave each other a
 # message with `message --to <claim-id|task|agent> --text TEXT` and read their
-# inbox with `inbox [--all]`; messages live beside claims in messages/.
+# inbox with `inbox [--all]`; messages live beside claims in messages/. A
+# message with --priority high is also delivered once by the MCP server: an
+# unread high-priority note is appended to the recipient's next tool result.
 # release --worktree PATH is the system path the lander and worktree_gc use
 # after removing a worktree.
 #
@@ -102,6 +105,7 @@ my %opt = (
 	'shared' => undef,
 	'to'    => undef,
 	'text'  => undef,
+	'priority' => undef,
 	'all'   => 0,
 	'json'  => 0,
 	'help'  => 0,
@@ -120,6 +124,7 @@ GetOptions(
 	'shared!'       => \$opt{'shared'},
 	'to=s'          => \$opt{'to'},
 	'text=s'        => \$opt{'text'},
+	'priority=s'    => \$opt{'priority'},
 	'all'           => \$opt{'all'},
 	'json'          => \$opt{'json'},
 	'help|h'        => \$opt{'help'},
@@ -156,7 +161,8 @@ agent_claim.pl - the shared claim board for agents working this repo at once
   perl scripts/agent_claim.pl release [--id N | --task slug | --worktree PATH]
                                     [--agent ID] [--force]
   perl scripts/agent_claim.pl prune [--json] [--ttl SECONDS]
-  perl scripts/agent_claim.pl message --to TARGET --text TEXT [--agent ID]
+  perl scripts/agent_claim.pl message --to TARGET --text TEXT
+                                    [--priority normal|high] [--agent ID]
   perl scripts/agent_claim.pl inbox [--all] [--agent ID] [--json]
 
 Claims are stored in <git-common-dir>/agent-claims/, shared by every worktree.
@@ -169,8 +175,10 @@ recognized shared co-edit, reported as a shared overlap). One-sided --shared
 does not admit overlap. release with no selector removes this worktree's
 claim; --worktree PATH removes the claim of that worktree (the path the lander
 and worktree_gc use); prune removes stale ones. message leaves a note for a
-claim id, task or agent; inbox prints messages addressed to this agent or
-this worktree's claims (--all shows every message). warn is the read-only
+claim id, task or agent; --priority high (default normal) also makes the MCP
+server append the unread note once to the recipient's next tool result. inbox
+prints messages addressed to this agent or this worktree's claims (--all shows
+every message). warn is the read-only
 heads-up a write calls: it lists every other worktree's active claim that
 overlaps --paths, with the claim id, so jawnos_write and jawnos_patch can say
 who else is working on the file; it never refuses and ignores the claim of
@@ -884,8 +892,11 @@ sub cmd_message {
 	my $to = defined $opt{'to'} ? $opt{'to'} : '';
 	$to =~ s/^\s+|\s+$//g;
 	my $text = defined $opt{'text'} ? $opt{'text'} : '';
+	my $priority = defined $opt{'priority'} && length $opt{'priority'} ? lc $opt{'priority'} : 'normal';
+	$priority =~ s/^\s+|\s+$//g;
 	fail(2, 'message wants --to <claim-id|task|agent>') unless length $to;
 	fail(2, 'message wants --text "the change"') unless length $text;
+	fail(2, 'priority must be normal or high') unless $priority eq 'normal' || $priority eq 'high';
 	my $msg;
 	with_lock($dir, sub {
 		my $ttl = ttl($opt{'ttl'});
@@ -903,6 +914,7 @@ sub cmd_message {
 			from     => $agent,
 			to       => $to,
 			text     => $text,
+			priority => $priority,
 			time     => time,
 			worktree => $root,
 			branch   => current_branch(),
@@ -917,6 +929,7 @@ sub cmd_message {
 		return;
 	}
 	print 'message ', $msg->{'id'}, '  ', $msg->{'from'}, ' -> ', $msg->{'to'}, "\n";
+	print '  priority: high', "\n" if $msg->{'priority'} eq 'high';
 	print '  text: ', $msg->{'text'}, "\n";
 }
 
@@ -970,7 +983,8 @@ sub cmd_inbox {
 	}
 	for my $m (@selected) {
 		my $age = age_text(time - ($m->{'time'} // time));
-		print $m->{'id'}, '  ', $age, ' ago  ', ($m->{'from'} // '?'), ' -> ', ($m->{'to'} // '?'), "\n";
+		my $tag = ($m->{'priority'} // '') eq 'high' ? '[high] ' : '';
+		print $m->{'id'}, '  ', $tag, $age, ' ago  ', ($m->{'from'} // '?'), ' -> ', ($m->{'to'} // '?'), "\n";
 		print '  ', ($m->{'text'} // ''), "\n";
 	}
 }

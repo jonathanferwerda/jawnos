@@ -70,7 +70,9 @@ embedding endpoint, so a local Ollama embedding call is untouched.
 - **Agent read tools:** `scripts/agent_write_mcp.pl` exposes `jawnos_read`,
   `jawnos_grep`, `jawnos_where`, `jawnos_semantic`, `jawnos_tests` and `jawnos_run`; all output
   is filtered. `jawnos_tests` lists or runs scoped tests and `jawnos_run` is the filtered
-  shell for ad-hoc audits/commands.
+  shell for ad-hoc audits/commands. Claim-board output (`jawnos_claim`, `jawnos_claims`) and
+  the unread high-priority message text appended to a tool result are filtered in the
+  recipient's scope.
   One filter state per MCP process lets `jawnos_write`/`jawnos_patch` restore
   placeholders before writing, so an agent can edit a filtered file without
   ever seeing the hidden term. Restored write paths are canonicalized to a

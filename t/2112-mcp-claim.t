@@ -277,4 +277,84 @@ is($m3->[0]{result}{isError}, 0, 'prune succeeds');
 like($pruned, qr/pruned 00000001/, 'prune removes the stale claim');
 ok(!-f "$claims/00000001.json", 'the stale claim file is gone');
 
+# High-priority messages ride along on a tool result once; normal messages wait
+# for inbox, and reading the inbox marks a high one delivered without echoing it.
+my ($rc5, $m5, $e5) = run_mcp_steps($repo,
+	call(1, 'jawnos_claim', {
+		action => 'claim', goal => 'piggy task', task => 'piggy', paths => [ 'lib/Piggy.pm' ],
+		worktree => 'task', scope => 'piggyscopeA',
+	}),
+	call(2, 'jawnos_claim', {
+		action => 'message', to => 'piggy', priority => 'high',
+		text => 'heads up: Piggy.pm is being rewritten', scope => 'piggyscopeB',
+	}),
+	call(3, 'jawnos_read', { path => 'README', scope => 'piggyscopeA' }),
+	call(4, 'jawnos_read', { path => 'README', scope => 'piggyscopeA' }),
+	call(5, 'jawnos_claim', {
+		action => 'message', to => 'piggy',
+		text => 'normal note for later', scope => 'piggyscopeB',
+	}),
+	call(6, 'jawnos_read', { path => 'README', scope => 'piggyscopeA' }),
+	call(7, 'jawnos_claims', { action => 'inbox', scope => 'piggyscopeA' }),
+	call(8, 'jawnos_claim', {
+		action => 'message', to => 'piggy', priority => 'high',
+		text => 'urgent: stop before landing', scope => 'piggyscopeB',
+	}),
+	call(9, 'jawnos_claims', { action => 'inbox', scope => 'piggyscopeA' }),
+	call(10, 'jawnos_read', { path => 'README', scope => 'piggyscopeA' }),
+	call(11, 'jawnos_claim', {
+		action => 'message', to => 'piggy', priority => 'urgent',
+		text => 'x', scope => 'piggyscopeB',
+	}),
+);
+is($rc5, 0, 'priority MCP session exits 0') or diag("stderr: $e5");
+my $claim5 = $m5->[0]{result}{content}[0]{text} // '';
+is($m5->[0]{result}{isError}, 0, 'piggyback claim succeeds');
+like($claim5, qr/claimed \d+/, 'piggyback claim gets an id');
+my $msg5 = $m5->[1]{result}{content}[0]{text} // '';
+is($m5->[1]{result}{isError}, 0, 'high-priority message action succeeds');
+like($msg5, qr/priority: high/, 'message reports high priority');
+my $read1 = $m5->[2]{result}{content}[0]{text} // '';
+like($read1, qr/fixture/, 'read still returns the file');
+like($read1, qr/\[claim board\] unread high-priority message/, 'high message is appended to a tool result');
+like($read1, qr/heads up: Piggy\.pm is being rewritten/, 'appended message carries its text');
+my $read2 = $m5->[3]{result}{content}[0]{text} // '';
+unlike($read2, qr/\[claim board\]/, 'a delivered high message is not repeated');
+my $read3 = $m5->[5]{result}{content}[0]{text} // '';
+unlike($read3, qr/normal note for later/, 'a normal message is never piggybacked');
+my $inbox1 = $m5->[6]{result}{content}[0]{text} // '';
+like($inbox1, qr/normal note for later/, 'inbox shows the normal message');
+unlike($inbox1, qr/\[claim board\]/, 'inbox output gets no piggyback suffix');
+my $inbox2 = $m5->[8]{result}{content}[0]{text} // '';
+like($inbox2, qr/urgent: stop before landing/, 'inbox shows the next high message');
+like($inbox2, qr/\[high\][^\n]*piggyscopeB/, 'inbox marks the high message');
+unlike($inbox2, qr/\[claim board\]/, 'inbox that read a high message gets no suffix');
+my $read4 = $m5->[9]{result}{content}[0]{text} // '';
+unlike($read4, qr/urgent: stop before landing/, 'a high message read in inbox is not delivered again');
+ok($m5->[10]{error}, 'unknown priority is a JSON-RPC error');
+like($m5->[10]{error}{message} // '', qr/priority must be normal or high/, 'and names the choices');
+
+# A fresh server process does not redeliver a message already marked delivered.
+my ($rc6, $m6, $e6) = run_mcp_steps($repo,
+	call(1, 'jawnos_claim', {
+		action => 'message', to => 'piggy', priority => 'high',
+		text => 'second high note', scope => 'piggyscopeB',
+	}),
+	call(2, 'jawnos_read', { path => 'README', scope => 'piggyscopeA' }),
+	call(3, 'jawnos_read', { path => 'README', scope => 'piggyscopeA' }),
+);
+is($rc6, 0, 'second priority session exits 0') or diag("stderr: $e6");
+my $read5 = $m6->[1]{result}{content}[0]{text} // '';
+like($read5, qr/second high note/, 'a new process delivers a new high message');
+my $read6 = $m6->[2]{result}{content}[0]{text} // '';
+unlike($read6, qr/\[claim board\]/, 'and only once in that process');
+
+# Delivered state persisted: a third process does not repeat the same message.
+my ($rc7, $m7, $e7) = run_mcp_steps($repo,
+	call(1, 'jawnos_read', { path => 'README', scope => 'piggyscopeA' }),
+);
+is($rc7, 0, 'delivered-state session exits 0') or diag("stderr: $e7");
+my $read7 = $m7->[0]{result}{content}[0]{text} // '';
+unlike($read7, qr/\[claim board\]/, 'a later process does not redeliver a marked message');
+
 done_testing;

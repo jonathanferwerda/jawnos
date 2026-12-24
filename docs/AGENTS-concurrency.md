@@ -77,11 +77,16 @@ worktree and paths the way `jawnos_write` names them:
   opt-in off on a refresh. The overlap is still printed with the other claim, so each agent sees
   who else is changing the file.
 - **Messages between agents.** `perl scripts/agent_claim.pl message --to <claim-id|task|agent>
-  --text "what is changing"` writes a note to `<git-common-dir>/agent-claims/messages/`; `inbox`
-  prints notes addressed to this agent or this worktree's claims (`--all` shows every message,
-  `--json` for machine form). MCP: `jawnos_claim` action `message` with `to`/`text`, and
-  `jawnos_claims` action `inbox` with optional `all`. Messages are advisory like claims (never
-  committed, no TTL), for heads-up about edits on shared files.
+  --text "what is changing" [--priority normal|high]` writes a note to
+  `<git-common-dir>/agent-claims/messages/`; `inbox` prints notes addressed to this agent or this
+  worktree's claims (`--all` shows every message, `--json` for machine form). MCP: `jawnos_claim`
+  action `message` with `to`/`text`/`priority`, and `jawnos_claims` action `inbox` with optional
+  `all`. A high-priority note (`--priority high`) is appended once to the recipient's next MCP tool
+  result (any jawnos_* call), with its id, sender, age and text, and marked delivered in
+  `<git-common-dir>/agent-claims/delivered/<sha1(agent)>.json`; normal notes wait for the inbox, and
+  an inbox read marks its high notes delivered without adding the suffix. The per-call cost is one
+  `stat` of the messages dir; files are parsed once per server process. Messages are advisory like
+  claims (never committed, no TTL), for heads-up about edits on shared files.
 - **See the board.** Intelligence → Agents draws the same board as a live chart: one bar per live
   claim filled toward its TTL, overlaps called out above it, stale claims listed apart, and the
   chart refreshing in place while the pill is open. `perl scripts/agent_claim.pl list` prints live claims, stale ones, every

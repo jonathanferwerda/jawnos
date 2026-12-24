@@ -309,4 +309,19 @@ is($rc, 2, 'message needs --to');
 ($rc, $out) = claim_cmd($repo, 'message', '--to', '00000001');
 is($rc, 2, 'message needs --text');
 
+# 15. Priority: high is stored, reported and marked in inbox; other values refused.
+($rc, $out) = claim_cmd($two, 'message', '--to', '00000002', '--text', 'stop and coordinate',
+	'--agent', 'agent-a', '--priority', 'high');
+is($rc, 0, 'high-priority message sends');
+like($out, qr/priority: high/, 'message reports high priority');
+my $m_hi = json_file("$claims/messages/00000003.json");
+is($m_hi->{'priority'}, 'high', 'priority stored in the message file');
+is($m1->{'priority'}, 'normal', 'an unprioritised message records normal');
+($rc, $out) = claim_cmd($wt_path, 'inbox', '--agent', 'agent-b');
+like($out, qr/\[high\][^\n]*agent-a -> 00000002/, 'inbox marks the high-priority message');
+like($out, qr/stop and coordinate/, 'inbox shows the high-priority text');
+($rc, $out) = claim_cmd($two, 'message', '--to', '00000002', '--text', 'x', '--priority', 'urgent');
+is($rc, 2, 'unknown priority is refused');
+like($out, qr/priority must be normal or high/, 'refusal names the choices');
+
 done_testing;
