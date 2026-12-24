@@ -2360,6 +2360,28 @@ sub action_99988 {
 	$c->render(json => { status => 'ok', %{$result} });
 }
 
+# POST /manager/office_app/asset_gc — collect embedded Office pictures nothing
+# references (docs/office-roadmap.md §4.5). A dry run reports the candidates;
+# removing them needs apply=1 and confirm=1.
+sub action_99989 {
+	my $c = shift;
+	unless (eval { require JawnOS::Office::Store; 1 }) {
+		$office_fail->($c, 500, 'error', 'the document store is unavailable');
+		return;
+	}
+	my $apply = ($c->param('apply') || '') =~ /^(?:1|true|yes)$/i ? 1 : 0;
+	if ($apply && ($c->param('confirm') || '') ne '1') {
+		$office_fail->($c, 400, 'invalid', 'confirm=1 is required to remove unused images');
+		return;
+	}
+	my $hours = $c->param('min_age_hours');
+	my $result = JawnOS::Office::Store::office_asset_gc({
+		apply         => $apply,
+		min_age_hours => (defined $hours && !ref $hours ? $hours : 24),
+	});
+	$c->render(json => { status => 'ok', apply => $apply, %{$result} });
+}
+
 # GET /manager/office_app/search?q=...
 #
 # Search house documents by title and their model text. A private document is

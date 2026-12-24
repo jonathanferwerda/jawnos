@@ -215,6 +215,9 @@ deletes the `office_asset` row and its house file under `document_location/Offic
 recent unreferenced row behind an age floor (24 hours by default) so an upload waiting for its first
 save is safe, never unlinks a file outside that folder, and removes a per-document folder it leaves
 empty. `lib/JawnOS/Office/Store.pm` (`office_asset_gc`) is the rule `t/office-asset-gc.t` pins.
+`POST /manager/office_app/asset_gc` serves the same rule to the Office window: a dry run
+by default, and removal only with `apply=1` and `confirm=1`; the Files panel's **Clean unused
+images** button arms a second press.
 
 ## 5. Storage, sync and privacy
 
@@ -829,11 +832,11 @@ PDF.js, no network) on desktop and phone; a marked-up PDF saves a second copy wi
 form values, original byte-identical (Phase 1, pinned in `t/office-phase1.t`); and presentation
 mode runs full-screen. **Phase 4 is complete.** Phase 3's Replace attachment and
 asset-backed image uploads are in the tree; remaining named work lives in Phase 5
-(remote reads, asset GC and Guide actions' live behaviour). Document search, templates, revision
-retention and document history with conflict review are in: the Office ribbon searches house
+(remote reads and Guide actions' live behaviour). Document search, templates, revision retention,
+asset GC and document history with conflict review are in: the Office ribbon searches house
 documents by title and text and lists stored revisions (conflict copies marked, Restore brings one
-back), the Files panel lists templates and saves the open document as one, and the Office window
-keeps 5–500 revisions per document (default 50).
+back), the Files panel lists templates, saves the open document as one and cleans unused embedded
+images, and the Office window keeps 5–500 revisions per document (default 50).
 
 **Done when:** a `.pptx` fixture round-trips under the contract; a PDF pages offline on desktop and
 phone; a marked-up PDF saves a second copy with the marks and form values, and the original is

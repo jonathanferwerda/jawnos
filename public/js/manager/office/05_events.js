@@ -268,6 +268,46 @@ $(document).on('click', '.office_history_restore', function() {
 	});
 });
 
+// Embedded-image asset GC: the first press is a dry run and says how many
+// unused pictures exist; a second press within ten seconds removes them.
+var officeAssetGcArmed = 0;
+
+$(document).on('click', '#office_asset_gc', function() {
+	var win = officeWindowBind(this);
+	var now = Date.now();
+	var apply = officeAssetGcArmed && (now - officeAssetGcArmed) < 10000;
+	var data = apply ? { apply: 1, confirm: 1 } : {};
+	$.ajax({
+		url: '/manager/office_app/asset_gc',
+		type: 'POST',
+		dataType: 'json',
+		data: data,
+		success: function(response) {
+			officeWindowBind(win);
+			if (!response || response.status !== 'ok') {
+				officeStatus((response && response.error) || jawnosT('The unused images could not be checked.'), true, win);
+				return;
+			}
+			var found = Number(response.collected) || 0;
+			if (apply) {
+				officeAssetGcArmed = 0;
+				officeStatus(jawnosT('Removed unused images: ') + (Number(response.files_deleted) || 0) + '.', false, win);
+			}
+			else if (found > 0) {
+				officeAssetGcArmed = now;
+				officeStatus(jawnosT('Unused images found: ') + found + ' ' + jawnosT('Press again to remove them.'), false, win);
+			}
+			else {
+				officeAssetGcArmed = 0;
+				officeStatus(jawnosT('No unused images to remove.'), false, win);
+			}
+		},
+		error: function(xhr) {
+			officeStatus((xhr && xhr.responseJSON && xhr.responseJSON.error) || jawnosT('The unused images could not be checked.'), true, win);
+		}
+	});
+});
+
 // How many revisions each document keeps. The store bounds it to 5-500; a bad
 // value is refused and the field is put back where it was.
 $(document).on('change', '#office_retention', function() {
