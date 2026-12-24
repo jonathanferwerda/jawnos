@@ -47,6 +47,11 @@ like($js, qr/\(polarity - 50\) \/ 50/, 'valence normalises polarity to -1..1');
 like($js, qr/parseFloat\(feelRows\[f\]\[5\]\)/, 'polarity comes from the feel fact');
 like($js, qr/parseFloat\(feelRows\[f\]\[6\]\)/, 'the timestamp comes from the feel fact');
 like($js, qr/healthT\("Words' valence"\)/, 'the valence legend is translated');
+like($js, qr/laneOrder\.push\('coding'\)/, 'the coding readings get their own lane');
+like($js, qr/yCoding\(cval\[cp\]\)/, 'the coding series uses the coding lane');
+unlike($js, qr/yValence\(cval/, 'the coding series is not drawn on the words lane');
+like($js, qr/health_mood_coding_zero/, 'the coding lane carries its own zero line');
+like($template_src, qr/#health \.health_mood_coding_zero/, 'the template styles the coding lane zero line');
 
 # Valence must never be inferred from the voice. No assignment to valence or
 # polarity may read rms, zcr or peak.

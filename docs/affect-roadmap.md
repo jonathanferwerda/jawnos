@@ -4,7 +4,7 @@
 resolver slice (the Datalog evaluator, the Health derivation and their shared projection) is built.
 **Updated:** 2026-12-23 — the mirror strength is a slider (default 50) and mirrors voice arousal
 too; the coding model-tone confidence floor (default 50) and the spoken-feeling confirmation are
-settings; the 60% low threshold is settled.
+settings; the 60% low threshold is settled; the coding readings get their own Mood chart lane.
 **Entry point:** `docs/roadmap.md`. Read this for the personable-machine track: what the
 Health/Self app records, how the voice's energy is read, and the Prolog/logic resolver.
 
@@ -308,10 +308,11 @@ signals in `data` the way a spoken feeling carries prosody: `friction`, `runs`, 
 and how sure the read is. A session (or a day's session) produces one row, not one per message, so
 the chart stays readable.
 
-**Plotting.** The Mood pill already draws the week's valence from every `pos=feel` fact, so a
-coding feeling appears as soon as it is written. The next step is a second series, or a legend
-toggle, filtered to `source=coding`, so work and life can be read apart; the controller can build
-that series from the rows without changing the golden `feel/8` projection.
+**Plotting.** The Mood pill draws the week's valence from every `pos=feel` fact, so a coding feeling
+appears as soon as it is written. The controller builds a second series (`_health_feel_coding`) from
+the `source=coding` rows without changing the golden `feel/8` projection, and the chart draws it as
+a dashed amber Work line in a lane of its own below the words' valence, so work and life can be read
+apart.
 
 **Gates.** The house padlock and the Health media padlock as today; a house-wide `coding` source
 switch beside the prosody source list, off unless chosen; and the honesty floor — it is a reading,
@@ -322,8 +323,8 @@ not a diagnosis, and it never changes what the Guide may do.
 person's follow-up turns and the run's outcome with a small rule set (`_coding_feel_derive`: explicit
 frustration or praise, never the task text), and writes one `source=coding` feeling per conversation
 per day, carrying `followups`, `frustration`, `praise`, `outcome` and `hour` as `signals` on the row.
-The Mood panel has the switch and the chart draws the coding readings as a dashed Work line on the
-valence lane.
+The Mood panel has the switch and the chart draws the coding readings as a dashed amber Work line
+in a lane of its own below the words' valence.
 
 **Built (the Guide conversation).** The Guide window is the fifth input, on unless the person turns
 it off (`health/guide_feel`, the switch beside the coding one). At each acting Guide turn (surface
@@ -512,7 +513,13 @@ gates drift again despite jawncode, or a plan needs search we cannot express in 
   coding readings are a dashed amber Work line on the same lane. Does that read clearly enough, or
   should work get its own lane?
 
+- **A coding lane or one valence line?** The first slice draws both: the words stay violet and the
+  coding readings are a dashed amber Work line on the same lane. Does that read clearly enough, or
+  should work get its own lane?
+
 **Settled (2026-12-23).**
+- Work gets its own lane on the Mood chart: the words' valence stays violet in one lane and the
+  coding readings are a dashed amber Work line in a lane of their own below it.
 - The `low` threshold stays at mean < 60% of the prior week — the Mood pill is for judging the
   threshold by eye, and 60% is right.
 - A spoken feeling records at once by default; `health/voice_feel_confirm` (Ask before recording a

@@ -692,20 +692,32 @@ function healthRenderMood(win) {
 	var axisY = H - 26;
 	var x = function(t) { return pad + (t - t0) / span * (W - pad * 2); };
 
-	var voiceTop, voiceBottom, valTop, valBottom;
-	if (hasVoice && hasValence) {
-		voiceTop = 8; voiceBottom = 86;
-		valTop = 96; valBottom = 146;
-	} else if (hasVoice) {
-		voiceTop = 10; voiceBottom = axisY - 8;
-	} else {
-		valTop = 16; valBottom = axisY - 10;
+	// Each reading gets its own lane: voice energy on top, the person's words
+	// under it, and the coding agent's Work reading on a lane of its own, so
+	// work and life never overdraw each other. The lanes share the height and
+	// leave the dated axis at the foot of the chart.
+	var laneOrder = [];
+	if (hasVoice) { laneOrder.push('voice'); }
+	if (hasWords) { laneOrder.push('words'); }
+	if (hasCoding) { laneOrder.push('coding'); }
+	var laneTop = 8, laneBottom = axisY - 10, laneGap = 10;
+	var laneH = Math.floor((laneBottom - laneTop - laneGap * (laneOrder.length - 1)) / laneOrder.length);
+	var laneBounds = {};
+	for (var li = 0; li < laneOrder.length; li++) {
+		var ly = laneTop + li * (laneH + laneGap);
+		laneBounds[laneOrder[li]] = { top: ly, bottom: ly + laneH };
 	}
 	var maxR = hasVoice ? Math.max.apply(null, vrms) : 0;
 	maxR = Math.max(maxR, 0.4);
+	var voiceTop = laneBounds.voice ? laneBounds.voice.top : 0;
+	var voiceBottom = laneBounds.voice ? laneBounds.voice.bottom : 1;
 	var yVoice = function(v) { return voiceBottom - healthClamp(v / maxR, 0, 1) * (voiceBottom - voiceTop); };
-	var valMid = (valTop + valBottom) / 2;
-	var yValence = function(v) { return valMid - healthClamp(v, -1, 1) * (valBottom - valTop) / 2; };
+	var wordsBounds = laneBounds.words || { top: 0, bottom: 1 };
+	var wordsMid = (wordsBounds.top + wordsBounds.bottom) / 2;
+	var yValence = function(v) { return wordsMid - healthClamp(v, -1, 1) * (wordsBounds.bottom - wordsBounds.top) / 2; };
+	var codingBounds = laneBounds.coding || { top: 0, bottom: 1 };
+	var codingMid = (codingBounds.top + codingBounds.bottom) / 2;
+	var yCoding = function(v) { return codingMid - healthClamp(v, -1, 1) * (codingBounds.bottom - codingBounds.top) / 2; };
 
 	var svg = '<svg viewBox="0 0 ' + W + ' ' + H + '" preserveAspectRatio="none" role="img" aria-label="' + healthEsc(healthT('Mood chart')) + '">';
 
@@ -751,35 +763,37 @@ function healthRenderMood(win) {
 		}
 	}
 
-	// The words and the work share the valence lane: polarity normalised to
-	// -1..1, with words drawn as a solid violet line and the coding agent's
-	// reading as a dashed amber one. This lane never reads an acoustic field.
-	if (hasValence) {
+	// Words' valence: polarity normalised to -1..1, drawn as a solid violet
+	// line in its own lane. This lane never reads an acoustic field.
+	if (hasWords) {
 		var zeroY = yValence(0);
 		svg += '<line class="health_mood_valence_zero" x1="' + pad + '" y1="' + zeroY.toFixed(1) + '" x2="' + (W - pad) + '" y2="' + zeroY.toFixed(1) + '"/>';
-		if (hasWords) {
-			var feelPts = [];
-			for (var fp = 0; fp < fts.length; fp++) { feelPts.push(x(fts[fp]).toFixed(1) + ',' + yValence(fval[fp]).toFixed(1)); }
-			if (feelPts.length > 1) { svg += '<polyline class="health_mood_valence_line" points="' + feelPts.join(' ') + '"/>'; }
-			for (var fd = 0; fd < feelPts.length; fd++) {
-				var q = feelPts[fd].split(',');
-				svg += '<circle class="health_mood_valence_dot" cx="' + q[0] + '" cy="' + q[1] + '" r="2.5"/>';
-			}
-			var fDaily = healthMoodDaily(fts, fval);
-			for (var fg = 0; fg < fDaily.length; fg++) {
-				var cx = x(fDaily[fg].t), vy = yValence(fDaily[fg].avg);
-				var barY = Math.min(vy, zeroY), barH = Math.abs(vy - zeroY);
-				svg += '<rect class="health_mood_valence_bar" x="' + (cx - 6).toFixed(1) + '" y="' + barY.toFixed(1) + '" width="12" height="' + Math.max(barH, 1).toFixed(1) + '"/>';
-			}
+		var feelPts = [];
+		for (var fp = 0; fp < fts.length; fp++) { feelPts.push(x(fts[fp]).toFixed(1) + ',' + yValence(fval[fp]).toFixed(1)); }
+		if (feelPts.length > 1) { svg += '<polyline class="health_mood_valence_line" points="' + feelPts.join(' ') + '"/>'; }
+		for (var fd = 0; fd < feelPts.length; fd++) {
+			var q = feelPts[fd].split(',');
+			svg += '<circle class="health_mood_valence_dot" cx="' + q[0] + '" cy="' + q[1] + '" r="2.5"/>';
 		}
-		if (hasCoding) {
-			var codingPts = [];
-			for (var cp = 0; cp < cts.length; cp++) { codingPts.push(x(cts[cp]).toFixed(1) + ',' + yValence(cval[cp]).toFixed(1)); }
-			if (codingPts.length > 1) { svg += '<polyline class="health_mood_coding_line" points="' + codingPts.join(' ') + '"/>'; }
-			for (var cd = 0; cd < codingPts.length; cd++) {
-				var cq = codingPts[cd].split(',');
-				svg += '<circle class="health_mood_coding_dot" cx="' + cq[0] + '" cy="' + cq[1] + '" r="2.5"/>';
-			}
+		var fDaily = healthMoodDaily(fts, fval);
+		for (var fg = 0; fg < fDaily.length; fg++) {
+			var cx = x(fDaily[fg].t), vy = yValence(fDaily[fg].avg);
+			var barY = Math.min(vy, zeroY), barH = Math.abs(vy - zeroY);
+			svg += '<rect class="health_mood_valence_bar" x="' + (cx - 6).toFixed(1) + '" y="' + barY.toFixed(1) + '" width="12" height="' + Math.max(barH, 1).toFixed(1) + '"/>';
+		}
+	}
+
+	// The coding agent's Work reading: its own dashed amber lane below the
+	// words' valence, never drawn over the person's own words.
+	if (hasCoding) {
+		var codingZeroY = yCoding(0);
+		svg += '<line class="health_mood_coding_zero" x1="' + pad + '" y1="' + codingZeroY.toFixed(1) + '" x2="' + (W - pad) + '" y2="' + codingZeroY.toFixed(1) + '"/>';
+		var codingPts = [];
+		for (var cp = 0; cp < cts.length; cp++) { codingPts.push(x(cts[cp]).toFixed(1) + ',' + yCoding(cval[cp]).toFixed(1)); }
+		if (codingPts.length > 1) { svg += '<polyline class="health_mood_coding_line" points="' + codingPts.join(' ') + '"/>'; }
+		for (var cd = 0; cd < codingPts.length; cd++) {
+			var cq = codingPts[cd].split(',');
+			svg += '<circle class="health_mood_coding_dot" cx="' + cq[0] + '" cy="' + cq[1] + '" r="2.5"/>';
 		}
 	}
 	svg += '</svg>';
