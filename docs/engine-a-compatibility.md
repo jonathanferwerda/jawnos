@@ -294,6 +294,9 @@ is green; their builds are comparisons, not the base.
    **A2 implicit form submission on Enter started 2026-12-23:**
    `default_submit_button`/`implicit_submit` click the default submit button
    or submit a single-input form from Enter on a text input.
+   **A2 keyboard activation started 2026-12-23:** `key_down` activates
+   buttons/inputs with Enter and Space through `click` (checkbox/radio on
+   Space), keeping Space as text input in editable controls.
    **Runtime seam landed 2026-12-23:** `src/runtime.rs` defines the
    object-safe `JsRuntime` trait, values/errors/host callbacks and the
    dependency-free `NullRuntime`; `Page::run_scripts` evaluates `<script>`

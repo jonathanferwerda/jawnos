@@ -1097,6 +1097,14 @@ channel) remain.
   crate's forms test
   (`enter_implicitly_submits_a_form_via_its_default_button`) and
   `t/2105-jawn-web-engine.t`.
+- **A2 keyboard activation started 2026-12-23:** `Dom::key_down` activates
+  buttons and inputs through `click`: Enter on `button`/
+  submit/reset/button/image inputs, and Space on those plus checkboxes and
+  radios, honouring `preventDefault` on the `keydown`; Space still types into
+  an editable control and Enter on a text input still commits and
+  implicitly submits. Tests: the crate's forms test
+  (`key_down_activates_buttons_with_enter_and_space`) and
+  `t/2105-jawn-web-engine.t`.
 - **A1 protocol screen platform started 2026-12-23:** the generic Manager
   `UiState` stream route (`GET /manager/ui/state`, `WEBSOCKET
   /manager/ui/stream` in `lib/JawnOS/Controller/manager_ui.pm` +

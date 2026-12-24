@@ -955,9 +955,10 @@ impl Dom {
     /// Dispatch a bubbling, cancelable `keydown` for `key` and run the default
     /// action unless a listener prevented it: caret movement and text editing
     /// in an editable control, `Ctrl+A` select-all, `Tab`/`Shift+Tab` focus
-    /// navigation, `Enter` committing the value and printable-character
-    /// insertion (`input`/`beforeinput`). `composition_text` suppresses
-    /// printable insertion while an IME owns the keys.
+    /// navigation, `Enter` committing the value, `Enter`/Space activating
+    /// buttons/checkboxes/radios and printable-character insertion
+    /// (`input`/`beforeinput`). `composition_text` suppresses printable
+    /// insertion while an IME owns the keys.
     pub fn key_down(&mut self, node: NodeId, key: &str, modifiers: Modifiers) -> Event {
         let event = self.dispatch_event(
             node,
@@ -990,13 +991,36 @@ impl Dom {
                 return event;
             }
             "Enter" => {
+                let tag = self.tag(node).unwrap_or("").to_string();
+                let kind = self.input_type(node);
+                if tag == "button"
+                    || (tag == "input"
+                        && matches!(kind.as_str(), "submit" | "reset" | "button" | "image"))
+                {
+                    self.click(node);
+                    return event;
+                }
                 if self.is_text_editable(node) {
                     self.commit_value(node);
-                    if self.tag(node) == Some("input") {
+                    if tag == "input" {
                         self.implicit_submit(node);
                     }
                 }
                 return event;
+            }
+            " " => {
+                let tag = self.tag(node).unwrap_or("").to_string();
+                let kind = self.input_type(node);
+                if tag == "button"
+                    || (tag == "input"
+                        && matches!(
+                            kind.as_str(),
+                            "submit" | "reset" | "button" | "checkbox" | "radio"
+                        ))
+                {
+                    self.click(node);
+                    return event;
+                }
             }
             "Backspace" => {
                 self.delete_backward(node);
@@ -3633,5 +3657,63 @@ mod tests {
         dom.key_down(q, "Enter", Modifiers::default());
         assert!(*blocked.borrow());
         assert_eq!(submitted.borrow().len(), 2, "a prevented default button blocks the submit");
+    }
+
+    #[test]
+    fn key_down_activates_buttons_with_enter_and_space() {
+        let mut dom = Dom::parse(
+            "<form id=\"f\" action=\"/go\"><input id=\"q\" name=\"q\" value=\"ab\"><button id=\"go\" type=\"submit\">Go</button><input id=\"reset\" type=\"reset\" value=\"R\"><input id=\"cb\" type=\"checkbox\" name=\"cb\"><input id=\"r1\" type=\"radio\" name=\"r\" value=\"1\"><input id=\"r2\" type=\"radio\" name=\"r\" value=\"2\"><button id=\"plain\" type=\"button\">P</button></form>",
+        );
+        let form = dom.get_element_by_id("f").unwrap();
+        let q = dom.get_element_by_id("q").unwrap();
+        let go = dom.get_element_by_id("go").unwrap();
+        let reset = dom.get_element_by_id("reset").unwrap();
+        let checkbox = dom.get_element_by_id("cb").unwrap();
+        let r1 = dom.get_element_by_id("r1").unwrap();
+        let r2 = dom.get_element_by_id("r2").unwrap();
+        let submitted = Rc::new(RefCell::new(0usize));
+        let sink = submitted.clone();
+        dom.add_event_listener(form, "submit", false, move |_, _| {
+            *sink.borrow_mut() += 1;
+        });
+
+        dom.key_down(go, "Enter", Modifiers::default());
+        dom.key_down(go, " ", Modifiers::default());
+        assert_eq!(*submitted.borrow(), 2, "Enter and Space activate a submit button");
+
+        dom.key_down(checkbox, " ", Modifiers::default());
+        assert!(dom.checked(checkbox));
+        dom.key_down(checkbox, "Enter", Modifiers::default());
+        assert!(dom.checked(checkbox), "Enter does not toggle a checkbox");
+        dom.key_down(checkbox, " ", Modifiers::default());
+        assert!(!dom.checked(checkbox));
+
+        dom.key_down(r1, " ", Modifiers::default());
+        assert!(dom.checked(r1));
+        dom.key_down(r2, " ", Modifiers::default());
+        assert!(dom.checked(r2) && !dom.checked(r1));
+
+        dom.set_value(q, "changed");
+        dom.key_down(reset, " ", Modifiers::default());
+        assert_eq!(dom.value(q), Some("ab".to_string()), "reset button restores defaults");
+
+        dom.key_down(q, " ", Modifiers::default());
+        assert_eq!(dom.value(q), Some("ab ".to_string()), "Space still types into text inputs");
+
+        let blocked = Rc::new(RefCell::new(false));
+        let flag = blocked.clone();
+        dom.add_event_listener(go, "keydown", false, move |event, _| {
+            if event.key.as_deref() == Some("Enter") {
+                *flag.borrow_mut() = true;
+                event.prevent_default();
+            }
+        });
+        dom.key_down(go, "Enter", Modifiers::default());
+        assert!(*blocked.borrow());
+        assert_eq!(
+            *submitted.borrow(),
+            2,
+            "preventDefault on keydown cancels the activation"
+        );
     }
 }
