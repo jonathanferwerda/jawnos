@@ -114,6 +114,16 @@ unlike($services_src, qr/if \[ -x \/usr\/local\/bin\/jawnos-display \]/,
 	'without the hardcoded /usr/local/bin check');
 like($sdry, qr/jawnos-display --once/, 'the services dry-run names jawnos-display');
 
+# --- native coordinator bar (opt-in, B1 launch seam) -----------------------
+like($services_src, qr/JAWNOS_NATIVE_COORDINATOR/, 'the native coordinator bar is opt-in by flag');
+like($services_src, qr{perl/ui/jawn-ui-coordinator}, 'it launches the staged coordinator host');
+like($services_src, qr/engine_coordinator_bridge\.pl/, 'over the coordinator line bridge');
+unlike($sdry, qr/jawn-ui-coordinator/, 'the coordinator bar is off in the default services dry-run');
+my $cdry = `JAWNOS_COMPOSITOR_SESSION_DRY_RUN=1 JAWNOS_NATIVE_COORDINATOR=1 sh '$services' 2>&1`;
+is($? >> 8, 0, 'the services dry-run with the coordinator flag is ok') or diag($cdry);
+like($cdry, qr/jawn-ui-coordinator/, 'the flagged dry-run names the coordinator host');
+like($cdry, qr/engine_coordinator_bridge\.pl/, 'and the bridge command');
+
 like($entry_src, qr/^\[Desktop Entry\]$/m, 'the session entry has a Desktop Entry');
 like($entry_src, qr/^Name=JawnOS Compositor$/m, 'with the compositor name');
 like($entry_src, qr/^Exec=\@SESSION\@$/m, 'and a configurable Exec placeholder');

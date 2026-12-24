@@ -1,4 +1,4 @@
-# tests-for: scripts/build_web.pl engine/crates/jawn-ui/src/bin/jawn_ui_host.rs engine/crates/jawn-web/src/bin/jawn_web.rs engine/crates/jawn-ui/Cargo.toml engine/crates/jawn-web/Cargo.toml
+# tests-for: scripts/build_web.pl engine/crates/jawn-ui/src/bin/jawn_ui_host.rs engine/crates/jawn-web/src/bin/jawn_web.rs engine/crates/jawn-ui/Cargo.toml engine/crates/jawn-web/Cargo.toml engine/crates/jawn-ui/examples/coordinator.rs
 # covers:    the optional host build for the web/UI engines: --check, a missing
 #            toolchain, a fake cargo build of both bins with the wayland
 #            feature, and --if-stale rebuilding only when a crate moved.
@@ -69,12 +69,13 @@ if [ "\$1" = "build" ]; then
 	bin=""
 	while [ \$# -gt 0 ]; do
 		if [ "\$1" = "--bin" ]; then shift; bin="\$1"; fi
+        if [ "\$1" = "--example" ]; then shift; bin="\$1"; subdir="examples"; fi
 		shift
 	done
 	[ -n "\$bin" ] || exit 2
 	[ -n "\$CARGO_TARGET_DIR" ] || exit 2
-	mkdir -p "\$CARGO_TARGET_DIR/\$profile" || exit 1
-	path="\$CARGO_TARGET_DIR/\$profile/\$bin"
+	mkdir -p "\$CARGO_TARGET_DIR/\$profile/\$subdir" || exit 1
+	path="\$CARGO_TARGET_DIR/\$profile/\$subdir/\$bin"
 	printf '#!/bin/sh\\necho "fake-%s-%%s"\\n' "\$bin" "\$profile" > "\$path" || exit 1
 	chmod 0755 "\$path" || exit 1
 	exit 0
@@ -116,7 +117,7 @@ sub fixture {
 	ok( !-e "$dir/perl/web/jawn-web", '--check builds nothing' );
 
 	make_path( "$dir/perl/web", "$dir/perl/ui" );
-	for my $path ( "$dir/perl/web/jawn-web", "$dir/perl/ui/jawn-ui-host" ) {
+	for my $path ( "$dir/perl/web/jawn-web", "$dir/perl/ui/jawn-ui-host", "$dir/perl/ui/jawn-ui-coordinator" ) {
 		open( my $fh, '>', $path ) or die $!;
 		print {$fh} "#!/bin/sh\nexit 0\n";
 		close $fh;
@@ -126,6 +127,7 @@ sub fixture {
 	is( $status, 0, '--check accepts both staged hosts' );
 	like( $out, qr/^built: .*jawn-ui-host/m, 'and reports the UI host' );
 	like( $out, qr/^built: .*jawn-web/m, 'and the web host' );
+like( $out, qr/^built: .*jawn-ui-coordinator/m, 'and the coordinator host' );
 }
 
 # --- no toolchain is an ordinary answer -------------------------------------
@@ -153,6 +155,7 @@ sub fixture {
 	my ( $status, $stdout, $stderr ) = run_in($dir);
 	is( $status, 0, 'the default build stages both hosts' ) or diag( $stdout . $stderr );
 	ok( -x "$dir/perl/ui/jawn-ui-host", 'the UI host is staged executable' );
+    ok( -x "$dir/perl/ui/jawn-ui-coordinator", 'the coordinator host is staged executable' );
 	ok( -x "$dir/perl/web/jawn-web", 'the web host is staged executable' );
 	like( $stdout, qr/^built: .*jawn-ui-host/m, 'and the script says where the UI host landed' );
 	like( $stdout, qr/^built: .*jawn-web/m, 'and the web host' );
@@ -162,6 +165,7 @@ sub fixture {
 	close $log;
 	like( $args, qr/-p jawn-ui --bin jawn-ui-host --features wayland/,
 		'the UI host builds with the wayland feature' );
+    like( $args, qr/-p jawn-ui --example coordinator --features wayland/, 'the coordinator example builds with the wayland feature' );
 	like( $args, qr/-p jawn-web --bin jawn-web --features wayland/,
 		'the web host builds with the wayland feature' );
 }

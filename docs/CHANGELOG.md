@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-24
 
+- v0.1.7138 - compositor: opt-in native coordinator bar launch and host staging
 - v0.1.7137 - intelligence: claim board reads from the coding agent host
 - v0.1.7136 - engine: jawn-web A4.4 policy caps
 - v0.1.7135 - engine: jawn-web CSS white-space pre/pre-wrap/pre-line

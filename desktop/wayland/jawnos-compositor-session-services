@@ -33,6 +33,9 @@ if [ "$DRY_RUN" = 1 ]; then
 	echo "$JAWNOS_ROOT/desktop/jawnos-usage"
 	echo "${DISPLAY_BIN:-jawnos-display} --once"
 	echo "$JAWNOS_ROOT/desktop/jawnos-idle"
+    if [ "${JAWNOS_NATIVE_COORDINATOR:-0}" = "1" ]; then
+        echo "$JAWNOS_ROOT/perl/ui/jawn-ui-coordinator --bridge-command perl $JAWNOS_ROOT/scripts/engine_coordinator_bridge.pl"
+    fi
 	exit 0
 fi
 
@@ -91,6 +94,12 @@ run_bg "$JAWNOS_ROOT/desktop/wayland/jawnos-session"
 SESSION_PID=$!
 run_bg "$JAWNOS_ROOT/desktop/jawnos-wallpaper"
 run_bg "$JAWNOS_ROOT/desktop/jawnos-shell"
+if [ "${JAWNOS_NATIVE_COORDINATOR:-0}" = "1" ]; then
+    COORDINATOR_HOST="$JAWNOS_ROOT/perl/ui/jawn-ui-coordinator"
+    if [ -x "$COORDINATOR_HOST" ]; then
+        run_bg "$COORDINATOR_HOST" --bridge-command "perl $JAWNOS_ROOT/scripts/engine_coordinator_bridge.pl"
+    fi
+fi
 run_usage &
 pids="$pids $!"
 run_bg "$JAWNOS_ROOT/desktop/jawnos-idle"
