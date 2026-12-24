@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-24
 
+- v0.1.7094 - engine: jawn-web Notes protocol screen
 - v0.1.7093 - engine: jawn-web A4.1 script watchdog
 - v0.1.7092 - engine: jawn-web CSS border-style dashed and dotted
 - v0.1.7091 - claim board: report doc/prose overlaps instead of refusing

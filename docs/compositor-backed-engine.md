@@ -1239,6 +1239,13 @@ channel) remain.
   the row's epoch ms), scrolls with wheel and keyboard like the Store list and
   refreshes with `activity.refresh`; it is loaded by `UiProtocol` and mapped in
   `Domain/Loader.pm`. Tests: `t/2111-engine-ui-apps.t`.
+- **A1 Notes protocol screen landed 2026-12-23:** `lib/JawnOS/Domain/UiNotes.pm`
+  registers the `notes` screen over `subs::notes_category_rows()` and
+  `subs::notes_category_list()`: it lists note rows for the selected category
+  (All notes plus each house category, cycled with the Category button),
+  collapses note whitespace, marks completed notes `(done)`, scrolls with wheel
+  and keys and refreshes with `notes.refresh`; it is loaded by `UiProtocol` and
+  mapped in `Domain/Loader.pm`. Tests: `t/2111-engine-ui-apps.t`.
 - **A3 floats and clear landed 2026-12-23:** `src/style.rs` parses `float`
   (left/right/none) and `clear` (left/right/both/none); `src/layout.rs` adds a
   `FloatContext` that places shrink-to-fit floats at the container edge

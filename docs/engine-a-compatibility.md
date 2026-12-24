@@ -499,7 +499,8 @@ is green; their builds are comparisons, not the base.
    screen and Wayland screen example landed, the per-window solo/coordinator switch landed
    (ScreenMode/WindowProfile, page-window app_id binding, unified runner), and
    Music, Weather and Store are ported to protocol screens;
-   Activity is ported to a protocol screen (`UiActivity.pm`); see
+   Activity is ported to a protocol screen (`UiActivity.pm`) and Notes is
+   ported to a protocol screen (`UiNotes.pm`); see
    `docs/compositor-backed-engine.md` slice 4);
    hardening the SpiderMonkey backend (V8 optional;
    `jawnjs` long-term, locked 2026-12-23); the remaining A4 items (module
