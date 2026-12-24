@@ -171,6 +171,25 @@ pub enum Clear {
     Both,
 }
 
+/// One side of a `grid-column`/`grid-row` placement: an explicit grid line
+/// (1-based; negative counts from the end), an explicit `span N`, or `auto`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum GridLine {
+    #[default]
+    Auto,
+    Line(i32),
+    Span(i32),
+}
+
+/// A grid item's placement from `grid-column`/`grid-row` and their longhands.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct GridItemPlacement {
+    pub column_start: GridLine,
+    pub column_end: GridLine,
+    pub row_start: GridLine,
+    pub row_end: GridLine,
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Edges {
     pub top: i32,
@@ -308,6 +327,61 @@ pub fn parse_grid_template(value: &str) -> Option<GridTemplate> {
     Some(GridTemplate::from_tracks(&tracks))
 }
 
+/// Parse one `grid-column`/`grid-row` component: `auto`, `span N` or a line.
+fn parse_grid_line(value: &str) -> Option<GridLine> {
+    let lower = value.trim().to_ascii_lowercase();
+    if lower.is_empty() {
+        return None;
+    }
+    if lower == "auto" {
+        return Some(GridLine::Auto);
+    }
+    if let Some(rest) = lower.strip_prefix("span") {
+        let rest = rest.trim();
+        let count = if rest.is_empty() {
+            1
+        } else {
+            rest.parse::<i32>().ok()?
+        };
+        if count < 1 {
+            return None;
+        }
+        return Some(GridLine::Span(count.min(MAX_GRID_TRACKS as i32)));
+    }
+    let line = lower.parse::<i32>().ok()?;
+    if line == 0 {
+        return None;
+    }
+    Some(GridLine::Line(line))
+}
+
+/// Apply `grid-column` (`column = true`) or `grid-row`: `<start> [/ <end>]`.
+fn apply_grid_placement(style: &mut ComputedStyle, value: &str, column: bool) {
+    let parts: Vec<&str> = value.split('/').collect();
+    if parts.is_empty() || parts.len() > 2 {
+        return;
+    }
+    let start = match parse_grid_line(parts[0]) {
+        Some(line) => line,
+        None => return,
+    };
+    let end = if parts.len() == 2 {
+        match parse_grid_line(parts[1]) {
+            Some(line) => line,
+            None => return,
+        }
+    } else {
+        GridLine::Auto
+    };
+    if column {
+        style.grid_item.column_start = start;
+        style.grid_item.column_end = end;
+    } else {
+        style.grid_item.row_start = start;
+        style.grid_item.row_end = end;
+    }
+}
+
 /// The resolved style for one element.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ComputedStyle {
@@ -398,6 +472,8 @@ pub struct ComputedStyle {
     pub grid_columns: GridTemplate,
     /// Explicit grid row tracks (`grid-template-rows`); missing rows are auto.
     pub grid_rows: GridTemplate,
+    /// Explicit item placement (`grid-column`/`grid-row` and their longhands).
+    pub grid_item: GridItemPlacement,
 }
 
 impl Default for ComputedStyle {
@@ -453,6 +529,7 @@ impl ComputedStyle {
             clear: Clear::None,
             grid_columns: GridTemplate::default(),
             grid_rows: GridTemplate::default(),
+            grid_item: GridItemPlacement::default(),
             position: Position::Static,
             top: None,
             right: None,
@@ -508,6 +585,7 @@ impl ComputedStyle {
             clear: Clear::None,
             grid_columns: GridTemplate::default(),
             grid_rows: GridTemplate::default(),
+            grid_item: GridItemPlacement::default(),
             position: Position::Static,
             top: None,
             right: None,
@@ -799,6 +877,28 @@ fn apply_declaration(style: &mut ComputedStyle, declaration: &Declaration) {
         "grid-template-rows" => {
             if let Some(template) = parse_grid_template(value) {
                 style.grid_rows = template;
+            }
+        }
+        "grid-column" => apply_grid_placement(style, value, true),
+        "grid-row" => apply_grid_placement(style, value, false),
+        "grid-column-start" => {
+            if let Some(line) = parse_grid_line(value) {
+                style.grid_item.column_start = line;
+            }
+        }
+        "grid-column-end" => {
+            if let Some(line) = parse_grid_line(value) {
+                style.grid_item.column_end = line;
+            }
+        }
+        "grid-row-start" => {
+            if let Some(line) = parse_grid_line(value) {
+                style.grid_item.row_start = line;
+            }
+        }
+        "grid-row-end" => {
+            if let Some(line) = parse_grid_line(value) {
+                style.grid_item.row_end = line;
             }
         }
         "flex-direction" => match value.to_ascii_lowercase().as_str() {
@@ -2306,6 +2406,49 @@ mod tests {
             parse_grid_template("repeat(2, 50px)").unwrap().tracks(),
             &[GridTrack::Px(50), GridTrack::Px(50)]
         );
+    }
+
+    #[test]
+    fn parses_grid_item_placement_and_spans() {
+        let sheet = StyleSheet::parse(
+            "div { grid-column: 1 / 3; grid-row: span 2; }\n\
+             .a { grid-column: span 2; }\n\
+             .b { grid-column-start: 2; grid-column-end: 4; grid-row: 2; }\n\
+             .c { grid-column: -1; }",
+        );
+        let div = compute_style(&el("div", &[]), &[], &ComputedStyle::initial(), &sheet);
+        assert_eq!(div.grid_item.column_start, GridLine::Line(1));
+        assert_eq!(div.grid_item.column_end, GridLine::Line(3));
+        assert_eq!(div.grid_item.row_start, GridLine::Span(2));
+        assert_eq!(div.grid_item.row_end, GridLine::Auto);
+
+        let a = compute_style(
+            &el("div", &[("class", "a")]),
+            &[],
+            &ComputedStyle::initial(),
+            &sheet,
+        );
+        assert_eq!(a.grid_item.column_start, GridLine::Span(2));
+        assert_eq!(a.grid_item.column_end, GridLine::Auto);
+
+        let b = compute_style(
+            &el("div", &[("class", "b")]),
+            &[],
+            &ComputedStyle::initial(),
+            &sheet,
+        );
+        assert_eq!(b.grid_item.column_start, GridLine::Line(2));
+        assert_eq!(b.grid_item.column_end, GridLine::Line(4));
+        assert_eq!(b.grid_item.row_start, GridLine::Line(2));
+        assert_eq!(b.grid_item.row_end, GridLine::Auto);
+
+        let c = compute_style(
+            &el("div", &[("class", "c")]),
+            &[],
+            &ComputedStyle::initial(),
+            &sheet,
+        );
+        assert_eq!(c.grid_item.column_start, GridLine::Line(-1));
     }
 
     #[test]

@@ -2703,3 +2703,16 @@ in-flight `scripts.rs`/`timers.rs`/`policy.rs`/`dom_bindings.rs` hunks.
   remain the manual per-machine steps; the dependency-free `jawnjs` is the
   measured backend here. Tests: `tests/a47_real_page.rs` and
   `t/2127-jawn-web-a4-exit.t`.
+
+- **A3 grid track spans and explicit placement landed 2026-12-24:**
+  `src/style.rs` parses `grid-column`/`grid-row` shorthands and their
+  `-start`/`-end` longhands (1-based lines, negative lines from the end,
+  `span N` and `auto`) into `GridItemPlacement`; `src/layout.rs`
+  (`place_grid_items`) places items from explicit lines and spans,
+  auto-places the rest row-major around occupied cells, sizes `auto` columns
+  from items spanning them and grows implicit rows so a row-spanning item's
+  height fits. Named areas remain. Tests: the crate's
+  `parses_grid_item_placement_and_spans`,
+  `grid_item_spans_and_explicit_placement`,
+  `grid_auto_span_and_row_span_expand_tracks` and
+  `t/2105-jawn-web-engine.t`.

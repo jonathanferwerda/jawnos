@@ -22,8 +22,9 @@ use crate::html::{Document, Element, Node as HtmlNode};
 use crate::text::{self, TextEngine, TextPiece};
 use crate::style::{
     compute_style, AlignItems, BorderStyle, BoxSizing, Clear, ComputedStyle, Display, Edges,
-    FlexDirection, FlexWrap, FloatSide, GridTrack, JustifyContent, Length, LineHeight, ListStyle,
-    Overflow, Position, TextDecoration, TextTransform, VerticalAlign, WhiteSpace,
+    FlexDirection, FlexWrap, FloatSide, GridLine, GridTrack, JustifyContent, Length, LineHeight,
+    ListStyle, MAX_GRID_TRACKS, Overflow, Position, TextDecoration, TextTransform, VerticalAlign,
+    WhiteSpace,
 };
 
 /// Layout one document into a retained scene of `width` × `height` pixels.
@@ -595,6 +596,175 @@ fn justify_offsets(justify: JustifyContent, free: i32, count: usize) -> (i32, i3
 struct FlexItem {
     index: usize,
     style: ComputedStyle,
+}
+
+/// One grid item's resolved cell placement (0-based column/row and spans).
+struct GridCell {
+    column: usize,
+    row: usize,
+    column_span: usize,
+    row_span: usize,
+}
+
+/// Resolve a CSS grid line (1-based; negative counts from the end) to a 0-based
+/// line index.
+fn resolve_grid_line(line: i32, tracks: usize) -> usize {
+    if line > 0 {
+        (line - 1).max(0) as usize
+    } else {
+        (tracks as i32 + line + 1).max(0) as usize
+    }
+}
+
+/// Resolve a grid placement's start/end lines or spans against `tracks` into a
+/// 0-based start column/row (when explicit) and a span of at least one.
+fn resolve_grid_placement(start: GridLine, end: GridLine, tracks: usize) -> (Option<usize>, usize) {
+    match (start, end) {
+        (GridLine::Line(s), GridLine::Line(e)) => {
+            let s = resolve_grid_line(s, tracks);
+            let e = resolve_grid_line(e, tracks);
+            (Some(s), e.saturating_sub(s).max(1))
+        }
+        (GridLine::Line(s), GridLine::Span(span)) => {
+            (Some(resolve_grid_line(s, tracks)), span.max(1) as usize)
+        }
+        (GridLine::Line(s), GridLine::Auto) => (Some(resolve_grid_line(s, tracks)), 1),
+        (GridLine::Span(span), _) => (None, span.max(1) as usize),
+        (GridLine::Auto, GridLine::Line(e)) => {
+            let e = resolve_grid_line(e, tracks);
+            (Some(e.saturating_sub(1)), 1)
+        }
+        (GridLine::Auto, GridLine::Span(span)) => (None, span.max(1) as usize),
+        (GridLine::Auto, GridLine::Auto) => (None, 1),
+    }
+}
+
+fn ensure_grid_cells(occupied: &mut Vec<Vec<bool>>, rows: usize, cols: usize) {
+    while occupied.len() < rows {
+        occupied.push(Vec::new());
+    }
+    for row in occupied.iter_mut() {
+        if row.len() < cols {
+            row.resize(cols, false);
+        }
+    }
+}
+
+fn grid_area_free(
+    occupied: &[Vec<bool>],
+    row: usize,
+    col: usize,
+    row_span: usize,
+    col_span: usize,
+) -> bool {
+    for r in row..row + row_span {
+        let Some(row_cells) = occupied.get(r) else {
+            continue;
+        };
+        for c in col..col + col_span {
+            if row_cells.get(c).copied().unwrap_or(false) {
+                return false;
+            }
+        }
+    }
+    true
+}
+
+fn mark_grid_area(
+    occupied: &mut Vec<Vec<bool>>,
+    row: usize,
+    col: usize,
+    row_span: usize,
+    col_span: usize,
+) {
+    ensure_grid_cells(occupied, row + row_span, col + col_span);
+    for r in row..row + row_span {
+        for c in col..col + col_span {
+            occupied[r][c] = true;
+        }
+    }
+}
+
+/// Place grid items into cells: explicit lines and spans first, then row-major
+/// auto-placement from the cursor, growing implicit columns and rows as needed.
+fn place_grid_items(items: &[FlexItem], base_columns: usize) -> (Vec<GridCell>, usize) {
+    let mut column_count = base_columns.max(1);
+    let mut occupied: Vec<Vec<bool>> = Vec::new();
+    let mut placements: Vec<GridCell> = Vec::with_capacity(items.len());
+    let mut cursor_row = 0usize;
+    let mut cursor_col = 0usize;
+    for item in items {
+        let placement = &item.style.grid_item;
+        let (start_col, raw_col_span) =
+            resolve_grid_placement(placement.column_start, placement.column_end, column_count);
+        let (start_row, raw_row_span) =
+            resolve_grid_placement(placement.row_start, placement.row_end, 0);
+        let col_span = raw_col_span.clamp(1, MAX_GRID_TRACKS);
+        let row_span = raw_row_span.clamp(1, MAX_GRID_TRACKS);
+        if let Some(c) = start_col {
+            if c + col_span > column_count {
+                column_count = c + col_span;
+                let rows = occupied.len();
+                ensure_grid_cells(&mut occupied, rows, column_count);
+            }
+        } else if col_span > column_count {
+            column_count = col_span;
+            let rows = occupied.len();
+            ensure_grid_cells(&mut occupied, rows, column_count);
+        }
+        let (row, col) = match (start_row, start_col) {
+            (Some(r), Some(c)) => (r, c),
+            (Some(r), None) => {
+                let mut c = 0usize;
+                loop {
+                    if c + col_span > column_count {
+                        column_count = c + col_span;
+                        ensure_grid_cells(&mut occupied, r + row_span, column_count);
+                    }
+                    if grid_area_free(&occupied, r, c, row_span, col_span) {
+                        break (r, c);
+                    }
+                    c += 1;
+                }
+            }
+            (None, Some(c)) => {
+                let mut r = cursor_row;
+                while !grid_area_free(&occupied, r, c, row_span, col_span) {
+                    r += 1;
+                }
+                (r, c)
+            }
+            (None, None) => {
+                let mut r = cursor_row;
+                let mut c = cursor_col;
+                loop {
+                    if c + col_span > column_count {
+                        r += 1;
+                        c = 0;
+                        continue;
+                    }
+                    if grid_area_free(&occupied, r, c, row_span, col_span) {
+                        break (r, c);
+                    }
+                    c += 1;
+                }
+            }
+        };
+        mark_grid_area(&mut occupied, row, col, row_span, col_span);
+        placements.push(GridCell {
+            column: col,
+            row,
+            column_span: col_span,
+            row_span,
+        });
+        cursor_row = row;
+        cursor_col = col + col_span;
+        if cursor_col >= column_count {
+            cursor_col = 0;
+            cursor_row += 1;
+        }
+    }
+    (placements, column_count)
 }
 
 impl<'a> Layout<'a> {
@@ -1169,9 +1339,10 @@ impl<'a> Layout<'a> {
     }
 
     /// Lay out a grid container: explicit `grid-template-columns`/`-rows`
-    /// tracks (px, %, `fr` or auto), implicit row-major placement of items,
-    /// `column-gap`/`row-gap`, `justify-content` for leftover track space and
-    /// `align-items` stretch/alignment per row. Spans and named areas remain.
+    /// tracks (px, %, `fr` or auto), `grid-column`/`grid-row` spans and explicit
+    /// placement, row-major auto-placement, `column-gap`/`row-gap`,
+    /// `justify-content` for leftover track space and `align-items`
+    /// stretch/alignment per row. Named areas remain.
     fn layout_grid_children(
         &mut self,
         children: &[HtmlNode],
@@ -1207,10 +1378,10 @@ impl<'a> Layout<'a> {
             return 0;
         }
         let columns = container.grid_columns.tracks();
-        let column_count = columns.len().max(1);
         let column_gap = container.column_gap.max(0);
         let row_gap = container.row_gap.max(0);
         let width = width.max(0);
+        let (placements, column_count) = place_grid_items(&items, columns.len().max(1));
 
         // 1. Resolve fixed/percentage tracks, then auto tracks from the widest
         //    item in each column, and give `fr` tracks the remaining space.
@@ -1233,8 +1404,11 @@ impl<'a> Layout<'a> {
             }
         }
         for (i, item) in items.iter().enumerate() {
-            let c = i % column_count;
-            if !auto_cols.contains(&c) {
+            let cell = &placements[i];
+            let auto_in_span: Vec<usize> = (cell.column..cell.column + cell.column_span)
+                .filter(|c| auto_cols.contains(c))
+                .collect();
+            if auto_in_span.is_empty() {
                 continue;
             }
             let wanted = match &children[item.index] {
@@ -1243,7 +1417,19 @@ impl<'a> Layout<'a> {
                     self.intrinsic_content_width(element, &item.style, ancestors, width)
                 }
             } + outer_horizontal(&item.style, width);
-            col_widths[c] = col_widths[c].max(wanted);
+            let current_span: i32 = (cell.column..cell.column + cell.column_span)
+                .map(|c| col_widths.get(c).copied().unwrap_or(0))
+                .sum::<i32>()
+                + column_gap * (cell.column_span as i32 - 1).max(0);
+            if wanted > current_span {
+                let deficit = wanted - current_span;
+                let share = (deficit + auto_in_span.len() as i32 - 1) / auto_in_span.len() as i32;
+                for c in auto_in_span {
+                    if let Some(width) = col_widths.get_mut(c) {
+                        *width += share;
+                    }
+                }
+            }
         }
         let resolved_total: i32 = col_widths.iter().sum();
         let remaining = (width - gap_total - resolved_total).max(0);
@@ -1273,14 +1459,22 @@ impl<'a> Layout<'a> {
 
         // 2. Measure every item in its column; row heights are the tallest item
         //    unless `grid-template-rows` declares the track.
-        let row_count = (items.len() + column_count - 1) / column_count;
+        let row_count = placements
+            .iter()
+            .map(|cell| cell.row + cell.row_span)
+            .max()
+            .unwrap_or(1)
+            .max(1);
         let mut item_widths: Vec<i32> = vec![0; items.len()];
         let mut item_heights: Vec<i32> = vec![0; items.len()];
         let mut row_heights: Vec<i32> = vec![0; row_count];
         for (i, item) in items.iter().enumerate() {
-            let c = i % column_count;
+            let cell_index = &placements[i];
             let style = &item.style;
-            let cell = col_widths[c];
+            let cell: i32 = (cell_index.column..cell_index.column + cell_index.column_span)
+                .map(|c| col_widths.get(c).copied().unwrap_or(0))
+                .sum::<i32>()
+                + column_gap * (cell_index.column_span as i32 - 1).max(0);
             let margins = resolve_edges(style.margin, style.margin_percent, cell);
             let outer_fixed = margins.left
                 + margins.right
@@ -1332,8 +1526,11 @@ impl<'a> Layout<'a> {
                 }
             };
             item_heights[i] = height;
-            let r = i / column_count;
-            row_heights[r] = row_heights[r].max(height);
+            if cell_index.row_span == 1 {
+                if let Some(row) = row_heights.get_mut(cell_index.row) {
+                    *row = (*row).max(height);
+                }
+            }
         }
         for (r, track) in container.grid_rows.tracks().iter().enumerate().take(row_count) {
             match track {
@@ -1345,6 +1542,21 @@ impl<'a> Layout<'a> {
                     }
                 }
                 _ => {}
+            }
+        }
+        for (i, cell) in placements.iter().enumerate() {
+            if cell.row_span <= 1 {
+                continue;
+            }
+            let span_total: i32 = (cell.row..cell.row + cell.row_span)
+                .map(|r| row_heights.get(r).copied().unwrap_or(0))
+                .sum::<i32>()
+                + row_gap * (cell.row_span as i32 - 1);
+            if item_heights[i] > span_total {
+                let deficit = item_heights[i] - span_total;
+                if let Some(last) = row_heights.get_mut(cell.row + cell.row_span - 1) {
+                    *last += deficit;
+                }
             }
         }
 
@@ -1363,12 +1575,17 @@ impl<'a> Layout<'a> {
         }
         let total_height = (cursor - y - row_gap).max(0);
         for (i, item) in items.iter().enumerate() {
-            let c = i % column_count;
-            let r = i / column_count;
-            let cell_x = col_offsets[c];
-            let cell_y = row_offsets[r];
-            let cell_w = col_widths[c];
-            let cell_h = row_heights[r];
+            let cell_index = &placements[i];
+            let cell_x = col_offsets[cell_index.column];
+            let cell_y = row_offsets[cell_index.row];
+            let cell_w: i32 = (cell_index.column..cell_index.column + cell_index.column_span)
+                .map(|c| col_widths.get(c).copied().unwrap_or(0))
+                .sum::<i32>()
+                + column_gap * (cell_index.column_span as i32 - 1).max(0);
+            let cell_h: i32 = (cell_index.row..cell_index.row + cell_index.row_span)
+                .map(|r| row_heights.get(r).copied().unwrap_or(0))
+                .sum::<i32>()
+                + row_gap * (cell_index.row_span as i32 - 1).max(0);
             let item_h = item_heights[i];
             let stretched = container.align_items == AlignItems::Stretch
                 && matches!(&children[item.index], HtmlNode::Element(_))
@@ -3992,6 +4209,61 @@ mod tests {
         assert_eq!(texts.len(), 1);
         assert_eq!(texts[0].1, "Hi");
         assert_eq!(texts[0].0.x, 8);
+    }
+
+    #[test]
+    fn grid_item_spans_and_explicit_placement() {
+        let document = parse(
+            "<div class=\"grid\">\
+               <div class=\"wide\"></div>\
+               <div class=\"a\"></div>\
+               <div class=\"b\"></div>\
+               <div class=\"at\"></div>\
+             </div>",
+        );
+        let sheet = StyleSheet::parse(
+            ".grid { display: grid; grid-template-columns: 10px 10px 10px; } \
+             .wide { grid-column: 1 / 3; height: 8px; background: #ff0000; } \
+             .a { height: 8px; background: #00ff00; } \
+             .b { height: 8px; background: #0000ff; } \
+             .at { grid-column: 2; grid-row: 2; height: 8px; background: #ffff00; }",
+        );
+        let frame = render_frame(&document, &sheet, 40, 30);
+        // The wide item spans columns 1-2 and auto-placement fills column 3.
+        assert_eq!(frame.pixel(0, 0), Color::rgba(255, 0, 0, 255));
+        assert_eq!(frame.pixel(19, 0), Color::rgba(255, 0, 0, 255));
+        assert_eq!(frame.pixel(20, 0), Color::rgba(0, 255, 0, 255));
+        // The next auto item wraps to row 2, and the explicit item sits at 2/2.
+        assert_eq!(frame.pixel(0, 8), Color::rgba(0, 0, 255, 255));
+        assert_eq!(frame.pixel(10, 8), Color::rgba(255, 255, 0, 255));
+        assert_eq!(frame.pixel(20, 8), Color::WHITE);
+        assert_eq!(document_height(&document, &sheet, 40), 16);
+    }
+
+    #[test]
+    fn grid_auto_span_and_row_span_expand_tracks() {
+        let document = parse(
+            "<div class=\"grid\">\
+               <div class=\"wide\"></div>\
+               <div class=\"tall\"></div>\
+             </div>",
+        );
+        let sheet = StyleSheet::parse(
+            ".grid { display: grid; grid-template-columns: 10px 10px; \
+             grid-template-rows: 10px 10px; row-gap: 2px; } \
+             .wide { grid-column: span 2; height: 10px; background: #ff0000; } \
+             .tall { grid-row: span 2; height: 30px; background: #00ff00; }",
+        );
+        let frame = render_frame(&document, &sheet, 40, 60);
+        // The wide item fills both columns of row 1.
+        assert_eq!(frame.pixel(0, 0), Color::rgba(255, 0, 0, 255));
+        assert_eq!(frame.pixel(19, 0), Color::rgba(255, 0, 0, 255));
+        // The tall item starts on row 2 and its span expands the implicit row
+        // so its 30px height fits (10px row + 2px gap + 18px implicit row).
+        assert_eq!(frame.pixel(0, 12), Color::rgba(0, 255, 0, 255));
+        assert_eq!(frame.pixel(0, 41), Color::rgba(0, 255, 0, 255));
+        assert_eq!(frame.pixel(0, 42), Color::WHITE);
+        assert_eq!(document_height(&document, &sheet, 40), 42);
     }
 
     #[test]

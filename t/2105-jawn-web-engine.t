@@ -1702,5 +1702,15 @@ like($doc, qr/A4\.3 layout-visible API landed 2026-12-24/,
 like(read_file("$root/docs/engine-a-compatibility.md"),
 	qr/A4\.3 layout-visible API landed 2026-12-24/,
 	'and the acceptance plan records the layout-visible API');
+# A3 grid track spans and explicit placement slice.
+like(read_file("$crate/src/style.rs"), qr/pub enum GridLine/,
+	'grid item placement lines and spans are modelled');
+like(read_file("$crate/src/layout.rs"), qr/fn place_grid_items/,
+	'and grid layout honours spans and explicit placement');
+like($doc, qr/A3 grid track spans and explicit placement landed 2026-12-24/,
+	'and the design note records the grid span slice');
+like(read_file("$root/docs/engine-a-compatibility.md"),
+	qr/A3 grid track spans and explicit placement landed 2026-12-24/,
+	'and the acceptance plan records the grid span slice');
 
  done_testing();

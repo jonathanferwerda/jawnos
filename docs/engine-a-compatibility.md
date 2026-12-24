@@ -930,3 +930,16 @@ real-page backend; `jawnjs` remains opt-in and the next A4.6 work is running
   startup 4.8 ms, frame 5.07 ms, CPU 140 ms, RSS 5.3 MB. Laptop and phone
   runs (same command through `--peer`) and SpiderMonkey/V8 measurements
   remain the open A4.5 per-machine items beside the embedded-VM build.
+
+## 14. A3 CSS/layout slices landed 2026-12-24
+
+**A3 grid track spans and explicit placement landed 2026-12-24:**
+`engine/crates/jawn-web/src/style.rs` parses `grid-column`/`grid-row`
+shorthands and their `-start`/`-end` longhands (1-based lines, negative lines,
+`span N` and `auto`) into `GridItemPlacement`; `src/layout.rs`
+(`place_grid_items`) places items from explicit lines and spans, auto-places
+the rest row-major around occupied cells, sizes `auto` columns from items
+spanning them and grows implicit rows for row spans. Tests: the crate's
+`parses_grid_item_placement_and_spans`,
+`grid_item_spans_and_explicit_placement`,
+`grid_auto_span_and_row_span_expand_tracks` and `t/2105-jawn-web-engine.t`.
