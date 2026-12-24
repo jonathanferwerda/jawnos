@@ -393,6 +393,22 @@ the volume test must be allowed to declare its action there.
   only what it wrote, and pushes. Mark the tool merged only when it returns ok.
 - Refuse if `spec_hash` or `base_commit` no longer matches what was reviewed.
 
+### Error-watch database repair offer
+
+The error watch (`error_watch_tick` in `lib/JawnOS/Domain/Records2.pm`, scheduled from
+`perl/jobs.pl`) tails the house logs and records `staged_fixes` for the Coding agent.
+Alongside that propose/apply loop, a sqlite corruption report latches a one-click
+doctor offer. `doctor_corruption_match` classifies a caught line as malformed,
+not-a-database or corrupt (lock contention such as `database is locked` is busy
+state, not damage), and `doctor_corruption_offer` dedupes and snoozes the incident in
+the `__president/doctor_corrupt_latch` setting. On a new incident it pushes the
+existing doctor Repair panel over the `yellow`/`uuid` websocket channel and records a
+persistent notification; every offer side effect is fail-open so the watch tick never
+dies. Repair reuses `POST /manager/configure/database_doctor_confirm` and its live
+progress, and the dialog close dismisses the offer. The latch suppresses repeated
+reports of one incident, and once the database is repaired the corruption log lines
+stop, so the offer does not recur for it.
+
 ### Definition execution
 
 A merged definition is a named bundle, not a closed binding. The local Guide's
