@@ -1073,6 +1073,33 @@ sub clock_zone_text {
 	return $text;
 }
 
+# The authoritative time/zone sentence for agent prompts. The box may keep UTC
+# and the LLM provider may be hosted on another continent; the house setting is
+# the wall clock the person reads, while stored rows are epoch milliseconds.
+# Callers that keep a stable system prefix should put this in the volatile tail
+# or final user instruction, not at the head of the cached prefix.
+sub clock_agent_time_line {
+	my ($ms) = @_;
+	$ms = &rightNow() unless defined $ms && $ms =~ /^\d+$/;
+	$ms = time * 1000 unless defined $ms && $ms =~ /^\d+$/;
+	my $zone = eval { &clock_zone_house() };
+	$zone = 'America/New_York' unless defined $zone && length $zone;
+	$zone = 'America/New_York' unless &clock_zone_valid($zone);
+	my $stamp = eval { &clock_zone_text($ms, $zone, '%A, %B %d %Y, %I:%M%P %Z') };
+	unless (defined $stamp && length $stamp) {
+		my $had = exists $ENV{'TZ'};
+		my $old = $ENV{'TZ'};
+		$ENV{'TZ'} = $zone;
+		POSIX::tzset();
+		$stamp = POSIX::strftime('%A, %B %d %Y, %I:%M%P %Z', localtime(int($ms / 1000)));
+		if ($had) { $ENV{'TZ'} = $old } else { delete $ENV{'TZ'} }
+		POSIX::tzset();
+	}
+	return "Right now it is $stamp in $zone (epoch $ms ms)."
+		. " Stored timestamps are epoch milliseconds (an absolute UTC instant)."
+		. " Read and write house times in $zone, not the model host, browser or provider location.";
+}
+
 # Make one zone the process's own for the work that follows - SQLite's
 # `localtime` buckets and every Perl localtime included - and return a coderef
 # that puts the old zone back. The caller decides how long the work lasts.

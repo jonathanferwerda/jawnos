@@ -325,8 +325,7 @@ lazy-app maps, PlatformIO sketch rules. Two normal-task facts:
 
 ## Facts that save a search
 
-Data model, journal, maps, chat: `docs/AGENTS-facts.md`. Outbound privacy/profanity/anatomy filter (AI wire, Coding `sql`, Zed CLI, MCP read/grep/where/semantic/run, `where.pl`, semantic indexes): `docs/privacy-filter.md`. Record memory (the Guide's Notes/appointment-note index): `docs/memory-index.md`. Guide contract (six verbs, candidate resolver, replay): `docs/guide-contract.md`. Schema: `database/schema.sql`. Person reads Eastern; box/DB UTC.
-Eastern; box/DB UTC.
+Data model, journal, maps, chat: `docs/AGENTS-facts.md`. Outbound privacy/profanity/anatomy filter (AI wire, Coding `sql`, Zed CLI, MCP read/grep/where/semantic/run, `where.pl`, semantic indexes): `docs/privacy-filter.md`. Record memory (the Guide's Notes/appointment-note index): `docs/memory-index.md`. Guide contract (six verbs, candidate resolver, replay): `docs/guide-contract.md`. Schema: `database/schema.sql`. Time: stored rows are Unix epoch milliseconds/UTC; the person reads the house zone from `clock_timezone` (default `America/New_York`), and agent prompts use `subs::clock_agent_time_line()` / `subs::clock_zone_house()` for the current line. The box/DB may run UTC; that is not the person's wall clock, and the LLM host, browser or provider location is never the zone.
 
 ## Token economy
 

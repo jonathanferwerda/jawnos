@@ -2173,7 +2173,8 @@ sub action_34818 {
 	# bare localtime here told an Eastern person the wrong hour and day.
 	my $house_zone = &subs::clock_zone_house();
 	$system .= 'Right now it is ' . &subs::clock_zone_text(&subs::rightNow(), $house_zone, '%A, %B %d %Y, %I:%M%P %Z')
-		. ' in ' . $house_zone . ". A day starts at midnight in that zone; read 'today', 'yesterday' and 'tomorrow' on it.\n";
+		. ' in ' . $house_zone . ". A day starts at midnight in that zone; read 'today', 'yesterday' and 'tomorrow' on it."
+		. ' Stored timestamps are epoch milliseconds (UTC); convert them to ' . $house_zone . ', not the model host or browser.' . "\n";
 	my $self_identity = eval { &subs::self_identity() } || {};
 	if ($relation eq 'principal'
 		&& ref $person_row eq 'HASH'

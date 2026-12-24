@@ -872,7 +872,7 @@ sub coding_propose_fix {
 	my $system = &help::coding_propose_prompt();
 	my $protocols = &coding_protocols_text();
 	$system .= "\n\nCodebase protocols (follow these):\n" . $protocols . "\n" if length $protocols;
-	$system .= "\nRight now it is " . localtime(&subs::rightNow() / 1000)->strftime('%A, %B %d %Y, %I:%M%P') . '.';
+	$system .= "\n" . &subs::clock_agent_time_line();
 	my $where = &coding_propose_brief($row->{'source'});
 	my @lines = (
 		$where,

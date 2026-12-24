@@ -3594,7 +3594,8 @@ sub _voice_brain_turn {
 		. "words may be misheard. Use the conversation so far to resolve a follow-up or an answer "
 		. "to your own question; when the intent is clear, act or answer. Keep spoken answers to one "
 		. "or two short sentences.\n";
-	$system .= 'Right now it is ' . localtime(&subs::rightNow() / 1000)->strftime('%A, %B %d %Y, %I:%M%P') . ".\n";
+	# The house clock, not the worker's UTC or the LLM host's continent.
+	$system .= &subs::clock_agent_time_line() . "\n";
 	$system .= &subs::voice_speaker_prompt($meta);
 	if (!(ref $meta->{'speaker'} eq 'HASH' && (($meta->{'speaker'}{'speaker'} // '') ne ''))
 		&& ref $jawn_person eq 'HASH' && (($jawn_person->{'name'} // '') ne '')) {

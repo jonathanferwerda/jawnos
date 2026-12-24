@@ -5525,9 +5525,11 @@ sub coding_system_prompt {
 	if (length $privacy_scope) {
 		$system .= "\nPrivacy scope for this thread: $privacy_scope. Private values appear as stable placeholders such as [[EMAIL_3FA9C1D2]] that only this thread\'s sealed vault resolves for your tools; subagents inherit the scope. Include the scope id in any subagent brief or handoff, and pass it as the scope on MCP tools acting for this thread. Never write a raw hidden value into a brief.\n";
 	}
-	# No clock here: a changing line at the head of a request invalidates the
-	# whole prefix cache. The run appends coding_time_line to its instruction,
-	# after the history, where it costs nothing to change.
+	my $time_zone = eval { &subs::clock_zone_house() } || 'America/New_York';
+	$system .= "\nTime and timestamps: stored date/times are Unix epoch milliseconds (an absolute UTC instant); the person reads $time_zone. The volatile final instruction gives the current house time; never infer the zone from the model host, browser or provider location.\n";
+	# No changing clock here: the stable zone/storage rule above is prefix-safe,
+	# and the run appends coding_time_line to its instruction, after the history,
+	# where the changing current time costs nothing to the prefix cache.
 	return $system;
 }
 

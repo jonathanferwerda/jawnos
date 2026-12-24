@@ -81,6 +81,8 @@ like($help, qr/clock_zone_text\(&subs::rightNow\(\), \$house_zone/,
 	'the Guide prompt formats the house clock');
 like($help, qr/A day starts at midnight in that zone/,
 	'and tells the model where the day starts');
+like($help, qr/Stored timestamps are epoch milliseconds/,
+	'and states the epoch-ms storage convention');
 
 my $recall = read_file(root() . '/lib/JawnOS/Domain/Recall.pm');
 like($recall, qr/clock_zone_adopt\(&subs::clock_zone_house\(\)\)/,

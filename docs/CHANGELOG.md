@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-24
 
+- v0.1.7159 - ai: unify agent time and timezone prompt context
 - v0.1.7158 - ai: send caching auto and prompt cache key for custom endpoints
 - v0.1.7156 - ai: repair custom endpoint house rows folded onto per-device rows
 - v0.1.7154 - ai: keep custom endpoint list and keys on the house row through peer sync

@@ -1458,15 +1458,14 @@ sub coding_review_setting {
 	return lc($v) eq 'off' ? 0 : 1;
 }
 
-# The clock line the run puts in the *instruction* beside its history, never in
-# the system prompt: a changing line at the head of a request makes every
-# provider's prefix cache miss, and the whole conversation behind it is
-# re-read at the full rate. Kept out here so the system prompt stays byte-identical
-# from one turn to the next.
+# The volatile time/zone line the run puts in the instruction beside its
+# history, never in the stable system prompt: a changing line at the head of a
+# request makes every provider's prefix cache miss, and the whole conversation
+# behind it is re-read at the full rate. The shared Clock helper reads the house
+# zone and says stored timestamps are epoch ms, so the model does not borrow the
+# box's UTC or the LLM host's zone.
 sub coding_time_line {
-	my $line = POSIX::strftime('%A, %B %d %Y, %I:%M%p', localtime(&subs::rightNow() / 1000));
-	$line =~ s/\b(AM|PM)\b/lc($1)/e;
-	return 'Right now it is ' . $line . '.';
+	return &subs::clock_agent_time_line();
 }
 
 # A conversation name keyed the same way every other coding setting keys it.

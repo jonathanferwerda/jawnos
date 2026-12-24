@@ -1,4 +1,4 @@
-# tests-for: templates/apps/ide_agent.html.ep public/js/manager/ide_agent.js templates/ide.html.ep public/js/manager/ide.js lib/JawnOS/Domain/Coding.pm lib/JawnOS/Domain/Ai2.pm lib/JawnOS/Domain/Loader.pm lib/JawnOS/Controller/manager_misc11.pm lib/JawnOS/Controller/manager_agent_host.pm lib/JawnOS/Routes/manager_misc11.pm lib/JawnOS/Routes/manager_agent_host.pm perl/help/topics_apps.pl perl/help.pl templates/configure/plat_setting_list.html.ep lib/JawnOS/Domain/AgentHost.pm public/js/manager/coding/02_panels.js
+# tests-for: templates/apps/ide_agent.html.ep public/js/manager/ide_agent.js templates/ide.html.ep public/js/manager/ide.js lib/JawnOS/Domain/Coding.pm lib/JawnOS/Manager/Part29.pm lib/JawnOS/Domain/Ai2.pm lib/JawnOS/Domain/Loader.pm lib/JawnOS/Controller/manager_misc11.pm lib/JawnOS/Controller/manager_agent_host.pm lib/JawnOS/Routes/manager_misc11.pm lib/JawnOS/Routes/manager_agent_host.pm perl/help/topics_apps.pl perl/help.pl templates/configure/plat_setting_list.html.ep lib/JawnOS/Domain/AgentHost.pm public/js/manager/coding/02_panels.js
 # covers:    the IDE agent's per-conversation model, thinking, working folder and
 #           host; the archive/trash rail and its ticked bulk actions; the
 #           collapsible file and conversation sidebars; and the cacheable
@@ -292,7 +292,9 @@ like($loader, qr/ai_wire_cache_mark\b/, 'the message cache marker is in the tran
 # ---- the cacheable prompt shape --------------------------------------------
 my $part29 = source('lib/JawnOS/Manager/Part29.pm');
 my $system = sub_body($part29, 'coding_system_prompt');
-unlike($system, qr/Right now it is/, 'the system prompt no longer carries a clock');
+unlike($system, qr/Right now it is/, 'the system prompt no longer carries a changing clock');
+like($system, qr/Time and timestamps: stored date.times are Unix epoch milliseconds/, 'the stable prefix states the timestamp/zone rule');
+like($system, qr/clock_zone_house|America.New_York/, 'and names the house zone source/default');
 like($part29, qr/Working folder:/, 'it names the folder the run is in');
 like($part29, qr/coding_conversation_folder/, 'read from the conversation');
 

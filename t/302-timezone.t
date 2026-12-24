@@ -1,10 +1,11 @@
-# tests-for: lib/JawnOS/Domain/Clock.pm lib/JawnOS/Domain/Budget2.pm lib/JawnOS/Domain/Name.pm lib/JawnOS/Domain/Loader.pm lib/JawnOS/Controller/manager_configure.pm templates/configure/me_setting_list.html.ep public/js/manager/configure/03_platform_misc.js
+# tests-for: lib/JawnOS/Domain/Clock.pm lib/JawnOS/Domain/Budget2.pm lib/JawnOS/Domain/Name.pm lib/JawnOS/Domain/Loader.pm lib/JawnOS/Domain/Coding.pm lib/JawnOS/Domain/Ai.pm lib/JawnOS/Domain/Records2.pm lib/JawnOS/Controller/manager_help.pm lib/JawnOS/Domain/Hang.pm lib/JawnOS/Controller/manager_configure.pm templates/configure/me_setting_list.html.ep public/js/manager/configure/03_platform_misc.js
 # covers:    The house's time zone is one setting. Configure -> Me offers the
 #            zones the machine knows and saves the same `clock_timezone` the
 #            taskbar and the handheld read; saving it also sets the operating
-#            system's clock. The evaluation agent is told the zone and the time
-#            there, adopts it for the SQLite day/hour buckets and every localtime
-#            in its gather, and puts the worker's own zone back afterwards.
+#            system's clock. Agent prompts share one authoritative house time,
+#            zone and epoch-ms storage line; the evaluation agent is told it,
+#            adopts the zone for SQLite day/hour buckets and every localtime in
+#            its gather, and puts the worker's own zone back afterwards.
 
 use strict;
 use warnings;
@@ -25,6 +26,7 @@ ok(subs::provides('clock_zone_house'), 'clock_zone_house is mapped');
 ok(subs::provides('clock_zone_text'), 'clock_zone_text is mapped');
 ok(subs::provides('clock_zone_adopt'), 'clock_zone_adopt is mapped');
 ok(subs::provides('clock_zone_apply'), 'clock_zone_apply is mapped');
+ok(subs::provides('clock_agent_time_line'), 'clock_agent_time_line is mapped');
 
 # --- a zone is a name in the tz database, not a path -------------------------
 ok(subs::clock_zone_valid('America/New_York'), 'a known zone is valid');
@@ -126,6 +128,32 @@ like($budget, qr/The house's time zone is \$zone/, 'the prompt says the zone and
 like($budget, qr/previous_at_text/, 'the previous report carries a local stamp');
 like($budget, qr/next_run_text/, 'the schedule carries a local next run');
 like($budget, qr/\$restore_zone->\(\)/, 'the worker zone is restored after the run');
+
+# --- agent prompts share the authoritative house time/zone line ------------
+{
+	local *subs::misc_setting = sub { 'America/New_York' };
+	my $agent_line = subs::clock_agent_time_line($winter);
+	like($agent_line, qr/Thursday, January 15 2026, 12:00pm EST/, 'the agent line formats the instant in the house zone');
+	like($agent_line, qr/in America.New_York/, 'it names the IANA zone');
+	like($agent_line, qr/epoch $winter ms/, 'it carries the raw epoch instant');
+	like($agent_line, qr/Stored timestamps are epoch milliseconds/, 'it states the storage convention');
+	like($agent_line, qr/model host, browser or provider location/, 'it forbids borrowing the LLM host zone');
+}
+
+my $coding_pm = read_file("$root/lib/JawnOS/Domain/Coding.pm");
+like($coding_pm, qr/clock_agent_time_line/, 'the coding volatile tail uses the shared agent time line');
+
+my $voice_pm = read_file("$root/lib/JawnOS/Domain/Ai.pm");
+like($voice_pm, qr/clock_agent_time_line/, 'the spoken Guide prompt uses the shared agent time line');
+
+my $records_pm = read_file("$root/lib/JawnOS/Domain/Records2.pm");
+like($records_pm, qr/clock_agent_time_line/, 'the error-watch coding prompt uses the shared agent time line');
+
+my $guide_pm = read_file("$root/lib/JawnOS/Controller/manager_help.pm");
+like($guide_pm, qr/Stored timestamps are epoch milliseconds/, 'the typed Guide prompt states the storage convention');
+
+my $hang_pm = read_file("$root/lib/JawnOS/Domain/Hang.pm");
+like($hang_pm, qr/Timestamps in the briefing are epoch milliseconds/, 'the clothesline evaluation prompt states the storage convention');
 
 # --- the help topic covers the template it now names -----------------------
 my $help = read_file("$root/perl/help/topics_configure.pl");
