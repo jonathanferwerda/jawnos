@@ -173,6 +173,14 @@ pub enum Overflow {
     Auto,
 }
 
+/// How clipped inline text that overflows its line is represented.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum TextOverflow {
+    #[default]
+    Clip,
+    Ellipsis,
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum BorderStyle {
     #[default]
@@ -425,6 +433,8 @@ pub struct ComputedStyle {
     pub text_decoration: TextDecoration,
     /// Whether text wraps at the containing block width (inherited).
     pub white_space: WhiteSpace,
+    /// Overflowing inline text: clip or end with an ellipsis.
+    pub text_overflow: TextOverflow,
     /// Word breaking (`word-break`/`overflow-wrap`), inherited.
     pub word_break: WordBreak,
     /// `visibility: hidden` keeps layout space but skips painting (inherited).
@@ -450,8 +460,8 @@ pub struct ComputedStyle {
     pub border: Edges,
     /// Border colour; `None` paints the text `color` (CSS currentcolor).
     pub border_color: Option<Color>,
-    /// Rounded corner radius in pixels (0 keeps square corners).
-    pub border_radius: i32,
+    /// Corner radii in pixels: `[top-left, top-right, bottom-right, bottom-left]`.
+    pub border_radius: [i32; 4],
     /// Border line style (`solid` by default).
     pub border_style: BorderStyle,
     /// `outline` thickness (medium 2px until the shorthand or width sets one).
@@ -480,8 +490,10 @@ pub struct ComputedStyle {
     /// Minimum and maximum content heights in pixels.
     pub min_height: Option<i32>,
     pub max_height: Option<i32>,
-    /// `overflow: hidden` (and scroll/auto) clips child content to the box.
-    pub overflow: Overflow,
+    /// `overflow-x`: hidden/scroll/auto clips child content horizontally.
+    pub overflow_x: Overflow,
+    /// `overflow-y`: hidden/scroll/auto clips child content vertically.
+    pub overflow_y: Overflow,
     pub flex_direction: FlexDirection,
     /// Whether a row flex container breaks its items onto multiple lines.
     pub flex_wrap: FlexWrap,
@@ -543,6 +555,7 @@ impl ComputedStyle {
             text_transform: TextTransform::None,
             text_decoration: TextDecoration::default(),
             white_space: WhiteSpace::Normal,
+            text_overflow: TextOverflow::Clip,
             word_break: WordBreak::Normal,
             visibility: Visibility::Visible,
             line_height: LineHeight::Normal,
@@ -556,7 +569,7 @@ impl ComputedStyle {
             padding_percent: Edges::default(),
             border: Edges::default(),
             border_color: None,
-            border_radius: 0,
+            border_radius: [0; 4],
             border_style: BorderStyle::Solid,
             outline_width: 2,
             outline_color: None,
@@ -571,7 +584,8 @@ impl ComputedStyle {
             box_sizing: BoxSizing::ContentBox,
             min_height: None,
             max_height: None,
-            overflow: Overflow::Visible,
+            overflow_x: Overflow::Visible,
+            overflow_y: Overflow::Visible,
             flex_direction: FlexDirection::Row,
             flex_wrap: FlexWrap::NoWrap,
             justify_content: JustifyContent::FlexStart,
@@ -610,6 +624,7 @@ impl ComputedStyle {
             text_transform: inherited.text_transform,
             text_decoration: inherited.text_decoration,
             white_space: inherited.white_space,
+            text_overflow: TextOverflow::Clip,
             word_break: inherited.word_break,
             visibility: inherited.visibility,
             line_height: inherited.line_height,
@@ -623,7 +638,7 @@ impl ComputedStyle {
             padding_percent: Edges::default(),
             border: Edges::default(),
             border_color: None,
-            border_radius: 0,
+            border_radius: [0; 4],
             border_style: BorderStyle::Solid,
             outline_width: 2,
             outline_color: None,
@@ -638,7 +653,8 @@ impl ComputedStyle {
             box_sizing: BoxSizing::ContentBox,
             min_height: None,
             max_height: None,
-            overflow: Overflow::Visible,
+            overflow_x: Overflow::Visible,
+            overflow_y: Overflow::Visible,
             flex_direction: FlexDirection::Row,
             flex_wrap: FlexWrap::NoWrap,
             justify_content: JustifyContent::FlexStart,
@@ -1295,15 +1311,27 @@ fn apply_declaration(style: &mut ComputedStyle, declaration: &Declaration, paren
                 style.max_height = Some(px.max(0));
             }
         }
-        "overflow" | "overflow-x" | "overflow-y" => {
-            match value.to_ascii_lowercase().as_str() {
-                "visible" => style.overflow = Overflow::Visible,
-                "hidden" | "clip" => style.overflow = Overflow::Hidden,
-                "scroll" => style.overflow = Overflow::Scroll,
-                "auto" => style.overflow = Overflow::Auto,
-                _ => {}
+        "overflow" => {
+            if let Some(overflow) = parse_overflow(value) {
+                style.overflow_x = overflow;
+                style.overflow_y = overflow;
             }
         }
+        "overflow-x" => {
+            if let Some(overflow) = parse_overflow(value) {
+                style.overflow_x = overflow;
+            }
+        }
+        "overflow-y" => {
+            if let Some(overflow) = parse_overflow(value) {
+                style.overflow_y = overflow;
+            }
+        }
+        "text-overflow" => match value.to_ascii_lowercase().as_str() {
+            "ellipsis" => style.text_overflow = TextOverflow::Ellipsis,
+            "clip" => style.text_overflow = TextOverflow::Clip,
+            _ => {}
+        },
         "border" => {
             if let Some((width, color, border_style)) = parse_border(value) {
                 style.border = Edges {
@@ -1348,8 +1376,28 @@ fn apply_declaration(style: &mut ComputedStyle, declaration: &Declaration, paren
             }
         }
         "border-radius" => {
+            if let Some(radii) = parse_border_radius(value) {
+                style.border_radius = radii;
+            }
+        }
+        "border-top-left-radius" => {
             if let Some(px) = parse_length(value) {
-                style.border_radius = px.max(0);
+                style.border_radius[0] = px.max(0);
+            }
+        }
+        "border-top-right-radius" => {
+            if let Some(px) = parse_length(value) {
+                style.border_radius[1] = px.max(0);
+            }
+        }
+        "border-bottom-right-radius" => {
+            if let Some(px) = parse_length(value) {
+                style.border_radius[2] = px.max(0);
+            }
+        }
+        "border-bottom-left-radius" => {
+            if let Some(px) = parse_length(value) {
+                style.border_radius[3] = px.max(0);
             }
         }
         "outline" => {
@@ -1715,6 +1763,34 @@ fn parse_font_scale(value: &str, parent_scale: i32) -> Option<i32> {
         );
     }
     parse_length(value).map(|px| (px / GLYPH_HEIGHT).max(1))
+}
+
+/// Parse an `overflow` value into its clip/scroll mode.
+fn parse_overflow(value: &str) -> Option<Overflow> {
+    match value.trim().to_ascii_lowercase().as_str() {
+        "visible" => Some(Overflow::Visible),
+        "hidden" | "clip" => Some(Overflow::Hidden),
+        "scroll" => Some(Overflow::Scroll),
+        "auto" => Some(Overflow::Auto),
+        _ => None,
+    }
+}
+
+/// Parse `border-radius` values (1–4 lengths) into
+/// `[top-left, top-right, bottom-right, bottom-left]` pixels.
+fn parse_border_radius(value: &str) -> Option<[i32; 4]> {
+    let values: Vec<i32> = value
+        .split_whitespace()
+        .map(parse_length)
+        .collect::<Option<Vec<i32>>>()?;
+    let clamp = |px: i32| px.max(0);
+    match values.as_slice() {
+        [all] => Some([clamp(*all); 4]),
+        [a, b] => Some([clamp(*a), clamp(*b), clamp(*a), clamp(*b)]),
+        [a, b, c] => Some([clamp(*a), clamp(*b), clamp(*c), clamp(*b)]),
+        [tl, tr, br, bl] => Some([clamp(*tl), clamp(*tr), clamp(*br), clamp(*bl)]),
+        _ => None,
+    }
 }
 
 /// Parse `align-items` / a `place-*` first component.
@@ -2671,27 +2747,53 @@ mod tests {
 
     #[test]
     fn parses_border_radius() {
-        let sheet = StyleSheet::parse(".r { border-radius: 4px } .n { border-radius: 0 }");
+        let sheet = StyleSheet::parse(
+            ".r { border-radius: 4px } .n { border-radius: 0 } \
+             .c { border-radius: 1px 2px 3px 4px } .t { border-radius: 2px 6px } \
+             .l { border-top-left-radius: 5px }",
+        );
         let rounded = compute_style(
             &el("div", &[("class", "r")]),
             &[],
             &ComputedStyle::initial(),
             &sheet,
         );
-        assert_eq!(rounded.border_radius, 4);
+        assert_eq!(rounded.border_radius, [4, 4, 4, 4]);
         let none = compute_style(
             &el("div", &[("class", "n")]),
             &[],
             &ComputedStyle::initial(),
             &sheet,
         );
-        assert_eq!(none.border_radius, 0);
+        assert_eq!(none.border_radius, [0, 0, 0, 0]);
+        let corners = compute_style(
+            &el("div", &[("class", "c")]),
+            &[],
+            &ComputedStyle::initial(),
+            &sheet,
+        );
+        assert_eq!(corners.border_radius, [1, 2, 3, 4]);
+        let two = compute_style(
+            &el("div", &[("class", "t")]),
+            &[],
+            &ComputedStyle::initial(),
+            &sheet,
+        );
+        assert_eq!(two.border_radius, [2, 6, 2, 6]);
+        let longhand = compute_style(
+            &el("div", &[("class", "l")]),
+            &[],
+            &ComputedStyle::initial(),
+            &sheet,
+        );
+        assert_eq!(longhand.border_radius, [5, 0, 0, 0]);
     }
 
     #[test]
     fn parses_overflow() {
         let sheet = StyleSheet::parse(
-            ".h { overflow: hidden } .s { overflow: scroll } .v { overflow: visible } .x { overflow-x: auto }",
+            ".h { overflow: hidden } .s { overflow: scroll } .v { overflow: visible } \
+             .x { overflow-x: auto } .b { overflow-x: hidden; overflow-y: scroll }",
         );
         let hidden = compute_style(
             &el("div", &[("class", "h")]),
@@ -2699,28 +2801,68 @@ mod tests {
             &ComputedStyle::initial(),
             &sheet,
         );
-        assert_eq!(hidden.overflow, Overflow::Hidden);
+        assert_eq!(hidden.overflow_x, Overflow::Hidden);
+        assert_eq!(hidden.overflow_y, Overflow::Hidden);
         let scroll = compute_style(
             &el("div", &[("class", "s")]),
             &[],
             &ComputedStyle::initial(),
             &sheet,
         );
-        assert_eq!(scroll.overflow, Overflow::Scroll);
+        assert_eq!(scroll.overflow_x, Overflow::Scroll);
+        assert_eq!(scroll.overflow_y, Overflow::Scroll);
         let visible = compute_style(
             &el("div", &[("class", "v")]),
             &[],
             &ComputedStyle::initial(),
             &sheet,
         );
-        assert_eq!(visible.overflow, Overflow::Visible);
+        assert_eq!(visible.overflow_x, Overflow::Visible);
+        assert_eq!(visible.overflow_y, Overflow::Visible);
         let auto = compute_style(
             &el("div", &[("class", "x")]),
             &[],
             &ComputedStyle::initial(),
             &sheet,
         );
-        assert_eq!(auto.overflow, Overflow::Auto);
+        assert_eq!(auto.overflow_x, Overflow::Auto);
+        assert_eq!(auto.overflow_y, Overflow::Visible);
+        let both = compute_style(
+            &el("div", &[("class", "b")]),
+            &[],
+            &ComputedStyle::initial(),
+            &sheet,
+        );
+        assert_eq!(both.overflow_x, Overflow::Hidden);
+        assert_eq!(both.overflow_y, Overflow::Scroll);
+    }
+
+    #[test]
+    fn parses_text_overflow() {
+        let sheet = StyleSheet::parse(
+            ".e { text-overflow: ellipsis } .c { text-overflow: ellipsis; text-overflow: clip } .n { } ",
+        );
+        let ellipsis = compute_style(
+            &el("div", &[("class", "e")]),
+            &[],
+            &ComputedStyle::initial(),
+            &sheet,
+        );
+        assert_eq!(ellipsis.text_overflow, TextOverflow::Ellipsis);
+        let clip = compute_style(
+            &el("div", &[("class", "c")]),
+            &[],
+            &ComputedStyle::initial(),
+            &sheet,
+        );
+        assert_eq!(clip.text_overflow, TextOverflow::Clip);
+        let default = compute_style(
+            &el("div", &[("class", "n")]),
+            &[],
+            &ComputedStyle::initial(),
+            &sheet,
+        );
+        assert_eq!(default.text_overflow, TextOverflow::Clip);
     }
 
     #[test]

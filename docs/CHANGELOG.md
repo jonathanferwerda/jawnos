@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-24
 
+- v0.1.7187 - engine: jawn-web A3 three more slices (text-overflow ellipsis, per-corner border-radius, separate overflow axes)
 - v0.1.7186 - engine: jawn-web A8 Android host five slices (NDK cross-build, SurfaceView host, touch, IME/lifecycle, JNI bridges)
 - v0.1.7185 - docs: record the live native coordinator handoff verification
 - v0.1.7184 - engine: jawn-web A4 five slices (SRI, frame pacer, focus/key bridge, DOM node cap, jawnjs shim built-ins)

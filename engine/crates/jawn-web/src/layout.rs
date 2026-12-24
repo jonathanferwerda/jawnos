@@ -23,8 +23,8 @@ use crate::text::{self, TextEngine, TextPiece};
 use crate::style::{
     compute_style, AlignItems, BorderStyle, BoxSizing, Clear, ComputedStyle, Display, Edges,
     FlexDirection, FlexWrap, FloatSide, GridLine, GridTrack, JustifyContent, JustifyItems, Length,
-    LineHeight, ListStyle, MAX_GRID_TRACKS, Overflow, Position, TextDecoration, TextTransform,
-    VerticalAlign, Visibility, WhiteSpace, WordBreak,
+    LineHeight, ListStyle, MAX_GRID_TRACKS, Overflow, Position, TextDecoration, TextOverflow,
+    TextTransform, VerticalAlign, Visibility, WhiteSpace, WordBreak,
 };
 
 /// Layout one document into a retained scene of `width` × `height` pixels.
@@ -101,6 +101,23 @@ pub fn document_height(document: &Document, stylesheet: &StyleSheet, width: i32)
         None,
         &mut nodes,
     )
+}
+
+/// A clip rectangle restricted to the axes that clip.
+fn clip_rect(
+    inner_x: i32,
+    inner_y: i32,
+    inner_width: i32,
+    inner_height: i32,
+    clip_x: bool,
+    clip_y: bool,
+) -> Rect {
+    const FAR: i32 = 1 << 20;
+    let x = if clip_x { inner_x } else { -FAR };
+    let y = if clip_y { inner_y } else { -FAR };
+    let width = if clip_x { inner_width } else { FAR * 2 };
+    let height = if clip_y { inner_height } else { FAR * 2 };
+    Rect::new(x, y, width, height)
 }
 
 fn input_kind(element: &Element) -> String {
@@ -777,6 +794,7 @@ impl<'a> Layout<'a> {
         align: TextAlign,
         spans: &[InlineSpan],
         indent: i32,
+        ellipsis: bool,
         out: &mut Vec<Node>,
     ) -> i32 {
         let floats = self.floats.borrow();
@@ -785,7 +803,19 @@ impl<'a> Layout<'a> {
         } else {
             Some(&*floats)
         };
-        layout_inline(items, x, y, width, align, spans, ctx, indent, &self.recorder, out)
+        layout_inline_flow(
+            items,
+            x,
+            y,
+            width,
+            align,
+            spans,
+            ctx,
+            indent,
+            ellipsis,
+            &self.recorder,
+            out,
+        )
     }
 
     fn layout_children(
@@ -803,6 +833,9 @@ impl<'a> Layout<'a> {
         let mut inline: Vec<InlineItem> = Vec::new();
         let mut spans: Vec<InlineSpan> = Vec::new();
         let mut prev_margin_bottom = 0i32;
+        let ellipsis =
+            parent_style.text_overflow == TextOverflow::Ellipsis
+                && parent_style.overflow_x != Overflow::Visible;
         for child in children {
             match child {
                 HtmlNode::Text(text) => {
@@ -867,6 +900,7 @@ impl<'a> Layout<'a> {
                                 parent_style.text_align,
                                 &spans,
                                 parent_style.text_indent,
+                                ellipsis,
                                 out,
                             );
                             inline.clear();
@@ -908,6 +942,7 @@ impl<'a> Layout<'a> {
                                 parent_style.text_align,
                                 &spans,
                                 parent_style.text_indent,
+                                ellipsis,
                                 out,
                             );
                             inline.clear();
@@ -1004,6 +1039,7 @@ impl<'a> Layout<'a> {
                 parent_style.text_align,
                 &spans,
                 parent_style.text_indent,
+                ellipsis,
                 out,
             );
         }
@@ -1145,8 +1181,11 @@ impl<'a> Layout<'a> {
             )
         };
         let natural_content_height = content_height;
-        let scrolls = matches!(style.overflow, Overflow::Scroll | Overflow::Auto);
-        let mut content_height = if scrolls {
+        let clips_y = matches!(
+            style.overflow_y,
+            Overflow::Hidden | Overflow::Scroll | Overflow::Auto
+        );
+        let mut content_height = if clips_y {
             declared_height.unwrap_or(content_height)
         } else {
             content_height.max(declared_height.unwrap_or(0))
@@ -1160,12 +1199,22 @@ impl<'a> Layout<'a> {
         let box_height = border.top + padding.top + content_height + padding.bottom + border.bottom;
         self.recorder
             .record(element, Rect::new(box_x, box_y, border_width, box_height));
-        if matches!(style.overflow, Overflow::Hidden | Overflow::Scroll | Overflow::Auto) {
-            let clip = Rect::new(
+        let clip_x = matches!(
+            style.overflow_x,
+            Overflow::Hidden | Overflow::Scroll | Overflow::Auto
+        );
+        let clip_y = matches!(
+            style.overflow_y,
+            Overflow::Hidden | Overflow::Scroll | Overflow::Auto
+        );
+        if clip_x || clip_y {
+            let clip = clip_rect(
                 box_x + border.left,
                 box_y + border.top,
                 (border_width - border.left - border.right).max(0),
                 (box_height - border.top - border.bottom).max(0),
+                clip_x,
+                clip_y,
             );
             for node in &mut children {
                 node.clip = Some(match node.clip {
@@ -1176,15 +1225,21 @@ impl<'a> Layout<'a> {
         }
         let border_color = style.border_color.unwrap_or(style.color);
         let has_border = border.top > 0 || border.right > 0 || border.bottom > 0 || border.left > 0;
-        let radius = style.border_radius.max(0);
+        let radii = [
+            style.border_radius[0].max(0),
+            style.border_radius[1].max(0),
+            style.border_radius[2].max(0),
+            style.border_radius[3].max(0),
+        ];
+        let has_radius = radii.iter().any(|&radius| radius > 0);
         if !paints {
             // visibility: hidden keeps the box in layout but paints nothing.
-        } else if radius > 0 && (style.background.is_some() || !has_border) {
+        } else if has_radius && (style.background.is_some() || !has_border) {
             if border_width > 0 && box_height > 0 {
                 if has_border {
-                    out.push(Node::rounded(
+                    out.push(Node::rounded_corners(
                         Rect::new(box_x, box_y, border_width, box_height),
-                        radius,
+                        radii,
                         border_color,
                     ));
                 }
@@ -1195,21 +1250,16 @@ impl<'a> Layout<'a> {
                     let inset_b = if has_border { border.bottom } else { 0 };
                     let inner_width = (border_width - inset_l - inset_r).max(0);
                     let inner_height = (box_height - inset_t - inset_b).max(0);
-                    let inner_radius = if has_border {
-                        (radius
-                            - border
-                                .top
-                                .max(border.right)
-                                .max(border.bottom)
-                                .max(border.left))
-                            .max(0)
-                    } else {
-                        radius
-                    };
+                    let inner_radii = [
+                        (radii[0] - border.top.max(border.left)).max(0),
+                        (radii[1] - border.top.max(border.right)).max(0),
+                        (radii[2] - border.bottom.max(border.right)).max(0),
+                        (radii[3] - border.bottom.max(border.left)).max(0),
+                    ];
                     if inner_width > 0 && inner_height > 0 {
-                        out.push(Node::rounded(
+                        out.push(Node::rounded_corners(
                             Rect::new(box_x + inset_l, box_y + inset_t, inner_width, inner_height),
-                            inner_radius,
+                            inner_radii,
                             background,
                         ));
                     }
@@ -1290,15 +1340,20 @@ impl<'a> Layout<'a> {
                 ));
             }
         }
+        let children_right = children
+            .iter()
+            .map(|node| node.bounds.x + node.bounds.width)
+            .max()
+            .unwrap_or(content_x);
         out.extend(children);
-        if paints && matches!(style.overflow, Overflow::Scroll | Overflow::Auto) {
+        if paints && matches!(style.overflow_y, Overflow::Scroll | Overflow::Auto) {
             let inner_x = box_x + border.left;
             let inner_y = box_y + border.top;
             let inner_width = (border_width - border.left - border.right).max(0);
             let inner_height = (box_height - border.top - border.bottom).max(0);
             if inner_width >= 4 && inner_height > 0 {
                 let overflowing = natural_content_height > content_height;
-                if overflowing || style.overflow == Overflow::Scroll {
+                if overflowing || style.overflow_y == Overflow::Scroll {
                     let track_x = inner_x + inner_width - 4;
                     out.push(Node::fill(
                         Rect::new(track_x, inner_y, 4, inner_height),
@@ -1314,6 +1369,35 @@ impl<'a> Layout<'a> {
                     };
                     out.push(Node::fill(
                         Rect::new(track_x, inner_y, 4, thumb_height),
+                        Color::rgba(128, 128, 128, 255),
+                    ));
+                }
+            }
+        }
+        if paints && matches!(style.overflow_x, Overflow::Scroll | Overflow::Auto) {
+            let inner_x = box_x + border.left;
+            let inner_y = box_y + border.top;
+            let inner_width = (border_width - border.left - border.right).max(0);
+            let inner_height = (box_height - border.top - border.bottom).max(0);
+            if inner_width > 0 && inner_height >= 4 {
+                let overflowing = children_right > content_x + content_width;
+                if overflowing || style.overflow_x == Overflow::Scroll {
+                    let track_y = inner_y + inner_height - 4;
+                    out.push(Node::fill(
+                        Rect::new(inner_x, track_y, inner_width, 4),
+                        Color::rgba(192, 192, 192, 255),
+                    ));
+                    let thumb_width = if overflowing {
+                        let natural_width = (children_right - content_x).max(1);
+                        (((inner_width as i64) * (inner_width as i64))
+                            / (natural_width as i64))
+                            .max(4)
+                            .min(inner_width as i64) as i32
+                    } else {
+                        inner_width
+                    };
+                    out.push(Node::fill(
+                        Rect::new(inner_x, track_y, thumb_width, 4),
                         Color::rgba(128, 128, 128, 255),
                     ));
                 }
@@ -2575,21 +2659,29 @@ impl LineState {
         x: i32,
         y: i32,
         available: i32,
+        ellipsis: bool,
         align: TextAlign,
         spans: &[InlineSpan],
         recorder: &BoxRecorder,
         out: &mut Vec<Node>,
     ) -> i32 {
+        let mut pieces = self.pieces;
+        let mut width = self.width;
+        if ellipsis && width > available {
+            let (truncated, truncated_width) =
+                truncate_line_with_ellipsis(pieces, available, self.max_scale);
+            pieces = truncated;
+            width = truncated_width;
+        }
         let mut extra_per_space = 0;
         let mut extra_remainder = 0;
         let mut spaces_seen = 0;
         if align == TextAlign::Justify {
-            let spaces = self
-                .pieces
+            let spaces = pieces
                 .iter()
                 .filter(|piece| piece.nodes.is_none() && piece.text == " ")
                 .count();
-            let extra = (available - self.width).max(0);
+            let extra = (available - width).max(0);
             if spaces > 0 && extra > 0 {
                 extra_per_space = extra / spaces as i32;
                 extra_remainder = extra % spaces as i32;
@@ -2597,13 +2689,13 @@ impl LineState {
         }
         let offset = match align {
             TextAlign::Left | TextAlign::Justify => 0,
-            TextAlign::Center => (available - self.width) / 2,
-            TextAlign::Right => available - self.width,
+            TextAlign::Center => (available - width) / 2,
+            TextAlign::Right => available - width,
         }
         .max(0);
         let mut cursor = x + offset;
         let mut placed: Vec<(i32, Piece)> = Vec::new();
-        for mut piece in self.pieces {
+        for mut piece in pieces {
             let start = cursor;
             if align == TextAlign::Justify
                 && piece.nodes.is_none()
@@ -2858,6 +2950,99 @@ fn relative_offset(style: &ComputedStyle, basis: i32) -> (i32, i32) {
     (dx, dy)
 }
 
+/// Shorten a line that overflows `available` to fit an ellipsis.
+fn truncate_line_with_ellipsis(
+    pieces: Vec<Piece>,
+    available: i32,
+    max_scale: i32,
+) -> (Vec<Piece>, i32) {
+    let (color, scale, span, decoration, line_height) = {
+        let source = pieces
+            .iter()
+            .rev()
+            .find(|piece| piece.nodes.is_none() && piece.visible && !piece.text.is_empty())
+            .or_else(|| pieces.iter().rev().find(|piece| piece.nodes.is_none()));
+        match source {
+            Some(piece) => (
+                piece.color,
+                piece.scale.max(1),
+                piece.span,
+                piece.decoration,
+                piece.line_height,
+            ),
+            None => (
+                Color::BLACK,
+                max_scale.max(1),
+                None,
+                TextDecoration::default(),
+                0,
+            ),
+        }
+    };
+    let ellipsis = "\u{2026}";
+    let ellipsis_width = text::engine().width(ellipsis, scale);
+    let budget = (available - ellipsis_width).max(0);
+    let mut kept: Vec<Piece> = Vec::new();
+    let mut used = 0i32;
+    for mut piece in pieces {
+        if used + piece.width <= budget {
+            used += piece.width;
+            kept.push(piece);
+            continue;
+        }
+        if piece.nodes.is_none() && !piece.text.is_empty() {
+            let remaining = (budget - used).max(0);
+            let fitted = fit_text_prefix(&piece.text, piece.scale, remaining);
+            if !fitted.is_empty() {
+                let width = text::engine().width(&fitted, piece.scale);
+                piece.text = fitted;
+                piece.width = width;
+                used += width;
+                kept.push(piece);
+            }
+        }
+        break;
+    }
+    while matches!(kept.last(), Some(piece) if piece.nodes.is_none() && piece.text.trim().is_empty()) {
+        if let Some(dropped) = kept.pop() {
+            used -= dropped.width;
+        }
+    }
+    kept.push(Piece {
+        text: ellipsis.to_string(),
+        color,
+        scale,
+        width: ellipsis_width,
+        span,
+        decoration,
+        vertical_align: VerticalAlign::Baseline,
+        height: 0,
+        line_height,
+        nodes: None,
+        visible: true,
+        boxes: None,
+    });
+    (kept, used + ellipsis_width)
+}
+
+fn fit_text_prefix(text: &str, scale: i32, max_width: i32) -> String {
+    if max_width <= 0 {
+        return String::new();
+    }
+    if text::engine().width(text, scale) <= max_width {
+        return text.to_string();
+    }
+    let mut prefix = String::new();
+    for ch in text.chars() {
+        prefix.push(ch);
+        if text::engine().width(&prefix, scale) > max_width {
+            prefix.pop();
+            break;
+        }
+    }
+    prefix
+}
+
 fn layout_inline(
     items: &[InlineItem],
     x: i32,
@@ -2867,6 +3052,24 @@ fn layout_inline(
     spans: &[InlineSpan],
     floats: Option<&FloatContext>,
     indent: i32,
+    recorder: &BoxRecorder,
+    out: &mut Vec<Node>,
+) -> i32 {
+    layout_inline_flow(
+        items, x, y, width, align, spans, floats, indent, false, recorder, out,
+    )
+}
+
+fn layout_inline_flow(
+    items: &[InlineItem],
+    x: i32,
+    y: i32,
+    width: i32,
+    align: TextAlign,
+    spans: &[InlineSpan],
+    floats: Option<&FloatContext>,
+    indent: i32,
+    ellipsis: bool,
     recorder: &BoxRecorder,
     out: &mut Vec<Node>,
 ) -> i32 {
@@ -2888,7 +3091,7 @@ fn layout_inline(
         line_x += indent;
         line_width = (line_width - indent).max(1);
     }
-    let flow = LineFlow { x, y, width, align, floats, spans, recorder };
+    let flow = LineFlow { x, y, width, align, floats, spans, recorder, ellipsis };
     for item in items {
         match item {
             InlineItem::Break => {
@@ -3030,6 +3233,7 @@ fn layout_inline(
             line_x,
             y + cursor,
             line_width,
+            ellipsis,
             final_align,
             spans,
             recorder,
@@ -3048,6 +3252,7 @@ struct LineFlow<'a> {
     floats: Option<&'a FloatContext>,
     spans: &'a [InlineSpan],
     recorder: &'a BoxRecorder,
+    ellipsis: bool,
 }
 
 /// Finish queued lines, advancing the cursor and re-basing the line box on
@@ -3067,6 +3272,7 @@ fn drain_finished(
             *line_x,
             flow.y + *cursor,
             *line_width,
+            flow.ellipsis,
             flow.align,
             flow.spans,
             flow.recorder,
@@ -3599,6 +3805,109 @@ mod tests {
         assert_eq!(frame.pixel(0, 0), red, "justify-self start overrides end");
         assert_eq!(frame.pixel(10, 0), Color::WHITE);
         assert_eq!(frame.pixel(20, 4), green, "container justify-items end applies");
+    }
+
+    #[test]
+    fn text_overflow_ellipsis_truncates_the_line_and_clip_keeps_it() {
+        let document = parse("<div class=\"o\">abcdefghij</div>");
+        let sheet = StyleSheet::parse(
+            ".o { width: 26px; height: 10px; overflow: hidden; white-space: nowrap; \
+                  text-overflow: ellipsis; }",
+        );
+        let scene = render_scene(&document, &sheet, 40, 20);
+        let texts = scene_text_nodes(&scene);
+        let joined: String = texts.iter().map(|(_, text, _, _)| text.as_str()).collect();
+        assert!(
+            joined.ends_with('\u{2026}'),
+            "line ends with an ellipsis: {joined}"
+        );
+        assert_ne!(joined, "abcdefghij");
+        let total: i32 = texts.iter().map(|(rect, _, _, _)| rect.width).sum();
+        assert!(total <= 26, "ellipsized line fits the box: {total}");
+
+        let sheet = StyleSheet::parse(
+            ".o { width: 26px; height: 10px; overflow: hidden; white-space: nowrap; \
+                  text-overflow: clip; }",
+        );
+        let scene = render_scene(&document, &sheet, 40, 20);
+        let joined: String = scene_text_nodes(&scene)
+            .iter()
+            .map(|(_, text, _, _)| text.as_str())
+            .collect();
+        assert_eq!(joined, "abcdefghij", "clip keeps the full text");
+
+        let sheet = StyleSheet::parse(
+            ".o { width: 26px; height: 10px; white-space: nowrap; text-overflow: ellipsis; }",
+        );
+        let scene = render_scene(&document, &sheet, 40, 20);
+        let joined: String = scene_text_nodes(&scene)
+            .iter()
+            .map(|(_, text, _, _)| text.as_str())
+            .collect();
+        assert_eq!(joined, "abcdefghij", "ellipsis requires overflow clipping");
+    }
+
+    #[test]
+    fn per_corner_border_radius_rounds_each_corner() {
+        let document = parse("<div class=\"box\"></div>");
+        let red = Color::rgba(255, 0, 0, 255);
+        let sheet = StyleSheet::parse(
+            ".box { width: 12px; height: 12px; background: #ff0000; border-radius: 4px 0 0 0; }",
+        );
+        let frame = render_frame(&document, &sheet, 14, 14);
+        assert_ne!(frame.pixel(0, 0), red, "top-left is rounded");
+        assert_eq!(frame.pixel(11, 0), red, "top-right stays square");
+        assert_eq!(frame.pixel(0, 11), red, "bottom-left stays square");
+        assert_eq!(frame.pixel(11, 11), red, "bottom-right stays square");
+        assert_eq!(frame.pixel(6, 6), red);
+
+        let sheet = StyleSheet::parse(
+            ".box { width: 12px; height: 12px; background: #ff0000; \
+                    border-top-right-radius: 4px; border-bottom-left-radius: 4px; }",
+        );
+        let frame = render_frame(&document, &sheet, 14, 14);
+        assert_eq!(frame.pixel(0, 0), red, "top-left stays square");
+        assert_ne!(frame.pixel(11, 0), red, "top-right is rounded");
+        assert_ne!(frame.pixel(0, 11), red, "bottom-left is rounded");
+        assert_eq!(frame.pixel(11, 11), red, "bottom-right stays square");
+    }
+
+    #[test]
+    fn overflow_axes_clip_and_scroll_independently() {
+        let document = parse("<div class=\"frame\"><div class=\"big\"></div></div>");
+        let red = Color::rgba(255, 0, 0, 255);
+        let sheet = StyleSheet::parse(
+            ".frame { width: 10px; height: 8px; overflow-x: hidden; overflow-y: visible; } \
+             .big { width: 30px; height: 30px; background: #ff0000; }",
+        );
+        let frame = render_frame(&document, &sheet, 40, 40);
+        assert_eq!(frame.pixel(20, 2), Color::WHITE, "x is clipped");
+        assert_eq!(frame.pixel(2, 20), red, "y is not clipped");
+
+        let sheet = StyleSheet::parse(
+            ".frame { width: 10px; height: 8px; overflow-x: visible; overflow-y: hidden; } \
+             .big { width: 30px; height: 30px; background: #ff0000; }",
+        );
+        let frame = render_frame(&document, &sheet, 40, 40);
+        assert_eq!(frame.pixel(20, 2), red, "x is not clipped");
+        assert_eq!(frame.pixel(2, 20), Color::WHITE, "y is clipped");
+
+        let sheet = StyleSheet::parse(
+            ".frame { width: 20px; height: 10px; overflow-x: scroll; overflow-y: visible; } \
+             .big { width: 30px; height: 4px; background: #ff0000; }",
+        );
+        let frame = render_frame(&document, &sheet, 24, 16);
+        assert_eq!(
+            frame.pixel(2, 6),
+            Color::rgba(128, 128, 128, 255),
+            "horizontal scrollbar thumb at the bottom"
+        );
+        assert_eq!(
+            frame.pixel(18, 6),
+            Color::rgba(192, 192, 192, 255),
+            "horizontal track after the thumb"
+        );
+        assert_eq!(frame.pixel(17, 5), Color::WHITE, "no vertical scrollbar");
     }
 
     #[test]

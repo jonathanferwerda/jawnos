@@ -1023,6 +1023,36 @@ resolves `font-size` `em`/`rem`, a percentage of the parent scale,
 `font_size_relative_units_keywords_and_inherit` and
 `t/2131-jawn-web-a3-five-slices.t`.
 
+**A3 text-overflow ellipsis landed 2026-12-24:**
+`engine/crates/jawn-web/src/style.rs` adds `TextOverflow` (`clip`/`ellipsis`);
+`src/layout.rs` trims an overflowing line to a trailing `…` when the block
+clips horizontally, keeping the truncated runs' style, and leaves `clip` (or
+an unclipped block) with the full text. Tests: the crate's
+`parses_text_overflow`,
+`text_overflow_ellipsis_truncates_the_line_and_clip_keeps_it` and
+`t/2132-jawn-web-a3-five-slices-2.t`.
+
+**A3 per-corner border-radius landed 2026-12-24:**
+`engine/crates/jawn-ui/src/shape.rs` (`rounded_rect_corners`) and
+`src/scene.rs` (`Node::rounded_corners`) paint per-corner radii;
+`engine/crates/jawn-web/src/style.rs` stores `border_radius` as
+`[top-left, top-right, bottom-right, bottom-left]`, parses the 1–4 value
+shorthand and the four longhands; `src/layout.rs` paints border and background
+with each corner's inner radius reduced by its adjacent border. Tests:
+`jawn-ui`'s `rounded_rect_corners_round_each_corner_independently`, the crate's
+`parses_border_radius`, `per_corner_border_radius_rounds_each_corner` and
+`t/2132-jawn-web-a3-five-slices-2.t`.
+
+**A3 separate overflow-x/overflow-y landed 2026-12-24:**
+`engine/crates/jawn-web/src/style.rs` splits `overflow` into
+`overflow_x`/`overflow_y` (the shorthand sets both, the longhands set one);
+`src/layout.rs` clips per axis, keeps a declared height when the y axis clips,
+paints a vertical scrollbar only for y and a horizontal scrollbar for x
+(`scroll` always, `auto` when children overflow); `src/layout_api.rs` reports
+the pair in `getComputedStyle`. Tests: the crate's `parses_overflow`,
+`overflow_axes_clip_and_scroll_independently` and
+`t/2132-jawn-web-a3-five-slices-2.t`.
+
 ## 15. A4/A5/A6 next five slices landed 2026-12-24
 
 - **A4.3 DOM event fields cross the JS bridge landed 2026-12-24:** the DOM

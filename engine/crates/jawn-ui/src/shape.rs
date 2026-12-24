@@ -14,44 +14,69 @@ pub fn rounded_rect<R: RenderTarget + ?Sized>(
     radius: i32,
     color: Color,
 ) {
+    rounded_rect_corners(target, bounds, [radius; 4], color);
+}
+
+/// Fill a rectangle with per-corner radii in the order
+/// `[top-left, top-right, bottom-right, bottom-left]`.
+pub fn rounded_rect_corners<R: RenderTarget + ?Sized>(
+    target: &mut R,
+    bounds: Rect,
+    radii: [i32; 4],
+    color: Color,
+) {
     if color.a == 0 || bounds.is_empty() {
         return;
     }
-    let r = radius.clamp(0, bounds.width.min(bounds.height) / 2);
-    if r <= 0 {
+    let max_radius = bounds.width.min(bounds.height) / 2;
+    let radii = [
+        radii[0].clamp(0, max_radius),
+        radii[1].clamp(0, max_radius),
+        radii[2].clamp(0, max_radius),
+        radii[3].clamp(0, max_radius),
+    ];
+    let [tl, tr, br, bl] = radii;
+    if tl <= 0 && tr <= 0 && br <= 0 && bl <= 0 {
         target.fill_rect(bounds, color);
         return;
     }
     for row in 0..bounds.height {
-        let dy = if row < r {
-            r - row
-        } else if row >= bounds.height - r {
-            row - (bounds.height - r) + 1
+        let left_inset = if row < tl {
+            corner_inset(tl, tl - row)
+        } else if row >= bounds.height - bl {
+            corner_inset(bl, row - (bounds.height - bl) + 1)
         } else {
             0
         };
-        let inset = if dy == 0 {
-            0
+        let right_inset = if row < tr {
+            corner_inset(tr, tr - row)
+        } else if row >= bounds.height - br {
+            corner_inset(br, row - (bounds.height - br) + 1)
         } else {
-            let dy = dy as f64 - 0.5;
-            let mut inset = r;
-            for x in 0..r {
-                let dx = (r - x) as f64 - 0.5;
-                if dx * dx + dy * dy <= (r as f64) * (r as f64) {
-                    inset = x;
-                    break;
-                }
-            }
-            inset
+            0
         };
-        let width = bounds.width - inset * 2;
+        let width = bounds.width - left_inset - right_inset;
         if width > 0 {
             target.fill_rect(
-                Rect::new(bounds.x + inset, bounds.y + row, width, 1),
+                Rect::new(bounds.x + left_inset, bounds.y + row, width, 1),
                 color,
             );
         }
     }
+}
+
+fn corner_inset(radius: i32, dy: i32) -> i32 {
+    if radius <= 0 || dy <= 0 {
+        return 0;
+    }
+    let dy = dy as f64 - 0.5;
+    for x in 0..radius {
+        let dx = (radius - x) as f64 - 0.5;
+        if dx * dx + dy * dy <= (radius as f64) * (radius as f64) {
+            return x;
+        }
+    }
+    radius
 }
 
 /// Fill the ellipse inscribed in `bounds` (a circle when the bounds are square).
@@ -112,6 +137,22 @@ mod tests {
         assert_eq!(frame.pixel(6, 6), Color::WHITE);
         assert_eq!(frame.pixel(11, 11), Color::TRANSPARENT);
         assert_eq!(frame.pixel(5, 0), Color::WHITE);
+    }
+
+    #[test]
+    fn rounded_rect_corners_round_each_corner_independently() {
+        let mut frame = FrameBuffer::new(12, 12);
+        rounded_rect_corners(
+            &mut frame,
+            Rect::new(0, 0, 12, 12),
+            [4, 0, 0, 0],
+            Color::WHITE,
+        );
+        assert_eq!(frame.pixel(0, 0), Color::TRANSPARENT, "rounded top-left");
+        assert_eq!(frame.pixel(11, 0), Color::WHITE, "square top-right");
+        assert_eq!(frame.pixel(0, 11), Color::WHITE, "square bottom-left");
+        assert_eq!(frame.pixel(11, 11), Color::WHITE, "square bottom-right");
+        assert_eq!(frame.pixel(6, 6), Color::WHITE);
     }
 
     #[test]

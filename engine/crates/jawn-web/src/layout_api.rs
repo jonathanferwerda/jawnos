@@ -283,6 +283,15 @@ pub(crate) fn computed_style_json(dom: &Dom, layout: &LayoutBindings, node: Node
         .height
         .map(|value| format!("{value}px"))
         .unwrap_or_else(|| "auto".to_string());
+    let overflow = if style.overflow_x == style.overflow_y {
+        overflow_name(style.overflow_x).to_string()
+    } else {
+        format!(
+            "{} {}",
+            overflow_name(style.overflow_x),
+            overflow_name(style.overflow_y)
+        )
+    };
     format!(
         "{{\"display\":\"{}\",\"position\":\"{}\",\"color\":\"{}\",\"backgroundColor\":\"{}\",\"fontSize\":\"{}px\",\"textAlign\":\"{}\",\"textDecoration\":\"{}\",\"textTransform\":\"{}\",\"whiteSpace\":\"{}\",\"marginTop\":\"{}px\",\"marginRight\":\"{}px\",\"marginBottom\":\"{}px\",\"marginLeft\":\"{}px\",\"paddingTop\":\"{}px\",\"paddingRight\":\"{}px\",\"paddingBottom\":\"{}px\",\"paddingLeft\":\"{}px\",\"borderTopWidth\":\"{}px\",\"borderRightWidth\":\"{}px\",\"borderBottomWidth\":\"{}px\",\"borderLeftWidth\":\"{}px\",\"borderColor\":\"{}\",\"borderStyle\":\"{}\",\"borderRadius\":\"{}px\",\"width\":\"{}\",\"height\":\"{}\",\"boxSizing\":\"{}\",\"overflow\":\"{}\",\"flexDirection\":\"{}\",\"flexWrap\":\"{}\",\"justifyContent\":\"{}\",\"alignItems\":\"{}\",\"rowGap\":\"{}px\",\"columnGap\":\"{}px\"}}",
         display_name(style.display),
@@ -308,11 +317,11 @@ pub(crate) fn computed_style_json(dom: &Dom, layout: &LayoutBindings, node: Node
         style.border.left,
         color_hex(border_color),
         border_style_name(style.border_style),
-        style.border_radius.max(0),
+        style.border_radius[0].max(0),
         width,
         height,
         box_sizing_name(style.box_sizing),
-        overflow_name(style.overflow),
+        overflow,
         flex_direction_name(style.flex_direction),
         flex_wrap_name(style.flex_wrap),
         justify_name(style.justify_content),

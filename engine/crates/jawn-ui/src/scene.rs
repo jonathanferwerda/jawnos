@@ -46,7 +46,7 @@ pub struct Node {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Paint {
     Fill,
-    RoundedRect { radius: i32 },
+    RoundedRect { radii: [i32; 4] },
     Circle,
     Text { text: String, scale: i32 },
     Image { data: Arc<ImageData> },
@@ -66,8 +66,14 @@ impl Node {
     }
 
     pub fn rounded(bounds: Rect, radius: i32, color: Color) -> Node {
+        Node::rounded_corners(bounds, [radius; 4], color)
+    }
+
+    /// A rounded rectangle with per-corner radii
+    /// `[top-left, top-right, bottom-right, bottom-left]`.
+    pub fn rounded_corners(bounds: Rect, radii: [i32; 4], color: Color) -> Node {
         Node {
-            paint: Paint::RoundedRect { radius },
+            paint: Paint::RoundedRect { radii },
             ..Node::fill(bounds, color)
         }
     }
@@ -327,8 +333,8 @@ impl Scene {
 fn paint_node<R: RenderTarget + ?Sized>(target: &mut R, node: &Node) {
     match &node.paint {
         Paint::Fill => target.fill_rect(node.bounds, node.color),
-        Paint::RoundedRect { radius } => {
-            shape::rounded_rect(target, node.bounds, *radius, node.color)
+        Paint::RoundedRect { radii } => {
+            shape::rounded_rect_corners(target, node.bounds, *radii, node.color)
         }
         Paint::Circle => shape::circle(target, node.bounds, node.color),
         Paint::Text { text, scale } => {
