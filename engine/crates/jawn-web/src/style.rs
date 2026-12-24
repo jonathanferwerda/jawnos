@@ -447,6 +447,10 @@ pub struct ComputedStyle {
     pub flex_wrap: FlexWrap,
     pub justify_content: JustifyContent,
     pub align_items: AlignItems,
+    /// Per-item cross-axis alignment (`align-self`); `None` is `auto`.
+    pub align_self: Option<AlignItems>,
+    /// Flex/grid item order (`order`), ascending.
+    pub order: i32,
     /// Row gap between flex lines and column gap between items, in pixels.
     pub row_gap: i32,
     pub column_gap: i32,
@@ -520,6 +524,8 @@ impl ComputedStyle {
             flex_wrap: FlexWrap::NoWrap,
             justify_content: JustifyContent::FlexStart,
             align_items: AlignItems::Stretch,
+            align_self: None,
+            order: 0,
             row_gap: 0,
             column_gap: 0,
             flex_grow: 0,
@@ -576,6 +582,8 @@ impl ComputedStyle {
             flex_wrap: FlexWrap::NoWrap,
             justify_content: JustifyContent::FlexStart,
             align_items: AlignItems::Stretch,
+            align_self: None,
+            order: 0,
             row_gap: 0,
             column_gap: 0,
             flex_grow: 0,
@@ -930,6 +938,19 @@ fn apply_declaration(style: &mut ComputedStyle, declaration: &Declaration) {
             "center" => style.align_items = AlignItems::Center,
             _ => {}
         },
+        "align-self" => match value.to_ascii_lowercase().as_str() {
+            "auto" => style.align_self = None,
+            "stretch" => style.align_self = Some(AlignItems::Stretch),
+            "flex-start" | "start" => style.align_self = Some(AlignItems::FlexStart),
+            "flex-end" | "end" => style.align_self = Some(AlignItems::FlexEnd),
+            "center" => style.align_self = Some(AlignItems::Center),
+            _ => {}
+        },
+        "order" => {
+            if let Ok(order) = value.trim().parse::<i32>() {
+                style.order = order.clamp(-1000, 1000);
+            }
+        }
         "gap" => {
             if let Some((row, column)) = parse_gap(value) {
                 style.row_gap = row;
@@ -2449,6 +2470,42 @@ mod tests {
             &sheet,
         );
         assert_eq!(c.grid_item.column_start, GridLine::Line(-1));
+    }
+
+    #[test]
+    fn parses_align_self_and_order_without_inheriting() {
+        let sheet = StyleSheet::parse(
+            ".a { align-self: center; order: 2; }\n\
+             .b { align-self: auto; order: -1; }\n\
+             .c { order: nope; }",
+        );
+        let a = compute_style(
+            &el("div", &[("class", "a")]),
+            &[],
+            &ComputedStyle::initial(),
+            &sheet,
+        );
+        assert_eq!(a.align_self, Some(AlignItems::Center));
+        assert_eq!(a.order, 2);
+        let b = compute_style(
+            &el("div", &[("class", "b")]),
+            &[],
+            &ComputedStyle::initial(),
+            &sheet,
+        );
+        assert_eq!(b.align_self, None);
+        assert_eq!(b.order, -1);
+        let c = compute_style(
+            &el("div", &[("class", "c")]),
+            &[],
+            &ComputedStyle::initial(),
+            &sheet,
+        );
+        assert_eq!(c.order, 0);
+        // Neither property inherits to a child.
+        let child = compute_style(&el("span", &[]), &[], &a, &StyleSheet::parse(""));
+        assert_eq!(child.align_self, None);
+        assert_eq!(child.order, 0);
     }
 
     #[test]

@@ -2716,3 +2716,14 @@ in-flight `scripts.rs`/`timers.rs`/`policy.rs`/`dom_bindings.rs` hunks.
   `grid_item_spans_and_explicit_placement`,
   `grid_auto_span_and_row_span_expand_tracks` and
   `t/2105-jawn-web-engine.t`.
+
+- **A3 flex and grid align-self and order landed 2026-12-24:**
+  `src/style.rs` parses `align-self` (`auto`/`stretch`/start/end/center) and
+  `order` (clamped integer; neither inherited); `src/layout.rs` sorts flex
+  and grid items by `order` (stable, source order for ties) and resolves each
+  item's cross-axis alignment from `align-self` over the container's
+  `align-items` in flex rows, flex columns and grid cells. Tests: the crate's
+  `parses_align_self_and_order_without_inheriting`,
+  `flex_order_and_align_self_override_container_alignment`,
+  `grid_order_and_align_self_override_container_alignment` and
+  `t/2105-jawn-web-engine.t`.

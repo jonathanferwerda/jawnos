@@ -1712,5 +1712,15 @@ like($doc, qr/A3 grid track spans and explicit placement landed 2026-12-24/,
 like(read_file("$root/docs/engine-a-compatibility.md"),
 	qr/A3 grid track spans and explicit placement landed 2026-12-24/,
 	'and the acceptance plan records the grid span slice');
+# A3 flex and grid align-self and order slice.
+like(read_file("$crate/src/style.rs"), qr/pub align_self: Option<AlignItems>/,
+	'align-self and order are modelled in computed style');
+like(read_file("$crate/src/layout.rs"), qr/sort_by_key\(\|item\| item\.style\.order\)/,
+	'and flex/grid layout sort items by order');
+like($doc, qr/A3 flex and grid align-self and order landed 2026-12-24/,
+	'and the design note records the align-self/order slice');
+like(read_file("$root/docs/engine-a-compatibility.md"),
+	qr/A3 flex and grid align-self and order landed 2026-12-24/,
+	'and the acceptance plan records the align-self/order slice');
 
  done_testing();

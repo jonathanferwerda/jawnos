@@ -1377,6 +1377,8 @@ impl<'a> Layout<'a> {
         if items.is_empty() {
             return 0;
         }
+        // `order` sorts items ascending, keeping source order for ties.
+        items.sort_by_key(|item| item.style.order);
         let columns = container.grid_columns.tracks();
         let column_gap = container.column_gap.max(0);
         let row_gap = container.row_gap.max(0);
@@ -1587,12 +1589,13 @@ impl<'a> Layout<'a> {
                 .sum::<i32>()
                 + row_gap * (cell_index.row_span as i32 - 1).max(0);
             let item_h = item_heights[i];
-            let stretched = container.align_items == AlignItems::Stretch
+            let align = item.style.align_self.unwrap_or(container.align_items);
+            let stretched = align == AlignItems::Stretch
                 && matches!(&children[item.index], HtmlNode::Element(_))
                 && item.style.height.is_none();
             let mut sized = item.style;
             sized.width = Some(Length::Px(item_widths[i]));
-            let y_pos = match container.align_items {
+            let y_pos = match align {
                 AlignItems::Stretch if stretched => {
                     let target = (cell_h - outer_vertical(&item.style, cell_w)).max(0);
                     sized.height = Some(target);
@@ -1671,6 +1674,8 @@ impl<'a> Layout<'a> {
         if items.is_empty() {
             return 0;
         }
+        // `order` sorts items ascending, keeping source order for ties.
+        items.sort_by_key(|item| item.style.order);
         match container.flex_direction {
             FlexDirection::Row | FlexDirection::RowReverse => {
                 self.layout_flex_row(children, &items, x, y, width, container, ancestors, out)
@@ -2011,7 +2016,8 @@ impl<'a> Layout<'a> {
         for (i, item) in items.iter().enumerate() {
             let mut sized = item.style;
             sized.width = Some(Length::Px(content[i]));
-            let stretched = container.align_items == AlignItems::Stretch
+            let align = item.style.align_self.unwrap_or(container.align_items);
+            let stretched = align == AlignItems::Stretch
                 && matches!(&children[item.index], HtmlNode::Element(_))
                 && item.style.height.is_none();
             if stretched {
@@ -2019,7 +2025,7 @@ impl<'a> Layout<'a> {
                 sized.height = Some(target);
             }
             let height = if stretched { cross } else { heights[i] };
-            let y_pos = match container.align_items {
+            let y_pos = match align {
                 AlignItems::Stretch | AlignItems::FlexStart => y,
                 AlignItems::FlexEnd => y + cross - height,
                 AlignItems::Center => y + (cross - height) / 2,
@@ -2076,19 +2082,19 @@ impl<'a> Layout<'a> {
         let count = items.len();
         let gap = container.row_gap.max(0);
         let width = width.max(0);
-        let stretch = container.align_items == AlignItems::Stretch;
 
         // 1. Cross-axis (width) sizes: stretch fills the container unless the
         // item has an explicit width; otherwise use its max-content width.
         let mut content_w: Vec<i32> = Vec::with_capacity(count);
         for item in items {
             let style = &item.style;
+            let align = style.align_self.unwrap_or(container.align_items);
             let w = match &children[item.index] {
                 HtmlNode::Text(text) => collapsed_text_width(text, style.font_scale),
                 HtmlNode::Element(element) => {
                     if let Some(explicit) = style.width {
                         resolve_length(explicit, width)
-                    } else if stretch {
+                    } else if align == AlignItems::Stretch {
                         (width - outer_horizontal(style, width)).max(0)
                     } else {
                         self.intrinsic_content_width(element, style, ancestors, width)
@@ -2231,7 +2237,8 @@ impl<'a> Layout<'a> {
         // 4. Cross-axis placement and painting.
         for (i, item) in items.iter().enumerate() {
             let outer_w = content_w[i] + outer_horizontal(&item.style, width);
-            let x_pos = match container.align_items {
+            let align = item.style.align_self.unwrap_or(container.align_items);
+            let x_pos = match align {
                 AlignItems::Stretch | AlignItems::FlexStart => x,
                 AlignItems::Center => x + (width - outer_w) / 2,
                 AlignItems::FlexEnd => x + width - outer_w,
@@ -4264,6 +4271,46 @@ mod tests {
         assert_eq!(frame.pixel(0, 41), Color::rgba(0, 255, 0, 255));
         assert_eq!(frame.pixel(0, 42), Color::WHITE);
         assert_eq!(document_height(&document, &sheet, 40), 42);
+    }
+
+    #[test]
+    fn flex_order_and_align_self_override_container_alignment() {
+        let document = parse(
+            "<div class=\"row\"><div class=\"first\"></div><div class=\"second\"></div></div>",
+        );
+        let sheet = StyleSheet::parse(
+            ".row { display: flex; align-items: flex-start; height: 20px; } \
+             .first { order: 2; width: 10px; height: 8px; background: #ff0000; } \
+             .second { order: 1; width: 10px; height: 8px; background: #00ff00; \
+             align-self: flex-end; }",
+        );
+        let frame = render_frame(&document, &sheet, 30, 20);
+        // .second sorts first and its align-self puts it at the container bottom.
+        assert_eq!(frame.pixel(0, 12), Color::rgba(0, 255, 0, 255));
+        assert_eq!(frame.pixel(0, 0), Color::WHITE);
+        // .first sorts second and keeps the container's flex-start alignment.
+        assert_eq!(frame.pixel(10, 0), Color::rgba(255, 0, 0, 255));
+        assert_eq!(frame.pixel(10, 12), Color::WHITE);
+    }
+
+    #[test]
+    fn grid_order_and_align_self_override_container_alignment() {
+        let document = parse(
+            "<div class=\"grid\"><div class=\"first\"></div><div class=\"second\"></div></div>",
+        );
+        let sheet = StyleSheet::parse(
+            ".grid { display: grid; grid-template-columns: 10px 10px; \
+             grid-template-rows: 20px; align-items: start; } \
+             .first { order: 2; height: 8px; background: #ff0000; } \
+             .second { order: 1; height: 8px; background: #00ff00; align-self: end; }",
+        );
+        let frame = render_frame(&document, &sheet, 30, 30);
+        // .second sorts first into column 1 and aligns to the 20px row's bottom.
+        assert_eq!(frame.pixel(0, 12), Color::rgba(0, 255, 0, 255));
+        assert_eq!(frame.pixel(0, 0), Color::WHITE);
+        // .first sorts second into column 2 with the container's start alignment.
+        assert_eq!(frame.pixel(10, 0), Color::rgba(255, 0, 0, 255));
+        assert_eq!(frame.pixel(10, 12), Color::WHITE);
     }
 
     #[test]
