@@ -28,7 +28,7 @@ my @subs = qw(
 	code_index_text_hash _code_index_words _code_index_query_terms _code_index_literal_words
 	_code_index_chunk_words _code_index_query_text _code_index_lexical_score _code_index_fts_match code_index_chunk_file
 	code_index_chunks code_index_build code_index_query code_index_get_by_name code_index_context code_index_report
-	_code_index_git_head _code_index_db _code_index_fts_present _code_index_cosine code_index_due code_index_tick
+	_code_index_git_head _code_index_db _code_index_fts_present _code_index_error_kind _code_index_read_error _code_index_recover_stale_journal _code_index_probe_recover _code_index_cosine code_index_due code_index_tick
 );
 is_deeply(
 	[ grep { !subs::provides($_) } @subs ],
@@ -674,6 +674,76 @@ like(read_file("$root/scripts/code_index.pl"), qr/'build'/, 'the CLI can build t
 		cmp_ok($m->{'score'}, '<=', 1.0001, 'a fused score stays in 0..1');
 	}
 	cmp_ok($max, '>', 0, 'the fused score is positive');
+}
+
+# --- a read failure is not an empty index: stale journal / corrupt / locked --
+# A killed index build leaves a hot rollback journal that a read-only query
+# handle cannot replay. The old code swallowed the DBI error and reported "the
+# code index is empty" (and report printed chunks:0 with an uninitialized
+# $count). Classify the error, self-heal a stale journal with one read-write
+# recovery open, and keep the genuine empty message for a healthy 0-row index.
+{
+	no warnings 'once';
+	local *subs::code_index_model = sub { 'stub' };
+
+	is(subs::_code_index_error_kind('attempt to write a readonly database'), 'recovery',
+		'a readonly-recovery error is classified as recovery');
+	is(subs::_code_index_error_kind('database is locked'), 'locked',
+		'a live writer lock is classified as locked');
+	is(subs::_code_index_error_kind('database disk image is malformed'), 'corrupt',
+		'malformed storage is classified as corrupt');
+	is(subs::_code_index_error_kind('file is not a database'), 'corrupt',
+		'a foreign or garbage file is classified as corrupt');
+	is(subs::_code_index_error_kind('some other dbi failure'), 'error',
+		'an unknown error is still a read error, not empty');
+	is(subs::_code_index_error_kind(''), '', 'no error string means no kind');
+
+	my $rec = subs::_code_index_read_error('/tmp/x/code_index.db',
+		'attempt to write a readonly database');
+	like($rec, qr/journal recovery/i, 'the recovery hint names the journal');
+	like($rec, qr{sqlite3 "/tmp/x/code_index\.db"}, 'and gives the read-write recovery command');
+	like($rec, qr/readonly database/i, 'and keeps the underlying DBI error');
+	unlike($rec, qr/the code index is empty/, 'a recovery error is never called empty');
+	like(subs::_code_index_read_error('/tmp/x/code_index.db', 'database is locked', 'locked'),
+		qr/locked by another process/i, 'the locked hint says to retry');
+	like(subs::_code_index_read_error('/tmp/x/code_index.db', 'file is not a database', 'corrupt'),
+		qr/rebuild the index/i, 'corruption points at a rebuild');
+
+	# A garbage file opens lazily but every read fails: query and report must
+	# return an actionable error, not the false "empty"/chunks:0.
+	my $tmp = tempdir(CLEANUP => 1);
+	my $bad_db = "$tmp/bad.db";
+	write_file($bad_db, "this is not a sqlite database\n" x 4);
+	my $q = subs::code_index_query('show the companion menu', { path => $bad_db, limit => 2 });
+	ok(!$q->{'ok'}, 'an unreadable index query is not ok');
+	isnt($q->{'error'}, 'the code index is empty', 'a read failure is not reported as empty');
+	like($q->{'error'}, qr/not a SQLite database|rebuild the index|could not be read/i,
+		'the query returns the actionable read error');
+	my $rep = subs::code_index_report({ path => $bad_db });
+	ok(!$rep->{'ok'}, 'report on an unreadable index is ok=>0, not a fake chunks:0');
+	like($rep->{'error'}, qr/rebuild the index|not a SQLite database|could not be read/i,
+		'report carries the actionable error');
+
+	# A genuinely empty but healthy index still says "the code index is empty":
+	# the error branch only fires when the read itself failed.
+	my $empty_db = "$tmp/empty.db";
+	my $w = subs::_code_index_db($empty_db, 1);
+	ok($w, 'an empty index schema is created');
+	$w->disconnect if $w;
+	my $eq = subs::code_index_query('anything at all', { path => $empty_db, limit => 2 });
+	ok(!$eq->{'ok'}, 'an unfiltered query on a 0-chunk index is not ok');
+	is($eq->{'error'}, 'the code index is empty', 'a healthy empty index keeps the empty message');
+	my $erep = subs::code_index_report({ path => $empty_db });
+	ok($erep->{'ok'}, 'report on a healthy empty index is ok');
+	is($erep->{'chunks'}, 0, 'and reports a real zero chunks');
+
+	# Recovery is a safe no-op on a missing path and a healthy index.
+	is(subs::_code_index_recover_stale_journal("$tmp/absent.db"), 0,
+		'recovery never creates a missing index');
+	is(subs::_code_index_recover_stale_journal($empty_db), 1,
+		'recovery open on a healthy index succeeds');
+	is(subs::code_index_report({ path => $empty_db })->{'chunks'}, 0,
+		'the index is still readable after a recovery open');
 }
 
 done_testing();

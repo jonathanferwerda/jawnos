@@ -995,3 +995,16 @@ been exercised. Before this is called done, in the real JawnOS WebUI:
   and `text` ride through `/manager/agent/host/webui` for remote pages. `t/1364` covers the
   mode, the page collector and the shared snapshot fields.
 
+- 2026-12-24 — Phase 6 read-path hardening (worktree `agent/code-index-recover`).
+  A killed index build can leave a hot rollback journal; the query and report
+  handles open `run/code_index.db` read-only, so SQLite could not replay it and
+  every read silently failed. The old code mapped the empty result to "the code
+  index is empty", and `code_index_report` warned on an undef count with
+  chunks:0. `code_index_query` and `code_index_report` now classify the DBI
+  error (recovery, locked, corrupt) into an actionable message, do one
+  read-write open to let SQLite replay a stale journal before retrying, and
+  never create a missing index or delete the journal by hand; a healthy 0-chunk
+  index still says "the code index is empty". `t/1229` covers the classifier, a
+  corrupt DB, the healthy-empty case and the recovery helper;
+  `docs/code-index-embedders.md` records the behavior. Phase 6 stays `[ ]`.
+

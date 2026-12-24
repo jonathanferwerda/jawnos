@@ -227,6 +227,17 @@ build stays 71 s / 1.58 MB, and only the embed service is shared.
   so a one-file sample returns four matches and reports top-4 membership, not an
   exact rank beyond 4.
 
+## Read-path errors and stale-journal recovery
+
+A read of `run/code_index.db` is opened read-only, so it cannot replay a stale
+rollback journal left by a killed build. `code_index_query` and
+`code_index_report` now classify the DBI error (recovery, locked, corrupt) and
+return an actionable message instead of the old false `the code index is empty`
+or `chunks: 0`; on a recovery-class error they do one read-write open to let
+SQLite replay the journal and retry, and `code_index_report` answers `ok => 0`
+with the error rather than reading an uninitialized count. A genuinely 0-chunk
+healthy index still reports `the code index is empty`. Covered by `t/1229`.
+
 ## Reproduce
 
 ```

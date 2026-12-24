@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-24
 
+- v0.1.7164 - CodeIndex: self-heal a stale journal and stop reporting read errors as empty
 - v0.1.7163 - engine: jawn-web five slices from B (SameSite/third-party cookies, fetch Headers, canvas transforms, dynamic import, certificate pins)
 - v0.1.7162 - engine: jawn-web A4.6 jawnjs five slices (template/regex literals, accessors, shim built-ins, Map/Set)
 - v0.1.7161 - agents: login-ticket skill for minting and applying the login ticket

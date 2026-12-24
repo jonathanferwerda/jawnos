@@ -506,6 +506,94 @@ sub _code_index_fts_present {
 	return $row ? 1 : 0;
 }
 
+# Classify a read-only index handle's DBI error. A killed writer leaves a hot
+# rollback journal that a read-only connection cannot replay
+# (SQLITE_READONLY_RECOVERY); a live writer holds the lock (SQLITE_BUSY); a
+# garbage or foreign file is NOTADB/CORRUPT. Returns '' when there is no error.
+sub _code_index_error_kind {
+	my ($errstr) = @_;
+	$errstr = defined $errstr ? "$errstr" : '';
+	return 'locked'
+		if $errstr =~ /database is locked|database table is locked|database schema is locked|SQLITE_BUSY|SQLITE_LOCKED/i;
+	return 'recovery'
+		if $errstr =~ /readonly|read-only|recover|journal|SQLITE_READONLY/i;
+	return 'corrupt'
+		if $errstr =~ /malformed|not a database|SQLITE_CORRUPT|SQLITE_NOTADB/i;
+	return 'error' if length $errstr;
+	return '';
+}
+
+# The actionable reason an index could not be read. A stale journal is the one
+# case a read-write open can fix in place, so name the recovery command; never
+# report the index as empty when the read itself failed.
+sub _code_index_read_error {
+	my ($path, $errstr, $kind) = @_;
+	$kind = &_code_index_error_kind($errstr) unless defined $kind && length $kind;
+	$path = defined $path && length "$path" ? "$path" : 'run/code_index.db';
+	my $hint;
+	if ($kind eq 'recovery') {
+		$hint = 'the code index needs journal recovery: an interrupted index write left a rollback journal that the read-only connection cannot replay; '
+			. 'open it read-write once as the file owner to recover (sqlite3 "' . $path . '" "PRAGMA quick_check;"), or rebuild the index';
+	}
+	elsif ($kind eq 'locked') {
+		$hint = 'the code index is locked by another process; try again shortly';
+	}
+	elsif ($kind eq 'corrupt') {
+		$hint = 'the code index is corrupt or not a SQLite database; rebuild the index';
+	}
+	else {
+		$hint = 'the code index could not be read';
+	}
+	my $raw = defined $errstr && length "$errstr" ? " ($errstr)" : '';
+	return $hint . $raw;
+}
+
+# Replay a stale rollback journal by opening the index read-write once. SQLite
+# performs the recovery itself on the first real read; we never delete the
+# journal by hand (that could corrupt a live writer's database) and never create
+# a missing file. Returns 1 when the index opens and reads afterwards.
+sub _code_index_recover_stale_journal {
+	my ($path) = @_;
+	$path = '' unless defined $path;
+	return 0 unless length $path && -f $path;
+	require DBI;
+	my $rw = DBI->connect("dbi:SQLite:dbname=$path", '', '', {
+		RaiseError => 0, PrintError => 0, ReadOnly => 0,
+	});
+	return 0 unless $rw;
+	$rw->do('PRAGMA busy_timeout=5000');
+	# A real read forces hot-journal recovery and waits out a live lock; the
+	# tiny meta relation exists in every index. count(meta) replays the journal
+	# without scanning the whole file the way quick_check would.
+	my $ok = $rw->selectrow_array('select count(*) from meta');
+	$rw->disconnect;
+	return defined $ok ? 1 : 0;
+}
+
+# Open the index for reading and load its meta rows. A read-only handle cannot
+# replay a stale journal, so on a recovery-class error do one read-write recovery
+# pass and retry. Returns ($dbh, $meta_arrayref, $error); on error $dbh is undef
+# and $error is an actionable message. The initial no-handle ("not built") case
+# stays with the caller so each surface keeps its own wording.
+sub _code_index_probe_recover {
+	my ($dbh, $path) = @_;
+	my $meta = $dbh->selectall_arrayref('select k, v from meta', { Slice => {} });
+	return ($dbh, $meta, undef) if defined $meta;
+	my $err = $dbh->errstr;
+	my $kind = &_code_index_error_kind($err);
+	$dbh->disconnect;
+	if ($kind eq 'recovery' && &_code_index_recover_stale_journal($path)) {
+		my $dbh2 = &_code_index_db($path, 0);
+		if ($dbh2) {
+			my $meta2 = $dbh2->selectall_arrayref('select k, v from meta', { Slice => {} });
+			return ($dbh2, $meta2, undef) if defined $meta2;
+			$err = $dbh2->errstr // $err;
+			$dbh2->disconnect;
+		}
+	}
+	return (undef, undef, &_code_index_read_error($path, $err, $kind));
+}
+
 # Build or refresh the index. An unchanged chunk (same id and text hash) keeps
 # its vector; only the delta is embedded.
 sub code_index_build {
@@ -1187,10 +1275,11 @@ sub code_index_query {
 	$text =~ s/^\s+|\s+$//g;
 	return { ok => 0, error => 'no query' } unless length $text;
 	my $path = $opts->{'path'} // &code_index_path();
-	my $dbh = &_code_index_db($path, 0);
-	return &_code_index_query_finish($text, $opts, { ok => 0, error => 'the code index is not built' }) unless $dbh;
-	my $meta = $dbh->selectall_arrayref('select k, v from meta', { Slice => {} }) || [];
-	my %m = map { $_->{'k'} => $_->{'v'} } @{$meta};
+	my $dbh0 = &_code_index_db($path, 0);
+	return &_code_index_query_finish($text, $opts, { ok => 0, error => 'the code index is not built' }) unless $dbh0;
+	my ($dbh, $meta, $open_error) = &_code_index_probe_recover($dbh0, $path);
+	return &_code_index_query_finish($text, $opts, { ok => 0, error => $open_error }) if $open_error;
+	my %m = map { $_->{'k'} => $_->{'v'} } @{ $meta || [] };
 	my $model = $m{'model'} // &code_index_model();
 	my $limit = int($opts->{'limit'} // $CODE_INDEX_LIMIT);
 	$limit = 1 if $limit < 1;
@@ -1220,7 +1309,16 @@ sub code_index_query {
 	}
 	my $sql = 'select id, path, name, kind, start, "end"' . ($has_words ? ', words' : '')
 		. ', dim, vector from chunk' . $where;
-	my $rows = $dbh->selectall_arrayref($sql, { Slice => {} }, @bind) || [];
+	my $rows = $dbh->selectall_arrayref($sql, { Slice => {} }, @bind);
+	if (!defined $rows) {
+		my $err = $dbh->errstr;
+		$dbh->disconnect;
+		return &_code_index_query_finish($text, $opts, {
+			ok => 0, model => $model,
+			error => &_code_index_read_error($path, $err, &_code_index_error_kind($err)),
+		});
+	}
+	$rows = [] unless ref $rows eq 'ARRAY';
 	unless (@$rows) {
 		$dbh->disconnect;
 		return @filters
@@ -1570,11 +1668,21 @@ sub code_index_report {
 	my ($opts) = @_;
 	$opts = {} unless ref $opts eq 'HASH';
 	my $path = $opts->{'path'} // &code_index_path();
-	my $dbh = &_code_index_db($path, 0);
-	return { ok => 0, path => $path, error => 'not built' } unless $dbh;
-	my $meta = $dbh->selectall_arrayref('select k, v from meta', { Slice => {} }) || [];
-	my %m = map { $_->{'k'} => $_->{'v'} } @{$meta};
+	my $dbh0 = &_code_index_db($path, 0);
+	return { ok => 0, path => $path, error => 'not built' } unless $dbh0;
+	my ($dbh, $meta, $open_error) = &_code_index_probe_recover($dbh0, $path);
+	return { ok => 0, path => $path, error => $open_error } if $open_error;
+	my %m = map { $_->{'k'} => $_->{'v'} } @{ $meta || [] };
 	my ($count) = $dbh->selectrow_array('select count(*) from chunk');
+	if (!defined $count) {
+		my $err = $dbh->errstr;
+		$dbh->disconnect;
+		return {
+			ok => 0, path => $path,
+			error => &_code_index_read_error($path, $err, &_code_index_error_kind($err)),
+			dbi_error => $err,
+		};
+	}
 	my $fts_table = &_code_index_fts_present($dbh);
 	$dbh->disconnect;
 	return { ok => 1, path => $path, %m, chunks => ($count + 0), fts_table => $fts_table };
