@@ -17,7 +17,9 @@ chart parts with embedded workbooks) and a client-side PDF export; exports are v
 in LibreOffice on the table machine. The ribbon's New makes a blank document on the surface on screen, and a plain
 open starts on a blank page of the surface last used (remembered server-side). Asset-backed images
 (`office_asset` upload and read routes) and the Office app actions the Guide and Coding agent may call
-are in the tree on top of that.
+are in the tree on top of that. Spreadsheet hidden rows and columns, cell hyperlinks, an XLSX
+chart/pivot import report, PDF text wrapping beside a floating Writer picture and off-thread
+(Web Worker) document parsing are in the tree on top of that (2026-12-24).
 **Entry point:** `docs/roadmap.md`.
 **Working rule:** this document is updated in the same landing as any Office work. A change that
 moves a phase, a trust rule, the file map or a landing note edits this file before it is queued.
@@ -659,6 +661,20 @@ route's `on_disk=1` path and the sheet bar's Save to Office folder.
 `[{r,c,text}]` (validated server-side, 1000/sheet, 2000 chars each); the cell menu Comment
 adds, edits or removes one, a red corner marks the cell, and the sheet bar Comments panel lists
 them and selects the cell.
+**Spreadsheet hidden rows/columns and cell links (2026-12-24):** a sheet carries bounded
+`hiddenRows`/`hiddenCols` index lists (validated server-side, unique and in range, capped at
+5000 rows and 500 columns); the grid collapses them to zero size in the row/column maths,
+skips them when rendering and navigating, and the cell menu's Hide submenu hides the selected
+rows or columns and shows them again. XLSX import/export carries hidden rows and columns.
+Cells may also carry a `link` (http, https, mailto or `#`, validated on save), shown underlined
+and opened on Ctrl/Cmd+click or from the cell menu's Link submenu (add, edit, open, remove);
+XLSX import and export carry hyperlinks too. `t/office-hidden-rows-cols.t` and
+`t/office-cell-hyperlinks.t` pin the slices.
+**XLSX chart and pivot report (2026-12-24):** an imported `.xlsx` archive's chart and
+pivot-table parts are counted from the ZIP member names, recorded on the model's
+`importReport.converted` (`charts`, `pivots`) and reported on the status line (charts as
+placeholders only, pivot tables kept as values); the export status names them as staying in
+the Office document rather than the workbook file. `t/office-xlsx-objects.t` pins the report.
 
 - `office_document`, `office_revision`, `office_asset`, the store, migrations and sync fields.
 - Create, open, save, revision list, restore; version-checked saves and conflict revisions.
@@ -690,8 +706,11 @@ width) and downloads it or attaches it to a composed email through the generalis
 99971 compose route. Server-side, writer models are shape-checked only (block/run/image
 caps beside the sheet caps); nothing is evaluated. `t/office-writer.t` drives the importer
 and exporter against a hand-built fixture workbook in a bare node vm; opening the export in
-real Word/LibreOffice remains a manual check (none on this box). Still open in Phase 3:
-worker-side parsing and full text wrapping around a floating image.
+real Word/LibreOffice remains a manual check (none on this box). Phase 3's named open items are
+now in the tree: document parsing runs in a Web Worker (`public/js/office/document_parse_worker.js`)
+for DOCX, PPTX and XLSX with a main-thread fallback, and a floating Writer picture wraps
+following text beside it in the PDF export (a left/right `wrapBand` the paragraph, list, code
+and placeholder drawing reads). `t/office-writer-wrap.t` and `t/office-parse-worker.t` pin them.
 **Writer image alignment (2026-12-23):** a floating picture's Word anchor keeps its left, centre or
 right alignment in the model (`officeDocxImpImageAlign`), renders with CSS float or centring in the
 Writer page, positions in PDF export and emits `<w:jc>` on the picture paragraph in DOCX export.
@@ -993,14 +1012,15 @@ t/office-revisions.t                     version checks and conflicts
    text/date, lookups), number formats, cell menu, XLSX import/export and grid features
    (styles, merges, freeze, column widths) are in the tree** (see the Phase 2 slice notes).
    Writer's remaining Phase 3 edges (Replace attachment, asset-backed images) have landed;
-   charts/pivots remain open. Formula breadth gained `COUNTIF`, `COUNTIFS`, `AVERAGEIF`,
+   hidden rows/columns, cell hyperlinks and the XLSX chart/pivot report landed 2026-12-24, so
+   charts/pivots are no longer open. Formula breadth gained `COUNTIF`, `COUNTIFS`, `AVERAGEIF`,
    `AVERAGEIFS` and `IFERROR` on the closed engine. Phase 4's deck editor, `.pptx` import/export, and tables/charts/PDF
    slices (above) are also in the tree, with chart-data editing and free shape placement on top.
    Phase 4 is closed out (see the Phase 4 close-out note): Writer PDF export, true full-screen
    Present mode, and nested groups verified. Asset GC landed as a dry-run script
-   (`scripts/office_asset_gc.pl`). Next, concretely: Phase 5's remaining work
-   (sync/conflict review, search/templates, revision-retention settings, and the Guide actions'
-   live behaviour).
+   (`scripts/office_asset_gc.pl`). Next, concretely: Phase 5's remaining work (remote reads and the
+   Guide actions' live behaviour), now that sync/conflict review, search/templates and
+   revision-retention settings are in the tree.
 
 The first landing is safe on its own: a person with a `.docx` in Folders gets a read-only notice
 instead of mojibake, and Save cannot write it.

@@ -130,3 +130,37 @@ function officeFetch(file, ok, fail) {
 	request.send();
 }
 
+// Parse an imported Office document off the UI thread (docs/office-roadmap.md
+// §7, §8). The worker loads the same host-free parsers and answers with the
+// house model; a missing Worker or a worker load error answers {fallback:true}
+// so the page parser runs as before, while a parser refusal ({error, refused})
+// is returned as-is and never retried on the UI thread.
+var officeParseWorkerSerial = 0;
+function officeParseWithWorker(format, bytes, opts, onDone) {
+	var done = (typeof onDone == 'function') ? onDone : function() {};
+	if (typeof Worker !== 'function') { done({ fallback: true }); return; }
+	var worker = null;
+	var settled = false;
+	var timer = 0;
+	var finish = function(result) {
+		if (settled) { return; }
+		settled = true;
+		if (timer) { clearTimeout(timer); timer = 0; }
+		try { if (worker) { worker.terminate(); } } catch (e) {}
+		done(result || { fallback: true });
+	};
+	try { worker = new Worker('/js/office/document_parse_worker.js'); }
+	catch (e) { finish({ fallback: true }); return; }
+	timer = setTimeout(function() { finish({ fallback: true }); }, 30000);
+	officeParseWorkerSerial++;
+	var id = officeParseWorkerSerial;
+	worker.onmessage = function(e) {
+		var msg = e && e.data;
+		if (!msg || msg.id !== id || !msg.result) { finish({ fallback: true }); return; }
+		finish(msg.result);
+	};
+	worker.onerror = function() { finish({ fallback: true }); };
+	try { worker.postMessage({ id: id, format: format, bytes: bytes, opts: opts || {} }); }
+	catch (e) { finish({ fallback: true }); }
+}
+

@@ -1946,6 +1946,30 @@ async function officeWriterBuildPdfBytes(onDone) {
 				};
 				var page = null;
 				var y = 0;
+				// A floating picture (align left/right) wraps following text beside it
+				// until y drops past its bottom edge; clearWrap puts full-width blocks
+				// (a table, another picture, a new page) below it first.
+				var wrapBand = null;
+				var currentBox = function(indent) {
+					indent = indent || 0;
+					if (wrapBand) {
+						if (y > wrapBand.bottom) {
+							var off = wrapBand.size + 12;
+							if (wrapBand.side === 'left') {
+								return { x: mLeft + off + indent, w: Math.max(24, bodyW - off - indent) };
+							}
+							return { x: mLeft + indent, w: Math.max(24, bodyW - off - indent) };
+						}
+						wrapBand = null;
+					}
+					return { x: mLeft + indent, w: Math.max(24, bodyW - indent) };
+				};
+				var clearWrap = function() {
+					if (wrapBand) {
+						if (y > wrapBand.bottom) { y = wrapBand.bottom - 4; }
+						wrapBand = null;
+					}
+				};
 				var headerLines = [];
 				var collectHeaderFooter = function(blocks) {
 					var lines = [];
@@ -1969,6 +1993,7 @@ async function officeWriterBuildPdfBytes(onDone) {
 					footerLines.forEach(function(line, idx) {
 						page.drawText(line, { x: mLeft, y: Math.max(14, mBottom - 14 - (footerLines.length - 1 - idx) * 12), size: 9, font: fonts.regular, color: grey });
 					});
+					wrapBand = null;
 					y = bodyTopY();
 					return page;
 				};
@@ -1998,7 +2023,8 @@ async function officeWriterBuildPdfBytes(onDone) {
 					var segs = officeDocxPdfSegments(block.runs || []).map(function(seg) {
 						return { text: resolve(seg.text), font: seg.font };
 					});
-					var h = drawSegments(segs, size, mLeft + indent, bodyW - indent, ink, fontOverride);
+					var box = currentBox(indent);
+					var h = drawSegments(segs, size, box.x, box.w, ink, fontOverride);
 					y -= size * 0.55;
 					return h;
 				};
@@ -2022,13 +2048,14 @@ async function officeWriterBuildPdfBytes(onDone) {
 						var segs = officeDocxPdfSegments(entry.runs || []).map(function(seg) {
 							return { text: resolve(seg.text), font: seg.font };
 						});
-						var lines = officeDocxPdfWrapLines(segs, bodyW - indent - markerW, measureAt(11));
+						var listBox = currentBox(indent);
+						var lines = officeDocxPdfWrapLines(segs, Math.max(24, listBox.w - markerW), measureAt(11));
 						if (!lines.length) { lines = [[]]; }
 						ensureSpace(16);
-						page.drawText(marker, { x: mLeft + indent, y: y - 11, size: 11, font: fonts.regular, color: ink });
+						page.drawText(marker, { x: listBox.x, y: y - 11, size: 11, font: fonts.regular, color: ink });
 						lines.forEach(function(line, li) {
 							ensureSpace(16);
-							var x = mLeft + indent + markerW;
+							var x = listBox.x + markerW;
 							line.forEach(function(seg) {
 								var font = fonts[seg.font] || fonts.regular;
 								page.drawText(seg.text, { x: x, y: y - 11, size: 11, font: font, color: ink });
@@ -2064,6 +2091,7 @@ async function officeWriterBuildPdfBytes(onDone) {
 					return (cell && typeof cell.text === 'string') ? resolve(cell.text) : '';
 				};
 				var drawTable = function(block) {
+					clearWrap();
 					var rowsIn = Array.isArray(block.rows) ? block.rows : [];
 					if (!rowsIn.length) { return; }
 					var cols = 0;
@@ -2149,16 +2177,25 @@ async function officeWriterBuildPdfBytes(onDone) {
 									ih = maxH;
 									iw = embedded.width * (ih / embedded.height);
 								}
-								ensureSpace(ih + 16);
 								var imgAlign = (block.align === 'left' || block.align === 'right') ? block.align : 'center';
-								var imgX = imgAlign === 'left' ? mLeft
-									: (imgAlign === 'right' ? (mLeft + bodyW - iw) : (mLeft + (bodyW - iw) / 2));
-								page.drawImage(embedded, { x: imgX, y: y - ih, width: iw, height: ih });
-								y -= ih + 4;
-								if (block.alt) {
-									drawSegments([{ text: resolve(String(block.alt)), font: 'italic' }], 9, mLeft, bodyW, grey);
+								if (imgAlign === 'left' || imgAlign === 'right') {
+									clearWrap();
+									ensureSpace(ih + 10);
+									var floatX = imgAlign === 'left' ? mLeft : (mLeft + bodyW - iw);
+									page.drawImage(embedded, { x: floatX, y: y - ih, width: iw, height: ih });
+									wrapBand = { side: imgAlign, size: iw, bottom: y - ih };
 								}
-								y -= 5;
+								else {
+									clearWrap();
+									ensureSpace(ih + 16);
+									var imgX = mLeft + (bodyW - iw) / 2;
+									page.drawImage(embedded, { x: imgX, y: y - ih, width: iw, height: ih });
+									y -= ih + 4;
+									if (block.alt) {
+										drawSegments([{ text: resolve(String(block.alt)), font: 'italic' }], 9, mLeft, bodyW, grey);
+									}
+									y -= 5;
+								}
 							}
 							else {
 								drawSegments([{ text: resolve(String(block.alt || '[Image]')), font: 'italic' }], 11, mLeft, bodyW, grey);
@@ -2166,12 +2203,14 @@ async function officeWriterBuildPdfBytes(onDone) {
 							}
 						}
 						else if (type === 'placeholder') {
-							drawSegments([{ text: resolve(String(block.text || block.kind || '')), font: 'italic' }], 11, mLeft, bodyW, grey);
+							var phBox = currentBox(0);
+							drawSegments([{ text: resolve(String(block.text || block.kind || '')), font: 'italic' }], 11, phBox.x, phBox.w, grey);
 							y -= 5;
 						}
 						else if (type === 'code') {
 							var codeSegs = [{ text: plainText(block.runs || []), font: 'code' }];
-							drawSegments(codeSegs, 10, mLeft, bodyW, ink, 'code');
+							var codeBox = currentBox(0);
+							drawSegments(codeSegs, 10, codeBox.x, codeBox.w, ink, 'code');
 							y -= 4;
 						}
 						else if (type === 'quote') {
@@ -2187,7 +2226,8 @@ async function officeWriterBuildPdfBytes(onDone) {
 								}
 								return { text: resolve(seg.text), font: font };
 							});
-							var usedH = drawSegments(segs, size, mLeft, bodyW, ink);
+							var paraBox = currentBox(0);
+							var usedH = drawSegments(segs, size, paraBox.x, paraBox.w, ink);
 							y -= size * 0.55;
 							void usedH;
 						}

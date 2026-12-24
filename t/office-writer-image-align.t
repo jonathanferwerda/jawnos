@@ -35,7 +35,8 @@ like($writer, qr/var imageAlign = \(entry\.align === 'left'/, 'the Writer page r
 like($writer, qr/el\.style\.cssFloat = 'left'/, 'a left picture floats left');
 like($writer, qr/el\.style\.cssFloat = 'right'/, 'a right picture floats right');
 like($writer, qr/else \{ el\.style\.textAlign = 'center'; \}/, 'a centred picture is centred');
-like($writer, qr/var imgX = imgAlign === 'left' \? mLeft/, 'PDF export places the picture by alignment');
+like($writer, qr/var floatX = imgAlign === 'left' \? mLeft : \(mLeft \+ bodyW - iw\);/, 'PDF export places a left/right floating picture by alignment');
+like($writer, qr/var imgX = mLeft \+ \(bodyW - iw\) \/ 2;/, 'and centres a centred picture');
 
 my $help = slurp('perl/help/topics_apps.pl');
 like($help, qr/A picture imported from Word keeps its left, centre or right alignment/,

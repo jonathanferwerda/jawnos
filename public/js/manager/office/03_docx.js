@@ -96,21 +96,22 @@ function officeDocxPreview(file, ext, win) {
 	});
 
 	function importDocx() {
-		officeFetch(file, function(buffer) {
-			if (typeof officeEnsureZip != 'function') {
-				officeStatus(jawnosT('The ZIP library did not load.'), true);
-				return;
-			}
-			officeEnsureZip(function() {
-				if (!window.JSZip) {
+		var parseInPage = function(buffer, parsedOverride) {
+			var runParse = function() {
+				if (!window.JSZip && !parsedOverride) {
 					officeStatus(jawnosT('The ZIP library did not load.'), true);
 					return;
 				}
 				var loadPromise = null;
-				try { loadPromise = window.JSZip.loadAsync(buffer); }
-				catch (e) {
-					officeStatus(jawnosT('The Word document could not be imported.'), true);
-					return;
+				if (parsedOverride) {
+					loadPromise = { then: function(cb) { if (cb) { cb(null); } return { catch: function() {} }; } };
+				}
+				else {
+					try { loadPromise = window.JSZip.loadAsync(buffer); }
+					catch (e) {
+						officeStatus(jawnosT('The Word document could not be imported.'), true);
+						return;
+					}
 				}
 				loadPromise.then(function(zip) {
 					if (typeof officeDocxParse != 'function') {
@@ -120,8 +121,13 @@ function officeDocxPreview(file, ext, win) {
 					// officeDocxParse is async (JSZip extraction): it resolves
 					// to {model} or {error, refused} and never rejects.
 					var parsedPromise = null;
-					try { parsedPromise = officeDocxParse(zip); }
-					catch (e) { parsedPromise = null; }
+					if (parsedOverride) {
+						parsedPromise = { then: function(cb) { if (cb) { cb(parsedOverride); } return { catch: function() {} }; } };
+					}
+					else {
+						try { parsedPromise = officeDocxParse(zip); }
+						catch (e) { parsedPromise = null; }
+					}
 					if (!parsedPromise || typeof parsedPromise.then != 'function') {
 						officeStatus(jawnosT('The Word document could not be imported.'), true);
 						return;
@@ -221,9 +227,30 @@ function officeDocxPreview(file, ext, win) {
 				}).catch(function() {
 					officeStatus(jawnosT('The Word document could not be imported.'), true);
 				});
-			}, function() {
+			};
+			if (parsedOverride) { runParse(); }
+			else if (typeof officeEnsureZip != 'function') {
 				officeStatus(jawnosT('The ZIP library did not load.'), true);
-			});
+			}
+			else {
+				officeEnsureZip(runParse, function() {
+					officeStatus(jawnosT('The ZIP library did not load.'), true);
+				});
+			}
+		};
+		officeFetch(file, function(buffer) {
+			if (typeof officeParseWithWorker == 'function') {
+				officeParseWithWorker('docx', buffer, {}, function(result) {
+					if (result && result.fallback) { parseInPage(buffer, null); return; }
+					if (result && result.error) {
+						officeStatus(result.error, true);
+						return;
+					}
+					parseInPage(buffer, result);
+				});
+				return;
+			}
+			parseInPage(buffer, null);
 		}, function() {
 			officeStatus(jawnosT('The file could not be read.'), true);
 		});

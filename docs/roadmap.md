@@ -112,7 +112,7 @@ this file; an existing task slug is skipped.
 | `docs/guide-contract.md` | **built — first slice** | the twelve-verb Guide contract (six core and six record verbs), its semantic candidate resolver, the rollback setting and the replay harness |
 | `docs/affect-roadmap.md` | **active** | the personable machine: feelings, voice prosody, the Prolog/logic question |
 | `docs/personality-roadmap.md` | **active** | the House persona: one character across Guide/associate/voice, its name and face, the Health tuning panel |
-| `docs/office-roadmap.md` | **under way** | Writer, Spreadsheet and Presentation: Phase 0 landed; Phase 1 previews DOCX/XLSX/PDF in the real Qt window and the live start-menu opener answers (PPTX is Phase 4); house-native documents with import/export are next |
+| `docs/office-roadmap.md` | **under way** | Writer, Spreadsheet and Presentation: Phases 0–4 landed (DOCX/XLSX/PPTX previews and round-trips, the grid with formulas, hidden rows and columns and cell hyperlinks, PDF markup and export, Worker-side parsing); Phase 5's remote reads and Guide actions' live behaviour remain |
 | `docs/transcription-roadmap.md` | **complete — 2026-11-27** | whisper roles, the shelved sherpa path, and the remaining operational work |
 | `docs/AGENTS-roadmap.md` | **active** | deferred operational items |
 | `docs/migration-roadmap.md` | **paused** | per-worker port reference; §3 baseline is stale |

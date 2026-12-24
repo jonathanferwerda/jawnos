@@ -547,7 +547,7 @@ sub action_99964 {
 					if (ref $cell eq 'HASH') {
 						my $bad = 0;
 						for my $key (keys %{ $cell }) {
-							$bad = 1 unless $key eq 'v' || $key eq 'f' || $key eq 'fmt' || $key eq 'style';
+							$bad = 1 unless $key eq 'v' || $key eq 'f' || $key eq 'fmt' || $key eq 'style' || $key eq 'link';
 						}
 						if (!$bad && exists $cell->{'f'}) {
 							my $f = $cell->{'f'};
@@ -557,6 +557,13 @@ sub action_99964 {
 							my $fmt = $cell->{'fmt'};
 							unless (defined $fmt && !ref $fmt && $fmt =~ /^[\x20-\x7e]{0,64}$/) {
 								$office_fail->($c, 400, 'invalid', 'a number format must be short printable text');
+								return;
+							}
+						}
+						if (exists $cell->{'link'}) {
+							my $link = $cell->{'link'};
+							unless (defined $link && !ref $link && length($link) <= 2048 && $link =~ /^(?:https?:|mailto:|#)/i) {
+								$office_fail->($c, 400, 'invalid', 'a cell link must be an http, https, mailto or # link');
 								return;
 							}
 						}
@@ -773,6 +780,30 @@ sub action_99964 {
 					next unless defined $w;
 					unless (!ref $w && $w =~ /^\d+$/ && $w >= 28 && $w <= 500) {
 						$office_fail->($c, 400, 'invalid', 'column widths must be whole pixels from 28 to 500');
+						return;
+					}
+				}
+			}
+			for my $prop (['hiddenRows', 49999, 5000, 'hidden rows', 'row'], ['hiddenCols', 499, 500, 'hidden columns', 'column']) {
+				my ($key, $max, $cap, $label, $one) = @{ $prop };
+				next unless exists $sheet->{$key};
+				my $list = $sheet->{$key};
+				unless (ref $list eq 'ARRAY') {
+					$office_fail->($c, 400, 'invalid', "sheet $label must be a list");
+					return;
+				}
+				if (scalar @{ $list } > $cap) {
+					$office_fail->($c, 413, 'too_large', 'the spreadsheet is over the save cap');
+					return;
+				}
+				my %seen;
+				for my $n (@{ $list }) {
+					unless (defined $n && !ref $n && $n =~ /^\d+$/ && $n <= $max) {
+						$office_fail->($c, 400, 'invalid', "a hidden $one index is out of bounds");
+						return;
+					}
+					if ($seen{$n}++) {
+						$office_fail->($c, 400, 'invalid', "sheet $label must not repeat an index");
 						return;
 					}
 				}

@@ -233,6 +233,7 @@
 	#office .office_grid_cell.selected { outline: 2px solid var(--accent, #3b7ddd); outline-offset: -2px; background: var(--panel-2, var(--panel)); }
 	#office .office_grid_cell.office_grid_cycle { background: var(--danger, #a33); }
 	#office .office_grid_cell.office_grid_has_comment::after { content: ''; position: absolute; top: 0; right: 0; width: 0; height: 0; border-top: 7px solid var(--danger, #b3261e); border-left: 7px solid transparent; pointer-events: none; }
+	#office .office_grid_cell.office_grid_has_link { color: #1a4f9c; text-decoration: underline; }
 	#office .office_sheet_comments_panel { flex-direction: column; align-items: flex-start; }
 	#office .office_sheet_comment_row { text-align: left; }
 	#office .office_grid_editor { position: absolute; z-index: 4; box-sizing: border-box; border: 2px solid var(--accent, #3b7ddd); background: var(--panel); color: var(--ink); padding: 4px 5px; font: inherit; font-size: 14px; }

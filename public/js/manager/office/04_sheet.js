@@ -31,6 +31,59 @@ function officeSheetTable(sheet) {
 	return wrap;
 }
 
+// A cell hyperlink rides on the cell as {link} beside its value, under the same
+// scheme rule the Writer uses: http, https, mailto or an in-document #. Any
+// other scheme (javascript:, data:, a bare word) is refused on import, save and
+// export (docs/office-roadmap.md §4.3, §6.3).
+function officeSheetCleanLink(value) {
+	if (typeof value !== 'string') { return ''; }
+	var link = value.trim();
+	if (!link || link.length > 2048) { return ''; }
+	if (!/^(https?:|mailto:|#)/i.test(link)) { return ''; }
+	return link;
+}
+
+// Count the chart and pivot-table parts an XLSX archive carries by scanning its
+// ZIP member names (stored uncompressed in the archive). SheetJS keeps the cell
+// values and drops charts, and reads a pivot table's cells as plain values, so
+// the import report names them rather than losing them silently.
+function officeSheetXlsxObjectReport(bytes) {
+	var report = { charts: 0, pivots: 0 };
+	if (!bytes) { return report; }
+	var view = bytes;
+	if (typeof view.byteLength === 'number' && typeof view.length !== 'number') {
+		try { view = new Uint8Array(view); } catch (e) { return report; }
+	}
+	if (typeof view.length !== 'number') { return report; }
+	var charts = {};
+	var pivots = {};
+	var carry = '';
+	var chunk = 16384;
+	var scan = function(text) {
+		var m;
+		var chartRe = /xl\/charts\/(chart[0-9A-Za-z_\-]+\.xml)/g;
+		while ((m = chartRe.exec(text))) { charts[m[1]] = true; }
+		var pivotRe = /xl\/pivotTables\/(pivotTable[0-9A-Za-z_\-]+\.xml)/g;
+		while ((m = pivotRe.exec(text))) { pivots[m[1]] = true; }
+	};
+	for (var i = 0; i < view.length; i += chunk) {
+		var end = Math.min(view.length, i + chunk);
+		var s = '';
+		for (var j = i; j < end; j++) {
+			var b = view[j];
+			s += (b >= 32 && b < 127) ? String.fromCharCode(b) : '\n';
+		}
+		var combined = carry + s;
+		scan(combined);
+		carry = combined.slice(-160);
+	}
+	report.charts = Object.keys(charts).length;
+	report.pivots = Object.keys(pivots).length;
+	return report;
+}
+
+var officeSheetXlsxObjectsStayed = 0;
+
 // The house document the current CSV/TSV preview was imported as, if any.
 // Import makes the copy once (the loose file is never written); Export
 // writes that document's first sheet back as a downloadable CSV/TSV.
@@ -115,9 +168,17 @@ function officeSheetExport(format, onDisk) {
 // are object-form formulas. Merges and the mappable cell styles are
 // carried into the house model; merges that are invalid or overlapping
 // and cells whose style maps to nothing are counted in dropped.
-// Returns {model, dropped:{merges, hiddenSheets, demoted, errors, styles}}.
-function officeSheetXlsxModel(workbook) {
-	var dropped = { merges: 0, hiddenSheets: 0, demoted: 0, errors: 0, styles: 0 };
+// Returns {model, dropped:{merges, hiddenSheets, demoted, errors, styles, links, charts, pivots}}.
+function officeSheetXlsxModel(workbook, rawBytes) {
+	var dropped = { merges: 0, hiddenSheets: 0, demoted: 0, errors: 0, styles: 0, links: 0, charts: 0, pivots: 0 };
+	var cleanLink = (typeof officeSheetCleanLink == 'function') ? officeSheetCleanLink : function(value) {
+		var link = (typeof value === 'string') ? value.trim() : '';
+		return (link && link.length <= 2048 && /^(https?:|mailto:|#)/i.test(link)) ? link : '';
+	};
+	var attachLink = function(cell, link) {
+		if (cell && typeof cell === 'object' && !Array.isArray(cell)) { cell.link = link; return cell; }
+		return { v: cell === undefined ? '' : cell, link: link };
+	};
 	var names = (workbook && Array.isArray(workbook.SheetNames)) ? workbook.SheetNames : [];
 	var hasFmt = function(raw) {
 		return !!(raw.z && raw.z !== 'General' && /^[\x20-\x7e]{1,64}$/.test(raw.z));
@@ -259,6 +320,11 @@ function officeSheetXlsxModel(workbook) {
 					var mappedStyle = styleFromRaw(raw);
 					if (mappedStyle) { cell = attachStyle(cell, mappedStyle); }
 					else if (raw.s && typeof raw.s === 'object' && !Array.isArray(raw.s) && Object.keys(raw.s).length) { dropped.styles++; }
+					if (raw.l && typeof raw.l === 'object' && raw.l.Target !== undefined && raw.l.Target !== null) {
+						var linkTarget = cleanLink(String(raw.l.Target));
+						if (linkTarget) { cell = attachLink(cell, linkTarget); }
+						else { dropped.links++; }
+					}
 					rows[r2][c2] = cell;
 				}
 			}
@@ -320,8 +386,28 @@ function officeSheetXlsxModel(workbook) {
 		}
 		var sheetOut = { name: String(name), rows: rows };
 		if (cleanMerges.length) { sheetOut.merges = cleanMerges; }
+		var hiddenRows = [];
+		if (ws && Array.isArray(ws['!rows'])) {
+			ws['!rows'].forEach(function(rowInfo, index) {
+				if (rowInfo && rowInfo.hidden === true) { hiddenRows.push(index); }
+			});
+		}
+		if (hiddenRows.length) { sheetOut.hiddenRows = hiddenRows; }
+		var hiddenCols = [];
+		if (ws && Array.isArray(ws['!cols'])) {
+			ws['!cols'].forEach(function(colInfo, index) {
+				if (colInfo && colInfo.hidden === true) { hiddenCols.push(index); }
+			});
+		}
+		if (hiddenCols.length) { sheetOut.hiddenCols = hiddenCols; }
 		model.sheets.push(sheetOut);
 	});
+	var objectReport = (typeof officeSheetXlsxObjectReport == 'function') ? officeSheetXlsxObjectReport(rawBytes) : { charts: 0, pivots: 0 };
+	if (objectReport.charts || objectReport.pivots) {
+		dropped.charts = objectReport.charts;
+		dropped.pivots = objectReport.pivots;
+		model.importReport = { converted: { charts: objectReport.charts, pivots: objectReport.pivots } };
+	}
 	if (hasFormula) { model.schema = 2; }
 	return { model: model, dropped: dropped };
 }
@@ -382,6 +468,10 @@ function officeSheetBuildXlsxBytes(onDone) {
 					'#N/A': true, '#NUM!': true, '#CYCLE!': true
 				};
 			officeSheetXlsxStyledCells = 0;
+			officeSheetXlsxObjectsStayed = 0;
+			var reportModel = (model && model.importReport && typeof model.importReport === 'object') ? model.importReport : {};
+			var reportConverted = (reportModel.converted && typeof reportModel.converted === 'object') ? reportModel.converted : {};
+			officeSheetXlsxObjectsStayed = (Number(reportConverted.charts) || 0) + (Number(reportConverted.pivots) || 0);
 			var wb = XLSX.utils.book_new();
 			var usedNames = {};
 			var sheets = Array.isArray(model.sheets) ? model.sheets : [];
@@ -452,6 +542,10 @@ function officeSheetBuildXlsxBytes(onDone) {
 							return;
 						}
 						if (!entry) { return; }
+						if (raw && typeof raw === 'object' && !Array.isArray(raw) && typeof raw.link === 'string' && raw.link) {
+							var exportLink = (typeof officeSheetCleanLink == 'function') ? officeSheetCleanLink(raw.link) : '';
+							if (exportLink) { entry.l = { Target: exportLink }; }
+						}
 						ws[XLSX.utils.encode_cell({ r: r, c: c })] = entry;
 						written = true;
 						if (r > maxR) { maxR = r; }
@@ -477,6 +571,30 @@ function officeSheetBuildXlsxBytes(onDone) {
 						if (mc2 > maxC) { maxC = mc2; }
 					});
 					if (xlsxMerges.length) { ws['!merges'] = xlsxMerges; }
+				}
+				var hiddenRows = (typeof officeGridHiddenRowsOf == 'function') ? officeGridHiddenRowsOf(sheet) : ((sheet && Array.isArray(sheet.hiddenRows)) ? sheet.hiddenRows : []);
+				if (hiddenRows.length) {
+					var xlsxRows = [];
+					hiddenRows.forEach(function(hr) {
+						var rn = Math.trunc(Number(hr));
+						if (!isFinite(rn) || rn < 0 || rn > 49999) { return; }
+						xlsxRows[rn] = { hidden: true };
+						written = true;
+						if (rn > maxR) { maxR = rn; }
+					});
+					if (xlsxRows.length) { ws['!rows'] = xlsxRows; }
+				}
+				var hiddenCols = (typeof officeGridHiddenColsOf == 'function') ? officeGridHiddenColsOf(sheet) : ((sheet && Array.isArray(sheet.hiddenCols)) ? sheet.hiddenCols : []);
+				if (hiddenCols.length) {
+					var xlsxCols = [];
+					hiddenCols.forEach(function(hc) {
+						var cn = Math.trunc(Number(hc));
+						if (!isFinite(cn) || cn < 0 || cn > 499) { return; }
+						xlsxCols[cn] = { hidden: true };
+						written = true;
+						if (cn > maxC) { maxC = cn; }
+					});
+					if (xlsxCols.length) { ws['!cols'] = xlsxCols; }
 				}
 				ws['!ref'] = written
 					? XLSX.utils.encode_range({ s: { r: 0, c: 0 }, e: { r: maxR, c: maxC } })
@@ -737,6 +855,7 @@ function officeSheetBlankOpen(uuid, onDone) {
 			setTimeout(function() { URL.revokeObjectURL(link.href); }, 0);
 			var exportText = jawnosT('Exported XLSX.');
 			if (officeSheetXlsxStyledCells > 0) { exportText += ' ' + jawnosT('Styles stay in the Office document, not the XLSX file.'); }
+			if (officeSheetXlsxObjectsStayed > 0) { exportText += ' ' + jawnosT('Charts and pivot tables stay in the Office document, not the XLSX file.'); }
 			officeStatus(exportText);
 		});
 	});
@@ -1058,6 +1177,7 @@ function officeSheetPreview(file, win) {
 						setTimeout(function() { URL.revokeObjectURL(link.href); }, 0);
 						var exportText = jawnosT('Exported XLSX.');
 						if (officeSheetXlsxStyledCells > 0) { exportText += ' ' + jawnosT('Styles stay in the Office document, not the XLSX file.'); }
+			if (officeSheetXlsxObjectsStayed > 0) { exportText += ' ' + jawnosT('Charts and pivot tables stay in the Office document, not the XLSX file.'); }
 						officeStatus(exportText);
 						setXlsxButtonsEnabled(true);
 					});
@@ -1188,15 +1308,7 @@ function officeSheetPreview(file, win) {
 				var xlsxFileExt = ((String(file || '').match(/\.([A-Za-z0-9]+)$/) || [])[1] || '').toLowerCase();
 				if (xlsxFileExt === 'xlsx' || xlsxFileExt === 'xls') {
 					var importXlsx = function() {
-						var xlsxWorkbook = null;
-						try {
-							xlsxWorkbook = XLSX.read(new Uint8Array(buffer), { type: 'array', cellDates: false, cellNF: true, cellStyles: true });
-						}
-						catch (e) {
-							officeStatus(jawnosT('The workbook could not be imported.'), true);
-							return;
-						}
-						var built = officeSheetXlsxModel(xlsxWorkbook);
+						var handleBuilt = function(built) {
 						if (!built || !built.model) { return; }
 						var modelJson = '';
 						try {
@@ -1251,6 +1363,9 @@ function officeSheetPreview(file, win) {
 									if (dropped.demoted) { parts.push(dropped.demoted + ' ' + jawnosT('formulas kept as values')); }
 									if (dropped.errors) { parts.push(dropped.errors + ' ' + jawnosT('errors kept as text')); }
 									if (dropped.styles) { parts.push(dropped.styles + ' ' + jawnosT('styles')); }
+									if (dropped.links) { parts.push(dropped.links + ' ' + jawnosT('links')); }
+									if (dropped.charts) { parts.push(dropped.charts + ' ' + jawnosT('charts (placeholders only)')); }
+									if (dropped.pivots) { parts.push(dropped.pivots + ' ' + jawnosT('pivot tables kept as values')); }
 									var importText = jawnosT('Imported into Office as a house document.');
 									if (parts.length) {
 										importText += ' ' + jawnosT('Some features were dropped:') + ' ' + parts.join(', ') + '.';
@@ -1263,6 +1378,30 @@ function officeSheetPreview(file, win) {
 							officeStatus((xhr && xhr.responseJSON && xhr.responseJSON.error) || jawnosT('The workbook could not be imported.'), true);
 							}
 						});
+						};
+						var parseInPage = function() {
+							var xlsxWorkbook = null;
+							try {
+								xlsxWorkbook = XLSX.read(new Uint8Array(buffer), { type: 'array', cellDates: false, cellNF: true, cellStyles: true });
+							}
+							catch (e) {
+								officeStatus(jawnosT('The workbook could not be imported.'), true);
+								return;
+							}
+							handleBuilt(officeSheetXlsxModel(xlsxWorkbook, buffer));
+						};
+						if (typeof officeParseWithWorker == 'function') {
+							officeParseWithWorker('xlsx', buffer, {}, function(result) {
+								if (result && result.fallback) { parseInPage(); return; }
+								if (result && result.error) {
+									officeStatus(jawnosT('The workbook could not be imported.'), true);
+									return;
+								}
+								handleBuilt(result);
+							});
+							return;
+						}
+						parseInPage();
 					};
 					$('<button class="hover office_sheet_import_xlsx"></button>')
 						.text(jawnosT('Import XLSX'))
