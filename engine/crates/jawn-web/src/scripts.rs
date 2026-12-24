@@ -28,6 +28,8 @@ pub struct ScriptSpec {
     pub kind: ScriptKind,
     pub defer: bool,
     pub async_: bool,
+    /// The element's `nonce` attribute for a CSP nonce source, when present.
+    pub nonce: Option<String>,
 }
 
 impl ScriptSpec {
@@ -95,12 +97,17 @@ fn collect_specs(nodes: &[Node], out: &mut Vec<ScriptSpec>) {
             }
             let async_ = element.attr("async").is_some();
             let defer = !async_ && (element.attr("defer").is_some() || kind == ScriptKind::Module);
+            let nonce = element
+                .attr("nonce")
+                .map(|value| value.trim().to_string())
+                .filter(|value| !value.is_empty());
             out.push(ScriptSpec {
                 src,
                 code,
                 kind,
                 defer,
                 async_,
+                nonce,
             });
         } else {
             collect_specs(&element.children, out);
@@ -322,6 +329,13 @@ fn load_script(
                 format!("script origin is not allowed for {url}"),
             ));
         }
+        if !page.csp.allows("script-src", url, &resolved) {
+            return Err((
+                resolved,
+                "policy",
+                "script source is refused by Content Security Policy".to_string(),
+            ));
+        }
         let mut init = RequestInit::default();
         init.credentials = Credentials::SameOrigin;
         init.mode = RequestMode::NoCors;
@@ -361,6 +375,16 @@ fn load_script(
     } else {
         if !policy.allow_inline {
             return Ok(None);
+        }
+        if !page
+            .csp
+            .allows_inline_script_with(spec.nonce.as_deref(), &spec.code)
+        {
+            return Err((
+                "<inline>".to_string(),
+                "policy",
+                "inline script is refused by Content Security Policy".to_string(),
+            ));
         }
         if spec.code.len() > policy.max_script_bytes {
             return Err((
@@ -729,6 +753,63 @@ mod tests {
                 && failure.message.contains("turn time budget")));
         assert!(!runtime.evals.iter().any(|script| script == "later()"));
         assert_eq!(report.killed(), 0);
+    }
+
+    #[test]
+    fn csp_nonce_and_sha256_hash_allow_their_inline_scripts_only() {
+        let hash_code = "allowed_hash()";
+        let digest = crate::pins::base64_encode(&crate::pins::sha256(hash_code.as_bytes()));
+        let html_text = format!(
+            "<meta http-equiv=\"Content-Security-Policy\" content=\"script-src 'nonce-good' 'sha256-{digest}'\">\
+             <script nonce=\"good\">allowed_nonce()</script>\
+             <script>{hash_code}</script>\
+             <script>blocked()</script>"
+        );
+        let page = Page::parse(&html_text);
+        let specs = collect_script_specs(&page.document());
+        assert_eq!(specs.len(), 3);
+        assert_eq!(specs[0].nonce.as_deref(), Some("good"));
+        let mut runtime = RecordingRuntime::new();
+        let report = run_document_scripts(
+            &page,
+            "https://example.test/",
+            &mut runtime,
+            &ScriptPolicy::house(),
+            0,
+        );
+        assert_eq!(report.executed, 2, "{report:?}");
+        assert_eq!(report.skipped, 1, "{report:?}");
+        assert!(runtime.evals.iter().any(|script| script == "allowed_nonce()"));
+        assert!(runtime.evals.iter().any(|script| script == hash_code));
+        assert!(!runtime.evals.iter().any(|script| script.contains("blocked")));
+        assert!(report
+            .failures
+            .iter()
+            .any(|failure| failure.message.contains("Content Security Policy")));
+    }
+
+    #[test]
+    fn csp_script_src_blocks_external_scripts_before_fetch() {
+        let transport = ScriptedTransport::new(vec![Ok(response(200, b"remote()"))]);
+        let page = page_with_network(
+            "<meta http-equiv=\"Content-Security-Policy\" content=\"script-src 'self'\">\
+             <script src=\"https://cdn.test/x.js\"></script>",
+            transport,
+        );
+        let mut runtime = RecordingRuntime::new();
+        let policy = ScriptPolicy::house().allow_origin("https://cdn.test");
+        let report = run_document_scripts(
+            &page,
+            "https://example.test/",
+            &mut runtime,
+            &policy,
+            0,
+        );
+        assert_eq!(report.executed, 0);
+        assert!(report
+            .failures
+            .iter()
+            .any(|failure| failure.message.contains("Content Security Policy")));
     }
 
     #[test]

@@ -5,7 +5,9 @@
 //! `script-src`, `img-src`, ...) and answers URL allow-list checks with
 //! `'none'`, `'self'`, `*`, scheme sources and host sources (`example.com`,
 //! `*.example.com`, optional port and path prefix). Multiple policies all
-//! apply. Nonces, hashes, report-only policies and report endpoints remain.
+//! apply. Inline scripts may match a `'nonce-...'` or `'sha256-...'` source in
+//! addition to `'unsafe-inline'`. Report-only policies and report endpoints
+//! remain.
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -100,6 +102,42 @@ impl ContentSecurityPolicy {
                     .iter()
                     .any(|source| source.eq_ignore_ascii_case("'unsafe-inline'")),
             }
+        })
+    }
+
+    /// Whether one inline `<script>` may run under this policy: every policy
+    /// allows `'unsafe-inline'`, or its `script-src`/`default-src` names the
+    /// element's `'nonce-...'` or the body's `'sha256-...'` hash.
+    pub fn allows_inline_script_with(&self, nonce: Option<&str>, code: &str) -> bool {
+        if self.policies.is_empty() {
+            return true;
+        }
+        let hash_token = format!(
+            "'sha256-{}'",
+            crate::pins::base64_encode(&crate::pins::sha256(code.as_bytes()))
+        );
+        let nonce = nonce.map(str::trim).filter(|value| !value.is_empty());
+        self.policies.iter().all(|policy| {
+            let sources = policy
+                .directives
+                .get("script-src")
+                .or_else(|| policy.directives.get("default-src"));
+            let Some(sources) = sources else {
+                return true;
+            };
+            if sources
+                .iter()
+                .any(|source| source.eq_ignore_ascii_case("'unsafe-inline'"))
+            {
+                return true;
+            }
+            if let Some(nonce) = nonce {
+                let token = format!("'nonce-{nonce}'");
+                if sources.iter().any(|source| source == &token) {
+                    return true;
+                }
+            }
+            sources.iter().any(|source| source == &hash_token)
         })
     }
 }
@@ -291,6 +329,29 @@ mod tests {
             "script-src 'unsafe-inline', script-src 'self'"
         )
         .allows_inline_script());
+    }
+
+    #[test]
+    fn inline_script_nonces_and_sha256_hashes_match_each_policy() {
+        let nonce_policy = ContentSecurityPolicy::parse("script-src 'nonce-good' 'self'");
+        assert!(nonce_policy.allows_inline_script_with(Some("good"), "run()"));
+        assert!(!nonce_policy.allows_inline_script_with(Some("bad"), "run()"));
+        assert!(!nonce_policy.allows_inline_script_with(None, "run()"));
+
+        let code = "alert('hash')";
+        let digest = crate::pins::base64_encode(&crate::pins::sha256(code.as_bytes()));
+        let hash_policy =
+            ContentSecurityPolicy::parse(&format!("script-src 'self' 'sha256-{digest}'"));
+        assert!(hash_policy.allows_inline_script_with(None, code));
+        assert!(!hash_policy.allows_inline_script_with(None, "alert('other')"));
+        assert!(hash_policy.allows_inline_script_with(Some("ignored"), code));
+
+        let both = ContentSecurityPolicy::parse(
+            "script-src 'nonce-abc'; default-src 'sha256-missing'",
+        );
+        assert!(!both.allows_inline_script_with(None, "x"));
+        assert!(both.allows_inline_script_with(Some("abc"), "x"));
+        assert!(ContentSecurityPolicy::new().allows_inline_script_with(None, "anything"));
     }
 
     #[test]

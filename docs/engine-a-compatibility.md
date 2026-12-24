@@ -982,3 +982,40 @@ crate's `parses_visibility_and_inherits_with_override`,
 `visibility_hidden_keeps_layout_space_but_paints_nothing`,
 `visibility_hidden_child_can_override_to_visible` and
 `t/2105-jawn-web-engine.t`.
+
+## 15. A4/A5/A6 next five slices landed 2026-12-24
+
+- **A4.3 DOM event fields cross the JS bridge landed 2026-12-24:** the DOM
+  shim's `Event` carries `key`, modifier booleans, `inputType`/`data`, pointer
+  coordinates/button/buttons, wheel deltas, `pointerId`/`pointerType`/
+  `isPrimary`, `relatedTarget` and `submitter`; `dispatch_event_to_js` appends
+  those fields to `__jawn_dom_dispatch_js` and
+  `__jawn_dom_dispatch_native` parses them back into the Rust `Event`. Tests:
+  crate `dom_bindings`/`lib` tests and `t/2129-jawn-web-five-slices-2.t`.
+- **A5 CSP script nonces and SHA-256 hashes landed 2026-12-24:**
+  `ContentSecurityPolicy::allows_inline_script_with(nonce, code)` accepts
+  `'unsafe-inline'`, a matching `'nonce-...'` source or the body's
+  `'sha256-...'` hash across every policy; `ScriptSpec` carries the element
+  `nonce`, inline scripts are checked per element and external scripts honour
+  `script-src` before fetching. Report-only policies remain. Tests: crate
+  `csp`/`scripts` tests and `t/2129-jawn-web-five-slices-2.t`.
+- **A6 content-process IPC line framing landed 2026-12-24:** `src/ipc.rs`
+  defines `IpcMessage` (`hello`, `ready`, `surface`, `frame`, `input`,
+  `action`, `crash`, `shutdown`, `ping`, `pong`), compact JSON-line
+  `to_line`/`from_line` with escaping, a strict bounded parser
+  (`MAX_IPC_LINE_BYTES`, depth cap) and typed `IpcError` values. OS process
+  spawn and socket wiring remain. Tests: crate `ipc` tests and
+  `t/2129-jawn-web-five-slices-2.t`.
+- **A6 permission prompt queue landed 2026-12-24:** `PermissionBroker` gains
+  `PermissionPrompt` records, `request_with_prompt` (deduped per origin and
+  permission, `prompt_timeout_ms`), `answer_prompt` (stores allow/deny or
+  refuses `Prompt`/expired/unknown ids) and `expire_prompts` (timeouts are
+  denied for the request without a permanent decision). Tests: crate
+  `permissions` tests and `t/2129-jawn-web-five-slices-2.t`.
+- **A4.2 house clock and Date shim landed 2026-12-24:** `HouseClock` is
+  host-controlled wall time (offset) or a fixed test time with clamping at
+  the Unix epoch; `Page` owns one (`set_clock_fixed_ms`/`advance_clock_ms`/
+  `clock_now_ms`), `__jawn_clock_now` feeds a `HouseDate` wrapper installed as
+  `Date` (with `Date.now`/`parse`/`UTC` and the native prototype), and
+  `performance.timeOrigin` uses the house clock. Tests: crate `timers`/`lib`
+  tests and `t/2129-jawn-web-five-slices-2.t`.

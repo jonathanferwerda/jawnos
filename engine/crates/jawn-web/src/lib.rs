@@ -41,6 +41,7 @@ mod forms;
 mod hardening;
 mod html;
 mod indexeddb;
+mod ipc;
 mod layout;
 mod layout_api;
 mod media;
@@ -121,6 +122,7 @@ pub use hardening::{
 };
 pub use html::{Document, Element, Node};
 pub use indexeddb::{IndexedDb, IndexedDbError, StoreOptions, INDEXEDDB_SHIM_JS};
+pub use ipc::{IpcError, IpcMessage, IPC_PROTOCOL_VERSION, MAX_IPC_LINE_BYTES};
 pub use layout::{document_height, layout_element_boxes, render_frame, render_scene, ElementBox};
 pub use media::{
     MediaElement, MediaError, MediaEvent, MediaHub, MediaKind, MediaState, JAWNOS_MEDIA_SHIM_JS,
@@ -148,7 +150,7 @@ pub use routes::{
 pub use policy::{PagePolicy, PageTrust, ScriptPolicy, StylePolicy};
 pub use permissions::{
     Permission, PermissionBroker, PermissionDecision, PermissionError, PermissionPolicy,
-    PermissionRequest,
+    PermissionPrompt, PermissionRequest, DEFAULT_PROMPT_TIMEOUT_MS,
 };
 pub use process::{
     ProcessError, ProcessId, ProcessPolicy, ProcessSpec, ProcessState, ProcessSupervisor,
@@ -196,8 +198,9 @@ pub use style::{
     AlignItems, ComputedStyle, Display, Edges, FlexDirection, JustifyContent,
 };
 pub use timers::{
-    clamp_delay_ms, install_host_functions as install_timer_host_functions, TimerError, TimerId,
-    TimerQueue, DEFAULT_MAX_TIMERS, MAX_TIMER_DELAY_MS, MIN_TIMER_DELAY_MS, TIMER_SHIM_JS,
+    clamp_delay_ms, install_host_functions as install_timer_host_functions, HouseClock,
+    TimerError, TimerId, TimerQueue, DEFAULT_MAX_TIMERS, MAX_TIMER_DELAY_MS, MIN_TIMER_DELAY_MS,
+    TIMER_SHIM_JS,
 };
 pub use containment::{contain, CrashLog, CrashReport, MAX_CRASH_REPORTS};
 pub use measure::{measure_page, sample_process, Measurement, ProcessSample};
@@ -232,6 +235,7 @@ pub struct Page {
     pub downloads: DownloadManager,
     pub indexeddb: IndexedDb,
     pub timers: TimerQueue,
+    pub clock: HouseClock,
     house_stylesheet: bool,
     pub cache_storage: CacheStorage,
     pub service_workers: ServiceWorkerGuard,
@@ -266,6 +270,7 @@ impl Default for Page {
             downloads: DownloadManager::new(),
             indexeddb: IndexedDb::new(),
             timers: TimerQueue::new(),
+            clock: HouseClock::system(),
             house_stylesheet: false,
             cache_storage: CacheStorage::new(),
             service_workers: ServiceWorkerGuard::new(),
@@ -309,6 +314,7 @@ impl Page {
             downloads: DownloadManager::new(),
             indexeddb: IndexedDb::new(),
             timers: TimerQueue::new(),
+            clock: HouseClock::system(),
             house_stylesheet: false,
             cache_storage: CacheStorage::new(),
             service_workers: ServiceWorkerGuard::new(),
@@ -460,10 +466,10 @@ impl Page {
     /// Evaluate the page's `<script>` elements in document order through the
     /// runtime seam, draining promise jobs after each script.
     pub fn run_scripts(&self, runtime: &mut dyn JsRuntime) -> Result<(), JsError> {
-        if !self.csp.allows_inline_script() {
-            return Ok(());
-        }
         for script in self.scripts() {
+            if !self.csp.allows_inline_script_with(None, &script) {
+                continue;
+            }
             let outcome = crate::containment::contain_js(&self.crashes, "script", || {
                 runtime.eval(&script).and_then(|_| runtime.drain_jobs())
             })?;
@@ -760,7 +766,22 @@ impl Page {
         now_ms: u64,
     ) -> Result<(), JsError> {
         self.timers.set_now(now_ms);
-        crate::timers::install_host_functions(&self.timers, runtime)
+        crate::timers::install_host_functions(&self.timers, &self.clock, runtime)
+    }
+
+    /// Fix the page's `Date` clock at `epoch_ms` for deterministic tests;
+    /// `None` restores wall time.
+    pub fn set_clock_fixed_ms(&self, epoch_ms: Option<u64>) {
+        self.clock.set_fixed_ms(epoch_ms);
+    }
+
+    /// Move the page's clock forward/back by `delta_ms` (host control).
+    pub fn advance_clock_ms(&self, delta_ms: i64) {
+        self.clock.advance_ms(delta_ms);
+    }
+
+    pub fn clock_now_ms(&self) -> u64 {
+        self.clock.now_ms()
     }
 
     /// Install the unhandled-rejection host function and microtask shim.
@@ -950,15 +971,52 @@ impl Page {
         event: crate::events::Event,
     ) -> crate::events::Event {
         let event = self.dom.dispatch_event(target, event.clone());
+        let modifiers = (event.modifiers.shift as u8)
+            | ((event.modifiers.ctrl as u8) << 1)
+            | ((event.modifiers.alt as u8) << 2)
+            | ((event.modifiers.meta as u8) << 3);
+        let optional_string = |value: &Option<String>| {
+            value
+                .clone()
+                .map(JsValue::String)
+                .unwrap_or(JsValue::Undefined)
+        };
+        let optional_number = |value: Option<u32>| {
+            value
+                .map(|number| JsValue::Number(number as f64))
+                .unwrap_or(JsValue::Undefined)
+        };
         let args = [
             JsValue::Number(target as f64),
             JsValue::String(event.kind.clone()),
             JsValue::Bool(event.bubbles),
             JsValue::Bool(event.cancelable),
+            optional_string(&event.detail),
+            optional_string(&event.key),
+            JsValue::Number(modifiers as f64),
+            optional_string(&event.input_type),
+            optional_string(&event.data),
+            JsValue::Number(event.button as f64),
+            JsValue::Number(event.buttons as f64),
+            JsValue::Number(event.client_x as f64),
+            JsValue::Number(event.client_y as f64),
+            JsValue::Number(event.screen_x as f64),
+            JsValue::Number(event.screen_y as f64),
+            JsValue::Number(event.delta_x as f64),
+            JsValue::Number(event.delta_y as f64),
+            optional_number(event.pointer_id),
+            optional_string(&event.pointer_type),
             event
-                .detail
-                .clone()
-                .map(JsValue::String)
+                .is_primary
+                .map(JsValue::Bool)
+                .unwrap_or(JsValue::Undefined),
+            event
+                .related_target
+                .map(|node| JsValue::Number(node as f64))
+                .unwrap_or(JsValue::Undefined),
+            event
+                .submitter
+                .map(|node| JsValue::Number(node as f64))
                 .unwrap_or(JsValue::Undefined),
         ];
         let outcome = crate::containment::contain("dispatch", || {
@@ -1725,5 +1783,103 @@ mod tests {
             js_seen.lock().unwrap().as_slice(),
             [("ping".to_string(), "hey".to_string())]
         );
+    }
+
+    #[test]
+    fn dispatch_event_to_js_forwards_pointer_keyboard_and_focus_fields() {
+        use crate::events::{Event, Modifiers};
+        use crate::runtime::test_support::RecordingRuntime;
+        use std::sync::{Arc, Mutex};
+
+        let mut page = Page::parse("<input id=\"i\"><button id=\"b\">Go</button>");
+        let input = page.dom.get_element_by_id("i").unwrap();
+        let button = page.dom.get_element_by_id("b").unwrap();
+        let mut runtime = RecordingRuntime::new();
+        let captured: Arc<Mutex<Vec<Vec<JsValue>>>> = Arc::new(Mutex::new(Vec::new()));
+        let seen = Arc::clone(&captured);
+        runtime
+            .define_host_function(
+                "__jawn_dom_dispatch_js",
+                Box::new(move |args| {
+                    seen.lock().unwrap().push(args.to_vec());
+                    Ok(JsValue::Undefined)
+                }),
+            )
+            .unwrap();
+        let event = Event::new("keydown")
+            .with_key("Enter")
+            .with_modifiers(Modifiers::new().shift().ctrl())
+            .with_input_type("insertText")
+            .with_data("x")
+            .with_button(1)
+            .with_buttons(3)
+            .with_client(12, 34)
+            .with_screen(120, 340)
+            .with_delta(-2, 5)
+            .with_pointer(9, "touch", true)
+            .with_related_target(input)
+            .with_submitter(button);
+        page.dispatch_event_to_js(&mut runtime, button, event);
+        let args = captured.lock().unwrap().clone();
+        assert_eq!(args.len(), 1);
+        let args = &args[0];
+        assert_eq!(args[4], JsValue::Undefined, "no detail on this event");
+        assert_eq!(args[5], JsValue::String("Enter".into()));
+        assert_eq!(args[6], JsValue::Number(3.0), "shift + ctrl bits");
+        assert_eq!(args[7], JsValue::String("insertText".into()));
+        assert_eq!(args[8], JsValue::String("x".into()));
+        assert_eq!(args[9], JsValue::Number(1.0));
+        assert_eq!(args[10], JsValue::Number(3.0));
+        assert_eq!(args[11], JsValue::Number(12.0));
+        assert_eq!(args[12], JsValue::Number(34.0));
+        assert_eq!(args[13], JsValue::Number(120.0));
+        assert_eq!(args[14], JsValue::Number(340.0));
+        assert_eq!(args[15], JsValue::Number(-2.0));
+        assert_eq!(args[16], JsValue::Number(5.0));
+        assert_eq!(args[17], JsValue::Number(9.0));
+        assert_eq!(args[18], JsValue::String("touch".into()));
+        assert_eq!(args[19], JsValue::Bool(true));
+        assert_eq!(args[20], JsValue::Number(input as f64));
+        assert_eq!(args[21], JsValue::Number(button as f64));
+    }
+
+    #[test]
+    fn page_house_clock_is_host_controlled_and_installed() {
+        use crate::runtime::test_support::RecordingRuntime;
+
+        let page = Page::parse("<div></div>");
+        let mut runtime = RecordingRuntime::new();
+        page.set_clock_fixed_ms(Some(1_234_567));
+        page.install_timer_host_functions(&mut runtime, 0).unwrap();
+        assert!(runtime.evals[0].contains("globalThis.Date = HouseDate"));
+        assert_eq!(
+            runtime.call_global("__jawn_clock_now", &[]).unwrap(),
+            JsValue::Number(1_234_567.0)
+        );
+        page.advance_clock_ms(500);
+        assert_eq!(page.clock_now_ms(), 1_235_067);
+        assert_eq!(
+            runtime.call_global("__jawn_clock_now", &[]).unwrap(),
+            JsValue::Number(1_235_067.0)
+        );
+        page.set_clock_fixed_ms(None);
+        assert!(page.clock_now_ms() > 1_600_000_000_000);
+    }
+
+    #[test]
+    fn dom_shim_event_exposes_pointer_keyboard_and_focus_fields() {
+        let shim = crate::dom_bindings::DOM_SHIM_JS;
+        for needle in [
+            "this.key",
+            "this.shiftKey",
+            "this.clientX",
+            "this.deltaY",
+            "this.pointerId",
+            "this.relatedTarget",
+            "this.submitter",
+            "__jawn_dom_dispatch_native(\n",
+        ] {
+            assert!(shim.contains(needle), "{needle} missing from DOM shim");
+        }
     }
 }

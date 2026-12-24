@@ -154,6 +154,8 @@ pub struct PermissionRequest {
 pub enum PermissionError {
     InvalidOrigin(String),
     InvalidDecision(PermissionDecision),
+    PromptNotFound(u64),
+    PromptExpired(u64),
 }
 
 impl fmt::Display for PermissionError {
@@ -163,21 +165,158 @@ impl fmt::Display for PermissionError {
             PermissionError::InvalidDecision(decision) => {
                 write!(f, "permission decisions are allow or deny, not {}", decision.as_str())
             }
+            PermissionError::PromptNotFound(id) => write!(f, "permission prompt {id} is not pending"),
+            PermissionError::PromptExpired(id) => {
+                write!(f, "permission prompt {id} expired before an answer")
+            }
         }
     }
 }
 
 impl std::error::Error for PermissionError {}
 
-#[derive(Clone, Debug, Default)]
+/// How long a pending permission prompt waits for an answer before expiry.
+pub const DEFAULT_PROMPT_TIMEOUT_MS: u64 = 120_000;
+
+/// One prompt waiting for a person's answer (the host's dialog record).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PermissionPrompt {
+    pub id: u64,
+    pub origin: String,
+    pub permission: Permission,
+    pub user_gesture: bool,
+    pub expires_at_ms: u64,
+}
+
+#[derive(Clone, Debug)]
 pub struct PermissionBroker {
     decisions: BTreeMap<(String, Permission), PermissionDecision>,
     requests: Vec<PermissionRequest>,
+    prompts: Vec<PermissionPrompt>,
+    next_prompt_id: u64,
+    prompt_timeout_ms: u64,
+}
+
+impl Default for PermissionBroker {
+    fn default() -> PermissionBroker {
+        PermissionBroker {
+            decisions: BTreeMap::new(),
+            requests: Vec::new(),
+            prompts: Vec::new(),
+            next_prompt_id: 1,
+            prompt_timeout_ms: DEFAULT_PROMPT_TIMEOUT_MS,
+        }
+    }
 }
 
 impl PermissionBroker {
     pub fn new() -> PermissionBroker {
         PermissionBroker::default()
+    }
+
+    pub fn set_prompt_timeout_ms(&mut self, timeout_ms: u64) {
+        self.prompt_timeout_ms = timeout_ms;
+    }
+
+    pub fn prompt_timeout_ms(&self) -> u64 {
+        self.prompt_timeout_ms
+    }
+
+    /// Resolve a request and, when the policy says `Prompt`, queue one
+    /// pending prompt for the host's dialog (deduplicated per origin and
+    /// permission). The prompt expires after `prompt_timeout_ms`.
+    pub fn request_with_prompt(
+        &mut self,
+        origin: &str,
+        permission: Permission,
+        policy: &PermissionPolicy,
+        user_gesture: bool,
+        now_ms: u64,
+    ) -> PermissionDecision {
+        let decision = self.request(origin, permission, policy, user_gesture);
+        if decision != PermissionDecision::Prompt {
+            return decision;
+        }
+        if let Some(existing) = self
+            .prompts
+            .iter_mut()
+            .find(|prompt| prompt.origin == origin && prompt.permission == permission)
+        {
+            if existing.expires_at_ms <= now_ms {
+                existing.expires_at_ms = now_ms.saturating_add(self.prompt_timeout_ms);
+            }
+            return decision;
+        }
+        let id = self.next_prompt_id.max(1);
+        self.next_prompt_id = id.wrapping_add(1).max(1);
+        self.prompts.push(PermissionPrompt {
+            id,
+            origin: origin.to_string(),
+            permission,
+            user_gesture,
+            expires_at_ms: now_ms.saturating_add(self.prompt_timeout_ms),
+        });
+        decision
+    }
+
+    pub fn prompts(&self) -> &[PermissionPrompt] {
+        &self.prompts
+    }
+
+    pub fn prompt_for(&self, origin: &str, permission: Permission) -> Option<&PermissionPrompt> {
+        self.prompts
+            .iter()
+            .find(|prompt| prompt.origin == origin && prompt.permission == permission)
+    }
+
+    /// Answer a pending prompt: `Allow`/`Deny` stores the decision for the
+    /// origin and permission and returns the pair; `Prompt` is refused.
+    pub fn answer_prompt(
+        &mut self,
+        id: u64,
+        decision: PermissionDecision,
+        now_ms: u64,
+    ) -> Result<(String, Permission), PermissionError> {
+        let Some(index) = self.prompts.iter().position(|prompt| prompt.id == id) else {
+            return Err(PermissionError::PromptNotFound(id));
+        };
+        let prompt = self.prompts.remove(index);
+        if prompt.expires_at_ms <= now_ms {
+            return Err(PermissionError::PromptExpired(id));
+        }
+        match decision {
+            PermissionDecision::Allow | PermissionDecision::Deny => {
+                self.decisions
+                    .insert((prompt.origin.clone(), prompt.permission), decision);
+                Ok((prompt.origin, prompt.permission))
+            }
+            PermissionDecision::Prompt => {
+                self.prompts.insert(index, prompt);
+                Err(PermissionError::InvalidDecision(decision))
+            }
+        }
+    }
+
+    /// Drop prompts whose timeout passed; the host treats each as denied for
+    /// that request (no permanent decision is stored).
+    pub fn expire_prompts(&mut self, now_ms: u64) -> Vec<PermissionPrompt> {
+        let mut expired = Vec::new();
+        let mut keep = Vec::with_capacity(self.prompts.len());
+        for prompt in self.prompts.drain(..) {
+            if prompt.expires_at_ms <= now_ms {
+                expired.push(prompt);
+            } else {
+                keep.push(prompt);
+            }
+        }
+        self.prompts = keep;
+        expired
+    }
+
+    pub fn clear_prompts(&mut self) -> usize {
+        let before = self.prompts.len();
+        self.prompts.clear();
+        before
     }
 
     /// Resolve a request. A stored decision wins; otherwise the policy decides
@@ -358,6 +497,115 @@ mod tests {
         assert_eq!(broker.decisions().len(), 1);
         broker.clear();
         assert!(broker.decisions().is_empty());
+    }
+
+    #[test]
+    fn prompts_queue_dedupe_answer_store_and_expire() {
+        let policy = PermissionPolicy::first_party();
+        let mut broker = PermissionBroker::new();
+        broker.set_prompt_timeout_ms(500);
+        assert_eq!(
+            broker.request_with_prompt(
+                "https://house.test",
+                Permission::Camera,
+                &policy,
+                false,
+                100
+            ),
+            PermissionDecision::Prompt
+        );
+        assert_eq!(broker.prompts().len(), 1);
+        let prompt = broker.prompts()[0].clone();
+        assert_eq!(prompt.id, 1);
+        assert_eq!(prompt.expires_at_ms, 600);
+        assert_eq!(
+            broker.prompt_for("https://house.test", Permission::Camera),
+            Some(&prompt)
+        );
+
+        // A repeat request for the same origin and permission reuses the prompt.
+        assert_eq!(
+            broker.request_with_prompt(
+                "https://house.test",
+                Permission::Camera,
+                &policy,
+                true,
+                110
+            ),
+            PermissionDecision::Prompt
+        );
+        assert_eq!(broker.prompts().len(), 1);
+
+        // Answering stores the decision and clears the prompt.
+        assert_eq!(
+            broker
+                .answer_prompt(prompt.id, PermissionDecision::Allow, 120)
+                .unwrap(),
+            ("https://house.test".to_string(), Permission::Camera)
+        );
+        assert!(broker.prompts().is_empty());
+        assert_eq!(
+            broker.decision("https://house.test", Permission::Camera),
+            Some(PermissionDecision::Allow)
+        );
+        assert_eq!(
+            broker.request_with_prompt(
+                "https://house.test",
+                Permission::Camera,
+                &policy,
+                false,
+                130
+            ),
+            PermissionDecision::Allow,
+            "stored decisions skip the prompt"
+        );
+
+        // A Prompt answer is refused and keeps the prompt; unknown ids error.
+        assert_eq!(
+            broker.request_with_prompt(
+                "https://house.test",
+                Permission::Microphone,
+                &policy,
+                true,
+                200
+            ),
+            PermissionDecision::Prompt
+        );
+        let mic = broker
+            .prompt_for("https://house.test", Permission::Microphone)
+            .unwrap()
+            .clone();
+        assert!(matches!(
+            broker.answer_prompt(mic.id, PermissionDecision::Prompt, 210),
+            Err(PermissionError::InvalidDecision(_))
+        ));
+        assert!(matches!(
+            broker.answer_prompt(999, PermissionDecision::Deny, 210),
+            Err(PermissionError::PromptNotFound(999))
+        ));
+
+        // Timeout removes the prompt; answering it later is an expired error.
+        let expired = broker.expire_prompts(710);
+        assert_eq!(expired.len(), 1);
+        assert!(broker.prompts().is_empty());
+        assert!(broker
+            .decision("https://house.test", Permission::Microphone)
+            .is_none(),
+            "timeout does not store a permanent decision");
+        broker
+            .request_with_prompt(
+                "https://house.test",
+                Permission::Microphone,
+                &policy,
+                true,
+                800,
+            );
+        let fresh = broker.prompts()[0].clone();
+        assert!(matches!(
+            broker.answer_prompt(fresh.id, PermissionDecision::Deny, 2000),
+            Err(PermissionError::PromptExpired(_))
+        ));
+        assert_eq!(broker.clear_prompts(), 0);
     }
 
     #[test]

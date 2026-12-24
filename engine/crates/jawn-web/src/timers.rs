@@ -43,6 +43,81 @@ pub fn clamp_delay_ms(delay_ms: u64) -> u64 {
     delay_ms.clamp(MIN_TIMER_DELAY_MS, MAX_TIMER_DELAY_MS)
 }
 
+#[derive(Debug, Default)]
+struct ClockState {
+    fixed_ms: Option<u64>,
+    offset_ms: i64,
+}
+
+/// The house wall clock for page `Date`: real time plus a host-controlled
+/// offset, or a fixed deterministic time for tests. A page cannot move it.
+#[derive(Clone, Debug, Default)]
+pub struct HouseClock {
+    inner: Arc<Mutex<ClockState>>,
+}
+
+impl HouseClock {
+    pub fn system() -> HouseClock {
+        HouseClock::default()
+    }
+
+    pub fn fixed(epoch_ms: u64) -> HouseClock {
+        let clock = HouseClock::system();
+        clock.set_fixed_ms(Some(epoch_ms));
+        clock
+    }
+
+    fn lock(&self) -> MutexGuard<'_, ClockState> {
+        self.inner
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+    }
+
+    pub fn set_fixed_ms(&self, epoch_ms: Option<u64>) {
+        self.lock().fixed_ms = epoch_ms;
+    }
+
+    pub fn fixed_ms(&self) -> Option<u64> {
+        self.lock().fixed_ms
+    }
+
+    pub fn is_fixed(&self) -> bool {
+        self.lock().fixed_ms.is_some()
+    }
+
+    pub fn set_offset_ms(&self, offset_ms: i64) {
+        self.lock().offset_ms = offset_ms;
+    }
+
+    pub fn offset_ms(&self) -> i64 {
+        self.lock().offset_ms
+    }
+
+    /// Move the page clock: fixed mode advances the fixed time, wall mode
+    /// moves the offset. It never moves backwards past the Unix epoch.
+    pub fn advance_ms(&self, delta_ms: i64) {
+        let mut state = self.lock();
+        if let Some(fixed) = state.fixed_ms {
+            let moved = (fixed as i128 + delta_ms as i128).clamp(0, u64::MAX as i128);
+            state.fixed_ms = Some(moved as u64);
+        } else {
+            state.offset_ms = state.offset_ms.saturating_add(delta_ms);
+        }
+    }
+
+    pub fn now_ms(&self) -> u64 {
+        let state = self.lock();
+        if let Some(fixed) = state.fixed_ms {
+            return fixed;
+        }
+        let wall = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|elapsed| elapsed.as_millis() as i128)
+            .unwrap_or(0);
+        (wall + state.offset_ms as i128).clamp(0, u64::MAX as i128) as u64
+    }
+}
+
 #[derive(Debug)]
 struct TimerEntry {
     id: TimerId,
@@ -332,6 +407,38 @@ pub const TIMER_SHIM_JS: &str = r#"
   if (typeof globalThis.performance !== 'object' || globalThis.performance === null) {
     globalThis.performance = performanceApi;
   }
+  (function () {
+    var NativeDate = globalThis.Date;
+    if (typeof NativeDate !== 'function' || typeof __jawn_clock_now !== 'function') return;
+    function HouseDate(a, b, c, d, e, f, g) {
+      if (!(this instanceof HouseDate)) {
+        return new NativeDate(__jawn_clock_now()).toString();
+      }
+      var count = arguments.length;
+      if (count === 0) return new NativeDate(__jawn_clock_now());
+      if (count === 1) return new NativeDate(a);
+      return new NativeDate(
+        a, b,
+        c === undefined ? 1 : c,
+        d === undefined ? 0 : d,
+        e === undefined ? 0 : e,
+        f === undefined ? 0 : f,
+        g === undefined ? 0 : g
+      );
+    }
+    HouseDate.prototype = NativeDate.prototype;
+    HouseDate.now = function () { return Number(__jawn_clock_now()); };
+    HouseDate.parse = NativeDate.parse;
+    HouseDate.UTC = NativeDate.UTC;
+    try {
+      Object.defineProperty(NativeDate.prototype, 'constructor', {
+        value: HouseDate, configurable: true, writable: true
+      });
+    } catch (error) {
+      NativeDate.prototype.constructor = HouseDate;
+    }
+    globalThis.Date = HouseDate;
+  })();
 })();
 "#;
 
@@ -367,9 +474,10 @@ fn repeat_arg(args: &[JsValue], index: usize) -> bool {
     }
 }
 
-/// Install the timer/animation-frame host functions and shim on a runtime.
+/// Install the timer/animation-frame/clock host functions and shim on a runtime.
 pub fn install_host_functions(
     queue: &TimerQueue,
+    clock: &HouseClock,
     runtime: &mut dyn JsRuntime,
 ) -> Result<(), JsError> {
     let timers = queue.clone();
@@ -407,10 +515,12 @@ pub fn install_host_functions(
             Ok(JsValue::Bool(timers.cancel_animation_frame(id)))
         }),
     )?;
-    let origin_epoch_ms = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|elapsed| elapsed.as_millis() as f64)
-        .unwrap_or(0.0);
+    let house_clock = clock.clone();
+    runtime.define_host_function(
+        "__jawn_clock_now",
+        Box::new(move |_args| Ok(JsValue::Number(house_clock.now_ms() as f64))),
+    )?;
+    let origin_epoch_ms = clock.now_ms() as f64;
     let start = Instant::now();
     runtime.define_host_function(
         "__jawn_perf_now",
@@ -495,10 +605,11 @@ mod tests {
         let queue = TimerQueue::new();
         queue.set_now(50);
         let mut runtime = RecordingRuntime::new();
-        install_host_functions(&queue, &mut runtime).unwrap();
+        install_host_functions(&queue, &HouseClock::system(), &mut runtime).unwrap();
         assert!(runtime.evals[0].contains("globalThis.setTimeout"));
         assert!(runtime.evals[0].contains("globalThis.requestAnimationFrame"));
         assert!(runtime.evals[0].contains("globalThis.queueMicrotask"));
+        assert!(runtime.evals[0].contains("globalThis.Date = HouseDate"));
         assert_eq!(
             runtime
                 .call_global("__jawn_timer_set", &[1.0.into(), 0.0.into(), 0.0.into()])
@@ -528,7 +639,7 @@ mod tests {
     fn performance_now_and_time_origin_cross_the_timer_shim() {
         let queue = TimerQueue::new();
         let mut runtime = RecordingRuntime::new();
-        install_host_functions(&queue, &mut runtime).unwrap();
+        install_host_functions(&queue, &HouseClock::system(), &mut runtime).unwrap();
         let shim = runtime.evals[0].clone();
         assert!(shim.contains("globalThis.performance"));
         assert!(shim.contains("timeOrigin"));
@@ -550,5 +661,43 @@ mod tests {
             .as_f64()
             .unwrap();
         assert!(second >= first, "monotonic: {first} then {second}");
+    }
+
+    #[test]
+    fn house_clock_fixes_advances_offsets_and_crosses_the_shim() {
+        let fixed = HouseClock::fixed(1_700_000_000_000);
+        assert!(fixed.is_fixed());
+        assert_eq!(fixed.now_ms(), 1_700_000_000_000);
+        fixed.advance_ms(250);
+        assert_eq!(fixed.now_ms(), 1_700_000_000_250);
+        fixed.advance_ms(-1_000_000_000_000_000);
+        assert_eq!(fixed.now_ms(), 0, "clock clamps at the Unix epoch");
+        fixed.set_fixed_ms(None);
+        assert!(!fixed.is_fixed());
+        let before = fixed.now_ms();
+        assert!(before > 1_600_000_000_000, "wall time: {before}");
+        fixed.set_offset_ms(60_000);
+        assert!(fixed.now_ms() >= before + 59_000);
+        fixed.set_offset_ms(-i64::MAX);
+        assert_eq!(fixed.now_ms(), 0, "offset clamps at the Unix epoch");
+
+        let clock = HouseClock::fixed(42);
+        let queue = TimerQueue::new();
+        let mut runtime = RecordingRuntime::new();
+        install_host_functions(&queue, &clock, &mut runtime).unwrap();
+        assert!(runtime.evals[0].contains("HouseDate.now"));
+        assert_eq!(
+            runtime.call_global("__jawn_clock_now", &[]).unwrap(),
+            JsValue::Number(42.0)
+        );
+        assert_eq!(
+            runtime.call_global("__jawn_perf_origin", &[]).unwrap(),
+            JsValue::Number(42.0)
+        );
+        clock.advance_ms(8);
+        assert_eq!(
+            runtime.call_global("__jawn_clock_now", &[]).unwrap(),
+            JsValue::Number(50.0)
+        );
     }
 }

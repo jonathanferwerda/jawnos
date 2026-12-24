@@ -438,6 +438,11 @@ pub fn sha256(data: &[u8]) -> [u8; 32] {
     out
 }
 
+/// Standard base64 with padding (used by CSP script hashes too).
+pub fn base64_encode(bytes: &[u8]) -> String {
+    encode_base64(bytes)
+}
+
 fn encode_base64(bytes: &[u8]) -> String {
     const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     let mut out = String::new();

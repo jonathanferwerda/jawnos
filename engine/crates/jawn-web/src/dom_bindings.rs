@@ -648,6 +648,26 @@ pub const DOM_SHIM_JS: &str = r#"
     this.bubbles = init.bubbles === true;
     this.cancelable = init.cancelable === true;
     this.detail = init.detail;
+    this.key = init.key === undefined || init.key === null ? "" : String(init.key);
+    this.inputType = init.inputType === undefined || init.inputType === null ? "" : String(init.inputType);
+    this.data = init.data === undefined ? null : init.data;
+    this.shiftKey = !!init.shiftKey;
+    this.ctrlKey = !!init.ctrlKey;
+    this.altKey = !!init.altKey;
+    this.metaKey = !!init.metaKey;
+    this.button = init.button === undefined ? 0 : Number(init.button);
+    this.buttons = init.buttons === undefined ? 0 : Number(init.buttons);
+    this.clientX = Number(init.clientX || 0);
+    this.clientY = Number(init.clientY || 0);
+    this.screenX = Number(init.screenX || 0);
+    this.screenY = Number(init.screenY || 0);
+    this.deltaX = Number(init.deltaX || 0);
+    this.deltaY = Number(init.deltaY || 0);
+    this.pointerId = init.pointerId === undefined ? 0 : Number(init.pointerId);
+    this.pointerType = init.pointerType === undefined ? "" : String(init.pointerType);
+    this.isPrimary = !!init.isPrimary;
+    this.relatedTarget = init.relatedTarget === undefined ? null : init.relatedTarget;
+    this.submitter = init.submitter === undefined ? null : init.submitter;
     this.defaultPrevented = false;
     this.target = null;
     this.currentTarget = null;
@@ -738,21 +758,71 @@ pub const DOM_SHIM_JS: &str = r#"
       }
     }
     if (!fromNative) {
+      var mods = (event.shiftKey ? 1 : 0) | (event.ctrlKey ? 2 : 0)
+        | (event.altKey ? 4 : 0) | (event.metaKey ? 8 : 0);
+      var related = event.relatedTarget && event.relatedTarget._id !== undefined
+        ? Number(event.relatedTarget._id) : null;
+      var submitter = event.submitter && event.submitter._id !== undefined
+        ? Number(event.submitter._id) : null;
       var nativeAllowed = __jawn_dom_dispatch_native(
         targetId,
         event.type,
         event.bubbles === true,
         event.cancelable === true,
-        event.detail === undefined || event.detail === null ? null : String(event.detail)
+        event.detail === undefined || event.detail === null ? null : String(event.detail),
+        event.key === undefined || event.key === null ? null : String(event.key),
+        mods,
+        event.inputType === undefined || event.inputType === null ? null : String(event.inputType),
+        event.data === undefined || event.data === null ? null : String(event.data),
+        Number(event.button || 0),
+        Number(event.buttons || 0),
+        Number(event.clientX || 0),
+        Number(event.clientY || 0),
+        Number(event.screenX || 0),
+        Number(event.screenY || 0),
+        Number(event.deltaX || 0),
+        Number(event.deltaY || 0),
+        event.pointerId === undefined || event.pointerId === null ? null : Number(event.pointerId),
+        event.pointerType === undefined || event.pointerType === null ? null : String(event.pointerType),
+        event.isPrimary === undefined ? null : !!event.isPrimary,
+        related,
+        submitter
       );
       if (!nativeAllowed) event.defaultPrevented = true;
     }
     return !event.defaultPrevented;
   }
 
-  globalThis.__jawn_dom_dispatch_js = function (nodeId, type, bubbles, cancelable, detail) {
+  globalThis.__jawn_dom_dispatch_js = function (nodeId, type, bubbles, cancelable, detail,
+      key, modifiers, inputType, data, button, buttons, clientX, clientY, screenX, screenY,
+      deltaX, deltaY, pointerId, pointerType, isPrimary, relatedTarget, submitter) {
     var init = { bubbles: !!bubbles, cancelable: !!cancelable };
     if (detail !== undefined && detail !== null) init.detail = detail;
+    if (key !== undefined && key !== null) init.key = String(key);
+    var mods = Number(modifiers) || 0;
+    init.shiftKey = (mods & 1) !== 0;
+    init.ctrlKey = (mods & 2) !== 0;
+    init.altKey = (mods & 4) !== 0;
+    init.metaKey = (mods & 8) !== 0;
+    if (inputType !== undefined && inputType !== null) init.inputType = String(inputType);
+    if (data !== undefined && data !== null) init.data = String(data);
+    if (button !== undefined && button !== null) init.button = Number(button);
+    if (buttons !== undefined && buttons !== null) init.buttons = Number(buttons);
+    if (clientX !== undefined && clientX !== null) init.clientX = Number(clientX);
+    if (clientY !== undefined && clientY !== null) init.clientY = Number(clientY);
+    if (screenX !== undefined && screenX !== null) init.screenX = Number(screenX);
+    if (screenY !== undefined && screenY !== null) init.screenY = Number(screenY);
+    if (deltaX !== undefined && deltaX !== null) init.deltaX = Number(deltaX);
+    if (deltaY !== undefined && deltaY !== null) init.deltaY = Number(deltaY);
+    if (pointerId !== undefined && pointerId !== null) init.pointerId = Number(pointerId);
+    if (pointerType !== undefined && pointerType !== null) init.pointerType = String(pointerType);
+    if (isPrimary !== undefined && isPrimary !== null) init.isPrimary = !!isPrimary;
+    if (relatedTarget !== undefined && relatedTarget !== null && Number(relatedTarget) >= 0) {
+      init.relatedTarget = wrap(Number(relatedTarget));
+    }
+    if (submitter !== undefined && submitter !== null && Number(submitter) >= 0) {
+      init.submitter = wrap(Number(submitter));
+    }
     return dispatch(Number(nodeId), new Event(String(type), init), true);
   };
   globalThis.navigator = JSON.parse(String(__jawn_dom_environment()));
@@ -1599,6 +1669,56 @@ pub(crate) fn install_dom_host_functions_with_policy_and_console(
         if let Some(detail) = args.get(4).and_then(JsValue::as_str) {
             event = event.with_detail(detail.to_string());
         }
+        if let Some(key) = args.get(5).and_then(JsValue::as_str) {
+            event = event.with_key(key.to_string());
+        }
+        if let Some(bits) = args.get(6).and_then(JsValue::as_f64) {
+            let bits = bits.max(0.0) as u16;
+            event = event.with_modifiers(crate::events::Modifiers {
+                shift: bits & 1 != 0,
+                ctrl: bits & 2 != 0,
+                alt: bits & 4 != 0,
+                meta: bits & 8 != 0,
+            });
+        }
+        if let Some(input_type) = args.get(7).and_then(JsValue::as_str) {
+            event = event.with_input_type(input_type.to_string());
+        }
+        if let Some(data) = args.get(8).and_then(JsValue::as_str) {
+            event = event.with_data(data.to_string());
+        }
+        if let Some(button) = args.get(9).and_then(JsValue::as_f64) {
+            event = event.with_button(button as i16);
+        }
+        if let Some(buttons) = args.get(10).and_then(JsValue::as_f64) {
+            event = event.with_buttons(buttons.max(0.0) as u16);
+        }
+        let number = |index: usize| args.get(index).and_then(JsValue::as_f64);
+        if let (Some(x), Some(y)) = (number(11), number(12)) {
+            event = event.with_client(x as i32, y as i32);
+        }
+        if let (Some(x), Some(y)) = (number(13), number(14)) {
+            event = event.with_screen(x as i32, y as i32);
+        }
+        if let (Some(x), Some(y)) = (number(15), number(16)) {
+            event = event.with_delta(x as i32, y as i32);
+        }
+        if let (Some(id), Some(kind)) = (
+            number(17),
+            args.get(18).and_then(JsValue::as_str),
+        ) {
+            let primary = args
+                .get(19)
+                .and_then(JsValue::as_bool)
+                .unwrap_or(false);
+            event = event.with_pointer(id.max(0.0) as u32, kind, primary);
+        }
+        if let Some(related) = number(20).filter(|value| *value >= 0.0) {
+            event = event.with_related_target(related as crate::dom::NodeId);
+        }
+        if let Some(submitter) = number(21).filter(|value| *value >= 0.0) {
+            event = event.with_submitter(submitter as crate::dom::NodeId);
+        }
         let event = dom.dispatch_event(node, event);
         Ok(JsValue::Bool(!event.default_prevented))
     });
@@ -2216,6 +2336,86 @@ mod tests {
                 .unwrap(),
             JsValue::Bool(false)
         );
+        drop(guard);
+    }
+
+    #[test]
+    fn native_dispatch_carries_keyboard_pointer_and_focus_fields() {
+        use std::cell::RefCell;
+        use std::rc::Rc;
+
+        let mut dom = Dom::parse("<input id=\"i\"><button id=\"b\">Go</button>");
+        let input = dom.get_element_by_id("i").unwrap();
+        let button = dom.get_element_by_id("b").unwrap();
+        let seen = Rc::new(RefCell::new(Vec::new()));
+        let seen_listener = Rc::clone(&seen);
+        dom.add_event_listener(button, "keydown", false, move |event, _dom| {
+            seen_listener.borrow_mut().push((
+                event.key.clone(),
+                event.modifiers,
+                event.input_type.clone(),
+                event.data.clone(),
+                event.button,
+                event.buttons,
+                (event.client_x, event.client_y),
+                (event.screen_x, event.screen_y),
+                (event.delta_x, event.delta_y),
+                event.pointer_id,
+                event.pointer_type.clone(),
+                event.is_primary,
+                event.related_target,
+                event.submitter,
+            ));
+        });
+        let mut runtime = RecordingRuntime::new();
+        let guard =
+            install_dom_host_functions(&mut dom, "https://example.test/page", &mut runtime).unwrap();
+        runtime
+            .call_global(
+                "__jawn_dom_dispatch_native",
+                &[
+                    (button as f64).into(),
+                    "keydown".into(),
+                    true.into(),
+                    true.into(),
+                    "detail".into(),
+                    "ArrowRight".into(),
+                    9.0.into(),
+                    "insertText".into(),
+                    "z".into(),
+                    2.0.into(),
+                    5.0.into(),
+                    11.0.into(),
+                    22.0.into(),
+                    110.0.into(),
+                    220.0.into(),
+                    (-3.0f64).into(),
+                    7.0.into(),
+                    42.0.into(),
+                    "pen".into(),
+                    true.into(),
+                    (input as f64).into(),
+                    (button as f64).into(),
+                ],
+            )
+            .unwrap();
+        let seen = seen.borrow();
+        assert_eq!(seen.len(), 1);
+        let event = &seen[0];
+        assert_eq!(event.0.as_deref(), Some("ArrowRight"));
+        assert!(event.1.shift && !event.1.ctrl && !event.1.alt && event.1.meta);
+        assert_eq!(event.2.as_deref(), Some("insertText"));
+        assert_eq!(event.3.as_deref(), Some("z"));
+        assert_eq!(event.4, 2);
+        assert_eq!(event.5, 5);
+        assert_eq!(event.6, (11, 22));
+        assert_eq!(event.7, (110, 220));
+        assert_eq!(event.8, (-3, 7));
+        assert_eq!(event.9, Some(42));
+        assert_eq!(event.10.as_deref(), Some("pen"));
+        assert_eq!(event.11, Some(true));
+        assert_eq!(event.12, Some(input));
+        assert_eq!(event.13, Some(button));
         drop(guard);
     }
 
