@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-24
 
+- v0.1.7152 - engine: jawn-web A4.3 layout-visible API
 - v0.1.7151 - engine: jawn-web CSS opacity
 - v0.1.7150 - engine: jawn-web CSS overflow scroll/auto scrollbars
 - v0.1.7149 - engine: jawn-web slices 5 (history, clipboard, URL, WebAudio stereo/sink, canvas curves/state)

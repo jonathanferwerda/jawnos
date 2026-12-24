@@ -42,6 +42,7 @@ mod hardening;
 mod html;
 mod indexeddb;
 mod layout;
+mod layout_api;
 mod media;
 mod measure;
 mod modules;
@@ -73,6 +74,8 @@ mod webauthn;
 mod watchdog;
 mod websocket;
 mod xhr;
+
+use std::sync::{Arc, Mutex};
 
 use jawn_ui::{FrameBuffer, Scene};
 
@@ -117,7 +120,7 @@ pub use hardening::{
 };
 pub use html::{Document, Element, Node};
 pub use indexeddb::{IndexedDb, IndexedDbError, StoreOptions, INDEXEDDB_SHIM_JS};
-pub use layout::{document_height, render_frame, render_scene};
+pub use layout::{document_height, layout_element_boxes, render_frame, render_scene, ElementBox};
 pub use media::{
     MediaElement, MediaError, MediaEvent, MediaHub, MediaKind, MediaState, JAWNOS_MEDIA_SHIM_JS,
 };
@@ -233,6 +236,8 @@ pub struct Page {
     pub rejections: RejectionLog,
     pub console: ConsoleLog,
     style_policy: StylePolicy,
+    style_snapshot: Arc<Mutex<StyleSheet>>,
+    viewport: Arc<Mutex<(i32, i32)>>,
     pub crashes: CrashLog,
     pub webauthn: WebAuthn,
     pub media: MediaHub,
@@ -265,6 +270,8 @@ impl Default for Page {
             rejections: RejectionLog::new(),
             console: ConsoleLog::new(),
             style_policy: StylePolicy::unlimited(),
+            style_snapshot: Arc::new(Mutex::new(StyleSheet::default())),
+            viewport: Arc::new(Mutex::new((480, 320))),
             crashes: CrashLog::new(),
             webauthn: WebAuthn::new(),
             media: MediaHub::new(),
@@ -285,6 +292,7 @@ impl Page {
     pub fn parse(html_text: &str) -> Page {
         let dom = Dom::parse(html_text);
         let stylesheet = StyleSheet::parse(&dom.style_text());
+        let style_snapshot = Arc::new(Mutex::new(stylesheet.clone()));
         let csp = csp_from_meta(&dom);
         let network = Network::offline();
         network.set_content_security_policy(csp.clone());
@@ -305,6 +313,8 @@ impl Page {
             rejections: RejectionLog::new(),
             console: ConsoleLog::new(),
             style_policy: StylePolicy::unlimited(),
+            style_snapshot,
+            viewport: Arc::new(Mutex::new((480, 320))),
             crashes: CrashLog::new(),
             webauthn: WebAuthn::new(),
             media: MediaHub::new(),
@@ -332,17 +342,39 @@ impl Page {
 
     /// Lay the page out into a retained scene for the given viewport size.
     pub fn scene(&self, width: i32, height: i32) -> Scene {
+        self.set_viewport(width, height);
         render_scene(&self.document(), &self.stylesheet, width, height)
     }
 
     /// Render the page into a CPU frame buffer.
     pub fn frame(&self, width: i32, height: i32) -> FrameBuffer {
+        self.set_viewport(width, height);
         render_frame(&self.document(), &self.stylesheet, width, height)
     }
 
     /// The laid-out document height at a given viewport width.
     pub fn height(&self, width: i32) -> i32 {
+        let current = self.viewport();
+        self.set_viewport(width, current.1);
         document_height(&self.document(), &self.stylesheet, width)
+    }
+
+    /// Set the viewport used by the layout-visible API (A4.3).
+    pub fn set_viewport(&self, width: i32, height: i32) {
+        if let Ok(mut viewport) = self.viewport.lock() {
+            *viewport = (width.max(1), height.max(1));
+        }
+    }
+
+    pub fn viewport(&self) -> (i32, i32) {
+        match self.viewport.lock() {
+            Ok(viewport) => *viewport,
+            Err(poison) => *poison.into_inner(),
+        }
+    }
+
+    pub(crate) fn layout_bindings(&self) -> crate::layout_api::LayoutBindings {
+        crate::layout_api::LayoutBindings::new(self.style_snapshot.clone(), self.viewport.clone())
     }
 
     /// Re-read `<style>` elements after DOM mutation (drops the old sheet),
@@ -362,7 +394,10 @@ impl Page {
         if self.house_stylesheet {
             sheet.apply_house_sheet();
         }
-        self.stylesheet = sheet;
+        self.stylesheet = sheet.clone();
+        if let Ok(mut snapshot) = self.style_snapshot.lock() {
+            *snapshot = sheet;
+        }
     }
 
     /// Apply the house policy to the page: cookie/storage rules, timer budget
@@ -872,12 +907,14 @@ impl Page {
         self.install_rejection_host_functions(runtime)?;
         let (mut report, slot) = {
             let console = self.console.clone();
+            let layout_bindings = self.layout_bindings();
             let dom_guard = dom_bindings::install_dom_host_functions_with_policy_and_console(
                 &mut self.dom,
                 url,
                 runtime,
                 policy.scripts.allow_inline_handlers,
                 Some(console),
+                Some(layout_bindings),
             )?;
             let report =
                 crate::scripts::run_document_scripts(self, url, runtime, &policy.scripts, now);
@@ -1022,12 +1059,14 @@ impl Page {
     ) -> Result<(), JsError> {
         let scripts = self.scripts();
         let console = self.console.clone();
+        let layout_bindings = self.layout_bindings();
         let _dom = dom_bindings::install_dom_host_functions_with_policy_and_console(
             &mut self.dom,
             url,
             runtime,
             false,
             Some(console),
+            Some(layout_bindings),
         )?;
         for script in scripts {
             let outcome = crate::containment::contain_js(&self.crashes, "script", || {

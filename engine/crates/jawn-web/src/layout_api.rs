@@ -1,0 +1,375 @@
+//! Layout-visible DOM API helpers for `jawn-web` (A4.3).
+//!
+//! `getBoundingClientRect()`, `clientWidth`/`clientHeight`, `window.innerWidth`/
+//! `innerHeight` and `getComputedStyle()` report the boxes and styles `jawn-web`
+//! actually laid out: the live DOM is snapshotted into the parser tree shape,
+//! `layout::layout_element_boxes` records the border box placed for each
+//! element, and `style::compute_style` resolves the house CSS subset (including
+//! the viewport media filter and the house user stylesheet).
+
+use std::sync::{Arc, Mutex};
+
+use jawn_ui::{Color, TextAlign};
+
+use crate::css::StyleSheet;
+use crate::dom::{Dom, NodeId, DOCUMENT};
+use crate::html::{Document, Element, Node as HtmlNode};
+use crate::layout::layout_element_boxes;
+use crate::style::{
+    compute_style, AlignItems, BorderStyle, BoxSizing, ComputedStyle, Display, FlexDirection,
+    FlexWrap, JustifyContent, Length, Overflow, Position, TextTransform, WhiteSpace,
+};
+
+/// Shared style viewport + stylesheet snapshot the DOM bindings query.
+#[derive(Clone)]
+pub(crate) struct LayoutBindings {
+    pub stylesheet: Arc<Mutex<StyleSheet>>,
+    pub viewport: Arc<Mutex<(i32, i32)>>,
+}
+
+impl LayoutBindings {
+    pub(crate) fn new(stylesheet: Arc<Mutex<StyleSheet>>, viewport: Arc<Mutex<(i32, i32)>>) -> LayoutBindings {
+        LayoutBindings { stylesheet, viewport }
+    }
+}
+
+fn lock_style(layout: &LayoutBindings) -> StyleSheet {
+    match layout.stylesheet.lock() {
+        Ok(guard) => guard.clone(),
+        Err(poison) => poison.into_inner().clone(),
+    }
+}
+
+fn lock_viewport(layout: &LayoutBindings) -> (i32, i32) {
+    let viewport = match layout.viewport.lock() {
+        Ok(guard) => *guard,
+        Err(poison) => *poison.into_inner(),
+    };
+    (viewport.0.max(1), viewport.1.max(1))
+}
+
+fn json_escape(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for ch in text.chars() {
+        match ch {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            ch if ch.is_control() => out.push(' '),
+            ch => out.push(ch),
+        }
+    }
+    out
+}
+
+fn color_hex(color: Color) -> String {
+    format!("#{:02x}{:02x}{:02x}{:02x}", color.r, color.g, color.b, color.a)
+}
+
+fn display_name(display: Display) -> &'static str {
+    match display {
+        Display::Block => "block",
+        Display::Inline => "inline",
+        Display::InlineBlock => "inline-block",
+        Display::None => "none",
+        Display::Flex => "flex",
+        Display::Grid => "grid",
+    }
+}
+
+fn position_name(position: Position) -> &'static str {
+    match position {
+        Position::Static => "static",
+        Position::Relative => "relative",
+        Position::Absolute => "absolute",
+        Position::Fixed => "fixed",
+    }
+}
+
+fn overflow_name(overflow: Overflow) -> &'static str {
+    match overflow {
+        Overflow::Visible => "visible",
+        Overflow::Hidden => "hidden",
+        Overflow::Scroll => "scroll",
+        Overflow::Auto => "auto",
+    }
+}
+
+fn text_align_name(align: TextAlign) -> &'static str {
+    match align {
+        TextAlign::Left => "left",
+        TextAlign::Center => "center",
+        TextAlign::Right => "right",
+    }
+}
+
+fn text_transform_name(transform: TextTransform) -> &'static str {
+    match transform {
+        TextTransform::None => "none",
+        TextTransform::Uppercase => "uppercase",
+        TextTransform::Lowercase => "lowercase",
+        TextTransform::Capitalize => "capitalize",
+    }
+}
+
+fn white_space_name(white_space: WhiteSpace) -> &'static str {
+    match white_space {
+        WhiteSpace::Normal => "normal",
+        WhiteSpace::Nowrap => "nowrap",
+        WhiteSpace::Pre => "pre",
+        WhiteSpace::PreWrap => "pre-wrap",
+        WhiteSpace::PreLine => "pre-line",
+    }
+}
+
+fn border_style_name(style: BorderStyle) -> &'static str {
+    match style {
+        BorderStyle::Solid => "solid",
+        BorderStyle::Dashed => "dashed",
+        BorderStyle::Dotted => "dotted",
+        BorderStyle::None => "none",
+    }
+}
+
+fn box_sizing_name(sizing: BoxSizing) -> &'static str {
+    match sizing {
+        BoxSizing::ContentBox => "content-box",
+        BoxSizing::BorderBox => "border-box",
+    }
+}
+
+fn flex_direction_name(direction: FlexDirection) -> &'static str {
+    match direction {
+        FlexDirection::Row => "row",
+        FlexDirection::RowReverse => "row-reverse",
+        FlexDirection::Column => "column",
+        FlexDirection::ColumnReverse => "column-reverse",
+    }
+}
+
+fn flex_wrap_name(wrap: FlexWrap) -> &'static str {
+    match wrap {
+        FlexWrap::NoWrap => "nowrap",
+        FlexWrap::Wrap => "wrap",
+        FlexWrap::WrapReverse => "wrap-reverse",
+    }
+}
+
+fn justify_name(justify: JustifyContent) -> &'static str {
+    match justify {
+        JustifyContent::FlexStart => "flex-start",
+        JustifyContent::FlexEnd => "flex-end",
+        JustifyContent::Center => "center",
+        JustifyContent::SpaceBetween => "space-between",
+        JustifyContent::SpaceAround => "space-around",
+        JustifyContent::SpaceEvenly => "space-evenly",
+    }
+}
+
+fn align_name(align: AlignItems) -> &'static str {
+    match align {
+        AlignItems::Stretch => "stretch",
+        AlignItems::FlexStart => "flex-start",
+        AlignItems::FlexEnd => "flex-end",
+        AlignItems::Center => "center",
+    }
+}
+
+fn length_text(length: Length) -> String {
+    match length {
+        Length::Px(px) => format!("{px}px"),
+        Length::Percent(pct) => format!("{pct}%"),
+    }
+}
+
+/// The element-index path from the document root to `node`, matching the path
+/// layout keys (`ElementBox::path`).
+pub(crate) fn dom_node_path(dom: &Dom, node: NodeId) -> Option<Vec<usize>> {
+    if node == DOCUMENT {
+        return Some(Vec::new());
+    }
+    let mut path = Vec::new();
+    let mut current = node;
+    loop {
+        let parent = dom.parent(current)?;
+        let siblings = dom.element_children(parent);
+        let index = siblings.iter().position(|child| *child == current)?;
+        path.push(index);
+        if parent == DOCUMENT {
+            path.reverse();
+            return Some(path);
+        }
+        current = parent;
+    }
+}
+
+fn element_chain<'a>(document: &'a Document, path: &[usize]) -> Option<Vec<&'a Element>> {
+    let mut chain = Vec::new();
+    let mut nodes: &[HtmlNode] = &document.children;
+    for &wanted in path {
+        let mut seen = 0usize;
+        let mut found: Option<&Element> = None;
+        for node in nodes {
+            if let HtmlNode::Element(element) = node {
+                if seen == wanted {
+                    found = Some(element);
+                    break;
+                }
+                seen += 1;
+            }
+        }
+        let element = found?;
+        chain.push(element);
+        nodes = &element.children;
+    }
+    Some(chain)
+}
+
+fn computed_style_for(
+    dom: &Dom,
+    layout: &LayoutBindings,
+    node: NodeId,
+) -> Option<ComputedStyle> {
+    if node == DOCUMENT {
+        return None;
+    }
+    let path = dom_node_path(dom, node)?;
+    let document = dom.to_document();
+    let chain = element_chain(&document, &path)?;
+    let (width, height) = lock_viewport(layout);
+    let sheet = lock_style(layout).for_viewport(width, height);
+    let mut ancestors: Vec<&Element> = Vec::new();
+    let mut style = ComputedStyle::initial();
+    for element in chain {
+        style = compute_style(element, &ancestors, &style, &sheet);
+        ancestors.push(element);
+    }
+    Some(style)
+}
+
+/// `getComputedStyle(element)` as a JSON object of the house CSS subset.
+pub(crate) fn computed_style_json(dom: &Dom, layout: &LayoutBindings, node: NodeId) -> String {
+    let Some(style) = computed_style_for(dom, layout, node) else {
+        return "{}".to_string();
+    };
+    let mut decoration: Vec<&str> = Vec::new();
+    if style.text_decoration.underline {
+        decoration.push("underline");
+    }
+    if style.text_decoration.line_through {
+        decoration.push("line-through");
+    }
+    if style.text_decoration.overline {
+        decoration.push("overline");
+    }
+    let decoration = if decoration.is_empty() {
+        "none".to_string()
+    } else {
+        decoration.join(" ")
+    };
+    let background = style
+        .background
+        .map(color_hex)
+        .unwrap_or_else(|| "transparent".to_string());
+    let border_color = style.border_color.unwrap_or(style.color);
+    let width = style
+        .width
+        .map(length_text)
+        .unwrap_or_else(|| "auto".to_string());
+    let height = style
+        .height
+        .map(|value| format!("{value}px"))
+        .unwrap_or_else(|| "auto".to_string());
+    format!(
+        "{{\"display\":\"{}\",\"position\":\"{}\",\"color\":\"{}\",\"backgroundColor\":\"{}\",\"fontSize\":\"{}px\",\"textAlign\":\"{}\",\"textDecoration\":\"{}\",\"textTransform\":\"{}\",\"whiteSpace\":\"{}\",\"marginTop\":\"{}px\",\"marginRight\":\"{}px\",\"marginBottom\":\"{}px\",\"marginLeft\":\"{}px\",\"paddingTop\":\"{}px\",\"paddingRight\":\"{}px\",\"paddingBottom\":\"{}px\",\"paddingLeft\":\"{}px\",\"borderTopWidth\":\"{}px\",\"borderRightWidth\":\"{}px\",\"borderBottomWidth\":\"{}px\",\"borderLeftWidth\":\"{}px\",\"borderColor\":\"{}\",\"borderStyle\":\"{}\",\"borderRadius\":\"{}px\",\"width\":\"{}\",\"height\":\"{}\",\"boxSizing\":\"{}\",\"overflow\":\"{}\",\"flexDirection\":\"{}\",\"flexWrap\":\"{}\",\"justifyContent\":\"{}\",\"alignItems\":\"{}\",\"rowGap\":\"{}px\",\"columnGap\":\"{}px\"}}",
+        display_name(style.display),
+        position_name(style.position),
+        color_hex(style.color),
+        background,
+        style.font_scale * 7,
+        text_align_name(style.text_align),
+        json_escape(&decoration),
+        text_transform_name(style.text_transform),
+        white_space_name(style.white_space),
+        style.margin.top,
+        style.margin.right,
+        style.margin.bottom,
+        style.margin.left,
+        style.padding.top,
+        style.padding.right,
+        style.padding.bottom,
+        style.padding.left,
+        style.border.top,
+        style.border.right,
+        style.border.bottom,
+        style.border.left,
+        color_hex(border_color),
+        border_style_name(style.border_style),
+        style.border_radius.max(0),
+        width,
+        height,
+        box_sizing_name(style.box_sizing),
+        overflow_name(style.overflow),
+        flex_direction_name(style.flex_direction),
+        flex_wrap_name(style.flex_wrap),
+        justify_name(style.justify_content),
+        align_name(style.align_items),
+        style.row_gap,
+        style.column_gap,
+    )
+}
+
+fn bounding_rect_parts(dom: &Dom, layout: &LayoutBindings, node: NodeId) -> (i32, i32, i32, i32) {
+    let (viewport_width, viewport_height) = lock_viewport(layout);
+    let Some(path) = dom_node_path(dom, node) else {
+        return (0, 0, 0, 0);
+    };
+    if path.is_empty() {
+        return (0, 0, viewport_width, viewport_height);
+    }
+    let document = dom.to_document();
+    let sheet = lock_style(layout);
+    let boxes = layout_element_boxes(&document, &sheet, viewport_width, viewport_height);
+    for element_box in boxes {
+        if element_box.path == path {
+            return (element_box.x, element_box.y, element_box.width, element_box.height);
+        }
+    }
+    (0, 0, 0, 0)
+}
+
+/// `element.getBoundingClientRect()` as JSON (border box laid out by jawn-web).
+pub(crate) fn bounding_rect_json(dom: &Dom, layout: &LayoutBindings, node: NodeId) -> String {
+    let (x, y, width, height) = bounding_rect_parts(dom, layout, node);
+    format!(
+        "{{\"x\":{},\"y\":{},\"width\":{},\"height\":{},\"top\":{},\"left\":{},\"right\":{},\"bottom\":{}}}",
+        x,
+        y,
+        width,
+        height,
+        y,
+        x,
+        x + width,
+        y + height
+    )
+}
+
+/// `element.clientWidth`/`clientHeight` as JSON (padding box: border box
+/// minus borders, the layout jawn-web actually placed).
+pub(crate) fn client_metrics_json(dom: &Dom, layout: &LayoutBindings, node: NodeId) -> String {
+    let (_, _, width, height) = bounding_rect_parts(dom, layout, node);
+    let border = computed_style_for(dom, layout, node)
+        .map(|style| style.border)
+        .unwrap_or_default();
+    let client_width = (width - border.left - border.right).max(0);
+    let client_height = (height - border.top - border.bottom).max(0);
+    format!("{{\"width\":{},\"height\":{}}}", client_width, client_height)
+}
+
+/// `window.innerWidth`/`innerHeight` as JSON.
+pub(crate) fn viewport_json(layout: &LayoutBindings) -> String {
+    let (width, height) = lock_viewport(layout);
+    format!("{{\"width\":{},\"height\":{}}}", width, height)
+}

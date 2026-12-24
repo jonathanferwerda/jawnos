@@ -13,6 +13,7 @@
 //! damage/idle/host machinery in `jawn-ui` presents `jawn-web` output.
 
 use std::cell::RefCell;
+use std::collections::HashMap;
 
 use jawn_ui::{Color, FrameBuffer, Node, Rect, Scene, TextAlign, GLYPH_HEIGHT};
 
@@ -42,6 +43,7 @@ pub fn render_scene(
         sheet: &filtered,
         floats: RefCell::new(FloatContext::new()),
         pending_marker: None,
+        recorder: BoxRecorder::disabled(),
     };
     let root_style = ComputedStyle::initial();
     layout.layout_children(
@@ -85,6 +87,7 @@ pub fn document_height(document: &Document, stylesheet: &StyleSheet, width: i32)
         sheet: &filtered,
         floats: RefCell::new(FloatContext::new()),
         pending_marker: None,
+        recorder: BoxRecorder::disabled(),
     };
     let root_style = ComputedStyle::initial();
     layout.layout_children(
@@ -175,12 +178,173 @@ fn control_label(element: &Element) -> Option<String> {
     }
 }
 
+/// One laid-out element's border box, keyed by its element-index path from the
+/// document root (the live DOM uses the same path; A4.3 layout-visible API).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ElementBox {
+    pub path: Vec<usize>,
+    pub x: i32,
+    pub y: i32,
+    pub width: i32,
+    pub height: i32,
+}
+
+/// Records the border box layout actually placed for every element.
+#[derive(Default)]
+pub(crate) struct BoxRecorder {
+    enabled: bool,
+    boxes: RefCell<HashMap<usize, Rect>>,
+    scopes: RefCell<Vec<Vec<(usize, Rect)>>>,
+}
+
+impl BoxRecorder {
+    pub(crate) fn disabled() -> BoxRecorder {
+        BoxRecorder::default()
+    }
+
+    fn recording() -> BoxRecorder {
+        BoxRecorder {
+            enabled: true,
+            boxes: RefCell::new(HashMap::new()),
+            scopes: RefCell::new(Vec::new()),
+        }
+    }
+
+    pub(crate) fn record(&self, element: &Element, rect: Rect) {
+        if !self.enabled {
+            return;
+        }
+        let key = element as *const Element as usize;
+        let mut scopes = self.scopes.borrow_mut();
+        if let Some(scope) = scopes.last_mut() {
+            scope.push((key, rect));
+        } else {
+            self.boxes.borrow_mut().insert(key, rect);
+        }
+    }
+
+    pub(crate) fn begin_scope(&self) {
+        if self.enabled {
+            self.scopes.borrow_mut().push(Vec::new());
+        }
+    }
+
+    pub(crate) fn end_scope(&self) -> Vec<(usize, Rect)> {
+        if !self.enabled {
+            return Vec::new();
+        }
+        self.scopes.borrow_mut().pop().unwrap_or_default()
+    }
+
+    pub(crate) fn merge(&self, items: Vec<(usize, Rect)>) {
+        if !self.enabled {
+            return;
+        }
+        let mut scopes = self.scopes.borrow_mut();
+        if let Some(scope) = scopes.last_mut() {
+            scope.extend(items);
+        } else {
+            let mut boxes = self.boxes.borrow_mut();
+            for (key, rect) in items {
+                boxes.insert(key, rect);
+            }
+        }
+    }
+
+    pub(crate) fn merge_shifted(&self, items: Vec<(usize, Rect)>, dx: i32, dy: i32) {
+        if !self.enabled || items.is_empty() {
+            return;
+        }
+        let shifted = items
+            .into_iter()
+            .map(|(key, rect)| {
+                (
+                    key,
+                    Rect::new(rect.x + dx, rect.y + dy, rect.width, rect.height),
+                )
+            })
+            .collect();
+        self.merge(shifted);
+    }
+
+    pub(crate) fn finish(&self) -> HashMap<usize, Rect> {
+        self.boxes.borrow().clone()
+    }
+}
+
+fn collect_element_paths(
+    nodes: &[HtmlNode],
+    path: &mut Vec<usize>,
+    out: &mut HashMap<usize, Vec<usize>>,
+) {
+    let mut index = 0usize;
+    for node in nodes {
+        if let HtmlNode::Element(element) = node {
+            path.push(index);
+            out.insert(element as *const Element as usize, path.clone());
+            collect_element_paths(&element.children, path, out);
+            path.pop();
+            index += 1;
+        }
+    }
+}
+
+/// Lay out the document and return the border box placed for each element,
+/// keyed by its element-index path from the document root.
+pub fn layout_element_boxes(
+    document: &Document,
+    stylesheet: &StyleSheet,
+    width: i32,
+    height: i32,
+) -> Vec<ElementBox> {
+    let width = width.max(1);
+    let height = height.max(1);
+    let filtered = stylesheet.for_viewport(width, height);
+    let mut paths: HashMap<usize, Vec<usize>> = HashMap::new();
+    collect_element_paths(&document.children, &mut Vec::new(), &mut paths);
+    let recorder = BoxRecorder::recording();
+    let mut layout = Layout {
+        sheet: &filtered,
+        floats: RefCell::new(FloatContext::new()),
+        pending_marker: None,
+        recorder,
+    };
+    let mut nodes = Vec::new();
+    let root_style = ComputedStyle::initial();
+    layout.layout_children(
+        &document.children,
+        0,
+        0,
+        width,
+        &[],
+        &root_style,
+        None,
+        &mut nodes,
+    );
+    let boxes = layout.recorder.finish();
+    let mut out = Vec::new();
+    for (pointer, rect) in boxes {
+        if let Some(path) = paths.get(&pointer) {
+            out.push(ElementBox {
+                path: path.clone(),
+                x: rect.x,
+                y: rect.y,
+                width: rect.width,
+                height: rect.height,
+            });
+        }
+    }
+    out.sort_by(|a, b| a.path.cmp(&b.path));
+    out
+}
+
 struct Layout<'a> {
     sheet: &'a StyleSheet,
     /// Floats active in normal flow, in absolute scene coordinates.
     floats: RefCell<FloatContext>,
     /// Marker text for the next list item laid out.
     pending_marker: Option<String>,
+    recorder: BoxRecorder,
 }
 
 /// One floated box in absolute scene coordinates.
@@ -451,7 +615,7 @@ impl<'a> Layout<'a> {
         } else {
             Some(&*floats)
         };
-        layout_inline(items, x, y, width, align, spans, ctx, indent, out)
+        layout_inline(items, x, y, width, align, spans, ctx, indent, &self.recorder, out)
     }
 
     fn layout_children(
@@ -518,6 +682,7 @@ impl<'a> Layout<'a> {
                             );
                             out.push(node);
                         }
+                        self.recorder.merge_shifted(atomic.boxes, ax, ay);
                         continue;
                     }
                     if style.float != FloatSide::None {
@@ -558,6 +723,7 @@ impl<'a> Layout<'a> {
                             );
                             out.push(node);
                         }
+                        self.recorder.merge_shifted(atomic.boxes, fx, fy);
                         continue;
                     }
                     if matches!(style.display, Display::Block | Display::Flex | Display::Grid) {
@@ -598,6 +764,7 @@ impl<'a> Layout<'a> {
                         let mut next = ancestors.to_vec();
                         next.push(element);
                         let start = out.len();
+                        self.recorder.begin_scope();
                         let moved = self.layout_block(
                             element,
                             &style,
@@ -607,6 +774,7 @@ impl<'a> Layout<'a> {
                             width,
                             out,
                         );
+                        let placed = self.recorder.end_scope();
                         if style.position == Position::Relative {
                             let (dx, dy) = relative_offset(&style, width);
                             if dx != 0 || dy != 0 {
@@ -627,7 +795,12 @@ impl<'a> Layout<'a> {
                                         ));
                                     }
                                 }
+                                self.recorder.merge_shifted(placed, dx, dy);
+                            } else {
+                                self.recorder.merge(placed);
                             }
+                        } else {
+                            self.recorder.merge(placed);
                         }
                         prev_margin_bottom =
                             resolve_edges(style.margin, style.margin_percent, width).bottom;
@@ -787,6 +960,8 @@ impl<'a> Layout<'a> {
             content_height = content_height.min(max_height);
         }
         let box_height = border.top + padding.top + content_height + padding.bottom + border.bottom;
+        self.recorder
+            .record(element, Rect::new(box_x, box_y, border_width, box_height));
         if matches!(style.overflow, Overflow::Hidden | Overflow::Scroll | Overflow::Auto) {
             let clip = Rect::new(
                 box_x + border.left,
@@ -954,9 +1129,11 @@ impl<'a> Layout<'a> {
         let mut nodes = Vec::new();
         // An inline-block establishes its own formatting context: parent
         // floats do not narrow its inner lines.
+        self.recorder.begin_scope();
         let saved = self.floats.replace(FloatContext::new());
         let outer_height = self.layout_block(element, &sized, &next, 0, 0, basis, &mut nodes);
         self.floats.replace(saved);
+        let mut boxes = self.recorder.end_scope();
         if style.position == Position::Relative {
             let (dx, dy) = relative_offset(style, basis);
             if dx != 0 || dy != 0 {
@@ -977,6 +1154,9 @@ impl<'a> Layout<'a> {
                         ));
                     }
                 }
+                for (_, rect) in &mut boxes {
+                    *rect = Rect::new(rect.x + dx, rect.y + dy, rect.width, rect.height);
+                }
             }
         }
         InlineAtomic {
@@ -984,6 +1164,7 @@ impl<'a> Layout<'a> {
             height: outer_height,
             vertical_align: style.vertical_align,
             nodes,
+            boxes,
         }
     }
 
@@ -1139,6 +1320,7 @@ impl<'a> Layout<'a> {
                         &[],
                         None,
                         0,
+                        &self.recorder,
                         &mut scratch,
                     )
                 }
@@ -1223,6 +1405,7 @@ impl<'a> Layout<'a> {
                         &[],
                         None,
                         0,
+                        &self.recorder,
                         &mut scratch,
                     );
                     out.extend(scratch);
@@ -1575,6 +1758,7 @@ impl<'a> Layout<'a> {
                         &[],
                         None,
                         0,
+                        &self.recorder,
                         &mut scratch,
                     )
                 }
@@ -1644,6 +1828,7 @@ impl<'a> Layout<'a> {
                             &[],
                             None,
                             0,
+                            &self.recorder,
                             &mut scratch,
                         );
                         out.extend(scratch);
@@ -1722,6 +1907,7 @@ impl<'a> Layout<'a> {
                         &[],
                         None,
                         0,
+                        &self.recorder,
                         &mut scratch,
                     )
                 }
@@ -1853,6 +2039,7 @@ impl<'a> Layout<'a> {
                         &[],
                         None,
                         0,
+                        &self.recorder,
                         &mut scratch,
                     );
                     out.extend(scratch);
@@ -1947,6 +2134,7 @@ struct InlineAtomic {
     height: i32,
     vertical_align: VerticalAlign,
     nodes: Vec<Node>,
+    boxes: Vec<(usize, Rect)>,
 }
 
 struct InlineSpan {
@@ -1973,6 +2161,9 @@ struct Piece {
     line_height: i32,
     /// Scene nodes for an atomic inline-block piece.
     nodes: Option<Vec<Node>>,
+    /// Element boxes recorded for an atomic inline-block fragment (shifted onto
+    /// the line when placed).
+    boxes: Option<Vec<(usize, Rect)>>,
 }
 
 struct LineState {
@@ -2020,6 +2211,7 @@ impl LineState {
                 height: 0,
                 line_height: self.pending_line_height,
                 nodes: None,
+                boxes: None,
             });
             self.width += space_width;
         }
@@ -2039,6 +2231,7 @@ impl LineState {
             height: 0,
             line_height,
             nodes: None,
+            boxes: None,
         });
         self.width += width;
         self.max_scale = self.max_scale.max(scale);
@@ -2051,6 +2244,7 @@ impl LineState {
         available: i32,
         align: TextAlign,
         spans: &[InlineSpan],
+        recorder: &BoxRecorder,
         out: &mut Vec<Node>,
     ) -> i32 {
         let offset = match align {
@@ -2125,21 +2319,26 @@ impl LineState {
             );
         }
         for (start, mut piece) in placed {
-            if let Some(nodes) = piece.nodes.take() {
+            if piece.nodes.is_some() {
                 let align_offset = match piece.vertical_align {
                     VerticalAlign::Bottom => (line_height - piece.height).max(0),
                     VerticalAlign::Middle => ((line_height - piece.height) / 2).max(0),
                     VerticalAlign::Top | VerticalAlign::Baseline => 0,
                 };
-                for mut node in nodes {
-                    let bounds = node.bounds;
-                    node.bounds = Rect::new(
-                        bounds.x + start,
-                        bounds.y + y + align_offset,
-                        bounds.width,
-                        bounds.height,
-                    );
-                    out.push(node);
+                if let Some(boxes) = piece.boxes.take() {
+                    recorder.merge_shifted(boxes, start, y + align_offset);
+                }
+                if let Some(nodes) = piece.nodes.take() {
+                    for mut node in nodes {
+                        let bounds = node.bounds;
+                        node.bounds = Rect::new(
+                            bounds.x + start,
+                            bounds.y + y + align_offset,
+                            bounds.width,
+                            bounds.height,
+                        );
+                        out.push(node);
+                    }
                 }
                 continue;
             }
@@ -2302,6 +2501,7 @@ fn layout_inline(
     spans: &[InlineSpan],
     floats: Option<&FloatContext>,
     indent: i32,
+    recorder: &BoxRecorder,
     out: &mut Vec<Node>,
 ) -> i32 {
     let mut cursor = 0i32;
@@ -2322,7 +2522,7 @@ fn layout_inline(
         line_x += indent;
         line_width = (line_width - indent).max(1);
     }
-    let flow = LineFlow { x, y, width, align, floats, spans };
+    let flow = LineFlow { x, y, width, align, floats, spans, recorder };
     for item in items {
         match item {
             InlineItem::Break => {
@@ -2422,6 +2622,7 @@ fn layout_inline(
                         height: atomic.height,
                         vertical_align: atomic.vertical_align,
                         nodes: atomic.nodes.clone(),
+                        boxes: atomic.boxes.clone(),
                     },
                     line_width,
                     &mut current,
@@ -2440,7 +2641,7 @@ fn layout_inline(
         }
     }
     if !current.pieces.is_empty() || emitted == 0 {
-        cursor += current.finish(line_x, y + cursor, line_width, align, spans, out);
+        cursor += current.finish(line_x, y + cursor, line_width, align, spans, recorder, out);
     }
     cursor
 }
@@ -2453,6 +2654,7 @@ struct LineFlow<'a> {
     align: TextAlign,
     floats: Option<&'a FloatContext>,
     spans: &'a [InlineSpan],
+    recorder: &'a BoxRecorder,
 }
 
 /// Finish queued lines, advancing the cursor and re-basing the line box on
@@ -2468,7 +2670,15 @@ fn drain_finished(
 ) {
     while !finished.is_empty() {
         let line = finished.remove(0);
-        *cursor += line.finish(*line_x, flow.y + *cursor, *line_width, flow.align, flow.spans, out);
+        *cursor += line.finish(
+            *line_x,
+            flow.y + *cursor,
+            *line_width,
+            flow.align,
+            flow.spans,
+            flow.recorder,
+            out,
+        );
         *emitted += 1;
         *line_x = flow.x;
         *line_width = flow.width;
@@ -2543,6 +2753,7 @@ fn emit_preserved(
         height: 0,
         line_height,
         nodes: None,
+        boxes: None,
     });
     current.width += chunk_width;
     current.max_scale = current.max_scale.max(scale);
@@ -2575,6 +2786,7 @@ fn emit_atomic(
             height: 0,
             line_height: current.pending_line_height,
             nodes: None,
+            boxes: None,
         });
         current.width += space_width;
     }
@@ -2594,6 +2806,7 @@ fn emit_atomic(
         height: atomic.height,
         line_height: 0,
         nodes: Some(atomic.nodes),
+        boxes: Some(atomic.boxes),
     });
 }
 

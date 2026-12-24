@@ -814,9 +814,26 @@ crashed view while keeping the session alive. `src/measure.rs` adds
 record for the box/laptop/phone runs. Tests: the crate's `containment`/
 `measure` unit tests, `tests/a4_containment.rs` and
 `t/2105-jawn-web-engine.t`.
+
 **A4.6 jawnjs prototype/new chain and accessor setters landed 2026-12-24:** member
 writes invoke accessor setters, `Object.create`/`new F()` link the prototype
 chain, functions get a lazy default `prototype`, and method calls resolve through
 it (`engine/crates/jawnjs`, `t/2121-jawnjs-proto.t`). The remaining blocker to the
 complete DOM shim on jawnjs is lexer support for the regex/template literals the
 shims contain; SpiderMonkey stays the default real-page backend.
+
+## 10. A4.3 layout-visible API landed 2026-12-24
+
+`engine/crates/jawn-web/src/layout.rs` adds `BoxRecorder` and
+`layout_element_boxes` (the border box placed for each element, keyed by its
+element-index path, covering block, flex/grid, positioned/floated and
+inline-block boxes with relative-offset scoping). `engine/crates/jawn-web/src/layout_api.rs`
+maps live DOM nodes to those paths and answers `getBoundingClientRect()`,
+`getClientRects()`, `clientWidth`/`clientHeight`, `window.innerWidth`/
+`innerHeight` and `getComputedStyle()` (the house CSS subset, viewport media
+filter and user stylesheet). `Page` tracks the viewport
+(`set_viewport`/`viewport`, updated by `scene`/`frame`/`height`) and shares a
+stylesheet snapshot refreshed with the cascade; `dom_bindings.rs` registers the
+`__jawn_dom_bounding_rect`/`__jawn_dom_client_metrics`/`__jawn_dom_computed_style`/
+`__jawn_dom_viewport` host functions and shim properties. Tests:
+`tests/a4_layout_api.rs` and `t/2105-jawn-web-engine.t`.

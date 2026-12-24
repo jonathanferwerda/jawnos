@@ -1683,5 +1683,24 @@ like($doc, qr/A7 Canvas 2D curves, arc and state stack landed 2026-12-24/,
 like(read_file("$root/docs/engine-a-compatibility.md"),
 	qr/A7 Canvas 2D curves, arc and state stack landed 2026-12-24/,
 	'and the acceptance plan records Canvas 2D path/state breadth');
+# A4.3 layout-visible API slice.
+like(read_file("$crate/src/layout.rs"), qr/pub fn layout_element_boxes/,
+	'layout records element border boxes');
+like(read_file("$crate/src/layout_api.rs"), qr/pub\(crate\) fn bounding_rect_json/,
+	'and the layout API answers bounding rects');
+like(read_file("$crate/src/layout_api.rs"), qr/pub\(crate\) fn computed_style_json/,
+	'and computed styles');
+like(read_file("$crate/src/dom_bindings.rs"), qr/__jawn_dom_bounding_rect/,
+	'the DOM shim exposes getBoundingClientRect');
+like(read_file("$crate/src/dom_bindings.rs"), qr/globalThis\.getComputedStyle/,
+	'and getComputedStyle');
+like(read_file("$crate/src/lib.rs"), qr/pub fn set_viewport/,
+	'and Page tracks the viewport');
+ok(-f "$crate/tests/a4_layout_api.rs", 'the layout API integration test exists');
+like($doc, qr/A4\.3 layout-visible API landed 2026-12-24/,
+	'and the design note records the layout-visible API');
+like(read_file("$root/docs/engine-a-compatibility.md"),
+	qr/A4\.3 layout-visible API landed 2026-12-24/,
+	'and the acceptance plan records the layout-visible API');
 
  done_testing();

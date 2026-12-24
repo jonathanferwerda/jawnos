@@ -16,6 +16,7 @@ use std::sync::{Arc, Mutex};
 use crate::console_log::{ConsoleLevel, ConsoleLog};
 use crate::dom::{Dom, NodeId, NodeKind};
 use crate::events::Event;
+use crate::layout_api::LayoutBindings;
 use crate::runtime::{JsError, JsRuntime, JsValue};
 
 /// Largest string a single DOM host call accepts (A4.5).
@@ -113,6 +114,19 @@ pub const DOM_SHIM_JS: &str = r#"
       get innerHTML() { return String(__jawn_dom_inner_html(id)); },
       set innerHTML(value) { __jawn_dom_set_inner_html(id, String(value)); },
       get outerHTML() { return String(__jawn_dom_outer_html(id)); },
+      getBoundingClientRect: function () {
+        return JSON.parse(String(__jawn_dom_bounding_rect(id)));
+      },
+      getClientRects: function () {
+        var rect = this.getBoundingClientRect();
+        return (rect.width || rect.height) ? [rect] : [];
+      },
+      get clientWidth() {
+        return Number(JSON.parse(String(__jawn_dom_client_metrics(id))).width);
+      },
+      get clientHeight() {
+        return Number(JSON.parse(String(__jawn_dom_client_metrics(id))).height);
+      },
       get parentNode() { return wrap(__jawn_dom_parent(id)); },
       get parentElement() {
         var parent = Number(__jawn_dom_parent(id));
@@ -790,6 +804,20 @@ pub const DOM_SHIM_JS: &str = r#"
   globalThis.CustomEvent = CustomEvent;
   globalThis.window.document = document;
   globalThis.window.location = location;
+  globalThis.getComputedStyle = function (element) {
+    if (!element || element._id === undefined) return {};
+    return JSON.parse(String(__jawn_dom_computed_style(element._id)));
+  };
+  Object.defineProperty(globalThis, 'innerWidth', {
+    get: function () { return Number(JSON.parse(String(__jawn_dom_viewport())).width); },
+    enumerable: true,
+    configurable: true
+  });
+  Object.defineProperty(globalThis, 'innerHeight', {
+    get: function () { return Number(JSON.parse(String(__jawn_dom_viewport())).height); },
+    enumerable: true,
+    configurable: true
+  });
 })();
 "#;
 
@@ -1065,7 +1093,7 @@ pub(crate) fn install_dom_host_functions(
     url: &str,
     runtime: &mut dyn JsRuntime,
 ) -> Result<DomBindingGuard, JsError> {
-    install_dom_host_functions_with_policy_and_console(dom, url, runtime, false, None)
+    install_dom_host_functions_with_policy_and_console(dom, url, runtime, false, None, None)
 }
 
 /// Install the DOM bindings with the script policy's inline-handler decision
@@ -1082,17 +1110,20 @@ pub(crate) fn install_dom_host_functions_with_policy(
         runtime,
         allow_inline_handlers,
         None,
+        None,
     )
 }
 
-/// Install the DOM host functions + shim with the inline-handler policy and the
-/// page console sink (privacy-filtered, rate-limited; A4.4).
+/// Install the DOM host functions + shim with the inline-handler policy, the
+/// page console sink (privacy-filtered, rate-limited; A4.4) and the layout
+/// context for `getBoundingClientRect`/`getComputedStyle` (A4.3).
 pub(crate) fn install_dom_host_functions_with_policy_and_console(
     dom: &mut Dom,
     url: &str,
     runtime: &mut dyn JsRuntime,
     allow_inline_handlers: bool,
     console: Option<ConsoleLog>,
+    layout: Option<LayoutBindings>,
 ) -> Result<DomBindingGuard, JsError> {
     let slot = DomSlot::new(dom);
     let origin = crate::storage::parse_origin(url)
@@ -1607,6 +1638,45 @@ pub(crate) fn install_dom_host_functions_with_policy_and_console(
             Ok(JsValue::Undefined)
         }),
     )?;
+    {
+        let layout_context = layout.clone();
+        dom_host!(runtime, slot, "__jawn_dom_bounding_rect", |dom, args| {
+            let node = arg_id(args, 0, "node")?;
+            Ok(JsValue::String(match layout_context.as_ref() {
+                Some(context) => crate::layout_api::bounding_rect_json(dom, context, node),
+                None => "{\"x\":0,\"y\":0,\"width\":0,\"height\":0,\"top\":0,\"left\":0,\"right\":0,\"bottom\":0}".to_string(),
+            }))
+        });
+    }
+    {
+        let layout_context = layout.clone();
+        dom_host!(runtime, slot, "__jawn_dom_client_metrics", |dom, args| {
+            let node = arg_id(args, 0, "node")?;
+            Ok(JsValue::String(match layout_context.as_ref() {
+                Some(context) => crate::layout_api::client_metrics_json(dom, context, node),
+                None => "{\"width\":0,\"height\":0}".to_string(),
+            }))
+        });
+    }
+    {
+        let layout_context = layout.clone();
+        dom_host!(runtime, slot, "__jawn_dom_computed_style", |dom, args| {
+            let node = arg_id(args, 0, "node")?;
+            Ok(JsValue::String(match layout_context.as_ref() {
+                Some(context) => crate::layout_api::computed_style_json(dom, context, node),
+                None => "{}".to_string(),
+            }))
+        });
+    }
+    {
+        let layout_context = layout.clone();
+        dom_host!(runtime, slot, "__jawn_dom_viewport", |_dom, _args| {
+            Ok(JsValue::String(match layout_context.as_ref() {
+                Some(context) => crate::layout_api::viewport_json(context),
+                None => "{\"width\":0,\"height\":0}".to_string(),
+            }))
+        });
+    }
 
     runtime.eval(DOM_SHIM_JS)?;
     runtime.drain_jobs()?;

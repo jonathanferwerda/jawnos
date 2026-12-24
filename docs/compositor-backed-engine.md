@@ -1990,9 +1990,21 @@ channel) remain.
   `canvas2d_curves_arc_rect_and_save_restore`,
   `canvas_curves_arc_and_state_host_functions_cross_the_seam` and
   `t/2105-jawn-web-engine.t`.
+- **A4.3 layout-visible API landed 2026-12-24:** `src/layout.rs` gains a
+  `BoxRecorder` and `layout_element_boxes` recording the border box each
+  element was actually placed at (block, flex/grid items, positioned/floated
+  and inline-block fragments, relative offsets, scoped atomics);
+  `src/layout_api.rs` maps the live DOM to element paths and resolves
+  `getBoundingClientRect()`/`getClientRects()`, `clientWidth`/`clientHeight`,
+  `window.innerWidth`/`innerHeight` and `getComputedStyle()` (display,
+  position, colors, font size, margins/padding/border, sizing, flex, overflow
+  and decoration) against the viewport-filtered house stylesheet.
+  `Page` tracks the viewport (`set_viewport`/`viewport`, updated by
+  `scene`/`frame`/`height`) and shares a stylesheet snapshot refreshed with
+  the cascade. Tests: `tests/a4_layout_api.rs` and
+  `t/2105-jawn-web-engine.t`.
 - Next slices: finishing the protocol screen platform (remaining app ports),
-  the remaining A4 items (layout-visible `getBoundingClientRect`/
-  `getComputedStyle`, per-machine measurements), hardening the SpiderMonkey
+  the remaining A4 items (per-machine measurements), hardening the SpiderMonkey
   backend (V8 optional; `jawnjs` is the long-term own runtime), CSS breadth,
   form control layout/focus/IME, native RTC/capture transport and the Android
   host/bridges.
@@ -2204,8 +2216,9 @@ with no API change when the backend swaps.
   `insertText`/`deleteBackward`/`deleteForward`, composition start/update/
   commit/cancel, `__jawn_dom_dispatch_native` (JS events reach Rust listeners)
   and `__jawn_dom_dispatch_js`/`Page::dispatch_event_to_js` (engine events reach
-  JS listeners), plus curated `navigator` and `console`. `getBoundingClientRect`/
-  `getComputedStyle` and full focus/keyboard event bridging remain.
+  JS listeners), plus curated `navigator` and `console`.
+  `getBoundingClientRect`/`clientWidth`/`clientHeight`/`getComputedStyle`
+  landed 2026-12-24 below; full focus/keyboard event bridging remains.
 - Finish the bindings: control state (`value`/`checked`/`selected`/`files`/
   validity/selection/caret/IME preedit) and `input`/`change`/`beforeinput`/
   composition events reach JS; focus/blur and `activeElement` mirror the
