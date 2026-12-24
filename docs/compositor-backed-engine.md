@@ -1452,6 +1452,13 @@ channel) remain.
   (`parses_white_space_and_inherits`,
   `white_space_nowrap_keeps_text_on_one_line`) and
   `t/2105-jawn-web-engine.t`.
+- **A3 text-indent landed 2026-12-23:** `src/style.rs` parses and inherits
+  `text-indent` (pixels); `src/layout.rs` shifts a block's first line right by
+  the indent and reduces its first-line width, leaving wrapped lines at the
+  container edge. Tests: the crate's text-indent tests
+  (`parses_text_indent_and_inherits`,
+  `text_indent_shifts_the_first_line_only`) and
+  `t/2105-jawn-web-engine.t`.
 - **A5 cache heuristic freshness landed 2026-12-23:** `src/cache.rs` gives a
   response with `Last-Modified` and no explicit freshness a heuristic lifetime
   of 10% of its age at store time (capped at one day); `Cache-Control`

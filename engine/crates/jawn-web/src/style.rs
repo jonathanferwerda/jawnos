@@ -284,6 +284,8 @@ pub struct ComputedStyle {
     pub text_decoration: TextDecoration,
     /// Whether text wraps at the containing block width (inherited).
     pub white_space: WhiteSpace,
+    /// First-line indent in pixels (inherited).
+    pub text_indent: i32,
     pub margin: Edges,
     /// Percentage halves of the `margin` sides, resolved against the containing
     /// block's content width; `0` means the side names no percentage.
@@ -368,6 +370,7 @@ impl ComputedStyle {
             text_transform: TextTransform::None,
             text_decoration: TextDecoration::default(),
             white_space: WhiteSpace::Normal,
+            text_indent: 0,
             margin: Edges::default(),
             margin_percent: Edges::default(),
             padding: Edges::default(),
@@ -418,6 +421,7 @@ impl ComputedStyle {
             text_transform: inherited.text_transform,
             text_decoration: inherited.text_decoration,
             white_space: inherited.white_space,
+            text_indent: inherited.text_indent,
             margin: Edges::default(),
             margin_percent: Edges::default(),
             padding: Edges::default(),
@@ -796,6 +800,11 @@ fn apply_declaration(style: &mut ComputedStyle, declaration: &Declaration) {
             "nowrap" => style.white_space = WhiteSpace::Nowrap,
             _ => {}
         },
+        "text-indent" => {
+            if let Some(px) = parse_length(value) {
+                style.text_indent = px.max(0);
+            }
+        }
         "margin" => {
             if let Some((edges, percent, left_auto, right_auto)) = parse_margin(value) {
                 style.margin = edges;
@@ -1642,6 +1651,27 @@ mod tests {
         );
         assert_eq!(content.box_sizing, BoxSizing::ContentBox);
         assert_eq!(content.min_height, None);
+    }
+
+    #[test]
+    fn parses_text_indent_and_inherits() {
+        let sheet = StyleSheet::parse(".i { text-indent: 10px } .z { text-indent: 0 }");
+        let indented = compute_style(
+            &el("div", &[("class", "i")]),
+            &[],
+            &ComputedStyle::initial(),
+            &sheet,
+        );
+        assert_eq!(indented.text_indent, 10);
+        let child = compute_style(&el("span", &[]), &[], &indented, &sheet);
+        assert_eq!(child.text_indent, 10);
+        let zero = compute_style(
+            &el("div", &[("class", "z")]),
+            &[],
+            &indented,
+            &sheet,
+        );
+        assert_eq!(zero.text_indent, 0);
     }
 
     #[test]

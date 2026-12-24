@@ -794,6 +794,8 @@ SKIP: {
 		'the text-decoration test ran');
 	like($out, qr/white_space_nowrap_keeps_text_on_one_line/,
 		'the white-space nowrap test ran');
+	like($out, qr/text_indent_shifts_the_first_line_only/,
+		'the text-indent test ran');
 	like($out, qr/tab_order_follows_tabindex_and_moves_focus/,
 		'the tab-order focus test ran');
 	like($out, qr/selector_validity_pseudo_classes_follow_constraints/,
@@ -1227,6 +1229,15 @@ like($doc, qr/A3 white-space nowrap landed 2026-12-23/,
 like(read_file("$root/docs/engine-a-compatibility.md"),
 	qr/A3 white-space nowrap landed 2026-12-23/,
 	'and the acceptance plan records white-space nowrap');
+
+like(read_file("$crate/src/layout.rs"),
+	qr/fn text_indent_shifts_the_first_line_only/,
+	'and text-indent shifts the first line');
+like($doc, qr/A3 text-indent landed 2026-12-23/,
+	'and the design note records text-indent');
+like(read_file("$root/docs/engine-a-compatibility.md"),
+	qr/A3 text-indent landed 2026-12-23/,
+	'and the acceptance plan records text-indent');
 
 like(read_file("$crate/src/cache.rs"),
 	qr/fn heuristic_freshness_uses_ten_percent_of_last_modified_age/,

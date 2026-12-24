@@ -423,6 +423,7 @@ impl<'a> Layout<'a> {
         width: i32,
         align: TextAlign,
         spans: &[InlineSpan],
+        indent: i32,
         out: &mut Vec<Node>,
     ) -> i32 {
         let floats = self.floats.borrow();
@@ -431,7 +432,7 @@ impl<'a> Layout<'a> {
         } else {
             Some(&*floats)
         };
-        layout_inline(items, x, y, width, align, spans, ctx, out)
+        layout_inline(items, x, y, width, align, spans, ctx, indent, out)
     }
 
     fn layout_children(
@@ -506,6 +507,7 @@ impl<'a> Layout<'a> {
                                 width,
                                 parent_style.text_align,
                                 &spans,
+                                parent_style.text_indent,
                                 out,
                             );
                             inline.clear();
@@ -544,6 +546,7 @@ impl<'a> Layout<'a> {
                                 width,
                                 parent_style.text_align,
                                 &spans,
+                                parent_style.text_indent,
                                 out,
                             );
                             inline.clear();
@@ -613,6 +616,7 @@ impl<'a> Layout<'a> {
                 width,
                 parent_style.text_align,
                 &spans,
+                parent_style.text_indent,
                 out,
             );
         }
@@ -1026,6 +1030,7 @@ impl<'a> Layout<'a> {
                         sized.text_align,
                         &[],
                         None,
+                        0,
                         &mut scratch,
                     )
                 }
@@ -1108,6 +1113,7 @@ impl<'a> Layout<'a> {
                         item.style.text_align,
                         &[],
                         None,
+                        0,
                         &mut scratch,
                     );
                     out.extend(scratch);
@@ -1458,6 +1464,7 @@ impl<'a> Layout<'a> {
                         sized.text_align,
                         &[],
                         None,
+                        0,
                         &mut scratch,
                     )
                 }
@@ -1525,6 +1532,7 @@ impl<'a> Layout<'a> {
                             item.style.text_align,
                             &[],
                             None,
+                            0,
                             &mut scratch,
                         );
                         out.extend(scratch);
@@ -1601,6 +1609,7 @@ impl<'a> Layout<'a> {
                         item_style.text_align,
                         &[],
                         None,
+                        0,
                         &mut scratch,
                     )
                 }
@@ -1730,6 +1739,7 @@ impl<'a> Layout<'a> {
                         item.style.text_align,
                         &[],
                         None,
+                        0,
                         &mut scratch,
                     );
                     out.extend(scratch);
@@ -2158,6 +2168,7 @@ fn layout_inline(
     align: TextAlign,
     spans: &[InlineSpan],
     floats: Option<&FloatContext>,
+    indent: i32,
     out: &mut Vec<Node>,
 ) -> i32 {
     let mut cursor = 0i32;
@@ -2173,6 +2184,10 @@ fn layout_inline(
         }
         line_x = x + left;
         line_width = avail;
+    }
+    if indent > 0 {
+        line_x += indent;
+        line_width = (line_width - indent).max(1);
     }
     for item in items {
         match item {
@@ -2210,6 +2225,8 @@ fn layout_inline(
                             out,
                         );
                         emitted += 1;
+                        line_x = x;
+                        line_width = width;
                         if let Some(ctx) = floats {
                             let (left, avail, new_y) = ctx.free_region(
                                 x,
@@ -2248,6 +2265,8 @@ fn layout_inline(
                         out,
                     );
                     emitted += 1;
+                    line_x = x;
+                    line_width = width;
                     if let Some(ctx) = floats {
                         let (left, avail, new_y) = ctx.free_region(
                             x,
@@ -3069,6 +3088,18 @@ mod tests {
         assert_eq!(frame.pixel(0, 12), Color::rgba(0, 255, 0, 255));
         assert_eq!(frame.pixel(0, 19), Color::rgba(0, 255, 0, 255));
         assert_eq!(frame.pixel(0, 20), Color::WHITE);
+    }
+
+    #[test]
+    fn text_indent_shifts_the_first_line_only() {
+        let document = parse("<p class=\"i\">one two three</p>");
+        let sheet = StyleSheet::parse(".i { width: 30px; text-indent: 10px; }");
+        let scene = render_scene(&document, &sheet, 40, 20);
+        let texts = scene_text_nodes(&scene);
+        assert_eq!(texts[0].0.x, 10);
+        assert!(texts
+            .iter()
+            .any(|(rect, _, _, _)| rect.x == 0 && rect.y > texts[0].0.y));
     }
 
     #[test]
