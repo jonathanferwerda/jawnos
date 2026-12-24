@@ -266,6 +266,10 @@ is green; their builds are comparisons, not the base.
    **A2 submission request builder started 2026-12-23:**
    `FormSubmission::to_request` builds method/url/content-type/body for GET
    queries and POST bodies.
+   **A2 form state pseudo-classes started 2026-12-23:** `:required`,
+   `:optional`, `:read-only`, `:read-write`, `:enabled`, `:in-range` and
+   `:out-of-range` resolve through `SelectorTarget` in the parsed tree and the
+   live DOM.
    **Runtime seam landed 2026-12-23:** `src/runtime.rs` defines the
    object-safe `JsRuntime` trait, values/errors/host callbacks and the
    dependency-free `NullRuntime`; `Page::run_scripts` evaluates `<script>`

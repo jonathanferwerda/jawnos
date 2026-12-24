@@ -67,6 +67,32 @@ pub trait SelectorTarget {
         None
     }
 
+    /// `:required`: an input, select or textarea with the `required` attribute.
+    fn is_required(&self) -> bool {
+        false
+    }
+
+    /// `:optional`: an input, select or textarea without `required`.
+    fn is_optional(&self) -> bool {
+        false
+    }
+
+    /// `:read-write`: an editable control or a `contenteditable` element.
+    fn is_read_write(&self) -> bool {
+        false
+    }
+
+    /// `:enabled`: a form control that is not disabled.
+    fn is_enabled(&self) -> bool {
+        false
+    }
+
+    /// `:in-range` / `:out-of-range`: `Some(true)` in range, `Some(false)` out
+    /// of range, `None` when the control has no `min`/`max` range.
+    fn range_status(&self) -> Option<bool> {
+        None
+    }
+
     /// `:root`: the document or tree root element.
     fn is_root(&self) -> bool {
         false
@@ -113,6 +139,44 @@ impl SelectorTarget for Element {
 
     fn is_empty(&self) -> bool {
         self.children.is_empty()
+    }
+
+    fn is_required(&self) -> bool {
+        matches!(self.tag.as_str(), "input" | "select" | "textarea")
+            && self.attr("required").is_some()
+    }
+
+    fn is_optional(&self) -> bool {
+        matches!(self.tag.as_str(), "input" | "select" | "textarea")
+            && self.attr("required").is_none()
+    }
+
+    fn is_read_write(&self) -> bool {
+        (matches!(self.tag.as_str(), "input" | "textarea")
+            && self.attr("readonly").is_none()
+            && self.attr("disabled").is_none())
+            || self
+                .attr("contenteditable")
+                .map_or(false, |value| !value.eq_ignore_ascii_case("false"))
+    }
+
+    fn is_enabled(&self) -> bool {
+        matches!(
+            self.tag.as_str(),
+            "input" | "button" | "select" | "textarea" | "option" | "optgroup" | "fieldset"
+        ) && self.attr("disabled").is_none()
+    }
+
+    fn range_status(&self) -> Option<bool> {
+        if self.tag != "input" {
+            return None;
+        }
+        let kind = self.attr("type").unwrap_or("text").to_ascii_lowercase();
+        let value = self.attr("value").unwrap_or("").to_string();
+        let checked = self.attr("checked").is_some();
+        crate::forms::control_range_status(&self.tag, &kind, &value, checked, |name| {
+            self.attr(name).map(|value| value.to_string())
+        })
     }
 }
 
@@ -219,6 +283,13 @@ impl AnPlusB {
 pub enum PseudoClass {
     Checked,
     Disabled,
+    Enabled,
+    Required,
+    Optional,
+    ReadOnly,
+    ReadWrite,
+    InRange,
+    OutOfRange,
     FirstChild,
     LastChild,
     Root,
@@ -275,6 +346,13 @@ impl PseudoClass {
             PseudoClass::Focus => element.is_focused(),
             PseudoClass::Valid => element.validity() == Some(true),
             PseudoClass::Invalid => element.validity() == Some(false),
+            PseudoClass::Required => element.is_required(),
+            PseudoClass::Optional => element.is_optional(),
+            PseudoClass::ReadOnly => !element.is_read_write(),
+            PseudoClass::ReadWrite => element.is_read_write(),
+            PseudoClass::Enabled => element.is_enabled(),
+            PseudoClass::InRange => element.range_status() == Some(true),
+            PseudoClass::OutOfRange => element.range_status() == Some(false),
             PseudoClass::Not(inner) => !inner.matches(element),
             PseudoClass::Is(list) | PseudoClass::Where(list) => {
                 list.iter().any(|compound| compound.matches(element))
@@ -593,6 +671,53 @@ impl SelectorTarget for ElementTreeTarget<'_> {
 
     fn is_empty(&self) -> bool {
         self.element.children.is_empty()
+    }
+
+    fn is_required(&self) -> bool {
+        matches!(self.element.tag.as_str(), "input" | "select" | "textarea")
+            && self.element.attr("required").is_some()
+    }
+
+    fn is_optional(&self) -> bool {
+        matches!(self.element.tag.as_str(), "input" | "select" | "textarea")
+            && self.element.attr("required").is_none()
+    }
+
+    fn is_read_write(&self) -> bool {
+        (matches!(self.element.tag.as_str(), "input" | "textarea")
+            && self.element.attr("readonly").is_none()
+            && !self.is_disabled())
+            || self
+                .element
+                .attr("contenteditable")
+                .map_or(false, |value| !value.eq_ignore_ascii_case("false"))
+    }
+
+    fn is_enabled(&self) -> bool {
+        matches!(
+            self.element.tag.as_str(),
+            "input" | "button" | "select" | "textarea" | "option" | "optgroup" | "fieldset"
+        ) && !self.is_disabled()
+    }
+
+    fn range_status(&self) -> Option<bool> {
+        if self.element.tag != "input" {
+            return None;
+        }
+        let kind = self
+            .element
+            .attr("type")
+            .unwrap_or("text")
+            .to_ascii_lowercase();
+        let value = self.element.attr("value").unwrap_or("").to_string();
+        let checked = self.element.attr("checked").is_some();
+        crate::forms::control_range_status(
+            &self.element.tag,
+            &kind,
+            &value,
+            checked,
+            |name| self.element.attr(name).map(|value| value.to_string()),
+        )
     }
 
     fn validity(&self) -> Option<bool> {
@@ -1105,6 +1230,13 @@ fn parse_compound(word: &str) -> Option<CompoundSelector> {
                     "focus" => PseudoClass::Focus,
                     "valid" => PseudoClass::Valid,
                     "invalid" => PseudoClass::Invalid,
+                    "required" => PseudoClass::Required,
+                    "optional" => PseudoClass::Optional,
+                    "read-only" => PseudoClass::ReadOnly,
+                    "read-write" => PseudoClass::ReadWrite,
+                    "enabled" => PseudoClass::Enabled,
+                    "in-range" => PseudoClass::InRange,
+                    "out-of-range" => PseudoClass::OutOfRange,
                     _ => return None,
                 };
                 selector.pseudos.push(pseudo);
@@ -1576,5 +1708,68 @@ mod tests {
         let last_child = Selector::parse("p:last-child").unwrap();
         assert!(last_child.matches_tree(third_p, &[&div]));
         assert!(!last_child.matches_tree(second_p, &[&div]));
+    }
+
+    #[test]
+    fn parses_and_matches_form_state_pseudo_classes() {
+        for (source, expected) in [
+            ("input:required", PseudoClass::Required),
+            ("input:optional", PseudoClass::Optional),
+            ("input:read-only", PseudoClass::ReadOnly),
+            ("input:read-write", PseudoClass::ReadWrite),
+            ("button:enabled", PseudoClass::Enabled),
+            ("input:in-range", PseudoClass::InRange),
+            ("input:out-of-range", PseudoClass::OutOfRange),
+        ] {
+            let selector = Selector::parse(source).unwrap();
+            assert_eq!(selector.parts[0].pseudos[0], expected, "{source}");
+        }
+        let required = Selector::parse("input:required").unwrap();
+        let required_el = el("input", &[("required", "")]);
+        assert!(required.matches(&required_el, &[]));
+        assert!(required.matches_tree(&required_el, &[]));
+        assert!(!required.matches(&el("input", &[]), &[]));
+        let optional = Selector::parse("input:optional").unwrap();
+        assert!(optional.matches(&el("input", &[]), &[]));
+        assert!(!optional.matches(&required_el, &[]));
+        assert!(!Selector::parse("div:optional")
+            .unwrap()
+            .matches(&el("div", &[]), &[]));
+
+        let read_write = Selector::parse("input:read-write").unwrap();
+        let read_only = Selector::parse("input:read-only").unwrap();
+        assert!(read_write.matches(&el("input", &[]), &[]));
+        assert!(read_only.matches(&el("input", &[("readonly", "")]), &[]));
+        assert!(!read_write.matches(&el("input", &[("readonly", "")]), &[]));
+        let editable = el("div", &[("contenteditable", "true")]);
+        let read_write_any = Selector::parse(":read-write").unwrap();
+        assert!(read_write_any.matches(&editable, &[]));
+        assert!(Selector::parse("div:read-only")
+            .unwrap()
+            .matches(&el("div", &[]), &[]));
+
+        let enabled = Selector::parse("button:enabled").unwrap();
+        let disabled = Selector::parse("button:disabled").unwrap();
+        assert!(enabled.matches(&el("button", &[]), &[]));
+        assert!(disabled.matches(&el("button", &[("disabled", "")]), &[]));
+        assert!(!enabled.matches(&el("button", &[("disabled", "")]), &[]));
+
+        let in_range = Selector::parse("input:in-range").unwrap();
+        let out_of_range = Selector::parse("input:out-of-range").unwrap();
+        let ranged = el(
+            "input",
+            &[("type", "number"), ("min", "0"), ("max", "10"), ("value", "5")],
+        );
+        assert!(in_range.matches(&ranged, &[]));
+        assert!(!out_of_range.matches(&ranged, &[]));
+        let high = el(
+            "input",
+            &[("type", "number"), ("min", "0"), ("max", "10"), ("value", "20")],
+        );
+        assert!(out_of_range.matches(&high, &[]));
+        assert!(!in_range.matches(&high, &[]));
+        let unbounded = el("input", &[("type", "number"), ("value", "5")]);
+        assert!(!in_range.matches(&unbounded, &[]));
+        assert!(!out_of_range.matches(&unbounded, &[]));
     }
 }

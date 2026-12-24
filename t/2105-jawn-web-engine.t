@@ -342,6 +342,8 @@ like($doc, qr/A2 form reset breadth started 2026-12-23/,
 	'and the form reset breadth slice');
 like($doc, qr/A2 submission request builder started 2026-12-23/,
 	'and the submission request builder slice');
+like($doc, qr/A2 form state pseudo-classes started 2026-12-23/,
+	'and the form state pseudo-classes slice');
 like($doc, qr/A5 origin storage landed 2026-12-23/,
 	'and records the origin storage slice');
 like($doc, qr/A5 fetch core landed 2026-12-23/,
@@ -487,6 +489,9 @@ like(read_file("$root/docs/engine-a-compatibility.md"),
 	qr/A2 submission request builder started 2026-12-23/,
 	'and its submission request builder slice');
 like(read_file("$root/docs/engine-a-compatibility.md"),
+	qr/A2 form state pseudo-classes started 2026-12-23/,
+	'and its form state pseudo-classes slice');
+like(read_file("$root/docs/engine-a-compatibility.md"),
 	qr/A5 origin storage landed 2026-12-23/,
 	'and records the origin storage slice');
 like(read_file("$root/docs/engine-a-compatibility.md"),
@@ -525,7 +530,7 @@ if (!length $cargo) {
 }
 
 SKIP: {
-	skip 'no cargo toolchain on this machine', 87 unless length $cargo;
+	skip 'no cargo toolchain on this machine', 89 unless length $cargo;
 
 	my $target = tempdir(CLEANUP => 1);
 	local $ENV{'CARGO_TARGET_DIR'} = $target;
@@ -626,6 +631,10 @@ SKIP: {
 		'the form reset breadth test ran');
 	like($out, qr/submission_request_appends_get_queries_and_post_bodies/,
 		'the submission request builder test ran');
+	like($out, qr/parses_and_matches_form_state_pseudo_classes/,
+		'the form state pseudo-class parser test ran');
+	like($out, qr/form_state_pseudo_classes_follow_live_dom/,
+		'the live form state pseudo-class test ran');
 	like($out, qr/storage_and_cookie_host_functions_cross_the_runtime_seam/,
 		'the origin storage tests ran');
 	like($out, qr/profile_persists_cookies_and_local_storage_and_drops_session_state/,

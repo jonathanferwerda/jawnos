@@ -121,6 +121,44 @@ impl SelectorTarget for DomElement {
     fn attribute(&self, name: &str) -> Option<&str> {
         self.attr(name)
     }
+
+    fn is_required(&self) -> bool {
+        matches!(self.tag.as_str(), "input" | "select" | "textarea")
+            && self.attr("required").is_some()
+    }
+
+    fn is_optional(&self) -> bool {
+        matches!(self.tag.as_str(), "input" | "select" | "textarea")
+            && self.attr("required").is_none()
+    }
+
+    fn is_read_write(&self) -> bool {
+        (matches!(self.tag.as_str(), "input" | "textarea")
+            && self.attr("readonly").is_none()
+            && self.attr("disabled").is_none())
+            || self
+                .attr("contenteditable")
+                .map_or(false, |value| !value.eq_ignore_ascii_case("false"))
+    }
+
+    fn is_enabled(&self) -> bool {
+        matches!(
+            self.tag.as_str(),
+            "input" | "button" | "select" | "textarea" | "option" | "optgroup" | "fieldset"
+        ) && self.attr("disabled").is_none()
+    }
+
+    fn range_status(&self) -> Option<bool> {
+        if self.tag != "input" {
+            return None;
+        }
+        let kind = self.attr("type").unwrap_or("text").to_ascii_lowercase();
+        let value = self.attr("value").unwrap_or("").to_string();
+        let checked = self.attr("checked").is_some();
+        crate::forms::control_range_status(&self.tag, &kind, &value, checked, |name| {
+            self.attr(name).map(|value| value.to_string())
+        })
+    }
 }
 
 /// What a node is.
@@ -1440,6 +1478,39 @@ impl SelectorTarget for DomTarget<'_> {
         } else {
             self.dom.control_validity(self.node)
         }
+    }
+
+    fn is_required(&self) -> bool {
+        matches!(
+            self.dom.tag(self.node),
+            Some("input" | "select" | "textarea")
+        ) && self.dom.has_attr(self.node, "required")
+    }
+
+    fn is_optional(&self) -> bool {
+        matches!(
+            self.dom.tag(self.node),
+            Some("input" | "select" | "textarea")
+        ) && !self.dom.has_attr(self.node, "required")
+    }
+
+    fn is_read_write(&self) -> bool {
+        self.dom.is_text_editable(self.node)
+            || self
+                .dom
+                .attr(self.node, "contenteditable")
+                .map_or(false, |value| !value.eq_ignore_ascii_case("false"))
+    }
+
+    fn is_enabled(&self) -> bool {
+        matches!(
+            self.dom.tag(self.node),
+            Some("input" | "button" | "select" | "textarea" | "option" | "optgroup" | "fieldset")
+        ) && !self.dom.is_disabled(self.node)
+    }
+
+    fn range_status(&self) -> Option<bool> {
+        self.dom.range_status(self.node)
     }
 }
 

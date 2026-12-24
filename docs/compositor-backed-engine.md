@@ -1021,6 +1021,15 @@ channel) remain.
   crate's forms test
   (`submission_request_appends_get_queries_and_post_bodies`) and
   `t/2105-jawn-web-engine.t`.
+- **A2 form state pseudo-classes started 2026-12-23:** `src/css.rs` parses
+  and matches `:required`, `:optional`, `:read-only`, `:read-write`,
+  `:enabled`, `:in-range` and `:out-of-range` through `SelectorTarget`; the
+  parsed-tree and live DOM targets resolve them from control tags/attributes,
+  disabled state, `contenteditable`, and `min`/`max` range status shared with
+  validation (`forms::control_range_status`, `Dom::range_status`). Tests: the
+  crate's css/forms tests (`parses_and_matches_form_state_pseudo_classes`,
+  `form_state_pseudo_classes_follow_live_dom`) and
+  `t/2105-jawn-web-engine.t`.
 - **A1 protocol screen platform started 2026-12-23:** the generic Manager
   `UiState` stream route (`GET /manager/ui/state`, `WEBSOCKET
   /manager/ui/stream` in `lib/JawnOS/Controller/manager_ui.pm` +

@@ -1259,6 +1259,19 @@ impl Dom {
             .map(|state| state.valid())
     }
 
+    /// Whether `:in-range`/`:out-of-range` applies to a control: `Some(true)`
+    /// in range, `Some(false)` out of range (or a bad numeric input), `None`
+    /// when it is not a number/range input with a `min`/`max` bound and value.
+    pub fn range_status(&self, control: NodeId) -> Option<bool> {
+        let tag = self.tag(control)?;
+        let kind = self.input_type(control);
+        let value = self.value(control).unwrap_or_default();
+        let checked = self.checked(control);
+        control_range_status(tag, &kind, &value, checked, |name| {
+            self.attr(control, name).map(|value| value.to_string())
+        })
+    }
+
     /// Constraint validation state of a form; a form with no controls is valid.
     pub fn form_validity(&self, form: NodeId) -> Option<bool> {
         if self.tag(form) != Some("form") {
@@ -1990,6 +2003,30 @@ pub(crate) fn control_validity_flags(
         }
     }
     state
+}
+
+/// Whether a control has a range (`min`/`max`) and its value sits within it:
+/// `Some(true)` in range, `Some(false)` out of range, `None` when no range
+/// applies (not a number/range input, no bound, empty or unparseable value).
+pub(crate) fn control_range_status(
+    tag: &str,
+    kind: &str,
+    value: &str,
+    checked: bool,
+    attr: impl Fn(&str) -> Option<String>,
+) -> Option<bool> {
+    if tag != "input" || !matches!(kind, "number" | "range") {
+        return None;
+    }
+    if value.trim().is_empty() || (attr("min").is_none() && attr("max").is_none()) {
+        return None;
+    }
+    let state = control_validity_flags(tag, kind, value, checked, attr);
+    if state.range_underflow || state.range_overflow || state.bad_input {
+        Some(false)
+    } else {
+        Some(true)
+    }
 }
 
 /// Shared constraint validation for a live control or a parsed-tree snapshot.
@@ -3247,5 +3284,55 @@ mod tests {
         let request = empty.to_request("BOUND");
         assert_eq!(request.method, "GET");
         assert_eq!(request.url, "/plain");
+    }
+
+    #[test]
+    fn form_state_pseudo_classes_follow_live_dom() {
+        let mut dom = Dom::parse(
+            "<form id=\"f\">\
+               <input id=\"req\" required>\
+               <input id=\"b\" type=\"number\" min=\"0\" max=\"10\" value=\"5\">\
+               <input id=\"c\" type=\"number\" min=\"0\" max=\"10\" value=\"20\">\
+               <input id=\"ro\" readonly value=\"x\">\
+               <textarea id=\"t\"></textarea>\
+               <div id=\"ed\" contenteditable=\"true\"></div>\
+               <button id=\"btn\">B</button>\
+             </form>",
+        );
+        let req = dom.get_element_by_id("req").unwrap();
+        let b = dom.get_element_by_id("b").unwrap();
+        let c = dom.get_element_by_id("c").unwrap();
+        let ro = dom.get_element_by_id("ro").unwrap();
+        let textarea = dom.get_element_by_id("t").unwrap();
+        let editable = dom.get_element_by_id("ed").unwrap();
+        let button = dom.get_element_by_id("btn").unwrap();
+
+        assert!(dom.matches(req, "input:required"));
+        assert!(!dom.matches(b, "input:required"));
+        assert!(dom.matches(b, "input:optional"));
+        assert_eq!(dom.query_selector("input:required"), Some(req));
+        assert!(dom.matches(textarea, "textarea:optional"));
+
+        assert!(dom.matches(b, ":in-range"));
+        assert!(dom.matches(c, ":out-of-range"));
+        assert!(!dom.matches(c, ":in-range"));
+        assert!(!dom.matches(req, ":in-range"));
+        dom.set_value(c, "3");
+        assert!(dom.matches(c, ":in-range"));
+        assert!(!dom.matches(c, ":out-of-range"));
+
+        assert!(dom.matches(req, ":read-write"));
+        assert!(dom.matches(textarea, ":read-write"));
+        assert!(dom.matches(editable, ":read-write"));
+        assert!(dom.matches(ro, ":read-only"));
+        assert!(!dom.matches(ro, ":read-write"));
+
+        assert!(dom.matches(button, ":enabled"));
+        assert!(!dom.matches(button, ":disabled"));
+        dom.set_attribute(button, "disabled", "").unwrap();
+        assert!(dom.matches(button, ":disabled"));
+        assert!(!dom.matches(button, ":enabled"));
+        assert!(!dom.matches(button, ":read-write"));
+        assert!(dom.matches(button, ":read-only"));
     }
 }
