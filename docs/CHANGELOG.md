@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-24
 
+- v0.1.7074 - office: document history and conflict review in the window
 - v0.1.7073 - claim board: message priority and unread high-priority piggyback
 - v0.1.7072 - engine: jawn-web A4.1 ES module loader and inline handlers
 - v0.1.7071 - office: templates - save a document as a template and create from one

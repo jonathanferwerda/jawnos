@@ -123,6 +123,7 @@ sub _revision_from_row {
 	my %rev = %{ $row };
 	$rev{'model'} = _decode_model($rev{'model'});
 	$rev{'version'} = 0 + ($rev{'version'} // 0);
+	$rev{'conflict'} = (($rev{'summary'} // '') =~ /^conflict/i) ? 1 : 0;
 	return \%rev;
 }
 

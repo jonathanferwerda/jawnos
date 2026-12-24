@@ -142,6 +142,132 @@ $(document).on('click', '.office_template_row', function() {
 	});
 });
 
+// Document history and conflict review: the open document's stored revisions
+// (including conflict copies), with Restore for an older or conflict one.
+function officeHistoryCurrentDoc() {
+	if (typeof officeTemplateCurrentDoc === 'function') { return officeTemplateCurrentDoc(); }
+	return null;
+}
+
+function officeHistoryPaint(response, doc, win) {
+	var box = officePick('#office_history_panel');
+	if (!box.length) { return; }
+	box.empty();
+	var revisions = response && Array.isArray(response.revisions) ? response.revisions : [];
+	var head = response && response.document ? Number(response.document.version) || 0 : 0;
+	var kind = (response && response.document && response.document.kind) || (doc && doc.kind) || '';
+	var uuid = (response && response.document && response.document.uuid) || (doc && doc.uuid) || '';
+	box.append($('<div>', { 'class': 'office_templates_head', text: jawnosT('Document history') }));
+	if (!revisions.length) {
+		box.append($('<div>', { 'class': 'office_search_empty', text: jawnosT('No revisions yet.') }));
+		box.removeAttr('hidden');
+		officeWindowBind(win);
+		return;
+	}
+	revisions.forEach(function(rev) {
+		if (!rev) { return; }
+		var conflict = !!(rev.conflict || /^conflict/i.test(String(rev.summary || '')));
+		var version = Number(rev.version) || 0;
+		var row = $('<div>', { 'class': 'office_history_row' + (conflict ? ' office_history_conflict' : '') });
+		row.append($('<strong>', {
+			text: 'v' + version + ' \u00b7 ' + (rev.summary || '')
+		}));
+		var when = '';
+		if (rev.timestamp !== undefined && rev.timestamp !== null && rev.timestamp !== '') {
+			try { when = new Date(Number(rev.timestamp)).toLocaleString(); } catch (e) { when = ''; }
+		}
+		row.append($('<span>', {
+			text: (conflict ? jawnosT('Conflict copy') + ' \u00b7 ' : '') + when
+		}));
+		var restore = $('<button>', {
+			type: 'button',
+			'class': 'office_history_restore hover',
+			'data-uuid': uuid,
+			'data-kind': kind,
+			'data-version': String(version),
+			'data-head': String(head),
+			text: jawnosT('Restore')
+		});
+		if (!conflict && version === head) { restore.prop('disabled', true); }
+		row.append(restore);
+		box.append(row);
+	});
+	box.removeAttr('hidden');
+	officeWindowBind(win);
+}
+
+function officeHistoryOpen(win) {
+	var w = officeWindowBind(win);
+	var box = officePick('#office_history_panel');
+	if (box.length && !box.attr('hidden')) {
+		box.empty().attr('hidden', 'hidden');
+		return;
+	}
+	var doc = officeHistoryCurrentDoc();
+	if (!doc) {
+		officeStatus(jawnosT('Open a house document first.'), true, w);
+		return;
+	}
+	$.ajax({
+		url: '/manager/office_app/document',
+		type: 'GET',
+		dataType: 'json',
+		data: { uuid: doc.uuid },
+		success: function(response) {
+			officeWindowBind(w);
+			if (!response || (response.status && response.status !== 'ok')) {
+				officeStatus((response && response.error) || jawnosT('The document history could not be read.'), true, w);
+				return;
+			}
+			officeHistoryPaint(response, doc, w);
+		},
+		error: function(xhr) {
+			officeStatus((xhr && xhr.responseJSON && xhr.responseJSON.error) || jawnosT('The document history could not be read.'), true, w);
+		}
+	});
+}
+
+$(document).on('click', '#office_document_history', function() {
+	officeHistoryOpen(this);
+});
+
+$(document).on('click', '.office_history_restore', function() {
+	var win = officeWindowBind(this);
+	var uuid = String($(this).attr('data-uuid') || '');
+	var kind = String($(this).attr('data-kind') || '');
+	var version = String($(this).attr('data-version') || '');
+	var head = String($(this).attr('data-head') || '');
+	if (!uuid || !version || !head) { return; }
+	jawnosConfirm(jawnosT('Restore this revision as the current version? The current version stays in history.'), function() {
+		$.ajax({
+			url: '/manager/office_app/restore',
+			type: 'POST',
+			dataType: 'json',
+			data: { uuid: uuid, version: version, expected_version: head },
+			success: function(response) {
+				officeWindowBind(win);
+				if (response && response.status === 'ok') {
+					officePick('#office_history_panel').empty().attr('hidden', 'hidden');
+					officeStatus(jawnosT('Restored the revision.'), false, win);
+					if (typeof officeSavedPopulate == 'function') { officeSavedPopulate(win); }
+					if (typeof officeOpenHouseDocument == 'function') {
+						officeOpenHouseDocument(uuid, kind, win);
+					}
+				}
+				else if (response && response.status === 'conflict') {
+					officeStatus(response.error || jawnosT('The document changed; reload it before restoring.'), true, win);
+				}
+				else {
+					officeStatus((response && response.error) || jawnosT('The revision could not be restored.'), true, win);
+				}
+			},
+			error: function(xhr) {
+				officeStatus((xhr && xhr.responseJSON && xhr.responseJSON.error) || jawnosT('The revision could not be restored.'), true, win);
+			}
+		});
+	});
+});
+
 // How many revisions each document keeps. The store bounds it to 5-500; a bad
 // value is refused and the field is put back where it was.
 $(document).on('change', '#office_retention', function() {

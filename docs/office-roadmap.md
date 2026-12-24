@@ -707,7 +707,8 @@ through a server-chosen path and temp file, sealed with `seal_file` and the sess
 - `.docx` import and export under the fidelity contract.
 - Paragraph styles, inline runs, lists, tables, images, links, page setup, headers/footers.
 - **Edit a copy** from an appointment attachment; **Replace attachment** as a confirmed action.
-- Revisions and the import/export report in the window.
+- Revisions and the import/export report in the window. *(Revisions listed with conflict copies and
+  Restore in the ribbon History panel; the import/export report stays on the status line.)*
 
 **Done when:** a real Word fixture imports, edits and exports; the exported file opens in Word and
 LibreOffice; every preserved feature survives; every dropped feature is named in the report.
@@ -828,10 +829,11 @@ PDF.js, no network) on desktop and phone; a marked-up PDF saves a second copy wi
 form values, original byte-identical (Phase 1, pinned in `t/office-phase1.t`); and presentation
 mode runs full-screen. **Phase 4 is complete.** Phase 3's Replace attachment and
 asset-backed image uploads are in the tree; remaining named work lives in Phase 5
-(sync/conflict review, asset GC and Guide actions' live behaviour). Document search, templates and
-revision retention are in: the Office ribbon searches house documents by title and text, the Files
-panel lists templates and saves the open document as one, and the Office window keeps 5–500
-revisions per document (default 50).
+(remote reads, asset GC and Guide actions' live behaviour). Document search, templates, revision
+retention and document history with conflict review are in: the Office ribbon searches house
+documents by title and text and lists stored revisions (conflict copies marked, Restore brings one
+back), the Files panel lists templates and saves the open document as one, and the Office window
+keeps 5–500 revisions per document (default 50).
 
 **Done when:** a `.pptx` fixture round-trips under the contract; a PDF pages offline on desktop and
 phone; a marked-up PDF saves a second copy with the marks and form values, and the original is
@@ -841,7 +843,11 @@ close-out note above.)*
 ### Phase 5 — Trust, privacy, sync and the agent
 
 - Private and sealed documents; padlock behaviour; sealed exports.
-- Sync and remote reads; conflict review in the window.
+- Sync and remote reads; conflict review in the window. *(Conflict review landed: History in the
+  Office ribbon reads `GET /manager/office_app/document`, lists every stored revision, marks a
+  conflict copy (`office_revision_list` carries `conflict => 1`), and Restore posts
+  `/manager/office_app/restore` to bring an older or conflict revision back as a new head while the
+  current version stays in history. Remote reads remain.)*
 - Search across documents and their text; templates. *(Search landed: `office_document_search` in
   `JawnOS::Office::Store` matches title and model text, `GET /manager/office_app/search`
   serves it, and the ribbon's **Search documents** field opens a result in the window; a private

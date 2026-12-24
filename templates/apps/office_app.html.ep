@@ -66,6 +66,13 @@
 	#office .office_search_row { text-align: left; border: 1px solid var(--line); background: var(--panel-2, var(--panel)); color: var(--ink); border-radius: 6px; padding: 6px 8px; font: inherit; cursor: var(--jawnos-cursor-pointer, pointer); }
 	#office .office_search_row:hover { border-color: var(--accent, #3b7ddd); }
 	#office .office_search_row span { display: block; font-size: 11px; opacity: .72; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+	#office #office_history_panel { position: absolute; top: 52px; right: 12px; z-index: 72; width: min(420px, 92vw); max-height: 64%; overflow: auto; display: flex; flex-direction: column; gap: 5px; padding: 8px; background: var(--panel); border: 1px solid var(--line); border-radius: calc(var(--jawnos-corner, 12px) * .6); box-shadow: 0 6px 22px rgba(0,0,0,.28); }
+	#office #office_history_panel[hidden] { display: none; }
+	#office .office_history_row { display: flex; flex-direction: column; gap: 3px; border: 1px solid var(--line); background: var(--panel-2, var(--panel)); border-radius: 6px; padding: 6px 8px; font-size: 12px; }
+	#office .office_history_row.office_history_conflict { border-color: var(--danger, #b3261e); }
+	#office .office_history_row span { font-size: 11px; opacity: .72; }
+	#office .office_history_restore { align-self: flex-start; border: 1px solid var(--line); background: var(--panel); color: var(--ink); border-radius: 5px; padding: 2px 8px; font: inherit; font-size: 11px; cursor: var(--jawnos-cursor-pointer, pointer); }
+	#office .office_history_restore:hover { border-color: var(--accent, #3b7ddd); }
 	#office .office_search_empty { font-size: 12px; opacity: .72; padding: 4px; }
 	#office #office_slides_mount { display: flex; flex-direction: column; height: 100%; min-height: 0; box-sizing: border-box; }
 	#office .office_slides_toolbar { position: sticky; top: 0; z-index: 5; display: flex; gap: 4px; flex-wrap: wrap; align-items: center; padding: 4px; background: var(--panel); border-bottom: 1px solid var(--line); flex: 0 0 auto; }
@@ -340,6 +347,7 @@
 		</select>
 		<input id="office_search" class="office_search hover" type="search" placeholder="<%= &subs::ui('Search documents') %>" aria-label="<%= &subs::ui('Search documents') %>" hint="<%= &subs::ui('Search house documents by title and text') %>">
 		<button id="office_save" class="hover" hint="<%= &subs::ui('Save') %>"><img class="office_ribbon_icon" src="<%= &subs::icon_for('/images/decipherable/diskette.png') %>" alt=""><%= &subs::ui('Save') %></button>
+		<button id="office_document_history" class="hover" hint="<%= &subs::ui('Document history and conflict copies') %>"><img class="office_ribbon_icon" src="<%= &subs::icon_for('/images/decipherable/list.png') %>" alt=""><%= &subs::ui('History') %></button>
 		<button id="office_files_toggle" class="hover office_files_toggle" hint="<%= &subs::ui('Files') %>" aria-expanded="false"><img class="office_ribbon_icon" src="<%= &subs::icon_for('/images/decipherable/folder.png') %>" alt=""><%= &subs::ui('Files') %></button>
 		<button id="office_privacy" class="hover" hint="<%= &subs::ui('Make private') %>"><img class="office_ribbon_icon" src="<%= &subs::icon_for('/images/decipherable/padlock.png') %>" alt=""><%= &subs::ui('Private') %></button>
 		<button id="office_replace" class="hover" hint="<%= &subs::ui('Replace attachment') %>"><img class="office_ribbon_icon" src="<%= &subs::icon_for('/images/decipherable/attach.png') %>" alt=""><%= &subs::ui('Replace') %></button>
@@ -352,6 +360,7 @@
 		<p class="office_error"><%= &subs::ui($error) %></p>
 	<% } %>
 	<div id="office_search_results" hidden></div>
+	<div id="office_history_panel" hidden></div>
 	<div class="office_body">
 		<div class="office_main">
 			<div class="office_selected">
