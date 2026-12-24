@@ -2575,3 +2575,50 @@ in-flight `scripts.rs`/`timers.rs`/`policy.rs`/`dom_bindings.rs` hunks.
   scan ("unterminated string" at shim load); that lexer/regex slice is the next
   A4.6 increment before the headless `run_page` timer reproduction goes green.
   SpiderMonkey remains the mature real-page backend.
+
+- **A4.6 jawnjs template literals landed 2026-12-24:** the lexer scans backtick
+  templates with `${...}` interpolation (nested braces, strings, nested
+  templates and comments skipped to the matching `}`), the parser stores
+  `Expr::Template` segments and parses each interpolation as an expression, and
+  the runtime evaluates them by concatenation with string coercion. Unit test
+  `template_literals_interpolate_and_nest`; `t/2122-jawnjs-template.t`.
+- **A4.6 jawnjs regex literals and RegExp landed 2026-12-24:** the lexer
+  disambiguates `/` (division after a value, regex literal elsewhere) and scans
+  `/pattern/flags`; the parser adds `Expr::Regex`; new dependency-free
+  `src/regex.rs` compiles and matches the house subset (literals, `.`, character
+  classes/ranges, `\d \w \s`, groups/alternation, greedy/lazy quantifiers,
+  anchors, `g i m s`) with a bounded backtracking matcher; the runtime adds
+  `ObjKind::RegExp`, the `RegExp` constructor, `.test`/`.exec`,
+  `source`/`flags`/`global`/`ignoreCase`/`multiline`, and `String.replace` for
+  string or regexp searches, `$&`/`$1`/`$$` expansion and callbacks. Tests: the
+  `regex` unit tests, `regex_literals_match_and_replace` and
+  `t/2123-jawnjs-regex.t`.
+- **A4.6 jawnjs object-literal accessors, method shorthand and `this` landed
+  2026-12-24:** the parser accepts `get name() {}`, `set name(v) {}` and
+  `name(params) {}` in object literals (while `{ get: 1 }` and a method named
+  `get` still parse as ordinary members); the AST carries `ObjectEntry`
+  properties/getters/setters; the runtime installs accessors and binds `this` to
+  the call receiver (top-level `this` is the global object). Tests:
+  `object_literal_accessors_methods_and_this_binding` and
+  `t/2124-jawnjs-accessors.t`.
+- **A4.6 jawnjs shim built-ins and operators landed 2026-12-24:** globals
+  `String`, `Number`, `Math` (`floor`/`ceil`/`round`/`abs`/`max`/`min`),
+  `isFinite`, `isNaN`; `Function.prototype.call`/`apply` linked as every
+  function's internal prototype and `Array.prototype.join/push/slice/indexOf`
+  for the `.call` idiom; Array `slice`/`splice`/`shift`/`unshift`,
+  `Array.isArray`; String `split`/`trim`; an `arguments` binding in user
+  functions; `in`/`instanceof` and bitwise/shift operators; `typeof` reports
+  `function`. Tests: `string_number_math_and_array_builtins` and
+  `t/2125-jawnjs-builtins.t`.
+- **A4.6 jawnjs `Map` and `Set` landed 2026-12-24:** `ObjKind::Map`/`Set` with
+  the `Map`/`Set` constructors (`new Map()` and iterable entries) and
+  `size`/`set`/`get`/`has`/`delete`/`clear`/`keys`/`values`/`entries`/`forEach`
+  (Set: `add`/`has`/`delete`/`clear`/`values`/`forEach`); object keys compare by
+  identity. Test: `map_and_set_builtins` and `t/2126-jawnjs-map-set.t`.
+- **A4.6 shim parse check landed 2026-12-24:** `tests/a47_jawnjs_wiring.rs` now
+  parses all 23 house shim scripts through the `jawnjs` parser (the whole
+  `DOM_SHIM_JS` plus timers/XHR/WebSocket/fetch/storage/media/... shims),
+  closing the "regex/template literals at shim load" blocker the prototype/setter
+  bullet named. SpiderMonkey stays the default real-page backend and `jawnjs`
+  stays opt-in; running the shims under the host pump (not just parsing them)
+  is the next A4.6 increment.

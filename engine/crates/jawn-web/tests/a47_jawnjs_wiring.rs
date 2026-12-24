@@ -85,3 +85,42 @@ fn unavailable_and_unknown_backends_degrade_cleanly() {
     // embedded VM when present, else jawnjs, else none.
     assert!(select_runtime(Some("auto")).is_ok());
 }
+
+/// A4.6: every house shim script parses through the `jawnjs` parser. This is
+/// the regression guard for the lexer/parser slices (regex and template
+/// literals, object accessor/method syntax, shift/bitwise operators).
+#[test]
+fn jawnjs_parses_every_house_shim() {
+    let cases: &[(&str, &str)] = &[
+        ("DOM_SHIM_JS", jawn_web::DOM_SHIM_JS),
+        ("TIMER_SHIM_JS", jawn_web::TIMER_SHIM_JS),
+        ("XHR_SHIM_JS", jawn_web::XHR_SHIM_JS),
+        ("WEBSOCKET_SHIM_JS", jawn_web::WEBSOCKET_SHIM_JS),
+        ("FETCH_SHIM_JS", jawn_web::FETCH_SHIM_JS),
+        ("STORAGE_SHIM_JS", jawn_web::STORAGE_SHIM_JS),
+        ("MICROTASK_SHIM_JS", jawn_web::MICROTASK_SHIM_JS),
+        ("INTEGRITY_JS", jawn_web::INTEGRITY_JS),
+        ("LIFECYCLE_JS", jawn_web::LIFECYCLE_JS),
+        ("JAWNOS_HISTORY_SHIM_JS", jawn_web::JAWNOS_HISTORY_SHIM_JS),
+        ("JAWNOS_URL_SHIM_JS", jawn_web::JAWNOS_URL_SHIM_JS),
+        ("JAWNOS_CLIPBOARD_SHIM_JS", jawn_web::JAWNOS_CLIPBOARD_SHIM_JS),
+        ("JAWNOS_WEB_AUDIO_SHIM_JS", jawn_web::JAWNOS_WEB_AUDIO_SHIM_JS),
+        ("JAWNOS_CANVAS_SHIM_JS", jawn_web::JAWNOS_CANVAS_SHIM_JS),
+        ("JAWNOS_CACHES_SHIM_JS", jawn_web::JAWNOS_CACHES_SHIM_JS),
+        ("JAWNOS_MEDIA_SHIM_JS", jawn_web::JAWNOS_MEDIA_SHIM_JS),
+        ("JAWNOS_RTC_SHIM_JS", jawn_web::JAWNOS_RTC_SHIM_JS),
+        ("JAWNOS_WEBAUTHN_SHIM_JS", jawn_web::JAWNOS_WEBAUTHN_SHIM_JS),
+        ("NAVIGATOR_CREDENTIALS_SHIM_JS", jawn_web::NAVIGATOR_CREDENTIALS_SHIM_JS),
+        ("TRUST_SHIM_JS", jawn_web::TRUST_SHIM_JS),
+        ("SERVICE_WORKER_SHIM_JS", jawn_web::SERVICE_WORKER_SHIM_JS),
+        ("INDEXEDDB_SHIM_JS", jawn_web::INDEXEDDB_SHIM_JS),
+        ("ROUTE_SHIM_JS", jawn_web::ROUTE_SHIM_JS),
+    ];
+    let mut failed = Vec::new();
+    for (name, source) in cases {
+        if let Err(error) = jawnjs::parse(source) {
+            failed.push(format!("{name}: {}", error.message));
+        }
+    }
+    assert!(failed.is_empty(), "shims that failed to parse: {failed:#?}");
+}

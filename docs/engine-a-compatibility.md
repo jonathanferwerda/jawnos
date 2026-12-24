@@ -837,3 +837,32 @@ stylesheet snapshot refreshed with the cascade; `dom_bindings.rs` registers the
 `__jawn_dom_bounding_rect`/`__jawn_dom_client_metrics`/`__jawn_dom_computed_style`/
 `__jawn_dom_viewport` host functions and shim properties. Tests:
 `tests/a4_layout_api.rs` and `t/2105-jawn-web-engine.t`.
+
+## 11. A4.6 jawnjs shim-parity increments landed 2026-12-24
+
+Five A4.6 `jawnjs` slices advance the own runtime from stopping at
+`Object.defineProperty` to parsing every house shim (`cargo test -p jawnjs`, 21
+tests, and the feature-gated `a47_jawnjs_wiring` shim-parse test):
+
+- **Template literals:** lexer/parser/runtime `` `...${expr}...` `` with nested
+  template and brace handling (`t/2122-jawnjs-template.t`).
+- **Regex literals and RegExp:** `/pattern/flags` lexing with division
+  disambiguation, dependency-free `engine/crates/jawnjs/src/regex.rs` matcher,
+  `ObjKind::RegExp`, the `RegExp` constructor, `.test`/`.exec`, and
+  `String.replace` (string/regexp, `$&`/`$n`, callbacks)
+  (`t/2123-jawnjs-regex.t`).
+- **Object-literal accessors/methods and `this`:** `get`/`set` accessors, method
+  shorthand, receiver-bound `this` (`t/2124-jawnjs-accessors.t`).
+- **Shim built-ins and operators:** `String`/`Number`/`Math`/`isFinite`/
+  `isNaN`, `Function.prototype.call`/`apply`, `Array.prototype`,
+  `Array.isArray`, Array `slice`/`splice`/`shift`/`unshift`, String
+  `split`/`trim`, `arguments`, `in`/`instanceof`, bitwise/shift operators and
+  `typeof` for functions (`t/2125-jawnjs-builtins.t`).
+- **Map/Set:** constructors, `size`, `set`/`get`/`has`/`delete`/`clear`,
+  `keys`/`values`/`entries`/`forEach` for Map and `add`/`has`/`delete`/`clear`/
+  `values`/`forEach` for Set (`t/2126-jawnjs-map-set.t`).
+
+`engine/crates/jawn-web/tests/a47_jawnjs_wiring.rs` now asserts that all 23
+house shim scripts parse through `jawnjs`. SpiderMonkey stays the default
+real-page backend; `jawnjs` remains opt-in and the next A4.6 work is running
+(rather than merely parsing) the shim set under the host pump.

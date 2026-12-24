@@ -14,6 +14,7 @@ use std::rc::Rc;
 use crate::ast::*;
 use crate::lexer::{tokenize, Kw, Tok};
 use crate::parser::parse;
+use crate::regex::Regex;
 use crate::JsError;
 
 /// A JavaScript value crossing the host ABI.
@@ -65,6 +66,9 @@ pub enum ObjKind {
     Function { f: Func, name: Option<String> },
     Error,
     Promise(PromiseState),
+    RegExp(Regex),
+    Map(Vec<(Value, Value)>),
+    Set(Vec<Value>),
     Global,
 }
 
@@ -119,6 +123,9 @@ pub struct Runtime {
     heap: Vec<RefCell<ObjectData>>,
     global_env: Rc<RefCell<Env>>,
     global_obj: ObjId,
+    /// Shared `Function.prototype` (carries `call`/`apply`) linked as the
+    /// internal prototype of every function object.
+    function_proto: ObjId,
     jobs: VecDeque<(Value, Value)>,
     steps: u64,
     max_steps: u64,
@@ -144,6 +151,7 @@ impl Runtime {
             heap: Vec::new(),
             global_env,
             global_obj: ObjId(0),
+            function_proto: ObjId(usize::MAX),
             jobs: VecDeque::new(),
             steps: 0,
             max_steps: DEFAULT_MAX_STEPS,
@@ -153,10 +161,25 @@ impl Runtime {
         };
         let global = rt.alloc(ObjKind::Global);
         rt.global_obj = global;
+        rt.global_env
+            .borrow_mut()
+            .vars
+            .insert("this".to_string(), Value::Obj(global));
         rt.set_prop(global, "globalThis", Value::Obj(global));
         rt.set_prop(global, "undefined", Value::Undefined);
         rt.set_prop(global, "NaN", Value::Num(f64::NAN));
         rt.set_prop(global, "Infinity", Value::Num(f64::INFINITY));
+
+        // Function.prototype carries `call`/`apply`; every function object
+        // links to it as its internal prototype (see `alloc`).
+        let function_proto = rt.alloc(ObjKind::Object);
+        rt.function_proto = function_proto;
+        let function_call = rt.native_function(Some("call"), function_call_native);
+        let function_apply = rt.native_function(Some("apply"), function_apply_native);
+        rt.set_prop(function_proto, "call", Value::Obj(function_call));
+        rt.set_prop(function_proto, "apply", Value::Obj(function_apply));
+        let function_ctor = rt.native_function(Some("Function"), function_constructor);
+        rt.set_prop(function_ctor, "prototype", Value::Obj(function_proto));
 
         let object_ctor = rt.native_function(Some("Object"), object_constructor);
         let define_property = rt.native_function(Some("defineProperty"), object_define_property);
@@ -174,7 +197,39 @@ impl Runtime {
         rt.set_prop(object_ctor, "getOwnPropertyDescriptor", Value::Obj(descriptor));
         rt.set_prop(object_ctor, "freeze", Value::Obj(freeze));
         let array_ctor = rt.native_function(Some("Array"), array_constructor);
+        let array_is_array = rt.native_function(Some("isArray"), array_is_array);
+        rt.set_prop(array_ctor, "isArray", Value::Obj(array_is_array));
+        let array_proto = rt.alloc(ObjKind::Object);
+        let array_join = rt.native_function(Some("join"), array_proto_join);
+        let array_push = rt.native_function(Some("push"), array_proto_push);
+        let array_slice = rt.native_function(Some("slice"), array_proto_slice);
+        let array_indexof = rt.native_function(Some("indexOf"), array_proto_indexof);
+        rt.set_prop(array_proto, "join", Value::Obj(array_join));
+        rt.set_prop(array_proto, "push", Value::Obj(array_push));
+        rt.set_prop(array_proto, "slice", Value::Obj(array_slice));
+        rt.set_prop(array_proto, "indexOf", Value::Obj(array_indexof));
+        rt.set_prop(array_ctor, "prototype", Value::Obj(array_proto));
         let error_ctor = rt.native_function(Some("Error"), error_constructor);
+        let regexp_ctor = rt.native_function(Some("RegExp"), regexp_constructor);
+        let map_ctor = rt.native_function(Some("Map"), map_constructor);
+        let set_ctor = rt.native_function(Some("Set"), set_constructor);
+        let string_ctor = rt.native_function(Some("String"), string_constructor);
+        let number_ctor = rt.native_function(Some("Number"), number_constructor);
+        let math = rt.alloc(ObjKind::Object);
+        let floor_fn = rt.native_function(Some("floor"), math_floor);
+        let ceil_fn = rt.native_function(Some("ceil"), math_ceil);
+        let round_fn = rt.native_function(Some("round"), math_round);
+        let abs_fn = rt.native_function(Some("abs"), math_abs);
+        let max_fn = rt.native_function(Some("max"), math_max);
+        let min_fn = rt.native_function(Some("min"), math_min);
+        rt.set_prop(math, "floor", Value::Obj(floor_fn));
+        rt.set_prop(math, "ceil", Value::Obj(ceil_fn));
+        rt.set_prop(math, "round", Value::Obj(round_fn));
+        rt.set_prop(math, "abs", Value::Obj(abs_fn));
+        rt.set_prop(math, "max", Value::Obj(max_fn));
+        rt.set_prop(math, "min", Value::Obj(min_fn));
+        let is_finite = rt.native_function(Some("isFinite"), is_finite);
+        let is_nan = rt.native_function(Some("isNaN"), is_nan);
         let promise_ctor = rt.alloc(ObjKind::Object);
         let resolve = rt.native_function(Some("resolve"), promise_resolve);
         let reject = rt.native_function(Some("reject"), promise_reject);
@@ -191,7 +246,16 @@ impl Runtime {
 
         rt.set_prop(global, "Object", Value::Obj(object_ctor));
         rt.set_prop(global, "Array", Value::Obj(array_ctor));
+        rt.set_prop(global, "Function", Value::Obj(function_ctor));
+        rt.set_prop(global, "String", Value::Obj(string_ctor));
+        rt.set_prop(global, "Number", Value::Obj(number_ctor));
+        rt.set_prop(global, "Math", Value::Obj(math));
+        rt.set_prop(global, "isFinite", Value::Obj(is_finite));
+        rt.set_prop(global, "isNaN", Value::Obj(is_nan));
         rt.set_prop(global, "Error", Value::Obj(error_ctor));
+        rt.set_prop(global, "RegExp", Value::Obj(regexp_ctor));
+        rt.set_prop(global, "Map", Value::Obj(map_ctor));
+        rt.set_prop(global, "Set", Value::Obj(set_ctor));
         rt.set_prop(global, "Promise", Value::Obj(promise_ctor));
         rt.set_prop(global, "console", Value::Obj(console));
         rt.set_prop(global, "JSON", Value::Obj(json));
@@ -236,6 +300,8 @@ impl Runtime {
     // ----- heap ---------------------------------------------------------
 
     fn alloc(&mut self, kind: ObjKind) -> ObjId {
+        let link_to_function = matches!(&kind, ObjKind::Function { .. })
+            && self.function_proto.0 != usize::MAX;
         let id = ObjId(self.heap.len());
         self.heap.push(RefCell::new(ObjectData {
             kind,
@@ -243,7 +309,35 @@ impl Runtime {
             accessors: BTreeMap::new(),
             prototype: None,
         }));
+        if link_to_function {
+            self.heap[id.0].borrow_mut().prototype = Some(self.function_proto);
+        }
         id
+    }
+
+    fn has_property(&self, id: ObjId, key: &str) -> bool {
+        let mut current = Some(id);
+        while let Some(cid) = current {
+            let next = {
+                let object = self.heap[cid.0].borrow();
+                if object.props.contains_key(key) || object.accessors.contains_key(key) {
+                    return true;
+                }
+                if let ObjKind::Array(elements) = &object.kind {
+                    if key == "length"
+                        || key
+                            .parse::<usize>()
+                            .map(|i| i < elements.len())
+                            .unwrap_or(false)
+                    {
+                        return true;
+                    }
+                }
+                object.prototype
+            };
+            current = next;
+        }
+        false
     }
 
     fn native_function<F>(
@@ -291,6 +385,18 @@ impl Runtime {
                 }
                 object.props.get(key).cloned().unwrap_or(Value::Undefined)
             }
+            ObjKind::Map(entries) => {
+                if key == "size" {
+                    return Value::Num(entries.len() as f64);
+                }
+                object.props.get(key).cloned().unwrap_or(Value::Undefined)
+            }
+            ObjKind::Set(items) => {
+                if key == "size" {
+                    return Value::Num(items.len() as f64);
+                }
+                object.props.get(key).cloned().unwrap_or(Value::Undefined)
+            }
             _ => object.props.get(key).cloned().unwrap_or(Value::Undefined),
         }
     }
@@ -303,6 +409,9 @@ impl Runtime {
             ObjKind::Function { .. } => "function",
             ObjKind::Error => "error",
             ObjKind::Promise(_) => "promise",
+            ObjKind::RegExp(_) => "regexp",
+            ObjKind::Map(_) => "map",
+            ObjKind::Set(_) => "set",
             ObjKind::Global => "global",
         }
     }
@@ -636,8 +745,30 @@ impl Runtime {
                 Lit::Bool(b) => Value::Bool(*b),
                 Lit::Null => Value::Null,
             }),
+            Expr::Template(parts) => {
+                let mut out = String::new();
+                for part in parts {
+                    match part {
+                        TemplatePart::Str(text) => out.push_str(text),
+                        TemplatePart::Expr(expr) => {
+                            let value = self.eval_expr(expr, env)?;
+                            out.push_str(&to_string_value(&value));
+                        }
+                    }
+                }
+                Ok(Value::Str(out))
+            }
+            Expr::Regex { pattern, flags } => {
+                match Regex::compile(pattern, flags) {
+                    Ok(regex) => {
+                        let id = self.alloc_regexp(regex);
+                        Ok(Value::Obj(id))
+                    }
+                    Err(message) => Err(Signal::Throw(self.error_value("SyntaxError", &message))),
+                }
+            }
             Expr::Ident(name) => Ok(self.lookup_ident(env, name)),
-            Expr::This => Ok(Value::Obj(self.global_obj)),
+            Expr::This => Ok(self.lookup_ident(env, "this")),
             Expr::Array(items) => {
                 let mut values = Vec::with_capacity(items.len());
                 for item in items {
@@ -648,9 +779,33 @@ impl Runtime {
             }
             Expr::Object(entries) => {
                 let id = self.alloc(ObjKind::Object);
-                for (key, value_expr) in entries {
-                    let value = self.eval_expr(value_expr, env)?;
-                    self.set_prop(id, key, value);
+                for entry in entries {
+                    match entry {
+                        ObjectEntry::Property(key, value_expr) => {
+                            let value = self.eval_expr(value_expr, env)?;
+                            self.set_prop(id, key, value);
+                        }
+                        ObjectEntry::Getter(key, function_expr) => {
+                            if let Value::Obj(fid) = self.eval_expr(function_expr, env)? {
+                                self.heap[id.0]
+                                    .borrow_mut()
+                                    .accessors
+                                    .entry(key.clone())
+                                    .or_default()
+                                    .get = Some(fid);
+                            }
+                        }
+                        ObjectEntry::Setter(key, function_expr) => {
+                            if let Value::Obj(fid) = self.eval_expr(function_expr, env)? {
+                                self.heap[id.0]
+                                    .borrow_mut()
+                                    .accessors
+                                    .entry(key.clone())
+                                    .or_default()
+                                    .set = Some(fid);
+                            }
+                        }
+                    }
                 }
                 Ok(Value::Obj(id))
             }
@@ -803,6 +958,20 @@ impl Runtime {
                                 object.props.get(key).cloned()
                             }
                         }
+                        ObjKind::Map(entries) => {
+                            if key == "size" {
+                                Some(Value::Num(entries.len() as f64))
+                            } else {
+                                object.props.get(key).cloned()
+                            }
+                        }
+                        ObjKind::Set(items) => {
+                            if key == "size" {
+                                Some(Value::Num(items.len() as f64))
+                            } else {
+                                object.props.get(key).cloned()
+                            }
+                        }
                         _ => object.props.get(key).cloned(),
                     }
                 };
@@ -922,7 +1091,12 @@ impl Runtime {
                         return Ok(Value::Str("undefined".to_string()));
                     }
                 }
-                Ok(Value::Str(type_of(&value).to_string()))
+                let kind = if self.is_function(&value) {
+                    "function"
+                } else {
+                    type_of(&value)
+                };
+                Ok(Value::Str(kind.to_string()))
             }
         }
     }
@@ -944,6 +1118,50 @@ impl Runtime {
             BinOp::StrictEq => Ok(Value::Bool(strict_eq(&l, &r))),
             BinOp::StrictNe => Ok(Value::Bool(!strict_eq(&l, &r))),
             BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge => compare_values(op, l, r),
+            BinOp::BitAnd => Ok(Value::Num((to_int32(&l) & to_int32(&r)) as f64)),
+            BinOp::BitOr => Ok(Value::Num((to_int32(&l) | to_int32(&r)) as f64)),
+            BinOp::BitXor => Ok(Value::Num((to_int32(&l) ^ to_int32(&r)) as f64)),
+            BinOp::Shl => Ok(Value::Num(
+                (to_int32(&l).wrapping_shl(to_uint32(&r) & 31)) as f64,
+            )),
+            BinOp::Shr => Ok(Value::Num(
+                (to_int32(&l).wrapping_shr(to_uint32(&r) & 31)) as f64,
+            )),
+            BinOp::UShr => Ok(Value::Num(
+                ((to_int32(&l) as u32) >> (to_uint32(&r) & 31)) as f64,
+            )),
+            BinOp::In => {
+                let key = to_property_key(&l);
+                let found = match r {
+                    Value::Obj(id) => self.has_property(id, &key),
+                    _ => false,
+                };
+                Ok(Value::Bool(found))
+            }
+            BinOp::InstanceOf => {
+                let hit = match (l, r) {
+                    (Value::Obj(obj), Value::Obj(ctor)) => {
+                        let proto = self.read_member(Value::Obj(ctor), "prototype")?;
+                        match proto {
+                            Value::Obj(proto_id) => {
+                                let mut current = self.heap[obj.0].borrow().prototype;
+                                let mut hit = false;
+                                while let Some(id) = current {
+                                    if id == proto_id {
+                                        hit = true;
+                                        break;
+                                    }
+                                    current = self.heap[id.0].borrow().prototype;
+                                }
+                                hit
+                            }
+                            _ => false,
+                        }
+                    }
+                    _ => false,
+                };
+                Ok(Value::Bool(hit))
+            }
             _ => Err(Signal::fatal("operator not implemented in this subset")),
         }
     }
@@ -972,6 +1190,9 @@ impl Runtime {
                 match self.kind_tag(id) {
                     "array" => return self.call_array_method(id, &key, &values),
                     "promise" => return self.call_promise_method(id, &key, &values),
+                    "regexp" => return self.call_regexp_method(id, &key, &values),
+                    "map" => return self.call_map_method(id, &key, &values),
+                    "set" => return self.call_set_method(id, &key, &values),
                     _ => {}
                 }
                 return Err(Signal::Throw(self.error_value(
@@ -1036,6 +1257,11 @@ impl Runtime {
                     return Err(Signal::fatal("call stack budget exceeded"));
                 }
                 let call_env = Self::child_env(user.env.clone());
+                let arguments = Value::Obj(self.alloc(ObjKind::Array(args.to_vec())));
+                call_env
+                    .borrow_mut()
+                    .vars
+                    .insert("arguments".to_string(), arguments);
                 for (index, param) in user.params.iter().enumerate() {
                     let value = args.get(index).cloned().unwrap_or(Value::Undefined);
                     call_env.borrow_mut().vars.insert(param.clone(), value);
@@ -1160,6 +1386,92 @@ impl Runtime {
                     Ok(Value::Obj(new_id))
                 }
             }
+            "slice" => {
+                let elements = {
+                    let object = self.heap[id.0].borrow();
+                    match &object.kind {
+                        ObjKind::Array(elements) => elements.clone(),
+                        _ => return Err(Signal::fatal("slice on non-array")),
+                    }
+                };
+                let len = elements.len() as isize;
+                let start = args.first().map(to_number).unwrap_or(0.0) as isize;
+                let begin = if start < 0 {
+                    (len + start).max(0) as usize
+                } else {
+                    start.min(len) as usize
+                };
+                let end = match args.get(1) {
+                    Some(value) => {
+                        let e = to_number(value) as isize;
+                        if e < 0 {
+                            (len + e).max(0) as usize
+                        } else {
+                            e.min(len) as usize
+                        }
+                    }
+                    None => elements.len(),
+                }
+                .max(begin);
+                let sliced = elements[begin..end].to_vec();
+                let new_id = self.alloc(ObjKind::Array(sliced));
+                Ok(Value::Obj(new_id))
+            }
+            "splice" => {
+                let removed = {
+                    let mut object = self.heap[id.0].borrow_mut();
+                    if let ObjKind::Array(elements) = &mut object.kind {
+                        let len = elements.len() as isize;
+                        let start = args.first().map(to_number).unwrap_or(0.0) as isize;
+                        let begin = if start < 0 {
+                            (len + start).max(0) as usize
+                        } else {
+                            start.min(len) as usize
+                        };
+                        let delete_count = match args.get(1) {
+                            Some(value) => {
+                                let n = to_number(value);
+                                if n.is_nan() { 0 } else { n.max(0.0) as usize }
+                            }
+                            None => elements.len().saturating_sub(begin),
+                        }
+                        .min(elements.len().saturating_sub(begin));
+                        let removed: Vec<Value> =
+                            elements.drain(begin..begin + delete_count).collect();
+                        for (offset, item) in args.iter().skip(2).cloned().enumerate() {
+                            elements.insert(begin + offset, item);
+                        }
+                        removed
+                    } else {
+                        return Err(Signal::fatal("splice on non-array"));
+                    }
+                };
+                let removed_id = self.alloc(ObjKind::Array(removed));
+                Ok(Value::Obj(removed_id))
+            }
+            "shift" => {
+                let mut object = self.heap[id.0].borrow_mut();
+                if let ObjKind::Array(elements) = &mut object.kind {
+                    if elements.is_empty() {
+                        Ok(Value::Undefined)
+                    } else {
+                        Ok(elements.remove(0))
+                    }
+                } else {
+                    Err(Signal::fatal("shift on non-array"))
+                }
+            }
+            "unshift" => {
+                let mut object = self.heap[id.0].borrow_mut();
+                if let ObjKind::Array(elements) = &mut object.kind {
+                    for (offset, item) in args.iter().cloned().enumerate() {
+                        elements.insert(offset, item);
+                    }
+                    Ok(Value::Num(elements.len() as f64))
+                } else {
+                    Err(Signal::fatal("unshift on non-array"))
+                }
+            }
             _ => Err(Signal::Throw(self.error_value(
                 "TypeError",
                 &format!("array method {key} is not implemented"),
@@ -1176,6 +1488,7 @@ impl Runtime {
         let arg0 = args.first().cloned().unwrap_or(Value::Undefined);
         match key {
             "toUpperCase" => Ok(Value::Str(text.to_uppercase())),
+            "replace" => self.string_replace(text, args),
             "toLowerCase" => Ok(Value::Str(text.to_lowercase())),
             "charAt" => {
                 let index = to_number(&arg0) as usize;
@@ -1206,6 +1519,20 @@ impl Runtime {
                 };
                 let end = end.max(begin);
                 Ok(Value::Str(chars[begin..end].iter().collect()))
+            }
+            "trim" => Ok(Value::Str(text.trim().to_string())),
+            "split" => {
+                let parts: Vec<String> = match args.first().map(to_string_value) {
+                    None => vec![text.to_string()],
+                    Some(sep) if sep.is_empty() => {
+                        text.chars().map(|c| c.to_string()).collect()
+                    }
+                    Some(sep) => text.split(&sep).map(|s| s.to_string()).collect(),
+                };
+                let array = self.alloc(ObjKind::Array(
+                    parts.into_iter().map(Value::Str).collect(),
+                ));
+                Ok(Value::Obj(array))
             }
             _ => Err(Signal::Throw(self.error_value(
                 "TypeError",
@@ -1267,6 +1594,367 @@ impl Runtime {
             ))),
         }
     }
+    fn string_replace(&mut self, text: &str, args: &[Value]) -> Result<Value, Signal> {
+        let search = args.first().cloned().unwrap_or(Value::Undefined);
+        let replacement = args.get(1).cloned().unwrap_or(Value::Undefined);
+        let chars: Vec<char> = text.chars().collect();
+        // Collect matches as (start, end, groups) in character offsets. Group 0
+        // is the whole match, matching the callback signature.
+        let mut found: Vec<(usize, usize, Vec<Option<String>>)> = Vec::new();
+        if let Value::Obj(id) = &search {
+            let regex = {
+                let object = self.heap[id.0].borrow();
+                match &object.kind {
+                    ObjKind::RegExp(regex) => Some(regex.clone()),
+                    _ => None,
+                }
+            };
+            if let Some(regex) = regex {
+                let raw = if regex.is_global() {
+                    regex.find_all(text)
+                } else {
+                    regex.find_from(&chars, 0).into_iter().collect()
+                };
+                for m in raw {
+                    let groups = (0..=m.groups.len())
+                        .map(|g| m.group_text(&chars, g))
+                        .collect::<Vec<_>>();
+                    found.push((m.start, m.end, groups));
+                }
+            }
+        }
+        if found.is_empty() && !matches!(search, Value::Obj(_)) {
+            let needle = to_string_value(&search);
+            if let Some(byte) = text.find(&needle) {
+                let start = text[..byte].chars().count();
+                let end = start + needle.chars().count();
+                found.push((start, end, vec![Some(needle)]));
+            }
+        }
+        if found.is_empty() {
+            return Ok(Value::Str(text.to_string()));
+        }
+        let mut result = String::new();
+        let mut cursor = 0usize;
+        for (start, end, groups) in &found {
+            if *start < cursor {
+                continue;
+            }
+            result.extend(chars[cursor..*start].iter());
+            let matched: String = chars[*start..*end].iter().collect();
+            let piece = if self.is_function(&replacement) {
+                let mut call_args: Vec<Value> = Vec::new();
+                for group in groups {
+                    call_args.push(match group {
+                        Some(text) => Value::Str(text.clone()),
+                        None => Value::Undefined,
+                    });
+                }
+                call_args.push(Value::Num(*start as f64));
+                call_args.push(Value::Str(text.to_string()));
+                let value = self.call_value(
+                    replacement.clone(),
+                    Value::Undefined,
+                    &call_args,
+                    false,
+                )?;
+                to_string_value(&value)
+            } else {
+                let template = to_string_value(&replacement);
+                expand_replacement(&template, &matched, groups)
+            };
+            result.push_str(&piece);
+            cursor = *end;
+            // A zero-length global match must still advance so replace
+            // terminates instead of spinning.
+            if *start == *end && cursor < chars.len() {
+                result.push(chars[cursor]);
+                cursor += 1;
+            }
+        }
+        result.extend(chars[cursor..].iter());
+        Ok(Value::Str(result))
+    }
+
+    fn alloc_regexp(&mut self, regex: Regex) -> ObjId {
+        let source = regex.source().to_string();
+        let flags = regex.flags();
+        let id = self.alloc(ObjKind::RegExp(regex));
+        self.set_prop(id, "source", Value::Str(source));
+        let mut flag_text = String::new();
+        if flags.global {
+            flag_text.push('g');
+        }
+        if flags.ignore_case {
+            flag_text.push('i');
+        }
+        if flags.multiline {
+            flag_text.push('m');
+        }
+        if flags.dot_all {
+            flag_text.push('s');
+        }
+        self.set_prop(id, "flags", Value::Str(flag_text));
+        self.set_prop(id, "global", Value::Bool(flags.global));
+        self.set_prop(id, "ignoreCase", Value::Bool(flags.ignore_case));
+        self.set_prop(id, "multiline", Value::Bool(flags.multiline));
+        id
+    }
+
+    fn call_regexp_method(
+        &mut self,
+        id: ObjId,
+        key: &str,
+        args: &[Value],
+    ) -> Result<Value, Signal> {
+        let regex = {
+            let object = self.heap[id.0].borrow();
+            match &object.kind {
+                ObjKind::RegExp(regex) => Some(regex.clone()),
+                _ => None,
+            }
+        };
+        let Some(regex) = regex else {
+            return Err(Signal::Throw(
+                self.error_value("TypeError", "regexp method on non-regexp"),
+            ));
+        };
+        let text = args.first().map(to_string_value).unwrap_or_default();
+        let chars: Vec<char> = text.chars().collect();
+        match key {
+            "test" => Ok(Value::Bool(regex.find_from(&chars, 0).is_some())),
+            "exec" => match regex.find_from(&chars, 0) {
+                None => Ok(Value::Null),
+                Some(found) => {
+                    let mut items = vec![Value::Str(
+                        found.group_text(&chars, 0).unwrap_or_default(),
+                    )];
+                    for group in 1..=found.groups.len() {
+                        items.push(match found.group_text(&chars, group) {
+                            Some(text) => Value::Str(text),
+                            None => Value::Undefined,
+                        });
+                    }
+                    let array = self.alloc(ObjKind::Array(items));
+                    self.set_prop(array, "index", Value::Num(found.start as f64));
+                    self.set_prop(array, "input", Value::Str(text));
+                    Ok(Value::Obj(array))
+                }
+            },
+            _ => Err(Signal::Throw(self.error_value(
+                "TypeError",
+                &format!("regexp method {key} is not implemented"),
+            ))),
+        }
+    }
+    fn call_map_method(
+        &mut self,
+        id: ObjId,
+        key: &str,
+        args: &[Value],
+    ) -> Result<Value, Signal> {
+        match key {
+            "set" => {
+                let k = args.first().cloned().unwrap_or(Value::Undefined);
+                let v = args.get(1).cloned().unwrap_or(Value::Undefined);
+                let mut object = self.heap[id.0].borrow_mut();
+                if let ObjKind::Map(entries) = &mut object.kind {
+                    if let Some(slot) = entries.iter_mut().find(|(ek, _)| strict_eq(ek, &k)) {
+                        slot.1 = v;
+                    } else {
+                        entries.push((k, v));
+                    }
+                }
+                Ok(Value::Obj(id))
+            }
+            "get" => {
+                let k = args.first().cloned().unwrap_or(Value::Undefined);
+                let object = self.heap[id.0].borrow();
+                let found = match &object.kind {
+                    ObjKind::Map(entries) => entries
+                        .iter()
+                        .find(|(ek, _)| strict_eq(ek, &k))
+                        .map(|(_, v)| v.clone()),
+                    _ => None,
+                };
+                Ok(found.unwrap_or(Value::Undefined))
+            }
+            "has" => {
+                let k = args.first().cloned().unwrap_or(Value::Undefined);
+                let object = self.heap[id.0].borrow();
+                let found = match &object.kind {
+                    ObjKind::Map(entries) => entries.iter().any(|(ek, _)| strict_eq(ek, &k)),
+                    _ => false,
+                };
+                Ok(Value::Bool(found))
+            }
+            "delete" => {
+                let k = args.first().cloned().unwrap_or(Value::Undefined);
+                let mut object = self.heap[id.0].borrow_mut();
+                let found = if let ObjKind::Map(entries) = &mut object.kind {
+                    if let Some(pos) = entries.iter().position(|(ek, _)| strict_eq(ek, &k)) {
+                        entries.remove(pos);
+                        true
+                    } else {
+                        false
+                    }
+                } else {
+                    false
+                };
+                Ok(Value::Bool(found))
+            }
+            "clear" => {
+                let mut object = self.heap[id.0].borrow_mut();
+                if let ObjKind::Map(entries) = &mut object.kind {
+                    entries.clear();
+                }
+                Ok(Value::Undefined)
+            }
+            "keys" | "values" => {
+                let values: Vec<Value> = {
+                    let object = self.heap[id.0].borrow();
+                    match &object.kind {
+                        ObjKind::Map(entries) => {
+                            if key == "keys" {
+                                entries.iter().map(|(k, _)| k.clone()).collect()
+                            } else {
+                                entries.iter().map(|(_, v)| v.clone()).collect()
+                            }
+                        }
+                        _ => Vec::new(),
+                    }
+                };
+                let array = self.alloc(ObjKind::Array(values));
+                Ok(Value::Obj(array))
+            }
+            "entries" => {
+                let pairs: Vec<(Value, Value)> = {
+                    let object = self.heap[id.0].borrow();
+                    match &object.kind {
+                        ObjKind::Map(entries) => entries.clone(),
+                        _ => Vec::new(),
+                    }
+                };
+                let mut items = Vec::with_capacity(pairs.len());
+                for (k, v) in pairs {
+                    let pair = self.alloc(ObjKind::Array(vec![k, v]));
+                    items.push(Value::Obj(pair));
+                }
+                let array = self.alloc(ObjKind::Array(items));
+                Ok(Value::Obj(array))
+            }
+            "forEach" => {
+                let pairs: Vec<(Value, Value)> = {
+                    let object = self.heap[id.0].borrow();
+                    match &object.kind {
+                        ObjKind::Map(entries) => entries.clone(),
+                        _ => Vec::new(),
+                    }
+                };
+                let callback = args.first().cloned().unwrap_or(Value::Undefined);
+                let this_arg = args.get(1).cloned().unwrap_or(Value::Undefined);
+                for (k, v) in pairs {
+                    self.call_value(
+                        callback.clone(),
+                        this_arg.clone(),
+                        &[v, k, Value::Obj(id)],
+                        false,
+                    )?;
+                }
+                Ok(Value::Undefined)
+            }
+            _ => Err(Signal::Throw(self.error_value(
+                "TypeError",
+                &format!("map method {key} is not implemented"),
+            ))),
+        }
+    }
+
+    fn call_set_method(
+        &mut self,
+        id: ObjId,
+        key: &str,
+        args: &[Value],
+    ) -> Result<Value, Signal> {
+        match key {
+            "add" => {
+                let value = args.first().cloned().unwrap_or(Value::Undefined);
+                let mut object = self.heap[id.0].borrow_mut();
+                if let ObjKind::Set(items) = &mut object.kind {
+                    if !items.iter().any(|item| strict_eq(item, &value)) {
+                        items.push(value);
+                    }
+                }
+                Ok(Value::Obj(id))
+            }
+            "has" => {
+                let value = args.first().cloned().unwrap_or(Value::Undefined);
+                let object = self.heap[id.0].borrow();
+                let found = match &object.kind {
+                    ObjKind::Set(items) => items.iter().any(|item| strict_eq(item, &value)),
+                    _ => false,
+                };
+                Ok(Value::Bool(found))
+            }
+            "delete" => {
+                let value = args.first().cloned().unwrap_or(Value::Undefined);
+                let mut object = self.heap[id.0].borrow_mut();
+                let removed = if let ObjKind::Set(items) = &mut object.kind {
+                    if let Some(pos) = items.iter().position(|item| strict_eq(item, &value)) {
+                        items.remove(pos);
+                        true
+                    } else {
+                        false
+                    }
+                } else {
+                    false
+                };
+                Ok(Value::Bool(removed))
+            }
+            "clear" => {
+                let mut object = self.heap[id.0].borrow_mut();
+                if let ObjKind::Set(items) = &mut object.kind {
+                    items.clear();
+                }
+                Ok(Value::Undefined)
+            }
+            "values" | "keys" => {
+                let items: Vec<Value> = {
+                    let object = self.heap[id.0].borrow();
+                    match &object.kind {
+                        ObjKind::Set(items) => items.clone(),
+                        _ => Vec::new(),
+                    }
+                };
+                let array = self.alloc(ObjKind::Array(items));
+                Ok(Value::Obj(array))
+            }
+            "forEach" => {
+                let items: Vec<Value> = {
+                    let object = self.heap[id.0].borrow();
+                    match &object.kind {
+                        ObjKind::Set(items) => items.clone(),
+                        _ => Vec::new(),
+                    }
+                };
+                let callback = args.first().cloned().unwrap_or(Value::Undefined);
+                let this_arg = args.get(1).cloned().unwrap_or(Value::Undefined);
+                for item in items {
+                    self.call_value(
+                        callback.clone(),
+                        this_arg.clone(),
+                        &[item.clone(), item, Value::Obj(id)],
+                        false,
+                    )?;
+                }
+                Ok(Value::Undefined)
+            }
+            _ => Err(Signal::Throw(self.error_value(
+                "TypeError",
+                &format!("set method {key} is not implemented"),
+            ))),
+        }
+    }
 }
 
 // ----- native constructors ---------------------------------------------
@@ -1302,6 +1990,398 @@ fn error_constructor(
         .map(to_string_value)
         .unwrap_or_else(|| "Error".to_string());
     Ok(rt.error_value("Error", &message))
+}
+
+fn regexp_constructor(
+    rt: &mut Runtime,
+    args: &[Value],
+    _this: Value,
+    _new: bool,
+) -> Result<Value, Signal> {
+    if let Some(Value::Obj(id)) = args.first() {
+        let existing = match &rt.heap[id.0].borrow().kind {
+            ObjKind::RegExp(regex) => Some(regex.clone()),
+            _ => None,
+        };
+        if let Some(regex) = existing {
+            if args.len() < 2 {
+                let new_id = rt.alloc_regexp(regex);
+                return Ok(Value::Obj(new_id));
+            }
+        }
+    }
+    let pattern = args.first().map(to_string_value).unwrap_or_default();
+    let flags = args.get(1).map(to_string_value).unwrap_or_default();
+    match Regex::compile(&pattern, &flags) {
+        Ok(regex) => {
+            let id = rt.alloc_regexp(regex);
+            Ok(Value::Obj(id))
+        }
+        Err(message) => Err(Signal::Throw(rt.error_value("SyntaxError", &message))),
+    }
+}
+
+fn map_constructor(
+    rt: &mut Runtime,
+    args: &[Value],
+    _this: Value,
+    _new: bool,
+) -> Result<Value, Signal> {
+    let id = rt.alloc(ObjKind::Map(Vec::new()));
+    if let Some(iterable) = args.first() {
+        if let Some(entries) = array_like_elements(rt, iterable) {
+            for entry in entries {
+                if let Some(pair) = array_like_elements(rt, &entry) {
+                    if pair.len() >= 2 {
+                        let mut object = rt.heap[id.0].borrow_mut();
+                        if let ObjKind::Map(map) = &mut object.kind {
+                            if let Some(slot) =
+                                map.iter_mut().find(|(ek, _)| strict_eq(ek, &pair[0]))
+                            {
+                                slot.1 = pair[1].clone();
+                            } else {
+                                map.push((pair[0].clone(), pair[1].clone()));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    Ok(Value::Obj(id))
+}
+
+fn set_constructor(
+    rt: &mut Runtime,
+    args: &[Value],
+    _this: Value,
+    _new: bool,
+) -> Result<Value, Signal> {
+    let id = rt.alloc(ObjKind::Set(Vec::new()));
+    if let Some(iterable) = args.first() {
+        if let Some(items) = array_like_elements(rt, iterable) {
+            let mut object = rt.heap[id.0].borrow_mut();
+            if let ObjKind::Set(set) = &mut object.kind {
+                for item in items {
+                    if !set.iter().any(|existing| strict_eq(existing, &item)) {
+                        set.push(item);
+                    }
+                }
+            }
+        }
+    }
+    Ok(Value::Obj(id))
+}
+
+fn string_constructor(
+    _rt: &mut Runtime,
+    args: &[Value],
+    _this: Value,
+    _new: bool,
+) -> Result<Value, Signal> {
+    if args.is_empty() {
+        return Ok(Value::Str(String::new()));
+    }
+    Ok(Value::Str(to_string_value(&args[0])))
+}
+
+fn number_constructor(
+    _rt: &mut Runtime,
+    args: &[Value],
+    _this: Value,
+    _new: bool,
+) -> Result<Value, Signal> {
+    if args.is_empty() {
+        return Ok(Value::Num(0.0));
+    }
+    Ok(Value::Num(to_number(&args[0])))
+}
+
+fn math_floor(
+    _rt: &mut Runtime,
+    args: &[Value],
+    _this: Value,
+    _new: bool,
+) -> Result<Value, Signal> {
+    Ok(Value::Num(
+        args.first().map(to_number).unwrap_or(f64::NAN).floor(),
+    ))
+}
+
+fn math_ceil(
+    _rt: &mut Runtime,
+    args: &[Value],
+    _this: Value,
+    _new: bool,
+) -> Result<Value, Signal> {
+    Ok(Value::Num(
+        args.first().map(to_number).unwrap_or(f64::NAN).ceil(),
+    ))
+}
+
+fn math_round(
+    _rt: &mut Runtime,
+    args: &[Value],
+    _this: Value,
+    _new: bool,
+) -> Result<Value, Signal> {
+    Ok(Value::Num(
+        args.first().map(to_number).unwrap_or(f64::NAN).round(),
+    ))
+}
+
+fn math_abs(
+    _rt: &mut Runtime,
+    args: &[Value],
+    _this: Value,
+    _new: bool,
+) -> Result<Value, Signal> {
+    Ok(Value::Num(
+        args.first().map(to_number).unwrap_or(f64::NAN).abs(),
+    ))
+}
+
+fn math_max(
+    _rt: &mut Runtime,
+    args: &[Value],
+    _this: Value,
+    _new: bool,
+) -> Result<Value, Signal> {
+    let mut result = f64::NEG_INFINITY;
+    for arg in args {
+        let n = to_number(arg);
+        if n.is_nan() {
+            return Ok(Value::Num(f64::NAN));
+        }
+        if n > result {
+            result = n;
+        }
+    }
+    Ok(Value::Num(result))
+}
+
+fn math_min(
+    _rt: &mut Runtime,
+    args: &[Value],
+    _this: Value,
+    _new: bool,
+) -> Result<Value, Signal> {
+    let mut result = f64::INFINITY;
+    for arg in args {
+        let n = to_number(arg);
+        if n.is_nan() {
+            return Ok(Value::Num(f64::NAN));
+        }
+        if n < result {
+            result = n;
+        }
+    }
+    Ok(Value::Num(result))
+}
+
+fn is_finite(
+    _rt: &mut Runtime,
+    args: &[Value],
+    _this: Value,
+    _new: bool,
+) -> Result<Value, Signal> {
+    let n = args.first().map(to_number).unwrap_or(f64::NAN);
+    Ok(Value::Bool(n.is_finite()))
+}
+
+fn is_nan(
+    _rt: &mut Runtime,
+    args: &[Value],
+    _this: Value,
+    _new: bool,
+) -> Result<Value, Signal> {
+    let n = args.first().map(to_number).unwrap_or(f64::NAN);
+    Ok(Value::Bool(n.is_nan()))
+}
+
+fn array_is_array(
+    rt: &mut Runtime,
+    args: &[Value],
+    _this: Value,
+    _new: bool,
+) -> Result<Value, Signal> {
+    let yes = match args.first() {
+        Some(Value::Obj(id)) => matches!(rt.heap[id.0].borrow().kind, ObjKind::Array(_)),
+        _ => false,
+    };
+    Ok(Value::Bool(yes))
+}
+
+fn function_call_native(
+    rt: &mut Runtime,
+    args: &[Value],
+    this: Value,
+    _new: bool,
+) -> Result<Value, Signal> {
+    let this_arg = args.first().cloned().unwrap_or(Value::Undefined);
+    let rest: Vec<Value> = args.iter().skip(1).cloned().collect();
+    rt.call_value(this, this_arg, &rest, false)
+}
+
+fn function_apply_native(
+    rt: &mut Runtime,
+    args: &[Value],
+    this: Value,
+    _new: bool,
+) -> Result<Value, Signal> {
+    let this_arg = args.first().cloned().unwrap_or(Value::Undefined);
+    let call_args = match args.get(1) {
+        Some(list) => array_like_elements(rt, list).unwrap_or_default(),
+        None => Vec::new(),
+    };
+    rt.call_value(this, this_arg, &call_args, false)
+}
+
+fn function_constructor(
+    rt: &mut Runtime,
+    args: &[Value],
+    _this: Value,
+    _new: bool,
+) -> Result<Value, Signal> {
+    let mut params = Vec::new();
+    if args.len() > 1 {
+        for arg in &args[..args.len() - 1] {
+            for name in to_string_value(arg).split(',') {
+                let name = name.trim();
+                if !name.is_empty() {
+                    params.push(name.to_string());
+                }
+            }
+        }
+    }
+    let body_source = args.last().map(to_string_value).unwrap_or_default();
+    let program = match parse(&body_source) {
+        Ok(program) => program,
+        Err(error) => {
+            return Err(Signal::Throw(
+                rt.error_value("SyntaxError", &error.message),
+            ))
+        }
+    };
+    let user = UserFn {
+        params,
+        body: program.body,
+        env: rt.global_env.clone(),
+    };
+    let id = rt.alloc(ObjKind::Function {
+        f: Func::User(user),
+        name: Some("anonymous".to_string()),
+    });
+    Ok(Value::Obj(id))
+}
+
+fn array_like_elements(rt: &Runtime, value: &Value) -> Option<Vec<Value>> {
+    let Value::Obj(id) = value else {
+        return None;
+    };
+    let object = rt.heap[id.0].borrow();
+    match &object.kind {
+        ObjKind::Array(elements) => Some(elements.clone()),
+        _ => {
+            let length = match object.props.get("length") {
+                Some(Value::Num(n)) => *n as usize,
+                _ => 0,
+            };
+            let mut out = Vec::with_capacity(length);
+            for index in 0..length {
+                out.push(
+                    object
+                        .props
+                        .get(&index.to_string())
+                        .cloned()
+                        .unwrap_or(Value::Undefined),
+                );
+            }
+            Some(out)
+        }
+    }
+}
+
+fn array_proto_join(
+    rt: &mut Runtime,
+    args: &[Value],
+    this: Value,
+    _new: bool,
+) -> Result<Value, Signal> {
+    let elements = array_like_elements(rt, &this).unwrap_or_default();
+    let separator = args
+        .first()
+        .map(to_string_value)
+        .unwrap_or_else(|| ",".to_string());
+    let parts: Vec<String> = elements.iter().map(to_string_value).collect();
+    Ok(Value::Str(parts.join(&separator)))
+}
+
+fn array_proto_push(
+    rt: &mut Runtime,
+    args: &[Value],
+    this: Value,
+    _new: bool,
+) -> Result<Value, Signal> {
+    if let Value::Obj(id) = this {
+        let length = {
+            let mut object = rt.heap[id.0].borrow_mut();
+            if let ObjKind::Array(elements) = &mut object.kind {
+                elements.extend_from_slice(args);
+                Some(elements.len() as f64)
+            } else {
+                None
+            }
+        };
+        if let Some(length) = length {
+            return Ok(Value::Num(length));
+        }
+    }
+    Err(Signal::Throw(
+        rt.error_value("TypeError", "Array.prototype.push requires an array"),
+    ))
+}
+
+fn array_proto_slice(
+    rt: &mut Runtime,
+    args: &[Value],
+    this: Value,
+    _new: bool,
+) -> Result<Value, Signal> {
+    let elements = array_like_elements(rt, &this).unwrap_or_default();
+    let len = elements.len() as isize;
+    let start = args.first().map(to_number).unwrap_or(0.0) as isize;
+    let begin = if start < 0 {
+        (len + start).max(0) as usize
+    } else {
+        start.min(len) as usize
+    };
+    let end = match args.get(1) {
+        Some(value) => {
+            let e = to_number(value) as isize;
+            if e < 0 {
+                (len + e).max(0) as usize
+            } else {
+                e.min(len) as usize
+            }
+        }
+        None => elements.len(),
+    }
+    .max(begin);
+    let id = rt.alloc(ObjKind::Array(elements[begin..end].to_vec()));
+    Ok(Value::Obj(id))
+}
+
+fn array_proto_indexof(
+    rt: &mut Runtime,
+    args: &[Value],
+    this: Value,
+    _new: bool,
+) -> Result<Value, Signal> {
+    let elements = array_like_elements(rt, &this).unwrap_or_default();
+    let needle = args.first().cloned().unwrap_or(Value::Undefined);
+    let position = elements.iter().position(|value| strict_eq(value, &needle));
+    Ok(Value::Num(position.map(|i| i as f64).unwrap_or(-1.0)))
 }
 
 fn promise_resolve(
@@ -1714,6 +2794,58 @@ fn json_write(rt: &Runtime, value: &Value, out: &mut String) {
     }
 }
 
+fn expand_replacement(template: &str, matched: &str, groups: &[Option<String>]) -> String {
+    let mut out = String::new();
+    let chars: Vec<char> = template.chars().collect();
+    let mut i = 0usize;
+    while i < chars.len() {
+        if chars[i] == '$' && i + 1 < chars.len() {
+            match chars[i + 1] {
+                '$' => {
+                    out.push('$');
+                    i += 2;
+                    continue;
+                }
+                '&' => {
+                    out.push_str(matched);
+                    i += 2;
+                    continue;
+                }
+                digit @ '1'..='9' => {
+                    let index = (digit as u8 - b'0') as usize;
+                    if let Some(Some(text)) = groups.get(index) {
+                        out.push_str(text);
+                    }
+                    i += 2;
+                    continue;
+                }
+                _ => {}
+            }
+        }
+        out.push(chars[i]);
+        i += 1;
+    }
+    out
+}
+
+fn to_int32(value: &Value) -> i32 {
+    let n = to_number(value);
+    if !n.is_finite() || n == 0.0 {
+        return 0;
+    }
+    let truncated = n.trunc() % 4_294_967_296.0;
+    let wrapped = if truncated < 0.0 {
+        truncated + 4_294_967_296.0
+    } else {
+        truncated
+    };
+    (wrapped as u32) as i32
+}
+
+fn to_uint32(value: &Value) -> u32 {
+    to_int32(value) as u32
+}
+
 fn truthy(value: &Value) -> bool {
     match value {
         Value::Undefined | Value::Null => false,
@@ -2075,6 +3207,221 @@ mod tests {
         rt.eval("o.p=41;").unwrap();
         assert_eq!(rt.eval("got").unwrap(), Value::Num(41.0));
         assert_eq!(rt.eval("o.p").unwrap(), Value::Num(42.0));
+    }
+
+    #[test]
+    fn map_and_set_builtins() {
+        let mut rt = Runtime::new();
+        let map = rt
+            .eval(
+                "var m = new Map(); m.set('a', 1); m.set('b', 2); m.set('a', 3); \
+                 m.get('a') + ':' + m.size + ':' + m.has('b') + ':' + m.delete('b') + ':' + m.size",
+            )
+            .unwrap();
+        assert_eq!(map, Value::Str("3:2:true:true:1".to_string()));
+        let each = rt
+            .eval("var out=[]; new Map([['x',10],['y',20]]).forEach(function(v,k){ out.push(k+'='+v); }); out.join(',')")
+            .unwrap();
+        assert_eq!(each, Value::Str("x=10,y=20".to_string()));
+        let keys = rt
+            .eval("new Map([['x',1],['y',2]]).keys().join(',')")
+            .unwrap();
+        assert_eq!(keys, Value::Str("x,y".to_string()));
+        let set = rt
+            .eval(
+                "var s = new Set(); s.add(1); s.add(2); s.add(1); \
+                 s.has(2) + ':' + s.size + ':' + s.delete(1) + ':' + s.values().join(',')",
+            )
+            .unwrap();
+        assert_eq!(set, Value::Str("true:2:true:2".to_string()));
+        // Object keys compare by identity, like JavaScript.
+        assert_eq!(
+            rt.eval("var key={}; var m2=new Map(); m2.set(key,'ok'); m2.get(key)")
+                .unwrap(),
+            Value::Str("ok".to_string())
+        );
+        assert_eq!(
+            rt.eval("new Set([1,1,2]).size").unwrap(),
+            Value::Num(2.0)
+        );
+    }
+
+    #[test]
+    fn string_number_math_and_array_builtins() {
+        let mut rt = Runtime::new();
+        assert_eq!(rt.eval("String(42)").unwrap(), Value::Str("42".to_string()));
+        assert_eq!(rt.eval("String()").unwrap(), Value::Str(String::new()));
+        assert_eq!(rt.eval("Number('42') + 1").unwrap(), Value::Num(43.0));
+        assert_eq!(rt.eval("Math.floor(3.9)").unwrap(), Value::Num(3.0));
+        assert_eq!(rt.eval("Math.max(2, 9, 4)").unwrap(), Value::Num(9.0));
+        assert_eq!(
+            rt.eval("isFinite(1) && !isFinite(Infinity)").unwrap(),
+            Value::Bool(true)
+        );
+        assert_eq!(rt.eval("isNaN('x')").unwrap(), Value::Bool(true));
+        assert_eq!(
+            rt.eval("Array.isArray([1]) && !Array.isArray({})").unwrap(),
+            Value::Bool(true)
+        );
+        let parts = rt
+            .eval("' a;b ; c '.split(';').map(function(x){return x.trim();}).join('|')")
+            .unwrap();
+        assert_eq!(parts, Value::Str("a|b|c".to_string()));
+        let spliced = rt
+            .eval("var a=[1,2,3,4]; var r=a.splice(1,2,9); a.join(',') + '/' + r.join(',')")
+            .unwrap();
+        assert_eq!(spliced, Value::Str("1,9,4/2,3".to_string()));
+        let shifted = rt
+            .eval("var b=[2,3]; b.unshift(1); b.push(4); b.shift(); b.join(',')")
+            .unwrap();
+        assert_eq!(shifted, Value::Str("2,3,4".to_string()));
+        assert_eq!(
+            rt.eval("[1,2,3,4].slice(1,-1).join(',')").unwrap(),
+            Value::Str("2,3".to_string())
+        );
+        // Function call/apply and Array.prototype.join on an array-like.
+        assert_eq!(
+            rt.eval("(function(x){return this.base+x;}).call({base:40}, 2)")
+                .unwrap(),
+            Value::Num(42.0)
+        );
+        assert_eq!(
+            rt.eval("(function(a,b){return a-b;}).apply(null, [10, 4])")
+                .unwrap(),
+            Value::Num(6.0)
+        );
+        assert_eq!(
+            rt.eval("Array.prototype.join.call({0:'x',1:'y',length:2}, '-')")
+                .unwrap(),
+            Value::Str("x-y".to_string())
+        );
+        // Function.prototype.apply.call, the form the DOM shim uses.
+        assert_eq!(
+            rt.eval("Function.prototype.apply.call(function(a,b){return a+b;}, null, [3,4])")
+                .unwrap(),
+            Value::Num(7.0)
+        );
+        // typeof reports functions, `in` checks properties, arguments is bound.
+        assert_eq!(
+            rt.eval("typeof function(){}").unwrap(),
+            Value::Str("function".to_string())
+        );
+        assert_eq!(
+            rt.eval("'a' in {a:1} && !('b' in {a:1})").unwrap(),
+            Value::Bool(true)
+        );
+        assert_eq!(
+            rt.eval("(function(){ return arguments.length + ':' + arguments[1]; })(7,'ok')")
+                .unwrap(),
+            Value::Str("2:ok".to_string())
+        );
+        // Bitwise and shift operators (base64 encoders in the XHR/WebSocket
+        // shims rely on them).
+        assert_eq!(
+            rt.eval("(1 << 3) + (16 >> 2) + (240 & 15)").unwrap(),
+            Value::Num(12.0)
+        );
+        assert_eq!(rt.eval("5 | 2").unwrap(), Value::Num(7.0));
+        assert_eq!(rt.eval("6 ^ 3").unwrap(), Value::Num(5.0));
+        assert_eq!(rt.eval("-16 >>> 28").unwrap(), Value::Num(15.0));
+    }
+
+    #[test]
+    fn object_literal_accessors_methods_and_this_binding() {
+        let mut rt = Runtime::new();
+        rt.eval(
+            "var o = {\n\
+               first: 'ada',\n\
+               get upper() { return this.first.toUpperCase(); },\n\
+               set upper(v) { this.first = v.toLowerCase(); },\n\
+               greet() { return 'hi ' + this.first; },\n\
+               get: function () { return 'plain get'; }\n\
+             };",
+        )
+        .unwrap();
+        assert_eq!(
+            rt.eval("o.upper").unwrap(),
+            Value::Str("ADA".to_string()),
+            "getter runs with the receiver as this"
+        );
+        assert_eq!(
+            rt.eval("o.greet()").unwrap(),
+            Value::Str("hi ada".to_string()),
+            "method shorthand binds this"
+        );
+        rt.eval("o.upper = 'BOB';").unwrap();
+        assert_eq!(rt.eval("o.first").unwrap(), Value::Str("bob".to_string()));
+        assert_eq!(
+            rt.eval("o.get()").unwrap(),
+            Value::Str("plain get".to_string()),
+            "a property named get still parses"
+        );
+        // `{ get: 1 }` and `{ get() {} }` are ordinary members, not accessors.
+        assert_eq!(rt.eval("({ get: 7 }).get").unwrap(), Value::Num(7.0));
+        assert_eq!(rt.eval("({ get() { return 8; } }).get()").unwrap(), Value::Num(8.0));
+        assert_eq!(
+            rt.eval("this === globalThis").unwrap(),
+            Value::Bool(true),
+            "top-level this is the global object"
+        );
+    }
+
+    #[test]
+    fn regex_literals_match_and_replace() {
+        let mut rt = Runtime::new();
+        // Literal regex, .test and .exec with a capture group.
+        assert_eq!(rt.eval("/[A-Z]/.test('abC')").unwrap(), Value::Bool(true));
+        assert_eq!(rt.eval("/[A-Z]/.test('abc')").unwrap(), Value::Bool(false));
+        let matched = rt.eval("/([a-z]+)-(\\d+)/.exec('id-42')[2]").unwrap();
+        assert_eq!(matched, Value::Str("42".to_string()));
+        let source = rt.eval("/ab+/gi.source").unwrap();
+        assert_eq!(source, Value::Str("ab+".to_string()));
+        let flags = rt.eval("/ab+/gi.flags").unwrap();
+        assert_eq!(flags, Value::Str("gi".to_string()));
+        // The DOM shim replaces camelCase with data-meta spellings via a
+        // callback and a global regex.
+        let key = rt
+            .eval("'fooBarBaz'.replace(/[A-Z]/g, function (ch) { return '-' + ch.toLowerCase(); })")
+            .unwrap();
+        assert_eq!(key, Value::Str("foo-bar-baz".to_string()));
+        let meta = rt
+            .eval("'data-foo-bar'.slice(5).replace(/-([a-z])/g, function (_m, ch) { return ch.toUpperCase(); })")
+            .unwrap();
+        assert_eq!(meta, Value::Str("fooBar".to_string()));
+        // String replacement (first match) with capture expansion.
+        let expanded = rt.eval("'a-b-c'.replace('b', '[$&]')").unwrap();
+        assert_eq!(expanded, Value::Str("a-[b]-c".to_string()));
+        let captures = rt.eval("'x=1'.replace(/(\\w+)=(\\d+)/, '$1:$2')").unwrap();
+        assert_eq!(captures, Value::Str("x:1".to_string()));
+        // The RegExp constructor and a non-looping zero-length global replace.
+        let ctor = rt.eval("new RegExp('a+', 'i').test('BAA')").unwrap();
+        assert_eq!(ctor, Value::Bool(true));
+        let empty = rt.eval("'bbb'.replace(/a*/g, '-').length").unwrap();
+        assert_eq!(empty, Value::Num(7.0));
+    }
+
+    #[test]
+    fn template_literals_interpolate_and_nest() {
+        let mut rt = Runtime::new();
+        let value = rt
+            .eval("var who = 'world'; `hello ${who}!`")
+            .unwrap();
+        assert_eq!(value, Value::Str("hello world!".to_string()));
+        let math = rt.eval("`${2 + 3} = ${'a' + 'b'}`").unwrap();
+        assert_eq!(math, Value::Str("5 = ab".to_string()));
+        rt.eval("var box = { name: 'jawn' };").unwrap();
+        let prop = rt.eval("`<${box.name}>`").unwrap();
+        assert_eq!(prop, Value::Str("<jawn>".to_string()));
+        // Escaped delimiters are literal, and nested templates keep their own
+        // interpolation.
+        let escaped = rt.eval("`a\\`b \\${c}`").unwrap();
+        assert_eq!(escaped, Value::Str("a`b ${c}".to_string()));
+        let nested = rt.eval("`outer ${`inner ${1 + 1}`}`").unwrap();
+        assert_eq!(nested, Value::Str("outer inner 2".to_string()));
+        // A statement object literal inside an interpolation exercises brace
+        // matching in the lexer.
+        let brace = rt.eval("`${({ a: 1 }).a}`").unwrap();
+        assert_eq!(brace, Value::Str("1".to_string()));
     }
 
     #[test]

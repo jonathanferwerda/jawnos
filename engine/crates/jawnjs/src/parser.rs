@@ -5,7 +5,7 @@
 //! than a panic, and source/token/depth budgets bound hostile input.
 
 use crate::ast::*;
-use crate::lexer::{tokenize, Kw, Tok};
+use crate::lexer::{tokenize, Kw, TemplatePart as LexTemplatePart, Tok};
 use crate::JsError;
 
 /// Parse options bounding hostile input.
@@ -500,12 +500,54 @@ impl Parser {
     }
 
     fn parse_and(&mut self) -> Result<Expr, JsError> {
-        let mut left = self.parse_equality()?;
+        let mut left = self.parse_bit_or()?;
         while self.at_punct("&&") {
             self.bump();
-            let right = self.parse_equality()?;
+            let right = self.parse_bit_or()?;
             left = Expr::Logical {
                 op: LogOp::And,
+                left: Box::new(left),
+                right: Box::new(right),
+            };
+        }
+        Ok(left)
+    }
+
+    fn parse_bit_or(&mut self) -> Result<Expr, JsError> {
+        let mut left = self.parse_bit_xor()?;
+        while self.at_punct("|") {
+            self.bump();
+            let right = self.parse_bit_xor()?;
+            left = Expr::Binary {
+                op: BinOp::BitOr,
+                left: Box::new(left),
+                right: Box::new(right),
+            };
+        }
+        Ok(left)
+    }
+
+    fn parse_bit_xor(&mut self) -> Result<Expr, JsError> {
+        let mut left = self.parse_bit_and()?;
+        while self.at_punct("^") {
+            self.bump();
+            let right = self.parse_bit_and()?;
+            left = Expr::Binary {
+                op: BinOp::BitXor,
+                left: Box::new(left),
+                right: Box::new(right),
+            };
+        }
+        Ok(left)
+    }
+
+    fn parse_bit_and(&mut self) -> Result<Expr, JsError> {
+        let mut left = self.parse_equality()?;
+        while self.at_punct("&") {
+            self.bump();
+            let right = self.parse_equality()?;
+            left = Expr::Binary {
+                op: BinOp::BitAnd,
                 left: Box::new(left),
                 right: Box::new(right),
             };
@@ -539,7 +581,7 @@ impl Parser {
     }
 
     fn parse_relational(&mut self) -> Result<Expr, JsError> {
-        let mut left = self.parse_additive()?;
+        let mut left = self.parse_shift()?;
         loop {
             let op = if self.at_punct("<=") {
                 BinOp::Le
@@ -549,6 +591,33 @@ impl Parser {
                 BinOp::Lt
             } else if self.at_punct(">") {
                 BinOp::Gt
+            } else if self.at_kw(Kw::In) {
+                BinOp::In
+            } else if self.at_kw(Kw::Instanceof) {
+                BinOp::InstanceOf
+            } else {
+                break;
+            };
+            self.bump();
+            let right = self.parse_shift()?;
+            left = Expr::Binary {
+                op,
+                left: Box::new(left),
+                right: Box::new(right),
+            };
+        }
+        Ok(left)
+    }
+
+    fn parse_shift(&mut self) -> Result<Expr, JsError> {
+        let mut left = self.parse_additive()?;
+        loop {
+            let op = if self.at_punct("<<") {
+                BinOp::Shl
+            } else if self.at_punct(">>>") {
+                BinOp::UShr
+            } else if self.at_punct(">>") {
+                BinOp::Shr
             } else {
                 break;
             };
@@ -691,18 +760,23 @@ impl Parser {
             } else {
                 Vec::new()
             };
-            return Ok(Expr::Call {
+            let call = Expr::Call {
                 callee: Box::new(callee),
                 args,
                 new: true,
-            });
+            };
+            return self.parse_postfix_tail(call);
         }
         self.parse_postfix()
     }
 
     /// Member/call chain after a primary or `new` callee.
     fn parse_postfix(&mut self) -> Result<Expr, JsError> {
-        let mut expr = self.parse_primary()?;
+        let expr = self.parse_primary()?;
+        self.parse_postfix_tail(expr)
+    }
+
+    fn parse_postfix_tail(&mut self, mut expr: Expr) -> Result<Expr, JsError> {
         loop {
             if self.at_punct(".") {
                 self.bump();
@@ -799,6 +873,37 @@ impl Parser {
                 self.bump();
                 Ok(Expr::Lit(Lit::Str(s)))
             }
+            Tok::Regex { pattern, flags } => {
+                self.bump();
+                Ok(Expr::Regex { pattern, flags })
+            }
+            Tok::Template(parts) => {
+                self.bump();
+                let mut segments = Vec::with_capacity(parts.len());
+                for part in parts {
+                    match part {
+                        LexTemplatePart::Literal(text) => {
+                            segments.push(TemplatePart::Str(text));
+                        }
+                        LexTemplatePart::Expr(source) => {
+                            self.enter()?;
+                            let parsed = tokenize(&source).and_then(|tokens| {
+                                let mut sub = Parser::new(tokens, self.max_depth);
+                                let expr = sub.parse_expression()?;
+                                if !matches!(sub.peek(), Tok::Eof) {
+                                    return Err(JsError::new(
+                                        "parse error: unexpected token in template interpolation",
+                                    ));
+                                }
+                                Ok(expr)
+                            });
+                            self.leave();
+                            segments.push(TemplatePart::Expr(Box::new(parsed?)));
+                        }
+                    }
+                }
+                Ok(Expr::Template(segments))
+            }
             Tok::Kw(Kw::True) => {
                 self.bump();
                 Ok(Expr::Lit(Lit::Bool(true)))
@@ -869,14 +974,61 @@ impl Parser {
         self.expect_punct("{")?;
         let mut entries = Vec::new();
         while !self.at_punct("}") {
-            let key = self.property_name()?;
-            let value = if self.eat_punct(":") {
-                self.parse_assignment()?
-            } else {
-                // Shorthand `{ answer }` or method; treat as the name reference.
-                Expr::Ident(key.clone())
+            // `get name() {}` / `set name(v) {}`: the accessor keyword is only
+            // an accessor when a property name and `(` follow (so `{ get: 1 }`
+            // and a method named `get` still parse as ordinary members).
+            let accessor = match self.peek() {
+                Tok::Ident(word) if word == "get" || word == "set" => {
+                    matches!(
+                        self.peek_at(1),
+                        Tok::Ident(_) | Tok::Kw(_) | Tok::Str(_) | Tok::Num(_)
+                    ) && matches!(self.peek_at(2), Tok::Punct(p) if p == "(")
+                }
+                _ => false,
             };
-            entries.push((key, value));
+            if accessor {
+                let word = match self.bump() {
+                    Tok::Ident(word) => word,
+                    _ => unreachable!(),
+                };
+                let key = self.property_name()?;
+                let params = self.parse_params()?;
+                let body = self.parse_block_body()?;
+                let function = Expr::Function {
+                    name: None,
+                    params,
+                    body,
+                };
+                entries.push(if word == "get" {
+                    ObjectEntry::Getter(key, function)
+                } else {
+                    ObjectEntry::Setter(key, function)
+                });
+                if !self.eat_punct(",") {
+                    break;
+                }
+                continue;
+            }
+            let key = self.property_name()?;
+            if self.at_punct("(") {
+                // Method shorthand `{ foo(a) { ... } }`.
+                let params = self.parse_params()?;
+                let body = self.parse_block_body()?;
+                entries.push(ObjectEntry::Property(
+                    key,
+                    Expr::Function {
+                        name: None,
+                        params,
+                        body,
+                    },
+                ));
+            } else if self.eat_punct(":") {
+                let value = self.parse_assignment()?;
+                entries.push(ObjectEntry::Property(key, value));
+            } else {
+                // Shorthand `{ answer }` is the name reference.
+                entries.push(ObjectEntry::Property(key.clone(), Expr::Ident(key)));
+            }
             if !self.eat_punct(",") {
                 break;
             }

@@ -12,6 +12,7 @@
 pub mod ast;
 pub mod lexer;
 pub mod parser;
+pub mod regex;
 pub mod runtime;
 
 pub use parser::{parse, parse_with_options, ParseOptions};

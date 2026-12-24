@@ -1,10 +1,12 @@
 //! The house-required JavaScript subset AST for `jawnjs` (A4.6).
 //!
 //! This is the ES2017+ core the compatibility corpus and JawnOS page scripts
-//! need: literals, functions, objects/arrays, control flow, exceptions,
-//! `new`, `typeof` and assignment. Classes, `Map`/`Set`, `RegExp`, modules,
-//! async/await and typed arrays are deliberately not parsed yet; they are
-//! added only when the compatibility matrix names a row.
+//! need: literals (including template and regex literals), functions,
+//! objects/arrays (with getter/setter and method-shorthand members), control
+//! flow, exceptions, `new`, `typeof`, bitwise/shift operators and assignment.
+//! `Map`/`Set`/`RegExp` are runtime built-ins; classes, modules, async/await and
+//! typed arrays are deliberately not parsed yet; they are added only when the
+//! compatibility matrix names a row.
 
 /// A literal value in source.
 #[derive(Debug, Clone, PartialEq)]
@@ -13,6 +15,21 @@ pub enum Lit {
     Str(String),
     Bool(bool),
     Null,
+}
+
+/// A piece of a template literal: literal text or an interpolated expression.
+#[derive(Debug, Clone, PartialEq)]
+pub enum TemplatePart {
+    Str(String),
+    Expr(Box<Expr>),
+}
+
+/// One member of an object literal.
+#[derive(Debug, Clone, PartialEq)]
+pub enum ObjectEntry {
+    Property(String, Expr),
+    Getter(String, Expr),
+    Setter(String, Expr),
 }
 
 /// A member access property: `obj.foo` or `obj[expr]`.
@@ -90,10 +107,12 @@ pub enum UpdateOp {
 #[derive(Debug, Clone, PartialEq)]
 pub enum Expr {
     Lit(Lit),
+    Template(Vec<TemplatePart>),
+    Regex { pattern: String, flags: String },
     Ident(String),
     This,
     Array(Vec<Expr>),
-    Object(Vec<(String, Expr)>),
+    Object(Vec<ObjectEntry>),
     Function {
         name: Option<String>,
         params: Vec<String>,

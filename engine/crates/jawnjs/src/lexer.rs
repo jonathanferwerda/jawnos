@@ -38,10 +38,22 @@ pub enum Kw {
 pub enum Tok {
     Num(f64),
     Str(String),
+    /// A template literal: literal chunks and the raw source of each `${}`
+    /// interpolation (the parser parses each interpolation as an expression).
+    Template(Vec<TemplatePart>),
+    /// A regex literal: pattern source and flags (`/pat/flags`).
+    Regex { pattern: String, flags: String },
     Ident(String),
     Kw(Kw),
     Punct(String),
     Eof,
+}
+
+/// One piece of a template literal token.
+#[derive(Debug, Clone, PartialEq)]
+pub enum TemplatePart {
+    Literal(String),
+    Expr(String),
 }
 
 pub struct Lexer<'a> {
@@ -231,6 +243,298 @@ impl<'a> Lexer<'a> {
         Ok(out)
     }
 
+    /// Decode one escape sequence; the leading backslash has already been
+    /// consumed. `read_string` and `read_template` share it.
+    fn read_escape(&mut self, out: &mut String) -> Result<(), JsError> {
+        let Some(esc) = self.bump() else {
+            return self.err("bad string escape");
+        };
+        match esc {
+            b'n' => out.push('\n'),
+            b't' => out.push('\t'),
+            b'r' => out.push('\r'),
+            b'b' => out.push('\u{0008}'),
+            b'f' => out.push('\u{000C}'),
+            b'v' => out.push('\u{000B}'),
+            b'0' => out.push('\0'),
+            b'\\' => out.push('\\'),
+            b'\'' => out.push('\''),
+            b'"' => out.push('"'),
+            b'`' => out.push('`'),
+            b'$' => out.push('$'),
+            b'/' => out.push('/'),
+            b'u' => {
+                let mut code: u32 = 0;
+                for _ in 0..4 {
+                    let Some(d) = self.bump() else {
+                        return self.err("bad \\u escape");
+                    };
+                    let hex = (d as char).to_digit(16).ok_or_else(|| {
+                        JsError::new(format!("lex error on line {}: bad \\u hex", self.line))
+                    })?;
+                    code = code * 16 + hex;
+                }
+                if let Some(c) = char::from_u32(code) {
+                    out.push(c);
+                } else {
+                    return self.err("invalid unicode escape");
+                }
+            }
+            b'x' => {
+                let mut code: u32 = 0;
+                for _ in 0..2 {
+                    let Some(d) = self.bump() else {
+                        return self.err("bad \\x escape");
+                    };
+                    let hex = (d as char).to_digit(16).ok_or_else(|| {
+                        JsError::new(format!("lex error on line {}: bad \\x hex", self.line))
+                    })?;
+                    code = code * 16 + hex;
+                }
+                out.push(code as u8 as char);
+            }
+            other => {
+                // Unknown escape: keep the literal character.
+                out.push(other as char);
+            }
+        }
+        Ok(())
+    }
+
+    /// Scan a template literal (the opening backtick is current) into literal
+    /// chunks and raw `${...}` expression sources. Interpolations may nest
+    /// braces and contain strings, templates and comments; the matching `}`
+    /// closes the interpolation.
+    fn read_template(&mut self) -> Result<Vec<TemplatePart>, JsError> {
+        self.bump(); // opening backtick
+        let mut parts: Vec<TemplatePart> = Vec::new();
+        let mut literal = String::new();
+        loop {
+            let Some(ch) = self.bump() else {
+                return self.err("unterminated template literal");
+            };
+            match ch {
+                b'`' => {
+                    parts.push(TemplatePart::Literal(literal));
+                    return Ok(parts);
+                }
+                b'\\' => self.read_escape(&mut literal)?,
+                b'$' if self.peek(0) == Some(b'{') => {
+                    self.bump(); // consume {
+                    parts.push(TemplatePart::Literal(std::mem::take(&mut literal)));
+                    let expr = self.read_template_expr()?;
+                    parts.push(TemplatePart::Expr(expr));
+                }
+                b'\r' => {
+                    // Normalize CRLF/CR to LF like the source text.
+                    if self.peek(0) == Some(b'\n') {
+                        self.bump();
+                    }
+                    literal.push('\n');
+                }
+                other => {
+                    if other < 0x80 {
+                        literal.push(other as char);
+                    } else {
+                        let mut bytes = vec![other];
+                        while let Some(next) = self.peek(0) {
+                            if next >= 0x80 && next < 0xC0 && bytes.len() < 4 {
+                                bytes.push(self.bump().unwrap());
+                            } else {
+                                break;
+                            }
+                        }
+                        match std::str::from_utf8(&bytes) {
+                            Ok(s) => literal.push_str(s),
+                            Err(_) => return self.err("invalid utf-8 in template"),
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// Capture the raw source of one `${ ... }` interpolation with brace
+    /// matching, skipping strings, nested templates and comments.
+    fn read_template_expr(&mut self) -> Result<String, JsError> {
+        let mut out = String::new();
+        let mut depth = 1usize;
+        loop {
+            let Some(ch) = self.peek(0) else {
+                return self.err("unterminated template interpolation");
+            };
+            match ch {
+                b'}' => {
+                    self.bump();
+                    depth -= 1;
+                    if depth == 0 {
+                        return Ok(out);
+                    }
+                    out.push('}');
+                }
+                b'{' => {
+                    self.bump();
+                    depth += 1;
+                    out.push('{');
+                }
+                b'\'' | b'"' => {
+                    let quote = ch;
+                    self.bump();
+                    out.push(quote as char);
+                    loop {
+                        let Some(c) = self.bump() else {
+                            return self.err("unterminated string in template interpolation");
+                        };
+                        out.push(c as char);
+                        if c == b'\\' {
+                            if let Some(esc) = self.bump() {
+                                out.push(esc as char);
+                            }
+                        } else if c == quote {
+                            break;
+                        }
+                    }
+                }
+                b'`' => {
+                    // Nested template: re-scan through the same routine and
+                    // splice its raw source back so the sub-parser sees it.
+                    self.bump();
+                    out.push('`');
+                    let start = self.pos;
+                    // Walk the nested template to its closing backtick with
+                    // the same brace/string rules.
+                    let mut nested_depth = 0usize;
+                    loop {
+                        let Some(c) = self.bump() else {
+                            return self.err("unterminated nested template");
+                        };
+                        match c {
+                            b'\\' => {
+                                self.bump();
+                            }
+                            b'`' if nested_depth == 0 => break,
+                            b'$' if self.peek(0) == Some(b'{') => {
+                                self.bump();
+                                nested_depth += 1;
+                            }
+                            b'}' if nested_depth > 0 => nested_depth -= 1,
+                            _ => {}
+                        }
+                    }
+                    out.push_str(&String::from_utf8_lossy(&self.src[start..self.pos]));
+                }
+                b'/' if self.peek(1) == Some(b'/') => {
+                    while let Some(c) = self.bump() {
+                        out.push(c as char);
+                        if c == b'\n' {
+                            break;
+                        }
+                    }
+                }
+                b'/' if self.peek(1) == Some(b'*') => {
+                    self.bump();
+                    self.bump();
+                    out.push_str("/*");
+                    let mut closed = false;
+                    while let Some(c) = self.bump() {
+                        out.push(c as char);
+                        if c == b'*' && self.peek(0) == Some(b'/') {
+                            out.push('/');
+                            self.bump();
+                            closed = true;
+                            break;
+                        }
+                    }
+                    if !closed {
+                        return self.err("unterminated comment in template interpolation");
+                    }
+                }
+                other => {
+                    self.bump();
+                    if other < 0x80 {
+                        out.push(other as char);
+                    } else {
+                        let mut bytes = vec![other];
+                        while let Some(next) = self.peek(0) {
+                            if next >= 0x80 && next < 0xC0 && bytes.len() < 4 {
+                                bytes.push(self.bump().unwrap());
+                            } else {
+                                break;
+                            }
+                        }
+                        match std::str::from_utf8(&bytes) {
+                            Ok(s) => out.push_str(s),
+                            Err(_) => return self.err("invalid utf-8 in template"),
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// A `/` starts a regex literal unless the previous token can end an
+    /// expression (then it is division).
+    fn regex_allowed(prev: Option<&Tok>) -> bool {
+        match prev {
+            None => true,
+            Some(Tok::Ident(_))
+            | Some(Tok::Num(_))
+            | Some(Tok::Str(_))
+            | Some(Tok::Template(_))
+            | Some(Tok::Regex { .. })
+            | Some(Tok::Eof) => false,
+            Some(Tok::Kw(kw)) => !matches!(kw, Kw::This | Kw::True | Kw::False | Kw::Null),
+            Some(Tok::Punct(p)) => !matches!(p.as_str(), ")" | "]" | "++" | "--"),
+        }
+    }
+
+    /// Scan `/pattern/flags` starting at the opening slash.
+    fn read_regex(&mut self) -> Result<Tok, JsError> {
+        self.bump(); // opening '/'
+        let mut pattern: Vec<u8> = Vec::new();
+        let mut in_class = false;
+        loop {
+            let Some(ch) = self.bump() else {
+                return self.err("unterminated regex literal");
+            };
+            match ch {
+                b'\n' | b'\r' => return self.err("unterminated regex literal"),
+                b'\\' => {
+                    pattern.push(b'\\');
+                    let Some(next) = self.bump() else {
+                        return self.err("unterminated regex literal");
+                    };
+                    pattern.push(next);
+                }
+                b'[' => {
+                    in_class = true;
+                    pattern.push(ch);
+                }
+                b']' => {
+                    in_class = false;
+                    pattern.push(ch);
+                }
+                b'/' if !in_class => break,
+                other => pattern.push(other),
+            }
+        }
+        let mut flags = String::new();
+        while let Some(ch) = self.peek(0) {
+            if ch.is_ascii_alphabetic() {
+                flags.push(self.bump().unwrap() as char);
+            } else {
+                break;
+            }
+        }
+        let pattern = String::from_utf8(pattern).map_err(|_| {
+            JsError::new(format!(
+                "lex error on line {}: invalid utf-8 in regex literal",
+                self.line
+            ))
+        })?;
+        Ok(Tok::Regex { pattern, flags })
+    }
+
     fn read_number(&mut self, first: u8) -> Result<f64, JsError> {
         let mut text = String::new();
         text.push(first as char);
@@ -333,6 +637,8 @@ impl<'a> Lexer<'a> {
             };
             let tok = match ch {
                 b'"' | b'\'' => Tok::Str(self.read_string(ch)?),
+                b'`' => Tok::Template(self.read_template()?),
+                b'/' if Self::regex_allowed(tokens.last()) => self.read_regex()?,
                 b'0'..=b'9' => Tok::Num(self.read_number(ch)?),
                 b'.' if self.peek(1).map(|c| c.is_ascii_digit()).unwrap_or(false) => {
                     Tok::Num(self.read_number(ch)?)
