@@ -1,0 +1,581 @@
+//! Transport trust policy for `jawn-web` (A5).
+//!
+//! `TrustPolicy` records `Strict-Transport-Security` responses per host
+//! (`max-age`, `includeSubDomains`, expiry), upgrades plain-HTTP requests for
+//! those hosts, blocks mixed content (an insecure subresource on a secure
+//! context) and exposes the secure-context check service workers and other
+//! powerful APIs share. `TRUST_SHIM_JS` installs `isSecureContext` and a small
+//! `jawnTrust` helper over the `__jawn_trust_*` host functions. Certificate
+//! pins and a custom root store remain.
+
+use std::collections::BTreeMap;
+use std::fmt;
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use crate::net::HeaderMap;
+use crate::runtime::{JsError, JsRuntime, JsValue};
+use crate::service_worker::is_secure_origin;
+use crate::storage::{parse_origin, Origin};
+
+/// Longest HSTS lifetime accepted, in seconds (two years).
+pub const MAX_HSTS_AGE_SECONDS: u64 = 63_072_000;
+
+/// JavaScript that installs `isSecureContext` and `globalThis.jawnTrust` over
+/// the `__jawn_trust_*` host functions.
+pub const TRUST_SHIM_JS: &str = r#"
+(function () {
+  try {
+    Object.defineProperty(globalThis, "isSecureContext", {
+      get: function () { return __jawn_trust_is_secure_context(""); },
+      configurable: true
+    });
+  } catch (error) {
+    globalThis.isSecureContext = __jawn_trust_is_secure_context("");
+  }
+  globalThis.jawnTrust = {
+    isSecureContext: function (url) {
+      return __jawn_trust_is_secure_context(url === undefined ? "" : String(url));
+    },
+    upgradeURL: function (url) {
+      return String(__jawn_trust_hsts_upgrade(String(url)));
+    }
+  };
+})();
+"#;
+
+/// A recorded `Strict-Transport-Security` policy for one host.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HstsEntry {
+    pub host: String,
+    pub expires_at: u64,
+    pub include_subdomains: bool,
+}
+
+struct TrustState {
+    hsts: BTreeMap<String, HstsEntry>,
+    block_mixed_content: bool,
+}
+
+/// Shareable trust policy for one page's network.
+#[derive(Clone)]
+pub struct TrustPolicy {
+    inner: Arc<Mutex<TrustState>>,
+}
+
+impl Default for TrustPolicy {
+    fn default() -> TrustPolicy {
+        TrustPolicy::new()
+    }
+}
+
+impl fmt::Debug for TrustPolicy {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let state = self.lock();
+        f.debug_struct("TrustPolicy")
+            .field("hsts", &state.hsts)
+            .field("block_mixed_content", &state.block_mixed_content)
+            .finish()
+    }
+}
+
+impl TrustPolicy {
+    pub fn new() -> TrustPolicy {
+        TrustPolicy {
+            inner: Arc::new(Mutex::new(TrustState {
+                hsts: BTreeMap::new(),
+                block_mixed_content: true,
+            })),
+        }
+    }
+
+    /// A policy that lets mixed content through untouched (tests, diagnostics).
+    pub fn with_mixed_content_blocking(block: bool) -> TrustPolicy {
+        let policy = TrustPolicy::new();
+        policy.set_mixed_content_blocking(block);
+        policy
+    }
+
+    fn lock(&self) -> MutexGuard<'_, TrustState> {
+        self.inner
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+    }
+
+    pub fn block_mixed_content(&self) -> bool {
+        self.lock().block_mixed_content
+    }
+
+    pub fn set_mixed_content_blocking(&self, block: bool) {
+        self.lock().block_mixed_content = block;
+    }
+
+    /// Record any `Strict-Transport-Security` headers on a response served over
+    /// HTTPS. A `max-age=0` header drops the host's entry. Returns whether a
+    /// header was accepted.
+    pub fn observe_response(&self, url: &str, headers: &HeaderMap, now: u64) -> bool {
+        let Some(origin) = parse_origin(url) else {
+            return false;
+        };
+        if origin.scheme != "https" {
+            return false;
+        }
+        let mut changed = false;
+        for value in headers.get_all("strict-transport-security") {
+            let Some((max_age, include_subdomains)) = parse_hsts_header(value) else {
+                continue;
+            };
+            let mut state = self.lock();
+            if max_age == 0 {
+                state.hsts.remove(&origin.host);
+            } else {
+                state.hsts.insert(
+                    origin.host.clone(),
+                    HstsEntry {
+                        host: origin.host.clone(),
+                        expires_at: now.saturating_add(max_age),
+                        include_subdomains,
+                    },
+                );
+            }
+            changed = true;
+        }
+        changed
+    }
+
+    /// Upgrade an `http://` URL to `https://` when an unexpired HSTS entry
+    /// covers its host (directly or with `includeSubDomains`).
+    pub fn upgrade_url(&self, url: &str, now: u64) -> String {
+        let Some(origin) = parse_origin(url) else {
+            return url.to_string();
+        };
+        if origin.scheme != "http" {
+            return url.to_string();
+        }
+        if !self.hsts_covers(&origin.host, now) {
+            return url.to_string();
+        }
+        match url.split_once("://") {
+            Some((_, rest)) => format!("https://{rest}"),
+            None => url.to_string(),
+        }
+    }
+
+    /// Whether an HSTS entry covers `host` at `now`.
+    pub fn hsts_covers(&self, host: &str, now: u64) -> bool {
+        let host = host.to_ascii_lowercase();
+        let mut state = self.lock();
+        let expired: Vec<String> = state
+            .hsts
+            .iter()
+            .filter(|(_, entry)| entry.expires_at <= now)
+            .map(|(key, _)| key.clone())
+            .collect();
+        for key in expired {
+            state.hsts.remove(&key);
+        }
+        if state.hsts.contains_key(&host) {
+            return true;
+        }
+        let mut current = host.as_str();
+        while let Some(index) = current.find('.') {
+            current = &current[index + 1..];
+            if let Some(entry) = state.hsts.get(current) {
+                if entry.include_subdomains {
+                    return true;
+                }
+            }
+        }
+        false
+    }
+
+    /// Whether requesting `target_url` from `page_url` is mixed content: a
+    /// secure context loading an insecure subresource. `ws://`/`wss://` are
+    /// treated like `http://`/`https://`.
+    pub fn is_mixed_content(&self, page_url: &str, target_url: &str) -> bool {
+        if !self.lock().block_mixed_content {
+            return false;
+        }
+        let (Some(page), Some(target)) = (parse_origin(page_url), parse_origin(target_url)) else {
+            return false;
+        };
+        let page = canonical_origin(&page);
+        let target = canonical_origin(&target);
+        if !is_secure_origin(&page) {
+            return false;
+        }
+        !is_secure_origin(&target)
+    }
+
+    pub fn entries(&self) -> Vec<HstsEntry> {
+        self.lock().hsts.values().cloned().collect()
+    }
+
+    pub fn len(&self) -> usize {
+        self.lock().hsts.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
+    pub fn clear(&self) -> usize {
+        let mut state = self.lock();
+        let removed = state.hsts.len();
+        state.hsts.clear();
+        removed
+    }
+
+    pub fn prune_expired(&self, now: u64) -> usize {
+        let mut state = self.lock();
+        let before = state.hsts.len();
+        state.hsts.retain(|_, entry| entry.expires_at > now);
+        before - state.hsts.len()
+    }
+
+    /// Register the `__jawn_trust_*` host functions for `page_url` and
+    /// evaluate `TRUST_SHIM_JS`.
+    pub fn install_host_functions(
+        &self,
+        page_url: &str,
+        runtime: &mut dyn JsRuntime,
+    ) -> Result<(), JsError> {
+        let page = page_url.to_string();
+        runtime.define_host_function(
+            "__jawn_trust_is_secure_context",
+            Box::new(move |args| {
+                let target = args
+                    .first()
+                    .and_then(JsValue::as_str)
+                    .filter(|value| !value.is_empty())
+                    .map(str::to_string)
+                    .unwrap_or_else(|| page.clone());
+                Ok(JsValue::Bool(is_secure_context(&target)))
+            }),
+        )?;
+        let policy = self.clone();
+        let page = page_url.to_string();
+        runtime.define_host_function(
+            "__jawn_trust_hsts_upgrade",
+            Box::new(move |args| {
+                let target = args
+                    .first()
+                    .and_then(JsValue::as_str)
+                    .ok_or_else(|| JsError::new("trust URL must be a string"))?;
+                let resolved = crate::net::resolve_url(&page, target)
+                    .ok_or_else(|| JsError::new(format!("invalid URL: {target}")))?;
+                Ok(JsValue::String(
+                    policy.upgrade_url(&resolved, now_seconds()),
+                ))
+            }),
+        )?;
+        runtime.eval(TRUST_SHIM_JS)?;
+        Ok(())
+    }
+}
+
+/// Parse a `Strict-Transport-Security` value into `(max_age, include_subdomains)`.
+pub fn parse_hsts_header(value: &str) -> Option<(u64, bool)> {
+    let mut max_age: Option<u64> = None;
+    let mut include_subdomains = false;
+    for part in value.split(';') {
+        let part = part.trim();
+        if part.is_empty() {
+            continue;
+        }
+        if part.eq_ignore_ascii_case("includeSubDomains") {
+            include_subdomains = true;
+            continue;
+        }
+        if let Some((name, raw)) = part.split_once('=') {
+            if name.trim().eq_ignore_ascii_case("max-age") {
+                let digits = raw.trim().trim_matches('"');
+                if let Ok(age) = digits.parse::<u64>() {
+                    max_age = Some(age.min(MAX_HSTS_AGE_SECONDS));
+                }
+            }
+        }
+    }
+    max_age.map(|age| (age, include_subdomains))
+}
+
+/// Whether a URL is a secure context (HTTPS, loopback HTTP, `file:` or a
+/// secure WebSocket scheme).
+pub fn is_secure_context(url: &str) -> bool {
+    if url
+        .trim_start()
+        .to_ascii_lowercase()
+        .starts_with("file://")
+    {
+        return true;
+    }
+    let Some(origin) = parse_origin(url) else {
+        return false;
+    };
+    is_secure_origin(&canonical_origin(&origin))
+}
+
+fn canonical_origin(origin: &Origin) -> Origin {
+    let scheme = match origin.scheme.as_str() {
+        "ws" => "http",
+        "wss" => "https",
+        other => other,
+    };
+    Origin {
+        scheme: scheme.to_string(),
+        host: origin.host.clone(),
+        port: origin.port,
+    }
+}
+
+fn now_seconds() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|elapsed| elapsed.as_secs())
+        .unwrap_or(0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::net::{HttpResponse, ScriptedTransport};
+    use crate::runtime::test_support::RecordingRuntime;
+    use crate::storage::CookieJar;
+
+    fn hsts_headers(value: &str) -> HeaderMap {
+        let mut headers = HeaderMap::new();
+        headers.append("strict-transport-security", value);
+        headers
+    }
+
+    fn response(status: u16, headers: &[(&str, &str)], body: &str) -> HttpResponse {
+        let mut map = HeaderMap::new();
+        for (name, value) in headers {
+            map.append(name, value);
+        }
+        HttpResponse {
+            status,
+            status_text: "OK".to_string(),
+            headers: map,
+            body: body.as_bytes().to_vec(),
+            url: String::new(),
+            from_cache: false,
+        }
+    }
+
+    #[test]
+    fn parses_hsts_max_age_and_include_subdomains() {
+        assert_eq!(
+            parse_hsts_header("max-age=31536000; includeSubDomains"),
+            Some((31_536_000, true))
+        );
+        assert_eq!(parse_hsts_header("MAX-AGE=60; preload"), Some((60, false)));
+        assert_eq!(parse_hsts_header("max-age=\"0\""), Some((0, false)));
+        assert_eq!(
+            parse_hsts_header("max-age=999999999999"),
+            Some((MAX_HSTS_AGE_SECONDS, false))
+        );
+        assert_eq!(parse_hsts_header("includeSubDomains"), None);
+        assert_eq!(parse_hsts_header("preload"), None);
+    }
+
+    #[test]
+    fn trust_policy_upgrades_hsts_and_blocks_mixed_content() {
+        let policy = TrustPolicy::new();
+        assert!(!policy.observe_response(
+            "http://example.com/",
+            &hsts_headers("max-age=600"),
+            100
+        ));
+        assert!(policy.observe_response(
+            "https://example.com/",
+            &hsts_headers("max-age=600; includeSubDomains"),
+            1_000
+        ));
+        assert_eq!(policy.len(), 1);
+        assert_eq!(policy.entries()[0].expires_at, 1_600);
+        assert_eq!(
+            policy.upgrade_url("http://example.com/a?b=1", 1_000),
+            "https://example.com/a?b=1"
+        );
+        assert_eq!(
+            policy.upgrade_url("http://img.example.com/x.js", 1_000),
+            "https://img.example.com/x.js"
+        );
+        assert_eq!(
+            policy.upgrade_url("http://other.example/x", 1_000),
+            "http://other.example/x"
+        );
+        assert_eq!(
+            policy.upgrade_url("http://example.com/x", 1_601),
+            "http://example.com/x",
+            "an expired HSTS entry no longer upgrades"
+        );
+        assert_eq!(policy.prune_expired(1_601), 0, "the entry was already pruned");
+        assert!(policy.is_empty());
+
+        assert!(policy.observe_response(
+            "https://example.com/",
+            &hsts_headers("max-age=60"),
+            2_000
+        ));
+        assert!(policy.observe_response(
+            "https://example.com/",
+            &hsts_headers("max-age=0"),
+            2_001
+        ));
+        assert_eq!(
+            policy.upgrade_url("http://example.com/x", 2_001),
+            "http://example.com/x"
+        );
+
+        assert!(policy.is_mixed_content(
+            "https://example.com/app",
+            "http://cdn.example/script.js"
+        ));
+        assert!(policy.is_mixed_content(
+            "https://example.com/app",
+            "ws://example.com/socket"
+        ));
+        assert!(!policy.is_mixed_content(
+            "https://example.com/app",
+            "https://cdn.example/script.js"
+        ));
+        assert!(!policy.is_mixed_content(
+            "https://example.com/app",
+            "wss://example.com/socket"
+        ));
+        assert!(!policy.is_mixed_content(
+            "http://example.com/app",
+            "http://cdn.example/script.js"
+        ));
+        assert!(policy.is_mixed_content(
+            "http://localhost:3000/app",
+            "http://example.com/x"
+        ));
+        assert!(!policy.is_mixed_content(
+            "https://example.com/app",
+            "http://localhost:3000/x"
+        ));
+        policy.set_mixed_content_blocking(false);
+        assert!(!policy.is_mixed_content(
+            "https://example.com/app",
+            "http://cdn.example/script.js"
+        ));
+
+        assert!(is_secure_context("https://example.com/app"));
+        assert!(is_secure_context("wss://example.com/socket"));
+        assert!(is_secure_context("http://localhost:3000/app"));
+        assert!(is_secure_context("file:///tmp/page.html"));
+        assert!(!is_secure_context("http://example.com/app"));
+    }
+
+    #[test]
+    fn network_upgrades_hsts_targets_and_blocks_mixed_content() {
+        let transport = ScriptedTransport::new(vec![
+            Ok(response(
+                200,
+                &[("strict-transport-security", "max-age=600; includeSubDomains")],
+                "ok",
+            )),
+            Ok(response(200, &[], "next")),
+        ]);
+        let requests = transport.requests();
+        let network = NetworkHelpers::with_transport(transport);
+        let cookies = CookieJar::new();
+        network
+            .fetch(
+                "https://example.com/",
+                "/",
+                &crate::net::RequestInit::default(),
+                &cookies,
+                100,
+            )
+            .unwrap();
+        assert_eq!(network.trust().len(), 1);
+        let next = network
+            .fetch(
+                "https://example.com/",
+                "http://example.com/next",
+                &crate::net::RequestInit::default(),
+                &cookies,
+                200,
+            )
+            .unwrap();
+        assert_eq!(next.status, 200);
+        assert_eq!(requests.lock().unwrap()[1].url, "https://example.com/next");
+
+        let refused = network.fetch(
+            "https://example.com/",
+            "http://other.example/x",
+            &crate::net::RequestInit::default(),
+            &cookies,
+            200,
+        );
+        assert!(matches!(
+            refused,
+            Err(crate::net::NetError::MixedContent { .. })
+        ));
+        assert_eq!(requests.lock().unwrap().len(), 2);
+    }
+
+    #[test]
+    fn trust_host_functions_cross_the_runtime_seam() {
+        let policy = TrustPolicy::new();
+        let mut runtime = RecordingRuntime::new();
+        policy
+            .install_host_functions("https://example.com/app", &mut runtime)
+            .unwrap();
+        assert!(runtime
+            .evals
+            .iter()
+            .any(|script| script.contains("isSecureContext")));
+
+        assert_eq!(
+            runtime
+                .call_global("__jawn_trust_is_secure_context", &["".into()])
+                .unwrap(),
+            JsValue::Bool(true)
+        );
+        assert_eq!(
+            runtime
+                .call_global(
+                    "__jawn_trust_is_secure_context",
+                    &["http://other.example/".into()]
+                )
+                .unwrap(),
+            JsValue::Bool(false)
+        );
+        assert!(policy.observe_response(
+            "https://example.com/",
+            &hsts_headers("max-age=600"),
+            now_seconds()
+        ));
+        assert_eq!(
+            runtime
+                .call_global(
+                    "__jawn_trust_hsts_upgrade",
+                    &["http://example.com/x".into()]
+                )
+                .unwrap(),
+            JsValue::String("https://example.com/x".into())
+        );
+        assert_eq!(
+            runtime
+                .call_global("__jawn_trust_hsts_upgrade", &["/next".into()])
+                .unwrap(),
+            JsValue::String("https://example.com/next".into())
+        );
+        assert!(runtime
+            .call_global("__jawn_trust_hsts_upgrade", &[7.into()])
+            .is_err());
+    }
+
+    // The trust policy lives on `Network`; keep the test's fetch calls terse.
+    struct NetworkHelpers;
+    impl NetworkHelpers {
+        fn with_transport(transport: ScriptedTransport) -> crate::net::Network {
+            crate::net::Network::with_transport(transport)
+        }
+    }
+}

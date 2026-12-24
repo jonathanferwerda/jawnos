@@ -21,6 +21,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use crate::cache::{CacheLookup, HttpCache};
 use crate::runtime::{JsError, JsRuntime, JsValue};
 use crate::storage::{parse_origin, CookieJar, Origin};
+use crate::trust::TrustPolicy;
 
 /// Maximum number of redirects a `fetch` follows.
 pub const MAX_REDIRECTS: usize = 20;
@@ -345,6 +346,7 @@ pub enum NetError {
     UnsupportedScheme(String),
     SameOriginViolation { from: String, to: String },
     CorsBlocked { origin: String, url: String },
+    MixedContent { page: String, target: String },
     Redirect(String),
     TooManyRedirects(String),
     Transport(String),
@@ -363,6 +365,9 @@ impl fmt::Display for NetError {
             }
             NetError::CorsBlocked { origin, url } => {
                 write!(f, "CORS blocked {url} for origin {origin}")
+            }
+            NetError::MixedContent { page, target } => {
+                write!(f, "mixed content blocked: {page} loaded {target} insecurely")
             }
             NetError::Redirect(url) => write!(f, "redirect refused for {url}"),
             NetError::TooManyRedirects(url) => {
@@ -534,6 +539,7 @@ pub struct Network {
     transport: Arc<Mutex<Box<dyn Transport>>>,
     last: Arc<Mutex<Option<HttpResponse>>>,
     cache: HttpCache,
+    trust: TrustPolicy,
 }
 
 impl Default for Network {
@@ -559,6 +565,7 @@ impl Network {
             transport: Arc::new(Mutex::new(Box::new(transport))),
             last: Arc::new(Mutex::new(None)),
             cache,
+            trust: TrustPolicy::new(),
         }
     }
 
@@ -568,6 +575,11 @@ impl Network {
 
     pub fn clear_cache(&self) {
         self.cache.clear();
+    }
+
+    /// The transport trust policy (HSTS, mixed content, secure context).
+    pub fn trust(&self) -> TrustPolicy {
+        self.trust.clone()
     }
 
     #[cfg(feature = "native-tls")]
@@ -645,10 +657,20 @@ impl Network {
         }
         let mut redirects = 0usize;
         loop {
+            url = self.trust.upgrade_url(&url, now);
             let target_origin = parse_origin(&url)
                 .ok_or_else(|| NetError::InvalidUrl(url.clone()))?;
             if target_origin.scheme != "http" && target_origin.scheme != "https" {
                 return Err(NetError::UnsupportedScheme(target_origin.scheme.clone()));
+            }
+            if self
+                .trust
+                .is_mixed_content(&page_origin.as_string(), &target_origin.as_string())
+            {
+                return Err(NetError::MixedContent {
+                    page: page_origin.as_string(),
+                    target: url.clone(),
+                });
             }
             let same_origin = target_origin == *page_origin;
             if init.mode == RequestMode::SameOrigin && !same_origin {
@@ -708,6 +730,7 @@ impl Network {
                 let mut transport = self.lock_transport();
                 transport.send(&request)?
             };
+            self.trust.observe_response(&url, &response.headers, now);
             if may_cookies {
                 for value in response.headers.get_all("set-cookie") {
                     let _ = cookies.store_set_cookie(&url, value, now);

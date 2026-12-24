@@ -17,8 +17,8 @@
 //! (`indexeddb.rs`), Cache Storage (`cache_storage.rs`), a Canvas 2D core
 //! rasterizer and JS shim (`canvas.rs`), a default-deny service-worker guard
 //! (`service_worker.rs`), a WebAuthn credential core (`webauthn.rs`), an HTML
-//! media element core (`media.rs`) and a WebAudio graph core (`audio.rs`).
-//! Images,
+//! media element core (`media.rs`), a WebAudio graph core (`audio.rs`) and a
+//! transport trust policy (`trust.rs`). Images,
 //! media and full form-control layout are later
 //! slices while the legacy engines stay the fallback.
 
@@ -61,6 +61,7 @@ mod storage;
 mod style;
 mod text;
 mod timers;
+mod trust;
 mod webauthn;
 mod watchdog;
 mod websocket;
@@ -177,6 +178,9 @@ pub use webauthn::{
     NAVIGATOR_CREDENTIALS_SHIM_JS,
 };
 pub use watchdog::{ScriptWatchdog, WatchdogBudget, WatchdogLimits, WatchdogStop};
+pub use trust::{
+    is_secure_context, parse_hsts_header, HstsEntry, TrustPolicy, MAX_HSTS_AGE_SECONDS,
+    TRUST_SHIM_JS,
 pub use websocket::{
     accept_key, close_payload, connect_tcp, decode_frame, generate_client_key,
     handshake_request, parse_close_code, validate_handshake, Frame, MemoryStream,
@@ -518,6 +522,15 @@ impl Page {
         self.rtc.install_host_functions(runtime)
     }
 
+    /// Register the page's trust-policy host functions for `url`.
+    pub fn install_trust_host_functions(
+        &self,
+        url: &str,
+        runtime: &mut dyn JsRuntime,
+    ) -> Result<(), JsError> {
+        self.network.trust().install_host_functions(url, runtime)
+    }
+
     /// Drive the page's async work for one host-loop turn: stream queued XHR
     /// chunks, poll WebSocket events, fire due timers and animation frames,
     /// then drain promise jobs.
@@ -627,6 +640,7 @@ impl Page {
         self.install_web_audio_host_functions(runtime)?;
         self.install_canvas_host_functions(runtime)?;
         self.install_rtc_host_functions(runtime)?;
+        self.install_trust_host_functions(url, runtime)?;
         self.run_scripts(runtime)
     }
 
@@ -758,6 +772,7 @@ impl Page {
         self.install_web_audio_host_functions(runtime)?;
         self.install_canvas_host_functions(runtime)?;
         self.install_rtc_host_functions(runtime)?;
+        self.install_trust_host_functions(url, runtime)?;
         self.install_route_bridge(runtime, transport)?;
         self.run_scripts(runtime)
     }
@@ -782,6 +797,7 @@ impl Page {
         self.install_web_audio_host_functions(runtime)?;
         self.install_canvas_host_functions(runtime)?;
         self.install_rtc_host_functions(runtime)?;
+        self.install_trust_host_functions(url, runtime)?;
         self.run_scripts_in_dom(url, runtime)
     }
 
@@ -805,6 +821,7 @@ impl Page {
         self.install_web_audio_host_functions(runtime)?;
         self.install_canvas_host_functions(runtime)?;
         self.install_rtc_host_functions(runtime)?;
+        self.install_trust_host_functions(url, runtime)?;
         self.install_route_bridge(runtime, transport)?;
         self.run_scripts_in_dom(url, runtime)
     }
@@ -962,7 +979,8 @@ mod tests {
         assert!(runtime.evals[9].contains("globalThis.jawnosWebAudio"));
         assert!(runtime.evals[10].contains("globalThis.jawnosCanvas"));
         assert!(runtime.evals[11].contains("globalThis.RTCPeerConnection"));
-        assert_eq!(runtime.evals[12], "first()");
+        assert!(runtime.evals[12].contains("globalThis.jawnTrust"));
+        assert_eq!(runtime.evals[13], "first()");
         runtime
             .call_global("__jawn_cookie_set", &["sid=7; Path=/".into()])
             .unwrap();
@@ -991,6 +1009,12 @@ mod tests {
         assert!(xhr_id.as_f64().unwrap() >= 1.0, "XHR ids start at 1");
         assert_eq!(page.pump_async(&mut runtime, 1024).unwrap(), 0);
         assert!(runtime.drains > 0, "pump_async drains promise jobs");
+        assert_eq!(
+            runtime
+                .call_global("__jawn_trust_is_secure_context", &["".into()])
+                .unwrap(),
+            JsValue::Bool(true)
+        );
     }
 
     #[test]
@@ -1025,8 +1049,9 @@ mod tests {
         assert!(runtime.evals[9].contains("globalThis.jawnosWebAudio"));
         assert!(runtime.evals[10].contains("globalThis.jawnosCanvas"));
         assert!(runtime.evals[11].contains("globalThis.RTCPeerConnection"));
-        assert_eq!(runtime.evals[12], ROUTE_SHIM_JS.trim());
-        assert_eq!(runtime.evals[13], "first()");
+        assert!(runtime.evals[12].contains("globalThis.jawnTrust"));
+        assert_eq!(runtime.evals[13], ROUTE_SHIM_JS.trim());
+        assert_eq!(runtime.evals[14], "first()");
         let result = runtime
             .call_global(
                 "jawnos_route",

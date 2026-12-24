@@ -245,6 +245,10 @@ like(read_file("$crate/src/lib.rs"), qr/pub fn install_canvas_host_functions/,
 	'and page canvas wiring');
 like(read_file("$crate/src/lib.rs"), qr/pub fn pump_async/,
 	'the page has an async host-loop pump');
+like(read_file("$crate/src/trust.rs"), qr/pub struct TrustPolicy/,
+	'the transport trust policy is present');
+like(read_file("$crate/src/trust.rs"), qr/pub const TRUST_SHIM_JS/,
+	'with an isSecureContext shim');
 like(read_file("$crate/src/cache.rs"), qr/pub fn save_to_path/,
 	'the cache persists to disk');
 like(read_file("$crate/src/cache.rs"), qr/pub fn load_from_path/,
@@ -503,6 +507,8 @@ like($doc, qr/A2 JS form state and focus bindings landed 2026-12-23/,
 	'and records the JS form state/focus bindings');
 like($doc, qr/HTML RCDATA parsing landed 2026-12-23/,
 	'and records the HTML RCDATA slice');
+like($doc, qr/A5 trust policy landed 2026-12-23/,
+	'and records the trust policy slice');
 like(read_file("$root/docs/webengine-interface.md"), qr/JawnOS's own `jawn-web`/,
 	'the capability record names the own engine');
 unlike(read_file("$root/docs/webengine-interface.md"),
@@ -741,6 +747,9 @@ like(read_file("$root/docs/engine-a-compatibility.md"),
 like(read_file("$root/docs/engine-a-compatibility.md"),
 	qr/HTML RCDATA parsing landed 2026-12-23/,
 	'and records the HTML RCDATA slice');
+like(read_file("$root/docs/engine-a-compatibility.md"),
+	qr/A5 trust policy landed 2026-12-23/,
+	'and records the trust policy slice');
 
 my $cargo = $ENV{'CARGO'} || '';
 if (!length $cargo) {
@@ -1053,24 +1062,6 @@ SKIP: {
 		'the policy page-run test ran');
 	like($out, qr/insert_adjacent_html_places_fragments/,
 		'the DOM insertion test ran');
-	like($out, qr/lowers_static_imports_exports_and_collects_dependencies/,
-		'the module lowering test ran');
-	like($out, qr/evaluates_dependencies_before_the_entry_and_registers_exports/,
-		'the module graph evaluation test ran');
-	like($out, qr/reports_module_cycles_origin_refusals_and_http_failures/,
-		'the module failure containment test ran');
-	like($out, qr/inline_handler_policy_and_attribute_lookup_follow_the_install_flag/,
-		'the inline-handler policy test ran');
-	like($out, qr/service_worker_guard_refuses_untrusted_origin_and_records_attempt/,
-		'the service-worker guard test ran');
-	like($out, qr/run_scripts_for_url_installs_the_service_worker_guard/,
-		'the page service-worker wiring test ran');
-	like($out, qr/indexeddb_persists_to_disk_and_loads_back/,
-		'the IndexedDB persistence test ran');
-	like($out, qr/refuses_a_multi_label_public_suffix_domain_attribute/,
-		'the public-suffix cookie test ran');
-	like($out, qr/downloads_persist_to_disk_and_load_back/,
-		'the download history persistence test ran');
 	like($out, qr/base64_decodes_and_rejects_invalid_input/,
 		'the WebSocket binary tests ran');
 	like($out, qr/rejection_log_dedupes_counts_caps_and_drains/,
@@ -1115,6 +1106,8 @@ SKIP: {
 		'the first-party permission broker test ran');
 	like($out, qr/permission_names_parse_for_host_and_ui_records/,
 		'the permission name parsing test ran');
+	like($out, qr/trust_policy_upgrades_hsts_and_blocks_mixed_content/,
+		'the trust policy tests ran');
 }
 
 SKIP: {

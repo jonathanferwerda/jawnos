@@ -859,6 +859,18 @@ channel) remain.
   `base64_decodes_and_rejects_invalid_input`,
   `web_socket_hub_sends_and_receives_binary_messages` and
   `t/2105-jawn-web-engine.t`.
+- **A5 trust policy landed 2026-12-23:** `src/trust.rs` adds `TrustPolicy`
+  (per-host `Strict-Transport-Security` parsing with `max-age`/
+  `includeSubDomains`/expiry, `upgrade_url` for HTTP targets, mixed-content
+  blocking for insecure subresources on a secure context and
+  `is_secure_context`) plus `TRUST_SHIM_JS` (`isSecureContext`, `jawnTrust`);
+  `Network` owns the policy, upgrades/guards fetch targets and records HSTS
+  headers. Tests: the crate's trust tests
+  (`parses_hsts_max_age_and_include_subdomains`,
+  `trust_policy_upgrades_hsts_and_blocks_mixed_content`,
+  `network_upgrades_hsts_targets_and_blocks_mixed_content`,
+  `trust_host_functions_cross_the_runtime_seam`) and
+  `t/2105-jawn-web-engine.t`.
 - **A2 DOM + events started 2026-12-23:** `src/dom.rs` turns the parsed tree
   into a live arena DOM (`NodeId` handles, parent/child links,
   `append_child`/`insert_before`/`replace_child`/`remove_child`, attribute

@@ -353,6 +353,9 @@ is green; their builds are comparisons, not the base.
    `ArrayBuffer`/typed arrays as base64 binary frames, `ws.binaryType`
    (`blob`/`arraybuffer`) selects the message payload type, and incoming binary
    frames are delivered through a `binary` handler event.
+   **A5 trust policy landed 2026-12-23:** `src/trust.rs` records HSTS and
+   upgrades HTTP targets, blocks mixed content from a secure context and
+   answers secure-context checks; `Network` applies it to `fetch`.
    **SpiderMonkey backend landed 2026-12-23:** opt-in feature `spidermonkey`
    links system SpiderMonkey 128 through `c/spidermonkey_shim.cpp` (`build.rs`;
    `MOZJS_INCLUDE_DIR`/`MOZJS_LIB_DIR`), with eval, host callbacks, global calls
@@ -593,7 +596,7 @@ is green; their builds are comparisons, not the base.
    (layout-visible APIs, per-machine measurements); CSS
    breadth,
    form control layout/focus/IME;
-   the WebAuthn `navigator.credentials` shim; native RTC/capture transport;
+   the WebAuthn `navigator.credentials` shim; native certificate pins; RTC/capture transport;
    Android host and bridges.
 3. **Reference oracle builds.** Keep a Servo/WPE WebKit/WebKitGTK/Qt WebEngine/
    WebView build to compare matrix rows and as fallback; record commit, build
