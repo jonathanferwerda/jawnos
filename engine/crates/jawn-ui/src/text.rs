@@ -279,8 +279,12 @@ enum Below {
     Ogonek,
 }
 
-fn compose(base: char, accent: Option<Accent>, below: Below, stroke: bool) -> [u8; 7] {
-    let mut rows = ascii_glyph(base);
+fn compose_rows(
+    mut rows: [u8; 7],
+    accent: Option<Accent>,
+    below: Below,
+    stroke: bool,
+) -> [u8; 7] {
     let mut out = [0u8; 7];
     if let Some(accent) = accent {
         if rows[0] != 0 && rows[6] == 0 {
@@ -309,6 +313,10 @@ fn compose(base: char, accent: Option<Accent>, below: Below, stroke: bool) -> [u
         rows[3] |= 0b11111;
     }
     rows
+}
+
+fn compose(base: char, accent: Option<Accent>, below: Below, stroke: bool) -> [u8; 7] {
+    compose_rows(ascii_glyph(base), accent, below, stroke)
 }
 
 fn compose_accent(base: char, accent: Option<Accent>, cedilla: bool) -> [u8; 7] {
@@ -727,9 +735,42 @@ fn cyrillic_symbol(ch: char) -> Option<[u8; 7]> {
     Some(decode_pattern(pattern))
 }
 
+/// Greek letters carrying a tonos (acute) or dialytika (diaeresis).
+fn greek_accented(ch: char) -> Option<(char, Accent)> {
+    use Accent::*;
+    Some(match ch {
+        'Ά' => ('Α', Acute),
+        'Έ' => ('Ε', Acute),
+        'Ή' => ('Η', Acute),
+        'Ί' => ('Ι', Acute),
+        'Ό' => ('Ο', Acute),
+        'Ύ' => ('Υ', Acute),
+        'Ώ' => ('Ω', Acute),
+        'Ϊ' => ('Ι', Diaeresis),
+        'Ϋ' => ('Υ', Diaeresis),
+        'ά' => ('α', Acute),
+        'έ' => ('ε', Acute),
+        'ή' => ('η', Acute),
+        'ί' => ('ι', Acute),
+        'ό' => ('ο', Acute),
+        'ύ' => ('υ', Acute),
+        'ώ' => ('ω', Acute),
+        'ϊ' => ('ι', Diaeresis),
+        'ϋ' => ('υ', Diaeresis),
+        'ΐ' => ('ι', Diaeresis),
+        'ΰ' => ('υ', Diaeresis),
+        _ => return None,
+    })
+}
+
 /// Greek and Coptic letters: shared shapes reuse the Latin glyphs, the rest
 /// have their own 5x7 rows.
 fn greek_symbol(ch: char) -> Option<[u8; 7]> {
+    if let Some((base, accent)) = greek_accented(ch) {
+        if let Some(rows) = greek_symbol(base) {
+            return Some(compose_rows(rows, Some(accent), Below::NoMark, false));
+        }
+    }
     let lookalike = match ch {
         'Α' => Some('A'),
         'Β' => Some('B'),
@@ -1403,6 +1444,20 @@ mod tests {
             wrap_text("one abcdefgh", &style, 20),
             vec!["one", "abc", "def", "gh"]
         );
+    }
+
+    #[test]
+    fn greek_accented_glyphs_compose() {
+        for ch in [
+            'Ά', 'Έ', 'Ή', 'Ί', 'Ό', 'Ύ', 'Ώ', 'Ϊ', 'Ϋ', 'ά', 'έ', 'ή', 'ί', 'ό', 'ύ', 'ώ', 'ϊ', 'ϋ',
+            'ΐ', 'ΰ',
+        ] {
+            assert_ne!(glyph_rows(ch), glyph_rows('?'), "{ch} has its own glyph");
+        }
+        assert_ne!(glyph_rows('ά'), glyph_rows('α'));
+        assert_ne!(glyph_rows('ϊ'), glyph_rows('ί'));
+        let prop = TextStyle::proportional(1);
+        assert!(text_size_styled("Ελλάδα", &prop).0 > 0);
     }
 
     #[test]

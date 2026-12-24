@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-24
 
+- v0.1.7049 - engine: jawn-web text accented Greek glyphs
 - v0.1.7048 - office: search across documents and their text
 - v0.1.7047 - engine: jawn-web A4 runtime, scripts, timers, bindings and house policy
 - v0.1.7046 - engine: jawn-web text arrows and math glyphs

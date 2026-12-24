@@ -638,6 +638,11 @@ channel) remain.
   operators (`← → ↑ ↓ ↔ ⇒ ∀ ∂ ∃ ∅ ∇ ∈ ∉ ∋ ∏ ∑ − ∗ √ ∝ ∞ ∠ ∧ ∨ ∩ ∪ ∫ ∴ ∵ ∼ ≅ ≈ ≠ ≡ ≤ ≥ ⊂ ⊃ ⊆ ⊇ ⊕ ⊗ ⊥ ⋅`)
   with their own 5x7 rows. Tests: `arrows_and_math_glyphs_have_shapes` and
   `t/2101-jawn-ui-engine.t`.
+- **A3 text accented Greek glyphs landed 2026-12-23:**
+  `engine/crates/jawn-ui/src/text.rs` generalizes accent composition to any
+  base glyph and composes Greek tonos/dialytika vowels (`Ά Έ Ή Ί Ό Ύ Ώ Ϊ Ϋ ά έ
+  ή ί ό ύ ώ ϊ ϋ ΐ ΰ`) onto their base Greek letter. Tests:
+  `greek_accented_glyphs_compose` and `t/2101-jawn-ui-engine.t`.
 - **A3 flexbox landed 2026-12-23:** `src/style.rs` parses `display: flex`/
   `inline-flex`, `flex-direction` (row/column and their reverses),
   `justify-content` (flex-start/end, center, space-between/around/evenly),
