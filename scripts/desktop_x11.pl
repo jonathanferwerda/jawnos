@@ -1393,10 +1393,33 @@ sub do_read {
 	return \%out;
 }
 
+sub compositor_status_fields {
+	my ($payload) = @_;
+	return () unless ref $payload eq 'HASH';
+	my @fields;
+	my $active = int($payload->{'active_desk'} // 0);
+	push @fields, active_desk => $active if $active > 0;
+	my $usable = $payload->{'usable'};
+	if (ref $usable eq 'ARRAY' && @{$usable} >= 4) {
+		push @fields, usable => [ map { int($usable->[$_]) } 0 .. 3 ];
+	}
+	push @fields, page_surfaces => ($payload->{'page_surfaces'} ? 1 : 0);
+	my $wins = ref $payload->{'windows'} eq 'ARRAY' ? $payload->{'windows'} : [];
+	my $pages = grep { ref($_) eq 'HASH' && (($_->{'kind'} // '') eq 'page') } @{$wins};
+	push @fields, window_count => scalar(@{$wins}), page_windows => $pages;
+	return @fields;
+}
+
 sub live_status {
 	if (desktop_backend() eq 'jawnos') {
 		my $path = resolve_compositor_socket();
 		my $available = length $path ? 1 : 0;
+		my @extra;
+		if ($available) {
+			my $res = compositor_request('status', 2);
+			@extra = compositor_status_fields($res->{'data'})
+				if $res->{'ok'};
+		}
 		return {
 			ok => $available ? 1 : 0,
 			backend => 'jawnos',
@@ -1406,6 +1429,7 @@ sub live_status {
 			socket => $path,
 			tools => { 'jawnos-compositor-ipc' => $available },
 			missing => $available ? [] : [ 'jawnos-compositor.sock' ],
+			@extra,
 			($available ? () : (error => 'No JawnOS compositor socket is available on this machine.')),
 		};
 	}
@@ -1580,6 +1604,17 @@ sub run_selftest {
 		@{$pwin} == 1 && $pwin->[0]{'id'} eq 'window_9'
 			&& $pwin->[0]{'kind'} eq 'page' && $pwin->[0]{'surface'} == 1
 			&& $pwin->[0]{'visible'} == 1 && $pwin->[0]{'occluded'} == 0);
+	my %status_fields = compositor_status_fields({
+		ok => JSON::PP::true, active_desk => 2, page_surfaces => JSON::PP::true,
+		usable => [ 0, 30, 1366, 738 ],
+		windows => [ { kind => 'native', id => 1 }, { kind => 'page', id => 'window_9' } ],
+	});
+	$check->('Compositor status fields parse',
+		($status_fields{'active_desk'} // 0) == 2
+			&& ($status_fields{'page_surfaces'} // 0) == 1
+			&& join(',', @{ $status_fields{'usable'} || [] }) eq '0,30,1366,738'
+			&& ($status_fields{'window_count'} // 0) == 2
+			&& ($status_fields{'page_windows'} // 0) == 1);
 
 	my $tsv = join("\n",
 		"level\tpage_num\tblock_num\tpar_num\tline_num\tword_num\tleft\ttop\twidth\theight\tconf\ttext",
