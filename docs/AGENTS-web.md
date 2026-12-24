@@ -21,8 +21,8 @@ Read this when a change is visible in the WebUI.
   `https://127.0.0.1:<working_port>/manager` (`working_port` from `config.json`; ticket served on `port`).
 - curl: `https://127.0.0.1:3000 -k`. Headless: `/usr/bin/chromium --headless=new --no-sandbox
   --disable-gpu --ignore-certificate-errors --remote-debugging-port=<p> --user-data-dir=/tmp/<p>`, over CDP.
-- Minting, rotating and applying a ticket on this machine, the laptop or the tablet (Zed ssh
-  through `remote-machine`, or the Coding agent's `terminal` with `host`): skill `login-ticket`.
+- Minting, rotating and applying a ticket on this machine or the laptop (`app_ticket.pl --apply`,
+  Zed ssh through `remote-machine`, or the Coding agent's `terminal` with `host`): skill `login-ticket`.
 - **Coding-agent diagnostics.** In Guard/Off access the Coding agent has `webui` and `screen`
   (`perl/gb/coding_tools.jawncode`): `webui` mode `errors` reads browser JS fatals in `staged_fixes`
   (`source='js'`), Terminal browser error reports and recent error lines from `~/manager.log`/`~/pty.log`;
