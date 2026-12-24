@@ -350,6 +350,7 @@ sub action_16974 {
 	my $status = $c->param('status');
 	my $app = $c->param('app');
 	&subs::db_update('appointments', { status => $status }, { app => $app, uuid => $appt_uuid });
+	&subs::budget_live_push($app);
 
 	$c->render('text' => 'ok');
 

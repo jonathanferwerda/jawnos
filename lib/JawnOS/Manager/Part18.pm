@@ -2030,6 +2030,8 @@ sub accessibility_suggestions_act {
 	$payload->{'count'} = scalar @suggestions;
 	$payload->{'at'} = &subs::rightNow();
 	&subs::accessibility_suggestions_write($payload) if $remove;
+	&subs::budget_live_push($payload->{'account'} || '')
+		if $extra{'marked'} || $extra{'updated'} || $extra{'moved'};
 	return { ok => 1, recorded => $recorded, dismissed => ($op eq 'dismiss' ? 1 : 0), %extra, suggestions => $payload };
 }
 
@@ -2194,6 +2196,7 @@ sub budget_reconcile_apply {
 		&subs::cache_delete({ app => $account, context => 'budget', subcontext => $circumstance });
 	}
 	&subs::cache_delete({ app => $account, context => 'template' });
+	&subs::budget_live_push($account);
 	return { recorded => $recorded, updated => $updated, marked => $marked, update_errors => \@update_errors, anchored => $anchored, balance => &bank_ledger_balance($account, &subs::rightNow()) };
 }
 

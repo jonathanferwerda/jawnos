@@ -278,6 +278,7 @@ sub delete_app($app,$uuid,$server_time,$reason,$silent = 0,$forget = 0) {
 		&subs::log_writer('deletion ' . $app . ' '  . $reason);
 
 		&budget_runner($app) unless $forget;
+		&subs::budget_live_push($app);
 		unless ($silent) {
 			# The header is the fast half and goes out now, so the deleted row leaves
 			# the header at once. The window render is the slow half and is forked so

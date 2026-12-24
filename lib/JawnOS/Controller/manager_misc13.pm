@@ -1281,6 +1281,7 @@ sub action_45199 {
 	if ($setting eq 's_lock' && defined $app && length $app) {
 		my $budget = &subs::setting_grabber({ app => $app, setting => 'budget' });
 		&budget_runner($app) if defined $budget && $budget =~ /[0-9]/;
+		&subs::budget_live_push($app);
 	}
 	$s->{'note'} = $xpub_note if defined $xpub_note && ref $s eq 'HASH';
 	# Turning tracking on writes the first history point at once, so the Measures

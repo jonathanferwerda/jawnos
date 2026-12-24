@@ -221,6 +221,7 @@ sub pay_record_payment {
 		};
 		&db_insert('appointments', $tx);
 		&warehouse_money_mirror($tx);
+		&budget_live_push($inv->{'app'} || '');
 	}
 
 	my $payment = {

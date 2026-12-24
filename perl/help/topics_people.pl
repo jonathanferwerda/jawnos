@@ -307,7 +307,7 @@ $topic{'games'} = {
 };
 $topic{'budget'} = {
 		title => 'Accounting', category => 'apps', app => 'budget',
-		verified => '2026-12-19',
+		verified => '2026-12-24',
 		templates => [ 'templates/budget.html.ep', 'templates/budget_reconcile.html.ep', 'templates/budget/runway.html.ep', 'templates/budget/settings.html.ep', 'public/js/manager/budget.js' ],
 		controls => [ 'App', 'Configure', 'Movement' ],
 		summary => 'Accrual income statement and balance sheet, cash flow, runway (how long until the money runs out), available balance, account activity, trial balance, receivables, scheduled payables, the ledger and bank reconciliation.',
@@ -340,7 +340,8 @@ $topic{'budget'} = {
 			'Payments named in bank notifications book themselves: the bill appears at the top of Payables already paid from the account the notification came from. Press Undo there if one was not a bill; a purchase an import already recorded is not booked twice.',
 			'Open Trial Balance to read the double-entry journal; press Rebuild journal after a change to the ledger or the invoices if the balances look stale.',
 			'To settle an account against its bank statement, choose Reconcile, pick the account and the file\'s date order, and import the file. Check the matches, set each unmatched line to Record or Ignore (untick a line to leave it alone), or to Update recorded amount when the settled figure differs from the recorded one, give it an app and a movement, type the statement ending balance, and press Reconcile.',
-			'The display and scope are remembered, so the view you settle on is there next time.'
+			'The display and scope are remembered, so the view you settle on is there next time.',
+			'An open Accounting window refreshes itself when a transaction is recorded, edited, deleted or reconciled, or when another machine syncs one in, so its figures stay current without reopening it.'
 		],
 		prompt => 'The reader wants help reading the Accounting statements. Explain what each display is for, what the period and account filters do, and how a bank reconciliation sets an account balance. Never invent numbers — talk about how to read and arrange the view, not about their actual figures.',
 		related => [ 'store', 'warehouse', 'invoices_payments' ]

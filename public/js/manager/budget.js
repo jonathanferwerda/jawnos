@@ -30,7 +30,10 @@ function budgetNewState() {
 		hover: -1,
 		timeStops: [],
 		settingsOpen: false,
-		scrollTop: 0
+		scrollTop: 0,
+		period: null,
+		display: null,
+		renderedAt: 0
 	};
 }
 
@@ -169,11 +172,14 @@ function budgetInit(data, win, opts) {
 	var adata = deloreanBringer();
 	adata['new_settings'] = jnew_settings;
 	// a click on a chart names the window outright, so the press opens the period
-	// it pointed at without rewriting the scope the person set
-	if (data.display) { adata['display'] = data.display; }
-	if (data.period && data.period.start && data.period.end) {
-		adata['period_start'] = Math.round(data.period.start);
-		adata['period_end'] = Math.round(data.period.end);
+	// it pointed at without rewriting the scope the person set. A live refresh
+	// re-reads the same display and period the window is already showing.
+	var reqPeriod = (data.period && data.period.start && data.period.end) ? data.period : ((opts.live && sourceState) ? sourceState.period : null);
+	var reqDisplay = data.display || ((opts.live && sourceState) ? sourceState.display : null);
+	if (reqDisplay) { adata['display'] = reqDisplay; }
+	if (reqPeriod && reqPeriod.start && reqPeriod.end) {
+		adata['period_start'] = Math.round(reqPeriod.start);
+		adata['period_end'] = Math.round(reqPeriod.end);
 	}
 	$.ajax({
 		url: '/manager/budget',
@@ -185,6 +191,9 @@ function budgetInit(data, win, opts) {
 			if (source.length) { target = source; }
 			if (!target.length) { target = source.length ? source : budgetWindowFor(); }
 			var st = budgetState(target) || budgetScratchState();
+			st.period = reqPeriod || null;
+			st.display = reqDisplay || null;
+			st.renderedAt = Date.now();
 			var jdata = JSON.stringify(response);
 			budgetSelect(target, '#budget_json_data').text(jdata);
 			if (settingsVisibility || st.settingsOpen) { budgetSelect(target, '#budget_settings').show(); }
@@ -195,6 +204,25 @@ function budgetInit(data, win, opts) {
 			if (newRoot.length && scrollTop) { newRoot.scrollTop(scrollTop); }
 		}
 	});
+}
+
+// A live push names no window: every open Accounting window re-reads the
+// statement in place. Rapid pushes (a merge or reconcile writing many rows,
+// or a local press whose own budgetInit already redrew) collapse to one pass,
+// and a window rendered in the last moment is left alone because it already
+// holds the state the push is announcing.
+var budgetLiveRefreshTimer = null;
+
+function budgetLiveRefresh() {
+	clearTimeout(budgetLiveRefreshTimer);
+	budgetLiveRefreshTimer = setTimeout(function() {
+		budgetLiveRefreshTimer = null;
+		$('.wind[app="budget"]').each(function() {
+			var st = budgetState(this);
+			if (st && st.renderedAt && (Date.now() - st.renderedAt) < 400) { return; }
+			budgetInit(null, this, { live: true });
+		});
+	}, 120);
 }
 
 // ---------------------------------------------------------------------------

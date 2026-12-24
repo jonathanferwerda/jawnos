@@ -334,11 +334,13 @@ sub appointment_edit_ledger($c, $before, $sdata) {
 		if ($money) {
 			&subs::db_update('warehouse', \%m, { kind => 'money', uuid => $uuid });
 			&subs::accounting_journal_maybe_rebuild();
+			&subs::budget_live_push($app);
 		}
 		elsif ($type eq 'transaction' && ($after->{'account'} // '') ne '') {
 			# the edit gave a row an account it did not have; one mirror, once
 			&subs::warehouse_money_mirror($after);
 			&subs::accounting_journal_maybe_rebuild();
+			&subs::budget_live_push($app);
 		}
 	}
 }

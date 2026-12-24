@@ -794,6 +794,7 @@ sub action_16986 {
 	my $cv = &centre_view_grabber({ c => $c, app => $app, timestamp => $timestamp, cached => 'no' });
 #	&Websocket::send('tab', { app => $app, window => $cv, timestamp => $timestamp });
 	&budget_runner($app);
+	&subs::budget_live_push($app);
 
 	&Websocket::send('server', { console => &Websocket::console_command('appointmentDetailGrabber', $app, $uuid)});
 	$returner->{'cv'} = '';#&window_maker({ user_agent => $c->param('user_agent'), app => $app, contents => $content }, $timestamp);

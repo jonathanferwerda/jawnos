@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-24
 
+- v0.1.7250 - budget: refresh open Accounting windows when ledger data changes
 - v0.1.7249 - downloads: the app release names 0.118.552 (jawnos-app-1550-0.118.552.apk)
 - v0.1.7248 - guide: guard reconcile-line teaching against misread lines and transfers
 - v0.1.7247 - downloads: the app release names 0.118.550 (jawnos-app-1548-0.118.550.apk)

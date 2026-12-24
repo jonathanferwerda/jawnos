@@ -106,6 +106,7 @@ sub action_22114 {
 		};
 		&payable_schedules_save($list);
 		my $made = &payable_schedule_run();
+		&subs::budget_live_push($app);
 		return $c->render(json => { ok => 1, scheduled => 1, made => $made, payables => &accounting_payables(&subs::rightNow()) });
 	}
 	elsif (($result->{'source'} || '') eq 'guide' && scalar @{ $result->{'dates'} || [] }) {
@@ -120,6 +121,7 @@ sub action_22114 {
 		};
 		&payable_schedules_save($list);
 		my $made = &payable_schedule_run();
+		&subs::budget_live_push($app);
 		return $c->render(json => { ok => 1, scheduled => 1, made => $made, payables => &accounting_payables(&subs::rightNow()) });
 	}
 	my $uuid = &subs::random_string_creator(40);
@@ -140,6 +142,7 @@ sub action_22114 {
 		server_time => &subs::rightNow()
 	});
 	my $response = { ok => 1, uuid => $uuid, payables => &accounting_payables(&subs::rightNow()) };
+	&subs::budget_live_push($app);
 	if ($pending) {
 		&subs::pending_schedule_add($pending);
 		$response->{'one_off'} = 1;
@@ -210,6 +213,7 @@ sub action_22115 {
 		source_uuid => $bill->{'uuid'}, uuid => $payment_uuid,
 		timestamp => $timestamp, server_time => &subs::rightNow(),
 	});
+	&subs::budget_live_push($bill->{'app'} || '');
 	$c->render(json => {
 		ok => 1, uuid => $bill->{'uuid'}, bill_uuid => $bill->{'uuid'}, payment_uuid => $payment_uuid,
 		vendor => $bill->{'vendor'}, item => $bill->{'item'}, amount => $amount, account => $account,
@@ -253,6 +257,7 @@ sub action_22201 {
 		timestamp => $timestamp,
 		server_time => &subs::rightNow()
 	});
+	&subs::budget_live_push($bill->{'app'} || '');
 	$c->render(json => { ok => 1, bill_uuid => $uuid, payment_uuid => $payment_uuid, payables => &accounting_payables(&subs::rightNow()), balance => &bank_ledger_balance($account, &subs::rightNow()) });
 }
 
@@ -273,6 +278,7 @@ sub action_22236 {
 	&payable_dismiss_add($bill->{'source_uuid'}) if $bill && substr($uuid,0,5) eq 'note-';
 	&subs::db_query("delete from warehouse where kind='money' and movement='payment' and source_uuid=?", $uuid);
 	&subs::db_query("delete from warehouse where kind='money' and movement='payable' and uuid=?", $uuid);
+	&subs::budget_live_push('');
 	$c->render(json => { ok => 1, payables => &accounting_payables(&subs::rightNow()) });
 }
 
@@ -283,6 +289,7 @@ sub action_22249 {
 	my $list = &payable_schedules();
 	@{$list} = grep { ($_->{'uuid'} || '') ne $uuid } @{$list};
 	&payable_schedules_save($list);
+	&subs::budget_live_push('');
 	$c->render(json => { ok => 1, schedules => &payable_schedules() });
 }
 
@@ -296,6 +303,7 @@ sub action_22257 {
 		$s->{'active'} = (($s->{'active'} || 'on') eq 'off') ? 'on' : 'off';
 	}
 	&payable_schedules_save($list);
+	&subs::budget_live_push('');
 	$c->render(json => { ok => 1, schedules => &payable_schedules() });
 }
 

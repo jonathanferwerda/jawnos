@@ -80,6 +80,7 @@ sub action_21514 {
 			&subs::setting_deleter({ app => 'budget', setting => $ns });
 		}
 	}
+	&subs::budget_live_push('budget') if scalar keys %{$new_settings};
 	my @dollas = qw/amount tax aux total/;
 	my @categories = qw/category subcategory/;
 	my $categories = { };
@@ -671,6 +672,7 @@ sub action_21971 {
 	my %seen_budget;
 	$existing_budgets = join ',', grep { !$seen_budget{$_}++ } split ',', ($existing_budgets // '');
 	&subs::setting_setter({ app => $app, setting => 'budget', value => $existing_budgets });
+	&subs::budget_live_push($app);
 	$c->render(json => { existing_budgets => $existing_budgets, new_budget => $value });
 }
 
@@ -699,6 +701,7 @@ sub action_22020 {
 	$cd->{$name} = $display_settings;
 	my $jcd = encode_json $cd;
 	&subs::setting_setter({ app => 'budget', setting => $type . '_displays', value => $jcd });
+	&subs::budget_live_push('budget');
 
 
 	$c->render(json => $returner);
@@ -715,6 +718,7 @@ sub action_22048 {
 	}
 	my $jsd = encode_json $sd;
 	&subs::setting_setter({ app => 'budget', setting => $display . '_displays', value => $jsd });
+	&subs::budget_live_push('budget');
 	$c->render(json => $sd);
 }
 
@@ -878,6 +882,7 @@ sub action_22088 {
 sub action_22099 {
 	my $c = shift;
 	my $result = &subs::accounting_journal_rebuild();
+	&subs::budget_live_push('budget');
 	$c->render(json => $result);
 }
 

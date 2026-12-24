@@ -202,6 +202,7 @@ sub payable_schedule_run {
 		}
 	}
 	&payable_schedules_save($list) if $changed;
+	&subs::budget_live_push('accounts_payable') if $made;
 	return $made;
 }
 
@@ -403,6 +404,7 @@ sub notification_payable_autobook {
 		});
 		$made++;
 	}
+	&subs::budget_live_push('') if $made;
 	return $made || 0;
 }
 

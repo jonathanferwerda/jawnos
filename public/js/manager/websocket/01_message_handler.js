@@ -848,6 +848,12 @@ function wsMessageDispatch(raw) {
 			}
 			appointment_chron()
 		}
+		else if ( data['type'] == 'budget_changed' ) {
+			// Budget data moved underneath an open Accounting window (a recorded,
+			// edited, deleted or reconciled transaction, a payable, or a sync from
+			// another machine). The app redraws its own open windows in place.
+			if (typeof budgetLiveRefresh === 'function') { budgetLiveRefresh(); }
+		}
 		else if ( data['type'] == 'clothesline' ) {
 			// The press's reply no longer waits for the re-hang; the new line is
 			// pushed when the fork finishes. Take it through the settle: a press

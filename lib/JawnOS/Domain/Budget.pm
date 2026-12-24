@@ -865,4 +865,18 @@ sub appointment_overlap {
 	return $hi > $lo ? $hi - $lo : 0;
 }
 
+# Tell every open Budget window that the statement's data changed. The Budget
+# app re-reads /manager/budget in place; a page that does not carry the app's
+# own chunk (budget.js) simply ignores the frame. A transaction recorded here,
+# relayed from another machine, merged by sync, edited, deleted, reconciled or
+# booked as a payable all land through the same helper.
+sub budget_live_push($app) {
+	return unless defined &Websocket::send;
+	&Websocket::send('tab', {
+		type => 'budget_changed',
+		app => defined $app ? $app : '',
+		timestamp => &subs::rightNow(),
+	});
+}
+
 1;

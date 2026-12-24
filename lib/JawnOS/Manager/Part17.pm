@@ -981,6 +981,7 @@ sub merge_finish {
 	# current before their next poll (and the browser's own view cache is
 	# rewritten from the answer).
 	&Websocket::send('tab', { console => &Websocket::console_command('calculator') });
+	&subs::budget_live_push();
 }
 
 # Merge an encrypted snapshot: the full-migration / deep-gimme / v2 path. A normal

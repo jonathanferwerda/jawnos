@@ -311,6 +311,7 @@ sub action_8308 {
 	};
 	&subs::db_insert('appointments', $tx);
 	&warehouse_money_mirror($tx);
+	&subs::budget_live_push($app);
 	my $payment = {
 		account => $account,
 		uuid => &subs::random_string_creator(12),

@@ -600,6 +600,7 @@ sub guide_refresh_app($app, $uuid) {
 	my $js = &Websocket::console_command('appointmentDetailGrabber', $app, $uuid);
 	&Websocket::send('tab', { console => $js });
 	&Websocket::send('server', { console => $js });
+	&subs::budget_live_push($app);
 }
 
 # Apply a staged change in place, logging the appointment's fields before and after
