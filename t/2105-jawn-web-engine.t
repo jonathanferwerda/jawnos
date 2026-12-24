@@ -980,6 +980,11 @@ like($doc, qr/A4\.1 ES module loader and inline handlers landed 2026-12-23/,
 	'and records the ES module loader and inline handlers');
 like($doc, qr/A4\.2 microtasks and rejection reporting landed 2026-12-23/,
 	'and records the microtasks and rejection reporting');
+like($doc, qr/A5 asynchronous IndexedDB API landed 2026-12-23/,
+	'and records the asynchronous IndexedDB API');
+like(read_file("$root/docs/engine-a-compatibility.md"),
+	qr/A5 asynchronous IndexedDB API landed 2026-12-23/,
+	'and the acceptance plan records the asynchronous IndexedDB API');
 like(read_file("$root/docs/engine-a-compatibility.md"),
 	qr/A4\.2 microtasks and rejection reporting landed 2026-12-23/,
 	'and the acceptance plan records microtasks and rejection reporting');

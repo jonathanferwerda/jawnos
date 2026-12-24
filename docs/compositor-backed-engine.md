@@ -1573,6 +1573,16 @@ channel) remain.
   download tests (`downloads_persist_to_disk_and_load_back`,
   `corrupt_download_files_are_rejected_without_touching_state`) and
   `t/2105-jawn-web-engine.t`.
+- **A5 asynchronous IndexedDB API landed 2026-12-23:** `src/indexeddb.rs`
+  extends `INDEXEDDB_SHIM_JS` with `globalThis.indexedDB`
+  (`open`/`deleteDatabase`/`databases`, `createObjectStore`, `transaction`,
+  `objectStore().put/add/get/delete/clear/count/getAllKeys/getAll`) over
+  promise-scheduled requests with `onsuccess`/`onerror`/`onupgradeneeded` and
+  transaction `oncomplete`; `__jawn_idb_open_database`/`create_store`/`databases`/
+  `stores` host functions back it while `jawnosIDB` stays. JSON values
+  round-trip in the async layer. Tests: the crate's
+  `indexeddb_host_functions_cross_the_runtime_seam` and
+  `t/2105-jawn-web-engine.t`.
 - **A4.2 microtasks and rejection reporting landed 2026-12-23:**
   `src/timers.rs` `TIMER_SHIM_JS` installs `queueMicrotask` over
   `Promise.resolve().then`; `src/rejections.rs` adds `RejectionLog`/`Rejection`
@@ -1599,7 +1609,7 @@ channel) remain.
   `getBoundingClientRect`/`getComputedStyle`, hardening and per-machine
   measurements), hardening the SpiderMonkey backend (V8 optional; `jawnjs` is
   the long-term own runtime), CSS breadth, form control layout/focus/IME,
-  the async IndexedDB and Cache Storage API shims, the JS canvas shim,
+  the Cache Storage API shim, the JS canvas shim,
   media/WebAudio, RTC/capture, WebAuthn and the Android host/bridges.
 - Keep the reference engines (Servo, WPE WebKit, WebKitGTK, Qt WebEngine,
   Android WebView) as measured oracles and fallbacks for matrix rows; their

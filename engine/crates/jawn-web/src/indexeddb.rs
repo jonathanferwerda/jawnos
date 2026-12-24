@@ -467,13 +467,72 @@ impl IndexedDb {
                 Ok(JsValue::String(format!("[{}]", pairs.join(","))))
             }),
         )?;
+        let db = self.clone();
+        let scope = origin.to_string();
+        runtime.define_host_function(
+            "__jawn_idb_open_database",
+            Box::new(move |args| {
+                let name = string_arg(args.first(), "indexeddb database name")?;
+                let existed = db.databases(&scope).iter().any(|existing| existing == &name);
+                db.open(&scope, &name, &[])
+                    .map_err(|error| JsError::new(error.to_string()))?;
+                Ok(JsValue::Bool(existed))
+            }),
+        )?;
+        let db = self.clone();
+        let scope = origin.to_string();
+        runtime.define_host_function(
+            "__jawn_idb_create_store",
+            Box::new(move |args| {
+                let name = string_arg(args.first(), "indexeddb database name")?;
+                let store = string_arg(args.get(1), "indexeddb store name")?;
+                let auto_increment = match args.get(2) {
+                    Some(JsValue::Bool(flag)) => *flag,
+                    Some(JsValue::Number(number)) => *number != 0.0,
+                    _ => false,
+                };
+                let key_path = args
+                    .get(3)
+                    .and_then(JsValue::as_str)
+                    .unwrap_or("")
+                    .to_string();
+                let mut options = StoreOptions::new();
+                if !key_path.is_empty() {
+                    options = options.key_path(&key_path);
+                }
+                if auto_increment {
+                    options = options.auto_increment();
+                }
+                db.open(&scope, &name, &[(&store, options)])
+                    .map_err(|error| JsError::new(error.to_string()))?;
+                Ok(JsValue::Bool(true))
+            }),
+        )?;
+        let db = self.clone();
+        let scope = origin.to_string();
+        runtime.define_host_function(
+            "__jawn_idb_databases",
+            Box::new(move |_args| Ok(JsValue::String(json_array(&db.databases(&scope))))),
+        )?;
+        let db = self.clone();
+        let scope = origin.to_string();
+        runtime.define_host_function(
+            "__jawn_idb_stores",
+            Box::new(move |args| {
+                let name = string_arg(args.first(), "indexeddb database name")?;
+                let stores = db.store_names(&scope, &name).unwrap_or_default();
+                Ok(JsValue::String(json_array(&stores)))
+            }),
+        )?;
         runtime.eval(INDEXEDDB_SHIM_JS)?;
         Ok(())
     }
 }
 
-/// JavaScript that exposes the host functions as a small synchronous helper.
-/// The full asynchronous `indexedDB` API shim follows.
+/// JavaScript that exposes the host functions as the synchronous `jawnosIDB`
+/// helper and the asynchronous `indexedDB` API (`open`, `deleteDatabase`,
+/// `databases`, `transaction(...).objectStore(...).put/add/get/delete/clear/`
+/// `count/getAllKeys/getAll`) over promise-scheduled requests.
 pub const INDEXEDDB_SHIM_JS: &str = r#"
 (function () {
   globalThis.jawnosIDB = {
@@ -504,6 +563,183 @@ pub const INDEXEDDB_SHIM_JS: &str = r#"
     },
     entries: function (db, store) {
       return JSON.parse(__jawn_idb_entries(String(db), String(store)));
+    }
+  };
+
+  function asyncRequest(tx, work) {
+    var req = {
+      result: undefined,
+      error: null,
+      readyState: 'pending',
+      source: null,
+      transaction: tx || null,
+      onsuccess: null,
+      onerror: null,
+      onupgradeneeded: null,
+      addEventListener: function (type, handler) {
+        if (type === 'success') this.onsuccess = handler;
+        else if (type === 'error') this.onerror = handler;
+        else if (type === 'upgradeneeded') this.onupgradeneeded = handler;
+      },
+      removeEventListener: function () {}
+    };
+    Promise.resolve().then(function () {
+      try {
+        var result;
+        try {
+          result = work(req);
+        } finally {
+          if (tx) { tx._pending -= 1; tx._settle(); }
+        }
+        req.result = result;
+        req.readyState = 'done';
+        if (typeof req.onsuccess === 'function') req.onsuccess.call(req, { target: req });
+      } catch (error) {
+        req.error = { name: error && error.name ? String(error.name) : 'Error', message: String(error && error.message || error) };
+        req.readyState = 'done';
+        if (typeof req.onerror === 'function') req.onerror.call(req, { target: req });
+      }
+    });
+    return req;
+  }
+
+  function parseStored(raw) {
+    if (raw === null || raw === undefined) return undefined;
+    try { return JSON.parse(String(raw)); } catch (error) { return String(raw); }
+  }
+
+  function serializeValue(value) {
+    if (value === undefined) return 'null';
+    return JSON.stringify(value);
+  }
+
+  function Database(name, version) {
+    this.name = String(name);
+    this.version = version || 1;
+    this.objectStoreNames = {
+      contains: function (store) {
+        try {
+          var names = JSON.parse(String(__jawn_idb_stores(String(name))));
+          return names.indexOf(String(store)) >= 0;
+        } catch (error) {
+          return false;
+        }
+      }
+    };
+  }
+  Database.prototype.createObjectStore = function (store, options) {
+    options = options || {};
+    var keyPath = options.keyPath;
+    __jawn_idb_create_store(
+      this.name, String(store), !!options.autoIncrement,
+      keyPath === undefined || keyPath === null ? '' : String(keyPath)
+    );
+    return { name: String(store), keyPath: keyPath === undefined ? null : keyPath };
+  };
+  Database.prototype.deleteObjectStore = function () { return undefined; };
+  Database.prototype.close = function () { return undefined; };
+  Database.prototype.transaction = function (stores, mode) {
+    var db = this;
+    var tx = {
+      mode: mode || 'readonly',
+      oncomplete: null,
+      onerror: null,
+      onabort: null,
+      _pending: 0,
+      _done: false
+    };
+    tx._settle = function () {
+      if (tx._pending !== 0 || tx._done) return;
+      tx._done = true;
+      Promise.resolve().then(function () {
+        if (typeof tx.oncomplete === 'function') tx.oncomplete.call(tx, { target: tx });
+      });
+    };
+    tx.objectStore = function (store) { return new TransactionStore(db, String(store), tx); };
+    tx.abort = function () { tx._done = true; };
+    tx.commit = function () { tx._settle(); };
+    Promise.resolve().then(function () { tx._settle(); });
+    return tx;
+  };
+
+  function TransactionStore(db, store, tx) {
+    this._db = db;
+    this._store = store;
+    this._tx = tx;
+    this.name = store;
+  }
+  TransactionStore.prototype._run = function (work) {
+    this._tx._pending += 1;
+    return asyncRequest(this._tx, work);
+  };
+  TransactionStore.prototype.put = function (value, key) {
+    var db = this._db.name, store = this._store;
+    return this._run(function () {
+      return __jawn_idb_put(db, store, key === undefined || key === null ? null : String(key), serializeValue(value));
+    });
+  };
+  TransactionStore.prototype.add = function (value, key) {
+    var db = this._db.name, store = this._store;
+    return this._run(function () {
+      return __jawn_idb_add(db, store, key === undefined || key === null ? null : String(key), serializeValue(value));
+    });
+  };
+  TransactionStore.prototype.get = function (key) {
+    var db = this._db.name, store = this._store;
+    return this._run(function () {
+      return parseStored(__jawn_idb_get(db, store, String(key)));
+    });
+  };
+  TransactionStore.prototype.delete = function (key) {
+    var db = this._db.name, store = this._store;
+    return this._run(function () { return __jawn_idb_delete(db, store, String(key)); });
+  };
+  TransactionStore.prototype.clear = function () {
+    var db = this._db.name, store = this._store;
+    return this._run(function () { return __jawn_idb_clear(db, store); });
+  };
+  TransactionStore.prototype.count = function () {
+    var db = this._db.name, store = this._store;
+    return this._run(function () { return __jawn_idb_count(db, store); });
+  };
+  TransactionStore.prototype.getAllKeys = function () {
+    var db = this._db.name, store = this._store;
+    return this._run(function () {
+      return JSON.parse(String(__jawn_idb_keys(db, store)));
+    });
+  };
+  TransactionStore.prototype.getAll = function () {
+    var db = this._db.name, store = this._store;
+    return this._run(function () {
+      var entries = JSON.parse(String(__jawn_idb_entries(db, store)));
+      return entries.map(function (pair) { return parseStored(pair[1]); });
+    });
+  };
+
+  globalThis.indexedDB = {
+    open: function (name, version) {
+      if (version !== undefined && (typeof version !== 'number' || !isFinite(version) || version < 1)) {
+        throw new TypeError('version must be a positive number');
+      }
+      return asyncRequest(null, function (req) {
+        var existed = __jawn_idb_open_database(String(name));
+        var db = new Database(name, version);
+        if (!existed) {
+          req.result = db;
+          if (typeof req.onupgradeneeded === 'function') {
+            req.onupgradeneeded.call(req, { target: req, oldVersion: 0, newVersion: db.version });
+          }
+        }
+        return db;
+      });
+    },
+    deleteDatabase: function (name) {
+      return asyncRequest(null, function () { return __jawn_idb_delete_database(String(name)); });
+    },
+    databases: function () {
+      return Promise.resolve(JSON.parse(String(__jawn_idb_databases())).map(function (name) {
+        return { name: name, version: 1 };
+      }));
     }
   };
 })();
@@ -867,6 +1103,16 @@ mod tests {
         let mut runtime = RecordingRuntime::new();
         db.install_host_functions(ORIGIN, &mut runtime).unwrap();
         assert!(runtime.evals.iter().any(|script| script.contains("jawnosIDB")));
+        assert!(runtime.evals.iter().any(|script| script.contains("globalThis.indexedDB")));
+        assert!(runtime.evals.iter().any(|script| script.contains("createObjectStore")));
+        assert!(runtime
+            .evals
+            .iter()
+            .any(|script| script.contains("getAllKeys")));
+        assert!(runtime
+            .evals
+            .iter()
+            .any(|script| script.contains("onupgradeneeded")));
 
         runtime
             .call_global(
@@ -915,6 +1161,35 @@ mod tests {
         assert!(runtime
             .call_global("__jawn_idb_get", &["missing".into(), "notes".into(), "1".into()])
             .is_err());
+        assert_eq!(
+            runtime
+                .call_global("__jawn_idb_open_database", &["fresh".into()])
+                .unwrap(),
+            JsValue::Bool(false),
+            "a new database reports existed=false"
+        );
+        assert_eq!(
+            runtime
+                .call_global("__jawn_idb_open_database", &["fresh".into()])
+                .unwrap(),
+            JsValue::Bool(true)
+        );
+        runtime
+            .call_global(
+                "__jawn_idb_create_store",
+                &["fresh".into(), "kv".into(), true.into(), "".into()],
+            )
+            .unwrap();
+        assert_eq!(
+            runtime.call_global("__jawn_idb_databases", &[]).unwrap(),
+            JsValue::String("[\"fresh\",\"notes\"]".into())
+        );
+        assert_eq!(
+            runtime
+                .call_global("__jawn_idb_stores", &["fresh".into()])
+                .unwrap(),
+            JsValue::String("[\"kv\"]".into())
+        );
     }
 
     #[test]

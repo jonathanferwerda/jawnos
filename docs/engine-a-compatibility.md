@@ -495,6 +495,11 @@ is green; their builds are comparisons, not the base.
    `DownloadManager::save_to_path`/`load_from_path` persist download history
    atomically and refuse malformed files; `Page::save_downloads`/`load_downloads`
    expose it.
+   **A5 asynchronous IndexedDB API landed 2026-12-23:** `INDEXEDDB_SHIM_JS`
+   installs `globalThis.indexedDB` (open/deleteDatabase/databases,
+   createObjectStore/transaction, request callbacks and transaction oncomplete)
+   with open-database/create-store/databases/stores host functions; JSON values
+   round-trip in the async layer.
    **A4.2 microtasks and rejection reporting landed 2026-12-23:**
    `TIMER_SHIM_JS` adds `queueMicrotask`; `src/rejections.rs` adds
    `RejectionLog`/`Rejection` (dedupe, counts, caps), `__jawn_promise_reject`
@@ -516,7 +521,7 @@ is green; their builds are comparisons, not the base.
    and measurements); CSS
    breadth,
    form control layout/focus/IME;
-   the async IndexedDB and Cache Storage API shims; the JS canvas shim;
+   the Cache Storage API shim; the JS canvas shim;
    media/WebAudio; RTC/capture; WebAuthn; Android host and bridges.
 3. **Reference oracle builds.** Keep a Servo/WPE WebKit/WebKitGTK/Qt WebEngine/
    WebView build to compare matrix rows and as fallback; record commit, build
