@@ -82,9 +82,10 @@ SKIP: {
 		} @{ $out->{outputs} || [] };
 		$row = ($out->{outputs} || [])->[0] unless ref $row eq 'HASH';
 		ok($out->{ok} && ref($row) eq 'HASH', 'outputs reports the headless output');
-		is($row->{width} // 0, 600, 'the configured 90 degree transform swaps the layout box');
-		is($row->{height} // 0, 800, 'and its height');
-		is($row->{mode} // '', '800x600', 'the configured mode is kept');
+		is($row->{w} // 0, 600, 'the configured 90 degree transform swaps the layout box');
+		is($row->{h} // 0, 800, 'and its height');
+		is($row->{mode_width} // 0, 800, 'the configured mode width is kept');
+		is($row->{mode_height} // 0, 600, 'and its height');
 		is($row->{transform} // '', '90', 'and the reported transform matches');
 		is(sprintf('%.2f', $row->{scale} // 0), '1.00', 'with the configured scale');
 
@@ -93,8 +94,8 @@ SKIP: {
 		is(sprintf('%.2f', $scaled->{scale} // 0), '2.00', 'and answers the applied scale');
 		my $after = $ipc->('outputs');
 		my ($scaled_row) = @{ $after->{outputs} || [] };
-		is($scaled_row->{width} // 0, 300, 'the layout box shrinks with scale 2');
-		is($scaled_row->{height} // 0, 400, 'in both dimensions');
+		is($scaled_row->{w} // 0, 300, 'the layout box shrinks with scale 2');
+		is($scaled_row->{h} // 0, 400, 'in both dimensions');
 		is(sprintf('%.2f', $scaled_row->{scale} // 0), '2.00', 'and the row reports scale 2');
 
 		my $page = $ipc->('page-window window_test mail 1 40 20 200 150 5 1 Inbox');
