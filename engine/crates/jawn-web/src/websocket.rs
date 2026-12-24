@@ -26,6 +26,59 @@ use crate::storage::{parse_origin, CookieJar};
 /// functions.
 pub const WEBSOCKET_SHIM_JS: &str = r#"
 (function () {
+  var B64 = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+  function encodeBase64(bytes) {
+    var out = "";
+    for (var i = 0; i < bytes.length; i += 3) {
+      var b0 = bytes[i];
+      var b1 = i + 1 < bytes.length ? bytes[i + 1] : 0;
+      var b2 = i + 2 < bytes.length ? bytes[i + 2] : 0;
+      var combined = (b0 << 16) | (b1 << 8) | b2;
+      out += B64.charAt((combined >> 18) & 63);
+      out += B64.charAt((combined >> 12) & 63);
+      out += i + 1 < bytes.length ? B64.charAt((combined >> 6) & 63) : "=";
+      out += i + 2 < bytes.length ? B64.charAt(combined & 63) : "=";
+    }
+    return out;
+  }
+  function decodeBase64(text) {
+    var clean = String(text).replace(/[^A-Za-z0-9+/=]/g, "");
+    var out = [];
+    for (var i = 0; i + 3 < clean.length; i += 4) {
+      var c0 = B64.indexOf(clean.charAt(i));
+      var c1 = B64.indexOf(clean.charAt(i + 1));
+      var c2 = clean.charAt(i + 2) === "=" ? 0 : B64.indexOf(clean.charAt(i + 2));
+      var c3 = clean.charAt(i + 3) === "=" ? 0 : B64.indexOf(clean.charAt(i + 3));
+      if (c0 < 0 || c1 < 0 || c2 < 0 || c3 < 0) return [];
+      var combined = (c0 << 18) | (c1 << 12) | (c2 << 6) | c3;
+      out.push((combined >> 16) & 255);
+      if (clean.charAt(i + 2) !== "=") out.push((combined >> 8) & 255);
+      if (clean.charAt(i + 3) !== "=") out.push(combined & 255);
+    }
+    return out;
+  }
+  function binaryBytes(data) {
+    if (typeof ArrayBuffer === "undefined" || data === null || data === undefined) return null;
+    if (data instanceof ArrayBuffer) return new Uint8Array(data);
+    if (ArrayBuffer.isView && ArrayBuffer.isView(data)) {
+      return new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
+    }
+    return null;
+  }
+  function binaryPayload(mode, base64) {
+    var bytes = decodeBase64(base64);
+    if (mode === "arraybuffer" && typeof Uint8Array !== "undefined") {
+      var view = new Uint8Array(bytes.length);
+      for (var i = 0; i < bytes.length; i++) view[i] = bytes[i];
+      return view.buffer;
+    }
+    if (mode === "blob" && typeof Blob !== "undefined" && typeof Uint8Array !== "undefined") {
+      return new Blob([ new Uint8Array(bytes) ]);
+    }
+    var text = "";
+    for (var j = 0; j < bytes.length; j++) text += String.fromCharCode(bytes[j]);
+    return text;
+  }
   function WebSocket(url, protocols) {
     if (protocols !== undefined && typeof protocols !== 'string' && !Array.isArray(protocols)) {
       throw new Error('WebSocket protocols must be a string or an array');
@@ -44,6 +97,16 @@ pub const WEBSOCKET_SHIM_JS: &str = r#"
     this.protocol = "";
     this.readyState = 0;
     this.bufferedAmount = 0;
+    this._binaryType = "blob";
+    Object.defineProperty(this, "binaryType", {
+      get: function () { return this._binaryType; },
+      set: function (value) {
+        var next = String(value);
+        if (next === "blob" || next === "arraybuffer") this._binaryType = next;
+      },
+      enumerable: true,
+      configurable: true
+    });
     this.onopen = null;
     this.onmessage = null;
     this.onclose = null;
@@ -54,6 +117,11 @@ pub const WEBSOCKET_SHIM_JS: &str = r#"
     var name = "__jawn_ws_cb_" + this._id;
     globalThis[name] = function (type, data) {
       self.readyState = __jawn_ws_ready_state(self._id);
+      if (type === "binary") {
+        var payload = binaryPayload(self._binaryType, String(data));
+        self._fire("message", { type: "message", data: payload, target: self, currentTarget: self });
+        return;
+      }
       if (type === "message") {
         self._fire("message", { type: "message", data: String(data), target: self, currentTarget: self });
         return;
@@ -96,7 +164,12 @@ pub const WEBSOCKET_SHIM_JS: &str = r#"
   WebSocket.CLOSING = 2;
   WebSocket.CLOSED = 3;
   WebSocket.prototype.send = function (data) {
-    __jawn_ws_send(this._id, String(data));
+    var bytes = binaryBytes(data);
+    if (bytes) {
+      __jawn_ws_send_binary(this._id, encodeBase64(bytes));
+    } else {
+      __jawn_ws_send(this._id, String(data));
+    }
     this.bufferedAmount = 0;
   };
   WebSocket.prototype.close = function (code, reason) {
@@ -541,6 +614,52 @@ fn base64_encode(bytes: &[u8]) -> String {
         }
     }
     out
+}
+
+/// Decode standard base64 (ignoring ASCII whitespace) for binary frame host
+/// calls; returns `None` for an invalid alphabet, length or padding.
+fn base64_decode(text: &str) -> Option<Vec<u8>> {
+    const ALPHABET: &[u8; 64] =
+        b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let clean: Vec<u8> = text
+        .bytes()
+        .filter(|byte| !byte.is_ascii_whitespace())
+        .collect();
+    if clean.is_empty() {
+        return Some(Vec::new());
+    }
+    if clean.len() % 4 != 0 {
+        return None;
+    }
+    let chunks = clean.len() / 4;
+    let mut out = Vec::with_capacity(chunks * 3);
+    for (chunk_index, chunk) in clean.chunks(4).enumerate() {
+        let last = chunk_index + 1 == chunks;
+        let mut values = [0u32; 4];
+        let mut padding = 0usize;
+        for (i, &byte) in chunk.iter().enumerate() {
+            if byte == b'=' {
+                if !last || i < 2 {
+                    return None;
+                }
+                padding += 1;
+                values[i] = 0;
+            } else if padding > 0 {
+                return None;
+            } else {
+                values[i] = ALPHABET.iter().position(|&symbol| symbol == byte)? as u32;
+            }
+        }
+        let combined = (values[0] << 18) | (values[1] << 12) | (values[2] << 6) | values[3];
+        out.push((combined >> 16) as u8);
+        if padding < 2 {
+            out.push((combined >> 8) as u8);
+        }
+        if padding < 1 {
+            out.push(combined as u8);
+        }
+    }
+    Some(out)
 }
 
 /// Compute the RFC 6455 `Sec-WebSocket-Accept` value for a client key.
@@ -1418,6 +1537,20 @@ impl WebSocketHub {
         socket.send_text(text)
     }
 
+    /// Send one binary message (a `WebSocket` binary frame).
+    pub fn send_binary(&self, id: u32, data: &[u8]) -> Result<(), WebSocketError> {
+        let mut state = self.lock();
+        let connection = state
+            .connections
+            .get_mut(&id)
+            .ok_or_else(|| WebSocketError::Protocol(format!("unknown WebSocket id {id}")))?;
+        if connection.state != WebSocketState::Open {
+            return Err(WebSocketError::Closed);
+        }
+        let socket = connection.socket.as_mut().ok_or(WebSocketError::Closed)?;
+        socket.send_binary(data)
+    }
+
     pub fn close(&self, id: u32, code: u16, reason: &str) {
         let mut state = self.lock();
         let Some(connection) = state.connections.get_mut(&id) else {
@@ -1554,10 +1687,7 @@ impl WebSocketHub {
                                     pending.push(("message".to_string(), text));
                                 }
                                 Ok(WebSocketPoll::Message(WebSocketMessage::Binary(data))) => {
-                                    pending.push((
-                                        "message".to_string(),
-                                        String::from_utf8_lossy(&data).into_owned(),
-                                    ));
+                                    pending.push(("binary".to_string(), base64_encode(&data)));
                                 }
                                 Ok(WebSocketPoll::Closed) => {
                                     close_code = socket.close_code();
@@ -1670,6 +1800,19 @@ impl WebSocketHub {
                 let id = ws_id_arg(args.first())?;
                 let text = ws_string_arg(args.get(1), "WebSocket message")?;
                 hub.send(id, &text)
+                    .map_err(|error| JsError::new(error.to_string()))?;
+                Ok(JsValue::Undefined)
+            }),
+        )?;
+        let hub = self.clone();
+        runtime.define_host_function(
+            "__jawn_ws_send_binary",
+            Box::new(move |args| {
+                let id = ws_id_arg(args.first())?;
+                let encoded = ws_string_arg(args.get(1), "WebSocket binary message")?;
+                let data = base64_decode(&encoded)
+                    .ok_or_else(|| JsError::new("WebSocket binary data must be base64"))?;
+                hub.send_binary(id, &data)
                     .map_err(|error| JsError::new(error.to_string()))?;
                 Ok(JsValue::Undefined)
             }),
@@ -2395,6 +2538,99 @@ mod tests {
             events
                 .iter()
                 .any(|(event, data)| event == "close" && data == "bye"),
+            "{events:?}"
+        );
+    }
+
+    #[test]
+    fn base64_decodes_and_rejects_invalid_input() {
+        assert_eq!(base64_decode(""), Some(Vec::new()));
+        assert_eq!(base64_encode(b"hello"), "aGVsbG8=");
+        assert_eq!(base64_decode("aGVsbG8="), Some(b"hello".to_vec()));
+        assert_eq!(base64_decode("AQID"), Some(vec![1, 2, 3]));
+        assert_eq!(base64_decode("AQ=="), Some(vec![1]));
+        assert_eq!(base64_decode("AQ I D"), Some(vec![1, 2, 3]));
+        assert_eq!(base64_decode("!!!"), None);
+        assert_eq!(base64_decode("AQ="), None);
+        assert_eq!(base64_decode("A==="), None);
+        assert_eq!(base64_decode("AQ=A"), None);
+        for len in 0..24usize {
+            let bytes: Vec<u8> = (0..len).map(|i| (i * 37 + 11) as u8).collect();
+            assert_eq!(base64_decode(&base64_encode(&bytes)), Some(bytes));
+        }
+    }
+
+    #[test]
+    fn web_socket_hub_sends_and_receives_binary_messages() {
+        let (socket, stream) = test_socket("ws://example.com/ws", &[]);
+        let mut once = Some(socket);
+        let hub = WebSocketHub::with_connector(move |_| {
+            once.take()
+                .ok_or_else(|| WebSocketError::Transport("no socket".to_string()))
+        });
+        let id = hub.create("ws://example.com/ws");
+        let mut runtime = RecordingRuntime::new();
+        hub.install_host_functions(&mut runtime).unwrap();
+        assert!(runtime.evals[0].contains("binaryType"));
+        let events = Arc::new(Mutex::new(Vec::<(String, String)>::new()));
+        let captured = events.clone();
+        runtime
+            .define_host_function(
+                "ws_probe",
+                Box::new(move |args| {
+                    let event = args
+                        .first()
+                        .and_then(JsValue::as_str)
+                        .unwrap_or("")
+                        .to_string();
+                    let data = args
+                        .get(1)
+                        .and_then(JsValue::as_str)
+                        .unwrap_or("")
+                        .to_string();
+                    captured.lock().unwrap().push((event, data));
+                    Ok(JsValue::Undefined)
+                }),
+            )
+            .unwrap();
+        hub.set_handler(id, "ws_probe");
+        hub.pump(&mut runtime, 8).unwrap();
+        assert_eq!(hub.ready_state(id), WebSocketState::Open);
+
+        hub.send_binary(id, &[1, 2, 3]).unwrap();
+        let written = stream.written();
+        let (frame, _) = decode_frame(&written).unwrap().unwrap();
+        assert_eq!(frame.opcode, OpCode::Binary);
+        assert_eq!(frame.payload, vec![1, 2, 3]);
+
+        runtime
+            .call_global(
+                "__jawn_ws_send_binary",
+                &[(id as f64).into(), "BAUG".into()],
+            )
+            .unwrap();
+        let written = stream.written();
+        let (frame, _) = decode_frame(&written).unwrap().unwrap();
+        assert_eq!(frame.opcode, OpCode::Binary);
+        assert_eq!(frame.payload, vec![4, 5, 6]);
+        assert!(runtime
+            .call_global("__jawn_ws_send_binary", &[(id as f64).into(), "!!!".into()])
+            .is_err());
+
+        stream.feed(
+            &Frame {
+                fin: true,
+                opcode: OpCode::Binary,
+                payload: vec![200, 201],
+            }
+            .encode(None),
+        );
+        hub.pump(&mut runtime, 8).unwrap();
+        let events = events.lock().unwrap().clone();
+        assert!(
+            events
+                .iter()
+                .any(|(event, data)| event == "binary" && *data == base64_encode(&[200, 201])),
             "{events:?}"
         );
     }

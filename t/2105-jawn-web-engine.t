@@ -913,6 +913,8 @@ SKIP: {
 		'the public-suffix cookie test ran');
 	like($out, qr/downloads_persist_to_disk_and_load_back/,
 		'the download history persistence test ran');
+	like($out, qr/base64_decodes_and_rejects_invalid_input/,
+		'the WebSocket binary tests ran');
 }
 
 SKIP: {
@@ -1064,5 +1066,11 @@ like($doc, qr/DOM insertion APIs and fragments landed 2026-12-23/,
 like(read_file("$root/docs/engine-a-compatibility.md"),
 	qr/DOM insertion APIs and fragments landed 2026-12-23/,
 	'and records the DOM insertion slice');
+# WebSocket binary messages slice.
+like($doc, qr/WebSocket binary messages and binaryType landed 2026-12-23/,
+	'and records the WebSocket binary slice');
+like(read_file("$root/docs/engine-a-compatibility.md"),
+	qr/WebSocket binary messages landed 2026-12-23/,
+	'and records the WebSocket binary slice');
 
 done_testing();

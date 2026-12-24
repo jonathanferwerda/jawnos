@@ -849,6 +849,16 @@ channel) remain.
   `close_reason_parses_from_the_close_frame`,
   `hub_negotiates_subprotocol_and_delivers_the_close_reason` and
   `t/2105-jawn-web-engine.t`.
+- **A5 WebSocket binary messages and binaryType landed 2026-12-23:**
+  `WebSocketHub::send_binary`, the `__jawn_ws_send_binary` host function and
+  `base64_decode` send binary frames from the shim (`send(ArrayBuffer | TypedArray)`
+  encodes to base64); incoming binary messages reach the JS handler as the
+  `binary` event with base64 data and `ws.binaryType` (`'blob'` default,
+  `'arraybuffer'`, invalid values ignored) turns them into a `Blob`,
+  `ArrayBuffer` or binary string. Tests: the crate's
+  `base64_decodes_and_rejects_invalid_input`,
+  `web_socket_hub_sends_and_receives_binary_messages` and
+  `t/2105-jawn-web-engine.t`.
 - **A2 DOM + events started 2026-12-23:** `src/dom.rs` turns the parsed tree
   into a live arena DOM (`NodeId` handles, parent/child links,
   `append_child`/`insert_before`/`replace_child`/`remove_child`, attribute

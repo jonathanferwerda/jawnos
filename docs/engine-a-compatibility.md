@@ -336,6 +336,10 @@ is green; their builds are comparisons, not the base.
    `Sec-WebSocket-Protocol` list is token-validated and offered on the
    handshake, the server's choice is validated and exposed as `ws.protocol`,
    and Close-frame reasons reach `CloseEvent.reason`.
+   **A5 WebSocket binary messages landed 2026-12-23:** `send()` accepts
+   `ArrayBuffer`/typed arrays as base64 binary frames, `ws.binaryType`
+   (`blob`/`arraybuffer`) selects the message payload type, and incoming binary
+   frames are delivered through a `binary` handler event.
    **SpiderMonkey backend landed 2026-12-23:** opt-in feature `spidermonkey`
    links system SpiderMonkey 128 through `c/spidermonkey_shim.cpp` (`build.rs`;
    `MOZJS_INCLUDE_DIR`/`MOZJS_LIB_DIR`), with eval, host callbacks, global calls
