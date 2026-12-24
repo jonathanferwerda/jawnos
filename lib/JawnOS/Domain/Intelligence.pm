@@ -12,16 +12,21 @@ package subs;
 # list rather than taking the window down. The daily rollup is the long-lived
 # source for History; older days fall back to the house's daily ai_budget total.
 #
-# Loaded on demand by lib/JawnOS/Domain/Loader.pm. Only the seven entry points
-# (six panels and the Spread action) are named subs; the shared helpers are
-# anonymous so the loader map and t/91 stay a one-to-one list of things another
-# module can call by name.
+# Loaded on demand by lib/JawnOS/Domain/Loader.pm. Only the eight entry points
+# (six panels, the Spread action and the claim board) are named subs; the shared
+# helpers are anonymous so the loader map and t/91 stay a one-to-one list of
+# things another module can call by name.
 
 use strict;
 use warnings;
 use utf8;
 
+use Cwd qw(abs_path);
+use Digest::MD5 qw(md5_hex);
+use IPC::Open3 qw(open3);
+use JSON::PP ();
 use Mojo::JSON qw(decode_json);
+use Symbol qw(gensym);
 use Time::Piece;
 
 # The agent groups the Agents panel draws, and the roles each one owns. A role
@@ -271,6 +276,280 @@ sub intelligence_agents {
 		push @out, $entry;
 	}
 	return \@out;
+}
+
+# --- the claim board ---------------------------------------------------------
+# The Agents pill also shows the shared claim board scripts/agent_claim.pl keeps
+# in <git-common-dir>/agent-claims: who is working on what, in which worktree,
+# and where two live claims overlap. The script owns the rules (TTL, stale
+# worktree, hot paths), so this reads its `list --json` answer rather than
+# re-implementing them. The claim files' own digests are the cheap change
+# signal: an unchanged board reuses the last answer and only the ages are
+# recomputed, so the live poll stays cheap.
+my $_CLAIM_DEFAULT_TTL = 12 * 3600;
+my $_claim_repo_memo;
+my %_claim_cache;
+
+my $_claim_ttl = sub {
+	my ($given) = @_;
+	return int($given) if defined $given && $given =~ /^\d+$/;
+	my $env = $ENV{'JAWNOS_CLAIM_TTL'};
+	return int($env) if defined $env && $env =~ /^\d+$/;
+	return $_CLAIM_DEFAULT_TTL;
+};
+
+# One claim field as a plain, bounded, single-line string: the JSON is written
+# by agents and can carry anything, and the board never hands markup to a page.
+my $_claim_text = sub {
+	my ($v) = @_;
+	return '' unless defined $v && !ref $v;
+	my $t = "$v";
+	$t =~ s/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]//g;
+	$t =~ s/\s+/ /g;
+	$t =~ s/^\s+|\s+$//g;
+	$t = substr($t, 0, 4000) if length($t) > 4000;
+	return $t;
+};
+
+# The checkout this manager runs from and its shared agent-claims directory.
+my $_claim_repo = sub {
+	return $_claim_repo_memo if defined $_claim_repo_memo;
+	my ($rc, $root) = &subs::land_queue_git('rev-parse', '--show-toplevel');
+	$root =~ s/\s+$// if defined $root;
+	return undef unless $rc == 0 && defined $root && length $root;
+	my ($crc, $common) = &subs::land_queue_git('rev-parse', '--path-format=absolute', '--git-common-dir');
+	$common =~ s/\s+$// if defined $common;
+	if ($crc != 0 || !defined $common || $common !~ m{^/}) {
+		($crc, $common) = &subs::land_queue_git('rev-parse', '--git-common-dir');
+		$common =~ s/\s+$// if defined $common;
+		$common = abs_path($common) if $crc == 0 && defined $common && length $common && $common !~ m{^/};
+	}
+	return undef if $crc != 0 || !defined $common || !length $common;
+	my $root_abs = abs_path($root) || $root;
+	my $common_abs = abs_path($common) || $common;
+	return $_claim_repo_memo = {
+		root => $root_abs,
+		common => $common_abs,
+		dir => "$common_abs/agent-claims",
+	};
+};
+
+# A digest of the claim files, not the directory mtime: refreshing an existing
+# claim rewrites its file without moving the directory's mtime.
+my $_claim_token = sub {
+	my ($dir) = @_;
+	opendir(my $dh, $dir) or return 'none';
+	my @names = sort grep { /^\d+\.json$/ } readdir($dh);
+	closedir $dh;
+	my @parts;
+	for my $name (@names) {
+		open(my $fh, '<:raw', "$dir/$name") or next;
+		local $/;
+		my $raw = <$fh> // '';
+		close $fh;
+		push @parts, $name . ':' . md5_hex($raw);
+	}
+	return join('|', @parts);
+};
+
+# Run the board script in the checkout it belongs to. The script is the single
+# owner of the TTL, stale and overlap rules; GIT_DIR/GIT_WORK_TREE keep it
+# pointed at the right checkout even if this process started elsewhere.
+my $_claim_run = sub {
+	my ($repo, $ttl) = @_;
+	my $script = "$repo->{'root'}/scripts/agent_claim.pl";
+	return undef unless -f $script;
+	my $err = gensym;
+	my ($in, $out);
+	my $pid;
+	{
+		local %ENV = %ENV;
+		delete @ENV{qw(GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_COMMON_DIR)};
+		$ENV{'GIT_DIR'} = $repo->{'common'};
+		$ENV{'GIT_WORK_TREE'} = $repo->{'root'};
+		$pid = eval { open3($in, $out, $err, $^X, $script, 'list', '--json', '--ttl', $ttl) };
+	}
+	return undef unless $pid;
+	close $in;
+	local $/;
+	my $stdout = <$out> // '';
+	my $stderr = <$err> // '';
+	close $out;
+	close $err;
+	waitpid($pid, 0);
+	my $raw = eval { decode_json($stdout) };
+	return (ref $raw eq 'HASH') ? $raw : undef;
+};
+
+# Shape one board answer for the chart. Ages and percentages are recomputed
+# from the claim's own timestamps against the current clock, so the cached
+# board still reads correctly between changes.
+my $_claim_view = sub {
+	my ($raw, $now, $ttl) = @_;
+	$raw = {} unless ref $raw eq 'HASH';
+	$ttl = (defined $raw->{'ttl'} && $raw->{'ttl'} =~ /^\d+$/) ? int($raw->{'ttl'}) : $ttl;
+	my @all;
+	my %seen;
+	for my $list ( $raw->{'claims'}, $raw->{'stale'} ) {
+		next unless ref $list eq 'ARRAY';
+		for my $c ( @{$list} ) {
+			next unless ref $c eq 'HASH';
+			my $id = $_claim_text->($c->{'id'});
+			next if length $id && $seen{$id}++;
+			push @all, $c;
+		}
+	}
+	my (@active, @stale);
+	for my $c ( @all ) {
+		my $updated = int($c->{'updated'} // $c->{'started'} // 0);
+		my $started = int($c->{'started'} // $updated);
+		my $age = $now - $updated;
+		$age = 0 if $age < 0;
+		my $worktree = $_claim_text->($c->{'worktree'});
+		my $gone = (length $worktree && !-d $worktree) ? 1 : 0;
+		my $old = ($ttl > 0 && $age >= $ttl) ? 1 : 0;
+		my $given = length($_claim_text->($c->{'stale_reason'})) ? 1 : 0;
+		my $is_stale = ($old || $gone || $given) ? 1 : 0;
+		my $pct = $ttl > 0 ? ($age / $ttl) * 100 : 100;
+		$pct = 100 if $pct > 100;
+		$pct = 0 if $pct < 0;
+		my $row = {
+			id => $_claim_text->($c->{'id'}),
+			agent => $_claim_text->($c->{'agent'}),
+			task => $_claim_text->($c->{'task'}),
+			goal => $_claim_text->($c->{'goal'}),
+			next => $_claim_text->($c->{'next'}),
+			note => $_claim_text->($c->{'note'}),
+			paths => ref $c->{'paths'} eq 'ARRAY'
+				? [ map { $_claim_text->($_) } grep { defined && !ref } @{$c->{'paths'}} ] : [],
+			branch => $_claim_text->($c->{'branch'}),
+			worktree => $worktree,
+			started => $started,
+			updated => $updated,
+			age => int($age),
+			ttl => $ttl,
+			percent => sprintf('%.1f', $pct),
+			remaining => ($age >= $ttl ? 0 : int($ttl - $age)),
+			stale => $is_stale,
+			stale_kind => ($gone ? 'worktree_gone' : (($old || $given) ? 'ttl' : '')),
+		};
+		if ($is_stale) { push @stale, $row } else { push @active, $row }
+	}
+	@active = sort { ($b->{'updated'} <=> $a->{'updated'}) || ($a->{'id'} cmp $b->{'id'}) } @active;
+	@stale = sort { ($b->{'updated'} <=> $a->{'updated'}) || ($a->{'id'} cmp $b->{'id'}) } @stale;
+	my %by_id = map { ($_->{'id'} => $_) } (@active, @stale);
+	my @overlaps;
+	for my $o ( @{ (ref $raw->{'overlaps'} eq 'ARRAY') ? $raw->{'overlaps'} : [] } ) {
+		next unless ref $o eq 'HASH';
+		my $kind = ($o->{'kind'} // '') eq 'hard' ? 'hard' : 'hot';
+		my $a = $_claim_text->($o->{'a'});
+		my $b = $_claim_text->($o->{'b'});
+		my $ra = $by_id{$a} || {};
+		my $rb = $by_id{$b} || {};
+		push @overlaps, {
+			kind => $kind,
+			a => $a, b => $b,
+			a_agent => $ra->{'agent'} // '', a_task => $ra->{'task'} // '',
+			b_agent => $rb->{'agent'} // '', b_task => $rb->{'task'} // '',
+			paths => ref $o->{'paths'} eq 'ARRAY'
+				? [ map { $_claim_text->($_) } grep { defined && !ref } @{$o->{'paths'}} ] : [],
+			tasks => ref $o->{'tasks'} eq 'ARRAY'
+				? [ map { $_claim_text->($_) } grep { defined && !ref } @{$o->{'tasks'}} ] : [],
+		};
+	}
+	my @worktrees;
+	for my $w ( @{ (ref $raw->{'worktrees'} eq 'ARRAY') ? $raw->{'worktrees'} : [] } ) {
+		next unless ref $w eq 'HASH';
+		push @worktrees, {
+			path => $_claim_text->($w->{'path'}),
+			branch => $_claim_text->($w->{'branch'}),
+			primary => ($w->{'primary'} ? 1 : 0),
+			claim => $_claim_text->($w->{'claim'}),
+			agent => $_claim_text->($w->{'agent'}),
+			task => $_claim_text->($w->{'task'}),
+		};
+	}
+	my $unclaimed = scalar grep { !length ($_->{'claim'} // '') } @worktrees;
+	my $hard = scalar grep { $_->{'kind'} eq 'hard' } @overlaps;
+	my $strip = sub {
+		my ($row) = @_;
+		my %f = %{$row};
+		delete @f{qw(age percent remaining)};
+		return \%f;
+	};
+	my $signature = md5_hex(JSON::PP->new->canonical->encode({
+		ttl => $ttl,
+		active => [ map { $strip->($_) } @active ],
+		stale => [ map { $strip->($_) } @stale ],
+		overlaps => \@overlaps,
+		worktrees => \@worktrees,
+	}));
+	my $ok = (exists $raw->{'ok'} && !$raw->{'ok'}) ? 0 : 1;
+	return {
+		ok => $ok,
+		($raw->{'error'} ? (error => $_claim_text->($raw->{'error'})) : ()),
+		now => $now,
+		ttl => $ttl,
+		active => \@active,
+		stale => \@stale,
+		overlaps => \@overlaps,
+		worktrees => \@worktrees,
+		counts => {
+			active => scalar @active, stale => scalar @stale,
+			overlaps => scalar @overlaps, hard => $hard,
+			hot => scalar(@overlaps) - $hard,
+			worktrees => scalar @worktrees, unclaimed => $unclaimed,
+		},
+		signature => $signature,
+	};
+};
+
+# The Agents pill's claim board, read live. raw is a test seam; a normal call
+# reuses the last script answer while the claim files are unchanged and no
+# claim has crossed its TTL or lost its worktree.
+sub intelligence_claim_board {
+	my (%opts) = @_;
+	my $now = (defined $opts{'now'} && $opts{'now'} =~ /^\d+$/) ? int($opts{'now'}) : time;
+	my $ttl = $_claim_ttl->($opts{'ttl'});
+	return $_claim_view->($opts{'raw'}, $now, $ttl) if ref $opts{'raw'} eq 'HASH';
+	my $repo = $_claim_repo->();
+	return $_claim_view->({ ok => 0, error => 'The claim board is not in a git checkout.' }, $now, $ttl)
+		unless $repo;
+	my $dir = (defined $opts{'dir'} && length $opts{'dir'}) ? $opts{'dir'} : $repo->{'dir'};
+	my $token = (defined $dir && -d $dir) ? $_claim_token->($dir) : 'no-dir';
+	my $entry = $_claim_cache{$dir};
+	my $use_cache = 0;
+	if (ref $entry eq 'HASH' && ($entry->{'token'} // '') eq $token && ($entry->{'ttl'} // -1) == $ttl) {
+		my $expires = $entry->{'expires'} // 0;
+		my $wt_ok = 1;
+		for my $w ( @{ $entry->{'worktrees'} || [] } ) {
+			if (!length $w || !-d $w) { $wt_ok = 0; last; }
+		}
+		$use_cache = 1 if $now < $expires && $wt_ok;
+	}
+	my $raw;
+	if ($use_cache) {
+		$raw = $entry->{'raw'};
+	}
+	else {
+		$raw = $_claim_run->($repo, $ttl);
+		$raw = { ok => 0, error => 'The claim board could not be read.' } unless ref $raw eq 'HASH';
+		my $expires = $now + 60;
+		my @wts;
+		for my $c ( @{ (ref $raw->{'claims'} eq 'ARRAY') ? $raw->{'claims'} : [] } ) {
+			next unless ref $c eq 'HASH';
+			my $u = int($c->{'updated'} // $c->{'started'} // 0);
+			my $e = $u + $ttl;
+			$expires = $e if $e < $expires;
+			my $w = $_claim_text->($c->{'worktree'});
+			push @wts, $w if length $w;
+		}
+		$_claim_cache{$dir} = {
+			token => $token, ttl => $ttl, raw => $raw,
+			expires => $expires, worktrees => \@wts,
+		};
+	}
+	return $_claim_view->($raw, $now, $ttl);
 }
 
 # The Evaluations panel: one row per app that carries any evaluation setting

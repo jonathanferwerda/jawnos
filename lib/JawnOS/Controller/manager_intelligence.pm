@@ -108,7 +108,11 @@ sub _intelligence_section_data {
 	}
 
 	if ($section eq 'agents') {
-		return { agents => eval { &subs::intelligence_agents() } || [] };
+		return {
+			agents => eval { &subs::intelligence_agents() } || [],
+			claim_board => eval { &subs::intelligence_claim_board() }
+				|| { ok => 0, error => 'The claim board could not be read.' },
+		};
 	}
 
 	if ($section eq 'evaluations') {
@@ -171,6 +175,27 @@ sub action_92001 {
 		contents => $content,
 	}, $c->param('timestamp'));
 	$c->render(json => { window => $contents });
+}
+
+# GET /manager/intelligence/claims
+#
+# The Agents pill's claim board, for the live refresh its open page polls. The
+# answer is the board's own HTML plus the signature it was drawn from, so an
+# unchanged board costs the page a tiny request and stores nothing, while a
+# changed one replaces the chart in place with no scroll or tab jump.
+sub action_92010 {
+	my $c = shift;
+	my $board = eval { &subs::intelligence_claim_board() }
+		|| { ok => 0, error => 'The claim board could not be read.' };
+	my $html = $c->render_to_string(
+		template => 'apps/intelligence/claim_board',
+		board => $board,
+	);
+	$c->render(json => {
+		ok => ($board->{'ok'} ? 1 : 0),
+		signature => ($board->{'signature'} || ''),
+		html => $html,
+	});
 }
 
 # GET /manager/intelligence/section

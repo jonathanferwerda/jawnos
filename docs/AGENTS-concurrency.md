@@ -60,7 +60,9 @@ paths the way `jawnos_write` names them:
   `perl/help/topics_*` and the `t/54`, `t/58`, `t/91`, `t/11`, `t/99` pins) is reported as
   `shares hot path` and allowed: nearly every task touches them, and the wave rule already
   serializes them.
-- **See the board.** `perl scripts/agent_claim.pl list` prints live claims, stale ones, every
+- **See the board.** Intelligence → Agents draws the same board as a live chart: one bar per live
+  claim filled toward its TTL, overlaps called out above it, stale claims listed apart, and the
+  chart refreshing in place while the pill is open. `perl scripts/agent_claim.pl list` prints live claims, stale ones, every
   worktree with its claim or `(no active claim)`, and the overlaps between live claims. `--json`
   gives the same as one object. `check --paths a,b` (or `--task slug`) is the read-only question
   before touching a file; it exits 1 when a live claim overlaps a non-hot path, and reports a hot

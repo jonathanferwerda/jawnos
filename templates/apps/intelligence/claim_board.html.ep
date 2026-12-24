@@ -1,0 +1,108 @@
+<%# The Agents pill's shared claim board: who is working on what across the
+   checkout's worktrees. One row per live claim with a bar showing how much of
+   the claim's TTL has gone, so a claim near expiry or one that overlaps
+   another is easy to spot. The page polls /manager/intelligence/claims and
+   swaps this partial only when the signature changes. %>
+<% my $b = (ref $board eq 'HASH') ? $board : {}; %>
+<% my $active = (ref $b->{'active'} eq 'ARRAY') ? $b->{'active'} : []; %>
+<% my $stale = (ref $b->{'stale'} eq 'ARRAY') ? $b->{'stale'} : []; %>
+<% my $overlaps = (ref $b->{'overlaps'} eq 'ARRAY') ? $b->{'overlaps'} : []; %>
+<% my $worktrees = (ref $b->{'worktrees'} eq 'ARRAY') ? $b->{'worktrees'} : []; %>
+<% my $counts = (ref $b->{'counts'} eq 'HASH') ? $b->{'counts'} : {}; %>
+<% my $ttl = (defined $b->{'ttl'} && $b->{'ttl'} =~ /^\d+$/) ? int($b->{'ttl'}) : 12 * 3600; %>
+<% my $dur = sub {
+	my ($s) = @_;
+	$s = int($s || 0);
+	return "${s}s" if $s < 60;
+	my $m = int($s / 60);
+	return "${m}m" if $m < 60;
+	my $h = int($m / 60);
+	return "${h}h" if $h < 48;
+	return int($h / 24) . 'd';
+}; %>
+<% my %overlap_ids; my %hard_ids;
+	foreach my $o (@{$overlaps}) {
+		my $a = $o->{'a'} // ''; my $b_id = $o->{'b'} // '';
+		$overlap_ids{$a} = 1 if length $a; $overlap_ids{$b_id} = 1 if length $b_id;
+		if (($o->{'kind'} // '') eq 'hard') { $hard_ids{$a} = 1 if length $a; $hard_ids{$b_id} = 1 if length $b_id; }
+	} %>
+<div class="claim_board_inner">
+	<div class="claim_board_head">
+		<h4><%= &subs::ui('Claim board') %></h4>
+		<span class="intelligence_sub"><%= &subs::ui('Shared across worktrees; a claim goes stale after') %> <%= $dur->($ttl) %></span>
+	</div>
+	<% if (!$b->{'ok'}) { %>
+		<p class="intelligence_empty"><%= $b->{'error'} || &subs::ui('The claim board could not be read.') %></p>
+	<% } else { %>
+	<div class="intelligence_metric_row claim_board_counts">
+		<div class="intelligence_metric"><b data-reading="intelligence.claims.active"><%= scalar @{$active} %></b><span><%= &subs::ui('active claims') %></span></div>
+		<div class="intelligence_metric"><b data-reading="intelligence.claims.overlaps"><%= scalar @{$overlaps} %></b><span><%= &subs::ui('overlaps') %></span></div>
+		<div class="intelligence_metric"><b data-reading="intelligence.claims.stale"><%= scalar @{$stale} %></b><span><%= &subs::ui('stale') %></span></div>
+		<div class="intelligence_metric"><b data-reading="intelligence.claims.worktrees"><%= scalar @{$worktrees} %></b><span><%= &subs::ui('worktrees') %><% if (($counts->{'unclaimed'} || 0) > 0) { %> · <%= $counts->{'unclaimed'} %> <%= &subs::ui('without a claim') %><% } %></span></div>
+	</div>
+	<% if (@{$overlaps}) { %>
+	<div class="claim_overlaps">
+		<% foreach my $o (@{$overlaps}) { %>
+		<% my $why = join(', ', @{ $o->{'paths'} || [] }, @{ $o->{'tasks'} || [] }); %>
+		<div class="claim_overlap claim_overlap_<%= $o->{'kind'} %>">
+			<b><%= ($o->{'kind'} // '') eq 'hard' ? &subs::ui('Overlap') : &subs::ui('Shared hot path') %></b>
+			<span><%= $o->{'a_agent'} %> <%= $o->{'a_task'} %> ~ <%= $o->{'b_agent'} %> <%= $o->{'b_task'} %><% if (length $why) { %>: <%= $why %><% } %></span>
+		</div>
+		<% } %>
+	</div>
+	<% } %>
+	<% if (!@{$active}) { %>
+		<p class="intelligence_empty"><%= &subs::ui('No agent is claiming work right now.') %></p>
+	<% } else { %>
+	<div class="claim_chart" role="img" aria-label="<%= &subs::ui('Claim age against the expiry window') %>">
+		<div class="claim_axis"><span><%= &subs::ui('refreshed') %></span><span><%= &subs::ui('expires') %></span></div>
+		<% foreach my $c (@{$active}) { %>
+		<% my $id = $c->{'id'} // ''; my $pct = $c->{'percent'} // '0'; %>
+		<% my $wt = $c->{'worktree'} // ''; my $wt_name = $wt; $wt_name =~ s{.*/}{}; %>
+		<div class="claim_row<%= $overlap_ids{$id} ? ' is_overlap' : '' %>" data-claim-id="<%= $id %>">
+			<div class="claim_row_head">
+				<span class="claim_agent"><%= $c->{'agent'} || &subs::ui('Unknown') %></span>
+				<span class="claim_task"><%= $c->{'task'} || $id %></span>
+				<% if ($hard_ids{$id}) { %><span class="claim_badge claim_badge_hard"><%= &subs::ui('Overlap') %></span><% } elsif ($overlap_ids{$id}) { %><span class="claim_badge"><%= &subs::ui('Hot share') %></span><% } %>
+				<span class="claim_meta_right"><%= $dur->($c->{'age'} || 0) %> / <%= $dur->($ttl) %></span>
+			</div>
+			<div class="claim_bar" title="<%= $dur->($c->{'age'} || 0) %> <%= &subs::ui('since last refresh') %>"><span style="width:<%= $pct %>%"></span></div>
+			<% if (length($c->{'goal'} // '')) { %><div class="claim_goal"><%= $c->{'goal'} %></div><% } %>
+			<% if (length($c->{'next'} // '') || length($c->{'note'} // '')) { %>
+				<div class="claim_meta">
+					<% if (length($c->{'next'} // '')) { %><%= &subs::ui('Next') %>: <%= $c->{'next'} %><% } %>
+					<% if (length($c->{'next'} // '') && length($c->{'note'} // '')) { %> · <% } %>
+					<% if (length($c->{'note'} // '')) { %><%= &subs::ui('Note') %>: <%= $c->{'note'} %><% } %>
+				</div>
+			<% } %>
+			<% if (ref $c->{'paths'} eq 'ARRAY' && @{ $c->{'paths'} }) { %>
+				<div class="claim_paths">
+					<% foreach my $p ( @{ $c->{'paths'} } ) { %><span class="claim_path"><%= $p %></span><% } %>
+				</div>
+			<% } %>
+			<% if (length $wt || length($c->{'branch'} // '')) { %>
+				<div class="claim_meta">
+					<% if (length $wt) { %><%= &subs::ui('Worktree') %>: <%= $wt_name %><% } %>
+					<% if (length $wt && length($c->{'branch'} // '')) { %> · <% } %>
+					<% if (length($c->{'branch'} // '')) { %><%= &subs::ui('Branch') %>: <%= $c->{'branch'} %><% } %>
+				</div>
+			<% } %>
+		</div>
+		<% } %>
+	</div>
+	<% } %>
+	<% if (@{$stale}) { %>
+	<div class="claim_stale">
+		<div class="intelligence_sub"><%= &subs::ui('Stale claims (they do not block a new claim)') %></div>
+		<ul class="intelligence_list">
+			<% foreach my $c (@{$stale}) { %>
+			<li>
+				<span class="intelligence_name"><%= ($c->{'task'} || $c->{'id'} || '?') %> · <%= $c->{'agent'} || &subs::ui('Unknown') %></span>
+				<span><%= ($c->{'stale_kind'} // '') eq 'worktree_gone' ? &subs::ui('worktree gone') : &subs::ui('overdue') %></span>
+			</li>
+			<% } %>
+		</ul>
+	</div>
+	<% } %>
+	<% } %>
+</div>

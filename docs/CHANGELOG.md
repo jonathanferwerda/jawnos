@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-24
 
+- v0.1.7014 - intelligence: live claim board chart in Agents
 - v0.1.7013 - compositor: app-time watcher ignores hidden, minimized and unmapped focused rows
 - v0.1.7012 - engine: jawn-web relative and absolute positioning
 - v0.1.7011 - compositor: native window minimize and restore in the taskbar menu

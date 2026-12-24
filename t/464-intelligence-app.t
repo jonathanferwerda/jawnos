@@ -1,4 +1,4 @@
-# tests-for: lib/JawnOS/Domain/Intelligence.pm lib/JawnOS/Controller/manager_intelligence.pm lib/JawnOS/Routes/manager_intelligence.pm lib/JawnOS/Routes.pm lib/JawnOS/Domain/Loader.pm templates/apps/intelligence.html.ep templates/apps/intelligence/overview.html.ep templates/apps/intelligence/agents.html.ep templates/apps/intelligence/evaluations.html.ep templates/apps/intelligence/providers.html.ep templates/apps/intelligence/cost.html.ep templates/apps/intelligence/cost_plot.html.ep templates/apps/intelligence/code_chart.html.ep templates/apps/intelligence/rules.html.ep templates/apps/intelligence/history.html.ep public/js/manager/intelligence.js public/js/manager/websocket/01_message_handler.js public/js/manager/configure/03_platform_misc.js templates/start_menu/start_menu.html.ep public/js/manager/manager/05_start_menu.js lib/JawnOS/Manager/Core1_tables_hooks.pm perl/gb/02_labels_and_collectives.pl perl/help/topics_apps.pl public/icons/sets/build.js public/icons/intelligence.svg t/460-icon-sets-generation.t
+# tests-for: lib/JawnOS/Domain/Intelligence.pm lib/JawnOS/Controller/manager_intelligence.pm lib/JawnOS/Routes/manager_intelligence.pm lib/JawnOS/Routes.pm lib/JawnOS/Domain/Loader.pm templates/apps/intelligence.html.ep templates/apps/intelligence/overview.html.ep templates/apps/intelligence/agents.html.ep templates/apps/intelligence/evaluations.html.ep templates/apps/intelligence/providers.html.ep templates/apps/intelligence/cost.html.ep templates/apps/intelligence/cost_plot.html.ep templates/apps/intelligence/code_chart.html.ep templates/apps/intelligence/claim_board.html.ep templates/apps/intelligence/rules.html.ep templates/apps/intelligence/history.html.ep public/js/manager/intelligence.js public/js/manager/websocket/01_message_handler.js public/js/manager/configure/03_platform_misc.js templates/start_menu/start_menu.html.ep public/js/manager/manager/05_start_menu.js lib/JawnOS/Manager/Core1_tables_hooks.pm perl/gb/02_labels_and_collectives.pl perl/help/topics_apps.pl public/icons/sets/build.js public/icons/intelligence.svg t/460-icon-sets-generation.t
 # covers:    The Intelligence app (lazy pills): its seven domain panels, the role grouping,
 #            empty-database tolerance, evaluation scope/cadence and history range
 #            shaping, the editable cadence/days controls, the route and
@@ -23,7 +23,7 @@ use RepoSource;
 # The domain layer is lazy: load the real definitions before the local *subs::
 # stubs below, or a later module load would replace a stub mid-test.
 subs::preload($_) for qw(
-	intelligence_summary intelligence_agents intelligence_evaluations intelligence_spread
+	intelligence_summary intelligence_agents intelligence_claim_board intelligence_evaluations intelligence_spread
 	intelligence_providers intelligence_history intelligence_recent
 );
 
@@ -46,6 +46,63 @@ subs::preload($_) for qw(
 	sub new    { my ($class, $params) = @_; return bless { params => $params || {}, json => undef }, $class }
 	sub param  { my ($self, $name) = @_; return $self->{'params'}->{$name} }
 	sub render { my ($self, %args) = @_; $self->{'json'} = $args{'json'}; return 1 }
+}
+
+# -------------------------------------------------------------- the claim board
+# The board is the script's own JSON, shaped for the chart: ages and bars are
+# recomputed against the clock, stale claims split out, and the signature is
+# stable until something really changed.
+{
+	my $now = 1800000000;
+	my $wt = "$FindBin::Bin/..";
+	my $raw = {
+		ttl => 12 * 3600,
+		claims => [
+			{ id => '00000002', agent => 'other', task => 'docs', goal => 'write docs', paths => [ 'a.js', 'b.md' ], worktree => $wt, branch => 'agent/docs', updated => $now - 7200, started => $now - 9000 },
+			{ id => '00000001', agent => 'zed', task => 'live', goal => 'build chart', paths => [ 'a.js' ], worktree => $wt, branch => 'agent/live', updated => $now - 600, started => $now - 1200 },
+		],
+		stale => [
+			{ id => '00000003', agent => 'old', task => 'gone', goal => 'old work', worktree => $wt, updated => $now - 13 * 3600, stale_reason => 'age 13h over ttl 12h' },
+		],
+		worktrees => [
+			{ path => $wt, branch => 'working', primary => 1, claim => '00000001', agent => 'zed', task => 'live' },
+			{ path => '/tmp/other-wt', branch => 'agent/spare', claim => undef },
+		],
+		overlaps => [
+			{ kind => 'hard', a => '00000001', b => '00000002', paths => [ 'a.js' ], tasks => [] },
+		],
+	};
+	my $board = &subs::intelligence_claim_board(raw => $raw, now => $now, ttl => 12 * 3600);
+	is(ref $board->{'active'}, 'ARRAY', 'the claim board returns active rows');
+	is(scalar @{ $board->{'active'} }, 2, 'two live claims stay active');
+	is($board->{'active'}->[0]->{'id'}, '00000001', 'active claims sort newest refresh first');
+	is($board->{'active'}->[0]->{'age'}, 600, 'the age is recomputed from the clock');
+	is($board->{'active'}->[0]->{'percent'}, '1.4', 'the bar is a percentage of the TTL');
+	is($board->{'active'}->[0]->{'task'}, 'live', 'the task and goal are carried');
+	is($board->{'active'}->[0]->{'paths'}->[0], 'a.js', 'the paths are carried');
+	is(scalar @{ $board->{'stale'} }, 1, 'an overdue claim is listed stale');
+	is($board->{'stale'}->[0]->{'stale_kind'}, 'ttl', 'a claim past the TTL is named overdue');
+	is(scalar @{ $board->{'overlaps'} }, 1, 'the overlap is carried');
+	is($board->{'overlaps'}->[0]->{'kind'}, 'hard', 'a hard overlap keeps its kind');
+	is($board->{'overlaps'}->[0]->{'a_agent'}, 'zed', 'the overlap labels its first claim');
+	is($board->{'counts'}->{'active'}, 2, 'the active count is carried');
+	is($board->{'counts'}->{'unclaimed'}, 1, 'a worktree with no claim is counted');
+	ok(length($board->{'signature'}) >= 16, 'the board carries a change signature');
+
+	my $later = &subs::intelligence_claim_board(raw => $raw, now => $now + 30, ttl => 12 * 3600);
+	is($later->{'signature'}, $board->{'signature'}, 'time passing alone does not change the signature');
+	my $raw2 = { %$raw, claims => [ map { { %$_ } } @{ $raw->{'claims'} } ] };
+	$raw2->{'claims'}->[1]->{'updated'} = $now - 100;
+	my $moved = &subs::intelligence_claim_board(raw => $raw2, now => $now, ttl => 12 * 3600);
+	isnt($moved->{'signature'}, $board->{'signature'}, 'a claim refresh changes the signature');
+
+	my $gone = &subs::intelligence_claim_board(raw => { ttl => 100, claims => [ { id => '00000009', agent => 'x', task => 't', worktree => '/definitely/not/a/worktree', updated => $now - 1 } ] }, now => $now, ttl => 100);
+	is(scalar @{ $gone->{'active'} }, 0, 'a claim whose worktree is gone is not active');
+	is($gone->{'stale'}->[0]->{'stale_kind'}, 'worktree_gone', 'and it says the worktree is gone');
+
+	my $empty = &subs::intelligence_claim_board(raw => { ttl => 100 }, now => $now, ttl => 100);
+	is(scalar @{ $empty->{'active'} }, 0, 'an empty board has no active claims');
+	is($empty->{'counts'}->{'active'}, 0, 'and its count is zero');
 }
 
 # ---------------------------------------------------------------- role groups
@@ -311,6 +368,11 @@ subs::preload($_) for qw(
 	unlike($controller, qr/ai_balance_refresh/, 'the source change no longer runs the old per-caller refresh');
 	like($controller, qr/ai_balance\s*=>\s*eval \{ &subs::ai_balance_report\(\) \}/,
 		'the window is given the cached provider balances');
+	like($routes, qr/\[\s*92010\s*,\s*'get'\s*,\s*'\/manager\/intelligence\/claims'\s*,\s*'action_92010'\s*\]/,
+		'the claim board live refresh is 92010 GET /manager/intelligence/claims');
+	like($controller, qr/sub\s+action_92010\b/, 'the controller defines the claim board refresh action');
+	like($controller, qr/intelligence_claim_board\(\)/, 'the Agents pill reads the claim board');
+	like($controller, qr/apps\/intelligence\/claim_board/, 'the refresh action renders the claim board partial');
 	like($controller, qr/intelligence_spread\(\)/, 'the spread action calls the domain spread');
 	like($controller, qr/evaluation_cadence_apply\(\$app, \$cadence\)/, 'the cadence action uses the schedule arranger');
 	like($controller, qr/nightly_evaluation_days/, 'the cadence action saves the weekdays');
@@ -375,6 +437,12 @@ subs::preload($_) for qw(
 	like($js, qr/cache:\s*false/, 'a reload is not answered from the browser cache');
 	like($js, qr/section: section/, 'the opener names the pill a person left open');
 	like($js, qr/intelligenceSectionLoad\(name\)/, 'pressing the pill already open reloads it');
+	like($js, qr{url: '/manager/intelligence/claims'}, 'the open Agents pill polls the claim board route');
+	like($js, qr/function intelligenceClaimBoardWatch/, 'the claim board poll starts on Agents and stops elsewhere');
+	like($js, qr/function intelligenceClaimBoardRefresh/, 'the poll asks for the board when the pill is open');
+	like($js, qr/data-signature/, 'an unchanged signature leaves the chart untouched');
+	like($js, qr/box\.html\(response\.html\)/, 'a changed signature swaps the chart in place');
+	like($js, qr/intelligenceClaimBoardWatch\(name\)/, 'switching pills controls the claim board poll');
 	like($js, qr/function intelligenceBalancePushed/, 'a fresh balance push redraws an open Cost pill');
 	like($js, qr/intelligenceSectionActive\(\) !== 'cost'/, 'but only when Cost is the section on screen');
 	like($js, qr/function intelligenceBalanceView/, 'and remembers the currency and period it replaced');
@@ -513,6 +581,32 @@ subs::preload($_) for qw(
 	my $help = read_file("$FindBin::Bin/../perl/help/topics_apps.pl");
 	like $help, qr/Codebase growth/, 'the help topic names the metric';
 	like $help, qr/templates\/apps\/intelligence\/code_chart\.html\.ep/, 'and claims its template';
+}
+
+# ---- the claim board in Agents ----------------------------------------------
+# The Agents pill carries the shared claim board as a live chart. The script
+# stays the owner of the board's rules; the domain shapes its JSON, the pill
+# renders the bars, and the page polls a signature route while the pill is open.
+{
+	my $agents = read_file("$FindBin::Bin/../templates/apps/intelligence/agents.html.ep");
+	like $agents, qr/include 'apps\/intelligence\/claim_board'/, 'Agents includes the claim board partial';
+	like $agents, qr/id="intelligence_claim_board" data-signature=/, 'the board carries the signature the poll compares';
+	my $partial = read_file("$FindBin::Bin/../templates/apps/intelligence/claim_board.html.ep");
+	like $partial, qr/Claim board/, 'the chart is named';
+	like $partial, qr/claim_chart/, 'the chart body exists';
+	like $partial, qr/claim_bar.*width:/, 'each claim draws its age bar';
+	like $partial, qr/Overlap/, 'an overlapping claim is called out';
+	like $partial, qr/Stale claims/, 'stale claims are listed apart';
+	like $partial, qr/refreshed.*expires/s, 'the bars name their axis';
+	my $domain = read_file("$FindBin::Bin/../lib/JawnOS/Domain/Intelligence.pm");
+	like $domain, qr/sub intelligence_claim_board/, 'the domain defines the claim board reader';
+	like $domain, qr/agent_claim\.pl.*list.*--json/s, 'it reads the claim script\'s JSON answer';
+	like $domain, qr/\$_claim_token/, 'and digests the claim files as a cheap change signal';
+	my $loader = read_file("$FindBin::Bin/../lib/JawnOS/Domain/Loader.pm");
+	like $loader, qr/\bintelligence_claim_board\b/, 'the loader maps the claim board reader';
+	my $tpl = read_file("$FindBin::Bin/../templates/apps/intelligence.html.ep");
+	like $tpl, qr/\.claim_board_head/, 'the chart has its styles';
+	like $tpl, qr/\.claim_bar > span/, 'including the bar fill';
 }
 
 done_testing();
