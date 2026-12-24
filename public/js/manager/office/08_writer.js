@@ -646,13 +646,53 @@ function officeWriterRenderToolbar() {
 	bar.appendChild(officeWriterToolbarButton('office_writer_export_pdf', jawnosT('Export PDF')));
 	bar.appendChild(officeWriterToolbarButton('office_writer_attach', jawnosT('Attach to email')));
 	bar.appendChild(officeWriterToolbarButton('office_writer_variables', jawnosT('Variables')));
+	bar.appendChild(officeWriterToolbarButton('office_writer_notes', jawnosT('Notes')));
 	bar.appendChild(officeWriterToolbarButton('office_writer_print', jawnosT('Print')));
 	var variablesPanel = document.createElement('div');
 	variablesPanel.className = 'office_writer_variables_panel office_sheet_variables_panel';
 	variablesPanel.style.display = 'none';
 	variablesPanel.style.flex = '1 1 100%';
 	bar.appendChild(variablesPanel);
+	var notesPanel = document.createElement('div');
+	notesPanel.className = 'office_writer_notes_panel office_sheet_variables_panel';
+	notesPanel.style.display = 'none';
+	notesPanel.style.flex = '1 1 100%';
+	notesPanel.style.flexDirection = 'column';
+	bar.appendChild(notesPanel);
 	return bar;
+}
+
+// Imported comments and footnotes are kept as read-only notes on the model.
+// Notes shows them with their kind, author and text (nothing is rewritten).
+function officeWriterNotesPopulate() {
+	var panel = officePick('#office_writer_mount .office_writer_notes_panel').first();
+	if (!panel.length) { return; }
+	panel.empty();
+	var state = officeWriterEdit;
+	var notes = (state && state.model && Array.isArray(state.model.notes)) ? state.model.notes : [];
+	notes.forEach(function(note) {
+		if (!note || typeof note !== 'object') { return; }
+		var item = document.createElement('div');
+		item.className = 'office_writer_note';
+		item.style.cssText = 'border:1px solid var(--line);border-radius:5px;padding:4px 6px;font-size:12px;';
+		var head = document.createElement('strong');
+		var kind = String(note.kind || '');
+		var label = (kind === 'comment') ? jawnosT('Comment')
+			: (kind === 'footnote') ? jawnosT('Footnote') : jawnosT('Note');
+		if (note.author) { label += ' \u2014 ' + String(note.author); }
+		head.textContent = label;
+		var text = document.createElement('div');
+		text.textContent = String(note.text || '');
+		item.appendChild(head);
+		item.appendChild(text);
+		panel.append(item);
+	});
+	if (!notes.length) {
+		var empty = document.createElement('p');
+		empty.className = 'office_note';
+		empty.textContent = jawnosT('No notes in this document.');
+		panel.append(empty);
+	}
 }
 
 function officeWriterVariablesPopulate() {
@@ -744,6 +784,13 @@ $(document).on('click', '#office_writer_mount .office_writer_variables', functio
 	panel.toggle();
 });
 
+$(document).on('click', '#office_writer_mount .office_writer_notes', function() {
+	var panel = officePick('#office_writer_mount .office_writer_notes_panel').first();
+	if (!panel.length) { return; }
+	officeWriterNotesPopulate();
+	panel.toggle();
+});
+
 $(document).on('click', '#office_writer_mount .office_sheet_variable_chip', function() {
 	officeWriterInsertVariable($(this).attr('data-name') || '');
 });
@@ -813,6 +860,7 @@ function officeWriterRender() {
 		page.appendChild(footer);
 	}
 	mount.empty().append(officeWriterRenderToolbar()).append(page);
+	officeWriterNotesPopulate();
 	if (typeof officeAttachPinchZoom == 'function' && mount[0] && !mount[0].dataset.zoomWired) {
 		mount[0].dataset.zoomWired = '1';
 		officeAttachPinchZoom(mount[0], function(factor) {
