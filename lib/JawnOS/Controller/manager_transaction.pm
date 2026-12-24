@@ -86,9 +86,11 @@ sub action_16801 {
 		$term =~ s/\s+/ /g;
 		$term =~ s/^\s+|\s+$//g;
 		my $like = '%' . $term . '%';
-		# The names this app already used come first, newest first. Every row is
-		# read in full so the same privacy rule applies as to the house search.
-		my $history = &subs::db_query(
+		# The names this app already used come first, newest first. A private
+		# app may read its own history once it is unlocked and reachable; a
+		# private record filed on a public app stays hidden.
+		my $app_private = &subs::app_private_now($app);
+		my $history = &subs::app_hidden_now($app) ? [] : &subs::db_query(
 			'select * from appointments where app=? and (type=? or type=?) and ' . $match_col . ' like ? and ' . $attribute . ' != \'\' order by server_time desc limit 1000',
 			$app, 'purchase','transaction', $like
 		)->hashes;
@@ -96,8 +98,7 @@ sub action_16801 {
 		foreach my $row ( @{$history} ) {
 			my $raw = $row->{$attribute};
 			next unless defined $raw && length $raw;
-			next if &subs::appointment_private_now($row);
-			next if &subs::app_hidden_now($row->{'app'});
+			next if !$app_private && &subs::appointment_private_now($row);
 			my $key = &subs::unformat_name($raw);
 			next if $seen{$key}++;
 			push @list, { 'app' => $row->{'app'}, $attribute => $raw };

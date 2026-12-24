@@ -82,7 +82,7 @@ unlike($tpl, qr/class="transaction_autocomplete"[^>]*style=|style="[^"]*"[^>]*cl
 like($ctl, qr/sub action_16801 \{/, 'the autocomplete action exists');
 like($ctl, qr/my \$term = &subs::unformat_name\(\$value\);/,
 	'the typed name is matched in the stored key shape');
-like($ctl, qr/my \$history = &subs::db_query\(.*?where app=\? and \(type=\? or type=\?\).*?order by server_time desc limit 1000/s,
+like($ctl, qr/select \* from appointments where app=\? and \(type=\? or type=\?\).*?order by server_time desc limit 1000/s,
 	"the app's own history is fetched first, newest first");
 like($ctl, qr/my \$history = .*?my \$rows = &subs::db_query\(.*?select \* from appointments/s,
 	'history comes before the whole-house matches');
@@ -90,10 +90,16 @@ like($ctl, qr/if \(length \$term && scalar \@list < 10\)/,
 	'typing widens the search to the rest of the house');
 like($ctl, qr/select \* from appointments where ' \. \$match_col \. ' like \?/,
 	'and searches every appointment that matches');
+like($ctl, qr/my \$app_private = &subs::app_private_now\(\$app\);/,
+	'the app-side privacy is read once for its own history');
+like($ctl, qr/my \$history = &subs::app_hidden_now\(\$app\) \? \[\] : &subs::db_query\(/,
+	'a hidden app offers no history until it is unlocked');
+like($ctl, qr/next if !\$app_private && &subs::appointment_private_now\(\$row\);/,
+	'a private app keeps its own history while a public app still hides private rows');
 my $private_checks = () = $ctl =~ /next if &subs::appointment_private_now\(\$row\);/g;
-is($private_checks, 2, 'both history and house-wide searches filter private appointments');
+is($private_checks, 1, 'the house-wide search filters private appointments');
 my $hidden_checks = () = $ctl =~ /next if &subs::app_hidden_now\(\$row->\{'app'\}\);/g;
-is($hidden_checks, 2, 'and both filter hidden apps');
+is($hidden_checks, 1, 'and filters hidden apps');
 like($ctl, qr/next if &subs::app_private_now\(\$name\);/,
 	'the app-name suggestions filter private apps too');
 like($ctl, qr/next if &subs::app_hidden_now\(\$name\);/,
@@ -102,5 +108,7 @@ like($ctl, qr/last if scalar \@list >= 10;/,
 	'the combined list stops at ten');
 like($help, qr/typing searches every appointment in the house for a match/,
 	'the transactions topic explains the widened search');
+like($help, qr/A private app still sees its own history while it is unlocked/,
+	'and that a private app keeps its own history');
 
 done_testing();
