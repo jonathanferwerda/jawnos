@@ -79,7 +79,7 @@ package main;
 my $endpoint_json = q|[
  {"name":"My Endpoint","label":"My Endpoint","base_url":"https://api.example.com/v1/",
   "models":[
-   {"name":"deepseek-v4.1-flash-1214","display_name":"DeepSeek V4.1 Flash 1214 · $0.30/$1.20","max_tokens":1000000,"max_output_tokens":32000,"reasoning_effort":"medium","capabilities":{"tools":true,"images":true,"parallel_tool_calls":true,"prompt_cache_key":true,"chat_completions":true,"interleaved_reasoning":true,"max_tokens_parameter":true}},
+   {"name":"deepseek-v4.1-flash-1214","display_name":"DeepSeek V4.1 Flash 1214 · $0.30/$1.20","max_tokens":1000000,"max_output_tokens":32000,"reasoning_effort":"medium","capabilities":{"tools":true,"images":true,"parallel_tool_calls":true,"prompt_cache_key":true,"caching":true,"chat_completions":true,"interleaved_reasoning":true,"max_tokens_parameter":true}},
    {"name":"m2","display_name":"M2","max_tokens":8192,"max_output_tokens":1000,"capabilities":{"chat_completions":true,"max_tokens_parameter":true}},
    {"name":"m3","display_name":"M3","max_tokens":4096,"max_output_tokens":1000,"capabilities":{"chat_completions":true,"max_tokens_parameter":false}},
    {"name":"tts-1-custom","display_name":"Custom TTS","capabilities":{"chat_completions":false,"audio_generation":true}},
@@ -101,7 +101,7 @@ is($spec->{'display_name'}, 'DeepSeek V4.1 Flash 1214 · $0.30/$1.20', 'display_
 is($spec->{'max_tokens'}, 1000000, 'max_tokens is kept');
 is($spec->{'max_output_tokens'}, 32000, 'max_output_tokens is kept');
 is($spec->{'reasoning_effort'}, 'medium', 'reasoning_effort is kept');
-for my $cap (qw/tools images parallel_tool_calls prompt_cache_key chat_completions interleaved_reasoning max_tokens_parameter/) {
+for my $cap (qw/tools images parallel_tool_calls prompt_cache_key caching chat_completions interleaved_reasoning max_tokens_parameter/) {
 	is($spec->{'capabilities'}{$cap}, 1, "capability $cap is kept as true");
 }
 
@@ -245,6 +245,8 @@ is(subs::ai_custom_endpoint_url('https://api.example.com/v1', 'audio/transcripti
 		is($req->{'payload'}{'reasoning_effort'}, 'medium', 'the model reasoning_effort is the default');
 		is($req->{'payload'}{'prompt_cache_key'}, 'jawnos:help_assistant:deepseek-v4.1-flash-1214',
 			'prompt_cache_key is sent when the capability allows it');
+		is($req->{'payload'}{'caching'}, 'auto',
+			'caching: auto is sent when the capability allows it');
 		my $ph1 = '[' . '[' . 'EMAIL_1' . ']' . ']';
 		my $wire = encode_json($req->{'payload'});
 		unlike($wire, qr/\Q$email\E/, 'the outbound payload hides the email address');

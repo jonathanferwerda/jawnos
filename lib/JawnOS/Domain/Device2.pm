@@ -805,7 +805,7 @@ sub measure_contrasts {
 #                     "reasoning_effort": "medium",
 #                     "capabilities": { "tools": true, "images": true,
 #                       "parallel_tool_calls": true, "prompt_cache_key": true,
-#                       "chat_completions": true, "interleaved_reasoning": true,
+#                       "caching": true, "chat_completions": true, "interleaved_reasoning": true,
 #                       "max_tokens_parameter": true } } ] } ]
 # Each endpoint becomes provider id custom_<name> with its key in the ordinary
 # secret setting custom_<name>_key, and each model is addressed as

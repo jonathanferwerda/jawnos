@@ -2565,6 +2565,9 @@ sub ai_chat_raw {
 			# max_tokens only where the endpoint says it understands the field
 			$payload->{'max_tokens'} = $out_budget unless exists $caps->{'max_tokens_parameter'} && !$caps->{'max_tokens_parameter'};
 			$payload->{'prompt_cache_key'} = 'jawnos:' . ($role || 'ai') . ':' . $real if $caps->{'prompt_cache_key'};
+			# A gateway that adds explicit cache markers (Vercel AI Gateway)
+			# takes caching: auto; providers with implicit caching ignore it.
+			$payload->{'caching'} = 'auto' if $caps->{'caching'};
 		}
 		else {
 			$url = $ep{$provider};
