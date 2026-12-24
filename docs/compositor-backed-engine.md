@@ -608,6 +608,12 @@ channel) remain.
   (`Γ Δ Θ Λ Ξ Π Σ Φ Ψ Ω`, `α β γ δ ε ζ η θ ι κ λ μ ν ξ π ρ σ ς τ υ φ χ ψ ω`)
   have their own 5x7 rows. Tests: `greek_glyphs_have_shapes` and
   `t/2101-jawn-ui-engine.t`.
+- **A3 text Cyrillic glyph coverage landed 2026-12-23:**
+  `engine/crates/jawn-ui/src/text.rs` covers Cyrillic (U+0400–U+04FF):
+  shared-shape letters reuse Latin glyphs, `Ё ё ї` compose a diaeresis and
+  the Russian/Ukrainian alphabet (`Б Г Д Ж З И Й Л П Ф Ц Ч Ш Щ Ъ Ы Ь Э Ю Я`
+  and lowercase, plus `Є є І і Ґ ґ`) has its own 5x7 rows. Tests:
+  `cyrillic_glyphs_have_shapes` and `t/2101-jawn-ui-engine.t`.
 - **A3 flexbox landed 2026-12-23:** `src/style.rs` parses `display: flex`/
   `inline-flex`, `flex-direction` (row/column and their reverses),
   `justify-content` (flex-start/end, center, space-between/around/evenly),
