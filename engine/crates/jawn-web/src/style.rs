@@ -102,6 +102,15 @@ pub enum LineHeight {
     Px(i32),
 }
 
+/// The `list-style-type` marker drawn before a list item.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ListStyle {
+    #[default]
+    Disc,
+    Decimal,
+    None,
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct TextDecoration {
     pub underline: bool,
@@ -312,6 +321,8 @@ pub struct ComputedStyle {
     pub white_space: WhiteSpace,
     /// Line box height override (inherited).
     pub line_height: LineHeight,
+    /// List item marker style (inherited).
+    pub list_style: ListStyle,
     /// First-line indent in pixels (inherited).
     pub text_indent: i32,
     /// Inline-level vertical alignment (inline-block boxes).
@@ -401,6 +412,7 @@ impl ComputedStyle {
             text_decoration: TextDecoration::default(),
             white_space: WhiteSpace::Normal,
             line_height: LineHeight::Normal,
+            list_style: ListStyle::Disc,
             text_indent: 0,
             vertical_align: VerticalAlign::Baseline,
             margin: Edges::default(),
@@ -454,6 +466,7 @@ impl ComputedStyle {
             text_decoration: inherited.text_decoration,
             white_space: inherited.white_space,
             line_height: inherited.line_height,
+            list_style: inherited.list_style,
             text_indent: inherited.text_indent,
             vertical_align: VerticalAlign::Baseline,
             margin: Edges::default(),
@@ -521,8 +534,13 @@ fn apply_ua_typography(tag: &str, style: &mut ComputedStyle) {
             style.margin.bottom = 4;
             style.border.top = 1;
         }
-        "ul" | "ol" => {
+        "ul" => {
             style.padding.left = 14;
+            style.list_style = ListStyle::Disc;
+        }
+        "ol" => {
+            style.padding.left = 14;
+            style.list_style = ListStyle::Decimal;
         }
         "blockquote" => {
             style.margin.top = 7;
@@ -878,6 +896,25 @@ fn apply_declaration(style: &mut ComputedStyle, declaration: &Declaration) {
         "line-height" => {
             if let Some(line_height) = parse_line_height(value) {
                 style.line_height = line_height;
+            }
+        }
+        "list-style" | "list-style-type" => {
+            for token in value.to_ascii_lowercase().split_whitespace() {
+                match token {
+                    "none" => {
+                        style.list_style = ListStyle::None;
+                        break;
+                    }
+                    "disc" | "circle" | "square" => {
+                        style.list_style = ListStyle::Disc;
+                        break;
+                    }
+                    "decimal" | "decimal-leading-zero" => {
+                        style.list_style = ListStyle::Decimal;
+                        break;
+                    }
+                    _ => {}
+                }
             }
         }
         "text-indent" => {
@@ -1893,6 +1930,47 @@ mod tests {
             &sheet,
         );
         assert_eq!(normal.line_height, LineHeight::Normal);
+    }
+
+    #[test]
+    fn parses_list_style_and_inherits() {
+        let sheet = StyleSheet::parse(
+            ".d { list-style-type: decimal } .n { list-style: none } .c { list-style-type: circle } .i { list-style-type: disc inside }",
+        );
+        let decimal = compute_style(
+            &el("ul", &[("class", "d")]),
+            &[],
+            &ComputedStyle::initial(),
+            &sheet,
+        );
+        assert_eq!(decimal.list_style, ListStyle::Decimal);
+        let item = compute_style(&el("li", &[]), &[], &decimal, &sheet);
+        assert_eq!(item.list_style, ListStyle::Decimal);
+        let none = compute_style(
+            &el("ol", &[("class", "n")]),
+            &[],
+            &ComputedStyle::initial(),
+            &sheet,
+        );
+        assert_eq!(none.list_style, ListStyle::None);
+        let circle = compute_style(
+            &el("ul", &[("class", "c")]),
+            &[],
+            &ComputedStyle::initial(),
+            &sheet,
+        );
+        assert_eq!(circle.list_style, ListStyle::Disc);
+        let disc = compute_style(
+            &el("ul", &[("class", "i")]),
+            &[],
+            &ComputedStyle::initial(),
+            &sheet,
+        );
+        assert_eq!(disc.list_style, ListStyle::Disc);
+        let default_ul = ComputedStyle::for_tag("ul", &ComputedStyle::initial());
+        assert_eq!(default_ul.list_style, ListStyle::Disc);
+        let default_ol = ComputedStyle::for_tag("ol", &ComputedStyle::initial());
+        assert_eq!(default_ol.list_style, ListStyle::Decimal);
     }
 
     #[test]

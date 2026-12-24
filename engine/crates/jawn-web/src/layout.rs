@@ -21,8 +21,8 @@ use crate::html::{Document, Element, Node as HtmlNode};
 use crate::text::{self, TextEngine, TextPiece};
 use crate::style::{
     compute_style, AlignItems, BorderStyle, BoxSizing, Clear, ComputedStyle, Display, Edges,
-    FlexDirection, FlexWrap, FloatSide, GridTrack, JustifyContent, Length, LineHeight, Overflow,
-    Position, TextDecoration, TextTransform, VerticalAlign, WhiteSpace,
+    FlexDirection, FlexWrap, FloatSide, GridTrack, JustifyContent, Length, LineHeight, ListStyle,
+    Overflow, Position, TextDecoration, TextTransform, VerticalAlign, WhiteSpace,
 };
 
 /// Layout one document into a retained scene of `width` × `height` pixels.
@@ -41,6 +41,7 @@ pub fn render_scene(
     let mut layout = Layout {
         sheet: &filtered,
         floats: RefCell::new(FloatContext::new()),
+        pending_marker: None,
     };
     let root_style = ComputedStyle::initial();
     layout.layout_children(
@@ -50,6 +51,7 @@ pub fn render_scene(
         width,
         &[],
         &root_style,
+        None,
         &mut nodes,
     );
     let mut scene = Scene::new();
@@ -82,6 +84,7 @@ pub fn document_height(document: &Document, stylesheet: &StyleSheet, width: i32)
     let mut layout = Layout {
         sheet: &filtered,
         floats: RefCell::new(FloatContext::new()),
+        pending_marker: None,
     };
     let root_style = ComputedStyle::initial();
     layout.layout_children(
@@ -91,6 +94,7 @@ pub fn document_height(document: &Document, stylesheet: &StyleSheet, width: i32)
         width.max(1),
         &[],
         &root_style,
+        None,
         &mut nodes,
     )
 }
@@ -175,6 +179,8 @@ struct Layout<'a> {
     sheet: &'a StyleSheet,
     /// Floats active in normal flow, in absolute scene coordinates.
     floats: RefCell<FloatContext>,
+    /// Marker text for the next list item laid out.
+    pending_marker: Option<String>,
 }
 
 /// One floated box in absolute scene coordinates.
@@ -456,6 +462,7 @@ impl<'a> Layout<'a> {
         width: i32,
         ancestors: &[&Element],
         parent_style: &ComputedStyle,
+        mut list: Option<(bool, i32)>,
         out: &mut Vec<Node>,
     ) -> i32 {
         let mut cursor = 0i32;
@@ -577,6 +584,17 @@ impl<'a> Layout<'a> {
                         if prev_margin_bottom > 0 && margin_top > 0 {
                             cursor -= prev_margin_bottom.min(margin_top);
                         }
+                        if element.tag == "li" {
+                            if let Some((_, next_number)) = list.as_mut() {
+                                let ordinal = *next_number;
+                                *next_number += 1;
+                                self.pending_marker = match style.list_style {
+                                    ListStyle::Disc => Some("\u{2022}".to_string()),
+                                    ListStyle::Decimal => Some(format!("{}.", ordinal)),
+                                    ListStyle::None => None,
+                                };
+                            }
+                        }
                         let mut next = ancestors.to_vec();
                         next.push(element);
                         let start = out.len();
@@ -657,6 +675,7 @@ impl<'a> Layout<'a> {
         available_width: i32,
         out: &mut Vec<Node>,
     ) -> i32 {
+        let marker = self.pending_marker.take();
         let margin = resolve_edges(style.margin, style.margin_percent, available_width);
         let padding = resolve_edges(style.padding, style.padding_percent, available_width);
         let border = style.border;
@@ -732,6 +751,16 @@ impl<'a> Layout<'a> {
                 &mut children,
             )
         } else {
+            let list = if element.tag == "ul" || element.tag == "ol" {
+                let ordered = element.tag == "ol";
+                let start = element
+                    .attr("start")
+                    .and_then(|value| value.trim().parse::<i32>().ok())
+                    .unwrap_or(1);
+                Some((ordered, start))
+            } else {
+                None
+            };
             self.layout_children(
                 &element.children,
                 content_x,
@@ -739,6 +768,7 @@ impl<'a> Layout<'a> {
                 content_width,
                 ancestors,
                 style,
+                list,
                 &mut children,
             )
         };
@@ -838,6 +868,17 @@ impl<'a> Layout<'a> {
                     style.color,
                 ));
             }
+        }
+        if let Some(marker) = marker {
+            let scale = style.font_scale.max(1);
+            let width = text::engine().width(&marker, scale).max(1);
+            let marker_x = (content_x - width - 4).max(0);
+            children.push(Node::text(
+                Rect::new(marker_x, content_y, width, scale * GLYPH_HEIGHT),
+                &marker,
+                style.color,
+                scale,
+            ));
         }
         out.extend(children);
         margin.top + box_height + margin.bottom
@@ -3728,5 +3769,30 @@ mod tests {
         let scene = render_scene(&document, &sheet, 40, 60);
         let texts = scene_text_nodes(&scene);
         assert!(texts.iter().any(|(rect, _, _, _)| rect.y == 11));
+    }
+
+    #[test]
+    fn list_items_paint_bullet_and_decimal_markers() {
+        let document = parse("<ul><li>One</li></ul>");
+        let sheet = StyleSheet::default();
+        let scene = render_scene(&document, &sheet, 60, 30);
+        let texts = scene_text_nodes(&scene);
+        assert!(texts.iter().any(|(_, text, _, _)| text == "\u{2022}"));
+        assert!(texts.iter().any(|(_, text, _, _)| text == "One"));
+        let document = parse("<ol><li>a</li><li>b</li></ol>");
+        let scene = render_scene(&document, &sheet, 60, 40);
+        let texts = scene_text_nodes(&scene);
+        assert!(texts.iter().any(|(_, text, _, _)| text == "1."));
+        assert!(texts.iter().any(|(_, text, _, _)| text == "2."));
+        let sheet = StyleSheet::parse("ul { list-style: none; }");
+        let document = parse("<ul><li>One</li></ul>");
+        let scene = render_scene(&document, &sheet, 60, 30);
+        let texts = scene_text_nodes(&scene);
+        assert!(!texts.iter().any(|(_, text, _, _)| text == "\u{2022}"));
+        let sheet = StyleSheet::parse("ol { list-style-type: disc; padding-left: 14px; }");
+        let document = parse("<ol><li>a</li></ol>");
+        let scene = render_scene(&document, &sheet, 60, 30);
+        let texts = scene_text_nodes(&scene);
+        assert!(texts.iter().any(|(_, text, _, _)| text == "\u{2022}"));
     }
 }

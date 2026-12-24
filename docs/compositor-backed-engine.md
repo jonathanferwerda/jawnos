@@ -1567,6 +1567,14 @@ channel) remain.
   (at least the natural glyph box). Tests: the crate's line-height tests
   (`parses_line_height_and_inherits`, `line_height_advances_wrapped_lines`)
   and `t/2105-jawn-web-engine.t`.
+- **A3 list markers landed 2026-12-23:** `src/style.rs` parses and inherits
+  `list-style`/`list-style-type` (`disc`/`circle`/`square`, `decimal`,
+  `none`), with `ul` defaulting to a bullet and `ol` to decimal; `src/layout.rs`
+  paints a `<li>`'s marker before its content, numbering `<ol>` items from the
+  `start` attribute. Tests: the crate's list markers test
+  (`parses_list_style_and_inherits`,
+  `list_items_paint_bullet_and_decimal_markers`) and
+  `t/2105-jawn-web-engine.t`.
 - **A5 cache heuristic freshness landed 2026-12-23:** `src/cache.rs` gives a
   response with `Last-Modified` and no explicit freshness a heuristic lifetime
   of 10% of its age at store time (capped at one day); `Cache-Control`

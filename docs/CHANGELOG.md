@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-24
 
+- v0.1.7147 - engine: jawn-web CSS list markers and list-style-type
 - v0.1.7146 - engine: jawn-web XHR arraybuffer and blob response types
 - v0.1.7145 - engine: jawn-web A4.6 jawnjs prototype/new chain and accessor setters
 - v0.1.7144 - engine: jawn-web performance.now and timeOrigin

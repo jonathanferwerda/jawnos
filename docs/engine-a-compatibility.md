@@ -484,6 +484,8 @@ is green; their builds are comparisons, not the base.
    `pre-line` preserve spaces and line feeds, wrapping only `pre-wrap`.
    **A3 line-height landed 2026-12-23:** `line-height` (normal, multiplier or
    px) sets the line box height lines advance by.
+   **A3 list markers landed 2026-12-23:** `<ul>` bullets and `<ol>` decimal
+   markers paint before `<li>` content; `list-style` can switch or hide them.
    **A5 cache heuristic freshness landed 2026-12-23:** a response without
    explicit freshness gets 10% of its `Last-Modified` age (capped at one day)
    as a heuristic lifetime; explicit headers still override it.
