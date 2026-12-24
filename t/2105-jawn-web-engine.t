@@ -773,7 +773,7 @@ if (!length $cargo) {
 }
 
 SKIP: {
-	skip 'no cargo toolchain on this machine', 186 unless length $cargo;
+	skip 'no cargo toolchain on this machine', 194 unless length $cargo;
 
 	my $target = tempdir(CLEANUP => 1);
 	local $ENV{'CARGO_TARGET_DIR'} = $target;
@@ -1144,6 +1144,26 @@ SKIP: {
 		'the performance.now/timeOrigin test ran');
 	like($out, qr/xhr_binary_response_types_expose_base64_bytes/,
 		'the XHR binary response test ran');
+	like($out, qr/history_push_replace_back_forward_and_bounds/,
+		'the history API test ran');
+	like($out, qr/history_host_functions_cross_the_runtime_seam/,
+		'the history host-function test ran');
+	like($out, qr/clipboard_requires_host_permission_and_round_trips_text/,
+		'the clipboard permission test ran');
+	like($out, qr/clipboard_host_functions_cross_the_runtime_seam/,
+		'the clipboard host-function test ran');
+	like($out, qr/url_parses_resolves_and_serializes_parts/,
+		'the URL parsing test ran');
+	like($out, qr/url_search_params_mutate_and_round_trip/,
+		'the URLSearchParams test ran');
+	like($out, qr/audio_context_renders_stereo_and_device_sink/,
+		'the WebAudio stereo/device-sink test ran');
+	like($out, qr/web_audio_stereo_and_sink_host_functions_cross_the_seam/,
+		'the WebAudio stereo host-function test ran');
+	like($out, qr/canvas2d_curves_arc_rect_and_save_restore/,
+		'the Canvas 2D curves/state test ran');
+	like($out, qr/canvas_curves_arc_and_state_host_functions_cross_the_seam/,
+		'the Canvas 2D curves/state host-function test ran');
 }
 
 SKIP: {
@@ -1581,5 +1601,65 @@ like($doc, qr/XHR binary response types landed 2026-12-23/,
 like(read_file("$root/docs/engine-a-compatibility.md"),
 	qr/XHR binary response types landed 2026-12-23/,
 	'and records the XHR binary response slice');
+# History API slice.
+like(read_file("$crate/src/history.rs"), qr/pub struct History\b/,
+	'the session history core is present');
+like(read_file("$crate/src/history.rs"), qr/JAWNOS_HISTORY_SHIM_JS/,
+	'with a history/popstate JS shim');
+like(read_file("$crate/src/lib.rs"), qr/pub fn install_history_host_functions/,
+	'and page history wiring');
+like($doc, qr/A4\.2 History API landed 2026-12-24/,
+	'and the design note records the history API');
+like(read_file("$root/docs/engine-a-compatibility.md"),
+	qr/A4\.2 History API landed 2026-12-24/,
+	'and the acceptance plan records the history API');
+# Clipboard API slice.
+like(read_file("$crate/src/clipboard.rs"), qr/pub struct Clipboard/,
+	'the clipboard core is present');
+like(read_file("$crate/src/clipboard.rs"), qr/JAWNOS_CLIPBOARD_SHIM_JS/,
+	'with a navigator.clipboard shim');
+like(read_file("$crate/src/lib.rs"), qr/pub fn install_clipboard_host_functions/,
+	'and page clipboard wiring');
+like($doc, qr/A5 Clipboard API landed 2026-12-24/,
+	'and the design note records the clipboard API');
+like(read_file("$root/docs/engine-a-compatibility.md"),
+	qr/A5 Clipboard API landed 2026-12-24/,
+	'and the acceptance plan records the clipboard API');
+# URL and URLSearchParams slice.
+like(read_file("$crate/src/url_api.rs"), qr/pub struct Url\b/,
+	'the URL parser is present');
+like(read_file("$crate/src/url_api.rs"), qr/pub struct UrlSearchParams/,
+	'with URLSearchParams');
+like(read_file("$crate/src/url_api.rs"), qr/JAWNOS_URL_SHIM_JS/,
+	'and URL/URLSearchParams globals');
+like($doc, qr/A4\.1 URL and URLSearchParams landed 2026-12-24/,
+	'and the design note records the URL API');
+like(read_file("$root/docs/engine-a-compatibility.md"),
+	qr/A4\.1 URL and URLSearchParams landed 2026-12-24/,
+	'and the acceptance plan records the URL API');
+# WebAudio stereo and device sink slice.
+like(read_file("$crate/src/audio.rs"), qr/pub struct RenderedAudio/,
+	'the rendered audio block is present');
+like(read_file("$crate/src/audio.rs"), qr/pub trait AudioSink/,
+	'with a device sink seam');
+like(read_file("$crate/src/audio.rs"), qr/pub fn render_stereo/,
+	'and stereo rendering');
+like($doc, qr/A7 WebAudio stereo and device sink landed 2026-12-24/,
+	'and the design note records WebAudio stereo/sink');
+like(read_file("$root/docs/engine-a-compatibility.md"),
+	qr/A7 WebAudio stereo and device sink landed 2026-12-24/,
+	'and the acceptance plan records WebAudio stereo/sink');
+# Canvas 2D curves and state stack slice.
+like(read_file("$crate/src/canvas.rs"), qr/pub fn quadratic_curve_to/,
+	'Canvas 2D quadratic curves are present');
+like(read_file("$crate/src/canvas.rs"), qr/pub fn arc\b/,
+	'with arc support');
+like(read_file("$crate/src/canvas.rs"), qr/pub fn save\b/,
+	'and a save/restore state stack');
+like($doc, qr/A7 Canvas 2D curves, arc and state stack landed 2026-12-24/,
+	'and the design note records Canvas 2D path/state breadth');
+like(read_file("$root/docs/engine-a-compatibility.md"),
+	qr/A7 Canvas 2D curves, arc and state stack landed 2026-12-24/,
+	'and the acceptance plan records Canvas 2D path/state breadth');
 
  done_testing();

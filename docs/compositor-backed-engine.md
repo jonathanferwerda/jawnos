@@ -1835,8 +1835,9 @@ channel) remain.
   `audio_context_rejects_cycles_self_and_invalid_nodes`,
   `web_audio_host_functions_cross_the_runtime_seam`,
   `page_web_audio_wiring_exposes_the_context`) and `t/2105-jawn-web-engine.t`.
-  The `jawn-audio` device sink and stereo/scheduling follow; the JS element
-  shims and media device sink are in the slice below.
+  Scheduled automation remains; stereo output and the device sink are in the
+  A7 WebAudio stereo slice below, and the JS element shims and media device
+  sink are in the media slice.
 - **A7 JS canvas shim landed 2026-12-23:** `src/canvas.rs` adds a `CanvasHub`
   (`create`/`context`/`remove`) with `__jawn_canvas_*` host functions
   (`fillStyle`/`strokeStyle`/`lineWidth`/`globalAlpha`, rect/path operations
@@ -1846,7 +1847,8 @@ channel) remain.
   `run_scripts_for_url`. Tests: the crate's canvas tests
   (`canvas_hub_host_functions_cross_the_runtime_seam`,
   `page_canvas_wiring_exposes_the_hub`) and `t/2105-jawn-web-engine.t`. Scene
-  presentation of a canvas element follows.
+  presentation is in the canvas scene presentation slice and path/state
+  breadth is in the Canvas 2D curves/arc/state slice below.
 - **A4.1/A4.3 dynamic first-party scripts and stylesheets landed 2026-12-24:**
   `src/dynamic_assets.rs` (`DynamicAssetState`, `DynamicAssetReport`,
   `AssetFailure`, `MAX_DYNAMIC_PASSES`, `MAX_DYNAMIC_STYLE_BYTES`) scans the
@@ -1928,12 +1930,59 @@ channel) remain.
   RSS) for the box/laptop/phone runs. Tests: the crate's `containment`/
   `measure` unit tests, `tests/a4_containment.rs` and
   `t/2105-jawn-web-engine.t`.
+- **A4.2 History API landed 2026-12-24:** `src/history.rs` adds `History`
+  entries (URL, title and serialized state) with same-origin
+  `push_state`/`replace_state`, relative URL resolution, forward truncation,
+  a bounded stack and `go`/`back`/`forward`; `__jawn_history_*` host functions
+  and `JAWNOS_HISTORY_SHIM_JS` install `history` and dispatch `popstate`
+  (`onpopstate` and window listeners). `Page` owns `history` with
+  `install_history_host_functions` wired into the script runners. Tests:
+  `history_push_replace_back_forward_and_bounds`,
+  `history_host_functions_cross_the_runtime_seam`,
+  `page_history_wiring_exposes_the_history` and `t/2105-jawn-web-engine.t`.
+- **A5 Clipboard API landed 2026-12-24:** `src/clipboard.rs` adds a text
+  `Clipboard` with separate host-granted read/write permissions and a byte
+  cap; `__jawn_clipboard_read`/`__jawn_clipboard_write` and
+  `JAWNOS_CLIPBOARD_SHIM_JS` expose Promise-returning
+  `navigator.clipboard.readText`/`writeText`. `Page` owns `clipboard` with
+  `install_clipboard_host_functions` wired into the script runners. Tests:
+  `clipboard_requires_host_permission_and_round_trips_text`,
+  `clipboard_host_functions_cross_the_runtime_seam`,
+  `page_clipboard_wiring_exposes_the_clipboard` and
+  `t/2105-jawn-web-engine.t`.
+- **A4.1 URL and URLSearchParams landed 2026-12-24:** `src/url_api.rs` adds
+  `Url` parsing/resolving against the page base with scheme/userinfo/host/
+  port/path/search/hash/origin fields and setters, `UrlSearchParams` with
+  append/set/delete/get/getAll/has/sort and form-urlencoded percent encoding,
+  and `__jawn_url_*` host functions plus `JAWNOS_URL_SHIM_JS` for the `URL`
+  and `URLSearchParams` globals. Tests:
+  `url_parses_resolves_and_serializes_parts`,
+  `url_search_params_mutate_and_round_trip`,
+  `url_host_functions_cross_the_runtime_seam`,
+  `page_url_wiring_exposes_the_shim` and `t/2105-jawn-web-engine.t`.
+- **A7 WebAudio stereo and device sink landed 2026-12-24:** `AudioContext`
+  adds a stereo `render_stereo`, `RenderedAudio`/`AudioSink`/
+  `RecordingAudioSink` and `render_to_sink`/`present` over the `jawn-audio`
+  device seam, with `__jawn_audio_channels`/`__jawn_audio_render_stereo`/
+  `__jawn_audio_present` host functions and `jawnosWebAudio`
+  `channels`/`renderStereo`/`present`. Tests:
+  `audio_context_renders_stereo_and_device_sink`,
+  `web_audio_stereo_and_sink_host_functions_cross_the_seam` and
+  `t/2105-jawn-web-engine.t`.
+- **A7 Canvas 2D curves, arc and state stack landed 2026-12-24:** `Canvas2D`
+  adds `quadratic_curve_to`/`bezier_curve_to`, `arc`, `rect` and a
+  `save`/`restore` style stack over the `__jawn_canvas_*` host functions and
+  `jawnosCanvas` shim (`quadraticCurveTo`/`bezierCurveTo`/`arc`/`rect`/
+  `save`/`restore`). Tests:
+  `canvas2d_curves_arc_rect_and_save_restore`,
+  `canvas_curves_arc_and_state_host_functions_cross_the_seam` and
+  `t/2105-jawn-web-engine.t`.
 - Next slices: finishing the protocol screen platform (remaining app ports),
   the remaining A4 items (layout-visible `getBoundingClientRect`/
   `getComputedStyle`, per-machine measurements), hardening the SpiderMonkey
   backend (V8 optional; `jawnjs` is the long-term own runtime), CSS breadth,
-  form control layout/focus/IME, the WebAuthn `navigator.credentials` shim,
-  native RTC/capture transport and the Android host/bridges.
+  form control layout/focus/IME, native RTC/capture transport and the Android
+  host/bridges.
 - Keep the reference engines (Servo, WPE WebKit, WebKitGTK, Qt WebEngine,
   Android WebView) as measured oracles and fallbacks for matrix rows; their
   probes are comparisons, not a choice of foundation.

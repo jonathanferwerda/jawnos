@@ -53,6 +53,9 @@ mod rejections;
 mod route_bridge;
 mod routes;
 mod rtc;
+mod clipboard;
+mod history;
+mod url_api;
 mod backend;
 #[cfg(feature = "jawnjs")]
 mod jawnjs_backend;
@@ -78,13 +81,18 @@ pub use cache::{CacheLookup, HttpCache};
 pub use cache_storage::{Cache, CacheStorage, CacheStorageError, JAWNOS_CACHES_SHIM_JS};
 pub use canvas::{Canvas, Canvas2D, CanvasHub, JAWNOS_CANVAS_SHIM_JS};
 pub use csp::ContentSecurityPolicy;
+pub use clipboard::{Clipboard, ClipboardError, JAWNOS_CLIPBOARD_SHIM_JS};
 pub use accessibility::{build_accessibility_tree, AccessibilityNode, Role};
-pub use audio::{AudioContext, AudioError, Waveform, JAWNOS_WEB_AUDIO_SHIM_JS};
+pub use audio::{
+    AudioContext, AudioError, AudioSink, RecordingAudioSink, RenderedAudio, Waveform,
+    JAWNOS_WEB_AUDIO_SHIM_JS,
+};
 pub use dom_bindings::DOM_SHIM_JS;
 pub use console_log::{
     privacy_filter_text, ConsoleEntry, ConsoleLevel, ConsoleLog, PrivacyFilter,
     DEFAULT_CONSOLE_ENTRIES, DEFAULT_CONSOLE_MESSAGE_BYTES, DEFAULT_CONSOLE_MESSAGES,
 };
+pub use history::{History, HistoryEntry, HistoryError, JAWNOS_HISTORY_SHIM_JS};
 pub use css::{
     AnPlusB, AttributeOperator, AttributeSelector, Combinator, Declaration, MediaQuery, PseudoClass,
     Rule, Selector, SelectorTarget, StyleSheet, HOUSE_STYLESHEET,
@@ -149,6 +157,10 @@ pub use rtc::{
     CaptureConstraints, CaptureKind, CaptureTrack, ConnectionState, DataChannelState,
     DescriptionKind, IceCandidate, IceState, RtcConnection, RtcDataChannel, RtcError, RtcHub,
     SessionDescription, SignalingState, TrackKind, JAWNOS_RTC_SHIM_JS,
+};
+pub use url_api::{
+    percent_decode_component, percent_encode_component, Url, UrlError, UrlSearchParams,
+    JAWNOS_URL_SHIM_JS,
 };
 pub use runtime::{
     run_conformance_scripts, HostFunction, JsError, JsObject, JsRuntime, JsValue, NullRuntime,
@@ -230,6 +242,8 @@ pub struct Page {
     dom_slot: Option<dom_bindings::DomSlot>,
     pub rtc: RtcHub,
     pub csp: ContentSecurityPolicy,
+    pub clipboard: Clipboard,
+    pub history: History,
 }
 
 impl Default for Page {
@@ -260,6 +274,8 @@ impl Default for Page {
             dom_slot: None,
             rtc: RtcHub::new(),
             csp: ContentSecurityPolicy::new(),
+            clipboard: Clipboard::new(),
+            history: History::new(),
         }
     }
 }
@@ -298,6 +314,8 @@ impl Page {
             dom_slot: None,
             rtc: RtcHub::new(),
             csp,
+            clipboard: Clipboard::new(),
+            history: History::new(),
         }
     }
 
@@ -595,6 +613,31 @@ impl Page {
         self.network.trust().install_host_functions(url, runtime)
     }
 
+    /// Register the page's clipboard host functions.
+    pub fn install_clipboard_host_functions(
+        &self,
+        runtime: &mut dyn JsRuntime,
+    ) -> Result<(), JsError> {
+        self.clipboard.install_host_functions(runtime)
+    }
+
+    /// Register the page's session-history host functions for `url`.
+    pub fn install_history_host_functions(
+        &self,
+        url: &str,
+        runtime: &mut dyn JsRuntime,
+    ) -> Result<(), JsError> {
+        self.history.install_host_functions(url, runtime)
+    }
+
+    /// Register the `URL`/`URLSearchParams` host functions and shim.
+    pub fn install_url_host_functions(
+        &self,
+        runtime: &mut dyn JsRuntime,
+    ) -> Result<(), JsError> {
+        crate::url_api::install_host_functions(runtime)
+    }
+
     /// Drive the page's async work for one host-loop turn: stream queued XHR
     /// chunks, poll WebSocket events, fire due timers and animation frames,
     /// then drain promise jobs.
@@ -762,6 +805,9 @@ impl Page {
         self.install_canvas_host_functions(runtime)?;
         self.install_rtc_host_functions(runtime)?;
         self.install_trust_host_functions(url, runtime)?;
+        self.install_history_host_functions(url, runtime)?;
+        self.install_clipboard_host_functions(runtime)?;
+        self.install_url_host_functions(runtime)?;
         self.run_scripts(runtime)
     }
 
@@ -907,6 +953,9 @@ impl Page {
         self.install_canvas_host_functions(runtime)?;
         self.install_rtc_host_functions(runtime)?;
         self.install_trust_host_functions(url, runtime)?;
+        self.install_history_host_functions(url, runtime)?;
+        self.install_clipboard_host_functions(runtime)?;
+        self.install_url_host_functions(runtime)?;
         self.install_route_bridge(runtime, transport)?;
         self.run_scripts(runtime)
     }
@@ -932,6 +981,9 @@ impl Page {
         self.install_canvas_host_functions(runtime)?;
         self.install_rtc_host_functions(runtime)?;
         self.install_trust_host_functions(url, runtime)?;
+        self.install_history_host_functions(url, runtime)?;
+        self.install_clipboard_host_functions(runtime)?;
+        self.install_url_host_functions(runtime)?;
         self.run_scripts_in_dom(url, runtime)
     }
 
@@ -956,6 +1008,9 @@ impl Page {
         self.install_canvas_host_functions(runtime)?;
         self.install_rtc_host_functions(runtime)?;
         self.install_trust_host_functions(url, runtime)?;
+        self.install_history_host_functions(url, runtime)?;
+        self.install_clipboard_host_functions(runtime)?;
+        self.install_url_host_functions(runtime)?;
         self.install_route_bridge(runtime, transport)?;
         self.run_scripts_in_dom(url, runtime)
     }
@@ -1139,7 +1194,10 @@ mod tests {
         assert!(runtime.evals[10].contains("globalThis.jawnosCanvas"));
         assert!(runtime.evals[11].contains("globalThis.RTCPeerConnection"));
         assert!(runtime.evals[12].contains("globalThis.jawnTrust"));
-        assert_eq!(runtime.evals[13], "first()");
+        assert!(runtime.evals[13].contains("globalThis.history"));
+        assert!(runtime.evals[14].contains("navigator.clipboard"));
+        assert!(runtime.evals[15].contains("globalThis.URL"));
+        assert_eq!(runtime.evals[16], "first()");
         runtime
             .call_global("__jawn_cookie_set", &["sid=7; Path=/".into()])
             .unwrap();
@@ -1209,8 +1267,11 @@ mod tests {
         assert!(runtime.evals[10].contains("globalThis.jawnosCanvas"));
         assert!(runtime.evals[11].contains("globalThis.RTCPeerConnection"));
         assert!(runtime.evals[12].contains("globalThis.jawnTrust"));
-        assert_eq!(runtime.evals[13], ROUTE_SHIM_JS.trim());
-        assert_eq!(runtime.evals[14], "first()");
+        assert!(runtime.evals[13].contains("globalThis.history"));
+        assert!(runtime.evals[14].contains("navigator.clipboard"));
+        assert!(runtime.evals[15].contains("globalThis.URL"));
+        assert_eq!(runtime.evals[16], ROUTE_SHIM_JS.trim());
+        assert_eq!(runtime.evals[17], "first()");
         let result = runtime
             .call_global(
                 "jawnos_route",

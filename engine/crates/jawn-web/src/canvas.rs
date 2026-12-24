@@ -7,7 +7,9 @@
 //! paints into a `Canvas`; `CanvasHub` installs the `__jawn_canvas_*` host
 //! functions and the `jawnosCanvas` JS shim. `Canvas::image_data`/
 //! `scene_node` and `CanvasHub::present` present a canvas's pixels into the
-//! `jawn-ui` scene as a `Paint::Image` node scaled into its bounds.
+//! `jawn-ui` scene as a `Paint::Image` node scaled into its bounds. The path
+//! also carries quadratic/cubic curves, `arc`, `rect` and a `save`/`restore`
+//! state stack.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -273,6 +275,15 @@ enum PathCommand {
     ClosePath,
 }
 
+/// Saved drawing state for `Canvas2D::save`/`restore`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Canvas2DState {
+    fill_style: Color,
+    stroke_style: Color,
+    line_width: i32,
+    global_alpha: u8,
+}
+
 /// A Canvas 2D drawing state over one [`Canvas`].
 #[derive(Clone, Debug)]
 pub struct Canvas2D {
@@ -282,6 +293,7 @@ pub struct Canvas2D {
     line_width: i32,
     global_alpha: u8,
     path: Vec<PathCommand>,
+    saved: Vec<Canvas2DState>,
 }
 
 impl Canvas2D {
@@ -293,6 +305,7 @@ impl Canvas2D {
             line_width: 1,
             global_alpha: 255,
             path: Vec::new(),
+            saved: Vec::new(),
         }
     }
 
@@ -360,6 +373,34 @@ impl Canvas2D {
         self.global_alpha = alpha;
     }
 
+    /// Save the current style state on the stack.
+    pub fn save(&mut self) {
+        self.saved.push(Canvas2DState {
+            fill_style: self.fill_style,
+            stroke_style: self.stroke_style,
+            line_width: self.line_width,
+            global_alpha: self.global_alpha,
+        });
+    }
+
+    /// Restore the last saved style state; returns false when empty.
+    pub fn restore(&mut self) -> bool {
+        match self.saved.pop() {
+            Some(state) => {
+                self.fill_style = state.fill_style;
+                self.stroke_style = state.stroke_style;
+                self.line_width = state.line_width;
+                self.global_alpha = state.global_alpha;
+                true
+            }
+            None => false,
+        }
+    }
+
+    pub fn saved_states(&self) -> usize {
+        self.saved.len()
+    }
+
     pub fn clear_rect(&mut self, x: i32, y: i32, width: i32, height: i32) {
         self.canvas.clear_rect(x, y, width, height);
     }
@@ -387,8 +428,130 @@ impl Canvas2D {
         self.path.push(PathCommand::LineTo(x, y));
     }
 
+    /// Close the current subpath.
     pub fn close_path(&mut self) {
         self.path.push(PathCommand::ClosePath);
+    }
+
+    /// Add a rectangle subpath.
+    pub fn rect(&mut self, x: i32, y: i32, width: i32, height: i32) {
+        if width <= 0 || height <= 0 {
+            return;
+        }
+        self.move_to(x, y);
+        self.line_to(x + width, y);
+        self.line_to(x + width, y + height);
+        self.line_to(x, y + height);
+        self.close_path();
+    }
+
+    fn current_point(&self) -> Option<(i32, i32)> {
+        for command in self.path.iter().rev() {
+            match *command {
+                PathCommand::MoveTo(x, y) | PathCommand::LineTo(x, y) => return Some((x, y)),
+                PathCommand::ClosePath => continue,
+            }
+        }
+        None
+    }
+
+    fn ensure_subpath(&mut self, start: (i32, i32)) -> (i32, i32) {
+        match self.current_point() {
+            Some(point) => point,
+            None => {
+                self.move_to(start.0, start.1);
+                start
+            }
+        }
+    }
+
+    /// Append a quadratic Bezier curve (flattened into line segments).
+    pub fn quadratic_curve_to(&mut self, cx: i32, cy: i32, x: i32, y: i32) {
+        let (x0, y0) = self.ensure_subpath((0, 0));
+        let steps = 16;
+        for step in 1..=steps {
+            let t = step as f64 / steps as f64;
+            let mt = 1.0 - t;
+            let px = mt * mt * x0 as f64 + 2.0 * mt * t * cx as f64 + t * t * x as f64;
+            let py = mt * mt * y0 as f64 + 2.0 * mt * t * cy as f64 + t * t * y as f64;
+            self.line_to(px.round() as i32, py.round() as i32);
+        }
+    }
+
+    /// Append a cubic Bezier curve (flattened into line segments).
+    pub fn bezier_curve_to(
+        &mut self,
+        cx1: i32,
+        cy1: i32,
+        cx2: i32,
+        cy2: i32,
+        x: i32,
+        y: i32,
+    ) {
+        let (x0, y0) = self.ensure_subpath((0, 0));
+        let steps = 24;
+        for step in 1..=steps {
+            let t = step as f64 / steps as f64;
+            let mt = 1.0 - t;
+            let px = mt * mt * mt * x0 as f64
+                + 3.0 * mt * mt * t * cx1 as f64
+                + 3.0 * mt * t * t * cx2 as f64
+                + t * t * t * x as f64;
+            let py = mt * mt * mt * y0 as f64
+                + 3.0 * mt * mt * t * cy1 as f64
+                + 3.0 * mt * t * t * cy2 as f64
+                + t * t * t * y as f64;
+            self.line_to(px.round() as i32, py.round() as i32);
+        }
+    }
+
+    /// Append a circular arc, connecting from the current point like canvas.
+    pub fn arc(
+        &mut self,
+        cx: f64,
+        cy: f64,
+        radius: f64,
+        start_angle: f64,
+        end_angle: f64,
+        anticlockwise: bool,
+    ) {
+        if !cx.is_finite()
+            || !cy.is_finite()
+            || !radius.is_finite()
+            || !start_angle.is_finite()
+            || !end_angle.is_finite()
+            || radius <= 0.0
+        {
+            return;
+        }
+        let tau = std::f64::consts::TAU;
+        let mut delta = end_angle - start_angle;
+        if delta.abs() < 1e-9 {
+            delta = if anticlockwise { -tau } else { tau };
+        } else if anticlockwise {
+            while delta > 0.0 {
+                delta -= tau;
+            }
+        } else {
+            while delta < 0.0 {
+                delta += tau;
+            }
+        }
+        let start_x = (cx + radius * start_angle.cos()).round() as i32;
+        let start_y = (cy + radius * start_angle.sin()).round() as i32;
+        if self.current_point().is_none() {
+            self.move_to(start_x, start_y);
+        } else {
+            self.line_to(start_x, start_y);
+        }
+        let segments = ((delta.abs() / (std::f64::consts::PI / 24.0)).ceil() as usize)
+            .clamp(2, 256);
+        for step in 1..=segments {
+            let angle = start_angle + delta * step as f64 / segments as f64;
+            let px = (cx + radius * angle.cos()).round() as i32;
+            let py = (cy + radius * angle.sin()).round() as i32;
+            self.line_to(px, py);
+        }
     }
 
     /// Fill the current path (open subpaths close implicitly).
@@ -702,6 +865,76 @@ impl CanvasHub {
         )?;
         let hub = self.clone();
         runtime.define_host_function(
+            "__jawn_canvas_rect",
+            Box::new(move |args| {
+                let id = id_arg(args.first())?;
+                let (x, y, w, h) = rect_args(args)?;
+                hub.with_context(id, |ctx| ctx.rect(x, y, w, h))?;
+                Ok(JsValue::Undefined)
+            }),
+        )?;
+        let hub = self.clone();
+        runtime.define_host_function(
+            "__jawn_canvas_quadratic_curve",
+            Box::new(move |args| {
+                let id = id_arg(args.first())?;
+                let cx = i32_arg(args.get(1), "canvas control x")?;
+                let cy = i32_arg(args.get(2), "canvas control y")?;
+                let x = i32_arg(args.get(3), "canvas curve x")?;
+                let y = i32_arg(args.get(4), "canvas curve y")?;
+                hub.with_context(id, |ctx| ctx.quadratic_curve_to(cx, cy, x, y))?;
+                Ok(JsValue::Undefined)
+            }),
+        )?;
+        let hub = self.clone();
+        runtime.define_host_function(
+            "__jawn_canvas_bezier_curve",
+            Box::new(move |args| {
+                let id = id_arg(args.first())?;
+                let cx1 = i32_arg(args.get(1), "canvas control x1")?;
+                let cy1 = i32_arg(args.get(2), "canvas control y1")?;
+                let cx2 = i32_arg(args.get(3), "canvas control x2")?;
+                let cy2 = i32_arg(args.get(4), "canvas control y2")?;
+                let x = i32_arg(args.get(5), "canvas curve x")?;
+                let y = i32_arg(args.get(6), "canvas curve y")?;
+                hub.with_context(id, |ctx| ctx.bezier_curve_to(cx1, cy1, cx2, cy2, x, y))?;
+                Ok(JsValue::Undefined)
+            }),
+        )?;
+        let hub = self.clone();
+        runtime.define_host_function(
+            "__jawn_canvas_arc",
+            Box::new(move |args| {
+                let id = id_arg(args.first())?;
+                let cx = number_arg(args.get(1), "canvas arc cx")?;
+                let cy = number_arg(args.get(2), "canvas arc cy")?;
+                let radius = number_arg(args.get(3), "canvas arc radius")?;
+                let start = number_arg(args.get(4), "canvas arc start")?;
+                let end = number_arg(args.get(5), "canvas arc end")?;
+                let anticlockwise = args.get(6).and_then(JsValue::as_bool).unwrap_or(false);
+                hub.with_context(id, |ctx| ctx.arc(cx, cy, radius, start, end, anticlockwise))?;
+                Ok(JsValue::Undefined)
+            }),
+        )?;
+        let hub = self.clone();
+        runtime.define_host_function(
+            "__jawn_canvas_save",
+            Box::new(move |args| {
+                let id = id_arg(args.first())?;
+                hub.with_context(id, |ctx| ctx.save())?;
+                Ok(JsValue::Undefined)
+            }),
+        )?;
+        let hub = self.clone();
+        runtime.define_host_function(
+            "__jawn_canvas_restore",
+            Box::new(move |args| {
+                let id = id_arg(args.first())?;
+                Ok(JsValue::Bool(hub.with_context(id, |ctx| ctx.restore())?))
+            }),
+        )?;
+        let hub = self.clone();
+        runtime.define_host_function(
             "__jawn_canvas_pixel",
             Box::new(move |args| {
                 let id = id_arg(args.first())?;
@@ -775,6 +1008,28 @@ pub const JAWNOS_CANVAS_SHIM_JS: &str = r##"
         __jawn_canvas_line_to(this._id, Number(x), Number(y));
       },
       closePath: function () { __jawn_canvas_close_path(this._id); },
+      rect: function (x, y, w, h) {
+        __jawn_canvas_rect(this._id, Number(x), Number(y), Number(w), Number(h));
+      },
+      quadraticCurveTo: function (cx, cy, x, y) {
+        __jawn_canvas_quadratic_curve(
+          this._id, Number(cx), Number(cy), Number(x), Number(y)
+        );
+      },
+      bezierCurveTo: function (cx1, cy1, cx2, cy2, x, y) {
+        __jawn_canvas_bezier_curve(
+          this._id, Number(cx1), Number(cy1), Number(cx2), Number(cy2),
+          Number(x), Number(y)
+        );
+      },
+      arc: function (cx, cy, radius, start, end, anticlockwise) {
+        __jawn_canvas_arc(
+          this._id, Number(cx), Number(cy), Number(radius),
+          Number(start), Number(end), !!anticlockwise
+        );
+      },
+      save: function () { __jawn_canvas_save(this._id); },
+      restore: function () { return !!__jawn_canvas_restore(this._id); },
       fill: function () { __jawn_canvas_fill(this._id); },
       stroke: function () { __jawn_canvas_stroke(this._id); },
       getPixel: function (x, y) {
@@ -875,6 +1130,143 @@ fn rect_args(args: &[JsValue]) -> Result<(i32, i32, i32, i32), JsError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn canvas2d_curves_arc_rect_and_save_restore() {
+        let mut context = Canvas2D::new(32, 32);
+        assert!(context.set_fill_style("#ff0000"));
+        context.save();
+        assert_eq!(context.saved_states(), 1);
+        assert!(context.set_fill_style("#0000ff"));
+        assert!(context.restore());
+        assert!(!context.restore());
+        assert_eq!(context.fill_style(), Color::rgba(255, 0, 0, 255));
+        context.fill_rect(0, 0, 2, 2);
+        assert_eq!(context.canvas().pixel(1, 1), Some(Color::rgba(255, 0, 0, 255)));
+
+        context.begin_path();
+        context.rect(4, 4, 4, 4);
+        context.set_fill_style("#00ff00");
+        context.fill();
+        assert_eq!(context.canvas().pixel(5, 5), Some(Color::rgba(0, 255, 0, 255)));
+        assert_eq!(context.canvas().pixel(9, 9), Some(Color::TRANSPARENT));
+
+        let mut curved = Canvas2D::new(24, 24);
+        curved.set_fill_style("#0000ff");
+        curved.begin_path();
+        curved.move_to(1, 1);
+        curved.quadratic_curve_to(20, 1, 20, 20);
+        curved.close_path();
+        curved.fill();
+        let opaque = curved
+            .canvas()
+            .pixels()
+            .chunks_exact(4)
+            .filter(|chunk| chunk[3] > 0)
+            .count();
+        assert!(opaque > 10, "quadratic curve fills pixels");
+
+        let mut cubic = Canvas2D::new(24, 24);
+        cubic.set_stroke_style("black");
+        cubic.begin_path();
+        cubic.move_to(1, 12);
+        cubic.bezier_curve_to(8, 0, 16, 24, 23, 12);
+        cubic.stroke();
+        let opaque = cubic
+            .canvas()
+            .pixels()
+            .chunks_exact(4)
+            .filter(|chunk| chunk[3] > 0)
+            .count();
+        assert!(opaque > 10, "cubic curve strokes pixels");
+
+        let mut circle = Canvas2D::new(24, 24);
+        circle.set_fill_style("lime");
+        circle.begin_path();
+        circle.arc(12.0, 12.0, 6.0, 0.0, std::f64::consts::TAU, false);
+        circle.close_path();
+        circle.fill();
+        assert_eq!(circle.canvas().pixel(12, 12), Some(Color::rgba(0, 255, 0, 255)));
+        assert_eq!(circle.canvas().pixel(1, 1), Some(Color::TRANSPARENT));
+        circle.begin_path();
+        circle.arc(4.0, 4.0, 2.0, 0.0, std::f64::consts::PI, false);
+        circle.close_path();
+        circle.set_fill_style("#ff0000");
+        circle.fill();
+        assert_eq!(circle.canvas().pixel(4, 5), Some(Color::rgba(255, 0, 0, 255)));
+        circle.begin_path();
+        circle.arc(1.0, 1.0, 0.0, 0.0, 1.0, false);
+        circle.arc(1.0, 1.0, -1.0, 0.0, 1.0, false);
+    }
+
+    #[test]
+    fn canvas_curves_arc_and_state_host_functions_cross_the_seam() {
+        use crate::runtime::test_support::RecordingRuntime;
+        let hub = CanvasHub::new();
+        let mut runtime = RecordingRuntime::new();
+        hub.install_host_functions(&mut runtime).unwrap();
+        let shim = runtime
+            .evals
+            .iter()
+            .find(|script| script.contains("jawnosCanvas"))
+            .unwrap();
+        for needle in [
+            "quadraticCurveTo",
+            "bezierCurveTo",
+            "arc: function",
+            "rect: function",
+            "save: function",
+            "restore: function",
+        ] {
+            assert!(shim.contains(needle), "{needle} missing from the canvas shim");
+        }
+        let id = runtime
+            .call_global("__jawn_canvas_create", &[16.0.into(), 16.0.into()])
+            .unwrap()
+            .as_f64()
+            .unwrap();
+        runtime
+            .call_global("__jawn_canvas_arc", &[id.into(), 8.0.into(), 8.0.into(), 4.0.into(), 0.0.into(), std::f64::consts::TAU.into(), false.into()])
+            .unwrap();
+        runtime
+            .call_global("__jawn_canvas_fill", &[id.into()])
+            .unwrap();
+        assert_eq!(
+            runtime
+                .call_global("__jawn_canvas_pixel", &[id.into(), 8.0.into(), 8.0.into()])
+                .unwrap(),
+            JsValue::String("[0,0,0,255]".into())
+        );
+        runtime
+            .call_global("__jawn_canvas_save", &[id.into()])
+            .unwrap();
+        runtime
+            .call_global("__jawn_canvas_fill_style", &[id.into(), "#ff0000".into()])
+            .unwrap();
+        runtime
+            .call_global("__jawn_canvas_rect", &[id.into(), 0.0.into(), 0.0.into(), 2.0.into(), 2.0.into()])
+            .unwrap();
+        runtime
+            .call_global("__jawn_canvas_fill", &[id.into()])
+            .unwrap();
+        assert_eq!(
+            runtime.call_global("__jawn_canvas_restore", &[id.into()]).unwrap(),
+            JsValue::Bool(true)
+        );
+        assert_eq!(
+            runtime.call_global("__jawn_canvas_restore", &[id.into()]).unwrap(),
+            JsValue::Bool(false)
+        );
+        runtime
+            .call_global("__jawn_canvas_quadratic_curve", &[id.into(), 4.0.into(), 0.0.into(), 8.0.into(), 4.0.into()])
+            .unwrap();
+        runtime
+            .call_global("__jawn_canvas_bezier_curve", &[id.into(), 1.0.into(), 1.0.into(), 2.0.into(), 2.0.into(), 3.0.into(), 3.0.into()])
+            .unwrap();
+        assert!(runtime
+            .call_global("__jawn_canvas_arc", &[id.into(), "bad".into(), 0.0.into()])
+            .is_err());
+    }
 
     #[test]
     fn canvas_scene_node_presents_rgba_pixels_into_the_scene() {

@@ -6,8 +6,10 @@
 //! Connections reject self-loops, cycles, destination-as-source and
 //! oscillator-as-destination. Host functions (`__jawn_audio_*`) and
 //! `JAWNOS_WEB_AUDIO_SHIM_JS` (`jawnosWebAudio`) expose the graph to page
-//! script; the `jawn-audio` device sink, stereo output and scheduled
-//! automation plug in behind this seam later.
+//! script. Stereo output duplicates the mono mix to two channels and
+//! `AudioSink`/`RecordingAudioSink` plus `render_to_sink`/`present` form the
+//! `jawn-audio` device boundary; scheduled automation plugs in behind this
+//! seam later.
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -90,6 +92,56 @@ impl fmt::Display for AudioError {
 
 impl std::error::Error for AudioError {}
 
+/// One stereo block written to the host audio device sink.
+#[derive(Clone, Debug, PartialEq)]
+pub struct RenderedAudio {
+    pub sample_rate: u32,
+    pub channels: u16,
+    /// Interleaved samples (`channels` values per frame).
+    pub samples: Vec<f32>,
+}
+
+/// Host seam for the `jawn-audio` device sink.
+pub trait AudioSink {
+    fn write(&mut self, block: &RenderedAudio);
+}
+
+/// A fake audio device sink that records every rendered block.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct RecordingAudioSink {
+    pub blocks: Vec<RenderedAudio>,
+}
+
+impl RecordingAudioSink {
+    pub fn new() -> RecordingAudioSink {
+        RecordingAudioSink::default()
+    }
+
+    pub fn blocks(&self) -> &[RenderedAudio] {
+        &self.blocks
+    }
+
+    pub fn total_frames(&self) -> usize {
+        self.blocks
+            .iter()
+            .map(|block| {
+                let channels = block.channels.max(1) as usize;
+                block.samples.len() / channels
+            })
+            .sum()
+    }
+
+    pub fn clear(&mut self) {
+        self.blocks.clear();
+    }
+}
+
+impl AudioSink for RecordingAudioSink {
+    fn write(&mut self, block: &RenderedAudio) {
+        self.blocks.push(block.clone());
+    }
+}
+
 #[derive(Debug)]
 struct AudioContextState {
     sample_rate: u32,
@@ -97,6 +149,8 @@ struct AudioContextState {
     nodes: BTreeMap<u32, AudioNode>,
     destination: u32,
     rendered_frames: u64,
+    device_blocks: usize,
+    last_block: Option<RenderedAudio>,
 }
 
 /// A shareable mono WebAudio graph.
@@ -135,6 +189,8 @@ impl AudioContext {
                 nodes,
                 destination: 1,
                 rendered_frames: 0,
+                device_blocks: 0,
+                last_block: None,
             })),
         }
     }
@@ -326,6 +382,55 @@ impl AudioContext {
         out
     }
 
+    pub fn channels(&self) -> u16 {
+        2
+    }
+
+    /// Render `frames` frames as interleaved stereo (left, right).
+    pub fn render_stereo(&self, frames: usize) -> Vec<f32> {
+        let mono = self.render(frames);
+        let mut out = Vec::with_capacity(mono.len() * 2);
+        for sample in mono {
+            out.push(sample);
+            out.push(sample);
+        }
+        out
+    }
+
+    /// Render stereo audio and hand the block to the host device sink.
+    pub fn render_to_sink(
+        &self,
+        frames: usize,
+        sink: &mut dyn AudioSink,
+    ) -> RenderedAudio {
+        let block = RenderedAudio {
+            sample_rate: self.sample_rate(),
+            channels: self.channels(),
+            samples: self.render_stereo(frames),
+        };
+        {
+            let mut state = self.lock();
+            state.device_blocks += 1;
+            state.last_block = Some(block.clone());
+        }
+        sink.write(&block);
+        block
+    }
+
+    /// Render through a recording sink and keep the last block.
+    pub fn present(&self, frames: usize) -> RenderedAudio {
+        let mut sink = RecordingAudioSink::new();
+        self.render_to_sink(frames, &mut sink)
+    }
+
+    pub fn rendered_blocks(&self) -> usize {
+        self.lock().device_blocks
+    }
+
+    pub fn last_block(&self) -> Option<RenderedAudio> {
+        self.lock().last_block.clone()
+    }
+
     /// Register the `__jawn_audio_*` host functions and evaluate
     /// `JAWNOS_WEB_AUDIO_SHIM_JS`.
     pub fn install_host_functions(&self, runtime: &mut dyn JsRuntime) -> Result<(), JsError> {
@@ -430,6 +535,40 @@ impl AudioContext {
         )?;
         let ctx = self.clone();
         runtime.define_host_function(
+            "__jawn_audio_channels",
+            Box::new(move |_args| Ok(JsValue::Number(ctx.channels() as f64))),
+        )?;
+        let ctx = self.clone();
+        runtime.define_host_function(
+            "__jawn_audio_render_stereo",
+            Box::new(move |args| {
+                let frames = number_arg(args.first(), "audio render frames")?;
+                if frames < 0.0 {
+                    return Err(JsError::new("audio render frames must be non-negative"));
+                }
+                let samples = ctx.render_stereo(frames as usize);
+                Ok(JsValue::String(samples_json(&samples)))
+            }),
+        )?;
+        let ctx = self.clone();
+        runtime.define_host_function(
+            "__jawn_audio_present",
+            Box::new(move |args| {
+                let frames = number_arg(args.first(), "audio present frames")?;
+                if frames < 0.0 {
+                    return Err(JsError::new("audio present frames must be non-negative"));
+                }
+                let block = ctx.present(frames as usize);
+                Ok(JsValue::String(format!(
+                    "{{\"sampleRate\":{},\"channels\":{},\"samples\":{}}}",
+                    block.sample_rate,
+                    block.channels,
+                    samples_json(&block.samples)
+                )))
+            }),
+        )?;
+        let ctx = self.clone();
+        runtime.define_host_function(
             "__jawn_audio_current_time",
             Box::new(move |_args| Ok(JsValue::Number(ctx.current_time()))),
         )?;
@@ -526,7 +665,7 @@ fn has_upstream(state: &AudioContextState, node: u32, wanted: u32) -> bool {
 }
 
 /// JavaScript that exposes the host functions as a synchronous helper. The
-/// real `AudioContext` shim and the `jawn-audio` device sink follow.
+/// real `AudioContext` shim over `jawnosWebAudio` shares the stereo/sink seam.
 pub const JAWNOS_WEB_AUDIO_SHIM_JS: &str = r#"
 (function () {
   function makeNode(id, type) {
@@ -547,6 +686,7 @@ pub const JAWNOS_WEB_AUDIO_SHIM_JS: &str = r#"
     createContext: function () {
       return {
         sampleRate: __jawn_audio_sample_rate(),
+        channels: __jawn_audio_channels(),
         destination: makeNode(__jawn_audio_destination(), "destination"),
         get currentTime() { return __jawn_audio_current_time(); },
         createGain: function () {
@@ -577,12 +717,23 @@ pub const JAWNOS_WEB_AUDIO_SHIM_JS: &str = r#"
         },
         render: function (frames) {
           return JSON.parse(String(__jawn_audio_render(Number(frames) || 0)));
+        },
+        renderStereo: function (frames) {
+          return JSON.parse(String(__jawn_audio_render_stereo(Number(frames) || 0)));
+        },
+        present: function (frames) {
+          return JSON.parse(String(__jawn_audio_present(Number(frames) || 0)));
         }
       };
     }
   };
 })();
 "#;
+
+fn samples_json(samples: &[f32]) -> String {
+    let text: Vec<String> = samples.iter().map(|sample| format!("{sample:.6}")).collect();
+    format!("[{}]", text.join(","))
+}
 
 fn id_arg(value: Option<&JsValue>) -> Result<u32, JsError> {
     let number = value
@@ -691,6 +842,87 @@ mod tests {
         assert!(context.disconnect(oscillator, gain));
         assert!(!context.disconnect(oscillator, gain));
         assert_eq!(context.node_count(), 4);
+    }
+
+    #[test]
+    fn audio_context_renders_stereo_and_device_sink() {
+        let context = AudioContext::new(1000);
+        let destination = context.destination();
+        let oscillator = context.create_oscillator();
+        assert!(context.set_frequency(oscillator, 250.0));
+        context.connect(oscillator, destination).unwrap();
+        assert!(context.start(oscillator));
+        assert_eq!(context.channels(), 2);
+        assert_close(&context.render_stereo(4), &[0.0, 0.0, 1.0, 1.0, 0.0, 0.0, -1.0, -1.0]);
+
+        let oscillator = context.create_oscillator();
+        assert!(context.set_frequency(oscillator, 250.0));
+        context.connect(oscillator, destination).unwrap();
+        assert!(context.start(oscillator));
+        let mut sink = RecordingAudioSink::new();
+        let block = context.render_to_sink(2, &mut sink);
+        assert_eq!(block.sample_rate, 1000);
+        assert_eq!(block.channels, 2);
+        assert_eq!(block.samples.len(), 4);
+        assert_eq!(sink.blocks().len(), 1);
+        assert_eq!(sink.blocks()[0], block);
+        assert_eq!(sink.total_frames(), 2);
+        assert_eq!(context.rendered_blocks(), 1);
+        assert_eq!(context.last_block(), Some(block));
+        let presented = context.present(1);
+        assert_eq!(presented.samples.len(), 2);
+        assert_eq!(context.rendered_blocks(), 2);
+        sink.clear();
+        assert!(sink.blocks().is_empty());
+    }
+
+    #[test]
+    fn web_audio_stereo_and_sink_host_functions_cross_the_seam() {
+        let context = AudioContext::new(1000);
+        let mut runtime = RecordingRuntime::new();
+        context.install_host_functions(&mut runtime).unwrap();
+        let shim = runtime
+            .evals
+            .iter()
+            .find(|script| script.contains("renderStereo"))
+            .expect("the stereo/sink shim is installed");
+        assert!(shim.contains("present"));
+        assert_eq!(
+            runtime.call_global("__jawn_audio_channels", &[]).unwrap(),
+            JsValue::Number(2.0)
+        );
+        let oscillator = runtime
+            .call_global("__jawn_audio_create_oscillator", &[])
+            .unwrap()
+            .as_f64()
+            .unwrap();
+        let destination = runtime
+            .call_global("__jawn_audio_destination", &[])
+            .unwrap()
+            .as_f64()
+            .unwrap();
+        runtime
+            .call_global("__jawn_audio_set_frequency", &[oscillator.into(), 250.0.into()])
+            .unwrap();
+        runtime
+            .call_global("__jawn_audio_connect", &[oscillator.into(), destination.into()])
+            .unwrap();
+        runtime
+            .call_global("__jawn_audio_start", &[oscillator.into()])
+            .unwrap();
+        let stereo = runtime
+            .call_global("__jawn_audio_render_stereo", &[2.0.into()])
+            .unwrap();
+        let stereo = stereo.as_str().unwrap();
+        assert_eq!(stereo, "[0.000000,0.000000,1.000000,1.000000]");
+        let presented = runtime
+            .call_global("__jawn_audio_present", &[2.0.into()])
+            .unwrap();
+        let presented = presented.as_str().unwrap();
+        assert!(presented.contains("\"sampleRate\":1000"), "{presented}");
+        assert!(presented.contains("\"channels\":2"), "{presented}");
+        assert!(presented.contains("\"samples\":["), "{presented}");
+        assert_eq!(context.rendered_blocks(), 1);
     }
 
     #[test]

@@ -603,6 +603,22 @@ is green; their builds are comparisons, not the base.
    and data channels plus a host-granted capture seam (`getUserMedia`/
    `getDisplayMedia` fake tracks) behind `__jawn_rtc_*` host functions and
    `JAWNOS_RTC_SHIM_JS`; `Page` owns `rtc` with `install_rtc_host_functions`.
+   **A4.2 History API landed 2026-12-24:** `src/history.rs` adds the session
+   history stack (same-origin push/replace, relative resolution, forward
+   truncation, cap, back/forward/go) and `JAWNOS_HISTORY_SHIM_JS` installs
+   `history` and `popstate`.
+   **A5 Clipboard API landed 2026-12-24:** `src/clipboard.rs` adds a text
+   clipboard with host-granted read/write permissions and
+   `JAWNOS_CLIPBOARD_SHIM_JS` (`navigator.clipboard.readText`/`writeText`).
+   **A4.1 URL and URLSearchParams landed 2026-12-24:** `src/url_api.rs` adds
+   URL parsing/resolution and `UrlSearchParams` with `JAWNOS_URL_SHIM_JS`
+   installing the `URL`/`URLSearchParams` globals.
+   **A7 WebAudio stereo and device sink landed 2026-12-24:** `AudioContext`
+   adds stereo rendering, `AudioSink`/`RecordingAudioSink` and
+   `render_to_sink`/`present` with `__jawn_audio_*` stereo/sink host
+   functions.
+   **A7 Canvas 2D curves, arc and state stack landed 2026-12-24:** `Canvas2D`
+   adds quadratic/cubic curves, `arc`, `rect` and `save`/`restore`.
 2. **Next own slices.** House UI protocol screens for the Manager's own apps
    (**started 2026-12-23:** the generic Manager `UiState` stream route and line
    transport landed with Clock as the first protocol screen, the
@@ -618,8 +634,8 @@ is green; their builds are comparisons, not the base.
    (layout-visible APIs, per-machine measurements); CSS
    breadth,
    form control layout/focus/IME;
-   the WebAuthn `navigator.credentials` shim; native certificate pins; RTC/capture transport;
-   Android host and bridges.
+   native certificate pins; native RTC/capture transport; Android host and
+   bridges.
 3. **Reference oracle builds.** Keep a Servo/WPE WebKit/WebKitGTK/Qt WebEngine/
    WebView build to compare matrix rows and as fallback; record commit, build
    time, OS packages and binary size.
