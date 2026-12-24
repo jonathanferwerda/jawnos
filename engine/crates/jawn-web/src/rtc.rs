@@ -193,6 +193,98 @@ pub struct RtcDataChannel {
     pub received: Vec<String>,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct IceCandidatePair {
+    pub local: String,
+    pub remote: String,
+    pub protocol: String,
+    pub local_priority: u32,
+    pub remote_priority: u32,
+    pub nominated: bool,
+}
+
+impl IceCandidatePair {
+    pub fn to_json(&self) -> String {
+        format!(
+            "{{\"local\":{},\"remote\":{},\"protocol\":{},\"localPriority\":{},\
+             \"remotePriority\":{},\"nominated\":{}}}",
+            json_quote(&self.local),
+            json_quote(&self.remote),
+            json_quote(&self.protocol),
+            self.local_priority,
+            self.remote_priority,
+            self.nominated
+        )
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RtcStats {
+    pub connection_id: u32,
+    pub bytes_sent: u64,
+    pub bytes_received: u64,
+    pub messages_sent: u64,
+    pub messages_received: u64,
+    pub data_channels_open: usize,
+    pub data_channels_total: usize,
+    pub local_candidates: usize,
+    pub remote_candidates: usize,
+    pub selected_pair: Option<IceCandidatePair>,
+    pub round_trip_ms: Option<u32>,
+}
+
+impl RtcStats {
+    fn to_json(&self) -> String {
+        format!(
+            "{{\"connectionId\":{},\"bytesSent\":{},\"bytesReceived\":{},\
+             \"messagesSent\":{},\"messagesReceived\":{},\"dataChannelsOpen\":{},\
+             \"dataChannelsTotal\":{},\"localCandidates\":{},\"remoteCandidates\":{},\
+             \"selectedPair\":{},\"roundTripMs\":{}}}",
+            self.connection_id,
+            self.bytes_sent,
+            self.bytes_received,
+            self.messages_sent,
+            self.messages_received,
+            self.data_channels_open,
+            self.data_channels_total,
+            self.local_candidates,
+            self.remote_candidates,
+            self.selected_pair
+                .as_ref()
+                .map(IceCandidatePair::to_json)
+                .unwrap_or_else(|| "null".to_string()),
+            self.round_trip_ms
+                .map(|value| value.to_string())
+                .unwrap_or_else(|| "null".to_string())
+        )
+    }
+}
+
+struct ParsedIceCandidate {
+    component: u32,
+    protocol: String,
+    priority: u32,
+}
+
+fn parse_ice_candidate(candidate: &str) -> Option<ParsedIceCandidate> {
+    let trimmed = candidate.trim();
+    let text = trimmed.strip_prefix("a=").unwrap_or(trimmed);
+    let text = text.strip_prefix("candidate:").unwrap_or(text);
+    let tokens: Vec<&str> = text.split_whitespace().collect();
+    if tokens.len() < 6 {
+        return None;
+    }
+    let component = tokens[1].parse::<u32>().ok()?;
+    let protocol = tokens[2].to_ascii_lowercase();
+    let priority = tokens[3].parse::<u32>().ok()?;
+    let _port = tokens[5].parse::<u16>().ok()?;
+    Some(ParsedIceCandidate {
+        component,
+        protocol,
+        priority,
+    })
+}
+
 /// One peer connection's signalling, ICE and data-channel state.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RtcConnection {
@@ -203,6 +295,13 @@ pub struct RtcConnection {
     pub local_description: Option<SessionDescription>,
     pub remote_description: Option<SessionDescription>,
     pub candidates: Vec<IceCandidate>,
+    pub local_candidates: Vec<IceCandidate>,
+    pub selected_pair: Option<IceCandidatePair>,
+    pub round_trip_ms: Option<u32>,
+    bytes_sent: u64,
+    bytes_received: u64,
+    messages_sent: u64,
+    messages_received: u64,
     pub data_channels: BTreeMap<u32, RtcDataChannel>,
     next_channel: u32,
 }
@@ -217,6 +316,13 @@ impl RtcConnection {
             local_description: None,
             remote_description: None,
             candidates: Vec::new(),
+            local_candidates: Vec::new(),
+            selected_pair: None,
+            round_trip_ms: None,
+            bytes_sent: 0,
+            bytes_received: 0,
+            messages_sent: 0,
+            messages_received: 0,
             data_channels: BTreeMap::new(),
             next_channel: 1,
         }
@@ -354,6 +460,120 @@ impl RtcConnection {
         Ok(())
     }
 
+    /// Record a local ICE candidate gathered for this connection.
+    pub fn add_local_ice_candidate(
+        &mut self,
+        candidate: &str,
+        sdp_mid: Option<&str>,
+        sdp_mline_index: Option<u32>,
+    ) -> Result<(), RtcError> {
+        self.ensure_open()?;
+        let trimmed = candidate.trim();
+        if trimmed.is_empty() {
+            return Err(RtcError::InvalidDescription(
+                "local ICE candidate is empty".to_string(),
+            ));
+        }
+        self.local_candidates.push(IceCandidate {
+            candidate: trimmed.to_string(),
+            sdp_mid: sdp_mid.map(str::to_string),
+            sdp_mline_index,
+        });
+        self.ice_state = IceState::Gathering;
+        Ok(())
+    }
+
+    /// Candidate pairs formed from local and remote candidates, highest
+    /// priority first (paired by protocol and component).
+    pub fn candidate_pairs(&self) -> Vec<IceCandidatePair> {
+        let mut pairs = Vec::new();
+        for local in &self.local_candidates {
+            let Some(local_parsed) = parse_ice_candidate(&local.candidate) else {
+                continue;
+            };
+            for remote in &self.candidates {
+                let Some(remote_parsed) = parse_ice_candidate(&remote.candidate) else {
+                    continue;
+                };
+                if local_parsed.protocol != remote_parsed.protocol
+                    || local_parsed.component != remote_parsed.component
+                {
+                    continue;
+                }
+                pairs.push(IceCandidatePair {
+                    local: local.candidate.clone(),
+                    remote: remote.candidate.clone(),
+                    protocol: local_parsed.protocol.clone(),
+                    local_priority: local_parsed.priority,
+                    remote_priority: remote_parsed.priority,
+                    nominated: false,
+                });
+            }
+        }
+        pairs.sort_by(|a, b| {
+            (b.local_priority as u64 + b.remote_priority as u64)
+                .cmp(&(a.local_priority as u64 + a.remote_priority as u64))
+                .then_with(|| a.local.cmp(&b.local))
+                .then_with(|| a.remote.cmp(&b.remote))
+        });
+        pairs
+    }
+
+    /// Nominate the highest-priority candidate pair.
+    pub fn select_candidate_pair(&mut self) -> Result<IceCandidatePair, RtcError> {
+        self.ensure_open()?;
+        let mut pairs = self.candidate_pairs();
+        if pairs.is_empty() {
+            return Err(RtcError::InvalidState(
+                "no ICE candidate pair is available".to_string(),
+            ));
+        }
+        let mut pair = pairs.remove(0);
+        pair.nominated = true;
+        self.selected_pair = Some(pair.clone());
+        self.ice_state = IceState::Complete;
+        if self.connection_state == ConnectionState::New {
+            self.connection_state = ConnectionState::Connecting;
+        }
+        Ok(pair)
+    }
+
+    /// Reset ICE gathering and drop the selected pair.
+    pub fn restart_ice(&mut self) -> Result<(), RtcError> {
+        self.ensure_open()?;
+        self.ice_state = IceState::Gathering;
+        self.selected_pair = None;
+        Ok(())
+    }
+
+    pub fn record_round_trip(&mut self, milliseconds: u32) -> Result<(), RtcError> {
+        self.ensure_open()?;
+        self.round_trip_ms = Some(milliseconds);
+        Ok(())
+    }
+
+    /// Current transport and data-channel counters for `getStats()`.
+    pub fn stats(&self) -> RtcStats {
+        let data_channels_open = self
+            .data_channels
+            .values()
+            .filter(|channel| channel.state == DataChannelState::Open)
+            .count();
+        RtcStats {
+            connection_id: self.id,
+            bytes_sent: self.bytes_sent,
+            bytes_received: self.bytes_received,
+            messages_sent: self.messages_sent,
+            messages_received: self.messages_received,
+            data_channels_open,
+            data_channels_total: self.data_channels.len(),
+            local_candidates: self.local_candidates.len(),
+            remote_candidates: self.candidates.len(),
+            selected_pair: self.selected_pair.clone(),
+            round_trip_ms: self.round_trip_ms,
+        }
+    }
+
     /// Create a data channel; it opens once the connection is negotiated.
     pub fn create_data_channel(
         &mut self,
@@ -406,6 +626,8 @@ impl RtcConnection {
             )));
         }
         channel.messages.push(message.to_string());
+        self.messages_sent += 1;
+        self.bytes_sent += message.len() as u64;
         Ok(())
     }
 
@@ -426,6 +648,8 @@ impl RtcConnection {
             )));
         }
         channel.received.push(message.to_string());
+        self.messages_received += 1;
+        self.bytes_received += message.len() as u64;
         Ok(())
     }
 
@@ -724,6 +948,42 @@ impl RtcHub {
         })
     }
 
+    pub fn add_local_ice_candidate(
+        &self,
+        id: u32,
+        candidate: &str,
+        sdp_mid: Option<&str>,
+        sdp_mline_index: Option<u32>,
+    ) -> Result<(), RtcError> {
+        self.with_connection(id, |connection| {
+            connection.add_local_ice_candidate(candidate, sdp_mid, sdp_mline_index)
+        })
+    }
+
+    pub fn candidate_pairs(&self, id: u32) -> Result<Vec<IceCandidatePair>, RtcError> {
+        self.with_connection(id, |connection| Ok(connection.candidate_pairs()))
+    }
+
+    pub fn select_candidate_pair(&self, id: u32) -> Result<IceCandidatePair, RtcError> {
+        self.with_connection(id, |connection| connection.select_candidate_pair())
+    }
+
+    pub fn restart_ice(&self, id: u32) -> Result<(), RtcError> {
+        self.with_connection(id, |connection| connection.restart_ice())
+    }
+
+    pub fn record_round_trip(&self, id: u32, milliseconds: u32) -> Result<(), RtcError> {
+        self.with_connection(id, |connection| connection.record_round_trip(milliseconds))
+    }
+
+    pub fn stats(&self, id: u32) -> Result<RtcStats, RtcError> {
+        self.with_connection(id, |connection| Ok(connection.stats()))
+    }
+
+    pub fn stats_json(&self, id: u32) -> Result<String, RtcError> {
+        self.with_connection(id, |connection| Ok(connection.stats().to_json()))
+    }
+
     pub fn create_data_channel(
         &self,
         id: u32,
@@ -1019,6 +1279,81 @@ impl RtcHub {
         )?;
         let hub = self.clone();
         runtime.define_host_function(
+            "__jawn_rtc_add_local_candidate",
+            Box::new(move |args| {
+                let id = u32_arg(args.first(), "rtc connection id")?;
+                let candidate = string_arg(args.get(1), "local ICE candidate")?;
+                let mid = args
+                    .get(2)
+                    .and_then(JsValue::as_str)
+                    .filter(|text| !text.is_empty());
+                let index = args
+                    .get(3)
+                    .and_then(JsValue::as_f64)
+                    .filter(|value| *value >= 0.0 && *value <= u32::MAX as f64)
+                    .map(|value| value as u32);
+                hub.add_local_ice_candidate(id, &candidate, mid, index)
+                    .map_err(|error| JsError::new(error.to_string()))?;
+                Ok(JsValue::Bool(true))
+            }),
+        )?;
+        let hub = self.clone();
+        runtime.define_host_function(
+            "__jawn_rtc_candidate_pairs",
+            Box::new(move |args| {
+                let id = u32_arg(args.first(), "rtc connection id")?;
+                let pairs = hub
+                    .candidate_pairs(id)
+                    .map_err(|error| JsError::new(error.to_string()))?;
+                let text: Vec<String> = pairs.iter().map(IceCandidatePair::to_json).collect();
+                Ok(JsValue::String(format!("[{}]", text.join(","))))
+            }),
+        )?;
+        let hub = self.clone();
+        runtime.define_host_function(
+            "__jawn_rtc_select_pair",
+            Box::new(move |args| {
+                let id = u32_arg(args.first(), "rtc connection id")?;
+                let pair = hub
+                    .select_candidate_pair(id)
+                    .map_err(|error| JsError::new(error.to_string()))?;
+                Ok(JsValue::String(pair.to_json()))
+            }),
+        )?;
+        let hub = self.clone();
+        runtime.define_host_function(
+            "__jawn_rtc_restart_ice",
+            Box::new(move |args| {
+                let id = u32_arg(args.first(), "rtc connection id")?;
+                hub.restart_ice(id)
+                    .map_err(|error| JsError::new(error.to_string()))?;
+                Ok(JsValue::Bool(true))
+            }),
+        )?;
+        let hub = self.clone();
+        runtime.define_host_function(
+            "__jawn_rtc_record_rtt",
+            Box::new(move |args| {
+                let id = u32_arg(args.first(), "rtc connection id")?;
+                let milliseconds = u32_arg(args.get(1), "round-trip ms")?;
+                hub.record_round_trip(id, milliseconds)
+                    .map_err(|error| JsError::new(error.to_string()))?;
+                Ok(JsValue::Bool(true))
+            }),
+        )?;
+        let hub = self.clone();
+        runtime.define_host_function(
+            "__jawn_rtc_stats",
+            Box::new(move |args| {
+                let id = u32_arg(args.first(), "rtc connection id")?;
+                let stats = hub
+                    .stats_json(id)
+                    .map_err(|error| JsError::new(error.to_string()))?;
+                Ok(JsValue::String(stats))
+            }),
+        )?;
+        let hub = self.clone();
+        runtime.define_host_function(
             "__jawn_rtc_create_data_channel",
             Box::new(move |args| {
                 let id = u32_arg(args.first(), "rtc connection id")?;
@@ -1270,6 +1605,38 @@ pub const JAWNOS_RTC_SHIM_JS: &str = r#"
         var index = candidate && candidate.sdpMLineIndex !== undefined ? Number(candidate.sdpMLineIndex) : 0;
         __jawn_rtc_add_ice_candidate(self._id, text, mid, index);
         self.iceConnectionState = "complete";
+      });
+    },
+    addLocalIceCandidate: function (candidate) {
+      var self = this;
+      return promise(function () {
+        var text = typeof candidate === "string" ? candidate : String(candidate && candidate.candidate || "");
+        var mid = candidate && candidate.sdpMid !== undefined ? String(candidate.sdpMid) : "";
+        var index = candidate && candidate.sdpMLineIndex !== undefined ? Number(candidate.sdpMLineIndex) : 0;
+        __jawn_rtc_add_local_candidate(self._id, text, mid, index);
+        self.iceConnectionState = "gathering";
+      });
+    },
+    getCandidatePairs: function () {
+      return JSON.parse(String(__jawn_rtc_candidate_pairs(this._id)));
+    },
+    selectCandidatePair: function () {
+      return JSON.parse(String(__jawn_rtc_select_pair(this._id)));
+    },
+    restartIce: function () {
+      var self = this;
+      return promise(function () {
+        __jawn_rtc_restart_ice(self._id);
+        self.iceConnectionState = "gathering";
+      });
+    },
+    recordRoundTrip: function (milliseconds) {
+      return !!__jawn_rtc_record_rtt(this._id, Math.round(Number(milliseconds) || 0));
+    },
+    getStats: function () {
+      var self = this;
+      return promise(function () {
+        return JSON.parse(String(__jawn_rtc_stats(self._id)));
       });
     },
     createDataChannel: function (label, options) {
@@ -1868,6 +2235,201 @@ mod tests {
         assert!(!runtime
             .call_global("__jawn_rtc_capture_frame", &[999.0.into(), 0.0.into()])
             .is_ok());
+    }
+
+    #[test]
+    fn rtc_ice_candidates_pair_by_protocol_and_component() {
+        let hub = RtcHub::new();
+        let id = hub.create_connection();
+        hub.add_local_ice_candidate(
+            id,
+            "candidate:1 1 UDP 100 192.168.1.2 5000 typ host",
+            Some("0"),
+            Some(0),
+        )
+        .unwrap();
+        hub.add_local_ice_candidate(
+            id,
+            "candidate:2 1 TCP 300 192.168.1.2 5001 typ host",
+            Some("0"),
+            Some(0),
+        )
+        .unwrap();
+        hub.add_ice_candidate(
+            id,
+            "candidate:3 1 UDP 200 192.168.1.9 6000 typ host",
+            Some("0"),
+            Some(0),
+        )
+        .unwrap();
+        hub.add_ice_candidate(
+            id,
+            "candidate:4 1 TCP 400 192.168.1.9 6001 typ host",
+            Some("0"),
+            Some(0),
+        )
+        .unwrap();
+        let pairs = hub.candidate_pairs(id).unwrap();
+        assert_eq!(pairs.len(), 2);
+        assert_eq!(pairs[0].protocol, "tcp");
+        assert_eq!(pairs[0].local_priority, 300);
+        assert!(pairs[1].protocol == "udp");
+        let selected = hub.select_candidate_pair(id).unwrap();
+        assert!(selected.nominated);
+        assert_eq!(selected.protocol, "tcp");
+        assert_eq!(selected.local_priority + selected.remote_priority, 700);
+        let state = hub.connection(id).unwrap();
+        assert_eq!(state.ice_state, IceState::Complete);
+        assert_eq!(state.selected_pair, Some(selected));
+
+        hub.restart_ice(id).unwrap();
+        let state = hub.connection(id).unwrap();
+        assert_eq!(state.ice_state, IceState::Gathering);
+        assert!(state.selected_pair.is_none());
+        assert!(hub.select_candidate_pair(id).is_ok());
+
+        let empty = hub.create_connection();
+        assert!(matches!(
+            hub.select_candidate_pair(empty),
+            Err(RtcError::InvalidState(_))
+        ));
+        assert!(matches!(
+            hub.add_local_ice_candidate(empty, "  ", None, None),
+            Err(RtcError::InvalidDescription(_))
+        ));
+    }
+
+    #[test]
+    fn rtc_stats_track_messages_channels_and_round_trip() {
+        let hub = RtcHub::new();
+        let caller = hub.create_connection();
+        let callee = hub.create_connection();
+        let offer = hub.create_offer(caller).unwrap();
+        let answer = answer_for(&hub, callee, &offer.sdp);
+        hub.set_remote_description(caller, DescriptionKind::Answer, &answer)
+            .unwrap();
+        let channel = hub.create_data_channel(caller, "control", true).unwrap();
+        hub.send_data_channel(caller, channel, "hi").unwrap();
+        hub.send_data_channel(caller, channel, "there").unwrap();
+        hub.receive_data_channel(caller, channel, "one").unwrap();
+        hub.add_local_ice_candidate(
+            caller,
+            "candidate:1 1 UDP 100 10.0.0.1 5000 typ host",
+            None,
+            None,
+        )
+        .unwrap();
+        hub.add_ice_candidate(
+            caller,
+            "candidate:2 1 UDP 200 10.0.0.2 6000 typ host",
+            None,
+            None,
+        )
+        .unwrap();
+        hub.select_candidate_pair(caller).unwrap();
+        hub.record_round_trip(caller, 42).unwrap();
+
+        let stats = hub.stats(caller).unwrap();
+        assert_eq!(stats.connection_id, caller);
+        assert_eq!(stats.messages_sent, 2);
+        assert_eq!(stats.bytes_sent, 7);
+        assert_eq!(stats.messages_received, 1);
+        assert_eq!(stats.bytes_received, 3);
+        assert_eq!(stats.data_channels_open, 1);
+        assert_eq!(stats.data_channels_total, 1);
+        assert_eq!(stats.local_candidates, 1);
+        assert_eq!(stats.remote_candidates, 1);
+        assert_eq!(stats.round_trip_ms, Some(42));
+        assert!(stats.selected_pair.as_ref().unwrap().nominated);
+        let json = hub.stats_json(caller).unwrap();
+        assert!(json.contains("\"bytesSent\":7"), "{json}");
+        assert!(json.contains("\"roundTripMs\":42"), "{json}");
+        assert!(json.contains("\"selectedPair\":{"), "{json}");
+
+        let state = hub.connection(caller).unwrap();
+        let mut mine = state.clone();
+        assert!(mine.close_data_channel(channel));
+        assert_eq!(mine.stats().data_channels_open, 0);
+        assert!(matches!(
+            hub.record_round_trip(999, 10),
+            Err(RtcError::UnknownConnection(999))
+        ));
+        assert!(matches!(
+            hub.stats_json(999),
+            Err(RtcError::UnknownConnection(999))
+        ));
+    }
+
+    #[test]
+    fn rtc_stats_and_pair_host_functions_cross_the_seam() {
+        let hub = RtcHub::new();
+        let mut runtime = RecordingRuntime::new();
+        hub.install_host_functions(&mut runtime).unwrap();
+        let shim = runtime
+            .evals
+            .iter()
+            .find(|script| script.contains("getStats"))
+            .expect("the stats shim is installed");
+        assert!(shim.contains("restartIce"));
+        assert!(shim.contains("selectCandidatePair"));
+        let connection = runtime
+            .call_global("__jawn_rtc_create", &[])
+            .unwrap()
+            .as_f64()
+            .unwrap();
+        runtime
+            .call_global(
+                "__jawn_rtc_add_local_candidate",
+                &[
+                    connection.into(),
+                    "candidate:1 1 UDP 100 10.0.0.1 5000 typ host".into(),
+                    "0".into(),
+                    0.0.into(),
+                ],
+            )
+            .unwrap();
+        runtime
+            .call_global(
+                "__jawn_rtc_add_ice_candidate",
+                &[
+                    connection.into(),
+                    "candidate:2 1 UDP 200 10.0.0.2 6000 typ host".into(),
+                    "0".into(),
+                    0.0.into(),
+                ],
+            )
+            .unwrap();
+        let pairs = runtime
+            .call_global("__jawn_rtc_candidate_pairs", &[connection.into()])
+            .unwrap();
+        assert!(pairs.as_str().unwrap().contains("100"));
+        let selected = runtime
+            .call_global("__jawn_rtc_select_pair", &[connection.into()])
+            .unwrap();
+        assert!(selected.as_str().unwrap().contains("\"nominated\":true"));
+        assert_eq!(
+            runtime
+                .call_global("__jawn_rtc_record_rtt", &[connection.into(), 42.0.into()])
+                .unwrap(),
+            JsValue::Bool(true)
+        );
+        let stats = runtime
+            .call_global("__jawn_rtc_stats", &[connection.into()])
+            .unwrap();
+        let stats = stats.as_str().unwrap();
+        assert!(stats.contains("\"roundTripMs\":42"), "{stats}");
+        assert!(stats.contains("\"localCandidates\":1"), "{stats}");
+        assert!(stats.contains("\"remoteCandidates\":1"), "{stats}");
+        assert_eq!(
+            runtime
+                .call_global("__jawn_rtc_restart_ice", &[connection.into()])
+                .unwrap(),
+            JsValue::Bool(true)
+        );
+        let stats = runtime
+            .call_global("__jawn_rtc_stats", &[connection.into()])
+            .unwrap();
+        assert!(stats.as_str().unwrap().contains("\"selectedPair\":null"));
     }
 
     #[test]

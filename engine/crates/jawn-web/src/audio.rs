@@ -309,6 +309,12 @@ enum NodeKind {
         max_seconds: f64,
         delay_state: RefCell<DelayState>,
     },
+    BufferSource {
+        buffer: Option<u32>,
+        loop_playback: bool,
+        offset_seconds: f64,
+        playback_rate: f64,
+    },
     Destination,
 }
 
@@ -317,6 +323,7 @@ struct AudioNode {
     kind: NodeKind,
     inputs: Vec<u32>,
     started: bool,
+    start_frame: Option<u64>,
     stop_frame: Option<u64>,
 }
 
@@ -324,6 +331,7 @@ struct AudioNode {
 pub enum AudioError {
     UnknownNode(u32),
     InvalidConnection(String),
+    InvalidBuffer(String),
 }
 
 impl fmt::Display for AudioError {
@@ -333,11 +341,42 @@ impl fmt::Display for AudioError {
             AudioError::InvalidConnection(reason) => {
                 write!(f, "invalid audio connection: {reason}")
             }
+            AudioError::InvalidBuffer(reason) => write!(f, "invalid audio buffer: {reason}"),
         }
     }
 }
 
 impl std::error::Error for AudioError {}
+
+/// One client-side audio buffer (`createBuffer`/`createBufferSource`).
+#[derive(Clone, Debug, PartialEq)]
+pub struct AudioBuffer {
+    pub channels: u16,
+    pub frames: usize,
+    pub sample_rate: u32,
+    /// Interleaved frame samples (`channels * frames` values).
+    pub samples: Vec<f32>,
+}
+
+impl AudioBuffer {
+    fn mono_sample(&self, frame: usize) -> f64 {
+        let channels = self.channels.max(1) as usize;
+        if frame >= self.frames {
+            return 0.0;
+        }
+        let mut sum = 0.0;
+        for channel in 0..channels {
+            sum += self
+                .samples
+                .get(frame * channels + channel)
+                .copied()
+                .unwrap_or(0.0) as f64;
+        }
+        sum / channels as f64
+    }
+}
+
+pub const MAX_AUDIO_BUFFER_FRAMES: usize = 480_000;
 
 /// One stereo block written to the host audio device sink.
 #[derive(Clone, Debug, PartialEq)]
@@ -395,6 +434,8 @@ struct AudioContextState {
     next_id: u32,
     nodes: BTreeMap<u32, AudioNode>,
     destination: u32,
+    next_buffer: u32,
+    buffers: BTreeMap<u32, AudioBuffer>,
     rendered_frames: u64,
     device_blocks: usize,
     last_block: Option<RenderedAudio>,
@@ -426,6 +467,7 @@ impl AudioContext {
                 kind: NodeKind::Destination,
                 inputs: Vec::new(),
                 started: true,
+                start_frame: None,
                 stop_frame: None,
             },
         );
@@ -435,6 +477,8 @@ impl AudioContext {
                 next_id: 2,
                 nodes,
                 destination: 1,
+                next_buffer: 1,
+                buffers: BTreeMap::new(),
                 rendered_frames: 0,
                 device_blocks: 0,
                 last_block: None,
@@ -519,6 +563,178 @@ impl AudioContext {
         )
     }
 
+    /// Create a zero-filled client audio buffer (`createBuffer`).
+    pub fn create_buffer(
+        &self,
+        channels: u16,
+        frames: usize,
+        sample_rate: u32,
+    ) -> Result<u32, AudioError> {
+        if channels == 0 || channels > 8 {
+            return Err(AudioError::InvalidBuffer(
+                "channels must be 1..=8".to_string(),
+            ));
+        }
+        if frames == 0 || frames > MAX_AUDIO_BUFFER_FRAMES {
+            return Err(AudioError::InvalidBuffer(format!(
+                "frames must be 1..={MAX_AUDIO_BUFFER_FRAMES}"
+            )));
+        }
+        if sample_rate == 0 || sample_rate > 384_000 {
+            return Err(AudioError::InvalidBuffer(
+                "sampleRate must be 1..=384000".to_string(),
+            ));
+        }
+        let mut state = self.lock();
+        let id = state.next_buffer.max(1);
+        state.next_buffer = id.wrapping_add(1).max(1);
+        state.buffers.insert(
+            id,
+            AudioBuffer {
+                channels,
+                frames,
+                sample_rate,
+                samples: vec![0.0; channels as usize * frames],
+            },
+        );
+        Ok(id)
+    }
+
+    pub fn buffer(&self, id: u32) -> Option<AudioBuffer> {
+        self.lock().buffers.get(&id).cloned()
+    }
+
+    /// Write interleaved samples starting at `offset` (sample index).
+    pub fn write_buffer(&self, id: u32, offset: usize, samples: &[f32]) -> bool {
+        let mut state = self.lock();
+        let Some(buffer) = state.buffers.get_mut(&id) else {
+            return false;
+        };
+        let Some(end) = offset.checked_add(samples.len()) else {
+            return false;
+        };
+        if end > buffer.samples.len() {
+            return false;
+        }
+        buffer.samples[offset..end].copy_from_slice(samples);
+        true
+    }
+
+    /// Write one channel's samples starting at a frame offset (`copyFromChannel`
+    /// / `getChannelData` seam).
+    pub fn write_buffer_channel(
+        &self,
+        id: u32,
+        channel: u16,
+        offset_frames: usize,
+        samples: &[f32],
+    ) -> bool {
+        let mut state = self.lock();
+        let Some(buffer) = state.buffers.get_mut(&id) else {
+            return false;
+        };
+        if channel >= buffer.channels {
+            return false;
+        }
+        let Some(end_frame) = offset_frames.checked_add(samples.len()) else {
+            return false;
+        };
+        if end_frame > buffer.frames {
+            return false;
+        }
+        let channels = buffer.channels as usize;
+        for (index, sample) in samples.iter().enumerate() {
+            let slot = (offset_frames + index) * channels + channel as usize;
+            buffer.samples[slot] = *sample;
+        }
+        true
+    }
+
+    pub fn create_buffer_source(&self) -> u32 {
+        allocate(
+            &mut self.lock(),
+            NodeKind::BufferSource {
+                buffer: None,
+                loop_playback: false,
+                offset_seconds: 0.0,
+                playback_rate: 1.0,
+            },
+        )
+    }
+
+    pub fn set_buffer_source_buffer(&self, id: u32, buffer: u32) -> bool {
+        let mut state = self.lock();
+        if !state.buffers.contains_key(&buffer) {
+            return false;
+        }
+        match state.nodes.get_mut(&id) {
+            Some(node) => match &mut node.kind {
+                NodeKind::BufferSource { buffer: current, .. } => {
+                    *current = Some(buffer);
+                    true
+                }
+                _ => false,
+            },
+            None => false,
+        }
+    }
+
+    pub fn set_buffer_source_loop(&self, id: u32, loop_playback: bool) -> bool {
+        let mut state = self.lock();
+        match state.nodes.get_mut(&id) {
+            Some(node) => match &mut node.kind {
+                NodeKind::BufferSource { loop_playback: current, .. } => {
+                    *current = loop_playback;
+                    true
+                }
+                _ => false,
+            },
+            None => false,
+        }
+    }
+
+    pub fn set_buffer_source_offset(&self, id: u32, seconds: f64) -> bool {
+        if !seconds.is_finite() || seconds < 0.0 {
+            return false;
+        }
+        let mut state = self.lock();
+        match state.nodes.get_mut(&id) {
+            Some(node) => match &mut node.kind {
+                NodeKind::BufferSource { offset_seconds, .. } => {
+                    *offset_seconds = seconds;
+                    true
+                }
+                _ => false,
+            },
+            None => false,
+        }
+    }
+
+    pub fn set_buffer_source_playback_rate(&self, id: u32, rate: f64) -> bool {
+        if !rate.is_finite() || rate < 0.0 {
+            return false;
+        }
+        let mut state = self.lock();
+        match state.nodes.get_mut(&id) {
+            Some(node) => match &mut node.kind {
+                NodeKind::BufferSource { playback_rate, .. } => {
+                    *playback_rate = rate.clamp(0.0, 16.0);
+                    true
+                }
+                _ => false,
+            },
+            None => false,
+        }
+    }
+
+    /// Start a buffer source at `offset_seconds` into its buffer.
+    pub fn start_buffer_source(&self, id: u32, offset_seconds: f64) -> bool {
+        if !self.set_buffer_source_offset(id, offset_seconds) {
+            return false;
+        }
+        self.start(id)
+    }
+
     fn schedule(&self, id: u32, event: AutomationEvent) -> bool {
         if !event.time().is_finite() || event.time() < 0.0 {
             return false;
@@ -592,6 +808,7 @@ impl AudioContext {
             }
             NodeKind::BiquadFilter { .. }
             | NodeKind::Delay { .. }
+            | NodeKind::BufferSource { .. }
             | NodeKind::Destination => return None,
         })
     }
@@ -764,10 +981,10 @@ impl AudioContext {
         }
         if matches!(
             state.nodes.get(&to).map(|node| &node.kind),
-            Some(NodeKind::Oscillator { .. })
+            Some(NodeKind::Oscillator { .. } | NodeKind::BufferSource { .. })
         ) {
             return Err(AudioError::InvalidConnection(
-                "an oscillator has no input".to_string(),
+                "a source node has no input".to_string(),
             ));
         }
         if has_upstream(&state, from, to) {
@@ -799,6 +1016,7 @@ impl AudioContext {
 
     pub fn start(&self, id: u32) -> bool {
         let mut state = self.lock();
+        let rendered_frames = state.rendered_frames;
         let Some(node) = state.nodes.get_mut(&id) else {
             return false;
         };
@@ -806,6 +1024,7 @@ impl AudioContext {
             return false;
         }
         node.started = true;
+        node.start_frame = Some(rendered_frames);
         node.stop_frame = None;
         true
     }
@@ -960,6 +1179,99 @@ impl AudioContext {
                 let id = id_arg(args.first())?;
                 let seconds = number_arg(args.get(1), "audio delay time")?;
                 Ok(JsValue::Bool(ctx.set_delay_time(id, seconds)))
+            }),
+        )?;
+        let ctx = self.clone();
+        runtime.define_host_function(
+            "__jawn_audio_create_buffer",
+            Box::new(move |args| {
+                let channels = u32_arg(args.first(), "audio buffer channels")? as u16;
+                let frames = u32_arg(args.get(1), "audio buffer frames")? as usize;
+                let sample_rate = u32_arg(args.get(2), "audio buffer sample rate")?;
+                let id = ctx
+                    .create_buffer(channels, frames, sample_rate)
+                    .map_err(|error| JsError::new(error.to_string()))?;
+                Ok(JsValue::Number(id as f64))
+            }),
+        )?;
+        let ctx = self.clone();
+        runtime.define_host_function(
+            "__jawn_audio_write_buffer",
+            Box::new(move |args| {
+                let id = id_arg(args.first())?;
+                let offset = u32_arg(args.get(1), "audio buffer offset")? as usize;
+                let text = string_arg(args.get(2), "audio buffer samples")?;
+                let samples = parse_sample_list(&text)?;
+                Ok(JsValue::Bool(ctx.write_buffer(id, offset, &samples)))
+            }),
+        )?;
+        let ctx = self.clone();
+        runtime.define_host_function(
+            "__jawn_audio_write_channel",
+            Box::new(move |args| {
+                let id = id_arg(args.first())?;
+                let channel = u32_arg(args.get(1), "audio buffer channel")? as u16;
+                let offset = u32_arg(args.get(2), "audio buffer frame offset")? as usize;
+                let text = string_arg(args.get(3), "audio channel samples")?;
+                let samples = parse_sample_list(&text)?;
+                Ok(JsValue::Bool(
+                    ctx.write_buffer_channel(id, channel, offset, &samples)
+                ))
+            }),
+        )?;
+        let ctx = self.clone();
+        runtime.define_host_function(
+            "__jawn_audio_buffer_info",
+            Box::new(move |args| {
+                let id = id_arg(args.first())?;
+                let buffer = ctx
+                    .buffer(id)
+                    .ok_or_else(|| JsError::new(format!("unknown audio buffer {id}")))?;
+                Ok(JsValue::String(format!(
+                    "{{\"channels\":{},\"frames\":{},\"sampleRate\":{}}}",
+                    buffer.channels, buffer.frames, buffer.sample_rate
+                )))
+            }),
+        )?;
+        let ctx = self.clone();
+        runtime.define_host_function(
+            "__jawn_audio_create_buffer_source",
+            Box::new(move |_args| Ok(JsValue::Number(ctx.create_buffer_source() as f64))),
+        )?;
+        let ctx = self.clone();
+        runtime.define_host_function(
+            "__jawn_audio_buffer_source_set_buffer",
+            Box::new(move |args| {
+                let id = id_arg(args.first())?;
+                let buffer = id_arg(args.get(1))?;
+                Ok(JsValue::Bool(ctx.set_buffer_source_buffer(id, buffer)))
+            }),
+        )?;
+        let ctx = self.clone();
+        runtime.define_host_function(
+            "__jawn_audio_buffer_source_loop",
+            Box::new(move |args| {
+                let id = id_arg(args.first())?;
+                let loop_playback = args.get(1).and_then(JsValue::as_bool).unwrap_or(false);
+                Ok(JsValue::Bool(ctx.set_buffer_source_loop(id, loop_playback)))
+            }),
+        )?;
+        let ctx = self.clone();
+        runtime.define_host_function(
+            "__jawn_audio_buffer_source_offset",
+            Box::new(move |args| {
+                let id = id_arg(args.first())?;
+                let seconds = number_arg(args.get(1), "audio source offset")?;
+                Ok(JsValue::Bool(ctx.set_buffer_source_offset(id, seconds)))
+            }),
+        )?;
+        let ctx = self.clone();
+        runtime.define_host_function(
+            "__jawn_audio_buffer_source_rate",
+            Box::new(move |args| {
+                let id = id_arg(args.first())?;
+                let rate = number_arg(args.get(1), "audio source rate")?;
+                Ok(JsValue::Bool(ctx.set_buffer_source_playback_rate(id, rate)))
             }),
         )?;
         let ctx = self.clone();
@@ -1156,6 +1468,7 @@ fn allocate(state: &mut AudioContextState, kind: NodeKind) -> u32 {
             kind,
             inputs: Vec::new(),
             started: false,
+            start_frame: None,
             stop_frame: None,
         },
     );
@@ -1243,6 +1556,53 @@ fn sample_node(
                 .borrow_mut()
                 .process(input, *delay_seconds, state.sample_rate)
         }
+        NodeKind::BufferSource {
+            buffer,
+            loop_playback,
+            offset_seconds,
+            playback_rate,
+        } => {
+            if !node.started {
+                return 0.0;
+            }
+            if let Some(stop) = node.stop_frame {
+                if sample_index >= stop {
+                    return 0.0;
+                }
+            }
+            let Some(buffer_id) = buffer else {
+                return 0.0;
+            };
+            let Some(audio_buffer) = state.buffers.get(buffer_id) else {
+                return 0.0;
+            };
+            if audio_buffer.frames == 0 {
+                return 0.0;
+            }
+            let start = node.start_frame.unwrap_or(0);
+            if sample_index < start {
+                return 0.0;
+            }
+            let elapsed = (sample_index - start) as f64;
+            let mut position = offset_seconds * audio_buffer.sample_rate as f64
+                + elapsed * playback_rate.max(0.0);
+            let length = audio_buffer.frames as f64;
+            if *loop_playback {
+                position = position.rem_euclid(length);
+            } else if position >= length || position < 0.0 {
+                return 0.0;
+            }
+            let index = position.floor() as usize;
+            let fraction = position - index as f64;
+            let current = audio_buffer.mono_sample(index);
+            let next_index = if *loop_playback {
+                (index + 1) % audio_buffer.frames
+            } else {
+                (index + 1).min(audio_buffer.frames - 1)
+            };
+            let next = audio_buffer.mono_sample(next_index);
+            current * (1.0 - fraction) + next * fraction
+        }
         NodeKind::Destination => {
             visiting.push(id);
             let sum: f64 = node
@@ -1260,7 +1620,10 @@ fn node_automation_mut(node: &mut AudioNode) -> Option<&mut Automation> {
     match &mut node.kind {
         NodeKind::Oscillator { frequency_automation, .. } => Some(frequency_automation),
         NodeKind::Gain { gain_automation, .. } => Some(gain_automation),
-        NodeKind::BiquadFilter { .. } | NodeKind::Delay { .. } | NodeKind::Destination => None,
+        NodeKind::BiquadFilter { .. }
+        | NodeKind::Delay { .. }
+        | NodeKind::BufferSource { .. }
+        | NodeKind::Destination => None,
     }
 }
 
@@ -1390,6 +1753,77 @@ pub const JAWNOS_WEB_AUDIO_SHIM_JS: &str = r#"
           };
           return node;
         },
+        createBuffer: function (channels, length, sampleRate) {
+          var channelCount = Number(channels) || 1;
+          var frameCount = Number(length) || 1;
+          var rate = Number(sampleRate) || 44100;
+          var id = Number(__jawn_audio_create_buffer(channelCount, frameCount, rate));
+          var buffer = {
+            _id: id,
+            numberOfChannels: channelCount,
+            length: frameCount,
+            sampleRate: rate,
+            duration: frameCount / rate,
+            _channels: [],
+            getChannelData: function (channel) {
+              var index = Number(channel) || 0;
+              if (!this._channels[index]) {
+                var values = [];
+                for (var i = 0; i < frameCount; i++) { values.push(0); }
+                this._channels[index] = values;
+              }
+              return this._channels[index];
+            },
+            setChannelData: function (channel, data) {
+              var index = Number(channel) || 0;
+              var values = [];
+              for (var i = 0; i < data.length; i++) { values.push(Number(data[i])); }
+              this._channels[index] = values;
+              var parts = [];
+              for (var j = 0; j < values.length; j++) { parts.push(String(values[j])); }
+              return !!__jawn_audio_write_channel(id, index, 0, parts.join(","));
+            }
+          };
+          return buffer;
+        },
+        createBufferSource: function () {
+          var node = makeNode(__jawn_audio_create_buffer_source(), "buffersource");
+          node.buffer = null;
+          node._loop = false;
+          node.playbackRate = {
+            value: 1,
+            setValueAtTime: function (value) {
+              if (__jawn_audio_buffer_source_rate(node.id, Number(value))) {
+                this.value = Number(value);
+              }
+            }
+          };
+          node.setBuffer = function (buffer) {
+            var bufferId = buffer && buffer._id !== undefined ? buffer._id : Number(buffer);
+            if (__jawn_audio_buffer_source_set_buffer(node.id, bufferId)) {
+              this.buffer = buffer;
+              return true;
+            }
+            return false;
+          };
+          Object.defineProperty(node, "loop", {
+            get: function () { return node._loop; },
+            set: function (value) {
+              if (__jawn_audio_buffer_source_loop(node.id, !!value)) {
+                node._loop = !!value;
+              }
+            }
+          });
+          node.start = function (when, offset) {
+            if (offset !== undefined && offset !== null) {
+              if (!__jawn_audio_buffer_source_offset(node.id, Number(offset) || 0)) {
+                return false;
+              }
+            }
+            return __jawn_audio_start(node.id);
+          };
+          return node;
+        },
         render: function (frames) {
           return JSON.parse(String(__jawn_audio_render(Number(frames) || 0)));
         },
@@ -1408,6 +1842,35 @@ pub const JAWNOS_WEB_AUDIO_SHIM_JS: &str = r#"
 fn samples_json(samples: &[f32]) -> String {
     let text: Vec<String> = samples.iter().map(|sample| format!("{sample:.6}")).collect();
     format!("[{}]", text.join(","))
+}
+
+fn parse_sample_list(text: &str) -> Result<Vec<f32>, JsError> {
+    let mut samples = Vec::new();
+    for part in text.split(|ch: char| ch == ',' || ch.is_whitespace()) {
+        let part = part.trim();
+        if part.is_empty() {
+            continue;
+        }
+        let value: f32 = part
+            .parse()
+            .map_err(|_| JsError::new(format!("bad audio sample {part:?}")))?;
+        if !value.is_finite() {
+            return Err(JsError::new("audio sample must be finite"));
+        }
+        samples.push(value);
+        if samples.len() > MAX_AUDIO_BUFFER_FRAMES * 8 {
+            return Err(JsError::new("audio sample list is too long"));
+        }
+    }
+    Ok(samples)
+}
+
+fn u32_arg(value: Option<&JsValue>, what: &str) -> Result<u32, JsError> {
+    let number = value
+        .and_then(JsValue::as_f64)
+        .filter(|number| *number >= 0.0 && *number <= u32::MAX as f64)
+        .ok_or_else(|| JsError::new(format!("{what} must be a non-negative number")))?;
+    Ok(number as u32)
 }
 
 fn id_arg(value: Option<&JsValue>) -> Result<u32, JsError> {
@@ -1835,6 +2298,147 @@ mod tests {
         );
         assert_eq!(context.filter_type(filter as u32), Some(FilterKind::Highpass));
         assert_eq!(context.delay_time(delay as u32), Some(0.25));
+    }
+
+    #[test]
+    fn audio_buffer_source_plays_offset_loop_and_rate() {
+        let context = AudioContext::new(1000);
+        let destination = context.destination();
+        let buffer = context.create_buffer(1, 4, 1000).unwrap();
+        assert!(context.write_buffer(buffer, 0, &[0.0, 1.0, 0.5, -0.5]));
+        let source = context.create_buffer_source();
+        assert!(context.set_buffer_source_buffer(source, buffer));
+        context.connect(source, destination).unwrap();
+        assert!(context.start(source));
+        assert_close(&context.render(6), &[0.0, 1.0, 0.5, -0.5, 0.0, 0.0]);
+
+        assert!(context.set_buffer_source_loop(source, true));
+        assert!(context.start(source));
+        assert_close(&context.render(6), &[0.0, 1.0, 0.5, -0.5, 0.0, 1.0]);
+
+        assert!(context.start_buffer_source(source, 0.002));
+        assert_close(&context.render(4), &[0.5, -0.5, 0.0, 1.0]);
+
+        assert!(context.set_buffer_source_playback_rate(source, 0.5));
+        assert!(context.start_buffer_source(source, 0.0));
+        assert_close(&context.render(6), &[0.0, 0.5, 1.0, 0.75, 0.5, 0.0]);
+
+        assert!(!context.set_buffer_source_buffer(source, 999));
+        assert!(!context.set_buffer_source_offset(source, -1.0));
+        assert!(!context.set_buffer_source_playback_rate(source, -1.0));
+        assert!(!context.write_buffer(buffer, 3, &[0.0, 0.0]));
+        assert!(context.create_buffer(0, 4, 1000).is_err());
+        assert!(context.create_buffer(1, 0, 1000).is_err());
+        assert!(context.create_buffer(1, 4, 0).is_err());
+        assert!(context.create_oscillator() > 0);
+        assert!(context
+            .connect(context.create_oscillator(), source)
+            .is_err());
+
+        let stereo = AudioContext::new(1000);
+        let buffer = stereo.create_buffer(2, 2, 1000).unwrap();
+        assert!(stereo.write_buffer_channel(buffer, 0, 0, &[1.0, -1.0]));
+        assert!(stereo.write_buffer_channel(buffer, 1, 0, &[0.5, -0.5]));
+        assert!(!stereo.write_buffer_channel(buffer, 2, 0, &[0.0]));
+        assert!(!stereo.write_buffer_channel(buffer, 0, 1, &[0.0, 0.0]));
+        let source = stereo.create_buffer_source();
+        assert!(stereo.set_buffer_source_buffer(source, buffer));
+        stereo
+            .connect(source, stereo.destination())
+            .unwrap();
+        assert!(stereo.start(source));
+        assert_close(&stereo.render(2), &[0.75, -0.75]);
+    }
+
+    #[test]
+    fn audio_buffer_source_host_functions_cross_the_seam() {
+        let context = AudioContext::new(1000);
+        let mut runtime = RecordingRuntime::new();
+        context.install_host_functions(&mut runtime).unwrap();
+        let shim = runtime
+            .evals
+            .iter()
+            .find(|script| script.contains("createBufferSource"))
+            .expect("the buffer source shim is installed");
+        assert!(shim.contains("createBuffer"));
+        let buffer = runtime
+            .call_global(
+                "__jawn_audio_create_buffer",
+                &[1.0.into(), 4.0.into(), 1000.0.into()],
+            )
+            .unwrap()
+            .as_f64()
+            .unwrap();
+        assert_eq!(
+            runtime
+                .call_global(
+                    "__jawn_audio_write_buffer",
+                    &[buffer.into(), 0.0.into(), "0,1,0.5,-0.5".into()],
+                )
+                .unwrap(),
+            JsValue::Bool(true)
+        );
+        let info = runtime
+            .call_global("__jawn_audio_buffer_info", &[buffer.into()])
+            .unwrap();
+        assert!(info.as_str().unwrap().contains("\"frames\":4"));
+        let source = runtime
+            .call_global("__jawn_audio_create_buffer_source", &[])
+            .unwrap()
+            .as_f64()
+            .unwrap();
+        assert_eq!(
+            runtime
+                .call_global(
+                    "__jawn_audio_buffer_source_set_buffer",
+                    &[source.into(), buffer.into()],
+                )
+                .unwrap(),
+            JsValue::Bool(true)
+        );
+        let destination = runtime
+            .call_global("__jawn_audio_destination", &[])
+            .unwrap();
+        runtime
+            .call_global("__jawn_audio_connect", &[source.into(), destination])
+            .unwrap();
+        runtime
+            .call_global("__jawn_audio_start", &[source.into()])
+            .unwrap();
+        let rendered = runtime
+            .call_global("__jawn_audio_render", &[4.0.into()])
+            .unwrap();
+        assert_eq!(
+            rendered.as_str().unwrap(),
+            "[0.000000,1.000000,0.500000,-0.500000]"
+        );
+        assert_eq!(
+            runtime
+                .call_global(
+                    "__jawn_audio_buffer_source_loop",
+                    &[source.into(), true.into()],
+                )
+                .unwrap(),
+            JsValue::Bool(true)
+        );
+        assert_eq!(
+            runtime
+                .call_global(
+                    "__jawn_audio_buffer_source_rate",
+                    &[source.into(), 0.5.into()],
+                )
+                .unwrap(),
+            JsValue::Bool(true)
+        );
+        assert_eq!(
+            runtime
+                .call_global(
+                    "__jawn_audio_buffer_source_offset",
+                    &[source.into(), 0.002.into()],
+                )
+                .unwrap(),
+            JsValue::Bool(true)
+        );
     }
 
     #[test]

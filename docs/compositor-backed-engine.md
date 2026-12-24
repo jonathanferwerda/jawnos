@@ -3673,3 +3673,55 @@ compiled for Android.
   `canvas_stroke_text_and_ellipse_draw_outlines_and_ovals`,
   `canvas_stroke_text_and_ellipse_host_functions_cross_the_seam` and
   `t/2150-jawn-web-five-slices-5.t`.
+### A7 second five slices landed 2026-12-24
+
+- **A7 WebGL textures landed 2026-12-24:** `src/webgl.rs` adds texture
+  objects (`create_texture`, `delete_texture`, `active_texture`,
+  `bind_texture`, `tex_image_2d`, `tex_image_data_url` through
+  `image_decode`, `tex_parameteri` for NEAREST/LINEAR and
+  CLAMP_TO_EDGE/REPEAT, `uniform1i` sampler units) and samples textures in the
+  software triangle rasterizer from the UV attribute, tinted by the vertex or
+  constant colour; `__jawn_webgl_*` host functions and the
+  `WebGlContext` shim (`createTexture`, `bindTexture`, `texImage2D`,
+  `texParameteri`, `uniform1i`) expose them. Tests:
+  `webgl_textures_upload_sample_filter_wrap_and_tint`,
+  `webgl_texture_host_functions_cross_the_seam` and
+  `t/2151-jawn-web-a7-slices-2.t`.
+- **A7 GIF first-frame decode landed 2026-12-24:** `src/image_decode.rs`
+  adds `ImageFormat::Gif`/`decode_gif` for GIF87a/89a: logical screen and
+  global/local colour tables, Graphic Control Extension transparency, image
+  descriptor with optional interlacing, LZW decoding with clear/end codes and
+  sub-block reassembly; the first frame composites into `ImageData` and
+  `data:image/gif;base64,...` URLs decode. Tests:
+  `gif_decodes_palette_transparency_and_interlace`,
+  `gif_rejects_missing_palette_and_truncated_frames` and
+  `t/2151-jawn-web-a7-slices-2.t`.
+- **A7 WebAudio buffer source landed 2026-12-24:** `src/audio.rs` adds
+  `AudioBuffer`/`create_buffer`/`write_buffer`/`write_buffer_channel`,
+  `create_buffer_source` with per-buffer sample playback (offset, loop,
+  playback rate, linear interpolation, deferred start frame) and host/shim
+  `createBuffer`/`createBufferSource` (`getChannelData`, `setChannelData`,
+  `start(when, offset)`). Tests:
+  `audio_buffer_source_plays_offset_loop_and_rate`,
+  `audio_buffer_source_host_functions_cross_the_seam` and
+  `t/2151-jawn-web-a7-slices-2.t`.
+- **A7 RTC ICE pairing and stats landed 2026-12-24:** `src/rtc.rs` adds
+  local candidate recording, protocol/component candidate pairing with
+  priority ordering, `select_candidate_pair`, `restart_ice`,
+  `record_round_trip`, channel message/byte counters and `RtcStats`;
+  host functions `__jawn_rtc_add_local_candidate`/`candidate_pairs`/
+  `select_pair`/`restart_ice`/`record_rtt`/`stats` and shim `getStats`,
+  `addLocalIceCandidate`, `selectCandidatePair`, `restartIce` expose them.
+  Tests: `rtc_ice_candidates_pair_by_protocol_and_component`,
+  `rtc_stats_track_messages_channels_and_round_trip`,
+  `rtc_stats_and_pair_host_functions_cross_the_seam` and
+  `t/2151-jawn-web-a7-slices-2.t`.
+- **A7 media decode probe and video frames landed 2026-12-24:** `src/media.rs`
+  adds the `MediaDecoder` seam with `SeamMediaDecoder`, `MediaProbe`/
+  `MediaTrackInfo`/`DecodedTrackKind` container and track facts,
+  `MediaFrame` deterministic RGBA video frames (`video_frame`,
+  `video_frame_now`, `MAX_MEDIA_FRAME_PIXELS`) and host/shim `probe()`/
+  `getVideoFrame()`/`videoWidth`/`videoHeight`. Tests:
+  `media_probe_and_video_frame_seam`,
+  `media_probe_and_frame_host_functions_cross_the_seam` and
+  `t/2151-jawn-web-a7-slices-2.t`.

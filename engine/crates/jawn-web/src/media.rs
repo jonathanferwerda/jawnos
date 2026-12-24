@@ -210,6 +210,174 @@ pub struct TextTrack {
     pub cues: Vec<TextTrackCue>,
 }
 
+/// Kind of track reported by a media probe.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DecodedTrackKind {
+    Audio,
+    Video,
+}
+
+impl DecodedTrackKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            DecodedTrackKind::Audio => "audio",
+            DecodedTrackKind::Video => "video",
+        }
+    }
+}
+
+/// One track discovered by a media decoder probe.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MediaTrackInfo {
+    pub id: u32,
+    pub kind: DecodedTrackKind,
+    pub codec: String,
+    pub width: Option<u32>,
+    pub height: Option<u32>,
+    pub sample_rate: Option<u32>,
+    pub channels: Option<u16>,
+}
+
+/// Container and track facts returned by a media decoder probe.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MediaProbe {
+    pub container: String,
+    pub duration_ms: u64,
+    pub tracks: Vec<MediaTrackInfo>,
+}
+
+/// One decoded RGBA video frame handed over the `jawn-video` seam.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MediaFrame {
+    pub width: u32,
+    pub height: u32,
+    pub time_ms: u64,
+    /// Row-major RGBA bytes (`width * height * 4`).
+    pub pixels: Vec<u8>,
+}
+
+/// Cap on a decoded video frame buffer.
+pub const MAX_MEDIA_FRAME_PIXELS: usize = 2_000_000;
+
+/// Host seam for native media probing and video frame decoding.
+pub trait MediaDecoder {
+    fn probe(
+        &self,
+        src: &str,
+        kind: MediaKind,
+        duration_ms: u64,
+    ) -> Result<MediaProbe, MediaError>;
+
+    fn frame(
+        &self,
+        src: &str,
+        time_ms: u64,
+        width: u32,
+        height: u32,
+    ) -> Result<MediaFrame, MediaError>;
+}
+
+/// The built-in seam decoder: container/codec facts from the URL and a
+/// deterministic RGBA frame pattern until `jawn-video` replaces it.
+pub struct SeamMediaDecoder;
+
+impl SeamMediaDecoder {
+    fn container(src: &str) -> &'static str {
+        let path = src.split(['?', '#']).next().unwrap_or(src);
+        let extension = path
+            .rsplit_once('.')
+            .map(|(_, extension)| extension.to_ascii_lowercase());
+        match extension.as_deref() {
+            Some("mp4") | Some("m4v") | Some("mov") => "mp4",
+            Some("webm") | Some("mkv") => "webm",
+            Some("mp3") => "mp3",
+            Some("wav") => "wav",
+            Some("ogg") | Some("oga") | Some("ogv") => "ogg",
+            Some("m4a") => "m4a",
+            _ => "unknown",
+        }
+    }
+}
+
+impl MediaDecoder for SeamMediaDecoder {
+    fn probe(
+        &self,
+        src: &str,
+        kind: MediaKind,
+        duration_ms: u64,
+    ) -> Result<MediaProbe, MediaError> {
+        let container = Self::container(src).to_string();
+        let (video_codec, audio_codec) = match container.as_str() {
+            "mp4" | "m4a" => ("avc1", "mp4a"),
+            "webm" => ("vp9", "opus"),
+            "ogg" => ("theora", "vorbis"),
+            "mp3" => ("", "mp3"),
+            "wav" => ("", "pcm"),
+            _ => ("", ""),
+        };
+        let mut tracks = Vec::new();
+        if kind == MediaKind::Video {
+            tracks.push(MediaTrackInfo {
+                id: 1,
+                kind: DecodedTrackKind::Video,
+                codec: video_codec.to_string(),
+                width: Some(640),
+                height: Some(480),
+                sample_rate: None,
+                channels: None,
+            });
+        }
+        tracks.push(MediaTrackInfo {
+            id: if kind == MediaKind::Video { 2 } else { 1 },
+            kind: DecodedTrackKind::Audio,
+            codec: audio_codec.to_string(),
+            width: None,
+            height: None,
+            sample_rate: Some(48_000),
+            channels: Some(2),
+        });
+        Ok(MediaProbe {
+            container,
+            duration_ms,
+            tracks,
+        })
+    }
+
+    fn frame(
+        &self,
+        _src: &str,
+        time_ms: u64,
+        width: u32,
+        height: u32,
+    ) -> Result<MediaFrame, MediaError> {
+        if width == 0 || height == 0 {
+            return Err(MediaError::Failed(
+                "video frame dimensions must be positive".to_string(),
+            ));
+        }
+        if (width as usize).saturating_mul(height as usize) > MAX_MEDIA_FRAME_PIXELS {
+            return Err(MediaError::Failed(format!(
+                "video frame {width}x{height} exceeds the {MAX_MEDIA_FRAME_PIXELS}-pixel cap"
+            )));
+        }
+        let mut pixels = Vec::with_capacity(width as usize * height as usize * 4);
+        for y in 0..height {
+            for x in 0..width {
+                let r = (x * 255 / width) as u8;
+                let g = (y * 255 / height) as u8;
+                let b = ((time_ms / 10 + x as u64 + y as u64) & 0xff) as u8;
+                pixels.extend_from_slice(&[r, g, b, 255]);
+            }
+        }
+        Ok(MediaFrame {
+            width,
+            height,
+            time_ms,
+            pixels,
+        })
+    }
+}
+
 /// One `<audio>`/`<video>` element's playback state.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MediaElement {
@@ -445,6 +613,67 @@ impl MediaElement {
         out
     }
 
+    /// Probe the loaded source's container and tracks.
+    pub fn probe(&self) -> Result<MediaProbe, MediaError> {
+        self.probe_with(&SeamMediaDecoder)
+    }
+
+    pub fn probe_with(&self, decoder: &dyn MediaDecoder) -> Result<MediaProbe, MediaError> {
+        match self.state {
+            MediaState::Empty => return Err(MediaError::NotLoaded),
+            MediaState::Error => {
+                return Err(MediaError::Failed(
+                    self.error
+                        .clone()
+                        .unwrap_or_else(|| "media error".to_string()),
+                ))
+            }
+            MediaState::Loading | MediaState::Ready => {}
+        }
+        decoder.probe(&self.src, self.kind, self.duration_ms)
+    }
+
+    /// Decode a video frame at `time_ms` through the seam decoder.
+    pub fn video_frame(
+        &self,
+        width: u32,
+        height: u32,
+        time_ms: u64,
+    ) -> Result<MediaFrame, MediaError> {
+        self.video_frame_with(&SeamMediaDecoder, width, height, time_ms)
+    }
+
+    pub fn video_frame_with(
+        &self,
+        decoder: &dyn MediaDecoder,
+        width: u32,
+        height: u32,
+        time_ms: u64,
+    ) -> Result<MediaFrame, MediaError> {
+        match self.state {
+            MediaState::Empty => return Err(MediaError::NotLoaded),
+            MediaState::Error => {
+                return Err(MediaError::Failed(
+                    self.error
+                        .clone()
+                        .unwrap_or_else(|| "media error".to_string()),
+                ))
+            }
+            MediaState::Loading | MediaState::Ready => {}
+        }
+        if self.kind != MediaKind::Video {
+            return Err(MediaError::Failed(
+                "audio element has no video frame".to_string(),
+            ));
+        }
+        decoder.frame(&self.src, time_ms, width, height)
+    }
+
+    /// Decode a video frame at the element's current playback time.
+    pub fn video_frame_now(&self, width: u32, height: u32) -> Result<MediaFrame, MediaError> {
+        self.video_frame(width, height, self.current_time_ms)
+    }
+
     /// The frame this element would hand to the media device sink.
     pub fn sink_frame(&self, element_id: u32) -> SinkFrame {
         SinkFrame {
@@ -619,6 +848,50 @@ impl MediaHub {
 
     pub fn text_tracks(&self, id: u32) -> Result<Vec<TextTrack>, MediaError> {
         self.with_element(id, |element| element.text_tracks.clone())
+    }
+
+    pub fn probe(&self, id: u32) -> Result<MediaProbe, MediaError> {
+        self.with_element(id, |element| element.probe())?
+    }
+
+    pub fn probe_with(
+        &self,
+        id: u32,
+        decoder: &dyn MediaDecoder,
+    ) -> Result<MediaProbe, MediaError> {
+        self.with_element(id, |element| element.probe_with(decoder))?
+    }
+
+    pub fn video_frame(
+        &self,
+        id: u32,
+        width: u32,
+        height: u32,
+        time_ms: u64,
+    ) -> Result<MediaFrame, MediaError> {
+        self.with_element(id, |element| element.video_frame(width, height, time_ms))?
+    }
+
+    pub fn video_frame_with(
+        &self,
+        id: u32,
+        decoder: &dyn MediaDecoder,
+        width: u32,
+        height: u32,
+        time_ms: u64,
+    ) -> Result<MediaFrame, MediaError> {
+        self.with_element(id, |element| {
+            element.video_frame_with(decoder, width, height, time_ms)
+        })?
+    }
+
+    pub fn video_frame_now(
+        &self,
+        id: u32,
+        width: u32,
+        height: u32,
+    ) -> Result<MediaFrame, MediaError> {
+        self.with_element(id, |element| element.video_frame_now(width, height))?
     }
 
     /// Hand one element's current frame to the host media device sink.
@@ -912,6 +1185,39 @@ impl MediaHub {
                 Ok(JsValue::String(tracks_json(&tracks)))
             }),
         )?;
+        let hub = self.clone();
+        runtime.define_host_function(
+            "__jawn_media_probe",
+            Box::new(move |args| {
+                let id = id_arg(args.first())?;
+                let probe = hub
+                    .probe(id)
+                    .map_err(|error| JsError::new(error.to_string()))?;
+                Ok(JsValue::String(probe_json(&probe)))
+            }),
+        )?;
+        let hub = self.clone();
+        runtime.define_host_function(
+            "__jawn_media_video_frame",
+            Box::new(move |args| {
+                let id = id_arg(args.first())?;
+                let width = u32_arg(args.get(1), "video frame width")?;
+                let height = u32_arg(args.get(2), "video frame height")?;
+                let time_ms = args
+                    .get(3)
+                    .and_then(JsValue::as_f64)
+                    .filter(|value| *value >= 0.0)
+                    .unwrap_or(0.0) as u64;
+                let frame = hub
+                    .video_frame(id, width, height, time_ms)
+                    .map_err(|error| JsError::new(error.to_string()))?;
+                let data = crate::pins::base64_encode(&frame.pixels);
+                Ok(JsValue::String(format!(
+                    "{{\"id\":{},\"width\":{},\"height\":{},\"time\":{},\"data\":\"{}\"}}",
+                    id, frame.width, frame.height, frame.time_ms, data
+                )))
+            }),
+        )?;
         runtime.eval(JAWNOS_MEDIA_SHIM_JS)?;
         Ok(())
     }
@@ -1082,6 +1388,37 @@ pub const JAWNOS_MEDIA_SHIM_JS: &str = r#"
           this._id, 0, Number(timeMs) || 0
         )));
       };
+      element.probe = function () {
+        return JSON.parse(String(__jawn_media_probe(this._id)));
+      };
+      element.getVideoFrame = function (width, height, timeMs) {
+        var time = timeMs === undefined || timeMs === null
+          ? Math.round(this.property().currentTime)
+          : Math.round(Number(timeMs) || 0);
+        return JSON.parse(String(__jawn_media_video_frame(
+          this._id, Number(width) || 1, Number(height) || 1, time
+        )));
+      };
+      if (label === "video") {
+        Object.defineProperty(element, "videoWidth", {
+          get: function () {
+            var info = this.probe();
+            for (var i = 0; i < info.tracks.length; i++) {
+              if (info.tracks[i].kind === "video") { return Number(info.tracks[i].width) || 0; }
+            }
+            return 0;
+          }
+        });
+        Object.defineProperty(element, "videoHeight", {
+          get: function () {
+            var info = this.probe();
+            for (var i = 0; i < info.tracks.length; i++) {
+              if (info.tracks[i].kind === "video") { return Number(info.tracks[i].height) || 0; }
+            }
+            return 0;
+          }
+        });
+      }
       return element;
     }
   };
@@ -1167,6 +1504,33 @@ fn tracks_json(tracks: &[TextTrack]) -> String {
     out
 }
 
+fn probe_json(probe: &MediaProbe) -> String {
+    let mut tracks = String::from("[");
+    for (index, track) in probe.tracks.iter().enumerate() {
+        if index > 0 {
+            tracks.push(',');
+        }
+        tracks.push_str(&format!(
+            "{{\"id\":{},\"kind\":\"{}\",\"codec\":{},\"width\":{},\"height\":{},\
+             \"sampleRate\":{},\"channels\":{}}}",
+            track.id,
+            track.kind.as_str(),
+            json_quote(&track.codec),
+            track.width.map(|v| v.to_string()).unwrap_or_else(|| "null".to_string()),
+            track.height.map(|v| v.to_string()).unwrap_or_else(|| "null".to_string()),
+            track.sample_rate.map(|v| v.to_string()).unwrap_or_else(|| "null".to_string()),
+            track.channels.map(|v| v.to_string()).unwrap_or_else(|| "null".to_string())
+        ));
+    }
+    tracks.push(']');
+    format!(
+        "{{\"container\":{},\"duration\":{},\"tracks\":{}}}",
+        json_quote(&probe.container),
+        probe.duration_ms,
+        tracks
+    )
+}
+
 fn frame_json(frame: &SinkFrame) -> String {
     let kind = match frame.kind {
         MediaKind::Audio => "\"audio\"",
@@ -1194,6 +1558,14 @@ fn id_arg(value: Option<&JsValue>) -> Result<u32, JsError> {
         .and_then(JsValue::as_f64)
         .filter(|number| *number >= 0.0 && *number <= u32::MAX as f64)
         .ok_or_else(|| JsError::new("media id must be a non-negative number"))?;
+    Ok(number as u32)
+}
+
+fn u32_arg(value: Option<&JsValue>, what: &str) -> Result<u32, JsError> {
+    let number = value
+        .and_then(JsValue::as_f64)
+        .filter(|number| *number >= 0.0 && *number <= u32::MAX as f64)
+        .ok_or_else(|| JsError::new(format!("{what} must be a non-negative number")))?;
     Ok(number as u32)
 }
 
@@ -1547,6 +1919,121 @@ mod tests {
         assert!(tracks.contains("\"mode\":\"disabled\""), "{tracks}");
         assert!(runtime
             .call_global("__jawn_media_add_track", &[id.into(), "bogus".into(), "".into(), "".into()])
+            .is_err());
+    }
+
+    #[test]
+    fn media_probe_and_video_frame_seam() {
+        let hub = MediaHub::new();
+        let video = hub.create(MediaKind::Video);
+        assert!(matches!(hub.probe(video), Err(MediaError::NotLoaded)));
+        assert!(matches!(
+            hub.video_frame_now(video, 2, 2),
+            Err(MediaError::NotLoaded)
+        ));
+        hub.load(video, "/clip.mp4", 5000).unwrap();
+        let probe = hub.probe(video).unwrap();
+        assert_eq!(probe.container, "mp4");
+        assert_eq!(probe.duration_ms, 5000);
+        assert_eq!(probe.tracks.len(), 2);
+        assert_eq!(probe.tracks[0].kind, DecodedTrackKind::Video);
+        assert_eq!(probe.tracks[0].codec, "avc1");
+        assert_eq!(probe.tracks[0].width, Some(640));
+        assert_eq!(probe.tracks[0].height, Some(480));
+        assert_eq!(probe.tracks[1].kind, DecodedTrackKind::Audio);
+        assert_eq!(probe.tracks[1].sample_rate, Some(48_000));
+        assert_eq!(probe.tracks[1].channels, Some(2));
+
+        let frame = hub.video_frame(video, 2, 2, 0).unwrap();
+        assert_eq!((frame.width, frame.height), (2, 2));
+        assert_eq!(frame.time_ms, 0);
+        assert_eq!(frame.pixels.len(), 16);
+        assert_eq!(&frame.pixels[0..4], &[0, 0, 0, 255]);
+        assert_eq!(&frame.pixels[4..8], &[127, 0, 1, 255]);
+        assert_eq!(frame, hub.video_frame(video, 2, 2, 0).unwrap());
+        let later = hub.video_frame(video, 2, 2, 100).unwrap();
+        assert_ne!(frame.pixels, later.pixels);
+
+        hub.play(video).unwrap();
+        hub.advance(video, 1500).unwrap();
+        let now = hub.video_frame_now(video, 2, 2).unwrap();
+        assert_eq!(now.time_ms, 1500);
+
+        assert!(matches!(
+            hub.video_frame(video, 0, 2, 0),
+            Err(MediaError::Failed(_))
+        ));
+        assert!(matches!(
+            hub.video_frame(video, 2000, 2000, 0),
+            Err(MediaError::Failed(_))
+        ));
+
+        let audio = hub.create(MediaKind::Audio);
+        hub.load(audio, "/song.mp3", 1000).unwrap();
+        let audio_probe = hub.probe(audio).unwrap();
+        assert_eq!(audio_probe.container, "mp3");
+        assert_eq!(audio_probe.tracks.len(), 1);
+        assert_eq!(audio_probe.tracks[0].kind, DecodedTrackKind::Audio);
+        assert!(matches!(
+            hub.video_frame(audio, 2, 2, 0),
+            Err(MediaError::Failed(_))
+        ));
+
+        let webm = hub.create(MediaKind::Video);
+        hub.load(webm, "/cam.webm?token=1", 2000).unwrap();
+        let probe = hub.probe(webm).unwrap();
+        assert_eq!(probe.container, "webm");
+        assert_eq!(probe.tracks[0].codec, "vp9");
+        assert_eq!(probe.tracks[1].codec, "opus");
+    }
+
+    #[test]
+    fn media_probe_and_frame_host_functions_cross_the_seam() {
+        let hub = MediaHub::new();
+        let mut runtime = RecordingRuntime::new();
+        hub.install_host_functions(&mut runtime).unwrap();
+        let shim = runtime
+            .evals
+            .iter()
+            .find(|script| script.contains("getVideoFrame"))
+            .expect("the probe/frame shim is installed");
+        assert!(shim.contains("videoWidth"));
+        let id = runtime
+            .call_global("__jawn_media_create", &["video".into()])
+            .unwrap()
+            .as_f64()
+            .unwrap();
+        runtime
+            .call_global(
+                "__jawn_media_load",
+                &[id.into(), "/clip.mp4".into(), 5000.0.into()],
+            )
+            .unwrap();
+        let probe = runtime
+            .call_global("__jawn_media_probe", &[id.into()])
+            .unwrap();
+        let probe = probe.as_str().unwrap();
+        assert!(probe.contains("\"container\":\"mp4\""), "{probe}");
+        assert!(probe.contains("\"kind\":\"video\""), "{probe}");
+        assert!(probe.contains("\"codec\":\"avc1\""), "{probe}");
+        let frame = runtime
+            .call_global(
+                "__jawn_media_video_frame",
+                &[id.into(), 2.0.into(), 2.0.into(), 100.0.into()],
+            )
+            .unwrap();
+        let frame = frame.as_str().unwrap();
+        assert!(frame.contains("\"width\":2"), "{frame}");
+        assert!(frame.contains("\"time\":100"), "{frame}");
+        let expected = crate::pins::base64_encode(
+            &hub.video_frame(id as u32, 2, 2, 100).unwrap().pixels,
+        );
+        assert!(frame.contains(&format!("\"data\":\"{expected}\"")), "{frame}");
+        assert!(runtime
+            .call_global(
+                "__jawn_media_video_frame",
+                &[id.into(), 2000.0.into(), 2000.0.into(), 0.0.into()],
+            )
             .is_err());
     }
 

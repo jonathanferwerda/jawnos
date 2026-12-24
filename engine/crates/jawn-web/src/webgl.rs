@@ -28,12 +28,24 @@ pub const GL_FRAGMENT_SHADER: u32 = 0x8b30;
 pub const GL_COMPILE_STATUS: u32 = 0x8b81;
 pub const GL_LINK_STATUS: u32 = 0x8b82;
 pub const GL_ARRAY_BUFFER: u32 = 0x8892;
+pub const GL_TEXTURE_2D: u32 = 0x0de1;
+pub const GL_TEXTURE0: u32 = 0x84c0;
+pub const GL_RGBA: u32 = 0x1908;
+pub const GL_NEAREST: u32 = 0x2600;
+pub const GL_LINEAR: u32 = 0x2601;
+pub const GL_CLAMP_TO_EDGE: u32 = 0x812f;
+pub const GL_REPEAT: u32 = 0x2901;
+pub const GL_TEXTURE_MIN_FILTER: u32 = 0x2801;
+pub const GL_TEXTURE_MAG_FILTER: u32 = 0x2800;
+pub const GL_TEXTURE_WRAP_S: u32 = 0x2802;
+pub const GL_TEXTURE_WRAP_T: u32 = 0x2803;
 pub const GL_DEPTH_TEST: u32 = 0x0b71;
 pub const GL_BLEND: u32 = 0x0be2;
 pub const GL_CULL_FACE: u32 = 0x0b44;
 pub const MAX_WEBGL_BUFFER_FLOATS: usize = 65_536;
 pub const MAX_WEBGL_DRAW_VERTICES: usize = 16_384;
 pub const MAX_WEBGL_DIMENSION: u32 = 4096;
+pub const MAX_WEBGL_TEXTURE_PIXELS: usize = 4_000_000;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum WebGlError {
@@ -41,6 +53,7 @@ pub enum WebGlError {
     UnknownShader(u32),
     UnknownProgram(u32),
     UnknownBuffer(u32),
+    UnknownTexture(u32),
     Invalid(String),
 }
 
@@ -51,6 +64,7 @@ impl fmt::Display for WebGlError {
             WebGlError::UnknownShader(id) => write!(f, "unknown WebGL shader {id}"),
             WebGlError::UnknownProgram(id) => write!(f, "unknown WebGL program {id}"),
             WebGlError::UnknownBuffer(id) => write!(f, "unknown WebGL buffer {id}"),
+            WebGlError::UnknownTexture(id) => write!(f, "unknown WebGL texture {id}"),
             WebGlError::Invalid(reason) => write!(f, "invalid WebGL call: {reason}"),
         }
     }
@@ -101,10 +115,97 @@ impl Default for VertexAttrib {
 }
 
 #[derive(Clone, Debug, PartialEq)]
+struct Texture {
+    width: u32,
+    height: u32,
+    pixels: Vec<Color>,
+    min_filter: u32,
+    mag_filter: u32,
+    wrap_s: u32,
+    wrap_t: u32,
+}
+
+impl Texture {
+    fn new() -> Texture {
+        Texture {
+            width: 0,
+            height: 0,
+            pixels: Vec::new(),
+            min_filter: GL_LINEAR,
+            mag_filter: GL_LINEAR,
+            wrap_s: GL_CLAMP_TO_EDGE,
+            wrap_t: GL_CLAMP_TO_EDGE,
+        }
+    }
+
+    fn texel(&self, x: i32, y: i32) -> Color {
+        if self.width == 0 || self.height == 0 {
+            return Color::TRANSPARENT;
+        }
+        if self.wrap_s == GL_REPEAT {
+            let x = x.rem_euclid(self.width as i32);
+            let y = y.rem_euclid(self.height as i32);
+            return self
+                .pixels
+                .get(y as usize * self.width as usize + x as usize)
+                .copied()
+                .unwrap_or(Color::TRANSPARENT);
+        }
+        let x = x.clamp(0, self.width as i32 - 1) as usize;
+        let y = y.clamp(0, self.height as i32 - 1) as usize;
+        self.pixels
+            .get(y * self.width as usize + x)
+            .copied()
+            .unwrap_or(Color::TRANSPARENT)
+    }
+
+    fn sample(&self, u: f64, v: f64, linear: bool) -> Color {
+        if self.width == 0 || self.height == 0 {
+            return Color::TRANSPARENT;
+        }
+        let wrap = |coord: f64, wrap_mode: u32, size: u32| -> f64 {
+            let value = if wrap_mode == GL_REPEAT {
+                coord.rem_euclid(1.0)
+            } else {
+                coord.clamp(0.0, 1.0)
+            };
+            value * size as f64
+        };
+        let x = wrap(u, self.wrap_s, self.width);
+        let y = wrap(v, self.wrap_t, self.height);
+        if !linear {
+            return self.texel(x.floor() as i32, y.floor() as i32);
+        }
+        let fx = x - 0.5;
+        let fy = y - 0.5;
+        let x0 = fx.floor() as i32;
+        let y0 = fy.floor() as i32;
+        let tx = fx - x0 as f64;
+        let ty = fy - y0 as f64;
+        let c00 = self.texel(x0, y0);
+        let c10 = self.texel(x0 + 1, y0);
+        let c01 = self.texel(x0, y0 + 1);
+        let c11 = self.texel(x0 + 1, y0 + 1);
+        let mix = |a: u8, b: u8, c: u8, d: u8| -> u8 {
+            let top = a as f64 * (1.0 - tx) + b as f64 * tx;
+            let bottom = c as f64 * (1.0 - tx) + d as f64 * tx;
+            (top * (1.0 - ty) + bottom * ty).round().clamp(0.0, 255.0) as u8
+        };
+        Color::rgba(
+            mix(c00.r, c10.r, c01.r, c11.r),
+            mix(c00.g, c10.g, c01.g, c11.g),
+            mix(c00.b, c10.b, c01.b, c11.b),
+            mix(c00.a, c10.a, c01.a, c11.a),
+        )
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
 struct Vertex {
     x: f64,
     y: f64,
     color: [f32; 4],
+    uv: Option<(f64, f64)>,
 }
 
 /// One software WebGL context backed by an RGBA canvas.
@@ -121,10 +222,15 @@ pub struct WebGlContext {
     next_shader: u32,
     next_program: u32,
     next_buffer: u32,
+    next_texture: u32,
     shaders: BTreeMap<u32, Shader>,
     programs: BTreeMap<u32, Program>,
     buffers: BTreeMap<u32, Buffer>,
+    textures: BTreeMap<u32, Texture>,
     bound_buffer: Option<u32>,
+    active_texture: u32,
+    bound_textures: BTreeMap<u32, Option<u32>>,
+    sampler_units: BTreeMap<(u32, u32), u32>,
     current_program: Option<u32>,
     uniforms: BTreeMap<(u32, u32), [f32; 4]>,
     attribs: BTreeMap<u32, VertexAttrib>,
@@ -149,10 +255,15 @@ impl WebGlContext {
             next_shader: 1,
             next_program: 1,
             next_buffer: 1,
+            next_texture: 1,
             shaders: BTreeMap::new(),
             programs: BTreeMap::new(),
             buffers: BTreeMap::new(),
+            textures: BTreeMap::new(),
             bound_buffer: None,
+            active_texture: GL_TEXTURE0,
+            bound_textures: BTreeMap::new(),
+            sampler_units: BTreeMap::new(),
             current_program: None,
             uniforms: BTreeMap::new(),
             attribs: BTreeMap::new(),
@@ -486,6 +597,165 @@ impl WebGlContext {
         Ok(())
     }
 
+    pub fn create_texture(&mut self) -> u32 {
+        let id = self.next_texture.max(1);
+        self.next_texture = id.wrapping_add(1).max(1);
+        self.textures.insert(id, Texture::new());
+        id
+    }
+
+    pub fn delete_texture(&mut self, texture: u32) -> bool {
+        if self.textures.remove(&texture).is_none() {
+            return false;
+        }
+        for bound in self.bound_textures.values_mut() {
+            if *bound == Some(texture) {
+                *bound = None;
+            }
+        }
+        true
+    }
+
+    pub fn active_texture(&mut self, unit: u32) {
+        if (GL_TEXTURE0..GL_TEXTURE0 + 32).contains(&unit) {
+            self.active_texture = unit;
+        }
+    }
+
+    pub fn active_texture_unit(&self) -> u32 {
+        self.active_texture
+    }
+
+    pub fn bind_texture(&mut self, texture: u32) -> Result<(), WebGlError> {
+        if texture != 0 && !self.textures.contains_key(&texture) {
+            return Err(WebGlError::UnknownTexture(texture));
+        }
+        self.bound_textures.insert(
+            self.active_texture,
+            if texture == 0 { None } else { Some(texture) },
+        );
+        Ok(())
+    }
+
+    pub fn bound_texture(&self) -> Option<u32> {
+        self.bound_textures
+            .get(&self.active_texture)
+            .copied()
+            .flatten()
+    }
+
+    pub fn tex_image_2d(
+        &mut self,
+        width: u32,
+        height: u32,
+        rgba: &[u8],
+    ) -> Result<(), WebGlError> {
+        let id = self
+            .bound_texture()
+            .ok_or_else(|| WebGlError::Invalid("no TEXTURE_2D is bound".to_string()))?;
+        if width == 0 || height == 0 || width > MAX_WEBGL_DIMENSION || height > MAX_WEBGL_DIMENSION {
+            return Err(WebGlError::Invalid(format!(
+                "texture dimensions {width}x{height} are out of range"
+            )));
+        }
+        if (width as usize).saturating_mul(height as usize) > MAX_WEBGL_TEXTURE_PIXELS {
+            return Err(WebGlError::Invalid(
+                "texture exceeds the pixel cap".to_string(),
+            ));
+        }
+        let expected = width as usize * height as usize * 4;
+        if rgba.len() != expected {
+            return Err(WebGlError::Invalid(format!(
+                "texture has {} byte(s), expected {expected}",
+                rgba.len()
+            )));
+        }
+        let pixels = rgba
+            .chunks_exact(4)
+            .map(|chunk| Color::rgba(chunk[0], chunk[1], chunk[2], chunk[3]))
+            .collect();
+        let texture = self
+            .textures
+            .get_mut(&id)
+            .ok_or(WebGlError::UnknownTexture(id))?;
+        texture.width = width;
+        texture.height = height;
+        texture.pixels = pixels;
+        Ok(())
+    }
+
+    pub fn tex_image_data_url(&mut self, url: &str) -> Result<(), WebGlError> {
+        let image = crate::image_decode::decode_data_url(url)
+            .map_err(WebGlError::Invalid)?;
+        let mut rgba = Vec::with_capacity(image.pixels.len() * 4);
+        for pixel in &image.pixels {
+            rgba.extend_from_slice(&[pixel.r, pixel.g, pixel.b, pixel.a]);
+        }
+        self.tex_image_2d(image.width, image.height, &rgba)
+    }
+
+    pub fn tex_parameteri(&mut self, pname: u32, param: u32) -> Result<(), WebGlError> {
+        let id = self
+            .bound_texture()
+            .ok_or_else(|| WebGlError::Invalid("no TEXTURE_2D is bound".to_string()))?;
+        let texture = self
+            .textures
+            .get_mut(&id)
+            .ok_or(WebGlError::UnknownTexture(id))?;
+        match pname {
+            GL_TEXTURE_MIN_FILTER => {
+                if param != GL_NEAREST && param != GL_LINEAR {
+                    return Err(WebGlError::Invalid(
+                        "texture filter must be NEAREST or LINEAR".to_string(),
+                    ));
+                }
+                texture.min_filter = param;
+            }
+            GL_TEXTURE_MAG_FILTER => {
+                if param != GL_NEAREST && param != GL_LINEAR {
+                    return Err(WebGlError::Invalid(
+                        "texture filter must be NEAREST or LINEAR".to_string(),
+                    ));
+                }
+                texture.mag_filter = param;
+            }
+            GL_TEXTURE_WRAP_S => {
+                if param != GL_CLAMP_TO_EDGE && param != GL_REPEAT {
+                    return Err(WebGlError::Invalid(
+                        "texture wrap must be CLAMP_TO_EDGE or REPEAT".to_string(),
+                    ));
+                }
+                texture.wrap_s = param;
+            }
+            GL_TEXTURE_WRAP_T => {
+                if param != GL_CLAMP_TO_EDGE && param != GL_REPEAT {
+                    return Err(WebGlError::Invalid(
+                        "texture wrap must be CLAMP_TO_EDGE or REPEAT".to_string(),
+                    ));
+                }
+                texture.wrap_t = param;
+            }
+            _ => {
+                return Err(WebGlError::Invalid(format!(
+                    "unknown texture parameter {pname}"
+                )))
+            }
+        }
+        Ok(())
+    }
+
+    pub fn texture_size(&self, texture: u32) -> Option<(u32, u32)> {
+        self.textures
+            .get(&texture)
+            .map(|texture| (texture.width, texture.height))
+    }
+
+    /// Sample a bound texture's pixel at `(u, v)` using its filter/wrap.
+    pub fn texture_pixel(&self, texture: u32, u: f64, v: f64) -> Option<Color> {
+        let entry = self.textures.get(&texture)?;
+        Some(entry.sample(u, v, entry.mag_filter == GL_LINEAR))
+    }
+
     pub fn enable_vertex_attrib_array(&mut self, location: u32) {
         self.attribs.entry(location).or_default().enabled = true;
     }
@@ -525,6 +795,18 @@ impl WebGlContext {
         self.set_uniform(location, [x, y, z, w])
     }
 
+    pub fn uniform1i(&mut self, location: i32, value: i32) -> Result<(), WebGlError> {
+        if location < 0 {
+            return Ok(());
+        }
+        let program = self
+            .current_program
+            .ok_or_else(|| WebGlError::Invalid("no program is in use".to_string()))?;
+        let unit = GL_TEXTURE0.wrapping_add(value.max(0) as u32);
+        self.sampler_units.insert((program, location as u32), unit);
+        Ok(())
+    }
+
     fn set_uniform(&mut self, location: i32, value: [f32; 4]) -> Result<(), WebGlError> {
         if location < 0 {
             return Ok(());
@@ -562,12 +844,12 @@ impl WebGlContext {
         let program_id = self
             .current_program
             .ok_or_else(|| WebGlError::Invalid("no program is in use".to_string()))?;
-        if !self
+        let program = self
             .programs
             .get(&program_id)
-            .map(|program| program.linked)
-            .unwrap_or(false)
-        {
+            .cloned()
+            .ok_or(WebGlError::UnknownProgram(program_id))?;
+        if !program.linked {
             return Err(WebGlError::Invalid(
                 "the current program is not linked".to_string(),
             ));
@@ -588,85 +870,100 @@ impl WebGlContext {
                 "no enabled vertex attributes".to_string(),
             ));
         }
-        let position_location = if locations.contains(&0) {
-            0
-        } else {
-            locations[0]
+        let named_location = |keywords: &[&str]| -> Option<u32> {
+            program.attrib_locations.iter().find_map(|(name, location)| {
+                let lower = name.to_ascii_lowercase();
+                if keywords.iter().any(|keyword| lower.contains(keyword)) {
+                    Some(*location)
+                } else {
+                    None
+                }
+            })
         };
-        let position_attrib = self.attribs[&position_location].clone();
-        let position_buffer_id = position_attrib
-            .buffer
-            .or(self.bound_buffer)
-            .ok_or_else(|| WebGlError::Invalid("no buffer bound to position attribute".to_string()))?;
-        let position_buffer = self
-            .buffers
-            .get(&position_buffer_id)
-            .ok_or(WebGlError::UnknownBuffer(position_buffer_id))?
-            .clone();
-        let position_stride = if position_attrib.stride > 0 {
-            position_attrib.stride as usize
-        } else {
-            position_attrib.size.max(1) as usize
-        };
-        let color_location = locations.iter().find(|location| **location == 1).copied();
-        let color_attrib = color_location.map(|location| self.attribs[&location].clone());
-        let color_buffer = match color_attrib.as_ref() {
-            Some(attrib) => {
-                let id = attrib
-                    .buffer
-                    .or(self.bound_buffer)
-                    .ok_or_else(|| WebGlError::Invalid("no buffer bound to colour attribute".to_string()))?;
-                Some(
-                    self.buffers
-                        .get(&id)
-                        .ok_or(WebGlError::UnknownBuffer(id))?
-                        .clone(),
-                )
+        let uv_location = named_location(&["uv", "texcoord", "tex_coord", "texture"]);
+        let color_location = named_location(&["color", "colour"]).or_else(|| {
+            if uv_location != Some(1) && locations.contains(&1) {
+                Some(1)
+            } else {
+                None
             }
-            None => None,
-        };
+        });
+        let position_location = named_location(&["position", "vertex"])
+            .or_else(|| if locations.contains(&0) { Some(0) } else { None })
+            .unwrap_or(locations[0]);
         let constant_color = self.constant_color(program_id);
         let mut vertices = Vec::with_capacity(count as usize);
         for index in 0..count as usize {
             let vertex_index = first as usize + index;
-            let base = position_attrib.offset as usize + vertex_index * position_stride;
-            if base + 2 > position_buffer.data.len() {
-                return Err(WebGlError::Invalid(
-                    "position attribute reads past the buffer".to_string(),
-                ));
-            }
-            let color = match (color_attrib.as_ref(), color_buffer.as_ref()) {
-                (Some(attrib), Some(buffer)) => {
-                    let size = attrib.size.max(1) as usize;
-                    let stride = if attrib.stride > 0 {
-                        attrib.stride as usize
-                    } else {
-                        size
-                    };
-                    let base = attrib.offset as usize + vertex_index * stride;
-                    if base + size > buffer.data.len() {
-                        return Err(WebGlError::Invalid(
-                            "colour attribute reads past the buffer".to_string(),
-                        ));
-                    }
-                    let r = clamp_unit(buffer.data[base]);
-                    let g = clamp_unit(buffer.data[base + 1]);
-                    let b = clamp_unit(buffer.data[base + 2]);
-                    let a = if size >= 4 {
-                        clamp_unit(buffer.data[base + 3])
-                    } else {
-                        1.0
-                    };
-                    [r, g, b, a]
-                }
-                _ => constant_color,
+            let position = read_attrib_values(
+                &self.attribs,
+                &self.buffers,
+                self.bound_buffer,
+                position_location,
+                2,
+                vertex_index,
+            )?;
+            let color = if let Some(location) = color_location {
+                let values = read_attrib_values(
+                    &self.attribs,
+                    &self.buffers,
+                    self.bound_buffer,
+                    location,
+                    3,
+                    vertex_index,
+                )?;
+                [
+                    clamp_unit(*values.first().unwrap_or(&0.0)),
+                    clamp_unit(*values.get(1).unwrap_or(&0.0)),
+                    clamp_unit(*values.get(2).unwrap_or(&0.0)),
+                    clamp_unit(*values.get(3).unwrap_or(&1.0)),
+                ]
+            } else {
+                constant_color
+            };
+            let uv = if let Some(location) = uv_location {
+                let values = read_attrib_values(
+                    &self.attribs,
+                    &self.buffers,
+                    self.bound_buffer,
+                    location,
+                    2,
+                    vertex_index,
+                )?;
+                Some((
+                    *values.first().unwrap_or(&0.0) as f64,
+                    *values.get(1).unwrap_or(&0.0) as f64,
+                ))
+            } else {
+                None
             };
             vertices.push(Vertex {
-                x: position_buffer.data[base] as f64,
-                y: position_buffer.data[base + 1] as f64,
+                x: position[0] as f64,
+                y: position[1] as f64,
                 color,
+                uv,
             });
         }
+        let sampler_location = program.uniform_locations.iter().find_map(|(name, location)| {
+            let lower = name.to_ascii_lowercase();
+            if lower.contains("sampler")
+                || lower.contains("texture")
+                || lower.contains("u_tex")
+            {
+                Some(*location)
+            } else {
+                None
+            }
+        });
+        let sampler_unit = sampler_location.map(|location| {
+            self.sampler_units
+                .get(&(program_id, location))
+                .copied()
+                .unwrap_or(GL_TEXTURE0)
+        });
+        let texture = sampler_unit
+            .and_then(|unit| self.bound_textures.get(&unit).copied().flatten())
+            .and_then(|id| self.textures.get(&id).cloned());
         let triangles = triangles_for_mode(mode, count as usize)?;
         let (vx, vy, vw, vh) = self.effective_viewport();
         let mut drawn = 0usize;
@@ -682,9 +979,10 @@ impl WebGlContext {
             }
             rasterize_triangle(
                 &mut self.canvas,
-                (ax, ay, a.color),
-                (bx, by, b.color),
-                (cx, cy, c.color),
+                (ax, ay, a.color, a.uv),
+                (bx, by, b.color, b.uv),
+                (cx, cy, c.color, c.uv),
+                texture.as_ref(),
             );
             drawn += 1;
         }
@@ -749,6 +1047,38 @@ fn declared_names(source: &str, keyword: &str) -> Vec<String> {
     names
 }
 
+fn read_attrib_values(
+    attribs: &BTreeMap<u32, VertexAttrib>,
+    buffers: &BTreeMap<u32, Buffer>,
+    bound_buffer: Option<u32>,
+    location: u32,
+    min_components: usize,
+    vertex_index: usize,
+) -> Result<Vec<f32>, WebGlError> {
+    let attrib = attribs.get(&location).ok_or_else(|| {
+        WebGlError::Invalid(format!("attribute location {location} is not configured"))
+    })?;
+    let id = attrib
+        .buffer
+        .or(bound_buffer)
+        .ok_or_else(|| WebGlError::Invalid("no buffer bound to attribute".to_string()))?;
+    let buffer = buffers.get(&id).ok_or(WebGlError::UnknownBuffer(id))?;
+    let size = attrib.size.max(min_components as u32) as usize;
+    let stride = if attrib.stride > 0 {
+        attrib.stride as usize
+    } else {
+        attrib.size.max(1) as usize
+    };
+    let base = attrib.offset as usize + vertex_index * stride;
+    if base + min_components > buffer.data.len() {
+        return Err(WebGlError::Invalid(
+            "attribute reads past the buffer".to_string(),
+        ));
+    }
+    let available = size.min(buffer.data.len() - base);
+    Ok(buffer.data[base..base + available].to_vec())
+}
+
 fn triangles_for_mode(mode: u32, count: usize) -> Result<Vec<(usize, usize, usize)>, WebGlError> {
     let mut triangles = Vec::new();
     match mode {
@@ -803,9 +1133,10 @@ fn edge(ax: f64, ay: f64, bx: f64, by: f64, px: f64, py: f64) -> f64 {
 
 fn rasterize_triangle(
     canvas: &mut Canvas,
-    a: (f64, f64, [f32; 4]),
-    b: (f64, f64, [f32; 4]),
-    c: (f64, f64, [f32; 4]),
+    a: (f64, f64, [f32; 4], Option<(f64, f64)>),
+    b: (f64, f64, [f32; 4], Option<(f64, f64)>),
+    c: (f64, f64, [f32; 4], Option<(f64, f64)>),
+    texture: Option<&Texture>,
 ) {
     let area = signed_area(a.0, a.1, b.0, b.1, c.0, c.1);
     if area.abs() < 1e-9 {
@@ -839,10 +1170,32 @@ fn rasterize_triangle(
             let l0 = w0 / total;
             let l1 = w1 / total;
             let l2 = w2 / total;
+            let texel = texture.map(|texture| {
+                let uv = match (a.3, b.3, c.3) {
+                    (Some(ua), Some(ub), Some(uc)) => (
+                        l0 * ua.0 + l1 * ub.0 + l2 * uc.0,
+                        l0 * ua.1 + l1 * ub.1 + l2 * uc.1,
+                    ),
+                    _ => (0.0, 0.0),
+                };
+                texture.sample(uv.0, uv.1, texture.mag_filter == GL_LINEAR)
+            });
             let channel = |index: usize| -> u8 {
-                let value = l0 * a.2[index] as f64
+                let base = l0 * a.2[index] as f64
                     + l1 * b.2[index] as f64
                     + l2 * c.2[index] as f64;
+                let value = match texel {
+                    Some(texel) => {
+                        let component = match index {
+                            0 => texel.r,
+                            1 => texel.g,
+                            2 => texel.b,
+                            _ => texel.a,
+                        };
+                        base * component as f64 / 255.0
+                    }
+                    None => base,
+                };
                 unit_to_u8(value as f32)
             };
             let color = Color::rgba(channel(0), channel(1), channel(2), channel(3));
@@ -1200,6 +1553,117 @@ impl WebGlHub {
         )?;
         let hub = self.clone();
         runtime.define_host_function(
+            "__jawn_webgl_uniform1i",
+            Box::new(move |args| {
+                let id = u32_arg(args.first(), "webgl context")?;
+                let location = i32_arg(args.get(1), "uniform location")?;
+                let value = i32_arg(args.get(2), "uniform integer")?;
+                hub.with_context(id, |ctx| ctx.uniform1i(location, value))?;
+                Ok(JsValue::Undefined)
+            }),
+        )?;
+        let hub = self.clone();
+        runtime.define_host_function(
+            "__jawn_webgl_create_texture",
+            Box::new(move |args| {
+                let id = u32_arg(args.first(), "webgl context")?;
+                let texture = hub.with_context(id, |ctx| Ok(ctx.create_texture()))?;
+                Ok(JsValue::Number(texture as f64))
+            }),
+        )?;
+        let hub = self.clone();
+        runtime.define_host_function(
+            "__jawn_webgl_bind_texture",
+            Box::new(move |args| {
+                let id = u32_arg(args.first(), "webgl context")?;
+                let texture = u32_arg(args.get(1), "texture id")?;
+                hub.with_context(id, |ctx| ctx.bind_texture(texture))?;
+                Ok(JsValue::Undefined)
+            }),
+        )?;
+        let hub = self.clone();
+        runtime.define_host_function(
+            "__jawn_webgl_active_texture",
+            Box::new(move |args| {
+                let id = u32_arg(args.first(), "webgl context")?;
+                let unit = u32_arg(args.get(1), "texture unit")?;
+                hub.with_context(id, |ctx| {
+                    ctx.active_texture(unit);
+                    Ok(())
+                })?;
+                Ok(JsValue::Undefined)
+            }),
+        )?;
+        let hub = self.clone();
+        runtime.define_host_function(
+            "__jawn_webgl_tex_image_2d",
+            Box::new(move |args| {
+                let id = u32_arg(args.first(), "webgl context")?;
+                let width = u32_arg(args.get(1), "texture width")?;
+                let height = u32_arg(args.get(2), "texture height")?;
+                let data = string_arg(args.get(3), "texture data")?;
+                let bytes = crate::pins::decode_base64(&data)
+                    .ok_or_else(|| JsError::new("texture data is not valid base64"))?;
+                hub.with_context(id, |ctx| ctx.tex_image_2d(width, height, &bytes))?;
+                Ok(JsValue::Bool(true))
+            }),
+        )?;
+        let hub = self.clone();
+        runtime.define_host_function(
+            "__jawn_webgl_tex_image_data_url",
+            Box::new(move |args| {
+                let id = u32_arg(args.first(), "webgl context")?;
+                let url = string_arg(args.get(1), "texture data URL")?;
+                hub.with_context(id, |ctx| ctx.tex_image_data_url(&url))?;
+                Ok(JsValue::Bool(true))
+            }),
+        )?;
+        let hub = self.clone();
+        runtime.define_host_function(
+            "__jawn_webgl_tex_parameteri",
+            Box::new(move |args| {
+                let id = u32_arg(args.first(), "webgl context")?;
+                let pname = u32_arg(args.get(1), "texture parameter")?;
+                let param = u32_arg(args.get(2), "texture parameter value")?;
+                hub.with_context(id, |ctx| ctx.tex_parameteri(pname, param))?;
+                Ok(JsValue::Undefined)
+            }),
+        )?;
+        let hub = self.clone();
+        runtime.define_host_function(
+            "__jawn_webgl_texture_size",
+            Box::new(move |args| {
+                let id = u32_arg(args.first(), "webgl context")?;
+                let texture = u32_arg(args.get(1), "texture id")?;
+                let size = hub.with_context(id, |ctx| {
+                    Ok(ctx.texture_size(texture))
+                })?;
+                Ok(match size {
+                    Some((width, height)) => JsValue::String(format!("[{width},{height}]")),
+                    None => JsValue::Null,
+                })
+            }),
+        )?;
+        let hub = self.clone();
+        runtime.define_host_function(
+            "__jawn_webgl_texture_pixel",
+            Box::new(move |args| {
+                let id = u32_arg(args.first(), "webgl context")?;
+                let texture = u32_arg(args.get(1), "texture id")?;
+                let u = number_arg(args.get(2), "texture u")?;
+                let v = number_arg(args.get(3), "texture v")?;
+                let pixel = hub.with_context(id, |ctx| Ok(ctx.texture_pixel(texture, u, v)))?;
+                Ok(match pixel {
+                    Some(color) => JsValue::String(format!(
+                        "[{},{},{},{}]",
+                        color.r, color.g, color.b, color.a
+                    )),
+                    None => JsValue::Null,
+                })
+            }),
+        )?;
+        let hub = self.clone();
+        runtime.define_host_function(
             "__jawn_webgl_draw_arrays",
             Box::new(move |args| {
                 let id = u32_arg(args.first(), "webgl context")?;
@@ -1307,11 +1771,38 @@ pub const JAWNOS_WEBGL_SHIM_JS: &str = r#"
     STATIC_DRAW: 0x88e4,
     DYNAMIC_DRAW: 0x88e8,
     FLOAT: 0x1406,
+    TEXTURE_2D: 0x0de1,
+    TEXTURE0: 0x84c0,
+    RGBA: 0x1908,
+    UNSIGNED_BYTE: 0x1401,
+    NEAREST: 0x2600,
+    LINEAR: 0x2601,
+    CLAMP_TO_EDGE: 0x812f,
+    REPEAT: 0x2901,
+    TEXTURE_MIN_FILTER: 0x2801,
+    TEXTURE_MAG_FILTER: 0x2800,
+    TEXTURE_WRAP_S: 0x2802,
+    TEXTURE_WRAP_T: 0x2803,
     DEPTH_TEST: 0x0b71,
     BLEND: 0x0be2,
     CULL_FACE: 0x0b44,
     NO_ERROR: 0
   };
+  function base64FromBytes(bytes) {
+    var alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    var out = "";
+    for (var i = 0; i < bytes.length; i += 3) {
+      var b0 = bytes[i] & 0xff;
+      var b1 = i + 1 < bytes.length ? bytes[i + 1] & 0xff : 0;
+      var b2 = i + 2 < bytes.length ? bytes[i + 2] & 0xff : 0;
+      out += alphabet.charAt(b0 >> 2);
+      out += alphabet.charAt(((b0 & 3) << 4) | (b1 >> 4));
+      out += i + 1 < bytes.length
+        ? alphabet.charAt(((b1 & 15) << 2) | (b2 >> 6)) : "=";
+      out += i + 2 < bytes.length ? alphabet.charAt(b2 & 63) : "=";
+    }
+    return out;
+  }
   function makeContext(id, width, height) {
     var ctx = {
       _id: id,
@@ -1385,6 +1876,54 @@ pub const JAWNOS_WEBGL_SHIM_JS: &str = r#"
         }
         __jawn_webgl_buffer_data(this._id, values.join(","));
       },
+      activeTexture: function (unit) {
+        __jawn_webgl_active_texture(this._id, Number(unit) || 0);
+      },
+      createTexture: function () {
+        return Number(__jawn_webgl_create_texture(this._id));
+      },
+      bindTexture: function (target, texture) {
+        __jawn_webgl_bind_texture(this._id, Number(texture) || 0);
+      },
+      texParameteri: function (target, pname, param) {
+        __jawn_webgl_tex_parameteri(
+          this._id, Number(pname) || 0, Number(param) || 0
+        );
+      },
+      texImage2D: function (target, level, internalformat, width, height) {
+        var source = null;
+        var w = Number(width) || 1;
+        var h = Number(height) || 1;
+        if (width && typeof width === "object") {
+          source = width;
+          if (source && source.width !== undefined && source.height !== undefined) {
+            w = Number(source.width) || 1;
+            h = Number(source.height) || 1;
+          }
+        } else if (arguments.length === 6) {
+          source = arguments[5];
+        } else if (arguments.length >= 9) {
+          source = arguments[8];
+        }
+        if (source && typeof source === "object" && source.data && source.width !== undefined) {
+          w = Number(source.width) || 1;
+          h = Number(source.height) || 1;
+          source = source.data;
+        }
+        if (typeof source === "string") {
+          __jawn_webgl_tex_image_data_url(this._id, source);
+          return;
+        }
+        var bytes = [];
+        if (source) {
+          for (var i = 0; i < source.length; i++) {
+            bytes.push(Number(source[i]) & 0xff);
+          }
+        }
+        __jawn_webgl_tex_image_2d(
+          this._id, w, h, base64FromBytes(bytes)
+        );
+      },
       enableVertexAttribArray: function (location) {
         __jawn_webgl_enable_attrib(this._id, Number(location) || 0);
       },
@@ -1412,6 +1951,11 @@ pub const JAWNOS_WEBGL_SHIM_JS: &str = r#"
       uniform4f: function (location, x, y, z, w) {
         __jawn_webgl_uniform4f(
           this._id, Number(location), Number(x), Number(y), Number(z), Number(w)
+        );
+      },
+      uniform1i: function (location, value) {
+        __jawn_webgl_uniform1i(
+          this._id, Number(location), Number(value) || 0
         );
       },
       drawArrays: function (mode, first, count) {
@@ -1585,6 +2129,185 @@ mod tests {
         assert!(!ctx.is_enabled(GL_DEPTH_TEST));
         ctx.viewport(1, 1, 2, 2);
         assert_eq!(ctx.effective_viewport(), (1, 1, 2, 2));
+    }
+
+    #[test]
+    fn webgl_textures_upload_sample_filter_wrap_and_tint() {
+        let mut ctx = WebGlContext::new(1, 4, 4);
+        let texture = ctx.create_texture();
+        assert!(matches!(
+            ctx.tex_image_2d(1, 1, &[0, 0, 0, 255]),
+            Err(WebGlError::Invalid(_))
+        ));
+        ctx.bind_texture(texture).unwrap();
+        let rgba = [
+            255, 0, 0, 255, 0, 255, 0, 255,
+            0, 0, 255, 255, 255, 255, 255, 255,
+        ];
+        ctx.tex_image_2d(2, 2, &rgba).unwrap();
+        assert_eq!(ctx.texture_size(texture), Some((2, 2)));
+        ctx.tex_parameteri(GL_TEXTURE_MAG_FILTER, GL_NEAREST).unwrap();
+        assert_eq!(ctx.texture_pixel(texture, 0.25, 0.25), Some(Color::rgba(255, 0, 0, 255)));
+        assert_eq!(ctx.texture_pixel(texture, 0.75, 0.25), Some(Color::rgba(0, 255, 0, 255)));
+        assert_eq!(ctx.texture_pixel(texture, 0.25, 0.75), Some(Color::rgba(0, 0, 255, 255)));
+        assert_eq!(ctx.texture_pixel(texture, 0.75, 0.75), Some(Color::rgba(255, 255, 255, 255)));
+
+        ctx.tex_parameteri(GL_TEXTURE_MAG_FILTER, GL_LINEAR).unwrap();
+        let middle = ctx.texture_pixel(texture, 0.5, 0.5).unwrap();
+        assert!((127..=128).contains(&middle.r), "{middle:?}");
+        assert!((127..=128).contains(&middle.g), "{middle:?}");
+        assert!((127..=128).contains(&middle.b), "{middle:?}");
+        assert_eq!(middle.a, 255);
+
+        ctx.tex_parameteri(GL_TEXTURE_MAG_FILTER, GL_NEAREST).unwrap();
+        ctx.tex_parameteri(GL_TEXTURE_WRAP_S, GL_REPEAT).unwrap();
+        assert_eq!(ctx.texture_pixel(texture, 1.25, 0.25), Some(Color::rgba(255, 0, 0, 255)));
+        ctx.tex_parameteri(GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE).unwrap();
+        assert_eq!(ctx.texture_pixel(texture, 1.5, 0.25), Some(Color::rgba(0, 255, 0, 255)));
+
+        assert!(matches!(
+            ctx.bind_texture(999),
+            Err(WebGlError::UnknownTexture(999))
+        ));
+        assert!(ctx.tex_image_2d(2, 2, &rgba[..15]).is_err());
+        assert!(ctx.tex_parameteri(GL_TEXTURE_MAG_FILTER, 1234).is_err());
+        assert!(ctx.tex_image_data_url("not a url").is_err());
+        assert!(ctx.delete_texture(texture));
+        assert!(!ctx.delete_texture(texture));
+
+        // Textured triangle: UV (0,0)=red, (1,0)=green, (0,1)=blue.
+        let mut ctx = WebGlContext::new(1, 4, 4);
+        let vertex = ctx
+            .create_shader(GL_VERTEX_SHADER)
+            .unwrap();
+        ctx.shader_source(
+            vertex,
+            "attribute vec2 aPosition;\nattribute vec2 aTexCoord;\n\
+             void main() { gl_Position = vec4(aPosition, 0.0, 1.0); }",
+        )
+        .unwrap();
+        ctx.compile_shader(vertex).unwrap();
+        let fragment = ctx
+            .create_shader(GL_FRAGMENT_SHADER)
+            .unwrap();
+        ctx.shader_source(
+            fragment,
+            "precision mediump float;\nuniform sampler2D uTexture;\n\
+             void main() { gl_FragColor = texture2D(uTexture, vTex); }",
+        )
+        .unwrap();
+        ctx.compile_shader(fragment).unwrap();
+        let program = ctx.create_program();
+        ctx.attach_shader(program, vertex).unwrap();
+        ctx.attach_shader(program, fragment).unwrap();
+        assert!(ctx.link_program(program).unwrap());
+        ctx.use_program(program).unwrap();
+        assert_eq!(ctx.get_attrib_location(program, "aPosition").unwrap(), 0);
+        assert_eq!(ctx.get_attrib_location(program, "aTexCoord").unwrap(), 1);
+        let uniform = ctx.get_uniform_location(program, "uTexture").unwrap();
+        assert_eq!(uniform, 0);
+        ctx.uniform1i(uniform, 0).unwrap();
+        let texture = ctx.create_texture();
+        ctx.bind_texture(texture).unwrap();
+        ctx.tex_image_2d(2, 2, &rgba).unwrap();
+        ctx.tex_parameteri(GL_TEXTURE_MAG_FILTER, GL_NEAREST).unwrap();
+        let buffer = ctx.create_buffer();
+        ctx.bind_buffer(buffer).unwrap();
+        ctx.buffer_data(&[
+            -1.0, 1.0, 0.0, 0.0,
+            1.0, 1.0, 1.0, 0.0,
+            -1.0, -1.0, 0.0, 1.0,
+        ])
+            .unwrap();
+        ctx.enable_vertex_attrib_array(0);
+        ctx.vertex_attrib_pointer(0, 2, 4, 0);
+        ctx.enable_vertex_attrib_array(1);
+        ctx.vertex_attrib_pointer(1, 2, 4, 2);
+        assert_eq!(ctx.draw_arrays(GL_TRIANGLES, 0, 3).unwrap(), 1);
+        assert_eq!(ctx.canvas().pixel(0, 0), Some(Color::rgba(255, 0, 0, 255)));
+        assert_eq!(ctx.canvas().pixel(3, 0), Some(Color::rgba(0, 255, 0, 255)));
+        assert_eq!(ctx.canvas().pixel(0, 3), Some(Color::rgba(0, 0, 255, 255)));
+    }
+
+    #[test]
+    fn webgl_texture_host_functions_cross_the_seam() {
+        let hub = WebGlHub::new();
+        let mut runtime = RecordingRuntime::new();
+        hub.install_host_functions(&mut runtime).unwrap();
+        let shim = runtime
+            .evals
+            .iter()
+            .find(|script| script.contains("createTexture"))
+            .expect("the texture shim is installed");
+        assert!(shim.contains("texImage2D"));
+        assert!(shim.contains("uniform1i"));
+        let ctx = runtime
+            .call_global("__jawn_webgl_create", &[4.0.into(), 4.0.into()])
+            .unwrap()
+            .as_f64()
+            .unwrap();
+        let texture = runtime
+            .call_global("__jawn_webgl_create_texture", &[ctx.into()])
+            .unwrap()
+            .as_f64()
+            .unwrap();
+        runtime
+            .call_global("__jawn_webgl_bind_texture", &[ctx.into(), texture.into()])
+            .unwrap();
+        runtime
+            .call_global(
+                "__jawn_webgl_tex_parameteri",
+                &[
+                    ctx.into(),
+                    (GL_TEXTURE_MAG_FILTER as f64).into(),
+                    (GL_NEAREST as f64).into(),
+                ],
+            )
+            .unwrap();
+        let rgba = [
+            255u8, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255, 255, 255, 255, 255,
+        ];
+        let data = crate::pins::base64_encode(&rgba);
+        assert_eq!(
+            runtime
+                .call_global(
+                    "__jawn_webgl_tex_image_2d",
+                    &[ctx.into(), 2.0.into(), 2.0.into(), data.into()],
+                )
+                .unwrap(),
+            JsValue::Bool(true)
+        );
+        assert_eq!(
+            runtime
+                .call_global("__jawn_webgl_texture_size", &[ctx.into(), texture.into()])
+                .unwrap(),
+            JsValue::String("[2,2]".into())
+        );
+        assert_eq!(
+            runtime
+                .call_global(
+                    "__jawn_webgl_texture_pixel",
+                    &[ctx.into(), texture.into(), 0.25.into(), 0.25.into()],
+                )
+                .unwrap(),
+            JsValue::String("[255,0,0,255]".into())
+        );
+        assert_eq!(
+            runtime
+                .call_global(
+                    "__jawn_webgl_active_texture",
+                    &[ctx.into(), (GL_TEXTURE0 as f64).into()],
+                )
+                .unwrap(),
+            JsValue::Undefined
+        );
+        let store = runtime
+            .call_global(
+                "__jawn_webgl_tex_image_2d",
+                &[ctx.into(), 2.0.into(), 2.0.into(), "!!!".into()],
+            );
+        assert!(store.is_err());
+        assert_eq!(hub.context(ctx as u32).unwrap().bound_texture(), Some(texture as u32));
     }
 
     #[test]

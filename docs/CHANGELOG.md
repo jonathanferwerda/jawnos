@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-24
 
+- v0.1.7214 - engine: jawn-web A7 next five slices (WebGL textures, GIF decode, WebAudio buffer source, RTC ICE pairing/stats, media decode frame seam)
 - v0.1.7213 - transaction: let a private app keep its own autocomplete history
 - v0.1.7212 - engine: jawn-web A1 Stage, Help, Games, Phone and Search protocol screens
 - v0.1.7211 - engine: jawn-web five slices (jawnjs arrows/destructuring/spread, canvas image data, strokeText/ellipse)

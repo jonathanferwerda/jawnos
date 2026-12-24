@@ -1703,3 +1703,29 @@ and `src/layout_api.rs` reports `clip`. Tests: the crate's `parses_overflow`,
   `canvas_stroke_text_and_ellipse_draw_outlines_and_ovals`,
   `canvas_stroke_text_and_ellipse_host_functions_cross_the_seam` and
   `t/2150-jawn-web-five-slices-5.t`.
+## 30. A7 second five slices landed 2026-12-24
+
+- **A7 WebGL textures landed 2026-12-24:** `webgl.rs` adds texture objects,
+  upload (RGBA bytes or data URLs via `image_decode`), filters/wrap,
+  sampler units and UV-sampled triangles in the software rasterizer, with
+  host functions and shim `createTexture`/`texImage2D`/`uniform1i`. Tests:
+  crate `webgl` tests and `t/2151-jawn-web-a7-slices-2.t`.
+- **A7 GIF first-frame decode landed 2026-12-24:** `image_decode.rs` adds
+  GIF87a/89a first-frame decoding with palette tables, transparency, optional
+  interlace and LZW, including `data:image/gif` URLs. Tests: crate
+  `image_decode` tests and `t/2151-jawn-web-a7-slices-2.t`.
+- **A7 WebAudio buffer source landed 2026-12-24:** `audio.rs` adds
+  `AudioBuffer` and `AudioBufferSource` nodes (offset, loop, playback rate,
+  interpolation) with host/shim `createBuffer`/`createBufferSource` and
+  channel data writes. Tests: crate `audio` tests and
+  `t/2151-jawn-web-a7-slices-2.t`.
+- **A7 RTC ICE pairing and stats landed 2026-12-24:** `rtc.rs` adds local
+  candidates, pair selection by protocol/component and priority,
+  `restart_ice`, round-trip recording, message/byte counters and `RtcStats`,
+  with host functions and shim `getStats`/`restartIce`. Tests: crate `rtc`
+  tests and `t/2151-jawn-web-a7-slices-2.t`.
+- **A7 media decode probe and video frames landed 2026-12-24:** `media.rs`
+  adds the `MediaDecoder` seam, container/track probes and deterministic
+  RGBA video frames with host/shim `probe()`/`getVideoFrame()`/
+  `videoWidth`/`videoHeight`. Tests: crate `media` tests and
+  `t/2151-jawn-web-a7-slices-2.t`.

@@ -95,8 +95,8 @@ pub use csp::ContentSecurityPolicy;
 pub use clipboard::{Clipboard, ClipboardError, JAWNOS_CLIPBOARD_SHIM_JS};
 pub use accessibility::{build_accessibility_tree, AccessibilityNode, Role};
 pub use audio::{
-    AudioContext, AudioError, AudioSink, FilterKind, RecordingAudioSink, RenderedAudio, Waveform,
-    JAWNOS_WEB_AUDIO_SHIM_JS,
+    AudioBuffer, AudioContext, AudioError, AudioSink, FilterKind, RecordingAudioSink,
+    RenderedAudio, Waveform, JAWNOS_WEB_AUDIO_SHIM_JS, MAX_AUDIO_BUFFER_FRAMES,
 };
 pub use dom_bindings::{forward_event_to_js, DOM_SHIM_JS};
 pub use console_log::{
@@ -138,8 +138,9 @@ pub use content_process::{
 pub use ipc::{IpcChannel, IpcError, IpcMessage, IPC_PROTOCOL_VERSION, MAX_IPC_LINE_BYTES};
 pub use layout::{document_height, layout_element_boxes, render_frame, render_scene, ElementBox};
 pub use media::{
-    MediaElement, MediaError, MediaEvent, MediaHub, MediaKind, MediaState, TextTrack,
-    TextTrackCue, TextTrackKind, TextTrackMode, JAWNOS_MEDIA_SHIM_JS,
+    DecodedTrackKind, MediaDecoder, MediaElement, MediaError, MediaEvent, MediaFrame, MediaHub,
+    MediaKind, MediaProbe, MediaState, MediaTrackInfo, SeamMediaDecoder, TextTrack,
+    TextTrackCue, TextTrackKind, TextTrackMode, JAWNOS_MEDIA_SHIM_JS, MAX_MEDIA_FRAME_PIXELS,
 };
 pub use modules::{
     run_entry_module, static_imports, transform_module, ModuleFailure, ModuleReport,
@@ -184,15 +185,18 @@ pub use rejections::{
 };
 pub use rtc::{
     CaptureConstraints, CaptureFrame, CaptureKind, CaptureTrack, ConnectionState, DataChannelState,
-    DescriptionKind, IceCandidate, IceState, RtcConnection, RtcDataChannel, RtcError, RtcHub,
-    SessionDescription, SignalingState, TrackKind, JAWNOS_RTC_SHIM_JS,
-    MAX_CAPTURE_FRAME_PIXELS,
+    DescriptionKind, IceCandidate, IceCandidatePair, IceState, RtcConnection, RtcDataChannel,
+    RtcError, RtcHub, RtcStats, SessionDescription, SignalingState, TrackKind,
+    JAWNOS_RTC_SHIM_JS, MAX_CAPTURE_FRAME_PIXELS,
 };
 pub use encoding::{
     atob, base64_decode, base64_encode, btoa, text_decode, text_encode, EncodingError,
     ENCODING_SHIM_JS,
 };
-pub use webgl::{WebGlContext, WebGlError, WebGlHub, JAWNOS_WEBGL_SHIM_JS};
+pub use webgl::{
+    WebGlContext, WebGlError, WebGlHub, JAWNOS_WEBGL_SHIM_JS, GL_CLAMP_TO_EDGE, GL_LINEAR,
+    GL_NEAREST, GL_REPEAT, GL_TEXTURE_2D,
+};
 pub use url_api::{
     percent_decode_component, percent_encode_component, Url, UrlError, UrlSearchParams,
     JAWNOS_URL_SHIM_JS,
