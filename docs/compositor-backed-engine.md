@@ -590,6 +590,11 @@ channel) remain.
   `bidi_detects_paragraph_direction_and_strong_runs`,
   `bidi_reorders_rtl_numbers_and_explicit_embeddings` and
   `t/2105-jawn-web-engine.t`.
+- **A3 text punctuation and currency glyphs landed 2026-12-23:**
+  `engine/crates/jawn-ui/src/text.rs` shapes General Punctuation and the euro
+  (`– — ‘ ’ “ ” „ … • † ‡ ′ ″ ‹ › €`) with their own 5x7 rows instead of the
+  `?` fallback. Tests: `punctuation_and_currency_glyphs_have_shapes` and
+  `t/2101-jawn-ui-engine.t`.
 - **A3 flexbox landed 2026-12-23:** `src/style.rs` parses `display: flex`/
   `inline-flex`, `flex-direction` (row/column and their reverses),
   `justify-content` (flex-start/end, center, space-between/around/evenly),

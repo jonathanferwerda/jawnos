@@ -377,19 +377,46 @@ fn latin1_symbol(ch: char) -> Option<[u8; 7]> {
     Some(decode_pattern(pattern))
 }
 
-fn latin1_rows(ch: char) -> Option<[u8; 7]> {
-    if !('\u{00a0}'..='\u{00ff}').contains(&ch) {
-        return None;
+/// General Punctuation and common currency signs (dashes, curly quotes,
+/// ellipsis, bullets, daggers, primes, guillemets and the euro).
+fn punctuation_symbol(ch: char) -> Option<[u8; 7]> {
+    let pattern = match ch {
+        '\u{2010}' | '\u{2011}' | '\u{2012}' => "...../...../...../####./...../...../.....",
+        '\u{2013}' => "...../...../...../####./...../...../.....",
+        '\u{2014}' | '\u{2015}' => "...../...../...../#####/...../...../.....",
+        '\u{2018}' => "...../..#../.##../...../...../...../.....",
+        '\u{2019}' => "...../.##../..#../...../...../...../.....",
+        '\u{201a}' => "...../...../...../...../.##../..#../.....",
+        '\u{201c}' => "...../.#.#./.#.#./...../...../...../.....",
+        '\u{201d}' => "...../.#.#./#.#../...../...../...../.....",
+        '\u{201e}' => "...../...../...../...../.#.#./#.#../.....",
+        '\u{2020}' => "..#../..#../#####/..#../..#../..#../..#..",
+        '\u{2021}' => "..#../#####/..#../#####/..#../..#../..#..",
+        '\u{2022}' => "...../...../..#../.###./..#../...../.....",
+        '\u{2026}' => "...../...../...../#.#.#/...../...../.....",
+        '\u{2032}' => "...../..#../..#../.#.../...../...../.....",
+        '\u{2033}' => "...../.#.#./.#.#./#.#../...../...../.....",
+        '\u{2039}' => "...../...../..#../.#.../..#../...../.....",
+        '\u{203a}' => "...../...../..#../...#./..#../...../.....",
+        '\u{20ac}' => "..##./.#.../####./.#.../####./.#.../..##.",
+        _ => return None,
+    };
+    Some(decode_pattern(pattern))
+}
+
+fn special_rows(ch: char) -> Option<[u8; 7]> {
+    if ('\u{00a0}'..='\u{00ff}').contains(&ch) {
+        if let Some((base, accent, cedilla)) = latin1_accented(ch) {
+            return Some(compose_accent(base, accent, cedilla));
+        }
+        return latin1_symbol(ch);
     }
-    if let Some((base, accent, cedilla)) = latin1_accented(ch) {
-        return Some(compose_accent(base, accent, cedilla));
-    }
-    latin1_symbol(ch)
+    punctuation_symbol(ch)
 }
 
 /// Seven 5-bit rows for one character; unknown characters render as `?`.
 pub fn glyph_rows(ch: char) -> [u8; 7] {
-    if let Some(rows) = latin1_rows(ch) {
+    if let Some(rows) = special_rows(ch) {
         return rows;
     }
     ascii_glyph(ch)
@@ -727,6 +754,20 @@ mod tests {
         draw_text_styled(&mut frame, Rect::new(0, 0, 8, 8), "ñ", &prop, Color::WHITE);
         let (min, max) = inked_columns(&frame);
         assert!(max >= min);
+    }
+
+    #[test]
+    fn punctuation_and_currency_glyphs_have_shapes() {
+        for ch in [
+            '\u{2013}', '\u{2014}', '\u{2018}', '\u{2019}', '\u{201c}', '\u{201d}', '\u{2020}',
+            '\u{2022}', '\u{2026}', '\u{2032}', '\u{2039}', '\u{203a}', '\u{20ac}',
+        ] {
+            assert_ne!(glyph_rows(ch), glyph_rows('?'), "{ch} has its own glyph");
+        }
+        assert_ne!(glyph_rows('\u{2014}'), glyph_rows('-'));
+        assert_ne!(glyph_rows('\u{201c}'), glyph_rows('"'));
+        let prop = TextStyle::proportional(1);
+        assert!(text_size_styled("\u{20ac}10", &prop).0 > text_size_styled("10", &prop).0);
     }
 
     #[test]

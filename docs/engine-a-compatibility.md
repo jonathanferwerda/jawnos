@@ -153,6 +153,9 @@ is green; their builds are comparisons, not the base.
    **A3 text bidi seam started 2026-12-23:** `src/bidi.rs` detects the
    paragraph direction and resolves explicit embeddings, numbers and neutrals
    into levels, then returns visual runs flagged reversed for odd levels.
+   **A3 text punctuation and currency glyphs landed 2026-12-23:** dashes,
+   curly quotes, the ellipsis, bullets, daggers, primes, guillemets and the
+   euro have their own 5x7 glyphs in `jawn-ui` text.
    **Single-line flexbox landed 2026-12-23:** `display: flex`/`inline-flex`,
    direction, `flex-wrap` (wrap/wrap-reverse), justify-content, align-items,
    gap, grow/shrink/basis and the `flex` shorthand resolve in `src/style.rs`;
