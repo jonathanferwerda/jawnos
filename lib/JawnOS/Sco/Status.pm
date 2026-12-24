@@ -95,6 +95,58 @@ sub sco_status_read {
 	};
 }
 
+# A live reading from the gateway itself, over its socket or the configured
+# remote gateway (JawnOS::Sco::Client). The file reader above is the cheap path
+# on this machine; this answers for a gateway on another machine, or one whose
+# status file has gone stale while the daemon still answers. The dial is bounded
+# (connect 1 s, reply 2 s by default) and a failed endpoint is remembered for a
+# few seconds, so a scene request never hangs on an absent gateway. The shape
+# matches sco_status_read(); an absent or malformed answer is unknown, never
+# "no call".
+sub sco_status_live {
+	my ($opts) = @_;
+	$opts = {} unless ref $opts eq 'HASH';
+	my $answer = eval {
+		require JawnOS::Sco::Client;
+		my %args = (
+			timeout           => defined $opts->{'timeout'} ? $opts->{'timeout'} : 2,
+			connect_timeout   => defined $opts->{'connect_timeout'} ? $opts->{'connect_timeout'} : 1,
+			cache_ttl         => defined $opts->{'cache_ttl'} ? $opts->{'cache_ttl'} : 5,
+		);
+		$args{'machine'} = $opts->{'gateway_machine'}
+			if defined $opts->{'gateway_machine'} && length $opts->{'gateway_machine'};
+		my $client = JawnOS::Sco::Client->new(%args);
+		$client->call({ cmd => 'status' });
+	};
+	if ($@ || ref $answer ne 'HASH') {
+		my $failure = _unknown('unreachable');
+		$failure->{'detail'} = 'no gateway answer';
+		return $failure;
+	}
+	unless ($answer->{'ok'}) {
+		my $reason = defined $answer->{'error'} && !ref $answer->{'error'} ? "$answer->{'error'}" : '';
+		$reason =~ s/^\s+|\s+$//g;
+		my $failure = _unknown('unreachable');
+		$failure->{'detail'} = $reason if length $reason;
+		return $failure;
+	}
+	my $state = defined $answer->{'state'} && !ref $answer->{'state'} ? "$answer->{'state'}" : '';
+	return _unknown('malformed') unless length $state;
+	my $line_up = $answer->{'line_up'} ? 1 : 0;
+	my %live = (
+		ok      => 1,
+		state   => $state,
+		line_up => $line_up,
+		active  => ($state eq 'in_call' || $line_up) ? 1 : 0,
+		updated => time,
+		stale   => 0,
+		source  => 'live',
+	);
+	$live{'since'} = 0 + $answer->{'since'}
+		if defined $answer->{'since'} && !ref $answer->{'since'} && "$answer->{'since'}" =~ /^\d+$/;
+	return \%live;
+}
+
 # The file this reader opens: an explicit `status_path`, else the environment
 # override, else the gateway's own default beside the control socket.
 sub status_path {

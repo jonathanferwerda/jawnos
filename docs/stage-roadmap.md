@@ -402,7 +402,10 @@ ringing alarm. Silence, the Mute level and an alarm block; a call defers; the pa
 a fact and a reason but does not stop a play or a level by itself (it vetoes door/lock steps in the
 driver). There is no safe in-request call probe: `JawnOS::Sco::Mixer::call_active` forks `pactl`, so
 a caller may pass `call_active`, and otherwise the fact is `undef` and listed in `unknown` rather
-than guessed.
+than guessed. `sco_status_live` asks the gateway's own socket or the configured remote gateway
+over TCP (`JawnOS::Sco::Client`) when the local status file is missing or stale, with a bounded
+dial and a short failure memory (`docs/reception.md`); a live answer supplies the same `active`
+fact, while a refused or malformed answer stays unknown.
 
 ---
 
@@ -1143,10 +1146,11 @@ rather than a house remote.
     live on a take, listen or running patch, resets a neutral mode, and stores it for the next
     Music/Studio transport. The patchbay's own rack is in the plan's `master` array; the receiver
     adapter sends through the generic network map or the Yamaha DSP program.
-20. **Live call fact:** settled for the local gateway: Stage reads the gateway's cached status file
+20. **Live call fact:** settled (2026-12-24): Stage reads the gateway's cached status file
     (`~/.president/sco.json` via `JawnOS::Sco::Status`) and treats `in_call` or a pipe-mode
-    `line_up` as active; a stale file leaves the fact unknown. A gateway on another machine still
-    needs a peer or TCP read.
+    `line_up` as active; a stale or missing file falls back to `sco_status_live`, which asks the
+    gateway itself over its socket or the configured remote gateway (TCP via `JawnOS::Sco::Client`)
+    with a bounded dial and failure memory. A refused or malformed answer stays unknown.
 
 ---
 
@@ -1264,9 +1268,12 @@ The remaining work, in order (check an item when it lands):
   shared `stage_room_match` lets a room alias reach the stored scene and device, and a device's
   own `aliases` names it (`GET /manager/stage/rooms`, `POST /manager/stage/room`, delete kind
   `room`). The alias index still matches a scene's own words as before.
-- [ ] **4. Cross-machine call fact.** The local gateway status file is landed, but a gateway on
-  another machine needs a peer or TCP read. The alarm comes from the clock ring file and the
-  padlock from the security row.
+- [x] **4. Cross-machine call fact (2026-12-24).** `JawnOS::Sco::Status::sco_status_live` asks
+  the gateway itself through `JawnOS::Sco::Client` (local socket or the configured remote
+  gateway's TCP port) when the local status file is missing or stale; Stage's `call_active` fact
+  uses that live answer, bounded and remembered on failure, and an explicit `call_active` or
+  `live_status => 0` still wins. The alarm comes from the clock ring file and the padlock from the
+  security row.
 - [x] **5. Run delete/retention (2026-12-23).** A finished run offers Delete run
   (`kind => 'run'` on `/manager/stage/delete`); `JawnOS::Stage::Store::stage_run_delete`
   writes a durable `single` tombstone for `stage_run` before removing the row, keeps a
@@ -1314,7 +1321,7 @@ kitchen music scene plays on its named peer — real device state, not placehold
 | Help | `perl/help/topics_apps.pl` (`stage` topic) |
 | Start-menu app catalogue | `lib/JawnOS/Controller/manager_misc7.pm` (`action_26091`, the built-in fallback), `lib/JawnOS/Controller/apps_misc.pm` (`/apps/start`), `public/js/manager/manager/04_search.js` (the opener), `t/773-start-menu-search.t` |
 | Stage mode resolver | `lib/JawnOS/Stage/Mode.pm` (`stage_mode_resolve`, `stage_mode_definitions`, `stage_mode_keys`/`stage_mode_key_role`/`stage_mode_key_roles` role map, stored `definitions` validation) |
-| Stage live facts | `lib/JawnOS/Stage/Facts.pm` (`stage_facts`: silence, house level, padlock, ringing alarm, cached call state), `lib/JawnOS/Sco/Status.pm` (`sco_status_read`) |
+| Stage live facts | `lib/JawnOS/Stage/Facts.pm` (`stage_facts`: silence, house level, padlock, ringing alarm, cached or live call state), `lib/JawnOS/Sco/Status.pm` (`sco_status_read`, `sco_status_live`), `lib/JawnOS/Sco/Client.pm` (the gateway socket/TCP status line) |
 | Stage store and runner | `lib/JawnOS/Stage/Store.pm` (`stage_show_list/get/save/delete`, `stage_room_list/get/save/delete`, `stage_room_match`, `stage_scene_list/get/save/delete`, `stage_mode_list/save/delete`, `stage_run_list/save/delete`, `stage_run_keep`/`stage_run_keep_set`, table-backed), `lib/JawnOS/Stage/Devices.pm` (`stage_device_list/get/save/delete`, table-backed), `lib/JawnOS/Stage/Runner.pm` (`stage_run_scene`, resolved step list and run record), `lib/JawnOS/Stage/Show.pm` (`stage_show_go`, GO/Back/Jump/Hold and per-machine cue state), `database/schema.sql`, `docs/stage-tables.md`, `docs/stage-shows.md` |
 | Stage devices/driver/alias | `lib/JawnOS/Stage/Devices.pm` (`stage_device_list/get/save/delete`, `dsp`/`presets`/`pin`/`component`/`aliases` validation), `lib/JawnOS/Stage/Driver.pm` (`stage_apply_step`: IR, Sound volume/mute and opt-in engine DSP, generic network, Yamaha YXC and Denon/Marantz IP control with a receiver preset adapter, pin/relay/light), `lib/JawnOS/Stage/Dsp.pm` (mode → master-rack plan), `lib/JawnOS/Stage/Alias.pm`, `docs/stage-devices.md`, `docs/stage-dsp.md`, `docs/stage-network-driver.md`, `docs/stage-yamaha.md`, `docs/stage-denon.md` |
 | Stage code library | `lib/JawnOS/Stage/Codes.pm` (IRDB CSV and LIRC XML parsers, NEC, Samsung32 and Sony SIRC mapping, canonical/climate vocabulary, `stage_code_source`/`stage_remote_code` store, brand lookup, paste and the one-press `stage_code_setup`), `GET /manager/stage/ir/codes`, `POST /manager/stage/ir/codes/{import,refresh,paste,setup}`, `t/774-stage-codes.t` |

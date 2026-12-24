@@ -56,12 +56,24 @@ with `status_path` writes wherever it is told.
   for a test or a house that keeps its state elsewhere, and
   `JAWNOS_SCO_STATUS_FILE` does the same from the environment; an explicit
   `status_path` wins.
+- **Live reader.** `JawnOS::Sco::Status::sco_status_live($opts)` asks the gateway
+  itself through `JawnOS::Sco::Client` (the JSON `status` line over the local
+  socket or the configured remote gateway's TCP port). It maps `in_call` or a
+  pipe-mode `line_up` to `active => 1`, stamps `updated` with now, and answers
+  the same shape as the file reader; an absent or malformed answer is unknown
+  (`error => 'unreachable' | 'malformed'`), never a quiet house. The Client
+  resolves the gateway from `misc.sco_gateway`, `phone.ivr_machine` or a nearby
+  IVR neighbour, and the dial is bounded (connect 1 s, reply 2 s, failures
+  remembered 5 s by default) so a scene request does not hang on an absent
+  gateway. It still never calls `pactl` or starts audio.
 - **Stage.** `JawnOS::Stage::Facts` uses this reader for its cached
   `call_active` fact: a fresh file gives `1`/`0` (including a pipe-mode
-  `line_up` before `in_call`), and a stale or missing one
-  leaves the fact `undef` and lists `call_active` in `unknown`, so the policy
-  gate asks rather than guessing. This is a local file read - Stage never calls
-  `Mixer::call_active`, which shells out to `pactl`.
+  `line_up` before `in_call`). When the file is missing, stale or malformed, the
+  fact falls back to the live reader (a socket or TCP read of the gateway, with
+  a bounded dial; `live_status => 0` turns it off), and only if that cannot
+  answer is the fact `undef` and `call_active` listed in `unknown`, so the
+  policy gate asks rather than guessing. Stage never calls `Mixer::call_active`,
+  which shells out to `pactl`.
 
 ## Why a virtual handset
 

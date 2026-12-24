@@ -1,14 +1,21 @@
-# tests-for: lib/JawnOS/Sco/Status.pm
+# tests-for: lib/JawnOS/Sco/Status.pm lib/JawnOS/Stage/Facts.pm
 # covers:    The gateway status file as a cheap read: a fresh in_call or a
 #            pipe-mode line_up is active, a fresh idle/armed/waiting-without-line/
 #            done is not, a stale file or one with no usable
 #            `updated` is unknown with a named reason, a missing or malformed file
 #            is unknown too, and the path can be pointed at a temp file with
 #            `status_path` or JAWNOS_SCO_STATUS_FILE. The reader never writes the
-#            file and never reaches pactl or the Mixer.
+#            file and never reaches pactl or the Mixer. The live status reader
+#            asks JawnOS::Sco::Client for the gateway's status over its socket or
+#            TCP, maps in_call and line_up to active, and answers unknown when
+#            the gateway refuses or answers badly; Stage's call fact falls back
+#            to that live read when the local file is missing or stale, while an
+#            explicit call_active or live_status => 0 keeps the old behaviour.
 
 use strict;
 use warnings;
+no warnings 'once';
+no warnings 'redefine';
 
 use FindBin;
 use lib "$FindBin::Bin/lib", "t/lib", "$FindBin::Bin/../lib";
@@ -18,6 +25,8 @@ use Mojo::JSON qw(encode_json);
 
 use JawnOSTest;
 use JawnOS::Sco::Status ();
+use JawnOS::Sco::Client ();
+use JawnOS::Stage::Facts ();
 
 my $dir  = tempdir(CLEANUP => 1);
 my $path = "$dir/sco.json";
@@ -146,6 +155,129 @@ foreach my $state (qw(idle armed waiting starting done)) {
 
 	$status = JawnOS::Sco::Status::sco_status_read({ status_path => "$dir/none.json" });
 	is($status->{'error'}, 'missing', 'an explicit missing path still fails open');
+}
+
+# ------------------------------------------------------ the live gateway read
+{
+	local *JawnOS::Sco::Client::call = sub {
+		my ($self, $request) = @_;
+		is($request->{'cmd'}, 'status', 'the live read asks the gateway for status');
+		return { ok => 1, state => 'in_call', line_up => 0, since => 1700000000 };
+	};
+	my $status = JawnOS::Sco::Status::sco_status_live();
+	ok($status->{'ok'}, 'a live gateway answer is trustworthy');
+	is($status->{'state'}, 'in_call', 'the state is carried');
+	is($status->{'active'}, 1, 'in_call is an active call');
+	is($status->{'stale'}, 0, 'and the live answer is fresh');
+	is($status->{'source'}, 'live', 'marked as the live source');
+	is($status->{'since'}, 1700000000, 'and the state change time is carried');
+	ok($status->{'updated'} >= time - 2, 'the answer is stamped with now');
+}
+
+{
+	local *JawnOS::Sco::Client::call = sub {
+		return { ok => 1, state => 'waiting', line_up => 1 };
+	};
+	my $status = JawnOS::Sco::Status::sco_status_live();
+	is($status->{'active'}, 1, 'a pipe-mode line_up from the live gateway is active');
+	is($status->{'line_up'}, 1, 'and line_up is carried');
+}
+
+{
+	local *JawnOS::Sco::Client::call = sub {
+		return { ok => 1, state => 'idle', line_up => 0 };
+	};
+	my $status = JawnOS::Sco::Status::sco_status_live();
+	ok($status->{'ok'}, 'a live idle answer is trustworthy');
+	is($status->{'active'}, 0, 'and idle is not a call');
+}
+
+{
+	local *JawnOS::Sco::Client::call = sub {
+		return { ok => 0, error => 'no gateway socket' };
+	};
+	my $status = JawnOS::Sco::Status::sco_status_live();
+	ok(!$status->{'ok'}, 'an absent gateway is not an answer');
+	ok(!defined $status->{'active'}, 'so the call is unknown');
+	is($status->{'error'}, 'unreachable', 'with unreachable as the reason');
+	is($status->{'detail'}, 'no gateway socket', 'and the gateway reason carried');
+}
+
+{
+	local *JawnOS::Sco::Client::call = sub {
+		return { ok => 1 };
+	};
+	my $status = JawnOS::Sco::Status::sco_status_live();
+	ok(!$status->{'ok'}, 'a live answer with no state word is refused');
+	is($status->{'error'}, 'malformed', 'as malformed');
+	ok(!defined $status->{'active'}, 'leaving the call unknown');
+}
+
+{
+	local *JawnOS::Sco::Client::call = sub {
+		die "socket exploded\n";
+	};
+	my $status = JawnOS::Sco::Status::sco_status_live();
+	ok(!$status->{'ok'}, 'a live read that dies is not an exception');
+	is($status->{'error'}, 'unreachable', 'and is unknown, never a quiet house');
+}
+
+# ------------------------------------------------- the Stage call fact fallback
+{
+	my $live_calls = 0;
+	local *subs::silence_active = sub { return 0 };
+	local *subs::sound_house_level = sub { return 'sound' };
+	local *subs::clock_rings_read = sub { return {} };
+	local *Manager::padlock_global_locked = sub { return 0 };
+	local *JawnOS::Sco::Status::sco_status_read = sub {
+		return { ok => 0, state => '', active => undef, updated => undef, stale => 1, error => 'missing' };
+	};
+	local *JawnOS::Sco::Status::sco_status_live = sub {
+		$live_calls++;
+		return { ok => 1, state => 'in_call', line_up => 0, active => 1, updated => time, stale => 0, source => 'live' };
+	};
+	my $facts = JawnOS::Stage::Facts::stage_facts({}, {});
+	is($facts->{'call_active'}, 1, 'the call fact falls back to the live gateway status');
+	ok((grep { $_ eq 'call_active' } @{ $facts->{'probes'} }), 'and proves the fact through the live read');
+	is($live_calls, 1, 'the live read was asked once');
+}
+
+{
+	local *subs::silence_active = sub { return 0 };
+	local *subs::sound_house_level = sub { return 'sound' };
+	local *subs::clock_rings_read = sub { return {} };
+	local *Manager::padlock_global_locked = sub { return 0 };
+	local *JawnOS::Sco::Status::sco_status_read = sub {
+		return { ok => 1, state => 'in_call', active => 1, updated => time, stale => 0 };
+	};
+	local *JawnOS::Sco::Status::sco_status_live = sub { die 'live should not be asked when the file answers' };
+	my $facts = JawnOS::Stage::Facts::stage_facts({}, {});
+	is($facts->{'call_active'}, 1, 'a fresh local file answers without the live read');
+}
+
+{
+	my $live_calls = 0;
+	local *subs::silence_active = sub { return 0 };
+	local *subs::sound_house_level = sub { return 'sound' };
+	local *subs::clock_rings_read = sub { return {} };
+	local *Manager::padlock_global_locked = sub { return 0 };
+	local *JawnOS::Sco::Status::sco_status_live = sub { $live_calls++; return { ok => 1, state => 'idle', line_up => 0, active => 0, updated => time, stale => 0 } };
+	local *JawnOS::Sco::Status::sco_status_read = sub { return { ok => 0, active => undef, stale => 1, error => 'missing' } };
+	my $facts = JawnOS::Stage::Facts::stage_facts({}, { call_active => 0 });
+	is($facts->{'call_active'}, 0, 'an explicit call_active wins over the live read');
+	is($live_calls, 0, 'and the live read is not asked');
+}
+
+{
+	local *subs::silence_active = sub { return 0 };
+	local *subs::sound_house_level = sub { return 'sound' };
+	local *subs::clock_rings_read = sub { return {} };
+	local *Manager::padlock_global_locked = sub { return 0 };
+	local *JawnOS::Sco::Status::sco_status_live = sub { die 'live_status 0 should not ask the gateway' };
+	local *JawnOS::Sco::Status::sco_status_read = sub { return { ok => 0, active => undef, stale => 1, error => 'missing' } };
+	my $facts = JawnOS::Stage::Facts::stage_facts({}, { live_status => 0 });
+	ok(!defined $facts->{'call_active'}, 'live_status 0 keeps the file-only call fact');
+	ok((grep { $_ eq 'call_active' } @{ $facts->{'unknown'} }), 'and names the call fact unknown');
 }
 
 done_testing();

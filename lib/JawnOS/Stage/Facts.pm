@@ -12,15 +12,20 @@ package JawnOS::Stage::Facts;
 #   house_level    subs::sound_house_level()         settings + appointment reads
 #   padlock_locked Manager::padlock_global_locked()  two database reads
 #   alarm_active   subs::clock_rings_read()          one local file read
-#   call_active    JawnOS::Sco::Status::sco_status_read()  one local file read
+#   call_active    JawnOS::Sco::Status::sco_status_read()  one local file read;
+#                  a live Sco::Client status when that file is missing or stale
 #
 # The call fact comes from the gateway's own status file (~/.president/sco.json,
 # rewritten every three seconds and on every state move) through
 # `JawnOS::Sco::Status`. That is a plain read of a small local file: it does not
 # dial the gateway and does not shell out to `pactl` (the live probe,
 # `JawnOS::Sco::Mixer::call_active`, can block on a wedged audio daemon, so it is
-# never called from a request path). A caller that already knows the answer (a
-# supervisor, a test) still passes `call_active`, and that wins over the file.
+# never called from a request path). When the file is missing, stale or malformed,
+# the fact falls back to the gateway's own status over its socket or the
+# configured remote gateway (`JawnOS::Sco::Status::sco_status_live`), with a
+# bounded dial and a short failure memory; `live_status => 0` turns that fallback
+# off for a caller that wants the file only. A caller that already knows the
+# answer (a supervisor, a test) still passes `call_active`, and that wins.
 #
 # A file that is missing, malformed or older than ten seconds (four missed
 # writes) is not proof of a quiet house: the fact is then `undef` and the name is
@@ -110,8 +115,21 @@ sub stage_facts {
 			require JawnOS::Sco::Status;
 			JawnOS::Sco::Status::sco_status_read({ status_path => $opts->{'status_path'} });
 		};
-		if (ref $status eq 'HASH' && $status->{'ok'} && !$status->{'stale'}
-			&& defined $status->{'active'}) {
+		my $trusted = ref $status eq 'HASH' && $status->{'ok'} && !$status->{'stale'}
+			&& defined $status->{'active'};
+		if (!$trusted && (!exists $opts->{'live_status'} || $opts->{'live_status'})) {
+			my $live = eval {
+				require JawnOS::Sco::Status;
+				JawnOS::Sco::Status::sco_status_live({
+					gateway_machine => $opts->{'gateway_machine'},
+				});
+			};
+			if (ref $live eq 'HASH' && $live->{'ok'} && defined $live->{'active'}) {
+				$status = $live;
+				$trusted = 1;
+			}
+		}
+		if ($trusted) {
 			$facts{'call_active'} = $status->{'active'} ? 1 : 0;
 			push @probes, 'call_active';
 		}
