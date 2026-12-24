@@ -84,7 +84,7 @@ Every agent thread has its own **scope id** — a unique identifier used only by
   `id` and the server mints one). Pass that `scope` on every `jawnos_read`, `jawnos_grep`,
   `jawnos_where`, `jawnos_semantic`, `jawnos_run`, `jawnos_write` and `jawnos_patch` call, and
   include the scope id in every subagent brief so the child inherits this thread's map. Never
-  reuse another thread's id.
+  reuse another thread's id. Its answer also returns the house time and zone (or call `jawnos_time`); use it, not the model host's.
 - **Coding agent:** each conversation derives its own stable scope automatically
   (`coding_privacy_scope`); the system prompt names it. Subagents inherit it through the run
   options, so placeholders resolve across the parent, children and tools.
@@ -326,7 +326,7 @@ lazy-app maps, PlatformIO sketch rules. Two normal-task facts:
 
 ## Facts that save a search
 
-Data model, journal, maps, chat: `docs/AGENTS-facts.md`. Outbound privacy/profanity/anatomy filter (AI wire, Coding `sql`, Zed CLI, MCP read/grep/where/semantic/run, `where.pl`, semantic indexes): `docs/privacy-filter.md`. Record memory (the Guide's Notes/appointment-note index): `docs/memory-index.md`. Guide contract (six verbs, candidate resolver, replay): `docs/guide-contract.md`. Schema: `database/schema.sql`. Time: stored rows are Unix epoch milliseconds/UTC; the person reads the house zone from `clock_timezone` (default `America/New_York`), and agent prompts use `subs::clock_agent_time_line()` / `subs::clock_zone_house()` for the current line. The box/DB may run UTC; that is not the person's wall clock, and the LLM host, browser or provider location is never the zone.
+Data model, journal, maps, chat: `docs/AGENTS-facts.md`. Outbound privacy/profanity/anatomy filter (AI wire, Coding `sql`, Zed CLI, MCP read/grep/where/semantic/run, `where.pl`, semantic indexes): `docs/privacy-filter.md`. Record memory (the Guide's Notes/appointment-note index): `docs/memory-index.md`. Guide contract (six verbs, candidate resolver, replay): `docs/guide-contract.md`. Schema: `database/schema.sql`. Time: stored rows are Unix epoch milliseconds/UTC; the house zone is `clock_timezone` (default `America/New_York`); agents use `subs::clock_agent_time_line()` / `subs::clock_zone_house()`, never the box/LLM host/browser zone.
 
 ## Token economy
 

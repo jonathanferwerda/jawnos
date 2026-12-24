@@ -903,9 +903,12 @@ is($mres->[0]{result}{protocolVersion}, '2024-11-05', 'MCP initialize defaults p
 my $mlist;
 ($code, $mlist, $err) = run_mcp($repo, mcp_line({ jsonrpc => '2.0', id => 3, method => 'tools/list' }));
 my $tools = $mlist->[0]{result}{tools};
-is(scalar(@$tools), 16, 'MCP tools/list returns sixteen tools');
+is(scalar(@$tools), 17, 'MCP tools/list returns seventeen tools');
 my %tool_by_name = map { $_->{name} => $_ } @$tools;
 ok($tool_by_name{jawnos_privacy_scope}, 'MCP tools/list has jawnos_privacy_scope');
+ok($tool_by_name{jawnos_time}, 'MCP tools/list has jawnos_time');
+like($tool_by_name{jawnos_time}{description}, qr/authoritative JawnOS house time/, 'jawnos_time describes the authoritative house clock');
+ok($tool_by_name{jawnos_time}{inputSchema}{properties}{scope}, 'jawnos_time schema accepts a scope');
 ok($tool_by_name{jawnos_fetch}, 'MCP tools/list has jawnos_fetch');
 like($tool_by_name{jawnos_fetch}{description}, qr/UNTRUSTED WEB CONTENT/, 'jawnos_fetch marks web content as untrusted data');
 like($tool_by_name{jawnos_privacy_scope}{description}, qr/unique identifier used only by this thread/i, 'jawnos_privacy_scope asks for a thread-unique id');
@@ -967,6 +970,48 @@ is($rc1, 0, 'the first canonical tools/list process exits 0');
 is($rc2, 0, 'the second canonical tools/list process exits 0');
 is($raw1, $raw2, 'tools/list is byte-identical across fresh server processes');
 like($raw1, qr/^\{"id":4,"jsonrpc":"2\.0","result":/, 'tools/list JSON is canonical');
+
+# jawnos_time returns the house clock and reads the configured zone
+{
+	local $ENV{'JAWNOS_WHERE_DB'} = "$tmp/no-time-settings.db";
+	my $time_msgs;
+	($code, $time_msgs, $err) = run_mcp_steps($repo,
+		{ jsonrpc => '2.0', id => 70, method => 'initialize', params => { clientInfo => { name => 't' } } },
+		{ jsonrpc => '2.0', id => 71, method => 'tools/call', params => { name => 'jawnos_time', arguments => {} } },
+	);
+	is($code, 0, 'jawnos_time MCP session exits 0') or diag("stderr: $err");
+	my $time_text = $time_msgs->[1]{result}{content}[0]{text} // '';
+	like($time_text, qr/^zone: America\/New_York$/m, 'jawnos_time falls back to the house Eastern default without a DB');
+	like($time_text, qr/^line: Right now it is /m, 'jawnos_time returns the current house time line');
+	like($time_text, qr/Stored timestamps are epoch milliseconds/, 'jawnos_time states the stored-timestamp rule');
+	like($time_text, qr/^utc_offset: [+-][0-9][0-9]:[0-9][0-9]$/m, 'jawnos_time reports the UTC offset');
+	like($time_text, qr/^epoch_ms: [0-9]+$/m, 'jawnos_time reports the raw epoch milliseconds');
+	like($time_text, qr/^utc: [0-9]{4}-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9]Z$/m, 'jawnos_time reports the UTC instant');
+}
+{
+	my $have_dbi = eval { require DBI; 1 };
+	my $time_db = "$tmp/time-settings.db";
+	my $dbh = $have_dbi ? eval { DBI->connect("dbi:SQLite:dbname=$time_db", '', '', { RaiseError => 1, PrintError => 0, AutoCommit => 1 }) } : undef;
+	SKIP: {
+		skip 'DBI SQLite is required for the configured time-zone test', 5 unless $dbh;
+		$dbh->do('create table settings (id integer primary key autoincrement, app text, setting text, device text, value text)');
+		my $sth = $dbh->prepare('insert into settings (app, setting, device, value) values (?, ?, ?, ?)');
+		$sth->execute('misc', 'clock_timezone', 'all', 'Europe/Paris');
+		$dbh->disconnect;
+		local $ENV{'JAWNOS_WHERE_DB'} = $time_db;
+		local $ENV{'JAWNOS_MCP_LOG_OFF'} = 1;
+		my ($tc, $tm, $te) = run_mcp_steps($repo,
+			{ jsonrpc => '2.0', id => 72, method => 'initialize', params => { clientInfo => { name => 't' } } },
+			{ jsonrpc => '2.0', id => 73, method => 'tools/call', params => { name => 'jawnos_time', arguments => {} } },
+		);
+		is($tc, 0, 'configured-zone time session exits 0') or diag("stderr: $te");
+		my $pt = $tm->[1]{result}{content}[0]{text} // '';
+		like($pt, qr/^zone: Europe\/Paris$/m, 'jawnos_time reads clock_timezone from the live DB');
+		like($pt, qr/^utc_offset: \+0[12]:00$/m, 'and reports the zone offset');
+		like($pt, qr/^epoch_ms: [0-9]+$/m, 'and the raw epoch milliseconds');
+		like($pt, qr/^utc: [0-9]{4}-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9]Z$/m, 'and the UTC instant');
+	}
+}
 
 # write a worktree file
 my $mcall;
@@ -1151,6 +1196,7 @@ unlike($mgrep_text, qr/vagina/, 'jawnos_grep hides the matched term');
 	my $scope_text = $m1->[1]{result}{content}[0]{text} // '';
 	like($scope_text, qr/privacy scope: \Q$mscope\E/, 'jawnos_privacy_scope adopts the thread id');
 	like($scope_text, qr/vault: on/, 'and reports the sealed vault');
+	like($scope_text, qr/House time context:\nRight now it is /, 'and carries the authoritative house time context');
 	my $read_text = $m1->[2]{result}{content}[0]{text} // '';
 	my ($tok) = $read_text =~ /(\[\[EMAIL_[0-9A-F]+\]\])/;
 	ok(defined $tok, 'a scoped read returns a stable hex placeholder');

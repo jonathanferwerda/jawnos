@@ -3,8 +3,8 @@
 # (line-delimited JSON-RPC 2.0). Tools: jawnos_write, jawnos_patch, jawnos_read,
 # jawnos_grep, jawnos_where, jawnos_semantic, jawnos_tests, jawnos_run,
 # jawnos_fetch (one public web page as text, through the same public-http
-# guard), jawnos_claim and jawnos_claims (the shared claim board) and the
-# privacy scope tool
+# guard), jawnos_time (the authoritative house clock and zone), jawnos_claim
+# and jawnos_claims (the shared claim board) and the privacy scope tool
 # guard the house web reader uses).
 
 use strict;
@@ -1119,7 +1119,7 @@ sub tool_list {
 			description => 'Run a subagent that does one self-contained task with the jawnos tools '
 				. 'and returns its short summary. A subagent cannot see this thread: put exact paths, '
 				. 'symbols, constraints and the required output format in task. scope "read" (the '
-				. 'default) lets it use jawnos_read, jawnos_grep, jawnos_where, jawnos_semantic, jawnos_fetch, jawnos_tests, jawnos_claims and '
+				. 'default) lets it use jawnos_read, jawnos_grep, jawnos_where, jawnos_semantic, jawnos_time, jawnos_fetch, jawnos_tests, jawnos_claims and '
 				. 'jawnos_run for checks; scope "write" also needs paths (the repo paths it may write '
 				. 'within, the same way you would name them to jawnos_write) and lets it use jawnos_write '
 				. 'and jawnos_patch inside those paths. A subagent never commits, pushes, restarts or '
@@ -1138,6 +1138,17 @@ sub tool_list {
 					privacy_scope => { type => 'string', description => 'Agent-thread privacy scope id from jawnos_privacy_scope; defaults to the active scope so the subagent inherits the thread vault' },
 				},
 				required => ['task'],
+				additionalProperties => JSON::PP::false(),
+			},
+		},
+		{
+			name => 'jawnos_time',
+			description => 'Return the authoritative JawnOS house time and time zone: the configured house zone (misc/clock_timezone cascade, Eastern default), the current local time there, UTC offset, epoch milliseconds and UTC instant, plus the stored-timestamp rule. Call at thread start or when a date/time matters; never infer the zone from the model host, browser or provider location.',
+			inputSchema => {
+				type => 'object',
+				properties => {
+					scope => { type => 'string', description => 'Agent-thread privacy scope id from jawnos_privacy_scope; optional for this read' },
+				},
 				additionalProperties => JSON::PP::false(),
 			},
 		},
@@ -3443,7 +3454,7 @@ sub spawn_system_prompt {
 	}
 	my $allowed = @$paths ? privacy_filter_text(join(', ', @$paths), $privacy_scope) : '';
 	push @lines,
-		'To batch several independent read-only actions into one turn, send {"actions":[{"action":"read",...},{"action":"grep",...}]} - up to 6 items of read, grep, where, semantic, focus, help, fetch, or tests without "run"; their observations come back together. Send write, patch, run, tests with "run" and done one per turn.',
+		'To batch several independent read-only actions into one turn, send {"actions":[{"action":"read",...},{"action":"grep",...}]} - up to 6 items of read, grep, where, semantic, focus, help, fetch, time, or tests without "run"; their observations come back together. Send write, patch, run, tests with "run" and done one per turn.',
 		'{"action":"done","text":"short summary of what you found or changed"} - finish the task.',
 		'Rules: hidden values appear as placeholders like jane@example.com or [[EMAIL_3FA9C1D2]]; copy them exactly in any edit. '
 		. (defined $privacy_scope && length $privacy_scope
@@ -3498,7 +3509,7 @@ sub spawn_restore_action_paths {
 sub spawn_action_call {
 	my ($verb, $act, $scope, $paths, $privacy_scope) = @_;
 	$verb = lc(defined $verb ? "$verb" : '');
-	return (undef, undef, 'unknown action: use read, grep, where, semantic, fetch, run or done')
+	return (undef, undef, 'unknown action: use read, grep, where, semantic, time, fetch, run or done')
 		unless length $verb;
 	if ($verb eq 'read') {
 		my %a;
@@ -3548,6 +3559,9 @@ sub spawn_action_call {
 		for my $k (qw(path query limit max_bytes)) { $a{$k} = $act->{$k} if exists $act->{$k} && defined $act->{$k}; }
 		spawn_restore_action_paths(\%a, $privacy_scope);
 		return ('jawnos_focus', \%a, undef);
+	}
+	if ($verb eq 'time' || $verb eq 'clock') {
+		return ('jawnos_time', {}, undef);
 	}
 	if ($verb eq 'fetch' || $verb eq 'web_fetch') {
 		my %a;
@@ -3608,7 +3622,7 @@ sub spawn_batch_tool_ok {
 	return 1 if $tool eq 'jawnos_read' || $tool eq 'jawnos_grep' || $tool eq 'jawnos_where'
 		|| $tool eq 'jawnos_semantic' || $tool eq 'jawnos_focus'
 		|| $tool eq 'jawnos_help' || $tool eq 'jawnos_fetch'
-		|| $tool eq 'jawnos_claims';
+		|| $tool eq 'jawnos_time' || $tool eq 'jawnos_claims';
 	if ($tool eq 'jawnos_tests') {
 		return 0 if ref $item eq 'HASH' && $item->{'run'}
 			&& !(defined $item->{'run'} && "$item->{'run'}" eq '0');
@@ -4203,6 +4217,152 @@ sub call_spawn_agent_tool {
 
 }
 
+# --- authoritative house time for agent threads -----------------------------
+# The same clock the Guide, Coding and Evaluation prompts use: the live
+# database's misc/clock_timezone cascade (this machine, its class, then 'all'),
+# with the house's Eastern default. Formatting runs in a child process because
+# changing TZ in this threaded server would race the ledger and other tools.
+
+sub mcp_time_db {
+	my $db = $ENV{'JAWNOS_WHERE_DB'};
+	$db = "$PRIMARY_REAL/database/jawnos.db" unless defined $db && length $db;
+	return (defined $db && length $db && -f $db) ? $db : '';
+}
+
+sub mcp_time_signatorial {
+	my @files;
+	push @files, "$ENV{'HOME'}/.jawnos_signatorial_id" if defined $ENV{'HOME'} && length $ENV{'HOME'};
+	for my $dir ($PRIMARY_REAL, $REPO, '.') {
+		next unless defined $dir && length $dir;
+		my $file = "$dir/database/.jawnos_signatorial_id";
+		push @files, $file unless grep { $_ eq $file } @files;
+	}
+	for my $file (@files) {
+		next unless -f $file;
+		open(my $fh, '<', $file) or next;
+		local $/;
+		my $id = <$fh> // '';
+		close $fh;
+		$id =~ s/^\s+|\s+$//g;
+		return lc $id if $id =~ /^[0-9a-f]{16,64}$/i;
+	}
+	return '';
+}
+
+sub mcp_time_config_device {
+	my @files;
+	for my $dir ($PRIMARY_REAL, $REPO, '.') {
+		next unless defined $dir && length $dir;
+		my $file = "$dir/config.json";
+		push @files, $file unless grep { $_ eq $file } @files;
+	}
+	for my $file (@files) {
+		next unless -f $file;
+		open(my $fh, '<:raw', $file) or next;
+		local $/;
+		my $raw = <$fh>;
+		close $fh;
+		my $cfg = eval { $JSON->decode($raw // '') };
+		next unless ref $cfg eq 'HASH';
+		my $device = $cfg->{'device'};
+		return "$device" if is_str($device) && length $device;
+	}
+	return '';
+}
+
+sub mcp_time_device {
+	my $device = mcp_time_config_device();
+	return $device if length $device;
+	return 'computer' if $^O eq 'MSWin32' || $^O eq 'darwin';
+	return 'mobile' if -e '/system/bin/init' || $ENV{'ANDROID_ROOT'} || $ENV{'TERMUX_VERSION'};
+	require POSIX;
+	my @uname = eval { POSIX::uname() };
+	my $text = join(' ', grep { defined } @uname);
+	return 'mobile' if $text =~ /Android/i;
+	return 'server' if $text =~ /Debian/i;
+	return 'computer';
+}
+
+sub mcp_time_zone_valid {
+	my ($zone) = @_;
+	return 0 unless defined $zone && length $zone;
+	return 1 if $zone eq 'UTC' || $zone eq 'America/New_York';
+	return 0 unless $zone =~ m{^[A-Za-z0-9_+\-/]+$} && $zone !~ m{\.\.};
+	return -e "/usr/share/zoneinfo/$zone" ? 1 : 0;
+}
+
+sub mcp_time_house_zone {
+	my $raw = '';
+	my $db = mcp_time_db();
+	if (length $db) {
+		my (@devices, %seen);
+		for my $device (mcp_time_signatorial(), mcp_time_device(), 'all') {
+			next unless defined $device && length $device && !$seen{$device}++;
+			push @devices, $device;
+		}
+		my $have_dbi = eval { require DBI; 1 };
+		if ($have_dbi) {
+			my $dbh = eval {
+				DBI->connect("dbi:SQLite:dbname=$db", '', '', {
+					RaiseError => 0, PrintError => 0, AutoCommit => 1, sqlite_busy_timeout => 2000,
+				})
+			};
+			if ($dbh) {
+				for my $device (@devices) {
+					my $sth = eval {
+						$dbh->prepare("select value from settings where app = 'misc' and setting = 'clock_timezone' and device = ? order by id desc limit 1")
+					};
+					next unless $sth;
+					my $ok = eval { $sth->execute($device); 1 };
+					next unless $ok;
+					my ($value) = $sth->fetchrow_array;
+					eval { $sth->finish };
+					if (defined $value && length $value) { $raw = $value; last; }
+				}
+				eval { $dbh->disconnect };
+			}
+		}
+	}
+	$raw = '' if defined $raw && $raw eq 'local';
+	$raw = 'America/New_York' unless defined $raw && length $raw;
+	$raw = 'America/New_York' unless mcp_time_zone_valid($raw);
+	return $raw;
+}
+
+sub mcp_time_format {
+	my ($ms, $zone) = @_;
+	my $code = 'use POSIX qw(strftime tzset); my ($ms, $zone) = @ARGV; $ENV{TZ} = $zone; tzset(); my @t = localtime(int($ms / 1000)); print strftime("%A, %B %d %Y, %I:%M%P %Z", @t), "\n", strftime("%z", @t), "\n", strftime("%Y-%m-%dT%H:%M:%SZ", gmtime(int($ms / 1000))), "\n";';
+	my ($rc, $out, $err) = run_cmd_capture(undef, 5, $^X, '-MPOSIX', '-e', $code, $ms, $zone);
+	$out = '' unless defined $out;
+	my @lines = split /\n/, $out, -1;
+	return (undef, undef, undef, 'house time formatter failed') if $rc != 0 || scalar(@lines) < 3;
+	my ($stamp, $offset, $utc) = @lines[0 .. 2];
+	$stamp =~ s/\s+$//;
+	$offset =~ s/\s+$//;
+	$utc =~ s/\s+$//;
+	$offset =~ s/^([+-][0-9][0-9])([0-9][0-9])$/$1:$2/;
+	return ($stamp, $offset, $utc, undef);
+}
+
+sub mcp_time_snapshot {
+	my $ms = int(Time::HiRes::time() * 1000);
+	my $zone = mcp_time_house_zone();
+	my ($stamp, $offset, $utc, $err) = mcp_time_format($ms, $zone);
+	return { ok => 0, error => $err } if $err;
+	my $line = "Right now it is $stamp in $zone (epoch $ms ms)."
+		. " Stored timestamps are epoch milliseconds (an absolute UTC instant)."
+		. " Read and write house times in $zone, not the model host, browser or provider location.";
+	return {
+		ok => 1,
+		zone => $zone,
+		epoch_ms => $ms,
+		utc_offset => $offset,
+		utc => $utc,
+		house => $stamp,
+		line => $line,
+	};
+}
+
 sub call_privacy_scope_tool {
 	my ($args) = @_;
 	my $e = check_keys($args, qw(id));
@@ -4232,7 +4392,30 @@ sub call_privacy_scope_tool {
 		. ($ttl ? ", idle TTL ${ttl}s, refresh every ${refresh}s" : '')
 		. ($expires ? ", expires at $expires" : '')
 		. "\n";
+	my $time = eval { mcp_time_snapshot() };
+	if (ref $time eq 'HASH' && $time->{'ok'}) {
+		$text .= "\nHouse time context:\n" . $time->{'line'} . "\n";
+	}
 	return (tool_result($text, 0), undef);
+}
+
+sub call_time_tool {
+	my ($args) = @_;
+	my $scope = privacy_scope_arg($args);
+	my $e = check_keys($args, qw(scope));
+	return _bad_arg($e) if defined $e;
+	my $snap = mcp_time_snapshot();
+	unless (ref $snap eq 'HASH' && $snap->{'ok'}) {
+		my $why = (ref $snap eq 'HASH' && $snap->{'error'}) ? $snap->{'error'} : 'house time unavailable';
+		return (tool_result(privacy_filter_text($why, $scope), 1), undef);
+	}
+	my $text = "house_time: $snap->{'house'}\n"
+		. "zone: $snap->{'zone'}\n"
+		. "utc_offset: $snap->{'utc_offset'}\n"
+		. "epoch_ms: $snap->{'epoch_ms'}\n"
+		. "utc: $snap->{'utc'}\n"
+		. "line: $snap->{'line'}\n";
+	return (tool_result(privacy_filter_text($text, $scope), 0), undef);
 }
 
 # --- the shared claim board ------------------------------------------------
@@ -4744,6 +4927,7 @@ sub call_tool {
 		return (undef, { code => -32602, message => 'scope must be 4-120 characters of letters, digits, . _ : -' });
 	}
 	return call_privacy_scope_tool($args) if $name eq 'jawnos_privacy_scope';
+	return call_time_tool($args) if $name eq 'jawnos_time';
 	return call_read_tool($args) if $name eq 'jawnos_read';
 	return call_grep_tool($args) if $name eq 'jawnos_grep';
 	return call_where_tool($args) if $name eq 'jawnos_where';
@@ -5511,7 +5695,7 @@ sub handle_line {
 					. 'subagent. Call jawnos_privacy_scope first with a unique identifier for this agent '
 					. 'thread (or omit id to mint one), pass scope on every jawnos_* call, and include '
 					. 'the scope id in every subagent brief so the child inherits this thread\'s sealed '
-					. 'placeholder vault. Do not invoke scripts/where.pl or scripts/code_index.pl through '
+					. 'placeholder vault. The same jawnos_privacy_scope answer carries the authoritative house time and zone; call jawnos_time when a date/time matters. Stored timestamps are epoch milliseconds/UTC; never infer the zone from the model host, browser or provider location. Do not invoke scripts/where.pl or scripts/code_index.pl through '
 					. 'jawnos_run; the dedicated tools run the same indexes, filter output and record '
 					. 'the agent caller.',
 			},

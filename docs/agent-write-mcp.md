@@ -11,9 +11,11 @@ an agent profile that disables the native file and terminal tools.
 ## What the server offers
 
 `scripts/agent_write_mcp.pl` is a standalone, line-delimited JSON-RPC 2.0
-server over stdin/stdout (UTF-8). It needs only core Perl modules —
+server over stdin/stdout (UTF-8). It needs only core Perl modules for the write/read/locator paths;
 `jawnos_fetch` additionally requires `Mojo::UserAgent`/`Mojo::DOM` lazily
-and fails with a plain message where they are absent — and runs
+and fails with a plain message where they are absent; `jawnos_time` reads
+the live DB setting through DBI when available and otherwise falls back to the
+house's Eastern default. It runs
 `scripts/agent_write.pl` next to itself with `IPC::Open3` (list form, no
 shell), always passing `--json` and cwd = the repo root above `scripts/`. `spawn_agent` tool runs `scripts/agent_subagent.pl --serve` as a persistent
 model bridge per subagent, so the house boots once for the whole subagent
@@ -261,7 +263,7 @@ Tools:
   observation are filtered before the prompt reaches the model bridge. Runs a
   subagent loop in the calling worker thread with `jawnos_read`,
   `jawnos_grep`, `jawnos_where`, `jawnos_semantic`, `jawnos_focus`, `jawnos_help`,
-  `jawnos_tests`, `jawnos_claims`, `jawnos_fetch` and `jawnos_run` (shipping
+  `jawnos_tests`, `jawnos_claims`, `jawnos_time`, `jawnos_fetch` and `jawnos_run` (shipping
   and restarting commands refused), plus `jawnos_write` and `jawnos_patch`
   inside `paths` when `scope` is `write`. Tools run in process, so the subagent
   inherits the thread's privacy scope and placeholder vault, and the same tokens
@@ -277,7 +279,7 @@ Tools:
   subagent cannot see this thread, start another subagent, commit, push or
   restart; up to 3 run at once per server process. A turn may batch up to 6
   independent read-only actions as `{"actions":[...]}` (`read`, `grep`, `where`,
-  `semantic`, `focus`, `help`, `fetch`, `claims` (list or check), and `tests`
+  `semantic`, `focus`, `help`, `fetch`, `time`, `claims` (list or check), and `tests`
   without `run`), whose
   observations come back together; write, patch, run, tests with run and done
   stay one per turn. One observation is capped at 36,000 characters, a batch at
@@ -289,10 +291,22 @@ Tools:
   (tests use a fake one). `jawnos_run` in read scope is still a shell: shipping,
   restart and git-mutation commands are refused, but it is not a filesystem
   sandbox, so use a write scope with `paths` when edits are intended.
+- `jawnos_time` — no required arguments (optional `scope`). Returns the authoritative
+  JawnOS house time and zone: `house_time`, `zone`, `utc_offset`, `epoch_ms`, `utc`
+  and the full `line` the JawnOS prompts use. It reads the live database's
+  `misc/clock_timezone` cascade (this machine, its class, then `all`; `local` and
+  invalid values fall back to `America/New_York`) through DBI when available, formats
+  in a child process so the threaded server never mutates its own TZ, and states that
+  stored timestamps are epoch milliseconds/UTC rather than the model host's zone. Call
+  it at thread start or whenever a date/time matters. `jawnos_privacy_scope` also
+  appends the same line to its answer, so a thread that starts with that call already
+  has the house time.
 - `jawnos_privacy_scope` — arguments `id` (optional; omit to mint a random one).
   Sets the active scope for this MCP process and returns the id, vault state and
   expiry. Call it once at the start of each agent thread with a unique id, then
-  pass that `scope` on every tool call and in every subagent brief.
+  pass that `scope` on every tool call and in every subagent brief. The answer
+  also carries the authoritative house time context (`jawnos_time`'s line), so the
+  thread starts with the current house clock and zone.
 
 All read-side output comes from a `PrivacyFilter` state keyed by the thread's
 `scope` (the active one set by `jawnos_privacy_scope`, or the `scope` argument
@@ -447,6 +461,7 @@ the MCP tools (name the built-in tools exactly as your Zed version lists them;
               "jawnos_run": true,
               "jawnos_fetch": true,
               "spawn_agent": true,
+              "jawnos_time": true,
               "jawnos_privacy_scope": true
             }
           }
@@ -480,6 +495,7 @@ Optionally allow the MCP tools explicitly through tool permissions:
         "mcp:jawnos-write:jawnos_run": { "default": "allow" },
         "mcp:jawnos-write:jawnos_fetch": { "default": "allow" },
         "mcp:jawnos-write:spawn_agent": { "default": "allow" },
+        "mcp:jawnos-write:jawnos_time": { "default": "allow" },
         "mcp:jawnos-write:jawnos_privacy_scope": { "default": "allow" }
       }
     }
