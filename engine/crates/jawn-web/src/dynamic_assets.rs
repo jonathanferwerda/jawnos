@@ -229,11 +229,13 @@ impl Page {
         now: u64,
     ) -> Result<DynamicAssetReport, JsError> {
         if self.dom_slot.is_none() {
-            let guard = crate::dom_bindings::install_dom_host_functions_with_policy(
+            let console = self.console.clone();
+            let guard = crate::dom_bindings::install_dom_host_functions_with_policy_and_console(
                 &mut self.dom,
                 url,
                 runtime,
                 policy.allow_inline_handlers,
+                Some(console),
             )?;
             self.dom_slot = Some(guard.slot());
         }

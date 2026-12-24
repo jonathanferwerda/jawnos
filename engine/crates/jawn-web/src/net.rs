@@ -552,6 +552,7 @@ pub struct Network {
     cache: HttpCache,
     trust: TrustPolicy,
     csp: Arc<Mutex<ContentSecurityPolicy>>,
+    max_response_bytes: Arc<Mutex<usize>>,
 }
 
 impl Default for Network {
@@ -579,7 +580,37 @@ impl Network {
             cache,
             trust: TrustPolicy::new(),
             csp: Arc::new(Mutex::new(ContentSecurityPolicy::new())),
+            max_response_bytes: Arc::new(Mutex::new(MAX_RESPONSE_BYTES)),
         }
+    }
+
+    /// Maximum response body bytes this network accepts (0 = no per-host cap
+    /// beyond the transport's hard limit). Shared by every clone, so the
+    /// page's policy applies to host-installed fetch/XHR closures too.
+    pub fn set_max_response_bytes(&self, bytes: usize) {
+        *self
+            .max_response_bytes
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner()) = bytes;
+    }
+
+    pub fn max_response_bytes(&self) -> usize {
+        *self
+            .max_response_bytes
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+    }
+
+    fn check_response_cap(&self, response: &HttpResponse) -> Result<(), NetError> {
+        let cap = self.max_response_bytes();
+        if cap > 0 && response.body.len() > cap {
+            return Err(NetError::Http(format!(
+                "response from {} is {} bytes, over the {cap} byte limit",
+                response.url,
+                response.body.len()
+            )));
+        }
+        Ok(())
     }
 
     pub fn cache(&self) -> HttpCache {
@@ -755,6 +786,7 @@ impl Network {
                     CacheLookup::Fresh(mut cached) => {
                         cached.url = url.clone();
                         check_cors(init, same_origin, page_origin, &target_origin, &cached)?;
+                        self.check_response_cap(&cached)?;
                         self.remember(&cached);
                         return Ok(cached);
                     }
@@ -790,6 +822,7 @@ impl Network {
                 }
             }
             response.url = url.clone();
+            self.check_response_cap(&response)?;
             if response.is_redirect() {
                 match init.redirect {
                     RedirectMode::Error => return Err(NetError::Redirect(url)),
@@ -830,6 +863,7 @@ impl Network {
                 if let Some(mut merged) = self.cache.revalidate(&request, &response, now) {
                     merged.url = url.clone();
                     response = merged;
+                    self.check_response_cap(&response)?;
                 }
             }
             check_cors(init, same_origin, page_origin, &target_origin, &response)?;

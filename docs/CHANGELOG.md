@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-24
 
+- v0.1.7136 - engine: jawn-web A4.4 policy caps
 - v0.1.7135 - engine: jawn-web CSS white-space pre/pre-wrap/pre-line
 - v0.1.7134 - office: spreadsheet cell comments
 - v0.1.7133 - engine: jawn-web cookie Expires and SameSite=None rules

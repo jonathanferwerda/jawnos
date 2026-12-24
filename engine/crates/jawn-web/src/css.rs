@@ -1092,12 +1092,37 @@ pub struct StyleSheet {
 
 /// The house user stylesheet: JawnOS's own readable defaults applied after
 /// site CSS (`PagePolicy::house_stylesheet`).
-pub const HOUSE_STYLESHEET: &str = "body { color: #111111; } p { max-width: 720px; }";
+pub const HOUSE_STYLESHEET: &str = "body { color: #111111; font-size: 12px; } p { max-width: 720px; } img[width=\"1\"], img[height=\"1\"] { display: none; }";
 
 impl StyleSheet {
     pub fn parse(css: &str) -> StyleSheet {
+        StyleSheet::parse_limited(css, usize::MAX, usize::MAX, usize::MAX)
+    }
+
+    /// Parse with the page policy's stylesheet caps: input beyond
+    /// `max_bytes` is ignored, at most `max_rules` rules and `max_declarations`
+    /// declarations are kept (A4.4 resource policy).
+    pub fn parse_limited(
+        css: &str,
+        max_bytes: usize,
+        max_rules: usize,
+        max_declarations: usize,
+    ) -> StyleSheet {
         let css = strip_comments(css);
-        let rules = parse_rule_list(&css, None);
+        let css = if css.len() > max_bytes {
+            let mut end = 0usize;
+            for (index, ch) in css.char_indices() {
+                if index + ch.len_utf8() > max_bytes {
+                    break;
+                }
+                end = index + ch.len_utf8();
+            }
+            css[..end].to_string()
+        } else {
+            css
+        };
+        let mut remaining_declarations = max_declarations;
+        let rules = parse_rule_list(&css, None, max_rules, &mut remaining_declarations);
         StyleSheet {
             rules,
             user_rules: Vec::new(),
@@ -1142,12 +1167,21 @@ impl StyleSheet {
 }
 
 /// Parse a list of rules; `media` is the enclosing `@media` query list, if
-/// any (nested `@media` blocks are ignored).
-fn parse_rule_list(css: &str, media: Option<&Vec<MediaQuery>>) -> Vec<Rule> {
+/// any (nested `@media` blocks are ignored). `max_rules` and the shared
+/// declaration budget stop a huge stylesheet from consuming the page.
+fn parse_rule_list(
+    css: &str,
+    media: Option<&Vec<MediaQuery>>,
+    max_rules: usize,
+    remaining_declarations: &mut usize,
+) -> Vec<Rule> {
     let bytes = css.as_bytes();
     let mut rules = Vec::new();
     let mut index = 0usize;
     while index < bytes.len() {
+        if rules.len() >= max_rules || *remaining_declarations == 0 {
+            break;
+        }
         while index < bytes.len() && bytes[index].is_ascii_whitespace() {
             index += 1;
         }
@@ -1218,7 +1252,16 @@ fn parse_rule_list(css: &str, media: Option<&Vec<MediaQuery>>) -> Vec<Rule> {
             if let Some(rest) = header.strip_prefix("@media") {
                 if media.is_none() {
                     if let Some(queries) = parse_media_list(rest) {
-                        let mut inner = parse_rule_list(&body, Some(&queries));
+                        let budget = max_rules.saturating_sub(rules.len());
+                        let mut inner = parse_rule_list(
+                            &body,
+                            Some(&queries),
+                            budget,
+                            remaining_declarations,
+                        );
+                        if inner.len() > budget {
+                            inner.truncate(budget);
+                        }
                         rules.append(&mut inner);
                     }
                 }
@@ -1232,10 +1275,14 @@ fn parse_rule_list(css: &str, media: Option<&Vec<MediaQuery>>) -> Vec<Rule> {
         if selectors.is_empty() {
             continue;
         }
-        let declarations = parse_declarations(&body);
+        let mut declarations = parse_declarations(&body);
         if declarations.is_empty() {
             continue;
         }
+        if declarations.len() > *remaining_declarations {
+            declarations.truncate(*remaining_declarations);
+        }
+        *remaining_declarations -= declarations.len();
         rules.push(Rule {
             selectors,
             declarations,

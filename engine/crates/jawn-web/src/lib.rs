@@ -28,6 +28,7 @@ mod bidi;
 mod cache;
 mod cache_storage;
 mod canvas;
+mod console_log;
 mod csp;
 mod css;
 mod dom;
@@ -78,6 +79,10 @@ pub use csp::ContentSecurityPolicy;
 pub use accessibility::{build_accessibility_tree, AccessibilityNode, Role};
 pub use audio::{AudioContext, AudioError, Waveform, JAWNOS_WEB_AUDIO_SHIM_JS};
 pub use dom_bindings::DOM_SHIM_JS;
+pub use console_log::{
+    privacy_filter_text, ConsoleEntry, ConsoleLevel, ConsoleLog, PrivacyFilter,
+    DEFAULT_CONSOLE_ENTRIES, DEFAULT_CONSOLE_MESSAGE_BYTES, DEFAULT_CONSOLE_MESSAGES,
+};
 pub use css::{
     AnPlusB, AttributeOperator, AttributeSelector, Combinator, Declaration, MediaQuery, PseudoClass,
     Rule, Selector, SelectorTarget, StyleSheet, HOUSE_STYLESHEET,
@@ -125,7 +130,7 @@ pub use routes::{
     find as find_route, find_by_path as find_route_by_path, len as route_count, RouteKind,
     RouteSpec, ROUTES,
 };
-pub use policy::{PagePolicy, PageTrust, ScriptPolicy};
+pub use policy::{PagePolicy, PageTrust, ScriptPolicy, StylePolicy};
 pub use permissions::{
     Permission, PermissionBroker, PermissionDecision, PermissionError, PermissionPolicy,
     PermissionRequest,
@@ -210,6 +215,8 @@ pub struct Page {
     pub cache_storage: CacheStorage,
     pub service_workers: ServiceWorkerGuard,
     pub rejections: RejectionLog,
+    pub console: ConsoleLog,
+    style_policy: StylePolicy,
     pub webauthn: WebAuthn,
     pub media: MediaHub,
     pub audio: AudioContext,
@@ -237,6 +244,8 @@ impl Default for Page {
             cache_storage: CacheStorage::new(),
             service_workers: ServiceWorkerGuard::new(),
             rejections: RejectionLog::new(),
+            console: ConsoleLog::new(),
+            style_policy: StylePolicy::unlimited(),
             webauthn: WebAuthn::new(),
             media: MediaHub::new(),
             audio: AudioContext::new(48_000),
@@ -272,6 +281,8 @@ impl Page {
             cache_storage: CacheStorage::new(),
             service_workers: ServiceWorkerGuard::new(),
             rejections: RejectionLog::new(),
+            console: ConsoleLog::new(),
+            style_policy: StylePolicy::unlimited(),
             webauthn: WebAuthn::new(),
             media: MediaHub::new(),
             audio: AudioContext::new(48_000),
@@ -317,7 +328,12 @@ impl Page {
             css.push_str(fragment);
             css.push('\n');
         }
-        let mut sheet = StyleSheet::parse(&css);
+        let mut sheet = StyleSheet::parse_limited(
+            &css,
+            self.style_policy.max_stylesheet_bytes,
+            self.style_policy.max_rules,
+            self.style_policy.max_declarations,
+        );
         if self.house_stylesheet {
             sheet.apply_house_sheet();
         }
@@ -330,6 +346,13 @@ impl Page {
         self.cookies.set_policy(policy.cookies.clone());
         self.storage.set_policy(policy.storage.clone());
         self.timers.set_max_timers(policy.max_timers);
+        self.style_policy = policy.styles.clone();
+        self.network.set_max_response_bytes(policy.max_response_bytes);
+        self.console = ConsoleLog::with_limits(
+            policy.console_entries,
+            policy.console_message_bytes,
+            policy.console_messages,
+        );
         self.house_stylesheet = policy.house_stylesheet;
         self.refresh_styles();
     }
@@ -337,6 +360,20 @@ impl Page {
     /// Whether the house user stylesheet is applied to this page.
     pub fn house_stylesheet_enabled(&self) -> bool {
         self.house_stylesheet
+    }
+
+    /// Drain the page console log for the house log.
+    pub fn take_console(&self) -> Vec<ConsoleEntry> {
+        self.console.take()
+    }
+
+    pub fn console_log(&self) -> &ConsoleLog {
+        &self.console
+    }
+
+    /// Install the host's privacy filter (applied before console lines are stored).
+    pub fn set_console_privacy_filter(&self, filter: PrivacyFilter) {
+        self.console.set_filter(filter);
     }
 
     /// Consume the DOM's style/layout invalidation flags.
@@ -722,11 +759,13 @@ impl Page {
         self.install_timer_host_functions(runtime, now)?;
         self.install_rejection_host_functions(runtime)?;
         let (mut report, slot) = {
-            let dom_guard = dom_bindings::install_dom_host_functions_with_policy(
+            let console = self.console.clone();
+            let dom_guard = dom_bindings::install_dom_host_functions_with_policy_and_console(
                 &mut self.dom,
                 url,
                 runtime,
                 policy.scripts.allow_inline_handlers,
+                Some(console),
             )?;
             let report =
                 crate::scripts::run_document_scripts(self, url, runtime, &policy.scripts, now);
@@ -741,6 +780,12 @@ impl Page {
             report.fail(failure.source, failure.phase, failure.message);
         }
         report.absorb(dynamic.scripts);
+        for failure in &report.failures {
+            self.console.record(
+                ConsoleLevel::Error,
+                &format!("{}: {}", failure.source, failure.message),
+            );
+        }
         Ok(report)
     }
 
@@ -850,7 +895,14 @@ impl Page {
         runtime: &mut dyn JsRuntime,
     ) -> Result<(), JsError> {
         let scripts = self.scripts();
-        let _dom = dom_bindings::install_dom_host_functions(&mut self.dom, url, runtime)?;
+        let console = self.console.clone();
+        let _dom = dom_bindings::install_dom_host_functions_with_policy_and_console(
+            &mut self.dom,
+            url,
+            runtime,
+            false,
+            Some(console),
+        )?;
         for script in scripts {
             runtime.eval(&script)?;
             runtime.drain_jobs()?;

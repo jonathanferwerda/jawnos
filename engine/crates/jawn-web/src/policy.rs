@@ -184,6 +184,49 @@ impl ScriptPolicy {
     }
 }
 
+/// Stylesheet size/rule caps for one page (A4.4).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct StylePolicy {
+    pub max_stylesheet_bytes: usize,
+    pub max_rules: usize,
+    pub max_declarations: usize,
+}
+
+impl StylePolicy {
+    /// No limits (the parser's historical default).
+    pub fn unlimited() -> StylePolicy {
+        StylePolicy {
+            max_stylesheet_bytes: usize::MAX,
+            max_rules: usize::MAX,
+            max_declarations: usize::MAX,
+        }
+    }
+
+    /// Arbitrary web content: bounded stylesheet bytes, rules and declarations.
+    pub fn house() -> StylePolicy {
+        StylePolicy {
+            max_stylesheet_bytes: 512 * 1024,
+            max_rules: 2_048,
+            max_declarations: 16_384,
+        }
+    }
+
+    /// First-party Manager pages get more room but still bounded.
+    pub fn permissive() -> StylePolicy {
+        StylePolicy {
+            max_stylesheet_bytes: 4 * 1024 * 1024,
+            max_rules: 16_384,
+            max_declarations: 65_536,
+        }
+    }
+
+    pub fn has_caps(&self) -> bool {
+        self.max_stylesheet_bytes != usize::MAX
+            || self.max_rules != usize::MAX
+            || self.max_declarations != usize::MAX
+    }
+}
+
 /// The complete house policy for one page.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PagePolicy {
@@ -197,6 +240,14 @@ pub struct PagePolicy {
     pub house_stylesheet: bool,
     /// Maximum live timers/rAF callbacks the page may hold.
     pub max_timers: usize,
+    /// Maximum response body bytes a page fetch/XHR/download may accept.
+    pub max_response_bytes: usize,
+    /// Stylesheet size/rule/declaration caps.
+    pub styles: StylePolicy,
+    /// Console log caps: distinct entries, bytes per message, messages per drain.
+    pub console_entries: usize,
+    pub console_message_bytes: usize,
+    pub console_messages: usize,
 }
 
 impl PagePolicy {
@@ -211,6 +262,11 @@ impl PagePolicy {
             allow_route_bridge: true,
             house_stylesheet: false,
             max_timers: 512,
+            max_response_bytes: 16 * 1024 * 1024,
+            styles: StylePolicy::permissive(),
+            console_entries: 128,
+            console_message_bytes: 2048,
+            console_messages: 2048,
         }
     }
 
@@ -225,6 +281,11 @@ impl PagePolicy {
             allow_route_bridge: false,
             house_stylesheet: true,
             max_timers: 64,
+            max_response_bytes: 2 * 1024 * 1024,
+            styles: StylePolicy::house(),
+            console_entries: 64,
+            console_message_bytes: 1024,
+            console_messages: 512,
         }
     }
 
@@ -315,6 +376,12 @@ mod tests {
         assert!(untrusted.scripts.max_turn_time_ms <= first.scripts.max_turn_time_ms);
         assert!(untrusted.scripts.watchdog_limits().has_any());
         assert!(!ScriptPolicy::strict().watchdog_limits().has_any());
+        assert!(untrusted.max_response_bytes < first.max_response_bytes);
+        assert!(untrusted.styles.has_caps());
+        assert!(first.styles.has_caps());
+        assert!(!StylePolicy::unlimited().has_caps());
+        assert!(untrusted.styles.max_rules < first.styles.max_rules);
+        assert!(untrusted.console_messages < first.console_messages);
         let mut lowered = first.clone();
         lowered.allow_route_bridge = false;
         assert!(!lowered.allows_route_bridge());

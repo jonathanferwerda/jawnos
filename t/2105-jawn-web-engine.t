@@ -1503,5 +1503,22 @@ like($doc, qr/cookie Expires and SameSite=None landed 2026-12-23/,
 like(read_file("$root/docs/engine-a-compatibility.md"),
 	qr/cookie Expires and SameSite=None landed 2026-12-23/,
 	'and records the cookie Expires/SameSite slice');
+# A4.4 policy caps slice.
+like(read_file("$crate/src/console_log.rs"), qr/pub struct ConsoleLog/,
+	'the console log module with privacy filtering exists');
+like(read_file("$crate/src/console_log.rs"), qr/pub fn privacy_filter_text/,
+	'and ships a built-in privacy filter');
+like(read_file("$crate/src/policy.rs"), qr/pub struct StylePolicy/,
+	'style caps are part of the page policy');
+like(read_file("$crate/src/css.rs"), qr/pub fn parse_limited/,
+	'and the stylesheet parser honours byte/rule/declaration caps');
+like(read_file("$crate/src/net.rs"), qr/fn set_max_response_bytes/,
+	'the network enforces the per-policy response body cap');
+ok(-f "$crate/tests/a4_policy_caps.rs", 'the policy caps integration test exists');
+like($doc, qr/A4\.4 policy caps landed 2026-12-24/,
+	'and the design note records the policy caps slice');
+like(read_file("$root/docs/engine-a-compatibility.md"),
+	qr/A4\.4 policy caps landed 2026-12-24/,
+	'and the acceptance plan records the policy caps slice');
 
  done_testing();

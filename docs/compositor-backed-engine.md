@@ -1872,6 +1872,14 @@ channel) remain.
   `rtc_capture_requires_host_grant_and_produces_tracks`,
   `rtc_host_functions_cross_the_runtime_seam`,
   `page_rtc_wiring_exposes_the_hub` and `t/2105-jawn-web-engine.t`.
+- **A4.4 policy caps landed 2026-12-24:** `src/console_log.rs` adds the
+  privacy-filtered, rate-limited `ConsoleLog` wired into `__jawn_console` and
+  captured script failures; `Network::max_response_bytes` /
+  `PagePolicy::max_response_bytes` cap response bodies per policy;
+  `StylePolicy` and `StyleSheet::parse_limited` cap stylesheet bytes/rules/
+  declarations, and `HOUSE_STYLESHEET` hides 1px tracking images and sets a
+  12px body floor. Tests: `console_log`/`policy`/`css` unit tests,
+  `tests/a4_policy_caps.rs` and `t/2105-jawn-web-engine.t`.
 - Next slices: finishing the protocol screen platform (remaining app ports),
   the remaining A4 items (layout-visible `getBoundingClientRect`/
   `getComputedStyle`, per-machine measurements), hardening the SpiderMonkey
@@ -2122,8 +2130,22 @@ answer (not as a standards-shaped promise).
   `CookieJar::with_policy`/`set_policy`, `Storage::with_policy`,
   `Page::apply_policy`, `HOUSE_STYLESHEET`/`StyleSheet::user_rules` applied
   after inline style, and `Page::install_route_bridge_with_policy` refusing the
-  bridge for untrusted content. Per-policy network body caps, the privacy-filter
-  log path and broader CSS caps remain.
+  bridge for untrusted content. Landed 2026-12-24: per-policy network body
+  caps, the privacy-filter console log and broader CSS caps below.
+- Landed 2026-12-24: `src/console_log.rs` (`ConsoleLog`, `ConsoleEntry`,
+  `ConsoleLevel`, `PrivacyFilter`, `privacy_filter_text`) logs page
+  `console.*` calls and captured script failures through a privacy filter
+  (default scrubs password/token/secret pairs, bearer tokens and long
+  tokens; the host can install its own), deduplicates with counts and
+  enforces entry/line/rate caps; `Network::max_response_bytes` and
+  `PagePolicy::max_response_bytes` cap response bodies per policy
+  (first-party 16 MiB, untrusted 2 MiB); `StylePolicy` and
+  `StyleSheet::parse_limited` cap stylesheet bytes, rules and declarations,
+  and `HOUSE_STYLESHEET` hides 1px tracking images and sets a 12px body floor.
+  `Page` owns `console` (`take_console`, `set_console_privacy_filter`;
+  `apply_policy` applies the limits) and logs captured `ScriptReport`
+  failures. Tests: the crate's `console_log`/`policy`/`css` tests,
+  `tests/a4_policy_caps.rs` and `t/2105-jawn-web-engine.t`.
 
 - Cookie policy: page script sees only house-accepted cookies; third-party,
   tracker and over-quota cookies are refused; `document.cookie` reads/writes go

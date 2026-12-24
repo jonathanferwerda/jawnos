@@ -13,6 +13,7 @@
 
 use std::sync::{Arc, Mutex};
 
+use crate::console_log::{ConsoleLevel, ConsoleLog};
 use crate::dom::{Dom, NodeId, NodeKind};
 use crate::events::Event;
 use crate::runtime::{JsError, JsRuntime, JsValue};
@@ -1064,7 +1065,7 @@ pub(crate) fn install_dom_host_functions(
     url: &str,
     runtime: &mut dyn JsRuntime,
 ) -> Result<DomBindingGuard, JsError> {
-    install_dom_host_functions_with_policy(dom, url, runtime, false)
+    install_dom_host_functions_with_policy_and_console(dom, url, runtime, false, None)
 }
 
 /// Install the DOM bindings with the script policy's inline-handler decision
@@ -1074,6 +1075,24 @@ pub(crate) fn install_dom_host_functions_with_policy(
     url: &str,
     runtime: &mut dyn JsRuntime,
     allow_inline_handlers: bool,
+) -> Result<DomBindingGuard, JsError> {
+    install_dom_host_functions_with_policy_and_console(
+        dom,
+        url,
+        runtime,
+        allow_inline_handlers,
+        None,
+    )
+}
+
+/// Install the DOM host functions + shim with the inline-handler policy and the
+/// page console sink (privacy-filtered, rate-limited; A4.4).
+pub(crate) fn install_dom_host_functions_with_policy_and_console(
+    dom: &mut Dom,
+    url: &str,
+    runtime: &mut dyn JsRuntime,
+    allow_inline_handlers: bool,
+    console: Option<ConsoleLog>,
 ) -> Result<DomBindingGuard, JsError> {
     let slot = DomSlot::new(dom);
     let origin = crate::storage::parse_origin(url)
@@ -1574,14 +1593,17 @@ pub(crate) fn install_dom_host_functions_with_policy(
             ))
         }),
     )?;
+    let console_log = console.clone();
     runtime.define_host_function(
         "__jawn_console",
-        Box::new(|args| {
-            let level = arg_str(args, 0, "console level")?;
-            if !matches!(level.as_str(), "log" | "info" | "warn" | "error" | "debug") {
-                return Err(JsError::new(format!("unknown console level: {level}")));
+        Box::new(move |args| {
+            let level_text = arg_str(args, 0, "console level")?;
+            let level = ConsoleLevel::parse(&level_text)
+                .ok_or_else(|| JsError::new(format!("unknown console level: {level_text}")))?;
+            let message = arg_str(args, 1, "console message")?;
+            if let Some(log) = &console_log {
+                log.record(level, &message);
             }
-            let _message = arg_str(args, 1, "console message")?;
             Ok(JsValue::Undefined)
         }),
     )?;

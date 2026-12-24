@@ -751,3 +751,18 @@ with getter reads, and `Array.map`/`filter`/`forEach`/`indexOf`
 (`engine/crates/jawnjs`, `t/2120-jawnjs-builtins.t`). Accessor setters and the
 prototype/`new` chain remain before the complete DOM shim runs on jawnjs;
 SpiderMonkey remains the default real-page backend.
+
+## 8. A4.4 policy caps landed 2026-12-24
+
+`engine/crates/jawn-web/src/console_log.rs` adds `ConsoleLog`, `ConsoleEntry`,
+`ConsoleLevel`, `PrivacyFilter` and `privacy_filter_text`: page `console.*`
+and captured script failures pass through the privacy filter (default scrubs
+secret key/values, bearer tokens and long tokens; the host can replace it),
+dedupe with counts and obey entry/message/rate caps. `Network` gains a shared
+`max_response_bytes` cap (`PagePolicy::max_response_bytes`: first-party
+16 MiB, untrusted 2 MiB). `StylePolicy` and `StyleSheet::parse_limited` cap
+stylesheet bytes, rules and declarations; `HOUSE_STYLESHEET` hides 1px
+tracking images and sets a 12px body floor. `Page` owns `console`
+(`take_console`, `set_console_privacy_filter`, policy limits applied in
+`apply_policy`). Tests: the crate's `console_log`/`policy`/`css` tests,
+`tests/a4_policy_caps.rs` and `t/2105-jawn-web-engine.t`.
