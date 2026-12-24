@@ -1,0 +1,574 @@
+//! Canvas 2D core rasterizer for `jawn-web` (A7).
+//!
+//! A dependency-free RGBA canvas with source-over alpha blending, rectangle
+//! and polygon fill, rectangle/line stroke, `globalAlpha` and clipping to the
+//! canvas bounds. `Canvas2D` holds the drawing state (`fillStyle`/
+//! `strokeStyle` from CSS colours, `lineWidth`, `globalAlpha` and a path) and
+//! paints into a `Canvas`; the JS `getContext("2d")` shim and image
+//! presentation into the scene follow.
+
+use std::collections::BTreeSet;
+
+use jawn_ui::Color;
+
+use crate::style::parse_color;
+
+/// An RGBA pixel buffer (`width * height * 4` bytes, transparent by default).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Canvas {
+    width: u32,
+    height: u32,
+    pixels: Vec<u8>,
+}
+
+impl Canvas {
+    pub fn new(width: u32, height: u32) -> Canvas {
+        Canvas {
+            width,
+            height,
+            pixels: vec![0; width as usize * height as usize * 4],
+        }
+    }
+
+    pub fn width(&self) -> u32 {
+        self.width
+    }
+
+    pub fn height(&self) -> u32 {
+        self.height
+    }
+
+    /// The raw RGBA bytes (row-major, 4 bytes per pixel).
+    pub fn pixels(&self) -> &[u8] {
+        &self.pixels
+    }
+
+    pub fn pixel(&self, x: u32, y: u32) -> Option<Color> {
+        if x >= self.width || y >= self.height {
+            return None;
+        }
+        let index = ((y * self.width + x) * 4) as usize;
+        let bytes = &self.pixels[index..index + 4];
+        Some(Color::rgba(bytes[0], bytes[1], bytes[2], bytes[3]))
+    }
+
+    pub fn clear(&mut self) {
+        self.pixels.fill(0);
+    }
+
+    /// Clear a rectangle to transparent (`clearRect`).
+    pub fn clear_rect(&mut self, x: i32, y: i32, width: i32, height: i32) {
+        if width <= 0 || height <= 0 {
+            return;
+        }
+        let x0 = x.max(0);
+        let y0 = y.max(0);
+        let x1 = x.saturating_add(width).min(self.width as i32);
+        let y1 = y.saturating_add(height).min(self.height as i32);
+        for row in y0..y1 {
+            for column in x0..x1 {
+                let index = ((row as u32 * self.width + column as u32) * 4) as usize;
+                self.pixels[index..index + 4].fill(0);
+            }
+        }
+    }
+
+    /// Fill a rectangle with source-over alpha blending (`fillRect`).
+    pub fn fill_rect(&mut self, x: i32, y: i32, width: i32, height: i32, color: Color) {
+        if width <= 0 || height <= 0 || color.a == 0 {
+            return;
+        }
+        let x0 = x.max(0);
+        let y0 = y.max(0);
+        let x1 = x.saturating_add(width).min(self.width as i32);
+        let y1 = y.saturating_add(height).min(self.height as i32);
+        for row in y0..y1 {
+            for column in x0..x1 {
+                self.blend_pixel(column, row, color);
+            }
+        }
+    }
+
+    /// Stroke a rectangle border of `line_width` inside its box (`strokeRect`).
+    pub fn stroke_rect(
+        &mut self,
+        x: i32,
+        y: i32,
+        width: i32,
+        height: i32,
+        color: Color,
+        line_width: i32,
+    ) {
+        if width <= 0 || height <= 0 || line_width <= 0 {
+            return;
+        }
+        let thickness = line_width.min(width).min(height);
+        self.fill_rect(x, y, width, thickness, color);
+        if height > thickness {
+            self.fill_rect(x, y + height - thickness, width, thickness, color);
+        }
+        let inner_height = height - 2 * thickness;
+        if inner_height > 0 {
+            self.fill_rect(x, y + thickness, thickness, inner_height, color);
+            if width > thickness {
+                self.fill_rect(
+                    x + width - thickness,
+                    y + thickness,
+                    thickness,
+                    inner_height,
+                    color,
+                );
+            }
+        }
+    }
+
+    /// Draw a line of `line_width` pixels (Bresenham, each pixel painted once).
+    pub fn stroke_line(
+        &mut self,
+        x0: i32,
+        y0: i32,
+        x1: i32,
+        y1: i32,
+        color: Color,
+        line_width: i32,
+    ) {
+        if line_width <= 0 || color.a == 0 {
+            return;
+        }
+        let offset_low = (line_width - 1) / 2;
+        let offset_high = line_width - 1 - offset_low;
+        let mut pixels = BTreeSet::new();
+        let mut x = x0;
+        let mut y = y0;
+        let dx = (x1 - x0).abs();
+        let sx = if x0 < x1 { 1 } else { -1 };
+        let dy = -(y1 - y0).abs();
+        let sy = if y0 < y1 { 1 } else { -1 };
+        let mut err = dx + dy;
+        loop {
+            for oy in -offset_low..=offset_high {
+                for ox in -offset_low..=offset_high {
+                    pixels.insert((x + ox, y + oy));
+                }
+            }
+            if x == x1 && y == y1 {
+                break;
+            }
+            let e2 = 2 * err;
+            if e2 >= dy {
+                err += dy;
+                x += sx;
+            }
+            if e2 <= dx {
+                err += dx;
+                y += sy;
+            }
+        }
+        for (px, py) in pixels {
+            self.blend_pixel(px, py, color);
+        }
+    }
+
+    /// Fill a polygon (even-odd scanline fill).
+    pub fn fill_polygon(&mut self, points: &[(i32, i32)], color: Color) {
+        if points.len() < 3 || color.a == 0 {
+            return;
+        }
+        let mut min_y = i32::MAX;
+        let mut max_y = i32::MIN;
+        for &(_, y) in points {
+            min_y = min_y.min(y);
+            max_y = max_y.max(y);
+        }
+        let y_start = min_y.max(0);
+        let y_end = max_y.min(self.height as i32);
+        for y in y_start..y_end {
+            let sample = y as f64 + 0.5;
+            let mut crossings = Vec::new();
+            for index in 0..points.len() {
+                let (x0, y0) = points[index];
+                let (x1, y1) = points[(index + 1) % points.len()];
+                let y0 = y0 as f64;
+                let y1 = y1 as f64;
+                let inside = (y0 <= sample && y1 > sample) || (y1 <= sample && y0 > sample);
+                if inside {
+                    let x = x0 as f64 + (sample - y0) * (x1 as f64 - x0 as f64) / (y1 - y0);
+                    crossings.push(x);
+                }
+            }
+            crossings.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+            let mut pair = 0usize;
+            while pair + 1 < crossings.len() {
+                let left = crossings[pair];
+                let right = crossings[pair + 1];
+                let start = ((left - 0.5).ceil() as i32).max(0);
+                let end = ((right - 0.5).ceil() as i32).min(self.width as i32);
+                for x in start..end {
+                    self.blend_pixel(x, y, color);
+                }
+                pair += 2;
+            }
+        }
+    }
+
+    fn blend_pixel(&mut self, x: i32, y: i32, src: Color) {
+        if x < 0 || y < 0 || x >= self.width as i32 || y >= self.height as i32 || src.a == 0 {
+            return;
+        }
+        let index = ((y as u32 * self.width + x as u32) * 4) as usize;
+        if src.a == 255 {
+            self.pixels[index] = src.r;
+            self.pixels[index + 1] = src.g;
+            self.pixels[index + 2] = src.b;
+            self.pixels[index + 3] = 255;
+            return;
+        }
+        let sa = src.a as u32;
+        let da = self.pixels[index + 3] as u32;
+        let out_a = sa + da * (255 - sa) / 255;
+        if out_a == 0 {
+            return;
+        }
+        let blend = |source: u8, dest: u32| -> u8 {
+            let value = (source as u32 * sa + dest * da * (255 - sa) / 255) / out_a;
+            value.min(255) as u8
+        };
+        let dr = self.pixels[index] as u32;
+        let dg = self.pixels[index + 1] as u32;
+        let db = self.pixels[index + 2] as u32;
+        self.pixels[index] = blend(src.r, dr);
+        self.pixels[index + 1] = blend(src.g, dg);
+        self.pixels[index + 2] = blend(src.b, db);
+        self.pixels[index + 3] = out_a as u8;
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum PathCommand {
+    MoveTo(i32, i32),
+    LineTo(i32, i32),
+    ClosePath,
+}
+
+/// A Canvas 2D drawing state over one [`Canvas`].
+#[derive(Clone, Debug)]
+pub struct Canvas2D {
+    canvas: Canvas,
+    fill_style: Color,
+    stroke_style: Color,
+    line_width: i32,
+    global_alpha: u8,
+    path: Vec<PathCommand>,
+}
+
+impl Canvas2D {
+    pub fn new(width: u32, height: u32) -> Canvas2D {
+        Canvas2D {
+            canvas: Canvas::new(width, height),
+            fill_style: Color::BLACK,
+            stroke_style: Color::BLACK,
+            line_width: 1,
+            global_alpha: 255,
+            path: Vec::new(),
+        }
+    }
+
+    pub fn canvas(&self) -> &Canvas {
+        &self.canvas
+    }
+
+    pub fn into_canvas(self) -> Canvas {
+        self.canvas
+    }
+
+    pub fn fill_style(&self) -> Color {
+        self.fill_style
+    }
+
+    pub fn stroke_style(&self) -> Color {
+        self.stroke_style
+    }
+
+    pub fn line_width(&self) -> i32 {
+        self.line_width
+    }
+
+    pub fn global_alpha(&self) -> u8 {
+        self.global_alpha
+    }
+
+    /// Set `fillStyle` from a CSS colour; returns false when unparsed.
+    pub fn set_fill_style(&mut self, value: &str) -> bool {
+        match parse_color(value) {
+            Some(color) => {
+                self.fill_style = color;
+                true
+            }
+            None => false,
+        }
+    }
+
+    pub fn set_fill_color(&mut self, color: Color) {
+        self.fill_style = color;
+    }
+
+    /// Set `strokeStyle` from a CSS colour; returns false when unparsed.
+    pub fn set_stroke_style(&mut self, value: &str) -> bool {
+        match parse_color(value) {
+            Some(color) => {
+                self.stroke_style = color;
+                true
+            }
+            None => false,
+        }
+    }
+
+    pub fn set_stroke_color(&mut self, color: Color) {
+        self.stroke_style = color;
+    }
+
+    pub fn set_line_width(&mut self, width: i32) {
+        if width > 0 {
+            self.line_width = width;
+        }
+    }
+
+    pub fn set_global_alpha(&mut self, alpha: u8) {
+        self.global_alpha = alpha;
+    }
+
+    pub fn clear_rect(&mut self, x: i32, y: i32, width: i32, height: i32) {
+        self.canvas.clear_rect(x, y, width, height);
+    }
+
+    pub fn fill_rect(&mut self, x: i32, y: i32, width: i32, height: i32) {
+        let color = self.applied(self.fill_style);
+        self.canvas.fill_rect(x, y, width, height, color);
+    }
+
+    pub fn stroke_rect(&mut self, x: i32, y: i32, width: i32, height: i32) {
+        let color = self.applied(self.stroke_style);
+        self.canvas
+            .stroke_rect(x, y, width, height, color, self.line_width);
+    }
+
+    pub fn begin_path(&mut self) {
+        self.path.clear();
+    }
+
+    pub fn move_to(&mut self, x: i32, y: i32) {
+        self.path.push(PathCommand::MoveTo(x, y));
+    }
+
+    pub fn line_to(&mut self, x: i32, y: i32) {
+        self.path.push(PathCommand::LineTo(x, y));
+    }
+
+    pub fn close_path(&mut self) {
+        self.path.push(PathCommand::ClosePath);
+    }
+
+    /// Fill the current path (open subpaths close implicitly).
+    pub fn fill(&mut self) {
+        let color = self.applied(self.fill_style);
+        for polygon in path_polygons(&self.path) {
+            self.canvas.fill_polygon(&polygon, color);
+        }
+    }
+
+    /// Stroke the current path.
+    pub fn stroke(&mut self) {
+        let color = self.applied(self.stroke_style);
+        let mut current: Option<(i32, i32)> = None;
+        let mut start: Option<(i32, i32)> = None;
+        for command in &self.path {
+            match *command {
+                PathCommand::MoveTo(x, y) => {
+                    current = Some((x, y));
+                    start = Some((x, y));
+                }
+                PathCommand::LineTo(x, y) => {
+                    if let Some((from_x, from_y)) = current {
+                        self.canvas
+                            .stroke_line(from_x, from_y, x, y, color, self.line_width);
+                    } else {
+                        start = Some((x, y));
+                    }
+                    current = Some((x, y));
+                }
+                PathCommand::ClosePath => {
+                    if let (Some((from_x, from_y)), Some((start_x, start_y))) = (current, start) {
+                        self.canvas
+                            .stroke_line(from_x, from_y, start_x, start_y, color, self.line_width);
+                        current = Some((start_x, start_y));
+                    }
+                }
+            }
+        }
+    }
+
+    fn applied(&self, color: Color) -> Color {
+        let alpha = color.a as u32 * self.global_alpha as u32 / 255;
+        Color::rgba(color.r, color.g, color.b, alpha as u8)
+    }
+}
+
+fn path_polygons(commands: &[PathCommand]) -> Vec<Vec<(i32, i32)>> {
+    let mut polygons = Vec::new();
+    let mut current: Vec<(i32, i32)> = Vec::new();
+    let mut start: Option<(i32, i32)> = None;
+    for command in commands {
+        match *command {
+            PathCommand::MoveTo(x, y) => {
+                if current.len() >= 3 {
+                    polygons.push(std::mem::take(&mut current));
+                } else {
+                    current.clear();
+                }
+                current.push((x, y));
+                start = Some((x, y));
+            }
+            PathCommand::LineTo(x, y) => {
+                if current.is_empty() {
+                    start = Some((x, y));
+                }
+                current.push((x, y));
+            }
+            PathCommand::ClosePath => {
+                if let Some(first) = start {
+                    current.push(first);
+                }
+                if current.len() >= 3 {
+                    polygons.push(std::mem::take(&mut current));
+                } else {
+                    current.clear();
+                }
+                start = None;
+            }
+        }
+    }
+    if current.len() >= 3 {
+        polygons.push(current);
+    }
+    polygons
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fill_rect_blends_clips_and_clears() {
+        let mut canvas = Canvas::new(8, 8);
+        assert_eq!(canvas.pixels().len(), 8 * 8 * 4);
+        let red = Color::rgba(255, 0, 0, 255);
+        canvas.fill_rect(-2, -2, 4, 4, red);
+        assert_eq!(canvas.pixel(0, 0), Some(red));
+        assert_eq!(canvas.pixel(1, 1), Some(red));
+        assert_eq!(canvas.pixel(2, 2), Some(Color::TRANSPARENT));
+        assert_eq!(canvas.pixel(10, 10), None);
+
+        let blue = Color::rgba(0, 0, 255, 128);
+        canvas.fill_rect(0, 0, 2, 2, blue);
+        let blended = canvas.pixel(0, 0).unwrap();
+        assert_eq!(blended.a, 255);
+        assert_eq!(blended.r, 127);
+        assert_eq!(blended.b, 128);
+
+        canvas.clear_rect(0, 0, 2, 2);
+        assert_eq!(canvas.pixel(0, 0), Some(Color::TRANSPARENT));
+        assert_eq!(canvas.pixel(3, 3), Some(Color::TRANSPARENT));
+        assert_eq!(canvas.pixel(1, 1), Some(Color::TRANSPARENT));
+        assert_eq!(canvas.pixel(0, 0).unwrap().r, 0);
+    }
+
+    #[test]
+    fn stroke_rect_and_line_paint_once() {
+        let mut canvas = Canvas::new(8, 8);
+        let black = Color::BLACK;
+        canvas.stroke_rect(0, 0, 8, 8, black, 1);
+        assert_eq!(canvas.pixel(0, 0), Some(black));
+        assert_eq!(canvas.pixel(4, 0), Some(black));
+        assert_eq!(canvas.pixel(0, 4), Some(black));
+        assert_eq!(canvas.pixel(7, 7), Some(black));
+        assert_eq!(canvas.pixel(4, 4), Some(Color::TRANSPARENT));
+
+        let mut line_canvas = Canvas::new(8, 8);
+        line_canvas.stroke_line(0, 0, 0, 7, black, 1);
+        for y in 0..8 {
+            assert_eq!(line_canvas.pixel(0, y), Some(black), "y={y}");
+        }
+        assert_eq!(line_canvas.pixel(1, 0), Some(Color::TRANSPARENT));
+
+        let mut wide = Canvas::new(8, 8);
+        let half = Color::rgba(255, 0, 0, 128);
+        wide.stroke_line(0, 0, 0, 7, half, 2);
+        let first = wide.pixel(0, 0).unwrap();
+        let second = wide.pixel(1, 0).unwrap();
+        assert_eq!(first, second, "each pixel is painted once");
+
+        let mut diagonal = Canvas::new(8, 8);
+        diagonal.stroke_line(0, 0, 7, 7, black, 1);
+        assert_eq!(diagonal.pixel(0, 0), Some(black));
+        assert_eq!(diagonal.pixel(7, 7), Some(black));
+        assert_eq!(diagonal.pixel(3, 4), Some(Color::TRANSPARENT));
+    }
+
+    #[test]
+    fn fill_polygon_scanline_fills_interior() {
+        let mut canvas = Canvas::new(12, 12);
+        let green = Color::rgba(0, 200, 0, 255);
+        canvas.fill_polygon(&[(0, 0), (10, 0), (0, 10)], green);
+        assert_eq!(canvas.pixel(0, 0), Some(green));
+        assert_eq!(canvas.pixel(2, 2), Some(green));
+        assert_eq!(canvas.pixel(8, 8), Some(Color::TRANSPARENT));
+        assert_eq!(canvas.pixel(9, 9), Some(Color::TRANSPARENT));
+        canvas.fill_polygon(&[(0, 0), (2, 0)], green);
+        assert_eq!(canvas.pixel(10, 10), Some(Color::TRANSPARENT));
+    }
+
+    #[test]
+    fn canvas2d_state_styles_paths_and_global_alpha() {
+        let mut context = Canvas2D::new(10, 10);
+        assert!(context.set_fill_style("#ff0000"));
+        assert!(!context.set_fill_style("not-a-colour"));
+        assert!(context.set_stroke_style("black"));
+        context.set_line_width(1);
+        assert_eq!(context.line_width(), 1);
+
+        context.fill_rect(1, 1, 3, 3);
+        let red = Color::rgba(255, 0, 0, 255);
+        assert_eq!(context.canvas().pixel(1, 1), Some(red));
+        assert_eq!(context.canvas().pixel(4, 4), Some(Color::TRANSPARENT));
+
+        context.begin_path();
+        context.move_to(0, 0);
+        context.line_to(8, 0);
+        context.line_to(0, 8);
+        context.close_path();
+        context.set_fill_style("lime");
+        context.set_global_alpha(128);
+        context.set_line_width(2);
+        context.fill();
+        let filled = context.canvas().pixel(1, 1).unwrap();
+        assert_eq!(filled.a, 255);
+        assert!(filled.g > 120, "{filled:?}");
+
+        context.begin_path();
+        context.move_to(0, 9);
+        context.line_to(9, 9);
+        context.stroke();
+        let stroked = context.canvas().pixel(4, 9).unwrap();
+        assert_eq!(stroked.r, 0);
+        assert_eq!(stroked.g, 0);
+
+        let mut outline = Canvas2D::new(6, 6);
+        outline.set_stroke_style("blue");
+        outline.stroke_rect(0, 0, 6, 6);
+        assert_eq!(outline.canvas().pixel(0, 0), Some(Color::rgba(0, 0, 255, 255)));
+        assert_eq!(outline.canvas().pixel(3, 3), Some(Color::TRANSPARENT));
+        let canvas = outline.into_canvas();
+        assert_eq!(canvas.width(), 6);
+        assert_eq!(canvas.height(), 6);
+    }
+}

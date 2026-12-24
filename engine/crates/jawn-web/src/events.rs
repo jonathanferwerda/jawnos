@@ -7,7 +7,8 @@
 //! [`Event::stop_immediate_propagation`], inspect the event path and mutate the
 //! DOM while running. Callbacks share a cell with the listener store so a
 //! listener can be removed mid-dispatch and a listener can dispatch another
-//! event re-entrantly.
+//! event re-entrantly. Events carry keyboard, input, mouse/pointer and wheel
+//! payload fields.
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -90,6 +91,25 @@ pub struct Event {
     pub input_type: Option<String>,
     /// `InputEvent.data` (inserted/deleted text) for input events.
     pub data: Option<String>,
+    /// Mouse/pointer button that changed (`-1` when none).
+    pub button: i16,
+    /// Bitmask of currently pressed buttons.
+    pub buttons: u16,
+    /// Viewport-relative pointer coordinates (`clientX`/`clientY`).
+    pub client_x: i32,
+    pub client_y: i32,
+    /// Screen-relative pointer coordinates (`screenX`/`screenY`).
+    pub screen_x: i32,
+    pub screen_y: i32,
+    /// Wheel deltas (`WheelEvent.deltaX`/`deltaY`).
+    pub delta_x: i32,
+    pub delta_y: i32,
+    /// Pointer identifier (`PointerEvent.pointerId`).
+    pub pointer_id: Option<u32>,
+    /// Pointer kind (`mouse`, `touch`, `pen`).
+    pub pointer_type: Option<String>,
+    /// Whether this pointer is the primary pointer.
+    pub is_primary: Option<bool>,
 }
 
 impl Event {
@@ -112,6 +132,17 @@ impl Event {
             modifiers: Modifiers::default(),
             input_type: None,
             data: None,
+            button: -1,
+            buttons: 0,
+            client_x: 0,
+            client_y: 0,
+            screen_x: 0,
+            screen_y: 0,
+            delta_x: 0,
+            delta_y: 0,
+            pointer_id: None,
+            pointer_type: None,
+            is_primary: None,
         }
     }
 
@@ -152,6 +183,41 @@ impl Event {
 
     pub fn with_data(mut self, data: impl Into<String>) -> Event {
         self.data = Some(data.into());
+        self
+    }
+
+    pub fn with_button(mut self, button: i16) -> Event {
+        self.button = button;
+        self
+    }
+
+    pub fn with_buttons(mut self, buttons: u16) -> Event {
+        self.buttons = buttons;
+        self
+    }
+
+    pub fn with_client(mut self, x: i32, y: i32) -> Event {
+        self.client_x = x;
+        self.client_y = y;
+        self
+    }
+
+    pub fn with_screen(mut self, x: i32, y: i32) -> Event {
+        self.screen_x = x;
+        self.screen_y = y;
+        self
+    }
+
+    pub fn with_delta(mut self, x: i32, y: i32) -> Event {
+        self.delta_x = x;
+        self.delta_y = y;
+        self
+    }
+
+    pub fn with_pointer(mut self, id: u32, kind: &str, primary: bool) -> Event {
+        self.pointer_id = Some(id);
+        self.pointer_type = Some(kind.to_string());
+        self.is_primary = Some(primary);
         self
     }
 
@@ -634,5 +700,53 @@ mod tests {
             *seen.borrow(),
             vec!["beforeinput:Some(\"insertText\"):Some(\"ab\")".to_string()]
         );
+    }
+
+    #[test]
+    fn mouse_pointer_and_wheel_fields_ride_the_event() {
+        let mut dom = Dom::parse("<canvas id=\"view\"></canvas>");
+        let view = dom.get_element_by_id("view").unwrap();
+        let seen = Rc::new(RefCell::new(Vec::<String>::new()));
+        let sink = seen.clone();
+        dom.add_event_listener(view, "pointerdown", false, move |event, _| {
+            sink.borrow_mut().push(format!(
+                "{}:{}:{}:{}:{}:{:?}:{:?}",
+                event.kind,
+                event.button,
+                event.buttons,
+                event.client_x,
+                event.client_y,
+                event.pointer_id,
+                event.pointer_type
+            ));
+        });
+        let event = dom.dispatch_event(
+            view,
+            Event::new("pointerdown")
+                .with_button(0)
+                .with_buttons(1)
+                .with_client(12, 34)
+                .with_screen(120, 340)
+                .with_pointer(7, "pen", true),
+        );
+        assert_eq!(event.button, 0);
+        assert_eq!(event.buttons, 1);
+        assert_eq!((event.client_x, event.client_y), (12, 34));
+        assert_eq!((event.screen_x, event.screen_y), (120, 340));
+        assert_eq!(event.pointer_id, Some(7));
+        assert_eq!(event.pointer_type.as_deref(), Some("pen"));
+        assert_eq!(event.is_primary, Some(true));
+        assert_eq!(
+            *seen.borrow(),
+            vec!["pointerdown:0:1:12:34:Some(7):Some(\"pen\")".to_string()]
+        );
+
+        let wheel = Event::new("wheel").with_delta(-3, 5);
+        assert_eq!((wheel.delta_x, wheel.delta_y), (-3, 5));
+        let plain = Event::new("click");
+        assert_eq!(plain.button, -1);
+        assert_eq!(plain.buttons, 0);
+        assert_eq!(plain.pointer_id, None);
+        assert_eq!(plain.is_primary, None);
     }
 }

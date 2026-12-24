@@ -1357,15 +1357,61 @@ channel) remain.
   `runtime_capabilities_report_the_backend_and_features`,
   `conformance_corpus_runs_every_script_through_the_seam`) and
   `t/2105-jawn-web-engine.t`.
+- **A5 XHR upload and MIME override landed 2026-12-23:** `src/xhr.rs` adds the
+  `XMLHttpRequestUpload` `upload` object (`loadstart`/`progress`/`load`/
+  `error`/`loadend` events), `overrideMimeType(mime)` with state and MIME
+  validation plus `response_mime_type`, and the
+  `__jawn_xhr_override_mime_type`/`__jawn_xhr_response_mime_type` host
+  functions. Tests: the crate's XHR tests
+  (`override_mime_type_validates_state_and_reports_response_type`,
+  `xhr_upload_and_override_mime_host_functions_cross_the_seam`) and
+  `t/2105-jawn-web-engine.t`.
+- **A2 mouse and pointer event fields landed 2026-12-23:** `src/events.rs` adds
+  `button`, `buttons`, `client_x`/`client_y`, `screen_x`/`screen_y`,
+  `delta_x`/`delta_y` and pointer `pointer_id`/`pointer_type`/`is_primary` to
+  `Event` with `with_button`/`with_buttons`/`with_client`/`with_screen`/
+  `with_delta`/`with_pointer` builders. Tests: the crate's
+  `mouse_pointer_and_wheel_fields_ride_the_event` and
+  `t/2105-jawn-web-engine.t`.
+- **A5 cache directives breadth landed 2026-12-23:** `src/cache.rs` honours
+  response `Age` (reducing freshness), `immutable` (fresh entries skip reload
+  `no-cache`/`max-age=0` revalidation), `must-revalidate`, request
+  `max-stale[=N]`/`min-fresh=N` and `Pragma: no-cache` when no
+  `Cache-Control` is sent. Tests: the crate's cache tests
+  (`age_header_reduces_freshness_and_immutable_skips_reload_revalidation`,
+  `request_max_stale_and_min_fresh_gate_stale_responses`,
+  `pragma_no_cache_revalidates_when_no_cache_control_is_sent`) and
+  `t/2105-jawn-web-engine.t`.
+- **A5 Cache Storage core landed 2026-12-23:** `src/cache_storage.rs` adds an
+  origin-scoped `CacheStorage`/`Cache` (`open`/`has`/`delete`/`keys`,
+  `put`/`match_response`/`match_ignore_search`/`delete`/`keys`/`clear`,
+  http(s)-URL validation, `206` and `Vary: *` refusal, `Set-Cookie` stripping);
+  host functions `__jawn_caches_*` and `JAWNOS_CACHES_SHIM_JS`
+  (`jawnosCaches`) expose it to page script, and `Page` owns `cache_storage`
+  with `install_cache_storage_host_functions` wired into `run_scripts_for_url`.
+  Tests: the crate's cache-storage tests
+  (`cache_storage_is_origin_scoped_and_stores_responses`,
+  `cache_storage_validates_urls_status_and_vary_star`,
+  `cache_storage_host_functions_cross_the_runtime_seam`,
+  `page_cache_storage_round_trips_through_the_page_api`) and
+  `t/2105-jawn-web-engine.t`. The asynchronous `caches` API shim remains.
+- **A7 canvas 2D core landed 2026-12-23:** `src/canvas.rs` adds an RGBA
+  `Canvas` (`fill_rect`, `clear_rect`, `stroke_rect`, `stroke_line`,
+  `fill_polygon`, source-over alpha blending, bounds clipping) and a `Canvas2D`
+  drawing state (`fillStyle`/`strokeStyle` from CSS colours, `lineWidth`,
+  `globalAlpha`, path `move_to`/`line_to`/`close_path`/`fill`/`stroke`).
+  Tests: the crate's canvas tests (`fill_rect_blends_clips_and_clears`,
+  `stroke_rect_and_line_paint_once`, `fill_polygon_scanline_fills_interior`,
+  `canvas2d_state_styles_paths_and_global_alpha`) and
+  `t/2105-jawn-web-engine.t`. The JS canvas shim and scene presentation follow.
 - Next slices: finishing the protocol screen platform (remaining app ports),
   the remaining A4 items (real ES module loader, inline-handler execution,
   script watchdog/instruction budget, unhandled-rejection console, layout-visible
   `getBoundingClientRect`/`getComputedStyle`, hardening and per-machine
   measurements), hardening the SpiderMonkey backend (V8 optional; `jawnjs` is
-  the long-term own runtime), CSS breadth, images/replaced elements, form control
-  layout/focus/IME, WebSocket host transports/cookies, the async IndexedDB API
-  shim, media/canvas/WebAudio, RTC/capture, WebAuthn, downloads, accessibility
-  and the Android host/bridges.
+  the long-term own runtime), CSS breadth, form control layout/focus/IME,
+  the async IndexedDB and Cache Storage API shims, the JS canvas shim,
+  media/WebAudio, RTC/capture, WebAuthn and the Android host/bridges.
 - Keep the reference engines (Servo, WPE WebKit, WebKitGTK, Qt WebEngine,
   Android WebView) as measured oracles and fallbacks for matrix rows; their
   probes are comparisons, not a choice of foundation.

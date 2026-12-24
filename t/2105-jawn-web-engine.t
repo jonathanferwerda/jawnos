@@ -74,6 +74,8 @@ like(read_file("$crate/src/events.rs"), qr/pub fn dispatch_event/,
 	'event dispatch walks the DOM');
 like(read_file("$crate/src/events.rs"), qr/pub fn add_event_listener/,
 	'with capture and bubble listeners');
+like(read_file("$crate/src/events.rs"), qr/pub fn with_pointer/,
+	'events carry mouse, wheel and pointer fields');
 like(read_file("$crate/src/forms.rs"), qr/pub fn form_data/,
 	'forms collect successful control data');
 like(read_file("$crate/src/forms.rs"), qr/pub fn submit_form/,
@@ -195,8 +197,24 @@ like(read_file("$crate/src/html.rs"), qr/fn textarea_and_title_are_rcdata_and_de
 	'textarea and title parse as RCDATA with a test');
 like(read_file("$crate/src/xhr.rs"), qr/fn set_response_type/,
 	'XHR supports responseType');
+like(read_file("$crate/src/xhr.rs"), qr/pub fn set_override_mime_type/,
+	'XHR supports overrideMimeType');
+like(read_file("$crate/src/xhr.rs"), qr/XMLHttpRequestUpload/,
+	'and an upload event object');
 like(read_file("$crate/src/cache.rs"), qr/fn request_cache_control_directives_bypass_or_revalidate/,
 	'the cache honours request Cache-Control with a test');
+like(read_file("$crate/src/cache.rs"), qr/fn age_header_reduces_freshness/,
+	'the cache honours Age and immutable directives');
+like(read_file("$crate/src/cache_storage.rs"), qr/pub struct CacheStorage/,
+	'the Cache Storage core store is present');
+like(read_file("$crate/src/cache_storage.rs"), qr/pub const JAWNOS_CACHES_SHIM_JS/,
+	'with host functions and a JS shim');
+like(read_file("$crate/src/lib.rs"), qr/pub fn install_cache_storage_host_functions/,
+	'and page Cache Storage wiring');
+like(read_file("$crate/src/canvas.rs"), qr/pub struct Canvas2D/,
+	'the Canvas 2D core rasterizer is present');
+like(read_file("$crate/src/canvas.rs"), qr/pub fn fill_polygon/,
+	'with rectangle, line and polygon painting');
 like(read_file("$crate/src/lib.rs"), qr/pub fn pump_async/,
 	'the page has an async host-loop pump');
 like(read_file("$crate/src/cache.rs"), qr/pub fn save_to_path/,
@@ -304,6 +322,16 @@ like($doc, qr/A5 durable profile store landed 2026-12-23/,
 	'and records the durable profile slice');
 like($doc, qr/A5 XHR timeout and withCredentials landed 2026-12-23/,
 	'and records the XHR timeout slice');
+like($doc, qr/A5 XHR upload and MIME override landed 2026-12-23/,
+	'and records the XHR upload/MIME slice');
+like($doc, qr/A2 mouse and pointer event fields landed 2026-12-23/,
+	'and records the mouse/pointer event slice');
+like($doc, qr/A5 cache directives breadth landed 2026-12-23/,
+	'and records the cache directives slice');
+like($doc, qr/A5 Cache Storage core landed 2026-12-23/,
+	'and records the Cache Storage slice');
+like($doc, qr/A7 canvas 2D core landed 2026-12-23/,
+	'and records the canvas 2D core slice');
 like($doc, qr/A5 profile page wiring landed 2026-12-23/,
 	'and records the profile page wiring');
 like($doc, qr/A2 selector breadth landed 2026-12-23/,
@@ -390,6 +418,21 @@ like(read_file("$root/docs/engine-a-compatibility.md"),
 like(read_file("$root/docs/engine-a-compatibility.md"),
 	qr/A5 XHR timeout and withCredentials landed 2026-12-23/,
 	'and records the XHR timeout slice');
+like(read_file("$root/docs/engine-a-compatibility.md"),
+	qr/A5 XHR upload and MIME override landed 2026-12-23/,
+	'and its XHR upload/MIME slice');
+like(read_file("$root/docs/engine-a-compatibility.md"),
+	qr/A2 mouse and pointer event fields landed 2026-12-23/,
+	'and its mouse/pointer event slice');
+like(read_file("$root/docs/engine-a-compatibility.md"),
+	qr/A5 cache directives breadth landed 2026-12-23/,
+	'and its cache directives slice');
+like(read_file("$root/docs/engine-a-compatibility.md"),
+	qr/A5 Cache Storage core landed 2026-12-23/,
+	'and its Cache Storage slice');
+like(read_file("$root/docs/engine-a-compatibility.md"),
+	qr/A7 canvas 2D core landed 2026-12-23/,
+	'and its canvas 2D core slice');
 like(read_file("$root/docs/engine-a-compatibility.md"),
 	qr/A5 profile page wiring landed 2026-12-23/,
 	'and records the profile page wiring');
@@ -667,6 +710,34 @@ SKIP: {
 		'the async XHR streaming test ran');
 	like($out, qr/xhr_async_timeout_fires_timeout_and_loadend_before_connect/,
 		'the XHR timeout tests ran');
+	like($out, qr/override_mime_type_validates_state_and_reports_response_type/,
+		'the XHR MIME override test ran');
+	like($out, qr/xhr_upload_and_override_mime_host_functions_cross_the_seam/,
+		'the XHR upload host test ran');
+	like($out, qr/mouse_pointer_and_wheel_fields_ride_the_event/,
+		'the mouse/pointer event test ran');
+	like($out, qr/age_header_reduces_freshness_and_immutable_skips_reload_revalidation/,
+		'the cache Age/immutable test ran');
+	like($out, qr/request_max_stale_and_min_fresh_gate_stale_responses/,
+		'the cache max-stale/min-fresh test ran');
+	like($out, qr/pragma_no_cache_revalidates_when_no_cache_control_is_sent/,
+		'the Pragma no-cache test ran');
+	like($out, qr/cache_storage_is_origin_scoped_and_stores_responses/,
+		'the Cache Storage test ran');
+	like($out, qr/cache_storage_validates_urls_status_and_vary_star/,
+		'the Cache Storage validation test ran');
+	like($out, qr/cache_storage_host_functions_cross_the_runtime_seam/,
+		'the Cache Storage host test ran');
+	like($out, qr/page_cache_storage_round_trips_through_the_page_api/,
+		'the page Cache Storage test ran');
+	like($out, qr/fill_rect_blends_clips_and_clears/,
+		'the canvas fill/blend test ran');
+	like($out, qr/stroke_rect_and_line_paint_once/,
+		'the canvas stroke test ran');
+	like($out, qr/fill_polygon_scanline_fills_interior/,
+		'the canvas polygon test ran');
+	like($out, qr/canvas2d_state_styles_paths_and_global_alpha/,
+		'the canvas state test ran');
 	like($out, qr/web_socket_hub_pumps_open_message_and_close_events/,
 		'the WebSocket event-loop tests ran');
 	like($out, qr/cache_persists_to_disk_and_loads_back/,

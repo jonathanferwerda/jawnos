@@ -1,9 +1,11 @@
 //! HTTP response cache for `jawn-web` (A5).
 //!
 //! `HttpCache` is keyed by method + URL with `Vary` request-header variants,
-//! honours `Cache-Control` (`no-store`, `no-cache`, `max-age`) and `Expires`,
-//! stores validators (`ETag`/`Last-Modified`) for conditional revalidation and
-//! evicts the oldest entries past its entry/byte limits. `Network` owns one and
+//! honours `Cache-Control` (`no-store`, `no-cache`, `max-age`, `immutable`,
+//! `must-revalidate`, request `max-stale`/`min-fresh`/`max-age`), `Pragma:
+//! no-cache`, `Age` and `Expires`, stores validators (`ETag`/`Last-Modified`)
+//! for conditional revalidation and evicts the oldest entries past its
+//! entry/byte limits. `Network` owns one and
 //! consults it for GET requests: fresh entries skip the transport, stale
 //! entries with validators add `If-None-Match`/`If-Modified-Since` and merge a
 //! `304` response back onto the cached body.
@@ -174,16 +176,42 @@ impl HttpCache {
             return CacheLookup::Miss;
         };
         let age = now.saturating_sub(entries[index].stored_at);
-        let request_fresh = request_directives
-            .max_age
-            .map_or(true, |limit| limit > 0 && age < limit);
-        let fresh = entries[index]
+        let response_directives = CacheDirectives::parse(&entries[index].headers);
+        let remaining = entries[index]
             .fresh_until
-            .map_or(false, |until| now < until)
-            && request_fresh
-            && !request_directives.no_cache;
-        if fresh {
+            .map(|until| until.saturating_sub(now))
+            .unwrap_or(0);
+        let min_fresh = request_directives.min_fresh.unwrap_or(0);
+        let base_fresh = remaining > 0 && remaining >= min_fresh;
+        let immutable_ok = response_directives.immutable && remaining > 0;
+        let request_fresh = if immutable_ok {
+            true
+        } else {
+            request_directives
+                .max_age
+                .map_or(true, |limit| limit > 0 && age < limit)
+                && !request_directives.no_cache
+        };
+        if base_fresh && request_fresh {
             return CacheLookup::Fresh(entries[index].to_response(true));
+        }
+        if let Some(max_stale) = request_directives.max_stale {
+            let request_allows_stale = !request_directives.no_cache
+                && request_directives.max_age != Some(0)
+                && request_directives.min_fresh.is_none()
+                && !response_directives.must_revalidate
+                && !response_directives.no_cache;
+            if request_allows_stale {
+                let allowed = match max_stale {
+                    None => true,
+                    Some(limit) => entries[index].fresh_until.map_or(false, |until| {
+                        now.saturating_sub(until) <= limit
+                    }),
+                };
+                if allowed {
+                    return CacheLookup::Fresh(entries[index].to_response(true));
+                }
+            }
         }
         let etag = entries[index].etag.clone();
         let last_modified = entries[index].last_modified.clone();
@@ -242,10 +270,18 @@ impl HttpCache {
         }
         let etag = response.headers.get("etag").map(str::to_string);
         let last_modified = response.headers.get("last-modified").map(str::to_string);
+        let initial_age = response
+            .headers
+            .get("age")
+            .and_then(|value| value.trim().parse::<u64>().ok())
+            .unwrap_or(0);
         let fresh_until = if directives.no_cache {
             None
         } else if let Some(max_age) = directives.max_age {
-            Some(now.saturating_add(max_age))
+            Some(
+                now.saturating_add(max_age)
+                    .saturating_sub(initial_age),
+            )
         } else if let Some(expires) = response
             .headers
             .get("expires")
@@ -619,6 +655,11 @@ struct CacheDirectives {
     max_age: Option<u64>,
     no_store: bool,
     no_cache: bool,
+    must_revalidate: bool,
+    immutable: bool,
+    /// `max-stale` with no value allows any staleness; with a value bounds it.
+    max_stale: Option<Option<u64>>,
+    min_fresh: Option<u64>,
 }
 
 impl CacheDirectives {
@@ -632,11 +673,35 @@ impl CacheDirectives {
                     directives.no_store = true;
                 } else if lower == "no-cache" {
                     directives.no_cache = true;
+                } else if lower == "must-revalidate" {
+                    directives.must_revalidate = true;
+                } else if lower == "immutable" {
+                    directives.immutable = true;
+                } else if lower == "max-stale" {
+                    directives.max_stale = Some(None);
+                } else if let Some(rest) = lower.strip_prefix("max-stale=") {
+                    if let Ok(seconds) = rest.trim().trim_matches('"').parse::<u64>() {
+                        directives.max_stale = Some(Some(seconds));
+                    }
+                } else if let Some(rest) = lower.strip_prefix("min-fresh=") {
+                    if let Ok(seconds) = rest.trim().trim_matches('"').parse::<u64>() {
+                        directives.min_fresh = Some(seconds);
+                    }
                 } else if let Some(rest) = lower.strip_prefix("max-age=") {
                     let digits = rest.trim().trim_matches('"');
                     if let Ok(seconds) = digits.parse::<u64>() {
                         directives.max_age = Some(seconds);
                     }
+                }
+            }
+        }
+        if !headers.contains("cache-control") {
+            for value in headers.get_all("pragma") {
+                if value
+                    .split(',')
+                    .any(|part| part.trim().eq_ignore_ascii_case("no-cache"))
+                {
+                    directives.no_cache = true;
                 }
             }
         }
@@ -1142,5 +1207,139 @@ mod tests {
         ));
         cache.invalidate("https://example.com/b");
         assert!(cache.is_empty());
+    }
+
+    #[test]
+    fn age_header_reduces_freshness_and_immutable_skips_reload_revalidation() {
+        let cache = HttpCache::new();
+        let aged = response(
+            200,
+            &[("cache-control", "max-age=60"), ("age", "55")],
+            "aged",
+        );
+        cache.store(
+            &request("https://example.com/aged", &[]),
+            &aged,
+            100,
+        );
+        assert!(matches!(
+            cache.lookup("GET", "https://example.com/aged", &HeaderMap::new(), 104),
+            CacheLookup::Fresh(_)
+        ));
+        assert!(matches!(
+            cache.lookup("GET", "https://example.com/aged", &HeaderMap::new(), 106),
+            CacheLookup::Miss
+        ));
+
+        let immutable = response(
+            200,
+            &[("cache-control", "max-age=60, immutable")],
+            "fixed",
+        );
+        cache.store_response(
+            "GET",
+            "https://example.com/immutable",
+            &HeaderMap::new(),
+            &immutable,
+            100,
+        );
+        let reload = request("https://example.com/immutable", &[("cache-control", "no-cache")]);
+        assert!(matches!(
+            cache.lookup("GET", "https://example.com/immutable", &reload.headers, 150),
+            CacheLookup::Fresh(_)
+        ));
+        let zero = request("https://example.com/immutable", &[("cache-control", "max-age=0")]);
+        assert!(matches!(
+            cache.lookup("GET", "https://example.com/immutable", &zero.headers, 150),
+            CacheLookup::Fresh(_)
+        ));
+        assert!(matches!(
+            cache.lookup("GET", "https://example.com/immutable", &HeaderMap::new(), 200),
+            CacheLookup::Miss
+        ));
+    }
+
+    #[test]
+    fn request_max_stale_and_min_fresh_gate_stale_responses() {
+        let cache = HttpCache::new();
+        let stale = response(200, &[("cache-control", "max-age=10")], "stale");
+        cache.store(&request("https://example.com/s1", &[]), &stale, 100);
+        let generous = request("https://example.com/s1", &[("cache-control", "max-stale=15")]);
+        assert!(matches!(
+            cache.lookup("GET", "https://example.com/s1", &generous.headers, 120),
+            CacheLookup::Fresh(_)
+        ));
+        cache.store(&request("https://example.com/s2", &[]), &stale, 100);
+        let tight = request("https://example.com/s2", &[("cache-control", "max-stale=5")]);
+        assert!(matches!(
+            cache.lookup("GET", "https://example.com/s2", &tight.headers, 120),
+            CacheLookup::Miss
+        ));
+        cache.store(&request("https://example.com/s3", &[]), &stale, 100);
+        let any = request("https://example.com/s3", &[("cache-control", "max-stale")]);
+        assert!(matches!(
+            cache.lookup("GET", "https://example.com/s3", &any.headers, 500),
+            CacheLookup::Fresh(_)
+        ));
+
+        let strict = response(
+            200,
+            &[("cache-control", "max-age=10, must-revalidate")],
+            "strict",
+        );
+        cache.store(&request("https://example.com/m", &[]), &strict, 100);
+        assert!(
+            matches!(
+                cache.lookup("GET", "https://example.com/m", &generous.headers, 120),
+                CacheLookup::Miss
+            ),
+            "must-revalidate refuses max-stale"
+        );
+
+        let fresh = response(200, &[("cache-control", "max-age=30")], "fresh");
+        cache.store(&request("https://example.com/f", &[]), &fresh, 100);
+        let need = request("https://example.com/f", &[("cache-control", "min-fresh=20")]);
+        assert!(matches!(
+            cache.lookup("GET", "https://example.com/f", &need.headers, 105),
+            CacheLookup::Fresh(_)
+        ));
+        assert!(
+            matches!(
+                cache.lookup("GET", "https://example.com/f", &need.headers, 115),
+                CacheLookup::Miss
+            ),
+            "min-fresh rejects a response with too little freshness left"
+        );
+    }
+
+    #[test]
+    fn pragma_no_cache_revalidates_when_no_cache_control_is_sent() {
+        let cache = HttpCache::new();
+        let with_validator = response(
+            200,
+            &[("cache-control", "max-age=60"), ("etag", "\"v1\"")],
+            "body",
+        );
+        cache.store(
+            &request("https://example.com/p", &[]),
+            &with_validator,
+            100,
+        );
+        let pragma = request("https://example.com/p", &[("pragma", "no-cache")]);
+        assert!(matches!(
+            cache.lookup("GET", "https://example.com/p", &pragma.headers, 110),
+            CacheLookup::Revalidate { .. }
+        ));
+        let explicit = request(
+            "https://example.com/p",
+            &[("cache-control", "max-age=60"), ("pragma", "no-cache")],
+        );
+        assert!(
+            matches!(
+                cache.lookup("GET", "https://example.com/p", &explicit.headers, 110),
+                CacheLookup::Fresh(_)
+            ),
+            "Cache-Control wins over Pragma"
+        );
     }
 }

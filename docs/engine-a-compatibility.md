@@ -414,6 +414,23 @@ is green; their builds are comparisons, not the base.
    native↔JS event bridge. `Page::run_page` runs a page under policy. Remaining:
    module loader, script watchdog, unhandled rejections, layout-visible APIs,
    hardening measurements.
+   **A5 XHR upload and MIME override landed 2026-12-23:** `src/xhr.rs` adds
+   the `upload` event object, `overrideMimeType`/`response_mime_type` and the
+   MIME host functions.
+   **A2 mouse and pointer event fields landed 2026-12-23:** `src/events.rs`
+   carries button/buttons, client/screen coordinates, wheel deltas and pointer
+   id/type/primary state on `Event`.
+   **A5 cache directives breadth landed 2026-12-23:** `src/cache.rs` honours
+   `Age`, `immutable`, `must-revalidate`, request `max-stale`/`min-fresh` and
+   `Pragma: no-cache`.
+   **A5 Cache Storage core landed 2026-12-23:** `src/cache_storage.rs` adds
+   origin-scoped named caches of request-URL/response pairs (`put`,
+   `match_response`, `match_ignore_search`, `delete`, `keys`, `clear`), the
+   `__jawn_caches_*` host functions + `jawnosCaches` shim and
+   `Page::cache_storage`/`install_cache_storage_host_functions`.
+   **A7 canvas 2D core landed 2026-12-23:** `src/canvas.rs` adds an RGBA
+   `Canvas` rasterizer (rects, lines, polygons, source-over blending) and a
+   `Canvas2D` state with CSS colour styles and paths.
 2. **Next own slices.** House UI protocol screens for the Manager's own apps
    (**started 2026-12-23:** the generic Manager `UiState` stream route and line
    transport landed with Clock as the first protocol screen, the
@@ -429,8 +446,8 @@ is green; their builds are comparisons, not the base.
    and measurements); CSS
    breadth,
    form control layout/focus/IME;
-   the async IndexedDB API shim; media/canvas/WebAudio; RTC/capture; WebAuthn;
-   Android host and bridges.
+   the async IndexedDB and Cache Storage API shims; the JS canvas shim;
+   media/WebAudio; RTC/capture; WebAuthn; Android host and bridges.
 3. **Reference oracle builds.** Keep a Servo/WPE WebKit/WebKitGTK/Qt WebEngine/
    WebView build to compare matrix rows and as fallback; record commit, build
    time, OS packages and binary size.

@@ -20,6 +20,33 @@ use crate::storage::CookieJar;
 /// (`open(method, url, async)`) over the `__jawn_xhr_*` host functions.
 pub const XHR_SHIM_JS: &str = r#"
 (function () {
+  function XMLHttpRequestUpload(owner) {
+    this._owner = owner;
+    this._listeners = {};
+    this.onloadstart = null;
+    this.onprogress = null;
+    this.onload = null;
+    this.onerror = null;
+    this.onabort = null;
+    this.ontimeout = null;
+    this.onloadend = null;
+  }
+  XMLHttpRequestUpload.prototype.addEventListener = function (type, fn) {
+    if (!this._listeners[type]) { this._listeners[type] = []; }
+    this._listeners[type].push(fn);
+  };
+  XMLHttpRequestUpload.prototype.removeEventListener = function (type, fn) {
+    var list = this._listeners[type];
+    if (!list) { return; }
+    var index = list.indexOf(fn);
+    if (index >= 0) { list.splice(index, 1); }
+  };
+  XMLHttpRequestUpload.prototype._fire = function (type, event) {
+    var handler = this["on" + type];
+    if (typeof handler === "function") { handler.call(this, event); }
+    var list = this._listeners[type] || [];
+    for (var i = 0; i < list.length; i++) { list[i].call(this, event); }
+  };
   function XMLHttpRequest() {
     this._id = __jawn_xhr_create();
     this.readyState = 0;
@@ -29,6 +56,8 @@ pub const XHR_SHIM_JS: &str = r#"
     this.response = "";
     this.responseURL = "";
     this._responseType = "";
+    this._mimeOverride = "";
+    this.upload = new XMLHttpRequestUpload(this);
     this.timeout = 0;
     this.withCredentials = false;
     this.onreadystatechange = null;
@@ -96,6 +125,8 @@ pub const XHR_SHIM_JS: &str = r#"
     var payload = (body === undefined || body === null) ? "" : String(body);
     __jawn_xhr_set_timeout(this._id, Number(this.timeout) || 0);
     __jawn_xhr_set_with_credentials(this._id, !!this.withCredentials);
+    var total = payload.length;
+    this._fireUpload("loadstart", 0, total);
     this._fire("loadstart");
     if (this._async) {
       var self = this;
@@ -112,9 +143,14 @@ pub const XHR_SHIM_JS: &str = r#"
       __jawn_xhr_set_handler(this._id, name);
       try {
         __jawn_xhr_send_async(this._id, payload);
+        this._fireUpload("progress", total, total);
+        this._fireUpload("load", total, total);
+        this._fireUpload("loadend", total, total);
       } catch (error) {
         this._error = String(error);
         this.status = 0;
+        this._fireUpload("error", 0, total);
+        this._fireUpload("loadend", total, total);
         this._fire("error");
         this._fire("loadend");
       }
@@ -122,6 +158,9 @@ pub const XHR_SHIM_JS: &str = r#"
     }
     try {
       var status = __jawn_xhr_send(this._id, payload);
+      this._fireUpload("progress", total, total);
+      this._fireUpload("load", total, total);
+      this._fireUpload("loadend", total, total);
       this.readyState = 4;
       this.status = status;
       this.statusText = String(__jawn_xhr_status_text(this._id));
@@ -132,6 +171,8 @@ pub const XHR_SHIM_JS: &str = r#"
       this._fire("load");
       this._fire("loadend");
     } catch (error) {
+      this._fireUpload("error", 0, total);
+      this._fireUpload("loadend", total, total);
       this.readyState = 4;
       this.status = 0;
       this.statusText = "";
@@ -140,6 +181,21 @@ pub const XHR_SHIM_JS: &str = r#"
       this._fire("error");
       this._fire("loadend");
     }
+  };
+  XMLHttpRequest.prototype.overrideMimeType = function (mime) {
+    __jawn_xhr_override_mime_type(this._id, String(mime));
+    this._mimeOverride = String(mime);
+  };
+  XMLHttpRequest.prototype._fireUpload = function (type, loaded, total) {
+    var event = {
+      type: type,
+      loaded: loaded,
+      total: total,
+      lengthComputable: total > 0,
+      target: this.upload,
+      currentTarget: this.upload
+    };
+    this.upload._fire(type, event);
   };
   XMLHttpRequest.prototype.abort = function () {
     __jawn_xhr_abort(this._id);
@@ -227,6 +283,8 @@ pub struct XmlHttpRequest {
     timeout_ms: u64,
     /// Send cookies on cross-origin requests (`XMLHttpRequest.withCredentials`).
     with_credentials: bool,
+    /// MIME type set by `overrideMimeType`, replacing the response type.
+    override_mime_type: Option<String>,
 }
 
 impl Default for XmlHttpRequest {
@@ -243,6 +301,7 @@ impl Default for XmlHttpRequest {
             received: 0,
             timeout_ms: 0,
             with_credentials: false,
+            override_mime_type: None,
         }
     }
 }
@@ -382,6 +441,41 @@ impl XmlHttpRequest {
     /// Include cookies on cross-origin requests.
     pub fn set_with_credentials(&mut self, enabled: bool) {
         self.with_credentials = enabled;
+    }
+
+    /// The MIME type set by `overrideMimeType`, if any.
+    pub fn override_mime_type(&self) -> Option<&str> {
+        self.override_mime_type.as_deref()
+    }
+
+    /// Set `overrideMimeType`; only allowed before loading starts and only
+    /// with a non-empty ASCII MIME type without control characters.
+    pub fn set_override_mime_type(&mut self, mime: &str) -> Result<(), NetError> {
+        if matches!(
+            self.ready_state,
+            XhrReadyState::Loading | XhrReadyState::Done
+        ) {
+            return Err(NetError::Http(
+                "overrideMimeType cannot be set after loading has started".to_string(),
+            ));
+        }
+        let mime = mime.trim();
+        if mime.is_empty() || !mime.is_ascii() || mime.chars().any(|ch| ch.is_control()) {
+            return Err(NetError::Http(
+                "overrideMimeType needs a valid MIME type".to_string(),
+            ));
+        }
+        self.override_mime_type = Some(mime.to_string());
+        Ok(())
+    }
+
+    /// The effective response MIME type: the override, else `Content-Type`.
+    pub fn response_mime_type(&self) -> Option<String> {
+        if let Some(override_type) = &self.override_mime_type {
+            return Some(override_type.clone());
+        }
+        self.response_header("content-type")
+            .map(|value| value.to_string())
     }
 
     /// Open the request: store the method/URL, clear any previous response and
@@ -609,6 +703,26 @@ impl XhrHub {
             .ok_or_else(|| NetError::Http(format!("unknown XMLHttpRequest id {id}")))?;
         request.set_with_credentials(enabled);
         Ok(())
+    }
+
+    /// Set `overrideMimeType` before loading starts.
+    pub fn set_override_mime_type(&self, id: u32, mime: &str) -> Result<(), NetError> {
+        let mut state = self.lock();
+        let request = state
+            .requests
+            .get_mut(&id)
+            .ok_or_else(|| NetError::Http(format!("unknown XMLHttpRequest id {id}")))?;
+        request.set_override_mime_type(mime)
+    }
+
+    pub fn override_mime_type(&self, id: u32) -> Option<String> {
+        self.request(id)
+            .and_then(|request| request.override_mime_type().map(str::to_string))
+    }
+
+    pub fn response_mime_type(&self, id: u32) -> Option<String> {
+        self.request(id)
+            .and_then(|request| request.response_mime_type())
     }
 
     /// Queue a request for the next `pump`; the request stays `Opened` until
@@ -1074,6 +1188,28 @@ impl XhrHub {
                 })
             }),
         )?;
+        let hub = self.clone();
+        runtime.define_host_function(
+            "__jawn_xhr_override_mime_type",
+            Box::new(move |args| {
+                let id = id_arg(args.first())?;
+                let mime = string_arg(args.get(1), "XHR MIME type")?;
+                hub.set_override_mime_type(id, &mime)
+                    .map_err(|error| JsError::new(error.to_string()))?;
+                Ok(JsValue::Undefined)
+            }),
+        )?;
+        let hub = self.clone();
+        runtime.define_host_function(
+            "__jawn_xhr_response_mime_type",
+            Box::new(move |args| {
+                let id = id_arg(args.first())?;
+                Ok(match hub.response_mime_type(id) {
+                    Some(mime) => JsValue::String(mime),
+                    None => JsValue::Null,
+                })
+            }),
+        )?;
         runtime.eval(XHR_SHIM_JS)?;
         Ok(())
     }
@@ -1496,5 +1632,85 @@ mod tests {
             runtime.call_global("__jawn_xhr_error", &[id.into()]).unwrap(),
             JsValue::Null
         );
+    }
+
+    #[test]
+    fn override_mime_type_validates_state_and_reports_response_type() {
+        let mut request = XmlHttpRequest::new();
+        request.open("GET", "https://example.com/a");
+        assert_eq!(request.override_mime_type(), None);
+        request
+            .set_override_mime_type("application/json; charset=utf-8")
+            .unwrap();
+        assert_eq!(
+            request.override_mime_type(),
+            Some("application/json; charset=utf-8")
+        );
+        assert_eq!(
+            request.response_mime_type().as_deref(),
+            Some("application/json; charset=utf-8")
+        );
+        assert!(request.set_override_mime_type("").is_err());
+        assert!(request.set_override_mime_type("text/plain\r\nX: y").is_err());
+        assert!(request.set_override_mime_type("t\u{00e9}xt/plain").is_err());
+
+        let network = Network::with_transport(ScriptedTransport::new(vec![Ok(response(
+            200,
+            &[("content-type", "text/plain")],
+            "hi",
+        ))]));
+        let cookies = CookieJar::new();
+        let mut sent = XmlHttpRequest::new();
+        sent.open("GET", "https://example.com/a");
+        sent.send(&network, "https://example.com/", &cookies, None, 100)
+            .unwrap();
+        assert_eq!(sent.response_mime_type().as_deref(), Some("text/plain"));
+        let error = sent.set_override_mime_type("text/html").unwrap_err();
+        assert!(error.to_string().contains("after loading"), "{error}");
+    }
+
+    #[test]
+    fn xhr_upload_and_override_mime_host_functions_cross_the_seam() {
+        let hub = XhrHub::new();
+        let mut runtime = RecordingRuntime::new();
+        hub.install_host_functions(&mut runtime).unwrap();
+        assert!(runtime
+            .evals
+            .iter()
+            .any(|script| script.contains("XMLHttpRequestUpload")));
+        assert!(runtime
+            .evals
+            .iter()
+            .any(|script| script.contains("overrideMimeType")));
+        let id = runtime
+            .call_global("__jawn_xhr_create", &[])
+            .unwrap()
+            .as_f64()
+            .unwrap();
+        runtime
+            .call_global(
+                "__jawn_xhr_open",
+                &[id.into(), "GET".into(), "https://example.com/a".into()],
+            )
+            .unwrap();
+        runtime
+            .call_global(
+                "__jawn_xhr_override_mime_type",
+                &[id.into(), "application/json".into()],
+            )
+            .unwrap();
+        assert_eq!(
+            runtime
+                .call_global("__jawn_xhr_response_mime_type", &[id.into()])
+                .unwrap(),
+            JsValue::String("application/json".into())
+        );
+        assert_eq!(
+            hub.override_mime_type(id as u32).as_deref(),
+            Some("application/json")
+        );
+        assert!(runtime
+            .call_global("__jawn_xhr_override_mime_type", &[id.into(), "".into()])
+            .is_err());
     }
 }

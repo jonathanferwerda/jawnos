@@ -13,14 +13,17 @@
 //! `cache.rs`), `XMLHttpRequest` with queued async streaming (`xhr.rs`) and the
 //! WebSocket client (`websocket.rs`; the optional `native-tls` feature adds
 //! HTTPS and `wss://`), an accessibility tree (`accessibility.rs`), a
-//! download manager (`download.rs`) and an origin-scoped IndexedDB core
-//! (`indexeddb.rs`). Images,
+//! download manager (`download.rs`), an origin-scoped IndexedDB core
+//! (`indexeddb.rs`), Cache Storage (`cache_storage.rs`) and a Canvas 2D core
+//! rasterizer (`canvas.rs`). Images,
 //! media and full form-control layout are later
 //! slices while the legacy engines stay the fallback.
 
 mod accessibility;
 mod bidi;
 mod cache;
+mod cache_storage;
+mod canvas;
 mod css;
 mod dom;
 mod dom_bindings;
@@ -49,6 +52,8 @@ use jawn_ui::{FrameBuffer, Scene};
 
 pub use bidi::{paragraph_direction, visual_runs, Direction, VisualRun};
 pub use cache::{CacheLookup, HttpCache};
+pub use cache_storage::{Cache, CacheStorage, CacheStorageError, JAWNOS_CACHES_SHIM_JS};
+pub use canvas::{Canvas, Canvas2D};
 pub use accessibility::{build_accessibility_tree, AccessibilityNode, Role};
 pub use dom_bindings::DOM_SHIM_JS;
 pub use css::{
@@ -130,6 +135,7 @@ pub struct Page {
     pub indexeddb: IndexedDb,
     pub timers: TimerQueue,
     house_stylesheet: bool,
+    pub cache_storage: CacheStorage,
 }
 
 impl Default for Page {
@@ -146,6 +152,7 @@ impl Default for Page {
             indexeddb: IndexedDb::new(),
             timers: TimerQueue::new(),
             house_stylesheet: false,
+            cache_storage: CacheStorage::new(),
         }
     }
 }
@@ -167,6 +174,7 @@ impl Page {
             indexeddb: IndexedDb::new(),
             timers: TimerQueue::new(),
             house_stylesheet: false,
+            cache_storage: CacheStorage::new(),
         }
     }
 
@@ -330,6 +338,17 @@ impl Page {
         self.indexeddb.install_host_functions(&origin, runtime)
     }
 
+    /// Register the page's Cache Storage host functions for `url`'s origin.
+    pub fn install_cache_storage_host_functions(
+        &self,
+        url: &str,
+        runtime: &mut dyn JsRuntime,
+    ) -> Result<(), JsError> {
+        let origin = origin_of(url)
+            .ok_or_else(|| JsError::new(format!("invalid page URL: {url}")))?;
+        self.cache_storage.install_host_functions(&origin, runtime)
+    }
+
     /// Drive the page's async work for one host-loop turn: stream queued XHR
     /// chunks, poll WebSocket events, fire due timers and animation frames,
     /// then drain promise jobs.
@@ -411,6 +430,7 @@ impl Page {
         self.install_xhr_host_functions(url, runtime)?;
         self.install_websocket_host_functions(url, runtime)?;
         self.install_indexeddb_host_functions(url, runtime)?;
+        self.install_cache_storage_host_functions(url, runtime)?;
         self.run_scripts(runtime)
     }
 
@@ -516,6 +536,7 @@ impl Page {
         self.install_xhr_host_functions(url, runtime)?;
         self.install_websocket_host_functions(url, runtime)?;
         self.install_indexeddb_host_functions(url, runtime)?;
+        self.install_cache_storage_host_functions(url, runtime)?;
         self.install_route_bridge(runtime, transport)?;
         self.run_scripts(runtime)
     }
@@ -533,6 +554,7 @@ impl Page {
         self.install_xhr_host_functions(url, runtime)?;
         self.install_websocket_host_functions(url, runtime)?;
         self.install_indexeddb_host_functions(url, runtime)?;
+        self.install_cache_storage_host_functions(url, runtime)?;
         self.run_scripts_in_dom(url, runtime)
     }
 
@@ -549,6 +571,7 @@ impl Page {
         self.install_xhr_host_functions(url, runtime)?;
         self.install_websocket_host_functions(url, runtime)?;
         self.install_indexeddb_host_functions(url, runtime)?;
+        self.install_cache_storage_host_functions(url, runtime)?;
         self.install_route_bridge(runtime, transport)?;
         self.run_scripts_in_dom(url, runtime)
     }
@@ -698,7 +721,8 @@ mod tests {
         assert!(runtime.evals[2].contains("globalThis.XMLHttpRequest"));
         assert!(runtime.evals[3].contains("globalThis.WebSocket"));
         assert!(runtime.evals[4].contains("globalThis.jawnosIDB"));
-        assert_eq!(runtime.evals[5], "first()");
+        assert!(runtime.evals[5].contains("globalThis.jawnosCaches"));
+        assert_eq!(runtime.evals[6], "first()");
         runtime
             .call_global("__jawn_cookie_set", &["sid=7; Path=/".into()])
             .unwrap();
@@ -753,8 +777,9 @@ mod tests {
         assert!(runtime.evals[2].contains("globalThis.XMLHttpRequest"));
         assert!(runtime.evals[3].contains("globalThis.WebSocket"));
         assert!(runtime.evals[4].contains("globalThis.jawnosIDB"));
-        assert_eq!(runtime.evals[5], ROUTE_SHIM_JS.trim());
-        assert_eq!(runtime.evals[6], "first()");
+        assert!(runtime.evals[5].contains("globalThis.jawnosCaches"));
+        assert_eq!(runtime.evals[6], ROUTE_SHIM_JS.trim());
+        assert_eq!(runtime.evals[7], "first()");
         let result = runtime
             .call_global(
                 "jawnos_route",
