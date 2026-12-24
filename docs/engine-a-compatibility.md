@@ -174,6 +174,8 @@ is green; their builds are comparisons, not the base.
    **A3 text line-height support landed 2026-12-23:** `TextStyle::line_height`
    and `with_line_height` control the scaled line step for measurement and
    drawing.
+   **A3 text arrows and math glyphs landed 2026-12-23:** arrows (`← → ↑ ↓ ↔ ⇒`)
+   and common math operators (`∀ ∃ ∈ ∑ ∞ ≤ ≥ ⊂ ⊆ ⊕`) have their own glyphs.
    **Single-line flexbox landed 2026-12-23:** `display: flex`/`inline-flex`,
    direction, `flex-wrap` (wrap/wrap-reverse), justify-content, align-items,
    gap, grow/shrink/basis and the `flex` shorthand resolve in `src/style.rs`;

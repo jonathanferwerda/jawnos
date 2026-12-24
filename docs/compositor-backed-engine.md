@@ -633,6 +633,11 @@ channel) remain.
   `draw_text_styled` step lines by the chosen height scaled by the font
   scale. Tests: `line_height_changes_line_steps` and
   `t/2101-jawn-ui-engine.t`.
+- **A3 text arrows and math glyphs landed 2026-12-23:**
+  `engine/crates/jawn-ui/src/text.rs` covers arrows and common mathematical
+  operators (`← → ↑ ↓ ↔ ⇒ ∀ ∂ ∃ ∅ ∇ ∈ ∉ ∋ ∏ ∑ − ∗ √ ∝ ∞ ∠ ∧ ∨ ∩ ∪ ∫ ∴ ∵ ∼ ≅ ≈ ≠ ≡ ≤ ≥ ⊂ ⊃ ⊆ ⊇ ⊕ ⊗ ⊥ ⋅`)
+  with their own 5x7 rows. Tests: `arrows_and_math_glyphs_have_shapes` and
+  `t/2101-jawn-ui-engine.t`.
 - **A3 flexbox landed 2026-12-23:** `src/style.rs` parses `display: flex`/
   `inline-flex`, `flex-direction` (row/column and their reverses),
   `justify-content` (flex-start/end, center, space-between/around/evenly),

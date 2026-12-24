@@ -211,6 +211,8 @@ like($doc, qr/A3 text line-height support landed 2026-12-23/,
 	'and records line-height support');
 like(read_file("$crate/src/text.rs"), qr/pub fn with_line_height/,
 	'the text style has a line height');
+like($doc, qr/A3 text arrows and math glyphs landed 2026-12-23/,
+	'and records arrow/math glyphs');
 like($doc, qr/Manager-side Clock stream landed/,
 	'and the Manager-side Clock stream');
 like($doc, qr/First native Clock screen landed/,
@@ -227,7 +229,7 @@ if (!length $cargo) {
 }
 
 SKIP: {
-	skip 'no cargo toolchain on this machine', 12 unless length $cargo;
+	skip 'no cargo toolchain on this machine', 13 unless length $cargo;
 
 	my $target = tempdir(CLEANUP => 1);
 	local $ENV{'CARGO_TARGET_DIR'} = $target;
@@ -250,6 +252,8 @@ SKIP: {
 		'the ellipsize test ran');
 	like($out, qr/line_height_changes_line_steps/,
 		'the line-height test ran');
+	like($out, qr/arrows_and_math_glyphs_have_shapes/,
+		'the arrow/math glyph test ran');
 	my $android = `'$cargo' test --offline --manifest-path '$manifest' -p jawn-ui --features android 2>&1`;
 	is($? >> 8, 0, 'cargo test -p jawn-ui --features android passes') or diag($android);
 	like($android, qr/rgba_format_premultiplies_and_honours_stride/, 'the Android conversion tests ran');
