@@ -53,6 +53,36 @@ class SoloUrlTests(unittest.TestCase):
             "https://box/manager", {"id": "window_1", "app": ""}), "")
 
 
+class RowStampTests(unittest.TestCase):
+    def test_row_stamp_prefers_the_window_id_then_a_stamp_field(self):
+        self.assertEqual(content_views.row_stamp({"id": "window_42"}), "42")
+        self.assertEqual(content_views.row_stamp(
+            {"id": "assistant_view", "stamp": " 1700000000 "}),
+            "1700000000")
+        self.assertEqual(content_views.row_stamp(
+            {"id": "custom", "timestamp": "88"}), "88")
+        self.assertEqual(content_views.row_stamp({"id": "custom",
+                                                  "stamp": "0"}), "")
+        self.assertEqual(content_views.row_stamp({"id": "custom",
+                                                  "stamp": "bad"}), "")
+        self.assertEqual(content_views.row_stamp(None), "")
+
+    def test_solo_url_and_plan_accept_a_stamp_field(self):
+        row = {"id": "assistant_view", "app": "assistant",
+               "title": "Guide", "stamp": "1700000000"}
+        url = content_views.solo_url("https://box/manager", row)
+        query = parse_qs(urlparse(url).query)
+        self.assertEqual(query["timestamp"], ["1700000000"])
+        self.assertEqual(query["browser_tab_id"], ["solo_1700000000"])
+        plan = content_views.plan([row], [])
+        self.assertEqual([r["id"] for r in plan["open"]],
+                         ["assistant_view"])
+        plan = content_views.plan([
+            {"id": "plain", "app": "mail", "stamp": ""},
+        ], [])
+        self.assertEqual(plan["open"], [])
+
+
 class SurfaceTitleTests(unittest.TestCase):
     def test_title_binds_row_and_collapses_whitespace(self):
         self.assertEqual(

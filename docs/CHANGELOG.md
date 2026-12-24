@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-24
 
+- v0.1.7070 - compositor content views: accept a row timestamp stamp for non-window ids
 - v0.1.7069 - stage docs: finish run delete/retention docs and refresh stale maps
 - v0.1.7068 - docs: compositor display, Guide status, usage and headless test notes
 - compositor headless test: read raw outputs box and mode keys

@@ -8,6 +8,7 @@ half: which views to open or close from one page-window snapshot, the solo URL
 for a row, the compositor binding title and whether a row should be shown.
 
     window_stamp(window_id)        -- the timestamp inside window_<ts>
+    row_stamp(row)                 -- the row's stamp, from its id or stamp field
     solo_url(base, row)            -- the Manager solo-view URL for one row
     surface_title(row)             -- "jawnos-window:<id> <title>"
     should_show(row)               -- reported visible and not occluded
@@ -38,12 +39,26 @@ def window_stamp(window_id):
     return stamp if stamp.isdigit() else ""
 
 
+def row_stamp(row):
+    """The timestamp for a row: its window_<ts> id, else a reported stamp."""
+    if not isinstance(row, dict):
+        return ""
+    stamp = window_stamp(_ident(row))
+    if stamp:
+        return stamp
+    for key in ("stamp", "timestamp"):
+        text = str(row.get(key) or "").strip()
+        if text.isdigit() and int(text) > 0:
+            return text
+    return ""
+
+
 def solo_url(manager_base, row):
     """The Manager solo-view URL for one page-window row, or '' if invalid."""
     base = str(manager_base or "").strip()
     if not base:
         return ""
-    stamp = window_stamp(_ident(row))
+    stamp = row_stamp(row)
     app = _app(row)
     if not stamp or not app:
         return ""
@@ -94,7 +109,7 @@ def plan(rows, existing_ids):
         if not isinstance(row, dict):
             continue
         ident = _ident(row)
-        if not ident or not _app(row) or not window_stamp(ident):
+        if not ident or not _app(row) or not row_stamp(row):
             continue
         if ident in wanted:
             continue

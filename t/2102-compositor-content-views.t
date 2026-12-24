@@ -37,6 +37,10 @@ subtest 'content view planner unit tests pass' => sub {
 
 like($planner, qr{^def solo_url\(manager_base, row\):}m,
 	'the planner builds a solo-view URL per row');
+like($planner, qr{^def row_stamp\(row\):}m,
+	'and the row timestamp from its id or stamp field');
+like($page_js, qr/stamp: String\(el\.attr\('timestamp'\) \|\| ''\)/,
+	'the page snapshot carries the element timestamp');
 like($planner, qr{^def surface_title\(row\):}m,
 	'and the legacy binding title');
 like($planner, qr{^def should_show\(row\):}m,

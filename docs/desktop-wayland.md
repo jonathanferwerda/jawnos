@@ -499,9 +499,10 @@ render/effect layer; it is not a Sway fork.
   bound page surfaces and native windows by stack, refocuses the top merged row
   on close/minimize/desk switch and marks it
   `occluded` when a higher visible row covers it. The Qt shell opens one solo
-  Manager view per page window (`/manager?solo=1&app=...&timestamp=...`), binds
-  it by that title, hides the coordinator `.wind`, and hides (unmaps) a view
-  when the compositor says the row is hidden or occluded. Tests:
+  Manager view per page window (`/manager?solo=1&app=...&timestamp=...`), taking
+  the timestamp from a `window_<ts>` id or the row's reported `stamp` field for
+  a custom DOM id, binds it by that title, hides the coordinator `.wind`, and
+  hides (unmaps) a view when the compositor says the row is hidden or occluded. Tests:
   `t/jawnos-compositor.t`, `t/jawnos-compositor-ipc.t`,
   `t/2102-compositor-content-views.t`, `desktop/tests/test_compositor_ipc.py`,
   `desktop/tests/test_content_views.py`. Guide `--windows`/`--act`/`--read`

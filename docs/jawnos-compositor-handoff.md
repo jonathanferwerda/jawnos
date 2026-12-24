@@ -253,7 +253,10 @@ the session services run `jawnos-display --once` at startup. Sway keeps
 On the compositor session the Qt shell keeps the main Manager page as the
 **coordinator** (sockets, taskbar, app key) and opens one top-level Manager
 view per reported page-window row. Each view loads `/manager?solo=1&app=<app>
-&timestamp=<stamp>` (plus `terminal_id`/`window_id` when the row carries them):
+&timestamp=<stamp>` (plus `terminal_id`/`window_id` when the row carries them).
+The stamp comes from a `window_<ts>` id or the row's reported `stamp`/`timestamp`
+field, so a window with a custom DOM id still gets a solo view (the page
+snapshot reports the element's `timestamp` attribute):
 the solo layout hides the desk chrome, opens that one window through the
 normal `appWindowOpener` path, skips window restore/roster/heartbeat layout
 writes, and does not advertise `hostWindows`. `desktop/jawnos_desktop/

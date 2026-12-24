@@ -98,6 +98,7 @@ function jawnosPageWindowsSnapshot() {
 			h: rect.h,
 			z: z,
 			visible: visible,
+			stamp: String(el.attr('timestamp') || ''),
 			terminal_id: String(el.attr('data-terminal-id') || ''),
 			window_id: String(el.attr('data-window-id') || '')
 		});
