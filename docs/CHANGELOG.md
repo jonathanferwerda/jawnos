@@ -5,6 +5,13 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-24
 
+- v0.1.7218 - Stage: accepted reason for the rebuilt factory seed
+- Stage: rebuild factory seed for the room and show tables
+- Stage: Samsung32 IR frames in parsers and the IR save path
+- Stage: show cue list backend (GO/Back/Jump/Hold with per-machine position)
+- Stage: Denon/Marantz network receiver adapter
+- Stage: room records and shared room/device alias matcher
+- Stage: scene safety levels (guest, home, trusted) with runner gate
 - v0.1.7217 - engine: jawn-web A8 Android parity five slices (notifications, permissions, chooser/downloads, accessibility, Back/display)
 - v0.1.7216 - roadmap slices: model decomposition with preview and accept
 - v0.1.7215 - engine: jawn-web A6 eighth five slices (cap eviction, policy validation, resize repaint, permission origins, relaunch_due)
