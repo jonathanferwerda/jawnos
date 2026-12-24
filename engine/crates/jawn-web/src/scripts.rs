@@ -141,6 +141,102 @@ pub struct ScriptFailure {
     pub source: String,
     pub phase: &'static str,
     pub message: String,
+    /// 1-based source line parsed from the backend error, when it named one.
+    pub line: Option<usize>,
+    /// 1-based column parsed from the backend error, when it named one.
+    pub column: Option<usize>,
+}
+
+impl ScriptFailure {
+    /// The source location as `source:line` or `source:line:column`.
+    pub fn location(&self) -> String {
+        match (self.line, self.column) {
+            (Some(line), Some(column)) => format!("{}:{line}:{column}", self.source),
+            (Some(line), None) => format!("{}:{line}", self.source),
+            _ => self.source.clone(),
+        }
+    }
+
+    /// Short single-line form for the host diagnostics.
+    pub fn summary(&self) -> String {
+        format!("{} [{}] {}", self.location(), self.phase, self.message)
+    }
+}
+
+/// Extract a 1-based line and column from a backend error message. Handles
+/// `line 3:`, `line 3, column 5`, `Line 3 Column 5` and `source.js:3:5:`.
+pub fn parse_error_location(message: &str) -> (Option<usize>, Option<usize>) {
+    let lower = message.to_ascii_lowercase();
+    let digits_after = |tail: &str| -> Option<usize> {
+        let trimmed = tail.trim_start();
+        let end = trimmed
+            .chars()
+            .take_while(|ch| ch.is_ascii_digit())
+            .map(char::len_utf8)
+            .sum::<usize>();
+        if end == 0 {
+            return None;
+        }
+        trimmed[..end].parse::<usize>().ok()
+    };
+    let mut line = None;
+    let mut column = None;
+    if let Some(at) = lower.find("line") {
+        let tail = &message[at + 4..];
+        if tail.starts_with(' ') || tail.starts_with(':') {
+            let trimmed = tail.trim_start_matches(':').trim_start();
+            line = digits_after(trimmed);
+            if let Some(line_digits) = line {
+                let after_line = trimmed[line_digits.to_string().len()..].trim_start();
+                if let Some(rest) = after_line.strip_prefix(':') {
+                    column = digits_after(rest);
+                }
+            }
+            for marker in ["column", "col"] {
+                if column.is_some() {
+                    break;
+                }
+                let rest = tail;
+                if let Some(cat) = rest.to_ascii_lowercase().find(marker) {
+                    column = digits_after(
+                        rest[cat + marker.len()..].trim_start_matches([' ', ':']),
+                    );
+                    break;
+                }
+            }
+        }
+    }
+    if line.is_none() {
+        // `path:LINE:COL` (from a JS engine's stack-style message): scan for a
+        // `:<digits>:<digits>` run; a bare `:port/` is not followed by another
+        // number so it stays unmatched.
+        let bytes = message.as_bytes();
+        let mut index = 0usize;
+        while index < bytes.len() {
+            if bytes[index] == b':' && index + 1 < bytes.len() && bytes[index + 1].is_ascii_digit()
+            {
+                let mut end = index + 1;
+                while end < bytes.len() && bytes[end].is_ascii_digit() {
+                    end += 1;
+                }
+                if end < bytes.len() && bytes[end] == b':' {
+                    let mut col_end = end + 1;
+                    while col_end < bytes.len() && bytes[col_end].is_ascii_digit() {
+                        col_end += 1;
+                    }
+                    if col_end > end + 1 {
+                        line = message[index + 1..end].parse::<usize>().ok();
+                        column = message[end + 1..col_end].parse::<usize>().ok();
+                        if line.is_some() {
+                            break;
+                        }
+                    }
+                }
+            }
+            index += 1;
+        }
+    }
+    (line, column)
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -189,6 +285,26 @@ impl ScriptReport {
             source: source.into(),
             phase,
             message: message.into(),
+            line: None,
+            column: None,
+        });
+    }
+
+    /// Record a failure whose backend error named a source location.
+    pub(crate) fn fail_with_location(
+        &mut self,
+        source: impl Into<String>,
+        phase: &'static str,
+        message: impl Into<String>,
+    ) {
+        let message = message.into();
+        let (line, column) = parse_error_location(&message);
+        self.failures.push(ScriptFailure {
+            source: source.into(),
+            phase,
+            message,
+            line,
+            column,
         });
     }
 }
@@ -541,6 +657,16 @@ fn load_script(
                 "script source is refused by Content Security Policy".to_string(),
             ));
         }
+        if page
+            .csp
+            .report_only_would_block("script-src", url, &resolved)
+        {
+            page.csp_reports.record(crate::csp::CspViolation {
+                directive: "script-src".to_string(),
+                blocked_uri: resolved.clone(),
+                document_uri: url.to_string(),
+            });
+        }
         let mut init = RequestInit::default();
         init.credentials = Credentials::SameOrigin;
         init.mode = RequestMode::NoCors;
@@ -595,6 +721,16 @@ fn load_script(
                 "policy",
                 "inline script is refused by Content Security Policy".to_string(),
             ));
+        }
+        if page
+            .csp
+            .report_only_inline_script_would_block(spec.nonce.as_deref(), &spec.code)
+        {
+            page.csp_reports.record(crate::csp::CspViolation {
+                directive: "script-src".to_string(),
+                blocked_uri: "<inline>".to_string(),
+                document_uri: url.to_string(),
+            });
         }
         if spec.code.len() > policy.max_script_bytes {
             return Err((
@@ -670,7 +806,7 @@ pub(crate) fn evaluate_script(
                 killed = true;
                 report.fail(failure.source, stop.phase(), stop.message());
             } else {
-                report.fail(failure.source, "module", failure.message);
+                report.fail_with_location(failure.source, "module", failure.message);
             }
         }
         let exceeded = watchdog.script_exceeded();
@@ -716,7 +852,7 @@ pub(crate) fn evaluate_script(
         }
         Ok(Err(error)) => match watchdog.classify_error(&error) {
             Some(stop) => report.fail(loaded.source.clone(), stop.phase(), stop.message()),
-            None => report.fail(loaded.source.clone(), "eval", error.message),
+            None => report.fail_with_location(loaded.source.clone(), "eval", error.message),
         },
     }
 }
@@ -1112,5 +1248,68 @@ mod tests {
             .failures
             .iter()
             .any(|failure| failure.phase == "integrity" && failure.message.contains("integrity")));
+    }
+
+    #[test]
+    fn error_locations_parse_from_backend_messages() {
+        assert_eq!(parse_error_location("lex error on line 3: bad token"), (Some(3), None));
+        assert_eq!(
+            parse_error_location("SyntaxError: bad on line 7, column 12"),
+            (Some(7), Some(12))
+        );
+        assert_eq!(
+            parse_error_location("Line 2 Column 9: unexpected token"),
+            (Some(2), Some(9))
+        );
+        assert_eq!(
+            parse_error_location("/app/main.js:4:6: cannot parse"),
+            (Some(4), Some(6))
+        );
+        assert_eq!(parse_error_location("script stopped"), (None, None));
+        // A port in a URL must not be mistaken for a line number.
+        assert_eq!(
+            parse_error_location("fetch https://example.test:8443/a.js failed"),
+            (None, None)
+        );
+    }
+
+    #[test]
+    fn script_failures_carry_parsed_line_and_column() {
+        let mut report = ScriptReport::default();
+        report.fail_with_location("<inline>", "eval", "boom on line 2, column 5");
+        let failure = &report.failures[0];
+        assert_eq!(failure.line, Some(2));
+        assert_eq!(failure.column, Some(5));
+        assert_eq!(failure.location(), "<inline>:2:5");
+        assert!(failure.summary().contains("<inline>:2:5 [eval] boom"));
+
+        report.fail("/a.js", "fetch", "HTTP 500");
+        assert_eq!(report.failures[1].location(), "/a.js");
+        assert_eq!(report.failures[1].line, None);
+
+        let page = Page::parse("<script>bad()</script>");
+        let mut runtime = RecordingRuntime::new();
+        runtime
+            .define_host_function(
+                "bad",
+                Box::new(|_| Err(crate::runtime::JsError::new("reference is not defined (line 4:9)"))),
+            )
+            .unwrap();
+        let report = run_document_scripts(
+            &page,
+            "https://example.test/index.html",
+            &mut runtime,
+            &ScriptPolicy::house(),
+            0,
+        );
+        assert_eq!(report.executed, 0, "{report:?}");
+        let failure = report
+            .failures
+            .iter()
+            .find(|failure| failure.phase == "eval")
+            .expect("an eval failure");
+        assert_eq!(failure.line, Some(4));
+        assert_eq!(failure.column, Some(9));
+        assert_eq!(failure.location(), "<inline>:4:9");
     }
 }

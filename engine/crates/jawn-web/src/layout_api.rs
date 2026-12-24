@@ -25,12 +25,31 @@ use crate::style::{
 pub(crate) struct LayoutBindings {
     pub stylesheet: Arc<Mutex<StyleSheet>>,
     pub viewport: Arc<Mutex<(i32, i32)>>,
+    /// View visibility (for `document.hidden`/`visibilityState`).
+    pub visible: Option<Arc<std::sync::atomic::AtomicBool>>,
 }
 
 impl LayoutBindings {
     pub(crate) fn new(stylesheet: Arc<Mutex<StyleSheet>>, viewport: Arc<Mutex<(i32, i32)>>) -> LayoutBindings {
-        LayoutBindings { stylesheet, viewport }
+        LayoutBindings { stylesheet, viewport, visible: None }
     }
+
+    pub(crate) fn with_visible(
+        mut self,
+        visible: Arc<std::sync::atomic::AtomicBool>,
+    ) -> LayoutBindings {
+        self.visible = Some(visible);
+        self
+    }
+}
+
+pub(crate) fn visible_json(layout: &LayoutBindings) -> String {
+    let visible = layout
+        .visible
+        .as_ref()
+        .map(|flag| flag.load(std::sync::atomic::Ordering::Relaxed))
+        .unwrap_or(true);
+    format!("{{\"visible\":{}}}", visible)
 }
 
 fn lock_style(layout: &LayoutBindings) -> StyleSheet {

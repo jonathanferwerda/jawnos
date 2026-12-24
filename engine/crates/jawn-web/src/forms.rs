@@ -1403,6 +1403,57 @@ impl Dom {
         Some(self.validate_form(form).is_empty())
     }
 
+    /// The `validationMessage` a control shows when it fails constraint
+    /// validation: its custom validity message when one is set, otherwise a
+    /// short default naming the first failing flag. Empty when not a control
+    /// or when the control is valid.
+    pub fn validation_message(&self, node: NodeId) -> String {
+        let Some(state) = self.live_validity_state(node) else {
+            return String::new();
+        };
+        if state.valid() {
+            return String::new();
+        }
+        if state.custom_error {
+            if let Some(message) = self
+                .form_state
+                .get(&node)
+                .and_then(|state| state.custom_validity.as_deref())
+            {
+                if !message.is_empty() {
+                    return message.to_string();
+                }
+            }
+        }
+        let reason = if state.value_missing {
+            "Please fill out this field."
+        } else if state.type_mismatch {
+            "Please enter a valid value."
+        } else if state.pattern_mismatch {
+            "Please match the requested format."
+        } else if state.too_long {
+            "Please shorten this text."
+        } else if state.too_short {
+            "Please lengthen this text."
+        } else if state.range_underflow || state.range_overflow || state.step_mismatch {
+            "Please enter a valid value in range."
+        } else if state.bad_input {
+            "Please enter a valid value."
+        } else {
+            "Please enter a valid value."
+        };
+        reason.to_string()
+    }
+
+    /// `form.submit()`: the submission data for `form` without constraint
+    /// validation and without dispatching `submit` (the scripting path).
+    pub fn script_submit_form(&self, form: NodeId) -> Option<FormSubmission> {
+        if self.tag(form) != Some("form") {
+            return None;
+        }
+        Some(self.build_submission(form, None, None))
+    }
+
     /// Set (or clear with an empty message) a control's custom validity error.
     /// Returns whether the stored message changed and marks the page dirty.
     pub fn set_custom_validity(&mut self, node: NodeId, message: &str) -> bool {
@@ -1512,6 +1563,15 @@ impl Dom {
         if event.default_prevented {
             return None;
         }
+        Some(self.build_submission(form, submitter, image_point))
+    }
+
+    fn build_submission(
+        &self,
+        form: NodeId,
+        submitter: Option<NodeId>,
+        image_point: Option<(i32, i32)>,
+    ) -> FormSubmission {
         let action = submitter
             .and_then(|button| self.attr(button, "formaction"))
             .or_else(|| self.attr(form, "action"))
@@ -1539,13 +1599,13 @@ impl Dom {
             .unwrap_or("")
             .to_string();
         let data = self.form_data_with_point(form, submitter, image_point);
-        Some(FormSubmission {
+        FormSubmission {
             action,
             method,
             enctype,
             target,
             data,
-        })
+        }
     }
 
     /// The entries a submit button contributes to its form's data; an image
@@ -3952,5 +4012,39 @@ mod tests {
         assert!(!dom.set_range_text(input, "X", 1, 2), "same replacement is unchanged");
         assert!(!dom.set_range_text(readonly, "y", 0, 1));
         assert!(!dom.set_range_text(div, "y", 0, 1));
+    }
+
+    #[test]
+    fn validation_message_and_script_submit_follow_constraints() {
+        let mut dom = Dom::parse(
+            "<form id=\"f\" action=\"/save\" method=\"post\">\
+               <input id=\"name\" name=\"n\" required>\
+               <input id=\"mail\" name=\"m\" type=\"email\" value=\"bad\">\
+             </form>",
+        );
+        let form = dom.get_element_by_id("f").unwrap();
+        let name = dom.get_element_by_id("name").unwrap();
+        let mail = dom.get_element_by_id("mail").unwrap();
+        assert_eq!(dom.validation_message(name), "Please fill out this field.");
+        assert!(dom.validation_message(mail).contains("valid"));
+
+        dom.set_value(name, "Ada");
+        dom.set_value(mail, "ada@example.test");
+        assert_eq!(dom.validation_message(name), "");
+        assert_eq!(dom.validation_message(mail), "");
+
+        dom.set_custom_validity(mail, "that address is taken");
+        assert_eq!(dom.validation_message(mail), "that address is taken");
+        dom.set_custom_validity(mail, "");
+        assert_eq!(dom.validation_message(mail), "");
+
+        // Script submit skips validation and the submit event.
+        dom.set_value(name, "");
+        assert!(dom.submit_form(form).is_none(), "constrained submit refuses");
+        let submission = dom.script_submit_form(form).expect("script submit ignores constraints");
+        assert_eq!(submission.action, "/save");
+        assert_eq!(submission.method, "post");
+        assert!(submission.data.iter().any(|(key, _)| key == "m"));
+        assert!(dom.script_submit_form(mail).is_none(), "not a form");
     }
 }

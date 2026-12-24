@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-24
 
+- v0.1.7242 - engine: jawn-web A4 five slices (script error locations, multi-name exports, form JS bindings, report-only CSP, document/window surface)
 - v0.1.7241 - engine: jawn-web A4.8.4 native jQuery origin policy and capabilities
 - v0.1.7240 - engine: jawn-web next five slices 3 (em/rem, min/max/clamp, IndexedDB getKey/update, drag shim, named grid areas)
 - v0.1.7239 - oracle: Tier A taste gate and apps_suggestible helper

@@ -403,8 +403,37 @@ pub const DOM_SHIM_JS: &str = r#"
         for (var i = 0; i < list.length; i++) callArgs.push(String(list[i]));
         Function.prototype.apply.call(__jawn_dom_set_files, null, callArgs);
       },
-      get validity() { return { valid: !!__jawn_dom_validity(id) }; },
-      checkValidity: function () { return !!__jawn_dom_validity(id); },
+      get validity() {
+        var raw = __jawn_dom_validity_json(id);
+        if (raw === null || raw === undefined) return { valid: true };
+        return JSON.parse(String(raw));
+      },
+      get validationMessage() { return String(__jawn_dom_validation_message(id)); },
+      checkValidity: function () { return !!__jawn_dom_check_validity(id); },
+      reportValidity: function () { return !!__jawn_dom_report_validity(id); },
+      setCustomValidity: function (message) { return !!__jawn_dom_set_custom_validity(id, String(message)); },
+      submit: function () { return !!__jawn_dom_form_submit(id); },
+      requestSubmit: function (submitter) {
+        var which = submitter && submitter._id !== undefined ? Number(submitter._id) : -1;
+        return !!__jawn_dom_form_request_submit(id, which);
+      },
+      reset: function () { return !!__jawn_dom_form_reset(id); },
+      get action() {
+        var value = __jawn_dom_get_attr(id, 'action');
+        return value === null || value === undefined ? '' : String(value);
+      },
+      set action(value) { __jawn_dom_set_attr(id, 'action', String(value)); },
+      get method() {
+        var value = __jawn_dom_get_attr(id, 'method');
+        return value === null || value === undefined || String(value) === '' ? 'get' : String(value).toLowerCase();
+      },
+      set method(value) { __jawn_dom_set_attr(id, 'method', String(value)); },
+      get enctype() {
+        var value = __jawn_dom_get_attr(id, 'enctype');
+        return value === null || value === undefined || String(value) === ''
+          ? 'application/x-www-form-urlencoded' : String(value);
+      },
+      set enctype(value) { __jawn_dom_set_attr(id, 'enctype', String(value)); },
       get selectionStart() {
         var raw = __jawn_dom_selection(id);
         return raw === null || raw === undefined ? null : JSON.parse(String(raw)).start;
@@ -899,6 +928,35 @@ pub const DOM_SHIM_JS: &str = r#"
     get: function () { return wrap(__jawn_dom_active_element()); },
     enumerable: true
   });
+  var readyState = 'loading';
+  Object.defineProperty(document, 'readyState', {
+    get: function () { return readyState; },
+    enumerable: true
+  });
+  globalThis.__jawn_set_ready_state = function (state) { readyState = String(state); };
+  Object.defineProperty(document, 'hidden', {
+    get: function () { return !__jawn_dom_visible(); },
+    enumerable: true
+  });
+  Object.defineProperty(document, 'visibilityState', {
+    get: function () { return __jawn_dom_visible() ? 'visible' : 'hidden'; },
+    enumerable: true
+  });
+  Object.defineProperty(document, 'cookie', {
+    get: function () {
+      if (typeof __jawn_cookie_header !== 'function') return '';
+      return String(__jawn_cookie_header());
+    },
+    set: function (value) {
+      if (typeof __jawn_cookie_set !== 'function') return;
+      __jawn_cookie_set(String(value));
+    },
+    enumerable: true
+  });
+  Object.defineProperty(document, 'defaultView', {
+    get: function () { return globalThis.window; },
+    enumerable: true
+  });
 
   var location = JSON.parse(String(__jawn_dom_location()));
   globalThis.window = globalThis;
@@ -925,6 +983,83 @@ pub const DOM_SHIM_JS: &str = r#"
   });
   // Bridge for the native jQuery-compatible core (A4.8): ids -> wrappers.
   globalThis.__jawn_wrap = wrap;
+  globalThis.__jawn_window_target = true;
+  globalThis.addEventListener = function (type, listener, options) {
+    if (typeof listener !== 'function') return;
+    var capture = typeof options === 'boolean' ? options : !!(options && options.capture);
+    var once = !!(options && options.once);
+    var key = DOCUMENT + ':' + String(type).toLowerCase();
+    var list = listeners[key] || (listeners[key] = []);
+    list.push({ fn: listener, capture: capture, once: once });
+  };
+  globalThis.removeEventListener = function (type, listener, options) {
+    var capture = typeof options === 'boolean' ? options : !!(options && options.capture);
+    var key = DOCUMENT + ':' + String(type).toLowerCase();
+    var list = listeners[key];
+    if (!list) return;
+    listeners[key] = list.filter(function (entry) {
+      return entry.fn !== listener || entry.capture !== capture;
+    });
+  };
+  globalThis.dispatchEvent = function (event) {
+    return dispatch(DOCUMENT, event);
+  };
+  Object.defineProperty(globalThis, 'scrollX', {
+    get: function () { return Number(JSON.parse(String(__jawn_dom_scroll(scrollRoot()))).left); },
+    enumerable: true
+  });
+  Object.defineProperty(globalThis, 'scrollY', {
+    get: function () { return Number(JSON.parse(String(__jawn_dom_scroll(scrollRoot()))).top); },
+    enumerable: true
+  });
+  function scrollRoot() {
+    var root = Number(__jawn_dom_document_element());
+    return isFinite(root) && root >= 0 ? root : DOCUMENT;
+  }
+  globalThis.scrollTo = function (left, top) {
+    if (left && typeof left === 'object') {
+      top = left.top;
+      left = left.left;
+    }
+    __jawn_dom_set_scroll(scrollRoot(), Number(left) || 0, Number(top) || 0);
+  };
+  globalThis.scrollBy = function (dx, dy) {
+    if (dx && typeof dx === 'object') {
+      dy = dx.top;
+      dx = dx.left;
+    }
+    __jawn_dom_set_scroll(
+      scrollRoot(), globalThis.scrollX + (Number(dx) || 0), globalThis.scrollY + (Number(dy) || 0));
+  };
+  Object.defineProperty(globalThis, 'pageXOffset', {
+    get: function () { return globalThis.scrollX; },
+    enumerable: true
+  });
+  Object.defineProperty(globalThis, 'pageYOffset', {
+    get: function () { return globalThis.scrollY; },
+    enumerable: true
+  });
+  var screenInfo = JSON.parse(String(__jawn_dom_viewport()));
+  globalThis.screen = {
+    width: Number(screenInfo.width),
+    height: Number(screenInfo.height),
+    availWidth: Number(screenInfo.width),
+    availHeight: Number(screenInfo.height),
+    colorDepth: 24,
+    pixelDepth: 24
+  };
+  Object.defineProperty(globalThis, 'devicePixelRatio', {
+    get: function () { return 1; },
+    enumerable: true
+  });
+  Object.defineProperty(globalThis, 'outerWidth', {
+    get: function () { return globalThis.innerWidth; },
+    enumerable: true
+  });
+  Object.defineProperty(globalThis, 'outerHeight', {
+    get: function () { return globalThis.innerHeight; },
+    enumerable: true
+  });
 })();
 "#;
 
@@ -1003,6 +1138,59 @@ impl Drop for DomBindingGuard {
     fn drop(&mut self) {
         self.slot.clear();
     }
+}
+
+fn validity_json(state: &crate::forms::ValidityState) -> String {
+    format!(
+        "{{\"valid\":{},\"valueMissing\":{},\"typeMismatch\":{},\"patternMismatch\":{},\"tooLong\":{},\"tooShort\":{},\"rangeUnderflow\":{},\"rangeOverflow\":{},\"stepMismatch\":{},\"badInput\":{},\"customError\":{}}}",
+        state.valid(),
+        state.value_missing,
+        state.type_mismatch,
+        state.pattern_mismatch,
+        state.too_long,
+        state.too_short,
+        state.range_underflow,
+        state.range_overflow,
+        state.step_mismatch,
+        state.bad_input,
+        state.custom_error
+    )
+}
+
+fn node_validity(dom: &Dom, node: NodeId) -> Option<bool> {
+    if dom.tag(node) == Some("form") {
+        dom.form_validity(node)
+    } else {
+        dom.control_validity(node)
+    }
+}
+
+fn node_validity_state(dom: &Dom, node: NodeId) -> Option<crate::forms::ValidityState> {
+    if dom.tag(node) == Some("form") {
+        let valid = dom.form_validity(node)?;
+        let mut state = crate::forms::ValidityState {
+            value_missing: false,
+            type_mismatch: false,
+            pattern_mismatch: false,
+            too_long: false,
+            too_short: false,
+            range_underflow: false,
+            range_overflow: false,
+            step_mismatch: false,
+            bad_input: false,
+            custom_error: false,
+        };
+        if !valid {
+            // A form's flags mirror its first invalid control's first failure.
+            if let Some(control) = dom.validate_form(node).into_iter().next() {
+                if let Some(first) = dom.validity(control) {
+                    state = first;
+                }
+            }
+        }
+        return Some(state);
+    }
+    dom.validity(node)
 }
 
 fn arg_str(args: &[JsValue], index: usize, what: &str) -> Result<String, JsError> {
@@ -1693,7 +1881,44 @@ pub(crate) fn install_dom_host_functions_with_policy_and_console(
     });
     dom_host!(runtime, slot, "__jawn_dom_validity", |dom, args| {
         let node = arg_id(args, 0, "node")?;
-        Ok(JsValue::Bool(dom.control_validity(node).unwrap_or(true)))
+        Ok(JsValue::Bool(node_validity(dom, node).unwrap_or(true)))
+    });
+    dom_host!(runtime, slot, "__jawn_dom_validity_json", |dom, args| {
+        let node = arg_id(args, 0, "node")?;
+        Ok(JsValue::String(match node_validity_state(dom, node) {
+            Some(state) => validity_json(&state),
+            None => "{\"valid\":true}".to_string(),
+        }))
+    });
+    dom_host!(runtime, slot, "__jawn_dom_validation_message", |dom, args| {
+        let node = arg_id(args, 0, "node")?;
+        Ok(JsValue::String(dom.validation_message(node)))
+    });
+    dom_host!(runtime, slot, "__jawn_dom_check_validity", |dom, args| {
+        let node = arg_id(args, 0, "node")?;
+        Ok(JsValue::Bool(dom.check_validity(node)))
+    });
+    dom_host!(runtime, slot, "__jawn_dom_report_validity", |dom, args| {
+        let node = arg_id(args, 0, "node")?;
+        Ok(JsValue::Bool(dom.report_validity(node)))
+    });
+    dom_host!(runtime, slot, "__jawn_dom_set_custom_validity", |dom, args| {
+        let node = arg_id(args, 0, "node")?;
+        let message = arg_str(args, 1, "validation message")?;
+        Ok(JsValue::Bool(dom.set_custom_validity(node, &message)))
+    });
+    dom_host!(runtime, slot, "__jawn_dom_form_submit", |dom, args| {
+        let form = arg_id(args, 0, "form")?;
+        Ok(JsValue::Bool(dom.script_submit_form(form).is_some()))
+    });
+    dom_host!(runtime, slot, "__jawn_dom_form_request_submit", |dom, args| {
+        let form = arg_id(args, 0, "form")?;
+        let submitter = arg_optional_id(args, 1, "submitter")?;
+        Ok(JsValue::Bool(dom.submit_form_with(form, submitter).is_some()))
+    });
+    dom_host!(runtime, slot, "__jawn_dom_form_reset", |dom, args| {
+        let form = arg_id(args, 0, "form")?;
+        Ok(JsValue::Bool(dom.reset_form(form)))
     });
     dom_host!(runtime, slot, "__jawn_dom_edit_value", |dom, args| {
         let node = arg_id(args, 0, "node")?;
@@ -1799,6 +2024,21 @@ pub(crate) fn install_dom_host_functions_with_policy_and_console(
             })
         }),
     )?;
+    {
+        let visible_context = layout.clone();
+        runtime.define_host_function(
+            "__jawn_dom_visible",
+            Box::new(move |args| {
+                crate::hardening::with_host_boundary(args, 0, 0, |_| {
+                    Ok(JsValue::Bool(match visible_context.as_ref() {
+                        Some(context) => crate::layout_api::visible_json(context)
+                            .contains("true"),
+                        None => true,
+                    }))
+                })
+            }),
+        )?;
+    }
     dom_host!(runtime, slot, "__jawn_dom_inline_handler", |dom, args| {
         let node = arg_id(args, 0, "node")?;
         let event_type = arg_str(args, 1, "event type")?.to_ascii_lowercase();
@@ -3147,6 +3387,121 @@ mod tests {
                 .unwrap(),
             JsValue::String("{\"width\":30,\"height\":20}".into())
         );
+        drop(guard);
+    }
+
+    #[test]
+    fn form_validation_submission_and_document_window_host_functions() {
+        let mut dom = Dom::parse(
+            "<form id=\"f\" action=\"/go\"><input id=\"q\" name=\"q\" required>\
+             <input id=\"n\" name=\"n\" type=\"number\" min=\"1\" max=\"5\" value=\"9\"></form>",
+        );
+        let mut runtime = RecordingRuntime::new();
+        let guard =
+            install_dom_host_functions(&mut dom, "https://example.test/form", &mut runtime).unwrap();
+        let f = dom.get_element_by_id("f").unwrap();
+        let q = dom.get_element_by_id("q").unwrap();
+        let n = dom.get_element_by_id("n").unwrap();
+
+        let json = runtime
+            .call_global("__jawn_dom_validity_json", &[(q as f64).into()])
+            .unwrap();
+        let JsValue::String(json) = json else { panic!("validity json") };
+        assert!(json.contains("\"valid\":false"), "{json}");
+        assert!(json.contains("\"valueMissing\":true"), "{json}");
+        let json = runtime
+            .call_global("__jawn_dom_validity_json", &[(n as f64).into()])
+            .unwrap();
+        let JsValue::String(json) = json else { panic!("validity json") };
+        assert!(json.contains("\"rangeOverflow\":true"), "{json}");
+
+        assert!(runtime
+            .call_global("__jawn_dom_validation_message", &[(q as f64).into()])
+            .unwrap()
+            .as_str()
+            .unwrap()
+            .contains("fill out"));
+        runtime
+            .call_global(
+                "__jawn_dom_set_custom_validity",
+                &[(q as f64).into(), "custom complaint".into()],
+            )
+            .unwrap();
+        assert_eq!(
+            runtime
+                .call_global("__jawn_dom_validation_message", &[(q as f64).into()])
+                .unwrap(),
+            JsValue::String("custom complaint".into())
+        );
+
+        assert_eq!(
+            runtime
+                .call_global("__jawn_dom_check_validity", &[(q as f64).into()])
+                .unwrap(),
+            JsValue::Bool(false)
+        );
+        assert_eq!(
+            runtime
+                .call_global("__jawn_dom_report_validity", &[(f as f64).into()])
+                .unwrap(),
+            JsValue::Bool(false)
+        );
+
+        // Script submit skips constraints; requestSubmit refuses them.
+        assert_eq!(
+            runtime
+                .call_global("__jawn_dom_form_submit", &[(f as f64).into()])
+                .unwrap(),
+            JsValue::Bool(true)
+        );
+        assert_eq!(
+            runtime
+                .call_global("__jawn_dom_form_request_submit", &[(f as f64).into()])
+                .unwrap(),
+            JsValue::Bool(false)
+        );
+        runtime
+            .call_global(
+                "__jawn_dom_set_custom_validity",
+                &[(q as f64).into(), "".into()],
+            )
+            .unwrap();
+        assert_eq!(
+            runtime
+                .call_global("__jawn_dom_form_request_submit", &[(f as f64).into()])
+                .unwrap(),
+            JsValue::Bool(false),
+            "the overflowing number input still fails"
+        );
+        assert_eq!(
+            runtime
+                .call_global("__jawn_dom_form_reset", &[(f as f64).into()])
+                .unwrap(),
+            JsValue::Bool(true)
+        );
+        assert_eq!(
+            runtime
+                .call_global("__jawn_dom_visible", &[])
+                .unwrap(),
+            JsValue::Bool(true)
+        );
+        let shim = &runtime.evals[0];
+        for needle in [
+            "document, 'readyState'",
+            "document, 'visibilityState'",
+            "document, 'hidden'",
+            "document, 'cookie'",
+            "document, 'defaultView'",
+            "globalThis.addEventListener",
+            "pageXOffset",
+            "globalThis.screen",
+            "devicePixelRatio",
+            "reportValidity",
+            "setCustomValidity",
+            "requestSubmit",
+        ] {
+            assert!(shim.contains(needle), "shim missing {needle}");
+        }
         drop(guard);
     }
 }

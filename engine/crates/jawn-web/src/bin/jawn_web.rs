@@ -252,7 +252,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     for failure in &report.failures {
                         eprintln!(
                             "  [{}] {}: {}",
-                            failure.phase, failure.source, failure.message
+                            failure.phase, failure.location(), failure.message
                         );
                     }
                 }

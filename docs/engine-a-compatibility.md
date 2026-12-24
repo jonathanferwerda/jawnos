@@ -2117,3 +2117,37 @@ and `src/layout_api.rs` reports `clip`. Tests: the crate's `parses_overflow`,
   their area bounds. Tests: `parses_grid_template_areas_and_area_names`,
   `named_grid_areas_place_items_in_their_cells` and
   `t/2148-jawn-web-next-five-3.t`.
+## 34. A4 script locations, exports, form/CSP/window bindings landed 2026-12-24
+
+- **A4.1 script error locations landed 2026-12-24:** `ScriptFailure` carries
+  `line`/`column` from `parse_error_location` and `location()`; the console and
+  the host print `source:line[:column]`. Tests:
+  `error_locations_parse_from_backend_messages`,
+  `script_failures_carry_parsed_line_and_column` and
+  `t/2155-jawn-web-a4-five-slices-5.t`.
+- **A4.1 module multi-name exports landed 2026-12-24:** `export const a = 1,
+  b = 2` exports every bound name; a destructuring export is refused. Tests:
+  `multi_name_and_mixed_declarators_export_every_binding`,
+  `multi_name_module_exports_bind_every_name` and
+  `t/2155-jawn-web-a4-five-slices-5.t`.
+- **A4.3 form validation and submission JS bindings landed 2026-12-24:**
+  `validation_message`/`script_submit_form` on `Dom`, the
+  `__jawn_dom_*_validity`/`_form_*` host functions and the shim's
+  `validity` flags, `validationMessage`, `reportValidity`, `setCustomValidity`,
+  `submit`, `requestSubmit` and `reset`. Tests:
+  `validation_message_and_script_submit_follow_constraints`,
+  `form_validation_submission_and_document_window_host_functions` and
+  `t/2155-jawn-web-a4-five-slices-5.t`.
+- **A4.4 report-only CSP violations landed 2026-12-24:** report-only headers and
+  meta never block and record `CspViolation` entries in `CspReportLog` for
+  scripts/connects they would refuse. Tests:
+  `report_only_policies_never_block_and_report_what_they_would_refuse`,
+  `page_report_only_meta_records_violations_without_blocking_scripts`,
+  `report_only_csp_never_blocks_and_records_violations` and
+  `t/2155-jawn-web-a4-five-slices-5.t`.
+- **A4.3 document and window surface landed 2026-12-24:** `document.readyState`,
+  `hidden`/`visibilityState`, `cookie`, `defaultView`, window listeners,
+  `scrollX`/`scrollY`/`scrollTo`/`scrollBy`, `screen`, `devicePixelRatio`,
+  `outerWidth`/`outerHeight`. Tests:
+  `document_visibility_and_window_surface_reach_page_scripts` and
+  `t/2155-jawn-web-a4-five-slices-5.t`.

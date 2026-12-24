@@ -91,7 +91,7 @@ pub use bidi::{paragraph_direction, visual_runs, Direction, VisualRun};
 pub use cache::{CacheLookup, HttpCache};
 pub use cache_storage::{Cache, CacheStorage, CacheStorageError, JAWNOS_CACHES_SHIM_JS};
 pub use canvas::{Canvas, Canvas2D, CanvasHub, JAWNOS_CANVAS_SHIM_JS};
-pub use csp::ContentSecurityPolicy;
+pub use csp::{ContentSecurityPolicy, CspReportLog, CspViolation, MAX_CSP_VIOLATIONS};
 pub use clipboard::{Clipboard, ClipboardError, JAWNOS_CLIPBOARD_SHIM_JS};
 pub use accessibility::{build_accessibility_tree, AccessibilityNode, Role};
 pub use audio::{
@@ -214,8 +214,9 @@ pub use runtime::{
 };
 pub use scripts::{
     classify_script_type, collect_inline_scripts, collect_script_specs,
-    parse_integrity_metadata, run_document_scripts, verify_subresource_integrity,
-    IntegrityMetadata, ScriptFailure, ScriptKind, ScriptReport, ScriptSpec, LIFECYCLE_JS,
+    parse_error_location, parse_integrity_metadata, run_document_scripts,
+    verify_subresource_integrity, IntegrityMetadata, ScriptFailure, ScriptKind, ScriptReport,
+    ScriptSpec, LIFECYCLE_JS,
 };
 #[cfg(feature = "spidermonkey")]
 pub use spidermonkey::SpiderMonkeyRuntime;
@@ -305,6 +306,10 @@ pub struct Page {
     pub permissions: PermissionBroker,
     pub sandbox: SandboxBridge,
     permission_policy: PermissionPolicy,
+    /// Report-only CSP violations (never blocking, only reported).
+    csp_reports: crate::csp::CspReportLog,
+    /// Whether the view is visible (mirrors `timers` for the JS visibility API).
+    visible: Arc<std::sync::atomic::AtomicBool>,
 }
 
 impl Default for Page {
@@ -345,6 +350,8 @@ impl Default for Page {
             permissions: PermissionBroker::new(),
             sandbox: SandboxBridge::new(SandboxProfile::untrusted()),
             permission_policy: PermissionPolicy::house_untrusted(),
+            csp_reports: crate::csp::CspReportLog::new(),
+            visible: Arc::new(std::sync::atomic::AtomicBool::new(true)),
         }
     }
 }
@@ -355,9 +362,10 @@ impl Page {
         let dom = Dom::parse(html_text);
         let stylesheet = StyleSheet::parse(&dom.style_text());
         let style_snapshot = Arc::new(Mutex::new(stylesheet.clone()));
-        let csp = csp_from_meta(&dom);
+        let (csp, _csp_report_only) = csp_from_meta(&dom);
         let network = Network::offline();
         network.set_content_security_policy(csp.clone());
+        let csp_reports = crate::csp::CspReportLog::new();
         Page {
             dom,
             stylesheet,
@@ -394,7 +402,26 @@ impl Page {
             permissions: PermissionBroker::new(),
             sandbox: SandboxBridge::new(SandboxProfile::untrusted()),
             permission_policy: PermissionPolicy::house_untrusted(),
+            csp_reports,
+            visible: Arc::new(std::sync::atomic::AtomicBool::new(true)),
         }
+    }
+
+    /// Add a `Content-Security-Policy-Report-Only` value. Report-only policies
+    /// never block; the page records what they would have refused.
+    pub fn apply_csp_report_only_header(&mut self, value: &str) {
+        self.csp.add_report_only_header(value);
+        self.network.set_content_security_policy(self.csp.clone());
+    }
+
+    /// Report-only CSP violations recorded so far (bounded log).
+    pub fn csp_violations(&self) -> Vec<crate::csp::CspViolation> {
+        self.csp_reports.violations()
+    }
+
+    /// Drain the report-only CSP violation log.
+    pub fn take_csp_violations(&self) -> Vec<crate::csp::CspViolation> {
+        self.csp_reports.take()
     }
 
     /// Replace the page's Content Security Policy with one header value.
@@ -443,6 +470,7 @@ impl Page {
 
     pub(crate) fn layout_bindings(&self) -> crate::layout_api::LayoutBindings {
         crate::layout_api::LayoutBindings::new(self.style_snapshot.clone(), self.viewport.clone())
+            .with_visible(self.visible.clone())
     }
 
     /// Re-read `<style>` elements after DOM mutation (drops the old sheet),
@@ -989,6 +1017,13 @@ impl Page {
     /// view (from the compositor's real scene stack).
     pub fn set_visible(&self, visible: bool) {
         self.timers.set_visible(visible);
+        self.visible
+            .store(visible, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    /// Whether the view is visible (for `document.hidden`/`visibilityState`).
+    pub fn visible_flag(&self) -> Arc<std::sync::atomic::AtomicBool> {
+        self.visible.clone()
     }
 
     pub fn is_visible(&self) -> bool {
@@ -1125,7 +1160,7 @@ impl Page {
         for failure in &report.failures {
             self.console.record(
                 ConsoleLevel::Error,
-                &format!("{}: {}", failure.source, failure.message),
+                &format!("{}: {}", failure.location(), failure.message),
             );
         }
         Ok(report)
@@ -1378,20 +1413,29 @@ impl SceneCache {
     }
 }
 
-fn csp_from_meta(dom: &Dom) -> ContentSecurityPolicy {
+fn csp_from_meta(dom: &Dom) -> (ContentSecurityPolicy, bool) {
     let mut csp = ContentSecurityPolicy::new();
+    let mut report_only = false;
     for id in dom.elements_by_tag_name("meta") {
-        let is_csp = dom
+        let http_equiv = dom
             .attr(id, "http-equiv")
-            .map(|value| value.eq_ignore_ascii_case("content-security-policy"))
-            .unwrap_or(false);
-        if is_csp {
-            if let Some(content) = dom.attr(id, "content") {
-                csp.add_header(content);
+            .map(|value| value.to_ascii_lowercase());
+        match http_equiv.as_deref() {
+            Some("content-security-policy") => {
+                if let Some(content) = dom.attr(id, "content") {
+                    csp.add_header(content);
+                }
             }
+            Some("content-security-policy-report-only") => {
+                if let Some(content) = dom.attr(id, "content") {
+                    csp.add_report_only_header(content);
+                    report_only = true;
+                }
+            }
+            _ => {}
         }
     }
-    csp
+    (csp, report_only)
 }
 
 /// Parse and render one HTML string into a CPU frame.

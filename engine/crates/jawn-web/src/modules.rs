@@ -594,18 +594,11 @@ fn lower_export(stmt: &str, bindings: &[(String, String)]) -> Result<Lowered, St
         if let Some(after) = rest.strip_prefix(keyword) {
             if after.chars().next().map_or(false, char::is_whitespace) {
                 let decl = after.trim_start();
-                let name = decl
-                    .split(['=', ' ', '\t', '\n', ';'])
-                    .next()
-                    .unwrap_or("");
-                if !is_ident(name) {
-                    return Err(format!("unsupported exported declaration: {trimmed}"));
-                }
-                if decl.contains(',') && !decl.contains("= ") {
-                    return Err(format!("unsupported multi-name export: {trimmed}"));
-                }
+                let names = declared_names(decl)?;
                 lines.push(rewrite_bindings(&format!("{keyword} {decl}"), bindings));
-                lines.push(getter_line(name, name));
+                for name in &names {
+                    lines.push(getter_line(name, name));
+                }
                 return Ok(Lowered {
                     dep,
                     lines,
@@ -642,6 +635,67 @@ fn lower_export(stmt: &str, bindings: &[(String, String)]) -> Result<Lowered, St
 
 fn next_significant(code: &str, from: usize) -> Option<char> {
     code[from..].chars().find(|ch| !ch.is_whitespace())
+}
+
+/// The bound names of an exported `const`/`let`/`var` declaration:
+/// `a = 1, b = 2` yields `["a", "b"]`; commas inside strings, parens, braces
+/// or brackets do not split declarators, and a destructuring pattern is
+/// refused as unsupported rather than lowered wrongly.
+fn declared_names(decl: &str) -> Result<Vec<String>, String> {
+    let mut names = Vec::new();
+    for part in split_top_level_commas(decl) {
+        let part = part.trim().trim_end_matches(';').trim();
+        if part.is_empty() {
+            continue;
+        }
+        let head = part.split('=').next().unwrap_or("").trim();
+        if !is_ident(head) {
+            return Err(format!(
+                "unsupported exported declaration name: {part}"
+            ));
+        }
+        names.push(head.to_string());
+    }
+    if names.is_empty() {
+        return Err(format!("unsupported exported declaration: {decl}"));
+    }
+    Ok(names)
+}
+
+fn split_top_level_commas(text: &str) -> Vec<&str> {
+    let bytes = text.as_bytes();
+    let mut parts = Vec::new();
+    let mut depth = 0i32;
+    let mut quote: Option<u8> = None;
+    let mut start = 0usize;
+    let mut index = 0usize;
+    while index < bytes.len() {
+        let byte = bytes[index];
+        if let Some(active) = quote {
+            if byte == b'\\' {
+                index += 2;
+                continue;
+            }
+            if byte == active {
+                quote = None;
+            }
+            index += 1;
+            continue;
+        }
+        match byte {
+            b'"' | b'\'' | b'`' => quote = Some(byte),
+            b'(' | b'[' | b'{' => depth += 1,
+            b')' | b']' | b'}' => depth -= 1,
+            b',' if depth <= 0 => {
+                parts.push(&text[start..index]);
+                start = index + 1;
+            }
+            _ => {}
+        }
+        index += 1;
+    }
+    parts.push(&text[start..]);
+    parts
 }
 
 fn is_declaration_name(word: &str) -> bool {
@@ -1016,6 +1070,28 @@ mod tests {
         assert!(entry.contains("__jawn_import(\"/lazy.js\")"));
         assert!(entry.contains("__JAWN_DEPS__"));
         assert!(entry.contains("https://example.test/lazy.js"));
+    }
+
+    #[test]
+    fn multi_name_and_mixed_declarators_export_every_binding() {
+        let transformed = transform_module(
+            "export const a = 1, b = \"x, y\", c;\n\
+             export let first = f(1, 2), second = 3;\n\
+             export var one, two = one;\n",
+        )
+        .unwrap();
+        let body = &transformed.body;
+        for name in ["a", "b", "c", "first", "second", "one", "two"] {
+            assert!(
+                body.contains(&format!(
+                    "Object.defineProperty(__exports, \"{name}\", {{ enumerable: true, configurable: true, get: function () {{ return {name}; }} }});"
+                )),
+                "missing export getter for {name}:\n{body}"
+            );
+        }
+        assert!(body.contains("const a = 1, b = \"x, y\", c;"));
+        assert!(transform_module("export const { a } = obj;").is_err());
+        assert!(transform_module("export const [a, b] = list;").is_err());
     }
 
     #[test]

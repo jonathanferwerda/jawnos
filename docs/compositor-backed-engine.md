@@ -4189,3 +4189,61 @@ compiled for Android.
   them. Tests: `parses_grid_template_areas_and_area_names`,
   `named_grid_areas_place_items_in_their_cells` and
   `t/2148-jawn-web-next-five-3.t`.
+### A4 script locations, exports, form/CSP/window bindings landed 2026-12-24
+
+- **A4.1 script error locations landed 2026-12-24:** `ScriptFailure` carries
+  `line`/`column` parsed from the backend error by `parse_error_location`
+  (`line 3:`, `line 7, column 12`, `source.js:4:6:`; a URL port is not a
+  line), adds `location()` (`source:line[:column]`) and `summary()`, and
+  `fail_with_location` records them for eval and module failures. The run-page
+  console line and the host's failure line print the location instead of the
+  bare source. Tests: `error_locations_parse_from_backend_messages`,
+  `script_failures_carry_parsed_line_and_column`,
+  `script_failure_formats_its_location_and_reaches_the_console` and
+  `t/2155-jawn-web-a4-five-slices-5.t`.
+- **A4.1 module multi-name exports landed 2026-12-24:** `src/modules.rs`
+  `declared_names`/`split_top_level_commas` lower `export const a = 1, b = 2`
+  to one getter per bound name, keeping commas inside strings, parens, braces
+  and brackets intact; a destructuring export is refused as unsupported.
+  Tests: `multi_name_and_mixed_declarators_export_every_binding`,
+  `multi_name_module_exports_bind_every_name` and
+  `t/2155-jawn-web-a4-five-slices-5.t`.
+- **A4.3 form validation and submission JS bindings landed 2026-12-24:**
+  `Dom::validation_message` (custom validity message or a short reason for
+  the first failing flag) and `Dom::script_submit_form` (`form.submit()`
+  skipping constraints and the submit event); `dom_bindings.rs` adds
+  `__jawn_dom_validity_json` (every `ValidityState` flag),
+  `__jawn_dom_validation_message`, `__jawn_dom_check_validity`,
+  `__jawn_dom_report_validity`, `__jawn_dom_set_custom_validity`,
+  `__jawn_dom_form_submit`, `__jawn_dom_form_request_submit`,
+  `__jawn_dom_form_reset` and the shim's `validity`, `validationMessage`,
+  `checkValidity`, `reportValidity`, `setCustomValidity`, `submit`,
+  `requestSubmit`, `reset`, `action`, `method` and `enctype`. Tests:
+  `validation_message_and_script_submit_follow_constraints`,
+  `form_validation_submission_and_document_window_host_functions`,
+  `form_validation_and_submission_bindings_answer_scripts` and
+  `t/2155-jawn-web-a4-five-slices-5.t`.
+- **A4.4 report-only CSP violations landed 2026-12-24:** `ContentSecurityPolicy`
+  keeps a separate report-only policy set (`parse_report_only`,
+  `add_report_only_header`, `has_report_only`, `enforcing_len`,
+  `report_only_len`, `report_only_would_block`,
+  `report_only_inline_script_would_block`) that never blocks;
+  `CspViolation`/`CspReportLog`/`MAX_CSP_VIOLATIONS` record what it would
+  refuse, `<meta http-equiv="Content-Security-Policy-Report-Only">` and
+  `Page::apply_csp_report_only_header` install it, and script loading records
+  report-only script violations while still running the script. Tests:
+  `report_only_policies_never_block_and_report_what_they_would_refuse`,
+  `page_report_only_meta_records_violations_without_blocking_scripts`,
+  `report_log_is_bounded`,
+  `report_only_csp_never_blocks_and_records_violations` and
+  `t/2155-jawn-web-a4-five-slices-5.t`.
+- **A4.3 document and window surface landed 2026-12-24:** `dom_bindings.rs`
+  adds `document.readyState`, `document.hidden`/`visibilityState` (from the
+  view's real visibility via `__jawn_dom_visible`), `document.cookie` over
+  the page's cookie host functions, `document.defaultView`,
+  `window.addEventListener`/`removeEventListener`/`dispatchEvent` over the
+  document, `window.scrollX`/`scrollY`/`pageXOffset`/`pageYOffset`/
+  `scrollTo`/`scrollBy` on the root element, `screen` from the viewport,
+  `devicePixelRatio`, `outerWidth`/`outerHeight`. Tests:
+  `document_visibility_and_window_surface_reach_page_scripts` and
+  `t/2155-jawn-web-a4-five-slices-5.t`.
