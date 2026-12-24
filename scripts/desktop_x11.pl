@@ -326,6 +326,11 @@ sub parse_compositor_windows {
 			active => $focused,
 			minimized => $minimized,
 			fullscreen => $w->{'fullscreen'} ? 1 : 0,
+			visible => ($kind eq 'page'
+				? ($w->{'visible'} ? 1 : 0)
+				: ($minimized ? 0 : 1)),
+			surface => ($w->{'surface'} ? 1 : 0),
+			occluded => ($w->{'occluded'} ? 1 : 0),
 			floating => $w->{'floating'} ? 1 : 0,
 			window => {
 				id => $id, left => $l, top => $t, width => $ww, height => $hh,
@@ -933,6 +938,8 @@ sub live_compositor_window_info {
 	return {
 		ok => 1, backend => 'jawnos', supported => 1, service_connected => 1,
 		display => $display, window_id => $win->{'id'}, kind => $win->{'kind'} || 'native',
+		surface => $win->{'surface'} || 0, occluded => $win->{'occluded'} || 0,
+		visible => $win->{'visible'} || 0,
 		package => $win->{'class'}, class => $win->{'class'},
 		app => $win->{'app'}, window_title => $win->{'title'}, pid => $win->{'pid'},
 		window => $win->{'window'}, window_bounds => $win->{'window_bounds'},
@@ -1548,6 +1555,19 @@ sub run_selftest {
 			&& compositor_action_command('maximize', 202, 0, 'native', 1) eq ''
 			&& compositor_action_command('unmaximize', 202, 0, 'native', 1) eq 'fullscreen 202'
 			&& compositor_action_command('unmaximize', 202, 0, 'native', 0) eq '');
+	my ($pwin) = parse_compositor_windows({
+		active_desk => 1, usable => [ 0, 0, 800, 600 ],
+		windows => [
+			{ kind => 'page', id => 'window_9', app => 'mail', name => 'Inbox',
+			  x => 10, y => 20, w => 300, h => 200, focused => JSON::PP::true,
+			  visible => JSON::PP::true, surface => JSON::PP::true,
+			  occluded => JSON::PP::false, desk => 1, stack => 5 },
+		],
+	});
+	$check->('Compositor page rows carry surface, visibility and occlusion',
+		@{$pwin} == 1 && $pwin->[0]{'id'} eq 'window_9'
+			&& $pwin->[0]{'kind'} eq 'page' && $pwin->[0]{'surface'} == 1
+			&& $pwin->[0]{'visible'} == 1 && $pwin->[0]{'occluded'} == 0);
 
 	my $tsv = join("\n",
 		"level\tpage_num\tblock_num\tpar_num\tline_num\tword_num\tleft\ttop\twidth\theight\tconf\ttext",
