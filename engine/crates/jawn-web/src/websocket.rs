@@ -18,6 +18,7 @@ use std::net::TcpStream;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use crate::hardening::{with_host_boundary, BoundaryError};
 use crate::net::{resolve_url, HeaderMap, HttpRequest, HttpResponse, NetError};
 use crate::runtime::{JsError, JsRuntime, JsValue};
 use crate::storage::{parse_origin, CookieJar};
@@ -1802,29 +1803,35 @@ impl WebSocketHub {
         runtime.define_host_function(
             "__jawn_ws_open",
             Box::new(move |args| {
-                let url = args
-                    .first()
-                    .and_then(JsValue::as_str)
-                    .ok_or_else(|| JsError::new("WebSocket URL must be a string"))?;
-                let offered = args.get(1).and_then(JsValue::as_str).unwrap_or("");
-                let protocols: Vec<String> = offered
-                    .split(',')
-                    .map(|protocol| protocol.trim().to_string())
-                    .filter(|protocol| !protocol.is_empty())
-                    .collect();
-                Ok(JsValue::Number(
-                    hub.create_with_protocols(url, &protocols) as f64,
-                ))
+                with_host_boundary(args, 1, 2, |arguments| {
+                    let url = arguments.string(0).map_err(boundary_error)?;
+                    let offered = if arguments.is_nullish(1) {
+                        ""
+                    } else {
+                        arguments.string(1).map_err(boundary_error)?
+                    };
+                    let protocols: Vec<String> = offered
+                        .split(',')
+                        .map(|protocol| protocol.trim().to_string())
+                        .filter(|protocol| !protocol.is_empty())
+                        .collect();
+                    Ok(JsValue::Number(
+                        hub.create_with_protocols(url, &protocols) as f64,
+                    ))
+                })
             }),
         )?;
         let hub = self.clone();
         runtime.define_host_function(
             "__jawn_ws_protocol",
             Box::new(move |args| {
-                let id = ws_id_arg(args.first())?;
-                Ok(match hub.protocol(id) {
-                    Some(protocol) => JsValue::String(protocol),
-                    None => JsValue::Null,
+                with_host_boundary(args, 1, 1, |arguments| {
+                    arguments.number(0).map_err(boundary_error)?;
+                    let id = ws_id_arg(args.first())?;
+                    Ok(match hub.protocol(id) {
+                        Some(protocol) => JsValue::String(protocol),
+                        None => JsValue::Null,
+                    })
                 })
             }),
         )?;
@@ -1832,81 +1839,115 @@ impl WebSocketHub {
         runtime.define_host_function(
             "__jawn_ws_set_handler",
             Box::new(move |args| {
-                let id = ws_id_arg(args.first())?;
-                let name = ws_string_arg(args.get(1), "WebSocket handler name")?;
-                hub.set_handler(id, &name);
-                Ok(JsValue::Undefined)
+                with_host_boundary(args, 2, 2, |arguments| {
+                    arguments.number(0).map_err(boundary_error)?;
+                    arguments.string(1).map_err(boundary_error)?;
+                    let id = ws_id_arg(args.first())?;
+                    let name = ws_string_arg(args.get(1), "WebSocket handler name")?;
+                    hub.set_handler(id, &name);
+                    Ok(JsValue::Undefined)
+                })
             }),
         )?;
         let hub = self.clone();
         runtime.define_host_function(
             "__jawn_ws_send",
             Box::new(move |args| {
-                let id = ws_id_arg(args.first())?;
-                let text = ws_string_arg(args.get(1), "WebSocket message")?;
-                hub.send(id, &text)
-                    .map_err(|error| JsError::new(error.to_string()))?;
-                Ok(JsValue::Undefined)
+                with_host_boundary(args, 2, 2, |arguments| {
+                    arguments.number(0).map_err(boundary_error)?;
+                    arguments.string(1).map_err(boundary_error)?;
+                    let id = ws_id_arg(args.first())?;
+                    let text = ws_string_arg(args.get(1), "WebSocket message")?;
+                    hub.send(id, &text)
+                        .map_err(|error| JsError::new(error.to_string()))?;
+                    Ok(JsValue::Undefined)
+                })
             }),
         )?;
         let hub = self.clone();
         runtime.define_host_function(
             "__jawn_ws_send_binary",
             Box::new(move |args| {
-                let id = ws_id_arg(args.first())?;
-                let encoded = ws_string_arg(args.get(1), "WebSocket binary message")?;
-                let data = base64_decode(&encoded)
-                    .ok_or_else(|| JsError::new("WebSocket binary data must be base64"))?;
-                hub.send_binary(id, &data)
-                    .map_err(|error| JsError::new(error.to_string()))?;
-                Ok(JsValue::Undefined)
+                with_host_boundary(args, 2, 2, |arguments| {
+                    arguments.number(0).map_err(boundary_error)?;
+                    arguments.string(1).map_err(boundary_error)?;
+                    let id = ws_id_arg(args.first())?;
+                    let encoded = ws_string_arg(args.get(1), "WebSocket binary message")?;
+                    let data = base64_decode(&encoded)
+                        .ok_or_else(|| JsError::new("WebSocket binary data must be base64"))?;
+                    hub.send_binary(id, &data)
+                        .map_err(|error| JsError::new(error.to_string()))?;
+                    Ok(JsValue::Undefined)
+                })
             }),
         )?;
         let hub = self.clone();
         runtime.define_host_function(
             "__jawn_ws_close",
             Box::new(move |args| {
-                let id = ws_id_arg(args.first())?;
-                let code = args
-                    .get(1)
-                    .and_then(JsValue::as_f64)
-                    .map(|value| value.clamp(0.0, 65535.0) as u16)
-                    .unwrap_or(1000);
-                let reason = args.get(2).and_then(JsValue::as_str).unwrap_or("");
-                hub.close(id, code, reason);
-                Ok(JsValue::Undefined)
+                with_host_boundary(args, 1, 3, |arguments| {
+                    arguments.number(0).map_err(boundary_error)?;
+                    if !arguments.is_nullish(1) {
+                        arguments.number(1).map_err(boundary_error)?;
+                    }
+                    if !arguments.is_nullish(2) {
+                        arguments.string(2).map_err(boundary_error)?;
+                    }
+                    let id = ws_id_arg(args.first())?;
+                    let code = args
+                        .get(1)
+                        .and_then(JsValue::as_f64)
+                        .map(|value| value.clamp(0.0, 65535.0) as u16)
+                        .unwrap_or(1000);
+                    let reason = args.get(2).and_then(JsValue::as_str).unwrap_or("");
+                    hub.close(id, code, reason);
+                    Ok(JsValue::Undefined)
+                })
             }),
         )?;
         let hub = self.clone();
         runtime.define_host_function(
             "__jawn_ws_ready_state",
             Box::new(move |args| {
-                let id = ws_id_arg(args.first())?;
-                Ok(JsValue::Number(state_code(hub.ready_state(id)) as f64))
+                with_host_boundary(args, 1, 1, |arguments| {
+                    arguments.number(0).map_err(boundary_error)?;
+                    let id = ws_id_arg(args.first())?;
+                    Ok(JsValue::Number(state_code(hub.ready_state(id)) as f64))
+                })
             }),
         )?;
         let hub = self.clone();
         runtime.define_host_function(
             "__jawn_ws_close_code",
             Box::new(move |args| {
-                let id = ws_id_arg(args.first())?;
-                Ok(JsValue::Number(hub.close_code(id) as f64))
+                with_host_boundary(args, 1, 1, |arguments| {
+                    arguments.number(0).map_err(boundary_error)?;
+                    let id = ws_id_arg(args.first())?;
+                    Ok(JsValue::Number(hub.close_code(id) as f64))
+                })
             }),
         )?;
         let hub = self.clone();
         runtime.define_host_function(
             "__jawn_ws_error",
             Box::new(move |args| {
-                let id = ws_id_arg(args.first())?;
-                Ok(match hub.error(id) {
-                    Some(error) => JsValue::String(error),
-                    None => JsValue::Null,
+                with_host_boundary(args, 1, 1, |arguments| {
+                    arguments.number(0).map_err(boundary_error)?;
+                    let id = ws_id_arg(args.first())?;
+                    Ok(match hub.error(id) {
+                        Some(error) => JsValue::String(error),
+                        None => JsValue::Null,
+                    })
                 })
             }),
         )?;
         runtime.eval(WEBSOCKET_SHIM_JS)?;
         Ok(())
     }
+}
+
+fn boundary_error(error: BoundaryError) -> JsError {
+    JsError::new(error.to_string())
 }
 
 fn ws_id_arg(value: Option<&JsValue>) -> Result<u32, JsError> {
@@ -2732,5 +2773,38 @@ mod tests {
             ok.push(frame).unwrap(),
             Some(WebSocketMessage::Text("12345678".to_string()))
         );
+    }
+
+    #[test]
+    fn websocket_host_functions_validate_boundary_arguments() {
+        use crate::hardening::{ReentrancyGuard, MAX_HOST_REENTRANCY_DEPTH};
+        let hub = WebSocketHub::new();
+        let mut runtime = RecordingRuntime::new();
+        hub.install_host_functions(&mut runtime).unwrap();
+
+        let error = runtime
+            .call_global("__jawn_ws_open", &[])
+            .unwrap_err();
+        assert!(error.message.contains("arguments"), "{}", error.message);
+        let error = runtime
+            .call_global("__jawn_ws_open", &["ws://bad\0url/".into(), "".into()])
+            .unwrap_err();
+        assert!(error.message.contains("NUL"), "{}", error.message);
+        let error = runtime
+            .call_global("__jawn_ws_ready_state", &[f64::NAN.into()])
+            .unwrap_err();
+        assert!(error.message.contains("finite number"), "{}", error.message);
+        let mut held = Vec::new();
+        for _ in 0..MAX_HOST_REENTRANCY_DEPTH {
+            held.push(ReentrancyGuard::enter().unwrap());
+        }
+        let error = runtime
+            .call_global("__jawn_ws_ready_state", &[1.0.into()])
+            .unwrap_err();
+        assert!(error.message.contains("re-entrancy"), "{}", error.message);
+        drop(held);
+        assert!(runtime
+            .call_global("__jawn_ws_ready_state", &[1.0.into()])
+            .is_ok());
     }
 }

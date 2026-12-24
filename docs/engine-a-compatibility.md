@@ -1828,3 +1828,33 @@ and `src/layout_api.rs` reports `clip`. Tests: the crate's `parses_overflow`,
   `DragSession` (`dragstart`/`dragenter`/`dragover`/`drop`/`dragend`). Tests:
   `drag_session_transfers_data_and_respects_acceptance` and
   `t/2147-jawn-web-next-five-2.t`.
+
+## 33. A4 seam, budgets, built-ins, host boundary and privacy slices landed 2026-12-24
+
+- **A4.0 seam global/property/receiver calls landed 2026-12-24:**
+  `define_global`/`get_property`/`set_property`/`call_method` seam methods
+  with clean defaults, implemented by `jawnjs` and its adapter. Tests:
+  `seam_extension_defaults_degrade_cleanly`,
+  `seam_global_property_and_receiver_calls_work` and
+  `t/2153-jawn-web-a4-five-slices-4.t`.
+- **A4.6 jawnjs heap/time budgets landed 2026-12-24:**
+  `set_max_heap_objects`/`heap_objects` and `set_max_time_ms`; `tick()` stops
+  runaway scripts and `set_watchdog` forwards the time budget. Tests:
+  `heap_and_time_budgets_stop_runaway_scripts`,
+  `jawnjs_builtins_and_budgets_through_the_seam` and
+  `t/2153-jawn-web-a4-five-slices-4.t`.
+- **A4.6 jawnjs built-in breadth landed 2026-12-24:** Array/String/Number/
+  Math methods and global `parseInt`/`parseFloat`. Tests:
+  `array_string_number_and_math_builtins_breadth` and
+  `t/2153-jawn-web-a4-five-slices-4.t`.
+- **A4.5 storage/cookie/WebSocket host boundary landed 2026-12-24:** those
+  host functions now enter `hardening::with_host_boundary`. Tests:
+  `storage_and_cookie_host_functions_validate_boundary_arguments`,
+  `websocket_host_functions_validate_boundary_arguments`,
+  `storage_cookie_and_websocket_host_functions_enforce_the_boundary` and
+  `t/2153-jawn-web-a4-five-slices-4.t`.
+- **A4.4 console privacy URL/query breadth landed 2026-12-24:**
+  `privacy_filter_text` redacts URL userinfo and secret query tokens. Tests:
+  `privacy_filter_redacts_url_credentials_and_query_secret_tokens`,
+  `console_privacy_filter_redacts_url_and_query_credentials` and
+  `t/2153-jawn-web-a4-five-slices-4.t`.

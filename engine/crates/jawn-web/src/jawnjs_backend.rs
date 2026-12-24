@@ -135,6 +135,46 @@ impl JsRuntime for JawnJsRuntime {
     fn set_watchdog(&mut self, budget: WatchdogBudget) -> Result<(), JsError> {
         self.inner
             .set_max_steps(budget.max_steps.unwrap_or(JAWNJS_DEFAULT_MAX_STEPS));
+        self.inner.set_max_time_ms(budget.max_time_ms.unwrap_or(0));
         Ok(())
+    }
+
+    fn define_global(&mut self, name: &str, value: JsValue) -> Result<(), JsError> {
+        self.inner.define_global(name, from_seam(&value));
+        Ok(())
+    }
+
+    fn get_property(&mut self, target: &JsValue, name: &str) -> Result<JsValue, JsError> {
+        let target = from_seam(target);
+        self.inner
+            .get_property(&target, name)
+            .map(|value| to_seam(&value))
+            .map_err(map_error)
+    }
+
+    fn set_property(
+        &mut self,
+        target: &JsValue,
+        name: &str,
+        value: JsValue,
+    ) -> Result<(), JsError> {
+        let target = from_seam(target);
+        self.inner
+            .set_property(&target, name, from_seam(&value))
+            .map_err(map_error)
+    }
+
+    fn call_method(
+        &mut self,
+        target: &JsValue,
+        name: &str,
+        args: &[JsValue],
+    ) -> Result<JsValue, JsError> {
+        let target = from_seam(target);
+        let js_args: Vec<JawnValue> = args.iter().map(from_seam).collect();
+        self.inner
+            .call_method(&target, name, &js_args)
+            .map(|value| to_seam(&value))
+            .map_err(map_error)
     }
 }

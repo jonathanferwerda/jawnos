@@ -3857,3 +3857,49 @@ compiled for Android.
   `dragstart`/`dragenter`/`dragover`/`drop`/`dragend` with acceptance gating.
   Tests: `drag_session_transfers_data_and_respects_acceptance` and
   `t/2147-jawn-web-next-five-2.t`.
+
+### A4 seam, budgets, built-ins, host boundary and privacy slices landed 2026-12-24
+
+- **A4.0 seam global, property and receiver calls landed 2026-12-24:**
+  `src/runtime.rs` adds default `define_global`/`get_property`/`set_property`/
+  `call_method` seam methods (clean unavailable errors on backends without
+  support); `jawnjs` implements them over its global environment,
+  `read_member`/`write_member` and method dispatch, and `jawnjs_backend`
+  maps them across the seam. Tests: `seam_extension_defaults_degrade_cleanly`,
+  `seam_global_property_and_receiver_calls_work`,
+  `jawnjs_seam_global_property_and_receiver_calls` and
+  `t/2153-jawn-web-a4-five-slices-4.t`.
+- **A4.6 jawnjs heap and wall-clock budgets landed 2026-12-24:** `jawnjs`
+  adds `max_heap_objects` (default 500,000,
+  `set_max_heap_objects`/`heap_objects`) and per-turn `max_time_ms`
+  (`set_max_time_ms`); `tick()` stops a script with `heap budget exceeded`/
+  `time budget exceeded`, `features()` reports `heap-budget`/`time-budget`,
+  and `JawnJsRuntime::set_watchdog` forwards the time budget. Tests:
+  `heap_and_time_budgets_stop_runaway_scripts`,
+  `jawnjs_builtins_and_budgets_through_the_seam` and
+  `t/2153-jawn-web-a4-five-slices-4.t`.
+- **A4.6 jawnjs built-in breadth landed 2026-12-24:** Array
+  `reduce`/`concat`/`reverse`/`every`/`some`/`find`/`findIndex`/`includes`;
+  String `includes`/`startsWith`/`endsWith`/`repeat`/`trimStart`/`trimEnd`/
+  `padStart`/`padEnd`; Number `isNaN`/`isFinite`/`parseInt`/`parseFloat`
+  plus global `parseInt`/`parseFloat`; Math
+  `sqrt`/`pow`/`sin`/`cos`/`tan`/`log`/`trunc`/`sign`/`PI`. Tests:
+  `array_string_number_and_math_builtins_breadth`,
+  `jawnjs_builtins_and_budgets_through_the_seam` and
+  `t/2153-jawn-web-a4-five-slices-4.t`.
+- **A4.5 storage, cookie and WebSocket host boundary landed 2026-12-24:**
+  `src/storage.rs` wraps `__jawn_storage_*`/`__jawn_cookie_*` and
+  `src/websocket.rs` wraps `__jawn_ws_*` in `hardening::with_host_boundary`
+  (arity, string NUL/byte caps, finite numbers and the re-entrancy depth
+  cap). Tests:
+  `storage_and_cookie_host_functions_validate_boundary_arguments`,
+  `websocket_host_functions_validate_boundary_arguments`,
+  `storage_cookie_and_websocket_host_functions_enforce_the_boundary` and
+  `t/2153-jawn-web-a4-five-slices-4.t`.
+- **A4.4 console privacy filter URL/query breadth landed 2026-12-24:**
+  `src/console_log.rs` redacts `user:password@` URL userinfo, secret
+  query-string parameters (`?token=...`) and `Authorization`/`*-cookie`
+  headers before the log while preserving non-secret parameters. Tests:
+  `privacy_filter_redacts_url_credentials_and_query_secret_tokens`,
+  `console_privacy_filter_redacts_url_and_query_credentials` and
+  `t/2153-jawn-web-a4-five-slices-4.t`.

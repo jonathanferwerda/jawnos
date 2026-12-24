@@ -20,6 +20,7 @@ use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use crate::hardening::{with_host_boundary, BoundaryError};
 use crate::runtime::{JsError, JsRuntime, JsValue};
 
 /// Default per-origin, per-area Web Storage quota (5 MiB of key+value bytes).
@@ -931,8 +932,10 @@ impl CookieJar {
         let page_url = url.to_string();
         runtime.define_host_function(
             "__jawn_cookie_header",
-            Box::new(move |_args| {
-                Ok(JsValue::String(jar.header_for_script(&page_url, now_seconds())))
+            Box::new(move |args| {
+                with_host_boundary(args, 0, 0, |_| {
+                    Ok(JsValue::String(jar.header_for_script(&page_url, now_seconds())))
+                })
             }),
         )?;
         let jar = self.clone();
@@ -940,13 +943,12 @@ impl CookieJar {
         runtime.define_host_function(
             "__jawn_cookie_set",
             Box::new(move |args| {
-                let header = args
-                    .first()
-                    .and_then(JsValue::as_str)
-                    .ok_or_else(|| JsError::new("cookie header must be a string"))?;
-                jar.store_cookie_from_script(&page_url, header, now_seconds())
-                    .map_err(|error| JsError::new(error.to_string()))?;
-                Ok(JsValue::Undefined)
+                with_host_boundary(args, 1, 1, |arguments| {
+                    let header = arguments.string(0).map_err(boundary_error)?;
+                    jar.store_cookie_from_script(&page_url, header, now_seconds())
+                        .map_err(|error| JsError::new(error.to_string()))?;
+                    Ok(JsValue::Undefined)
+                })
             }),
         )?;
         Ok(())
@@ -1428,11 +1430,16 @@ impl Storage {
         runtime.define_host_function(
             "__jawn_storage_get",
             Box::new(move |args| {
-                let area = area_arg(args.first())?;
-                let key = string_arg(args.get(1), "storage key")?;
-                Ok(match storage.get_item(&scope, area, &key) {
-                    Some(value) => JsValue::String(value),
-                    None => JsValue::Null,
+                with_host_boundary(args, 2, 2, |arguments| {
+                    arguments
+                        .string(0)
+                        .map_err(boundary_error)?;
+                    let area = area_arg(args.first())?;
+                    let key = arguments.string(1).map_err(boundary_error)?;
+                    Ok(match storage.get_item(&scope, area, key) {
+                        Some(value) => JsValue::String(value),
+                        None => JsValue::Null,
+                    })
                 })
             }),
         )?;
@@ -1441,13 +1448,18 @@ impl Storage {
         runtime.define_host_function(
             "__jawn_storage_set",
             Box::new(move |args| {
-                let area = area_arg(args.first())?;
-                let key = string_arg(args.get(1), "storage key")?;
-                let value = string_arg(args.get(2), "storage value")?;
-                storage
-                    .set_item(&scope, area, &key, &value)
-                    .map_err(|error| JsError::new(error.to_string()))?;
-                Ok(JsValue::Undefined)
+                with_host_boundary(args, 3, 3, |arguments| {
+                    arguments
+                        .string(0)
+                        .map_err(boundary_error)?;
+                    let area = area_arg(args.first())?;
+                    let key = arguments.string(1).map_err(boundary_error)?;
+                    let value = arguments.string(2).map_err(boundary_error)?;
+                    storage
+                        .set_item(&scope, area, key, value)
+                        .map_err(|error| JsError::new(error.to_string()))?;
+                    Ok(JsValue::Undefined)
+                })
             }),
         )?;
         let storage = self.clone();
@@ -1455,10 +1467,15 @@ impl Storage {
         runtime.define_host_function(
             "__jawn_storage_remove",
             Box::new(move |args| {
-                let area = area_arg(args.first())?;
-                let key = string_arg(args.get(1), "storage key")?;
-                storage.remove_item(&scope, area, &key);
-                Ok(JsValue::Undefined)
+                with_host_boundary(args, 2, 2, |arguments| {
+                    arguments
+                        .string(0)
+                        .map_err(boundary_error)?;
+                    let area = area_arg(args.first())?;
+                    let key = arguments.string(1).map_err(boundary_error)?;
+                    storage.remove_item(&scope, area, key);
+                    Ok(JsValue::Undefined)
+                })
             }),
         )?;
         let storage = self.clone();
@@ -1466,9 +1483,14 @@ impl Storage {
         runtime.define_host_function(
             "__jawn_storage_clear",
             Box::new(move |args| {
-                let area = area_arg(args.first())?;
-                storage.clear(&scope, area);
-                Ok(JsValue::Undefined)
+                with_host_boundary(args, 1, 1, |arguments| {
+                    arguments
+                        .string(0)
+                        .map_err(boundary_error)?;
+                    let area = area_arg(args.first())?;
+                    storage.clear(&scope, area);
+                    Ok(JsValue::Undefined)
+                })
             }),
         )?;
         let storage = self.clone();
@@ -1476,8 +1498,13 @@ impl Storage {
         runtime.define_host_function(
             "__jawn_storage_length",
             Box::new(move |args| {
-                let area = area_arg(args.first())?;
-                Ok(JsValue::Number(storage.length(&scope, area) as f64))
+                with_host_boundary(args, 1, 1, |arguments| {
+                    arguments
+                        .string(0)
+                        .map_err(boundary_error)?;
+                    let area = area_arg(args.first())?;
+                    Ok(JsValue::Number(storage.length(&scope, area) as f64))
+                })
             }),
         )?;
         let storage = self.clone();
@@ -1485,21 +1512,31 @@ impl Storage {
         runtime.define_host_function(
             "__jawn_storage_key",
             Box::new(move |args| {
-                let area = area_arg(args.first())?;
-                let index = args
-                    .get(1)
-                    .and_then(JsValue::as_f64)
-                    .filter(|value| *value >= 0.0)
-                    .ok_or_else(|| JsError::new("storage index must be a non-negative number"))?;
-                Ok(match storage.key(&scope, area, index as usize) {
-                    Some(key) => JsValue::String(key),
-                    None => JsValue::Null,
+                with_host_boundary(args, 2, 2, |arguments| {
+                    arguments
+                        .string(0)
+                        .map_err(boundary_error)?;
+                    arguments.number(1).map_err(boundary_error)?;
+                    let area = area_arg(args.first())?;
+                    let index = args
+                        .get(1)
+                        .and_then(JsValue::as_f64)
+                        .filter(|value| *value >= 0.0)
+                        .ok_or_else(|| JsError::new("storage index must be a non-negative number"))?;
+                    Ok(match storage.key(&scope, area, index as usize) {
+                        Some(key) => JsValue::String(key),
+                        None => JsValue::Null,
+                    })
                 })
             }),
         )?;
         runtime.eval(STORAGE_SHIM_JS)?;
         Ok(())
     }
+}
+
+fn boundary_error(error: BoundaryError) -> JsError {
+    JsError::new(error.to_string())
 }
 
 fn area_arg(value: Option<&JsValue>) -> Result<StorageArea, JsError> {
@@ -2607,5 +2644,48 @@ mod tests {
                 100,
             )
             .contains("none=1"));
+    }
+
+    #[test]
+    fn storage_and_cookie_host_functions_validate_boundary_arguments() {
+        use crate::hardening::{ReentrancyGuard, MAX_HOST_REENTRANCY_DEPTH};
+        let storage = Storage::new();
+        let jar = CookieJar::new();
+        let mut runtime = RecordingRuntime::new();
+        storage.install_host_functions(ORIGIN, &mut runtime).unwrap();
+        jar.install_host_functions(ORIGIN, &mut runtime).unwrap();
+
+        let error = runtime
+            .call_global("__jawn_storage_get", &["local".into()])
+            .unwrap_err();
+        assert!(error.message.contains("arguments"), "{}", error.message);
+        let error = runtime
+            .call_global("__jawn_storage_get", &["local".into(), "bad\0key".into()])
+            .unwrap_err();
+        assert!(error.message.contains("NUL"), "{}", error.message);
+        let error = runtime
+            .call_global("__jawn_storage_key", &["local".into(), f64::NAN.into()])
+            .unwrap_err();
+        assert!(error.message.contains("finite number"), "{}", error.message);
+        let error = runtime
+            .call_global("__jawn_cookie_set", &["bad\0cookie".into()])
+            .unwrap_err();
+        assert!(error.message.contains("NUL"), "{}", error.message);
+        let error = runtime
+            .call_global("__jawn_cookie_header", &[1.0.into()])
+            .unwrap_err();
+        assert!(error.message.contains("arguments"), "{}", error.message);
+        let mut held = Vec::new();
+        for _ in 0..MAX_HOST_REENTRANCY_DEPTH {
+            held.push(ReentrancyGuard::enter().unwrap());
+        }
+        let error = runtime
+            .call_global("__jawn_storage_length", &["local".into()])
+            .unwrap_err();
+        assert!(error.message.contains("re-entrancy"), "{}", error.message);
+        drop(held);
+        assert!(runtime
+            .call_global("__jawn_storage_length", &["local".into()])
+            .is_ok());
     }
 }

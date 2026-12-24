@@ -234,6 +234,45 @@ pub trait JsRuntime {
         let _ = budget;
         Ok(())
     }
+
+    /// Define or replace a global value on the runtime (A4.0 seam extension).
+    fn define_global(&mut self, _name: &str, _value: JsValue) -> Result<(), JsError> {
+        Err(JsError::unavailable(
+            "define_global is not supported by this backend",
+        ))
+    }
+
+    /// Read a property from a value with the runtime's own getter/prototype
+    /// semantics.
+    fn get_property(&mut self, _target: &JsValue, _name: &str) -> Result<JsValue, JsError> {
+        Err(JsError::unavailable(
+            "get_property is not supported by this backend",
+        ))
+    }
+
+    /// Set a property on a value.
+    fn set_property(
+        &mut self,
+        _target: &JsValue,
+        _name: &str,
+        _value: JsValue,
+    ) -> Result<(), JsError> {
+        Err(JsError::unavailable(
+            "set_property is not supported by this backend",
+        ))
+    }
+
+    /// Call a method with the target as its receiver.
+    fn call_method(
+        &mut self,
+        _target: &JsValue,
+        _name: &str,
+        _args: &[JsValue],
+    ) -> Result<JsValue, JsError> {
+        Err(JsError::unavailable(
+            "call_method is not supported by this backend",
+        ))
+    }
 }
 
 /// The conformance corpus every backend runs (A4.0). Scripts are
@@ -491,5 +530,20 @@ mod tests {
         assert_eq!(runtime.evals.len(), super::CONFORMANCE_SCRIPTS.len());
         assert_eq!(runtime.drains, super::CONFORMANCE_SCRIPTS.len());
         assert_eq!(values[0], JsValue::Undefined);
+    }
+
+    #[test]
+    fn seam_extension_defaults_degrade_cleanly() {
+        let mut runtime = NullRuntime;
+        assert!(runtime.define_global("x", JsValue::Number(1.0)).is_err());
+        assert!(runtime
+            .get_property(&JsValue::Undefined, "x")
+            .is_err());
+        assert!(runtime
+            .set_property(&JsValue::Undefined, "x", JsValue::Number(1.0))
+            .is_err());
+        assert!(runtime
+            .call_method(&JsValue::Undefined, "toString", &[])
+            .is_err());
     }
 }

@@ -10,6 +10,7 @@
 use std::cell::RefCell;
 use std::collections::{BTreeMap, VecDeque};
 use std::rc::Rc;
+use std::time::Instant;
 
 use crate::ast::*;
 use crate::lexer::{tokenize, Kw, Tok};
@@ -136,6 +137,7 @@ impl Signal {
 }
 
 const DEFAULT_MAX_STEPS: u64 = 50_000_000;
+const DEFAULT_MAX_HEAP_OBJECTS: usize = 500_000;
 const DEFAULT_MAX_CALL_DEPTH: usize = 256;
 const MAX_JOBS_PER_DRAIN: usize = 100_000;
 
@@ -152,6 +154,9 @@ pub struct Runtime {
     jobs: VecDeque<PromiseJob>,
     steps: u64,
     max_steps: u64,
+    max_heap_objects: usize,
+    max_time_ms: u64,
+    started_at: Instant,
     call_depth: usize,
     max_call_depth: usize,
     console_lines: Vec<String>,
@@ -180,6 +185,9 @@ impl Runtime {
             jobs: VecDeque::new(),
             steps: 0,
             max_steps: DEFAULT_MAX_STEPS,
+            max_heap_objects: DEFAULT_MAX_HEAP_OBJECTS,
+            max_time_ms: 0,
+            started_at: Instant::now(),
             call_depth: 0,
             max_call_depth: DEFAULT_MAX_CALL_DEPTH,
             console_lines: Vec::new(),
@@ -254,14 +262,37 @@ impl Runtime {
         let abs_fn = rt.native_function(Some("abs"), math_abs);
         let max_fn = rt.native_function(Some("max"), math_max);
         let min_fn = rt.native_function(Some("min"), math_min);
+        let sqrt_fn = rt.native_function(Some("sqrt"), math_sqrt);
+        let pow_fn = rt.native_function(Some("pow"), math_pow);
+        let sin_fn = rt.native_function(Some("sin"), math_sin);
+        let cos_fn = rt.native_function(Some("cos"), math_cos);
+        let tan_fn = rt.native_function(Some("tan"), math_tan);
+        let log_fn = rt.native_function(Some("log"), math_log);
+        let trunc_fn = rt.native_function(Some("trunc"), math_trunc);
+        let sign_fn = rt.native_function(Some("sign"), math_sign);
         rt.set_prop(math, "floor", Value::Obj(floor_fn));
         rt.set_prop(math, "ceil", Value::Obj(ceil_fn));
         rt.set_prop(math, "round", Value::Obj(round_fn));
         rt.set_prop(math, "abs", Value::Obj(abs_fn));
         rt.set_prop(math, "max", Value::Obj(max_fn));
         rt.set_prop(math, "min", Value::Obj(min_fn));
+        rt.set_prop(math, "sqrt", Value::Obj(sqrt_fn));
+        rt.set_prop(math, "pow", Value::Obj(pow_fn));
+        rt.set_prop(math, "sin", Value::Obj(sin_fn));
+        rt.set_prop(math, "cos", Value::Obj(cos_fn));
+        rt.set_prop(math, "tan", Value::Obj(tan_fn));
+        rt.set_prop(math, "log", Value::Obj(log_fn));
+        rt.set_prop(math, "trunc", Value::Obj(trunc_fn));
+        rt.set_prop(math, "sign", Value::Obj(sign_fn));
+        rt.set_prop(math, "PI", Value::Num(std::f64::consts::PI));
         let is_finite = rt.native_function(Some("isFinite"), is_finite);
         let is_nan = rt.native_function(Some("isNaN"), is_nan);
+        let parse_int_fn = rt.native_function(Some("parseInt"), parse_int);
+        let parse_float_fn = rt.native_function(Some("parseFloat"), parse_float);
+        rt.set_prop(number_ctor, "isNaN", Value::Obj(is_nan));
+        rt.set_prop(number_ctor, "isFinite", Value::Obj(is_finite));
+        rt.set_prop(number_ctor, "parseInt", Value::Obj(parse_int_fn));
+        rt.set_prop(number_ctor, "parseFloat", Value::Obj(parse_float_fn));
         let promise_ctor = rt.native_function(Some("Promise"), promise_constructor);
         let resolve = rt.native_function(Some("resolve"), promise_resolve);
         let reject = rt.native_function(Some("reject"), promise_reject);
@@ -298,6 +329,8 @@ impl Runtime {
         rt.set_prop(global, "Math", Value::Obj(math));
         rt.set_prop(global, "isFinite", Value::Obj(is_finite));
         rt.set_prop(global, "isNaN", Value::Obj(is_nan));
+        rt.set_prop(global, "parseInt", Value::Obj(parse_int_fn));
+        rt.set_prop(global, "parseFloat", Value::Obj(parse_float_fn));
         rt.set_prop(global, "Error", Value::Obj(error_ctor));
         rt.set_prop(global, "RegExp", Value::Obj(regexp_ctor));
         rt.set_prop(global, "Map", Value::Obj(map_ctor));
@@ -330,12 +363,119 @@ impl Runtime {
             "promises",
             "host-abi",
             "conformance",
+            "heap-budget",
+            "time-budget",
         ]
     }
 
     /// Override the per-eval instruction budget (tests/watchdog).
     pub fn set_max_steps(&mut self, max: u64) {
         self.max_steps = max;
+    }
+
+    /// Override the live heap-object budget (tests/host).
+    pub fn set_max_heap_objects(&mut self, max: usize) {
+        self.max_heap_objects = max.max(1);
+    }
+
+    pub fn max_heap_objects(&self) -> usize {
+        self.max_heap_objects
+    }
+
+    /// Live heap objects allocated by the runtime.
+    pub fn heap_objects(&self) -> usize {
+        self.heap.len()
+    }
+
+    /// Wall-clock budget for one script turn; 0 means unlimited.
+    pub fn set_max_time_ms(&mut self, max: u64) {
+        self.max_time_ms = max;
+    }
+
+    pub fn max_time_ms(&self) -> u64 {
+        self.max_time_ms
+    }
+
+    /// Define or replace a global value (A4.0 seam extension).
+    pub fn define_global(&mut self, name: &str, value: Value) {
+        self.global_env
+            .borrow_mut()
+            .vars
+            .insert(name.to_string(), value.clone());
+        self.set_prop(self.global_obj, name, value);
+    }
+
+    /// Read a global value.
+    pub fn get_global(&self, name: &str) -> Value {
+        self.lookup_ident(&self.global_env, name)
+    }
+
+    /// Read a property from a value, invoking accessors and walking the
+    /// prototype chain.
+    pub fn get_property(&mut self, value: &Value, key: &str) -> Result<Value, JsError> {
+        match value {
+            Value::Obj(_) => self
+                .read_member(value.clone(), key)
+                .map_err(|signal| self.signal_to_error(signal)),
+            Value::Str(text) => match key {
+                "length" => Ok(Value::Num(text.chars().count() as f64)),
+                _ => Ok(Value::Undefined),
+            },
+            _ => Ok(Value::Undefined),
+        }
+    }
+
+    /// Set a property on an object value.
+    pub fn set_property(
+        &mut self,
+        value: &Value,
+        key: &str,
+        new_value: Value,
+    ) -> Result<(), JsError> {
+        match value {
+            Value::Obj(_) => self
+                .write_member(value.clone(), key, new_value)
+                .map_err(|signal| self.signal_to_error(signal)),
+            _ => Err(JsError::with_name(
+                "TypeError",
+                "set_property target is not an object",
+            )),
+        }
+    }
+
+    /// Call a method on a value with the value as its receiver.
+    pub fn call_method(
+        &mut self,
+        value: &Value,
+        key: &str,
+        args: &[Value],
+    ) -> Result<Value, JsError> {
+        let result = (|| -> Result<Value, Signal> {
+            if let Value::Obj(id) = value {
+                let own = self.read_member(value.clone(), key)?;
+                if self.is_function(&own) {
+                    return self.call_value(own, value.clone(), args, false);
+                }
+                match self.kind_tag(*id) {
+                    "array" => return self.call_array_method(*id, key, args),
+                    "promise" => return self.call_promise_method(*id, key, args),
+                    "regexp" => return self.call_regexp_method(*id, key, args),
+                    "map" => return self.call_map_method(*id, key, args),
+                    "set" => return self.call_set_method(*id, key, args),
+                    _ => {}
+                }
+                return Err(Signal::Throw(
+                    self.error_value("TypeError", &format!("{key} is not a function")),
+                ));
+            }
+            if let Value::Str(text) = value {
+                return self.call_string_method(text, key, args);
+            }
+            Err(Signal::Throw(
+                self.error_value("TypeError", "method call on a non-object"),
+            ))
+        })();
+        result.map_err(|signal| self.signal_to_error(signal))
     }
 
     /// Lines written through `console.log`.
@@ -547,6 +687,7 @@ impl Runtime {
 
     /// Call a global function by name.
     pub fn call_global(&mut self, name: &str, args: &[Value]) -> Result<Value, JsError> {
+        self.started_at = Instant::now();
         let func = self.get_prop(self.global_obj, name);
         if !self.is_function(&func) {
             return Err(JsError::new(format!("{name} is not a function")));
@@ -558,6 +699,7 @@ impl Runtime {
     /// Evaluate a classic script.
     pub fn eval(&mut self, source: &str) -> Result<Value, JsError> {
         self.steps = 0;
+        self.started_at = Instant::now();
         let program = parse(source)?;
         let result = self.exec_stmts(&program.body, self.global_env.clone());
         match result {
@@ -568,6 +710,7 @@ impl Runtime {
 
     /// Run queued promise jobs/microtasks and collect unhandled rejections.
     pub fn drain_jobs(&mut self) -> Result<(), JsError> {
+        self.started_at = Instant::now();
         let mut processed = 0usize;
         while let Some(job) = self.jobs.pop_front() {
             processed += 1;
@@ -687,6 +830,18 @@ impl Runtime {
         if self.steps > self.max_steps {
             return Err(Signal::Fatal(
                 "instruction budget exceeded; script stopped".to_string(),
+            ));
+        }
+        if self.heap.len() > self.max_heap_objects {
+            return Err(Signal::Fatal(
+                "heap budget exceeded; script stopped".to_string(),
+            ));
+        }
+        if self.max_time_ms > 0
+            && self.started_at.elapsed().as_millis() as u64 > self.max_time_ms
+        {
+            return Err(Signal::Fatal(
+                "time budget exceeded; script stopped".to_string(),
             ));
         }
         Ok(())
@@ -1835,6 +1990,141 @@ impl Runtime {
                 }
                 Ok(Value::Obj(id))
             }
+            "reduce" => {
+                let elements = {
+                    let object = self.heap[id.0].borrow();
+                    match &object.kind {
+                        ObjKind::Array(elements) => elements.clone(),
+                        _ => return Err(Signal::fatal("reduce on non-array")),
+                    }
+                };
+                let callback = args.first().cloned().unwrap_or(Value::Undefined);
+                if !self.is_function(&callback) {
+                    return Err(Signal::Throw(
+                        self.error_value("TypeError", "reduce callback is not a function"),
+                    ));
+                }
+                let (mut accumulator, start) = match args.get(1) {
+                    Some(initial) => (initial.clone(), 0),
+                    None => match elements.first() {
+                        Some(first) => (first.clone(), 1),
+                        None => {
+                            return Err(Signal::Throw(self.error_value(
+                                "TypeError",
+                                "reduce of empty array with no initial value",
+                            )))
+                        }
+                    },
+                };
+                for (index, item) in elements.iter().enumerate().skip(start) {
+                    accumulator = self.call_value(
+                        callback.clone(),
+                        Value::Undefined,
+                        &[
+                            accumulator,
+                            item.clone(),
+                            Value::Num(index as f64),
+                            Value::Obj(id),
+                        ],
+                        false,
+                    )?;
+                }
+                Ok(accumulator)
+            }
+            "every" | "some" | "find" | "findIndex" => {
+                let elements = {
+                    let object = self.heap[id.0].borrow();
+                    match &object.kind {
+                        ObjKind::Array(elements) => elements.clone(),
+                        _ => return Err(Signal::fatal("array search on non-array")),
+                    }
+                };
+                let callback = args.first().cloned().unwrap_or(Value::Undefined);
+                let this_arg = args.get(1).cloned().unwrap_or(Value::Undefined);
+                let mut found: Option<usize> = None;
+                for (index, item) in elements.iter().enumerate() {
+                    let result = self.call_value(
+                        callback.clone(),
+                        this_arg.clone(),
+                        &[item.clone(), Value::Num(index as f64), Value::Obj(id)],
+                        false,
+                    )?;
+                    let matched = truthy(&result);
+                    match key {
+                        "every" => {
+                            if !matched {
+                                return Ok(Value::Bool(false));
+                            }
+                        }
+                        "some" => {
+                            if matched {
+                                return Ok(Value::Bool(true));
+                            }
+                        }
+                        _ => {
+                            if matched {
+                                found = Some(index);
+                                break;
+                            }
+                        }
+                    }
+                }
+                match key {
+                    "every" => Ok(Value::Bool(true)),
+                    "some" => Ok(Value::Bool(false)),
+                    "find" => Ok(found
+                        .map(|i| elements[i].clone())
+                        .unwrap_or(Value::Undefined)),
+                    _ => Ok(Value::Num(found.map(|i| i as f64).unwrap_or(-1.0))),
+                }
+            }
+            "includes" => {
+                let elements = {
+                    let object = self.heap[id.0].borrow();
+                    match &object.kind {
+                        ObjKind::Array(elements) => elements.clone(),
+                        _ => return Err(Signal::fatal("includes on non-array")),
+                    }
+                };
+                let search = args.first().cloned().unwrap_or(Value::Undefined);
+                let found = elements.iter().any(|value| {
+                    strict_eq(value, &search)
+                        || matches!((value, &search), (Value::Num(a), Value::Num(b)) if a.is_nan() && b.is_nan())
+                });
+                Ok(Value::Bool(found))
+            }
+            "concat" => {
+                let mut out = {
+                    let object = self.heap[id.0].borrow();
+                    match &object.kind {
+                        ObjKind::Array(elements) => elements.clone(),
+                        _ => return Err(Signal::fatal("concat on non-array")),
+                    }
+                };
+                for item in args {
+                    let extra = if let Value::Obj(oid) = item {
+                        let object = self.heap[oid.0].borrow();
+                        match &object.kind {
+                            ObjKind::Array(items) => Some(items.clone()),
+                            _ => None,
+                        }
+                    } else {
+                        None
+                    };
+                    match extra {
+                        Some(items) => out.extend(items),
+                        None => out.push(item.clone()),
+                    }
+                }
+                let new_id = self.alloc(ObjKind::Array(out));
+                Ok(Value::Obj(new_id))
+            }
+            "reverse" => {
+                if let ObjKind::Array(elements) = &mut self.heap[id.0].borrow_mut().kind {
+                    elements.reverse();
+                }
+                Ok(Value::Obj(id))
+            }
             _ => Err(Signal::Throw(self.error_value(
                 "TypeError",
                 &format!("array method {key} is not implemented"),
@@ -1952,6 +2242,61 @@ impl Runtime {
                     parts.into_iter().map(Value::Str).collect(),
                 ));
                 Ok(Value::Obj(array))
+            }
+            "includes" => {
+                let needle = to_string_value(&arg0);
+                Ok(Value::Bool(text.contains(&needle)))
+            }
+            "startsWith" => {
+                let needle = to_string_value(&arg0);
+                Ok(Value::Bool(text.starts_with(&needle)))
+            }
+            "endsWith" => {
+                let needle = to_string_value(&arg0);
+                Ok(Value::Bool(text.ends_with(&needle)))
+            }
+            "repeat" => {
+                let count = to_number(&arg0);
+                if !count.is_finite() || count < 0.0 {
+                    return Err(Signal::Throw(self.error_value(
+                        "RangeError",
+                        "repeat count must be non-negative",
+                    )));
+                }
+                let count = count as usize;
+                if count > 100_000 {
+                    return Err(Signal::Throw(
+                        self.error_value("RangeError", "repeat count is too large"),
+                    ));
+                }
+                Ok(Value::Str(text.repeat(count)))
+            }
+            "trimStart" => Ok(Value::Str(text.trim_start().to_string())),
+            "trimEnd" => Ok(Value::Str(text.trim_end().to_string())),
+            "padStart" | "padEnd" => {
+                let chars: Vec<char> = text.chars().collect();
+                let target = to_number(&arg0);
+                if !target.is_finite() || target <= chars.len() as f64 {
+                    return Ok(Value::Str(text.to_string()));
+                }
+                let target = target.min(100_000.0) as usize;
+                let pad = args
+                    .get(1)
+                    .map(to_string_value)
+                    .unwrap_or_else(|| " ".to_string());
+                let pad_chars: Vec<char> = pad.chars().collect();
+                if pad_chars.is_empty() {
+                    return Ok(Value::Str(text.to_string()));
+                }
+                let fill: String = (0..target - chars.len())
+                    .map(|i| pad_chars[i % pad_chars.len()])
+                    .collect();
+                let padded = if key == "padStart" {
+                    format!("{fill}{text}")
+                } else {
+                    format!("{text}{fill}")
+                };
+                Ok(Value::Str(padded))
             }
             _ => Err(Signal::Throw(self.error_value(
                 "TypeError",
@@ -2848,6 +3193,181 @@ fn math_min(
         }
     }
     Ok(Value::Num(result))
+}
+
+fn math_sqrt(
+    _rt: &mut Runtime,
+    args: &[Value],
+    _this: Value,
+    _new: bool,
+) -> Result<Value, Signal> {
+    Ok(Value::Num(
+        args.first().map(to_number).unwrap_or(f64::NAN).sqrt(),
+    ))
+}
+
+fn math_pow(
+    _rt: &mut Runtime,
+    args: &[Value],
+    _this: Value,
+    _new: bool,
+) -> Result<Value, Signal> {
+    let base = args.first().map(to_number).unwrap_or(f64::NAN);
+    let exponent = args.get(1).map(to_number).unwrap_or(f64::NAN);
+    Ok(Value::Num(base.powf(exponent)))
+}
+
+fn math_sin(
+    _rt: &mut Runtime,
+    args: &[Value],
+    _this: Value,
+    _new: bool,
+) -> Result<Value, Signal> {
+    Ok(Value::Num(
+        args.first().map(to_number).unwrap_or(f64::NAN).sin(),
+    ))
+}
+
+fn math_cos(
+    _rt: &mut Runtime,
+    args: &[Value],
+    _this: Value,
+    _new: bool,
+) -> Result<Value, Signal> {
+    Ok(Value::Num(
+        args.first().map(to_number).unwrap_or(f64::NAN).cos(),
+    ))
+}
+
+fn math_tan(
+    _rt: &mut Runtime,
+    args: &[Value],
+    _this: Value,
+    _new: bool,
+) -> Result<Value, Signal> {
+    Ok(Value::Num(
+        args.first().map(to_number).unwrap_or(f64::NAN).tan(),
+    ))
+}
+
+fn math_log(
+    _rt: &mut Runtime,
+    args: &[Value],
+    _this: Value,
+    _new: bool,
+) -> Result<Value, Signal> {
+    Ok(Value::Num(
+        args.first().map(to_number).unwrap_or(f64::NAN).ln(),
+    ))
+}
+
+fn math_trunc(
+    _rt: &mut Runtime,
+    args: &[Value],
+    _this: Value,
+    _new: bool,
+) -> Result<Value, Signal> {
+    Ok(Value::Num(
+        args.first().map(to_number).unwrap_or(f64::NAN).trunc(),
+    ))
+}
+
+fn math_sign(
+    _rt: &mut Runtime,
+    args: &[Value],
+    _this: Value,
+    _new: bool,
+) -> Result<Value, Signal> {
+    let n = args.first().map(to_number).unwrap_or(f64::NAN);
+    let sign = if n.is_nan() {
+        f64::NAN
+    } else if n > 0.0 {
+        1.0
+    } else if n < 0.0 {
+        -1.0
+    } else {
+        n
+    };
+    Ok(Value::Num(sign))
+}
+
+fn parse_integer(value: &Value, radix: Option<f64>) -> f64 {
+    let text = to_string_value(value);
+    let mut s = text.trim_start();
+    let mut sign = 1.0;
+    if let Some(rest) = s.strip_prefix('-') {
+        sign = -1.0;
+        s = rest;
+    } else if let Some(rest) = s.strip_prefix('+') {
+        s = rest;
+    }
+    let mut radix = radix.map(|n| n as u32).unwrap_or(0);
+    if radix != 0 && !(2..=36).contains(&radix) {
+        return f64::NAN;
+    }
+    if radix == 0 {
+        if s.starts_with("0x") || s.starts_with("0X") {
+            radix = 16;
+            s = &s[2..];
+        } else {
+            radix = 10;
+        }
+    } else if radix == 16 && (s.starts_with("0x") || s.starts_with("0X")) {
+        s = &s[2..];
+    }
+    let mut number = 0.0f64;
+    let mut any = false;
+    for ch in s.chars() {
+        match ch.to_digit(radix) {
+            Some(digit) => {
+                number = number * radix as f64 + digit as f64;
+                any = true;
+            }
+            None => break,
+        }
+    }
+    if any {
+        sign * number
+    } else {
+        f64::NAN
+    }
+}
+
+fn parse_int(
+    _rt: &mut Runtime,
+    args: &[Value],
+    _this: Value,
+    _new: bool,
+) -> Result<Value, Signal> {
+    let value = args.first().unwrap_or(&Value::Undefined);
+    let radix = args.get(1).map(to_number);
+    Ok(Value::Num(parse_integer(value, radix)))
+}
+
+fn parse_float(
+    _rt: &mut Runtime,
+    args: &[Value],
+    _this: Value,
+    _new: bool,
+) -> Result<Value, Signal> {
+    let text = args.first().map(to_string_value).unwrap_or_default();
+    let trimmed = text.trim_start();
+    let mut candidate = String::new();
+    for ch in trimmed.chars() {
+        if ch.is_ascii_digit() || matches!(ch, '+' | '-' | '.' | 'e' | 'E') {
+            candidate.push(ch);
+        } else {
+            break;
+        }
+    }
+    loop {
+        if let Ok(number) = candidate.parse::<f64>() {
+            return Ok(Value::Num(number));
+        }
+        if candidate.pop().is_none() {
+            return Ok(Value::Num(f64::NAN));
+        }
+    }
 }
 
 fn is_finite(
@@ -4668,6 +5188,161 @@ mod tests {
             rt.eval("var g = { get n() { return 7; } }; ({ ...g }).n")
                 .unwrap(),
             Value::Num(7.0)
+        );
+    }
+
+    #[test]
+    fn seam_global_property_and_receiver_calls_work() {
+        let mut rt = Runtime::new();
+        rt.define_global("seed", Value::Num(4.0));
+        assert_eq!(rt.get_global("seed"), Value::Num(4.0));
+        rt.eval("var obj = { count: 1, bump: function (n) { this.count += n; return this.count; } };")
+            .unwrap();
+        let obj = rt.get_global("obj");
+        assert_eq!(rt.get_property(&obj, "count").unwrap(), Value::Num(1.0));
+        assert_eq!(
+            rt.call_method(&obj, "bump", &[Value::Num(2.0)]).unwrap(),
+            Value::Num(3.0)
+        );
+        assert_eq!(rt.get_property(&obj, "count").unwrap(), Value::Num(3.0));
+        rt.set_property(&obj, "count", Value::Num(9.0)).unwrap();
+        assert_eq!(rt.get_property(&obj, "count").unwrap(), Value::Num(9.0));
+        let text = Value::Str("abc".to_string());
+        assert_eq!(
+            rt.call_method(&text, "toUpperCase", &[]).unwrap(),
+            Value::Str("ABC".to_string())
+        );
+        let arr = rt.eval("[1, 2, 3]").unwrap();
+        assert_eq!(
+            rt.call_method(&arr, "join", &[Value::Str("-".to_string())])
+                .unwrap(),
+            Value::Str("1-2-3".to_string())
+        );
+        assert!(rt
+            .set_property(&Value::Num(1.0), "x", Value::Num(2.0))
+            .is_err());
+    }
+
+    #[test]
+    fn heap_and_time_budgets_stop_runaway_scripts() {
+        let mut rt = Runtime::new();
+        let base = rt.heap_objects();
+        assert!(base > 0);
+        rt.set_max_heap_objects(base + 8);
+        assert_eq!(rt.max_heap_objects(), base + 8);
+        let error = rt
+            .eval("for (var i = 0; i < 100; i++) { var o = { value: i }; }")
+            .unwrap_err();
+        assert!(
+            error.message.contains("heap budget exceeded"),
+            "{}",
+            error.message
+        );
+        assert!(rt.heap_objects() >= base + 8);
+
+        let mut rt = Runtime::new();
+        rt.set_max_time_ms(1);
+        assert_eq!(rt.max_time_ms(), 1);
+        let error = rt.eval("while (true) {}").unwrap_err();
+        assert!(
+            error.message.contains("time budget exceeded"),
+            "{}",
+            error.message
+        );
+        rt.set_max_time_ms(0);
+        assert_eq!(rt.max_time_ms(), 0);
+        assert!(rt.features().contains(&"heap-budget"));
+        assert!(rt.features().contains(&"time-budget"));
+    }
+
+    #[test]
+    fn array_string_number_and_math_builtins_breadth() {
+        let mut rt = Runtime::new();
+        assert_eq!(
+            rt.eval("[1, 2, 3, 4].reduce(function (a, b) { return a + b; }, 0)")
+                .unwrap(),
+            Value::Num(10.0)
+        );
+        assert_eq!(
+            rt.eval("['a', 'b'].reduce(function (a, b) { return a + b; })")
+                .unwrap(),
+            Value::Str("ab".to_string())
+        );
+        assert_eq!(
+            rt.eval("[1, 2].concat([3, 4], 5).join('-')").unwrap(),
+            Value::Str("1-2-3-4-5".to_string())
+        );
+        assert_eq!(
+            rt.eval("var r = [1, 2, 3]; r.reverse(); r.join(',')").unwrap(),
+            Value::Str("3,2,1".to_string())
+        );
+        assert_eq!(
+            rt.eval("[1, 2, 3].every(function (n) { return n > 0; })")
+                .unwrap(),
+            Value::Bool(true)
+        );
+        assert_eq!(
+            rt.eval("[1, 2, 3].some(function (n) { return n > 5; })")
+                .unwrap(),
+            Value::Bool(false)
+        );
+        assert_eq!(
+            rt.eval("[1, 2, 3].find(function (n) { return n > 1; })").unwrap(),
+            Value::Num(2.0)
+        );
+        assert_eq!(
+            rt.eval("[1, 2, 3].findIndex(function (n) { return n > 1; })")
+                .unwrap(),
+            Value::Num(1.0)
+        );
+        assert_eq!(
+            rt.eval("[1, 2].includes(2) && ! [1, 2].includes(9)").unwrap(),
+            Value::Bool(true)
+        );
+        assert_eq!(
+            rt.eval("'hello world'.includes('world') && 'hello'.startsWith('he') && 'hello'.endsWith('lo')")
+                .unwrap(),
+            Value::Bool(true)
+        );
+        assert_eq!(
+            rt.eval("'ab'.repeat(3)").unwrap(),
+            Value::Str("ababab".to_string())
+        );
+        assert_eq!(
+            rt.eval("'  x  '.trimStart() + '|' + '  x  '.trimEnd()")
+                .unwrap(),
+            Value::Str("x  |  x".to_string())
+        );
+        assert_eq!(
+            rt.eval("'7'.padStart(3, '0') + '-' + '7'.padEnd(3, '0')")
+                .unwrap(),
+            Value::Str("007-700".to_string())
+        );
+        assert_eq!(
+            rt.eval("Number.parseInt('0x10') + parseInt('42px') + parseInt('11', 2)")
+                .unwrap(),
+            Value::Num(61.0)
+        );
+        assert_eq!(
+            rt.eval("parseFloat('3.5rem') + Number.parseFloat('1.5')")
+                .unwrap(),
+            Value::Num(5.0)
+        );
+        assert_eq!(
+            rt.eval("Number.isNaN(NaN) && Number.isFinite(4) && !Number.isFinite(Infinity)")
+                .unwrap(),
+            Value::Bool(true)
+        );
+        assert_eq!(rt.eval("Math.sqrt(16)").unwrap(), Value::Num(4.0));
+        assert_eq!(rt.eval("Math.pow(2, 5)").unwrap(), Value::Num(32.0));
+        assert_eq!(
+            rt.eval("Math.trunc(-2.9) + Math.sign(-3)").unwrap(),
+            Value::Num(-3.0)
+        );
+        assert_eq!(
+            rt.eval("Math.abs(Math.cos(0) - 1) < 0.0001 && Math.PI > 3")
+                .unwrap(),
+            Value::Bool(true)
         );
     }
 }

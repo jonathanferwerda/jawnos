@@ -208,6 +208,63 @@ fn truncate_at_char_boundary(text: &str, max_bytes: usize) -> String {
     text[..end].to_string()
 }
 
+/// Redact `user:password@` credentials embedded in a URL authority.
+fn redact_url_credentials(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(position) = rest.find("://") {
+        out.push_str(&rest[..position + 3]);
+        let after = &rest[position + 3..];
+        let end = after.find(' ').unwrap_or(after.len());
+        let authority = &after[..end];
+        let host_end = authority
+            .find(['/', '?', '#'])
+            .unwrap_or(authority.len());
+        let host_part = &authority[..host_end];
+        if let Some(at) = host_part.rfind('@') {
+            out.push_str("[redacted]@");
+            out.push_str(&host_part[at + 1..]);
+            out.push_str(&authority[host_end..]);
+        } else {
+            out.push_str(authority);
+        }
+        rest = &after[end..];
+    }
+    out.push_str(rest);
+    out
+}
+
+/// Redact secret query-string parameters (`?token=...&page=2`).
+fn redact_query_secrets(text: &str) -> String {
+    text.split(' ')
+        .map(|token| {
+            if !token.contains('=') || !(token.contains('?') || token.contains('&')) {
+                return token.to_string();
+            }
+            let query_start = token.find(|ch| ch == '?' || ch == '&').unwrap();
+            let prefix = &token[..query_start + 1];
+            let rest = &token[query_start + 1..];
+            let (params, suffix) = match rest.find('#') {
+                Some(index) => (&rest[..index], &rest[index..]),
+                None => (rest, ""),
+            };
+            let redacted: Vec<String> = params
+                .split('&')
+                .map(|pair| match pair.split_once('=') {
+                    Some((key, value))
+                        if !value.is_empty() && is_secret_key(&clean_word(key)) =>
+                    {
+                        format!("{key}=[redacted]")
+                    }
+                    _ => pair.to_string(),
+                })
+                .collect();
+            format!("{prefix}{}{suffix}", redacted.join("&"))
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
 fn is_secret_key(word: &str) -> bool {
     matches!(
         word,
@@ -233,6 +290,9 @@ fn is_secret_key(word: &str) -> bool {
         || word.ends_with("secret")
         || word.ends_with("api_key")
         || word.ends_with("apikey")
+        || word.ends_with("api-key")
+        || word.ends_with("authorization")
+        || word.ends_with("cookie")
 }
 
 fn clean_word(token: &str) -> String {
@@ -276,6 +336,7 @@ pub fn privacy_filter_text(text: &str) -> String {
             }
         })
         .collect();
+    let cleaned = redact_query_secrets(&redact_url_credentials(&cleaned));
     let mut out = String::with_capacity(cleaned.len());
     let mut redact_next = false;
     for token in cleaned.split(' ') {
@@ -299,7 +360,11 @@ pub fn privacy_filter_text(text: &str) -> String {
         let mut keyed = false;
         for separator in ['=', ':'] {
             if let Some((key, value)) = token.split_once(separator) {
-                if is_secret_key(&clean_word(key)) && !value.is_empty() {
+                if is_secret_key(&clean_word(key))
+                    && !value.is_empty()
+                    && !key.contains('?')
+                    && !key.contains('&')
+                {
                     if !out.is_empty() && !out.ends_with(' ') {
                         out.push(' ');
                     }
@@ -360,6 +425,35 @@ mod tests {
 
         assert_eq!(privacy_filter_text("hello world\nnext"), "hello world next");
         assert_eq!(privacy_filter_text("plain Error: x is undefined"), "plain Error: x is undefined");
+    }
+
+    #[test]
+    fn privacy_filter_redacts_url_credentials_and_query_secret_tokens() {
+        let filtered = privacy_filter_text(
+            "fetch failed https://acct:cred@example.test/path?token=qtok42&page=2",
+        );
+        assert!(!filtered.contains("cred@"), "{filtered}");
+        assert!(!filtered.contains("qtok42"), "{filtered}");
+        assert!(
+            filtered.contains("https://[redacted]@example.test/path"),
+            "{filtered}"
+        );
+        assert!(filtered.contains("token=[redacted]"), "{filtered}");
+        assert!(filtered.contains("page=2"), "{filtered}");
+
+        let query_only = privacy_filter_text("/api/items?password=pw999&sort=asc");
+        assert!(!query_only.contains("pw999"), "{query_only}");
+        assert!(query_only.contains("password=[redacted]"), "{query_only}");
+        assert!(query_only.contains("sort=asc"), "{query_only}");
+
+        assert_eq!(
+            privacy_filter_text("see https://example.test/path?page=2 now"),
+            "see https://example.test/path?page=2 now"
+        );
+        let auth = privacy_filter_text("Authorization: Basic dXNlcjpwYXNz");
+        assert!(!auth.contains("dXNlcjpwYXNz"), "{auth}");
+        let set_cookie = privacy_filter_text("Set-Cookie: sid=abc123");
+        assert!(!set_cookie.contains("abc123"), "{set_cookie}");
     }
 
     #[test]
