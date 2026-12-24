@@ -791,6 +791,21 @@ sub ai_command_code_balance_url {
 	return lc($scheme) . '://' . lc($host) . '/v1/billing/credits';
 }
 
+# Vercel AI Gateway (https://ai-gateway.vercel.sh/v1) publishes the team's
+# AI Gateway credit balance and any active Token Pass allowance on GET
+# /v1/credits. Map a custom endpoint's base URL to that endpoint; other
+# gateways have no common balance API and return ''. Pure, so a test pins the
+# host rule.
+sub ai_vercel_balance_url {
+	my ($base) = @_;
+	return '' unless defined $base && !ref $base;
+	my ($scheme, $host) = $base =~ m{^(https?)://([^/]+)}i;
+	return '' unless defined $scheme && defined $host;
+	$host =~ s/:\d+$//;
+	return '' unless lc($host) eq 'ai-gateway.vercel.sh';
+	return lc($scheme) . '://' . lc($host) . '/v1/credits';
+}
+
 # The plan's price and credit pool, from Command Code's published plans and the
 # CLI's own plan table. A credit is plan money: on GOAT $10 buys 70 credits, so
 # one credit is $0.142857 of the plan; on a $100-allowance model those same 70
@@ -869,6 +884,33 @@ sub ai_command_code_balance_row {
 		? 'the API key was refused'
 		: 'could not read balance';
 	return { %meta, available => undef, note => $note };
+}
+
+# The Vercel AI Gateway credits document as a Cost row: the standard AI Gateway
+# credit balance plus any active Token Pass monthly allowance, both in USD, so
+# the Cost pill and its chart show the total spendable credit. The balance
+# alone excludes Token Pass, and a null remaining means Vercel could not read
+# the pass, so only the defined parts are added. Pure, so a test pins the
+# shapes.
+sub ai_vercel_balance_row {
+	my ($doc, $code) = @_;
+	my $money = sub {
+		my ($v) = @_;
+		return (defined $v && $v =~ /^-?\d+(?:\.\d+)?$/) ? $v + 0 : undef;
+	};
+	if (ref $doc eq 'HASH') {
+		my $tp = (ref $doc->{'token_pass'} eq 'HASH') ? $doc->{'token_pass'} : {};
+		my $balance = $money->($doc->{'balance'});
+		my $pass = $money->($tp->{'remaining'});
+		if (defined $balance || defined $pass) {
+			return { available => ($balance // 0) + ($pass // 0), currency => 'USD' };
+		}
+		return { available => undef, currency => 'USD', note => 'no balance reported' };
+	}
+	my $note = (defined $code && ($code == 401 || $code == 403))
+		? 'the API key was refused'
+		: 'could not read balance';
+	return { available => undef, currency => 'USD', note => $note };
 }
 
 # One pseudo-currency per provider's plan credits, because a unit's dollar value
@@ -1275,14 +1317,31 @@ sub ai_balance_capture {
 	}
 	# A custom OpenAI-compatible endpoint that publishes an account balance:
 	# Command Code's Provider API reports its remaining monthly, purchased and
-	# free credits. Any other custom endpoint still reads "no balance API".
+	# free credits; Vercel AI Gateway reports its credit balance plus any Token
+	# Pass allowance. Any other custom endpoint still reads "no balance API".
 	foreach my $p ( @{ &subs::ai_providers() } ) {
 		my $id = $p->{'id'} // '';
 		next unless &subs::ai_provider_is_custom($id);
+		my $kind = '';
 		my $url = &ai_command_code_balance_url($p->{'base_url'});
+		$kind = 'command_code' if length $url;
+		if (!length $url) {
+			$url = &ai_vercel_balance_url($p->{'base_url'});
+			$kind = 'vercel' if length $url;
+		}
 		next unless length $url;
 		my $key_setting = (ref $p->{'keys'} eq 'ARRAY' && ref $p->{'keys'}[0] eq 'ARRAY') ? $p->{'keys'}[0][0] : '';
 		my $key = $key_setting ? $secret->($settings->{ $key_setting }) : '';
+		if ($kind eq 'vercel') {
+			my $row = { available => undef, currency => 'USD', note => 'no key' };
+			if (length $key) {
+				my $tx = eval { $ua->get($url => { Authorization => 'Bearer ' . $key }) };
+				my $d = ($tx && !$tx->error && $tx->res->is_success) ? eval { decode_json($tx->res->body) } : undef;
+				$row = &ai_vercel_balance_row($d, ($tx && $tx->res) ? $tx->res->code : undef);
+			}
+			$money{$id} = $row;
+			next;
+		}
 		my $plan_id;
 		my ($prev) = grep { ($_->{'provider'} // '') eq $id }
 			@{ (ref $cur eq 'HASH' && ref $cur->{'rows'} eq 'ARRAY') ? $cur->{'rows'} : [] };

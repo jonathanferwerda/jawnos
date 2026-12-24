@@ -22,6 +22,7 @@ subs::preload($_) for qw(
 	ai_house_setting setting_grabber settings_grabber ai_custom_endpoints
 	ai_provider_is_custom ai_command_code_balance_url ai_command_code_balance_row
 	ai_command_code_plan ai_command_code_credit_usd ai_credit_currency
+	ai_vercel_balance_url ai_vercel_balance_row
 	ai_currency_rate currency_options currency_amount_base
 	ai_balance_capture backfills setting_house_row_shared
 );
@@ -48,6 +49,10 @@ sub new { bless { calls => [] }, $_[0] }
 sub get {
 	my ($self, $url, $headers) = @_;
 	push @{ $self->{'calls'} }, { url => $url, headers => $headers };
+	if ($url =~ m{^https://ai-gateway\.vercel\.sh/v1/credits$}) {
+		return FakeBalanceTx->new(FakeBalanceRes->new(
+			'{"balance":"4.25","token_pass":{"remaining":"88.00","resets_at":"2027-01-01T00:00:00.000Z"},"total_used":"7.75"}', 200));
+	}
 	if ($url =~ m{/subscriptions$}) {
 		return FakeBalanceTx->new(FakeBalanceRes->new(
 			'{"success":true,"data":{"planId":"individual-goat","status":"active"}}', 200));
@@ -240,12 +245,39 @@ my $refused = subs::ai_command_code_balance_row(undef, 401);
 my $unreadable = subs::ai_command_code_balance_row({}, 200);
 	like($unreadable->{'note'}, qr/could not read/i, 'an unknown document says it could not read');
 
+# ---- Vercel AI Gateway's credits API ----------------------------------------
+is(subs::ai_vercel_balance_url('https://ai-gateway.vercel.sh/v1'),
+	'https://ai-gateway.vercel.sh/v1/credits',
+	'a Vercel AI Gateway endpoint maps to its credits API');
+is(subs::ai_vercel_balance_url('https://ai-gateway.vercel.sh'),
+	'https://ai-gateway.vercel.sh/v1/credits',
+	'with or without the /v1 base path');
+is(subs::ai_vercel_balance_url('https://api.example.com/v1'), '',
+	'another gateway has no balance API');
+my $vrow = subs::ai_vercel_balance_row(
+	{ balance => '4.25', token_pass => { remaining => '88.00' }, total_used => '7.75' }, 200);
+cmp_ok(abs($vrow->{'available'} - 92.25), '<', 1e-9,
+	'AI Gateway credits and Token Pass allowance are one available balance');
+is($vrow->{'currency'}, 'USD', 'the Vercel balance is in USD');
+ok(!defined $vrow->{'note'}, 'a readable balance needs no note');
+my $vbalance_only = subs::ai_vercel_balance_row(
+	{ balance => '5.00', token_pass => { remaining => undef } }, 200);
+cmp_ok(abs($vbalance_only->{'available'} - 5), '<', 1e-9,
+	'a null Token Pass remaining leaves the credit balance');
+my $vzero = subs::ai_vercel_balance_row({ balance => '0', token_pass => { remaining => '0' } }, 200);
+is($vzero->{'available'}, 0, 'a zero balance is still a readable figure');
+my $vrefused = subs::ai_vercel_balance_row(undef, 401);
+like($vrefused->{'note'}, qr/key/i, 'a refused Vercel key names the key');
+is($vrefused->{'currency'}, 'USD', 'and still names dollars');
+my $vunreadable = subs::ai_vercel_balance_row({}, 200);
+like($vunreadable->{'note'}, qr/no balance reported/i, 'an unknown Vercel document says it reported no balance');
+
 {
 	no warnings 'redefine';
 	my ($written, $ua);
 	local *subs::ai_balance_report = sub { return { at => 0, rows => [], history => {} } };
-	local *subs::ai_key_settings = sub { return ('custom_command_code_key') };
-	local *subs::settings_grabber = sub { return { custom_command_code_key => 'fixture-key' } };
+	local *subs::ai_key_settings = sub { return ('custom_command_code_key', 'custom_vercel_key') };
+	local *subs::settings_grabber = sub { return { custom_command_code_key => 'fixture-key', custom_vercel_key => 'vercel-fixture-key' } };
 	local *subs::suds_grabber = sub { return 'suds' };
 	local *subs::note_decrypter = sub { return $_[1] };
 	local *subs::ai_ollama_source_explicit = sub { return 'local' };
@@ -257,6 +289,12 @@ my $unreadable = subs::ai_command_code_balance_row({}, 200);
 			base_url => 'https://api.commandcode.ai/provider/v1',
 			keys => [ [ 'custom_command_code_key', 'API key' ] ],
 			models => [ 'subq-savant-1.5' ],
+		}, {
+			id => 'custom_vercel',
+			label => 'Vercel AI Gateway',
+			base_url => 'https://ai-gateway.vercel.sh/v1',
+			keys => [ [ 'custom_vercel_key', 'API key' ] ],
+			models => [ 'deepseek/deepseek-v4.1-flash' ],
 		} ];
 	};
 	local *subs::ai_provider_registered = sub { return 1 };
@@ -288,6 +326,16 @@ my $unreadable = subs::ai_command_code_balance_row({}, 200);
 		'and the subscription endpoint for the plan');
 	is($ua->{'calls'}[1]{'headers'}{'Authorization'}, 'Bearer fixture-key',
 		'with the same key');
+	my ($vr) = grep { ($_->{'provider'} // '') eq 'custom_vercel' } @{ $doc->{'rows'} || [] };
+	ok($vr, 'the Vercel custom endpoint has a balance row');
+	is($vr->{'currency'}, 'USD', 'in USD');
+	cmp_ok(abs($vr->{'available'} - 92.25), '<', 0.001,
+		'with the credits balance plus Token Pass allowance');
+	ok(!defined $vr->{'note'}, 'and not as no balance API');
+	is($ua->{'calls'}[2]{'url'}, 'https://ai-gateway.vercel.sh/v1/credits',
+		'it asked the Vercel credits endpoint');
+	is($ua->{'calls'}[2]{'headers'}{'Authorization'}, 'Bearer vercel-fixture-key',
+		'with the Vercel endpoint API key');
 }
 
 # ---- peer sync keeps the custom endpoint list and key on the all row --------
