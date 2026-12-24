@@ -498,6 +498,68 @@ static void test_page_surface_binding_and_focus(void) {
 	(void)page;
 }
 
+static void test_page_surface_focus_cycle(void) {
+	jw_wm wm;
+	jw_wm_init(&wm, 1000, 700);
+	jw_window *page = jw_wm_add(&wm, 1, "jawnos", "JawnOS");
+	jw_window *term = jw_wm_add(&wm, 2, "foot", "Terminal");
+	CHECK(jw_wm_set_mapped(&wm, 1, true));
+	CHECK(jw_wm_set_mapped(&wm, 2, true));
+
+	jw_page_window a = {0};
+	snprintf(a.id, sizeof(a.id), "window_a");
+	snprintf(a.app_id, sizeof(a.app_id), "mail");
+	a.desk = 1;
+	a.visible = true;
+	a.stack = 5;
+	CHECK(jw_wm_page_set(&wm, &a));
+	jw_page_window b = a;
+	snprintf(b.id, sizeof(b.id), "window_b");
+	snprintf(b.app_id, sizeof(b.app_id), "notes");
+	b.stack = 6;
+	CHECK(jw_wm_page_set(&wm, &b));
+	jw_page_window unbound = a;
+	snprintf(unbound.id, sizeof(unbound.id), "window_unbound");
+	unbound.stack = 7;
+	CHECK(jw_wm_page_set(&wm, &unbound));
+	jw_page_window hidden = a;
+	snprintf(hidden.id, sizeof(hidden.id), "window_hidden");
+	hidden.stack = 8;
+	hidden.visible = false;
+	CHECK(jw_wm_page_set(&wm, &hidden));
+	CHECK(jw_wm_page_set_surface(&wm, "window_a", true));
+	CHECK(jw_wm_page_set_surface(&wm, "window_b", true));
+	CHECK(jw_wm_page_set_surface(&wm, "window_hidden", true));
+
+	/* The first cycle reaches the highest bound, visible page surface. */
+	CHECK(jw_wm_cycle(&wm, 1));
+	jw_page_window *found = jw_wm_page_find(&wm, "window_b");
+	CHECK(found != NULL && found->focused);
+	CHECK(jw_wm_focused(&wm) == NULL);
+
+	/* Cycling wraps through native windows and page surfaces by stack. */
+	CHECK(jw_wm_cycle(&wm, 1));
+	CHECK(jw_wm_focused(&wm) == page);
+	CHECK(found != NULL && !found->focused);
+	CHECK(jw_wm_cycle(&wm, 1));
+	CHECK(jw_wm_focused(&wm) == term);
+	CHECK(jw_wm_cycle(&wm, 1));
+	jw_page_window *row_a = jw_wm_page_find(&wm, "window_a");
+	CHECK(row_a != NULL && row_a->focused);
+	CHECK(jw_wm_cycle(&wm, -1));
+	CHECK(jw_wm_focused(&wm) == term);
+	CHECK(row_a != NULL && !row_a->focused);
+
+	/* An unbound or hidden page row is never a cycle target. */
+	CHECK(jw_wm_page_focus(&wm, "window_b"));
+	CHECK(jw_wm_cycle(&wm, 1));
+	CHECK(jw_wm_focused(&wm) == page);
+	CHECK(jw_wm_page_find(&wm, "window_unbound") != NULL
+		&& !jw_wm_page_find(&wm, "window_unbound")->focused);
+	CHECK(jw_wm_page_find(&wm, "window_hidden") != NULL
+		&& !jw_wm_page_find(&wm, "window_hidden")->focused);
+}
+
 static size_t find_page_row(const jw_stack_row *rows, size_t count,
 		const char *id) {
 	for (size_t i = 0; i < count; i++) {
@@ -741,6 +803,7 @@ int main(void) {
 	test_page_window_registry_and_stack_rows();
 	test_page_surface_app_id();
 	test_page_surface_binding_and_focus();
+	test_page_surface_focus_cycle();
 	test_page_surface_title_and_occlusion();
 	if (failures > 0) {
 		fprintf(stderr, "wm tests: %d failure(s)\n", failures);

@@ -188,6 +188,10 @@ like($wm_c, qr/^bool jw_wm_page_set_surface\(/m,
 	'and a surface binding flag per row');
 like($wm_c, qr/^bool jw_wm_page_focus\(/m,
 	'and page focus that clears native focus');
+like($wm_c, qr/bound page content surface joins the cycle/,
+	'focus cycling walks bound page surfaces beside native windows');
+like($wm_c, qr/Cycling walks the stack order without raising the choice/,
+	'without moving the cycle order on each step');
 like($main_c, qr/static struct jw_toplevel \*toplevel_by_page\(/,
 	'the compositor finds the toplevel bound to a page window');
 like($main_c, qr/static void toplevel_sync_role\(/, 'and adopts that role from app_id');

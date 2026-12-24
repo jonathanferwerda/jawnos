@@ -323,21 +323,57 @@ size_t jw_wm_stack_order(const jw_wm *wm, jw_window **out, size_t max) {
 	return count;
 }
 
+typedef struct jw_cycle_row {
+	bool page;
+	jw_window *window;
+	jw_page_window *page_window;
+	uint64_t stack;
+} jw_cycle_row;
+
+static void cycle_insert(jw_cycle_row *rows, size_t *count, size_t max,
+		jw_cycle_row row) {
+	if (*count >= max) {
+		return;
+	}
+	size_t pos = *count;
+	while (pos > 0 && rows[pos - 1].stack > row.stack) {
+		rows[pos] = rows[pos - 1];
+		pos--;
+	}
+	rows[pos] = row;
+	(*count)++;
+}
+
 bool jw_wm_cycle(jw_wm *wm, int direction) {
-	jw_window *order[JW_MAX_WINDOWS];
+	jw_cycle_row order[JW_MAX_WINDOWS + JW_MAX_PAGE_WINDOWS];
 	size_t count = 0;
 	for (size_t i = 0; i < wm->count; i++) {
 		jw_window *win = &wm->windows[i];
-		if (visible_on(win, wm->active_desk)) {
-			order[count++] = win;
+		if (!visible_on(win, wm->active_desk)) {
+			continue;
 		}
+		cycle_insert(order, &count,
+			sizeof(order) / sizeof(order[0]),
+			(jw_cycle_row){false, win, NULL, win->stack});
+	}
+	/* A bound page content surface joins the cycle beside the native rows
+	 * in the page's reported stack order. */
+	for (size_t i = 0; i < wm->page_count; i++) {
+		jw_page_window *row = &wm->page_windows[i];
+		if (!row->surface || !jw_wm_page_is_visible(wm, row)) {
+			continue;
+		}
+		cycle_insert(order, &count,
+			sizeof(order) / sizeof(order[0]),
+			(jw_cycle_row){true, NULL, row, row->stack});
 	}
 	if (count == 0) {
 		return false;
 	}
 	size_t focused = count;
 	for (size_t i = 0; i < count; i++) {
-		if (order[i]->focused) {
+		if ((order[i].page && order[i].page_window->focused)
+				|| (!order[i].page && order[i].window->focused)) {
 			focused = i;
 			break;
 		}
@@ -350,7 +386,19 @@ bool jw_wm_cycle(jw_wm *wm, int direction) {
 	} else {
 		next = (focused + count - 1) % count;
 	}
-	focus_window(wm, order[next]);
+	for (size_t i = 0; i < wm->count; i++) {
+		wm->windows[i].focused = false;
+	}
+	for (size_t i = 0; i < wm->page_count; i++) {
+		wm->page_windows[i].focused = false;
+	}
+	if (order[next].page) {
+		order[next].page_window->focused = true;
+	} else {
+		/* Cycling walks the stack order without raising the choice, so the
+		 * next cycle resumes from the same place. */
+		order[next].window->focused = true;
+	}
 	return true;
 }
 
