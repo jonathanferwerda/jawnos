@@ -2,7 +2,8 @@
 //!
 //! The parser covers the subset the house pages use first: elements and
 //! attributes, comments and doctype, void and self-closing tags, raw `<style>`
-//! and `<script>` text, basic character references, and tolerant nesting. It
+//! and `<script>` text, RCDATA `<textarea>`/`<title>` text (entities decoded,
+//! tags kept literal), basic character references, and tolerant nesting. It
 //! does not implement the full HTML5 tree-construction algorithm or scripting;
 //! those are later `jawn-web` slices.
 
@@ -132,14 +133,20 @@ pub fn parse(html: &str) -> Document {
         if name.is_empty() {
             continue;
         }
-        if (name == "style" || name == "script") && !self_closing {
-            let closing = format!("</{}", name);
-            if let Some(relative_close) = find_case_insensitive(&html[index..], &closing) {
-                let raw_text = &html[index..index + relative_close];
-                let mut element = Element::new(&name);
-                element.attrs = attrs;
-                if !raw_text.is_empty() {
-                    element.children.push(Node::Text(raw_text.to_string()));
+        let raw_text_tag = name == "style" || name == "script";
+        let rcdata_tag = name == "textarea" || name == "title";
+        if (raw_text_tag || rcdata_tag) && !self_closing {
+            let mut element = Element::new(&name);
+            element.attrs = attrs;
+            if let Some(relative_close) = find_closing_tag(&html[index..], &name) {
+                let raw = &html[index..index + relative_close];
+                if !raw.is_empty() {
+                    let text = if rcdata_tag {
+                        decode_entities(raw)
+                    } else {
+                        raw.to_string()
+                    };
+                    element.children.push(Node::Text(text));
                 }
                 stack.last_mut().unwrap().children.push(Node::Element(element));
                 let after = index + relative_close;
@@ -148,12 +155,14 @@ pub fn parse(html: &str) -> Document {
                     .map(|p| after + p + 1)
                     .unwrap_or(html.len());
             } else {
-                let mut element = Element::new(&name);
-                element.attrs = attrs;
                 if index < html.len() {
-                    element
-                        .children
-                        .push(Node::Text(html[index..].to_string()));
+                    let raw = &html[index..];
+                    let text = if rcdata_tag {
+                        decode_entities(raw)
+                    } else {
+                        raw.to_string()
+                    };
+                    element.children.push(Node::Text(text));
                 }
                 stack.last_mut().unwrap().children.push(Node::Element(element));
                 index = html.len();
@@ -332,6 +341,33 @@ fn parse_tag(raw: &str, self_closing: bool) -> (String, Vec<(String, String)>) {
     (name, attrs)
 }
 
+/// Find a closing `</name` tag at a tag boundary (followed by whitespace, `>`
+/// or `/`), case-insensitively. A prefix such as `</stylex>` is not a close.
+fn find_closing_tag(haystack: &str, name: &str) -> Option<usize> {
+    let bytes = haystack.as_bytes();
+    let needle = format!("</{}", name.to_ascii_lowercase());
+    let needle = needle.as_bytes();
+    if needle.is_empty() || bytes.len() < needle.len() {
+        return None;
+    }
+    let mut index = 0;
+    while index + needle.len() <= bytes.len() {
+        if bytes[index..index + needle.len()].eq_ignore_ascii_case(needle) {
+            let after = index + needle.len();
+            let boundary = after == bytes.len()
+                || bytes[after].is_ascii_whitespace()
+                || bytes[after] == b'>'
+                || bytes[after] == b'/';
+            if boundary {
+                return Some(index);
+            }
+        }
+        index += 1;
+    }
+    None
+}
+
+#[allow(dead_code)]
 fn find_case_insensitive(haystack: &str, needle: &str) -> Option<usize> {
     let hay = haystack.as_bytes();
     let pin = needle.as_bytes();
@@ -416,5 +452,36 @@ mod tests {
     #[test]
     fn decodes_numeric_entities_and_unknown_ones() {
         assert_eq!(decode_entities("&#65;&#x41;&bogus;"), "AA&bogus;");
+    }
+
+    #[test]
+    fn textarea_and_title_are_rcdata_and_decode_entities() {
+        let document = parse(
+            "<div><textarea name=\"t\"><b>x</b> &amp;</textarea>\
+             <title>A &amp; B</title>\
+             <script>if (a < b) x = \"&amp;\";</script></div>",
+        );
+        let div = element(&document.children[0]);
+        let textarea = element(&div.children[0]);
+        assert_eq!(textarea.tag, "textarea");
+        assert_eq!(textarea.children.len(), 1);
+        match &textarea.children[0] {
+            Node::Text(text) => assert_eq!(text, "<b>x</b> &"),
+            other => panic!("expected text, got {other:?}"),
+        }
+        assert_eq!(element(&div.children[1]).text_content(), "A & B");
+        assert_eq!(
+            element(&div.children[2]).text_content(),
+            "if (a < b) x = \"&amp;\";"
+        );
+    }
+
+    #[test]
+    fn raw_text_closes_only_on_a_tag_boundary() {
+        let document = parse("<style>a</stylex>b</style><textarea>one</textareaX>two</textarea>");
+        let style = element(&document.children[0]);
+        assert_eq!(style.text_content(), "a</stylex>b");
+        let textarea = element(&document.children[1]);
+        assert_eq!(textarea.text_content(), "one</textareaX>two");
     }
 }

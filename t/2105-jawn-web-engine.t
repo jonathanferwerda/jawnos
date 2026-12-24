@@ -185,6 +185,8 @@ like(read_file("$crate/src/dom_bindings.rs"), qr/__jawn_dom_set_value/,
 	'DOM bindings expose form state values');
 like(read_file("$crate/src/dom_bindings.rs"), qr/fn form_state_and_focus_host_functions_update_the_dom/,
 	'and focus is bound with a test');
+like(read_file("$crate/src/html.rs"), qr/fn textarea_and_title_are_rcdata_and_decode_entities/,
+	'textarea and title parse as RCDATA with a test');
 like(read_file("$crate/src/lib.rs"), qr/pub fn pump_async/,
 	'the page has an async host-loop pump');
 like(read_file("$crate/src/cache.rs"), qr/pub fn save_to_path/,
@@ -252,6 +254,8 @@ like($doc, qr/A5 WebSocket Origin and cookies landed 2026-12-23/,
 	'and records the WebSocket Origin/cookie slice');
 like($doc, qr/A2 JS form state and focus bindings landed 2026-12-23/,
 	'and records the JS form state/focus bindings');
+like($doc, qr/HTML RCDATA parsing landed 2026-12-23/,
+	'and records the HTML RCDATA slice');
 like(read_file("$root/docs/webengine-interface.md"), qr/JawnOS's own `jawn-web`/,
 	'the capability record names the own engine');
 unlike(read_file("$root/docs/webengine-interface.md"),
@@ -325,6 +329,9 @@ like(read_file("$root/docs/engine-a-compatibility.md"),
 like(read_file("$root/docs/engine-a-compatibility.md"),
 	qr/A2 JS form state and focus bindings landed 2026-12-23/,
 	'and records the JS form state/focus bindings');
+like(read_file("$root/docs/engine-a-compatibility.md"),
+	qr/HTML RCDATA parsing landed 2026-12-23/,
+	'and records the HTML RCDATA slice');
 
 my $cargo = $ENV{'CARGO'} || '';
 if (!length $cargo) {

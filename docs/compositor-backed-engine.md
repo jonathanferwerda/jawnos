@@ -509,6 +509,12 @@ channel) remain.
   `Page::scene`, `Page::frame`, `render_html` and `examples/render.rs` (PPM)
   are the first API. Tests: `t/2105-jawn-web-engine.t` and the crate's unit
   tests. No VM backend, networking, images or forms yet.
+- **HTML RCDATA parsing landed 2026-12-23:** `src/html.rs` treats `<textarea>`
+  and `<title>` as RCDATA (tags stay literal text, entities decode) and closes
+  raw `<style>`/`<script>` and RCDATA elements only on a real closing tag
+  boundary (`</stylex>` does not close a style). Tests: the crate's
+  `textarea_and_title_are_rcdata_and_decode_entities` and
+  `raw_text_closes_only_on_a_tag_boundary`, plus `t/2105-jawn-web-engine.t`.
 - **Runtime seam landed 2026-12-23:** `engine/crates/jawn-web/src/runtime.rs`
   defines the object-safe `JsRuntime` trait (`eval`, `define_host_function`,
   `call_global`, `drain_jobs`), `JsValue`/`JsError`/`HostFunction` and the

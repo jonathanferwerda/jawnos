@@ -120,6 +120,9 @@ is green; their builds are comparisons, not the base.
    member depending only on `jawn-ui`: `src/html.rs` (tokenizer/tree builder),
    `src/css.rs` (rules/selectors/specificity/declarations), `src/style.rs`
    (UA defaults, cascade, inline style, inheritance, colours/lengths),
+   **HTML RCDATA parsing landed 2026-12-23:** `src/html.rs` parses `<textarea>`
+   and `<title>` as RCDATA (literal tags, decoded entities) and closes raw/RCDATA
+   elements only on a real tag boundary.
    `src/layout.rs` (block/inline layout, wrapping, alignment, painting into the
    retained scene), `examples/render.rs` (PPM), and the staged `jawn-web` host
    (`src/bin/jawn_web.rs`: `render` to PPM or `host` in a Wayland toplevel,
