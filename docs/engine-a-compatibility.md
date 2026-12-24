@@ -541,6 +541,10 @@ is green; their builds are comparisons, not the base.
    **A5 WebAuthn navigator.credentials shim landed 2026-12-23:**
    `NAVIGATOR_CREDENTIALS_SHIM_JS` installs `navigator.credentials.create/get`,
    `PublicKeyCredential` and the response shape over `jawnosWebAuthn`.
+   **A6 site isolation and permission broker landed 2026-12-23:** `src/process.rs`
+   adds site/profile isolation, sandbox profiles and bounded crash restarts;
+   `src/permissions.rs` adds the permission policy presets and per-origin
+   decision broker. OS process spawn/IPC and platform dialogs remain.
    **A7 media element core landed 2026-12-23:** `src/media.rs` models audio/
    video playback state and events with `MediaHub` host functions
    (`jawnosMedia`).

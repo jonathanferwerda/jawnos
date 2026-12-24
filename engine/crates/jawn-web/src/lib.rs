@@ -43,6 +43,8 @@ mod media;
 mod modules;
 mod net;
 mod policy;
+mod permissions;
+mod process;
 mod rejections;
 mod route_bridge;
 mod routes;
@@ -121,6 +123,14 @@ pub use routes::{
     RouteSpec, ROUTES,
 };
 pub use policy::{PagePolicy, PageTrust, ScriptPolicy};
+pub use permissions::{
+    Permission, PermissionBroker, PermissionDecision, PermissionError, PermissionPolicy,
+    PermissionRequest,
+};
+pub use process::{
+    ProcessError, ProcessId, ProcessPolicy, ProcessSpec, ProcessState, ProcessSupervisor,
+    ProcessTable, SandboxProfile, SiteKey,
+};
 pub use rejections::{
     install_host_functions as install_rejection_host_functions, Rejection, RejectionLog,
     MAX_REJECTION_ENTRIES, MAX_REJECTION_REASON_BYTES, MICROTASK_SHIM_JS,

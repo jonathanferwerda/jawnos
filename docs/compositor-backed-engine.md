@@ -1719,6 +1719,16 @@ channel) remain.
   `list` lookup), evaluated in the same shim step; `Page` wiring stays one
   eval. Tests: `navigator_credentials_shim_maps_create_get_and_platform_availability`
   and `t/2105-jawn-web-engine.t`.
+- **A6 site isolation and permission broker landed 2026-12-23:** `src/process.rs`
+  adds `SiteKey`/`ProcessTable`/`ProcessPolicy` (origin+profile isolation, shared
+  mode, process cap), `SandboxProfile` (untrusted network-only/no bridge,
+  first-party bridge) and `ProcessSupervisor` (bounded crash restarts and
+  termination); `src/permissions.rs` adds `Permission`/`PermissionDecision`/
+  `PermissionPolicy` (untrusted deny-by-default with WebAuthn allowed and
+  gesture-gated prompts; first-party house actions) and `PermissionBroker`
+  (stored per-origin decisions, request log, forget/clear). OS content-process
+  spawn/IPC and platform permission dialogs remain. Tests: the crate's
+  `process`/`permissions` tests and `t/2105-jawn-web-engine.t`.
 - **A7 media element core landed 2026-12-23:** `src/media.rs` adds
   `MediaElement` (`<audio>`/`<video>` state: `load`/`play`/`pause`/`seek`/
   `advance`/volume/mute/playback-rate, media events) and `MediaHub` with

@@ -1,4 +1,4 @@
-# tests-for: engine/Cargo.toml engine/Cargo.lock engine/crates/jawn-web/ engine/crates/jawn-web/src/runtime.rs engine/crates/jawn-web/src/policy.rs engine/crates/jawn-web/src/rejections.rs engine/crates/jawn-web/src/scripts.rs engine/crates/jawn-web/src/modules.rs engine/crates/jawn-web/src/timers.rs engine/crates/jawn-web/src/spidermonkey.rs engine/crates/jawn-web/src/storage.rs engine/crates/jawn-web/src/net.rs engine/crates/jawn-web/src/websocket.rs engine/crates/jawn-web/src/xhr.rs engine/crates/jawn-web/src/cache.rs engine/crates/jawn-web/build.rs engine/crates/jawn-web/c/spidermonkey_shim.cpp docs/compositor-backed-engine.md docs/webengine-interface.md docs/engine-a-compatibility.md
+# tests-for: engine/Cargo.toml engine/Cargo.lock engine/crates/jawn-web/ engine/crates/jawn-web/src/runtime.rs engine/crates/jawn-web/src/policy.rs engine/crates/jawn-web/src/rejections.rs engine/crates/jawn-web/src/scripts.rs engine/crates/jawn-web/src/modules.rs engine/crates/jawn-web/src/timers.rs engine/crates/jawn-web/src/process.rs engine/crates/jawn-web/src/permissions.rs engine/crates/jawn-web/src/spidermonkey.rs engine/crates/jawn-web/src/storage.rs engine/crates/jawn-web/src/net.rs engine/crates/jawn-web/src/websocket.rs engine/crates/jawn-web/src/xhr.rs engine/crates/jawn-web/src/cache.rs engine/crates/jawn-web/build.rs engine/crates/jawn-web/c/spidermonkey_shim.cpp docs/compositor-backed-engine.md docs/webengine-interface.md docs/engine-a-compatibility.md
 # covers:    A is JawnOS's own jawn-web engine: the first slice parses HTML and
 #            CSS, resolves a small cascade, lays out blocks and inline text and
 #            paints through the jawn-ui scene; the docs no longer reject building
@@ -305,6 +305,12 @@ like(read_file("$crate/src/storage.rs"), qr/pub struct StoragePolicy/,
 	'and storage policy');
 like(read_file("$crate/src/css.rs"), qr/HOUSE_STYLESHEET/,
 	'the house user stylesheet is present');
+like(read_file("$crate/src/process.rs"), qr/pub struct ProcessTable/,
+	'the content-process isolation model is present');
+like(read_file("$crate/src/process.rs"), qr/pub struct ProcessSupervisor/,
+	'with crash restart supervision');
+like(read_file("$crate/src/permissions.rs"), qr/pub struct PermissionBroker/,
+	'the permission broker is present');
 like(read_file("$crate/src/rejections.rs"), qr/pub struct RejectionLog/,
 	'the unhandled-rejection log is present');
 like(read_file("$crate/src/modules.rs"), qr/pub fn transform_module/,
@@ -398,6 +404,11 @@ like($doc, qr/A5 WebAuthn core landed 2026-12-23/,
 	'and records the WebAuthn core slice');
 like($doc, qr/A5 WebAuthn navigator.credentials shim landed 2026-12-23/,
 	'and records the navigator.credentials shim');
+like($doc, qr/A6 site isolation and permission broker landed 2026-12-23/,
+	'and records the process isolation and permission broker');
+like(read_file("$root/docs/engine-a-compatibility.md"),
+	qr/A6 site isolation and permission broker landed 2026-12-23/,
+	'and the acceptance plan records process isolation and permissions');
 like($doc, qr/A7 media element core landed 2026-12-23/,
 	'and records the media element core slice');
 like($doc, qr/A7 WebAudio graph core landed 2026-12-23/,
@@ -739,7 +750,7 @@ if (!length $cargo) {
 }
 
 SKIP: {
-	skip 'no cargo toolchain on this machine', 174 unless length $cargo;
+	skip 'no cargo toolchain on this machine', 181 unless length $cargo;
 
 	my $target = tempdir(CLEANUP => 1);
 	local $ENV{'CARGO_TARGET_DIR'} = $target;
@@ -1090,6 +1101,20 @@ SKIP: {
 		'the RTC capture test ran');
 	like($out, qr/rtc_host_functions_cross_the_runtime_seam/,
 		'the RTC host-function test ran');
+	like($out, qr/isolation_reuses_same_site_and_separates_origins_and_profiles/,
+		'the site isolation test ran');
+	like($out, qr/isolation_can_share_processes_and_enforces_the_process_limit/,
+		'the shared-process/limit test ran');
+	like($out, qr/sandbox_profiles_encode_the_house_floor/,
+		'the sandbox profile test ran');
+	like($out, qr/supervisor_restarts_a_crashed_process_a_bounded_number_of_times/,
+		'the crash restart supervision test ran');
+	like($out, qr/untrusted_policy_denies_by_default_and_prompts_need_a_gesture/,
+		'the untrusted permission policy test ran');
+	like($out, qr/first_party_policy_allows_house_actions_and_gates_stored_decisions/,
+		'the first-party permission broker test ran');
+	like($out, qr/permission_names_parse_for_host_and_ui_records/,
+		'the permission name parsing test ran');
 }
 
 SKIP: {
