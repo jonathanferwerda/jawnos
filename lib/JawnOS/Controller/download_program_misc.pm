@@ -65,6 +65,15 @@ our ($APP, $ws_live_window, $encoder, $decoder, $tuuid, $thread_uuid, $universal
 # GET /download_program
 sub action_14674 {
 	my $c = shift;
+	# A full archive of the running tree is an owner backup, not a visitor or
+	# public download. The tier gate only maps /manager paths, so this top-level
+	# route checks the owner rung itself; the per-session one-shot below is a
+	# repeat-click limiter, not an access control (it defaults to allow and a
+	# fresh cookie gets another one).
+	unless (($c->session('authentication') || '') eq 'approved'
+		&& ($c->session('privilege') || '') eq 'citizen') {
+		return $c->render(status => 403, text => 'denied');
+	}
 	unless ($c->session('downloading_program')) {
 		my $download_count = &subs::setting_grabber({ app => '__president', setting => 'download_count' }) || 0;
 		my $zipper = `zip -x ./server/* ./config.json ./.git* ./public/images/jonathans/* ./database/* -r - ./ | cat`;

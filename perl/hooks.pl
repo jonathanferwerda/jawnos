@@ -155,6 +155,7 @@ Manager::app->hook(before_dispatch => sub {
 		/manager/say_it
 		/manager/budget /manager/qrcode_generator
 		/manager/volume_control /manager/torch
+		/mail/homepage_form
 	);
 	my $csrf_method = $c->req->method // '';
 	my $csrf_path = $c->req->url->path->to_string;

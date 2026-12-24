@@ -83,6 +83,17 @@ sub action_45946 {
 	my $local_door = $c->tx->remote_address eq $c->tx->local_address;
 	my $known_neighbour = $signatorial && &subs::db_select('remote_machines', undef, { signatorial => $signatorial })->hashes->[0];
 	my $approved = ($c->session('authentication') || '') eq 'approved';
+	# A visitor ticket speaks mail over the scoped websocket rail, never this mesh/local
+	# HTTP hand-over. Loopback address equality is not a proof behind a tunnel proxy (the
+	# CSRF gate dropped the same carve-out), so a low-privilege browser session is not the
+	# local machine even when the TCP peer is 127.0.0.1: refuse before local_door admits an
+	# unsigned guest insert/relay. Session-less local processes and signed peers carry no
+	# browser session, so they do not enter this block.
+	if ($approved && !&subs::privilege_is_house($c->session('privilege'))) {
+		$log->info('mail hand-over refused: visitor session uses the websocket rail');
+		$c->render(json => { ok => 0, error => 'visitor uses the websocket rail' });
+		return;
+	}
 	# A hand-over that names a neighbour must be signed by that neighbour's pinned
 	# key: a signatorial is a name, and a name alone once let anyone insert a
 	# letter into this mailbox. A signed peer is then held to its lease: a reply
@@ -97,7 +108,9 @@ sub action_45946 {
 			return;
 		}
 	}
-	unless ($local_door || $signed_peer || ($approved && !$known_neighbour)) {
+	# A visitor ticket speaks mail only over the scoped websocket rail; this mesh/house hand-over
+	# door is for house sessions, signed peers and loopback, not an approved guest.
+	unless ($local_door || $signed_peer || ($approved && !$known_neighbour && &subs::privilege_is_house($c->session('privilege')))) {
 		$log->info('mail hand-over refused from ' . $c->tx->remote_address . ' signatorial=' . ($signatorial || 'none'));
 		$c->render(json => { ok => 0, error => 'unknown neighbour' });
 		return;

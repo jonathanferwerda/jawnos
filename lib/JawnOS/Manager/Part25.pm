@@ -62,6 +62,11 @@ sub mail_checker($c) {
 	my ($db,$database,$sql) = &subs::database_grabber();
 	my $incoming_data = eval { return decode_json $c->param('incoming_data') } || {};
 	my $pre_settings = $incoming_data->{'settings'} || [];
+	# The incoming settings sync is a house/app client write. A visitor ticket reaches this
+	# shared checker through the top-level /mail/homepage_form rail, but guests must not
+	# change mail settings (the dedicated POST endpoints require the citizen rung); house
+	# callers are resident/citizen, so pushed settings from anyone else are ignored.
+	$pre_settings = [] unless &subs::privilege_is_house($c->session('privilege'));
 	foreach my $ps ( @{$pre_settings} ) {
 		$log->info('setting ' . $ps->{'setting'} . ' to ' . $ps->{'value'} );
 		&subs::setting_setter({ app => 'mail', setting => $ps->{'setting'}, value => $ps->{'value'} });
