@@ -691,6 +691,11 @@ require JawnOS::Domain::UiClothesline;
 require JawnOS::Domain::UiNotifications;
 require JawnOS::Domain::UiPeople;
 require JawnOS::Domain::UiTasks;
+require JawnOS::Domain::UiStage;
+require JawnOS::Domain::UiHelp;
+require JawnOS::Domain::UiGames;
+require JawnOS::Domain::UiPhone;
+require JawnOS::Domain::UiSearch;
 
 ui_protocol_register(
 	app => 'clock',

@@ -417,4 +417,14 @@ $DOMAIN_MODULE{$_} = 'JawnOS::Domain::UiNotifications' for qw(_ui_protocol_notif
 $DOMAIN_MODULE{$_} = 'JawnOS::Domain::UiPeople' for qw(_ui_protocol_people_view _ui_protocol_people_clean _ui_protocol_people_alias_key _ui_protocol_people_source _ui_protocol_people_line _ui_protocol_people_screen _ui_protocol_people_scroll _ui_protocol_people_action);
 # UiTasks: the Tasks app's protocol screen.
 $DOMAIN_MODULE{$_} = 'JawnOS::Domain::UiTasks' for qw(_ui_protocol_tasks_view _ui_protocol_tasks_clean _ui_protocol_tasks_source _ui_protocol_tasks_line _ui_protocol_tasks_screen _ui_protocol_tasks_scroll _ui_protocol_tasks_action);
+# UiStage: the Stage app's protocol screen.
+$DOMAIN_MODULE{$_} = 'JawnOS::Domain::UiStage' for qw(_ui_protocol_stage_view _ui_protocol_stage_clean _ui_protocol_stage_label _ui_protocol_stage_source _ui_protocol_stage_line _ui_protocol_stage_screen _ui_protocol_stage_scroll _ui_protocol_stage_action);
+# UiHelp: the Help app's protocol screen.
+$DOMAIN_MODULE{$_} = 'JawnOS::Domain::UiHelp' for qw(_ui_protocol_help_view _ui_protocol_help_clean _ui_protocol_help_label _ui_protocol_help_source _ui_protocol_help_screen _ui_protocol_help_scroll _ui_protocol_help_cycle_category _ui_protocol_help_action);
+# UiGames: the Games app's protocol screen.
+$DOMAIN_MODULE{$_} = 'JawnOS::Domain::UiGames' for qw(_ui_protocol_games_view _ui_protocol_games_clean _ui_protocol_games_library _ui_protocol_games_source _ui_protocol_games_line _ui_protocol_games_screen _ui_protocol_games_scroll _ui_protocol_games_action);
+# UiPhone: the Phone app's protocol screen.
+$DOMAIN_MODULE{$_} = 'JawnOS::Domain::UiPhone' for qw(_ui_protocol_phone_view _ui_protocol_phone_clean _ui_protocol_phone_label _ui_protocol_phone_ago _ui_protocol_phone_source _ui_protocol_phone_line _ui_protocol_phone_screen _ui_protocol_phone_scroll _ui_protocol_phone_action);
+# UiSearch: the Search app's protocol screen.
+$DOMAIN_MODULE{$_} = 'JawnOS::Domain::UiSearch' for qw(_ui_protocol_search_view _ui_protocol_search_clean _ui_protocol_search_source _ui_protocol_search_run _ui_protocol_search_clear _ui_protocol_search_screen _ui_protocol_search_scroll _ui_protocol_search_action);
 1;

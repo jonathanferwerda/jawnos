@@ -1342,6 +1342,19 @@ channel) remain.
   and lists each task with its open, done or expired state (`tasks.refresh`). All five
   register through `UiProtocol` and map in `Domain/Loader.pm`. Tests:
   `t/2111-engine-ui-apps.t`.
+- **A1 Stage, Help, Games, Phone and Search protocol screens landed 2026-12-24:**
+  five more protocol screens join the app ports. `lib/JawnOS/Domain/UiStage.pm`
+  reads the stored Stage scene catalogue and device registry and lists each scene
+  with its room and mode (`stage.refresh`). `UiHelp.pm` reads `help::catalogue()`
+  and lists topics by category, cycling the category filter (`help.category`,
+  `help.refresh`). `UiGames.pm` reads `game_library()` through a cache keyed by
+  `game_revision()` and lists each game with its system (`games.refresh`).
+  `UiPhone.pm` reads recent phone appointments through
+  `Manager::_phone_recent_calls()` and lists each call with its number, type,
+  duration and relative time (`phone.refresh`). `UiSearch.pm` keeps a typed term
+  and calls `Manager::search_app_matches()` on Enter or Search to list matching
+  apps (`search.go`, `search.clear`). All five register through `UiProtocol` and
+  map in `Domain/Loader.pm`. Tests: `t/2111-engine-ui-apps.t`.
 - **A3 floats and clear landed 2026-12-23:** `src/style.rs` parses `float`
   (left/right/none) and `clear` (left/right/both/none); `src/layout.rs` adds a
   `FloatContext` that places shrink-to-fit floats at the container edge

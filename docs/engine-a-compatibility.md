@@ -636,7 +636,9 @@ is green; their builds are comparisons, not the base.
    `UiVacation.pm`, `UiClimate.pm`, `UiNetwork.pm`); Packages, Clothesline,
    Notifications, People and Tasks are ported to protocol screens
    (`UiPackages.pm`, `UiClothesline.pm`, `UiNotifications.pm`, `UiPeople.pm`,
-   `UiTasks.pm`); see
+   `UiTasks.pm`); Stage, Help, Games, Phone and Search are ported to protocol
+   screens (`UiStage.pm`, `UiHelp.pm`, `UiGames.pm`, `UiPhone.pm`,
+   `UiSearch.pm`); see
    `docs/compositor-backed-engine.md` slice 4);
    hardening the SpiderMonkey backend (V8 optional;
    `jawnjs` long-term, locked 2026-12-23); the remaining A4 items

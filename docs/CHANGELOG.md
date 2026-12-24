@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-24
 
+- v0.1.7212 - engine: jawn-web A1 Stage, Help, Games, Phone and Search protocol screens
 - v0.1.7211 - engine: jawn-web five slices (jawnjs arrows/destructuring/spread, canvas image data, strokeText/ellipse)
 - v0.1.7210 - transaction: debounce autocomplete and filter private apps from suggestions
 - v0.1.7209 - budget: split a lumped e-transfer service charge in reconcile

@@ -1,8 +1,9 @@
-# tests-for: lib/JawnOS/Domain/UiMusic.pm lib/JawnOS/Domain/UiWeather.pm lib/JawnOS/Domain/UiStore.pm lib/JawnOS/Domain/UiActivity.pm lib/JawnOS/Domain/UiNotes.pm lib/JawnOS/Domain/UiEngines.pm lib/JawnOS/Domain/UiPower.pm lib/JawnOS/Domain/UiVacation.pm lib/JawnOS/Domain/UiClimate.pm lib/JawnOS/Domain/UiNetwork.pm lib/JawnOS/Domain/UiPackages.pm lib/JawnOS/Domain/UiClothesline.pm lib/JawnOS/Domain/UiNotifications.pm lib/JawnOS/Domain/UiPeople.pm lib/JawnOS/Domain/UiTasks.pm lib/JawnOS/Domain/UiProtocol.pm lib/JawnOS/Domain/Loader.pm docs/compositor-backed-engine.md docs/engine-a-compatibility.md
+# tests-for: lib/JawnOS/Domain/UiMusic.pm lib/JawnOS/Domain/UiWeather.pm lib/JawnOS/Domain/UiStore.pm lib/JawnOS/Domain/UiActivity.pm lib/JawnOS/Domain/UiNotes.pm lib/JawnOS/Domain/UiEngines.pm lib/JawnOS/Domain/UiPower.pm lib/JawnOS/Domain/UiVacation.pm lib/JawnOS/Domain/UiClimate.pm lib/JawnOS/Domain/UiNetwork.pm lib/JawnOS/Domain/UiPackages.pm lib/JawnOS/Domain/UiClothesline.pm lib/JawnOS/Domain/UiNotifications.pm lib/JawnOS/Domain/UiPeople.pm lib/JawnOS/Domain/UiTasks.pm lib/JawnOS/Domain/UiStage.pm lib/JawnOS/Domain/UiHelp.pm lib/JawnOS/Domain/UiGames.pm lib/JawnOS/Domain/UiPhone.pm lib/JawnOS/Domain/UiSearch.pm lib/JawnOS/Domain/UiProtocol.pm lib/JawnOS/Domain/Loader.pm docs/compositor-backed-engine.md docs/engine-a-compatibility.md
 # covers:    the first real Manager app ports to protocol screens: Music,
 #            Weather, Store, Activity and Notes read their live state, build
 #            their screens and dispatch their actions, and so do Packages,
-#            Clothesline, Notifications, People and Tasks.
+#            Clothesline, Notifications, People and Tasks, then Stage, Help,
+#            Games, Phone and Search.
 
 use strict;
 use warnings;
@@ -33,6 +34,11 @@ my $clothesline = read_file("$root/lib/JawnOS/Domain/UiClothesline.pm");
 my $notifications = read_file("$root/lib/JawnOS/Domain/UiNotifications.pm");
 my $people = read_file("$root/lib/JawnOS/Domain/UiPeople.pm");
 my $tasks = read_file("$root/lib/JawnOS/Domain/UiTasks.pm");
+my $stage = read_file("$root/lib/JawnOS/Domain/UiStage.pm");
+my $help = read_file("$root/lib/JawnOS/Domain/UiHelp.pm");
+my $games = read_file("$root/lib/JawnOS/Domain/UiGames.pm");
+my $phone = read_file("$root/lib/JawnOS/Domain/UiPhone.pm");
+my $search = read_file("$root/lib/JawnOS/Domain/UiSearch.pm");
 my $loader = read_file("$root/lib/JawnOS/Domain/Loader.pm");
 my $design = read_file("$root/docs/compositor-backed-engine.md");
 my $matrix = read_file("$root/docs/engine-a-compatibility.md");
@@ -53,6 +59,11 @@ like($protocol, qr/require JawnOS::Domain::UiClothesline/, 'and the Clothesline 
 like($protocol, qr/require JawnOS::Domain::UiNotifications/, 'and the Notifications screen');
 like($protocol, qr/require JawnOS::Domain::UiPeople/, 'and the People screen');
 like($protocol, qr/require JawnOS::Domain::UiTasks/, 'and the Tasks screen');
+like($protocol, qr/require JawnOS::Domain::UiStage/, 'and the Stage screen');
+like($protocol, qr/require JawnOS::Domain::UiHelp/, 'and the Help screen');
+like($protocol, qr/require JawnOS::Domain::UiGames/, 'and the Games screen');
+like($protocol, qr/require JawnOS::Domain::UiPhone/, 'and the Phone screen');
+like($protocol, qr/require JawnOS::Domain::UiSearch/, 'and the Search screen');
 like($music, qr/app => 'music'/, 'Music registers its protocol screen');
 like($weather, qr/app => 'weather'/, 'Weather registers its protocol screen');
 like($store, qr/app => 'store'/, 'Store registers its protocol screen');
@@ -68,6 +79,11 @@ like($clothesline, qr/app => 'clothesline'/, 'Clothesline registers its protocol
 like($notifications, qr/app => 'notifications'/, 'Notifications registers its protocol screen');
 like($people, qr/app => 'people'/, 'People registers its protocol screen');
 like($tasks, qr/app => 'tasks'/, 'Tasks registers its protocol screen');
+like($stage, qr/app => 'stage'/, 'Stage registers its protocol screen');
+like($help, qr/app => 'help'/, 'Help registers its protocol screen');
+like($games, qr/app => 'games'/, 'Games registers its protocol screen');
+like($phone, qr/app => 'phone'/, 'Phone registers its protocol screen');
+like($search, qr/app => 'search'/, 'Search registers its protocol screen');
 like($loader, qr/JawnOS::Domain::UiMusic/, 'the loader maps the Music helpers');
 like($loader, qr/JawnOS::Domain::UiWeather/, 'the loader maps the Weather helpers');
 like($loader, qr/JawnOS::Domain::UiStore/, 'the loader maps the Store helpers');
@@ -83,6 +99,11 @@ like($loader, qr/JawnOS::Domain::UiClothesline/, 'the loader maps the Clotheslin
 like($loader, qr/JawnOS::Domain::UiNotifications/, 'the loader maps the Notifications helpers');
 like($loader, qr/JawnOS::Domain::UiPeople/, 'the loader maps the People helpers');
 like($loader, qr/JawnOS::Domain::UiTasks/, 'the loader maps the Tasks helpers');
+like($loader, qr/JawnOS::Domain::UiStage/, 'the loader maps the Stage helpers');
+like($loader, qr/JawnOS::Domain::UiHelp/, 'the loader maps the Help helpers');
+like($loader, qr/JawnOS::Domain::UiGames/, 'the loader maps the Games helpers');
+like($loader, qr/JawnOS::Domain::UiPhone/, 'the loader maps the Phone helpers');
+like($loader, qr/JawnOS::Domain::UiSearch/, 'the loader maps the Search helpers');
 
 ok(subs::ui_protocol_known('music'), 'Music is a known protocol screen');
 ok(subs::ui_protocol_known('weather'), 'Weather is a known protocol screen');
@@ -99,6 +120,11 @@ ok(subs::ui_protocol_known('clothesline'), 'Clothesline is a known protocol scre
 ok(subs::ui_protocol_known('notifications'), 'Notifications is a known protocol screen');
 ok(subs::ui_protocol_known('people'), 'People is a known protocol screen');
 ok(subs::ui_protocol_known('tasks'), 'Tasks is a known protocol screen');
+ok(subs::ui_protocol_known('stage'), 'Stage is a known protocol screen');
+ok(subs::ui_protocol_known('help'), 'Help is a known protocol screen');
+ok(subs::ui_protocol_known('games'), 'Games is a known protocol screen');
+ok(subs::ui_protocol_known('phone'), 'Phone is a known protocol screen');
+ok(subs::ui_protocol_known('search'), 'Search is a known protocol screen');
 ok(!subs::ui_protocol_local('music'), 'Music reads the live Manager state');
 ok(!subs::ui_protocol_local('weather'), 'Weather reads the live Manager state');
 ok(!subs::ui_protocol_local('store'), 'Store reads the live Manager state');
@@ -114,6 +140,11 @@ ok(!subs::ui_protocol_local('clothesline'), 'Clothesline reads the live Manager 
 ok(!subs::ui_protocol_local('notifications'), 'Notifications reads the live Manager state');
 ok(!subs::ui_protocol_local('people'), 'People reads the live Manager state');
 ok(!subs::ui_protocol_local('tasks'), 'Tasks reads the live Manager state');
+ok(!subs::ui_protocol_local('stage'), 'Stage reads the live Manager state');
+ok(!subs::ui_protocol_local('help'), 'Help reads the live Manager state');
+ok(!subs::ui_protocol_local('games'), 'Games reads the live Manager state');
+ok(!subs::ui_protocol_local('phone'), 'Phone reads the live Manager state');
+ok(!subs::ui_protocol_local('search'), 'Search reads the live Manager state');
 
 my $music_state = {
 	playing => 1, title => 'Song', artist => 'Band', album => 'Disc',
@@ -739,6 +770,286 @@ is($empty_tasks_item{'empty'}{'text'}, 'No tasks', 'with a placeholder line');
 	is($live_item{'task_2'}{'text'}, 'expired task (expired)', 'and marks an expired task');
 }
 
+{
+	require JawnOS::Stage::Store;
+	require JawnOS::Stage::Devices;
+}
+
+my $stage_state = {
+	scenes => [
+		{ name => 'Watch Movie', room => 'living room', mode => 'movie', kind => 'home' },
+		{ name => 'party', room => 'living room', mode => 'party', kind => 'home' },
+	],
+	devices => 2,
+	scroll => 0,
+};
+my $stage_ui = subs::ui_protocol_state('stage', 480, 320, $stage_state, 1);
+my %stage_item = map { ($_->{'id'} // '') => $_ } @{ $stage_ui->{'items'} || [] };
+is($stage_item{'title'}{'text'}, 'Stage', 'the Stage screen has its title');
+is($stage_item{'count'}{'text'}, '2 scenes', 'and the scene count');
+is($stage_item{'devices'}{'text'}, '2 devices', 'and the device count');
+is($stage_item{'scenes'}{'role'}, 'list', 'with a scrollable scene list');
+is($stage_item{'scene_0'}{'text'}, 'Watch Movie - living room (movie)', 'and a scene row with room and mode');
+is($stage_item{'scene_1'}{'text'}, 'Party - living room (party)', 'and a formatted second scene');
+is($stage_item{'refresh'}{'action'}, 'stage.refresh', 'Refresh re-reads the stage');
+my $stage_scroll = subs::ui_protocol_action('stage',
+	{ type => 'action', kind => 'scroll', target => 'scenes', value => '24' });
+ok($stage_scroll->{'handled'}, 'scrolling the scene list is handled');
+my $stage_refresh = subs::ui_protocol_action('stage',
+	{ type => 'action', kind => 'press', target => 'refresh', value => 'stage.refresh' });
+ok($stage_refresh->{'handled'} && $stage_refresh->{'force'}, 'stage refresh asks for a fresh state');
+my $empty_stage = subs::ui_protocol_state('stage', 480, 320, { scenes => [], devices => 0 }, 2);
+my %empty_stage_item = map { ($_->{'id'} // '') => $_ } @{ $empty_stage->{'items'} || [] };
+is($empty_stage_item{'count'}{'text'}, 'No scenes', 'an empty stage says so');
+is($empty_stage_item{'devices'}{'text'}, 'No devices', 'and shows no devices');
+is($empty_stage_item{'empty'}{'text'}, 'No scenes', 'with a placeholder line');
+{
+	no warnings 'once';
+	local *JawnOS::Stage::Store::stage_scene_list = sub {
+		return [ { name => 'party', room => 'living room', mode => 'party' } ];
+	};
+	local *JawnOS::Stage::Devices::stage_device_list = sub {
+		return [ { name => 'tv' }, { name => 'lamp' }, { name => '' } ];
+	};
+	%subs::UI_PROTOCOL_STAGE_VIEW = (scroll => 0, scroll_max => 0);
+	my $live = subs::ui_protocol_state('stage', 480, 320, undef, 3);
+	my %live_item = map { ($_->{'id'} // '') => $_ } @{ $live->{'items'} || [] };
+	is($live_item{'count'}{'text'}, '1 scene', 'the Stage source reads the scene store');
+	is($live_item{'devices'}{'text'}, '2 devices', 'and the device registry');
+	is($live_item{'scene_0'}{'text'}, 'Party - living room (party)', 'and formats a live scene');
+}
+
+my $help_state = {
+	category => '',
+	scroll => 0,
+	categories => ['apps', 'features'],
+	topics => [
+		{ id => 'widgets', title => 'Widgets', category => 'apps' },
+		{ id => 'clock', title => 'Clock', category => 'apps' },
+		{ id => 'power', title => 'Power', category => 'features' },
+	],
+};
+my $help_ui = subs::ui_protocol_state('help', 480, 320, $help_state, 1);
+my %help_item = map { ($_->{'id'} // '') => $_ } @{ $help_ui->{'items'} || [] };
+is($help_item{'title'}{'text'}, 'Help', 'the Help screen has its title');
+is($help_item{'count'}{'text'}, 'All topics - 3 topics', 'and the topic count for All topics');
+is($help_item{'topics'}{'role'}, 'list', 'with a scrollable topic list');
+is($help_item{'topic_0'}{'text'}, 'Widgets - Apps', 'and a topic row with its category');
+is($help_item{'topic_1'}{'text'}, 'Clock - Apps', 'and the next topic row');
+is($help_item{'category'}{'action'}, 'help.category', 'Category cycles the filter');
+is($help_item{'refresh'}{'action'}, 'help.refresh', 'Refresh re-reads the topics');
+my $features_help = subs::ui_protocol_state('help', 480, 320, { %{$help_state}, category => 'features' }, 2);
+my %features_help_item = map { ($_->{'id'} // '') => $_ } @{ $features_help->{'items'} || [] };
+is($features_help_item{'count'}{'text'}, 'Features - 1 topic', 'one category filters the topics');
+is($features_help_item{'topic_0'}{'text'}, 'Power - Features', 'and shows the filtered topic');
+ok(!exists $features_help_item{'topic_1'}, 'without the other categories');
+my $help_scroll = subs::ui_protocol_action('help',
+	{ type => 'action', kind => 'scroll', target => 'topics', value => '24' });
+ok($help_scroll->{'handled'}, 'scrolling the topic list is handled');
+my $help_refresh = subs::ui_protocol_action('help',
+	{ type => 'action', kind => 'press', target => 'refresh', value => 'help.refresh' });
+ok($help_refresh->{'handled'} && $help_refresh->{'force'}, 'help refresh asks for a fresh state');
+{
+	no warnings 'once';
+	%subs::UI_PROTOCOL_HELP_VIEW = (category => '', scroll => 0, scroll_max => 0, codes => ['']);
+	subs::ui_protocol_state('help', 480, 320, $help_state, 3);
+	my $cycle = subs::ui_protocol_action('help',
+		{ type => 'action', kind => 'press', target => 'category', value => 'help.category' });
+	ok($cycle->{'handled'} && $cycle->{'changed'}, 'the Category button cycles the filter');
+	is(subs::_ui_protocol_help_view()->{'category'}, 'apps', 'to the next category');
+	subs::ui_protocol_action('help',
+		{ type => 'action', kind => 'press', target => 'category', value => 'help.category' });
+	is(subs::_ui_protocol_help_view()->{'category'}, 'features', 'and the next category');
+	subs::ui_protocol_action('help',
+		{ type => 'action', kind => 'press', target => 'category', value => 'help.category' });
+	is(subs::_ui_protocol_help_view()->{'category'}, '', 'then wraps back to All topics');
+}
+my $empty_help = subs::ui_protocol_state('help', 480, 320, { topics => [], categories => [] }, 4);
+my %empty_help_item = map { ($_->{'id'} // '') => $_ } @{ $empty_help->{'items'} || [] };
+is($empty_help_item{'count'}{'text'}, 'All topics - No topics', 'an empty help catalogue says so');
+like($empty_help_item{'empty'}{'text'}, qr/No topics/, 'with a placeholder line');
+{
+	no warnings 'once';
+	local *help::catalogue = sub {
+		return [
+			{ id => 'a', title => 'Alpha', category => 'apps' },
+			{ id => 'b', title => 'Beta', category => 'apps' },
+			{ id => 'c', title => 'Gamma', category => 'features' },
+		];
+	};
+	%subs::UI_PROTOCOL_HELP_VIEW = (category => '', scroll => 0, scroll_max => 0, codes => ['']);
+	my $live = subs::ui_protocol_state('help', 480, 320, undef, 5);
+	my %live_item = map { ($_->{'id'} // '') => $_ } @{ $live->{'items'} || [] };
+	is($live_item{'count'}{'text'}, 'All topics - 3 topics', 'the Help source reads help::catalogue');
+	is($live_item{'topic_0'}{'text'}, 'Alpha - Apps', 'and sorts topics by category and title');
+	is($live_item{'topic_2'}{'text'}, 'Gamma - Features', 'and shows the later category');
+}
+
+my $games_state = {
+	games => [
+		{ id => 'g1', title => 'Tetris', system => 'Game Boy' },
+		{ id => 'g2', title => 'Super Mario World', system => 'Super Nintendo' },
+	],
+	systems => 2,
+	revision => 'r1',
+	scroll => 0,
+};
+my $games_ui = subs::ui_protocol_state('games', 480, 320, $games_state, 1);
+my %games_item = map { ($_->{'id'} // '') => $_ } @{ $games_ui->{'items'} || [] };
+is($games_item{'title'}{'text'}, 'Games', 'the Games screen has its title');
+is($games_item{'count'}{'text'}, '2 games', 'and the game count');
+is($games_item{'systems'}{'text'}, '2 systems', 'and the system count');
+is($games_item{'games'}{'role'}, 'list', 'with a scrollable game list');
+is($games_item{'game_0'}{'text'}, 'Tetris - Game Boy', 'and a game row with its system');
+is($games_item{'game_1'}{'text'}, 'Super Mario World - Super Nintendo', 'and the next game');
+is($games_item{'refresh'}{'action'}, 'games.refresh', 'Refresh re-reads the games');
+my $games_scroll = subs::ui_protocol_action('games',
+	{ type => 'action', kind => 'scroll', target => 'games', value => '24' });
+ok($games_scroll->{'handled'}, 'scrolling the game list is handled');
+my $games_refresh = subs::ui_protocol_action('games',
+	{ type => 'action', kind => 'press', target => 'refresh', value => 'games.refresh' });
+ok($games_refresh->{'handled'} && $games_refresh->{'force'}, 'games refresh asks for a fresh state');
+my $empty_games = subs::ui_protocol_state('games', 480, 320, { games => [], systems => 0 }, 2);
+my %empty_games_item = map { ($_->{'id'} // '') => $_ } @{ $empty_games->{'items'} || [] };
+is($empty_games_item{'count'}{'text'}, 'No games', 'an empty shelf says so');
+is($empty_games_item{'systems'}{'text'}, 'No systems', 'and shows no systems');
+like($empty_games_item{'empty'}{'text'}, qr/No games/, 'with a placeholder line');
+{
+	no warnings 'once';
+	%subs::UI_PROTOCOL_GAMES_CACHE = ();
+	my $revision = 'rev-1';
+	my $scans = 0;
+	local *subs::game_root = sub { return '/roms-test'; };
+	local *subs::game_revision = sub { return $revision; };
+	local *subs::game_library = sub {
+		$scans++;
+		return {
+			games => [ { id => 'g1', title => 'Tetris', system => 'gb', system_label => 'Game Boy' } ],
+			systems => [ { id => 'gb' } ],
+		};
+	};
+	my $live = subs::ui_protocol_state('games', 480, 320, undef, 3);
+	my %live_item = map { ($_->{'id'} // '') => $_ } @{ $live->{'items'} || [] };
+	is($live_item{'count'}{'text'}, '1 game', 'the Games source reads game_library');
+	is($live_item{'systems'}{'text'}, '1 system', 'and the system count');
+	is($live_item{'game_0'}{'text'}, 'Tetris - Game Boy', 'and formats a live game row');
+	is($scans, 1, 'the library scan runs once');
+	subs::ui_protocol_state('games', 480, 320, undef, 4);
+	is($scans, 1, 'and is cached for the same revision');
+	$revision = 'rev-2';
+	subs::ui_protocol_state('games', 480, 320, undef, 5);
+	is($scans, 2, 'and rescans when the revision moves');
+	%subs::UI_PROTOCOL_GAMES_CACHE = ();
+}
+
+my $phone_state = {
+	now => 1798142000000,
+	calls => [
+		{ uuid => 'c1', name => 'Alice', number => '5199188319', when => 1798141960000, type => 'cancel', duration => 0, missed => 1 },
+		{ uuid => 'c2', name => 'Bob', number => '', when => 1798141000000, type => 'call', duration => 95, missed => 0 },
+	],
+	scroll => 0,
+};
+my $phone_ui = subs::ui_protocol_state('phone', 480, 320, $phone_state, 1);
+my %phone_item = map { ($_->{'id'} // '') => $_ } @{ $phone_ui->{'items'} || [] };
+is($phone_item{'title'}{'text'}, 'Phone', 'the Phone screen has its title');
+is($phone_item{'count'}{'text'}, '2 recent calls, 1 missed', 'and the recent call count with missed');
+is($phone_item{'calls'}{'role'}, 'list', 'with a scrollable call list');
+like($phone_item{'call_0'}{'text'}, qr/^Alice \(.+\) - missed - just now$/, 'and a missed call row with number and time');
+is($phone_item{'call_1'}{'text'}, 'Bob - call - 95s - 16 min ago', 'and an answered call row');
+is($phone_item{'refresh'}{'action'}, 'phone.refresh', 'Refresh re-reads the calls');
+my $phone_scroll = subs::ui_protocol_action('phone',
+	{ type => 'action', kind => 'scroll', target => 'calls', value => '24' });
+ok($phone_scroll->{'handled'}, 'scrolling the call list is handled');
+my $phone_refresh = subs::ui_protocol_action('phone',
+	{ type => 'action', kind => 'press', target => 'refresh', value => 'phone.refresh' });
+ok($phone_refresh->{'handled'} && $phone_refresh->{'force'}, 'phone refresh asks for a fresh state');
+my $empty_phone = subs::ui_protocol_state('phone', 480, 320, { calls => [] }, 2);
+my %empty_phone_item = map { ($_->{'id'} // '') => $_ } @{ $empty_phone->{'items'} || [] };
+is($empty_phone_item{'count'}{'text'}, 'No recent calls', 'an empty call list says so');
+like($empty_phone_item{'empty'}{'text'}, qr/No recent calls/, 'with a placeholder line');
+{
+	no warnings 'once';
+	local *Manager::_phone_recent_calls = sub {
+		return [ { uuid => 'x1', app => 'alice', timestamp => '0', type => 'call', duration => 0 } ];
+	};
+	my $live = subs::ui_protocol_state('phone', 480, 320, undef, 3);
+	my %live_item = map { ($_->{'id'} // '') => $_ } @{ $live->{'items'} || [] };
+	is($live_item{'count'}{'text'}, '1 recent call', 'the Phone source reads recent calls');
+	is($live_item{'call_0'}{'text'}, 'Alice - call', 'and formats a live call row');
+}
+
+my $search_state = {
+	query => 'wea',
+	searched => 1,
+	results => [
+		{ app => 'weather', name => 'Weather' },
+		{ app => 'store', name => 'Store' },
+	],
+	scroll => 0,
+};
+my $search_ui = subs::ui_protocol_state('search', 480, 320, $search_state, 1);
+my %search_item = map { ($_->{'id'} // '') => $_ } @{ $search_ui->{'items'} || [] };
+is($search_item{'title'}{'text'}, 'Search', 'the Search screen has its title');
+is($search_item{'query'}{'role'}, 'input', 'with a query input');
+is($search_item{'query'}{'text'}, 'wea', 'showing the typed query');
+is($search_item{'status'}{'text'}, '2 results', 'and the result count');
+is($search_item{'results'}{'role'}, 'list', 'with a scrollable result list');
+is($search_item{'result_0'}{'text'}, 'Weather', 'and a result row');
+is($search_item{'result_1'}{'text'}, 'Store', 'and the next result');
+is($search_item{'search'}{'action'}, 'search.go', 'Search runs the query');
+is($search_item{'clear'}{'action'}, 'search.clear', 'Clear resets the query');
+my $empty_search = subs::ui_protocol_state('search', 480, 320,
+	{ query => 'zzz', searched => 1, results => [] }, 2);
+my %empty_search_item = map { ($_->{'id'} // '') => $_ } @{ $empty_search->{'items'} || [] };
+is($empty_search_item{'status'}{'text'}, 'No results', 'an empty search result says so');
+like($empty_search_item{'empty'}{'text'}, qr/No results/, 'with a placeholder line');
+my $idle_search = subs::ui_protocol_state('search', 480, 320,
+	{ query => '', searched => 0, results => [] }, 3);
+my %idle_search_item = map { ($_->{'id'} // '') => $_ } @{ $idle_search->{'items'} || [] };
+is($idle_search_item{'status'}{'text'}, 'Type to search', 'a fresh search prompts for a term');
+{
+	no warnings 'once';
+	%subs::UI_PROTOCOL_SEARCH_VIEW = (query => '', results => [], searched => 0, scroll => 0, scroll_max => 0);
+	my $typed = subs::ui_protocol_action('search',
+		{ type => 'action', kind => 'text', target => 'query', value => 'wea' });
+	ok($typed->{'handled'} && $typed->{'changed'}, 'typing into the query input is handled');
+	is(subs::_ui_protocol_search_view()->{'query'}, 'wea', 'and appends to the query');
+	ok(!subs::_ui_protocol_search_view()->{'searched'}, 'but does not search on every letter');
+	my @seen;
+	local *Manager::search_app_matches = sub {
+		push @seen, [ @_ ];
+		return [ { app => 'weather', name => 'Weather' }, { app => 'store', name => 'Store' } ];
+	};
+	my $enter = subs::ui_protocol_action('search',
+		{ type => 'action', kind => 'key', target => 'query', value => 'Enter' });
+	ok($enter->{'handled'} && $enter->{'changed'}, 'Enter searches the typed query');
+	is($seen[0][0], 'wea', 'through search_app_matches');
+	is(subs::_ui_protocol_search_view()->{'searched'}, 1, 'and marks the results searched');
+	is(scalar @{ subs::_ui_protocol_search_view()->{'results'} || [] }, 2, 'and stores the matches');
+	my $live = subs::ui_protocol_state('search', 480, 320, undef, 4);
+	my %live_item = map { ($_->{'id'} // '') => $_ } @{ $live->{'items'} || [] };
+	is($live_item{'status'}{'text'}, '2 results', 'the Search source returns the matched results');
+	is($live_item{'result_0'}{'text'}, 'Weather', 'and names the first app');
+	my $scroll = subs::ui_protocol_action('search',
+		{ type => 'action', kind => 'scroll', target => 'results', value => '24' });
+	ok($scroll->{'handled'}, 'scrolling the result list is handled');
+	my $clear = subs::ui_protocol_action('search',
+		{ type => 'action', kind => 'press', target => 'clear', value => 'search.clear' });
+	ok($clear->{'handled'} && $clear->{'changed'}, 'Clear resets the search');
+	is(subs::_ui_protocol_search_view()->{'query'}, '', 'clearing the query');
+	is(scalar @{ subs::_ui_protocol_search_view()->{'results'} || [] }, 0, 'and the results');
+	subs::ui_protocol_action('search',
+		{ type => 'action', kind => 'text', target => 'query', value => 'sto' });
+	subs::ui_protocol_action('search',
+		{ type => 'action', kind => 'key', target => 'query', value => 'Backspace' });
+	is(subs::_ui_protocol_search_view()->{'query'}, 'st', 'Backspace edits the query');
+	my $press = subs::ui_protocol_action('search',
+		{ type => 'action', kind => 'press', target => 'search', value => 'search.go' });
+	ok($press->{'handled'} && $press->{'changed'}, 'the Search button runs the query');
+	is($seen[1][0], 'st', 'with the edited query');
+}
+
 my $dir = tempdir(CLEANUP => 1);
 my $json = JSON::PP->new->canonical;
 my %fixtures = (
@@ -757,6 +1068,11 @@ my %fixtures = (
 	notifications => $notifications_state,
 	people => $people_state,
 	tasks => $tasks_state,
+	stage => $stage_state,
+	help => $help_state,
+	games => $games_state,
+	phone => $phone_state,
+	search => $search_state,
 );
 foreach my $app (sort keys %fixtures) {
 	my $file = "$dir/$app.json";
@@ -780,5 +1096,8 @@ like($matrix, qr/Engine, Power, Vacation, Climate\s+and Network are ported/, 'an
 like($design, qr/A1 Packages, Clothesline, Notifications, People and Tasks protocol screens landed/, 'the design note records the five new screens');
 like($design, qr/UiPackages\.pm[\s\S]*UiClothesline\.pm[\s\S]*UiNotifications\.pm[\s\S]*UiPeople\.pm[\s\S]*UiTasks\.pm/, 'naming the five new screens');
 like($matrix, qr/Packages, Clothesline,\s+Notifications, People\s+and Tasks are ported/, 'and the acceptance plan names them');
+like($design, qr/A1 Stage, Help, Games, Phone and Search protocol screens landed/, 'the design note records the five newest screens');
+like($design, qr/UiStage\.pm[\s\S]*UiHelp\.pm[\s\S]*UiGames\.pm[\s\S]*UiPhone\.pm[\s\S]*UiSearch\.pm/, 'naming the five newest screens');
+like($matrix, qr/Stage, Help, Games, Phone\s+and Search are ported/, 'and the acceptance plan names them');
 
 done_testing();
