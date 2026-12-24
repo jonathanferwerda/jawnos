@@ -512,6 +512,21 @@ is green; their builds are comparisons, not the base.
    `RejectionLog`/`Rejection` (dedupe, counts, caps), `__jawn_promise_reject`
    and `Page.rejections`/`install_rejection_host_functions`/`take_rejections`.
    Automatic VM rejection tracking remains.
+   **A3 CSS media queries landed 2026-12-23:** `@media` rules parse into
+   `MediaQuery` guards (`min-width`/`max-width`/`width`, media types, `not`,
+   lists) and `StyleSheet::for_viewport` selects them for the layout viewport.
+   **A5 WebAuthn core landed 2026-12-23:** `src/webauthn.rs` stores origin-
+   scoped credentials after secure-context, effective-domain rp_id and
+   base64url challenge checks and increments a signature counter on assertions.
+   **A7 media element core landed 2026-12-23:** `src/media.rs` models audio/
+   video playback state and events with `MediaHub` host functions
+   (`jawnosMedia`).
+   **A7 WebAudio graph core landed 2026-12-23:** `src/audio.rs` adds a mono
+   oscillator/gain/destination graph with `render` and host functions
+   (`jawnosWebAudio`).
+   **A7 JS canvas shim landed 2026-12-23:** `CanvasHub` exposes the 2D canvas
+   through `__jawn_canvas_*` host functions and the `jawnosCanvas` shim with
+   `Page::canvases`.
 2. **Next own slices.** House UI protocol screens for the Manager's own apps
    (**started 2026-12-23:** the generic Manager `UiState` stream route and line
    transport landed with Clock as the first protocol screen, the
@@ -528,8 +543,9 @@ is green; their builds are comparisons, not the base.
    and measurements); CSS
    breadth,
    form control layout/focus/IME;
-   the Cache Storage API shim; the JS canvas shim;
-   media/WebAudio; RTC/capture; WebAuthn; Android host and bridges.
+   the async IndexedDB and Cache Storage API shims; canvas scene presentation;
+   the `jawn-video`/`jawn-audio` JS shims and device sink; the WebAuthn
+   `navigator.credentials` shim; RTC/capture; Android host and bridges.
 3. **Reference oracle builds.** Keep a Servo/WPE WebKit/WebKitGTK/Qt WebEngine/
    WebView build to compare matrix rows and as fallback; record commit, build
    time, OS packages and binary size.

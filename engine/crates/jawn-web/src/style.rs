@@ -471,6 +471,9 @@ pub fn compute_style(
     apply_replaced_ua(element, &mut style);
     let mut matched: Vec<(u32, usize, &Declaration)> = Vec::new();
     for (order, rule) in sheet.rules.iter().enumerate() {
+        if rule.media.is_some() {
+            continue;
+        }
         let mut specificity: Option<u32> = None;
         for selector in &rule.selectors {
             if selector.matches_tree(element, ancestors) {
@@ -496,6 +499,9 @@ pub fn compute_style(
     // House user-origin rules apply after site rules and inline style so the
     // engine can cap or override a site's presentation.
     for rule in &sheet.user_rules {
+        if rule.media.is_some() {
+            continue;
+        }
         let matches = rule
             .selectors
             .iter()
@@ -1964,5 +1970,20 @@ mod tests {
         assert_eq!(style.max_width, Some(Length::Px(720)));
         sheet.clear_user_rules();
         assert!(sheet.user_rules.is_empty());
+    }
+
+    #[test]
+    fn media_rules_apply_only_in_their_viewport() {
+        let sheet = StyleSheet::parse(
+            "div { color: #ff0000; } @media (min-width: 600px) { div { color: #0000ff; } }",
+        );
+        let raw = compute_style(&el("div", &[]), &[], &ComputedStyle::initial(), &sheet);
+        assert_eq!(raw.color, Color::rgba(255, 0, 0, 255));
+        let wide = sheet.for_viewport(700, 400);
+        let style = compute_style(&el("div", &[]), &[], &ComputedStyle::initial(), &wide);
+        assert_eq!(style.color, Color::rgba(0, 0, 255, 255));
+        let narrow = sheet.for_viewport(400, 800);
+        let style = compute_style(&el("div", &[]), &[], &ComputedStyle::initial(), &narrow);
+        assert_eq!(style.color, Color::rgba(255, 0, 0, 255));
     }
 }

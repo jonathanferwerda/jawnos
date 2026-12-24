@@ -1625,13 +1625,71 @@ channel) remain.
   `JS_AddInterruptCallback`, and the `jawnjs` adapter forwards the step cap to
   the interpreter budget. Tests: the crate's `watchdog`/`scripts` unit tests,
   `tests/a4_watchdog.rs` and `t/2105-jawn-web-engine.t`.
+- **A3 CSS media queries landed 2026-12-23:** `src/css.rs` parses `@media`
+  rules (comma-separated queries, `not`/`only`, `screen`/`all`/`print`,
+  `min-width`/`max-width`/`width` in px/em) into `MediaQuery`-guarded rules and
+  `StyleSheet::for_viewport` filters them in source order; `src/style.rs` skips
+  raw media rules and `src/layout.rs` lays out with the viewport-filtered sheet.
+  Tests: the crate's css/style/layout tests
+  (`parses_media_queries_and_filters_by_viewport`,
+  `media_rules_apply_only_in_their_viewport`,
+  `media_queries_change_painted_text_with_viewport`) and
+  `t/2105-jawn-web-engine.t`.
+- **A5 WebAuthn core landed 2026-12-23:** `src/webauthn.rs` adds an
+  origin-scoped `WebAuthn` credential store (`register`/`authenticate`/
+  `credentials`/`remove`) enforcing secure contexts, effective-domain `rp_id`
+  matching (no single-label public suffix), base64url challenges and printable
+  user handles, with a per-credential signature counter; host functions
+  `__jawn_webauthn_*` + `JAWNOS_WEBAUTHN_SHIM_JS` (`jawnosWebAuthn`) expose it
+  and `Page` owns `webauthn` with `install_webauthn_host_functions` wired into
+  `run_scripts_for_url`. Tests: the crate's WebAuthn tests
+  (`webauthn_registers_credentials_under_the_effective_domain`,
+  `webauthn_authenticate_increments_the_signature_counter`,
+  `webauthn_host_functions_cross_the_runtime_seam`,
+  `page_webauthn_wiring_uses_the_page_url`) and `t/2105-jawn-web-engine.t`.
+  Attestation crypto and the `navigator.credentials` shim follow.
+- **A7 media element core landed 2026-12-23:** `src/media.rs` adds
+  `MediaElement` (`<audio>`/`<video>` state: `load`/`play`/`pause`/`seek`/
+  `advance`/volume/mute/playback-rate, media events) and `MediaHub` with
+  `__jawn_media_*` host functions + `JAWNOS_MEDIA_SHIM_JS` (`jawnosMedia`);
+  `Page` owns `media` with `install_media_host_functions` wired into
+  `run_scripts_for_url`. Tests: the crate's media tests
+  (`media_element_load_play_advance_and_end`,
+  `media_element_pause_seek_volume_and_errors`,
+  `media_host_functions_cross_the_runtime_seam`,
+  `page_media_wiring_exposes_the_hub`) and `t/2105-jawn-web-engine.t`. The
+  `jawn-video`/`jawn-audio` JS shims and decoding follow.
+- **A7 WebAudio graph core landed 2026-12-23:** `src/audio.rs` adds an
+  `AudioContext` mono graph (`create_oscillator`/`create_gain`/`connect`/
+  `disconnect`/`start`/`stop`/`render`, sine/square/sawtooth/triangle
+  waveforms, gain, cycle/self-loop/destination-source rejection); host
+  functions `__jawn_audio_*` and `JAWNOS_WEB_AUDIO_SHIM_JS` (`jawnosWebAudio`)
+  expose it and `Page` owns `audio` with `install_web_audio_host_functions`
+  wired into `run_scripts_for_url`. Tests: the crate's audio tests
+  (`audio_context_renders_oscillator_sine_and_gain`,
+  `audio_context_waveforms_stop_and_restart`,
+  `audio_context_rejects_cycles_self_and_invalid_nodes`,
+  `web_audio_host_functions_cross_the_runtime_seam`,
+  `page_web_audio_wiring_exposes_the_context`) and `t/2105-jawn-web-engine.t`.
+  The `jawn-audio` device sink and stereo/scheduling follow.
+- **A7 JS canvas shim landed 2026-12-23:** `src/canvas.rs` adds a `CanvasHub`
+  (`create`/`context`/`remove`) with `__jawn_canvas_*` host functions
+  (`fillStyle`/`strokeStyle`/`lineWidth`/`globalAlpha`, rect/path operations
+  and pixel/size queries) and `JAWNOS_CANVAS_SHIM_JS`
+  (`jawnosCanvas.create(width, height)` -> `getContext("2d")`); `Page` owns
+  `canvases` with `install_canvas_host_functions` wired into
+  `run_scripts_for_url`. Tests: the crate's canvas tests
+  (`canvas_hub_host_functions_cross_the_runtime_seam`,
+  `page_canvas_wiring_exposes_the_hub`) and `t/2105-jawn-web-engine.t`. Scene
+  presentation of a canvas element follows.
 - Next slices: finishing the protocol screen platform (remaining app ports),
   the remaining A4 items (unhandled-rejection console, layout-visible
   `getBoundingClientRect`/`getComputedStyle`, hardening and per-machine
   measurements), hardening the SpiderMonkey backend (V8 optional; `jawnjs` is
   the long-term own runtime), CSS breadth, form control layout/focus/IME,
-  the Cache Storage API shim, the JS canvas shim,
-  media/WebAudio, RTC/capture, WebAuthn and the Android host/bridges.
+  the async IndexedDB and Cache Storage API shims, canvas scene presentation,
+  the `jawn-video`/`jawn-audio` JS shims and device sink, the WebAuthn
+  `navigator.credentials` shim, RTC/capture and the Android host/bridges.
 - Keep the reference engines (Servo, WPE WebKit, WebKitGTK, Qt WebEngine,
   Android WebView) as measured oracles and fallbacks for matrix rows; their
   probes are comparisons, not a choice of foundation.

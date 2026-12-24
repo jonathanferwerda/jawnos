@@ -15,12 +15,15 @@
 //! HTTPS and `wss://`), an accessibility tree (`accessibility.rs`), a
 //! download manager (`download.rs`), an origin-scoped IndexedDB core
 //! (`indexeddb.rs`), Cache Storage (`cache_storage.rs`), a Canvas 2D core
-//! rasterizer (`canvas.rs`) and a default-deny service-worker guard
-//! (`service_worker.rs`). Images,
+//! rasterizer and JS shim (`canvas.rs`), a default-deny service-worker guard
+//! (`service_worker.rs`), a WebAuthn credential core (`webauthn.rs`), an HTML
+//! media element core (`media.rs`) and a WebAudio graph core (`audio.rs`).
+//! Images,
 //! media and full form-control layout are later
 //! slices while the legacy engines stay the fallback.
 
 mod accessibility;
+mod audio;
 mod bidi;
 mod cache;
 mod cache_storage;
@@ -35,6 +38,7 @@ mod hardening;
 mod html;
 mod indexeddb;
 mod layout;
+mod media;
 mod modules;
 mod net;
 mod policy;
@@ -53,6 +57,7 @@ mod storage;
 mod style;
 mod text;
 mod timers;
+mod webauthn;
 mod watchdog;
 mod websocket;
 mod xhr;
@@ -62,12 +67,13 @@ use jawn_ui::{FrameBuffer, Scene};
 pub use bidi::{paragraph_direction, visual_runs, Direction, VisualRun};
 pub use cache::{CacheLookup, HttpCache};
 pub use cache_storage::{Cache, CacheStorage, CacheStorageError, JAWNOS_CACHES_SHIM_JS};
-pub use canvas::{Canvas, Canvas2D};
+pub use canvas::{Canvas, Canvas2D, CanvasHub, JAWNOS_CANVAS_SHIM_JS};
 pub use accessibility::{build_accessibility_tree, AccessibilityNode, Role};
+pub use audio::{AudioContext, AudioError, Waveform, JAWNOS_WEB_AUDIO_SHIM_JS};
 pub use dom_bindings::DOM_SHIM_JS;
 pub use css::{
-    AnPlusB, AttributeOperator, AttributeSelector, Combinator, Declaration, PseudoClass, Rule,
-    Selector, SelectorTarget, StyleSheet, HOUSE_STYLESHEET,
+    AnPlusB, AttributeOperator, AttributeSelector, Combinator, Declaration, MediaQuery, PseudoClass,
+    Rule, Selector, SelectorTarget, StyleSheet, HOUSE_STYLESHEET,
 };
 pub use dom::{
     Dom, DomElement, DomError, Invalidation, MutationKind, MutationObserverId, MutationObserverInit,
@@ -87,6 +93,9 @@ pub use hardening::{
 pub use html::{Document, Element, Node};
 pub use indexeddb::{IndexedDb, IndexedDbError, StoreOptions, INDEXEDDB_SHIM_JS};
 pub use layout::{document_height, render_frame, render_scene};
+pub use media::{
+    MediaElement, MediaError, MediaEvent, MediaHub, MediaKind, MediaState, JAWNOS_MEDIA_SHIM_JS,
+};
 pub use modules::{
     run_entry_module, static_imports, transform_module, ModuleFailure, ModuleReport,
     TransformedModule, MODULE_REGISTRY_GLOBAL,
@@ -143,6 +152,9 @@ pub use timers::{
     clamp_delay_ms, install_host_functions as install_timer_host_functions, TimerError, TimerId,
     TimerQueue, DEFAULT_MAX_TIMERS, MAX_TIMER_DELAY_MS, MIN_TIMER_DELAY_MS, TIMER_SHIM_JS,
 };
+pub use webauthn::{
+    Assertion, Credential, WebAuthn, WebAuthnError, JAWNOS_WEBAUTHN_SHIM_JS,
+};
 pub use watchdog::{ScriptWatchdog, WatchdogBudget, WatchdogLimits, WatchdogStop};
 pub use websocket::{
     accept_key, close_payload, connect_tcp, decode_frame, generate_client_key,
@@ -170,6 +182,10 @@ pub struct Page {
     pub cache_storage: CacheStorage,
     pub service_workers: ServiceWorkerGuard,
     pub rejections: RejectionLog,
+    pub webauthn: WebAuthn,
+    pub media: MediaHub,
+    pub audio: AudioContext,
+    pub canvases: CanvasHub,
 }
 
 impl Default for Page {
@@ -189,6 +205,10 @@ impl Default for Page {
             cache_storage: CacheStorage::new(),
             service_workers: ServiceWorkerGuard::new(),
             rejections: RejectionLog::new(),
+            webauthn: WebAuthn::new(),
+            media: MediaHub::new(),
+            audio: AudioContext::new(48_000),
+            canvases: CanvasHub::new(),
         }
     }
 }
@@ -213,6 +233,10 @@ impl Page {
             cache_storage: CacheStorage::new(),
             service_workers: ServiceWorkerGuard::new(),
             rejections: RejectionLog::new(),
+            webauthn: WebAuthn::new(),
+            media: MediaHub::new(),
+            audio: AudioContext::new(48_000),
+            canvases: CanvasHub::new(),
         }
     }
 
@@ -416,6 +440,41 @@ impl Page {
         self.service_workers.install_host_functions(url, runtime)
     }
 
+    /// Register the page's WebAuthn host functions for `url`.
+    pub fn install_webauthn_host_functions(
+        &self,
+        url: &str,
+        runtime: &mut dyn JsRuntime,
+    ) -> Result<(), JsError> {
+        let origin = origin_of(url)
+            .ok_or_else(|| JsError::new(format!("invalid page URL: {url}")))?;
+        self.webauthn.install_host_functions(&origin, url, runtime)
+    }
+
+    /// Register the page's HTML media element host functions.
+    pub fn install_media_host_functions(
+        &self,
+        runtime: &mut dyn JsRuntime,
+    ) -> Result<(), JsError> {
+        self.media.install_host_functions(runtime)
+    }
+
+    /// Register the page's WebAudio graph host functions.
+    pub fn install_web_audio_host_functions(
+        &self,
+        runtime: &mut dyn JsRuntime,
+    ) -> Result<(), JsError> {
+        self.audio.install_host_functions(runtime)
+    }
+
+    /// Register the page's canvas 2D host functions.
+    pub fn install_canvas_host_functions(
+        &self,
+        runtime: &mut dyn JsRuntime,
+    ) -> Result<(), JsError> {
+        self.canvases.install_host_functions(runtime)
+    }
+
     /// Drive the page's async work for one host-loop turn: stream queued XHR
     /// chunks, poll WebSocket events, fire due timers and animation frames,
     /// then drain promise jobs.
@@ -515,6 +574,10 @@ impl Page {
         self.install_indexeddb_host_functions(url, runtime)?;
         self.install_cache_storage_host_functions(url, runtime)?;
         self.install_service_worker_host_functions(url, runtime)?;
+        self.install_webauthn_host_functions(url, runtime)?;
+        self.install_media_host_functions(runtime)?;
+        self.install_web_audio_host_functions(runtime)?;
+        self.install_canvas_host_functions(runtime)?;
         self.run_scripts(runtime)
     }
 
@@ -628,6 +691,10 @@ impl Page {
         self.install_indexeddb_host_functions(url, runtime)?;
         self.install_cache_storage_host_functions(url, runtime)?;
         self.install_service_worker_host_functions(url, runtime)?;
+        self.install_webauthn_host_functions(url, runtime)?;
+        self.install_media_host_functions(runtime)?;
+        self.install_web_audio_host_functions(runtime)?;
+        self.install_canvas_host_functions(runtime)?;
         self.install_route_bridge(runtime, transport)?;
         self.run_scripts(runtime)
     }
@@ -647,6 +714,10 @@ impl Page {
         self.install_indexeddb_host_functions(url, runtime)?;
         self.install_cache_storage_host_functions(url, runtime)?;
         self.install_service_worker_host_functions(url, runtime)?;
+        self.install_webauthn_host_functions(url, runtime)?;
+        self.install_media_host_functions(runtime)?;
+        self.install_web_audio_host_functions(runtime)?;
+        self.install_canvas_host_functions(runtime)?;
         self.run_scripts_in_dom(url, runtime)
     }
 
@@ -665,6 +736,10 @@ impl Page {
         self.install_indexeddb_host_functions(url, runtime)?;
         self.install_cache_storage_host_functions(url, runtime)?;
         self.install_service_worker_host_functions(url, runtime)?;
+        self.install_webauthn_host_functions(url, runtime)?;
+        self.install_media_host_functions(runtime)?;
+        self.install_web_audio_host_functions(runtime)?;
+        self.install_canvas_host_functions(runtime)?;
         self.install_route_bridge(runtime, transport)?;
         self.run_scripts_in_dom(url, runtime)
     }
@@ -817,7 +892,11 @@ mod tests {
         assert!(runtime.evals[5].contains("globalThis.jawnosCaches"));
         assert!(runtime.evals[6].contains("navigator"));
         assert!(runtime.evals[6].contains("serviceWorker"));
-        assert_eq!(runtime.evals[7], "first()");
+        assert!(runtime.evals[7].contains("globalThis.jawnosWebAuthn"));
+        assert!(runtime.evals[8].contains("globalThis.jawnosMedia"));
+        assert!(runtime.evals[9].contains("globalThis.jawnosWebAudio"));
+        assert!(runtime.evals[10].contains("globalThis.jawnosCanvas"));
+        assert_eq!(runtime.evals[11], "first()");
         runtime
             .call_global("__jawn_cookie_set", &["sid=7; Path=/".into()])
             .unwrap();
@@ -875,8 +954,12 @@ mod tests {
         assert!(runtime.evals[5].contains("globalThis.jawnosCaches"));
         assert!(runtime.evals[6].contains("navigator"));
         assert!(runtime.evals[6].contains("serviceWorker"));
-        assert_eq!(runtime.evals[7], ROUTE_SHIM_JS.trim());
-        assert_eq!(runtime.evals[8], "first()");
+        assert!(runtime.evals[7].contains("globalThis.jawnosWebAuthn"));
+        assert!(runtime.evals[8].contains("globalThis.jawnosMedia"));
+        assert!(runtime.evals[9].contains("globalThis.jawnosWebAudio"));
+        assert!(runtime.evals[10].contains("globalThis.jawnosCanvas"));
+        assert_eq!(runtime.evals[11], ROUTE_SHIM_JS.trim());
+        assert_eq!(runtime.evals[12], "first()");
         let result = runtime
             .call_global(
                 "jawnos_route",

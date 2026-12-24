@@ -4,13 +4,16 @@
 //! and polygon fill, rectangle/line stroke, `globalAlpha` and clipping to the
 //! canvas bounds. `Canvas2D` holds the drawing state (`fillStyle`/
 //! `strokeStyle` from CSS colours, `lineWidth`, `globalAlpha` and a path) and
-//! paints into a `Canvas`; the JS `getContext("2d")` shim and image
-//! presentation into the scene follow.
+//! paints into a `Canvas`; `CanvasHub` installs the `__jawn_canvas_*` host
+//! functions and the `jawnosCanvas` JS shim. Image presentation into the
+//! scene follows.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::{Arc, Mutex, MutexGuard};
 
 use jawn_ui::Color;
 
+use crate::runtime::{JsError, JsRuntime, JsValue};
 use crate::style::parse_color;
 
 /// An RGBA pixel buffer (`width * height * 4` bytes, transparent by default).
@@ -453,6 +456,381 @@ fn path_polygons(commands: &[PathCommand]) -> Vec<Vec<(i32, i32)>> {
     polygons
 }
 
+#[derive(Debug)]
+struct CanvasHubState {
+    next_id: u32,
+    contexts: BTreeMap<u32, Canvas2D>,
+}
+
+impl Default for CanvasHubState {
+    fn default() -> CanvasHubState {
+        CanvasHubState {
+            next_id: 1,
+            contexts: BTreeMap::new(),
+        }
+    }
+}
+
+/// Per-page 2D canvases with host functions and a synchronous JS shim.
+#[derive(Clone, Debug, Default)]
+pub struct CanvasHub {
+    inner: Arc<Mutex<CanvasHubState>>,
+}
+
+impl CanvasHub {
+    pub fn new() -> CanvasHub {
+        CanvasHub::default()
+    }
+
+    fn lock(&self) -> MutexGuard<'_, CanvasHubState> {
+        self.inner
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+    }
+
+    pub fn create(&self, width: u32, height: u32) -> u32 {
+        let width = width.clamp(1, 4096);
+        let height = height.clamp(1, 4096);
+        let mut state = self.lock();
+        let id = state.next_id.max(1);
+        state.next_id = id.wrapping_add(1).max(1);
+        state.contexts.insert(id, Canvas2D::new(width, height));
+        id
+    }
+
+    pub fn context(&self, id: u32) -> Option<Canvas2D> {
+        self.lock().contexts.get(&id).cloned()
+    }
+
+    pub fn remove(&self, id: u32) -> bool {
+        self.lock().contexts.remove(&id).is_some()
+    }
+
+    fn with_context<R>(
+        &self,
+        id: u32,
+        f: impl FnOnce(&mut Canvas2D) -> R,
+    ) -> Result<R, JsError> {
+        let mut state = self.lock();
+        let context = state
+            .contexts
+            .get_mut(&id)
+            .ok_or_else(|| JsError::new(format!("unknown canvas id {id}")))?;
+        Ok(f(context))
+    }
+
+    /// Register the `__jawn_canvas_*` host functions and evaluate
+    /// `JAWNOS_CANVAS_SHIM_JS`.
+    pub fn install_host_functions(&self, runtime: &mut dyn JsRuntime) -> Result<(), JsError> {
+        let hub = self.clone();
+        runtime.define_host_function(
+            "__jawn_canvas_create",
+            Box::new(move |args| {
+                let width = u32_arg(args.first(), "canvas width")?;
+                let height = u32_arg(args.get(1), "canvas height")?;
+                Ok(JsValue::Number(hub.create(width, height) as f64))
+            }),
+        )?;
+        let hub = self.clone();
+        runtime.define_host_function(
+            "__jawn_canvas_fill_style",
+            Box::new(move |args| {
+                let id = id_arg(args.first())?;
+                let css = string_arg(args.get(1), "canvas fillStyle")?;
+                Ok(JsValue::Bool(hub.with_context(id, |ctx| ctx.set_fill_style(&css))?))
+            }),
+        )?;
+        let hub = self.clone();
+        runtime.define_host_function(
+            "__jawn_canvas_stroke_style",
+            Box::new(move |args| {
+                let id = id_arg(args.first())?;
+                let css = string_arg(args.get(1), "canvas strokeStyle")?;
+                Ok(JsValue::Bool(
+                    hub.with_context(id, |ctx| ctx.set_stroke_style(&css))?,
+                ))
+            }),
+        )?;
+        let hub = self.clone();
+        runtime.define_host_function(
+            "__jawn_canvas_line_width",
+            Box::new(move |args| {
+                let id = id_arg(args.first())?;
+                let width = i32_arg(args.get(1), "canvas lineWidth")?;
+                hub.with_context(id, |ctx| if width > 0 { ctx.set_line_width(width.min(64)) })?;
+                Ok(JsValue::Undefined)
+            }),
+        )?;
+        let hub = self.clone();
+        runtime.define_host_function(
+            "__jawn_canvas_global_alpha",
+            Box::new(move |args| {
+                let id = id_arg(args.first())?;
+                let alpha = i32_arg(args.get(1), "canvas globalAlpha")?.clamp(0, 255) as u8;
+                hub.with_context(id, |ctx| ctx.set_global_alpha(alpha))?;
+                Ok(JsValue::Undefined)
+            }),
+        )?;
+        let hub = self.clone();
+        runtime.define_host_function(
+            "__jawn_canvas_fill_rect",
+            Box::new(move |args| {
+                let id = id_arg(args.first())?;
+                let (x, y, w, h) = rect_args(args)?;
+                hub.with_context(id, |ctx| ctx.fill_rect(x, y, w, h))?;
+                Ok(JsValue::Undefined)
+            }),
+        )?;
+        let hub = self.clone();
+        runtime.define_host_function(
+            "__jawn_canvas_clear_rect",
+            Box::new(move |args| {
+                let id = id_arg(args.first())?;
+                let (x, y, w, h) = rect_args(args)?;
+                hub.with_context(id, |ctx| ctx.clear_rect(x, y, w, h))?;
+                Ok(JsValue::Undefined)
+            }),
+        )?;
+        let hub = self.clone();
+        runtime.define_host_function(
+            "__jawn_canvas_stroke_rect",
+            Box::new(move |args| {
+                let id = id_arg(args.first())?;
+                let (x, y, w, h) = rect_args(args)?;
+                hub.with_context(id, |ctx| ctx.stroke_rect(x, y, w, h))?;
+                Ok(JsValue::Undefined)
+            }),
+        )?;
+        let hub = self.clone();
+        runtime.define_host_function(
+            "__jawn_canvas_begin_path",
+            Box::new(move |args| {
+                let id = id_arg(args.first())?;
+                hub.with_context(id, |ctx| ctx.begin_path())?;
+                Ok(JsValue::Undefined)
+            }),
+        )?;
+        let hub = self.clone();
+        runtime.define_host_function(
+            "__jawn_canvas_move_to",
+            Box::new(move |args| {
+                let id = id_arg(args.first())?;
+                let x = i32_arg(args.get(1), "canvas moveTo x")?;
+                let y = i32_arg(args.get(2), "canvas moveTo y")?;
+                hub.with_context(id, |ctx| ctx.move_to(x, y))?;
+                Ok(JsValue::Undefined)
+            }),
+        )?;
+        let hub = self.clone();
+        runtime.define_host_function(
+            "__jawn_canvas_line_to",
+            Box::new(move |args| {
+                let id = id_arg(args.first())?;
+                let x = i32_arg(args.get(1), "canvas lineTo x")?;
+                let y = i32_arg(args.get(2), "canvas lineTo y")?;
+                hub.with_context(id, |ctx| ctx.line_to(x, y))?;
+                Ok(JsValue::Undefined)
+            }),
+        )?;
+        let hub = self.clone();
+        runtime.define_host_function(
+            "__jawn_canvas_close_path",
+            Box::new(move |args| {
+                let id = id_arg(args.first())?;
+                hub.with_context(id, |ctx| ctx.close_path())?;
+                Ok(JsValue::Undefined)
+            }),
+        )?;
+        let hub = self.clone();
+        runtime.define_host_function(
+            "__jawn_canvas_fill",
+            Box::new(move |args| {
+                let id = id_arg(args.first())?;
+                hub.with_context(id, |ctx| ctx.fill())?;
+                Ok(JsValue::Undefined)
+            }),
+        )?;
+        let hub = self.clone();
+        runtime.define_host_function(
+            "__jawn_canvas_stroke",
+            Box::new(move |args| {
+                let id = id_arg(args.first())?;
+                hub.with_context(id, |ctx| ctx.stroke())?;
+                Ok(JsValue::Undefined)
+            }),
+        )?;
+        let hub = self.clone();
+        runtime.define_host_function(
+            "__jawn_canvas_pixel",
+            Box::new(move |args| {
+                let id = id_arg(args.first())?;
+                let x = i32_arg(args.get(1), "canvas pixel x")?;
+                let y = i32_arg(args.get(2), "canvas pixel y")?;
+                if x < 0 || y < 0 {
+                    return Ok(JsValue::Null);
+                }
+                let pixel = hub.with_context(id, |ctx| {
+                    ctx.canvas().pixel(x as u32, y as u32)
+                })?;
+                Ok(match pixel {
+                    Some(color) => JsValue::String(format!(
+                        "[{},{},{},{}]",
+                        color.r, color.g, color.b, color.a
+                    )),
+                    None => JsValue::Null,
+                })
+            }),
+        )?;
+        let hub = self.clone();
+        runtime.define_host_function(
+            "__jawn_canvas_size",
+            Box::new(move |args| {
+                let id = id_arg(args.first())?;
+                let size = hub.with_context(id, |ctx| {
+                    (ctx.canvas().width(), ctx.canvas().height())
+                })?;
+                Ok(JsValue::String(format!("[{},{}]", size.0, size.1)))
+            }),
+        )?;
+        let hub = self.clone();
+        runtime.define_host_function(
+            "__jawn_canvas_remove",
+            Box::new(move |args| {
+                let id = id_arg(args.first())?;
+                Ok(JsValue::Bool(hub.remove(id)))
+            }),
+        )?;
+        runtime.eval(JAWNOS_CANVAS_SHIM_JS)?;
+        Ok(())
+    }
+}
+
+/// JavaScript that exposes the canvas host functions as a synchronous
+/// `jawnosCanvas` helper. Scene presentation of a canvas follows.
+pub const JAWNOS_CANVAS_SHIM_JS: &str = r##"
+(function () {
+  function makeContext(id, width, height) {
+    var ctx = {
+      canvas: { width: width, height: height },
+      _id: id,
+      _fillStyle: "#000000",
+      _strokeStyle: "#000000",
+      _lineWidth: 1,
+      _globalAlpha: 1,
+      fillRect: function (x, y, w, h) {
+        __jawn_canvas_fill_rect(this._id, Number(x), Number(y), Number(w), Number(h));
+      },
+      clearRect: function (x, y, w, h) {
+        __jawn_canvas_clear_rect(this._id, Number(x), Number(y), Number(w), Number(h));
+      },
+      strokeRect: function (x, y, w, h) {
+        __jawn_canvas_stroke_rect(this._id, Number(x), Number(y), Number(w), Number(h));
+      },
+      beginPath: function () { __jawn_canvas_begin_path(this._id); },
+      moveTo: function (x, y) {
+        __jawn_canvas_move_to(this._id, Number(x), Number(y));
+      },
+      lineTo: function (x, y) {
+        __jawn_canvas_line_to(this._id, Number(x), Number(y));
+      },
+      closePath: function () { __jawn_canvas_close_path(this._id); },
+      fill: function () { __jawn_canvas_fill(this._id); },
+      stroke: function () { __jawn_canvas_stroke(this._id); },
+      getPixel: function (x, y) {
+        var raw = __jawn_canvas_pixel(this._id, Number(x), Number(y));
+        return raw === null ? null : JSON.parse(String(raw));
+      }
+    };
+    Object.defineProperty(ctx, "fillStyle", {
+      get: function () { return this._fillStyle; },
+      set: function (value) {
+        if (__jawn_canvas_fill_style(this._id, String(value))) {
+          this._fillStyle = String(value);
+        }
+      }
+    });
+    Object.defineProperty(ctx, "strokeStyle", {
+      get: function () { return this._strokeStyle; },
+      set: function (value) {
+        if (__jawn_canvas_stroke_style(this._id, String(value))) {
+          this._strokeStyle = String(value);
+        }
+      }
+    });
+    Object.defineProperty(ctx, "lineWidth", {
+      get: function () { return this._lineWidth; },
+      set: function (value) {
+        __jawn_canvas_line_width(this._id, Number(value));
+        this._lineWidth = Number(value);
+      }
+    });
+    Object.defineProperty(ctx, "globalAlpha", {
+      get: function () { return this._globalAlpha; },
+      set: function (value) {
+        __jawn_canvas_global_alpha(this._id, Math.round(Number(value) * 255));
+        this._globalAlpha = Number(value);
+      }
+    });
+    return ctx;
+  }
+  globalThis.jawnosCanvas = {
+    create: function (width, height) {
+      var id = __jawn_canvas_create(Number(width) || 1, Number(height) || 1);
+      var size = JSON.parse(String(__jawn_canvas_size(id)));
+      var ctx = makeContext(id, size[0], size[1]);
+      return {
+        width: size[0],
+        height: size[1],
+        getContext: function (type) {
+          return String(type) === "2d" ? ctx : null;
+        },
+        remove: function () { return __jawn_canvas_remove(id); }
+      };
+    }
+  };
+})();
+"##;
+
+fn id_arg(value: Option<&JsValue>) -> Result<u32, JsError> {
+    let number = value
+        .and_then(JsValue::as_f64)
+        .filter(|number| *number >= 0.0 && *number <= u32::MAX as f64)
+        .ok_or_else(|| JsError::new("canvas id must be a non-negative number"))?;
+    Ok(number as u32)
+}
+
+fn u32_arg(value: Option<&JsValue>, what: &str) -> Result<u32, JsError> {
+    let number = number_arg(value, what)?;
+    Ok(number.max(0.0).min(u32::MAX as f64) as u32)
+}
+
+fn i32_arg(value: Option<&JsValue>, what: &str) -> Result<i32, JsError> {
+    let number = number_arg(value, what)?;
+    Ok(number.round().clamp(i32::MIN as f64, i32::MAX as f64) as i32)
+}
+
+fn number_arg(value: Option<&JsValue>, what: &str) -> Result<f64, JsError> {
+    value
+        .and_then(JsValue::as_f64)
+        .filter(|number| number.is_finite())
+        .ok_or_else(|| JsError::new(format!("{what} must be a number")))
+}
+
+fn string_arg(value: Option<&JsValue>, what: &str) -> Result<String, JsError> {
+    value
+        .and_then(JsValue::as_str)
+        .map(|text| text.to_string())
+        .ok_or_else(|| JsError::new(format!("{what} must be a string")))
+}
+
+fn rect_args(args: &[JsValue]) -> Result<(i32, i32, i32, i32), JsError> {
+    let x = i32_arg(args.get(1), "canvas x")?;
+    let y = i32_arg(args.get(2), "canvas y")?;
+    let w = i32_arg(args.get(3), "canvas width")?;
+    let h = i32_arg(args.get(4), "canvas height")?;
+    Ok((x, y, w, h))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -570,5 +948,134 @@ mod tests {
         let canvas = outline.into_canvas();
         assert_eq!(canvas.width(), 6);
         assert_eq!(canvas.height(), 6);
+    }
+
+    #[test]
+    fn canvas_hub_host_functions_cross_the_runtime_seam() {
+        use crate::runtime::test_support::RecordingRuntime;
+        let hub = CanvasHub::new();
+        let mut runtime = RecordingRuntime::new();
+        hub.install_host_functions(&mut runtime).unwrap();
+        assert!(runtime
+            .evals
+            .iter()
+            .any(|script| script.contains("jawnosCanvas")));
+        let id = runtime
+            .call_global("__jawn_canvas_create", &[8.0.into(), 8.0.into()])
+            .unwrap()
+            .as_f64()
+            .unwrap();
+        assert_eq!(
+            runtime
+                .call_global(
+                    "__jawn_canvas_fill_style",
+                    &[id.into(), "#ff0000".into()]
+                )
+                .unwrap(),
+            JsValue::Bool(true)
+        );
+        runtime
+            .call_global(
+                "__jawn_canvas_fill_rect",
+                &[id.into(), 0.0.into(), 0.0.into(), 4.0.into(), 4.0.into()],
+            )
+            .unwrap();
+        assert_eq!(
+            runtime
+                .call_global(
+                    "__jawn_canvas_pixel",
+                    &[id.into(), 1.0.into(), 1.0.into()]
+                )
+                .unwrap(),
+            JsValue::String("[255,0,0,255]".into())
+        );
+        assert_eq!(
+            runtime
+                .call_global(
+                    "__jawn_canvas_pixel",
+                    &[id.into(), 9.0.into(), 9.0.into()]
+                )
+                .unwrap(),
+            JsValue::Null
+        );
+        runtime
+            .call_global(
+                "__jawn_canvas_stroke_style",
+                &[id.into(), "black".into()],
+            )
+            .unwrap();
+        runtime
+            .call_global("__jawn_canvas_begin_path", &[id.into()])
+            .unwrap();
+        runtime
+            .call_global(
+                "__jawn_canvas_move_to",
+                &[id.into(), 0.0.into(), 0.0.into()],
+            )
+            .unwrap();
+        runtime
+            .call_global(
+                "__jawn_canvas_line_to",
+                &[id.into(), 7.0.into(), 0.0.into()],
+            )
+            .unwrap();
+        runtime
+            .call_global("__jawn_canvas_stroke", &[id.into()])
+            .unwrap();
+        assert_eq!(
+            runtime
+                .call_global(
+                    "__jawn_canvas_pixel",
+                    &[id.into(), 3.0.into(), 0.0.into()]
+                )
+                .unwrap(),
+            JsValue::String("[0,0,0,255]".into())
+        );
+        runtime
+            .call_global(
+                "__jawn_canvas_clear_rect",
+                &[id.into(), 0.0.into(), 0.0.into(), 4.0.into(), 4.0.into()],
+            )
+            .unwrap();
+        assert_eq!(
+            runtime
+                .call_global(
+                    "__jawn_canvas_pixel",
+                    &[id.into(), 1.0.into(), 1.0.into()]
+                )
+                .unwrap(),
+            JsValue::String("[0,0,0,0]".into())
+        );
+        assert_eq!(
+            runtime
+                .call_global("__jawn_canvas_size", &[id.into()])
+                .unwrap(),
+            JsValue::String("[8,8]".into())
+        );
+        assert_eq!(
+            runtime
+                .call_global("__jawn_canvas_remove", &[id.into()])
+                .unwrap(),
+            JsValue::Bool(true)
+        );
+        assert!(runtime
+            .call_global("__jawn_canvas_size", &[id.into()])
+            .is_err());
+    }
+
+    #[test]
+    fn page_canvas_wiring_exposes_the_hub() {
+        use crate::runtime::test_support::RecordingRuntime;
+        let page = crate::Page::parse("<canvas id=\"c\"></canvas>");
+        let id = page.canvases.create(4, 4);
+        assert_eq!(page.canvases.context(id).unwrap().canvas().width(), 4);
+        let mut runtime = RecordingRuntime::new();
+        page.install_canvas_host_functions(&mut runtime).unwrap();
+        assert_eq!(
+            runtime
+                .call_global("__jawn_canvas_size", &[(id as f64).into()])
+                .unwrap(),
+            JsValue::String("[4,4]".into())
+        );
     }
 }

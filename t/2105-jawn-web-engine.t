@@ -215,6 +215,34 @@ like(read_file("$crate/src/canvas.rs"), qr/pub struct Canvas2D/,
 	'the Canvas 2D core rasterizer is present');
 like(read_file("$crate/src/canvas.rs"), qr/pub fn fill_polygon/,
 	'with rectangle, line and polygon painting');
+like(read_file("$crate/src/css.rs"), qr/pub struct MediaQuery/,
+	'CSS media queries are modelled');
+like(read_file("$crate/src/css.rs"), qr/pub fn for_viewport/,
+	'and the stylesheet filters rules for a viewport');
+like(read_file("$crate/src/webauthn.rs"), qr/pub struct WebAuthn/,
+	'the WebAuthn credential core is present');
+like(read_file("$crate/src/webauthn.rs"), qr/pub fn authenticate/,
+	'with assertions and a signature counter');
+like(read_file("$crate/src/lib.rs"), qr/pub fn install_webauthn_host_functions/,
+	'and page WebAuthn wiring');
+like(read_file("$crate/src/media.rs"), qr/pub struct MediaElement/,
+	'the media element core is present');
+like(read_file("$crate/src/media.rs"), qr/pub struct MediaHub/,
+	'with a media hub and host functions');
+like(read_file("$crate/src/lib.rs"), qr/pub fn install_media_host_functions/,
+	'and page media wiring');
+like(read_file("$crate/src/audio.rs"), qr/pub struct AudioContext/,
+	'the WebAudio graph core is present');
+like(read_file("$crate/src/audio.rs"), qr/pub enum Waveform/,
+	'with oscillator waveforms and gain');
+like(read_file("$crate/src/lib.rs"), qr/pub fn install_web_audio_host_functions/,
+	'and page WebAudio wiring');
+like(read_file("$crate/src/canvas.rs"), qr/pub struct CanvasHub/,
+	'the JS canvas hub is present');
+like(read_file("$crate/src/canvas.rs"), qr/pub const JAWNOS_CANVAS_SHIM_JS/,
+	'with host functions and a JS shim');
+like(read_file("$crate/src/lib.rs"), qr/pub fn install_canvas_host_functions/,
+	'and page canvas wiring');
 like(read_file("$crate/src/lib.rs"), qr/pub fn pump_async/,
 	'the page has an async host-loop pump');
 like(read_file("$crate/src/cache.rs"), qr/pub fn save_to_path/,
@@ -364,6 +392,16 @@ like($doc, qr/A5 Cache Storage core landed 2026-12-23/,
 	'and records the Cache Storage slice');
 like($doc, qr/A7 canvas 2D core landed 2026-12-23/,
 	'and records the canvas 2D core slice');
+like($doc, qr/A3 CSS media queries landed 2026-12-23/,
+	'and records the CSS media query slice');
+like($doc, qr/A5 WebAuthn core landed 2026-12-23/,
+	'and records the WebAuthn core slice');
+like($doc, qr/A7 media element core landed 2026-12-23/,
+	'and records the media element core slice');
+like($doc, qr/A7 WebAudio graph core landed 2026-12-23/,
+	'and records the WebAudio graph core slice');
+like($doc, qr/A7 JS canvas shim landed 2026-12-23/,
+	'and records the JS canvas shim slice');
 like($doc, qr/A5 profile page wiring landed 2026-12-23/,
 	'and records the profile page wiring');
 like($doc, qr/A2 selector breadth landed 2026-12-23/,
@@ -485,6 +523,21 @@ like(read_file("$root/docs/engine-a-compatibility.md"),
 like(read_file("$root/docs/engine-a-compatibility.md"),
 	qr/A7 canvas 2D core landed 2026-12-23/,
 	'and its canvas 2D core slice');
+like(read_file("$root/docs/engine-a-compatibility.md"),
+	qr/A3 CSS media queries landed 2026-12-23/,
+	'and its CSS media query slice');
+like(read_file("$root/docs/engine-a-compatibility.md"),
+	qr/A5 WebAuthn core landed 2026-12-23/,
+	'and its WebAuthn core slice');
+like(read_file("$root/docs/engine-a-compatibility.md"),
+	qr/A7 media element core landed 2026-12-23/,
+	'and its media element core slice');
+like(read_file("$root/docs/engine-a-compatibility.md"),
+	qr/A7 WebAudio graph core landed 2026-12-23/,
+	'and its WebAudio graph core slice');
+like(read_file("$root/docs/engine-a-compatibility.md"),
+	qr/A7 JS canvas shim landed 2026-12-23/,
+	'and its JS canvas shim slice');
 like(read_file("$root/docs/engine-a-compatibility.md"),
 	qr/A5 profile page wiring landed 2026-12-23/,
 	'and records the profile page wiring');
@@ -671,7 +724,7 @@ if (!length $cargo) {
 }
 
 SKIP: {
-	skip 'no cargo toolchain on this machine', 101 unless length $cargo;
+	skip 'no cargo toolchain on this machine', 119 unless length $cargo;
 
 	my $target = tempdir(CLEANUP => 1);
 	local $ENV{'CARGO_TARGET_DIR'} = $target;
@@ -850,6 +903,42 @@ SKIP: {
 		'the canvas polygon test ran');
 	like($out, qr/canvas2d_state_styles_paths_and_global_alpha/,
 		'the canvas state test ran');
+	like($out, qr/parses_media_queries_and_filters_by_viewport/,
+		'the CSS media query parse test ran');
+	like($out, qr/media_rules_apply_only_in_their_viewport/,
+		'the CSS media cascade test ran');
+	like($out, qr/media_queries_change_painted_text_with_viewport/,
+		'the layout media query test ran');
+	like($out, qr/webauthn_registers_credentials_under_the_effective_domain/,
+		'the WebAuthn registration test ran');
+	like($out, qr/webauthn_authenticate_increments_the_signature_counter/,
+		'the WebAuthn assertion test ran');
+	like($out, qr/webauthn_host_functions_cross_the_runtime_seam/,
+		'the WebAuthn host test ran');
+	like($out, qr/page_webauthn_wiring_uses_the_page_url/,
+		'the page WebAuthn test ran');
+	like($out, qr/media_element_load_play_advance_and_end/,
+		'the media element playback test ran');
+	like($out, qr/media_element_pause_seek_volume_and_errors/,
+		'the media element state test ran');
+	like($out, qr/media_host_functions_cross_the_runtime_seam/,
+		'the media host test ran');
+	like($out, qr/page_media_wiring_exposes_the_hub/,
+		'the page media test ran');
+	like($out, qr/audio_context_renders_oscillator_sine_and_gain/,
+		'the audio oscillator/gain test ran');
+	like($out, qr/audio_context_waveforms_stop_and_restart/,
+		'the audio waveform/stop test ran');
+	like($out, qr/audio_context_rejects_cycles_self_and_invalid_nodes/,
+		'the audio graph validation test ran');
+	like($out, qr/web_audio_host_functions_cross_the_runtime_seam/,
+		'the WebAudio host test ran');
+	like($out, qr/page_web_audio_wiring_exposes_the_context/,
+		'the page WebAudio test ran');
+	like($out, qr/canvas_hub_host_functions_cross_the_runtime_seam/,
+		'the canvas shim host test ran');
+	like($out, qr/page_canvas_wiring_exposes_the_hub/,
+		'the page canvas shim test ran');
 	like($out, qr/web_socket_hub_pumps_open_message_and_close_events/,
 		'the WebSocket event-loop tests ran');
 	like($out, qr/cache_persists_to_disk_and_loads_back/,

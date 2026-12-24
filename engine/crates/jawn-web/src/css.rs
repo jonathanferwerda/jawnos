@@ -8,7 +8,8 @@
 //! `:valid`/`:invalid`, `:not(<compound>)` and `:is()`/`:where()` selector
 //! lists), descendant, child (`>`),
 //! adjacent-sibling (`+`) and general-sibling (`~`) combinators, declarations
-//! and comments. At-rules are ignored in this slice. `Selector::matches`
+//! and comments. `@media` rules (media type, `min-width`/`max-width`) parse
+//! and filter by viewport; other at-rules are ignored. `Selector::matches`
 //! handles descendant, child and attribute/state pseudo-classes with the
 //! parser tree's ancestor chain; the live DOM (`Dom::query_selector`,
 //! `Dom::matches`) resolves sibling combinators, sibling pseudo-classes, live
@@ -944,11 +945,141 @@ fn split_selector(text: &str) -> Option<Vec<SelectorPiece>> {
     Some(pieces)
 }
 
+/// One media query (a media type and/or width bounds), e.g.
+/// `screen and (min-width: 600px)`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MediaQuery {
+    pub not: bool,
+    pub media_type: Option<String>,
+    pub min_width: Option<i32>,
+    pub max_width: Option<i32>,
+}
+
+impl MediaQuery {
+    pub fn parse(text: &str) -> Option<MediaQuery> {
+        let lower = text.trim().to_ascii_lowercase();
+        if lower.is_empty() {
+            return None;
+        }
+        let mut query = MediaQuery {
+            not: false,
+            media_type: None,
+            min_width: None,
+            max_width: None,
+        };
+        let mut rest = lower.as_str();
+        if let Some(after) = rest.strip_prefix("not ") {
+            query.not = true;
+            rest = after.trim_start();
+        } else if let Some(after) = rest.strip_prefix("only ") {
+            rest = after.trim_start();
+        }
+        let mut expect_condition = true;
+        loop {
+            rest = rest.trim_start();
+            if rest.is_empty() {
+                break;
+            }
+            if let Some(after) = rest.strip_prefix("and ") {
+                rest = after.trim_start();
+                expect_condition = true;
+                continue;
+            }
+            if rest.starts_with('(') {
+                let close = rest.find(')')?;
+                let feature = &rest[1..close];
+                let (name, value) = feature.split_once(':')?;
+                let pixels = parse_media_px(value)?;
+                match name.trim() {
+                    "min-width" => {
+                        query.min_width = Some(query.min_width.map_or(pixels, |cur| cur.max(pixels)))
+                    }
+                    "max-width" => {
+                        query.max_width = Some(query.max_width.map_or(pixels, |cur| cur.min(pixels)))
+                    }
+                    "width" => {
+                        query.min_width = Some(pixels);
+                        query.max_width = Some(pixels);
+                    }
+                    _ => return None,
+                }
+                rest = &rest[close + 1..];
+                expect_condition = false;
+                continue;
+            }
+            let end = rest
+                .find(|ch: char| ch.is_whitespace() || ch == '(')
+                .unwrap_or(rest.len());
+            let word = &rest[..end];
+            if !expect_condition && word != "and" {
+                return None;
+            }
+            match word {
+                "screen" | "all" | "print" => query.media_type = Some(word.to_string()),
+                _ => return None,
+            }
+            rest = &rest[end..];
+            expect_condition = false;
+        }
+        Some(query)
+    }
+
+    /// True when a screen viewport of `width` matches this query.
+    pub fn matches(&self, width: i32) -> bool {
+        let type_matches = match self.media_type.as_deref() {
+            None | Some("all") | Some("screen") => true,
+            _ => false,
+        };
+        let width_matches = self.min_width.map_or(true, |min| width >= min)
+            && self.max_width.map_or(true, |max| width <= max);
+        let matched = type_matches && width_matches;
+        if self.not {
+            !matched
+        } else {
+            matched
+        }
+    }
+}
+
+fn parse_media_px(value: &str) -> Option<i32> {
+    let value = value.trim();
+    let pixels = if let Some(px) = value.strip_suffix("px") {
+        px.trim().parse::<i32>().ok()?
+    } else if let Some(em) = value.strip_suffix("em") {
+        (em.trim().parse::<f64>().ok()? * 16.0).round() as i32
+    } else {
+        value.parse::<i32>().ok()?
+    };
+    if pixels < 0 {
+        None
+    } else {
+        Some(pixels)
+    }
+}
+
+fn parse_media_list(text: &str) -> Option<Vec<MediaQuery>> {
+    let mut queries = Vec::new();
+    for part in text.split(',') {
+        let part = part.trim();
+        if part.is_empty() {
+            continue;
+        }
+        queries.push(MediaQuery::parse(part)?);
+    }
+    if queries.is_empty() {
+        None
+    } else {
+        Some(queries)
+    }
+}
+
 /// One CSS rule: selectors and declarations.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Rule {
     pub selectors: Vec<Selector>,
     pub declarations: Vec<Declaration>,
+    /// Media queries guarding the rule; `None` applies at every viewport.
+    pub media: Option<Vec<MediaQuery>>,
 }
 
 /// A parsed stylesheet in source order.
@@ -966,98 +1097,35 @@ pub const HOUSE_STYLESHEET: &str = "body { color: #111111; } p { max-width: 720p
 impl StyleSheet {
     pub fn parse(css: &str) -> StyleSheet {
         let css = strip_comments(css);
-        let bytes = css.as_bytes();
-        let mut rules = Vec::new();
-        let mut index = 0usize;
-        while index < bytes.len() {
-            while index < bytes.len() && bytes[index].is_ascii_whitespace() {
-                index += 1;
-            }
-            if index >= bytes.len() {
-                break;
-            }
-            let header_start = index;
-            let mut parens = 0i32;
-            let mut quote: Option<u8> = None;
-            while index < bytes.len() {
-                let byte = bytes[index];
-                if let Some(q) = quote {
-                    if byte == q {
-                        quote = None;
-                    }
-                    index += 1;
-                    continue;
-                }
-                if byte == b'"' || byte == b'\'' {
-                    quote = Some(byte);
-                } else if byte == b'(' {
-                    parens += 1;
-                } else if byte == b')' {
-                    parens = (parens - 1).max(0);
-                } else if parens == 0 && (byte == b'{' || byte == b';') {
-                    break;
-                }
-                index += 1;
-            }
-            let header = css[header_start..index].trim().to_string();
-            if index < bytes.len() && bytes[index] == b';' {
-                index += 1;
-                continue;
-            }
-            if index >= bytes.len() {
-                break;
-            }
-            index += 1; // consume '{'
-            let body_start = index;
-            let mut depth = 1i32;
-            let mut quote: Option<u8> = None;
-            while index < bytes.len() && depth > 0 {
-                let byte = bytes[index];
-                if let Some(q) = quote {
-                    if byte == q {
-                        quote = None;
-                    }
-                    index += 1;
-                    continue;
-                }
-                if byte == b'"' || byte == b'\'' {
-                    quote = Some(byte);
-                } else if byte == b'{' {
-                    depth += 1;
-                } else if byte == b'}' {
-                    depth -= 1;
-                    if depth == 0 {
-                        break;
-                    }
-                }
-                index += 1;
-            }
-            let body = css[body_start..index.min(css.len())].trim().to_string();
-            if index < bytes.len() && bytes[index] == b'}' {
-                index += 1;
-            }
-            if header.starts_with('@') {
-                continue;
-            }
-            let selectors: Vec<Selector> = header
-                .split(',')
-                .filter_map(|part| Selector::parse(part.trim()))
-                .collect();
-            if selectors.is_empty() {
-                continue;
-            }
-            let declarations = parse_declarations(&body);
-            if declarations.is_empty() {
-                continue;
-            }
-            rules.push(Rule {
-                selectors,
-                declarations,
-            });
-        }
+        let rules = parse_rule_list(&css, None);
         StyleSheet {
             rules,
             user_rules: Vec::new(),
+        }
+    }
+
+    /// The rules that apply at a viewport of `width` × `height`: plain rules
+    /// and matching `@media` rules in source order, with the media guards
+    /// cleared.
+    pub fn for_viewport(&self, width: i32, height: i32) -> StyleSheet {
+        let _ = height;
+        let filter = |rules: &[Rule]| -> Vec<Rule> {
+            rules
+                .iter()
+                .filter_map(|rule| match &rule.media {
+                    None => Some(rule.clone()),
+                    Some(queries) if queries.iter().any(|query| query.matches(width)) => {
+                        let mut plain = rule.clone();
+                        plain.media = None;
+                        Some(plain)
+                    }
+                    Some(_) => None,
+                })
+                .collect()
+        };
+        StyleSheet {
+            rules: filter(&self.rules),
+            user_rules: filter(&self.user_rules),
         }
     }
 
@@ -1071,6 +1139,110 @@ impl StyleSheet {
     pub fn clear_user_rules(&mut self) {
         self.user_rules.clear();
     }
+}
+
+/// Parse a list of rules; `media` is the enclosing `@media` query list, if
+/// any (nested `@media` blocks are ignored).
+fn parse_rule_list(css: &str, media: Option<&Vec<MediaQuery>>) -> Vec<Rule> {
+    let bytes = css.as_bytes();
+    let mut rules = Vec::new();
+    let mut index = 0usize;
+    while index < bytes.len() {
+        while index < bytes.len() && bytes[index].is_ascii_whitespace() {
+            index += 1;
+        }
+        if index >= bytes.len() {
+            break;
+        }
+        let header_start = index;
+        let mut parens = 0i32;
+        let mut quote: Option<u8> = None;
+        while index < bytes.len() {
+            let byte = bytes[index];
+            if let Some(q) = quote {
+                if byte == q {
+                    quote = None;
+                }
+                index += 1;
+                continue;
+            }
+            if byte == b'"' || byte == b'\'' {
+                quote = Some(byte);
+            } else if byte == b'(' {
+                parens += 1;
+            } else if byte == b')' {
+                parens = (parens - 1).max(0);
+            } else if parens == 0 && (byte == b'{' || byte == b';') {
+                break;
+            }
+            index += 1;
+        }
+        let header = css[header_start..index].trim().to_string();
+        if index < bytes.len() && bytes[index] == b';' {
+            index += 1;
+            continue;
+        }
+        if index >= bytes.len() {
+            break;
+        }
+        index += 1; // consume '{'
+        let body_start = index;
+        let mut depth = 1i32;
+        let mut quote: Option<u8> = None;
+        while index < bytes.len() && depth > 0 {
+            let byte = bytes[index];
+            if let Some(q) = quote {
+                if byte == q {
+                    quote = None;
+                }
+                index += 1;
+                continue;
+            }
+            if byte == b'"' || byte == b'\'' {
+                quote = Some(byte);
+            } else if byte == b'{' {
+                depth += 1;
+            } else if byte == b'}' {
+                depth -= 1;
+                if depth == 0 {
+                    break;
+                }
+            }
+            index += 1;
+        }
+        let body = css[body_start..index.min(css.len())].trim().to_string();
+        if index < bytes.len() && bytes[index] == b'}' {
+            index += 1;
+        }
+        if header.starts_with('@') {
+            if let Some(rest) = header.strip_prefix("@media") {
+                if media.is_none() {
+                    if let Some(queries) = parse_media_list(rest) {
+                        let mut inner = parse_rule_list(&body, Some(&queries));
+                        rules.append(&mut inner);
+                    }
+                }
+            }
+            continue;
+        }
+        let selectors: Vec<Selector> = header
+            .split(',')
+            .filter_map(|part| Selector::parse(part.trim()))
+            .collect();
+        if selectors.is_empty() {
+            continue;
+        }
+        let declarations = parse_declarations(&body);
+        if declarations.is_empty() {
+            continue;
+        }
+        rules.push(Rule {
+            selectors,
+            declarations,
+            media: media.cloned(),
+        });
+    }
+    rules
 }
 
 /// Parse a declaration block (`color: red; padding: 4px`) or an inline style.
@@ -1603,10 +1775,30 @@ mod tests {
     }
 
     #[test]
-    fn ignores_at_rules_in_this_slice() {
-        let sheet = StyleSheet::parse("@media screen { .x { color: red } } .y { color: blue }");
-        assert_eq!(sheet.rules.len(), 1);
-        assert!(sheet.rules[0].selectors[0].matches(&el("div", &[("class", "y")]), &[]));
+    fn parses_media_queries_and_filters_by_viewport() {
+        let sheet = StyleSheet::parse(
+            "div { color: red } @media (min-width: 600px) { div { color: blue } } \
+             @media screen and (max-width: 500px) { .x { color: green } } \
+             @media print { div { color: black } } @keyframes spin { from { color: red } }",
+        );
+        assert_eq!(sheet.rules.len(), 4);
+        assert!(sheet.rules[0].media.is_none());
+        assert!(sheet.rules[1].media.is_some());
+        assert!(sheet.rules[2].media.is_some());
+        let wide = sheet.for_viewport(700, 400);
+        assert_eq!(wide.rules.len(), 2);
+        assert!(wide.rules.iter().all(|rule| rule.media.is_none()));
+        let narrow = sheet.for_viewport(400, 800);
+        assert_eq!(narrow.rules.len(), 2);
+
+        let min = MediaQuery::parse("(min-width: 600px)").unwrap();
+        assert!(min.matches(600));
+        assert!(!min.matches(599));
+        assert!(MediaQuery::parse("not print").unwrap().matches(400));
+        assert!(!MediaQuery::parse("print").unwrap().matches(400));
+        assert_eq!(parse_media_list("screen, print").unwrap().len(), 2);
+        assert!(MediaQuery::parse("(min-height: 100px)").is_none());
+        assert!(MediaQuery::parse("bogus").is_none());
     }
 
     #[test]

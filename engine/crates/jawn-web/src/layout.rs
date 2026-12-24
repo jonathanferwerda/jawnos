@@ -37,8 +37,9 @@ pub fn render_scene(
     let mut nodes = Vec::new();
     // The default browser canvas is white.
     nodes.push(Node::fill(Rect::new(0, 0, width, height), Color::WHITE));
+    let filtered = stylesheet.for_viewport(width, height);
     let mut layout = Layout {
-        sheet: stylesheet,
+        sheet: &filtered,
         floats: RefCell::new(FloatContext::new()),
     };
     let root_style = ComputedStyle::initial();
@@ -75,9 +76,11 @@ pub fn render_frame(
 
 /// The laid-out document height for a given viewport width.
 pub fn document_height(document: &Document, stylesheet: &StyleSheet, width: i32) -> i32 {
+    let width = width.max(1);
     let mut nodes = Vec::new();
+    let filtered = stylesheet.for_viewport(width, 0);
     let mut layout = Layout {
-        sheet: stylesheet,
+        sheet: &filtered,
         floats: RefCell::new(FloatContext::new()),
     };
     let root_style = ComputedStyle::initial();
@@ -3388,5 +3391,23 @@ mod tests {
         assert_eq!(texts.len(), 1);
         assert_eq!(texts[0].1, "Hi");
         assert_eq!(texts[0].0.x, 8);
+    }
+
+    #[test]
+    fn media_queries_change_painted_text_with_viewport() {
+        let document = parse(
+            "<style>p { color: #ff0000; } @media (min-width: 100px) { p { color: #0000ff; } }</style><p>Hi</p>",
+        );
+        let sheet = StyleSheet::parse(&document_text(&document));
+        let wide = render_scene(&document, &sheet, 160, 30);
+        assert_eq!(
+            scene_text_nodes(&wide)[0].2,
+            Color::rgba(0, 0, 255, 255)
+        );
+        let narrow = render_scene(&document, &sheet, 80, 30);
+        assert_eq!(
+            scene_text_nodes(&narrow)[0].2,
+            Color::rgba(255, 0, 0, 255)
+        );
     }
 }
