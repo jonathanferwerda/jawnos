@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-24
 
+- v0.1.7240 - engine: jawn-web next five slices 3 (em/rem, min/max/clamp, IndexedDB getKey/update, drag shim, named grid areas)
 - v0.1.7239 - oracle: Tier A taste gate and apps_suggestible helper
 - v0.1.7238 - engine: jawn-web A7 third five slices (WebGL depth/blend/cull state, WebAudio analyser and wave shaper, baseline JPEG decode, MediaSource/SourceBuffer shim, RTC binary data channels)
 - v0.1.7237 - ide: use the cursor set for the disabled claim controls (fixes t/217 on the trunk)

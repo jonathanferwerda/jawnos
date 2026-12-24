@@ -196,6 +196,57 @@ fn length_text(length: Length) -> String {
                 )
             }
         }
+        Length::CalcEm { px, percent, em, rem } => {
+            let px = px + em * 7 / 100 + rem * 7 / 100;
+            format!(
+                "calc({percent}% {} {}px)",
+                if px < 0 { "-" } else { "+" },
+                px.abs()
+            )
+        }
+        Length::Em(value) => format!("{}em", value as f64 / 100.0),
+        Length::Rem(value) => format!("{}rem", value as f64 / 100.0),
+        Length::Min(a, b) => format!("min({}, {})", linear_text(a), linear_text(b)),
+        Length::Max(a, b) => format!("max({}, {})", linear_text(a), linear_text(b)),
+        Length::Clamp(a, b, c) => {
+            format!("clamp({}, {}, {})", linear_text(a), linear_text(b), linear_text(c))
+        }
+    }
+}
+
+fn linear_text(linear: crate::style::LinearLength) -> String {
+    if linear.em == 0 && linear.rem == 0 {
+        if linear.percent == 0 {
+            format!("{}px", linear.px)
+        } else if linear.px == 0 {
+            format!("{}%", linear.percent)
+        } else {
+            format!(
+                "calc({}% {} {}px)",
+                linear.percent,
+                if linear.px < 0 { "-" } else { "+" },
+                linear.px.abs()
+            )
+        }
+    } else {
+        let mut parts = Vec::new();
+        if linear.px != 0 {
+            parts.push(format!("{}px", linear.px));
+        }
+        if linear.percent != 0 {
+            parts.push(format!("{}%", linear.percent));
+        }
+        if linear.em != 0 {
+            parts.push(format!("{}em", linear.em as f64 / 100.0));
+        }
+        if linear.rem != 0 {
+            parts.push(format!("{}rem", linear.rem as f64 / 100.0));
+        }
+        if parts.is_empty() {
+            "0px".to_string()
+        } else {
+            format!("calc({})", parts.join(" + "))
+        }
     }
 }
 

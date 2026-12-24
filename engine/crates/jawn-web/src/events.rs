@@ -12,8 +12,10 @@
 
 use std::cell::RefCell;
 use std::rc::Rc;
+use std::sync::{Arc, Mutex, MutexGuard};
 
 use crate::dom::{Dom, NodeId};
+use crate::runtime::{JsError, JsRuntime, JsValue};
 
 /// A handle returned by [`Dom::add_event_listener`].
 pub type ListenerId = u64;
@@ -485,7 +487,287 @@ impl DragSession {
         self.accepted = false;
         self.target = None;
     }
+
+    /// A shared hub holding this session's current payload.
+    pub fn hub(&self) -> DragHub {
+        DragHub::with_data(self.data.clone())
+    }
 }
+
+/// Shared drag-and-drop state exposed to page script through the
+/// `__jawn_drag_*` host functions and `DRAG_DROP_SHIM_JS`.
+#[derive(Clone, Debug)]
+pub struct DragHub {
+    inner: Arc<Mutex<DataTransfer>>,
+}
+
+impl Default for DragHub {
+    fn default() -> DragHub {
+        DragHub::new()
+    }
+}
+
+impl DragHub {
+    pub fn new() -> DragHub {
+        DragHub {
+            inner: Arc::new(Mutex::new(DataTransfer::new())),
+        }
+    }
+
+    pub fn with_data(data: DataTransfer) -> DragHub {
+        DragHub {
+            inner: Arc::new(Mutex::new(data)),
+        }
+    }
+
+    fn lock(&self) -> MutexGuard<'_, DataTransfer> {
+        self.inner
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+    }
+
+    pub fn snapshot(&self) -> DataTransfer {
+        self.lock().clone()
+    }
+
+    pub fn replace(&self, data: DataTransfer) {
+        *self.lock() = data;
+    }
+
+    pub fn set_data(&self, format: &str, value: &str) {
+        self.lock().set_data(format, value);
+    }
+
+    pub fn get_data(&self, format: &str) -> String {
+        self.lock().get_data(format)
+    }
+
+    pub fn clear_data(&self, format: Option<&str>) {
+        self.lock().clear_data(format);
+    }
+
+    pub fn types(&self) -> Vec<String> {
+        self.lock().types()
+    }
+
+    pub fn files(&self) -> Vec<String> {
+        self.lock().files.clone()
+    }
+
+    pub fn add_file(&self, name: &str) {
+        self.lock().add_file(name);
+    }
+
+    pub fn set_effect_allowed(&self, effect: &str) {
+        self.lock().effect_allowed = effect.to_string();
+    }
+
+    pub fn effect_allowed(&self) -> String {
+        self.lock().effect_allowed.clone()
+    }
+
+    pub fn set_drop_effect(&self, effect: &str) {
+        self.lock().drop_effect = effect.to_string();
+    }
+
+    pub fn drop_effect(&self) -> String {
+        self.lock().drop_effect.clone()
+    }
+
+    pub fn reset(&self) {
+        *self.lock() = DataTransfer::new();
+    }
+
+    /// Register the `__jawn_drag_*` host functions and evaluate
+    /// `DRAG_DROP_SHIM_JS`.
+    pub fn install_host_functions(&self, runtime: &mut dyn JsRuntime) -> Result<(), JsError> {
+        let hub = self.clone();
+        runtime.define_host_function(
+            "__jawn_drag_set_data",
+            Box::new(move |args| {
+                let format = drag_string_arg(args.first(), "drag format")?;
+                let value = drag_string_arg(args.get(1), "drag value")?;
+                hub.set_data(&format, &value);
+                Ok(JsValue::Undefined)
+            }),
+        )?;
+        let hub = self.clone();
+        runtime.define_host_function(
+            "__jawn_drag_get_data",
+            Box::new(move |args| {
+                let format = drag_string_arg(args.first(), "drag format")?;
+                Ok(JsValue::String(hub.get_data(&format)))
+            }),
+        )?;
+        let hub = self.clone();
+        runtime.define_host_function(
+            "__jawn_drag_clear_data",
+            Box::new(move |args| {
+                let format = match args.first() {
+                    None | Some(JsValue::Null) | Some(JsValue::Undefined) => None,
+                    Some(JsValue::String(text)) => Some(text.clone()),
+                    _ => return Err(JsError::new("drag format must be a string or null")),
+                };
+                hub.clear_data(format.as_deref());
+                Ok(JsValue::Undefined)
+            }),
+        )?;
+        let hub = self.clone();
+        runtime.define_host_function(
+            "__jawn_drag_types",
+            Box::new(move |_args| {
+                let items: Vec<String> = hub
+                    .types()
+                    .iter()
+                    .map(|name| drag_json_quote(name))
+                    .collect();
+                Ok(JsValue::String(format!("[{}]", items.join(","))))
+            }),
+        )?;
+        let hub = self.clone();
+        runtime.define_host_function(
+            "__jawn_drag_files",
+            Box::new(move |_args| {
+                let items: Vec<String> = hub
+                    .files()
+                    .iter()
+                    .map(|name| drag_json_quote(name))
+                    .collect();
+                Ok(JsValue::String(format!("[{}]", items.join(","))))
+            }),
+        )?;
+        let hub = self.clone();
+        runtime.define_host_function(
+            "__jawn_drag_add_file",
+            Box::new(move |args| {
+                let name = drag_string_arg(args.first(), "drag file name")?;
+                hub.add_file(&name);
+                Ok(JsValue::Undefined)
+            }),
+        )?;
+        let hub = self.clone();
+        runtime.define_host_function(
+            "__jawn_drag_effect_allowed",
+            Box::new(move |args| {
+                if let Some(effect) = args.first().and_then(JsValue::as_str) {
+                    hub.set_effect_allowed(effect);
+                }
+                Ok(JsValue::String(hub.effect_allowed()))
+            }),
+        )?;
+        let hub = self.clone();
+        runtime.define_host_function(
+            "__jawn_drag_drop_effect",
+            Box::new(move |args| {
+                if let Some(effect) = args.first().and_then(JsValue::as_str) {
+                    hub.set_drop_effect(effect);
+                }
+                Ok(JsValue::String(hub.drop_effect()))
+            }),
+        )?;
+        let hub = self.clone();
+        runtime.define_host_function(
+            "__jawn_drag_reset",
+            Box::new(move |_args| {
+                hub.reset();
+                Ok(JsValue::Undefined)
+            }),
+        )?;
+        runtime.eval(DRAG_DROP_SHIM_JS)?;
+        Ok(())
+    }
+}
+
+fn drag_string_arg(value: Option<&JsValue>, what: &str) -> Result<String, JsError> {
+    match value {
+        Some(JsValue::String(text)) => Ok(text.clone()),
+        Some(JsValue::Number(number)) => Ok(number.to_string()),
+        _ => Err(JsError::new(format!("{what} must be a string"))),
+    }
+}
+
+fn drag_json_quote(text: &str) -> String {
+    let mut out = String::with_capacity(text.len() + 2);
+    out.push('"');
+    for ch in text.chars() {
+        match ch {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            c if (c as u32) < 0x20 => out.push_str(&format!("\\u{:04x}", c as u32)),
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+    out
+}
+
+/// JavaScript shim installing `DataTransfer`, `DragEvent` and the
+/// `jawnosDrag` helper over the `__jawn_drag_*` host functions.
+pub const DRAG_DROP_SHIM_JS: &str = r#"
+(function () {
+  function DataTransfer() {
+    this._effectAllowed = 'uninitialized';
+    this._dropEffect = 'none';
+  }
+  DataTransfer.prototype.setData = function (format, value) {
+    __jawn_drag_set_data(String(format), String(value));
+  };
+  DataTransfer.prototype.getData = function (format) {
+    return String(__jawn_drag_get_data(String(format)));
+  };
+  DataTransfer.prototype.clearData = function (format) {
+    if (format === undefined || format === null) __jawn_drag_clear_data(null);
+    else __jawn_drag_clear_data(String(format));
+  };
+  Object.defineProperty(DataTransfer.prototype, 'types', {
+    get: function () { return JSON.parse(String(__jawn_drag_types())); }
+  });
+  Object.defineProperty(DataTransfer.prototype, 'files', {
+    get: function () { return JSON.parse(String(__jawn_drag_files())); }
+  });
+  Object.defineProperty(DataTransfer.prototype, 'effectAllowed', {
+    get: function () { return String(__jawn_drag_effect_allowed()); },
+    set: function (value) { __jawn_drag_effect_allowed(String(value)); }
+  });
+  Object.defineProperty(DataTransfer.prototype, 'dropEffect', {
+    get: function () { return String(__jawn_drag_drop_effect()); },
+    set: function (value) { __jawn_drag_drop_effect(String(value)); }
+  });
+  DataTransfer.prototype.addFile = function (name) { __jawn_drag_add_file(String(name)); };
+
+  function DragEvent(type, init) {
+    init = init || {};
+    this.type = String(type);
+    this.bubbles = !!init.bubbles;
+    this.cancelable = !!init.cancelable;
+    this.clientX = Number(init.clientX || 0);
+    this.clientY = Number(init.clientY || 0);
+    this.dataTransfer = init.dataTransfer || new DataTransfer();
+    this.defaultPrevented = false;
+  }
+  DragEvent.prototype.preventDefault = function () { if (this.cancelable) this.defaultPrevented = true; };
+  DragEvent.prototype.stopPropagation = function () {};
+
+  globalThis.DataTransfer = DataTransfer;
+  globalThis.DragEvent = DragEvent;
+  globalThis.jawnosDrag = {
+    dataTransfer: function () { return new DataTransfer(); },
+    event: function (type, init) { return new DragEvent(type, init); },
+    reset: function () { __jawn_drag_reset(); },
+    setData: function (format, value) { __jawn_drag_set_data(String(format), String(value)); },
+    getData: function (format) { return String(__jawn_drag_get_data(String(format))); },
+    types: function () { return JSON.parse(String(__jawn_drag_types())); },
+    files: function () { return JSON.parse(String(__jawn_drag_files())); },
+    clearData: function (format) {
+      if (format === undefined || format === null) __jawn_drag_clear_data(null);
+      else __jawn_drag_clear_data(String(format));
+    }
+  };
+})();
+"#;
 
 /// One registered event listener.
 pub struct Listener {
@@ -1452,5 +1734,92 @@ mod tests {
         assert!(!cancelled.is_active());
         assert!(!cancelled.over(&mut cancelled_dom, d2, 0, 0));
         assert!(cancelled.drop(&mut cancelled_dom, d2, 0, 0).is_none());
+    }
+
+    #[test]
+    fn drag_hub_host_functions_and_shim_cross_the_runtime_seam() {
+        use crate::runtime::test_support::RecordingRuntime;
+        let hub = DragHub::new();
+        let mut runtime = RecordingRuntime::new();
+        hub.install_host_functions(&mut runtime).unwrap();
+        assert!(runtime
+            .evals
+            .iter()
+            .any(|script| script.contains("globalThis.DataTransfer")));
+        assert!(runtime
+            .evals
+            .iter()
+            .any(|script| script.contains("DragEvent")));
+        assert!(runtime
+            .evals
+            .iter()
+            .any(|script| script.contains("jawnosDrag")));
+        runtime
+            .call_global(
+                "__jawn_drag_set_data",
+                &["text/plain".into(), "hello".into()],
+            )
+            .unwrap();
+        assert_eq!(
+            runtime
+                .call_global("__jawn_drag_get_data", &["text/plain".into()])
+                .unwrap(),
+            JsValue::String("hello".into())
+        );
+        assert_eq!(
+            runtime
+                .call_global("__jawn_drag_get_data", &["missing".into()])
+                .unwrap(),
+            JsValue::String(String::new())
+        );
+        assert_eq!(
+            runtime.call_global("__jawn_drag_types", &[]).unwrap(),
+            JsValue::String("[\"text/plain\"]".into())
+        );
+        runtime
+            .call_global("__jawn_drag_add_file", &["report.pdf".into()])
+            .unwrap();
+        assert_eq!(
+            runtime.call_global("__jawn_drag_types", &[]).unwrap(),
+            JsValue::String("[\"text/plain\",\"files\"]".into())
+        );
+        assert_eq!(
+            runtime.call_global("__jawn_drag_files", &[]).unwrap(),
+            JsValue::String("[\"report.pdf\"]".into())
+        );
+        assert_eq!(
+            runtime
+                .call_global("__jawn_drag_drop_effect", &["move".into()])
+                .unwrap(),
+            JsValue::String("move".into())
+        );
+        assert_eq!(
+            runtime
+                .call_global("__jawn_drag_effect_allowed", &["copy".into()])
+                .unwrap(),
+            JsValue::String("copy".into())
+        );
+        runtime
+            .call_global("__jawn_drag_clear_data", &["text/plain".into()])
+            .unwrap();
+        assert_eq!(
+            runtime.call_global("__jawn_drag_types", &[]).unwrap(),
+            JsValue::String("[\"files\"]".into())
+        );
+        runtime.call_global("__jawn_drag_reset", &[]).unwrap();
+        assert_eq!(
+            runtime.call_global("__jawn_drag_types", &[]).unwrap(),
+            JsValue::String("[]".into())
+        );
+        assert_eq!(
+            runtime.call_global("__jawn_drag_drop_effect", &[]).unwrap(),
+            JsValue::String("none".into())
+        );
+        let hub2 = DragHub::with_data(DataTransfer::new());
+        hub2.set_data("text/uri-list", "https://example.test");
+        assert_eq!(hub2.get_data("text/uri-list"), "https://example.test");
+        assert!(hub.snapshot().types().is_empty());
+        let session = DragSession::new();
+        assert!(session.hub().snapshot().is_empty());
     }
 }

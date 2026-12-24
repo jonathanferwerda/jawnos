@@ -500,6 +500,38 @@ impl IndexedDb {
         Ok(self.entries_in_range(origin, db, store, range)?.len())
     }
 
+    /// The primary key if a record exists at `key` (`getKey`).
+    pub fn get_key(
+        &self,
+        origin: &str,
+        db: &str,
+        store: &str,
+        key: &str,
+    ) -> Result<Option<String>, IndexedDbError> {
+        let root = self.lock();
+        let store_ref = lookup(&root, origin, db, store)?;
+        Ok(store_ref
+            .records
+            .get_key_value(key)
+            .map(|(found, _)| found.clone()))
+    }
+
+    /// The primary key of the first record whose index key equals `key`.
+    pub fn index_get_key(
+        &self,
+        origin: &str,
+        db: &str,
+        store: &str,
+        index: &str,
+        key: &str,
+    ) -> Result<Option<String>, IndexedDbError> {
+        Ok(self
+            .index_entries(origin, db, store, index, &KeyRange::only(key))?
+            .into_iter()
+            .next()
+            .map(|(_, primary, _)| primary))
+    }
+
     /// Add a secondary index on `store`. Refuses a duplicate index name and a
     /// unique index whose key path already repeats among existing records.
     pub fn create_index(
@@ -717,6 +749,39 @@ impl IndexedDb {
                     .clear(&scope, &name, &store)
                     .map_err(|error| JsError::new(error.to_string()))?;
                 Ok(JsValue::Number(removed as f64))
+            }),
+        )?;
+        let db = self.clone();
+        let scope = origin.to_string();
+        runtime.define_host_function(
+            "__jawn_idb_get_key",
+            Box::new(move |args| {
+                let (name, store, key) = get_args(args)?;
+                match db
+                    .get_key(&scope, &name, &store, &key)
+                    .map_err(|error| JsError::new(error.to_string()))?
+                {
+                    Some(found) => Ok(JsValue::String(found)),
+                    None => Ok(JsValue::Null),
+                }
+            }),
+        )?;
+        let db = self.clone();
+        let scope = origin.to_string();
+        runtime.define_host_function(
+            "__jawn_idb_index_get_key",
+            Box::new(move |args| {
+                let name = string_arg(args.first(), "indexeddb database name")?;
+                let store = string_arg(args.get(1), "indexeddb store name")?;
+                let index = string_arg(args.get(2), "indexeddb index name")?;
+                let key = string_arg(args.get(3), "indexeddb index key")?;
+                match db
+                    .index_get_key(&scope, &name, &store, &index, &key)
+                    .map_err(|error| JsError::new(error.to_string()))?
+                {
+                    Some(found) => Ok(JsValue::String(found)),
+                    None => Ok(JsValue::Null),
+                }
             }),
         )?;
         let db = self.clone();
@@ -1139,6 +1204,12 @@ pub const INDEXEDDB_SHIM_JS: &str = r#"
       return parseStored(__jawn_idb_get(db, store, String(key)));
     });
   };
+  TransactionStore.prototype.getKey = function (key) {
+    var db = this._db.name, store = this._store;
+    return this._run(function () {
+      return __jawn_idb_get_key(db, store, String(key));
+    });
+  };
   TransactionStore.prototype.delete = function (key) {
     var db = this._db.name, store = this._store;
     return this._run(function () { return __jawn_idb_delete(db, store, String(key)); });
@@ -1189,7 +1260,10 @@ pub const INDEXEDDB_SHIM_JS: &str = r#"
           key: pair[0],
           primaryKey: pair[0],
           value: keysOnly ? undefined : parseStored(pair[1]),
-          delete: function () { return __jawn_idb_delete(db, store, String(pair[0])); }
+          delete: function () { return __jawn_idb_delete(db, store, String(pair[0])); },
+          update: function (value) {
+            return __jawn_idb_put(db, store, String(pair[0]), serializeValue(value));
+          }
         };
       });
     } catch (error) {
@@ -1227,6 +1301,12 @@ pub const INDEXEDDB_SHIM_JS: &str = r#"
     var db = this._db.name, store = this._store, index = this._index;
     return this._run(function () {
       return parseStored(__jawn_idb_index_get(db, store, index, String(key)));
+    });
+  };
+  IndexRef.prototype.getKey = function (key) {
+    var db = this._db.name, store = this._store, index = this._index;
+    return this._run(function () {
+      return __jawn_idb_index_get_key(db, store, index, String(key));
     });
   };
   IndexRef.prototype.getAll = function (range) {
@@ -1276,14 +1356,17 @@ pub const INDEXEDDB_SHIM_JS: &str = r#"
       for (var i = 0; i < hits.length; i++) {
         if (unique && seen[hits[i][0]]) continue;
         seen[hits[i][0]] = true;
-        entries.push({
-          key: hits[i][0],
-          primaryKey: hits[i][1],
-          value: keysOnly ? undefined : parseStored(hits[i][2]),
-          delete: function () {
-            return __jawn_idb_delete(db, store, String(this.primaryKey));
-          }
-        });
+        (function (hit) {
+          entries.push({
+            key: hit[0],
+            primaryKey: hit[1],
+            value: keysOnly ? undefined : parseStored(hit[2]),
+            delete: function () { return __jawn_idb_delete(db, store, String(hit[1])); },
+            update: function (value) {
+              return __jawn_idb_put(db, store, String(hit[1]), serializeValue(value));
+            }
+          });
+        })(hits[i]);
       }
     } catch (error) {
       entries = [];
@@ -1330,6 +1413,7 @@ pub const INDEXEDDB_SHIM_JS: &str = r#"
         value: source.value,
         direction: direction || 'next',
         delete: source.delete || function () { return false; },
+        update: source.update || function () { return false; },
         continue: function (key) {
           if (key !== undefined) {
             var found = entries.length;
@@ -1365,18 +1449,36 @@ pub const INDEXEDDB_SHIM_JS: &str = r#"
     return req;
   }
 
+  function makeKeyRange(lower, upper, lowerOpen, upperOpen) {
+    if (lower !== undefined && lower !== null && upper !== undefined && upper !== null
+        && String(lower) > String(upper)) {
+      throw new RangeError('lower bound must not be greater than upper bound');
+    }
+    return {
+      lower: lower,
+      upper: upper,
+      lowerOpen: !!lowerOpen,
+      upperOpen: !!upperOpen,
+      includes: function (key) {
+        key = String(key);
+        if (lower !== undefined && lower !== null) {
+          var lo = String(lower);
+          if (key < lo || (lowerOpen && key === lo)) return false;
+        }
+        if (upper !== undefined && upper !== null) {
+          var hi = String(upper);
+          if (key > hi || (upperOpen && key === hi)) return false;
+        }
+        return true;
+      }
+    };
+  }
   globalThis.IDBKeyRange = {
-    only: function (value) {
-      return { lower: value, upper: value, lowerOpen: false, upperOpen: false };
-    },
-    lowerBound: function (value, open) {
-      return { lower: value, upper: undefined, lowerOpen: !!open, upperOpen: true };
-    },
-    upperBound: function (value, open) {
-      return { lower: undefined, upper: value, lowerOpen: true, upperOpen: !!open };
-    },
+    only: function (value) { return makeKeyRange(value, value, false, false); },
+    lowerBound: function (value, open) { return makeKeyRange(value, undefined, !!open, false); },
+    upperBound: function (value, open) { return makeKeyRange(undefined, value, false, !!open); },
     bound: function (lower, upper, lowerOpen, upperOpen) {
-      return { lower: lower, upper: upper, lowerOpen: !!lowerOpen, upperOpen: !!upperOpen };
+      return makeKeyRange(lower, upper, !!lowerOpen, !!upperOpen);
     }
   };
 
@@ -2659,5 +2761,116 @@ mod tests {
             )
             .unwrap();
         assert_eq!(count, JsValue::Number(2.0));
+    }
+
+    #[test]
+    fn indexeddb_get_key_cursor_update_and_range_includes() {
+        let db = IndexedDb::new();
+        db.open(ORIGIN, "app", &[("people", StoreOptions::new())])
+            .unwrap();
+        db.put(
+            ORIGIN,
+            "app",
+            "people",
+            Some("p1"),
+            r#"{"role":"admin"}"#,
+        )
+        .unwrap();
+        db.put(
+            ORIGIN,
+            "app",
+            "people",
+            Some("p2"),
+            r#"{"role":"user"}"#,
+        )
+        .unwrap();
+        db.create_index(ORIGIN, "app", "people", "by_role", "role", false)
+            .unwrap();
+        assert_eq!(
+            db.get_key(ORIGIN, "app", "people", "p1").unwrap(),
+            Some("p1".to_string())
+        );
+        assert_eq!(
+            db.get_key(ORIGIN, "app", "people", "missing").unwrap(),
+            None
+        );
+        assert_eq!(
+            db.index_get_key(ORIGIN, "app", "people", "by_role", "user")
+                .unwrap(),
+            Some("p2".to_string())
+        );
+        assert_eq!(
+            db.index_get_key(ORIGIN, "app", "people", "by_role", "ghost")
+                .unwrap(),
+            None
+        );
+
+        let mut runtime = RecordingRuntime::new();
+        db.install_host_functions(ORIGIN, &mut runtime).unwrap();
+        assert!(runtime
+            .evals
+            .iter()
+            .any(|script| script.contains("getKey")));
+        assert!(runtime
+            .evals
+            .iter()
+            .any(|script| script.contains("makeKeyRange")));
+        assert!(runtime
+            .evals
+            .iter()
+            .any(|script| script.contains("includes")));
+        assert!(runtime
+            .evals
+            .iter()
+            .any(|script| script.contains("update: source.update")));
+        assert_eq!(
+            runtime
+                .call_global(
+                    "__jawn_idb_get_key",
+                    &["app".into(), "people".into(), "p1".into()]
+                )
+                .unwrap(),
+            JsValue::String("p1".into())
+        );
+        assert_eq!(
+            runtime
+                .call_global(
+                    "__jawn_idb_get_key",
+                    &["app".into(), "people".into(), "missing".into()]
+                )
+                .unwrap(),
+            JsValue::Null
+        );
+        assert_eq!(
+            runtime
+                .call_global(
+                    "__jawn_idb_index_get_key",
+                    &[
+                        "app".into(),
+                        "people".into(),
+                        "by_role".into(),
+                        "admin".into()
+                    ]
+                )
+                .unwrap(),
+            JsValue::String("p1".into())
+        );
+        // A cursor update is a put over the record's primary key.
+        runtime
+            .call_global(
+                "__jawn_idb_put",
+                &[
+                    "app".into(),
+                    "people".into(),
+                    "p1".into(),
+                    r#"{"role":"owner"}"#.into()
+                ],
+            )
+            .unwrap();
+        assert_eq!(
+            db.index_get_key(ORIGIN, "app", "people", "by_role", "owner")
+                .unwrap(),
+            Some("p1".to_string())
+        );
     }
 }

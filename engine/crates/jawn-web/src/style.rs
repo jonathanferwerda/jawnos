@@ -237,13 +237,99 @@ pub struct Edges {
     pub left: i32,
 }
 
+/// A linear length: pixels, a percentage of the containing block, and `em`/
+/// `rem` contributions stored in hundredths of the font size.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct LinearLength {
+    pub px: i32,
+    pub percent: i32,
+    pub em: i32,
+    pub rem: i32,
+}
+
 /// A CSS length as declared: pixels, a percentage of the containing block's
-/// content width, or a `calc()` combination of both.
+/// content width, a `calc()` combination, `min()`/`max()`/`clamp()` over linear
+/// arguments, or an `em`/`rem` length (hundredths of the font size).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Length {
     Px(i32),
     Percent(i32),
     Calc { px: i32, percent: i32 },
+    CalcEm { px: i32, percent: i32, em: i32, rem: i32 },
+    Min(LinearLength, LinearLength),
+    Max(LinearLength, LinearLength),
+    Clamp(LinearLength, LinearLength, LinearLength),
+    Em(i32),
+    Rem(i32),
+}
+
+/// A parsed `grid-template-areas` map: cell area-name hashes (0 = empty) in
+/// row-major order, bounded to `MAX_GRID_TRACKS` rows and columns.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct GridAreas {
+    cells: [u32; MAX_GRID_TRACKS * MAX_GRID_TRACKS],
+    rows: u8,
+    cols: u8,
+}
+
+impl Default for GridAreas {
+    fn default() -> GridAreas {
+        GridAreas {
+            cells: [0; MAX_GRID_TRACKS * MAX_GRID_TRACKS],
+            rows: 0,
+            cols: 0,
+        }
+    }
+}
+
+impl GridAreas {
+    pub fn rows(&self) -> usize {
+        self.rows as usize
+    }
+
+    pub fn cols(&self) -> usize {
+        self.cols as usize
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.rows == 0 || self.cols == 0
+    }
+
+    pub fn cell(&self, row: usize, col: usize) -> u32 {
+        if row < self.rows() && col < self.cols() {
+            self.cells[row * MAX_GRID_TRACKS + col]
+        } else {
+            0
+        }
+    }
+
+    /// The bounding rectangle of the cells named by `hash` as
+    /// `(start_row, start_col, row_span, col_span)`.
+    pub fn area_bounds(&self, hash: u32) -> Option<(usize, usize, usize, usize)> {
+        if hash == 0 || self.is_empty() {
+            return None;
+        }
+        let mut found = false;
+        let mut min_r = usize::MAX;
+        let mut max_r = 0usize;
+        let mut min_c = usize::MAX;
+        let mut max_c = 0usize;
+        for row in 0..self.rows() {
+            for col in 0..self.cols() {
+                if self.cell(row, col) == hash {
+                    found = true;
+                    min_r = min_r.min(row);
+                    max_r = max_r.max(row);
+                    min_c = min_c.min(col);
+                    max_c = max_c.max(col);
+                }
+            }
+        }
+        if !found {
+            return None;
+        }
+        Some((min_r, min_c, max_r - min_r + 1, max_c - min_c + 1))
+    }
 }
 
 /// One track of a `grid-template-*` list: a fixed length, a percentage of the
@@ -357,7 +443,7 @@ pub fn parse_grid_template(value: &str) -> Option<GridTemplate> {
                         Length::Percent(pct) => GridTrack::Percent(pct),
                         Length::Calc { px, percent } if percent == 0 => GridTrack::Px(px),
                         Length::Calc { px, percent } if px == 0 => GridTrack::Percent(percent),
-                        Length::Calc { .. } => return None,
+                        _ => return None,
                     }
                 }
             }
@@ -433,6 +519,8 @@ pub struct ComputedStyle {
     pub background: Option<Color>,
     /// Text scale for `jawn-ui`'s 7px bitmap font (font-size / 7, at least 1).
     pub font_scale: i32,
+    /// The root element's font scale, for `rem` lengths.
+    pub root_font_scale: i32,
     pub text_align: TextAlign,
     /// `text-transform` applied when text is collected for layout (inherited).
     pub text_transform: TextTransform,
@@ -541,6 +629,10 @@ pub struct ComputedStyle {
     pub grid_rows: GridTemplate,
     /// Explicit item placement (`grid-column`/`grid-row` and their longhands).
     pub grid_item: GridItemPlacement,
+    /// `grid-template-areas` named cells.
+    pub grid_areas: GridAreas,
+    /// `grid-area: <name>`: the area-name hash for this item (0 = none).
+    pub grid_area: u32,
     /// Preferred `aspect-ratio` as `(width, height)`; derives an auto height.
     pub aspect_ratio: Option<(i32, i32)>,
 }
@@ -558,6 +650,7 @@ impl ComputedStyle {
             color: Color::BLACK,
             background: None,
             font_scale: 1,
+            root_font_scale: 1,
             text_align: TextAlign::Left,
             text_transform: TextTransform::None,
             text_decoration: TextDecoration::default(),
@@ -609,6 +702,8 @@ impl ComputedStyle {
             grid_columns: GridTemplate::default(),
             grid_rows: GridTemplate::default(),
             grid_item: GridItemPlacement::default(),
+            grid_areas: GridAreas::default(),
+            grid_area: 0,
             aspect_ratio: None,
             justify_items: JustifyItems::Stretch,
             justify_self: None,
@@ -627,6 +722,7 @@ impl ComputedStyle {
             color: inherited.color,
             background: None,
             font_scale: inherited.font_scale,
+            root_font_scale: inherited.root_font_scale,
             text_align: inherited.text_align,
             text_transform: inherited.text_transform,
             text_decoration: inherited.text_decoration,
@@ -678,6 +774,8 @@ impl ComputedStyle {
             grid_columns: GridTemplate::default(),
             grid_rows: GridTemplate::default(),
             grid_item: GridItemPlacement::default(),
+            grid_areas: GridAreas::default(),
+            grid_area: 0,
             aspect_ratio: None,
             justify_items: JustifyItems::Stretch,
             justify_self: None,
@@ -763,26 +861,26 @@ pub fn compute_style(
         }
     }
     matched.sort_by_key(|(specificity, order, _)| (*specificity, *order));
-    // Author normal declarations first, then inline normal; `!important`
-    // declarations outrank every normal one, with inline `!important` last.
-    for (_, _, declaration) in matched.iter().filter(|(_, _, d)| !d.important) {
-        apply_declaration(&mut style, declaration, parent.font_scale);
-    }
     let inline: Vec<Declaration> = element
         .attr("style")
         .map(parse_declarations)
         .unwrap_or_default();
+    // Author normal declarations first, then inline normal; `!important`
+    // declarations outrank every normal one, with inline `!important` last;
+    // house user-origin rules apply last.
+    let mut ordered: Vec<&Declaration> = Vec::new();
+    for (_, _, declaration) in matched.iter().filter(|(_, _, d)| !d.important) {
+        ordered.push(declaration);
+    }
     for declaration in inline.iter().filter(|d| !d.important) {
-        apply_declaration(&mut style, declaration, parent.font_scale);
+        ordered.push(declaration);
     }
     for (_, _, declaration) in matched.iter().filter(|(_, _, d)| d.important) {
-        apply_declaration(&mut style, declaration, parent.font_scale);
+        ordered.push(declaration);
     }
     for declaration in inline.iter().filter(|d| d.important) {
-        apply_declaration(&mut style, declaration, parent.font_scale);
+        ordered.push(declaration);
     }
-    // House user-origin rules apply after site rules and inline style so the
-    // engine can cap or override a site's presentation.
     for rule in &sheet.user_rules {
         if rule.media.is_some() {
             continue;
@@ -793,10 +891,33 @@ pub fn compute_style(
             .any(|selector| selector.matches_tree(element, ancestors));
         if matches {
             for declaration in &rule.declarations {
-                apply_declaration(&mut style, declaration, parent.font_scale);
+                ordered.push(declaration);
             }
         }
     }
+    // Resolve `font-size` first so `em`/`rem` lengths elsewhere see the
+    // element's final font scale.
+    for declaration in &ordered {
+        if declaration.property.eq_ignore_ascii_case("font-size") {
+            apply_declaration(&mut style, declaration, parent.font_scale);
+        }
+    }
+    if ancestors.is_empty() {
+        style.root_font_scale = style.font_scale;
+    }
+    for declaration in &ordered {
+        apply_declaration(&mut style, declaration, parent.font_scale);
+    }
+    let font_scale = style.font_scale;
+    let root_scale = style.root_font_scale;
+    style.width = style.width.map(|length| finalize_length(length, font_scale, root_scale));
+    style.min_width = style.min_width.map(|length| finalize_length(length, font_scale, root_scale));
+    style.max_width = style.max_width.map(|length| finalize_length(length, font_scale, root_scale));
+    style.flex_basis = style.flex_basis.map(|length| finalize_length(length, font_scale, root_scale));
+    style.top = style.top.map(|length| finalize_length(length, font_scale, root_scale));
+    style.right = style.right.map(|length| finalize_length(length, font_scale, root_scale));
+    style.bottom = style.bottom.map(|length| finalize_length(length, font_scale, root_scale));
+    style.left = style.left.map(|length| finalize_length(length, font_scale, root_scale));
     style
 }
 
@@ -982,6 +1103,16 @@ fn apply_declaration(style: &mut ComputedStyle, declaration: &Declaration, paren
         "grid-template-rows" => {
             if let Some(template) = parse_grid_template(value) {
                 style.grid_rows = template;
+            }
+        }
+        "grid-template-areas" => {
+            if let Some(areas) = parse_grid_areas(value) {
+                style.grid_areas = areas;
+            }
+        }
+        "grid-area" => {
+            if let Some(hash) = parse_grid_area_name(value) {
+                style.grid_area = hash;
             }
         }
         "grid-column" => apply_grid_placement(style, value, true),
@@ -1234,7 +1365,9 @@ fn apply_declaration(style: &mut ComputedStyle, declaration: &Declaration, paren
             _ => {}
         },
         "margin" => {
-            if let Some((edges, percent, left_auto, right_auto)) = parse_margin(value) {
+            if let Some((edges, percent, left_auto, right_auto)) =
+                parse_margin(value, style.font_scale, style.root_font_scale)
+            {
                 style.margin = edges;
                 style.margin_percent = percent;
                 style.margin_left_auto = left_auto;
@@ -1242,46 +1375,96 @@ fn apply_declaration(style: &mut ComputedStyle, declaration: &Declaration, paren
             }
         }
         "padding" => {
-            if let Some((edges, percent)) = parse_edges_units(value) {
+            if let Some((edges, percent)) =
+                parse_edges_units(value, style.font_scale, style.root_font_scale)
+            {
                 style.padding = edges;
                 style.padding_percent = percent;
             }
         }
         "margin-top" => {
-            set_edge_unit(&mut style.margin.top, &mut style.margin_percent.top, value);
+            set_edge_unit(
+                &mut style.margin.top,
+                &mut style.margin_percent.top,
+                value,
+                style.font_scale,
+                style.root_font_scale,
+            );
         }
         "margin-right" => {
             if value.eq_ignore_ascii_case("auto") {
                 style.margin.right = 0;
                 style.margin_percent.right = 0;
                 style.margin_right_auto = true;
-            } else if set_edge_unit(&mut style.margin.right, &mut style.margin_percent.right, value) {
+            } else if set_edge_unit(
+                &mut style.margin.right,
+                &mut style.margin_percent.right,
+                value,
+                style.font_scale,
+                style.root_font_scale,
+            ) {
                 style.margin_right_auto = false;
             }
         }
         "margin-bottom" => {
-            set_edge_unit(&mut style.margin.bottom, &mut style.margin_percent.bottom, value);
+            set_edge_unit(
+                &mut style.margin.bottom,
+                &mut style.margin_percent.bottom,
+                value,
+                style.font_scale,
+                style.root_font_scale,
+            );
         }
         "margin-left" => {
             if value.eq_ignore_ascii_case("auto") {
                 style.margin.left = 0;
                 style.margin_percent.left = 0;
                 style.margin_left_auto = true;
-            } else if set_edge_unit(&mut style.margin.left, &mut style.margin_percent.left, value) {
+            } else if set_edge_unit(
+                &mut style.margin.left,
+                &mut style.margin_percent.left,
+                value,
+                style.font_scale,
+                style.root_font_scale,
+            ) {
                 style.margin_left_auto = false;
             }
         }
         "padding-top" => {
-            set_edge_unit(&mut style.padding.top, &mut style.padding_percent.top, value);
+            set_edge_unit(
+                &mut style.padding.top,
+                &mut style.padding_percent.top,
+                value,
+                style.font_scale,
+                style.root_font_scale,
+            );
         }
         "padding-right" => {
-            set_edge_unit(&mut style.padding.right, &mut style.padding_percent.right, value);
+            set_edge_unit(
+                &mut style.padding.right,
+                &mut style.padding_percent.right,
+                value,
+                style.font_scale,
+                style.root_font_scale,
+            );
         }
         "padding-bottom" => {
-            set_edge_unit(&mut style.padding.bottom, &mut style.padding_percent.bottom, value);
+            set_edge_unit(
+                &mut style.padding.bottom,
+                &mut style.padding_percent.bottom,
+                value,
+                style.font_scale,
+                style.root_font_scale,
+            );
         }
         "padding-left" => {
-            set_edge_unit(&mut style.padding.left, &mut style.padding_percent.left, value);
+            set_edge_unit(
+                &mut style.padding.left,
+                &mut style.padding_percent.left,
+                value,
+                style.font_scale,
+                style.root_font_scale,
+            );
         }
         "width" => {
             if let Some(length) = parse_length_unit(value) {
@@ -2138,12 +2321,37 @@ fn apply_border_side(
 }
 
 /// Parse a CSS length in pixels (`0`, `12px`, `-2px`), a percentage of the
-/// containing block (`50%`) or a `calc()` expression over px/% and numbers;
-/// other units are ignored.
+/// containing block (`50%`), `em`/`rem` units, `calc()` or `min()`/`max()`/
+/// `clamp()` over linear arguments; other units are ignored.
 pub fn parse_length_unit(value: &str) -> Option<Length> {
     let value = value.trim();
-    if value.to_ascii_lowercase().starts_with("calc(") {
+    let lower = value.to_ascii_lowercase();
+    if lower.starts_with("calc(") && value.ends_with(')') {
         return parse_calc_length(value);
+    }
+    for name in ["min(", "max(", "clamp("] {
+        if lower.starts_with(name) && value.ends_with(')') {
+            return parse_length_function(
+                &lower[..name.len() - 1],
+                &value[name.len()..value.len() - 1],
+            );
+        }
+    }
+    if lower.ends_with("rem") && lower.len() > 3 {
+        if let Ok(factor) = value[..value.len() - 3].parse::<f64>() {
+            if factor.is_finite() {
+                return Some(Length::Rem((factor * 100.0).round() as i32));
+            }
+        }
+        return None;
+    }
+    if lower.ends_with("em") && lower.len() > 2 {
+        if let Ok(factor) = value[..value.len() - 2].parse::<f64>() {
+            if factor.is_finite() {
+                return Some(Length::Em((factor * 100.0).round() as i32));
+            }
+        }
+        return None;
     }
     if let Some(percent) = value.strip_suffix('%') {
         let digits = percent.trim_start_matches('-');
@@ -2175,7 +2383,12 @@ pub fn parse_length(value: &str) -> Option<i32> {
 #[derive(Clone, Copy)]
 enum CalcValue {
     Number(f64),
-    Length { px: f64, pct: f64 },
+    Length {
+        px: f64,
+        pct: f64,
+        em: f64,
+        rem: f64,
+    },
 }
 
 impl CalcValue {
@@ -2183,11 +2396,23 @@ impl CalcValue {
         match (self, other) {
             (CalcValue::Number(a), CalcValue::Number(b)) => Some(CalcValue::Number(a + sign * b)),
             (
-                CalcValue::Length { px: apx, pct: apct },
-                CalcValue::Length { px: bpx, pct: bpct },
+                CalcValue::Length {
+                    px: apx,
+                    pct: apct,
+                    em: aem,
+                    rem: arem,
+                },
+                CalcValue::Length {
+                    px: bpx,
+                    pct: bpct,
+                    em: bem,
+                    rem: brem,
+                },
             ) => Some(CalcValue::Length {
                 px: apx + sign * bpx,
                 pct: apct + sign * bpct,
+                em: aem + sign * bem,
+                rem: arem + sign * brem,
             }),
             _ => None,
         }
@@ -2196,9 +2421,14 @@ impl CalcValue {
     fn multiply(self, other: CalcValue) -> Option<CalcValue> {
         match (self, other) {
             (CalcValue::Number(a), CalcValue::Number(b)) => Some(CalcValue::Number(a * b)),
-            (CalcValue::Number(a), CalcValue::Length { px, pct })
-            | (CalcValue::Length { px, pct }, CalcValue::Number(a)) => {
-                Some(CalcValue::Length { px: px * a, pct: pct * a })
+            (CalcValue::Number(a), CalcValue::Length { px, pct, em, rem })
+            | (CalcValue::Length { px, pct, em, rem }, CalcValue::Number(a)) => {
+                Some(CalcValue::Length {
+                    px: px * a,
+                    pct: pct * a,
+                    em: em * a,
+                    rem: rem * a,
+                })
             }
             _ => None,
         }
@@ -2209,8 +2439,13 @@ impl CalcValue {
             (CalcValue::Number(a), CalcValue::Number(b)) if b != 0.0 => {
                 Some(CalcValue::Number(a / b))
             }
-            (CalcValue::Length { px, pct }, CalcValue::Number(b)) if b != 0.0 => {
-                Some(CalcValue::Length { px: px / b, pct: pct / b })
+            (CalcValue::Length { px, pct, em, rem }, CalcValue::Number(b)) if b != 0.0 => {
+                Some(CalcValue::Length {
+                    px: px / b,
+                    pct: pct / b,
+                    em: em / b,
+                    rem: rem / b,
+                })
             }
             _ => None,
         }
@@ -2219,7 +2454,9 @@ impl CalcValue {
     fn is_finite(self) -> bool {
         match self {
             CalcValue::Number(value) => value.is_finite(),
-            CalcValue::Length { px, pct } => px.is_finite() && pct.is_finite(),
+            CalcValue::Length { px, pct, em, rem } => {
+                px.is_finite() && pct.is_finite() && em.is_finite() && rem.is_finite()
+            }
         }
     }
 }
@@ -2335,8 +2572,30 @@ impl<'a> CalcParser<'a> {
             .to_ascii_lowercase();
         match unit.as_str() {
             "" => Some(CalcValue::Number(number)),
-            "px" => Some(CalcValue::Length { px: number, pct: 0.0 }),
-            "%" => Some(CalcValue::Length { px: 0.0, pct: number }),
+            "px" => Some(CalcValue::Length {
+                px: number,
+                pct: 0.0,
+                em: 0.0,
+                rem: 0.0,
+            }),
+            "%" => Some(CalcValue::Length {
+                px: 0.0,
+                pct: number,
+                em: 0.0,
+                rem: 0.0,
+            }),
+            "em" => Some(CalcValue::Length {
+                px: 0.0,
+                pct: 0.0,
+                em: number,
+                rem: 0.0,
+            }),
+            "rem" => Some(CalcValue::Length {
+                px: 0.0,
+                pct: 0.0,
+                em: 0.0,
+                rem: number,
+            }),
             _ => None,
         }
     }
@@ -2348,32 +2607,218 @@ fn parse_calc_length(value: &str) -> Option<Length> {
         return None;
     }
     let inner = &trimmed[5..trimmed.len() - 1];
+    let result = eval_calc_expression(inner)?;
+    calc_value_to_length(result)
+}
+
+fn eval_calc_expression(text: &str) -> Option<CalcValue> {
     let mut parser = CalcParser {
-        bytes: inner.as_bytes(),
+        bytes: text.as_bytes(),
         pos: 0,
     };
     let result = parser.expression()?;
     parser.skip_ws();
-    if parser.pos != parser.bytes.len() {
+    if parser.pos != parser.bytes.len() || !result.is_finite() {
         return None;
     }
-    let (px, percent) = match result {
-        CalcValue::Length { px, pct } => (px, pct),
-        CalcValue::Number(number) if number == 0.0 => (0.0, 0.0),
+    Some(result)
+}
+
+fn calc_value_to_length(result: CalcValue) -> Option<Length> {
+    let (px, percent, em, rem) = match result {
+        CalcValue::Length { px, pct, em, rem } => (
+            px.round() as i32,
+            pct.round() as i32,
+            (em * 100.0).round() as i32,
+            (rem * 100.0).round() as i32,
+        ),
+        CalcValue::Number(number) if number == 0.0 => (0, 0, 0, 0),
         CalcValue::Number(_) => return None,
     };
-    if !px.is_finite() || !percent.is_finite() {
+    if em == 0 && rem == 0 {
+        Some(Length::Calc { px, percent })
+    } else {
+        Some(Length::CalcEm {
+            px,
+            percent,
+            em,
+            rem,
+        })
+    }
+}
+
+fn split_calc_arguments(text: &str) -> Option<Vec<&str>> {
+    let bytes = text.as_bytes();
+    let mut depth = 0i32;
+    let mut start = 0usize;
+    let mut parts = Vec::new();
+    for (index, &byte) in bytes.iter().enumerate() {
+        match byte {
+            b'(' => depth += 1,
+            b')' => {
+                depth -= 1;
+                if depth < 0 {
+                    return None;
+                }
+            }
+            b',' if depth == 0 => {
+                let part = text[start..index].trim();
+                if part.is_empty() {
+                    return None;
+                }
+                parts.push(part);
+                start = index + 1;
+            }
+            _ => {}
+        }
+    }
+    if depth != 0 {
         return None;
     }
-    Some(Length::Calc {
-        px: px.round() as i32,
-        percent: percent.round() as i32,
-    })
+    let part = text[start..].trim();
+    if part.is_empty() {
+        return None;
+    }
+    parts.push(part);
+    Some(parts)
+}
+
+fn calc_value_to_linear(value: CalcValue) -> Option<LinearLength> {
+    match value {
+        CalcValue::Length { px, pct, em, rem } => Some(LinearLength {
+            px: px.round() as i32,
+            percent: pct.round() as i32,
+            em: (em * 100.0).round() as i32,
+            rem: (rem * 100.0).round() as i32,
+        }),
+        CalcValue::Number(number) if number == 0.0 => Some(LinearLength::default()),
+        CalcValue::Number(_) => None,
+    }
+}
+
+fn parse_length_function(name: &str, inner: &str) -> Option<Length> {
+    let args = split_calc_arguments(inner)?;
+    let mut values = Vec::new();
+    for arg in args {
+        values.push(calc_value_to_linear(eval_calc_expression(arg)?)?);
+    }
+    match (name, values.as_slice()) {
+        ("min", [a, b]) => Some(Length::Min(*a, *b)),
+        ("max", [a, b]) => Some(Length::Max(*a, *b)),
+        ("clamp", [a, b, c]) => Some(Length::Clamp(*a, *b, *c)),
+        _ => None,
+    }
+}
+
+fn resolve_linear_px(linear: LinearLength, font_scale: i32, root_scale: i32) -> i32 {
+    linear.px
+        + ((linear.em as i64 * font_scale as i64 * 7) / 100) as i32
+        + ((linear.rem as i64 * root_scale as i64 * 7) / 100) as i32
+}
+
+fn fold_linear_range(
+    kind: u8,
+    a: LinearLength,
+    b: LinearLength,
+    c: Option<LinearLength>,
+    font_scale: i32,
+    root_scale: i32,
+) -> Option<(i32, i32)> {
+    if [Some(a), Some(b), c]
+        .iter()
+        .flatten()
+        .all(|arg| arg.percent == 0)
+    {
+        let va = resolve_linear_px(a, font_scale, root_scale);
+        let vb = resolve_linear_px(b, font_scale, root_scale);
+        let value = match kind {
+            0 => va.min(vb),
+            1 => va.max(vb),
+            _ => {
+                let high = resolve_linear_px(c.unwrap_or(b), font_scale, root_scale);
+                vb.max(va).min(high)
+            }
+        };
+        return Some((value, 0));
+    }
+    if [Some(a), Some(b), c]
+        .iter()
+        .flatten()
+        .all(|arg| arg.px == 0 && arg.em == 0 && arg.rem == 0)
+    {
+        let va = a.percent;
+        let vb = b.percent;
+        let value = match kind {
+            0 => va.min(vb),
+            1 => va.max(vb),
+            _ => vb.max(va).min(c.unwrap_or(b).percent),
+        };
+        return Some((0, value));
+    }
+    None
+}
+
+fn length_parts(length: Length, font_scale: i32, root_scale: i32) -> Option<(i32, i32)> {
+    match length {
+        Length::Px(px) => Some((px, 0)),
+        Length::Percent(pct) => Some((0, pct)),
+        Length::Calc { px, percent } => Some((px, percent)),
+        Length::CalcEm { px, percent, em, rem } => Some((
+            px + ((em as i64 * font_scale as i64 * 7) / 100) as i32
+                + ((rem as i64 * root_scale as i64 * 7) / 100) as i32,
+            percent,
+        )),
+        Length::Em(value) => Some((((value as i64 * font_scale as i64 * 7) / 100) as i32, 0)),
+        Length::Rem(value) => Some((((value as i64 * root_scale as i64 * 7) / 100) as i32, 0)),
+        Length::Min(a, b) => fold_linear_range(0, a, b, None, font_scale, root_scale),
+        Length::Max(a, b) => fold_linear_range(1, a, b, None, font_scale, root_scale),
+        Length::Clamp(a, b, c) => fold_linear_range(2, a, b, Some(c), font_scale, root_scale),
+    }
+}
+
+fn finalize_linear(linear: LinearLength, font_scale: i32, root_scale: i32) -> LinearLength {
+    LinearLength {
+        px: resolve_linear_px(linear, font_scale, root_scale),
+        percent: linear.percent,
+        em: 0,
+        rem: 0,
+    }
+}
+
+fn finalize_length(length: Length, font_scale: i32, root_scale: i32) -> Length {
+    match length {
+        Length::Em(value) => Length::Px(((value as i64 * font_scale as i64 * 7) / 100) as i32),
+        Length::Rem(value) => Length::Px(((value as i64 * root_scale as i64 * 7) / 100) as i32),
+        Length::CalcEm { px, percent, em, rem } => Length::Calc {
+            px: px
+                + ((em as i64 * font_scale as i64 * 7) / 100) as i32
+                + ((rem as i64 * root_scale as i64 * 7) / 100) as i32,
+            percent,
+        },
+        Length::Min(a, b) => Length::Min(
+            finalize_linear(a, font_scale, root_scale),
+            finalize_linear(b, font_scale, root_scale),
+        ),
+        Length::Max(a, b) => Length::Max(
+            finalize_linear(a, font_scale, root_scale),
+            finalize_linear(b, font_scale, root_scale),
+        ),
+        Length::Clamp(a, b, c) => Length::Clamp(
+            finalize_linear(a, font_scale, root_scale),
+            finalize_linear(b, font_scale, root_scale),
+            finalize_linear(c, font_scale, root_scale),
+        ),
+        other => other,
+    }
 }
 
 /// Parse a `margin` shorthand; `auto` sides become 0 and the horizontal
 /// centring flags are set for `left`/`right`.
-fn parse_margin(value: &str) -> Option<(Edges, Edges, bool, bool)> {
+fn parse_margin(
+    value: &str,
+    font_scale: i32,
+    root_scale: i32,
+) -> Option<(Edges, Edges, bool, bool)> {
     let tokens: Vec<&str> = split_length_tokens(value);
     let is_auto = |token: &str| token.eq_ignore_ascii_case("auto");
     let units: Vec<Length> = tokens
@@ -2386,7 +2831,7 @@ fn parse_margin(value: &str) -> Option<(Edges, Edges, bool, bool)> {
             }
         })
         .collect::<Option<Vec<Length>>>()?;
-    let (px, percent) = expand_edges(&units)?;
+    let (px, percent) = expand_edges(&units, font_scale, root_scale)?;
     let left_auto = match tokens.as_slice() {
         [all] => is_auto(all),
         [_, horizontal] => is_auto(horizontal),
@@ -2404,7 +2849,7 @@ fn parse_margin(value: &str) -> Option<(Edges, Edges, bool, bool)> {
     Some((px, percent, left_auto, right_auto))
 }
 
-fn expand_edges(units: &[Length]) -> Option<(Edges, Edges)> {
+fn expand_edges(units: &[Length], font_scale: i32, root_scale: i32) -> Option<(Edges, Edges)> {
     let (top, right, bottom, left) = match units {
         [all] => (*all, *all, *all, *all),
         [vertical, horizontal] => (*vertical, *horizontal, *vertical, *horizontal),
@@ -2415,14 +2860,9 @@ fn expand_edges(units: &[Length]) -> Option<(Edges, Edges)> {
     let mut px = [0i32; 4];
     let mut percent = [0i32; 4];
     for (index, unit) in [top, right, bottom, left].iter().enumerate() {
-        match unit {
-            Length::Px(value) => px[index] = *value,
-            Length::Percent(value) => percent[index] = *value,
-            Length::Calc { px: px_value, percent: percent_value } => {
-                px[index] = *px_value;
-                percent[index] = *percent_value;
-            }
-        }
+        let (value_px, value_percent) = length_parts(*unit, font_scale, root_scale)?;
+        px[index] = value_px;
+        percent[index] = value_percent;
     }
     Some((
         Edges {
@@ -2476,33 +2916,160 @@ fn split_length_tokens(value: &str) -> Vec<&str> {
     tokens
 }
 
-fn parse_edges_units(value: &str) -> Option<(Edges, Edges)> {
+fn parse_edges_units(value: &str, font_scale: i32, root_scale: i32) -> Option<(Edges, Edges)> {
     let units: Vec<Length> = split_length_tokens(value)
         .into_iter()
         .map(parse_length_unit)
         .collect::<Option<Vec<Length>>>()?;
-    expand_edges(&units)
+    expand_edges(&units, font_scale, root_scale)
 }
 
-fn set_edge_unit(px: &mut i32, percent: &mut i32, value: &str) -> bool {
-    match parse_length_unit(value) {
-        Some(Length::Px(value)) => {
-            *px = value;
-            *percent = 0;
-            true
-        }
-        Some(Length::Percent(value)) => {
-            *px = 0;
-            *percent = value;
-            true
-        }
-        Some(Length::Calc { px: px_value, percent: percent_value }) => {
-            *px = px_value;
-            *percent = percent_value;
+fn set_edge_unit(
+    px: &mut i32,
+    percent: &mut i32,
+    value: &str,
+    font_scale: i32,
+    root_scale: i32,
+) -> bool {
+    match parse_length_unit(value).and_then(|length| length_parts(length, font_scale, root_scale)) {
+        Some((value_px, value_percent)) => {
+            *px = value_px;
+            *percent = value_percent;
             true
         }
         None => false,
     }
+}
+
+fn area_name_hash(name: &str) -> Option<u32> {
+    let mut chars = name.chars();
+    let first = chars.next()?;
+    if !(first.is_ascii_alphabetic() || first == '_' || first == '-') {
+        return None;
+    }
+    if !chars.all(|ch| ch.is_ascii_alphanumeric() || ch == '_' || ch == '-') {
+        return None;
+    }
+    let mut hash: u32 = 2166136261;
+    for byte in name.bytes() {
+        hash ^= byte as u32;
+        hash = hash.wrapping_mul(16777619);
+    }
+    if hash == 0 {
+        hash = 1;
+    }
+    Some(hash)
+}
+
+fn parse_grid_area_name(value: &str) -> Option<u32> {
+    let trimmed = value.trim();
+    if trimmed.is_empty() || trimmed.contains('/') || trimmed.eq_ignore_ascii_case("auto") {
+        return None;
+    }
+    area_name_hash(trimmed)
+}
+
+fn parse_grid_areas(value: &str) -> Option<GridAreas> {
+    let trimmed = value.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    if trimmed.eq_ignore_ascii_case("none") {
+        return Some(GridAreas::default());
+    }
+    let bytes = trimmed.as_bytes();
+    let mut pos = 0usize;
+    let mut rows: Vec<Vec<u32>> = Vec::new();
+    let mut cols = 0usize;
+    while pos < bytes.len() {
+        while pos < bytes.len() && bytes[pos].is_ascii_whitespace() {
+            pos += 1;
+        }
+        if pos >= bytes.len() {
+            break;
+        }
+        let quote = bytes[pos];
+        if quote != b'"' && quote != b'\'' {
+            return None;
+        }
+        pos += 1;
+        let start = pos;
+        while pos < bytes.len() && bytes[pos] != quote {
+            pos += 1;
+        }
+        if pos >= bytes.len() {
+            return None;
+        }
+        let row_text = &trimmed[start..pos];
+        pos += 1;
+        let mut row: Vec<u32> = Vec::new();
+        for token in row_text.split_whitespace() {
+            let hash = if token.chars().all(|ch| ch == '.') {
+                0
+            } else {
+                area_name_hash(token)?
+            };
+            row.push(hash);
+        }
+        if row.is_empty() {
+            return None;
+        }
+        if rows.is_empty() {
+            cols = row.len();
+            if cols > MAX_GRID_TRACKS {
+                return None;
+            }
+        } else if row.len() != cols {
+            return None;
+        }
+        if rows.len() >= MAX_GRID_TRACKS {
+            return None;
+        }
+        rows.push(row);
+    }
+    if rows.is_empty() {
+        return None;
+    }
+    let mut names: Vec<u32> = rows
+        .iter()
+        .flatten()
+        .copied()
+        .filter(|&hash| hash != 0)
+        .collect();
+    names.sort_unstable();
+    names.dedup();
+    for name in names {
+        let mut min_r = usize::MAX;
+        let mut max_r = 0usize;
+        let mut min_c = usize::MAX;
+        let mut max_c = 0usize;
+        for (row, cells) in rows.iter().enumerate() {
+            for (col, &cell) in cells.iter().enumerate() {
+                if cell == name {
+                    min_r = min_r.min(row);
+                    max_r = max_r.max(row);
+                    min_c = min_c.min(col);
+                    max_c = max_c.max(col);
+                }
+            }
+        }
+        for row in min_r..=max_r {
+            for col in min_c..=max_c {
+                if rows[row][col] != name {
+                    return None;
+                }
+            }
+        }
+    }
+    let mut areas = GridAreas::default();
+    areas.rows = rows.len() as u8;
+    areas.cols = cols as u8;
+    for (row, cells) in rows.iter().enumerate() {
+        for (col, &hash) in cells.iter().enumerate() {
+            areas.cells[row * MAX_GRID_TRACKS + col] = hash;
+        }
+    }
+    Some(areas)
 }
 
 fn parse_edges(value: &str) -> Option<Edges> {
@@ -3801,7 +4368,15 @@ mod tests {
         assert_eq!(parse_length_unit("calc(5)"), None);
         assert_eq!(parse_length_unit("calc(10px * 10px)"), None);
         assert_eq!(parse_length_unit("calc(10px +)"), None);
-        assert_eq!(parse_length_unit("calc(10em)"), None);
+        assert_eq!(
+            parse_length_unit("calc(10em)"),
+            Some(Length::CalcEm {
+                px: 0,
+                percent: 0,
+                em: 1000,
+                rem: 0
+            })
+        );
 
         let sheet = StyleSheet::parse(
             "div { width: calc(100% - 20px); margin: calc(10px + 5%) calc(2px * 3); padding-left: calc(10% + 4px) }",
@@ -3820,5 +4395,142 @@ mod tests {
         assert_eq!(style.margin_percent.left, 0);
         assert_eq!(style.padding.left, 4);
         assert_eq!(style.padding_percent.left, 10);
+    }
+
+    #[test]
+    fn parses_em_rem_and_min_max_clamp_lengths() {
+        assert_eq!(parse_length_unit("2em"), Some(Length::Em(200)));
+        assert_eq!(parse_length_unit("1.5rem"), Some(Length::Rem(150)));
+        assert_eq!(parse_length_unit("0.5em"), Some(Length::Em(50)));
+        assert_eq!(parse_length_unit("rem"), None);
+        assert_eq!(parse_length_unit("em"), None);
+        assert_eq!(
+            parse_length_unit("calc(2em + 10px)"),
+            Some(Length::CalcEm {
+                px: 10,
+                percent: 0,
+                em: 200,
+                rem: 0
+            })
+        );
+        let px10 = LinearLength {
+            px: 10,
+            percent: 0,
+            em: 0,
+            rem: 0,
+        };
+        let em2 = LinearLength {
+            px: 0,
+            percent: 0,
+            em: 200,
+            rem: 0,
+        };
+        assert_eq!(
+            parse_length_unit("min(10px, 2em)"),
+            Some(Length::Min(px10, em2))
+        );
+        assert_eq!(
+            parse_length_unit("max(50%, 10px)"),
+            Some(Length::Max(
+                LinearLength {
+                    px: 0,
+                    percent: 50,
+                    em: 0,
+                    rem: 0
+                },
+                px10
+            ))
+        );
+        assert_eq!(
+            parse_length_unit("clamp(10px, 50%, 20px)"),
+            Some(Length::Clamp(
+                px10,
+                LinearLength {
+                    px: 0,
+                    percent: 50,
+                    em: 0,
+                    rem: 0
+                },
+                LinearLength {
+                    px: 20,
+                    percent: 0,
+                    em: 0,
+                    rem: 0
+                }
+            ))
+        );
+        assert_eq!(parse_length_unit("min(10px)"), None);
+        assert_eq!(parse_length_unit("min(10px, 20px, 30px)"), None);
+        assert_eq!(parse_length_unit("clamp(10px, 20px)"), None);
+
+        let sheet = StyleSheet::parse(
+            "html { font-size: 14px } .box { font-size: 21px; width: 2em; min-width: min(10px, 2em); margin: 1rem; }",
+        );
+        let html_el = el("html", &[]);
+        let html_style = compute_style(&html_el, &[], &ComputedStyle::initial(), &sheet);
+        assert_eq!(html_style.font_scale, 2);
+        assert_eq!(html_style.root_font_scale, 2);
+        let box_el = el("div", &[("class", "box")]);
+        let style = compute_style(&box_el, &[&html_el], &html_style, &sheet);
+        assert_eq!(style.width, Some(Length::Px(42)));
+        assert_eq!(style.margin.top, 14);
+        assert_eq!(
+            style.min_width,
+            Some(Length::Min(
+                LinearLength {
+                    px: 10,
+                    percent: 0,
+                    em: 0,
+                    rem: 0
+                },
+                LinearLength {
+                    px: 42,
+                    percent: 0,
+                    em: 0,
+                    rem: 0
+                }
+            ))
+        );
+    }
+
+    #[test]
+    fn parses_grid_template_areas_and_area_names() {
+        let sheet = StyleSheet::parse(
+            ".grid { display: grid; grid-template-columns: 100px 100px; grid-template-areas: \"head head\" \"nav main\"; } \
+             .head { grid-area: head } .nav { grid-area: nav } .main { grid-area: main }",
+        );
+        let container = compute_style(
+            &el("div", &[("class", "grid")]),
+            &[],
+            &ComputedStyle::initial(),
+            &sheet,
+        );
+        assert_eq!(container.grid_areas.rows(), 2);
+        assert_eq!(container.grid_areas.cols(), 2);
+        let head_hash = parse_grid_area_name("head").unwrap();
+        assert_eq!(container.grid_areas.cell(0, 0), head_hash);
+        assert_eq!(container.grid_areas.cell(0, 1), head_hash);
+        assert_eq!(container.grid_areas.area_bounds(head_hash), Some((0, 0, 1, 2)));
+        let nav_hash = parse_grid_area_name("nav").unwrap();
+        assert_eq!(container.grid_areas.area_bounds(nav_hash), Some((1, 0, 1, 1)));
+        assert_eq!(
+            container.grid_areas.cell(1, 1),
+            parse_grid_area_name("main").unwrap()
+        );
+        let item = compute_style(
+            &el("div", &[("class", "head")]),
+            &[],
+            &ComputedStyle::initial(),
+            &sheet,
+        );
+        assert_eq!(item.grid_area, head_hash);
+        let bad = StyleSheet::parse(".g { grid-template-areas: \"a b\" \"a a\" }");
+        let bad_style = compute_style(
+            &el("div", &[("class", "g")]),
+            &[],
+            &ComputedStyle::initial(),
+            &bad,
+        );
+        assert!(bad_style.grid_areas.is_empty());
     }
 }

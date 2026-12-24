@@ -705,7 +705,7 @@ channel) remain.
   explicit `grid-template-rows` track overrides the auto row height,
   `column-gap`/`row-gap` separate tracks and `justify-content` offsets the
   leftover track space (with `align-items` stretch/flex-start/center/flex-end
-  per row). Track spans and named areas remain. Tests: the crate's grid tests
+  per row). Track spans and named areas landed 2026-12-24 below. Tests: the crate's grid tests
   (`grid_columns_place_items_and_fr_tracks_split_space`,
   `grid_wraps_items_into_rows_with_row_gap_and_template_rows`,
   `grid_auto_columns_size_to_their_content`,
@@ -4135,3 +4135,44 @@ compiled for Android.
   `rtc_binary_data_channels_queue_cap_and_host_seam` and
   `t/2152-jawn-web-a7-slices-3.t`.
 
+### A3/A5/A2 next five slices 3 landed 2026-12-24
+
+- **A3 CSS `em`/`rem` length units landed 2026-12-24:** `src/style.rs` adds
+  `Length::Em`/`Rem`/`CalcEm` and `LinearLength`, parses `em`/`rem` (and inside
+  `calc()`), resolves `font-size` first and finalizes `em` against the
+  element's font scale and `rem` against the root scale
+  (`ComputedStyle::root_font_scale`) for width/min/max/flex-basis/insets and
+  margin/padding edges; `src/layout.rs`/`src/layout_api.rs` resolve and report
+  them. Tests: `parses_em_rem_and_min_max_clamp_lengths`,
+  `em_rem_and_min_max_clamp_resolve_in_layout` and
+  `t/2148-jawn-web-next-five-3.t`.
+- **A3 CSS `min()`, `max()` and `clamp()` length functions landed
+  2026-12-24:** `src/style.rs` parses `min()`/`max()`/`clamp()` into
+  `Length::Min`/`Max`/`Clamp` over `LinearLength` px/%/em/rem arguments
+  (recursive calc expression parser), folds static px/percent-only arguments
+  for margin/padding edges, `src/layout.rs` resolves them against the
+  containing block and `src/layout_api.rs` reports them. Tests:
+  `parses_em_rem_and_min_max_clamp_lengths`,
+  `em_rem_and_min_max_clamp_resolve_in_layout` and
+  `t/2148-jawn-web-next-five-3.t`.
+- **A5 IndexedDB `getKey`, `cursor.update` and `IDBKeyRange` validation
+  landed 2026-12-24:** `src/indexeddb.rs` adds `get_key`/`index_get_key`,
+  `__jawn_idb_get_key`/`__jawn_idb_index_get_key`, store/index shim `getKey`,
+  cursor `update` over `put`, and `makeKeyRange` with `includes` plus a
+  lower>upper `RangeError`. Tests:
+  `indexeddb_get_key_cursor_update_and_range_includes` and
+  `t/2148-jawn-web-next-five-3.t`.
+- **A2 drag-and-drop JS shim and `DragHub` landed 2026-12-24:** `src/events.rs`
+  adds `DragHub` (`Arc<Mutex<DataTransfer>>`, `install_host_functions` with
+  `__jawn_drag_*`) and `DRAG_DROP_SHIM_JS` installing `DataTransfer`,
+  `DragEvent` and `jawnosDrag`; `DragSession::hub` exposes the session payload.
+  Tests: `drag_hub_host_functions_and_shim_cross_the_runtime_seam` and
+  `t/2148-jawn-web-next-five-3.t`.
+- **A3 named grid areas landed 2026-12-24:** `src/style.rs` adds `GridAreas`
+  and parses `grid-template-areas` (quoted rows, `.` empty cells,
+  rectangular-name validation, bounded to 8×8) and `grid-area: <name>`;
+  `src/layout.rs` pre-places named-area grid items by their bounding cell
+  rectangle, sizes columns/rows from the area grid and flows auto items around
+  them. Tests: `parses_grid_template_areas_and_area_names`,
+  `named_grid_areas_place_items_in_their_cells` and
+  `t/2148-jawn-web-next-five-3.t`.

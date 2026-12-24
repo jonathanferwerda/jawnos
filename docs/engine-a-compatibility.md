@@ -2076,3 +2076,34 @@ and `src/layout_api.rs` reports `clip`. Tests: the crate's `parses_overflow`,
   `__jawn_rtc_take_binary_messages` and shim `binaryType`/binary `send`.
   Tests: crate `rtc` tests and `t/2152-jawn-web-a7-slices-3.t`.
 
+## 33. A3/A5/A2 next five slices 3 landed 2026-12-24
+
+- **A3 CSS `em`/`rem` length units landed 2026-12-24:** `src/style.rs` adds
+  `Length::Em`/`Rem`/`CalcEm` and `LinearLength`, resolves `font-size` first
+  and finalizes `em`/`rem` against the element and root scales; layout and
+  getComputedStyle resolve/report them. Tests:
+  `parses_em_rem_and_min_max_clamp_lengths`,
+  `em_rem_and_min_max_clamp_resolve_in_layout` and
+  `t/2148-jawn-web-next-five-3.t`.
+- **A3 CSS `min()`, `max()` and `clamp()` length functions landed
+  2026-12-24:** `src/style.rs` parses them into `Length::Min`/`Max`/`Clamp`,
+  folds static px/percent edges and resolves against the containing block in
+  `src/layout.rs`. Tests:
+  `parses_em_rem_and_min_max_clamp_lengths`,
+  `em_rem_and_min_max_clamp_resolve_in_layout` and
+  `t/2148-jawn-web-next-five-3.t`.
+- **A5 IndexedDB `getKey`, `cursor.update` and `IDBKeyRange` validation
+  landed 2026-12-24:** `src/indexeddb.rs` adds `get_key`/`index_get_key`,
+  shim `getKey`, cursor `update` and `IDBKeyRange.includes`/validation. Tests:
+  `indexeddb_get_key_cursor_update_and_range_includes` and
+  `t/2148-jawn-web-next-five-3.t`.
+- **A2 drag-and-drop JS shim and `DragHub` landed 2026-12-24:** `src/events.rs`
+  adds `DragHub`, `__jawn_drag_*` host functions and `DRAG_DROP_SHIM_JS`
+  (`DataTransfer`, `DragEvent`, `jawnosDrag`). Tests:
+  `drag_hub_host_functions_and_shim_cross_the_runtime_seam` and
+  `t/2148-jawn-web-next-five-3.t`.
+- **A3 named grid areas landed 2026-12-24:** `src/style.rs` parses
+  `grid-template-areas` and `grid-area`; `src/layout.rs` pre-places items by
+  their area bounds. Tests: `parses_grid_template_areas_and_area_names`,
+  `named_grid_areas_place_items_in_their_cells` and
+  `t/2148-jawn-web-next-five-3.t`.
