@@ -1199,6 +1199,57 @@ my $_claim_registry_note = sub {
 	eval { &Manager::agent_registry_note('coding', $conversation, [ { role => 'user', content => $prompt } ]); };
 };
 
+# A short human sentence for a slice's blockers.
+my $_claim_blockers_text = sub {
+	my ($blockers) = @_;
+	my @parts;
+	for my $b (@{ ref $blockers eq 'ARRAY' ? $blockers : [] }) {
+		next unless ref $b eq 'HASH';
+		my $kind = $b->{'kind'} // '';
+		if ($kind eq 'path') {
+			my $paths = (ref $b->{'paths'} eq 'ARRAY' && @{ $b->{'paths'} }) ? ' (' . join(', ', @{ $b->{'paths'} }) . ')' : '';
+			push @parts, 'path overlap with ' . ($b->{'id'} // '') . ' ' . ($b->{'title'} // '') . $paths;
+		}
+		elsif ($kind eq 'status') {
+			push @parts, 'status ' . ($b->{'status'} // '') . ' for ' . ($b->{'id'} // '');
+		}
+		else {
+			push @parts, 'waiting on ' . ($b->{'id'} // '') . ' ' . ($b->{'title'} // '') . ' [' . ($b->{'status'} // '') . ']';
+		}
+	}
+	return join('; ', @parts);
+};
+
+# Whether one slice may start now, from the job script's gate command (done
+# dependencies and no active path overlap).
+sub intelligence_claim_slice_gate {
+	my ($id, %opts) = @_;
+	$id = '' unless defined $id && !ref $id;
+	$id =~ s/^\s+|\s+$//g;
+	return { ok => 0, error => 'job id is required' } unless $id =~ /^\d{1,12}$/;
+	my $repo = ref $opts{'repo'} eq 'HASH' ? $opts{'repo'} : $_claim_repo->();
+	return { ok => 0, error => 'The job board is not in a git checkout.' } unless $repo;
+	my ($rc, $out, $err) = $_job_exec->($repo, 'gate', '--id', $id, '--json');
+	my $ans = eval { decode_json($out) };
+	if ($rc != 0 || ref $ans ne 'HASH' || !$ans->{'ok'}) {
+		$err =~ s/\s+$// if defined $err;
+		return { ok => 0, error => (length($err // '') ? $err : (length($out // '') ? $out : 'could not check the slice gate')) };
+	}
+	my @blockers;
+	for my $b (@{ (ref $ans->{'blockers'} eq 'ARRAY') ? $ans->{'blockers'} : [] }) {
+		next unless ref $b eq 'HASH';
+		my @paths = grep { defined && !ref } @{ (ref $b->{'paths'} eq 'ARRAY') ? $b->{'paths'} : [] };
+		push @blockers, {
+			kind => $_claim_text->($b->{'kind'}),
+			id => $_claim_text->($b->{'id'}),
+			title => $_claim_text->($b->{'title'}),
+			status => $_claim_text->($b->{'status'}),
+			(@paths ? (paths => [ map { $_claim_text->($_) } @paths ]) : ()),
+		};
+	}
+	return { ok => 1, id => $id, ready => ($ans->{'ready'} ? 1 : 0), blockers => \@blockers };
+}
+
 # Build the reviewable prompt for a Roadmap slice. The person may edit it
 # before intelligence_claim_thread_start runs; this never starts a run.
 sub intelligence_claim_prompt {
@@ -1233,6 +1284,14 @@ sub intelligence_claim_thread_start {
 			ok => 1, id => $id, conversation => $existing,
 			host => ($job->{'host'} // 'local'), existing => 1, queued => 0,
 		};
+	}
+	my $gate = &intelligence_claim_slice_gate($id, repo => $repo);
+	if (!$gate->{'ok'}) {
+		return { ok => 0, id => $id, error => ($gate->{'error'} // 'could not check the slice gate') };
+	}
+	if (!$gate->{'ready'}) {
+		my $why = $_claim_blockers_text->($gate->{'blockers'});
+		return { ok => 0, id => $id, error => 'Not ready: ' . (length $why ? $why : 'blocked'), blockers => $gate->{'blockers'} };
 	}
 	my $conversation = 'slice-' . $id;
 	$conversation =~ s/[^A-Za-z0-9_-]//g;
@@ -1346,6 +1405,114 @@ sub intelligence_claim_thread_start {
 		ok => 1, id => $id, conversation => $conversation, host => $host,
 		run => $run, queued => $queued,
 		(@warnings ? (warning => join('; ', @warnings)) : ()),
+	};
+}
+
+# List the ready and blocked direct children of a roadmap job, with the
+# reviewable prompt for every ready slice.
+sub intelligence_claim_ready_slices {
+	my ($parent_id, %opts) = @_;
+	$parent_id = '' unless defined $parent_id && !ref $parent_id;
+	$parent_id =~ s/^\s+|\s+$//g;
+	return { ok => 0, error => 'job id is required' } unless $parent_id =~ /^\d{1,12}$/;
+	my $repo = ref $opts{'repo'} eq 'HASH' ? $opts{'repo'} : $_claim_repo->();
+	return { ok => 0, error => 'The job board is not in a git checkout.' } unless $repo;
+	my ($rc, $out, $err) = $_job_exec->($repo, 'ready', '--parent', $parent_id, '--json');
+	my $ans = eval { decode_json($out) };
+	if ($rc != 0 || ref $ans ne 'HASH' || !$ans->{'ok'}) {
+		$err =~ s/\s+$// if defined $err;
+		return { ok => 0, error => (length($err // '') ? $err : (length($out // '') ? $out : 'could not read ready slices')) };
+	}
+	my $pdetail = ref $opts{'detail'} eq 'HASH' ? $opts{'detail'} : &intelligence_claim_job($parent_id);
+	my $pjob = (ref $pdetail eq 'HASH' && ref $pdetail->{'job'} eq 'HASH') ? $pdetail->{'job'} : {};
+	my @anc = grep { ref $_ eq 'HASH' } @{ (ref $pdetail eq 'HASH' && ref $pdetail->{'ancestors'} eq 'ARRAY') ? $pdetail->{'ancestors'} : [] };
+	push @anc, { id => ($pjob->{'id'} // $parent_id), title => ($pjob->{'title'} // ''), status => ($pjob->{'status'} // 'open') };
+	my (@ready, @blocked);
+	for my $j (@{ (ref $ans->{'jobs'} eq 'ARRAY') ? $ans->{'jobs'} : [] }) {
+		next unless ref $j eq 'HASH';
+		my @blockers = grep { ref $_ eq 'HASH' } @{ (ref $j->{'blockers'} eq 'ARRAY') ? $j->{'blockers'} : [] };
+		if (!$j->{'ready'}) {
+			push @blocked, {
+				id => $_claim_text->($j->{'id'}), title => $_claim_text->($j->{'title'}),
+				status => $_claim_text->($j->{'status'}), blockers => \@blockers,
+			};
+			next;
+		}
+		my %child = (
+			id => $_claim_text->($j->{'id'}), title => $_claim_text->($j->{'title'}),
+			status => 'open', body => $_claim_block->($j->{'body'}, 2000),
+			acceptance => $_claim_block->($j->{'acceptance'}, 1000),
+			verify => [ map { $_claim_text->($_) } grep { defined && !ref } @{ (ref $j->{'verify'} eq 'ARRAY') ? $j->{'verify'} : [] } ],
+			paths => [ map { $_claim_text->($_) } grep { defined && !ref } @{ (ref $j->{'paths'} eq 'ARRAY') ? $j->{'paths'} : [] } ],
+			source_ref => $_claim_text->($j->{'source_ref'}),
+			depends_on => [ map { $_claim_text->($_) } grep { defined && !ref } @{ (ref $j->{'depends_on'} eq 'ARRAY') ? $j->{'depends_on'} : [] } ],
+			children => [],
+		);
+		my $cdetail = { ok => 1, id => $child{'id'}, job => \%child, ancestors => \@anc };
+		push @ready, {
+			id => $child{'id'}, title => $child{'title'},
+			prompt => $_claim_prompt_build->($cdetail),
+			paths => $child{'paths'},
+		};
+	}
+	return { ok => 1, id => $parent_id, ready => \@ready, blocked => \@blocked };
+}
+
+# Start the selected ready slices after the person reviews their prompts. Each
+# start re-enters intelligence_claim_thread_start, so dependencies and path
+# overlaps are checked again against the slices started moments before.
+sub intelligence_claim_ready_start {
+	my ($parent_id, $raw, %opts) = @_;
+	$parent_id = '' unless defined $parent_id && !ref $parent_id;
+	$parent_id =~ s/^\s+|\s+$//g;
+	return { ok => 0, error => 'job id is required' } unless $parent_id =~ /^\d{1,12}$/;
+	my $list = ref $raw eq 'ARRAY' ? $raw : (ref $raw eq 'HASH' && ref $raw->{'slices'} eq 'ARRAY' ? $raw->{'slices'} : undef);
+	return { ok => 0, error => 'slices must be a JSON list' } unless ref $list eq 'ARRAY';
+	return { ok => 0, error => 'no slices selected' } unless @$list;
+	my $repo = ref $opts{'repo'} eq 'HASH' ? $opts{'repo'} : $_claim_repo->();
+	return { ok => 0, error => 'The job board is not in a git checkout.' } unless $repo;
+	my $pdetail = ref $opts{'detail'} eq 'HASH' ? $opts{'detail'} : &intelligence_claim_job($parent_id);
+	return { ok => 0, error => ($pdetail->{'error'} // 'could not read the parent job') }
+		unless ref $pdetail eq 'HASH' && $pdetail->{'ok'};
+	my $pjob = (ref $pdetail->{'job'} eq 'HASH') ? $pdetail->{'job'} : {};
+	my %child = map { ($_->{'id'} // '') => $_ } grep { ref $_ eq 'HASH' } @{ (ref $pjob->{'children'} eq 'ARRAY') ? $pjob->{'children'} : [] };
+	my @anc = grep { ref $_ eq 'HASH' } @{ (ref $pdetail->{'ancestors'} eq 'ARRAY') ? $pdetail->{'ancestors'} : [] };
+	push @anc, { id => ($pjob->{'id'} // $parent_id), title => ($pjob->{'title'} // ''), status => ($pjob->{'status'} // 'open') };
+	my (@started, @failed);
+	for my $item (@$list) {
+		next unless ref $item eq 'HASH';
+		my $sid = defined $item->{'id'} && !ref $item->{'id'} ? "$item->{'id'}" : '';
+		$sid =~ s/^\s+|\s+$//g;
+		my $kid = $sid =~ /^\d+$/ ? sprintf('%08d', $sid) : $sid;
+		if (!length $kid || !exists $child{$kid}) {
+			push @failed, { id => $kid, title => '', error => 'not a child of this job' };
+			next;
+		}
+		my $c = $child{$kid};
+		my $cdetail = { ok => 1, id => $kid, job => $c, ancestors => \@anc };
+		my %call = %opts;
+		delete $call{'detail'};
+		$call{'detail'} = $cdetail;
+		my $p = defined $item->{'prompt'} && !ref $item->{'prompt'} ? "$item->{'prompt'}" : '';
+		$p =~ s/^\s+|\s+$//g;
+		if (length $p) { $call{'prompt'} = $p; } else { delete $call{'prompt'}; }
+		my $res = &intelligence_claim_thread_start($kid, %call);
+		if (ref $res eq 'HASH' && $res->{'ok'}) {
+			push @started, {
+				id => $kid, title => ($c->{'title'} // ''),
+				conversation => ($res->{'conversation'} // ''), host => ($res->{'host'} // 'local'),
+				run => ($res->{'run'} // ''), existing => ($res->{'existing'} ? 1 : 0),
+				queued => ($res->{'queued'} ? 1 : 0),
+			};
+		}
+		else {
+			push @failed, { id => $kid, title => ($c->{'title'} // ''), error => ((ref $res eq 'HASH' && $res->{'error'}) || 'could not start') };
+		}
+	}
+	return {
+		ok => (@failed ? 0 : 1), id => $parent_id,
+		started => \@started, failed => \@failed,
+		(@failed ? (error => 'one or more slices could not start') : ()),
 	};
 }
 

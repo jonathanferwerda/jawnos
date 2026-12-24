@@ -503,4 +503,83 @@ is($rc, 2, 'update without an id is a usage error');
 ($rc, $out) = job_cmd($repo, 'link', '--id', $slice_a->{id});
 is($rc, 2, 'link without a thread is a usage error');
 
+# 17. Scheduling gate and ready slices.
+($rc, $out) = job_cmd($repo, 'post', '--json', '--agent', 'sched-test',
+	'--title', 'sched root', '--task', 'roadmap-sched');
+my $sroot = $JSON->decode($out)->{job};
+my $srid = $sroot->{id};
+($rc, $out) = job_cmd($repo, 'post', '--json', '--agent', 'sched-test',
+	'--title', 'sched A', '--parent', $srid, '--paths', 'lib/A.pm', '--order', '0');
+my $sa = $JSON->decode($out)->{job};
+($rc, $out) = job_cmd($repo, 'post', '--json', '--agent', 'sched-test',
+	'--title', 'sched B', '--parent', $srid, '--depends-on', $sa->{id}, '--paths', 'lib/B.pm', '--order', '1');
+my $sb = $JSON->decode($out)->{job};
+($rc, $out) = job_cmd($repo, 'post', '--json', '--agent', 'sched-test',
+	'--title', 'sched C', '--parent', $srid, '--paths', 'lib/A.pm', '--order', '2');
+my $sc = $JSON->decode($out)->{job};
+
+($rc, $out) = job_cmd($repo, 'gate', '--id', $sa->{id}, '--json');
+is($rc, 0, 'gate succeeds');
+is($JSON->decode($out)->{ready}, 1, 'a slice with no dependencies or overlap is ready');
+($rc, $out) = job_cmd($repo, 'gate', '--id', $sb->{id}, '--json');
+my $gate_b = $JSON->decode($out);
+is($gate_b->{ready}, 0, 'a dependent slice is blocked');
+is($gate_b->{blockers}[0]{kind}, 'dependency', 'the blocker names the dependency');
+is($gate_b->{blockers}[0]{id}, $sa->{id}, 'the dependency id is named');
+
+($rc, $out) = job_cmd($repo, 'ready', '--parent', $srid, '--json');
+is($rc, 0, 'ready succeeds');
+my $rdy = $JSON->decode($out);
+is(scalar(@{ $rdy->{jobs} }), 3, 'ready lists every direct child');
+my ($r_a) = grep { $_->{id} eq $sa->{id} } @{ $rdy->{jobs} };
+my ($r_b) = grep { $_->{id} eq $sb->{id} } @{ $rdy->{jobs} };
+my ($r_c) = grep { $_->{id} eq $sc->{id} } @{ $rdy->{jobs} };
+is($r_a->{ready}, 1, 'A is ready before it starts');
+is($r_b->{ready}, 0, 'B is blocked by its dependency');
+is($r_c->{ready}, 1, 'C is ready while A is still open');
+
+($rc, $out) = job_cmd($repo, 'take', '--id', $sa->{id}, '--status', 'planning', '--agent', 'sched-test', '--json');
+is($rc, 0, 'A starts planning');
+($rc, $out) = job_cmd($repo, 'gate', '--id', $sc->{id}, '--json');
+my $gate_c = $JSON->decode($out);
+is($gate_c->{ready}, 0, 'C is blocked by an active path overlap');
+is($gate_c->{blockers}[0]{kind}, 'path', 'the blocker names the path kind');
+is($gate_c->{blockers}[0]{id}, $sa->{id}, 'the overlapping job is named');
+is_deeply($gate_c->{blockers}[0]{paths}, [ 'lib/A.pm' ], 'the overlapping path is named');
+($rc, $out) = job_cmd($repo, 'gate', '--id', $sb->{id}, '--json');
+$gate_b = $JSON->decode($out);
+is($gate_b->{ready}, 0, 'B stays blocked while A is planning');
+is($gate_b->{blockers}[0]{status}, 'planning', 'the dependency blocker carries A status');
+($rc, $out) = job_cmd($repo, 'ready', '--parent', $srid, '--json');
+$rdy = $JSON->decode($out);
+($r_a) = grep { $_->{id} eq $sa->{id} } @{ $rdy->{jobs} };
+($r_b) = grep { $_->{id} eq $sb->{id} } @{ $rdy->{jobs} };
+($r_c) = grep { $_->{id} eq $sc->{id} } @{ $rdy->{jobs} };
+is($r_a->{ready}, 0, 'an already planning slice is not ready to start again');
+is($r_b->{ready}, 0, 'B is still blocked');
+is($r_c->{ready}, 0, 'C is blocked by A paths');
+
+($rc, $out) = job_cmd($repo, 'complete', '--id', $sa->{id}, '--agent', 'sched-test', '--json');
+is($rc, 0, 'A completes');
+($rc, $out) = job_cmd($repo, 'gate', '--id', $sb->{id}, '--json');
+is($JSON->decode($out)->{ready}, 1, 'B is ready once its dependency is done');
+($rc, $out) = job_cmd($repo, 'gate', '--id', $sc->{id}, '--json');
+is($JSON->decode($out)->{ready}, 1, 'C is ready once A is done');
+($rc, $out) = job_cmd($repo, 'ready', '--parent', $srid, '--json');
+$rdy = $JSON->decode($out);
+($r_a) = grep { $_->{id} eq $sa->{id} } @{ $rdy->{jobs} };
+($r_b) = grep { $_->{id} eq $sb->{id} } @{ $rdy->{jobs} };
+($r_c) = grep { $_->{id} eq $sc->{id} } @{ $rdy->{jobs} };
+is($r_a->{ready}, 0, 'a done slice is not ready');
+is($r_b->{ready}, 1, 'B is ready after A is done');
+is($r_c->{ready}, 1, 'C is ready after A is done');
+($rc, $out) = job_cmd($repo, 'gate', '--id', $sa->{id}, '--json');
+is($rc, 0, 'gate on a done slice still answers');
+($rc, $out) = job_cmd($repo, 'gate');
+is($rc, 2, 'gate without an id is a usage error');
+($rc, $out) = job_cmd($repo, 'ready');
+is($rc, 2, 'ready without a parent is a usage error');
+($rc, $out) = job_cmd($repo, 'gate', '--id', '999999');
+is($rc, 1, 'gate of a missing job is refused');
+
 done_testing;

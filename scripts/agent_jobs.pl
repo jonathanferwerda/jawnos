@@ -118,9 +118,11 @@ elsif ($cmd eq 'delete' || $cmd eq 'remove') { cmd_delete($root, $common) }
 elsif ($cmd eq 'complete' || $cmd eq 'done') { cmd_complete($root, $common) }
 elsif ($cmd eq 'children')            { cmd_children($root, $common) }
 elsif ($cmd eq 'tree')                { cmd_tree($root, $common) }
+elsif ($cmd eq 'gate')                { cmd_gate($root, $common) }
+elsif ($cmd eq 'ready')               { cmd_ready($root, $common) }
 elsif ($cmd eq 'update')              { cmd_update($root, $common) }
 elsif ($cmd eq 'link')                { cmd_link($root, $common) }
-else { fail(2, "unknown command '$cmd' (want post, list, jobs, take, status, vote, delete, complete, children, tree, update or link)") }
+else { fail(2, "unknown command '$cmd' (want post, list, jobs, take, status, vote, delete, complete, children, tree, gate, ready, update or link)") }
 
 sub usage {
 	my ($code) = @_;
@@ -142,6 +144,8 @@ agent_jobs.pl - persistent jobs/issues on the shared claim board
   perl scripts/agent_jobs.pl jobs [same filters as list]
   perl scripts/agent_jobs.pl children --id N [--json]
   perl scripts/agent_jobs.pl tree --id N [--depth D] [--json]
+  perl scripts/agent_jobs.pl gate --id N [--json]
+  perl scripts/agent_jobs.pl ready --parent JOB_ID [--json]
   perl scripts/agent_jobs.pl update --id N [--title TEXT] [--body TEXT]
                                     [--acceptance TEXT] [--verify COMMAND]
                                     [--source-ref REF] [--order N] [--depends-on IDS]
@@ -491,6 +495,55 @@ sub jobs_path_overlap {
 		}
 	}
 	return 0;
+}
+
+# Whether a job may start now: every dependency is done and no other active job
+# shares a path. Ancestors are ignored so a parent roadmap container never
+# blocks its own slice. Used by gate and ready, and by the thread route.
+sub job_gate {
+	my ($jobs, $job) = @_;
+	my %by_id = map { ($_->{'id'} // '') => $_ } grep { ref $_ eq 'HASH' } @{$jobs || []};
+	my @blockers;
+	for my $dep (@{ (ref $job->{'depends_on'} eq 'ARRAY') ? $job->{'depends_on'} : [] }) {
+		next unless defined $dep && length $dep;
+		my $d = $by_id{$dep};
+		if (!$d) {
+			push @blockers, { kind => 'dependency', id => $dep, title => '', status => 'missing' };
+			next;
+		}
+		my $st = lc($d->{'status'} // 'open');
+		next if $st eq 'done';
+		push @blockers, { kind => 'dependency', id => $dep, title => ($d->{'title'} // ''), status => $st };
+	}
+	my %skip = (($job->{'id'} // '') => 1);
+	my $cur = $job->{'parent_id'} // '';
+	my %seen;
+	while (length $cur && !$seen{$cur}++) {
+		$skip{$cur} = 1;
+		my $p = $by_id{$cur};
+		last unless $p;
+		$cur = $p->{'parent_id'} // '';
+	}
+	for my $other (@{$jobs || []}) {
+		next unless ref $other eq 'HASH';
+		my $oid = $other->{'id'} // '';
+		next unless length $oid;
+		next if $skip{$oid};
+		my $st = lc($other->{'status'} // 'open');
+		next if $st eq 'done';
+		my $active = $st =~ /^(?:claimed|planning|building|testing)$/
+			|| length($other->{'thread'} // '') || length($other->{'claimed_by'} // '');
+		next unless $active;
+		my @shared;
+		for my $a (@{ $job->{'paths'} || [] }) {
+			for my $b (@{ $other->{'paths'} || [] }) {
+				push @shared, $a if job_path_matches($a, $b) && !grep { $_ eq $a } @shared;
+			}
+		}
+		next unless @shared;
+		push @blockers, { kind => 'path', id => $oid, title => ($other->{'title'} // ''), status => $st, paths => \@shared };
+	}
+	return { ready => (@blockers ? 0 : 1), blockers => \@blockers };
 }
 
 sub age_text {
@@ -1062,6 +1115,78 @@ sub cmd_link {
 		return;
 	}
 	print "linked job $id to thread $thread", (length($job->{'host'} // '') ? " on $job->{'host'}" : ''), "\n";
+}
+
+sub cmd_gate {
+	my ($root, $common) = @_;
+	my $board = board_dir($common);
+	my $jdir  = jobs_dir($board);
+	my $id    = defined $opt{'id'} && length $opt{'id'} ? pad_id($opt{'id'}) : undef;
+	fail(2, 'gate wants --id JOB_ID') unless defined $id;
+	my @jobs = read_jobs($jdir);
+	my ($job) = grep { ($_->{'id'} // '') eq $id } @jobs;
+	fail(1, "no job $id") unless $job;
+	my $g = job_gate(\@jobs, $job);
+	if ($opt{'json'}) {
+		print $JSON_ONE->encode({ ok => JSON::PP::true, id => $id,
+			ready => ($g->{'ready'} ? JSON::PP::true : JSON::PP::false),
+			blockers => $g->{'blockers'} }), "\n";
+		return;
+	}
+	if ($g->{'ready'}) { print "ready  $id  ", ($job->{'title'} // ''), "\n"; return; }
+	print "blocked  $id  ", ($job->{'title'} // ''), "\n";
+	for my $b (@{ $g->{'blockers'} }) {
+		my $what = ($b->{'kind'} // '') eq 'path' ? 'path overlap with' : 'waiting on';
+		my $paths = (ref $b->{'paths'} eq 'ARRAY' && @{ $b->{'paths'} }) ? ' (' . join(', ', @{ $b->{'paths'} }) . ')' : '';
+		print "  $what $b->{'id'} [$b->{'status'}] ", ($b->{'title'} // ''), "$paths\n";
+	}
+}
+
+sub cmd_ready {
+	my ($root, $common) = @_;
+	my $board = board_dir($common);
+	my $jdir  = jobs_dir($board);
+	my $parent = defined $opt{'parent'} && length $opt{'parent'} ? pad_id($opt{'parent'}) : undef;
+	fail(2, 'ready wants --parent JOB_ID') unless defined $parent;
+	my @jobs = read_jobs($jdir);
+	my ($p) = grep { ($_->{'id'} // '') eq $parent } @jobs;
+	fail(1, "no parent job $parent") unless $p;
+	my @out;
+	for my $k (child_jobs(\@jobs, $parent)) {
+		my $st = lc($k->{'status'} // 'open');
+		my @blockers;
+		if ($st ne 'open') {
+			@blockers = ({ kind => 'status', id => ($k->{'id'} // ''), title => ($k->{'title'} // ''), status => $st });
+		}
+		elsif (length($k->{'thread'} // '')) {
+			@blockers = ({ kind => 'status', id => ($k->{'id'} // ''), title => ($k->{'title'} // ''), status => $st });
+		}
+		else {
+			my $g = job_gate(\@jobs, $k);
+			@blockers = @{ $g->{'blockers'} };
+		}
+		push @out, {
+			id => ($k->{'id'} // ''), title => ($k->{'title'} // ''), status => $st,
+			order => $k->{'order'}, task => $k->{'task'},
+			paths => $k->{'paths'} || [], depends_on => $k->{'depends_on'} || [],
+			acceptance => $k->{'acceptance'} // '', verify => $k->{'verify'} || [],
+			body => $k->{'body'} // '', source_ref => $k->{'source_ref'} // '',
+			thread => $k->{'thread'} // '', host => $k->{'host'} // '',
+			ready => (@blockers ? 0 : 1), blockers => \@blockers,
+		};
+	}
+	if ($opt{'json'}) {
+		print $JSON_ONE->encode({ ok => JSON::PP::true, parent => $parent, jobs => \@out }), "\n";
+		return;
+	}
+	print "ready slices for $parent  ", ($p->{'title'} // ''), "\n";
+	for my $o (@out) {
+		print '  ', ($o->{'ready'} ? 'ready   ' : 'blocked '), $o->{'id'}, '  ', $o->{'title'};
+		if (!$o->{'ready'}) {
+			print '  (', join('; ', map { ($_->{'kind'} // '') . ' ' . ($_->{'id'} // '') . ' ' . ($_->{'status'} // '') } @{ $o->{'blockers'} }), ')';
+		}
+		print "\n";
+	}
 }
 
 sub cmd_vote {

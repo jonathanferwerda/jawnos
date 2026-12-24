@@ -349,6 +349,80 @@ sub action_92019 {
 	}, status => ($ans->{'ok'} ? 200 : 400));
 }
 
+# POST /manager/intelligence/claims/ready
+#
+# Return the direct child slices that may start now (dependencies done, no
+# active path overlap), each with a reviewable prompt; blocked children carry
+# their reasons. Starts nothing.
+sub action_92020 {
+	my $c = shift;
+	my $id = $c->param('id') // '';
+	my $ans = eval { &subs::intelligence_claim_ready_slices($id) }
+		|| { ok => 0, error => 'The ready slices could not be read.' };
+	if (!$ans->{'ok'}) {
+		$c->render(json => {
+			ok => 0, id => ($ans->{'id'} // $id),
+			error => ($ans->{'error'} // 'The ready slices could not be read.'),
+		}, status => 400);
+		return;
+	}
+	my $html = eval {
+		$c->render_to_string(
+			template => 'apps/intelligence/claim_job_ready',
+			job_id => $ans->{'id'},
+			ready => $ans->{'ready'},
+			blocked => $ans->{'blocked'},
+		)
+	} || '';
+	$c->render(json => {
+		ok => 1, id => $ans->{'id'},
+		ready => ($ans->{'ready'} || []), blocked => ($ans->{'blocked'} || []),
+		html => $html,
+	});
+}
+
+# POST /manager/intelligence/claims/ready/start
+#
+# Start the selected ready slices with their reviewed prompts. The domain posts
+# each through the thread path and re-checks the gate, so a dependency or path
+# overlap created by an earlier slice in the same batch still blocks the later.
+sub action_92021 {
+	my $c = shift;
+	my $id = $c->param('id') // '';
+	my $raw = $c->param('slices') // '';
+	my $slices = eval { decode_json($raw) };
+	unless (ref $slices eq 'ARRAY') {
+		$c->render(json => { ok => 0, error => 'slices must be a JSON list' }, status => 400);
+		return;
+	}
+	my %opts;
+	my $source = $c->param('source') // '';
+	$source =~ s/[^A-Za-z0-9_-]//g;
+	$opts{'source'} = $source if length $source;
+	my $host = $c->param('host') // '';
+	$host =~ s/^\s+|\s+$//g;
+	$opts{'host'} = $host if length $host;
+	my %config;
+	for my $key (qw(model thinking thinking_level folder access auto_approve)) {
+		my $value = $c->param($key);
+		$config{$key} = $value if defined $value;
+	}
+	$opts{'config'} = \%config if scalar keys %config;
+	my $ans = eval { &subs::intelligence_claim_ready_start($id, $slices, %opts) }
+		|| { ok => 0, error => 'The ready slices could not be started.' };
+	my $started = ref $ans->{'started'} eq 'ARRAY' ? $ans->{'started'} : [];
+	if (@$started) {
+		eval { &Websocket::send('server', { agent_claims => 'changed' }) };
+	}
+	$c->render(json => {
+		ok => ($ans->{'ok'} ? 1 : 0),
+		id => ($ans->{'id'} // $id),
+		started => $started,
+		failed => ($ans->{'failed'} || []),
+		($ans->{'error'} ? (error => $ans->{'error'}) : ()),
+	}, status => ($ans->{'ok'} ? 200 : 400));
+}
+
 # POST /manager/intelligence/claims_peer
 #
 # A machine with the claim checkout relays its current board to a machine whose

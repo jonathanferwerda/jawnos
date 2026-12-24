@@ -1,9 +1,9 @@
 # Roadmap slices, prompts and coding threads
 
-**Status:** active — Phases 1–5 landed 2026-12-24 (job slice fields, the IDE
-Roadmap detail drawer, the deterministic doc slicer, model decomposition with
-preview/accept and the prompt builder / coding thread start). Phase 6 is the
-plan below.
+**Status:** complete — all six phases landed 2026-12-24 (job slice fields, the
+IDE Roadmap detail drawer, the deterministic doc slicer, model decomposition
+with preview/accept, the prompt builder / coding thread start and dependency /
+path-overlap scheduling).
 **Single home:** the IDE Claims → Roadmap tree, its slice records and the path
 from a slice to a coding thread.
 
@@ -146,13 +146,26 @@ executed. "Break further" is the same button on any child node.
   thread returns without queueing another run, and **Open thread** jumps to it.
   The Coding agent takes and completes the job with its own `job` tool.
 
-### Phase 6 — Scheduling
+### Phase 6 — Scheduling (landed)
 
-Slices with `depends_on` and overlapping `paths` do not start together; the
-board's existing path-overlap check gates parallel starts. A "Start ready
-slices" action may start leaves whose dependencies are done after the person
-reviews the prompts. Completion stays explicit (a run marks the slice done), and
-the parent's slice count reflects the tree.
+- `scripts/agent_jobs.pl` owns the gate: `gate --id N` reports whether the job's
+  `depends_on` are all done and no other active job (claimed/planning/building/
+  testing, or with a thread/claimant) shares a path; `ready --parent N` lists
+  direct children with `ready` and `blockers` (dependency, path, status).
+  Ancestors are skipped so a roadmap container never blocks its own slice.
+- `intelligence_claim_thread_start` checks `gate` before queueing and refuses a
+  blocked slice with the reasons; an existing thread still opens without a new
+  run. `intelligence_claim_slice_gate`, `intelligence_claim_ready_slices` and
+  `intelligence_claim_ready_start` wrap the script for the drawer.
+  `POST /manager/intelligence/claims/ready` (action `92020`) returns the ready
+  child slices with an editable prompt each plus the blocked ones and reasons;
+  `POST /manager/intelligence/claims/ready/start` (action `92021`) starts the
+  ticked slices after review, re-checking the gate for each one so dependencies
+  or path overlaps created by an earlier slice in the same batch still block the
+  next. `templates/apps/intelligence/claim_job_ready.html.ep` renders the list;
+  the detail drawer's **Start ready slices** opens it and **Start selected
+  threads** posts the chosen set. Completion in a run still marks the slice done,
+  and the parent's slice count reflects the tree.
 
 ## First example
 
@@ -160,18 +173,18 @@ the parent's slice count reflects the tree.
 used in IDE → Claims → Roadmap, sliced by `scripts/roadmap_slices.pl` into its
 Slice 0–6 children (Slice 4 covers `jawn-web`, Slice 1 the `jawn-ui` spine).
 The roadmap-slices work itself is also a slice tree under job `00000014`
-(`Roadmap: roadmap-slices (active)`): phases 1–5 landed, phase 6 open, with
-a nested level under Phase 3 and Phase 4.
+(`Roadmap: roadmap-slices (active)`): all six phases landed, with a nested level
+under Phase 3 and Phase 4.
 
 ## Verification
 
-- Job script fields, tree/children/update/link and recursive auto-close:
-  `t/2120-agent-jobs-board.t`.
-- Board view fields, detail route, templates and drawer wiring:
+- Job script fields, tree/children/gate/ready, update/link and recursive
+  auto-close: `t/2120-agent-jobs-board.t`.
+- Board view fields, detail routes, ready panel, templates and drawer wiring:
   `t/464-intelligence-app.t`, `t/1194-ide-agent-mode.t`.
-- Doc slicer, detail reader, model decomposition/preview/accept, prompt builder
-  and thread start: `t/2144-roadmap-slices.t` (temp-repo fixture covering
-  parsing, Exit acceptance, idempotence, claimed protection, dry-run, strict
-  JSON validation, the model seam, idempotent accept posting, prompt text and
-  the local/remote thread-start seams).
+- Doc slicer, detail reader, model decomposition/preview/accept, prompt builder,
+  thread start and ready-slice gating: `t/2144-roadmap-slices.t` (temp-repo
+  fixture covering parsing, Exit acceptance, idempotence, claimed protection,
+  dry-run, strict JSON validation, the model seam, idempotent accept posting,
+  prompt text, local/remote thread start and blocked/ready batch starts).
 - Help topic: `perl/help/topics_apps.pl` (topic `ide`), `t/11-help.t`.

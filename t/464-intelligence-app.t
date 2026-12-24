@@ -1,4 +1,4 @@
-# tests-for: lib/JawnOS/Domain/Intelligence.pm lib/JawnOS/Controller/manager_intelligence.pm lib/JawnOS/Routes/manager_intelligence.pm lib/JawnOS/Routes.pm lib/JawnOS/Domain/Loader.pm templates/apps/intelligence.html.ep templates/apps/intelligence/overview.html.ep templates/apps/intelligence/agents.html.ep templates/apps/intelligence/evaluations.html.ep templates/apps/intelligence/providers.html.ep templates/apps/intelligence/cost.html.ep templates/apps/intelligence/cost_plot.html.ep templates/apps/intelligence/code_chart.html.ep templates/apps/intelligence/claim_board.html.ep templates/apps/intelligence/claim_job.html.ep templates/apps/intelligence/claim_job_node.html.ep templates/apps/intelligence/claim_job_proposal.html.ep templates/apps/intelligence/rules.html.ep templates/apps/intelligence/history.html.ep public/js/manager/intelligence.js public/js/manager/websocket/01_message_handler.js public/js/manager/shell_workspaces.js lib/JawnOS/Controller/manager_misc13.pm public/js/manager/configure/03_platform_misc.js perl/gb/01_state_and_defaults.pl perl/utility_jobs.pl templates/start_menu/start_menu.html.ep public/js/manager/manager/05_start_menu.js lib/JawnOS/Manager/Core1_tables_hooks.pm perl/gb/02_labels_and_collectives.pl perl/help/topics_apps.pl public/icons/sets/build.js public/icons/intelligence.svg t/460-icon-sets-generation.t
+# tests-for: lib/JawnOS/Domain/Intelligence.pm lib/JawnOS/Controller/manager_intelligence.pm lib/JawnOS/Routes/manager_intelligence.pm lib/JawnOS/Routes.pm lib/JawnOS/Domain/Loader.pm templates/apps/intelligence.html.ep templates/apps/intelligence/overview.html.ep templates/apps/intelligence/agents.html.ep templates/apps/intelligence/evaluations.html.ep templates/apps/intelligence/providers.html.ep templates/apps/intelligence/cost.html.ep templates/apps/intelligence/cost_plot.html.ep templates/apps/intelligence/code_chart.html.ep templates/apps/intelligence/claim_board.html.ep templates/apps/intelligence/claim_job.html.ep templates/apps/intelligence/claim_job_node.html.ep templates/apps/intelligence/claim_job_proposal.html.ep templates/apps/intelligence/claim_job_ready.html.ep templates/apps/intelligence/rules.html.ep templates/apps/intelligence/history.html.ep public/js/manager/intelligence.js public/js/manager/websocket/01_message_handler.js public/js/manager/shell_workspaces.js lib/JawnOS/Controller/manager_misc13.pm public/js/manager/configure/03_platform_misc.js perl/gb/01_state_and_defaults.pl perl/utility_jobs.pl templates/start_menu/start_menu.html.ep public/js/manager/manager/05_start_menu.js lib/JawnOS/Manager/Core1_tables_hooks.pm perl/gb/02_labels_and_collectives.pl perl/help/topics_apps.pl public/icons/sets/build.js public/icons/intelligence.svg t/460-icon-sets-generation.t
 # covers:    The Intelligence app (lazy pills): its seven domain panels, the role grouping,
 #            empty-database tolerance, evaluation scope/cadence and history range
 #            shaping, the editable cadence/days controls, the route and
@@ -443,6 +443,14 @@ subs::preload($_) for qw(
 		'starting a thread is 92019 POST /manager/intelligence/claims/thread');
 	like($controller, qr/sub\s+action_92019\b/, 'the controller defines the thread start action');
 	like($controller, qr/intelligence_claim_thread_start\(\$id, %opts\)/, 'the thread action calls the thread domain');
+	like($routes, qr/\[\s*92020\s*,\s*'post'\s*,\s*'\/manager\/intelligence\/claims\/ready'\s*,\s*'action_92020'\s*\]/,
+		'listing ready slices is 92020 POST /manager/intelligence/claims/ready');
+	like($controller, qr/sub\s+action_92020\b/, 'the controller defines the ready slices action');
+	like($controller, qr/intelligence_claim_ready_slices\(\$id\)/, 'the ready action calls the ready domain');
+	like($routes, qr/\[\s*92021\s*,\s*'post'\s*,\s*'\/manager\/intelligence\/claims\/ready\/start'\s*,\s*'action_92021'\s*\]/,
+		'starting ready slices is 92021 POST /manager/intelligence/claims/ready/start');
+	like($controller, qr/sub\s+action_92021\b/, 'the controller defines the ready start action');
+	like($controller, qr/intelligence_claim_ready_start\(\$id, \$slices/, 'the ready start action calls the ready start domain');
 	like($controller, qr/intelligence_spread\(\)/, 'the spread action calls the domain spread');
 	like($controller, qr/evaluation_cadence_apply\(\$app, \$cadence\)/, 'the cadence action uses the schedule arranger');
 	like($controller, qr/nightly_evaluation_days/, 'the cadence action saves the weekdays');
@@ -716,6 +724,12 @@ subs::preload($_) for qw(
 	like($domain, qr/agent_host_forward/, 'the thread start forwards a peer host');
 	like($loader, qr/\bintelligence_claim_prompt\b/, 'the loader maps the prompt builder');
 	like($loader, qr/\bintelligence_claim_thread_start\b/, 'the loader maps the thread start');
+	like($domain, qr/sub\s+intelligence_claim_slice_gate\b/, 'the domain defines the slice gate');
+	like($domain, qr/sub\s+intelligence_claim_ready_slices\b/, 'the domain lists ready slices');
+	like($domain, qr/sub\s+intelligence_claim_ready_start\b/, 'the domain starts selected ready slices');
+	like($loader, qr/\bintelligence_claim_slice_gate\b/, 'the loader maps the slice gate');
+	like($loader, qr/\bintelligence_claim_ready_slices\b/, 'the loader maps ready slices');
+	like($loader, qr/\bintelligence_claim_ready_start\b/, 'the loader maps ready start');
 	my $detail_tpl = read_file("$FindBin::Bin/../templates/apps/intelligence/claim_job.html.ep");
 	like($detail_tpl, qr/claim_job_detail_inner/, 'the job detail partial renders its inner panel');
 	like($detail_tpl, qr/Done when/, 'the detail partial names acceptance');
@@ -728,6 +742,8 @@ subs::preload($_) for qw(
 	like($detail_tpl, qr/claim_job_thread_panel/, 'the detail partial carries the prompt panel');
 	like($detail_tpl, qr/claim_job_thread_start/, 'the prompt panel offers Start thread');
 	like($detail_tpl, qr/claim_job_thread_open/, 'the detail partial offers Open thread when a thread exists');
+	like($detail_tpl, qr/claim_job_ready_open/, 'the detail partial offers Start ready slices');
+	like($detail_tpl, qr/claim_job_ready/, 'the detail partial carries the ready container');
 	my $node_tpl = read_file("$FindBin::Bin/../templates/apps/intelligence/claim_job_node.html.ep");
 	like($node_tpl, qr/claim_slice_open/, 'a slice node opens its own detail');
 	like($node_tpl, qr/include 'apps\/intelligence\/claim_job_node'/, 'slice nodes recurse for children');
@@ -735,6 +751,12 @@ subs::preload($_) for qw(
 	like($proposal_tpl, qr/claim_proposal_check/, 'the proposal renders tick-boxes');
 	like($proposal_tpl, qr/claim_proposal_accept/, 'the proposal has an accept button');
 	like($proposal_tpl, qr/claim_proposal_cancel/, 'the proposal has a cancel button');
+	my $ready_tpl = read_file("$FindBin::Bin/../templates/apps/intelligence/claim_job_ready.html.ep");
+	like($ready_tpl, qr/claim_ready_check/, 'the ready template tick-boxes each slice');
+	like($ready_tpl, qr/claim_ready_prompt/, 'the ready template shows an editable prompt per slice');
+	like($ready_tpl, qr/claim_ready_start/, 'the ready template has a start button');
+	like($ready_tpl, qr/Start selected threads/, 'the ready start button is named');
+	like($ready_tpl, qr/claim_ready_blocked/, 'the ready template lists blocked slices');
 	like($partial, qr/data-job-detail=/, 'a roadmap card asks for its detail');
 	like($partial, qr/wb_card.*role="button".*tabindex="0"/, 'a roadmap card is a keyboard button');
 	like($partial, qr/eq 'slice'/, 'the whiteboard filters slice children out of the columns');
@@ -744,6 +766,7 @@ subs::preload($_) for qw(
 	like($ide_tpl, qr/id="ide_claim_detail"[^>]*hidden/, 'the drawer starts hidden');
 	like($ide_tpl, qr/\.claim_proposal_item/, 'the IDE styles the proposed slices');
 	like($ide_tpl, qr/\.claim_job_thread_text/, 'the IDE styles the prompt textarea');
+	like($ide_tpl, qr/\.claim_ready_item/, 'the IDE styles the ready slices');
 	my $tpl = read_file("$FindBin::Bin/../templates/apps/intelligence.html.ep");
 	unlike $tpl, qr/\.claim_board_head/, 'the claim board styles are gone from Intelligence';
 	unlike $tpl, qr/\.claim_bar > span/, 'the bar fill is gone from Intelligence (now the IDE)';

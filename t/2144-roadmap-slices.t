@@ -26,6 +26,7 @@ subs::preload(qw(
 	intelligence_claim_slices_parse intelligence_claim_decompose_prompt
 	intelligence_claim_job_decompose intelligence_claim_slices_post
 	intelligence_claim_prompt intelligence_claim_thread_start
+	intelligence_claim_slice_gate intelligence_claim_ready_slices intelligence_claim_ready_start
 ));
 
 my $root = repo_root();
@@ -75,12 +76,12 @@ like($ide, qr/#ide_claim_detail \.claim_job_title/, 'the drawer has its own styl
 like($help, qr/Clicking a Roadmap card|Press a Roadmap card/i, 'the IDE help names opening a Roadmap card');
 
 # The design doc keeps its implemented status and remaining phases.
-like($doc, qr/\*\*Status:\*\* active/, 'the design doc is active');
-like($doc, qr/Phases 1–5 landed/, 'the design doc records the landed phases');
+like($doc, qr/\*\*Status:\*\* complete/, 'the design doc is complete');
+like($doc, qr/all six phases landed/, 'the design doc records all six phases landed');
 like($doc, qr/### Phase 3 — Doc slicer \(landed\)/, 'the design doc marks the doc slicer landed');
 like($doc, qr/### Phase 4 — Model decomposition \(landed\)/, 'the design doc marks model decomposition landed');
 like($doc, qr/### Phase 5 — Prompt builder and thread start \(landed\)/, 'the design doc marks the prompt/thread phase landed');
-like($doc, qr/### Phase 6/, 'the design doc keeps the scheduling phase');
+like($doc, qr/### Phase 6 — Scheduling \(landed\)/, 'the design doc marks the scheduling phase landed');
 like($doc, qr/00000005/, 'the design doc names the first roadmap example');
 
 # ---- the deterministic doc slicer -----------------------------------------
@@ -392,9 +393,9 @@ like($proposal_tpl, qr/claim_proposal_accept/, 'the proposal template has an acc
 like($proposal_tpl, qr/Add selected slices/, 'the accept button is named');
 like($proposal_tpl, qr/claim_proposal_cancel/, 'the proposal template has a cancel button');
 
-# The design doc keeps its Phase 5 status.
-like($doc, qr/Phases 1–5 landed/, 'the design doc records Phase 5 landed');
-like($doc, qr/### Phase 5 — Prompt builder and thread start \(landed\)/, 'the design doc marks the prompt/thread phase landed');
+# The design doc keeps its Phase 6 completion status.
+like($doc, qr/all six phases landed/, 'the design doc records all six phases landed');
+like($doc, qr/### Phase 6 — Scheduling \(landed\)/, 'the design doc marks the scheduling phase landed');
 
 # ---- the prompt builder ----------------------------------------------------
 my $prompt_detail = {
@@ -535,5 +536,133 @@ is($edited->{ok}, 1, 'starting with an edited prompt succeeds');
 is($ep_enq[0][0], 'edited prompt text', 'the edited prompt is queued verbatim');
 is(job_by_id($ep_id)->{prompt}, 'edited prompt text', 'the edited prompt is stored on the job');
 is(&subs::intelligence_claim_thread_start('', detail => $remote_detail)->{ok}, 0, 'thread start refuses a missing id');
+
+# ---- scheduling: gate, ready list, blocked start and batch start ----------
+($code, $out) = job_cmd('post', '--json', '--agent', 'sched-test',
+	'--title', 'sched root', '--task', 'roadmap-sched-root');
+my $sroot = $JSON->decode($out)->{job};
+my $srid = $sroot->{id};
+($code, $out) = job_cmd('post', '--json', '--agent', 'sched-test', '--title', 'sched A',
+	'--parent', $srid, '--order', '0', '--paths', 'lib/SchedA.pm', '--task', 'roadmap-sched-root-a');
+my $sa = $JSON->decode($out)->{job};
+($code, $out) = job_cmd('post', '--json', '--agent', 'sched-test', '--title', 'sched B',
+	'--parent', $srid, '--order', '1', '--paths', 'lib/SchedB.pm',
+	'--depends-on', $sa->{id}, '--task', 'roadmap-sched-root-b');
+my $sb = $JSON->decode($out)->{job};
+($code, $out) = job_cmd('post', '--json', '--agent', 'sched-test', '--title', 'sched C',
+	'--parent', $srid, '--order', '2', '--paths', 'lib/SchedA.pm', '--task', 'roadmap-sched-root-c');
+my $sc = $JSON->decode($out)->{job};
+my $sched_parent_detail = { ok => 1, id => $srid, ancestors => [], job => {
+	id => $srid, title => 'sched root', status => 'open', children => [
+		{ id => $sa->{id}, title => 'sched A', status => 'open', body => 'A goal', acceptance => 'A done', paths => [ 'lib/SchedA.pm' ], children => [] },
+		{ id => $sb->{id}, title => 'sched B', status => 'open', body => 'B goal', acceptance => 'B done', paths => [ 'lib/SchedB.pm' ], depends_on => [ $sa->{id} ], children => [] },
+		{ id => $sc->{id}, title => 'sched C', status => 'open', body => 'C goal', acceptance => 'C done', paths => [ 'lib/SchedA.pm' ], children => [] },
+	],
+} };
+my $ready = &subs::intelligence_claim_ready_slices($srid, repo => $repo_ref, detail => $sched_parent_detail);
+is($ready->{ok}, 1, 'the ready list succeeds');
+my %ready_id = map { ($_->{id} // '') => 1 } @{ $ready->{ready} };
+ok($ready_id{$sa->{id}}, 'A is listed ready');
+ok(!$ready_id{$sb->{id}}, 'B is not ready while its dependency is open');
+ok($ready_id{$sc->{id}}, 'C is ready while A is still open');
+my ($blocked_b) = grep { ($_->{id} // '') eq $sb->{id} } @{ $ready->{blocked} };
+is($blocked_b->{blockers}[0]{kind}, 'dependency', 'the ready list names B dependency blocker');
+my $prompt_a = (grep { ($_->{id} // '') eq $sa->{id} } @{ $ready->{ready} })[0]{prompt} // '';
+like($prompt_a, qr/sched A/, 'a ready slice carries its reviewable prompt');
+
+my $gate_b = &subs::intelligence_claim_slice_gate($sb->{id}, repo => $repo_ref);
+is($gate_b->{ok}, 1, 'the slice gate answers');
+is($gate_b->{ready}, 0, 'B is blocked by its dependency');
+is($gate_b->{blockers}[0]{kind}, 'dependency', 'the gate names the dependency');
+my @sched_enq;
+my $blocked_start = &subs::intelligence_claim_thread_start($sb->{id},
+	repo => $repo_ref, detail => { ok => 1, id => $sb->{id}, ancestors => [], job => $sb },
+	host_resolve => sub { return ('local', undef); },
+	signatorial => '', config_get => sub { return { model => 'm' } },
+	enqueue => sub { my ($p, $c) = @_; push @sched_enq, [ $p, $c ]; return 1 },
+	registry_note => sub {});
+is($blocked_start->{ok}, 0, 'starting a blocked slice is refused');
+like($blocked_start->{error}, qr/Not ready/, 'the refusal says not ready');
+like($blocked_start->{error}, qr/waiting on/, 'the refusal names the dependency');
+is(scalar(@sched_enq), 0, 'no run was queued for the blocked slice');
+
+($code, $out) = job_cmd('take', '--id', $sa->{id}, '--status', 'planning', '--agent', 'sched-test', '--json');
+is($code, 0, 'A starts planning');
+my $gate_c = &subs::intelligence_claim_slice_gate($sc->{id}, repo => $repo_ref);
+is($gate_c->{ready}, 0, 'C is blocked by the active path overlap');
+is($gate_c->{blockers}[0]{kind}, 'path', 'the gate names the path overlap');
+is_deeply($gate_c->{blockers}[0]{paths}, [ 'lib/SchedA.pm' ], 'the overlapping path is named');
+my $ready2 = &subs::intelligence_claim_ready_slices($srid, repo => $repo_ref, detail => $sched_parent_detail);
+is(scalar(@{ $ready2->{ready} }), 0, 'no slice is ready while A is planning');
+my ($blocked_c) = grep { ($_->{id} // '') eq $sc->{id} } @{ $ready2->{blocked} };
+is($blocked_c->{blockers}[0]{kind}, 'path', 'the ready list names C path blocker');
+
+($code, $out) = job_cmd('complete', '--id', $sa->{id}, '--agent', 'sched-test', '--json');
+is($code, 0, 'A completes');
+my $ready3 = &subs::intelligence_claim_ready_slices($srid, repo => $repo_ref, detail => $sched_parent_detail);
+my %ready3_id = map { ($_->{id} // '') => 1 } @{ $ready3->{ready} };
+ok($ready3_id{$sb->{id}}, 'B is ready after A is done');
+ok($ready3_id{$sc->{id}}, 'C is ready after A is done');
+
+my @batch_enq;
+my $batch = &subs::intelligence_claim_ready_start($srid,
+	[ { id => $sb->{id}, prompt => 'edited B prompt' }, { id => $sc->{id} } ],
+	repo => $repo_ref, detail => $sched_parent_detail,
+	host_resolve => sub { return ('local', undef); },
+	signatorial => '', config_get => sub { return { model => 'm' } },
+	enqueue => sub { my ($p, $c) = @_; push @batch_enq, [ $p, $c ]; return 100 + scalar(@batch_enq) },
+	registry_note => sub {});
+is($batch->{ok}, 1, 'starting selected ready slices succeeds');
+is(scalar(@{ $batch->{started} }), 2, 'both selected slices started');
+is(scalar(@{ $batch->{failed} }), 0, 'no ready slice failed');
+is(scalar(@batch_enq), 2, 'two coding runs were queued');
+is($batch_enq[0][0], 'edited B prompt', 'the reviewed B prompt is queued verbatim');
+like($batch_enq[1][0], qr/sched C/, 'the default C prompt is built and queued');
+my $b_after = job_by_id($sb->{id});
+my $c_after = job_by_id($sc->{id});
+is($b_after->{thread}, 'slice-' . $sb->{id}, 'B is linked to its thread');
+is($b_after->{status}, 'planning', 'B moves to planning');
+is($b_after->{prompt}, 'edited B prompt', 'B stores the reviewed prompt');
+is($c_after->{thread}, 'slice-' . $sc->{id}, 'C is linked to its thread');
+is($c_after->{status}, 'planning', 'C moves to planning');
+
+my $not_child = &subs::intelligence_claim_ready_start($srid, [ { id => $srid } ],
+	repo => $repo_ref, detail => $sched_parent_detail);
+is($not_child->{ok}, 0, 'a non-child slice is refused in a batch');
+like($not_child->{failed}[0]{error}, qr/not a child/, 'the batch failure names the non-child');
+is(&subs::intelligence_claim_ready_start($srid, [], repo => $repo_ref)->{ok}, 0, 'an empty batch is refused');
+
+# Two ready siblings with the same path cannot both start in one batch.
+my $both_detail = { ok => 1, id => $srid, ancestors => [], job => {
+	id => $srid, title => 'sched root', status => 'open', children => [
+		{ id => $sb->{id}, title => 'sched B', status => 'open', body => 'B', children => [] },
+		{ id => $sc->{id}, title => 'sched C', status => 'open', body => 'C', children => [] },
+	],
+} };
+# B and C already have threads; a fresh pair exercises the same-batch overlap.
+($code, $out) = job_cmd('post', '--json', '--agent', 'sched-test', '--title', 'sched D',
+	'--parent', $srid, '--paths', 'lib/Same.pm', '--task', 'roadmap-sched-root-d');
+my $sd = $JSON->decode($out)->{job};
+($code, $out) = job_cmd('post', '--json', '--agent', 'sched-test', '--title', 'sched E',
+	'--parent', $srid, '--paths', 'lib/Same.pm', '--task', 'roadmap-sched-root-e');
+my $se = $JSON->decode($out)->{job};
+my $pair_detail = { ok => 1, id => $srid, ancestors => [], job => {
+	id => $srid, title => 'sched root', status => 'open', children => [
+		{ id => $sd->{id}, title => 'sched D', status => 'open', body => 'D', paths => [ 'lib/Same.pm' ], children => [] },
+		{ id => $se->{id}, title => 'sched E', status => 'open', body => 'E', paths => [ 'lib/Same.pm' ], children => [] },
+	],
+} };
+my @pair_enq;
+my $pair = &subs::intelligence_claim_ready_start($srid, [ { id => $sd->{id} }, { id => $se->{id} } ],
+	repo => $repo_ref, detail => $pair_detail,
+	host_resolve => sub { return ('local', undef); }, signatorial => '',
+	config_get => sub { return { model => 'm' } },
+	enqueue => sub { my ($p, $c) = @_; push @pair_enq, [ $p, $c ]; return 200 + scalar(@pair_enq) },
+	registry_note => sub {});
+is($pair->{ok}, 0, 'a same-batch path overlap makes the batch partial');
+is(scalar(@{ $pair->{started} }), 1, 'only the first overlapping slice starts');
+is(scalar(@{ $pair->{failed} }), 1, 'the second overlapping slice fails');
+like($pair->{failed}[0]{error}, qr/path overlap/, 'the second slice names the path overlap');
+is(scalar(@pair_enq), 1, 'only one run was queued for the overlapping pair');
 
 done_testing;

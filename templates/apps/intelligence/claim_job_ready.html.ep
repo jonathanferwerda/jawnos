@@ -1,0 +1,50 @@
+<%# Ready child slices for a roadmap job: each may start only when its
+   dependencies are done and no active slice shares a path. Every prompt is
+   reviewable before the person starts the selected threads. %>
+<% my $jid = defined $job_id ? "$job_id" : ''; %>
+<% my @ready = grep { ref $_ eq 'HASH' } @{ (ref $ready eq 'ARRAY') ? $ready : [] }; %>
+<% my @blocked = grep { ref $_ eq 'HASH' } @{ (ref $blocked eq 'ARRAY') ? $blocked : [] }; %>
+<div class="claim_ready_inner" data-job-id="<%= $jid %>">
+	<div class="intelligence_sub"><%= &subs::ui('Ready slices - review the prompts before starting') %></div>
+	<% if (!@ready) { %>
+	<div class="claim_ready_empty intelligence_sub"><%= &subs::ui('No ready slices. Finish or clear the blockers first.') %></div>
+	<% } %>
+	<% foreach my $s (@ready) { %>
+	<% my %s = %{$s}; %>
+	<div class="claim_ready_item" data-slice-id="<%= $s{'id'} // '' %>">
+		<label class="claim_ready_head">
+			<input type="checkbox" class="claim_ready_check" data-id="<%= $s{'id'} // '' %>" checked>
+			<span class="wb_id"><%= $s{'id'} // '' %></span>
+			<span class="claim_ready_title"><%= $s{'title'} // '' %></span>
+		</label>
+		<% if (ref $s{'paths'} eq 'ARRAY' && @{ $s{'paths'} }) { %>
+		<div class="claim_paths"><% foreach my $p (@{ $s{'paths'} }) { %><span class="claim_path"><%= $p %></span><% } %></div>
+		<% } %>
+		<textarea class="claim_ready_prompt" rows="6" spellcheck="false" hint="<%= &subs::ui('Prompt') %>"><%= $s{'prompt'} // '' %></textarea>
+	</div>
+	<% } %>
+	<% if (@blocked) { %>
+	<div class="claim_ready_blocked">
+		<div class="intelligence_sub"><%= &subs::ui('Blocked') %></div>
+		<ul class="claim_ready_blocked_list">
+			<% foreach my $b (@blocked) { %>
+			<% my %b = %{$b}; %>
+			<li>
+				<span class="wb_id"><%= $b{'id'} // '' %></span>
+				<b><%= $b{'title'} // '' %></b>
+				<% foreach my $x (grep { ref $_ eq 'HASH' } @{ (ref $b{'blockers'} eq 'ARRAY') ? $b{'blockers'} : [] }) { %>
+				<span class="claim_meta">
+					<%= $x->{'kind'} // '' %> <%= $x->{'id'} // '' %> <%= $x->{'status'} // '' %><% if (ref $x->{'paths'} eq 'ARRAY' && @{ $x->{'paths'} }) { %>: <%= join(', ', @{ $x->{'paths'} }) %><% } %>
+				</span>
+				<% } %>
+			</li>
+			<% } %>
+		</ul>
+	</div>
+	<% } %>
+	<div class="claim_proposal_actions">
+		<button type="button" class="claim_ready_start hover" data-job-id="<%= $jid %>" hint="<%= &subs::ui('Start the ticked slices as coding threads') %>"><%= &subs::ui('Start selected threads') %></button>
+		<button type="button" class="claim_ready_cancel hover" hint="<%= &subs::ui('Cancel') %>"><%= &subs::ui('Cancel') %></button>
+	</div>
+	<div class="claim_ready_status intelligence_sub" aria-live="polite"></div>
+</div>

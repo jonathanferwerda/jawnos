@@ -1884,6 +1884,90 @@ function ideClaimThreadStart(id, win) {
 	});
 }
 
+function ideClaimReadyOpen(id, win) {
+	id = String(id || '');
+	if (!id) { return; }
+	var box = ideClaimDetailBox(win);
+	if (!box.length) { return; }
+	var target = box.find('.claim_job_ready');
+	if (!target.length) { return; }
+	target.removeAttr('hidden').html($('<div class="claim_ready_status intelligence_sub"></div>').text(ideAgentT('Reading ready slices…')));
+	var btn = box.find('.claim_job_ready_open');
+	btn.prop('disabled', true);
+	$.ajax({
+		url: '/manager/intelligence/claims/ready',
+		type: 'POST',
+		dataType: 'json',
+		data: { id: id },
+		success: function (r) {
+			if (ideClaimDetailId !== id) { return; }
+			if (r && r.ok && typeof r.html === 'string') {
+				target.html(r.html).removeAttr('hidden');
+			} else {
+				target.html($('<div class="claim_ready_status intelligence_sub"></div>').text((r && r.error) || ideAgentT('The ready slices could not be read.')));
+			}
+		},
+		error: function () {
+			if (ideClaimDetailId !== id) { return; }
+			target.html($('<div class="claim_ready_status intelligence_sub"></div>').text(ideAgentT('The ready slices could not be read.')));
+		},
+		complete: function () { btn.prop('disabled', false); }
+	});
+}
+
+function ideClaimReadyStart(id, win) {
+	id = String(id || '');
+	var box = ideClaimDetailBox(win);
+	if (!id || !box.length) { return; }
+	var target = box.find('.claim_job_ready');
+	var status = target.find('.claim_ready_status');
+	var chosen = [];
+	target.find('.claim_ready_check:checked').each(function () {
+		var item = $(this).closest('.claim_ready_item');
+		var sid = $(this).attr('data-id') || item.attr('data-slice-id') || '';
+		if (!sid) { return; }
+		var prompt = item.find('.claim_ready_prompt').val() || '';
+		chosen.push({ id: sid, prompt: prompt });
+	});
+	if (!chosen.length) {
+		status.text(ideAgentT('Tick at least one slice.'));
+		return;
+	}
+	var btn = target.find('.claim_ready_start');
+	if (btn.data('busy')) { return; }
+	btn.data('busy', 1).prop('disabled', true);
+	status.text(ideAgentT('Starting the selected threads…'));
+	var data = { id: id, slices: JSON.stringify(chosen) };
+	var source = ideClaimSourceConversation();
+	if (source) { data.source = source; }
+	$.ajax({
+		url: '/manager/intelligence/claims/ready/start',
+		type: 'POST',
+		dataType: 'json',
+		data: data,
+		success: function (r) {
+			if (r && r.ok) {
+				ideClaimDetailOpen(id, win);
+				ideClaimsNudge(win);
+			} else {
+				var failed = (r && r.failed) ? r.failed : [];
+				var detail = failed.map(function (f) { return (f.id || '') + ': ' + (f.error || ''); }).join('; ');
+				status.text(((r && r.error) || ideAgentT('The ready slices could not be started.')) + (detail ? ' — ' + detail : ''));
+			}
+		},
+		error: function () {
+			status.text(ideAgentT('The ready slices could not be started.'));
+		},
+		complete: function () { btn.data('busy', 0).prop('disabled', false); }
+	});
+}
+
+function ideClaimReadyCancel(win) {
+	var box = ideClaimDetailBox(win);
+	if (!box.length) { return; }
+	box.find('.claim_job_ready').attr('hidden', true).empty();
+}
+
 $(document).on('click', '.claim_job_decompose', function (e) {
 	e.preventDefault();
 	e.stopPropagation();
@@ -1908,6 +1992,21 @@ $(document).on('click', '.claim_job_thread_open', function (e) {
 	e.preventDefault();
 	e.stopPropagation();
 	ideClaimThreadOpen($(this).attr('data-conversation'), $(this).attr('data-host'));
+});
+$(document).on('click', '.claim_job_ready_open', function (e) {
+	e.preventDefault();
+	e.stopPropagation();
+	ideClaimReadyOpen($(this).attr('data-job-id') || ideClaimDetailId, $(this).closest('.wind'));
+});
+$(document).on('click', '.claim_ready_start', function (e) {
+	e.preventDefault();
+	e.stopPropagation();
+	ideClaimReadyStart($(this).attr('data-job-id') || ideClaimDetailId, $(this).closest('.wind'));
+});
+$(document).on('click', '.claim_ready_cancel', function (e) {
+	e.preventDefault();
+	e.stopPropagation();
+	ideClaimReadyCancel($(this).closest('.wind'));
 });
 $(document).on('click', '.claim_proposal_accept', function (e) {
 	e.preventDefault();

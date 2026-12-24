@@ -188,8 +188,13 @@ are the shared playbook for what agents should build, fix, verify or watch for.
   **Start thread** calls `POST /manager/intelligence/claims/thread` (action `92019`): the domain
   reuses the healing host/enqueue rail under `slice-<jobid>`, links the job (`thread`, `host`),
   stores the prompt and moves it to `planning`; the IDE opens Agent mode on it. One live thread
-  per slice; an existing thread is opened instead of queueing another run. The Roadmap
-  slice/prompt/thread design is `docs/roadmap-slices.md`.
+  per slice; an existing thread is opened instead of queueing another run. Starting is gated:
+  `agent_jobs.pl gate --id N` checks `depends_on` are done and no active job shares a path, and
+  `intelligence_claim_thread_start` refuses a blocked slice. `POST /manager/intelligence/claims/ready`
+  (action `92020`) lists ready child slices with editable prompts and blocked reasons;
+  `POST /manager/intelligence/claims/ready/start` (action `92021`) starts the ticked slices after
+  review and re-checks the gate for each, so a path overlap or dependency in the same batch still
+  blocks the later slice. The Roadmap slice/prompt/thread design is `docs/roadmap-slices.md`.
 - **Take, phase and complete:** make the normal file claim first, then `take --id N`; the job links to
   this worktree's active claim, or to `--claim ID`, and becomes `claimed`. `take --status
   planning|building|testing` starts it in that phase, and `status --id N --status
