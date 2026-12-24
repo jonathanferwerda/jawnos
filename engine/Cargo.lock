@@ -1366,6 +1366,7 @@ name = "jawn-web"
 version = "0.1.0"
 dependencies = [
  "jawn-ui",
+ "jawnjs",
  "native-tls",
 ]
 

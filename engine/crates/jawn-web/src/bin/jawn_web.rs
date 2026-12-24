@@ -64,6 +64,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut seconds: Option<f32> = None;
     let mut title = String::from("jawn-web");
     let mut file: Option<String> = None;
+    let mut runtime_name: Option<String> = None;
+    let mut capabilities = false;
 
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
@@ -90,6 +92,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             "--title" => {
                 title = args.next().ok_or("--title wants text")?;
             }
+            "--runtime" => {
+                runtime_name = Some(args.next().ok_or("--runtime wants a name")?);
+            }
+            "--capabilities" => {
+                capabilities = true;
+            }
             "-h" | "--help" => {
                 usage();
                 return Ok(());
@@ -108,6 +116,29 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
         }
     }
+
+    if capabilities {
+        println!("{}", jawn_web::runtime_capabilities_json());
+        return Ok(());
+    }
+
+    // Select and construct the requested JS backend, degrading with a clean
+    // message and exit code 2 instead of panicking on an unavailable name.
+    // The Wayland viewer pumps layout/input; page-script host wiring is the
+    // remaining A4.7 real-page step, so the backend is held for the process.
+    let _js_runtime: Option<Box<dyn jawn_web::JsRuntime>> = match runtime_name.as_deref() {
+        Some(name) => match jawn_web::select_runtime(Some(name)) {
+            Ok(runtime) => {
+                eprintln!("jawn-web: JS runtime {} ready", runtime.name());
+                Some(runtime)
+            }
+            Err(error) => {
+                eprintln!("jawn-web: {error}");
+                std::process::exit(2);
+            }
+        },
+        None => None,
+    };
 
     let html = read_html(file.as_deref())?;
     let page = jawn_web::Page::parse(&html);

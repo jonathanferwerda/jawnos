@@ -101,6 +101,84 @@ def available(name):
     return False, "unknown engine %r" % name
 
 
+# The own jawn-web engine's JavaScript backends (A4.7). These are the Rust
+# `JsRuntime` seam names `jawn-web --capabilities-json` reports, NOT desktop
+# shell engines: qt/webkit stay the only ENGINES the launcher offers. The
+# jawn-web own engine is not a full shell yet, so its JS backend is a capability
+# record the host/panels report, never an ENGINES choice (like ladybird, the
+# name is reserved and an unavailable request degrades honestly).
+JS_RUNTIME_BACKENDS = ("spidermonkey", "jawnjs", "v8", "none")
+JS_RUNTIME_AUTO = "auto"
+
+
+def normalize_js_runtime(name):
+    """Canonicalize a requested jawn-web JS backend spelling."""
+    n = (name or "").strip().lower()
+    if n in ("", "default", "auto"):
+        return JS_RUNTIME_AUTO
+    if n in ("null", "off", "disabled"):
+        return "none"
+    if n in ("sm", "spider", "mozjs", "spidermonkey"):
+        return "spidermonkey"
+    if n in ("jawn", "own", "js", "jawnjs"):
+        return "jawnjs"
+    if n in ("v8", "chromium"):
+        return "v8"
+    return n
+
+
+def jawn_web_capabilities(host_json=None):
+    """Parse the staged `jawn-web --capabilities-json` host record.
+
+    Missing or invalid host output (no staged binary, older host) degrades to
+    the dependency-free record: only the unavailable `none` backend. The pure
+    js_runtime_status rule decides what a request selects from this record.
+    """
+    import json
+    if not host_json:
+        return {"jsBackends": ["none"], "auto": "none", "host": False}
+    try:
+        record = json.loads(host_json)
+    except (ValueError, TypeError):
+        return {"jsBackends": ["none"], "auto": "none", "host": False, "error": "invalid-json"}
+    backends = list(record.get("jsBackends") or ["none"])
+    if "none" not in backends:
+        backends.append("none")
+    return {"jsBackends": backends, "auto": record.get("auto", "none"), "host": True}
+
+
+def js_runtime_status(compiled, requested="auto"):
+    """Apply webengine-interface.md §4 degradation to a JS backend request.
+
+    `compiled` is the host record's jsBackends. Returns selected/available and
+    a clean reason; an unavailable explicit backend degrades to the auto/none
+    choice instead of pretending. v8 is reserved but never built.
+    """
+    available = set(compiled or ["none"])
+    name = normalize_js_runtime(requested)
+    if name == JS_RUNTIME_AUTO:
+        for preferred in ("spidermonkey", "jawnjs"):
+            if preferred in available:
+                return {"requested": requested, "selected": preferred,
+                        "available": True, "degraded": False, "reason": ""}
+        return {"requested": requested, "selected": "none", "available": True,
+                "degraded": True,
+                "reason": "no JavaScript backend compiled; scripts report unavailable"}
+    if name == "v8":
+        return {"requested": requested, "selected": "none", "available": False,
+                "degraded": True,
+                "reason": "v8 backend is not built; use spidermonkey, jawnjs or none"}
+    if name == "none":
+        return {"requested": requested, "selected": "none", "available": True,
+                "degraded": False, "reason": ""}
+    if name in available:
+        return {"requested": requested, "selected": name, "available": True,
+                "degraded": False, "reason": ""}
+    return {"requested": requested, "selected": "none", "available": False,
+            "degraded": True,
+            "reason": "%s backend is not compiled in this jawn-web host; rebuild with its feature or select none" % name}
+
+
 def declared_capabilities(name):
     """The capability floor a panel may promise before any page is probed.
 

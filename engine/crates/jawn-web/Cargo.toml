@@ -12,6 +12,7 @@ path = "src/lib.rs"
 
 [dependencies]
 jawn-ui = { path = "../jawn-ui" }
+jawnjs = { path = "../jawnjs", optional = true }
 native-tls = { version = "0.2", optional = true }
 
 [[example]]
@@ -27,6 +28,8 @@ wayland = ["jawn-ui/wayland"]
 # Link the system SpiderMonkey 128 through c/spidermonkey_shim.cpp; build.rs
 # needs MOZJS_INCLUDE_DIR and MOZJS_LIB_DIR (docs/compositor-backed-engine.md).
 spidermonkey = []
+# Build the own dependency-free jawnjs runtime behind the JsRuntime seam.
+jawnjs = ["dep:jawnjs"]
 # Link the system OpenSSL through native-tls for HTTPS and wss:// transports.
 native-tls = ["dep:native-tls"]
 

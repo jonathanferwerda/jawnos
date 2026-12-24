@@ -580,3 +580,17 @@ startup/idle/RSS measurements, and the leftover A4.1–A4.3 items (ES module
 loader, inline-handler execution, the embedded-backend script
 watchdog/instruction budget, unhandled-rejection console, and layout-visible
 `getBoundingClientRect`/`getComputedStyle`).
+
+**A4.7 wiring landed 2026-12-24:** `jawn-web` now selects and reports its JS
+backend. `src/backend.rs` provides `select_runtime`, `available_runtime_names`,
+`runtime_capabilities_json` and honest `spidermonkey`/`jawnjs`/`v8`/`none`
+degradation; `src/jawnjs_backend.rs` implements the `JsRuntime` seam for the
+own runtime behind the `jawnjs` Cargo feature; the `jawn-web` host binary takes
+`--runtime` and `--capabilities`; and `desktop/jawnos_desktop/engine.py` adds
+the pure `js_runtime_status`/`jawn_web_capabilities` seam, tested by
+`desktop/tests/test_jawn_web_runtime.py`. `t/2118-jawn-web-a47-wiring.t` and
+`engine/crates/jawn-web/tests/a47_jawnjs_wiring.rs` pin the adapter, selection,
+degradation and conformance. The real first-party/trusted vs untrusted page
+pump through the Wayland host and per-machine CPU/PSS measurements remain the
+A4.7/A4.5 exit checks; SpiderMonkey remains the default embedded backend and
+`jawnjs` is opt-in, not yet the default.

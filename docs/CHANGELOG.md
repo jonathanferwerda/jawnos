@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-24
 
+- v0.1.7086 - engine: jawn-web A4.7 jawnjs backend wiring and selection
 - v0.1.7085 - engine: jawn-web A2 implicit form submission on Enter
 - v0.1.7084 - stage docs: fill the Landed-so-far table from git history (5093-7036)
 - v0.1.7083 - engine: jawn-web WebSocket binary messages and binaryType

@@ -2015,3 +2015,20 @@ in-flight `scripts.rs`/`timers.rs`/`policy.rs`/`dom_bindings.rs` hunks.
   selection through the host binaries/`engine.py`, the real first-party vs
   untrusted page check and marking the DOM/fetch/storage/timer rows per backend
   remain A4.7 exit work.
+
+- **A4.7 backend wiring landed 2026-12-24:** the `jawnjs` own runtime now sits
+  behind the same `JsRuntime` seam as SpiderMonkey. `src/jawnjs_backend.rs`
+  (`JawnJsRuntime`, `--features jawnjs`) converts values/errors/host callbacks
+  and reports capabilities; `src/backend.rs` is the single selection registry
+  (`select_runtime`, `available_runtime_names`, `auto_runtime_name`,
+  `runtime_capabilities_json`, `spidermonkey`/`jawnjs`/`v8`/`none` with `v8`
+  reserved and an unavailable explicit name degrading to a clean error rather
+  than a panic); the `jawn-web` host takes `--runtime <name>` and
+  `--capabilities`; and `desktop/jawnos_desktop/engine.py` adds the pure
+  `js_runtime_status`/`jawn_web_capabilities` seam (tested by
+  `desktop/tests/test_jawn_web_runtime.py`). `t/2118-jawn-web-a47-wiring.t` and
+  `tests/a47_jawnjs_wiring.rs` pin the adapter, selection, degradation and the
+  shared conformance corpus. SpiderMonkey stays the default embedded backend;
+  `jawnjs` is opt-in and not yet the default, and the Wayland host's real
+  first-party/trusted vs untrusted page pump plus per-machine CPU/PSS remain
+  the A4.7/A4.5 exit checks.

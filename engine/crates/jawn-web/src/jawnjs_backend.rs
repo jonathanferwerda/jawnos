@@ -1,0 +1,108 @@
+//! `jawnjs` backend behind the neutral `JsRuntime` seam (A4.6/A4.7).
+//!
+//! This adapter lets the dependency-free own runtime (`engine/crates/jawnjs`)
+//! run the same conformance corpus and host-function ABI as the embedded
+//! SpiderMonkey backend, with no C shim. It is compiled only under the
+//! `jawnjs` Cargo feature so the default `jawn-web` build stays free of even
+//! the local path dependency. Values and host callbacks cross by conversion;
+//! object handles are runtime-local ids mapped 1:1 across the seam.
+
+use jawnjs::{JsError as JawnJsError, ObjId, Runtime as JawnJs, Value as JawnValue};
+
+use crate::runtime::{
+    HostFunction, JsError, JsObject, JsRuntime, JsValue, RuntimeCapabilities,
+};
+
+/// A [`JsRuntime`] backed by the own `jawnjs` interpreter.
+pub struct JawnJsRuntime {
+    inner: JawnJs,
+}
+
+impl JawnJsRuntime {
+    /// Construct the backend. Infallible today; returns a [`JsError`] to match
+    /// the other backends' constructor shape and future initialization budgets.
+    pub fn new() -> Result<Self, JsError> {
+        Ok(JawnJsRuntime {
+            inner: JawnJs::new(),
+        })
+    }
+}
+
+fn to_seam(value: &JawnValue) -> JsValue {
+    match value {
+        JawnValue::Undefined => JsValue::Undefined,
+        JawnValue::Null => JsValue::Null,
+        JawnValue::Bool(b) => JsValue::Bool(*b),
+        JawnValue::Num(n) => JsValue::Number(*n),
+        JawnValue::Str(s) => JsValue::String(s.clone()),
+        JawnValue::Obj(id) => JsValue::Object(JsObject(id.0 as u64)),
+    }
+}
+
+fn from_seam(value: &JsValue) -> JawnValue {
+    match value {
+        JsValue::Undefined => JawnValue::Undefined,
+        JsValue::Null => JawnValue::Null,
+        JsValue::Bool(b) => JawnValue::Bool(*b),
+        JsValue::Number(n) => JawnValue::Num(*n),
+        JsValue::String(s) => JawnValue::Str(s.clone()),
+        JsValue::Object(object) => JawnValue::Obj(ObjId(object.0 as usize)),
+    }
+}
+
+fn map_error(error: JawnJsError) -> JsError {
+    JsError::new(error.message)
+}
+
+impl JsRuntime for JawnJsRuntime {
+    fn name(&self) -> &str {
+        "jawnjs"
+    }
+
+    fn capabilities(&self) -> RuntimeCapabilities {
+        let mut caps = RuntimeCapabilities::new("jawnjs", self.inner.version());
+        for feature in self.inner.features() {
+            caps = caps.with_feature(feature);
+        }
+        caps
+    }
+
+    fn eval(&mut self, source: &str) -> Result<JsValue, JsError> {
+        self.inner
+            .eval(source)
+            .map(|value| to_seam(&value))
+            .map_err(map_error)
+    }
+
+    fn define_host_function(&mut self, name: &str, func: HostFunction) -> Result<(), JsError> {
+        // The seam callback is `Send`; jawnjs stores a single-threaded boxed
+        // closure. Moving the Send box into the non-Send closure is sound: the
+        // resulting closure is simply never sent across threads, which jawnjs
+        // does not require.
+        let mut callback = func;
+        self.inner.define_host_function(
+            name,
+            Box::new(move |args: &[JawnValue]| {
+                let seam_args: Vec<JsValue> = args.iter().map(to_seam).collect();
+                match callback(&seam_args) {
+                    Ok(value) => Ok(from_seam(&value)),
+                    Err(error) => Err(JawnJsError::new(error.message)),
+                }
+            }),
+        )
+        .map_err(map_error)?;
+        Ok(())
+    }
+
+    fn call_global(&mut self, name: &str, args: &[JsValue]) -> Result<JsValue, JsError> {
+        let js_args: Vec<JawnValue> = args.iter().map(from_seam).collect();
+        self.inner
+            .call_global(name, &js_args)
+            .map(|value| to_seam(&value))
+            .map_err(map_error)
+    }
+
+    fn drain_jobs(&mut self) -> Result<(), JsError> {
+        self.inner.drain_jobs().map_err(map_error)
+    }
+}

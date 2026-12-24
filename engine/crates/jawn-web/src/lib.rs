@@ -40,6 +40,9 @@ mod net;
 mod policy;
 mod route_bridge;
 mod routes;
+mod backend;
+#[cfg(feature = "jawnjs")]
+mod jawnjs_backend;
 mod runtime;
 mod scripts;
 #[cfg(feature = "spidermonkey")]
@@ -116,6 +119,12 @@ pub use service_worker::{
     ServiceWorkerAttempt, ServiceWorkerError, ServiceWorkerGuard, ServiceWorkerRegistration,
     SERVICE_WORKER_SHIM_JS,
 };
+pub use backend::{
+    auto_runtime_name, available_runtime_names, normalize_runtime_name,
+    runtime_capabilities_json, select_runtime, RUNTIME_BACKENDS,
+};
+#[cfg(feature = "jawnjs")]
+pub use jawnjs_backend::JawnJsRuntime;
 pub use storage::{
     is_public_suffix, load_profile, origin_of, parse_origin, save_profile, url_path, Cookie,
     CookieError, CookieJar, CookiePolicy, Origin, Profile, SameSite, Storage, StorageArea,
