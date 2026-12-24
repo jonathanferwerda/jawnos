@@ -764,23 +764,47 @@ impl Dom {
         if !self.is_text_editable(node) || text.is_empty() {
             return false;
         }
+        let value = self.value(node).unwrap_or_default();
+        let chars: Vec<char> = value.chars().collect();
+        let selection = self.clamp_selection(node, chars.len());
+        let mut inserted = text.to_string();
+        let maxlength_applies = match self.tag(node) {
+            Some("textarea") => true,
+            Some("input") => matches!(
+                self.input_type(node).as_str(),
+                "text" | "search" | "url" | "tel" | "email" | "password"
+            ),
+            _ => false,
+        };
+        if maxlength_applies {
+            if let Some(max) = self
+                .attr(node, "maxlength")
+                .and_then(|value| value.trim().parse::<usize>().ok())
+            {
+                let selected = selection.end - selection.start;
+                let remaining = max.saturating_sub(chars.len() - selected);
+                if remaining == 0 {
+                    return false;
+                }
+                if inserted.chars().count() > remaining {
+                    inserted = inserted.chars().take(remaining).collect();
+                }
+            }
+        }
         let before = Event::new("beforeinput")
             .with_bubbles(true)
             .with_cancelable(true)
             .with_detail(input_type)
             .with_input_type(input_type)
-            .with_data(text);
+            .with_data(inserted.clone());
         if self.dispatch_event(node, before).default_prevented {
             return false;
         }
-        let value = self.value(node).unwrap_or_default();
-        let chars: Vec<char> = value.chars().collect();
-        let selection = self.clamp_selection(node, chars.len());
         let mut next: String = chars[..selection.start].iter().collect();
-        next.push_str(text);
+        next.push_str(&inserted);
         next.extend(chars[selection.end..].iter());
-        let caret = selection.start + text.chars().count();
-        let changed = self.apply_user_value(node, next, Some(input_type), Some(text));
+        let caret = selection.start + inserted.chars().count();
+        let changed = self.apply_user_value(node, next, Some(input_type), Some(inserted.as_str()));
         if let Some(state) = self.form_state.get_mut(&node) {
             state.selection = Some(Selection::caret(caret));
         }
@@ -3764,5 +3788,61 @@ mod tests {
         dom.set_checked(g1, true);
         assert_eq!(dom.form_validity(form), Some(true));
         assert_eq!(dom.form_validity(dom.get_element_by_id("g").unwrap()), Some(true));
+    }
+
+    #[test]
+    fn insert_text_respects_maxlength() {
+        let mut dom = Dom::parse(
+            "<form id=\"f\"><input id=\"t\" name=\"t\" maxlength=\"3\" value=\"ab\"><textarea id=\"a\" name=\"a\" maxlength=\"2\"></textarea><input id=\"n\" name=\"n\" type=\"number\" maxlength=\"1\" value=\"12\"></form>",
+        );
+        let form = dom.get_element_by_id("f").unwrap();
+        let input = dom.get_element_by_id("t").unwrap();
+        let textarea = dom.get_element_by_id("a").unwrap();
+        let number = dom.get_element_by_id("n").unwrap();
+        let events = Rc::new(RefCell::new(Vec::<String>::new()));
+        let before_sink = events.clone();
+        dom.add_event_listener(form, "beforeinput", false, move |event, _| {
+            before_sink.borrow_mut().push(format!(
+                "before:{}",
+                event.data.clone().unwrap_or_default()
+            ));
+        });
+        let input_sink = events.clone();
+        dom.add_event_listener(form, "input", false, move |event, _| {
+            input_sink.borrow_mut().push(format!(
+                "input:{}",
+                event.detail.clone().unwrap_or_default()
+            ));
+        });
+
+        assert!(dom.insert_text(input, "XYZ"));
+        assert_eq!(dom.value(input), Some("abX".to_string()));
+        assert_eq!(dom.selection(input), Some(Selection::caret(3)));
+        assert_eq!(
+            *events.borrow(),
+            vec!["before:X".to_string(), "input:abX".to_string()]
+        );
+        assert!(!dom.insert_text(input, "Y"), "the value is already at maxlength");
+        assert_eq!(events.borrow().len(), 2);
+
+        events.borrow_mut().clear();
+        assert!(dom.set_selection(input, 1, 3));
+        assert!(dom.insert_text(input, "1234"));
+        assert_eq!(dom.value(input), Some("a12".to_string()));
+        assert_eq!(dom.selection(input), Some(Selection::caret(3)));
+        assert_eq!(
+            *events.borrow(),
+            vec!["before:12".to_string(), "input:a12".to_string()]
+        );
+
+        assert!(dom.insert_text(textarea, "hello"));
+        assert_eq!(dom.value(textarea), Some("he".to_string()));
+
+        assert!(dom.insert_text(number, "3"));
+        assert_eq!(dom.value(number), Some("123".to_string()), "maxlength does not apply to number");
+
+        assert!(dom.set_value(input, "longer"));
+        assert!(dom.validity(input).unwrap().too_long);
+        assert_eq!(dom.control_validity(input), Some(false));
     }
 }

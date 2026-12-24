@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-24
 
+- v0.1.7111 - engine: jawn-web A2 maxlength enforcement in text insertion
 - v0.1.7110 - engine: jawn-web CSS media queries, WebAuthn, media elements, WebAudio and canvas shim
 - v0.1.7109 - claim board: persistent agent job whiteboard companion
 - v0.1.7108 - claim board: --exclusive opt-in for whole-doc rewrites

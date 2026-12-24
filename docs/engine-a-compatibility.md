@@ -299,6 +299,8 @@ is green; their builds are comparisons, not the base.
    Space), keeping Space as text input in editable controls.
    **A2 radio group required validation started 2026-12-23:** a required
    radio is valid when any radio in its name/form-owner group is checked.
+   **A2 maxlength enforcement started 2026-12-23:** `insert_text` clamps
+   inserted text to `maxlength` and trims the input event data.
    **Runtime seam landed 2026-12-23:** `src/runtime.rs` defines the
    object-safe `JsRuntime` trait, values/errors/host callbacks and the
    dependency-free `NullRuntime`; `Page::run_scripts` evaluates `<script>`

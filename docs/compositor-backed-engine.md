@@ -1112,6 +1112,13 @@ channel) remain.
   separate groups). Tests: the crate's forms test
   (`required_radio_group_needs_one_checked_radio`) and
   `t/2105-jawn-web-engine.t`.
+- **A2 maxlength enforcement started 2026-12-23:** `insert_text` clamps
+  inserted text to the control's `maxlength` (text-entry input types and
+  textarea; number and programmatic `set_value` are unaffected), trims the
+  `beforeinput`/`input` data to the inserted part, emits no events when the
+  value is already full and leaves the caret after the inserted text. Tests:
+  the crate's forms test (`insert_text_respects_maxlength`) and
+  `t/2105-jawn-web-engine.t`.
 - **A1 protocol screen platform started 2026-12-23:** the generic Manager
   `UiState` stream route (`GET /manager/ui/state`, `WEBSOCKET
   /manager/ui/stream` in `lib/JawnOS/Controller/manager_ui.pm` +
