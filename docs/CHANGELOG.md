@@ -5,6 +5,9 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-24
 
+- v0.1.7132 - engine: jawn-web Content Security Policy
+- engine: jawn-web CORS preflight for cross-origin requests
+- engine: jawn-web trust policy for HSTS, mixed content and secure contexts
 - v0.1.7131 - docs: junderground runbook - rate limit shipped 92dffcc, svc account to jg
 - v0.1.7130 - engine: jawn-web A6 site isolation and permission broker core
 - v0.1.7129 - claim board: Coding agent message delivery and emergency broadcast

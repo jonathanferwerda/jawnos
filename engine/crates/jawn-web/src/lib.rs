@@ -28,6 +28,7 @@ mod bidi;
 mod cache;
 mod cache_storage;
 mod canvas;
+mod csp;
 mod css;
 mod dom;
 mod dom_bindings;
@@ -73,6 +74,7 @@ pub use bidi::{paragraph_direction, visual_runs, Direction, VisualRun};
 pub use cache::{CacheLookup, HttpCache};
 pub use cache_storage::{Cache, CacheStorage, CacheStorageError, JAWNOS_CACHES_SHIM_JS};
 pub use canvas::{Canvas, Canvas2D, CanvasHub, JAWNOS_CANVAS_SHIM_JS};
+pub use csp::ContentSecurityPolicy;
 pub use accessibility::{build_accessibility_tree, AccessibilityNode, Role};
 pub use audio::{AudioContext, AudioError, Waveform, JAWNOS_WEB_AUDIO_SHIM_JS};
 pub use dom_bindings::DOM_SHIM_JS;
@@ -181,6 +183,7 @@ pub use watchdog::{ScriptWatchdog, WatchdogBudget, WatchdogLimits, WatchdogStop}
 pub use trust::{
     is_secure_context, parse_hsts_header, HstsEntry, TrustPolicy, MAX_HSTS_AGE_SECONDS,
     TRUST_SHIM_JS,
+};
 pub use websocket::{
     accept_key, close_payload, connect_tcp, decode_frame, generate_client_key,
     handshake_request, parse_close_code, validate_handshake, Frame, MemoryStream,
@@ -214,6 +217,7 @@ pub struct Page {
     dynamic_assets: dynamic_assets::DynamicAssetState,
     dom_slot: Option<dom_bindings::DomSlot>,
     pub rtc: RtcHub,
+    pub csp: ContentSecurityPolicy,
 }
 
 impl Default for Page {
@@ -240,6 +244,7 @@ impl Default for Page {
             dynamic_assets: dynamic_assets::DynamicAssetState::default(),
             dom_slot: None,
             rtc: RtcHub::new(),
+            csp: ContentSecurityPolicy::new(),
         }
     }
 }
@@ -249,12 +254,15 @@ impl Page {
     pub fn parse(html_text: &str) -> Page {
         let dom = Dom::parse(html_text);
         let stylesheet = StyleSheet::parse(&dom.style_text());
+        let csp = csp_from_meta(&dom);
+        let network = Network::offline();
+        network.set_content_security_policy(csp.clone());
         Page {
             dom,
             stylesheet,
             storage: Storage::new(),
             cookies: CookieJar::new(),
-            network: Network::offline(),
+            network,
             xhr: XhrHub::new(),
             websockets: WebSocketHub::new(),
             downloads: DownloadManager::new(),
@@ -271,7 +279,14 @@ impl Page {
             dynamic_assets: dynamic_assets::DynamicAssetState::default(),
             dom_slot: None,
             rtc: RtcHub::new(),
+            csp,
         }
+    }
+
+    /// Replace the page's Content Security Policy with one header value.
+    pub fn apply_csp_header(&mut self, value: &str) {
+        self.csp = ContentSecurityPolicy::parse(value);
+        self.network.set_content_security_policy(self.csp.clone());
     }
 
     /// A snapshot of the live DOM in the parser tree shape layout consumes.
@@ -346,6 +361,9 @@ impl Page {
     /// Evaluate the page's `<script>` elements in document order through the
     /// runtime seam, draining promise jobs after each script.
     pub fn run_scripts(&self, runtime: &mut dyn JsRuntime) -> Result<(), JsError> {
+        if !self.csp.allows_inline_script() {
+            return Ok(());
+        }
         for script in self.scripts() {
             runtime.eval(&script)?;
             runtime.drain_jobs()?;
@@ -895,6 +913,22 @@ impl SceneCache {
         }
         &self.cached.as_ref().unwrap().3
     }
+}
+
+fn csp_from_meta(dom: &Dom) -> ContentSecurityPolicy {
+    let mut csp = ContentSecurityPolicy::new();
+    for id in dom.elements_by_tag_name("meta") {
+        let is_csp = dom
+            .attr(id, "http-equiv")
+            .map(|value| value.eq_ignore_ascii_case("content-security-policy"))
+            .unwrap_or(false);
+        if is_csp {
+            if let Some(content) = dom.attr(id, "content") {
+                csp.add_header(content);
+            }
+        }
+    }
+    csp
 }
 
 /// Parse and render one HTML string into a CPU frame.

@@ -15,7 +15,6 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::net::HeaderMap;
 use crate::runtime::{JsError, JsRuntime, JsValue};
-use crate::service_worker::is_secure_origin;
 use crate::storage::{parse_origin, Origin};
 
 /// Longest HSTS lifetime accepted, in seconds (two years).
@@ -326,6 +325,20 @@ fn canonical_origin(origin: &Origin) -> Origin {
         host: origin.host.clone(),
         port: origin.port,
     }
+}
+
+fn is_secure_origin(origin: &Origin) -> bool {
+    if origin.scheme == "https" || origin.scheme == "file" {
+        return true;
+    }
+    if origin.scheme != "http" {
+        return false;
+    }
+    let host = origin.host.trim_matches(|ch| ch == '[' || ch == ']');
+    host == "localhost"
+        || host == "127.0.0.1"
+        || host == "::1"
+        || host.ends_with(".localhost")
 }
 
 fn now_seconds() -> u64 {

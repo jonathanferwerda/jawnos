@@ -879,6 +879,16 @@ channel) remain.
   simple requests skip it. Tests: the crate's preflight tests
   (`preflight_runs_for_non_simple_cross_origin_requests`,
   `preflight_refusal_blocks_the_request`) and `t/2105-jawn-web-engine.t`.
+- **A5 Content Security Policy landed 2026-12-23:** `src/csp.rs` adds
+  `ContentSecurityPolicy` (`default-src`/`connect-src`/`script-src`/... parsing,
+  `'none'`/`'self'`/`*`/scheme/host-source matching, multi-policy AND,
+  `allows_inline_script`); `<meta http-equiv="Content-Security-Policy">` sets
+  `Page::csp`, `Network` enforces `connect-src` (`NetError::CspBlocked`) and
+  `Page::run_scripts` blocks inline scripts without `'unsafe-inline'`. Tests:
+  the crate's CSP tests (`parses_csp_directives_and_matches_sources`,
+  `csp_blocks_inline_scripts_unless_unsafe_inline`,
+  `network_blocks_connect_src_violations`,
+  `page_meta_csp_blocks_inline_scripts`) and `t/2105-jawn-web-engine.t`.
 - **A2 DOM + events started 2026-12-23:** `src/dom.rs` turns the parsed tree
   into a live arena DOM (`NodeId` handles, parent/child links,
   `append_child`/`insert_before`/`replace_child`/`remove_child`, attribute

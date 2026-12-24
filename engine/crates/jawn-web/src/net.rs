@@ -19,6 +19,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use crate::cache::{CacheLookup, HttpCache};
+use crate::csp::ContentSecurityPolicy;
 use crate::runtime::{JsError, JsRuntime, JsValue};
 use crate::storage::{parse_origin, CookieJar, Origin};
 use crate::trust::TrustPolicy;
@@ -346,6 +347,7 @@ pub enum NetError {
     UnsupportedScheme(String),
     SameOriginViolation { from: String, to: String },
     CorsBlocked { origin: String, url: String },
+    CspBlocked { directive: String, url: String },
     MixedContent { page: String, target: String },
     PreflightBlocked { origin: String, url: String, reason: String },
     Redirect(String),
@@ -369,6 +371,9 @@ impl fmt::Display for NetError {
             }
             NetError::MixedContent { page, target } => {
                 write!(f, "mixed content blocked: {page} loaded {target} insecurely")
+            }
+            NetError::CspBlocked { directive, url } => {
+                write!(f, "Content Security Policy blocked {directive} for {url}")
             }
             NetError::PreflightBlocked {
                 origin,
@@ -546,6 +551,7 @@ pub struct Network {
     last: Arc<Mutex<Option<HttpResponse>>>,
     cache: HttpCache,
     trust: TrustPolicy,
+    csp: Arc<Mutex<ContentSecurityPolicy>>,
 }
 
 impl Default for Network {
@@ -572,6 +578,7 @@ impl Network {
             last: Arc::new(Mutex::new(None)),
             cache,
             trust: TrustPolicy::new(),
+            csp: Arc::new(Mutex::new(ContentSecurityPolicy::new())),
         }
     }
 
@@ -586,6 +593,21 @@ impl Network {
     /// The transport trust policy (HSTS, mixed content, secure context).
     pub fn trust(&self) -> TrustPolicy {
         self.trust.clone()
+    }
+
+    /// Install the page's Content Security Policy for `connect-src` checks.
+    pub fn set_content_security_policy(&self, csp: ContentSecurityPolicy) {
+        *self
+            .csp
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner()) = csp;
+    }
+
+    pub fn content_security_policy(&self) -> ContentSecurityPolicy {
+        self.csp
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .clone()
     }
 
     #[cfg(feature = "native-tls")]
@@ -668,6 +690,17 @@ impl Network {
                 .ok_or_else(|| NetError::InvalidUrl(url.clone()))?;
             if target_origin.scheme != "http" && target_origin.scheme != "https" {
                 return Err(NetError::UnsupportedScheme(target_origin.scheme.clone()));
+            }
+            if !self
+                .csp
+                .lock()
+                .unwrap_or_else(|poison| poison.into_inner())
+                .allows("connect-src", &page_origin.as_string(), &url)
+            {
+                return Err(NetError::CspBlocked {
+                    directive: "connect-src".to_string(),
+                    url: url.clone(),
+                });
             }
             if self
                 .trust
