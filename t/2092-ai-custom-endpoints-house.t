@@ -364,4 +364,60 @@ my $unreadable = subs::ai_command_code_balance_row({}, 200);
 	is(scalar @$flattened, 0, 'the house rows are not flattened onto the local device class');
 }
 
+# ---- the repair backfill promotes a newer folded row to the house row -------
+{
+	no warnings 'redefine';
+	my (@updated, @inserted);
+	local *subs::warranty_device = sub { 'all' };
+	local *subs::rightNow = sub { return 1_700_000_000_000 };
+	local *subs::random_string_creator = sub { return 'repair-uuid' };
+	local *subs::say_it = sub { return 1 };
+	local *subs::db_query = sub {
+		my ($sql, @args) = @_;
+		if ($sql =~ /^select setting, value, device, server_time from settings/) {
+			return FakeRows->new([
+				{ setting => 'ai_custom_endpoints', value => '[new]', device => 'server', server_time => '2000' },
+				{ setting => 'ai_custom_endpoints', value => '[old]', device => 'computer', server_time => '1000' },
+				{ setting => 'custom_vercel_key', value => 'JS1:new-key', device => 'server', server_time => '1500' },
+				{ setting => 'openai_key', value => 'JS1:openai', device => 'server', server_time => '3000' },
+			]);
+		}
+		if ($sql =~ /^select value, server_time from settings/) {
+			return FakeRows->new([ { value => '[house-old]', server_time => '500' } ]);
+		}
+		push @updated, { sql => $sql, args => [ @args ] } if $sql =~ /^update settings/;
+		return FakeRows->new([]);
+	};
+	local *subs::db_insert = sub { my ($table, $row) = @_; push @inserted, $row; return 1 };
+	my $backfills = subs::backfills();
+	ok(ref $backfills->{'ai_custom_endpoints_house_repair'} eq 'CODE',
+		'the custom endpoint house repair backfill is registered');
+	$backfills->{'ai_custom_endpoints_house_repair'}->();
+	is(scalar @updated, 2, 'the newer per-device endpoint list and key are promoted');
+	is(scalar @inserted, 0, 'existing house rows are updated in place');
+	my ($list) = grep { $_->{'args'}[5] eq 'ai_custom_endpoints' } @updated;
+	my ($key) = grep { $_->{'args'}[5] eq 'custom_vercel_key' } @updated;
+	is($list->{'args'}[0], '[new]', 'the newest endpoint list wins');
+	is($key->{'args'}[0], 'JS1:new-key', 'the newest custom endpoint key wins');
+	ok(!(grep { $_->{'args'}[5] eq 'openai_key' } @updated), 'a built-in provider key is left alone');
+	ok((grep { ($_->{'args'}[6] // '') eq 'all' } @updated), 'the repaired rows land on the all device row');
+	# A house row already newer than every folded row is left as it is.
+	@updated = ();
+	local *subs::db_query = sub {
+		my ($sql, @args) = @_;
+		if ($sql =~ /^select setting, value, device, server_time from settings/) {
+			return FakeRows->new([
+				{ setting => 'ai_custom_endpoints', value => '[folded]', device => 'server', server_time => '1000' },
+			]);
+		}
+		if ($sql =~ /^select value, server_time from settings/) {
+			return FakeRows->new([ { value => '[house-newer]', server_time => '9000' } ]);
+		}
+		push @updated, { sql => $sql, args => [ @args ] } if $sql =~ /^update settings/;
+		return FakeRows->new([]);
+	};
+	$backfills->{'ai_custom_endpoints_house_repair'}->();
+	is(scalar @updated, 0, 'a newer house row is not overwritten by a folded row');
+}
+
 done_testing();

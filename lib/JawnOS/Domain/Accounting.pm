@@ -1336,6 +1336,54 @@ sub purchase_source_uuid_parent {
 			&say_it('backfill ai_custom_endpoints_house_wide: wrote ' . $made . ' house setting(s)');
 			return 1;
 		},
+		'ai_custom_endpoints_house_repair' => sub {
+			# Older peer sync folded the house `all` row for the custom
+			# OpenAI-compatible endpoint list and its keys onto each receiving
+			# machine's device class. The reader asks `all` first, so the stale
+			# house row kept showing even when the newer value was already here
+			# under device `server` or `computer`. Promote the newest per-device
+			# value onto `all` when it is newer than the house row.
+			my $made = 0;
+			my $rows = &db_query(
+				"select setting, value, device, server_time from settings where app = ? and device != ? and value is not null and value != '' "
+				. "and (setting = ? or setting like 'custom_%_key') "
+				. "order by cast(coalesce(server_time, timestamp, 0) as integer) desc, cast(coalesce(timestamp, 0) as integer) desc",
+				'mail', &warranty_device(), 'ai_custom_endpoints'
+			)->hashes || [];
+			my %seen;
+			foreach my $row ( @{$rows} ) {
+				my $setting = $row->{'setting'} // '';
+				next unless &ai_house_setting('mail', $setting);
+				next if $seen{$setting}++;
+				my $house = &db_query(
+					'select value, server_time from settings where app = ? and setting = ? and device = ? order by cast(server_time as integer) desc limit 1',
+					'mail', $setting, &warranty_device()
+				)->hashes->[0];
+				next if $house && (($house->{'server_time'} || 0) + 0) >= (($row->{'server_time'} || 0) + 0);
+				my $now = &rightNow();
+				if ($house) {
+					&db_query(
+						'update settings set value = ?, timestamp = ?, server_time = ?, seed = ? where app = ? and setting = ? and device = ?',
+						$row->{'value'}, $now, $now, 'no', 'mail', $setting, &warranty_device()
+					);
+				}
+				else {
+					&db_insert('settings', {
+						app => 'mail',
+						setting => $setting,
+						value => $row->{'value'},
+						device => &warranty_device(),
+						timestamp => $now,
+						server_time => $now,
+						uuid => &random_string_creator(20),
+						seed => 'no'
+					});
+				}
+				$made++;
+			}
+			&say_it('backfill ai_custom_endpoints_house_repair: repaired ' . $made . ' house setting(s)');
+			return 1;
+		},
 		'audit_cadence_house_wide' => sub {
 			# The audit cadences are one answer for the whole house, but older
 			# builds wrote them onto the machine's device class. The dispatcher is
