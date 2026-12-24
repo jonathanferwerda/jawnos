@@ -277,6 +277,10 @@ is green; their builds are comparisons, not the base.
    `:optional`, `:read-only`, `:read-write`, `:enabled`, `:in-range` and
    `:out-of-range` resolve through `SelectorTarget` in the parsed tree and the
    live DOM.
+   **A2 click_at mouse dispatch started 2026-12-23:** `Dom::click_at` dispatches
+   `click` with `client_x`/`client_y`, `button` and a buttons bitmask,
+   forwards the pointer fields through label activation and applies the same
+   default actions and `preventDefault` handling as `click`.
    **Runtime seam landed 2026-12-23:** `src/runtime.rs` defines the
    object-safe `JsRuntime` trait, values/errors/host callbacks and the
    dependency-free `NullRuntime`; `Page::run_scripts` evaluates `<script>`

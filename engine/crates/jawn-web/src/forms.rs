@@ -1466,7 +1466,34 @@ impl Dom {
     /// prevented: toggle a checkbox/radio, activate a label, submit or reset
     /// its form.
     pub fn click(&mut self, node: NodeId) -> Event {
-        let event = self.dispatch_event(node, Event::new("click"));
+        self.click_event(node, Event::new("click"))
+    }
+
+    /// Dispatch `click` at viewport coordinates `(client_x, client_y)` with
+    /// `button`, then apply the same default action as [`Dom::click`].
+    pub fn click_at(
+        &mut self,
+        node: NodeId,
+        client_x: i32,
+        client_y: i32,
+        button: i16,
+    ) -> Event {
+        let buttons = if button >= 0 {
+            1u16 << button.min(15)
+        } else {
+            0
+        };
+        self.click_event(
+            node,
+            Event::new("click")
+                .with_client(client_x, client_y)
+                .with_button(button)
+                .with_buttons(buttons),
+        )
+    }
+
+    fn click_event(&mut self, node: NodeId, event: Event) -> Event {
+        let event = self.dispatch_event(node, event);
         if event.default_prevented || self.is_disabled(node) {
             return event;
         }
@@ -1475,7 +1502,11 @@ impl Dom {
             "label" => {
                 if let Some(control) = self.label_control(node) {
                     if !self.is_disabled(control) {
-                        self.click(control);
+                        let forwarded = Event::new("click")
+                            .with_client(event.client_x, event.client_y)
+                            .with_button(event.button)
+                            .with_buttons(event.buttons);
+                        self.click_event(control, forwarded);
                     }
                 }
             }
@@ -3334,5 +3365,65 @@ mod tests {
         assert!(!dom.matches(button, ":enabled"));
         assert!(!dom.matches(button, ":read-write"));
         assert!(dom.matches(button, ":read-only"));
+    }
+
+    #[test]
+    fn click_at_carries_coordinates_and_applies_defaults() {
+        let mut dom = Dom::parse(
+            "<form id=\"f\"><label id=\"l\" for=\"c\">L</label><input id=\"c\" type=\"checkbox\"><button id=\"go\" type=\"submit\">Go</button></form>",
+        );
+        let form = dom.get_element_by_id("f").unwrap();
+        let label = dom.get_element_by_id("l").unwrap();
+        let checkbox = dom.get_element_by_id("c").unwrap();
+        let go = dom.get_element_by_id("go").unwrap();
+        let clicks = Rc::new(RefCell::new(Vec::<String>::new()));
+        let sink = clicks.clone();
+        dom.add_event_listener(form, "click", false, move |event, _| {
+            sink.borrow_mut().push(format!(
+                "{:?}:{},{}:{}:{}",
+                event.target, event.client_x, event.client_y, event.button, event.buttons
+            ));
+        });
+
+        let event = dom.click_at(checkbox, 12, 34, 0);
+        assert_eq!((event.client_x, event.client_y), (12, 34));
+        assert_eq!((event.button, event.buttons), (0, 1));
+        assert!(dom.checked(checkbox));
+        assert_eq!(
+            *clicks.borrow(),
+            vec![format!("Some({checkbox}):12,34:0:1")]
+        );
+
+        clicks.borrow_mut().clear();
+        dom.click_at(label, 5, 6, 2);
+        assert!(!dom.checked(checkbox), "label activation toggles the checkbox");
+        assert_eq!(
+            *clicks.borrow(),
+            vec![
+                format!("Some({label}):5,6:2:4"),
+                format!("Some({checkbox}):5,6:2:4"),
+            ],
+            "label activation forwards the pointer fields"
+        );
+
+        let blocked = Rc::new(RefCell::new(false));
+        let flag = blocked.clone();
+        dom.add_event_listener(checkbox, "click", false, move |event, _| {
+            if event.button == 1 {
+                *flag.borrow_mut() = true;
+                event.prevent_default();
+            }
+        });
+        dom.click_at(checkbox, 0, 0, 1);
+        assert!(*blocked.borrow());
+        assert!(!dom.checked(checkbox), "preventDefault keeps the checkbox unchecked");
+
+        let submitted = Rc::new(RefCell::new(0usize));
+        let submit_sink = submitted.clone();
+        dom.add_event_listener(form, "submit", false, move |_, _| {
+            *submit_sink.borrow_mut() += 1;
+        });
+        dom.click_at(go, 3, 4, 0);
+        assert_eq!(*submitted.borrow(), 1);
     }
 }

@@ -1047,6 +1047,13 @@ channel) remain.
   crate's css/forms tests (`parses_and_matches_form_state_pseudo_classes`,
   `form_state_pseudo_classes_follow_live_dom`) and
   `t/2105-jawn-web-engine.t`.
+- **A2 click_at mouse dispatch started 2026-12-23:** `Dom::click_at`
+  dispatches `click` with `client_x`/`client_y`, `button` and a buttons
+  bitmask, forwards the pointer fields through label activation and applies
+  the same default actions and `preventDefault` handling as `click`. Tests:
+  the crate's forms test
+  (`click_at_carries_coordinates_and_applies_defaults`) and
+  `t/2105-jawn-web-engine.t`.
 - **A1 protocol screen platform started 2026-12-23:** the generic Manager
   `UiState` stream route (`GET /manager/ui/state`, `WEBSOCKET
   /manager/ui/stream` in `lib/JawnOS/Controller/manager_ui.pm` +
