@@ -314,14 +314,38 @@ impl Dom {
         self.tag(node).map_or(false, is_form_control_tag)
     }
 
-    /// True when the control is disabled directly or inside a disabled `<fieldset>`.
+    /// True when the control is disabled directly, inside a disabled
+    /// `<fieldset>` (except its first `<legend>` child's subtree), or an
+    /// `<option>` inside a disabled `<optgroup>`.
     pub fn is_disabled(&self, node: NodeId) -> bool {
         if self.has_attr(node, "disabled") {
             return true;
         }
-        self.ancestors(node).into_iter().any(|ancestor| {
-            self.tag(ancestor) == Some("fieldset") && self.has_attr(ancestor, "disabled")
-        })
+        if self.tag(node) == Some("option")
+            && self.ancestors(node).into_iter().any(|ancestor| {
+                self.tag(ancestor) == Some("optgroup") && self.has_attr(ancestor, "disabled")
+            })
+        {
+            return true;
+        }
+        for ancestor in self.ancestors(node) {
+            if self.tag(ancestor) == Some("fieldset") && self.has_attr(ancestor, "disabled") {
+                if let Some(legend) = self.first_legend(ancestor) {
+                    if self.contains(legend, node) {
+                        continue;
+                    }
+                }
+                return true;
+            }
+        }
+        false
+    }
+
+    fn first_legend(&self, fieldset: NodeId) -> Option<NodeId> {
+        self.children(fieldset)
+            .iter()
+            .copied()
+            .find(|&child| self.tag(child) == Some("legend"))
     }
 
     /// The `type` of an input (default `text`), lower-cased.
@@ -395,7 +419,7 @@ impl Dom {
             }
         }
         if !multiple && out.is_empty() {
-            if let Some(&first) = options.first() {
+            if let Some(&first) = options.iter().find(|&&option| !self.is_disabled(option)) {
                 out.push(self.option_value(first));
             }
         }
@@ -414,6 +438,9 @@ impl Dom {
         let state = self.form_state.entry(select).or_default();
         if multiple {
             state.values = Some(wanted);
+            state.value = None;
+        } else if wanted.is_empty() {
+            state.values = Some(Vec::new());
             state.value = None;
         } else {
             state.value = wanted.into_iter().next();
@@ -471,6 +498,38 @@ impl Dom {
             .into_iter()
             .filter(|&node| self.tag(node) == Some("option"))
             .collect()
+    }
+
+    /// The index (in `select_options`) of the first selected option.
+    pub fn selected_index(&self, select: NodeId) -> Option<usize> {
+        if self.tag(select) != Some("select") {
+            return None;
+        }
+        let selected = self.selected_values(select).into_iter().next()?;
+        self.select_options(select)
+            .into_iter()
+            .position(|option| self.option_value(option) == selected)
+    }
+
+    /// Select a single select's option by its index in `select_options`;
+    /// `None` clears the selection. Disabled and out-of-range options are refused.
+    pub fn set_selected_index(&mut self, select: NodeId, index: Option<usize>) -> bool {
+        if self.tag(select) != Some("select") || self.is_multiple_select(select) {
+            return false;
+        }
+        match index {
+            None => self.set_selected_values(select, &[]),
+            Some(index) => {
+                let Some(&option) = self.select_options(select).get(index) else {
+                    return false;
+                };
+                if self.is_disabled(option) {
+                    return false;
+                }
+                let value = self.option_value(option);
+                self.set_selected_values(select, &[value.as_str()])
+            }
+        }
     }
 
     /// Set a control's edited value; markup attributes stay untouched.
@@ -2971,5 +3030,59 @@ mod tests {
         assert!(empty.is_empty());
         empty.append("k", "a b");
         assert_eq!(empty.to_urlencoded(), "k=a+b");
+    }
+
+    #[test]
+    fn fieldset_legend_stays_enabled_and_optgroups_disable_options() {
+        let mut dom = Dom::parse(
+            "<form id=\"f\">\
+               <fieldset disabled><legend><input id=\"l1\" name=\"l1\"></legend><input id=\"in\" name=\"in\"></fieldset>\
+               <fieldset disabled><input id=\"before\" name=\"before\"><legend><input id=\"l2\" name=\"l2\"></legend></fieldset>\
+               <select id=\"s\" name=\"s\"><optgroup disabled><option id=\"o1\" value=\"1\">One</option></optgroup><option id=\"o2\" value=\"2\">Two</option></select>\
+               <select id=\"dead\" name=\"dead\"><optgroup disabled><option value=\"x\">X</option></optgroup></select>\
+             </form>",
+        );
+        let form = dom.get_element_by_id("f").unwrap();
+        let l1 = dom.get_element_by_id("l1").unwrap();
+        let inside = dom.get_element_by_id("in").unwrap();
+        let before = dom.get_element_by_id("before").unwrap();
+        let l2 = dom.get_element_by_id("l2").unwrap();
+        let select = dom.get_element_by_id("s").unwrap();
+        let o1 = dom.get_element_by_id("o1").unwrap();
+        let o2 = dom.get_element_by_id("o2").unwrap();
+        let dead = dom.get_element_by_id("dead").unwrap();
+
+        assert!(!dom.is_disabled(l1), "the first legend's input stays enabled");
+        assert!(dom.is_focusable(l1));
+        assert!(dom.is_disabled(inside));
+        assert!(!dom.is_focusable(inside));
+        assert!(dom.is_disabled(before), "content before the legend is disabled");
+        assert!(!dom.is_disabled(l2), "the first legend is found after siblings");
+        assert!(dom.is_disabled(o1), "a disabled optgroup disables its options");
+        assert!(!dom.is_disabled(o2));
+
+        assert_eq!(dom.selected_values(select), vec!["2".to_string()]);
+        assert_eq!(dom.selected_index(select), Some(1));
+        assert!(!dom.set_selected_index(select, Some(0)), "disabled option");
+        assert!(!dom.set_selected_index(select, Some(1)), "already selected");
+        assert!(dom.set_selected_index(select, None));
+        assert!(dom.selected_values(select).is_empty());
+        assert_eq!(dom.selected_index(select), None);
+        assert_eq!(dom.value(select), None);
+        assert!(!dom.form_data(form).iter().any(|(name, _)| name == "s"));
+        assert!(dom.set_selected_index(select, Some(1)));
+        assert_eq!(dom.selected_values(select), vec!["2".to_string()]);
+        assert_eq!(dom.selected_index(select), Some(1));
+        assert!(!dom.set_selected_index(select, Some(9)), "out of range");
+
+        assert!(dom.selected_values(dead).is_empty());
+        assert_eq!(dom.selected_index(dead), None);
+        assert_eq!(dom.value(dead), None);
+
+        let data = dom.form_data(form);
+        assert!(data.contains(&("l1".to_string(), String::new())));
+        assert!(data.contains(&("l2".to_string(), String::new())));
+        assert!(!data.iter().any(|(name, _)| name == "in" || name == "before"));
+        assert!(data.contains(&("s".to_string(), "2".to_string())));
     }
 }

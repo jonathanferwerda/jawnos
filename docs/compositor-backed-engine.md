@@ -967,6 +967,15 @@ channel) remain.
   successful controls, optionally with the submitter's pair). Tests: the
   crate's forms test (`form_data_object_supports_listed_mutations_and_encoding`)
   and `t/2105-jawn-web-engine.t`.
+- **A2 disabled legend, optgroup and select index started 2026-12-23:**
+  `Dom::is_disabled` exempts the first `<legend>` child of a disabled
+  `<fieldset>` and honours disabled `<optgroup>`s; `selected_values` skips
+  disabled options for a single select's implicit default;
+  `selected_index`/`set_selected_index` select or clear a single select
+  (refusing disabled and out-of-range options) and `set_selected_values` with
+  an empty list clears a single select. Tests: the crate's forms test
+  (`fieldset_legend_stays_enabled_and_optgroups_disable_options`) and
+  `t/2105-jawn-web-engine.t`.
 - **A1 protocol screen platform started 2026-12-23:** the generic Manager
   `UiState` stream route (`GET /manager/ui/state`, `WEBSOCKET
   /manager/ui/stream` in `lib/JawnOS/Controller/manager_ui.pm` +

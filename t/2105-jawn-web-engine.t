@@ -312,6 +312,8 @@ like($doc, qr/A2 input event payloads started 2026-12-23/,
 	'and the input event payload slice');
 like($doc, qr/A2 FormData object started 2026-12-23/,
 	'and the FormData object slice');
+like($doc, qr/A2 disabled legend, optgroup and select index started 2026-12-23/,
+	'and the disabled legend/optgroup/select index slice');
 like($doc, qr/A5 origin storage landed 2026-12-23/,
 	'and records the origin storage slice');
 like($doc, qr/A5 fetch core landed 2026-12-23/,
@@ -439,6 +441,9 @@ like(read_file("$root/docs/engine-a-compatibility.md"),
 	qr/A2 FormData object started 2026-12-23/,
 	'and its FormData object slice');
 like(read_file("$root/docs/engine-a-compatibility.md"),
+	qr/A2 disabled legend, optgroup and select index started 2026-12-23/,
+	'and its disabled legend/optgroup/select index slice');
+like(read_file("$root/docs/engine-a-compatibility.md"),
 	qr/A5 origin storage landed 2026-12-23/,
 	'and records the origin storage slice');
 like(read_file("$root/docs/engine-a-compatibility.md"),
@@ -477,7 +482,7 @@ if (!length $cargo) {
 }
 
 SKIP: {
-	skip 'no cargo toolchain on this machine', 70 unless length $cargo;
+	skip 'no cargo toolchain on this machine', 71 unless length $cargo;
 
 	my $target = tempdir(CLEANUP => 1);
 	local $ENV{'CARGO_TARGET_DIR'} = $target;
@@ -572,6 +577,8 @@ SKIP: {
 		'the inputType/data payload test ran');
 	like($out, qr/form_data_object_supports_listed_mutations_and_encoding/,
 		'the FormData object test ran');
+	like($out, qr/fieldset_legend_stays_enabled_and_optgroups_disable_options/,
+		'the legend/optgroup/select index test ran');
 	like($out, qr/storage_and_cookie_host_functions_cross_the_runtime_seam/,
 		'the origin storage tests ran');
 	like($out, qr/profile_persists_cookies_and_local_storage_and_drops_session_state/,
