@@ -158,6 +158,11 @@ fn control_label(element: &Element) -> Option<String> {
             })
         }
         "select" => select_label(element),
+        "img" => element
+            .attr("alt")
+            .map(str::trim)
+            .filter(|alt| !alt.is_empty())
+            .map(str::to_string),
         _ => None,
     }
 }
@@ -2658,6 +2663,51 @@ mod tests {
         let scene = render_scene(&document, &sheet, 40, 40);
         let texts = scene_text_nodes(&scene);
         assert!(texts[0].0.y >= 12, "text clears the float: {:?}", texts[0].0);
+    }
+
+    #[test]
+    fn replaced_elements_paint_boxes_from_attributes_and_alt_text() {
+        let document = parse("<img width=\"20\" height=\"10\" alt=\"Logo\">");
+        let sheet = StyleSheet::parse("img { background: #ff0000; }");
+        let scene = render_scene(&document, &sheet, 40, 30);
+        let texts = scene_text_nodes(&scene);
+        assert_eq!(texts.len(), 1);
+        assert_eq!(texts[0].1, "Logo");
+        let frame = render_frame(&document, &sheet, 40, 30);
+        assert_eq!(frame.pixel(0, 0), Color::BLACK, "alt text paints over the box");
+        assert_eq!(frame.pixel(19, 9), Color::rgba(255, 0, 0, 255));
+        assert_eq!(frame.pixel(20, 0), Color::WHITE);
+        assert_eq!(frame.pixel(0, 10), Color::WHITE);
+
+        // CSS width wins over the width attribute.
+        let document = parse("<img id=\"x\" width=\"20\" height=\"10\">");
+        let sheet = StyleSheet::parse("#x { background: #00ff00; width: 8px; }");
+        let frame = render_frame(&document, &sheet, 40, 30);
+        assert_eq!(frame.pixel(7, 0), Color::rgba(0, 255, 0, 255));
+        assert_eq!(frame.pixel(8, 0), Color::WHITE);
+    }
+
+    #[test]
+    fn replaced_default_sizes_and_canvas_iframe_boxes() {
+        let document = parse("<img>");
+        let sheet = StyleSheet::parse("img { background: #ff0000; }");
+        let frame = render_frame(&document, &sheet, 40, 30);
+        assert_eq!(frame.pixel(0, 0), Color::rgba(255, 0, 0, 255));
+        assert_eq!(frame.pixel(15, 15), Color::rgba(255, 0, 0, 255));
+        assert_eq!(frame.pixel(16, 0), Color::WHITE);
+
+        let document = parse(
+            "<canvas width=\"30\" height=\"12\"></canvas><iframe width=\"20\" height=\"8\"></iframe>",
+        );
+        let sheet = StyleSheet::parse(
+            "canvas { background: #00ff00; } iframe { background: #0000ff; }",
+        );
+        let frame = render_frame(&document, &sheet, 60, 30);
+        assert_eq!(frame.pixel(0, 0), Color::rgba(0, 255, 0, 255));
+        assert_eq!(frame.pixel(29, 11), Color::rgba(0, 255, 0, 255));
+        assert_eq!(frame.pixel(30, 0), Color::rgba(0, 0, 255, 255));
+        assert_eq!(frame.pixel(49, 7), Color::rgba(0, 0, 255, 255));
+        assert_eq!(frame.pixel(30, 8), Color::WHITE);
     }
 
     #[test]

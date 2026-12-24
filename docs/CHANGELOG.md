@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-24
 
+- v0.1.7006 - engine: jawn-web replaced elements
 - v0.1.7005 - engine: jawn-web text punctuation and currency glyphs
 - v0.1.7004 - engine: jawn-web A2 validity state and invalid events
 - v0.1.7003 - engine: jawn-web text bidi paragraph direction and visual runs

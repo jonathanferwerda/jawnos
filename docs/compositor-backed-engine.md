@@ -1059,10 +1059,20 @@ channel) remain.
   (`xhr_async_timeout_fires_timeout_and_loadend_before_connect`,
   `xhr_async_timeout_stops_streaming_and_fires_timeout`,
   `xhr_host_functions_cross_the_runtime_seam`) and `t/2105-jawn-web-engine.t`.
+- **A3 replaced elements landed 2026-12-23:** `src/style.rs` gives `img`,
+  `canvas`, `video`, `iframe`, `embed`, `object` and `svg` inline-block UA
+  boxes sized from the presentational `width`/`height` attributes (CSS rules
+  override them) with defaults of 16×16 for `img` and 300×150 for the other
+  replaced tags plus a neutral placeholder fill; `src/layout.rs` paints `img`
+  `alt` text in the box. Tests: the crate's replaced-element tests
+  (`replaced_elements_get_ua_boxes_and_attribute_dimensions`,
+  `replaced_elements_paint_boxes_from_attributes_and_alt_text`,
+  `replaced_default_sizes_and_canvas_iframe_boxes`) and
+  `t/2105-jawn-web-engine.t`.
 - Next slices: finishing the protocol screen platform (remaining app ports), hardening the SpiderMonkey
   backend (V8 optional; `jawnjs` is the long-term own runtime), CSS
   breadth,
-  images/replaced elements, form control layout/focus/IME,
+  form control layout/focus/IME,
   WebSocket host transports/cookies, IndexedDB, media/canvas/WebAudio,
   RTC/capture, WebAuthn, downloads, accessibility and the Android host/bridges.
 - Keep the reference engines (Servo, WPE WebKit, WebKitGTK, Qt WebEngine,

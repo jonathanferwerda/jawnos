@@ -360,6 +360,7 @@ pub fn compute_style(
 ) -> ComputedStyle {
     let mut style = ComputedStyle::for_tag(&element.tag, parent);
     apply_form_control_ua(element, &mut style);
+    apply_replaced_ua(element, &mut style);
     let mut matched: Vec<(u32, usize, &Declaration)> = Vec::new();
     for (order, rule) in sheet.rules.iter().enumerate() {
         let mut specificity: Option<u32> = None;
@@ -385,6 +386,38 @@ pub fn compute_style(
         }
     }
     style
+}
+
+fn apply_replaced_ua(element: &Element, style: &mut ComputedStyle) {
+    let (default_width, default_height) = match element.tag.as_str() {
+        "img" => (16, 16),
+        "canvas" | "video" | "iframe" | "embed" | "object" | "svg" => (300, 150),
+        _ => return,
+    };
+    style.display = Display::InlineBlock;
+    if style.width.is_none() {
+        style.width = Some(Length::Px(
+            attr_dimension(element, "width").unwrap_or(default_width),
+        ));
+    }
+    if style.height.is_none() {
+        style.height = Some(attr_dimension(element, "height").unwrap_or(default_height));
+    }
+    if style.background.is_none() {
+        style.background = Some(Color::rgba(224, 224, 224, 255));
+    }
+}
+
+/// A presentational `width`/`height` attribute as a positive pixel length.
+fn attr_dimension(element: &Element, name: &str) -> Option<i32> {
+    let value = element.attr(name)?.trim();
+    let digits = value.strip_suffix("px").unwrap_or(value).trim();
+    let number: i32 = digits.parse().ok()?;
+    if number > 0 {
+        Some(number)
+    } else {
+        None
+    }
 }
 
 fn apply_form_control_ua(element: &Element, style: &mut ComputedStyle) {
@@ -1274,6 +1307,38 @@ mod tests {
         );
         assert_eq!(overridden.display, Display::Inline);
         assert_eq!(overridden.background, Some(Color::rgba(255, 0, 0, 255)));
+    }
+
+    #[test]
+    fn replaced_elements_get_ua_boxes_and_attribute_dimensions() {
+        let sheet = StyleSheet::parse("#css { width: 8px; height: 4px; } ");
+        let img = el("img", &[("width", "20"), ("height", "10")]);
+        let style = compute_style(&img, &[], &ComputedStyle::initial(), &style_sheet_empty());
+        assert_eq!(style.display, Display::InlineBlock);
+        assert_eq!(style.width, Some(Length::Px(20)));
+        assert_eq!(style.height, Some(10));
+        assert!(style.background.is_some());
+
+        // CSS rules override the presentational attributes.
+        let overridden = el("img", &[("id", "css"), ("width", "20")]);
+        let style = compute_style(&overridden, &[], &ComputedStyle::initial(), &sheet);
+        assert_eq!(style.width, Some(Length::Px(8)));
+        assert_eq!(style.height, Some(4));
+
+        let default = el("img", &[]);
+        let style = compute_style(&default, &[], &ComputedStyle::initial(), &style_sheet_empty());
+        assert_eq!(style.width, Some(Length::Px(16)));
+        assert_eq!(style.height, Some(16));
+
+        let canvas = el("canvas", &[]);
+        let style = compute_style(&canvas, &[], &ComputedStyle::initial(), &style_sheet_empty());
+        assert_eq!(style.display, Display::InlineBlock);
+        assert_eq!(style.width, Some(Length::Px(300)));
+        assert_eq!(style.height, Some(150));
+    }
+
+    fn style_sheet_empty() -> StyleSheet {
+        StyleSheet::default()
     }
 
     #[test]

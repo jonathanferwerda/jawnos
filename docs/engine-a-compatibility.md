@@ -299,6 +299,10 @@ is green; their builds are comparisons, not the base.
    **A5 XHR timeout and withCredentials landed 2026-12-23:** `src/xhr.rs` adds
    async `timeout` (fired before connect or mid-stream via `send_async_at`/
    `pump_at`) and `withCredentials` mapped to `Credentials::Include`.
+   **A3 replaced elements landed 2026-12-23:** `img`/`canvas`/`video`/
+   `iframe`/`embed`/`object`/`svg` get inline-block boxes from their
+   `width`/`height` attributes (CSS overrides) with placeholder fills and
+   `img` `alt` text.
 2. **Next own slices.** House UI protocol screens for the Manager's own apps
    (**started 2026-12-23:** the generic Manager `UiState` stream route and line
    transport landed with Clock as the first protocol screen, the
@@ -310,7 +314,7 @@ is green; their builds are comparisons, not the base.
    hardening the SpiderMonkey backend (V8 optional;
    `jawnjs` long-term, locked 2026-12-23); CSS
    breadth,
-   images/replaced elements; form control layout/focus/IME; WebSocket host transports/cookies;
+   form control layout/focus/IME; WebSocket host transports/cookies;
    IndexedDB; media/canvas/WebAudio; RTC/capture; WebAuthn/downloads;
    accessibility; Android host and bridges.
 3. **Reference oracle builds.** Keep a Servo/WPE WebKit/WebKitGTK/Qt WebEngine/

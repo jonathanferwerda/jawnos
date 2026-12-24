@@ -533,5 +533,16 @@ like($doc, qr/A3 grid layout landed 2026-12-23/,
 like(read_file("$root/docs/engine-a-compatibility.md"),
 	qr/Grid layout landed 2026-12-23/,
 	'and records the grid slice');
+like(read_file("$crate/src/style.rs"), qr/fn apply_replaced_ua/,
+	'replaced elements get UA boxes from their attributes');
+like(read_file("$crate/src/layout.rs"),
+	qr/fn replaced_elements_paint_boxes_from_attributes_and_alt_text/,
+	'and paint their boxes and alt text');
+like(read_file("$root/docs/compositor-backed-engine.md"),
+	qr/A3 replaced elements landed 2026-12-23/,
+	'and records the replaced-elements slice');
+like(read_file("$root/docs/engine-a-compatibility.md"),
+	qr/A3 replaced elements landed 2026-12-23/,
+	'and the acceptance plan records it');
 
 done_testing();
