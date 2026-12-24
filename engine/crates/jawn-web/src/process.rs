@@ -17,6 +17,10 @@ use crate::storage::origin_of;
 /// Command-line flag that switches `jawn-web` into content-process mode.
 pub const CONTENT_PROCESS_FLAG: &str = "--content-process";
 
+/// Hard caps on a sandbox profile's allowlists.
+pub const MAX_SANDBOX_ROOTS: usize = 64;
+pub const MAX_SANDBOX_DEVICES: usize = 32;
+
 /// The unit of process isolation: an origin (scheme/host/port) in a profile.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct SiteKey {
@@ -90,6 +94,100 @@ impl SandboxProfile {
     pub fn allows_device(&self, device: &str) -> bool {
         self.devices.iter().any(|allowed| allowed == device)
     }
+
+    /// Whether an absolute path stays inside one of the sandbox's read roots.
+    pub fn allows_read_path(&self, path: &str) -> bool {
+        let Some(path) = normalize_sandbox_path(path) else {
+            return false;
+        };
+        self.filesystem_read_roots
+            .iter()
+            .any(|root| path_within_root(&path, root))
+    }
+
+    /// Whether an absolute path stays inside one of the sandbox's write roots.
+    pub fn allows_write_path(&self, path: &str) -> bool {
+        let Some(path) = normalize_sandbox_path(path) else {
+            return false;
+        };
+        self.filesystem_write_roots
+            .iter()
+            .any(|root| path_within_root(&path, root))
+    }
+
+    /// Check that the profile names itself and that every root/device is
+    /// usable by the launch specification.
+    pub fn validate(&self) -> Result<(), ProcessError> {
+        if self.name.trim().is_empty() {
+            return Err(ProcessError::InvalidSandbox(
+                "sandbox name is empty".to_string(),
+            ));
+        }
+        if self.filesystem_read_roots.len() + self.filesystem_write_roots.len() > MAX_SANDBOX_ROOTS {
+            return Err(ProcessError::InvalidSandbox(format!(
+                "sandbox has more than {MAX_SANDBOX_ROOTS} filesystem roots"
+            )));
+        }
+        for root in self
+            .filesystem_read_roots
+            .iter()
+            .chain(self.filesystem_write_roots.iter())
+        {
+            if normalize_sandbox_path(root).is_none() {
+                return Err(ProcessError::InvalidSandbox(format!(
+                    "sandbox root {root:?} is not a normalized absolute path"
+                )));
+            }
+        }
+        if self.devices.len() > MAX_SANDBOX_DEVICES {
+            return Err(ProcessError::InvalidSandbox(format!(
+                "sandbox has more than {MAX_SANDBOX_DEVICES} devices"
+            )));
+        }
+        for device in &self.devices {
+            if device.trim().is_empty() || device.contains('\0') {
+                return Err(ProcessError::InvalidSandbox(
+                    "sandbox device name is empty or has a NUL".to_string(),
+                ));
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Normalize a lexical absolute sandbox path, resolving `.` and `..` without
+/// touching the filesystem. Non-absolute paths, NUL bytes and `..` above `/`
+/// are refused.
+fn normalize_sandbox_path(path: &str) -> Option<String> {
+    if path.is_empty() || path.contains('\0') || !path.starts_with('/') {
+        return None;
+    }
+    let mut parts: Vec<&str> = Vec::new();
+    for part in path.split('/') {
+        match part {
+            "" | "." => {}
+            ".." => {
+                parts.pop()?;
+            }
+            other => parts.push(other),
+        }
+    }
+    if parts.is_empty() {
+        Some("/".to_string())
+    } else {
+        Some(format!("/{}", parts.join("/")))
+    }
+}
+
+fn path_within_root(path: &str, root: &str) -> bool {
+    let Some(root) = normalize_sandbox_path(root) else {
+        return false;
+    };
+    if root == "/" {
+        return path.starts_with('/');
+    }
+    path == root
+        || (path.starts_with(&root) && path.as_bytes().get(root.len()) == Some(&b'/'))
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -133,6 +231,13 @@ pub enum ProcessError {
         retry_at_ms: u64,
     },
     InvalidUrl(String),
+    InvalidSandbox(String),
+    UnroutedWindow { window_id: u64 },
+    WindowOwnership {
+        window_id: u64,
+        sender: ProcessId,
+        owner: ProcessId,
+    },
 }
 
 impl fmt::Display for ProcessError {
@@ -169,6 +274,21 @@ impl fmt::Display for ProcessError {
                 process.0
             ),
             ProcessError::InvalidUrl(url) => write!(f, "page URL has no isolation origin: {url}"),
+            ProcessError::InvalidSandbox(message) => {
+                write!(f, "invalid sandbox profile: {message}")
+            }
+            ProcessError::UnroutedWindow { window_id } => {
+                write!(f, "window {window_id} is not routed to a content process")
+            }
+            ProcessError::WindowOwnership {
+                window_id,
+                sender,
+                owner,
+            } => write!(
+                f,
+                "process {} sent a message for window {window_id}, owned by process {}",
+                sender.0, owner.0
+            ),
         }
     }
 }
@@ -288,6 +408,32 @@ impl ProcessTable {
             .filter(|(_, process)| **process == id)
             .map(|(window_id, _)| *window_id)
             .collect()
+    }
+
+    /// Check that an inbound IPC message from `sender` only names a window
+    /// routed to that process. Process-scoped messages are always allowed.
+    pub fn check_ipc_sender(
+        &self,
+        sender: ProcessId,
+        message: &crate::ipc::IpcMessage,
+    ) -> Result<(), ProcessError> {
+        if !self.specs.contains_key(&sender) {
+            return Err(ProcessError::UnknownProcess(sender));
+        }
+        let Some(window_id) = message.window_id() else {
+            return Ok(());
+        };
+        let Some(owner) = self.views.get(&window_id).copied() else {
+            return Err(ProcessError::UnroutedWindow { window_id });
+        };
+        if owner != sender {
+            return Err(ProcessError::WindowOwnership {
+                window_id,
+                sender,
+                owner,
+            });
+        }
+        Ok(())
     }
 
     /// The existing process for a site under this policy, without creating one.
@@ -436,6 +582,8 @@ struct SupervisorEntry {
     crashes: usize,
     last_crash_ms: Option<u64>,
     next_restart_ms: Option<u64>,
+    last_crash_reason: Option<String>,
+    running_since_ms: Option<u64>,
 }
 
 impl SupervisorEntry {
@@ -445,6 +593,8 @@ impl SupervisorEntry {
             crashes: 0,
             last_crash_ms: None,
             next_restart_ms: None,
+            last_crash_reason: None,
+            running_since_ms: None,
         }
     }
 }
@@ -457,6 +607,7 @@ pub struct ProcessSupervisor {
     pub max_restarts: usize,
     base_backoff_ms: u64,
     max_backoff_ms: u64,
+    stable_after_ms: u64,
     states: BTreeMap<ProcessId, SupervisorEntry>,
 }
 
@@ -482,8 +633,20 @@ impl ProcessSupervisor {
             max_restarts,
             base_backoff_ms,
             max_backoff_ms: max_backoff_ms.max(base_backoff_ms),
+            stable_after_ms: 0,
             states: BTreeMap::new(),
         }
+    }
+
+    /// Set how long a running process must stay up before its crash count and
+    /// backoff reset (0 disables the reset).
+    pub fn with_stability(mut self, stable_after_ms: u64) -> ProcessSupervisor {
+        self.stable_after_ms = stable_after_ms;
+        self
+    }
+
+    pub fn set_stable_after_ms(&mut self, stable_after_ms: u64) {
+        self.stable_after_ms = stable_after_ms;
     }
 
     fn backoff_delay_ms(&self, crashes: usize) -> u64 {
@@ -510,6 +673,19 @@ impl ProcessSupervisor {
             .ok_or(ProcessError::UnknownProcess(id))?;
         entry.state = ProcessState::Running;
         entry.next_restart_ms = None;
+        entry.running_since_ms = None;
+        Ok(())
+    }
+
+    /// Mark a process running at `now_ms`, starting its stability window.
+    pub fn mark_running_at(&mut self, id: ProcessId, now_ms: u64) -> Result<(), ProcessError> {
+        let entry = self
+            .states
+            .get_mut(&id)
+            .ok_or(ProcessError::UnknownProcess(id))?;
+        entry.state = ProcessState::Running;
+        entry.next_restart_ms = None;
+        entry.running_since_ms = Some(now_ms);
         Ok(())
     }
 
@@ -523,6 +699,17 @@ impl ProcessSupervisor {
     /// a restart is still allowed, or `None` once the budget is spent (the
     /// process becomes terminated).
     pub fn mark_crashed_at(&mut self, id: ProcessId, now_ms: u64) -> Option<u64> {
+        self.mark_crashed_at_with_reason(id, now_ms, "")
+    }
+
+    /// Record a crash at `now_ms` with a host-readable reason (stored for
+    /// diagnostics; the next crash replaces it).
+    pub fn mark_crashed_at_with_reason(
+        &mut self,
+        id: ProcessId,
+        now_ms: u64,
+        reason: &str,
+    ) -> Option<u64> {
         let delay = {
             let crashes = self.states.get(&id).map_or(0, |entry| entry.crashes);
             self.backoff_delay_ms(crashes + 1)
@@ -534,6 +721,12 @@ impl ProcessSupervisor {
         entry.state = ProcessState::Crashed;
         entry.crashes += 1;
         entry.last_crash_ms = Some(now_ms);
+        entry.running_since_ms = None;
+        entry.last_crash_reason = if reason.is_empty() {
+            None
+        } else {
+            Some(reason.to_string())
+        };
         if entry.crashes > self.max_restarts {
             entry.state = ProcessState::Terminated;
             entry.next_restart_ms = None;
@@ -580,13 +773,39 @@ impl ProcessSupervisor {
         }
         entry.state = ProcessState::Running;
         entry.next_restart_ms = None;
+        entry.running_since_ms = Some(now_ms);
         Ok(entry.state)
+    }
+
+    /// If a running process has stayed up for the stability window, reset its
+    /// crash count and backoff history (returns true when it reset).
+    pub fn observe_running_at(&mut self, id: ProcessId, now_ms: u64) -> bool {
+        let stable_after_ms = self.stable_after_ms;
+        if stable_after_ms == 0 {
+            return false;
+        }
+        let Some(entry) = self.states.get_mut(&id) else {
+            return false;
+        };
+        if entry.state != ProcessState::Running || entry.crashes == 0 {
+            return false;
+        }
+        let Some(since) = entry.running_since_ms else {
+            return false;
+        };
+        if now_ms.saturating_sub(since) < stable_after_ms {
+            return false;
+        }
+        entry.crashes = 0;
+        entry.last_crash_reason = None;
+        true
     }
 
     pub fn terminate(&mut self, id: ProcessId) -> bool {
         if let Some(entry) = self.states.get_mut(&id) {
             entry.state = ProcessState::Terminated;
             entry.next_restart_ms = None;
+            entry.running_since_ms = None;
             true
         } else {
             false
@@ -607,6 +826,16 @@ impl ProcessSupervisor {
 
     pub fn next_restart_ms(&self, id: ProcessId) -> Option<u64> {
         self.states.get(&id).and_then(|entry| entry.next_restart_ms)
+    }
+
+    pub fn last_crash_reason(&self, id: ProcessId) -> Option<&str> {
+        self.states
+            .get(&id)
+            .and_then(|entry| entry.last_crash_reason.as_deref())
+    }
+
+    pub fn running_since_ms(&self, id: ProcessId) -> Option<u64> {
+        self.states.get(&id).and_then(|entry| entry.running_since_ms)
     }
 }
 
@@ -844,5 +1073,148 @@ mod tests {
             supervisor.recover_at(id, 9_999),
             Err(ProcessError::RestartLimitReached { .. })
         ));
+    }
+
+    #[test]
+    fn sandbox_paths_stay_within_configured_roots() {
+        let untrusted = SandboxProfile::untrusted();
+        assert!(!untrusted.allows_read_path("/assets/app.css"));
+        assert!(!untrusted.allows_write_path("/tmp/jawn"));
+        let sandbox = SandboxProfile {
+            name: "host-test".to_string(),
+            filesystem_read_roots: vec!["/assets/".to_string()],
+            filesystem_write_roots: vec!["/tmp/jawn".to_string()],
+            network: true,
+            devices: vec!["camera".to_string()],
+            route_bridge: false,
+        };
+        assert!(sandbox.allows_read_path("/assets/app.css"));
+        assert!(sandbox.allows_read_path("/assets"));
+        assert!(sandbox.allows_read_path("/assets/./css/../img/a.png"));
+        assert!(!sandbox.allows_read_path("/assets2/app.css"));
+        assert!(!sandbox.allows_read_path("/assets/../secret"));
+        assert!(!sandbox.allows_read_path("assets/app.css"));
+        assert!(!sandbox.allows_read_path("/../assets/app.css"));
+        assert!(sandbox.allows_write_path("/tmp/jawn/out.bin"));
+        assert!(!sandbox.allows_write_path("/tmp/jawn2/out.bin"));
+        assert!(!sandbox.allows_write_path("/tmp/jawn/../other"));
+        sandbox.validate().unwrap();
+    }
+
+    #[test]
+    fn sandbox_profile_validation_rejects_bad_roots_names_and_devices() {
+        let mut profile = SandboxProfile::untrusted();
+        profile.validate().unwrap();
+        profile.name = " ".to_string();
+        assert!(matches!(
+            profile.validate(),
+            Err(ProcessError::InvalidSandbox(_))
+        ));
+        let mut profile = SandboxProfile::untrusted();
+        profile
+            .filesystem_read_roots
+            .push("relative/root".to_string());
+        assert!(matches!(
+            profile.validate(),
+            Err(ProcessError::InvalidSandbox(_))
+        ));
+        let mut profile = SandboxProfile::untrusted();
+        profile.filesystem_read_roots = vec!["/r".to_string(); MAX_SANDBOX_ROOTS + 1];
+        assert!(matches!(
+            profile.validate(),
+            Err(ProcessError::InvalidSandbox(_))
+        ));
+        let mut profile = SandboxProfile::untrusted();
+        profile.devices.push(String::new());
+        assert!(matches!(
+            profile.validate(),
+            Err(ProcessError::InvalidSandbox(_))
+        ));
+        let mut profile = SandboxProfile::untrusted();
+        profile.devices = vec!["camera".to_string(); MAX_SANDBOX_DEVICES + 1];
+        assert!(matches!(
+            profile.validate(),
+            Err(ProcessError::InvalidSandbox(_))
+        ));
+    }
+
+    #[test]
+    fn inbound_ipc_from_a_process_must_own_its_window() {
+        use crate::ipc::IpcMessage;
+
+        let policy = ProcessPolicy::default();
+        let mut table = ProcessTable::new();
+        let first = table
+            .bind_view_url(7, "https://a.test/", "default", &policy)
+            .unwrap();
+        let other = table
+            .bind_view_url(8, "https://b.test/", "default", &policy)
+            .unwrap();
+        assert_ne!(first, other);
+        let frame = IpcMessage::Frame {
+            window_id: 7,
+            sequence: 1,
+            damage: None,
+        };
+        assert!(table.check_ipc_sender(first, &frame).is_ok());
+        assert_eq!(
+            table.check_ipc_sender(other, &frame),
+            Err(ProcessError::WindowOwnership {
+                window_id: 7,
+                sender: other,
+                owner: first,
+            })
+        );
+        assert!(table
+            .check_ipc_sender(first, &IpcMessage::Ping { id: 1 })
+            .is_ok());
+        assert_eq!(
+            table.check_ipc_sender(
+                first,
+                &IpcMessage::Input {
+                    window_id: 99,
+                    kind: "key".to_string(),
+                    detail: String::new(),
+                }
+            ),
+            Err(ProcessError::UnroutedWindow { window_id: 99 })
+        );
+        assert_eq!(
+            table.check_ipc_sender(ProcessId(99), &IpcMessage::Ping { id: 1 }),
+            Err(ProcessError::UnknownProcess(ProcessId(99)))
+        );
+    }
+
+    #[test]
+    fn supervisor_records_crash_reasons_and_resets_after_stable_uptime() {
+        let mut supervisor =
+            ProcessSupervisor::with_backoff(3, 100, 1_000).with_stability(5_000);
+        let id = ProcessId(2);
+        supervisor.start(id);
+        supervisor.mark_running_at(id, 100).unwrap();
+        assert_eq!(supervisor.running_since_ms(id), Some(100));
+        assert_eq!(
+            supervisor.mark_crashed_at_with_reason(id, 1_000, "script oom"),
+            Some(1_100)
+        );
+        assert_eq!(supervisor.last_crash_reason(id), Some("script oom"));
+        assert_eq!(supervisor.recover_at(id, 1_100), Ok(ProcessState::Running));
+        assert_eq!(supervisor.running_since_ms(id), Some(1_100));
+        assert!(!supervisor.observe_running_at(id, 6_099));
+        assert!(supervisor.observe_running_at(id, 6_100));
+        assert_eq!(supervisor.crashes(id), 0);
+        assert_eq!(supervisor.last_crash_reason(id), None);
+        assert_eq!(
+            supervisor.mark_crashed_at(id, 7_000),
+            Some(7_100),
+            "backoff restarts at the base delay after a stable run"
+        );
+
+        let mut plain = ProcessSupervisor::new(2);
+        plain.start(id);
+        plain.mark_running_at(id, 0).unwrap();
+        plain.mark_crashed_at(id, 10);
+        plain.recover_at(id, 10).unwrap();
+        assert!(!plain.observe_running_at(id, 999_999));
     }
 }

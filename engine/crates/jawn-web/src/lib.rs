@@ -30,6 +30,7 @@ mod cache_storage;
 mod canvas;
 mod console_log;
 mod containment;
+mod content_process;
 mod csp;
 mod css;
 mod dom;
@@ -72,6 +73,7 @@ mod style;
 mod text;
 mod timers;
 mod trust;
+mod update;
 mod webauthn;
 mod watchdog;
 mod websocket;
@@ -122,6 +124,7 @@ pub use hardening::{
 };
 pub use html::{Document, Element, Node};
 pub use indexeddb::{IndexedDb, IndexedDbError, StoreOptions, INDEXEDDB_SHIM_JS};
+pub use content_process::{ContentProcessOutcome, ContentProcessSession};
 pub use ipc::{IpcChannel, IpcError, IpcMessage, IPC_PROTOCOL_VERSION, MAX_IPC_LINE_BYTES};
 pub use layout::{document_height, layout_element_boxes, render_frame, render_scene, ElementBox};
 pub use media::{
@@ -155,6 +158,7 @@ pub use permissions::{
 pub use process::{
     ProcessError, ProcessId, ProcessLaunch, ProcessPolicy, ProcessSpec, ProcessState,
     ProcessSupervisor, ProcessTable, SandboxProfile, SiteKey, CONTENT_PROCESS_FLAG,
+    MAX_SANDBOX_DEVICES, MAX_SANDBOX_ROOTS,
 };
 pub use rejections::{
     install_host_functions as install_rejection_host_functions, Rejection, RejectionLog,
@@ -212,6 +216,10 @@ pub use watchdog::{ScriptWatchdog, WatchdogBudget, WatchdogLimits, WatchdogStop}
 pub use trust::{
     is_secure_context, parse_hsts_header, HstsEntry, TrustPolicy, MAX_HSTS_AGE_SECONDS,
     TRUST_SHIM_JS,
+};
+pub use update::{
+    EngineVersion, UpdateCadence, UpdateChannel, UpdateError, UpdatePolicy, UpdateStatus,
+    HOUR_MS,
 };
 pub use websocket::{
     accept_key, close_payload, connect_tcp, decode_frame, generate_client_key,

@@ -2867,3 +2867,34 @@ in-flight `scripts.rs`/`timers.rs`/`policy.rs`/`dom_bindings.rs` hunks.
   `jawnosPermissions.request`); `Page` owns a broker, default untrusted policy,
   and `apply_policy` maps trust to the house permission policy. Tests: crate
   `permissions`/`lib` tests and `t/2130-jawn-web-a6-slices.t`.
+
+### A6 second five slices landed 2026-12-24
+
+- **A6 content-process session loop landed 2026-12-24:**
+  `src/content_process.rs` adds `ContentProcessSession` (`run` performs the
+  `hello`/`ready` handshake then `serve` answers `ping` with `pong`, records
+  inbound messages and stops on `shutdown`, `crash` or EOF as a
+  `ContentProcessOutcome`). Tests: crate `content_process` tests and
+  `t/2135-jawn-web-a6-slices-2.t`.
+- **A6 IPC window ownership check landed 2026-12-24:** `IpcMessage::window_id`
+  names the window of surface/frame/input/action messages and
+  `ProcessTable::check_ipc_sender` refuses an unrouted window
+  (`ProcessError::UnroutedWindow`) or one owned by another process
+  (`ProcessError::WindowOwnership`), while process-scoped messages pass. Tests:
+  crate `ipc`/`process` tests and `t/2135-jawn-web-a6-slices-2.t`.
+- **A6 sandbox path policy landed 2026-12-24:** `SandboxProfile` gains
+  `allows_read_path`/`allows_write_path` over lexically normalized absolute
+  paths (no `.`/`..` escape or non-absolute path) and `validate` enforcing a
+  non-empty name, normalized roots and root/device caps. Tests: crate
+  `process` tests and `t/2135-jawn-web-a6-slices-2.t`.
+- **A6 crash stability and reasons landed 2026-12-24:**
+  `ProcessSupervisor::mark_running_at`/`recover_at` track `running_since_ms`,
+  `mark_crashed_at_with_reason` stores `last_crash_reason`, and
+  `observe_running_at` resets the crash count and backoff after the
+  `with_stability` window. Tests: crate `process` tests and
+  `t/2135-jawn-web-a6-slices-2.t`.
+- **A6 update cadence and rollback landed 2026-12-24:** `src/update.rs` adds
+  `EngineVersion`, `UpdateChannel`, `UpdatePolicy` (stable/working intervals
+  and rollback budget), and `UpdateCadence` with failure backoff, staging,
+  activation and quarantine rollback after repeated startup crashes. Tests:
+  crate `update` tests and `t/2135-jawn-web-a6-slices-2.t`.

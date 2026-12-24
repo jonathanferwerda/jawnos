@@ -115,6 +115,19 @@ impl IpcMessage {
         }
     }
 
+    /// The window a surface, frame, input or action message belongs to.
+    /// Process-scoped messages (handshake, crash, shutdown, ping/pong) return
+    /// `None`.
+    pub fn window_id(&self) -> Option<u64> {
+        match self {
+            IpcMessage::Surface { window_id, .. }
+            | IpcMessage::Frame { window_id, .. }
+            | IpcMessage::Input { window_id, .. }
+            | IpcMessage::Action { window_id, .. } => Some(*window_id),
+            _ => None,
+        }
+    }
+
     /// Encode one compact JSON object line (no trailing newline).
     pub fn to_line(&self) -> Result<String, IpcError> {
         let mut out = String::from("{\"type\":");
@@ -1018,5 +1031,55 @@ mod tests {
             channel.accept_handshake(&SiteKey::new("https://example.test", "default"), 1),
             Err(IpcError::Handshake(_))
         ));
+    }
+
+    #[test]
+    fn window_scoped_messages_report_their_window() {
+        assert_eq!(
+            IpcMessage::Surface {
+                window_id: 4,
+                width: 10,
+                height: 20,
+                format: "argb8888".to_string(),
+            }
+            .window_id(),
+            Some(4)
+        );
+        assert_eq!(
+            IpcMessage::Frame {
+                window_id: 5,
+                sequence: 1,
+                damage: None,
+            }
+            .window_id(),
+            Some(5)
+        );
+        assert_eq!(
+            IpcMessage::Input {
+                window_id: 6,
+                kind: "key".to_string(),
+                detail: "a".to_string(),
+            }
+            .window_id(),
+            Some(6)
+        );
+        assert_eq!(
+            IpcMessage::Action {
+                window_id: 7,
+                kind: "press".to_string(),
+                target: "go".to_string(),
+                value: String::new(),
+            }
+            .window_id(),
+            Some(7)
+        );
+        assert_eq!(IpcMessage::Ping { id: 1 }.window_id(), None);
+        assert_eq!(
+            IpcMessage::Shutdown {
+                reason: "done".to_string()
+            }
+            .window_id(),
+            None
+        );
     }
 }
