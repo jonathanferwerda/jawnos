@@ -684,5 +684,12 @@ like($doc, qr/DOM classList, dataset, style and closest landed 2026-12-23/,
 like(read_file("$root/docs/engine-a-compatibility.md"),
 	qr/DOM classList, dataset, style and closest landed 2026-12-23/,
 	'and records the DOM classList/dataset/closest slice');
+like(read_file("$crate/src/html.rs"), qr/fn optional_end_tags_close_automatically/,
+	'HTML optional end tags auto-close');
+like($doc, qr/HTML optional end tags landed 2026-12-23/,
+	'and the design note records the optional-end-tag slice');
+like(read_file("$root/docs/engine-a-compatibility.md"),
+	qr/HTML optional end tags landed 2026-12-23/,
+	'and the acceptance plan records it');
 
-done_testing();
+ done_testing();

@@ -169,6 +169,7 @@ pub fn parse(html: &str) -> Document {
             }
             continue;
         }
+        auto_close_before(&mut stack, &name);
         let is_void = VOID_TAGS.contains(&name.as_str());
         let mut element = Element::new(&name);
         element.attrs = attrs;
@@ -253,6 +254,72 @@ fn close_element(stack: &mut Vec<Element>, name: &str) {
         let element = stack.pop().unwrap();
         stack.last_mut().unwrap().children.push(Node::Element(element));
     }
+}
+
+/// Pop open elements whose end tag is optional when `incoming` starts.
+fn auto_close_before(stack: &mut Vec<Element>, incoming: &str) {
+    while stack.len() > 1 {
+        let open = stack.last().unwrap().tag.as_str();
+        if !optional_end_tag_closed_by(open, incoming) {
+            break;
+        }
+        let element = stack.pop().unwrap();
+        stack.last_mut().unwrap().children.push(Node::Element(element));
+    }
+}
+
+fn optional_end_tag_closed_by(open: &str, incoming: &str) -> bool {
+    if open == "p" && closes_paragraph(incoming) {
+        return true;
+    }
+    match incoming {
+        "li" => open == "li",
+        "dt" | "dd" => matches!(open, "dt" | "dd"),
+        "option" => open == "option",
+        "optgroup" => matches!(open, "option" | "optgroup"),
+        "tr" => matches!(open, "td" | "th" | "tr"),
+        "td" | "th" => matches!(open, "td" | "th"),
+        "thead" | "tbody" | "tfoot" => {
+            matches!(open, "td" | "th" | "tr" | "thead" | "tbody" | "tfoot")
+        }
+        _ => false,
+    }
+}
+
+fn closes_paragraph(incoming: &str) -> bool {
+    matches!(
+        incoming,
+        "address"
+            | "article"
+            | "aside"
+            | "blockquote"
+            | "details"
+            | "div"
+            | "dl"
+            | "fieldset"
+            | "figcaption"
+            | "figure"
+            | "footer"
+            | "form"
+            | "h1"
+            | "h2"
+            | "h3"
+            | "h4"
+            | "h5"
+            | "h6"
+            | "header"
+            | "hgroup"
+            | "hr"
+            | "main"
+            | "menu"
+            | "nav"
+            | "ol"
+            | "p"
+            | "pre"
+            | "section"
+            | "table"
+            | "ul"
+    )
 }
 
 fn find_tag_end(rest: &str) -> Option<usize> {
@@ -483,5 +550,43 @@ mod tests {
         assert_eq!(style.text_content(), "a</stylex>b");
         let textarea = element(&document.children[1]);
         assert_eq!(textarea.text_content(), "one</textareaX>two");
+    }
+
+    #[test]
+    fn optional_end_tags_close_automatically() {
+        let document = parse("<ul><li>one<li>two</ul>");
+        let ul = element(&document.children[0]);
+        assert_eq!(ul.children.len(), 2);
+        assert_eq!(element(&ul.children[0]).tag, "li");
+        assert_eq!(element(&ul.children[0]).text_content(), "one");
+        assert_eq!(element(&ul.children[1]).text_content(), "two");
+
+        let document = parse("<p>Hello<div>World</div>");
+        assert_eq!(element(&document.children[0]).tag, "p");
+        assert_eq!(element(&document.children[0]).text_content(), "Hello");
+        assert_eq!(element(&document.children[1]).tag, "div");
+        assert_eq!(element(&document.children[1]).text_content(), "World");
+
+        let document = parse("<dl><dt>A<dd>B<dt>C</dl>");
+        let dl = element(&document.children[0]);
+        assert_eq!(dl.children.len(), 3);
+        assert_eq!(element(&dl.children[0]).tag, "dt");
+        assert_eq!(element(&dl.children[1]).tag, "dd");
+        assert_eq!(element(&dl.children[2]).tag, "dt");
+
+        let document = parse("<select><option>a<option>b</select>");
+        let select = element(&document.children[0]);
+        assert_eq!(select.children.len(), 2);
+        assert_eq!(element(&select.children[1]).text_content(), "b");
+
+        let document = parse("<table><tr><td>a<td>b<tr><td>c</table>");
+        let table = element(&document.children[0]);
+        assert_eq!(table.children.len(), 2);
+        let row1 = element(&table.children[0]);
+        assert_eq!(row1.children.len(), 2);
+        assert_eq!(element(&row1.children[0]).text_content(), "a");
+        assert_eq!(element(&row1.children[1]).text_content(), "b");
+        let row2 = element(&table.children[1]);
+        assert_eq!(element(&row2.children[0]).text_content(), "c");
     }
 }

@@ -1186,6 +1186,12 @@ channel) remain.
   `indexeddb_host_functions_cross_the_runtime_seam`,
   `page_indexeddb_round_trips_through_the_page_api`) and
   `t/2105-jawn-web-engine.t`. The asynchronous `indexedDB` API shim remains.
+- **HTML optional end tags landed 2026-12-23:** `src/html.rs` auto-closes an
+  open `p` when a block-level start tag begins and `li`, `dt`/`dd`, `option`,
+  `optgroup`, `tr`, `td`/`th` and `thead`/`tbody`/`tfoot` when a sibling of
+  the same group starts, so tolerant pages parse the intended tree. Tests: the
+  crate's `optional_end_tags_close_automatically` and
+  `t/2105-jawn-web-engine.t`.
 - Next slices: finishing the protocol screen platform (remaining app ports), hardening the SpiderMonkey
   backend (V8 optional; `jawnjs` is the long-term own runtime), CSS
   breadth,

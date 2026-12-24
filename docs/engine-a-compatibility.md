@@ -350,6 +350,9 @@ is green; their builds are comparisons, not the base.
    `put`/`add`/`get`/`delete`/`clear`/`keys`/`entries`/`count`, auto-increment
    keys), the `__jawn_idb_*` host functions with `INDEXEDDB_SHIM_JS`
    (`jawnosIDB`) and `Page::indexeddb`/`install_indexeddb_host_functions`.
+   **HTML optional end tags landed 2026-12-23:** `src/html.rs` auto-closes
+   `p`, `li`, `dt`/`dd`, `option`/`optgroup` and table cells/rows when the
+   next opening tag starts.
 2. **Next own slices.** House UI protocol screens for the Manager's own apps
    (**started 2026-12-23:** the generic Manager `UiState` stream route and line
    transport landed with Clock as the first protocol screen, the

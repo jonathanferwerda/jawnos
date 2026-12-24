@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-24
 
+- v0.1.7025 - engine: jawn-web HTML optional end tag closing
 - v0.1.7024 - engine: jawn-web text Cyrillic glyph coverage
 - v0.1.7023 - compositor: relaunch the padlock lock surface when it exits while still locked
 - v0.1.7022 - engine: jawn-web selectors, profile page API, accessibility, downloads and IndexedDB
