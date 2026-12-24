@@ -5,6 +5,13 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-24
 
+- v0.1.7068 - docs: compositor display, Guide status, usage and headless test notes
+- compositor headless test: read raw outputs box and mode keys
+- compositor idle: warn once when swayidle is missing instead of every poll
+- compositor usage: ignore occluded and unbound focused page rows
+- compositor Guide: status reports desk, usable area, windows and page-surface capability
+- compositor: jawnos-display --output selector for scale and cycle
+- compositor: headless integration test for outputs, page-window IPC, background and clean exit
 - v0.1.7067 - engine: jawn-web A2 SubmitEvent submitter and image coordinates
 - v0.1.7066 - engine: jawn-web text strikethrough and overline styling
 - v0.1.7065 - internet: default an empty Browse address to jawnos.ca

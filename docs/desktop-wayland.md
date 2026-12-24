@@ -442,7 +442,8 @@ render/effect layer; it is not a Sway fork.
   replies are one JSON line. `desktop/jawnos_desktop/compositor_ipc.py` is the
   shared client; `native_windows.py` prefers it over `swaymsg` when the socket
   exists, and `scripts/desktop_x11.pl` has a `jawnos` backend for
-  `--status`/`--windows`/`--window`/`--act`/`--read`. Tests:
+  `--status`/`--windows`/`--window`/`--act`/`--read`; `--status` includes the
+  active desk, usable area, window/page counts and `page_surfaces`. Tests:
   `t/jawnos-compositor-ipc.t`, `desktop/tests/test_compositor_ipc.py`.
 - **Per-window and output capture:** the IPC `snapshot <id> <path> [scale]`
   command composites the toplevel's scene subtree (subsurfaces and popups
@@ -525,14 +526,16 @@ render/effect layer; it is not a Sway fork.
   `compositor_ipc.outputs`/`output_mode`/`output_scale`/`output_enable` and
   `jawnos-compositor-ctl outputs [--json]`/`output <name> mode <WxH>`/`output
   <name> scale <S>`/`output <name> enable|disable` wrap them.
-  `jawnos-display` detects the compositor socket and uses that pair for
-  `--once`/`--list`/`--cycle`/`--watch` at session start and from the key
-  binding (Sway keeps `swaymsg`, X11 keeps `xrandr`). `jawnos-compositor-ctl`
+  `jawnos-display` detects the compositor socket and uses `--once`/`--list`/
+  `--cycle`/`--watch`, `--scale S` and `--output NAME` at session start and
+  from the key binding (Sway keeps `swaymsg`, X11 keeps `xrandr`); `--list`
+  prints scale and transform. `jawnos-compositor-ctl`
   also drives windows (`window <id> focus|close|fullscreen|floating|minimize|restore`),
   `desk <n>`, `cycle [1|-1]`, `snapshot <id> <path> [scale]`,
   `screenshot <path> [output]`, `pages [--json]` and
   `page <id> close|minimize|fullscreen` over the same socket. Tests:
-  `t/jawnos-compositor.t`, `t/jawnos-compositor-ipc.t`,
+  `t/jawnos-compositor.t`, `t/2118-compositor-headless.t`,
+  `t/jawnos-compositor-ipc.t`,
   `desktop/tests/test_compositor_ipc.py`, `desktop/tests/test_jawnos_display.py`.
 - **Next slices:** retiring the coordinator WebEngine page (the engine
   spine), and input/
