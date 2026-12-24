@@ -1,9 +1,9 @@
-# tests-for: lib/JawnOS/Domain/UiMusic.pm lib/JawnOS/Domain/UiWeather.pm lib/JawnOS/Domain/UiStore.pm lib/JawnOS/Domain/UiActivity.pm lib/JawnOS/Domain/UiNotes.pm lib/JawnOS/Domain/UiEngines.pm lib/JawnOS/Domain/UiPower.pm lib/JawnOS/Domain/UiVacation.pm lib/JawnOS/Domain/UiClimate.pm lib/JawnOS/Domain/UiNetwork.pm lib/JawnOS/Domain/UiPackages.pm lib/JawnOS/Domain/UiClothesline.pm lib/JawnOS/Domain/UiNotifications.pm lib/JawnOS/Domain/UiPeople.pm lib/JawnOS/Domain/UiTasks.pm lib/JawnOS/Domain/UiStage.pm lib/JawnOS/Domain/UiHelp.pm lib/JawnOS/Domain/UiGames.pm lib/JawnOS/Domain/UiPhone.pm lib/JawnOS/Domain/UiSearch.pm lib/JawnOS/Domain/UiProtocol.pm lib/JawnOS/Domain/Loader.pm docs/compositor-backed-engine.md docs/engine-a-compatibility.md
-# covers:    the first real Manager app ports to protocol screens: Music,
-#            Weather, Store, Activity and Notes read their live state, build
-#            their screens and dispatch their actions, and so do Packages,
-#            Clothesline, Notifications, People and Tasks, then Stage, Help,
-#            Games, Phone and Search.
+# tests-for: lib/JawnOS/Domain/UiMusic.pm lib/JawnOS/Domain/UiWeather.pm lib/JawnOS/Domain/UiStore.pm lib/JawnOS/Domain/UiActivity.pm lib/JawnOS/Domain/UiNotes.pm lib/JawnOS/Domain/UiEngines.pm lib/JawnOS/Domain/UiPower.pm lib/JawnOS/Domain/UiVacation.pm lib/JawnOS/Domain/UiClimate.pm lib/JawnOS/Domain/UiNetwork.pm lib/JawnOS/Domain/UiPackages.pm lib/JawnOS/Domain/UiClothesline.pm lib/JawnOS/Domain/UiNotifications.pm lib/JawnOS/Domain/UiPeople.pm lib/JawnOS/Domain/UiTasks.pm lib/JawnOS/Domain/UiStage.pm lib/JawnOS/Domain/UiHelp.pm lib/JawnOS/Domain/UiGames.pm lib/JawnOS/Domain/UiPhone.pm lib/JawnOS/Domain/UiSearch.pm lib/JawnOS/Domain/UiOffice.pm lib/JawnOS/Domain/UiDisplay.pm lib/JawnOS/Domain/UiSound.pm lib/JawnOS/Domain/UiEmail.pm lib/JawnOS/Domain/UiCamera.pm lib/JawnOS/Domain/UiProtocol.pm lib/JawnOS/Domain/Loader.pm docs/compositor-backed-engine.md docs/engine-a-compatibility.md
+# covers:    the real Manager app ports to protocol screens: Music, Weather,
+#            Store, Activity and Notes read their live state, then Packages,
+#            Clothesline, Notifications, People and Tasks, Stage, Help, Games,
+#            Phone and Search, and finally Office, Display, Sound, Email and
+#            Camera.
 
 use strict;
 use warnings;
@@ -39,6 +39,11 @@ my $help = read_file("$root/lib/JawnOS/Domain/UiHelp.pm");
 my $games = read_file("$root/lib/JawnOS/Domain/UiGames.pm");
 my $phone = read_file("$root/lib/JawnOS/Domain/UiPhone.pm");
 my $search = read_file("$root/lib/JawnOS/Domain/UiSearch.pm");
+my $office = read_file("$root/lib/JawnOS/Domain/UiOffice.pm");
+my $display = read_file("$root/lib/JawnOS/Domain/UiDisplay.pm");
+my $sound = read_file("$root/lib/JawnOS/Domain/UiSound.pm");
+my $email = read_file("$root/lib/JawnOS/Domain/UiEmail.pm");
+my $camera = read_file("$root/lib/JawnOS/Domain/UiCamera.pm");
 my $loader = read_file("$root/lib/JawnOS/Domain/Loader.pm");
 my $design = read_file("$root/docs/compositor-backed-engine.md");
 my $matrix = read_file("$root/docs/engine-a-compatibility.md");
@@ -64,6 +69,11 @@ like($protocol, qr/require JawnOS::Domain::UiHelp/, 'and the Help screen');
 like($protocol, qr/require JawnOS::Domain::UiGames/, 'and the Games screen');
 like($protocol, qr/require JawnOS::Domain::UiPhone/, 'and the Phone screen');
 like($protocol, qr/require JawnOS::Domain::UiSearch/, 'and the Search screen');
+like($protocol, qr/require JawnOS::Domain::UiOffice/, 'and the Office screen');
+like($protocol, qr/require JawnOS::Domain::UiDisplay/, 'and the Display screen');
+like($protocol, qr/require JawnOS::Domain::UiSound/, 'and the Sound screen');
+like($protocol, qr/require JawnOS::Domain::UiEmail/, 'and the Email screen');
+like($protocol, qr/require JawnOS::Domain::UiCamera/, 'and the Camera screen');
 like($music, qr/app => 'music'/, 'Music registers its protocol screen');
 like($weather, qr/app => 'weather'/, 'Weather registers its protocol screen');
 like($store, qr/app => 'store'/, 'Store registers its protocol screen');
@@ -84,6 +94,11 @@ like($help, qr/app => 'help'/, 'Help registers its protocol screen');
 like($games, qr/app => 'games'/, 'Games registers its protocol screen');
 like($phone, qr/app => 'phone'/, 'Phone registers its protocol screen');
 like($search, qr/app => 'search'/, 'Search registers its protocol screen');
+like($office, qr/app => 'office_app'/, 'Office registers its protocol screen');
+like($display, qr/app => 'display'/, 'Display registers its protocol screen');
+like($sound, qr/app => 'sound'/, 'Sound registers its protocol screen');
+like($email, qr/app => 'email'/, 'Email registers its protocol screen');
+like($camera, qr/app => 'camera'/, 'Camera registers its protocol screen');
 like($loader, qr/JawnOS::Domain::UiMusic/, 'the loader maps the Music helpers');
 like($loader, qr/JawnOS::Domain::UiWeather/, 'the loader maps the Weather helpers');
 like($loader, qr/JawnOS::Domain::UiStore/, 'the loader maps the Store helpers');
@@ -104,6 +119,11 @@ like($loader, qr/JawnOS::Domain::UiHelp/, 'the loader maps the Help helpers');
 like($loader, qr/JawnOS::Domain::UiGames/, 'the loader maps the Games helpers');
 like($loader, qr/JawnOS::Domain::UiPhone/, 'the loader maps the Phone helpers');
 like($loader, qr/JawnOS::Domain::UiSearch/, 'the loader maps the Search helpers');
+like($loader, qr/JawnOS::Domain::UiOffice/, 'the loader maps the Office helpers');
+like($loader, qr/JawnOS::Domain::UiDisplay/, 'the loader maps the Display helpers');
+like($loader, qr/JawnOS::Domain::UiSound/, 'the loader maps the Sound helpers');
+like($loader, qr/JawnOS::Domain::UiEmail/, 'the loader maps the Email helpers');
+like($loader, qr/JawnOS::Domain::UiCamera/, 'the loader maps the Camera helpers');
 
 ok(subs::ui_protocol_known('music'), 'Music is a known protocol screen');
 ok(subs::ui_protocol_known('weather'), 'Weather is a known protocol screen');
@@ -125,6 +145,11 @@ ok(subs::ui_protocol_known('help'), 'Help is a known protocol screen');
 ok(subs::ui_protocol_known('games'), 'Games is a known protocol screen');
 ok(subs::ui_protocol_known('phone'), 'Phone is a known protocol screen');
 ok(subs::ui_protocol_known('search'), 'Search is a known protocol screen');
+ok(subs::ui_protocol_known('office_app'), 'Office is a known protocol screen');
+ok(subs::ui_protocol_known('display'), 'Display is a known protocol screen');
+ok(subs::ui_protocol_known('sound'), 'Sound is a known protocol screen');
+ok(subs::ui_protocol_known('email'), 'Email is a known protocol screen');
+ok(subs::ui_protocol_known('camera'), 'Camera is a known protocol screen');
 ok(!subs::ui_protocol_local('music'), 'Music reads the live Manager state');
 ok(!subs::ui_protocol_local('weather'), 'Weather reads the live Manager state');
 ok(!subs::ui_protocol_local('store'), 'Store reads the live Manager state');
@@ -145,6 +170,11 @@ ok(!subs::ui_protocol_local('help'), 'Help reads the live Manager state');
 ok(!subs::ui_protocol_local('games'), 'Games reads the live Manager state');
 ok(!subs::ui_protocol_local('phone'), 'Phone reads the live Manager state');
 ok(!subs::ui_protocol_local('search'), 'Search reads the live Manager state');
+ok(!subs::ui_protocol_local('office_app'), 'Office reads the live Manager state');
+ok(!subs::ui_protocol_local('display'), 'Display reads the live Manager state');
+ok(!subs::ui_protocol_local('sound'), 'Sound reads the live Manager state');
+ok(!subs::ui_protocol_local('email'), 'Email reads the live Manager state');
+ok(!subs::ui_protocol_local('camera'), 'Camera reads the live Manager state');
 
 my $music_state = {
 	playing => 1, title => 'Song', artist => 'Band', album => 'Disc',
@@ -1050,6 +1080,215 @@ is($idle_search_item{'status'}{'text'}, 'Type to search', 'a fresh search prompt
 	is($seen[1][0], 'st', 'with the edited query');
 }
 
+my $office_state = {
+	documents => [
+		{ uuid => 'd1', title => 'Budget Sheet', kind => 'sheet', visibility => 'visible' },
+		{ uuid => 'd2', title => 'Draft Memo', kind => 'writer', visibility => 'visible' },
+	],
+	scroll => 0,
+};
+my $office_ui = subs::ui_protocol_state('office_app', 480, 320, $office_state, 1);
+my %office_item = map { ($_->{'id'} // '') => $_ } @{ $office_ui->{'items'} || [] };
+is($office_item{'title'}{'text'}, 'Office', 'the Office screen has its title');
+is($office_item{'count'}{'text'}, '2 documents', 'and the document count');
+is($office_item{'documents'}{'role'}, 'list', 'with a scrollable document list');
+is($office_item{'document_0'}{'text'}, 'Budget Sheet - Sheet', 'and a document row with its kind');
+is($office_item{'document_1'}{'text'}, 'Draft Memo - Writer', 'and the next document');
+is($office_item{'refresh'}{'action'}, 'office.refresh', 'Refresh re-reads the documents');
+my $office_scroll = subs::ui_protocol_action('office_app',
+	{ type => 'action', kind => 'scroll', target => 'documents', value => '24' });
+ok($office_scroll->{'handled'}, 'scrolling the document list is handled');
+my $office_refresh = subs::ui_protocol_action('office_app',
+	{ type => 'action', kind => 'press', target => 'refresh', value => 'office.refresh' });
+ok($office_refresh->{'handled'} && $office_refresh->{'force'}, 'office refresh asks for a fresh state');
+my $empty_office = subs::ui_protocol_state('office_app', 480, 320, { documents => [] }, 2);
+my %empty_office_item = map { ($_->{'id'} // '') => $_ } @{ $empty_office->{'items'} || [] };
+is($empty_office_item{'count'}{'text'}, 'No documents', 'an empty Office list says so');
+like($empty_office_item{'empty'}{'text'}, qr/No documents/, 'with a placeholder line');
+{
+	no warnings 'once';
+	require JawnOS::Office::Store;
+	local *JawnOS::Office::Store::office_document_list = sub {
+		return [
+			{ uuid => 'd1', title => 'Private Note', kind => 'writer', visibility => 'private' },
+			{ uuid => 'd2', title => 'Open Sheet', kind => 'sheet', visibility => 'visible' },
+		];
+	};
+	local *subs::private_revealed = sub { return 0 };
+	local *subs::private_reachable_now = sub { return 0 };
+	%subs::UI_PROTOCOL_OFFICE_VIEW = (scroll => 0, scroll_max => 0);
+	my $live = subs::ui_protocol_state('office_app', 480, 320, undef, 3);
+	my %live_item = map { ($_->{'id'} // '') => $_ } @{ $live->{'items'} || [] };
+	is($live_item{'count'}{'text'}, '1 document', 'the Office source reads office_document_list');
+	is($live_item{'document_0'}{'text'}, 'Open Sheet - Sheet', 'and hides a private document while locked');
+	local *subs::private_revealed = sub { return 1 };
+	local *subs::private_reachable_now = sub { return 1 };
+	my $unlocked = subs::ui_protocol_state('office_app', 480, 320, undef, 4);
+	my %unlocked_item = map { ($_->{'id'} // '') => $_ } @{ $unlocked->{'items'} || [] };
+	is($unlocked_item{'count'}{'text'}, '2 documents', 'and includes private documents once revealed');
+	is($unlocked_item{'document_0'}{'text'}, 'Private Note - Writer', 'with the private title');
+}
+
+my $display_state = {
+	machines => [
+		{ uuid => 'm1', name => 'Laptop', signatorial => 'laptop-house', reachable => 1, privilege => 'trusted' },
+		{ uuid => 'm2', name => 'Tablet', signatorial => 'tablet-house', reachable => 0, privilege => '' },
+	],
+	scroll => 0,
+};
+my $display_ui = subs::ui_protocol_state('display', 480, 320, $display_state, 1);
+my %display_item = map { ($_->{'id'} // '') => $_ } @{ $display_ui->{'items'} || [] };
+is($display_item{'title'}{'text'}, 'Display', 'the Display screen has its title');
+is($display_item{'count'}{'text'}, '2 machines', 'and the linked machine count');
+is($display_item{'machines'}{'role'}, 'list', 'with a scrollable machine list');
+is($display_item{'machine_0'}{'text'}, 'Laptop (laptop-house) - reachable - trusted', 'and a reachable machine row');
+is($display_item{'machine_1'}{'text'}, 'Tablet (tablet-house) - offline', 'and an offline machine row');
+is($display_item{'refresh'}{'action'}, 'display.refresh', 'Refresh re-reads the machines');
+my $display_scroll = subs::ui_protocol_action('display',
+	{ type => 'action', kind => 'scroll', target => 'machines', value => '24' });
+ok($display_scroll->{'handled'}, 'scrolling the machine list is handled');
+my $display_refresh = subs::ui_protocol_action('display',
+	{ type => 'action', kind => 'press', target => 'refresh', value => 'display.refresh' });
+ok($display_refresh->{'handled'} && $display_refresh->{'force'}, 'display refresh asks for a fresh state');
+my $empty_display = subs::ui_protocol_state('display', 480, 320, { machines => [] }, 2);
+my %empty_display_item = map { ($_->{'id'} // '') => $_ } @{ $empty_display->{'items'} || [] };
+is($empty_display_item{'count'}{'text'}, 'No linked machines', 'an empty machine list says so');
+like($empty_display_item{'empty'}{'text'}, qr/No linked machines/, 'with a placeholder line');
+{
+	no warnings 'once';
+	local *subs::signatorial_designer = sub { return 'me-house' };
+	local *subs::remote_machine_lister = sub {
+		return [
+			{ uuid => 'x', hostname => 'Self', signatorial => 'me-house', connection => 'active' },
+			{ uuid => 'y', hostname => 'Laptop', signatorial => 'laptop-house', connection => 'active', privilege => 'trusted' },
+			{ uuid => 'z', fqdn => 'tablet.lan', signatorial => 'tablet-house', lan => 'yes' },
+		];
+	};
+	my $live = subs::ui_protocol_state('display', 480, 320, undef, 3);
+	my %live_item = map { ($_->{'id'} // '') => $_ } @{ $live->{'items'} || [] };
+	is($live_item{'count'}{'text'}, '2 machines', 'the Display source reads remote_machine_lister');
+	is($live_item{'machine_0'}{'text'}, 'Laptop (laptop-house) - reachable - trusted', 'and skips this machine');
+	is($live_item{'machine_1'}{'text'}, 'tablet.lan (tablet-house) - reachable', 'and falls back to the fqdn');
+}
+
+my $sound_state = {
+	channels => [
+		{ name => 'music', volume => 70, muted => 0 },
+		{ name => 'voice', volume => 80, muted => 1 },
+	],
+	scroll => 0,
+};
+my $sound_ui = subs::ui_protocol_state('sound', 480, 320, $sound_state, 1);
+my %sound_item = map { ($_->{'id'} // '') => $_ } @{ $sound_ui->{'items'} || [] };
+is($sound_item{'title'}{'text'}, 'Sound', 'the Sound screen has its title');
+is($sound_item{'count'}{'text'}, '2 channels', 'and the channel count');
+is($sound_item{'channels'}{'role'}, 'list', 'with a scrollable channel list');
+is($sound_item{'channel_0'}{'text'}, 'Music - 70%', 'and a channel row with its volume');
+is($sound_item{'channel_1'}{'text'}, 'Voice - 80% - muted', 'and a muted channel row');
+is($sound_item{'refresh'}{'action'}, 'sound.refresh', 'Refresh re-reads the channels');
+my $sound_scroll = subs::ui_protocol_action('sound',
+	{ type => 'action', kind => 'scroll', target => 'channels', value => '24' });
+ok($sound_scroll->{'handled'}, 'scrolling the channel list is handled');
+my $sound_refresh = subs::ui_protocol_action('sound',
+	{ type => 'action', kind => 'press', target => 'refresh', value => 'sound.refresh' });
+ok($sound_refresh->{'handled'} && $sound_refresh->{'force'}, 'sound refresh asks for a fresh state');
+my $empty_sound = subs::ui_protocol_state('sound', 480, 320, { channels => [] }, 2);
+my %empty_sound_item = map { ($_->{'id'} // '') => $_ } @{ $empty_sound->{'items'} || [] };
+is($empty_sound_item{'count'}{'text'}, 'No channels', 'an empty channel list says so');
+like($empty_sound_item{'empty'}{'text'}, qr/No channels/, 'with a placeholder line');
+{
+	no warnings 'once';
+	local *subs::sound_channels = sub {
+		return { music => { volume => 55, muted => 0 }, alarm => { volume => 100, muted => 1 } };
+	};
+	my $live = subs::ui_protocol_state('sound', 480, 320, undef, 3);
+	my %live_item = map { ($_->{'id'} // '') => $_ } @{ $live->{'items'} || [] };
+	is($live_item{'count'}{'text'}, '2 channels', 'the Sound source reads sound_channels');
+	is($live_item{'channel_0'}{'text'}, 'Alarm - 100% - muted', 'and sorts the channels by name');
+	is($live_item{'channel_1'}{'text'}, 'Music - 55%', 'and formats the next channel');
+}
+
+my $email_state = {
+	folders => [
+		{ name => 'inbox', count => 3 },
+		{ name => 'drafts', count => 1 },
+		{ name => 'work', count => 2 },
+	],
+	scroll => 0,
+};
+my $email_ui = subs::ui_protocol_state('email', 480, 320, $email_state, 1);
+my %email_item = map { ($_->{'id'} // '') => $_ } @{ $email_ui->{'items'} || [] };
+is($email_item{'title'}{'text'}, 'Email', 'the Email screen has its title');
+is($email_item{'count'}{'text'}, '3 folders', 'and the folder count');
+is($email_item{'folders'}{'role'}, 'list', 'with a scrollable folder list');
+is($email_item{'folder_0'}{'text'}, 'Inbox (3)', 'and an inbox row with its count');
+is($email_item{'folder_1'}{'text'}, 'Drafts (1)', 'and a drafts row');
+is($email_item{'folder_2'}{'text'}, 'Work (2)', 'and a custom folder row');
+is($email_item{'refresh'}{'action'}, 'email.refresh', 'Refresh re-reads the folders');
+my $email_scroll = subs::ui_protocol_action('email',
+	{ type => 'action', kind => 'scroll', target => 'folders', value => '24' });
+ok($email_scroll->{'handled'}, 'scrolling the folder list is handled');
+my $email_refresh = subs::ui_protocol_action('email',
+	{ type => 'action', kind => 'press', target => 'refresh', value => 'email.refresh' });
+ok($email_refresh->{'handled'} && $email_refresh->{'force'}, 'email refresh asks for a fresh state');
+my $empty_email = subs::ui_protocol_state('email', 480, 320, { folders => [] }, 2);
+my %empty_email_item = map { ($_->{'id'} // '') => $_ } @{ $empty_email->{'items'} || [] };
+is($empty_email_item{'count'}{'text'}, 'No folders', 'an empty folder list says so');
+like($empty_email_item{'empty'}{'text'}, qr/No folders/, 'with a placeholder line');
+{
+	no warnings 'once';
+	local *Manager::email_folder_counts = sub {
+		return { inbox => 4, starred => 1, drafts => 2, trash => 0, projects => 5 };
+	};
+	local *Manager::email_extra_folders = sub { return ['projects'] };
+	my $live = subs::ui_protocol_state('email', 480, 320, undef, 3);
+	my %live_item = map { ($_->{'id'} // '') => $_ } @{ $live->{'items'} || [] };
+	is($live_item{'count'}{'text'}, '5 folders', 'the Email source reads the folder counts');
+	is($live_item{'folder_0'}{'text'}, 'Inbox (4)', 'and the built-in folders');
+	is($live_item{'folder_4'}{'text'}, 'Projects (5)', 'and the extra folders');
+}
+
+my $camera_state = {
+	items => [
+		{ name => 'IMG_0001.jpg', type => 'image', server_time => 100 },
+		{ name => 'clip.mp4', type => 'video', server_time => 90 },
+	],
+	scroll => 0,
+};
+my $camera_ui = subs::ui_protocol_state('camera', 480, 320, $camera_state, 1);
+my %camera_item = map { ($_->{'id'} // '') => $_ } @{ $camera_ui->{'items'} || [] };
+is($camera_item{'title'}{'text'}, 'Camera', 'the Camera screen has its title');
+is($camera_item{'count'}{'text'}, '2 unclaimed items', 'and the unclaimed item count');
+is($camera_item{'media'}{'role'}, 'list', 'with a scrollable media list');
+is($camera_item{'item_0'}{'text'}, 'IMG_0001.jpg - image', 'and an image row');
+is($camera_item{'item_1'}{'text'}, 'clip.mp4 - video', 'and a video row');
+is($camera_item{'refresh'}{'action'}, 'camera.refresh', 'Refresh re-reads the pool');
+my $camera_scroll = subs::ui_protocol_action('camera',
+	{ type => 'action', kind => 'scroll', target => 'media', value => '24' });
+ok($camera_scroll->{'handled'}, 'scrolling the media list is handled');
+my $camera_refresh = subs::ui_protocol_action('camera',
+	{ type => 'action', kind => 'press', target => 'refresh', value => 'camera.refresh' });
+ok($camera_refresh->{'handled'} && $camera_refresh->{'force'}, 'camera refresh asks for a fresh state');
+my $empty_camera = subs::ui_protocol_state('camera', 480, 320, { items => [] }, 2);
+my %empty_camera_item = map { ($_->{'id'} // '') => $_ } @{ $empty_camera->{'items'} || [] };
+is($empty_camera_item{'count'}{'text'}, 'No unclaimed media', 'an empty camera pool says so');
+like($empty_camera_item{'empty'}{'text'}, qr/No unclaimed media/, 'with a placeholder line');
+{
+	no warnings 'once';
+	local *subs::db_select = sub {
+		return bless { rows => [ {
+			uuid => 'h1',
+			server_time => '200',
+			file => '[{"uuid":"f1","f":"/photos/IMG_2.jpg","type":"image","server_time":"200"},{"uuid":"f2","f":"/photos/clip.mp4","type":"video","server_time":"100"}]',
+		} ] }, 'FakePeopleRows';
+	};
+	my $live = subs::ui_protocol_state('camera', 480, 320, undef, 3);
+	my %live_item = map { ($_->{'id'} // '') => $_ } @{ $live->{'items'} || [] };
+	is($live_item{'count'}{'text'}, '2 unclaimed items', 'the Camera source reads unclaimed appointments');
+	is($live_item{'item_0'}{'text'}, 'IMG_2.jpg - image', 'and sorts by server time');
+	is($live_item{'item_1'}{'text'}, 'clip.mp4 - video', 'and lists the second file');
+}
+
 my $dir = tempdir(CLEANUP => 1);
 my $json = JSON::PP->new->canonical;
 my %fixtures = (
@@ -1073,6 +1312,11 @@ my %fixtures = (
 	games => $games_state,
 	phone => $phone_state,
 	search => $search_state,
+	office_app => $office_state,
+	display => $display_state,
+	sound => $sound_state,
+	email => $email_state,
+	camera => $camera_state,
 );
 foreach my $app (sort keys %fixtures) {
 	my $file = "$dir/$app.json";
@@ -1099,5 +1343,8 @@ like($matrix, qr/Packages, Clothesline,\s+Notifications, People\s+and Tasks are 
 like($design, qr/A1 Stage, Help, Games, Phone and Search protocol screens landed/, 'the design note records the five newest screens');
 like($design, qr/UiStage\.pm[\s\S]*UiHelp\.pm[\s\S]*UiGames\.pm[\s\S]*UiPhone\.pm[\s\S]*UiSearch\.pm/, 'naming the five newest screens');
 like($matrix, qr/Stage, Help, Games, Phone\s+and Search are ported/, 'and the acceptance plan names them');
+like($design, qr/A1 Office, Display, Sound, Email and Camera protocol screens landed/, 'the design note records the five newest screens');
+like($design, qr/UiOffice\.pm[\s\S]*UiDisplay\.pm[\s\S]*UiSound\.pm[\s\S]*UiEmail\.pm[\s\S]*UiCamera\.pm/, 'naming the five newest screens');
+like($matrix, qr/Office, Display, Sound, Email\s+and Camera are ported/, 'and the acceptance plan names them');
 
 done_testing();

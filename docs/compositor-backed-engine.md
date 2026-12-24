@@ -1355,6 +1355,19 @@ channel) remain.
   and calls `Manager::search_app_matches()` on Enter or Search to list matching
   apps (`search.go`, `search.clear`). All five register through `UiProtocol` and
   map in `Domain/Loader.pm`. Tests: `t/2111-engine-ui-apps.t`.
+- **A1 Office, Display, Sound, Email and Camera protocol screens landed 2026-12-24:**
+  five more protocol screens join the app ports. `lib/JawnOS/Domain/UiOffice.pm`
+  reads `JawnOS::Office::Store::office_document_list()` and lists each document
+  with its kind, hiding private documents while the private grant is closed
+  (`office.refresh`). `UiDisplay.pm` reads `remote_machine_lister()` and lists
+  each linked peer with its reachable state and privilege (`display.refresh`).
+  `UiSound.pm` reads `sound_channels()` and lists each house channel with its
+  volume and mute state (`sound.refresh`). `UiEmail.pm` reads
+  `Manager::email_folder_counts()` and `Manager::email_extra_folders()` and
+  lists each mail folder with its count (`email.refresh`). `UiCamera.pm` reads
+  the unclaimed Camera appointments and lists each waiting file with its type
+  (`camera.refresh`). All five register through `UiProtocol` and map in
+  `Domain/Loader.pm`. Tests: `t/2111-engine-ui-apps.t`.
 - **A3 floats and clear landed 2026-12-23:** `src/style.rs` parses `float`
   (left/right/none) and `clear` (left/right/both/none); `src/layout.rs` adds a
   `FloatContext` that places shrink-to-fit floats at the container edge

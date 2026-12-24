@@ -427,4 +427,14 @@ $DOMAIN_MODULE{$_} = 'JawnOS::Domain::UiGames' for qw(_ui_protocol_games_view _u
 $DOMAIN_MODULE{$_} = 'JawnOS::Domain::UiPhone' for qw(_ui_protocol_phone_view _ui_protocol_phone_clean _ui_protocol_phone_label _ui_protocol_phone_ago _ui_protocol_phone_source _ui_protocol_phone_line _ui_protocol_phone_screen _ui_protocol_phone_scroll _ui_protocol_phone_action);
 # UiSearch: the Search app's protocol screen.
 $DOMAIN_MODULE{$_} = 'JawnOS::Domain::UiSearch' for qw(_ui_protocol_search_view _ui_protocol_search_clean _ui_protocol_search_source _ui_protocol_search_run _ui_protocol_search_clear _ui_protocol_search_screen _ui_protocol_search_scroll _ui_protocol_search_action);
+# UiOffice: the Office app's protocol screen.
+$DOMAIN_MODULE{$_} = 'JawnOS::Domain::UiOffice' for qw(_ui_protocol_office_view _ui_protocol_office_clean _ui_protocol_office_label _ui_protocol_office_source _ui_protocol_office_line _ui_protocol_office_screen _ui_protocol_office_scroll _ui_protocol_office_action);
+# UiDisplay: the Display app's protocol screen.
+$DOMAIN_MODULE{$_} = 'JawnOS::Domain::UiDisplay' for qw(_ui_protocol_display_view _ui_protocol_display_clean _ui_protocol_display_source _ui_protocol_display_line _ui_protocol_display_screen _ui_protocol_display_scroll _ui_protocol_display_action);
+# UiSound: the Sound app's protocol screen.
+$DOMAIN_MODULE{$_} = 'JawnOS::Domain::UiSound' for qw(_ui_protocol_sound_view _ui_protocol_sound_clean _ui_protocol_sound_label _ui_protocol_sound_source _ui_protocol_sound_line _ui_protocol_sound_screen _ui_protocol_sound_scroll _ui_protocol_sound_action);
+# UiEmail: the Email app's protocol screen.
+$DOMAIN_MODULE{$_} = 'JawnOS::Domain::UiEmail' for qw(_ui_protocol_email_view _ui_protocol_email_clean _ui_protocol_email_label _ui_protocol_email_source _ui_protocol_email_folder_label _ui_protocol_email_line _ui_protocol_email_screen _ui_protocol_email_scroll _ui_protocol_email_action);
+# UiCamera: the Camera app's protocol screen.
+$DOMAIN_MODULE{$_} = 'JawnOS::Domain::UiCamera' for qw(_ui_protocol_camera_view _ui_protocol_camera_clean _ui_protocol_camera_source _ui_protocol_camera_line _ui_protocol_camera_screen _ui_protocol_camera_scroll _ui_protocol_camera_action);
 1;
