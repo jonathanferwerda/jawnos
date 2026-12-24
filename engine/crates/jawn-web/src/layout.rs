@@ -22,7 +22,7 @@ use crate::text::{self, TextEngine, TextPiece};
 use crate::style::{
     compute_style, AlignItems, BorderStyle, BoxSizing, Clear, ComputedStyle, Display, Edges,
     FlexDirection, FlexWrap, FloatSide, GridTrack, JustifyContent, Length, Overflow, Position,
-    TextDecoration, TextTransform,
+    TextDecoration, TextTransform, WhiteSpace,
 };
 
 /// Layout one document into a retained scene of `width` × `height` pixels.
@@ -453,6 +453,7 @@ impl<'a> Layout<'a> {
                         parent_style.font_scale,
                         None,
                         parent_style.text_decoration,
+                        parent_style.white_space == WhiteSpace::Nowrap,
                     ));
                 }
                 HtmlNode::Element(element) => {
@@ -1014,6 +1015,7 @@ impl<'a> Layout<'a> {
                             sized.font_scale,
                             None,
                             sized.text_decoration,
+                            sized.white_space == WhiteSpace::Nowrap,
                         )],
                         0,
                         0,
@@ -1095,6 +1097,7 @@ impl<'a> Layout<'a> {
                             item.style.font_scale,
                             None,
                             item.style.text_decoration,
+                            item.style.white_space == WhiteSpace::Nowrap,
                         )],
                         cell_x,
                         y_pos,
@@ -1444,6 +1447,7 @@ impl<'a> Layout<'a> {
                             sized.font_scale,
                             None,
                             sized.text_decoration,
+                            sized.white_space == WhiteSpace::Nowrap,
                         )],
                         0,
                         0,
@@ -1510,6 +1514,7 @@ impl<'a> Layout<'a> {
                                 item.style.font_scale,
                                 None,
                                 item.style.text_decoration,
+                                item.style.white_space == WhiteSpace::Nowrap,
                             )],
                             positions[i],
                             y_pos,
@@ -1585,6 +1590,7 @@ impl<'a> Layout<'a> {
                             item_style.font_scale,
                             None,
                             item_style.text_decoration,
+                            item_style.white_space == WhiteSpace::Nowrap,
                         )],
                         0,
                         0,
@@ -1713,6 +1719,7 @@ impl<'a> Layout<'a> {
                             item.style.font_scale,
                             None,
                             item.style.text_decoration,
+                            item.style.white_space == WhiteSpace::Nowrap,
                         )],
                         x_pos,
                         positions[i],
@@ -1768,6 +1775,7 @@ impl<'a> Layout<'a> {
                     style.font_scale,
                     Some(span),
                     style.text_decoration,
+                    style.white_space == WhiteSpace::Nowrap,
                 )),
                 HtmlNode::Element(child_element) => {
                     let child_style =
@@ -1801,7 +1809,7 @@ impl<'a> Layout<'a> {
 }
 
 enum InlineItem {
-    Text(String, Color, i32, Option<usize>, TextDecoration),
+    Text(String, Color, i32, Option<usize>, TextDecoration, bool),
     Break,
     Atomic(InlineAtomic),
 }
@@ -2168,7 +2176,8 @@ fn layout_inline(
             InlineItem::Break => {
                 finished.push(std::mem::replace(&mut current, LineState::new()));
             }
-            InlineItem::Text(text, color, scale, span, decoration) => {
+            InlineItem::Text(text, color, scale, span, decoration, nowrap) => {
+                let wrap_width = if *nowrap { i32::MAX / 4 } else { line_width };
                 for piece in text::engine().pieces(text) {
                     match piece {
                         TextPiece::Space => {
@@ -2182,7 +2191,7 @@ fn layout_inline(
                             *scale,
                             *span,
                             *decoration,
-                            line_width,
+                            wrap_width,
                             &mut current,
                             &mut finished,
                         ),
@@ -3057,6 +3066,22 @@ mod tests {
         assert_eq!(frame.pixel(0, 12), Color::rgba(0, 255, 0, 255));
         assert_eq!(frame.pixel(0, 19), Color::rgba(0, 255, 0, 255));
         assert_eq!(frame.pixel(0, 20), Color::WHITE);
+    }
+
+    #[test]
+    fn white_space_nowrap_keeps_text_on_one_line() {
+        let document = parse("<p class=\"n\">one two three</p>");
+        let sheet = StyleSheet::parse(".n { white-space: nowrap; }");
+        let scene = render_scene(&document, &sheet, 30, 20);
+        let texts = scene_text_nodes(&scene);
+        assert_eq!(texts.len(), 3);
+        let first_y = texts[0].0.y;
+        assert!(texts.iter().all(|(rect, _, _, _)| rect.y == first_y));
+        let sheet = StyleSheet::parse(".n { white-space: normal; }");
+        let scene = render_scene(&document, &sheet, 30, 20);
+        let texts = scene_text_nodes(&scene);
+        let first_y = texts[0].0.y;
+        assert!(texts.iter().any(|(rect, _, _, _)| rect.y != first_y));
     }
 
     #[test]

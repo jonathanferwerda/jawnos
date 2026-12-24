@@ -1424,6 +1424,13 @@ channel) remain.
   crate's decoration tests (`parses_text_decoration_and_inherits`,
   `text_decoration_paints_underline_line_through_and_overline`) and
   `t/2105-jawn-web-engine.t`.
+- **A3 white-space nowrap landed 2026-12-23:** `src/style.rs` parses and
+  inherits `white-space` (`normal`/`nowrap`); `src/layout.rs` carries the flag
+  on inline text runs and suppresses line wrapping for a nowrap run so its
+  words stay on one line. Tests: the crate's nowrap tests
+  (`parses_white_space_and_inherits`,
+  `white_space_nowrap_keeps_text_on_one_line`) and
+  `t/2105-jawn-web-engine.t`.
 - **A5 cache heuristic freshness landed 2026-12-23:** `src/cache.rs` gives a
   response with `Last-Modified` and no explicit freshness a heuristic lifetime
   of 10% of its age at store time (capped at one day); `Cache-Control`

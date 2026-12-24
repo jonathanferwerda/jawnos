@@ -70,6 +70,13 @@ pub enum TextTransform {
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum WhiteSpace {
+    #[default]
+    Normal,
+    Nowrap,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct TextDecoration {
     pub underline: bool,
     pub line_through: bool,
@@ -275,6 +282,8 @@ pub struct ComputedStyle {
     pub text_transform: TextTransform,
     /// Decoration lines painted with collected text (inherited).
     pub text_decoration: TextDecoration,
+    /// Whether text wraps at the containing block width (inherited).
+    pub white_space: WhiteSpace,
     pub margin: Edges,
     /// Percentage halves of the `margin` sides, resolved against the containing
     /// block's content width; `0` means the side names no percentage.
@@ -358,6 +367,7 @@ impl ComputedStyle {
             text_align: TextAlign::Left,
             text_transform: TextTransform::None,
             text_decoration: TextDecoration::default(),
+            white_space: WhiteSpace::Normal,
             margin: Edges::default(),
             margin_percent: Edges::default(),
             padding: Edges::default(),
@@ -407,6 +417,7 @@ impl ComputedStyle {
             text_align: inherited.text_align,
             text_transform: inherited.text_transform,
             text_decoration: inherited.text_decoration,
+            white_space: inherited.white_space,
             margin: Edges::default(),
             margin_percent: Edges::default(),
             padding: Edges::default(),
@@ -774,6 +785,11 @@ fn apply_declaration(style: &mut ComputedStyle, declaration: &Declaration) {
         "text-decoration" | "text-decoration-line" => {
             style.text_decoration = parse_text_decoration(value);
         }
+        "white-space" => match value.to_ascii_lowercase().as_str() {
+            "normal" => style.white_space = WhiteSpace::Normal,
+            "nowrap" => style.white_space = WhiteSpace::Nowrap,
+            _ => {}
+        },
         "margin" => {
             if let Some((edges, percent, left_auto, right_auto)) = parse_margin(value) {
                 style.margin = edges;
@@ -1620,6 +1636,27 @@ mod tests {
         );
         assert_eq!(content.box_sizing, BoxSizing::ContentBox);
         assert_eq!(content.min_height, None);
+    }
+
+    #[test]
+    fn parses_white_space_and_inherits() {
+        let sheet = StyleSheet::parse(".n { white-space: nowrap } .w { white-space: normal }");
+        let nowrap = compute_style(
+            &el("div", &[("class", "n")]),
+            &[],
+            &ComputedStyle::initial(),
+            &sheet,
+        );
+        assert_eq!(nowrap.white_space, WhiteSpace::Nowrap);
+        let child = compute_style(&el("span", &[]), &[], &nowrap, &sheet);
+        assert_eq!(child.white_space, WhiteSpace::Nowrap);
+        let normal = compute_style(
+            &el("div", &[("class", "w")]),
+            &[],
+            &nowrap,
+            &sheet,
+        );
+        assert_eq!(normal.white_space, WhiteSpace::Normal);
     }
 
     #[test]
