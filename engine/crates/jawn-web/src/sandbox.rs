@@ -6,8 +6,10 @@
 //! the host log.
 
 use std::fmt;
+use std::sync::{Arc, Mutex, MutexGuard};
 
 use crate::process::SandboxProfile;
+use crate::runtime::{JsError, JsRuntime, JsValue};
 
 /// Most violations kept pending at once (oldest dropped).
 pub const MAX_SANDBOX_VIOLATIONS: usize = 64;
@@ -147,6 +149,145 @@ impl SandboxAudit {
     }
 }
 
+/// JavaScript shim exposing the page sandbox profile as `jawnosSandbox`.
+pub const JAWNOS_SANDBOX_SHIM_JS: &str = r#"
+(function () {
+  globalThis.jawnosSandbox = {
+    canRead: function (path) {
+      return !!__jawn_sandbox_read(String(path));
+    },
+    canWrite: function (path) {
+      return !!__jawn_sandbox_write(String(path));
+    },
+    canUseDevice: function (name) {
+      return !!__jawn_sandbox_device(String(name));
+    },
+    canNetwork: function () {
+      return !!__jawn_sandbox_network();
+    },
+    canRouteBridge: function () {
+      return !!__jawn_sandbox_route_bridge();
+    }
+  };
+})();
+"#;
+
+/// A cloneable handle over one `SandboxAudit` so page host functions and the
+/// host share the same profile and violation log.
+#[derive(Clone, Debug)]
+pub struct SandboxBridge {
+    audit: Arc<Mutex<SandboxAudit>>,
+}
+
+impl SandboxBridge {
+    pub fn new(profile: SandboxProfile) -> SandboxBridge {
+        SandboxBridge {
+            audit: Arc::new(Mutex::new(SandboxAudit::new(profile))),
+        }
+    }
+
+    pub fn with_audit(audit: SandboxAudit) -> SandboxBridge {
+        SandboxBridge {
+            audit: Arc::new(Mutex::new(audit)),
+        }
+    }
+
+    fn lock(&self) -> MutexGuard<'_, SandboxAudit> {
+        self.audit
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    pub fn profile(&self) -> SandboxProfile {
+        self.lock().profile().clone()
+    }
+
+    /// Replace the profile and clear the pending violation log.
+    pub fn set_profile(&self, profile: SandboxProfile) {
+        *self.lock() = SandboxAudit::new(profile);
+    }
+
+    pub fn allow_read(&self, path: &str) -> bool {
+        self.lock().allow_read(path)
+    }
+
+    pub fn allow_write(&self, path: &str) -> bool {
+        self.lock().allow_write(path)
+    }
+
+    pub fn allow_device(&self, device: &str) -> bool {
+        self.lock().allow_device(device)
+    }
+
+    pub fn allow_network(&self) -> bool {
+        self.lock().allow_network()
+    }
+
+    pub fn allow_route_bridge(&self) -> bool {
+        self.lock().allow_route_bridge()
+    }
+
+    pub fn violations(&self) -> Vec<SandboxViolation> {
+        self.lock().violations().to_vec()
+    }
+
+    pub fn take_violations(&self) -> Vec<SandboxViolation> {
+        self.lock().take_violations()
+    }
+
+    pub fn clear_violations(&self) {
+        self.lock().clear_violations();
+    }
+
+    /// Register the `__jawn_sandbox_*` host functions and evaluate
+    /// `JAWNOS_SANDBOX_SHIM_JS`.
+    pub fn install_host_functions(&self, runtime: &mut dyn JsRuntime) -> Result<(), JsError> {
+        let bridge = self.clone();
+        runtime.define_host_function(
+            "__jawn_sandbox_read",
+            Box::new(move |args| {
+                let path = sandbox_string_arg(args.first(), "path")?;
+                Ok(JsValue::Bool(bridge.allow_read(&path)))
+            }),
+        )?;
+        let bridge = self.clone();
+        runtime.define_host_function(
+            "__jawn_sandbox_write",
+            Box::new(move |args| {
+                let path = sandbox_string_arg(args.first(), "path")?;
+                Ok(JsValue::Bool(bridge.allow_write(&path)))
+            }),
+        )?;
+        let bridge = self.clone();
+        runtime.define_host_function(
+            "__jawn_sandbox_device",
+            Box::new(move |args| {
+                let device = sandbox_string_arg(args.first(), "device")?;
+                Ok(JsValue::Bool(bridge.allow_device(&device)))
+            }),
+        )?;
+        let bridge = self.clone();
+        runtime.define_host_function(
+            "__jawn_sandbox_network",
+            Box::new(move |_args| Ok(JsValue::Bool(bridge.allow_network()))),
+        )?;
+        let bridge = self.clone();
+        runtime.define_host_function(
+            "__jawn_sandbox_route_bridge",
+            Box::new(move |_args| Ok(JsValue::Bool(bridge.allow_route_bridge()))),
+        )?;
+        runtime.eval(JAWNOS_SANDBOX_SHIM_JS)?;
+        Ok(())
+    }
+}
+
+fn sandbox_string_arg(value: Option<&JsValue>, what: &str) -> Result<String, JsError> {
+    value
+        .and_then(JsValue::as_str)
+        .map(|text| text.to_string())
+        .ok_or_else(|| JsError::new(format!("{what} must be a string")))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -199,6 +340,50 @@ mod tests {
         assert!(!audit.allow_device("camera"));
         assert_eq!(audit.violations().len(), 1);
         assert_eq!(audit.violations()[0].action, SandboxAction::Device("camera".into()));
+    }
+
+    #[test]
+    fn bridge_shares_the_audit_and_crosses_the_runtime_seam() {
+        use crate::runtime::test_support::RecordingRuntime;
+
+        let bridge = SandboxBridge::new(kiosk_profile());
+        let clone = bridge.clone();
+        assert!(!bridge.allow_read("/secret"));
+        assert_eq!(clone.violations().len(), 1);
+        assert!(bridge.allow_read("/assets/app.css"));
+        let mut runtime = RecordingRuntime::new();
+        bridge.install_host_functions(&mut runtime).unwrap();
+        assert!(runtime
+            .evals
+            .iter()
+            .any(|script| script.contains("jawnosSandbox")));
+        assert_eq!(
+            runtime
+                .call_global("__jawn_sandbox_read", &["/assets/app.css".into()])
+                .unwrap(),
+            JsValue::Bool(true)
+        );
+        assert_eq!(
+            runtime
+                .call_global("__jawn_sandbox_device", &["microphone".into()])
+                .unwrap(),
+            JsValue::Bool(false)
+        );
+        assert_eq!(clone.violations().len(), 2);
+        assert_eq!(
+            runtime.call_global("__jawn_sandbox_route_bridge", &[]).unwrap(),
+            JsValue::Bool(false)
+        );
+        bridge.set_profile(SandboxProfile::first_party());
+        assert!(bridge.violations().is_empty());
+        assert_eq!(
+            runtime.call_global("__jawn_sandbox_route_bridge", &[]).unwrap(),
+            JsValue::Bool(true)
+        );
+        assert_eq!(
+            runtime.call_global("__jawn_sandbox_network", &[]).unwrap(),
+            JsValue::Bool(true)
+        );
     }
 
     #[test]

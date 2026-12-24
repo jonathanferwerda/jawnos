@@ -6,6 +6,7 @@
 //! binary's stdin/stdout pipes or an in-memory test stream; the host side can
 //! spawn a child from a `ProcessLaunch` and wrap its pipes in one channel.
 
+use std::collections::BTreeMap;
 use std::io::{self, Read, Write};
 use std::process::{Child, ChildStdin, ChildStdout, ExitStatus};
 
@@ -284,12 +285,24 @@ impl SpawnedContentProcess {
     }
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SurfaceInfo {
+    pub window_id: u64,
+    pub width: u32,
+    pub height: u32,
+    pub format: String,
+}
+
 #[derive(Clone, Debug)]
 pub struct ContentProcessSession {
     pub site: SiteKey,
     pub process_id: Option<u64>,
     handled: Vec<IpcMessage>,
     pings: u64,
+    surfaces: BTreeMap<u64, SurfaceInfo>,
+    frame_sequences: BTreeMap<u64, u64>,
+    inputs: u64,
+    actions: u64,
 }
 
 impl ContentProcessSession {
@@ -299,6 +312,10 @@ impl ContentProcessSession {
             process_id: None,
             handled: Vec::new(),
             pings: 0,
+            surfaces: BTreeMap::new(),
+            frame_sequences: BTreeMap::new(),
+            inputs: 0,
+            actions: 0,
         }
     }
 
@@ -314,20 +331,89 @@ impl ContentProcessSession {
         self.pings
     }
 
-    /// Handle one host message; returns the reply to send (`ping` -> `pong`)
-    /// or `None` when the message has no reply. `serve` stops on `shutdown`
-    /// and `crash`; direct callers see them recorded in `handled`.
+    /// The windows whose surface the host has configured.
+    pub fn surfaces(&self) -> Vec<&SurfaceInfo> {
+        self.surfaces.values().collect()
+    }
+
+    /// The configured surface of one window.
+    pub fn surface(&self, window_id: u64) -> Option<&SurfaceInfo> {
+        self.surfaces.get(&window_id)
+    }
+
+    /// Host input events received by the session.
+    pub fn inputs(&self) -> u64 {
+        self.inputs
+    }
+
+    /// Host action events received by the session.
+    pub fn actions(&self) -> u64 {
+        self.actions
+    }
+
+    /// The last frame sequence emitted for a window (0 before the first frame).
+    pub fn frame_sequence(&self, window_id: u64) -> u64 {
+        self.frame_sequences.get(&window_id).copied().unwrap_or(0)
+    }
+
+    /// Handle one host message; returns the reply to send (`ping` -> `pong`,
+    /// surface/input/action -> a numbered `frame`) or `None` when the message
+    /// has no reply. `serve` stops on `shutdown` and `crash`; direct callers
+    /// see them recorded in `handled`.
     pub fn handle(&mut self, message: IpcMessage) -> Option<IpcMessage> {
-        match message {
+        match &message {
             IpcMessage::Ping { id } => {
+                let id = *id;
                 self.pings += 1;
-                self.handled.push(IpcMessage::Ping { id });
+                self.handled.push(message);
                 Some(IpcMessage::Pong { id })
             }
-            other => {
-                self.handled.push(other);
+            IpcMessage::Surface {
+                window_id,
+                width,
+                height,
+                format,
+            } => {
+                let (window_id, width, height, format) =
+                    (*window_id, *width, *height, format.clone());
+                self.surfaces.insert(
+                    window_id,
+                    SurfaceInfo {
+                        window_id,
+                        width,
+                        height,
+                        format,
+                    },
+                );
+                self.handled.push(message);
+                Some(self.next_frame(window_id))
+            }
+            IpcMessage::Input { window_id, .. } => {
+                let window_id = *window_id;
+                self.inputs += 1;
+                self.handled.push(message);
+                Some(self.next_frame(window_id))
+            }
+            IpcMessage::Action { window_id, .. } => {
+                let window_id = *window_id;
+                self.actions += 1;
+                self.handled.push(message);
+                Some(self.next_frame(window_id))
+            }
+            _ => {
+                self.handled.push(message);
                 None
             }
+        }
+    }
+
+    fn next_frame(&mut self, window_id: u64) -> IpcMessage {
+        let sequence = self.frame_sequences.entry(window_id).or_insert(0);
+        *sequence += 1;
+        IpcMessage::Frame {
+            window_id,
+            sequence: *sequence,
+            damage: None,
         }
     }
 
@@ -527,7 +613,16 @@ mod tests {
             kind: "key".to_string(),
             detail: "Enter".to_string(),
         };
-        assert_eq!(session.handle(input.clone()), None);
+        assert_eq!(
+            session.handle(input.clone()),
+            Some(IpcMessage::Frame {
+                window_id: 2,
+                sequence: 1,
+                damage: None,
+            })
+        );
+        assert_eq!(session.inputs(), 1);
+        assert_eq!(session.frame_sequence(2), 1);
         assert_eq!(
             session.handle(IpcMessage::Shutdown {
                 reason: "done".to_string()
@@ -539,6 +634,61 @@ mod tests {
         let taken = session.take_handled();
         assert_eq!(taken.len(), 3);
         assert!(session.handled().is_empty());
+    }
+
+    #[test]
+    fn content_process_session_tracks_surfaces_and_answers_input_and_actions_with_frames() {
+        let mut session = ContentProcessSession::new(SiteKey::new(
+            "https://example.test",
+            "default",
+        ));
+        assert_eq!(
+            session.handle(IpcMessage::Surface {
+                window_id: 3,
+                width: 800,
+                height: 600,
+                format: "rgba8".to_string(),
+            }),
+            Some(IpcMessage::Frame {
+                window_id: 3,
+                sequence: 1,
+                damage: None,
+            })
+        );
+        let surface = session.surface(3).unwrap();
+        assert_eq!(surface.width, 800);
+        assert_eq!(surface.height, 600);
+        assert_eq!(surface.format, "rgba8");
+        assert_eq!(session.surfaces().len(), 1);
+        assert_eq!(
+            session.handle(IpcMessage::Input {
+                window_id: 3,
+                kind: "key".to_string(),
+                detail: "A".to_string(),
+            }),
+            Some(IpcMessage::Frame {
+                window_id: 3,
+                sequence: 2,
+                damage: None,
+            })
+        );
+        assert_eq!(
+            session.handle(IpcMessage::Action {
+                window_id: 4,
+                kind: "click".to_string(),
+                target: "#ok".to_string(),
+                value: String::new(),
+            }),
+            Some(IpcMessage::Frame {
+                window_id: 4,
+                sequence: 1,
+                damage: None,
+            })
+        );
+        assert_eq!(session.inputs(), 1);
+        assert_eq!(session.actions(), 1);
+        assert_eq!(session.frame_sequence(3), 2);
+        assert_eq!(session.frame_sequence(4), 1);
     }
 
     #[test]

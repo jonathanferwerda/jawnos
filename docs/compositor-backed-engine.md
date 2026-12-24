@@ -3180,3 +3180,41 @@ compiled for Android.
   the process running; new `SandboxEnforcement`/`LaunchFailed` errors carry
   refusals. Tests: crate `process` tests and
   `t/2137-jawn-web-a6-slices-4.t`.
+
+### A6 fifth five slices landed 2026-12-24
+
+- **A6 cross-site navigation and process switch landed 2026-12-24:**
+  `ProcessTable::navigate_view` routes a window to a new site, releases a
+  former process that loses its last view (freeing a slot at the process cap
+  first), and reports `ViewNavigation` (`previous`, `process`, `switched`,
+  `released`); `ProcessHost::navigate_view` starts and supervises the new
+  process, terminates the released one and exposes `view_process`. Tests:
+  crate `process` tests and `t/2138-jawn-web-a6-slices-5.t`.
+- **A6 content-process surface and input frames landed 2026-12-24:**
+  `ContentProcessSession` records host `surface` configurations as
+  `SurfaceInfo`, counts `input`/`action` messages, and answers surface, input
+  and action messages with per-window numbered `frame` replies
+  (`surfaces`/`surface`/`inputs`/`actions`/`frame_sequence` accessors). Tests:
+  crate `content_process` tests and `t/2138-jawn-web-a6-slices-5.t`.
+- **A6 child health polling and exit crashes landed 2026-12-24:**
+  `ProcessHost::check_child` polls a `SpawnedContentProcess`, advances the
+  stability window while it runs, and records an exited child as a crash with
+  the exit code/signal reason and next restart time (`ChildHealth`); wait
+  failures surface as `ProcessError::WaitFailed`. Tests: crate `process` tests
+  and `t/2138-jawn-web-a6-slices-5.t`.
+- **A6 sandbox audit host bridge landed 2026-12-24:** `SandboxBridge` shares
+  one `SandboxAudit` and violation log across clones, registers
+  `__jawn_sandbox_*` host functions and `JAWNOS_SANDBOX_SHIM_JS`
+  (`jawnosSandbox.canRead`/`canWrite`/`canUseDevice`/`canNetwork`/
+  `canRouteBridge`), and `Page` owns a bridge (default untrusted, updated by
+  `apply_policy`/`set_sandbox_profile`) with `sandbox_violations` and
+  `take_sandbox_violations`. Tests: crate `sandbox`/`lib` tests and
+  `t/2138-jawn-web-a6-slices-5.t`.
+- **A6 update manifest staging and digest checks landed 2026-12-24:**
+  `UpdateManifest` parses and validates the one-line feed record (`version`,
+  `channel`, 64-hex `sha256`, `artifact`, optional positive `size`),
+  `to_line` round-trips it and `verify_artifact` checks the digest/size;
+  `UpdateCadence::record_manifest` stages only a matching-channel, newer,
+  non-quarantined manifest and exposes it through `staged_manifest`/
+  `take_staged_manifest`, clearing it on `activate`, rollback and bare stages.
+  Tests: crate `update` tests and `t/2138-jawn-web-a6-slices-5.t`.

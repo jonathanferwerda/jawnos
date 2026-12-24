@@ -338,6 +338,7 @@ pub enum ProcessError {
     InvalidSandbox(String),
     SandboxEnforcement(String),
     LaunchFailed(String),
+    WaitFailed(String),
     UnroutedWindow { window_id: u64 },
     WindowOwnership {
         window_id: u64,
@@ -388,6 +389,9 @@ impl fmt::Display for ProcessError {
             }
             ProcessError::LaunchFailed(message) => {
                 write!(f, "content process launch failed: {message}")
+            }
+            ProcessError::WaitFailed(message) => {
+                write!(f, "content process wait failed: {message}")
             }
             ProcessError::UnroutedWindow { window_id } => {
                 write!(f, "window {window_id} is not routed to a content process")
@@ -595,6 +599,64 @@ impl ProcessTable {
     pub fn processes(&self) -> Vec<&ProcessSpec> {
         self.specs.values().collect()
     }
+
+    /// Route a window to a site for a navigation, releasing the old process
+    /// when this window was its last view so a cross-site navigation does not
+    /// leak a process (or hit the process cap).
+    pub fn navigate_view(
+        &mut self,
+        window_id: u64,
+        site: SiteKey,
+        policy: &ProcessPolicy,
+    ) -> Result<ViewNavigation, ProcessError> {
+        let previous = self.view_process(window_id);
+        let mut released = None;
+        if let Some(prev) = previous {
+            let target = Self::key_for(&site, policy);
+            let stays = self
+                .specs
+                .get(&prev)
+                .map(|spec| spec.site == target)
+                .unwrap_or(false);
+            if !stays
+                && policy.max_processes > 0
+                && self.views_for(prev) == vec![window_id]
+                && self.specs.len() >= policy.max_processes
+            {
+                self.release(prev);
+                released = Some(prev);
+            }
+        }
+        let id = self.acquire(site, policy)?;
+        self.views.insert(window_id, id);
+        if previous != Some(id) {
+            if let Some(prev) = previous {
+                if released.is_none() && self.views_for(prev).is_empty() {
+                    self.release(prev);
+                    released = Some(prev);
+                }
+            }
+        }
+        Ok(ViewNavigation {
+            previous: previous.filter(|prev| *prev != id),
+            process: id,
+            switched: previous != Some(id),
+            released,
+        })
+    }
+}
+
+/// The result of routing a window to a page URL's site.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ViewNavigation {
+    /// The process the window was in before, when it differed from `process`.
+    pub previous: Option<ProcessId>,
+    /// The process now rendering the window.
+    pub process: ProcessId,
+    /// Whether the window moved to a different content process.
+    pub switched: bool,
+    /// The old process released because this window was its last view.
+    pub released: Option<ProcessId>,
 }
 
 /// The launch specification for one content process: the program, the args
@@ -1085,6 +1147,35 @@ impl ProcessSupervisor {
     }
 }
 
+/// Human-readable exit reason for a dead content process.
+fn exit_reason(status: std::process::ExitStatus) -> String {
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::ExitStatusExt;
+        if let Some(signal) = status.signal() {
+            return format!("content process terminated by signal {signal}");
+        }
+    }
+    match status.code() {
+        Some(0) => "content process exited".to_string(),
+        Some(code) => format!("content process exited with status {code}"),
+        None => format!("content process exited: {status}"),
+    }
+}
+
+/// What polling a spawned content process found.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ChildHealth {
+    /// The child is still running; its stability window was observed.
+    Running,
+    /// The child exited; the crash is recorded and `next_restart_ms` is the
+    /// next allowed restart time (`None` once the restart budget is spent).
+    Exited {
+        reason: String,
+        next_restart_ms: Option<u64>,
+    },
+}
+
 /// Host-side coordinator for the content-process split: owns the view/process
 /// table, the isolation policy and the crash/restart supervisor so the host
 /// opens views, routes IPC, observes crashes and cleans up terminated
@@ -1128,6 +1219,41 @@ impl ProcessHost {
             Some(_) => {}
         }
         Ok(id)
+    }
+
+    /// Route a window to a new page URL, switching content process on a
+    /// cross-site navigation and supervising the new process.
+    pub fn navigate_view(
+        &mut self,
+        window_id: u64,
+        url: &str,
+        profile: impl Into<String>,
+        now_ms: u64,
+    ) -> Result<ViewNavigation, ProcessError> {
+        let site = SiteKey::from_url(url, profile)
+            .ok_or_else(|| ProcessError::InvalidUrl(url.to_string()))?;
+        let navigation = self.table.navigate_view(window_id, site, &self.policy)?;
+        if navigation.switched {
+            match self.supervisor.state(navigation.process) {
+                None => {
+                    self.supervisor.start(navigation.process);
+                    self.supervisor.mark_running_at(navigation.process, now_ms)?;
+                }
+                Some(ProcessState::Starting) => {
+                    self.supervisor.mark_running_at(navigation.process, now_ms)?;
+                }
+                Some(_) => {}
+            }
+        }
+        if let Some(old) = navigation.released {
+            self.supervisor.terminate(old);
+        }
+        Ok(navigation)
+    }
+
+    /// The content process currently routing a window.
+    pub fn view_process(&self, window_id: u64) -> Option<ProcessId> {
+        self.table.view_process(window_id)
     }
 
     /// Build the sandboxed launch specification for an existing content
@@ -1228,6 +1354,33 @@ impl ProcessHost {
     /// Let the supervisor observe a running process's stability window.
     pub fn observe_running(&mut self, id: ProcessId, now_ms: u64) -> bool {
         self.supervisor.observe_running_at(id, now_ms)
+    }
+
+    /// Poll a spawned content process: a running child advances the stability
+    /// window, while an exited child becomes a recorded crash with the exit
+    /// reason and the next allowed restart time.
+    pub fn check_child(
+        &mut self,
+        id: ProcessId,
+        spawned: &mut crate::content_process::SpawnedContentProcess,
+        now_ms: u64,
+    ) -> Result<ChildHealth, ProcessError> {
+        if self.table.spec(id).is_none() {
+            return Err(ProcessError::UnknownProcess(id));
+        }
+        let status = spawned
+            .try_wait()
+            .map_err(|error| ProcessError::WaitFailed(error.to_string()))?;
+        let Some(status) = status else {
+            self.supervisor.observe_running_at(id, now_ms);
+            return Ok(ChildHealth::Running);
+        };
+        let reason = exit_reason(status);
+        let next_restart_ms = self.process_crashed(id, now_ms, &reason);
+        Ok(ChildHealth::Exited {
+            reason,
+            next_restart_ms,
+        })
     }
 
     /// Terminate and remove a content process and all its view bindings.
@@ -1766,6 +1919,139 @@ mod tests {
         };
         let mut child = launch.spawn().unwrap();
         assert!(child.wait().unwrap().success());
+    }
+
+    #[test]
+    fn navigation_switches_processes_and_releases_orphans() {
+        let policy = ProcessPolicy::default();
+        let mut routes = ProcessTable::new();
+        let first = routes
+            .bind_view_url(7, "https://a.test/one", "default", &policy)
+            .unwrap();
+        let same = routes
+            .navigate_view(7, SiteKey::new("https://a.test", "default"), &policy)
+            .unwrap();
+        assert_eq!(same.process, first);
+        assert!(!same.switched);
+        assert_eq!(same.previous, None);
+        assert_eq!(same.released, None);
+
+        // A second window keeps the first process alive across a switch.
+        let second = routes
+            .bind_view_url(8, "https://a.test/two", "default", &policy)
+            .unwrap();
+        assert_eq!(second, first);
+        let kept = routes
+            .navigate_view(7, SiteKey::new("https://b.test", "default"), &policy)
+            .unwrap();
+        assert!(kept.switched);
+        assert_eq!(kept.previous, Some(first));
+        assert_ne!(kept.process, first);
+        assert_eq!(kept.released, None);
+        assert_eq!(routes.view_process(8), Some(first));
+
+        // Moving the last window releases the orphan process.
+        let moved = routes
+            .navigate_view(8, SiteKey::new("https://b.test", "default"), &policy)
+            .unwrap();
+        assert_eq!(moved.process, kept.process);
+        assert_eq!(moved.released, Some(first));
+        assert!(routes.spec(first).is_none());
+    }
+
+    #[test]
+    fn navigation_swaps_processes_at_the_process_cap() {
+        let policy = ProcessPolicy {
+            max_processes: 1,
+            ..ProcessPolicy::default()
+        };
+        let mut routes = ProcessTable::new();
+        let first = routes
+            .bind_view_url(7, "https://a.test/", "default", &policy)
+            .unwrap();
+        let nav = routes
+            .navigate_view(7, SiteKey::new("https://b.test", "default"), &policy)
+            .unwrap();
+        assert_ne!(nav.process, first);
+        assert_eq!(nav.released, Some(first));
+        assert_eq!(routes.process_count(), 1);
+        assert_eq!(routes.view_process(7), Some(nav.process));
+    }
+
+    #[test]
+    fn process_host_navigates_views_and_supervises_the_new_process() {
+        let mut host = ProcessHost::new(
+            ProcessPolicy::default(),
+            ProcessSupervisor::with_backoff(2, 100, 500),
+        );
+        let first = host.open_view(7, "https://a.test/", "default", 100).unwrap();
+        let nav = host
+            .navigate_view(7, "https://b.test/next", "default", 200)
+            .unwrap();
+        assert!(nav.switched);
+        assert_eq!(nav.previous, Some(first));
+        assert_eq!(nav.released, Some(first));
+        assert_eq!(
+            host.supervisor.state(nav.process),
+            Some(ProcessState::Running)
+        );
+        assert_eq!(host.supervisor.state(first), Some(ProcessState::Terminated));
+        assert_eq!(host.view_process(7), Some(nav.process));
+        let same = host
+            .navigate_view(7, "https://b.test/other", "default", 300)
+            .unwrap();
+        assert!(!same.switched);
+        assert_eq!(same.process, nav.process);
+        assert!(matches!(
+            host.navigate_view(7, "about:blank", "default", 400),
+            Err(ProcessError::InvalidUrl(_))
+        ));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn process_host_polls_a_child_and_records_its_exit_as_a_crash() {
+        let mut host = ProcessHost::new(
+            ProcessPolicy::default(),
+            ProcessSupervisor::with_backoff(2, 100, 500),
+        );
+        let site = SiteKey::new("https://example.test", "default");
+        let id = host
+            .open_view(9, "https://example.test/page", "default", 100)
+            .unwrap();
+        let script = r#"printf '%s\n' '{"type":"hello","version":1,"site":"https://example.test","profile":"default"}'; read ready; read shutdown; exit 7"#;
+        let launch = ProcessLaunch {
+            program: "/bin/sh".to_string(),
+            args: vec!["-c".to_string(), script.to_string()],
+            env: Vec::new(),
+            working_directory: None,
+            site: site.clone(),
+            sandbox: SandboxProfile::untrusted(),
+        };
+        let mut spawned = host.spawn_launch(id, &launch, 200).unwrap();
+        assert_eq!(host.check_child(id, &mut spawned, 250).unwrap(), ChildHealth::Running);
+        spawned.shutdown("done").unwrap();
+        assert_eq!(spawned.wait().unwrap().code(), Some(7));
+        let health = host.check_child(id, &mut spawned, 500).unwrap();
+        match health {
+            ChildHealth::Exited {
+                reason,
+                next_restart_ms,
+            } => {
+                assert!(reason.contains("status 7"), "{reason}");
+                assert_eq!(next_restart_ms, Some(600));
+            }
+            other => panic!("expected an exit, got {other:?}"),
+        }
+        assert_eq!(
+            host.supervisor.last_crash_reason(id),
+            Some("content process exited with status 7")
+        );
+        assert_eq!(host.supervisor.state(id), Some(ProcessState::Crashed));
+        assert_eq!(
+            host.check_child(ProcessId(99), &mut spawned, 700),
+            Err(ProcessError::UnknownProcess(ProcessId(99)))
+        );
     }
 
     #[cfg(unix)]

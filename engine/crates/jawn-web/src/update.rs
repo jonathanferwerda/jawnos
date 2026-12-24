@@ -3,9 +3,9 @@
 //! A host checks the release feed on the channel's cadence, stages a newer
 //! engine build, activates it on restart, and rolls back when the new build
 //! crashes repeatedly before proving healthy. A rolled-back build is
-//! quarantined so the next check does not stage it again. This module is the
-//! pure schedule and state machine; transport and file staging stay with the
-//! host.
+//! quarantined so the next check does not stage it again. This module holds
+//! the pure schedule, manifest/digest check and state machine; transport and
+//! writing the staged file stay with the host.
 
 use std::collections::BTreeSet;
 use std::fmt;
@@ -130,6 +130,7 @@ impl UpdatePolicy {
 pub enum UpdateError {
     InvalidPolicy(String),
     InvalidVersion(String),
+    InvalidManifest(String),
     NotNewer {
         current: EngineVersion,
         candidate: EngineVersion,
@@ -141,6 +142,9 @@ impl fmt::Display for UpdateError {
         match self {
             UpdateError::InvalidPolicy(message) => write!(f, "invalid update policy: {message}"),
             UpdateError::InvalidVersion(version) => write!(f, "invalid engine version: {version}"),
+            UpdateError::InvalidManifest(message) => {
+                write!(f, "invalid update manifest: {message}")
+            }
             UpdateError::NotNewer { current, candidate } => write!(
                 f,
                 "engine update {candidate} is not newer than {current}"
@@ -150,6 +154,162 @@ impl fmt::Display for UpdateError {
 }
 
 impl std::error::Error for UpdateError {}
+
+/// One engine update feed record: the published version, channel, artifact
+/// digest, artifact name/path and optional byte size.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct UpdateManifest {
+    pub version: EngineVersion,
+    pub channel: UpdateChannel,
+    pub sha256: String,
+    pub artifact: String,
+    pub size_bytes: Option<u64>,
+}
+
+impl UpdateManifest {
+    /// Parse a one-line record of space-separated `key=value` fields:
+    /// `version= channel= sha256= artifact= [size=]`.
+    pub fn parse(text: &str) -> Result<UpdateManifest, UpdateError> {
+        let mut version = None;
+        let mut channel = None;
+        let mut digest = None;
+        let mut artifact = None;
+        let mut size_bytes = None;
+        for token in text.split_whitespace() {
+            let (key, value) = token.split_once('=').ok_or_else(|| {
+                UpdateError::InvalidManifest(format!("manifest token {token:?} is not key=value"))
+            })?;
+            match key {
+                "version" => {
+                    if version.is_some() {
+                        return Err(UpdateError::InvalidManifest(
+                            "manifest repeats version".to_string(),
+                        ));
+                    }
+                    let parsed = EngineVersion::parse(value).ok_or_else(|| {
+                        UpdateError::InvalidManifest(format!("invalid version {value:?}"))
+                    })?;
+                    version = Some(parsed);
+                }
+                "channel" => {
+                    if channel.is_some() {
+                        return Err(UpdateError::InvalidManifest(
+                            "manifest repeats channel".to_string(),
+                        ));
+                    }
+                    let parsed = UpdateChannel::parse(value).ok_or_else(|| {
+                        UpdateError::InvalidManifest(format!("invalid channel {value:?}"))
+                    })?;
+                    channel = Some(parsed);
+                }
+                "sha256" => {
+                    if digest.is_some() {
+                        return Err(UpdateError::InvalidManifest(
+                            "manifest repeats sha256".to_string(),
+                        ));
+                    }
+                    digest = Some(value.to_ascii_lowercase());
+                }
+                "artifact" => {
+                    if artifact.is_some() {
+                        return Err(UpdateError::InvalidManifest(
+                            "manifest repeats artifact".to_string(),
+                        ));
+                    }
+                    artifact = Some(value.to_string());
+                }
+                "size" => {
+                    if size_bytes.is_some() {
+                        return Err(UpdateError::InvalidManifest(
+                            "manifest repeats size".to_string(),
+                        ));
+                    }
+                    let parsed: u64 = value.parse().map_err(|_| {
+                        UpdateError::InvalidManifest(format!("invalid artifact size {value:?}"))
+                    })?;
+                    size_bytes = Some(parsed);
+                }
+                other => {
+                    return Err(UpdateError::InvalidManifest(format!(
+                        "unknown manifest field {other:?}"
+                    )));
+                }
+            }
+        }
+        let manifest = UpdateManifest {
+            version: version.ok_or_else(|| {
+                UpdateError::InvalidManifest("manifest is missing version".to_string())
+            })?,
+            channel: channel.ok_or_else(|| {
+                UpdateError::InvalidManifest("manifest is missing channel".to_string())
+            })?,
+            sha256: digest.ok_or_else(|| {
+                UpdateError::InvalidManifest("manifest is missing sha256".to_string())
+            })?,
+            artifact: artifact.ok_or_else(|| {
+                UpdateError::InvalidManifest("manifest is missing artifact".to_string())
+            })?,
+            size_bytes,
+        };
+        manifest.validate()?;
+        Ok(manifest)
+    }
+
+    /// Check the manifest fields: a 64-character hex SHA-256 digest, a
+    /// non-empty artifact name and a positive size when one is given.
+    pub fn validate(&self) -> Result<(), UpdateError> {
+        if self.sha256.len() != 64 || !self.sha256.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+            return Err(UpdateError::InvalidManifest(format!(
+                "sha256 {:?} is not a 64-character hex digest",
+                self.sha256
+            )));
+        }
+        if self.artifact.trim().is_empty() {
+            return Err(UpdateError::InvalidManifest(
+                "manifest artifact is empty".to_string(),
+            ));
+        }
+        if self.size_bytes == Some(0) {
+            return Err(UpdateError::InvalidManifest(
+                "manifest size must be positive".to_string(),
+            ));
+        }
+        Ok(())
+    }
+
+    /// Whether `bytes` match the manifest's digest and size (when given).
+    pub fn verify_artifact(&self, bytes: &[u8]) -> bool {
+        if let Some(size) = self.size_bytes {
+            if bytes.len() as u64 != size {
+                return false;
+            }
+        }
+        hex_digest(&crate::pins::sha256(bytes)).eq_ignore_ascii_case(&self.sha256)
+    }
+
+    /// The one-line manifest form that `parse` reads back.
+    pub fn to_line(&self) -> String {
+        let mut line = format!(
+            "version={} channel={} sha256={} artifact={}",
+            self.version,
+            self.channel.as_str(),
+            self.sha256,
+            self.artifact
+        );
+        if let Some(size) = self.size_bytes {
+            line.push_str(&format!(" size={size}"));
+        }
+        line
+    }
+}
+
+fn hex_digest(digest: &[u8; 32]) -> String {
+    let mut out = String::with_capacity(64);
+    for byte in digest {
+        out.push_str(&format!("{byte:02x}"));
+    }
+    out
+}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum UpdateStatus {
@@ -164,6 +324,7 @@ pub struct UpdateCadence {
     policy: UpdatePolicy,
     current: EngineVersion,
     staged: Option<EngineVersion>,
+    staged_manifest: Option<UpdateManifest>,
     previous: Option<EngineVersion>,
     quarantined: BTreeSet<EngineVersion>,
     last_check_ms: Option<u64>,
@@ -178,6 +339,7 @@ impl UpdateCadence {
             policy,
             current,
             staged: None,
+            staged_manifest: None,
             previous: None,
             quarantined: BTreeSet::new(),
             last_check_ms: None,
@@ -202,6 +364,16 @@ impl UpdateCadence {
 
     pub fn staged_version(&self) -> Option<EngineVersion> {
         self.staged
+    }
+
+    /// The manifest of the currently staged build, when one was staged from a
+    /// feed record.
+    pub fn staged_manifest(&self) -> Option<&UpdateManifest> {
+        self.staged_manifest.as_ref()
+    }
+
+    pub fn take_staged_manifest(&mut self) -> Option<UpdateManifest> {
+        self.staged_manifest.take()
     }
 
     pub fn previous_version(&self) -> Option<EngineVersion> {
@@ -273,8 +445,39 @@ impl UpdateCadence {
             .unwrap_or(false);
         if !already_newer {
             self.staged = Some(latest);
+            self.staged_manifest = None;
         }
         UpdateStatus::Available(self.staged.unwrap_or(latest))
+    }
+
+    /// Record a successful feed check that carried a full manifest: verify the
+    /// manifest, stage it when its channel matches, its version is newer and it
+    /// is not quarantined, and expose the artifact through `staged_manifest`.
+    pub fn record_manifest(
+        &mut self,
+        now_ms: u64,
+        manifest: UpdateManifest,
+    ) -> Result<UpdateStatus, UpdateError> {
+        manifest.validate()?;
+        self.last_check_ms = Some(now_ms);
+        self.consecutive_failures = 0;
+        if manifest.channel != self.policy.channel {
+            return Ok(UpdateStatus::UpToDate);
+        }
+        let version = manifest.version;
+        if version <= self.current || self.quarantined.contains(&version) {
+            return Ok(UpdateStatus::UpToDate);
+        }
+        match self.staged {
+            Some(staged) if staged > version => return Ok(UpdateStatus::Available(staged)),
+            Some(staged) if staged == version && self.staged_manifest.is_some() => {
+                return Ok(UpdateStatus::Available(staged));
+            }
+            _ => {}
+        }
+        self.staged = Some(version);
+        self.staged_manifest = Some(manifest);
+        Ok(UpdateStatus::Available(version))
     }
 
     /// Record a failed feed check; the next try waits longer. Returns the new
@@ -300,6 +503,7 @@ impl UpdateCadence {
             )));
         }
         self.staged = Some(version);
+        self.staged_manifest = None;
         Ok(())
     }
 
@@ -313,6 +517,7 @@ impl UpdateCadence {
         self.previous = Some(self.current);
         self.current = staged;
         self.staged = None;
+        self.staged_manifest = None;
         self.startup_crashes = 0;
         Some(staged)
     }
@@ -337,6 +542,7 @@ impl UpdateCadence {
         self.current = previous;
         self.previous = None;
         self.staged = None;
+        self.staged_manifest = None;
         self.startup_crashes = 0;
         Some(self.current)
     }
@@ -345,6 +551,97 @@ impl UpdateCadence {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn manifests_parse_validate_and_verify_artifact_digests() {
+        let bytes = b"engine build bytes";
+        let hex: String = crate::pins::sha256(bytes)
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect();
+        let line = format!(
+            "version=0.1.7180 channel=stable sha256={} artifact=jawn-web-0.1.7180 size={}",
+            hex.to_ascii_uppercase(),
+            bytes.len()
+        );
+        let manifest = UpdateManifest::parse(&line).unwrap();
+        assert_eq!(manifest.version, EngineVersion::new(0, 1, 7180));
+        assert_eq!(manifest.channel, UpdateChannel::Stable);
+        assert_eq!(manifest.sha256, hex);
+        assert_eq!(manifest.artifact, "jawn-web-0.1.7180");
+        assert_eq!(manifest.size_bytes, Some(bytes.len() as u64));
+        assert!(manifest.verify_artifact(bytes));
+        assert!(!manifest.verify_artifact(b"other bytes"));
+        assert_eq!(UpdateManifest::parse(&manifest.to_line()).unwrap(), manifest);
+
+        assert!(matches!(
+            UpdateManifest::parse("version=0.1.7180 channel=stable sha256=abc artifact=x"),
+            Err(UpdateError::InvalidManifest(_))
+        ));
+        assert!(matches!(
+            UpdateManifest::parse("version=0.1.7180 channel=beta sha256=00 artifact=x"),
+            Err(UpdateError::InvalidManifest(_))
+        ));
+        assert!(matches!(
+            UpdateManifest::parse("version=0.1.7180 channel=stable sha256=00 artifact=x size=0"),
+            Err(UpdateError::InvalidManifest(_))
+        ));
+        assert!(matches!(
+            UpdateManifest::parse("version=0.1.7180 channel=stable sha256=00 artifact=x bogus=1"),
+            Err(UpdateError::InvalidManifest(_))
+        ));
+        assert!(matches!(
+            UpdateManifest::parse("version=0.1.7180 channel=stable artifact=x"),
+            Err(UpdateError::InvalidManifest(_))
+        ));
+    }
+
+    #[test]
+    fn cadence_stages_a_matching_manifest_artifact_and_clears_it_on_activate() {
+        let bytes = b"engine build bytes";
+        let hex: String = crate::pins::sha256(bytes)
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect();
+        let manifest = UpdateManifest {
+            version: EngineVersion::new(0, 1, 7180),
+            channel: UpdateChannel::Stable,
+            sha256: hex,
+            artifact: "jawn-web-0.1.7180".to_string(),
+            size_bytes: Some(bytes.len() as u64),
+        };
+        let mut cadence = UpdateCadence::new(
+            UpdatePolicy::stable(),
+            EngineVersion::new(0, 1, 7179),
+        )
+        .unwrap();
+        assert_eq!(
+            cadence.record_manifest(1_000, manifest.clone()).unwrap(),
+            UpdateStatus::Available(manifest.version)
+        );
+        assert_eq!(cadence.staged_manifest(), Some(&manifest));
+        assert_eq!(cadence.staged_version(), Some(manifest.version));
+        assert_eq!(
+            cadence.record_manifest(1_100, manifest.clone()).unwrap(),
+            UpdateStatus::Available(manifest.version)
+        );
+        assert_eq!(cadence.staged_manifest(), Some(&manifest));
+
+        let mut wrong = manifest.clone();
+        wrong.channel = UpdateChannel::Working;
+        wrong.version = EngineVersion::new(0, 1, 7181);
+        assert_eq!(
+            cadence.record_manifest(1_200, wrong).unwrap(),
+            UpdateStatus::UpToDate
+        );
+        assert_eq!(cadence.staged_manifest(), Some(&manifest));
+
+        assert_eq!(cadence.take_staged_manifest().unwrap(), manifest);
+        assert!(cadence.staged_manifest().is_none());
+        cadence.stage(manifest.version).unwrap();
+        assert!(cadence.staged_manifest().is_none());
+        assert_eq!(cadence.activate(), Some(manifest.version));
+    }
 
     #[test]
     fn versions_parse_display_and_order_by_numeric_parts() {

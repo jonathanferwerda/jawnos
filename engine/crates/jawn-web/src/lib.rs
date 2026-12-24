@@ -129,7 +129,7 @@ pub use html::{
 pub use indexeddb::{IndexedDb, IndexedDbError, StoreOptions, INDEXEDDB_SHIM_JS};
 pub use content_process::{
     parse_content_process_args, run_content_process_stdio, ChildStdio, ContentProcessConfig,
-    ContentProcessOutcome, ContentProcessSession, SpawnedContentProcess, StdioStream,
+    ContentProcessOutcome, ContentProcessSession, SpawnedContentProcess, StdioStream, SurfaceInfo,
 };
 pub use ipc::{IpcChannel, IpcError, IpcMessage, IPC_PROTOCOL_VERSION, MAX_IPC_LINE_BYTES};
 pub use layout::{document_height, layout_element_boxes, render_frame, render_scene, ElementBox};
@@ -162,14 +162,16 @@ pub use permissions::{
     PermissionPrompt, PermissionRequest, DEFAULT_PROMPT_TIMEOUT_MS, JAWNOS_PERMISSIONS_SHIM_JS,
 };
 pub use process::{
-    enforce_sandbox_in_process, ProcessError, ProcessHost, ProcessId, ProcessLaunch, ProcessPolicy,
+    enforce_sandbox_in_process, ChildHealth, ProcessError, ProcessHost, ProcessId, ProcessLaunch, ProcessPolicy,
     ProcessSpec, ProcessState, ProcessSupervisor, SandboxIsolation, SandboxLimits,
+    ViewNavigation,
     DEFAULT_SANDBOX_CPU_MS, DEFAULT_SANDBOX_FILE_SIZE_BYTES, DEFAULT_SANDBOX_MEMORY_BYTES,
     DEFAULT_SANDBOX_OPEN_FILES, MAX_SANDBOX_DEVICES, MAX_SANDBOX_ROOTS,
     CONTENT_PROCESS_FLAG, ProcessTable, SandboxProfile, SiteKey,
 };
 pub use sandbox::{
-    SandboxAction, SandboxAudit, SandboxViolation, MAX_SANDBOX_VIOLATIONS,
+    SandboxAction, SandboxAudit, SandboxViolation, SandboxBridge, JAWNOS_SANDBOX_SHIM_JS,
+    MAX_SANDBOX_VIOLATIONS,
 };
 pub use rejections::{
     install_host_functions as install_rejection_host_functions, Rejection, RejectionLog,
@@ -232,7 +234,7 @@ pub use trust::{
 };
 pub use update::{
     EngineVersion, UpdateCadence, UpdateChannel, UpdateError, UpdatePolicy, UpdateStatus,
-    HOUR_MS,
+    UpdateManifest, HOUR_MS,
 };
 pub use websocket::{
     accept_key, close_payload, connect_tcp, decode_frame, generate_client_key,
@@ -277,6 +279,7 @@ pub struct Page {
     pub clipboard: Clipboard,
     pub history: History,
     pub permissions: PermissionBroker,
+    pub sandbox: SandboxBridge,
     permission_policy: PermissionPolicy,
 }
 
@@ -314,6 +317,7 @@ impl Default for Page {
             clipboard: Clipboard::new(),
             history: History::new(),
             permissions: PermissionBroker::new(),
+            sandbox: SandboxBridge::new(SandboxProfile::untrusted()),
             permission_policy: PermissionPolicy::house_untrusted(),
         }
     }
@@ -360,6 +364,7 @@ impl Page {
             clipboard: Clipboard::new(),
             history: History::new(),
             permissions: PermissionBroker::new(),
+            sandbox: SandboxBridge::new(SandboxProfile::untrusted()),
             permission_policy: PermissionPolicy::house_untrusted(),
         }
     }
@@ -448,6 +453,10 @@ impl Page {
             PageTrust::FirstParty => PermissionPolicy::first_party(),
             PageTrust::Untrusted => PermissionPolicy::house_untrusted(),
         };
+        self.sandbox.set_profile(match policy.trust {
+            PageTrust::FirstParty => SandboxProfile::first_party(),
+            PageTrust::Untrusted => SandboxProfile::untrusted(),
+        });
         self.console = ConsoleLog::with_limits(
             policy.console_entries,
             policy.console_message_bytes,
@@ -734,6 +743,33 @@ impl Page {
         self.permissions.answer_prompt(id, decision, self.clock.now_ms())
     }
 
+    /// Replace the page's sandbox profile and clear pending violations.
+    pub fn set_sandbox_profile(&self, profile: SandboxProfile) {
+        self.sandbox.set_profile(profile);
+    }
+
+    pub fn sandbox_profile(&self) -> SandboxProfile {
+        self.sandbox.profile()
+    }
+
+    /// Pending sandbox refusals recorded by page host checks.
+    pub fn sandbox_violations(&self) -> Vec<SandboxViolation> {
+        self.sandbox.violations()
+    }
+
+    pub fn take_sandbox_violations(&self) -> Vec<SandboxViolation> {
+        self.sandbox.take_violations()
+    }
+
+    /// Register the page's sandbox host functions and evaluate
+    /// `JAWNOS_SANDBOX_SHIM_JS`.
+    pub fn install_sandbox_host_functions(
+        &self,
+        runtime: &mut dyn JsRuntime,
+    ) -> Result<(), JsError> {
+        self.sandbox.install_host_functions(runtime)
+    }
+
     /// Register the page's session-history host functions for `url`.
     pub fn install_history_host_functions(
         &self,
@@ -937,6 +973,7 @@ impl Page {
         self.install_clipboard_host_functions(runtime)?;
         self.install_url_host_functions(runtime)?;
         self.install_permission_host_functions(url, runtime)?;
+        self.install_sandbox_host_functions(runtime)?;
         self.run_scripts(runtime)
     }
 
@@ -1000,6 +1037,7 @@ impl Page {
         self.install_timer_host_functions(runtime, now)?;
         self.install_rejection_host_functions(runtime)?;
         self.install_permission_host_functions(url, runtime)?;
+        self.install_sandbox_host_functions(runtime)?;
         let (mut report, slot) = {
             let console = self.console.clone();
             let layout_bindings = self.layout_bindings();
@@ -1126,6 +1164,7 @@ impl Page {
         self.install_clipboard_host_functions(runtime)?;
         self.install_url_host_functions(runtime)?;
         self.install_permission_host_functions(url, runtime)?;
+        self.install_sandbox_host_functions(runtime)?;
         self.install_route_bridge(runtime, transport)?;
         self.run_scripts(runtime)
     }
@@ -1155,6 +1194,7 @@ impl Page {
         self.install_clipboard_host_functions(runtime)?;
         self.install_url_host_functions(runtime)?;
         self.install_permission_host_functions(url, runtime)?;
+        self.install_sandbox_host_functions(runtime)?;
         self.run_scripts_in_dom(url, runtime)
     }
 
@@ -1183,6 +1223,7 @@ impl Page {
         self.install_clipboard_host_functions(runtime)?;
         self.install_url_host_functions(runtime)?;
         self.install_permission_host_functions(url, runtime)?;
+        self.install_sandbox_host_functions(runtime)?;
         self.install_route_bridge(runtime, transport)?;
         self.run_scripts_in_dom(url, runtime)
     }
@@ -1372,7 +1413,8 @@ mod tests {
         assert!(runtime.evals[14].contains("navigator.clipboard"));
         assert!(runtime.evals[15].contains("globalThis.URL"));
         assert!(runtime.evals[16].contains("navigator.permissions"));
-        assert_eq!(runtime.evals[17], "first()");
+        assert!(runtime.evals[17].contains("jawnosSandbox"));
+        assert_eq!(runtime.evals[18], "first()");
         runtime
             .call_global("__jawn_cookie_set", &["sid=7; Path=/".into()])
             .unwrap();
@@ -1407,6 +1449,43 @@ mod tests {
                 .unwrap(),
             JsValue::Bool(true)
         );
+    }
+
+    #[test]
+    fn page_sandbox_bridge_applies_policy_and_records_violations() {
+        use crate::runtime::test_support::RecordingRuntime;
+
+        let mut page = Page::parse("");
+        assert_eq!(page.sandbox_profile(), SandboxProfile::untrusted());
+        let mut runtime = RecordingRuntime::new();
+        page.install_sandbox_host_functions(&mut runtime).unwrap();
+        assert!(runtime
+            .evals
+            .iter()
+            .any(|script| script.contains("jawnosSandbox")));
+        assert_eq!(
+            runtime
+                .call_global("__jawn_sandbox_read", &["/assets/app.css".into()])
+                .unwrap(),
+            JsValue::Bool(false)
+        );
+        assert_eq!(page.sandbox_violations().len(), 1);
+        page.set_sandbox_profile(SandboxProfile::first_party());
+        assert!(page.sandbox_violations().is_empty());
+        assert_eq!(
+            runtime.call_global("__jawn_sandbox_network", &[]).unwrap(),
+            JsValue::Bool(true)
+        );
+        assert_eq!(
+            runtime
+                .call_global("__jawn_sandbox_device", &["camera".into()])
+                .unwrap(),
+            JsValue::Bool(false)
+        );
+        assert_eq!(page.take_sandbox_violations().len(), 1);
+        assert!(page.sandbox_violations().is_empty());
+        page.apply_policy(&PagePolicy::untrusted());
+        assert_eq!(page.sandbox_profile(), SandboxProfile::untrusted());
     }
 
     #[test]
@@ -1531,8 +1610,9 @@ mod tests {
         assert!(runtime.evals[14].contains("navigator.clipboard"));
         assert!(runtime.evals[15].contains("globalThis.URL"));
         assert!(runtime.evals[16].contains("navigator.permissions"));
-        assert_eq!(runtime.evals[17], ROUTE_SHIM_JS.trim());
-        assert_eq!(runtime.evals[18], "first()");
+        assert_eq!(runtime.evals[17], JAWNOS_SANDBOX_SHIM_JS.trim());
+        assert_eq!(runtime.evals[18], ROUTE_SHIM_JS.trim());
+        assert_eq!(runtime.evals[19], "first()");
         let result = runtime
             .call_global(
                 "jawnos_route",
