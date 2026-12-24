@@ -756,6 +756,18 @@ sub integrate_ticket {
 		}
 	}
 
+	# The taste gate: a changed suggestion/autocomplete source must filter
+	# private apps (jawn-oracle Tier A); enqueue's preflight checks first.
+	my $taste_gate = "$root/scripts/taste_gate.pl";
+	if (-f $taste_gate) {
+		my ($grc, $gout) = LandQueue::run_in($root, $^X, $taste_gate,
+			'--root', $root, '--range', "$base..$sha", '--rev', $sha);
+		if ($grc != 0) {
+			my $why = (defined $gout && length $gout) ? $gout : "taste_gate exited $grc";
+			return (0, 'taste', "the taste gate refused the branch:\n$why");
+		}
+	}
+
 	my ($mrc, $merges) = git_in($root, 'rev-list', '--merges', '--count', "$base..$sha");
 	return (0, 'rebase', 'the branch contains merge commits; rebase it linear before enqueueing')
 		if $mrc == 0 && ($merges // 0) > 0;

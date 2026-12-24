@@ -160,6 +160,36 @@ sub app_visible_now {
 	return &app_hidden_now($app) ? 0 : 1;
 }
 
+# The app suggestions a picker may offer: one catalog read (visible_only),
+# minus every private app. Private is excluded even when a live fingerprint
+# grant would reveal it in the window list - a suggestion is never a way to
+# surface a private app. Every suggest/autocomplete caller goes through this
+# helper so the rule lives in one place (scripts/taste_gate.pl,
+# no-private-in-suggestions).
+sub apps_suggestible {
+	my ($rows) = @_;
+	if (!defined $rows) {
+		$rows = (defined &Manager::internet_app_catalog)
+			? eval { &Manager::internet_app_catalog({ visible_only => 1 }) }
+			: undef;
+	}
+	$rows = [] unless ref $rows eq 'ARRAY';
+	my (%seen, @apps);
+	foreach my $row ( @{$rows} ) {
+		next unless ref $row eq 'HASH';
+		my $app = (defined $row->{'app'} && !ref $row->{'app'}) ? $row->{'app'} . '' : '';
+		$app =~ s/^\s+|\s+$//g;
+		next unless length $app;
+		next if $seen{$app}++;
+		next if eval { &app_private_now($app) };
+		my $title = (defined $row->{'title'} && !ref $row->{'title'}) ? $row->{'title'} . '' : '';
+		$title = &subs::format_name($app) unless length $title;
+		next unless length $title;
+		push @apps, { app => $app, title => $title };
+	}
+	return \@apps;
+}
+
 sub internet_domain_app_map {
 	my $value = &setting_grabber({ app => 'internet', setting => 'domain_apps' });
 	my $map = eval { decode_json($value || '{}') } || {};

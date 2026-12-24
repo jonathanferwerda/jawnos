@@ -5493,10 +5493,10 @@ sub action_37725 {
 }
 
 # GET /manager/thejawn/apps/suggest
-# Non-private app suggestions for the circle-capture screenshot chooser. The
-# catalog's visibility rule picks the candidate set; private is excluded even
-# when a live fingerprint unlock would reveal it, because a suggestion is never
-# a way to surface a private app.
+# Non-private app suggestions for the circle-capture screenshot chooser:
+# subs::apps_suggestible() runs the catalog's visibility rule and excludes
+# private even when a live fingerprint unlock would reveal it, because a
+# suggestion is never a way to surface a private app.
 sub action_37761 {
 	my $c = shift;
 	my $q = (defined $c->param('q') && !ref $c->param('q')) ? $c->param('q') . '' : '';
@@ -5505,20 +5505,8 @@ sub action_37761 {
 	$limit = (defined $limit && !ref $limit && $limit =~ /^\s*-?\d+(?:\.\d+)?\s*$/) ? int($limit + 0) : 6;
 	$limit = 1 if $limit < 1;
 	$limit = 8 if $limit > 8;
-	my $catalog = eval { &Manager::internet_app_catalog({ visible_only => 1 }) } || [];
-	my (%seen, @apps);
-	foreach my $row ( @{ ref $catalog eq 'ARRAY' ? $catalog : [] } ) {
-		next unless ref $row eq 'HASH';
-		my $app = (defined $row->{'app'} && !ref $row->{'app'}) ? $row->{'app'} . '' : '';
-		$app =~ s/^\s+|\s+$//g;
-		next unless length $app;
-		next if $seen{$app}++;
-		next if eval { &subs::app_private_now($app) };
-		my $title = (defined $row->{'title'} && !ref $row->{'title'}) ? $row->{'title'} . '' : '';
-		$title = &subs::format_name($app) unless length $title;
-		next unless length $title;
-		push @apps, { app => $app, title => $title };
-	}
+	my $suggestible = eval { &subs::apps_suggestible() };
+	my @apps = ref $suggestible eq 'ARRAY' ? @{$suggestible} : ();
 	my @out;
 	if (!length $q) {
 		@out = @apps;

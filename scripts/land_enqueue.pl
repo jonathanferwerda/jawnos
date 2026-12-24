@@ -150,6 +150,20 @@ sub preflight {
 		}
 	}
 
+	# The taste gate: a changed suggestion/autocomplete source must filter
+	# private apps (jawn-oracle Tier A). Read files from the branch tip, like
+	# the docs gate, so the authority judges the pushed branch.
+	my $taste_gate = "$root/scripts/taste_gate.pl";
+	if (-f $taste_gate) {
+		my ($gbrc, $gbase) = LandQueue::run_cmd('git', '-C', $root, 'merge-base',
+			"origin/$opt{'trunk'}", $sha);
+		if ($gbrc == 0 && defined $gbase && length $gbase) {
+			my ($grc, $gout) = LandQueue::run_cmd($^X, $taste_gate,
+				'--root', $root, '--range', "$gbase..$sha", '--rev', $sha);
+			finish(1, 'taste', "the taste gate refused the branch:\n$gout") if $grc != 0;
+		}
+	}
+
 	# --write-tree needs git >= 2.38. On an older box, or any error past a plain
 	# conflict (exit 1), say so and let the coordinator be the judge: a preflight
 	# must never block a landing it cannot evaluate.

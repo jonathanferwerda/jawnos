@@ -469,6 +469,11 @@ range: a changed source path that a tracked doc names needs one of those docs up
 branch, or a one-line accepted reason in `scripts/docs_gate_accepted.json`; a refusal names the
 changed path and the docs that mention it. The gate reads the accepted map from the branch tip
 (`--rev`), like the docs, so a reason added on the branch is honored before it reaches the primary.
+Beside it the same three places run `scripts/taste_gate.pl` over the branch's commit range: a
+changed app-suggestion or autocomplete source must use `subs::apps_suggestible()` (or
+`app_private_now`) so a private app never surfaces, or carry a one-line reason in
+`scripts/taste_gate_accepted.json`. A refusal names the file, line and rule
+(`no-private-in-suggestions`).
 `agent_land.pl` runs the same gate before its suite. With `--authority <host>` the
 ticket is written
 by the authority's copy over ssh instead, so a worker box never owns a second queue. The coordinator
