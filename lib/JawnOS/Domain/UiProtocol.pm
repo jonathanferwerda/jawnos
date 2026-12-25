@@ -701,6 +701,11 @@ require JawnOS::Domain::UiDisplay;
 require JawnOS::Domain::UiSound;
 require JawnOS::Domain::UiEmail;
 require JawnOS::Domain::UiCamera;
+require JawnOS::Domain::UiHealth;
+require JawnOS::Domain::UiReminders;
+require JawnOS::Domain::UiEmbedded;
+require JawnOS::Domain::UiCrypto;
+require JawnOS::Domain::UiProcesses;
 
 ui_protocol_register(
 	app => 'clock',

@@ -1368,6 +1368,17 @@ channel) remain.
   the unclaimed Camera appointments and lists each waiting file with its type
   (`camera.refresh`). All five register through `UiProtocol` and map in
   `Domain/Loader.pm`. Tests: `t/2111-engine-ui-apps.t`.
+- **A1 Health, Reminders, Embedded, Crypto and Process Monitor protocol screens landed 2026-12-24:**
+  five more read-only protocol screens join the app ports. `lib/JawnOS/Domain/UiHealth.pm`
+  reads the canonical Health projection (`health_logic_projection('health')`) and lists its
+  rest/recurrence sentences (`health.refresh`). `UiReminders.pm` reads `clock_state()` and lists
+  every alarm and timer (`reminders.refresh`). `UiEmbedded.pm` reads `ble_device_listing()` and
+  lists the sighted BLE radios with hostname, last-seen and distance (`embedded.refresh`).
+  `UiCrypto.pm` reads `crypto_wallets_report()` and lists each wallet with native amount, fiat
+  value and tx count (`crypto.refresh`). `UiProcesses.pm` reads load average, memory and uptime
+  through `JawnOS::Platform::Process` (no remote relay, no raw pid table) for the Process Monitor
+  headline (`process_monitor.refresh`). All five register through `UiProtocol`, require in
+  `UiProtocol.pm` and map in `Domain/Loader.pm`. Tests: `t/2111-engine-ui-apps.t`.
 - **A3 floats and clear landed 2026-12-23:** `src/style.rs` parses `float`
   (left/right/none) and `clear` (left/right/both/none); `src/layout.rs` adds a
   `FloatContext` that places shrink-to-fit floats at the container edge

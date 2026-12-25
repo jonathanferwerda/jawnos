@@ -443,4 +443,14 @@ $DOMAIN_MODULE{$_} = 'JawnOS::Domain::UiSound' for qw(_ui_protocol_sound_view _u
 $DOMAIN_MODULE{$_} = 'JawnOS::Domain::UiEmail' for qw(_ui_protocol_email_view _ui_protocol_email_clean _ui_protocol_email_label _ui_protocol_email_source _ui_protocol_email_folder_label _ui_protocol_email_line _ui_protocol_email_screen _ui_protocol_email_scroll _ui_protocol_email_action);
 # UiCamera: the Camera app's protocol screen.
 $DOMAIN_MODULE{$_} = 'JawnOS::Domain::UiCamera' for qw(_ui_protocol_camera_view _ui_protocol_camera_clean _ui_protocol_camera_source _ui_protocol_camera_line _ui_protocol_camera_screen _ui_protocol_camera_scroll _ui_protocol_camera_action);
+# UiHealth: the Health app's protocol screen.
+$DOMAIN_MODULE{$_} = 'JawnOS::Domain::UiHealth' for qw(_ui_protocol_health_view _ui_protocol_health_clean _ui_protocol_health_source _ui_protocol_health_screen _ui_protocol_health_scroll _ui_protocol_health_action);
+# UiReminders: the Reminders and alarms app's protocol screen.
+$DOMAIN_MODULE{$_} = 'JawnOS::Domain::UiReminders' for qw(_ui_protocol_reminders_view _ui_protocol_reminders_clean _ui_protocol_reminders_source _ui_protocol_reminders_screen _ui_protocol_reminders_scroll _ui_protocol_reminders_action);
+# UiEmbedded: the Embedded / IoT radios app's protocol screen.
+$DOMAIN_MODULE{$_} = 'JawnOS::Domain::UiEmbedded' for qw(_ui_protocol_embedded_view _ui_protocol_embedded_clean _ui_protocol_embedded_source _ui_protocol_embedded_line _ui_protocol_embedded_screen _ui_protocol_embedded_scroll _ui_protocol_embedded_action);
+# UiCrypto: the Crypto wallets and rates app's protocol screen.
+$DOMAIN_MODULE{$_} = 'JawnOS::Domain::UiCrypto' for qw(_ui_protocol_crypto_view _ui_protocol_crypto_clean _ui_protocol_crypto_source _ui_protocol_crypto_line _ui_protocol_crypto_screen _ui_protocol_crypto_scroll _ui_protocol_crypto_action);
+# UiProcesses: the Process Monitor app's protocol screen.
+$DOMAIN_MODULE{$_} = 'JawnOS::Domain::UiProcesses' for qw(_ui_protocol_processes_source _ui_protocol_processes_screen _ui_protocol_processes_action _ui_protocol_processes_uptime_text _ui_protocol_processes_mem_text);
 1;

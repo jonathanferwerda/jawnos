@@ -1,4 +1,4 @@
-# tests-for: lib/JawnOS/Domain/UiMusic.pm lib/JawnOS/Domain/UiWeather.pm lib/JawnOS/Domain/UiStore.pm lib/JawnOS/Domain/UiActivity.pm lib/JawnOS/Domain/UiNotes.pm lib/JawnOS/Domain/UiEngines.pm lib/JawnOS/Domain/UiPower.pm lib/JawnOS/Domain/UiVacation.pm lib/JawnOS/Domain/UiClimate.pm lib/JawnOS/Domain/UiNetwork.pm lib/JawnOS/Domain/UiPackages.pm lib/JawnOS/Domain/UiClothesline.pm lib/JawnOS/Domain/UiNotifications.pm lib/JawnOS/Domain/UiPeople.pm lib/JawnOS/Domain/UiTasks.pm lib/JawnOS/Domain/UiStage.pm lib/JawnOS/Domain/UiHelp.pm lib/JawnOS/Domain/UiGames.pm lib/JawnOS/Domain/UiPhone.pm lib/JawnOS/Domain/UiSearch.pm lib/JawnOS/Domain/UiOffice.pm lib/JawnOS/Domain/UiDisplay.pm lib/JawnOS/Domain/UiSound.pm lib/JawnOS/Domain/UiEmail.pm lib/JawnOS/Domain/UiCamera.pm lib/JawnOS/Domain/UiProtocol.pm lib/JawnOS/Domain/Loader.pm docs/compositor-backed-engine.md docs/engine-a-compatibility.md
+# tests-for: lib/JawnOS/Domain/UiMusic.pm lib/JawnOS/Domain/UiWeather.pm lib/JawnOS/Domain/UiStore.pm lib/JawnOS/Domain/UiActivity.pm lib/JawnOS/Domain/UiNotes.pm lib/JawnOS/Domain/UiEngines.pm lib/JawnOS/Domain/UiPower.pm lib/JawnOS/Domain/UiVacation.pm lib/JawnOS/Domain/UiClimate.pm lib/JawnOS/Domain/UiNetwork.pm lib/JawnOS/Domain/UiPackages.pm lib/JawnOS/Domain/UiClothesline.pm lib/JawnOS/Domain/UiNotifications.pm lib/JawnOS/Domain/UiPeople.pm lib/JawnOS/Domain/UiTasks.pm lib/JawnOS/Domain/UiStage.pm lib/JawnOS/Domain/UiHelp.pm lib/JawnOS/Domain/UiGames.pm lib/JawnOS/Domain/UiPhone.pm lib/JawnOS/Domain/UiSearch.pm lib/JawnOS/Domain/UiOffice.pm lib/JawnOS/Domain/UiDisplay.pm lib/JawnOS/Domain/UiSound.pm lib/JawnOS/Domain/UiEmail.pm lib/JawnOS/Domain/UiCamera.pm lib/JawnOS/Domain/UiHealth.pm lib/JawnOS/Domain/UiReminders.pm lib/JawnOS/Domain/UiEmbedded.pm lib/JawnOS/Domain/UiCrypto.pm lib/JawnOS/Domain/UiProcesses.pm lib/JawnOS/Domain/UiProtocol.pm lib/JawnOS/Domain/Loader.pm docs/compositor-backed-engine.md docs/engine-a-compatibility.md
 # covers:    the real Manager app ports to protocol screens: Music, Weather,
 #            Store, Activity and Notes read their live state, then Packages,
 #            Clothesline, Notifications, People and Tasks, Stage, Help, Games,
@@ -44,6 +44,11 @@ my $display = read_file("$root/lib/JawnOS/Domain/UiDisplay.pm");
 my $sound = read_file("$root/lib/JawnOS/Domain/UiSound.pm");
 my $email = read_file("$root/lib/JawnOS/Domain/UiEmail.pm");
 my $camera = read_file("$root/lib/JawnOS/Domain/UiCamera.pm");
+my $health = read_file("$root/lib/JawnOS/Domain/UiHealth.pm");
+my $reminders = read_file("$root/lib/JawnOS/Domain/UiReminders.pm");
+my $embedded = read_file("$root/lib/JawnOS/Domain/UiEmbedded.pm");
+my $crypto = read_file("$root/lib/JawnOS/Domain/UiCrypto.pm");
+my $processes = read_file("$root/lib/JawnOS/Domain/UiProcesses.pm");
 my $loader = read_file("$root/lib/JawnOS/Domain/Loader.pm");
 my $design = read_file("$root/docs/compositor-backed-engine.md");
 my $matrix = read_file("$root/docs/engine-a-compatibility.md");
@@ -74,6 +79,11 @@ like($protocol, qr/require JawnOS::Domain::UiDisplay/, 'and the Display screen')
 like($protocol, qr/require JawnOS::Domain::UiSound/, 'and the Sound screen');
 like($protocol, qr/require JawnOS::Domain::UiEmail/, 'and the Email screen');
 like($protocol, qr/require JawnOS::Domain::UiCamera/, 'and the Camera screen');
+like($protocol, qr/require JawnOS::Domain::UiHealth/, 'and the Health screen');
+like($protocol, qr/require JawnOS::Domain::UiReminders/, 'and the Reminders screen');
+like($protocol, qr/require JawnOS::Domain::UiEmbedded/, 'and the Embedded screen');
+like($protocol, qr/require JawnOS::Domain::UiCrypto/, 'and the Crypto screen');
+like($protocol, qr/require JawnOS::Domain::UiProcesses/, 'and the Process Monitor screen');
 like($music, qr/app => 'music'/, 'Music registers its protocol screen');
 like($weather, qr/app => 'weather'/, 'Weather registers its protocol screen');
 like($store, qr/app => 'store'/, 'Store registers its protocol screen');
@@ -99,6 +109,11 @@ like($display, qr/app => 'display'/, 'Display registers its protocol screen');
 like($sound, qr/app => 'sound'/, 'Sound registers its protocol screen');
 like($email, qr/app => 'email'/, 'Email registers its protocol screen');
 like($camera, qr/app => 'camera'/, 'Camera registers its protocol screen');
+like($health, qr/app => 'health'/, 'Health registers its protocol screen');
+like($reminders, qr/app => 'reminders'/, 'Reminders registers its protocol screen');
+like($embedded, qr/app => 'embedded'/, 'Embedded registers its protocol screen');
+like($crypto, qr/app => 'crypto'/, 'Crypto registers its protocol screen');
+like($processes, qr/app => 'process_monitor'/, 'Process Monitor registers its protocol screen');
 like($loader, qr/JawnOS::Domain::UiMusic/, 'the loader maps the Music helpers');
 like($loader, qr/JawnOS::Domain::UiWeather/, 'the loader maps the Weather helpers');
 like($loader, qr/JawnOS::Domain::UiStore/, 'the loader maps the Store helpers');
@@ -124,6 +139,11 @@ like($loader, qr/JawnOS::Domain::UiDisplay/, 'the loader maps the Display helper
 like($loader, qr/JawnOS::Domain::UiSound/, 'the loader maps the Sound helpers');
 like($loader, qr/JawnOS::Domain::UiEmail/, 'the loader maps the Email helpers');
 like($loader, qr/JawnOS::Domain::UiCamera/, 'the loader maps the Camera helpers');
+like($loader, qr/JawnOS::Domain::UiHealth/, 'the loader maps the Health helpers');
+like($loader, qr/JawnOS::Domain::UiReminders/, 'the loader maps the Reminders helpers');
+like($loader, qr/JawnOS::Domain::UiEmbedded/, 'the loader maps the Embedded helpers');
+like($loader, qr/JawnOS::Domain::UiCrypto/, 'the loader maps the Crypto helpers');
+like($loader, qr/JawnOS::Domain::UiProcesses/, 'the loader maps the Process Monitor helpers');
 
 ok(subs::ui_protocol_known('music'), 'Music is a known protocol screen');
 ok(subs::ui_protocol_known('weather'), 'Weather is a known protocol screen');
@@ -150,6 +170,11 @@ ok(subs::ui_protocol_known('display'), 'Display is a known protocol screen');
 ok(subs::ui_protocol_known('sound'), 'Sound is a known protocol screen');
 ok(subs::ui_protocol_known('email'), 'Email is a known protocol screen');
 ok(subs::ui_protocol_known('camera'), 'Camera is a known protocol screen');
+ok(subs::ui_protocol_known('health'), 'Health is a known protocol screen');
+ok(subs::ui_protocol_known('reminders'), 'Reminders is a known protocol screen');
+ok(subs::ui_protocol_known('embedded'), 'Embedded is a known protocol screen');
+ok(subs::ui_protocol_known('crypto'), 'Crypto is a known protocol screen');
+ok(subs::ui_protocol_known('process_monitor'), 'Process Monitor is a known protocol screen');
 ok(!subs::ui_protocol_local('music'), 'Music reads the live Manager state');
 ok(!subs::ui_protocol_local('weather'), 'Weather reads the live Manager state');
 ok(!subs::ui_protocol_local('store'), 'Store reads the live Manager state');
@@ -175,6 +200,11 @@ ok(!subs::ui_protocol_local('display'), 'Display reads the live Manager state');
 ok(!subs::ui_protocol_local('sound'), 'Sound reads the live Manager state');
 ok(!subs::ui_protocol_local('email'), 'Email reads the live Manager state');
 ok(!subs::ui_protocol_local('camera'), 'Camera reads the live Manager state');
+ok(!subs::ui_protocol_local('health'), 'Health reads the live Manager state');
+ok(!subs::ui_protocol_local('reminders'), 'Reminders reads the live Manager state');
+ok(!subs::ui_protocol_local('embedded'), 'Embedded reads the live Manager state');
+ok(!subs::ui_protocol_local('crypto'), 'Crypto reads the live Manager state');
+ok(!subs::ui_protocol_local('process_monitor'), 'Process Monitor reads the live Manager state');
 
 my $music_state = {
 	playing => 1, title => 'Song', artist => 'Band', album => 'Disc',
@@ -1346,5 +1376,112 @@ like($matrix, qr/Stage, Help, Games, Phone\s+and Search are ported/, 'and the ac
 like($design, qr/A1 Office, Display, Sound, Email and Camera protocol screens landed/, 'the design note records the five newest screens');
 like($design, qr/UiOffice\.pm[\s\S]*UiDisplay\.pm[\s\S]*UiSound\.pm[\s\S]*UiEmail\.pm[\s\S]*UiCamera\.pm/, 'naming the five newest screens');
 like($matrix, qr/Office, Display, Sound, Email\s+and Camera are ported/, 'and the acceptance plan names them');
+
+my $health_state = { facts => ['Rest on 2026-12-20: a demanding day.', 'Tired in the evening came back three times.'], scroll => 0 };
+my $health_ui = subs::ui_protocol_state('health', 480, 320, $health_state, 1);
+my %health_item = map { ($_->{'id'} // '') => $_ } @{ $health_ui->{'items'} || [] };
+is($health_item{'title'}{'text'}, 'Health', 'the Health screen has its title');
+is($health_item{'count'}{'text'}, '2 notes', 'and the projection fact count');
+is($health_item{'facts'}{'role'}, 'list', 'with a scrollable fact list');
+like($health_item{'fact_0'}{'text'}, qr/Rest on 2026-12-20/, 'a row per projection sentence');
+is($health_item{'refresh'}{'action'}, 'health.refresh', 'Refresh re-reads Health');
+my $health_refresh = subs::ui_protocol_action('health', { kind => 'press', target => 'refresh', value => 'health.refresh' });
+ok($health_refresh->{'handled'} && $health_refresh->{'force'}, 'health refresh asks for a fresh state');
+my $empty_health = subs::ui_protocol_state('health', 480, 320, { facts => [] }, 2);
+my %empty_health_item = map { ($_->{'id'} // '') => $_ } @{ $empty_health->{'items'} || [] };
+like($empty_health_item{'empty'}{'text'}, qr/No health notes/, 'an empty projection says so');
+{
+    no warnings 'once';
+    local *subs::health_logic_projection = sub { return { ok => 1, text => ['Live rest suggestion.'] }; };
+    my $live_health = subs::ui_protocol_state('health', 480, 320, undef, 3);
+    my %live_health_item = map { ($_->{'id'} // '') => $_ } @{ $live_health->{'items'} || [] };
+    is($live_health_item{'count'}{'text'}, '1 note', 'the Health source reads the projection');
+    like($live_health_item{'fact_0'}{'text'}, qr/Live rest suggestion/, 'and lists its sentence');
+}
+
+my $reminders_state = { rows => ['07:00 Wake', '22:00 Bed (off)', 'Tea - running'], count => 3, scroll => 0 };
+my $reminders_ui = subs::ui_protocol_state('reminders', 480, 320, $reminders_state, 1);
+my %reminders_item = map { ($_->{'id'} // '') => $_ } @{ $reminders_ui->{'items'} || [] };
+is($reminders_item{'title'}{'text'}, 'Reminders', 'the Reminders screen has its title');
+is($reminders_item{'count'}{'text'}, '3 reminders', 'and the alarm/timer count');
+is($reminders_item{'reminders'}{'role'}, 'list', 'with a scrollable list');
+like($reminders_item{'reminder_0'}{'text'}, qr/07:00 Wake/, 'a row per alarm or timer');
+is($reminders_item{'refresh'}{'action'}, 'reminders.refresh', 'Refresh re-reads reminders');
+my $reminders_refresh = subs::ui_protocol_action('reminders', { kind => 'press', target => 'refresh', value => 'reminders.refresh' });
+ok($reminders_refresh->{'handled'} && $reminders_refresh->{'force'}, 'reminders refresh asks for a fresh state');
+my $empty_reminders = subs::ui_protocol_state('reminders', 480, 320, { rows => [] }, 2);
+my %empty_reminders_item = map { ($_->{'id'} // '') => $_ } @{ $empty_reminders->{'items'} || [] };
+like($empty_reminders_item{'empty'}{'text'}, qr/No alarms or timers/, 'an empty reminder list says so');
+{
+    no warnings 'once';
+    local *subs::clock_state = sub { return { alarms => [{ hour => 7, minute => 0, label => 'Wake', enabled => 1 }], timers => [{ label => 'Tea', state => 'running' }] }; };
+    my $live_reminders = subs::ui_protocol_state('reminders', 480, 320, undef, 3);
+    my %live_reminders_item = map { ($_->{'id'} // '') => $_ } @{ $live_reminders->{'items'} || [] };
+    is($live_reminders_item{'count'}{'text'}, '2 reminders', 'the Reminders source reads clock_state');
+    like($live_reminders_item{'reminder_0'}{'text'}, qr/07:00 Wake/, 'formatting the alarm');
+    like($live_reminders_item{'reminder_1'}{'text'}, qr/Tea - running/, 'and the timer');
+}
+
+my $embedded_state = { devices => [ { name => 'Watch', hostname => 'watch', id => 'aa', seen_display => '3 min ago' }, { id => 'bb', hostname => 'hub', distance_m => 12 } ], scroll => 0 };
+my $embedded_ui = subs::ui_protocol_state('embedded', 480, 320, $embedded_state, 1);
+my %embedded_item = map { ($_->{'id'} // '') => $_ } @{ $embedded_ui->{'items'} || [] };
+is($embedded_item{'title'}{'text'}, 'Embedded', 'the Embedded screen has its title');
+is($embedded_item{'count'}{'text'}, '2 devices', 'and the device count');
+is($embedded_item{'devices'}{'role'}, 'list', 'with a scrollable device list');
+like($embedded_item{'device_0'}{'text'}, qr/Watch.*3 min ago/, 'a row per sighted radio');
+like($embedded_item{'device_1'}{'text'}, qr/hub.*12 m/, 'with distance when fresh');
+is($embedded_item{'refresh'}{'action'}, 'embedded.refresh', 'Refresh re-reads devices');
+my $embedded_refresh = subs::ui_protocol_action('embedded', { kind => 'press', target => 'refresh', value => 'embedded.refresh' });
+ok($embedded_refresh->{'handled'} && $embedded_refresh->{'force'}, 'embedded refresh asks for a fresh state');
+my $empty_embedded = subs::ui_protocol_state('embedded', 480, 320, { devices => [] }, 2);
+my %empty_embedded_item = map { ($_->{'id'} // '') => $_ } @{ $empty_embedded->{'items'} || [] };
+like($empty_embedded_item{'empty'}{'text'}, qr/No embedded devices/, 'an empty fleet says so');
+{
+    no warnings 'once';
+    local *subs::ble_device_listing = sub { return [{ name => 'Tag', hostname => 'tag', id => 'cc' }]; };
+    my $live_embedded = subs::ui_protocol_state('embedded', 480, 320, undef, 3);
+    my %live_embedded_item = map { ($_->{'id'} // '') => $_ } @{ $live_embedded->{'items'} || [] };
+    is($live_embedded_item{'count'}{'text'}, '1 device', 'the Embedded source reads ble_device_listing');
+    like($live_embedded_item{'device_0'}{'text'}, qr/Tag/, 'and lists the radio');
+}
+
+my $crypto_state = { wallets => [ { asset => 'BTC', native_display => '0.5000 BTC', value => 30000, count => 3 }, { asset => 'ETH', native_display => '2.0 ETH', value => 6000, count => 1 } ], scroll => 0 };
+my $crypto_ui = subs::ui_protocol_state('crypto', 480, 320, $crypto_state, 1);
+my %crypto_item = map { ($_->{'id'} // '') => $_ } @{ $crypto_ui->{'items'} || [] };
+is($crypto_item{'title'}{'text'}, 'Crypto', 'the Crypto screen has its title');
+is($crypto_item{'count'}{'text'}, '2 wallets', 'and the wallet count');
+is($crypto_item{'wallets'}{'role'}, 'list', 'with a scrollable wallet list');
+like($crypto_item{'wallet_0'}{'text'}, qr/0.5000 BTC.*30000.*3 txs/, 'a row per wallet with value and tx count');
+is($crypto_item{'refresh'}{'action'}, 'crypto.refresh', 'Refresh re-reads wallets');
+my $crypto_refresh = subs::ui_protocol_action('crypto', { kind => 'press', target => 'refresh', value => 'crypto.refresh' });
+ok($crypto_refresh->{'handled'} && $crypto_refresh->{'force'}, 'crypto refresh asks for a fresh state');
+my $empty_crypto = subs::ui_protocol_state('crypto', 480, 320, { wallets => [] }, 2);
+my %empty_crypto_item = map { ($_->{'id'} // '') => $_ } @{ $empty_crypto->{'items'} || [] };
+like($empty_crypto_item{'empty'}{'text'}, qr/No crypto wallets/, 'an empty wallet list says so');
+{
+    no warnings 'once';
+    local *subs::crypto_wallets_report = sub { return [{ asset => 'BTC', native_display => '1.0 BTC', value => 1, count => 0 }]; };
+    my $live_crypto = subs::ui_protocol_state('crypto', 480, 320, undef, 3);
+    my %live_crypto_item = map { ($_->{'id'} // '') => $_ } @{ $live_crypto->{'items'} || [] };
+    is($live_crypto_item{'count'}{'text'}, '1 wallet', 'the Crypto source reads crypto_wallets_report');
+    like($live_crypto_item{'wallet_0'}{'text'}, qr/1.0 BTC/, 'and lists the wallet');
+}
+
+my $processes_state = { load_text => '1.20 0.90 0.70', mem_text => '4.0 GB available of 7.8 GB', uptime_text => '3d 4h' };
+my $processes_ui = subs::ui_protocol_state('process_monitor', 480, 320, $processes_state, 1);
+my %processes_item = map { ($_->{'id'} // '') => $_ } @{ $processes_ui->{'items'} || [] };
+is($processes_item{'title'}{'text'}, 'Process Monitor', 'the Process Monitor screen has its title');
+like($processes_item{'load'}{'text'}, qr/1.20 0.90 0.70/, 'showing the load average');
+like($processes_item{'memory'}{'text'}, qr/4.0 GB/, 'and memory');
+like($processes_item{'uptime'}{'text'}, qr/3d 4h/, 'and uptime');
+is($processes_item{'refresh'}{'action'}, 'process_monitor.refresh', 'Refresh re-reads the host');
+my $processes_refresh = subs::ui_protocol_action('process_monitor', { kind => 'press', target => 'refresh', value => 'process_monitor.refresh' });
+ok($processes_refresh->{'handled'} && $processes_refresh->{'force'}, 'process monitor refresh asks for a fresh state');
+my $live_processes = subs::ui_protocol_state('process_monitor', 480, 320, undef, 9);
+ok($live_processes && ref $live_processes->{'items'} eq 'ARRAY', 'the Processes source gathers host load without dying');
+is($live_processes->{'title'}, 'Process Monitor', 'and keeps its screen title');
+
+like($design, qr/A1 Health, Reminders, Embedded, Crypto and Process Monitor protocol screens landed/, 'the design note records the five new screens');
+like($matrix, qr/Health, Reminders, Embedded, Crypto and Process Monitor are ported/, 'and the acceptance plan names them');
 
 done_testing();
