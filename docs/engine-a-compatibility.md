@@ -197,7 +197,11 @@ report (`Page::jquery_capability_report(url)`) and `Page::jquery_enabled(url)`
 expose the surface status; `__jawn_jquery_limits` bounds active animations and
 per-element queue length. Tests:
 `jquery_policy_gates_install_by_origin_and_reports_capability` and
-`jawnjs_honors_jquery_policy_caps`. Remaining: A4.8.5 measurements.
+`jawnjs_honors_jquery_policy_caps`. **A4.8.5 measurements landed 2026-12-24:**
+`measure_jquery` native/external/gated numbers on box, laptop and phone are
+in `docs/compositor-backed-engine.md` §5; native runs the page script with no
+idle timers/frames, no network fetch and `jquery_enabled: true`; external
+jQuery 3.6.1 parses but stops at `Math.random`.
 
 **A4.8.5 next five native jQuery slices landed 2026-12-24:** selector
  extensions (`:visible`/`:hidden`, `:first`/`:last`/`:eq`/`:even`/`:odd`/`:gt`/
@@ -216,8 +220,66 @@ select/checkbox `val`), and data/dimensions (`$.expando` cache, `.data()`
 merging `data-*` via `__jawn_jquery_data_attrs`, unitless CSS numbers,
 padding/border-aware dimensions, `offset` setter, document/window
 `scrollTop`). Tests: the five `jawnjs_runs_jquery_*` cases in
-`engine/crates/jawn-web/tests/a48_native_jquery.rs`. Remaining: A4.8.5
- startup/idle/RSS measurements.
+`engine/crates/jawn-web/tests/a48_native_jquery.rs`. A4.8.5 measurements
+landed 2026-12-24 (see `docs/compositor-backed-engine.md` §5); remaining:
+A4.8.2 external jQuery 3.6.1 runtime (job slice 00000076) and the durable
+phone measurement runner (00000078).
+
+## A4.6 jawnjs house JavaScript compatibility report (2026-12-24)
+
+Tools: `engine/crates/jawnjs/examples/parse_corpus.rs` (also wrapped by
+`scripts/jawnjs_corpus_report.pl`) parses every `.js` under a root;
+`engine/crates/jawnjs/examples/runtime_probe.rs` runs 86 fresh-runtime
+probes with expected values. The report was taken on the tree at
+`v0.1.7264` (classes, typed arrays and heap budgeting present).
+
+**Parse (`public/js`, 363 files): 316 parse, 47 fail.** Hand-written WebUI
+code (`manager/`, `universal/`, `chunks/` and top-level house files, excluding
+`vendor/`, `office/vendor/`, `dos/`, `*.min.js`, `jquery-ui.js` and
+`three.min.js`): **346 files, 314 parse, 32 fail**; vendor/bundled: 17 files,
+2 parse, 15 fail. `public/js/jquery.js` (unminified 3.6.1) parses.
+
+House parse failures by cause:
+
+- **Numeric literals** (30 house files use hex; 20 of the 32 failures): the
+  lexer reads `0x10` as `0` plus identifier `x10` (likewise `0b101`, `0o17`,
+  `1_000`), so declarations parse silently with the wrong value and
+  expressions fail after `>=`/`&` and similar operators. Job slice
+  **00000069**.
+- **Expression/operator syntax** (11 files with `&= |= ^= <<= >>= >>>=`; 3
+  with `**`; 3 with `?.`; 9 with computed property names; rest/default
+  destructuring): job slice **00000070**.
+- **Async/await and class syntax** (25 house files contain `async function`;
+  failures in `jp.js`, `warehouse.js`, `studio/12_export.js`,
+  `studio/16_bounce.js`, `studio/17_tools.js`, `universal/09_webui_diag.js`):
+  the `await` operator in expressions/ternaries/calls, async function
+  expressions/arrows, async object/class methods, class expressions, class
+  fields, private fields `#x` and generator methods do not parse yet. Job
+  slice **00000071** (depends on **00000052**).
+- **Parse budgets**: 100,000-token and source-size caps reject existing
+  bundles just over the line (`jquery-ui.js` 102,856 tokens; `music.js`
+  151,761; `js-dos.js` 107,502; vendored three/pdf/xlsx/face-api up to 256k
+  tokens and the 12 MB `pdf.worker.min.js`). Job slice **00000075**.
+
+**Runtime probe: 61 of 86 pass.** Missing/failing built-ins (beside the parser
+syntax above): `Math.random` (**00000072**, 37 house files call it and it is
+where vendored jQuery 3.6.1 stops), `[] instanceof Array` (currently false),
+`Array.prototype.lastIndexOf/flat/flatMap`, `String.prototype.codePointAt/`
+`replaceAll`, `Number.isInteger` and `toFixed`, `Object.freeze/isFrozen/`
+`seal/preventExtensions`, `Function.length/name`, `Error.stack`,
+`JSON.stringify` replacer, `Symbol`, `WeakMap`/`WeakSet`, `BigInt` and
+`10n` (**00000073**, **00000074**).
+
+**Verdict:** the existing JawnOS WebUI JavaScript cannot run in `jawnjs`
+today: 32/346 hand-written files do not parse, and external jQuery 3.6.1
+(which parses) stops at `Math.random`. The A4.8.5 native jQuery surface does
+run its page on jawnjs and is measured across box, laptop and phone (see
+`docs/compositor-backed-engine.md` §5). Follow-up slices posted under
+`00000050`: 00000069 numeric literals, 00000070 expression/operator syntax,
+00000071 await/class syntax, 00000072 Math breadth, 00000073 built-in
+methods/instanceof, 00000074 Symbol/WeakMap/BigInt, 00000075 parse budgets,
+00000076 A4.8.2 external jQuery 3.6.1 on jawnjs, 00000077 house WebUI
+parse/run harness, 00000078 durable phone measurement runner.
 
 ## 3. A engine build and acceptance plan
 

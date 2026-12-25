@@ -2469,7 +2469,10 @@ Rust behind `JsRuntime` host functions; upstream jQuery 3.6.1
 (`public/js/jquery.js`, MIT, `docs/THIRD-PARTY.md` 2.9) stays the compatibility
 oracle rather than embedded source. No library download at build or run time.
 Status: building — A4.8.1, the first native core surface, Ajax/Deferred, the
-effects/wrapping/queue/load rows and origin-policy gating landed 2026-12-24;
+effects/wrapping/queue/load rows, origin-policy gating and the A4.8.5 jQuery
+measurements landed 2026-12-24; remaining: A4.8.2 external jQuery 3.6.1
+runtime (slices 00000069–00000076 on the job board) and the durable phone
+measurement runner (00000078).
 not an A4 exit gate. Compatibility target: `docs/engine-a-compatibility.md`
 `dom_jquery` row (14,997 matches / 317 files).
 
@@ -2606,7 +2609,9 @@ idle timers/frames; startup and footprint are measured per machine.
   `jawnjs_runs_jquery_event_parity`, `jawnjs_runs_jquery_utilities_and_plugins`,
   `jawnjs_runs_jquery_traversal_and_manipulation` and
   `jawnjs_runs_jquery_data_and_dimensions` in `a48_native_jquery.rs`.
-  Remaining: A4.8.5 startup/idle/RSS measurements on box, laptop and phone.
+  A4.8.5 measurements landed 2026-12-24 (see §5); remaining: A4.8.2 external
+  jQuery 3.6.1 runtime (job slice 00000076) and the durable phone runner
+  (00000078).
 
 ## 5. Measurements and targets
 
@@ -2626,6 +2631,44 @@ Use the existing audit tools rather than ad-hoc sampling: `scripts/webui_audit.p
 reports page timers/rAF/frame pacing beside `power_audit.pl`'s CPU/wakeups/PSS,
 with options for the client tree and JSON output. Focus the window before
 judging the focus-gated path.
+
+### A4.8.5 native jQuery measurements (2026-12-24)
+
+Measured with `engine/crates/jawn-web/examples/measure_jquery.rs` through
+`scripts/jawn_web_measure.pl --jquery <mode>` on the box (`dev`, debug build),
+the laptop (debug build over ssh) and the phone (SM-S721W, stripped aarch64
+release `.so` loaded through the app's preload bridge; a durable phone runner
+is job slice 00000078). Page: a small list with native `$` selection,
+traversal, attribute/class write, delegated click and a DOM event dispatch;
+480x160, 30 frames. `native` uses the built-in `$`/`jQuery` under
+`JQueryPolicy::house()`; `external` disables the native surface and inlines
+the vendored `public/js/jquery.js` 3.6.1; `gated` disables native with no
+external script to confirm the policy refusal. Idle timers/frames come from
+`Page::next_wakeup_ms()` and `Page::has_animation_frames()` after the page
+run; the page issues no fetch/XHR and `Network` stays offline.
+
+| Machine | Mode | Startup ms | Frame ms | Active ms | CPU ms | RSS KiB | PSS KiB | Idle wakeup | Animation frames | Script failures |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | --- | --- | ---: |
+| dev | native | 4.985 | 9.008 | 270.249 | 180 | 19,884 | 18,566 | none | false | 0 |
+| dev | external | 9.768 | 6.336 | 190.083 | 170 | 20,712 | 19,366 | none | false | 2 (`random is not a function`) |
+| dev | gated | 6.731 | 6.672 | 200.150 | 160 | 12,996 | 11,598 | none | false | 1 (`$` not installed) |
+| Laptop | native | 2.202 | 2.089 | 62.658 | 70 | 21,124 | 18,715 | none | false | 0 |
+| Laptop | external | 2.377 | 2.366 | 70.994 | 70 | 21,816 | 19,407 | none | false | 2 (`random is not a function`) |
+| Laptop | gated | 1.747 | 1.851 | 55.518 | 60 | 14,012 | 11,639 | none | false | 1 (`$` not installed) |
+| phone | native | 0.327 | 0.190 | 5.687 | 10 | 21,344 | 18,860 | none | false | 0 |
+| phone | external | 0.300 | 0.181 | 5.419 | 10 | 22,168 | 19,610 | none | false | 2 (`random is not a function`) |
+| phone | gated | 0.502 | 0.267 | 8.006 | 10 | 12,644 | 10,077 | none | false | 1 (`$` not installed) |
+
+Findings: the native surface runs the page script on every machine with no
+idle timer/frame, no network fetch and the policy decision recorded
+(`jquery_enabled: true` for native, `false` for external/gated). The external
+jQuery 3.6.1 path parses through jawnjs (`parse_corpus` lists
+`public/js/jquery.js` as parsed) but stops at `Math.random` in its eval
+(error `random is not a function`), so its lower startup/active numbers are
+an early-abort measurement, not parity; native adds ~1–4 ms startup and
+~1–2 MB RSS over the gated page. The house-JS compatibility report beside
+these numbers is in `docs/engine-a-compatibility.md` ("jawnjs house
+JavaScript compatibility report"), with follow-up slices 00000069–00000078.
 
 ## 6. Risks and open questions
 

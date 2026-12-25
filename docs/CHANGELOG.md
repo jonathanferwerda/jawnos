@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-25
 
+- v0.1.7270 - engine: jawn-web A4.8.5 jQuery measurements and jawnjs house-JS compatibility report
 - v0.1.7268 - engine: jawn-web A2 next five slices 5 (Range API, designMode/execCommand, form reflection/labels/step, node identity, mouse-button events/metadata)
 - v0.1.7267 - engine: jawn-web A3 final four slices (font CSS, effects tail, table/grid breadth, at-rules/pseudo)
 - v0.1.7266 - agents: surface the real job-read error in the IDE claim drawer

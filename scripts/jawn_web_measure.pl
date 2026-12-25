@@ -9,7 +9,8 @@
 #
 #   perl scripts/jawn_web_measure.pl [--runtime NAME] [--frames N]
 #       [--width N] [--height N] [--machine LABEL] [--out FILE] [--json]
-#   perl scripts/jawn_web_measure.pl --peer laptop [--peer-root DIR] [...]
+#   perl scripts/jawn_web_measure.pl --jquery native|external|gated [...]
+#   perl scripts/jawn_web_measure.pl --peer laptop [--peer-root DIR] [...
 #
 # The peer needs a checkout carrying the measure_page example (land the branch
 # or run it from a worktree on that machine). The default peer root is
@@ -33,6 +34,7 @@ my %opt = (
     out => '',
     peer => '',
     peer_root => '~/jawnos',
+    jquery => '',
     json => 0,
 );
 
@@ -42,6 +44,7 @@ jawn_web_measure.pl - A4.5 per-machine jawn-web measurement
 
   perl scripts/jawn_web_measure.pl [--runtime NAME] [--frames N]
       [--width N] [--height N] [--machine LABEL] [--out FILE] [--json]
+      [--jquery native|external|gated]
   perl scripts/jawn_web_measure.pl --peer MACHINE [--peer-root DIR] [...]
 
   --runtime NAME   jawnjs (default) or none
@@ -51,6 +54,7 @@ jawn_web_measure.pl - A4.5 per-machine jawn-web measurement
   --machine LABEL  JAWN_WEB_MACHINE passed to the example
   --out FILE       append the JSON line to FILE
   --json           print only the JSON line (default: the same line)
+  --jquery MODE    run the A4.8.5 jQuery page (native/external/gated)
   --peer MACHINE   run on a JawnOS peer resolved by remote_machine.pl
   --peer-root DIR  the peer's checkout root (default ~/jawnos)
 USAGE
@@ -67,7 +71,7 @@ while (@argv) {
         $opt{json} = 1;
         next;
     }
-    if ($arg =~ /^--(runtime|frames|width|height|machine|out|peer|peer-root)$/) {
+    if ($arg =~ /^--(runtime|frames|width|height|machine|out|peer|peer-root|jquery)$/) {
         my $key = $1;
         $key =~ s/-/_/g;
         my $value = shift(@argv);
@@ -88,16 +92,18 @@ sub shellquote {
     return "'$value'";
 }
 
+my $example = length $opt{jquery} ? 'measure_jquery' : 'measure_page';
 my @cargo_args = (
     'cargo', 'run', '--offline',
     '--manifest-path', 'engine/Cargo.toml',
     '-p', 'jawn-web', '--features', 'jawnjs',
-    '--example', 'measure_page', '--',
+    '--example', $example, '--',
     '--runtime', $opt{runtime},
     '--frames', $opt{frames},
     '--width', $opt{width},
     '--height', $opt{height},
 );
+push @cargo_args, '--mode', $opt{jquery} if length $opt{jquery};
 
 my $env_prefix = '';
 if (length $opt{machine}) {
