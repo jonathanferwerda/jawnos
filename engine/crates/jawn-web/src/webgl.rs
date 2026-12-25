@@ -236,6 +236,9 @@ pub struct WebGlContext {
     height: u32,
     clear_color: [f32; 4],
     viewport: Option<(i32, i32, i32, i32)>,
+    scissor: Option<(i32, i32, i32, i32)>,
+    scissor_test: bool,
+    color_mask: [bool; 4],
     depth_test: bool,
     depth_func: u32,
     depth_mask: bool,
@@ -277,6 +280,9 @@ impl WebGlContext {
             height,
             clear_color: [0.0, 0.0, 0.0, 1.0],
             viewport: None,
+            scissor: None,
+            scissor_test: false,
+            color_mask: [true, true, true, true],
             depth_test: false,
             depth_func: GL_LESS,
             depth_mask: true,
@@ -381,11 +387,40 @@ impl WebGlContext {
             .unwrap_or((0, 0, self.width as i32, self.height as i32))
     }
 
+    pub fn set_scissor(&mut self, x: i32, y: i32, width: i32, height: i32) -> bool {
+        if width < 0 || height < 0 {
+            return false;
+        }
+        self.scissor = Some((x, y, width, height));
+        true
+    }
+
+    pub fn scissor(&self) -> Option<(i32, i32, i32, i32)> {
+        self.scissor
+    }
+
+    pub fn set_scissor_test(&mut self, on: bool) {
+        self.scissor_test = on;
+    }
+
+    pub fn scissor_test(&self) -> bool {
+        self.scissor_test
+    }
+
+    pub fn set_color_mask(&mut self, r: bool, g: bool, b: bool, a: bool) {
+        self.color_mask = [r, g, b, a];
+    }
+
+    pub fn color_mask(&self) -> [bool; 4] {
+        self.color_mask
+    }
+
     pub fn enable(&mut self, cap: u32) {
         match cap {
             GL_DEPTH_TEST => self.depth_test = true,
             GL_BLEND => self.blend = true,
             GL_CULL_FACE => self.cull_face = true,
+            0x0c11 => self.scissor_test = true, // GL_SCISSOR_TEST
             _ => {}
         }
     }
@@ -395,6 +430,7 @@ impl WebGlContext {
             GL_DEPTH_TEST => self.depth_test = false,
             GL_BLEND => self.blend = false,
             GL_CULL_FACE => self.cull_face = false,
+            0x0c11 => self.scissor_test = false, // GL_SCISSOR_TEST
             _ => {}
         }
     }
@@ -404,6 +440,7 @@ impl WebGlContext {
             GL_DEPTH_TEST => self.depth_test,
             GL_BLEND => self.blend,
             GL_CULL_FACE => self.cull_face,
+            0x0c11 => self.scissor_test, // GL_SCISSOR_TEST
             _ => false,
         }
     }
@@ -1609,6 +1646,35 @@ impl WebGlHub {
         )?;
         let hub = self.clone();
         runtime.define_host_function(
+            "__jawn_webgl_scissor",
+            Box::new(move |args| {
+                let id = u32_arg(args.first(), "webgl context")?;
+                let x = i32_arg(args.get(1), "scissor x")?;
+                let y = i32_arg(args.get(2), "scissor y")?;
+                let width = i32_arg(args.get(3), "scissor width")?;
+                let height = i32_arg(args.get(4), "scissor height")?;
+                let ok = hub.with_context(id, |ctx| Ok(ctx.set_scissor(x, y, width, height)))?;
+                Ok(JsValue::Bool(ok))
+            }),
+        )?;
+        let hub = self.clone();
+        runtime.define_host_function(
+            "__jawn_webgl_color_mask",
+            Box::new(move |args| {
+                let id = u32_arg(args.first(), "webgl context")?;
+                let r = args.get(1).and_then(JsValue::as_bool).unwrap_or(false);
+                let g = args.get(2).and_then(JsValue::as_bool).unwrap_or(false);
+                let b = args.get(3).and_then(JsValue::as_bool).unwrap_or(false);
+                let a = args.get(4).and_then(JsValue::as_bool).unwrap_or(false);
+                hub.with_context(id, |ctx| {
+                    ctx.set_color_mask(r, g, b, a);
+                    Ok(())
+                })?;
+                Ok(JsValue::Undefined)
+            }),
+        )?;
+        let hub = self.clone();
+        runtime.define_host_function(
             "__jawn_webgl_enable",
             Box::new(move |args| {
                 let id = u32_arg(args.first(), "webgl context")?;
@@ -2123,6 +2189,7 @@ pub const JAWNOS_WEBGL_SHIM_JS: &str = r#"
     DEPTH_TEST: 0x0b71,
     BLEND: 0x0be2,
     CULL_FACE: 0x0b44,
+    SCISSOR_TEST: 0x0c11,
     NEVER: 0x0200,
     LESS: 0x0201,
     EQUAL: 0x0202,
@@ -2176,6 +2243,14 @@ pub const JAWNOS_WEBGL_SHIM_JS: &str = r#"
         __jawn_webgl_viewport(
           this._id, Number(x), Number(y), Number(w), Number(h)
         );
+      },
+      scissor: function (x, y, w, h) {
+        return !!__jawn_webgl_scissor(
+          this._id, Number(x), Number(y), Number(w), Number(h)
+        );
+      },
+      colorMask: function (r, g, b, a) {
+        __jawn_webgl_color_mask(this._id, !!r, !!g, !!b, !!a);
       },
       enable: function (cap) { __jawn_webgl_enable(this._id, Number(cap) || 0); },
       disable: function (cap) { __jawn_webgl_disable(this._id, Number(cap) || 0); },
@@ -2418,6 +2493,29 @@ mod tests {
         assert!(ctx.link_program(program).unwrap());
         ctx.use_program(program).unwrap();
         program
+    }
+
+    #[test]
+    fn webgl_scissor_and_color_mask_state_validate_and_round_trip() {
+        let mut ctx = WebGlContext::new(1, 8, 8);
+        assert_eq!(ctx.scissor(), None);
+        assert!(!ctx.scissor_test());
+        assert_eq!(ctx.color_mask(), [true, true, true, true]);
+        assert!(ctx.set_scissor(1, 2, 3, 4));
+        assert_eq!(ctx.scissor(), Some((1, 2, 3, 4)));
+        assert!(!ctx.set_scissor(0, 0, -1, 4));
+        assert!(!ctx.set_scissor(0, 0, 4, -2));
+        assert_eq!(ctx.scissor(), Some((1, 2, 3, 4)));
+        ctx.set_scissor_test(true);
+        assert!(ctx.scissor_test());
+        ctx.enable(0x0c11);
+        assert!(ctx.scissor_test());
+        ctx.disable(0x0c11);
+        assert!(!ctx.scissor_test());
+        ctx.set_scissor_test(false);
+        assert!(!ctx.scissor_test());
+        ctx.set_color_mask(true, false, true, false);
+        assert_eq!(ctx.color_mask(), [true, false, true, false]);
     }
 
     #[test]

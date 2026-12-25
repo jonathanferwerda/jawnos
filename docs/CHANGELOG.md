@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-25
 
+- v0.1.7285 - engine: jawn-web A7 fourth five slices (canvas dash, stereo panner, media loop/rate, rtc reliability, webgl scissor)
 - v0.1.7284 - agents: hint when a roadmap job read misses the answering store
 - agents: people-first roadmap detail drawer with slices up front
 - v0.1.7283 - claim board: agent_jobs.pl update accepts --paths so a misplaced slice path can be corrected

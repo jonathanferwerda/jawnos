@@ -591,6 +591,8 @@ struct Canvas2DState {
     stroke_style: Color,
     line_width: i32,
     global_alpha: u8,
+    dash: Vec<f64>,
+    dash_offset: f64,
     transform: Affine,
     clip_bounds: Option<(i32, i32, i32, i32)>,
     font: String,
@@ -609,6 +611,8 @@ pub struct Canvas2D {
     stroke_style: Color,
     line_width: i32,
     global_alpha: u8,
+    dash: Vec<f64>,
+    dash_offset: f64,
     transform: Affine,
     clip_bounds: Option<(i32, i32, i32, i32)>,
     path: Vec<PathCommand>,
@@ -629,6 +633,8 @@ impl Canvas2D {
             stroke_style: Color::BLACK,
             line_width: 1,
             global_alpha: 255,
+            dash: Vec::new(),
+            dash_offset: 0.0,
             transform: Affine::identity(),
             clip_bounds: None,
             path: Vec::new(),
@@ -779,6 +785,42 @@ impl Canvas2D {
 
     pub fn set_global_alpha(&mut self, alpha: u8) {
         self.global_alpha = alpha;
+    }
+
+    /// Set the line dash segments (`setLineDash`). Returns false and leaves
+    /// the current dash unchanged when any segment is non-finite or negative.
+    /// An odd-length valid list is repeated once to make it even, per the
+    /// canvas spec; an empty slice clears the dash.
+    pub fn set_line_dash(&mut self, segments: &[f64]) -> bool {
+        if segments
+            .iter()
+            .any(|value| !value.is_finite() || *value < 0.0)
+        {
+            return false;
+        }
+        let mut dash = segments.to_vec();
+        if dash.len() % 2 == 1 {
+            let original = dash.clone();
+            dash.extend(original);
+        }
+        self.dash = dash;
+        true
+    }
+
+    pub fn line_dash(&self) -> Vec<f64> {
+        self.dash.clone()
+    }
+
+    /// Set the line dash offset (`lineDashOffset`); non-finite values are
+    /// ignored.
+    pub fn set_line_dash_offset(&mut self, offset: f64) {
+        if offset.is_finite() {
+            self.dash_offset = offset;
+        }
+    }
+
+    pub fn line_dash_offset(&self) -> f64 {
+        self.dash_offset
     }
 
     pub fn font(&self) -> &str {
@@ -1125,6 +1167,8 @@ impl Canvas2D {
             stroke_style: self.stroke_style,
             line_width: self.line_width,
             global_alpha: self.global_alpha,
+            dash: self.dash.clone(),
+            dash_offset: self.dash_offset,
             transform: self.transform,
             clip_bounds: self.clip_bounds,
             font: self.font.clone(),
@@ -1144,6 +1188,8 @@ impl Canvas2D {
                 self.stroke_style = state.stroke_style;
                 self.line_width = state.line_width;
                 self.global_alpha = state.global_alpha;
+                self.dash = state.dash;
+                self.dash_offset = state.dash_offset;
                 self.transform = state.transform;
                 self.clip_bounds = state.clip_bounds;
                 self.font = state.font;
@@ -1712,6 +1758,41 @@ impl CanvasHub {
                 let id = id_arg(args.first())?;
                 let alpha = i32_arg(args.get(1), "canvas globalAlpha")?.clamp(0, 255) as u8;
                 hub.with_context(id, |ctx| ctx.set_global_alpha(alpha))?;
+                Ok(JsValue::Undefined)
+            }),
+        )?;
+        let hub = self.clone();
+        runtime.define_host_function(
+            "__jawn_canvas_set_line_dash",
+            Box::new(move |args| {
+                let id = id_arg(args.first())?;
+                let segments = string_arg(args.get(1), "canvas lineDash")?;
+                let values: Vec<f64> = segments
+                    .split(',')
+                    .filter_map(|part| {
+                        let trimmed = part.trim();
+                        if trimmed.is_empty() {
+                            None
+                        } else {
+                            trimmed.parse::<f64>().ok()
+                        }
+                    })
+                    .collect();
+                Ok(JsValue::Bool(
+                    hub.with_context(id, |ctx| ctx.set_line_dash(&values))?,
+                ))
+            }),
+        )?;
+        let hub = self.clone();
+        runtime.define_host_function(
+            "__jawn_canvas_set_line_dash_offset",
+            Box::new(move |args| {
+                let id = id_arg(args.first())?;
+                let offset = match args.get(1) {
+                    Some(JsValue::Number(value)) => *value,
+                    _ => 0.0,
+                };
+                hub.with_context(id, |ctx| ctx.set_line_dash_offset(offset))?;
                 Ok(JsValue::Undefined)
             }),
         )?;
@@ -2449,6 +2530,23 @@ pub const JAWNOS_CANVAS_SHIM_JS: &str = r##"
         this._globalAlpha = Number(value);
       }
     });
+    ctx.setLineDash = function (segments) {
+      var list = Array.isArray(segments) ? segments : [];
+      if (__jawn_canvas_set_line_dash(this._id, list.join(","))) {
+        this._lineDash = list.slice();
+      }
+    };
+    ctx.getLineDash = function () {
+      return this._lineDash ? this._lineDash.slice() : [];
+    };
+    Object.defineProperty(ctx, "lineDashOffset", {
+      get: function () { return this._lineDashOffset || 0; },
+      set: function (value) {
+        var offset = Number(value);
+        __jawn_canvas_set_line_dash_offset(this._id, offset);
+        this._lineDashOffset = offset;
+      }
+    });
     Object.defineProperty(ctx, "font", {
       get: function () { return this._font; },
       set: function (value) {
@@ -2977,6 +3075,60 @@ mod tests {
         let canvas = outline.into_canvas();
         assert_eq!(canvas.width(), 6);
         assert_eq!(canvas.height(), 6);
+    }
+
+    #[test]
+    fn canvas_line_dash_validates_odd_repeats_clears_and_offset() {
+        let mut context = Canvas2D::new(10, 10);
+
+        // A valid even-length list round-trips unchanged.
+        assert!(context.set_line_dash(&[4.0, 2.0, 1.0, 3.0]));
+        assert_eq!(context.line_dash(), vec![4.0, 2.0, 1.0, 3.0]);
+
+        // An odd-length valid list is repeated once to make it even.
+        assert!(context.set_line_dash(&[5.0, 3.0, 2.0]));
+        assert_eq!(
+            context.line_dash(),
+            vec![5.0, 3.0, 2.0, 5.0, 3.0, 2.0]
+        );
+
+        // A negative segment is rejected and the prior dash is unchanged.
+        assert!(!context.set_line_dash(&[1.0, -2.0]));
+        assert_eq!(
+            context.line_dash(),
+            vec![5.0, 3.0, 2.0, 5.0, 3.0, 2.0]
+        );
+
+        // A non-finite segment is likewise rejected and leaves state unchanged.
+        assert!(!context.set_line_dash(&[1.0, f64::NAN]));
+        assert_eq!(
+            context.line_dash(),
+            vec![5.0, 3.0, 2.0, 5.0, 3.0, 2.0]
+        );
+
+        // An empty slice clears the dash pattern.
+        assert!(context.set_line_dash(&[]));
+        assert!(context.line_dash().is_empty());
+
+        // Offset set/get; non-finite values are ignored.
+        context.set_line_dash_offset(2.5);
+        assert_eq!(context.line_dash_offset(), 2.5);
+        context.set_line_dash_offset(f64::INFINITY);
+        assert_eq!(context.line_dash_offset(), 2.5);
+        context.set_line_dash_offset(f64::NAN);
+        assert_eq!(context.line_dash_offset(), 2.5);
+
+        // save()/restore() preserve the dash pattern and offset.
+        assert!(context.set_line_dash(&[7.0, 4.0]));
+        context.set_line_dash_offset(1.0);
+        context.save();
+        assert!(context.set_line_dash(&[2.0]));
+        context.set_line_dash_offset(9.0);
+        assert_eq!(context.line_dash(), vec![2.0, 2.0]);
+        assert_eq!(context.line_dash_offset(), 9.0);
+        assert!(context.restore());
+        assert_eq!(context.line_dash(), vec![7.0, 4.0]);
+        assert_eq!(context.line_dash_offset(), 1.0);
     }
 
     #[test]

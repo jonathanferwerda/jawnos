@@ -431,6 +431,20 @@ fn shape_curve(curve: &[f32], input: f64) -> f64 {
     a * (1.0 - fraction) + b * fraction
 }
 
+/// Equal-power stereo pan gains for a `StereoPannerNode` pan value in -1.0..=1.0.
+///
+/// Non-finite input collapses to centre; both gains are always finite and in
+/// 0.0..=1.0. At pan 0 both gains are `1 / sqrt(2)` (~0.70710678).
+pub fn stereo_pan_gains(pan: f64) -> (f64, f64) {
+    let pan = if pan.is_finite() {
+        pan.clamp(-1.0, 1.0)
+    } else {
+        0.0
+    };
+    let angle = (pan + 1.0) * std::f64::consts::FRAC_PI_4;
+    (angle.cos(), angle.sin())
+}
+
 #[derive(Clone, Debug, PartialEq)]
 enum NodeKind {
     Oscillator {
@@ -464,6 +478,9 @@ enum NodeKind {
     },
     WaveShaper {
         curve: Vec<f32>,
+    },
+    StereoPanner {
+        pan: f64,
     },
     Destination,
 }
@@ -971,6 +988,37 @@ impl AudioContext {
         )
     }
 
+    /// Create a stereo panner node (default pan 0.0, centre).
+    pub fn create_stereo_panner(&self) -> u32 {
+        allocate(&mut self.lock(), NodeKind::StereoPanner { pan: 0.0 })
+    }
+
+    /// Set the panner position, clamped to -1.0..=1.0 (left..right).
+    pub fn set_pan(&self, id: u32, pan: f64) -> bool {
+        if !pan.is_finite() {
+            return false;
+        }
+        let mut state = self.lock();
+        match state.nodes.get_mut(&id) {
+            Some(node) => match &mut node.kind {
+                NodeKind::StereoPanner { pan: current } => {
+                    *current = pan.clamp(-1.0, 1.0);
+                    true
+                }
+                _ => false,
+            },
+            None => false,
+        }
+    }
+
+    pub fn pan(&self, id: u32) -> Option<f64> {
+        let state = self.lock();
+        match &state.nodes.get(&id)?.kind {
+            NodeKind::StereoPanner { pan } => Some(*pan),
+            _ => None,
+        }
+    }
+
     pub fn set_wave_shaper_curve(&self, id: u32, curve: &[f32]) -> bool {
         if curve.is_empty() || curve.len() > 4096 || !curve.iter().all(|value| value.is_finite()) {
             return false;
@@ -1072,6 +1120,7 @@ impl AudioContext {
             | NodeKind::BufferSource { .. }
             | NodeKind::Analyser { .. }
             | NodeKind::WaveShaper { .. }
+            | NodeKind::StereoPanner { .. }
             | NodeKind::Destination => return None,
         })
     }
@@ -1442,6 +1491,22 @@ impl AudioContext {
                 let id = id_arg(args.first())?;
                 let seconds = number_arg(args.get(1), "audio delay time")?;
                 Ok(JsValue::Bool(ctx.set_delay_time(id, seconds)))
+            }),
+        )?;
+        let ctx = self.clone();
+        runtime.define_host_function(
+            "__jawn_audio_create_stereo_panner",
+            Box::new(move |_args| {
+                Ok(JsValue::Number(ctx.create_stereo_panner() as f64))
+            }),
+        )?;
+        let ctx = self.clone();
+        runtime.define_host_function(
+            "__jawn_audio_set_pan",
+            Box::new(move |args| {
+                let id = id_arg(args.first())?;
+                let pan = number_arg(args.get(1), "audio pan")?;
+                Ok(JsValue::Bool(ctx.set_pan(id, pan)))
             }),
         )?;
         let ctx = self.clone();
@@ -1983,6 +2048,19 @@ fn sample_node(
             visiting.pop();
             shape_curve(curve, input)
         }
+        // The graph is a mono mix duplicated to two channels at the stereo
+        // sink, so the panner sums its input here; `stereo_pan_gains(pan)` is
+        // the equal-power law a later stereo-aware graph applies to the mix.
+        NodeKind::StereoPanner { .. } => {
+            visiting.push(id);
+            let sum: f64 = node
+                .inputs
+                .iter()
+                .map(|input| sample_node(state, *input, sample_index, visiting))
+                .sum();
+            visiting.pop();
+            sum
+        }
         NodeKind::Destination => {
             visiting.push(id);
             let sum: f64 = node
@@ -2005,6 +2083,7 @@ fn node_automation_mut(node: &mut AudioNode) -> Option<&mut Automation> {
         | NodeKind::BufferSource { .. }
         | NodeKind::Analyser { .. }
         | NodeKind::WaveShaper { .. }
+        | NodeKind::StereoPanner { .. }
         | NodeKind::Destination => None,
     }
 }
@@ -2129,6 +2208,23 @@ pub const JAWNOS_WEB_AUDIO_SHIM_JS: &str = r#"
             value: 0,
             setValueAtTime: function (value) {
               if (__jawn_audio_delay_time(node.id, Number(value))) {
+                this.value = Number(value);
+              }
+            }
+          };
+          return node;
+        },
+        createStereoPanner: function () {
+          var node = makeNode(__jawn_audio_create_stereo_panner(), "stereopanner");
+          node.pan = {
+            value: 0,
+            setValueAtTime: function (value) {
+              if (__jawn_audio_set_pan(node.id, Number(value))) {
+                this.value = Number(value);
+              }
+            },
+            linearRampToValueAtTime: function (value) {
+              if (__jawn_audio_set_pan(node.id, Number(value))) {
                 this.value = Number(value);
               }
             }
@@ -2732,6 +2828,45 @@ mod tests {
         );
         assert_eq!(context.filter_type(filter as u32), Some(FilterKind::Highpass));
         assert_eq!(context.delay_time(delay as u32), Some(0.25));
+    }
+
+    #[test]
+    fn audio_stereo_panner_gains_clamp_and_node_round_trip() {
+        let centre = stereo_pan_gains(0.0);
+        assert!((centre.0 - 0.70710678).abs() < 1e-6);
+        assert!((centre.1 - 0.70710678).abs() < 1e-6);
+        let left = stereo_pan_gains(-1.0);
+        assert!((left.0 - 1.0).abs() < 1e-6 && left.1.abs() < 1e-6);
+        let right = stereo_pan_gains(1.0);
+        assert!(right.0.abs() < 1e-6 && (right.1 - 1.0).abs() < 1e-6);
+        let over_left = stereo_pan_gains(-2.5);
+        assert!((over_left.0 - 1.0).abs() < 1e-6 && over_left.1.abs() < 1e-6);
+        let over_right = stereo_pan_gains(2.5);
+        assert!(over_right.0.abs() < 1e-6 && (over_right.1 - 1.0).abs() < 1e-6);
+        for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            let gains = stereo_pan_gains(bad);
+            assert!(gains.0.is_finite() && gains.1.is_finite());
+            assert!((gains.0 - 0.70710678).abs() < 1e-6);
+            assert!((gains.1 - 0.70710678).abs() < 1e-6);
+        }
+
+        let context = AudioContext::new(1000);
+        let panner = context.create_stereo_panner();
+        assert!(panner > 0);
+        assert_eq!(context.pan(panner), Some(0.0));
+        assert!(context.set_pan(panner, 0.5));
+        assert_eq!(context.pan(panner), Some(0.5));
+        assert!(context.set_pan(panner, 4.0));
+        assert_eq!(context.pan(panner), Some(1.0));
+        assert!(context.set_pan(panner, -4.0));
+        assert_eq!(context.pan(panner), Some(-1.0));
+        assert!(!context.set_pan(panner, f64::NAN));
+        assert_eq!(context.pan(panner), Some(-1.0));
+        assert!(!context.set_pan(panner, f64::INFINITY));
+        assert_eq!(context.pan(panner), Some(-1.0));
+        let destination = context.destination();
+        assert_eq!(context.pan(destination), None);
+        assert!(!context.set_pan(destination, 0.0));
     }
 
     #[test]

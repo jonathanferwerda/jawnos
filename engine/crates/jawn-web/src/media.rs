@@ -393,6 +393,10 @@ pub struct MediaElement {
     pub muted: bool,
     /// Playback rate in hundredths (`100` = 1.0, clamped to `25..=400`).
     pub playback_rate: i32,
+    /// When true, playback restarts at the end instead of ending.
+    pub loop_playback: bool,
+    /// Default playback rate in hundredths (`100` = 1.0).
+    pub default_playback_rate: i32,
     pub error: Option<String>,
     pub text_tracks: Vec<TextTrack>,
     next_text_track: u32,
@@ -412,6 +416,8 @@ impl MediaElement {
             volume_percent: 100,
             muted: false,
             playback_rate: 100,
+            loop_playback: false,
+            default_playback_rate: 100,
             error: None,
             text_tracks: Vec::new(),
             next_text_track: 1,
@@ -482,12 +488,20 @@ impl MediaElement {
             return Vec::new();
         }
         let scaled = (delta_ms as u128 * self.playback_rate.max(0) as u128 / 100) as u64;
-        self.current_time_ms = self.current_time_ms.saturating_add(scaled).min(self.duration_ms);
+        let advanced = self.current_time_ms.saturating_add(scaled);
         let mut events = vec![MediaEvent::TimeUpdate];
-        if self.current_time_ms >= self.duration_ms {
-            self.ended = true;
-            self.paused = true;
-            events.push(MediaEvent::Ended);
+        if advanced >= self.duration_ms {
+            if self.loop_playback && self.duration_ms > 0 {
+                // Looping: wrap within the duration and keep playing, no Ended.
+                self.current_time_ms = advanced % self.duration_ms;
+            } else {
+                self.current_time_ms = self.duration_ms;
+                self.ended = true;
+                self.paused = true;
+                events.push(MediaEvent::Ended);
+            }
+        } else {
+            self.current_time_ms = advanced;
         }
         events
     }
@@ -516,6 +530,29 @@ impl MediaElement {
         }
         self.playback_rate = clamped;
         vec![MediaEvent::RateChange]
+    }
+
+    pub fn set_loop(&mut self, looping: bool) -> Vec<MediaEvent> {
+        // The `loop` IDL attribute fires no media event; store the flag.
+        self.loop_playback = looping;
+        Vec::new()
+    }
+
+    pub fn is_looping(&self) -> bool {
+        self.loop_playback
+    }
+
+    pub fn set_default_playback_rate(&mut self, rate_hundredths: i32) -> Vec<MediaEvent> {
+        let clamped = rate_hundredths.clamp(25, 400);
+        if clamped == self.default_playback_rate {
+            return Vec::new();
+        }
+        self.default_playback_rate = clamped;
+        vec![MediaEvent::RateChange]
+    }
+
+    pub fn default_playback_rate(&self) -> i32 {
+        self.default_playback_rate
     }
 
     /// Add a text track and return its id.
@@ -1509,6 +1546,30 @@ impl MediaHub {
         )?;
         let hub = self.clone();
         runtime.define_host_function(
+            "__jawn_media_set_loop",
+            Box::new(move |args| {
+                let id = id_arg(args.first())?;
+                let looping = args.get(1).and_then(JsValue::as_bool).unwrap_or(false);
+                let events = hub
+                    .with_element(id, |element| element.set_loop(looping))
+                    .map_err(|error| JsError::new(error.to_string()))?;
+                Ok(JsValue::String(events_string(&events)))
+            }),
+        )?;
+        let hub = self.clone();
+        runtime.define_host_function(
+            "__jawn_media_set_default_rate",
+            Box::new(move |args| {
+                let id = id_arg(args.first())?;
+                let rate = number_arg(args.get(1), "media default playback rate")? as i32;
+                let events = hub
+                    .with_element(id, |element| element.set_default_playback_rate(rate))
+                    .map_err(|error| JsError::new(error.to_string()))?;
+                Ok(JsValue::String(events_string(&events)))
+            }),
+        )?;
+        let hub = self.clone();
+        runtime.define_host_function(
             "__jawn_media_state",
             Box::new(move |args| {
                 let id = id_arg(args.first())?;
@@ -1905,6 +1966,23 @@ pub const JAWNOS_MEDIA_SHIM_JS: &str = r#"
         get: function () { return this.property().playbackRate / 100; },
         set: function (value) {
           fire(this, __jawn_media_set_rate(this._id, Math.round(Number(value) * 100)));
+        }
+      });
+      Object.defineProperty(element, "loop", {
+        get: function () { return !!this._loop; },
+        set: function (value) {
+          this._loop = !!value;
+          fire(this, __jawn_media_set_loop(this._id, !!value));
+        }
+      });
+      Object.defineProperty(element, "defaultPlaybackRate", {
+        get: function () {
+          return this._defaultPlaybackRate === undefined ? 1 : this._defaultPlaybackRate;
+        },
+        set: function (value) {
+          var rate = Number(value);
+          this._defaultPlaybackRate = rate;
+          fire(this, __jawn_media_set_default_rate(this._id, Math.round(rate * 100)));
         }
       });
       element.textTracks = [];
@@ -2348,6 +2426,52 @@ mod tests {
         assert_eq!(broken.load("", 1000), vec![MediaEvent::LoadStart, MediaEvent::Error]);
         assert_eq!(broken.state, MediaState::Error);
         assert!(matches!(broken.play(), Err(MediaError::Failed(_))));
+    }
+
+    #[test]
+    fn media_loop_wraps_at_end_and_default_rate_is_stored() {
+        // Non-looping playback still ends and pauses at the duration.
+        let mut element = MediaElement::new(MediaKind::Audio);
+        element.load("/clip.mp3", 1000);
+        element.play().unwrap();
+        element.advance(1000);
+        assert!(element.ended);
+        assert!(element.paused);
+        assert_eq!(element.current_time_ms, 1000);
+
+        // Looping wraps within the duration and keeps playing, no Ended event.
+        let mut looping = MediaElement::new(MediaKind::Audio);
+        looping.load("/loop.mp3", 1000);
+        looping.set_loop(true);
+        assert!(looping.is_looping());
+        looping.play().unwrap();
+        let events = looping.advance(1200);
+        assert!(events.contains(&MediaEvent::TimeUpdate));
+        assert!(!events.contains(&MediaEvent::Ended));
+        assert!(!looping.ended);
+        assert!(!looping.paused);
+        assert_eq!(looping.current_time_ms, 200);
+        looping.advance(900);
+        assert!(!looping.ended);
+        assert!(looping.current_time_ms < 1000);
+
+        // Turning loop off restores end-at-duration behavior.
+        looping.set_loop(false);
+        assert!(!looping.is_looping());
+        looping.current_time_ms = 950;
+        let events = looping.advance(100);
+        assert!(events.contains(&MediaEvent::Ended));
+        assert!(looping.ended);
+
+        // Default playback rate is stored and clamped like playback_rate.
+        let mut rate = MediaElement::new(MediaKind::Video);
+        rate.set_default_playback_rate(200);
+        assert_eq!(rate.default_playback_rate(), 200);
+        assert_eq!(rate.set_default_playback_rate(200), Vec::new());
+        rate.set_default_playback_rate(0);
+        assert_eq!(rate.default_playback_rate(), 25);
+        rate.set_default_playback_rate(9999);
+        assert_eq!(rate.default_playback_rate(), 400);
     }
 
     #[test]

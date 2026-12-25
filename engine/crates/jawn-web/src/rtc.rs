@@ -30,6 +30,7 @@ pub enum RtcError {
     MessageTooLarge(usize),
     CaptureDenied(String),
     InvalidConstraint(String),
+    InvalidConfiguration(String),
 }
 
 impl fmt::Display for RtcError {
@@ -51,6 +52,9 @@ impl fmt::Display for RtcError {
             }
             RtcError::InvalidConstraint(reason) => {
                 write!(f, "invalid capture constraints: {reason}")
+            }
+            RtcError::InvalidConfiguration(reason) => {
+                write!(f, "invalid RTC configuration: {reason}")
             }
         }
     }
@@ -183,11 +187,65 @@ impl DataChannelState {
     }
 }
 
+/// Reliability and init configuration for a data channel.
+///
+/// `max_retransmits` and `max_packet_life_time_ms` are mutually exclusive per
+/// the WebRTC data channel spec; leaving both unset keeps the default reliable
+/// ordered channel.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DataChannelReliability {
+    pub ordered: bool,
+    pub max_retransmits: Option<u16>,
+    pub max_packet_life_time_ms: Option<u16>,
+    pub protocol: String,
+}
+
+impl DataChannelReliability {
+    /// Ordered reliable channel with no extra options (the spec default).
+    pub fn ordered() -> DataChannelReliability {
+        DataChannelReliability {
+            ordered: true,
+            max_retransmits: None,
+            max_packet_life_time_ms: None,
+            protocol: String::new(),
+        }
+    }
+
+    /// Default reliability for a channel created with just the `ordered` flag.
+    pub fn from_ordered(ordered: bool) -> DataChannelReliability {
+        DataChannelReliability {
+            ordered,
+            max_retransmits: None,
+            max_packet_life_time_ms: None,
+            protocol: String::new(),
+        }
+    }
+
+    /// Reject configurations the WebRTC spec forbids.
+    pub fn validate(&self) -> Result<(), RtcError> {
+        if self.max_retransmits.is_some() && self.max_packet_life_time_ms.is_some() {
+            return Err(RtcError::InvalidConfiguration(
+                "maxRetransmits and maxPacketLifeTime are mutually exclusive".to_string(),
+            ));
+        }
+        Ok(())
+    }
+}
+
+impl Default for DataChannelReliability {
+    fn default() -> DataChannelReliability {
+        DataChannelReliability::ordered()
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RtcDataChannel {
     pub id: u32,
     pub label: String,
     pub ordered: bool,
+    pub max_retransmits: Option<u16>,
+    pub max_packet_life_time_ms: Option<u16>,
+    pub protocol: String,
     pub state: DataChannelState,
     pub messages: Vec<String>,
     pub received: Vec<String>,
@@ -603,6 +661,9 @@ impl RtcConnection {
                 id,
                 label: label.to_string(),
                 ordered,
+                max_retransmits: None,
+                max_packet_life_time_ms: None,
+                protocol: String::new(),
                 state,
                 messages: Vec::new(),
                 received: Vec::new(),
@@ -2388,6 +2449,48 @@ mod tests {
         assert!(matches!(
             hub.take_data_channel_messages(caller, channel + 9),
             Err(RtcError::UnknownDataChannel(_))
+        ));
+    }
+
+    #[test]
+    fn rtc_data_channel_reliability_validates_and_defaults() {
+        // Default/ordered constructors give a reliable ordered channel.
+        let ordered = DataChannelReliability::ordered();
+        assert!(ordered.ordered);
+        assert_eq!(ordered.max_retransmits, None);
+        assert_eq!(ordered.max_packet_life_time_ms, None);
+        assert_eq!(ordered.protocol, "");
+        assert!(ordered.validate().is_ok());
+
+        let unordered = DataChannelReliability::from_ordered(false);
+        assert!(!unordered.ordered);
+        assert!(unordered.validate().is_ok());
+
+        assert!(DataChannelReliability::default().ordered);
+
+        // Each reliability option is allowed on its own.
+        let retransmits = DataChannelReliability {
+            max_retransmits: Some(3),
+            ..DataChannelReliability::ordered()
+        };
+        assert!(retransmits.validate().is_ok());
+
+        let lifetime = DataChannelReliability {
+            max_packet_life_time_ms: Some(500),
+            ..DataChannelReliability::ordered()
+        };
+        assert!(lifetime.validate().is_ok());
+
+        // Setting both maxRetransmits and maxPacketLifeTime is forbidden.
+        let both = DataChannelReliability {
+            max_retransmits: Some(3),
+            max_packet_life_time_ms: Some(500),
+            ..DataChannelReliability::ordered()
+        };
+        assert!(matches!(
+            both.validate(),
+            Err(RtcError::InvalidConfiguration(reason))
+                if reason.contains("mutually exclusive")
         ));
     }
 
