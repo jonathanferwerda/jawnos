@@ -5,6 +5,8 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-25
 
+- v0.1.7259 - docs: record agent teams slice 1 as-built surface (job 00000032)
+- agents: agent teams slice 1 - roster, addressing, correlated mailboxes (job 00000032)
 - v0.1.7258 - fix(clothesline): use private app check in picker
 - fix(clothesline): keep repeated habits until counts are done
 - v0.1.7257 - engine: jawn-web A4 next five slices 7 (jawnjs Object.prototype, Object statics, String match/search/substr, Array.from/of, Date clock)

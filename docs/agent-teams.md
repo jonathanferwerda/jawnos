@@ -1,8 +1,18 @@
 # Agent teams — dynamic leader/worker coordination
 
-**Status:** design seed — slices proposed, not yet built · **Updated:** 2026-12-24 · **Board job:** `00000031` (`agent-teams`)
+**Status:** Slice 1 implemented on `agent/agent-teams-s1` (job `00000032`, landing 2026-12-24); Slices 2–4 proposed. Design seed 2026-12-24 · **Board job:** `00000031` (`agent-teams`)
 
 **Single home:** this doc owns the agent-team model, live agent messaging and worker lifecycle. `docs/AGENTS-concurrency.md` owns claims, one-way messages, the job board and landing; `docs/roadmap-slices.md` owns turning a roadmap item into slices and starting a coding thread. This doc extends those systems; it does not replace them.
+
+## Implementation status
+
+**Slice 1 (roster, addressing, durable mailboxes) — implemented 2026-12-24, board job `00000032`.**
+
+- `lib/JawnOS/Domain/AgentTeams.pm` (`package subs`; board root injected so tests run against a temp common dir): team roster store under `<git-common-dir>/agent-claims/teams/<id>.json` behind the claims board lock; `team:<id>`, `team:<id>/<agent>`, `leader`, `all` and direct addressing; typed team messages (`join assign ack result ready error heartbeat shutdown`) with `correlation_id` / `reply_to`, resolved `to_agents`, and an assignment state machine (`queued → acked → replied/error`); atomic JSON writes. Team messages reuse the existing `messages/` store and high/emergency piggyback rules; wake and blocking receive are Slice 2.
+- `scripts/agent_teams.pl`: thin CLI over the domain module — `create`, `add`, `remove`, `leader`, `status`, `roster`, `list`, `send`, `receive`, `ack`, `result`, `close` (`--json`, `--agent`, `--id`, `--to`, `--from`, `--text`, `--type`, `--priority`, `--corr`, `--reply-to`, `--root-job`, `--task`, `--role`, `--thread`, `--host`, `--status`, `--since-id`).
+- `lib/JawnOS/Domain/Loader.pm`: `agent_team_*` mapped to `JawnOS::Domain::AgentTeams` for lazy domain load and the `t/91` pin.
+- `t/2123-agent-teams.t`: 57 assertions — roster, team/member/leader addressing, correlated assign/ack/result, leader-removal transfer, persistence, and compatibility with `ClaimMessages` matching/piggyback.
+- Deferred: the Zed MCP team-tool wrapper and the Coding-agent `team` verb / jawncode capability are Slice 3 (runtime/thread integration); websocket idle wake, long-poll receive and worker lifecycle/requeue are Slice 2. Slice 1 ships the board CLI, domain store and tests only, so `docs/AGENTS-concurrency.md` message behavior is unchanged until Slices 2–3 wire delivery.
 
 ## Why
 
