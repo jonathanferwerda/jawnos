@@ -44,6 +44,17 @@ ok(defined $gc_task && length $gc_task, 'the sweep task is declared in utility_j
 like($gc_task // '', qr/worktree_gc\.pl/, 'it runs the sweep script');
 like($gc_task // '', qr/--apply/, 'in apply mode, not report-only');
 
+# The safety-copy warranty is hourly and on: a doctor snapshot or retention
+# backup expires a day after it was made even on a box that never restarts.
+my $safety = $gb::timeouts->{'database_safety'};
+ok(ref $safety eq 'HASH', 'the database safety sweep is a declared utility');
+is($safety->{'toggle'}, 'on', 'the safety sweep starts on');
+is($safety->{'interval'}, 60 * 60, 'and runs hourly');
+ok(!$safety->{'group'}, 'outside the daily pool so the warranty is checked each hour');
+my ($safety_task) = read_file("$root/perl/utility_jobs.pl") =~ /(\$gb::timeouts->\{'database_safety'\}->\{'subroutine'\} = sub \{.*?\n\t\t\};)/s;
+ok(defined $safety_task && length $safety_task, 'the safety task is declared in utility_jobs.pl');
+like($safety_task // '', qr/database_safety_expire/, 'and it calls the shared expiry');
+
 # utility_runner decides when a slot is due. A second gate inside the task on
 # `lasted_run` looked equivalent, but adoption stamps that marker to "now" for a
 # fresh process, so the first slot after every restart was skipped - and a box

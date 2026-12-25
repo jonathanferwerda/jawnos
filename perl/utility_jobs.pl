@@ -1003,6 +1003,14 @@ sub utility_functions() {
 			return $summary;
 		};
 
+		# The doctor and notifications retention safety copies have a one-day
+		# warranty; expire them (and abandoned doctor scratch dirs) hourly so a
+		# machine that never restarts still cleans up.
+		$gb::timeouts->{'database_safety'}->{'subroutine'} = sub {
+			my $removed = eval { &subs::database_safety_expire() } || 0;
+			return $removed ? "database: expired $removed safety leftover(s)" : undef;
+		};
+
 		$gb::timeouts->{'manager'}->{'subroutine'} = sub {
 
 		};

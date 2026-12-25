@@ -158,6 +158,11 @@ our $timeouts = {
 	# removes them. The sweep keeps anything unfinished (see worktree_gc.pl), so
 	# it is safe on a machine where someone is mid-task.
 	'worktree_gc' => { interval => 24 * 60 * 60, toggle => 'on', timeout => 120, group => 'daily' },
+	# The doctor and the notifications retention pass leave a safety copy beside
+	# the database with a one-day warranty. Check hourly (outside the daily pool)
+	# so an old copy and an abandoned doctor scratch dir expire even on a machine
+	# that never restarts or runs another repair.
+	'database_safety' => { interval => 60 * 60, toggle => 'on', timeout => 30 },
 	'manager' => { interval => 15, last_run => &subs::rightNow(), toggle => 'off', timeout => 20, group => 'slow' },
 	# The auto-OTA sweep: for every embedded device whose Auto OTA box is
 	# ticked, compare the build it reports with the image this machine staged,
