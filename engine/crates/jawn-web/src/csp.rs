@@ -132,6 +132,67 @@ impl CspReportLog {
 /// Most report-only violations one page keeps.
 pub const MAX_CSP_VIOLATIONS: usize = 256;
 
+/// One parsed `Report-To` response header group.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ReportToGroup {
+    pub name: String,
+    pub max_age: u64,
+    pub endpoints: Vec<String>,
+    pub expires_at: Option<u64>,
+}
+
+/// Parse a `Report-To` header value (a JSON array or object of groups) with a
+/// bounded JSON reader. Groups with no name or no http(s) endpoint are ignored.
+pub fn parse_report_to(value: &str, now: u64) -> Vec<ReportToGroup> {
+    let Some(parsed) = CspJsonParser::new(value).parse() else {
+        return Vec::new();
+    };
+    let items = match parsed {
+        CspJson::Arr(items) => items,
+        CspJson::Obj(entries) => vec![CspJson::Obj(entries)],
+        _ => return Vec::new(),
+    };
+    let mut groups = Vec::new();
+    for item in items {
+        let CspJson::Obj(entries) = item else {
+            continue;
+        };
+        let Some(name) = obj_str(&entries, "group").filter(|name| !name.is_empty()) else {
+            continue;
+        };
+        let max_age = obj_num(&entries, "max_age")
+            .filter(|value| *value >= 0.0)
+            .map(|value| value as u64)
+            .unwrap_or(0);
+        let mut endpoints = Vec::new();
+        if let Some(CspJson::Arr(list)) = obj_value(&entries, "endpoints") {
+            for endpoint in list {
+                let url = match endpoint {
+                    CspJson::Str(url) => Some(url.clone()),
+                    CspJson::Obj(pairs) => obj_str(pairs, "url"),
+                    _ => None,
+                };
+                if let Some(url) = url.filter(|url| {
+                    url.starts_with("https://") || url.starts_with("http://")
+                }) {
+                    if !endpoints.iter().any(|existing| existing == &url) {
+                        endpoints.push(url);
+                    }
+                }
+            }
+        }
+        if !endpoints.is_empty() {
+            groups.push(ReportToGroup {
+                name,
+                max_age,
+                endpoints,
+                expires_at: Some(now.saturating_add(max_age)),
+            });
+        }
+    }
+    groups
+}
+
 impl ContentSecurityPolicy {
     pub fn new() -> ContentSecurityPolicy {
         ContentSecurityPolicy::default()
@@ -495,6 +556,201 @@ fn json_escape(text: &str) -> String {
     out
 }
 
+fn obj_value<'a>(entries: &'a [(String, CspJson)], key: &str) -> Option<&'a CspJson> {
+    entries
+        .iter()
+        .find(|(name, _)| name == key)
+        .map(|(_, value)| value)
+}
+
+fn obj_str(entries: &[(String, CspJson)], key: &str) -> Option<String> {
+    match obj_value(entries, key)? {
+        CspJson::Str(value) => Some(value.clone()),
+        _ => None,
+    }
+}
+
+fn obj_num(entries: &[(String, CspJson)], key: &str) -> Option<f64> {
+    match obj_value(entries, key)? {
+        CspJson::Num(value) => Some(*value),
+        _ => None,
+    }
+}
+
+enum CspJson {
+    Null,
+    Bool,
+    Num(f64),
+    Str(String),
+    Arr(Vec<CspJson>),
+    Obj(Vec<(String, CspJson)>),
+}
+
+struct CspJsonParser<'a> {
+    bytes: &'a [u8],
+    pos: usize,
+}
+
+impl<'a> CspJsonParser<'a> {
+    fn new(text: &'a str) -> CspJsonParser<'a> {
+        CspJsonParser {
+            bytes: text.as_bytes(),
+            pos: 0,
+        }
+    }
+
+    fn parse(mut self) -> Option<CspJson> {
+        let value = self.value()?;
+        self.skip_ws();
+        if self.pos == self.bytes.len() {
+            Some(value)
+        } else {
+            None
+        }
+    }
+
+    fn skip_ws(&mut self) {
+        while self
+            .bytes
+            .get(self.pos)
+            .is_some_and(|byte| matches!(byte, b' ' | b'\n' | b'\r' | b'\t'))
+        {
+            self.pos += 1;
+        }
+    }
+
+    fn value(&mut self) -> Option<CspJson> {
+        self.skip_ws();
+        match *self.bytes.get(self.pos)? {
+            b'{' => self.object(),
+            b'[' => self.array(),
+            b'"' => Some(CspJson::Str(self.string()?)),
+            b't' => self.literal(b"true", CspJson::Bool),
+            b'f' => self.literal(b"false", CspJson::Bool),
+            b'n' => self.literal(b"null", CspJson::Null),
+            b'-' | b'0'..=b'9' => self.number(),
+            _ => None,
+        }
+    }
+
+    fn literal(&mut self, text: &[u8], value: CspJson) -> Option<CspJson> {
+        if self.bytes[self.pos..].starts_with(text) {
+            self.pos += text.len();
+            Some(value)
+        } else {
+            None
+        }
+    }
+
+    fn string(&mut self) -> Option<String> {
+        if *self.bytes.get(self.pos)? != b'"' {
+            return None;
+        }
+        self.pos += 1;
+        let mut out = String::new();
+        while let Some(&byte) = self.bytes.get(self.pos) {
+            self.pos += 1;
+            match byte {
+                b'"' => return Some(out),
+                b'\\' => {
+                    let escaped = *self.bytes.get(self.pos)?;
+                    self.pos += 1;
+                    match escaped {
+                        b'"' => out.push('"'),
+                        b'\\' => out.push('\\'),
+                        b'/' => out.push('/'),
+                        b'b' => out.push('\u{0008}'),
+                        b'f' => out.push('\u{000c}'),
+                        b'n' => out.push('\n'),
+                        b'r' => out.push('\r'),
+                        b't' => out.push('\t'),
+                        b'u' => {
+                            let hex = self.bytes.get(self.pos..self.pos + 4)?;
+                            self.pos += 4;
+                            let code = std::str::from_utf8(hex).ok()?;
+                            let code = u32::from_str_radix(code, 16).ok()?;
+                            out.push(char::from_u32(code).unwrap_or('\u{fffd}'));
+                        }
+                        _ => return None,
+                    }
+                }
+                byte if byte < 0x20 => return None,
+                byte => out.push(byte as char),
+            }
+        }
+        None
+    }
+
+    fn number(&mut self) -> Option<CspJson> {
+        let start = self.pos;
+        while self
+            .bytes
+            .get(self.pos)
+            .is_some_and(|byte| matches!(byte, b'0'..=b'9' | b'-' | b'+' | b'.' | b'e' | b'E'))
+        {
+            self.pos += 1;
+        }
+        let text = std::str::from_utf8(&self.bytes[start..self.pos]).ok()?;
+        text.parse::<f64>().ok().map(CspJson::Num)
+    }
+
+    fn array(&mut self) -> Option<CspJson> {
+        self.pos += 1;
+        let mut items = Vec::new();
+        self.skip_ws();
+        if self.bytes.get(self.pos) == Some(&b']') {
+            self.pos += 1;
+            return Some(CspJson::Arr(items));
+        }
+        loop {
+            items.push(self.value()?);
+            self.skip_ws();
+            match self.bytes.get(self.pos)? {
+                b',' => {
+                    self.pos += 1;
+                }
+                b']' => {
+                    self.pos += 1;
+                    return Some(CspJson::Arr(items));
+                }
+                _ => return None,
+            }
+        }
+    }
+
+    fn object(&mut self) -> Option<CspJson> {
+        self.pos += 1;
+        let mut entries = Vec::new();
+        self.skip_ws();
+        if self.bytes.get(self.pos) == Some(&b'}') {
+            self.pos += 1;
+            return Some(CspJson::Obj(entries));
+        }
+        loop {
+            self.skip_ws();
+            let key = self.string()?;
+            self.skip_ws();
+            if self.bytes.get(self.pos) != Some(&b':') {
+                return None;
+            }
+            self.pos += 1;
+            let value = self.value()?;
+            entries.push((key, value));
+            self.skip_ws();
+            match self.bytes.get(self.pos)? {
+                b',' => {
+                    self.pos += 1;
+                }
+                b'}' => {
+                    self.pos += 1;
+                    return Some(CspJson::Obj(entries));
+                }
+                _ => return None,
+            }
+        }
+    }
+}
+
 fn parse_policy(raw: &str) -> Option<Policy> {
     let raw = raw.trim();
     if raw.is_empty() {
@@ -830,5 +1086,92 @@ mod tests {
         });
         assert!(pending.deliver_csp_reports("https://app.test/page", 100).is_empty());
         assert_eq!(pending.csp_violations().len(), 1);
+    }
+
+    #[test]
+    fn parses_report_to_groups_and_enforcing_violations_are_reported() {
+        let groups = parse_report_to(
+            r#"[{"group":"csp","max_age":60,"endpoints":[{"url":"https://report.test/csp"},{"url":"/bad"}]},{"group":"empty","endpoints":[]}]"#,
+            1_000,
+        );
+        assert_eq!(groups.len(), 1);
+        assert_eq!(groups[0].name, "csp");
+        assert_eq!(groups[0].max_age, 60);
+        assert_eq!(groups[0].endpoints, vec!["https://report.test/csp"]);
+        assert_eq!(groups[0].expires_at, Some(1_060));
+        assert!(parse_report_to("not json", 1_000).is_empty());
+
+        use crate::Page;
+        let mut page = Page::parse("<p>hi</p>");
+        page.apply_csp_report_only_header("script-src 'self'; report-to grp");
+        let mut headers = crate::net::HeaderMap::new();
+        headers.insert(
+            "report-to",
+            r#"[{"group":"grp","max_age":60,"endpoints":[{"url":"https://app.test/report"}]}]"#,
+        );
+        let first = HttpResponse {
+            status: 200,
+            status_text: "OK".to_string(),
+            headers,
+            body: b"ok".to_vec(),
+            url: String::new(),
+            from_cache: false,
+        };
+        let mut delivery_headers = crate::net::HeaderMap::new();
+        delivery_headers.insert("access-control-allow-origin", "*");
+        let delivery = HttpResponse {
+            status: 200,
+            status_text: "OK".to_string(),
+            headers: delivery_headers,
+            body: Vec::new(),
+            url: String::new(),
+            from_cache: false,
+        };
+        let transport = ScriptedTransport::new(vec![Ok(first), Ok(delivery)]);
+        page.network = Network::with_transport(transport);
+        page.record_csp_enforcing_violation(
+            "script-src",
+            "<inline>",
+            "https://app.test/page",
+        );
+        page.network
+            .fetch(
+                "https://app.test/page",
+                "/api",
+                &RequestInit::default(),
+                &page.cookies,
+                100,
+            )
+            .unwrap();
+        let deliveries = page.deliver_csp_reports("https://app.test/page", 110);
+        assert_eq!(deliveries.len(), 1, "{deliveries:?}");
+        assert_eq!(deliveries[0].url, "https://app.test/report");
+        assert!(deliveries[0].ok);
+        let body = deliveries[0].violation.report_json("enforce");
+        assert!(body.contains("\"disposition\":\"enforce\""));
+        assert!(page.csp_enforcing_violations().is_empty());
+    }
+
+    #[test]
+    fn enforcing_connect_csp_violations_are_recorded() {
+        let network = Network::with_transport(ScriptedTransport::new(vec![]));
+        network.set_content_security_policy(ContentSecurityPolicy::parse("connect-src 'self'"));
+        let cookies = CookieJar::new();
+        let error = network
+            .fetch(
+                "https://app.test/page",
+                "https://other.test/x",
+                &RequestInit::default(),
+                &cookies,
+                100,
+            )
+            .unwrap_err();
+        assert!(matches!(error, crate::net::NetError::CspBlocked { .. }));
+        let violations = network.csp_violations();
+        assert_eq!(violations.len(), 1);
+        assert_eq!(violations[0].directive, "connect-src");
+        assert_eq!(violations[0].blocked_uri, "https://other.test/x");
+        assert_eq!(violations[0].document_uri, "https://app.test/page");
+        assert_eq!(network.take_csp_violations().len(), 1);
     }
 }

@@ -92,7 +92,10 @@ pub use bidi::{paragraph_direction, visual_runs, Direction, VisualRun};
 pub use cache::{CacheLookup, HttpCache};
 pub use cache_storage::{Cache, CacheQueryOptions, CacheStorage, CacheStorageError, JAWNOS_CACHES_SHIM_JS};
 pub use canvas::{Canvas, Canvas2D, CanvasHub, JAWNOS_CANVAS_SHIM_JS};
-pub use csp::{ContentSecurityPolicy, CspReportDelivery, CspReportLog, CspViolation, MAX_CSP_VIOLATIONS};
+pub use csp::{
+    parse_report_to, ContentSecurityPolicy, CspReportDelivery, CspReportLog, CspViolation,
+    ReportToGroup, MAX_CSP_VIOLATIONS,
+};
 pub use clipboard::{Clipboard, ClipboardError, JAWNOS_CLIPBOARD_SHIM_JS};
 pub use accessibility::{build_accessibility_tree, AccessibilityNode, Role};
 pub use audio::{
@@ -117,7 +120,7 @@ pub use dom::{
 };
 pub use download::{
     content_disposition_filename, is_attachment_response, sanitize_filename, suggested_filename,
-    Download, DownloadId, DownloadManager, DownloadResumeError,
+    Download, DownloadControlError, DownloadId, DownloadManager, DownloadResumeError,
 };
 pub use dynamic_assets::{
     AssetFailure, DynamicAssetReport, MAX_DYNAMIC_PASSES, MAX_DYNAMIC_STYLE_BYTES,
@@ -225,7 +228,7 @@ pub use scripts::{
 pub use spidermonkey::SpiderMonkeyRuntime;
 pub use service_worker::{
     ServiceWorkerAttempt, ServiceWorkerError, ServiceWorkerGuard, ServiceWorkerRegistration,
-    SERVICE_WORKER_SHIM_JS,
+    ServiceWorkerRun, SERVICE_WORKER_SHIM_JS, SERVICE_WORKER_WORKER_SHIM_JS,
 };
 pub use backend::{
     auto_runtime_name, available_runtime_names, host_page_policy, normalize_runtime_name,
@@ -312,10 +315,22 @@ pub struct Page {
     permission_policy: PermissionPolicy,
     /// Report-only CSP violations (never blocking, only reported).
     csp_reports: crate::csp::CspReportLog,
+    /// Enforcing CSP violations (blocked scripts/connects, still reported).
+    csp_enforce_reports: crate::csp::CspReportLog,
     /// `report-to` group name → endpoint URL configured by the host.
     report_endpoints: std::collections::BTreeMap<String, String>,
     /// Whether the view is visible (mirrors `timers` for the JS visibility API).
     visible: Arc<std::sync::atomic::AtomicBool>,
+}
+
+/// Counts returned by an aggregate profile bundle save/load.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ProfileBundleCounts {
+    pub cookies: usize,
+    pub local_origins: usize,
+    pub indexeddb: usize,
+    pub cache_storage: usize,
+    pub downloads: usize,
 }
 
 impl Default for Page {
@@ -357,6 +372,7 @@ impl Default for Page {
             sandbox: SandboxBridge::new(SandboxProfile::untrusted()),
             permission_policy: PermissionPolicy::house_untrusted(),
             csp_reports: crate::csp::CspReportLog::new(),
+            csp_enforce_reports: crate::csp::CspReportLog::new(),
             report_endpoints: std::collections::BTreeMap::new(),
             visible: Arc::new(std::sync::atomic::AtomicBool::new(true)),
         }
@@ -410,6 +426,7 @@ impl Page {
             sandbox: SandboxBridge::new(SandboxProfile::untrusted()),
             permission_policy: PermissionPolicy::house_untrusted(),
             csp_reports,
+            csp_enforce_reports: crate::csp::CspReportLog::new(),
             report_endpoints: std::collections::BTreeMap::new(),
             visible: Arc::new(std::sync::atomic::AtomicBool::new(true)),
         }
@@ -432,6 +449,27 @@ impl Page {
         self.csp_reports.take()
     }
 
+    /// Record an enforcing CSP violation (a blocked script or connect).
+    pub fn record_csp_enforcing_violation(
+        &self,
+        directive: &str,
+        blocked_uri: &str,
+        document_uri: &str,
+    ) {
+        self.csp_enforce_reports.record(crate::csp::CspViolation {
+            directive: directive.to_string(),
+            blocked_uri: blocked_uri.to_string(),
+            document_uri: document_uri.to_string(),
+        });
+    }
+
+    /// Enforcing CSP violations recorded so far.
+    pub fn csp_enforcing_violations(&self) -> Vec<crate::csp::CspViolation> {
+        let mut out = self.csp_enforce_reports.violations();
+        out.extend(self.network.csp_violations());
+        out
+    }
+
     /// Register the endpoint URL for a `report-to` group named by the policy.
     pub fn register_report_endpoint(&mut self, group: &str, url: &str) {
         self.report_endpoints
@@ -439,8 +477,13 @@ impl Page {
     }
 
     /// Every CSP report endpoint: each `report-uri` plus each `report-to`
-    /// group mapped through the host's registered endpoints.
+    /// group mapped through the host's registered endpoints and observed
+    /// `Report-To` response groups.
     pub fn csp_report_endpoints(&self) -> Vec<String> {
+        self.csp_report_endpoints_at(current_unix_seconds())
+    }
+
+    pub fn csp_report_endpoints_at(&self, now: u64) -> Vec<String> {
         let mut urls = self.csp.report_uris();
         for group in self.csp.report_to_groups() {
             if let Some(url) = self.report_endpoints.get(&group) {
@@ -448,26 +491,48 @@ impl Page {
                     urls.push(url.clone());
                 }
             }
+            for url in self.network.report_to_endpoints(&group, now) {
+                if !url.is_empty() && !urls.iter().any(|existing| existing == &url) {
+                    urls.push(url);
+                }
+            }
         }
         urls
     }
 
-    /// Deliver the pending report-only CSP violations to every configured
-    /// endpoint as `application/csp-report` POSTs, draining the log when at
-    /// least one endpoint is configured.
+    /// Deliver pending report-only and enforcing CSP violations to every
+    /// configured endpoint as `application/csp-report` POSTs, draining both
+    /// logs when at least one endpoint is configured.
     pub fn deliver_csp_reports(
         &mut self,
         page_url: &str,
         now: u64,
     ) -> Vec<crate::csp::CspReportDelivery> {
-        let endpoints = self.csp_report_endpoints();
+        let endpoints = self.csp_report_endpoints_at(now);
         if endpoints.is_empty() {
             return Vec::new();
         }
-        let violations = self.csp_reports.take();
+        let mut records: Vec<(crate::csp::CspViolation, &str)> = self
+            .csp_reports
+            .take()
+            .into_iter()
+            .map(|violation| (violation, "report"))
+            .collect();
+        records.extend(
+            self.csp_enforce_reports
+                .take()
+                .into_iter()
+                .map(|violation| (violation, "enforce")),
+        );
+        records.extend(
+            self.network
+                .take_csp_violations()
+                .into_iter()
+                .map(|violation| (violation, "enforce")),
+        );
         let mut deliveries = Vec::new();
-        for violation in violations {
-            let body = violation.report_json("report");
+        for (violation, disposition) in records {
+            let body = violation.report_json(disposition);
             for endpoint in &endpoints {
                 let resolved = crate::net::resolve_url(page_url, endpoint)
                     .unwrap_or_else(|| endpoint.clone());
@@ -681,6 +746,57 @@ impl Page {
     /// cookies and local storage unchanged.
     pub fn load_profile(&self, path: impl AsRef<std::path::Path>) -> std::io::Result<()> {
         load_profile(path, &self.cookies, &self.storage, current_unix_seconds())
+    }
+
+    /// Save one aggregate profile bundle directory: cookies/localStorage,
+    /// IndexedDB, Cache Storage and download history.
+    pub fn save_profile_bundle(
+        &self,
+        dir: impl AsRef<std::path::Path>,
+    ) -> std::io::Result<ProfileBundleCounts> {
+        let dir = dir.as_ref();
+        std::fs::create_dir_all(dir)?;
+        let now = current_unix_seconds();
+        let profile = Profile::capture(&self.cookies, &self.storage, now);
+        save_profile(dir.join("profile.bin"), &self.cookies, &self.storage, now)?;
+        let indexeddb = self.indexeddb.save_to_path(dir.join("indexeddb.bin"))?;
+        let cache_storage = self
+            .cache_storage
+            .save_to_path(dir.join("cache_storage.bin"))?;
+        let downloads = self.downloads.save_to_path(dir.join("downloads.bin"))?;
+        Ok(ProfileBundleCounts {
+            cookies: profile.cookies.len(),
+            local_origins: profile.local.len(),
+            indexeddb,
+            cache_storage,
+            downloads,
+        })
+    }
+
+    /// Load an aggregate profile bundle directory saved by
+    /// `save_profile_bundle`; each component validates its own file first.
+    pub fn load_profile_bundle(
+        &self,
+        dir: impl AsRef<std::path::Path>,
+    ) -> std::io::Result<ProfileBundleCounts> {
+        let dir = dir.as_ref();
+        let now = current_unix_seconds();
+        let profile = Profile::load_from_path(dir.join("profile.bin"))?;
+        let indexeddb = self.indexeddb.load_from_path(dir.join("indexeddb.bin"))?;
+        let cache_storage = self
+            .cache_storage
+            .load_from_path(dir.join("cache_storage.bin"))?;
+        let downloads = self.downloads.load_from_path(dir.join("downloads.bin"))?;
+        let cookies = profile.cookies.len();
+        let local_origins = profile.local.len();
+        profile.apply(&self.cookies, &self.storage, now);
+        Ok(ProfileBundleCounts {
+            cookies,
+            local_origins,
+            indexeddb,
+            cache_storage,
+            downloads,
+        })
     }
 
     /// The page's accessibility tree (roles, names, states and children).

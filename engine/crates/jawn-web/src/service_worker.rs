@@ -3,20 +3,23 @@
 //! Service workers are refused by default. A page's origin must be explicitly
 //! allowed by the host (`allow_origin`) before `navigator.serviceWorker.register`
 //! succeeds; every attempt, allowed or refused, is recorded with its reason.
-//! A registration's script and scope must stay on the page's origin, and the
-//! scope may not reach above the script's directory (the browser's
-//! `Service-Worker-Allowed` exception is not granted). Host functions
-//! (`__jawn_sw_*`) expose the guard through the `JsRuntime` seam and
-//! `SERVICE_WORKER_SHIM_JS` installs a small promise-based
-//! `navigator.serviceWorker` over them; no worker code is executed here.
+//! A registration's script and scope must stay on the page's origin; the
+//! scope may not reach above the script's directory unless the response sent
+//! `Service-Worker-Allowed`. Host functions (`__jawn_sw_*`) expose the guard
+//! through the `JsRuntime` seam and `SERVICE_WORKER_SHIM_JS` installs a small
+//! promise-based `navigator.serviceWorker` over them. `run_lifecycle` fetches
+//! the worker script through the page `Network`, runs its `install`/`activate`
+//! handlers through the runtime seam and dispatches `fetch` events against
+//! Cache Storage.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::sync::{Arc, Mutex, MutexGuard};
 
-use crate::net::resolve_url;
+use crate::cache_storage::CacheStorage;
+use crate::net::{resolve_url, Credentials, Network, RequestInit, RequestMode, HttpResponse};
 use crate::runtime::{JsError, JsRuntime, JsValue};
-use crate::storage::{parse_origin, url_path, Origin};
+use crate::storage::{parse_origin, url_path, CookieJar, Origin};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ServiceWorkerError {
@@ -24,6 +27,8 @@ pub enum ServiceWorkerError {
     InvalidUrl(String),
     CrossOrigin(String),
     InvalidScope(String),
+    FetchFailed(String),
+    Script(String),
 }
 
 impl fmt::Display for ServiceWorkerError {
@@ -41,6 +46,12 @@ impl fmt::Display for ServiceWorkerError {
             ServiceWorkerError::InvalidScope(scope) => {
                 write!(f, "invalid service worker scope: {scope}")
             }
+            ServiceWorkerError::FetchFailed(message) => {
+                write!(f, "service worker script fetch failed: {message}")
+            }
+            ServiceWorkerError::Script(message) => {
+                write!(f, "service worker script failed: {message}")
+            }
         }
     }
 }
@@ -54,6 +65,17 @@ pub struct ServiceWorkerRegistration {
     pub script_url: String,
     pub origin: String,
     pub active: bool,
+    pub installed: bool,
+    pub activated: bool,
+}
+
+/// The result of running a registered worker's install/activate lifecycle.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ServiceWorkerRun {
+    pub scope: String,
+    pub script_url: String,
+    pub installed: bool,
+    pub activated: bool,
 }
 
 /// One registration attempt kept for the host log.
@@ -125,6 +147,18 @@ impl ServiceWorkerGuard {
         script: &str,
         scope: Option<&str>,
     ) -> Result<ServiceWorkerRegistration, ServiceWorkerError> {
+        self.register_with_allowed(page_url, script, scope, None)
+    }
+
+    /// Register with an optional `Service-Worker-Allowed` path from the worker
+    /// script response; a wider scope is accepted only below that path.
+    pub fn register_with_allowed(
+        &self,
+        page_url: &str,
+        script: &str,
+        scope: Option<&str>,
+        allowed_header: Option<&str>,
+    ) -> Result<ServiceWorkerRegistration, ServiceWorkerError> {
         let Some(page_origin) = web_origin(page_url) else {
             return Err(ServiceWorkerError::InvalidUrl(page_url.to_string()));
         };
@@ -191,7 +225,27 @@ impl ServiceWorkerGuard {
                 }
                 let scope_path = url_path(&resolved);
                 let script_dir_path = url_path(&script_dir);
-                if !scope_path.starts_with(&script_dir_path) {
+                let allowed_path = allowed_header
+                    .map(str::trim)
+                    .filter(|value| !value.is_empty())
+                    .and_then(|value| {
+                        if value.starts_with('/') {
+                            Some(value.to_string())
+                        } else if let Some(resolved_allowed) = resolve_url(page_url, value) {
+                            let allowed_origin = web_origin(&resolved_allowed)?;
+                            if allowed_origin.as_string() != page_origin_text {
+                                return None;
+                            }
+                            Some(url_path(&resolved_allowed))
+                        } else {
+                            None
+                        }
+                    });
+                let within_script_dir = scope_path.starts_with(&script_dir_path);
+                let within_allowed = allowed_path
+                    .as_deref()
+                    .map_or(false, |allowed| scope_path.starts_with(allowed));
+                if !within_script_dir && !within_allowed {
                     let error = ServiceWorkerError::InvalidScope(resolved);
                     self.note_attempt(
                         &page_origin_text,
@@ -224,6 +278,8 @@ impl ServiceWorkerGuard {
             script_url: script_url.clone(),
             origin: page_origin_text.clone(),
             active: true,
+            installed: false,
+            activated: false,
         };
         state.registrations.insert(scope_url.clone(), registration.clone());
         state.attempts.push(ServiceWorkerAttempt {
@@ -321,6 +377,92 @@ impl ServiceWorkerGuard {
         self.lock().attempts.clear();
     }
 
+    /// Fetch the registered worker script, run its `install` and `activate`
+    /// handlers through `runtime`, and mark the registration installed and
+    /// activated. The script runs in `SERVICE_WORKER_WORKER_SHIM_JS`.
+    pub fn run_lifecycle(
+        &self,
+        page_url: &str,
+        script: &str,
+        scope: Option<&str>,
+        allowed_header: Option<&str>,
+        network: &Network,
+        cookies: &CookieJar,
+        runtime: &mut dyn JsRuntime,
+        now: u64,
+    ) -> Result<ServiceWorkerRun, ServiceWorkerError> {
+        let registration = self.register_with_allowed(page_url, script, scope, allowed_header)?;
+        let mut init = RequestInit::default();
+        init.credentials = Credentials::SameOrigin;
+        init.mode = RequestMode::SameOrigin;
+        let response = network
+            .fetch(page_url, &registration.script_url, &init, cookies, now)
+            .map_err(|error| {
+                ServiceWorkerError::FetchFailed(format!("{}: {error}", registration.script_url))
+            })?;
+        if !(200..300).contains(&response.status) {
+            return Err(ServiceWorkerError::FetchFailed(format!(
+                "{} returned HTTP {}",
+                registration.script_url, response.status
+            )));
+        }
+        let script_text = String::from_utf8_lossy(&response.body).into_owned();
+        runtime
+            .eval(SERVICE_WORKER_WORKER_SHIM_JS)
+            .map_err(|error| ServiceWorkerError::Script(error.message))?;
+        runtime
+            .eval(&script_text)
+            .map_err(|error| ServiceWorkerError::Script(error.message))?;
+        runtime
+            .eval("__sw_fire('install')")
+            .map_err(|error| ServiceWorkerError::Script(error.message))?;
+        runtime
+            .drain_jobs()
+            .map_err(|error| ServiceWorkerError::Script(error.message))?;
+        runtime
+            .eval("__sw_fire('activate')")
+            .map_err(|error| ServiceWorkerError::Script(error.message))?;
+        runtime
+            .drain_jobs()
+            .map_err(|error| ServiceWorkerError::Script(error.message))?;
+        {
+            let mut state = self.lock();
+            if let Some(existing) = state.registrations.get_mut(&registration.scope) {
+                existing.installed = true;
+                existing.activated = true;
+                existing.active = true;
+            }
+        }
+        Ok(ServiceWorkerRun {
+            scope: registration.scope,
+            script_url: registration.script_url,
+            installed: true,
+            activated: true,
+        })
+    }
+
+    /// Dispatch a `fetch` event to the page's registered worker and answer
+    /// from Cache Storage when a matching response is cached.
+    pub fn dispatch_fetch(
+        &self,
+        page_url: &str,
+        request_url: &str,
+        cache: &CacheStorage,
+        runtime: &mut dyn JsRuntime,
+    ) -> Option<HttpResponse> {
+        let _registration = self.registration(page_url, None)?;
+        let script = format!("__sw_fetch_event({})", json_quote(request_url));
+        let _ = runtime.eval(&script);
+        let _ = runtime.drain_jobs();
+        let origin = web_origin(page_url)?.as_string();
+        for name in cache.keys(&origin) {
+            if let Some(response) = cache.open(&origin, &name).match_response(request_url) {
+                return Some(response);
+            }
+        }
+        None
+    }
+
     fn note_attempt(
         &self,
         origin: &str,
@@ -395,6 +537,71 @@ impl ServiceWorkerGuard {
         Ok(())
     }
 }
+
+/// JavaScript that installs the worker-side `self`/`addEventListener` surface
+/// used by `run_lifecycle`.
+pub const SERVICE_WORKER_WORKER_SHIM_JS: &str = r#"
+(function () {
+  if (!globalThis.self) { globalThis.self = globalThis; }
+  globalThis.__sw_handlers = {};
+  globalThis.__sw_lifecycle = [];
+  globalThis.__sw_errors = [];
+  globalThis.__sw_skip_waiting = false;
+  globalThis.__sw_clients_claim = false;
+  globalThis.__sw_response = null;
+  var addEventListenerFn = function (type, fn) {
+    var key = String(type);
+    globalThis.__sw_handlers[key] = globalThis.__sw_handlers[key] || [];
+    if (typeof fn === "function") {
+      globalThis.__sw_handlers[key].push(fn);
+    }
+  };
+  globalThis.addEventListener = addEventListenerFn;
+  self.addEventListener = addEventListenerFn;
+  globalThis.skipWaiting = function () {
+    globalThis.__sw_skip_waiting = true;
+    return Promise.resolve();
+  };
+  self.skipWaiting = globalThis.skipWaiting;
+  globalThis.clients = {
+    claim: function () {
+      globalThis.__sw_clients_claim = true;
+      return Promise.resolve();
+    }
+  };
+  self.clients = globalThis.clients;
+  globalThis.__sw_fire = function (type, event) {
+    var key = String(type);
+    var list = globalThis.__sw_handlers[key] || [];
+    var target = event || {
+      type: key,
+      waitUntil: function (promise) { return promise; }
+    };
+    for (var i = 0; i < list.length; i++) {
+      try {
+        list[i].call(self, target);
+      } catch (error) {
+        globalThis.__sw_errors.push(String(error));
+      }
+    }
+    globalThis.__sw_lifecycle.push(key);
+  };
+  globalThis.__sw_fetch_event = function (url) {
+    var event = {
+      type: "fetch",
+      request: { url: String(url) },
+      responded: null,
+      respondWith: function (promise) {
+        event.responded = promise;
+        globalThis.__sw_response = promise;
+      },
+      waitUntil: function (promise) { return promise; }
+    };
+    globalThis.__sw_fire("fetch", event);
+    return event.responded !== null;
+  };
+})();
+"#;
 
 /// JavaScript that installs `navigator.serviceWorker` over the `__jawn_sw_*`
 /// host functions. Registration rejects unless the host allowed the origin.
@@ -499,10 +706,12 @@ fn json_quote(value: &str) -> String {
 
 fn registration_json(registration: &ServiceWorkerRegistration) -> String {
     format!(
-        "{{\"scope\":{},\"scriptURL\":{},\"active\":{}}}",
+        "{{\"scope\":{},\"scriptURL\":{},\"active\":{},\"installed\":{},\"activated\":{}}}",
         json_quote(&registration.scope),
         json_quote(&registration.script_url),
-        if registration.active { "true" } else { "false" }
+        if registration.active { "true" } else { "false" },
+        if registration.installed { "true" } else { "false" },
+        if registration.activated { "true" } else { "false" }
     )
 }
 
@@ -640,5 +849,108 @@ mod tests {
         assert!(runtime.evals.iter().any(|script| {
             script.contains("navigator") && script.contains("serviceWorker")
         }));
+    }
+
+    #[test]
+    fn service_worker_allowed_header_lifecycle_and_cache_fetch() {
+        let guard = ServiceWorkerGuard::new();
+        guard.allow_origin("https://app.test");
+        assert!(guard
+            .register("https://app.test/page", "/static/sw.js", Some("/"))
+            .is_err());
+        let widened = guard
+            .register_with_allowed(
+                "https://app.test/page",
+                "/static/sw.js",
+                Some("/"),
+                Some("/"),
+            )
+            .unwrap();
+        assert_eq!(widened.scope, "https://app.test/");
+
+        let script = "self.addEventListener('install', function(){}); self.addEventListener('activate', function(){});";
+        let body = HttpResponse {
+            status: 200,
+            status_text: "OK".to_string(),
+            headers: crate::net::HeaderMap::new(),
+            body: script.as_bytes().to_vec(),
+            url: "https://app.test/sw.js".to_string(),
+            from_cache: false,
+        };
+        let transport = crate::net::ScriptedTransport::new(vec![Ok(body)]);
+        let requests = transport.requests();
+        let network = Network::with_transport(transport);
+        let cookies = CookieJar::new();
+        let mut runtime = RecordingRuntime::new();
+        let run = guard
+            .run_lifecycle(
+                "https://app.test/page",
+                "/sw.js",
+                Some("/"),
+                Some("/"),
+                &network,
+                &cookies,
+                &mut runtime,
+                100,
+            )
+            .unwrap();
+        assert!(run.installed && run.activated);
+        assert_eq!(run.scope, "https://app.test/");
+        assert_eq!(requests.lock().unwrap()[0].url, "https://app.test/sw.js");
+        assert!(runtime.evals.iter().any(|eval| eval == script));
+        assert!(runtime.evals.iter().any(|eval| eval.contains("__sw_fire('install')")));
+        assert!(runtime.evals.iter().any(|eval| eval.contains("__sw_fire('activate')")));
+        let registration = guard.registration("https://app.test/page", None).unwrap();
+        assert!(registration.installed && registration.activated);
+
+        let cache = CacheStorage::new();
+        let origin = "https://app.test";
+        let cached = HttpResponse {
+            status: 200,
+            status_text: "OK".to_string(),
+            headers: crate::net::HeaderMap::new(),
+            body: b"cached".to_vec(),
+            url: "https://app.test/api".to_string(),
+            from_cache: false,
+        };
+        cache
+            .open(origin, "v1")
+            .put("https://app.test/api", &cached)
+            .unwrap();
+        let response = guard
+            .dispatch_fetch(
+                "https://app.test/page",
+                "https://app.test/api",
+                &cache,
+                &mut runtime,
+            )
+            .unwrap();
+        assert_eq!(response.text(), "cached");
+        assert!(runtime
+            .evals
+            .iter()
+            .any(|eval| eval.contains("__sw_fetch_event")));
+
+        let missing = crate::net::ScriptedTransport::new(vec![Ok(HttpResponse {
+            status: 404,
+            status_text: "Not Found".to_string(),
+            headers: crate::net::HeaderMap::new(),
+            body: Vec::new(),
+            url: "https://app.test/missing.js".to_string(),
+            from_cache: false,
+        })]);
+        let error = guard
+            .run_lifecycle(
+                "https://app.test/page",
+                "/missing.js",
+                None,
+                None,
+                &Network::with_transport(missing),
+                &cookies,
+                &mut runtime,
+                100,
+            )
+            .unwrap_err();
+        assert!(matches!(error, ServiceWorkerError::FetchFailed(_)));
     }
 }

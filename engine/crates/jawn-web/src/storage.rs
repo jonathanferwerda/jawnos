@@ -226,6 +226,17 @@ fn registrable_site(host: &str) -> String {
     }
 }
 
+/// The schemeful site used as a cookie partition key: scheme plus
+/// registrable site.
+pub fn site_of(url: &str) -> Option<String> {
+    let origin = parse_origin(url)?;
+    Some(format!(
+        "{}://{}",
+        origin.scheme,
+        registrable_site(&origin.host)
+    ))
+}
+
 /// True when two URLs share a scheme and registrable site (schemeful
 /// same-site, RFC 6265bis).
 pub fn is_same_site(a: &str, b: &str) -> bool {
@@ -403,6 +414,10 @@ pub struct Cookie {
     pub same_site: SameSite,
     /// Unix seconds when the cookie expires; `None` is a session cookie.
     pub expires_at: Option<u64>,
+    /// True for a CHIPS partitioned cookie (`Partitioned` attribute).
+    pub partitioned: bool,
+    /// Top-level site the partitioned cookie is bound to.
+    pub partition_key: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -603,7 +618,19 @@ impl CookieJar {
         header: &str,
         now: u64,
     ) -> Result<Option<Cookie>, CookieError> {
-        self.store_cookie(url, header, now, true)
+        self.store_cookie(url, header, now, true, None)
+    }
+
+    /// Store one `Set-Cookie` header value with an explicit top-level site
+    /// for CHIPS `Partitioned` cookies.
+    pub fn store_set_cookie_partitioned(
+        &self,
+        url: &str,
+        header: &str,
+        top_level_url: Option<&str>,
+        now: u64,
+    ) -> Result<Option<Cookie>, CookieError> {
+        self.store_cookie(url, header, now, true, top_level_url)
     }
 
     /// Store a cookie set by page script (`document.cookie` /
@@ -615,7 +642,7 @@ impl CookieJar {
         header: &str,
         now: u64,
     ) -> Result<Option<Cookie>, CookieError> {
-        self.store_cookie(url, header, now, false)
+        self.store_cookie(url, header, now, false, None)
     }
 
     fn store_cookie(
@@ -624,6 +651,7 @@ impl CookieJar {
         header: &str,
         now: u64,
         from_http: bool,
+        top_level_url: Option<&str>,
     ) -> Result<Option<Cookie>, CookieError> {
         let origin = parse_origin(url).ok_or_else(|| CookieError::InvalidUrl(url.to_string()))?;
         let policy = self.policy();
@@ -664,6 +692,7 @@ impl CookieJar {
         let mut same_site = SameSite::Lax;
         let mut max_age: Option<i64> = None;
         let mut expires_attr: Option<u64> = None;
+        let mut partitioned = false;
         for attribute in parts {
             let attribute = attribute.trim();
             if attribute.is_empty() {
@@ -697,6 +726,7 @@ impl CookieJar {
                         expires_attr = Some(when);
                     }
                 }
+                "partitioned" => partitioned = true,
                 _ => {}
             }
         }
@@ -706,6 +736,11 @@ impl CookieJar {
         if same_site == SameSite::None && !secure {
             return Err(CookieError::InvalidCookie(
                 "SameSite=None requires Secure".to_string(),
+            ));
+        }
+        if partitioned && !secure {
+            return Err(CookieError::InvalidCookie(
+                "Partitioned cookies require Secure".to_string(),
             ));
         }
         let has_domain_attribute = domain_attr.is_some();
@@ -759,6 +794,15 @@ impl CookieJar {
             Some(_) => None,
             None => expires_attr,
         };
+        let partition_key = if partitioned {
+            Some(
+                top_level_url
+                    .and_then(site_of)
+                    .unwrap_or_else(|| site_of(url).unwrap_or_else(|| origin.as_string())),
+            )
+        } else {
+            None
+        };
         let mut cookies = self.lock();
         if !from_http {
             // RFC 6265: the non-HTTP (document.cookie) API must not evict or
@@ -768,13 +812,19 @@ impl CookieJar {
                     && existing.name == name
                     && existing.domain == domain
                     && existing.path == path
+                    && existing.partitioned == partitioned
+                    && existing.partition_key == partition_key
             });
             if protected {
                 return Ok(None);
             }
         }
         cookies.retain(|cookie| {
-            !(cookie.name == name && cookie.domain == domain && cookie.path == path)
+            !(cookie.name == name
+                && cookie.domain == domain
+                && cookie.path == path
+                && cookie.partitioned == partitioned
+                && cookie.partition_key == partition_key)
         });
         if matches!(max_age, Some(seconds) if seconds <= 0)
             || expires_at.map_or(false, |expires| expires <= now)
@@ -797,6 +847,8 @@ impl CookieJar {
             http_only,
             same_site,
             expires_at,
+            partitioned,
+            partition_key,
         };
         cookies.push(cookie.clone());
         Ok(Some(cookie))
@@ -841,6 +893,7 @@ impl CookieJar {
     pub fn header_for(&self, url: &str, now: u64) -> String {
         self.cookies_for(url, now)
             .into_iter()
+            .filter(|cookie| !cookie.partitioned)
             .map(|cookie| format!("{}={}", cookie.name, cookie.value))
             .collect::<Vec<_>>()
             .join("; ")
@@ -860,8 +913,13 @@ impl CookieJar {
     ) -> Vec<Cookie> {
         let mut matched = self.cookies_for(url, now);
         let Some(top) = top_level_url else {
+            matched.retain(|cookie| !cookie.partitioned);
             return matched;
         };
+        let top_site = site_of(top);
+        matched.retain(|cookie| {
+            !cookie.partitioned || cookie.partition_key.as_deref() == top_site.as_deref()
+        });
         let same_site = is_same_site(top, url);
         if !same_site && self.policy().block_third_party {
             return Vec::new();
@@ -906,9 +964,13 @@ impl CookieJar {
         if !self.policy().expose_cookies_to_script {
             return String::new();
         }
+        let page_site = site_of(url);
         self.cookies_for(url, now)
             .into_iter()
             .filter(|cookie| !cookie.http_only)
+            .filter(|cookie| {
+                !cookie.partitioned || cookie.partition_key.as_deref() == page_site.as_deref()
+            })
             .map(|cookie| format!("{}={}", cookie.name, cookie.value))
             .collect::<Vec<_>>()
             .join("; ")
@@ -1555,7 +1617,8 @@ fn string_arg(value: Option<&JsValue>, what: &str) -> Result<String, JsError> {
         .ok_or_else(|| JsError::new(format!("{what} must be a string")))
 }
 
-const PROFILE_MAGIC: &[u8] = b"JWPROFILE1";
+const PROFILE_MAGIC: &[u8] = b"JWPROFILE2";
+const PROFILE_MAGIC_V1: &[u8] = b"JWPROFILE1";
 const MAX_PROFILE_FILE_BYTES: usize = 64 * 1024 * 1024;
 const MAX_PROFILE_ITEMS: usize = 1_000_000;
 const MAX_PROFILE_STRING_BYTES: usize = 16 * 1024 * 1024;
@@ -1621,6 +1684,14 @@ impl Profile {
                 }
                 None => out.push(0),
             }
+            out.push(cookie.partitioned as u8);
+            match &cookie.partition_key {
+                Some(key) => {
+                    out.push(1);
+                    put_profile_str(&mut out, key);
+                }
+                None => out.push(0),
+            }
         }
         out.extend_from_slice(&(self.local.len() as u32).to_le_bytes());
         for (origin, entries) in &self.local {
@@ -1682,11 +1753,20 @@ impl Profile {
         if bytes.len() > MAX_PROFILE_FILE_BYTES {
             return Err(profile_invalid("profile file is too large"));
         }
-        if !bytes.starts_with(PROFILE_MAGIC) {
+        let v2 = if bytes.starts_with(PROFILE_MAGIC) {
+            true
+        } else if bytes.starts_with(PROFILE_MAGIC_V1) {
+            false
+        } else {
             return Err(profile_invalid("profile file has the wrong magic"));
-        }
+        };
+        let magic_len = if v2 {
+            PROFILE_MAGIC.len()
+        } else {
+            PROFILE_MAGIC_V1.len()
+        };
         let mut cursor = ProfileCursor {
-            bytes: &bytes[PROFILE_MAGIC.len()..],
+            bytes: &bytes[magic_len..],
             pos: 0,
         };
         let cookie_count = cursor.u32()? as usize;
@@ -1716,6 +1796,17 @@ impl Profile {
             } else {
                 None
             };
+            let (partitioned, partition_key) = if v2 {
+                let partitioned = cursor.flag()?;
+                let partition_key = if cursor.flag()? {
+                    Some(cursor.string()?)
+                } else {
+                    None
+                };
+                (partitioned, partition_key)
+            } else {
+                (false, None)
+            };
             cookies.push(Cookie {
                 name,
                 value,
@@ -1726,6 +1817,8 @@ impl Profile {
                 http_only,
                 same_site,
                 expires_at,
+                partitioned,
+                partition_key,
             });
         }
         let origin_count = cursor.u32()? as usize;
@@ -2687,5 +2780,59 @@ mod tests {
         assert!(runtime
             .call_global("__jawn_storage_length", &["local".into()])
             .is_ok());
+    }
+
+    #[test]
+    fn partitioned_cookies_require_secure_and_isolate_by_top_level_site() {
+        let jar = CookieJar::with_policy(
+            CookiePolicy::permissive().with_third_party_blocking(false),
+        );
+        let url = "https://app.test/";
+        assert!(jar.store_set_cookie(url, "p=1; Partitioned; Path=/", 100).is_err());
+        let cookie = jar
+            .store_set_cookie_partitioned(
+                url,
+                "p=1; Partitioned; Secure; SameSite=None; Path=/",
+                Some("https://top.test/page"),
+                100,
+            )
+            .unwrap()
+            .unwrap();
+        assert!(cookie.partitioned);
+        assert_eq!(cookie.partition_key.as_deref(), Some("https://top.test"));
+        assert!(jar.header_for(url, 100).is_empty());
+        assert!(jar
+            .header_for_request(url, Some("https://top.test/page"), "GET", false, 100)
+            .contains("p=1"));
+        assert!(!jar
+            .header_for_request(url, Some("https://other.test/page"), "GET", false, 100)
+            .contains("p=1"));
+    }
+
+    #[test]
+    fn profile_persists_partitioned_cookie_fields() {
+        let path = profile_test_path("partitioned");
+        let jar = CookieJar::with_policy(
+            CookiePolicy::permissive().with_third_party_blocking(false),
+        );
+        jar.store_set_cookie_partitioned(
+            "https://app.test/",
+            "p=1; Partitioned; Secure; SameSite=None; Path=/; Max-Age=3600",
+            Some("https://top.test/page"),
+            100,
+        )
+        .unwrap();
+        let storage = Storage::new();
+        save_profile(&path, &jar, &storage, 100).unwrap();
+        let loaded = CookieJar::new();
+        load_profile(&path, &loaded, &storage, 100).unwrap();
+        let cookies = loaded.all_cookies();
+        assert_eq!(cookies.len(), 1);
+        assert!(cookies[0].partitioned);
+        assert_eq!(cookies[0].partition_key.as_deref(), Some("https://top.test"));
+        let _ = fs::remove_file(&path);
+        if let Some(parent) = path.parent() {
+            let _ = fs::remove_dir_all(parent);
+        }
     }
 }

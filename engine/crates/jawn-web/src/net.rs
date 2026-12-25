@@ -23,7 +23,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use crate::cache::{CacheLookup, HttpCache};
-use crate::csp::ContentSecurityPolicy;
+use crate::csp::{parse_report_to, ContentSecurityPolicy, CspReportLog, CspViolation, ReportToGroup};
 use crate::runtime::{JsError, JsRuntime, JsValue};
 use crate::storage::{parse_origin, CookieJar, Origin};
 use crate::trust::TrustPolicy;
@@ -1190,6 +1190,10 @@ pub struct Network {
     pending_request_headers: Arc<Mutex<HeaderMap>>,
     /// Origin → Unix seconds until which the origin's 429/503 cooldown applies.
     throttled: Arc<Mutex<BTreeMap<String, u64>>>,
+    /// Enforcing CSP violations observed by this network (connect-src).
+    csp_reports: CspReportLog,
+    /// `Report-To` header groups observed from responses.
+    report_groups: Arc<Mutex<BTreeMap<String, ReportToGroup>>>,
 }
 
 impl Default for Network {
@@ -1220,6 +1224,8 @@ impl Network {
             max_response_bytes: Arc::new(Mutex::new(MAX_RESPONSE_BYTES)),
             pending_request_headers: Arc::new(Mutex::new(HeaderMap::new())),
             throttled: Arc::new(Mutex::new(BTreeMap::new())),
+            csp_reports: CspReportLog::new(),
+            report_groups: Arc::new(Mutex::new(BTreeMap::new())),
         }
     }
 
@@ -1355,6 +1361,55 @@ impl Network {
             .lock()
             .unwrap_or_else(|poison| poison.into_inner())
             .clone()
+    }
+
+    /// Enforcing CSP violations observed by this network.
+    pub fn csp_violations(&self) -> Vec<CspViolation> {
+        self.csp_reports.violations()
+    }
+
+    /// Drain the network's enforcing CSP violations.
+    pub fn take_csp_violations(&self) -> Vec<CspViolation> {
+        self.csp_reports.take()
+    }
+
+    fn observe_report_to(&self, headers: &HeaderMap, now: u64) {
+        let parsed: Vec<ReportToGroup> = headers
+            .get_all("report-to")
+            .into_iter()
+            .flat_map(|value| parse_report_to(value, now))
+            .collect();
+        if parsed.is_empty() {
+            return;
+        }
+        let mut groups = self
+            .report_groups
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner());
+        groups.retain(|_, group| group.expires_at.map_or(true, |expires| expires > now));
+        for group in parsed {
+            groups.insert(group.name.clone(), group);
+        }
+    }
+
+    pub fn report_to_groups(&self, now: u64) -> Vec<ReportToGroup> {
+        let mut groups = self
+            .report_groups
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner());
+        groups.retain(|_, group| group.expires_at.map_or(true, |expires| expires > now));
+        groups.values().cloned().collect()
+    }
+
+    pub fn report_to_endpoints(&self, group: &str, now: u64) -> Vec<String> {
+        let mut groups = self
+            .report_groups
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner());
+        groups.retain(|_, group| group.expires_at.map_or(true, |expires| expires > now));
+        groups
+            .get(group)
+            .map_or_else(Vec::new, |group| group.endpoints.clone())
     }
 
     #[cfg(feature = "native-tls")]
@@ -1510,6 +1565,11 @@ impl Network {
                 });
             }
             if !csp.allows("connect-src", &page_origin.as_string(), &url) {
+                self.csp_reports.record(CspViolation {
+                    directive: "connect-src".to_string(),
+                    blocked_uri: url.clone(),
+                    document_uri: page_url.to_string(),
+                });
                 return Err(NetError::CspBlocked {
                     directive: "connect-src".to_string(),
                     url: url.clone(),
@@ -1703,10 +1763,16 @@ impl Network {
                 }
             };
             self.trust.observe_response(&url, &response.headers, now);
+            self.observe_report_to(&response.headers, now);
             self.observe_retry_after(&target_origin.as_string(), &response, now);
             if may_cookies {
                 for value in response.headers.get_all("set-cookie") {
-                    let _ = cookies.store_set_cookie(&url, value, now);
+                    let _ = cookies.store_set_cookie_partitioned(
+                        &url,
+                        value,
+                        Some(&page_origin.as_string()),
+                        now,
+                    );
                 }
             }
             response.url = url.clone();
@@ -1805,6 +1871,7 @@ impl Network {
             transport.send(&request)?
         };
         self.trust.observe_response(url, &response.headers, now);
+        self.observe_report_to(&response.headers, now);
         let block = |reason: &str| NetError::PreflightBlocked {
             origin: page_origin.as_string(),
             url: url.to_string(),

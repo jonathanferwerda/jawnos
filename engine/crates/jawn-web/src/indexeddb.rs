@@ -8,7 +8,7 @@
 //! and `INDEXEDDB_SHIM_JS` installs a small synchronous `jawnosIDB` helper;
 //! the full asynchronous `indexedDB` API shim follows.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::fs;
 use std::io;
@@ -137,6 +137,8 @@ pub enum IndexedDbError {
     IndexExists(String),
     IndexNotFound(String),
     Constraint(String),
+    TransactionNotFound(u64),
+    TransactionAborted(u64),
 }
 
 impl fmt::Display for IndexedDbError {
@@ -164,6 +166,12 @@ impl fmt::Display for IndexedDbError {
             IndexedDbError::Constraint(message) => {
                 write!(f, "indexeddb constraint failed: {message}")
             }
+            IndexedDbError::TransactionNotFound(id) => {
+                write!(f, "indexeddb transaction not found: {id}")
+            }
+            IndexedDbError::TransactionAborted(id) => {
+                write!(f, "indexeddb transaction was aborted: {id}")
+            }
         }
     }
 }
@@ -188,6 +196,17 @@ struct Database {
 #[derive(Clone, Debug, Default)]
 pub struct IndexedDb {
     inner: Arc<Mutex<BTreeMap<String, BTreeMap<String, Database>>>>,
+    transactions: Arc<Mutex<BTreeMap<u64, TransactionState>>>,
+    next_tx: Arc<Mutex<u64>>,
+}
+
+#[derive(Debug, Clone)]
+struct TransactionState {
+    origin: String,
+    db: String,
+    database: Database,
+    stores: BTreeSet<String>,
+    aborted: bool,
 }
 
 impl IndexedDb {
@@ -197,6 +216,12 @@ impl IndexedDb {
 
     fn lock(&self) -> MutexGuard<'_, BTreeMap<String, BTreeMap<String, Database>>> {
         self.inner
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+    }
+
+    fn lock_tx(&self) -> MutexGuard<'_, BTreeMap<u64, TransactionState>> {
+        self.transactions
             .lock()
             .unwrap_or_else(|poison| poison.into_inner())
     }
@@ -358,49 +383,191 @@ impl IndexedDb {
             .get_mut(origin)
             .and_then(|databases| databases.get_mut(db))
             .ok_or_else(|| IndexedDbError::DatabaseNotFound(db.to_string()))?;
-        let store = database
+        write_into_database(database, store, key, value, reject_existing)
+    }
+
+    /// Start a staged transaction over `stores` (empty means every store).
+    pub fn begin_transaction(
+        &self,
+        origin: &str,
+        db: &str,
+        stores: &[&str],
+    ) -> Result<u64, IndexedDbError> {
+        let database = {
+            let root = self.lock();
+            root.get(origin)
+                .and_then(|databases| databases.get(db))
+                .cloned()
+                .ok_or_else(|| IndexedDbError::DatabaseNotFound(db.to_string()))?
+        };
+        for store in stores {
+            if !database.stores.contains_key(*store) {
+                return Err(IndexedDbError::StoreNotFound(store.to_string()));
+            }
+        }
+        let id = {
+            let mut next = self
+                .next_tx
+                .lock()
+                .unwrap_or_else(|poison| poison.into_inner());
+            let id = *next;
+            *next += 1;
+            id
+        };
+        self.lock_tx().insert(
+            id,
+            TransactionState {
+                origin: origin.to_string(),
+                db: db.to_string(),
+                database,
+                stores: stores.iter().map(|store| store.to_string()).collect(),
+                aborted: false,
+            },
+        );
+        Ok(id)
+    }
+
+    fn tx_mut(
+        &self,
+        tx_id: u64,
+    ) -> Result<MutexGuard<'_, BTreeMap<u64, TransactionState>>, IndexedDbError> {
+        let mut txs = self.lock_tx();
+        let Some(tx) = txs.get(&tx_id) else {
+            return Err(IndexedDbError::TransactionNotFound(tx_id));
+        };
+        if tx.aborted {
+            return Err(IndexedDbError::TransactionAborted(tx_id));
+        }
+        Ok(txs)
+    }
+
+    fn store_in_tx<'a>(
+        tx: &'a mut TransactionState,
+        store: &str,
+    ) -> Result<&'a mut ObjectStore, IndexedDbError> {
+        if !tx.stores.is_empty() && !tx.stores.contains(store) {
+            return Err(IndexedDbError::StoreNotFound(store.to_string()));
+        }
+        tx.database
             .stores
             .get_mut(store)
-            .ok_or_else(|| IndexedDbError::StoreNotFound(store.to_string()))?;
-        let resolved = match key {
-            Some(key) => {
-                validate_key(key)?;
-                key.to_string()
-            }
-            None => {
-                if !store.auto_increment {
-                    return Err(IndexedDbError::KeyRequired);
-                }
-                let mut next = store.next_key.max(1);
-                while store.records.contains_key(&next.to_string()) {
-                    next += 1;
-                }
-                store.next_key = next + 1;
-                next.to_string()
-            }
+            .ok_or_else(|| IndexedDbError::StoreNotFound(store.to_string()))
+    }
+
+    pub fn transaction_put(
+        &self,
+        tx_id: u64,
+        store: &str,
+        key: Option<&str>,
+        value: &str,
+        reject_existing: bool,
+    ) -> Result<String, IndexedDbError> {
+        let mut txs = self.tx_mut(tx_id)?;
+        let tx = txs.get_mut(&tx_id).expect("checked transaction");
+        if !tx.stores.is_empty() && !tx.stores.contains(store) {
+            return Err(IndexedDbError::StoreNotFound(store.to_string()));
+        }
+        write_into_database(&mut tx.database, store, key, value, reject_existing)
+    }
+
+    pub fn transaction_get(
+        &self,
+        tx_id: u64,
+        store: &str,
+        key: &str,
+    ) -> Result<Option<String>, IndexedDbError> {
+        let mut txs = self.tx_mut(tx_id)?;
+        let tx = txs.get_mut(&tx_id).expect("checked transaction");
+        let store = Self::store_in_tx(tx, store)?;
+        Ok(store.records.get(key).cloned())
+    }
+
+    pub fn transaction_get_key(
+        &self,
+        tx_id: u64,
+        store: &str,
+        key: &str,
+    ) -> Result<Option<String>, IndexedDbError> {
+        Ok(self
+            .transaction_get(tx_id, store, key)?
+            .map(|_| key.to_string()))
+    }
+
+    pub fn transaction_delete(
+        &self,
+        tx_id: u64,
+        store: &str,
+        key: &str,
+    ) -> Result<bool, IndexedDbError> {
+        let mut txs = self.tx_mut(tx_id)?;
+        let tx = txs.get_mut(&tx_id).expect("checked transaction");
+        let store = Self::store_in_tx(tx, store)?;
+        Ok(store.records.remove(key).is_some())
+    }
+
+    pub fn transaction_clear(&self, tx_id: u64, store: &str) -> Result<usize, IndexedDbError> {
+        let mut txs = self.tx_mut(tx_id)?;
+        let tx = txs.get_mut(&tx_id).expect("checked transaction");
+        let store = Self::store_in_tx(tx, store)?;
+        let removed = store.records.len();
+        store.records.clear();
+        Ok(removed)
+    }
+
+    pub fn transaction_count(&self, tx_id: u64, store: &str) -> Result<usize, IndexedDbError> {
+        let mut txs = self.tx_mut(tx_id)?;
+        let tx = txs.get_mut(&tx_id).expect("checked transaction");
+        Ok(Self::store_in_tx(tx, store)?.records.len())
+    }
+
+    pub fn transaction_keys(&self, tx_id: u64, store: &str) -> Result<Vec<String>, IndexedDbError> {
+        let mut txs = self.tx_mut(tx_id)?;
+        let tx = txs.get_mut(&tx_id).expect("checked transaction");
+        Ok(Self::store_in_tx(tx, store)?
+            .records
+            .keys()
+            .cloned()
+            .collect())
+    }
+
+    pub fn transaction_entries(
+        &self,
+        tx_id: u64,
+        store: &str,
+    ) -> Result<Vec<(String, String)>, IndexedDbError> {
+        let mut txs = self.tx_mut(tx_id)?;
+        let tx = txs.get_mut(&tx_id).expect("checked transaction");
+        Ok(Self::store_in_tx(tx, store)?
+            .records
+            .iter()
+            .map(|(key, value)| (key.clone(), value.clone()))
+            .collect())
+    }
+
+    /// Commit a staged transaction, replacing the live database state.
+    pub fn commit_transaction(&self, tx_id: u64) -> Result<bool, IndexedDbError> {
+        let tx = self
+            .lock_tx()
+            .remove(&tx_id)
+            .ok_or(IndexedDbError::TransactionNotFound(tx_id))?;
+        if tx.aborted {
+            return Ok(false);
+        }
+        let mut root = self.lock();
+        root.entry(tx.origin)
+            .or_default()
+            .insert(tx.db, tx.database);
+        Ok(true)
+    }
+
+    /// Abort a staged transaction, discarding every staged change.
+    pub fn abort_transaction(&self, tx_id: u64) -> Result<bool, IndexedDbError> {
+        let mut txs = self.lock_tx();
+        let Some(mut tx) = txs.remove(&tx_id) else {
+            return Err(IndexedDbError::TransactionNotFound(tx_id));
         };
-        if reject_existing && store.records.contains_key(&resolved) {
-            return Err(IndexedDbError::KeyExists(resolved));
-        }
-        for (index_name, spec) in &store.indexes {
-            if !spec.unique {
-                continue;
-            }
-            if let Some(index_key) = index_key_for(value, &spec.key_path) {
-                let conflict = store.records.iter().any(|(existing_key, existing_value)| {
-                    existing_key != &resolved
-                        && index_key_for(existing_value, &spec.key_path).as_deref()
-                            == Some(index_key.as_str())
-                });
-                if conflict {
-                    return Err(IndexedDbError::Constraint(format!(
-                        "duplicate key {index_key:?} for unique index {index_name}"
-                    )));
-                }
-            }
-        }
-        store.records.insert(resolved.clone(), value.to_string());
-        Ok(resolved)
+        tx.aborted = true;
+        Ok(true)
     }
 
     pub fn get(
@@ -764,6 +931,158 @@ impl IndexedDb {
                     .clear(&scope, &name, &store)
                     .map_err(|error| JsError::new(error.to_string()))?;
                 Ok(JsValue::Number(removed as f64))
+            }),
+        )?;
+        let db = self.clone();
+        let scope = origin.to_string();
+        runtime.define_host_function(
+            "__jawn_idb_tx_begin",
+            Box::new(move |args| {
+                let name = string_arg(args.first(), "indexeddb database name")?;
+                let stores_csv = args
+                    .get(1)
+                    .and_then(JsValue::as_str)
+                    .unwrap_or("");
+                let stores: Vec<&str> = stores_csv
+                    .split(',')
+                    .map(str::trim)
+                    .filter(|store| !store.is_empty())
+                    .collect();
+                let id = db
+                    .begin_transaction(&scope, &name, &stores)
+                    .map_err(|error| JsError::new(error.to_string()))?;
+                Ok(JsValue::Number(id as f64))
+            }),
+        )?;
+        let db = self.clone();
+        runtime.define_host_function(
+            "__jawn_idb_tx_put",
+            Box::new(move |args| idb_tx_write(&db, args, false)),
+        )?;
+        let db = self.clone();
+        runtime.define_host_function(
+            "__jawn_idb_tx_add",
+            Box::new(move |args| idb_tx_write(&db, args, true)),
+        )?;
+        let db = self.clone();
+        runtime.define_host_function(
+            "__jawn_idb_tx_get",
+            Box::new(move |args| {
+                let tx = tx_id_arg(args, 0)?;
+                let store = string_arg(args.get(1), "indexeddb store name")?;
+                let key = string_arg(args.get(2), "indexeddb key")?;
+                Ok(match db
+                    .transaction_get(tx, &store, &key)
+                    .map_err(|error| JsError::new(error.to_string()))?
+                {
+                    Some(value) => JsValue::String(value),
+                    None => JsValue::Null,
+                })
+            }),
+        )?;
+        let db = self.clone();
+        runtime.define_host_function(
+            "__jawn_idb_tx_get_key",
+            Box::new(move |args| {
+                let tx = tx_id_arg(args, 0)?;
+                let store = string_arg(args.get(1), "indexeddb store name")?;
+                let key = string_arg(args.get(2), "indexeddb key")?;
+                Ok(match db
+                    .transaction_get_key(tx, &store, &key)
+                    .map_err(|error| JsError::new(error.to_string()))?
+                {
+                    Some(found) => JsValue::String(found),
+                    None => JsValue::Null,
+                })
+            }),
+        )?;
+        let db = self.clone();
+        runtime.define_host_function(
+            "__jawn_idb_tx_delete",
+            Box::new(move |args| {
+                let tx = tx_id_arg(args, 0)?;
+                let store = string_arg(args.get(1), "indexeddb store name")?;
+                let key = string_arg(args.get(2), "indexeddb key")?;
+                let removed = db
+                    .transaction_delete(tx, &store, &key)
+                    .map_err(|error| JsError::new(error.to_string()))?;
+                Ok(JsValue::Bool(removed))
+            }),
+        )?;
+        let db = self.clone();
+        runtime.define_host_function(
+            "__jawn_idb_tx_clear",
+            Box::new(move |args| {
+                let tx = tx_id_arg(args, 0)?;
+                let store = string_arg(args.get(1), "indexeddb store name")?;
+                let removed = db
+                    .transaction_clear(tx, &store)
+                    .map_err(|error| JsError::new(error.to_string()))?;
+                Ok(JsValue::Number(removed as f64))
+            }),
+        )?;
+        let db = self.clone();
+        runtime.define_host_function(
+            "__jawn_idb_tx_count",
+            Box::new(move |args| {
+                let tx = tx_id_arg(args, 0)?;
+                let store = string_arg(args.get(1), "indexeddb store name")?;
+                let count = db
+                    .transaction_count(tx, &store)
+                    .map_err(|error| JsError::new(error.to_string()))?;
+                Ok(JsValue::Number(count as f64))
+            }),
+        )?;
+        let db = self.clone();
+        runtime.define_host_function(
+            "__jawn_idb_tx_keys",
+            Box::new(move |args| {
+                let tx = tx_id_arg(args, 0)?;
+                let store = string_arg(args.get(1), "indexeddb store name")?;
+                let keys = db
+                    .transaction_keys(tx, &store)
+                    .map_err(|error| JsError::new(error.to_string()))?;
+                Ok(JsValue::String(json_array(&keys)))
+            }),
+        )?;
+        let db = self.clone();
+        runtime.define_host_function(
+            "__jawn_idb_tx_entries",
+            Box::new(move |args| {
+                let tx = tx_id_arg(args, 0)?;
+                let store = string_arg(args.get(1), "indexeddb store name")?;
+                let entries = db
+                    .transaction_entries(tx, &store)
+                    .map_err(|error| JsError::new(error.to_string()))?;
+                let rows: Vec<String> = entries
+                    .iter()
+                    .map(|(key, value)| {
+                        format!("[{},{}]", json_quote(key), json_quote(value))
+                    })
+                    .collect();
+                Ok(JsValue::String(format!("[{}]", rows.join(","))))
+            }),
+        )?;
+        let db = self.clone();
+        runtime.define_host_function(
+            "__jawn_idb_tx_commit",
+            Box::new(move |args| {
+                let tx = tx_id_arg(args, 0)?;
+                Ok(JsValue::Bool(
+                    db.commit_transaction(tx)
+                        .map_err(|error| JsError::new(error.to_string()))?,
+                ))
+            }),
+        )?;
+        let db = self.clone();
+        runtime.define_host_function(
+            "__jawn_idb_tx_abort",
+            Box::new(move |args| {
+                let tx = tx_id_arg(args, 0)?;
+                Ok(JsValue::Bool(
+                    db.abort_transaction(tx)
+                        .map_err(|error| JsError::new(error.to_string()))?,
+                ))
             }),
         )?;
         let db = self.clone();
@@ -1198,6 +1517,13 @@ pub const INDEXEDDB_SHIM_JS: &str = r#"
   Database.prototype.close = function () { return undefined; };
   Database.prototype.transaction = function (stores, mode) {
     var db = this;
+    var names = [];
+    if (typeof stores === 'string') {
+      names = [String(stores)];
+    } else if (stores && stores.length !== undefined) {
+      for (var i = 0; i < stores.length; i++) { names.push(String(stores[i])); }
+    }
+    var txId = Number(__jawn_idb_tx_begin(db.name, names.join(',')));
     var tx = {
       mode: mode || 'readonly',
       oncomplete: null,
@@ -1205,24 +1531,36 @@ pub const INDEXEDDB_SHIM_JS: &str = r#"
       onabort: null,
       _pending: 0,
       _done: false,
-      _aborted: false
+      _aborted: false,
+      _id: txId
     };
     tx._settle = function () {
       if (tx._pending !== 0 || tx._done) return;
       tx._done = true;
+      try {
+        __jawn_idb_tx_commit(tx._id);
+      } catch (error) {
+        tx._aborted = true;
+        if (typeof tx.onerror === 'function') tx.onerror.call(tx, { target: tx, error: error });
+        Promise.resolve().then(function () {
+          if (typeof tx.onabort === 'function') tx.onabort.call(tx, { target: tx });
+        });
+        return;
+      }
       Promise.resolve().then(function () {
         if (typeof tx.oncomplete === 'function') tx.oncomplete.call(tx, { target: tx });
       });
     };
-    tx.objectStore = function (store) { return new TransactionStore(db, String(store), tx); };
     tx.abort = function () {
       if (tx._done) return;
       tx._done = true;
       tx._aborted = true;
+      try { __jawn_idb_tx_abort(tx._id); } catch (error) {}
       Promise.resolve().then(function () {
         if (typeof tx.onabort === 'function') tx.onabort.call(tx, { target: tx });
       });
     };
+    tx.objectStore = function (store) { return new TransactionStore(db, String(store), tx); };
     tx.commit = function () { tx._settle(); };
     Promise.resolve().then(function () { tx._settle(); });
     return tx;
@@ -1239,56 +1577,53 @@ pub const INDEXEDDB_SHIM_JS: &str = r#"
     return asyncRequest(this._tx, work);
   };
   TransactionStore.prototype.put = function (value, key) {
-    var db = this._db.name, store = this._store;
+    var tx = this._tx._id, store = this._store;
     return this._run(function () {
-      return __jawn_idb_put(db, store, key === undefined || key === null ? null : String(key), serializeValue(value));
+      return __jawn_idb_tx_put(tx, store, key === undefined || key === null ? null : String(key), serializeValue(value));
     });
   };
   TransactionStore.prototype.add = function (value, key) {
-    var db = this._db.name, store = this._store;
+    var tx = this._tx._id, store = this._store;
     return this._run(function () {
-      return __jawn_idb_add(db, store, key === undefined || key === null ? null : String(key), serializeValue(value));
+      return __jawn_idb_tx_add(tx, store, key === undefined || key === null ? null : String(key), serializeValue(value));
     });
   };
   TransactionStore.prototype.get = function (key) {
-    var db = this._db.name, store = this._store;
+    var tx = this._tx._id, store = this._store;
     return this._run(function () {
-      return parseStored(__jawn_idb_get(db, store, String(key)));
+      return parseStored(__jawn_idb_tx_get(tx, store, String(key)));
     });
   };
   TransactionStore.prototype.getKey = function (key) {
-    var db = this._db.name, store = this._store;
+    var tx = this._tx._id, store = this._store;
     return this._run(function () {
-      return __jawn_idb_get_key(db, store, String(key));
+      return __jawn_idb_tx_get_key(tx, store, String(key));
     });
   };
   TransactionStore.prototype.delete = function (key) {
-    var db = this._db.name, store = this._store;
-    return this._run(function () { return __jawn_idb_delete(db, store, String(key)); });
+    var tx = this._tx._id, store = this._store;
+    return this._run(function () { return __jawn_idb_tx_delete(tx, store, String(key)); });
   };
   TransactionStore.prototype.clear = function () {
-    var db = this._db.name, store = this._store;
-    return this._run(function () { return __jawn_idb_clear(db, store); });
+    var tx = this._tx._id, store = this._store;
+    return this._run(function () { return __jawn_idb_tx_clear(tx, store); });
   };
   TransactionStore.prototype.count = function (range) {
-    var db = this._db.name, store = this._store;
+    var tx = this._tx._id, store = this._store;
     return this._run(function () {
-      var bounds = indexRangeArgs(range);
-      return __jawn_idb_count(db, store, bounds[0], bounds[1], bounds[2], bounds[3]);
+      return __jawn_idb_tx_count(tx, store);
     });
   };
   TransactionStore.prototype.getAllKeys = function (range) {
-    var db = this._db.name, store = this._store;
+    var tx = this._tx._id, store = this._store;
     return this._run(function () {
-      var bounds = indexRangeArgs(range);
-      return JSON.parse(String(__jawn_idb_keys(db, store, bounds[0], bounds[1], bounds[2], bounds[3])));
+      return JSON.parse(String(__jawn_idb_tx_keys(tx, store)));
     });
   };
   TransactionStore.prototype.getAll = function (range) {
-    var db = this._db.name, store = this._store;
+    var tx = this._tx._id, store = this._store;
     return this._run(function () {
-      var bounds = indexRangeArgs(range);
-      var entries = JSON.parse(String(__jawn_idb_entries(db, store, bounds[0], bounds[1], bounds[2], bounds[3])));
+      var entries = JSON.parse(String(__jawn_idb_tx_entries(tx, store)));
       return entries.map(function (pair) { return parseStored(pair[1]); });
     });
   };
@@ -1576,6 +1911,58 @@ fn validate_key(key: &str) -> Result<(), IndexedDbError> {
     Ok(())
 }
 
+fn write_into_database(
+    database: &mut Database,
+    store: &str,
+    key: Option<&str>,
+    value: &str,
+    reject_existing: bool,
+) -> Result<String, IndexedDbError> {
+    let store = database
+        .stores
+        .get_mut(store)
+        .ok_or_else(|| IndexedDbError::StoreNotFound(store.to_string()))?;
+    let resolved = match key {
+        Some(key) => {
+            validate_key(key)?;
+            key.to_string()
+        }
+        None => {
+            if !store.auto_increment {
+                return Err(IndexedDbError::KeyRequired);
+            }
+            let mut next = store.next_key.max(1);
+            while store.records.contains_key(&next.to_string()) {
+                next += 1;
+            }
+            store.next_key = next + 1;
+            next.to_string()
+        }
+    };
+    if reject_existing && store.records.contains_key(&resolved) {
+        return Err(IndexedDbError::KeyExists(resolved));
+    }
+    for (index_name, spec) in &store.indexes {
+        if !spec.unique {
+            continue;
+        }
+        if let Some(index_key) = index_key_for(value, &spec.key_path) {
+            let conflict = store.records.iter().any(|(existing_key, existing_value)| {
+                existing_key != &resolved
+                    && index_key_for(existing_value, &spec.key_path).as_deref()
+                        == Some(index_key.as_str())
+            });
+            if conflict {
+                return Err(IndexedDbError::Constraint(format!(
+                    "duplicate key {index_key:?} for unique index {index_name}"
+                )));
+            }
+        }
+    }
+    store.records.insert(resolved.clone(), value.to_string());
+    Ok(resolved)
+}
+
 fn lookup<'a>(
     root: &'a BTreeMap<String, BTreeMap<String, Database>>,
     origin: &str,
@@ -1848,6 +2235,32 @@ fn index_key_for(value: &str, key_path: &str) -> Option<String> {
         JsonScalar::Bool(flag) => Some(if *flag { "true" } else { "false" }.to_string()),
         _ => None,
     }
+}
+
+fn tx_id_arg(args: &[JsValue], index: usize) -> Result<u64, JsError> {
+    args.get(index)
+        .and_then(JsValue::as_f64)
+        .filter(|value| *value >= 0.0 && value.fract() == 0.0)
+        .map(|value| value as u64)
+        .ok_or_else(|| JsError::new("indexeddb transaction id must be a number"))
+}
+
+fn idb_tx_write(
+    db: &IndexedDb,
+    args: &[JsValue],
+    reject_existing: bool,
+) -> Result<JsValue, JsError> {
+    let tx = tx_id_arg(args, 0)?;
+    let store = string_arg(args.get(1), "indexeddb store name")?;
+    let key = args
+        .get(2)
+        .and_then(JsValue::as_str)
+        .map(|value| value.to_string());
+    let value = string_arg(args.get(3), "indexeddb value")?;
+    let resolved = db
+        .transaction_put(tx, &store, key.as_deref(), &value, reject_existing)
+        .map_err(|error| JsError::new(error.to_string()))?;
+    Ok(JsValue::String(resolved))
 }
 
 fn string_arg(value: Option<&JsValue>, what: &str) -> Result<String, JsError> {
@@ -3006,5 +3419,87 @@ mod tests {
             JsValue::Bool(false)
         );
         assert!(db.store_names(ORIGIN, "app").unwrap().is_empty());
+    }
+
+    #[test]
+    fn indexeddb_transactions_stage_commit_and_abort() {
+        let db = IndexedDb::new();
+        db.open(ORIGIN, "app", &[("kv", StoreOptions::new())])
+            .unwrap();
+        db.put(ORIGIN, "app", "kv", Some("base"), "0").unwrap();
+        let tx = db.begin_transaction(ORIGIN, "app", &["kv"]).unwrap();
+        db.transaction_put(tx, "kv", Some("new"), "1", false).unwrap();
+        assert_eq!(
+            db.transaction_get(tx, "kv", "new").unwrap(),
+            Some("1".to_string())
+        );
+        assert_eq!(db.transaction_count(tx, "kv").unwrap(), 2);
+        assert_eq!(
+            db.get(ORIGIN, "app", "kv", "new").unwrap(),
+            None,
+            "staged writes stay invisible until commit"
+        );
+        assert!(db.commit_transaction(tx).unwrap());
+        assert_eq!(
+            db.get(ORIGIN, "app", "kv", "new").unwrap(),
+            Some("1".to_string())
+        );
+
+        let tx2 = db.begin_transaction(ORIGIN, "app", &["kv"]).unwrap();
+        db.transaction_put(tx2, "kv", Some("gone"), "2", false).unwrap();
+        db.transaction_delete(tx2, "kv", "base").unwrap();
+        assert!(db.abort_transaction(tx2).unwrap());
+        assert_eq!(db.get(ORIGIN, "app", "kv", "gone").unwrap(), None);
+        assert_eq!(
+            db.get(ORIGIN, "app", "kv", "base").unwrap(),
+            Some("0".to_string())
+        );
+
+        let tx3 = db.begin_transaction(ORIGIN, "app", &["kv"]).unwrap();
+        assert!(matches!(
+            db.transaction_put(tx3, "kv", Some("new"), "dup", true),
+            Err(IndexedDbError::KeyExists(_))
+        ));
+        assert!(db.abort_transaction(tx3).unwrap());
+
+        let mut runtime = RecordingRuntime::new();
+        db.install_host_functions(ORIGIN, &mut runtime).unwrap();
+        let shim = runtime
+            .evals
+            .iter()
+            .find(|script| script.contains("globalThis.indexedDB"))
+            .expect("the async API shim is installed");
+        assert!(shim.contains("__jawn_idb_tx_begin"));
+        assert!(shim.contains("__jawn_idb_tx_put"));
+        assert!(shim.contains("__jawn_idb_tx_commit"));
+        assert!(shim.contains("__jawn_idb_tx_abort"));
+        let tx_id = match runtime
+            .call_global("__jawn_idb_tx_begin", &["app".into(), "kv".into()])
+            .unwrap()
+        {
+            JsValue::Number(value) => value as u64,
+            other => panic!("expected a transaction id, got {other:?}"),
+        };
+        runtime
+            .call_global(
+                "__jawn_idb_tx_put",
+                &[
+                    JsValue::Number(tx_id as f64),
+                    "kv".into(),
+                    "h".into(),
+                    "9".into(),
+                ],
+            )
+            .unwrap();
+        runtime
+            .call_global(
+                "__jawn_idb_tx_commit",
+                &[JsValue::Number(tx_id as f64)],
+            )
+            .unwrap();
+        assert_eq!(
+            db.get(ORIGIN, "app", "kv", "h").unwrap(),
+            Some("9".to_string())
+        );
     }
 }

@@ -2567,6 +2567,40 @@ and `src/layout_api.rs` reports `clip`. Tests: the crate's `parses_overflow`,
   a block's children. Tests: `pseudo_elements_generate_before_and_after_content`,
   `supports_rules_apply_only_supported_conditions` and
   `t/2105-jawn-web-engine.t`.
+## 38. A5 next five slices (4) landed 2026-12-24
+
+- **A5 service worker lifecycle landed 2026-12-24:** `ServiceWorkerGuard`
+  `register_with_allowed` honours `Service-Worker-Allowed`; `run_lifecycle`
+  fetches and evaluates the worker script, fires `install`/`activate`, and
+  `dispatch_fetch` answers a `fetch` event from Cache Storage. Tests:
+  `service_worker_allowed_header_lifecycle_and_cache_fetch` and
+  `t/2164-jawn-web-a5-five-slices-4.t`.
+- **A5 CSP Reporting API landed 2026-12-24:** `parse_report_to` and
+  `Network::report_to_*` parse/expire `Report-To` groups; enforcing connect and
+  script violations are recorded and delivered alongside report-only violations
+  with `report`/`enforce` dispositions. Tests:
+  `parses_report_to_groups_and_enforcing_violations_are_reported` and
+  `t/2164-jawn-web-a5-five-slices-4.t`.
+- **A5 profile aggregation and Partitioned cookies landed 2026-12-24:**
+  CHIPS `Partitioned` cookies require `Secure` and isolate by top-level site
+  (`store_set_cookie_partitioned`, profile v2); `Page::save_profile_bundle`/
+  `load_profile_bundle` aggregate cookies, localStorage, IndexedDB, Cache
+  Storage and downloads. Tests:
+  `partitioned_cookies_require_secure_and_isolate_by_top_level_site`,
+  `partitioned_cookies_and_profile_bundle_round_trip` and
+  `t/2164-jawn-web-a5-five-slices-4.t`.
+- **A5 IndexedDB atomic transactions landed 2026-12-24:** staged
+  `begin_transaction`/`transaction_*`/`commit_transaction`/`abort_transaction`
+  with host functions and async `indexedDB.transaction` wiring; staged writes
+  stay invisible until commit. Tests:
+  `indexeddb_transactions_stage_commit_and_abort` and
+  `t/2164-jawn-web-a5-five-slices-4.t`.
+- **A5 download streaming, cancel and pause controls landed 2026-12-24:**
+  `begin_stream`/`append_chunk`/`pause`/`resume`/`finish_stream`/`cancel`
+  write a partial file, pause writes, resume and remove the partial file on
+  cancel (`DownloadControlError`). Tests:
+  `download_streaming_pause_resume_and_cancel_control_the_partial_file` and
+  `t/2164-jawn-web-a5-five-slices-4.t`.
 
 
 ### A3 five more slices landed 2026-12-24

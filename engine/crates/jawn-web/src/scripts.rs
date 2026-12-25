@@ -659,6 +659,7 @@ fn load_script(
             ));
         }
         if !page.csp.allows("script-src", url, &resolved) {
+            page.record_csp_enforcing_violation("script-src", &resolved, url);
             return Err((
                 resolved,
                 "policy",
@@ -724,6 +725,7 @@ fn load_script(
             .csp
             .allows_inline_script_with(spec.nonce.as_deref(), &spec.code)
         {
+            page.record_csp_enforcing_violation("script-src", "<inline>", url);
             return Err((
                 "<inline>".to_string(),
                 "policy",

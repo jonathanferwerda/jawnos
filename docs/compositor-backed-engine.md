@@ -4721,6 +4721,56 @@ compiled for Android.
   a block's children. Tests: `pseudo_elements_generate_before_and_after_content`,
   `supports_rules_apply_only_supported_conditions` and
   `t/2105-jawn-web-engine.t`.
+### A5 next five slices (4) landed 2026-12-24
+
+- **A5 service worker lifecycle landed 2026-12-24:** `ServiceWorkerGuard`
+  `register_with_allowed` honours a `Service-Worker-Allowed` path; `run_lifecycle`
+  fetches the worker script through `Network` with the page cookies, evaluates
+  it in `SERVICE_WORKER_WORKER_SHIM_JS` (`self`, `addEventListener`,
+  `skipWaiting`, `clients.claim`) and fires `install`/`activate`, marking the
+  registration installed/activated; `dispatch_fetch` fires a `fetch` event and
+  answers from Cache Storage. Tests:
+  `service_worker_allowed_header_lifecycle_and_cache_fetch`,
+  `service_worker_lifecycle_and_cache_fetch` and
+  `t/2164-jawn-web-a5-five-slices-4.t`.
+- **A5 CSP Reporting API landed 2026-12-24:** `parse_report_to` reads
+  `Report-To` response groups with bounded JSON parsing and expiry;
+  `Network::observe_report_to` stores them and `report_to_groups`/
+  `report_to_endpoints` expose them; enforcing connect-src and script violations
+  are recorded (`Network::csp_violations`, `Page::record_csp_enforcing_violation`)
+  and `deliver_csp_reports` reports both `report` and `enforce` dispositions to
+  `report-uri`, host group endpoints and observed `Report-To` groups. Tests:
+  `parses_report_to_groups_and_enforcing_violations_are_reported`,
+  `enforcing_connect_csp_violations_are_recorded`,
+  `report_to_groups_and_enforcing_csp_violations_are_exposed` and
+  `t/2164-jawn-web-a5-five-slices-4.t`.
+- **A5 profile aggregation and Partitioned cookies landed 2026-12-24:**
+  `Cookie` carries `partitioned`/`partition_key` (CHIPS requires `Secure`,
+  `store_set_cookie_partitioned`, `site_of`, per-top-level header matching and
+  profile v2 persistence); `Page::save_profile_bundle`/`load_profile_bundle`
+  round-trip cookies/localStorage, IndexedDB, Cache Storage and downloads as one
+  directory. Tests:
+  `partitioned_cookies_require_secure_and_isolate_by_top_level_site`,
+  `profile_persists_partitioned_cookie_fields`,
+  `partitioned_cookies_and_profile_bundle_round_trip` and
+  `t/2164-jawn-web-a5-five-slices-4.t`.
+- **A5 IndexedDB atomic transactions landed 2026-12-24:** `IndexedDb`
+  `begin_transaction` clones a database into a staged transaction;
+  `transaction_put/get/get_key/delete/clear/count/keys/entries` read and write
+  the staged state, `commit_transaction` swaps it into the live database and
+  `abort_transaction` discards staged work; host functions and the async
+  `indexedDB.transaction` shim route through the staged API. Tests:
+  `indexeddb_transactions_stage_commit_and_abort`,
+  `indexeddb_transactions_stage_commit_and_abort` integration and
+  `t/2164-jawn-web-a5-five-slices-4.t`.
+- **A5 download streaming, cancel and pause controls landed 2026-12-24:**
+  `Download` records `paused`/`cancelled`/`partial_path`; `begin_stream`
+  creates a partial file, `append_chunk` writes chunks under pause/complete
+  checks, `pause`/`resume`/`finish_stream` drive state and `cancel` removes the
+  partial file and frees bytes (`DownloadControlError`). Tests:
+  `download_streaming_pause_resume_and_cancel_control_the_partial_file`,
+  `download_streaming_pause_resume_and_cancel` and
+  `t/2164-jawn-web-a5-five-slices-4.t`.
 
 
 ### A3 five more slices landed 2026-12-24

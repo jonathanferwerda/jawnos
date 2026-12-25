@@ -14,6 +14,10 @@
 //! `append` merges a `206 Partial Content` response whose `Content-Range`
 //! starts exactly at the bytes already held (a mismatched range is refused and
 //! leaves the download untouched).
+//!
+//! In-flight downloads can stream chunks to a host directory, pause/resume writes
+//! and cancel with partial-file cleanup (`begin_stream`/`append_chunk`/`pause`/
+//! `resume`/`cancel`).
 
 use std::fs;
 use std::io;
@@ -62,6 +66,32 @@ impl std::fmt::Display for DownloadResumeError {
 
 impl std::error::Error for DownloadResumeError {}
 
+/// Errors from controlling an in-flight download.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum DownloadControlError {
+    UnknownDownload(DownloadId),
+    Cancelled(DownloadId),
+    Paused(DownloadId),
+    AlreadyComplete(DownloadId),
+    Io(String),
+}
+
+impl std::fmt::Display for DownloadControlError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            DownloadControlError::UnknownDownload(id) => write!(f, "no download {id}"),
+            DownloadControlError::Cancelled(id) => write!(f, "download {id} was cancelled"),
+            DownloadControlError::Paused(id) => write!(f, "download {id} is paused"),
+            DownloadControlError::AlreadyComplete(id) => {
+                write!(f, "download {id} is already complete")
+            }
+            DownloadControlError::Io(message) => write!(f, "download io error: {message}"),
+        }
+    }
+}
+
+impl std::error::Error for DownloadControlError {}
+
 /// One completed download held in memory until the host writes or discards it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Download {
@@ -79,6 +109,12 @@ pub struct Download {
     pub complete: bool,
     /// True when the origin advertised `Accept-Ranges: bytes`.
     pub accepts_ranges: bool,
+    /// True while streaming writes are paused.
+    pub paused: bool,
+    /// True after `cancel`; no further bytes are accepted.
+    pub cancelled: bool,
+    /// Partial file written by `begin_stream`, removed on cancel.
+    pub partial_path: Option<PathBuf>,
 }
 
 impl Download {
@@ -160,51 +196,149 @@ impl DownloadManager {
 
     /// Record a completed response; returns the download's id.
     pub fn record(&self, url: &str, response: &HttpResponse) -> DownloadId {
-        let attachment = is_attachment_response(response);
-        let effective_url = if response.url.is_empty() {
-            url.to_string()
-        } else {
-            response.url.clone()
-        };
-        let filename = suggested_filename(url, response);
-        let content_type = response
-            .headers
-            .get("content-type")
-            .unwrap_or("")
-            .to_string();
         let mut state = self.lock();
         let id = state.next_id;
         state.next_id += 1;
-        let accepts_ranges = response
-            .headers
-            .get("accept-ranges")
-            .map_or(false, |value| value.trim().eq_ignore_ascii_case("bytes"));
-        let content_range = response
-            .headers
-            .get("content-range")
-            .and_then(parse_content_range);
-        let complete = response.status != 206;
-        let total_size = match content_range {
-            Some((_, end, Some(total))) => Some(total.max(end + 1)),
-            Some((_, _, None)) => None,
-            None if complete => response
-                .headers
-                .get("content-length")
-                .and_then(|value| value.trim().parse::<u64>().ok()),
-            None => None,
-        };
-        state.downloads.push(Download {
-            id,
-            url: effective_url,
-            filename,
-            content_type,
-            bytes: response.body.clone(),
-            attachment,
-            total_size,
-            complete,
-            accepts_ranges,
-        });
+        let mut download = download_from_response(id, url, response);
+        download.complete = response.status != 206;
+        state.downloads.push(download);
         id
+    }
+
+    /// Start a streaming download under `dir`: records the response metadata
+    /// and creates a partial file, returning the download id.
+    pub fn begin_stream(
+        &self,
+        url: &str,
+        response: &HttpResponse,
+        dir: impl AsRef<Path>,
+    ) -> io::Result<DownloadId> {
+        let mut download = download_from_response(0, url, response);
+        download.complete = false;
+        let dir = dir.as_ref();
+        fs::create_dir_all(dir)?;
+        let path = dir.join(&download.filename);
+        fs::write(&path, &response.body)?;
+        download.bytes = response.body.clone();
+        download.partial_path = Some(path);
+        let mut state = self.lock();
+        let id = state.next_id;
+        state.next_id += 1;
+        download.id = id;
+        state.downloads.push(download);
+        Ok(id)
+    }
+
+    /// Append a streamed chunk to `id`, writing the partial file when one is set.
+    pub fn append_chunk(
+        &self,
+        id: DownloadId,
+        chunk: &[u8],
+    ) -> Result<(), DownloadControlError> {
+        let mut state = self.lock();
+        let download = state
+            .downloads
+            .iter_mut()
+            .find(|item| item.id == id)
+            .ok_or(DownloadControlError::UnknownDownload(id))?;
+        if download.cancelled {
+            return Err(DownloadControlError::Cancelled(id));
+        }
+        if download.paused {
+            return Err(DownloadControlError::Paused(id));
+        }
+        if download.complete {
+            return Err(DownloadControlError::AlreadyComplete(id));
+        }
+        if let Some(path) = &download.partial_path {
+            use std::io::Write;
+            let mut file = fs::OpenOptions::new()
+                .append(true)
+                .open(path)
+                .map_err(|error| DownloadControlError::Io(error.to_string()))?;
+            file.write_all(chunk)
+                .map_err(|error| DownloadControlError::Io(error.to_string()))?;
+        }
+        download.bytes.extend_from_slice(chunk);
+        if let Some(total) = download.total_size {
+            if download.bytes.len() as u64 >= total {
+                download.complete = true;
+            }
+        }
+        Ok(())
+    }
+
+    /// Pause writes for an in-flight download.
+    pub fn pause(&self, id: DownloadId) -> Result<(), DownloadControlError> {
+        let mut state = self.lock();
+        let download = state
+            .downloads
+            .iter_mut()
+            .find(|item| item.id == id)
+            .ok_or(DownloadControlError::UnknownDownload(id))?;
+        if download.cancelled {
+            return Err(DownloadControlError::Cancelled(id));
+        }
+        if download.complete {
+            return Err(DownloadControlError::AlreadyComplete(id));
+        }
+        download.paused = true;
+        Ok(())
+    }
+
+    /// Resume a paused download; the held bytes still drive `resume_range`.
+    pub fn resume(&self, id: DownloadId) -> Result<(), DownloadControlError> {
+        let mut state = self.lock();
+        let download = state
+            .downloads
+            .iter_mut()
+            .find(|item| item.id == id)
+            .ok_or(DownloadControlError::UnknownDownload(id))?;
+        if download.cancelled {
+            return Err(DownloadControlError::Cancelled(id));
+        }
+        if download.complete {
+            return Err(DownloadControlError::AlreadyComplete(id));
+        }
+        download.paused = false;
+        Ok(())
+    }
+
+    /// Finish a streaming download whose total length was not announced.
+    pub fn finish_stream(&self, id: DownloadId) -> Result<(), DownloadControlError> {
+        let mut state = self.lock();
+        let download = state
+            .downloads
+            .iter_mut()
+            .find(|item| item.id == id)
+            .ok_or(DownloadControlError::UnknownDownload(id))?;
+        if download.cancelled {
+            return Err(DownloadControlError::Cancelled(id));
+        }
+        download.complete = true;
+        download.paused = false;
+        Ok(())
+    }
+
+    /// Cancel a download, removing its partial file and freeing its bytes.
+    pub fn cancel(&self, id: DownloadId) -> Result<bool, DownloadControlError> {
+        let mut state = self.lock();
+        let download = state
+            .downloads
+            .iter_mut()
+            .find(|item| item.id == id)
+            .ok_or(DownloadControlError::UnknownDownload(id))?;
+        if download.cancelled {
+            return Ok(false);
+        }
+        if let Some(path) = download.partial_path.take() {
+            let _ = fs::remove_file(path);
+        }
+        download.bytes.clear();
+        download.complete = false;
+        download.paused = false;
+        download.cancelled = true;
+        Ok(true)
     }
 
     /// The `Range` header that resumes an incomplete download, or `None` when
@@ -334,6 +468,53 @@ impl DownloadManager {
         let count = loaded.downloads.len();
         *self.lock() = loaded;
         Ok(count)
+    }
+}
+
+fn download_from_response(id: DownloadId, url: &str, response: &HttpResponse) -> Download {
+    let attachment = is_attachment_response(response);
+    let effective_url = if response.url.is_empty() {
+        url.to_string()
+    } else {
+        response.url.clone()
+    };
+    let filename = suggested_filename(url, response);
+    let content_type = response
+        .headers
+        .get("content-type")
+        .unwrap_or("")
+        .to_string();
+    let accepts_ranges = response
+        .headers
+        .get("accept-ranges")
+        .map_or(false, |value| value.trim().eq_ignore_ascii_case("bytes"));
+    let content_range = response
+        .headers
+        .get("content-range")
+        .and_then(parse_content_range);
+    let complete = response.status == 200;
+    let total_size = match content_range {
+        Some((_, end, Some(total))) => Some(total.max(end + 1)),
+        Some((_, _, None)) => None,
+        None if complete => response
+            .headers
+            .get("content-length")
+            .and_then(|value| value.trim().parse::<u64>().ok()),
+        None => None,
+    };
+    Download {
+        id,
+        url: effective_url,
+        filename,
+        content_type,
+        bytes: response.body.clone(),
+        attachment,
+        total_size,
+        complete,
+        accepts_ranges,
+        paused: false,
+        cancelled: false,
+        partial_path: None,
     }
 }
 
@@ -485,6 +666,9 @@ fn decode_downloads(bytes: &[u8]) -> io::Result<DownloadState> {
             total_size,
             complete,
             accepts_ranges,
+            paused: false,
+            cancelled: false,
+            partial_path: None,
         });
     }
     if reader.pos != reader.bytes.len() {
@@ -888,5 +1072,53 @@ mod tests {
         let _ = std::fs::remove_file(&valid);
         let _ = std::fs::remove_dir_all(path.parent().unwrap());
         let _ = std::fs::remove_dir_all(valid.parent().unwrap());
+    }
+
+    #[test]
+    fn download_streaming_pause_resume_and_cancel_control_the_partial_file() {
+        let manager = DownloadManager::new();
+        let dir = temp_dir("stream");
+        let meta = response(
+            "https://example.com/big.bin",
+            &[("content-length", "6")],
+            b"",
+        );
+        let id = manager
+            .begin_stream("https://example.com/big.bin", &meta, &dir)
+            .unwrap();
+        let path = manager.get(id).unwrap().partial_path.unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), b"");
+        manager.append_chunk(id, b"abc").unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), b"abc");
+        manager.pause(id).unwrap();
+        assert_eq!(
+            manager.append_chunk(id, b"x"),
+            Err(DownloadControlError::Paused(id))
+        );
+        manager.resume(id).unwrap();
+        manager.append_chunk(id, b"def").unwrap();
+        let download = manager.get(id).unwrap();
+        assert_eq!(download.bytes, b"abcdef");
+        assert!(download.complete);
+        assert!(matches!(
+            manager.append_chunk(id, b"x"),
+            Err(DownloadControlError::AlreadyComplete(_))
+        ));
+
+        let unfinished = response("https://example.com/part.bin", &[], b"");
+        let cancel_id = manager
+            .begin_stream("https://example.com/part.bin", &unfinished, &dir)
+            .unwrap();
+        let cancel_path = manager.get(cancel_id).unwrap().partial_path.unwrap();
+        manager.append_chunk(cancel_id, b"zz").unwrap();
+        assert!(manager.cancel(cancel_id).unwrap());
+        assert!(!cancel_path.exists(), "cancel removes the partial file");
+        assert!(manager.get(cancel_id).unwrap().cancelled);
+        assert_eq!(manager.cancel(cancel_id), Ok(false));
+        assert!(matches!(
+            manager.cancel(999),
+            Err(DownloadControlError::UnknownDownload(999))
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
