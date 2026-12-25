@@ -20,6 +20,7 @@ pub use runtime::{
     run_conformance_scripts, Func, ModuleLoader, NativeFn, ObjId, ObjKind, ObjectData, PromiseState,
     Runtime, Signal, UserFn, Value, CONFORMANCE_SCRIPTS,
 };
+pub use runtime::{EnvId, ThreadContext, ThreadHandle, ThreadPolicy, SharedRuntime};
 
 /// A script or host-call failure. Mirrors `jawn_web::JsError`.
 #[derive(Clone, Debug, PartialEq, Eq)]

@@ -1484,12 +1484,15 @@ pub const DOM_SHIM_JS: &str = r#"
 #[derive(Clone)]
 pub(crate) struct DomSlot {
     pointer: Arc<Mutex<Option<usize>>>,
+    /// Page thread that owns the raw pointer (A4.9.3).
+    thread: std::thread::ThreadId,
 }
 
 impl DomSlot {
     fn new(dom: &mut Dom) -> DomSlot {
         DomSlot {
             pointer: Arc::new(Mutex::new(Some((dom as *mut Dom) as usize))),
+            thread: std::thread::current().id(),
         }
     }
 
@@ -1512,6 +1515,12 @@ impl DomSlot {
         &self,
         action: impl FnOnce(&mut Dom) -> Result<R, JsError>,
     ) -> Result<R, JsError> {
+        if std::thread::current().id() != self.thread {
+            return Err(JsError::with_name(
+                "SecurityError",
+                "DOM host function is main-thread-only; refused off the page thread",
+            ));
+        }
         let pointer = self
             .pointer
             .lock()
@@ -4619,5 +4628,19 @@ mod tests {
             JsValue::Bool(false)
         );
         drop(guard);
+    }
+
+    #[test]
+    fn dom_slot_refuses_off_thread_access_without_touching_the_pointer() {
+        let mut dom = Dom::parse("<div id=\"x\">ok</div>");
+        let slot = DomSlot::new(&mut dom);
+        let off = slot.clone();
+        let error = std::thread::spawn(move || off.with_dom(|_dom| Ok(1u8)))
+            .join()
+            .unwrap()
+            .unwrap_err();
+        assert!(error.is_named("SecurityError"), "{}", error.message);
+        assert!(error.message.contains("main-thread-only"));
+        assert_eq!(slot.with_dom(|_dom| Ok(2u8)).unwrap(), 2);
     }
 }

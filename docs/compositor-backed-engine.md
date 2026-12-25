@@ -2821,6 +2821,80 @@ outside page has no threads/spawn/shared memory; budgets, watchdog, GC
 safepoints and crash containment hold; the Office parse runs off the page
 loop with its measurements recorded. A4.9 is not an A4 v1 exit gate.
 
+**Landed 2026-12-25 — A4.9.0–A4.9.4 shared-heap `jawnjs` (jobs 00000264–00000268):**
+
+- **A4.9.0 thread-safe shared value model (job 00000264):**
+  `engine/crates/jawnjs/src/runtime.rs` replaces `Rc<RefCell<Env>>` and
+  `Vec<RefCell<ObjectData>>` with `Arc<Mutex<Env>>` and `Mutex<ObjectData>`;
+  `Value`, `ObjId` and the new `EnvId` are `Send + Sync`, `NativeFn` is
+  `Arc<dyn Fn(&mut Runtime, ..) + Send + Sync>` and `SuspendCont`/`ModuleLoader`
+  are `Send`. Lock-order rules: one object/environment lock is taken at a time
+  and released before another is requested, the runtime gate holds no object
+  lock, and the gate releases only at a turn boundary; re-entrant host calls
+  stay on the same thread and use the thread-local hardening depth. Poisoned
+  locks recover through `into_inner` so a contained panic never wedges the
+  heap. Tests: `shared_value_model_is_send_and_sync`,
+  `two_threads_share_globals_objects_and_closures`
+  (`engine/crates/jawnjs/tests/a49_threads.rs`).
+- **A4.9.1 shared runtime and thread contexts (job 00000265):**
+  `engine/crates/jawnjs/src/threads.rs` splits `SharedRuntime` (heap,
+  environments, globals, jobs, thread registry) from `ThreadContext` (id,
+  interrupt flag, watchdog budgets). Threads over one `SharedRuntime` share
+  counters, objects and closures: a global or closure created on one thread is
+  read and called on another. Exposed through `jawnjs` and the `jawn-web`
+  `JawnJsRuntime` seam (`engine/crates/jawn-web/src/jawnjs_backend.rs`). Tests:
+  `two_threads_share_globals_objects_and_closures`,
+  `per_thread_budgets_and_thread_admission_are_isolated`.
+- **A4.9.2 `jawnos.spawn` and concurrent callbacks (job 00000266):**
+  `jawnos.spawn(fn, args...)` returns a handle (`id`, `promise`, `join()`,
+  `terminate()`, `post(fn, args...)`) and settles its completion promise on the
+  shared job queue; `post` runs further callbacks on the same worker thread.
+  Workers run off the page turn, the page loop pumps input/frames with the
+  non-blocking `SharedRuntime::try_pump` so a slow host callback never blocks
+  the turn, and the per-runtime thread cap refuses a spawn cleanly with
+  `thread cap reached`. `jawnos.threads` is reported and the `threads` feature
+  only on the `jawnjs` build. Tests: `jawnos_spawn_runs_callback_off_turn_and_settles_promise`,
+  `jawnos_thread_post_runs_another_callback_on_the_same_thread`,
+  `thread_cap_refuses_a_spawn_cleanly`,
+  `slow_host_work_does_not_block_the_page_turn_pump`,
+  `first_party_page_admits_jawnos_spawn_and_settles_its_promise`,
+  `untrusted_page_has_no_spawn_or_threads`,
+  `a_runtime_without_admission_refuses_spawn`.
+- **A4.9.3 host boundary across threads (job 00000267):**
+  `engine/crates/jawn-web/src/spawn.rs` adds `ThreadBoundary`,
+  `HostThreadPolicy::{MainThreadOnly, ThreadSafe}` and `PostedHostCall`:
+  main-thread-only host functions are refused off the page thread with a
+  `SecurityError` before touching any raw pointer, thread-safe hosts run from
+  workers, and a worker can post a host call back to the page loop
+  (`post_host_call` / `take_posted`). `DomSlot` records the page thread and
+  refuses off-thread access; `jawnos_route` refuses a worker call; hardening's
+  re-entrancy depth is thread-local so checks apply per thread;
+  `PagePolicy::allows_threads` admits threads only for `PageTrust::FirstParty`
+  and `Page::run_page` forwards the admission to the runtime
+  (`set_thread_admission`). Tests: `main_thread_only_host_is_refused_off_the_page_thread`,
+  `thread_safe_host_runs_off_the_page_thread_and_main_only_can_post`,
+  `threads_are_admitted_only_for_first_party_policy`,
+  `reentrancy_depth_is_per_thread`,
+  `dom_slot_refuses_off_thread_access_without_touching_the_pointer`,
+  `route_bridge_refuses_a_call_from_a_worker_thread`.
+- **A4.9.4 GC, budgets, watchdog and containment (job 00000268):**
+  `SharedRuntime::request_gc` is a safepoint request: the running turn
+  observes it on its next interpreter tick (`safepoint_hits`) and the
+  stop-the-world mark/sweep runs at the turn boundary while other threads sit
+  at the runtime gate. `ThreadContext::set_budget` gives a thread its own
+  step/wall-clock budgets; `terminate` sets a cooperative interrupt checked on
+  every tick, stopping a runaway thread without deadlocking another thread on
+  the gate. A worker panic is caught and reported in
+  `SharedRuntime::panic_reports()`; `spawn_contained_worker` catches and records
+  a jawn-web worker crash in `CrashLog`. Idle workers park on a condvar with
+  zero wakeups and `SharedRuntime::shutdown` joins them deterministically.
+  Tests: `gc_request_is_a_safepoint_and_idle_threads_park_and_join`,
+  `terminating_a_runaway_thread_does_not_deadlock_the_gate`,
+  `a_panicking_thread_is_contained_and_reported`,
+  `per_thread_budgets_and_thread_admission_are_isolated`,
+  `hardened_worker_panic_is_contained_and_reported`,
+  `watchdog_budget_stops_a_runaway_worker_thread`.
+
 ## 5. Measurements and targets
 
 Baseline to fill in during slice 0 (the 2026-12-22 desktop values above are the

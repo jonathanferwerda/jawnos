@@ -7,7 +7,7 @@
 //! the local path dependency. Values and host callbacks cross by conversion;
 //! object handles are runtime-local ids mapped 1:1 across the seam.
 
-use jawnjs::{JsError as JawnJsError, ObjId, Runtime as JawnJs, Value as JawnValue};
+use jawnjs::{JsError as JawnJsError, ObjId, SharedRuntime as JawnJs, Value as JawnValue};
 
 use crate::runtime::{
     HostFunction, JsError, JsObject, JsRuntime, JsValue, RuntimeCapabilities,
@@ -180,5 +180,10 @@ impl JsRuntime for JawnJsRuntime {
             .call_method(&target, name, &js_args)
             .map(|value| to_seam(&value))
             .map_err(map_error)
+    }
+
+    fn set_thread_admission(&mut self, admitted: bool) -> Result<(), JsError> {
+        self.inner.set_threads_allowed(admitted);
+        Ok(())
     }
 }

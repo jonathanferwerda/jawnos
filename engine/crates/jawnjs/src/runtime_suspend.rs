@@ -10,23 +10,22 @@
 //! turn; a generator returns a generator object whose `next`/`return`/`throw`
 //! resume the stored continuation. Budget ticks still run on every slice.
 
-use std::cell::RefCell;
-use std::rc::Rc;
+use std::sync::{Arc, Mutex};
 
 use super::*;
 
-type C<T> = Box<dyn FnOnce(&mut Runtime, Result<T, Signal>) -> SuspendFlow>;
-type S<T> = Rc<RefCell<Option<C<T>>>>;
+type C<T> = Box<dyn FnOnce(&mut Runtime, Result<T, Signal>) -> SuspendFlow + Send>;
+type S<T> = Arc<Mutex<Option<C<T>>>>;
 
 fn sc<T, F>(f: F) -> S<T>
 where
-    F: FnOnce(&mut Runtime, Result<T, Signal>) -> SuspendFlow + 'static,
+    F: FnOnce(&mut Runtime, Result<T, Signal>) -> SuspendFlow + Send + 'static,
 {
-    Rc::new(RefCell::new(Some(Box::new(f))))
+    Arc::new(Mutex::new(Some(Box::new(f))))
 }
 
 fn call<T>(cont: &S<T>, rt: &mut Runtime, result: Result<T, Signal>) -> SuspendFlow {
-    match cont.borrow_mut().take() {
+    match cont.lock().unwrap_or_else(|p| p.into_inner()).take() {
         Some(f) => f(rt, result),
         None => SuspendFlow::Done(Err(Signal::fatal("suspend continuation reused"))),
     }
@@ -211,7 +210,7 @@ fn start_yield_star(rt: &mut Runtime, iterable: Value, cont: S<Value>) -> Suspen
     }
     match rt.for_each_values(&iterable) {
         Ok(values) => {
-            yield_star_values_step(rt, Rc::new(values), 0, Ok(Value::Undefined), cont)
+            yield_star_values_step(rt, Arc::new(values), 0, Ok(Value::Undefined), cont)
         }
         Err(sig) => call(&cont, rt, Err(sig)),
     }
@@ -219,7 +218,7 @@ fn start_yield_star(rt: &mut Runtime, iterable: Value, cont: S<Value>) -> Suspen
 
 fn yield_star_values_step(
     rt: &mut Runtime,
-    values: Rc<Vec<Value>>,
+    values: Arc<Vec<Value>>,
     index: usize,
     resume: Result<Value, Signal>,
     cont: S<Value>,
@@ -333,7 +332,7 @@ fn finish_yield_star_result(
 fn eval_member_key_cps(
     rt: &mut Runtime,
     prop: &MemberProp,
-    env: &Rc<RefCell<Env>>,
+    env: &Arc<Mutex<Env>>,
     cont: S<String>,
 ) -> SuspendFlow {
     match prop {
@@ -356,9 +355,9 @@ fn eval_member_key_cps(
 
 fn eval_expr_list_cps(
     rt: &mut Runtime,
-    exprs: Rc<Vec<Expr>>,
+    exprs: Arc<Vec<Expr>>,
     index: usize,
-    env: Rc<RefCell<Env>>,
+    env: Arc<Mutex<Env>>,
     mut collected: Vec<Value>,
     spread: bool,
     cont: S<Vec<Value>>,
@@ -397,18 +396,18 @@ fn eval_expr_list_cps(
 fn eval_args_cps(
     rt: &mut Runtime,
     args: &[Expr],
-    env: &Rc<RefCell<Env>>,
+    env: &Arc<Mutex<Env>>,
     cont: S<Vec<Value>>,
 ) -> SuspendFlow {
-    let list = Rc::new(args.to_vec());
+    let list = Arc::new(args.to_vec());
     eval_expr_list_cps(rt, list, 0, env.clone(), Vec::new(), true, cont)
 }
 
 fn eval_sequence_cps(
     rt: &mut Runtime,
-    items: Rc<Vec<Expr>>,
+    items: Arc<Vec<Expr>>,
     index: usize,
-    env: Rc<RefCell<Env>>,
+    env: Arc<Mutex<Env>>,
     cont: S<Value>,
 ) -> SuspendFlow {
     if index >= items.len() {
@@ -434,9 +433,9 @@ fn eval_sequence_cps(
 
 fn eval_template_cps(
     rt: &mut Runtime,
-    parts: Rc<Vec<TemplatePart>>,
+    parts: Arc<Vec<TemplatePart>>,
     index: usize,
-    env: Rc<RefCell<Env>>,
+    env: Arc<Mutex<Env>>,
     out: String,
     cont: S<Value>,
 ) -> SuspendFlow {
@@ -472,9 +471,9 @@ fn eval_template_cps(
 
 fn eval_object_entries_cps(
     rt: &mut Runtime,
-    entries: Rc<Vec<ObjectEntry>>,
+    entries: Arc<Vec<ObjectEntry>>,
     index: usize,
-    env: Rc<RefCell<Env>>,
+    env: Arc<Mutex<Env>>,
     id: ObjId,
     cont: S<Value>,
 ) -> SuspendFlow {
@@ -558,7 +557,7 @@ fn eval_object_entries_cps(
                                 Ok(value) => {
                                     if let Value::Obj(fid) = value {
                                         rt.heap[id.0]
-                                            .borrow_mut()
+                                            .lock().unwrap_or_else(|p| p.into_inner())
                                             .accessors
                                             .entry(key.clone())
                                             .or_default()
@@ -595,7 +594,7 @@ fn eval_object_entries_cps(
                                 Ok(value) => {
                                     if let Value::Obj(fid) = value {
                                         rt.heap[id.0]
-                                            .borrow_mut()
+                                            .lock().unwrap_or_else(|p| p.into_inner())
                                             .accessors
                                             .entry(key.clone())
                                             .or_default()
@@ -620,7 +619,7 @@ fn eval_object_entries_cps(
                     Ok(value) => {
                         if let Value::Obj(fid) = value {
                             rt.heap[id.0]
-                                .borrow_mut()
+                                .lock().unwrap_or_else(|p| p.into_inner())
                                 .accessors
                                 .entry(key.clone())
                                 .or_default()
@@ -642,7 +641,7 @@ fn eval_object_entries_cps(
                     Ok(value) => {
                         if let Value::Obj(fid) = value {
                             rt.heap[id.0]
-                                .borrow_mut()
+                                .lock().unwrap_or_else(|p| p.into_inner())
                                 .accessors
                                 .entry(key.clone())
                                 .or_default()
@@ -667,7 +666,7 @@ fn eval_object_entries_cps(
                             for key in keys {
                                 match rt.read_member(Value::Obj(source_id), &key) {
                                     Ok(value) => {
-                                        rt.heap[id.0].borrow_mut().props.insert(key, value);
+                                        rt.heap[id.0].lock().unwrap_or_else(|p| p.into_inner()).props.insert(key, value);
                                     }
                                     Err(sig) => return call(&next2, rt, Err(sig)),
                                 }
@@ -723,7 +722,7 @@ fn eval_assign_rhs_cps(
     slot: AssignSlot,
     current: Option<Value>,
     value: Expr,
-    env: Rc<RefCell<Env>>,
+    env: Arc<Mutex<Env>>,
     cont: S<Value>,
 ) -> SuspendFlow {
     let env_for_closure = env.clone();
@@ -805,7 +804,7 @@ fn eval_call_cps(
     callee: Expr,
     args: Vec<Expr>,
     is_new: bool,
-    env: Rc<RefCell<Env>>,
+    env: Arc<Mutex<Env>>,
     cont: S<Value>,
 ) -> SuspendFlow {
     // `super.m(...)` and `super(...)` keep their class special forms.
@@ -962,7 +961,7 @@ fn eval_call_cps(
 fn eval_expr_cps(
     rt: &mut Runtime,
     expr: &Expr,
-    env: &Rc<RefCell<Env>>,
+    env: &Arc<Mutex<Env>>,
     cont: S<Value>,
 ) -> SuspendFlow {
     if !expr_has_suspend(expr) {
@@ -1083,14 +1082,14 @@ fn eval_expr_cps(
             )
         }
         Expr::Sequence(items) => {
-            eval_sequence_cps(rt, Rc::new(items), 0, env, cont)
+            eval_sequence_cps(rt, Arc::new(items), 0, env, cont)
         }
         Expr::Template(parts) => {
-            eval_template_cps(rt, Rc::new(parts), 0, env, String::new(), cont)
+            eval_template_cps(rt, Arc::new(parts), 0, env, String::new(), cont)
         }
         Expr::Array(items) => {
             let cont2 = cont.clone();
-            let list = Rc::new(items);
+            let list = Arc::new(items);
             eval_expr_list_cps(
                 rt,
                 list,
@@ -1109,7 +1108,7 @@ fn eval_expr_cps(
         }
         Expr::Object(entries) => {
             let id = rt.alloc(ObjKind::Object);
-            eval_object_entries_cps(rt, Rc::new(entries), 0, env, id, cont)
+            eval_object_entries_cps(rt, Arc::new(entries), 0, env, id, cont)
         }
         Expr::Spread(inner) => eval_expr_cps(rt, &inner, &env, cont),
         Expr::Call { callee, args, new } => eval_call_cps(rt, *callee, args, new, env, cont),
@@ -1228,7 +1227,7 @@ fn eval_expr_cps(
                                     Err(sig) => call(&cont3, rt, Err(sig)),
                                     Ok(key) => {
                                         if let Value::Obj(id) = receiver {
-                                            let mut object = rt.heap[id.0].borrow_mut();
+                                            let mut object = rt.heap[id.0].lock().unwrap_or_else(|p| p.into_inner());
                                             object.props.remove(&key);
                                             object.accessors.remove(&key);
                                             if let ObjKind::Array(elements) = &mut object.kind {
@@ -1403,7 +1402,7 @@ fn eval_expr_cps(
 
 // ----- statement continuations -----------------------------------------
 
-fn hoist_functions(rt: &mut Runtime, stmts: &[Stmt], env: &Rc<RefCell<Env>>) {
+fn hoist_functions(rt: &mut Runtime, stmts: &[Stmt], env: &Arc<Mutex<Env>>) {
     for stmt in stmts {
         if let Stmt::Function { name, params, body, is_async, generator } = stmt {
             let user = UserFn {
@@ -1418,7 +1417,7 @@ fn hoist_functions(rt: &mut Runtime, stmts: &[Stmt], env: &Rc<RefCell<Env>>) {
                 f: Func::User(user),
                 name: Some(name.clone()),
             });
-            env.borrow_mut()
+            env.lock().unwrap_or_else(|p| p.into_inner())
                 .vars
                 .insert(name.clone(), Value::Obj(id));
         }
@@ -1428,19 +1427,19 @@ fn hoist_functions(rt: &mut Runtime, stmts: &[Stmt], env: &Rc<RefCell<Env>>) {
 fn exec_stmts_cps(
     rt: &mut Runtime,
     stmts: &[Stmt],
-    env: Rc<RefCell<Env>>,
+    env: Arc<Mutex<Env>>,
     cont: S<Value>,
 ) -> SuspendFlow {
     hoist_functions(rt, stmts, &env);
-    let list = Rc::new(stmts.to_vec());
+    let list = Arc::new(stmts.to_vec());
     exec_stmts_from_cps(rt, list, 0, env, cont)
 }
 
 fn exec_stmts_from_cps(
     rt: &mut Runtime,
-    stmts: Rc<Vec<Stmt>>,
+    stmts: Arc<Vec<Stmt>>,
     index: usize,
-    env: Rc<RefCell<Env>>,
+    env: Arc<Mutex<Env>>,
     cont: S<Value>,
 ) -> SuspendFlow {
     if index >= stmts.len() {
@@ -1465,9 +1464,9 @@ fn exec_stmts_from_cps(
 
 fn exec_var_cps(
     rt: &mut Runtime,
-    decls: Rc<Vec<(String, Option<Expr>)>>,
+    decls: Arc<Vec<(String, Option<Expr>)>>,
     index: usize,
-    env: Rc<RefCell<Env>>,
+    env: Arc<Mutex<Env>>,
     cont: S<Value>,
 ) -> SuspendFlow {
     if index >= decls.len() {
@@ -1476,7 +1475,7 @@ fn exec_var_cps(
     let (name, init) = decls[index].clone();
     match init {
         None => {
-            env.borrow_mut().vars.insert(name, Value::Undefined);
+            env.lock().unwrap_or_else(|p| p.into_inner()).vars.insert(name, Value::Undefined);
             exec_var_cps(rt, decls, index + 1, env, cont)
         }
         Some(expr) => {
@@ -1490,7 +1489,7 @@ fn exec_var_cps(
                 sc(move |rt, result| match result {
                     Err(sig) => call(&cont2, rt, Err(sig)),
                     Ok(value) => {
-                        env2.borrow_mut().vars.insert(name.clone(), value);
+                        env2.lock().unwrap_or_else(|p| p.into_inner()).vars.insert(name.clone(), value);
                         exec_var_cps(rt, decls2, index + 1, env2, cont2)
                     }
                 }),
@@ -1502,7 +1501,7 @@ fn exec_var_cps(
 fn exec_stmt_cps(
     rt: &mut Runtime,
     stmt: &Stmt,
-    env: Rc<RefCell<Env>>,
+    env: Arc<Mutex<Env>>,
     cont: S<Value>,
 ) -> SuspendFlow {
     if !stmt_has_suspend(stmt) {
@@ -1513,7 +1512,7 @@ fn exec_stmt_cps(
     match stmt.clone() {
         Stmt::Block(body) => exec_stmts_cps(rt, &body, env, cont),
         Stmt::Label(_, body) => exec_stmt_cps(rt, &body, env, cont),
-        Stmt::Var(_, decls) => exec_var_cps(rt, Rc::new(decls), 0, env, cont),
+        Stmt::Var(_, decls) => exec_var_cps(rt, Arc::new(decls), 0, env, cont),
         Stmt::Expr(expr) => eval_expr_cps(rt, &expr, &env, cont),
         Stmt::Return(value) => match value {
             None => call(&cont, rt, Err(Signal::Return(Value::Undefined))),
@@ -1563,15 +1562,15 @@ fn exec_stmt_cps(
             )
         }
         Stmt::While { test, body } => {
-            while_cps(rt, Rc::new(test), Rc::new(*body), env, cont)
+            while_cps(rt, Arc::new(test), Arc::new(*body), env, cont)
         }
         Stmt::DoWhile { body, test } => {
-            do_while_cps(rt, Rc::new(*body), Rc::new(test), env, cont)
+            do_while_cps(rt, Arc::new(*body), Arc::new(test), env, cont)
         }
         Stmt::For { init, test, update, body } => {
-            let test = Rc::new(test);
-            let update = Rc::new(update);
-            let body = Rc::new(*body);
+            let test = Arc::new(test);
+            let update = Arc::new(update);
+            let body = Arc::new(*body);
             let start_loop: S<Value> = {
                 let test = test.clone();
                 let update = update.clone();
@@ -1593,7 +1592,7 @@ fn exec_stmt_cps(
             match init {
                 None => for_loop_cps(rt, test, update, body, env, cont),
                 Some(ForInit::Var(_, decls)) => {
-                    exec_var_cps(rt, Rc::new(decls), 0, env, start_loop)
+                    exec_var_cps(rt, Arc::new(decls), 0, env, start_loop)
                 }
                 Some(ForInit::Expr(expr)) => {
                     let cont2 = cont.clone();
@@ -1627,7 +1626,7 @@ fn exec_stmt_cps(
                 sc(move |rt, tres| match tres {
                     Err(sig) => call(&cont2, rt, Err(sig)),
                     Ok(discriminant) => {
-                        let cases_rc = Rc::new(cases.clone());
+                        let cases_rc = Arc::new(cases.clone());
                         let env3 = env2.clone();
                         let cont3 = cont2.clone();
                         let cases_for_find = cases_rc.clone();
@@ -1676,9 +1675,9 @@ fn exec_stmt_cps(
                             Err(sig) => call(&cont2, rt, Err(sig)),
                             Ok(items) => foreach_cps(
                                 rt,
-                                Rc::new(target.clone()),
-                                Rc::new((*body).clone()),
-                                Rc::new(items),
+                                Arc::new(target.clone()),
+                                Arc::new((*body).clone()),
+                                Arc::new(items),
                                 0,
                                 env2.clone(),
                                 cont2.clone(),
@@ -1710,9 +1709,9 @@ fn exec_stmt_cps(
         Stmt::Continue => call(&cont, rt, Err(Signal::Continue)),
         Stmt::Try { body, catch, finally } => try_cps(
             rt,
-            Rc::new(body),
-            Rc::new(catch),
-            Rc::new(finally),
+            Arc::new(body),
+            Arc::new(catch),
+            Arc::new(finally),
             env,
             cont,
         ),
@@ -1725,9 +1724,9 @@ fn exec_stmt_cps(
 
 fn while_cps(
     rt: &mut Runtime,
-    test: Rc<Expr>,
-    body: Rc<Stmt>,
-    env: Rc<RefCell<Env>>,
+    test: Arc<Expr>,
+    body: Arc<Stmt>,
+    env: Arc<Mutex<Env>>,
     cont: S<Value>,
 ) -> SuspendFlow {
     if let Err(sig) = rt.tick() {
@@ -1766,9 +1765,9 @@ fn while_cps(
 
 fn do_while_cps(
     rt: &mut Runtime,
-    body: Rc<Stmt>,
-    test: Rc<Expr>,
-    env: Rc<RefCell<Env>>,
+    body: Arc<Stmt>,
+    test: Arc<Expr>,
+    env: Arc<Mutex<Env>>,
     cont: S<Value>,
 ) -> SuspendFlow {
     if let Err(sig) = rt.tick() {
@@ -1804,10 +1803,10 @@ fn do_while_cps(
 
 fn for_loop_cps(
     rt: &mut Runtime,
-    test: Rc<Option<Expr>>,
-    update: Rc<Option<Expr>>,
-    body: Rc<Stmt>,
-    env: Rc<RefCell<Env>>,
+    test: Arc<Option<Expr>>,
+    update: Arc<Option<Expr>>,
+    body: Arc<Stmt>,
+    env: Arc<Mutex<Env>>,
     cont: S<Value>,
 ) -> SuspendFlow {
     if let Err(sig) = rt.tick() {
@@ -1879,10 +1878,10 @@ fn for_loop_cps(
 
 fn for_after_body(
     rt: &mut Runtime,
-    test: Rc<Option<Expr>>,
-    update: Rc<Option<Expr>>,
-    body: Rc<Stmt>,
-    env: Rc<RefCell<Env>>,
+    test: Arc<Option<Expr>>,
+    update: Arc<Option<Expr>>,
+    body: Arc<Stmt>,
+    env: Arc<Mutex<Env>>,
     cont: S<Value>,
 ) -> SuspendFlow {
     match update.as_ref() {
@@ -1917,10 +1916,10 @@ fn for_after_body(
 fn switch_find_cps(
     rt: &mut Runtime,
     discriminant: Value,
-    cases: Rc<Vec<SwitchCase>>,
+    cases: Arc<Vec<SwitchCase>>,
     index: usize,
     default_index: Option<usize>,
-    env: Rc<RefCell<Env>>,
+    env: Arc<Mutex<Env>>,
     cont: S<Option<usize>>,
 ) -> SuspendFlow {
     if index >= cases.len() {
@@ -1971,9 +1970,9 @@ fn switch_find_cps(
 
 fn exec_switch_cases_cps(
     rt: &mut Runtime,
-    cases: Rc<Vec<SwitchCase>>,
+    cases: Arc<Vec<SwitchCase>>,
     index: usize,
-    env: Rc<RefCell<Env>>,
+    env: Arc<Mutex<Env>>,
     cont: S<Value>,
 ) -> SuspendFlow {
     if index >= cases.len() {
@@ -1993,11 +1992,11 @@ fn exec_switch_cases_cps(
 
 fn foreach_cps(
     rt: &mut Runtime,
-    target: Rc<Pattern>,
-    body: Rc<Stmt>,
-    items: Rc<Vec<Value>>,
+    target: Arc<Pattern>,
+    body: Arc<Stmt>,
+    items: Arc<Vec<Value>>,
     index: usize,
-    env: Rc<RefCell<Env>>,
+    env: Arc<Mutex<Env>>,
     cont: S<Value>,
 ) -> SuspendFlow {
     if index >= items.len() {
@@ -2033,10 +2032,10 @@ fn foreach_cps(
 
 fn try_cps(
     rt: &mut Runtime,
-    body: Rc<Vec<Stmt>>,
-    catch: Rc<Option<(Option<String>, Vec<Stmt>)>>,
-    finally: Rc<Option<Vec<Stmt>>>,
-    env: Rc<RefCell<Env>>,
+    body: Arc<Vec<Stmt>>,
+    catch: Arc<Option<(Option<String>, Vec<Stmt>)>>,
+    finally: Arc<Option<Vec<Stmt>>>,
+    env: Arc<Mutex<Env>>,
     cont: S<Value>,
 ) -> SuspendFlow {
     let env2 = env.clone();
@@ -2053,7 +2052,7 @@ fn try_cps(
                     let catch_env = Runtime::child_env(env2.clone());
                     if let Some(name) = param {
                         catch_env
-                            .borrow_mut()
+                            .lock().unwrap_or_else(|p| p.into_inner())
                             .vars
                             .insert(name.clone(), thrown);
                     }
@@ -2089,8 +2088,8 @@ fn try_cps(
 
 fn run_finally_cps(
     rt: &mut Runtime,
-    finally: Rc<Option<Vec<Stmt>>>,
-    env: Rc<RefCell<Env>>,
+    finally: Arc<Option<Vec<Stmt>>>,
+    env: Arc<Mutex<Env>>,
     prior: Result<Value, Signal>,
     cont: S<Value>,
 ) -> SuspendFlow {
@@ -2113,7 +2112,7 @@ fn run_finally_cps(
 pub(super) fn eval_user_async(
     rt: &mut Runtime,
     user: &UserFn,
-    call_env: Rc<RefCell<Env>>,
+    call_env: Arc<Mutex<Env>>,
 ) -> Result<Value, Signal> {
     let out = rt.pending_promise();
     let body = user.body.clone();
@@ -2152,7 +2151,7 @@ fn drive_async_flow(
         }
         SuspendFlow::Await(pid, cont) => {
             rt.mark_handled(pid);
-            let shared: Rc<RefCell<Option<SuspendCont>>> = Rc::new(RefCell::new(Some(cont)));
+            let shared: Arc<Mutex<Option<SuspendCont>>> = Arc::new(Mutex::new(Some(cont)));
             let s1 = shared.clone();
             let on_fulfilled = rt.native_closure("asyncAwaitFulfilled", move |rt, args, _this, _new| {
                 let value = args.first().cloned().unwrap_or(Value::Undefined);
@@ -2187,10 +2186,10 @@ fn drive_async_flow(
 fn resume_async_await(
     rt: &mut Runtime,
     out: ObjId,
-    shared: &Rc<RefCell<Option<SuspendCont>>>,
+    shared: &Arc<Mutex<Option<SuspendCont>>>,
     result: Result<Value, Signal>,
 ) -> Result<Value, Signal> {
-    let cont = shared.borrow_mut().take();
+    let cont = shared.lock().unwrap_or_else(|p| p.into_inner()).take();
     if let Some(cont) = cont {
         let flow = cont(rt, result);
         drive_async_flow(rt, out, flow)?;
@@ -2203,7 +2202,7 @@ fn resume_async_await(
 pub(super) fn make_generator_object(
     rt: &mut Runtime,
     user: &UserFn,
-    call_env: Rc<RefCell<Env>>,
+    call_env: Arc<Mutex<Env>>,
 ) -> ObjId {
     let body = user.body.clone();
     let start: SuspendCont = Box::new(move |rt, _input| {
@@ -2236,7 +2235,7 @@ pub(super) fn make_generator_object(
 }
 
 fn generator_flags(rt: &Runtime, id: ObjId) -> (bool, bool) {
-    let object = rt.heap[id.0].borrow();
+    let object = rt.heap[id.0].lock().unwrap_or_else(|p| p.into_inner());
     if let ObjKind::Generator(state) = &object.kind {
         (state.started, state.done)
     } else {
@@ -2245,7 +2244,7 @@ fn generator_flags(rt: &Runtime, id: ObjId) -> (bool, bool) {
 }
 
 fn generator_is_async(rt: &Runtime, id: ObjId) -> bool {
-    let object = rt.heap[id.0].borrow();
+    let object = rt.heap[id.0].lock().unwrap_or_else(|p| p.into_inner());
     if let ObjKind::Generator(state) = &object.kind {
         state.is_async
     } else {
@@ -2254,7 +2253,7 @@ fn generator_is_async(rt: &Runtime, id: ObjId) -> bool {
 }
 
 fn take_generator_resume(rt: &mut Runtime, id: ObjId) -> Option<SuspendCont> {
-    let mut object = rt.heap[id.0].borrow_mut();
+    let mut object = rt.heap[id.0].lock().unwrap_or_else(|p| p.into_inner());
     if let ObjKind::Generator(state) = &mut object.kind {
         state.resume.take()
     } else {
@@ -2263,7 +2262,7 @@ fn take_generator_resume(rt: &mut Runtime, id: ObjId) -> Option<SuspendCont> {
 }
 
 fn mark_generator_running(rt: &mut Runtime, id: ObjId) {
-    let mut object = rt.heap[id.0].borrow_mut();
+    let mut object = rt.heap[id.0].lock().unwrap_or_else(|p| p.into_inner());
     if let ObjKind::Generator(state) = &mut object.kind {
         state.started = true;
         state.resume = None;
@@ -2271,7 +2270,7 @@ fn mark_generator_running(rt: &mut Runtime, id: ObjId) {
 }
 
 fn close_generator(rt: &mut Runtime, id: ObjId) {
-    let mut object = rt.heap[id.0].borrow_mut();
+    let mut object = rt.heap[id.0].lock().unwrap_or_else(|p| p.into_inner());
     if let ObjKind::Generator(state) = &mut object.kind {
         state.started = true;
         state.done = true;
@@ -2280,7 +2279,7 @@ fn close_generator(rt: &mut Runtime, id: ObjId) {
 }
 
 fn suspend_generator(rt: &mut Runtime, id: ObjId, cont: SuspendCont) {
-    let mut object = rt.heap[id.0].borrow_mut();
+    let mut object = rt.heap[id.0].lock().unwrap_or_else(|p| p.into_inner());
     if let ObjKind::Generator(state) = &mut object.kind {
         state.started = true;
         state.done = false;
@@ -2491,7 +2490,7 @@ fn drive_async_generator_flow(
         }
         SuspendFlow::Await(pid, cont) => {
             rt.mark_handled(pid);
-            let shared: Rc<RefCell<Option<SuspendCont>>> = Rc::new(RefCell::new(Some(cont)));
+            let shared: Arc<Mutex<Option<SuspendCont>>> = Arc::new(Mutex::new(Some(cont)));
             let s1 = shared.clone();
             let on_fulfilled = rt.native_closure(
                 "asyncGeneratorAwaitFulfilled",
@@ -2521,14 +2520,14 @@ fn drive_async_generator_flow(
         SuspendFlow::Yield(value, cont) => {
             if let Some(pid) = rt.is_promise(&value) {
                 rt.mark_handled(pid);
-                let shared: Rc<RefCell<Option<SuspendCont>>> =
-                    Rc::new(RefCell::new(Some(cont)));
+                let shared: Arc<Mutex<Option<SuspendCont>>> =
+                    Arc::new(Mutex::new(Some(cont)));
                 let s1 = shared.clone();
                 let on_fulfilled = rt.native_closure(
                     "asyncGeneratorYieldFulfilled",
                     move |rt, args, _this, _new| {
                         let value = args.first().cloned().unwrap_or(Value::Undefined);
-                        let cont = s1.borrow_mut().take();
+                        let cont = s1.lock().unwrap_or_else(|p| p.into_inner()).take();
                         if let Some(cont) = cont {
                             suspend_generator(rt, id, cont);
                             resolve_generator_out(rt, out, value, false);
@@ -2566,10 +2565,10 @@ fn resume_async_generator(
     rt: &mut Runtime,
     id: ObjId,
     out: ObjId,
-    shared: &Rc<RefCell<Option<SuspendCont>>>,
+    shared: &Arc<Mutex<Option<SuspendCont>>>,
     result: Result<Value, Signal>,
 ) -> Result<Value, Signal> {
-    let cont = shared.borrow_mut().take();
+    let cont = shared.lock().unwrap_or_else(|p| p.into_inner()).take();
     if let Some(cont) = cont {
         let flow = cont(rt, result);
         drive_async_generator_flow(rt, id, out, flow)?;

@@ -241,6 +241,12 @@ pub trait JsRuntime {
         ))
     }
 
+    /// Admit or refuse worker threads for the page (A4.9). Untrusted content
+    /// is refused spawn and shared memory at the attempt.
+    fn set_thread_admission(&mut self, _admitted: bool) -> Result<(), JsError> {
+        Ok(())
+    }
+
     /// Read a property from a value with the runtime's own getter/prototype
     /// semantics.
     fn get_property(&mut self, _target: &JsValue, _name: &str) -> Result<JsValue, JsError> {

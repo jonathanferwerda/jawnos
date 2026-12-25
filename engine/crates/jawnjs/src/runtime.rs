@@ -7,9 +7,9 @@
 //! A4.7 integration step and is deliberately not wired into the default
 //! `jawn-web` build yet.
 
-use std::cell::RefCell;
 use std::collections::{BTreeMap, HashSet, VecDeque};
-use std::rc::Rc;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use crate::ast::*;
@@ -20,11 +20,14 @@ use crate::JsError;
 
 #[path = "runtime_suspend.rs"]
 mod suspend;
+#[path = "threads.rs"]
+mod threads;
+pub use threads::{EnvId, SharedRuntime, ThreadContext, ThreadHandle, ThreadPolicy};
 
 /// A continuation resumed by an awaited promise reaction or a generator
 /// `next`/`return`/`throw` call (job 00000236).
 pub(crate) type SuspendCont =
-    Box<dyn FnOnce(&mut Runtime, Result<Value, Signal>) -> SuspendFlow>;
+    Box<dyn FnOnce(&mut Runtime, Result<Value, Signal>) -> SuspendFlow + Send>;
 
 /// The outcome of one resumable execution slice.
 pub(crate) enum SuspendFlow {
@@ -63,7 +66,7 @@ pub struct ObjId(pub usize);
 /// Lexical environment record.
 pub struct Env {
     vars: BTreeMap<String, Value>,
-    parent: Option<Rc<RefCell<Env>>>,
+    parent: Option<Arc<Mutex<Env>>>,
     /// Live imported bindings: local name -> (namespace object, export name).
     imports: BTreeMap<String, (ObjId, String)>,
     /// Local variables that back exported bindings: local name -> targets.
@@ -82,7 +85,7 @@ pub enum Func {
 pub struct UserFn {
     params: Vec<Param>,
     body: Vec<Stmt>,
-    env: Rc<RefCell<Env>>,
+    env: Arc<Mutex<Env>>,
     arrow: bool,
     is_async: bool,
     generator: bool,
@@ -90,8 +93,8 @@ pub struct UserFn {
 
 /// A native built-in or host callback. Receives the runtime, arguments, the
 /// `this` receiver and whether this is a `new` call.
-pub type NativeFn = Rc<
-    dyn Fn(&mut Runtime, &[Value], Value, bool) -> Result<Value, Signal>,
+pub type NativeFn = Arc<
+    dyn Fn(&mut Runtime, &[Value], Value, bool) -> Result<Value, Signal> + Send + Sync,
 >;
 
 /// A typed array element format.
@@ -220,7 +223,7 @@ pub const MAX_MODULE_DEPTH: usize = 16;
 pub const MODULE_REGISTRY_LIMIT: usize = 64;
 
 /// Resolves and loads module sources for `Runtime::eval_module` (job 00000053).
-pub trait ModuleLoader {
+pub trait ModuleLoader: Send {
     /// Return `(canonical id, source)` for `specifier` from `referrer`.
     fn load(&mut self, specifier: &str, referrer: Option<&str>) -> Result<(String, String), JsError>;
 }
@@ -242,7 +245,7 @@ impl Clone for ExportSource {
 }
 
 struct ModuleRecord {
-    env: Rc<RefCell<Env>>,
+    env: Arc<Mutex<Env>>,
     namespace: ObjId,
     exports: Vec<(String, ExportSource)>,
 }
@@ -266,8 +269,8 @@ fn parse_private_key(key: &str) -> Option<(u64, &str)> {
 
 /// The `jawnjs` runtime.
 pub struct Runtime {
-    heap: Vec<RefCell<ObjectData>>,
-    global_env: Rc<RefCell<Env>>,
+    heap: Vec<Mutex<ObjectData>>,
+    global_env: Arc<Mutex<Env>>,
     global_obj: ObjId,
     /// Shared `Function.prototype` (carries `call`/`apply`) linked as the
     /// internal prototype of every function object.
@@ -297,11 +300,17 @@ pub struct Runtime {
     symbol_registry: BTreeMap<String, u64>,
     console_lines: Vec<String>,
     unhandled_rejections: Vec<String>,
-    module_loader: Option<Rc<RefCell<Box<dyn ModuleLoader>>>>,
+    module_loader: Option<Arc<Mutex<Box<dyn ModuleLoader + Send>>>>,
     modules: BTreeMap<String, ModuleRecord>,
     module_stack: Vec<String>,
     private_brands: BTreeMap<u64, PrivateBrand>,
     next_private_brand: u64,
+    /// Cooperative interrupt flag for a thread execution context (`terminate`).
+    interrupt: Option<Arc<AtomicBool>>,
+    /// GC request flag observed at each tick safepoint.
+    gc_requested: Option<Arc<AtomicBool>>,
+    /// Number of ticks that observed a pending GC request.
+    safepoint_hits: Option<Arc<AtomicUsize>>,
 }
 
 impl Default for Runtime {
@@ -313,7 +322,7 @@ impl Default for Runtime {
 impl Runtime {
     /// Create a runtime with the house globals installed.
     pub fn new() -> Runtime {
-        let global_env = Rc::new(RefCell::new(Env {
+        let global_env = Arc::new(Mutex::new(Env {
             vars: BTreeMap::new(),
             parent: None,
             imports: BTreeMap::new(),
@@ -353,11 +362,14 @@ impl Runtime {
             module_stack: Vec::new(),
             private_brands: BTreeMap::new(),
             next_private_brand: 0,
+            interrupt: None,
+            gc_requested: None,
+            safepoint_hits: None,
         };
         let global = rt.alloc(ObjKind::Global);
         rt.global_obj = global;
         rt.global_env
-            .borrow_mut()
+            .lock().unwrap_or_else(|p| p.into_inner())
             .vars
             .insert("this".to_string(), Value::Obj(global));
         rt.set_prop(global, "globalThis", Value::Obj(global));
@@ -482,11 +494,11 @@ impl Runtime {
             "EvalError",
         ] {
             let proto = rt.alloc(ObjKind::Object);
-            rt.heap[proto.0].borrow_mut().prototype = Some(error_proto);
+            rt.heap[proto.0].lock().unwrap_or_else(|p| p.into_inner()).prototype = Some(error_proto);
             rt.set_prop(proto, "name", Value::Str(name.to_string()));
             rt.set_prop(proto, "message", Value::Str(String::new()));
             rt.error_protos.insert(name.to_string(), proto);
-            let ctor: NativeFn = Rc::new(move |rt, args, _this, _new| {
+            let ctor: NativeFn = Arc::new(move |rt, args, _this, _new| {
                 let message = args.first().map(to_string_value).unwrap_or_default();
                 Ok(rt.error_value(name, &message))
             });
@@ -737,6 +749,7 @@ impl Runtime {
             "conformance",
             "heap-budget",
             "time-budget",
+            "threads",
         ]
     }
 
@@ -772,7 +785,7 @@ impl Runtime {
     pub fn heap_bytes(&self) -> usize {
         let mut total = 0usize;
         for object in &self.heap {
-            let object = object.borrow();
+            let object = object.lock().unwrap_or_else(|p| p.into_inner());
             if matches!(object.kind, ObjKind::Free) {
                 continue;
             }
@@ -813,7 +826,7 @@ impl Runtime {
         let len = self.heap.len();
         let mut marked = vec![false; len];
         let mut objects: Vec<ObjId> = Vec::new();
-        let mut envs: Vec<Rc<RefCell<Env>>> = Vec::new();
+        let mut envs: Vec<Arc<Mutex<Env>>> = Vec::new();
         let mut env_seen: HashSet<usize> = HashSet::new();
         for id in [
             self.global_obj,
@@ -828,7 +841,7 @@ impl Runtime {
             }
         }
         objects.extend(self.error_protos.values().copied());
-        for value in self.global_env.borrow().vars.values() {
+        for value in self.global_env.lock().unwrap_or_else(|p| p.into_inner()).vars.values() {
             if let Value::Obj(id) = value {
                 objects.push(*id);
             }
@@ -836,7 +849,7 @@ impl Runtime {
         envs.push(self.global_env.clone());
         let mut has_generator = false;
         for (index, object) in self.heap.iter().enumerate() {
-            let borrow = object.borrow();
+            let borrow = object.lock().unwrap_or_else(|p| p.into_inner());
             let is_generator = matches!(&borrow.kind, ObjKind::Generator(_));
             let root = is_generator
                 || matches!(&borrow.kind, ObjKind::Function { .. } | ObjKind::Promise(_));
@@ -871,7 +884,7 @@ impl Runtime {
                     continue;
                 }
                 marked[id.0] = true;
-                let object = self.heap[id.0].borrow();
+                let object = self.heap[id.0].lock().unwrap_or_else(|p| p.into_inner());
                 if let Some(proto) = object.prototype {
                     objects.push(proto);
                 }
@@ -946,12 +959,12 @@ impl Runtime {
                 }
             }
             while let Some(env) = envs.pop() {
-                let ptr = Rc::as_ptr(&env) as usize;
+                let ptr = Arc::as_ptr(&env) as usize;
                 if !env_seen.insert(ptr) {
                     continue;
                 }
                 let (values, parent) = {
-                    let scope = env.borrow();
+                    let scope = env.lock().unwrap_or_else(|p| p.into_inner());
                     (scope.vars.values().cloned().collect::<Vec<_>>(), scope.parent.clone())
                 };
                 for value in values {
@@ -972,7 +985,7 @@ impl Runtime {
             if marked[index] {
                 continue;
             }
-            let mut object = self.heap[index].borrow_mut();
+            let mut object = self.heap[index].lock().unwrap_or_else(|p| p.into_inner());
             if matches!(object.kind, ObjKind::Free) {
                 continue;
             }
@@ -1016,7 +1029,7 @@ impl Runtime {
     /// Define or replace a global value (A4.0 seam extension).
     pub fn define_global(&mut self, name: &str, value: Value) {
         self.global_env
-            .borrow_mut()
+            .lock().unwrap_or_else(|p| p.into_inner())
             .vars
             .insert(name.to_string(), value.clone());
         self.set_prop(self.global_obj, name, value);
@@ -1149,7 +1162,7 @@ impl Runtime {
             ObjId(index)
         } else {
             let id = ObjId(self.heap.len());
-            self.heap.push(RefCell::new(ObjectData {
+            self.heap.push(Mutex::new(ObjectData {
                 kind: ObjKind::Free,
                 props: BTreeMap::new(),
                 accessors: BTreeMap::new(),
@@ -1163,7 +1176,7 @@ impl Runtime {
             }));
             id
         };
-        *self.heap[id.0].borrow_mut() = ObjectData {
+        *self.heap[id.0].lock().unwrap_or_else(|p| p.into_inner()) = ObjectData {
             kind,
             props: BTreeMap::new(),
             accessors: BTreeMap::new(),
@@ -1176,21 +1189,21 @@ impl Runtime {
             private_brands: Vec::new(),
         };
         if link_to_function {
-            self.heap[id.0].borrow_mut().prototype = Some(self.function_proto);
+            self.heap[id.0].lock().unwrap_or_else(|p| p.into_inner()).prototype = Some(self.function_proto);
         } else if link_to_promise {
-            self.heap[id.0].borrow_mut().prototype = Some(self.promise_proto);
+            self.heap[id.0].lock().unwrap_or_else(|p| p.into_inner()).prototype = Some(self.promise_proto);
         } else if link_to_array {
-            self.heap[id.0].borrow_mut().prototype = Some(self.array_proto);
+            self.heap[id.0].lock().unwrap_or_else(|p| p.into_inner()).prototype = Some(self.array_proto);
         } else if link_to_date {
-            self.heap[id.0].borrow_mut().prototype = Some(self.date_proto);
+            self.heap[id.0].lock().unwrap_or_else(|p| p.into_inner()).prototype = Some(self.date_proto);
         } else if link_to_object {
-            self.heap[id.0].borrow_mut().prototype = Some(self.object_proto);
+            self.heap[id.0].lock().unwrap_or_else(|p| p.into_inner()).prototype = Some(self.object_proto);
         }
         id
     }
 
     fn has_own_property(&self, id: ObjId, key: &str) -> bool {
-        let object = self.heap[id.0].borrow();
+        let object = self.heap[id.0].lock().unwrap_or_else(|p| p.into_inner());
         if object.props.contains_key(key) || object.accessors.contains_key(key) {
             return true;
         }
@@ -1225,7 +1238,7 @@ impl Runtime {
         let mut current = Some(id);
         while let Some(cid) = current {
             let next = {
-                let object = self.heap[cid.0].borrow();
+                let object = self.heap[cid.0].lock().unwrap_or_else(|p| p.into_inner());
                 if object.props.contains_key(key) || object.accessors.contains_key(key) {
                     return true;
                 }
@@ -1252,17 +1265,17 @@ impl Runtime {
         f: F,
     ) -> ObjId
     where
-        F: Fn(&mut Runtime, &[Value], Value, bool) -> Result<Value, Signal> + 'static,
+        F: Fn(&mut Runtime, &[Value], Value, bool) -> Result<Value, Signal> + Send + Sync + 'static,
     {
         self.alloc(ObjKind::Function {
-            f: Func::Native(Rc::new(f)),
+            f: Func::Native(Arc::new(f)),
             name: name.map(|s| s.to_string()),
         })
     }
 
     fn set_prop(&mut self, id: ObjId, key: &str, value: Value) {
         let typed = {
-            let object = self.heap[id.0].borrow();
+            let object = self.heap[id.0].lock().unwrap_or_else(|p| p.into_inner());
             match &object.kind {
                 ObjKind::TypedArray { kind, buffer, byte_offset, length } => {
                     Some((*kind, *buffer, *byte_offset, *length))
@@ -1277,10 +1290,10 @@ impl Runtime {
                 }
                 return;
             }
-            self.heap[id.0].borrow_mut().props.insert(key.to_string(), value);
+            self.heap[id.0].lock().unwrap_or_else(|p| p.into_inner()).props.insert(key.to_string(), value);
             return;
         }
-        let mut object = self.heap[id.0].borrow_mut();
+        let mut object = self.heap[id.0].lock().unwrap_or_else(|p| p.into_inner());
         match &mut object.kind {
             ObjKind::Array(elements) => {
                 if let Ok(index) = key.parse::<usize>() {
@@ -1310,7 +1323,7 @@ impl Runtime {
             return Value::Undefined;
         }
         let start = byte_offset + index * kind.size();
-        let object = self.heap[buffer.0].borrow();
+        let object = self.heap[buffer.0].lock().unwrap_or_else(|p| p.into_inner());
         let ObjKind::ArrayBuffer(bytes) = &object.kind else {
             return Value::Undefined;
         };
@@ -1343,12 +1356,12 @@ impl Runtime {
         }
         let start = byte_offset + index * kind.size();
         let number = to_number(value);
-        let object = self.heap[buffer.0].borrow();
+        let object = self.heap[buffer.0].lock().unwrap_or_else(|p| p.into_inner());
         if !matches!(object.kind, ObjKind::ArrayBuffer(_)) {
             return;
         }
         drop(object);
-        let mut object = self.heap[buffer.0].borrow_mut();
+        let mut object = self.heap[buffer.0].lock().unwrap_or_else(|p| p.into_inner());
         if let ObjKind::ArrayBuffer(bytes) = &mut object.kind {
             let end = start + kind.size();
             if end > bytes.len() {
@@ -1367,7 +1380,7 @@ impl Runtime {
     }
 
     fn get_prop(&self, id: ObjId, key: &str) -> Value {
-        let object = self.heap[id.0].borrow();
+        let object = self.heap[id.0].lock().unwrap_or_else(|p| p.into_inner());
         match &object.kind {
             ObjKind::Array(elements) => {
                 if key == "length" {
@@ -1417,7 +1430,7 @@ impl Runtime {
     }
 
     fn kind_tag(&self, id: ObjId) -> &'static str {
-        let object = self.heap[id.0].borrow();
+        let object = self.heap[id.0].lock().unwrap_or_else(|p| p.into_inner());
         match object.kind {
             ObjKind::Object => "object",
             ObjKind::Array(_) => "array",
@@ -1441,7 +1454,7 @@ impl Runtime {
 
     fn is_function(&self, value: &Value) -> bool {
         if let Value::Obj(id) = value {
-            let object = self.heap[id.0].borrow();
+            let object = self.heap[id.0].lock().unwrap_or_else(|p| p.into_inner());
             matches!(object.kind, ObjKind::Function { .. })
         } else {
             false
@@ -1456,7 +1469,7 @@ impl Runtime {
             .copied()
             .or(Some(self.error_proto))
         {
-            self.heap[id.0].borrow_mut().prototype = Some(proto);
+            self.heap[id.0].lock().unwrap_or_else(|p| p.into_inner()).prototype = Some(proto);
         }
         self.set_prop(id, "name", Value::Str(kind.to_string()));
         self.set_prop(id, "message", Value::Str(message.to_string()));
@@ -1470,8 +1483,8 @@ impl Runtime {
 
     // ----- environments -------------------------------------------------
 
-    fn child_env(parent: Rc<RefCell<Env>>) -> Rc<RefCell<Env>> {
-        Rc::new(RefCell::new(Env {
+    fn child_env(parent: Arc<Mutex<Env>>) -> Arc<Mutex<Env>> {
+        Arc::new(Mutex::new(Env {
             vars: BTreeMap::new(),
             parent: Some(parent),
             imports: BTreeMap::new(),
@@ -1479,11 +1492,11 @@ impl Runtime {
         }))
     }
 
-    fn lookup_ident(&self, env: &Rc<RefCell<Env>>, name: &str) -> Value {
+    fn lookup_ident(&self, env: &Arc<Mutex<Env>>, name: &str) -> Value {
         let mut current = Some(env.clone());
         while let Some(e) = current {
             let (value, imported, parent) = {
-                let scope = e.borrow();
+                let scope = e.lock().unwrap_or_else(|p| p.into_inner());
                 (
                     scope.vars.get(name).cloned(),
                     scope.imports.get(name).cloned(),
@@ -1501,14 +1514,14 @@ impl Runtime {
         self.get_prop(self.global_obj, name)
     }
 
-    fn assign_ident(&mut self, env: &Rc<RefCell<Env>>, name: &str, value: Value) {
+    fn assign_ident(&mut self, env: &Arc<Mutex<Env>>, name: &str, value: Value) {
         let mut current = Some(env.clone());
         while let Some(e) = current {
-            let has = e.borrow().vars.contains_key(name);
+            let has = e.lock().unwrap_or_else(|p| p.into_inner()).vars.contains_key(name);
             if has {
-                e.borrow_mut().vars.insert(name.to_string(), value.clone());
+                e.lock().unwrap_or_else(|p| p.into_inner()).vars.insert(name.to_string(), value.clone());
                 let targets = e
-                    .borrow()
+                    .lock().unwrap_or_else(|p| p.into_inner())
                     .export_targets
                     .get(name)
                     .cloned()
@@ -1518,7 +1531,7 @@ impl Runtime {
                 }
                 return;
             }
-            let parent = e.borrow().parent.clone();
+            let parent = e.lock().unwrap_or_else(|p| p.into_inner()).parent.clone();
             current = parent;
         }
         self.set_prop(self.global_obj, name, value);
@@ -1530,11 +1543,11 @@ impl Runtime {
     pub fn define_host_function(
         &mut self,
         name: &str,
-        func: Box<dyn FnMut(&[Value]) -> Result<Value, JsError>>,
+        func: Box<dyn FnMut(&[Value]) -> Result<Value, JsError> + Send>,
     ) -> Result<(), JsError> {
-        let cb = Rc::new(RefCell::new(func));
-        let native: NativeFn = Rc::new(move |rt, args, _this, _new| {
-            let mut callback = cb.borrow_mut();
+        let cb = Arc::new(Mutex::new(func));
+        let native: NativeFn = Arc::new(move |rt, args, _this, _new| {
+            let mut callback = cb.lock().unwrap_or_else(|p| p.into_inner());
             match callback(args) {
                 Ok(value) => Ok(value),
                 Err(error) => Err(Signal::Throw(rt.error_value("Error", &error.message))),
@@ -1676,7 +1689,7 @@ impl Runtime {
     fn collect_unhandled_rejections(&mut self) {
         for index in 0..self.heap.len() {
             let reason_value = {
-                let object = self.heap[index].borrow();
+                let object = self.heap[index].lock().unwrap_or_else(|p| p.into_inner());
                 if object.promise_handled {
                     None
                 } else {
@@ -1688,7 +1701,7 @@ impl Runtime {
             };
             if let Some(value) = reason_value {
                 let reason = self.rejection_reason(&value);
-                self.heap[index].borrow_mut().promise_handled = true;
+                self.heap[index].lock().unwrap_or_else(|p| p.into_inner()).promise_handled = true;
                 self.unhandled_rejections.push(reason);
             }
         }
@@ -1696,7 +1709,7 @@ impl Runtime {
 
     fn rejection_reason(&self, value: &Value) -> String {
         if let Value::Obj(id) = value {
-            let object = self.heap[id.0].borrow();
+            let object = self.heap[id.0].lock().unwrap_or_else(|p| p.into_inner());
             if let Some(message) = object.props.get("message") {
                 return display_value(message);
             }
@@ -1716,7 +1729,7 @@ impl Runtime {
 
     fn thrown_error(&self, value: &Value) -> JsError {
         if let Value::Obj(id) = value {
-            let object = self.heap[id.0].borrow();
+            let object = self.heap[id.0].lock().unwrap_or_else(|p| p.into_inner());
             let message = object
                 .props
                 .get("message")
@@ -1744,7 +1757,7 @@ impl Runtime {
         super_class: Option<&Expr>,
         methods: &[ClassMethod],
         fields: &[ClassField],
-        env: &Rc<RefCell<Env>>,
+        env: &Arc<Mutex<Env>>,
     ) -> Result<Value, Signal> {
         let (super_ctor, super_proto) = match super_class {
             Some(expr) => {
@@ -1768,11 +1781,11 @@ impl Runtime {
         };
         let class_env = Self::child_env(env.clone());
         class_env
-            .borrow_mut()
+            .lock().unwrap_or_else(|p| p.into_inner())
             .vars
             .insert("__super_ctor__".to_string(), super_ctor.clone());
         class_env
-            .borrow_mut()
+            .lock().unwrap_or_else(|p| p.into_inner())
             .vars
             .insert("__super_proto__".to_string(), super_proto.clone());
         // A private brand per class evaluation isolates private fields, methods
@@ -1798,14 +1811,14 @@ impl Runtime {
         let brand_installer =
             self.native_function(Some("__jawn_private_brand__"), move |rt, args, _this, _new| {
                 if let Some(Value::Obj(id)) = args.first() {
-                    let mut object = rt.heap[id.0].borrow_mut();
+                    let mut object = rt.heap[id.0].lock().unwrap_or_else(|p| p.into_inner());
                     if !object.private_brands.contains(&brand) {
                         object.private_brands.push(brand);
                     }
                 }
                 Ok(Value::Undefined)
             });
-        class_env.borrow_mut().vars.insert(
+        class_env.lock().unwrap_or_else(|p| p.into_inner()).vars.insert(
             "__jawn_private_brand__".to_string(),
             Value::Obj(brand_installer),
         );
@@ -1877,12 +1890,12 @@ impl Runtime {
             f: Func::User(user),
             name: Some(name.to_string()),
         });
-        if !self.heap[ctor_id.0].borrow().private_brands.contains(&brand) {
-            self.heap[ctor_id.0].borrow_mut().private_brands.push(brand);
+        if !self.heap[ctor_id.0].lock().unwrap_or_else(|p| p.into_inner()).private_brands.contains(&brand) {
+            self.heap[ctor_id.0].lock().unwrap_or_else(|p| p.into_inner()).private_brands.push(brand);
         }
         let proto_id = self.alloc(ObjKind::Object);
         if let Value::Obj(super_proto_id) = super_proto {
-            self.heap[proto_id.0].borrow_mut().prototype = Some(super_proto_id);
+            self.heap[proto_id.0].lock().unwrap_or_else(|p| p.into_inner()).prototype = Some(super_proto_id);
         }
         self.set_prop(ctor_id, "prototype", Value::Obj(proto_id));
         self.set_prop(proto_id, "constructor", Value::Obj(ctor_id));
@@ -1931,7 +1944,7 @@ impl Runtime {
             match method.kind {
                 ClassMethodKind::Getter => {
                     self.heap[target.0]
-                        .borrow_mut()
+                        .lock().unwrap_or_else(|p| p.into_inner())
                         .accessors
                         .entry(method.name.clone())
                         .or_default()
@@ -1939,7 +1952,7 @@ impl Runtime {
                 }
                 ClassMethodKind::Setter => {
                     self.heap[target.0]
-                        .borrow_mut()
+                        .lock().unwrap_or_else(|p| p.into_inner())
                         .accessors
                         .entry(method.name.clone())
                         .or_default()
@@ -1961,22 +1974,22 @@ impl Runtime {
             };
             if let Some(key) = private_map.get(&field.name) {
                 self.heap[ctor_id.0]
-                    .borrow_mut()
+                    .lock().unwrap_or_else(|p| p.into_inner())
                     .private_props
                     .insert(key.clone(), value);
             } else {
                 self.set_prop(ctor_id, &field.name, value);
             }
         }
-        env.borrow_mut()
+        env.lock().unwrap_or_else(|p| p.into_inner())
             .vars
             .insert(name.to_string(), Value::Obj(ctor_id));
         Ok(Value::Obj(ctor_id))
     }
 
     /// Install a module loader for `eval_module` / dynamic `import()` (job 00000053).
-    pub fn set_module_loader(&mut self, loader: Box<dyn ModuleLoader>) {
-        self.module_loader = Some(Rc::new(RefCell::new(loader)));
+    pub fn set_module_loader(&mut self, loader: Box<dyn ModuleLoader + Send>) {
+        self.module_loader = Some(Arc::new(Mutex::new(loader)));
     }
 
     /// Evaluate a module graph starting at `specifier` and return its namespace.
@@ -1987,7 +2000,7 @@ impl Runtime {
             .ok_or_else(|| JsError::new("eval_module needs a module loader"))?;
         self.started_at = Instant::now();
         let (id, source) = {
-            let mut host = loader.borrow_mut();
+            let mut host = loader.lock().unwrap_or_else(|p| p.into_inner());
             host.load(specifier, None)?
         };
         let namespace = self.load_module(&id, &source, &loader, 0)?;
@@ -1998,7 +2011,7 @@ impl Runtime {
     pub fn eval_module_with_loader(
         &mut self,
         specifier: &str,
-        loader: Box<dyn ModuleLoader>,
+        loader: Box<dyn ModuleLoader + Send>,
     ) -> Result<Value, JsError> {
         self.set_module_loader(loader);
         self.eval_module(specifier)
@@ -2011,7 +2024,7 @@ impl Runtime {
             .ok_or_else(|| JsError::new("import() needs a module loader"))?;
         let referrer = self.module_stack.last().cloned();
         let (id, source) = {
-            let mut host = loader.borrow_mut();
+            let mut host = loader.lock().unwrap_or_else(|p| p.into_inner());
             host.load(specifier, referrer.as_deref())?
         };
         let namespace = self.load_module(&id, &source, &loader, 0)?;
@@ -2022,7 +2035,7 @@ impl Runtime {
         &mut self,
         id: &str,
         source: &str,
-        loader: &Rc<RefCell<Box<dyn ModuleLoader>>>,
+        loader: &Arc<Mutex<Box<dyn ModuleLoader + Send>>>,
         depth: usize,
     ) -> Result<ObjId, JsError> {
         if let Some(record) = self.modules.get(id) {
@@ -2102,7 +2115,7 @@ impl Runtime {
             self.set_prop(namespace, exported, Value::Undefined);
             exports.push((exported.clone(), ExportSource::Local(local.clone())));
             module_env
-                .borrow_mut()
+                .lock().unwrap_or_else(|p| p.into_inner())
                 .export_targets
                 .entry(local.clone())
                 .or_default()
@@ -2119,25 +2132,25 @@ impl Runtime {
         let result: Result<(), JsError> = (|| {
             for import in imports {
                 let (dep_id, dep_source) = {
-                    let mut host = loader.borrow_mut();
+                    let mut host = loader.lock().unwrap_or_else(|p| p.into_inner());
                     host.load(&import.source, Some(id))?
                 };
                 let dep_ns = self.load_module(&dep_id, &dep_source, loader, depth + 1)?;
                 if let Some(name) = import.default_binding {
                     module_env
-                        .borrow_mut()
+                        .lock().unwrap_or_else(|p| p.into_inner())
                         .imports
                         .insert(name, (dep_ns, "default".to_string()));
                 }
                 if let Some(name) = import.namespace {
                     module_env
-                        .borrow_mut()
+                        .lock().unwrap_or_else(|p| p.into_inner())
                         .vars
                         .insert(name, Value::Obj(dep_ns));
                 }
                 for (imported, local) in import.named {
                     module_env
-                        .borrow_mut()
+                        .lock().unwrap_or_else(|p| p.into_inner())
                         .imports
                         .insert(local, (dep_ns, imported));
                 }
@@ -2145,7 +2158,7 @@ impl Runtime {
             let mut synthetic = 0usize;
             for (source, entries) in reexports {
                 let (dep_id, dep_source) = {
-                    let mut host = loader.borrow_mut();
+                    let mut host = loader.lock().unwrap_or_else(|p| p.into_inner());
                     host.load(&source, Some(id))?
                 };
                 let dep_ns = self.load_module(&dep_id, &dep_source, loader, depth + 1)?;
@@ -2153,7 +2166,7 @@ impl Runtime {
                     synthetic += 1;
                     let local = format!("__re_{}__", synthetic);
                     module_env
-                        .borrow_mut()
+                        .lock().unwrap_or_else(|p| p.into_inner())
                         .imports
                         .insert(local, (dep_ns, imported.clone()));
                     let value = self.get_prop(dep_ns, &imported);
@@ -2171,7 +2184,7 @@ impl Runtime {
                     });
                     if let Some((dep_env, dep_local)) = propagated {
                         dep_env
-                            .borrow_mut()
+                            .lock().unwrap_or_else(|p| p.into_inner())
                             .export_targets
                             .entry(dep_local)
                             .or_default()
@@ -2181,7 +2194,7 @@ impl Runtime {
             }
             for (source, ns_name) in export_alls {
                 let (dep_id, dep_source) = {
-                    let mut host = loader.borrow_mut();
+                    let mut host = loader.lock().unwrap_or_else(|p| p.into_inner());
                     host.load(&source, Some(id))?
                 };
                 let dep_ns = self.load_module(&dep_id, &dep_source, loader, depth + 1)?;
@@ -2216,7 +2229,7 @@ impl Runtime {
                         });
                         if let Some((dep_env, dep_local)) = propagated {
                             dep_env
-                                .borrow_mut()
+                                .lock().unwrap_or_else(|p| p.into_inner())
                                 .export_targets
                                 .entry(dep_local)
                                 .or_default()
@@ -2255,12 +2268,24 @@ impl Runtime {
             self.modules.remove(id);
             return Err(error);
         }
-        self.heap[namespace.0].borrow_mut().frozen = true;
+        self.heap[namespace.0].lock().unwrap_or_else(|p| p.into_inner()).frozen = true;
         Ok(namespace)
     }
 
     fn tick(&mut self) -> Result<(), Signal> {
         self.steps += 1;
+        if let Some(flag) = &self.interrupt {
+            if flag.load(Ordering::Relaxed) {
+                return Err(Signal::Fatal("thread terminated".to_string()));
+            }
+        }
+        if let Some(hits) = &self.safepoint_hits {
+            if let Some(flag) = &self.gc_requested {
+                if flag.load(Ordering::Relaxed) {
+                    hits.fetch_add(1, Ordering::Relaxed);
+                }
+            }
+        }
         if self.steps > self.max_steps {
             return Err(Signal::Fatal(
                 "instruction budget exceeded; script stopped".to_string(),
@@ -2301,7 +2326,7 @@ impl Runtime {
             Value::Str(text) => Ok(text.chars().map(|ch| Value::Str(ch.to_string())).collect()),
             Value::Obj(id) => {
                 let (items, pairs) = {
-                    let object = self.heap[id.0].borrow();
+                    let object = self.heap[id.0].lock().unwrap_or_else(|p| p.into_inner());
                     match &object.kind {
                         ObjKind::Array(elements) => (Some(elements.clone()), None),
                         ObjKind::Set(items) => (Some(items.clone()), None),
@@ -2335,20 +2360,20 @@ impl Runtime {
         &mut self,
         params: &[Param],
         args: &[Value],
-        env: &Rc<RefCell<Env>>,
+        env: &Arc<Mutex<Env>>,
     ) -> Result<(), Signal> {
         for (index, param) in params.iter().enumerate() {
             match param {
                 Param::Name(name) => {
                     let value = args.get(index).cloned().unwrap_or(Value::Undefined);
-                    env.borrow_mut().vars.insert(name.clone(), value);
+                    env.lock().unwrap_or_else(|p| p.into_inner()).vars.insert(name.clone(), value);
                 }
                 Param::Default(name, expr) => {
                     let value = match args.get(index) {
                         Some(value) if !matches!(value, Value::Undefined) => value.clone(),
                         _ => self.eval_expr(expr, env)?,
                     };
-                    env.borrow_mut().vars.insert(name.clone(), value);
+                    env.lock().unwrap_or_else(|p| p.into_inner()).vars.insert(name.clone(), value);
                 }
                 Param::Rest(name) => {
                     let rest: Vec<Value> = if index < args.len() {
@@ -2357,7 +2382,7 @@ impl Runtime {
                         Vec::new()
                     };
                     let array = self.alloc(ObjKind::Array(rest));
-                    env.borrow_mut().vars.insert(name.clone(), Value::Obj(array));
+                    env.lock().unwrap_or_else(|p| p.into_inner()).vars.insert(name.clone(), Value::Obj(array));
                 }
                 Param::Pattern(pattern, default) => {
                     let value = match args.get(index) {
@@ -2378,11 +2403,11 @@ impl Runtime {
         &mut self,
         pattern: &Pattern,
         value: Value,
-        env: &Rc<RefCell<Env>>,
+        env: &Arc<Mutex<Env>>,
     ) -> Result<(), Signal> {
         match pattern {
             Pattern::Ident(name) => {
-                env.borrow_mut().vars.insert(name.clone(), value);
+                env.lock().unwrap_or_else(|p| p.into_inner()).vars.insert(name.clone(), value);
                 Ok(())
             }
             Pattern::Array(items) => {
@@ -2438,7 +2463,7 @@ impl Runtime {
     fn exec_stmts(
         &mut self,
         stmts: &[Stmt],
-        env: Rc<RefCell<Env>>,
+        env: Arc<Mutex<Env>>,
     ) -> Result<Value, Signal> {
         // Hoist function declarations in this scope.
         for stmt in stmts {
@@ -2462,7 +2487,7 @@ impl Runtime {
                     f: Func::User(user),
                     name: Some(name.clone()),
                 });
-                env.borrow_mut()
+                env.lock().unwrap_or_else(|p| p.into_inner())
                     .vars
                     .insert(name.clone(), Value::Obj(id));
             }
@@ -2484,7 +2509,7 @@ impl Runtime {
     fn exec_stmt(
         &mut self,
         stmt: &Stmt,
-        env: Rc<RefCell<Env>>,
+        env: Arc<Mutex<Env>>,
     ) -> Result<Value, Signal> {
         match stmt {
             Stmt::Empty | Stmt::Function { .. } => Ok(Value::Undefined),
@@ -2499,7 +2524,7 @@ impl Runtime {
                         Some(expr) => self.eval_expr(expr, &env)?,
                         None => Value::Undefined,
                     };
-                    env.borrow_mut().vars.insert(name.clone(), value);
+                    env.lock().unwrap_or_else(|p| p.into_inner()).vars.insert(name.clone(), value);
                 }
                 Ok(Value::Undefined)
             }
@@ -2561,7 +2586,7 @@ impl Runtime {
                                     Some(e) => self.eval_expr(e, &env)?,
                                     None => Value::Undefined,
                                 };
-                                env.borrow_mut().vars.insert(name.clone(), value);
+                                env.lock().unwrap_or_else(|p| p.into_inner()).vars.insert(name.clone(), value);
                             }
                         }
                         ForInit::Expr(expr) => {
@@ -2682,7 +2707,7 @@ impl Runtime {
                         let catch_env = Self::child_env(env.clone());
                         if let Some(name) = param {
                             catch_env
-                                .borrow_mut()
+                                .lock().unwrap_or_else(|p| p.into_inner())
                                 .vars
                                 .insert(name.clone(), thrown);
                         }
@@ -2707,7 +2732,7 @@ impl Runtime {
     fn eval_expr(
         &mut self,
         expr: &Expr,
-        env: &Rc<RefCell<Env>>,
+        env: &Arc<Mutex<Env>>,
     ) -> Result<Value, Signal> {
         match expr {
             Expr::Lit(lit) => Ok(match lit {
@@ -2784,7 +2809,7 @@ impl Runtime {
                             let key = to_property_key(&key_value);
                             if let Value::Obj(fid) = self.eval_expr(function_expr, env)? {
                                 self.heap[id.0]
-                                    .borrow_mut()
+                                    .lock().unwrap_or_else(|p| p.into_inner())
                                     .accessors
                                     .entry(key)
                                     .or_default()
@@ -2796,7 +2821,7 @@ impl Runtime {
                             let key = to_property_key(&key_value);
                             if let Value::Obj(fid) = self.eval_expr(function_expr, env)? {
                                 self.heap[id.0]
-                                    .borrow_mut()
+                                    .lock().unwrap_or_else(|p| p.into_inner())
                                     .accessors
                                     .entry(key)
                                     .or_default()
@@ -2806,7 +2831,7 @@ impl Runtime {
                         ObjectEntry::Getter(key, function_expr) => {
                             if let Value::Obj(fid) = self.eval_expr(function_expr, env)? {
                                 self.heap[id.0]
-                                    .borrow_mut()
+                                    .lock().unwrap_or_else(|p| p.into_inner())
                                     .accessors
                                     .entry(key.clone())
                                     .or_default()
@@ -2816,7 +2841,7 @@ impl Runtime {
                         ObjectEntry::Setter(key, function_expr) => {
                             if let Value::Obj(fid) = self.eval_expr(function_expr, env)? {
                                 self.heap[id.0]
-                                    .borrow_mut()
+                                    .lock().unwrap_or_else(|p| p.into_inner())
                                     .accessors
                                     .entry(key.clone())
                                     .or_default()
@@ -2831,7 +2856,7 @@ impl Runtime {
                                     let value =
                                         self.read_member(Value::Obj(source_id), &key)?;
                                     self.heap[id.0]
-                                        .borrow_mut()
+                                        .lock().unwrap_or_else(|p| p.into_inner())
                                         .props
                                         .insert(key, value);
                                 }
@@ -2843,7 +2868,7 @@ impl Runtime {
             }
             Expr::Function { name, params, body, is_async, generator } => {
                 let self_env = name.as_ref().map(|_| {
-                    Rc::new(RefCell::new(Env {
+                    Arc::new(Mutex::new(Env {
                         vars: BTreeMap::new(),
                         parent: Some(env.clone()),
                         imports: BTreeMap::new(),
@@ -2867,7 +2892,7 @@ impl Runtime {
                 });
                 if let (Some(name), Some(scope)) = (name.as_ref(), self_env.as_ref()) {
                     scope
-                        .borrow_mut()
+                        .lock().unwrap_or_else(|p| p.into_inner())
                         .vars
                         .insert(name.clone(), Value::Obj(id));
                 }
@@ -3106,7 +3131,7 @@ impl Runtime {
     fn member_key(
         &mut self,
         prop: &MemberProp,
-        env: &Rc<RefCell<Env>>,
+        env: &Arc<Mutex<Env>>,
     ) -> Result<String, Signal> {
         match prop {
             MemberProp::Named(name) => Ok(name.clone()),
@@ -3130,21 +3155,21 @@ impl Runtime {
             let Some((brand, name)) = parse_private_key(key) else {
                 return Ok(Value::Undefined);
             };
-            if !self.heap[start.0].borrow().private_brands.contains(&brand) {
+            if !self.heap[start.0].lock().unwrap_or_else(|p| p.into_inner()).private_brands.contains(&brand) {
                 return Err(Signal::Throw(self.error_value(
                     "TypeError",
                     "private field is not accessible on this object",
                 )));
             }
             let own_getter = self.heap[start.0]
-                .borrow()
+                .lock().unwrap_or_else(|p| p.into_inner())
                 .private_accessors
                 .get(key)
                 .and_then(|accessor| accessor.get);
             if let Some(getter_id) = own_getter {
                 return self.call_value(Value::Obj(getter_id), receiver, &[], false);
             }
-            let own = self.heap[start.0].borrow().private_props.get(key).cloned();
+            let own = self.heap[start.0].lock().unwrap_or_else(|p| p.into_inner()).private_props.get(key).cloned();
             if let Some(value) = own {
                 return Ok(value);
             }
@@ -3178,7 +3203,7 @@ impl Runtime {
         if key == "prototype" {
             if let Value::Obj(fid) = receiver {
                 let (is_function, has_prototype) = {
-                    let object = self.heap[fid.0].borrow();
+                    let object = self.heap[fid.0].lock().unwrap_or_else(|p| p.into_inner());
                     let is_function = matches!(object.kind, ObjKind::Function { .. });
                     let has_prototype = object.props.contains_key("prototype")
                         || object.accessors.contains_key("prototype");
@@ -3196,14 +3221,14 @@ impl Runtime {
             let mut current = Some(start);
             while let Some(id) = current {
                 let getter = {
-                    let object = self.heap[id.0].borrow();
+                    let object = self.heap[id.0].lock().unwrap_or_else(|p| p.into_inner());
                     object.accessors.get(key).and_then(|accessor| accessor.get)
                 };
                 if let Some(getter_id) = getter {
                     return self.call_value(Value::Obj(getter_id), receiver, &[], false);
                 }
                 let data = {
-                    let object = self.heap[id.0].borrow();
+                    let object = self.heap[id.0].lock().unwrap_or_else(|p| p.into_inner());
                     match &object.kind {
                         ObjKind::Array(elements) => {
                             if key == "length" {
@@ -3276,7 +3301,7 @@ impl Runtime {
                 if let Some(value) = data {
                     return Ok(value);
                 }
-                current = self.heap[id.0].borrow().prototype;
+                current = self.heap[id.0].lock().unwrap_or_else(|p| p.into_inner()).prototype;
             }
         }
         Ok(self.member_value(receiver, key))
@@ -3308,14 +3333,14 @@ impl Runtime {
             let Some((brand, name)) = parse_private_key(key) else {
                 return Ok(());
             };
-            if !self.heap[start.0].borrow().private_brands.contains(&brand) {
+            if !self.heap[start.0].lock().unwrap_or_else(|p| p.into_inner()).private_brands.contains(&brand) {
                 return Err(Signal::Throw(self.error_value(
                     "TypeError",
                     "private field is not accessible on this object",
                 )));
             }
             let own_setter = self.heap[start.0]
-                .borrow()
+                .lock().unwrap_or_else(|p| p.into_inner())
                 .private_accessors
                 .get(key)
                 .and_then(|accessor| accessor.set);
@@ -3333,7 +3358,7 @@ impl Runtime {
                 return Ok(());
             }
             self.heap[start.0]
-                .borrow_mut()
+                .lock().unwrap_or_else(|p| p.into_inner())
                 .private_props
                 .insert(key.to_string(), value);
             return Ok(());
@@ -3344,13 +3369,13 @@ impl Runtime {
                 "private name is not accessible outside its class",
             )));
         }
-        if self.heap[start.0].borrow().frozen {
+        if self.heap[start.0].lock().unwrap_or_else(|p| p.into_inner()).frozen {
             return Ok(());
         }
         let mut current = Some(start);
         while let Some(id) = current {
             let accessor = {
-                let object = self.heap[id.0].borrow();
+                let object = self.heap[id.0].lock().unwrap_or_else(|p| p.into_inner());
                 object.accessors.get(key).cloned()
             };
             if let Some(accessor) = accessor {
@@ -3361,7 +3386,7 @@ impl Runtime {
                 // create a shadowing data property.
                 return Ok(());
             }
-            current = self.heap[id.0].borrow().prototype;
+            current = self.heap[id.0].lock().unwrap_or_else(|p| p.into_inner()).prototype;
         }
         self.set_prop(start, key, value);
         Ok(())
@@ -3392,7 +3417,7 @@ impl Runtime {
         &mut self,
         target: &Expr,
         value: Value,
-        env: &Rc<RefCell<Env>>,
+        env: &Arc<Mutex<Env>>,
     ) -> Result<(), Signal> {
         match target {
             Expr::Ident(name) => {
@@ -3411,14 +3436,14 @@ impl Runtime {
     fn eval_delete(
         &mut self,
         target: &Expr,
-        env: &Rc<RefCell<Env>>,
+        env: &Arc<Mutex<Env>>,
     ) -> Result<Value, Signal> {
         match target {
             Expr::Member { object, prop } => {
                 let receiver = self.eval_expr(object, env)?;
                 let key = self.member_key(prop, env)?;
                 if let Value::Obj(id) = receiver {
-                    let mut object = self.heap[id.0].borrow_mut();
+                    let mut object = self.heap[id.0].lock().unwrap_or_else(|p| p.into_inner());
                     object.props.remove(&key);
                     object.accessors.remove(&key);
                     if let ObjKind::Array(elements) = &mut object.kind {
@@ -3434,13 +3459,13 @@ impl Runtime {
             Expr::Ident(name) => {
                 let mut current = Some(env.clone());
                 while let Some(scope) = current {
-                    if scope.borrow().vars.contains_key(name) {
+                    if scope.lock().unwrap_or_else(|p| p.into_inner()).vars.contains_key(name) {
                         return Ok(Value::Bool(false));
                     }
-                    current = scope.borrow().parent.clone();
+                    current = scope.lock().unwrap_or_else(|p| p.into_inner()).parent.clone();
                 }
                 if self.global_has(name) {
-                    self.heap[self.global_obj.0].borrow_mut().props.remove(name);
+                    self.heap[self.global_obj.0].lock().unwrap_or_else(|p| p.into_inner()).props.remove(name);
                 }
                 Ok(Value::Bool(true))
             }
@@ -3453,7 +3478,7 @@ impl Runtime {
         op: UnaryOp,
         expr: &Expr,
         value: Value,
-        env: &Rc<RefCell<Env>>,
+        env: &Arc<Mutex<Env>>,
     ) -> Result<Value, Signal> {
         match op {
             UnaryOp::Neg => Ok(Value::Num(-to_number(&value))),
@@ -3485,7 +3510,7 @@ impl Runtime {
     }
 
     fn global_has(&self, name: &str) -> bool {
-        let object = self.heap[self.global_obj.0].borrow();
+        let object = self.heap[self.global_obj.0].lock().unwrap_or_else(|p| p.into_inner());
         object.props.contains_key(name)
     }
 
@@ -3528,14 +3553,14 @@ impl Runtime {
                         let proto = self.read_member(Value::Obj(ctor), "prototype")?;
                         match proto {
                             Value::Obj(proto_id) => {
-                                let mut current = self.heap[obj.0].borrow().prototype;
+                                let mut current = self.heap[obj.0].lock().unwrap_or_else(|p| p.into_inner()).prototype;
                                 let mut hit = false;
                                 while let Some(id) = current {
                                     if id == proto_id {
                                         hit = true;
                                         break;
                                     }
-                                    current = self.heap[id.0].borrow().prototype;
+                                    current = self.heap[id.0].lock().unwrap_or_else(|p| p.into_inner()).prototype;
                                 }
                                 hit
                             }
@@ -3552,7 +3577,7 @@ impl Runtime {
     fn eval_args(
         &mut self,
         args: &[Expr],
-        env: &Rc<RefCell<Env>>,
+        env: &Arc<Mutex<Env>>,
     ) -> Result<Vec<Value>, Signal> {
         let mut values = Vec::with_capacity(args.len());
         for arg in args {
@@ -3572,7 +3597,7 @@ impl Runtime {
         callee: &Expr,
         args: &[Expr],
         is_new: bool,
-        env: &Rc<RefCell<Env>>,
+        env: &Arc<Mutex<Env>>,
     ) -> Result<Value, Signal> {
         if let Expr::Member { object, prop } = callee {
             if matches!(**object, Expr::Super) {
@@ -3678,7 +3703,7 @@ impl Runtime {
             }
         };
         let extracted = {
-            let object = self.heap[id.0].borrow();
+            let object = self.heap[id.0].lock().unwrap_or_else(|p| p.into_inner());
             match &object.kind {
                 ObjKind::Function { f, name } => Some((f.clone(), name.clone())),
                 _ => None,
@@ -3705,7 +3730,7 @@ impl Runtime {
                 if !user.arrow {
                     let arguments = Value::Obj(self.alloc(ObjKind::Array(args.to_vec())));
                     call_env
-                        .borrow_mut()
+                        .lock().unwrap_or_else(|p| p.into_inner())
                         .vars
                         .insert("arguments".to_string(), arguments);
                 }
@@ -3714,7 +3739,7 @@ impl Runtime {
                     let object = self.alloc(ObjKind::Object);
                     let proto = self.get_prop(id, "prototype");
                     if let Value::Obj(pid) = proto {
-                        self.heap[object.0].borrow_mut().prototype = Some(pid);
+                        self.heap[object.0].lock().unwrap_or_else(|p| p.into_inner()).prototype = Some(pid);
                     }
                     Value::Obj(object)
                 } else if matches!(this, Value::Undefined | Value::Null) {
@@ -3726,7 +3751,7 @@ impl Runtime {
                 // Arrows keep the defining environment's `this` binding.
                 if !user.arrow {
                     call_env
-                        .borrow_mut()
+                        .lock().unwrap_or_else(|p| p.into_inner())
                         .vars
                         .insert("this".to_string(), this_value.clone());
                 }
@@ -3774,7 +3799,7 @@ impl Runtime {
                     .first()
                     .map(to_string_value)
                     .unwrap_or_else(|| ",".to_string());
-                let object = self.heap[id.0].borrow();
+                let object = self.heap[id.0].lock().unwrap_or_else(|p| p.into_inner());
                 if let ObjKind::Array(elements) = &object.kind {
                     let parts: Vec<String> = elements.iter().map(to_string_value).collect();
                     Ok(Value::Str(parts.join(&separator)))
@@ -3783,7 +3808,7 @@ impl Runtime {
                 }
             }
             "push" => {
-                let mut object = self.heap[id.0].borrow_mut();
+                let mut object = self.heap[id.0].lock().unwrap_or_else(|p| p.into_inner());
                 if let ObjKind::Array(elements) = &mut object.kind {
                     elements.extend_from_slice(args);
                     Ok(Value::Num(elements.len() as f64))
@@ -3792,7 +3817,7 @@ impl Runtime {
                 }
             }
             "pop" => {
-                let mut object = self.heap[id.0].borrow_mut();
+                let mut object = self.heap[id.0].lock().unwrap_or_else(|p| p.into_inner());
                 if let ObjKind::Array(elements) = &mut object.kind {
                     Ok(elements.pop().unwrap_or(Value::Undefined))
                 } else {
@@ -3802,7 +3827,7 @@ impl Runtime {
             "indexOf" => {
                 let search = args.first().cloned().unwrap_or(Value::Undefined);
                 let elements = {
-                    let object = self.heap[id.0].borrow();
+                    let object = self.heap[id.0].lock().unwrap_or_else(|p| p.into_inner());
                     match &object.kind {
                         ObjKind::Array(elements) => elements.clone(),
                         _ => return Err(Signal::fatal("indexOf on non-array")),
@@ -3813,7 +3838,7 @@ impl Runtime {
             }
             "map" | "filter" | "forEach" => {
                 let elements = {
-                    let object = self.heap[id.0].borrow();
+                    let object = self.heap[id.0].lock().unwrap_or_else(|p| p.into_inner());
                     match &object.kind {
                         ObjKind::Array(elements) => elements.clone(),
                         _ => return Err(Signal::fatal("array method on non-array")),
@@ -3845,7 +3870,7 @@ impl Runtime {
             }
             "slice" => {
                 let elements = {
-                    let object = self.heap[id.0].borrow();
+                    let object = self.heap[id.0].lock().unwrap_or_else(|p| p.into_inner());
                     match &object.kind {
                         ObjKind::Array(elements) => elements.clone(),
                         _ => return Err(Signal::fatal("slice on non-array")),
@@ -3876,7 +3901,7 @@ impl Runtime {
             }
             "splice" => {
                 let removed = {
-                    let mut object = self.heap[id.0].borrow_mut();
+                    let mut object = self.heap[id.0].lock().unwrap_or_else(|p| p.into_inner());
                     if let ObjKind::Array(elements) = &mut object.kind {
                         let len = elements.len() as isize;
                         let start = args.first().map(to_number).unwrap_or(0.0) as isize;
@@ -3907,7 +3932,7 @@ impl Runtime {
                 Ok(Value::Obj(removed_id))
             }
             "shift" => {
-                let mut object = self.heap[id.0].borrow_mut();
+                let mut object = self.heap[id.0].lock().unwrap_or_else(|p| p.into_inner());
                 if let ObjKind::Array(elements) = &mut object.kind {
                     if elements.is_empty() {
                         Ok(Value::Undefined)
@@ -3919,7 +3944,7 @@ impl Runtime {
                 }
             }
             "unshift" => {
-                let mut object = self.heap[id.0].borrow_mut();
+                let mut object = self.heap[id.0].lock().unwrap_or_else(|p| p.into_inner());
                 if let ObjKind::Array(elements) = &mut object.kind {
                     for (offset, item) in args.iter().cloned().enumerate() {
                         elements.insert(offset, item);
@@ -3931,7 +3956,7 @@ impl Runtime {
             }
             "sort" => {
                 let elements = {
-                    let object = self.heap[id.0].borrow();
+                    let object = self.heap[id.0].lock().unwrap_or_else(|p| p.into_inner());
                     match &object.kind {
                         ObjKind::Array(elements) => elements.clone(),
                         _ => return Err(Signal::fatal("sort on non-array")),
@@ -3964,14 +3989,14 @@ impl Runtime {
                     sorted.sort_by(|a, b| to_string_value(a).cmp(&to_string_value(b)));
                     sorted
                 };
-                if let ObjKind::Array(elements) = &mut self.heap[id.0].borrow_mut().kind {
+                if let ObjKind::Array(elements) = &mut self.heap[id.0].lock().unwrap_or_else(|p| p.into_inner()).kind {
                     *elements = sorted;
                 }
                 Ok(Value::Obj(id))
             }
             "reduce" => {
                 let elements = {
-                    let object = self.heap[id.0].borrow();
+                    let object = self.heap[id.0].lock().unwrap_or_else(|p| p.into_inner());
                     match &object.kind {
                         ObjKind::Array(elements) => elements.clone(),
                         _ => return Err(Signal::fatal("reduce on non-array")),
@@ -4012,7 +4037,7 @@ impl Runtime {
             }
             "every" | "some" | "find" | "findIndex" => {
                 let elements = {
-                    let object = self.heap[id.0].borrow();
+                    let object = self.heap[id.0].lock().unwrap_or_else(|p| p.into_inner());
                     match &object.kind {
                         ObjKind::Array(elements) => elements.clone(),
                         _ => return Err(Signal::fatal("array search on non-array")),
@@ -4059,7 +4084,7 @@ impl Runtime {
             }
             "includes" => {
                 let elements = {
-                    let object = self.heap[id.0].borrow();
+                    let object = self.heap[id.0].lock().unwrap_or_else(|p| p.into_inner());
                     match &object.kind {
                         ObjKind::Array(elements) => elements.clone(),
                         _ => return Err(Signal::fatal("includes on non-array")),
@@ -4074,7 +4099,7 @@ impl Runtime {
             }
             "concat" => {
                 let mut out = {
-                    let object = self.heap[id.0].borrow();
+                    let object = self.heap[id.0].lock().unwrap_or_else(|p| p.into_inner());
                     match &object.kind {
                         ObjKind::Array(elements) => elements.clone(),
                         _ => return Err(Signal::fatal("concat on non-array")),
@@ -4082,7 +4107,7 @@ impl Runtime {
                 };
                 for item in args {
                     let extra = if let Value::Obj(oid) = item {
-                        let object = self.heap[oid.0].borrow();
+                        let object = self.heap[oid.0].lock().unwrap_or_else(|p| p.into_inner());
                         match &object.kind {
                             ObjKind::Array(items) => Some(items.clone()),
                             _ => None,
@@ -4099,7 +4124,7 @@ impl Runtime {
                 Ok(Value::Obj(new_id))
             }
             "reverse" => {
-                if let ObjKind::Array(elements) = &mut self.heap[id.0].borrow_mut().kind {
+                if let ObjKind::Array(elements) = &mut self.heap[id.0].lock().unwrap_or_else(|p| p.into_inner()).kind {
                     elements.reverse();
                 }
                 Ok(Value::Obj(id))
@@ -4349,7 +4374,7 @@ impl Runtime {
         args: &[Value],
     ) -> Result<Value, Signal> {
         let snapshot = {
-            let object = self.heap[id.0].borrow();
+            let object = self.heap[id.0].lock().unwrap_or_else(|p| p.into_inner());
             match &object.kind {
                 ObjKind::TypedArray { kind, buffer, byte_offset, length } => {
                     Some((*kind, *buffer, *byte_offset, *length))
@@ -4399,7 +4424,7 @@ impl Runtime {
                 let mut bytes = vec![0u8; count * size];
                 for index in 0..count {
                     let source_start = byte_offset + (begin + index) * size;
-                    let src = self.heap[buffer.0].borrow();
+                    let src = self.heap[buffer.0].lock().unwrap_or_else(|p| p.into_inner());
                     if let ObjKind::ArrayBuffer(source) = &src.kind {
                         if let Some(slice) = source.get(source_start..source_start + size) {
                             bytes[index * size..(index + 1) * size].copy_from_slice(slice);
@@ -4456,7 +4481,7 @@ impl Runtime {
         args: &[Value],
     ) -> Result<Value, Signal> {
         let snapshot = {
-            let object = self.heap[id.0].borrow();
+            let object = self.heap[id.0].lock().unwrap_or_else(|p| p.into_inner());
             match &object.kind {
                 ObjKind::DataView { buffer, byte_offset, byte_length } => {
                     Some((*buffer, *byte_offset, *byte_length))
@@ -4504,7 +4529,7 @@ impl Runtime {
         let start = byte_offset + index;
         if writing {
             let number = value_arg.map(to_number).unwrap_or(0.0);
-            let mut object = self.heap[buffer.0].borrow_mut();
+            let mut object = self.heap[buffer.0].lock().unwrap_or_else(|p| p.into_inner());
             if let ObjKind::ArrayBuffer(bytes) = &mut object.kind {
                 let end = start + size;
                 if end <= bytes.len() {
@@ -4531,7 +4556,7 @@ impl Runtime {
             }
             return Ok(Value::Undefined);
         }
-        let object = self.heap[buffer.0].borrow();
+        let object = self.heap[buffer.0].lock().unwrap_or_else(|p| p.into_inner());
         let bytes = match &object.kind {
             ObjKind::ArrayBuffer(bytes) => bytes,
             _ => return Ok(Value::Undefined),
@@ -4617,11 +4642,11 @@ impl Runtime {
     }
 
     fn mark_handled(&mut self, id: ObjId) {
-        self.heap[id.0].borrow_mut().promise_handled = true;
+        self.heap[id.0].lock().unwrap_or_else(|p| p.into_inner()).promise_handled = true;
     }
 
     fn promise_state(&self, id: ObjId) -> Option<PromiseState> {
-        let object = self.heap[id.0].borrow();
+        let object = self.heap[id.0].lock().unwrap_or_else(|p| p.into_inner());
         match &object.kind {
             ObjKind::Promise(state) => Some(state.clone()),
             _ => None,
@@ -4630,7 +4655,7 @@ impl Runtime {
 
     fn is_promise(&self, value: &Value) -> Option<ObjId> {
         if let Value::Obj(id) = value {
-            if matches!(&self.heap[id.0].borrow().kind, ObjKind::Promise(_)) {
+            if matches!(&self.heap[id.0].lock().unwrap_or_else(|p| p.into_inner()).kind, ObjKind::Promise(_)) {
                 return Some(*id);
             }
         }
@@ -4639,7 +4664,7 @@ impl Runtime {
 
     fn settle_promise(&mut self, id: ObjId, fulfilled: bool, value: Value) {
         let reactions = {
-            let mut object = self.heap[id.0].borrow_mut();
+            let mut object = self.heap[id.0].lock().unwrap_or_else(|p| p.into_inner());
             match &mut object.kind {
                 ObjKind::Promise(state) => match state {
                     PromiseState::Pending { reactions } => {
@@ -4695,7 +4720,7 @@ impl Runtime {
                 self.schedule_reaction(false, value, reaction);
             }
             Some(PromiseState::Pending { .. }) => {
-                let mut object = self.heap[id.0].borrow_mut();
+                let mut object = self.heap[id.0].lock().unwrap_or_else(|p| p.into_inner());
                 if let ObjKind::Promise(PromiseState::Pending { reactions }) = &mut object.kind {
                     reactions.push(reaction);
                 }
@@ -4726,10 +4751,10 @@ impl Runtime {
 
     fn native_closure<F>(&mut self, name: &str, f: F) -> Value
     where
-        F: Fn(&mut Runtime, &[Value], Value, bool) -> Result<Value, Signal> + 'static,
+        F: Fn(&mut Runtime, &[Value], Value, bool) -> Result<Value, Signal> + Send + Sync + 'static,
     {
         let id = self.alloc(ObjKind::Function {
-            f: Func::Native(Rc::new(f)),
+            f: Func::Native(Arc::new(f)),
             name: Some(name.to_string()),
         });
         Value::Obj(id)
@@ -4769,14 +4794,14 @@ impl Runtime {
 
     fn all_fulfill_handler(
         &mut self,
-        state: Rc<RefCell<AllState>>,
+        state: Arc<Mutex<AllState>>,
         index: usize,
         resolve: Value,
     ) -> Value {
         self.native_closure("allFulfilled", move |rt, args, _this, _new| {
             let value = args.first().cloned().unwrap_or(Value::Undefined);
             let finished = {
-                let mut current = state.borrow_mut();
+                let mut current = state.lock().unwrap_or_else(|p| p.into_inner());
                 if current.done {
                     return Ok(Value::Undefined);
                 }
@@ -4804,7 +4829,7 @@ impl Runtime {
 
     fn all_settle_handler(
         &mut self,
-        state: Rc<RefCell<AllState>>,
+        state: Arc<Mutex<AllState>>,
         index: usize,
         fulfilled: bool,
         resolve: Value,
@@ -4823,7 +4848,7 @@ impl Runtime {
                 rt.set_prop(entry, "reason", value);
             }
             let finished = {
-                let mut current = state.borrow_mut();
+                let mut current = state.lock().unwrap_or_else(|p| p.into_inner());
                 if current.done {
                     return Ok(Value::Undefined);
                 }
@@ -4852,7 +4877,7 @@ impl Runtime {
         match args.first() {
             Some(Value::Obj(id)) => {
                 let existing = {
-                    let object = self.heap[id.0].borrow();
+                    let object = self.heap[id.0].lock().unwrap_or_else(|p| p.into_inner());
                     match &object.kind {
                         ObjKind::RegExp(regex) => Some(regex.clone()),
                         _ => None,
@@ -4927,7 +4952,7 @@ impl Runtime {
         let mut found: Vec<(usize, usize, Vec<Option<String>>)> = Vec::new();
         if let Value::Obj(id) = &search {
             let regex = {
-                let object = self.heap[id.0].borrow();
+                let object = self.heap[id.0].lock().unwrap_or_else(|p| p.into_inner());
                 match &object.kind {
                     ObjKind::RegExp(regex) => Some(regex.clone()),
                     _ => None,
@@ -5032,7 +5057,7 @@ impl Runtime {
         args: &[Value],
     ) -> Result<Value, Signal> {
         let regex = {
-            let object = self.heap[id.0].borrow();
+            let object = self.heap[id.0].lock().unwrap_or_else(|p| p.into_inner());
             match &object.kind {
                 ObjKind::RegExp(regex) => Some(regex.clone()),
                 _ => None,
@@ -5081,7 +5106,7 @@ impl Runtime {
             "set" => {
                 let k = args.first().cloned().unwrap_or(Value::Undefined);
                 let v = args.get(1).cloned().unwrap_or(Value::Undefined);
-                let mut object = self.heap[id.0].borrow_mut();
+                let mut object = self.heap[id.0].lock().unwrap_or_else(|p| p.into_inner());
                 if let ObjKind::Map(entries) = &mut object.kind {
                     if let Some(slot) = entries.iter_mut().find(|(ek, _)| strict_eq(ek, &k)) {
                         slot.1 = v;
@@ -5093,7 +5118,7 @@ impl Runtime {
             }
             "get" => {
                 let k = args.first().cloned().unwrap_or(Value::Undefined);
-                let object = self.heap[id.0].borrow();
+                let object = self.heap[id.0].lock().unwrap_or_else(|p| p.into_inner());
                 let found = match &object.kind {
                     ObjKind::Map(entries) => entries
                         .iter()
@@ -5105,7 +5130,7 @@ impl Runtime {
             }
             "has" => {
                 let k = args.first().cloned().unwrap_or(Value::Undefined);
-                let object = self.heap[id.0].borrow();
+                let object = self.heap[id.0].lock().unwrap_or_else(|p| p.into_inner());
                 let found = match &object.kind {
                     ObjKind::Map(entries) => entries.iter().any(|(ek, _)| strict_eq(ek, &k)),
                     _ => false,
@@ -5114,7 +5139,7 @@ impl Runtime {
             }
             "delete" => {
                 let k = args.first().cloned().unwrap_or(Value::Undefined);
-                let mut object = self.heap[id.0].borrow_mut();
+                let mut object = self.heap[id.0].lock().unwrap_or_else(|p| p.into_inner());
                 let found = if let ObjKind::Map(entries) = &mut object.kind {
                     if let Some(pos) = entries.iter().position(|(ek, _)| strict_eq(ek, &k)) {
                         entries.remove(pos);
@@ -5128,7 +5153,7 @@ impl Runtime {
                 Ok(Value::Bool(found))
             }
             "clear" => {
-                let mut object = self.heap[id.0].borrow_mut();
+                let mut object = self.heap[id.0].lock().unwrap_or_else(|p| p.into_inner());
                 if let ObjKind::Map(entries) = &mut object.kind {
                     entries.clear();
                 }
@@ -5136,7 +5161,7 @@ impl Runtime {
             }
             "keys" | "values" => {
                 let values: Vec<Value> = {
-                    let object = self.heap[id.0].borrow();
+                    let object = self.heap[id.0].lock().unwrap_or_else(|p| p.into_inner());
                     match &object.kind {
                         ObjKind::Map(entries) => {
                             if key == "keys" {
@@ -5153,7 +5178,7 @@ impl Runtime {
             }
             "entries" => {
                 let pairs: Vec<(Value, Value)> = {
-                    let object = self.heap[id.0].borrow();
+                    let object = self.heap[id.0].lock().unwrap_or_else(|p| p.into_inner());
                     match &object.kind {
                         ObjKind::Map(entries) => entries.clone(),
                         _ => Vec::new(),
@@ -5169,7 +5194,7 @@ impl Runtime {
             }
             "forEach" => {
                 let pairs: Vec<(Value, Value)> = {
-                    let object = self.heap[id.0].borrow();
+                    let object = self.heap[id.0].lock().unwrap_or_else(|p| p.into_inner());
                     match &object.kind {
                         ObjKind::Map(entries) => entries.clone(),
                         _ => Vec::new(),
@@ -5203,7 +5228,7 @@ impl Runtime {
         match key {
             "add" => {
                 let value = args.first().cloned().unwrap_or(Value::Undefined);
-                let mut object = self.heap[id.0].borrow_mut();
+                let mut object = self.heap[id.0].lock().unwrap_or_else(|p| p.into_inner());
                 if let ObjKind::Set(items) = &mut object.kind {
                     if !items.iter().any(|item| strict_eq(item, &value)) {
                         items.push(value);
@@ -5213,7 +5238,7 @@ impl Runtime {
             }
             "has" => {
                 let value = args.first().cloned().unwrap_or(Value::Undefined);
-                let object = self.heap[id.0].borrow();
+                let object = self.heap[id.0].lock().unwrap_or_else(|p| p.into_inner());
                 let found = match &object.kind {
                     ObjKind::Set(items) => items.iter().any(|item| strict_eq(item, &value)),
                     _ => false,
@@ -5222,7 +5247,7 @@ impl Runtime {
             }
             "delete" => {
                 let value = args.first().cloned().unwrap_or(Value::Undefined);
-                let mut object = self.heap[id.0].borrow_mut();
+                let mut object = self.heap[id.0].lock().unwrap_or_else(|p| p.into_inner());
                 let removed = if let ObjKind::Set(items) = &mut object.kind {
                     if let Some(pos) = items.iter().position(|item| strict_eq(item, &value)) {
                         items.remove(pos);
@@ -5236,7 +5261,7 @@ impl Runtime {
                 Ok(Value::Bool(removed))
             }
             "clear" => {
-                let mut object = self.heap[id.0].borrow_mut();
+                let mut object = self.heap[id.0].lock().unwrap_or_else(|p| p.into_inner());
                 if let ObjKind::Set(items) = &mut object.kind {
                     items.clear();
                 }
@@ -5244,7 +5269,7 @@ impl Runtime {
             }
             "values" | "keys" => {
                 let items: Vec<Value> = {
-                    let object = self.heap[id.0].borrow();
+                    let object = self.heap[id.0].lock().unwrap_or_else(|p| p.into_inner());
                     match &object.kind {
                         ObjKind::Set(items) => items.clone(),
                         _ => Vec::new(),
@@ -5255,7 +5280,7 @@ impl Runtime {
             }
             "forEach" => {
                 let items: Vec<Value> = {
-                    let object = self.heap[id.0].borrow();
+                    let object = self.heap[id.0].lock().unwrap_or_else(|p| p.into_inner());
                     match &object.kind {
                         ObjKind::Set(items) => items.clone(),
                         _ => Vec::new(),
@@ -5301,7 +5326,7 @@ impl Runtime {
         match key {
             "set" => {
                 let value = args.get(1).cloned().unwrap_or(Value::Undefined);
-                let mut object = self.heap[id.0].borrow_mut();
+                let mut object = self.heap[id.0].lock().unwrap_or_else(|p| p.into_inner());
                 if let ObjKind::WeakMap(entries) = &mut object.kind {
                     if let Some(slot) = entries.iter_mut().find(|(ek, _)| *ek == key_id) {
                         slot.1 = value;
@@ -5312,7 +5337,7 @@ impl Runtime {
                 Ok(Value::Obj(id))
             }
             "get" => {
-                let object = self.heap[id.0].borrow();
+                let object = self.heap[id.0].lock().unwrap_or_else(|p| p.into_inner());
                 let found = match &object.kind {
                     ObjKind::WeakMap(entries) => entries
                         .iter()
@@ -5323,7 +5348,7 @@ impl Runtime {
                 Ok(found.unwrap_or(Value::Undefined))
             }
             "has" => {
-                let object = self.heap[id.0].borrow();
+                let object = self.heap[id.0].lock().unwrap_or_else(|p| p.into_inner());
                 let found = match &object.kind {
                     ObjKind::WeakMap(entries) => entries.iter().any(|(ek, _)| *ek == key_id),
                     _ => false,
@@ -5331,7 +5356,7 @@ impl Runtime {
                 Ok(Value::Bool(found))
             }
             "delete" => {
-                let mut object = self.heap[id.0].borrow_mut();
+                let mut object = self.heap[id.0].lock().unwrap_or_else(|p| p.into_inner());
                 let removed = if let ObjKind::WeakMap(entries) = &mut object.kind {
                     if let Some(pos) = entries.iter().position(|(ek, _)| *ek == key_id) {
                         entries.remove(pos);
@@ -5371,7 +5396,7 @@ impl Runtime {
         };
         match key {
             "add" => {
-                let mut object = self.heap[id.0].borrow_mut();
+                let mut object = self.heap[id.0].lock().unwrap_or_else(|p| p.into_inner());
                 if let ObjKind::WeakSet(items) = &mut object.kind {
                     if !items.iter().any(|item| *item == key_id) {
                         items.push(key_id);
@@ -5380,7 +5405,7 @@ impl Runtime {
                 Ok(Value::Obj(id))
             }
             "has" => {
-                let object = self.heap[id.0].borrow();
+                let object = self.heap[id.0].lock().unwrap_or_else(|p| p.into_inner());
                 let found = match &object.kind {
                     ObjKind::WeakSet(items) => items.iter().any(|item| *item == key_id),
                     _ => false,
@@ -5388,7 +5413,7 @@ impl Runtime {
                 Ok(Value::Bool(found))
             }
             "delete" => {
-                let mut object = self.heap[id.0].borrow_mut();
+                let mut object = self.heap[id.0].lock().unwrap_or_else(|p| p.into_inner());
                 let removed = if let ObjKind::WeakSet(items) = &mut object.kind {
                     if let Some(pos) = items.iter().position(|item| *item == key_id) {
                         items.remove(pos);
@@ -5427,7 +5452,7 @@ fn typed_or_array_values(rt: &mut Runtime, value: &Value) -> Vec<Value> {
     }
     if let Value::Obj(id) = value {
         let snapshot = {
-            let object = rt.heap[id.0].borrow();
+            let object = rt.heap[id.0].lock().unwrap_or_else(|p| p.into_inner());
             match &object.kind {
                 ObjKind::TypedArray { kind, buffer, byte_offset, length } => {
                     (Some((*kind, *buffer, *byte_offset, *length)), None, None)
@@ -5502,7 +5527,7 @@ fn typed_array_constructor(
         }
         Value::Obj(id) => {
             let buffer_len = {
-                let object = rt.heap[id.0].borrow();
+                let object = rt.heap[id.0].lock().unwrap_or_else(|p| p.into_inner());
                 match &object.kind {
                     ObjKind::ArrayBuffer(bytes) => Some(bytes.len()),
                     _ => None,
@@ -5580,7 +5605,7 @@ fn data_view_constructor(
         ));
     };
     let buffer_len = {
-        let object = rt.heap[buffer.0].borrow();
+        let object = rt.heap[buffer.0].lock().unwrap_or_else(|p| p.into_inner());
         match &object.kind {
             ObjKind::ArrayBuffer(bytes) => Some(bytes.len()),
             _ => None,
@@ -5639,7 +5664,7 @@ fn regexp_constructor(
     _new: bool,
 ) -> Result<Value, Signal> {
     if let Some(Value::Obj(id)) = args.first() {
-        let existing = match &rt.heap[id.0].borrow().kind {
+        let existing = match &rt.heap[id.0].lock().unwrap_or_else(|p| p.into_inner()).kind {
             ObjKind::RegExp(regex) => Some(regex.clone()),
             _ => None,
         };
@@ -5673,7 +5698,7 @@ fn map_constructor(
             for entry in entries {
                 if let Some(pair) = array_like_elements(rt, &entry) {
                     if pair.len() >= 2 {
-                        let mut object = rt.heap[id.0].borrow_mut();
+                        let mut object = rt.heap[id.0].lock().unwrap_or_else(|p| p.into_inner());
                         if let ObjKind::Map(map) = &mut object.kind {
                             if let Some(slot) =
                                 map.iter_mut().find(|(ek, _)| strict_eq(ek, &pair[0]))
@@ -5700,7 +5725,7 @@ fn set_constructor(
     let id = rt.alloc(ObjKind::Set(Vec::new()));
     if let Some(iterable) = args.first() {
         if let Some(items) = array_like_elements(rt, iterable) {
-            let mut object = rt.heap[id.0].borrow_mut();
+            let mut object = rt.heap[id.0].lock().unwrap_or_else(|p| p.into_inner());
             if let ObjKind::Set(set) = &mut object.kind {
                 for item in items {
                     if !set.iter().any(|existing| strict_eq(existing, &item)) {
@@ -5730,7 +5755,7 @@ fn weakmap_constructor(
                                 rt.error_value("TypeError", "WeakMap keys must be objects"),
                             ));
                         };
-                        let mut object = rt.heap[id.0].borrow_mut();
+                        let mut object = rt.heap[id.0].lock().unwrap_or_else(|p| p.into_inner());
                         if let ObjKind::WeakMap(map) = &mut object.kind {
                             if let Some(slot) = map.iter_mut().find(|(ek, _)| *ek == key_id) {
                                 slot.1 = pair[1].clone();
@@ -5764,7 +5789,7 @@ fn weakset_constructor(
                 };
                 keys.push(key_id);
             }
-            let mut object = rt.heap[id.0].borrow_mut();
+            let mut object = rt.heap[id.0].lock().unwrap_or_else(|p| p.into_inner());
             if let ObjKind::WeakSet(set) = &mut object.kind {
                 for key_id in keys {
                     if !set.iter().any(|existing| *existing == key_id) {
@@ -6356,7 +6381,7 @@ fn array_is_array(
     _new: bool,
 ) -> Result<Value, Signal> {
     let yes = match args.first() {
-        Some(Value::Obj(id)) => matches!(rt.heap[id.0].borrow().kind, ObjKind::Array(_)),
+        Some(Value::Obj(id)) => matches!(rt.heap[id.0].lock().unwrap_or_else(|p| p.into_inner()).kind, ObjKind::Array(_)),
         _ => false,
     };
     Ok(Value::Bool(yes))
@@ -6557,7 +6582,7 @@ fn array_like_elements(rt: &Runtime, value: &Value) -> Option<Vec<Value>> {
     let Value::Obj(id) = value else {
         return None;
     };
-    let object = rt.heap[id.0].borrow();
+    let object = rt.heap[id.0].lock().unwrap_or_else(|p| p.into_inner());
     match &object.kind {
         ObjKind::Array(elements) => Some(elements.clone()),
         _ => {
@@ -6619,7 +6644,7 @@ fn flatten_into(rt: &Runtime, elements: &[Value], depth: usize, out: &mut Vec<Va
         if depth > 0 {
             if let Value::Obj(id) = item {
                 let nested = {
-                    let object = rt.heap[id.0].borrow();
+                    let object = rt.heap[id.0].lock().unwrap_or_else(|p| p.into_inner());
                     match &object.kind {
                         ObjKind::Array(items) => Some(items.clone()),
                         _ => None,
@@ -6680,7 +6705,7 @@ fn array_proto_flat_map(
         )?;
         if let Value::Obj(id) = result {
             let nested = {
-                let object = rt.heap[id.0].borrow();
+                let object = rt.heap[id.0].lock().unwrap_or_else(|p| p.into_inner());
                 match &object.kind {
                     ObjKind::Array(items) => Some(items.clone()),
                     _ => None,
@@ -6952,7 +6977,7 @@ fn array_proto_push(
     _new: bool,
 ) -> Result<Value, Signal> {
     if let Value::Obj(id) = this {
-        let mut object = rt.heap[id.0].borrow_mut();
+        let mut object = rt.heap[id.0].lock().unwrap_or_else(|p| p.into_inner());
         if let ObjKind::Array(elements) = &mut object.kind {
             elements.extend_from_slice(args);
             return Ok(Value::Num(elements.len() as f64));
@@ -7129,7 +7154,7 @@ fn promise_iterable_elements(rt: &mut Runtime, value: &Value) -> Vec<Value> {
             Map(Vec<(Value, Value)>),
         }
         let extracted = {
-            let object = rt.heap[id.0].borrow();
+            let object = rt.heap[id.0].lock().unwrap_or_else(|p| p.into_inner());
             match &object.kind {
                 ObjKind::Set(items) => Some(Extracted::Set(items.clone())),
                 ObjKind::Map(entries) => Some(Extracted::Map(entries.clone())),
@@ -7168,7 +7193,7 @@ fn promise_all(
     let resolve_fn = rt.concrete_resolve(result, true);
     let reject_fn = rt.concrete_resolve(result, false);
     let count = items.len();
-    let state = Rc::new(RefCell::new(AllState {
+    let state = Arc::new(Mutex::new(AllState {
         remaining: count,
         results: vec![Value::Undefined; count],
         done: false,
@@ -7179,7 +7204,7 @@ fn promise_all(
             let state_err = state.clone();
             let reject = reject_fn.clone();
             let on_err = rt.native_closure("allRejected", move |rt, args, _this, _new| {
-                let mut current = state_err.borrow_mut();
+                let mut current = state_err.lock().unwrap_or_else(|p| p.into_inner());
                 if current.done {
                     return Ok(Value::Undefined);
                 }
@@ -7198,7 +7223,7 @@ fn promise_all(
                 },
             );
         } else {
-            let mut current = state.borrow_mut();
+            let mut current = state.lock().unwrap_or_else(|p| p.into_inner());
             if !current.done {
                 current.results[index] = item;
                 current.remaining = current.remaining.saturating_sub(1);
@@ -7206,7 +7231,7 @@ fn promise_all(
         }
     }
     let finished = {
-        let mut current = state.borrow_mut();
+        let mut current = state.lock().unwrap_or_else(|p| p.into_inner());
         if current.remaining == 0 && !current.done {
             current.done = true;
             Some(std::mem::take(&mut current.results))
@@ -7267,7 +7292,7 @@ fn promise_all_settled(
     }
     let resolve_fn = rt.concrete_resolve(result, true);
     let count = items.len();
-    let state = Rc::new(RefCell::new(AllState {
+    let state = Arc::new(Mutex::new(AllState {
         remaining: count,
         results: vec![Value::Undefined; count],
         done: false,
@@ -7288,7 +7313,7 @@ fn promise_all_settled(
             let entry = rt.alloc(ObjKind::Object);
             rt.set_prop(entry, "status", Value::Str("fulfilled".to_string()));
             rt.set_prop(entry, "value", item);
-            let mut current = state.borrow_mut();
+            let mut current = state.lock().unwrap_or_else(|p| p.into_inner());
             if !current.done {
                 current.results[index] = Value::Obj(entry);
                 current.remaining = current.remaining.saturating_sub(1);
@@ -7296,7 +7321,7 @@ fn promise_all_settled(
         }
     }
     let finished = {
-        let mut current = state.borrow_mut();
+        let mut current = state.lock().unwrap_or_else(|p| p.into_inner());
         if current.remaining == 0 && !current.done {
             current.done = true;
             Some(std::mem::take(&mut current.results))
@@ -7363,14 +7388,14 @@ fn object_is_prototype_of(
         _ => return Ok(Value::Bool(false)),
     };
     let mut current = match args.first() {
-        Some(Value::Obj(id)) => rt.heap[id.0].borrow().prototype,
+        Some(Value::Obj(id)) => rt.heap[id.0].lock().unwrap_or_else(|p| p.into_inner()).prototype,
         _ => None,
     };
     while let Some(id) = current {
         if id == proto {
             return Ok(Value::Bool(true));
         }
-        current = rt.heap[id.0].borrow().prototype;
+        current = rt.heap[id.0].lock().unwrap_or_else(|p| p.into_inner()).prototype;
     }
     Ok(Value::Bool(false))
 }
@@ -7386,7 +7411,7 @@ fn object_property_is_enumerable(
         return Ok(Value::Bool(false));
     };
     let enumerable = {
-        let object = rt.heap[id.0].borrow();
+        let object = rt.heap[id.0].lock().unwrap_or_else(|p| p.into_inner());
         if object.props.contains_key(&key) || object.accessors.contains_key(&key) {
             true
         } else if let ObjKind::Array(elements) = &object.kind {
@@ -7414,7 +7439,7 @@ fn object_proto_to_string(
         Value::BigInt(_) => "BigInt",
         Value::Symbol(_, _) => "Symbol",
         Value::Str(_) => "String",
-        Value::Obj(id) => match rt.heap[id.0].borrow().kind {
+        Value::Obj(id) => match rt.heap[id.0].lock().unwrap_or_else(|p| p.into_inner()).kind {
             ObjKind::Array(_) => "Array",
             ObjKind::Function { .. } => "Function",
             ObjKind::Error => "Error",
@@ -7497,7 +7522,7 @@ fn object_from_entries(
     let target = rt.alloc(ObjKind::Object);
     if let Some(iterable) = args.first() {
         let items = match iterable {
-            Value::Obj(id) => match &rt.heap[id.0].borrow().kind {
+            Value::Obj(id) => match &rt.heap[id.0].lock().unwrap_or_else(|p| p.into_inner()).kind {
                 ObjKind::Array(elements) => elements.clone(),
                 ObjKind::Set(items) => items.clone(),
                 _ => Vec::new(),
@@ -7549,7 +7574,7 @@ fn object_get_prototype_of(
     _new: bool,
 ) -> Result<Value, Signal> {
     let proto = match args.first() {
-        Some(Value::Obj(id)) => rt.heap[id.0].borrow().prototype,
+        Some(Value::Obj(id)) => rt.heap[id.0].lock().unwrap_or_else(|p| p.into_inner()).prototype,
         _ => None,
     };
     Ok(proto.map(Value::Obj).unwrap_or(Value::Null))
@@ -7576,7 +7601,7 @@ fn object_set_prototype_of(
             )))
         }
     };
-    rt.heap[id.0].borrow_mut().prototype = proto;
+    rt.heap[id.0].lock().unwrap_or_else(|p| p.into_inner()).prototype = proto;
     Ok(Value::Obj(id))
 }
 
@@ -7591,7 +7616,7 @@ fn array_from(
         Value::Str(text) => text.chars().map(|ch| Value::Str(ch.to_string())).collect(),
         Value::Obj(id) => {
             let snapshot: Option<(Vec<Value>, Vec<(Value, Value)>)> = {
-                let object = rt.heap[id.0].borrow();
+                let object = rt.heap[id.0].lock().unwrap_or_else(|p| p.into_inner());
                 match &object.kind {
                     ObjKind::Array(elements) => Some((elements.clone(), Vec::new())),
                     ObjKind::Set(items) => Some((items.clone(), Vec::new())),
@@ -7764,7 +7789,7 @@ fn date_constructor(
             }
         }
         Some(Value::Str(text)) => parse_date_string(text).unwrap_or(0),
-        Some(Value::Obj(id)) => match &rt.heap[id.0].borrow().kind {
+        Some(Value::Obj(id)) => match &rt.heap[id.0].lock().unwrap_or_else(|p| p.into_inner()).kind {
             ObjKind::Date(existing) => *existing,
             _ => 0,
         },
@@ -7836,7 +7861,7 @@ fn date_get_time(
     _new: bool,
 ) -> Result<Value, Signal> {
     if let Value::Obj(id) = this {
-        if let ObjKind::Date(ms) = &rt.heap[id.0].borrow().kind {
+        if let ObjKind::Date(ms) = &rt.heap[id.0].lock().unwrap_or_else(|p| p.into_inner()).kind {
             return Ok(Value::Num(*ms as f64));
         }
     }
@@ -7850,7 +7875,7 @@ fn date_to_iso_string(
     _new: bool,
 ) -> Result<Value, Signal> {
     if let Value::Obj(id) = this {
-        let ms = match &rt.heap[id.0].borrow().kind {
+        let ms = match &rt.heap[id.0].lock().unwrap_or_else(|p| p.into_inner()).kind {
             ObjKind::Date(ms) => Some(*ms),
             _ => None,
         };
@@ -7898,7 +7923,7 @@ fn object_define_property(
         .unwrap_or(false);
 
     if get.is_some() || set.is_some() {
-        let mut object = rt.heap[oid.0].borrow_mut();
+        let mut object = rt.heap[oid.0].lock().unwrap_or_else(|p| p.into_inner());
         object.accessors.insert(key.clone(), Accessor { get, set });
     }
     if has_value {
@@ -7920,7 +7945,7 @@ fn object_define_properties(
     };
     if let Some(Value::Obj(mid)) = args.get(1).cloned() {
         let pairs: Vec<(String, Value)> = {
-            let map = rt.heap[mid.0].borrow();
+            let map = rt.heap[mid.0].lock().unwrap_or_else(|p| p.into_inner());
             map.props.iter().map(|(k, v)| (k.clone(), v.clone())).collect()
         };
         for (key, descriptor) in pairs {
@@ -7944,14 +7969,14 @@ fn object_create(
     let proto = args.first().cloned().unwrap_or(Value::Null);
     let id = rt.alloc(ObjKind::Object);
     if let Value::Obj(pid) = proto {
-        rt.heap[id.0].borrow_mut().prototype = Some(pid);
+        rt.heap[id.0].lock().unwrap_or_else(|p| p.into_inner()).prototype = Some(pid);
     }
     Ok(Value::Obj(id))
 }
 
 fn object_key_list(rt: &Runtime, id: ObjId, names: bool) -> Vec<String> {
     let mut keys: Vec<String> = Vec::new();
-    let object = rt.heap[id.0].borrow();
+    let object = rt.heap[id.0].lock().unwrap_or_else(|p| p.into_inner());
     match &object.kind {
         ObjKind::Array(elements) => {
             for index in 0..elements.len() {
@@ -8052,7 +8077,7 @@ fn object_get_own_descriptor(
         _ => return Ok(Value::Undefined),
     };
     let (data, accessor) = {
-        let object = rt.heap[oid.0].borrow();
+        let object = rt.heap[oid.0].lock().unwrap_or_else(|p| p.into_inner());
         (
             object.props.get(&key).cloned(),
             object.accessors.get(&key).cloned(),
@@ -8089,7 +8114,7 @@ fn object_freeze(
     _new: bool,
 ) -> Result<Value, Signal> {
     if let Some(Value::Obj(id)) = args.first() {
-        let mut object = rt.heap[id.0].borrow_mut();
+        let mut object = rt.heap[id.0].lock().unwrap_or_else(|p| p.into_inner());
         object.frozen = true;
         object.sealed = true;
     }
@@ -8103,7 +8128,7 @@ fn object_is_frozen(
     _new: bool,
 ) -> Result<Value, Signal> {
     let frozen = match args.first() {
-        Some(Value::Obj(id)) => rt.heap[id.0].borrow().frozen,
+        Some(Value::Obj(id)) => rt.heap[id.0].lock().unwrap_or_else(|p| p.into_inner()).frozen,
         Some(_) => true,
         None => true,
     };
@@ -8117,7 +8142,7 @@ fn object_seal(
     _new: bool,
 ) -> Result<Value, Signal> {
     if let Some(Value::Obj(id)) = args.first() {
-        rt.heap[id.0].borrow_mut().sealed = true;
+        rt.heap[id.0].lock().unwrap_or_else(|p| p.into_inner()).sealed = true;
     }
     Ok(args.first().cloned().unwrap_or(Value::Undefined))
 }
@@ -8130,7 +8155,7 @@ fn object_is_sealed(
 ) -> Result<Value, Signal> {
     let sealed = match args.first() {
         Some(Value::Obj(id)) => {
-            let object = rt.heap[id.0].borrow();
+            let object = rt.heap[id.0].lock().unwrap_or_else(|p| p.into_inner());
             object.sealed || object.frozen
         }
         Some(_) => true,
@@ -8146,7 +8171,7 @@ fn object_prevent_extensions(
     _new: bool,
 ) -> Result<Value, Signal> {
     if let Some(Value::Obj(id)) = args.first() {
-        rt.heap[id.0].borrow_mut().sealed = true;
+        rt.heap[id.0].lock().unwrap_or_else(|p| p.into_inner()).sealed = true;
     }
     Ok(args.first().cloned().unwrap_or(Value::Undefined))
 }
@@ -8159,7 +8184,7 @@ fn object_is_extensible(
 ) -> Result<Value, Signal> {
     let extensible = match args.first() {
         Some(Value::Obj(id)) => {
-            let object = rt.heap[id.0].borrow();
+            let object = rt.heap[id.0].lock().unwrap_or_else(|p| p.into_inner());
             !object.sealed && !object.frozen
         }
         _ => false,
@@ -8273,7 +8298,7 @@ fn json_stringify(
     // Replacer (array of keys) and space (number or string) per job 00000073.
     let replacer_keys: Option<Vec<String>> = match args.get(1) {
         Some(Value::Obj(id)) => {
-            let object = rt.heap[id.0].borrow();
+            let object = rt.heap[id.0].lock().unwrap_or_else(|p| p.into_inner());
             match &object.kind {
                 ObjKind::Array(items) => Some(
                     items
@@ -8363,7 +8388,7 @@ fn json_write_with(
         }
         Value::Obj(id) => {
             let (is_array, items, pairs) = {
-                let object = rt.heap[id.0].borrow();
+                let object = rt.heap[id.0].lock().unwrap_or_else(|p| p.into_inner());
                 match &object.kind {
                     ObjKind::Array(elements) => (true, elements.clone(), Vec::new()),
                     _ => {

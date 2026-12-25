@@ -172,9 +172,18 @@ impl<T: RouteTransport + Send + 'static> RouteBridge<T> {
     /// `Page::run_scripts_for_url` deliberately omits it. See the module-level
     /// trust boundary.
     pub fn install(mut self, runtime: &mut dyn JsRuntime) -> Result<(), JsError> {
+        let main_thread = std::thread::current().id();
         runtime.define_host_function(
             ROUTE_HOST_FUNCTION,
-            Box::new(move |args| self.handle_js(args)),
+            Box::new(move |args| {
+                if std::thread::current().id() != main_thread {
+                    return Err(JsError::with_name(
+                        "SecurityError",
+                        "jawnos_route is main-thread-only; refused off the page thread",
+                    ));
+                }
+                self.handle_js(args)
+            }),
         )?;
         runtime.eval(ROUTE_SHIM_JS)?;
         runtime.drain_jobs()
@@ -487,6 +496,25 @@ mod tests {
         ])
         .unwrap_err();
         assert!(odd.message.contains("name/value pairs"));
+    }
+
+    #[test]
+    fn route_bridge_refuses_a_call_from_a_worker_thread() {
+        let mut runtime = MockRuntime::new();
+        RouteBridge::new(Recording {
+            calls: RefCell::new(Vec::new()),
+        })
+        .install(&mut runtime)
+        .unwrap();
+        let mut host = runtime.host.take().expect("host function installed");
+        let error = std::thread::spawn(move || {
+            host(&[JsValue::String("clock.timers".into())])
+        })
+        .join()
+        .unwrap()
+        .unwrap_err();
+        assert!(error.is_named("SecurityError"), "{}", error.message);
+        assert!(error.message.contains("main-thread-only"));
     }
 
     #[cfg(unix)]

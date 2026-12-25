@@ -1,0 +1,752 @@
+//! A4.9 shared-heap multithreading for `jawnjs`.
+//!
+//! One [`SharedRuntime`] holds the shared heap, environments, globals and
+//! promise jobs; every thread runs a [`ThreadContext`] over it. Heap objects
+//! and lexical environments live behind `Arc<Mutex<..>>` cells (A4.9.0), a
+//! runtime gate serializes interpreter turns, and per-object locks protect the
+//! cells under the lock-order rules documented in `docs/compositor-backed-engine.md`:
+//! a thread never holds two object locks at once, a turn observes the GC
+//! request at its next tick safepoint, and the stop-the-world pass happens at
+//! the turn boundary while other threads are parked at the gate.
+
+use std::collections::VecDeque;
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use std::sync::{Arc, Condvar, Mutex, Weak};
+use std::thread::JoinHandle;
+
+use super::*;
+
+/// Opaque handle to an environment record shared across threads (A4.9.0).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct EnvId(pub usize);
+
+/// Admission policy for a thread execution context (A4.9).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ThreadPolicy {
+    /// Concurrent callbacks and `jawnos.spawn` for a first-party page.
+    ConcurrentCallbacks,
+    /// Host boundary functions that must stay on the page turn.
+    MainThreadOnly,
+}
+
+struct ThreadTask {
+    func: Value,
+    args: Vec<Value>,
+    completion: Option<ObjId>,
+}
+
+struct TaskQueue {
+    tasks: VecDeque<ThreadTask>,
+    closing: bool,
+}
+
+pub struct ThreadControl {
+    id: u64,
+    shared: Weak<SharedInner>,
+    cancel: Arc<AtomicBool>,
+    queue: Mutex<TaskQueue>,
+    cv: Condvar,
+    done: AtomicBool,
+    last: Mutex<Option<Result<Value, String>>>,
+    joiner: Mutex<Option<JoinHandle<()>>>,
+}
+
+/// Rust-side handle for a spawned jawnjs thread (A4.9.2).
+#[derive(Clone)]
+pub struct ThreadHandle {
+    control: Arc<ThreadControl>,
+    completion: Value,
+}
+
+impl ThreadHandle {
+    pub fn id(&self) -> u64 {
+        self.control.id
+    }
+
+    /// Promise value settled when the initial callback finishes.
+    pub fn promise(&self) -> Value {
+        self.completion.clone()
+    }
+
+    pub fn is_done(&self) -> bool {
+        self.control.done.load(Ordering::SeqCst) || self.last_set()
+    }
+
+    fn last_set(&self) -> bool {
+        self.control
+            .last
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .is_some()
+    }
+
+    pub fn terminate(&self) {
+        self.control.cancel.store(true, Ordering::SeqCst);
+        let mut queue = self.control.queue.lock().unwrap_or_else(|p| p.into_inner());
+        queue.closing = true;
+        self.control.cv.notify_all();
+    }
+}
+
+struct SharedInner {
+    runtime: Mutex<Runtime>,
+    active_threads: AtomicUsize,
+    thread_cap: AtomicUsize,
+    next_thread: AtomicU64,
+    gc_requested: Arc<AtomicBool>,
+    safepoint_hits: Arc<AtomicUsize>,
+    gc_collections: AtomicU64,
+    panic_reports: Mutex<Vec<String>>,
+    idle_threads: AtomicUsize,
+    controls: Mutex<Vec<Arc<ThreadControl>>>,
+    threads_allowed: AtomicBool,
+}
+
+/// One runtime's heap, environments, globals and jobs shared by every thread
+/// (A4.9.1). Each object and environment is an `Arc<Mutex<..>>`; the runtime
+/// gate serializes interpreter turns while per-object locks protect the cells.
+#[derive(Clone)]
+pub struct SharedRuntime {
+    inner: Arc<SharedInner>,
+}
+
+/// A thread execution context over one [`SharedRuntime`]. It owns its interrupt
+/// flag and watchdog budgets but uses the shared heap and globals (A4.9.1).
+pub struct ThreadContext {
+    id: u64,
+    shared: SharedRuntime,
+    interrupt: Arc<AtomicBool>,
+    budgets: Mutex<(Option<u64>, Option<u64>)>,
+}
+
+impl ThreadContext {
+    pub fn id(&self) -> u64 {
+        self.id
+    }
+
+    /// Cooperative termination: the next interpreter tick stops the script
+    /// with a `thread terminated` fatal error (A4.9.4).
+    pub fn terminate(&self) {
+        self.interrupt.store(true, Ordering::SeqCst);
+    }
+
+    pub fn set_budget(&self, max_steps: Option<u64>, max_time_ms: Option<u64>) {
+        let mut budgets = self.budgets.lock().unwrap_or_else(|p| p.into_inner());
+        *budgets = (max_steps, max_time_ms);
+    }
+
+    pub fn shared(&self) -> SharedRuntime {
+        self.shared.clone()
+    }
+
+    fn with_runtime<R, F>(&self, f: F) -> Result<R, JsError>
+    where
+        F: FnOnce(&mut Runtime) -> Result<R, JsError>,
+    {
+        let mut rt = self
+            .shared
+            .inner
+            .runtime
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner());
+        let (steps, time_ms) = *self.budgets.lock().unwrap_or_else(|p| p.into_inner());
+        let prev_steps = rt.max_steps;
+        let prev_time = rt.max_time_ms;
+        let prev_interrupt = rt.interrupt.clone();
+        let prev_gc = rt.gc_requested.clone();
+        let prev_hits = rt.safepoint_hits.clone();
+        if let Some(steps) = steps {
+            rt.set_max_steps(steps);
+        }
+        if let Some(time_ms) = time_ms {
+            rt.set_max_time_ms(time_ms);
+        }
+        rt.interrupt = Some(self.interrupt.clone());
+        rt.gc_requested = Some(self.shared.inner.gc_requested.clone());
+        rt.safepoint_hits = Some(self.shared.inner.safepoint_hits.clone());
+        rt.steps = 0;
+        rt.started_at = Instant::now();
+        let result = f(&mut rt);
+        rt.interrupt = prev_interrupt;
+        rt.gc_requested = prev_gc;
+        rt.safepoint_hits = prev_hits;
+        rt.max_steps = prev_steps;
+        rt.max_time_ms = prev_time;
+        result
+    }
+
+    pub fn eval(&self, source: &str) -> Result<Value, JsError> {
+        self.with_runtime(|rt| rt.eval(source))
+    }
+
+    pub fn call_global(&self, name: &str, args: &[Value]) -> Result<Value, JsError> {
+        self.with_runtime(|rt| rt.call_global(name, args))
+    }
+
+    pub fn call_value(
+        &self,
+        func: Value,
+        this: Value,
+        args: &[Value],
+        is_new: bool,
+    ) -> Result<Value, JsError> {
+        self.with_runtime(|rt| {
+            rt.call_value(func, this, args, is_new)
+                .map_err(|signal| rt.signal_to_error(signal))
+        })
+    }
+
+    pub fn drain_jobs(&self) -> Result<(), JsError> {
+        self.with_runtime(|rt| rt.drain_jobs())
+    }
+}
+
+impl SharedRuntime {
+    pub fn new() -> SharedRuntime {
+        let inner = Arc::new(SharedInner {
+            runtime: Mutex::new(Runtime::new()),
+            active_threads: AtomicUsize::new(0),
+            thread_cap: AtomicUsize::new(4),
+            next_thread: AtomicU64::new(0),
+            gc_requested: Arc::new(AtomicBool::new(false)),
+            safepoint_hits: Arc::new(AtomicUsize::new(0)),
+            gc_collections: AtomicU64::new(0),
+            panic_reports: Mutex::new(Vec::new()),
+            idle_threads: AtomicUsize::new(0),
+            controls: Mutex::new(Vec::new()),
+            threads_allowed: AtomicBool::new(true),
+        });
+        {
+            let mut rt = inner
+                .runtime
+                .lock()
+                .unwrap_or_else(|poison| poison.into_inner());
+            install_thread_api(&mut rt, &inner);
+        }
+        SharedRuntime { inner }
+    }
+
+    /// Create a new thread execution context over the shared runtime.
+    pub fn new_thread(&self, _name: &str) -> ThreadContext {
+        let id = self.inner.next_thread.fetch_add(1, Ordering::SeqCst) + 1;
+        ThreadContext {
+            id,
+            shared: self.clone(),
+            interrupt: Arc::new(AtomicBool::new(false)),
+            budgets: Mutex::new((None, None)),
+        }
+    }
+
+    pub fn eval(&self, source: &str) -> Result<Value, JsError> {
+        self.new_thread("main").eval(source)
+    }
+
+    pub fn call_global(&self, name: &str, args: &[Value]) -> Result<Value, JsError> {
+        self.new_thread("main").call_global(name, args)
+    }
+
+    pub fn define_host_function(
+        &self,
+        name: &str,
+        func: Box<dyn FnMut(&[Value]) -> Result<Value, JsError> + Send>,
+    ) -> Result<(), JsError> {
+        let mut rt = self
+            .inner
+            .runtime
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner());
+        rt.define_host_function(name, func)
+    }
+
+    pub fn drain_jobs(&self) -> Result<(), JsError> {
+        self.new_thread("main").drain_jobs()
+    }
+
+    /// Non-blocking page-turn pump: drains jobs only when the runtime gate is
+    /// free, so a slow host callback on a worker thread never blocks frames or
+    /// input (A4.9.2).
+    pub fn try_pump(&self) -> bool {
+        match self.inner.runtime.try_lock() {
+            Ok(mut rt) => {
+                let _ = rt.drain_jobs();
+                true
+            }
+            Err(std::sync::TryLockError::Poisoned(poison)) => {
+                let mut rt = poison.into_inner();
+                let _ = rt.drain_jobs();
+                true
+            }
+            Err(std::sync::TryLockError::WouldBlock) => false,
+        }
+    }
+
+    pub fn active_threads(&self) -> usize {
+        self.inner.active_threads.load(Ordering::SeqCst)
+    }
+
+    pub fn thread_cap(&self) -> usize {
+        self.inner.thread_cap.load(Ordering::SeqCst)
+    }
+
+    pub fn set_thread_cap(&self, cap: usize) {
+        self.inner.thread_cap.store(cap.max(1), Ordering::SeqCst);
+    }
+
+    pub fn idle_threads(&self) -> usize {
+        self.inner.idle_threads.load(Ordering::SeqCst)
+    }
+
+    pub fn safepoint_hits(&self) -> usize {
+        self.inner.safepoint_hits.load(Ordering::SeqCst)
+    }
+
+    pub fn gc_collections(&self) -> u64 {
+        self.inner.gc_collections.load(Ordering::SeqCst)
+    }
+
+    pub fn set_threads_allowed(&self, allowed: bool) {
+        self.inner.threads_allowed.store(allowed, Ordering::SeqCst);
+    }
+
+    pub fn threads_allowed(&self) -> bool {
+        self.inner.threads_allowed.load(Ordering::SeqCst)
+    }
+
+    pub fn name(&self) -> &str {
+        "jawnjs"
+    }
+
+    pub fn version(&self) -> &str {
+        env!("CARGO_PKG_VERSION")
+    }
+
+    pub fn features(&self) -> Vec<&'static str> {
+        let rt = self
+            .inner
+            .runtime
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner());
+        rt.features()
+    }
+
+    pub fn set_max_steps(&self, max: u64) {
+        let mut rt = self
+            .inner
+            .runtime
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner());
+        rt.set_max_steps(max);
+    }
+
+    pub fn set_max_time_ms(&self, max: u64) {
+        let mut rt = self
+            .inner
+            .runtime
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner());
+        rt.set_max_time_ms(max);
+    }
+
+    pub fn set_max_heap_objects(&self, max: usize) {
+        let mut rt = self
+            .inner
+            .runtime
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner());
+        rt.set_max_heap_objects(max);
+    }
+
+    pub fn heap_objects(&self) -> usize {
+        let rt = self
+            .inner
+            .runtime
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner());
+        rt.heap_objects()
+    }
+
+    pub fn define_global(&self, name: &str, value: Value) {
+        let mut rt = self
+            .inner
+            .runtime
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner());
+        rt.define_global(name, value);
+    }
+
+    pub fn get_property(&self, value: &Value, key: &str) -> Result<Value, JsError> {
+        let mut rt = self
+            .inner
+            .runtime
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner());
+        rt.get_property(value, key)
+    }
+
+    pub fn set_property(&self, value: &Value, key: &str, next: Value) -> Result<(), JsError> {
+        let mut rt = self
+            .inner
+            .runtime
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner());
+        rt.set_property(value, key, next)
+    }
+
+    pub fn call_method(
+        &self,
+        value: &Value,
+        key: &str,
+        args: &[Value],
+    ) -> Result<Value, JsError> {
+        let mut rt = self
+            .inner
+            .runtime
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner());
+        rt.call_method(value, key, args)
+    }
+
+    pub fn take_unhandled_rejections(&self) -> Vec<String> {
+        let mut rt = self
+            .inner
+            .runtime
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner());
+        rt.take_unhandled_rejections()
+    }
+
+    pub fn console_lines(&self) -> Vec<String> {
+        let rt = self
+            .inner
+            .runtime
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner());
+        rt.console_lines().to_vec()
+    }
+
+    pub fn panic_reports(&self) -> Vec<String> {
+        self.inner
+            .panic_reports
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .clone()
+    }
+
+    /// Request a stop-the-world GC (A4.9.4). The request is a safepoint: a
+    /// running turn observes it on its next tick and the gate hands over at
+    /// the turn boundary, so every thread is parked at the gate before the
+    /// mark/sweep pass runs.
+    pub fn request_gc(&self) -> Result<usize, JsError> {
+        self.inner.gc_requested.store(true, Ordering::SeqCst);
+        let mut rt = self
+            .inner
+            .runtime
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner());
+        let reclaimed = rt.collect_garbage();
+        self.inner
+            .gc_collections
+            .store(rt.gc_collections(), Ordering::SeqCst);
+        self.inner.gc_requested.store(false, Ordering::SeqCst);
+        Ok(reclaimed)
+    }
+
+    /// Spawn a thread around a JS function value on this shared runtime.
+    pub fn spawn_function(&self, func: Value, args: &[Value]) -> Result<ThreadHandle, JsError> {
+        let mut rt = self
+            .inner
+            .runtime
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner());
+        if !rt.is_function(&func) {
+            return Err(JsError::with_name(
+                "TypeError",
+                "jawnos.spawn expects a function",
+            ));
+        }
+        let completion = rt.pending_promise();
+        let control = self.start_worker(&mut rt, func, args.to_vec(), Some(completion))?;
+        Ok(ThreadHandle {
+            control,
+            completion: Value::Obj(completion),
+        })
+    }
+
+    fn start_worker(
+        &self,
+        _rt: &mut Runtime,
+        func: Value,
+        args: Vec<Value>,
+        completion: Option<ObjId>,
+    ) -> Result<Arc<ThreadControl>, JsError> {
+        if !self.inner.threads_allowed.load(Ordering::SeqCst) {
+            return Err(JsError::with_name(
+                "SecurityError",
+                "threads are not admitted for this page",
+            ));
+        }
+        let cap = self.inner.thread_cap.load(Ordering::SeqCst).max(1);
+        let reserved = loop {
+            let active = self.inner.active_threads.load(Ordering::SeqCst);
+            if active >= cap {
+                break false;
+            }
+            if self
+                .inner
+                .active_threads
+                .compare_exchange(active, active + 1, Ordering::SeqCst, Ordering::SeqCst)
+                .is_ok()
+            {
+                break true;
+            }
+        };
+        if !reserved {
+            return Err(JsError::new(format!(
+                "thread cap reached ({cap}); spawn refused"
+            )));
+        }
+        let id = self.inner.next_thread.fetch_add(1, Ordering::SeqCst) + 1;
+        let control = Arc::new(ThreadControl {
+            id,
+            shared: Arc::downgrade(&self.inner),
+            cancel: Arc::new(AtomicBool::new(false)),
+            queue: Mutex::new(TaskQueue {
+                tasks: VecDeque::from([ThreadTask {
+                    func,
+                    args,
+                    completion,
+                }]),
+                closing: false,
+            }),
+            cv: Condvar::new(),
+            done: AtomicBool::new(false),
+            last: Mutex::new(None),
+            joiner: Mutex::new(None),
+        });
+        self.inner
+            .controls
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .push(control.clone());
+        let worker = control.clone();
+        match std::thread::Builder::new()
+            .name(format!("jawnjs-thread-{id}"))
+            .spawn(move || run_worker(worker))
+        {
+            Ok(handle) => {
+                *control.joiner.lock().unwrap_or_else(|p| p.into_inner()) = Some(handle);
+                Ok(control)
+            }
+            Err(error) => {
+                self.inner.active_threads.fetch_sub(1, Ordering::SeqCst);
+                Err(JsError::new(format!("could not start thread: {error}")))
+            }
+        }
+    }
+
+    /// Close idle worker threads and join them deterministically (A4.9.4).
+    pub fn shutdown(&self) {
+        let controls = self
+            .inner
+            .controls
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .clone();
+        for control in &controls {
+            control.cancel.store(true, Ordering::SeqCst);
+            let mut queue = control.queue.lock().unwrap_or_else(|p| p.into_inner());
+            queue.closing = true;
+            control.cv.notify_all();
+        }
+        for control in controls {
+            let handle = control.joiner.lock().unwrap_or_else(|p| p.into_inner()).take();
+            if let Some(handle) = handle {
+                let _ = handle.join();
+            }
+        }
+    }
+}
+
+impl Default for SharedRuntime {
+    fn default() -> SharedRuntime {
+        SharedRuntime::new()
+    }
+}
+
+fn install_thread_api(rt: &mut Runtime, shared: &Arc<SharedInner>) {
+    let global = rt.global_obj;
+    let ns = match rt.get_prop(global, "jawnos") {
+        Value::Obj(id) => id,
+        _ => {
+            let id = rt.alloc(ObjKind::Object);
+            rt.set_prop(global, "jawnos", Value::Obj(id));
+            id
+        }
+    };
+    let weak = Arc::downgrade(shared);
+    let spawn = rt.native_closure("spawn", move |rt, args, _this, _new| {
+        let func = args.first().cloned().unwrap_or(Value::Undefined);
+        let rest: Vec<Value> = if args.len() > 1 {
+            args[1..].to_vec()
+        } else {
+            Vec::new()
+        };
+        spawn_js_thread(rt, &weak, func, rest)
+            .map_err(|error| Signal::Throw(rt.error_value("Error", &error.message)))
+    });
+    rt.set_prop(ns, "spawn", spawn);
+    rt.set_prop(ns, "threads", Value::Bool(true));
+}
+
+fn spawn_js_thread(
+    rt: &mut Runtime,
+    weak: &Weak<SharedInner>,
+    func: Value,
+    args: Vec<Value>,
+) -> Result<Value, JsError> {
+    if !rt.is_function(&func) {
+        return Err(JsError::with_name(
+            "TypeError",
+            "jawnos.spawn expects a function",
+        ));
+    }
+    let shared_inner = weak
+        .upgrade()
+        .ok_or_else(|| JsError::new("shared runtime no longer available"))?;
+    let shared = SharedRuntime {
+        inner: shared_inner,
+    };
+    let completion = rt.pending_promise();
+    let control = shared.start_worker(rt, func, args, Some(completion))?;
+    let handle = rt.alloc(ObjKind::Object);
+    rt.set_prop(handle, "id", Value::Num(control.id as f64));
+    rt.set_prop(handle, "promise", Value::Obj(completion));
+    let join = rt.native_closure("join", move |_rt, _args, _this, _new| {
+        Ok(Value::Obj(completion))
+    });
+    rt.set_prop(handle, "join", join);
+    let terminate_control = control.clone();
+    let terminate = rt.native_closure("terminate", move |_rt, _args, _this, _new| {
+        terminate_control.cancel.store(true, Ordering::SeqCst);
+        {
+            let mut queue = terminate_control
+                .queue
+                .lock()
+                .unwrap_or_else(|p| p.into_inner());
+            queue.closing = true;
+        }
+        terminate_control.cv.notify_all();
+        Ok(Value::Bool(true))
+    });
+    rt.set_prop(handle, "terminate", terminate);
+    let post_control = control.clone();
+    let post = rt.native_closure("post", move |rt, args, _this, _new| {
+        let func = args.first().cloned().unwrap_or(Value::Undefined);
+        if !rt.is_function(&func) {
+            return Err(Signal::Throw(rt.error_value(
+                "TypeError",
+                "thread post expects a function",
+            )));
+        }
+        let rest: Vec<Value> = if args.len() > 1 {
+            args[1..].to_vec()
+        } else {
+            Vec::new()
+        };
+        let promise = rt.pending_promise();
+        {
+            let mut queue = post_control.queue.lock().unwrap_or_else(|p| p.into_inner());
+            if queue.closing {
+                return Err(Signal::Throw(rt.error_value("Error", "thread is closed")));
+            }
+            queue.tasks.push_back(ThreadTask {
+                func,
+                args: rest,
+                completion: Some(promise),
+            });
+        }
+        post_control.cv.notify_one();
+        Ok(Value::Obj(promise))
+    });
+    rt.set_prop(handle, "post", post);
+    Ok(Value::Obj(handle))
+}
+
+fn run_worker(control: Arc<ThreadControl>) {
+    let shared = match control.shared.upgrade() {
+        Some(shared) => shared,
+        None => return,
+    };
+    let ctx = ThreadContext {
+        id: control.id,
+        shared: SharedRuntime {
+            inner: shared.clone(),
+        },
+        interrupt: control.cancel.clone(),
+        budgets: Mutex::new((None, None)),
+    };
+    loop {
+        let task = {
+            let mut queue = control.queue.lock().unwrap_or_else(|p| p.into_inner());
+            loop {
+                if let Some(task) = queue.tasks.pop_front() {
+                    break task;
+                }
+                if queue.closing {
+                    finish_worker(&control, &shared);
+                    return;
+                }
+                shared.idle_threads.fetch_add(1, Ordering::SeqCst);
+                queue = control.cv.wait(queue).unwrap_or_else(|p| p.into_inner());
+                shared.idle_threads.fetch_sub(1, Ordering::SeqCst);
+            }
+        };
+        let outcome = if control.cancel.load(Ordering::SeqCst) {
+            Err("thread terminated".to_string())
+        } else {
+            let func = task.func.clone();
+            let args = task.args.clone();
+            match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                ctx.call_value(func, Value::Undefined, &args, false)
+            })) {
+                Ok(Ok(value)) => Ok(value),
+                Ok(Err(error)) => Err(error.to_string()),
+                Err(payload) => {
+                    let message = if let Some(text) = payload.downcast_ref::<&str>() {
+                        (*text).to_string()
+                    } else if let Some(text) = payload.downcast_ref::<String>() {
+                        text.clone()
+                    } else {
+                        "thread panicked".to_string()
+                    };
+                    shared
+                        .panic_reports
+                        .lock()
+                        .unwrap_or_else(|p| p.into_inner())
+                        .push(format!("thread {}: {message}", control.id));
+                    Err(format!("thread panicked: {message}"))
+                }
+            }
+        };
+        *control.last.lock().unwrap_or_else(|p| p.into_inner()) = Some(outcome.clone());
+        if let Some(promise) = task.completion {
+            let mut rt = shared
+                .runtime
+                .lock()
+                .unwrap_or_else(|poison| poison.into_inner());
+            match outcome {
+                Ok(value) => rt.settle_promise(promise, true, value),
+                Err(message) => {
+                    let error = rt.error_value("Error", &message);
+                    rt.settle_promise(promise, false, error);
+                }
+            }
+        }
+    }
+}
+
+fn finish_worker(control: &ThreadControl, shared: &SharedInner) {
+    control.done.store(true, Ordering::SeqCst);
+    control.cv.notify_all();
+    shared.active_threads.fetch_sub(1, Ordering::SeqCst);
+}

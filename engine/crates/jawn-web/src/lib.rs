@@ -71,6 +71,7 @@ mod sandbox;
 mod scripts;
 mod selection;
 mod service_worker;
+mod spawn;
 mod storage;
 mod style;
 mod text;
@@ -127,6 +128,7 @@ pub use dynamic_assets::{
 pub use events::{Event, EventPhase, Listener, ListenerCallback, ListenerId, Modifiers, PointerCapture};
 pub use forms::{ElementState, FormSubmission};
 pub use selection::{DocumentSelection, SelectionPoint};
+pub use spawn::{spawn_contained_worker, HostThreadPolicy, PostedHostCall, ThreadBoundary};
 pub use hardening::{
     guard_host, host_call_depth, install_integrity, validate_host_name, validate_host_string,
     with_host_boundary, BoundaryError, HostArguments, ReentrancyGuard, MAX_HOST_ARGS,
@@ -1441,6 +1443,7 @@ impl Page {
         now: u64,
     ) -> Result<ScriptReport, JsError> {
         self.apply_policy(policy);
+        runtime.set_thread_admission(policy.allows_threads())?;
         self.mark_initial_dynamic_assets();
         let style_report = self.load_dynamic_styles(url, &policy.scripts, now);
         self.install_storage_host_functions(url, runtime)?;

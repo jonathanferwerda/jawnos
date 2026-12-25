@@ -411,6 +411,12 @@ impl PagePolicy {
         self.trust == PageTrust::FirstParty && self.allow_route_bridge
     }
 
+    /// Worker threads and `jawnos.spawn` are admitted for first-party pages
+    /// only (A4.9).
+    pub fn allows_threads(&self) -> bool {
+        self.trust == PageTrust::FirstParty
+    }
+
     /// Whether the native jQuery surface installs for a page at `url`.
     pub fn allows_jquery(&self, url: &str) -> bool {
         self.jquery.allows_origin(url)
