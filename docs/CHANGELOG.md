@@ -5,6 +5,8 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-25
 
+- v0.1.7284 - agents: hint when a roadmap job read misses the answering store
+- agents: people-first roadmap detail drawer with slices up front
 - v0.1.7283 - claim board: agent_jobs.pl update accepts --paths so a misplaced slice path can be corrected
 - v0.1.7282 - engine: jawn-web A4 next five slices 9 (jawnjs numeric literals, operator/expression syntax, Math breadth, built-in methods/instanceof, parse budgets)
 - v0.1.7281 - engine: jawn-web Android preload measurement runner (A4.5/A4.8.5 phone)

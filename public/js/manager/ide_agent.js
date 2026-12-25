@@ -1672,7 +1672,11 @@ function ideClaimDetailOpen(id, win) {
 		error: function (xhr) {
 			if (seq !== ideClaimDetailSeq || ideClaimDetailId !== id) { return; }
 			var r = xhr && xhr.responseJSON;
-			var msg = (r && r.error) ? String(r.error) : ideAgentT('The job could not be read.') + (xhr && xhr.status ? ' (HTTP ' + xhr.status + ')' : '');
+			var err = (r && r.error) ? String(r.error) : '';
+			var msg = err || ideAgentT('The job could not be read.') + (xhr && xhr.status ? ' (HTTP ' + xhr.status + ')' : '');
+			if (/\bno job\b|not in a git checkout|no job script/i.test(err)) {
+				msg += '\n' + ideAgentT('This list may be a relayed or stale board from another manager; its slices live on the machine that owns the job store. Refresh the board, or open this item on that manager.');
+			}
 			box.html($('<div class="claim_job_detail_loading intelligence_sub"></div>').text(msg).css('white-space', 'pre-line'));
 		}
 	});
