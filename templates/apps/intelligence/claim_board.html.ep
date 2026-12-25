@@ -132,7 +132,7 @@ my $search_blob = sub {
 			<% foreach my $c (@{$active}) { %>
 			<% my $id = $c->{'id'} // ''; my $pct = $c->{'percent'} // '0'; %>
 			<% my $wt = $c->{'worktree'} // ''; my $wt_name = $wt; $wt_name =~ s{.*/}{}; %>
-			<div class="claim_row<%= $overlap_ids{$id} ? ' is_overlap' : '' %>" data-claim-id="<%= $id %>" data-search="<%= lc join(' ', grep { defined && length } $c->{'id'}, $c->{'agent'}, $c->{'task'}, $c->{'goal'}, $c->{'next'}, $c->{'note'}, $c->{'branch'}, $c->{'worktree'}, @{ (ref $c->{'paths'} eq 'ARRAY') ? @{$c->{'paths'}} : [] }) %>" data-state="active" data-date="<%= $c->{'updated'} // 0 %>" data-priority="<%= $overlap_ids{$id} ? 2 : 1 %>">
+			<div class="claim_row<%= $overlap_ids{$id} ? ' is_overlap' : '' %>" data-claim-id="<%= $id %>" data-search="<%= lc join(' ', grep { defined && length } $c->{'id'}, $c->{'agent'}, $c->{'task'}, $c->{'goal'}, $c->{'next'}, $c->{'note'}, $c->{'branch'}, $c->{'worktree'}, @{ (ref $c->{'paths'} eq 'ARRAY') ? $c->{'paths'} : [] }) %>" data-state="active" data-date="<%= $c->{'updated'} // 0 %>" data-priority="<%= $overlap_ids{$id} ? 2 : 1 %>">
 				<div class="claim_row_head">
 					<span class="claim_agent"><%= $c->{'agent'} || &subs::ui('Unknown') %></span>
 					<span class="claim_task"><%= $c->{'task'} || $id %></span>
@@ -169,7 +169,7 @@ my $search_blob = sub {
 			<div class="intelligence_sub"><%= &subs::ui('Stale claims (they do not block a new claim)') %></div>
 			<ul class="intelligence_list">
 				<% foreach my $c (@{$stale}) { %>
-				<li class="claim_stale_row" data-search="<%= lc join(' ', grep { defined && length } $c->{'id'}, $c->{'agent'}, $c->{'task'}, $c->{'goal'}, $c->{'next'}, $c->{'note'}, $c->{'branch'}, $c->{'worktree'}, @{ (ref $c->{'paths'} eq 'ARRAY') ? @{$c->{'paths'}} : [] }) %>" data-state="stale" data-date="<%= $c->{'updated'} // 0 %>" data-priority="0">
+				<li class="claim_stale_row" data-search="<%= lc join(' ', grep { defined && length } $c->{'id'}, $c->{'agent'}, $c->{'task'}, $c->{'goal'}, $c->{'next'}, $c->{'note'}, $c->{'branch'}, $c->{'worktree'}, @{ (ref $c->{'paths'} eq 'ARRAY') ? $c->{'paths'} : [] }) %>" data-state="stale" data-date="<%= $c->{'updated'} // 0 %>" data-priority="0">
 					<span class="intelligence_name"><%= ($c->{'task'} || $c->{'id'} || '?') %> · <%= $c->{'agent'} || &subs::ui('Unknown') %></span>
 					<span><%= ($c->{'stale_kind'} // '') eq 'worktree_gone' ? &subs::ui('worktree gone') : &subs::ui('overdue') %></span>
 				</li>
