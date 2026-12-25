@@ -97,6 +97,8 @@ like($ide, qr/data-signature=/, 'the pane carries the board signature for a no-f
 like($ide, qr/ideClaimsBoot/, 'the template boots the claims poll in claims mode');
 like($ide, qr/claim_whiteboard/, 'the claims pane styles the whiteboard');
 like($ide, qr/\.wb_col/, 'the whiteboard columns are styled');
+like($ide, qr/\.claim_graph_lane/, 'the Graph panel lanes are styled');
+like($ide, qr/\.claim_graph_node\[data-job-detail\]/, 'a Graph card shows it opens the detail');
 like($ide, qr/ide_claim_pills/, 'the claims pane styles the pill row');
 like($ide, qr/\.claim_audit_row/, 'the audit rows are styled');
 like($ide, qr/\.ide_claim_vote/, 'the vote buttons are styled');
@@ -156,6 +158,9 @@ like($js, qr/function ideClaimsPushed/, 'a relayed board nudge refreshes an open
 like($js, qr{/manager/intelligence/claims}, 'the claims poller reads the shared board route');
 like($js, qr/mode === 'claims'/, 'the post-redraw boot wait handles claims mode');
 like($js, qr/function ideClaimsPanelPaint/, 'the claims pane paints the chosen pill');
+like($js, qr/ideClaimsPanelNames = \{ claims: 1, roadmap: 1, graph: 1, audit: 1 \}/, 'the panel list includes Graph');
+like($js, qr/claim_graph_node\[data-job-detail\]/, 'a Graph card opens the job detail on click');
+like($js, qr/closest\('\[data-job-detail\]'\)/, 'a click on a nested subjob opens that subjob, not its roadmap root');
 like($js, qr/ideClaimsPanelSet/, 'the pill switch remembers the panel');
 like($js, qr{/manager/ide/claims/vote}, 'a thumb posts the vote route');
 like($js, qr{/manager/ide/claims/delete}, 'the trash posts the delete route');
@@ -396,7 +401,8 @@ like($help, qr/conversation rail/, 'the IDE topic names the rail');
 like($help, qr/'Files', 'Agent'/, 'the controls list the switch labels');
 like($help, qr/'Files', 'Agent', 'Claims'/, 'the controls list the Claims tab');
 like($help, qr/claim board/i, 'the IDE topic describes the Claims board');
-like($help, qr/'Roadmap', 'Audit'/, 'the controls list the Roadmap and Audit panels');
+like($help, qr/'Roadmap', 'Graph', 'Audit'/, 'the controls list the Roadmap, Graph and Audit panels');
+like($help, qr/Graph shows the roadmap kanban/, 'the help topic explains the Graph panel');
 like($help, qr/'Thumbs up', 'Thumbs down'/, 'the controls list the thumbs');
 like($help, qr/Double-click to remove this job/, 'the controls name the trash can');
 like($help, qr/Audit lists every job/, 'the help topic explains the Audit panel');

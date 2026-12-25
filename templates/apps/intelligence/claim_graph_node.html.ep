@@ -1,0 +1,25 @@
+<%# One card in the Claims Graph panel: a roadmap root, the jobs under it and
+   their subjobs nested below. Self-includes for children so any depth renders
+   server-side; children => the parent_id map, seen => the cycle guard. %>
+<% my $n = (ref $node eq 'HASH') ? $node : {}; %>
+<% my $by = (ref $children eq 'HASH') ? $children : {}; %>
+<% my $seen = (ref $seen eq 'HASH') ? $seen : {}; %>
+<% my $depth = (defined $depth && $depth =~ /^\d+$/) ? int($depth) : 0; %>
+<% my $id = $n->{'id'} // ''; %>
+<% my $status = $n->{'status'} // 'open'; %>
+<% my @kids = ($by->{$id} && ref $by->{$id} eq 'ARRAY') ? @{ $by->{$id} } : (); %>
+<% $seen->{$id} = 1 if length $id; %>
+<% my @show = $depth < 6 ? grep { ref $_ eq 'HASH' && !$seen->{ $_->{'id'} // '' } } @kids : (); %>
+<div class="claim_graph_node claim_graph_depth_<%= $depth %>" data-job-id="<%= $id %>" data-job-detail="<%= $id %>" data-status="<%= $status %>" role="button" tabindex="0">
+	<div class="claim_graph_node_head">
+		<span class="wb_id"><%= $id %></span>
+		<span class="claim_job_status claim_job_status_<%= $status %>"><%= $status %></span>
+		<span class="claim_graph_title"><%= $n->{'title'} %></span>
+	</div>
+	<% if (length($n->{'claimed_by'} // '')) { %><div class="claim_meta"><%= &subs::ui('claimed by') %> <%= $n->{'claimed_by'} %></div><% } %>
+	<% if (@show) { %>
+	<div class="claim_graph_children">
+		<% foreach my $k (@show) { %><%= include 'apps/intelligence/claim_graph_node', node => $k, children => $by, seen => $seen, depth => $depth + 1 %><% } %>
+	</div>
+	<% } %>
+</div>

@@ -35,7 +35,7 @@ Counts only: `perl scripts/agent_help.pl <app>` names every file, route, table, 
 - health (topic health): 10 file(s), 3 route(s)
 - help (topic help_app): 9 file(s), 87 route(s)
 - house (topic house): 0 file(s), 3 route(s)
-- ide (topic ide): 16 file(s), 12 route(s)
+- ide (topic ide): 17 file(s), 12 route(s)
 - ide_agent (topic ide_agent): 8 file(s)
 - information (no topic): 1 file(s), 3 route(s)
 - intelligence (topic intelligence): 22 file(s), 34 route(s)

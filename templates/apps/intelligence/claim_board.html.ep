@@ -41,6 +41,7 @@
 	<div class="ide_claim_pills" role="tablist" aria-label="<%= &subs::ui('Claim board panels') %>">
 		<button type="button" class="ide_claim_pill is_active" data-claim-pill="claims" role="tab" aria-selected="true" hint="<%= &subs::ui('Claims') %>"><%= &subs::ui('Claims') %></button>
 		<button type="button" class="ide_claim_pill" data-claim-pill="roadmap" role="tab" aria-selected="false" hint="<%= &subs::ui('Roadmap') %>"><%= &subs::ui('Roadmap') %> <span class="ide_claim_pill_count"><%= scalar @{$jobs} %></span></button>
+		<button type="button" class="ide_claim_pill" data-claim-pill="graph" role="tab" aria-selected="false" hint="<%= &subs::ui('Graph') %>"><%= &subs::ui('Graph') %> <span class="ide_claim_pill_count"><%= scalar @{$jobs} %></span></button>
 		<button type="button" class="ide_claim_pill" data-claim-pill="audit" role="tab" aria-selected="false" hint="<%= &subs::ui('Audit') %>"><%= &subs::ui('Audit') %> <span class="ide_claim_pill_count"><%= scalar @{$jobs} %></span></button>
 	</div>
 
@@ -160,6 +161,76 @@
 					<% if (length($j->{'parent_id'} // '')) { %><div class="claim_meta"><%= &subs::ui('parent') %> <%= $j->{'parent_id'} %></div><% } %>
 					<% if (length($j->{'claimed_by'} // '')) { %><div class="claim_meta"><%= &subs::ui('claimed by') %> <%= $j->{'claimed_by'} %></div><% } %>
 					<% if (length($j->{'completed_by'} // '')) { %><div class="claim_meta"><%= &subs::ui('completed by') %> <%= $j->{'completed_by'} %></div><% } %>
+				</div>
+				<% } %>
+			</div>
+			<% } %>
+		</div>
+	</div>
+
+	<div class="claim_panel" data-claim-panel="graph" role="tabpanel">
+		<%# Kanban graph: one lane per roadmap root, its jobs as columns and each job's subjobs nested below it. Cards keep data-job-detail so a click opens the same detail drawer as the Roadmap panel. %>
+		<% my %graph_by = map { ($_->{'id'} => $_) } grep { ref $_ eq 'HASH' && length($_->{'id'} // '') } @{$jobs};
+		my %graph_kids;
+		foreach my $j ( values %graph_by ) {
+			my $pid = $j->{'parent_id'} // '';
+			next unless length $pid && $graph_by{$pid};
+			push @{ $graph_kids{$pid} }, $j;
+		}
+		foreach my $pid ( keys %graph_kids ) {
+			$graph_kids{$pid} = [ sort { ($a->{'order'} // 999999) <=> ($b->{'order'} // 999999) || ($a->{'id'} <=> $b->{'id'}) } @{ $graph_kids{$pid} } ];
+		}
+		my $graph_has_label = sub {
+			my ($j, $want) = @_;
+			return (grep { lc($_ // '') eq $want } @{ (ref $j->{'labels'} eq 'ARRAY') ? $j->{'labels'} : [] }) ? 1 : 0;
+		};
+		my @graph_roots = sort {
+			$graph_has_label->($b, 'roadmap') <=> $graph_has_label->($a, 'roadmap')
+			|| (scalar(@{ $graph_kids{$b->{'id'}} || [] }) ? 0 : 1) <=> (scalar(@{ $graph_kids{$a->{'id'}} || [] }) ? 0 : 1)
+			|| (($b->{'status'} // 'open') eq 'open' ? 0 : 1) <=> (($a->{'status'} // 'open') eq 'open' ? 0 : 1)
+			|| ($a->{'id'} <=> $b->{'id'})
+		} grep {
+			ref $_ eq 'HASH' && length($_->{'id'} // '')
+				&& !(length($_->{'parent_id'} // '') && $graph_by{$_->{'parent_id'}})
+		} @{$jobs};
+		my $graph_done;
+		$graph_done = sub {
+			my ($j) = @_;
+			my $done = (($j->{'status'} // '') eq 'done') ? 1 : 0;
+			my $total = 1;
+			foreach my $k ( @{ $graph_kids{$j->{'id'}} || [] } ) {
+				my ($d, $t) = $graph_done->($k);
+				$done += $d; $total += $t;
+			}
+			return ($done, $total);
+		}; %>
+		<div class="claim_graph_summary">
+			<span><b><%= scalar @{$jobs} %></b> <%= &subs::ui('jobs') %></span>
+			<span><b><%= scalar @graph_roots %></b> <%= &subs::ui('graph lanes') %></span>
+		</div>
+		<% if (!@graph_roots) { %>
+			<p class="intelligence_empty"><%= &subs::ui('No jobs to draw.') %></p>
+		<% } %>
+		<div class="claim_graph_board" role="group" aria-label="<%= &subs::ui('Roadmap graph') %>">
+			<% foreach my $root (@graph_roots) { %>
+			<% my @lane_kids = @{ $graph_kids{$root->{'id'}} || [] }; %>
+			<% my ($rdone, $rtotal) = $graph_done->($root); %>
+			<% my $rst = $root->{'status'} // 'open'; %>
+			<div class="claim_graph_lane" data-job-id="<%= $root->{'id'} %>">
+				<div class="claim_graph_root claim_graph_node" data-job-id="<%= $root->{'id'} %>" data-job-detail="<%= $root->{'id'} %>" data-status="<%= $rst %>" role="button" tabindex="0">
+					<div class="claim_graph_node_head">
+						<span class="wb_id"><%= $root->{'id'} %></span>
+						<span class="claim_job_status claim_job_status_<%= $rst %>"><%= $rst %></span>
+						<span class="claim_graph_title"><%= $root->{'title'} %></span>
+						<span class="claim_graph_progress"><%= $rdone %> / <%= $rtotal %></span>
+					</div>
+					<% if (ref $root->{'labels'} eq 'ARRAY' && @{ $root->{'labels'} }) { %>
+					<div class="claim_paths"><% foreach my $l (@{ $root->{'labels'} }) { %><span class="claim_path"><%= $l %></span><% } %></div>
+					<% } %>
+				</div>
+				<% if (@lane_kids) { %>
+				<div class="claim_graph_jobs">
+					<% foreach my $job (@lane_kids) { %><%= include 'apps/intelligence/claim_graph_node', node => $job, children => \%graph_kids, seen => { $root->{'id'} => 1 }, depth => 0 %><% } %>
 				</div>
 				<% } %>
 			</div>

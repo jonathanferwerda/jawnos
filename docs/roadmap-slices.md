@@ -101,6 +101,28 @@ parent; pass `--allow-duplicate` to post anyway.
   of looking like a missing job. Regression assertions:
   `t/1194-ide-agent-mode.t`.
 
+## The Claims Graph panel (kanban)
+
+Claims → Graph is the fourth pill beside Claims, Roadmap and Audit
+(`templates/apps/intelligence/claim_board.html.ep`, `claim_graph_node.html.ep`,
+styles in `templates/ide.html.ep`). It draws the roadmap → job → subjob tree as
+kanban lanes:
+
+- one lane per root job (a job whose `parent_id` is empty or names no job in the
+  board payload); roots labelled `roadmap` come first, then roots that have
+  children, then open before done;
+- inside a lane the root card carries a done/total count over its whole subtree,
+  and its child jobs sit as columns across the lane in `order` then id;
+- each job card nests its children (and their children) below it through the
+  self-recursive `claim_graph_node` partial, bounded at depth 6 with a seen-set
+  cycle guard.
+
+The graph is drawn from the same board payload the other pills use, so no new
+route or domain read is added and the 3-second poll swap keeps it current. A
+card carries `data-job-detail`, so clicking a subjob opens the nearest card's
+detail drawer (`ideClaimDetailOpen`); a click on a nested card does not open its
+ancestor.
+
 ## The rest of the system
 
 ### Phase 3 — Doc slicer (landed)

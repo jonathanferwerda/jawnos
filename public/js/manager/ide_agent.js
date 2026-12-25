@@ -1531,9 +1531,9 @@ var ideClaimsTimer = null;
 var ideClaimsBusy = false;
 var ideClaimsInterval = 3000;
 var ideClaimsPanel = '';
-var ideClaimsPanelNames = { claims: 1, roadmap: 1, audit: 1 };
+var ideClaimsPanelNames = { claims: 1, roadmap: 1, graph: 1, audit: 1 };
 
-// The pill chosen in the Claims pane (Claims, Roadmap or Audit) is kept in this
+// The pill chosen in the Claims pane (Claims, Roadmap, Graph or Audit) is kept in this
 // browser so a reload or a poll swap comes back to the same panel.
 function ideClaimsPanelSaved() {
 	if (ideClaimsPanel && ideClaimsPanelNames[ideClaimsPanel]) { return ideClaimsPanel; }
@@ -1684,13 +1684,19 @@ function ideClaimDetailOpen(id, win) {
 	});
 }
 
-$(document).on('click', '.wb_card[data-job-detail]', function (e) {
+// A graph card nests its subjobs, so only the nearest card to the target opens:
+// a click on a subjob opens that subjob, not the roadmap root around it.
+$(document).on('click', '.wb_card[data-job-detail], .claim_graph_node[data-job-detail]', function (e) {
 	if ($(e.target).closest('button, a, input, select, textarea').length) { return; }
+	var card = $(e.target).closest('[data-job-detail]');
+	if (card.length && card[0] !== this) { return; }
 	e.preventDefault();
 	ideClaimDetailOpen($(this).attr('data-job-detail'), $(this).closest('.wind'));
 });
-$(document).on('keydown', '.wb_card[data-job-detail]', function (e) {
+$(document).on('keydown', '.wb_card[data-job-detail], .claim_graph_node[data-job-detail]', function (e) {
 	if (e.key !== 'Enter' && e.key !== ' ') { return; }
+	var card = $(e.target).closest('[data-job-detail]');
+	if (card.length && card[0] !== this) { return; }
 	e.preventDefault();
 	ideClaimDetailOpen($(this).attr('data-job-detail'), $(this).closest('.wind'));
 });

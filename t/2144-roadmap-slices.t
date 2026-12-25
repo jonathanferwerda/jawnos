@@ -1,5 +1,5 @@
 #!/usr/bin/perl
-# tests-for: templates/apps/intelligence/claim_job.html.ep templates/apps/intelligence/claim_job_node.html.ep templates/apps/intelligence/claim_job_proposal.html.ep docs/roadmap-slices.md scripts/roadmap_slices.pl
+# tests-for: templates/apps/intelligence/claim_job.html.ep templates/apps/intelligence/claim_job_node.html.ep templates/apps/intelligence/claim_job_proposal.html.ep templates/apps/intelligence/claim_job_ready.html.ep templates/apps/intelligence/claim_graph_node.html.ep docs/roadmap-slices.md scripts/roadmap_slices.pl
 # covers:    the Roadmap slice detail reader and templates, the doc slicer,
 #            the model decomposition parser/prompt/seams, and the prompt builder,
 #            local/remote coding thread start and job link.
@@ -60,6 +60,22 @@ like($detail, qr/No slices yet/, 'the detail partial explains an empty tree');
 like($node, qr/claim_slice_open/, 'a slice node opens its own detail');
 like($node, qr/data-job-id=/, 'a slice node carries its job id');
 like($node, qr/include 'apps\/intelligence\/claim_job_node'/, 'a slice node recurses for children');
+
+# The Graph panel draws the roadmap -> job -> subjob kanban and opens detail on click.
+my $graph_node = read_file("$root/templates/apps/intelligence/claim_graph_node.html.ep");
+like($board, qr/data-claim-pill="graph"/, 'the Graph pill exists');
+like($board, qr/data-claim-panel="graph"/, 'the Graph panel exists');
+like($board, qr/claim_graph_board/, 'the Graph panel draws a kanban board');
+like($board, qr/claim_graph_lane/, 'each roadmap root gets a lane');
+like($board, qr/claim_graph_jobs/, 'a lane lays its jobs out as columns');
+like($board, qr/graph_kids/, 'the graph groups jobs by parent_id');
+like($board, qr!include 'apps/intelligence/claim_graph_node'!, 'the graph nests subjobs through the node partial');
+like($board, qr/claim_graph_progress/, 'the root carries a done/total count');
+like($graph_node, qr/claim_graph_node/, 'a graph node is a card');
+like($graph_node, qr/data-job-detail=/, 'a graph node opens its detail');
+like($graph_node, qr/role="button" tabindex="0"/, 'a graph node is a keyboard button');
+like($graph_node, qr!include 'apps/intelligence/claim_graph_node'!, 'a graph node recurses for subjobs');
+like($graph_node, qr/claim_graph_depth_/, 'nested subjobs carry their depth');
 
 # The roadmap board only shows roots in the columns and opens detail on click.
 like($board, qr/data-job-detail=/, 'a roadmap card opens its detail');
