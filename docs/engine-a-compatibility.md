@@ -2188,3 +2188,35 @@ and `src/layout_api.rs` reports `clip`. Tests: the crate's `parses_overflow`,
   `websocket_send_queues_while_connecting_and_reports_queue_full` and
   `t/2158-jawn-web-a5-five-slices-2.t`.
 
+## 35. A4 jawnjs ES5 built-ins and control flow landed 2026-12-24
+
+- **A4.6 jawnjs `delete` operator landed 2026-12-24:** `delete` evaluates its
+  target instead of returning a fixed `true`: object properties and accessors
+  are removed, array elements become `undefined` without changing `length`,
+  declared bindings refuse deletion, and other values succeed. Tests:
+  `delete_removes_object_properties_and_array_elements` and
+  `t/2159-jawn-web-a4-five-slices-6.t`.
+- **A4.6 jawnjs `Function.prototype.bind` landed 2026-12-24:** `bind` returns a
+  bound function with partial arguments and a fixed `this` (method-call
+  receivers ignored), supports `new` on bound constructors and throws
+  `TypeError` for non-functions. Tests:
+  `function_bind_binds_this_and_partial_arguments` and
+  `t/2159-jawn-web-a4-five-slices-6.t`.
+- **A4.6 jawnjs Error subclasses landed 2026-12-24:** `TypeError`,
+  `RangeError`, `SyntaxError`, `ReferenceError`, `URIError` and `EvalError`
+  constructors inherit from `Error.prototype` and pass `instanceof` for their
+  subclass and `Error`; `error_value` links thrown errors to their prototype.
+  Tests: `error_subclasses_construct_and_inherit` and
+  `t/2159-jawn-web-a4-five-slices-6.t`.
+- **A4.6 jawnjs URI functions landed 2026-12-24:** `encodeURIComponent`,
+  `decodeURIComponent`, `encodeURI` and `decodeURI` encode/decode UTF-8
+  percent escapes, keep reserved characters for the whole-URI forms, and throw
+  `URIError` on malformed escapes or invalid UTF-8. Tests:
+  `uri_functions_encode_and_decode_with_uri_error` and
+  `t/2159-jawn-web-a4-five-slices-6.t`.
+- **A4.6 jawnjs `do...while` landed 2026-12-24:** the lexer, parser, AST and
+  interpreter support `do { ... } while (test);`, running the body first and
+  honouring `break`/`continue`. Tests:
+  `do_while_runs_body_before_test_and_honors_break_continue` and
+  `t/2159-jawn-web-a4-five-slices-6.t`.
+

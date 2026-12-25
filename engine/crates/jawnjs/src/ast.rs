@@ -243,6 +243,10 @@ pub enum Stmt {
         test: Expr,
         body: Box<Stmt>,
     },
+    DoWhile {
+        body: Box<Stmt>,
+        test: Expr,
+    },
     For {
         init: Option<ForInit>,
         test: Option<Expr>,

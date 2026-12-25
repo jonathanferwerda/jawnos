@@ -151,6 +151,8 @@ pub struct Runtime {
     function_proto: ObjId,
     /// Shared `Promise.prototype` linked as the prototype of promise objects.
     promise_proto: ObjId,
+    error_proto: ObjId,
+    error_protos: BTreeMap<String, ObjId>,
     jobs: VecDeque<PromiseJob>,
     steps: u64,
     max_steps: u64,
@@ -182,6 +184,8 @@ impl Runtime {
             global_obj: ObjId(0),
             function_proto: ObjId(usize::MAX),
             promise_proto: ObjId(usize::MAX),
+            error_proto: ObjId(0),
+            error_protos: BTreeMap::new(),
             jobs: VecDeque::new(),
             steps: 0,
             max_steps: DEFAULT_MAX_STEPS,
@@ -212,8 +216,10 @@ impl Runtime {
         rt.promise_proto = promise_proto;
         let function_call = rt.native_function(Some("call"), function_call_native);
         let function_apply = rt.native_function(Some("apply"), function_apply_native);
+        let function_bind = rt.native_function(Some("bind"), function_bind_native);
         rt.set_prop(function_proto, "call", Value::Obj(function_call));
         rt.set_prop(function_proto, "apply", Value::Obj(function_apply));
+        rt.set_prop(function_proto, "bind", Value::Obj(function_bind));
         let function_ctor = rt.native_function(Some("Function"), function_constructor);
         rt.set_prop(function_ctor, "prototype", Value::Obj(function_proto));
 
@@ -247,7 +253,39 @@ impl Runtime {
         rt.set_prop(array_proto, "slice", Value::Obj(array_slice));
         rt.set_prop(array_proto, "indexOf", Value::Obj(array_indexof));
         rt.set_prop(array_ctor, "prototype", Value::Obj(array_proto));
+        let error_proto = rt.alloc(ObjKind::Object);
+        rt.error_proto = error_proto;
+        rt.set_prop(error_proto, "name", Value::Str("Error".to_string()));
+        rt.set_prop(error_proto, "message", Value::Str(String::new()));
+        rt.error_protos.insert("Error".to_string(), error_proto);
         let error_ctor = rt.native_function(Some("Error"), error_constructor);
+        rt.set_prop(error_ctor, "prototype", Value::Obj(error_proto));
+        rt.set_prop(error_proto, "constructor", Value::Obj(error_ctor));
+        for name in [
+            "TypeError",
+            "RangeError",
+            "SyntaxError",
+            "ReferenceError",
+            "URIError",
+            "EvalError",
+        ] {
+            let proto = rt.alloc(ObjKind::Object);
+            rt.heap[proto.0].borrow_mut().prototype = Some(error_proto);
+            rt.set_prop(proto, "name", Value::Str(name.to_string()));
+            rt.set_prop(proto, "message", Value::Str(String::new()));
+            rt.error_protos.insert(name.to_string(), proto);
+            let ctor: NativeFn = Rc::new(move |rt, args, _this, _new| {
+                let message = args.first().map(to_string_value).unwrap_or_default();
+                Ok(rt.error_value(name, &message))
+            });
+            let ctor_id = rt.alloc(ObjKind::Function {
+                f: Func::Native(ctor),
+                name: Some(name.to_string()),
+            });
+            rt.set_prop(ctor_id, "prototype", Value::Obj(proto));
+            rt.set_prop(proto, "constructor", Value::Obj(ctor_id));
+            rt.set_prop(global, name, Value::Obj(ctor_id));
+        }
         let regexp_ctor = rt.native_function(Some("RegExp"), regexp_constructor);
         let map_ctor = rt.native_function(Some("Map"), map_constructor);
         let set_ctor = rt.native_function(Some("Set"), set_constructor);
@@ -289,6 +327,10 @@ impl Runtime {
         let is_nan = rt.native_function(Some("isNaN"), is_nan);
         let parse_int_fn = rt.native_function(Some("parseInt"), parse_int);
         let parse_float_fn = rt.native_function(Some("parseFloat"), parse_float);
+        let encode_uri_component = rt.native_function(Some("encodeURIComponent"), uri_encode_component);
+        let decode_uri_component = rt.native_function(Some("decodeURIComponent"), uri_decode_component);
+        let encode_uri = rt.native_function(Some("encodeURI"), uri_encode);
+        let decode_uri = rt.native_function(Some("decodeURI"), uri_decode);
         rt.set_prop(number_ctor, "isNaN", Value::Obj(is_nan));
         rt.set_prop(number_ctor, "isFinite", Value::Obj(is_finite));
         rt.set_prop(number_ctor, "parseInt", Value::Obj(parse_int_fn));
@@ -331,6 +373,10 @@ impl Runtime {
         rt.set_prop(global, "isNaN", Value::Obj(is_nan));
         rt.set_prop(global, "parseInt", Value::Obj(parse_int_fn));
         rt.set_prop(global, "parseFloat", Value::Obj(parse_float_fn));
+        rt.set_prop(global, "encodeURIComponent", Value::Obj(encode_uri_component));
+        rt.set_prop(global, "decodeURIComponent", Value::Obj(decode_uri_component));
+        rt.set_prop(global, "encodeURI", Value::Obj(encode_uri));
+        rt.set_prop(global, "decodeURI", Value::Obj(decode_uri));
         rt.set_prop(global, "Error", Value::Obj(error_ctor));
         rt.set_prop(global, "RegExp", Value::Obj(regexp_ctor));
         rt.set_prop(global, "Map", Value::Obj(map_ctor));
@@ -618,6 +664,14 @@ impl Runtime {
 
     fn error_value(&mut self, kind: &str, message: &str) -> Value {
         let id = self.alloc(ObjKind::Error);
+        if let Some(proto) = self
+            .error_protos
+            .get(kind)
+            .copied()
+            .or(Some(self.error_proto))
+        {
+            self.heap[id.0].borrow_mut().prototype = Some(proto);
+        }
         self.set_prop(id, "name", Value::Str(kind.to_string()));
         self.set_prop(id, "message", Value::Str(message.to_string()));
         Value::Obj(id)
@@ -1050,6 +1104,19 @@ impl Runtime {
                     Err(other) => return Err(other),
                 }
             },
+            Stmt::DoWhile { body, test } => loop {
+                self.tick()?;
+                match self.exec_stmt(body, env.clone()) {
+                    Ok(_) => {}
+                    Err(Signal::Break) => break Ok(Value::Undefined),
+                    Err(Signal::Continue) => {}
+                    Err(other) => return Err(other),
+                }
+                let condition = self.eval_expr(test, &env)?;
+                if !truthy(&condition) {
+                    break Ok(Value::Undefined);
+                }
+            },
             Stmt::For {
                 init,
                 test,
@@ -1333,6 +1400,7 @@ impl Runtime {
             Expr::Call { callee, args, new } => {
                 self.eval_call(callee, args, *new, env)
             }
+            Expr::Unary { op: UnaryOp::Delete, expr, .. } => self.eval_delete(expr, env),
             Expr::Unary { op, expr, .. } => {
                 let value = self.eval_expr(expr, env)?;
                 self.eval_unary(*op, expr, value, env)
@@ -1566,6 +1634,46 @@ impl Runtime {
                 self.write_member(receiver, &key, value)
             }
             _ => Err(Signal::fatal("invalid assignment target")),
+        }
+    }
+
+    fn eval_delete(
+        &mut self,
+        target: &Expr,
+        env: &Rc<RefCell<Env>>,
+    ) -> Result<Value, Signal> {
+        match target {
+            Expr::Member { object, prop } => {
+                let receiver = self.eval_expr(object, env)?;
+                let key = self.member_key(prop, env)?;
+                if let Value::Obj(id) = receiver {
+                    let mut object = self.heap[id.0].borrow_mut();
+                    object.props.remove(&key);
+                    object.accessors.remove(&key);
+                    if let ObjKind::Array(elements) = &mut object.kind {
+                        if let Ok(index) = key.parse::<usize>() {
+                            if index < elements.len() {
+                                elements[index] = Value::Undefined;
+                            }
+                        }
+                    }
+                }
+                Ok(Value::Bool(true))
+            }
+            Expr::Ident(name) => {
+                let mut current = Some(env.clone());
+                while let Some(scope) = current {
+                    if scope.borrow().vars.contains_key(name) {
+                        return Ok(Value::Bool(false));
+                    }
+                    current = scope.borrow().parent.clone();
+                }
+                if self.global_has(name) {
+                    self.heap[self.global_obj.0].borrow_mut().props.remove(name);
+                }
+                Ok(Value::Bool(true))
+            }
+            _ => Ok(Value::Bool(true)),
         }
     }
 
@@ -3022,10 +3130,7 @@ fn error_constructor(
     _this: Value,
     _new: bool,
 ) -> Result<Value, Signal> {
-    let message = args
-        .first()
-        .map(to_string_value)
-        .unwrap_or_else(|| "Error".to_string());
+    let message = args.first().map(to_string_value).unwrap_or_default();
     Ok(rt.error_value("Error", &message))
 }
 
@@ -3466,6 +3571,131 @@ fn function_apply_native(
         None => Vec::new(),
     };
     rt.call_value(this, this_arg, &call_args, false)
+}
+
+fn function_bind_native(
+    rt: &mut Runtime,
+    args: &[Value],
+    this: Value,
+    _new: bool,
+) -> Result<Value, Signal> {
+    if !rt.is_function(&this) {
+        return Err(Signal::Throw(
+            rt.error_value("TypeError", "Function.prototype.bind called on a non-function"),
+        ));
+    }
+    let bound_this = args.first().cloned().unwrap_or(Value::Undefined);
+    let bound_args: Vec<Value> = args.iter().skip(1).cloned().collect();
+    let target = this;
+    let bound = rt.native_function(Some("bound"), move |rt, call_args, _call_this, is_new| {
+        let mut combined = bound_args.clone();
+        combined.extend_from_slice(call_args);
+        let receiver = if is_new {
+            Value::Undefined
+        } else {
+            bound_this.clone()
+        };
+        rt.call_value(target.clone(), receiver, &combined, is_new)
+    });
+    Ok(Value::Obj(bound))
+}
+
+fn uri_encode_component(
+    _rt: &mut Runtime,
+    args: &[Value],
+    _this: Value,
+    _new: bool,
+) -> Result<Value, Signal> {
+    let input = args.first().map(to_string_value).unwrap_or_default();
+    Ok(Value::Str(percent_encode(&input, false)))
+}
+
+fn uri_encode(
+    _rt: &mut Runtime,
+    args: &[Value],
+    _this: Value,
+    _new: bool,
+) -> Result<Value, Signal> {
+    let input = args.first().map(to_string_value).unwrap_or_default();
+    Ok(Value::Str(percent_encode(&input, true)))
+}
+
+fn uri_decode_component(
+    rt: &mut Runtime,
+    args: &[Value],
+    _this: Value,
+    _new: bool,
+) -> Result<Value, Signal> {
+    let input = args.first().map(to_string_value).unwrap_or_default();
+    match percent_decode(&input, false) {
+        Ok(text) => Ok(Value::Str(text)),
+        Err(message) => Err(Signal::Throw(rt.error_value("URIError", &message))),
+    }
+}
+
+fn uri_decode(
+    rt: &mut Runtime,
+    args: &[Value],
+    _this: Value,
+    _new: bool,
+) -> Result<Value, Signal> {
+    let input = args.first().map(to_string_value).unwrap_or_default();
+    match percent_decode(&input, true) {
+        Ok(text) => Ok(Value::Str(text)),
+        Err(message) => Err(Signal::Throw(rt.error_value("URIError", &message))),
+    }
+}
+
+fn is_uri_unreserved(byte: u8) -> bool {
+    byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.' | b'!' | b'~' | b'*' | b'\'' | b'(' | b')')
+}
+
+fn is_uri_reserved(byte: u8) -> bool {
+    matches!(
+        byte,
+        b';' | b',' | b'/' | b'?' | b':' | b'@' | b'&' | b'=' | b'+' | b'$' | b'#'
+    )
+}
+
+fn percent_encode(input: &str, whole_uri: bool) -> String {
+    let mut out = String::new();
+    for byte in input.bytes() {
+        if is_uri_unreserved(byte) || (whole_uri && is_uri_reserved(byte)) {
+            out.push(byte as char);
+        } else {
+            out.push_str(&format!("%{:02X}", byte));
+        }
+    }
+    out
+}
+
+fn percent_decode(input: &str, whole_uri: bool) -> Result<String, String> {
+    let bytes = input.as_bytes();
+    let mut out: Vec<u8> = Vec::with_capacity(bytes.len());
+    let mut index = 0;
+    while index < bytes.len() {
+        if bytes[index] != b'%' {
+            out.push(bytes[index]);
+            index += 1;
+            continue;
+        }
+        if index + 2 >= bytes.len() {
+            return Err("malformed URI component".to_string());
+        }
+        let hi = (bytes[index + 1] as char).to_digit(16);
+        let lo = (bytes[index + 2] as char).to_digit(16);
+        let (Some(hi), Some(lo)) = (hi, lo) else {
+            return Err("malformed URI component".to_string());
+        };
+        let byte = ((hi << 4) | lo) as u8;
+        if whole_uri && is_uri_reserved(byte) {
+            out.extend_from_slice(&bytes[index..index + 3]);
+        } else {
+            out.push(byte);
+        }
+        index += 3;
+    }
+    String::from_utf8(out).map_err(|_| "URI component is not valid UTF-8".to_string())
 }
 
 fn function_constructor(
@@ -5436,6 +5666,133 @@ mod tests {
             rt.eval("function build(...xs) { return xs; } var built = build(1, 2); built[1]")
                 .unwrap(),
             Value::Num(2.0)
+        );
+    }
+
+    #[test]
+    fn delete_removes_object_properties_and_array_elements() {
+        let mut rt = Runtime::new();
+        assert_eq!(
+            rt.eval("var o = { a: 1, b: 2 }; var r1 = delete o.a; var r2 = delete o.missing; r1 && r2 && o.a === undefined && !('a' in o) && o.b === 2")
+                .unwrap(),
+            Value::Bool(true)
+        );
+        assert_eq!(
+            rt.eval("var arr = [1, 2, 3]; var r = delete arr[1]; r && arr[1] === undefined && arr.length === 3 && arr[0] === 1 && arr[2] === 3")
+                .unwrap(),
+            Value::Bool(true)
+        );
+        assert_eq!(
+            rt.eval("var declared = 1; delete declared").unwrap(),
+            Value::Bool(false)
+        );
+        assert_eq!(rt.eval("delete (1 + 2)").unwrap(), Value::Bool(true));
+    }
+
+    #[test]
+    fn function_bind_binds_this_and_partial_arguments() {
+        let mut rt = Runtime::new();
+        assert_eq!(
+            rt.eval("function add(a, b) { return this.x + a + b; } var g = add.bind({ x: 10 }, 1); g(2)")
+                .unwrap(),
+            Value::Num(13.0)
+        );
+        assert_eq!(
+            rt.eval("function name() { return this.name; } var g = name.bind({ name: 'Ada' }); var o = { name: 'Other', g: g }; o.g()")
+                .unwrap(),
+            Value::Str("Ada".to_string())
+        );
+        assert_eq!(
+            rt.eval("function Point(x) { this.x = x; } var Bound = Point.bind(null, 5); var p = new Bound(); p.x")
+                .unwrap(),
+            Value::Num(5.0)
+        );
+        assert_eq!(
+            rt.eval("try { (1).bind(null); 'no' } catch (e) { e.name }")
+                .unwrap(),
+            Value::Str("TypeError".to_string())
+        );
+    }
+
+    #[test]
+    fn error_subclasses_construct_and_inherit() {
+        let mut rt = Runtime::new();
+        assert_eq!(
+            rt.eval("var e = new TypeError('bad'); e.name + ':' + e.message + ':' + (e instanceof TypeError) + ':' + (e instanceof Error)")
+                .unwrap(),
+            Value::Str("TypeError:bad:true:true".to_string())
+        );
+        assert_eq!(
+            rt.eval("var r = new RangeError(); r.name + ':' + (r.message === '') + ':' + (r instanceof RangeError)")
+                .unwrap(),
+            Value::Str("RangeError:true:true".to_string())
+        );
+        assert_eq!(
+            rt.eval("try { throw new SyntaxError('nope'); } catch (e) { e instanceof SyntaxError && e instanceof Error && e.name }")
+                .unwrap(),
+            Value::Str("SyntaxError".to_string())
+        );
+        assert_eq!(
+            rt.eval("var errors = [ReferenceError, URIError, EvalError]; errors.length")
+                .unwrap(),
+            Value::Num(3.0)
+        );
+        let thrown = rt.eval("throw new TypeError('oops')").unwrap_err();
+        assert_eq!(thrown.name, "TypeError");
+        assert_eq!(thrown.message, "oops");
+    }
+
+    #[test]
+    fn uri_functions_encode_and_decode_with_uri_error() {
+        let mut rt = Runtime::new();
+        assert_eq!(
+            rt.eval("encodeURIComponent('a b/c?d=e&f')").unwrap(),
+            Value::Str("a%20b%2Fc%3Fd%3De%26f".to_string())
+        );
+        assert_eq!(
+            rt.eval("decodeURIComponent('a%20b%2Fc')").unwrap(),
+            Value::Str("a b/c".to_string())
+        );
+        assert_eq!(
+            rt.eval("encodeURI('https://x.test/a b?q=1&r=2')").unwrap(),
+            Value::Str("https://x.test/a%20b?q=1&r=2".to_string())
+        );
+        assert_eq!(
+            rt.eval("decodeURI('%3F%20')").unwrap(),
+            Value::Str("%3F ".to_string())
+        );
+        assert_eq!(
+            rt.eval("encodeURIComponent('é')").unwrap(),
+            Value::Str("%C3%A9".to_string())
+        );
+        assert_eq!(
+            rt.eval("decodeURIComponent('%C3%A9')").unwrap(),
+            Value::Str("é".to_string())
+        );
+        assert_eq!(
+            rt.eval("try { decodeURIComponent('%ZZ'); 'no' } catch (e) { e.name }")
+                .unwrap(),
+            Value::Str("URIError".to_string())
+        );
+    }
+
+    #[test]
+    fn do_while_runs_body_before_test_and_honors_break_continue() {
+        let mut rt = Runtime::new();
+        assert_eq!(
+            rt.eval("var i = 0, sum = 0; do { sum += i; i++; } while (i < 4); sum")
+                .unwrap(),
+            Value::Num(6.0)
+        );
+        assert_eq!(
+            rt.eval("var j = 0; do { j++; if (j === 2) continue; if (j === 4) break; } while (j < 10); j")
+                .unwrap(),
+            Value::Num(4.0)
+        );
+        assert_eq!(
+            rt.eval("var once = 0; do { once++; } while (false); once")
+                .unwrap(),
+            Value::Num(1.0)
         );
     }
 

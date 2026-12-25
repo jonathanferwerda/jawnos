@@ -43,6 +43,7 @@ fn kw_name(kw: Kw) -> &'static str {
         Kw::If => "if",
         Kw::Else => "else",
         Kw::While => "while",
+        Kw::Do => "do",
         Kw::For => "for",
         Kw::Switch => "switch",
         Kw::Case => "case",
@@ -238,6 +239,16 @@ impl Parser {
             self.expect_punct(")")?;
             let body = Box::new(self.parse_statement()?);
             return Ok(Stmt::While { test, body });
+        }
+        if self.at_kw(Kw::Do) {
+            self.bump();
+            let body = Box::new(self.parse_statement()?);
+            self.expect_kw(Kw::While)?;
+            self.expect_punct("(")?;
+            let test = self.parse_expression()?;
+            self.expect_punct(")")?;
+            self.skip_semicolon();
+            return Ok(Stmt::DoWhile { body, test });
         }
         if self.at_kw(Kw::For) {
             return self.parse_for();

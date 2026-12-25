@@ -4299,3 +4299,37 @@ compiled for Android.
   `websocket_send_queues_while_connecting_and_reports_queue_full` and
   `t/2158-jawn-web-a5-five-slices-2.t`.
 
+### A4 next five slices landed 2026-12-24
+
+- **A4.6 jawnjs `delete` operator landed 2026-12-24:** `src/runtime.rs`
+  evaluates `delete` against the expression target: object data properties and
+  accessors are removed, array elements become `undefined` (length unchanged),
+  deleting a declared binding returns `false`, and other values return `true`.
+  Tests: `delete_removes_object_properties_and_array_elements` and
+  `t/2159-jawn-web-a4-five-slices-6.t`.
+- **A4.6 jawnjs `Function.prototype.bind` landed 2026-12-24:**
+  `src/runtime.rs` installs `bind` on `Function.prototype` with partial
+  arguments, a bound `this` that survives method-call receivers, and `new`
+  support for bound constructors; binding a non-function throws `TypeError`.
+  Tests: `function_bind_binds_this_and_partial_arguments` and
+  `t/2159-jawn-web-a4-five-slices-6.t`.
+- **A4.6 jawnjs Error subclasses landed 2026-12-24:** `src/runtime.rs` adds
+  `TypeError`, `RangeError`, `SyntaxError`, `ReferenceError`, `URIError` and
+  `EvalError` constructors with prototypes inheriting from `Error.prototype`,
+  so constructed errors satisfy `instanceof` for their subclass and `Error`
+  while keeping their own `name` and `message`. Tests:
+  `error_subclasses_construct_and_inherit` and
+  `t/2159-jawn-web-a4-five-slices-6.t`.
+- **A4.6 jawnjs URI functions landed 2026-12-24:** `src/runtime.rs` adds
+  `encodeURIComponent`/`decodeURIComponent`/`encodeURI`/`decodeURI` with
+  UTF-8 percent encoding, reserved-character preservation for `encodeURI` and
+  `decodeURI`, and `URIError` for malformed escapes or invalid UTF-8. Tests:
+  `uri_functions_encode_and_decode_with_uri_error` and
+  `t/2159-jawn-web-a4-five-slices-6.t`.
+- **A4.6 jawnjs `do...while` landed 2026-12-24:** `src/lexer.rs` adds the `do`
+  keyword, `src/ast.rs`/`src/parser.rs` parse `do body while (test)` and
+  `src/runtime.rs` runs the body before the test while honouring `break` and
+  `continue`. Tests:
+  `do_while_runs_body_before_test_and_honors_break_continue` and
+  `t/2159-jawn-web-a4-five-slices-6.t`.
+
