@@ -511,6 +511,12 @@ checkout and the master — the authority:
   and covers them. The release promotion always runs its release tier over the delta, so the working gate is a scoped
   integration gate and never the only gate on a release. The worktrees themselves are left to
   `worktree_gc`; a landed branch is recognized by the subject a rebase preserves.
+- **A rebase-needed ticket is refused before the suite.** `LandQueue::prescan_ticket` answers
+  `git merge-tree --write-tree` from the two commit ids alone (plus the merge-commit and
+  nothing-left checks), so a ticket whose branch conflicts with the trunk on a real file is
+  refused with the `rebase` class in `run_wave` before the train worktree is made or any test
+  runs, and the agent rebases and enqueues again at once. A conflict confined to generated files
+  or shared docs is not a prescan refusal; integration still resolves those.
 - **One hot-file branch per wave.** The name maps (`Manager/Index.pm`, `Declarations.pm`,
   `Domain/Loader.pm`, the route rows) and the help/language tables are the conflict class; a second
   hot ticket waits for the next wave.

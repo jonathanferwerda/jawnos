@@ -1607,6 +1607,30 @@ subtest 'a doc conflict keeps both sides and the source lands' => sub {
 	is($st->{'ticket'}{'state'}, 'landed', 'and the ticket is landed');
 };
 
+subtest 'a conflicting ticket is refused before the train or the suite runs' => sub {
+	my $f = fixture();
+
+	# The trunk changes real.txt while the branch changes the same line.
+	write_file("$f->{'primary'}/real.txt", "trunk\n");
+	git($f->{'primary'}, 'add', '--', 'real.txt');
+	git($f->{'primary'}, 'commit', '-m', 'trunk: change real.txt');
+	git($f->{'primary'}, 'push', 'origin', 'main');
+
+	commit_file($f->{'wt1'}, 'real.txt', "branch\n", 'one: change real.txt');
+	my ($erc, $eout) = enqueue($f, $f->{'wt1'}, '--no-preflight');
+	is($erc, 0, 'the branch enqueues (preflight bypassed)') or diag($eout);
+
+	my ($rc, $out) = coordinator($f, '--train-size', '1', '--jobs', '1', '--no-restart');
+	is($rc, 0, 'the coordinator drains') or diag($out);
+	my @suite = lines("$f->{'marker'}/suite");
+	is(scalar @suite, 0, 'the suite never ran for a branch that needs a rebase');
+	my (undef, $st) = status($f, '--branch', 'agent/one');
+	is($st->{'ticket'}{'state'}, 'refused', 'the ticket is refused');
+	is($st->{'ticket'}{'result'}{'reason_class'}, 'rebase', 'with the rebase class');
+	like($st->{'ticket'}{'result'}{'message'}, qr/conflicts with the train \(real\.txt\)/,
+		'and names the conflicting file');
+};
+
 subtest '--coalesce 0 parses and leaves the drain immediate' => sub {
 	my $f = fixture();
 	commit_file($f->{'wt1'}, 'one.txt', "one\n", 'one: add a branch');

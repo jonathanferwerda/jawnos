@@ -10,7 +10,10 @@
 #   perl scripts/land_coordinator.pl --dry-run
 #
 # One coordinator per checkout (the lock is in the git common dir). It takes the
-# oldest tickets, rebases each branch onto the growing tip, bumps VERSION per
+# oldest tickets, prescans each against the trunk (a branch that conflicts, has
+# merge commits or nothing left is refused from the commit ids alone, before the
+# train worktree or the suite), rebases each branch onto the growing tip, bumps
+# VERSION per
 # branch, regenerates the generated indexes once at the tip, then runs the tests
 # that claim the wave's files (the full suite when a path is unclaimed) ONCE on
 # the integrated tree, pushes that tree atomically and restarts once. A wave
@@ -289,6 +292,26 @@ sub run_wave {
 		logit("fetch failed: $fout");
 		return { result => 'fetch_failed', stop => 1 };
 	}
+
+	# Prescan before the train worktree or the suite: a ticket whose branch
+	# conflicts with the trunk (or carries merge commits, or has nothing left)
+	# is refused from the commit ids alone, so the agent can rebase and enqueue
+	# again at once instead of waiting out a whole wave for the same answer.
+	my $trunk_ref = "origin/$opt->{'trunk'}";
+	my @live_wave;
+	for my $t (@$wave) {
+		my ($ok, $class, $why) = LandQueue::prescan_ticket($root, $t, $trunk_ref);
+		if (!$ok) {
+			refuse_ticket($dir, $t, $class, $why);
+			next;
+		}
+		push @live_wave, $t;
+	}
+	if (!@live_wave) {
+		release($lock);
+		return { result => 'nothing_integrated' };
+	}
+	$wave = \@live_wave;
 
 	# The train must not live under /tmp: the relay deliberately refuses /tmp,
 	# and a train there makes t/71 fail for a reason that has nothing to do with

@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-25
 
+- v0.1.7295 - land coordinator: prescan tickets so a rebase-needed branch is refused before the suite
 - v0.1.7294 - agents: slice 3a dynamic-join leader note + wait/heartbeat/reap CLI (job 00000034)
 - v0.1.7293 - engine: jawn-web A1 next five protocol screens (Health, Reminders, Embedded, Crypto, Process Monitor)
 - v0.1.7292 - lander: add land_cancel.pl to withdraw a live queued ticket

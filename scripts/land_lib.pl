@@ -663,6 +663,55 @@ sub is_hot_ticket {
 	return 0;
 }
 
+# Cheap answer to "will this ticket need a rebase before it can land?".
+# merge-tree decides from the commit ids alone - no worktree, no cherry-pick,
+# no suite - so the coordinator can refuse the ticket before it builds the
+# train or runs a test, and the agent rebases and enqueues again at once.
+# A conflict confined to the lander's generated files or shared docs is not a
+# rebase (the train resolves those); an error past a plain conflict (an old
+# git, missing objects) is not a refusal either - integration stays the judge.
+sub prescan_ticket {
+	my ($root, $t, $trunk) = @_;
+	local $ENV{'LC_ALL'} = 'C';
+	my $sha = $t->{'sha'} // '';
+	return (0, 'stale', 'the ticket has no sha') unless length $sha;
+
+	my ($erc) = run_cmd('git', '-C', $root, 'cat-file', '-e', "$sha^{commit}");
+	return (0, 'stale', "the ticket's commit $sha is not in the repository; enqueue again")
+		if $erc != 0;
+
+	my ($brc, $base) = run_cmd('git', '-C', $root, 'merge-base', $trunk, $sha);
+	return (0, 'stale', "cannot find the merge base of $sha with $trunk")
+		unless $brc == 0 && defined $base && length $base;
+
+	my ($mrc, $merges) = run_cmd('git', '-C', $root, 'rev-list', '--merges', '--count', "$base..$sha");
+	return (0, 'rebase', 'the branch contains merge commits; rebase it linear before enqueueing')
+		if $mrc == 0 && ($merges // 0) > 0;
+
+	my ($crc, $count) = run_cmd('git', '-C', $root, 'rev-list', '--count', "$base..$sha");
+	return (0, 'nothing', 'the branch has no commits left to land; it is already on the trunk')
+		if $crc == 0 && ($count // 0) == 0;
+
+	my ($trc, $tout) = run_cmd('git', '-C', $root, 'merge-tree',
+		'--write-tree', '--name-only', $trunk, $sha);
+	return (1, '', '') unless $trc == 1;    # clean, or a git too old to judge
+
+	my @lines = split /\n/, ($tout // '');
+	shift @lines if @lines;    # the merged tree's oid
+	my @conflicts;
+	for my $line (@lines) {
+		last unless length $line;    # a blank line opens the informational messages
+		push @conflicts, $line;
+	}
+	my @real = grep { !is_generated_path($_) && !is_doc_path($_) } @conflicts;
+	return (1, '', '') unless @real;
+
+	return (0, 'rebase', 'the branch conflicts with the train (' . join(', ', @real) . '); '
+		. 'rebase it onto the new trunk and enqueue again '
+		. '(perl scripts/coding_rebase.pl fetches and rebases the worktree; resolve its named files, '
+		. 'then run it with --continue)');
+}
+
 sub changed_files {
 	my ($root, $base, $sha) = @_;
 	my ($rc, $out) = run_cmd('git', '-C', $root, 'diff', '--name-only', "$base..$sha");
