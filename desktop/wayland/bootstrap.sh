@@ -39,6 +39,10 @@ sed "s|set \$jawnos .*|set \$jawnos $REPO_ROOT|" \
 	"$REPO_ROOT/desktop/wayland/sway.conf" > "$HOME/.config/sway/config"
 chmod +x "$REPO_ROOT/desktop/wayland/jawnos-session"
 
+say "session selector"
+$SUDO install -Dm0755 "$REPO_ROOT/desktop/wayland/jawnos-session-select" \
+	/usr/local/bin/jawnos-session-select
+
 cat <<'NEXT'
 
 == done. Next steps

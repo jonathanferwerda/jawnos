@@ -126,8 +126,9 @@ Not started in the Sway session: `xfce4-session`, `xfwm4`, `xfce4-panel`,
   maps freedesktop categories to the JawnOS shelves and launches by catalogue
   id (never a raw command from the page; `Terminal=true` runs `foot -e`).
   `qt_shell` exposes `native_apps` (rendering theme icons through Qt) and
-  `native_launch` on the bridge; `gtk_shell` exposes the same actions (icons
-  fall back to the house icon for now). The HTML start menu fetches the
+  `native_launch` on the bridge; `gtk_shell` exposes the same actions and
+  renders catalogue icons through the GTK icon theme with the same lookup
+  order. The HTML start menu fetches the
   catalogue once, adds the rows with favourites/recent, and launches on press.
   Tests: `t/2091-sway-native-apps.t`, `desktop/tests/test_native_apps.py`.
 - **Native windows as JawnOS windows:** `desktop/jawnos_desktop/native_windows.py`
@@ -172,9 +173,13 @@ Not started in the Sway session: `xfce4-session`, `xfwm4`, `xfce4-panel`,
   (`dbus-update-activation-environment --systemd …` or
   `systemctl --user import-environment …`) so user units (`jawnos-voice`,
   `jawnos-usage` when the session starts them) see the session.
-- The session starts: `jawnos-session` (audio/jawn/view), `jawnos-wallpaper`,
+- The session starts: `jawnos-session` (audio/jawn/desktop), `jawnos-wallpaper`,
   `jawnos-shell`, `jawnos-usage`, `polkit-gnome-authentication-agent-1`, and
   XDG autostart is not processed by Sway (no `xfce-*` entries leak in).
+  `t/2092-sway-native-windows.t` pins that the Sway config and session scripts
+  start none of the XFCE session/tray entries and start the replacements
+  (audio, wallpaper, native notifications, app time, swaylock idle,
+  `jawnos-display`, `wl-clipboard`).
 - Where XFCE services had a job, the replacement is: network → JawnOS Network
   app (and `nm-applet` only on demand), sound → JawnOS Sound/taskbar,
   power/battery → JawnOS Power, notifications → JawnOS native notifications,
@@ -249,8 +254,10 @@ Not started in the Sway session: `xfce4-session`, `xfwm4`, `xfce4-panel`,
   exports), filters hidden/no-display/TryExec/OnlyShowIn, maps shelf
   categories, and launches `Exec` directly (field codes expanded; `foot -e`
   for terminal apps). The Qt bridge renders the icons; the HTML start menu adds
-  the rows. Still open: icon rendering for the GTK engine and a desktop-entry
-  override for the bar's own `fuzzel` launcher.
+  the rows. The bundled `desktop/applications/fuzzel.desktop` override gives
+  the bar's own `fuzzel` launcher its own catalogue row and icon, and the GTK
+  engine renders catalogue icons through `native_apps.icon_lookup_kind` and
+  the GTK icon theme.
 - **Taskbar:** `jawnos-shell` renders the Sway window list alongside the bar
   (buttons focus the window; right-click opens Focus, Fullscreen, Float and
   Close). The in-page taskbar and dock render the same windows through the
@@ -331,6 +338,18 @@ Not started in the Sway session: `xfce4-session`, `xfwm4`, `xfce4-panel`,
    window list + native app catalogue, voice widget, Guide Sway backend.
 4. Only when the table is solid: repeat on the laptop (Iris Xe), then keep
    XFCE as the fallback session until the next month.
+
+### Switching the session (LightDM)
+
+`desktop/wayland/jawnos-session-select <jawnos-compositor|sway|xfce>` writes the
+three LightDM selection places (`/etc/lightdm/lightdm.conf` `user-session=`, the
+AccountsService `/var/lib/AccountsService/users/<user>` `XSession=` — and the
+test box's `lightdm.conf.d/60-jawnos-test.conf` drop-in when it already carries
+`user-session` — and `~/.dmrc` `Session=`), refreshes `accounts-daemon` and
+restarts LightDM (`--no-restart`/`--dry-run` skip the system commands).
+`bootstrap.sh` installs it at `/usr/local/bin/jawnos-session-select`. Session
+names: `jawnos-compositor` (the compositor entry), `sway` (`jawnos`, the Sway
+fallback) and `xfce`. Tests: `t/jawnos-compositor-session.t`.
 
 ### Table setup notes (2026-12-21)
 

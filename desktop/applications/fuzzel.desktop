@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Fuzzel
+Comment=Application launcher
+Exec=fuzzel
+Icon=system-search
+Categories=System;Utility;
+Keywords=launcher;run;search;

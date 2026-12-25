@@ -1,4 +1,4 @@
-# tests-for: desktop/jawnos_desktop/native_apps.py desktop/tests/test_native_apps.py desktop/jawnos_desktop/qt_shell.py desktop/jawnos_desktop/gtk_shell.py public/js/manager/manager/05_start_menu.js public/js/manager/manager/11_lock_session.js perl/help/topics_features.pl docs/desktop-wayland.md
+# tests-for: desktop/jawnos_desktop/native_apps.py desktop/tests/test_native_apps.py desktop/applications/fuzzel.desktop desktop/jawnos_desktop/qt_shell.py desktop/jawnos_desktop/gtk_shell.py public/js/manager/manager/05_start_menu.js public/js/manager/manager/11_lock_session.js perl/help/topics_features.pl docs/desktop-wayland.md
 # covers:    native applications in the JawnOS start menu: the XDG desktop-entry
 #            catalogue (filtering, shelf categories, field-code expansion,
 #            terminal launch), the desktop shell bridge actions (native_apps
@@ -42,15 +42,31 @@ like($module, qr/^def launch\(desktop_id, runner=None, foot=None, apps=None\):/m
 	'launch takes a catalogue id, not a command');
 like($module, qr/if app is None:\s*\n\s*return \{"ok": False, "error": "unknown app"\}/,
 	'an unknown id is refused');
+like($module, qr/^def bundled_overrides_dir\(\):/m,
+	'bundled desktop-entry overrides sit between the user and system dirs');
+like($module, qr/^def icon_lookup_kind\(name, exists=None\):/m,
+	'the shells share one icon lookup order');
+ok(-f "$root/desktop/applications/fuzzel.desktop",
+	'the fuzzel override desktop entry ships with the checkout');
 unlike($module, qr/from PySide6|from gi\.repository|import tkinter/,
 	'the catalogue module is toolkit-free');
 
 like($qt, qr/"native_apps", "native_launch"/, 'the Qt bridge allows the native-app actions');
 like($qt, qr/native_apps\.catalog\(_native_icon_data\)/,
 	'the Qt bridge renders theme icons for the catalogue');
+like($qt, qr/native_apps\.icon_lookup_kind\(name\)/,
+	'using the shared icon lookup order');
 like($qt, qr/native_apps\.launch\(str\(args\.get\("id"\) or ""\)\)/,
 	'the Qt bridge launches a catalogue id');
 like($gtk, qr/"native_apps", "native_launch"/, 'the GTK bridge allows the same actions');
+like($gtk, qr/gi\.require_version\("GdkPixbuf", "2\.0"\)/,
+	'the GTK shell loads the GdkPixbuf namespace');
+like($gtk, qr/^def _native_icon_data\(name\):/m,
+	'the GTK bridge renders theme icons for the catalogue');
+like($gtk, qr/native_apps\.catalog\(_native_icon_data\)/,
+	'through the shared icon loader');
+like($gtk, qr/native_apps\.icon_lookup_kind\(name\)/,
+	'using the shared icon lookup order');
 like($gtk, qr/native_apps\.launch\(str\(args\.get\("id"\) or ""\)\)/,
 	'and launches the same catalogue ids');
 

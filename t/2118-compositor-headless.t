@@ -1,9 +1,11 @@
 # tests-for: desktop/compositor/build.sh desktop/compositor/main.c desktop/compositor/ipc.c desktop/compositor/config.c desktop/compositor/background.c desktop/mkosi/mkosi.extra/usr/local/bin/jawnos-display
 # covers:    a real headless jawnos-compositor built against wlroots 0.20:
 #            configured output mode/scale/transform, runtime output scale,
-#            page-window IPC rows, the background and a whole-output screenshot
-#            PPM, and a clean SIGTERM exit that removes the socket. Skips when
-#            wlroots-0.20 development files are not installed.
+#            page-window IPC rows, the background, a whole-output screenshot
+#            PPM, grim wlr-screencopy capture agreeing on the background
+#            pixel, and a clean SIGTERM exit that removes the socket. Skips
+#            when wlroots-0.20 development files are not installed; the grim
+#            capture also skips without grim.
 
 use strict;
 use warnings;
@@ -25,6 +27,9 @@ SKIP: {
 		unless system("command -v wayland-scanner >/dev/null 2>&1") == 0;
 
 	my $tmp = tempdir(CLEANUP => 1);
+	my $runtime = "$tmp/runtime";
+	mkdir $runtime or die "$runtime: $!";
+	chmod 0700, $runtime;
 	my $bin = "$tmp/jawnos-compositor";
 	my $build = `cd '$root' && sh desktop/compositor/build.sh '$bin' 2>&1`;
 	is($? >> 8, 0, 'desktop/compositor/build.sh builds the compositor') or diag($build);
@@ -47,6 +52,7 @@ SKIP: {
 		if ($pid == 0) {
 			open(STDOUT, '>', $log) or POSIX::_exit(127);
 			open(STDERR, '>&', \*STDOUT) or POSIX::_exit(127);
+			$ENV{XDG_RUNTIME_DIR} = $runtime;
 			$ENV{JAWNOS_COMPOSITOR_CONFIG_DIR} = $cfg;
 			$ENV{JAWNOS_COMPOSITOR_SOCKET} = $socket;
 			$ENV{JAWNOS_COMPOSITOR_ANIMATIONS} = '0';
@@ -60,6 +66,17 @@ SKIP: {
 		}
 		ok(-S $socket, 'the headless compositor creates its IPC socket')
 			or diag(slurp($log));
+
+		my $wsock;
+		my $wdeadline = time() + 8;
+		while (time() < $wdeadline) {
+			my @g = grep { -S $_ } glob("$runtime/wayland-*");
+			if (@g) { $wsock = $g[0]; last; }
+			select undef, undef, undef, 0.1;
+		}
+		ok($wsock, 'the headless compositor binds a private Wayland socket')
+			or diag(slurp($log));
+		my $wayland_display = $wsock ? (split(m{/}, $wsock))[-1] : 'wayland-0';
 
 		my $ipc = sub {
 			my ($command) = @_;
@@ -133,6 +150,39 @@ SKIP: {
 		}
 		is(unpack('H*', $pixel), unpack('H*', pack('C3', 0x10, 0x20, 0x30)),
 			'the screenshot pixel is the background colour');
+
+		SKIP: {
+			my $grim = `command -v grim 2>/dev/null`;
+			chomp $grim;
+			skip 'grim is not installed here', 5 unless length($grim) && -x $grim;
+			my $gppm = "$tmp/grim.ppm";
+			my $gpng_err = '';
+			my $grc;
+			{
+				local %ENV = (%ENV,
+					XDG_RUNTIME_DIR => $runtime,
+					WAYLAND_DISPLAY => $wayland_display,
+				);
+				$grc = system($grim, '-t', 'ppm', '-o', 'HEADLESS-1', $gppm);
+			}
+			is($grc, 0, 'grim captures HEADLESS-1 over wlr-screencopy') or diag($gpng_err);
+			ok(-s $gppm, 'grim wrote a capture image');
+			my $gdata = slurp($gppm, 'raw');
+			my $gpixel = '';
+			if (defined $gdata && $gdata =~ /\AP6\s+(?:#.*?\n\s*)*(\d+)\s+(\d+)\s+(\d+)\s/s) {
+				my ($gw, $gh, $gmax) = ($1, $2, $3);
+				$gpixel = substr($gdata, $+[0], 3);
+				ok($gw > 0 && $gh > 0 && $gmax == 255,
+					'grim wrote a binary P6 PPM')
+					or diag("grim header: ${gw}x${gh} max=$gmax");
+			} else {
+				fail('grim wrote a binary P6 PPM');
+			}
+			is(unpack('H*', $gpixel), unpack('H*', pack('C3', 0x10, 0x20, 0x30)),
+				'grim capture pixel matches the background colour');
+			is(unpack('H*', $gpixel), unpack('H*', $pixel),
+				'grim and the IPC screenshot agree on the pixel');
+		}
 
 		kill 'TERM', $pid;
 		waitpid($pid, 0);

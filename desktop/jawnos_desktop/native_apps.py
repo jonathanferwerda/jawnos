@@ -34,12 +34,34 @@ def _list(value):
     return [part.strip() for part in str(value or "").split(";") if part.strip()]
 
 
+def icon_lookup_kind(name, exists=None):
+    """The icon lookup order the shells share: an existing absolute path first,
+    else a theme icon name."""
+    text = str(name or "").strip()
+    if not text:
+        return ("", "")
+    check = exists if exists is not None else os.path.exists
+    if os.path.isabs(text) and check(text):
+        return ("file", text)
+    return ("theme", text)
+
+
+def bundled_overrides_dir():
+    """The desktop-entry overrides shipped with the checkout/install.
+
+    Kept between the user's applications dir and the system ones, so a user
+    entry still wins and a system entry for the same desktop id is replaced.
+    """
+    return os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+                        "applications")
+
+
 def applications_dirs():
     """The XDG applications directories, highest precedence first."""
     home = os.path.expanduser("~")
     data_home = os.environ.get("XDG_DATA_HOME") or os.path.join(home, ".local", "share")
     data_dirs = os.environ.get("XDG_DATA_DIRS") or "/usr/local/share:/usr/share"
-    out = [os.path.join(data_home, "applications")]
+    out = [os.path.join(data_home, "applications"), bundled_overrides_dir()]
     for entry in data_dirs.split(":"):
         entry = entry.strip()
         if entry:

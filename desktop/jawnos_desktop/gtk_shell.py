@@ -218,14 +218,47 @@ import gi  # noqa: E402
 
 gi.require_version("Gtk", "3.0")
 gi.require_version("Gdk", "3.0")
+gi.require_version("GdkPixbuf", "2.0")
 gi.require_version("WebKit2", "4.1")
-from gi.repository import Gdk, GLib, Gtk, WebKit2  # noqa: E402
+from gi.repository import Gdk, GdkPixbuf, GLib, Gtk, WebKit2  # noqa: E402
 try:
     import cairo  # noqa: E402
 except Exception:  # pragma: no cover - GTK3 needs pycairo for drawing
     cairo = None
 
 from . import gps, keepawake, native_apps, native_windows  # noqa: E402
+
+
+_native_icon_cache = {}
+
+
+def _native_icon_data(name):
+    """One desktop entry's icon, rendered through the GTK icon theme as a data URI."""
+    kind, value = native_apps.icon_lookup_kind(name)
+    if not value:
+        return ""
+    if value in _native_icon_cache:
+        return _native_icon_cache[value]
+    data = ""
+    try:
+        import base64
+        pixbuf = None
+        if kind == "file":
+            pixbuf = GdkPixbuf.Pixbuf.new_from_file_at_scale(value, 32, 32, True)
+        else:
+            theme = Gtk.IconTheme.get_default()
+            info = theme.lookup_icon(value, 32, 0) if theme is not None else None
+            if info is not None:
+                pixbuf = info.load_icon()
+        if pixbuf is not None:
+            ok, blob = pixbuf.save_to_bufferv("png", [], [])
+            if ok and blob:
+                data = ("data:image/png;base64,"
+                        + base64.b64encode(bytes(blob)).decode("ascii"))
+    except Exception:
+        data = ""
+    _native_icon_cache[value] = data
+    return data
 
 
 def _context_get():
@@ -1153,7 +1186,7 @@ class WebViewPanel(Gtk.Box):
             args = message.get("args") or {}
             try:
                 if action == "native_apps":
-                    reply = {"ok": True, "apps": native_apps.catalog(None)}
+                    reply = {"ok": True, "apps": native_apps.catalog(_native_icon_data)}
                 elif action == "native_launch":
                     reply = native_apps.launch(str(args.get("id") or ""))
                 elif action == "sway_windows":

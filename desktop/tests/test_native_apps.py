@@ -173,5 +173,57 @@ class LaunchTests(FixtureCase):
         self.assertEqual(seen, [["/usr/bin/foot", "-e", "htop"]])
 
 
+class IconLookupTests(unittest.TestCase):
+    def test_lookup_order_prefers_existing_absolute_path(self):
+        self.assertEqual(
+            native_apps.icon_lookup_kind("/usr/share/icons/x.png",
+                                         exists=lambda _p: True),
+            ("file", "/usr/share/icons/x.png"))
+
+    def test_lookup_falls_back_to_theme_name(self):
+        self.assertEqual(
+            native_apps.icon_lookup_kind("zed", exists=lambda _p: False),
+            ("theme", "zed"))
+
+    def test_lookup_rejects_empty(self):
+        self.assertEqual(native_apps.icon_lookup_kind(""), ("", ""))
+
+
+class BundledOverrideTests(unittest.TestCase):
+    def test_bundled_fuzzel_override_is_listed(self):
+        bundled = native_apps.bundled_overrides_dir()
+        self.assertTrue(os.path.isfile(os.path.join(bundled, "fuzzel.desktop")))
+        rows = native_apps.scan([bundled])
+        fuzzel = next((a for a in rows if a["id"] == "fuzzel"), None)
+        self.assertIsNotNone(fuzzel)
+        self.assertEqual(fuzzel["name"], "Fuzzel")
+        self.assertEqual(fuzzel["exec"], "fuzzel")
+        self.assertTrue(fuzzel["icon"])
+
+    def test_bundled_override_wins_over_system_entry(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            system = os.path.join(tmp, "applications")
+            write(os.path.join(system, "fuzzel.desktop"),
+                  "[Desktop Entry]\nType=Application\n"
+                  "Name=Generic Launcher\nExec=something %U\n")
+            rows = native_apps.scan([native_apps.bundled_overrides_dir(), system])
+            fuzzel = next(a for a in rows if a["id"] == "fuzzel")
+            self.assertEqual(fuzzel["name"], "Fuzzel")
+            self.assertEqual(fuzzel["exec"], "fuzzel")
+
+    def test_default_dirs_place_bundled_before_system(self):
+        original = os.environ.get("XDG_DATA_HOME")
+        os.environ["XDG_DATA_HOME"] = "/tmp/jw-home"
+        try:
+            dirs = native_apps.applications_dirs()
+        finally:
+            if original is None:
+                os.environ.pop("XDG_DATA_HOME", None)
+            else:
+                os.environ["XDG_DATA_HOME"] = original
+        self.assertEqual(dirs[0], "/tmp/jw-home/applications")
+        self.assertEqual(dirs[1], native_apps.bundled_overrides_dir())
+
+
 if __name__ == "__main__":
     unittest.main()

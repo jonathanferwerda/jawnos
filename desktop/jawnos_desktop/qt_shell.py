@@ -1282,10 +1282,13 @@ def _native_icon_data(name):
     try:
         from PySide6.QtCore import QBuffer, QByteArray, QIODevice
         from PySide6.QtGui import QIcon
-        if os.path.isabs(name) and os.path.exists(name):
-            icon = QIcon(name)
+        kind, value = native_apps.icon_lookup_kind(name)
+        if kind == "file":
+            icon = QIcon(value)
+        elif kind == "theme":
+            icon = QIcon.fromTheme(value)
         else:
-            icon = QIcon.fromTheme(name)
+            icon = QIcon()
         if not icon.isNull():
             pixmap = icon.pixmap(32, 32)
             if not pixmap.isNull():

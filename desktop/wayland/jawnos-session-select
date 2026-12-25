@@ -1,0 +1,180 @@
+#!/usr/bin/env python3
+"""jawnos-session-select -- choose the JawnOS compositor, Sway or XFCE session.
+
+LightDM picks a session from three places: /etc/lightdm/lightdm.conf
+(user-session=), /var/lib/AccountsService/users/<user> (XSession=) and
+~/.dmrc (Session=). Switching back from the compositor also needs the
+accounts-daemon cache refreshed before LightDM restarts, or LightDM can
+relaunch the previous session. This helper sets all three, refreshes
+accounts-daemon and restarts LightDM.
+
+    jawnos-session-select jawnos-compositor
+    jawnos-session-select sway
+    jawnos-session-select xfce
+    jawnos-session-select jawnos-compositor --dry-run --no-restart
+"""
+
+import argparse
+import os
+import pwd
+import re
+import subprocess
+import sys
+
+# Session argument -> LightDM session desktop id. Sway's entry is jawnos.desktop
+# (JawnOS Sway); the compositor entry is jawnos-compositor.desktop.
+SESSIONS = {
+    "jawnos-compositor": "jawnos-compositor",
+    "compositor": "jawnos-compositor",
+    "sway": "jawnos",
+    "jawnos": "jawnos",
+    "xfce": "xfce",
+    "xfce-wayland": "xfce-wayland",
+}
+
+DEFAULT_LIGHTDM = "/etc/lightdm/lightdm.conf"
+DEFAULT_DROPIN = "/etc/lightdm/lightdm.conf.d/60-jawnos-test.conf"
+ACCOUNTS_TEMPLATE = "/var/lib/AccountsService/users/%s"
+
+
+def set_ini_key(text, key, value, section):
+    """Set key=value in the named INI section, preserving the rest of the file."""
+    lines = text.splitlines()
+    key_pat = re.compile(r"^(?P<indent>\s*)" + re.escape(key) + r"\s*=\s*.*$", re.I)
+    sec_pat = re.compile(r"^\s*\[(?P<name>[^\]]+)\]\s*$")
+    out = []
+    in_target = False
+    header_at = None
+    replaced = False
+    for line in lines:
+        m = sec_pat.match(line)
+        if m:
+            in_target = m.group("name").strip().lower() == section.lower()
+            out.append(line)
+            if in_target and header_at is None:
+                header_at = len(out)
+            continue
+        if in_target:
+            km = key_pat.match(line)
+            if km:
+                out.append("%s%s=%s" % (km.group("indent"), key, value))
+                replaced = True
+                continue
+        out.append(line)
+    if not replaced:
+        line_new = "%s=%s" % (key, value)
+        if header_at is not None:
+            out.insert(header_at, line_new)
+        else:
+            if out and out[-1].strip():
+                out.append("")
+            out.append("[%s]" % section)
+            out.append(line_new)
+    return "\n".join(out) + "\n"
+
+
+def read_text(path):
+    try:
+        with open(path, "r", encoding="utf-8", errors="replace") as handle:
+            return handle.read()
+    except OSError:
+        return ""
+
+
+def write_text(path, text, dry_run, changed):
+    old = read_text(path)
+    if old == text:
+        return False
+    changed.append(path)
+    if dry_run:
+        print("would write %s" % path)
+        return True
+    parent = os.path.dirname(path)
+    if parent and not os.path.isdir(parent):
+        os.makedirs(parent, exist_ok=True)
+    tmp = path + ".jawnos-next"
+    with open(tmp, "w", encoding="utf-8") as handle:
+        handle.write(text)
+    os.replace(tmp, path)
+    print("wrote %s" % path)
+    return True
+
+
+def user_home(user):
+    try:
+        return pwd.getpwnam(user).pw_dir
+    except KeyError:
+        return os.path.expanduser("~" + user)
+
+
+def run_systemctl(*args, dry_run=False):
+    cmd = []
+    if os.geteuid() != 0:
+        cmd.append("sudo")
+    cmd += ["systemctl", *args]
+    if dry_run:
+        print("would run: " + " ".join(cmd))
+        return 0
+    print("running: " + " ".join(cmd))
+    try:
+        return subprocess.call(cmd)
+    except OSError as exc:
+        print("jawnos-session-select: %s" % exc, file=sys.stderr)
+        return 1
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(
+        description="Select the JawnOS compositor, Sway or XFCE session for LightDM.")
+    parser.add_argument("session", choices=sorted(SESSIONS),
+                        help="jawnos-compositor, sway or xfce")
+    parser.add_argument("--user", default=os.environ.get("SUDO_USER") or pwd.getpwuid(os.getuid()).pw_name,
+                        help="desktop user whose AccountsService row and ~/.dmrc are edited")
+    parser.add_argument("--lightdm-conf", default=os.environ.get("JAWNOS_LIGHTDM_CONF", DEFAULT_LIGHTDM))
+    parser.add_argument("--dropin", default=os.environ.get("JAWNOS_LIGHTDM_DROPIN", DEFAULT_DROPIN))
+    parser.add_argument("--accounts-file", default=None)
+    parser.add_argument("--dmrc", default=None)
+    parser.add_argument("--dry-run", action="store_true",
+                        help="print the files and commands without changing anything")
+    parser.add_argument("--no-restart", action="store_true",
+                        help="skip the accounts-daemon refresh and LightDM restart")
+    args = parser.parse_args(argv)
+
+    target = SESSIONS[args.session]
+    home = user_home(args.user)
+    accounts_file = (args.accounts_file
+                     or os.environ.get("JAWNOS_ACCOUNTS_FILE")
+                     or ACCOUNTS_TEMPLATE % args.user)
+    dmrc = args.dmrc or os.environ.get("JAWNOS_DMRC") or os.path.join(home, ".dmrc")
+
+    changed = []
+    write_text(args.lightdm_conf,
+               set_ini_key(read_text(args.lightdm_conf), "user-session", target, "Seat:*"),
+               args.dry_run, changed)
+    # The test box's drop-in carries user-session too; keep it in step when it
+    # already exists (a drop-in cannot override lightdm.conf, but stale values
+    # confuse the next person).
+    if os.path.isfile(args.dropin) and "user-session" in read_text(args.dropin):
+        write_text(args.dropin,
+                   set_ini_key(read_text(args.dropin), "user-session", target, "Seat:*"),
+                   args.dry_run, changed)
+    write_text(accounts_file,
+               set_ini_key(read_text(accounts_file), "XSession", target, "User"),
+               args.dry_run, changed)
+    write_text(dmrc,
+               set_ini_key(read_text(dmrc), "Session", target, "Desktop"),
+               args.dry_run, changed)
+
+    print("session %s -> %s" % (args.session, target))
+    if args.no_restart:
+        return 0
+    rc = run_systemctl("try-restart", "accounts-daemon", dry_run=args.dry_run)
+    if rc != 0:
+        print("jawnos-session-select: accounts-daemon refresh returned %d" % rc,
+              file=sys.stderr)
+    rc2 = run_systemctl("restart", "--no-block", "lightdm", dry_run=args.dry_run)
+    return rc2 or rc
+
+
+if __name__ == "__main__":
+    sys.exit(main())

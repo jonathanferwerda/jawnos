@@ -1,4 +1,4 @@
-# tests-for: desktop/wayland/jawnos-compositor-session desktop/wayland/jawnos-compositor-session-services desktop/wayland/jawnos-compositor.desktop.in desktop/wayland/jawnos-session desktop/wayland/jawnos-portals.conf desktop/mkosi/mkosi.extra/usr/share/xdg-desktop-portal/jawnos-portals.conf
+# tests-for: desktop/wayland/jawnos-compositor-session desktop/wayland/jawnos-compositor-session-services desktop/wayland/jawnos-compositor.desktop.in desktop/wayland/jawnos-session desktop/wayland/jawnos-session-select desktop/wayland/bootstrap.sh desktop/wayland/jawnos-portals.conf desktop/mkosi/mkosi.extra/usr/share/xdg-desktop-portal/jawnos-portals.conf
 # covers:    the JawnOS compositor session wrapper, its startup services script
 #            and the LightDM/Wayland session entry template: the compositor is
 #            launched with --startup running the existing session services
@@ -20,6 +20,8 @@ my $entry = "$wayland/jawnos-compositor.desktop.in";
 my $existing = "$wayland/jawnos-session";
 my $portals = "$wayland/jawnos-portals.conf";
 my $mkosi_portals = "$root/desktop/mkosi/mkosi.extra/usr/share/xdg-desktop-portal/jawnos-portals.conf";
+my $select = "$wayland/jawnos-session-select";
+my $bootstrap = "$wayland/bootstrap.sh";
 
 my $session_src = read_file($session);
 my $services_src = read_file($services);
@@ -146,5 +148,54 @@ like($portals_src, qr/^org\.freedesktop\.impl\.portal\.Screenshot=wlr$/m,
 	'and Screenshot to xdg-desktop-portal-wlr');
 like($portals_src, qr/^org\.freedesktop\.impl\.portal\.Inhibit=none$/m,
 	'and leaving Inhibit to Wayland idle-inhibit');
+
+# --- session selector helper -------------------------------------------------
+ok(-f $select, 'the session selector helper exists');
+ok(-x $select, 'the session selector helper is executable');
+my $sel_check = `python3 -m py_compile '$select' 2>&1`;
+is($? >> 8, 0, 'the session selector compiles') or diag($sel_check);
+my $sel_src = read_file($select);
+like($sel_src, qr{/etc/lightdm/lightdm\.conf}, 'it edits lightdm.conf');
+like($sel_src, qr{/var/lib/AccountsService/users/}, 'the AccountsService user file');
+like($sel_src, qr{XSession}, 'with XSession');
+like($sel_src, qr{\.dmrc}, 'and ~/.dmrc');
+like($sel_src, qr{accounts-daemon}, 'refreshing the AccountsService cache');
+like($sel_src, qr{"restart",\s*"--no-block",\s*"lightdm"}, 'and restarting LightDM');
+my $boot_src = read_file($bootstrap);
+like($boot_src, qr{jawnos-session-select}, 'bootstrap installs the session selector');
+
+my $sel_tmp = tempdir(CLEANUP => 1);
+my $ldm = "$sel_tmp/lightdm.conf";
+my $acc = "$sel_tmp/users/jawn";
+my $dmrc_f = "$sel_tmp/.dmrc";
+mkdir "$sel_tmp/users";
+for my $pair ([$ldm, "[Seat:*]\nuser-session=xfce\n"],
+		[$acc, "[User]\nXSession=xfce\n"],
+		[$dmrc_f, "[Desktop]\nSession=xfce\n"]) {
+	open(my $fh, '>', $pair->[0]) or die "$pair->[0]: $!";
+	print {$fh} $pair->[1];
+	close $fh;
+}
+my $sel_args = "--lightdm-conf '$ldm' --accounts-file '$acc' --dmrc '$dmrc_f' --no-restart";
+my $s1 = `python3 '$select' jawnos-compositor $sel_args 2>&1`;
+is($? >> 8, 0, 'the selector switches to jawnos-compositor') or diag($s1);
+like(read_file($ldm), qr/^user-session=jawnos-compositor$/m, 'lightdm.conf names the compositor session');
+like(read_file($acc), qr/^XSession=jawnos-compositor$/m, 'AccountsService names the compositor session');
+like(read_file($dmrc_f), qr/^Session=jawnos-compositor$/m, '~/.dmrc names the compositor session');
+my $s2 = `python3 '$select' sway $sel_args 2>&1`;
+is($? >> 8, 0, 'the selector switches to Sway') or diag($s2);
+like(read_file($ldm), qr/^user-session=jawnos$/m, 'lightdm.conf names the Sway entry');
+like(read_file($acc), qr/^XSession=jawnos$/m, 'AccountsService names the Sway entry');
+like(read_file($dmrc_f), qr/^Session=jawnos$/m, '~/.dmrc names the Sway entry');
+my $s3 = `python3 '$select' xfce $sel_args 2>&1`;
+is($? >> 8, 0, 'the selector switches to XFCE') or diag($s3);
+like(read_file($ldm), qr/^user-session=xfce$/m, 'lightdm.conf names XFCE');
+like(read_file($acc), qr/^XSession=xfce$/m, 'AccountsService names XFCE');
+like(read_file($dmrc_f), qr/^Session=xfce$/m, '~/.dmrc names XFCE');
+my $s4 = `python3 '$select' nonsense $sel_args 2>&1`;
+isnt($? >> 8, 0, 'an unknown session is refused');
+my $s5 = `python3 '$select' jawnos-compositor --dry-run --no-restart --lightdm-conf '$ldm' --accounts-file '$acc' --dmrc '$dmrc_f' 2>&1`;
+is($? >> 8, 0, 'a dry run succeeds') or diag($s5);
+like(read_file($ldm), qr/^user-session=xfce$/m, 'a dry run leaves lightdm.conf alone');
 
 done_testing();

@@ -30,6 +30,9 @@ my $taskbar = read_file("$root/public/js/manager/taskbar.js");
 my $layout = read_file("$root/public/js/manager/shell_layout.js");
 my $sway = read_file("$root/desktop/wayland/sway.conf");
 my $session = read_file("$root/desktop/wayland/jawnos-session");
+my $services = read_file("$root/desktop/wayland/jawnos-compositor-session-services");
+my $bootstrap = read_file("$root/desktop/wayland/bootstrap.sh");
+my $idle = read_file("$root/desktop/jawnos_desktop/idle.py");
 my $help = read_file("$root/perl/help/topics_features.pl");
 my $doc = read_file("$root/docs/desktop-wayland.md");
 
@@ -132,5 +135,41 @@ like($shell, qr/self\.ws_box\.setVisible\(False\)/, 'the session bar no longer s
 like($doc, qr/JawnOS desks are the workspaces; Sway workspaces are internal per-desk/,
 	'the desktop plan records JawnOS desks as the workspaces');
 like($help, qr/JawnOS\\'s desks are the workspaces/, 'the help topic says the same');
+
+# XDG autostart is not processed by Sway: no XFCE session/tray entry starts, and
+# each XFCE service has a JawnOS replacement that the session actually starts.
+my $sway_active = join("\n", grep { !/^\s*#/ } split /\n/, $sway);
+my $session_active = join("\n", grep { !/^\s*#/ } split /\n/, $session);
+my $services_active = join("\n", grep { !/^\s*#/ } split /\n/, $services);
+for my $entry (qw(xfce4-session xfwm4 xfce4-panel xfdesktop xfsettingsd
+		xfce4-power-manager xfce4-notifyd xfce4-screensaver xfce4-clipman
+		nm-applet blueman-applet pamac-tray xcape)) {
+	unlike($sway_active, qr/\b\Q$entry\E\b/, "the Sway config does not start $entry");
+	unlike($session_active, qr/\b\Q$entry\E\b/, "jawnos-session does not start $entry");
+	unlike($services_active, qr/\b\Q$entry\E\b/, "the compositor services do not start $entry");
+}
+unlike($sway_active . $session_active . $services_active,
+	qr{(?:/etc/xdg/autostart|\.config/autostart|xdg-autostart)},
+	'no session script reads XDG autostart entries');
+like($sway_active, qr/jawnos-session/, 'the Sway session starts jawnos-session');
+like($sway_active, qr/jawnos-wallpaper/, 'and jawnos-wallpaper (wallpaper)');
+like($sway_active, qr/jawnos-shell/, 'and jawnos-shell (the bar with native notifications)');
+like($sway_active, qr/jawnos-usage/, 'and jawnos-usage (app time)');
+like($sway_active, qr/jawnos-idle/, 'and jawnos-idle (idle lock/swaylock policy)');
+like($sway_active, qr/jawnos-display --once/, 'and jawnos-display (display modes)');
+like($sway_active, qr/wl-copy/, 'the print binding uses wl-clipboard');
+like($session_active, qr/jawnos-audio/, 'jawnos-session starts the audio server (sound replacement)');
+like($session_active, qr/jawnosctl/, 'and the JawnOS server');
+like($idle, qr/swaylock/, 'the idle policy locks with swaylock on Sway');
+like($shell, qr/class ToastWindow/, 'jawnos-shell is the native notification surface');
+for my $app (qw(network sound power)) {
+	ok(-f "$root/templates/apps/$app.html.ep", "the JawnOS " . ucfirst($app) . " app replaces its XFCE service");
+}
+like($bootstrap, qr/wl-clipboard/, 'bootstrap installs wl-clipboard for the clipboard replacement');
+like($doc, qr/network .*JawnOS Network\s+app/s, 'the desktop plan maps network to the JawnOS Network app');
+like($doc, qr/sound .*JawnOS Sound/, 'and sound to the JawnOS Sound app');
+like($doc, qr/power\/battery .*JawnOS Power/, 'and power to the JawnOS Power app');
+like($doc, qr/notifications .*JawnOS native notifications/, 'and notifications to the native surface');
+like($doc, qr/display modes .*jawnos-display/, 'and display modes to jawnos-display');
 
 done_testing();

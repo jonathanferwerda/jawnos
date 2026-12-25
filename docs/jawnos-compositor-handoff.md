@@ -539,6 +539,8 @@ Headless verification 2026-12-24 (table, `wlroots-0.20`, v0.1.7182 and the `outp
 
 Headless verification 2026-12-25 (wlroots target box, isolated headless session): `t/2170-compositor-lock-headless.t` and `t/2118-compositor-headless.t` both pass on real wlroots-0.20/cairo after fixing a target-only `-Werror` build break in `lock_ui.c`: the output-list cleanup redeclared `struct lock_output *out` in the same function scope as the earlier output cursor, so the cleanup now declares only the `otmp` safe-list cursor and reuses the outer `out`. With the lock surface building, `t/2170` reports `T2170_RC=0`: the first `jawnos-lock-ui` reports `locked`, capture is refused while locked, the session stays locked and capture remains refused after the lock client is killed, a second lock client takes over and unlocks, and the compositor exits cleanly on SIGTERM; `t/2118` reports `T2118_RC=0` (29/29: outputs/scale/transform, page-window rows, background PPM pixel, socket removal). The run used a private `XDG_RUNTIME_DIR`/socket and a detached `/tmp` worktree; the live Sway session and LightDM were not touched. The physical two-monitor layout, the live xdg-desktop-portal ScreenCast/PipeWire flight and the LightDM/app-id session check remain manual (gaps below).
 
+Headless verification 2026-12-25 (wlroots target box, grim screencopy): `t/2118-compositor-headless.t` passes 35/35 on the box (private runtime dir/socket, detached `/tmp` worktree, live Sway untouched): `grim -t ppm -o HEADLESS-1` captures over wlr-screencopy and writes a binary P6 whose pixel matches the configured `#102030` background and the IPC screenshot pixel; the grim check skips without `grim` or `wlroots-0.20`.
+
 ## Known gaps / next slices
 
 1. **Per-window surfaces and remaining chrome:** the frame/open/move chrome,
@@ -560,9 +562,13 @@ Headless verification 2026-12-25 (wlroots target box, isolated headless session)
    settings come from the Sway config; touch, touch title-bar drag,
    tablet-as-pointer, tablet-v2 pen and pads, XWayland, xdg-decoration
    server-side decoration and per-output enable/hotplug rules are in;
-   `jawnos-display` configures the compositor too). Remaining: exercise a real
-   `xdg-desktop-portal` ScreenCast/Screenshot request on the table (the portal
-   config selection and headless `grim` capture are verified).
+   `jawnos-display` configures the compositor too). The headless `grim`
+   wlr-screencopy capture is automated in `t/2118-compositor-headless.t`: a PPM
+   captured against a known background colour matches the IPC screenshot pixel,
+   and the capture skips without `grim` or `wlroots-0.20`. Remaining: exercise
+   a real `xdg-desktop-portal` ScreenCast/Screenshot request on the table
+   (the portal config selection is verified; the D-Bus/PipeWire flight stays a
+   documented manual live-session check).
    (`ext-session-lock-v1`, idle/inhibit, the padlock lock
    client and DPMS are in now; the live LightDM lock/unlock by another device's
    fingerprint is verified on the table.)
@@ -577,8 +583,9 @@ Headless verification 2026-12-25 (wlroots target box, isolated headless session)
    live-session checks.
 4. **Tests:** `t/2118-compositor-headless.t` builds and starts the headless
 compositor against a real wlroots buffer (outputs/config transform, runtime
-scale, page-window rows, background + screenshot PPM and a clean SIGTERM exit)
-when `wlroots-0.20` is installed; the lock/capture integration is now `t/2170-compositor-lock-headless.t` (builds compositor + lock-ui in a private runtime dir, locks over the lock-ui stdin/stdout protocol, asserts capture is refused while locked, kills the lock client and checks the session stays locked with a fresh client taking over and unlocking, then a clean SIGTERM; skips without wlroots-0.20/wayland-client/cairo and runs on the wlroots box).
+scale, page-window rows, background + IPC screenshot PPM, grim wlr-screencopy
+capture agreeing on the background pixel, and a clean SIGTERM exit) when
+`wlroots-0.20` is installed (the grim capture also needs `grim`); the lock/capture integration is now `t/2170-compositor-lock-headless.t` (builds compositor + lock-ui in a private runtime dir, locks over the lock-ui stdin/stdout protocol, asserts capture is refused while locked, kills the lock client and checks the session stays locked with a fresh client taking over and unlocking, then a clean SIGTERM; skips without wlroots-0.20/wayland-client/cairo and runs on the wlroots box).
 Keep `t/99-untested.t` happy when adding
 files (claim them in the `# tests-for:` header of the relevant `t/` file).
 
