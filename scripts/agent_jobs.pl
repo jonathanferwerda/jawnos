@@ -148,6 +148,7 @@ agent_jobs.pl - persistent jobs/issues on the shared claim board
   perl scripts/agent_jobs.pl gate --id N [--json]
   perl scripts/agent_jobs.pl ready --parent JOB_ID [--json]
   perl scripts/agent_jobs.pl update --id N [--title TEXT] [--body TEXT]
+                                    [--paths a,b]
                                     [--acceptance TEXT] [--verify COMMAND]
                                     [--source-ref REF] [--order N] [--depends-on IDS]
                                     [--generated-by NAME] [--source-hash HASH]
@@ -1080,6 +1081,11 @@ sub cmd_update {
 		}
 		if (defined $opt{'order'}) {
 			$job->{'order'} = int($opt{'order'});
+			$changed = 1;
+		}
+		if (@{ $opt{'paths'} || [] }) {
+			my @p = split_paths(@{ $opt{'paths'} });
+			if (@p) { $job->{'paths'} = \@p; } else { delete $job->{'paths'}; }
 			$changed = 1;
 		}
 		if (@{ $opt{'verify'} || [] }) {

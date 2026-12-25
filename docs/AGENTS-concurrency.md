@@ -173,7 +173,8 @@ are the shared playbook for what agents should build, fix, verify or watch for.
 - **Slice fields on a job:** `post` accepts `--acceptance "done when"`, `--verify COMMAND`
   (repeatable), `--source-ref DOC#SECTION`, `--order N`, `--depends-on JOB_ID[,JOB_ID]`,
   `--generated-by NAME`, `--source-hash HASH`, `--prompt TEXT` and `--thread NAME [--host H]`;
-  `update --id N` changes or clears them, and `link --id N --thread NAME [--host H]` records the
+  `update --id N` changes or clears them (and `--paths a,b` corrects a job's paths after the
+  fact), and `link --id N --thread NAME [--host H]` records the
   coding conversation. The fields are optional, so old job files keep reading. `complete` now
   walks `--auto-close` children recursively (cycle-guarded), so completing a root can close a
   flagged slice tree. `perl scripts/roadmap_slices.pl --job JOB_ID` imports a roadmap job's

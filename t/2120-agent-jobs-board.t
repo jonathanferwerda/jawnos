@@ -446,12 +446,13 @@ my $only_kids = $JSON->decode($out);
 is($only_kids->{count}, 2, '--parent filters to the direct children');
 
 ($rc, $out) = job_cmd($repo, 'update', '--id', $slice_b->{id}, '--json',
-	'--acceptance', 'b done better', '--verify', '', '--order', '3',
+	'--acceptance', 'b done better', '--verify', '', '--order', '3', '--paths', 'lib/A.pm,lib/B.pm',
 	'--depends-on', $slice_a->{id}, '--source-ref', 'docs/roadmap.md#slice-b');
 is($rc, 0, 'update succeeds');
 my $updated_b = $JSON->decode($out)->{job};
 is($updated_b->{acceptance}, 'b done better', 'update changes acceptance');
 ok(!exists $updated_b->{verify}, 'update with an empty --verify clears verify');
+is_deeply($updated_b->{paths}, [qw(lib/A.pm lib/B.pm)], 'update changes paths');
 is($updated_b->{order}, 3, 'update changes order');
 is_deeply($updated_b->{depends_on}, [ $slice_a->{id} ], 'update stores depends-on');
 is($updated_b->{source_ref}, 'docs/roadmap.md#slice-b', 'update stores source ref');
