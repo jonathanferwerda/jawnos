@@ -445,7 +445,11 @@ row the player last reported in the remembered queue and starts it there, so the
 rest of that list follows; it never replaces the playlist with a single track.
 An ambiguous match falls back to the old word search rather than guessing, and a
 lone word-search hit inside a folder is widened to that folder so it too has a
-next track. Transport (play, pause, next, previous, stop) is
+next track. When no exact shape names anything, a close spelling of an artist,
+album or track is accepted word by word (Damerau-Levenshtein with a small edit
+budget, e.g. "Sufjahn Stevens" or "Sufian Steven" for Sufjan Stevens), but only
+when one name clearly beats the rest; two near names still fall back to the word
+search. Transport (play, pause, next, previous, stop) is
 `POST /manager/music/transport` (`voice_music_extra`), which sends the browser's
 own `musicTransportLocal`.
 

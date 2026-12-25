@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-25
 
+- v0.1.7297 - guide music: match a misheard artist/album/track name in help_music_file
 - v0.1.7296 - IDE Claims Graph panel: kanban lanes for roadmap -> job -> subjob
 - v0.1.7295 - land coordinator: prescan tickets so a rebase-needed branch is refused before the suite
 - v0.1.7294 - agents: slice 3a dynamic-join leader note + wait/heartbeat/reap CLI (job 00000034)

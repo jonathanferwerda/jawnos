@@ -144,4 +144,39 @@ $r = play('Greatest Hits', @hits_a, @hits_b);
 is_deeply([ sort @{ $r->{'files'} } ], [ sort(@hits_a, @hits_b) ],
 	'two albums sharing a title keep the broader answer instead of a guess');
 
+# --- a misheard artist name still names the artist -------------------------
+# The voice brain hears "Sufjahn Stevens" / "Sufian Steven" for Sufjan Stevens;
+# a small spelling slip must still find the artist's whole library.
+my @sufjan_a = (
+	"$root/Sufjan Stevens/A Sun Came/01 We Are What You Say.mp3",
+	"$root/Sufjan Stevens/A Sun Came/02 A Winner Needs A Wand.mp3",
+);
+my @sufjan_b = (
+	"$root/Sufjan Stevens/Illinois/01 Concerning the UFO Sighting.mp3",
+	"$root/Sufjan Stevens/Illinois/02 The Black Hawk War.mp3",
+);
+my @sufjan = (@sufjan_a, @sufjan_b);
+
+$r = play('Sufjahn Stevens', @sufjan, @dark_album);
+is($r->{'found'}, 4, 'an extra letter in the artist name finds every track');
+is_deeply([ sort @{ $r->{'files'} } ], [ sort @sufjan ], 'and only that artist');
+is($r->{'kind'}, 'artist', 'as the artist');
+
+$r = play('sufian steven', @sufjan, @dark_album);
+is_deeply([ sort @{ $r->{'files'} } ], [ sort @sufjan ],
+	'a dropped letter in each word still names the artist');
+
+$r = play('sufajn stevens', @sufjan, @dark_album);
+is_deeply([ sort @{ $r->{'files'} } ], [ sort @sufjan ],
+	'an adjacent swap is one slip of the tongue, not a miss');
+
+# a misspelled album title plays only that album, in order
+$r = play('illinoiz', @sufjan);
+is_deeply($r->{'files'}, \@sufjan_b, 'a misspelled album title plays its album in order');
+is($r->{'kind'}, 'album', 'as the album');
+
+# a query unlike any name is still not guessed at
+$r = play('nothing like the band', @sufjan, @dark_album);
+is($r->{'found'}, 0, 'a query unlike every name still finds nothing');
+
 done_testing();
