@@ -284,7 +284,24 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 window.present(&frame)?;
             }
         }
-        let _ = window.take_input();
+        let events = window.take_input();
+        if !events.is_empty() {
+            let (w, h) = (window.width() as i32, window.height() as i32);
+            let boxes = jawn_web::layout_element_boxes(
+                &page.document(),
+                &page.stylesheet,
+                w,
+                h,
+            );
+            let mut handled = false;
+            for event in &events {
+                handled |= page.dom.handle_input(&boxes, event);
+            }
+            if handled {
+                frame = page.frame(w, h);
+                let _ = window.present(&frame);
+            }
+        }
 
         let mut timeout = match deadline {
             Some(deadline) => {

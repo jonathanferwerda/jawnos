@@ -23,7 +23,8 @@ use crate::html::{Document, Element, Node as HtmlNode};
 use crate::text::{self, TextEngine, TextPiece};
 use crate::style::{
     compute_style, parse_color, AlignItems, BorderStyle, BoxSizing, Clear, ComputedStyle, Display,
-    Edges, FlexDirection, FlexWrap, FloatSide, GridAreas, GridLine, GridTrack, JustifyContent,
+    Edges, FlexDirection, FlexWrap, FloatSide, GradientStop, GridAreas, GridLine, GridTrack,
+    JustifyContent, LinearGradient,
     JustifyItems, Length, LinearLength, LineHeight, ListStyle, MAX_GRID_TRACKS, Overflow, Position,
     TextDecoration, TextOverflow, TextTransform, VerticalAlign, Visibility, WhiteSpace, WordBreak,
 };
@@ -1194,7 +1195,7 @@ impl<'a> Layout<'a> {
                             out,
                         );
                         let placed = self.recorder.end_scope();
-                        if style.position == Position::Relative {
+                        if matches!(style.position, Position::Relative | Position::Sticky) {
                             let (dx, dy) = relative_offset(&style, width);
                             if dx != 0 || dy != 0 {
                                 for node in &mut out[start..] {
@@ -1337,7 +1338,7 @@ impl<'a> Layout<'a> {
         let content_x = box_x + border.left + padding.left;
         let content_y = box_y + border.top + padding.top;
         let saved_positioned = self.positioned;
-        if matches!(style.position, Position::Relative | Position::Absolute) {
+        if matches!(style.position, Position::Relative | Position::Absolute | Position::Sticky) {
             self.positioned = Some(PositionedBlock {
                 x: content_x,
                 y: content_y,
@@ -1435,6 +1436,32 @@ impl<'a> Layout<'a> {
             style.border_radius[3].max(0),
         ];
         let has_radius = radii.iter().any(|&radius| radius > 0);
+        if paints {
+            if let Some(shadow) = style.box_shadow {
+                let spread = shadow.spread;
+                let width = border_width + spread * 2;
+                let height = box_height + spread * 2;
+                if width > 0 && height > 0 {
+                    let rect = Rect::new(
+                        box_x + shadow.dx - spread,
+                        box_y + shadow.dy - spread,
+                        width,
+                        height,
+                    );
+                    if has_radius {
+                        let shadow_radii = [
+                            (radii[0] + spread).max(0),
+                            (radii[1] + spread).max(0),
+                            (radii[2] + spread).max(0),
+                            (radii[3] + spread).max(0),
+                        ];
+                        out.push(Node::rounded_corners(rect, shadow_radii, shadow.color));
+                    } else {
+                        out.push(Node::fill(rect, shadow.color));
+                    }
+                }
+            }
+        }
         if !paints {
             // visibility: hidden keeps the box in layout but paints nothing.
         } else if has_radius && (style.background.is_some() || !has_border) {
@@ -1477,14 +1504,42 @@ impl<'a> Layout<'a> {
                     ));
                 }
             }
-            paint_border(
+            if let Some(gradient) = style.background_image {
+                let inner_w = (border_width - border.left - border.right).max(0);
+                let inner_h = (box_height - border.top - border.bottom).max(0);
+                if inner_w > 0 && inner_h > 0 {
+                    paint_linear_gradient(
+                        out,
+                        Rect::new(
+                            box_x + border.left,
+                            box_y + border.top,
+                            inner_w,
+                            inner_h,
+                        ),
+                        &gradient,
+                    );
+                }
+            }
+            let colors = [
+                style.border_colors[0].or(style.border_color).unwrap_or(style.color),
+                style.border_colors[1].or(style.border_color).unwrap_or(style.color),
+                style.border_colors[2].or(style.border_color).unwrap_or(style.color),
+                style.border_colors[3].or(style.border_color).unwrap_or(style.color),
+            ];
+            let styles = [
+                style.border_styles[0].unwrap_or(style.border_style),
+                style.border_styles[1].unwrap_or(style.border_style),
+                style.border_styles[2].unwrap_or(style.border_style),
+                style.border_styles[3].unwrap_or(style.border_style),
+            ];
+            paint_border_sides(
                 box_x,
                 box_y,
                 border_width,
                 box_height,
                 border,
-                border_color,
-                style.border_style,
+                colors,
+                styles,
                 out,
             );
         }
@@ -1524,6 +1579,21 @@ impl<'a> Layout<'a> {
                 content_height,
                 out,
             );
+        }
+        if paints && element.tag == "img" {
+            if let Some(src) = element.attr("src") {
+                if let Ok(image) = crate::image_decode::decode_data_url(src) {
+                    out.push(Node::image(
+                        Rect::new(
+                            content_x,
+                            content_y,
+                            content_width.max(1),
+                            content_height.max(1),
+                        ),
+                        image,
+                    ));
+                }
+            }
         }
         if paints && is_checkable_control(element) && element.attr("checked").is_some() {
             let inset = if input_kind(element) == "radio" { 3 } else { 2 };
@@ -1736,7 +1806,7 @@ impl<'a> Layout<'a> {
         self.positioned = saved_positioned;
         self.floats.replace(saved);
         let mut boxes = self.recorder.end_scope();
-        if style.position == Position::Relative {
+        if matches!(style.position, Position::Relative | Position::Sticky) {
             let (dx, dy) = relative_offset(style, basis);
             if dx != 0 || dy != 0 {
                 for node in &mut nodes {
@@ -2772,7 +2842,7 @@ impl<'a> Layout<'a> {
             return;
         }
         let span = spans.len();
-        let (offset_x, offset_y) = if style.position == Position::Relative {
+        let (offset_x, offset_y) = if matches!(style.position, Position::Relative | Position::Sticky) {
             relative_offset(style, basis)
         } else {
             (0, 0)
@@ -3300,6 +3370,79 @@ fn span_depth(spans: &[InlineSpan], index: usize) -> usize {
     depth
 }
 
+fn gradient_color(gradient: &LinearGradient, t: i32) -> Color {
+    let t = t.clamp(0, 100);
+    let mut previous: Option<GradientStop> = None;
+    for stop in gradient.stops.iter().flatten() {
+        if stop.offset >= t {
+            if let Some(prev) = previous {
+                if stop.offset == prev.offset {
+                    return stop.color;
+                }
+                let span = (stop.offset - prev.offset).max(1);
+                let f = ((t - prev.offset) * 255 / span).clamp(0, 255);
+                let mix = |a: u8, b: u8| -> u8 {
+                    ((a as i32 * (255 - f) + b as i32 * f) / 255) as u8
+                };
+                return Color::rgba(
+                    mix(prev.color.r, stop.color.r),
+                    mix(prev.color.g, stop.color.g),
+                    mix(prev.color.b, stop.color.b),
+                    mix(prev.color.a, stop.color.a),
+                );
+            }
+            return stop.color;
+        }
+        previous = Some(*stop);
+    }
+    gradient
+        .stops
+        .iter()
+        .flatten()
+        .last()
+        .map(|stop| stop.color)
+        .unwrap_or(Color::TRANSPARENT)
+}
+
+fn paint_linear_gradient(out: &mut Vec<Node>, rect: Rect, gradient: &LinearGradient) {
+    if rect.width <= 0 || rect.height <= 0 || gradient.count == 0 {
+        return;
+    }
+    if gradient.horizontal {
+        let step = (rect.width / 256).max(1);
+        let mut x = 0;
+        while x < rect.width {
+            let width = step.min(rect.width - x);
+            let t = if rect.width <= 1 {
+                0
+            } else {
+                (x + width / 2) * 100 / rect.width
+            };
+            out.push(Node::fill(
+                Rect::new(rect.x + x, rect.y, width, rect.height),
+                gradient_color(gradient, t),
+            ));
+            x += width;
+        }
+    } else {
+        let step = (rect.height / 256).max(1);
+        let mut y = 0;
+        while y < rect.height {
+            let height = step.min(rect.height - y);
+            let t = if rect.height <= 1 {
+                0
+            } else {
+                (y + height / 2) * 100 / rect.height
+            };
+            out.push(Node::fill(
+                Rect::new(rect.x, rect.y + y, rect.width, height),
+                gradient_color(gradient, t),
+            ));
+            y += height;
+        }
+    }
+}
+
 fn paint_border_run(
     out: &mut Vec<Node>,
     x: i32,
@@ -3376,6 +3519,48 @@ fn paint_border(
         style,
         false,
     );
+}
+
+fn paint_border_sides(
+    box_x: i32,
+    box_y: i32,
+    box_width: i32,
+    box_height: i32,
+    border: Edges,
+    colors: [Color; 4],
+    styles: [BorderStyle; 4],
+    out: &mut Vec<Node>,
+) {
+    let edges = [
+        (box_x, box_y, box_width, border.top, true),
+        (
+            box_x + box_width - border.right,
+            box_y,
+            box_height,
+            border.right,
+            false,
+        ),
+        (
+            box_x,
+            box_y + box_height - border.bottom,
+            box_width,
+            border.bottom,
+            true,
+        ),
+        (box_x, box_y, box_height, border.left, false),
+    ];
+    for (index, (x, y, length, thickness, horizontal)) in edges.into_iter().enumerate() {
+        paint_border_run(
+            out,
+            x,
+            y,
+            length,
+            thickness,
+            colors[index],
+            styles[index],
+            horizontal,
+        );
+    }
 }
 
 fn apply_text_transform(text: &str, transform: TextTransform) -> String {
@@ -5942,5 +6127,71 @@ mod tests {
         let texts = scene_text_nodes(&scene);
         assert!(texts.iter().any(|(_, text, ..)| text == "abc"));
         assert!(texts.iter().any(|(_, text, ..)| text == "םולש"));
+    }
+
+    #[test]
+    fn img_src_data_url_paints_the_decoded_image() {
+        let mut bmp = Vec::new();
+        bmp.extend_from_slice(b"BM");
+        bmp.extend_from_slice(&58u32.to_le_bytes());
+        bmp.extend_from_slice(&[0, 0, 0, 0]);
+        bmp.extend_from_slice(&54u32.to_le_bytes());
+        bmp.extend_from_slice(&40u32.to_le_bytes());
+        bmp.extend_from_slice(&1i32.to_le_bytes());
+        bmp.extend_from_slice(&1i32.to_le_bytes());
+        bmp.extend_from_slice(&1u16.to_le_bytes());
+        bmp.extend_from_slice(&24u16.to_le_bytes());
+        bmp.extend_from_slice(&0u32.to_le_bytes());
+        bmp.extend_from_slice(&4u32.to_le_bytes());
+        bmp.extend_from_slice(&[0u8; 16]);
+        bmp.extend_from_slice(&[0, 0, 255, 0]);
+        let url = format!("data:image/bmp;base64,{}", crate::pins::base64_encode(&bmp));
+        let document = parse(&format!("<img width=\"4\" height=\"4\" src=\"{url}\">"));
+        let frame = render_frame(&document, &StyleSheet::default(), 8, 8);
+        assert_eq!(frame.pixel(2, 2), Color::rgba(255, 0, 0, 255));
+    }
+
+    #[test]
+    fn box_shadow_paints_behind_the_box() {
+        let document = parse("<div class=\"b\"></div>");
+        let sheet = StyleSheet::parse(
+            ".b { width: 10px; height: 10px; background: #ff0000; box-shadow: 2px 3px #00ff00; }",
+        );
+        let frame = render_frame(&document, &sheet, 20, 20);
+        assert_eq!(frame.pixel(0, 0), Color::rgba(255, 0, 0, 255));
+        assert_eq!(frame.pixel(11, 12), Color::rgba(0, 255, 0, 255));
+    }
+
+    #[test]
+    fn linear_gradient_background_paints_stops() {
+        let document = parse("<div class=\"g\"></div>");
+        let sheet = StyleSheet::parse(
+            ".g { width: 10px; height: 4px; background-image: linear-gradient(to right, #ff0000, #0000ff); }",
+        );
+        let frame = render_frame(&document, &sheet, 16, 8);
+        assert_eq!(frame.pixel(0, 0), Color::rgba(255, 0, 0, 255));
+        assert_ne!(frame.pixel(9, 0), Color::rgba(255, 0, 0, 255));
+    }
+
+    #[test]
+    fn sticky_position_offsets_like_relative() {
+        let document = parse("<div class=\"s\"></div>");
+        let sheet = StyleSheet::parse(
+            ".s { position: sticky; top: 5px; width: 4px; height: 4px; background: #ff0000; }",
+        );
+        let frame = render_frame(&document, &sheet, 8, 12);
+        assert_eq!(frame.pixel(0, 0), Color::WHITE);
+        assert_eq!(frame.pixel(0, 5), Color::rgba(255, 0, 0, 255));
+    }
+
+    #[test]
+    fn per_side_border_colors_paint_each_edge() {
+        let document = parse("<div class=\"b\"></div>");
+        let sheet = StyleSheet::parse(
+            ".b { width: 4px; height: 4px; border: 2px solid; border-top-color: #ff0000; border-bottom-color: #0000ff; }",
+        );
+        let frame = render_frame(&document, &sheet, 12, 12);
+        assert_eq!(frame.pixel(3, 1), Color::rgba(255, 0, 0, 255));
+        assert_eq!(frame.pixel(3, 6), Color::rgba(0, 0, 255, 255));
     }
 }

@@ -104,6 +104,7 @@ fn position_name(position: Position) -> &'static str {
         Position::Relative => "relative",
         Position::Absolute => "absolute",
         Position::Fixed => "fixed",
+        Position::Sticky => "sticky",
     }
 }
 

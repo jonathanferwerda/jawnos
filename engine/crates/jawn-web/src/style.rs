@@ -161,6 +161,7 @@ pub enum Position {
     Relative,
     Absolute,
     Fixed,
+    Sticky,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -512,12 +513,160 @@ fn apply_grid_placement(style: &mut ComputedStyle, value: &str, column: bool) {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct BoxShadow {
+    pub dx: i32,
+    pub dy: i32,
+    pub blur: i32,
+    pub spread: i32,
+    pub color: Color,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct GradientStop {
+    pub offset: i32,
+    pub color: Color,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LinearGradient {
+    pub horizontal: bool,
+    pub stops: [Option<GradientStop>; 4],
+    pub count: u8,
+}
+
+const MAX_CUSTOM_PROPERTIES: usize = 8;
+const MAX_CUSTOM_NAME: usize = 32;
+const MAX_CUSTOM_VALUE: usize = 96;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct CustomProperty {
+    name_len: u8,
+    name: [u8; MAX_CUSTOM_NAME],
+    value_len: u8,
+    value: [u8; MAX_CUSTOM_VALUE],
+}
+
+impl CustomProperty {
+    const EMPTY: CustomProperty = CustomProperty {
+        name_len: 0,
+        name: [0; MAX_CUSTOM_NAME],
+        value_len: 0,
+        value: [0; MAX_CUSTOM_VALUE],
+    };
+
+    fn name(&self) -> &str {
+        std::str::from_utf8(&self.name[..self.name_len as usize]).unwrap_or("")
+    }
+
+    fn value(&self) -> &str {
+        std::str::from_utf8(&self.value[..self.value_len as usize]).unwrap_or("")
+    }
+}
+
+/// Custom properties (`--name: value`) carried on a computed style and
+/// inherited to descendants; fixed-size so `ComputedStyle` stays `Copy`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CustomProperties {
+    entries: [Option<CustomProperty>; MAX_CUSTOM_PROPERTIES],
+}
+
+impl CustomProperties {
+    pub const fn new() -> CustomProperties {
+        CustomProperties {
+            entries: [None; MAX_CUSTOM_PROPERTIES],
+        }
+    }
+
+    pub fn get(&self, name: &str) -> Option<&str> {
+        self.entries
+            .iter()
+            .flatten()
+            .find(|entry| entry.name() == name)
+            .map(CustomProperty::value)
+    }
+
+    pub fn set(&mut self, name: &str, value: &str) {
+        if name.is_empty() || name.len() > MAX_CUSTOM_NAME || value.len() > MAX_CUSTOM_VALUE {
+            return;
+        }
+        let mut entry = CustomProperty::EMPTY;
+        entry.name[..name.len()].copy_from_slice(name.as_bytes());
+        entry.name_len = name.len() as u8;
+        entry.value[..value.len()].copy_from_slice(value.as_bytes());
+        entry.value_len = value.len() as u8;
+        for slot in &mut self.entries {
+            if slot.map_or(false, |existing| existing.name() == name) {
+                *slot = Some(entry);
+                return;
+            }
+            if slot.is_none() {
+                *slot = Some(entry);
+                return;
+            }
+        }
+        self.entries[0] = Some(entry);
+    }
+}
+
+fn resolve_custom_properties(value: &str, custom: &CustomProperties) -> String {
+    if !value.contains("var(") {
+        return value.to_string();
+    }
+    let mut out = String::with_capacity(value.len());
+    let mut rest = value;
+    while let Some(start) = rest.find("var(") {
+        out.push_str(&rest[..start]);
+        let after = &rest[start + 4..];
+        let Some(end) = find_matching_paren(after) else {
+            out.push_str(&rest[start..]);
+            return out;
+        };
+        let inner = &after[..end];
+        let (name, fallback) = match inner.split_once(',') {
+            Some((name, fallback)) => (name.trim(), Some(fallback.trim())),
+            None => (inner.trim(), None),
+        };
+        let resolved = match custom.get(name) {
+            Some(value) => value.to_string(),
+            None => fallback
+                .map(|fallback| resolve_custom_properties(fallback, custom))
+                .unwrap_or_default(),
+        };
+        out.push_str(&resolved);
+        rest = &after[end + 1..];
+    }
+    out.push_str(rest);
+    out
+}
+
+fn find_matching_paren(text: &str) -> Option<usize> {
+    let mut depth = 0usize;
+    for (index, ch) in text.char_indices() {
+        match ch {
+            '(' => depth += 1,
+            ')' => {
+                if depth == 0 {
+                    return Some(index);
+                }
+                depth -= 1;
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
 /// The resolved style for one element.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ComputedStyle {
     pub display: Display,
     pub color: Color,
     pub background: Option<Color>,
+    /// Outer `box-shadow` painted behind the border box (not inherited).
+    pub box_shadow: Option<BoxShadow>,
+    /// `background-image: linear-gradient(...)` painted over the background.
+    pub background_image: Option<LinearGradient>,
     /// Text scale for `jawn-ui`'s 7px bitmap font (font-size / 7, at least 1).
     pub font_scale: i32,
     /// The root element's font scale, for `rem` lengths.
@@ -527,6 +676,8 @@ pub struct ComputedStyle {
     pub direction: Direction,
     /// `unicode-bidi`: bidi embedding/override mode for this box (not inherited).
     pub unicode_bidi: UnicodeBidi,
+    /// Custom properties (`--name: value`) inherited to descendants.
+    pub custom: CustomProperties,
     /// `text-transform` applied when text is collected for layout (inherited).
     pub text_transform: TextTransform,
     /// Decoration lines painted with collected text (inherited).
@@ -560,10 +711,14 @@ pub struct ComputedStyle {
     pub border: Edges,
     /// Border colour; `None` paints the text `color` (CSS currentcolor).
     pub border_color: Option<Color>,
+    /// Per-side border colours (`top`, `right`, `bottom`, `left`).
+    pub border_colors: [Option<Color>; 4],
     /// Corner radii in pixels: `[top-left, top-right, bottom-right, bottom-left]`.
     pub border_radius: [i32; 4],
     /// Border line style (`solid` by default).
     pub border_style: BorderStyle,
+    /// Per-side border styles (`top`, `right`, `bottom`, `left`).
+    pub border_styles: [Option<BorderStyle>; 4],
     /// `outline` thickness (medium 2px until the shorthand or width sets one).
     pub outline_width: i32,
     /// Outline colour; `None` uses `color`.
@@ -654,10 +809,13 @@ impl ComputedStyle {
             display: Display::Inline,
             color: Color::BLACK,
             background: None,
+            box_shadow: None,
+            background_image: None,
             font_scale: 1,
             root_font_scale: 1,
             direction: Direction::Ltr,
             unicode_bidi: UnicodeBidi::Normal,
+            custom: CustomProperties::new(),
             text_align: TextAlign::Left,
             text_transform: TextTransform::None,
             text_decoration: TextDecoration::default(),
@@ -676,8 +834,10 @@ impl ComputedStyle {
             padding_percent: Edges::default(),
             border: Edges::default(),
             border_color: None,
+            border_colors: [None; 4],
             border_radius: [0; 4],
             border_style: BorderStyle::Solid,
+            border_styles: [None; 4],
             outline_width: 2,
             outline_color: None,
             outline_style: BorderStyle::None,
@@ -728,10 +888,13 @@ impl ComputedStyle {
             display: default_display(tag),
             color: inherited.color,
             background: None,
+            box_shadow: None,
+            background_image: None,
             font_scale: inherited.font_scale,
             root_font_scale: inherited.root_font_scale,
             direction: inherited.direction,
             unicode_bidi: UnicodeBidi::Normal,
+            custom: inherited.custom,
             text_align: inherited.text_align,
             text_transform: inherited.text_transform,
             text_decoration: inherited.text_decoration,
@@ -750,8 +913,10 @@ impl ComputedStyle {
             padding_percent: Edges::default(),
             border: Edges::default(),
             border_color: None,
+            border_colors: [None; 4],
             border_radius: [0; 4],
             border_style: BorderStyle::Solid,
+            border_styles: [None; 4],
             outline_width: 2,
             outline_color: None,
             outline_style: BorderStyle::None,
@@ -904,18 +1069,33 @@ pub fn compute_style(
             }
         }
     }
+    for declaration in &ordered {
+        if let Some(name) = declaration.property.strip_prefix("--") {
+            if !name.is_empty() {
+                style.custom.set(&declaration.property, declaration.value.trim());
+            }
+        }
+    }
     // Resolve `font-size` first so `em`/`rem` lengths elsewhere see the
     // element's final font scale.
     for declaration in &ordered {
+        if declaration.property.starts_with("--") {
+            continue;
+        }
         if declaration.property.eq_ignore_ascii_case("font-size") {
-            apply_declaration(&mut style, declaration, parent.font_scale);
+            let value = resolve_custom_properties(&declaration.value, &style.custom);
+            apply_property(&mut style, &declaration.property, value.trim(), parent.font_scale);
         }
     }
     if ancestors.is_empty() {
         style.root_font_scale = style.font_scale;
     }
     for declaration in &ordered {
-        apply_declaration(&mut style, declaration, parent.font_scale);
+        if declaration.property.starts_with("--") {
+            continue;
+        }
+        let value = resolve_custom_properties(&declaration.value, &style.custom);
+        apply_property(&mut style, &declaration.property, value.trim(), parent.font_scale);
     }
     let font_scale = style.font_scale;
     let root_scale = style.root_font_scale;
@@ -1076,9 +1256,7 @@ fn apply_form_control_ua(element: &Element, style: &mut ComputedStyle) {
     }
 }
 
-fn apply_declaration(style: &mut ComputedStyle, declaration: &Declaration, parent_font_scale: i32) {
-    let property = declaration.property.as_str();
-    let value = declaration.value.trim();
+fn apply_property(style: &mut ComputedStyle, property: &str, value: &str, parent_font_scale: i32) {
     match property {
         "display" => match value.to_ascii_lowercase().as_str() {
             "block" | "flow-root" => style.display = Display::Block,
@@ -1094,6 +1272,7 @@ fn apply_declaration(style: &mut ComputedStyle, declaration: &Declaration, paren
             "relative" => style.position = Position::Relative,
             "absolute" => style.position = Position::Absolute,
             "fixed" => style.position = Position::Fixed,
+            "sticky" => style.position = Position::Sticky,
             _ => {}
         },
         "top" => {
@@ -1136,6 +1315,18 @@ fn apply_declaration(style: &mut ComputedStyle, declaration: &Declaration, paren
         }
         "grid-template-rows" => {
             if let Some(template) = parse_grid_template(value) {
+                style.grid_rows = template;
+            }
+        }
+        "grid-template" => {
+            if let Some((rows, columns)) = value.split_once('/') {
+                if let Some(template) = parse_grid_template(rows.trim()) {
+                    style.grid_rows = template;
+                }
+                if let Some(template) = parse_grid_template(columns.trim()) {
+                    style.grid_columns = template;
+                }
+            } else if let Some(template) = parse_grid_template(value) {
                 style.grid_rows = template;
             }
         }
@@ -1183,6 +1374,20 @@ fn apply_declaration(style: &mut ComputedStyle, declaration: &Declaration, paren
             "wrap" => style.flex_wrap = FlexWrap::Wrap,
             "wrap-reverse" => style.flex_wrap = FlexWrap::WrapReverse,
             _ => {}
+        },
+        "flex-flow" => {
+            for token in value.split_whitespace() {
+                match token.to_ascii_lowercase().as_str() {
+                    "row" => style.flex_direction = FlexDirection::Row,
+                    "row-reverse" => style.flex_direction = FlexDirection::RowReverse,
+                    "column" => style.flex_direction = FlexDirection::Column,
+                    "column-reverse" => style.flex_direction = FlexDirection::ColumnReverse,
+                    "nowrap" => style.flex_wrap = FlexWrap::NoWrap,
+                    "wrap" => style.flex_wrap = FlexWrap::Wrap,
+                    "wrap-reverse" => style.flex_wrap = FlexWrap::WrapReverse,
+                    _ => {}
+                }
+            }
         },
         "justify-content" => match value.to_ascii_lowercase().as_str() {
             "flex-start" | "start" | "left" => style.justify_content = JustifyContent::FlexStart,
@@ -1289,9 +1494,19 @@ fn apply_declaration(style: &mut ComputedStyle, declaration: &Declaration, paren
             }
         }
         "background" | "background-color" => {
-            if let Some(color) = parse_color(value) {
+            if let Some(gradient) = parse_linear_gradient(value) {
+                style.background_image = Some(gradient);
+            } else if let Some(color) = parse_color(value) {
                 style.background = Some(color);
             }
+        }
+        "background-image" => {
+            if let Some(gradient) = parse_linear_gradient(value) {
+                style.background_image = Some(gradient);
+            }
+        }
+        "box-shadow" => {
+            style.box_shadow = parse_box_shadow(value);
         }
         "font-size" => {
             if let Some(scale) = parse_font_scale(value, parent_font_scale) {
@@ -1625,6 +1840,66 @@ fn apply_declaration(style: &mut ComputedStyle, declaration: &Declaration, paren
                 style.border_color = Some(color);
             }
         }
+        "border-top-width" => {
+            if let Some(px) = parse_length(value) {
+                style.border.top = px.max(0);
+            }
+        }
+        "border-right-width" => {
+            if let Some(px) = parse_length(value) {
+                style.border.right = px.max(0);
+            }
+        }
+        "border-bottom-width" => {
+            if let Some(px) = parse_length(value) {
+                style.border.bottom = px.max(0);
+            }
+        }
+        "border-left-width" => {
+            if let Some(px) = parse_length(value) {
+                style.border.left = px.max(0);
+            }
+        }
+        "border-top-color" => {
+            if let Some(color) = parse_color(value) {
+                style.border_colors[0] = Some(color);
+            }
+        }
+        "border-right-color" => {
+            if let Some(color) = parse_color(value) {
+                style.border_colors[1] = Some(color);
+            }
+        }
+        "border-bottom-color" => {
+            if let Some(color) = parse_color(value) {
+                style.border_colors[2] = Some(color);
+            }
+        }
+        "border-left-color" => {
+            if let Some(color) = parse_color(value) {
+                style.border_colors[3] = Some(color);
+            }
+        }
+        "border-top-style" => {
+            if let Some(border_style) = parse_border_style(value) {
+                style.border_styles[0] = Some(border_style);
+            }
+        }
+        "border-right-style" => {
+            if let Some(border_style) = parse_border_style(value) {
+                style.border_styles[1] = Some(border_style);
+            }
+        }
+        "border-bottom-style" => {
+            if let Some(border_style) = parse_border_style(value) {
+                style.border_styles[2] = Some(border_style);
+            }
+        }
+        "border-left-style" => {
+            if let Some(border_style) = parse_border_style(value) {
+                style.border_styles[3] = Some(border_style);
+            }
+        }
         "border-radius" => {
             if let Some(radii) = parse_border_radius(value) {
                 style.border_radius = radii;
@@ -1739,6 +2014,90 @@ fn apply_flex_shorthand(style: &mut ComputedStyle, value: &str) {
             style.flex_basis = basis;
         }
     }
+}
+
+/// Parse one `box-shadow`: offsets, optional blur/spread, and a colour.
+fn parse_box_shadow(value: &str) -> Option<BoxShadow> {
+    if value.eq_ignore_ascii_case("none") {
+        return None;
+    }
+    let mut lengths: Vec<i32> = Vec::new();
+    let mut color = None;
+    for token in value.split_whitespace() {
+        if token.eq_ignore_ascii_case("inset") {
+            continue;
+        }
+        if let Some(parsed) = parse_length(token) {
+            lengths.push(parsed);
+        } else if let Some(parsed) = parse_color(token) {
+            color = Some(parsed);
+        }
+    }
+    if lengths.len() < 2 {
+        return None;
+    }
+    Some(BoxShadow {
+        dx: lengths[0],
+        dy: lengths[1],
+        blur: lengths.get(2).copied().unwrap_or(0).max(0),
+        spread: lengths.get(3).copied().unwrap_or(0),
+        color: color.unwrap_or(Color::BLACK),
+    })
+}
+
+/// Parse `linear-gradient(...)` (to right/bottom or an angle; up to four stops).
+fn parse_linear_gradient(value: &str) -> Option<LinearGradient> {
+    let value = value.trim();
+    let lower = value.to_ascii_lowercase();
+    if !lower.starts_with("linear-gradient(") || !value.ends_with(')') {
+        return None;
+    }
+    let inner = &value["linear-gradient(".len()..value.len() - 1];
+    let parts: Vec<&str> = inner
+        .split(',')
+        .map(str::trim)
+        .filter(|part| !part.is_empty())
+        .collect();
+    if parts.len() < 2 {
+        return None;
+    }
+    let first = parts[0].to_ascii_lowercase();
+    let mut horizontal = false;
+    let mut start = 0;
+    if first == "to right" || first == "90deg" {
+        horizontal = true;
+        start = 1;
+    } else if first == "to left" || first == "270deg" {
+        horizontal = true;
+        start = 1;
+    } else if matches!(first.as_str(), "to bottom" | "to top" | "180deg" | "0deg") {
+        start = 1;
+    }
+    let colors: Vec<Color> = parts[start..]
+        .iter()
+        .filter_map(|part| parse_color(part.split_whitespace().next().unwrap_or("")))
+        .collect();
+    if colors.is_empty() {
+        return None;
+    }
+    let count = colors.len().min(4);
+    let mut stops = [None; 4];
+    for (index, color) in colors.iter().take(count).enumerate() {
+        let offset = if count <= 1 {
+            0
+        } else {
+            (index * 100 / (count - 1)) as i32
+        };
+        stops[index] = Some(GradientStop {
+            offset,
+            color: *color,
+        });
+    }
+    Some(LinearGradient {
+        horizontal,
+        stops,
+        count: count as u8,
+    })
 }
 
 fn parse_flex_number(value: &str) -> Option<i32> {
@@ -4312,6 +4671,38 @@ mod tests {
             &sheet,
         );
         assert_eq!(plain.unicode_bidi, UnicodeBidi::Plaintext);
+    }
+
+    #[test]
+    fn custom_properties_resolve_var_and_inherit() {
+        let sheet = StyleSheet::parse(
+            "p { --accent: #ff0000; color: var(--accent); \
+             background-color: var(--missing, #00ff00); }",
+        );
+        let style = compute_style(&el("p", &[]), &[], &ComputedStyle::initial(), &sheet);
+        assert_eq!(style.color, Color::rgba(255, 0, 0, 255));
+        assert_eq!(style.background, Some(Color::rgba(0, 255, 0, 255)));
+        assert_eq!(style.custom.get("--accent"), Some("#ff0000"));
+        let child = compute_style(&el("span", &[]), &[], &style, &StyleSheet::parse(""));
+        assert_eq!(child.custom.get("--accent"), Some("#ff0000"));
+    }
+
+    #[test]
+    fn parses_per_side_borders_flex_flow_and_grid_template() {
+        let sheet = StyleSheet::parse(
+            "p { border: 2px solid; border-top-color: #ff0000; border-bottom-color: #0000ff; border-left-style: none; \
+             flex-flow: column wrap; grid-template: 10px 20px / 30px 40px; }",
+        );
+        let style = compute_style(&el("p", &[]), &[], &ComputedStyle::initial(), &sheet);
+        assert_eq!(style.border_colors[0], Some(Color::rgba(255, 0, 0, 255)));
+        assert_eq!(style.border_colors[2], Some(Color::rgba(0, 0, 255, 255)));
+        assert_eq!(style.border_styles[3], Some(BorderStyle::None));
+        assert_eq!(style.flex_direction, FlexDirection::Column);
+        assert_eq!(style.flex_wrap, FlexWrap::Wrap);
+        assert_eq!(style.grid_rows.tracks[0], GridTrack::Px(10));
+        assert_eq!(style.grid_rows.tracks[1], GridTrack::Px(20));
+        assert_eq!(style.grid_columns.tracks[0], GridTrack::Px(30));
+        assert_eq!(style.grid_columns.tracks[1], GridTrack::Px(40));
     }
 
     #[test]

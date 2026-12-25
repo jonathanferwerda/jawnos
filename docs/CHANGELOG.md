@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-25
 
+- v0.1.7262 - engine: jawn-web A3 next five slices (img paint, CSS vars, effects, side borders, host input)
 - v0.1.7261 - engine: jawn-web A5 next five slices 3 (CSP report delivery, IndexedDB deletes, Cache Storage options, fetch Request/Response/cache)
 - v0.1.7260 - engine: jawn-web A4.8 five slices (selector extensions, event parity, utilities/plugins, traversal/manipulation, data/dimensions)
 - v0.1.7259 - docs: record agent teams slice 1 as-built surface (job 00000032)

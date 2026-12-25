@@ -2351,3 +2351,45 @@ and `src/layout_api.rs` reports `clip`. Tests: the crate's `parses_overflow`,
   `fetch_shim_installs_request_response_and_cache_option` and
   `t/2160-jawn-web-a5-five-slices-3.t`.
 
+### A3 next five slices landed 2026-12-24
+
+- **A3 replaced elements paint decoded img data URLs landed 2026-12-24:**
+  `src/layout.rs` decodes an `img` element's `data:` URL `src` through
+  `image_decode::decode_data_url` and paints it into the content box with
+  `Node::image`; a missing or undecodable source keeps the attribute-sized box
+  and alt text. Tests: `img_src_data_url_paints_the_decoded_image` and
+  `t/2105-jawn-web-engine.t`.
+- **A3 CSS custom properties and `var()` landed 2026-12-24:** `src/style.rs`
+  adds a fixed-size `CustomProperties` map carried on `ComputedStyle` and
+  inherited to descendants, collects `--name: value` declarations after the
+  cascade, and resolves `var(--name[, fallback])` (nested fallbacks included)
+  before applying a property; `font-size` sees resolved vars first. Tests:
+  `custom_properties_resolve_var_and_inherit` and `t/2105-jawn-web-engine.t`.
+- **A3 CSS box-shadow, linear-gradient backgrounds and sticky landed
+  2026-12-24:** `src/style.rs` parses `box-shadow` (offsets, blur, spread,
+  colour; `none` clears), `background`/`background-image:
+  linear-gradient(...)` (to right/bottom or an angle, up to four stops) and
+  `position: sticky`; `src/layout.rs` paints the shadow behind the border box,
+  paints gradient bands inside the border box, and treats sticky like relative
+  for static layout. Tests: `box_shadow_paints_behind_the_box`,
+  `linear_gradient_background_paints_stops`,
+  `sticky_position_offsets_like_relative` and `t/2105-jawn-web-engine.t`.
+  Remaining: text-shadow, transforms and z-index paint order.
+- **A3 CSS per-side borders, flex-flow and grid-template landed 2026-12-24:**
+  `src/style.rs` parses `border-*-width/color/style` longhands (per-side colour
+  and style arrays), `flex-flow` and `grid-template: rows / columns`;
+  `src/layout.rs` (`paint_border_sides`) paints each edge with its own colour
+  and style; `layout_api.rs` reports sticky position. Tests:
+  `parses_per_side_borders_flex_flow_and_grid_template`,
+  `per_side_border_colors_paint_each_edge` and `t/2105-jawn-web-engine.t`.
+  Remaining: table display/layout and align-content.
+- **A3 desktop host input and IME routing landed 2026-12-24:** `src/forms.rs`
+  adds `Dom::element_at_path`/`element_at_point`/`handle_input`: pointer
+  presses hit-test `layout_element_boxes`, focus the nearest focusable element
+  and click it; keys (including Arrow/Space mapping) dispatch to the active
+  element; text, preedit and commit route to the focused editable control's
+  insert/composition APIs; `src/bin/jawn_web.rs` feeds `window.take_input()`
+  through it and repaints on handled input. Tests:
+  `host_input_clicks_focuses_types_and_composes` and
+  `t/2105-jawn-web-engine.t`.
+

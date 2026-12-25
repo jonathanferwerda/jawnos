@@ -19,8 +19,9 @@
 //! encodes urlencoded, multipart and text/plain request bodies. Input edits
 //! carry `InputEvent.inputType`/`data` on their `beforeinput`/`input` events.
 
-use crate::dom::{Dom, NodeId};
+use crate::dom::{Dom, NodeId, DOCUMENT};
 use crate::events::{Event, Modifiers};
+use crate::layout::ElementBox;
 
 /// The controls a form owns.
 pub const FORM_CONTROL_TAGS: &[&str] = &["input", "textarea", "select", "button"];
@@ -2093,6 +2094,135 @@ enum PatternQuantifier {
 struct PatternAtom {
     kind: PatternAtomKind,
     quantifier: PatternQuantifier,
+}
+
+impl Dom {
+    /// Resolve an element-index path from `layout_element_boxes` to its node.
+    pub fn element_at_path(&self, path: &[usize]) -> Option<NodeId> {
+        if path.is_empty() {
+            return None;
+        }
+        let mut current = DOCUMENT;
+        for &index in path {
+            let elements = self.element_children(current);
+            current = *elements.get(index)?;
+        }
+        Some(current)
+    }
+
+    /// The innermost laid-out element containing viewport point `(x, y)`.
+    pub fn element_at_point(&self, boxes: &[ElementBox], x: i32, y: i32) -> Option<NodeId> {
+        let mut best: Option<(usize, NodeId)> = None;
+        for b in boxes {
+            if b.width <= 0 || b.height <= 0 {
+                continue;
+            }
+            if x < b.x || y < b.y || x >= b.x + b.width || y >= b.y + b.height {
+                continue;
+            }
+            let Some(node) = self.element_at_path(&b.path) else {
+                continue;
+            };
+            if best.map_or(true, |(depth, _)| b.path.len() >= depth) {
+                best = Some((b.path.len(), node));
+            }
+        }
+        best.map(|(_, node)| node)
+    }
+
+    /// Route one host window input event into the page DOM: pointer presses
+    /// focus and click the hit element; keys dispatch to the active element;
+    /// text and IME preedit/commit edit the focused control.
+    pub fn handle_input(&mut self, boxes: &[ElementBox], event: &jawn_ui::InputEvent) -> bool {
+        use jawn_ui::{InputEvent, Key, PointerButton};
+        match event {
+            InputEvent::PointerButton {
+                x,
+                y,
+                button,
+                pressed: true,
+            } => {
+                let Some(hit) = self.element_at_point(boxes, *x, *y) else {
+                    return false;
+                };
+                let mut focus = Some(hit);
+                while let Some(node) = focus {
+                    if self.is_focusable(node) {
+                        self.focus(node);
+                        break;
+                    }
+                    focus = self.parent(node);
+                }
+                let code = match button {
+                    PointerButton::Left => 0,
+                    PointerButton::Middle => 1,
+                    PointerButton::Right => 2,
+                    PointerButton::Other(n) => (*n).min(i16::MAX as u32) as i16,
+                };
+                self.click_at(hit, *x, *y, code);
+                true
+            }
+            InputEvent::Key {
+                key,
+                pressed: true,
+                modifiers,
+            } => {
+                let Some(node) = self.active_element() else {
+                    return false;
+                };
+                let name = match key {
+                    Key::Space => " ".to_string(),
+                    Key::Left => "ArrowLeft".to_string(),
+                    Key::Right => "ArrowRight".to_string(),
+                    Key::Up => "ArrowUp".to_string(),
+                    Key::Down => "ArrowDown".to_string(),
+                    other => other.name(),
+                };
+                let modifiers = Modifiers {
+                    shift: modifiers.shift,
+                    ctrl: modifiers.ctrl,
+                    alt: modifiers.alt,
+                    meta: modifiers.logo,
+                };
+                self.key_down(node, &name, modifiers);
+                true
+            }
+            InputEvent::Text { text } => {
+                let Some(node) = self.active_element() else {
+                    return false;
+                };
+                if !self.is_text_editable(node) {
+                    return false;
+                }
+                if self.composition_text(node).is_some() {
+                    self.composition_commit(node, text);
+                } else {
+                    self.insert_text(node, text);
+                }
+                true
+            }
+            InputEvent::Preedit { text } => {
+                let Some(node) = self.active_element() else {
+                    return false;
+                };
+                if !self.is_text_editable(node) {
+                    return false;
+                }
+                if text.is_empty() {
+                    if self.composition_text(node).is_some() {
+                        self.composition_cancel(node);
+                    }
+                    return true;
+                }
+                if self.composition_text(node).is_none() {
+                    self.composition_start(node);
+                }
+                self.composition_update(node, text);
+                true
+            }
+            _ => false,
+        }
+    }
 }
 
 impl PatternAtomKind {
@@ -4186,5 +4316,48 @@ mod tests {
         assert_eq!(dom.text_content(outer), "y");
         assert!(dom.matches(ed, ":read-write"));
         assert!(dom.matches(plain, ":read-only"));
+    }
+}
+
+#[cfg(test)]
+mod host_input_tests {
+    use super::*;
+    use crate::css::StyleSheet;
+    use crate::layout::layout_element_boxes;
+    use jawn_ui::{InputEvent, Key, Modifiers as HostModifiers, PointerButton};
+
+    #[test]
+    fn host_input_clicks_focuses_types_and_composes() {
+        let document = crate::html::parse("<input id=\"name\" style=\"width: 40px; height: 12px;\">");
+        let sheet = StyleSheet::parse("");
+        let boxes = layout_element_boxes(&document, &sheet, 100, 30);
+        let input_box = boxes.iter().max_by_key(|b| b.path.len()).expect("input box");
+        let (px, py) = (input_box.x + input_box.width / 2, input_box.y + input_box.height / 2);
+        let mut dom = Dom::parse("<input id=\"name\" style=\"width: 40px; height: 12px;\">");
+        let input = dom.get_element_by_id("name").expect("input");
+        let click = InputEvent::PointerButton {
+            x: px,
+            y: py,
+            button: PointerButton::Left,
+            pressed: true,
+        };
+        assert!(dom.handle_input(&boxes, &click));
+        assert_eq!(dom.active_element(), Some(input));
+        assert!(dom.handle_input(&boxes, &InputEvent::Text { text: "hi".into() }));
+        assert_eq!(dom.value(input).as_deref(), Some("hi"));
+        assert!(dom.handle_input(
+            &boxes,
+            &InputEvent::Key {
+                key: Key::Backspace,
+                pressed: true,
+                modifiers: HostModifiers::default(),
+            }
+        ));
+        assert_eq!(dom.value(input).as_deref(), Some("h"));
+        assert!(dom.handle_input(&boxes, &InputEvent::Preedit { text: "に".into() }));
+        assert_eq!(dom.composition_text(input).as_deref(), Some("に"));
+        assert!(dom.handle_input(&boxes, &InputEvent::Text { text: "日本".into() }));
+        assert!(dom.composition_text(input).is_none());
+        assert!(dom.value(input).unwrap().contains("日本"));
     }
 }
