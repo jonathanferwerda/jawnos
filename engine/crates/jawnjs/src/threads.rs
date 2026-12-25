@@ -117,6 +117,7 @@ pub struct ThreadContext {
     shared: SharedRuntime,
     interrupt: Arc<AtomicBool>,
     budgets: Mutex<(Option<u64>, Option<u64>)>,
+    heap_budget: Mutex<Option<usize>>,
 }
 
 impl ThreadContext {
@@ -135,6 +136,12 @@ impl ThreadContext {
         *budgets = (max_steps, max_time_ms);
     }
 
+    /// Per-thread live heap-object cap checked on every tick (A4.9.4).
+    pub fn set_heap_budget(&self, max_heap_objects: Option<usize>) {
+        let mut budget = self.heap_budget.lock().unwrap_or_else(|p| p.into_inner());
+        *budget = max_heap_objects;
+    }
+
     pub fn shared(&self) -> SharedRuntime {
         self.shared.clone()
     }
@@ -150,8 +157,10 @@ impl ThreadContext {
             .lock()
             .unwrap_or_else(|poison| poison.into_inner());
         let (steps, time_ms) = *self.budgets.lock().unwrap_or_else(|p| p.into_inner());
+        let heap_budget = *self.heap_budget.lock().unwrap_or_else(|p| p.into_inner());
         let prev_steps = rt.max_steps;
         let prev_time = rt.max_time_ms;
+        let prev_heap = rt.max_heap_objects;
         let prev_interrupt = rt.interrupt.clone();
         let prev_gc = rt.gc_requested.clone();
         let prev_hits = rt.safepoint_hits.clone();
@@ -160,6 +169,9 @@ impl ThreadContext {
         }
         if let Some(time_ms) = time_ms {
             rt.set_max_time_ms(time_ms);
+        }
+        if let Some(heap) = heap_budget {
+            rt.set_max_heap_objects(heap);
         }
         rt.interrupt = Some(self.interrupt.clone());
         rt.gc_requested = Some(self.shared.inner.gc_requested.clone());
@@ -172,6 +184,7 @@ impl ThreadContext {
         rt.safepoint_hits = prev_hits;
         rt.max_steps = prev_steps;
         rt.max_time_ms = prev_time;
+        rt.max_heap_objects = prev_heap;
         result
     }
 
@@ -234,6 +247,7 @@ impl SharedRuntime {
             shared: self.clone(),
             interrupt: Arc::new(AtomicBool::new(false)),
             budgets: Mutex::new((None, None)),
+            heap_budget: Mutex::new(None),
         }
     }
 
@@ -684,6 +698,7 @@ fn run_worker(control: Arc<ThreadControl>) {
         },
         interrupt: control.cancel.clone(),
         budgets: Mutex::new((None, None)),
+        heap_budget: Mutex::new(None),
     };
     loop {
         let task = {

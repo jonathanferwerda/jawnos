@@ -304,6 +304,19 @@ fn per_thread_budgets_and_thread_admission_are_isolated() {
         error.message
     );
 
+    let capped = shared.new_thread("capped");
+    capped.set_heap_budget(Some(20));
+    let error = capped
+        .eval("var box = []; for (var i = 0; i < 100; i++) { box.push({ i: i }); }")
+        .unwrap_err();
+    assert!(
+        error.message.contains("heap budget"),
+        "{}",
+        error.message
+    );
+    let uncapped = shared.new_thread("uncapped");
+    assert_eq!(uncapped.eval("1 + 1").unwrap(), Value::Num(2.0));
+
     shared.set_threads_allowed(false);
     let error = shared
         .eval("jawnos.spawn(function () { return 1; })")
