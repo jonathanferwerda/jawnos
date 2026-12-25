@@ -12,7 +12,7 @@
 use jawn_ui::{Color, TextAlign, GLYPH_HEIGHT};
 
 use crate::bidi::{Direction, UnicodeBidi};
-use crate::css::{parse_declarations, Declaration, StyleSheet};
+use crate::css::{parse_declarations, Declaration, PseudoElement, StyleSheet};
 use crate::html::Element;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -393,6 +393,27 @@ impl GridTemplate {
 /// Parse a `grid-template-columns`/`grid-template-rows` value into tracks,
 /// expanding `repeat(N, <track>)` and cutting at `MAX_GRID_TRACKS`. `none`
 /// clears the template; an unknown track makes the whole value unknown.
+fn parse_grid_track(token: &str) -> Option<GridTrack> {
+    let token = token.trim();
+    if token == "auto" {
+        return Some(GridTrack::Auto);
+    }
+    if let Some(fr) = token.strip_suffix("fr") {
+        let factor = fr.trim().parse::<f32>().ok()?;
+        if !factor.is_finite() || factor <= 0.0 {
+            return None;
+        }
+        return Some(GridTrack::Fr((factor * 100.0).round() as i32));
+    }
+    match parse_length_unit(token)? {
+        Length::Px(px) => Some(GridTrack::Px(px)),
+        Length::Percent(pct) => Some(GridTrack::Percent(pct)),
+        Length::Calc { px, percent } if percent == 0 => Some(GridTrack::Px(px)),
+        Length::Calc { px, percent } if px == 0 => Some(GridTrack::Percent(percent)),
+        _ => None,
+    }
+}
+
 pub fn parse_grid_template(value: &str) -> Option<GridTemplate> {
     let value = value.trim();
     if value.is_empty() {
@@ -411,7 +432,14 @@ pub fn parse_grid_template(value: &str) -> Option<GridTemplate> {
         let end = after.find(')')?;
         let inside = &after[..end];
         let (count_text, track_text) = inside.split_once(',')?;
-        let count: usize = count_text.trim().parse().ok()?;
+        let count_label = count_text.trim();
+        let count: usize = if count_label.eq_ignore_ascii_case("auto-fit")
+            || count_label.eq_ignore_ascii_case("auto-fill")
+        {
+            1
+        } else {
+            count_label.parse().ok()?
+        };
         let track = track_text.trim();
         if count == 0 || count > MAX_GRID_TRACKS {
             return None;
@@ -425,30 +453,40 @@ pub fn parse_grid_template(value: &str) -> Option<GridTemplate> {
         }
     }
     tokens.extend(rest.split_whitespace().map(str::to_string));
+    let mut normalized: Vec<String> = Vec::new();
+    let mut pending: Option<String> = None;
+    for token in tokens {
+        if let Some(mut buffer) = pending.take() {
+            buffer.push(' ');
+            buffer.push_str(&token);
+            if buffer.ends_with(')') {
+                normalized.push(buffer);
+            } else {
+                pending = Some(buffer);
+            }
+        } else if token.starts_with("minmax(") && !token.ends_with(')') {
+            pending = Some(token);
+        } else {
+            normalized.push(token);
+        }
+    }
+    if let Some(buffer) = pending {
+        normalized.push(buffer);
+    }
+    let tokens = normalized;
     let mut tracks: Vec<GridTrack> = Vec::new();
     for token in tokens {
         if tracks.len() >= MAX_GRID_TRACKS {
             break;
         }
-        let track = match token.as_str() {
-            "auto" => GridTrack::Auto,
-            _ => {
-                if let Some(fr) = token.strip_suffix("fr") {
-                    let factor = fr.trim().parse::<f32>().ok()?;
-                    if !factor.is_finite() || factor <= 0.0 {
-                        return None;
-                    }
-                    GridTrack::Fr((factor * 100.0).round() as i32)
-                } else {
-                    match parse_length_unit(&token)? {
-                        Length::Px(px) => GridTrack::Px(px),
-                        Length::Percent(pct) => GridTrack::Percent(pct),
-                        Length::Calc { px, percent } if percent == 0 => GridTrack::Px(px),
-                        Length::Calc { px, percent } if px == 0 => GridTrack::Percent(percent),
-                        _ => return None,
-                    }
-                }
-            }
+        let track = if let Some(inner) = token
+            .strip_prefix("minmax(")
+            .and_then(|rest| rest.strip_suffix(')'))
+        {
+            let (_, max) = inner.split_once(',')?;
+            parse_grid_track(max.trim())?
+        } else {
+            parse_grid_track(&token)?
         };
         tracks.push(track);
     }
@@ -514,6 +552,34 @@ fn apply_grid_placement(style: &mut ComputedStyle, value: &str, column: bool) {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FontFamily {
+    Mono,
+    Proportional,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FontStyle {
+    Normal,
+    Italic,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GridAutoFlow {
+    Row,
+    Column,
+    DenseRow,
+    DenseColumn,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TextShadow {
+    pub dx: i32,
+    pub dy: i32,
+    pub blur: i32,
+    pub color: Color,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct BoxShadow {
     pub dx: i32,
     pub dy: i32,
@@ -533,6 +599,34 @@ pub struct LinearGradient {
     pub horizontal: bool,
     pub stops: [Option<GradientStop>; 4],
     pub count: u8,
+}
+
+const MAX_CONTENT: usize = 96;
+
+/// The literal text from a `content: "..."` declaration, fixed-size so
+/// `ComputedStyle` stays `Copy`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ContentString {
+    len: u8,
+    bytes: [u8; MAX_CONTENT],
+}
+
+impl ContentString {
+    pub const EMPTY: ContentString = ContentString {
+        len: 0,
+        bytes: [0; MAX_CONTENT],
+    };
+
+    pub fn set(&mut self, text: &str) {
+        if text.len() <= MAX_CONTENT {
+            self.bytes[..text.len()].copy_from_slice(text.as_bytes());
+            self.len = text.len() as u8;
+        }
+    }
+
+    pub fn as_str(&self) -> &str {
+        std::str::from_utf8(&self.bytes[..self.len as usize]).unwrap_or("")
+    }
 }
 
 const MAX_CUSTOM_PROPERTIES: usize = 8;
@@ -678,8 +772,22 @@ pub struct ComputedStyle {
     pub unicode_bidi: UnicodeBidi,
     /// Custom properties (`--name: value`) inherited to descendants.
     pub custom: CustomProperties,
+    /// `content` text generated for a `::before`/`::after` pseudo-element.
+    pub content: ContentString,
     /// `text-transform` applied when text is collected for layout (inherited).
     pub text_transform: TextTransform,
+    /// Font family selected from the CSS `font-family` (inherited).
+    pub font_family: FontFamily,
+    /// Font weight 100..900 (inherited).
+    pub font_weight: i32,
+    /// Font style (inherited).
+    pub font_style: FontStyle,
+    /// Extra pixels between characters (inherited).
+    pub letter_spacing: i32,
+    /// Extra pixels around spaces (inherited).
+    pub word_spacing: i32,
+    /// Inherited `text-shadow` painted behind the glyphs.
+    pub text_shadow: Option<TextShadow>,
     /// Decoration lines painted with collected text (inherited).
     pub text_decoration: TextDecoration,
     /// Whether text wraps at the containing block width (inherited).
@@ -777,6 +885,14 @@ pub struct ComputedStyle {
     pub clear: Clear,
     /// Positioning scheme (`static` by default).
     pub position: Position,
+    /// `transform: translate(dx, dy)` offset in pixels (not inherited).
+    pub transform_translate: Option<(i32, i32)>,
+    /// `z-index` (0 for `auto`; not inherited).
+    pub z_index: i32,
+    /// `align-content` for multi-line flex/grid containers.
+    pub align_content: JustifyContent,
+    /// `grid-auto-flow` placement direction/dense.
+    pub grid_auto_flow: GridAutoFlow,
     /// Inset offsets for relative/absolute/fixed positioning (px or percent).
     pub top: Option<Length>,
     pub right: Option<Length>,
@@ -816,8 +932,15 @@ impl ComputedStyle {
             direction: Direction::Ltr,
             unicode_bidi: UnicodeBidi::Normal,
             custom: CustomProperties::new(),
+            content: ContentString::EMPTY,
             text_align: TextAlign::Left,
             text_transform: TextTransform::None,
+            font_family: FontFamily::Mono,
+            font_weight: 400,
+            font_style: FontStyle::Normal,
+            letter_spacing: 0,
+            word_spacing: 0,
+            text_shadow: None,
             text_decoration: TextDecoration::default(),
             white_space: WhiteSpace::Normal,
             text_overflow: TextOverflow::Clip,
@@ -875,6 +998,10 @@ impl ComputedStyle {
             justify_items: JustifyItems::Stretch,
             justify_self: None,
             position: Position::Static,
+            transform_translate: None,
+            z_index: 0,
+            align_content: JustifyContent::FlexStart,
+            grid_auto_flow: GridAutoFlow::Row,
             top: None,
             right: None,
             bottom: None,
@@ -895,8 +1022,15 @@ impl ComputedStyle {
             direction: inherited.direction,
             unicode_bidi: UnicodeBidi::Normal,
             custom: inherited.custom,
+            content: ContentString::EMPTY,
             text_align: inherited.text_align,
             text_transform: inherited.text_transform,
+            font_family: inherited.font_family,
+            font_weight: inherited.font_weight,
+            font_style: inherited.font_style,
+            letter_spacing: inherited.letter_spacing,
+            word_spacing: inherited.word_spacing,
+            text_shadow: inherited.text_shadow,
             text_decoration: inherited.text_decoration,
             white_space: inherited.white_space,
             text_overflow: TextOverflow::Clip,
@@ -954,6 +1088,10 @@ impl ComputedStyle {
             justify_items: JustifyItems::Stretch,
             justify_self: None,
             position: Position::Static,
+            transform_translate: None,
+            z_index: 0,
+            align_content: JustifyContent::FlexStart,
+            grid_auto_flow: GridAutoFlow::Row,
             top: None,
             right: None,
             bottom: None,
@@ -995,6 +1133,10 @@ fn apply_ua_typography(tag: &str, style: &mut ComputedStyle) {
             style.padding.left = 14;
             style.list_style = ListStyle::Decimal;
         }
+        "td" | "th" => {
+            style.flex_grow = 100;
+            style.flex_shrink = 100;
+        }
         "blockquote" => {
             style.margin.top = 7;
             style.margin.bottom = 7;
@@ -1013,6 +1155,28 @@ pub fn compute_style(
     parent: &ComputedStyle,
     sheet: &StyleSheet,
 ) -> ComputedStyle {
+    compute_style_for(element, ancestors, parent, sheet, None)
+}
+
+/// Resolve the style for one element or one of its `::before`/`::after`
+/// pseudo-elements.
+pub fn compute_pseudo_style(
+    element: &Element,
+    ancestors: &[&Element],
+    parent: &ComputedStyle,
+    sheet: &StyleSheet,
+    pseudo: PseudoElement,
+) -> ComputedStyle {
+    compute_style_for(element, ancestors, parent, sheet, Some(pseudo))
+}
+
+fn compute_style_for(
+    element: &Element,
+    ancestors: &[&Element],
+    parent: &ComputedStyle,
+    sheet: &StyleSheet,
+    pseudo: Option<PseudoElement>,
+) -> ComputedStyle {
     let mut style = ComputedStyle::for_tag(&element.tag, parent);
     apply_form_control_ua(element, &mut style);
     apply_replaced_ua(element, &mut style);
@@ -1023,7 +1187,11 @@ pub fn compute_style(
         }
         let mut specificity: Option<u32> = None;
         for selector in &rule.selectors {
-            if selector.matches_tree(element, ancestors) {
+            let matches = match pseudo {
+                Some(pseudo) => selector.matches_tree_pseudo(element, ancestors, pseudo),
+                None => selector.matches_tree(element, ancestors),
+            };
+            if matches {
                 let value = selector.specificity();
                 specificity = Some(specificity.map_or(value, |current| current.max(value)));
             }
@@ -1059,10 +1227,10 @@ pub fn compute_style(
         if rule.media.is_some() {
             continue;
         }
-        let matches = rule
-            .selectors
-            .iter()
-            .any(|selector| selector.matches_tree(element, ancestors));
+        let matches = rule.selectors.iter().any(|selector| match pseudo {
+            Some(pseudo) => selector.matches_tree_pseudo(element, ancestors, pseudo),
+            None => selector.matches_tree(element, ancestors),
+        });
         if matches {
             for declaration in &rule.declarations {
                 ordered.push(declaration);
@@ -1259,11 +1427,12 @@ fn apply_form_control_ua(element: &Element, style: &mut ComputedStyle) {
 fn apply_property(style: &mut ComputedStyle, property: &str, value: &str, parent_font_scale: i32) {
     match property {
         "display" => match value.to_ascii_lowercase().as_str() {
-            "block" | "flow-root" => style.display = Display::Block,
+            "block" | "flow-root" | "table" | "inline-table" | "table-cell"
+            | "table-caption" => style.display = Display::Block,
             "inline" => style.display = Display::Inline,
             "inline-block" => style.display = Display::InlineBlock,
             "none" => style.display = Display::None,
-            "flex" | "inline-flex" => style.display = Display::Flex,
+            "flex" | "inline-flex" | "table-row" => style.display = Display::Flex,
             "grid" | "inline-grid" => style.display = Display::Grid,
             _ => {}
         },
@@ -1273,6 +1442,26 @@ fn apply_property(style: &mut ComputedStyle, property: &str, value: &str, parent
             "absolute" => style.position = Position::Absolute,
             "fixed" => style.position = Position::Fixed,
             "sticky" => style.position = Position::Sticky,
+            _ => {}
+        },
+        "transform" => {
+            style.transform_translate = parse_transform_translate(value);
+        }
+        "z-index" => {
+            let lower = value.to_ascii_lowercase();
+            if lower == "auto" {
+                style.z_index = 0;
+            } else if let Ok(index) = value.parse::<i32>() {
+                style.z_index = index.clamp(-1000, 1000);
+            }
+        }
+        "align-content" => match value.to_ascii_lowercase().as_str() {
+            "flex-start" | "start" | "stretch" => style.align_content = JustifyContent::FlexStart,
+            "flex-end" | "end" => style.align_content = JustifyContent::FlexEnd,
+            "center" => style.align_content = JustifyContent::Center,
+            "space-between" => style.align_content = JustifyContent::SpaceBetween,
+            "space-around" => style.align_content = JustifyContent::SpaceAround,
+            "space-evenly" => style.align_content = JustifyContent::SpaceEvenly,
             _ => {}
         },
         "top" => {
@@ -1342,6 +1531,24 @@ fn apply_property(style: &mut ComputedStyle, property: &str, value: &str, parent
         }
         "grid-column" => apply_grid_placement(style, value, true),
         "grid-row" => apply_grid_placement(style, value, false),
+        "grid-auto-flow" => {
+            let mut column = false;
+            let mut dense = false;
+            for token in value.split_whitespace() {
+                match token.to_ascii_lowercase().as_str() {
+                    "column" => column = true,
+                    "dense" => dense = true,
+                    "row" => column = false,
+                    _ => {}
+                }
+            }
+            style.grid_auto_flow = match (column, dense) {
+                (true, true) => GridAutoFlow::DenseColumn,
+                (true, false) => GridAutoFlow::Column,
+                (false, true) => GridAutoFlow::DenseRow,
+                (false, false) => GridAutoFlow::Row,
+            };
+        }
         "grid-column-start" => {
             if let Some(line) = parse_grid_line(value) {
                 style.grid_item.column_start = line;
@@ -1508,10 +1715,55 @@ fn apply_property(style: &mut ComputedStyle, property: &str, value: &str, parent
         "box-shadow" => {
             style.box_shadow = parse_box_shadow(value);
         }
+        "content" => {
+            style.content = parse_content(value);
+        }
+        "text-shadow" => {
+            style.text_shadow = parse_text_shadow(value);
+        }
         "font-size" => {
             if let Some(scale) = parse_font_scale(value, parent_font_scale) {
                 style.font_scale = scale;
             }
+        }
+        "font-family" => {
+            let lower = value.to_ascii_lowercase();
+            style.font_family = if lower.contains("mono") || lower.contains("courier") {
+                FontFamily::Mono
+            } else {
+                FontFamily::Proportional
+            };
+        }
+        "font-weight" => {
+            let lower = value.to_ascii_lowercase();
+            if lower == "bold" || lower == "bolder" {
+                style.font_weight = 700;
+            } else if lower == "normal" {
+                style.font_weight = 400;
+            } else if lower == "lighter" {
+                style.font_weight = 300;
+            } else if let Ok(weight) = value.parse::<i32>() {
+                style.font_weight = weight.clamp(100, 900);
+            }
+        }
+        "font-style" => match value.to_ascii_lowercase().as_str() {
+            "italic" | "oblique" => style.font_style = FontStyle::Italic,
+            "normal" => style.font_style = FontStyle::Normal,
+            _ => {}
+        },
+        "letter-spacing" => {
+            style.letter_spacing = if value.eq_ignore_ascii_case("normal") {
+                0
+            } else {
+                parse_length(value).unwrap_or(0)
+            };
+        }
+        "word-spacing" => {
+            style.word_spacing = if value.eq_ignore_ascii_case("normal") {
+                0
+            } else {
+                parse_length(value).unwrap_or(0)
+            };
         }
         "text-align" => match value.to_ascii_lowercase().as_str() {
             "left" | "start" => style.text_align = TextAlign::Left,
@@ -2100,6 +2352,85 @@ fn parse_linear_gradient(value: &str) -> Option<LinearGradient> {
     })
 }
 
+fn parse_content(value: &str) -> ContentString {
+    let value = value.trim();
+    let mut out = ContentString::EMPTY;
+    if value.eq_ignore_ascii_case("none") || value.eq_ignore_ascii_case("normal") {
+        return out;
+    }
+    let text = if value.len() >= 2
+        && ((value.starts_with('"') && value.ends_with('"'))
+            || (value.starts_with('\'') && value.ends_with('\'')))
+    {
+        &value[1..value.len() - 1]
+    } else {
+        value
+    };
+    out.set(text);
+    out
+}
+
+fn parse_text_shadow(value: &str) -> Option<TextShadow> {
+    if value.eq_ignore_ascii_case("none") {
+        return None;
+    }
+    let mut lengths: Vec<i32> = Vec::new();
+    let mut color = None;
+    for token in value.split_whitespace() {
+        if let Some(parsed) = parse_length(token) {
+            lengths.push(parsed);
+        } else if let Some(parsed) = parse_color(token) {
+            color = Some(parsed);
+        }
+    }
+    if lengths.len() < 2 {
+        return None;
+    }
+    Some(TextShadow {
+        dx: lengths[0],
+        dy: lengths[1],
+        blur: lengths.get(2).copied().unwrap_or(0).max(0),
+        color: color.unwrap_or(Color::BLACK),
+    })
+}
+
+fn parse_transform_translate(value: &str) -> Option<(i32, i32)> {
+    let value = value.trim();
+    if value.eq_ignore_ascii_case("none") {
+        return None;
+    }
+    let lower = value.to_ascii_lowercase();
+    if let Some(inner) = lower
+        .strip_prefix("translate(")
+        .and_then(|rest| rest.strip_suffix(')'))
+    {
+        let parts: Vec<i32> = inner
+            .split(|ch: char| ch == ',' || ch.is_ascii_whitespace())
+            .filter(|part| !part.is_empty())
+            .map(parse_length)
+            .collect::<Option<Vec<i32>>>()?;
+        if parts.len() == 1 {
+            return Some((parts[0], 0));
+        }
+        if parts.len() >= 2 {
+            return Some((parts[0], parts[1]));
+        }
+    }
+    if let Some(inner) = lower
+        .strip_prefix("translatex(")
+        .and_then(|rest| rest.strip_suffix(')'))
+    {
+        return parse_length(inner.trim()).map(|dx| (dx, 0));
+    }
+    if let Some(inner) = lower
+        .strip_prefix("translatey(")
+        .and_then(|rest| rest.strip_suffix(')'))
+    {
+        return parse_length(inner.trim()).map(|dy| (0, dy));
+    }
+    None
+}
+
 fn parse_flex_number(value: &str) -> Option<i32> {
     let value = value.trim();
     if value.is_empty() {
@@ -2157,10 +2488,11 @@ fn default_display(tag: &str) -> Display {
         | "template" => Display::None,
         "html" | "body" | "div" | "p" | "h1" | "h2" | "h3" | "h4" | "h5" | "h6" | "ul"
         | "ol" | "li" | "section" | "article" | "header" | "footer" | "main" | "nav"
-        | "aside" | "form" | "table" | "thead" | "tbody" | "tfoot" | "tr" | "td" | "th"
+        | "aside" | "form" | "table" | "thead" | "tbody" | "tfoot" | "td" | "th"
         | "pre" | "blockquote" | "figure" | "figcaption" | "dl" | "dt" | "dd" | "hr" => {
             Display::Block
         }
+        "tr" => Display::Flex,
         _ => Display::Inline,
     }
 }
@@ -4703,6 +5035,32 @@ mod tests {
         assert_eq!(style.grid_rows.tracks[1], GridTrack::Px(20));
         assert_eq!(style.grid_columns.tracks[0], GridTrack::Px(30));
         assert_eq!(style.grid_columns.tracks[1], GridTrack::Px(40));
+    }
+
+    #[test]
+    fn parses_font_properties_effects_and_grid_breadth() {
+        let sheet = StyleSheet::parse(
+            "p { font-family: monospace; font-weight: bold; font-style: italic; letter-spacing: 2px; \
+             word-spacing: 3px; text-shadow: 1px 2px #ff0000; transform: translate(4px, 5px); \
+             z-index: 7; align-content: space-between; grid-auto-flow: column dense; \
+             grid-template-columns: minmax(10px, 1fr) repeat(auto-fit, 20px); }",
+        );
+        let style = compute_style(&el("p", &[]), &[], &ComputedStyle::initial(), &sheet);
+        assert_eq!(style.font_family, FontFamily::Mono);
+        assert_eq!(style.font_weight, 700);
+        assert_eq!(style.font_style, FontStyle::Italic);
+        assert_eq!(style.letter_spacing, 2);
+        assert_eq!(style.word_spacing, 3);
+        assert_eq!(style.text_shadow.map(|s| (s.dx, s.dy)), Some((1, 2)));
+        assert_eq!(style.transform_translate, Some((4, 5)));
+        assert_eq!(style.z_index, 7);
+        assert_eq!(style.align_content, JustifyContent::SpaceBetween);
+        assert_eq!(style.grid_auto_flow, GridAutoFlow::DenseColumn);
+        assert_eq!(style.grid_columns.tracks[0], GridTrack::Fr(100));
+        assert_eq!(style.grid_columns.tracks[1], GridTrack::Px(20));
+        let child = compute_style(&el("span", &[]), &[], &style, &StyleSheet::parse(""));
+        assert_eq!(child.font_family, FontFamily::Mono, "font inherits");
+        assert_eq!(child.transform_translate, None);
     }
 
     #[test]

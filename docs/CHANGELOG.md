@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-25
 
+- v0.1.7267 - engine: jawn-web A3 final four slices (font CSS, effects tail, table/grid breadth, at-rules/pseudo)
 - v0.1.7266 - agents: surface the real job-read error in the IDE claim drawer
 - v0.1.7265 - landing: union-merge doc conflicts instead of refusing the branch
 - v0.1.7264 - fix(clothesline): align night waves and forecast model

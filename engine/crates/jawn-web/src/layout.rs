@@ -18,13 +18,13 @@ use std::collections::HashMap;
 use jawn_ui::{Color, FrameBuffer, Node, Rect, Scene, TextAlign, GLYPH_HEIGHT};
 
 use crate::bidi::{self, Direction, UnicodeBidi};
-use crate::css::StyleSheet;
+use crate::css::{PseudoElement, StyleSheet};
 use crate::html::{Document, Element, Node as HtmlNode};
 use crate::text::{self, TextEngine, TextPiece};
 use crate::style::{
-    compute_style, parse_color, AlignItems, BorderStyle, BoxSizing, Clear, ComputedStyle, Display,
-    Edges, FlexDirection, FlexWrap, FloatSide, GradientStop, GridAreas, GridLine, GridTrack,
-    JustifyContent, LinearGradient,
+    compute_pseudo_style, compute_style, parse_color, AlignItems, BorderStyle, BoxSizing, Clear,
+    ComputedStyle, Display, Edges, FlexDirection, FlexWrap, FloatSide, GradientStop, GridAreas,
+    GridLine, GridTrack, JustifyContent, LinearGradient,
     JustifyItems, Length, LinearLength, LineHeight, ListStyle, MAX_GRID_TRACKS, Overflow, Position,
     TextDecoration, TextOverflow, TextTransform, VerticalAlign, Visibility, WhiteSpace, WordBreak,
 };
@@ -57,6 +57,7 @@ pub fn render_scene(
         width,
         &[],
         &root_style,
+        None,
         None,
         &mut nodes,
     );
@@ -102,6 +103,7 @@ pub fn document_height(document: &Document, stylesheet: &StyleSheet, width: i32)
         width.max(1),
         &[],
         &root_style,
+        None,
         None,
         &mut nodes,
     )
@@ -455,6 +457,7 @@ pub fn layout_element_boxes(
         width,
         &[],
         &root_style,
+        None,
         None,
         &mut nodes,
     );
@@ -1032,12 +1035,41 @@ impl<'a> Layout<'a> {
         ancestors: &[&Element],
         parent_style: &ComputedStyle,
         mut list: Option<(bool, i32)>,
+        element: Option<&Element>,
         out: &mut Vec<Node>,
     ) -> i32 {
         let mut cursor = 0i32;
         let mut inline: Vec<InlineItem> = Vec::new();
         let mut spans: Vec<InlineSpan> = Vec::new();
         let mut prev_margin_bottom = 0i32;
+        if let Some(owner) = element {
+            let owner_ancestors = if ancestors.last().map_or(false, |a| std::ptr::eq(*a, owner)) {
+                &ancestors[..ancestors.len() - 1]
+            } else {
+                ancestors
+            };
+            let pseudo = compute_pseudo_style(
+                owner,
+                owner_ancestors,
+                parent_style,
+                self.sheet,
+                PseudoElement::Before,
+            );
+            let content = pseudo.content.as_str();
+            if !content.is_empty() {
+                inline.push(InlineItem::Text(
+                    content.to_string(),
+                    pseudo.color,
+                    pseudo.font_scale,
+                    None,
+                    pseudo.text_decoration,
+                    pseudo.white_space,
+                    line_height_px(&pseudo),
+                    pseudo.word_break,
+                    pseudo.visibility == Visibility::Visible,
+                ));
+            }
+        }
         let ellipsis =
             parent_style.text_overflow == TextOverflow::Ellipsis
                 && parent_style.overflow_x != Overflow::Visible;
@@ -1195,8 +1227,18 @@ impl<'a> Layout<'a> {
                             out,
                         );
                         let placed = self.recorder.end_scope();
-                        if matches!(style.position, Position::Relative | Position::Sticky) {
-                            let (dx, dy) = relative_offset(&style, width);
+                        let (tx, ty) = style.transform_translate.unwrap_or((0, 0));
+                        if matches!(style.position, Position::Relative | Position::Sticky)
+                            || tx != 0
+                            || ty != 0
+                        {
+                            let (rx, ry) = if matches!(style.position, Position::Relative | Position::Sticky)
+                            {
+                                relative_offset(&style, width)
+                            } else {
+                                (0, 0)
+                            };
+                            let (dx, dy) = (rx + tx, ry + ty);
                             if dx != 0 || dy != 0 {
                                 for node in &mut out[start..] {
                                     let bounds = node.bounds;
@@ -1241,6 +1283,34 @@ impl<'a> Layout<'a> {
                         );
                     }
                 }
+            }
+        }
+        if let Some(owner) = element {
+            let owner_ancestors = if ancestors.last().map_or(false, |a| std::ptr::eq(*a, owner)) {
+                &ancestors[..ancestors.len() - 1]
+            } else {
+                ancestors
+            };
+            let pseudo = compute_pseudo_style(
+                owner,
+                owner_ancestors,
+                parent_style,
+                self.sheet,
+                PseudoElement::After,
+            );
+            let content = pseudo.content.as_str();
+            if !content.is_empty() {
+                inline.push(InlineItem::Text(
+                    content.to_string(),
+                    pseudo.color,
+                    pseudo.font_scale,
+                    None,
+                    pseudo.text_decoration,
+                    pseudo.white_space,
+                    line_height_px(&pseudo),
+                    pseudo.word_break,
+                    pseudo.visibility == Visibility::Visible,
+                ));
             }
         }
         if !inline.is_empty() {
@@ -1402,6 +1472,7 @@ impl<'a> Layout<'a> {
                 ancestors,
                 style,
                 list,
+                Some(element),
                 &mut children,
             )
         };
@@ -1806,8 +1877,17 @@ impl<'a> Layout<'a> {
         self.positioned = saved_positioned;
         self.floats.replace(saved);
         let mut boxes = self.recorder.end_scope();
-        if matches!(style.position, Position::Relative | Position::Sticky) {
-            let (dx, dy) = relative_offset(style, basis);
+        let (tx, ty) = style.transform_translate.unwrap_or((0, 0));
+        if matches!(style.position, Position::Relative | Position::Sticky)
+            || tx != 0
+            || ty != 0
+        {
+            let (rx, ry) = if matches!(style.position, Position::Relative | Position::Sticky) {
+                relative_offset(style, basis)
+            } else {
+                (0, 0)
+            };
+            let (dx, dy) = (rx + tx, ry + ty);
             if dx != 0 || dy != 0 {
                 for node in &mut nodes {
                     let bounds = node.bounds;
@@ -4233,7 +4313,7 @@ fn emit_broken_word(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::css::StyleSheet;
+    use crate::css::{PseudoElement, StyleSheet};
     use crate::html::parse;
 
     fn scene_text_nodes(scene: &Scene) -> Vec<(Rect, String, Color, i32)> {
@@ -6193,5 +6273,58 @@ mod tests {
         let frame = render_frame(&document, &sheet, 12, 12);
         assert_eq!(frame.pixel(3, 1), Color::rgba(255, 0, 0, 255));
         assert_eq!(frame.pixel(3, 6), Color::rgba(0, 0, 255, 255));
+    }
+
+    #[test]
+    fn transform_translate_offsets_a_block() {
+        let document = parse("<div class=\"t\"></div>");
+        let sheet = StyleSheet::parse(
+            ".t { width: 4px; height: 4px; background: #ff0000; transform: translate(5px, 2px); }",
+        );
+        let frame = render_frame(&document, &sheet, 12, 8);
+        assert_eq!(frame.pixel(1, 1), Color::WHITE);
+        assert_eq!(frame.pixel(6, 3), Color::rgba(255, 0, 0, 255));
+    }
+
+    #[test]
+    fn table_rows_lay_out_cells_side_by_side() {
+        let document = parse(
+            "<table><tr><td class=\"a\">A</td><td class=\"b\">B</td></tr></table>",
+        );
+        let sheet = StyleSheet::parse(
+            "table { width: 20px; } td.a { background: #ff0000; } td.b { background: #00ff00; }",
+        );
+        let frame = render_frame(&document, &sheet, 24, 12);
+        assert_eq!(frame.pixel(1, 1), Color::rgba(255, 0, 0, 255));
+        assert_eq!(frame.pixel(15, 1), Color::rgba(0, 255, 0, 255));
+    }
+
+    #[test]
+    fn pseudo_elements_generate_before_and_after_content() {
+        let document = parse("<div class=\"p\">mid</div>");
+        let sheet = StyleSheet::parse(
+            ".p::before { content: \"[\"; color: #ff0000; } \
+             .p::after { content: \"]\"; color: #0000ff; }",
+        );
+        let scene = render_scene(&document, &sheet, 80, 20);
+        let texts = scene_text_nodes(&scene);
+        assert!(texts.iter().any(|(_, text, ..)| text == "["));
+        assert!(texts.iter().any(|(_, text, ..)| text == "mid"));
+        assert!(texts.iter().any(|(_, text, ..)| text == "]"));
+    }
+
+    #[test]
+    fn supports_rules_apply_only_supported_conditions() {
+        let sheet = StyleSheet::parse(
+            "@supports (display: grid) { p { color: #0000ff; } } \
+             @supports (bogus: 1) { p { color: #ff0000; } }",
+        );
+        let style = compute_style(
+            &crate::html::Element::new("p"),
+            &[],
+            &ComputedStyle::initial(),
+            &sheet,
+        );
+        assert_eq!(style.color, Color::rgba(0, 0, 255, 255));
     }
 }

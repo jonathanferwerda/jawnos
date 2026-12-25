@@ -542,11 +542,33 @@ pub struct Selector {
     pub parts: Vec<CompoundSelector>,
     /// `combinators[i]` relates `parts[i]` to `parts[i + 1]`.
     pub combinators: Vec<Combinator>,
+    /// Generated-content pseudo-element (`::before` / `::after`).
+    pub pseudo: Option<PseudoElement>,
+}
+
+/// A generated-content pseudo-element.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PseudoElement {
+    Before,
+    After,
 }
 
 impl Selector {
     pub fn parse(text: &str) -> Option<Selector> {
-        let pieces = split_selector(text)?;
+        let trimmed = text.trim();
+        let lower = trimmed.to_ascii_lowercase();
+        let (base, pseudo) = if lower.ends_with("::before") {
+            (&trimmed[..trimmed.len() - "::before".len()], Some(PseudoElement::Before))
+        } else if lower.ends_with("::after") {
+            (&trimmed[..trimmed.len() - "::after".len()], Some(PseudoElement::After))
+        } else if lower.ends_with(":before") {
+            (&trimmed[..trimmed.len() - ":before".len()], Some(PseudoElement::Before))
+        } else if lower.ends_with(":after") {
+            (&trimmed[..trimmed.len() - ":after".len()], Some(PseudoElement::After))
+        } else {
+            (trimmed, None)
+        };
+        let pieces = split_selector(base)?;
         let mut parts = Vec::new();
         let mut combinators: Vec<Combinator> = Vec::new();
         let mut expect_compound = true;
@@ -574,6 +596,7 @@ impl Selector {
         Some(Selector {
             parts,
             combinators,
+            pseudo,
         })
     }
 
@@ -586,6 +609,9 @@ impl Selector {
     /// combinators resolve here; sibling combinators need the live DOM and
     /// return false on a bare ancestor chain.
     pub fn matches<T: SelectorTarget + ?Sized>(&self, element: &T, ancestors: &[&T]) -> bool {
+        if self.pseudo.is_some() {
+            return false;
+        }
         if self.parts.is_empty() || self.combinators.len() + 1 != self.parts.len() {
             return false;
         }
@@ -629,6 +655,23 @@ impl Selector {
     /// resolves sibling combinators and sibling pseudo-classes from the
     /// ancestor's children list, so the stylesheet cascade sees them too.
     pub fn matches_tree(&self, element: &Element, ancestors: &[&Element]) -> bool {
+        if self.pseudo.is_some() {
+            return false;
+        }
+        self.matches_tree_for(element, ancestors)
+    }
+
+    /// True when a `::before`/`::after` selector matches its owning element.
+    pub fn matches_tree_pseudo(
+        &self,
+        element: &Element,
+        ancestors: &[&Element],
+        pseudo: PseudoElement,
+    ) -> bool {
+        self.pseudo == Some(pseudo) && self.matches_tree_for(element, ancestors)
+    }
+
+    fn matches_tree_for(&self, element: &Element, ancestors: &[&Element]) -> bool {
         if self.parts.is_empty() || self.combinators.len() + 1 != self.parts.len() {
             return false;
         }
@@ -1353,6 +1396,32 @@ impl StyleSheet {
     }
 }
 
+fn supports_condition_true(condition: &str) -> bool {
+    let lower = condition.trim().to_ascii_lowercase();
+    if let Some(inner) = lower.strip_prefix("not ") {
+        return !supports_condition_true(inner);
+    }
+    const SUPPORTED: &[&str] = &[
+        "display",
+        "color",
+        "background",
+        "grid-template-columns",
+        "width",
+        "height",
+        "border",
+        "flex",
+    ];
+    if lower.contains(" and ") {
+        return lower.split(" and ").all(supports_condition_true);
+    }
+    if lower.contains(" or ") {
+        return lower.split(" or ").any(supports_condition_true);
+    }
+    SUPPORTED
+        .iter()
+        .any(|property| lower.contains(&format!("({property}:")) || lower.contains(&format!("({property} :")))
+}
+
 /// Parse a list of rules; `media` is the enclosing `@media` query list, if
 /// any (nested `@media` blocks are ignored). `max_rules` and the shared
 /// declaration budget stop a huge stylesheet from consuming the page.
@@ -1451,6 +1520,20 @@ fn parse_rule_list(
                         }
                         rules.append(&mut inner);
                     }
+                }
+            } else if let Some(rest) = header.strip_prefix("@supports") {
+                if supports_condition_true(rest) {
+                    let budget = max_rules.saturating_sub(rules.len());
+                    let mut inner = parse_rule_list(
+                        &body,
+                        media,
+                        budget,
+                        remaining_declarations,
+                    );
+                    if inner.len() > budget {
+                        inner.truncate(budget);
+                    }
+                    rules.append(&mut inner);
                 }
             }
             continue;

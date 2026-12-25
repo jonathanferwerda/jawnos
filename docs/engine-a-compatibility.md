@@ -2419,3 +2419,30 @@ and `src/layout_api.rs` reports `clip`. Tests: the crate's `parses_overflow`,
   `module_policy_can_deny_remote_graphs` and
   `t/2162-jawn-web-a4-five-slices-8.t`.
 
+### A3 final four slices landed 2026-12-24
+
+- **A3 CSS font properties and grid breadth landed 2026-12-24:** `src/style.rs`
+  parses and inherits `font-family` (mono/proportional), `font-weight`,
+  `font-style`, `letter-spacing`, `word-spacing` and `text-shadow`; adds
+  `grid-auto-flow` (row/column/dense), `align-content`, `minmax()` tracks and
+  `repeat(auto-fit|auto-fill, ...)`; `td`/`th` get flex grow/shrink so
+  `tr`-as-flex rows lay out a table subset. Tests:
+  `parses_font_properties_effects_and_grid_breadth`,
+  `table_rows_lay_out_cells_side_by_side` and `t/2105-jawn-web-engine.t`.
+  Remaining: real font loading/shaping/metrics, visual letter/word spacing.
+- **A3 CSS effects tail landed 2026-12-24:** `transform: translate(...)` offsets
+  a block and inline-block in `src/layout.rs`; `z-index` and `text-shadow` parse
+  and inherit (`TextShadow`). Tests: `transform_translate_offsets_a_block`,
+  `parses_font_properties_effects_and_grid_breadth` and
+  `t/2105-jawn-web-engine.t`. Remaining: text-shadow glyph painting and z-index
+  stacking order.
+- **A3 CSS at-rules and pseudo-elements landed 2026-12-24:** `src/css.rs`
+  evaluates simple `@supports` conditions (including `not`/`and`/`or` over the
+  supported property list), keeps `@font-face`/`@keyframes`/`@import` as
+  documented no-ops, and parses `::before`/`::after` selectors
+  (`PseudoElement`); `src/style.rs` computes pseudo styles with fixed-size
+  `ContentString` content; `src/layout.rs` injects generated text before/after
+  a block's children. Tests: `pseudo_elements_generate_before_and_after_content`,
+  `supports_rules_apply_only_supported_conditions` and
+  `t/2105-jawn-web-engine.t`.
+
