@@ -5638,6 +5638,52 @@ compiled for Android.
   `interrupt_stops_the_current_eval_and_keeps_globals`,
   `parse_errors_carry_location_and_incomplete_input` and
   `t/2182-jawnjs-console-repl.t`.
+
+### A4.10 — jawnjs Terminal console REPL (2026-12-25)
+
+**Question:** what does `jawnjs` need to drive an interactive Terminal console?
+**Answer:** a bounded REPL driver over one persistent `jawnjs::Runtime` (A4.10.0
+landed the additive surface: `inspect`, console levels/drain, interrupt and
+parse locations with an incomplete-input result), surfaced through `jawn-web`
+and a Manager Terminal JS console mode, first-party only.
+
+**Slices:**
+
+- **A4.10.1 — `jawnjs` REPL driver.** `engine/crates/jawnjs/src/repl.rs`
+  (`Repl`, `ReplOutcome`): one persistent `Runtime`, evaluate a line, continue
+  an incomplete input (`JsError::is_incomplete`), inspect the value, drain
+  console lines with levels and dropped count, interrupt a runaway turn and
+  format errors with line/column. `examples/jawnjs_repl.rs` runs it on stdin.
+  Tests and runtime_probe rows.
+- **A4.10.2 — `jawn-web` console seam.** Expose the REPL/console surface
+  through the `JsRuntime`/`jawnjs` backend and `Page` so a first-party host can
+  open a JS console, with a `jawn-web` console entry point and policy gating.
+- **A4.10.3 — Terminal JS console mode.** A manager Terminal console mode that
+  sends a line to the engine console route/action and renders the result,
+  console output and errors, keeping the pty terminal intact.
+- **A4.10.4 — Policy, capability gate, help and translation.** The console is
+  admitted only for a first-party page/tab on its own origin; budgets and caps
+  hold; the Terminal help topic and translated labels cover it.
+- **A4.10.5 — Tests, measurements and docs.** Pin the REPL/console behaviour in
+  `t/` tests, record startup/CPU/RSS/PSS and frame responsiveness, and update
+  `docs/compositor-backed-engine.md` and `docs/engine-a-compatibility.md`.
+
+**A4.10 exit:** a first-party Terminal console evaluates JS lines with
+inspection, continuation, console drain and interrupt; an untrusted page has no
+console; errors carry line/column; tests, measurements and docs are green.
+
+**Landed 2026-12-25 — A4.10.1 `jawnjs` REPL driver (job 00000289):**
+
+- `engine/crates/jawnjs/src/repl.rs` adds `Repl` (persistent `Runtime` + pending
+  input buffer) and `ReplTurn`/`ReplError`: one `evaluate(line)` call keeps an
+  incomplete statement for more lines, returns the inspected completion value,
+  drains console entries with their levels and dropped count, names parse errors
+  with line/column, and exposes the shared interrupt handle for a runaway eval
+  while globals persist. Input, console and inspect output are capped.
+  `examples/jawnjs_repl.rs` runs the prompt on stdin; `lib.rs` exports
+  `Repl`/`ReplTurn`/`ReplError`; `runtime_probe.rs` adds four rows (106/106).
+  Tests: `engine/crates/jawnjs/tests/a410_repl.rs` and
+  `t/2185-jawnjs-repl-terminal-console.t`.
 ### A4.6/A4.4 real Manager page fixes landed 2026-12-25 (jobs 00000270, 00000271)
 
 - **A4.6 jawnjs real Manager page fixes landed 2026-12-25 (job 00000270):**

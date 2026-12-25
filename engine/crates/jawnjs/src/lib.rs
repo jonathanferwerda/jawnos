@@ -13,9 +13,11 @@ pub mod ast;
 pub mod lexer;
 pub mod parser;
 pub mod regex;
+pub mod repl;
 pub mod runtime;
 
 pub use parser::{parse, parse_with_options, ParseOptions};
+pub use repl::{Repl, ReplError, ReplTurn};
 pub use runtime::{
     run_conformance_scripts, ConsoleLevel, ConsoleLine, Func, ModuleLoader, NativeFn, ObjId,
     ObjKind, ObjectData, PromiseState, Runtime, Signal, UserFn, Value, CONFORMANCE_SCRIPTS,

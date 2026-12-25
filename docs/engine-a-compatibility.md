@@ -314,7 +314,7 @@ Tests: `jawnjs_runs_native_jquery_plugin_hooks_and_support`,
 
 Tools: `engine/crates/jawnjs/examples/parse_corpus.rs` (also wrapped by
 `scripts/jawnjs_corpus_report.pl`) parses every `.js` under a root;
-`engine/crates/jawnjs/examples/runtime_probe.rs` runs 100 fresh-runtime
+`engine/crates/jawnjs/examples/runtime_probe.rs` runs 106 fresh-runtime
 probes with expected values. The report was re-taken at `v0.1.7295` after the
 A4 next five slices 10 (async/await, Symbol/WeakMap/BigInt, harness).
 
@@ -332,7 +332,7 @@ async/await and class/fields/private/generator syntax (**00000071**), and
 parse budgets (**00000075**); the remaining files are vendored or DOS bundles
 excluded from the house set on purpose.
 
-**Runtime probe: 102 of 102 pass.** `Math.random` (**00000072**), `[] instanceof
+**Runtime probe: 106 of 106 pass.** `Math.random` (**00000072**), `[] instanceof
 Array` and the built-in method breadth (**00000073**), and `Symbol`,
 `WeakMap`/`WeakSet`, `BigInt`/`10n` and generator/label syntax (**00000074**,
 **00000071**, **00000052**) all pass; the async/generator suspension,
@@ -3142,5 +3142,21 @@ settings/flag change. Tests: `desktop/tests/test_jawn_web_shell.py`,
   `scripts/jawn_web_harness.pl` adds the six `a7_*` rows and the `a7_matrix`
   cargo run. Tests: `a7_compat_matrix_rows_report_pass_or_shim` and
   `t/2181-jawn-web-a7-testing-next5.t`.
+- **A4.10.1 jawnjs REPL driver landed 2026-12-25 (job 00000289):**
+  `engine/crates/jawnjs/src/repl.rs` adds `Repl` (a persistent runtime plus a
+  pending-input buffer) and `ReplTurn`/`ReplError`: `evaluate` continues an
+  incomplete line (`JsError::is_incomplete`), returns the inspected completion
+  value and the console lines drained with their levels and dropped count,
+  names parse errors with line/column (`ReplError::text`), caps input and
+  console output, and exposes the shared interrupt handle for a runaway eval
+  while globals persist. `examples/jawnjs_repl.rs` is the stdin prompt; the
+  crate exports `Repl`/`ReplTurn`/`ReplError` from `lib.rs` and
+  `examples/runtime_probe.rs` adds four rows (106/106). Tests:
+  `repl_evaluates_lines_and_keeps_globals`, `repl_continues_incomplete_input`,
+  `repl_drains_console_levels_and_reports_dropped`,
+  `repl_interrupt_stops_runaway_eval_and_keeps_globals`,
+  `repl_reports_located_syntax_errors_and_keeps_running`,
+  `repl_caps_input_and_clears_pending` and `repl_inspect_limits_bound_output`;
+  `t/2185-jawnjs-repl-terminal-console.t`.
 
 

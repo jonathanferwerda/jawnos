@@ -8,6 +8,7 @@
 //! "will the existing JavaScript run in jawnjs" report beside
 //! `examples/parse_corpus.rs`.
 
+use jawnjs::repl::Repl;
 use jawnjs::{ConsoleLevel, Runtime};
 
 fn fmt(value: &jawnjs::Value) -> String {
@@ -213,6 +214,74 @@ fn api_rows() -> Vec<(&'static str, bool, String)> {
         "parse_location_incomplete",
         located && incomplete && unterminated,
         format!("located={located} incomplete={incomplete} unterminated={unterminated}"),
+    ));
+
+    let mut repl = Repl::new();
+    let first = repl.evaluate("var answer = 40;");
+    let second = repl.evaluate("answer + 2");
+    let object = repl.evaluate("({ a: [1, 2] })");
+    rows.push((
+        "repl_driver_eval",
+        !first.is_error()
+            && second.value.as_deref() == Some("42")
+            && object.value.as_deref() == Some("{ a: [1, 2] }"),
+        format!("got `{:?}` / `{:?}`", second.value, object.value),
+    ));
+
+    let mut continuing = Repl::new();
+    let open = continuing.evaluate("function add(a, b) {");
+    let body = continuing.evaluate("  return a + b;");
+    let closed = continuing.evaluate("}");
+    let call = continuing.evaluate("add(2, 3)");
+    rows.push((
+        "repl_continuation",
+        open.is_incomplete()
+            && body.is_incomplete()
+            && !closed.is_incomplete()
+            && !closed.is_error()
+            && call.value.as_deref() == Some("5"),
+        format!(
+            "open={} body={} closed_err={:?} call={:?}",
+            open.is_incomplete(),
+            body.is_incomplete(),
+            closed.error,
+            call.value
+        ),
+    ));
+
+    let mut console_repl = Repl::new();
+    let turn = console_repl.evaluate("console.warn('w'); console.log('l');");
+    rows.push((
+        "repl_console_drain",
+        turn.console.len() == 2
+            && turn.console[0].level == ConsoleLevel::Warn
+            && turn.console[1].level == ConsoleLevel::Log,
+        format!("got {} entries", turn.console.len()),
+    ));
+
+    let mut interrupting = Repl::new();
+    let _ = interrupting.evaluate("var keep = 7;");
+    let flag = interrupting.interrupt_handle();
+    let worker = std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        flag.store(true, std::sync::atomic::Ordering::SeqCst);
+    });
+    let stopped = interrupting.evaluate("while (true) {}");
+    let _ = worker.join();
+    let persisted = interrupting.evaluate("keep + 1").value.as_deref() == Some("8");
+    let located = interrupting
+        .evaluate("var x = ;")
+        .error
+        .as_ref()
+        .map(|error| (error.line, error.column))
+        == Some((Some(1), Some(9)));
+    rows.push((
+        "repl_interrupt_and_location",
+        stopped.error.is_some() && persisted && located,
+        format!(
+            "stopped={} persisted={persisted} located={located}",
+            stopped.error.is_some()
+        ),
     ));
 
     rows
