@@ -141,6 +141,9 @@ reads(qr/Appointments in project House Roof today \(3\)/, 2, sub { return qa({ m
 reads(qr/Appointments in project House Roof yesterday \(1\)/, 2, sub { return qa({ mode => 'list', period => 'yesterday', project => 'House Roof' }); });
 reads(qr/Appointments in club Cooking Club today \(1\)/, 2, sub { return qa({ mode => 'list', period => 'today', club => 'cooking_club' }); });
 reads(qr/Appointments in club Walking Club tomorrow \(1\)/, 2, sub { return qa({ mode => 'list', period => 'tomorrow', club => 'walking_club' }); });
+reads(qr/Appointments in project House Roaf today \(3\)/, 2, sub { return qa({ mode => 'list', period => 'today', project => 'House Roaf' }); });
+reads(qr/Appointments in club Cooking Clob today \(1\)/, 2, sub { return qa({ mode => 'list', period => 'today', club => 'cooking_clob' }); });
+reads(qr/Appointments with Testing today \(1\)/, 2, sub { return qa({ mode => 'list', period => 'today', person => 'Testng' }); });
 reads(qr/Appointments today \(2\): 9am Testing morning.*1pm Email test/s, 2, sub { return qa({ mode => 'list', period => 'today', type => 'start' }); });
 reads(qr/Appointments today \(1\)/, 2, sub { return qa({ mode => 'list', period => 'today', type => 'record' }); });
 reads(qr/No appointments today\./, 2, sub { return qa({ mode => 'list', period => 'today', type => 'banana' }); });

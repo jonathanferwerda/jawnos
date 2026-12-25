@@ -144,6 +144,10 @@ like($reception, qr/whisper_name_transcribe/,
 	is(&subs::person_name_match('Bob Smith'), 'bob smith', 'a full name matches the full name');
 	is(&subs::person_name_match('Carol'), '', 'a stranger matches nobody');
 	is(&subs::person_name_match(''), '', 'nothing said matches nobody');
+	is(&subs::person_name_match('Jonathn'), 'jonathan',
+		'a misspelled first name still names the person');
+	is(&subs::person_name_match('Alcie'), 'alice',
+		'an adjacent swap in the name is one slip on the narrowband link');
 }
 
 done_testing();

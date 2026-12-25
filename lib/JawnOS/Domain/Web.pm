@@ -876,7 +876,10 @@ sub contact_for_name($name, $kind) {
 	$name = defined $name ? $name : '';
 	$name =~ s/^\s+|\s+$//g;
 	return '' unless length $name;
-	my $r = eval { &guide_resolve_target($name, kind => 'person') } || {};
+	# A contact lookup only reads a name back, so one clear near spelling may
+	# resolve (a misheard name on a voice turn); the resolver keeps its stricter
+	# rule for actions, which never act on a fuzzy guess.
+	my $r = eval { &guide_resolve_target($name, kind => 'person', allow_near => 1) } || {};
 	return '' unless ref $r eq 'HASH' && $r->{'ok'} && ref $r->{'target'} eq 'HASH';
 	my $app = $r->{'target'}->{'app'} // '';
 	return '' unless length $app;

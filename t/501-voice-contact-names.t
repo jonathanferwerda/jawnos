@@ -27,12 +27,15 @@ my $lines = {
 	                      { value => 'testing', type => 'home', primary => 1 } ] },
 	email => { alice => [ { value => 'email_test', type => 'home', primary => 1 } ] },
 };
-local *subs::guide_resolve_target = sub { return $target };
+my %target_opts;
+local *subs::guide_resolve_target = sub { my ($name, %opts) = @_; %target_opts = %opts; return $target };
 local *subs::contact_lines = sub { return $lines->{ $_[0] } || {} };
 
 # ------------------------------------------------------------ the lookup
 is(subs::contact_for_name('Alice', 'phone'), 'testing',
 	'a primary phone line wins over an earlier one');
+is($target_opts{'allow_near'}, 1, 'the contact lookup allows one clear near name');
+is($target_opts{'kind'}, 'person', 'and still asks for a person');
 is(subs::contact_for_name('Alice', 'email'), 'email_test',
 	'an email line is read by kind');
 is(subs::contact_for_name('  ', 'phone'), '', 'an empty name resolves to nothing');

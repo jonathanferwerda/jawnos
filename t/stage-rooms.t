@@ -25,7 +25,7 @@ use JawnOS::Stage::Alias ();
 my $root = root();
 
 subs::preload($_) for qw(
-	ui format_name unformat_name sound_house_level
+	ui format_name unformat_name guide_name_near_score sound_house_level
 	setting_grabber setting_setter rightNow signatorial_designer access_app_for_path
 	db_query db_insert db_update db_delete random_string_creator tombstone_writer
 );
@@ -114,6 +114,12 @@ ok(!JawnOS::Stage::Store::stage_room_match('living room', 'kitchen'),
 	'different rooms do not match');
 ok(!JawnOS::Stage::Store::stage_room_match('lounge', 'kitchen'),
 	'an alias does not cross to another room');
+ok(JawnOS::Stage::Store::stage_room_match('living room', 'living rom'),
+	'a misspelled room name still names the same place');
+ok(JawnOS::Stage::Store::stage_room_match('living room', 'lounje'),
+	'a misspelled alias still names the same place');
+ok(!JawnOS::Stage::Store::stage_room_match('living room', 'kitchin'),
+	'a misspelled other room does not cross over');
 
 # --------------------------------------------------------- scene alias index
 JawnOS::Stage::Store::stage_scene_save({

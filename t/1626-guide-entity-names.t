@@ -135,6 +135,11 @@ is($r->{'target'}->{'app'} // '', 'al_eastman', 'to the Al Eastman person app');
 $r = &subs::guide_resolve_target('Jam Eastman', kind => 'person');
 ok(!$r->{'ok'}, 'Jam Eastman is a near miss and is not silently resolved');
 is($r->{'reason'} // '', 'ambiguous', 'the near miss is reported as ambiguous');
+$r = &subs::guide_resolve_target('Jim Eastmn', kind => 'person');
+ok(!$r->{'ok'}, 'a near miss still asks without allow_near');
+$r = &subs::guide_resolve_target('Jim Eastmn', kind => 'person', allow_near => 1);
+ok($r->{'ok'}, 'a lookup that only reads a name back may accept one clear near name');
+is($r->{'target'}->{'app'} // '', 'jim_eastman', 'and resolves to the right person');
 is($r->{'candidates'}->[0]->{'app'} // '', 'jim_eastman', 'with Jim Eastman offered first as the likely correction');
 
 foreach my $name ('jim eastman', 'jimmy eastman', 'jimmie eastman', 'james eastman') {

@@ -160,7 +160,9 @@ stored house-wide (`stage_room_list/get/save/delete`, `GET /manager/stage/rooms`
 `POST /manager/stage/room`, delete kind `room`). `stage_room_match` is the one matcher the scene
 alias index and the device lookup both call, so a room alias reaches the stored scene and the
 device in that room; a device may carry its own `aliases` too (`stage_device_get` and
-`stage_device_delete`). The embedded place identity is still not reused; that stays open.
+`stage_device_delete`). Since 2026-12-25 the matcher also accepts a room or alias one slip from
+the query (`subs::guide_name_near_score`, 0.75 or better: "living rom", "lounje"), and two
+different rooms never merge. The embedded place identity is still not reused; that stays open.
 
 ### 3.2 Device
 

@@ -1428,7 +1428,7 @@ sub remote_machine_by_words($machine) {
 	$want =~ s/^\s*(?:the|my|a|an)\s+//;
 	$want =~ s/\s+$//;
 	return '' unless length $want;
-	my $fuzzy;
+	my ($fuzzy, @near);
 	foreach my $rm ( @{ &subs::remote_machine_lister() } ) {
 		next unless ref $rm eq 'HASH';
 		my @names = grep { defined && length } ( lc($rm->{'hostname'} // ''), lc($rm->{'fqdn'} // ''), lc($rm->{'ip'} // '') );
@@ -1436,8 +1436,24 @@ sub remote_machine_by_words($machine) {
 		my @labels = map { my $x = $_; $x =~ s/\s*\(mirror\)$//; $x =~ s/\..*$//; $x } @names;
 		return $rm->{'uuid'} if grep { $_ eq $want } (@names, @labels);
 		$fuzzy ||= $rm if grep { index($_, $want) >= 0 || index($want, $_) >= 0 } @labels;
+		# a spoken name one or two letters off still names the machine
+		my $best = 0;
+		foreach my $name ( @labels ) {
+			my $s = &subs::guide_name_near_score($want, $name);
+			$best = $s if $s > $best;
+		}
+		push @near, [ $rm, $best ] if $best >= 0.75;
 	}
-	return $fuzzy ? ($fuzzy->{'uuid'} // '') : '';
+	if ($fuzzy) {
+		my $uuid = $fuzzy->{'uuid'} // '';
+		return $uuid if length $uuid;
+	}
+	if (@near) {
+		@near = sort { $b->[1] <=> $a->[1] } @near;
+		return ($near[0][0]->{'uuid'} // '')
+			if scalar @near == 1 || $near[0][1] - $near[1][1] >= 0.05;
+	}
+	return '';
 }
 
 # The local half: this machine sends a command to a peer. The route plan is

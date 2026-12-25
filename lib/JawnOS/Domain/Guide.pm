@@ -304,8 +304,13 @@ sub guide_resolve_target {
 	splice @candidates, 12 if scalar @candidates > 12;
 	my @top = grep { $_->{'score'} == $candidates[0]->{'score'} } @candidates;
 	# An exact tie is ambiguous even at 100. A single prefix (70) is clear; a
-	# fuzzy guess never acts on its own.
-	if ($candidates[0]->{'score'} >= 60 && scalar @top == 1) {
+	# fuzzy guess never acts on its own. A caller whose lookup only reads a
+	# name back (a contact line, not an action) may pass allow_near: one clear
+	# near spelling (30 or 20, leading the next candidate by 10) then resolves.
+	my $best = $candidates[0]->{'score'};
+	my $second = scalar(@candidates) > 1 ? $candidates[1]->{'score'} : 0;
+	my $near_ok = $opts{'allow_near'} ? ($best >= 20 && $best - $second >= 10) : 0;
+	if (scalar @top == 1 && ($best >= 60 || $near_ok)) {
 		return { ok => 1, target => $candidates[0], candidates => \@candidates };
 	}
 	return { ok => 0, reason => 'ambiguous', candidates => \@candidates };

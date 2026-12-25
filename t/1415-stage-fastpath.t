@@ -130,6 +130,12 @@ foreach my $case (@claimed) {
 	ok($l && ref $l eq 'HASH', "the learned fast path settles it: $text");
 }
 
+# A misspelled room still narrows the list to that room's scenes.
+{
+	my $r = qa({ mode => 'scenes', room => 'living rom' });
+	like($r->{'speech'}, qr/^Stage scenes \(2\): 'Watch Movie'/, 'a misspelled room still narrows the scenes');
+}
+
 # ------------------------------------------------------------ the seams decline
 {
 	my %declines = (

@@ -339,7 +339,8 @@ sub _guide_stage_room_matches {
 	return 0 unless %have && %query;
 	my $have_subset = !grep { !$query{$_} } keys %have;
 	my $query_subset = !grep { !$have{$_} } keys %query;
-	return ($have_subset || $query_subset) ? 1 : 0;
+	return 1 if $have_subset || $query_subset;
+	return &subs::guide_name_near_score($room_key, $have_room) >= 0.75 ? 1 : 0;
 }
 
 # Name matching over stored rows, the alias index's own rule narrowed to

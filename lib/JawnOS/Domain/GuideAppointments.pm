@@ -172,6 +172,19 @@ sub _guide_appointments_resolve_app {
 		push @hits, $app if $spoken eq $want || $want eq lc $app;
 	}
 	return $hits[0] if @hits == 1;
+	# A spoken name one or two letters off still names the app when one wins
+	# clearly; two near names stay unresolved for the Guide.
+	my @near;
+	foreach my $app (sort keys %apps) {
+		my $s = &subs::guide_name_near_score($name, $app);
+		my $sn = &subs::guide_name_near_score($name, _guide_appointments_app_name($app));
+		$s = $sn if $sn > $s;
+		push @near, [ $app, $s ] if $s >= 0.75;
+	}
+	if (@near) {
+		@near = sort { $b->[1] <=> $a->[1] } @near;
+		return $near[0][0] if scalar @near == 1 || $near[0][1] - $near[1][1] >= 0.05;
+	}
 	return '';
 }
 
@@ -212,13 +225,15 @@ sub _guide_appointments_match {
 		my $cell = lc _guide_appointments_clean($row->{'project'} // '');
 		my $needle = lc _guide_appointments_clean($want->{'project'});
 		my $key = eval { &subs::unformat_name($needle) } || $needle;
-		return 0 unless $cell eq $needle || $cell eq $key || index($cell, $needle) >= 0;
+		return 0 unless $cell eq $needle || $cell eq $key || index($cell, $needle) >= 0
+			|| &subs::guide_name_near_score($needle, $cell) >= 0.75;
 	}
 	if (length($want->{'club'} // '')) {
 		my $cell = lc _guide_appointments_clean($row->{'club'} // '');
 		my $needle = lc _guide_appointments_clean($want->{'club'});
 		my $key = eval { &subs::unformat_name($needle) } || $needle;
-		return 0 unless $cell eq $needle || $cell eq $key || index($cell, $needle) >= 0;
+		return 0 unless $cell eq $needle || $cell eq $key || index($cell, $needle) >= 0
+			|| &subs::guide_name_near_score($needle, $cell) >= 0.75;
 	}
 	if (length($want->{'type'} // '')) {
 		return 0 unless lc($row->{'type'} // '') eq lc($want->{'type'});

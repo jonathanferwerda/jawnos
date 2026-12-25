@@ -465,9 +465,17 @@ four-letter word) and only when the best candidate beats the next by 0.05, so tw
 near names are a question or a decline, never a guess. It is used by
 `Manager::help_music_file` (artist/album/track), `_guide_sound_find_target`
 (named sound target's label/id/app/media/channel), `_media_output_match` (the
-room's speaker output) and `_travel_pick_place` (a measured place's name). A
-resolver that calls it gets the Guide module loaded, so a test that stubs a
+room's speaker output), `_travel_pick_place` (a measured place's name),
+`Manager::remote_machine_by_words` (a machine's hostname/label),
+`name_token_score` (the 8 kHz caller name), `_guide_appointments_resolve_app`
+and `_guide_appointments_match` (an app, person, project or club),
+`stage_room_match` and `_guide_stage_room_matches` (a stage room or alias).
+A resolver that calls it gets the Guide module loaded, so a test that stubs a
 `subs::` Guide function must require `JawnOS/Domain/Guide.pm` before the stub.
+For a lookup that only reads a name back (a contact line, not an action),
+`guide_resolve_target(..., allow_near => 1)` accepts one clear near spelling
+(leading the next candidate by 10); `contact_for_name` passes it, while every
+action verb keeps the rule that a fuzzy guess never acts on its own.
 
 ### Remote machines
 

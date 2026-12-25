@@ -668,13 +668,18 @@ sub name_tokens {
 }
 
 # 1 for the same word, half for a prefix either way ("jon" for "jonathan"),
-# and only once a word is long enough to mean anything.
+# three quarters for a close spelling ("Jonathn", "Alcie" — the 8 kHz link
+# loses letters), and only once a word is long enough to mean anything.
 sub name_token_score {
 	my ($token, $heard) = @_;
 	foreach my $word ( @{$heard} ) {
 		return 1 if $word eq $token;
 		next if length $token < 4 || length $word < 4;
 		return 0.5 if index($word, $token) == 0 || index($token, $word) == 0;
+	}
+	foreach my $word ( @{$heard} ) {
+		next if length $token < 4 || length $word < 4;
+		return 0.75 if &subs::guide_name_near_score($word, $token) >= 0.75;
 	}
 	return 0;
 }

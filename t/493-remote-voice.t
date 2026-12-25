@@ -33,6 +33,8 @@ is(Manager::remote_machine_by_words('the table'), 'u-table', 'a named machine is
 is(Manager::remote_machine_by_words('PHONE'), 'u-phone', 'case and the mirror label do not matter');
 is(Manager::remote_machine_by_words('tab'), 'u-table', 'a prefix finds the machine');
 is(Manager::remote_machine_by_words('10.0.0.6'), 'u-phone', 'an address finds it too');
+is(Manager::remote_machine_by_words('the talbe'), 'u-table', 'a misspelled machine name is still resolved');
+is(Manager::remote_machine_by_words('phnoe'), 'u-phone', 'an adjacent swap in the name is one slip');
 is(Manager::remote_machine_by_words('the attic'), '', 'an unknown machine resolves to nothing');
 like(read_file('lib/JawnOS/Controller/manager_misc10.pm'), qr/remote_machine_by_words/,
 	'the panel command box uses the same resolver');

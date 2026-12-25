@@ -25,7 +25,8 @@ runner over stored scenes. It is the companion to `docs/stage-roadmap.md` §3.5,
 - `perl/gb/app_actions.jawncode`, `perl/gb/13_voice_actions_media.pl` — the
   Guide's staged `stage/show_go` and `stage/show_back` actions, both asking for
   confirmation; `lib/JawnOS/Domain/GuideStage.pm` reads show cue lists through
-  `stage_query` modes `shows` and `show`.
+  `stage_query` modes `shows` and `show`, and a room filter accepts a misspelled
+  room or alias through `subs::guide_name_near_score`.
 - `t/stage-show.t`, `t/stage-decks.t`, `t/1414-stage-query.t` — the store, the
   runner, the follow markers, the routes, the decks and the Guide answers.
 - `database/schema.sql`, `lib/JawnOS/Domain/Migrations.pm` — the `stage_show`

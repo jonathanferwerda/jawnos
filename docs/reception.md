@@ -336,7 +336,11 @@ so cross-device delivery over the peer rail is the next step).
    waits keeps the line up to the ceiling (`ms`, 20 s); a single tick of line
    noise no longer opens and closes the clip before they speak. `Reception.pl`
    copies the clip to `~/.president/sco/kept/<call_id>.wav`, transcribes it to
-   the name and appends a line to `kept/index.jsonl`.
+   the name and appends a line to `kept/index.jsonl`. The words are matched
+   against the people the house knows (`subs::person_name_match`): the first
+   name must be heard, and since 2026-12-25 a near spelling (one slip through
+   `subs::guide_name_near_score`, e.g. "Jonathn") still names the person, while
+   two equally good matches stay unmatched.
 5. Routes: `GET /manager/sco/status|result|recording`, `POST /manager/sco/arm|cancel`.
 6. The phone's Hands-Free nodes outlive the call they were made for, and
    PipeWire remembers the device an application used last. So the pair is moved

@@ -1441,7 +1441,15 @@ sub stage_room_match {
 	return 0 unless %ta && %tb;
 	my $a_subset = !grep { !$tb{$_} } keys %ta;
 	my $b_subset = !grep { !$ta{$_} } keys %tb;
-	return ($a_subset || $b_subset) ? 1 : 0;
+	return 1 if $a_subset || $b_subset;
+	# A misspelled room or alias still names the place when the words are one
+	# slip apart ("living rom", "lounje"); no clear match stays distinct.
+	foreach my $ka_key ( @{ $keys_a } ) {
+		foreach my $kb_key ( @{ $keys_b } ) {
+			return 1 if &subs::guide_name_near_score($kb_key, $ka_key) >= 0.75;
+		}
+	}
+	return 0;
 }
 
 # ---------------------------------------------------------------- shows
