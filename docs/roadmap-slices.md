@@ -117,7 +117,12 @@ kanban lanes:
   (`done`) — each column in `order` then id with its own count;
 - each job card nests its children (and their children) below it through the
   self-recursive `claim_graph_node` partial, bounded at depth 6 with a seen-set
-  cycle guard.
+  cycle guard;
+- a card carries its `order` badge, and an open job with `depends_on` reads
+  **Blocked by** the ids whose status is not `done`, or **Ready** when every
+  dependency is done. The check reads the same board payload, so it matches
+  `scripts/agent_jobs.pl gate` for the status half; path overlap is checked
+  only when a slice starts.
 
 The graph is drawn from the same board payload the other pills use, so no new
 route or domain read is added and the 3-second poll swap keeps it current. A

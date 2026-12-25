@@ -220,6 +220,7 @@
 				<div class="claim_graph_root claim_graph_node" data-job-id="<%= $root->{'id'} %>" data-job-detail="<%= $root->{'id'} %>" data-status="<%= $rst %>" role="button" tabindex="0">
 					<div class="claim_graph_node_head">
 						<span class="wb_id"><%= $root->{'id'} %></span>
+						<% if (defined $root->{'order'}) { %><span class="claim_graph_order" hint="<%= &subs::ui('Order') %>"><%= $root->{'order'} %></span><% } %>
 						<span class="claim_job_status claim_job_status_<%= $rst %>"><%= $rst %></span>
 						<span class="claim_graph_title"><%= $root->{'title'} %></span>
 						<span class="claim_graph_progress"><%= $rdone %> / <%= $rtotal %></span>
@@ -243,7 +244,7 @@
 						<% if (!@{ $col->{'jobs'} }) { %>
 						<div class="wb_empty"><%= &subs::ui('Nothing here') %></div>
 						<% } %>
-						<% foreach my $job (@{ $col->{'jobs'} }) { %><%= include 'apps/intelligence/claim_graph_node', node => $job, children => \%graph_kids, seen => { $root->{'id'} => 1 }, depth => 0 %><% } %>
+						<% foreach my $job (@{ $col->{'jobs'} }) { %><%= include 'apps/intelligence/claim_graph_node', node => $job, children => \%graph_kids, jobs => \%graph_by, seen => { $root->{'id'} => 1 }, depth => 0 %><% } %>
 					</div>
 					<% } %>
 				</div>

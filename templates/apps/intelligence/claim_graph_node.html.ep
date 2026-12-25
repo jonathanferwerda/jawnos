@@ -3,23 +3,29 @@
    server-side; children => the parent_id map, seen => the cycle guard. %>
 <% my $n = (ref $node eq 'HASH') ? $node : {}; %>
 <% my $by = (ref $children eq 'HASH') ? $children : {}; %>
+<% my $all = (ref $jobs eq 'HASH') ? $jobs : {}; %>
 <% my $seen = (ref $seen eq 'HASH') ? $seen : {}; %>
 <% my $depth = (defined $depth && $depth =~ /^\d+$/) ? int($depth) : 0; %>
 <% my $id = $n->{'id'} // ''; %>
 <% my $status = $n->{'status'} // 'open'; %>
+<% my @deps = grep { defined && !ref && length } @{ (ref $n->{'depends_on'} eq 'ARRAY') ? $n->{'depends_on'} : [] }; %>
+<% my @blocked = grep { my $d = $all->{$_}; !$d || lc($d->{'status'} // 'open') ne 'done' } @deps; %>
+<% my $ready = ($status eq 'open' && !@blocked) ? 1 : 0; %>
 <% my @kids = ($by->{$id} && ref $by->{$id} eq 'ARRAY') ? @{ $by->{$id} } : (); %>
 <% $seen->{$id} = 1 if length $id; %>
 <% my @show = $depth < 6 ? grep { ref $_ eq 'HASH' && !$seen->{ $_->{'id'} // '' } } @kids : (); %>
 <div class="claim_graph_node claim_graph_depth_<%= $depth %>" data-job-id="<%= $id %>" data-job-detail="<%= $id %>" data-status="<%= $status %>" role="button" tabindex="0">
 	<div class="claim_graph_node_head">
 		<span class="wb_id"><%= $id %></span>
+		<% if (defined $n->{'order'}) { %><span class="claim_graph_order" hint="<%= &subs::ui('Order') %>"><%= $n->{'order'} %></span><% } %>
 		<span class="claim_job_status claim_job_status_<%= $status %>"><%= $status %></span>
 		<span class="claim_graph_title"><%= $n->{'title'} %></span>
 	</div>
+	<% if (@blocked) { %><div class="claim_graph_blocked"><%= &subs::ui('Blocked by') %> <%= join(', ', @blocked) %></div><% } elsif ($ready && @deps) { %><div class="claim_graph_ready"><%= &subs::ui('Ready') %></div><% } %>
 	<% if (length($n->{'claimed_by'} // '')) { %><div class="claim_meta"><%= &subs::ui('claimed by') %> <%= $n->{'claimed_by'} %></div><% } %>
 	<% if (@show) { %>
 	<div class="claim_graph_children">
-		<% foreach my $k (@show) { %><%= include 'apps/intelligence/claim_graph_node', node => $k, children => $by, seen => $seen, depth => $depth + 1 %><% } %>
+		<% foreach my $k (@show) { %><%= include 'apps/intelligence/claim_graph_node', node => $k, children => $by, jobs => $all, seen => $seen, depth => $depth + 1 %><% } %>
 	</div>
 	<% } %>
 </div>

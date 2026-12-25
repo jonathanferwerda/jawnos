@@ -82,6 +82,12 @@ like($graph_node, qr/data-job-detail=/, 'a graph node opens its detail');
 like($graph_node, qr/role="button" tabindex="0"/, 'a graph node is a keyboard button');
 like($graph_node, qr!include 'apps/intelligence/claim_graph_node'!, 'a graph node recurses for subjobs');
 like($graph_node, qr/claim_graph_depth_/, 'nested subjobs carry their depth');
+like($graph_node, qr/claim_graph_order/, 'a graph card shows its order badge when it has one');
+like($graph_node, qr/claim_graph_blocked/, 'a graph card names the jobs blocking it');
+like($graph_node, qr/claim_graph_ready/, 'a card whose dependencies are done reads Ready');
+like($graph_node, qr/Blocked by/, 'the blocker line names the blocked wording');
+like($graph_node, qr/depends_on/, 'the card reads the job depends_on list');
+like($board, qr/jobs => \\%graph_by/, 'the graph passes the job map for the ready/blocked check');
 
 # The roadmap board only shows roots in the columns and opens detail on click.
 like($board, qr/data-job-detail=/, 'a roadmap card opens its detail');
