@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-25
 
+- v0.1.7353 - jawn-web host: wait for Wayland buffer release before presenting
 - v0.1.7352 - tests_for: note that the nightly full suite runs the pinned dependents
 - v0.1.7351 - timeline: slide home to now on backdrop double-tap in at most 1s
 - v0.1.7350 - tests_for: pin the gb tool definitions and Manager Part29 in the gate

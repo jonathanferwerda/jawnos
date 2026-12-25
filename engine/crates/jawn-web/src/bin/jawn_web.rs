@@ -75,6 +75,33 @@ fn ppm(frame: &jawn_ui::FrameBuffer) -> Vec<u8> {
     out
 }
 
+/// Present `frame`, waiting briefly for the compositor to release the previous
+/// buffer. A configure/resize from the compositor can arrive right after the
+/// first present while that buffer is still in flight; presenting again then
+/// is backpressure, not a fatal error.
+fn present_frame(
+    window: &mut jawn_ui::WaylandWindow,
+    frame: &jawn_ui::FrameBuffer,
+) -> Result<(), String> {
+    let deadline = Instant::now() + Duration::from_millis(500);
+    while window.is_in_flight() && window.is_running() {
+        let now = Instant::now();
+        if now >= deadline {
+            return Ok(());
+        }
+        let wait = (deadline - now).min(Duration::from_millis(16));
+        window.poll(Some(wait))?;
+    }
+    if !window.is_running() {
+        return Ok(());
+    }
+    match window.present(frame) {
+        Ok(()) => Ok(()),
+        Err(error) if error.contains("not been released") => Ok(()),
+        Err(error) => Err(error),
+    }
+}
+
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let raw_args: Vec<String> = std::env::args().skip(1).collect();
     if raw_args.iter().any(|arg| arg == jawn_web::CONTENT_PROCESS_FLAG) {
@@ -284,13 +311,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let mut window = jawn_ui::WaylandWindow::open(&title, width, height)?;
     let mut frame = page.frame(window.width() as i32, window.height() as i32);
-    window.present(&frame)?;
+    present_frame(&mut window, &frame)?;
     let deadline = seconds.map(|s| Instant::now() + Duration::from_secs_f32(s.max(0.0)));
     while window.is_running() {
         if let Some((new_width, new_height)) = window.take_resize() {
             if new_width > 0 && new_height > 0 {
                 frame = page.frame(new_width as i32, new_height as i32);
-                window.present(&frame)?;
+                present_frame(&mut window, &frame)?;
             }
         }
         let events = window.take_input();
@@ -314,7 +341,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
             if handled || page.is_dirty() {
                 frame = page.frame(w, h);
-                let _ = window.present(&frame);
+                let _ = present_frame(&mut window, &frame);
             }
         }
 
@@ -351,7 +378,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 if page.is_dirty() {
                     let (w, h) = (window.width(), window.height());
                     frame = page.frame(w as i32, h as i32);
-                    let _ = window.present(&frame);
+                    let _ = present_frame(&mut window, &frame);
                 }
             }
         }

@@ -5400,3 +5400,12 @@ compiled for Android.
   00000272); same-day Qt tree: 103.67% of one core, 875.9 MB PSS, 1117.5 MB
   RSS (`webui_audit.pl`). Details: `docs/engine-a-compatibility.md` §1.
 
+- **jawn-web host Wayland buffer backpressure landed 2026-12-25 (job 00000275):**
+  `src/bin/jawn_web.rs` adds `present_frame`: when the compositor resizes the
+  toplevel right after the first frame, the host waits briefly (polling up to
+  500 ms in 16 ms steps) for the previous wl_shm buffer to be released and
+  treats the not-yet-released reply as backpressure instead of exiting. The
+  real Manager page in a jawn-web view on the table (1100x768, Sway) now stays
+  up through its configure resize; remaining Manager bundle script failures
+  are tracked by job 00000270/00000271.
+
