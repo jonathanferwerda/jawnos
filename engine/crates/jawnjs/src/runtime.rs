@@ -10,7 +10,7 @@
 use std::cell::RefCell;
 use std::collections::{BTreeMap, VecDeque};
 use std::rc::Rc;
-use std::time::Instant;
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use crate::ast::*;
 use crate::lexer::{tokenize, Kw, Tok};
@@ -71,6 +71,7 @@ pub enum ObjKind {
     RegExp(Regex),
     Map(Vec<(Value, Value)>),
     Set(Vec<Value>),
+    Date(i64),
     Global,
 }
 
@@ -151,6 +152,9 @@ pub struct Runtime {
     function_proto: ObjId,
     /// Shared `Promise.prototype` linked as the prototype of promise objects.
     promise_proto: ObjId,
+    object_proto: ObjId,
+    date_proto: ObjId,
+    clock_ms: Option<u64>,
     error_proto: ObjId,
     error_protos: BTreeMap<String, ObjId>,
     jobs: VecDeque<PromiseJob>,
@@ -184,6 +188,9 @@ impl Runtime {
             global_obj: ObjId(0),
             function_proto: ObjId(usize::MAX),
             promise_proto: ObjId(usize::MAX),
+            object_proto: ObjId(usize::MAX),
+            date_proto: ObjId(usize::MAX),
+            clock_ms: None,
             error_proto: ObjId(0),
             error_protos: BTreeMap::new(),
             jobs: VecDeque::new(),
@@ -208,12 +215,27 @@ impl Runtime {
         rt.set_prop(global, "NaN", Value::Num(f64::NAN));
         rt.set_prop(global, "Infinity", Value::Num(f64::INFINITY));
 
+        // Object.prototype carries the house ES5 object methods and sits at
+        // the root of the object/array/function/error prototype chains.
+        let object_proto = rt.alloc(ObjKind::Object);
+        rt.object_proto = object_proto;
+
         // Function.prototype carries `call`/`apply`; every function object
         // links to it as its internal prototype (see `alloc`).
         let function_proto = rt.alloc(ObjKind::Object);
         rt.function_proto = function_proto;
         let promise_proto = rt.alloc(ObjKind::Object);
         rt.promise_proto = promise_proto;
+        let has_own_property = rt.native_function(Some("hasOwnProperty"), object_has_own_property);
+        let is_prototype_of = rt.native_function(Some("isPrototypeOf"), object_is_prototype_of);
+        let property_is_enumerable = rt.native_function(Some("propertyIsEnumerable"), object_property_is_enumerable);
+        let object_to_string = rt.native_function(Some("toString"), object_proto_to_string);
+        let object_value_of = rt.native_function(Some("valueOf"), object_proto_value_of);
+        rt.set_prop(object_proto, "hasOwnProperty", Value::Obj(has_own_property));
+        rt.set_prop(object_proto, "isPrototypeOf", Value::Obj(is_prototype_of));
+        rt.set_prop(object_proto, "propertyIsEnumerable", Value::Obj(property_is_enumerable));
+        rt.set_prop(object_proto, "toString", Value::Obj(object_to_string));
+        rt.set_prop(object_proto, "valueOf", Value::Obj(object_value_of));
         let function_call = rt.native_function(Some("call"), function_call_native);
         let function_apply = rt.native_function(Some("apply"), function_apply_native);
         let function_bind = rt.native_function(Some("bind"), function_bind_native);
@@ -232,6 +254,12 @@ impl Runtime {
         let descriptor = rt.native_function(Some("getOwnPropertyDescriptor"), object_get_own_descriptor);
         let freeze = rt.native_function(Some("freeze"), object_freeze);
         let assign = rt.native_function(Some("assign"), object_assign);
+        let values = rt.native_function(Some("values"), object_values);
+        let entries = rt.native_function(Some("entries"), object_entries);
+        let from_entries = rt.native_function(Some("fromEntries"), object_from_entries);
+        let object_is = rt.native_function(Some("is"), object_is);
+        let get_proto = rt.native_function(Some("getPrototypeOf"), object_get_prototype_of);
+        let set_proto = rt.native_function(Some("setPrototypeOf"), object_set_prototype_of);
         rt.set_prop(object_ctor, "defineProperty", Value::Obj(define_property));
         rt.set_prop(object_ctor, "defineProperties", Value::Obj(define_properties));
         rt.set_prop(object_ctor, "create", Value::Obj(create));
@@ -240,9 +268,20 @@ impl Runtime {
         rt.set_prop(object_ctor, "getOwnPropertyDescriptor", Value::Obj(descriptor));
         rt.set_prop(object_ctor, "freeze", Value::Obj(freeze));
         rt.set_prop(object_ctor, "assign", Value::Obj(assign));
+        rt.set_prop(object_ctor, "values", Value::Obj(values));
+        rt.set_prop(object_ctor, "entries", Value::Obj(entries));
+        rt.set_prop(object_ctor, "fromEntries", Value::Obj(from_entries));
+        rt.set_prop(object_ctor, "is", Value::Obj(object_is));
+        rt.set_prop(object_ctor, "getPrototypeOf", Value::Obj(get_proto));
+        rt.set_prop(object_ctor, "setPrototypeOf", Value::Obj(set_proto));
+        rt.set_prop(object_ctor, "prototype", Value::Obj(object_proto));
         let array_ctor = rt.native_function(Some("Array"), array_constructor);
         let array_is_array = rt.native_function(Some("isArray"), array_is_array);
+        let array_from = rt.native_function(Some("from"), array_from);
+        let array_of = rt.native_function(Some("of"), array_of);
         rt.set_prop(array_ctor, "isArray", Value::Obj(array_is_array));
+        rt.set_prop(array_ctor, "from", Value::Obj(array_from));
+        rt.set_prop(array_ctor, "of", Value::Obj(array_of));
         let array_proto = rt.alloc(ObjKind::Object);
         let array_join = rt.native_function(Some("join"), array_proto_join);
         let array_push = rt.native_function(Some("push"), array_proto_push);
@@ -363,6 +402,28 @@ impl Runtime {
         rt.set_prop(json, "parse", Value::Obj(json_parse));
         rt.set_prop(json, "stringify", Value::Obj(json_stringify));
 
+        let date_proto = rt.alloc(ObjKind::Object);
+        rt.date_proto = date_proto;
+        let date_ctor = rt.native_function(Some("Date"), date_constructor);
+        rt.set_prop(date_ctor, "prototype", Value::Obj(date_proto));
+        rt.set_prop(date_proto, "constructor", Value::Obj(date_ctor));
+        let date_now = rt.native_function(Some("now"), date_now);
+        let date_parse = rt.native_function(Some("parse"), date_parse);
+        let date_utc = rt.native_function(Some("UTC"), date_utc);
+        rt.set_prop(date_ctor, "now", Value::Obj(date_now));
+        rt.set_prop(date_ctor, "parse", Value::Obj(date_parse));
+        rt.set_prop(date_ctor, "UTC", Value::Obj(date_utc));
+        let get_time = rt.native_function(Some("getTime"), date_get_time);
+        let date_value_of = rt.native_function(Some("valueOf"), date_get_time);
+        let date_to_iso = rt.native_function(Some("toISOString"), date_to_iso_string);
+        let date_to_json = rt.native_function(Some("toJSON"), date_to_iso_string);
+        let date_to_string = rt.native_function(Some("toString"), date_to_iso_string);
+        rt.set_prop(date_proto, "getTime", Value::Obj(get_time));
+        rt.set_prop(date_proto, "valueOf", Value::Obj(date_value_of));
+        rt.set_prop(date_proto, "toISOString", Value::Obj(date_to_iso));
+        rt.set_prop(date_proto, "toJSON", Value::Obj(date_to_json));
+        rt.set_prop(date_proto, "toString", Value::Obj(date_to_string));
+
         rt.set_prop(global, "Object", Value::Obj(object_ctor));
         rt.set_prop(global, "Array", Value::Obj(array_ctor));
         rt.set_prop(global, "Function", Value::Obj(function_ctor));
@@ -382,6 +443,7 @@ impl Runtime {
         rt.set_prop(global, "Map", Value::Obj(map_ctor));
         rt.set_prop(global, "Set", Value::Obj(set_ctor));
         rt.set_prop(global, "Promise", Value::Obj(promise_ctor));
+        rt.set_prop(global, "Date", Value::Obj(date_ctor));
         rt.set_prop(global, "console", Value::Obj(console));
         rt.set_prop(global, "JSON", Value::Obj(json));
         rt
@@ -440,6 +502,21 @@ impl Runtime {
 
     pub fn max_time_ms(&self) -> u64 {
         self.max_time_ms
+    }
+
+    /// Fix the clock `Date` reads (tests and the house clock seam).
+    pub fn set_clock_ms(&mut self, epoch_ms: u64) {
+        self.clock_ms = Some(epoch_ms);
+    }
+
+    /// Return `Date` to the system clock.
+    pub fn clear_clock_ms(&mut self) {
+        self.clock_ms = None;
+    }
+
+    /// Current epoch milliseconds for `Date.now`/`new Date()`.
+    pub fn clock_now_ms(&self) -> u64 {
+        self.clock_ms.unwrap_or_else(system_now_ms)
     }
 
     /// Define or replace a global value (A4.0 seam extension).
@@ -536,6 +613,19 @@ impl Runtime {
             && self.function_proto.0 != usize::MAX;
         let link_to_promise = matches!(&kind, ObjKind::Promise(_))
             && self.promise_proto.0 != usize::MAX;
+        let link_to_date = matches!(&kind, ObjKind::Date(_)) && self.date_proto.0 != usize::MAX;
+        let link_to_object = matches!(
+            &kind,
+            ObjKind::Object
+                | ObjKind::Array(_)
+                | ObjKind::Function { .. }
+                | ObjKind::Error
+                | ObjKind::Promise(_)
+                | ObjKind::RegExp(_)
+                | ObjKind::Map(_)
+                | ObjKind::Set(_)
+                | ObjKind::Date(_)
+        ) && self.object_proto.0 != usize::MAX;
         let id = ObjId(self.heap.len());
         self.heap.push(RefCell::new(ObjectData {
             kind,
@@ -548,8 +638,30 @@ impl Runtime {
             self.heap[id.0].borrow_mut().prototype = Some(self.function_proto);
         } else if link_to_promise {
             self.heap[id.0].borrow_mut().prototype = Some(self.promise_proto);
+        } else if link_to_date {
+            self.heap[id.0].borrow_mut().prototype = Some(self.date_proto);
+        } else if link_to_object {
+            self.heap[id.0].borrow_mut().prototype = Some(self.object_proto);
         }
         id
+    }
+
+    fn has_own_property(&self, id: ObjId, key: &str) -> bool {
+        let object = self.heap[id.0].borrow();
+        if object.props.contains_key(key) || object.accessors.contains_key(key) {
+            return true;
+        }
+        match &object.kind {
+            ObjKind::Array(elements) => {
+                key == "length"
+                    || key
+                        .parse::<usize>()
+                        .map(|index| index < elements.len())
+                        .unwrap_or(false)
+            }
+            ObjKind::Map(_) | ObjKind::Set(_) => key == "size",
+            _ => false,
+        }
     }
 
     fn has_property(&self, id: ObjId, key: &str) -> bool {
@@ -649,6 +761,7 @@ impl Runtime {
             ObjKind::RegExp(_) => "regexp",
             ObjKind::Map(_) => "map",
             ObjKind::Set(_) => "set",
+            ObjKind::Date(_) => "date",
             ObjKind::Global => "global",
         }
     }
@@ -2421,6 +2534,33 @@ impl Runtime {
             }
             "trimStart" => Ok(Value::Str(text.trim_start().to_string())),
             "trimEnd" => Ok(Value::Str(text.trim_end().to_string())),
+            "match" => self.string_match(text, args),
+            "search" => self.string_search(text, args),
+            "substr" => {
+                let chars: Vec<char> = text.chars().collect();
+                let len = chars.len() as isize;
+                let start = to_number(&arg0);
+                let start = if !start.is_finite() {
+                    0
+                } else if start < 0.0 {
+                    (len + start as isize).max(0) as usize
+                } else {
+                    (start as isize).min(len) as usize
+                };
+                let count = match args.get(1) {
+                    Some(value) => {
+                        let n = to_number(value);
+                        if !n.is_finite() || n <= 0.0 {
+                            0
+                        } else {
+                            (n as isize).min(len - start as isize).max(0) as usize
+                        }
+                    }
+                    None => chars.len() - start,
+                };
+                let end = (start + count).min(chars.len());
+                Ok(Value::Str(chars[start..end].iter().collect()))
+            }
             "padStart" | "padEnd" => {
                 let chars: Vec<char> = text.chars().collect();
                 let target = to_number(&arg0);
@@ -2739,6 +2879,76 @@ impl Runtime {
             Ok(Value::Undefined)
         })
     }
+    fn regex_arg(&mut self, args: &[Value], fallback: &str) -> Result<Regex, Signal> {
+        match args.first() {
+            Some(Value::Obj(id)) => {
+                let existing = {
+                    let object = self.heap[id.0].borrow();
+                    match &object.kind {
+                        ObjKind::RegExp(regex) => Some(regex.clone()),
+                        _ => None,
+                    }
+                };
+                if let Some(regex) = existing {
+                    return Ok(regex);
+                }
+            }
+            Some(Value::Undefined) | None => {}
+            Some(other) => {
+                let pattern = to_string_value(other);
+                return Regex::compile(&pattern, "").map_err(|message| {
+                    Signal::Throw(self.error_value("SyntaxError", &message))
+                });
+            }
+        }
+        Regex::compile(fallback, "")
+            .map_err(|message| Signal::Throw(self.error_value("SyntaxError", &message)))
+    }
+
+    fn string_match(&mut self, text: &str, args: &[Value]) -> Result<Value, Signal> {
+        let regex = self.regex_arg(args, "")?;
+        let chars: Vec<char> = text.chars().collect();
+        if regex.is_global() {
+            let found = regex.find_all(text);
+            if found.is_empty() {
+                return Ok(Value::Null);
+            }
+            let items: Vec<Value> = found
+                .iter()
+                .map(|m| Value::Str(m.group_text(&chars, 0).unwrap_or_default()))
+                .collect();
+            let array = self.alloc(ObjKind::Array(items));
+            return Ok(Value::Obj(array));
+        }
+        match regex.find_from(&chars, 0) {
+            None => Ok(Value::Null),
+            Some(found) => {
+                let mut items = vec![Value::Str(
+                    found.group_text(&chars, 0).unwrap_or_default(),
+                )];
+                for group in 1..=found.groups.len() {
+                    items.push(match found.group_text(&chars, group) {
+                        Some(text) => Value::Str(text),
+                        None => Value::Undefined,
+                    });
+                }
+                let array = self.alloc(ObjKind::Array(items));
+                self.set_prop(array, "index", Value::Num(found.start as f64));
+                self.set_prop(array, "input", Value::Str(text.to_string()));
+                Ok(Value::Obj(array))
+            }
+        }
+    }
+
+    fn string_search(&mut self, text: &str, args: &[Value]) -> Result<Value, Signal> {
+        let regex = self.regex_arg(args, "")?;
+        let chars: Vec<char> = text.chars().collect();
+        Ok(Value::Num(match regex.find_from(&chars, 0) {
+            Some(found) => found.start as f64,
+            None => -1.0,
+        }))
+    }
+
     fn string_replace(&mut self, text: &str, args: &[Value]) -> Result<Value, Signal> {
         let search = args.first().cloned().unwrap_or(Value::Undefined);
         let replacement = args.get(1).cloned().unwrap_or(Value::Undefined);
@@ -4151,6 +4361,534 @@ fn console_log(
 }
 
 // ----- value helpers ----------------------------------------------------
+
+fn object_has_own_property(
+    rt: &mut Runtime,
+    args: &[Value],
+    this: Value,
+    _new: bool,
+) -> Result<Value, Signal> {
+    let key = args.first().map(to_property_key).unwrap_or_default();
+    let found = match this {
+        Value::Obj(id) => rt.has_own_property(id, &key),
+        Value::Str(text) => {
+            key == "length"
+                || key
+                    .parse::<usize>()
+                    .map(|index| index < text.chars().count())
+                    .unwrap_or(false)
+        }
+        _ => false,
+    };
+    Ok(Value::Bool(found))
+}
+
+fn object_is_prototype_of(
+    rt: &mut Runtime,
+    args: &[Value],
+    this: Value,
+    _new: bool,
+) -> Result<Value, Signal> {
+    let proto = match this {
+        Value::Obj(id) => id,
+        _ => return Ok(Value::Bool(false)),
+    };
+    let mut current = match args.first() {
+        Some(Value::Obj(id)) => rt.heap[id.0].borrow().prototype,
+        _ => None,
+    };
+    while let Some(id) = current {
+        if id == proto {
+            return Ok(Value::Bool(true));
+        }
+        current = rt.heap[id.0].borrow().prototype;
+    }
+    Ok(Value::Bool(false))
+}
+
+fn object_property_is_enumerable(
+    rt: &mut Runtime,
+    args: &[Value],
+    this: Value,
+    _new: bool,
+) -> Result<Value, Signal> {
+    let key = args.first().map(to_property_key).unwrap_or_default();
+    let Value::Obj(id) = this else {
+        return Ok(Value::Bool(false));
+    };
+    let enumerable = {
+        let object = rt.heap[id.0].borrow();
+        if object.props.contains_key(&key) || object.accessors.contains_key(&key) {
+            true
+        } else if let ObjKind::Array(elements) = &object.kind {
+            key.parse::<usize>()
+                .map(|index| index < elements.len())
+                .unwrap_or(false)
+        } else {
+            false
+        }
+    };
+    Ok(Value::Bool(enumerable))
+}
+
+fn object_proto_to_string(
+    rt: &mut Runtime,
+    _args: &[Value],
+    this: Value,
+    _new: bool,
+) -> Result<Value, Signal> {
+    let tag = match this {
+        Value::Undefined => "Undefined",
+        Value::Null => "Null",
+        Value::Bool(_) => "Boolean",
+        Value::Num(_) => "Number",
+        Value::Str(_) => "String",
+        Value::Obj(id) => match rt.heap[id.0].borrow().kind {
+            ObjKind::Array(_) => "Array",
+            ObjKind::Function { .. } => "Function",
+            ObjKind::Error => "Error",
+            ObjKind::Promise(_) => "Promise",
+            ObjKind::RegExp(_) => "RegExp",
+            ObjKind::Map(_) => "Map",
+            ObjKind::Set(_) => "Set",
+            ObjKind::Date(_) => "Date",
+            _ => "Object",
+        },
+    };
+    Ok(Value::Str(format!("[object {tag}]")))
+}
+
+fn object_proto_value_of(
+    _rt: &mut Runtime,
+    _args: &[Value],
+    this: Value,
+    _new: bool,
+) -> Result<Value, Signal> {
+    Ok(this)
+}
+
+fn object_values(
+    rt: &mut Runtime,
+    args: &[Value],
+    _this: Value,
+    _new: bool,
+) -> Result<Value, Signal> {
+    let id = match args.first() {
+        Some(Value::Obj(id)) => *id,
+        _ => {
+            return Err(Signal::Throw(
+                rt.error_value("TypeError", "Object.values called on non-object"),
+            ))
+        }
+    };
+    let keys = object_key_list(rt, id, false);
+    let mut values = Vec::with_capacity(keys.len());
+    for key in keys {
+        values.push(rt.read_member(Value::Obj(id), &key)?);
+    }
+    let array = rt.alloc(ObjKind::Array(values));
+    Ok(Value::Obj(array))
+}
+
+fn object_entries(
+    rt: &mut Runtime,
+    args: &[Value],
+    _this: Value,
+    _new: bool,
+) -> Result<Value, Signal> {
+    let id = match args.first() {
+        Some(Value::Obj(id)) => *id,
+        _ => {
+            return Err(Signal::Throw(
+                rt.error_value("TypeError", "Object.entries called on non-object"),
+            ))
+        }
+    };
+    let keys = object_key_list(rt, id, false);
+    let mut entries = Vec::with_capacity(keys.len());
+    for key in keys {
+        let value = rt.read_member(Value::Obj(id), &key)?;
+        let pair = rt.alloc(ObjKind::Array(vec![Value::Str(key), value]));
+        entries.push(Value::Obj(pair));
+    }
+    let array = rt.alloc(ObjKind::Array(entries));
+    Ok(Value::Obj(array))
+}
+
+fn object_from_entries(
+    rt: &mut Runtime,
+    args: &[Value],
+    _this: Value,
+    _new: bool,
+) -> Result<Value, Signal> {
+    let target = rt.alloc(ObjKind::Object);
+    if let Some(iterable) = args.first() {
+        let items = match iterable {
+            Value::Obj(id) => match &rt.heap[id.0].borrow().kind {
+                ObjKind::Array(elements) => elements.clone(),
+                ObjKind::Set(items) => items.clone(),
+                _ => Vec::new(),
+            },
+            _ => Vec::new(),
+        };
+        for item in items {
+            if let Some(pair) = array_like_elements(rt, &item) {
+                if pair.len() >= 2 {
+                    rt.write_member(
+                        Value::Obj(target),
+                        &to_property_key(&pair[0]),
+                        pair[1].clone(),
+                    )?;
+                }
+            }
+        }
+    }
+    Ok(Value::Obj(target))
+}
+
+fn object_is(
+    _rt: &mut Runtime,
+    args: &[Value],
+    _this: Value,
+    _new: bool,
+) -> Result<Value, Signal> {
+    let left = args.first().cloned().unwrap_or(Value::Undefined);
+    let right = args.get(1).cloned().unwrap_or(Value::Undefined);
+    let same = match (&left, &right) {
+        (Value::Num(a), Value::Num(b)) => {
+            if a.is_nan() && b.is_nan() {
+                true
+            } else if *a == 0.0 && *b == 0.0 {
+                a.is_sign_positive() == b.is_sign_positive()
+            } else {
+                a == b
+            }
+        }
+        _ => strict_eq(&left, &right),
+    };
+    Ok(Value::Bool(same))
+}
+
+fn object_get_prototype_of(
+    rt: &mut Runtime,
+    args: &[Value],
+    _this: Value,
+    _new: bool,
+) -> Result<Value, Signal> {
+    let proto = match args.first() {
+        Some(Value::Obj(id)) => rt.heap[id.0].borrow().prototype,
+        _ => None,
+    };
+    Ok(proto.map(Value::Obj).unwrap_or(Value::Null))
+}
+
+fn object_set_prototype_of(
+    rt: &mut Runtime,
+    args: &[Value],
+    _this: Value,
+    _new: bool,
+) -> Result<Value, Signal> {
+    let Some(Value::Obj(id)) = args.first().cloned() else {
+        return Err(Signal::Throw(
+            rt.error_value("TypeError", "Object.setPrototypeOf target must be an object"),
+        ));
+    };
+    let proto = match args.get(1) {
+        Some(Value::Obj(pid)) => Some(*pid),
+        Some(Value::Null) | None => None,
+        _ => {
+            return Err(Signal::Throw(rt.error_value(
+                "TypeError",
+                "Object.setPrototypeOf prototype must be an object or null",
+            )))
+        }
+    };
+    rt.heap[id.0].borrow_mut().prototype = proto;
+    Ok(Value::Obj(id))
+}
+
+fn array_from(
+    rt: &mut Runtime,
+    args: &[Value],
+    _this: Value,
+    _new: bool,
+) -> Result<Value, Signal> {
+    let source = args.first().cloned().unwrap_or(Value::Undefined);
+    let items: Vec<Value> = match &source {
+        Value::Str(text) => text.chars().map(|ch| Value::Str(ch.to_string())).collect(),
+        Value::Obj(id) => {
+            let snapshot: Option<(Vec<Value>, Vec<(Value, Value)>)> = {
+                let object = rt.heap[id.0].borrow();
+                match &object.kind {
+                    ObjKind::Array(elements) => Some((elements.clone(), Vec::new())),
+                    ObjKind::Set(items) => Some((items.clone(), Vec::new())),
+                    ObjKind::Map(entries) => Some((Vec::new(), entries.clone())),
+                    _ => None,
+                }
+            };
+            if let Some((mut items, entries)) = snapshot {
+                for (key, value) in entries {
+                    let pair = rt.alloc(ObjKind::Array(vec![key, value]));
+                    items.push(Value::Obj(pair));
+                }
+                items
+            } else {
+                let length = rt
+                    .read_member(source.clone(), "length")
+                    .ok()
+                    .map(|value| to_number(&value))
+                    .unwrap_or(0.0);
+                if !length.is_finite() || length < 0.0 {
+                    Vec::new()
+                } else {
+                    let count = (length as usize).min(100_000);
+                    let mut out = Vec::with_capacity(count);
+                    for index in 0..count {
+                        out.push(
+                            rt.read_member(source.clone(), &index.to_string())
+                                .unwrap_or(Value::Undefined),
+                        );
+                    }
+                    out
+                }
+            }
+        }
+        _ => {
+            return Err(Signal::Throw(
+                rt.error_value("TypeError", "Array.from source is not iterable"),
+            ))
+        }
+    };
+    let mapper = args.get(1).cloned().unwrap_or(Value::Undefined);
+    let this_arg = args.get(2).cloned().unwrap_or(Value::Undefined);
+    let mut result = Vec::with_capacity(items.len());
+    if !matches!(mapper, Value::Undefined) && !rt.is_function(&mapper) {
+        return Err(Signal::Throw(
+            rt.error_value("TypeError", "Array.from mapper is not a function"),
+        ));
+    }
+    for (index, item) in items.into_iter().enumerate() {
+        if rt.is_function(&mapper) {
+            let mapped = rt.call_value(
+                mapper.clone(),
+                this_arg.clone(),
+                &[item, Value::Num(index as f64)],
+                false,
+            )?;
+            result.push(mapped);
+        } else {
+            result.push(item);
+        }
+    }
+    let array = rt.alloc(ObjKind::Array(result));
+    Ok(Value::Obj(array))
+}
+
+fn array_of(
+    rt: &mut Runtime,
+    args: &[Value],
+    _this: Value,
+    _new: bool,
+) -> Result<Value, Signal> {
+    let array = rt.alloc(ObjKind::Array(args.to_vec()));
+    Ok(Value::Obj(array))
+}
+
+fn system_now_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|duration| duration.as_millis() as u64)
+        .unwrap_or(0)
+}
+
+fn days_from_civil(year: i64, month: u32, day: u32) -> i64 {
+    let year = if month <= 2 { year - 1 } else { year };
+    let era = if year >= 0 { year } else { year - 399 } / 400;
+    let yoe = year - era * 400;
+    let mp = if month > 2 { month - 3 } else { month + 9 } as i64;
+    let doy = (153 * mp + 2) / 5 + day as i64 - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    era * 146_097 + doe - 719_468
+}
+
+fn civil_from_days(days: i64) -> (i64, u32, u32) {
+    let z = days + 719_468;
+    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let year = yoe + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = if month <= 2 { year + 1 } else { year };
+    (year, month as u32, day as u32)
+}
+
+fn iso_from_ms(ms: i64) -> String {
+    let days = ms.div_euclid(86_400_000);
+    let rem = ms.rem_euclid(86_400_000);
+    let (year, month, day) = civil_from_days(days);
+    let hour = rem / 3_600_000;
+    let minute = (rem % 3_600_000) / 60_000;
+    let second = (rem % 60_000) / 1000;
+    let milli = rem % 1000;
+    format!(
+        "{:04}-{:02}-{:02}T{:02}:{:02}:{:02}.{:03}Z",
+        year, month, day, hour, minute, second, milli
+    )
+}
+
+fn parse_date_string(text: &str) -> Option<i64> {
+    let trimmed = text.trim();
+    let body = trimmed.strip_suffix('Z').unwrap_or(trimmed);
+    let (date_part, time_part) = match body.find(['T', ' ']) {
+        Some(index) => (&body[..index], Some(&body[index + 1..])),
+        None => (body, None),
+    };
+    let mut date_fields = date_part.split('-');
+    let year: i64 = date_fields.next()?.parse().ok()?;
+    let month: u32 = date_fields.next()?.parse().ok()?;
+    let day: u32 = date_fields.next()?.parse().ok()?;
+    let mut hour = 0i64;
+    let mut minute = 0i64;
+    let mut second = 0i64;
+    let mut milli = 0i64;
+    if let Some(time) = time_part {
+        let mut time_fields = time.split(':');
+        hour = time_fields.next()?.parse().ok()?;
+        minute = time_fields.next().map(|v| v.parse().ok()).unwrap_or(Some(0))?;
+        if let Some(seconds) = time_fields.next() {
+            if let Some((whole, frac)) = seconds.split_once('.') {
+                second = whole.parse().ok()?;
+                let mut frac_digits = frac.chars().take(3).collect::<String>();
+                while frac_digits.len() < 3 {
+                    frac_digits.push('0');
+                }
+                milli = frac_digits.parse().ok()?;
+            } else {
+                second = seconds.parse().ok()?;
+            }
+        }
+    }
+    let days = days_from_civil(year, month, day);
+    Some(days * 86_400_000 + hour * 3_600_000 + minute * 60_000 + second * 1000 + milli)
+}
+
+fn date_constructor(
+    rt: &mut Runtime,
+    args: &[Value],
+    _this: Value,
+    _new: bool,
+) -> Result<Value, Signal> {
+    let ms = match args.first() {
+        None => rt.clock_now_ms() as i64,
+        Some(Value::Num(value)) => {
+            if value.is_finite() {
+                *value as i64
+            } else {
+                0
+            }
+        }
+        Some(Value::Str(text)) => parse_date_string(text).unwrap_or(0),
+        Some(Value::Obj(id)) => match &rt.heap[id.0].borrow().kind {
+            ObjKind::Date(existing) => *existing,
+            _ => 0,
+        },
+        _ => 0,
+    };
+    let id = rt.alloc(ObjKind::Date(ms));
+    Ok(Value::Obj(id))
+}
+
+fn date_now(
+    rt: &mut Runtime,
+    _args: &[Value],
+    _this: Value,
+    _new: bool,
+) -> Result<Value, Signal> {
+    Ok(Value::Num(rt.clock_now_ms() as f64))
+}
+
+fn date_parse(
+    _rt: &mut Runtime,
+    args: &[Value],
+    _this: Value,
+    _new: bool,
+) -> Result<Value, Signal> {
+    let text = args.first().map(to_string_value).unwrap_or_default();
+    Ok(Value::Num(match parse_date_string(&text) {
+        Some(ms) => ms as f64,
+        None => f64::NAN,
+    }))
+}
+
+fn date_utc(
+    _rt: &mut Runtime,
+    args: &[Value],
+    _this: Value,
+    _new: bool,
+) -> Result<Value, Signal> {
+    if args.is_empty() {
+        return Ok(Value::Num(f64::NAN));
+    }
+    let numbers: Vec<f64> = args.iter().map(to_number).collect();
+    if numbers.iter().any(|value| value.is_nan()) {
+        return Ok(Value::Num(f64::NAN));
+    }
+    let mut year = numbers[0] as i64;
+    if (0..=99).contains(&year) {
+        year += 1900;
+    }
+    let month_total = year * 12 + numbers.get(1).copied().unwrap_or(0.0) as i64;
+    let year = month_total.div_euclid(12);
+    let month = month_total.rem_euclid(12) as u32 + 1;
+    let day = numbers.get(2).copied().unwrap_or(1.0) as u32;
+    let hour = numbers.get(3).copied().unwrap_or(0.0) as i64;
+    let minute = numbers.get(4).copied().unwrap_or(0.0) as i64;
+    let second = numbers.get(5).copied().unwrap_or(0.0) as i64;
+    let milli = numbers.get(6).copied().unwrap_or(0.0) as i64;
+    let ms = days_from_civil(year, month, day) * 86_400_000
+        + hour * 3_600_000
+        + minute * 60_000
+        + second * 1000
+        + milli;
+    Ok(Value::Num(ms as f64))
+}
+
+fn date_get_time(
+    rt: &mut Runtime,
+    _args: &[Value],
+    this: Value,
+    _new: bool,
+) -> Result<Value, Signal> {
+    if let Value::Obj(id) = this {
+        if let ObjKind::Date(ms) = &rt.heap[id.0].borrow().kind {
+            return Ok(Value::Num(*ms as f64));
+        }
+    }
+    Ok(Value::Num(f64::NAN))
+}
+
+fn date_to_iso_string(
+    rt: &mut Runtime,
+    _args: &[Value],
+    this: Value,
+    _new: bool,
+) -> Result<Value, Signal> {
+    if let Value::Obj(id) = this {
+        let ms = match &rt.heap[id.0].borrow().kind {
+            ObjKind::Date(ms) => Some(*ms),
+            _ => None,
+        };
+        if let Some(ms) = ms {
+            return Ok(Value::Str(iso_from_ms(ms)));
+        }
+    }
+    Err(Signal::Throw(
+        rt.error_value("TypeError", "Date method called on a non-Date"),
+    ))
+}
 
 fn object_define_property(
     rt: &mut Runtime,
@@ -5794,6 +6532,144 @@ mod tests {
                 .unwrap(),
             Value::Num(1.0)
         );
+    }
+
+    #[test]
+    fn object_prototype_methods_check_own_properties_and_tags() {
+        let mut rt = Runtime::new();
+        assert_eq!(
+            rt.eval("var o = { a: 1 }; o.hasOwnProperty('a') && !o.hasOwnProperty('toString') && o.propertyIsEnumerable('a')")
+                .unwrap(),
+            Value::Bool(true)
+        );
+        assert_eq!(
+            rt.eval("var child = Object.create({ inherited: 1 }); !child.hasOwnProperty('inherited') && child.inherited === 1")
+                .unwrap(),
+            Value::Bool(true)
+        );
+        assert_eq!(
+            rt.eval("Object.prototype.isPrototypeOf(o) && Object.prototype.toString.call([]) === '[object Array]' && Object.prototype.toString.call(o) === '[object Object]'")
+                .unwrap(),
+            Value::Bool(true)
+        );
+        assert_eq!(
+            rt.eval("function f() {} var value = { x: 1 }; value.valueOf() === value && Object.prototype.toString.call(f) === '[object Function]'")
+                .unwrap(),
+            Value::Bool(true)
+        );
+    }
+
+    #[test]
+    fn object_static_values_entries_from_entries_is_and_prototype() {
+        let mut rt = Runtime::new();
+        assert_eq!(
+            rt.eval("var o = { a: 1, b: 2 }; Object.values(o).join(',') + ':' + Object.entries(o)[1][0]")
+                .unwrap(),
+            Value::Str("1,2:b".to_string())
+        );
+        assert_eq!(
+            rt.eval("Object.fromEntries([['x', 3], ['y', 4]]).y")
+                .unwrap(),
+            Value::Num(4.0)
+        );
+        assert_eq!(
+            rt.eval("Object.is(NaN, NaN) && !Object.is(0, -0) && Object.is('a', 'a')")
+                .unwrap(),
+            Value::Bool(true)
+        );
+        assert_eq!(
+            rt.eval("var p = { inherited: true }; var child = {}; Object.setPrototypeOf(child, p); child.inherited && Object.getPrototypeOf(child) === p")
+                .unwrap(),
+            Value::Bool(true)
+        );
+    }
+
+    #[test]
+    fn string_match_search_and_substr_work() {
+        let mut rt = Runtime::new();
+        assert_eq!(
+            rt.eval("var m = 'abc123def'.match(/\\d+/); m[0] + ':' + m.index")
+                .unwrap(),
+            Value::Str("123:3".to_string())
+        );
+        assert_eq!(
+            rt.eval("'ab12cd34'.match(/\\d+/g).join(',')")
+                .unwrap(),
+            Value::Str("12,34".to_string())
+        );
+        assert_eq!(
+            rt.eval("'abc'.match(/z/) === null && 'hello world'.search(/world/) === 6 && 'hello'.search(/z/) === -1")
+                .unwrap(),
+            Value::Bool(true)
+        );
+        assert_eq!(
+            rt.eval("'abcdef'.substr(2, 3) + ':' + 'abcdef'.substr(-2)")
+                .unwrap(),
+            Value::Str("cde:ef".to_string())
+        );
+    }
+
+    #[test]
+    fn array_from_and_array_of_build_arrays() {
+        let mut rt = Runtime::new();
+        assert_eq!(
+            rt.eval("Array.from('abc').join('-')")
+                .unwrap(),
+            Value::Str("a-b-c".to_string())
+        );
+        assert_eq!(
+            rt.eval("Array.from([1, 2, 3], function (x) { return x * 2; }).join(',')")
+                .unwrap(),
+            Value::Str("2,4,6".to_string())
+        );
+        assert_eq!(
+            rt.eval("Array.from({ length: 3, 0: 'x', 1: 'y', 2: 'z' }).join(',')")
+                .unwrap(),
+            Value::Str("x,y,z".to_string())
+        );
+        assert_eq!(
+            rt.eval("Array.of(1, 2, 3).join(',') + ':' + Array.from(new Set([1, 2])).join(',')")
+                .unwrap(),
+            Value::Str("1,2,3:1,2".to_string())
+        );
+    }
+
+    #[test]
+    fn date_uses_the_configurable_clock_and_formats_iso() {
+        let mut rt = Runtime::new();
+        rt.set_clock_ms(1_700_000_000_000);
+        assert_eq!(rt.clock_now_ms(), 1_700_000_000_000);
+        assert_eq!(
+            rt.eval("Date.now()").unwrap(),
+            Value::Num(1_700_000_000_000.0)
+        );
+        assert_eq!(
+            rt.eval("new Date().getTime() === Date.now() && typeof new Date(0) === 'object'")
+                .unwrap(),
+            Value::Bool(true)
+        );
+        assert_eq!(
+            rt.eval("new Date(0).toISOString()")
+                .unwrap(),
+            Value::Str("1970-01-01T00:00:00.000Z".to_string())
+        );
+        assert_eq!(
+            rt.eval("new Date('2020-02-29T12:34:56.789Z').getTime() === Date.UTC(2020, 1, 29, 12, 34, 56, 789)")
+                .unwrap(),
+            Value::Bool(true)
+        );
+        assert_eq!(
+            rt.eval("Date.UTC(1970, 0, 1) === 0 && Date.parse('1970-01-02T00:00:00Z') === 86400000 && new Date(0).valueOf() === 0")
+                .unwrap(),
+            Value::Bool(true)
+        );
+        assert_eq!(
+            rt.eval("Object.prototype.toString.call(new Date(0))")
+                .unwrap(),
+            Value::Str("[object Date]".to_string())
+        );
+        rt.clear_clock_ms();
+        assert!(rt.clock_now_ms() > 0);
     }
 
     #[test]

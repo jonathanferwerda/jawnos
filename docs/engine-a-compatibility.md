@@ -2274,3 +2274,28 @@ and `src/layout_api.rs` reports `clip`. Tests: the crate's `parses_overflow`,
   `range_color_progress_meter_and_textarea_paint` and
   `t/2159-jawn-web-next-five-4.t`.
 
+## 36. A4 jawnjs Object/String/Array/Date breadth landed 2026-12-24
+
+- **A4.6 jawnjs `Object.prototype` methods landed 2026-12-24:** `hasOwnProperty`,
+  `isPrototypeOf`, `propertyIsEnumerable`, `toString` and `valueOf` sit on a
+  shared `Object.prototype` linked into the object/array/function/error/date
+  chains. Tests: `object_prototype_methods_check_own_properties_and_tags` and
+  `t/2160-jawn-web-a4-five-slices-7.t`.
+- **A4.6 jawnjs `Object` static breadth landed 2026-12-24:** `values`,
+  `entries`, `fromEntries`, `is`, `getPrototypeOf` and `setPrototypeOf`. Tests:
+  `object_static_values_entries_from_entries_is_and_prototype` and
+  `t/2160-jawn-web-a4-five-slices-7.t`.
+- **A4.6 jawnjs String `match`/`search`/`substr` landed 2026-12-24:** regex
+  matching, search offsets and substring extraction. Tests:
+  `string_match_search_and_substr_work` and
+  `t/2160-jawn-web-a4-five-slices-7.t`.
+- **A4.6 jawnjs `Array.from`/`Array.of` landed 2026-12-24:** iterable and
+  array-like construction with an optional mapper. Tests:
+  `array_from_and_array_of_build_arrays` and
+  `t/2160-jawn-web-a4-five-slices-7.t`.
+- **A4.6 jawnjs `Date` and configurable clock landed 2026-12-24:**
+  `Date.now`, millisecond `Date` objects, ISO parsing/formatting, `Date.parse`,
+  `Date.UTC` and `set_clock_ms`/`clear_clock_ms`. Tests:
+  `date_uses_the_configurable_clock_and_formats_iso` and
+  `t/2160-jawn-web-a4-five-slices-7.t`.
+

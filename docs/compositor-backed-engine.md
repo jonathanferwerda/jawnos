@@ -4396,3 +4396,36 @@ compiled for Android.
   `range_color_progress_meter_and_textarea_paint` and
   `t/2159-jawn-web-next-five-4.t`.
 
+### A4 next five slices (2) landed 2026-12-24
+
+- **A4.6 jawnjs `Object.prototype` methods landed 2026-12-24:**
+  `src/runtime.rs` adds a shared `Object.prototype` at the root of the
+  object/array/function/error/date chains with `hasOwnProperty`,
+  `isPrototypeOf`, `propertyIsEnumerable`, `toString` and `valueOf`; objects
+  and arrays now inherit it while `Object.create(proto)` still overrides the
+  chain. Tests: `object_prototype_methods_check_own_properties_and_tags` and
+  `t/2160-jawn-web-a4-five-slices-7.t`.
+- **A4.6 jawnjs `Object` static breadth landed 2026-12-24:** `src/runtime.rs`
+  adds `Object.values`, `Object.entries`, `Object.fromEntries`, `Object.is`
+  (NaN equal, signed zero distinct), `Object.getPrototypeOf` and
+  `Object.setPrototypeOf`, with getters read through `read_member`. Tests:
+  `object_static_values_entries_from_entries_is_and_prototype` and
+  `t/2160-jawn-web-a4-five-slices-7.t`.
+- **A4.6 jawnjs String `match`/`search`/`substr` landed 2026-12-24:**
+  `src/runtime.rs` adds `String.prototype.match` (global match array or exec
+  result with `index`/`input`), `search` (offset or -1) and `substr` (negative
+  start, length clamp). Tests: `string_match_search_and_substr_work` and
+  `t/2160-jawn-web-a4-five-slices-7.t`.
+- **A4.6 jawnjs `Array.from`/`Array.of` landed 2026-12-24:**
+  `src/runtime.rs` adds `Array.from` over strings, arrays, sets, maps and
+  array-like objects with an optional mapper/thisArg, plus `Array.of`. Tests:
+  `array_from_and_array_of_build_arrays` and
+  `t/2160-jawn-web-a4-five-slices-7.t`.
+- **A4.6 jawnjs `Date` and configurable clock landed 2026-12-24:**
+  `src/runtime.rs` adds `ObjKind::Date`, `Date.now`, `new Date(ms|ISO|Date)`,
+  `getTime`/`valueOf`/`toISOString`/`toJSON`/`toString`, `Date.parse`,
+  `Date.UTC`, and `set_clock_ms`/`clear_clock_ms`/`clock_now_ms` so a host or
+  test can pin the house clock (the DOM shim's `HouseDate` still wraps it).
+  Tests: `date_uses_the_configurable_clock_and_formats_iso` and
+  `t/2160-jawn-web-a4-five-slices-7.t`.
+
