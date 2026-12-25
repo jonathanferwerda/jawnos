@@ -466,6 +466,23 @@ impl PagePolicy {
         self
     }
 
+    /// The JS console is a first-party capability only (A4.10).
+    pub fn allows_console(&self) -> bool {
+        self.trust == PageTrust::FirstParty
+    }
+
+    /// The JS console is admitted only for a first-party page on an http(s)
+    /// origin (A4.10): untrusted content and non-origin URLs have no console.
+    pub fn allows_console_for(&self, page_url: &str) -> bool {
+        if self.trust != PageTrust::FirstParty {
+            return false;
+        }
+        match parse_origin(page_url) {
+            Some(origin) => origin.scheme == "http" || origin.scheme == "https",
+            None => false,
+        }
+    }
+
     /// Whether the native jQuery surface installs for a page at `url`.
     pub fn allows_jquery(&self, url: &str) -> bool {
         self.jquery.allows_origin(url)

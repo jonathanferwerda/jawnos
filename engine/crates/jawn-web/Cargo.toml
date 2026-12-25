@@ -31,3 +31,8 @@ native-tls = ["dep:native-tls"]
 name = "jawn-web"
 path = "src/bin/jawn_web.rs"
 required-features = ["wayland"]
+
+[[bin]]
+name = "jawn-web-console"
+path = "src/bin/jawn_web_console.rs"
+required-features = ["jawnjs"]

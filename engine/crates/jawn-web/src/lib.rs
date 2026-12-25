@@ -61,6 +61,7 @@ mod route_bridge;
 mod routes;
 mod rtc;
 mod clipboard;
+mod console;
 mod history;
 mod url_api;
 mod backend;
@@ -223,9 +224,10 @@ pub use url_api::{
     percent_decode_component, percent_encode_component, Url, UrlError, UrlSearchParams,
     JAWNOS_URL_SHIM_JS,
 };
+pub use console::{Console, ConsoleError, ConsoleTurn};
 pub use runtime::{
-    run_conformance_scripts, HostFunction, JsError, JsObject, JsRuntime, JsValue, NullRuntime,
-    RuntimeCapabilities, CONFORMANCE_SCRIPTS,
+    run_conformance_scripts, HostFunction, JsConsoleLevel, JsConsoleLine, JsError, JsObject,
+    JsRuntime, JsValue, NullRuntime, RuntimeCapabilities, CONFORMANCE_SCRIPTS,
 };
 pub use scripts::{
     classify_script_type, collect_inline_scripts, collect_script_specs,
@@ -1495,6 +1497,26 @@ impl Page {
             );
         }
         Ok(report)
+    }
+
+    /// Evaluate one JS console line against a runtime under the console policy:
+    /// only a first-party page on its http(s) origin is admitted (A4.10).
+    /// Untrusted and off-origin pages refuse with a `SecurityError`.
+    pub fn console_eval(
+        &self,
+        page_url: &str,
+        runtime: &mut dyn JsRuntime,
+        console: &mut Console,
+        policy: &PagePolicy,
+        line: &str,
+    ) -> Result<ConsoleTurn, JsError> {
+        if !policy.allows_console_for(page_url) {
+            return Err(JsError::with_name(
+                "SecurityError",
+                "the JS console is refused for this page",
+            ));
+        }
+        Ok(console.evaluate(runtime, line))
     }
 
     /// Route one host input event through the DOM default actions AND the JS

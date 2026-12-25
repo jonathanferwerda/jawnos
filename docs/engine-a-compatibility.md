@@ -3159,4 +3159,15 @@ settings/flag change. Tests: `desktop/tests/test_jawn_web_shell.py`,
   `repl_caps_input_and_clears_pending` and `repl_inspect_limits_bound_output`;
   `t/2185-jawnjs-repl-terminal-console.t`.
 
+- **A4.10.2 jawn-web console seam landed 2026-12-25 (job 00000290):**
+  `JsRuntime` gains `inspect`, `take_console_entries` (with
+  `JsConsoleLine`/`JsConsoleLevel`) and `interrupt_handle`, and `JsError` gains
+  `line`/`column`/`incomplete`; `JawnJsRuntime` maps them over
+  `SharedRuntime`. `engine/crates/jawn-web/src/console.rs` drives a console
+  over any runtime (`Console`, `ConsoleTurn`, `ConsoleError`),
+  `Page::console_eval` + `PagePolicy::allows_console_for` gate it to a
+  first-party page on its http(s) origin, and the `jawn-web-console` binary
+  runs it on stdin. Tests: `engine/crates/jawn-web/tests/a410_console.rs` and
+  `t/2185-jawnjs-repl-terminal-console.t`.
+
 

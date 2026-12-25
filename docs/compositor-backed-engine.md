@@ -5684,6 +5684,21 @@ console; errors carry line/column; tests, measurements and docs are green.
   `Repl`/`ReplTurn`/`ReplError`; `runtime_probe.rs` adds four rows (106/106).
   Tests: `engine/crates/jawnjs/tests/a410_repl.rs` and
   `t/2185-jawnjs-repl-terminal-console.t`.
+
+- **A4.10.2 `jawn-web` console seam landed 2026-12-25 (job 00000290):** the
+  `JsRuntime` seam gains additive console methods (`inspect`,
+  `take_console_entries` returning lines with `JsConsoleLevel` and a dropped
+  count, `interrupt_handle`) and `JsError` gains `line`/`column`/`incomplete`
+  (`with_location`, `with_incomplete`, `is_incomplete`). `JawnJsRuntime`
+  implements them over `SharedRuntime` (`inspect`, `take_console_entries`,
+  `interrupt_handle` passthroughs in `jawnjs/src/threads.rs`) and maps the
+  jawnjs location/flags. `src/console.rs` adds `Console`, `ConsoleTurn` and
+  `ConsoleError`; `Page::console_eval` with `PagePolicy::allows_console_for`
+  admits only a first-party page on its http(s) origin.
+  `src/bin/jawn_web_console.rs` (bin `jawn-web-console`,
+  `required-features = ["jawnjs"]`) is the first-party console entry point.
+  Tests: `engine/crates/jawn-web/tests/a410_console.rs` and
+  `t/2185-jawnjs-repl-terminal-console.t`.
 ### A4.6/A4.4 real Manager page fixes landed 2026-12-25 (jobs 00000270, 00000271)
 
 - **A4.6 jawnjs real Manager page fixes landed 2026-12-25 (job 00000270):**

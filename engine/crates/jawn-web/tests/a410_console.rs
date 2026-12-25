@@ -1,0 +1,154 @@
+//! A4.10.2 `jawn-web` console seam tests.
+//!
+//! The default build checks the seam error fields and the console policy gate;
+//! the `#[cfg(feature = "jawnjs")]` block drives the real own runtime.
+
+use jawn_web::{Console, JsError, Page, PagePolicy};
+
+#[test]
+fn console_is_admitted_only_for_a_first_party_origin() {
+    let first = PagePolicy::first_party();
+    assert!(first.allows_console());
+    assert!(first.allows_console_for("https://jawnos.test/manager"));
+    assert!(!first.allows_console_for("file:///tmp/page.html"));
+    assert!(!first.allows_console_for("not a url"));
+    let untrusted = PagePolicy::untrusted();
+    assert!(!untrusted.allows_console());
+    assert!(!untrusted.allows_console_for("https://jawnos.test/manager"));
+}
+
+#[test]
+fn js_error_carries_location_and_incomplete_input() {
+    let located = JsError::new("bad").with_location(2, 9);
+    assert_eq!(located.line, Some(2));
+    assert_eq!(located.column, Some(9));
+    assert!(!located.is_incomplete());
+    let incomplete = JsError::syntax_error("unexpected end").with_incomplete();
+    assert!(incomplete.is_incomplete());
+    assert!(incomplete.to_string().contains("unexpected end"));
+}
+
+#[test]
+fn untrusted_page_console_is_refused() {
+    let page = Page::parse("<html></html>");
+    let mut console = Console::new();
+    let mut runtime = jawn_web::NullRuntime;
+    let policy = PagePolicy::untrusted();
+    let error = page
+        .console_eval(
+            "https://example.test/",
+            &mut runtime,
+            &mut console,
+            &policy,
+            "1 + 1",
+        )
+        .unwrap_err();
+    assert_eq!(error.name, "SecurityError");
+    assert!(!console.is_continuing());
+}
+
+#[cfg(feature = "jawnjs")]
+mod with_jawnjs {
+    use super::*;
+    use jawn_web::{JsConsoleLevel, NullRuntime};
+
+    #[test]
+    fn console_evaluates_lines_inspects_and_drains() {
+        let mut runtime = jawn_web::select_runtime(Some("jawnjs")).unwrap();
+        let mut console = Console::new();
+        let first = console.evaluate(runtime.as_mut(), "var answer = 40;");
+        assert!(!first.is_incomplete());
+        assert!(!first.is_error(), "{:?}", first.error);
+        assert_eq!(first.value.as_deref(), Some("undefined"));
+        let second = console.evaluate(runtime.as_mut(), "answer + 2");
+        assert_eq!(second.value.as_deref(), Some("42"));
+        let object = console.evaluate(runtime.as_mut(), "({ a: [1, 2] })");
+        assert_eq!(object.value.as_deref(), Some("{ a: [1, 2] }"));
+    }
+
+    #[test]
+    fn console_continues_incomplete_input_and_drains_console() {
+        let mut runtime = jawn_web::select_runtime(Some("jawnjs")).unwrap();
+        let mut console = Console::new();
+        let open = console.evaluate(runtime.as_mut(), "function add(a, b) {");
+        assert!(open.is_incomplete());
+        let body = console.evaluate(
+            runtime.as_mut(),
+            "  console.warn('adding'); return a + b;",
+        );
+        assert!(body.is_incomplete());
+        let close = console.evaluate(runtime.as_mut(), "}");
+        assert!(!close.is_incomplete());
+        assert!(!close.is_error(), "{:?}", close.error);
+        let call = console.evaluate(runtime.as_mut(), "add(2, 3)");
+        assert_eq!(call.value.as_deref(), Some("5"));
+        assert_eq!(call.console.len(), 1);
+        assert_eq!(call.console[0].level, JsConsoleLevel::Warn);
+        assert_eq!(call.console[0].text, "adding");
+    }
+
+    #[test]
+    fn console_reports_located_errors_and_interrupts() {
+        let mut runtime = jawn_web::select_runtime(Some("jawnjs")).unwrap();
+        let mut console = Console::new();
+        let turn = console.evaluate(runtime.as_mut(), "var a = 1;\nvar b = ;");
+        let error = turn.error.expect("syntax error");
+        assert_eq!(error.line, Some(2));
+        assert_eq!(error.column, Some(9));
+        assert!(
+            error.text().contains("line 2, column 9"),
+            "got {}",
+            error.text()
+        );
+        assert_eq!(
+            console.evaluate(runtime.as_mut(), "1 + 1").value.as_deref(),
+            Some("2")
+        );
+
+        let _ = console.evaluate(runtime.as_mut(), "var keep = 41;");
+        let handle = runtime.interrupt_handle().expect("jawnjs interrupt handle");
+        let worker = std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(20));
+            handle.store(true, std::sync::atomic::Ordering::SeqCst);
+        });
+        let stopped = console.evaluate(runtime.as_mut(), "while (true) {}");
+        worker.join().unwrap();
+        let error = stopped.error.expect("runaway eval fails");
+        assert!(
+            error.message.contains("script interrupted"),
+            "got {}",
+            error.message
+        );
+        assert_eq!(
+            console.evaluate(runtime.as_mut(), "keep + 1").value.as_deref(),
+            Some("42")
+        );
+    }
+
+    #[test]
+    fn first_party_page_console_eval_runs_gated() {
+        let page = Page::parse("<html></html>");
+        let mut runtime = jawn_web::select_runtime(Some("jawnjs")).unwrap();
+        let mut console = Console::new();
+        let policy = PagePolicy::first_party();
+        let turn = page
+            .console_eval(
+                "https://jawnos.test/manager",
+                runtime.as_mut(),
+                &mut console,
+                &policy,
+                "6 * 7",
+            )
+            .expect("first-party console admitted");
+        assert_eq!(turn.value.as_deref(), Some("42"));
+    }
+
+    #[test]
+    fn a_backend_without_an_inspector_falls_back_to_a_plain_rendering() {
+        let mut runtime = NullRuntime;
+        let mut console = Console::new();
+        let turn = console.evaluate(&mut runtime, "1");
+        assert!(turn.error.is_some());
+        assert!(!turn.incomplete);
+    }
+}

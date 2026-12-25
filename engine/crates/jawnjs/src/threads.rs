@@ -444,6 +444,42 @@ impl SharedRuntime {
         rt.console_lines().to_vec()
     }
 
+    /// Inspect a value the way a console prints it (A4.10).
+    pub fn inspect(&self, value: &Value) -> String {
+        let rt = self
+            .inner
+            .runtime
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner());
+        rt.inspect(value)
+    }
+
+    /// Drain console lines with their levels and report how many were dropped
+    /// after the cap (A4.10).
+    pub fn take_console_entries(&self) -> (Vec<ConsoleLine>, usize) {
+        let mut rt = self
+            .inner
+            .runtime
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner());
+        let entries = rt.take_console_entries();
+        let dropped = rt.console_dropped();
+        if dropped > 0 {
+            rt.clear_console_lines();
+        }
+        (entries, dropped)
+    }
+
+    /// Shared interrupt flag for the running eval (A4.10).
+    pub fn interrupt_handle(&self) -> Arc<AtomicBool> {
+        let rt = self
+            .inner
+            .runtime
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner());
+        rt.interrupt_handle()
+    }
+
     pub fn panic_reports(&self) -> Vec<String> {
         self.inner
             .panic_reports

@@ -10,6 +10,8 @@
 //! without the web engine learning JawnOS routes.
 
 use std::fmt;
+use std::sync::atomic::AtomicBool;
+use std::sync::Arc;
 
 use crate::watchdog::WatchdogBudget;
 
@@ -105,6 +107,14 @@ pub struct JsError {
     pub message: String,
     /// Optional backend-supplied stack trace.
     pub stack: Option<String>,
+    /// 1-based source line when a parse/lex failure named one (A4.10).
+    pub line: Option<usize>,
+    /// 1-based source column when a parse/lex failure named one (A4.10).
+    pub column: Option<usize>,
+    /// True when a parse/lex failure stopped at the end of incomplete input, so
+    /// a console should keep the line for a continuation instead of reporting a
+    /// syntax error (A4.10).
+    pub incomplete: bool,
 }
 
 impl JsError {
@@ -113,6 +123,9 @@ impl JsError {
             name: "Error".to_string(),
             message: message.into(),
             stack: None,
+            line: None,
+            column: None,
+            incomplete: false,
         }
     }
 
@@ -121,6 +134,9 @@ impl JsError {
             name: name.into(),
             message: message.into(),
             stack: None,
+            line: None,
+            column: None,
+            incomplete: false,
         }
     }
 
@@ -145,6 +161,24 @@ impl JsError {
         self
     }
 
+    /// Attach a 1-based source line and column (A4.10).
+    pub fn with_location(mut self, line: usize, column: usize) -> JsError {
+        self.line = Some(line);
+        self.column = Some(column);
+        self
+    }
+
+    /// Mark this failure as an incomplete-input stop for a console continuation (A4.10).
+    pub fn with_incomplete(mut self) -> JsError {
+        self.incomplete = true;
+        self
+    }
+
+    /// True when the failure stopped at the end of incomplete input (A4.10).
+    pub fn is_incomplete(&self) -> bool {
+        self.incomplete
+    }
+
     pub fn is_named(&self, name: &str) -> bool {
         self.name == name
     }
@@ -165,6 +199,46 @@ impl fmt::Display for JsError {
 }
 
 impl std::error::Error for JsError {}
+
+/// A console level crossing the seam (A4.10).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum JsConsoleLevel {
+    Log,
+    Info,
+    Warn,
+    Error,
+    Debug,
+}
+
+impl JsConsoleLevel {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            JsConsoleLevel::Log => "log",
+            JsConsoleLevel::Info => "info",
+            JsConsoleLevel::Warn => "warn",
+            JsConsoleLevel::Error => "error",
+            JsConsoleLevel::Debug => "debug",
+        }
+    }
+
+    pub fn parse(value: &str) -> Option<JsConsoleLevel> {
+        match value {
+            "log" => Some(JsConsoleLevel::Log),
+            "info" => Some(JsConsoleLevel::Info),
+            "warn" => Some(JsConsoleLevel::Warn),
+            "error" => Some(JsConsoleLevel::Error),
+            "debug" => Some(JsConsoleLevel::Debug),
+            _ => None,
+        }
+    }
+}
+
+/// One console line with its level, as a console host drains it (A4.10).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct JsConsoleLine {
+    pub level: JsConsoleLevel,
+    pub text: String,
+}
 
 /// A Rust host function exposed as a global JavaScript function.
 pub type HostFunction = Box<dyn FnMut(&[JsValue]) -> Result<JsValue, JsError> + Send + 'static>;
@@ -292,6 +366,27 @@ pub trait JsRuntime {
         Err(JsError::unavailable(
             "call_method is not supported by this backend",
         ))
+    }
+
+    /// Inspect a value the way a console prints it (A4.10). Backends without an
+    /// inspector return an unavailable error and the console falls back to a
+    /// plain rendering.
+    fn inspect(&self, _value: &JsValue) -> Result<String, JsError> {
+        Err(JsError::unavailable(
+            "inspect is not supported by this backend",
+        ))
+    }
+
+    /// Drain console lines with their levels written since the last drain and
+    /// report how many lines were dropped after the cap (A4.10).
+    fn take_console_entries(&mut self) -> (Vec<JsConsoleLine>, usize) {
+        (Vec::new(), 0)
+    }
+
+    /// Shared interrupt flag for a running eval (A4.10); `None` when the
+    /// backend cannot interrupt.
+    fn interrupt_handle(&self) -> Option<Arc<AtomicBool>> {
+        None
     }
 }
 

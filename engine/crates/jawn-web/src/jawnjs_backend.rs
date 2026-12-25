@@ -7,10 +7,14 @@
 //! the local path dependency. Values and host callbacks cross by conversion;
 //! object handles are runtime-local ids mapped 1:1 across the seam.
 
+use std::sync::atomic::AtomicBool;
+use std::sync::Arc;
+
 use jawnjs::{JsError as JawnJsError, ObjId, SharedRuntime as JawnJs, Value as JawnValue};
 
 use crate::runtime::{
-    HostFunction, JsError, JsObject, JsRuntime, JsValue, RuntimeCapabilities,
+    HostFunction, JsConsoleLevel, JsConsoleLine, JsError, JsObject, JsRuntime, JsValue,
+    RuntimeCapabilities,
 };
 use crate::watchdog::WatchdogBudget;
 
@@ -66,6 +70,11 @@ fn map_error(error: JawnJsError) -> JsError {
     let mut mapped = JsError::with_name(error.name, error.message);
     if let Some(stack) = error.stack {
         mapped = mapped.with_stack(stack);
+    }
+    mapped.line = error.line;
+    mapped.column = error.column;
+    if error.incomplete {
+        mapped = mapped.with_incomplete();
     }
     mapped
 }
@@ -201,5 +210,31 @@ impl JsRuntime for JawnJsRuntime {
     fn set_thread_admission(&mut self, admitted: bool) -> Result<(), JsError> {
         self.inner.set_threads_allowed(admitted);
         Ok(())
+    }
+
+    fn inspect(&self, value: &JsValue) -> Result<String, JsError> {
+        Ok(self.inner.inspect(&from_seam(value)))
+    }
+
+    fn take_console_entries(&mut self) -> (Vec<JsConsoleLine>, usize) {
+        let (entries, dropped) = self.inner.take_console_entries();
+        let lines = entries
+            .into_iter()
+            .map(|line| JsConsoleLine {
+                level: match line.level {
+                    jawnjs::ConsoleLevel::Log => JsConsoleLevel::Log,
+                    jawnjs::ConsoleLevel::Info => JsConsoleLevel::Info,
+                    jawnjs::ConsoleLevel::Warn => JsConsoleLevel::Warn,
+                    jawnjs::ConsoleLevel::Error => JsConsoleLevel::Error,
+                    jawnjs::ConsoleLevel::Debug => JsConsoleLevel::Debug,
+                },
+                text: line.text,
+            })
+            .collect();
+        (lines, dropped)
+    }
+
+    fn interrupt_handle(&self) -> Option<Arc<AtomicBool>> {
+        Some(self.inner.interrupt_handle())
     }
 }
