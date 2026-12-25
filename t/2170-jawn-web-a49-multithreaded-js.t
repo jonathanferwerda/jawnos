@@ -57,5 +57,11 @@ like($compat_doc, qr/document_parse_worker\.js/,
     'and names the Office parse worker as the first real path');
 like($compat_doc, qr/allows_threads_for/,
     'the compatibility matrix records the A4.9.5 origin gate');
+like($engine_doc, qr/A4\.9\.6 decision — SharedArrayBuffer\/Atomics deferred/,
+    'the roadmap records the deferred A4.9.6 decision');
+like($engine_doc, qr/stays\n  concurrent-callbacks-only/,
+    'and keeps the roadmap concurrent-callbacks-only');
+like($compat_doc, qr/A4\.9\.6 is deferred/,
+    'the compatibility matrix records the deferred A4.9.6 decision');
 
 done_testing();

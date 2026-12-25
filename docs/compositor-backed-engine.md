@@ -2843,7 +2843,10 @@ falls back to `{fallback: true}` until threads exist.
 - **A4.9.6 (if a house need is measured) — SharedArrayBuffer/Atomics and
   parallel JS.** Shared typed-array views over one backing store with
   `Atomics` under policy caps, and parallel array work (`jawnos.parallel`) over
-  the same thread pool. Not required for A4.9 exit.
+  the same thread pool. Not required for A4.9 exit. **Decision (2026-12-25, job
+  00000274): deferred** — `SharedArrayBuffer`, `Atomics` and `jawnos.parallel`
+  are not built and stay undefined on every page; the roadmap stays
+  concurrent-callbacks-only until a house page measures a need.
 
 **A4.9 exit:** a first-party JawnOS page runs two callbacks at once on a
 shared heap, spawns a thread around a JS function, passes a global/closure
@@ -2966,6 +2969,16 @@ parse thread (jobs 00000284–00000288):**
   and the A4.9.2–A4.9.4 tests pin budgets, watchdog, GC safepoints and
   containment.
 - **A4.9.5e per-machine measurements (job 00000288):** recorded in §5.
+- **A4.9.6 decision — SharedArrayBuffer/Atomics deferred (job 00000274,
+  2026-12-25):** the A4.9.5 per-machine thread rows (§5) show the first-party
+  threads path — two spawned callbacks including a synthetic Office parse off
+  the page turn — settling on box, laptop and phone with idle CPU 0.000 ms, no
+  idle timer/frame and 28–31 MB RSS / 27–28 MB PSS. No house page measured a
+  need for shared typed-array views, `Atomics` or parallel arrays, so A4.9.6 is
+  **not taken**: `SharedArrayBuffer` and `Atomics` remain undefined (pinned by
+  `a49_exit_first_party_page_runs_two_callbacks_at_once_and_passes_a_closure`),
+  `jawnos.parallel` is not installed, and the roadmap stays
+  concurrent-callbacks-only until a first-party page measures a need.
 
 ## 5. Measurements and targets
 
@@ -5501,6 +5514,23 @@ compiled for Android.
   `async_generator_yield_star_delegation_and_budget` and
   `t/2174-jawnjs-async-yieldstar.t` (job 00000261). `for await...of` and
   `Symbol.asyncIterator` are tracked as **00000263**.
+
+### A4.6 jawnjs for-await-of and async iterator protocol landed 2026-12-25
+
+- **A4.6 jawnjs for-await-of and async iterator protocol landed 2026-12-25
+  (job 00000263):** `for await (x of iterable)` parses only inside async
+  functions (`for await` outside an async function and `for await (… in …)` are
+  syntax errors via `ForEachKind::OfAwait`). The CPS loop awaits each `next()`
+  result (promise or plain), awaits yielded/sync values, prefers
+  `Symbol.asyncIterator` and falls back to `Symbol.iterator`, native
+  arrays/strings/Sets/Maps and `for_each_values`; `break`/`return`/`throw` close
+  the iterator with an awaited `return()`, and budgets tick each step. Sync
+  generators expose `Symbol.iterator` and async generators expose
+  `Symbol.asyncIterator`, each returning the generator itself. Tests:
+  `for_await_iterates_async_generators_and_async_iterables`,
+  `for_await_closes_iterator_on_break_throw_and_return`,
+  `for_await_parses_only_in_async_and_honours_budgets`; probes:
+  `for_await_syntax`, `async_iterator_hooks` (102/102).
 
 ### jawn-web desktop shell adapter landed 2026-12-25
 

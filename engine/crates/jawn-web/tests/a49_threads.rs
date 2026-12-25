@@ -61,7 +61,7 @@ fn untrusted_page_has_no_spawn_or_threads() {
     .unwrap();
     assert_eq!(
         runtime
-            .eval("typeof jawnos.spawn === 'undefined' && jawnos.threads === false && typeof Worker === 'undefined' && typeof SharedArrayBuffer === 'undefined'")
+            .eval("typeof jawnos.spawn === 'undefined' && jawnos.threads === false && typeof Worker === 'undefined' && typeof SharedArrayBuffer === 'undefined' && typeof Atomics === 'undefined'")
             .unwrap(),
         JsValue::Bool(true)
     );
@@ -76,7 +76,7 @@ fn off_origin_first_party_page_has_no_spawn_or_threads() {
         .unwrap();
     assert_eq!(
         runtime
-            .eval("typeof jawnos.spawn === 'undefined' && jawnos.threads === false && typeof Worker === 'undefined' && typeof SharedArrayBuffer === 'undefined'")
+            .eval("typeof jawnos.spawn === 'undefined' && jawnos.threads === false && typeof Worker === 'undefined' && typeof SharedArrayBuffer === 'undefined' && typeof Atomics === 'undefined'")
             .unwrap(),
         JsValue::Bool(true)
     );
@@ -88,7 +88,7 @@ fn a_runtime_without_admission_refuses_spawn() {
     runtime.set_thread_admission(false).unwrap();
     assert_eq!(
         runtime
-            .eval("typeof jawnos.spawn === 'undefined' && jawnos.threads === false && typeof Worker === 'undefined' && typeof SharedArrayBuffer === 'undefined'")
+            .eval("typeof jawnos.spawn === 'undefined' && jawnos.threads === false && typeof Worker === 'undefined' && typeof SharedArrayBuffer === 'undefined' && typeof Atomics === 'undefined'")
             .unwrap(),
         JsValue::Bool(true)
     );
@@ -155,7 +155,7 @@ fn a49_exit_first_party_page_runs_two_callbacks_at_once_and_passes_a_closure() {
     assert_eq!(runtime.eval("counter").unwrap(), JsValue::Number(10000.0));
     assert_eq!(
         runtime
-            .eval("typeof Worker === 'function' && typeof jawnos.spawn === 'function'")
+            .eval("typeof Worker === 'function' && typeof jawnos.spawn === 'function' && typeof SharedArrayBuffer === 'undefined' && typeof Atomics === 'undefined' && typeof jawnos.parallel === 'undefined'")
             .unwrap(),
         JsValue::Bool(true)
     );

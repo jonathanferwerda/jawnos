@@ -138,7 +138,7 @@ skipped; counts are regex matches / files containing at least one match):
 | JawnDesktop bridge | `jawn_desktop_bridge` | 31 / 9 | `public/js/manager/eye_tracking.js`, `public/js/manager/manager/11_lock_session.js`, `public/js/manager/packages.js` | The app key, peer windows, media, permissions and lock; A must inject the same contract. |
 | `webkit.messageHandlers` | `webkit_message_handlers` | 31 / 11 | `public/js/manager/eye_tracking.js`, `public/js/manager/junderground/01_junderground_iife.js`, `public/js/manager/keyboard.js` | Both shells install this shim; A's host must provide it. |
 | JawnBrowse | `jawn_browse` | 3 / 1 | `public/js/manager/internet.js` | External Browse launcher; host-side action, not engine. |
-| Web Worker | `workers` | 1 / 1 | `public/js/dos/emulators/emulators.js`, `public/js/manager/office/02_previews.js`, `public/js/office/document_parse_worker.js` | House threads are A4.9: a shared-heap `jawnjs` runtime (concurrent callbacks, `jawnos.spawn(fn)`), first-party only. A4.9.0–A4.9.4 landed 2026-12-25 (jobs 00000264–00000268): shared value model, `SharedRuntime`/`ThreadContext`, `jawnos.spawn` with handle/promise and thread cap, host-boundary tagging with `SecurityError` refusals and main-thread-only `DomSlot`/`jawnos_route`, GC safepoints, per-thread budgets/watchdog interrupts, panic containment and idle-thread teardown. `Worker` as a thin shim over spawn and the Office parse thread are job 00000269. A4.9.5 landed 2026-12-25 (jobs 00000284–00000288): origin-bound admission via `PagePolicy::allows_threads_for` (untrusted and off-origin pages have no `jawnos.spawn`, `jawnos.threads` or `Worker`), the `threads` capability reported only on a `jawnjs` build, `Worker` as a thin first-party shim over `jawnos.spawn`, and the Office parse off the page loop on `jawnos.spawn` (`officeParseOnHeap`) with the `{fallback: true}` worker fallback. Section 5 records the A4.9.5 per-machine thread measurements (box, laptop, phone): both spawned callbacks settle with the expected results, idle CPU 0 and no idle timer/frame. Outside websites stay default-deny. DOS leaves the web UI (locked 2026-12-23), so DOS Workers are not a required v1 row. |
+| Web Worker | `workers` | 1 / 1 | `public/js/dos/emulators/emulators.js`, `public/js/manager/office/02_previews.js`, `public/js/office/document_parse_worker.js` | House threads are A4.9: a shared-heap `jawnjs` runtime (concurrent callbacks, `jawnos.spawn(fn)`), first-party only. A4.9.0–A4.9.4 landed 2026-12-25 (jobs 00000264–00000268): shared value model, `SharedRuntime`/`ThreadContext`, `jawnos.spawn` with handle/promise and thread cap, host-boundary tagging with `SecurityError` refusals and main-thread-only `DomSlot`/`jawnos_route`, GC safepoints, per-thread budgets/watchdog interrupts, panic containment and idle-thread teardown. `Worker` as a thin shim over spawn and the Office parse thread are job 00000269. A4.9.5 landed 2026-12-25 (jobs 00000284–00000288): origin-bound admission via `PagePolicy::allows_threads_for` (untrusted and off-origin pages have no `jawnos.spawn`, `jawnos.threads` or `Worker`), the `threads` capability reported only on a `jawnjs` build, `Worker` as a thin first-party shim over `jawnos.spawn`, and the Office parse off the page loop on `jawnos.spawn` (`officeParseOnHeap`) with the `{fallback: true}` worker fallback. Section 5 records the A4.9.5 per-machine thread measurements (box, laptop, phone): both spawned callbacks settle with the expected results, idle CPU 0 and no idle timer/frame. A4.9.6 is deferred (2026-12-25, job 00000274): `SharedArrayBuffer`/`Atomics` and `jawnos.parallel` remain unavailable and the roadmap stays concurrent-callbacks-only. Outside websites stay default-deny. DOS leaves the web UI (locked 2026-12-23), so DOS Workers are not a required v1 row. |
 | WebAssembly | `web_assembly` | 17 / 3 | `public/js/dos/emulators/*.js` | DOS emulators; DOS leaves the web UI (locked 2026-12-23), so WebAssembly is not a required v1 row. |
 | EventSource | `event_source` | 0 / 0 | — | Not used. |
 | Clipboard | `clipboard` | 65 / 13 | `public/js/manager/chat/01_lorawan.js`, `public/js/manager/configure/06_watch_pay.js` | Copy/paste from tools; needs a host clipboard permission on desktop and Android. |
@@ -332,16 +332,17 @@ async/await and class/fields/private/generator syntax (**00000071**), and
 parse budgets (**00000075**); the remaining files are vendored or DOS bundles
 excluded from the house set on purpose.
 
-**Runtime probe: 100 of 100 pass.** `Math.random` (**00000072**), `[] instanceof
+**Runtime probe: 102 of 102 pass.** `Math.random` (**00000072**), `[] instanceof
 Array` and the built-in method breadth (**00000073**), and `Symbol`,
 `WeakMap`/`WeakSet`, `BigInt`/`10n` and generator/label syntax (**00000074**,
-**00000071**, **00000052**) all pass; the async/generator suspension and
-`yield*`/async-generator slices (**00000236**, **00000261**) add generator
-`next`/`return`/`throw`, synchronous-to-first-`await`, `yield*` and
-async-generator probes; the probe is pinned by `t/2163-jawnjs-house-js.t`.
+**00000071**, **00000052**) all pass; the async/generator suspension,
+`yield*`/async-generator and for-await/async-iterator slices (**00000236**,
+**00000261**, **00000263**) add generator `next`/`return`/`throw`,
+synchronous-to-first-`await`, `yield*`, `for await` and async-iterator hook
+probes; the probe is pinned by `t/2163-jawnjs-house-js.t`.
 
 **Verdict:** the hand-written JawnOS WebUI JavaScript parses in `jawnjs`
-(347/347 house files) and the 94-probe runtime matrix is green; the smoke
+(347/347 house files) and the 102-probe runtime matrix is green; the smoke
 run of the Clock helpers and manager boot index under the `jawn-web` DOM/jQuery
 shims passes (`engine/crates/jawn-web/tests/a4_house_smoke.rs`). The A4.8.2
 external jQuery 3.6.1 slice (00000076) and the durable phone measurement
@@ -2943,6 +2944,23 @@ settings/flag change. Tests: `desktop/tests/test_jawn_web_shell.py`,
   `async_generator_yield_star_delegation_and_budget` and
   `t/2174-jawnjs-async-yieldstar.t` (job 00000261). `for await...of` and
   `Symbol.asyncIterator` are tracked as **00000263**.
+
+### A4.6 jawnjs for-await-of and async iterator protocol landed 2026-12-25
+
+- **A4.6 jawnjs for-await-of and async iterator protocol landed 2026-12-25
+  (job 00000263):** `for await (x of iterable)` parses only inside async
+  functions (`for await` outside an async function and `for await (… in …)` are
+  syntax errors via `ForEachKind::OfAwait`). The CPS loop awaits each `next()`
+  result (promise or plain), awaits yielded/sync values, prefers
+  `Symbol.asyncIterator` and falls back to `Symbol.iterator`, native
+  arrays/strings/Sets/Maps and `for_each_values`; `break`/`return`/`throw` close
+  the iterator with an awaited `return()`, and budgets tick each step. Sync
+  generators expose `Symbol.iterator` and async generators expose
+  `Symbol.asyncIterator`, each returning the generator itself. Tests:
+  `for_await_iterates_async_generators_and_async_iterables`,
+  `for_await_closes_iterator_on_break_throw_and_return`,
+  `for_await_parses_only_in_async_and_honours_budgets`; probes:
+  `for_await_syntax`, `async_iterator_hooks` (102/102).
 
 ### A4.6/A4.5 five slices landed 2026-12-25
 
