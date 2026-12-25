@@ -10,6 +10,7 @@
 #   perl scripts/jawn_web_measure.pl [--runtime NAME] [--frames N]
 #       [--width N] [--height N] [--machine LABEL] [--out FILE] [--json]
 #   perl scripts/jawn_web_measure.pl --jquery native|external|gated [...]
+#   perl scripts/jawn_web_measure.pl --threads [...]
 #   perl scripts/jawn_web_measure.pl --peer laptop [--peer-root DIR] [...]
 #   perl scripts/jawn_web_measure.pl --peer phone --jquery native [...]
 #
@@ -40,6 +41,7 @@ my %opt = (
     peer => '',
     peer_root => '~/jawnos',
     jquery => '',
+    threads => 0,
     preload => 0,
     no_preload => 0,
     json => 0,
@@ -62,6 +64,7 @@ jawn_web_measure.pl - A4.5 per-machine jawn-web measurement
   --out FILE       append the JSON line to FILE
   --json           print only the JSON line (default: the same line)
   --jquery MODE    run the A4.8.5 jQuery page (native/external/gated)
+  --threads        run the A4.9.5 threads page (jawnos.spawn and Office parse)
   --peer MACHINE   run on a JawnOS peer resolved by remote_machine.pl
   --peer-root DIR  the peer's checkout root (default ~/jawnos)
   --preload        force the Android LD_PRELOAD runner
@@ -78,6 +81,10 @@ while (@argv) {
     }
     if ($arg eq '--json') {
         $opt{json} = 1;
+        next;
+    }
+    if ($arg eq '--threads') {
+        $opt{threads} = 1;
         next;
     }
     if ($arg eq '--preload') {
@@ -100,6 +107,11 @@ while (@argv) {
         next;
     }
     print STDERR "jawn_web_measure: unknown option: $arg\n";
+    exit 2;
+}
+
+if ($opt{threads} && length $opt{jquery}) {
+    print STDERR "jawn_web_measure: --threads and --jquery are mutually exclusive\n";
     exit 2;
 }
 
@@ -237,7 +249,7 @@ if ($preload) {
         exit 1;
     }
 
-    my $mode = length $opt{jquery} ? $opt{jquery} : 'base';
+    my $mode = length $opt{jquery} ? $opt{jquery} : ($opt{threads} ? 'threads' : 'base');
     my %envs = (
         JAWN_MEASURE_PRELOAD => '1',
         JAWN_MEASURE_MODE => $mode,
@@ -264,6 +276,7 @@ if ($preload) {
         '--height', $opt{height},
     );
     push @cargo_args, '--mode', $opt{jquery} if length $opt{jquery};
+    push @cargo_args, '--mode', 'threads' if $opt{threads};
 
     my $env_prefix = '';
     if (length $opt{machine}) {

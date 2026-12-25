@@ -3053,6 +3053,31 @@ through the `android-preload` runner. Reproduce with
 `perl scripts/jawn_web_measure.pl --runtime jawnjs` (or `--runtime none`) and
 `--peer Laptop|Phone`.
 
+### A4.9.5 per-machine thread measurements (2026-12-25)
+
+Measured with `scripts/jawn_web_measure.pl --threads` on the box (`dev`, debug
+build), the laptop (debug build over ssh from the branch's engine sources in a
+temporary worktree) and the phone (SM-S721W, `android-preload` runner). Page: a
+first-party 480x160 page that spawns two `jawnos.spawn` callbacks off the page
+turn over the shared heap — a shared-global sum and a synthetic Office-style
+parse of 20,000 items. `Threads` is callbacks settled with the expected results
+(`threads_ok`); `Wait ms` is from `run_page` start to both callbacks settled;
+FPS is the rendered 30-frame loop; idle CPU is over 100 ms after the run. Every
+row runs 1 script with 0 failures, no idle timer/frame (`idle_wakeup_ms` null,
+`animation_frames` false) and `threads_done` 2.
+
+| Machine | Mode | Startup ms | Frame ms | Active ms | FPS | CPU ms | Idle CPU ms | RSS KiB | PSS KiB | Idle wakeup | Animation frames | Script failures | Threads | Wait ms |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- | --- | ---: | --- | ---: |
+| dev | threads | 5.435 | 5.618 | 168.532 | 178.008 | 170 | 0.000 | 29,760 | 28,403 | none | false | 0 | 2/2 ok | 738.364 |
+| Laptop | threads | 2.731 | 2.152 | 64.569 | 464.618 | 60 | 0.000 | 30,808 | 28,408 | none | false | 0 | 2/2 ok | 253.612 |
+| phone | threads | 0.420 | 0.272 | 8.158 | 3,677.509 | 10 | 0.000 | 29,028 | 26,893 | none | false | 0 | 2/2 ok | 176.986 |
+
+The threads page stays idle at rest (no timer/frame), both spawned callbacks
+settle with the expected results on every machine, and RSS/PSS sit near the
+base A4.5 runtime rows; the laptop ran with the branch's `PagePolicy` and
+`Worker` sources synced into a temporary worktree, and the phone row ran
+through the `android-preload` runner (`JAWN_MEASURE_MODE=threads`).
+
 ## 6. Risks and open questions
 
 - **Scope and schedule.** A is a browser-engine-class project and `jawn-web` is

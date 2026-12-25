@@ -71,7 +71,9 @@ my $measure_src = read_file($measure);
 like($measure_src, qr/\\"fps\\"/, 'measure_page records fps');
 like($measure_src, qr/idle_cpu_ms/, 'measure_page records idle CPU');
 like($measure_src, qr/pss_kb/, 'measure_page records PSS');
+like($measure_src, qr/threads_ok/, 'measure_page records spawned callback results');
 like(read_file($preload), qr/idle_cpu_ms/, 'preload runner records idle CPU');
+like(read_file($preload), qr/threads_ok/, 'preload runner records spawned callback results');
 
 my $design_src = read_file($design);
 like($design_src, qr/A4\.5\/A4\.7 per-machine runtime measurements \(2026-12-25\)/, 'design doc has the runtime measurement table');

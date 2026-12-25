@@ -29,6 +29,7 @@ is($? >> 8, 0, 'jawn_web_measure.pl compiles') or diag($compile);
 my $help = `$^X '$script' --help 2>&1`;
 is($? >> 8, 0, 'jawn_web_measure.pl --help exits 0');
 like($help, qr/--preload/, 'the help documents --preload');
+like($help, qr/--threads/, 'the help documents --threads');
 like($help, qr/--no-preload/, 'the help documents --no-preload');
 like($help, qr/Android LD_PRELOAD runner/, 'the help names the Android LD_PRELOAD runner');
 
@@ -41,6 +42,7 @@ like($script_src, qr/libjawn_web_measure\.so/, 'the script names the preload lib
 like($script_src, qr/LD_PRELOAD=/, 'the script runs the library through LD_PRELOAD');
 like($script_src, qr/JAWN_MEASURE_PRELOAD/, 'the script sets the preload opt-in flag');
 like($script_src, qr/JAWN_MEASURE_MODE/, 'the script forwards the page mode');
+like($script_src, qr/'--mode', 'threads'/, 'the script forwards the threads mode');
 like($script_src, qr/llvm-strip/, 'the script strips the aarch64 library');
 like($script_src, qr/base64 -d > "\$HOME\/libjawn_web_measure\.so"/, 'the script copies the library to the peer');
 
@@ -57,6 +59,9 @@ like($source, qr/measure_page\(/, 'the library records the shared Measurement sh
 like($source, qr/fn pss_kb/, 'the library records PSS beside RSS');
 like($source, qr/android-preload/, 'the library tags its record with the preload runner');
 like($source, qr/mode == "base"/, 'the library supports the base measurement page');
+like($source, qr/fn measure_threads/, 'the library has a threads measurement');
+like($source, qr/__threads\.done/, 'the threads page waits for spawned callbacks');
+like($source, qr/threads_ok/, 'the threads record reports callback results');
 like($source, qr/std::process::exit\(0\)/, 'the constructor exits before the shell runs');
 
 my $ws = read_file($workspace);
@@ -68,5 +73,10 @@ like($doc_src, qr/Phone measurement runner \(00000078, landed 2026-12-24\)/,
 like($doc_src, qr/engine\/crates\/jawn-web-measure/, 'the roadmap names the preload crate');
 like($doc_src, qr/--peer phone --jquery\s+native/, 'the roadmap shows the phone measurement command');
 like($doc_src, qr/JAWN_MEASURE_PRELOAD=1/, 'the roadmap documents the preload opt-in');
+like($doc_src, qr/A4\.9\.5 per-machine thread measurements \(2026-12-25\)/,
+    'the roadmap records the A4.9.5 thread measurements');
+like($doc_src, qr/\| dev \| threads \|/, 'the thread measurement table has the dev row');
+like($doc_src, qr/\| Laptop \| threads \|/, 'the thread measurement table has the laptop row');
+like($doc_src, qr/\| phone \| threads \|/, 'the thread measurement table has the phone row');
 
 done_testing();

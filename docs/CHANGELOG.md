@@ -5,6 +5,11 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-25
 
+- v0.1.7378 - engine: A4.9.5e per-machine thread measurements
+- engine: A4.9.5d A4.9 exit checks and docs
+- engine: A4.9.5c Office parse thread on jawnos.spawn with fallback
+- engine: A4.9.5b first-party Worker shim over jawnos.spawn
+- engine: A4.9.5a origin-bound thread admission and jawnjs capability gate
 - v0.1.7377 - engine: Guide companion on jawn-web real Manager page (job 00000283)
 - v0.1.7376 - doctor: strip FTS shadow tables written with IF NOT EXISTS in salvage schema
 - v0.1.7375 - Peasantry S4: merge peasantry into the IDE Teams pill

@@ -11,7 +11,7 @@
 //!
 //! Environment:
 //!   JAWN_MEASURE_PRELOAD=1        enable the constructor
-//!   JAWN_MEASURE_MODE             base | native | external | gated
+//!   JAWN_MEASURE_MODE             base | threads | native | external | gated
 //!   JAWN_WEB_MACHINE              machine label (default "android")
 //!   JAWN_RUNTIME                  jawnjs (default)
 //!   JAWN_MEASURE_FRAMES           frames (default 30)
@@ -19,9 +19,10 @@
 
 use std::io::Write;
 
-use jawn_web::{measure_page, select_runtime, JQueryPolicy, Page, PagePolicy};
+use jawn_web::{measure_page, select_runtime, JQueryPolicy, JsValue, Page, PagePolicy};
 
 const URL: &str = "https://box.jawnos.test/manager/clock";
+const THREADS_URL: &str = "https://box.jawnos.test/manager/office";
 
 const JQUERY_SCRIPT: &str = r#"
 <script>
@@ -48,6 +49,33 @@ body { font-size: 14px; }
   var box = document.getElementById('box');
   box.setAttribute('data-measured', 'yes');
   globalThis.__measured = box.textContent.length;
+</script>
+</body></html>"#;
+
+// A first-party page that spawns two callbacks off the page turn (A4.9.5).
+const THREADS_PAGE: &str = r#"<html><head><style>
+body { font-size: 14px; }
+.box { padding: 8px; border: 1px solid #333; }
+</style></head><body>
+<div class="box" id="box"><p>JawnOS A4.9.5 threads measurement page</p><span>threads</span></div>
+<script>
+  var box = document.getElementById('box');
+  box.setAttribute('data-measured', 'yes');
+  globalThis.__threads = { done: 0, values: [] };
+  globalThis.__threadsSum = function (tag, n) {
+    var sum = 0;
+    for (var i = 0; i < n; i++) { sum += i; }
+    return tag + ':' + sum;
+  };
+  globalThis.__threadsParse = function (tag, n) {
+    var model = { blocks: [] };
+    for (var i = 0; i < n; i++) { model.blocks.push('p' + i); }
+    return tag + ':' + model.blocks.length;
+  };
+  globalThis.__th1 = jawnos.spawn(__threadsSum, 'a', 20000);
+  globalThis.__th2 = jawnos.spawn(__threadsParse, 'office', 20000);
+  __th1.join().then(function (v) { __threads.values.push(v); __threads.done += 1; });
+  __th2.join().then(function (v) { __threads.values.push(v); __threads.done += 1; });
 </script>
 </body></html>"#;
 
@@ -125,6 +153,86 @@ fn jquery_html(mode: &str) -> String {
     html.push_str(JQUERY_SCRIPT);
     html.push_str("</body></html>");
     html
+}
+
+fn measure_threads(runtime_name: &str, frames: u64, width: i32, height: i32) -> String {
+    let machine = machine_label();
+    let mut page = Page::parse(THREADS_PAGE);
+    let policy = PagePolicy::first_party();
+    let mut runtime = match select_runtime(Some(runtime_name)) {
+        Ok(runtime) => runtime,
+        Err(error) => return error_json(&machine, "threads", &error.to_string()),
+    };
+    let started = std::time::Instant::now();
+    let report = match page.run_page(THREADS_URL, &mut *runtime, &policy, 100_000) {
+        Ok(report) => report,
+        Err(error) => return error_json(&machine, "threads", &error.to_string()),
+    };
+    let backend = runtime.name().to_string();
+    let deadline = started + std::time::Duration::from_secs(10);
+    let mut threads_done = 0.0f64;
+    let mut threads_ok = false;
+    loop {
+        if let Err(error) = runtime.drain_jobs() {
+            return error_json(&machine, "threads", &error.to_string());
+        }
+        if let Ok(JsValue::Number(done)) = runtime.eval("__threads.done") {
+            threads_done = done;
+        }
+        if threads_done >= 2.0 {
+            threads_ok = matches!(
+                runtime.eval(
+                    "__threads.values.indexOf('a:199990000') !== -1 && __threads.values.indexOf('office:20000') !== -1"
+                ),
+                Ok(JsValue::Bool(true))
+            );
+            break;
+        }
+        if std::time::Instant::now() >= deadline {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    let threads_wait_ms = started.elapsed().as_secs_f64() * 1000.0;
+    let idle = page.next_wakeup_ms();
+    let anim = page.has_animation_frames();
+    let sample = report
+        .failures
+        .first()
+        .map(|failure| failure.summary())
+        .unwrap_or_default();
+    let measurement = measure_page(&page, width, height, frames);
+    let idle_before = process_cpu_ms();
+    std::thread::sleep(std::time::Duration::from_millis(100));
+    let idle_cpu_ms = (process_cpu_ms() - idle_before).max(0.0);
+    let fps = if measurement.active_ms > 0.0 {
+        measurement.frames as f64 * 1000.0 / measurement.active_ms
+    } else {
+        0.0
+    };
+    format!(
+        "{{\"machine\":\"{}\",\"mode\":\"threads\",\"runtime\":\"{}\",\"backend\":\"{}\",\"startup_ms\":{:.3},\"frame_ms\":{:.3},\"active_ms\":{:.3},\"fps\":{:.3},\"frames\":{},\"cpu_ms\":{:.3},\"idle_cpu_ms\":{:.3},\"rss_kb\":{},\"pss_kb\":{},\"idle_wakeup_ms\":{},\"animation_frames\":{},\"scripts_run\":{},\"script_failures\":{},\"failure_sample\":\"{}\",\"threads_done\":{:.0},\"threads_ok\":{},\"threads_wait_ms\":{:.3},\"runner\":\"android-preload\"}}",
+        escape(&machine),
+        escape(runtime_name),
+        escape(&backend),
+        measurement.startup_ms,
+        measurement.frame_ms,
+        measurement.active_ms,
+        fps,
+        measurement.frames,
+        measurement.cpu_ms,
+        idle_cpu_ms,
+        measurement.rss_kb,
+        pss_kb(),
+        idle.map(|v| v.to_string()).unwrap_or_else(|| "null".to_string()),
+        anim,
+        report.executed,
+        report.failures.len(),
+        escape(&sample),
+        threads_done,
+        threads_ok,
+        threads_wait_ms,
+    )
 }
 
 fn measure_base(runtime_name: &str, frames: u64, width: i32, height: i32) -> String {
@@ -257,6 +365,8 @@ pub fn run_from_env() {
     let height = env_u64("JAWN_MEASURE_HEIGHT", 160) as i32;
     let line = if mode == "base" {
         measure_base(&runtime_name, frames, width, height)
+    } else if mode == "threads" {
+        measure_threads(&runtime_name, frames, width, height)
     } else {
         measure_jquery(&mode, &runtime_name, frames, width, height)
     };

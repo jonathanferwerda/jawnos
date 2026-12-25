@@ -45,10 +45,13 @@ my $ex = read_file($example);
 like($ex, qr/measure_page\(&page, width, height, frames\)/, 'the example calls measure_page');
 like($ex, qr/--runtime.*--frames/s, 'the example takes runtime/frames options');
 like($ex, qr/JAWN_WEB_BACKEND/, 'the example records the measured backend');
+like($ex, qr/--mode/, 'the example takes a measurement mode');
+like($ex, qr/THREADS_PAGE/, 'the example has a threads measurement page');
+like($ex, qr/threads_ok/, 'the example records spawned callback results');
 
 ok(-f $measure, 'the measure runner script exists');
 my $ms = read_file($measure);
-for my $needle ('--peer', '--machine', '--out', 'remote_machine.pl', 'measure_page') {
+for my $needle ('--peer', '--machine', '--out', 'remote_machine.pl', 'measure_page', '--threads') {
     like($ms, qr/\Q$needle\E/, "the measure runner supports $needle");
 }
 is(system($^X, '-c', $measure) >> 8, 0, 'the measure runner compiles');
