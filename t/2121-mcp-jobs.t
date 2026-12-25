@@ -180,6 +180,33 @@ my ($code, $msgs, $err) = run_mcp_steps($repo,
 	call(13, 'jawnos_jobs', {
 		action => 'overlaps', worktree => 'task', scope => 'jobsscope01',
 	}),
+	call(14, 'jawnos_jobs', {
+		action => 'post', title => 'MCP roadmap parent', body => 'Status: active',
+		labels => [ 'roadmap' ], worktree => 'task', scope => 'jobsscope01',
+	}),
+	call(15, 'jawnos_jobs', {
+		action => 'post', title => 'MCP child slice', parent => '3',
+		labels => [ 'slice' ], paths => [ 'lib/Foo.pm' ],
+		worktree => 'task', scope => 'jobsscope01',
+	}),
+	call(16, 'jawnos_jobs', {
+		action => 'list', roots => 1, status => 'all', worktree => 'task', scope => 'jobsscope01',
+	}),
+	call(17, 'jawnos_jobs', {
+		action => 'tree', id => '3', depth => 2, worktree => 'task', scope => 'jobsscope01',
+	}),
+	call(18, 'jawnos_jobs', {
+		action => 'children', id => '3', worktree => 'task', scope => 'jobsscope01',
+	}),
+	call(19, 'jawnos_jobs', {
+		action => 'ready', parent => '3', worktree => 'task', scope => 'jobsscope01',
+	}),
+	call(20, 'jawnos_jobs', {
+		action => 'gate', id => '4', worktree => 'task', scope => 'jobsscope01',
+	}),
+	call(21, 'jawnos_jobs', {
+		action => 'list', parent => '3', worktree => 'task', scope => 'jobsscope01',
+	}),
 );
 
 is($code, 0, 'jobs MCP session exits 0') or diag("stderr: $err");
@@ -216,6 +243,10 @@ like($done_list, qr/MCP job board smoke test/, 'status=done shows completed job'
 my ($jobs_tool) = grep { ($_->{name} // '') eq 'jawnos_jobs' } @{ $msgs->[0]{result}{tools} || [] };
 my $action_enum = $jobs_tool->{inputSchema}{properties}{action}{enum} || [];
 ok((grep { $_ eq 'status' } @$action_enum), 'the schema offers the status action');
+ok((grep { $_ eq 'tree' } @$action_enum), 'the schema offers the tree action');
+ok((grep { $_ eq 'ready' } @$action_enum), 'the schema offers the ready action');
+ok($jobs_tool->{inputSchema}{properties}{roots}, 'the schema offers the roots filter');
+ok($jobs_tool->{inputSchema}{properties}{depth}, 'the schema offers the tree depth');
 my $status_enum = $jobs_tool->{inputSchema}{properties}{status}{enum} || [];
 ok((grep { $_ eq 'building' } @$status_enum), 'the schema offers the building phase');
 like($jobs_tool->{description} // '', qr/Post a job for any work/, 'the description tells agents to post discovered work');
@@ -241,5 +272,41 @@ like($similar_ans, qr/similar/, 'similar answers with its ranked list');
 my $overlaps_ans = $msgs->[12]{result}{content}[0]{text} // '';
 is($msgs->[12]{result}{isError}, 0, 'overlaps action succeeds');
 like($overlaps_ans, qr/job overlaps|overlaps/, 'overlaps answers with its pair list');
+
+my $parent_post = $msgs->[13]{result}{content}[0]{text} // '';
+is($msgs->[13]{result}{isError}, 0, 'parent roadmap post succeeds');
+like($parent_post, qr/posted job 00000003/, 'parent post prints its id');
+my $child_post = $msgs->[14]{result}{content}[0]{text} // '';
+is($msgs->[14]{result}{isError}, 0, 'child slice post succeeds');
+like($child_post, qr/posted job 00000004/, 'child post prints its id');
+is(job_file('00000004')->{'parent_id'}, '00000003', 'child records the parent');
+
+my $roots_ans = $msgs->[15]{result}{content}[0]{text} // '';
+is($msgs->[15]{result}{isError}, 0, 'roots list succeeds');
+like($roots_ans, qr/MCP roadmap parent/, 'roots list shows the roadmap parent');
+unlike($roots_ans, qr/MCP child slice/, 'roots list hides the child slice');
+
+my $tree_ans = $msgs->[16]{result}{content}[0]{text} // '';
+is($msgs->[16]{result}{isError}, 0, 'tree action succeeds');
+like($tree_ans, qr/MCP roadmap parent/, 'tree shows the root job');
+like($tree_ans, qr/MCP child slice/, 'tree shows the child slice');
+
+my $children_ans = $msgs->[17]{result}{content}[0]{text} // '';
+is($msgs->[17]{result}{isError}, 0, 'children action succeeds');
+like($children_ans, qr/MCP child slice/, 'children shows the direct slice');
+
+my $ready_ans = $msgs->[18]{result}{content}[0]{text} // '';
+is($msgs->[18]{result}{isError}, 0, 'ready action succeeds');
+like($ready_ans, qr/MCP child slice/, 'ready shows the child slice');
+like($ready_ans, qr/ready\s+00000004\s+MCP child slice/, 'ready marks the child ready');
+
+my $gate_ans = $msgs->[19]{result}{content}[0]{text} // '';
+is($msgs->[19]{result}{isError}, 0, 'gate action succeeds');
+like($gate_ans, qr/^ready\s+00000004\b/m, 'gate reports the child ready');
+
+my $child_list = $msgs->[20]{result}{content}[0]{text} // '';
+is($msgs->[20]{result}{isError}, 0, 'parent list succeeds');
+like($child_list, qr/MCP child slice/, 'parent list shows the child slice');
+unlike($child_list, qr/MCP roadmap parent/, 'parent list hides the parent itself');
 
 done_testing;

@@ -93,8 +93,8 @@ agent reads the file.
 - `app-releases` — building and publishing the Android APK store (`docs/AGENTS-app-releases.md`).
 - `web-interface` — UI checks in the real Qt WebEngine, ticket login, labels (`docs/AGENTS-web.md`).
 - `login-ticket` — mint, rotate and apply the login ticket on this machine or the laptop (`--apply`, Zed ssh, terminal `host`).
-- `desktop-webui-diagnostics` — structured diagnostics of the running jawnos-desktop page: live snapshot, Qt DevTools port, Qt probe; no screenshots (`docs/AGENTS-web.md`, `scripts/desktop_webui_probe.js`).
-- `laptop-webui-screenshot` — capture the laptop's live Qt WebEngine WebUI over ssh (display from the desktop process, probe `--screenshot` or X `import`), copy it back, show it without opening views.
+- `desktop-webui-diagnostics` — structured diagnostics of the running jawnos-desktop page, no screenshots (`docs/AGENTS-web.md`).
+- `laptop-webui-screenshot` — capture the laptop's live Qt WebEngine WebUI over ssh and show it (`docs/AGENTS-web.md`).
 - `remote-machine` — resolve a JawnOS peer by signatorial and ssh to its current address (`scripts/remote_machine.pl list|resolve|ssh`), instead of reading `.secrets/ssh.txt` or trusting an IP.
 - `webui-asset-border-diagnostics` — diagnose unexpected borders, white frames and colours on the live WebUI: computed styles, color-less `border: solid`, and the WebP icon-mirror cache.
 - `phone-reception` — screened calls: setup, limits and code (`docs/reception.md`).
@@ -102,6 +102,7 @@ agent reads the file.
 - `agent-write` — writing or patching a worktree file through `scripts/agent_write.pl` when the editor's edit_file/write_file cannot find the path, with tests/help follow-ups.
 - `small-steps` — how to execute a multi-step build request: one verified step at a time, keep going.
 - `subagent-brief` — the self-contained brief a subagent needs (paths, constraints, output format).
+- `claim-board` — read roadmaps, slices and jobs from the claim board via MCP `jawnos_jobs` or Coding `job` (`docs/roadmap-slices.md`).
 
 
 ## Languages and translation

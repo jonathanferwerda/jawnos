@@ -5134,8 +5134,8 @@ sub coding_execute($c, $action, $touched, $opt = undef) {
 		my $do = $action->{'do'};
 		$do = 'list' unless defined $do && !ref $do && length "$do";
 		$do = lc "$do";
-		return 'refused: job do must be post, list, similar, overlaps, take, status or complete'
-			unless $do =~ /^(?:list|post|similar|overlaps|take|status|complete)$/;
+		return 'refused: job do must be post, list, similar, overlaps, tree, children, ready, gate, take, status or complete'
+			unless $do =~ /^(?:list|post|similar|overlaps|tree|children|ready|gate|take|status|complete)$/;
 		my $agent = &subs::coding_claim_agent($claim_scope);
 		my @argv = ($do, '--json', '--agent', $agent);
 		my @labels = map { "$_" } grep { defined && !ref && length "$_" } @{ (ref $action->{'labels'} eq 'ARRAY') ? $action->{'labels'} : [] };
@@ -5169,6 +5169,9 @@ sub coding_execute($c, $action, $touched, $opt = undef) {
 			push @argv, '--label', join(',', @labels) if @labels;
 			my $id = $action->{'id'};
 			push @argv, '--id', "$id" if defined $id && !ref $id && length "$id";
+			my $parent = $action->{'parent'};
+			push @argv, '--parent', "$parent" if defined $parent && !ref $parent && length "$parent";
+			push @argv, '--roots' if $action->{'roots'} && "$action->{'roots'}" ne '0';
 		}
 		elsif ($do eq 'similar') {
 			my $title = $action->{'title'};
@@ -5195,6 +5198,26 @@ sub coding_execute($c, $action, $touched, $opt = undef) {
 			my $file = $action->{'file'};
 			push @argv, '--file', "$file" if defined $file && !ref $file && length "$file";
 			push @argv, '--docs' if $action->{'docs'} && "$action->{'docs'}" ne '0';
+		}
+		elsif ($do eq 'tree' || $do eq 'children' || $do eq 'gate') {
+			my $id = $action->{'id'};
+			return "refused: job $do wants an id"
+				unless defined $id && !ref $id && length "$id";
+			push @argv, '--id', "$id";
+			if ($do eq 'tree') {
+				my $depth = $action->{'depth'};
+				if (defined $depth && !ref $depth && length "$depth") {
+					return 'refused: job tree depth must be zero or more'
+						unless "$depth" =~ /^\d+$/;
+					push @argv, '--depth', "$depth";
+				}
+			}
+		}
+		elsif ($do eq 'ready') {
+			my $parent = $action->{'parent'};
+			return 'refused: job ready wants a parent job id'
+				unless defined $parent && !ref $parent && length "$parent";
+			push @argv, '--parent', "$parent";
 		}
 		else {
 			my $id = $action->{'id'};

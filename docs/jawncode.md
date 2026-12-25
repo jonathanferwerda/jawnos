@@ -731,8 +731,9 @@ is the input too:
   `perl/gb/coding_tools_generated.pl` (name, desc, surfaces and the fallback's
   JSON example). The body is a `tool` marker, not an executor term: the Coding
   agent's prompt lists the verbs and its own executor runs them (the `job` verb
-  now also carries the `similar` and `overlaps` actions that rank duplicate jobs
-  before a post and list colliding job pairs). `--coding-out`
+  also carries the `similar` and `overlaps` actions that rank duplicate jobs
+  before a post and list colliding job pairs, plus the read actions `list` with
+  `parent`/`roots`, `tree`, `children`, `ready` and `gate`). `--coding-out`
   bootstraps the source from `@gb::coding_tools_fallback`; `--coding-check` and
   `--coding-module-check` pin the source and the module (`t/1259`).
 - policy: `--policy-out`/`--policy-check` pin

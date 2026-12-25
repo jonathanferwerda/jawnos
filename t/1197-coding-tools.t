@@ -300,6 +300,23 @@ subtest 'job records and tracks work on the shared board' => sub {
 	like(act({ action => 'job', do => 'overlaps' }),
 		qr/JOB: overlaps --json --agent \S+/, 'overlaps with no flags runs the active report');
 
+	like(act({ action => 'job', do => 'list', parent => '3', roots => 1 }),
+		qr/JOB: list --json --agent \S+ --parent 3 --roots/, 'list passes parent and roots filters');
+	like(act({ action => 'job', do => 'tree', id => '3', depth => 2 }),
+		qr/JOB: tree --json --agent \S+ --id 3 --depth 2/, 'tree passes the id and depth');
+	like(act({ action => 'job', do => 'children', id => '3' }),
+		qr/JOB: children --json --agent \S+ --id 3/, 'children passes the id');
+	like(act({ action => 'job', do => 'gate', id => '3' }),
+		qr/JOB: gate --json --agent \S+ --id 3/, 'gate passes the id');
+	like(act({ action => 'job', do => 'ready', parent => '3' }),
+		qr/JOB: ready --json --agent \S+ --parent 3/, 'ready passes the parent');
+	like(act({ action => 'job', do => 'tree', id => '3', depth => 'deep' }),
+		qr/^refused: job tree depth/, 'tree refuses a non-numeric depth');
+	like(act({ action => 'job', do => 'tree' }), qr/^refused: job tree wants an id/,
+		'tree without an id is refused');
+	like(act({ action => 'job', do => 'ready' }), qr/^refused: job ready wants a parent job id/,
+		'ready without a parent is refused');
+
 	like(act({ action => 'job', do => 'post' }), qr/^refused: job post wants a title/,
 		'post without a title is refused');
 	like(act({ action => 'job', do => 'take' }), qr/^refused: job take wants an id/,

@@ -1125,22 +1125,24 @@ sub tool_list {
 		},
 		{
 			name => 'jawnos_jobs',
-			description => 'Persistent agent job/issues whiteboard on the shared claim board. Actions: similar (find duplicate jobs for a title, body, paths, labels or task before posting), list (the default; active jobs, open and the in-progress phases, with all/status/label/id filters), post (title required; body, labels, paths, task, parent and auto_close; the answer carries any similar jobs already on the board), take (id; links the job to this worktree active claim or claim id; optional status planning, building or testing starts it in that phase), status (id and status open, claimed, planning, building or testing; moves a job through its phases and open reopens a done job), and complete (id; marks the job done and auto-closes explicit auto-close children). Run similar before posting when the work may already be on the board, and check its answer so a duplicate is linked, taken or outweighed rather than posted twice. Post a job for any work you find or defer that needs completing - a bug, gap, caveat, risk, follow-up or feature, even one outside this task - so it lands on the whiteboard; link it to its parent with parent. Jobs persist in agent-claims/jobs beside ephemeral worktree claims and messages; claim release and TTL prune do not remove them. Use jawnos_claim and jawnos_claims for active edit claims, check, prune, inbox and messages.',
+			description => 'Persistent agent job/issues whiteboard on the shared claim board. Actions: list (the default; active jobs, open and the in-progress phases, with all/status/labels/id/parent/roots filters), tree (id required; the job and its nested slice tree, optional depth 0..8), children (id required; the direct child slices), ready (parent required; the child slices with ready/blocked state and blockers), gate (id required; checks the job depends_on and path overlaps), similar (find duplicate jobs for a title, body, paths, labels or task before posting), overlaps (pairs of active jobs that share code paths, a depends_on edge or a task slug; optional file/docs), post (title required; body, labels, paths, task, parent and auto_close; the answer carries any similar jobs already on the board), take (id; links the job to this worktree active claim or claim id; optional status planning, building or testing starts it in that phase), status (id and status open, claimed, planning, building or testing; moves a job through its phases and open reopens a done job), and complete (id; marks the job done and auto-closes explicit auto-close children). Run similar before posting when the work may already be on the board, and check its answer so a duplicate is linked, taken or outweighed rather than posted twice. Post a job for any work you find or defer that needs completing - a bug, gap, caveat, risk, follow-up or feature, even one outside this task - so it lands on the whiteboard; link it to its parent with parent. Jobs persist in agent-claims/jobs beside ephemeral worktree claims and messages; claim release and TTL prune do not remove them. Use jawnos_claim and jawnos_claims for active edit claims, check, prune, inbox and messages.',
 			inputSchema => {
 				type => 'object',
 				properties => {
-					action => { type => 'string', enum => ['list', 'post', 'similar', 'overlaps', 'take', 'status', 'complete'], description => 'list reads jobs; post creates a job; similar finds duplicate jobs for a title, body, paths, labels or task before posting; overlaps lists every pair of active jobs that shares code paths, a depends_on edge or the same task slug; take marks it claimed and links a claim; status moves a job through planning, building or testing (or open to reopen); complete marks it done' },
+					action => { type => 'string', enum => ['list', 'post', 'similar', 'overlaps', 'tree', 'children', 'ready', 'gate', 'take', 'status', 'complete'], description => 'list reads jobs; post creates a job; similar finds duplicate jobs for a title, body, paths, labels or task before posting; overlaps lists every pair of active jobs that shares code paths, a depends_on edge or the same task slug; tree reads a job and its nested slice tree; children lists a job direct slices; ready lists a parent child slices with blockers; gate checks a job depends_on and path overlaps; take marks it claimed and links a claim; status moves a job through planning, building or testing (or open to reopen); complete marks it done' },
 					title => { type => 'string', description => 'For post: short job or issue summary' },
 					body => { type => 'string', description => 'For post: details, caveat, risk, gap or reproduction notes' },
 					labels => { type => 'array', items => { type => 'string' }, description => 'Labels such as bug, critical, risk, gap, caveat, follow-up or roadmap' },
 					paths => { type => 'array', items => { type => 'string' }, description => 'Related repo paths or globs; worktree-prefixed paths are accepted and stripped' },
 					task => { type => 'string', description => 'Optional task/feature slug for a posted job' },
-					parent => { type => 'string', description => 'For post: parent job id for a linked caveat, risk, gap or sub-job' },
+					parent => { type => 'string', description => 'For post: parent job id for a linked caveat, risk, gap or slice. For list: only direct children of this parent. For ready: the parent job id whose child slices are checked' },
 					auto_close => { type => 'boolean', description => 'For post with parent: allow complete on the parent to close this child automatically' },
-					id => { type => 'string', description => 'Job id for a list filter, take, status or complete' },
+					id => { type => 'string', description => 'Job id for list, take, status, complete, tree, children or gate' },
 					claim => { type => 'string', description => 'For take: explicit claim id to link when the worktree has no active claim detected' },
 					status => { type => 'string', enum => ['active', 'open', 'claimed', 'planning', 'building', 'testing', 'done', 'completed', 'all'], description => 'For list: status filter (active is every job not done, all includes done). For take: optional starting phase (claimed, planning, building or testing). For status: the phase to move to (open, claimed, planning, building or testing; open reopens a done job)' },
 					all => { type => 'boolean', description => 'For list, similar and overlaps: include completed jobs' },
+					roots => { type => 'boolean', description => 'For list: keep only root jobs that have no parent' },
+					depth => { type => 'integer', description => 'For tree: how many levels below the job to read (0..8; default 4)' },
 					agent => { type => 'string', description => 'Agent id; defaults to this MCP label and thread scope' },
 					worktree => { type => 'string', description => 'Task name under .worktrees/ (for example claim-jobs-board)' },
 					cwd => { type => 'string', description => 'Repo folder or worktree root the job belongs to' },
@@ -5135,13 +5137,18 @@ sub call_claims_tool {
 sub call_jobs_tool {
 	my ($args) = @_;
 	my $scope = privacy_scope_arg($args);
-	my $e = check_keys($args, qw(action title body labels paths task id claim parent status all auto_close agent worktree cwd scope file docs));
+	my $e = check_keys($args, qw(action title body labels paths task id claim parent status all auto_close roots depth agent worktree cwd scope file docs));
 	return _bad_arg($e) if defined $e;
 	my $action = defined $args->{'action'} ? $args->{'action'} : 'list';
-	return _bad_arg('action must be list, post, similar, overlaps, take, status or complete')
-		unless is_str($action) && ($action eq 'list' || $action eq 'post' || $action eq 'similar' || $action eq 'overlaps' || $action eq 'take' || $action eq 'status' || $action eq 'complete');
+	return _bad_arg('action must be list, post, similar, overlaps, tree, children, ready, gate, take, status or complete')
+		unless is_str($action) && ($action eq 'list' || $action eq 'post' || $action eq 'similar' || $action eq 'overlaps' || $action eq 'tree' || $action eq 'children' || $action eq 'ready' || $action eq 'gate' || $action eq 'take' || $action eq 'status' || $action eq 'complete');
 	return _bad_arg('all must be a boolean') if exists $args->{'all'} && !is_bool($args->{'all'});
 	return _bad_arg('auto_close must be a boolean') if exists $args->{'auto_close'} && !is_bool($args->{'auto_close'});
+	return _bad_arg('roots must be a boolean') if exists $args->{'roots'} && !is_bool($args->{'roots'});
+	if (exists $args->{'depth'} && defined $args->{'depth'}) {
+		return _bad_arg('depth must be an integer 0..8')
+			unless !ref $args->{'depth'} && "$args->{'depth'}" =~ /^\d+$/ && $args->{'depth'} <= 8;
+	}
 
 	my ($root, $err) = claim_target($args, $scope);
 	return _bad_arg(privacy_filter_text($err, $scope)) if defined $err;
@@ -5175,6 +5182,11 @@ sub call_jobs_tool {
 		if (defined $args->{'id'} && length $args->{'id'}) {
 			push @argv, '--id', privacy_restore_text($args->{'id'}, $scope);
 		}
+		if (defined $args->{'parent'} && length $args->{'parent'}) {
+			return _bad_arg('parent must be a string') unless is_str($args->{'parent'});
+			push @argv, '--parent', privacy_restore_text($args->{'parent'}, $scope);
+		}
+		push @argv, '--roots' if $args->{'roots'} && "$args->{'roots'}" ne '0';
 		push @argv, '--all' if $args->{'all'} && "$args->{'all'}" ne '0';
 		return job_run($root, $scope, @argv);
 	}
@@ -5225,6 +5237,26 @@ sub call_jobs_tool {
 		}
 		push @argv, '--docs' if $args->{'docs'} && "$args->{'docs'}" ne '0';
 		return job_run($root, $scope, @argv);
+	}
+
+	if ($action eq 'tree' || $action eq 'children' || $action eq 'gate') {
+		my $id = $args->{'id'};
+		return _bad_arg("$action wants id") unless is_str($id) && length $id;
+		$id = privacy_restore_text($id, $scope);
+		return _bad_arg('id is too long') if length $id > 100;
+		my @argv = ($action, '--id', $id, '--agent', $agent);
+		if ($action eq 'tree' && defined $args->{'depth'} && length "$args->{'depth'}") {
+			push @argv, '--depth', "$args->{'depth'}";
+		}
+		return job_run($root, $scope, @argv);
+	}
+
+	if ($action eq 'ready') {
+		my $parent = $args->{'parent'};
+		return _bad_arg('ready wants parent') unless is_str($parent) && length $parent;
+		$parent = privacy_restore_text($parent, $scope);
+		return _bad_arg('parent is too long') if length $parent > 100;
+		return job_run($root, $scope, 'ready', '--parent', $parent, '--agent', $agent);
 	}
 
 	if ($action eq 'post') {

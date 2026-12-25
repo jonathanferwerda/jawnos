@@ -59,6 +59,10 @@ detail route carries full bodies, prompts and the nested tree.
 - `list --parent ID` / `--roots` filter the board read.
 - `complete` now walks auto-close children recursively (with a cycle guard), so
   completing a root can close a flagged slice tree.
+- The MCP `jawnos_jobs` tool and the Coding `job` verb expose the read commands
+  (`list` with `parent`/`roots`, `tree` with optional `depth`, `children`,
+  `ready` and `gate`) alongside `similar` and `overlaps`; the CLI stays the
+  fallback.
 
 Job ids remain eight-digit strings; thread names are limited to letters, digits,
 `_` and `-`.
