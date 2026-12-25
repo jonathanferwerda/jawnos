@@ -79,6 +79,14 @@ Job ids remain eight-digit strings; thread names are limited to letters, digits,
 - The board payload stays bounded: `intelligence_claim_board` returns at most
   800 characters of body and no prompt text; the detail route is the only place
   that returns full text and a depth-bounded tree.
+- A failed read shows the reason, not one generic line: the drawer AJAX error
+  handler (`ideClaimDetailOpen` in `public/js/manager/ide_agent.js`) displays
+  `responseJSON.error`, the domain or `agent_jobs.pl` message, and appends the
+  HTTP status when the body is not JSON. A manager started before a new GET
+  route lands still serves the old router and returns 404 for the new path until
+  it restarts; the status suffix makes that stale-process state obvious instead
+  of looking like a missing job. Regression assertions:
+  `t/1194-ide-agent-mode.t`.
 
 ## The rest of the system
 

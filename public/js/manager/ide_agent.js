@@ -1669,9 +1669,11 @@ function ideClaimDetailOpen(id, win) {
 				box.html($('<div class="claim_job_detail_loading intelligence_sub"></div>').text((r && r.error) || ideAgentT('The job could not be read.')));
 			}
 		},
-		error: function () {
+		error: function (xhr) {
 			if (seq !== ideClaimDetailSeq || ideClaimDetailId !== id) { return; }
-			box.html($('<div class="claim_job_detail_loading intelligence_sub"></div>').text(ideAgentT('The job could not be read.')));
+			var r = xhr && xhr.responseJSON;
+			var msg = (r && r.error) ? String(r.error) : ideAgentT('The job could not be read.') + (xhr && xhr.status ? ' (HTTP ' + xhr.status + ')' : '');
+			box.html($('<div class="claim_job_detail_loading intelligence_sub"></div>').text(msg));
 		}
 	});
 }

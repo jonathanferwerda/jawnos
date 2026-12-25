@@ -152,6 +152,8 @@ like($js, qr{/manager/ide/claims/vote}, 'a thumb posts the vote route');
 like($js, qr{/manager/ide/claims/delete}, 'the trash posts the delete route');
 like($js, qr/dblclick[^\n]*ide_claim_trash/, 'the trash removes on a double click');
 like($js, qr{/manager/intelligence/claims/job}, 'a roadmap card asks for its job detail');
+like($js, qr{/manager/intelligence/claims/job.*?error: function \(xhr\).*?responseJSON}s, 'a failed job read surfaces the server error body instead of only a generic message');
+like($js, qr/xhr\.status/, 'a failed job read names the HTTP status when the response carries no error body');
 like($js, qr/function ideClaimDetailOpen/, 'the drawer has one open function');
 like($js, qr/function ideClaimDetailClose/, 'the drawer has one close function');
 like($js, qr/wb_card\[data-job-detail\]/, 'clicking a roadmap card opens the detail');

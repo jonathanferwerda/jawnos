@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-25
 
+- v0.1.7266 - agents: surface the real job-read error in the IDE claim drawer
 - v0.1.7265 - landing: union-merge doc conflicts instead of refusing the branch
 - v0.1.7264 - fix(clothesline): align night waves and forecast model
 - v0.1.7263 - engine: jawn-web A4 tasks 51/54/55/57/60 (jawnjs classes, typed arrays, heap sweep, harness rows, module policy)
