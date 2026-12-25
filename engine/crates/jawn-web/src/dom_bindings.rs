@@ -3526,9 +3526,9 @@ mod tests {
         drop(guard);
     }
 
-    #[cfg(feature = "spidermonkey")]
+    #[cfg(feature = "jawnjs")]
     #[test]
-    fn spider_monkey_renders_route_data_into_the_page() {
+    fn jawnjs_renders_route_data_into_the_page() {
         use crate::route_bridge::{RouteCall, RouteTransport};
         use crate::Page;
 
@@ -3561,8 +3561,10 @@ mod tests {
                  document.querySelector('.muted') === document.getElementById('answer');\
              </script>",
         );
-        let mut runtime = crate::SpiderMonkeyRuntime::with_route_bridge(ClockRoute)
-            .expect("SpiderMonkey runtime");
+        let mut runtime = crate::JawnJsRuntime::new().expect("jawnjs runtime");
+        crate::RouteBridge::new(ClockRoute)
+            .install(&mut runtime)
+            .expect("route bridge installs on jawnjs");
         page.run_scripts_for_url_with_dom("https://jawnos.local/manager", &mut runtime)
             .unwrap();
         let id = page.dom.get_element_by_id("answer").unwrap();

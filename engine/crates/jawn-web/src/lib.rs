@@ -70,8 +70,6 @@ mod runtime;
 mod sandbox;
 mod scripts;
 mod selection;
-#[cfg(feature = "spidermonkey")]
-mod spidermonkey;
 mod service_worker;
 mod storage;
 mod style;
@@ -233,8 +231,6 @@ pub use scripts::{
     verify_subresource_integrity, IntegrityMetadata, ScriptFailure, ScriptKind, ScriptReport,
     ScriptSpec, LIFECYCLE_JS,
 };
-#[cfg(feature = "spidermonkey")]
-pub use spidermonkey::SpiderMonkeyRuntime;
 pub use service_worker::{
     ServiceWorkerAttempt, ServiceWorkerError, ServiceWorkerGuard, ServiceWorkerRegistration,
     ServiceWorkerRun, SERVICE_WORKER_SHIM_JS, SERVICE_WORKER_WORKER_SHIM_JS,

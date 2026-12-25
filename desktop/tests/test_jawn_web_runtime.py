@@ -20,17 +20,12 @@ from jawnos_desktop import engine  # noqa: E402
 
 class JawnWebRuntimeSeamTests(unittest.TestCase):
     def test_normalize_aliases(self):
-        self.assertEqual(engine.normalize_js_runtime("SM"), "spidermonkey")
-        self.assertEqual(engine.normalize_js_runtime(" own "), "jawnjs")
+        self.assertEqual(engine.normalize_js_runtime("own"), "jawnjs")
         self.assertEqual(engine.normalize_js_runtime(""), "auto")
         self.assertEqual(engine.normalize_js_runtime("off"), "none")
         self.assertEqual(engine.normalize_js_runtime("v8"), "v8")
 
-    def test_auto_selection_prefers_embedded_then_jawnjs_then_none(self):
-        self.assertEqual(
-            engine.js_runtime_status(["none", "spidermonkey"], "auto")["selected"],
-            "spidermonkey",
-        )
+    def test_auto_selection_prefers_jawnjs_then_none(self):
         self.assertEqual(
             engine.js_runtime_status(["none", "jawnjs"], "auto")["selected"],
             "jawnjs",
@@ -110,15 +105,15 @@ class JawnWebDesktopEngineEntryTests(unittest.TestCase):
             host = os.path.join(tmp, "jawn-web")
             with open(host, "w", encoding="utf-8") as fh:
                 fh.write("#!/bin/sh\nprintf '%s\\n' "
-                         "'{\"jsBackends\":[\"none\",\"spidermonkey\"],"
-                         "\"auto\":\"spidermonkey\"}'\n")
+                         "'{\"jsBackends\":[\"none\",\"jawnjs\"],"
+                         "\"auto\":\"jawnjs\"}'\n")
             os.chmod(host, 0o755)
             record = engine.probe_jawn_web(host=host)
             self.assertTrue(record["available"])
             self.assertTrue(record["host"])
             self.assertEqual(record["path"], host)
-            self.assertIn("spidermonkey", record["jsBackends"])
-            self.assertEqual(record["auto"], "spidermonkey")
+            self.assertIn("jawnjs", record["jsBackends"])
+            self.assertEqual(record["auto"], "jawnjs")
 
             missing = engine.probe_jawn_web(host=os.path.join(tmp, "absent"))
             self.assertFalse(missing["available"])

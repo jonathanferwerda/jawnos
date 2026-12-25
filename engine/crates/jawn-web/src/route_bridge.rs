@@ -504,12 +504,12 @@ mod tests {
         assert!(error.message.contains("bad route"));
     }
 
-    #[cfg(feature = "spidermonkey")]
+    #[cfg(feature = "jawnjs")]
     #[test]
-    fn spider_monkey_calls_the_typed_route_host_function() {
-        use crate::SpiderMonkeyRuntime;
+    fn jawnjs_calls_the_typed_route_host_function() {
+        use crate::JawnJsRuntime;
 
-        let mut runtime = SpiderMonkeyRuntime::new().expect("SpiderMonkey runtime");
+        let mut runtime = JawnJsRuntime::new().expect("jawnjs runtime");
         RouteBridge::new(Recording {
             calls: RefCell::new(Vec::new()),
         })
@@ -527,15 +527,17 @@ mod tests {
         assert!(error.message.contains("unknown route"), "{}", error.message);
     }
 
-    #[cfg(feature = "spidermonkey")]
+    #[cfg(feature = "jawnjs")]
     #[test]
-    fn spider_monkey_runtime_constructor_wires_the_route_bridge() {
-        use crate::SpiderMonkeyRuntime;
+    fn jawnjs_route_bridge_constructor_wires_the_route_bridge() {
+        use crate::JawnJsRuntime;
 
-        let mut runtime = SpiderMonkeyRuntime::with_route_bridge(Recording {
+        let mut runtime = JawnJsRuntime::new().expect("jawnjs runtime");
+        RouteBridge::new(Recording {
             calls: RefCell::new(Vec::new()),
         })
-        .expect("SpiderMonkey runtime with route bridge");
+        .install(&mut runtime)
+        .expect("route bridge on jawnjs");
         let result = runtime.eval("jawnos.route('clock.timers').route").unwrap();
         assert_eq!(result, JsValue::String("clock.timers".into()));
     }

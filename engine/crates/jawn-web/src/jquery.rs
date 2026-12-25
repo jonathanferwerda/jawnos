@@ -440,8 +440,8 @@ pub(super) fn install_jquery_bindings(
     Ok(())
 }
 
-/// The native-backed `$`/`jQuery` collection surface. Runs on SpiderMonkey
-/// and `jawnjs`; every DOM read/write goes through a native host function.
+/// The native-backed `$`/`jQuery` collection surface. Runs on `jawnjs`;
+/// every DOM read/write goes through a native host function.
 pub const JQUERY_SHIM_JS: &str = r#"
 (function () {
   var g = globalThis;

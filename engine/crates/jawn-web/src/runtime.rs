@@ -1,7 +1,6 @@
 //! The JavaScript runtime seam for `jawn-web`.
 //!
-//! `jawn-web` embeds a maintained JS engine (V8 or SpiderMonkey) during the
-//! build and replaces it with `jawnjs`, the own Rust runtime, behind this same
+//! `jawn-web` runs page script through the own `jawnjs` runtime behind this same
 //! `JsRuntime` trait. The trait stays small and object-safe so a backend can
 //! live behind a Cargo feature; the default build stays dependency-free and
 //! reports the missing backend through `NullRuntime`.
@@ -205,7 +204,7 @@ impl RuntimeCapabilities {
 /// action dispatch, and `drain_jobs` after each turn so promise jobs settle
 /// before the scene is rebuilt.
 pub trait JsRuntime {
-    /// Backend name for diagnostics (`spidermonkey`, `v8`, `jawnjs`, `none`).
+    /// Backend name for diagnostics (`jawnjs`, `v8`, `none`).
     fn name(&self) -> &str;
 
     /// Backend identity, version and the seam features it implements.
@@ -277,7 +276,7 @@ pub trait JsRuntime {
 
 /// The conformance corpus every backend runs (A4.0). Scripts are
 /// self-contained and return the value a backend should be able to represent
-/// across the seam; the list is compared across SpiderMonkey, V8 and `jawnjs`.
+/// across the seam; the list is compared across `jawnjs` and any future backend.
 pub const CONFORMANCE_SCRIPTS: &[&str] = &[
     "1 + 1",
     "'a' + 'b'",

@@ -54,14 +54,11 @@ like(read_file("$crate/src/runtime.rs"), qr/pub struct NullRuntime/,
 	'and a dependency-free default backend');
 like(read_file("$crate/src/lib.rs"), qr/pub fn run_scripts/,
 	'pages evaluate scripts through the seam');
-like(read_file("$crate/Cargo.toml"), qr/spidermonkey = \[\]/,
-	'the SpiderMonkey backend is an opt-in feature');
-like(read_file("$crate/build.rs"), qr/MOZJS_INCLUDE_DIR/,
-	'the build script locates the system SpiderMonkey');
-like(read_file("$crate/src/spidermonkey.rs"), qr/pub struct SpiderMonkeyRuntime/,
-	'the SpiderMonkey runtime implements the seam');
-like(read_file("$crate/c/spidermonkey_shim.cpp"), qr/jw_js_eval/,
-	'and the C ABI shim bridges evaluation');
+like(read_file("$crate/Cargo.toml"), qr/^jawnjs = \["dep:jawnjs"\]$/m,
+	'the jawnjs backend is an opt-in feature');
+ok(!-e "$crate/build.rs", 'there is no embedded-VM build script any more');
+ok(!-e "$crate/src/spidermonkey.rs", 'no SpiderMonkey runtime module remains');
+ok(!-e "$crate/c/spidermonkey_shim.cpp", 'no SpiderMonkey C shim remains');
 like(read_file("$crate/src/dom.rs"), qr/pub struct Dom/,
 	'the live DOM module is present');
 like(read_file("$crate/src/dom.rs"), qr/pub fn query_selector/,
@@ -1188,21 +1185,8 @@ SKIP: {
 		'the TLS transport test ran');
 }
 
-SKIP: {
-	my $include = $ENV{'MOZJS_INCLUDE_DIR'} || '';
-	my $lib = $ENV{'MOZJS_LIB_DIR'} || '';
-	skip 'MOZJS_INCLUDE_DIR/MOZJS_LIB_DIR unset', 2
-		unless length $cargo && length $include && length $lib;
-
-	my $target = tempdir(CLEANUP => 1);
-	local $ENV{'CARGO_TARGET_DIR'} = $target;
-	local $ENV{'LD_LIBRARY_PATH'} = join(':', $lib, $ENV{'LD_LIBRARY_PATH'} || '');
-	my $out = `'$cargo' test --offline --manifest-path '$manifest' -p jawn-web --features spidermonkey 2>&1`;
-	is($? >> 8, 0, 'cargo test -p jawn-web --features spidermonkey passes')
-		or diag($out);
-	like($out, qr/globals_promises_and_objects_cross_the_seam/,
-		'the SpiderMonkey promise/object test ran');
-}
+like(read_file("$crate/src/bin/jawn_web.rs"), qr/--capabilities/,
+	'the host binary reports the compiled backends');
 
 # Grid layout slice: style tracks and the grid layout path.
 like($doc, qr/A3 grid layout landed 2026-12-23/,
@@ -1504,12 +1488,10 @@ like(read_file("$crate/src/scripts.rs"), qr/WatchdogStop::TurnBudget/,
 	'and the script runner reports watchdog stops and turn skips');
 like(read_file("$crate/src/runtime.rs"), qr/fn set_watchdog/,
 	'the runtime seam carries the watchdog budget hook');
-like(read_file("$crate/c/spidermonkey_shim.cpp"), qr/jw_js_set_time_budget/,
-	'and the SpiderMonkey shim sets the time budget');
-like(read_file("$crate/c/spidermonkey_shim.cpp"), qr/JS_AddInterruptCallback/,
-	'and interrupts an over-running script');
 like(read_file("$crate/src/jawnjs_backend.rs"), qr/fn set_watchdog/,
 	'and the jawnjs adapter forwards the step budget');
+like(read_file("$crate/src/jawnjs_backend.rs"), qr/set_max_time_ms/,
+	'and the wall-clock budget');
 ok(-f "$crate/tests/a4_watchdog.rs", 'the watchdog integration test exists');
 like($doc, qr/A4\.1 script watchdog landed 2026-12-24/,
 	'and the design note records the watchdog slice');

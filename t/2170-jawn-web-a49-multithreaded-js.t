@@ -1,7 +1,7 @@
 # tests-for: docs/compositor-backed-engine.md docs/engine-a-compatibility.md
 # covers:    the A4.9 multithreaded-JavaScript slice decision: first-party
-#            Workers on the own jawnjs runtime after A4.6, and the skipped
-#            SpiderMonkey worker steps.
+#            Workers on the own jawnjs runtime after A4.6, with no embedded
+#            C/C++ VM in the tree.
 
 use strict;
 use warnings;
@@ -17,8 +17,6 @@ my $compat_doc = read_file("$root/docs/engine-a-compatibility.md");
 
 like($engine_doc, qr/^##### A4\.9 — Multithreaded JavaScript for first-party pages \(`jawnjs` only, after A4\.6, 2026-12-25\)/m,
     'the roadmap has the A4.9 multithreaded JS slice');
-like($engine_doc, qr/SpiderMonkey worker steps are skipped/,
-    'A4.9 records that the SpiderMonkey worker steps are skipped');
 like($engine_doc, qr/`jawnjs` only, gated on A4\.6/,
     'A4.9 is jawnjs only and gated on A4.6');
 like($engine_doc, qr/First-party only\.\*\* A worker is admitted only for `PageTrust::FirstParty`/,
@@ -35,13 +33,9 @@ for my $slice (
 ) {
     like($engine_doc, qr/\Q$slice\E/, "the roadmap names $slice");
 }
-like($engine_doc, qr/No\nSpiderMonkey worker step is part of A4\.9/,
-    'A4.9 exit excludes any SpiderMonkey worker step');
 like($engine_doc, qr/A4\.9 is not an A4 v1 exit gate/,
     'A4.9 is not an A4 v1 exit gate');
 
-like($compat_doc, qr/no SpiderMonkey worker work is planned/,
-    'the compatibility matrix says no SpiderMonkey worker work is planned');
 like($compat_doc, qr/First-party\nhouse Workers are A4\.9/,
     'the compatibility matrix points Workers at A4.9');
 like($compat_doc, qr/outside websites never receive `Worker` or shared memory/,

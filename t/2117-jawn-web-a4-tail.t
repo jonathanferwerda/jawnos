@@ -2,7 +2,7 @@
 # covers:    the A4 tail slices that finish the JS runtime integration: A4.5
 #            host-boundary hardening, the A4.6 dependency-free jawnjs runtime
 #            (parser/interpreter/host ABI/promises) and the A4.7 compatibility
-#            harness. The embedded SpiderMonkey/V8 adapter and per-machine
+#            harness. Per-machine runs and per-machine
 #            measurements remain later A4.6/A4.7 steps; this test pins the new
 #            modules, the harness and the docs that record them.
 

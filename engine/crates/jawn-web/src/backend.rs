@@ -1,8 +1,7 @@
 //! JavaScript backend selection and capability reporting for `jawn-web`
 //! (A4.7).
 //!
-//! The engine embeds one maintained runtime behind the `JsRuntime` seam during
-//! the build and keeps the own `jawnjs` runtime on a parallel track. This module
+//! The engine embeds the own `jawnjs` runtime behind the `JsRuntime` seam. This module
 //! is the single place that maps a requested backend name to a constructed
 //! runtime, reports what the host binary was compiled with, and degrades
 //! honestly: an unavailable explicit backend returns a clean
@@ -10,15 +9,14 @@
 //! `none` ([`NullRuntime`]) always exists so an offline build still reports a
 //! deliberate "no JavaScript backend" answer rather than a missing symbol.
 //!
-//! `v8` is a reserved name: it is the measured alternative but is not built, so
-//! requesting it degrades to `none` with a reason (see
-//! `desktop/jawnos_desktop/engine.py` `js_runtime_status` for the same rule on
-//! the Python seam).
+//! `v8` is a reserved name: it is not built, so requesting it degrades to
+//! `none` with a reason (see `desktop/jawnos_desktop/engine.py`
+//! `js_runtime_status` for the same rule on the Python seam).
 
 use crate::runtime::{JsError, JsRuntime, NullRuntime};
 
 /// Every JS backend name the seam knows, in reporting order. `v8` is reserved.
-pub const RUNTIME_BACKENDS: &[&str] = &["spidermonkey", "jawnjs", "v8", "none"];
+pub const RUNTIME_BACKENDS: &[&str] = &["jawnjs", "v8", "none"];
 
 /// Backends actually compiled into this host. `none` is always present because
 /// [`NullRuntime`] is dependency-free. Feature flags decide the rest.
@@ -27,20 +25,14 @@ pub fn available_runtime_names() -> Vec<&'static str> {
     if cfg!(feature = "jawnjs") {
         names.push("jawnjs");
     }
-    if cfg!(feature = "spidermonkey") {
-        names.push("spidermonkey");
-    }
     names
 }
 
-/// The backend `auto` selects: the embedded VM when it is compiled, else the
-/// own `jawnjs` runtime when that feature is on, else the unavailable null
-/// backend. This never constructs a runtime, so it is safe for capability
-/// reporting.
+/// The backend `auto` selects: the own `jawnjs` runtime when that feature is
+/// on, else the unavailable null backend. This never constructs a runtime, so
+/// it is safe for capability reporting.
 pub fn auto_runtime_name() -> &'static str {
-    if cfg!(feature = "spidermonkey") {
-        "spidermonkey"
-    } else if cfg!(feature = "jawnjs") {
+    if cfg!(feature = "jawnjs") {
         "jawnjs"
     } else {
         "none"
@@ -54,7 +46,6 @@ pub fn normalize_runtime_name(name: &str) -> String {
     match n.as_str() {
         "" | "default" | "auto" => "auto".to_string(),
         "null" | "off" | "disabled" => "none".to_string(),
-        "sm" | "spider" | "mozjs" | "spidermonkey" => "spidermonkey".to_string(),
         "jawn" | "own" | "js" | "jawnjs" => "jawnjs".to_string(),
         "v8" | "chromium" => "v8".to_string(),
         other => other.to_string(),
@@ -82,20 +73,11 @@ pub fn select_runtime(requested: Option<&str>) -> Result<Box<dyn JsRuntime>, JsE
                 ))
             }
         }
-        "spidermonkey" => {
-            if cfg!(feature = "spidermonkey") {
-                build_named("spidermonkey")
-            } else {
-                Err(JsError::unavailable(
-                    "spidermonkey backend not compiled; rebuild with --features spidermonkey, or select --runtime jawnjs|none",
-                ))
-            }
-        }
         "v8" => Err(JsError::unavailable(
-            "v8 backend is not built; use spidermonkey, jawnjs or none",
+            "v8 backend is not built; use jawnjs or none",
         )),
         other => Err(JsError::new(format!(
-            "unknown JS runtime {other:?}; expected one of spidermonkey, jawnjs, v8, none, auto"
+            "unknown JS runtime {other:?}; expected one of jawnjs, v8, none, auto"
         ))),
     }
 }
@@ -108,10 +90,6 @@ fn build_named(name: &str) -> Result<Box<dyn JsRuntime>, JsError> {
         #[cfg(feature = "jawnjs")]
         "jawnjs" => Ok(Box::new(
             crate::jawnjs_backend::JawnJsRuntime::new()?,
-        )),
-        #[cfg(feature = "spidermonkey")]
-        "spidermonkey" => Ok(Box::new(
-            crate::spidermonkey::SpiderMonkeyRuntime::new()?,
         )),
         "none" => Ok(Box::new(NullRuntime)),
         _ => Err(JsError::unavailable(name)),
@@ -160,16 +138,16 @@ mod tests {
     fn auto_and_available_report_the_compiled_features() {
         let names = available_runtime_names();
         assert!(names.contains(&"none"));
-        // The default test build has neither embedded VM nor jawnjs unless the
-        // feature is on; auto must always name something selectable.
+        // The default test build has jawnjs only when the feature is on; auto
+        // must always name something selectable.
         let auto = auto_runtime_name();
         assert!(RUNTIME_BACKENDS.contains(&auto));
-        assert!(names.contains(&auto) || auto == "spidermonkey" || auto == "jawnjs");
+        assert!(names.contains(&auto) || auto == "jawnjs");
     }
 
     #[test]
     fn none_and_unknown_degrade_without_panicking() {
-        assert_eq!(normalize_runtime_name(" SM "), "spidermonkey");
+        assert_eq!(normalize_runtime_name(" v8 "), "v8");
         assert_eq!(normalize_runtime_name("jawn"), "jawnjs");
         assert_eq!(normalize_runtime_name(""), "auto");
         assert_eq!(normalize_runtime_name("off"), "none");

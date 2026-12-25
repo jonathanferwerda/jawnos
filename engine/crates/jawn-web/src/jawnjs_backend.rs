@@ -1,8 +1,8 @@
 //! `jawnjs` backend behind the neutral `JsRuntime` seam (A4.6/A4.7).
 //!
 //! This adapter lets the dependency-free own runtime (`engine/crates/jawnjs`)
-//! run the same conformance corpus and host-function ABI as the embedded
-//! SpiderMonkey backend, with no C shim. It is compiled only under the
+//! run the conformance corpus and host-function ABI behind the seam, with no C
+//! shim. It is compiled only under the
 //! `jawnjs` Cargo feature so the default `jawn-web` build stays free of even
 //! the local path dependency. Values and host callbacks cross by conversion;
 //! object handles are runtime-local ids mapped 1:1 across the seam.

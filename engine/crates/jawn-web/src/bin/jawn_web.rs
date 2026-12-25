@@ -12,8 +12,8 @@
 //! until the window closes or `--seconds` runs out. A missing FILE (or `-`)
 //! reads the HTML from stdin.
 //!
-//! Scripts run only when `--runtime` selects a real backend (`jawnjs` or
-//! `spidermonkey`) and `--url` supplies the page origin. The standalone host
+//! Scripts run only when `--runtime` selects `jawnjs` and `--url` supplies the
+//! page origin. The standalone host
 //! defaults to the untrusted web-content policy; `--first-party` opts into the
 //! trusted Manager policy and `--route-bridge` (first-party only) installs the
 //! typed `jawnos.route` bridge through the house Perl transport. The Wayland

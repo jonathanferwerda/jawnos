@@ -18,19 +18,10 @@ native-tls = { version = "0.2", optional = true }
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
 
-[[example]]
-# Runs a real page with the typed route bridge installed on SpiderMonkey.
-name = "route_page"
-path = "examples/route_page.rs"
-required-features = ["spidermonkey"]
-
 [features]
 default = []
 # Present the page in a Wayland toplevel through the jawn-ui host adapter.
 wayland = ["jawn-ui/wayland"]
-# Link the system SpiderMonkey 128 through c/spidermonkey_shim.cpp; build.rs
-# needs MOZJS_INCLUDE_DIR and MOZJS_LIB_DIR (docs/compositor-backed-engine.md).
-spidermonkey = []
 # Build the own dependency-free jawnjs runtime behind the JsRuntime seam.
 jawnjs = ["dep:jawnjs"]
 # Link the system OpenSSL through native-tls for HTTPS and wss:// transports.

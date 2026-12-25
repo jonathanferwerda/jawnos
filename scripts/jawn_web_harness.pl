@@ -4,9 +4,8 @@
 # Prints the A4 exit matrix rows (DOM/forms/events, fetch/XHR/WebSocket,
 # storage/cookies, promises/timers/modules, error containment, hardening and
 # the jawnjs conformance / shim-parse / real-page rows) with an honest status
-# per backend (jawnjs, spidermonkey, none) and per machine. The dependency-free
-# `jawnjs` rows can be executed with --run; the embedded SpiderMonkey/V8 rows
-# report SHIM-NEEDED unless that feature is built, and the engine core itself
+# per backend (jawnjs, none) and per machine. The dependency-free
+# `jawnjs` rows can be executed with `--run`; the engine core itself
 # is covered by t/2105-jawn-web-engine.t.
 #
 #   perl scripts/jawn_web_harness.pl --list [--machine NAME]
@@ -25,56 +24,56 @@ use FindBin qw($Bin);
 my $root = abs_path(File::Spec->catdir($Bin, File::Spec->updir));
 my $manifest = File::Spec->catfile($root, 'engine', 'Cargo.toml');
 
-my @BACKENDS = qw(jawnjs spidermonkey none);
+my @BACKENDS = qw(jawnjs none);
 
 # id, area, how verified, and the status per backend. Status is one of PASS,
 # FAIL, SHIM-NEEDED, UNKNOWN. `--run` refines the jawnjs rows it executes.
 my @rows = (
     { id => 'runtime_seam', area => 'A4.0 JsRuntime seam, capabilities, conformance corpus',
       verify => 'jawnjs conformance + t/2105',
-      status => { jawnjs => 'PASS', spidermonkey => 'SHIM-NEEDED', none => 'PASS' } },
+      status => { jawnjs => 'PASS', none => 'PASS' } },
     { id => 'script_lifecycle', area => 'A4.1 script discovery, defer/async, containment, watchdog',
       verify => 't/2105 script tests',
-      status => { jawnjs => 'SHIM-NEEDED', spidermonkey => 'SHIM-NEEDED', none => 'SHIM-NEEDED' } },
+      status => { jawnjs => 'SHIM-NEEDED', none => 'SHIM-NEEDED' } },
     { id => 'event_loop', area => 'A4.2 timers, rAF, idle/visibility, microtasks',
       verify => 't/2105 timer/pump tests',
-      status => { jawnjs => 'SHIM-NEEDED', spidermonkey => 'SHIM-NEEDED', none => 'SHIM-NEEDED' } },
+      status => { jawnjs => 'SHIM-NEEDED', none => 'SHIM-NEEDED' } },
     { id => 'dom_forms_events', area => 'A4.3 DOM, forms, events and window bindings',
       verify => 't/2105 DOM tests; a47 real-page DOM run',
-      status => { jawnjs => 'SHIM-NEEDED', spidermonkey => 'SHIM-NEEDED', none => 'SHIM-NEEDED' } },
+      status => { jawnjs => 'SHIM-NEEDED', none => 'SHIM-NEEDED' } },
     { id => 'fetch_xhr_websocket', area => 'A4.3 fetch, XHR and WebSocket bindings',
       verify => 't/2105 network shim tests',
-      status => { jawnjs => 'SHIM-NEEDED', spidermonkey => 'SHIM-NEEDED', none => 'SHIM-NEEDED' } },
+      status => { jawnjs => 'SHIM-NEEDED', none => 'SHIM-NEEDED' } },
     { id => 'storage_cookies', area => 'A4.4 cookie/storage policy and quotas',
       verify => 't/2105 policy tests',
-      status => { jawnjs => 'SHIM-NEEDED', spidermonkey => 'SHIM-NEEDED', none => 'SHIM-NEEDED' } },
+      status => { jawnjs => 'SHIM-NEEDED', none => 'SHIM-NEEDED' } },
     { id => 'promises_timers_modules', area => 'A4.2 microtasks, timers and modules',
       verify => 'jawnjs conformance + t/2105 timer tests',
-      status => { jawnjs => 'SHIM-NEEDED', spidermonkey => 'SHIM-NEEDED', none => 'SHIM-NEEDED' } },
+      status => { jawnjs => 'SHIM-NEEDED', none => 'SHIM-NEEDED' } },
     { id => 'error_containment', area => 'A4.1/A4.2/A4.5 script failure containment',
       verify => 't/2105 + a4_containment + a47 real-page untrusted failure',
-      status => { jawnjs => 'UNKNOWN', spidermonkey => 'SHIM-NEEDED', none => 'SHIM-NEEDED' } },
+      status => { jawnjs => 'UNKNOWN', none => 'SHIM-NEEDED' } },
     { id => 'house_policy', area => 'A4.4 first-party vs untrusted capability policy',
       verify => 't/2105 policy + a47 real-page bridge refusal',
-      status => { jawnjs => 'PASS', spidermonkey => 'SHIM-NEEDED', none => 'SHIM-NEEDED' } },
+      status => { jawnjs => 'PASS', none => 'SHIM-NEEDED' } },
     { id => 'hardening', area => 'A4.5 host boundary, integrity, re-entrancy, fuzz/soak',
       verify => 'jawn-web hardening unit + tests/a4_hardening.rs',
-      status => { jawnjs => 'PASS', spidermonkey => 'PASS', none => 'PASS' } },
+      status => { jawnjs => 'PASS', none => 'PASS' } },
     { id => 'jawnjs_runtime', area => 'A4.6 jawnjs parser/interpreter/host ABI/promises',
       verify => 'cargo test -p jawnjs',
-      status => { jawnjs => 'UNKNOWN', spidermonkey => 'SHIM-NEEDED', none => 'SHIM-NEEDED' } },
+      status => { jawnjs => 'UNKNOWN', none => 'SHIM-NEEDED' } },
     { id => 'shim_parse', area => 'A4.6 every house shim script parses on jawnjs',
       verify => 'cargo test -p jawn-web --features jawnjs --test a47_jawnjs_wiring',
-      status => { jawnjs => 'UNKNOWN', spidermonkey => 'SHIM-NEEDED', none => 'SHIM-NEEDED' } },
+      status => { jawnjs => 'UNKNOWN', none => 'SHIM-NEEDED' } },
     { id => 'real_page_check', area => 'A4.7 first-party vs untrusted real page + measurement',
       verify => 'cargo test -p jawn-web --features jawnjs --test a47_real_page',
-      status => { jawnjs => 'UNKNOWN', spidermonkey => 'SHIM-NEEDED', none => 'SHIM-NEEDED' } },
+      status => { jawnjs => 'UNKNOWN', none => 'SHIM-NEEDED' } },
     { id => 'backend_wiring', area => 'A4.7 backend selection + engine.py seam',
       verify => 't/2118 + tests/a47_jawnjs_wiring',
-      status => { jawnjs => 'PASS', spidermonkey => 'SHIM-NEEDED', none => 'PASS' } },
+      status => { jawnjs => 'PASS', none => 'PASS' } },
     { id => 'jquery_native', area => 'A4.8 native jQuery-compatible core (selection, traversal, DOM, events)',
       verify => 'cargo test -p jawn-web --features jawnjs --test a48_native_jquery',
-      status => { jawnjs => 'UNKNOWN', spidermonkey => 'SHIM-NEEDED', none => 'SHIM-NEEDED' } },
+      status => { jawnjs => 'UNKNOWN', none => 'SHIM-NEEDED' } },
 );
 
 sub machine_label {
@@ -218,7 +217,7 @@ sub print_list {
     my @failed = $run && !$run->{skipped} ? @{ $run->{failed} } : ();
     print "jawn-web A4 compatibility harness\n";
     print "machine: $machine\n";
-    print "backends: @BACKENDS (spidermonkey/v8 report SHIM-NEEDED until built)\n\n";
+    print "backends: @BACKENDS\n\n";
     my $width = length('ROW');
     for my $row (@rows) {
         $width = length($row->{id}) if length($row->{id}) > $width;

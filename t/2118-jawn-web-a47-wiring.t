@@ -4,7 +4,7 @@
 #            the host binary --runtime/--capabilities flags, the engine.py
 #            degradation seam (js_runtime_status/jawn_web_capabilities, tested
 #            by desktop/tests/test_jawn_web_runtime.py), and the docs that
-#            record the slice. The embedded SpiderMonkey/V8 real-page and
+#            record the slice. The real-page and
 #            per-machine measurements remain later A4.7/A4.5 work; this pins
 #            the selection, adapter and degradation contract.
 
@@ -87,8 +87,9 @@ like($wtest, qr/jawnjs_runs_the_conformance_corpus_through_the_seam/,
 
 # --- the engine.py degradation seam ----------------------------------------
 my $py = read_file($engine_py);
-like($py, qr/JS_RUNTIME_BACKENDS = \("spidermonkey", "jawnjs", "v8", "none"\)/,
-    'engine.py names the JS backend seam');
+like($py, qr/JS_RUNTIME_BACKENDS = \("jawnjs", "v8", "none"\)/,
+    'engine.py names the JS backend seam (jawnjs, v8, none)');
+unlike($py, qr/spidermonkey/i, 'and has no SpiderMonkey backend or alias');
 like($py, qr/def normalize_js_runtime/, 'engine.py normalizes JS runtime names');
 like($py, qr/def js_runtime_status/, 'engine.py applies degradation status');
 like($py, qr/def jawn_web_capabilities/, 'engine.py parses the host capability record');

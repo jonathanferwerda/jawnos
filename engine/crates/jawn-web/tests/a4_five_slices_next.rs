@@ -109,7 +109,7 @@ fn script_failure_formats_its_location_and_reaches_the_console() {
         }
         fn eval(&mut self, source: &str) -> Result<JsValue, JsError> {
             if source.contains("boom()") {
-                // A typical jawnjs/SpiderMonkey parse error with a line.
+                // A typical jawnjs parse error with a line.
                 return Err(JsError::new("lex error on line 9: unterminated string"));
             }
             Ok(JsValue::Undefined)

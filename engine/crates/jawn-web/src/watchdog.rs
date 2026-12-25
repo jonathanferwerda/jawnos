@@ -18,7 +18,7 @@ pub struct WatchdogBudget {
     /// Instruction/step cap for backends with an interpreter counter (`jawnjs`).
     pub max_steps: Option<u64>,
     /// Wall-clock cap in milliseconds for backends that can interrupt a running
-    /// script (SpiderMonkey installs a `JS_AddInterruptCallback` watchdog).
+    /// script.
     pub max_time_ms: Option<u64>,
 }
 

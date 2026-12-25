@@ -183,7 +183,7 @@ def available(name):
 # desktop engine entry: `jawn-web` is an ENGINES choice (off by default,
 # offered only when the staged host answers), while its JS backend stays a
 # capability record that degrades honestly.
-JS_RUNTIME_BACKENDS = ("spidermonkey", "jawnjs", "v8", "none")
+JS_RUNTIME_BACKENDS = ("jawnjs", "v8", "none")
 JS_RUNTIME_AUTO = "auto"
 
 
@@ -194,8 +194,6 @@ def normalize_js_runtime(name):
         return JS_RUNTIME_AUTO
     if n in ("null", "off", "disabled"):
         return "none"
-    if n in ("sm", "spider", "mozjs", "spidermonkey"):
-        return "spidermonkey"
     if n in ("jawn", "own", "js", "jawnjs"):
         return "jawnjs"
     if n in ("v8", "chromium"):
@@ -233,7 +231,7 @@ def js_runtime_status(compiled, requested="auto"):
     available = set(compiled or ["none"])
     name = normalize_js_runtime(requested)
     if name == JS_RUNTIME_AUTO:
-        for preferred in ("spidermonkey", "jawnjs"):
+        for preferred in ("jawnjs",):
             if preferred in available:
                 return {"requested": requested, "selected": preferred,
                         "available": True, "degraded": False, "reason": ""}
@@ -243,7 +241,7 @@ def js_runtime_status(compiled, requested="auto"):
     if name == "v8":
         return {"requested": requested, "selected": "none", "available": False,
                 "degraded": True,
-                "reason": "v8 backend is not built; use spidermonkey, jawnjs or none"}
+                "reason": "v8 backend is not built; use jawnjs or none"}
     if name == "none":
         return {"requested": requested, "selected": "none", "available": True,
                 "degraded": False, "reason": ""}

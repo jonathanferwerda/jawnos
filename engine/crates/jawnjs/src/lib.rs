@@ -1,7 +1,7 @@
 //! `jawnjs` — JawnOS's own dependency-free JavaScript runtime (A4.6).
 //!
-//! Parallel long-term track behind the same `JsRuntime` seam as the embedded
-//! SpiderMonkey/V8 backends. It is not on the v1 critical path and is not wired
+//! Parallel long-term track behind the same `JsRuntime` seam as the host
+//! engine. It is not on the v1 critical path and is not wired
 //! into the default `jawn-web` build yet; the A4.7 adapter implements
 //! `jawn_web::JsRuntime` for [`runtime::Runtime`] once conformance, security,
 //! footprint and idle measurements clear the gate.

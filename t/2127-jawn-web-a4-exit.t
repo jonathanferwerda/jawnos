@@ -1,6 +1,6 @@
 # tests-for: engine/crates/jawn-web/tests/a47_real_page.rs engine/crates/jawn-web/examples/measure_page.rs scripts/jawn_web_harness.pl scripts/jawn_web_measure.pl docs/compositor-backed-engine.md docs/engine-a-compatibility.md
 # covers:    the A4.7/A4.5 exit checks: the compatibility harness with a status
-#            per backend (jawnjs/spidermonkey/none) and machine plus --run;
+#            per backend (jawnjs/none) and machine plus --run;
 #            the real first-party vs untrusted page check on jawnjs (DOM write,
 #            trusted route bridge, idle contract, default-deny refusal and
 #            contained script failure); the per-machine measurement example and
@@ -67,7 +67,6 @@ for my $needle (
     'jawnjs_runtime',
     '--machine',
     'a47_real_page',
-    'spidermonkey',
 ) {
     like($hs, qr/\Q$needle\E/, "the harness covers $needle");
 }
@@ -76,7 +75,7 @@ is(system($^X, '-c', $harness) >> 8, 0, 'the harness compiles');
 my $list = `$^X "$harness" --list --machine dev-box 2>&1`;
 is($? >> 8, 0, 'harness --list exits 0');
 like($list, qr/machine: dev-box/, '--list prints the machine label');
-like($list, qr/dom_forms_events.*SHIM-NEEDED.*SHIM-NEEDED.*SHIM-NEEDED/,
+like($list, qr/dom_forms_events.*SHIM-NEEDED.*SHIM-NEEDED/,
     '--list shows a status per backend for a matrix row');
 like($list, qr/real_page_check/, '--list prints the real-page row');
 
@@ -84,7 +83,7 @@ my $json = `$^X "$harness" --json --machine dev-box 2>&1`;
 is($? >> 8, 0, 'harness --json exits 0');
 like($json, qr/"harness":"jawn-web-a4"/, '--json prints the machine form');
 like($json, qr/"machine":"dev-box"/, '--json carries the machine label');
-like($json, qr/"backends":\["jawnjs","spidermonkey","none"\]/,
+like($json, qr/"backends":\["jawnjs","none"\]/,
     '--json names the backends');
 like($json, qr/"id":"real_page_check".*"jawnjs":/s,
     '--json carries a status per backend');

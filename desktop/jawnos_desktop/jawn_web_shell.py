@@ -771,7 +771,7 @@ def main(argv=None):
         description="JawnOS in the own jawn-web engine view")
     parser.add_argument("--url", help="override the Manager page URL")
     parser.add_argument("--runtime",
-                        help="jawn-web JS backend (auto, spidermonkey, jawnjs, none)")
+                        help="jawn-web JS backend (auto, jawnjs, none)")
     parser.add_argument("--width", type=int, default=DEFAULT_WIDTH)
     parser.add_argument("--height", type=int, default=DEFAULT_HEIGHT)
     parser.add_argument("--title", default="JawnOS")

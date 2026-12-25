@@ -38,10 +38,8 @@ like(read_file("$crate/src/route_bridge.rs"), qr/pub const ROUTE_SHIM_JS/,
 	'with a JS shim for jawnos.route');
 like(read_file("$crate/src/route_bridge.rs"), qr/globalThis\.jawnos\.route = route/,
 	'that exposes jawnos.route on the global');
-like(read_file("$crate/src/spidermonkey.rs"), qr/pub fn with_route_bridge/,
-	'SpiderMonkeyRuntime can be created with the route bridge');
-like(read_file("$crate/src/spidermonkey.rs"), qr/pub fn with_default_route_bridge/,
-	'or wired to the Manager line bridge by default');
+like(read_file("$crate/src/route_bridge.rs"), qr/pub fn install/,
+	'the route bridge installs on any JsRuntime backend');
 like(read_file("$crate/src/lib.rs"), qr/pub fn run_scripts_with_routes/,
 	'Page can install storage and routes before its scripts');
 like(read_file("$crate/src/lib.rs"), qr/pub fn run_scripts_for_url_with_dom/,
@@ -50,11 +48,8 @@ like(read_file("$crate/src/dom_bindings.rs"), qr/pub const DOM_SHIM_JS/,
 	'the DOM shim builds document/window over host functions');
 like(read_file("$crate/src/dom_bindings.rs"), qr/globalThis\.document = document/,
 	'and binds document on the global');
-my $example = "$crate/examples/route_page.rs";
-like(read_file($example), qr/with_default_route_bridge/,
-	'the route_page example wires the default route bridge');
-like(read_file($example), qr/run_scripts_for_url/,
-	'and runs the page scripts for its URL');
+ok(!-e "$crate/examples/route_page.rs",
+	'the SpiderMonkey route_page example is gone');
 like(read_file("$crate/src/route_bridge.rs"), qr/pub struct LineRouteTransport/,
 	'with a line transport for the Manager bridge');
 
@@ -119,30 +114,6 @@ SKIP: {
 		'the route catalogue test ran');
 	like($test, qr/route_bridge::tests::installing_registers_the_host_function_on_the_runtime/,
 		'the host function registration test ran');
-}
-
-my $include = $ENV{'MOZJS_INCLUDE_DIR'} || '';
-my $lib = $ENV{'MOZJS_LIB_DIR'} || '';
-SKIP: {
-	skip 'MOZJS_INCLUDE_DIR/MOZJS_LIB_DIR unset', 7
-		unless length $cargo && length $include && length $lib;
-
-	my $manifest = "$root/engine/Cargo.toml";
-	my $target = tempdir(CLEANUP => 1);
-	local $ENV{'CARGO_TARGET_DIR'} = $target;
-	local $ENV{'LD_LIBRARY_PATH'} = join(':', $lib, $ENV{'LD_LIBRARY_PATH'} || '');
-	my $test = `'$cargo' test --offline --manifest-path '$manifest' -p jawn-web --features spidermonkey 2>&1`;
-	is($? >> 8, 0, 'cargo test -p jawn-web --features spidermonkey passes') or diag($test);
-	like($test, qr/route_bridge::tests::spider_monkey_calls_the_typed_route_host_function/,
-		'SpiderMonkey calls jawnos_route through the route bridge');
-	like($test, qr/route_bridge::tests::spider_monkey_runtime_constructor_wires_the_route_bridge/,
-		'and jawnos.route is installed by SpiderMonkeyRuntime::with_route_bridge');
-	like($test, qr/dom_bindings::tests::spider_monkey_renders_route_data_into_the_page/,
-		'page script renders route data into the DOM');
-	my $run = `'$cargo' run --offline --manifest-path '$manifest' -p jawn-web --features spidermonkey --example route_page -- --resolve 2>/dev/null`;
-	is($? >> 8, 0, 'the route_page example runs with --resolve') or diag($run);
-	like($run, qr/clock\.timers/, 'and calls the typed route from page script');
-	like($run, qr{/manager/clock/state}, 'via the resolved Manager route');
 }
 
 done_testing();

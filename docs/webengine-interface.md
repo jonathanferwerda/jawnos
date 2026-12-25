@@ -183,13 +183,13 @@ corrected by each shell's page probe), the resurrected GTK shell behind the same
 selector, and the Qt sidecar for calls on no-RTC builds. This page remains the yardstick
 for the next candidate.
 
-**jawn-web JS backend seam (2026-12-24):** the own `jawn-web` engine's JavaScript
+**jawn-web JS backend seam (2026-12-24; SpiderMonkey removed 2026-12-25):** the own `jawn-web` engine's JavaScript
 runtime is a capability record separate from the desktop engine entry. The staged
 `jawn-web --capabilities` host reports its compiled
-`spidermonkey`/`jawnjs`/`none` backends (`v8` is reserved and degrades to
+`jawnjs`/`none` backends (`v8` is reserved and degrades to
 `none`); `desktop/jawnos_desktop/engine.py` `jawn_web_capabilities` parses that
 record and `js_runtime_status` applies the §4 honest-degradation rule (auto
-prefers the embedded VM, then `jawnjs`, then `none`; an unavailable explicit
+prefers `jawnjs`, then `none`; an unavailable explicit
 backend reports why and selects `none`). Pure tests:
 `desktop/tests/test_jawn_web_runtime.py`; Rust adapter/selection tests:
 `t/2118-jawn-web-a47-wiring.t`.
