@@ -83,8 +83,8 @@ The visible product, using today's run API.
   right-click (or long-press) menu on Roadmap cards, Graph nodes/slices, Audit rows and drawer
   slices offers **Send to Agent** (start the slice thread now) and **Prompt to Agent** (stage the
   deterministic prompt in a fresh Agent conversation; Enter sends it through the cacheable coding
-  chat run); the same two actions sit in the drawer, and a threaded slice shows **View Agent**
-  instead in both the drawer and the menu.
+  chat run and links the slice to that conversation); the same two actions sit in the drawer, and
+  a threaded slice shows **View Agent** instead in both the drawer and the menu.
 - `[x]` `templates/apps/ide_agent.html.ep`: conversation rail + inline chat.
 - `[x]` `public/js/manager/ide_agent.js`: list, select, hydrate, reattach,
   mode toggle; reuse the `codingChat*` renderers.

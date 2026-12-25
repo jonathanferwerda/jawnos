@@ -369,6 +369,18 @@ like($js, qr/\$\(document\)\.on\('keydown', function \(e\) \{/, 'the claim menu 
 like($ide, qr/\.ide_claim_menu\b/, 'the Claims mode styles the context menu on body');
 like($js, qr/ideClaimThreadOpen\(r\.conversation, r\.host \|\| 'local'\)/, 'Send to Agent opens the started slice thread in Agent mode');
 unlike($js, qr/function ideClaimPromptToAgent[\s\S]{0,1800}ai_chat_raw/, 'Prompt to Agent makes no model call');
+like($js, qr/function ideAgentClaimJobSet\b/, 'Prompt to Agent remembers the slice for the conversation');
+like($js, qr/function ideAgentClaimJobLink\b/, 'the first send links that conversation back to the slice');
+like($js, qr{/manager/intelligence/claims/link}, 'the link uses the claims link route');
+like($js, qr/ideAgentClaimJobLink\(conversation, host, task\);/, 'a successful heal send triggers the slice link');
+like($js, qr/ideAgentClaimJobSet\(name, id\);/, 'the staged Prompt-to-Agent conversation records its job id');
+like($js, qr/sessionStorage\.setItem\(ide_agent_claim_jobs_key/, 'the job mapping survives a reload');
+like(source('lib/JawnOS/Routes/manager_intelligence.pm'), qr{/manager/intelligence/claims/link}, 'the claims link route is registered');
+like(source('lib/JawnOS/Controller/manager_intelligence.pm'), qr/sub action_92028\b/, 'the claims link action exists');
+like(source('lib/JawnOS/Controller/manager_intelligence.pm'), qr/intelligence_claim_thread_link/, 'the link action uses the domain link');
+like(source('lib/JawnOS/Domain/Loader.pm'), qr/intelligence_claim_thread_link/, 'the link sub is in the domain map');
+like(source('lib/JawnOS/Domain/Intelligence.pm'), qr/sub intelligence_claim_thread_link\b/, 'the domain link exists');
+like(source('perl/help/topics_apps.pl'), qr/links the slice to that conversation|linked to that conversation|slice is linked/, 'the help topic says Prompt to Agent links the slice on send');
 like($js, qr/host: host/, 'send carries the host');
 like($js, qr/ideAgentHostsShow/, 'the rail fills the machine picker from the roster');
 like($js, qr/change\.ide_agent.*ide_agent_host_pick/, 'changing the picker keeps the chosen host');

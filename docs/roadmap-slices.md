@@ -253,7 +253,11 @@ executed. "Break further" is the same button on any child node.
   thread**). **Prompt to Agent** builds the prompt with no model call, opens a
   fresh `ide_agent_<ms>` conversation in Agent mode and stages the text in its
   input as a draft, so pressing Enter sends it through the normal coding chat
-  path (`POST /manager/coding/heal`). When **Make prompt** is open, both use the
+  path (`POST /manager/coding/heal`). On that send the IDE links the slice to
+  the new conversation through `POST /manager/intelligence/claims/link` (action
+  `92028`, `intelligence_claim_thread_link`), which records the thread and host,
+  stores the prompt and moves the slice to `planning` without queueing another
+  run. When **Make prompt** is open, both use the
   edited textarea. Once a slice has a thread, **View Agent** replaces **Send to
   Agent** and **Prompt to Agent** in both the drawer and the card/slice menu
   (the job rows carry `data-thread` and `data-host`). Both entry points reuse the

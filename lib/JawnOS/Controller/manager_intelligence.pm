@@ -478,6 +478,38 @@ sub action_92023 {
 	}, status => 400);
 }
 
+# POST /manager/intelligence/claims/link
+#
+# Link a Prompt-to-Agent conversation to its slice after the person pressed
+# Enter. The coding chat already queued the run; this only records the thread
+# and host, stores the prompt and moves the slice to planning, then nudges the
+# board so View Agent replaces Send/Prompt.
+sub action_92028 {
+	my $c = shift;
+	my $id = _claims_team_trim($c->param('id'));
+	my $conversation = _claims_team_trim($c->param('conversation'));
+	my $host = _claims_team_trim($c->param('host'));
+	my $prompt = $c->param('prompt');
+	my %opts = (conversation => $conversation);
+	$opts{'host'} = $host if length $host;
+	$opts{'prompt'} = $prompt if defined $prompt && length $prompt;
+	my $ans = eval { &subs::intelligence_claim_thread_link($id, %opts) }
+		|| { ok => 0, error => 'The slice thread could not be linked.' };
+	if ($ans->{'ok'}) {
+		eval { &Websocket::send('server', { agent_claims => 'changed' }) };
+	}
+	$c->render(json => {
+		ok => ($ans->{'ok'} ? 1 : 0),
+		id => ($ans->{'id'} // $id),
+		conversation => ($ans->{'conversation'} // ''),
+		host => ($ans->{'host'} // 'local'),
+		linked => ($ans->{'linked'} ? 1 : 0),
+		existing => ($ans->{'existing'} ? 1 : 0),
+		($ans->{'warning'} ? (warning => $ans->{'warning'}) : ()),
+		($ans->{'error'} ? (error => $ans->{'error'}) : ()),
+	}, status => ($ans->{'ok'} ? 200 : 400));
+}
+
 # The shared claims board common dir for the Teams drag/drop routes, resolved
 # the same way the claim board reads it.
 sub _claims_team_common {

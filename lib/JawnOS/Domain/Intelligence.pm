@@ -1740,6 +1740,61 @@ sub intelligence_claim_thread_start {
 	};
 }
 
+# Link a coding conversation started from Prompt to Agent to its slice once the
+# person sends it. Unlike intelligence_claim_thread_start this queues no run -
+# the coding chat already did - so it only records the thread and host, stores
+# the prompt and moves an unfinished slice to planning. An existing different
+# thread is left alone and returned, so a concurrent Send wins.
+sub intelligence_claim_thread_link {
+	my ($id, %opts) = @_;
+	$id = '' unless defined $id && !ref $id;
+	$id =~ s/^\s+|\s+$//g;
+	return { ok => 0, error => 'job id is required' } unless $id =~ /^\d{1,12}$/;
+	my $conversation = defined $opts{'conversation'} && !ref $opts{'conversation'} ? "$opts{'conversation'}" : '';
+	$conversation =~ s/[^A-Za-z0-9_-]//g;
+	return { ok => 0, id => $id, error => 'a conversation name is required' } unless length $conversation;
+	my $repo = ref $opts{'repo'} eq 'HASH' ? $opts{'repo'} : $_claim_repo->();
+	return { ok => 0, id => $id, error => 'The job board is not in a git checkout.' } unless $repo;
+	my $detail = ref $opts{'detail'} eq 'HASH' ? $opts{'detail'} : &intelligence_claim_job($id);
+	return { ok => 0, id => $id, error => ($detail->{'error'} // 'could not read the job') }
+		unless ref $detail eq 'HASH' && $detail->{'ok'};
+	my $job = (ref $detail->{'job'} eq 'HASH') ? $detail->{'job'} : {};
+	my $existing = $job->{'thread'} // '';
+	if (length $existing && $existing ne $conversation) {
+		return { ok => 1, id => $id, conversation => $existing,
+			host => ($job->{'host'} // 'local'), existing => 1, linked => 0 };
+	}
+	my $host = defined $opts{'host'} && !ref $opts{'host'} ? "$opts{'host'}" : '';
+	$host =~ s/^\s+|\s+$//g;
+	$host = 'local' unless length $host;
+	my $prompt = defined $opts{'prompt'} && !ref $opts{'prompt'} ? "$opts{'prompt'}" : '';
+	$prompt =~ s/^\s+|\s+$//g;
+	$prompt = substr($prompt, 0, 16000);
+	my $agent = (defined $opts{'agent'} && !ref $opts{'agent'} && length $opts{'agent'}) ? "$opts{'agent'}" : 'prompt-to-agent';
+	my @warnings;
+	my ($lrc, $lout, $lerr) = $_job_exec->($repo, 'link', '--id', $id, '--thread', $conversation, '--host', $host, '--json');
+	my $lans = eval { decode_json($lout) };
+	if ($lrc != 0 || ref $lans ne 'HASH' || !$lans->{'ok'}) {
+		$lerr =~ s/\s+$// if defined $lerr;
+		return { ok => 0, id => $id, error => 'could not link the job: ' . (length($lerr // '') ? $lerr : (length($lout // '') ? $lout : "exit $lrc")) };
+	}
+	if (length $prompt) {
+		my (undef, $uout, $uerr) = $_job_exec->($repo, 'update', '--id', $id, '--prompt', $prompt, '--json');
+		my $uans = eval { decode_json($uout) };
+		push @warnings, 'could not store the prompt' if ref $uans ne 'HASH' || !$uans->{'ok'};
+	}
+	my $status = lc($job->{'status'} // 'open');
+	if ($status ne 'done') {
+		my ($src, $sout, $serr) = $_job_exec->($repo, 'status', '--id', $id, '--status', 'planning', '--agent', $agent, '--json');
+		my $sans = eval { decode_json($sout) };
+		push @warnings, 'could not move the job to planning' if $src != 0 || ref $sans ne 'HASH' || !$sans->{'ok'};
+	}
+	return {
+		ok => 1, id => $id, conversation => $conversation, host => $host, linked => 1,
+		(@warnings ? (warning => join('; ', @warnings)) : ()),
+	};
+}
+
 # List the ready and blocked direct children of a roadmap job, with the
 # reviewable prompt for every ready slice.
 sub intelligence_claim_ready_slices {

@@ -1058,6 +1058,64 @@ function ideAgentPendingDraftClear() {
 	try { sessionStorage.removeItem(ide_agent_pending_draft_key); } catch (e) {}
 }
 
+// A Prompt-to-Agent conversation remembers its slice until the first send
+// succeeds. The send runs through the ordinary coding chat, so this one
+// mapping lets the IDE link the slice afterward (POST /claims/link) and have
+// View Agent replace Send/Prompt. sessionStorage keeps it across a reload.
+var ide_agent_claim_jobs_key = 'ide_agent_claim_jobs';
+
+function ideAgentClaimJobsRead() {
+	try {
+		var map = JSON.parse(sessionStorage.getItem(ide_agent_claim_jobs_key) || '{}');
+		return (map && typeof map === 'object') ? map : {};
+	} catch (e) { return {}; }
+}
+
+function ideAgentClaimJobsWrite(map) {
+	try { sessionStorage.setItem(ide_agent_claim_jobs_key, JSON.stringify(map || {})); } catch (e) {}
+}
+
+function ideAgentClaimJobSet(conversation, id) {
+	conversation = String(conversation || '');
+	id = String(id || '');
+	if (!conversation || !id) { return; }
+	var map = ideAgentClaimJobsRead();
+	map[conversation] = id;
+	ideAgentClaimJobsWrite(map);
+}
+
+function ideAgentClaimJobGet(conversation) {
+	var map = ideAgentClaimJobsRead();
+	return String(map[String(conversation || '')] || '');
+}
+
+function ideAgentClaimJobClear(conversation) {
+	var map = ideAgentClaimJobsRead();
+	var key = String(conversation || '');
+	if (!Object.prototype.hasOwnProperty.call(map, key)) { return; }
+	delete map[key];
+	ideAgentClaimJobsWrite(map);
+}
+
+function ideAgentClaimJobLink(conversation, host, task) {
+	conversation = String(conversation || '');
+	if (!conversation) { return; }
+	var job = ideAgentClaimJobGet(conversation);
+	if (!job) { return; }
+	$.ajax({
+		url: '/manager/intelligence/claims/link',
+		type: 'POST',
+		dataType: 'json',
+		data: { id: job, conversation: conversation, host: host || 'local', prompt: task || '' },
+		success: function (r) {
+			if (!r || !r.ok) { return; }
+			ideAgentClaimJobClear(conversation);
+			if (typeof ideClaimsNudge === 'function') { ideClaimsNudge(); }
+		},
+		error: function () {}
+	});
+}
+
 function ideAgentPendingDraftApply(panel) {
 	if (!panel || !panel.length) { return false; }
 	var raw = '';
@@ -1367,6 +1425,7 @@ function ideAgentHealAttempt(panel, conversation, host, task, attempt) {
 				codingChatRunning(p);
 				return;
 			}
+			ideAgentClaimJobLink(conversation, host, task);
 			if (r.run) {
 				p.data('coding_run', r.run);
 				codingChatPoll('ide_agent', r.run);
@@ -2755,6 +2814,7 @@ function ideClaimPromptToAgentStage(id, prompt, win, done) {
 	var host = $('#ide .ide_agent_host_pick').val() || 'local';
 	var name = 'ide_agent_' + Date.now();
 	ideClaimConfigCopy(name, host, function () {
+		ideAgentClaimJobSet(name, id);
 		ideAgentPendingDraftPut(name, host, prompt || '');
 		ideAgentRegister(name, host);
 		ideAgentRemember({ name: name, host: host });

@@ -25,7 +25,7 @@ subs::preload(qw(
 	intelligence_claim_job intelligence_claim_doc_section intelligence_claim_slices_validate
 	intelligence_claim_slices_parse intelligence_claim_decompose_prompt
 	intelligence_claim_job_decompose intelligence_claim_slices_post
-	intelligence_claim_prompt intelligence_claim_thread_start
+	intelligence_claim_prompt intelligence_claim_thread_start intelligence_claim_thread_link
 	intelligence_claim_slice_gate intelligence_claim_ready_slices intelligence_claim_ready_start
 ));
 
@@ -505,6 +505,35 @@ is($existing->{existing}, 1, 'the answer marks it existing');
 is($existing->{queued}, 0, 'an existing thread queues nothing');
 is($existing->{conversation}, 'slice-' . $th_id, 'the existing conversation is named');
 is(scalar(@enq), 1, 'no second run was queued');
+
+# ---- linking a Prompt-to-Agent conversation to its slice on send -----------
+($code, $out) = job_cmd('post', '--json', '--agent', 'prompt-test',
+	'--title', 'prompt linked slice', '--task', 'roadmap-prompt-link', '--body', 'link goal');
+my $lk_id = $JSON->decode($out)->{job}{id};
+my $lk_detail = { ok => 1, id => $lk_id, ancestors => [], job => {
+	id => $lk_id, title => 'prompt linked slice', status => 'open', body => 'link goal', children => [],
+} };
+my $lk = &subs::intelligence_claim_thread_link($lk_id, repo => $repo_ref, detail => $lk_detail,
+	conversation => 'ide_agent_123', host => 'local', prompt => 'prompt from plugin');
+is($lk->{ok}, 1, 'thread link succeeds');
+is($lk->{linked}, 1, 'thread link marks the job linked');
+is($lk->{conversation}, 'ide_agent_123', 'the linked conversation is returned');
+my $lk_after = job_by_id($lk_id);
+is($lk_after->{thread}, 'ide_agent_123', 'the job records the Prompt-to-Agent conversation');
+is($lk_after->{host}, 'local', 'the job records the host');
+is($lk_after->{status}, 'planning', 'the linked job moves to planning');
+is($lk_after->{prompt}, 'prompt from plugin', 'the linked job stores the prompt');
+my $lk_other = &subs::intelligence_claim_thread_link($lk_id, repo => $repo_ref,
+	detail => { ok => 1, id => $lk_id, ancestors => [], job => {
+		id => $lk_id, thread => 'ide_agent_123', host => 'local', status => 'planning',
+	} }, conversation => 'ide_agent_999', host => 'local');
+is($lk_other->{ok}, 1, 'a link to another conversation returns the existing thread');
+is($lk_other->{existing}, 1, 'the existing thread is flagged');
+is($lk_other->{linked}, 0, 'the different conversation is not linked');
+is($lk_other->{conversation}, 'ide_agent_123', 'the existing conversation is returned');
+is(job_by_id($lk_id)->{thread}, 'ide_agent_123', 'the existing thread is kept');
+is(&subs::intelligence_claim_thread_link('', conversation => 'x')->{ok}, 0, 'thread link refuses a missing id');
+is(&subs::intelligence_claim_thread_link($lk_id, repo => $repo_ref, conversation => '')->{ok}, 0, 'thread link refuses a missing conversation');
 
 ($code, $out) = job_cmd('post', '--json', '--agent', 'thread-test',
 	'--title', 'no model slice', '--task', 'roadmap-no-model', '--body', 'x');

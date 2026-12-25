@@ -244,8 +244,10 @@ are the shared playbook for what agents should build, fix, verify or watch for.
   per slice; an existing thread is opened instead of queueing another run. Right-clicking (or
   long-pressing) a Roadmap card, Graph slice or drawer slice offers the same **Send to Agent**,
   and **Prompt to Agent** builds the prompt without a model call and stages it in a fresh Agent
-  conversation for Enter to send through the normal cacheable coding chat path; both also sit in
-  the drawer action row. When the slice already has a thread, **View Agent** replaces them in the
+  conversation for Enter to send through the normal cacheable coding chat path; that send then calls
+  `POST /manager/intelligence/claims/link` (action `92028`) to link the slice to the conversation
+  without queueing another run, store the prompt and move it to `planning`. Both also sit in the
+  drawer action row. When the slice already has a thread, **View Agent** replaces them in the
   drawer and the menu and opens that thread. Starting is gated:
   `agent_jobs.pl gate --id N` checks `depends_on` are done and no active job shares a path, and
   `intelligence_claim_thread_start` refuses a blocked slice. `POST /manager/intelligence/claims/ready`
