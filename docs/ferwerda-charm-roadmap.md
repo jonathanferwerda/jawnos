@@ -1,6 +1,6 @@
 # Ferwerda Charm roadmap
 
-Status: seed, 2026-12-24
+Status: seed, 2026-12-24 · updated 2026-12-25 (Slices 1-3 landed)
 Source: docs/ferwerda-charm-roadmap.md
 Claim: 00000020 / `ferwerda-charm`
 
@@ -29,9 +29,9 @@ Goal: write the shared rubric and put the epic and slices on the persistent job 
 
 - [x] Define the Ferwerda Charm categories, positive/negative examples, voice boundary
       and enforcement weights in this document.
-- [ ] Post the parent roadmap job and seed child slice jobs with
+- [x] Post the parent roadmap job and seed child slice jobs with
       `scripts/roadmap_slices.pl`.
-- [ ] Keep the seed prose-only; no landing-gate behavior changes in this slice.
+- [x] Keep the seed prose-only; no landing-gate behavior changes in this slice.
 
 Exit:
 
@@ -49,18 +49,18 @@ Goal: make Oracle/taste findings impossible to miss with a notification that ope
 review dialog or window, previews the evidence, and sends the owner’s assessment back to
 the owning agent, job or team.
 
-- [ ] Reuse the existing Manager notification, websocket, window/modal and route
+- [x] Reuse the existing Manager notification, websocket, window/modal and route
       patterns; do not create a second notification transport.
-- [ ] Show the finding rule, route/page, detail, count, screenshot/PPM, generated icon,
+- [x] Show the finding rule, route/page, detail, count, screenshot/PPM, generated icon,
       text or image artifact, and a link back to the report/job/claim.
-- [ ] Provide an assessment input: charm / not charm / false positive, a short reason,
+- [x] Provide an assessment input: charm / not charm / false positive, a short reason,
       and optionally “send to agent team”. Keep the joke/feedback kind and actionable.
-- [ ] Persist feedback against a finding fingerprint (`route`, `rule`, artifact hash,
+- [x] Persist feedback against a finding fingerprint (`route`, `rule`, artifact hash,
       report time) and deliver it through the existing claim-message or job APIs. Do not
       modify `scripts/agent_claim.pl`, `scripts/agent_jobs.pl`,
       `lib/JawnOS/Domain/AgentTeams.pm` or `lib/JawnOS/Domain/ClaimMessages.pm` in this
       slice; consume their existing CLI/APIs.
-- [ ] Add route/JS/domain tests and update the app help topic and translation keys for
+- [x] Add route/JS/domain tests and update the app help topic and translation keys for
       any new visible words.
 
 Exit:
@@ -88,15 +88,15 @@ after the files exist, then the returned scoped test command.
 Goal: add warn-only Oracle facts and rules for the two clearest “not charm” examples:
 verbose help around every control and grey/colorless generic UI.
 
-- [ ] Add optional probe facts for per-control accessible name, placeholder, title,
+- [x] Add optional probe facts for per-control accessible name, placeholder, title,
       description/help text, duplicated label/help strings, and help-text density.
-- [ ] Add optional palette facts: computed background/text/border/accent colors, neutral
+- [x] Add optional palette facts: computed background/text/border/accent colors, neutral
       ratio, saturation/hue distribution, contrast pairs and focus-visible styling.
-- [ ] Add `copy_help_bloat` and `visual_flat_palette` Oracle findings. Missing facts from
+- [x] Add `copy_help_bloat` and `visual_flat_palette` Oracle findings. Missing facts from
       an engine must be “no finding”, not a failure; jawn-web parity can follow.
-- [ ] Include evidence in findings: selector/element, rectangle, screenshot/PPM or report
+- [x] Include evidence in findings: selector/element, rectangle, screenshot/PPM or report
       reference, and a short remediation hint.
-- [ ] Extend clean/dirty Oracle fixtures and `qa/ui/NOTES.md`.
+- [x] Extend clean/dirty Oracle fixtures and `qa/ui/NOTES.md`.
 
 Exit:
 
@@ -111,6 +111,18 @@ Likely files: `qa/lib/Oracle.pm`, `qa/ui/probe.js`, `qa/ui/webkit_probe.py`,
 `qa/ui/NOTES.md`, `t/2154-jawn-oracle.t`, `t/2156-jawn-oracle-parity.t`.
 
 Verify: `perl scripts/tests_for.pl --paths qa/lib/Oracle.pm,qa/ui/probe.js,qa/ui/webkit_probe.py,t/2154-jawn-oracle.t,t/2156-jawn-oracle-parity.t --run`.
+
+As built 2026-12-25: `qa/ui/probe.js` and `qa/ui/webkit_probe.py` emit optional
+`help` (`controls` with selector/rect/name/placeholder/title/description, help
+density and duplicate label/help counts) and `palette` (`colors` with
+saturation/hue, neutral ratio, background/text/border/accent, contrast pairs
+and `focusVisible`) facts. `Oracle::judge` turns them into the warn-level
+`copy_help_bloat` and `visual_flat_palette` findings with a remediation hint
+and evidence (selector, rectangle, screenshot/report reference, palette
+colours); missing keys are no finding, so jawn-web still joins parity.
+`qa/ui/oracle_parity.pl` adds the `charm` fixture (clean/dirty carry an accent
+palette so their original verdicts are unchanged); `t/2154` and `t/2156`
+cover the findings and real-engine charm parity.
 
 ## Slice 4 — House voice and irreverent error/docs corpus
 

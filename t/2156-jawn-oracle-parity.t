@@ -21,6 +21,7 @@ like($src, qr/Oracle::judge/, 'it judges every engine with the shared Oracle::ju
 like($src, qr/Ui->probe/, 'the Chromium engine runs the QA probe');
 like($src, qr/Ui->qtwebengine/, 'the Qt WebEngine engine runs the QA probe');
 like($src, qr/sub fixture_html/, 'it carries the clean and dirty fixture pages');
+like($src, qr/eq 'charm'/, 'and the charm-fact fixture page');
 
 my $cargo = $ENV{'CARGO'} || '';
 if (!length $cargo) {
@@ -82,6 +83,28 @@ SKIP: {
 	is(ref $c, 'HASH', 'clean run prints one JSON object');
 	is($c->{'verdict'}, '', 'the clean fixture has no findings');
 	ok($c->{'agreement'}, 'the clean verdict agrees across engines');
+}
+
+my $have_charm = $have_chromium + $have_qt;
+SKIP: {
+	skip 'oracle_probe example is not built', 5 + 2 * $have_charm unless $built;
+	skip 'no charm-fact engine is installed', 5 + 2 * $have_charm unless $have_charm;
+	my $expect_charm = 'copy_help_bloat,visual_flat_palette';
+	my @charm_engines = (($have_chromium ? 'chromium' : ()),
+		($have_qt ? 'qtwebengine' : ()));
+	my ($crc, $cout) = run_parity('--engine', join(',', @charm_engines),
+		'--fixture', 'charm', '--json', '--expect', $expect_charm);
+	is($crc, 0, 'charm parity run exits 0');
+	my $cr = eval { JSON::PP->new->decode($cout) };
+	is(ref $cr, 'HASH', 'charm run prints one JSON object');
+	is($cr->{'verdict'}, $expect_charm, 'the charm fixture yields the two charm rules');
+	ok($cr->{'agreement'}, 'all available charm-fact engines agree');
+	is($cr->{'engines_available'}, $have_charm, 'every charm-fact engine took part');
+	for my $name (@charm_engines) {
+		ok($cr->{'engines'}{$name}{'available'}, "$name is available");
+		is(join(',', @{ $cr->{'engines'}{$name}{'rules'} || [] }), $expect_charm,
+			"$name returns the charm rules");
+	}
 }
 
 done_testing();

@@ -2090,6 +2090,16 @@ channel) remain.
   unlabelled controls/inputs, missing alt text and small targets in all three
   engines on the box (3 available engines agree). Tests:
   `t/2156-jawn-oracle-parity.t`.
+- **jawn-oracle charm facts landed 2026-12-25:** the Chromium and Qt probes
+  emit optional `help` (per-control name/placeholder/title/description, help
+  density, duplicate label/help strings) and `palette` (computed colours,
+  saturation/hue, neutral ratio, contrast pairs, `focusVisible`) facts;
+  `Oracle::judge` adds warn-level `copy_help_bloat` and `visual_flat_palette`
+  findings with a remediation hint and evidence (selector, rectangle,
+  screenshot/report reference, palette colours). Missing facts are no finding
+  (jawn-web still joins parity); `qa/ui/oracle_parity.pl --fixture charm`
+  checks the two rules on the fact-emitting engines. Tests:
+  `t/2154-jawn-oracle.t` and `t/2156-jawn-oracle-parity.t`.
 - Next slices: finishing the protocol screen platform (remaining app ports),
   the remaining A4 items (per-machine measurements), hardening the SpiderMonkey
   backend (V8 optional; `jawnjs` is the long-term own runtime), CSS breadth,
@@ -2412,7 +2422,8 @@ answer (not as a standards-shaped promise).
 - Shared taste judge (`jawn-oracle`): every engine probe (Chromium, Qt
   WebEngine, jawn-web) emits one report shape and `qa/lib/Oracle.pm` judges
   console errors, bad assets, failed requests, overflow, unlabelled
-  controls/inputs, missing alt text and small targets; the jawn-web probe
+  controls/inputs, missing alt text and small targets, plus optional charm
+  facts (help bloat, flat palette) with remediation and evidence; the jawn-web probe
   (`examples/oracle_probe.rs`) also exposes boxes and the accessibility tree.
   Baselines and protocol-screen sweeps remain.
 - Fuzz/soak corpus: malformed HTML+script, hostile host calls, fuzzed shims and

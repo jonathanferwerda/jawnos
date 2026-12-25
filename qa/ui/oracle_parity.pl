@@ -14,11 +14,13 @@
 #
 # The built-in `clean` fixture has no finding; `dirty` carries one of each
 # invariant (overflow, an unlabelled button, an unlabelled input, an image
-# without alt text and a sub-24px link). A missing engine is reported as
-# unavailable and skipped; every engine that runs must yield the same finding
-# rules from qa/lib/Oracle.pm. Exit 0 when the available engines agree (and
-# --expect matches), 1 on a disagreement or an engine error, 2 on usage or when
-# no engine could run.
+# without alt text and a sub-24px link); `charm` carries the two charm-fact
+# findings (duplicated verbose help and an all-neutral palette) with no
+# invariant finding. A missing engine is reported as unavailable and skipped;
+# every engine that runs must yield the same finding rules from
+# qa/lib/Oracle.pm. Exit 0 when the available engines agree (and --expect
+# matches), 1 on a disagreement or an engine error, 2 on usage or when no
+# engine could run.
 
 use strict;
 use warnings;
@@ -44,8 +46,12 @@ sub fixture_html {
 <!doctype html>
 <html><head><title>Oracle clean</title>
 <style>
-body { margin: 0; font-size: 12px; }
-button, a { display: inline-block; }
+body { margin: 0; font-size: 12px; color: #111111; background: #ffffff; }
+button, a { display: inline-block; box-sizing: border-box; }
+button { background: #2563eb; color: #ffffff; border: 1px solid #1e40af; }
+a { color: #0f766e; }
+input { border: 1px solid #1e40af; }
+:focus-visible { outline: 2px solid #2563eb; }
 #save { width: 64px; height: 32px; }
 #ok { width: 32px; height: 32px; }
 </style></head><body>
@@ -60,7 +66,11 @@ HTML
 <!doctype html>
 <html><head><title>Oracle dirty</title>
 <style>
-body { margin: 0; font-size: 12px; }
+body { margin: 0; font-size: 12px; color: #111111; background: #ffffff; }
+button { background: #2563eb; color: #ffffff; border: 1px solid #1e40af; }
+a { color: #0f766e; }
+input { border: 1px solid #1e40af; }
+:focus-visible { outline: 2px solid #2563eb; }
 #wide { width: 2000px; height: 20px; }
 #tiny { display: inline-block; width: 12px; height: 12px; }
 </style></head><body>
@@ -71,6 +81,22 @@ body { margin: 0; font-size: 12px; }
 <img src="$IMAGE">
 <a id="tiny" href="#">x</a>
 <div id="wide">wide</div>
+</body></html>
+HTML
+	return <<"HTML" if $name eq 'charm';
+<!doctype html>
+<html><head><title>Oracle charm</title>
+<style>
+body { margin: 0; font-size: 12px; color: #333333; background: #e5e5e5; }
+button, a { display: inline-block; box-sizing: border-box; min-width: 64px; min-height: 32px; background: #cccccc; color: #333333; border: 1px solid #bbbbbb; }
+input { box-sizing: border-box; min-height: 32px; background: #dddddd; color: #333333; border: 1px solid #bbbbbb; }
+.help { color: #555555; background: #eeeeee; }
+:focus-visible { outline: 2px solid #444444; }
+</style></head><body>
+<div class="field"><button id="save">Save</button><div class="help">Save the current document to your notes folder before closing the window so nothing is lost when you come back.</div></div>
+<div class="field"><button id="export">Export</button><div class="help">Save the current document to your notes folder before closing the window so nothing is lost when you come back.</div></div>
+<div class="field"><label for="title">Title</label><input id="title" placeholder="Title"><div class="help">Save the current document to your notes folder before closing the window so nothing is lost when you come back.</div></div>
+<div class="field"><a id="more" href="#">More</a><div class="help">Save the current document to your notes folder before closing the window so nothing is lost when you come back.</div></div>
 </body></html>
 HTML
 	return undef;
@@ -84,7 +110,7 @@ oracle_parity.pl - one jawn-oracle verdict from every available UI engine
                              [--width N] [--height N] [--bin PATH]
                              [--out DIR] [--expect RULES|none] [--json]
 
-  --fixture  built-in clean or dirty page, or a path to an HTML file (default dirty)
+  --fixture  built-in clean, dirty or charm page, or a path to an HTML file (default dirty)
   --engine   comma list from jawnweb,chromium,qtwebengine (default all three)
   --width    jawn-web viewport width (default 480)
   --height   jawn-web viewport height (default 320)
@@ -235,7 +261,7 @@ sub main {
 	my $fixture = $opt->{'fixture'};
 	my $file;
 	my $label = $fixture;
-	if ($fixture eq 'clean' || $fixture eq 'dirty') {
+	if ($fixture eq 'clean' || $fixture eq 'dirty' || $fixture eq 'charm') {
 		$file = "$dir/$fixture.html";
 		write_file($file, fixture_html($fixture));
 	}

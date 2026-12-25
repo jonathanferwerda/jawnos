@@ -128,12 +128,20 @@ forces the software path.
 `qa/lib/Oracle.pm` is the shared judge: `Oracle::judge($report)` is a pure
 function over the probe report shape and returns warn-level findings
 (`console_errors`, `bad_assets`, `failed_requests`, `overflow`,
-`unlabeled_controls`, `unlabeled_inputs`, `image_alt`, `small_targets`).
+`unlabeled_controls`, `unlabeled_inputs`, `image_alt`, `small_targets`,
+`copy_help_bloat`, `visual_flat_palette`). Each finding carries a
+`remediation` hint and, where the rule has one, `evidence` (selector, rect,
+screenshot or report reference, palette colours).
 `qa/run.pl` l3 uses it for both the Chromium page report and the Qt WebEngine
 report, so the two engines are held to the same rules instead of two copies.
 The keys every probe emits are `title`, `url`, `hasMenu`, `buttons`,
 `unlabeled`, `inputs`, `unlabeledInputs`, `imgsNoAlt`, `smallTargets`,
-`overflow`, `nodes`.
+`overflow`, `nodes`. The Chromium and Qt WebEngine probes also emit optional
+`help` facts (per-control selector/rect/name/placeholder/title/description,
+help density and duplicate label/help strings) and `palette` facts (computed
+colors with saturation/hue, neutral ratio, background/text/border/accent,
+contrast pairs and `focusVisible`). Missing optional facts are no finding, so
+an engine that does not emit them still joins parity.
 
 `engine/crates/jawn-web/examples/oracle_probe.rs` is the jawn-web probe: it
 renders an HTML page with jawn-web's own layout and accessibility tree (no
@@ -156,8 +164,12 @@ engine (`jawnweb` via `oracle_probe`, `chromium` via `Ui->probe`, `qtwebengine`
 via `Ui->qtwebengine`) and requires one `Oracle::judge` verdict from all of
 them. `--fixture clean` must have no findings; `--fixture dirty` must yield
 `overflow`, `unlabeled_controls`, `unlabeled_inputs`, `image_alt` and
-`small_targets`. A missing engine is reported as unavailable and skipped; exit
-1 on a disagreement or an engine error.
+`small_targets`; `--fixture charm` must yield `copy_help_bloat` and
+`visual_flat_palette` from duplicated verbose help and a neutral palette. The
+clean and dirty fixtures carry an accent palette so they stay on their original
+verdicts; the charm fixture is checked on the probes that emit the optional
+facts (Chromium and Qt WebEngine). A missing engine is reported as unavailable
+and skipped; exit 1 on a disagreement or an engine error.
 
 ```sh
 perl qa/ui/oracle_parity.pl --fixture dirty --json \

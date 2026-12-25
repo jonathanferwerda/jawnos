@@ -80,4 +80,6 @@ Read this when a change is visible in the WebUI.
   (`engine/crates/jawn-web/examples/oracle_probe.rs`) emits the same report;
   `qa/ui/NOTES.md` lists the keys. Cross-engine parity is
   `qa/ui/oracle_parity.pl` (the same fixture in jawn-web, Chromium and Qt
-  WebEngine, one verdict).
+  WebEngine, one verdict). `Oracle::judge` also turns optional `help`/`palette`
+  facts (emitted by the Chromium and Qt probes) into `copy_help_bloat` and
+  `visual_flat_palette`; the `charm` fixture covers them.

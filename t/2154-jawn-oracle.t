@@ -1,4 +1,4 @@
-# tests-for: qa/lib/Oracle.pm qa/run.pl qa/ui/NOTES.md engine/crates/jawn-web/examples/oracle_probe.rs docs/compositor-backed-engine.md t/2154-jawn-oracle.t
+# tests-for: qa/lib/Oracle.pm qa/run.pl qa/ui/NOTES.md qa/ui/probe.js qa/ui/webkit_probe.py engine/crates/jawn-web/examples/oracle_probe.rs docs/compositor-backed-engine.md docs/ferwerda-charm-roadmap.md t/2154-jawn-oracle.t
 # covers:    jawn-oracle: the shared engine-neutral UI judge (qa/lib/Oracle.pm)
 #            wired into the QA UI layer, and the jawn-web probe
 #            (engine/crates/jawn-web/examples/oracle_probe.rs) that emits the
@@ -71,6 +71,62 @@ is($cby{'console_errors'}{'detail'}, 'JS error: TypeError: x is undefined', 'the
 my $cnorm = Oracle::normalize($page);
 is($cnorm->{'url'}, 'https://x/manager/notes', 'normalize reads the Chromium page probe url');
 
+# --- charm facts: help bloat and flat palette --------------------------------
+my $charm = {
+	engine => 'qtwebengine', url => 'https://x/manager', buttons => 4, unlabeled => 0,
+	inputs => 0, unlabeledInputs => 0, imgsNoAlt => 0, smallTargets => 0, overflow => 0,
+	nodes => 12, errors => [], screenshot => '/tmp/charm.png',
+	help => {
+		count => 4, withHelp => 4, avgChars => 113, maxChars => 113,
+		duplicateNames => 0, duplicateDescriptions => 4, duplicateLabelHelp => 0,
+		controls => [ {
+			selector => '#save', tag => 'button', rect => [ 8, 8, 64, 32 ],
+			name => 'Save', placeholder => '', title => '',
+			description => 'Save the current document to your notes folder before closing the window so nothing is lost when you come back.',
+		} ],
+	},
+	palette => {
+		distinct => 7, neutralRatio => 1, accent => undef, focusVisible => 1,
+		background => '#e5e5e5', text => '#333333', border => '#bbbbbb',
+		saturation => { mean => 0, max => 0 },
+		colors => [
+			{ value => '#333333', count => 3, saturation => 0, neutral => 1 },
+			{ value => '#e5e5e5', count => 1, saturation => 0, neutral => 1 },
+		],
+		contrast => { min => 8.5, pairs => [] },
+	},
+};
+my %charmby = map { ($_->{'rule'} => $_) } @{ Oracle::judge($charm) };
+is_deeply([ sort keys %charmby ], [ 'copy_help_bloat', 'visual_flat_palette' ],
+	'charm facts yield the two charm findings');
+is($charmby{'copy_help_bloat'}{'level'}, 'warn', 'charm findings are warn-level');
+is($charmby{'copy_help_bloat'}{'evidence'}{'selector'}, '#save',
+	'help evidence names the control');
+is_deeply($charmby{'copy_help_bloat'}{'evidence'}{'rect'}, [ 8, 8, 64, 32 ],
+	'and its rectangle');
+is($charmby{'copy_help_bloat'}{'evidence'}{'screenshot'}, '/tmp/charm.png',
+	'and the screenshot');
+like($charmby{'copy_help_bloat'}{'remediation'}, qr/help/, 'the finding carries a remediation hint');
+is($charmby{'visual_flat_palette'}{'evidence'}{'background'}, '#e5e5e5',
+	'palette evidence names the background');
+is_deeply($charmby{'visual_flat_palette'}{'evidence'}{'colors'},
+	[ '#333333', '#e5e5e5' ], 'and the colour list');
+
+my $web = {
+	engine => 'jawnweb', url => 'https://x', buttons => 2, unlabeled => 0,
+	inputs => 1, unlabeledInputs => 0, imgsNoAlt => 0, smallTargets => 0,
+	overflow => 0, nodes => 10,
+};
+is_deeply(Oracle::judge($web), [], 'missing help/palette facts yield no finding');
+
+my $calm = { %$clean };
+$calm->{'help'} = { count => 2, withHelp => 0, avgChars => 0, maxChars => 0,
+	duplicateNames => 0, duplicateDescriptions => 0, duplicateLabelHelp => 0, controls => [] };
+$calm->{'palette'} = { distinct => 5, neutralRatio => 0.4, accent => '#2563eb',
+	focusVisible => 1, saturation => { mean => 0.3, max => 0.8 }, colors => [],
+	contrast => { min => 4.5, pairs => [] } };
+is_deeply(Oracle::judge($calm), [], 'a restrained, accented report stays clean');
+
 # --- one report shape across the probes -------------------------------------
 my @keys = qw(title url hasMenu buttons unlabeled inputs unlabeledInputs
 	imgsNoAlt smallTargets overflow nodes);
@@ -81,6 +137,10 @@ for my $key (@keys) {
 	like($js, qr/\b\Q$key\E\s*:/, "the Chromium probe emits $key");
 	like($py, qr/\b\Q$key\E\s*:/, "the Qt WebEngine probe emits $key");
 	like($rs, qr/\\"\Q$key\E\\":/, "the jawn-web probe emits $key");
+}
+for my $key (qw(help palette)) {
+	like($js, qr/\b\Q$key\E\s*[:,]/, "the Chromium probe emits $key facts");
+	like($py, qr/\b\Q$key\E\s*[:,]/, "the Qt WebEngine probe emits $key facts");
 }
 like($rs, qr/layout_element_boxes/, 'the probe takes boxes from the jawn-web layout');
 like($rs, qr/build_accessibility_tree/, 'and roles/labels from the accessibility tree');

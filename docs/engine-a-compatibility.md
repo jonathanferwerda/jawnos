@@ -956,6 +956,13 @@ for the Chromium and Qt WebEngine reports. The cross-engine parity corpus and
 per-page baselines remain the next oracle step. Tests: `t/2154-jawn-oracle.t`
 and `t/64-qa-layers.t`.
 
+**jawn-oracle charm facts landed 2026-12-25:** the Chromium and Qt WebEngine
+probes emit optional `help` and `palette` facts and `Oracle::judge` adds the
+warn-level `copy_help_bloat` and `visual_flat_palette` findings with
+remediation and evidence; missing facts are no finding, and
+`qa/ui/oracle_parity.pl --fixture charm` checks them on the fact-emitting
+engines. Tests: `t/2154-jawn-oracle.t` and `t/2156-jawn-oracle-parity.t`.
+
 ## 6. A4.1 script watchdog landed 2026-12-24
 
 `engine/crates/jawn-web/src/watchdog.rs` adds `ScriptWatchdog`,
