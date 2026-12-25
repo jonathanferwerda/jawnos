@@ -96,6 +96,14 @@ fn build_named(name: &str) -> Result<Box<dyn JsRuntime>, JsError> {
     }
 }
 
+/// Whether this host can admit a page's JS console host (A4.10.4).
+///
+/// The console host lives in the own `jawnjs` runtime, so it is reported
+/// only on a build with the `jawnjs` feature.
+pub fn console_capable() -> bool {
+    cfg!(feature = "jawnjs")
+}
+
 /// The host capability record `jawn-web --capabilities-json` prints and
 /// `desktop/jawnos_desktop/engine.py` `jawn_web_capabilities` parses. It names
 /// the compiled backends and the auto default; it does not link or construct
@@ -115,10 +123,12 @@ pub fn runtime_capabilities_json() -> String {
     out.push_str("],\"auto\":\"");
     out.push_str(auto);
     if cfg!(feature = "jawnjs") {
-        out.push_str("\",\"reserved\":[\"v8\"],\"capabilities\":[\"threads\"]}");
+        out.push_str("\",\"reserved\":[\"v8\"],\"capabilities\":[\"threads\"],\"console\":");
     } else {
-        out.push_str("\",\"reserved\":[\"v8\"],\"capabilities\":[]}");
+        out.push_str("\",\"reserved\":[\"v8\"],\"capabilities\":[],\"console\":");
     }
+    out.push_str(if console_capable() { "true" } else { "false" });
+    out.push('}');
     out
 }
 
@@ -175,6 +185,10 @@ mod tests {
         assert!(json.contains("\"auto\""));
         assert!(json.contains("\"none\""));
         assert!(json.contains("v8"));
+        assert!(json.contains(&format!(
+            "\"console\":{}",
+            if console_capable() { "true" } else { "false" }
+        )));
     }
 
     #[test]

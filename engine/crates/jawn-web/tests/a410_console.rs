@@ -18,6 +18,25 @@ fn console_is_admitted_only_for_a_first_party_origin() {
 }
 
 #[test]
+fn pinned_console_origin_refuses_another_origin() {
+    let pinned = PagePolicy::first_party().allow_console_origin("https://jawnos.test");
+    assert!(pinned.allows_console_for("https://jawnos.test/manager"));
+    assert!(!pinned.allows_console_for("https://other.test/manager"));
+    assert!(!pinned.allows_console_for("file:///tmp/page.html"));
+}
+
+#[test]
+fn console_capability_follows_the_jawnjs_build() {
+    assert_eq!(jawn_web::console_capable(), cfg!(feature = "jawnjs"));
+    let json = jawn_web::runtime_capabilities_json();
+    let expected = if cfg!(feature = "jawnjs") { "true" } else { "false" };
+    assert!(
+        json.contains(&format!("\"console\":{expected}")),
+        "got {json}"
+    );
+}
+
+#[test]
 fn js_error_carries_location_and_incomplete_input() {
     let located = JsError::new("bad").with_location(2, 9);
     assert_eq!(located.line, Some(2));

@@ -3179,4 +3179,12 @@ settings/flag change. Tests: `desktop/tests/test_jawn_web_shell.py`,
   `engine/crates/jawn-web/tests/a410_console.rs` and
   `t/2185-jawnjs-repl-terminal-console.t`.
 
+- **A4.10.4 console policy and capability gate landed 2026-12-25 (job
+  00000292):** `PagePolicy::{console_origins, allow_console_origin}` pin the
+  origin(s) a first-party page may open the JS console on, and the
+  `jawn-web --capabilities-json` record reports `"console"` true only on a
+  `jawnjs` build (`console_capable`). The Terminal help topic covers the JS
+  console view. Tests: `engine/crates/jawn-web/tests/a410_console.rs` and
+  `t/2185-jawnjs-repl-terminal-console.t`.
+
 

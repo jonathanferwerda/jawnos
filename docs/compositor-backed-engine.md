@@ -5714,6 +5714,18 @@ console; errors carry line/column; tests, measurements and docs are green.
   `terminalJs` uses the host console when present. Tests:
   `engine/crates/jawn-web/tests/a410_console.rs` and
   `t/2185-jawnjs-repl-terminal-console.t`.
+
+- **A4.10.4 Console policy, capability gate and help landed 2026-12-25
+  (job 00000292):** `PagePolicy` gains `console_origins` and
+  `allow_console_origin`, so `allows_console_for` admits only a first-party
+  page on an allowed http(s) origin (empty means its own origin). The host
+  capability record (`runtime_capabilities_json`) reports `"console":true`
+  only on a build with the `jawnjs` feature (`backend::console_capable`). The
+  Terminal help topic in `perl/help/topics_web.pl` describes the JS console
+  view, its continuation, history and Clear in the on-screen words; the new UI
+  strings use `subs::ui`/`jawnosT` for on-demand translation. Tests:
+  `engine/crates/jawn-web/tests/a410_console.rs` and
+  `t/2185-jawnjs-repl-terminal-console.t`.
 ### A4.6/A4.4 real Manager page fixes landed 2026-12-25 (jobs 00000270, 00000271)
 
 - **A4.6 jawnjs real Manager page fixes landed 2026-12-25 (job 00000270):**

@@ -240,8 +240,8 @@ pub use service_worker::{
     ServiceWorkerRun, SERVICE_WORKER_SHIM_JS, SERVICE_WORKER_WORKER_SHIM_JS,
 };
 pub use backend::{
-    auto_runtime_name, available_runtime_names, host_page_policy, normalize_runtime_name,
-    runtime_capabilities_json, select_runtime, RUNTIME_BACKENDS,
+    auto_runtime_name, available_runtime_names, console_capable, host_page_policy,
+    normalize_runtime_name, runtime_capabilities_json, select_runtime, RUNTIME_BACKENDS,
 };
 #[cfg(feature = "jawnjs")]
 pub use jawnjs_backend::JawnJsRuntime;

@@ -357,6 +357,10 @@ pub struct PagePolicy {
     /// means the page's own origin; a non-empty list admits only those origins
     /// (or `"*"`).
     pub thread_origins: Vec<String>,
+    /// Console origins admitted for a first-party page (A4.10.4). Empty means
+    /// the page's own http(s) origin; a non-empty list admits only those
+    /// origins (or `"*"`).
+    pub console_origins: Vec<String>,
     /// Separate from `trust` so a first-party page can decline the bridge.
     pub allow_route_bridge: bool,
     /// Apply the house user stylesheet after site CSS.
@@ -386,6 +390,7 @@ impl PagePolicy {
             scripts: ScriptPolicy::first_party(),
             jquery: JQueryPolicy::first_party(),
             thread_origins: Vec::new(),
+            console_origins: Vec::new(),
             allow_route_bridge: true,
             house_stylesheet: false,
             max_timers: 512,
@@ -408,6 +413,7 @@ impl PagePolicy {
             scripts: ScriptPolicy::house(),
             jquery: JQueryPolicy::house(),
             thread_origins: Vec::new(),
+            console_origins: Vec::new(),
             allow_route_bridge: false,
             house_stylesheet: true,
             max_timers: 64,
@@ -472,15 +478,33 @@ impl PagePolicy {
     }
 
     /// The JS console is admitted only for a first-party page on an http(s)
-    /// origin (A4.10): untrusted content and non-origin URLs have no console.
+    /// origin (A4.10): untrusted content and non-origin URLs have no console,
+    /// and an explicit `console_origins` allowlist (when set) must admit it.
     pub fn allows_console_for(&self, page_url: &str) -> bool {
         if self.trust != PageTrust::FirstParty {
             return false;
         }
-        match parse_origin(page_url) {
-            Some(origin) => origin.scheme == "http" || origin.scheme == "https",
-            None => false,
+        let Some(origin) = parse_origin(page_url) else {
+            return false;
+        };
+        if origin.scheme != "http" && origin.scheme != "https" {
+            return false;
         }
+        if self.console_origins.is_empty() {
+            return true;
+        }
+        let page = origin.as_string();
+        self.console_origins.iter().any(|allowed| {
+            let allowed = allowed.trim();
+            allowed == "*" || allowed.eq_ignore_ascii_case(&page)
+        })
+    }
+
+    /// Pin the house origin(s) on which a first-party page may open the JS
+    /// console (A4.10.4).
+    pub fn allow_console_origin(mut self, origin: &str) -> PagePolicy {
+        self.console_origins.push(origin.to_string());
+        self
     }
 
     /// Whether the native jQuery surface installs for a page at `url`.

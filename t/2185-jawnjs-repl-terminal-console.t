@@ -1,4 +1,4 @@
-# tests-for: engine/crates/jawnjs/src/repl.rs engine/crates/jawnjs/src/lib.rs engine/crates/jawnjs/src/threads.rs engine/crates/jawnjs/src/runtime.rs engine/crates/jawnjs/examples/jawnjs_repl.rs engine/crates/jawnjs/examples/runtime_probe.rs engine/crates/jawnjs/tests/a410_repl.rs engine/crates/jawn-web/src/runtime.rs engine/crates/jawn-web/src/jawnjs_backend.rs engine/crates/jawn-web/src/lib.rs engine/crates/jawn-web/src/policy.rs engine/crates/jawn-web/src/console.rs engine/crates/jawn-web/src/bin/jawn_web_console.rs engine/crates/jawn-web/Cargo.toml engine/crates/jawn-web/tests/a410_console.rs public/js/manager/terminal.js public/js/manager/terminal/01_render_input.js public/js/manager/terminal/03_js_console.js public/js/chunks/console_router.js templates/terminal/body.html.ep templates/terminal/style.html.ep lib/JawnOS/Controller/manager_misc9.pm docs/compositor-backed-engine.md docs/engine-a-compatibility.md
+# tests-for: engine/crates/jawnjs/src/repl.rs engine/crates/jawnjs/src/lib.rs engine/crates/jawnjs/src/threads.rs engine/crates/jawnjs/src/runtime.rs engine/crates/jawnjs/examples/jawnjs_repl.rs engine/crates/jawnjs/examples/runtime_probe.rs engine/crates/jawnjs/tests/a410_repl.rs engine/crates/jawn-web/src/runtime.rs engine/crates/jawn-web/src/jawnjs_backend.rs engine/crates/jawn-web/src/backend.rs engine/crates/jawn-web/src/lib.rs engine/crates/jawn-web/src/policy.rs engine/crates/jawn-web/src/console.rs engine/crates/jawn-web/src/bin/jawn_web_console.rs engine/crates/jawn-web/Cargo.toml engine/crates/jawn-web/tests/a410_console.rs public/js/manager/terminal.js public/js/manager/terminal/01_render_input.js public/js/manager/terminal/03_js_console.js public/js/chunks/console_router.js templates/terminal/body.html.ep templates/terminal/style.html.ep lib/JawnOS/Controller/manager_misc9.pm docs/compositor-backed-engine.md docs/engine-a-compatibility.md
 # covers:    A4.10 jawnjs Terminal console REPL: the A4.10.1 REPL driver over a
 #            persistent runtime (incomplete continuation, inspected result,
 #            console drain/levels, interrupt, located errors), the A4.10.2
@@ -24,6 +24,7 @@ my $test_src = read_file("$root/engine/crates/jawnjs/tests/a410_repl.rs");
 my $js_threads = read_file("$js/threads.rs");
 my $web_runtime = read_file("$root/engine/crates/jawn-web/src/runtime.rs");
 my $web_backend = read_file("$root/engine/crates/jawn-web/src/jawnjs_backend.rs");
+my $engine_backend = read_file("$root/engine/crates/jawn-web/src/backend.rs");
 my $web_lib = read_file("$root/engine/crates/jawn-web/src/lib.rs");
 my $web_policy = read_file("$root/engine/crates/jawn-web/src/policy.rs");
 my $web_console = read_file("$root/engine/crates/jawn-web/src/console.rs");
@@ -38,6 +39,7 @@ my $terminal_render = read_file("$root/public/js/manager/terminal/01_render_inpu
 my $terminal_js = read_file("$root/public/js/manager/terminal/03_js_console.js");
 my $console_router = read_file("$root/public/js/chunks/console_router.js");
 my $terminal_controller = read_file("$root/lib/JawnOS/Controller/manager_misc9.pm");
+my $topics_web = read_file("$root/perl/help/topics_web.pl");
 my $design = read_file("$root/docs/compositor-backed-engine.md");
 my $acceptance = read_file("$root/docs/engine-a-compatibility.md");
 
@@ -123,6 +125,20 @@ for my $name (qw/page_console_host_evaluates_continues_drains_and_refuses run_pa
 }
 like($design, qr/A4\.10\.3 Terminal JS console mode landed 2026-12-25/, 'design doc records A4.10.3');
 like($acceptance, qr/A4\.10\.3 Terminal JS console mode landed 2026-12-25/, 'compatibility doc records A4.10.3');
+
+# A4.10.4 console policy, capability gate and help
+like($web_policy, qr/pub console_origins: Vec<String>/, 'PagePolicy carries console_origins');
+like($web_policy, qr/fn allow_console_origin\(/, 'PagePolicy has allow_console_origin');
+like($engine_backend, qr/pub fn console_capable/, 'backend reports console_capable');
+like($engine_backend, qr/console\\":/, 'the capability record carries console');
+like($web_lib, qr/console_capable/, 'lib.rs re-exports console_capable');
+like($topics_web, qr/JS console is the fifth view/, 'the Terminal help topic describes the JS console');
+like($topics_web, qr/Switch to JS console to evaluate/, 'the Terminal help steps cover the JS console');
+for my $name (qw/pinned_console_origin_refuses_another_origin console_capability_follows_the_jawnjs_build/) {
+    like($web_tests, qr/fn $name\b/, "console test $name exists");
+}
+like($design, qr/A4\.10\.4 Console policy, capability gate and help landed 2026-12-25/, 'design doc records A4.10.4');
+like($acceptance, qr/A4\.10\.4 console policy and capability gate landed 2026-12-25/, 'compatibility doc records A4.10.4');
 
 my $cargo = $ENV{CARGO} || '';
 if (!length $cargo) {
