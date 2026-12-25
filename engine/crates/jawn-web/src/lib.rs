@@ -1449,7 +1449,7 @@ impl Page {
         now: u64,
     ) -> Result<ScriptReport, JsError> {
         self.apply_policy(policy);
-        runtime.set_thread_admission(policy.allows_threads())?;
+        runtime.set_thread_admission(policy.allows_threads_for(url))?;
         self.mark_initial_dynamic_assets();
         let style_report = self.load_dynamic_styles(url, &policy.scripts, now);
         self.install_storage_host_functions(url, runtime)?;

@@ -318,10 +318,18 @@ fn per_thread_budgets_and_thread_admission_are_isolated() {
     assert_eq!(uncapped.eval("1 + 1").unwrap(), Value::Num(2.0));
 
     shared.set_threads_allowed(false);
-    let error = shared
-        .eval("jawnos.spawn(function () { return 1; })")
-        .unwrap_err();
-    assert!(error.message.contains("not admitted"), "{}", error.message);
+    assert_eq!(
+        shared
+            .eval("typeof jawnos.spawn === 'undefined' && jawnos.threads === false")
+            .unwrap(),
+        Value::Bool(true)
+    );
     shared.set_threads_allowed(true);
+    assert_eq!(
+        shared
+            .eval("typeof jawnos.spawn === 'function' && jawnos.threads === true")
+            .unwrap(),
+        Value::Bool(true)
+    );
     shared.shutdown();
 }

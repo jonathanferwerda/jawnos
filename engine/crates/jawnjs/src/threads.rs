@@ -320,6 +320,12 @@ impl SharedRuntime {
 
     pub fn set_threads_allowed(&self, allowed: bool) {
         self.inner.threads_allowed.store(allowed, Ordering::SeqCst);
+        let mut rt = self
+            .inner
+            .runtime
+            .lock()
+            .unwrap_or_else(|p| p.into_inner());
+        sync_thread_api(&mut rt, &self.inner, allowed);
     }
 
     pub fn threads_allowed(&self) -> bool {
@@ -588,6 +594,14 @@ impl Default for SharedRuntime {
 }
 
 fn install_thread_api(rt: &mut Runtime, shared: &Arc<SharedInner>) {
+    let allowed = shared.threads_allowed.load(Ordering::SeqCst);
+    sync_thread_api(rt, shared, allowed);
+}
+
+/// Install or withdraw the thread surface (`jawnos.spawn`, `jawnos.threads`
+/// and `Worker`) to match `allowed` (A4.9.5): an untrusted page has no thread
+/// globals at all.
+fn sync_thread_api(rt: &mut Runtime, shared: &Arc<SharedInner>, allowed: bool) {
     let global = rt.global_obj;
     let ns = match rt.get_prop(global, "jawnos") {
         Value::Obj(id) => id,
@@ -597,6 +611,12 @@ fn install_thread_api(rt: &mut Runtime, shared: &Arc<SharedInner>) {
             id
         }
     };
+    if !allowed {
+        rt.set_prop(ns, "spawn", Value::Undefined);
+        rt.set_prop(ns, "threads", Value::Bool(false));
+        rt.set_prop(global, "Worker", Value::Undefined);
+        return;
+    }
     let weak = Arc::downgrade(shared);
     let spawn = rt.native_closure("spawn", move |rt, args, _this, _new| {
         let func = args.first().cloned().unwrap_or(Value::Undefined);

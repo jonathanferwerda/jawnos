@@ -59,13 +59,26 @@ fn untrusted_page_has_no_spawn_or_threads() {
         0,
     )
     .unwrap();
-    let error = runtime
-        .eval("jawnos.spawn(function () { return 1; });")
-        .unwrap_err();
-    assert!(
-        error.message.contains("not admitted"),
-        "unexpected error: {}",
-        error.message
+    assert_eq!(
+        runtime
+            .eval("typeof jawnos.spawn === 'undefined' && jawnos.threads === false")
+            .unwrap(),
+        JsValue::Bool(true)
+    );
+}
+
+#[test]
+fn off_origin_first_party_page_has_no_spawn_or_threads() {
+    let mut page = Page::parse("<div id=\"root\">off origin</div>");
+    let mut runtime = JawnJsRuntime::new().unwrap();
+    let policy = PagePolicy::first_party().allow_thread_origin("https://jawnos.test");
+    page.run_page("https://other.test/page", &mut runtime, &policy, 0)
+        .unwrap();
+    assert_eq!(
+        runtime
+            .eval("typeof jawnos.spawn === 'undefined' && jawnos.threads === false")
+            .unwrap(),
+        JsValue::Bool(true)
     );
 }
 
@@ -73,10 +86,12 @@ fn untrusted_page_has_no_spawn_or_threads() {
 fn a_runtime_without_admission_refuses_spawn() {
     let mut runtime = JawnJsRuntime::new().unwrap();
     runtime.set_thread_admission(false).unwrap();
-    let error = runtime
-        .eval("jawnos.spawn(function () { return 1; });")
-        .unwrap_err();
-    assert!(error.message.contains("not admitted"), "{}", error.message);
+    assert_eq!(
+        runtime
+            .eval("typeof jawnos.spawn === 'undefined' && jawnos.threads === false")
+            .unwrap(),
+        JsValue::Bool(true)
+    );
 }
 
 #[test]

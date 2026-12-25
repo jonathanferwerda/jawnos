@@ -353,6 +353,10 @@ pub struct PagePolicy {
     pub scripts: ScriptPolicy,
     /// Native `$`/`jQuery` surface policy (A4.8.4).
     pub jquery: JQueryPolicy,
+    /// Worker-thread origins admitted for a first-party page (A4.9.5). Empty
+    /// means the page's own origin; a non-empty list admits only those origins
+    /// (or `"*"`).
+    pub thread_origins: Vec<String>,
     /// Separate from `trust` so a first-party page can decline the bridge.
     pub allow_route_bridge: bool,
     /// Apply the house user stylesheet after site CSS.
@@ -381,6 +385,7 @@ impl PagePolicy {
             storage: StoragePolicy::permissive(),
             scripts: ScriptPolicy::first_party(),
             jquery: JQueryPolicy::first_party(),
+            thread_origins: Vec::new(),
             allow_route_bridge: true,
             house_stylesheet: false,
             max_timers: 512,
@@ -402,6 +407,7 @@ impl PagePolicy {
             storage: StoragePolicy::house(),
             scripts: ScriptPolicy::house(),
             jquery: JQueryPolicy::house(),
+            thread_origins: Vec::new(),
             allow_route_bridge: false,
             house_stylesheet: true,
             max_timers: 64,
@@ -424,10 +430,40 @@ impl PagePolicy {
         self.trust == PageTrust::FirstParty && self.allow_route_bridge
     }
 
-    /// Worker threads and `jawnos.spawn` are admitted for first-party pages
-    /// only (A4.9).
+    /// The trust-level check: worker threads are a first-party capability
+    /// only (A4.9). URL-aware callers use [`PagePolicy::allows_threads_for`].
     pub fn allows_threads(&self) -> bool {
         self.trust == PageTrust::FirstParty
+    }
+
+    /// Worker threads and `jawnos.spawn` are admitted only for a first-party
+    /// page on its own origin (A4.9.5): the page URL must parse to an http(s)
+    /// origin, and an explicit `thread_origins` allowlist (when set) must admit
+    /// it. Untrusted content and non-origin URLs never get threads.
+    pub fn allows_threads_for(&self, page_url: &str) -> bool {
+        if self.trust != PageTrust::FirstParty {
+            return false;
+        }
+        let Some(origin) = parse_origin(page_url) else {
+            return false;
+        };
+        if origin.scheme != "http" && origin.scheme != "https" {
+            return false;
+        }
+        if self.thread_origins.is_empty() {
+            return true;
+        }
+        let page = origin.as_string();
+        self.thread_origins.iter().any(|allowed| {
+            let allowed = allowed.trim();
+            allowed == "*" || allowed.eq_ignore_ascii_case(&page)
+        })
+    }
+
+    /// Pin the house origin(s) on which a first-party page may spawn threads.
+    pub fn allow_thread_origin(mut self, origin: &str) -> PagePolicy {
+        self.thread_origins.push(origin.to_string());
+        self
     }
 
     /// Whether the native jQuery surface installs for a page at `url`.
@@ -519,6 +555,18 @@ mod tests {
             "https://example.test/index.html",
             "/app.js"
         ));
+    }
+
+    #[test]
+    fn threads_are_admitted_only_for_first_party_on_an_allowed_origin() {
+        let first = PagePolicy::first_party();
+        assert!(first.allows_threads_for("https://jawnos.test/manager"));
+        assert!(!first.allows_threads_for("file:///tmp/page.html"));
+        assert!(!first.allows_threads_for("not a url"));
+        assert!(!PagePolicy::untrusted().allows_threads_for("https://jawnos.test/manager"));
+        let pinned = PagePolicy::first_party().allow_thread_origin("https://jawnos.test");
+        assert!(pinned.allows_threads_for("https://jawnos.test/manager"));
+        assert!(!pinned.allows_threads_for("https://other.test/manager"));
     }
 
     #[test]

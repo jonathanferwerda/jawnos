@@ -118,12 +118,18 @@ like(read_file("$root/engine/crates/jawn-web/src/route_bridge.rs"),
     qr/jawnos_route is main-thread-only/,
     'the route bridge is main-thread-only');
 like(read_file("$root/engine/crates/jawn-web/src/policy.rs"),
-    qr/pub fn allows_threads/,
-    'PagePolicy admits threads only for first-party pages');
+    qr/pub fn allows_threads_for/,
+    'PagePolicy admits threads only for a first-party page on its own origin');
 my $web_lib = read_file("$root/engine/crates/jawn-web/src/lib.rs");
 like($web_lib, qr/mod spawn;/, 'jawn-web exposes the spawn boundary module');
-like($web_lib, qr/set_thread_admission\(policy\.allows_threads\(\)\)/,
-    'run_page forwards the first-party admission to the runtime');
+like($web_lib, qr/set_thread_admission\(policy\.allows_threads_for\(url\)\)/,
+    'run_page forwards the origin-bound first-party admission to the runtime');
+like(read_file("$root/engine/crates/jawn-web/src/backend.rs"),
+    qr/\\"capabilities\\":\[\\"threads\\"\]/,
+    'the capability record reports threads on a jawnjs build');
+like(read_file("$root/engine/crates/jawnjs/src/threads.rs"),
+    qr/fn sync_thread_api[\s\S]*?rt\.set_prop\(ns, "spawn", Value::Undefined\)/,
+    'untrusted pages have jawnos.spawn withdrawn');
 my $backend = read_file("$root/engine/crates/jawn-web/src/jawnjs_backend.rs");
 like($backend, qr/SharedRuntime as JawnJs/, 'the jawn-web backend runs on SharedRuntime');
 like($backend, qr/fn set_thread_admission/, 'the backend forwards admission');
@@ -133,6 +139,7 @@ for my $test (
     'jawnjs_reports_the_threads_capability',
     'first_party_page_admits_jawnos_spawn_and_settles_its_promise',
     'untrusted_page_has_no_spawn_or_threads',
+    'off_origin_first_party_page_has_no_spawn_or_threads',
     'a_runtime_without_admission_refuses_spawn',
     'watchdog_budget_stops_a_runaway_worker_thread',
 ) {

@@ -114,7 +114,11 @@ pub fn runtime_capabilities_json() -> String {
     }
     out.push_str("],\"auto\":\"");
     out.push_str(auto);
-    out.push_str("\",\"reserved\":[\"v8\"]}");
+    if cfg!(feature = "jawnjs") {
+        out.push_str("\",\"reserved\":[\"v8\"],\"capabilities\":[\"threads\"]}");
+    } else {
+        out.push_str("\",\"reserved\":[\"v8\"],\"capabilities\":[]}");
+    }
     out
 }
 
@@ -171,6 +175,16 @@ mod tests {
         assert!(json.contains("\"auto\""));
         assert!(json.contains("\"none\""));
         assert!(json.contains("v8"));
+    }
+
+    #[test]
+    fn capabilities_json_reports_threads_only_on_a_jawnjs_build() {
+        let json = runtime_capabilities_json();
+        if cfg!(feature = "jawnjs") {
+            assert!(json.contains("\"capabilities\":[\"threads\"]"), "{json}");
+        } else {
+            assert!(!json.contains("threads"), "{json}");
+        }
     }
 
     #[test]
