@@ -43,7 +43,7 @@ and occlusion throttling so the page's sockets keep working behind another
 window; that also lets the full-surface compositor keep committing.
 
 The focus-gated JS pause landed as v0.1.6844 (`public/js/universal.js:53`,
-`public/js/manager/manager/07_timeshift.js:466-467`; the backdrop watchdog is
+`public/js/manager/manager/07_timeshift.js:476-477`; the backdrop watchdog is
 now 30 s and skips hidden pages at `backgroundprinter.js:114-150`). That removes
 page-side work out of focus, but it cannot make Chromium stop compositing the
 whole surface, and it does nothing about a hidden native window covering the

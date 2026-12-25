@@ -260,6 +260,55 @@ function timelineGlide(diff) {
 	clothesLinePos['timelineSmoothScrolling'] = requestAnimationFrame(glide);
 }
 
+// The longest a slide home to the present may take: long enough to read as a
+// move, short enough that a tap never feels unanswered.
+var JAWNOS_NOW_SLIDE_MAX_MS = 1000;
+
+// Slide the drawn view onto the present instead of cutting to it. It turns the
+// view with timelineScroller a frame at a time, like a glide, but over a fixed
+// duration rather than a decay, and eased so it lands soft. False when there is
+// no drawn view or nowhere to go, so the caller can reset at once; true when
+// the animation has taken over and will call finish() on the tick it lands.
+function timelineSlideToNow(finish) {
+	if (typeof response === 'undefined' || !response || !response.appts || !response.appts['__specs']) { return false; }
+	if (typeof timelineScroller !== 'function' || typeof graphicalize !== 'function') { return false; }
+	var specs = response.appts['__specs'];
+	var from = numeral(specs['timestamp']).value();
+	var target = Date.now();
+	var span = numeral(specs['end']).value() - numeral(specs['start']).value();
+	var ww = $('#background').width();
+	if (!isFinite(from) || !from || !isFinite(span) || span <= 0 || !ww) { return false; }
+	var total = target - from;
+	// already there: no journey to animate
+	if (Math.abs(total) <= Math.max(50, span / ww)) { return false; }
+	var duration = Math.min(JAWNOS_NOW_SLIDE_MAX_MS, Math.max(200, Math.abs(total) / span * 500));
+	cancelAnimationFrame(clothesLinePos['timelineSmoothScrolling']);
+	var started = null;
+	var step = function(now) {
+		if (started == null) { started = now; }
+		var p = Math.min(1, (now - started) / duration);
+		var eased = (p < .5) ? (2 * p * p) : (1 - Math.pow(-2 * p + 2, 2) / 2);
+		var want = from + total * eased;
+		var have = numeral(response.appts['__specs']['timestamp']).value();
+		if (Math.abs(have - want) > 0.5) {
+			clothesLinePos['moving'] = Date.now();
+			// 'slide' moves the view exactly and leaves the time machine field
+			// alone; nowResetter has cleared it, so nothing re-anchors here.
+			timelineScroller({ sdiff: have - want, source: 'slide' });
+		}
+		if (p >= 1) {
+			clothesLinePos['timelineSmoothScrolling'] = undefined;
+			if (typeof finish === 'function') { finish(); }
+			return;
+		}
+		clothesLinePos['moving'] = Date.now();
+		clothesLinePos['timelineSmoothScrolling'] = requestAnimationFrame(step);
+	};
+	clothesLinePos['moving'] = Date.now();
+	clothesLinePos['timelineSmoothScrolling'] = requestAnimationFrame(step);
+	return true;
+}
+
 // A trackpad swipe arrives as a stream of small wheel events, and the last of
 // them are often tiny as the fingers slow - which is why swiping only glided
 // while the fingers were still moving. Keep the movement of the last fraction

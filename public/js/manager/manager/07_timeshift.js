@@ -20,6 +20,8 @@ function nowResetter() {
 	clothesLinePos['lastBX'] = undefined;
 	clothesLinePos['mouseDrag'] = 0;
 	clothesLinePos['startMove'] = undefined;
+	// Let go of the moment that held the view before a single frame moves: if the
+	// slide is interrupted, the view is already free to settle on the present.
 	$('#time_machine').val('');
 	$('#timeshift').val('');
 	localStorage.setItem('timeshift', '0');
@@ -27,6 +29,20 @@ function nowResetter() {
 	localStorage.setItem('timeshift', '');
 	timestamp = Date.now();
 	initializer();
+	debrief_setter();
+	// A view away from the present slides home in at most a second; one already
+	// there (or a layout with no drawn view) lands at once.
+	if (typeof timelineSlideToNow == 'function' && timelineSlideToNow(nowResetterArrived)) { return; }
+	nowResetterArrived();
+}
+
+// The landing of a now reset, run on the tick the view reaches the present.
+function nowResetterArrived() {
+	clothesLinePos['moving'] = 0;
+	clothesLinePos['lastBX'] = undefined;
+	clothesLinePos['mouseDrag'] = 0;
+	clothesLinePos['startMove'] = undefined;
+	timestamp = Date.now();
 	debrief_setter();
 	calculator();
 }
