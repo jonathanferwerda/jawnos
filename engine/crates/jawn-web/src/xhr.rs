@@ -1042,36 +1042,36 @@ impl XhrHub {
         let hub = self.clone();
         runtime.define_host_function(
             "__jawn_xhr_create",
-            Box::new(move |_args| Ok(JsValue::Number(hub.create() as f64))),
+            crate::hardening::guard_host(Box::new(move |_args| Ok(JsValue::Number(hub.create() as f64)))),
         )?;
         let hub = self.clone();
         runtime.define_host_function(
             "__jawn_xhr_open",
-            Box::new(move |args| {
+            crate::hardening::guard_host(Box::new(move |args| {
                 let id = id_arg(args.first())?;
                 let method = string_arg(args.get(1), "XHR method")?;
                 let url = string_arg(args.get(2), "XHR URL")?;
                 hub.open(id, &method, &url)
                     .map_err(|error| JsError::new(error.to_string()))?;
                 Ok(JsValue::Undefined)
-            }),
+            })),
         )?;
         let hub = self.clone();
         runtime.define_host_function(
             "__jawn_xhr_set_header",
-            Box::new(move |args| {
+            crate::hardening::guard_host(Box::new(move |args| {
                 let id = id_arg(args.first())?;
                 let name = string_arg(args.get(1), "XHR header name")?;
                 let value = string_arg(args.get(2), "XHR header value")?;
                 hub.set_request_header(id, &name, &value)
                     .map_err(|error| JsError::new(error.to_string()))?;
                 Ok(JsValue::Undefined)
-            }),
+            })),
         )?;
         let hub = self.clone();
         runtime.define_host_function(
             "__jawn_xhr_set_timeout",
-            Box::new(move |args| {
+            crate::hardening::guard_host(Box::new(move |args| {
                 let id = id_arg(args.first())?;
                 let millis = args
                     .get(1)
@@ -1081,184 +1081,184 @@ impl XhrHub {
                 hub.set_timeout(id, millis as u64)
                     .map_err(|error| JsError::new(error.to_string()))?;
                 Ok(JsValue::Undefined)
-            }),
+            })),
         )?;
         let hub = self.clone();
         runtime.define_host_function(
             "__jawn_xhr_set_with_credentials",
-            Box::new(move |args| {
+            crate::hardening::guard_host(Box::new(move |args| {
                 let id = id_arg(args.first())?;
                 let enabled = args.get(1).and_then(JsValue::as_bool).unwrap_or(false);
                 hub.set_with_credentials(id, enabled)
                     .map_err(|error| JsError::new(error.to_string()))?;
                 Ok(JsValue::Undefined)
-            }),
+            })),
         )?;
         let hub = self.clone();
         runtime.define_host_function(
             "__jawn_xhr_send",
-            Box::new(move |args| {
+            crate::hardening::guard_host(Box::new(move |args| {
                 let id = id_arg(args.first())?;
                 let body = args.get(1).and_then(JsValue::as_str).unwrap_or("");
                 let body = if body.is_empty() { None } else { Some(body) };
                 hub.send(id, body, now_seconds())
                     .map_err(|error| JsError::new(error.to_string()))?;
                 Ok(JsValue::Number(hub.status(id) as f64))
-            }),
+            })),
         )?;
         let hub = self.clone();
         runtime.define_host_function(
             "__jawn_xhr_status",
-            Box::new(move |args| {
+            crate::hardening::guard_host(Box::new(move |args| {
                 let id = id_arg(args.first())?;
                 Ok(JsValue::Number(hub.status(id) as f64))
-            }),
+            })),
         )?;
         let hub = self.clone();
         runtime.define_host_function(
             "__jawn_xhr_ready_state",
-            Box::new(move |args| {
+            crate::hardening::guard_host(Box::new(move |args| {
                 let id = id_arg(args.first())?;
                 Ok(JsValue::Number(hub.ready_state(id).code() as f64))
-            }),
+            })),
         )?;
         let hub = self.clone();
         runtime.define_host_function(
             "__jawn_xhr_send_async",
-            Box::new(move |args| {
+            crate::hardening::guard_host(Box::new(move |args| {
                 let id = id_arg(args.first())?;
                 let body = args.get(1).and_then(JsValue::as_str).unwrap_or("");
                 let body = if body.is_empty() { None } else { Some(body) };
                 hub.send_async(id, body, now_seconds())
                     .map_err(|error| JsError::new(error.to_string()))?;
                 Ok(JsValue::Undefined)
-            }),
+            })),
         )?;
         let hub = self.clone();
         runtime.define_host_function(
             "__jawn_xhr_set_handler",
-            Box::new(move |args| {
+            crate::hardening::guard_host(Box::new(move |args| {
                 let id = id_arg(args.first())?;
                 let name = string_arg(args.get(1), "XHR handler name")?;
                 hub.set_handler(id, &name);
                 Ok(JsValue::Undefined)
-            }),
+            })),
         )?;
         let hub = self.clone();
         runtime.define_host_function(
             "__jawn_xhr_abort",
-            Box::new(move |args| {
+            crate::hardening::guard_host(Box::new(move |args| {
                 let id = id_arg(args.first())?;
                 hub.abort(id);
                 Ok(JsValue::Undefined)
-            }),
+            })),
         )?;
         let hub = self.clone();
         runtime.define_host_function(
             "__jawn_xhr_status_text",
-            Box::new(move |args| {
+            crate::hardening::guard_host(Box::new(move |args| {
                 let id = id_arg(args.first())?;
                 Ok(JsValue::String(hub.status_text(id)))
-            }),
+            })),
         )?;
         let hub = self.clone();
         runtime.define_host_function(
             "__jawn_xhr_response_text",
-            Box::new(move |args| {
+            crate::hardening::guard_host(Box::new(move |args| {
                 let id = id_arg(args.first())?;
                 Ok(JsValue::String(hub.response_text(id)))
-            }),
+            })),
         )?;
         let hub = self.clone();
         runtime.define_host_function(
             "__jawn_xhr_response_b64",
-            Box::new(move |args| {
+            crate::hardening::guard_host(Box::new(move |args| {
                 let id = id_arg(args.first())?;
                 let bytes = hub
                     .response_bytes(id)
                     .map_err(|error| JsError::new(error.to_string()))?;
                 Ok(JsValue::String(base64_encode(&bytes)))
-            }),
+            })),
         )?;
         let hub = self.clone();
         runtime.define_host_function(
             "__jawn_xhr_set_response_type",
-            Box::new(move |args| {
+            crate::hardening::guard_host(Box::new(move |args| {
                 let id = id_arg(args.first())?;
                 let kind = string_arg(args.get(1), "XHR responseType")?;
                 hub.set_response_type(id, &kind)
                     .map_err(|error| JsError::new(error.to_string()))?;
                 Ok(JsValue::Undefined)
-            }),
+            })),
         )?;
         let hub = self.clone();
         runtime.define_host_function(
             "__jawn_xhr_response_type",
-            Box::new(move |args| {
+            crate::hardening::guard_host(Box::new(move |args| {
                 let id = id_arg(args.first())?;
                 Ok(JsValue::String(hub.response_type(id)))
-            }),
+            })),
         )?;
         let hub = self.clone();
         runtime.define_host_function(
             "__jawn_xhr_response_header",
-            Box::new(move |args| {
+            crate::hardening::guard_host(Box::new(move |args| {
                 let id = id_arg(args.first())?;
                 let name = string_arg(args.get(1), "XHR header name")?;
                 Ok(match hub.response_header(id, &name) {
                     Some(value) => JsValue::String(value),
                     None => JsValue::Null,
                 })
-            }),
+            })),
         )?;
         let hub = self.clone();
         runtime.define_host_function(
             "__jawn_xhr_all_response_headers",
-            Box::new(move |args| {
+            crate::hardening::guard_host(Box::new(move |args| {
                 let id = id_arg(args.first())?;
                 Ok(JsValue::String(hub.all_response_headers(id)))
-            }),
+            })),
         )?;
         let hub = self.clone();
         runtime.define_host_function(
             "__jawn_xhr_response_url",
-            Box::new(move |args| {
+            crate::hardening::guard_host(Box::new(move |args| {
                 let id = id_arg(args.first())?;
                 Ok(JsValue::String(hub.response_url(id)))
-            }),
+            })),
         )?;
         let hub = self.clone();
         runtime.define_host_function(
             "__jawn_xhr_error",
-            Box::new(move |args| {
+            crate::hardening::guard_host(Box::new(move |args| {
                 let id = id_arg(args.first())?;
                 Ok(match hub.error(id) {
                     Some(error) => JsValue::String(error),
                     None => JsValue::Null,
                 })
-            }),
+            })),
         )?;
         let hub = self.clone();
         runtime.define_host_function(
             "__jawn_xhr_override_mime_type",
-            Box::new(move |args| {
+            crate::hardening::guard_host(Box::new(move |args| {
                 let id = id_arg(args.first())?;
                 let mime = string_arg(args.get(1), "XHR MIME type")?;
                 hub.set_override_mime_type(id, &mime)
                     .map_err(|error| JsError::new(error.to_string()))?;
                 Ok(JsValue::Undefined)
-            }),
+            })),
         )?;
         let hub = self.clone();
         runtime.define_host_function(
             "__jawn_xhr_response_mime_type",
-            Box::new(move |args| {
+            crate::hardening::guard_host(Box::new(move |args| {
                 let id = id_arg(args.first())?;
                 Ok(match hub.response_mime_type(id) {
                     Some(mime) => JsValue::String(mime),
                     None => JsValue::Null,
                 })
-            }),
+            })),
         )?;
         runtime.eval(XHR_SHIM_JS)?;
         Ok(())
@@ -1441,12 +1441,12 @@ mod tests {
         runtime
             .define_host_function(
                 "xhr_probe",
-                Box::new(move |args| {
+                crate::hardening::guard_host(Box::new(move |args| {
                     if let Some(event) = args.first().and_then(JsValue::as_str) {
                         captured.lock().unwrap().push(event.to_string());
                     }
                     Ok(JsValue::Undefined)
-                }),
+                })),
             )
             .unwrap();
         hub.set_handler(id, "xhr_probe");
@@ -1501,12 +1501,12 @@ mod tests {
         runtime
             .define_host_function(
                 "xhr_probe",
-                Box::new(move |args| {
+                crate::hardening::guard_host(Box::new(move |args| {
                     if let Some(event) = args.first().and_then(JsValue::as_str) {
                         captured.lock().unwrap().push(event.to_string());
                     }
                     Ok(JsValue::Undefined)
-                }),
+                })),
             )
             .unwrap();
         let id = hub.create();
@@ -1533,12 +1533,12 @@ mod tests {
         runtime
             .define_host_function(
                 "xhr_probe",
-                Box::new(move |args| {
+                crate::hardening::guard_host(Box::new(move |args| {
                     if let Some(event) = args.first().and_then(JsValue::as_str) {
                         captured.lock().unwrap().push(event.to_string());
                     }
                     Ok(JsValue::Undefined)
-                }),
+                })),
             )
             .unwrap();
         (runtime, events)

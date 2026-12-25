@@ -40,6 +40,10 @@ fn to_seam(value: &JawnValue) -> JsValue {
         JawnValue::Bool(b) => JsValue::Bool(*b),
         JawnValue::Num(n) => JsValue::Number(*n),
         JawnValue::Str(s) => JsValue::String(s.clone()),
+        // The neutral seam has no BigInt/Symbol variants yet; carry the
+        // primitive's textual form across it (job 00000074).
+        JawnValue::BigInt(n) => JsValue::String(n.to_string()),
+        JawnValue::Symbol(_, description) => JsValue::String(format!("Symbol({description})")),
         JawnValue::Obj(id) => JsValue::Object(JsObject(id.0 as u64)),
     }
 }

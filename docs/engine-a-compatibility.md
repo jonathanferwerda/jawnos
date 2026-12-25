@@ -244,58 +244,41 @@ self-binding, `String.prototype.concat` and generic array-like
 `jawnjs_runs_vendored_jquery_361_as_an_external_script` and
 `t/2167-jawn-web-a48-external-jquery.t`.
 
-## A4.6 jawnjs house JavaScript compatibility report (2026-12-24)
+## A4.6 jawnjs house JavaScript compatibility report (2026-12-25)
 
 Tools: `engine/crates/jawnjs/examples/parse_corpus.rs` (also wrapped by
 `scripts/jawnjs_corpus_report.pl`) parses every `.js` under a root;
 `engine/crates/jawnjs/examples/runtime_probe.rs` runs 86 fresh-runtime
-probes with expected values. The report was taken on the tree at
-`v0.1.7264` (classes, typed arrays and heap budgeting present).
+probes with expected values. The report was re-taken at `v0.1.7295` after the
+A4 next five slices 10 (async/await, Symbol/WeakMap/BigInt, harness).
 
-**Parse (`public/js`, 363 files): 316 parse, 47 fail.** Hand-written WebUI
+**Parse (`public/js`, 364 files): 353 parse, 11 fail.** Hand-written WebUI
 code (`manager/`, `universal/`, `chunks/` and top-level house files, excluding
 `vendor/`, `office/vendor/`, `dos/`, `*.min.js`, `jquery-ui.js` and
-`three.min.js`): **346 files, 314 parse, 32 fail**; vendor/bundled: 17 files,
-2 parse, 15 fail. `public/js/jquery.js` (unminified 3.6.1) parses.
+`three.min.js`): **347 files, 347 parse, 0 fail**; vendor/bundled: 17 files,
+6 parse, 11 fail (the DOS emulator files, minified office/vendor bundles
+over the explicit caps, mediapipe wasm and three.min.js). `public/js/jquery.js`
+(unminified 3.6.1) parses.
 
-House parse failures by cause:
+House parse failures by cause: **none remaining**. The earlier slices cleared
+numeric literals (**00000069**), expression/operator syntax (**00000070**),
+async/await and class/fields/private/generator syntax (**00000071**), and
+parse budgets (**00000075**); the remaining files are vendored or DOS bundles
+excluded from the house set on purpose.
 
-- **Numeric literals** (30 house files use hex; 20 of the 32 failures): the
-  lexer reads `0x10` as `0` plus identifier `x10` (likewise `0b101`, `0o17`,
-  `1_000`), so declarations parse silently with the wrong value and
-  expressions fail after `>=`/`&` and similar operators. Job slice
-  **00000069**.
-- **Expression/operator syntax** (11 files with `&= |= ^= <<= >>= >>>=`; 3
-  with `**`; 3 with `?.`; 9 with computed property names; rest/default
-  destructuring): job slice **00000070**.
-- **Async/await and class syntax** (25 house files contain `async function`;
-  failures in `jp.js`, `warehouse.js`, `studio/12_export.js`,
-  `studio/16_bounce.js`, `studio/17_tools.js`, `universal/09_webui_diag.js`):
-  the `await` operator in expressions/ternaries/calls, async function
-  expressions/arrows, async object/class methods, class expressions, class
-  fields, private fields `#x` and generator methods do not parse yet. Job
-  slice **00000071** (depends on **00000052**).
-- **Parse budgets**: 100,000-token and source-size caps reject existing
-  bundles just over the line (`jquery-ui.js` 102,856 tokens; `music.js`
-  151,761; `js-dos.js` 107,502; vendored three/pdf/xlsx/face-api up to 256k
-  tokens and the 12 MB `pdf.worker.min.js`). Job slice **00000075**.
+**Runtime probe: 86 of 86 pass.** `Math.random` (**00000072**), `[] instanceof
+Array` and the built-in method breadth (**00000073**), and `Symbol`,
+`WeakMap`/`WeakSet`, `BigInt`/`10n` and generator/label syntax (**00000074**,
+**00000071**, **00000052**) all pass; the probe is pinned by `t/2163-jawnjs-house-js.t`.
 
-**Runtime probe: 61 of 86 pass.** Missing/failing built-ins (beside the parser
-syntax above): `Math.random` (**00000072**, 37 house files call it and it is
-where vendored jQuery 3.6.1 stops), `[] instanceof Array` (currently false),
-`Array.prototype.lastIndexOf/flat/flatMap`, `String.prototype.codePointAt/`
-`replaceAll`, `Number.isInteger` and `toFixed`, `Object.freeze/isFrozen/`
-`seal/preventExtensions`, `Function.length/name`, `Error.stack`,
-`JSON.stringify` replacer, `Symbol`, `WeakMap`/`WeakSet`, `BigInt` and
-`10n` (**00000073**, **00000074**).
-
-**Verdict:** the existing JawnOS WebUI JavaScript cannot run in `jawnjs`
-today: 32/346 hand-written files do not parse, and external jQuery 3.6.1
-(which parses) stops at `Math.random`. The A4.8.5 native jQuery surface does
-run its page on jawnjs and is measured across box, laptop and phone (see
-`docs/compositor-backed-engine.md` §5). Follow-up slices posted under
-`00000050`: 00000069 numeric literals, 00000070 expression/operator syntax,
-00000071 await/class syntax, 00000072 Math breadth, 00000073 built-in
+**Verdict:** the hand-written JawnOS WebUI JavaScript parses in `jawnjs`
+(347/347 house files) and the 86-probe runtime matrix is green; the smoke
+run of the Clock helpers and manager boot index under the `jawn-web` DOM/jQuery
+shims passes (`engine/crates/jawn-web/tests/a4_house_smoke.rs`). The A4.8.2
+external jQuery 3.6.1 slice (00000076) and the durable phone measurement
+runner (00000078) remain open; follow-up slices are posted under `00000050`:
+00000069 numeric literals, 00000070 expression/operator syntax, 00000071
+await/class syntax, 00000072 Math breadth, 00000073 built-in
 methods/instanceof, 00000074 Symbol/WeakMap/BigInt, 00000075 parse budgets,
 00000076 A4.8.2 external jQuery 3.6.1 on jawnjs, 00000077 house WebUI
 parse/run harness, 00000078 durable phone measurement runner.
@@ -2748,4 +2731,54 @@ and `src/layout_api.rs` reports `clip`. Tests: the crate's `parses_overflow`,
 
 - **A7 media loop and default playback rate landed 2026-12-24:** `src/media.rs` adds `loop_playback`/`default_playback_rate` state on `MediaElement` with `set_loop`/`is_looping`/`set_default_playback_rate`/`default_playback_rate`, wraps playback at the duration instead of ending while looping (non-loop end behavior unchanged), adds `__jawn_media_set_loop`/`__jawn_media_set_default_rate` hosts and `loop`/`defaultPlaybackRate` shim properties. Tests: `media_loop_wraps_at_end_and_default_rate_is_stored` and `t/2161-jawn-web-a7-slices-4.t`.
 - **A7 RTC data channel reliability configuration landed 2026-12-24:** `src/rtc.rs` adds `DataChannelReliability` (`ordered`/`from_ordered`/`default`, `max_retransmits`, `max_packet_life_time_ms`, `protocol`) with `validate()` enforcing the WebRTC mutual exclusion of retransmit and lifetime options via `RtcError::InvalidConfiguration`, and records the init fields on `RtcDataChannel`. Tests: `rtc_data_channel_reliability_validates_and_defaults` and `t/2161-jawn-web-a7-slices-4.t`.
+
+### A4 next five slices 10 landed 2026-12-25
+
+- **A4.6 jawnjs async/await runtime landed 2026-12-25:** `src/ast.rs` adds
+  `Expr::Await`; `src/parser.rs` parses `await` operands inside async function
+  and arrow bodies; `src/runtime.rs` marks `UserFn` async, returns a Promise
+  from every async call, unwraps a settled awaited promise, propagates a
+  rejection as a throw (catchable by `try`/`catch`), pumps queued jobs while a
+  promise is pending, and keeps the instruction/time budgets running across
+  the pumped turns (job 00000052). Tests:
+  `async_functions_await_values_and_propagate_rejections` and
+  `t/2166-jawn-web-a4-five-slices-10.t`.
+- **A4.6 jawnjs await and class/async syntax breadth landed 2026-12-25:**
+  `src/parser.rs`/`src/ast.rs`/`src/runtime.rs` add async function expressions
+  and arrows, async object and class methods, class expressions, instance and
+  static class fields (initializers evaluated per instance/static at class
+  creation), private `#x` fields through the lexer, generator function/method
+  declarations with `yield`, and labeled statements with `break`/`continue`
+  labels (job 00000071). Tests:
+  `class_async_fields_expressions_and_generator_syntax` and
+  `t/2166-jawn-web-a4-five-slices-10.t`.
+- **A4.6 jawnjs Symbol, WeakMap/WeakSet and BigInt landed 2026-12-25:**
+  `Value` adds `Symbol(id, description)` and `BigInt(i128)`, `typeof` reports
+  `symbol`/`bigint`, `Symbol`/`Symbol.for`/`Symbol.keyFor` and the well-known
+  symbols install, `WeakMap`/`WeakSet` store object-keyed entries with
+  `set`/`get`/`has`/`delete`/`add` and refuse non-object keys, `BigInt()`
+  converts strings/numbers, BigInt literals (`10n`, radix forms and `_`
+  separators) lex, `+`/`==`/`===` handle BigInt, and the jawn-web seam carries
+  the textual form across (job 00000074). Tests:
+  `symbol_weak_collections_and_bigint_work` and
+  `t/2166-jawn-web-a4-five-slices-10.t`.
+- **A4.6 jawnjs house WebUI parse/run harness landed 2026-12-25:** the corpus
+  report is now 353/364 files (347/347 hand-written house files, 0 house
+  failures) and the runtime probe 86/86; a new
+  `engine/crates/jawn-web/tests/a4_house_smoke.rs` parses representative
+  manager boot, Clock and form-helper scripts and loads the Clock helpers and
+  manager boot index under the DOM/native-jQuery shims on jawnjs; the native
+  jQuery shim gains `.ready` (job 00000077). Tests:
+  `representative_house_scripts_parse_on_jawnjs`,
+  `representative_house_scripts_load_under_the_jawn_web_shims`,
+  `t/2163-jawnjs-house-js.t` and `t/2166-jawn-web-a4-five-slices-10.t`.
+- **A4.5 host-boundary audit for newer host surfaces landed 2026-12-25:**
+  `src/hardening.rs` adds `guard_host` (re-entrancy guard, bounded argument
+  count, NUL/oversized string and non-finite number refusal) and every
+  `__jawn_*` registration in XHR/fetch, canvas, media/audio/RTC, WebAuthn,
+  URL/history/clipboard/encoding, IndexedDB/Cache Storage/Service Worker and
+  trust now registers through it (264 registrations across 15 files). Tests:
+  `every_audited_surface_registers_guarded_host_functions`,
+  `guard_host_enforces_size_finite_arity_and_reentrancy` and
+  `t/2166-jawn-web-a4-five-slices-10.t`.
 

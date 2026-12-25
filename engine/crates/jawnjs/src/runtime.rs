@@ -26,6 +26,10 @@ pub enum Value {
     Bool(bool),
     Num(f64),
     Str(String),
+    /// A BigInt value (job 00000074).
+    BigInt(i128),
+    /// A Symbol value: unique id plus display description (job 00000074).
+    Symbol(u64, String),
     Obj(ObjId),
 }
 
@@ -53,6 +57,8 @@ pub struct UserFn {
     body: Vec<Stmt>,
     env: Rc<RefCell<Env>>,
     arrow: bool,
+    is_async: bool,
+    generator: bool,
 }
 
 /// A native built-in or host callback. Receives the runtime, arguments, the
@@ -89,6 +95,8 @@ pub enum ObjKind {
     RegExp(Regex),
     Map(Vec<(Value, Value)>),
     Set(Vec<Value>),
+    WeakMap(Vec<(ObjId, Value)>),
+    WeakSet(Vec<ObjId>),
     Date(i64),
     ArrayBuffer(Vec<u8>),
     TypedArray {
@@ -205,6 +213,8 @@ pub struct Runtime {
     call_depth: usize,
     max_call_depth: usize,
     rng_state: u64,
+    symbol_counter: u64,
+    symbol_registry: BTreeMap<String, u64>,
     console_lines: Vec<String>,
     unhandled_rejections: Vec<String>,
 }
@@ -247,6 +257,8 @@ impl Runtime {
             call_depth: 0,
             max_call_depth: DEFAULT_MAX_CALL_DEPTH,
             rng_state: 0x9E37_79B9_7F4A_7C15,
+            symbol_counter: 1,
+            symbol_registry: BTreeMap::new(),
             console_lines: Vec::new(),
             unhandled_rejections: Vec::new(),
         };
@@ -397,6 +409,32 @@ impl Runtime {
         let regexp_ctor = rt.native_function(Some("RegExp"), regexp_constructor);
         let map_ctor = rt.native_function(Some("Map"), map_constructor);
         let set_ctor = rt.native_function(Some("Set"), set_constructor);
+        let weakmap_ctor = rt.native_function(Some("WeakMap"), weakmap_constructor);
+        let weakset_ctor = rt.native_function(Some("WeakSet"), weakset_constructor);
+        let symbol_ctor = rt.native_function(Some("Symbol"), symbol_constructor);
+        let symbol_for = rt.native_function(Some("for"), symbol_for);
+        let symbol_key_for = rt.native_function(Some("keyFor"), symbol_key_for);
+        rt.set_prop(symbol_ctor, "for", Value::Obj(symbol_for));
+        rt.set_prop(symbol_ctor, "keyFor", Value::Obj(symbol_key_for));
+        for well_known in [
+            "asyncIterator",
+            "hasInstance",
+            "isConcatSpreadable",
+            "iterator",
+            "match",
+            "matchAll",
+            "replace",
+            "search",
+            "species",
+            "split",
+            "toPrimitive",
+            "toStringTag",
+            "unscopables",
+        ] {
+            let symbol = rt.symbol_value(well_known.to_string());
+            rt.set_prop(symbol_ctor, well_known, symbol);
+        }
+        let bigint_ctor = rt.native_function(Some("BigInt"), bigint_constructor);
         let string_ctor = rt.native_function(Some("String"), string_constructor);
         let from_char_code = rt.native_function(Some("fromCharCode"), string_from_char_code);
         rt.set_prop(string_ctor, "fromCharCode", Value::Obj(from_char_code));
@@ -572,6 +610,10 @@ impl Runtime {
         rt.set_prop(global, "RegExp", Value::Obj(regexp_ctor));
         rt.set_prop(global, "Map", Value::Obj(map_ctor));
         rt.set_prop(global, "Set", Value::Obj(set_ctor));
+        rt.set_prop(global, "WeakMap", Value::Obj(weakmap_ctor));
+        rt.set_prop(global, "WeakSet", Value::Obj(weakset_ctor));
+        rt.set_prop(global, "Symbol", Value::Obj(symbol_ctor));
+        rt.set_prop(global, "BigInt", Value::Obj(bigint_ctor));
         rt.set_prop(global, "Promise", Value::Obj(promise_ctor));
         rt.set_prop(global, "Date", Value::Obj(date_ctor));
         rt.set_prop(global, "console", Value::Obj(console));
@@ -647,6 +689,8 @@ impl Runtime {
                 ObjKind::Array(elements) => elements.len() * 16,
                 ObjKind::Map(entries) => entries.len() * 32,
                 ObjKind::Set(items) => items.len() * 16,
+                ObjKind::WeakMap(entries) => entries.len() * 32,
+                ObjKind::WeakSet(items) => items.len() * 16,
                 ObjKind::ArrayBuffer(bytes) => bytes.len(),
                 ObjKind::TypedArray { length, .. } => *length * 16,
                 ObjKind::DataView { byte_length, .. } => *byte_length,
@@ -739,6 +783,19 @@ impl Runtime {
                 match &object.kind {
                     ObjKind::Array(elements) | ObjKind::Set(elements) => {
                         for value in elements {
+                            if let Value::Obj(child) = value {
+                                objects.push(*child);
+                            }
+                        }
+                    }
+                    ObjKind::WeakSet(elements) => {
+                        for child in elements {
+                            objects.push(*child);
+                        }
+                    }
+                    ObjKind::WeakMap(entries) => {
+                        for (key, value) in entries {
+                            objects.push(*key);
                             if let Value::Obj(child) = value {
                                 objects.push(*child);
                             }
@@ -972,6 +1029,8 @@ impl Runtime {
                 | ObjKind::RegExp(_)
                 | ObjKind::Map(_)
                 | ObjKind::Set(_)
+                | ObjKind::WeakMap(_)
+                | ObjKind::WeakSet(_)
                 | ObjKind::Date(_)
                 | ObjKind::ArrayBuffer(_)
                 | ObjKind::TypedArray { .. }
@@ -1253,6 +1312,8 @@ impl Runtime {
             ObjKind::RegExp(_) => "regexp",
             ObjKind::Map(_) => "map",
             ObjKind::Set(_) => "set",
+            ObjKind::WeakMap(_) => "weakmap",
+            ObjKind::WeakSet(_) => "weakset",
             ObjKind::Date(_) => "date",
             ObjKind::ArrayBuffer(_) => "arraybuffer",
             ObjKind::TypedArray { .. } => "typed",
@@ -1385,38 +1446,88 @@ impl Runtime {
             if processed > MAX_JOBS_PER_DRAIN {
                 return Err(JsError::new("promise job budget exceeded"));
             }
-            if self.is_function(&job.callback) {
-                match self.call_value(
-                    job.callback.clone(),
-                    Value::Undefined,
-                    &[job.argument.clone()],
-                    false,
-                ) {
-                    Ok(result) => {
-                        if let Some(derived) = job.derived {
-                            self.resolve_derived(derived, result);
-                        }
-                    }
-                    Err(Signal::Throw(reason)) => {
-                        if let Some(derived) = job.derived {
-                            self.settle_promise(derived, false, reason);
-                        }
-                    }
-                    Err(Signal::Fatal(message)) => {
-                        return Err(JsError::new(message));
-                    }
-                    Err(_) => return Err(JsError::new("promise reaction failed")),
-                }
-            } else if let Some(derived) = job.derived {
-                if job.fulfilled {
-                    self.resolve_derived(derived, job.argument);
-                } else {
-                    self.settle_promise(derived, false, job.argument);
-                }
+            match self.run_job(job) {
+                Ok(()) => {}
+                Err(Signal::Fatal(message)) => return Err(JsError::new(message)),
+                Err(_) => return Err(JsError::new("promise reaction failed")),
             }
         }
         self.collect_unhandled_rejections();
         Ok(())
+    }
+
+    fn run_job(&mut self, job: PromiseJob) -> Result<(), Signal> {
+        if self.is_function(&job.callback) {
+            match self.call_value(
+                job.callback.clone(),
+                Value::Undefined,
+                &[job.argument.clone()],
+                false,
+            ) {
+                Ok(result) => {
+                    if let Some(derived) = job.derived {
+                        self.resolve_derived(derived, result);
+                    }
+                }
+                Err(Signal::Throw(reason)) => {
+                    if let Some(derived) = job.derived {
+                        self.settle_promise(derived, false, reason);
+                    }
+                }
+                Err(other) => return Err(other),
+            }
+        } else if let Some(derived) = job.derived {
+            if job.fulfilled {
+                self.resolve_derived(derived, job.argument);
+            } else {
+                self.settle_promise(derived, false, job.argument);
+            }
+        }
+        Ok(())
+    }
+
+    /// Allocate a fresh unique symbol value.
+    fn symbol_value(&mut self, description: String) -> Value {
+        let id = self.symbol_counter;
+        self.symbol_counter = self.symbol_counter.wrapping_add(1).max(1);
+        Value::Symbol(id, description)
+    }
+
+    /// `await` implementation (job 00000052): unwrap a settled promise,
+    /// propagate a rejection, and pump the job queue while a promise is
+    /// pending. The runtime is single-threaded, so a pending promise whose
+    /// settlement depends on this turn's jobs settles here; budgets keep
+    /// running across the pumped turns.
+    fn await_value(&mut self, value: Value) -> Result<Value, Signal> {
+        let Some(pid) = self.is_promise(&value) else {
+            return Ok(value);
+        };
+        self.mark_handled(pid);
+        let mut processed = 0usize;
+        loop {
+            match self.promise_state(pid) {
+                Some(PromiseState::Fulfilled(value)) => return Ok(value),
+                Some(PromiseState::Rejected(reason)) => return Err(Signal::Throw(reason)),
+                Some(PromiseState::Pending { .. }) => {}
+                None => return Ok(value),
+            }
+            let Some(job) = self.jobs.pop_front() else {
+                return Err(Signal::Throw(self.error_value(
+                    "TypeError",
+                    "await on a promise that cannot settle in this runtime",
+                )));
+            };
+            processed += 1;
+            if processed > MAX_JOBS_PER_DRAIN {
+                return Err(Signal::fatal("promise job budget exceeded"));
+            }
+            match self.run_job(job) {
+                Ok(()) => {}
+                Err(Signal::Throw(reason)) => return Err(Signal::Throw(reason)),
+                Err(Signal::Fatal(message)) => return Err(Signal::Fatal(message)),
+                Err(_) => return Err(Signal::fatal("promise reaction failed")),
+            }
+        }
     }
 
     /// Unhandled rejection reasons collected by drains and not yet taken.
@@ -1498,6 +1609,7 @@ impl Runtime {
         name: &str,
         super_class: Option<&Expr>,
         methods: &[ClassMethod],
+        fields: &[ClassField],
         env: &Rc<RefCell<Env>>,
     ) -> Result<Value, Signal> {
         let (super_ctor, super_proto) = match super_class {
@@ -1545,11 +1657,35 @@ impl Runtime {
             ),
             None => (Vec::new(), Vec::new()),
         };
+        // Instance fields initialize at the start of the constructor body
+        // (job 00000071); static fields are evaluated on the constructor below.
+        let body = {
+            let mut prefix = Vec::new();
+            for field in fields.iter().filter(|field| !field.is_static) {
+                let value_expr = field
+                    .init
+                    .clone()
+                    .unwrap_or_else(|| Expr::Ident("undefined".to_string()));
+                let target = Expr::Member {
+                    object: Box::new(Expr::This),
+                    prop: MemberProp::Named(field.name.clone()),
+                };
+                prefix.push(Stmt::Expr(Expr::Assign {
+                    op: AssignOp::Set,
+                    target: Box::new(target),
+                    value: Box::new(value_expr),
+                }));
+            }
+            prefix.extend(body);
+            prefix
+        };
         let user = UserFn {
             params,
-            body,
+            body: body.clone(),
             env: class_env.clone(),
             arrow: false,
+            is_async: false,
+            generator: false,
         };
         let ctor_id = self.alloc(ObjKind::Function {
             f: Func::User(user),
@@ -1561,6 +1697,13 @@ impl Runtime {
         }
         self.set_prop(ctor_id, "prototype", Value::Obj(proto_id));
         self.set_prop(proto_id, "constructor", Value::Obj(ctor_id));
+        for field in fields.iter().filter(|field| field.is_static) {
+            let value = match &field.init {
+                Some(expr) => self.eval_expr(expr, &class_env)?,
+                None => Value::Undefined,
+            };
+            self.set_prop(ctor_id, &field.name, value);
+        }
         env.borrow_mut()
             .vars
             .insert(name.to_string(), Value::Obj(ctor_id));
@@ -1573,6 +1716,8 @@ impl Runtime {
                 body: method.body.clone(),
                 env: class_env.clone(),
                 arrow: false,
+                is_async: method.is_async,
+                generator: method.generator,
             };
             let fn_id = self.alloc(ObjKind::Function {
                 f: Func::User(user),
@@ -1787,12 +1932,21 @@ impl Runtime {
     ) -> Result<Value, Signal> {
         // Hoist function declarations in this scope.
         for stmt in stmts {
-            if let Stmt::Function { name, params, body } = stmt {
+            if let Stmt::Function {
+                name,
+                params,
+                body,
+                is_async,
+                generator,
+            } = stmt
+            {
                 let user = UserFn {
                     params: params.clone(),
                     body: body.clone(),
                     env: env.clone(),
                     arrow: false,
+                    is_async: *is_async,
+                    generator: *generator,
                 };
                 let id = self.alloc(ObjKind::Function {
                     f: Func::User(user),
@@ -1825,8 +1979,9 @@ impl Runtime {
         match stmt {
             Stmt::Empty | Stmt::Function { .. } => Ok(Value::Undefined),
             Stmt::Block(body) => self.exec_stmts(body, env),
-            Stmt::Class { name, super_class, methods } => {
-                self.eval_class(name, super_class.as_ref(), methods, &env)
+            Stmt::Label(_, body) => self.exec_stmt(body, env),
+            Stmt::Class { name, super_class, methods, fields } => {
+                self.eval_class(name, super_class.as_ref(), methods, fields, &env)
             }
             Stmt::Var(_kind, decls) => {
                 for (name, init) in decls {
@@ -2041,6 +2196,10 @@ impl Runtime {
                 Lit::Str(s) => Value::Str(s.clone()),
                 Lit::Bool(b) => Value::Bool(*b),
                 Lit::Null => Value::Null,
+                Lit::BigInt(digits) => digits
+                    .parse::<i128>()
+                    .map(Value::BigInt)
+                    .unwrap_or(Value::Num(f64::NAN)),
             }),
             Expr::Template(parts) => {
                 let mut out = String::new();
@@ -2133,7 +2292,7 @@ impl Runtime {
                 }
                 Ok(Value::Obj(id))
             }
-            Expr::Function { name, params, body, .. } => {
+            Expr::Function { name, params, body, is_async, generator } => {
                 let self_env = name.as_ref().map(|_| {
                     Rc::new(RefCell::new(Env {
                         vars: BTreeMap::new(),
@@ -2148,6 +2307,8 @@ impl Runtime {
                         .map(|scope| scope.clone())
                         .unwrap_or_else(|| env.clone()),
                     arrow: false,
+                    is_async: *is_async,
+                    generator: *generator,
                 };
                 let id = self.alloc(ObjKind::Function {
                     f: Func::User(user),
@@ -2161,7 +2322,7 @@ impl Runtime {
                 }
                 Ok(Value::Obj(id))
             }
-            Expr::Arrow { params, body } => {
+            Expr::Arrow { params, body, is_async } => {
                 let body = match body {
                     ArrowBody::Block(stmts) => stmts.clone(),
                     ArrowBody::Expr(expr) => vec![Stmt::Return(Some((**expr).clone()))],
@@ -2171,12 +2332,26 @@ impl Runtime {
                     body,
                     env: env.clone(),
                     arrow: true,
+                    is_async: *is_async,
+                    generator: false,
                 };
                 let id = self.alloc(ObjKind::Function {
                     f: Func::User(user),
                     name: None,
                 });
                 Ok(Value::Obj(id))
+            }
+            Expr::Await(inner) => {
+                let value = self.eval_expr(inner, env)?;
+                self.await_value(value)
+            }
+            Expr::Yield(inner) => match inner {
+                Some(inner) => self.eval_expr(inner, env),
+                None => Ok(Value::Undefined),
+            },
+            Expr::Class { name, super_class, methods, fields } => {
+                let class_name = name.clone().unwrap_or_default();
+                self.eval_class(&class_name, super_class.as_deref(), methods, fields, env)
             }
             Expr::Member { object, prop } => {
                 let receiver = self.eval_expr(object, env)?;
@@ -2464,6 +2639,8 @@ impl Runtime {
                     Value::Null => "null",
                     Value::Bool(_) => "boolean",
                     Value::Num(_) => "number",
+                    Value::BigInt(_) => "bigint",
+                    Value::Symbol(_, _) => "symbol",
                     Value::Str(_) => "string",
                     Value::Obj(_) => "object",
                 };
@@ -2746,6 +2923,8 @@ impl Runtime {
                     "regexp" => return self.call_regexp_method(id, &key, &values),
                     "map" => return self.call_map_method(id, &key, &values),
                     "set" => return self.call_set_method(id, &key, &values),
+                    "weakmap" => return self.call_weakmap_method(id, &key, &values),
+                    "weakset" => return self.call_weakset_method(id, &key, &values),
                     "typed" => return self.call_typed_method(id, &key, &values),
                     "dataview" => return self.call_dataview_method(id, &key, &values),
                     _ => {}
@@ -2767,12 +2946,14 @@ impl Runtime {
             )));
         }
 
-        if let Expr::Function { name, params, body } = callee {
+        if let Expr::Function { name, params, body, is_async, generator } = callee {
             let user = UserFn {
                 params: params.clone(),
                 body: body.clone(),
                 env: env.clone(),
                 arrow: false,
+                is_async: *is_async,
+                generator: *generator,
             };
             let id = self.alloc(ObjKind::Function {
                 f: Func::User(user),
@@ -2858,6 +3039,26 @@ impl Runtime {
 
                 let result = self.exec_stmts(&user.body, call_env);
                 self.call_depth = self.call_depth.saturating_sub(1);
+                if user.is_async {
+                    let promise = self.pending_promise();
+                    match result {
+                        Ok(value) | Err(Signal::Return(value)) => {
+                            self.settle_promise(promise, true, value);
+                        }
+                        Err(Signal::Throw(reason)) => {
+                            self.settle_promise(promise, false, reason);
+                        }
+                        Err(Signal::Fatal(message)) => return Err(Signal::Fatal(message)),
+                        Err(_) => {
+                            let error = self.error_value(
+                                "SyntaxError",
+                                "illegal control flow in async function",
+                            );
+                            self.settle_promise(promise, false, error);
+                        }
+                    }
+                    return Ok(Value::Obj(promise));
+                }
                 match result {
                     Err(Signal::Return(value)) => {
                         if is_new {
@@ -4394,6 +4595,134 @@ impl Runtime {
             ))),
         }
     }
+
+    fn call_weakmap_method(
+        &mut self,
+        id: ObjId,
+        key: &str,
+        args: &[Value],
+    ) -> Result<Value, Signal> {
+        let Some(key_id) = args.first().and_then(|value| match value {
+            Value::Obj(obj) => Some(*obj),
+            _ => None,
+        }) else {
+            if matches!(key, "set" | "get" | "has" | "delete") {
+                return Err(Signal::Throw(self.error_value(
+                    "TypeError",
+                    "WeakMap keys must be objects",
+                )));
+            }
+            return Ok(Value::Undefined);
+        };
+        match key {
+            "set" => {
+                let value = args.get(1).cloned().unwrap_or(Value::Undefined);
+                let mut object = self.heap[id.0].borrow_mut();
+                if let ObjKind::WeakMap(entries) = &mut object.kind {
+                    if let Some(slot) = entries.iter_mut().find(|(ek, _)| *ek == key_id) {
+                        slot.1 = value;
+                    } else {
+                        entries.push((key_id, value));
+                    }
+                }
+                Ok(Value::Obj(id))
+            }
+            "get" => {
+                let object = self.heap[id.0].borrow();
+                let found = match &object.kind {
+                    ObjKind::WeakMap(entries) => entries
+                        .iter()
+                        .find(|(ek, _)| *ek == key_id)
+                        .map(|(_, value)| value.clone()),
+                    _ => None,
+                };
+                Ok(found.unwrap_or(Value::Undefined))
+            }
+            "has" => {
+                let object = self.heap[id.0].borrow();
+                let found = match &object.kind {
+                    ObjKind::WeakMap(entries) => entries.iter().any(|(ek, _)| *ek == key_id),
+                    _ => false,
+                };
+                Ok(Value::Bool(found))
+            }
+            "delete" => {
+                let mut object = self.heap[id.0].borrow_mut();
+                let removed = if let ObjKind::WeakMap(entries) = &mut object.kind {
+                    if let Some(pos) = entries.iter().position(|(ek, _)| *ek == key_id) {
+                        entries.remove(pos);
+                        true
+                    } else {
+                        false
+                    }
+                } else {
+                    false
+                };
+                Ok(Value::Bool(removed))
+            }
+            _ => Err(Signal::Throw(self.error_value(
+                "TypeError",
+                &format!("WeakMap method {key} is not implemented"),
+            ))),
+        }
+    }
+
+    fn call_weakset_method(
+        &mut self,
+        id: ObjId,
+        key: &str,
+        args: &[Value],
+    ) -> Result<Value, Signal> {
+        let Some(key_id) = args.first().and_then(|value| match value {
+            Value::Obj(obj) => Some(*obj),
+            _ => None,
+        }) else {
+            if matches!(key, "add" | "has" | "delete") {
+                return Err(Signal::Throw(self.error_value(
+                    "TypeError",
+                    "WeakSet values must be objects",
+                )));
+            }
+            return Ok(Value::Undefined);
+        };
+        match key {
+            "add" => {
+                let mut object = self.heap[id.0].borrow_mut();
+                if let ObjKind::WeakSet(items) = &mut object.kind {
+                    if !items.iter().any(|item| *item == key_id) {
+                        items.push(key_id);
+                    }
+                }
+                Ok(Value::Obj(id))
+            }
+            "has" => {
+                let object = self.heap[id.0].borrow();
+                let found = match &object.kind {
+                    ObjKind::WeakSet(items) => items.iter().any(|item| *item == key_id),
+                    _ => false,
+                };
+                Ok(Value::Bool(found))
+            }
+            "delete" => {
+                let mut object = self.heap[id.0].borrow_mut();
+                let removed = if let ObjKind::WeakSet(items) = &mut object.kind {
+                    if let Some(pos) = items.iter().position(|item| *item == key_id) {
+                        items.remove(pos);
+                        true
+                    } else {
+                        false
+                    }
+                } else {
+                    false
+                };
+                Ok(Value::Bool(removed))
+            }
+            _ => Err(Signal::Throw(self.error_value(
+                "TypeError",
+                &format!("WeakSet method {key} is not implemented"),
+            ))),
+        }
+    }
 }
 
 // ----- native constructors ---------------------------------------------
@@ -4698,6 +5027,163 @@ fn set_constructor(
         }
     }
     Ok(Value::Obj(id))
+}
+
+fn weakmap_constructor(
+    rt: &mut Runtime,
+    args: &[Value],
+    _this: Value,
+    _new: bool,
+) -> Result<Value, Signal> {
+    let id = rt.alloc(ObjKind::WeakMap(Vec::new()));
+    if let Some(iterable) = args.first() {
+        if let Some(entries) = array_like_elements(rt, iterable) {
+            for entry in entries {
+                if let Some(pair) = array_like_elements(rt, &entry) {
+                    if pair.len() >= 2 {
+                        let Value::Obj(key_id) = pair[0] else {
+                            return Err(Signal::Throw(
+                                rt.error_value("TypeError", "WeakMap keys must be objects"),
+                            ));
+                        };
+                        let mut object = rt.heap[id.0].borrow_mut();
+                        if let ObjKind::WeakMap(map) = &mut object.kind {
+                            if let Some(slot) = map.iter_mut().find(|(ek, _)| *ek == key_id) {
+                                slot.1 = pair[1].clone();
+                            } else {
+                                map.push((key_id, pair[1].clone()));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    Ok(Value::Obj(id))
+}
+
+fn weakset_constructor(
+    rt: &mut Runtime,
+    args: &[Value],
+    _this: Value,
+    _new: bool,
+) -> Result<Value, Signal> {
+    let id = rt.alloc(ObjKind::WeakSet(Vec::new()));
+    if let Some(iterable) = args.first() {
+        if let Some(items) = array_like_elements(rt, iterable) {
+            let mut keys = Vec::with_capacity(items.len());
+            for item in items {
+                let Value::Obj(key_id) = item else {
+                    return Err(Signal::Throw(
+                        rt.error_value("TypeError", "WeakSet values must be objects"),
+                    ));
+                };
+                keys.push(key_id);
+            }
+            let mut object = rt.heap[id.0].borrow_mut();
+            if let ObjKind::WeakSet(set) = &mut object.kind {
+                for key_id in keys {
+                    if !set.iter().any(|existing| *existing == key_id) {
+                        set.push(key_id);
+                    }
+                }
+            }
+        }
+    }
+    Ok(Value::Obj(id))
+}
+
+fn symbol_constructor(
+    rt: &mut Runtime,
+    args: &[Value],
+    _this: Value,
+    _new: bool,
+) -> Result<Value, Signal> {
+    let description = args
+        .first()
+        .map(|value| match value {
+            Value::Undefined => String::new(),
+            other => to_string_value(other),
+        })
+        .unwrap_or_default();
+    Ok(rt.symbol_value(description))
+}
+
+fn symbol_for(
+    rt: &mut Runtime,
+    args: &[Value],
+    _this: Value,
+    _new: bool,
+) -> Result<Value, Signal> {
+    let key = args.first().map(to_string_value).unwrap_or_default();
+    if let Some(id) = rt.symbol_registry.get(&key) {
+        return Ok(Value::Symbol(*id, key));
+    }
+    let id = rt.symbol_counter;
+    rt.symbol_counter = rt.symbol_counter.wrapping_add(1).max(1);
+    rt.symbol_registry.insert(key.clone(), id);
+    Ok(Value::Symbol(id, key))
+}
+
+fn symbol_key_for(
+    rt: &mut Runtime,
+    args: &[Value],
+    _this: Value,
+    _new: bool,
+) -> Result<Value, Signal> {
+    match args.first() {
+        Some(Value::Symbol(id, _)) => {
+            let key = rt
+                .symbol_registry
+                .iter()
+                .find(|(_, registered)| *registered == id)
+                .map(|(key, _)| key.clone());
+            Ok(key.map(Value::Str).unwrap_or(Value::Undefined))
+        }
+        _ => Ok(Value::Undefined),
+    }
+}
+
+fn bigint_constructor(
+    rt: &mut Runtime,
+    args: &[Value],
+    _this: Value,
+    _new: bool,
+) -> Result<Value, Signal> {
+    let value = match args.first() {
+        Some(Value::BigInt(n)) => Value::BigInt(*n),
+        Some(Value::Num(n)) => {
+            if !n.is_finite() || n.fract() != 0.0 {
+                return Err(Signal::Throw(rt.error_value(
+                    "RangeError",
+                    "BigInt value must be an integer",
+                )));
+            }
+            Value::BigInt(*n as i128)
+        }
+        Some(Value::Bool(b)) => Value::BigInt(if *b { 1 } else { 0 }),
+        Some(Value::Str(text)) => match text.trim().parse::<i128>() {
+            Ok(n) => Value::BigInt(n),
+            Err(_) => {
+                return Err(Signal::Throw(rt.error_value(
+                    "SyntaxError",
+                    "cannot convert string to BigInt",
+                )))
+            }
+        },
+        Some(Value::Undefined) => {
+            return Err(Signal::Throw(
+                rt.error_value("TypeError", "cannot convert undefined to BigInt"),
+            ))
+        }
+        Some(Value::Null) => {
+            return Err(Signal::Throw(
+                rt.error_value("TypeError", "cannot convert null to BigInt"),
+            ))
+        }
+        _ => Value::BigInt(0),
+    };
+    Ok(value)
 }
 
 fn string_constructor(
@@ -5373,6 +5859,8 @@ fn function_constructor(
         body: program.body,
         env: rt.global_env.clone(),
         arrow: false,
+        is_async: false,
+        generator: false,
     };
     let id = rt.alloc(ObjKind::Function {
         f: Func::User(user),
@@ -6239,6 +6727,8 @@ fn object_proto_to_string(
         Value::Null => "Null",
         Value::Bool(_) => "Boolean",
         Value::Num(_) => "Number",
+        Value::BigInt(_) => "BigInt",
+        Value::Symbol(_, _) => "Symbol",
         Value::Str(_) => "String",
         Value::Obj(id) => match rt.heap[id.0].borrow().kind {
             ObjKind::Array(_) => "Array",
@@ -6248,6 +6738,8 @@ fn object_proto_to_string(
             ObjKind::RegExp(_) => "RegExp",
             ObjKind::Map(_) => "Map",
             ObjKind::Set(_) => "Set",
+            ObjKind::WeakMap(_) => "WeakMap",
+            ObjKind::WeakSet(_) => "WeakSet",
             ObjKind::Date(_) => "Date",
             _ => "Object",
         },
@@ -7166,6 +7658,8 @@ fn json_write_with(
         Value::Undefined | Value::Null => out.push_str("null"),
         Value::Bool(b) => out.push_str(if *b { "true" } else { "false" }),
         Value::Num(n) => out.push_str(&format_num(*n)),
+        Value::BigInt(n) => out.push_str(&n.to_string()),
+        Value::Symbol(_, _) => out.push_str("null"),
         Value::Str(s) => {
             out.push('"');
             for c in s.chars() {
@@ -7306,6 +7800,8 @@ fn truthy(value: &Value) -> bool {
         Value::Undefined | Value::Null => false,
         Value::Bool(b) => *b,
         Value::Num(n) => *n != 0.0 && !n.is_nan(),
+        Value::BigInt(n) => *n != 0,
+        Value::Symbol(_, _) => true,
         Value::Str(s) => !s.is_empty(),
         Value::Obj(_) => true,
     }
@@ -7318,6 +7814,8 @@ fn to_number(value: &Value) -> f64 {
         Value::Bool(true) => 1.0,
         Value::Bool(false) => 0.0,
         Value::Num(n) => *n,
+        Value::BigInt(n) => *n as f64,
+        Value::Symbol(_, _) => f64::NAN,
         Value::Str(s) => s.trim().parse::<f64>().unwrap_or(f64::NAN),
         Value::Obj(_) => f64::NAN,
     }
@@ -7334,6 +7832,8 @@ fn display_value(value: &Value) -> String {
         Value::Bool(true) => "true".to_string(),
         Value::Bool(false) => "false".to_string(),
         Value::Num(n) => format_num(*n),
+        Value::BigInt(n) => n.to_string(),
+        Value::Symbol(_, description) => format!("Symbol({description})"),
         Value::Str(s) => s.clone(),
         Value::Obj(_) => "[object Object]".to_string(),
     }
@@ -7366,6 +7866,8 @@ fn type_of(value: &Value) -> &'static str {
         Value::Null => "object",
         Value::Bool(_) => "boolean",
         Value::Num(_) => "number",
+        Value::BigInt(_) => "bigint",
+        Value::Symbol(_, _) => "symbol",
         Value::Str(_) => "string",
         Value::Obj(id) => {
             // Functions report "function"; everything else is an object.
@@ -7383,6 +7885,8 @@ fn strict_eq(a: &Value, b: &Value) -> bool {
         (Value::Undefined, Value::Undefined) | (Value::Null, Value::Null) => true,
         (Value::Bool(x), Value::Bool(y)) => x == y,
         (Value::Num(x), Value::Num(y)) => x == y,
+        (Value::BigInt(x), Value::BigInt(y)) => x == y,
+        (Value::Symbol(x, _), Value::Symbol(y, _)) => x == y,
         (Value::Str(x), Value::Str(y)) => x == y,
         (Value::Obj(x), Value::Obj(y)) => x == y,
         _ => false,
@@ -7403,11 +7907,20 @@ fn loose_eq(a: &Value, b: &Value) -> bool {
         (Value::Bool(_), Value::Str(_)) | (Value::Str(_), Value::Bool(_)) => {
             to_number(a) == to_number(b)
         }
+        (Value::BigInt(x), Value::Num(y)) | (Value::Num(y), Value::BigInt(x)) => {
+            *y == *x as f64
+        }
+        (Value::BigInt(x), Value::Str(y)) | (Value::Str(y), Value::BigInt(x)) => {
+            y.trim().parse::<i128>().map(|n| n == *x).unwrap_or(false)
+        }
         _ => false,
     }
 }
 
 fn binary_add(l: Value, r: Value) -> Result<Value, Signal> {
+    if let (Value::BigInt(a), Value::BigInt(b)) = (&l, &r) {
+        return Ok(Value::BigInt(a.wrapping_add(*b)));
+    }
     if matches!(l, Value::Str(_)) || matches!(r, Value::Str(_)) {
         Ok(Value::Str(format!(
             "{}{}",
@@ -8915,5 +9428,118 @@ mod tests {
                 .unwrap(),
             Value::Num(9.0)
         );
+    }
+
+    #[test]
+    fn async_functions_await_values_and_propagate_rejections() {
+        let mut rt = Runtime::new();
+        rt.eval(
+            "var out = ''; async function add(a) { var b = await Promise.resolve(2); return a + b; } add(3).then(function (v) { out = 'sum' + v; });",
+        )
+        .unwrap();
+        rt.drain_jobs().unwrap();
+        assert_eq!(rt.eval("out").unwrap(), Value::Str("sum5".into()));
+
+        rt.eval(
+            "var err = ''; async function bad() { await Promise.reject('boom'); return 'no'; } bad().catch(function (e) { err = e; });",
+        )
+        .unwrap();
+        rt.drain_jobs().unwrap();
+        assert_eq!(rt.eval("err").unwrap(), Value::Str("boom".into()));
+
+        rt.eval(
+            "var caught = ''; async function guarded() { try { await Promise.reject('x'); return 'no'; } catch (e) { return 'caught:' + e; } } guarded().then(function (v) { caught = v; });",
+        )
+        .unwrap();
+        rt.drain_jobs().unwrap();
+        assert_eq!(rt.eval("caught").unwrap(), Value::Str("caught:x".into()));
+
+        rt.eval(
+            "var arrowOut = 0; var af = async (x) => (await Promise.resolve(x)) + 1; af(4).then(function (v) { arrowOut = v; });",
+        )
+        .unwrap();
+        rt.drain_jobs().unwrap();
+        assert_eq!(rt.eval("arrowOut").unwrap(), Value::Num(5.0));
+
+        rt.eval(
+            "var flow = ''; async function branch(flag) { var v = flag ? await Promise.resolve('y') : 'n'; return v; } branch(true).then(function (v) { flow = v; });",
+        )
+        .unwrap();
+        rt.drain_jobs().unwrap();
+        assert_eq!(rt.eval("flow").unwrap(), Value::Str("y".into()));
+    }
+
+    #[test]
+    fn class_async_fields_expressions_and_generator_syntax() {
+        let mut rt = Runtime::new();
+        rt.eval(
+            "class A { x = 1; #y = 2; async total() { return this.x + this.#y; } static s = 3; *items() { yield 1; } } var a = new A();",
+        )
+        .unwrap();
+        rt.eval("var total = 0; a.total().then(function (v) { total = v; });")
+            .unwrap();
+        rt.drain_jobs().unwrap();
+        assert_eq!(rt.eval("total").unwrap(), Value::Num(3.0));
+        assert_eq!(rt.eval("A.s").unwrap(), Value::Num(3.0));
+        assert_eq!(
+            rt.eval("typeof a.items").unwrap(),
+            Value::Str("function".into())
+        );
+        assert_eq!(
+            rt.eval("var B = class C { m() { return 7; } }; new B().m()").unwrap(),
+            Value::Num(7.0)
+        );
+        assert_eq!(
+            rt.eval("function* g() { yield 1; } typeof g").unwrap(),
+            Value::Str("function".into())
+        );
+        assert_eq!(
+            rt.eval("var o = { async m() { return await Promise.resolve(9); } }; typeof o.m")
+                .unwrap(),
+            Value::Str("function".into())
+        );
+        assert_eq!(
+            rt.eval("var n = 0; outer: for (;;) { n++; break outer; } n").unwrap(),
+            Value::Num(1.0)
+        );
+    }
+
+    #[test]
+    fn symbol_weak_collections_and_bigint_work() {
+        let mut rt = Runtime::new();
+        assert_eq!(rt.eval("typeof Symbol('x')").unwrap(), Value::Str("symbol".into()));
+        assert_eq!(
+            rt.eval("Symbol('x') === Symbol('x')").unwrap(),
+            Value::Bool(false)
+        );
+        assert_eq!(
+            rt.eval("Symbol.for('k') === Symbol.for('k')").unwrap(),
+            Value::Bool(true)
+        );
+        assert_eq!(
+            rt.eval("Symbol.keyFor(Symbol.for('k'))").unwrap(),
+            Value::Str("k".into())
+        );
+        assert_eq!(
+            rt.eval("var k = {}; var w = new WeakMap(); w.set(k, 5); w.get(k) + ':' + w.has(k) + ':' + w.delete(k) + ':' + w.has(k)")
+                .unwrap(),
+            Value::Str("5:true:true:false".into())
+        );
+        assert_eq!(
+            rt.eval("var o = {}; var s = new WeakSet(); s.add(o); s.has(o) + ':' + s.delete(o) + ':' + s.has(o)")
+                .unwrap(),
+            Value::Str("true:true:false".into())
+        );
+        assert_eq!(
+            rt.eval("new WeakMap().set(1, 2)").is_err(),
+            true,
+            "non-object WeakMap keys are refused"
+        );
+        assert_eq!(rt.eval("typeof 10n").unwrap(), Value::Str("bigint".into()));
+        assert_eq!(rt.eval("(10n + 5n)").unwrap(), Value::BigInt(15));
+        assert_eq!(rt.eval("(10n == 10)").unwrap(), Value::Bool(true));
+        assert_eq!(rt.eval("(10n === 10)").unwrap(), Value::Bool(false));
+        assert_eq!(rt.eval("BigInt('42')").unwrap(), Value::BigInt(42));
+        assert_eq!(rt.eval("typeof BigInt(3)").unwrap(), Value::Str("bigint".into()));
     }
 }

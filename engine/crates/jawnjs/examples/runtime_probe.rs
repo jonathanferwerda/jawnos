@@ -23,6 +23,8 @@ fn fmt(value: &jawnjs::Value) -> String {
             }
         }
         jawnjs::Value::Str(s) => s.clone(),
+        jawnjs::Value::BigInt(n) => n.to_string(),
+        jawnjs::Value::Symbol(_, description) => format!("Symbol({description})"),
         jawnjs::Value::Obj(_) => "[object]".to_string(),
     }
 }

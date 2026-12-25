@@ -136,17 +136,17 @@ impl Clipboard {
         let clipboard = self.clone();
         runtime.define_host_function(
             "__jawn_clipboard_read",
-            Box::new(move |_args| {
+            crate::hardening::guard_host(Box::new(move |_args| {
                 clipboard
                     .read_text()
                     .map(JsValue::String)
                     .map_err(|error| JsError::new(error.to_string()))
-            }),
+            })),
         )?;
         let clipboard = self.clone();
         runtime.define_host_function(
             "__jawn_clipboard_write",
-            Box::new(move |args| {
+            crate::hardening::guard_host(Box::new(move |args| {
                 let text = args
                     .first()
                     .and_then(JsValue::as_str)
@@ -155,7 +155,7 @@ impl Clipboard {
                     .write_text(text)
                     .map(|_| JsValue::Bool(true))
                     .map_err(|error| JsError::new(error.to_string()))
-            }),
+            })),
         )?;
         runtime.eval(JAWNOS_CLIPBOARD_SHIM_JS)?;
         Ok(())

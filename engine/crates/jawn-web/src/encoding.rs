@@ -264,32 +264,32 @@ fn string_arg(value: Option<&JsValue>, what: &str) -> Result<String, JsError> {
 pub fn install_host_functions(runtime: &mut dyn JsRuntime) -> Result<(), JsError> {
     runtime.define_host_function(
         "__jawn_btoa",
-        Box::new(|args| {
+        crate::hardening::guard_host(Box::new(|args| {
             let input = string_arg(args.first(), "btoa input")?;
             btoa(&input)
                 .map(|encoded| JsValue::String(encoded))
                 .map_err(|error| JsError::new(error.to_string()))
-        }),
+        })),
     )?;
     runtime.define_host_function(
         "__jawn_atob",
-        Box::new(|args| {
+        crate::hardening::guard_host(Box::new(|args| {
             let input = string_arg(args.first(), "atob input")?;
             atob(&input)
                 .map(|decoded| JsValue::String(decoded))
                 .map_err(|error| JsError::new(error.to_string()))
-        }),
+        })),
     )?;
     runtime.define_host_function(
         "__jawn_text_encode",
-        Box::new(|args| {
+        crate::hardening::guard_host(Box::new(|args| {
             let input = string_arg(args.first(), "TextEncoder input")?;
             Ok(JsValue::String(text_encode(&input)))
-        }),
+        })),
     )?;
     runtime.define_host_function(
         "__jawn_text_decode",
-        Box::new(|args| {
+        crate::hardening::guard_host(Box::new(|args| {
             let codes = string_arg(args.first(), "TextDecoder bytes")?;
             let label = args
                 .get(1)
@@ -299,7 +299,7 @@ pub fn install_host_functions(runtime: &mut dyn JsRuntime) -> Result<(), JsError
             text_decode(&label, &codes)
                 .map(JsValue::String)
                 .map_err(|error| JsError::new(error.to_string()))
-        }),
+        })),
     )?;
     runtime.eval(ENCODING_SHIM_JS)?;
     Ok(())

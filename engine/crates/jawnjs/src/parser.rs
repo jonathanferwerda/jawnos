@@ -50,6 +50,10 @@ pub struct Parser {
     pos: usize,
     depth: usize,
     max_depth: usize,
+    /// Nesting inside an `async` function body (enables `await`).
+    async_depth: usize,
+    /// Nesting inside a `function*`/generator method (enables `yield`).
+    generator_depth: usize,
 }
 
 fn kw_name(kw: Kw) -> &'static str {
@@ -96,6 +100,8 @@ impl Parser {
             pos: 0,
             depth: 0,
             max_depth,
+            async_depth: 0,
+            generator_depth: 0,
         }
     }
 
@@ -238,11 +244,23 @@ impl Parser {
         if self.at_kw(Kw::Var) || self.at_kw(Kw::Let) || self.at_kw(Kw::Const) {
             return self.parse_var_decl();
         }
-        if self.at_kw(Kw::Function) {
+        if self.at_kw(Kw::Function)
+            || (self.at_ident("async") && matches!(self.peek_at(1), Tok::Kw(Kw::Function)))
+        {
             return self.parse_function_decl();
         }
         if self.at_kw(Kw::Class) {
             return self.parse_class();
+        }
+        // `label: statement` (job 00000071).
+        if matches!(self.peek(), Tok::Ident(_)) && matches!(self.peek_at(1), Tok::Punct(p) if p == ":") {
+            let label = match self.bump() {
+                Tok::Ident(name) => name,
+                _ => unreachable!(),
+            };
+            self.bump();
+            let body = Box::new(self.parse_statement()?);
+            return Ok(Stmt::Label(label, body));
         }
         if self.at_kw(Kw::Return) {
             self.bump();
@@ -283,11 +301,17 @@ impl Parser {
         }
         if self.at_kw(Kw::Break) {
             self.bump();
+            if matches!(self.peek(), Tok::Ident(_)) {
+                self.bump();
+            }
             self.skip_semicolon();
             return Ok(Stmt::Break);
         }
         if self.at_kw(Kw::Continue) {
             self.bump();
+            if matches!(self.peek(), Tok::Ident(_)) {
+                self.bump();
+            }
             self.skip_semicolon();
             return Ok(Stmt::Continue);
         }
@@ -315,20 +339,76 @@ impl Parser {
         } else {
             None
         };
+        let (methods, fields) = self.parse_class_members()?;
+        Ok(Stmt::Class {
+            name,
+            super_class,
+            methods,
+            fields,
+        })
+    }
+
+    fn parse_class_expr(&mut self) -> Result<Expr, JsError> {
+        self.expect_kw(Kw::Class)?;
+        let name = if let Tok::Ident(name) = self.peek().clone() {
+            self.bump();
+            Some(name)
+        } else {
+            None
+        };
+        let super_class = if self.at_kw(Kw::Extends) {
+            self.bump();
+            Some(Box::new(self.parse_unary()?))
+        } else {
+            None
+        };
+        let (methods, fields) = self.parse_class_members()?;
+        Ok(Expr::Class {
+            name,
+            super_class,
+            methods,
+            fields,
+        })
+    }
+
+    fn parse_class_members(&mut self) -> Result<(Vec<ClassMethod>, Vec<ClassField>), JsError> {
         self.expect_punct("{")?;
         let mut methods = Vec::new();
+        let mut fields = Vec::new();
         while !self.at_punct("}") && !matches!(self.peek(), Tok::Eof) {
             if self.eat_punct(";") {
                 continue;
             }
             let mut is_static = false;
-            if self.at_ident("static") && matches!(self.peek_at(1), Tok::Ident(_)) {
+            if self.at_ident("static")
+                && !matches!(
+                    self.peek_at(1),
+                    Tok::Punct(p) if p == "(" || p == "=" || p == ";" || p == "}"
+                )
+            {
                 self.bump();
                 is_static = true;
             }
+            let is_async = self.at_ident("async")
+                && (matches!(self.peek_at(1), Tok::Punct(p) if p == "*")
+                    || (matches!(
+                        self.peek_at(1),
+                        Tok::Ident(_) | Tok::Kw(_) | Tok::Str(_) | Tok::Num(_)
+                    ) && !matches!(
+                        self.peek_at(2),
+                        Tok::Punct(p) if p == "=" || p == ";" || p == "}"
+                    )));
+            if is_async {
+                self.bump();
+            }
+            let generator = self.eat_punct("*");
             let mut kind = ClassMethodKind::Method;
             if (self.at_ident("get") || self.at_ident("set"))
-                && matches!(self.peek_at(1), Tok::Ident(_))
+                && matches!(
+                    self.peek_at(1),
+                    Tok::Ident(_) | Tok::Kw(_) | Tok::Str(_) | Tok::Num(_)
+                )
+                && matches!(self.peek_at(2), Tok::Punct(p) if p == "(")
             {
                 let getter = self.at_ident("get");
                 self.bump();
@@ -338,26 +418,59 @@ impl Parser {
                     ClassMethodKind::Setter
                 };
             }
-            let method_name = self.expect_ident()?;
-            let params = self.parse_params()?;
-            let body = self.parse_block_body()?;
-            if method_name == "constructor" && !is_static && kind == ClassMethodKind::Method {
-                kind = ClassMethodKind::Constructor;
+            let name = self.property_name()?;
+            if self.at_punct("(") {
+                let params = self.parse_params()?;
+                let body = self.parse_function_body(is_async, generator)?;
+                if name == "constructor" && !is_static && kind == ClassMethodKind::Method {
+                    kind = ClassMethodKind::Constructor;
+                }
+                methods.push(ClassMethod {
+                    name,
+                    kind,
+                    is_static,
+                    is_async,
+                    generator,
+                    params,
+                    body,
+                });
+            } else {
+                let init = if self.eat_punct("=") {
+                    Some(self.parse_assignment()?)
+                } else {
+                    None
+                };
+                self.skip_semicolon();
+                fields.push(ClassField {
+                    name,
+                    is_static,
+                    init,
+                });
             }
-            methods.push(ClassMethod {
-                name: method_name,
-                kind,
-                is_static,
-                params,
-                body,
-            });
         }
         self.expect_punct("}")?;
-        Ok(Stmt::Class {
-            name,
-            super_class,
-            methods,
-        })
+        Ok((methods, fields))
+    }
+
+    fn parse_function_body(
+        &mut self,
+        is_async: bool,
+        generator: bool,
+    ) -> Result<Vec<Stmt>, JsError> {
+        if is_async {
+            self.async_depth += 1;
+        }
+        if generator {
+            self.generator_depth += 1;
+        }
+        let body = self.parse_block_body();
+        if is_async {
+            self.async_depth = self.async_depth.saturating_sub(1);
+        }
+        if generator {
+            self.generator_depth = self.generator_depth.saturating_sub(1);
+        }
+        body
     }
 
     fn parse_var_decl(&mut self) -> Result<Stmt, JsError> {
@@ -457,11 +570,44 @@ impl Parser {
     }
 
     fn parse_function_decl(&mut self) -> Result<Stmt, JsError> {
+        let is_async = if self.at_ident("async") {
+            self.bump();
+            true
+        } else {
+            false
+        };
         self.expect_kw(Kw::Function)?;
+        let generator = self.eat_punct("*");
         let name = self.expect_ident()?;
         let params = self.parse_params()?;
-        let body = self.parse_block_body()?;
-        Ok(Stmt::Function { name, params, body })
+        let body = self.parse_function_body(is_async, generator)?;
+        Ok(Stmt::Function {
+            name,
+            params,
+            body,
+            is_async,
+            generator,
+        })
+    }
+
+    fn parse_function_expr(&mut self, is_async: bool) -> Result<Expr, JsError> {
+        self.expect_kw(Kw::Function)?;
+        let generator = self.eat_punct("*");
+        let name = if let Tok::Ident(n) = self.peek().clone() {
+            self.bump();
+            Some(n)
+        } else {
+            None
+        };
+        let params = self.parse_params()?;
+        let body = self.parse_function_body(is_async, generator)?;
+        Ok(Expr::Function {
+            name,
+            params,
+            body,
+            is_async,
+            generator,
+        })
     }
 
     fn parse_params(&mut self) -> Result<Vec<Param>, JsError> {
@@ -979,6 +1125,29 @@ impl Parser {
     }
 
     fn parse_unary(&mut self) -> Result<Expr, JsError> {
+        if self.async_depth > 0 && self.at_ident("await") {
+            self.bump();
+            let operand = self.parse_unary()?;
+            return Ok(Expr::Await(Box::new(operand)));
+        }
+        if self.generator_depth > 0 && self.at_ident("yield") {
+            self.bump();
+            if self.eat_punct("*") {
+                let operand = self.parse_unary()?;
+                return Ok(Expr::Yield(Some(Box::new(operand))));
+            }
+            if self.at_punct(";")
+                || self.at_punct("}")
+                || self.at_punct(")")
+                || self.at_punct("]")
+                || self.at_punct(",")
+                || matches!(self.peek(), Tok::Eof)
+            {
+                return Ok(Expr::Yield(None));
+            }
+            let operand = self.parse_assignment()?;
+            return Ok(Expr::Yield(Some(Box::new(operand))));
+        }
         let prefix_update = if self.at_punct("++") {
             Some(UpdateOp::Increment)
         } else if self.at_punct("--") {
@@ -1195,12 +1364,19 @@ impl Parser {
     }
 
     /// Lookahead for a parenthesized arrow parameter list followed by `=>`.
-    fn parse_arrow_body(&mut self) -> Result<ArrowBody, JsError> {
-        if self.at_punct("{") {
+    fn parse_arrow_body(&mut self, is_async: bool) -> Result<ArrowBody, JsError> {
+        if is_async {
+            self.async_depth += 1;
+        }
+        let body = if self.at_punct("{") {
             Ok(ArrowBody::Block(self.parse_block_body()?))
         } else {
             Ok(ArrowBody::Expr(Box::new(self.parse_assignment()?)))
+        };
+        if is_async {
+            self.async_depth = self.async_depth.saturating_sub(1);
         }
+        body
     }
 
     fn parse_primary(&mut self) -> Result<Expr, JsError> {
@@ -1209,6 +1385,10 @@ impl Parser {
             Tok::Num(n) => {
                 self.bump();
                 Ok(Expr::Lit(Lit::Num(n)))
+            }
+            Tok::BigInt(digits) => {
+                self.bump();
+                Ok(Expr::Lit(Lit::BigInt(digits)))
             }
             Tok::Str(s) => {
                 self.bump();
@@ -1266,12 +1446,52 @@ impl Parser {
                 Ok(Expr::Super)
             }
             Tok::Ident(name) => {
+                if name == "async" {
+                    // `async function` expression.
+                    if matches!(self.peek_at(1), Tok::Kw(Kw::Function)) {
+                        self.bump();
+                        return self.parse_function_expr(true);
+                    }
+                    // `async x => ...`
+                    if matches!(self.peek_at(1), Tok::Ident(_))
+                        && matches!(self.peek_at(2), Tok::Punct(p) if p == "=>")
+                    {
+                        self.bump();
+                        let param = self.expect_ident()?;
+                        self.expect_punct("=>")?;
+                        let body = self.parse_arrow_body(true)?;
+                        return Ok(Expr::Arrow {
+                            params: vec![Param::Name(param)],
+                            body,
+                            is_async: true,
+                        });
+                    }
+                    // `async (params) => ...`
+                    if matches!(self.peek_at(1), Tok::Punct(p) if p == "(") {
+                        let saved = self.pos;
+                        let saved_depth = self.depth;
+                        self.bump();
+                        if let Ok(params) = self.parse_params() {
+                            if self.eat_punct("=>") {
+                                let body = self.parse_arrow_body(true)?;
+                                return Ok(Expr::Arrow {
+                                    params,
+                                    body,
+                                    is_async: true,
+                                });
+                            }
+                        }
+                        self.pos = saved;
+                        self.depth = saved_depth;
+                    }
+                }
                 self.bump();
                 if self.eat_punct("=>") {
-                    let body = self.parse_arrow_body()?;
+                    let body = self.parse_arrow_body(false)?;
                     return Ok(Expr::Arrow {
                         params: vec![Param::Name(name)],
                         body,
+                        is_async: false,
                     });
                 }
                 Ok(Expr::Ident(name))
@@ -1281,8 +1501,12 @@ impl Parser {
                 let saved_depth = self.depth;
                 if let Ok(params) = self.parse_params() {
                     if self.eat_punct("=>") {
-                        let body = self.parse_arrow_body()?;
-                        return Ok(Expr::Arrow { params, body });
+                        let body = self.parse_arrow_body(false)?;
+                        return Ok(Expr::Arrow {
+                            params,
+                            body,
+                            is_async: false,
+                        });
                     }
                 }
                 self.pos = saved;
@@ -1299,18 +1523,8 @@ impl Parser {
             }
             Tok::Punct(p) if p == "[" => self.parse_array(),
             Tok::Punct(p) if p == "{" => self.parse_object(),
-            Tok::Kw(Kw::Function) => {
-                self.bump();
-                let name = if let Tok::Ident(n) = self.peek().clone() {
-                    self.bump();
-                    Some(n)
-                } else {
-                    None
-                };
-                let params = self.parse_params()?;
-                let body = self.parse_block_body()?;
-                Ok(Expr::Function { name, params, body })
-            }
+            Tok::Kw(Kw::Function) => self.parse_function_expr(false),
+            Tok::Kw(Kw::Class) => self.parse_class_expr(),
             other => self.err(format!("unexpected token {other:?}")),
         }
     }
@@ -1363,6 +1577,37 @@ impl Parser {
                 }
                 continue;
             }
+            // Async or generator method shorthand: `{ async foo() {} }`,
+            // `{ *foo() {} }`, `{ async *foo() {} }` (job 00000071).
+            let async_method = self.at_ident("async")
+                && (matches!(self.peek_at(1), Tok::Punct(p) if p == "*")
+                    || (matches!(
+                        self.peek_at(1),
+                        Tok::Ident(_) | Tok::Kw(_) | Tok::Str(_) | Tok::Num(_)
+                    ) && matches!(self.peek_at(2), Tok::Punct(p) if p == "(")));
+            if async_method || self.at_punct("*") {
+                if async_method {
+                    self.bump();
+                }
+                let generator = self.eat_punct("*");
+                let key = self.property_name()?;
+                let params = self.parse_params()?;
+                let body = self.parse_function_body(async_method, generator)?;
+                entries.push(ObjectEntry::Property(
+                    key,
+                    Expr::Function {
+                        name: None,
+                        params,
+                        body,
+                        is_async: async_method,
+                        generator,
+                    },
+                ));
+                if !self.eat_punct(",") {
+                    break;
+                }
+                continue;
+            }
             // `get name() {}` / `set name(v) {}`: the accessor keyword is only
             // an accessor when a property name and `(` follow (so `{ get: 1 }`
             // and a method named `get` still parse as ordinary members).
@@ -1387,6 +1632,8 @@ impl Parser {
                     name: None,
                     params,
                     body,
+                    is_async: false,
+                    generator: false,
                 };
                 entries.push(if word == "get" {
                     ObjectEntry::Getter(key, function)
@@ -1409,6 +1656,8 @@ impl Parser {
                         name: None,
                         params,
                         body,
+                        is_async: false,
+                        generator: false,
                     },
                 ));
             } else if self.eat_punct(":") {

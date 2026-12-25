@@ -460,7 +460,7 @@ fn hex_value(byte: u8) -> Option<u8> {
 pub fn install_host_functions(runtime: &mut dyn JsRuntime) -> Result<(), JsError> {
     runtime.define_host_function(
         "__jawn_url_parse",
-        Box::new(move |args| {
+        crate::hardening::guard_host(Box::new(move |args| {
             let base = args
                 .first()
                 .and_then(JsValue::as_str)
@@ -469,11 +469,11 @@ pub fn install_host_functions(runtime: &mut dyn JsRuntime) -> Result<(), JsError
             let parsed = Url::parse(&input, base.as_deref())
                 .map_err(|error| JsError::new(error.to_string()))?;
             Ok(JsValue::String(parsed.json()))
-        }),
+        })),
     )?;
     runtime.define_host_function(
         "__jawn_url_build",
-        Box::new(move |args| {
+        crate::hardening::guard_host(Box::new(move |args| {
             let protocol = string_arg(args.first(), "URL protocol")?;
             let hostname = string_arg(args.get(1), "URL hostname")?;
             let port = string_arg(args.get(2), "URL port")?;
@@ -483,21 +483,21 @@ pub fn install_host_functions(runtime: &mut dyn JsRuntime) -> Result<(), JsError
             let url = Url::from_build(&protocol, &hostname, &port, &pathname, &search, &hash)
                 .map_err(|error| JsError::new(error.to_string()))?;
             Ok(JsValue::String(url.href()))
-        }),
+        })),
     )?;
     runtime.define_host_function(
         "__jawn_url_encode",
-        Box::new(move |args| {
+        crate::hardening::guard_host(Box::new(move |args| {
             let text = string_arg(args.first(), "URL encode text")?;
             Ok(JsValue::String(percent_encode_component(&text)))
-        }),
+        })),
     )?;
     runtime.define_host_function(
         "__jawn_url_decode",
-        Box::new(move |args| {
+        crate::hardening::guard_host(Box::new(move |args| {
             let text = string_arg(args.first(), "URL decode text")?;
             Ok(JsValue::String(percent_decode_component(&text)))
-        }),
+        })),
     )?;
     runtime.eval(JAWNOS_URL_SHIM_JS)?;
     Ok(())

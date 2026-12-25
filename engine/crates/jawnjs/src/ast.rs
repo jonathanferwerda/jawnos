@@ -3,10 +3,11 @@
 //! This is the ES2017+ core the compatibility corpus and JawnOS page scripts
 //! need: literals (including template and regex literals), functions,
 //! objects/arrays (with getter/setter and method-shorthand members), control
-//! flow, exceptions, `new`, `typeof`, bitwise/shift operators and assignment.
-//! `Map`/`Set`/`RegExp` are runtime built-ins; classes, modules, async/await and
-//! typed arrays are deliberately not parsed yet; they are added only when the
-//! compatibility matrix names a row.
+//! flow, exceptions, `new`, `typeof`, bitwise/shift operators, classes with
+//! fields/methods, async/await, generators, labeled statements and
+//! literal/assignment syntax. `Map`/`Set`/`RegExp`/`Symbol`/`WeakMap` and
+//! `BigInt` are runtime built-ins; class/async/await syntax gaps were closed
+//! in job slices 00000052, 00000071 and 00000074; modules remain a later slice.
 
 /// A literal value in source.
 #[derive(Debug, Clone, PartialEq)]
@@ -15,6 +16,8 @@ pub enum Lit {
     Str(String),
     Bool(bool),
     Null,
+    /// A BigInt literal (`10n`), stored as its decimal digits (job 00000074).
+    BigInt(String),
 }
 
 /// A piece of a template literal: literal text or an interpolated expression.
@@ -161,10 +164,24 @@ pub enum Expr {
         name: Option<String>,
         params: Vec<Param>,
         body: Vec<Stmt>,
+        is_async: bool,
+        generator: bool,
     },
     Arrow {
         params: Vec<Param>,
         body: ArrowBody,
+        is_async: bool,
+    },
+    /// `await expr` inside an async function (job 00000052).
+    Await(Box<Expr>),
+    /// `yield expr` inside a generator method/function (job 00000071).
+    Yield(Option<Box<Expr>>),
+    /// A class expression (job 00000071).
+    Class {
+        name: Option<String>,
+        super_class: Option<Box<Expr>>,
+        methods: Vec<ClassMethod>,
+        fields: Vec<ClassField>,
     },
     Call {
         callee: Box<Expr>,
@@ -254,8 +271,18 @@ pub struct ClassMethod {
     pub name: String,
     pub kind: ClassMethodKind,
     pub is_static: bool,
+    pub is_async: bool,
+    pub generator: bool,
     pub params: Vec<Param>,
     pub body: Vec<Stmt>,
+}
+
+/// One instance or static field of a class body (job 00000071).
+#[derive(Debug, Clone, PartialEq)]
+pub struct ClassField {
+    pub name: String,
+    pub is_static: bool,
+    pub init: Option<Expr>,
 }
 
 /// One `case` (or `default`) arm of a `switch` statement.
@@ -276,11 +303,14 @@ pub enum Stmt {
         name: String,
         params: Vec<Param>,
         body: Vec<Stmt>,
+        is_async: bool,
+        generator: bool,
     },
     Class {
         name: String,
         super_class: Option<Expr>,
         methods: Vec<ClassMethod>,
+        fields: Vec<ClassField>,
     },
     Expr(Expr),
     Return(Option<Expr>),
@@ -321,6 +351,8 @@ pub enum Stmt {
     },
     Break,
     Continue,
+    /// A labeled statement: `label: stmt` (job 00000071).
+    Label(String, Box<Stmt>),
     Throw(Expr),
     Try {
         body: Vec<Stmt>,

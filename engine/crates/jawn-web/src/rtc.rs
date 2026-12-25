@@ -1375,69 +1375,69 @@ impl RtcHub {
         let hub = self.clone();
         runtime.define_host_function(
             "__jawn_rtc_create",
-            Box::new(move |_args| Ok(JsValue::Number(hub.create_connection() as f64))),
+            crate::hardening::guard_host(Box::new(move |_args| Ok(JsValue::Number(hub.create_connection() as f64)))),
         )?;
         let hub = self.clone();
         runtime.define_host_function(
             "__jawn_rtc_state",
-            Box::new(move |args| {
+            crate::hardening::guard_host(Box::new(move |args| {
                 let id = u32_arg(args.first(), "rtc connection id")?;
                 let connection = hub
                     .connection(id)
                     .ok_or_else(|| JsError::new(format!("unknown RTC connection {id}")))?;
                 Ok(JsValue::String(connection.state_json()))
-            }),
+            })),
         )?;
         let hub = self.clone();
         runtime.define_host_function(
             "__jawn_rtc_create_offer",
-            Box::new(move |args| {
+            crate::hardening::guard_host(Box::new(move |args| {
                 let id = u32_arg(args.first(), "rtc connection id")?;
                 let description = hub
                     .create_offer(id)
                     .map_err(|error| JsError::new(error.to_string()))?;
                 Ok(JsValue::String(description.sdp))
-            }),
+            })),
         )?;
         let hub = self.clone();
         runtime.define_host_function(
             "__jawn_rtc_create_answer",
-            Box::new(move |args| {
+            crate::hardening::guard_host(Box::new(move |args| {
                 let id = u32_arg(args.first(), "rtc connection id")?;
                 let description = hub
                     .create_answer(id)
                     .map_err(|error| JsError::new(error.to_string()))?;
                 Ok(JsValue::String(description.sdp))
-            }),
+            })),
         )?;
         let hub = self.clone();
         runtime.define_host_function(
             "__jawn_rtc_set_local_description",
-            Box::new(move |args| {
+            crate::hardening::guard_host(Box::new(move |args| {
                 let id = u32_arg(args.first(), "rtc connection id")?;
                 let kind = description_kind(args.get(1))?;
                 let sdp = string_arg(args.get(2), "RTC local description")?;
                 hub.set_local_description(id, kind, &sdp)
                     .map_err(|error| JsError::new(error.to_string()))?;
                 Ok(JsValue::Bool(true))
-            }),
+            })),
         )?;
         let hub = self.clone();
         runtime.define_host_function(
             "__jawn_rtc_set_remote_description",
-            Box::new(move |args| {
+            crate::hardening::guard_host(Box::new(move |args| {
                 let id = u32_arg(args.first(), "rtc connection id")?;
                 let kind = description_kind(args.get(1))?;
                 let sdp = string_arg(args.get(2), "RTC remote description")?;
                 hub.set_remote_description(id, kind, &sdp)
                     .map_err(|error| JsError::new(error.to_string()))?;
                 Ok(JsValue::Bool(true))
-            }),
+            })),
         )?;
         let hub = self.clone();
         runtime.define_host_function(
             "__jawn_rtc_add_ice_candidate",
-            Box::new(move |args| {
+            crate::hardening::guard_host(Box::new(move |args| {
                 let id = u32_arg(args.first(), "rtc connection id")?;
                 let candidate = string_arg(args.get(1), "ICE candidate")?;
                 let mid = args
@@ -1452,12 +1452,12 @@ impl RtcHub {
                 hub.add_ice_candidate(id, &candidate, mid, index)
                     .map_err(|error| JsError::new(error.to_string()))?;
                 Ok(JsValue::Bool(true))
-            }),
+            })),
         )?;
         let hub = self.clone();
         runtime.define_host_function(
             "__jawn_rtc_add_local_candidate",
-            Box::new(move |args| {
+            crate::hardening::guard_host(Box::new(move |args| {
                 let id = u32_arg(args.first(), "rtc connection id")?;
                 let candidate = string_arg(args.get(1), "local ICE candidate")?;
                 let mid = args
@@ -1472,67 +1472,67 @@ impl RtcHub {
                 hub.add_local_ice_candidate(id, &candidate, mid, index)
                     .map_err(|error| JsError::new(error.to_string()))?;
                 Ok(JsValue::Bool(true))
-            }),
+            })),
         )?;
         let hub = self.clone();
         runtime.define_host_function(
             "__jawn_rtc_candidate_pairs",
-            Box::new(move |args| {
+            crate::hardening::guard_host(Box::new(move |args| {
                 let id = u32_arg(args.first(), "rtc connection id")?;
                 let pairs = hub
                     .candidate_pairs(id)
                     .map_err(|error| JsError::new(error.to_string()))?;
                 let text: Vec<String> = pairs.iter().map(IceCandidatePair::to_json).collect();
                 Ok(JsValue::String(format!("[{}]", text.join(","))))
-            }),
+            })),
         )?;
         let hub = self.clone();
         runtime.define_host_function(
             "__jawn_rtc_select_pair",
-            Box::new(move |args| {
+            crate::hardening::guard_host(Box::new(move |args| {
                 let id = u32_arg(args.first(), "rtc connection id")?;
                 let pair = hub
                     .select_candidate_pair(id)
                     .map_err(|error| JsError::new(error.to_string()))?;
                 Ok(JsValue::String(pair.to_json()))
-            }),
+            })),
         )?;
         let hub = self.clone();
         runtime.define_host_function(
             "__jawn_rtc_restart_ice",
-            Box::new(move |args| {
+            crate::hardening::guard_host(Box::new(move |args| {
                 let id = u32_arg(args.first(), "rtc connection id")?;
                 hub.restart_ice(id)
                     .map_err(|error| JsError::new(error.to_string()))?;
                 Ok(JsValue::Bool(true))
-            }),
+            })),
         )?;
         let hub = self.clone();
         runtime.define_host_function(
             "__jawn_rtc_record_rtt",
-            Box::new(move |args| {
+            crate::hardening::guard_host(Box::new(move |args| {
                 let id = u32_arg(args.first(), "rtc connection id")?;
                 let milliseconds = u32_arg(args.get(1), "round-trip ms")?;
                 hub.record_round_trip(id, milliseconds)
                     .map_err(|error| JsError::new(error.to_string()))?;
                 Ok(JsValue::Bool(true))
-            }),
+            })),
         )?;
         let hub = self.clone();
         runtime.define_host_function(
             "__jawn_rtc_stats",
-            Box::new(move |args| {
+            crate::hardening::guard_host(Box::new(move |args| {
                 let id = u32_arg(args.first(), "rtc connection id")?;
                 let stats = hub
                     .stats_json(id)
                     .map_err(|error| JsError::new(error.to_string()))?;
                 Ok(JsValue::String(stats))
-            }),
+            })),
         )?;
         let hub = self.clone();
         runtime.define_host_function(
             "__jawn_rtc_create_data_channel",
-            Box::new(move |args| {
+            crate::hardening::guard_host(Box::new(move |args| {
                 let id = u32_arg(args.first(), "rtc connection id")?;
                 let label = string_arg(args.get(1), "data channel label")?;
                 let ordered = args.get(2).and_then(JsValue::as_bool).unwrap_or(true);
@@ -1540,32 +1540,32 @@ impl RtcHub {
                     .create_data_channel(id, &label, ordered)
                     .map_err(|error| JsError::new(error.to_string()))?;
                 Ok(JsValue::Number(channel as f64))
-            }),
+            })),
         )?;
         let hub = self.clone();
         runtime.define_host_function(
             "__jawn_rtc_send_data",
-            Box::new(move |args| {
+            crate::hardening::guard_host(Box::new(move |args| {
                 let id = u32_arg(args.first(), "rtc connection id")?;
                 let channel = u32_arg(args.get(1), "data channel id")?;
                 let message = string_arg(args.get(2), "data channel message")?;
                 hub.send_data_channel(id, channel, &message)
                     .map_err(|error| JsError::new(error.to_string()))?;
                 Ok(JsValue::Bool(true))
-            }),
+            })),
         )?;
         let hub = self.clone();
         runtime.define_host_function(
             "__jawn_rtc_close",
-            Box::new(move |args| {
+            crate::hardening::guard_host(Box::new(move |args| {
                 let id = u32_arg(args.first(), "rtc connection id")?;
                 Ok(JsValue::Bool(hub.close_connection(id)))
-            }),
+            })),
         )?;
         let hub = self.clone();
         runtime.define_host_function(
             "__jawn_rtc_capture",
-            Box::new(move |args| {
+            crate::hardening::guard_host(Box::new(move |args| {
                 let kind = match string_arg(args.first(), "capture kind")?
                     .trim()
                     .to_ascii_lowercase()
@@ -1595,48 +1595,48 @@ impl RtcHub {
                     .capture(kind, &constraints)
                     .map_err(|error| JsError::new(error.to_string()))?;
                 Ok(JsValue::String(tracks_json(&tracks)))
-            }),
+            })),
         )?;
         let hub = self.clone();
         runtime.define_host_function(
             "__jawn_rtc_channel_state",
-            Box::new(move |args| {
+            crate::hardening::guard_host(Box::new(move |args| {
                 let id = u32_arg(args.first(), "rtc connection id")?;
                 let channel = u32_arg(args.get(1), "data channel id")?;
                 let state = hub
                     .channel_state(id, channel)
                     .map_err(|error| JsError::new(error.to_string()))?;
                 Ok(JsValue::String(state))
-            }),
+            })),
         )?;
         let hub = self.clone();
         runtime.define_host_function(
             "__jawn_rtc_receive_data",
-            Box::new(move |args| {
+            crate::hardening::guard_host(Box::new(move |args| {
                 let id = u32_arg(args.first(), "rtc connection id")?;
                 let channel = u32_arg(args.get(1), "data channel id")?;
                 let message = string_arg(args.get(2), "data channel message")?;
                 hub.receive_data_channel(id, channel, &message)
                     .map_err(|error| JsError::new(error.to_string()))?;
                 Ok(JsValue::Bool(true))
-            }),
+            })),
         )?;
         let hub = self.clone();
         runtime.define_host_function(
             "__jawn_rtc_take_messages",
-            Box::new(move |args| {
+            crate::hardening::guard_host(Box::new(move |args| {
                 let id = u32_arg(args.first(), "rtc connection id")?;
                 let channel = u32_arg(args.get(1), "data channel id")?;
                 let messages = hub
                     .take_data_channel_messages(id, channel)
                     .map_err(|error| JsError::new(error.to_string()))?;
                 Ok(JsValue::String(messages_json(&messages)))
-            }),
+            })),
         )?;
         let hub = self.clone();
         runtime.define_host_function(
             "__jawn_rtc_send_binary",
-            Box::new(move |args| {
+            crate::hardening::guard_host(Box::new(move |args| {
                 let id = u32_arg(args.first(), "rtc connection id")?;
                 let channel = u32_arg(args.get(1), "data channel id")?;
                 let text = string_arg(args.get(2), "binary data channel payload")?;
@@ -1645,12 +1645,12 @@ impl RtcHub {
                 hub.send_data_channel_binary(id, channel, &payload)
                     .map_err(|error| JsError::new(error.to_string()))?;
                 Ok(JsValue::Bool(true))
-            }),
+            })),
         )?;
         let hub = self.clone();
         runtime.define_host_function(
             "__jawn_rtc_receive_binary",
-            Box::new(move |args| {
+            crate::hardening::guard_host(Box::new(move |args| {
                 let id = u32_arg(args.first(), "rtc connection id")?;
                 let channel = u32_arg(args.get(1), "data channel id")?;
                 let text = string_arg(args.get(2), "binary data channel payload")?;
@@ -1659,24 +1659,24 @@ impl RtcHub {
                 hub.receive_data_channel_binary(id, channel, &payload)
                     .map_err(|error| JsError::new(error.to_string()))?;
                 Ok(JsValue::Bool(true))
-            }),
+            })),
         )?;
         let hub = self.clone();
         runtime.define_host_function(
             "__jawn_rtc_take_binary_messages",
-            Box::new(move |args| {
+            crate::hardening::guard_host(Box::new(move |args| {
                 let id = u32_arg(args.first(), "rtc connection id")?;
                 let channel = u32_arg(args.get(1), "data channel id")?;
                 let messages = hub
                     .take_data_channel_binary_messages(id, channel)
                     .map_err(|error| JsError::new(error.to_string()))?;
                 Ok(JsValue::String(binary_messages_json(&messages)))
-            }),
+            })),
         )?;
         let hub = self.clone();
         runtime.define_host_function(
             "__jawn_rtc_capture_frame",
-            Box::new(move |args| {
+            crate::hardening::guard_host(Box::new(move |args| {
                 let track = u32_arg(args.first(), "capture track id")?;
                 let frame_index = args
                     .get(1)
@@ -1691,38 +1691,38 @@ impl RtcHub {
                     "{{\"trackId\":{},\"width\":{},\"height\":{},\"frame\":{},\"data\":\"{}\"}}",
                     frame.track_id, frame.width, frame.height, frame.frame_index, data
                 )))
-            }),
+            })),
         )?;
         let hub = self.clone();
         runtime.define_host_function(
             "__jawn_rtc_track_enabled",
-            Box::new(move |args| {
+            crate::hardening::guard_host(Box::new(move |args| {
                 let id = u32_arg(args.first(), "capture track id")?;
                 let enabled = args.get(1).and_then(JsValue::as_bool).unwrap_or(true);
                 Ok(JsValue::Bool(hub.set_track_enabled(id, enabled)))
-            }),
+            })),
         )?;
         let hub = self.clone();
         runtime.define_host_function(
             "__jawn_rtc_track_muted",
-            Box::new(move |args| {
+            crate::hardening::guard_host(Box::new(move |args| {
                 let id = u32_arg(args.first(), "capture track id")?;
                 let muted = args.get(1).and_then(JsValue::as_bool).unwrap_or(false);
                 Ok(JsValue::Bool(hub.set_track_muted(id, muted)))
-            }),
+            })),
         )?;
         let hub = self.clone();
         runtime.define_host_function(
             "__jawn_rtc_stop_track",
-            Box::new(move |args| {
+            crate::hardening::guard_host(Box::new(move |args| {
                 let id = u32_arg(args.first(), "capture track id")?;
                 Ok(JsValue::Bool(hub.stop_track(id)))
-            }),
+            })),
         )?;
         let hub = self.clone();
         runtime.define_host_function(
             "__jawn_rtc_tracks",
-            Box::new(move |_args| Ok(JsValue::String(tracks_json(&hub.tracks())))),
+            crate::hardening::guard_host(Box::new(move |_args| Ok(JsValue::String(tracks_json(&hub.tracks()))))),
         )?;
         runtime.eval(JAWNOS_RTC_SHIM_JS)?;
         Ok(())

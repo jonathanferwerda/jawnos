@@ -50,6 +50,8 @@ pub enum Tok {
     Template(Vec<TemplatePart>),
     /// A regex literal: pattern source and flags (`/pat/flags`).
     Regex { pattern: String, flags: String },
+    /// A BigInt literal (`10n`), stored as its decimal digit string.
+    BigInt(String),
     Ident(String),
     Kw(Kw),
     Punct(String),
@@ -493,6 +495,7 @@ impl<'a> Lexer<'a> {
             None => true,
             Some(Tok::Ident(_))
             | Some(Tok::Num(_))
+            | Some(Tok::BigInt(_))
             | Some(Tok::Str(_))
             | Some(Tok::Template(_))
             | Some(Tok::Regex { .. })
@@ -549,7 +552,7 @@ impl<'a> Lexer<'a> {
         Ok(Tok::Regex { pattern, flags })
     }
 
-    fn read_number(&mut self, first: u8) -> Result<f64, JsError> {
+    fn read_number(&mut self, first: u8) -> Result<Tok, JsError> {
         // Radix literals: 0x/0X hex, 0b/0B binary, 0o/0O octal, with `_` digit
         // separators (job 00000069). A malformed literal is a clear lex error
         // instead of a silent `0` followed by an identifier.
@@ -602,13 +605,23 @@ impl<'a> Lexer<'a> {
                             )));
                         }
                     }
+                    if self.peek(0) == Some(b'n') {
+                        self.bump();
+                        let value = u128::from_str_radix(&digits, radix).map_err(|_| {
+                            JsError::new(format!(
+                                "lex error on line {}: malformed 0{prefix} literal 0{prefix}{digits}n",
+                                self.line
+                            ))
+                        })?;
+                        return Ok(Tok::BigInt(value.to_string()));
+                    }
                     let value = u64::from_str_radix(&digits, radix).map_err(|_| {
                         JsError::new(format!(
                             "lex error on line {}: malformed 0{prefix} literal 0{prefix}{digits}",
                             self.line
                         ))
                     })?;
-                    return Ok(value as f64);
+                    return Ok(Tok::Num(value as f64));
                 }
             }
         }
@@ -661,7 +674,25 @@ impl<'a> Lexer<'a> {
                 self.line
             )));
         }
+        if self.peek(0) == Some(b'n') {
+            if saw_dot || saw_exp {
+                return Err(JsError::new(format!(
+                    "lex error on line {}: BigInt literal cannot have a decimal point or exponent",
+                    self.line
+                )));
+            }
+            self.bump();
+            let digits: String = text.chars().filter(|c| *c != '_').collect();
+            if digits.is_empty() || !digits.chars().all(|c| c.is_ascii_digit()) {
+                return Err(JsError::new(format!(
+                    "lex error on line {}: malformed BigInt literal",
+                    self.line
+                )));
+            }
+            return Ok(Tok::BigInt(digits));
+        }
         text.parse::<f64>()
+            .map(|n| Tok::Num(n))
             .map_err(|_| JsError::new(format!("lex error on line {}: bad number {text}", self.line)))
     }
 
@@ -742,10 +773,14 @@ impl<'a> Lexer<'a> {
                 b'"' | b'\'' => Tok::Str(self.read_string(ch)?),
                 b'`' => Tok::Template(self.read_template()?),
                 b'/' if Self::regex_allowed(tokens.last()) => self.read_regex()?,
-                b'0'..=b'9' => Tok::Num(self.read_number(ch)?),
+                b'0'..=b'9' => self.read_number(ch)?,
                 b'.' if self.peek(1).map(|c| c.is_ascii_digit()).unwrap_or(false) => {
-                    Tok::Num(self.read_number(ch)?)
+                    self.read_number(ch)?
                 }
+                b'#' if self
+                    .peek(1)
+                    .map(|c| c.is_ascii_alphabetic() || c == b'_' || c == b'$' || c == b'#')
+                    .unwrap_or(false) => Tok::Ident(self.read_ident(b'#')),
                 b'a'..=b'z' | b'A'..=b'Z' | b'_' | b'$' => {
                     let word = self.read_ident(ch);
                     match keyword(&word) {

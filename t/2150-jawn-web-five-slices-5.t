@@ -28,7 +28,7 @@ like($parser, qr/if let Ok\(params\) = self\.parse_params\(\)/, 'the parser spec
 like($parser, qr/fn parse_arrow_body\b/, 'and parses expression and block bodies');
 my $runtime = read_file("$jawnjs/src/runtime.rs");
 like($runtime, qr/arrow: bool/, 'user functions record arrow lexical bindings');
-like($runtime, qr/Expr::Arrow \{ params, body \}/, 'the runtime evaluates arrows');
+like($runtime, qr/Expr::Arrow \{ params, body/, 'the runtime evaluates arrows');
 like($runtime, qr/fn arrow_functions_parse_expressions_blocks_and_lexical_this/,
 	'with an arrow function test');
 like($design, qr/A4\.6 jawnjs arrow functions landed 2026-12-24/,

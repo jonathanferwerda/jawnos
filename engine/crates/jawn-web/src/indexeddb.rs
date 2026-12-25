@@ -864,40 +864,40 @@ impl IndexedDb {
         let scope = origin.to_string();
         runtime.define_host_function(
             "__jawn_idb_open",
-            Box::new(move |args| {
+            crate::hardening::guard_host(Box::new(move |args| {
                 let name = string_arg(args.first(), "indexeddb database name")?;
                 let store = string_arg(args.get(1), "indexeddb store name")?;
                 db.open(&scope, &name, &[(&store, StoreOptions::new().auto_increment())])
                     .map_err(|error| JsError::new(error.to_string()))?;
                 Ok(JsValue::Undefined)
-            }),
+            })),
         )?;
         let db = self.clone();
         let scope = origin.to_string();
         runtime.define_host_function(
             "__jawn_idb_delete_database",
-            Box::new(move |args| {
+            crate::hardening::guard_host(Box::new(move |args| {
                 let name = string_arg(args.first(), "indexeddb database name")?;
                 Ok(JsValue::Bool(db.delete_database(&scope, &name)))
-            }),
+            })),
         )?;
         let db = self.clone();
         let scope = origin.to_string();
         runtime.define_host_function(
             "__jawn_idb_put",
-            Box::new(move |args| idb_write(&db, &scope, args, false)),
+            crate::hardening::guard_host(Box::new(move |args| idb_write(&db, &scope, args, false))),
         )?;
         let db = self.clone();
         let scope = origin.to_string();
         runtime.define_host_function(
             "__jawn_idb_add",
-            Box::new(move |args| idb_write(&db, &scope, args, true)),
+            crate::hardening::guard_host(Box::new(move |args| idb_write(&db, &scope, args, true))),
         )?;
         let db = self.clone();
         let scope = origin.to_string();
         runtime.define_host_function(
             "__jawn_idb_get",
-            Box::new(move |args| {
+            crate::hardening::guard_host(Box::new(move |args| {
                 let (name, store, key) = get_args(args)?;
                 match db
                     .get(&scope, &name, &store, &key)
@@ -906,38 +906,38 @@ impl IndexedDb {
                     Some(value) => Ok(JsValue::String(value)),
                     None => Ok(JsValue::Null),
                 }
-            }),
+            })),
         )?;
         let db = self.clone();
         let scope = origin.to_string();
         runtime.define_host_function(
             "__jawn_idb_delete",
-            Box::new(move |args| {
+            crate::hardening::guard_host(Box::new(move |args| {
                 let (name, store, key) = get_args(args)?;
                 let removed = db
                     .delete(&scope, &name, &store, &key)
                     .map_err(|error| JsError::new(error.to_string()))?;
                 Ok(JsValue::Bool(removed))
-            }),
+            })),
         )?;
         let db = self.clone();
         let scope = origin.to_string();
         runtime.define_host_function(
             "__jawn_idb_clear",
-            Box::new(move |args| {
+            crate::hardening::guard_host(Box::new(move |args| {
                 let name = string_arg(args.first(), "indexeddb database name")?;
                 let store = string_arg(args.get(1), "indexeddb store name")?;
                 let removed = db
                     .clear(&scope, &name, &store)
                     .map_err(|error| JsError::new(error.to_string()))?;
                 Ok(JsValue::Number(removed as f64))
-            }),
+            })),
         )?;
         let db = self.clone();
         let scope = origin.to_string();
         runtime.define_host_function(
             "__jawn_idb_tx_begin",
-            Box::new(move |args| {
+            crate::hardening::guard_host(Box::new(move |args| {
                 let name = string_arg(args.first(), "indexeddb database name")?;
                 let stores_csv = args
                     .get(1)
@@ -952,22 +952,22 @@ impl IndexedDb {
                     .begin_transaction(&scope, &name, &stores)
                     .map_err(|error| JsError::new(error.to_string()))?;
                 Ok(JsValue::Number(id as f64))
-            }),
+            })),
         )?;
         let db = self.clone();
         runtime.define_host_function(
             "__jawn_idb_tx_put",
-            Box::new(move |args| idb_tx_write(&db, args, false)),
+            crate::hardening::guard_host(Box::new(move |args| idb_tx_write(&db, args, false))),
         )?;
         let db = self.clone();
         runtime.define_host_function(
             "__jawn_idb_tx_add",
-            Box::new(move |args| idb_tx_write(&db, args, true)),
+            crate::hardening::guard_host(Box::new(move |args| idb_tx_write(&db, args, true))),
         )?;
         let db = self.clone();
         runtime.define_host_function(
             "__jawn_idb_tx_get",
-            Box::new(move |args| {
+            crate::hardening::guard_host(Box::new(move |args| {
                 let tx = tx_id_arg(args, 0)?;
                 let store = string_arg(args.get(1), "indexeddb store name")?;
                 let key = string_arg(args.get(2), "indexeddb key")?;
@@ -978,12 +978,12 @@ impl IndexedDb {
                     Some(value) => JsValue::String(value),
                     None => JsValue::Null,
                 })
-            }),
+            })),
         )?;
         let db = self.clone();
         runtime.define_host_function(
             "__jawn_idb_tx_get_key",
-            Box::new(move |args| {
+            crate::hardening::guard_host(Box::new(move |args| {
                 let tx = tx_id_arg(args, 0)?;
                 let store = string_arg(args.get(1), "indexeddb store name")?;
                 let key = string_arg(args.get(2), "indexeddb key")?;
@@ -994,12 +994,12 @@ impl IndexedDb {
                     Some(found) => JsValue::String(found),
                     None => JsValue::Null,
                 })
-            }),
+            })),
         )?;
         let db = self.clone();
         runtime.define_host_function(
             "__jawn_idb_tx_delete",
-            Box::new(move |args| {
+            crate::hardening::guard_host(Box::new(move |args| {
                 let tx = tx_id_arg(args, 0)?;
                 let store = string_arg(args.get(1), "indexeddb store name")?;
                 let key = string_arg(args.get(2), "indexeddb key")?;
@@ -1007,48 +1007,48 @@ impl IndexedDb {
                     .transaction_delete(tx, &store, &key)
                     .map_err(|error| JsError::new(error.to_string()))?;
                 Ok(JsValue::Bool(removed))
-            }),
+            })),
         )?;
         let db = self.clone();
         runtime.define_host_function(
             "__jawn_idb_tx_clear",
-            Box::new(move |args| {
+            crate::hardening::guard_host(Box::new(move |args| {
                 let tx = tx_id_arg(args, 0)?;
                 let store = string_arg(args.get(1), "indexeddb store name")?;
                 let removed = db
                     .transaction_clear(tx, &store)
                     .map_err(|error| JsError::new(error.to_string()))?;
                 Ok(JsValue::Number(removed as f64))
-            }),
+            })),
         )?;
         let db = self.clone();
         runtime.define_host_function(
             "__jawn_idb_tx_count",
-            Box::new(move |args| {
+            crate::hardening::guard_host(Box::new(move |args| {
                 let tx = tx_id_arg(args, 0)?;
                 let store = string_arg(args.get(1), "indexeddb store name")?;
                 let count = db
                     .transaction_count(tx, &store)
                     .map_err(|error| JsError::new(error.to_string()))?;
                 Ok(JsValue::Number(count as f64))
-            }),
+            })),
         )?;
         let db = self.clone();
         runtime.define_host_function(
             "__jawn_idb_tx_keys",
-            Box::new(move |args| {
+            crate::hardening::guard_host(Box::new(move |args| {
                 let tx = tx_id_arg(args, 0)?;
                 let store = string_arg(args.get(1), "indexeddb store name")?;
                 let keys = db
                     .transaction_keys(tx, &store)
                     .map_err(|error| JsError::new(error.to_string()))?;
                 Ok(JsValue::String(json_array(&keys)))
-            }),
+            })),
         )?;
         let db = self.clone();
         runtime.define_host_function(
             "__jawn_idb_tx_entries",
-            Box::new(move |args| {
+            crate::hardening::guard_host(Box::new(move |args| {
                 let tx = tx_id_arg(args, 0)?;
                 let store = string_arg(args.get(1), "indexeddb store name")?;
                 let entries = db
@@ -1061,35 +1061,35 @@ impl IndexedDb {
                     })
                     .collect();
                 Ok(JsValue::String(format!("[{}]", rows.join(","))))
-            }),
+            })),
         )?;
         let db = self.clone();
         runtime.define_host_function(
             "__jawn_idb_tx_commit",
-            Box::new(move |args| {
+            crate::hardening::guard_host(Box::new(move |args| {
                 let tx = tx_id_arg(args, 0)?;
                 Ok(JsValue::Bool(
                     db.commit_transaction(tx)
                         .map_err(|error| JsError::new(error.to_string()))?,
                 ))
-            }),
+            })),
         )?;
         let db = self.clone();
         runtime.define_host_function(
             "__jawn_idb_tx_abort",
-            Box::new(move |args| {
+            crate::hardening::guard_host(Box::new(move |args| {
                 let tx = tx_id_arg(args, 0)?;
                 Ok(JsValue::Bool(
                     db.abort_transaction(tx)
                         .map_err(|error| JsError::new(error.to_string()))?,
                 ))
-            }),
+            })),
         )?;
         let db = self.clone();
         let scope = origin.to_string();
         runtime.define_host_function(
             "__jawn_idb_get_key",
-            Box::new(move |args| {
+            crate::hardening::guard_host(Box::new(move |args| {
                 let (name, store, key) = get_args(args)?;
                 match db
                     .get_key(&scope, &name, &store, &key)
@@ -1098,13 +1098,13 @@ impl IndexedDb {
                     Some(found) => Ok(JsValue::String(found)),
                     None => Ok(JsValue::Null),
                 }
-            }),
+            })),
         )?;
         let db = self.clone();
         let scope = origin.to_string();
         runtime.define_host_function(
             "__jawn_idb_index_get_key",
-            Box::new(move |args| {
+            crate::hardening::guard_host(Box::new(move |args| {
                 let name = string_arg(args.first(), "indexeddb database name")?;
                 let store = string_arg(args.get(1), "indexeddb store name")?;
                 let index = string_arg(args.get(2), "indexeddb index name")?;
@@ -1116,13 +1116,13 @@ impl IndexedDb {
                     Some(found) => Ok(JsValue::String(found)),
                     None => Ok(JsValue::Null),
                 }
-            }),
+            })),
         )?;
         let db = self.clone();
         let scope = origin.to_string();
         runtime.define_host_function(
             "__jawn_idb_count",
-            Box::new(move |args| {
+            crate::hardening::guard_host(Box::new(move |args| {
                 let name = string_arg(args.first(), "indexeddb database name")?;
                 let store = string_arg(args.get(1), "indexeddb store name")?;
                 let count = if args.len() > 2 {
@@ -1133,13 +1133,13 @@ impl IndexedDb {
                 }
                 .map_err(|error| JsError::new(error.to_string()))?;
                 Ok(JsValue::Number(count as f64))
-            }),
+            })),
         )?;
         let db = self.clone();
         let scope = origin.to_string();
         runtime.define_host_function(
             "__jawn_idb_keys",
-            Box::new(move |args| {
+            crate::hardening::guard_host(Box::new(move |args| {
                 let name = string_arg(args.first(), "indexeddb database name")?;
                 let store = string_arg(args.get(1), "indexeddb store name")?;
                 let keys = if args.len() > 2 {
@@ -1150,13 +1150,13 @@ impl IndexedDb {
                 }
                 .map_err(|error| JsError::new(error.to_string()))?;
                 Ok(JsValue::String(json_array(&keys)))
-            }),
+            })),
         )?;
         let db = self.clone();
         let scope = origin.to_string();
         runtime.define_host_function(
             "__jawn_idb_entries",
-            Box::new(move |args| {
+            crate::hardening::guard_host(Box::new(move |args| {
                 let name = string_arg(args.first(), "indexeddb database name")?;
                 let store = string_arg(args.get(1), "indexeddb store name")?;
                 let entries = if args.len() > 2 {
@@ -1171,25 +1171,25 @@ impl IndexedDb {
                     .map(|(key, value)| format!("[{},{}]", json_quote(key), json_quote(value)))
                     .collect();
                 Ok(JsValue::String(format!("[{}]", pairs.join(","))))
-            }),
+            })),
         )?;
         let db = self.clone();
         let scope = origin.to_string();
         runtime.define_host_function(
             "__jawn_idb_open_database",
-            Box::new(move |args| {
+            crate::hardening::guard_host(Box::new(move |args| {
                 let name = string_arg(args.first(), "indexeddb database name")?;
                 let existed = db.databases(&scope).iter().any(|existing| existing == &name);
                 db.open(&scope, &name, &[])
                     .map_err(|error| JsError::new(error.to_string()))?;
                 Ok(JsValue::Bool(existed))
-            }),
+            })),
         )?;
         let db = self.clone();
         let scope = origin.to_string();
         runtime.define_host_function(
             "__jawn_idb_create_store",
-            Box::new(move |args| {
+            crate::hardening::guard_host(Box::new(move |args| {
                 let name = string_arg(args.first(), "indexeddb database name")?;
                 let store = string_arg(args.get(1), "indexeddb store name")?;
                 let auto_increment = match args.get(2) {
@@ -1212,29 +1212,29 @@ impl IndexedDb {
                 db.open(&scope, &name, &[(&store, options)])
                     .map_err(|error| JsError::new(error.to_string()))?;
                 Ok(JsValue::Bool(true))
-            }),
+            })),
         )?;
         let db = self.clone();
         let scope = origin.to_string();
         runtime.define_host_function(
             "__jawn_idb_databases",
-            Box::new(move |_args| Ok(JsValue::String(json_array(&db.databases(&scope))))),
+            crate::hardening::guard_host(Box::new(move |_args| Ok(JsValue::String(json_array(&db.databases(&scope)))))),
         )?;
         let db = self.clone();
         let scope = origin.to_string();
         runtime.define_host_function(
             "__jawn_idb_stores",
-            Box::new(move |args| {
+            crate::hardening::guard_host(Box::new(move |args| {
                 let name = string_arg(args.first(), "indexeddb database name")?;
                 let stores = db.store_names(&scope, &name).unwrap_or_default();
                 Ok(JsValue::String(json_array(&stores)))
-            }),
+            })),
         )?;
         let db = self.clone();
         let scope = origin.to_string();
         runtime.define_host_function(
             "__jawn_idb_create_index",
-            Box::new(move |args| {
+            crate::hardening::guard_host(Box::new(move |args| {
                 let name = string_arg(args.first(), "indexeddb database name")?;
                 let store = string_arg(args.get(1), "indexeddb store name")?;
                 let index = string_arg(args.get(2), "indexeddb index name")?;
@@ -1247,26 +1247,26 @@ impl IndexedDb {
                 db.create_index(&scope, &name, &store, &index, &key_path, unique)
                     .map_err(|error| JsError::new(error.to_string()))?;
                 Ok(JsValue::Bool(true))
-            }),
+            })),
         )?;
         let db = self.clone();
         let scope = origin.to_string();
         runtime.define_host_function(
             "__jawn_idb_delete_store",
-            Box::new(move |args| {
+            crate::hardening::guard_host(Box::new(move |args| {
                 let name = string_arg(args.first(), "indexeddb database name")?;
                 let store = string_arg(args.get(1), "indexeddb store name")?;
                 let removed = db
                     .delete_store(&scope, &name, &store)
                     .map_err(|error| JsError::new(error.to_string()))?;
                 Ok(JsValue::Bool(removed))
-            }),
+            })),
         )?;
         let db = self.clone();
         let scope = origin.to_string();
         runtime.define_host_function(
             "__jawn_idb_delete_index",
-            Box::new(move |args| {
+            crate::hardening::guard_host(Box::new(move |args| {
                 let name = string_arg(args.first(), "indexeddb database name")?;
                 let store = string_arg(args.get(1), "indexeddb store name")?;
                 let index = string_arg(args.get(2), "indexeddb index name")?;
@@ -1274,13 +1274,13 @@ impl IndexedDb {
                     .delete_index(&scope, &name, &store, &index)
                     .map_err(|error| JsError::new(error.to_string()))?;
                 Ok(JsValue::Bool(removed))
-            }),
+            })),
         )?;
         let db = self.clone();
         let scope = origin.to_string();
         runtime.define_host_function(
             "__jawn_idb_index_specs",
-            Box::new(move |args| {
+            crate::hardening::guard_host(Box::new(move |args| {
                 let name = string_arg(args.first(), "indexeddb database name")?;
                 let store = string_arg(args.get(1), "indexeddb store name")?;
                 let specs = db
@@ -1298,13 +1298,13 @@ impl IndexedDb {
                     })
                     .collect();
                 Ok(JsValue::String(format!("[{}]", items.join(","))))
-            }),
+            })),
         )?;
         let db = self.clone();
         let scope = origin.to_string();
         runtime.define_host_function(
             "__jawn_idb_index_entries",
-            Box::new(move |args| {
+            crate::hardening::guard_host(Box::new(move |args| {
                 let name = string_arg(args.first(), "indexeddb database name")?;
                 let store = string_arg(args.get(1), "indexeddb store name")?;
                 let index = string_arg(args.get(2), "indexeddb index name")?;
@@ -1324,13 +1324,13 @@ impl IndexedDb {
                     })
                     .collect();
                 Ok(JsValue::String(format!("[{}]", rows.join(","))))
-            }),
+            })),
         )?;
         let db = self.clone();
         let scope = origin.to_string();
         runtime.define_host_function(
             "__jawn_idb_index_get",
-            Box::new(move |args| {
+            crate::hardening::guard_host(Box::new(move |args| {
                 let name = string_arg(args.first(), "indexeddb database name")?;
                 let store = string_arg(args.get(1), "indexeddb store name")?;
                 let index = string_arg(args.get(2), "indexeddb index name")?;
@@ -1342,13 +1342,13 @@ impl IndexedDb {
                     Some((_, value)) => Ok(JsValue::String(value)),
                     None => Ok(JsValue::Null),
                 }
-            }),
+            })),
         )?;
         let db = self.clone();
         let scope = origin.to_string();
         runtime.define_host_function(
             "__jawn_idb_index_count",
-            Box::new(move |args| {
+            crate::hardening::guard_host(Box::new(move |args| {
                 let name = string_arg(args.first(), "indexeddb database name")?;
                 let store = string_arg(args.get(1), "indexeddb store name")?;
                 let index = string_arg(args.get(2), "indexeddb index name")?;
@@ -1357,7 +1357,7 @@ impl IndexedDb {
                     .index_count(&scope, &name, &store, &index, &range)
                     .map_err(|error| JsError::new(error.to_string()))?;
                 Ok(JsValue::Number(count as f64))
-            }),
+            })),
         )?;
         runtime.eval(INDEXEDDB_SHIM_JS)?;
         Ok(())

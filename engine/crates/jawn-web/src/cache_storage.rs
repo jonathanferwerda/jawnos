@@ -1,6 +1,6 @@
 //! Cache Storage (the Service Worker Cache API core) for `jawn-web` (A5).
 //!
-//! Named caches belong to an origin and hold request-URL → `HttpResponse`
+//! Named caches belong to an origin and hold request-URL â `HttpResponse`
 //! pairs. `put` refuses non-http(s) URLs, `206 Partial Content` responses and
 //! `Vary: *` (as the browser Cache API does), strips `Set-Cookie` before
 //! storing and replaces an existing entry at the same URL. Matching ignores
@@ -296,43 +296,43 @@ impl CacheStorage {
         let scope = origin.to_string();
         runtime.define_host_function(
             "__jawn_caches_open",
-            Box::new(move |args| {
+            crate::hardening::guard_host(Box::new(move |args| {
                 let name = string_arg(args.first(), "cache name")?;
                 storage.open(&scope, &name);
                 Ok(JsValue::Undefined)
-            }),
+            })),
         )?;
         let storage = self.clone();
         let scope = origin.to_string();
         runtime.define_host_function(
             "__jawn_caches_has",
-            Box::new(move |args| {
+            crate::hardening::guard_host(Box::new(move |args| {
                 let name = string_arg(args.first(), "cache name")?;
                 Ok(JsValue::Bool(storage.has(&scope, &name)))
-            }),
+            })),
         )?;
         let storage = self.clone();
         let scope = origin.to_string();
         runtime.define_host_function(
             "__jawn_caches_delete",
-            Box::new(move |args| {
+            crate::hardening::guard_host(Box::new(move |args| {
                 let name = string_arg(args.first(), "cache name")?;
                 Ok(JsValue::Bool(storage.delete(&scope, &name)))
-            }),
+            })),
         )?;
         let storage = self.clone();
         let scope = origin.to_string();
         runtime.define_host_function(
             "__jawn_caches_keys",
-            Box::new(move |_args| {
+            crate::hardening::guard_host(Box::new(move |_args| {
                 Ok(JsValue::String(json_array(&storage.keys(&scope))))
-            }),
+            })),
         )?;
         let storage = self.clone();
         let scope = origin.to_string();
         runtime.define_host_function(
             "__jawn_caches_put",
-            Box::new(move |args| {
+            crate::hardening::guard_host(Box::new(move |args| {
                 let name = string_arg(args.first(), "cache name")?;
                 let url = string_arg(args.get(1), "cache request URL")?;
                 let status = args
@@ -359,13 +359,13 @@ impl CacheStorage {
                     .put(&url, &response)
                     .map_err(|error| JsError::new(error.to_string()))?;
                 Ok(JsValue::Undefined)
-            }),
+            })),
         )?;
         let storage = self.clone();
         let scope = origin.to_string();
         runtime.define_host_function(
             "__jawn_caches_match_status",
-            Box::new(move |args| {
+            crate::hardening::guard_host(Box::new(move |args| {
                 let name = string_arg(args.first(), "cache name")?;
                 let url = string_arg(args.get(1), "cache request URL")?;
                 let options = cache_options_arg(args, 2);
@@ -374,13 +374,13 @@ impl CacheStorage {
                     .match_request(&url, &options)
                     .map_or(0.0, |response| response.status as f64);
                 Ok(JsValue::Number(status))
-            }),
+            })),
         )?;
         let storage = self.clone();
         let scope = origin.to_string();
         runtime.define_host_function(
             "__jawn_caches_match_body",
-            Box::new(move |args| {
+            crate::hardening::guard_host(Box::new(move |args| {
                 let name = string_arg(args.first(), "cache name")?;
                 let url = string_arg(args.get(1), "cache request URL")?;
                 let options = cache_options_arg(args, 2);
@@ -392,13 +392,13 @@ impl CacheStorage {
                         None => JsValue::Null,
                     },
                 )
-            }),
+            })),
         )?;
         let storage = self.clone();
         let scope = origin.to_string();
         runtime.define_host_function(
             "__jawn_caches_match_type",
-            Box::new(move |args| {
+            crate::hardening::guard_host(Box::new(move |args| {
                 let name = string_arg(args.first(), "cache name")?;
                 let url = string_arg(args.get(1), "cache request URL")?;
                 let options = cache_options_arg(args, 2);
@@ -413,39 +413,39 @@ impl CacheStorage {
                         None => JsValue::Null,
                     },
                 )
-            }),
+            })),
         )?;
         let storage = self.clone();
         let scope = origin.to_string();
         runtime.define_host_function(
             "__jawn_caches_delete_entry",
-            Box::new(move |args| {
+            crate::hardening::guard_host(Box::new(move |args| {
                 let name = string_arg(args.first(), "cache name")?;
                 let url = string_arg(args.get(1), "cache request URL")?;
                 Ok(JsValue::Bool(storage.open(&scope, &name).delete(&url)))
-            }),
+            })),
         )?;
         let storage = self.clone();
         let scope = origin.to_string();
         runtime.define_host_function(
             "__jawn_caches_keys_in",
-            Box::new(move |args| {
+            crate::hardening::guard_host(Box::new(move |args| {
                 let name = string_arg(args.first(), "cache name")?;
                 Ok(JsValue::String(json_array(
                     &storage.open(&scope, &name).keys(),
                 )))
-            }),
+            })),
         )?;
         let storage = self.clone();
         let scope = origin.to_string();
         runtime.define_host_function(
             "__jawn_caches_clear_entries",
-            Box::new(move |args| {
+            crate::hardening::guard_host(Box::new(move |args| {
                 let name = string_arg(args.first(), "cache name")?;
                 Ok(JsValue::Number(
                     storage.open(&scope, &name).clear() as f64
                 ))
-            }),
+            })),
         )?;
         runtime.eval(JAWNOS_CACHES_SHIM_JS)?;
         Ok(())

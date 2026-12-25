@@ -303,7 +303,7 @@ impl History {
         let history = self.clone();
         runtime.define_host_function(
             "__jawn_history_push",
-            Box::new(move |args| {
+            crate::hardening::guard_host(Box::new(move |args| {
                 let state = string_arg(args.first(), "history state")?;
                 let title = string_arg(args.get(1), "history title")?;
                 let url = optional_string(args.get(2));
@@ -311,12 +311,12 @@ impl History {
                     .push_state(&state, &title, url.as_deref())
                     .map(JsValue::String)
                     .map_err(|error| JsError::new(error.to_string()))
-            }),
+            })),
         )?;
         let history = self.clone();
         runtime.define_host_function(
             "__jawn_history_replace",
-            Box::new(move |args| {
+            crate::hardening::guard_host(Box::new(move |args| {
                 let state = string_arg(args.first(), "history state")?;
                 let title = string_arg(args.get(1), "history title")?;
                 let url = optional_string(args.get(2));
@@ -324,12 +324,12 @@ impl History {
                     .replace_state(&state, &title, url.as_deref())
                     .map(JsValue::String)
                     .map_err(|error| JsError::new(error.to_string()))
-            }),
+            })),
         )?;
         let history = self.clone();
         runtime.define_host_function(
             "__jawn_history_go",
-            Box::new(move |args| {
+            crate::hardening::guard_host(Box::new(move |args| {
                 let delta = args
                     .first()
                     .and_then(JsValue::as_f64)
@@ -340,15 +340,15 @@ impl History {
                     Some(entry) => JsValue::String(History::entry_json(&entry)),
                     None => JsValue::Null,
                 })
-            }),
+            })),
         )?;
         let history = self.clone();
         runtime.define_host_function(
             "__jawn_history_state",
-            Box::new(move |_args| {
+            crate::hardening::guard_host(Box::new(move |_args| {
                 let state = history.lock();
                 Ok(JsValue::String(History::state_json(&state)))
-            }),
+            })),
         )?;
         runtime.eval(JAWNOS_HISTORY_SHIM_JS)?;
         Ok(())

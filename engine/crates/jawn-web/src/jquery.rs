@@ -955,6 +955,10 @@ pub const JQUERY_SHIM_JS: &str = r#"
   }
 
   jQuery.fn = JQ.prototype;
+  JQ.prototype.ready = function (fn) {
+    if (typeof fn === 'function') ready(fn);
+    return this;
+  };
   jQuery.prototype.jquery = 'jawnos-native-1';
   jQuery.version = 'jawnos-native-1';
 

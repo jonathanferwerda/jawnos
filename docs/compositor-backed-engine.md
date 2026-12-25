@@ -4998,3 +4998,53 @@ compiled for Android.
 - **A7 RTC data channel reliability configuration landed 2026-12-24:** `src/rtc.rs` adds `DataChannelReliability` (`ordered`/`from_ordered`/`default`, `max_retransmits`, `max_packet_life_time_ms`, `protocol`) with `validate()` enforcing the WebRTC mutual exclusion of retransmit and lifetime options via `RtcError::InvalidConfiguration`, and records the init fields on `RtcDataChannel`. Tests: `rtc_data_channel_reliability_validates_and_defaults` and `t/2161-jawn-web-a7-slices-4.t`.
 - **A7 WebGL scissor box and color mask state landed 2026-12-24:** `src/webgl.rs` adds a scissor rectangle, scissor-test flag and RGBA color write mask with validating `set_scissor`/`scissor`/`set_scissor_test`/`set_color_mask`/`color_mask`, wires `GL_SCISSOR_TEST` into enable/disable, adds `__jawn_webgl_scissor`/`__jawn_webgl_color_mask` hosts and the `scissor`/`colorMask` shim methods. Tests: `webgl_scissor_and_color_mask_state_validate_and_round_trip` and `t/2161-jawn-web-a7-slices-4.t`.
 
+### A4 next five slices 10 landed 2026-12-25
+
+- **A4.6 jawnjs async/await runtime landed 2026-12-25:** `src/ast.rs` adds
+  `Expr::Await`; `src/parser.rs` parses `await` operands inside async function
+  and arrow bodies; `src/runtime.rs` marks `UserFn` async, returns a Promise
+  from every async call, unwraps a settled awaited promise, propagates a
+  rejection as a throw (catchable by `try`/`catch`), pumps queued jobs while a
+  promise is pending, and keeps the instruction/time budgets running across
+  the pumped turns (job 00000052). Tests:
+  `async_functions_await_values_and_propagate_rejections` and
+  `t/2166-jawn-web-a4-five-slices-10.t`.
+- **A4.6 jawnjs await and class/async syntax breadth landed 2026-12-25:**
+  `src/parser.rs`/`src/ast.rs`/`src/runtime.rs` add async function expressions
+  and arrows, async object and class methods, class expressions, instance and
+  static class fields (initializers evaluated per instance/static at class
+  creation), private `#x` fields through the lexer, generator function/method
+  declarations with `yield`, and labeled statements with `break`/`continue`
+  labels (job 00000071). Tests:
+  `class_async_fields_expressions_and_generator_syntax` and
+  `t/2166-jawn-web-a4-five-slices-10.t`.
+- **A4.6 jawnjs Symbol, WeakMap/WeakSet and BigInt landed 2026-12-25:**
+  `Value` adds `Symbol(id, description)` and `BigInt(i128)`, `typeof` reports
+  `symbol`/`bigint`, `Symbol`/`Symbol.for`/`Symbol.keyFor` and the well-known
+  symbols install, `WeakMap`/`WeakSet` store object-keyed entries with
+  `set`/`get`/`has`/`delete`/`add` and refuse non-object keys, `BigInt()`
+  converts strings/numbers, BigInt literals (`10n`, radix forms and `_`
+  separators) lex, `+`/`==`/`===` handle BigInt, and the jawn-web seam carries
+  the textual form across (job 00000074). Tests:
+  `symbol_weak_collections_and_bigint_work` and
+  `t/2166-jawn-web-a4-five-slices-10.t`.
+- **A4.6 jawnjs house WebUI parse/run harness landed 2026-12-25:** the corpus
+  report is now 353/364 files (347/347 hand-written house files, 0 house
+  failures) and the runtime probe 86/86; a new
+  `engine/crates/jawn-web/tests/a4_house_smoke.rs` parses representative
+  manager boot, Clock and form-helper scripts and loads the Clock helpers and
+  manager boot index under the DOM/native-jQuery shims on jawnjs; the native
+  jQuery shim gains `.ready` (job 00000077). Tests:
+  `representative_house_scripts_parse_on_jawnjs`,
+  `representative_house_scripts_load_under_the_jawn_web_shims`,
+  `t/2163-jawnjs-house-js.t` and `t/2166-jawn-web-a4-five-slices-10.t`.
+- **A4.5 host-boundary audit for newer host surfaces landed 2026-12-25:**
+  `src/hardening.rs` adds `guard_host` (re-entrancy guard, bounded argument
+  count, NUL/oversized string and non-finite number refusal) and every
+  `__jawn_*` registration in XHR/fetch, canvas, media/audio/RTC, WebAuthn,
+  URL/history/clipboard/encoding, IndexedDB/Cache Storage/Service Worker and
+  trust now registers through it (264 registrations across 15 files). Tests:
+  `every_audited_surface_registers_guarded_host_functions`,
+  `guard_host_enforces_size_finite_arity_and_reentrancy` and
+  `t/2166-jawn-web-a4-five-slices-10.t`.
+

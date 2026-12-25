@@ -71,15 +71,31 @@ like($roadmap_src, qr/idle timers\/frames/, 'the measurement notes the idle time
 like($roadmap_src, qr/00000069/, 'the roadmap links the follow-up gap slices');
 
 my $compat_src = read_file($compat);
-like($compat_src, qr/A4\.6 jawnjs house JavaScript compatibility report \(2026-12-24\)/,
+like($compat_src, qr/A4\.6 jawnjs house JavaScript compatibility report \(2026-12-25\)/,
     'the compatibility matrix records the house-JS report');
-like($compat_src, qr/346 files, 314 parse, 32 fail/, 'the report records the house parse coverage');
-like($compat_src, qr/61 of 86 pass/, 'the report records the runtime probe coverage');
+like($compat_src, qr/347 files, 347 parse, 0 fail/, 'the report records the house parse coverage');
+like($compat_src, qr/86 of 86 pass/, 'the report records the runtime probe coverage');
 like($compat_src, qr/00000069.*00000078/s, 'the report lists the gap slices');
 for my $id (qw(00000069 00000070 00000071 00000072 00000073 00000074 00000075 00000076 00000077 00000078)) {
     like($compat_src, qr/\b$id\b/, "the report names slice $id");
 }
 like($compat_src, qr/Math\.random/, 'the report names the Math.random blocker');
-like($compat_src, qr/Numeric literals/, 'the report names the numeric literal cause');
+like($compat_src, qr/numeric literals/, 'the report names the numeric literal cause');
+
+# The A4 next five slices 10 harness: the smoke test and the pinned corpus/probe
+# counts stay in the tree.
+for my $path ($root . '/engine/crates/jawn-web/tests/a4_house_smoke.rs',
+    $root . '/engine/crates/jawnjs/src/ast.rs',
+    $root . '/engine/crates/jawnjs/src/parser.rs',
+    $root . '/engine/crates/jawnjs/src/runtime.rs') {
+    ok(-f $path, 'exists: ' . ($path =~ s/^\Q$root\E\///r));
+}
+my $smoke_src = read_file("$root/engine/crates/jawn-web/tests/a4_house_smoke.rs");
+like($smoke_src, qr/public\/js\/manager\/clock\.js/, 'the smoke test loads the Clock helpers');
+like($smoke_src, qr/public\/js\/manager\/manager\.js/, 'the smoke test loads the manager boot index');
+like($smoke_src, qr/select_runtime\(Some\("jawnjs"\)\)/, 'the smoke test runs on jawnjs');
+like($probe_src, qr/bigint/, 'the runtime probe pins BigInt');
+like($probe_src, qr/weakmap/, 'the runtime probe pins WeakMap');
+like($probe_src, qr/symbol_type/, 'the runtime probe pins Symbol');
 
 done_testing();

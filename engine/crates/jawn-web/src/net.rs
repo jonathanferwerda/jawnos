@@ -1,7 +1,7 @@
 //! Networking and fetch for `jawn-web` (A5).
 //!
-//! The engine owns the request policy — URL resolution, headers, cookie
-//! attachment/storage, redirects, credentials and a CORS response check — and
+//! The engine owns the request policy â URL resolution, headers, cookie
+//! attachment/storage, redirects, credentials and a CORS response check â and
 //! hands the wire exchange to a `Transport`. The default build carries a
 //! plain-HTTP `TcpTransport`; the optional `native-tls` feature adds
 //! `NativeTlsTransport` for `https://`, and platform sockets plug in behind the
@@ -1264,7 +1264,7 @@ pub struct Network {
     csp: Arc<Mutex<ContentSecurityPolicy>>,
     max_response_bytes: Arc<Mutex<usize>>,
     pending_request_headers: Arc<Mutex<HeaderMap>>,
-    /// Origin → Unix seconds until which the origin's 429/503 cooldown applies.
+    /// Origin â Unix seconds until which the origin's 429/503 cooldown applies.
     throttled: Arc<Mutex<BTreeMap<String, u64>>>,
     /// Enforcing CSP violations observed by this network (connect-src).
     csp_reports: CspReportLog,
@@ -2060,7 +2060,7 @@ impl Network {
         let beacon_jar = cookies.clone();
         runtime.define_host_function(
             "__jawn_fetch",
-            Box::new(move |args| {
+            crate::hardening::guard_host(Box::new(move |args| {
                 let method = args.first().and_then(JsValue::as_str).unwrap_or("GET");
                 let target = args
                     .get(1)
@@ -2108,48 +2108,48 @@ impl Network {
                     .fetch(&page_url, target, &init, &jar, now_seconds())
                     .map_err(|error| JsError::new(error.to_string()))?;
                 Ok(JsValue::Number(response.status as f64))
-            }),
+            })),
         )?;
         let network = self.clone();
         runtime.define_host_function(
             "__jawn_fetch_body",
-            Box::new(move |_args| {
+            crate::hardening::guard_host(Box::new(move |_args| {
                 Ok(JsValue::String(
                     network
                         .last_response()
                         .map(|response| String::from_utf8_lossy(&response.body).into_owned())
                         .unwrap_or_default(),
                 ))
-            }),
+            })),
         )?;
         let network = self.clone();
         runtime.define_host_function(
             "__jawn_fetch_url",
-            Box::new(move |_args| {
+            crate::hardening::guard_host(Box::new(move |_args| {
                 Ok(JsValue::String(
                     network
                         .last_response()
                         .map(|response| response.url)
                         .unwrap_or_default(),
                 ))
-            }),
+            })),
         )?;
         let network = self.clone();
         runtime.define_host_function(
             "__jawn_fetch_status",
-            Box::new(move |_args| {
+            crate::hardening::guard_host(Box::new(move |_args| {
                 Ok(JsValue::Number(
                     network
                         .last_response()
                         .map(|response| response.status as f64)
                         .unwrap_or(0.0),
                 ))
-            }),
+            })),
         )?;
         let network = self.clone();
         runtime.define_host_function(
             "__jawn_fetch_header",
-            Box::new(move |args| {
+            crate::hardening::guard_host(Box::new(move |args| {
                 let name = args
                     .first()
                     .and_then(JsValue::as_str)
@@ -2166,24 +2166,24 @@ impl Network {
                     Some(value) => JsValue::String(value),
                     None => JsValue::Null,
                 })
-            }),
+            })),
         )?;
         let network = self.clone();
         runtime.define_host_function(
             "__jawn_fetch_status_text",
-            Box::new(move |_args| {
+            crate::hardening::guard_host(Box::new(move |_args| {
                 Ok(JsValue::String(
                     network
                         .last_response()
                         .map(|response| response.status_text)
                         .unwrap_or_default(),
                 ))
-            }),
+            })),
         )?;
         let network = self.clone();
         runtime.define_host_function(
             "__jawn_fetch_header_lines",
-            Box::new(move |_args| {
+            crate::hardening::guard_host(Box::new(move |_args| {
                 let mut out = String::new();
                 if let Some(response) = network.last_response() {
                     for (name, value) in response.headers.iter() {
@@ -2200,12 +2200,12 @@ impl Network {
                     }
                 }
                 Ok(JsValue::String(out))
-            }),
+            })),
         )?;
         let network = self.clone();
         runtime.define_host_function(
             "__jawn_send_beacon",
-            Box::new(move |args| {
+            crate::hardening::guard_host(Box::new(move |args| {
                 let target = args
                     .first()
                     .and_then(JsValue::as_str)
@@ -2221,32 +2221,32 @@ impl Network {
                     Ok(_) => Ok(JsValue::Bool(true)),
                     Err(_) => Ok(JsValue::Bool(false)),
                 }
-            }),
+            })),
         )?;
         let network = self.clone();
         runtime.define_host_function(
             "__jawn_fetch_body_b64",
-            Box::new(move |_args| {
+            crate::hardening::guard_host(Box::new(move |_args| {
                 Ok(JsValue::String(
                     network
                         .last_response()
                         .map(|response| crate::encoding::base64_encode(&response.body))
                         .unwrap_or_default(),
                 ))
-            }),
+            })),
         )?;
         let network = self.clone();
         runtime.define_host_function(
             "__jawn_fetch_clear_headers",
-            Box::new(move |_args| {
+            crate::hardening::guard_host(Box::new(move |_args| {
                 network.clear_request_headers();
                 Ok(JsValue::Undefined)
-            }),
+            })),
         )?;
         let network = self.clone();
         runtime.define_host_function(
             "__jawn_fetch_set_header",
-            Box::new(move |args| {
+            crate::hardening::guard_host(Box::new(move |args| {
                 let name = args
                     .first()
                     .and_then(JsValue::as_str)
@@ -2259,7 +2259,7 @@ impl Network {
                     .queue_request_header(name, value)
                     .map(|_| JsValue::Bool(true))
                     .map_err(|error| JsError::new(error.to_string()))
-            }),
+            })),
         )?;
         runtime.eval(FETCH_SHIM_JS)?;
         Ok(())

@@ -264,7 +264,7 @@ impl WebAuthn {
         let webauthn = self.clone();
         runtime.define_host_function(
             "__jawn_webauthn_register",
-            Box::new(move |args| {
+            crate::hardening::guard_host(Box::new(move |args| {
                 let rp_id = string_arg(args.first(), "WebAuthn relying party")?;
                 let challenge = string_arg(args.get(1), "WebAuthn challenge")?;
                 let user_handle = string_arg(args.get(2), "WebAuthn user handle")?;
@@ -272,14 +272,14 @@ impl WebAuthn {
                     .register(&page, &rp_id, &challenge, &user_handle)
                     .map_err(|error| JsError::new(error.to_string()))?;
                 Ok(JsValue::String(credential.id))
-            }),
+            })),
         )?;
         let webauthn = self.clone();
         let scope_origin = origin.to_string();
         let page = page_url.to_string();
         runtime.define_host_function(
             "__jawn_webauthn_authenticate",
-            Box::new(move |args| {
+            crate::hardening::guard_host(Box::new(move |args| {
                 let credential_id = string_arg(args.first(), "WebAuthn credential id")?;
                 let challenge = string_arg(args.get(1), "WebAuthn challenge")?;
                 let assertion = webauthn
@@ -287,31 +287,31 @@ impl WebAuthn {
                     .map_err(|error| JsError::new(error.to_string()))?;
                 let _ = &scope_origin;
                 Ok(JsValue::Number(assertion.sign_count as f64))
-            }),
+            })),
         )?;
         let webauthn = self.clone();
         let scope_origin = origin.to_string();
         runtime.define_host_function(
             "__jawn_webauthn_list",
-            Box::new(move |_args| {
+            crate::hardening::guard_host(Box::new(move |_args| {
                 let items: Vec<String> = webauthn
                     .credentials(&scope_origin)
                     .iter()
                     .map(|credential| json_quote(&credential.id))
                     .collect();
                 Ok(JsValue::String(format!("[{}]", items.join(","))))
-            }),
+            })),
         )?;
         let webauthn = self.clone();
         let scope_origin = origin.to_string();
         runtime.define_host_function(
             "__jawn_webauthn_remove",
-            Box::new(move |args| {
+            crate::hardening::guard_host(Box::new(move |args| {
                 let credential_id = string_arg(args.first(), "WebAuthn credential id")?;
                 Ok(JsValue::Bool(
                     webauthn.remove(&scope_origin, &credential_id),
                 ))
-            }),
+            })),
         )?;
         let shim = format!(
             "{}\n{}",

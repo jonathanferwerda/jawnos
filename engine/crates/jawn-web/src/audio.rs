@@ -1424,95 +1424,95 @@ impl AudioContext {
         let ctx = self.clone();
         runtime.define_host_function(
             "__jawn_audio_sample_rate",
-            Box::new(move |_args| Ok(JsValue::Number(ctx.sample_rate() as f64))),
+            crate::hardening::guard_host(Box::new(move |_args| Ok(JsValue::Number(ctx.sample_rate() as f64)))),
         )?;
         let ctx = self.clone();
         runtime.define_host_function(
             "__jawn_audio_destination",
-            Box::new(move |_args| Ok(JsValue::Number(ctx.destination() as f64))),
+            crate::hardening::guard_host(Box::new(move |_args| Ok(JsValue::Number(ctx.destination() as f64)))),
         )?;
         let ctx = self.clone();
         runtime.define_host_function(
             "__jawn_audio_create_oscillator",
-            Box::new(move |_args| Ok(JsValue::Number(ctx.create_oscillator() as f64))),
+            crate::hardening::guard_host(Box::new(move |_args| Ok(JsValue::Number(ctx.create_oscillator() as f64)))),
         )?;
         let ctx = self.clone();
         runtime.define_host_function(
             "__jawn_audio_create_gain",
-            Box::new(move |_args| Ok(JsValue::Number(ctx.create_gain() as f64))),
+            crate::hardening::guard_host(Box::new(move |_args| Ok(JsValue::Number(ctx.create_gain() as f64)))),
         )?;
         let ctx = self.clone();
         runtime.define_host_function(
             "__jawn_audio_create_filter",
-            Box::new(move |_args| Ok(JsValue::Number(ctx.create_biquad_filter() as f64))),
+            crate::hardening::guard_host(Box::new(move |_args| Ok(JsValue::Number(ctx.create_biquad_filter() as f64)))),
         )?;
         let ctx = self.clone();
         runtime.define_host_function(
             "__jawn_audio_filter_type",
-            Box::new(move |args| {
+            crate::hardening::guard_host(Box::new(move |args| {
                 let id = id_arg(args.first())?;
                 let name = string_arg(args.get(1), "audio filter type")?;
                 Ok(JsValue::Bool(ctx.set_filter_type(id, &name)))
-            }),
+            })),
         )?;
         let ctx = self.clone();
         runtime.define_host_function(
             "__jawn_audio_filter_frequency",
-            Box::new(move |args| {
+            crate::hardening::guard_host(Box::new(move |args| {
                 let id = id_arg(args.first())?;
                 let frequency = number_arg(args.get(1), "audio filter frequency")?;
                 Ok(JsValue::Bool(ctx.set_filter_frequency(id, frequency)))
-            }),
+            })),
         )?;
         let ctx = self.clone();
         runtime.define_host_function(
             "__jawn_audio_filter_q",
-            Box::new(move |args| {
+            crate::hardening::guard_host(Box::new(move |args| {
                 let id = id_arg(args.first())?;
                 let q = number_arg(args.get(1), "audio filter Q")?;
                 Ok(JsValue::Bool(ctx.set_filter_q(id, q)))
-            }),
+            })),
         )?;
         let ctx = self.clone();
         runtime.define_host_function(
             "__jawn_audio_create_delay",
-            Box::new(move |args| {
+            crate::hardening::guard_host(Box::new(move |args| {
                 let max_delay = args
                     .first()
                     .and_then(JsValue::as_f64)
                     .unwrap_or(1.0);
                 Ok(JsValue::Number(ctx.create_delay(max_delay) as f64))
-            }),
+            })),
         )?;
         let ctx = self.clone();
         runtime.define_host_function(
             "__jawn_audio_delay_time",
-            Box::new(move |args| {
+            crate::hardening::guard_host(Box::new(move |args| {
                 let id = id_arg(args.first())?;
                 let seconds = number_arg(args.get(1), "audio delay time")?;
                 Ok(JsValue::Bool(ctx.set_delay_time(id, seconds)))
-            }),
+            })),
         )?;
         let ctx = self.clone();
         runtime.define_host_function(
             "__jawn_audio_create_stereo_panner",
-            Box::new(move |_args| {
+            crate::hardening::guard_host(Box::new(move |_args| {
                 Ok(JsValue::Number(ctx.create_stereo_panner() as f64))
-            }),
+            })),
         )?;
         let ctx = self.clone();
         runtime.define_host_function(
             "__jawn_audio_set_pan",
-            Box::new(move |args| {
+            crate::hardening::guard_host(Box::new(move |args| {
                 let id = id_arg(args.first())?;
                 let pan = number_arg(args.get(1), "audio pan")?;
                 Ok(JsValue::Bool(ctx.set_pan(id, pan)))
-            }),
+            })),
         )?;
         let ctx = self.clone();
         runtime.define_host_function(
             "__jawn_audio_create_buffer",
-            Box::new(move |args| {
+            crate::hardening::guard_host(Box::new(move |args| {
                 let channels = u32_arg(args.first(), "audio buffer channels")? as u16;
                 let frames = u32_arg(args.get(1), "audio buffer frames")? as usize;
                 let sample_rate = u32_arg(args.get(2), "audio buffer sample rate")?;
@@ -1520,23 +1520,23 @@ impl AudioContext {
                     .create_buffer(channels, frames, sample_rate)
                     .map_err(|error| JsError::new(error.to_string()))?;
                 Ok(JsValue::Number(id as f64))
-            }),
+            })),
         )?;
         let ctx = self.clone();
         runtime.define_host_function(
             "__jawn_audio_write_buffer",
-            Box::new(move |args| {
+            crate::hardening::guard_host(Box::new(move |args| {
                 let id = id_arg(args.first())?;
                 let offset = u32_arg(args.get(1), "audio buffer offset")? as usize;
                 let text = string_arg(args.get(2), "audio buffer samples")?;
                 let samples = parse_sample_list(&text)?;
                 Ok(JsValue::Bool(ctx.write_buffer(id, offset, &samples)))
-            }),
+            })),
         )?;
         let ctx = self.clone();
         runtime.define_host_function(
             "__jawn_audio_write_channel",
-            Box::new(move |args| {
+            crate::hardening::guard_host(Box::new(move |args| {
                 let id = id_arg(args.first())?;
                 let channel = u32_arg(args.get(1), "audio buffer channel")? as u16;
                 let offset = u32_arg(args.get(2), "audio buffer frame offset")? as usize;
@@ -1545,12 +1545,12 @@ impl AudioContext {
                 Ok(JsValue::Bool(
                     ctx.write_buffer_channel(id, channel, offset, &samples)
                 ))
-            }),
+            })),
         )?;
         let ctx = self.clone();
         runtime.define_host_function(
             "__jawn_audio_buffer_info",
-            Box::new(move |args| {
+            crate::hardening::guard_host(Box::new(move |args| {
                 let id = id_arg(args.first())?;
                 let buffer = ctx
                     .buffer(id)
@@ -1559,214 +1559,214 @@ impl AudioContext {
                     "{{\"channels\":{},\"frames\":{},\"sampleRate\":{}}}",
                     buffer.channels, buffer.frames, buffer.sample_rate
                 )))
-            }),
+            })),
         )?;
         let ctx = self.clone();
         runtime.define_host_function(
             "__jawn_audio_create_buffer_source",
-            Box::new(move |_args| Ok(JsValue::Number(ctx.create_buffer_source() as f64))),
+            crate::hardening::guard_host(Box::new(move |_args| Ok(JsValue::Number(ctx.create_buffer_source() as f64)))),
         )?;
         let ctx = self.clone();
         runtime.define_host_function(
             "__jawn_audio_buffer_source_set_buffer",
-            Box::new(move |args| {
+            crate::hardening::guard_host(Box::new(move |args| {
                 let id = id_arg(args.first())?;
                 let buffer = id_arg(args.get(1))?;
                 Ok(JsValue::Bool(ctx.set_buffer_source_buffer(id, buffer)))
-            }),
+            })),
         )?;
         let ctx = self.clone();
         runtime.define_host_function(
             "__jawn_audio_buffer_source_loop",
-            Box::new(move |args| {
+            crate::hardening::guard_host(Box::new(move |args| {
                 let id = id_arg(args.first())?;
                 let loop_playback = args.get(1).and_then(JsValue::as_bool).unwrap_or(false);
                 Ok(JsValue::Bool(ctx.set_buffer_source_loop(id, loop_playback)))
-            }),
+            })),
         )?;
         let ctx = self.clone();
         runtime.define_host_function(
             "__jawn_audio_buffer_source_offset",
-            Box::new(move |args| {
+            crate::hardening::guard_host(Box::new(move |args| {
                 let id = id_arg(args.first())?;
                 let seconds = number_arg(args.get(1), "audio source offset")?;
                 Ok(JsValue::Bool(ctx.set_buffer_source_offset(id, seconds)))
-            }),
+            })),
         )?;
         let ctx = self.clone();
         runtime.define_host_function(
             "__jawn_audio_buffer_source_rate",
-            Box::new(move |args| {
+            crate::hardening::guard_host(Box::new(move |args| {
                 let id = id_arg(args.first())?;
                 let rate = number_arg(args.get(1), "audio source rate")?;
                 Ok(JsValue::Bool(ctx.set_buffer_source_playback_rate(id, rate)))
-            }),
+            })),
         )?;
         let ctx = self.clone();
         runtime.define_host_function(
             "__jawn_audio_create_analyser",
-            Box::new(move |_args| Ok(JsValue::Number(ctx.create_analyser() as f64))),
+            crate::hardening::guard_host(Box::new(move |_args| Ok(JsValue::Number(ctx.create_analyser() as f64)))),
         )?;
         let ctx = self.clone();
         runtime.define_host_function(
             "__jawn_audio_set_analyser_fft_size",
-            Box::new(move |args| {
+            crate::hardening::guard_host(Box::new(move |args| {
                 let id = id_arg(args.first())?;
                 let size = number_arg(args.get(1), "analyser fft size")?;
                 if size < 0.0 || size.fract() != 0.0 || size > 32_768.0 {
                     return Ok(JsValue::Bool(false));
                 }
                 Ok(JsValue::Bool(ctx.set_analyser_fft_size(id, size as usize)))
-            }),
+            })),
         )?;
         let ctx = self.clone();
         runtime.define_host_function(
             "__jawn_audio_analyser_fft_size",
-            Box::new(move |args| {
+            crate::hardening::guard_host(Box::new(move |args| {
                 let id = id_arg(args.first())?;
                 match ctx.analyser_fft_size(id) {
                     Some(size) => Ok(JsValue::Number(size as f64)),
                     None => Ok(JsValue::Null),
                 }
-            }),
+            })),
         )?;
         let ctx = self.clone();
         runtime.define_host_function(
             "__jawn_audio_set_analyser_smoothing",
-            Box::new(move |args| {
+            crate::hardening::guard_host(Box::new(move |args| {
                 let id = id_arg(args.first())?;
                 let smoothing = number_arg(args.get(1), "analyser smoothing")?;
                 Ok(JsValue::Bool(ctx.set_analyser_smoothing(id, smoothing)))
-            }),
+            })),
         )?;
         let ctx = self.clone();
         runtime.define_host_function(
             "__jawn_audio_analyser_smoothing",
-            Box::new(move |args| {
+            crate::hardening::guard_host(Box::new(move |args| {
                 let id = id_arg(args.first())?;
                 match ctx.analyser_smoothing(id) {
                     Some(smoothing) => Ok(JsValue::Number(smoothing)),
                     None => Ok(JsValue::Null),
                 }
-            }),
+            })),
         )?;
         let ctx = self.clone();
         runtime.define_host_function(
             "__jawn_audio_analyser_time_domain",
-            Box::new(move |args| {
+            crate::hardening::guard_host(Box::new(move |args| {
                 let id = id_arg(args.first())?;
                 match ctx.analyser_time_domain_data(id) {
                     Some(samples) => Ok(JsValue::String(samples_json(&samples))),
                     None => Ok(JsValue::Null),
                 }
-            }),
+            })),
         )?;
         let ctx = self.clone();
         runtime.define_host_function(
             "__jawn_audio_analyser_frequency",
-            Box::new(move |args| {
+            crate::hardening::guard_host(Box::new(move |args| {
                 let id = id_arg(args.first())?;
                 match ctx.analyser_frequency_data(id) {
                     Some(bins) => Ok(JsValue::String(samples_json(&bins))),
                     None => Ok(JsValue::Null),
                 }
-            }),
+            })),
         )?;
         let ctx = self.clone();
         runtime.define_host_function(
             "__jawn_audio_create_wave_shaper",
-            Box::new(move |_args| Ok(JsValue::Number(ctx.create_wave_shaper() as f64))),
+            crate::hardening::guard_host(Box::new(move |_args| Ok(JsValue::Number(ctx.create_wave_shaper() as f64)))),
         )?;
         let ctx = self.clone();
         runtime.define_host_function(
             "__jawn_audio_wave_shaper_set_curve",
-            Box::new(move |args| {
+            crate::hardening::guard_host(Box::new(move |args| {
                 let id = id_arg(args.first())?;
                 let text = string_arg(args.get(1), "wave shaper curve")?;
                 let curve = parse_sample_list(&text)?;
                 Ok(JsValue::Bool(ctx.set_wave_shaper_curve(id, &curve)))
-            }),
+            })),
         )?;
         let ctx = self.clone();
         runtime.define_host_function(
             "__jawn_audio_wave_shaper_curve",
-            Box::new(move |args| {
+            crate::hardening::guard_host(Box::new(move |args| {
                 let id = id_arg(args.first())?;
                 match ctx.wave_shaper_curve(id) {
                     Some(curve) => Ok(JsValue::String(samples_json(&curve))),
                     None => Ok(JsValue::Null),
                 }
-            }),
+            })),
         )?;
         let ctx = self.clone();
         runtime.define_host_function(
             "__jawn_audio_set_gain",
-            Box::new(move |args| {
+            crate::hardening::guard_host(Box::new(move |args| {
                 let id = id_arg(args.first())?;
                 let gain = number_arg(args.get(1), "audio gain")?;
                 Ok(JsValue::Bool(ctx.set_gain(id, gain)))
-            }),
+            })),
         )?;
         let ctx = self.clone();
         runtime.define_host_function(
             "__jawn_audio_set_frequency",
-            Box::new(move |args| {
+            crate::hardening::guard_host(Box::new(move |args| {
                 let id = id_arg(args.first())?;
                 let frequency = number_arg(args.get(1), "audio frequency")?;
                 Ok(JsValue::Bool(ctx.set_frequency(id, frequency)))
-            }),
+            })),
         )?;
         let ctx = self.clone();
         runtime.define_host_function(
             "__jawn_audio_set_waveform",
-            Box::new(move |args| {
+            crate::hardening::guard_host(Box::new(move |args| {
                 let id = id_arg(args.first())?;
                 let name = string_arg(args.get(1), "audio waveform")?;
                 let waveform = Waveform::parse(&name)
                     .ok_or_else(|| JsError::new(format!("unknown audio waveform {name:?}")))?;
                 Ok(JsValue::Bool(ctx.set_waveform(id, waveform)))
-            }),
+            })),
         )?;
         let ctx = self.clone();
         runtime.define_host_function(
             "__jawn_audio_connect",
-            Box::new(move |args| {
+            crate::hardening::guard_host(Box::new(move |args| {
                 let from = id_arg(args.first())?;
                 let to = id_arg(args.get(1))?;
                 ctx.connect(from, to)
                     .map_err(|error| JsError::new(error.to_string()))?;
                 Ok(JsValue::Bool(true))
-            }),
+            })),
         )?;
         let ctx = self.clone();
         runtime.define_host_function(
             "__jawn_audio_disconnect",
-            Box::new(move |args| {
+            crate::hardening::guard_host(Box::new(move |args| {
                 let from = id_arg(args.first())?;
                 let to = id_arg(args.get(1))?;
                 Ok(JsValue::Bool(ctx.disconnect(from, to)))
-            }),
+            })),
         )?;
         let ctx = self.clone();
         runtime.define_host_function(
             "__jawn_audio_start",
-            Box::new(move |args| {
+            crate::hardening::guard_host(Box::new(move |args| {
                 let id = id_arg(args.first())?;
                 Ok(JsValue::Bool(ctx.start(id)))
-            }),
+            })),
         )?;
         let ctx = self.clone();
         runtime.define_host_function(
             "__jawn_audio_stop",
-            Box::new(move |args| {
+            crate::hardening::guard_host(Box::new(move |args| {
                 let id = id_arg(args.first())?;
                 Ok(JsValue::Bool(ctx.stop(id)))
-            }),
+            })),
         )?;
         let ctx = self.clone();
         runtime.define_host_function(
             "__jawn_audio_render",
-            Box::new(move |args| {
+            crate::hardening::guard_host(Box::new(move |args| {
                 let frames = number_arg(args.first(), "audio render frames")?;
                 if frames < 0.0 {
                     return Err(JsError::new("audio render frames must be non-negative"));
@@ -1775,29 +1775,29 @@ impl AudioContext {
                 let text: Vec<String> =
                     samples.iter().map(|sample| format!("{sample:.6}")).collect();
                 Ok(JsValue::String(format!("[{}]", text.join(","))))
-            }),
+            })),
         )?;
         let ctx = self.clone();
         runtime.define_host_function(
             "__jawn_audio_channels",
-            Box::new(move |_args| Ok(JsValue::Number(ctx.channels() as f64))),
+            crate::hardening::guard_host(Box::new(move |_args| Ok(JsValue::Number(ctx.channels() as f64)))),
         )?;
         let ctx = self.clone();
         runtime.define_host_function(
             "__jawn_audio_render_stereo",
-            Box::new(move |args| {
+            crate::hardening::guard_host(Box::new(move |args| {
                 let frames = number_arg(args.first(), "audio render frames")?;
                 if frames < 0.0 {
                     return Err(JsError::new("audio render frames must be non-negative"));
                 }
                 let samples = ctx.render_stereo(frames as usize);
                 Ok(JsValue::String(samples_json(&samples)))
-            }),
+            })),
         )?;
         let ctx = self.clone();
         runtime.define_host_function(
             "__jawn_audio_present",
-            Box::new(move |args| {
+            crate::hardening::guard_host(Box::new(move |args| {
                 let frames = number_arg(args.first(), "audio present frames")?;
                 if frames < 0.0 {
                     return Err(JsError::new("audio present frames must be non-negative"));
@@ -1809,74 +1809,74 @@ impl AudioContext {
                     block.channels,
                     samples_json(&block.samples)
                 )))
-            }),
+            })),
         )?;
         let ctx = self.clone();
         runtime.define_host_function(
             "__jawn_audio_current_time",
-            Box::new(move |_args| Ok(JsValue::Number(ctx.current_time()))),
+            crate::hardening::guard_host(Box::new(move |_args| Ok(JsValue::Number(ctx.current_time())))),
         )?;
         let ctx = self.clone();
         runtime.define_host_function(
             "__jawn_audio_set_value_at_time",
-            Box::new(move |args| {
+            crate::hardening::guard_host(Box::new(move |args| {
                 let id = id_arg(args.first())?;
                 let value = number_arg(args.get(1), "audio parameter value")?;
                 let time = number_arg(args.get(2), "audio parameter time")?;
                 Ok(JsValue::Bool(ctx.set_value_at_time(id, value, time)))
-            }),
+            })),
         )?;
         let ctx = self.clone();
         runtime.define_host_function(
             "__jawn_audio_linear_ramp",
-            Box::new(move |args| {
+            crate::hardening::guard_host(Box::new(move |args| {
                 let id = id_arg(args.first())?;
                 let value = number_arg(args.get(1), "audio parameter value")?;
                 let time = number_arg(args.get(2), "audio parameter time")?;
                 Ok(JsValue::Bool(ctx.linear_ramp_to_value_at_time(id, value, time)))
-            }),
+            })),
         )?;
         let ctx = self.clone();
         runtime.define_host_function(
             "__jawn_audio_exponential_ramp",
-            Box::new(move |args| {
+            crate::hardening::guard_host(Box::new(move |args| {
                 let id = id_arg(args.first())?;
                 let value = number_arg(args.get(1), "audio parameter value")?;
                 let time = number_arg(args.get(2), "audio parameter time")?;
                 Ok(JsValue::Bool(ctx.exponential_ramp_to_value_at_time(id, value, time)))
-            }),
+            })),
         )?;
         let ctx = self.clone();
         runtime.define_host_function(
             "__jawn_audio_set_target_at_time",
-            Box::new(move |args| {
+            crate::hardening::guard_host(Box::new(move |args| {
                 let id = id_arg(args.first())?;
                 let target = number_arg(args.get(1), "audio parameter target")?;
                 let time = number_arg(args.get(2), "audio parameter time")?;
                 let time_constant = number_arg(args.get(3), "audio time constant")?;
                 Ok(JsValue::Bool(ctx.set_target_at_time(id, target, time, time_constant)))
-            }),
+            })),
         )?;
         let ctx = self.clone();
         runtime.define_host_function(
             "__jawn_audio_cancel_scheduled",
-            Box::new(move |args| {
+            crate::hardening::guard_host(Box::new(move |args| {
                 let id = id_arg(args.first())?;
                 let time = number_arg(args.get(1), "audio parameter time")?;
                 Ok(JsValue::Bool(ctx.cancel_scheduled_values(id, time)))
-            }),
+            })),
         )?;
         let ctx = self.clone();
         runtime.define_host_function(
             "__jawn_audio_param_value_at",
-            Box::new(move |args| {
+            crate::hardening::guard_host(Box::new(move |args| {
                 let id = id_arg(args.first())?;
                 let time = number_arg(args.get(1), "audio parameter time")?;
                 Ok(match ctx.parameter_value_at(id, time) {
                     Some(value) => JsValue::Number(value),
                     None => JsValue::Null,
                 })
-            }),
+            })),
         )?;
         runtime.eval(JAWNOS_WEB_AUDIO_SHIM_JS)?;
         Ok(())

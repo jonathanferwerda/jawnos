@@ -130,8 +130,8 @@ pub use events::{Event, EventPhase, Listener, ListenerCallback, ListenerId, Modi
 pub use forms::{ElementState, FormSubmission};
 pub use selection::{DocumentSelection, SelectionPoint};
 pub use hardening::{
-    host_call_depth, install_integrity, validate_host_name, validate_host_string,
-    with_host_boundary, BoundaryError, HostArguments, ReentrancyGuard,
+    guard_host, host_call_depth, install_integrity, validate_host_name, validate_host_string,
+    with_host_boundary, BoundaryError, HostArguments, ReentrancyGuard, MAX_HOST_ARGS,
     INTEGRITY_JS, MAX_HOST_NAME_BYTES, MAX_HOST_REENTRANCY_DEPTH, MAX_HOST_STRING_BYTES,
 };
 pub use html::{

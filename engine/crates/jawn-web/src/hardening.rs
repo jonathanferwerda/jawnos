@@ -16,7 +16,7 @@
 use std::cell::Cell;
 use std::fmt;
 
-use crate::runtime::{JsError, JsRuntime, JsValue};
+use crate::runtime::{HostFunction, JsError, JsRuntime, JsValue};
 
 /// Largest string a host function accepts from page script. Larger values are
 /// refused at the boundary rather than copied into engine memory.
@@ -24,6 +24,9 @@ pub const MAX_HOST_STRING_BYTES: usize = 8 * 1024 * 1024;
 
 /// Largest host function / house global registration name.
 pub const MAX_HOST_NAME_BYTES: usize = 256;
+
+/// Largest argument count accepted by a guarded host callback.
+pub const MAX_HOST_ARGS: usize = 64;
 
 /// Maximum nested host callbacks allowed on one thread before the guard
 /// refuses a re-entrant call.
@@ -336,6 +339,35 @@ impl Drop for ReentrancyGuard {
             HOST_CALL_DEPTH.with(|cell| cell.set(cell.get().saturating_sub(1)));
         }
     }
+}
+
+/// Wrap a host callback so every call crosses the shared boundary: the
+/// re-entrancy guard, a bounded argument count, NUL/oversized string refusal
+/// and non-finite number refusal, before the callback's own type and arity
+/// checks run. Newer host surfaces register through this wrapper so an
+/// unguarded `__jawn_*` callback cannot remain (A4.5 audit, job 00000056).
+pub fn guard_host(mut func: HostFunction) -> HostFunction {
+    Box::new(move |args: &[JsValue]| {
+        with_host_boundary(args, 0, MAX_HOST_ARGS, |arguments| {
+            for (index, value) in arguments.values().iter().enumerate() {
+                match value {
+                    JsValue::String(text) => {
+                        validate_host_string(text, index)
+                            .map_err(|error| JsError::new(error.to_string()))?;
+                    }
+                    JsValue::Number(number) => {
+                        if !number.is_finite() {
+                            return Err(JsError::new(
+                                BoundaryError::NonFinite { index }.to_string(),
+                            ));
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            func(arguments.values())
+        })
+    })
 }
 
 /// JS run after the house shims install their globals: every `__jawn_*`

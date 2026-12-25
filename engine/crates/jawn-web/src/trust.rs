@@ -451,7 +451,7 @@ impl TrustPolicy {
         let page = page_url.to_string();
         runtime.define_host_function(
             "__jawn_trust_is_secure_context",
-            Box::new(move |args| {
+            crate::hardening::guard_host(Box::new(move |args| {
                 let target = args
                     .first()
                     .and_then(JsValue::as_str)
@@ -459,13 +459,13 @@ impl TrustPolicy {
                     .map(str::to_string)
                     .unwrap_or_else(|| page.clone());
                 Ok(JsValue::Bool(is_secure_context(&target)))
-            }),
+            })),
         )?;
         let policy = self.clone();
         let page = page_url.to_string();
         runtime.define_host_function(
             "__jawn_trust_hsts_upgrade",
-            Box::new(move |args| {
+            crate::hardening::guard_host(Box::new(move |args| {
                 let target = args
                     .first()
                     .and_then(JsValue::as_str)
@@ -475,7 +475,7 @@ impl TrustPolicy {
                 Ok(JsValue::String(
                     policy.upgrade_url(&resolved, now_seconds()),
                 ))
-            }),
+            })),
         )?;
         runtime.eval(TRUST_SHIM_JS)?;
         Ok(())

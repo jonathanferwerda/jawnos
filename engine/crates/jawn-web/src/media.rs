@@ -1430,7 +1430,7 @@ impl MediaHub {
         let hub = self.clone();
         runtime.define_host_function(
             "__jawn_media_create",
-            Box::new(move |args| {
+            crate::hardening::guard_host(Box::new(move |args| {
                 let kind = args
                     .first()
                     .and_then(JsValue::as_str)
@@ -1442,12 +1442,12 @@ impl MediaHub {
                     MediaKind::Audio
                 };
                 Ok(JsValue::Number(hub.create(media_kind) as f64))
-            }),
+            })),
         )?;
         let hub = self.clone();
         runtime.define_host_function(
             "__jawn_media_load",
-            Box::new(move |args| {
+            crate::hardening::guard_host(Box::new(move |args| {
                 let id = id_arg(args.first())?;
                 let src = string_arg(args.get(1), "media source")?;
                 let duration = args
@@ -1460,118 +1460,118 @@ impl MediaHub {
                     .load(id, &src, duration)
                     .map_err(|error| JsError::new(error.to_string()))?;
                 Ok(JsValue::String(events_string(&events)))
-            }),
+            })),
         )?;
         let hub = self.clone();
         runtime.define_host_function(
             "__jawn_media_play",
-            Box::new(move |args| {
+            crate::hardening::guard_host(Box::new(move |args| {
                 let id = id_arg(args.first())?;
                 let events = hub
                     .play(id)
                     .map_err(|error| JsError::new(error.to_string()))?;
                 Ok(JsValue::String(events_string(&events)))
-            }),
+            })),
         )?;
         let hub = self.clone();
         runtime.define_host_function(
             "__jawn_media_pause",
-            Box::new(move |args| {
+            crate::hardening::guard_host(Box::new(move |args| {
                 let id = id_arg(args.first())?;
                 let events = hub
                     .pause(id)
                     .map_err(|error| JsError::new(error.to_string()))?;
                 Ok(JsValue::String(events_string(&events)))
-            }),
+            })),
         )?;
         let hub = self.clone();
         runtime.define_host_function(
             "__jawn_media_seek",
-            Box::new(move |args| {
+            crate::hardening::guard_host(Box::new(move |args| {
                 let id = id_arg(args.first())?;
                 let time = number_arg(args.get(1), "media seek time")?;
                 let events = hub
                     .seek(id, time.max(0.0) as u64)
                     .map_err(|error| JsError::new(error.to_string()))?;
                 Ok(JsValue::String(events_string(&events)))
-            }),
+            })),
         )?;
         let hub = self.clone();
         runtime.define_host_function(
             "__jawn_media_advance",
-            Box::new(move |args| {
+            crate::hardening::guard_host(Box::new(move |args| {
                 let id = id_arg(args.first())?;
                 let delta = number_arg(args.get(1), "media advance delta")?;
                 let events = hub
                     .advance(id, delta.max(0.0) as u64)
                     .map_err(|error| JsError::new(error.to_string()))?;
                 Ok(JsValue::String(events_string(&events)))
-            }),
+            })),
         )?;
         let hub = self.clone();
         runtime.define_host_function(
             "__jawn_media_set_volume",
-            Box::new(move |args| {
+            crate::hardening::guard_host(Box::new(move |args| {
                 let id = id_arg(args.first())?;
                 let percent = number_arg(args.get(1), "media volume")? as i32;
                 let events = hub
                     .with_element(id, |element| element.set_volume_percent(percent))
                     .map_err(|error| JsError::new(error.to_string()))?;
                 Ok(JsValue::String(events_string(&events)))
-            }),
+            })),
         )?;
         let hub = self.clone();
         runtime.define_host_function(
             "__jawn_media_set_muted",
-            Box::new(move |args| {
+            crate::hardening::guard_host(Box::new(move |args| {
                 let id = id_arg(args.first())?;
                 let muted = args.get(1).and_then(JsValue::as_bool).unwrap_or(false);
                 let events = hub
                     .with_element(id, |element| element.set_muted(muted))
                     .map_err(|error| JsError::new(error.to_string()))?;
                 Ok(JsValue::String(events_string(&events)))
-            }),
+            })),
         )?;
         let hub = self.clone();
         runtime.define_host_function(
             "__jawn_media_set_rate",
-            Box::new(move |args| {
+            crate::hardening::guard_host(Box::new(move |args| {
                 let id = id_arg(args.first())?;
                 let rate = number_arg(args.get(1), "media playback rate")? as i32;
                 let events = hub
                     .with_element(id, |element| element.set_playback_rate(rate))
                     .map_err(|error| JsError::new(error.to_string()))?;
                 Ok(JsValue::String(events_string(&events)))
-            }),
+            })),
         )?;
         let hub = self.clone();
         runtime.define_host_function(
             "__jawn_media_set_loop",
-            Box::new(move |args| {
+            crate::hardening::guard_host(Box::new(move |args| {
                 let id = id_arg(args.first())?;
                 let looping = args.get(1).and_then(JsValue::as_bool).unwrap_or(false);
                 let events = hub
                     .with_element(id, |element| element.set_loop(looping))
                     .map_err(|error| JsError::new(error.to_string()))?;
                 Ok(JsValue::String(events_string(&events)))
-            }),
+            })),
         )?;
         let hub = self.clone();
         runtime.define_host_function(
             "__jawn_media_set_default_rate",
-            Box::new(move |args| {
+            crate::hardening::guard_host(Box::new(move |args| {
                 let id = id_arg(args.first())?;
                 let rate = number_arg(args.get(1), "media default playback rate")? as i32;
                 let events = hub
                     .with_element(id, |element| element.set_default_playback_rate(rate))
                     .map_err(|error| JsError::new(error.to_string()))?;
                 Ok(JsValue::String(events_string(&events)))
-            }),
+            })),
         )?;
         let hub = self.clone();
         runtime.define_host_function(
             "__jawn_media_state",
-            Box::new(move |args| {
+            crate::hardening::guard_host(Box::new(move |args| {
                 let id = id_arg(args.first())?;
                 let element = hub
                     .element(id)
@@ -1592,31 +1592,31 @@ impl MediaHub {
                         None => "null".to_string(),
                     }
                 )))
-            }),
+            })),
         )?;
         let hub = self.clone();
         runtime.define_host_function(
             "__jawn_media_present",
-            Box::new(move |args| {
+            crate::hardening::guard_host(Box::new(move |args| {
                 let id = id_arg(args.first())?;
                 let frame = hub
                     .present(id)
                     .map_err(|error| JsError::new(error.to_string()))?;
                 Ok(JsValue::String(frame_json(&frame)))
-            }),
+            })),
         )?;
         let hub = self.clone();
         runtime.define_host_function(
             "__jawn_media_remove",
-            Box::new(move |args| {
+            crate::hardening::guard_host(Box::new(move |args| {
                 let id = id_arg(args.first())?;
                 Ok(JsValue::Bool(hub.remove(id)))
-            }),
+            })),
         )?;
         let hub = self.clone();
         runtime.define_host_function(
             "__jawn_media_add_track",
-            Box::new(move |args| {
+            crate::hardening::guard_host(Box::new(move |args| {
                 let id = id_arg(args.first())?;
                 let kind = string_arg(args.get(1), "text track kind")?;
                 let label = string_arg(args.get(2), "text track label")?;
@@ -1625,12 +1625,12 @@ impl MediaHub {
                     .add_text_track(id, &kind, &label, &language)
                     .map_err(|error| JsError::new(error.to_string()))?;
                 Ok(JsValue::Number(track as f64))
-            }),
+            })),
         )?;
         let hub = self.clone();
         runtime.define_host_function(
             "__jawn_media_add_cue",
-            Box::new(move |args| {
+            crate::hardening::guard_host(Box::new(move |args| {
                 let id = id_arg(args.first())?;
                 let track = id_arg(args.get(1))?;
                 let start = number_arg(args.get(2), "cue start")?.max(0.0) as u64;
@@ -1640,12 +1640,12 @@ impl MediaHub {
                     .add_cue(id, track, start, end, &text)
                     .map_err(|error| JsError::new(error.to_string()))?;
                 Ok(JsValue::Number(cue as f64))
-            }),
+            })),
         )?;
         let hub = self.clone();
         runtime.define_host_function(
             "__jawn_media_track_mode",
-            Box::new(move |args| {
+            crate::hardening::guard_host(Box::new(move |args| {
                 let id = id_arg(args.first())?;
                 let track = id_arg(args.get(1))?;
                 let mode = string_arg(args.get(2), "text track mode")?;
@@ -1653,12 +1653,12 @@ impl MediaHub {
                     .set_text_track_mode(id, track, &mode)
                     .map_err(|error| JsError::new(error.to_string()))?;
                 Ok(JsValue::Bool(changed))
-            }),
+            })),
         )?;
         let hub = self.clone();
         runtime.define_host_function(
             "__jawn_media_active_cues",
-            Box::new(move |args| {
+            crate::hardening::guard_host(Box::new(move |args| {
                 let id = id_arg(args.first())?;
                 let track = id_arg(args.get(1))?;
                 let time = number_arg(args.get(2), "cue time")?.max(0.0) as u64;
@@ -1667,34 +1667,34 @@ impl MediaHub {
                     .active_cues(id, track_id, time)
                     .map_err(|error| JsError::new(error.to_string()))?;
                 Ok(JsValue::String(cues_json(&cues)))
-            }),
+            })),
         )?;
         let hub = self.clone();
         runtime.define_host_function(
             "__jawn_media_tracks",
-            Box::new(move |args| {
+            crate::hardening::guard_host(Box::new(move |args| {
                 let id = id_arg(args.first())?;
                 let tracks = hub
                     .text_tracks(id)
                     .map_err(|error| JsError::new(error.to_string()))?;
                 Ok(JsValue::String(tracks_json(&tracks)))
-            }),
+            })),
         )?;
         let hub = self.clone();
         runtime.define_host_function(
             "__jawn_media_probe",
-            Box::new(move |args| {
+            crate::hardening::guard_host(Box::new(move |args| {
                 let id = id_arg(args.first())?;
                 let probe = hub
                     .probe(id)
                     .map_err(|error| JsError::new(error.to_string()))?;
                 Ok(JsValue::String(probe_json(&probe)))
-            }),
+            })),
         )?;
         let hub = self.clone();
         runtime.define_host_function(
             "__jawn_media_video_frame",
-            Box::new(move |args| {
+            crate::hardening::guard_host(Box::new(move |args| {
                 let id = id_arg(args.first())?;
                 let width = u32_arg(args.get(1), "video frame width")?;
                 let height = u32_arg(args.get(2), "video frame height")?;
@@ -1711,70 +1711,70 @@ impl MediaHub {
                     "{{\"id\":{},\"width\":{},\"height\":{},\"time\":{},\"data\":\"{}\"}}",
                     id, frame.width, frame.height, frame.time_ms, data
                 )))
-            }),
+            })),
         )?;
         let sources = MediaSourceHub::new();
         let sources_handle = sources.clone();
         runtime.define_host_function(
             "__jawn_media_source_create",
-            Box::new(move |_args| Ok(JsValue::Number(sources_handle.create() as f64))),
+            crate::hardening::guard_host(Box::new(move |_args| Ok(JsValue::Number(sources_handle.create() as f64)))),
         )?;
         let sources_handle = sources.clone();
         runtime.define_host_function(
             "__jawn_media_source_duration",
-            Box::new(move |args| {
+            crate::hardening::guard_host(Box::new(move |args| {
                 let id = id_arg(args.first())?;
                 Ok(match sources_handle.duration(id) {
                     Some(seconds) => JsValue::Number(seconds),
                     None => JsValue::Null,
                 })
-            }),
+            })),
         )?;
         let sources_handle = sources.clone();
         runtime.define_host_function(
             "__jawn_media_source_set_duration",
-            Box::new(move |args| {
+            crate::hardening::guard_host(Box::new(move |args| {
                 let id = id_arg(args.first())?;
                 let seconds = number_arg(args.get(1), "media source duration")?;
                 Ok(JsValue::Bool(sources_handle.set_duration(id, seconds)))
-            }),
+            })),
         )?;
         let sources_handle = sources.clone();
         runtime.define_host_function(
             "__jawn_media_source_ready_state",
-            Box::new(move |args| {
+            crate::hardening::guard_host(Box::new(move |args| {
                 let id = id_arg(args.first())?;
                 Ok(match sources_handle.ready_state(id) {
                     Some(state) => JsValue::String(state),
                     None => JsValue::Null,
                 })
-            }),
+            })),
         )?;
         let sources_handle = sources.clone();
         runtime.define_host_function(
             "__jawn_media_source_add_buffer",
-            Box::new(move |args| {
+            crate::hardening::guard_host(Box::new(move |args| {
                 let id = id_arg(args.first())?;
                 let mime = string_arg(args.get(1), "source buffer MIME type")?;
                 let buffer = sources_handle
                     .add_source_buffer(id, &mime)
                     .map_err(|error| JsError::new(error))?;
                 Ok(JsValue::Number(buffer as f64))
-            }),
+            })),
         )?;
         let sources_handle = sources.clone();
         runtime.define_host_function(
             "__jawn_media_source_remove_buffer",
-            Box::new(move |args| {
+            crate::hardening::guard_host(Box::new(move |args| {
                 let id = id_arg(args.first())?;
                 let buffer = id_arg(args.get(1))?;
                 Ok(JsValue::Bool(sources_handle.remove_source_buffer(id, buffer)))
-            }),
+            })),
         )?;
         let sources_handle = sources.clone();
         runtime.define_host_function(
             "__jawn_media_source_end_of_stream",
-            Box::new(move |args| {
+            crate::hardening::guard_host(Box::new(move |args| {
                 let id = id_arg(args.first())?;
                 let error = args
                     .get(1)
@@ -1782,12 +1782,12 @@ impl MediaHub {
                     .unwrap_or("");
                 let error = if error.is_empty() { None } else { Some(error) };
                 Ok(JsValue::Bool(sources_handle.end_of_stream(id, error)))
-            }),
+            })),
         )?;
         let sources_handle = sources.clone();
         runtime.define_host_function(
             "__jawn_media_source_append",
-            Box::new(move |args| {
+            crate::hardening::guard_host(Box::new(move |args| {
                 let id = id_arg(args.first())?;
                 let buffer = id_arg(args.get(1))?;
                 let byte_count = number_arg(args.get(2), "source buffer append size")?;
@@ -1800,12 +1800,12 @@ impl MediaHub {
                     .append_buffer(id, buffer, byte_count as usize)
                     .map_err(|error| JsError::new(error))?;
                 Ok(JsValue::Bool(true))
-            }),
+            })),
         )?;
         let sources_handle = sources.clone();
         runtime.define_host_function(
             "__jawn_media_source_remove_range",
-            Box::new(move |args| {
+            crate::hardening::guard_host(Box::new(move |args| {
                 let id = id_arg(args.first())?;
                 let buffer = id_arg(args.get(1))?;
                 let start = number_arg(args.get(2), "source buffer range start")?;
@@ -1814,60 +1814,60 @@ impl MediaHub {
                     .remove_buffer_range(id, buffer, start, end)
                     .map_err(|error| JsError::new(error))?;
                 Ok(JsValue::Bool(true))
-            }),
+            })),
         )?;
         let sources_handle = sources.clone();
         runtime.define_host_function(
             "__jawn_media_source_abort",
-            Box::new(move |args| {
+            crate::hardening::guard_host(Box::new(move |args| {
                 let id = id_arg(args.first())?;
                 let buffer = id_arg(args.get(1))?;
                 Ok(JsValue::Bool(sources_handle.abort_buffer(id, buffer)))
-            }),
+            })),
         )?;
         let sources_handle = sources.clone();
         runtime.define_host_function(
             "__jawn_media_source_buffer_mode",
-            Box::new(move |args| {
+            crate::hardening::guard_host(Box::new(move |args| {
                 let id = id_arg(args.first())?;
                 let buffer = id_arg(args.get(1))?;
                 let mode = string_arg(args.get(2), "source buffer mode")?;
                 Ok(JsValue::Bool(
                     sources_handle.set_source_buffer_mode(id, buffer, &mode),
                 ))
-            }),
+            })),
         )?;
         let sources_handle = sources.clone();
         runtime.define_host_function(
             "__jawn_media_source_buffered",
-            Box::new(move |args| {
+            crate::hardening::guard_host(Box::new(move |args| {
                 let id = id_arg(args.first())?;
                 let buffer = id_arg(args.get(1))?;
                 Ok(match sources_handle.buffered(id, buffer) {
                     Some(text) => JsValue::String(text),
                     None => JsValue::Null,
                 })
-            }),
+            })),
         )?;
         let sources_handle = sources.clone();
         runtime.define_host_function(
             "__jawn_media_source_buffer_info",
-            Box::new(move |args| {
+            crate::hardening::guard_host(Box::new(move |args| {
                 let id = id_arg(args.first())?;
                 let buffer = id_arg(args.get(1))?;
                 Ok(match sources_handle.source_buffer_json(id, buffer) {
                     Some(text) => JsValue::String(text),
                     None => JsValue::Null,
                 })
-            }),
+            })),
         )?;
         let sources_handle = sources.clone();
         runtime.define_host_function(
             "__jawn_media_source_remove",
-            Box::new(move |args| {
+            crate::hardening::guard_host(Box::new(move |args| {
                 let id = id_arg(args.first())?;
                 Ok(JsValue::Bool(sources_handle.remove(id)))
-            }),
+            })),
         )?;
         runtime.eval(JAWNOS_MEDIA_SHIM_JS)?;
         Ok(())

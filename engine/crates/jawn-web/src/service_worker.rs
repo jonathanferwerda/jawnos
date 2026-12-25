@@ -491,7 +491,7 @@ impl ServiceWorkerGuard {
         let page = page_url.to_string();
         runtime.define_host_function(
             "__jawn_sw_register",
-            Box::new(move |args| {
+            crate::hardening::guard_host(Box::new(move |args| {
                 let script = service_worker_string_arg(args.first(), "service worker script URL")?;
                 let scope = args
                     .get(1)
@@ -501,37 +501,37 @@ impl ServiceWorkerGuard {
                     .register(&page, &script, scope.as_deref())
                     .map_err(|error| JsError::new(error.to_string()))?;
                 Ok(JsValue::String(registration_json(&registration)))
-            }),
+            })),
         )?;
         let guard = self.clone();
         let page = page_url.to_string();
         runtime.define_host_function(
             "__jawn_sw_get_registration",
-            Box::new(move |args| {
+            crate::hardening::guard_host(Box::new(move |args| {
                 let scope = args.get(0).and_then(JsValue::as_str);
                 Ok(match guard.registration(&page, scope) {
                     Some(registration) => JsValue::String(registration_json(&registration)),
                     None => JsValue::Null,
                 })
-            }),
+            })),
         )?;
         let guard = self.clone();
         let page = page_url.to_string();
         runtime.define_host_function(
             "__jawn_sw_get_registrations",
-            Box::new(move |_args| {
+            crate::hardening::guard_host(Box::new(move |_args| {
                 let list = guard.registrations_for(&page);
                 Ok(JsValue::String(registrations_json(&list)))
-            }),
+            })),
         )?;
         let guard = self.clone();
         let page = page_url.to_string();
         runtime.define_host_function(
             "__jawn_sw_unregister",
-            Box::new(move |args| {
+            crate::hardening::guard_host(Box::new(move |args| {
                 let scope = args.get(0).and_then(JsValue::as_str);
                 Ok(JsValue::Bool(guard.unregister(&page, scope)))
-            }),
+            })),
         )?;
         runtime.eval(SERVICE_WORKER_SHIM_JS)?;
         Ok(())
