@@ -151,7 +151,7 @@ for entry in "$DESKTOP_SRC"/* "$DESKTOP_SRC"/.[!.]*; do
 done
 rm -rf "$DEST/mkosi"
 find "$DEST" -name '__pycache__' -type d -prune -exec rm -rf {} + 2>/dev/null || true
-chmod +x "$DEST/jawnosctl" "$DEST/jawnos-desktop" "$DEST/jawnos-qt" "$DEST/jawnos-bt-daemon" "$DEST/jawnos-voice-daemon" "$DEST/jawnos-voice-widget" "$DEST/install-wallet.sh" "$DEST/jawnos-browse" "$DEST/jawnos-shell" "$DEST/jawnos-usage" "$DEST/jawnos-wallpaper" "$DEST/jawnos-idle" "$DEST/jawnos-lock" "$DEST/jawnos-compositor-ctl" "$DEST/wakeword/build.sh"
+chmod +x "$DEST/jawnosctl" "$DEST/jawnos-desktop" "$DEST/jawnos-qt" "$DEST/jawnos-bt-daemon" "$DEST/jawnos-voice-daemon" "$DEST/jawnos-voice-widget" "$DEST/install-wallet.sh" "$DEST/jawnos-browse" "$DEST/jawnos-shell" "$DEST/jawnos-usage" "$DEST/jawnos-wallpaper" "$DEST/jawnos-idle" "$DEST/jawnos-lock" "$DEST/jawnos-compositor-ctl" "$DEST/wayland/jawnos-session-select" "$DEST/wakeword/build.sh"
 # Record what was installed, so the app's own Update button offers only a newer
 # repo tree - a plain install is "up to date" from the start.
 "$PYTHON" -c "import sys; sys.path.insert(0, r'$DEST'); from jawnos_desktop import core; core.apply_update(dict(jawn_dir=r'$JAWN_DIR'))" >/dev/null 2>&1 || true
@@ -165,7 +165,8 @@ else
 	for tool in jawnosctl jawnos-desktop jawnos-qt jawnos-bt-daemon jawnos-voice-daemon jawnos-voice-widget jawnos-browse jawnos-shell jawnos-usage jawnos-wallpaper jawnos-idle jawnos-lock jawnos-compositor-ctl; do
 		ln -sf "$DEST/$tool" "$BIN/$tool"
 	done
-	echo "Linked jawnosctl, jawnos-desktop, jawnos-qt, jawnos-bt-daemon, jawnos-voice-daemon, jawnos-voice-widget, jawnos-browse, jawnos-shell, jawnos-usage, jawnos-wallpaper, jawnos-idle, jawnos-lock, jawnos-compositor-ctl into $BIN"
+	ln -sf "$DEST/wayland/jawnos-session-select" "$BIN/jawnos-session-select"
+	echo "Linked jawnosctl, jawnos-desktop, jawnos-qt, jawnos-bt-daemon, jawnos-voice-daemon, jawnos-voice-widget, jawnos-browse, jawnos-shell, jawnos-usage, jawnos-wallpaper, jawnos-idle, jawnos-lock, jawnos-compositor-ctl and jawnos-session-select into $BIN"
 fi
 
 # --- icon and desktop entry -------------------------------------------------
@@ -173,6 +174,10 @@ if [ "$WITH_HEADLESS" -eq 0 ]; then
 mkdir -p "$ICON_DIR" "$APPS"
 cp "$DESKTOP_SRC/icons/jawnos.png" "$ICON_DIR/jawnos.png"
 sed "s|@DESKTOP@|$DEST|g" "$DESKTOP_SRC/jawnos.desktop.in" > "$APPS/jawnos.desktop"
+if [ -f "$DESKTOP_SRC/applications/fuzzel.desktop" ]; then
+	cp "$DESKTOP_SRC/applications/fuzzel.desktop" "$APPS/fuzzel.desktop"
+	echo "Installed the fuzzel desktop-entry override"
+fi
 echo "Installed desktop entry and icon"
 fi
 

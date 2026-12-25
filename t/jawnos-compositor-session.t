@@ -1,4 +1,4 @@
-# tests-for: desktop/wayland/jawnos-compositor-session desktop/wayland/jawnos-compositor-session-services desktop/wayland/jawnos-compositor.desktop.in desktop/wayland/jawnos-session desktop/wayland/jawnos-session-select desktop/wayland/bootstrap.sh desktop/wayland/jawnos-portals.conf desktop/mkosi/mkosi.extra/usr/share/xdg-desktop-portal/jawnos-portals.conf
+# tests-for: desktop/wayland/jawnos-compositor-session desktop/wayland/jawnos-compositor-session-services desktop/wayland/jawnos-compositor.desktop.in desktop/wayland/jawnos-session desktop/wayland/jawnos-session-select desktop/wayland/bootstrap.sh desktop/install.sh desktop/wayland/jawnos-portals.conf desktop/mkosi/mkosi.extra/usr/share/xdg-desktop-portal/jawnos-portals.conf
 # covers:    the JawnOS compositor session wrapper, its startup services script
 #            and the LightDM/Wayland session entry template: the compositor is
 #            launched with --startup running the existing session services
@@ -161,25 +161,39 @@ like($sel_src, qr{XSession}, 'with XSession');
 like($sel_src, qr{\.dmrc}, 'and ~/.dmrc');
 like($sel_src, qr{accounts-daemon}, 'refreshing the AccountsService cache');
 like($sel_src, qr{"restart",\s*"--no-block",\s*"lightdm"}, 'and restarting LightDM');
+like($sel_src, qr{/usr/share/wayland-sessions}, 'it verifies the target session desktop entry');
+like($sel_src, qr{--force}, 'with a force override');
 my $boot_src = read_file($bootstrap);
 like($boot_src, qr{jawnos-session-select}, 'bootstrap installs the session selector');
+my $install_src = read_file("$root/desktop/install.sh");
+like($install_src, qr{jawnos-session-select}, 'and install.sh links the session selector into ~/.local/bin');
 
 my $sel_tmp = tempdir(CLEANUP => 1);
 my $ldm = "$sel_tmp/lightdm.conf";
 my $acc = "$sel_tmp/users/jawn";
 my $dmrc_f = "$sel_tmp/.dmrc";
+my $dropin = "$sel_tmp/60-jawnos-test.conf";
 mkdir "$sel_tmp/users";
 for my $pair ([$ldm, "[Seat:*]\nuser-session=xfce\n"],
+		[$dropin, "[Seat:*]\nuser-session=xfce\n"],
 		[$acc, "[User]\nXSession=xfce\n"],
 		[$dmrc_f, "[Desktop]\nSession=xfce\n"]) {
 	open(my $fh, '>', $pair->[0]) or die "$pair->[0]: $!";
 	print {$fh} $pair->[1];
 	close $fh;
 }
-my $sel_args = "--lightdm-conf '$ldm' --accounts-file '$acc' --dmrc '$dmrc_f' --no-restart";
+my $sel_args = "--lightdm-conf '$ldm' --dropin '$dropin' --accounts-file '$acc' --dmrc '$dmrc_f' --no-restart --sessions-dir '$sel_tmp/sessions'";
+my $sel_sessions = "$sel_tmp/sessions";
+mkdir $sel_sessions;
+for my $id (qw(jawnos-compositor jawnos xfce)) {
+	open(my $fh, '>', "$sel_sessions/$id.desktop") or die "$sel_sessions/$id.desktop: $!";
+	print {$fh} "[Desktop Entry]\nName=$id\nExec=true\nType=Application\n";
+	close $fh;
+}
 my $s1 = `python3 '$select' jawnos-compositor $sel_args 2>&1`;
 is($? >> 8, 0, 'the selector switches to jawnos-compositor') or diag($s1);
 like(read_file($ldm), qr/^user-session=jawnos-compositor$/m, 'lightdm.conf names the compositor session');
+like(read_file($dropin), qr/^user-session=jawnos-compositor$/m, 'the drop-in stays in step');
 like(read_file($acc), qr/^XSession=jawnos-compositor$/m, 'AccountsService names the compositor session');
 like(read_file($dmrc_f), qr/^Session=jawnos-compositor$/m, '~/.dmrc names the compositor session');
 my $s2 = `python3 '$select' sway $sel_args 2>&1`;
@@ -194,8 +208,14 @@ like(read_file($acc), qr/^XSession=xfce$/m, 'AccountsService names XFCE');
 like(read_file($dmrc_f), qr/^Session=xfce$/m, '~/.dmrc names XFCE');
 my $s4 = `python3 '$select' nonsense $sel_args 2>&1`;
 isnt($? >> 8, 0, 'an unknown session is refused');
-my $s5 = `python3 '$select' jawnos-compositor --dry-run --no-restart --lightdm-conf '$ldm' --accounts-file '$acc' --dmrc '$dmrc_f' 2>&1`;
+my $s5 = `python3 '$select' jawnos-compositor --dry-run --no-restart --lightdm-conf '$ldm' --dropin '$dropin' --accounts-file '$acc' --dmrc '$dmrc_f' --sessions-dir '$sel_sessions' 2>&1`;
 is($? >> 8, 0, 'a dry run succeeds') or diag($s5);
 like(read_file($ldm), qr/^user-session=xfce$/m, 'a dry run leaves lightdm.conf alone');
+my $s6 = `python3 '$select' jawnos-compositor --lightdm-conf '$ldm' --dropin '$dropin' --accounts-file '$acc' --dmrc '$dmrc_f' --no-restart --sessions-dir '$sel_tmp/empty' 2>&1`;
+isnt($? >> 8, 0, 'a missing session desktop entry is refused');
+like(read_file($ldm), qr/^user-session=xfce$/m, 'and nothing is written when it is missing');
+my $s7 = `python3 '$select' jawnos-compositor --lightdm-conf '$ldm' --dropin '$dropin' --accounts-file '$acc' --dmrc '$dmrc_f' --no-restart --sessions-dir '$sel_tmp/empty' --force 2>&1`;
+is($? >> 8, 0, '--force switches even without the session entry') or diag($s7);
+like(read_file($ldm), qr/^user-session=jawnos-compositor$/m, 'and writes the forced selection');
 
 done_testing();

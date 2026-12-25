@@ -5,8 +5,9 @@ LightDM picks a session from three places: /etc/lightdm/lightdm.conf
 (user-session=), /var/lib/AccountsService/users/<user> (XSession=) and
 ~/.dmrc (Session=). Switching back from the compositor also needs the
 accounts-daemon cache refreshed before LightDM restarts, or LightDM can
-relaunch the previous session. This helper sets all three, refreshes
-accounts-daemon and restarts LightDM.
+relaunch the previous session. This helper checks the target session's
+wayland-sessions desktop entry, sets all three, refreshes accounts-daemon
+and restarts LightDM.
 
     jawnos-session-select jawnos-compositor
     jawnos-session-select sway
@@ -81,6 +82,10 @@ def read_text(path):
         return ""
 
 
+def _sudo_prefix():
+    return [] if os.geteuid() == 0 else ["sudo"]
+
+
 def write_text(path, text, dry_run, changed):
     old = read_text(path)
     if old == text:
@@ -90,12 +95,20 @@ def write_text(path, text, dry_run, changed):
         print("would write %s" % path)
         return True
     parent = os.path.dirname(path)
-    if parent and not os.path.isdir(parent):
-        os.makedirs(parent, exist_ok=True)
-    tmp = path + ".jawnos-next"
-    with open(tmp, "w", encoding="utf-8") as handle:
-        handle.write(text)
-    os.replace(tmp, path)
+    try:
+        if parent and not os.path.isdir(parent):
+            os.makedirs(parent, exist_ok=True)
+        tmp = path + ".jawnos-next"
+        with open(tmp, "w", encoding="utf-8") as handle:
+            handle.write(text)
+        os.replace(tmp, path)
+    except PermissionError:
+        # System paths (lightdm.conf, AccountsService) need root; sudo only
+        # for this file so ~/.dmrc stays owned by the desktop user.
+        if parent and not os.path.isdir(parent):
+            subprocess.run(_sudo_prefix() + ["mkdir", "-p", parent], check=True)
+        subprocess.run(_sudo_prefix() + ["tee", path], input=text.encode("utf-8"),
+                       stdout=subprocess.DEVNULL, check=True)
     print("wrote %s" % path)
     return True
 
@@ -138,9 +151,20 @@ def main(argv=None):
                         help="print the files and commands without changing anything")
     parser.add_argument("--no-restart", action="store_true",
                         help="skip the accounts-daemon refresh and LightDM restart")
+    parser.add_argument("--force", action="store_true",
+                        help="write the selection even when the session desktop entry is missing")
+    parser.add_argument("--sessions-dir",
+                        default=os.environ.get("JAWNOS_WAYLAND_SESSIONS_DIR",
+                                               "/usr/share/wayland-sessions"),
+                        help="where LightDM finds <session>.desktop entries")
     args = parser.parse_args(argv)
 
     target = SESSIONS[args.session]
+    entry = os.path.join(args.sessions_dir, target + ".desktop")
+    if not args.force and not os.path.isfile(entry):
+        print("jawnos-session-select: no session entry at %s; install it or pass --force"
+              % entry, file=sys.stderr)
+        return 1
     home = user_home(args.user)
     accounts_file = (args.accounts_file
                      or os.environ.get("JAWNOS_ACCOUNTS_FILE")
@@ -148,22 +172,26 @@ def main(argv=None):
     dmrc = args.dmrc or os.environ.get("JAWNOS_DMRC") or os.path.join(home, ".dmrc")
 
     changed = []
-    write_text(args.lightdm_conf,
-               set_ini_key(read_text(args.lightdm_conf), "user-session", target, "Seat:*"),
-               args.dry_run, changed)
-    # The test box's drop-in carries user-session too; keep it in step when it
-    # already exists (a drop-in cannot override lightdm.conf, but stale values
-    # confuse the next person).
-    if os.path.isfile(args.dropin) and "user-session" in read_text(args.dropin):
-        write_text(args.dropin,
-                   set_ini_key(read_text(args.dropin), "user-session", target, "Seat:*"),
+    try:
+        write_text(args.lightdm_conf,
+                   set_ini_key(read_text(args.lightdm_conf), "user-session", target, "Seat:*"),
                    args.dry_run, changed)
-    write_text(accounts_file,
-               set_ini_key(read_text(accounts_file), "XSession", target, "User"),
-               args.dry_run, changed)
-    write_text(dmrc,
-               set_ini_key(read_text(dmrc), "Session", target, "Desktop"),
-               args.dry_run, changed)
+        # The test box's drop-in carries user-session too; keep it in step when it
+        # already exists (a drop-in cannot override lightdm.conf, but stale values
+        # confuse the next person).
+        if os.path.isfile(args.dropin) and "user-session" in read_text(args.dropin):
+            write_text(args.dropin,
+                       set_ini_key(read_text(args.dropin), "user-session", target, "Seat:*"),
+                       args.dry_run, changed)
+        write_text(accounts_file,
+                   set_ini_key(read_text(accounts_file), "XSession", target, "User"),
+                   args.dry_run, changed)
+        write_text(dmrc,
+                   set_ini_key(read_text(dmrc), "Session", target, "Desktop"),
+                   args.dry_run, changed)
+    except (OSError, subprocess.SubprocessError) as exc:
+        print("jawnos-session-select: %s" % exc, file=sys.stderr)
+        return 1
 
     print("session %s -> %s" % (args.session, target))
     if args.no_restart:

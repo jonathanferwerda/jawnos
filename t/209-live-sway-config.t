@@ -1,4 +1,4 @@
-# tests-for: desktop/mkosi/mkosi.extra/opt/jawnos/home-skel/.config/sway/config
+# tests-for: desktop/mkosi/mkosi.extra/opt/jawnos/home-skel/.config/sway/config desktop/mkosi/mkosi.conf
 # covers:    the live image's short Sway session starts the Qt session bar
 #           (jawnos-shell), never the legacy bar, and leaves the manager an ordinary
 #           tiled window so the bar's exclusive zone is respected. The kiosk
@@ -17,10 +17,15 @@ my $root = "$FindBin::Bin/..";
 my $live = read_file(
 	"$root/desktop/mkosi/mkosi.extra/opt/jawnos/home-skel/.config/sway/config");
 my $installed = read_file("$root/desktop/wayland/sway.conf");
+my $mkosi = read_file("$root/desktop/mkosi/mkosi.conf");
 
 # --- the bar --------------------------------------------------------------
 like($live, qr/^exec \/home\/jawn\/jawnos\/desktop\/jawnos-shell$/m,
 	'the live image starts the Qt session bar');
+like($live, qr/^exec \/home\/jawn\/jawnos\/desktop\/jawnos-idle$/m,
+	'the live image starts the Power idle policy helper (jawnos-idle)');
+like($mkosi, qr/^\s*swayidle\s*$/m, 'the image packages swayidle for the idle policy');
+like($mkosi, qr/^\s*swaylock\s*$/m, 'and swaylock for the idle and before-sleep lock');
 unlike($live, qr/^\s*exec\b.*\bwayb[a]r\b/m,
 	'and never execs the legacy bar (it is no longer installed)');
 unlike($live, qr/^\s*exec\b.*jawnos-usage\b/m,

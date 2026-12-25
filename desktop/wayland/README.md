@@ -137,8 +137,9 @@ sudo pacman -S layer-shell-qt
 
 The mkosi image's package list (`desktop/mkosi/mkosi.conf`) already carries
 **`layer-shell-qt`**. Add **`playerctl`** there if now-playing is wanted;
-`swayidle` and `swaylock` are likewise absent from that list in this tree, so
-idle lock/DPMS is a config comment in `sway.conf` until they are added.
+`swayidle` and `swaylock` are installed by `bootstrap.sh` and the mkosi image
+and owned by `jawnos-idle` (see above), which keeps swayidle in step with
+Power's idle policy from the `sway.conf` exec line.
 
 **The manager is no longer fullscreen.** `sway.conf` used to carry
 `for_window [app_id="^(jawnos|jawnos-desktop)$"] fullscreen enable`, which made the

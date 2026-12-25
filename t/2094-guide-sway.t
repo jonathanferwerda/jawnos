@@ -230,6 +230,124 @@ sub run_sway_script {
 	ok(!$json->{'ok'}, 'an unknown action is refused');
 }
 
+# ---------------------------------------------------------------- compositor --read parity
+{
+	my $sock_path = "$run/jawnos-compositor.sock";
+	unlink $sock_path;
+	my $mode_file = "$dir/comp-mode";
+	my $tsv_file = "$dir/comp.tsv";
+	write_file($tsv_file, "level\tpage_num\tblock_num\tpar_num\tline_num\tword_num\tleft\ttop\twidth\theight\tconf\ttext\n"
+		. "5\t1\t1\t1\t1\t1\t10\t12\t40\t14\t95\tHello\n"
+		. "5\t1\t1\t1\t2\t1\t8\t30\t50\t14\t93\tWorld\n");
+	my $child = fork();
+	die "fork failed: $!" unless defined $child;
+	if (!$child) {
+		open(STDOUT, '>', '/dev/null');
+		open(STDERR, '>', '/dev/null');
+		require IO::Socket::UNIX;
+		my $srv = IO::Socket::UNIX->new(
+			Type => SOCK_STREAM, Local => $sock_path, Listen => 5)
+			or exit 1;
+		while (my $c = $srv->accept) {
+			my $cmd = <$c>;
+			$cmd = '' unless defined $cmd;
+			chomp $cmd;
+			my $mode = 'native';
+			if (open(my $mf, '<', $mode_file)) {
+				$mode = <$mf> // 'native';
+				chomp $mode;
+				close $mf;
+			}
+			my $windows = $mode eq 'page'
+				? [ { kind => 'page', id => 'window_abc', app => 'mail',
+					name => 'Inbox', x => 100, y => 50, w => 300, h => 200,
+					visible => 1, focused => 1, desk => 1, stack => 1,
+					surface => 1, occluded => 0, fullscreen => 0 } ]
+				: [ { kind => 'native', id => 42, app => 'foot',
+					name => 'foot', title => 'foot', x => 100, y => 50,
+					w => 300, h => 200, mapped => 1, visible => 1,
+					focused => 1, desk => 1, stack => 1, surface => 1,
+					occluded => 0 } ];
+			my $reply;
+			if ($cmd =~ /^list/) {
+				$reply = { ok => 1, backend => 'jawnos-compositor',
+					page_surfaces => 1, active_desk => 1,
+					usable => [ 0, 0, 1280, 720 ], windows => $windows };
+			} elsif ($cmd =~ /^page-snapshot\s+(\S+)\s+(\S+)/) {
+				write_file($2, "P6\n1 1\n255\n\0\0\0");
+				$reply = { ok => 1, page_window => $1, path => $2,
+					width => 300, height => 200, x => 147, y => 162, scale => 1 };
+			} elsif ($cmd =~ /^snapshot\s+(\d+)\s+(\S+)/) {
+				write_file($2, "P6\n1 1\n255\n\0\0\0");
+				$reply = { ok => 1, id => int($1), path => $2,
+					width => 300, height => 200, x => 207, y => 172, scale => 1 };
+			} else {
+				$reply = { ok => 0, error => 'unknown command' };
+			}
+			print {$c} JSON::PP->new->utf8->encode($reply), "\n";
+			close $c;
+		}
+		exit 0;
+	}
+	my $deadline = time() + 5;
+	while (!-S $sock_path && time() < $deadline) {
+		select undef, undef, undef, 0.05;
+	}
+	ok(-S $sock_path, 'a fake compositor socket listens for the Guide reader');
+	my $run_comp = sub {
+		my ($mode, @args) = @_;
+		write_file($mode_file, $mode);
+		local %ENV = (%ENV,
+			PATH => "$bin:$ENV{'PATH'}",
+			HOME => $ENV{'HOME'} // '/tmp',
+			JAWNOS_COMPOSITOR_SOCKET => $sock_path,
+			JAWNOS_DESKTOP_BACKEND => 'jawnos',
+			FAKE_SWAY_TSV => $tsv_file,
+		);
+		delete @ENV{qw(DISPLAY WAYLAND_DISPLAY SWAYSOCK)};
+		my $pid = open(my $fh, '-|', $^X, $script, @args);
+		die "could not run desktop_x11.pl: $!" unless defined $pid;
+		local $/;
+		my $out = <$fh> // '';
+		close $fh;
+		my $rc = $? >> 8;
+		my $json = eval { JSON::PP::decode_json($out) };
+		return ($rc, $json, $out);
+	};
+	my ($rc, $json) = $run_comp->('native', '--read');
+	is($rc, 0, 'compositor read exits cleanly for a native row');
+	ok($json->{'ok'}, 'native row read reports ok');
+	is($json->{'backend'}, 'jawnos', 'with the compositor backend');
+	is($json->{'kind'}, 'native', 'and native kind');
+	is($json->{'window_id'}, 42, 'with the native window id');
+	is($json->{'text'}, "Hello\nWorld", 'and its OCR text');
+	is($json->{'line_count'}, 2, 'counting OCR lines');
+	my $n = $json->{'nodes'}[0];
+	is($n->{'left'}, 217, 'native box left uses the snapshot origin (207 + 10)');
+	is($n->{'top'}, 184, 'and top uses the snapshot origin (172 + 12)');
+	is($n->{'words'}[0]{'left'}, 217, 'word boxes use the snapshot origin too');
+	is_deeply($json->{'window_bounds'}, [ 100, 50, 400, 250 ],
+		'native window bounds stay the layout box');
+
+	($rc, $json) = $run_comp->('page', '--read');
+	is($rc, 0, 'compositor read exits cleanly for a page row');
+	ok($json->{'ok'}, 'page row read reports ok');
+	is($json->{'backend'}, 'jawnos', 'with the compositor backend');
+	is($json->{'kind'}, 'page', 'and page kind');
+	is($json->{'window_id'}, 'window_abc', 'with the page row id');
+	is($json->{'surface'}, 1, 'reporting its bound surface');
+	is($json->{'text'}, "Hello\nWorld", 'and its OCR text');
+	$n = $json->{'nodes'}[0];
+	is($n->{'left'}, 157, 'page box left uses the snapshot origin (147 + 10)');
+	is($n->{'top'}, 174, 'and top uses the snapshot origin (162 + 12)');
+	is($n->{'words'}[0]{'left'}, 157, 'page word boxes use the snapshot origin too');
+	is_deeply($json->{'window_bounds'}, [ 100, 50, 400, 250 ],
+		'page window bounds stay the layout box');
+
+	kill 'TERM', $child;
+	waitpid($child, 0);
+}
+
 # ---------------------------------------------------------------- worker env discovery
 {
 	require "$root/perl/remote_input.pl";

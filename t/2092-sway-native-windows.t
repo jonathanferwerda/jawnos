@@ -156,6 +156,8 @@ like($sway_active, qr/jawnos-wallpaper/, 'and jawnos-wallpaper (wallpaper)');
 like($sway_active, qr/jawnos-shell/, 'and jawnos-shell (the bar with native notifications)');
 like($sway_active, qr/jawnos-usage/, 'and jawnos-usage (app time)');
 like($sway_active, qr/jawnos-idle/, 'and jawnos-idle (idle lock/swaylock policy)');
+unlike($sway, qr/^# exec --no-startup-id swayidle/m,
+	'the stale commented swayidle block is gone');
 like($sway_active, qr/jawnos-display --once/, 'and jawnos-display (display modes)');
 like($sway_active, qr/wl-copy/, 'the print binding uses wl-clipboard');
 like($session_active, qr/jawnos-audio/, 'jawnos-session starts the audio server (sound replacement)');

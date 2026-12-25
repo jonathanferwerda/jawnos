@@ -14,6 +14,10 @@ exec sh -c 'swaybg -i /home/jawn/Pictures/jawnos-wallpaper.png -m fill 2>/dev/nu
 # time with, so the watcher would only log failed logins.
 exec /home/jawn/jawnos/desktop/jawnos-shell
 
+# Power's idle policy: jawnos-idle keeps swayidle in step with Screen off
+# after and Suspend + Lock (swaylock on idle and before sleep, DPMS off/on).
+exec /home/jawn/jawnos/desktop/jawnos-idle
+
 # An unfamiliar monitor can come up with no mode at all (a black screen). Try
 # the house's safe modes once Sway is up; $mod+Shift+d repeats it below.
 exec /usr/local/bin/jawnos-display --once

@@ -92,7 +92,7 @@ Not started in the Sway session: `xfce4-session`, `xfwm4`, `xfce4-panel`,
 | Input injection | `perl/remote_input.pl` via `JawnOS::Platform::Shell` | `wtype`/`ydotool`/`dotool` backends exist; `ydotool`/`wtype` are in the Manjaro repos |
 | Screen geometry | `perl/remote_input.pl` | `swaymsg -t get_outputs` path exists |
 | Display modes | `desktop/mkosi/mkosi.extra/usr/local/bin/jawnos-display` | `swaymsg output … mode` on Sway, `jawnos-compositor-ctl output <name> mode <WxH>` over the compositor socket, `xrandr` on X11; copy/install on the two boxes |
-| Guide native window control | `scripts/desktop_x11.pl` (X11 + Sway auto-detected), `lib/JawnOS/Domain/GuideDevice.pm` | Sway backend built: `swaymsg` tree/actions, `grim` + tesseract, same JSON shape |
+| Guide native window control | `scripts/desktop_x11.pl` (X11 + Sway + JawnOS compositor auto-detected), `lib/JawnOS/Domain/GuideDevice.pm` | Sway and compositor backends built with the same JSON shape; `--read` snapshots the focused native or page row |
 | Voice widget | `desktop/jawnos_desktop/widget.py`, `pointer.py` | Wayland layer-shell overlay built (margins, local pointer drag/gaze, on-demand keyboard replaced by exclusive-while-typing); X11 path kept for XFCE |
 
 ## Built so far (2026-12-21, first slice)
@@ -150,8 +150,9 @@ Not started in the Sway session: `xfce4-session`, `xfwm4`, `xfce4-panel`,
   minutes `swaylock -f` locks the compositor and `swaymsg output '*' dpms off`
   turns the display off (resume turns it back on); Suspend + Lock adds
   `before-sleep swaylock -f`. `Power.pm` reports the `swayidle` screen method on
-  Sway; `sway.conf` starts the helper. Tests: `t/2095-sway-idle.t`,
-  `desktop/tests/test_idle.py`.
+  Sway; `sway.conf` starts the helper, the live image's Sway config starts it
+  too, and `mkosi.conf` packages `swayidle` and `swaylock`. Tests:
+  `t/2095-sway-idle.t`, `t/209-live-sway-config.t`, `desktop/tests/test_idle.py`.
 
 ## Building blocks to add
 
@@ -320,7 +321,11 @@ Not started in the Sway session: `xfce4-session`, `xfwm4`, `xfce4-panel`,
   fullscreen on Sway). `perl/remote_input.pl` discovers the `wayland-*` and
   `sway-ipc.*.sock` sockets from `XDG_RUNTIME_DIR`, so a Manager worker with no
   session environment uses ydotool/wtype and reads the output size through
-  `swaymsg`. Tests: `t/2094-guide-sway.t`.
+  `swaymsg`. Tests: `t/2094-guide-sway.t`. On the JawnOS compositor `--read`
+  snapshots the focused native or page row and adds the snapshot's returned
+  `x`/`y` origin to every OCR box (the same JSON shape as Sway);
+  `t/2094-guide-sway.t` pins that origin mapping for both row kinds against a
+  fake compositor socket.
 
 ## Migrating the table (then the laptop)
 
@@ -347,9 +352,15 @@ AccountsService `/var/lib/AccountsService/users/<user>` `XSession=` — and the
 test box's `lightdm.conf.d/60-jawnos-test.conf` drop-in when it already carries
 `user-session` — and `~/.dmrc` `Session=`), refreshes `accounts-daemon` and
 restarts LightDM (`--no-restart`/`--dry-run` skip the system commands).
-`bootstrap.sh` installs it at `/usr/local/bin/jawnos-session-select`. Session
+`bootstrap.sh` installs it at `/usr/local/bin/jawnos-session-select` and
+`desktop/install.sh` links it into `~/.local/bin` (alongside the fuzzel
+desktop-entry override it copies into `~/.local/share/applications`). Session
 names: `jawnos-compositor` (the compositor entry), `sway` (`jawnos`, the Sway
-fallback) and `xfce`. Tests: `t/jawnos-compositor-session.t`.
+fallback) and `xfce`. It refuses a target whose
+`/usr/share/wayland-sessions/<id>.desktop` entry is missing unless `--force` is
+passed. System files it cannot write itself are written through `sudo`; the
+desktop user's `~/.dmrc` stays owned by that user. Tests:
+`t/jawnos-compositor-session.t`.
 
 ### Table setup notes (2026-12-21)
 

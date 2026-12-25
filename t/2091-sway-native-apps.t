@@ -1,4 +1,4 @@
-# tests-for: desktop/jawnos_desktop/native_apps.py desktop/tests/test_native_apps.py desktop/applications/fuzzel.desktop desktop/jawnos_desktop/qt_shell.py desktop/jawnos_desktop/gtk_shell.py public/js/manager/manager/05_start_menu.js public/js/manager/manager/11_lock_session.js perl/help/topics_features.pl docs/desktop-wayland.md
+# tests-for: desktop/jawnos_desktop/native_apps.py desktop/tests/test_native_apps.py desktop/applications/fuzzel.desktop desktop/install.sh desktop/jawnos_desktop/qt_shell.py desktop/jawnos_desktop/gtk_shell.py public/js/manager/manager/05_start_menu.js public/js/manager/manager/11_lock_session.js perl/help/topics_features.pl docs/desktop-wayland.md
 # covers:    native applications in the JawnOS start menu: the XDG desktop-entry
 #            catalogue (filtering, shelf categories, field-code expansion,
 #            terminal launch), the desktop shell bridge actions (native_apps
@@ -23,6 +23,7 @@ my $menu = read_file("$root/public/js/manager/manager/05_start_menu.js");
 my $lockjs = read_file("$root/public/js/manager/manager/11_lock_session.js");
 my $help = read_file("$root/perl/help/topics_features.pl");
 my $doc = read_file("$root/docs/desktop-wayland.md");
+my $install = read_file("$root/desktop/install.sh");
 
 {
 	my $out = qx{cd "$root" && "$python" -m unittest discover -s desktop/tests -p 'test_native_apps.py' 2>&1};
@@ -48,6 +49,8 @@ like($module, qr/^def icon_lookup_kind\(name, exists=None\):/m,
 	'the shells share one icon lookup order');
 ok(-f "$root/desktop/applications/fuzzel.desktop",
 	'the fuzzel override desktop entry ships with the checkout');
+like($install, qr/applications\/fuzzel\.desktop/, 'the installer installs the fuzzel override');
+like($install, qr/\$APPS\/fuzzel\.desktop/, 'into the user applications directory');
 unlike($module, qr/from PySide6|from gi\.repository|import tkinter/,
 	'the catalogue module is toolkit-free');
 
