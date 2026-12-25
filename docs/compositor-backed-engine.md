@@ -1593,6 +1593,14 @@ channel) remain.
   crate's decoration tests (`parses_text_decoration_and_inherits`,
   `text_decoration_paints_underline_line_through_and_overline`) and
   `t/2105-jawn-web-engine.t`.
+- **A3 text-decoration styles landed 2026-12-25:** `src/style.rs` adds
+  `text-decoration-color` and `text-decoration-style` (`solid`/`double`/
+  `dotted`/`dashed`), also parsed in the `text-decoration` shorthand, and keeps
+  `text-decoration-line` from resetting them; `src/layout.rs`
+  (`paint_decoration_line`) paints the underline/line-through/overline rules
+  with the chosen colour and pattern. Tests:
+  `parses_text_decoration_color_and_style`,
+  `text_decoration_color_and_styles_paint` and `t/2105-jawn-web-engine.t`.
 - **A3 white-space nowrap landed 2026-12-23:** `src/style.rs` parses and
   inherits `white-space` (`normal`/`nowrap`); `src/layout.rs` carries the flag
   on inline text runs and suppresses line wrapping for a nowrap run so its

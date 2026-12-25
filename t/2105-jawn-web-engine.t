@@ -836,6 +836,8 @@ SKIP: {
 		'the border-style test ran');
 	like($out, qr/text_decoration_paints_underline_line_through_and_overline/,
 		'the text-decoration test ran');
+	like($out, qr/text_decoration_color_and_styles_paint/,
+		'the text-decoration styles test ran');
 	like($out, qr/white_space_nowrap_keeps_text_on_one_line/,
 		'the white-space nowrap test ran');
 	like($out, qr/text_indent_shifts_the_first_line_only/,
@@ -1345,6 +1347,15 @@ like($doc, qr/A3 text-decoration landed 2026-12-23/,
 like(read_file("$root/docs/engine-a-compatibility.md"),
 	qr/A3 text-decoration landed 2026-12-23/,
 	'and the acceptance plan records text-decoration');
+like(read_file("$crate/src/style.rs"), qr/pub enum TextDecorationStyle/,
+	'text-decoration style and colour are modelled');
+like(read_file("$crate/src/layout.rs"), qr/fn paint_decoration_line/,
+	'and decoration lines paint the chosen style');
+like($doc, qr/A3 text-decoration styles landed 2026-12-25/,
+	'and the design note records decoration styles');
+like(read_file("$root/docs/engine-a-compatibility.md"),
+	qr/A3 text-decoration styles landed 2026-12-25/,
+	'and the acceptance plan records decoration styles');
 
 like(read_file("$crate/src/style.rs"), qr/pub enum WhiteSpace/,
 	'white-space is modelled');

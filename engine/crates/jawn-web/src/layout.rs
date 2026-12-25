@@ -26,7 +26,7 @@ use crate::style::{
     ComputedStyle, Display, Edges, FlexDirection, FlexWrap, FloatSide, GradientStop, GridAreas,
     GridAutoFlow, GridLine, GridTrack, JustifyContent, LinearGradient,
     JustifyItems, Length, LinearLength, LineHeight, ListStyle, MAX_GRID_TRACKS, Overflow, Position,
-    TextDecoration, TextShadow, TextOverflow, TextTransform, VerticalAlign, Visibility, WhiteSpace, WordBreak,
+    TextDecoration, TextDecorationStyle, TextShadow, TextOverflow, TextTransform, VerticalAlign, Visibility, WhiteSpace, WordBreak,
 };
 
 /// Layout one document into a retained scene of `width` × `height` pixels.
@@ -3617,31 +3617,87 @@ impl LineState {
             out.push(Node::text(bounds, &piece.text, piece.color, piece.scale));
             let scale = piece.scale.max(1);
             let width = piece.width.max(1);
+            let decoration_color = piece.decoration.color.unwrap_or(piece.color);
+            let decoration_style = piece.decoration.style;
             if piece.decoration.underline {
-                out.push(Node::fill(
-                    Rect::new(text_x, text_y + GLYPH_HEIGHT * scale, width, scale),
-                    piece.color,
-                ));
+                paint_decoration_line(
+                    out,
+                    text_x,
+                    text_y + GLYPH_HEIGHT * scale,
+                    width,
+                    scale,
+                    decoration_color,
+                    decoration_style,
+                );
             }
             if piece.decoration.line_through {
-                out.push(Node::fill(
-                    Rect::new(
-                        text_x,
-                        text_y + (GLYPH_HEIGHT / 2) * scale,
-                        width,
-                        scale,
-                    ),
-                    piece.color,
-                ));
+                paint_decoration_line(
+                    out,
+                    text_x,
+                    text_y + (GLYPH_HEIGHT / 2) * scale,
+                    width,
+                    scale,
+                    decoration_color,
+                    decoration_style,
+                );
             }
             if piece.decoration.overline {
-                out.push(Node::fill(
-                    Rect::new(text_x, text_y, width, scale),
-                    piece.color,
-                ));
+                paint_decoration_line(
+                    out,
+                    text_x,
+                    text_y,
+                    width,
+                    scale,
+                    decoration_color,
+                    decoration_style,
+                );
             }
         }
         line_height
+    }
+}
+
+fn paint_decoration_line(
+    out: &mut Vec<Node>,
+    x: i32,
+    y: i32,
+    width: i32,
+    scale: i32,
+    color: Color,
+    style: TextDecorationStyle,
+) {
+    let thickness = scale.max(1);
+    let width = width.max(1);
+    match style {
+        TextDecorationStyle::Solid => {
+            out.push(Node::fill(Rect::new(x, y, width, thickness), color));
+        }
+        TextDecorationStyle::Double => {
+            out.push(Node::fill(Rect::new(x, y, width, thickness), color));
+            out.push(Node::fill(
+                Rect::new(x, y + thickness + 1, width, thickness),
+                color,
+            ));
+        }
+        TextDecorationStyle::Dotted => {
+            let step = thickness * 2 + 1;
+            let mut offset = 0;
+            while offset < width {
+                let dot = thickness.min(width - offset);
+                out.push(Node::fill(Rect::new(x + offset, y, dot, thickness), color));
+                offset += step;
+            }
+        }
+        TextDecorationStyle::Dashed => {
+            let dash = thickness * 3;
+            let gap = thickness * 2;
+            let mut offset = 0;
+            while offset < width {
+                let length = dash.min(width - offset);
+                out.push(Node::fill(Rect::new(x + offset, y, length, thickness), color));
+                offset += dash + gap;
+            }
+        }
     }
 }
 
@@ -5706,6 +5762,33 @@ mod tests {
         let sheet = StyleSheet::parse(".u { text-decoration: overline; }");
         let frame = render_frame(&document, &sheet, 20, 20);
         assert_eq!(frame.pixel(0, 0), Color::BLACK);
+    }
+
+    #[test]
+    fn text_decoration_color_and_styles_paint() {
+        let document = parse("<div class=\"u\">OOOO</div>");
+        let sheet = StyleSheet::parse(
+            ".u { text-decoration: underline dotted; text-decoration-color: #00ff00; }",
+        );
+        let frame = render_frame(&document, &sheet, 30, 20);
+        assert_eq!(frame.pixel(0, 7), Color::rgba(0, 255, 0, 255));
+        assert_eq!(frame.pixel(1, 7), Color::WHITE);
+        assert_eq!(frame.pixel(3, 7), Color::rgba(0, 255, 0, 255));
+
+        let sheet = StyleSheet::parse(
+            ".u { text-decoration: underline dashed; text-decoration-color: #0000ff; }",
+        );
+        let frame = render_frame(&document, &sheet, 30, 20);
+        assert_eq!(frame.pixel(0, 7), Color::rgba(0, 0, 255, 255));
+        assert_eq!(frame.pixel(2, 7), Color::rgba(0, 0, 255, 255));
+        assert_eq!(frame.pixel(3, 7), Color::WHITE);
+        assert_eq!(frame.pixel(5, 7), Color::rgba(0, 0, 255, 255));
+
+        let sheet = StyleSheet::parse(".u { text-decoration: underline double; }");
+        let frame = render_frame(&document, &sheet, 30, 20);
+        assert_eq!(frame.pixel(0, 7), Color::BLACK);
+        assert_eq!(frame.pixel(0, 8), Color::WHITE);
+        assert_eq!(frame.pixel(0, 9), Color::BLACK);
     }
 
     #[test]

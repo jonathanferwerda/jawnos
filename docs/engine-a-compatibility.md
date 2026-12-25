@@ -670,6 +670,9 @@ is green; their builds are comparisons, not the base.
    `solid`/`dashed`/`dotted`/`none` and dashed/dotted strips paint.
    **A3 text-decoration landed 2026-12-23:** `text-decoration` underline,
    line-through and overline rules paint with collected text.
+   **A3 text-decoration styles landed 2026-12-25:** `text-decoration-color` and
+   `text-decoration-style` (solid/double/dotted/dashed) colour and pattern the
+   decoration rules, and the shorthand accepts them.
    **A3 white-space nowrap landed 2026-12-23:** `white-space: nowrap` keeps a
    text run on one line.
    **A3 text-indent landed 2026-12-23:** `text-indent` shifts the first line

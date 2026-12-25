@@ -145,10 +145,21 @@ pub enum ListStyle {
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum TextDecorationStyle {
+    #[default]
+    Solid,
+    Double,
+    Dotted,
+    Dashed,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct TextDecoration {
     pub underline: bool,
     pub line_through: bool,
     pub overline: bool,
+    pub style: TextDecorationStyle,
+    pub color: Option<Color>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -1824,8 +1835,26 @@ fn apply_property(style: &mut ComputedStyle, property: &str, value: &str, parent
             "none" => style.text_transform = TextTransform::None,
             _ => {}
         },
-        "text-decoration" | "text-decoration-line" => {
+        "text-decoration" => {
             style.text_decoration = parse_text_decoration(value);
+        }
+        "text-decoration-line" => {
+            let decoration = parse_text_decoration(value);
+            style.text_decoration.underline = decoration.underline;
+            style.text_decoration.line_through = decoration.line_through;
+            style.text_decoration.overline = decoration.overline;
+        }
+        "text-decoration-color" => {
+            if value.trim().eq_ignore_ascii_case("currentcolor") {
+                style.text_decoration.color = None;
+            } else if let Some(color) = parse_color(value) {
+                style.text_decoration.color = Some(color);
+            }
+        }
+        "text-decoration-style" => {
+            if let Some(kind) = parse_text_decoration_style(value) {
+                style.text_decoration.style = kind;
+            }
         }
         "white-space" => match value.to_ascii_lowercase().as_str() {
             "normal" => style.white_space = WhiteSpace::Normal,
@@ -3093,15 +3122,36 @@ fn parse_aspect_ratio(value: &str) -> Option<Option<(i32, i32)>> {
 fn parse_text_decoration(value: &str) -> TextDecoration {
     let mut decoration = TextDecoration::default();
     for token in value.split_whitespace() {
-        match token.to_ascii_lowercase().as_str() {
+        let lower = token.to_ascii_lowercase();
+        if lower == "none" {
+            return TextDecoration::default();
+        }
+        if let Some(kind) = parse_text_decoration_style(&lower) {
+            decoration.style = kind;
+            continue;
+        }
+        if let Some(color) = parse_color(token) {
+            decoration.color = Some(color);
+            continue;
+        }
+        match lower.as_str() {
             "underline" => decoration.underline = true,
             "line-through" => decoration.line_through = true,
             "overline" => decoration.overline = true,
-            "none" => return TextDecoration::default(),
             _ => {}
         }
     }
     decoration
+}
+
+fn parse_text_decoration_style(value: &str) -> Option<TextDecorationStyle> {
+    match value.trim().to_ascii_lowercase().as_str() {
+        "solid" => Some(TextDecorationStyle::Solid),
+        "double" => Some(TextDecorationStyle::Double),
+        "dotted" => Some(TextDecorationStyle::Dotted),
+        "dashed" => Some(TextDecorationStyle::Dashed),
+        _ => None,
+    }
 }
 
 fn apply_border_side(
@@ -4639,6 +4689,41 @@ mod tests {
             &sheet,
         );
         assert!(!none.text_decoration.underline);
+    }
+
+    #[test]
+    fn parses_text_decoration_color_and_style() {
+        let sheet = StyleSheet::parse(
+            ".c { text-decoration: underline dotted #ff0000; } \
+             .s { text-decoration: dashed; text-decoration-color: #0000ff; } \
+             .l { text-decoration: underline double; }",
+        );
+        let colored = compute_style(
+            &el("div", &[("class", "c")]),
+            &[],
+            &ComputedStyle::initial(),
+            &sheet,
+        );
+        assert!(colored.text_decoration.underline);
+        assert_eq!(colored.text_decoration.style, TextDecorationStyle::Dotted);
+        assert_eq!(colored.text_decoration.color, Some(Color::rgba(255, 0, 0, 255)));
+        let separated = compute_style(
+            &el("div", &[("class", "s")]),
+            &[],
+            &ComputedStyle::initial(),
+            &sheet,
+        );
+        assert_eq!(separated.text_decoration.style, TextDecorationStyle::Dashed);
+        assert_eq!(separated.text_decoration.color, Some(Color::rgba(0, 0, 255, 255)));
+        let doubled = compute_style(
+            &el("div", &[("class", "l")]),
+            &[],
+            &ComputedStyle::initial(),
+            &sheet,
+        );
+        assert!(doubled.text_decoration.underline);
+        assert_eq!(doubled.text_decoration.style, TextDecorationStyle::Double);
+        assert_eq!(doubled.text_decoration.color, None);
     }
 
     #[test]
