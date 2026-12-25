@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-25
 
+- v0.1.7374 - notifications: ignore ongoing and own-app drawer notices
 - v0.1.7373 - docs: note the yielded job wait pulses the job's scope
 - claim pulse: a wait for a yielded job pulses its own scope
 - v0.1.7372 - docs: note a legacy claim shows no lease on the board

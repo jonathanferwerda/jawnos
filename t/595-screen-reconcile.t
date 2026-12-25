@@ -161,4 +161,52 @@ local $ENV{'JAWNOS_DEVICE_TOKEN'} = '/nonexistent/jawnos-token';
 local $Manager::device = 'mobile';
 is(Manager::notification_watcher(), 0, 'a phone with no bridge has no fresh notice');
 
+# --- ongoing drawer tiles are not notices -----------------------------------
+# The app bridge keeps returning what is still in the shade; Android reposts a
+# GPS, media or JawnOS service tile with a fresh posting time. Those are not
+# notices that arrived, and an older notice already stored must stay seen even
+# after 100 newer rows go past it.
+{
+	local $Manager::device = 'mobile';
+	my $sms = {
+		package => 'com.example.sms', id => 2, tag => 'tx',
+		title => 'SMS', content => 'hello', when => 1798234000000, ongoing => 0,
+	};
+	my $sms_key = Manager::notification_bridge_key($sms);
+	$db->query('insert into notifications (uuid, key, title, message, timestamp, id) values (?,?,?,?,?,?)',
+		'old-sms', $sms_key, 'SMS', 'hello', 1798234000000, 2);
+	for my $i (1 .. 120) {
+		$db->query('insert into notifications (uuid, key, title, message, timestamp) values (?,?,?,?,?)',
+			"newer-$i", "0|com.example.other|$i||" . (1798235000000 + $i), 'Other', 'x', 1798235000000 + $i);
+	}
+	my $fresh_sms = {
+		package => 'com.example.sms', id => 5, tag => '',
+		title => 'SMS', content => 'a brand new message', when => 1798236000000, ongoing => 0,
+	};
+	my @drawer = (
+		$sms,
+		{ package => 'com.example.gps', id => 19020, tag => '', title => 'JawnOS GPS', content => 'GPS 15 m', when => 1798235108087, ongoing => 1 },
+		{ package => 'com.android.systemui', id => 12030705, tag => '', title => 'MediaOngoingActivity', content => '', when => 1798235090819, ongoing => 1 },
+		{ package => subs::app_package(), id => 19010, tag => '', title => 'JawnOS Tailnet', content => 'Connected', when => 1798231399394, ongoing => 0 },
+		$fresh_sms,
+	);
+	local *subs::device_call = sub {
+		my ($method) = @_;
+		return undef unless ($method || '') eq 'notification.list';
+		return { notifications => [ @drawer ] };
+	};
+	my $first = Manager::notification_grabber({ ingest => 1 });
+	is($first->{'fresh'}, 1, 'only the new non-ongoing notice is ingested');
+	is($db->query('select * from notifications where title = ?', 'JawnOS GPS')->hashes->size, 0,
+		'the ongoing GPS tile is not stored');
+	is($db->query('select * from notifications where title = ?', 'MediaOngoingActivity')->hashes->size, 0,
+		'the system media tile is not stored');
+	is($db->query('select * from notifications where title = ?', 'JawnOS Tailnet')->hashes->size, 0,
+		'a JawnOS own-app notice is not stored');
+	is($db->query('select * from notifications where key = ?', $sms_key)->hashes->size, 1,
+		'the older notice that crossed the 100-row window is not inserted twice');
+	my $second = Manager::notification_grabber({ ingest => 1 });
+	is($second->{'fresh'}, 0, 'a second poll of the same drawer writes nothing');
+}
+
 done_testing();

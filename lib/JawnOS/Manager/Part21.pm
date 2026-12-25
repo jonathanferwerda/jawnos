@@ -379,8 +379,6 @@ sub notification_grabber($data) {
 	my $settings = &subs::settings_grabber({ app => 'notifications', benign => 1 });
 	my $notifications = { titles => [], apps => [], settings => $settings };
 	my ($db,$database,$sql) = &subs::database_grabber();
-	my $q = &subs::db_query('select * from notifications order by timestamp DESC LIMIT 100');
-	my $more_notifications = $q->hashes;
 	my ($fresh_count,$booked) = (0,0);
 	if ($device eq 'mobile') {
 		# The listener answers only after the person grants notification access;
@@ -392,13 +390,27 @@ sub notification_grabber($data) {
 		my @fresh;
 		foreach my $n ( @{$notifications} ) {
 			next unless $n->{'title'};
+			# An ongoing or foreground-service notice (GPS, media playback, the
+			# overlay warning, JawnOS's own service status) is a persistent tile in
+			# the shade, not a notice that arrived. Android reposts it with a new
+			# posting time, so ingesting it would write a fresh row on every poll.
+			next if $n->{'ongoing'};
+			# JawnOS's own status notices are not the person's phone notices.
+			next if defined $n->{'package'} && $n->{'package'} eq &subs::app_package();
 			# The app bridge returns the package, not a termux key. Synthesize the
 			# key once, before the row is stored, so attribution, the bill's uuid and
 			# the "already booked" check all see the same bank.
 			my $key = &notification_bridge_key($n);
-			my $seen = (defined $key && length $key)
-				? grep { (($_->{'key'} || '') eq $key) } @{$more_notifications}
-				: grep { defined $n->{'id'} && defined $_->{'id'} && $_->{'id'} eq $n->{'id'} } @{$more_notifications};
+			# The drawer only holds what is still posted, so a notice seen once stays
+			# seen however old its posting time makes it; checking the whole table
+			# keeps an older notice from being re-inserted once 100 newer rows pass it.
+			my $seen;
+			if (defined $key && length $key) {
+				$seen = &subs::db_query('select 1 from notifications where key = ? limit 1', $key)->hashes->[0];
+			}
+			elsif (defined $n->{'id'}) {
+				$seen = &subs::db_query('select 1 from notifications where id = ? limit 1', $n->{'id'})->hashes->[0];
+			}
 			next if $seen;
 			my $ts = &subs::epoch_or_span($n->{'when'}, $timestamp);
 			&subs::db_insert('notifications', {
@@ -425,8 +437,8 @@ sub notification_grabber($data) {
 		return { fresh => $fresh_count, booked => $booked };
 	}
 
-	$q = &subs::db_query('select * from notifications order by timestamp DESC');
-	$more_notifications = $q->hashes;
+	my $q = &subs::db_query('select * from notifications order by timestamp DESC');
+	my $more_notifications = $q->hashes;
 
 	foreach my $m ( @{$more_notifications}) {
 		push @{$notifications->{'apps'}}, $m->{'app'} unless grep { $m->{'app'} eq $_ } @{$notifications->{'apps'}};
