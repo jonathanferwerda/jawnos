@@ -1,4 +1,4 @@
-# tests-for: engine/crates/jawn-web/src/routes.rs engine/crates/jawn-web/src/routes_generated.rs engine/crates/jawn-web/src/route_bridge.rs engine/crates/jawn-web/src/dom_bindings.rs engine/crates/jawn-web/examples/route_page.rs engine/crates/jawn-web/Cargo.toml scripts/engine_route_catalog.pl scripts/engine_route_bridge.pl docs/compositor-backed-engine.md docs/engine-a-compatibility.md
+# tests-for: engine/crates/jawn-web/src/routes.rs engine/crates/jawn-web/src/routes_generated.rs engine/crates/jawn-web/src/route_bridge.rs engine/crates/jawn-web/src/dom_bindings.rs engine/crates/jawn-web/Cargo.toml scripts/engine_route_catalog.pl scripts/engine_route_bridge.pl docs/compositor-backed-engine.md docs/engine-a-compatibility.md
 # covers:    the typed route bridge: the generated app.do route catalogue, the
 #            Rust RouteBridge/LineRouteTransport over the JsRuntime seam host
 #            function, and the Manager-side line bridge with --resolve.

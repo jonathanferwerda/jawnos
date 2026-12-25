@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-25
 
+- v0.1.7350 - tests_for: pin the gb tool definitions and Manager Part29 in the gate
 - v0.1.7349 - job board: overlaps report of colliding job pairs
 - v0.1.7348 - agents: agent teams slice 4 - end-to-end multi-thread e2e test (job 00000035)
 - v0.1.7347 - jobs: update --task renames a job slug

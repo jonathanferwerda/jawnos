@@ -1,4 +1,5 @@
 {
+  "t/2109-engine-route-bridge.t": "Header hygiene only: removes the deleted engine/crates/jawn-web/examples/route_page.rs glob left by the SpiderMonkey removal (v0.1.7339, recorded in docs/compositor-backed-engine.md); no test behaviour changes.",
   "t/2105-jawn-web-engine.t": "test hygiene only: this commit corrects the no-cargo skip count to match the three A3 test assertions already landed and recorded in docs/compositor-backed-engine.md and docs/engine-a-compatibility.md; no behaviour or engine status changes.",
   "lib/JawnOS/Domain/Generate.pm": "The docs naming Generate.pm are broad inventories (sync trace, generated files, restart notes); this change only adds a local re-entry guard to log_writer so it cannot recurse through settings_grabber/setting_setter when the database is unreachable, with t/2173-log-writer-recursion.t.",
   "perl/help/topics_web.pl": "ivr-hierarchy.md names this file as the home of the unrelated IVR/phone help topic (ivr-hierarchy.md:237,357,408); this commit only updates the Internet app topic's Browse default-URL step and its verified date, not the IVR topic or phone behavior.",

@@ -529,9 +529,11 @@ checkout and the master — the authority:
   drops each branch's `VERSION` hunk, bumps once per branch, regenerates the generated indexes at the
   tip, runs the tests that claim the wave's changed files once on the integrated tree, and pushes
   that tree as one fast-forward (on `working`, where a release then restarts the app).
-  `scripts/tests_for.pl --gate` does the picking (`LandQueue::suite_scope_for`): a registry/map
-  file (`Domain/Loader.pm`, the Manager maps, the route rows, the language/help registries) selects
-  only its pin tests instead of the hundreds of tests that list it as a dependency; a new file whose
+  `scripts/tests_for.pl --gate` does the picking (`LandQueue::suite_scope_for`): a registry/map or
+  preload fan-out file (`Domain/Loader.pm`, the Manager maps, the route rows, the language/help
+  registries, the gb search-engine/tool fallbacks in `perl/gb/03_engines_and_tools.pl`, the
+  coding/Guide Manager part `lib/JawnOS/Manager/Part29.pm`) selects only its pin tests instead of
+  the hundreds of tests that list it as a dependency; a new file whose
   directory-mates are claimed selects those claimants (capped); whole-tree audit tests (`t/93`,
   `t/96-where*`, `t/97`, `t/99`, ...) are deferred; and a still-unmapped path selects the `t/00-load.t`
   pin and is named in the wave event (`gate_unmapped`, with the test count in `tests`) rather than

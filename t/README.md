@@ -123,6 +123,11 @@ do not rely on `covers:` being present.
 
 `t/93-test-map.t` fails when a tracked test has no `tests-for:` header or a glob
 matches nothing; that is what keeps the map from rotting as files move.
+`scripts/tests_for.pl --gate` (the landing gate) narrows a registry or preload
+fan-out file (`Domain/Loader.pm`, the Manager maps, the route rows, the
+language/help registries, `perl/gb/03_engines_and_tools.pl`,
+`Manager/Part29.pm`) to its pin tests instead of the hundreds of dependents;
+`t/93-test-map.t` checks that mapping too.
 `t/99-untested.t` is the other half: every tracked source under `lib/`, `perl/`,
 `templates/`, `public/js/` and `scripts/` must be claimed by some test or named
 in its `%owed` debt list, with shell, Python and vendored files exempt. A new
@@ -173,7 +178,7 @@ knowing by name when a change moves one:
 | `58-route-contract.t` | every route path has one action, and the table is registered in a fixed order |
 | `63-js-parts.t` | a split browser script keeps its index and parts, and a lazy app's files, entry functions and toggle are mapped |
 | `91-domain-loader-qa.t` | `lib/JawnOS/Domain/Loader.pm` maps every domain sub |
-| `93-test-map.t` | every test declares its surface, and every glob resolves |
+| `93-test-map.t` | every test declares its surface, every glob resolves, and the gate pins its registry/preload files |
 | `96-where.t` | the locator: helper, domain, route, JavaScript and firmware resolution, and its map-drift report |
 | `97-agent-help.t` | the generated technical brief (`agent_help.pl`) and the nightly agent index |
 | `98-js-parts-check.t` | `scripts/js_parts_check.pl` reconstructs a split script byte-identically |

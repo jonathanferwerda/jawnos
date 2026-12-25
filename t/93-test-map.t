@@ -255,6 +255,36 @@ subtest 'gate mode narrows a registry file to its pins' => sub {
 	unlike($out, qr/"full":1/, 'and not the full suite');
 };
 
+subtest 'gate mode pins the tool definitions and the Manager coding part' => sub {
+	# perl/gb/03_engines_and_tools.pl defines the search engines and the
+	# Guide/app/coding tool fallbacks, and the lazy Manager part holds the
+	# coding/Guide helpers; ~130-150 tests preload each one, so a change there
+	# used to select the whole dependent flood. The gate runs the tests
+	# written for them; promotion and the nightly still run the rest.
+	my $tools = join('/', 'perl', 'gb', '03_engines_and_tools.pl');
+	my $part  = join('/', 'lib', 'JawnOS', 'Manager', 'Part29.pm');
+
+	my ($out, $rc) = run_tests_for('--files', $tools, '--json');
+	is($rc, 0, 'the picker runs for the tool definitions');
+	my ($default) = $out =~ /"tests":\[(.*?)\]/;
+	my $default_n = scalar(() = ($default // '') =~ /t\/[^"]+\.t/g);
+	cmp_ok($default_n, '>', 100, 'the default selection is the dependent flood');
+
+	($out, $rc) = run_tests_for('--files', $tools, '--gate', '--json');
+	is($rc, 0, 'the gate runs for the tool definitions');
+	like($out, qr/"gate":1/, 'and says so');
+	like($out, qr/"tests":\["t\/00-load\.t","t\/1197-coding-tools\.t","t\/1259-jawncode-coding-tools-flip\.t","t\/628-jawncode-golden\.t","t\/631-jawncode-registry-flip\.t","t\/639-jawncode-guide-tools-flip\.t","t\/663-search-media-filters\.t"\]/,
+		'the gate selects only the tool-definition pins');
+	unlike($out, qr/"full":1/, 'and not the full suite');
+
+	($out, $rc) = run_tests_for('--files', $part, '--gate', '--json');
+	is($rc, 0, 'the gate runs for the Manager part');
+	like($out, qr/"gate":1/, 'and says so');
+	like($out, qr/"tests":\["t\/00-load\.t","t\/1197-coding-tools\.t","t\/1363-coding-access\.t","t\/54-manager-split\.t"\]/,
+		'the gate selects only the Manager-part pins');
+	unlike($out, qr/"full":1/, 'and not the full suite');
+};
+
 subtest 'gate mode selects siblings for a new split file' => sub {
 	# Built, not written (see the cart case above): a literal path in this
 	# body would claim the file for this test and hide the fallback. The

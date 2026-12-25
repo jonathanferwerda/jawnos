@@ -218,6 +218,10 @@ my %REGISTRY_PINS = (
 	'lib/JawnOS/Manager/Declarations.pm' => [qw(t/54-manager-split.t t/00-load.t)],
 	'perl/language.pl'                   => [qw(t/10-language.t)],
 	'perl/help.pl'                       => [qw(t/11-help.t)],
+	# Preload/fan-out files, like Loader.pm: tests require them, but a change
+	# there is covered by the pin tests that check the tools/agent layer.
+	'perl/gb/03_engines_and_tools.pl'    => [qw(t/628-jawncode-golden.t t/631-jawncode-registry-flip.t t/639-jawncode-guide-tools-flip.t t/1259-jawncode-coding-tools-flip.t t/1197-coding-tools.t t/663-search-media-filters.t t/00-load.t)],
+	'lib/JawnOS/Manager/Part29.pm'       => [qw(t/1197-coding-tools.t t/1363-coding-access.t t/54-manager-split.t t/00-load.t)],
 );
 
 sub registry_pins {
