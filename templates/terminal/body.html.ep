@@ -53,6 +53,24 @@
 			</div>
 		</div>
 
+		<div class="terminal_view terminal_list_view terminal_js_view" view="js_console" id="terminal_js_view_<%= $terminal_id %>"
+			<% if ($active_view ne 'js_console') { %>style="display:none;"<% } %>>
+			<div class="terminal_list_head">
+				<span class="terminal_list_title"><span class="terminal_prompt">JS:</span> <%= &subs::ui('JS console') %></span>
+				<button type="button" class="terminal_js_clear"
+					hint="<%= &subs::ui('Clear the JS console') %>"><%= &subs::ui('Clear') %></button>
+			</div>
+			<div class="terminal_entries terminal_js_output"
+				data-empty="<%= &subs::ui('Nothing has been evaluated.') %>">
+				<div class="terminal_empty"><%= &subs::ui('Nothing has been evaluated.') %></div>
+			</div>
+			<div class="terminal_js_row">
+				<span class="terminal_js_prompt">js&gt;</span>
+				<input class="terminal_js_input" type="text"
+					placeholder="<%= &subs::ui('Type JavaScript and press Enter') %>"
+					autocomplete="off" spellcheck="false" aria-label="<%= &subs::ui('JavaScript console') %>">
+			</div>
+		</div>
 		<div class="terminal_view terminal_list_view terminal_log_view" view="log" id="terminal_log_view_<%= $terminal_id %>"
 			<% if ($active_view ne 'log') { %>style="display:none;"<% } %>>
 			<div class="terminal_list_head">
@@ -174,6 +192,13 @@
 				hint="<%= &subs::ui('Errors') %>">
 				<img src="<%= &subs::icon_for('/images/make believe/explosion.png') %>" alt="">
 				<span><%= &subs::ui('Errors') %></span>
+			</button>
+			<button type="button" class="terminal_view_select" view="js_console" role="tab"
+				aria-selected="<%= $active_view eq 'js_console' ? 'true' : 'false' %>"
+				<% if ($active_view eq 'js_console') { %>selected<% } %>
+				hint="<%= &subs::ui('JS console') %>">
+				<img src="<%= &subs::icon_for('/images/decipherable/code.png') %>" alt="">
+				<span><%= &subs::ui('JS console') %></span>
 			</button>
 			<button type="button" class="terminal_view_select" view="log" role="tab"
 				aria-selected="<%= $active_view eq 'log' ? 'true' : 'false' %>"

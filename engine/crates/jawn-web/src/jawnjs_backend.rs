@@ -237,4 +237,9 @@ impl JsRuntime for JawnJsRuntime {
     fn interrupt_handle(&self) -> Option<Arc<AtomicBool>> {
         Some(self.inner.interrupt_handle())
     }
+
+    fn set_console_admission(&mut self, admitted: bool) -> Result<(), JsError> {
+        self.inner.set_console_admission(admitted);
+        Ok(())
+    }
 }

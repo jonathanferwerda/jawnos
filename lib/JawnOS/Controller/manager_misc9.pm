@@ -92,7 +92,7 @@ sub action_27642 {
 	# A fresh terminal used to render every view hidden (the saved view was unset),
 	# so the window opened completely blank. Default to the live shell.
 	my $view = $settings->{'view'} || 'interactive_terminal';
-	$view = 'interactive_terminal' unless grep { $_ eq $view } qw/interactive_terminal terminal errors log/;
+	$view = 'interactive_terminal' unless grep { $_ eq $view } qw/interactive_terminal terminal errors log js_console/;
 	$settings->{'view'} = $view;
 	my $font_size = $settings->{'font_size'};
 	$font_size = 15 unless (defined $font_size && $font_size =~ /^\d+$/ && $font_size >= 10 && $font_size <= 32);

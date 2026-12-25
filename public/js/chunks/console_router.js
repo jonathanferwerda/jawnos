@@ -577,6 +577,19 @@ var jawnosConsoleCommands = {
 			console.warn('console: terminalJs without the terminal marker refused');
 			return;
 		}
+		if (typeof window.__jawn_console_eval === 'function') {
+			// Under jawn-web a first-party page evaluates through the engine
+			// console host (A4.10.3): inspected result, located errors and the
+			// bounded console, not a bare page eval.
+			try {
+				var result = JSON.parse(String(window.__jawn_console_eval(String(a[0]))));
+				if (result && result.error) {
+					console.warn('console: terminalJs ' + (result.error.name || 'Error') + ': ' + (result.error.message || ''));
+				}
+			}
+			catch (e) {}
+			return;
+		}
 		try { eval(String(a[0])); } catch (e) {}
 	},
 	browserCommand: function (a) {

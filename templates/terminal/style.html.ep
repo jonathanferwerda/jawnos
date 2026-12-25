@@ -257,6 +257,30 @@
 		font-size: 14px;
 	}
 	.terminal_app .terminal_command_prompt { white-space: nowrap; color: var(--term_accent); font-size: 13px; }
+	.terminal_app .terminal_js_row {
+		flex: 0 0 auto;
+		display: flex;
+		align-items: center;
+		gap: 8px;
+		padding: 6px 10px;
+		border-top: 1px solid var(--line);
+		background: var(--panel-2);
+	}
+	.terminal_app .terminal_js_row .terminal_js_input {
+		flex: 1 1 auto;
+		min-width: 0;
+		height: 30px;
+		min-height: 30px;
+		padding: 2px 8px;
+		border: 1px solid var(--line);
+		border-width: 1px !important;
+		border-radius: 6px;
+		background: var(--panel);
+		color: var(--ink);
+		font: inherit;
+		font-size: 14px;
+	}
+	.terminal_app .terminal_js_prompt { white-space: nowrap; color: var(--term_accent); font-size: 13px; }
 	/* ---- the toolbar ------------------------------------------------------- */
 	.terminal_app .terminal_toolbar {
 		flex: 0 0 auto;

@@ -299,6 +299,10 @@ function terminalSetView(name, persist) {
 		$(terminalEl('.terminal_console')).trigger('focus');
 		terminalScrollList('.terminal_command_output');
 	}
+	else if (name === 'js_console') {
+		$(terminalEl('.terminal_js_input')).trigger('focus');
+		terminalScrollList('.terminal_js_output');
+	}
 	else {
 		terminalStampTimes(root);
 		setTimeout(function () {

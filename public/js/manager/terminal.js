@@ -2,6 +2,7 @@
    terminal.js is part 1. The rest live in terminal/ in name order:
      01_render_input.js  - leave-alt/reset, render, fit/resize, input/key, scroll, views, shell and fonts
      02_events.js  - session/window lifecycle, receivers, status and document events
+     03_js_console.js  - JS console view (engine eval host or page eval, inspect result, console lines)
    /js/manager/bundle.js concatenates the index and these parts.
    [[/js-split]] */
 /* JawnOS Terminal -----------------------------------------------------------

@@ -5699,6 +5699,21 @@ console; errors carry line/column; tests, measurements and docs are green.
   `required-features = ["jawnjs"]`) is the first-party console entry point.
   Tests: `engine/crates/jawn-web/tests/a410_console.rs` and
   `t/2185-jawnjs-repl-terminal-console.t`.
+
+- **A4.10.3 Terminal JS console mode landed 2026-12-25 (job 00000291):**
+  `jawnjs` gains `set_console_admission` and the page host
+  `__jawn_console_eval` / `__jawn_console_reset` (bounded console input,
+  inspected value, console lines with levels and dropped count, located
+  errors, incomplete continuation); `Page::run_page` admits it only for a
+  first-party page on its own http(s) origin. The Terminal has a JS console
+  view/tab (`templates/terminal/body.html.ep`, `03_js_console.js`,
+  `manager_misc9.pm` view allowlist) that evaluates a line through the host
+  when present or falls back to page eval, renders the inspected value,
+  console lines and located errors, tracks continuation and history, clears
+  and resets, and keeps the pty Shell view intact. `console_router.js`
+  `terminalJs` uses the host console when present. Tests:
+  `engine/crates/jawn-web/tests/a410_console.rs` and
+  `t/2185-jawnjs-repl-terminal-console.t`.
 ### A4.6/A4.4 real Manager page fixes landed 2026-12-25 (jobs 00000270, 00000271)
 
 - **A4.6 jawnjs real Manager page fixes landed 2026-12-25 (job 00000270):**

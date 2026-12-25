@@ -388,6 +388,12 @@ pub trait JsRuntime {
     fn interrupt_handle(&self) -> Option<Arc<AtomicBool>> {
         None
     }
+
+    /// Admit or withdraw the page's in-page JS console host (A4.10.3). A
+    /// backend that has one installs it only when admitted.
+    fn set_console_admission(&mut self, _admitted: bool) -> Result<(), JsError> {
+        Ok(())
+    }
 }
 
 /// The conformance corpus every backend runs (A4.0). Scripts are

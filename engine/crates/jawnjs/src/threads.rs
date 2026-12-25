@@ -480,6 +480,16 @@ impl SharedRuntime {
         rt.interrupt_handle()
     }
 
+    /// Admit or withdraw the in-page JS console host (A4.10.3).
+    pub fn set_console_admission(&self, admitted: bool) {
+        let mut rt = self
+            .inner
+            .runtime
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner());
+        rt.set_console_admission(admitted);
+    }
+
     pub fn panic_reports(&self) -> Vec<String> {
         self.inner
             .panic_reports

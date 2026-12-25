@@ -341,6 +341,8 @@ pub struct Runtime {
     console_dropped: usize,
     max_console_lines: usize,
     max_console_line_bytes: usize,
+    console_admitted: bool,
+    console_buffer: String,
     eval_interrupt: Arc<AtomicBool>,
     unhandled_rejections: Vec<String>,
     module_loader: Option<Arc<Mutex<Box<dyn ModuleLoader + Send>>>>,
@@ -404,6 +406,8 @@ impl Runtime {
             console_dropped: 0,
             max_console_lines: DEFAULT_MAX_CONSOLE_LINES,
             max_console_line_bytes: DEFAULT_MAX_CONSOLE_LINE_BYTES,
+            console_admitted: false,
+            console_buffer: String::new(),
             eval_interrupt: Arc::new(AtomicBool::new(false)),
             unhandled_rejections: Vec::new(),
             module_loader: None,
@@ -1253,6 +1257,95 @@ impl Runtime {
         self.console_lines.clear();
         self.console_levels.clear();
         self.console_dropped = 0;
+    }
+
+    /// Admit (or withdraw) the in-page JS console host (A4.10.3): only a
+    /// first-party page on its own origin gets `__jawn_console_eval` and
+    /// `__jawn_console_reset`.
+    pub fn set_console_admission(&mut self, admitted: bool) {
+        self.console_admitted = admitted;
+        if admitted {
+            let eval_host = self.native_function(Some("__jawn_console_eval"), console_eval_host);
+            self.set_prop(self.global_obj, "__jawn_console_eval", Value::Obj(eval_host));
+            let reset_host = self.native_function(Some("__jawn_console_reset"), console_reset_host);
+            self.set_prop(self.global_obj, "__jawn_console_reset", Value::Obj(reset_host));
+        }
+        else {
+            self.console_buffer.clear();
+            self.set_prop(self.global_obj, "__jawn_console_eval", Value::Undefined);
+            self.set_prop(self.global_obj, "__jawn_console_reset", Value::Undefined);
+        }
+    }
+
+    pub fn console_admitted(&self) -> bool {
+        self.console_admitted
+    }
+
+    /// The pending multi-line console input (A4.10.3).
+    pub fn console_buffer(&self) -> &str {
+        &self.console_buffer
+    }
+
+    fn console_eval_line(&mut self, line: &str) -> String {
+        let mut candidate = if self.console_buffer.is_empty() {
+            String::new()
+        }
+        else {
+            let mut pending = std::mem::take(&mut self.console_buffer);
+            pending.push('\n');
+            pending
+        };
+        candidate.push_str(line);
+        if candidate.trim().is_empty() {
+            self.console_buffer.clear();
+            return console_result_json(true, false, None, &[], 0, None);
+        }
+        if candidate.len() > CONSOLE_MAX_INPUT_BYTES {
+            self.console_buffer.clear();
+            let (entries, dropped) = self.console_drain_entries();
+            let message = format!("input is longer than {CONSOLE_MAX_INPUT_BYTES} bytes");
+            return console_result_json(
+                false,
+                false,
+                None,
+                &entries,
+                dropped,
+                Some(("Error", &message, None, None)),
+            );
+        }
+        let result = self.eval(&candidate);
+        let (entries, dropped) = self.console_drain_entries();
+        match result {
+            Ok(value) => {
+                self.console_buffer.clear();
+                let inspected = self.inspect(&value);
+                console_result_json(true, false, Some(&inspected), &entries, dropped, None)
+            }
+            Err(error) if error.is_incomplete() => {
+                self.console_buffer = candidate;
+                console_result_json(false, true, None, &entries, dropped, None)
+            }
+            Err(error) => {
+                self.console_buffer.clear();
+                console_result_json(
+                    false,
+                    false,
+                    None,
+                    &entries,
+                    dropped,
+                    Some((&error.name, &error.message, error.line, error.column)),
+                )
+            }
+        }
+    }
+
+    fn console_drain_entries(&mut self) -> (Vec<ConsoleLine>, usize) {
+        let entries = self.take_console_entries();
+        let dropped = self.console_dropped();
+        if dropped > 0 {
+            self.clear_console_lines();
+        }
+        (entries, dropped)
     }
 
     fn push_console_line(&mut self, level: ConsoleLevel, text: String) {
@@ -8130,6 +8223,107 @@ fn console_write(
     let line = args.iter().map(to_string_value).collect::<Vec<_>>().join(" ");
     rt.push_console_line(level, line);
     Ok(Value::Undefined)
+}
+
+/// Input cap for one pending console statement (A4.10.3).
+const CONSOLE_MAX_INPUT_BYTES: usize = 64 * 1024;
+
+fn console_eval_host(
+    rt: &mut Runtime,
+    args: &[Value],
+    _this: Value,
+    _new: bool,
+) -> Result<Value, Signal> {
+    if !rt.console_admitted {
+        return Ok(Value::Str(console_result_json(
+            false,
+            false,
+            None,
+            &[],
+            0,
+            Some((
+                "SecurityError",
+                "the JS console is not admitted for this page",
+                None,
+                None,
+            )),
+        )));
+    }
+    let line = args.first().map(to_string_value).unwrap_or_default();
+    Ok(Value::Str(rt.console_eval_line(&line)))
+}
+
+fn console_reset_host(
+    rt: &mut Runtime,
+    _args: &[Value],
+    _this: Value,
+    _new: bool,
+) -> Result<Value, Signal> {
+    rt.console_buffer.clear();
+    Ok(Value::Undefined)
+}
+
+fn console_json_quote(text: &str) -> String {
+    let mut out = String::with_capacity(text.len() + 2);
+    out.push('"');
+    for ch in text.chars() {
+        match ch {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            c if (c as u32) < 0x20 => out.push_str(&format!("\\u{:04x}", c as u32)),
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+    out
+}
+
+fn console_result_json(
+    ok: bool,
+    incomplete: bool,
+    value: Option<&str>,
+    console: &[ConsoleLine],
+    dropped: usize,
+    error: Option<(&str, &str, Option<usize>, Option<usize>)>,
+) -> String {
+    let mut out = String::from("{");
+    out.push_str(&format!("\"ok\":{ok},\"incomplete\":{incomplete},\"value\":"));
+    match value {
+        Some(value) => out.push_str(&console_json_quote(value)),
+        None => out.push_str("null"),
+    }
+    out.push_str(",\"console\":[");
+    for (index, line) in console.iter().enumerate() {
+        if index > 0 {
+            out.push(',');
+        }
+        out.push_str(&format!(
+            "{{\"level\":{},\"text\":{}}}",
+            console_json_quote(line.level.as_str()),
+            console_json_quote(&line.text)
+        ));
+    }
+    out.push_str(&format!("],\"dropped\":{dropped},\"error\":"));
+    match error {
+        Some((name, message, line, column)) => {
+            out.push_str(&format!(
+                "{{\"name\":{},\"message\":{},\"line\":{},\"column\":{}}}",
+                console_json_quote(name),
+                console_json_quote(message),
+                line.map(|value| value.to_string())
+                    .unwrap_or_else(|| "null".to_string()),
+                column
+                    .map(|value| value.to_string())
+                    .unwrap_or_else(|| "null".to_string())
+            ));
+        }
+        None => out.push_str("null"),
+    }
+    out.push('}');
+    out
 }
 
 struct InspectState {

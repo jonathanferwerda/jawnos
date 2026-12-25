@@ -3170,4 +3170,13 @@ settings/flag change. Tests: `desktop/tests/test_jawn_web_shell.py`,
   runs it on stdin. Tests: `engine/crates/jawn-web/tests/a410_console.rs` and
   `t/2185-jawnjs-repl-terminal-console.t`.
 
+- **A4.10.3 Terminal JS console mode landed 2026-12-25 (job 00000291):**
+  `jawnjs` admits a page console host (`__jawn_console_eval`,
+  `__jawn_console_reset`) only for a first-party page (`Page::run_page` ->
+  `set_console_admission`); the Manager Terminal adds a JS console view that
+  evaluates lines through the host or a page-eval fallback and renders the
+  inspected value, console output and located errors. Tests:
+  `engine/crates/jawn-web/tests/a410_console.rs` and
+  `t/2185-jawnjs-repl-terminal-console.t`.
+
 

@@ -1,10 +1,10 @@
-# tests-for: engine/crates/jawnjs/src/repl.rs engine/crates/jawnjs/src/lib.rs engine/crates/jawnjs/src/threads.rs engine/crates/jawnjs/examples/jawnjs_repl.rs engine/crates/jawnjs/examples/runtime_probe.rs engine/crates/jawnjs/tests/a410_repl.rs engine/crates/jawn-web/src/runtime.rs engine/crates/jawn-web/src/jawnjs_backend.rs engine/crates/jawn-web/src/lib.rs engine/crates/jawn-web/src/policy.rs engine/crates/jawn-web/src/console.rs engine/crates/jawn-web/src/bin/jawn_web_console.rs engine/crates/jawn-web/Cargo.toml engine/crates/jawn-web/tests/a410_console.rs docs/compositor-backed-engine.md docs/engine-a-compatibility.md
+# tests-for: engine/crates/jawnjs/src/repl.rs engine/crates/jawnjs/src/lib.rs engine/crates/jawnjs/src/threads.rs engine/crates/jawnjs/src/runtime.rs engine/crates/jawnjs/examples/jawnjs_repl.rs engine/crates/jawnjs/examples/runtime_probe.rs engine/crates/jawnjs/tests/a410_repl.rs engine/crates/jawn-web/src/runtime.rs engine/crates/jawn-web/src/jawnjs_backend.rs engine/crates/jawn-web/src/lib.rs engine/crates/jawn-web/src/policy.rs engine/crates/jawn-web/src/console.rs engine/crates/jawn-web/src/bin/jawn_web_console.rs engine/crates/jawn-web/Cargo.toml engine/crates/jawn-web/tests/a410_console.rs public/js/manager/terminal.js public/js/manager/terminal/01_render_input.js public/js/manager/terminal/03_js_console.js public/js/chunks/console_router.js templates/terminal/body.html.ep templates/terminal/style.html.ep lib/JawnOS/Controller/manager_misc9.pm docs/compositor-backed-engine.md docs/engine-a-compatibility.md
 # covers:    A4.10 jawnjs Terminal console REPL: the A4.10.1 REPL driver over a
 #            persistent runtime (incomplete continuation, inspected result,
 #            console drain/levels, interrupt, located errors), the A4.10.2
 #            jawn-web console seam (JsRuntime inspect/console/interrupt, JsError
 #            location/incomplete, Console driver, Page gate, jawn-web-console),
-#            and the slices that build the Terminal console on them.
+#            and the A4.10.3 Terminal JS console mode on the page host.
 
 use strict;
 use warnings;
@@ -30,6 +30,14 @@ my $web_console = read_file("$root/engine/crates/jawn-web/src/console.rs");
 my $web_bin = read_file("$root/engine/crates/jawn-web/src/bin/jawn_web_console.rs");
 my $web_cargo = read_file("$root/engine/crates/jawn-web/Cargo.toml");
 my $web_tests = read_file("$root/engine/crates/jawn-web/tests/a410_console.rs");
+my $js_runtime = read_file("$js/runtime.rs");
+my $terminal_body = read_file("$root/templates/terminal/body.html.ep");
+my $terminal_style = read_file("$root/templates/terminal/style.html.ep");
+my $terminal_index = read_file("$root/public/js/manager/terminal.js");
+my $terminal_render = read_file("$root/public/js/manager/terminal/01_render_input.js");
+my $terminal_js = read_file("$root/public/js/manager/terminal/03_js_console.js");
+my $console_router = read_file("$root/public/js/chunks/console_router.js");
+my $terminal_controller = read_file("$root/lib/JawnOS/Controller/manager_misc9.pm");
 my $design = read_file("$root/docs/compositor-backed-engine.md");
 my $acceptance = read_file("$root/docs/engine-a-compatibility.md");
 
@@ -86,6 +94,36 @@ for my $name (qw/console_is_admitted_only_for_a_first_party_origin console_evalu
 like($design, qr/A4\.10\.2 `jawn-web` console seam landed 2026-12-25/, 'design doc records A4.10.2');
 like($acceptance, qr/A4\.10\.2 jawn-web console seam landed 2026-12-25/, 'compatibility doc records A4.10.2');
 
+# A4.10.3 Terminal JS console mode
+for my $needle (qw/pub fn set_console_admission fn console_eval_line fn console_eval_host fn console_reset_host fn console_result_json/) {
+    like($js_runtime, qr/\Q$needle\E/, "jawnjs runtime provides $needle");
+}
+like($js_runtime, qr/__jawn_console_eval/, 'the runtime installs __jawn_console_eval');
+like($js_runtime, qr/__jawn_console_reset/, 'the runtime installs __jawn_console_reset');
+like($js_threads, qr/pub fn set_console_admission/, 'SharedRuntime forwards console admission');
+like($web_runtime, qr/fn set_console_admission/, 'the seam has set_console_admission');
+like($web_backend, qr/fn set_console_admission/, 'JawnJsRuntime forwards console admission');
+like($web_lib, qr/set_console_admission\(policy\.allows_console_for\(url\)\)/, 'run_page admits the console by policy');
+like($terminal_body, qr/view="js_console"/, 'the Terminal template has the JS console view');
+like($terminal_body, qr/terminal_js_input/, 'the Terminal template has the JS console input');
+like($terminal_body, qr/terminal_js_output/, 'the Terminal template has the JS console output');
+like($terminal_body, qr/terminal_js_clear/, 'the Terminal template has the JS console clear button');
+like($terminal_body, qr/subs::ui\('JS console'\)/, 'the JS console tab is translatable');
+like($terminal_style, qr/\.terminal_js_row/, 'the JS console row is styled');
+like($terminal_style, qr/\.terminal_js_input/, 'the JS console input is styled');
+like($terminal_controller, qr/interactive_terminal terminal errors log js_console/, 'the terminal view allowlist admits js_console');
+like($terminal_index, qr/03_js_console\.js/, 'the Terminal index names 03_js_console.js');
+like($terminal_render, qr/name === 'js_console'/, 'terminalSetView focuses the JS console');
+for my $needle (qw/terminalJsConsoleEval terminalJsConsoleSubmit terminalJsConsoleReset terminalJsConsoleFallback __jawn_console_eval __jawn_console_reset/) {
+    like($terminal_js, qr/\Q$needle\E/, "03_js_console.js provides $needle");
+}
+like($console_router, qr/__jawn_console_eval/, 'console_router terminalJs uses the engine console host');
+for my $name (qw/page_console_host_evaluates_continues_drains_and_refuses run_page_admits_the_console_only_for_a_first_party_page/) {
+    like($web_tests, qr/fn $name\b/, "console test $name exists");
+}
+like($design, qr/A4\.10\.3 Terminal JS console mode landed 2026-12-25/, 'design doc records A4.10.3');
+like($acceptance, qr/A4\.10\.3 Terminal JS console mode landed 2026-12-25/, 'compatibility doc records A4.10.3');
+
 my $cargo = $ENV{CARGO} || '';
 if (!length $cargo) {
     my $on_path = grep { -x "$_/cargo" } split /:/, ($ENV{PATH} || '');
@@ -94,7 +132,7 @@ if (!length $cargo) {
 }
 
 SKIP: {
-    skip 'no cargo toolchain on this machine', 9 unless length $cargo;
+    skip 'no cargo toolchain on this machine', 10 unless length $cargo;
     local $ENV{PATH} = "$ENV{HOME}/.cargo/bin:$ENV{PATH}";
     my $manifest = "$root/engine/Cargo.toml";
     my $out = `'$cargo' test --offline --manifest-path '$manifest' -p jawnjs 2>&1`;
@@ -109,6 +147,7 @@ SKIP: {
     is($? >> 8, 0, 'cargo test -p jawn-web --features jawnjs --test a410_console passes') or diag($console);
     like($console, qr/console_evaluates_lines_inspects_and_drains \.\.\. ok/, 'the console eval test ran');
     like($console, qr/console_reports_located_errors_and_interrupts \.\.\. ok/, 'the console interrupt test ran');
+    like($console, qr/page_console_host_evaluates_continues_drains_and_refuses \.\.\. ok/, 'the page console host test ran');
 }
 
 done_testing();
