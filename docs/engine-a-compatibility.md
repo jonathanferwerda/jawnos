@@ -58,6 +58,51 @@ phone's cores).
 Still **TO MEASURE**: active interaction, home/background, and screen-off
 battery cost. The app was left foreground after the sample.
 
+### jawn-web real Manager on the laptop — measured 2026-12-25 (job 00000249)
+
+Machine: laptop (vivotop), XFCE/X11 (`DISPLAY=:0.0`, `XDG_SESSION_TYPE=x11`,
+no Wayland compositor installed: only `xfce-wayland.desktop`; no
+sway/weston/cage/labwc/kwin/mutter on PATH). Host built there with
+`perl scripts/build_web.pl` (release, `wayland,jawnjs`; `--capabilities`
+reports `none`/`jawnjs`, auto `jawnjs`). Path used: the engine's
+render/offscreen path through `desktop/jawnos_desktop/jawn_web_shell.py`,
+because the host is Wayland-only; the live host loop (idle frames, WebSocket
+pump, async bridge) is filed as job 00000272.
+
+- **Login session:** `login_session` minted one session cookie from the
+  laptop's ticket; the Manager page fetched through the loopback proxy is
+  164,072 bytes, title `Laptop` (the real Manager, not the Gate).
+- **House bridge (real desktop key):** `app_pubkey` ok (ed25519, 113-byte
+  PEM), `app_sign` ok (88-byte signature), `media_state` ok; the
+  authenticated proxy `GET /manager` returns the same 164 KB page.
+- **WebSocket tunnel:** the page's `ws_url` is
+  `ws://127.0.0.1:45646/manager/ws?ws_token=…`; rewritten through the
+  proxy's `/__jawn_ws/` tunnel it answers **101 Switching Protocols** with
+  the page's tail (`timestamp`, `app=server`, `browser_tab_id`,
+  `browser_tab`, `user_agent`); without the tab params the ws worker answers
+  200 (manager behaviour, not a proxy fault).
+- **Render/offscreen load (1280×800, jawnjs):** 0.99 s wall, 0.54 s CPU
+  (utime+stime), max PSS ~147–151 MB, max RSS ~152–153 MB; report: 14 scripts
+  executed, 0 skipped, **2 failures** — `[eval] /js/jquery-ui.js: method call
+  'toLowerCase' on a non-object` (job 00000270) and `[watchdog]
+  /js/manager/bundle.js: script interrupted by the watchdog` (job 00000271).
+  The Manager app therefore does not finish booting under `jawnjs` yet; the
+  render numbers are the page-load attempt, not a booted app.
+- **Blocking fixes landed in the same change:** the host binary now installs
+  a network transport (`TcpTransport`, or `NativeTlsTransport` under the
+  feature) after `Page::parse` — it previously left the library default
+  `OfflineTransport`, so every external script/CSS fetch failed with
+  `no network transport installed`; the adapter rewrites the absolute
+  `ws_url` through the proxy tunnel and merges the page's tail query.
+- **Qt comparison (live, same day, `webui_audit.pl --seconds 4 --json
+  --no-power`):** client tree 6 processes, 103.67% of one core (jawnos-desktop
+  37.33% + QtWebEngineProcess 65.33%), PSS 875.9 MB, RSS 1117.5 MB, 753.7
+  wakeups/s; page 13,026 DOM nodes, 41.2 fps, 29.4 MB JS heap, 0 console
+  errors. This sits inside the recorded laptop baseline (renderer 23–50% of
+  one core, ~920 MB RSS). The one-shot render load uses ~147 MB PSS and
+  0.54 s CPU; idle/PSS of a live jawn-web host view on the laptop awaits job
+  00000272.
+
 Desktop baseline commands remain the house audit tools:
 `scripts/webui_audit.pl --seconds 30` (with `--json` and the client-tree
 options) beside `scripts/power_audit.pl`; focus the window before judging the

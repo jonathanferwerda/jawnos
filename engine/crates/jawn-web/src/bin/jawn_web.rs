@@ -206,6 +206,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let html = read_html(file.as_deref())?;
     let mut page = jawn_web::Page::parse(&html);
+    // The standalone host supplies the wire transport: plain HTTP over TCP by
+    // default, or native-tls when that feature is compiled. The library default
+    // is OfflineTransport until a host installs one.
+    #[cfg(feature = "native-tls")]
+    page.network
+        .set_transport(Box::new(jawn_web::NativeTlsTransport::default()));
+    #[cfg(not(feature = "native-tls"))]
+    page.network
+        .set_transport(Box::new(jawn_web::TcpTransport::default()));
 
     // Run page scripts once under the house trust policy. A `none`/missing
     // backend or a missing origin leaves the viewer static (render/host still

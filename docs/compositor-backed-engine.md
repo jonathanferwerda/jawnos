@@ -5352,4 +5352,20 @@ compiled for Android.
   `measure_page` and the preload runner report fps, idle CPU, PSS, idle wakeup
   and animation frames; the dev, Laptop and phone rows for `jawnjs` and `none`
   are recorded in §5 above.
+### jawn-web laptop real-Manager measurement landed 2026-12-25
+
+- **jawn-web real Manager on the laptop (job 00000249, 2026-12-25):** the
+  laptop (XFCE/X11, no Wayland compositor) ran the adapter's render/offscreen
+  path through the real ticket session: Manager 164 KB (title Laptop), bridge
+  app_pubkey/app_sign/media_state ok with the desktop key, proxy WebSocket
+  tunnel 101 with the page's tail, and a 1280×800 jawnjs load at 0.99 s wall /
+  0.54 s CPU / ~147 MB max PSS / ~152 MB max RSS (14 scripts executed, 2
+  failures: jQuery UI `toLowerCase` on a non-object — job 00000270 — and the
+  Manager bundle interrupted by the watchdog — job 00000271). The host binary
+  now installs `TcpTransport`/`NativeTlsTransport` after `Page::parse` (the
+  library default was `OfflineTransport`, which failed every external asset),
+  and the adapter rewrites the absolute `ws_url` through its `/__jawn_ws/`
+  tunnel. The live host loop on the laptop needs a Wayland session (job
+  00000272); same-day Qt tree: 103.67% of one core, 875.9 MB PSS, 1117.5 MB
+  RSS (`webui_audit.pl`). Details: `docs/engine-a-compatibility.md` §1.
 

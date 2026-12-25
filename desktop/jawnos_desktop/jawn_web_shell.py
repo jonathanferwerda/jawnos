@@ -35,10 +35,12 @@ WebEngine.
 """
 
 import argparse
+import base64
 import http.cookiejar
 import http.server
 import json
 import os
+import re
 import secrets
 import socket
 import ssl
@@ -56,6 +58,7 @@ from .core_paths import state_dir
 DEFAULT_WIDTH = 1100
 DEFAULT_HEIGHT = 820
 BRIDGE_PREFIX = "/__jawn_bridge/"
+WS_TUNNEL_PREFIX = "/__jawn_ws/"
 
 # Request/response headers the proxy never forwards; Host and Content-Length
 # are rewritten for the upstream request, Content-Length for the reply.
@@ -212,6 +215,36 @@ def bridge_shim_js(token):
   window.JawnDesktop = window.JawnDesktop || {};
 })();
 """ % json.dumps(endpoint)
+
+
+def proxy_ws_url(local_origin, absolute_url):
+    """A plain-ws local URL the proxy tunnels to the absolute upstream socket."""
+    token = base64.urlsafe_b64encode(
+        absolute_url.encode("utf-8")).decode("ascii").rstrip("=")
+    ws_origin = "ws://" + urllib.parse.urlsplit(local_origin).netloc
+    return ws_origin + WS_TUNNEL_PREFIX + token
+
+
+_WS_URL_RE = re.compile(r"(var\s+ws_url\s*=\s*')([^']*)(')")
+
+
+def rewrite_ws_url(html, local_origin):
+    """Point the page's absolute Manager WebSocket at the local proxy."""
+    if not local_origin:
+        return html or ""
+    local_netloc = urllib.parse.urlsplit(local_origin).netloc
+
+    def swap(match):
+        value = match.group(2)
+        if value.startswith(("ws://", "wss://")):
+            netloc = urllib.parse.urlsplit(value).netloc
+            if netloc and netloc != local_netloc:
+                return (match.group(1)
+                        + proxy_ws_url(local_origin, value)
+                        + match.group(3))
+        return match.group(0)
+
+    return _WS_URL_RE.sub(swap, html or "")
 
 
 def inject_head(html, script):
@@ -505,14 +538,38 @@ class _ProxyHandler(http.server.BaseHTTPRequestHandler):
     def _websocket(self):
         shell = self.shell
         parsed = urllib.parse.urlsplit(self.path)
-        parts = urllib.parse.urlsplit(shell.upstream)
-        host = parts.hostname or "127.0.0.1"
-        port = parts.port or (443 if parts.scheme == "https" else 80)
+        target = ""
+        if parsed.path.startswith(WS_TUNNEL_PREFIX):
+            token = parsed.path[len(WS_TUNNEL_PREFIX):]
+            try:
+                padded = token + "=" * (-len(token) % 4)
+                target = base64.urlsafe_b64decode(
+                    padded.encode("ascii")).decode("utf-8")
+            except Exception:
+                target = ""
+        if target:
+            tparts = urllib.parse.urlsplit(target)
+            secure = tparts.scheme == "wss"
+            host = tparts.hostname or "127.0.0.1"
+            port = tparts.port or (443 if secure else 80)
+            path = tparts.path or "/"
+            netloc = tparts.netloc
+            origin = "%s://%s" % ("https" if secure else "http", netloc)
+            query = "&".join(part for part in (tparts.query, parsed.query) if part)
+            cookie = shell.cookie_header(origin + path)
+        else:
+            parts = urllib.parse.urlsplit(shell.upstream)
+            secure = parts.scheme == "https"
+            host = parts.hostname or "127.0.0.1"
+            port = parts.port or (443 if secure else 80)
+            path = parsed.path or "/"
+            query = parsed.query
+            netloc = parts.netloc
+            origin = shell.upstream
+            cookie = shell.cookie_header(shell.upstream)
         lines = [
-            "GET %s%s HTTP/1.1" % (
-                parsed.path or "/",
-                ("?" + parsed.query) if parsed.query else ""),
-            "Host: %s" % parts.netloc,
+            "GET %s%s HTTP/1.1" % (path, ("?" + query) if query else ""),
+            "Host: %s" % netloc,
             "Upgrade: websocket",
             "Connection: Upgrade",
         ]
@@ -521,15 +578,14 @@ class _ProxyHandler(http.server.BaseHTTPRequestHandler):
             value = self.headers.get(key)
             if value:
                 lines.append("%s: %s" % (key, value))
-        cookie = shell.cookie_header(shell.upstream)
         if cookie:
             lines.append("Cookie: %s" % cookie)
-        lines.append("Origin: %s" % shell.upstream)
-        lines.append("Referer: %s/manager" % shell.upstream)
+        lines.append("Origin: %s" % origin)
+        lines.append("Referer: %s/manager" % origin)
         lines += ["", ""]
         try:
             raw = socket.create_connection((host, port), timeout=15)
-            if parts.scheme == "https":
+            if secure:
                 raw = ssl._create_unverified_context().wrap_socket(
                     raw, server_hostname=host)
         except Exception as exc:  # noqa: BLE001
@@ -676,6 +732,8 @@ class Shell:
     def injected_page(self, html=None):
         if html is None:
             html = self.fetch_page()
+        if self.local_origin:
+            html = rewrite_ws_url(html, self.local_origin)
         script = capability_js() + "\n" + bridge_shim_js(self.token)
         return inject_head(html, script)
 

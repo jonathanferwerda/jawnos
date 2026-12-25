@@ -95,6 +95,33 @@ class ShellAdapterTests(unittest.TestCase):
         out3 = shell.inject_head("<p>hi</p>", "INJECT")
         self.assertTrue(out3.startswith("\n<script>"))
 
+    def test_rewrite_ws_url_tunnels_the_absolute_manager_socket(self):
+        html = ("<html><body><script>var ws_url = "
+                "'wss://host:45545/manager/ws?ws_token=abc';</script></body></html>")
+        out = shell.rewrite_ws_url(html, "http://127.0.0.1:9999")
+        self.assertIn("var ws_url = 'ws://127.0.0.1:9999/__jawn_ws/", out)
+        self.assertNotIn("wss://host:45545", out)
+        token = out.split("/__jawn_ws/", 1)[1].split("'", 1)[0]
+        padded = token + "=" * (-len(token) % 4)
+        import base64
+        self.assertEqual(
+            base64.urlsafe_b64decode(padded.encode()).decode(),
+            "wss://host:45545/manager/ws?ws_token=abc")
+        relative = "<script>var ws_url = '/manager/ws?ws_token=abc';</script>"
+        self.assertEqual(shell.rewrite_ws_url(relative, "http://127.0.0.1:9999"),
+                         relative)
+        self.assertEqual(shell.rewrite_ws_url(html, ""), html)
+
+    def test_injected_page_rewrites_the_ws_socket(self):
+        view = shell.Shell("/bin/true", "jawnjs", "https://host:3000/manager")
+        view.local_origin = "http://127.0.0.1:1234"
+        page = view.injected_page(
+            "<html><head></head><body><script>var ws_url = "
+            "'wss://host:45545/manager/ws?ws_token=abc';</script></body></html>")
+        self.assertIn("ws://127.0.0.1:1234/__jawn_ws/", page)
+        self.assertIn("window.webkit.messageHandlers.jawnos", page)
+        self.assertIn("window.JawnDesktop.engine", page)
+
     def test_host_argv_uses_the_staged_host_and_the_local_origin(self):
         view = shell.Shell("/opt/perl/web/jawn-web", "jawnjs",
                            "https://host:3000/manager", width=900, height=600,

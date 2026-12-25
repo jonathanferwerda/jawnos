@@ -234,3 +234,14 @@ message and exits 2 — the view needs Sway/the compositor or the engine's
 render/offscreen path. Switching back to qt/webkit is the saved engine
 setting or `--engine`, with no code change. Tests:
 `desktop/tests/test_jawn_web_shell.py` and `t/2175-jawn-web-desktop-shell.t`.
+
+**jawn-web laptop measurement (2026-12-25, job 00000249):** the real Manager
+page was loaded on the laptop through the adapter's render/offscreen path
+(XFCE/X11; no Wayland compositor there): ticket login and a 164 KB Manager
+page, bridge app_pubkey/app_sign/media_state ok, proxy WebSocket tunnel 101,
+and 0.99 s / 0.54 s CPU / ~147 MB PSS for the 1280×800 jawnjs load with two
+script failures (jQuery UI `toLowerCase`; Manager bundle watchdog) filed as
+jobs 00000270/00000271. The host binary now installs the wire transport after
+`Page::parse` (it defaulted to `OfflineTransport`), and the adapter rewrites
+the absolute `ws_url` through `/__jawn_ws/`. A live host loop on the laptop
+awaits a Wayland session (job 00000272).
