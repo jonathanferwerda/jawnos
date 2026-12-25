@@ -28,7 +28,7 @@ for my $needle (
     'fn read_member',
     'accessors.get(key).cloned()',
     'pub prototype: Option<ObjId>',
-    'self.heap[id.0].borrow().prototype',
+    'self.heap[id.0].lock().unwrap_or_else(|p| p.into_inner()).prototype',
     '"prototype"',
     'Object.create',
     'self.get_prop(id, "prototype")',
