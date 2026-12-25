@@ -2351,13 +2351,17 @@ sub call_run_tool {
 			unless is_str($job) && length $job && length($job) <= 120;
 		return _bad_arg('job cannot be combined with command, cwd or timeout')
 			if exists $args->{command} || exists $args->{cwd} || exists $args->{timeout};
-		if (!defined $scope) {
+		# A wait for a yielded job is a tool call too: when it carries no scope
+		# of its own, borrow the job's scope so the wait keeps the thread's claim
+		# pulsed (the wait is where a long suite's lease was at risk).
+		{
 			my $st = job_state($job);
 			my $js = $st && defined $st->{'scope'} ? $st->{'scope'} : '';
-			if (length $js) {
+			if (!defined $scope && length $js) {
 				$args->{scope} = $js;
 				$scope = $js;
 			}
+			claim_pulse_this_thread($args, 'jawnos_run_job') if length $js;
 		}
 		return wait_job_tool($job, $scope);
 	}
