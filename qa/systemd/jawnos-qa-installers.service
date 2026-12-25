@@ -12,9 +12,8 @@ Environment=HOME=/home/jawn
 Environment=QA_ROOT=/home/jawn/jawnos-qa
 # Metadata only: this unit asks MetaCPAN, Debian's madison and Arch's package
 # API for version numbers. It downloads no package and needs no sudo, so it can
-# run on any machine rather than only the one with Docker and the toolchain --
-# which is why, like the Docker smoke, it carries no Configure -> Plat -> QA
-# device gate.
+# run on any machine rather than only the one with the toolchain -- which is
+# why it carries no Configure -> Plat -> QA device gate.
 ExecStart=/bin/bash /home/jawn/jawnos/qa/installers/run.sh
 
 # No ProtectHome/System fence: the check reads the real install to compare

@@ -215,8 +215,6 @@ like($archive, qr/archive_manifest_notify\(\{ location => \$data->\{'location'\}
 
 my $deps = read_file(root() . '/scripts/jawnos_deps.pl');
 like($deps, qr/inotifywait/, 'the dependency check knows inotifywait');
-my $docker = read_file(root() . '/Dockerfile');
-like($docker, qr/inotify-tools/, 'and the Docker image installs it');
 
 is(subs::subprocessor_warranty_for('archive watch'), 'forever', 'the watch has a warranty');
 is(subs::subprocessor_heartbeat_for('archive watch'), '15m', 'and a heartbeat lease');

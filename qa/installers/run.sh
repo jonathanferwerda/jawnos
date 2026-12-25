@@ -40,7 +40,7 @@
 # Plat -> QA shows, so the panel reads a finished run instead of re-running the
 # check; a report is kept for 14 days.
 #
-# It checks the committed tree (git archive HEAD), like the Docker smoke, so a
+# It checks the committed tree (git archive HEAD), so a
 # half-edited installer list is not judged. QA_SOURCE=worktree checks the
 # working tree instead, for a manual run before committing.
 
@@ -106,7 +106,7 @@ main() {
 		return 0
 	fi
 
-	# Read the committed tree, like the Docker smoke: half-edited installer
+	# Read the committed tree: half-edited installer
 	# lists are not what a nightly should judge.
 	mkdir -p "$TREE"
 	if [ "$QA_SOURCE" = worktree ]; then

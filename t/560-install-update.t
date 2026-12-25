@@ -1,6 +1,6 @@
 # tests-for: scripts/install_update.pl installer/targets.json docs/install-updates.md
 # covers:    One update surface per install method (windows, linux, mkosi, gou,
-#            android, docker): the registry carries a check and a build step for
+#            android): the registry carries a check and a build step for
 #            every target, the offline report names what is behind, the plan
 #            dispatches the Windows workflow and the Android runtime builder,
 #            and --build without --yes executes nothing.
@@ -75,14 +75,14 @@ sub decode_json {
 	return $data;
 }
 
-my @all = qw(android docker gou linux mkosi windows);
+my @all = qw(android gou linux mkosi windows);
 
 # --- the registry covers every install method --------------------------------
 
 my $reg = decode_json(slurp($registry_path));
 ok(ref $reg eq 'HASH' && ref $reg->{targets} eq 'ARRAY', 'the registry is a JSON object with targets');
 is_deeply([sort map { $_->{name} } @{ $reg->{targets} }], [sort @all],
-	'the six install methods are present');
+	'the five install methods are present');
 for my $target (@{ $reg->{targets} }) {
 	ok(@{ $target->{checks} || [] } > 0, "$target->{name} has a freshness check");
 	ok(@{ $target->{build} || [] } > 0, "$target->{name} has a build step");

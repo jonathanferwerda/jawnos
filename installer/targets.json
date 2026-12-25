@@ -639,58 +639,6 @@
           ]
         }
       ]
-    },
-    {
-      "name": "docker",
-      "label": "Docker Compose install",
-      "platforms": [
-        "linux",
-        "darwin"
-      ],
-      "requires": [
-        "docker"
-      ],
-      "notes": "The image is built from the committed tree and has no release asset; the nightly smoke is qa/docker/smoke.sh.",
-      "checks": [
-        {
-          "kind": "command",
-          "label": "dependency freshness",
-          "run": [
-            "perl",
-            "scripts/jawnos_deps.pl",
-            "--freshness",
-            "--json"
-          ],
-          "cwd": "root",
-          "note": "Exit 1 means upstream no longer offers a package; --strict also fails an outdated one.",
-          "network": true
-        },
-        {
-          "kind": "note",
-          "label": "base image",
-          "text": "Dockerfile builds on perl:5.40-slim-threaded-bookworm; the image is local, not a release asset."
-        }
-      ],
-      "build": [
-        {
-          "label": "build the compose image",
-          "run": [
-            "docker",
-            "compose",
-            "build"
-          ],
-          "requires": [
-            "docker"
-          ]
-        }
-      ],
-      "publish": [
-        {
-          "kind": "note",
-          "label": "no publish",
-          "text": "Docker installs build from this tree; there is no feed to update."
-        }
-      ]
     }
   ]
 }

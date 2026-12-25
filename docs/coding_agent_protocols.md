@@ -45,8 +45,8 @@ for the exact file/folder/name. A wrong guess costs far more tokens than a quest
   it skips `# suite: nightly` (name a file to run it), which
   `perl qa/run.pl --profile full` runs with `$HOME/.cargo/bin` on PATH. Never bare `prove -l t`.
   `docs/`, `.md`, `LICENSE` observe nothing (a test's `tests-for:` header can still claim one).
-- Engines and staged builds, master plumbing, verify manifest, restart record, sockets, Docker,
-  installers: `docs/AGENTS-restart.md`, `docs/docker.md`, `docs/install-updates.md`. Engine builds:
+- Engines and staged builds, master plumbing, verify manifest, restart record, sockets,
+  installers: `docs/AGENTS-restart.md`, `docs/install-updates.md`. Engine builds:
   `scripts/build_engine.pl --if-stale`, `scripts/build_video.pl --if-stale`, the optional grep
   helper `scripts/build_grep.pl --if-stale` (`scripts/jawnos_grep/` → `perl/grep/jawnos-grep`),
   the web/UI hosts `scripts/build_web.pl --if-stale`, the SCO helper `scripts/build_sco.pl

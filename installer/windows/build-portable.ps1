@@ -151,7 +151,6 @@ try {
             (Join-Path $TreeDir 'releases'),
             (Join-Path $TreeDir '.shots'),
             (Join-Path $TreeDir 'installer\windows\webview'),
-            (Join-Path $TreeDir 'qa\docker'),
             (Join-Path $TreeDir 'desktop\mkosi'),
             'node_modules',
             '__pycache__'

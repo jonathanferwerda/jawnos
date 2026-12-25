@@ -1,6 +1,8 @@
 # Installing JawnOS
 
-JawnOS installs six ways: the Linux desktop app, a headless server (Docker), the JawnOS OS image, the Windows app, the Android app/Termux build, and the Debian/Manjaro packages. The first run does most of the work; the per-platform sections here are the do-it-yourself fallback.
+JawnOS installs five ways: the Linux desktop app, the JawnOS OS image, the Windows app, the Android app/Termux build, and the Debian/Manjaro packages. The headless server runs directly from the checkout (`./jawn`, including in an LXC guest). The first run does most of the work; the per-platform sections here are the do-it-yourself fallback.
+
+The supported platforms are the Linux desktop app, Android/Termux and the headless server. The Windows app, the JawnOS OS image and the Debian/Manjaro packages are provided best-effort. The Docker server install is no longer offered.
 
 ## Requirements
 
@@ -23,22 +25,10 @@ perl scripts/jawnos_deps.pl --desktop # also check/install the desktop's Qt WebE
 
 ## What you can install today
 
-- **Docker (a server).** `docker compose up -d --build` builds and runs the same tree as a headless house on <https://127.0.0.1:45545/>.
 - **The Linux desktop app.** `./desktop/install.sh` installs the app, CLI and dashboard under `~/.local` and installs any missing distro packages through `scripts/jawnos_deps.pl --desktop --install`; the three commands also run in place from a checkout. The tree ships no prebuilt desktop package.
 - **The JawnOS OS image.** `desktop/mkosi/` is the image seed (Arch first, Debian second): `perl scripts/mkosi_build.pl` builds one artefact that boots as a live USB and installs to disk. The built image is published from jawnos.ca (dl.jawnos.ca).
 - **Windows.** `installer/windows/` builds a per-user `JawnOS-<version>-Setup.exe` (Inno Setup 6) over a bundled Strawberry Perl runtime, and a native per-user MSI with WiX. The current build carries a **self-signed test signature** (`CN=JawnOS Test Signing`), so Windows reports an untrusted publisher; a CA-issued certificate is still to come.
 - **Android and Termux.** The Android app plus its runtime, or the Termux build below.
-
-## Docker (a server)
-
-A container image runs the same tree as a house server, with the desktop app, firmware, SSH and hardware passthrough deliberately left out:
-
-```sh
-docker compose up -d --build
-docker compose logs -f     # first boot prints the unlock code once
-```
-
-The panel answers on <https://127.0.0.1:45545/>; setup, ports, volumes, host media and the operations commands are in [`docker.md`](docker.md).
 
 ## Linux desktop app
 

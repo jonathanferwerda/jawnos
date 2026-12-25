@@ -18,8 +18,8 @@ Both install the same layout:
 | `/usr/lib/tmpfiles.d/jawnos.conf` | creates the store with the `jawn` user |
 
 The split is `JAWNOS_STORE_DIR` (`lib/JawnOS/Platform/Paths.pm`). A checkout
-defaults to the tree, Docker defaults to `/app`, and these packages set
-`/var/lib/jawnos`. `database/initial.enc` and `database/schema.sql` stay in the
+defaults to the tree, and these packages set `/var/lib/jawnos`.
+`database/initial.enc` and `database/schema.sql` stay in the
 read-only tree; the first start builds the database into the store.
 
 ## Dependencies: one manifest
@@ -36,7 +36,7 @@ perl packaging/render_deps.pl --check           # control/PKGBUILD still match
 ```
 
 **OS packages first.** On Debian trixie every module but two is packaged, and
-the versions match the Dockerfile's tested pins (Mojolicious 9.39, Mojo::SQLite
+the versions match the tested pins (Mojolicious 9.39, Mojo::SQLite
 3.009, Minion 10.31, Sereal 5.004, CryptX 0.085, DBD::SQLite 1.76). Only
 `Mojo::IOLoop::ReadWriteFork` and `WebService::Ollama` are fetched from CPAN.
 

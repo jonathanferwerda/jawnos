@@ -26,7 +26,11 @@ The first run of `./jawn` installs missing dependencies, seeds `config.json` and
 ./jawn
 ```
 
-JawnOS also installs as a Docker server, a Linux desktop app, a mkosi OS image, a Windows app, and an Android/Termux build. The requirements and every per-platform command are in [`docs/install.md`](docs/install.md).
+JawnOS also installs as a Linux desktop app, a mkosi OS image, a Windows app, and an Android/Termux build. The requirements and every per-platform command are in [`docs/install.md`](docs/install.md).
+
+## Scope
+
+JawnOS is built first for the author's own machines: the **Linux desktop app**, **Android/Termux**, and the **headless server** run directly (`./jawn`). The Windows app, the mkosi OS image and the Debian/Manjaro packages are provided best-effort. Running the server in Docker is no longer offered.
 
 ## Status
 

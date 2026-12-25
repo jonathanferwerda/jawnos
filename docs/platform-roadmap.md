@@ -10,8 +10,8 @@ built and verified on VM200 (v0.1.2695). P3 remains in progress for the single s
 (an MSI is built, live-install verified and published; see P3), the reproducible runtime build, the Qt shell/tray and
 the remaining platform bodies. P2 (macOS) is deferred until a Mac or a macOS CI runner exists.
 Runbook and acceptance checklist: `docs/platform-p0.md`.
-**Related:** `desktop/README.md` (the Qt shell and today's supervisor), `docs/docker.md` (the
-headless server), `docs/migration-roadmap.md` (the Go path, the alternative endgame),
+**Related:** `desktop/README.md` (the Qt shell and today's supervisor),
+`docs/migration-roadmap.md` (the Go path, the alternative endgame),
 `docs/infrastructure-roadmap.md` (where containers still belong).
 
 **Supersedes:** the 2026-10-18 port-readiness and hosting findings in `docs/roadmap-handoff.md`.
@@ -34,7 +34,7 @@ Three intents, in priority order:
    Every deliberate `127.0.0.1`, UNIX socket and loopback health check stays true. This is why the
    container is not the desktop artifact.
 3. **A normal install.** Double-click, first run, tray/menu bar, autostart, auto-update, uninstall.
-   No terminal, no `docker compose`, no `perl`, no `python` for the person using it.
+   No terminal, no `perl`, no `python` for the person using it.
 
 Qt already supplies the UI engine on all three platforms. The work here is the server's
 **process/socket/platform layer** and the **host hardware lane** — not another UI port.
@@ -50,7 +50,7 @@ Accepted 2026-11-08, unless marked otherwise.
 | D3 | macOS is **native**: a notarized `.app` with a bundled relocatable Perl 5.40 | **accepted** | POSIX means `fork`, threads, signals, PTY and UNIX sockets keep working. |
 | D4 | Windows is **pure native**: a signed per-user `Setup.exe` (Inno Setup 6) over a bundled Perl runtime | **accepted 2026-11-11** | No WSL and no Docker dependency. Direct distribution (D9) does not need MSI. An MSI is built from the same payload (`installer/windows/jawnos.wxs`, `build-msi.ps1`; v0.1.4187, 448 MB): administrative extraction and a file-only install/uninstall match the payload, and the live seed/ticket action passed on VM200 (2026-12-02). The MSI is published alongside the v0.1.4187 Setup in the `releases` feed; the signed Setup remains the release path. MSIX is rejected because package identity fights the in-tree update and the LAN/firewall model. This is the largest risk; see §6.1 and §10. |
 | D5 | Ports are a **bounded range**: fixed base plus offsets, plus a configured tunnel range | **accepted** | Replaces the random `50000–65000` tunnel pool. |
-| D6 | Docker remains the **headless server** deployment only | **accepted** | `docs/docker.md`; not the desktop. |
+| D6 | Docker is not a deployment target | **accepted 2026-12-25** | The headless server runs directly from a checkout (`./jawn`); not the desktop. |
 | D7 | Qt WebEngine stays the default UI engine; WebKitGTK is an opt-in second engine behind the host seam | **amended 2026-12-12** | `docs/webengine-interface.md` §6 as taken: `engine.py` capability registry, probed RTC with a Qt sidecar where a build has none; Ladybird deferred (not embeddable, not packaged). The long-term A-engine direction with B as the current checkpoint is `docs/compositor-backed-engine.md`; Qt stays the default until that engine clears the matrix. |
 | D8 | Keep Perl for this roadmap | **accepted for now** | The Go migration is the alternative if the Windows process model proves too expensive. |
 | D9 | Direct distribution first, not the App Store or Microsoft Store | **accepted 2026-11-11** | The Windows artifact is the project's signed `Setup.exe`, not a Store package; macOS sandbox would block child processes and broad file access. |
@@ -64,12 +64,12 @@ P2/P3 exits, not measurements.
 
 | # | Question | Answer |
 |---|---|---|
-| Q1 | Windows Perl runtime | **Bundle Perl 5.40.** Portable Strawberry Perl for the P0 spike; a relocatable threaded build for release. The tree needs roughly a dozen XS modules (`DBD::SQLite`, `Net::SSLeay`, `Sereal`, `CryptX`, `Clone`, `HTML::Strip`, `Data::UUID`, `Compress::Zlib`), pinned as in `Dockerfile:35-68`. `use threads` only opened a browser and is now gone; it does not make Strawberry's emulated `fork` safe, so Windows stays no-fork. |
+| Q1 | Windows Perl runtime | **Bundle Perl 5.40.** Portable Strawberry Perl for the P0 spike; a relocatable threaded build for release. The tree needs roughly a dozen XS modules (`DBD::SQLite`, `Net::SSLeay`, `Sereal`, `CryptX`, `Clone`, `HTML::Strip`, `Data::UUID`, `Compress::Zlib`), pinned as in `packaging/deps.json`. `use threads` only opened a browser and is now gone; it does not make Strawberry's emulated `fork` safe, so Windows stays no-fork. |
 | Q2 | Prefork on a desktop | **No prefork; one `Mojo::Server::Daemon` per purpose.** Target 3 concurrent request slots (today's desktop resting count). One Daemon grows in concurrent connections, not in blocking parallel work; if the measured blocking surface is too large, the portable fallback is N Daemons behind a small loopback dispatcher (P3), or the work moves to Minion. |
 | Q3 | subprocessor fork model | **Split, do not convert.** Resident loops and servers become supervised processes; durable one-shots become Minion jobs; request-scoped work stays a fork. Windows runs one Daemon per server, one consolidated loops process, one Minion worker, and the BLE helper. |
 | Q4 | ConPTY or pipe | **Plain pipe.** The master never writes to the tree; a pipe only needs the tree's stdout autoflushed. No PTY use exists outside the master runner. |
 | Q5 | Control/log/watch transport | **Loopback TCP plus a per-boot token on Windows; AF_UNIX on macOS/Linux.** Protocols stay one JSON line (control/log) and length-prefixed Sereal (watch); only the socket constructor and token check change. Implemented in `lib/JawnOS/Transport.pm` (slice 2), and extended to the worker surfaces (alarm, memory, ws, mailws) in slice 4. |
-| Q6 | Always-on | **Tray/menu bar plus a login item, not a service.** The desktop house needs the user session for audio, camera and the GUI; the headless server keeps systemd/Docker. When no user is logged in, the desktop house is down. |
+| Q6 | Always-on | **Tray/menu bar plus a login item, not a service.** The desktop house needs the user session for audio, camera and the GUI; the headless server keeps systemd. When no user is logged in, the desktop house is down. |
 | Q7 | macOS data directory | **Tree copy in `~/Library/Application Support/JawnOS`; runtime state in `~/.president`.** Add `JAWNOS_DIR` and `JAWNOS_DATA_DIR`; updates replace the tree copy and never the data. |
 | Q8 | Reception and hardware wallet | **Later, both.** Reception is a BlueZ/SCO/PipeWire project with a native helper; the wallet is opt-in vendor drivers. Ship "not on this platform" stubs, not implementations. |
 | Q9 | Minimum OS/CPU | **Propose Windows 10 21H2+/11 x64 and macOS 13+ arm64/x64.** Verify the PySide6 wheel minima in CI. No Windows ARM64 in v1. A pipe removes ConPTY's 1809 floor as a constraint. |
@@ -169,7 +169,7 @@ and serve without `fork`/PTY/UNIX sockets, native Windows is a rewrite, and the 
 - **The store (landed 2026-11-10):** `JawnOS::Platform::Paths::store_dir` answers `config.json`,
   `database/`, `run/`, `server/`, `voices/` and `releases/`. `JAWNOS_STORE_DIR` moves them
   together while `database/initial.enc` and `database/schema.sql` stay with the read-only code. A
-  checkout and Docker default to the tree; a package sets `/var/lib/jawnos` (system) or
+  checkout defaults to the tree; a package sets `/var/lib/jawnos` (system) or
   `~/.local/share/jawnos` (per-user). `subs::store_dir` and the domain wrappers keep tests and
   symlinked checkouts on the same answer (`t/245`).
 - Copy the tree into the platform data directory on first run, the way `desktop/install.sh` copies
@@ -482,7 +482,7 @@ shell is still to do.
   prefers the WebView2 shell; both keep the tray and stop a running shell on upgrade and
   uninstall. Still to do: bundle the Python/PySide6 runtime through `-PythonDir` in the release
   build, and repeat the clean install on a fresh Windows VM with no Perl, Python or WSL.
-- Acceptance: a `device=computer` house on a real Windows box with no WSL, Docker, Perl or Python
+- Acceptance: a `device=computer` house on a real Windows box with no WSL, Perl or Python
   installed by the user.
 
 **Exit:** the Windows app passes the same `Must` rows on real hardware.
@@ -542,13 +542,13 @@ and there is no Mac. The hardware lane below stands as the acceptance rig.
   completes first run, and the house is up as `device=computer`.
 - Every `Must` row in §7 passes on real hardware; `Should` and `Later` are recorded, not silently
   missing.
-- No Docker, WSL, Perl, Python or terminal is required by the user.
+- No WSL, Perl, Python or terminal is required by the user.
 - Linux behavior is unchanged, and the suite is green on all three platforms.
 - Backup/restore, auto-update and uninstall work; the database stays per device.
 
 ## 12. Not in this roadmap
 
-- **Docker or WSL as the desktop runtime.** Docker stays the headless server (`docs/docker.md`);
+- **Docker or WSL as the desktop runtime.** The headless server runs directly (`./jawn`);
   WSL is explicitly rejected for the desktop.
 - **The Go rewrite.** It remains the alternative if P0 fails, and the strategic endgame in
   `docs/migration-roadmap.md`.

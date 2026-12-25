@@ -87,8 +87,7 @@ persistence underneath already support it; what changes is how the docked cells 
 **Related:** `docs/reception.md` (the audio gateway the engine must not duplicate),
 `docs/platform-roadmap.md` (CoreAudio/WASAPI — the same device seam), `docs/stage-roadmap.md` (the
 scene/cue console that recalls the plan), `docs/transcription-roadmap.md` (the ASR binary in the same
-`engine/` workspace, not an audio role), `docs/roadmap.md` (Perl stays the server), `docs/docker.md`
-(what the container deliberately lacks).
+`engine/` workspace, not an audio role), `docs/roadmap.md` (Perl stays the server).
 
 ---
 
@@ -1627,8 +1626,6 @@ Each of these is answerable in P0 and P1, before the expensive work. That is the
   sound.
 - No VST/AU host. Pedals stay the house's own effects; an insert can be an external process later.
 - No video codec, no NLE feature race. Picture follows the audio clock, nothing more.
-- No engine in the Docker image — a container has no sound card, and `docs/docker.md` already lists
-  what it deliberately lacks.
 - No engine on machines that only listen; the browser receiver path stays.
 - No promise of low latency on a 16 kHz device, a Bluetooth headset, or a zone.
 

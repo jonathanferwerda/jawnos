@@ -4,7 +4,7 @@
 `docs/platform-roadmap.md` §3. No Mac or Windows hardware is present yet, so this
 runbook separates what Linux can prove now from what waits for the machines.
 **Related:** `docs/platform-roadmap.md` (the plan), `docs/migration-roadmap.md`
-(the Go alternative), `docs/docker.md` (the headless server).
+(the Go alternative).
 
 ## What P0 proves
 
@@ -258,7 +258,7 @@ hardware acceptance run is recorded by hand against a version.
 
 ### Common acceptance
 
-On a fresh machine with no Perl, Python, Docker or WSL installed by the person:
+On a fresh machine with no Perl, Python or WSL installed by the person:
 
 1. install the package; first run opens the app and the unlock code;
 2. the panel, app windows, Browse and the session bar work;
@@ -282,7 +282,7 @@ On a fresh machine with no Perl, Python, Docker or WSL installed by the person:
   firewall rules for the fixed and tunnel ranges, updater.
 - WinRT BLE; WASAPI audio and TTS; `COM*` serial and an OTA; DNS-SD; spooler
   print; clipboard/toast/`ShellExecute`; Credential Manager/DPAPI for the ticket.
-- No WSL, Docker, Perl or Python installed by the person.
+- No WSL, Perl or Python installed by the person.
 
 Record the version, OS build, CPU, adapter, printer and board with each result,
 against the `Must` rows in `docs/platform-roadmap.md` §7.

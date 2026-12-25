@@ -320,7 +320,7 @@ like( $deps, qr/install_piper_bundle\(\$arch\)/, 'and Termux still takes the bun
 my $service = read_file("$root/qa/systemd/jawnos-qa-installers.service");
 my $timer   = read_file("$root/qa/systemd/jawnos-qa-installers.timer");
 like( $service, qr{ExecStart=/bin/bash \S+/qa/installers/run\.sh}, 'the unit runs the job' );
-like( $timer, qr/OnCalendar=\*-\*-\* 03:45:00/, 'nightly at 03:45, ahead of the Docker smoke' );
+like( $timer, qr/OnCalendar=\*-\*-\* 03:45:00/, 'nightly at 03:45' );
 unlike( $service, qr/device_target/, 'metadata only, so it is not gated on the QA machine' );
 like( $service, qr/MemoryMax=3G/, 'a metadata check plus an SDK install stays bounded' );
 

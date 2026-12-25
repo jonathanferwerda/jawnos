@@ -18,8 +18,8 @@ server/privkey.pem
 server/fullchain.pem
 *.pem
 *.key
-# Docker Compose environment: .env.example is tracked, a filled .env is not
-# (it may carry JAWNOS_UNLOCK_CODE).
+# Local environment: a filled .env is never tracked (it may carry
+# JAWNOS_UNLOCK_CODE).
 .env
 
 # --- Logs ---

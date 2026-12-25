@@ -91,8 +91,6 @@ sub data_dir {
 # models, staged app releases and config.json. A checkout keeps all of it in the
 # tree (the default, unchanged); a packaged install points JAWNOS_STORE_DIR at
 # /var/lib/jawnos or ~/.local/share/jawnos so /usr/share/jawnos stays read-only.
-# Docker is the same idea: its volumes mount database/, server/, voices/ and
-# releases/ under /app, so JAWNOS_STORE_DIR=/app reproduces the current layout.
 #
 # `root` is the tree to fall back to; a caller that resolved the tree from its
 # own real path (subs::install_dir) passes it so a test sandbox or a symlinked

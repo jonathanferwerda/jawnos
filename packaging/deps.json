@@ -1,5 +1,5 @@
 {
-  "_comment": "Packaging dependency manifest. A non-null distro name is the package to depend on; null means fetch the CPAN dist into vendor/ (packaging/vendor/fetch.sh). Debian trixie packages match the Dockerfile's tested pins; see packaging/README.md.",
+  "_comment": "Packaging dependency manifest. A non-null distro name is the package to depend on; null means fetch the CPAN dist into vendor/ (packaging/vendor/fetch.sh). Debian trixie packages match the tested pins; see packaging/README.md.",
   "modules": {
     "Authen::SASL":                    { "deb": "libauthen-sasl-perl",                      "arch": "perl-authen-sasl" },
     "Clone":                           { "deb": "libclone-perl",                            "arch": "perl-clone" },

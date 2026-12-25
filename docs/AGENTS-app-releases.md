@@ -3,8 +3,8 @@
 Moved out of `AGENTS.md` (a per-task reference, not an every-request map).
 
 > **All install methods at once:** `scripts/install_update.pl` (registry
-> `installer/targets.json`) checks and rebuilds android, windows, linux, mkosi,
-> gou and docker; its runbook is `docs/install-updates.md`.
+> `installer/targets.json`) checks and rebuilds android, windows, linux, mkosi and
+> gou; its runbook is `docs/install-updates.md`.
 
 ## App releases (the APK store)
 

@@ -1,9 +1,9 @@
 # Install updates — one surface for every install method
 
-JawnOS is installed six ways: the **Android** app plus its runtime, the
+JawnOS is installed five ways: the **Android** app plus its runtime, the
 **Windows** Setup.exe, the **Linux** `.deb`/AUR package, the **mkosi** desktop
-live image, the **ODROID Go Ultra** eMMC image, and **Docker Compose**. Each
-has its own builder and its own feed. `scripts/install_update.pl` is the map,
+live image, and the **ODROID Go Ultra** eMMC image. Each has its own builder
+and its own feed. `scripts/install_update.pl` is the map,
 the freshness check and the runner over all of them; the pins and commands are
 in `installer/targets.json`.
 
@@ -33,7 +33,7 @@ Each check is one of:
 | `unknown` | it needs the network or the other tree (app repo) is absent |
 
 Exit 1 when any row is `outdated`, `missing` or `failed`; `--no-fail` reports
-without failing. `--no-network` skips GitHub/Termux/Docker probes and reads the
+without failing. `--no-network` skips GitHub/Termux probes and reads the
 staged copies instead.
 
 What the checks compare today:
@@ -50,7 +50,6 @@ What the checks compare today:
 - **mkosi** — `desktop_release.json` against `VERSION`, plus a staged raw image.
 - **gou** — the `TAILSCALE_VERSION` pin in `scripts/gou_image_build.sh` against
   the latest Tailscale release, plus a staged image.
-- **docker** — `jawnos_deps.pl --freshness` (network) and the base-image note.
 
 ## See the runbook
 
@@ -90,9 +89,6 @@ perl scripts/install_update.pl --publish --target linux --yes
 perl scripts/install_update.pl --build --target mkosi --yes
 perl scripts/install_update.pl --publish --target mkosi --yes
 perl scripts/install_update.pl --build --target gou --yes --gou-input /path/dump.img
-
-# Docker (local image; no feed)
-perl scripts/install_update.pl --build --target docker --yes
 ```
 
 A step is skipped, not forced, when the host is the wrong platform, a required
@@ -123,7 +119,6 @@ and push the app repo before `--publish`; `app_publish.pl` records
 | `linux` | `.deb`, AUR package | `packaging/build_deb.sh`, `updpkgsums`/`makepkg` | `gh release upload`, AUR push |
 | `mkosi` | compressed live image + `desktop_release.json` | `scripts/mkosi_build.pl` | `scripts/mkosi_publish.pl --r2` |
 | `gou` | eMMC `.img.zst` | `scripts/gou_image_build.sh build` | `gh release upload` |
-| `docker` | local Compose image | `docker compose build` | none (the tree is the source) |
 
 The Windows VM200 runbook in [windows-release.md](windows-release.md) remains
 the offline path; the workflow is the default and needs no Windows host.

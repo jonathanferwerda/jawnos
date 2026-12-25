@@ -35,8 +35,8 @@ name: test-suite
 #
 # Hosted-runner limits: there is no display, audio/Bluetooth/serial hardware,
 # systemd user session, or desktop app. The suite is written to skip those, and
-# the system tools it can use are installed below (the Debian set docs/docker.md
-# names). Nothing here starts the app or a server.
+# the system tools it can use are installed below (the Debian set
+# scripts/jawnos_deps.pl names). Nothing here starts the app or a server.
 
 on:
   pull_request:
@@ -92,7 +92,7 @@ jobs:
       - name: System packages
         # The build tools are for Net::SSLeay, CryptX, DBD::SQLite and Sereal;
         # the rest is the command-line set the tree and its tests name (see
-        # scripts/jawnos_deps.pl @tools and docs/docker.md). A test that needs
+        # scripts/jawnos_deps.pl @tools). A test that needs
         # one of these skips when it is absent, so this widens coverage rather
         # than gating the suite on any single tool. The SVG coder is a
         # recommends package on Ubuntu, which --no-install-recommends skips;
@@ -122,8 +122,8 @@ jobs:
         id: cpan
         # Makefile.PL lists only Mojolicious, so --installdeps . would install
         # one module and leave the app unloadable. This is the repository's own
-        # list: scripts/jawnos_deps.pl @modules plus the modules Dockerfile
-        # carries for the domain layer (Text::Unidecode, Email::Sender) and
+        # list: scripts/jawnos_deps.pl @modules plus the domain layer modules
+        # (Text::Unidecode, Email::Sender) and
         # Archive::Zip, which the tests load. The pinned lines are the set this
         # house runs; unpinned, cpanm pulls a newer Mojolicious/Mojo::SQLite/
         # Minion trio that the app was not tested against.

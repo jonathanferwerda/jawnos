@@ -7,8 +7,8 @@
 #   perl scripts/install_update.pl --build  --target linux --yes
 #   perl scripts/install_update.pl --publish --target android --yes
 #
-# The registry is installer/targets.json: windows, linux, mkosi, gou, android
-# and docker. --check compares each target's pin/feed with VERSION or upstream;
+# The registry is installer/targets.json: windows, linux, mkosi, gou, android.
+# --check compares each target's pin/feed with VERSION or upstream;
 # --plan prints the runbook; --build/--publish execute the same steps (with
 # --yes) using the scripts that already own each artifact. This script never
 # reimplements a build: it is the map, the freshness check and the runner.
@@ -129,7 +129,7 @@ usage: install_update.pl --check [--no-network] [--json] [--target NAME[,NAME]]
                          [--app-repo DIR] [--branch NAME] [--windows-draft]
                          [--report-file FILE]
 
-Targets: android windows linux mkosi gou docker (see installer/targets.json).
+Targets: android windows linux mkosi gou (see installer/targets.json).
 --build/--publish print the plan without --yes. --check exits 1 if a check is
 outdated or missing, unless --no-fail.
 USAGE

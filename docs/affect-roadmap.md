@@ -450,7 +450,7 @@ set: a `(rule ...)` form in the same reader, ground-term facts, a small stratifi
 Guide, associate, peer, wrist) agrees — the same golden-compare discipline as the app-action flip.
 The executor stays imperative: Prolog backtracking does not undo side effects, and the plan
 executor holds writes for confirmation. The engine stays embedded in Perl; no SWI-Prolog runtime
-on Termux/Android/Windows/Docker.
+on Termux/Android/Windows.
 
 ### What shipped — the resolver's first slice (2026-12-08)
 

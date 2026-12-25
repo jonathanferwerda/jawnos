@@ -312,7 +312,7 @@ Follow-ups: refresh a landed conversation's worktree branch; an optional ACP
 adapter. (`agent_step` as an append-only stream landed as the JSONL transcript
 above, with `agent_step` itself reduced to the digest index.)
 `rg` 14.1.1 is installed and declared as a dependency
-(`scripts/jawnos_deps.pl`, `docs/install.md`, `Dockerfile`, `docs/THIRD-PARTY.md`).
+(`scripts/jawnos_deps.pl`, `docs/install.md`, `docs/THIRD-PARTY.md`).
 
 ### Phase 6 — a source-code index for the agent `[ ]`
 
@@ -665,8 +665,8 @@ been exercised. Before this is called done, in the real JawnOS WebUI:
   surface gained `grep`, read-only `git`, `tests_for`/`test`, `locate` and
   `help`, all list-form and capped. The all-host rail merge and its 5s cache
   landed too. Installed ripgrep 14.1.1 and declared it a dependency
-  (`scripts/jawnos_deps.pl`, `docs/install.md`, `Dockerfile`,
-  `docs/THIRD-PARTY.md`). Gate green: the targeted Phase 5 set and the full
+  (`scripts/jawnos_deps.pl`, `docs/install.md`, `docs/THIRD-PARTY.md`).
+  Gate green: the targeted Phase 5 set and the full
   picker (385 files, 34,178 assertions).
 
 - 2026-12-11 — Plan recorded for Phase 6, a source-code index (worktree

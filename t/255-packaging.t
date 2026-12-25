@@ -43,7 +43,7 @@ for my $module (@modules) {
 	ok($deps->{'modules'}{$module}, "$module is in the packaging manifest");
 }
 
-# The Dockerfile/README loads these outside @modules; they are part of the
+# The README loads these outside @modules; they are part of the
 # packaged runtime too.
 for my $module (qw(DBI IO::Pty WebService::Ollama Email::Sender Text::Unidecode Clone Compress::Zlib SQL::Abstract::Pg URI::db Crypt::Blowfish FreezeThaw YAML::XS)) {
 	ok($deps->{'modules'}{$module}, "$module is in the packaging manifest");

@@ -27,8 +27,8 @@ use JawnOS::Platform::Serial ();
 
 our $VERSION = '0.01';
 
-# The modules a house cannot boot without. Kept in step with the Dockerfile's
-# cpanm list; a missing one is a packaging failure, not a platform surprise.
+# The modules a house cannot boot without. Kept in step with packaging/deps.json;
+# a missing one is a packaging failure, not a platform surprise.
 my @REQUIRED_MODULES = qw(
 	Mojolicious
 	Mojo::SQLite
