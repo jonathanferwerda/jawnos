@@ -1365,6 +1365,79 @@ function thejawnCompanionPlace(el, pos) {
 	return clamped;
 }
 
+/* Auto-relocation of the floating Guide. By default he glides to the new
+   spot (the CSS left/top transition). When "Play a transition when he
+   moves" is on (data-relocate-transition, written by the Intelligence panel
+   and rendered on the companion), he instead plays the chosen character
+   transition: out at the old spot, placed at the new one at mid-swap, then
+   in again there. */
+function thejawnCompanionRelocateTransitionOn(el) {
+	return String(el.attr('data-relocate-transition') || '') === '1';
+}
+
+function thejawnCompanionRelocateEffect(el) {
+	var choice = String(el.attr('data-character-transition') || 'shuffle').toLowerCase();
+	var count = (window.__jawnosCompanionRelocateSwaps || 0) + 1;
+	window.__jawnosCompanionRelocateSwaps = count;
+	if (typeof thejawnFaceTransitionForChoice === 'function') {
+		return thejawnFaceTransitionForChoice(choice, count);
+	}
+	if (choice === 'none') { return 'none'; }
+	if (typeof THEJAWN_FACE_TRANSITIONS !== 'undefined' && THEJAWN_FACE_TRANSITIONS.length) {
+		if (choice !== 'shuffle' && THEJAWN_FACE_TRANSITIONS.indexOf(choice) >= 0) { return choice; }
+		return THEJAWN_FACE_TRANSITIONS[count % THEJAWN_FACE_TRANSITIONS.length];
+	}
+	return 'none';
+}
+
+function thejawnCompanionGlideTo(el, target, opts) {
+	opts = opts || {};
+	var slow = !!opts.slow;
+	if (slow) {
+		el.removeClass('thejawn_companion_moving');
+		el.addClass('thejawn_companion_moving thejawn_companion_returning');
+	}
+	else { el.addClass('thejawn_companion_moving'); }
+	if (opts.reflow && el[0] && el[0].offsetWidth !== undefined) { void el[0].offsetWidth; }
+	thejawnCompanionPlace(el, target);
+	thejawnCompanionSave(el);
+	if (typeof thejawnBubblePlace == 'function') { thejawnBubblePlace(el); }
+	setTimeout(function () {
+		el.removeClass(slow ? 'thejawn_companion_moving thejawn_companion_returning' : 'thejawn_companion_moving');
+		thejawnCompanionSettleBubble(el);
+	}, slow ? (THEJAWN_RETURN_MS + 120) : (opts.ms || 340));
+}
+
+function thejawnCompanionRelocate(el, target, opts) {
+	opts = opts || {};
+	if (!thejawnCompanionRelocateTransitionOn(el)) { thejawnCompanionGlideTo(el, target, opts); return true; }
+	var effect = thejawnCompanionRelocateEffect(el);
+	var svg = el.find('svg')[0];
+	var place = function () {
+		el.removeClass('thejawn_companion_moving thejawn_companion_returning');
+		thejawnCompanionPlace(el, target);
+		thejawnCompanionSave(el);
+		if (typeof thejawnBubblePlace == 'function') { thejawnBubblePlace(el); }
+	};
+	if (!svg || effect === 'none' || typeof thejawnFaceRelocate !== 'function') {
+		place();
+		if (typeof thejawnCompanionSettleBubble == 'function') { thejawnCompanionSettleBubble(el); }
+		return true;
+	}
+	var faceChoice = String(el.attr('data-face-choice') || el.attr('data-character-choice') || '');
+	thejawnFaceRelocate(svg, effect, place, {
+		mood: el.attr('data-mood') || svg.getAttribute('data-mood') || 'calm',
+		outfit: el.attr('data-outfit-lock') || svg.getAttribute('data-outfit') || undefined,
+		daily: true,
+		motion: thejawnCompanionStatusName(el.attr('data-status')),
+		shuffle: faceChoice === 'shuffle',
+		shuffleMinutes: parseFloat(el.attr('data-shuffle-minutes')) || 720,
+		transition: String(el.attr('data-character-transition') || 'shuffle')
+	});
+	if (typeof thejawnCompanionSettleBubble == 'function') { thejawnCompanionSettleBubble(el); }
+	return true;
+}
+
 function thejawnCompanionRestore(el) {
 	var raw = (typeof jawnosPanelSpotGet == 'function') ? jawnosPanelSpotGet('thejawn_companion') : null;
 	var g = thejawnCompanionGlass(el);
@@ -1517,11 +1590,7 @@ function thejawnCompanionKeepVisible(el) {
 	if (!dy) { return false; }
 	thejawnCompanionLog('move viewport from=' + Math.round(left) + ',' + Math.round(top)
 		+ ' to=' + Math.round(left) + ',' + Math.round(top + dy) + ' dy=' + Math.round(dy));
-	el.addClass('thejawn_companion_moving');
-	thejawnCompanionPlace(el, { left: left, top: top + dy });
-	thejawnCompanionSave(el);
-	if (typeof thejawnBubblePlace == 'function') { thejawnBubblePlace(el); }
-	setTimeout(function () { el.removeClass('thejawn_companion_moving'); thejawnCompanionSettleBubble(el); }, 340);
+	thejawnCompanionRelocate(el, { left: left, top: top + dy });
 	return true;
 }
 
@@ -1587,7 +1656,6 @@ function thejawnCompanionDodgeKeyboard() {
 	if (!isFinite(left) || !isFinite(top)) { return false; }
 	var view = thejawnCompanionVisualViewport();
 	thejawnCompanionDodgeFrom = { left: left, top: top };
-	el.addClass('thejawn_companion_moving');
 	var elH = el.outerHeight() || 86;
 	var layoutH = (typeof window !== 'undefined' && window.innerHeight) ? window.innerHeight : view.h;
 	var parkTop = null;
@@ -1596,19 +1664,18 @@ function thejawnCompanionDodgeKeyboard() {
 		parkTop = view.top + view.h - elH - 8;
 	}
 	if (parkTop === null) { parkTop = Math.max(48, Math.round(view.h * 0.18)); }
-	var to = thejawnCompanionPlace(el, {
+	var g = thejawnCompanionGlass(el);
+	var to = thejawnCompanionClampPos({
 		left: left,
 		top: Math.max(48, Math.round(parkTop))
-	});
+	}, g.w, g.h, g.vw, g.vh, g.limit, g.bar, g.over);
 	thejawnCompanionDodgeTo = { left: to.left, top: to.top };
 	thejawnCompanionLog('move keyboard from=' + Math.round(left) + ',' + Math.round(top)
 		+ ' to=' + to.left + ',' + to.top);
 	/* The keyboard is a kick: the manual place no longer holds, and the
 	   undodge returns to the ranking's highest clear spot. */
 	thejawnCompanionManualSpot = null;
-	thejawnCompanionSave(el);
-	if (typeof thejawnBubblePlace == 'function') { thejawnBubblePlace(el); }
-	setTimeout(function () { el.removeClass('thejawn_companion_moving'); thejawnCompanionSettleBubble(el); }, 340);
+	thejawnCompanionRelocate(el, to);
 	return true;
 }
 
@@ -1648,11 +1715,7 @@ function thejawnCompanionUndodgeKeyboard() {
 	var target = thejawnCompanionAreaHome(thejawnCompanionAreas, geometry) || from;
 	thejawnCompanionLog('move keyboard-return from=' + Math.round(left) + ',' + Math.round(top)
 		+ ' to=' + Math.round(target.left) + ',' + Math.round(target.top));
-	el.addClass('thejawn_companion_moving');
-	thejawnCompanionPlace(el, target);
-	thejawnCompanionSave(el);
-	if (typeof thejawnBubblePlace == 'function') { thejawnBubblePlace(el); }
-	setTimeout(function () { el.removeClass('thejawn_companion_moving'); thejawnCompanionSettleBubble(el); }, 340);
+	thejawnCompanionRelocate(el, target);
 	return true;
 }
 
@@ -1718,7 +1781,8 @@ function thejawnCompanionMountFace(el, force) {
 		thejawnFaceMount(svg, { mood: thejawnCompanionHomeMood, outfit: outfit, daily: true,
 			motion: status,
 			shuffle: faceChoice === 'shuffle',
-			shuffleMinutes: parseFloat(el.attr('data-shuffle-minutes')) || 720 });
+			shuffleMinutes: parseFloat(el.attr('data-shuffle-minutes')) || 720,
+			transition: String(el.attr('data-character-transition') || 'shuffle').toLowerCase() });
 	}
 }
 
@@ -2098,13 +2162,7 @@ function thejawnCompanionArmDrag(el) {
 				   spot he steps out from under it. A second fling closes the
 				   panel the first one opened. */
 				thejawnCompanionLog('fling-return to=' + Math.round(homeLeft) + ',' + Math.round(homeTop));
-				el.addClass('thejawn_companion_moving');
-				if (el[0] && el[0].offsetWidth !== undefined) { void el[0].offsetWidth; }
-				thejawnCompanionPlace(el, { left: homeLeft, top: homeTop });
-				setTimeout(function () {
-					el.removeClass('thejawn_companion_moving');
-					thejawnCompanionSettleBubble(el);
-				}, 320);
+				thejawnCompanionRelocate(el, { left: homeLeft, top: homeTop }, { ms: 320, reflow: true });
 				thejawnCompanionSuppressClickUntil = Date.now() + 350;
 				thejawnCompanionToggle();
 				return;
@@ -3696,15 +3754,21 @@ function thejawnCompanionAdoptCharacter(data) {
 	var svg = el.find('svg')[0];
 	if (svg && data.html && typeof thejawnFaceSwapAndMount == 'function') {
 		var mood = el.attr('data-mood') || svg.getAttribute('data-mood') || 'calm';
+		var transitionChoice = String(el.attr('data-character-transition') || 'shuffle').toLowerCase();
 		var effect = 'poof';
-		if (typeof THEJAWN_FACE_TRANSITIONS !== 'undefined' && THEJAWN_FACE_TRANSITIONS.length) {
+		if (typeof thejawnFaceTransitionForChoice === 'function') {
+			effect = thejawnFaceTransitionForChoice(transitionChoice, thejawnCompanionFaceSwaps);
+		}
+		else if (transitionChoice === 'none') { effect = 'none'; }
+		else if (typeof THEJAWN_FACE_TRANSITIONS !== 'undefined' && THEJAWN_FACE_TRANSITIONS.length) {
 			effect = THEJAWN_FACE_TRANSITIONS[thejawnCompanionFaceSwaps % THEJAWN_FACE_TRANSITIONS.length];
 		}
 		thejawnCompanionFaceSwaps++;
 		thejawnFaceSwapAndMount(svg, data.html, effect, {
 			mood: mood, daily: true,
 			shuffle: shuffle,
-			shuffleMinutes: parseFloat(el.attr('data-shuffle-minutes')) || 720
+			shuffleMinutes: parseFloat(el.attr('data-shuffle-minutes')) || 720,
+			transition: transitionChoice
 		});
 	}
 	thejawnCompanionApplyPersona({
@@ -4685,11 +4749,7 @@ function thejawnCompanionAvoid() {
 			+ ',' + Math.round(isFinite(top) ? top : me.top)
 			+ ' to=' + Math.round(target.left) + ',' + Math.round(target.top)
 			+ ' ' + thejawnCompanionObstacleSummary(windows, controls, soft));
-		el.addClass('thejawn_companion_moving');
-		thejawnCompanionPlace(el, target);
-		thejawnCompanionSave(el);
-		if (typeof thejawnBubblePlace == 'function') { thejawnBubblePlace(el); }
-		setTimeout(function () { el.removeClass('thejawn_companion_moving'); thejawnCompanionSettleBubble(el); }, 340);
+		thejawnCompanionRelocate(el, target);
 		return true;
 	}
 	/* A window or a control covering a manual spot does not evict him:
@@ -4723,11 +4783,7 @@ function thejawnCompanionAvoid() {
 		+ ' to=' + Math.round(spot.left) + ',' + Math.round(spot.top)
 		+ ' source=' + (spot === avoid ? 'grid' : 'home')
 		+ ' ' + thejawnCompanionObstacleSummary(windows, controls, soft));
-	el.addClass('thejawn_companion_moving');
-	thejawnCompanionPlace(el, spot);
-	thejawnCompanionSave(el);
-	if (typeof thejawnBubblePlace == 'function') { thejawnBubblePlace(el); }
-	setTimeout(function () { el.removeClass('thejawn_companion_moving'); thejawnCompanionSettleBubble(el); }, 340);
+	thejawnCompanionRelocate(el, spot);
 	return true;
 }
 

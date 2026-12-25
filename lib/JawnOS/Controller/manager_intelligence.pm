@@ -72,6 +72,9 @@ sub _intelligence_guide_data {
 		guide_character_has_realistic => &subs::guide_character_has_realistic($character),
 		guide_characters     => &subs::guide_characters_list(),
 		guide_character_styles => &subs::guide_character_styles_list(),
+		guide_character_transition => &subs::guide_character_transition(),
+		guide_character_transitions => &subs::guide_character_transitions_list(),
+		guide_character_relocate_transition => &subs::guide_character_relocate_transition() ? 1 : 0,
 		guide_shuffle_minutes => &subs::guide_character_shuffle_minutes_list(),
 		guide_shuffle_minutes_value => &subs::guide_character_shuffle_minutes(),
 		guide_face_html      => $face_html,
@@ -1041,6 +1044,18 @@ sub action_92407 {
 		&subs::setting_setter({ app => 'health', setting => 'guide_character_shuffle_minutes', value => $minutes, device => 'all' });
 		my $value = _health_guide_character();
 		$c->render(json => _health_guide_character_reply($c, $value, $minutes));
+		return;
+	}
+	if ($op eq 'guide_character_transition') {
+		my $transition = &subs::guide_character_transition_normalize($c->param('value'));
+		&subs::setting_setter({ app => 'health', setting => 'guide_character_transition', value => $transition, device => 'all' });
+		$c->render(json => { ok => 1, value => $transition });
+		return;
+	}
+	if ($op eq 'guide_character_relocate_transition') {
+		my $on = &subs::guide_character_relocate_transition_normalize($c->param('value'));
+		&subs::setting_setter({ app => 'health', setting => 'guide_character_relocate_transition', value => ($on ? 'on' : 'off'), device => 'all' });
+		$c->render(json => { ok => 1, value => ($on ? 1 : 0) });
 		return;
 	}
 	if ($op eq 'camera_shutter') {

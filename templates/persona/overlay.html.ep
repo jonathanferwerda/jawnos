@@ -141,6 +141,8 @@
 	data-height="<%= $reading->{'height'} %>"
 	data-character="<%= $reading->{'character'} %>"
 	data-shuffle-minutes="<%= $reading->{'shuffle_minutes'} %>"
+	data-character-transition="<%= $reading->{'character_transition'} || 'shuffle' %>"
+	data-relocate-transition="<%= $reading->{'relocate_transition'} ? 1 : 0 %>"
 	data-face-choice="<%= $reading->{'character'} %>">
 	<div id="jawn_companion_overlay" role="img" aria-label="Jawn">
 		<%= include $reading->{'part'}, %{ $face_args } %>

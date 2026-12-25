@@ -381,11 +381,19 @@ function healthGuideCharacterApply(win, r) {
 	var companion = $('#thejawn_companion');
 	var swapCount = (window.__jawnosHealthFaceSwaps || 0) + 1;
 	window.__jawnosHealthFaceSwaps = swapCount;
-	var fx = (typeof THEJAWN_FACE_TRANSITIONS !== 'undefined' && THEJAWN_FACE_TRANSITIONS.length)
-		? THEJAWN_FACE_TRANSITIONS[swapCount % THEJAWN_FACE_TRANSITIONS.length] : 'poof';
 	var moodNow = guideSelect(win, '#health_guide_face svg').attr('data-mood') || 'calm';
 	var minutesNow = parseFloat(guideSelect(win, '#health_guide_shuffle_minutes').val()) || r.minutes || 720;
-	var swapOpts = { mood: moodNow, daily: true, shuffle: (r.value || '') === 'shuffle', shuffleMinutes: minutesNow };
+	var transitionNow = String(guideSelect(win, '#health_guide_transition').val()
+		|| r.transition || companion.attr('data-character-transition') || 'shuffle').toLowerCase();
+	var fx = 'poof';
+	if (typeof thejawnFaceTransitionForChoice === 'function') {
+		fx = thejawnFaceTransitionForChoice(transitionNow, swapCount);
+	}
+	else if (transitionNow === 'none') { fx = 'none'; }
+	else if (typeof THEJAWN_FACE_TRANSITIONS !== 'undefined' && THEJAWN_FACE_TRANSITIONS.length) {
+		fx = THEJAWN_FACE_TRANSITIONS[swapCount % THEJAWN_FACE_TRANSITIONS.length];
+	}
+	var swapOpts = { mood: moodNow, daily: true, shuffle: (r.value || '') === 'shuffle', shuffleMinutes: minutesNow, transition: transitionNow };
 	var faceSvgs = [];
 	guideSelect(win, '#health_guide_face svg, #health_guide_room_face svg').each(function() { faceSvgs.push(this); });
 	var followApp = (typeof thejawnCompanionFollowApp === 'function');
@@ -401,6 +409,7 @@ function healthGuideCharacterApply(win, r) {
 	if (companion.length) {
 		companion.attr('data-character-choice', r.value || '');
 		companion.attr('data-shuffle-minutes', minutesNow);
+		companion.attr('data-character-transition', transitionNow);
 		/* When the front app owns the companion face, leave its style
 		   attribute alone: the forced follow fetch below compares the
 		   server's style against that attribute to decide whether to
@@ -409,6 +418,13 @@ function healthGuideCharacterApply(win, r) {
 		if (styleNow && !followApp) { companion.attr('data-character-style', styleNow); }
 	}
 	guideSelect(win, '#health_guide_face, #health_guide_room_face').attr('data-shuffle-minutes', minutesNow);
+	guideSelect(win, '#health_guide_face, #health_guide_room_face').attr('data-character-transition', transitionNow);
+	if (r.transition) { guideSelect(win, '#health_guide_transition').val(String(r.transition).toLowerCase()); }
+	if (r.relocate_transition !== undefined) {
+		var relocateNow = r.relocate_transition ? 1 : 0;
+		guideSelect(win, '#health_guide_relocate_transition').prop('checked', !!relocateNow);
+		guideSelect(win, '#health_guide_face, #health_guide_room_face, #thejawn_companion').attr('data-relocate-transition', String(relocateNow));
+	}
 	if (styleNow) { guideSelect(win, '#health_guide_face, #health_guide_room_face').attr('data-character-style', styleNow); }
 	var styleNote = guideSelect(win, '#health_guide_style_note');
 	if (styleNow === 'semi-realistic') { styleNote.removeAttr('hidden'); }
@@ -453,7 +469,8 @@ function healthGuideCharacterApply(win, r) {
 					thejawnFaceMount(freshComp, {
 						mood: moodNow, daily: true,
 						shuffle: (r.value || '') === 'shuffle',
-						shuffleMinutes: minutesNow
+						shuffleMinutes: minutesNow,
+						transition: transitionNow
 					});
 				}
 			}
@@ -465,7 +482,8 @@ function healthGuideCharacterApply(win, r) {
 				thejawnFaceMount(this, {
 					mood: moodNow, daily: true,
 					shuffle: (r.value || '') === 'shuffle',
-					shuffleMinutes: minutesNow
+					shuffleMinutes: minutesNow,
+					transition: transitionNow
 				});
 			});
 		}
@@ -563,6 +581,46 @@ $(document).on('change', '#health_guide_shuffle_minutes', function() {
 	var win = guideWindowFor(this);
 	guidePost({ op: 'guide_character_shuffle_minutes', value: $(this).val() || '720' }, function(r) {
 		healthGuideCharacterApply(win, r);
+	}, win);
+});
+
+/* Where the character-change transition comes from: Shuffle rotates the
+   effects, None swaps at once, or one named effect plays every time. Stored
+   house-wide, so the Guide faces, the desktop companion and the phone overlay
+   all perform the same one. */
+function guideTransitionApply(win, value) {
+	var transition = String(value || 'shuffle').toLowerCase();
+	guideSelect(win, '#health_guide_transition').val(transition);
+	guideSelect(win, '#health_guide_face, #health_guide_room_face, #thejawn_companion')
+		.attr('data-character-transition', transition);
+	guideSelect(win, '#health_guide_face svg, #health_guide_room_face svg, #thejawn_companion svg').each(function() {
+		if (this.__thejawnFace && this.__thejawnFace.opts) { this.__thejawnFace.opts.transition = transition; }
+	});
+}
+
+$(document).on('change', '#health_guide_transition', function() {
+	var win = guideWindowFor(this);
+	var transition = $(this).val() || 'shuffle';
+	guideTransitionApply(win, transition);
+	guidePost({ op: 'guide_character_transition', value: transition }, function(r) {
+		if (r && r.ok) { guideTransitionApply(win, r.value || transition); }
+	}, win);
+});
+
+/* When the floating Guide moves to a new spot, play the chosen transition
+   out at the old spot and in at the new one instead of gliding across. */
+$(document).on('change', '#health_guide_relocate_transition', function() {
+	var win = guideWindowFor(this);
+	var on = $(this).is(':checked') ? 1 : 0;
+	guideSelect(win, '#health_guide_face, #health_guide_room_face, #thejawn_companion')
+		.attr('data-relocate-transition', String(on));
+	guidePost({ op: 'guide_character_relocate_transition', value: on ? 'on' : 'off' }, function(r) {
+		if (r && r.ok) {
+			var v = r.value ? 1 : 0;
+			guideSelect(win, '#health_guide_relocate_transition').prop('checked', !!v);
+			guideSelect(win, '#health_guide_face, #health_guide_room_face, #thejawn_companion')
+				.attr('data-relocate-transition', String(v));
+		}
 	}, win);
 });
 

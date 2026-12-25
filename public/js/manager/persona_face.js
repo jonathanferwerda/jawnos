@@ -2049,6 +2049,26 @@ function thejawnFaceTransitionForSlot(slot) {
 	return THEJAWN_FACE_TRANSITIONS[i];
 }
 
+/* The chosen character-change transition lives on the face's host element as
+   data-character-transition: Shuffle rotates the effects by slot, None swaps
+   with no theatre, and any other name is that one effect every time. */
+function thejawnFaceTransitionRead(node) {
+	if (!node || !node.getAttribute) { return ''; }
+	var host = null;
+	try { host = node.closest ? node.closest('[data-character-transition]') : null; }
+	catch (e) { host = null; }
+	var value = host ? host.getAttribute('data-character-transition')
+		: (node.getAttribute ? node.getAttribute('data-character-transition') : null);
+	return String(value == null ? '' : value).toLowerCase();
+}
+
+function thejawnFaceTransitionForChoice(choice, slot) {
+	var c = String(choice == null ? '' : choice).toLowerCase();
+	if (!c || c === 'shuffle') { return thejawnFaceTransitionForSlot(slot); }
+	if (c === 'none') { return 'none'; }
+	return THEJAWN_FACE_TRANSITIONS.indexOf(c) >= 0 ? c : thejawnFaceTransitionForSlot(slot);
+}
+
 function thejawnFaceTween(ms, onFrame, onDone) {
 	var usePerf = (typeof performance !== 'undefined' && performance.now);
 	var start = usePerf ? performance.now() : Date.now();
@@ -2143,7 +2163,7 @@ function thejawnFaceFxCircle(g, cx, cy, r, fill, opacity) {
 	return c;
 }
 
-function thejawnFaceSwap(svg, markup, effect, done) {
+function thejawnFaceSwap(svg, markup, effect, done, onMid) {
 	var canvasSwitched = false;
 	var finish = function (ok) {
 		if (canvasSwitched) {
@@ -2157,8 +2177,13 @@ function thejawnFaceSwap(svg, markup, effect, done) {
 	if (!newSvg) { finish(false); return; }
 	var reduced = !!(svg.__thejawnFace && svg.__thejawnFace.reduced)
 		|| (typeof window !== 'undefined' && window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
-	if (reduced || typeof requestAnimationFrame !== 'function') {
-		thejawnFaceInstallMarkup(svg, newSvg); finish(true); return;
+	var mid = function () {
+		if (typeof onMid === 'function') { onMid(); }
+		thejawnFaceInstallMarkup(svg, newSvg);
+	};
+	var named = String(effect == null ? '' : effect).toLowerCase();
+	if (reduced || named === 'none' || typeof requestAnimationFrame !== 'function') {
+		mid(); finish(true); return;
 	}
 	effect = effect || 'poof';
 	/* An animated swap runs on the SVG (the FX layer lives there); the canvas
@@ -2177,7 +2202,6 @@ function thejawnFaceSwap(svg, markup, effect, done) {
 		svg.style.transformOrigin = saved.origin;
 		if (overlay && overlay.parentNode) { overlay.parentNode.removeChild(overlay); }
 	};
-	var mid = function () { thejawnFaceInstallMarkup(svg, newSvg); };
 	if (effect === 'door') {
 		var door = document.createElementNS(svg.namespaceURI, 'g');
 		door.setAttribute('transform', 'translate(-210 0)');
@@ -2478,8 +2502,36 @@ function thejawnFaceSwapAndMount(svg, markup, effect, opts) {
 			next.speakUntil = wasSpeakUntil;
 		}
 		thejawnFaceMount(svg, next);
-	});
+	}, opts && opts.onMid);
 	return true;
+}
+
+/* Move the floating Guide with a character transition: play the outgoing
+   half at the old spot, run move() while the face is mid-swap, then play the
+   incoming half at the new one. None (or no effect) just moves; features is a
+   character change stage, so a move uses the poof instead. */
+function thejawnFaceRelocate(svg, effect, move, opts) {
+	var fx = String(effect == null ? '' : effect).toLowerCase();
+	if (!svg || !fx || fx === 'none') { if (typeof move === 'function') { move(); } return false; }
+	if (fx === 'features') { fx = 'poof'; }
+	var moved = false;
+	var moveOnce = function () {
+		if (moved) { return; }
+		moved = true;
+		if (typeof move === 'function') { move(); }
+	};
+	var merged = {};
+	if (opts) {
+		for (var k in opts) {
+			if (Object.prototype.hasOwnProperty.call(opts, k)) { merged[k] = opts[k]; }
+		}
+	}
+	merged.onMid = moveOnce;
+	var markup = svg.outerHTML || '';
+	if (!markup) { moveOnce(); return false; }
+	var started = thejawnFaceSwapAndMount(svg, markup, fx, merged);
+	if (!started) { moveOnce(); }
+	return started;
 }
 
 /* Shuffle's half-day watcher. The slot's rig is fetched once per slot
@@ -2548,8 +2600,9 @@ function thejawnFaceWatchShuffle(svg) {
 	state.shuffleBusy = true;
 	thejawnFaceFetchShuffle(slot).then(function (data) {
 		if (!data || !data.html) { state.shuffleBusy = false; return; }
-		thejawnFaceSwapAndMount(svg, data.html, thejawnFaceTransitionForSlot(slot), { mood: state.mood, daily: true, shuffle: true, shuffleMinutes: state.opts.shuffleMinutes,
-			speaking: state.speaking, speakUntil: state.speakUntil || 0 });
+		var choice = String((state.opts && state.opts.transition) || thejawnFaceTransitionRead(svg) || 'shuffle').toLowerCase();
+		thejawnFaceSwapAndMount(svg, data.html, thejawnFaceTransitionForChoice(choice, slot), { mood: state.mood, daily: true, shuffle: true, shuffleMinutes: state.opts.shuffleMinutes,
+			transition: choice, speaking: state.speaking, speakUntil: state.speakUntil || 0 });
 		thejawnFaceAnnounceCharacter(data);
 	});
 	return true;

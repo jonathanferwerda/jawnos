@@ -414,7 +414,7 @@ function thejawnOverlayAvoid(layout) {
 				+ ' spots=' + spots.length
 				+ ' origin=' + Math.round(ox) + ',' + Math.round(oy));
 			thejawnOverlayLastSkip = '';
-			homeBridge.moveTo(homeLX, homeLY);
+			thejawnOverlayMoveTo(homeBridge, homeLX, homeLY);
 			thejawnOverlayLastMove = nowHome;
 			thejawnOverlayDisplacedFrom = null;
 		}
@@ -444,7 +444,7 @@ function thejawnOverlayAvoid(layout) {
 			+ ' spots=' + spots.length
 			+ ' origin=' + Math.round(ox) + ',' + Math.round(oy));
 		thejawnOverlayLastSkip = '';
-		bridge.moveTo(targetX, targetY);
+		thejawnOverlayMoveTo(bridge, targetX, targetY);
 		thejawnOverlayLastMove = now;
 		/* Remember the spot this escape pushed him from, once. The return
 		   check above sends him to the first ranked spot that clears, which
@@ -618,6 +618,54 @@ window.jawnRecorderSegment = function (base64, mime) {
 
 /* --- the manager's reading ---------------------------------------------- */
 
+/* A character change while the overlay is up does not need a page reload:
+   fetch the new rig from the same render op the desktop companion uses and
+   swap it in with the chosen transition. The transition settings themselves
+   are just body attributes, so changing the dropdown reaches the live overlay
+   on the next reading. */
+var thejawnOverlayStateSeen = null;
+var thejawnOverlaySwapSeq = 0;
+
+function thejawnOverlayApplyTransitionSettings(state) {
+	if (!document.body || !state) { return; }
+	if (state.character_transition) {
+		document.body.setAttribute('data-character-transition', String(state.character_transition));
+	}
+	if (state.relocate_transition !== undefined) {
+		document.body.setAttribute('data-relocate-transition', state.relocate_transition ? '1' : '0');
+	}
+}
+
+function thejawnOverlayAdoptCharacter(choice) {
+	var host = document.getElementById('jawn_companion_overlay');
+	if (!choice || !host || typeof thejawnFaceSwapAndMount !== 'function') { location.reload(); return; }
+	var seq = ++thejawnOverlaySwapSeq;
+	fetch('/manager/wellness?render_character=' + encodeURIComponent(choice), { credentials: 'same-origin', cache: 'no-store' })
+		.then(function (r) { return r.json(); })
+		.then(function (reply) {
+			if (seq !== thejawnOverlaySwapSeq || !reply || !reply.ok || !reply.html) { location.reload(); return; }
+			var svg = host.querySelector('svg');
+			if (!svg) { location.reload(); return; }
+			var transition = String(thejawnOverlayBody('data-character-transition') || 'shuffle').toLowerCase();
+			var count = (window.__jawnosOverlayCharSwaps || 0) + 1;
+			window.__jawnosOverlayCharSwaps = count;
+			var effect = (typeof thejawnFaceTransitionForChoice === 'function')
+				? thejawnFaceTransitionForChoice(transition, count) : 'poof';
+			document.body.setAttribute('data-face-choice', choice);
+			document.body.setAttribute('data-character', choice);
+			thejawnFaceSwapAndMount(svg, reply.html, effect, {
+				mood: thejawnOverlayBody('data-mood') || 'calm',
+				daily: true,
+				motion: thejawnOverlayBody('data-status') || 'active',
+				shuffle: choice === 'shuffle',
+				shuffleMinutes: thejawnOverlayNum(thejawnOverlayBody('data-shuffle-minutes'), 720),
+				transition: transition
+			});
+			thejawnOverlayLog('character swapped to ' + choice + ' with ' + effect);
+		})
+		.catch(function () { location.reload(); });
+}
+
 function thejawnOverlayStateTick() {
 	clearTimeout(thejawnOverlayStateTimer);
 	fetch('/manager/sound/wake/companion?state=1', { credentials: 'same-origin', cache: 'no-store' })
@@ -656,12 +704,39 @@ function thejawnOverlayStateTick() {
 			if (bridge && typeof bridge.status === 'function') {
 				try { bridge.status(String(state.status || 'active')); } catch (e) { /* keep the face */ }
 			}
-			var key = [state.version || '', state.on ? 1 : 0, state.character, state.size, state.status, state.mood].join('|');
-			if (!thejawnOverlayStateKey) { thejawnOverlayStateKey = key; return; }
-			if (key === thejawnOverlayStateKey) { return; }
-			thejawnOverlayLog('state changed; reloading (' + thejawnOverlayStateKey
-				+ ' -> ' + key + ')');
-			/* A coat, a character, a mood, a size or a jawnos version (the canvas
+			thejawnOverlayApplyTransitionSettings(state);
+			var next = {
+				version: state.version || '', on: state.on ? 1 : 0,
+				character: String(state.character || ''), size: state.size || '',
+				status: state.status || '', mood: state.mood || '',
+				character_transition: String(state.character_transition || ''),
+				relocate_transition: state.relocate_transition ? 1 : 0
+			};
+			var seen = thejawnOverlayStateSeen;
+			if (!seen) { thejawnOverlayStateSeen = next; return; }
+			var same = function (keys) {
+				for (var i = 0; i < keys.length; i++) {
+					if (next[keys[i]] !== seen[keys[i]]) { return false; }
+				}
+				return true;
+			};
+			var all = ['version', 'on', 'character', 'size', 'status', 'mood', 'character_transition', 'relocate_transition'];
+			if (same(all)) { return; }
+			var faceOnly = same(['version', 'on', 'size', 'status', 'mood', 'character_transition', 'relocate_transition']);
+			var settingsOnly = same(['version', 'on', 'character', 'size', 'status', 'mood']);
+			thejawnOverlayStateSeen = next;
+			if (faceOnly && next.character !== seen.character) {
+				thejawnOverlayLog('character ' + seen.character + ' -> ' + next.character + '; swapping');
+				thejawnOverlayAdoptCharacter(next.character);
+				return;
+			}
+			if (settingsOnly) {
+				thejawnOverlayLog('transition settings changed');
+				return;
+			}
+			thejawnOverlayLog('state changed; reloading (' + JSON.stringify(seen)
+				+ ' -> ' + JSON.stringify(next) + ')');
+			/* A coat, a mood, a size or a jawnos version (the canvas
 			   renderer and its script list): the smallest correct answer is one
 			   reload of the small transparent page. */
 			location.reload();
@@ -695,6 +770,48 @@ function thejawnOverlayNextOutfit() {
 	thejawnOverlayLog('outfit ' + list[index]);
 }
 if (typeof window !== 'undefined') { window.jawnosOverlayNextOutfit = thejawnOverlayNextOutfit; }
+
+/* Relocation from one spot to another: glide by default, or play the chosen
+   character transition out at the old spot, jump the native window at
+   mid-swap, and play the incoming half at the new one when "Play a
+   transition when he moves" is on. Needs the window's placeAt bridge; an
+   older app without it keeps the glide. */
+function thejawnOverlayMoveEffect() {
+	var choice = String(thejawnOverlayBody('data-character-transition') || 'shuffle').toLowerCase();
+	var count = (window.__jawnosOverlayRelocateSwaps || 0) + 1;
+	window.__jawnosOverlayRelocateSwaps = count;
+	if (typeof thejawnFaceTransitionForChoice === 'function') {
+		return thejawnFaceTransitionForChoice(choice, count);
+	}
+	if (choice === 'none') { return 'none'; }
+	if (typeof THEJAWN_FACE_TRANSITIONS !== 'undefined' && THEJAWN_FACE_TRANSITIONS.length) {
+		if (choice !== 'shuffle' && THEJAWN_FACE_TRANSITIONS.indexOf(choice) >= 0) { return choice; }
+		return THEJAWN_FACE_TRANSITIONS[count % THEJAWN_FACE_TRANSITIONS.length];
+	}
+	return 'none';
+}
+
+function thejawnOverlayMoveTo(bridge, x, y) {
+	if (!bridge || typeof bridge.moveTo !== 'function') { return; }
+	var svg = document.querySelector('#jawn_companion_overlay svg');
+	var on = thejawnOverlayBody('data-relocate-transition') === '1';
+	var effect = on ? thejawnOverlayMoveEffect() : 'none';
+	if (effect === 'none' || !svg || typeof thejawnFaceRelocate !== 'function'
+			|| typeof bridge.placeAt !== 'function') {
+		bridge.moveTo(x, y);
+		return;
+	}
+	var transition = String(thejawnOverlayBody('data-character-transition') || 'shuffle').toLowerCase();
+	thejawnFaceRelocate(svg, effect, function () { bridge.placeAt(x, y); }, {
+		mood: thejawnOverlayBody('data-mood') || 'calm',
+		outfit: svg.getAttribute('data-outfit') || undefined,
+		daily: true,
+		motion: thejawnOverlayBody('data-status') || 'active',
+		shuffle: thejawnOverlayBody('data-face-choice') === 'shuffle',
+		shuffleMinutes: thejawnOverlayNum(thejawnOverlayBody('data-shuffle-minutes'), 720),
+		transition: transition
+	});
+}
 
 function thejawnOverlayMount() {
 	var body = document.body;
@@ -732,13 +849,15 @@ function thejawnOverlayMount() {
 			: (svg.getAttribute('data-default-outfit') || undefined));
 	var shuffle = thejawnOverlayBody('data-face-choice') === 'shuffle';
 	var shuffleMinutes = thejawnOverlayNum(thejawnOverlayBody('data-shuffle-minutes'), 720);
+	var transition = String(thejawnOverlayBody('data-character-transition') || 'shuffle').toLowerCase();
 	thejawnFaceMount(svg, {
 		mood: mood,
 		outfit: outfit,
 		daily: true,
 		motion: status,
 		shuffle: shuffle,
-		shuffleMinutes: shuffleMinutes
+		shuffleMinutes: shuffleMinutes,
+		transition: transition
 	});
 
 	/* The rig's transparent padding, as fractions: the native window clamps

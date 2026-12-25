@@ -212,6 +212,12 @@ subtest 'the client adopts and follows the app host' => sub {
 	my $intel_ep = read_file("$root/templates/apps/intelligence.html.ep");
 	like($intel_ep, qr/\.health_persona_field\[hidden\]\s*\{\s*display:\s*none/, 'a hidden persona row really hides');
 	like($health_ep, qr/id="health_guide_shuffle_row"[^>]*hidden/, 'the shuffle cadence starts hidden for a non-Shuffle character');
+	like($health_ep, qr/id="health_guide_transition"/, 'the Guide pill carries the character-change transition picker');
+	like($health_ep, qr/id="health_guide_relocate_transition"/, 'and the relocation transition checkbox');
+	like($health_js, qr/op: 'guide_character_transition'/, 'the transition picker writes through its Guide op');
+	like($health_js, qr/op: 'guide_character_relocate_transition'/, 'the relocation checkbox writes through its op');
+	like(read_file("$root/lib/JawnOS/Controller/manager_intelligence.pm"), qr/op eq 'guide_character_transition'/, 'the controller owns the transition op');
+	like(read_file("$root/lib/JawnOS/Controller/manager_intelligence.pm"), qr/op eq 'guide_character_relocate_transition'/, 'and the relocation op');
 
 	my $manager_ep = read_file("$root/templates/manager.html.ep");
 	like($manager_ep, qr/class="assistant_speaker"/, 'the Guide header names the speaker');

@@ -101,6 +101,14 @@ like($js, qr{metrics\.insetLeft}, 'the native window reports the padding back fo
 like($js, qr{thejawnOverlayOverPx}, 'overlay spots clamp by the visible figure, not the box');
 
 like(read_file("$root/templates/manager.html.ep"), qr{data-frame-inset}, 'the WebUI companion carries its frame padding');
+like($controller, qr{guide_character_transition}, 'the overlay reading carries the character transition');
+like($controller, qr{guide_character_relocate_transition}, 'the overlay reading carries the relocation switch');
+like($overlay, qr{data-character-transition}, 'the overlay page carries the character transition');
+like($overlay, qr{data-relocate-transition}, 'the overlay page carries the relocation switch');
+like($js, qr{function thejawnOverlayMoveTo}, 'the overlay moves through the relocation helper');
+like($js, qr{bridge\.placeAt}, 'the relocation transition jumps the native window at mid-swap');
+like($js, qr{function thejawnOverlayAdoptCharacter}, 'a character change swaps in with the chosen transition');
+like($js, qr{function thejawnOverlayApplyTransitionSettings}, 'transition settings reach the live overlay without a reload');
 my $companion = read_file("$root/public/js/manager/thejawn_companion.js");
 like($companion, qr{function jawnosCompanionOverlay}, 'the page can hand the face to the overlay');
 like($companion, qr{data-voice-overlay}, 'the page stops drawing its own face in overlay mode');

@@ -584,6 +584,8 @@ sub _health_guide_character_reply {
 		ok => 1, value => $value, id => &subs::_guide_character_resolved($value),
 		style => $style, art_style => &subs::guide_character_style_effective($value, $style),
 		has_semi => &subs::guide_character_has_semi($value), has_realistic => &subs::guide_character_has_realistic($value),
+		transition => &subs::guide_character_transition(),
+		relocate_transition => &subs::guide_character_relocate_transition() ? 1 : 0,
 		html => $html, name => $name, role => $role,
 		self_description => $self, agenda => $agenda
 	);

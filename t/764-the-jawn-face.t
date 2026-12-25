@@ -211,6 +211,10 @@ check(sandbox.THEJAWN_FACE_TRANSITIONS.indexOf('poof') >= 0
 check(sandbox.thejawnFaceTransitionForSlot(0) === sandbox.THEJAWN_FACE_TRANSITIONS[0], 'slot zero picks the first transition');
 check(sandbox.thejawnFaceTransitionForSlot(7) === sandbox.THEJAWN_FACE_TRANSITIONS[0], 'the transition rotation wraps after seven');
 check(sandbox.thejawnFaceTransitionForSlot(-1) === sandbox.THEJAWN_FACE_TRANSITIONS[6], 'a negative slot wraps to the last transition');
+check(sandbox.thejawnFaceTransitionForChoice('none', 2) === 'none', 'None swaps with no theatre');
+check(sandbox.thejawnFaceTransitionForChoice('door', 2) === 'door', 'a named transition plays every time');
+check(sandbox.thejawnFaceTransitionForChoice('shuffle', 8) === sandbox.THEJAWN_FACE_TRANSITIONS[1], 'Shuffle rotates by slot');
+check(typeof sandbox.thejawnFaceRelocate === 'function', 'a relocation transition entry point exists');
 check(sandbox.thejawnFaceShuffleSlot(0) === 0 && sandbox.thejawnFaceShuffleSlot(43199999) === 0
 	&& sandbox.thejawnFaceShuffleSlot(43200000) === 1, 'shuffle slots are twelve hours of epoch time');
 check(sandbox.thejawnFaceShuffleSlot(299999, 5) === 0 && sandbox.thejawnFaceShuffleSlot(300000, 5) === 1,

@@ -49,6 +49,36 @@ is($mins_list->[0]{id}, 5, 'shuffle cadences start at five minutes');
 is($mins_list->[-1]{id}, 1440, 'and run to twenty-four hours');
 ok((grep { $_->{id} == 720 } @{$mins_list}), 'twelve hours is among them');
 ok((grep { $_ eq subs::guide_character_shuffle_id(5) } map { $_->{id} } @{$list}), 'a five-minute shuffle resolves into the cast');
+
+# --- the character-change transition and relocation switch ------------------
+is(subs::guide_character_transition_normalize('bogus'), 'shuffle', 'an unknown transition falls back to shuffle');
+is(subs::guide_character_transition_normalize(' None '), 'none', 'None is a transition choice');
+is(subs::guide_character_transition_normalize('door'), 'door', 'a named transition is accepted');
+my $transitions = subs::guide_character_transitions_list();
+is_deeply([ map { $_->{id} } @{$transitions} ],
+	[ qw(shuffle none poof door shrink features twirl bubbles transporter) ],
+	'the transition picker offers Shuffle, None and the seven effects');
+is(subs::guide_character_transition(), 'shuffle', 'outside the manager the transition defaults to shuffle');
+is(subs::guide_character_transition_for_slot(0), 'poof', 'slot zero rotates to the first effect');
+is(subs::guide_character_transition_for_slot(7), 'poof', 'the rotation wraps after seven effects');
+is(subs::guide_character_transition_effect(3, 'shuffle'), 'features', 'Shuffle resolves by slot');
+is(subs::guide_character_transition_effect(3, 'none'), 'none', 'None means no theatre');
+is(subs::guide_character_transition_effect(3, 'twirl'), 'twirl', 'a named effect plays every time');
+is(subs::guide_character_relocate_transition_normalize('on'), 1, 'the relocation switch accepts on');
+is(subs::guide_character_relocate_transition_normalize('off'), 0, 'and off');
+is(subs::guide_character_relocate_transition(), 0, 'outside the manager the relocation switch defaults to off');
+{
+	local *subs::setting_grabber = sub {
+		my ($opts) = @_;
+		my $setting = $opts->{'setting'} || '';
+		return 'door' if $setting eq 'guide_character_transition' && ($opts->{'device'} || '') eq 'all';
+		return 'on' if $setting eq 'guide_character_relocate_transition' && ($opts->{'device'} || '') eq 'all';
+		return undef;
+	};
+	is(subs::guide_character_transition(), 'door', 'the house transition row is read');
+	is(subs::guide_character_relocate_transition(), 1, 'the house relocation switch is read');
+}
+
 my $shuffle_data = subs::guide_character_data('shuffle');
 is($shuffle_id eq 'jawn' ? undef : ($shuffle_data || {})->{id}, $shuffle_id eq 'jawn' ? undef : $shuffle_id,
 	'Shuffle loads this slot\'s art (or Jawn\'s own rig)');
@@ -727,6 +757,10 @@ sandbox.thejawnFaceDayIndex = function () { return 0; };
 check(sandbox.thejawnFaceAccessoriesFor(jawnSvg, 'hoodie').length === 1, 'Jawn wears a daily accessory');
 check(sandbox.thejawnFaceAccessoriesFor(jawnSvg, 'suit').join(',') === 'tie', 'the suit keeps its tie');
 check(sandbox.THEJAWN_OUTFITS.indexOf('hoodie') >= 0, 'the wardrobe carries the new hoodie');
+check(sandbox.thejawnFaceTransitionForChoice('none', 3) === 'none', 'None swaps a face with no theatre');
+check(sandbox.thejawnFaceTransitionForChoice('door', 3) === 'door', 'a named transition plays every time');
+check(sandbox.thejawnFaceTransitionForChoice('shuffle', 8) === sandbox.THEJAWN_FACE_TRANSITIONS[1], 'Shuffle rotates by slot');
+check(typeof sandbox.thejawnFaceRelocate === 'function', 'a relocation transition entry point exists');
 if (bad.length) { console.log(bad.join('\n')); process.exit(1); }
 console.log('ok');
 JS

@@ -694,6 +694,8 @@ sub companion_overlay_reading {
 	my $data = eval { &subs::guide_character_data($character) };
 	my $frame_inset = eval { &subs::guide_character_frame_inset($character) };
 	my $shuffle_minutes = eval { &subs::guide_character_shuffle_minutes() } || 720;
+	my $character_transition = eval { &subs::guide_character_transition() } || 'shuffle';
+	my $relocate_transition = eval { &subs::guide_character_relocate_transition() } ? 1 : 0;
 
 	# The same six size boxes the page companion draws; the phone's are one
 	# step down from the desktop's. `Voice.pm` owns both tables, so the
@@ -716,6 +718,8 @@ sub companion_overlay_reading {
 		data => $data,
 		frame_inset => $frame_inset,
 		shuffle_minutes => $shuffle_minutes,
+		character_transition => $character_transition,
+		relocate_transition => $relocate_transition,
 		sizes => $sizes,
 		surface => eval { JawnOS::Domain::Voice::voice_surface() } || 'desktop',
 		greetings => eval { JawnOS::Domain::Voice::voice_companion_greetings() } || {},

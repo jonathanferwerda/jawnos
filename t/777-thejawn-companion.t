@@ -187,6 +187,10 @@ like($companion, qr/\[role="treeitem"\]/, 'tree items are clickable too');
 like($companion, qr/thejawnCompanionChaseSample\(e\)/, 'pointer movement feeds the chase meter');
 like($companion, qr/thejawnCompanionHideState === 'peek'/, 'a hover on the peek sends him back into hiding');
 like($companion, qr/thejawn_companion_returning/, 'the way home wears its own slow transition');
+like($companion, qr/^function thejawnCompanionRelocate\s*\(/m, 'automatic moves go through one relocation helper');
+like($companion, qr/data-relocate-transition/, 'the companion reads the relocation transition switch');
+like($companion, qr/thejawnFaceRelocate/, 'the relocation helper plays the chosen transition');
+like($companion, qr/^function thejawnCompanionGlideTo\s*\(/m, 'the glide remains the default motion');
 like($companion, qr/if \(thejawnCompanionHideState\) \{ return false; \}/,
 	'the avoidance poll leaves a hidden companion off the glass');
 like($companion, qr/^function thejawnCompanionSetFaceAct\s*\(/m, 'the companion can force an act');

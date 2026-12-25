@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-25
 
+- v0.1.7307 - guide transitions: pick character-change transition and relocate transition
 - v0.1.7306 - engine: jawn-web A3 text-decoration color and styles
 - v0.1.7305 - engine: jawn-web A3 vertical-align length and percentage offsets
 - v0.1.7304 - Claims Graph: To do, Ongoing and Completed columns per roadmap lane

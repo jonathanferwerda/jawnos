@@ -224,6 +224,88 @@ sub guide_character_shuffle_minutes_list {
 	} } @GUIDE_SHUFFLE_MINUTES ];
 }
 
+# The theatre a character change plays (persona_face.js owns the effects).
+# Shuffle rotates them by slot; None swaps straight away; any other name is
+# that one effect every time. The relocation checkbox below reuses the same
+# choice for a move across the glass.
+my @GUIDE_CHARACTER_TRANSITIONS = qw(poof door shrink features twirl bubbles transporter);
+my %GUIDE_CHARACTER_TRANSITION_NAME = (
+	shuffle => 'Shuffle',
+	none => 'None',
+	poof => 'Poof',
+	door => 'Door',
+	shrink => 'Shrink',
+	features => 'Features',
+	twirl => 'Twirl',
+	bubbles => 'Bubbles',
+	transporter => 'Transporter',
+);
+
+sub guide_character_transition_normalize {
+	my ($value) = @_;
+	$value = '' unless defined $value && !ref $value;
+	$value =~ s/^\s+|\s+$//g;
+	$value = lc $value;
+	return $value if $GUIDE_CHARACTER_TRANSITION_NAME{$value};
+	return 'shuffle';
+}
+
+sub guide_character_transitions_list {
+	return [
+		{ id => 'shuffle', name => $GUIDE_CHARACTER_TRANSITION_NAME{shuffle} },
+		{ id => 'none', name => $GUIDE_CHARACTER_TRANSITION_NAME{none} },
+		map { { id => $_, name => $GUIDE_CHARACTER_TRANSITION_NAME{$_} } } @GUIDE_CHARACTER_TRANSITIONS,
+	];
+}
+
+# House-wide, like the character choice: the stored transition, or Shuffle
+# when no row exists yet (the original rotation).
+sub guide_character_transition {
+	my ($value) = @_;
+	if (!defined $value) {
+		$value = eval { &subs::guide_character_setting('guide_character_transition') };
+	}
+	return guide_character_transition_normalize($value);
+}
+
+# Which effect Shuffle plays in this slot: the same deterministic rotation
+# persona_face.js used before the picker existed, now shared by every surface.
+sub guide_character_transition_for_slot {
+	my ($slot) = @_;
+	$slot = 0 + ($slot || 0);
+	my $i = int($slot) % scalar @GUIDE_CHARACTER_TRANSITIONS;
+	$i += scalar @GUIDE_CHARACTER_TRANSITIONS if $i < 0;
+	return $GUIDE_CHARACTER_TRANSITIONS[$i];
+}
+
+# Resolve the stored transition for a slot or a manual swap count: Shuffle
+# rotates, None means no theatre, a named effect is itself.
+sub guide_character_transition_effect {
+	my ($slot, $choice) = @_;
+	$choice = guide_character_transition() unless defined $choice && length $choice;
+	$choice = guide_character_transition_normalize($choice);
+	return guide_character_transition_for_slot($slot) if $choice eq 'shuffle';
+	return 'none' if $choice eq 'none';
+	return $choice;
+}
+
+sub guide_character_relocate_transition_normalize {
+	my ($value) = @_;
+	return 0 unless defined $value && !ref $value;
+	$value = lc $value;
+	return ($value eq '1' || $value eq 'on' || $value eq 'true' || $value eq 'yes') ? 1 : 0;
+}
+
+# The floating Guide's move transition: glide (0, the original motion) or
+# play the chosen transition out at the old spot and in at the new one (1).
+sub guide_character_relocate_transition {
+	my ($value) = @_;
+	if (!defined $value) {
+		$value = eval { &subs::guide_character_setting('guide_character_relocate_transition') };
+	}
+	return guide_character_relocate_transition_normalize($value);
+}
+
 # One Guide character setting, house-wide first and this machine's row as
 # the fallback. The picker writes house-wide now, but a machine that chose
 # Shuffle or a cadence before that split kept the choice on its own row; without

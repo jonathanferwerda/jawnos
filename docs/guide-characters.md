@@ -825,6 +825,30 @@ bubbles) and `transporter` (a shimmer column dematerialises the old
 form and materialises the new). Reduced motion swaps instantly.
 Every surface in the same slot performs the same effect.
 
+The choice is the house-wide `health/guide_character_transition` setting,
+shown as **Intelligence → Guide → Character change transition** in
+`templates/apps/intelligence/guide.html.ep`, written through
+`lib/JawnOS/Controller/manager_intelligence.pm` and returned by
+`lib/JawnOS/Controller/manager_health_app.pm`. The companion element in
+`templates/manager.html.ep` and the phone overlay page carry the same
+data for `thejawn_companion.js` and `companion_overlay.js`: Shuffle
+(the original rotation), None (swap at once), or one of the seven effects
+every time. `persona_face.js` resolves it through
+`thejawnFaceTransitionForChoice`, and the `data-character-transition`
+attribute that the templates carry keeps the Guide faces, the desktop
+companion and the phone overlay on the same choice.
+
+**Play a transition when he moves**
+(`health/guide_character_relocate_transition`, off by default) changes
+automatic relocation of the floating Guide. Off keeps the glide (the CSS
+left/top transition in the WebUI companion and the native move animation
+on the phone). On plays the chosen transition out at the old spot, places
+him at the new spot at mid-swap, and plays the incoming half there —
+`thejawnFaceRelocate` for the WebUI companion and the overlay page,
+`placeAt` on the Android bridge for the jump. Shuffle rotates the effects
+for moves too; None makes a move instant. Dragging is always the person's
+own motion and never plays a transition.
+
 ## Their tools
 
 Each role is backed by a read-only Guide tool. They compose the house's own
