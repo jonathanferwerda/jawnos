@@ -5,6 +5,10 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-25
 
+- v0.1.7358 - docs: A4.9.4 per-thread heap budget wording
+- engine: A4.9.4 per-thread heap budget and pin the prototype lock test (jobs 00000264-00000268)
+- tests: pin jawnjs prototype read through the per-object Mutex (A4.9.0)
+- engine: jawn-web A4.9.0-A4.9.3 shared-heap jawnjs, jawnos.spawn and host boundary (jobs 00000264-00000267)
 - v0.1.7357 - job board: read actions on MCP jawnos_jobs and Coding job verb, claim-board skill
 - v0.1.7356 - agents: agent teams slice 4 - IDE Teams pill and panel beside the claim board (job 00000035)
 - v0.1.7355 - subagents: allow bounded nested subagents (depth cap and shared tree budget)

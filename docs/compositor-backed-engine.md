@@ -2881,8 +2881,9 @@ loop with its measurements recorded. A4.9 is not an A4 v1 exit gate.
   `SharedRuntime::request_gc` is a safepoint request: the running turn
   observes it on its next interpreter tick (`safepoint_hits`) and the
   stop-the-world mark/sweep runs at the turn boundary while other threads sit
-  at the runtime gate. `ThreadContext::set_budget` gives a thread its own
-  step/wall-clock budgets; `terminate` sets a cooperative interrupt checked on
+  at the runtime gate. `ThreadContext::set_budget` and `set_heap_budget`
+  give a thread its own step, wall-clock and live heap-object budgets;
+  `terminate` sets a cooperative interrupt checked on
   every tick, stopping a runaway thread without deadlocking another thread on
   the gate. A worker panic is caught and reported in
   `SharedRuntime::panic_reports()`; `spawn_contained_worker` catches and records
