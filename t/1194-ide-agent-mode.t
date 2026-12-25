@@ -98,6 +98,8 @@ like($ide, qr/ideClaimsBoot/, 'the template boots the claims poll in claims mode
 like($ide, qr/claim_whiteboard/, 'the claims pane styles the whiteboard');
 like($ide, qr/\.wb_col/, 'the whiteboard columns are styled');
 like($ide, qr/\.claim_graph_lane/, 'the Graph panel lanes are styled');
+like($ide, qr/\.claim_graph_cols/, 'the Graph panel status columns are styled');
+like($ide, qr/\.claim_graph_col_ongoing/, 'the Ongoing column carries the accent edge');
 like($ide, qr/\.claim_graph_node\[data-job-detail\]/, 'a Graph card shows it opens the detail');
 like($ide, qr/ide_claim_pills/, 'the claims pane styles the pill row');
 like($ide, qr/\.claim_audit_row/, 'the audit rows are styled');

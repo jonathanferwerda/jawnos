@@ -169,7 +169,7 @@
 	</div>
 
 	<div class="claim_panel" data-claim-panel="graph" role="tabpanel">
-		<%# Kanban graph: one lane per roadmap root, its jobs as columns and each job's subjobs nested below it. Cards keep data-job-detail so a click opens the same detail drawer as the Roadmap panel. %>
+		<%# Kanban graph: one lane per roadmap root, its jobs in To do / Ongoing / Completed columns and each job's subjobs nested below it. Cards keep data-job-detail so a click opens the same detail drawer as the Roadmap panel. %>
 		<% my %graph_by = map { ($_->{'id'} => $_) } grep { ref $_ eq 'HASH' && length($_->{'id'} // '') } @{$jobs};
 		my %graph_kids;
 		foreach my $j ( values %graph_by ) {
@@ -178,7 +178,7 @@
 			push @{ $graph_kids{$pid} }, $j;
 		}
 		foreach my $pid ( keys %graph_kids ) {
-			$graph_kids{$pid} = [ sort { ($a->{'order'} // 999999) <=> ($b->{'order'} // 999999) || ($a->{'id'} <=> $b->{'id'}) } @{ $graph_kids{$pid} } ];
+			$graph_kids{$pid} = [ sort { (defined($a->{'order'}) ? $a->{'order'} : 999999) <=> (defined($b->{'order'}) ? $b->{'order'} : 999999) || ($a->{'id'} <=> $b->{'id'}) } @{ $graph_kids{$pid} } ];
 		}
 		my $graph_has_label = sub {
 			my ($j, $want) = @_;
@@ -228,11 +228,25 @@
 					<div class="claim_paths"><% foreach my $l (@{ $root->{'labels'} }) { %><span class="claim_path"><%= $l %></span><% } %></div>
 					<% } %>
 				</div>
-				<% if (@lane_kids) { %>
-				<div class="claim_graph_jobs">
-					<% foreach my $job (@lane_kids) { %><%= include 'apps/intelligence/claim_graph_node', node => $job, children => \%graph_kids, seen => { $root->{'id'} => 1 }, depth => 0 %><% } %>
+				<% my @k_todo    = grep { ($_->{'status'} // 'open') eq 'open' } @lane_kids;
+				my @k_done    = grep { ($_->{'status'} // '') eq 'done' } @lane_kids;
+				my @k_ongoing = grep { my $st = $_->{'status'} // 'open'; $st ne 'open' && $st ne 'done' } @lane_kids;
+				my @k_cols = (
+					{ key => 'todo',    label => &subs::ui('To do'),     jobs => \@k_todo },
+					{ key => 'ongoing', label => &subs::ui('Ongoing'),   jobs => \@k_ongoing },
+					{ key => 'done',    label => &subs::ui('Completed'), jobs => \@k_done },
+				); %>
+				<div class="claim_graph_cols">
+					<% foreach my $col (@k_cols) { %>
+					<div class="claim_graph_col claim_graph_col_<%= $col->{'key'} %>" data-graph-col="<%= $col->{'key'} %>">
+						<div class="claim_graph_col_head"><span><%= $col->{'label'} %></span><span class="wb_count"><%= scalar @{ $col->{'jobs'} } %></span></div>
+						<% if (!@{ $col->{'jobs'} }) { %>
+						<div class="wb_empty"><%= &subs::ui('Nothing here') %></div>
+						<% } %>
+						<% foreach my $job (@{ $col->{'jobs'} }) { %><%= include 'apps/intelligence/claim_graph_node', node => $job, children => \%graph_kids, seen => { $root->{'id'} => 1 }, depth => 0 %><% } %>
+					</div>
+					<% } %>
 				</div>
-				<% } %>
 			</div>
 			<% } %>
 		</div>

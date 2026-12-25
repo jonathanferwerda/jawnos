@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-25
 
+- v0.1.7304 - Claims Graph: To do, Ongoing and Completed columns per roadmap lane
 - v0.1.7303 - qa: fix engine build test cargo group label so the release gate goes green
 - v0.1.7302 - engine: jawn-web A3 replaced element attribute ratio and alt-text fitting
 - v0.1.7301 - IDE: remote machine picker on every pill and add-icon New button

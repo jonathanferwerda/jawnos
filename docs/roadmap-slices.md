@@ -112,7 +112,9 @@ kanban lanes:
   board payload); roots labelled `roadmap` come first, then roots that have
   children, then open before done;
 - inside a lane the root card carries a done/total count over its whole subtree,
-  and its child jobs sit as columns across the lane in `order` then id;
+  and its child jobs sit in three status columns — **To do** (`open`),
+  **Ongoing** (claimed, planning, building or testing) and **Completed**
+  (`done`) — each column in `order` then id with its own count;
 - each job card nests its children (and their children) below it through the
   self-recursive `claim_graph_node` partial, bounded at depth 6 with a seen-set
   cycle guard.
