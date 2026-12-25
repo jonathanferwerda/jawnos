@@ -184,6 +184,9 @@ sub agent_team_add_member {
 			$m->{'status'} = $a{'status'} if defined $a{'status'} && $STATUSES{$a{'status'}};
 			$m->{'thread'} = $a{'thread'} if exists $a{'thread'};
 			$m->{'host'}   = $a{'host'} if exists $a{'host'};
+			for my $k (qw(character model model_reason model_source work_profile)) {
+				$m->{$k} = $a{$k} if exists $a{$k};
+			}
 			$m->{'last_seen'} = $now;
 		} else {
 			$roster->{'members'}{$agent} = {
@@ -192,6 +195,9 @@ sub agent_team_add_member {
 				thread => $a{'thread'} // undef, host => $a{'host'} // undef,
 				last_seen => $now,
 			};
+			for my $k (qw(character model model_reason model_source work_profile)) {
+				$roster->{'members'}{$agent}{$k} = $a{$k} if exists $a{$k}; 
+			}
 		}
 		agent_team_save($common, $roster);
 		return ($roster, '');

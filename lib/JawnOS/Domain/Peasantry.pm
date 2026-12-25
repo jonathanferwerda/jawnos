@@ -20,6 +20,7 @@ use warnings;
 
 use Digest::SHA qw(sha1_hex);
 use File::Path qw(make_path);
+use JSON::PP ();
 
 my $PEASANTS_DIR = 'peasants';
 my $MAX_LEASE    = 1800;
@@ -137,6 +138,8 @@ sub agent_peasant_register {
 		$rec->{'model_reason'} = $a{'model_reason'} if defined $a{'model_reason'};
 		$rec->{'caps'}         = _peasant_caps($a{'capabilities'}) if defined $a{'capabilities'};
 		$rec->{'note'}         = $a{'note'}         if defined $a{'note'};
+		agent_peasant_apply_model($rec, model => $a{'model'}, role => 'coding_assistant')
+			if (defined $a{'character'} && length $a{'character'}) || (defined $a{'model'} && length $a{'model'});
 		$rec->{'parked_at'}   = $now;
 		$rec->{'lease_ttl'}   = $ttl;
 		$rec->{'lease_until'} = $now + $ttl;
@@ -256,10 +259,16 @@ sub agent_peasant_take {
 
 	my $thread = defined $a{'thread'} ? $a{'thread'} : $rec->{'thread'};
 	my $host   = defined $a{'host'}   ? $a{'host'}   : $rec->{'host'};
+	agent_peasant_apply_model($rec, role => 'coding_assistant')
+		if (defined $rec->{'character'} && length $rec->{'character'})
+			&& !(defined $rec->{'model'} && length $rec->{'model'});
 	my ($roster, $add_err) = agent_team_add_member($common, $team, $agent,
 		role => $a{'role'} // 'worker',
 		status => (defined $a{'status'} && length $a{'status'}) ? $a{'status'} : 'ready',
-		thread => $thread, host => $host);
+		thread => $thread, host => $host,
+		character => $rec->{'character'}, model => $rec->{'model'},
+		model_reason => $rec->{'model_reason'}, model_source => $rec->{'model_source'},
+		work_profile => $rec->{'work_profile'});
 	if ($add_err) {
 		$restore->();
 		return (undef, $add_err);
@@ -315,9 +324,19 @@ sub agent_peasant_take {
 		$r->{'joined_at'} = $now;
 		$r->{'last_seen'} = $now;
 		delete @{$r}{qw(reserved_at reserved_by reserved_until)};
+		agent_peasant_apply_model($r, role => 'coding_assistant')
+			if (defined $r->{'character'} && length $r->{'character'})
+				&& !(defined $r->{'model'} && length $r->{'model'});
 		agent_peasant_write($common, $r);
 		return ($r, '');
 	});
+	if ($busy && ref $busy eq 'HASH') {
+		agent_team_add_member($common, $team, $agent,
+			role => $a{'role'} // 'worker', thread => $thread, host => $host,
+			character => $busy->{'character'}, model => $busy->{'model'},
+			model_reason => $busy->{'model_reason'}, model_source => $busy->{'model_source'},
+			work_profile => $busy->{'work_profile'});
+	}
 
 	return ({
 		peasant => ($busy || $rec),
@@ -361,6 +380,8 @@ sub agent_peasant_return {
 		$r->{'host'}         = $a{'host'} if defined $a{'host'};
 		$r->{'character'}    = $a{'character'} if defined $a{'character'};
 		$r->{'model'}        = $a{'model'} if defined $a{'model'};
+		agent_peasant_apply_model($r, model => $a{'model'}, role => 'coding_assistant')
+			if (defined $r->{'character'} && length $r->{'character'}) || (defined $a{'model'} && length $a{'model'});
 		$r->{'parked_at'}    = $now;
 		$r->{'lease_ttl'}    = $ttl;
 		$r->{'lease_until'}  = $now + $ttl;
@@ -520,6 +541,234 @@ sub agent_peasant_reap_expired {
 		}
 		return (\@expired, '');
 	});
+}
+
+# Park (if needed) and wait in the peasantry for conscription or an assign.
+# One pass checks the pool record, the team roster and its assignments; the
+# loop sleeps between passes (no busy-poll) and never outlives the 30-minute
+# park ceiling. At the cap the record is off lease and removed.
+sub agent_peasant_await {
+	my ($common, $agent, %a) = @_;
+	return (undef, 'agent required') unless agent_peasant_valid_agent($agent);
+	my $wait = (defined $a{'wait'} && !ref $a{'wait'} && "$a{'wait'}" =~ /^\d+$/) ? int($a{'wait'}) : 300;
+	$wait = $MAX_LEASE if $wait > $MAX_LEASE;
+	$wait = 0 if $wait < 0;
+	my $rec = agent_peasant_load($common, $agent);
+	if (!$rec) {
+		my ($r, $err) = agent_peasant_register($common, agent => $agent, %a);
+		return (undef, $err) if $err;
+		$rec = $r;
+	}
+	my $now0 = _peasant_now();
+	my $parked = int($rec->{'parked_at'} || $now0);
+	my $cap = $parked + $MAX_LEASE;
+	my $deadline = $now0 + $wait;
+	$deadline = $cap if $cap < $deadline;
+	my $found;
+	while (1) {
+		my $r = agent_peasant_load($common, $agent);
+		if (!$r) {
+			$found = { peasant => { agent => $agent, status => 'off_lease' }, off_lease => 1, reason => 'lease_expired', expired_at => _peasant_now() };
+			last;
+		}
+		my $status = $r->{'status'} // 'idle';
+		my $team_id = $r->{'team_id'} // '';
+		$team_id = agent_peasant_team_for($common, $agent) unless length $team_id;
+		if ($status ne 'idle' && length $team_id) {
+			my $roster = agent_team_read_json(agent_team_teams_dir($common) . "/$team_id.json");
+			my @assigns;
+			my $as = (ref $roster eq 'HASH' && ref $roster->{'assignments'} eq 'HASH') ? $roster->{'assignments'} : {};
+			for my $corr (sort keys %$as) {
+				my $a2 = $as->{$corr};
+				next unless ref $a2 eq 'HASH';
+				next if defined $a2->{'worker'} && length $a2->{'worker'} && $a2->{'worker'} ne $agent;
+				push @assigns, $a2;
+			}
+			$found = { peasant => $r, team => $roster, team_id => $team_id, status => $status, assignments => \@assigns, conscripted => 1 };
+			last;
+		}
+		if (length $team_id) {
+			my $roster = agent_team_read_json(agent_team_teams_dir($common) . "/$team_id.json");
+			my @assigns;
+			my $as = (ref $roster eq 'HASH' && ref $roster->{'assignments'} eq 'HASH') ? $roster->{'assignments'} : {};
+			for my $corr (sort keys %$as) {
+				my $a2 = $as->{$corr};
+				next unless ref $a2 eq 'HASH';
+				next if defined $a2->{'worker'} && length $a2->{'worker'} && $a2->{'worker'} ne $agent;
+				push @assigns, $a2;
+			}
+			my $member = (ref $roster eq 'HASH' && ref $roster->{'members'} eq 'HASH') ? $roster->{'members'}{$agent} : undef;
+			if (@assigns || ($member && ref $member eq 'HASH')) {
+				$found = { peasant => $r, team => $roster, team_id => $team_id, status => $status, assignments => \@assigns, conscripted => 1 };
+				last;
+			}
+		}
+		my $t = _peasant_now();
+		if ($t >= $cap || ($r->{'lease_until'} && int($r->{'lease_until'}) <= $t)) {
+			unlink agent_peasant_path($common, $agent);
+			$found = { peasant => { %$r, status => 'off_lease' }, off_lease => 1, reason => 'lease_expired', expired_at => $t };
+			last;
+		}
+		last if $t >= $deadline;
+		sleep 1;
+	}
+	if (!$found) {
+		my $r = agent_peasant_load($common, $agent) || { agent => $agent };
+		$found = { peasant => $r, pending => 1, team_id => '' };
+	}
+	$found->{'waited'} = int(_peasant_now() - $now0) if ref $found eq 'HASH';
+	return ($found, '');
+}
+
+# House override map for character_models (JSON object or character=model lines).
+sub agent_peasant_character_models {
+	my $raw = eval { &subs::setting_grabber({ app => 'mail', setting => 'character_models' }) };
+	return {} unless defined $raw && !ref $raw && length $raw;
+	my %out;
+	my $decoded = eval { JSON::PP->new->utf8->decode($raw) };
+	if (ref $decoded eq 'HASH') {
+		for my $k (keys %$decoded) {
+			next unless defined $k && !ref $k && defined $decoded->{$k} && !ref $decoded->{$k} && length $decoded->{$k};
+			$out{$k} = "$decoded->{$k}";
+		}
+		return \%out;
+	}
+	for my $line (split /\r?\n/, $raw) {
+		$line =~ s/^\s+|\s+$//g;
+		next unless length $line && $line !~ /^#/;
+		my ($c, $m) = $line =~ /^([^=:]+?)\s*[=:]\s*(.+)$/;
+		next unless defined $c && defined $m && length $m;
+		$c =~ s/^\s+|\s+$//g;
+		$out{$c} = $m if length $c;
+	}
+	return \%out;
+}
+
+# Score reachable catalogue models against a character's work profile, place
+# the winner via crew::resolve_model and fall back to crew::choose_model. A
+# character_models override is tried first; when it is unreachable the answer
+# names that reason and still falls back to a scored model.
+sub agent_peasant_resolve_model {
+	my ($character, %a) = @_;
+	$character = '' unless defined $character && !ref $character;
+	my $role = (defined $a{'role'} && !ref $a{'role'} && length $a{'role'}) ? "$a{'role'}" : 'coding_assistant';
+	my $profile = ref $a{'profile'} eq 'HASH' ? $a{'profile'} : undef;
+	$profile = eval { &subs::guide_character_work_profile($character) }
+		if !$profile && length $character;
+	$profile = { reasoning => 3, speed => 3, tools => 3, context => 3, vision => 2, cost => 2 }
+		unless ref $profile eq 'HASH' && keys %$profile;
+	eval { require './perl/crew.pl' } unless defined &crew::resolve_model || defined &crew::choose_model;
+	my $try_place = sub {
+		my ($m) = @_;
+		return ('', '') unless defined $m && length $m;
+		my @res = eval { defined &crew::resolve_model ? &crew::resolve_model($m) : () };
+		my $err = $@ ? "$@" : '';
+		my ($model, $why) = @res ? @res : ('', '');
+		$why = $err if length $err && !(defined $why && length $why);
+		return (defined $model ? $model : '', (defined $why && length $why) ? $why : 'unreachable');
+	};
+	my $override_reason = '';
+	my $overrides = agent_peasant_character_models();
+	if (length $character && ref $overrides eq 'HASH' && defined $overrides->{$character} && length $overrides->{$character}) {
+		my $want = $overrides->{$character};
+		my ($res, $why) = $try_place->($want);
+		return { model => $res, requested => $want, source => 'override', reason => $why, character => $character, profile => $profile } if length $res;
+		$override_reason = "character override $want is unreachable: $why";
+	}
+	my $want_model = (defined $a{'requested'} && !ref $a{'requested'} && length $a{'requested'}) ? "$a{'requested'}" : '';
+	if (length $want_model) {
+		my ($res, $why) = $try_place->($want_model);
+		return { model => $res, requested => $want_model, source => 'requested', reason => $why, character => $character, profile => $profile } if length $res;
+		$override_reason = ($override_reason ? "$override_reason; " : '') . "requested model $want_model is unreachable: $why";
+	}
+	my $cats = eval { &subs::ai_model_catalogue('chat') } || [];
+	my @cands;
+	for my $g (@{ ref $cats eq 'ARRAY' ? $cats : [] }) {
+		next unless ref $g eq 'HASH';
+		for my $m (@{ $g->{'models'} || [] }) {
+			next unless ref $m eq 'HASH' && defined $m->{'value'} && !ref $m->{'value'} && length $m->{'value'};
+			push @cands, { %$m, provider => ($g->{'id'} // '') };
+		}
+	}
+	my $ctx = eval { defined &crew::choice_context ? &crew::choice_context() : undef };
+	my @scored;
+	for my $m (@cands) {
+		my $val = $m->{'value'};
+		my $name = lc(($m->{'name'} // '') . ' ' . $val);
+		my @caps = @{ (ref $m->{'caps'} eq 'ARRAY') ? $m->{'caps'} : [] };
+		my $score = 0;
+		my $vision = $profile->{'vision'} // 2;
+		if (grep { $_ eq 'vision' } @caps) { $score += $vision >= 3 ? 3 : 1; }
+		else { $score -= 3 if $vision >= 4; }
+		my $thinks = 0;
+		if (defined &subs::ai_model_thinks) { my $r = eval { &subs::ai_model_thinks($val) }; $thinks = $r ? 1 : 0; }
+		$score += (($profile->{'reasoning'} // 3) >= 4) ? 2 : 1 if $thinks;
+		$score -= 2 if ($profile->{'reasoning'} // 3) <= 2 && $name =~ /(?:reason|think|opus|max|pro)\b/;
+		if (defined &subs::ai_qualify_cached) {
+			my $q = eval { &subs::ai_qualify_cached($role, $val) } || eval { &subs::ai_qualify_cached('coding_assistant', $val) };
+			if (ref $q eq 'HASH' && defined $q->{'score'}) {
+				$score += $q->{'score'} * 1.5;
+				$score -= 3 if $q->{'score'} <= 2;
+			}
+		}
+		my $paid = $m->{'paid'} ? 1 : 0;
+		my $trial = $m->{'trial'} ? 1 : 0;
+		my $cost = $profile->{'cost'} // 2;
+		$score -= ($cost >= 4 ? 3 : $cost >= 3 ? 1 : 0) if $paid && !$trial;
+		$score += 1 if !$paid || $trial;
+		my $bucket = lc($m->{'bucket'} // '');
+		$score -= 2 if $bucket =~ /premium|expensive|high/ && $cost >= 3;
+		my $speed = $profile->{'speed'} // 3;
+		$score += 2 if $speed >= 4 && $name =~ /(?:flash|mini|haiku|small|instant|fast|quick|nano|lite)\b/;
+		$score -= 2 if $speed <= 2 && $name =~ /(?:flash|mini|haiku|nano|lite)\b/;
+		my $tools = $profile->{'tools'} // 3;
+		$score += 1 if $tools >= 4 && $name =~ /(?:instruct|tool|agent|coder|code|reason|pro|plus|large)\b/;
+		if ($ctx && defined &crew::model_viable) {
+			my ($viable) = eval { &crew::model_viable($val, $ctx) };
+			$score += 1 if $viable;
+		}
+		push @scored, [ $score, $m ];
+	}
+	@scored = sort { $b->[0] <=> $a->[0] || ($a->[1]{'value'} cmp $b->[1]{'value'}) } @scored;
+	my $tried = 0;
+	my $tried_reason = '';
+	for my $s (@scored) {
+		last if $tried >= 8;
+		my $val = $s->[1]{'value'};
+		my ($res, $why) = $try_place->($val);
+		$tried++;
+		if (length $res) {
+			my $reason = $override_reason ? "$override_reason; fell back to $why" : $why;
+			return { model => $res, requested => $val, source => 'profile', reason => $reason, character => $character, profile => $profile, score => $s->[0] };
+		}
+		$tried_reason = "$val: $why" unless length $tried_reason;
+	}
+	my @role_pick = eval { defined &crew::choose_model ? &crew::choose_model($role) : () };
+	if (@role_pick && defined $role_pick[0] && length $role_pick[0]) {
+		my $reason = ($override_reason ? "$override_reason; " : '')
+			. 'role placement: ' . (defined $role_pick[1] && length $role_pick[1] ? $role_pick[1] : 'chosen');
+		return { model => $role_pick[0], requested => '', source => 'role', reason => $reason, character => $character, profile => $profile };
+	}
+	my $reason = $override_reason || $tried_reason || 'no reachable model for the profile';
+	return { model => '', requested => '', source => 'none', reason => $reason, character => $character, profile => $profile };
+}
+
+# Fill a pool/member record with the character's work profile and resolved model.
+sub agent_peasant_apply_model {
+	my ($rec, %a) = @_;
+	return $rec unless ref $rec eq 'HASH';
+	my $char = defined $rec->{'character'} && !ref $rec->{'character'} ? "$rec->{'character'}" : '';
+	my $req = (defined $a{'model'} && !ref $a{'model'} && length $a{'model'}) ? "$a{'model'}"
+		: (defined $rec->{'model'} && !ref $rec->{'model'} && length $rec->{'model'} ? "$rec->{'model'}" : '');
+	return $rec unless length $char || length $req;
+	my $bind = agent_peasant_resolve_model($char, requested => $req, role => ($a{'role'} // 'coding_assistant'));
+	return $rec unless ref $bind eq 'HASH';
+	$rec->{'model'} = $bind->{'model'} if defined $bind->{'model'} && length $bind->{'model'};
+	$rec->{'model'} = $req if !(defined $rec->{'model'} && length $rec->{'model'}) && length $req;
+	$rec->{'model_reason'} = $bind->{'reason'} if defined $bind->{'reason'};
+	$rec->{'model_source'} = $bind->{'source'} if defined $bind->{'source'};
+	$rec->{'work_profile'} = $bind->{'profile'} if ref $bind->{'profile'} eq 'HASH';
+	return $rec;
 }
 
 1;

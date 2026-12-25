@@ -713,6 +713,8 @@ polygon, so the next garment cannot ship with a strip beside it.
 
 ## Voice and part
 
+The role and temperament also feed `guide_character_work_profile`, a tracked 1..5 strength profile (reasoning, speed, tools, context, vision, cost) used by the peasantry model resolver; no model id lives in the character JSON.
+
 `role` is one short phrase for what the character is for. It rides in the Guide's
 prompt as `Your part in the House: ...` and is shown in Health as
 `Helps with: ...`. It is guidance, not a new tool: the character leans toward

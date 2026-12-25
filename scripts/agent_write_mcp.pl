@@ -1158,11 +1158,17 @@ sub tool_list {
 		},
 		{
 			name => 'jawnos_team',
-			description => 'Durable leader/worker agent teams on the shared claim/job board (scripts/agent_teams.pl): dynamic roster, correlated assign/ack/result mailboxes, leases and wake. Actions: create, add (with leader+notify for the dynamic "you are leader" join piggyback), remove, leader, status, roster, list, send, receive, wait (bounded long-poll), ack, result, close, heartbeat, reap. Team messages reuse the claim high/emergency piggyback and reach this thread at the next tool result; there is no mid-turn inject. Zed MCP and house Coding threads address the same roster via agent/thread/host. Pass worktree/cwd to target a checkout and scope on every call.',
+			description => 'Durable leader/worker agent teams on the shared claim/job board (scripts/agent_teams.pl): dynamic roster, correlated assign/ack/result mailboxes, leases and wake. Actions: create, add (with leader+notify for the dynamic "you are leader" join piggyback), remove, leader, status, roster, list, send, receive, wait (bounded long-poll), ack, result, close, heartbeat, reap, peasant (op: register/park, await (park and bounded wait up to 1800s), list, take/conscript, return, heartbeat, reap, remove). Peasantry is the idle-worker pool merged into the Teams board; result/close returns a busy peasant to the pool. Team messages reuse the claim high/emergency piggyback and reach this thread at the next tool result; there is no mid-turn inject. Zed MCP and house Coding threads address the same roster via agent/thread/host. Pass worktree/cwd to target a checkout and scope on every call.',
 			inputSchema => {
 				type => 'object',
 				properties => {
-					action => { type => 'string', enum => ['create','add','remove','leader','status','roster','list','send','receive','wait','ack','result','close','heartbeat','reap'], description => 'team subcommand; list is the default' },
+					action => { type => 'string', enum => ['create','add','remove','leader','status','roster','list','send','receive','wait','ack','result','close','heartbeat','reap','peasant'], description => 'team subcommand; list is the default; peasant wraps the idle-worker pool' },
+					op => { type => 'string', description => 'peasant: register/park, await (park and bounded wait), list, take/conscript, return/yield, heartbeat/ping, reap, remove/dismiss' },
+					character => { type => 'string', description => 'peasant register/await: character id for the work profile and model resolver' },
+					model => { type => 'string', description => 'peasant register/await: requested model; the character resolver names a fallback reason when unreachable' },
+					capabilities => { type => 'string', description => 'peasant register/await: comma or space separated capabilities' },
+					note => { type => 'string', description => 'peasant register/await: short note' },
+					ttl => { type => 'integer', description => 'peasant register/await/heartbeat/return: lease seconds, capped at 1800' },
 					id => { type => 'string', description => 'team id' },
 					to => { type => 'string', description => 'recipient address: team:<id>, team:<id>/<agent>, leader, all or an agent id' },
 					text => { type => 'string', description => 'message text (send/result/close)' },
@@ -4813,7 +4819,7 @@ sub call_team_tool {
 	my ($args) = @_;
 	$args = {} unless ref $args eq 'HASH';
 	my $scope = privacy_scope_arg($args);
-	my $e = check_keys($args, qw(action id to text member role thread host leader notify type priority correlation_id reply_to root_job task status since_id wait timeout all agent worktree cwd scope));
+	my $e = check_keys($args, qw(action id op to text member role thread host leader notify type priority correlation_id reply_to root_job task status since_id wait timeout all agent worktree cwd scope character model model_reason capabilities note ttl));
 	return _bad_arg($e) if defined $e;
 
 	my ($root, $err) = claim_target($args, $scope);
@@ -4827,7 +4833,7 @@ sub call_team_tool {
 	return _bad_arg('agent must be a non-empty string') unless is_str($self) && length $self;
 
 	my $do = lc(defined $args->{'action'} && !ref $args->{'action'} ? "$args->{'action'}" : 'list');
-	my @cmds = qw(create add remove leader status roster list send receive wait ack result close heartbeat reap);
+	my @cmds = qw(create add remove leader status roster list send receive wait ack result close heartbeat reap peasant);
 	return _bad_arg("action must be one of: " . join(' ', @cmds))
 		unless grep { $_ eq $do } @cmds;
 
@@ -4838,6 +4844,42 @@ sub call_team_tool {
 	};
 	my $id     = $ts->($args->{id});
 	my $member = $ts->($args->{member});
+
+	if ($do eq 'peasant') {
+		my $op = lc(defined $args->{'op'} && !ref $args->{'op'} ? "$args->{'op'}" : 'list');
+		$op = 'list' unless length $op;
+		my @pops = qw(register park await park_and_wait list take conscript return yield heartbeat ping reap remove dismiss);
+		return _bad_arg('peasant op must be one of: ' . join(' ', @pops))
+			unless grep { $_ eq $op } @pops;
+		my @pargv = ('peasant', $op, '--json');
+		my $target = defined $member && length $member ? $member : $self;
+		if ($op =~ /^(?:register|park|await|park_and_wait|heartbeat|ping|return|yield|remove|dismiss)$/) {
+			push @pargv, '--agent', $target;
+		}
+		if ($op =~ /^(?:take|conscript)$/) {
+			return _bad_arg('peasant take wants member for the worker')
+				unless defined $member && length $member;
+			push @pargv, '--agent', $member, '--from', $self;
+		}
+		push @pargv, '--agent', $member if $op eq 'list' && defined $member && length $member;
+		push @pargv, '--id', $id if defined $id && length $id;
+		my %pflag = (
+			character => 'character', model => 'model', model_reason => 'model-reason',
+			capabilities => 'capabilities', note => 'note', ttl => 'ttl', leader => 'leader',
+		);
+		for my $k (sort keys %pflag) {
+			my $v = $ts->($args->{$k});
+			push @pargv, "--$pflag{$k}", $v if defined $v && length $v;
+		}
+		if ($op eq 'await' || $op eq 'park_and_wait') {
+			my $secs = $args->{'wait'} // $args->{'timeout'} // 25;
+			$secs = 25 unless defined $secs && "$secs" =~ /^\d+$/ && $secs > 0;
+			$secs = 25 if $secs > 25;
+			push @pargv, '--wait', "$secs";
+		}
+		push @pargv, '--notify' if $args->{'notify'} && "$args->{'notify'}" ne '0';
+		return team_run($root, $scope, @pargv);
+	}
 
 	my @argv = ($do, '--json');
 	my $as_from = ($do =~ /^(?:send|ack|result|close|reap|add)$/) ? 1 : 0;

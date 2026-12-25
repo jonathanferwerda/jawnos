@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-25
 
+- v0.1.7385 - Peasantry S2+S3: park/await protocol and character model resolver
 - v0.1.7384 - Agent teams: fold high notes into MCP long-call await boundary (job 00000258)
 - v0.1.7383 - IDE Claims Audit: sort row (priority/newest/oldest) and lazy 100-row paging
 - v0.1.7382 - IDE Claims: Send to Agent and Prompt to Agent for roadmap/slices

@@ -509,13 +509,15 @@ my $search_blob = sub {
 			</div>
 			<% if (@members) { %>
 			<table class="claim_team_members">
-				<thead><tr><th><%= &subs::ui('Agent') %></th><th><%= &subs::ui('Role') %></th><th><%= &subs::ui('Status') %></th><th><%= &subs::ui('Thread') %></th><th><%= &subs::ui('Host') %></th><th><%= &subs::ui('Last seen') %></th></tr></thead>
+				<thead><tr><th><%= &subs::ui('Agent') %></th><th><%= &subs::ui('Role') %></th><th><%= &subs::ui('Character') %></th><th><%= &subs::ui('Model') %></th><th><%= &subs::ui('Status') %></th><th><%= &subs::ui('Thread') %></th><th><%= &subs::ui('Host') %></th><th><%= &subs::ui('Last seen') %></th></tr></thead>
 				<tbody>
 					<% foreach my $m (@members) { %>
 					<% my $seen = int(($m->{'last_seen'} || 0) / 1000); my $seen_age = $seen > 0 ? time() - $seen : 0; $seen_age = 0 if $seen_age < 0; %>
 					<tr class="claim_team_member" data-agent="<%= $m->{'agent'} %>">
 						<td><%= $m->{'agent'} %></td>
 						<td><%= length($m->{'role'} // '') ? $m->{'role'} : '-' %></td>
+						<td><%= length($m->{'character'} // '') ? $m->{'character'} : '-' %></td>
+						<td><% if (length($m->{'model'} // '')) { %><span class="claim_chip claim_model_chip" title="<%= $m->{'model_reason'} // '' %>"><%= $m->{'model'} %></span><% } else { %>-<% } %></td>
 						<td class="claim_team_status"><%= length($m->{'status'} // '') ? $m->{'status'} : '-' %></td>
 						<td><%= length($m->{'thread'} // '') ? $m->{'thread'} : '-' %></td>
 						<td><%= length($m->{'host'} // '') ? $m->{'host'} : '-' %></td>

@@ -3245,6 +3245,13 @@ sub ai_role_models {
 	# a role set house-wide from another machine answers when this one has no row
 	$primary = &subs::setting_grabber({ app => 'mail', setting => $role, device => 'all' })
 		unless defined $primary && length $primary;
+	# A House role bound to a character uses that character's resolved model;
+	# external agents (Zed MCP) keep their own host model and only display it.
+	my $char = &subs::setting_grabber({ app => 'mail', setting => $role . '_character' });
+	if (defined $char && !ref $char && length $char) {
+		my $bind = eval { &subs::agent_peasant_resolve_model($char, role => $role) };
+		$primary = $bind->{'model'} if ref $bind eq 'HASH' && defined $bind->{'model'} && length $bind->{'model'};
+	}
 	my $fallback = &subs::setting_grabber({ app => 'mail', setting => $role . '_fallback' });
 	$fallback = &subs::setting_grabber({ app => 'mail', setting => $role . '_fallback', device => 'all' })
 		unless defined $fallback && length $fallback;

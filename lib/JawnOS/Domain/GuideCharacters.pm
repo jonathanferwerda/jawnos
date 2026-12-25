@@ -385,6 +385,49 @@ sub guide_character_voice {
 	return $data->{voice};
 }
 
+# A character's work profile for the peasantry model resolver: a tracked
+# 1..5 score per strength derived from the character's own role and temperament
+# (no model ids live in the character JSON). Every character answers one.
+sub guide_character_work_profile {
+	my ($id) = @_;
+	$id = _guide_character_resolved($id);
+	my $data = _guide_character_read($id, 'cartoon');
+	$data = {} unless ref $data eq 'HASH';
+	my $role = (defined $data->{'role'} && !ref $data->{'role'}) ? "$data->{'role'}" : '';
+	my $temp = (ref $data->{'voice'} eq 'HASH' && defined $data->{'voice'}{'temperament'} && !ref $data->{'voice'}{'temperament'})
+		? "$data->{'voice'}{'temperament'}" : '';
+	return {} unless length $role || length $temp;
+	my $text = lc "$role $temp";
+	my $score = sub {
+		my ($base, $plus, $minus) = @_;
+		my $v = $base;
+		for my $re (@$plus) { $v++ if $text =~ $re; }
+		for my $re (@$minus) { $v-- if $text =~ $re; }
+		return $v < 1 ? 1 : $v > 5 ? 5 : $v;
+	};
+	my %profile = (
+		reasoning => $score->(3,
+			[qr/precis|methodical|decisive|observ|curious|question|record|plan|careful|remember|solve\b/],
+			[qr/simple|plain|short|bounce|wobbl/]),
+		speed => $score->(3,
+			[qr/quick|bright|eager|burst|now\b|errand|reminder|short|bounce|small/],
+			[qr/slow|unhurried|soft|quiet|sprawl|rest\b|long pause|deliberate|wander/]),
+		tools => $score->(3,
+			[qr/store|supplies|where things|lost|spare|errand|reminder|grocery|meal|check-up|appointment|record|route|corner/],
+			[qr/rest\b|sleep|nap|quiet|withdraw|glad|company/]),
+		context => $score->(3,
+			[qr/record|appointment|house|store|supplies|methodical|precise|detail|history|decisions/],
+			[qr/short|brief|simple|plain/]),
+		vision => $score->(2,
+			[qr/notic|observ|seeing|outside|sunny|bright|wobbl|route|corner|question/],
+			[qr/rest\b|sleep|nap|quiet|withdraw/]),
+		cost => $score->(2,
+			[qr/rest\b|slow|quiet|plain|gentle|unhurried|withdraw|small/],
+			[qr/eager|quick|three|busy|everything|bright/]),
+	);
+	return { character => $id, name => guide_character_name($id), role => $role, temperament => substr($temp, 0, 240), %profile };
+}
+
 # What the character is for, in one short phrase, or '' for Jawn.
 sub guide_character_role {
 	my ($id) = @_;

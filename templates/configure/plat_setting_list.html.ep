@@ -356,6 +356,21 @@
 						</select>
 					</div>
 				<% } %>
+			<% my $char_models_val = &subs::setting_grabber({ app => 'mail', setting => 'character_models' }) // ''; %>
+			<% my $coding_char_val = &subs::setting_grabber({ app => 'mail', setting => 'coding_assistant_character' }) // ''; %>
+			<% my $guide_char_val = &subs::setting_grabber({ app => 'mail', setting => 'help_assistant_character' }) // ''; %>
+			<div class="cfg-row">
+				<label><%= &subs::ui('Character models') %></label>
+				<input type="text" class="configure_input" data-reading="configure.plat.character_models" app="mail" setting="character_models" value="<%= $char_models_val %>" hint="<%= &subs::ui('House override map for characters, as JSON ({"character":"model"}) or one character=model per line; an unreachable override falls back to the scored model and names the reason') %>">
+			</div>
+			<div class="cfg-row">
+				<label><%= &subs::ui('Coding character') %></label>
+				<input type="text" class="configure_input" data-reading="configure.plat.coding_assistant_character" app="mail" setting="coding_assistant_character" value="<%= $coding_char_val %>" hint="<%= &subs::ui('A character id whose resolved model this house uses for House Coding threads; external agents keep their own host model') %>">
+			</div>
+			<div class="cfg-row">
+				<label><%= &subs::ui('Guide character') %></label>
+				<input type="text" class="configure_input" data-reading="configure.plat.help_assistant_character" app="mail" setting="help_assistant_character" value="<%= $guide_char_val %>" hint="<%= &subs::ui('A character id whose resolved model this house uses for Guide threads') %>">
+			</div>
 			</div>
 			<% if ($setting eq 'coding_assistant') { %>
 				<div class="ai_role" setting="qa_ux_model">

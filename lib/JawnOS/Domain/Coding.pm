@@ -1933,6 +1933,11 @@ sub coding_conversation_config {
 	my $house_model = &subs::setting_grabber({ app => 'mail', setting => 'coding_assistant' });
 	$house_model = &subs::setting_grabber({ app => 'mail', setting => 'help_assistant' })
 		unless defined $house_model && length $house_model;
+	my $house_char = &subs::setting_grabber({ app => 'mail', setting => 'coding_assistant_character' });
+	if (defined $house_char && !ref $house_char && length $house_char) {
+		my $bind = eval { &subs::agent_peasant_resolve_model($house_char, role => 'coding_assistant') };
+		$house_model = $bind->{'model'} if ref $bind eq 'HASH' && defined $bind->{'model'} && length $bind->{'model'};
+	}
 	my $house_fallback = &subs::setting_grabber({ app => 'mail', setting => 'coding_assistant_fallback' });
 	my $chosen = &coding_conv_setting('coding_model_', $name);
 	my $model = (defined $chosen && length $chosen) ? $chosen

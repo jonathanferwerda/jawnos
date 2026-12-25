@@ -781,6 +781,10 @@ my $_claim_view = sub {
 				status => $_claim_text->($m->{'status'}),
 				thread => $_claim_text->($m->{'thread'}),
 				host => $_claim_text->($m->{'host'}),
+				character => $_claim_text->($m->{'character'}),
+				model => $_claim_text->($m->{'model'}),
+				model_reason => $_claim_text->($m->{'model_reason'}),
+				model_source => $_claim_text->($m->{'model_source'}),
 				last_seen => int($m->{'last_seen'} || 0),
 			};
 		}

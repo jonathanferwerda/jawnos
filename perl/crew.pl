@@ -1092,6 +1092,18 @@ sub _peer_model_form {
 
 # Is one model reachable from this house? The context is read once per choice
 # so a primary and a fallback do not each read the roster.
+# Public seam for a caller that scores many models with one roster read: the
+# Peasantry character-model resolver asks whether a catalogue entry is viable
+# before it places the shortlist through resolve_model/choose_model.
+sub model_viable {
+	my ($model, $ctx) = @_;
+	return _candidate_viable($model, $ctx);
+}
+
+sub choice_context {
+	return _choice_context();
+}
+
 sub _candidate_viable {
 	my ($model, $ctx) = @_;
 	$ctx ||= _choice_context();

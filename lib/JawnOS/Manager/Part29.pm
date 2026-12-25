@@ -5250,10 +5250,53 @@ sub coding_execute($c, $action, $touched, $opt = undef) {
 		my $do = $action->{'do'};
 		$do = 'list' unless defined $do && !ref $do && length "$do";
 		$do = lc "$do";
-		my @team_cmds = qw(create add start remove leader status roster list send receive wait ack result close heartbeat reap);
+		my @team_cmds = qw(create add start remove leader status roster list send receive wait ack result close heartbeat reap peasant);
 		return 'refused: team do must be one of ' . join(', ', @team_cmds)
 			unless grep { $_ eq $do } @team_cmds;
 		my $agent = &subs::coding_claim_agent($claim_scope);
+		if ($do eq 'peasant') {
+			my $op = lc(defined $action->{'op'} && !ref $action->{'op'} ? "$action->{'op'}" : 'list');
+			$op = 'list' unless length $op;
+			my @pops = qw(register park await park_and_wait list take conscript return yield heartbeat ping reap remove dismiss);
+			return 'refused: peasant op must be one of ' . join(', ', @pops)
+				unless grep { $_ eq $op } @pops;
+			my $member = $action->{'member'};
+			$member = "$member" if defined $member && !ref $member && length "$member";
+			$member =~ s/^\s+|\s+$//g if defined $member;
+			my @pargv = ('peasant', $op, '--json');
+			my $target = (defined $member && length $member) ? $member : $agent;
+			push @pargv, '--agent', $target
+				if $op =~ /^(?:register|park|await|park_and_wait|heartbeat|ping|return|yield|remove|dismiss)$/;
+			if ($op =~ /^(?:take|conscript)$/) {
+				return 'refused: peasant take wants member for the worker'
+					unless defined $member && length $member;
+				push @pargv, '--agent', $member, '--from', $agent;
+			}
+			push @pargv, '--agent', $member if $op eq 'list' && defined $member && length $member;
+			push @pargv, '--id', "$action->{'id'}"
+				if defined $action->{'id'} && !ref $action->{'id'} && length "$action->{'id'}";
+			my %pflag = (
+				character => 'character', model => 'model', model_reason => 'model-reason',
+				capabilities => 'capabilities', note => 'note', ttl => 'ttl', leader => 'leader',
+			);
+			for my $j (sort keys %pflag) {
+				my $v = $action->{$j};
+				next unless defined $v && !ref $v && length "$v";
+				push @pargv, "--$pflag{$j}", "$v";
+			}
+			if ($op eq 'await' || $op eq 'park_and_wait') {
+				my $secs = $action->{'wait'} // $action->{'timeout'} // 25;
+				$secs = 25 unless defined $secs && "$secs" =~ /^\d+$/ && $secs > 0;
+				$secs = 25 if $secs > 25;
+				push @pargv, '--wait', "$secs";
+			}
+			push @pargv, '--notify' if $action->{'notify'} && "$action->{'notify'}" ne '0';
+			local $ENV{'JAWNOS_AGENT'} = $agent;
+			my ($out) = $coding_tool_run->([ $^X, $script, @pargv ], 30, $repo);
+			$out = defined $out ? &subs::coding_text_chars($out) : '';
+			if (length $out > 8000) { $out = substr($out, 0, 8000) . "\n... [trimmed]"; }
+			return $out =~ /\S/ ? $out : '(no output)';
+		}
 		if ($do eq 'start') {
 			# Start a ready slice's Coding thread through the existing gate and
 			# thread-start path, adding that thread to the team roster as a worker
