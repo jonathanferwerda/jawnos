@@ -2418,6 +2418,39 @@ and `src/layout_api.rs` reports `clip`. Tests: the crate's `parses_overflow`,
   matrix. Tests: `deny_remote_modules_refuses_cross_origin_graphs`,
   `module_policy_can_deny_remote_graphs` and
   `t/2162-jawn-web-a4-five-slices-8.t`.
+### A2 next five slices 5 landed 2026-12-24
+
+- **A2 DOM Range and Selection range API landed 2026-12-24:** `range_text`/
+  `range_collapsed` over validated points, `document.createRange()`, Range
+  methods and `getSelection().getRangeAt/addRange/removeRange`. Tests:
+  `range_text_orders_points_and_rejects_bad_offsets`,
+  `a2_next_five_host_functions_roundtrip` and
+  `t/2160-jawn-web-next-five-5.t`.
+- **A2 contenteditable designMode and execCommand landed 2026-12-24:**
+  `design_mode`/`set_design_mode`, body/element editing fallback,
+  `exec_command` for insertText/delete/selectAll/insertLineBreak and the
+  `document.designMode`/`execCommand` shim. Tests:
+  `design_mode_and_exec_command_edit_the_document`,
+  `a2_next_five_host_functions_roundtrip` and
+  `t/2160-jawn-web-next-five-5.t`.
+- **A2 form-control reflection, labels and stepUp/stepDown landed
+  2026-12-24:** `labels`, `default_value`, `default_checked`,
+  `step_up`/`step_down` and the control reflection shim properties. Tests:
+  `form_control_reflection_labels_and_step_up`,
+  `a2_next_five_host_functions_roundtrip` and
+  `t/2160-jawn-web-next-five-5.t`.
+- **A2 node identity and comparison landed 2026-12-24:** `node_value`,
+  `is_equal_node`, `compare_document_position`, `normalize`, focus state and
+  the shim node methods/constants. Tests:
+  `node_identity_comparison_and_normalize_follow_dom_semantics`,
+  `a2_next_five_host_functions_roundtrip` and
+  `t/2160-jawn-web-next-five-5.t`.
+- **A2 mouse-button events and Event metadata landed 2026-12-24:**
+  `time_stamp`/`is_trusted` on Event, `contextmenu`/`auxclick` from
+  `click_at`, and both fields carried across the JS dispatch seam. Tests:
+  `right_and_middle_clicks_dispatch_contextmenu_and_auxclick`,
+  `event_metadata_carries_time_stamp_and_trusted` and
+  `t/2160-jawn-web-next-five-5.t`.
 
 ### A3 final four slices landed 2026-12-24
 

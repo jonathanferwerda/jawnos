@@ -75,7 +75,7 @@ pub struct PointerCapture {
 }
 
 /// One event crossing the DOM.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Event {
     pub kind: String,
     pub target: Option<NodeId>,
@@ -125,6 +125,10 @@ pub struct Event {
     pub submitter: Option<NodeId>,
     /// The `DataTransfer` carried by drag-and-drop events.
     pub data_transfer: Option<DataTransfer>,
+    /// `Event.timeStamp` in milliseconds.
+    pub time_stamp: f64,
+    /// `Event.isTrusted`: true for engine/host-originated events.
+    pub is_trusted: bool,
 }
 
 impl Event {
@@ -160,6 +164,8 @@ impl Event {
             is_primary: None,
             submitter: None,
             data_transfer: None,
+            time_stamp: 0.0,
+            is_trusted: false,
         }
     }
 
@@ -240,6 +246,16 @@ impl Event {
 
     pub fn with_submitter(mut self, submitter: NodeId) -> Event {
         self.submitter = Some(submitter);
+        self
+    }
+
+    pub fn with_time_stamp(mut self, time_stamp: f64) -> Event {
+        self.time_stamp = time_stamp;
+        self
+    }
+
+    pub fn with_is_trusted(mut self, is_trusted: bool) -> Event {
+        self.is_trusted = is_trusted;
         self
     }
 
@@ -1981,5 +1997,28 @@ mod tests {
                 "got:b",
             ]
         );
+    }
+
+    #[test]
+    fn event_metadata_carries_time_stamp_and_trusted() {
+        let mut dom = Dom::parse("<button id=\"b\">Go</button>");
+        let b = dom.get_element_by_id("b").unwrap();
+        let seen = Rc::new(RefCell::new(None));
+        let sink = seen.clone();
+        dom.add_event_listener(b, "click", false, move |event, _| {
+            *sink.borrow_mut() = Some((event.time_stamp, event.is_trusted));
+        });
+        let event = Dom::parse("<button id=\"b\">Go</button>");
+        let _ = event;
+        dom.dispatch_event(
+            b,
+            Event::new("click")
+                .with_time_stamp(1234.5)
+                .with_is_trusted(true),
+        );
+        assert_eq!(*seen.borrow(), Some((1234.5, true)));
+        let plain = Event::new("click");
+        assert_eq!(plain.time_stamp, 0.0);
+        assert!(!plain.is_trusted);
     }
 }

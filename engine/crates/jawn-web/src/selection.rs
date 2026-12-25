@@ -142,6 +142,32 @@ impl Dom {
             .collect()
     }
 
+    /// The text between two validated points, ordered by document position;
+    /// `None` when either point is out of range.
+    pub fn range_text(&self, start: SelectionPoint, end: SelectionPoint) -> Option<String> {
+        let a = self.selection_point_offset(start)?;
+        let b = self.selection_point_offset(end)?;
+        let (low, high) = if a <= b { (a, b) } else { (b, a) };
+        Some(
+            self.text_content(DOCUMENT)
+                .chars()
+                .skip(low)
+                .take(high - low)
+                .collect(),
+        )
+    }
+
+    /// Whether two validated points collapse to an empty range.
+    pub fn range_collapsed(&self, start: SelectionPoint, end: SelectionPoint) -> bool {
+        match (
+            self.selection_point_offset(start),
+            self.selection_point_offset(end),
+        ) {
+            (Some(a), Some(b)) => a == b,
+            _ => false,
+        }
+    }
+
     fn set_selection_points(
         &mut self,
         anchor: SelectionPoint,
@@ -277,5 +303,51 @@ mod tests {
         // An unchanged selection does not dispatch again.
         assert!(dom.clear_document_selection());
         assert_eq!(events.borrow().len(), 7);
+    }
+
+    #[test]
+    fn range_text_orders_points_and_rejects_bad_offsets() {
+        let dom = Dom::parse("<div id=\"a\">Hello <b>big</b> world</div>");
+        let a = dom.get_element_by_id("a").unwrap();
+        let first = dom.children(a)[0];
+        let bold = dom.query_selector("b").unwrap();
+        let bold_text = dom.children(bold)[0];
+        assert_eq!(
+            dom.range_text(
+                SelectionPoint::new(first, 2),
+                SelectionPoint::new(bold_text, 2)
+            ),
+            Some("llo bi".to_string())
+        );
+        assert_eq!(
+            dom.range_text(
+                SelectionPoint::new(bold_text, 2),
+                SelectionPoint::new(first, 2)
+            ),
+            Some("llo bi".to_string()),
+            "a backwards range reads forward"
+        );
+        assert_eq!(
+            dom.range_text(
+                SelectionPoint::new(first, 1),
+                SelectionPoint::new(first, 1)
+            ),
+            Some(String::new())
+        );
+        assert!(dom.range_collapsed(
+            SelectionPoint::new(first, 1),
+            SelectionPoint::new(first, 1)
+        ));
+        assert!(!dom.range_collapsed(
+            SelectionPoint::new(first, 0),
+            SelectionPoint::new(first, 1)
+        ));
+        assert_eq!(
+            dom.range_text(
+                SelectionPoint::new(first, 99),
+                SelectionPoint::new(bold_text, 0)
+            ),
+            None
+        );
     }
 }

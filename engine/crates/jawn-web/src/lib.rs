@@ -1295,6 +1295,8 @@ impl Page {
                 .submitter
                 .map(|node| JsValue::Number(node as f64))
                 .unwrap_or(JsValue::Undefined),
+            JsValue::Number(event.time_stamp),
+            JsValue::Bool(event.is_trusted),
         ];
         let outcome = crate::containment::contain("dispatch", || {
             let _ = runtime.call_global("__jawn_dom_dispatch_js", &args);

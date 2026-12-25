@@ -313,6 +313,8 @@ pub struct Dom {
     pub(crate) invalidation: Invalidation,
     pub(crate) event_trace: Option<Vec<(NodeId, crate::events::Event)>>,
     pub(crate) document_selection: crate::selection::DocumentSelection,
+    pub(crate) design_mode: bool,
+    pub(crate) focused: bool,
     pub(crate) max_nodes: usize,
 }
 
@@ -344,6 +346,8 @@ impl Dom {
             invalidation: Invalidation::NONE,
             event_trace: None,
             document_selection: crate::selection::DocumentSelection::default(),
+            design_mode: false,
+            focused: true,
             max_nodes: html::DEFAULT_MAX_NODES,
         }
     }
@@ -1476,6 +1480,183 @@ impl Dom {
         Ok(())
     }
 
+    /// Whether `document.designMode` makes the page body editable.
+    pub fn design_mode(&self) -> bool {
+        self.design_mode
+    }
+
+    /// Turn document-wide editing (`designMode: on`) on or off.
+    pub fn set_design_mode(&mut self, on: bool) {
+        if self.design_mode != on {
+            self.design_mode = on;
+            self.invalidate_all();
+        }
+    }
+
+    /// Whether the page's browsing context currently has focus.
+    pub fn has_focus(&self) -> bool {
+        self.focused
+    }
+
+    /// Set the page focus state (`document.hasFocus()`).
+    pub fn set_focus(&mut self, focused: bool) {
+        self.focused = focused;
+    }
+
+    /// The `nodeValue` of a text or comment node; `None` for other nodes.
+    pub fn node_value(&self, node: NodeId) -> Option<String> {
+        match self.kind(node) {
+            Some(NodeKind::Text(text)) | Some(NodeKind::Comment(text)) => Some(text.clone()),
+            _ => None,
+        }
+    }
+
+    /// Set a text or comment node's value; other node kinds ignore the setter.
+    pub fn set_node_value(&mut self, node: NodeId, value: &str) -> Result<(), DomError> {
+        match self.kind(node) {
+            Some(NodeKind::Text(_)) | Some(NodeKind::Comment(_)) => {
+                self.set_text_content(node, value)
+            }
+            _ => Ok(()),
+        }
+    }
+
+    fn attrs_equal(&self, a: &[(String, String)], b: &[(String, String)]) -> bool {
+        a.len() == b.len()
+            && a.iter()
+                .all(|(key, value)| b.iter().any(|(k, v)| k == key && v == value))
+    }
+
+    /// Structural equality: same kind, tag, attributes and children.
+    pub fn is_equal_node(&self, a: NodeId, b: NodeId) -> bool {
+        if a == b {
+            return true;
+        }
+        match (self.kind(a), self.kind(b)) {
+            (Some(NodeKind::Text(x)), Some(NodeKind::Text(y))) => x == y,
+            (Some(NodeKind::Comment(x)), Some(NodeKind::Comment(y))) => x == y,
+            (Some(NodeKind::Element(x)), Some(NodeKind::Element(y))) => {
+                x.tag == y.tag
+                    && self.attrs_equal(&x.attrs, &y.attrs)
+                    && {
+                        let ca = self.children(a);
+                        let cb = self.children(b);
+                        ca.len() == cb.len()
+                            && ca.iter().zip(cb.iter())
+                                .all(|(&left, &right)| self.is_equal_node(left, right))
+                    }
+            }
+            (Some(NodeKind::Document), Some(NodeKind::Document)) => {
+                let ca = self.children(a);
+                let cb = self.children(b);
+                ca.len() == cb.len()
+                    && ca
+                        .iter()
+                        .zip(cb.iter())
+                        .all(|(&left, &right)| self.is_equal_node(left, right))
+            }
+            _ => false,
+        }
+    }
+
+    fn root_of(&self, mut node: NodeId) -> NodeId {
+        while let Some(parent) = self.parent(node) {
+            node = parent;
+        }
+        node
+    }
+
+    fn child_index(&self, parent: NodeId, child: NodeId) -> Option<usize> {
+        self.children(parent)
+            .iter()
+            .position(|&id| id == child)
+    }
+
+    /// The DOM `compareDocumentPosition` bitmask: disconnected (1), preceding
+    /// (2), following (4), contains (8) and contained by (16).
+    pub fn compare_document_position(&self, a: NodeId, b: NodeId) -> u16 {
+        const DISCONNECTED: u16 = 1;
+        const PRECEDING: u16 = 2;
+        const FOLLOWING: u16 = 4;
+        const CONTAINS: u16 = 8;
+        const CONTAINED_BY: u16 = 16;
+        if a == b {
+            return 0;
+        }
+        if a >= self.len() || b >= self.len() {
+            return DISCONNECTED;
+        }
+        if self.root_of(a) != self.root_of(b) {
+            return DISCONNECTED;
+        }
+        if self.contains(a, b) {
+            return CONTAINED_BY | FOLLOWING;
+        }
+        if self.contains(b, a) {
+            return CONTAINS | PRECEDING;
+        }
+        let path = |mut node: NodeId| {
+            let mut path = vec![node];
+            while let Some(parent) = self.parent(node) {
+                path.push(parent);
+                node = parent;
+            }
+            path.reverse();
+            path
+        };
+        let pa = path(a);
+        let pb = path(b);
+        for (left, right) in pa.iter().zip(pb.iter()) {
+            if left != right {
+                let parent = self.parent(*left).unwrap_or(DOCUMENT);
+                let ia = self.child_index(parent, *left).unwrap_or(0);
+                let ib = self.child_index(parent, *right).unwrap_or(0);
+                return if ib < ia { PRECEDING } else { FOLLOWING };
+            }
+        }
+        FOLLOWING
+    }
+
+    /// Merge adjacent text nodes and remove empty ones under `node`; returns
+    /// the number of nodes merged or removed.
+    pub fn normalize(&mut self, node: NodeId) -> usize {
+        if node >= self.len() {
+            return 0;
+        }
+        let mut merges = 0usize;
+        let children = self.children(node).to_vec();
+        let mut previous_text: Option<NodeId> = None;
+        for child in children {
+            match self.kind(child).cloned() {
+                Some(NodeKind::Text(text)) => {
+                    if text.is_empty() {
+                        if self.remove_child(node, child).is_ok() {
+                            merges += 1;
+                        }
+                        continue;
+                    }
+                    if let Some(prev) = previous_text {
+                        let combined = format!("{}{}", self.text_content(prev), text);
+                        let _ = self.set_text_content(prev, &combined);
+                        if self.remove_child(node, child).is_ok() {
+                            merges += 1;
+                        }
+                    } else {
+                        previous_text = Some(child);
+                    }
+                }
+                Some(NodeKind::Element(_)) => {
+                    previous_text = None;
+                    merges += self.normalize(child);
+                }
+                _ => {
+                    previous_text = None;
+                }
+            }
+        }
+        merges
+    }
+
     // ---- conversion back to the parser tree for layout/paint -------------
 
     /// A snapshot of the live tree in the parser's immutable shape.
@@ -2375,5 +2556,53 @@ mod tests {
             (0, 0),
             "the document node is not an element"
         );
+    }
+
+    #[test]
+    fn node_identity_comparison_and_normalize_follow_dom_semantics() {
+        let mut dom = Dom::parse(
+            "<div id=\"a\">hi <b>x</b></div><p id=\"p\">tail</p>",
+        );
+        let a = dom.get_element_by_id("a").unwrap();
+        let p = dom.get_element_by_id("p").unwrap();
+        let text = dom.children(a)[0];
+        let bold = dom.query_selector("b").unwrap();
+        assert_eq!(dom.node_value(text).as_deref(), Some("hi "));
+        assert_eq!(dom.node_value(a), None);
+        dom.set_node_value(text, "hello ").unwrap();
+        assert_eq!(dom.text_content(text), "hello ");
+
+        let clone = dom.clone_node(bold, true).unwrap();
+        assert!(dom.is_equal_node(bold, clone), "structurally equal trees");
+        dom.set_attribute(bold, "class", "hot").unwrap();
+        assert!(!dom.is_equal_node(bold, clone), "attributes participate");
+        dom.remove_attribute(bold, "class").unwrap();
+        assert!(dom.is_equal_node(bold, clone));
+
+        assert_eq!(dom.compare_document_position(a, a), 0);
+        assert_eq!(dom.compare_document_position(a, bold), 16 | 4);
+        assert_eq!(dom.compare_document_position(bold, a), 8 | 2);
+        assert_eq!(dom.compare_document_position(a, p), 4);
+        assert_eq!(dom.compare_document_position(p, a), 2);
+        let detached = dom.create_element("span");
+        assert_eq!(dom.compare_document_position(a, detached), 1);
+
+        dom.set_design_mode(true);
+        assert!(dom.design_mode());
+        assert!(dom.has_focus());
+        dom.set_focus(false);
+        assert!(!dom.has_focus());
+
+        let mut merged = Dom::parse("<div id=\"m\"></div>");
+        let m = merged.get_element_by_id("m").unwrap();
+        let one = merged.create_text("one ");
+        let two = merged.create_text("two");
+        let empty = merged.create_text("");
+        merged.append_child(m, one).unwrap();
+        merged.append_child(m, two).unwrap();
+        merged.append_child(m, empty).unwrap();
+        assert_eq!(merged.normalize(m), 2, "one merge and one empty removal");
+        assert_eq!(merged.children(m).len(), 1);
+        assert_eq!(merged.text_content(m), "one two");
     }
 }

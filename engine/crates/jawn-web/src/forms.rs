@@ -398,6 +398,93 @@ impl Dom {
             .find(|&child| self.tag(child) == Some("legend"))
     }
 
+    /// The associated `<label>` elements for a control, in document order
+    /// (`label[for]` matching its id or an ancestor label).
+    pub fn labels(&self, node: NodeId) -> Vec<NodeId> {
+        let id = self.attr(node, "id").map(str::to_string);
+        self.elements_by_tag_name("label")
+            .into_iter()
+            .filter(|&label| {
+                self.contains(label, node)
+                    || match (id.as_deref(), self.attr(label, "for")) {
+                        (Some(id), Some(target)) => id == target,
+                        _ => false,
+                    }
+            })
+            .collect()
+    }
+
+    /// The markup default value of a control (ignoring live edits).
+    pub fn default_value(&self, node: NodeId) -> String {
+        match self.tag(node) {
+            Some("input") => self.attr(node, "value").unwrap_or("").to_string(),
+            Some("textarea") => self.text_content(node),
+            Some("option") => self.option_value(node),
+            Some("button") => self
+                .attr(node, "value")
+                .map(str::to_string)
+                .unwrap_or_else(|| self.text_content(node)),
+            _ => self.text_content(node),
+        }
+    }
+
+    /// Whether a checkbox/radio has the `checked` attribute (its default).
+    pub fn default_checked(&self, node: NodeId) -> bool {
+        self.has_attr(node, "checked")
+    }
+
+    /// Step a numeric/range input up by `steps` step units (default 1),
+    /// aligned to `min` and clamped to `min`/`max`; edits with input/change.
+    pub fn step_up(&mut self, node: NodeId, steps: i32) -> bool {
+        self.step_input(node, steps)
+    }
+
+    /// Step a numeric/range input down by `steps` step units.
+    pub fn step_down(&mut self, node: NodeId, steps: i32) -> bool {
+        self.step_input(node, -steps)
+    }
+
+    fn step_input(&mut self, node: NodeId, steps: i32) -> bool {
+        if self.is_disabled(node) || self.tag(node) != Some("input") {
+            return false;
+        }
+        let kind = self.input_type(node);
+        if !matches!(kind.as_str(), "number" | "range") {
+            return false;
+        }
+        let min = self
+            .attr(node, "min")
+            .and_then(|value| value.trim().parse::<f64>().ok());
+        let max = self
+            .attr(node, "max")
+            .and_then(|value| value.trim().parse::<f64>().ok());
+        let step = self
+            .attr(node, "step")
+            .and_then(|value| value.trim().parse::<f64>().ok())
+            .filter(|value| *value > 0.0)
+            .unwrap_or(1.0);
+        let base = min.unwrap_or(0.0);
+        let current = self
+            .value(node)
+            .and_then(|value| value.trim().parse::<f64>().ok())
+            .unwrap_or(base);
+        let index = ((current - base) / step).floor();
+        let mut next = base + (index + steps as f64) * step;
+        if let Some(min) = min {
+            next = next.max(min);
+        }
+        if let Some(max) = max {
+            next = next.min(max);
+        }
+        let rounded = (next * 1_000_000.0).round() / 1_000_000.0;
+        let text = if (rounded.fract()).abs() < f64::EPSILON {
+            format!("{}", rounded as i64)
+        } else {
+            format!("{}", rounded)
+        };
+        self.edit_value(node, text)
+    }
+
     /// The `type` of an input (default `text`), lower-cased.
     pub fn input_type(&self, node: NodeId) -> String {
         if self.tag(node) != Some("input") {
@@ -747,6 +834,9 @@ impl Dom {
             }
             current = self.parent(id);
         }
+        if self.design_mode {
+            return self.body().or_else(|| self.document_element());
+        }
         None
     }
 
@@ -1065,6 +1155,18 @@ impl Dom {
     /// `inputType: insertLineBreak`) on an editable control or content host.
     pub fn insert_line_break(&mut self, node: NodeId) -> bool {
         self.insert_text_with(node, "\n", "insertLineBreak")
+    }
+
+    /// Apply a basic `document.execCommand` editing command to `node`:
+    /// `insertText`, `delete`, `selectAll` or `insertLineBreak`.
+    pub fn exec_command(&mut self, node: NodeId, command: &str, value: &str) -> bool {
+        match command.to_ascii_lowercase().as_str() {
+            "inserttext" => self.insert_text(node, value),
+            "delete" => self.delete_backward(node),
+            "selectall" => self.select_all(node),
+            "insertlinebreak" => self.insert_line_break(node),
+            _ => false,
+        }
     }
 
     /// Map a key name or printable character to an edit against the caret.
@@ -1819,13 +1921,35 @@ impl Dom {
         } else {
             0
         };
-        self.click_event(
+        let click = self.click_event(
             node,
             Event::new("click")
                 .with_client(client_x, client_y)
                 .with_button(button)
                 .with_buttons(buttons),
-        )
+        );
+        if button == 2 {
+            self.dispatch_event(
+                node,
+                Event::new("contextmenu")
+                    .with_bubbles(true)
+                    .with_cancelable(true)
+                    .with_client(client_x, client_y)
+                    .with_button(button)
+                    .with_buttons(buttons),
+            );
+        } else if button == 1 {
+            self.dispatch_event(
+                node,
+                Event::new("auxclick")
+                    .with_bubbles(true)
+                    .with_cancelable(true)
+                    .with_client(client_x, client_y)
+                    .with_button(button)
+                    .with_buttons(buttons),
+            );
+        }
+        click
     }
 
     fn click_event(&mut self, node: NodeId, event: Event) -> Event {
@@ -4316,6 +4440,104 @@ mod tests {
         assert_eq!(dom.text_content(outer), "y");
         assert!(dom.matches(ed, ":read-write"));
         assert!(dom.matches(plain, ":read-only"));
+    }
+
+    #[test]
+    fn design_mode_and_exec_command_edit_the_document() {
+        let mut dom = Dom::parse("<body><div id=\"a\">hi</div></body>");
+        let body = dom.body().unwrap();
+        let div = dom.get_element_by_id("a").unwrap();
+        assert!(!dom.is_text_editable(body));
+        assert!(!dom.is_contenteditable(div));
+        dom.set_design_mode(true);
+        assert!(dom.is_text_editable(body));
+        assert_eq!(dom.contenteditable_host(body), Some(body));
+        assert_eq!(dom.contenteditable_host(div), Some(body));
+        assert!(dom.focus(body));
+        assert!(dom.insert_text(body, "xy"));
+        assert_eq!(dom.text_content(body), "hixy");
+        assert!(dom.exec_command(body, "selectAll", ""));
+        assert_eq!(dom.selection(body), Some(Selection::range(0, 4)));
+        assert!(dom.exec_command(body, "insertText", "yo"));
+        assert_eq!(dom.text_content(body), "yo");
+        assert!(dom.exec_command(body, "insertLineBreak", ""));
+        assert_eq!(dom.text_content(body), "yo\n");
+        assert!(dom.exec_command(body, "delete", ""));
+        assert_eq!(dom.text_content(body), "yo");
+        assert!(!dom.exec_command(body, "unknown", ""));
+        dom.set_design_mode(false);
+        assert!(!dom.is_text_editable(body));
+
+        let input = Dom::parse("<input id=\"i\" value=\"a\">");
+        let mut input = input;
+        let i = input.get_element_by_id("i").unwrap();
+        assert!(input.focus(i));
+        assert!(input.exec_command(i, "insertText", "!"));
+        assert_eq!(input.value(i).as_deref(), Some("a!"));
+    }
+
+    #[test]
+    fn form_control_reflection_labels_and_step_up() {
+        let mut dom = Dom::parse(
+            "<form>\
+               <label id=\"lf\" for=\"q\">Q</label>\
+               <label id=\"ln\"><input id=\"n\" type=\"number\" name=\"age\" min=\"0\" max=\"10\" step=\"5\" value=\"2\" required></label>\
+               <input id=\"q\" name=\"q\" value=\"hi\">\
+               <input id=\"c\" type=\"checkbox\" checked>\
+             </form>",
+        );
+        let lf = dom.get_element_by_id("lf").unwrap();
+        let ln = dom.get_element_by_id("ln").unwrap();
+        let n = dom.get_element_by_id("n").unwrap();
+        let q = dom.get_element_by_id("q").unwrap();
+        let c = dom.get_element_by_id("c").unwrap();
+        assert_eq!(dom.labels(q), vec![lf]);
+        assert_eq!(dom.labels(n), vec![ln]);
+        assert_eq!(dom.labels(c), vec![]);
+        assert_eq!(dom.default_value(q), "hi");
+        assert!(dom.set_value(q, "new"));
+        assert_eq!(dom.value(q).as_deref(), Some("new"));
+        assert_eq!(dom.default_value(q), "hi", "defaultValue ignores edits");
+        assert!(dom.default_checked(c));
+        assert!(dom.set_checked(c, false));
+        assert!(!dom.checked(c));
+        assert!(dom.default_checked(c), "defaultChecked keeps the attribute");
+
+        assert!(dom.step_up(n, 1));
+        assert_eq!(dom.value(n).as_deref(), Some("5"));
+        assert!(dom.step_up(n, 2));
+        assert_eq!(dom.value(n).as_deref(), Some("10"), "clamped to max");
+        assert!(dom.step_down(n, 1));
+        assert_eq!(dom.value(n).as_deref(), Some("5"));
+        assert!(!dom.step_up(c, 1), "not a numeric input");
+
+        let range = Dom::parse("<input id=\"r\" type=\"range\" min=\"0\" max=\"100\" method=\"x\" value=\"0\">");
+        let mut range = range;
+        let r = range.get_element_by_id("r").unwrap();
+        assert!(range.step_up(r, 1));
+        assert_eq!(range.value(r).as_deref(), Some("1"));
+        assert!(!range.step_down(r, 1) || range.value(r).as_deref() == Some("0"));
+    }
+
+    #[test]
+    fn right_and_middle_clicks_dispatch_contextmenu_and_auxclick() {
+        let mut dom = Dom::parse("<div id=\"a\"></div>");
+        let a = dom.get_element_by_id("a").unwrap();
+        let seen = Rc::new(RefCell::new(Vec::new()));
+        let s1 = seen.clone();
+        dom.add_event_listener(a, "contextmenu", false, move |event, _| {
+            s1.borrow_mut()
+                .push(format!("context:{}:{}:{}", event.button, event.client_x, event.client_y));
+        });
+        let s2 = seen.clone();
+        dom.add_event_listener(a, "auxclick", false, move |event, _| {
+            s2.borrow_mut()
+                .push(format!("aux:{}:{}:{}", event.button, event.client_x, event.client_y));
+        });
+        dom.click_at(a, 4, 5, 2);
+        dom.click_at(a, 6, 7, 1);
+        dom.click_at(a, 8, 9, 0);
+        assert_eq!(seen.borrow().as_slice(), ["context:2:4:5", "aux:1:6:7"]);
     }
 }
 

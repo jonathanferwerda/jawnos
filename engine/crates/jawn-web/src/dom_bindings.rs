@@ -62,6 +62,11 @@ pub const DOM_SHIM_JS: &str = r#"
         if (kind === 'document') return '#document';
         return '';
       },
+      DOCUMENT_POSITION_DISCONNECTED: 1,
+      DOCUMENT_POSITION_PRECEDING: 2,
+      DOCUMENT_POSITION_FOLLOWING: 4,
+      DOCUMENT_POSITION_CONTAINS: 8,
+      DOCUMENT_POSITION_CONTAINED_BY: 16,
       get id() {
         var value = __jawn_dom_get_attr(id, 'id');
         return value === null || value === undefined ? '' : String(value);
@@ -75,6 +80,11 @@ pub const DOM_SHIM_JS: &str = r#"
       get classList() { return classListFor(id); },
       get dataset() { return datasetFor(id); },
       get style() { return styleFor(id); },
+      get nodeValue() {
+        var value = __jawn_dom_node_value(id);
+        return value === null || value === undefined ? null : String(value);
+      },
+      set nodeValue(value) { __jawn_dom_set_node_value(id, value === null ? '' : String(value)); },
       get textContent() { return String(__jawn_dom_text_content(id)); },
       set textContent(value) { __jawn_dom_set_text_content(id, String(value)); },
       get text() { return String(__jawn_dom_text_content(id)); },
@@ -190,6 +200,18 @@ pub const DOM_SHIM_JS: &str = r#"
         __jawn_dom_set_attr(id, String(name), String(value));
       },
       removeAttribute: function (name) { __jawn_dom_remove_attr(id, String(name)); },
+      getRootNode: function () { return wrap(__jawn_dom_get_root_node(id)); },
+      contains: function (other) {
+        return !!(other && other._id !== undefined && __jawn_dom_contains(id, Number(other._id)));
+      },
+      isEqualNode: function (other) {
+        return !!(other && other._id !== undefined && __jawn_dom_is_equal_node(id, Number(other._id)));
+      },
+      compareDocumentPosition: function (other) {
+        return other && other._id !== undefined
+          ? Number(__jawn_dom_compare_document_position(id, Number(other._id))) : 1;
+      },
+      normalize: function () { __jawn_dom_normalize(id); },
       hasAttribute: function (name) { return !!__jawn_dom_has_attr(id, String(name)); },
       appendChild: function (child) {
         if (child && child._fragment) {
@@ -341,10 +363,46 @@ pub const DOM_SHIM_JS: &str = r#"
         var value = __jawn_dom_get_attr(id, 'name');
         return value === null || value === undefined ? '' : String(value);
       },
+      set name(value) { __jawn_dom_set_attr(id, 'name', String(value)); },
       get type() {
         var value = __jawn_dom_get_attr(id, 'type');
         if (value !== null && value !== undefined) return String(value);
         return this.tagName === 'INPUT' ? 'text' : '';
+      },
+      set type(value) { __jawn_dom_set_attr(id, 'type', String(value)); },
+      get readOnly() { return !!__jawn_dom_has_attr(id, 'readonly'); },
+      set readOnly(value) {
+        if (value) __jawn_dom_set_attr(id, 'readonly', '');
+        else __jawn_dom_remove_attr(id, 'readonly');
+      },
+      get required() { return !!__jawn_dom_has_attr(id, 'required'); },
+      set required(value) {
+        if (value) __jawn_dom_set_attr(id, 'required', '');
+        else __jawn_dom_remove_attr(id, 'required');
+      },
+      get placeholder() {
+        var value = __jawn_dom_get_attr(id, 'placeholder');
+        return value === null || value === undefined ? '' : String(value);
+      },
+      set placeholder(value) { __jawn_dom_set_attr(id, 'placeholder', String(value)); },
+      get defaultValue() { return String(__jawn_dom_default_value(id)); },
+      set defaultValue(value) {
+        if (this.tagName === 'TEXTAREA') __jawn_dom_set_text_content(id, String(value));
+        else __jawn_dom_set_attr(id, 'value', String(value));
+      },
+      get defaultChecked() { return !!__jawn_dom_default_checked(id); },
+      set defaultChecked(value) {
+        if (value) __jawn_dom_set_attr(id, 'checked', '');
+        else __jawn_dom_remove_attr(id, 'checked');
+      },
+      get labels() { return JSON.parse(String(__jawn_dom_labels(id))).map(wrap); },
+      stepUp: function (steps) {
+        var n = steps === undefined ? 1 : Number(steps);
+        return !!__jawn_dom_step_up(id, isFinite(n) ? n : 1);
+      },
+      stepDown: function (steps) {
+        var n = steps === undefined ? 1 : Number(steps);
+        return !!__jawn_dom_step_down(id, isFinite(n) ? n : 1);
       },
       get value() { return String(__jawn_dom_value(id)); },
       set value(value) { __jawn_dom_set_value(id, String(value)); },
@@ -732,6 +790,8 @@ pub const DOM_SHIM_JS: &str = r#"
   function Event(type, init) {
     init = init || {};
     this.type = String(type);
+    this.timeStamp = init.timeStamp === undefined ? 0 : Number(init.timeStamp);
+    this.isTrusted = init.isTrusted === true;
     this.bubbles = init.bubbles === true;
     this.cancelable = init.cancelable === true;
     this.detail = init.detail;
@@ -882,8 +942,11 @@ pub const DOM_SHIM_JS: &str = r#"
 
   globalThis.__jawn_dom_dispatch_js = function (nodeId, type, bubbles, cancelable, detail,
       key, modifiers, inputType, data, button, buttons, clientX, clientY, screenX, screenY,
-      deltaX, deltaY, pointerId, pointerType, isPrimary, relatedTarget, submitter) {
+      deltaX, deltaY, pointerId, pointerType, isPrimary, relatedTarget, submitter,
+      timeStamp, isTrusted) {
     var init = { bubbles: !!bubbles, cancelable: !!cancelable };
+    if (timeStamp !== undefined && timeStamp !== null) init.timeStamp = Number(timeStamp);
+    init.isTrusted = isTrusted === true;
     if (detail !== undefined && detail !== null) init.detail = detail;
     if (key !== undefined && key !== null) init.key = String(key);
     var mods = Number(modifiers) || 0;
@@ -923,6 +986,7 @@ pub const DOM_SHIM_JS: &str = r#"
 
   var document = wrap(DOCUMENT);
   document.createElement = function (tag) { return wrap(__jawn_dom_create_element(String(tag))); };
+  document.createRange = function () { return new Range(); };
   document.createTextNode = function (text) { return wrap(__jawn_dom_create_text(String(text))); };
   document.createComment = function (text) { return wrap(__jawn_dom_create_comment(String(text))); };
   document.createDocumentFragment = function () {
@@ -984,6 +1048,56 @@ pub const DOM_SHIM_JS: &str = r#"
   var selectionState = function () {
     return JSON.parse(String(__jawn_selection_state()));
   };
+  function Range() {
+    this.startContainer = null;
+    this.startOffset = 0;
+    this.endContainer = null;
+    this.endOffset = 0;
+  }
+  Object.defineProperty(Range.prototype, 'collapsed', {
+    get: function () {
+      return this.startContainer === this.endContainer && this.startOffset === this.endOffset;
+    }
+  });
+  Range.prototype.setStart = function (node, offset) {
+    this.startContainer = node; this.startOffset = Number(offset) || 0;
+  };
+  Range.prototype.setEnd = function (node, offset) {
+    this.endContainer = node; this.endOffset = Number(offset) || 0;
+  };
+  Range.prototype.selectNodeContents = function (node) {
+    var id = Number(node._id);
+    var kind = kindOf(id);
+    var end = (kind === 'text' || kind === 'comment')
+      ? String(__jawn_dom_text_content(id)).length
+      : Number(__jawn_dom_child_count(id));
+    this.startContainer = node; this.startOffset = 0;
+    this.endContainer = node; this.endOffset = end;
+  };
+  Range.prototype.selectNode = function (node) {
+    var parentId = Number(__jawn_dom_parent(Number(node._id)));
+    if (!isFinite(parentId) || parentId < 0) return;
+    var parent = wrap(parentId);
+    var kids = JSON.parse(String(__jawn_dom_children(parentId)));
+    var index = kids.indexOf(Number(node._id));
+    this.startContainer = parent; this.startOffset = index >= 0 ? index : 0;
+    this.endContainer = parent; this.endOffset = index >= 0 ? index + 1 : 0;
+  };
+  Range.prototype.cloneRange = function () {
+    var copy = new Range();
+    copy.startContainer = this.startContainer; copy.startOffset = this.startOffset;
+    copy.endContainer = this.endContainer; copy.endOffset = this.endOffset;
+    return copy;
+  };
+  Range.prototype.detach = function () {};
+  Range.prototype.toString = function () {
+    if (!this.startContainer || !this.endContainer) return '';
+    var raw = __jawn_range_text(
+      Number(this.startContainer._id), this.startOffset,
+      Number(this.endContainer._id), this.endOffset);
+    return raw === null || raw === undefined ? '' : String(raw);
+  };
+
   var selectionObject = {
     get anchorNode() { return wrap(selectionState().anchorNode); },
     get anchorOffset() { return Number(selectionState().anchorOffset); },
@@ -1003,10 +1117,40 @@ pub const DOM_SHIM_JS: &str = r#"
     selectAllChildren: function (node) {
       return !!(node && node._id !== undefined && __jawn_selection_select_children(Number(node._id)));
     },
+    getRangeAt: function (index) {
+      if (Number(index) !== 0) throw new RangeError('only one range');
+      var state = selectionState();
+      var range = new Range();
+      range.startContainer = wrap(state.anchorNode);
+      range.startOffset = state.anchorOffset;
+      range.endContainer = wrap(state.focusNode);
+      range.endOffset = state.focusOffset;
+      return range;
+    },
+    addRange: function (range) {
+      if (!range || !range.startContainer || !range.endContainer) return;
+      __jawn_selection_set(
+        Number(range.startContainer._id), Number(range.startOffset),
+        Number(range.endContainer._id), Number(range.endOffset));
+    },
+    removeRange: function (range) { __jawn_selection_clear(); },
     removeAllRanges: function () { __jawn_selection_clear(); }
   };
   globalThis.getSelection = function () { return selectionObject; };
   document.getSelection = function () { return selectionObject; };
+  Object.defineProperty(document, 'designMode', {
+    get: function () { return __jawn_dom_design_mode() ? 'on' : 'off'; },
+    set: function (value) { __jawn_dom_set_design_mode(String(value).toLowerCase() === 'on'); },
+    enumerable: true
+  });
+  document.execCommand = function (command, showUI, value) {
+    var active = __jawn_dom_active_element();
+    var target = active === null || active === undefined || Number(active) < 0
+      ? Number(__jawn_dom_body()) : Number(active);
+    if (!isFinite(target) || target < 0) target = DOCUMENT;
+    return !!__jawn_dom_exec_command(target, String(command), value === undefined ? '' : String(value));
+  };
+  document.hasFocus = function () { return !!__jawn_dom_has_focus(); };
 
   var location = JSON.parse(String(__jawn_dom_location()));
   globalThis.window = globalThis;
@@ -2222,6 +2366,101 @@ pub(crate) fn install_dom_host_functions_with_policy_and_console(
         let pointer_id = arg_id(args, 1, "pointer id")? as u32;
         Ok(JsValue::Bool(dom.has_pointer_capture(node, pointer_id)))
     });
+    dom_host!(runtime, slot, "__jawn_range_text", |dom, args| {
+        let start_node = arg_id(args, 0, "start node")?;
+        let start_offset = arg_id(args, 1, "start offset")?;
+        let end_node = arg_id(args, 2, "end node")?;
+        let end_offset = arg_id(args, 3, "end offset")?;
+        Ok(match dom.range_text(
+            crate::selection::SelectionPoint::new(start_node, start_offset),
+            crate::selection::SelectionPoint::new(end_node, end_offset),
+        ) {
+            Some(text) => JsValue::String(text),
+            None => JsValue::Null,
+        })
+    });
+    dom_host!(runtime, slot, "__jawn_dom_design_mode", |dom, _args| {
+        Ok(JsValue::Bool(dom.design_mode()))
+    });
+    dom_host!(runtime, slot, "__jawn_dom_set_design_mode", |dom, args| {
+        dom.set_design_mode(arg_bool(args, 0));
+        Ok(JsValue::Bool(true))
+    });
+    dom_host!(runtime, slot, "__jawn_dom_exec_command", |dom, args| {
+        let node = arg_id(args, 0, "node")?;
+        let command = arg_str(args, 1, "command")?;
+        let value = args.get(2).and_then(JsValue::as_str).unwrap_or("");
+        Ok(JsValue::Bool(dom.exec_command(node, &command, value)))
+    });
+    dom_host!(runtime, slot, "__jawn_dom_labels", |dom, args| {
+        let node = arg_id(args, 0, "node")?;
+        Ok(JsValue::String(ids_json(&dom.labels(node))))
+    });
+    dom_host!(runtime, slot, "__jawn_dom_default_value", |dom, args| {
+        let node = arg_id(args, 0, "node")?;
+        Ok(JsValue::String(dom.default_value(node)))
+    });
+    dom_host!(runtime, slot, "__jawn_dom_default_checked", |dom, args| {
+        let node = arg_id(args, 0, "node")?;
+        Ok(JsValue::Bool(dom.default_checked(node)))
+    });
+    dom_host!(runtime, slot, "__jawn_dom_step_up", |dom, args| {
+        let node = arg_id(args, 0, "node")?;
+        let steps = args.get(1).and_then(JsValue::as_f64).unwrap_or(1.0) as i32;
+        Ok(JsValue::Bool(dom.step_up(node, steps)))
+    });
+    dom_host!(runtime, slot, "__jawn_dom_step_down", |dom, args| {
+        let node = arg_id(args, 0, "node")?;
+        let steps = args.get(1).and_then(JsValue::as_f64).unwrap_or(1.0) as i32;
+        Ok(JsValue::Bool(dom.step_down(node, steps)))
+    });
+    dom_host!(runtime, slot, "__jawn_dom_node_value", |dom, args| {
+        let node = arg_id(args, 0, "node")?;
+        Ok(match dom.node_value(node) {
+            Some(value) => JsValue::String(value),
+            None => JsValue::Null,
+        })
+    });
+    dom_host!(runtime, slot, "__jawn_dom_set_node_value", |dom, args| {
+        let node = arg_id(args, 0, "node")?;
+        let value = arg_str(args, 1, "node value")?;
+        dom.set_node_value(node, &value)
+            .map_err(|error| JsError::new(error.to_string()))?;
+        Ok(JsValue::Undefined)
+    });
+    dom_host!(runtime, slot, "__jawn_dom_get_root_node", |dom, args| {
+        let mut root = arg_id(args, 0, "node")?;
+        while let Some(parent) = dom.parent(root) {
+            root = parent;
+        }
+        Ok(JsValue::Number(root as f64))
+    });
+    dom_host!(runtime, slot, "__jawn_dom_contains", |dom, args| {
+        let node = arg_id(args, 0, "node")?;
+        let other = arg_id(args, 1, "other node")?;
+        Ok(JsValue::Bool(dom.contains(node, other)))
+    });
+    dom_host!(runtime, slot, "__jawn_dom_is_equal_node", |dom, args| {
+        let left = arg_id(args, 0, "node")?;
+        let right = arg_id(args, 1, "other node")?;
+        Ok(JsValue::Bool(dom.is_equal_node(left, right)))
+    });
+    dom_host!(runtime, slot, "__jawn_dom_compare_document_position", |dom, args| {
+        let left = arg_id(args, 0, "node")?;
+        let right = arg_id(args, 1, "other node")?;
+        Ok(JsValue::Number(dom.compare_document_position(left, right) as f64))
+    });
+    dom_host!(runtime, slot, "__jawn_dom_normalize", |dom, args| {
+        let node = arg_id(args, 0, "node")?;
+        Ok(JsValue::Number(dom.normalize(node) as f64))
+    });
+    dom_host!(runtime, slot, "__jawn_dom_has_focus", |dom, _args| {
+        Ok(JsValue::Bool(dom.has_focus()))
+    });
+    dom_host!(runtime, slot, "__jawn_dom_set_focus", |dom, args| {
+        dom.set_focus(arg_bool(args, 0));
+        Ok(JsValue::Bool(true))
+    });
     dom_host!(runtime, slot, "__jawn_dom_insert_text", |dom, args| {
         let node = arg_id(args, 0, "node")?;
         let text = arg_str(args, 1, "inserted text")?;
@@ -2589,6 +2828,8 @@ pub fn forward_event_to_js(
             .submitter
             .map(|node| JsValue::Number(node as f64))
             .unwrap_or(JsValue::Undefined),
+        JsValue::Number(event.time_stamp),
+        JsValue::Bool(event.is_trusted),
     ];
     let outcome = crate::containment::contain("dispatch", || {
         runtime.call_global("__jawn_dom_dispatch_js", &args)?;
@@ -4120,6 +4361,154 @@ mod tests {
                     &[(a as f64).into(), 3.0.into()]
                 )
                 .unwrap(),
+            JsValue::Bool(false)
+        );
+        drop(guard);
+    }
+
+    #[test]
+    fn a2_next_five_host_functions_roundtrip() {
+        let mut dom = Dom::parse(
+            "<form><label id=\"l\" for=\"q\">Q</label>\
+             <input id=\"q\" value=\"hi\">\
+             <input id=\"n\" type=\"number\" min=\"0\" max=\"10\" step=\"5\" value=\"2\">\
+             <input id=\"c\" type=\"checkbox\" checked></form>\
+             <div id=\"d\">one <b>x</b> two</div>\
+             <input id=\"t\" value=\"abc\">",
+        );
+        let l = dom.get_element_by_id("l").unwrap();
+        let q = dom.get_element_by_id("q").unwrap();
+        let n = dom.get_element_by_id("n").unwrap();
+        let c = dom.get_element_by_id("c").unwrap();
+        let d = dom.get_element_by_id("d").unwrap();
+        let t = dom.get_element_by_id("t").unwrap();
+        let text_d = dom.children(d)[0];
+        let bold = dom.query_selector("b").unwrap();
+        let bold_text = dom.children(bold)[0];
+        let mut runtime = RecordingRuntime::new();
+        let guard =
+            install_dom_host_functions(&mut dom, "https://example.test/a2-5", &mut runtime)
+                .unwrap();
+        let shim = &runtime.evals[0];
+        for needle in [
+            "document.createRange",
+            "getRangeAt",
+            "addRange",
+            "designMode",
+            "execCommand",
+            "defaultValue",
+            "defaultChecked",
+            "stepUp",
+            "stepDown",
+            "compareDocumentPosition",
+            "isEqualNode",
+            "nodeValue",
+            "getRootNode",
+            "normalize",
+            "hasFocus",
+            "timeStamp",
+            "isTrusted",
+        ] {
+            assert!(shim.contains(needle), "shim missing {needle}");
+        }
+
+        assert_eq!(
+            runtime
+                .call_global(
+                    "__jawn_range_text",
+                    &[
+                        (text_d as f64).into(),
+                        1.0.into(),
+                        (bold_text as f64).into(),
+                        1.0.into(),
+                    ]
+                )
+                .unwrap(),
+            JsValue::String("ne x".into())
+        );
+        assert_eq!(
+            runtime
+                .call_global("__jawn_dom_set_design_mode", &[true.into()])
+                .unwrap(),
+            JsValue::Bool(true)
+        );
+        assert!(dom.design_mode());
+        assert_eq!(
+            runtime
+                .call_global("__jawn_dom_exec_command", &[(t as f64).into(), "insertText".into(), "!".into()])
+                .unwrap(),
+            JsValue::Bool(true)
+        );
+        assert_eq!(dom.value(t).as_deref(), Some("abc!"));
+        assert_eq!(
+            runtime
+                .call_global("__jawn_dom_labels", &[(q as f64).into()])
+                .unwrap(),
+            JsValue::String(format!("[{l}]"))
+        );
+        assert_eq!(
+            runtime
+                .call_global("__jawn_dom_default_value", &[(q as f64).into()])
+                .unwrap(),
+            JsValue::String("hi".into())
+        );
+        assert_eq!(
+            runtime
+                .call_global("__jawn_dom_default_checked", &[(c as f64).into()])
+                .unwrap(),
+            JsValue::Bool(true)
+        );
+        assert_eq!(
+            runtime
+                .call_global("__jawn_dom_step_up", &[(n as f64).into(), 1.0.into()])
+                .unwrap(),
+            JsValue::Bool(true)
+        );
+        assert_eq!(dom.value(n).as_deref(), Some("5"));
+        assert_eq!(
+            runtime.call_global("__jawn_dom_node_value", &[(text_d as f64).into()]).unwrap(),
+            JsValue::String("one ".into())
+        );
+        let clone = dom.clone_node(bold, true).unwrap();
+        assert_eq!(
+            runtime
+                .call_global(
+                    "__jawn_dom_is_equal_node",
+                    &[(bold as f64).into(), (clone as f64).into()]
+                )
+                .unwrap(),
+            JsValue::Bool(true)
+        );
+        assert_eq!(
+            runtime
+                .call_global(
+                    "__jawn_dom_compare_document_position",
+                    &[(d as f64).into(), (bold as f64).into()]
+                )
+                .unwrap(),
+            JsValue::Number(20.0)
+        );
+        let box_id = dom.create_element("div");
+        let one = dom.create_text("a");
+        let two = dom.create_text("b");
+        dom.append_child(box_id, one).unwrap();
+        dom.append_child(box_id, two).unwrap();
+        assert_eq!(
+            runtime
+                .call_global("__jawn_dom_normalize", &[(box_id as f64).into()])
+                .unwrap(),
+            JsValue::Number(1.0)
+        );
+        assert_eq!(dom.text_content(box_id), "ab");
+        assert_eq!(
+            runtime.call_global("__jawn_dom_has_focus", &[]).unwrap(),
+            JsValue::Bool(true)
+        );
+        runtime
+            .call_global("__jawn_dom_set_focus", &[false.into()])
+            .unwrap();
+        assert_eq!(
+            runtime.call_global("__jawn_dom_has_focus", &[]).unwrap(),
             JsValue::Bool(false)
         );
         drop(guard);
