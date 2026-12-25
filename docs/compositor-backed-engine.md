@@ -2999,6 +2999,23 @@ reports page timers/rAF/frame pacing beside `power_audit.pl`'s CPU/wakeups/PSS,
 with options for the client tree and JSON output. Focus the window before
 judging the focus-gated path.
 
+### A4.10 console measurements (2026-12-25)
+
+`scripts/jawn_web_measure.pl --runtime jawnjs --frames 30 --machine <label>`
+(the page runtime where the console host lives), and the `jawn-web-console`
+debug binary on the dev box (200 eval lines in 14.1 ms, ~0.07 ms per line, max
+RSS 4544 kB, startup and eval wall under 10 ms):
+
+| Machine | startup_ms | frame_ms | active_ms | fps | cpu_ms | rss_kb | pss_kb |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| box (dev) | 4.831 | 4.868 | 146.040 | 205.4 | 150 | 27964 | 26610 |
+| laptop | 3.218 | 2.996 | 89.885 | 333.8 | 90 | 29036 | 26640 |
+| phone (android-preload) | 0.387 | 0.217 | 6.521 | 4600.3 | 10 | 17188 | 14797 |
+
+Idle CPU was 0.000 ms on all three and no idle frames or wakeups were
+recorded; the console host is admitted only on first-party pages and adds no
+timers or frames.
+
 ### A4.8.5 native jQuery measurements (2026-12-24)
 
 Measured with `engine/crates/jawn-web/examples/measure_jquery.rs` through
@@ -5724,6 +5741,17 @@ console; errors carry line/column; tests, measurements and docs are green.
   Terminal help topic in `perl/help/topics_web.pl` describes the JS console
   view, its continuation, history and Clear in the on-screen words; the new UI
   strings use `subs::ui`/`jawnosT` for on-demand translation. Tests:
+  `engine/crates/jawn-web/tests/a410_console.rs` and
+  `t/2185-jawnjs-repl-terminal-console.t`.
+
+- **A4.10.5 A4.10 exit tests, measurements and docs landed 2026-12-25
+  (job 00000293):** the exit is pinned by
+  `a410_exit_first_party_console_round_trip_and_untrusted_refusal` plus the
+  A4.10.1–A4.10.4 tests: a first-party page console evaluates lines with
+  inspection, continuation, console drain and interrupt; an untrusted or
+  pinned-away origin has no console host; errors carry line/column. The
+  console binary and per-machine page rows are recorded in §5
+  (`### A4.10 console measurements (2026-12-25)`). Tests:
   `engine/crates/jawn-web/tests/a410_console.rs` and
   `t/2185-jawnjs-repl-terminal-console.t`.
 ### A4.6/A4.4 real Manager page fixes landed 2026-12-25 (jobs 00000270, 00000271)

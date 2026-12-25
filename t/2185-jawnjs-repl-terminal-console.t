@@ -134,11 +134,19 @@ like($engine_backend, qr/console\\":/, 'the capability record carries console');
 like($web_lib, qr/console_capable/, 'lib.rs re-exports console_capable');
 like($topics_web, qr/JS console is the fifth view/, 'the Terminal help topic describes the JS console');
 like($topics_web, qr/Switch to JS console to evaluate/, 'the Terminal help steps cover the JS console');
-for my $name (qw/pinned_console_origin_refuses_another_origin console_capability_follows_the_jawnjs_build/) {
+for my $name (qw/pinned_console_origin_refuses_another_origin console_capability_follows_the_jawnjs_build a410_exit_first_party_console_round_trip_and_untrusted_refusal/) {
     like($web_tests, qr/fn $name\b/, "console test $name exists");
 }
 like($design, qr/A4\.10\.4 Console policy, capability gate and help landed 2026-12-25/, 'design doc records A4.10.4');
 like($acceptance, qr/A4\.10\.4 console policy and capability gate landed 2026-12-25/, 'compatibility doc records A4.10.4');
+
+# A4.10.5 exit tests, measurements and docs
+like($design, qr/A4\.10\.5 A4\.10 exit tests, measurements and docs landed 2026-12-25/, 'design doc records A4.10.5');
+like($acceptance, qr/A4\.10\.5 A4\.10 exit tests, measurements and docs landed 2026-12-25/, 'compatibility doc records A4.10.5');
+like($design, qr/### A4\.10 console measurements \(2026-12-25\)/, 'the design doc records the A4.10 console measurements');
+for my $machine ('box (dev)', 'laptop', 'phone (android-preload)') {
+    like($design, qr/\| \Q$machine\E \|/, "the measurement table has a $machine row");
+}
 
 my $cargo = $ENV{CARGO} || '';
 if (!length $cargo) {

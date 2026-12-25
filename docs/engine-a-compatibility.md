@@ -3187,4 +3187,10 @@ settings/flag change. Tests: `desktop/tests/test_jawn_web_shell.py`,
   console view. Tests: `engine/crates/jawn-web/tests/a410_console.rs` and
   `t/2185-jawnjs-repl-terminal-console.t`.
 
+- **A4.10.5 A4.10 exit tests, measurements and docs landed 2026-12-25 (job
+  00000293):** the A4.10 exit is pinned as tests (first-party console with
+  inspection, continuation, console drain and interrupt; untrusted/off-origin
+  refusal; located errors) and console/page rows are recorded for box, laptop
+  and phone in `docs/compositor-backed-engine.md` §5.
+
 

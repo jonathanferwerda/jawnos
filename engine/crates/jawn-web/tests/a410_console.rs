@@ -163,6 +163,94 @@ mod with_jawnjs {
     }
 
     #[test]
+    fn a410_exit_first_party_console_round_trip_and_untrusted_refusal() {
+        let mut page = Page::parse("<html></html>");
+        let mut runtime = jawn_web::select_runtime(Some("jawnjs")).unwrap();
+        let policy = PagePolicy::first_party().allow_console_origin("https://jawnos.test");
+        page.run_page("https://jawnos.test/manager", runtime.as_mut(), &policy, 1)
+            .expect("first-party page");
+        assert_eq!(
+            runtime
+                .eval("typeof __jawn_console_eval")
+                .unwrap()
+                .as_str(),
+            Some("function")
+        );
+        let inspected = runtime
+            .eval("JSON.parse(__jawn_console_eval('var x = 20; ({ n: x + 1 })')).value")
+            .unwrap();
+        assert_eq!(inspected.as_str(), Some("{ n: 21 }"));
+        let open = runtime
+            .eval("JSON.parse(__jawn_console_eval('function twice(n) {')).incomplete")
+            .unwrap();
+        assert_eq!(open.as_bool(), Some(true));
+        let closed = runtime
+            .eval("JSON.parse(__jawn_console_eval('  return n * 2;\\n}')).incomplete")
+            .unwrap();
+        assert_eq!(closed.as_bool(), Some(false));
+        let called = runtime
+            .eval("JSON.parse(__jawn_console_eval('console.info(\"hi\"); twice(21)')).value")
+            .unwrap();
+        assert_eq!(called.as_str(), Some("42"));
+        let warned = runtime
+            .eval("JSON.parse(__jawn_console_eval('console.warn(\"w\"); 1')).value")
+            .unwrap();
+        assert_eq!(warned.as_str(), Some("1"));
+        let page_console = page.take_console();
+        assert!(
+            page_console
+                .iter()
+                .any(|entry| entry.line().contains("warn: w")),
+            "page console saw: {:?}",
+            page_console
+                .iter()
+                .map(|entry| entry.line())
+                .collect::<Vec<_>>()
+        );
+        let location = runtime
+            .eval("var e = JSON.parse(__jawn_console_eval('var a = 1;\\nvar b = ;')).error; e.line + ':' + e.column")
+            .unwrap();
+        assert_eq!(location.as_str(), Some("2:9"));
+
+        let mut console = Console::new();
+        let _ = console.evaluate(runtime.as_mut(), "var keep = 41;");
+        let handle = runtime.interrupt_handle().expect("jawnjs interrupt handle");
+        let worker = std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(20));
+            handle.store(true, std::sync::atomic::Ordering::SeqCst);
+        });
+        let stopped = console.evaluate(runtime.as_mut(), "while (true) {}");
+        worker.join().unwrap();
+        assert!(stopped.error.is_some());
+        assert_eq!(
+            console
+                .evaluate(runtime.as_mut(), "keep + 1")
+                .value
+                .as_deref(),
+            Some("42")
+        );
+
+        let mut untrusted = Page::parse("<html></html>");
+        let mut untrusted_runtime = jawn_web::select_runtime(Some("jawnjs")).unwrap();
+        untrusted
+            .run_page(
+                "https://outsider.test/",
+                untrusted_runtime.as_mut(),
+                &PagePolicy::untrusted(),
+                1,
+            )
+            .expect("untrusted page");
+        assert_eq!(
+            untrusted_runtime
+                .eval("typeof __jawn_console_eval")
+                .unwrap()
+                .as_str(),
+            Some("undefined")
+        );
+        assert!(!policy.allows_console_for("https://outsider.test/"));
+    }
+
+    #[test]
     fn a_backend_without_an_inspector_falls_back_to_a_plain_rendering() {
         let mut runtime = NullRuntime;
         let mut console = Console::new();
