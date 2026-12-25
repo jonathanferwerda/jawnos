@@ -174,7 +174,7 @@ SKIP: {
 		],
 	);
 	for my $label (
-		'live timing targets', 'pure integration targets', 'unit and bin targets', 'voice crates'
+		'live timing targets', 'pure integration targets', 'unit and bin targets', 'voice and UI crates'
 	) {
 		my @cmd = ( 'cargo', 'test', '--offline', '--manifest-path', $manifest, @{ $groups{$label} } );
 		my ( $code, $text, $err ) = capture(@cmd);
