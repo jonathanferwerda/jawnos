@@ -52,12 +52,16 @@ fn expr_has_suspend(expr: &Expr) -> bool {
             .any(|part| matches!(part, TemplatePart::Expr(expr) if expr_has_suspend(expr))),
         Expr::Array(items) | Expr::Sequence(items) => items.iter().any(expr_has_suspend),
         Expr::Spread(inner) => expr_has_suspend(inner),
+        Expr::DynamicImport(inner) => expr_has_suspend(inner),
         Expr::Object(entries) => entries.iter().any(|entry| match entry {
             ObjectEntry::Property(_, expr)
             | ObjectEntry::Getter(_, expr)
             | ObjectEntry::Setter(_, expr)
             | ObjectEntry::Spread(expr) => expr_has_suspend(expr),
-            ObjectEntry::ComputedProperty(key, value) => {
+            ObjectEntry::ComputedProperty(key, value)
+            | ObjectEntry::ComputedMethod(key, value)
+            | ObjectEntry::ComputedGetter(key, value)
+            | ObjectEntry::ComputedSetter(key, value) => {
                 expr_has_suspend(key) || expr_has_suspend(value)
             }
         }),
@@ -87,6 +91,10 @@ fn expr_has_suspend(expr: &Expr) -> bool {
 fn stmt_has_suspend(stmt: &Stmt) -> bool {
     match stmt {
         Stmt::Empty | Stmt::Function { .. } | Stmt::Break | Stmt::Continue => false,
+        Stmt::Import { .. } | Stmt::ExportNamed { .. } | Stmt::ExportAll { .. } => false,
+        Stmt::ExportDecl { decl, .. } => stmt_has_suspend(decl),
+        Stmt::ExportDefaultDecl(decl) => stmt_has_suspend(decl),
+        Stmt::ExportDefaultExpr(expr) => expr_has_suspend(expr),
         Stmt::Block(body) => body.iter().any(stmt_has_suspend),
         Stmt::Label(_, body) => stmt_has_suspend(body),
         Stmt::Class { .. } => false,
@@ -496,7 +504,8 @@ fn eval_object_entries_cps(
                 }),
             )
         }
-        ObjectEntry::ComputedProperty(key_expr, value_expr) => {
+        ObjectEntry::ComputedProperty(key_expr, value_expr)
+        | ObjectEntry::ComputedMethod(key_expr, value_expr) => {
             let env3 = env.clone();
             let next2 = next.clone();
             eval_expr_cps(
@@ -518,6 +527,80 @@ fn eval_object_entries_cps(
                                 Err(sig) => call(&next3, rt, Err(sig)),
                                 Ok(value) => {
                                     rt.set_prop(id, &key, value);
+                                    call(&next3, rt, Ok(Value::Undefined))
+                                }
+                            }),
+                        )
+                    }
+                }),
+            )
+        }
+        ObjectEntry::ComputedGetter(key_expr, function_expr) => {
+            let env3 = env.clone();
+            let next2 = next.clone();
+            eval_expr_cps(
+                rt,
+                &key_expr,
+                &env,
+                sc(move |rt, result| match result {
+                    Err(sig) => call(&next2, rt, Err(sig)),
+                    Ok(key_value) => {
+                        let key = to_property_key(&key_value);
+                        let env4 = env3.clone();
+                        let next3 = next2.clone();
+                        let function_expr = function_expr.clone();
+                        eval_expr_cps(
+                            rt,
+                            &function_expr,
+                            &env4,
+                            sc(move |rt, result| match result {
+                                Err(sig) => call(&next3, rt, Err(sig)),
+                                Ok(value) => {
+                                    if let Value::Obj(fid) = value {
+                                        rt.heap[id.0]
+                                            .borrow_mut()
+                                            .accessors
+                                            .entry(key.clone())
+                                            .or_default()
+                                            .get = Some(fid);
+                                    }
+                                    call(&next3, rt, Ok(Value::Undefined))
+                                }
+                            }),
+                        )
+                    }
+                }),
+            )
+        }
+        ObjectEntry::ComputedSetter(key_expr, function_expr) => {
+            let env3 = env.clone();
+            let next2 = next.clone();
+            eval_expr_cps(
+                rt,
+                &key_expr,
+                &env,
+                sc(move |rt, result| match result {
+                    Err(sig) => call(&next2, rt, Err(sig)),
+                    Ok(key_value) => {
+                        let key = to_property_key(&key_value);
+                        let env4 = env3.clone();
+                        let next3 = next2.clone();
+                        let function_expr = function_expr.clone();
+                        eval_expr_cps(
+                            rt,
+                            &function_expr,
+                            &env4,
+                            sc(move |rt, result| match result {
+                                Err(sig) => call(&next3, rt, Err(sig)),
+                                Ok(value) => {
+                                    if let Value::Obj(fid) = value {
+                                        rt.heap[id.0]
+                                            .borrow_mut()
+                                            .accessors
+                                            .entry(key.clone())
+                                            .or_default()
+                                            .set = Some(fid);
+                                    }
                                     call(&next3, rt, Ok(Value::Undefined))
                                 }
                             }),
@@ -606,6 +689,13 @@ enum AssignSlot {
 fn combine_assign(op: AssignOp, current: Value, rhs: Value) -> Result<Value, Signal> {
     match op {
         AssignOp::Set => Ok(rhs),
+        AssignOp::Or => Ok(if truthy(&current) { current } else { rhs }),
+        AssignOp::And => Ok(if truthy(&current) { rhs } else { current }),
+        AssignOp::Nullish => Ok(if matches!(current, Value::Null | Value::Undefined) {
+            rhs
+        } else {
+            current
+        }),
         AssignOp::Add => binary_add(current, rhs),
         AssignOp::Sub => Ok(binary_num(current, rhs, |a, b| a - b)),
         AssignOp::Mul => Ok(binary_num(current, rhs, |a, b| a * b)),

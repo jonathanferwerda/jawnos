@@ -43,6 +43,17 @@ impl ParseOptions {
             max_depth: 128,
         }
     }
+
+    /// Explicit large-bundle budget for the few oversized vendor artifacts
+    /// (pdf.worker.min.js 430,687 tokens, xlsx.full.min.js 256,788 tokens)
+    /// measured by the A4.6 corpus follow-up (job 00000238).
+    pub fn vendor_bundle() -> ParseOptions {
+        ParseOptions {
+            max_source_bytes: 16_000_000,
+            max_tokens: 600_000,
+            max_depth: 128,
+        }
+    }
 }
 
 pub struct Parser {
@@ -208,9 +219,254 @@ impl Parser {
     pub fn parse_program(&mut self) -> Result<Program, JsError> {
         let mut body = Vec::new();
         while !matches!(self.peek(), Tok::Eof) {
+            if self.at_ident("import")
+                && !matches!(self.peek_at(1), Tok::Punct(p) if p == "(" || p == ".")
+            {
+                body.push(self.parse_import_decl()?);
+                continue;
+            }
+            if self.at_ident("export") {
+                body.push(self.parse_export_decl()?);
+                continue;
+            }
             body.push(self.parse_statement()?);
         }
         Ok(Program { body })
+    }
+
+    fn binding_name(&mut self) -> Result<String, JsError> {
+        match self.bump() {
+            Tok::Ident(name) => Ok(name),
+            Tok::Kw(kw) => Ok(kw_name(kw).to_string()),
+            other => Err(JsError::new(format!(
+                "parse error: expected binding name, got {other:?}"
+            ))),
+        }
+    }
+
+    fn exported_names_of_stmt(stmt: &Stmt) -> Vec<(String, String)> {
+        match stmt {
+            Stmt::Var(_, decls) => decls
+                .iter()
+                .map(|(name, _)| (name.clone(), name.clone()))
+                .collect(),
+            Stmt::Destructure { pattern, .. } => {
+                let mut names = Vec::new();
+                collect_pattern_names(pattern, &mut names);
+                names.into_iter().map(|name| (name.clone(), name)).collect()
+            }
+            Stmt::Function { name, .. } | Stmt::Class { name, .. } => {
+                vec![(name.clone(), name.clone())]
+            }
+            Stmt::Block(stmts) => {
+                let mut out = Vec::new();
+                for stmt in stmts {
+                    out.extend(Self::exported_names_of_stmt(stmt));
+                }
+                out
+            }
+            _ => Vec::new(),
+        }
+    }
+
+    fn parse_import_decl(&mut self) -> Result<Stmt, JsError> {
+        self.bump(); // import
+        if let Tok::Str(source) = self.peek().clone() {
+            self.bump();
+            self.skip_semicolon();
+            return Ok(Stmt::Import {
+                source,
+                default_binding: None,
+                namespace: None,
+                named: Vec::new(),
+            });
+        }
+        let mut default_binding = None;
+        let mut namespace = None;
+        let mut named = Vec::new();
+        if !self.at_punct("{") && !self.at_punct("*") {
+            default_binding = Some(self.binding_name()?);
+            self.eat_punct(",");
+        }
+        if self.eat_punct("*") {
+            if self.at_ident("as") {
+                self.bump();
+                namespace = Some(self.binding_name()?);
+            } else {
+                return self.err("import * needs `as`");
+            }
+        } else if self.eat_punct("{") {
+            while !self.at_punct("}") {
+                let imported = self.binding_name()?;
+                let local = if self.at_ident("as") {
+                    self.bump();
+                    self.binding_name()?
+                } else {
+                    imported.clone()
+                };
+                named.push((imported, local));
+                if !self.eat_punct(",") {
+                    break;
+                }
+            }
+            self.expect_punct("}")?;
+        }
+        if self.at_ident("from") {
+            self.bump();
+        } else {
+            return self.err("import needs `from`");
+        }
+        let source = match self.bump() {
+            Tok::Str(source) => source,
+            other => {
+                return Err(JsError::new(format!(
+                    "parse error: expected module specifier string, got {other:?}"
+                )))
+            }
+        };
+        self.skip_semicolon();
+        Ok(Stmt::Import {
+            source,
+            default_binding,
+            namespace,
+            named,
+        })
+    }
+
+    fn parse_export_decl(&mut self) -> Result<Stmt, JsError> {
+        self.bump(); // export
+        if self.at_kw(Kw::Default) {
+            self.bump();
+            if self.at_kw(Kw::Class) {
+                if matches!(self.peek_at(1), Tok::Ident(_)) {
+                    let decl = self.parse_class()?;
+                    return Ok(Stmt::ExportDefaultDecl(Box::new(decl)));
+                }
+                let expr = self.parse_class_expr()?;
+                self.skip_semicolon();
+                return Ok(Stmt::ExportDefaultExpr(expr));
+            }
+            if self.at_kw(Kw::Function)
+                || (self.at_ident("async") && matches!(self.peek_at(1), Tok::Kw(Kw::Function)))
+            {
+                let is_async = if self.at_ident("async") {
+                    self.bump();
+                    true
+                } else {
+                    false
+                };
+                self.expect_kw(Kw::Function)?;
+                let generator = self.eat_punct("*");
+                if matches!(self.peek(), Tok::Ident(_)) {
+                    let name = self.expect_ident()?;
+                    let params = self.parse_params()?;
+                    let body = self.parse_function_body(is_async, generator)?;
+                    let decl = Stmt::Function {
+                        name,
+                        params,
+                        body,
+                        is_async,
+                        generator,
+                    };
+                    return Ok(Stmt::ExportDefaultDecl(Box::new(decl)));
+                }
+                let params = self.parse_params()?;
+                let body = self.parse_function_body(is_async, generator)?;
+                self.skip_semicolon();
+                return Ok(Stmt::ExportDefaultExpr(Expr::Function {
+                    name: None,
+                    params,
+                    body,
+                    is_async,
+                    generator,
+                }));
+            }
+            let expr = self.parse_assignment()?;
+            self.skip_semicolon();
+            return Ok(Stmt::ExportDefaultExpr(expr));
+        }
+        if self.at_kw(Kw::Var) || self.at_kw(Kw::Let) || self.at_kw(Kw::Const) {
+            let decl = self.parse_var_decl()?;
+            let names = Self::exported_names_of_stmt(&decl);
+            return Ok(Stmt::ExportDecl {
+                decl: Box::new(decl),
+                names,
+            });
+        }
+        if self.at_kw(Kw::Function)
+            || (self.at_ident("async") && matches!(self.peek_at(1), Tok::Kw(Kw::Function)))
+        {
+            let decl = self.parse_function_decl()?;
+            let names = Self::exported_names_of_stmt(&decl);
+            return Ok(Stmt::ExportDecl {
+                decl: Box::new(decl),
+                names,
+            });
+        }
+        if self.at_kw(Kw::Class) {
+            let decl = self.parse_class()?;
+            let names = Self::exported_names_of_stmt(&decl);
+            return Ok(Stmt::ExportDecl {
+                decl: Box::new(decl),
+                names,
+            });
+        }
+        if self.eat_punct("*") {
+            let namespace = if self.at_ident("as") {
+                self.bump();
+                Some(self.binding_name()?)
+            } else {
+                None
+            };
+            if self.at_ident("from") {
+                self.bump();
+            } else {
+                return self.err("export * needs `from`");
+            }
+            let source = match self.bump() {
+                Tok::Str(source) => source,
+                other => {
+                    return Err(JsError::new(format!(
+                        "parse error: expected module specifier string, got {other:?}"
+                    )))
+                }
+            };
+            self.skip_semicolon();
+            return Ok(Stmt::ExportAll { source, namespace });
+        }
+        if self.eat_punct("{") {
+            let mut entries = Vec::new();
+            while !self.at_punct("}") {
+                let local = self.binding_name()?;
+                let exported = if self.at_ident("as") {
+                    self.bump();
+                    self.binding_name()?
+                } else {
+                    local.clone()
+                };
+                entries.push((local, exported));
+                if !self.eat_punct(",") {
+                    break;
+                }
+            }
+            self.expect_punct("}")?;
+            let source = if self.at_ident("from") {
+                self.bump();
+                match self.bump() {
+                    Tok::Str(source) => Some(source),
+                    other => {
+                        return Err(JsError::new(format!(
+                            "parse error: expected module specifier string, got {other:?}"
+                        )))
+                    }
+                }
+            } else {
+                None
+            };
+            self.skip_semicolon();
+            return Ok(Stmt::ExportNamed { source, entries });
+        }
+        self.err("unsupported export form")
     }
 
     fn parse_block_body(&mut self) -> Result<Vec<Stmt>, JsError> {
@@ -485,27 +741,42 @@ impl Parser {
             VarKind::Const
         };
         let mut decls = Vec::new();
-        if self.at_punct("[") || self.at_punct("{") {
-            let pattern = self.parse_pattern()?;
-            self.expect_punct("=")?;
-            let init = self.parse_assignment()?;
-            self.skip_semicolon();
-            return Ok(Stmt::Destructure { kind, pattern, init });
-        }
+        let mut stmts = Vec::new();
+        let mut saw_pattern = false;
         loop {
-            let name = self.expect_ident()?;
-            let init = if self.eat_punct("=") {
-                Some(self.parse_assignment()?)
+            if self.at_punct("[") || self.at_punct("{") {
+                saw_pattern = true;
+                if !decls.is_empty() {
+                    stmts.push(Stmt::Var(kind, std::mem::take(&mut decls)));
+                }
+                let pattern = self.parse_pattern()?;
+                self.expect_punct("=")?;
+                let init = self.parse_assignment()?;
+                stmts.push(Stmt::Destructure { kind, pattern, init });
             } else {
-                None
-            };
-            decls.push((name, init));
+                let name = self.expect_ident()?;
+                let init = if self.eat_punct("=") {
+                    Some(self.parse_assignment()?)
+                } else {
+                    None
+                };
+                decls.push((name, init));
+            }
             if !self.eat_punct(",") {
                 break;
             }
         }
         self.skip_semicolon();
-        Ok(Stmt::Var(kind, decls))
+        if !saw_pattern {
+            return Ok(Stmt::Var(kind, decls));
+        }
+        if !decls.is_empty() {
+            stmts.push(Stmt::Var(kind, decls));
+        }
+        if stmts.len() == 1 {
+            return Ok(stmts.pop().unwrap());
+        }
+        Ok(Stmt::Block(stmts))
     }
 
     fn parse_pattern(&mut self) -> Result<Pattern, JsError> {
@@ -843,7 +1114,26 @@ impl Parser {
 
     fn parse_assignment(&mut self) -> Result<Expr, JsError> {
         let left = self.parse_conditional()?;
-        let op = if self.at_punct("=") {
+        let logical_op = if (self.at_punct("||") || self.at_punct("&&") || self.at_punct("??"))
+            && matches!(self.peek_at(1), Tok::Punct(p) if p == "=")
+        {
+            let operator = match self.peek() {
+                Tok::Punct(p) => p.clone(),
+                _ => unreachable!(),
+            };
+            self.bump();
+            self.bump();
+            Some(match operator.as_str() {
+                "||" => AssignOp::Or,
+                "&&" => AssignOp::And,
+                _ => AssignOp::Nullish,
+            })
+        } else {
+            None
+        };
+        let op = if logical_op.is_some() {
+            logical_op
+        } else if self.at_punct("=") {
             Some(AssignOp::Set)
         } else if self.at_punct("+=") {
             Some(AssignOp::Add)
@@ -876,7 +1166,9 @@ impl Parser {
             if !matches!(left, Expr::Ident(_) | Expr::Member { .. } | Expr::OptionalMember { .. }) {
                 return self.err("invalid assignment target");
             }
-            self.bump();
+            if logical_op.is_none() {
+                self.bump();
+            }
             let value = self.parse_assignment()?;
             return Ok(Expr::Assign {
                 op,
@@ -905,9 +1197,13 @@ impl Parser {
     fn parse_or(&mut self) -> Result<Expr, JsError> {
         let mut left = self.parse_and()?;
         loop {
-            let op = if self.at_punct("||") {
+            let op = if self.at_punct("||")
+                && !matches!(self.peek_at(1), Tok::Punct(p) if p == "=")
+            {
                 LogOp::Or
-            } else if self.at_punct("??") {
+            } else if self.at_punct("??")
+                && !matches!(self.peek_at(1), Tok::Punct(p) if p == "=")
+            {
                 LogOp::Nullish
             } else {
                 break;
@@ -925,7 +1221,9 @@ impl Parser {
 
     fn parse_and(&mut self) -> Result<Expr, JsError> {
         let mut left = self.parse_bit_or()?;
-        while self.at_punct("&&") {
+        while self.at_punct("&&")
+            && !matches!(self.peek_at(1), Tok::Punct(p) if p == "=")
+        {
             self.bump();
             let right = self.parse_bit_or()?;
             left = Expr::Logical {
@@ -1448,6 +1746,13 @@ impl Parser {
                 Ok(Expr::Super)
             }
             Tok::Ident(name) => {
+                if name == "import" && matches!(self.peek_at(1), Tok::Punct(p) if p == "(") {
+                    self.bump();
+                    self.expect_punct("(")?;
+                    let specifier = self.parse_assignment()?;
+                    self.expect_punct(")")?;
+                    return Ok(Expr::DynamicImport(Box::new(specifier)));
+                }
                 if name == "async" {
                     // `async function` expression.
                     if matches!(self.peek_at(1), Tok::Kw(Kw::Function)) {
@@ -1566,14 +1871,29 @@ impl Parser {
                 }
                 continue;
             }
-            // Computed property name: `{ [expr]: value }` (job 00000070).
+            // Computed property name: `{ [expr]: value }` or `{ [expr]() {} }`.
             if self.at_punct("[") {
                 self.bump();
                 let key_expr = self.parse_assignment()?;
                 self.expect_punct("]")?;
-                self.expect_punct(":")?;
-                let value = self.parse_assignment()?;
-                entries.push(ObjectEntry::ComputedProperty(key_expr, value));
+                if self.at_punct("(") {
+                    let params = self.parse_params()?;
+                    let body = self.parse_block_body()?;
+                    entries.push(ObjectEntry::ComputedMethod(
+                        key_expr,
+                        Expr::Function {
+                            name: None,
+                            params,
+                            body,
+                            is_async: false,
+                            generator: false,
+                        },
+                    ));
+                } else {
+                    self.expect_punct(":")?;
+                    let value = self.parse_assignment()?;
+                    entries.push(ObjectEntry::ComputedProperty(key_expr, value));
+                }
                 if !self.eat_punct(",") {
                     break;
                 }
@@ -1615,10 +1935,11 @@ impl Parser {
             // and a method named `get` still parse as ordinary members).
             let accessor = match self.peek() {
                 Tok::Ident(word) if word == "get" || word == "set" => {
-                    matches!(
-                        self.peek_at(1),
-                        Tok::Ident(_) | Tok::Kw(_) | Tok::Str(_) | Tok::Num(_)
-                    ) && matches!(self.peek_at(2), Tok::Punct(p) if p == "(")
+                    matches!(self.peek_at(1), Tok::Punct(p) if p == "[")
+                        || (matches!(
+                            self.peek_at(1),
+                            Tok::Ident(_) | Tok::Kw(_) | Tok::Str(_) | Tok::Num(_)
+                        ) && matches!(self.peek_at(2), Tok::Punct(p) if p == "("))
                 }
                 _ => false,
             };
@@ -1627,7 +1948,17 @@ impl Parser {
                     Tok::Ident(word) => word,
                     _ => unreachable!(),
                 };
-                let key = self.property_name()?;
+                let mut computed = false;
+                let mut key_expr = None;
+                let key = if self.at_punct("[") {
+                    self.bump();
+                    computed = true;
+                    key_expr = Some(self.parse_assignment()?);
+                    self.expect_punct("]")?;
+                    String::new()
+                } else {
+                    self.property_name()?
+                };
                 let params = self.parse_params()?;
                 let body = self.parse_block_body()?;
                 let function = Expr::Function {
@@ -1637,11 +1968,20 @@ impl Parser {
                     is_async: false,
                     generator: false,
                 };
-                entries.push(if word == "get" {
-                    ObjectEntry::Getter(key, function)
+                if computed {
+                    let key = key_expr.unwrap();
+                    entries.push(if word == "get" {
+                        ObjectEntry::ComputedGetter(key, function)
+                    } else {
+                        ObjectEntry::ComputedSetter(key, function)
+                    });
                 } else {
-                    ObjectEntry::Setter(key, function)
-                });
+                    entries.push(if word == "get" {
+                        ObjectEntry::Getter(key, function)
+                    } else {
+                        ObjectEntry::Setter(key, function)
+                    });
+                }
                 if !self.eat_punct(",") {
                     break;
                 }
@@ -1675,6 +2015,23 @@ impl Parser {
         }
         self.expect_punct("}")?;
         Ok(Expr::Object(entries))
+    }
+}
+
+fn collect_pattern_names(pattern: &Pattern, out: &mut Vec<String>) {
+    match pattern {
+        Pattern::Ident(name) => out.push(name.clone()),
+        Pattern::Rest(inner) | Pattern::Default(inner, _) => collect_pattern_names(inner, out),
+        Pattern::Array(items) => {
+            for item in items {
+                collect_pattern_names(item, out);
+            }
+        }
+        Pattern::Object(entries) => {
+            for (_, pat) in entries {
+                collect_pattern_names(pat, out);
+            }
+        }
     }
 }
 

@@ -309,6 +309,14 @@ slices, the external jQuery 3.6.1 no longer stops at `Math.random`
 (`random is not a function` was the 2026-12-24 state); it loads and runs the
 A4.8 page matrix under `jawnjs` with 0 script failures (see A4.8.2 above).
 
+**Update 2026-12-25 (job 00000238):** with the vendor/dos parse follow-ups the
+corpus parses 361 of 364 files under explicit house/vendor budgets (347/347
+house; 14/17 vendor/bundled with `ParseOptions::vendor_bundle()` 600,000
+tokens); three bundles are documented exclusions reported by `parse_corpus`:
+`office/vendor/pdf.min.js` (destructuring assignment expression),
+`office/vendor/pdf.worker.min.js` and `three.min.js` (computed class member
+names).
+
 ## 3. A engine build and acceptance plan
 
 A is JawnOS's own `jawn-web` engine (`engine/crates/jawn-web`), built in Rust on
@@ -2887,4 +2895,35 @@ settings/flag change. Tests: `desktop/tests/test_jawn_web_shell.py`,
   `async_generator_yield_star_delegation_and_budget` and
   `t/2174-jawnjs-async-yieldstar.t` (job 00000261). `for await...of` and
   `Symbol.asyncIterator` are tracked as **00000263**.
+
+### A4.6/A4.5 five slices landed 2026-12-25
+
+- **A4.6 jawnjs ES modules landed 2026-12-25 (job 00000053):** parser and AST
+  support static `import`/`export` (default, named, namespace, re-export,
+  `export *`) and dynamic `import()`; `Runtime::set_module_loader` /
+  `eval_module` evaluate a module graph through the `ModuleLoader` seam with
+  live bindings, namespaces, cycles, error containment and the jawn-web module
+  limits (64 modules, depth 16). Tests:
+  `modules_import_export_live_bindings_and_namespaces` and
+  `modules_reexports_cycles_dynamic_import_and_containment`.
+- **A4.6 jawnjs class private fields and static semantics landed 2026-12-25
+  (job 00000237):** per-class private brands isolate `#` fields/methods/getters;
+  instance fields initialize at the start of a base constructor and after
+  `super()` in a derived constructor; generator methods carry private brands.
+  Tests: `class_private_fields_methods_and_getters_are_isolated_per_class`,
+  `class_field_init_order_and_generators_use_private_brands`.
+- **A4.6 jawnjs vendor and dos parse follow-ups landed 2026-12-25 (job 00000238):**
+  computed object methods/accessors, mixed destructuring declarations, logical
+  assignment operators and `ParseOptions::vendor_bundle()`; `parse_corpus`
+  reports 361/364 parsed and three documented exclusions with reasons
+  (`pdf.min.js` destructuring assignment; `pdf.worker.min.js` and
+  `three.min.js` computed class member names).
+- **A4.6 jawnjs house WebUI full-page smoke expansion landed 2026-12-25
+  (job 00000239):** `a4_house_smoke.rs` parses 26 representative scripts and
+  loads form helpers plus universal pages under the DOM/native-jQuery shims on
+  `jawnjs` with 0 unexplained failures.
+- **A4.5/A4.7 per-machine runtime measurements landed 2026-12-25 (job 00000058):**
+  `measure_page`/preload report fps, idle CPU, PSS, idle wakeup and animation
+  frames; the dev/Laptop/phone `jawnjs` and `none` rows are in
+  `docs/compositor-backed-engine.md` §5.
 

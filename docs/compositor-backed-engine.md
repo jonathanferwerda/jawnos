@@ -2914,6 +2914,29 @@ slices and the 2026-12-25 slices above clear that path. Per-machine external jQu
 Every row runs the page matrix (`3,one,true,1`) with `scripts_run: 2`,
 `script_failures: 0`, `jquery_enabled: false` and no idle timer/frame.
 
+### A4.5/A4.7 per-machine runtime measurements (2026-12-25)
+
+`engine/crates/jawn-web/examples/measure_page.rs` and the Android preload
+runner (`engine/crates/jawn-web-measure`) now report fps, process CPU and idle
+CPU over a 100 ms idle window, RSS/PSS, idle wakeup, animation frames and
+script failures. The built backends on the box are `jawnjs` (feature `jawnjs`)
+and `none`; SpiderMonkey/V8 are not built in this configuration. Base A4.5
+page:
+
+| Machine | Runtime | Startup ms | Frame ms | Active ms | FPS | CPU ms | Idle CPU ms | RSS KiB | PSS KiB | Idle wakeup | Script failures |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- | ---: |
+| dev | jawnjs | 4.089 | 4.037 | 121.119 | 247.691 | 120 | 0.000 | 25,652 | 24,270 | none | 0 |
+| dev | none | 3.615 | 4.303 | 129.085 | 232.404 | 130 | 0.000 | 7,672 | 6,333 | none | 0 |
+| Laptop | jawnjs | 3.469 | 3.241 | 97.222 | 308.571 | 100 | 0.000 | 26,128 | 23,763 | none | 0 |
+| Laptop | none | 3.664 | 3.251 | 97.539 | 307.569 | 100 | 0.000 | 8,756 | 6,367 | none | 0 |
+| phone | jawnjs | 0.450 | 0.215 | 6.461 | 4643.120 | 10 | 0.000 | 25,260 | 23,058 | none | 0 |
+| phone | none | 0.809 | 0.393 | 11.792 | 2543.990 | 10 | 0.000 | 4,840 | 2,546 | none | 0 |
+
+Every row has idle wakeup none and animation frames false; the phone rows ran
+through the `android-preload` runner. Reproduce with
+`perl scripts/jawn_web_measure.pl --runtime jawnjs` (or `--runtime none`) and
+`--peer Laptop|Phone`.
+
 ## 6. Risks and open questions
 
 - **Scope and schedule.** A is a browser-engine-class project and `jawn-web` is
@@ -5316,4 +5339,42 @@ compiled for Android.
   with that message, so the laptop's XFCE/X11 needs Sway/the compositor or
   the render/offscreen path. Tests:
   `desktop/tests/test_jawn_web_shell.py`, `t/2175-jawn-web-desktop-shell.t`.
+
+### A4.6/A4.5 five slices landed 2026-12-25
+
+- **A4.6 jawnjs ES modules landed 2026-12-25 (job 00000053):** the parser and
+  AST accept static `import`/`export` (default, named, namespace, re-export,
+  `export *` and dynamic `import()`); `Runtime::set_module_loader` and
+  `Runtime::eval_module` evaluate a module graph through the `ModuleLoader`
+  seam with live bindings (environment import map plus export targets),
+  namespace objects, cycles, error containment and the jawn-web module limits
+  mirrored (64 modules, depth 16). Tests:
+  `modules_import_export_live_bindings_and_namespaces` and
+  `modules_reexports_cycles_dynamic_import_and_containment`.
+- **A4.6 jawnjs class private fields and static semantics landed 2026-12-25
+  (job 00000237):** per-class private brands isolate `#` fields, methods and
+  getters (outside access refused); field initialization runs at the start of
+  a base constructor and right after `super()` in a derived constructor; private
+  brands work through generator methods. Tests:
+  `class_private_fields_methods_and_getters_are_isolated_per_class` and
+  `class_field_init_order_and_generators_use_private_brands`.
+- **A4.6 jawnjs vendor and dos parse follow-ups landed 2026-12-25 (job 00000238):**
+  computed object methods/accessors, mixed destructuring declarations, logical
+  assignment (`||=`, `&&=`, `??=`) and `ParseOptions::vendor_bundle()`
+  (600,000 tokens); `parse_corpus` reports 361/364 files parsing under explicit
+  house/vendor budgets and three documented exclusions with reasons
+  (`office/vendor/pdf.min.js` destructuring assignment;
+  `office/vendor/pdf.worker.min.js` and `three.min.js` computed class member
+  names).
+- **A4.6 jawnjs house WebUI full-page smoke expansion landed 2026-12-25
+  (job 00000239):** `engine/crates/jawn-web/tests/a4_house_smoke.rs` parses 26
+  representative scripts (form helpers `handlers.js`, `attributes.js`,
+  `soft_keyboard.js`, `remote_input.js`, `taskbar/01_inputs.js`, `editor.js`,
+  `notifications.js`, plus `universal.js` and the universal pages) and loads
+  each under the DOM/native-jQuery shims on `jawnjs` with 0 unexplained
+  failures.
+- **A4.5/A4.7 per-machine runtime measurements landed 2026-12-25 (job 00000058):**
+  `measure_page` and the preload runner report fps, idle CPU, PSS, idle wakeup
+  and animation frames; the dev, Laptop and phone rows for `jawnjs` and `none`
+  are recorded in §5 above.
 

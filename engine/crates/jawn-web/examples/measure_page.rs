@@ -13,6 +13,52 @@
 
 use jawn_web::{measure_page, Page, PagePolicy};
 
+fn pss_kb() -> u64 {
+    let Ok(text) = std::fs::read_to_string("/proc/self/smaps_rollup") else {
+        return 0;
+    };
+    for line in text.lines() {
+        if let Some(rest) = line.strip_prefix("Pss:") {
+            let number: String = rest
+                .trim()
+                .chars()
+                .take_while(|c| c.is_ascii_digit())
+                .collect();
+            return number.parse().unwrap_or(0);
+        }
+    }
+    0
+}
+
+fn process_cpu_ms() -> f64 {
+    let Ok(text) = std::fs::read_to_string("/proc/self/stat") else {
+        return 0.0;
+    };
+    let Some(close) = text.rfind(')') else {
+        return 0.0;
+    };
+    let rest: Vec<&str> = text[close + 1..].split_whitespace().collect();
+    let utime: u64 = rest.get(11).and_then(|v| v.parse().ok()).unwrap_or(0);
+    let stime: u64 = rest.get(12).and_then(|v| v.parse().ok()).unwrap_or(0);
+    ((utime + stime) as f64) * 10.0
+}
+
+fn escape(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for ch in text.chars() {
+        match ch {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            c if (c as u32) < 0x20 => out.push_str(&format!("\\u{:04x}", c as u32)),
+            c => out.push(c),
+        }
+    }
+    out
+}
+
 const PAGE: &str = r#"<html><head><style>
 body { font-size: 14px; }
 .box { padding: 8px; border: 1px solid #333; }
@@ -62,6 +108,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let mut page = Page::parse(PAGE);
     let policy = PagePolicy::first_party();
+    let mut executed = 0usize;
+    let mut failure_count = 0usize;
+    let mut failure_sample = String::new();
     if runtime_name != "none" {
         let mut runtime = jawn_web::select_runtime(Some(&runtime_name))?;
         let report = page.run_page(
@@ -70,6 +119,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             &policy,
             100_000,
         )?;
+        executed = report.executed;
+        failure_count = report.failures.len();
+        failure_sample = report
+            .failures
+            .first()
+            .map(|failure| failure.summary())
+            .unwrap_or_default();
         eprintln!(
             "measure_page: backend {} ran {} script(s), {} failure(s)",
             runtime.name(),
@@ -83,7 +139,41 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         std::env::set_var("JAWN_WEB_BACKEND", "none");
     }
 
+    let idle_wakeup_ms = page.next_wakeup_ms();
+    let animation_frames = page.has_animation_frames();
     let measurement = measure_page(&page, width, height, frames);
-    println!("{}", measurement.to_json());
+    let idle_before = process_cpu_ms();
+    std::thread::sleep(std::time::Duration::from_millis(100));
+    let idle_after = process_cpu_ms();
+    let idle_cpu_ms = (idle_after - idle_before).max(0.0);
+    let fps = if measurement.active_ms > 0.0 {
+        measurement.frames as f64 * 1000.0 / measurement.active_ms
+    } else {
+        0.0
+    };
+    let idle = match idle_wakeup_ms {
+        Some(ms) => ms.to_string(),
+        None => "null".to_string(),
+    };
+    println!(
+        "{{\"machine\":\"{}\",\"mode\":\"base\",\"runtime\":\"{}\",\"backend\":\"{}\",\"startup_ms\":{:.3},\"frame_ms\":{:.3},\"active_ms\":{:.3},\"fps\":{:.3},\"frames\":{},\"cpu_ms\":{:.3},\"idle_cpu_ms\":{:.3},\"rss_kb\":{},\"pss_kb\":{},\"idle_wakeup_ms\":{},\"animation_frames\":{},\"scripts_run\":{},\"script_failures\":{},\"failure_sample\":\"{}\"}}",
+        escape(&measurement.machine),
+        escape(&runtime_name),
+        escape(&measurement.backend),
+        measurement.startup_ms,
+        measurement.frame_ms,
+        measurement.active_ms,
+        fps,
+        measurement.frames,
+        measurement.cpu_ms,
+        idle_cpu_ms,
+        measurement.rss_kb,
+        pss_kb(),
+        idle,
+        animation_frames,
+        executed,
+        failure_count,
+        escape(&failure_sample),
+    );
     Ok(())
 }

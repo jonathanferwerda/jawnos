@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-25
 
+- v0.1.7337 - engine: jawnjs A4.6 five slices (ES modules, private brands, vendor parse, full-page smoke, runtime measurements)
 - v0.1.7336 - subagents: agent-like guardrails for MCP spawn_agent and Coding child
 - v0.1.7335 - guide: raster companion images and drawImage under jawn-web
 - v0.1.7334 - desktop: jawn-web view shell adapter with the house bridge and login

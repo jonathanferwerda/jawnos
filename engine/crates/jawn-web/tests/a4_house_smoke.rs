@@ -27,9 +27,30 @@ const HOUSE_SCRIPTS: &[&str] = &[
     "public/js/manager/controllers.js",
     "public/js/manager/desk.js",
     "public/js/manager/windows.js",
+    "public/js/manager/handlers.js",
+    "public/js/manager/attributes.js",
+    "public/js/manager/soft_keyboard.js",
+    "public/js/manager/remote_input.js",
+    "public/js/manager/taskbar/01_inputs.js",
+    "public/js/manager/editor.js",
+    "public/js/manager/notifications.js",
+    "public/js/universal.js",
+    "public/js/universal/01_inventory_time_readings.js",
+    "public/js/universal/02_settings_ajax_hidden.js",
+    "public/js/universal/03_unlock_requests_media_locks.js",
+    "public/js/universal/05_theme_ink_icon_swap.js",
+    "public/js/universal/06_biometric_unlock.js",
+    "public/js/universal/07_hints_long_press_multiselect.js",
+    "public/js/universal/08_device_shares_shadow_mode.js",
+    "public/js/universal/09_webui_diag.js",
+    "public/js/universal/10_webui_dom.js",
     "public/js/homepage.js",
     "public/js/device.js",
 ];
+
+/// Runtime failures recorded as follow-up slices from job 00000239; each
+/// entry names the script and the accompanying claim-board job.
+const EXPECTED_SMOKE_FAILURES: &[(&str, &str)] = &[];
 
 #[test]
 fn representative_house_scripts_parse_on_jawnjs() {
@@ -97,5 +118,44 @@ fn representative_house_scripts_load_under_the_jawn_web_shims() {
         boot_runtime.eval("globalThis.__boot_smoke").unwrap(),
         JsValue::String("object:function".to_string()),
         "the boot index installed its global state"
+    );
+}
+
+#[test]
+fn representative_form_and_universal_pages_load_under_the_shims() {
+    let mut unexpected = Vec::new();
+    for rel in HOUSE_SCRIPTS {
+        let source = house(rel);
+        let html = format!(
+            "<html><head></head><body><div class=\"wind\" app=\"clock\"></div><script>{source}</script></body></html>"
+        );
+        let mut page = Page::parse(&html);
+        let mut runtime = select_runtime(Some("jawnjs")).expect("jawnjs backend");
+        let policy = host_page_policy(true);
+        let report = page
+            .run_page("https://box.jawnos.test/manager/clock", &mut *runtime, &policy, 100_000)
+            .expect("page shims install");
+        if report.ok() {
+            continue;
+        }
+        let expected = EXPECTED_SMOKE_FAILURES
+            .iter()
+            .find(|(script, _)| script == rel)
+            .is_some();
+        if !expected {
+            unexpected.push(format!(
+                "{rel}: {}",
+                report
+                    .failures
+                    .iter()
+                    .map(|failure| failure.summary())
+                    .collect::<Vec<_>>()
+                    .join("; ")
+            ));
+        }
+    }
+    assert!(
+        unexpected.is_empty(),
+        "unexplained house-page smoke failures (record slices or fix): {unexpected:#?}"
     );
 }

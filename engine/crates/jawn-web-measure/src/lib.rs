@@ -91,6 +91,19 @@ fn machine_label() -> String {
         .unwrap_or_else(|| "android".to_string())
 }
 
+fn process_cpu_ms() -> f64 {
+    let Ok(text) = std::fs::read_to_string("/proc/self/stat") else {
+        return 0.0;
+    };
+    let Some(close) = text.rfind(')') else {
+        return 0.0;
+    };
+    let rest: Vec<&str> = text[close + 1..].split_whitespace().collect();
+    let utime: u64 = rest.get(11).and_then(|v| v.parse().ok()).unwrap_or(0);
+    let stime: u64 = rest.get(12).and_then(|v| v.parse().ok()).unwrap_or(0);
+    ((utime + stime) as f64) * 10.0
+}
+
 fn env_u64(name: &str, default: u64) -> u64 {
     std::env::var(name)
         .ok()
@@ -118,39 +131,60 @@ fn measure_base(runtime_name: &str, frames: u64, width: i32, height: i32) -> Str
     let machine = machine_label();
     let mut page = Page::parse(BASE_PAGE);
     let policy = PagePolicy::first_party();
-    let mut runtime = match select_runtime(Some(runtime_name)) {
-        Ok(runtime) => runtime,
-        Err(error) => return error_json(&machine, "base", &error.to_string()),
-    };
-    let report = match page.run_page(URL, &mut *runtime, &policy, 100_000) {
-        Ok(report) => report,
-        Err(error) => return error_json(&machine, "base", &error.to_string()),
-    };
+    let mut executed = 0usize;
+    let mut failure_count = 0usize;
+    let mut sample = String::new();
+    let mut backend = "none".to_string();
+    if runtime_name == "none" {
+        page.apply_policy(&policy);
+    } else {
+        let mut runtime = match select_runtime(Some(runtime_name)) {
+            Ok(runtime) => runtime,
+            Err(error) => return error_json(&machine, "base", &error.to_string()),
+        };
+        let report = match page.run_page(URL, &mut *runtime, &policy, 100_000) {
+            Ok(report) => report,
+            Err(error) => return error_json(&machine, "base", &error.to_string()),
+        };
+        executed = report.executed;
+        failure_count = report.failures.len();
+        sample = report
+            .failures
+            .first()
+            .map(|failure| failure.summary())
+            .unwrap_or_default();
+        backend = runtime.name().to_string();
+    }
     let idle = page.next_wakeup_ms();
     let anim = page.has_animation_frames();
-    let sample = report
-        .failures
-        .first()
-        .map(|failure| failure.summary())
-        .unwrap_or_default();
     let measurement = measure_page(&page, width, height, frames);
+    let idle_before = process_cpu_ms();
+    std::thread::sleep(std::time::Duration::from_millis(100));
+    let idle_cpu_ms = (process_cpu_ms() - idle_before).max(0.0);
+    let fps = if measurement.active_ms > 0.0 {
+        measurement.frames as f64 * 1000.0 / measurement.active_ms
+    } else {
+        0.0
+    };
     format!(
-        "{{\"machine\":\"{}\",\"mode\":\"base\",\"runtime\":\"{}\",\"backend\":\"{}\",\"startup_ms\":{:.3},\"frame_ms\":{:.3},\"active_ms\":{:.3},\"frames\":{},\"cpu_ms\":{:.3},\"rss_kb\":{},\"pss_kb\":{},\"idle_wakeup_ms\":{},\"animation_frames\":{},\"jquery_enabled\":{},\"scripts_run\":{},\"script_failures\":{},\"failure_sample\":\"{}\",\"runner\":\"android-preload\"}}",
+        "{{\"machine\":\"{}\",\"mode\":\"base\",\"runtime\":\"{}\",\"backend\":\"{}\",\"startup_ms\":{:.3},\"frame_ms\":{:.3},\"active_ms\":{:.3},\"fps\":{:.3},\"frames\":{},\"cpu_ms\":{:.3},\"idle_cpu_ms\":{:.3},\"rss_kb\":{},\"pss_kb\":{},\"idle_wakeup_ms\":{},\"animation_frames\":{},\"jquery_enabled\":{},\"scripts_run\":{},\"script_failures\":{},\"failure_sample\":\"{}\",\"runner\":\"android-preload\"}}",
         escape(&machine),
         escape(runtime_name),
-        escape(&measurement.backend),
+        escape(&backend),
         measurement.startup_ms,
         measurement.frame_ms,
         measurement.active_ms,
+        fps,
         measurement.frames,
         measurement.cpu_ms,
+        idle_cpu_ms,
         measurement.rss_kb,
         pss_kb(),
         idle.map(|v| v.to_string()).unwrap_or_else(|| "null".to_string()),
         anim,
         page.jquery_enabled(URL),
-        report.executed,
-        report.failures.len(),
+        executed,
+        failure_count,
         escape(&sample),
     )
 }

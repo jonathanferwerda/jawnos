@@ -64,6 +64,10 @@ pub struct ObjId(pub usize);
 pub struct Env {
     vars: BTreeMap<String, Value>,
     parent: Option<Rc<RefCell<Env>>>,
+    /// Live imported bindings: local name -> (namespace object, export name).
+    imports: BTreeMap<String, (ObjId, String)>,
+    /// Local variables that back exported bindings: local name -> targets.
+    export_targets: BTreeMap<String, Vec<(ObjId, String)>>,
 }
 
 /// A user or native function.
@@ -185,6 +189,10 @@ pub struct ObjectData {
     /// Object.freeze / Object.seal integrity flags (job 00000073).
     pub frozen: bool,
     pub sealed: bool,
+    /// Private class-branded fields/methods and brand membership (job 00000237).
+    pub private_props: BTreeMap<String, Value>,
+    pub private_accessors: BTreeMap<String, Accessor>,
+    pub private_brands: Vec<u64>,
 }
 
 /// Internal control flow: JS throws, function returns, loop signals and fatal
@@ -207,6 +215,54 @@ const DEFAULT_MAX_STEPS: u64 = 50_000_000;
 const DEFAULT_MAX_HEAP_OBJECTS: usize = 500_000;
 const DEFAULT_MAX_CALL_DEPTH: usize = 256;
 const MAX_JOBS_PER_DRAIN: usize = 100_000;
+/// Module graph limits mirrored from `jawn-web`'s modules policy (job 00000053).
+pub const MAX_MODULE_DEPTH: usize = 16;
+pub const MODULE_REGISTRY_LIMIT: usize = 64;
+
+/// Resolves and loads module sources for `Runtime::eval_module` (job 00000053).
+pub trait ModuleLoader {
+    /// Return `(canonical id, source)` for `specifier` from `referrer`.
+    fn load(&mut self, specifier: &str, referrer: Option<&str>) -> Result<(String, String), JsError>;
+}
+
+enum ExportSource {
+    Local(String),
+    Import(ObjId, String),
+}
+
+impl Clone for ExportSource {
+    fn clone(&self) -> ExportSource {
+        match self {
+            ExportSource::Local(name) => ExportSource::Local(name.clone()),
+            ExportSource::Import(namespace, name) => {
+                ExportSource::Import(*namespace, name.clone())
+            }
+        }
+    }
+}
+
+struct ModuleRecord {
+    env: Rc<RefCell<Env>>,
+    namespace: ObjId,
+    exports: Vec<(String, ExportSource)>,
+}
+
+#[derive(Default)]
+struct PrivateBrand {
+    props: BTreeMap<String, Value>,
+    accessors: BTreeMap<String, Accessor>,
+}
+
+fn private_key(brand: u64, name: &str) -> String {
+    format!("\u{1}{}:{}", brand, name)
+}
+
+fn parse_private_key(key: &str) -> Option<(u64, &str)> {
+    let result = key.strip_prefix('\u{1}')?;
+    let result = result.split_once(':')?;
+    Some((result.0.parse().ok()?, result.1))
+}
+
 
 /// The `jawnjs` runtime.
 pub struct Runtime {
@@ -241,6 +297,11 @@ pub struct Runtime {
     symbol_registry: BTreeMap<String, u64>,
     console_lines: Vec<String>,
     unhandled_rejections: Vec<String>,
+    module_loader: Option<Rc<RefCell<Box<dyn ModuleLoader>>>>,
+    modules: BTreeMap<String, ModuleRecord>,
+    module_stack: Vec<String>,
+    private_brands: BTreeMap<u64, PrivateBrand>,
+    next_private_brand: u64,
 }
 
 impl Default for Runtime {
@@ -255,6 +316,8 @@ impl Runtime {
         let global_env = Rc::new(RefCell::new(Env {
             vars: BTreeMap::new(),
             parent: None,
+            imports: BTreeMap::new(),
+            export_targets: BTreeMap::new(),
         }));
         let mut rt = Runtime {
             heap: Vec::new(),
@@ -285,6 +348,11 @@ impl Runtime {
             symbol_registry: BTreeMap::new(),
             console_lines: Vec::new(),
             unhandled_rejections: Vec::new(),
+            module_loader: None,
+            modules: BTreeMap::new(),
+            module_stack: Vec::new(),
+            private_brands: BTreeMap::new(),
+            next_private_brand: 0,
         };
         let global = rt.alloc(ObjKind::Global);
         rt.global_obj = global;
@@ -1089,6 +1157,9 @@ impl Runtime {
                 promise_handled: false,
                 frozen: false,
                 sealed: false,
+                private_props: BTreeMap::new(),
+                private_accessors: BTreeMap::new(),
+                private_brands: Vec::new(),
             }));
             id
         };
@@ -1100,6 +1171,9 @@ impl Runtime {
             promise_handled: false,
             frozen: false,
             sealed: false,
+            private_props: BTreeMap::new(),
+            private_accessors: BTreeMap::new(),
+            private_brands: Vec::new(),
         };
         if link_to_function {
             self.heap[id.0].borrow_mut().prototype = Some(self.function_proto);
@@ -1400,18 +1474,27 @@ impl Runtime {
         Rc::new(RefCell::new(Env {
             vars: BTreeMap::new(),
             parent: Some(parent),
+            imports: BTreeMap::new(),
+            export_targets: BTreeMap::new(),
         }))
     }
 
     fn lookup_ident(&self, env: &Rc<RefCell<Env>>, name: &str) -> Value {
         let mut current = Some(env.clone());
         while let Some(e) = current {
-            let (value, parent) = {
+            let (value, imported, parent) = {
                 let scope = e.borrow();
-                (scope.vars.get(name).cloned(), scope.parent.clone())
+                (
+                    scope.vars.get(name).cloned(),
+                    scope.imports.get(name).cloned(),
+                    scope.parent.clone(),
+                )
             };
             if let Some(value) = value {
                 return value;
+            }
+            if let Some((namespace, export_name)) = imported {
+                return self.get_prop(namespace, &export_name);
             }
             current = parent;
         }
@@ -1423,7 +1506,16 @@ impl Runtime {
         while let Some(e) = current {
             let has = e.borrow().vars.contains_key(name);
             if has {
-                e.borrow_mut().vars.insert(name.to_string(), value);
+                e.borrow_mut().vars.insert(name.to_string(), value.clone());
+                let targets = e
+                    .borrow()
+                    .export_targets
+                    .get(name)
+                    .cloned()
+                    .unwrap_or_default();
+                for (namespace, export_name) in targets {
+                    self.set_prop(namespace, &export_name, value.clone());
+                }
                 return;
             }
             let parent = e.borrow().parent.clone();
@@ -1683,11 +1775,45 @@ impl Runtime {
             .borrow_mut()
             .vars
             .insert("__super_proto__".to_string(), super_proto.clone());
+        // A private brand per class evaluation isolates private fields, methods
+        // and accessors (job 00000237).
+        self.next_private_brand += 1;
+        let brand = self.next_private_brand;
+        self.private_brands.entry(brand).or_default();
+        let mut private_map: BTreeMap<String, String> = BTreeMap::new();
+        for field in fields {
+            if field.name.starts_with('#') {
+                private_map
+                    .entry(field.name.clone())
+                    .or_insert_with(|| private_key(brand, &field.name));
+            }
+        }
+        for method in methods {
+            if method.name.starts_with('#') {
+                private_map
+                    .entry(method.name.clone())
+                    .or_insert_with(|| private_key(brand, &method.name));
+            }
+        }
+        let brand_installer =
+            self.native_function(Some("__jawn_private_brand__"), move |rt, args, _this, _new| {
+                if let Some(Value::Obj(id)) = args.first() {
+                    let mut object = rt.heap[id.0].borrow_mut();
+                    if !object.private_brands.contains(&brand) {
+                        object.private_brands.push(brand);
+                    }
+                }
+                Ok(Value::Undefined)
+            });
+        class_env.borrow_mut().vars.insert(
+            "__jawn_private_brand__".to_string(),
+            Value::Obj(brand_installer),
+        );
         let constructor = methods
             .iter()
             .find(|method| method.kind == ClassMethodKind::Constructor)
             .cloned();
-        let (params, body) = match &constructor {
+        let (params, mut body) = match &constructor {
             Some(method) => (method.params.clone(), method.body.clone()),
             None if matches!(super_ctor, Value::Obj(_)) => (
                 Vec::new(),
@@ -1699,28 +1825,46 @@ impl Runtime {
             ),
             None => (Vec::new(), Vec::new()),
         };
-        // Instance fields initialize at the start of the constructor body
-        // (job 00000071); static fields are evaluated on the constructor below.
-        let body = {
-            let mut prefix = Vec::new();
-            for field in fields.iter().filter(|field| !field.is_static) {
-                let value_expr = field
-                    .init
-                    .clone()
-                    .unwrap_or_else(|| Expr::Ident("undefined".to_string()));
-                let target = Expr::Member {
-                    object: Box::new(Expr::This),
-                    prop: MemberProp::Named(field.name.clone()),
-                };
-                prefix.push(Stmt::Expr(Expr::Assign {
-                    op: AssignOp::Set,
-                    target: Box::new(target),
-                    value: Box::new(value_expr),
-                }));
+        rewrite_stmts_private(&mut body, &private_map);
+        // Instance fields initialize at the start of a base constructor and
+        // right after `super()` in a derived constructor (job 00000237).
+        let mut field_init: Vec<Stmt> = vec![Stmt::Expr(Expr::Call {
+            callee: Box::new(Expr::Ident("__jawn_private_brand__".to_string())),
+            args: vec![Expr::This],
+            new: false,
+        })];
+        for field in fields.iter().filter(|field| !field.is_static) {
+            let mut value_expr = field
+                .init
+                .clone()
+                .unwrap_or_else(|| Expr::Ident("undefined".to_string()));
+            rewrite_expr_private(&mut value_expr, &private_map);
+            let key = private_map
+                .get(&field.name)
+                .cloned()
+                .unwrap_or_else(|| field.name.clone());
+            let target = Expr::Member {
+                object: Box::new(Expr::This),
+                prop: MemberProp::Named(key),
+            };
+            field_init.push(Stmt::Expr(Expr::Assign {
+                op: AssignOp::Set,
+                target: Box::new(target),
+                value: Box::new(value_expr),
+            }));
+        }
+        let derived = matches!(super_ctor, Value::Obj(_));
+        if derived {
+            if let Some(index) = body.iter().position(is_direct_super_call) {
+                body.splice(index + 1..index + 1, field_init);
+            } else {
+                field_init.extend(body);
+                body = field_init;
             }
-            prefix.extend(body);
-            prefix
-        };
+        } else {
+            field_init.extend(body);
+            body = field_init;
+        }
         let user = UserFn {
             params,
             body: body.clone(),
@@ -1733,29 +1877,24 @@ impl Runtime {
             f: Func::User(user),
             name: Some(name.to_string()),
         });
+        if !self.heap[ctor_id.0].borrow().private_brands.contains(&brand) {
+            self.heap[ctor_id.0].borrow_mut().private_brands.push(brand);
+        }
         let proto_id = self.alloc(ObjKind::Object);
         if let Value::Obj(super_proto_id) = super_proto {
             self.heap[proto_id.0].borrow_mut().prototype = Some(super_proto_id);
         }
         self.set_prop(ctor_id, "prototype", Value::Obj(proto_id));
         self.set_prop(proto_id, "constructor", Value::Obj(ctor_id));
-        for field in fields.iter().filter(|field| field.is_static) {
-            let value = match &field.init {
-                Some(expr) => self.eval_expr(expr, &class_env)?,
-                None => Value::Undefined,
-            };
-            self.set_prop(ctor_id, &field.name, value);
-        }
-        env.borrow_mut()
-            .vars
-            .insert(name.to_string(), Value::Obj(ctor_id));
         for method in methods {
             if method.kind == ClassMethodKind::Constructor {
                 continue;
             }
+            let mut method_body = method.body.clone();
+            rewrite_stmts_private(&mut method_body, &private_map);
             let user = UserFn {
                 params: method.params.clone(),
-                body: method.body.clone(),
+                body: method_body,
                 env: class_env.clone(),
                 arrow: false,
                 is_async: method.is_async,
@@ -1765,6 +1904,29 @@ impl Runtime {
                 f: Func::User(user),
                 name: Some(method.name.clone()),
             });
+            if method.name.starts_with('#') {
+                let branch = self.private_brands.entry(brand).or_default();
+                match method.kind {
+                    ClassMethodKind::Getter => {
+                        branch
+                            .accessors
+                            .entry(method.name.clone())
+                            .or_default()
+                            .get = Some(fn_id);
+                    }
+                    ClassMethodKind::Setter => {
+                        branch
+                            .accessors
+                            .entry(method.name.clone())
+                            .or_default()
+                            .set = Some(fn_id);
+                    }
+                    _ => {
+                        branch.props.insert(method.name.clone(), Value::Obj(fn_id));
+                    }
+                }
+                continue;
+            }
             let target = if method.is_static { ctor_id } else { proto_id };
             match method.kind {
                 ClassMethodKind::Getter => {
@@ -1788,7 +1950,313 @@ impl Runtime {
                 }
             }
         }
+        for field in fields.iter().filter(|field| field.is_static) {
+            let mut init = field.init.clone();
+            if let Some(expr) = init.as_mut() {
+                rewrite_expr_private(expr, &private_map);
+            }
+            let value = match &init {
+                Some(expr) => self.eval_expr(expr, &class_env)?,
+                None => Value::Undefined,
+            };
+            if let Some(key) = private_map.get(&field.name) {
+                self.heap[ctor_id.0]
+                    .borrow_mut()
+                    .private_props
+                    .insert(key.clone(), value);
+            } else {
+                self.set_prop(ctor_id, &field.name, value);
+            }
+        }
+        env.borrow_mut()
+            .vars
+            .insert(name.to_string(), Value::Obj(ctor_id));
         Ok(Value::Obj(ctor_id))
+    }
+
+    /// Install a module loader for `eval_module` / dynamic `import()` (job 00000053).
+    pub fn set_module_loader(&mut self, loader: Box<dyn ModuleLoader>) {
+        self.module_loader = Some(Rc::new(RefCell::new(loader)));
+    }
+
+    /// Evaluate a module graph starting at `specifier` and return its namespace.
+    pub fn eval_module(&mut self, specifier: &str) -> Result<Value, JsError> {
+        let loader = self
+            .module_loader
+            .clone()
+            .ok_or_else(|| JsError::new("eval_module needs a module loader"))?;
+        self.started_at = Instant::now();
+        let (id, source) = {
+            let mut host = loader.borrow_mut();
+            host.load(specifier, None)?
+        };
+        let namespace = self.load_module(&id, &source, &loader, 0)?;
+        Ok(Value::Obj(namespace))
+    }
+
+    /// Install a loader and evaluate one module graph in one call.
+    pub fn eval_module_with_loader(
+        &mut self,
+        specifier: &str,
+        loader: Box<dyn ModuleLoader>,
+    ) -> Result<Value, JsError> {
+        self.set_module_loader(loader);
+        self.eval_module(specifier)
+    }
+
+    fn dynamic_import(&mut self, specifier: &str) -> Result<Value, JsError> {
+        let loader = self
+            .module_loader
+            .clone()
+            .ok_or_else(|| JsError::new("import() needs a module loader"))?;
+        let referrer = self.module_stack.last().cloned();
+        let (id, source) = {
+            let mut host = loader.borrow_mut();
+            host.load(specifier, referrer.as_deref())?
+        };
+        let namespace = self.load_module(&id, &source, &loader, 0)?;
+        Ok(Value::Obj(namespace))
+    }
+
+    fn load_module(
+        &mut self,
+        id: &str,
+        source: &str,
+        loader: &Rc<RefCell<Box<dyn ModuleLoader>>>,
+        depth: usize,
+    ) -> Result<ObjId, JsError> {
+        if let Some(record) = self.modules.get(id) {
+            return Ok(record.namespace);
+        }
+        if depth > MAX_MODULE_DEPTH {
+            return Err(JsError::new("module graph depth exceeded"));
+        }
+        if self.modules.len() >= MODULE_REGISTRY_LIMIT {
+            return Err(JsError::new("module registry limit exceeded"));
+        }
+        let program = crate::parser::parse(source)?;
+        struct PendingImport {
+            source: String,
+            default_binding: Option<String>,
+            namespace: Option<String>,
+            named: Vec<(String, String)>,
+        }
+        let mut imports: Vec<PendingImport> = Vec::new();
+        let mut export_pairs: Vec<(String, String)> = Vec::new();
+        let mut reexports: Vec<(String, Vec<(String, String)>)> = Vec::new();
+        let mut export_alls: Vec<(String, Option<String>)> = Vec::new();
+        let mut body: Vec<Stmt> = Vec::new();
+        let mut default_counter = 0usize;
+        for stmt in program.body {
+            match stmt {
+                Stmt::Import {
+                    source,
+                    default_binding,
+                    namespace,
+                    named,
+                } => imports.push(PendingImport {
+                    source,
+                    default_binding,
+                    namespace,
+                    named,
+                }),
+                Stmt::ExportDecl { decl, names } => {
+                    for (local, exported) in names {
+                        export_pairs.push((exported, local));
+                    }
+                    body.push(*decl);
+                }
+                Stmt::ExportNamed {
+                    source: Some(source),
+                    entries,
+                } => reexports.push((source, entries)),
+                Stmt::ExportNamed {
+                    source: None,
+                    entries,
+                } => {
+                    for (local, exported) in entries {
+                        export_pairs.push((exported, local));
+                    }
+                }
+                Stmt::ExportAll { source, namespace } => export_alls.push((source, namespace)),
+                Stmt::ExportDefaultExpr(expr) => {
+                    default_counter += 1;
+                    let local = format!("__default_{}__", default_counter);
+                    export_pairs.push(("default".to_string(), local.clone()));
+                    body.push(Stmt::Var(VarKind::Var, vec![(local, Some(expr))]));
+                }
+                Stmt::ExportDefaultDecl(decl) => match decl.as_ref() {
+                    Stmt::Function { name, .. } | Stmt::Class { name, .. } => {
+                        export_pairs.push(("default".to_string(), name.clone()));
+                        body.push(*decl);
+                    }
+                    _ => body.push(*decl),
+                },
+                other => body.push(other),
+            }
+        }
+        let module_env = Self::child_env(self.global_env.clone());
+        let namespace = self.alloc(ObjKind::Object);
+        let mut exports: Vec<(String, ExportSource)> = Vec::new();
+        for (exported, local) in &export_pairs {
+            self.set_prop(namespace, exported, Value::Undefined);
+            exports.push((exported.clone(), ExportSource::Local(local.clone())));
+            module_env
+                .borrow_mut()
+                .export_targets
+                .entry(local.clone())
+                .or_default()
+                .push((namespace, exported.clone()));
+        }
+        self.modules.insert(
+            id.to_string(),
+            ModuleRecord {
+                env: module_env.clone(),
+                namespace,
+                exports: exports.clone(),
+            },
+        );
+        let result: Result<(), JsError> = (|| {
+            for import in imports {
+                let (dep_id, dep_source) = {
+                    let mut host = loader.borrow_mut();
+                    host.load(&import.source, Some(id))?
+                };
+                let dep_ns = self.load_module(&dep_id, &dep_source, loader, depth + 1)?;
+                if let Some(name) = import.default_binding {
+                    module_env
+                        .borrow_mut()
+                        .imports
+                        .insert(name, (dep_ns, "default".to_string()));
+                }
+                if let Some(name) = import.namespace {
+                    module_env
+                        .borrow_mut()
+                        .vars
+                        .insert(name, Value::Obj(dep_ns));
+                }
+                for (imported, local) in import.named {
+                    module_env
+                        .borrow_mut()
+                        .imports
+                        .insert(local, (dep_ns, imported));
+                }
+            }
+            let mut synthetic = 0usize;
+            for (source, entries) in reexports {
+                let (dep_id, dep_source) = {
+                    let mut host = loader.borrow_mut();
+                    host.load(&source, Some(id))?
+                };
+                let dep_ns = self.load_module(&dep_id, &dep_source, loader, depth + 1)?;
+                for (imported, exported) in entries {
+                    synthetic += 1;
+                    let local = format!("__re_{}__", synthetic);
+                    module_env
+                        .borrow_mut()
+                        .imports
+                        .insert(local, (dep_ns, imported.clone()));
+                    let value = self.get_prop(dep_ns, &imported);
+                    self.set_prop(namespace, &exported, value);
+                    exports.push((exported.clone(), ExportSource::Import(dep_ns, imported.clone())));
+                    let propagated = self.modules.get(&dep_id).and_then(|record| {
+                        record.exports.iter().find_map(|(name, source)| {
+                            if name == &imported {
+                                if let ExportSource::Local(local) = source {
+                                    return Some((record.env.clone(), local.clone()));
+                                }
+                            }
+                            None
+                        })
+                    });
+                    if let Some((dep_env, dep_local)) = propagated {
+                        dep_env
+                            .borrow_mut()
+                            .export_targets
+                            .entry(dep_local)
+                            .or_default()
+                            .push((namespace, exported.clone()));
+                    }
+                }
+            }
+            for (source, ns_name) in export_alls {
+                let (dep_id, dep_source) = {
+                    let mut host = loader.borrow_mut();
+                    host.load(&source, Some(id))?
+                };
+                let dep_ns = self.load_module(&dep_id, &dep_source, loader, depth + 1)?;
+                if let Some(ns_name) = ns_name {
+                    self.set_prop(namespace, &ns_name, Value::Obj(dep_ns));
+                    exports.push((ns_name, ExportSource::Import(dep_ns, "*".to_string())));
+                    continue;
+                }
+                let dep_exports = self
+                    .modules
+                    .get(&dep_id)
+                    .map(|record| record.exports.clone())
+                    .unwrap_or_default();
+                for (name, source_kind) in dep_exports {
+                    if name == "default" || exports.iter().any(|(existing, _)| existing == &name)
+                    {
+                        continue;
+                    }
+                    if let ExportSource::Local(_) = source_kind {
+                        let value = self.get_prop(dep_ns, &name);
+                        self.set_prop(namespace, &name, value);
+                        exports.push((name.clone(), ExportSource::Import(dep_ns, name.clone())));
+                        let propagated = self.modules.get(&dep_id).and_then(|record| {
+                            record.exports.iter().find_map(|(export_name, source)| {
+                                if export_name == &name {
+                                    if let ExportSource::Local(local) = source {
+                                        return Some((record.env.clone(), local.clone()));
+                                    }
+                                }
+                                None
+                            })
+                        });
+                        if let Some((dep_env, dep_local)) = propagated {
+                            dep_env
+                                .borrow_mut()
+                                .export_targets
+                                .entry(dep_local)
+                                .or_default()
+                                .push((namespace, name.clone()));
+                        }
+                    } else if let ExportSource::Import(dep_ns, import_name) = source_kind {
+                        let value = self.get_prop(dep_ns, &import_name);
+                        self.set_prop(namespace, &name, value);
+                        exports.push((name.clone(), ExportSource::Import(dep_ns, import_name)));
+                    }
+                }
+            }
+            if let Some(record) = self.modules.get_mut(id) {
+                record.exports = exports.clone();
+            }
+            self.module_stack.push(id.to_string());
+            let outcome = self.exec_stmts(&body, module_env.clone());
+            self.module_stack.pop();
+            outcome.map_err(|signal| self.signal_to_error(signal))?;
+            for (exported, source_kind) in &exports {
+                let value = match source_kind {
+                    ExportSource::Local(local) => self.lookup_ident(&module_env, local),
+                    ExportSource::Import(ns, name) => {
+                        if name == "*" {
+                            Value::Obj(*ns)
+                        } else {
+                            self.get_prop(*ns, name)
+                        }
+                    }
+                };
+                self.set_prop(namespace, exported, value);
+            }
+            Ok(())
+        })();
+        if let Err(error) = result {
+            self.modules.remove(id);
+            return Err(error);
+        }
+        self.heap[namespace.0].borrow_mut().frozen = true;
+        Ok(namespace)
     }
 
     fn tick(&mut self) -> Result<(), Signal> {
@@ -2188,6 +2656,15 @@ impl Runtime {
             }
             Stmt::Break => Err(Signal::Break),
             Stmt::Continue => Err(Signal::Continue),
+            Stmt::Import { .. }
+            | Stmt::ExportDecl { .. }
+            | Stmt::ExportNamed { .. }
+            | Stmt::ExportAll { .. }
+            | Stmt::ExportDefaultExpr(_)
+            | Stmt::ExportDefaultDecl(_) => Err(Signal::Throw(self.error_value(
+                "SyntaxError",
+                "import/export is only valid in a module",
+            ))),
             Stmt::Throw(expr) => {
                 let value = self.eval_expr(expr, &env)?;
                 Err(Signal::Throw(value))
@@ -2296,6 +2773,36 @@ impl Runtime {
                             let value = self.eval_expr(value_expr, env)?;
                             self.set_prop(id, &key, value);
                         }
+                        ObjectEntry::ComputedMethod(key_expr, function_expr) => {
+                            let key_value = self.eval_expr(key_expr, env)?;
+                            let key = to_property_key(&key_value);
+                            let value = self.eval_expr(function_expr, env)?;
+                            self.set_prop(id, &key, value);
+                        }
+                        ObjectEntry::ComputedGetter(key_expr, function_expr) => {
+                            let key_value = self.eval_expr(key_expr, env)?;
+                            let key = to_property_key(&key_value);
+                            if let Value::Obj(fid) = self.eval_expr(function_expr, env)? {
+                                self.heap[id.0]
+                                    .borrow_mut()
+                                    .accessors
+                                    .entry(key)
+                                    .or_default()
+                                    .get = Some(fid);
+                            }
+                        }
+                        ObjectEntry::ComputedSetter(key_expr, function_expr) => {
+                            let key_value = self.eval_expr(key_expr, env)?;
+                            let key = to_property_key(&key_value);
+                            if let Value::Obj(fid) = self.eval_expr(function_expr, env)? {
+                                self.heap[id.0]
+                                    .borrow_mut()
+                                    .accessors
+                                    .entry(key)
+                                    .or_default()
+                                    .set = Some(fid);
+                            }
+                        }
                         ObjectEntry::Getter(key, function_expr) => {
                             if let Value::Obj(fid) = self.eval_expr(function_expr, env)? {
                                 self.heap[id.0]
@@ -2339,6 +2846,8 @@ impl Runtime {
                     Rc::new(RefCell::new(Env {
                         vars: BTreeMap::new(),
                         parent: Some(env.clone()),
+                        imports: BTreeMap::new(),
+                        export_targets: BTreeMap::new(),
                     }))
                 });
                 let user = UserFn {
@@ -2417,6 +2926,27 @@ impl Runtime {
                 let values = self.eval_args(args, env)?;
                 self.call_value(target, Value::Undefined, &values, false)
             }
+            Expr::DynamicImport(specifier) => {
+                let value = self.eval_expr(specifier, env)?;
+                let Value::Str(spec) = value else {
+                    let error = self.error_value("TypeError", "import() specifier must be a string");
+                    let promise = self.alloc(ObjKind::Promise(PromiseState::Rejected(error)));
+                    return Ok(Value::Obj(promise));
+                };
+                match self.dynamic_import(&spec) {
+                    Ok(namespace) => {
+                        let promise = self
+                            .alloc(ObjKind::Promise(PromiseState::Fulfilled(namespace)));
+                        Ok(Value::Obj(promise))
+                    }
+                    Err(error) => {
+                        let error_value = self.error_value(&error.name, &error.message);
+                        let promise =
+                            self.alloc(ObjKind::Promise(PromiseState::Rejected(error_value)));
+                        Ok(Value::Obj(promise))
+                    }
+                }
+            }
             Expr::Call { callee, args, new } => {
                 self.eval_call(callee, args, *new, env)
             }
@@ -2471,7 +3001,7 @@ impl Runtime {
                     _ => return Err(Signal::fatal("invalid assignment target")),
                 };
                 let current = match op {
-                    AssignOp::Set => None,
+                    AssignOp::Set | AssignOp::Or | AssignOp::And | AssignOp::Nullish => None,
                     _ => Some(match &slot {
                         Slot::Ident(name) => self.lookup_ident(env, name),
                         Slot::Member(receiver, key) => {
@@ -2479,6 +3009,33 @@ impl Runtime {
                         }
                     }),
                 };
+                if matches!(op, AssignOp::Or | AssignOp::And | AssignOp::Nullish) {
+                    let current_value = match &slot {
+                        Slot::Ident(name) => self.lookup_ident(env, name),
+                        Slot::Member(receiver, key) => {
+                            self.read_member(receiver.clone(), key)?
+                        }
+                    };
+                    let take_rhs = match op {
+                        AssignOp::Or => !truthy(&current_value),
+                        AssignOp::And => truthy(&current_value),
+                        AssignOp::Nullish => {
+                            matches!(current_value, Value::Null | Value::Undefined)
+                        }
+                        _ => unreachable!(),
+                    };
+                    if !take_rhs {
+                        return Ok(current_value);
+                    }
+                    let rhs = self.eval_expr(value, env)?;
+                    match &slot {
+                        Slot::Ident(name) => self.assign_ident(env, name, rhs.clone()),
+                        Slot::Member(receiver, key) => {
+                            self.write_member(receiver.clone(), key, rhs.clone())?
+                        }
+                    }
+                    return Ok(rhs);
+                }
                 let rhs = self.eval_expr(value, env)?;
                 let new_value = match op {
                     AssignOp::Set => rhs,
@@ -2510,7 +3067,9 @@ impl Runtime {
                             AssignOp::UShr => Ok(Value::Num(
                                 ((to_int32(&current) as u32) >> (to_uint32(&rhs) & 31)) as f64,
                             )),
-                            AssignOp::Set => unreachable!(),
+                            AssignOp::Set | AssignOp::Or | AssignOp::And | AssignOp::Nullish => {
+                                unreachable!()
+                            }
                         };
                         combined?
                     }
@@ -2561,6 +3120,58 @@ impl Runtime {
     /// Property read that invokes accessor getters (Object.defineProperty
     /// `get:` descriptors), walking the prototype chain, before data lookup.
     fn read_member(&mut self, receiver: Value, key: &str) -> Result<Value, Signal> {
+        if key.starts_with('\u{1}') {
+            let Some(start) = (match &receiver {
+                Value::Obj(id) => Some(*id),
+                _ => None,
+            }) else {
+                return Ok(Value::Undefined);
+            };
+            let Some((brand, name)) = parse_private_key(key) else {
+                return Ok(Value::Undefined);
+            };
+            if !self.heap[start.0].borrow().private_brands.contains(&brand) {
+                return Err(Signal::Throw(self.error_value(
+                    "TypeError",
+                    "private field is not accessible on this object",
+                )));
+            }
+            let own_getter = self.heap[start.0]
+                .borrow()
+                .private_accessors
+                .get(key)
+                .and_then(|accessor| accessor.get);
+            if let Some(getter_id) = own_getter {
+                return self.call_value(Value::Obj(getter_id), receiver, &[], false);
+            }
+            let own = self.heap[start.0].borrow().private_props.get(key).cloned();
+            if let Some(value) = own {
+                return Ok(value);
+            }
+            let brand_getter = self
+                .private_brands
+                .get(&brand)
+                .and_then(|branch| branch.accessors.get(name))
+                .and_then(|accessor| accessor.get);
+            if let Some(getter_id) = brand_getter {
+                return self.call_value(Value::Obj(getter_id), receiver, &[], false);
+            }
+            let method = self
+                .private_brands
+                .get(&brand)
+                .and_then(|branch| branch.props.get(name))
+                .cloned();
+            if let Some(value) = method {
+                return Ok(value);
+            }
+            return Ok(Value::Undefined);
+        }
+        if key.starts_with('#') {
+            return Err(Signal::Throw(self.error_value(
+                "TypeError",
+                "private name is not accessible outside its class",
+            )));
+        }
         // Every function has a default `.prototype` object (the JS constructor
         // prototype). Materialize it lazily so shim/prototype setup and method
         // assignments work without allocating it at every function creation.
@@ -2693,6 +3304,46 @@ impl Runtime {
                 )));
             }
         };
+        if key.starts_with('\u{1}') {
+            let Some((brand, name)) = parse_private_key(key) else {
+                return Ok(());
+            };
+            if !self.heap[start.0].borrow().private_brands.contains(&brand) {
+                return Err(Signal::Throw(self.error_value(
+                    "TypeError",
+                    "private field is not accessible on this object",
+                )));
+            }
+            let own_setter = self.heap[start.0]
+                .borrow()
+                .private_accessors
+                .get(key)
+                .and_then(|accessor| accessor.set);
+            if let Some(setter_id) = own_setter {
+                self.call_value(Value::Obj(setter_id), Value::Obj(start), &[value], false)?;
+                return Ok(());
+            }
+            let brand_setter = self
+                .private_brands
+                .get(&brand)
+                .and_then(|branch| branch.accessors.get(name))
+                .and_then(|accessor| accessor.set);
+            if let Some(setter_id) = brand_setter {
+                self.call_value(Value::Obj(setter_id), Value::Obj(start), &[value], false)?;
+                return Ok(());
+            }
+            self.heap[start.0]
+                .borrow_mut()
+                .private_props
+                .insert(key.to_string(), value);
+            return Ok(());
+        }
+        if key.starts_with('#') {
+            return Err(Signal::Throw(self.error_value(
+                "TypeError",
+                "private name is not accessible outside its class",
+            )));
+        }
         if self.heap[start.0].borrow().frozen {
             return Ok(());
         }
@@ -8022,10 +8673,488 @@ pub fn run_conformance_scripts(rt: &mut Runtime) -> Result<Vec<Value>, JsError> 
     Ok(values)
 }
 
+fn is_direct_super_call(stmt: &Stmt) -> bool {
+    matches!(stmt, Stmt::Expr(Expr::Call { callee, .. }) if matches!(callee.as_ref(), Expr::Super))
+}
+
+fn rewrite_member_prop(prop: &mut MemberProp, map: &BTreeMap<String, String>) {
+    match prop {
+        MemberProp::Named(name) => {
+            if let Some(qualified) = map.get(name.as_str()) {
+                *name = qualified.clone();
+            }
+        }
+        MemberProp::Computed(expr) => rewrite_expr_private(expr, map),
+    }
+}
+
+fn rewrite_params_private(params: &mut [Param], map: &BTreeMap<String, String>) {
+    for param in params {
+        match param {
+            Param::Name(_) | Param::Rest(_) => {}
+            Param::Default(_, expr) => rewrite_expr_private(expr, map),
+            Param::Pattern(pattern, default) => {
+                rewrite_pattern_private(pattern, map);
+                if let Some(expr) = default {
+                    rewrite_expr_private(expr, map);
+                }
+            }
+        }
+    }
+}
+
+fn rewrite_pattern_private(pattern: &mut Pattern, map: &BTreeMap<String, String>) {
+    match pattern {
+        Pattern::Ident(_) => {}
+        Pattern::Rest(inner) => rewrite_pattern_private(inner, map),
+        Pattern::Default(inner, expr) => {
+            rewrite_pattern_private(inner, map);
+            rewrite_expr_private(expr, map);
+        }
+        Pattern::Array(items) => {
+            for item in items {
+                rewrite_pattern_private(item, map);
+            }
+        }
+        Pattern::Object(entries) => {
+            for (_, pat) in entries {
+                rewrite_pattern_private(pat, map);
+            }
+        }
+    }
+}
+
+fn rewrite_expr_private(expr: &mut Expr, map: &BTreeMap<String, String>) {
+    match expr {
+        Expr::Lit(_) | Expr::Regex { .. } | Expr::Ident(_) | Expr::This | Expr::Super => {}
+        Expr::Template(parts) => {
+            for part in parts {
+                if let TemplatePart::Expr(inner) = part {
+                    rewrite_expr_private(inner, map);
+                }
+            }
+        }
+        Expr::Array(items) => {
+            for item in items {
+                rewrite_expr_private(item, map);
+            }
+        }
+        Expr::Object(entries) => {
+            for entry in entries {
+                match entry {
+                    ObjectEntry::Property(_, value)
+                    | ObjectEntry::Getter(_, value)
+                    | ObjectEntry::Setter(_, value) => rewrite_expr_private(value, map),
+                    ObjectEntry::ComputedProperty(key, value)
+                    | ObjectEntry::ComputedMethod(key, value)
+                    | ObjectEntry::ComputedGetter(key, value)
+                    | ObjectEntry::ComputedSetter(key, value) => {
+                        rewrite_expr_private(key, map);
+                        rewrite_expr_private(value, map);
+                    }
+                    ObjectEntry::Spread(inner) => rewrite_expr_private(inner, map),
+                }
+            }
+        }
+        Expr::Function { params, body, .. } => {
+            rewrite_params_private(params, map);
+            rewrite_stmts_private(body, map);
+        }
+        Expr::Arrow { params, body, .. } => {
+            rewrite_params_private(params, map);
+            match body {
+                ArrowBody::Expr(inner) => rewrite_expr_private(inner, map),
+                ArrowBody::Block(stmts) => rewrite_stmts_private(stmts, map),
+            }
+        }
+        Expr::Await(inner)
+        | Expr::Spread(inner)
+        | Expr::DynamicImport(inner)
+        | Expr::YieldStar(inner) => rewrite_expr_private(inner, map),
+        Expr::Yield(Some(inner)) => rewrite_expr_private(inner, map),
+        Expr::Yield(None) => {}
+        Expr::Class { .. } => {}
+        Expr::Call { callee, args, .. } | Expr::OptionalCall { callee, args } => {
+            rewrite_expr_private(callee, map);
+            for arg in args {
+                rewrite_expr_private(arg, map);
+            }
+        }
+        Expr::Member { object, prop } | Expr::OptionalMember { object, prop } => {
+            rewrite_expr_private(object, map);
+            rewrite_member_prop(prop, map);
+        }
+        Expr::Unary { expr: inner, .. } | Expr::Update { target: inner, .. } => {
+            rewrite_expr_private(inner, map)
+        }
+        Expr::Binary { left, right, .. }
+        | Expr::Logical { left, right, .. }
+        | Expr::Assign {
+            target: left,
+            value: right,
+            ..
+        } => {
+            rewrite_expr_private(left, map);
+            rewrite_expr_private(right, map);
+        }
+        Expr::Conditional { test, then, els } => {
+            rewrite_expr_private(test, map);
+            rewrite_expr_private(then, map);
+            rewrite_expr_private(els, map);
+        }
+        Expr::Sequence(items) => {
+            for item in items {
+                rewrite_expr_private(item, map);
+            }
+        }
+    }
+}
+
+fn rewrite_stmts_private(stmts: &mut [Stmt], map: &BTreeMap<String, String>) {
+    for stmt in stmts {
+        rewrite_stmt_private(stmt, map);
+    }
+}
+
+fn rewrite_stmt_private(stmt: &mut Stmt, map: &BTreeMap<String, String>) {
+    match stmt {
+        Stmt::Empty | Stmt::Break | Stmt::Continue => {}
+        Stmt::Block(body) => rewrite_stmts_private(body, map),
+        Stmt::Var(_, decls) => {
+            for (_, init) in decls {
+                if let Some(expr) = init {
+                    rewrite_expr_private(expr, map);
+                }
+            }
+        }
+        Stmt::Function { params, body, .. } => {
+            rewrite_params_private(params, map);
+            rewrite_stmts_private(body, map);
+        }
+        Stmt::Class { .. } | Stmt::Import { .. } | Stmt::ExportNamed { .. } | Stmt::ExportAll { .. } => {}
+        Stmt::ExportDecl { decl, .. } | Stmt::ExportDefaultDecl(decl) => {
+            rewrite_stmt_private(decl, map)
+        }
+        Stmt::ExportDefaultExpr(expr) => rewrite_expr_private(expr, map),
+        Stmt::Expr(expr) => rewrite_expr_private(expr, map),
+        Stmt::Return(value) => {
+            if let Some(expr) = value {
+                rewrite_expr_private(expr, map);
+            }
+        }
+        Stmt::If { test, then, els } => {
+            rewrite_expr_private(test, map);
+            rewrite_stmt_private(then, map);
+            if let Some(els) = els {
+                rewrite_stmt_private(els, map);
+            }
+        }
+        Stmt::While { test, body } => {
+            rewrite_expr_private(test, map);
+            rewrite_stmt_private(body, map);
+        }
+        Stmt::DoWhile { body, test } => {
+            rewrite_stmt_private(body, map);
+            rewrite_expr_private(test, map);
+        }
+        Stmt::For {
+            init,
+            test,
+            update,
+            body,
+        } => {
+            if let Some(init) = init {
+                match init {
+                    ForInit::Var(_, decls) => {
+                        for (_, expr) in decls {
+                            if let Some(expr) = expr {
+                                rewrite_expr_private(expr, map);
+                            }
+                        }
+                    }
+                    ForInit::Expr(expr) => rewrite_expr_private(expr, map),
+                }
+            }
+            if let Some(test) = test {
+                rewrite_expr_private(test, map);
+            }
+            if let Some(update) = update {
+                rewrite_expr_private(update, map);
+            }
+            rewrite_stmt_private(body, map);
+        }
+        Stmt::Switch { test, cases } => {
+            rewrite_expr_private(test, map);
+            for case in cases {
+                if let Some(test) = &mut case.test {
+                    rewrite_expr_private(test, map);
+                }
+                rewrite_stmts_private(&mut case.body, map);
+            }
+        }
+        Stmt::ForEach {
+            target,
+            iterable,
+            body,
+            ..
+        } => {
+            rewrite_pattern_private(target, map);
+            rewrite_expr_private(iterable, map);
+            rewrite_stmt_private(body, map);
+        }
+        Stmt::Destructure {
+            pattern, init, ..
+        } => {
+            rewrite_pattern_private(pattern, map);
+            rewrite_expr_private(init, map);
+        }
+        Stmt::Label(_, body) => rewrite_stmt_private(body, map),
+        Stmt::Throw(expr) => rewrite_expr_private(expr, map),
+        Stmt::Try {
+            body,
+            catch,
+            finally,
+        } => {
+            rewrite_stmts_private(body, map);
+            if let Some((_, catch_body)) = catch {
+                rewrite_stmts_private(catch_body, map);
+            }
+            if let Some(finally) = finally {
+                rewrite_stmts_private(finally, map);
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::parser::{parse_with_options, ParseOptions};
+
+    struct MapLoader {
+        files: BTreeMap<String, String>,
+    }
+
+    impl MapLoader {
+        fn new(files: &[(&str, &str)]) -> MapLoader {
+            MapLoader {
+                files: files
+                    .iter()
+                    .map(|(name, source)| (name.to_string(), source.to_string()))
+                    .collect(),
+            }
+        }
+    }
+
+    impl ModuleLoader for MapLoader {
+        fn load(
+            &mut self,
+            specifier: &str,
+            referrer: Option<&str>,
+        ) -> Result<(String, String), JsError> {
+            let id = if specifier.starts_with('.') {
+                let base = referrer.unwrap_or("");
+                let dir = base.rsplit_once('/').map(|(dir, _)| dir).unwrap_or("");
+                let joined = if dir.is_empty() {
+                    specifier.to_string()
+                } else {
+                    format!("{dir}/{specifier}")
+                };
+                let mut parts: Vec<&str> = Vec::new();
+                for part in joined.split('/') {
+                    match part {
+                        "" | "." => {}
+                        ".." => {
+                            parts.pop();
+                        }
+                        other => parts.push(other),
+                    }
+                }
+                parts.join("/")
+            } else {
+                specifier.to_string()
+            };
+            match self.files.get(&id) {
+                Some(source) => Ok((id, source.clone())),
+                None => Err(JsError::new(format!("module not found: {id}"))),
+            }
+        }
+    }
+
+    #[test]
+    fn logical_assignments_short_circuit() {
+        let mut rt = Runtime::new();
+        assert_eq!(
+            rt.eval(
+                "var a = 0; a ||= 5; var b = 1; b ||= 9; var c = null; c ??= 3; \
+                 var d = 2; d &&= 7; a + ':' + b + ':' + c + ':' + d"
+            )
+            .unwrap(),
+            Value::Str("5:1:3:7".to_string())
+        );
+        assert_eq!(
+            rt.eval("var hits = 0; var x = 1; x ||= (hits++, 2); hits").unwrap(),
+            Value::Num(0.0),
+            "RHS is not evaluated when the target short-circuits"
+        );
+    }
+
+    #[test]
+    fn class_private_fields_methods_and_getters_are_isolated_per_class() {
+        let mut rt = Runtime::new();
+        let result = rt
+            .eval(
+                "class A { #x = 1; #hidden(v) { this.#x = v; return this.#x; } \
+                 get #double() { return this.#x * 2; } \
+                 read() { return this.#double + this.#hidden(4); } } \
+                 class B { #x = 10; read() { return this.#x; } } \
+                 var a = new A(); var b = new B(); \
+                 [a.read(), b.read(), Object.keys(a).join(',')].join('|')",
+            )
+            .unwrap();
+        assert_eq!(result, Value::Str("6|10|".to_string()));
+        assert!(
+            rt.eval("a.#x").is_err(),
+            "private field is inaccessible outside the class"
+        );
+        assert!(
+            rt.eval("b['#x'] = 5").is_err(),
+            "raw private names are refused"
+        );
+    }
+
+    #[test]
+    fn class_field_init_order_and_generators_use_private_brands() {
+        let mut rt = Runtime::new();
+        let order = rt
+            .eval(
+                "var log = []; \
+                 class Base { setBase() { log.push('baseMethod'); } \
+                   base = (log.push('baseField'), 1); \
+                   constructor() { log.push('baseCtor'); } } \
+                 class Sub extends Base { sub = (log.push('subField'), 2); \
+                   constructor() { log.push('pre'); super(); log.push('post'); } } \
+                 var s = new Sub(); log.join(',')",
+            )
+            .unwrap();
+        assert_eq!(
+            order,
+            Value::Str("pre,baseField,baseCtor,subField,post".to_string())
+        );
+        let generated = rt
+            .eval(
+                "class G { #v = 7; *values() { yield this.#v; yield this.#v + 1; } } \
+                 var g = new G(); var it = g.values(); \
+                 var one = it.next(); var two = it.next(); \
+                 one.value + ':' + one.done + '|' + two.value + ':' + two.done",
+            )
+            .unwrap();
+        assert_eq!(generated, Value::Str("7:false|8:false".to_string()));
+    }
+
+    #[test]
+    fn computed_object_methods_and_accessors_work() {
+        let mut rt = Runtime::new();
+        let result = rt
+            .eval(
+                "var k = 'dyn'; var v = 0; \
+                 var o = { [k]() { return 1; }, get [k + 'V']() { return v; }, \
+                           set [k + 'V'](x) { v = x * 2; } }; \
+                 o.dynV = 3; o.dyn() + ':' + o.dynV",
+            )
+            .unwrap();
+        assert_eq!(result, Value::Str("1:6".to_string()));
+    }
+
+    #[test]
+    fn modules_import_export_live_bindings_and_namespaces() {
+        let mut rt = Runtime::new();
+        let loader = MapLoader::new(&[
+            (
+                "math.js",
+                "export const two = 2; export function add(a, b) { return a + b; } export default 40;",
+            ),
+            (
+                "count.js",
+                "export let count = 0; export function bump() { count += 1; } export default function named() { return 'named'; }",
+            ),
+            (
+                "app.js",
+                "import fallback, { add, two } from './math.js'; \
+                 import * as math from './math.js'; \
+                 import { count, bump } from './count.js'; \
+                 import named from './count.js'; \
+                 bump(); \
+                 export const result = [fallback, add(two, 3), math.two, count, named()].join('|');",
+            ),
+        ]);
+        let ns = rt
+            .eval_module_with_loader("app.js", Box::new(loader))
+            .unwrap();
+        assert_eq!(
+            rt.get_property(&ns, "result").unwrap(),
+            Value::Str("40|5|2|1|named".to_string())
+        );
+    }
+
+    #[test]
+    fn modules_reexports_cycles_dynamic_import_and_containment() {
+        let mut rt = Runtime::new();
+        let loader = MapLoader::new(&[
+            (
+                "inner.js",
+                "export const a = 1; export const b = 2; export default 9;",
+            ),
+            (
+                "hub.js",
+                "export { a as alpha } from './inner.js'; export * from './inner.js';",
+            ),
+            (
+                "cyc_a.js",
+                "import { b } from './cyc_b.js'; export const a = 'A' + b; export const fromA = 'a';",
+            ),
+            (
+                "cyc_b.js",
+                "import { fromA } from './cyc_a.js'; export const b = 'B'; export function readA() { return fromA; }",
+            ),
+            (
+                "lazy.js",
+                "export const value = 21; export default 'lazy';",
+            ),
+            (
+                "app.js",
+                "import { alpha, b } from './hub.js'; \
+                 import { a as ca } from './cyc_a.js'; \
+                 import { readA } from './cyc_b.js'; \
+                 import('./lazy.js').then(function (ns) { globalThis.__lazy = ns.default + ':' + ns.value; }); \
+                 export const out = [alpha, b, ca, readA()].join('|');",
+            ),
+        ]);
+        let ns = rt
+            .eval_module_with_loader("app.js", Box::new(loader))
+            .unwrap();
+        assert_eq!(
+            rt.get_property(&ns, "out").unwrap(),
+            Value::Str("1|2|AB|a".to_string())
+        );
+        rt.drain_jobs().unwrap();
+        assert_eq!(
+            rt.eval("globalThis.__lazy").unwrap(),
+            Value::Str("lazy:21".to_string())
+        );
+
+        let missing = MapLoader::new(&[("bad.js", "import { nope } from './missing.js';")]);
+        let error = rt
+            .eval_module_with_loader("bad.js", Box::new(missing))
+            .unwrap_err();
+        assert!(error.message.contains("module not found"), "{}", error.message);
+        assert_eq!(rt.eval("1 + 1").unwrap(), Value::Num(2.0));
+        let retry = MapLoader::new(&[("bad.js", "export const ok = 7;")]);
+        let ns = rt
+            .eval_module_with_loader("bad.js", Box::new(retry))
+            .unwrap();
+        assert_eq!(rt.get_property(&ns, "ok").unwrap(), Value::Num(7.0));
+    }
 
     #[test]
     fn conformance_corpus_runs_through_the_seam() {

@@ -33,8 +33,13 @@ pub enum ObjectEntry {
     Property(String, Expr),
     /// A computed property name: `{ [expr]: value }` (job 00000070).
     ComputedProperty(Expr, Expr),
+    /// A computed method: `{ [expr]() {} }` (job 00000238).
+    ComputedMethod(Expr, Expr),
     Getter(String, Expr),
     Setter(String, Expr),
+    /// Computed getter/setter: `{ get [expr]() {} }` (job 00000238).
+    ComputedGetter(Expr, Expr),
+    ComputedSetter(Expr, Expr),
     Spread(Expr),
 }
 
@@ -110,6 +115,10 @@ pub enum AssignOp {
     Shl,
     Shr,
     UShr,
+    /// Logical assignment short-circuit operators (job 00000238).
+    Or,
+    And,
+    Nullish,
 }
 
 /// `++`/`--` update operators.
@@ -204,6 +213,8 @@ pub enum Expr {
         callee: Box<Expr>,
         args: Vec<Expr>,
     },
+    /// Dynamic `import(expr)` (job 00000053).
+    DynamicImport(Box<Expr>),
     Unary {
         op: UnaryOp,
         expr: Box<Expr>,
@@ -314,6 +325,33 @@ pub enum Stmt {
         methods: Vec<ClassMethod>,
         fields: Vec<ClassField>,
     },
+    /// `import ... from "source"` (job 00000053).
+    Import {
+        source: String,
+        default_binding: Option<String>,
+        namespace: Option<String>,
+        /// (imported name, local name)
+        named: Vec<(String, String)>,
+    },
+    /// `export <declaration>` exporting `names` (local, exported).
+    ExportDecl {
+        decl: Box<Stmt>,
+        names: Vec<(String, String)>,
+    },
+    /// `export { a as b }` (source None) or `export { a as b } from "source"`.
+    ExportNamed {
+        source: Option<String>,
+        entries: Vec<(String, String)>,
+    },
+    /// `export * from "source"` / `export * as ns from "source"`.
+    ExportAll {
+        source: String,
+        namespace: Option<String>,
+    },
+    /// `export default <expr>`.
+    ExportDefaultExpr(Expr),
+    /// `export default function/class ...`.
+    ExportDefaultDecl(Box<Stmt>),
     Expr(Expr),
     Return(Option<Expr>),
     If {

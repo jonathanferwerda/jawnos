@@ -13,6 +13,28 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use jawnjs::{parse_with_options, ParseOptions};
+
+fn vendor_bundle_file(rel: &str) -> bool {
+    rel.starts_with("dos/")
+        || rel.starts_with("office/vendor/")
+        || rel.starts_with("vendor/")
+        || rel == "three.min.js"
+        || rel.ends_with(".min.js")
+}
+
+fn exclusion_reason(message: &str) -> &'static str {
+    if message.contains("invalid assignment target") {
+        "minified vendor bundle: destructuring assignment expression outside the house subset"
+    } else if message.contains("expected property name") {
+        "minified vendor bundle: computed class member name outside the house subset"
+    } else if message.contains("tokens, limit") {
+        "over the explicit vendor bundle token budget"
+    } else {
+        "vendored/minified bundle outside the house JavaScript subset"
+    }
+}
+
 fn collect(dir: &Path, out: &mut Vec<PathBuf>) {
     let Ok(entries) = fs::read_dir(dir) else {
         return;
@@ -89,6 +111,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let mut ok = 0usize;
     let mut failures: Vec<(String, String)> = Vec::new();
+    let mut excluded: Vec<(String, String)> = Vec::new();
     let mut by_message: BTreeMap<String, (usize, Vec<String>)> = BTreeMap::new();
     let mut feature_hits: BTreeMap<&str, usize> = BTreeMap::new();
     let mut top_dirs: BTreeMap<String, (usize, usize)> = BTreeMap::new();
@@ -108,18 +131,27 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 *feature_hits.entry(name).or_insert(0) += 1;
             }
         }
-        match jawnjs::parse(&source) {
+        let parsed = if vendor_bundle_file(&rel) {
+            parse_with_options(&source, &ParseOptions::vendor_bundle())
+        } else {
+            jawnjs::parse(&source)
+        };
+        match parsed {
             Ok(_) => {
                 ok += 1;
                 entry.1 += 1;
             }
             Err(error) => {
                 let message = error.message.clone();
-                failures.push((rel.clone(), message.clone()));
-                let group = by_message.entry(message).or_insert((0, Vec::new()));
-                group.0 += 1;
-                if group.1.len() < 5 {
-                    group.1.push(rel);
+                if vendor_bundle_file(&rel) {
+                    excluded.push((rel.clone(), exclusion_reason(&message).to_string()));
+                } else {
+                    failures.push((rel.clone(), message.clone()));
+                    let group = by_message.entry(message).or_insert((0, Vec::new()));
+                    group.0 += 1;
+                    if group.1.len() < 5 {
+                        group.1.push(rel);
+                    }
                 }
             }
         }
@@ -143,6 +175,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 escape(message)
             );
         }
+        print!("],\"excluded\":[");
+        for (i, (path, reason)) in excluded.iter().enumerate() {
+            if i > 0 {
+                print!(",");
+            }
+            print!(
+                "{{\"file\":\"{}\",\"reason\":\"{}\"}}",
+                escape(path),
+                escape(reason)
+            );
+        }
         print!("],\"by_message\":{{");
         for (i, (message, (count, samples))) in by_message.iter().enumerate() {
             if i > 0 {
@@ -162,11 +205,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
 
     println!(
-        "jawnjs parse corpus: root={} files={} ok={} failed={}",
+        "jawnjs parse corpus: root={} files={} ok={} failed={} excluded={}",
         root,
         files.len(),
         ok,
-        failures.len()
+        failures.len(),
+        excluded.len()
     );
     if !failures.is_empty() {
         println!("failures by message:");
@@ -183,6 +227,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             for (path, message) in failures.iter().take(limit) {
                 println!("  {path}: {message}");
             }
+        }
+    }
+    if !excluded.is_empty() {
+        println!("excluded vendor bundles (documented reasons):");
+        for (path, reason) in &excluded {
+            println!("  {path}: {reason}");
         }
     }
     println!("top directories (ok/total):");

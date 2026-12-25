@@ -17,8 +17,8 @@ pub mod runtime;
 
 pub use parser::{parse, parse_with_options, ParseOptions};
 pub use runtime::{
-    run_conformance_scripts, Func, NativeFn, ObjId, ObjKind, ObjectData, PromiseState, Runtime,
-    Signal, UserFn, Value, CONFORMANCE_SCRIPTS,
+    run_conformance_scripts, Func, ModuleLoader, NativeFn, ObjId, ObjKind, ObjectData, PromiseState,
+    Runtime, Signal, UserFn, Value, CONFORMANCE_SCRIPTS,
 };
 
 /// A script or host-call failure. Mirrors `jawn_web::JsError`.
