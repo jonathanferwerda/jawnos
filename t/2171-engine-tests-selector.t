@@ -74,25 +74,46 @@ subtest 'audio and video engines are addressed like jawn-web' => sub {
 	like($out3, qr/jawn-synth\s+--lib synth\b/, 'the synth crate narrows to its module');
 };
 
-subtest 'reverse path dependencies run whole' => sub {
+subtest 'reverse path dependencies narrow to the files that name the changed module' => sub {
 	my ($code, $out) = run_script('--files', 'engine/crates/jawn-ui/src/text.rs');
 	is($code, 0, 'exits 0');
 	like($out, qr/jawn-ui\s+--lib text\b/, 'jawn-ui narrows to its module');
-	like($out, qr/jawn-web\s+whole crate/, 'jawn-web runs whole because it links jawn-ui');
-	like($out, qr/jawn-web-android\s+whole crate/, 'and jawn-web-android does too');
+	like($out, qr/jawn-web\s+--lib canvas\b/, 'jawn-web runs only the modules that name jawn_ui text symbols');
+	like($out, qr/jawn-web\s+--lib layout\b/, 'layout names GLYPH_HEIGHT');
+	unlike($out, qr/jawn-web\s+whole crate/, 'and jawn-web is not dragged in whole');
+	unlike($out, qr/jawn-web-android/, 'jawn-web-android names none of it, so it is skipped');
 
 	my ($code2, $out2) = run_script('--files', 'engine/crates/jawnjs/src/parser.rs');
 	is($code2, 0, 'jawnjs exits 0');
-	like($out2, qr/jawnjs\s+--lib parser\b/, 'jawnjs narrows to its module');
-	like($out2, qr/jawn-web\s+whole crate/, 'jawn-web runs whole because the jawnjs feature links it');
+	like($out2, qr/jawnjs\s+--lib parser\b/, 'jawnns narrows to its module');
+	unlike($out2, qr/jawn-web\s+whole crate/, 'jawn-web is not dragged in whole by a parser change');
+	unlike($out2, qr/jawn-web-android/, 'nor jawn-web-android');
 };
 
-subtest 'three or more units in one crate collapse into one whole-crate run' => sub {
+subtest 'a changed module that no dependent names drags nothing in' => sub {
+	my ($code, $out) = run_script('--files', 'engine/crates/jawn-web/src/audio.rs');
+	is($code, 0, 'exits 0');
+	like($out, qr/selected 1 engine test unit/, 'just the one module unit');
+	like($out, qr/jawn-web\s+--lib audio\b/, 'jawn-web audio only');
+	unlike($out, qr/jawn-web-android/, 'android is not dragged in by a word like `buffer`');
+};
+
+subtest 'a manifest change still runs the dependent whole' => sub {
+	my ($code, $out) = run_script('--files', 'engine/crates/jawn-ui/Cargo.toml');
+	is($code, 0, 'exits 0');
+	like($out, qr/jawn-web\s+whole crate/, 'the manifest links everything, so jawn-web runs whole');
+	like($out, qr/jawn-web-android\s+whole crate/, 'and the Android crate too');
+};
+
+subtest 'six or more units in one crate collapse into one whole-crate run' => sub {
 	my ($code, $out) = run_script(
 		'--files',
 		'engine/crates/jawn-web/src/audio.rs',
 		'engine/crates/jawn-web/src/canvas.rs',
 		'engine/crates/jawn-web/src/media.rs',
+		'engine/crates/jawn-web/src/rtc.rs',
+		'engine/crates/jawn-web/src/webgl.rs',
+		'engine/crates/jawn-web/src/ipc.rs',
 	);
 	is($code, 0, 'exits 0');
 	like($out, qr/jawn-web\s+whole crate/, 'collapses to the crate');

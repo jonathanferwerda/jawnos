@@ -29,15 +29,17 @@
 #
 # The filter is a libtest substring match on the module path, the idiom the
 # t/ tests already use (`-p jawn-web --lib backend`). A crate that collects
-# three or more module filters, or already has a whole-crate unit, collapses
-# into one whole-crate run: one unfiltered build is cheaper than four filtered
-# ones.
+# six or more units, or already has a whole-crate unit, collapses into one
+# whole-crate run: one unfiltered build is cheaper than many filtered ones.
 #
-# Reverse path dependencies are followed: a change in jawn-ui also selects
-# jawn-web and jawn-web-android whole, a change in jawnjs selects jawn-web and
-# jawn-web-android, because their tests link the changed crate. The audio
-# engine is the workspace root package jawn-audio (engine/src, engine/tests)
-# plus the jawn-synth and jawn-drums crates; the video engine is jawn-video.
+# Reverse path dependencies are followed, and narrowed the same way: a
+# manifest change runs the dependent whole, while a src module change runs
+# only the dependent's files whose public symbols name that module. A
+# jawn-ui text-metrics change runs jawn-web's canvas, layout and text
+# modules, and skips jawn-web-android when it names none of them - not two
+# whole crates. The audio engine is the workspace root package jawn-audio
+# (engine/src, engine/tests) plus the jawn-synth and jawn-drums crates; the
+# video engine is jawn-video.
 #
 # --run reuses one shared cargo target directory
 # ($JAWNOS_CARGO_TARGET_CACHE, else $XDG_CACHE_HOME/jawnos-cargo, under
@@ -231,6 +233,77 @@ sub engine_ignored {
 
 # A package's narrowest unit for one changed file inside it.
 # Returns (kind, value): ('whole') | ('test', target) | ('filter', module).
+# Public names a changed source file exports. A dependent crate is narrowed by
+# what it actually names: a change in jawn-ui/src/text.rs runs jawn-web's
+# canvas and layout modules, not the whole crate, and skips jawn-web-android
+# entirely when it names none of them.
+my %GENERIC = map { $_ => 1 } qw(
+	new get set len is_empty default parse from run render into iter next
+	reset clear open close read write error kind color width height name value
+	x y w h id index count size add remove push pop insert delete update list
+	create build start stop send recv take put has contains to_string clone
+);
+
+sub module_symbols {
+	my $file = shift;
+	my $text = read_text("$root/$file");
+	return () unless length $text;
+	my %sym;
+	while ($text =~ /^\s*pub\s+(?:async\s+)?(?:fn|struct|enum|trait|type|const|static|union|mod)\s+([A-Za-z_][A-Za-z0-9_]*)/mg) {
+		$sym{$1} = 1;
+	}
+	while ($text =~ /^\s*pub\s+use\s+([^;]+);/mg) {
+		my $clause = $1;
+		while ($clause =~ /\b([A-Za-z_][A-Za-z0-9_]*)\b/g) {
+			$sym{$1} = 1;
+		}
+	}
+	return grep {
+		length $_ >= 5 && !$GENERIC{$_} && !/^(?:self|super|crate)$/
+	} keys %sym;
+}
+
+# Every .rs file in a package's src/ and tests/, repo-relative.
+sub package_files {
+	my $pkg = shift;
+	my @out;
+	my @dirs = ("$root/$pkg->{dir}/src", "$root/$pkg->{dir}/tests");
+	while (my $dir = shift @dirs) {
+		opendir(my $dh, $dir) or next;
+		for my $entry (sort readdir $dh) {
+			next if $entry eq '.' || $entry eq '..' || $entry eq 'target';
+			my $path = "$dir/$entry";
+			if (-d $path) { push @dirs, $path; next }
+			next unless $entry =~ /\.rs$/;
+			push @out, rel($path);
+		}
+		closedir $dh;
+	}
+	return @out;
+}
+
+# A file in the dependent names one of the changed module's public symbols
+# through the dependency's own path: a qualified `jawn_ui::text_size`
+# (or `jawn_ui::host::Host`) or an entry in a `use jawn_ui::{...}` list.
+# The qualified form is what keeps a local `buffer` or `present` in another
+# crate from counting as a use of jawn-web's audio module.
+sub mentions_any {
+	my ($file, $dep_ident, @symbols) = @_;
+	my $text = read_text("$root/$file");
+	return 0 unless length $text;
+	return 0 unless $text =~ /\b\Q$dep_ident\E\s*::/;
+	for my $symbol (@symbols) {
+		next unless $text =~ /\b\Q$symbol\E\b/;
+		return 1 if $text =~ /\b\Q$dep_ident\E\s*::\s*(?:[A-Za-z_][A-Za-z0-9_]*\s*::\s*)*\Q$symbol\E\b/;
+		# `use jawn_ui::{InputEvent, Key, Host}` - the names live in one
+		# brace list after the crate path.
+		while ($text =~ /\buse\s+\Q$dep_ident\E\s*::\s*\{([^}]*)\}/gs) {
+			return 1 if $1 =~ /\b\Q$symbol\E\b/;
+		}
+	}
+	return 0;
+}
+
 sub classify_file {
 	my ($pkg, $rel_file, $exists) = @_;
 	return ('whole') unless $exists;
@@ -307,13 +380,62 @@ else {
 			push @{ $filters{$pkg_name} }, $value
 				unless grep { $_ eq $value } @{ $filters{$pkg_name} || [] };
 		}
-		# A dependent crate links the changed package's library: a change to its
-		# src (or manifest) runs the dependents whole. A test-only edit links
-		# nothing new, so it does not drag them in.
-		if ($path =~ m{^\Q$pkg->{dir}\E/(?:src/|Cargo\.toml$)}) {
+		# A dependent crate links the changed package: follow it, but narrow. A
+		# manifest or library-root change runs the dependent whole; a src module
+		# change runs only the dependent's files that name one of that module's
+		# public symbols (a text-metrics helper change runs jawn-web's
+		# canvas/layout/style/text, not every jawn-web test, and drops
+		# jawn-web-android entirely). A test-only edit links nothing new, so it
+		# drags nothing in.
+		if ($path =~ m{^\Q$pkg->{dir}\E/Cargo\.toml$}
+			|| ($kind eq 'whole' && $path =~ m{^\Q$pkg->{dir}\E/src/})) {
 			for my $dep (dependents($pkg_name)) {
 				$whole{$dep} = 1;
 				$note->($dep, "$path (depends on $pkg_name)");
+			}
+		}
+		elsif ($kind eq 'filter' && $path =~ /^\Q$pkg->{dir}\E\/src\//) {
+			my @symbols = module_symbols($path);
+			# The dependency's Rust path: jawn-ui is `jawn_ui` in the
+			# dependent's source.
+			(my $dep_ident = $pkg_name) =~ s/-/_/g;
+			for my $dep (dependents($pkg_name)) {
+				# A module that exports no public type, constant or function (only
+				# `pub(crate)` or private items, like layout_api) cannot be named
+				# from another crate, so no dependent needs to run for it.
+				unless (@symbols) {
+					$note->($dep, "$path (depends on $pkg_name; no public exports)");
+					next;
+				}
+				my @hit = grep { mentions_any($_, $dep_ident, @symbols) } package_files($pkgs{$dep});
+				# jawn-ui's `Host` is the shared host surface; a change to it
+				# reaches almost every jawn-web file through `use jawn_ui::{...}`
+				# without the `jawn_ui::` path, so the narrowed selection is
+				# the whole crate there. Same for anything matching this much.
+				my $dep_total = scalar package_files($pkgs{$dep});
+				if ($dep_total && @hit > 0 && @hit >= $dep_total / 2) {
+					$whole{$dep} = 1;
+					$note->($dep, "$path (depends on $pkg_name; $dep_total files name it)");
+					next;
+				}
+				unless (@hit) {
+					$note->($dep, "$path (depends on $pkg_name; nothing names its symbols)");
+					next;
+				}
+				$note->($dep, "$path (depends on $pkg_name)");
+				my $dep_pkg = $pkgs{$dep};
+				for my $file (@hit) {
+					my ($dk, $dv) = classify_file($dep_pkg, $file, 1);
+					if ($dk eq 'whole') { $whole{$dep} = 1 }
+					elsif ($dk eq 'test') {
+						push @{ $targets{$dep} }, $dv
+							unless grep { $_ eq $dv } @{ $targets{$dep} || [] };
+					}
+					else {
+						push @{ $filters{$dep} }, $dv
+							unless grep { $_ eq $dv } @{ $filters{$dep} || [] };
+					}
+				}
 			}
 		}
 	}
@@ -326,8 +448,11 @@ for my $name (sort keys %pkgs) {
 	my @f = @{ $filters{$name} || [] };
 	my @t = @{ $targets{$name} || [] };
 	my $all_whole = $whole{$name} || 0;
-	# One unfiltered run is cheaper than three or more filtered ones.
-	$all_whole = 1 if $all_whole || @f + @t >= 3;
+	# One unfiltered run is cheaper than many filtered ones, but each filtered
+	# run is only a test-binary start once the crate is warm, and a whole-crate
+	# run also pulls in every integration test. Six or more units in one crate
+	# collapse into one whole-crate run.
+	$all_whole = 1 if $all_whole || @f + @t >= 6;
 	next unless $all_whole || @f || @t;
 	if ($all_whole) {
 		push @units, { package => $name, args => [], why => $why{$name} || [], unit => 'whole crate' };
@@ -449,7 +574,7 @@ local $ENV{'RUST_TEST_THREADS'} = $cargo_jobs if !defined $ENV{'RUST_TEST_THREAD
 my $failed = 0;
 for my $i (0 .. $#units) {
 	my $unit = $units[$i];
-	my @cmd = (@{ $nice_prefix->() }, @{ $commands[$i] });
+	my @cmd = ($nice_prefix->(), @{ $commands[$i] });
 	my $start = time;
 	print "engine: $unit->{package} $unit->{unit} ...\n";
 	my $rc = system(@cmd);
