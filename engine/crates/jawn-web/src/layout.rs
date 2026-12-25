@@ -3546,6 +3546,8 @@ impl LineState {
                     VerticalAlign::Bottom => (line_height - piece.height).max(0),
                     VerticalAlign::Middle => ((line_height - piece.height) / 2).max(0),
                     VerticalAlign::Top | VerticalAlign::Baseline => 0,
+                    VerticalAlign::Length(px) => -px,
+                    VerticalAlign::Percent(pct) => -((line_height * pct) / 100),
                 };
                 let (offset_x, offset_y) = piece
                     .span
@@ -6705,5 +6707,32 @@ mod tests {
         assert_eq!(frame.pixel(30, 5), Color::rgba(0, 255, 0, 255));
         assert_eq!(frame.pixel(55, 5), Color::rgba(0, 0, 255, 255));
         assert_eq!(frame.pixel(80, 5), Color::rgba(255, 255, 0, 255));
+    }
+
+    #[test]
+    fn vertical_align_offsets_inline_blocks_by_length_and_percentage() {
+        let document = parse(
+            "<div>Hi<span class=\"base\"></span><span class=\"up\"></span><span class=\"down\"></span><span class=\"half\"></span></div>",
+        );
+        let sheet = StyleSheet::parse(
+            ".base { display: inline-block; width: 6px; height: 6px; background: #0000ff; } \
+             .up { display: inline-block; width: 6px; height: 6px; background: #ff0000; vertical-align: 4px; } \
+             .down { display: inline-block; width: 6px; height: 6px; background: #00ff00; vertical-align: -2px; } \
+             .half { display: inline-block; width: 6px; height: 6px; background: #ff00ff; vertical-align: 50%; }",
+        );
+        let scene = render_scene(&document, &sheet, 120, 30);
+        let y_of = |color: Color| {
+            scene
+                .nodes()
+                .find(|(_, node)| {
+                    node.color == color && matches!(node.paint, jawn_ui::Paint::Fill)
+                })
+                .map(|(_, node)| node.bounds.y)
+                .expect("fill node")
+        };
+        let base = y_of(Color::rgba(0, 0, 255, 255));
+        assert_eq!(y_of(Color::rgba(255, 0, 0, 255)), base - 4);
+        assert_eq!(y_of(Color::rgba(0, 255, 0, 255)), base + 2);
+        assert_eq!(y_of(Color::rgba(255, 0, 255, 255)), base - 4);
     }
 }

@@ -773,7 +773,7 @@ if (!length $cargo) {
 }
 
 SKIP: {
-	skip 'no cargo toolchain on this machine', 196 unless length $cargo;
+	skip 'no cargo toolchain on this machine', 197 unless length $cargo;
 
 	my $target = tempdir(CLEANUP => 1);
 	local $ENV{'CARGO_TARGET_DIR'} = $target;
@@ -842,6 +842,8 @@ SKIP: {
 		'the text-indent test ran');
 	like($out, qr/vertical_align_positions_inline_blocks_on_the_line/,
 		'the vertical-align test ran');
+	like($out, qr/vertical_align_offsets_inline_blocks_by_length_and_percentage/,
+		'the vertical-align length/percent test ran');
 	like($out, qr/ua_typography_renders_heading_hr_and_list_indent/,
 		'the UA typography layout test ran');
 	like($out, qr/adjacent_block_margins_collapse_to_the_larger/,
@@ -1374,6 +1376,13 @@ like($doc, qr/A3 vertical-align landed 2026-12-23/,
 like(read_file("$root/docs/engine-a-compatibility.md"),
 	qr/A3 vertical-align landed 2026-12-23/,
 	'and the acceptance plan records vertical-align');
+like(read_file("$crate/src/style.rs"), qr/Percent\(i32\)/,
+	'vertical-align accepts length and percentage offsets');
+like($doc, qr/A3 vertical-align length and percentage offsets landed 2026-12-25/,
+	'and the design note records vertical-align offsets');
+like(read_file("$root/docs/engine-a-compatibility.md"),
+	qr/A3 vertical-align length and percentage offsets landed 2026-12-25/,
+	'and the acceptance plan records vertical-align offsets');
 
 like(read_file("$crate/src/style.rs"), qr/fn apply_ua_typography/,
 	'UA typography defaults are applied');

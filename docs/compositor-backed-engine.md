@@ -1428,6 +1428,14 @@ channel) remain.
   `replaced_elements_paint_boxes_from_attributes_and_alt_text`,
   `replaced_default_sizes_and_canvas_iframe_boxes`) and
   `t/2105-jawn-web-engine.t`.
+- **A3 vertical-align length and percentage offsets landed 2026-12-25:**
+  `src/style.rs` parses `vertical-align` lengths (`4px`, `-2px`) and
+  percentages (`50%` of the line box) into `VerticalAlign::Length`/`Percent`;
+  `src/layout.rs` shifts an inline-block/replaced box up for a positive offset
+  and down for a negative one without changing the line height. Tests:
+  `parses_vertical_align`,
+  `vertical_align_offsets_inline_blocks_by_length_and_percentage` and
+  `t/2105-jawn-web-engine.t`.
 - **A3 positioning landed 2026-12-23:** `src/style.rs` parses `position`
   (`static`/`relative`/`absolute`/`fixed`) and the `top`/`right`/`bottom`/`left`
   insets (pixels or percentages); `src/layout.rs` offsets a `relative` block or

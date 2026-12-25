@@ -608,6 +608,10 @@ is green; their builds are comparisons, not the base.
    `iframe`/`embed`/`object`/`svg` get inline-block boxes from their
    `width`/`height` attributes (CSS overrides) with placeholder fills and
    `img` `alt` text.
+   **A3 vertical-align length and percentage offsets landed 2026-12-25:**
+   `vertical-align` accepts pixel lengths and percentages of the line box; an
+   inline-block is shifted up for a positive offset and down for a negative one
+   without changing line height.
    **A3 positioning landed 2026-12-23:** `position: relative` offsets a block
    visually and `absolute`/`fixed` boxes leave flow at top/left/right/bottom
    insets against the parent content box.

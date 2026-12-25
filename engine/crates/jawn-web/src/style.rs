@@ -87,6 +87,10 @@ pub enum VerticalAlign {
     Top,
     Middle,
     Bottom,
+    /// Vertical offset in pixels: positive raises the box, negative lowers it.
+    Length(i32),
+    /// Vertical offset as a percentage of the line box: positive raises it.
+    Percent(i32),
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -1899,13 +1903,25 @@ fn apply_property(style: &mut ComputedStyle, property: &str, value: &str, parent
                 style.text_indent = px.max(0);
             }
         }
-        "vertical-align" => match value.to_ascii_lowercase().as_str() {
-            "baseline" => style.vertical_align = VerticalAlign::Baseline,
-            "top" | "text-top" => style.vertical_align = VerticalAlign::Top,
-            "middle" => style.vertical_align = VerticalAlign::Middle,
-            "bottom" | "text-bottom" => style.vertical_align = VerticalAlign::Bottom,
-            _ => {}
-        },
+        "vertical-align" => {
+            let lower = value.trim().to_ascii_lowercase();
+            match lower.as_str() {
+                "baseline" => style.vertical_align = VerticalAlign::Baseline,
+                "top" | "text-top" => style.vertical_align = VerticalAlign::Top,
+                "middle" => style.vertical_align = VerticalAlign::Middle,
+                "bottom" | "text-bottom" => style.vertical_align = VerticalAlign::Bottom,
+                _ => {
+                    if let Some(px) = parse_length(&lower) {
+                        style.vertical_align = VerticalAlign::Length(px);
+                    } else if let Some(pct) = lower
+                        .strip_suffix('%')
+                        .and_then(|number| number.trim().parse::<i32>().ok())
+                    {
+                        style.vertical_align = VerticalAlign::Percent(pct);
+                    }
+                }
+            }
+        }
         "margin" => {
             if let Some((edges, percent, left_auto, right_auto)) =
                 parse_margin(value, style.font_scale, style.root_font_scale)
@@ -4404,7 +4420,7 @@ mod tests {
     #[test]
     fn parses_vertical_align() {
         let sheet = StyleSheet::parse(
-            ".t { vertical-align: top } .m { vertical-align: middle } .b { vertical-align: bottom } .d { vertical-align: baseline }",
+            ".t { vertical-align: top } .m { vertical-align: middle } .b { vertical-align: bottom } .d { vertical-align: baseline } .p { vertical-align: 4px } .n { vertical-align: -2px } .q { vertical-align: 50% }",
         );
         let check = |class: &str, expected: VerticalAlign| {
             let style = compute_style(
@@ -4419,6 +4435,9 @@ mod tests {
         check("m", VerticalAlign::Middle);
         check("b", VerticalAlign::Bottom);
         check("d", VerticalAlign::Baseline);
+        check("p", VerticalAlign::Length(4));
+        check("n", VerticalAlign::Length(-2));
+        check("q", VerticalAlign::Percent(50));
     }
 
     #[test]
