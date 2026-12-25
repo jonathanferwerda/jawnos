@@ -278,7 +278,7 @@ sixteen, the rest translated **on demand**. Make text translatable in the same c
 - **Land once, then repair or stop.** Commit in the worktree,
   `scripts/land_enqueue.pl --trunk working --wait`, read the verdict. `scripts/agent_land.pl` only
   with the owner's explicit `--owner-permission` (refused otherwise; `--dry-run` excepted). Repair a
-  refused `rebase`/`suite`/`commit` once, re-enqueue; a second refusal stops. Docs-only landing skips
+  refused `rebase`/`suite`/`commit` and re-enqueue; a 5th refusal stops. Docs-only landing skips
   the suite. Commit identity: `docs/AGENTS-concurrency.md`.
 
 ---

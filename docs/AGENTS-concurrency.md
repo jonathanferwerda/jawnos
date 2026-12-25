@@ -404,7 +404,7 @@ verdict yet. On 1, read the class:
   safe on origin; re-enqueue deliberately.
 - `identity`, `stale`, `nothing`: report it; do not edit.
 
-A second refusal ends the attempt. On 2, the ticket is still queued: report "queued, not landed" with
+A fifth refusal ends the attempt. On 5, the ticket is still queued: report "queued, not landed" with
 its id and keep the worktree.
 
 For the permission-gated hand-land (`agent_land.pl --owner-permission`), the lander is the last

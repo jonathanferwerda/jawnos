@@ -5,6 +5,10 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-25
 
+- v0.1.7344 - docs: raise the land repair-refusal limit from two to five
+- docs-gate: accept reason for t/2077 count-only MCP assertion bump
+- test: expect 18 MCP tools after jawnos_team (t/2077, t/2080)
+- agents: agent teams MCP wrapper - jawnos_team tool for Zed threads (job 00000031, follow-up 00000258)
 - v0.1.7343 - engine: jawn-web A4.9 shared-heap multithreaded jawnjs (concurrent callbacks, jawnos.spawn)
 - v0.1.7342 - guide: jawn-web companion DOM ownerDocument and painted PNG decode
 - v0.1.7341 - engine: jawn-web host transport, ws proxy tunnel and laptop real-Manager measurement
