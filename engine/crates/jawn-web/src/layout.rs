@@ -17,6 +17,7 @@ use std::collections::HashMap;
 
 use jawn_ui::{Color, FrameBuffer, Node, Rect, Scene, TextAlign, GLYPH_HEIGHT};
 
+use crate::bidi::{self, Direction, UnicodeBidi};
 use crate::css::StyleSheet;
 use crate::html::{Document, Element, Node as HtmlNode};
 use crate::text::{self, TextEngine, TextPiece};
@@ -897,6 +898,8 @@ impl<'a> Layout<'a> {
         y: i32,
         width: i32,
         align: TextAlign,
+        direction: Direction,
+        unicode_bidi: UnicodeBidi,
         spans: &[InlineSpan],
         indent: i32,
         ellipsis: bool,
@@ -914,6 +917,8 @@ impl<'a> Layout<'a> {
             y,
             width,
             align,
+            direction,
+            unicode_bidi,
             spans,
             ctx,
             indent,
@@ -1007,6 +1012,8 @@ impl<'a> Layout<'a> {
                                 y + cursor,
                                 width,
                                 parent_style.text_align,
+                                parent_style.direction,
+                                parent_style.unicode_bidi,
                                 &spans,
                                 parent_style.text_indent,
                                 ellipsis,
@@ -1049,6 +1056,8 @@ impl<'a> Layout<'a> {
                                 y + cursor,
                                 width,
                                 parent_style.text_align,
+                                parent_style.direction,
+                                parent_style.unicode_bidi,
                                 &spans,
                                 parent_style.text_indent,
                                 ellipsis,
@@ -1146,6 +1155,8 @@ impl<'a> Layout<'a> {
                 y + cursor,
                 width,
                 parent_style.text_align,
+                parent_style.direction,
+                parent_style.unicode_bidi,
                 &spans,
                 parent_style.text_indent,
                 ellipsis,
@@ -1847,6 +1858,8 @@ impl<'a> Layout<'a> {
                         0,
                         content.max(1),
                         sized.text_align,
+                        sized.direction,
+                        sized.unicode_bidi,
                         &[],
                         None,
                         0,
@@ -1965,6 +1978,8 @@ impl<'a> Layout<'a> {
                         y_pos,
                         item_widths[i].max(1),
                         item.style.text_align,
+                        item.style.direction,
+                        item.style.unicode_bidi,
                         &[],
                         None,
                         0,
@@ -2322,6 +2337,8 @@ impl<'a> Layout<'a> {
                         0,
                         content[i].max(1),
                         sized.text_align,
+                        sized.direction,
+                        sized.unicode_bidi,
                         &[],
                         None,
                         0,
@@ -2395,6 +2412,8 @@ impl<'a> Layout<'a> {
                             y_pos,
                             content[i].max(1),
                             item.style.text_align,
+                            item.style.direction,
+                            item.style.unicode_bidi,
                             &[],
                             None,
                             0,
@@ -2476,6 +2495,8 @@ impl<'a> Layout<'a> {
                         0,
                         content_w[i].max(1),
                         item_style.text_align,
+                        item_style.direction,
+                        item_style.unicode_bidi,
                         &[],
                         None,
                         0,
@@ -2611,6 +2632,8 @@ impl<'a> Layout<'a> {
                         positions[i],
                         content_w[i].max(1),
                         item.style.text_align,
+                        item.style.direction,
+                        item.style.unicode_bidi,
                         &[],
                         None,
                         0,
@@ -2747,6 +2770,7 @@ struct InlineSpan {
     offset_y: i32,
 }
 
+#[derive(Clone)]
 struct Piece {
     text: String,
     color: Color,
@@ -2766,6 +2790,111 @@ struct Piece {
     /// Element boxes recorded for an atomic inline-block fragment (shifted onto
     /// the line when placed).
     boxes: Option<Vec<(usize, Rect)>>,
+}
+
+/// Reorder one line's pieces into visual order for CSS `direction` and
+/// `unicode-bidi`. Text pieces contribute their characters; an atomic
+/// inline-block contributes one object-replacement placeholder so neutrals
+/// and numbers resolve around it.
+fn reorder_bidi(pieces: Vec<Piece>, base: Direction, unicode_bidi: UnicodeBidi) -> Vec<Piece> {
+    struct LogicalChar {
+        piece: usize,
+        byte: usize,
+        start: usize,
+        len: usize,
+        atomic: bool,
+        control: bool,
+    }
+    let mut logical = String::new();
+    let mut chars: Vec<LogicalChar> = Vec::new();
+    for (index, piece) in pieces.iter().enumerate() {
+        if piece.nodes.is_some() {
+            let byte = logical.len();
+            logical.push('\u{fffc}');
+            chars.push(LogicalChar {
+                piece: index,
+                byte,
+                start: 0,
+                len: '\u{fffc}'.len_utf8(),
+                atomic: true,
+                control: false,
+            });
+        } else {
+            let mut start = 0;
+            for ch in piece.text.chars() {
+                let len = ch.len_utf8();
+                chars.push(LogicalChar {
+                    piece: index,
+                    byte: logical.len(),
+                    start,
+                    len,
+                    atomic: false,
+                    control: matches!(ch, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}'),
+                });
+                logical.push(ch);
+                start += len;
+            }
+        }
+    }
+    if logical.is_empty() {
+        return pieces;
+    }
+    let runs = bidi::visual_runs_with(&logical, base, unicode_bidi);
+    let mut order: Vec<usize> = Vec::with_capacity(chars.len());
+    let mut placed = vec![false; chars.len()];
+    for run in runs {
+        let mut run_indices: Vec<usize> = Vec::new();
+        for (index, ch) in chars.iter().enumerate() {
+            if ch.byte >= run.start && ch.byte + ch.len <= run.end {
+                run_indices.push(index);
+            }
+        }
+        if run.reversed {
+            run_indices.reverse();
+        }
+        for index in run_indices {
+            if !placed[index] {
+                placed[index] = true;
+                order.push(index);
+            }
+        }
+    }
+    for (index, ch) in chars.iter().enumerate() {
+        if !placed[index] && !ch.control {
+            order.push(index);
+        }
+    }
+    let mut out: Vec<Piece> = Vec::new();
+    let mut sources: Vec<usize> = Vec::new();
+    let mut atomic_done = vec![false; pieces.len()];
+    for index in order {
+        let ch = &chars[index];
+        if ch.atomic {
+            if !atomic_done[ch.piece] {
+                atomic_done[ch.piece] = true;
+                out.push(pieces[ch.piece].clone());
+                sources.push(ch.piece);
+            }
+            continue;
+        }
+        let text = pieces[ch.piece].text[ch.start..ch.start + ch.len].to_string();
+        if let (Some(last), Some(last_source)) = (out.last_mut(), sources.last().copied()) {
+            if last_source == ch.piece && last.nodes.is_none() {
+                last.text.push_str(&text);
+                continue;
+            }
+        }
+        let mut piece = pieces[ch.piece].clone();
+        piece.text = text;
+        out.push(piece);
+        sources.push(ch.piece);
+    }
+    for piece in &mut out {
+        if piece.nodes.is_none() {
+            piece.width = text::engine().width(&piece.text, piece.scale);
+        }
+    }
+    out
 }
 
 struct LineState {
@@ -2852,11 +2981,13 @@ impl LineState {
         available: i32,
         ellipsis: bool,
         align: TextAlign,
+        base: Direction,
+        unicode_bidi: UnicodeBidi,
         spans: &[InlineSpan],
         recorder: &BoxRecorder,
         out: &mut Vec<Node>,
     ) -> i32 {
-        let mut pieces = self.pieces;
+        let mut pieces = reorder_bidi(self.pieces, base, unicode_bidi);
         let mut width = self.width;
         if ellipsis && width > available {
             let (truncated, truncated_width) =
@@ -3276,6 +3407,8 @@ fn layout_inline(
     y: i32,
     width: i32,
     align: TextAlign,
+    direction: Direction,
+    unicode_bidi: UnicodeBidi,
     spans: &[InlineSpan],
     floats: Option<&FloatContext>,
     indent: i32,
@@ -3283,7 +3416,8 @@ fn layout_inline(
     out: &mut Vec<Node>,
 ) -> i32 {
     layout_inline_flow(
-        items, x, y, width, align, spans, floats, indent, false, recorder, out,
+        items, x, y, width, align, direction, unicode_bidi, spans, floats, indent, false, recorder,
+        out,
     )
 }
 
@@ -3293,6 +3427,8 @@ fn layout_inline_flow(
     y: i32,
     width: i32,
     align: TextAlign,
+    direction: Direction,
+    unicode_bidi: UnicodeBidi,
     spans: &[InlineSpan],
     floats: Option<&FloatContext>,
     indent: i32,
@@ -3318,7 +3454,18 @@ fn layout_inline_flow(
         line_x += indent;
         line_width = (line_width - indent).max(1);
     }
-    let flow = LineFlow { x, y, width, align, floats, spans, recorder, ellipsis };
+    let flow = LineFlow {
+        x,
+        y,
+        width,
+        align,
+        direction,
+        unicode_bidi,
+        floats,
+        spans,
+        recorder,
+        ellipsis,
+    };
     for item in items {
         match item {
             InlineItem::Break => {
@@ -3463,6 +3610,8 @@ fn layout_inline_flow(
             line_width,
             ellipsis,
             final_align,
+            direction,
+            unicode_bidi,
             spans,
             recorder,
             out,
@@ -3477,6 +3626,8 @@ struct LineFlow<'a> {
     y: i32,
     width: i32,
     align: TextAlign,
+    direction: Direction,
+    unicode_bidi: UnicodeBidi,
     floats: Option<&'a FloatContext>,
     spans: &'a [InlineSpan],
     recorder: &'a BoxRecorder,
@@ -3502,6 +3653,8 @@ fn drain_finished(
             *line_width,
             flow.ellipsis,
             flow.align,
+            flow.direction,
+            flow.unicode_bidi,
             flow.spans,
             flow.recorder,
             out,
@@ -5618,5 +5771,39 @@ mod tests {
         assert_eq!(frame.pixel(49, 29), Color::rgba(0, 0, 255, 255));
         assert_eq!(frame.pixel(50, 10), Color::WHITE);
         assert_eq!(frame.pixel(0, 30), Color::WHITE);
+    }
+
+    #[test]
+    fn bidi_rtl_override_reverses_text() {
+        let document = parse("<p class=\"r\">abc</p>");
+        let sheet = StyleSheet::parse(".r { direction: rtl; unicode-bidi: bidi-override; }");
+        let scene = render_scene(&document, &sheet, 60, 20);
+        let texts = scene_text_nodes(&scene);
+        assert_eq!(texts[0].1, "cba");
+    }
+
+    #[test]
+    fn bidi_rtl_paragraph_orders_runs_and_reverses_hebrew() {
+        let document = parse("<p class=\"r\">abc שלום</p>");
+        let sheet = StyleSheet::parse(".r { direction: rtl; }");
+        let scene = render_scene(&document, &sheet, 80, 20);
+        let texts = scene_text_nodes(&scene);
+        let latin = texts.iter().find(|(_, text, ..)| text == "abc").expect("latin run");
+        let hebrew = texts
+            .iter()
+            .find(|(_, text, ..)| text == "םולש")
+            .expect("reversed hebrew run");
+        assert!(hebrew.0.x < latin.0.x, "the RTL run paints left of the LTR run");
+        assert!(latin.0.x > 0, "the LTR run follows the RTL run");
+    }
+
+    #[test]
+    fn bidi_plaintext_uses_first_strong_character() {
+        let document = parse("<p class=\"p\">abc שלום</p>");
+        let sheet = StyleSheet::parse(".p { unicode-bidi: plaintext; }");
+        let scene = render_scene(&document, &sheet, 80, 20);
+        let texts = scene_text_nodes(&scene);
+        assert!(texts.iter().any(|(_, text, ..)| text == "abc"));
+        assert!(texts.iter().any(|(_, text, ..)| text == "םולש"));
     }
 }

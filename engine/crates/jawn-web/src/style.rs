@@ -11,6 +11,7 @@
 
 use jawn_ui::{Color, TextAlign, GLYPH_HEIGHT};
 
+use crate::bidi::{Direction, UnicodeBidi};
 use crate::css::{parse_declarations, Declaration, StyleSheet};
 use crate::html::Element;
 
@@ -522,6 +523,10 @@ pub struct ComputedStyle {
     /// The root element's font scale, for `rem` lengths.
     pub root_font_scale: i32,
     pub text_align: TextAlign,
+    /// `direction`: base paragraph direction for bidi layout (inherited).
+    pub direction: Direction,
+    /// `unicode-bidi`: bidi embedding/override mode for this box (not inherited).
+    pub unicode_bidi: UnicodeBidi,
     /// `text-transform` applied when text is collected for layout (inherited).
     pub text_transform: TextTransform,
     /// Decoration lines painted with collected text (inherited).
@@ -651,6 +656,8 @@ impl ComputedStyle {
             background: None,
             font_scale: 1,
             root_font_scale: 1,
+            direction: Direction::Ltr,
+            unicode_bidi: UnicodeBidi::Normal,
             text_align: TextAlign::Left,
             text_transform: TextTransform::None,
             text_decoration: TextDecoration::default(),
@@ -723,6 +730,8 @@ impl ComputedStyle {
             background: None,
             font_scale: inherited.font_scale,
             root_font_scale: inherited.root_font_scale,
+            direction: inherited.direction,
+            unicode_bidi: UnicodeBidi::Normal,
             text_align: inherited.text_align,
             text_transform: inherited.text_transform,
             text_decoration: inherited.text_decoration,
@@ -1269,6 +1278,20 @@ fn apply_declaration(style: &mut ComputedStyle, declaration: &Declaration, paren
             "center" => style.text_align = TextAlign::Center,
             "right" | "end" => style.text_align = TextAlign::Right,
             "justify" => style.text_align = TextAlign::Justify,
+            _ => {}
+        },
+        "direction" => match value.to_ascii_lowercase().as_str() {
+            "ltr" => style.direction = Direction::Ltr,
+            "rtl" => style.direction = Direction::Rtl,
+            _ => {}
+        },
+        "unicode-bidi" => match value.to_ascii_lowercase().as_str() {
+            "normal" => style.unicode_bidi = UnicodeBidi::Normal,
+            "embed" => style.unicode_bidi = UnicodeBidi::Embed,
+            "isolate" => style.unicode_bidi = UnicodeBidi::Isolate,
+            "bidi-override" => style.unicode_bidi = UnicodeBidi::BidiOverride,
+            "isolate-override" => style.unicode_bidi = UnicodeBidi::IsolateOverride,
+            "plaintext" => style.unicode_bidi = UnicodeBidi::Plaintext,
             _ => {}
         },
         "text-transform" => match value.to_ascii_lowercase().as_str() {
@@ -4239,6 +4262,31 @@ mod tests {
         let sheet = StyleSheet::parse("p { text-align: justify; }");
         let style = compute_style(&el("p", &[]), &[], &ComputedStyle::initial(), &sheet);
         assert_eq!(style.text_align, TextAlign::Justify);
+    }
+
+    #[test]
+    fn parses_direction_and_unicode_bidi_with_inheritance() {
+        let sheet = StyleSheet::parse(
+            "p { direction: rtl; unicode-bidi: bidi-override; } \
+             .pl { unicode-bidi: plaintext; }",
+        );
+        let rtl = compute_style(&el("p", &[]), &[], &ComputedStyle::initial(), &sheet);
+        assert_eq!(rtl.direction, Direction::Rtl);
+        assert_eq!(rtl.unicode_bidi, UnicodeBidi::BidiOverride);
+        let child = compute_style(&el("span", &[]), &[], &rtl, &StyleSheet::parse(""));
+        assert_eq!(child.direction, Direction::Rtl, "direction inherits");
+        assert_eq!(
+            child.unicode_bidi,
+            UnicodeBidi::Normal,
+            "unicode-bidi does not inherit"
+        );
+        let plain = compute_style(
+            &el("p", &[("class", "pl")]),
+            &[],
+            &ComputedStyle::initial(),
+            &sheet,
+        );
+        assert_eq!(plain.unicode_bidi, UnicodeBidi::Plaintext);
     }
 
     #[test]

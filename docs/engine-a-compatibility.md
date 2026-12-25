@@ -2220,3 +2220,19 @@ and `src/layout_api.rs` reports `clip`. Tests: the crate's `parses_overflow`,
   `do_while_runs_body_before_test_and_honors_break_continue` and
   `t/2159-jawn-web-a4-five-slices-6.t`.
 
+### A3 text bidi wiring landed 2026-12-24
+
+- **A3 text bidi wiring landed 2026-12-24:** `src/style.rs` parses `direction`
+  (`ltr`/`rtl`, inherited) and `unicode-bidi` (`normal`/`embed`/`isolate`/
+  `bidi-override`/`isolate-override`/`plaintext`, not inherited); `src/bidi.rs`
+  adds `UnicodeBidi` and `visual_runs_with` (plaintext picks the base from the
+  first strong character; the override modes force every character to the base
+  direction); `src/layout.rs` (`reorder_bidi`) reorders each line's pieces into
+  visual order, reverses odd-level runs and threads `direction`/`unicode-bidi`
+  through `LineState`/`LineFlow` and every inline, flex and grid text path.
+  Tests: the crate's `bidi` tests,
+  `parses_direction_and_unicode_bidi_with_inheritance`,
+  `bidi_rtl_override_reverses_text`,
+  `bidi_rtl_paragraph_orders_runs_and_reverses_hebrew`,
+  `bidi_plaintext_uses_first_strong_character` and `t/2105-jawn-web-engine.t`.
+

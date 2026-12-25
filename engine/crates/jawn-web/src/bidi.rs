@@ -18,6 +18,17 @@ pub enum Direction {
     Rtl,
 }
 
+/// CSS `unicode-bidi` values for one block or text run.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum UnicodeBidi {
+    Normal,
+    Embed,
+    Isolate,
+    BidiOverride,
+    IsolateOverride,
+    Plaintext,
+}
+
 /// One visible run in visual (left-to-right) order.
 ///
 /// `start`/`end` are byte offsets into the original text and always name a
@@ -128,7 +139,7 @@ fn next_greater_even(level: u8) -> u8 {
 
 /// Assign embedding levels to the visible characters of `text` (in logical
 /// order) under `base`.
-fn resolve(text: &str, base: Direction) -> Vec<Entry> {
+fn resolve(text: &str, base: Direction, force: Option<Direction>) -> Vec<Entry> {
     let chars: Vec<(usize, char)> = text.char_indices().collect();
     let base_level = if base == Direction::Rtl { 1 } else { 0 };
     let mut stack: Vec<(u8, Option<Direction>)> = vec![(base_level, None)];
@@ -180,8 +191,8 @@ fn resolve(text: &str, base: Direction) -> Vec<Entry> {
                 entries.push(Entry {
                     byte,
                     len: ch.len_utf8(),
-                    level,
-                    override_dir,
+                    level: if force.is_some() { base_level } else { level },
+                    override_dir: force.or(override_dir),
                     class: char_class(ch),
                 });
             }
@@ -280,7 +291,25 @@ fn resolve(text: &str, base: Direction) -> Vec<Entry> {
 /// (left to right) and an odd-level run is flagged `reversed` so its logical
 /// characters are painted right to left.
 pub fn visual_runs(text: &str, base: Direction) -> Vec<VisualRun> {
-    let entries = resolve(text, base);
+    visual_runs_from_entries(resolve(text, base, None))
+}
+
+/// Visual runs for CSS `unicode-bidi`: `plaintext` picks the base from the
+/// first strong character, and the override modes force every character to
+/// the base direction.
+pub fn visual_runs_with(text: &str, base: Direction, unicode_bidi: UnicodeBidi) -> Vec<VisualRun> {
+    match unicode_bidi {
+        UnicodeBidi::Normal | UnicodeBidi::Embed | UnicodeBidi::Isolate => {
+            visual_runs(text, base)
+        }
+        UnicodeBidi::Plaintext => visual_runs(text, paragraph_direction(text)),
+        UnicodeBidi::BidiOverride | UnicodeBidi::IsolateOverride => {
+            visual_runs_from_entries(resolve(text, base, Some(base)))
+        }
+    }
+}
+
+fn visual_runs_from_entries(entries: Vec<Entry>) -> Vec<VisualRun> {
     let count = entries.len();
     if count == 0 {
         return Vec::new();
@@ -419,5 +448,17 @@ mod tests {
             slices(isolated, &runs),
             vec![("a ", false, 0), ("שלום", true, 1), (" b", false, 0)]
         );
+    }
+
+    #[test]
+    fn visual_runs_with_plaintext_and_overrides() {
+        let plain = visual_runs_with("שלום hello", Direction::Ltr, UnicodeBidi::Plaintext);
+        assert!(plain.iter().any(|run| run.reversed), "RTL run is reversed");
+        let over = visual_runs_with("abc", Direction::Rtl, UnicodeBidi::BidiOverride);
+        assert_eq!(over.len(), 1);
+        assert!(over[0].reversed, "rtl override reverses the run");
+        assert_eq!((over[0].start, over[0].end), (0, 3));
+        let ltr = visual_runs_with("abc", Direction::Rtl, UnicodeBidi::Normal);
+        assert!(!ltr[0].reversed, "normal uses logical LTR run");
     }
 }
