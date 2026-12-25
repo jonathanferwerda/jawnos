@@ -5134,8 +5134,8 @@ sub coding_execute($c, $action, $touched, $opt = undef) {
 		my $do = $action->{'do'};
 		$do = 'list' unless defined $do && !ref $do && length "$do";
 		$do = lc "$do";
-		return 'refused: job do must be post, list, similar, take, status or complete'
-			unless $do =~ /^(?:list|post|similar|take|status|complete)$/;
+		return 'refused: job do must be post, list, similar, overlaps, take, status or complete'
+			unless $do =~ /^(?:list|post|similar|overlaps|take|status|complete)$/;
 		my $agent = &subs::coding_claim_agent($claim_scope);
 		my @argv = ($do, '--json', '--agent', $agent);
 		my @labels = map { "$_" } grep { defined && !ref && length "$_" } @{ (ref $action->{'labels'} eq 'ARRAY') ? $action->{'labels'} : [] };
@@ -5187,6 +5187,14 @@ sub coding_execute($c, $action, $touched, $opt = undef) {
 			push @argv, '--status', "$status" if defined $status && !ref $status && length "$status";
 			my $id = $action->{'id'};
 			push @argv, '--exclude', "$id" if defined $id && !ref $id && length "$id";
+		}
+		elsif ($do eq 'overlaps') {
+			push @argv, '--all' if $action->{'all'} && "$action->{'all'}" ne '0';
+			my $status = $action->{'status'};
+			push @argv, '--status', "$status" if defined $status && !ref $status && length "$status";
+			my $file = $action->{'file'};
+			push @argv, '--file', "$file" if defined $file && !ref $file && length "$file";
+			push @argv, '--docs' if $action->{'docs'} && "$action->{'docs'}" ne '0';
 		}
 		else {
 			my $id = $action->{'id'};

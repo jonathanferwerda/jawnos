@@ -77,6 +77,8 @@ my %opt = (
 	exclude => undef,
 	limit => undef,
 	min => undef,
+	file => undef,
+	docs => 0,
 	no_similar => 0,
 );
 GetOptions(
@@ -109,6 +111,8 @@ GetOptions(
 	'exclude=s'     => \$opt{'exclude'},
 	'limit=i'       => \$opt{'limit'},
 	'min=i'         => \$opt{'min'},
+	'file=s'        => \$opt{'file'},
+	'docs'          => \$opt{'docs'},
 	'no-similar'    => sub { $opt{'no_similar'} = 1 },
 	'all'           => \$opt{'all'},
 	'json'          => \$opt{'json'},
@@ -132,7 +136,8 @@ elsif ($cmd eq 'ready')               { cmd_ready($root, $common) }
 elsif ($cmd eq 'update')              { cmd_update($root, $common) }
 elsif ($cmd eq 'link')                { cmd_link($root, $common) }
 elsif ($cmd eq 'similar' || $cmd eq 'find') { cmd_similar($root, $common) }
-else { fail(2, "unknown command '$cmd' (want post, list, jobs, take, status, vote, delete, complete, children, tree, gate, ready, update, link or similar)") }
+elsif ($cmd eq 'overlaps' || $cmd eq 'overlap') { cmd_overlaps($root, $common) }
+else { fail(2, "unknown command '$cmd' (want post, list, jobs, take, status, vote, delete, complete, children, tree, gate, ready, update, link, similar or overlaps)") }
 
 sub usage {
 	my ($code) = @_;
@@ -173,12 +178,20 @@ agent_jobs.pl - persistent jobs/issues on the shared claim board
   perl scripts/agent_jobs.pl similar --title "TEXT" [--body "TEXT"] [--paths a,b]
                                     [--label NAME] [--task slug] [--exclude JOB_ID]
                                     [--status active|all|...] [--all] [--limit N] [--min N] [--json]
+  perl scripts/agent_jobs.pl overlaps [--status active|all|...] [--all] [--file FILE]
+                                    [--docs] [--limit N] [--json]
 
 similar ranks existing jobs against a probe (the same title, body, paths, labels
 and task slug a post would carry) by shared paths, title words, task slug and
 labels; the same check runs on every post and prints near-duplicates as a
 warning so an agent can link, take or outweigh an existing job instead of
 posting a second one. --no-similar skips that warning.
+
+overlaps lists every pair of jobs that collide: shared code paths (doc-only
+matches are hidden unless --docs), a direct depends_on between them, or the
+same task slug. Ancestor/descendant pairs are skipped. --file narrows the
+report to jobs touching one file; --status/--all choose the pool (active is
+every job not done).
 
 Jobs are stored in <git-common-dir>/agent-claims/jobs/, beside the ephemeral
 claim files. Claims still answer who is editing which paths; jobs answer what
@@ -607,6 +620,130 @@ sub job_similar {
 sub similar_line {
 	my ($r) = @_;
 	return sprintf("  %s  %-8s  (%s)  %s", $r->{'id'}, $r->{'status'}, join('; ', @{ $r->{'why'} || [] }), $r->{'title'});
+}
+
+sub job_doc_path {
+	my ($p) = @_;
+	$p = norm_path($p);
+	return ($p =~ m{^docs/.*\.md$}) ? 1 : 0;
+}
+
+# post fills task from the branch (default_task) when --task is not passed, so two
+# jobs posted from the same branch share that default. Only an explicitly
+# different task slug counts as a task overlap.
+sub job_task_explicit {
+	my ($j) = @_;
+	my $task = $j->{'task'} // '';
+	return 0 unless length $task;
+	my $branch = $j->{'branch'} // '';
+	my $b = $branch;
+	$b =~ s{^agent/}{};
+	$b =~ s{[^A-Za-z0-9_.-]+}{-}g;
+	$b =~ s{^-+|-+$}{}g;
+	return 1 if length $b && $b ne 'working' && $b ne 'main' && $b ne 'testing' && $task ne $b;
+	my $wt = norm_path($j->{'worktree'} // '');
+	my $base = $wt =~ m{([^/]+)$} ? $1 : '';
+	$base =~ s{[^A-Za-z0-9_.-]+}{-}g;
+	return 0 if length $base && $base eq $task;
+	return 1;
+}
+
+sub job_is_ancestor {
+	my ($jobs, $anc, $desc) = @_;
+	my %by = map { ($_->{'id'} // '') => $_ } grep { ref $_ eq 'HASH' } @{$jobs || []};
+	my $cur = $desc->{'parent_id'} // '';
+	my %seen;
+	while (length $cur && !$seen{$cur}++) {
+		return 1 if $cur eq ($anc->{'id'} // '');
+		my $p = $by{$cur};
+		last unless $p;
+		$cur = $p->{'parent_id'} // '';
+	}
+	return 0;
+}
+
+# Every pair of jobs on the board that collides: shared code paths, a direct
+# depends_on between them, or the same task slug. Ancestor/descendant pairs and
+# doc-only path matches (a roadmap doc every slice shares) are skipped unless
+# asked for. Used by `overlaps` and by `complete` to name path-entangled work.
+sub job_overlaps {
+	my ($jobs, $opts) = @_;
+	$opts = {} unless ref $opts eq 'HASH';
+	my $include_docs = $opts->{'docs'} ? 1 : 0;
+	my $status = lc($opts->{'status'} // 'active');
+	my $limit = (defined $opts->{'limit'} && $opts->{'limit'} =~ /^\d+$/) ? int($opts->{'limit'}) : 50;
+	my $want_path = defined $opts->{'path'} && length $opts->{'path'} ? norm_path($opts->{'path'}) : '';
+	my @pool = grep { job_matches($_, $status, [], undef) } grep { ref $_ eq 'HASH' } @{$jobs || []};
+	@pool = grep { !length($want_path) || grep { job_path_matches($_, $want_path) } @{ $_->{'paths'} || [] } } @pool;
+	@pool = sort { ($a->{'id'} // '') cmp ($b->{'id'} // '') } @pool;
+	my @out;
+	for my $i (0 .. $#pool) {
+		for my $k ($i + 1 .. $#pool) {
+			my ($x, $y) = ($pool[$i], $pool[$k]);
+			next if job_is_ancestor(\@pool, $x, $y) || job_is_ancestor(\@pool, $y, $x);
+			my (@shared, @shared_docs);
+			for my $a (@{ $x->{'paths'} || [] }) {
+				for my $b (@{ $y->{'paths'} || [] }) {
+					next unless job_path_matches($a, $b);
+					if (job_doc_path($a) && !$include_docs) { push @shared_docs, $a unless grep { $_ eq $a } @shared_docs; next; }
+					push @shared, $a unless grep { $_ eq $a } @shared;
+				}
+			}
+			my $dep = 0;
+			for my $d (@{ $x->{'depends_on'} || [] }) { $dep = 1 if $d eq ($y->{'id'} // ''); }
+			for my $d (@{ $y->{'depends_on'} || [] }) { $dep = 1 if $d eq ($x->{'id'} // ''); }
+			my $same_task = (job_task_explicit($x) && job_task_explicit($y) && (length($x->{'task'} // '') && ($x->{'task'} // '') eq ($y->{'task'} // ''))) ? 1 : 0;
+			next unless @shared || $dep || $same_task;
+			my @kinds;
+			push @kinds, 'path' if @shared;
+			push @kinds, 'dependency' if $dep;
+			push @kinds, 'task' if $same_task;
+			push @out, {
+				a => ($x->{'id'} // ''), b => ($y->{'id'} // ''),
+				a_title => ($x->{'title'} // ''), b_title => ($y->{'title'} // ''),
+				a_status => ($x->{'status'} // 'open'), b_status => ($y->{'status'} // 'open'),
+				a_parent => ($x->{'parent_id'} // ''), b_parent => ($y->{'parent_id'} // ''),
+				kinds => \@kinds, paths => \@shared, shared_docs => \@shared_docs,
+			};
+		}
+	}
+	@out = sort {
+		(scalar(@{ $b->{'paths'} }) <=> scalar(@{ $a->{'paths'} }))
+			|| (scalar(@{ $b->{'kinds'} }) <=> scalar(@{ $a->{'kinds'} }))
+			|| ($a->{'a'} cmp $b->{'a'}) || ($a->{'b'} cmp $b->{'b'})
+	} @out;
+	@out = @out[0 .. $limit - 1] if $limit > 0 && @out > $limit;
+	return @out;
+}
+
+sub overlap_line {
+	my ($r) = @_;
+	my $why = join(', ', map { $_ eq 'path' ? 'paths ' . join(',', @{ $r->{'paths'} || [] }) : $_ } @{ $r->{'kinds'} || [] });
+	return sprintf("  %s %s ~ %s %s  (%s)\n      %s / %s", $r->{'a'}, $r->{'a_status'}, $r->{'b'}, $r->{'b_status'}, $why, $r->{'a_title'}, $r->{'b_title'});
+}
+
+sub cmd_overlaps {
+	my ($root, $common) = @_;
+	my $board = board_dir($common);
+	my $jdir  = jobs_dir($board);
+	my @jobs  = read_jobs($jdir);
+	my $status = defined $opt{'status'} && length $opt{'status'} ? lc $opt{'status'} : ($opt{'all'} ? 'all' : 'active');
+	my %allowed = map { $_ => 1 } qw(active all open claimed planning building testing done completed);
+	fail(2, "unknown status '$status' (want active, open, claimed, planning, building, testing, done or all)")
+		unless $allowed{$status};
+	my $limit = (defined $opt{'limit'} && $opt{'limit'} =~ /^\d+$/) ? int($opt{'limit'}) : 50;
+	my $path = defined $opt{'file'} && length $opt{'file'} ? norm_path($opt{'file'}) : '';
+	my @found = job_overlaps(\@jobs, {
+		status => $status, limit => $limit, docs => ($opt{'docs'} ? 1 : 0), path => $path,
+	});
+	if ($opt{'json'}) {
+		print $JSON_ONE->encode({ ok => JSON::PP::true, dir => $jdir, status => $status,
+			count => scalar(@found), overlaps => \@found }), "\n";
+		return;
+	}
+	print "job overlaps  $jdir  (status: $status)" . (length $path ? "  path: $path" : '') . "\n";
+	if (!@found) { print "  no overlapping jobs\n"; return; }
+	print overlap_line($_) . "\n" for @found;
 }
 
 # Whether a job may start now: every dependency is done and no other active job

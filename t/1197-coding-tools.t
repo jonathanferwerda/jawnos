@@ -294,6 +294,11 @@ subtest 'job records and tracks work on the shared board' => sub {
 		qr/--paths public\/js\/manager\/camera\.js/, 'similar passes the probe paths');
 	like(act({ action => 'job', do => 'similar' }), qr/^refused: job similar wants/,
 		'similar without a probe is refused');
+	like(act({ action => 'job', do => 'overlaps', file => 'lib/A.pm', all => 1 }),
+		qr/JOB: overlaps --json --agent \S+ --all --file lib\/A\.pm/,
+		'overlaps passes the file and the all flag');
+	like(act({ action => 'job', do => 'overlaps' }),
+		qr/JOB: overlaps --json --agent \S+/, 'overlaps with no flags runs the active report');
 
 	like(act({ action => 'job', do => 'post' }), qr/^refused: job post wants a title/,
 		'post without a title is refused');

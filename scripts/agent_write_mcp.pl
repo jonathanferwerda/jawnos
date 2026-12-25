@@ -1118,7 +1118,7 @@ sub tool_list {
 			inputSchema => {
 				type => 'object',
 				properties => {
-					action => { type => 'string', enum => ['list', 'post', 'similar', 'take', 'status', 'complete'], description => 'list reads jobs; post creates a job; similar finds duplicate jobs for a title, body, paths, labels or task before posting; take marks it claimed and links a claim; status moves a job through planning, building or testing (or open to reopen); complete marks it done' },
+					action => { type => 'string', enum => ['list', 'post', 'similar', 'overlaps', 'take', 'status', 'complete'], description => 'list reads jobs; post creates a job; similar finds duplicate jobs for a title, body, paths, labels or task before posting; overlaps lists every pair of active jobs that shares code paths, a depends_on edge or the same task slug; take marks it claimed and links a claim; status moves a job through planning, building or testing (or open to reopen); complete marks it done' },
 					title => { type => 'string', description => 'For post: short job or issue summary' },
 					body => { type => 'string', description => 'For post: details, caveat, risk, gap or reproduction notes' },
 					labels => { type => 'array', items => { type => 'string' }, description => 'Labels such as bug, critical, risk, gap, caveat, follow-up or roadmap' },
@@ -1129,7 +1129,7 @@ sub tool_list {
 					id => { type => 'string', description => 'Job id for a list filter, take, status or complete' },
 					claim => { type => 'string', description => 'For take: explicit claim id to link when the worktree has no active claim detected' },
 					status => { type => 'string', enum => ['active', 'open', 'claimed', 'planning', 'building', 'testing', 'done', 'completed', 'all'], description => 'For list: status filter (active is every job not done, all includes done). For take: optional starting phase (claimed, planning, building or testing). For status: the phase to move to (open, claimed, planning, building or testing; open reopens a done job)' },
-					all => { type => 'boolean', description => 'For list: include completed jobs' },
+					all => { type => 'boolean', description => 'For list, similar and overlaps: include completed jobs' },
 					agent => { type => 'string', description => 'Agent id; defaults to this MCP label and thread scope' },
 					worktree => { type => 'string', description => 'Task name under .worktrees/ (for example claim-jobs-board)' },
 					cwd => { type => 'string', description => 'Repo folder or worktree root the job belongs to' },
@@ -5015,11 +5015,11 @@ sub call_claims_tool {
 sub call_jobs_tool {
 	my ($args) = @_;
 	my $scope = privacy_scope_arg($args);
-	my $e = check_keys($args, qw(action title body labels paths task id claim parent status all auto_close agent worktree cwd scope));
+	my $e = check_keys($args, qw(action title body labels paths task id claim parent status all auto_close agent worktree cwd scope file docs));
 	return _bad_arg($e) if defined $e;
 	my $action = defined $args->{'action'} ? $args->{'action'} : 'list';
-	return _bad_arg('action must be list, post, similar, take, status or complete')
-		unless is_str($action) && ($action eq 'list' || $action eq 'post' || $action eq 'similar' || $action eq 'take' || $action eq 'status' || $action eq 'complete');
+	return _bad_arg('action must be list, post, similar, overlaps, take, status or complete')
+		unless is_str($action) && ($action eq 'list' || $action eq 'post' || $action eq 'similar' || $action eq 'overlaps' || $action eq 'take' || $action eq 'status' || $action eq 'complete');
 	return _bad_arg('all must be a boolean') if exists $args->{'all'} && !is_bool($args->{'all'});
 	return _bad_arg('auto_close must be a boolean') if exists $args->{'auto_close'} && !is_bool($args->{'auto_close'});
 
@@ -5088,6 +5088,22 @@ sub call_jobs_tool {
 		if (defined $args->{'id'} && length $args->{'id'}) {
 			push @argv, '--exclude', privacy_restore_text($args->{'id'}, $scope);
 		}
+		return job_run($root, $scope, @argv);
+	}
+
+	if ($action eq 'overlaps') {
+		my @argv = ('overlaps');
+		if (defined $args->{'status'} && length $args->{'status'}) {
+			my $status = privacy_restore_text($args->{'status'}, $scope);
+			return _bad_arg('status must be active, open, claimed, planning, building, testing, done, completed or all')
+				unless $status =~ /^(?:active|open|claimed|planning|building|testing|done|completed|all)$/;
+			push @argv, '--status', $status;
+		}
+		push @argv, '--all' if $args->{'all'} && "$args->{'all'}" ne '0';
+		if (defined $args->{'file'} && length $args->{'file'}) {
+			push @argv, '--file', privacy_restore_text($args->{'file'}, $scope);
+		}
+		push @argv, '--docs' if $args->{'docs'} && "$args->{'docs'}" ne '0';
 		return job_run($root, $scope, @argv);
 	}
 

@@ -177,6 +177,9 @@ my ($code, $msgs, $err) = run_mcp_steps($repo,
 		action => 'similar', title => 'MCP job board smoke test', paths => [ 'lib/Foo.pm' ], all => 1,
 		worktree => 'task', scope => 'jobsscope01',
 	}),
+	call(13, 'jawnos_jobs', {
+		action => 'overlaps', worktree => 'task', scope => 'jobsscope01',
+	}),
 );
 
 is($code, 0, 'jobs MCP session exits 0') or diag("stderr: $err");
@@ -234,5 +237,9 @@ my $similar_ans = $msgs->[11]{result}{content}[0]{text} // '';
 is($msgs->[11]{result}{isError}, 0, 'similar action succeeds');
 like($similar_ans, qr/MCP job board smoke test/, 'similar names the matching job');
 like($similar_ans, qr/similar/, 'similar answers with its ranked list');
+
+my $overlaps_ans = $msgs->[12]{result}{content}[0]{text} // '';
+is($msgs->[12]{result}{isError}, 0, 'overlaps action succeeds');
+like($overlaps_ans, qr/job overlaps|overlaps/, 'overlaps answers with its pair list');
 
 done_testing;

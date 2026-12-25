@@ -168,6 +168,12 @@ are the shared playbook for what agents should build, fix, verify or watch for.
   its own probe and prints a **similar jobs already on the board** warning (the JSON answer
   carries the list under `similar`); `--no-similar` skips it. Use it to link, take or
   outweigh an existing job instead of posting a second one.
+- **Overlap report:** `overlaps [--status active|all|...] [--all] [--file FILE] [--docs] [--limit N] [--json]`
+  lists every pair of jobs that collide: shared code paths (`--docs` also shows doc-only
+  matches), a direct `depends_on` edge between them, or the same explicit task slug.
+  Ancestor/descendant pairs are skipped, and `--file` narrows the report to jobs touching
+  one file. Use it before claiming a file to see which jobs already sit on it; the MCP
+  `jawnos_jobs` `overlaps` action and the Coding `job` verb expose the same report.
 - **Read the whiteboard:** `list` (or `jobs`) shows active jobs (open and the in-progress phases); `--all` includes
   completed jobs, `--status open|claimed|planning|building|testing|done|all` filters by state, `--label NAME` narrows by
   label, `--id N` selects one job, `--parent ID` selects direct children, `--roots` keeps only

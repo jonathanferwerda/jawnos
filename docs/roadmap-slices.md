@@ -148,9 +148,14 @@ ancestor.
 [--exclude ID] [--limit N] [--json]` ranks existing jobs against a probe by
 shared paths, title words, task slug and labels, and each hit names why. `post`
 runs the same check on its own probe and prints a `similar jobs already on the
-board` warning (JSON carries it under `similar`); `--no-similar` skips it. The
-MCP `jawnos_jobs` `similar` action and the Coding `job` verb expose the same
-search. Coverage: `t/2120-agent-jobs-board.t`, `t/2121-mcp-jobs.t`,
+board` warning (JSON carries it under `similar`); `--no-similar` skips it. The same check runs on the MCP `jawnos_jobs` `similar` action and the Coding `job` verb.
+
+## Overlap report
+
+`scripts/agent_jobs.pl overlaps --file FILE` (or the MCP `overlaps` action and the Coding
+`job` verb) lists every pair of jobs that collide: shared code paths, a direct `depends_on`
+edge, or the same explicit task slug. Doc-only matches need `--docs`; ancestor/descendant
+pairs are skipped. Coverage: `t/2120-agent-jobs-board.t`, `t/2121-mcp-jobs.t`,
 `t/1197-coding-tools.t`.
 Claims, Roadmap and Graph each carry the Audit panel's search box, Type and
 Status button rows and Sort row (`Priority`, `Newest`, `Oldest`). Every card -

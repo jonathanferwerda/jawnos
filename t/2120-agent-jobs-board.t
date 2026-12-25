@@ -2,7 +2,8 @@
 # tests-for: scripts/agent_jobs.pl
 # covers:    persistent agent job board - post/list/jobs, labels and filters,
 #            take linking to an active claim, complete/idempotency, similar
-#            search and the post near-duplicate warning, and usage errors
+#            search and the post near-duplicate warning, the overlaps report,
+#            and usage errors
 
 use strict;
 use warnings;
@@ -625,6 +626,45 @@ like($out, qr/similar jobs already on the board/, 'post warns about near-duplica
 	'--paths', 'public/js/camera.js', '--agent', 'sim-b', '--no-similar');
 is($rc, 0, '--no-similar skips the warning');
 unlike($out, qr/similar jobs already on the board/, 'the warning is skipped with --no-similar');
+
+# 26. Overlaps report: shared code paths, dependencies and task slugs.
+($rc, $out) = job_cmd($repo, 'post', '--json', '--agent', 'ov-a',
+	'--title', 'overlap alpha', '--paths', 'lib/Alpha.pm,lib/Shared.pm', '--task', 'ov-task');
+my $o1 = $JSON->decode($out)->{job};
+($rc, $out) = job_cmd($repo, 'post', '--json', '--agent', 'ov-b',
+	'--title', 'overlap beta', '--paths', 'lib/Shared.pm');
+my $o2 = $JSON->decode($out)->{job};
+($rc, $out) = job_cmd($repo, 'post', '--json', '--agent', 'ov-c',
+	'--title', 'overlap gamma', '--paths', 'lib/Other.pm');
+my $o3 = $JSON->decode($out)->{job};
+($rc, $out) = job_cmd($repo, 'overlaps', '--file', 'lib/Shared.pm', '--json');
+is($rc, 0, 'overlaps succeeds');
+my $ov = $JSON->decode($out);
+is($ov->{count}, 1, 'one overlapping pair for the shared path');
+is($ov->{overlaps}[0]{a}, $o1->{id}, 'the pair names the first job');
+is($ov->{overlaps}[0]{b}, $o2->{id}, 'the pair names the second job');
+is_deeply($ov->{overlaps}[0]{kinds}, ['path'], 'the pair is a path overlap');
+is_deeply($ov->{overlaps}[0]{paths}, ['lib/Shared.pm'], 'the shared path is named');
+($rc, $out) = job_cmd($repo, 'overlaps', '--file', 'lib/OnlyOne.pm', '--json');
+is($JSON->decode($out)->{count}, 0, 'a path nothing shares reports no pair');
+($rc, $out) = job_cmd($repo, 'post', '--json', '--agent', 'ov-d',
+	'--title', 'overlap delta', '--paths', 'lib/Delta.pm', '--parent', $o3->{id}, '--task', 'ov-task');
+my $o4 = $JSON->decode($out)->{job};
+($rc, $out) = job_cmd($repo, 'overlaps', '--all', '--json');
+my $ov_all = $JSON->decode($out);
+my ($task_pair) = grep { $_->{a} eq $o1->{id} && $_->{b} eq $o4->{id} } @{ $ov_all->{overlaps} };
+ok($task_pair, 'the same task slug is reported as an overlap');
+is_deeply($task_pair->{kinds}, ['task'], 'the pair names the task kind');
+($rc, $out) = job_cmd($repo, 'post', '--json', '--agent', 'ov-e',
+	'--title', 'overlap epsilon', '--paths', 'lib/Parent.pm', '--task', 'ov-eps');
+my $o5 = $JSON->decode($out)->{job};
+($rc, $out) = job_cmd($repo, 'post', '--json', '--agent', 'ov-f',
+	'--title', 'overlap zeta', '--paths', 'lib/Parent.pm', '--parent', $o5->{id}, '--task', 'ov-zeta');
+my $o6 = $JSON->decode($out)->{job};
+($rc, $out) = job_cmd($repo, 'overlaps', '--json');
+is($rc, 0, 'overlaps defaults to the active pool');
+ok(!grep({ $_->{a} eq $o5->{id} && $_->{b} eq $o6->{id} } @{ $JSON->decode($out)->{overlaps} }), 'an ancestor-descendant pair is skipped');
+ok(grep({ $_->{a} eq $o1->{id} && $_->{b} eq $o4->{id} } @{ $JSON->decode($out)->{overlaps} }), 'unrelated jobs sharing a task are reported');
 
 # 24. Duplicate post guard (same parent and title/task).
 ($rc, $out) = job_cmd($repo, 'post', '--json', '--title', 'dup guard job', '--task', 'dup-guard', '--parent', $root_id, '--agent', 'dup-a');
