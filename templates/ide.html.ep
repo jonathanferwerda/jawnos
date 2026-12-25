@@ -311,6 +311,35 @@
 	#ide_claims .claim_team_messages { list-style:none; margin:6px 0 0; padding:0; display:flex; flex-direction:column; gap:4px; }
 	#ide_claims .claim_team_message { display:flex; flex-wrap:wrap; gap:6px; align-items:baseline; font-size:12.5px; }
 	#ide_claims .claim_team_message_text { flex:1 1 100%; opacity:.85; overflow-wrap:anywhere; }
+	#ide_claims .claim_peasantry_board { display:grid; grid-template-columns:minmax(0, 1fr) minmax(240px, 380px) minmax(0, 1fr); gap:10px; align-items:start; margin:8px 0; }
+	#ide_claims .claim_peasantry_commons { position:relative; grid-column:2; grid-row:1 / span var(--claim-commons-rows, 1); padding:12px; border:1px solid var(--line); border-radius:16px; background:radial-gradient(circle at 50% 35%, color-mix(in srgb, var(--ide-accent) 18%, transparent), var(--panel-2, var(--panel)) 68%); overflow:hidden; min-width:0; }
+	#ide_claims .claim_peasantry_commons::before { content:''; position:absolute; inset:7px; border:1px dashed var(--line); border-radius:50%; pointer-events:none; opacity:.55; }
+	#ide_claims .claim_peasantry_commons_head { display:flex; flex-wrap:wrap; gap:8px; align-items:baseline; justify-content:center; margin-bottom:4px; }
+	#ide_claims .claim_peasantry_commons > .intelligence_sub { text-align:center; margin:0 0 8px; }
+	#ide_claims .claim_peasantry_pool { position:relative; display:flex; flex-wrap:wrap; justify-content:center; gap:8px; }
+	#ide_claims .claim_peasant_token { display:flex; gap:8px; align-items:flex-start; width:100%; min-width:0; padding:7px 8px; border:1px solid var(--line); border-radius:10px; background:var(--panel, var(--panel-2, #fff)); }
+	#ide_claims .claim_peasant_token_idle { border-left:3px solid var(--accent, #3b7ddd); }
+	#ide_claims .claim_peasant_token_reserved { border-left:3px solid var(--warning, #b7791f); }
+	#ide_claims .claim_peasant_token_busy { border-left:3px solid var(--danger, #c53030); }
+	#ide_claims .claim_peasant_figure { flex:0 0 auto; display:flex; align-items:center; justify-content:center; width:34px; height:34px; border-radius:50%; background:var(--panel-2, var(--panel)); border:1px solid var(--line); }
+	#ide_claims .claim_peasant_avatar { font-weight:700; font-size:15px; }
+	#ide_claims .claim_peasant_body { flex:1 1 auto; min-width:0; display:flex; flex-direction:column; gap:3px; }
+	#ide_claims .claim_peasant_head { display:flex; flex-wrap:wrap; gap:6px; align-items:baseline; }
+	#ide_claims .claim_peasant_head b { overflow-wrap:anywhere; }
+	#ide_claims .claim_peasant_status { margin-left:auto; font-size:11.5px; text-transform:lowercase; opacity:.8; }
+	#ide_claims .claim_peasant_meta { display:flex; flex-wrap:wrap; gap:5px; align-items:center; }
+	#ide_claims .claim_chip { display:inline-block; padding:1px 7px; border:1px solid var(--line); border-radius:999px; font-size:11.5px; line-height:1.4; max-width:100%; overflow-wrap:anywhere; }
+	#ide_claims .claim_chip.is_none { opacity:.75; border-style:dashed; }
+	#ide_claims .claim_peasantry_team_slot { min-width:0; }
+	#ide_claims .claim_peasantry_team_slot_l { grid-column:1; grid-row:var(--claim-team-row, auto); }
+	#ide_claims .claim_peasantry_team_slot_r { grid-column:3; grid-row:var(--claim-team-row, auto); }
+	#ide_claims .claim_peasantry_team_slot .claim_team { margin:0; }
+	#ide_claims .claim_peasantry_no_teams { grid-column:1 / -1; margin:0; }
+	@media (max-width:760px) {
+		#ide_claims .claim_peasantry_board { grid-template-columns:1fr; }
+		#ide_claims .claim_peasantry_commons { grid-column:1; grid-row:1; }
+		#ide_claims .claim_peasantry_team_slot_l, #ide_claims .claim_peasantry_team_slot_r { grid-column:1; grid-row:auto; }
+	}
 	#ide_claims .claim_audit_row { display:flex; flex-direction:column; gap:5px; padding:8px 10px; border:1px solid var(--line); border-left:3px solid var(--line); border-radius:8px; background:var(--panel-2, var(--panel)); min-width:0; }
 	#ide_claims .claim_audit_row[data-vote="up"] { border-left-color:var(--accent, #3b7ddd); }
 	#ide_claims .claim_audit_row[data-vote="down"] { border-left-color:var(--danger, #c53030); opacity:.82; }

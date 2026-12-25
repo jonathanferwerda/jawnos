@@ -10,6 +10,7 @@
 <% my $worktrees = (ref $b->{'worktrees'} eq 'ARRAY') ? $b->{'worktrees'} : []; %>
 <% my $jobs = (ref $b->{'jobs'} eq 'ARRAY') ? $b->{'jobs'} : []; %>
 <% my $teams = (ref $b->{'teams'} eq 'ARRAY') ? $b->{'teams'} : []; %>
+<% my $peasants = (ref $b->{'peasants'} eq 'ARRAY') ? $b->{'peasants'} : []; %>
 <% my $counts = (ref $b->{'counts'} eq 'HASH') ? $b->{'counts'} : {}; %>
 <% my $ttl = (defined $b->{'ttl'} && $b->{'ttl'} =~ /^\d+$/) ? int($b->{'ttl'}) : 12 * 3600; %>
 <% my $dur = sub {
@@ -85,7 +86,7 @@ my $search_blob = sub {
 		<button type="button" class="ide_claim_pill" data-claim-pill="roadmap" role="tab" aria-selected="false" hint="<%= &subs::ui('Roadmap') %>"><%= &subs::ui('Roadmap') %> <span class="ide_claim_pill_count"><%= scalar @{$jobs} %></span></button>
 		<button type="button" class="ide_claim_pill" data-claim-pill="graph" role="tab" aria-selected="false" hint="<%= &subs::ui('Graph') %>"><%= &subs::ui('Graph') %> <span class="ide_claim_pill_count"><%= scalar @{$jobs} %></span></button>
 		<button type="button" class="ide_claim_pill" data-claim-pill="audit" role="tab" aria-selected="false" hint="<%= &subs::ui('Audit') %>"><%= &subs::ui('Audit') %> <span class="ide_claim_pill_count"><%= scalar @{$jobs} %></span></button>
-		<button type="button" class="ide_claim_pill" data-claim-pill="teams" role="tab" aria-selected="false" hint="<%= &subs::ui('Teams') %>"><%= &subs::ui('Teams') %> <span class="ide_claim_pill_count"><%= scalar @{$teams} %></span></button>
+		<button type="button" class="ide_claim_pill" data-claim-pill="teams" role="tab" aria-selected="false" hint="<%= &subs::ui('Teams and peasantry') %>"><%= &subs::ui('Teams') %> <span class="ide_claim_pill_count"><%= scalar @{$teams} + scalar @{$peasants} %></span></button>
 	</div>
 
 	<div class="claim_panel is_active" data-claim-panel="claims" role="tabpanel">
@@ -446,10 +447,53 @@ my $search_blob = sub {
 	</div>
 
 	<div class="claim_panel" data-claim-panel="teams" role="tabpanel">
+		<% my $rows = int((scalar(@{$teams}) + 1) / 2) || 1; %>
+		<div class="claim_peasantry_board">
+		<div class="claim_peasantry_commons" style="--claim-commons-rows:<%= $rows %>">
+			<div class="claim_peasantry_commons_head">
+				<b><%= &subs::ui('Peasantry') %></b>
+				<span class="intelligence_sub"><%= scalar @{$peasants} %> <%= &subs::ui('idle workers') %></span>
+			</div>
+			<p class="intelligence_sub"><%= &subs::ui('The idle-worker commons: parked agents wait here until a team conscripts them.') %></p>
+			<% if (!@{$peasants}) { %>
+				<p class="intelligence_empty"><%= &subs::ui('No peasants parked right now.') %></p>
+			<% } else { %>
+			<div class="claim_peasantry_pool">
+				<% foreach my $p (@{$peasants}) { %>
+				<% my $pstatus = length($p->{'status'} // '') ? $p->{'status'} : 'idle';
+				   my $pchar = $p->{'character'} // '';
+				   my $pmodel = $p->{'model'} // '';
+				   my $preason = $p->{'model_reason'} // '';
+				   my $please = int(($p->{'lease_until'} || 0) / 1000); my $pleft = $please > 0 ? $please - time() : 0;
+				   my $pseen = int(($p->{'last_seen'} || 0) / 1000); my $page = $pseen > 0 ? time() - $pseen : 0; $page = 0 if $page < 0; %>
+				<div class="claim_peasant_token claim_peasant_token_<%= $pstatus %>" data-agent="<%= $p->{'agent'} %>" data-status="<%= $pstatus %>" data-character="<%= $pchar %>" data-team-id="<%= $p->{'team_id'} // '' %>">
+					<div class="claim_peasant_figure" aria-hidden="true"><span class="claim_peasant_avatar"><%= uc(substr($pchar || $p->{'agent'} || '?', 0, 1)) %></span></div>
+					<div class="claim_peasant_body">
+						<div class="claim_peasant_head"><b><%= $p->{'agent'} %></b><span class="claim_peasant_status"><%= $pstatus %></span></div>
+						<div class="claim_peasant_meta">
+							<% if (length $pchar) { %><span class="claim_peasant_character"><%= $pchar %></span><% } %>
+							<% if (length $pmodel) { %><span class="claim_chip claim_model_chip"<% if (length $preason) { %> title="<%= $preason %>"<% } %>><%= $pmodel %></span><% } elsif (length $preason) { %><span class="claim_chip claim_model_chip is_none"><%= $preason %></span><% } %>
+						</div>
+						<div class="claim_meta">
+							<% if (length($p->{'thread'} // '')) { %><%= &subs::ui('Thread') %>: <%= $p->{'thread'} %> · <% } %>
+							<% if (length($p->{'host'} // '')) { %><%= &subs::ui('Host') %>: <%= $p->{'host'} %> · <% } %>
+							<% if ($pseen > 0) { %><%= &subs::ui('Last seen') %>: <%= $dur->($page) %><% } %>
+						</div>
+						<% if ($please > 0) { %><div class="claim_meta"><%= &subs::ui('Lease') %>: <%= $pleft > 0 ? $dur->($pleft) : &subs::ui('expired') %></div><% } %>
+						<% if (length($p->{'note'} // '')) { %><div class="claim_goal"><%= $p->{'note'} %></div><% } %>
+					</div>
+				</div>
+				<% } %>
+			</div>
+			<% } %>
+		</div>
 		<% if (!@{$teams}) { %>
-			<p class="intelligence_empty"><%= &subs::ui('No teams yet.') %></p>
-		<% } else { %>
+			<p class="intelligence_empty claim_peasantry_no_teams"><%= &subs::ui('No teams yet.') %></p>
+		<% } %>
+		<% my $ti = 0; %>
 		<% foreach my $t (@{$teams}) { %>
+		<% my $tcol = ($ti % 2) ? 'r' : 'l'; my $trow = int($ti / 2) + 1; $ti++; %>
+		<div class="claim_peasantry_team_slot claim_peasantry_team_slot_<%= $tcol %>" style="--claim-team-row:<%= $trow %>">
 		<% my @members = @{ (ref $t->{'members'} eq 'ARRAY') ? $t->{'members'} : [] };
 		   my @assigns = @{ (ref $t->{'assignments'} eq 'ARRAY') ? $t->{'assignments'} : [] };
 		   my @mailbox = @{ (ref $t->{'mailbox'} eq 'ARRAY') ? $t->{'mailbox'} : [] };
@@ -514,8 +558,9 @@ my $search_blob = sub {
 			</ul>
 			<% } %>
 		</div>
+		</div>
 		<% } %>
-		<% } %>
+		</div>
 	</div>
 	<% } %>
 </div>

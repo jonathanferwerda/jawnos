@@ -178,6 +178,36 @@ subs::preload($_) for qw(
 		isnt(&subs::intelligence_claim_board(raw => $teams_moved, now => $now, ttl => 100)->{'signature'}, $teams_board->{'signature'}, 'a team change changes the signature');
 	}
 
+	# --- peasantry pool on the merged Teams board ---
+	{
+		my $praw = {
+			ttl => 100,
+			peasants => [
+				{
+					agent => 'peasant-1', thread => 'th-1', host => 'box', character => 'squirrelly',
+					model => '@box/qwen', model_reason => 'preferred', status => 'idle',
+					parked_at => $now - 10, lease_ttl => 1800, lease_until => $now + 1790,
+					last_seen => $now - 5, note => 'waiting for a team', caps => [ 'perl', 'js' ],
+				},
+			],
+		};
+		my $pboard = &subs::intelligence_claim_board(raw => $praw, now => $now, ttl => 100);
+		is(ref $pboard->{'peasants'}, 'ARRAY', 'the board carries the peasantry pool');
+		is(scalar @{ $pboard->{'peasants'} }, 1, 'one peasant is shaped');
+		my $p = $pboard->{'peasants'}->[0];
+		is($p->{'agent'}, 'peasant-1', 'the peasant agent is carried');
+		is($p->{'character'}, 'squirrelly', 'the peasant character is carried');
+		is($p->{'model'}, '@box/qwen', 'the peasant model chip is carried');
+		is($p->{'model_reason'}, 'preferred', 'the model fallback reason is carried');
+		is($p->{'status'}, 'idle', 'the peasant status is carried');
+		is($p->{'lease_until'}, $now + 1790, 'the lease is carried');
+		is($p->{'note'}, 'waiting for a team', 'the note is carried');
+		is_deeply($p->{'caps'}, [ 'perl', 'js' ], 'the capabilities are carried');
+		is($pboard->{'counts'}->{'peasants'}, 1, 'the peasant count is carried');
+		my $pmoved = { %$praw, peasants => [ { %{ $praw->{'peasants'}->[0] }, status => 'reserved' } ] };
+		isnt(&subs::intelligence_claim_board(raw => $pmoved, now => $now, ttl => 100)->{'signature'}, $pboard->{'signature'}, 'a peasantry change changes the signature');
+	}
+
 	my $phases = &subs::intelligence_claim_board(raw => { ttl => 100, jobs => [
 		{ id => '00000010', title => 'planning one', status => 'planning', labels => [], parent_id => undef, claim_id => undef, claimed_by => 'a', completed_by => undef },
 		{ id => '00000011', title => 'done one', status => 'done', labels => [], parent_id => undef, claim_id => undef, claimed_by => 'a', completed_by => 'a' },

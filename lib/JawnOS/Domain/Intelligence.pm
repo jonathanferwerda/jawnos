@@ -481,6 +481,46 @@ my $_teams_token = sub {
 # The team rosters plus the messages each team owns, grouped for the board's
 # Teams view. The roster files are the owner of the team state (agent_teams.pl
 # and AgentTeams.pm); the board only reads them.
+# A digest of the peasantry pool files: a parked, reserved or returned worker
+# rewrites its pool record, so the cached board must refresh too.
+my $_peasants_token = sub {
+	my ($dir) = @_;
+	my @parts;
+	my $pdir = $dir . '/peasants';
+	if (opendir(my $dh, $pdir)) {
+		my @names = sort grep { /\.json$/ } readdir($dh);
+		closedir $dh;
+		for my $name (@names) {
+			my @st = stat($pdir . '/' . $name);
+			next unless @st;
+			push @parts, 'p/' . $name . ':' . $st[7] . ':' . $st[9];
+		}
+	}
+	return @parts ? join('|', @parts) : 'none';
+};
+
+# The peasantry pool records for the merged Teams view (Peasantry.pm owns the
+# store and the lease rules; the board only reads them).
+my $_peasants_run = sub {
+	my ($dir) = @_;
+	return [] unless defined $dir && length $dir;
+	my $pdir = $dir . '/peasants';
+	opendir(my $dh, $pdir) or return [];
+	my @names = sort grep { /\.json$/ } readdir($dh);
+	closedir $dh;
+	my @rows;
+	for my $name (@names) {
+		open(my $fh, '<:raw', $pdir . '/' . $name) or next;
+		local $/;
+		my $raw = <$fh> // '';
+		close $fh;
+		my $p = eval { decode_json($raw) };
+		next unless ref $p eq 'HASH' && defined $p->{'agent'} && !ref $p->{'agent'} && length $p->{'agent'};
+		push @rows, $p;
+	}
+	return \@rows;
+};
+
 my $_teams_run = sub {
 	my ($dir) = @_;
 	return [] unless defined $dir && length $dir;
@@ -787,6 +827,30 @@ my $_claim_view = sub {
 		};
 	}
 	@teams = sort { ($b->{'updated_at'} <=> $a->{'updated_at'}) || ($a->{'id'} cmp $b->{'id'}) } @teams;
+	my @peasants;
+	for my $p ( @{ (ref $raw->{'peasants'} eq 'ARRAY') ? $raw->{'peasants'} : [] } ) {
+		next unless ref $p eq 'HASH';
+		my $agent = $_claim_text->($p->{'agent'});
+		next unless length $agent;
+		push @peasants, {
+			agent => $agent,
+			thread => $_claim_text->($p->{'thread'}),
+			host => $_claim_text->($p->{'host'}),
+			character => $_claim_text->($p->{'character'}),
+			model => $_claim_text->($p->{'model'}),
+			model_reason => $_claim_text->($p->{'model_reason'}),
+			status => $_claim_text->($p->{'status'} // 'idle'),
+			team_id => $_claim_text->($p->{'team_id'}),
+			parked_at => int($p->{'parked_at'} || 0),
+			lease_ttl => int($p->{'lease_ttl'} || 0),
+			lease_until => int($p->{'lease_until'} || 0),
+			last_seen => int($p->{'last_seen'} || 0),
+			updated_at => int($p->{'updated_at'} || 0),
+			note => $_claim_text->($p->{'note'}),
+			caps => [ map { $_claim_text->($_) } grep { defined && !ref } @{ (ref $p->{'caps'} eq 'ARRAY') ? $p->{'caps'} : [] } ],
+		};
+	}
+	@peasants = sort { ($a->{'status'} cmp $b->{'status'}) || ($a->{'agent'} cmp $b->{'agent'}) } @peasants;
 	my $unclaimed = scalar grep { !length ($_->{'claim'} // '') } @worktrees;
 	my $hard = scalar grep { $_->{'kind'} eq 'hard' } @overlaps;
 	my $strip = sub {
@@ -803,6 +867,7 @@ my $_claim_view = sub {
 		worktrees => \@worktrees,
 		jobs => \@jobs,
 		teams => \@teams,
+		peasants => \@peasants,
 	}));
 	my $ok = (exists $raw->{'ok'} && !$raw->{'ok'}) ? 0 : 1;
 	return {
@@ -816,12 +881,13 @@ my $_claim_view = sub {
 		worktrees => \@worktrees,
 		jobs => \@jobs,
 		teams => \@teams,
+		peasants => \@peasants,
 		counts => {
 			active => scalar @active, stale => scalar @stale,
 			overlaps => scalar @overlaps, hard => $hard,
 			hot => scalar(@overlaps) - $hard,
 			worktrees => scalar @worktrees, unclaimed => $unclaimed,
-			teams => scalar @teams,
+			teams => scalar @teams, peasants => scalar @peasants,
 		},
 		signature => $signature,
 	};
@@ -1841,7 +1907,7 @@ sub intelligence_claim_board {
 			my $dir = (defined $opts{'dir'} && length $opts{'dir'}) ? $opts{'dir'} : $repo->{'dir'};
 			my $token = 'no-dir';
 			if (defined $dir && -d $dir) {
-				$token = $_claim_token->($dir) . '|' . $_jobs_token->($dir) . '|' . $_teams_token->($dir);
+				$token = $_claim_token->($dir) . '|' . $_jobs_token->($dir) . '|' . $_teams_token->($dir) . '|' . $_peasants_token->($dir);
 			}
 			my $entry = $_claim_cache{$dir};
 			my $use_cache = 0;
@@ -1864,6 +1930,7 @@ sub intelligence_claim_board {
 					my $jobs_raw = $_job_run->($repo);
 					$raw->{'jobs'} = (ref $jobs_raw eq 'HASH' && ref $jobs_raw->{'jobs'} eq 'ARRAY') ? $jobs_raw->{'jobs'} : [];
 						$raw->{'teams'} = $_teams_run->($dir);
+						$raw->{'peasants'} = $_peasants_run->($dir);
 				}
 				my $expires = $now + 60;
 				my @wts;
