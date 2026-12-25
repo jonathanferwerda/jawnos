@@ -96,6 +96,10 @@ pub struct ConsoleLine {
 pub struct Env {
     vars: BTreeMap<String, Value>,
     parent: Option<Arc<Mutex<Env>>>,
+    /// True for a function call, module or global scope where `var` binds;
+    /// false for a `catch` block scope (a `var` there belongs to the enclosing
+    /// function, job 00000270).
+    var_scope: bool,
     /// Live imported bindings: local name -> (namespace object, export name).
     imports: BTreeMap<String, (ObjId, String)>,
     /// Local variables that back exported bindings: local name -> targets.
@@ -364,6 +368,7 @@ impl Runtime {
         let global_env = Arc::new(Mutex::new(Env {
             vars: BTreeMap::new(),
             parent: None,
+            var_scope: true,
             imports: BTreeMap::new(),
             export_targets: BTreeMap::new(),
         }));
@@ -1999,9 +2004,29 @@ impl Runtime {
         Arc::new(Mutex::new(Env {
             vars: BTreeMap::new(),
             parent: Some(parent),
+            var_scope: false,
             imports: BTreeMap::new(),
             export_targets: BTreeMap::new(),
         }))
+    }
+
+    /// The environment a `var` binds in: the nearest function/module/global
+    /// scope, skipping a `catch` block scope.
+    fn var_env(env: &Arc<Mutex<Env>>) -> Arc<Mutex<Env>> {
+        let mut current = env.clone();
+        loop {
+            let (is_var_scope, parent) = {
+                let scope = current.lock().unwrap_or_else(|p| p.into_inner());
+                (scope.var_scope, scope.parent.clone())
+            };
+            if is_var_scope {
+                return current;
+            }
+            match parent {
+                Some(next) => current = next,
+                None => return current,
+            }
+        }
     }
 
     fn lookup_ident(&self, env: &Arc<Mutex<Env>>, name: &str) -> Value {
@@ -2623,6 +2648,7 @@ impl Runtime {
             }
         }
         let module_env = Self::child_env(self.global_env.clone());
+        module_env.lock().unwrap_or_else(|p| p.into_inner()).var_scope = true;
         let namespace = self.alloc(ObjKind::Object);
         let mut exports: Vec<(String, ExportSource)> = Vec::new();
         for (exported, local) in &export_pairs {
@@ -3010,6 +3036,23 @@ impl Runtime {
             }
         }
 
+        // Hoist `var` bindings: JavaScript gives a `var` its function/script
+        // scope from the start even when its declaration statement appears
+        // later. Minified bundles rely on it (jQuery's parseHTML assigns `o`
+        // before its trailing `var r, i, o`); without hoisting that assignment
+        // resolves outward and clobbers an outer variable (job 00000270).
+        let mut hoisted = Vec::new();
+        for stmt in stmts {
+            Self::collect_var_names(stmt, &mut hoisted);
+        }
+        if !hoisted.is_empty() {
+            let target = Self::var_env(&env);
+            let mut scope = target.lock().unwrap_or_else(|p| p.into_inner());
+            for name in hoisted {
+                scope.vars.entry(name).or_insert(Value::Undefined);
+            }
+        }
+
         let mut last = Value::Undefined;
         for stmt in stmts {
             self.tick()?;
@@ -3021,6 +3064,89 @@ impl Runtime {
             }
         }
         Ok(last)
+    }
+
+    /// Collect `var` declaration names in a statement list, descending into
+    /// blocks, loops, switch and try but not into nested functions or classes.
+    fn collect_var_names(stmt: &Stmt, names: &mut Vec<String>) {
+        match stmt {
+            Stmt::Var(VarKind::Var, decls) => {
+                for (name, _) in decls {
+                    names.push(name.clone());
+                }
+            }
+            Stmt::Destructure { kind: VarKind::Var, pattern, .. } => {
+                Self::collect_pattern_names(pattern, names);
+            }
+            Stmt::For { init, body, .. } => {
+                if let Some(ForInit::Var(VarKind::Var, decls)) = init {
+                    for (name, _) in decls {
+                        names.push(name.clone());
+                    }
+                }
+                Self::collect_var_names(body, names);
+            }
+            Stmt::ForEach { decl: Some(VarKind::Var), target, body, .. } => {
+                Self::collect_pattern_names(target, names);
+                Self::collect_var_names(body, names);
+            }
+            Stmt::ForEach { body, .. } => Self::collect_var_names(body, names),
+            Stmt::Block(body) | Stmt::Try { body, .. } => {
+                for stmt in body {
+                    Self::collect_var_names(stmt, names);
+                }
+                if let Stmt::Try { catch, finally, .. } = stmt {
+                    if let Some((_, body)) = catch {
+                        for stmt in body {
+                            Self::collect_var_names(stmt, names);
+                        }
+                    }
+                    if let Some(body) = finally {
+                        for stmt in body {
+                            Self::collect_var_names(stmt, names);
+                        }
+                    }
+                }
+            }
+            Stmt::If { then, els, .. } => {
+                Self::collect_var_names(then, names);
+                if let Some(els) = els {
+                    Self::collect_var_names(els, names);
+                }
+            }
+            Stmt::While { body, .. } | Stmt::DoWhile { body, .. } => {
+                Self::collect_var_names(body, names);
+            }
+            Stmt::Label(_, body) => Self::collect_var_names(body, names),
+            Stmt::Switch { cases, .. } => {
+                for case in cases {
+                    for stmt in &case.body {
+                        Self::collect_var_names(stmt, names);
+                    }
+                }
+            }
+            Stmt::ExportDecl { decl, .. } => Self::collect_var_names(decl, names),
+            _ => {}
+        }
+    }
+
+    fn collect_pattern_names(pattern: &Pattern, names: &mut Vec<String>) {
+        match pattern {
+            Pattern::Ident(name) => names.push(name.clone()),
+            Pattern::Rest(inner) | Pattern::Default(inner, _) => {
+                Self::collect_pattern_names(inner, names)
+            }
+            Pattern::Array(items) => {
+                for item in items {
+                    Self::collect_pattern_names(item, names);
+                }
+            }
+            Pattern::Object(entries) => {
+                for (_, value) in entries {
+                    Self::collect_pattern_names(value, names);
+                }
+            }
+        }
     }
 
     fn exec_stmt(
@@ -3035,13 +3161,32 @@ impl Runtime {
             Stmt::Class { name, super_class, methods, fields } => {
                 self.eval_class(name, super_class.as_ref(), methods, fields, &env)
             }
-            Stmt::Var(_kind, decls) => {
+            Stmt::Var(kind, decls) => {
+                let target = match kind {
+                    VarKind::Var => Self::var_env(&env),
+                    _ => env.clone(),
+                };
                 for (name, init) in decls {
-                    let value = match init {
-                        Some(expr) => self.eval_expr(expr, &env)?,
-                        None => Value::Undefined,
-                    };
-                    env.lock().unwrap_or_else(|p| p.into_inner()).vars.insert(name.clone(), value);
+                    match init {
+                        Some(expr) => {
+                            let value = self.eval_expr(expr, &env)?;
+                            target
+                                .lock()
+                                .unwrap_or_else(|p| p.into_inner())
+                                .vars
+                                .insert(name.clone(), value);
+                        }
+                        // A bare `var x;` keeps the binding's current value;
+                        // hoisting already created it as undefined (job 00000270).
+                        None => {
+                            target
+                                .lock()
+                                .unwrap_or_else(|p| p.into_inner())
+                                .vars
+                                .entry(name.clone())
+                                .or_insert(Value::Undefined);
+                        }
+                    }
                 }
                 Ok(Value::Undefined)
             }
@@ -3187,13 +3332,13 @@ impl Runtime {
                 }
                 Ok(Value::Undefined)
             }
-            Stmt::Destructure {
-                kind: _,
-                pattern,
-                init,
-            } => {
+            Stmt::Destructure { kind, pattern, init } => {
                 let value = self.eval_expr(init, &env)?;
-                self.bind_pattern(pattern, value, &env)?;
+                let target = match kind {
+                    VarKind::Var => Self::var_env(&env),
+                    _ => env.clone(),
+                };
+                self.bind_pattern(pattern, value, &target)?;
                 Ok(Value::Undefined)
             }
             Stmt::Break => Err(Signal::Break),
@@ -3388,6 +3533,7 @@ impl Runtime {
                     Arc::new(Mutex::new(Env {
                         vars: BTreeMap::new(),
                         parent: Some(env.clone()),
+                        var_scope: false,
                         imports: BTreeMap::new(),
                         export_targets: BTreeMap::new(),
                     }))
@@ -4244,6 +4390,7 @@ impl Runtime {
                     return Err(Signal::fatal("call stack budget exceeded"));
                 }
                 let call_env = Self::child_env(user.env.clone());
+                call_env.lock().unwrap_or_else(|p| p.into_inner()).var_scope = true;
                 if !user.arrow {
                     let arguments = Value::Obj(self.alloc(ObjKind::Array(args.to_vec())));
                     call_env
@@ -11765,5 +11912,50 @@ mod tests {
         assert!(unterminated.is_incomplete(), "got {}", unterminated.message);
         assert_eq!(unterminated.line, Some(1));
         assert_eq!(unterminated.column, Some(5));
+    }
+
+    #[test]
+    fn var_declarations_hoist_to_their_function_scope() {
+        let mut rt = Runtime::new();
+        // Assignment before the trailing `var` keeps the value (jQuery parseHTML).
+        assert_eq!(
+            rt.eval("function f() { x = 5; var x; return x; } f()").unwrap(),
+            Value::Num(5.0)
+        );
+        // A nested function's `var` does not touch the outer binding.
+        assert_eq!(
+            rt.eval("var o = 'orig'; function inner() { var o = true; return o; } inner(); o")
+                .unwrap(),
+            Value::Str("orig".into())
+        );
+        // Block/loop/try bodies hoist too; a nested function's var stays inside.
+        assert_eq!(
+            rt.eval("function g() { if (false) { var a = 1; } return typeof a; } g()")
+                .unwrap(),
+            Value::Str("undefined".into())
+        );
+        assert_eq!(
+            rt.eval("function h() { for (var p in {a: 1}) {} return typeof p; } h()")
+                .unwrap(),
+            Value::Str("string".into())
+        );
+        assert_eq!(
+            rt.eval("function j() { try { throw 1; } catch (e) { var q = false; } return typeof q; } j()")
+                .unwrap(),
+            Value::Str("boolean".into())
+        );
+        assert_eq!(
+            rt.eval("function k() { switch (1) { case 1: var s = 2; } return typeof s; } k()")
+                .unwrap(),
+            Value::Str("number".into())
+        );
+        assert_eq!(
+            rt.eval(
+                "function outer() { var o = function x() {}; function e() { var o; o = true; } \
+                 e(); return typeof o; } outer()"
+            )
+            .unwrap(),
+            Value::Str("function".into())
+        );
     }
 }

@@ -2990,4 +2990,28 @@ settings/flag change. Tests: `desktop/tests/test_jawn_web_shell.py`,
   `interrupt_stops_the_current_eval_and_keeps_globals`,
   `parse_errors_carry_location_and_incomplete_input` and
   `t/2182-jawnjs-console-repl.t`.
+### A4.6/A4.4 real Manager page fixes landed 2026-12-25 (jobs 00000270, 00000271)
+
+- **A4.6 jawnjs real Manager page fixes landed 2026-12-25 (job 00000270):**
+  `src/runtime.rs` hoists `var` bindings to their function/module/global scope
+  (`collect_var_names`, `var_scope`/`var_env`) so an assignment before a trailing
+  `var` keeps its value and a `catch` block's `var` binds in the enclosing
+  function; `src/lexer.rs` allows a regex literal after a `)` closing an
+  `if`/`while`/`for` head; `src/dom_bindings.rs` builds `element.style` from a
+  `styleProto` with camelCase accessors (jawnjs has no `Proxy`) and merges
+  `userAgent`/`language`/`platform` into an existing `navigator` shim. The
+  vendored `public/js/jquery.js` + `jquery-ui.js` load under jawnjs. Tests:
+  `var_declarations_hoist_to_their_function_scope`,
+  `regex_literal_may_start_a_statement_after_a_control_flow_head`,
+  `slash_after_an_expression_is_division_not_a_regex`, `jquery_ui_loads_under_jawnjs`
+  and `t/2177-jawnjs-real-manager-fixes.t`.
+- **A4.6 house parse budget covers the real Manager bundle landed 2026-12-25
+  (job 00000271):** `ParseOptions::house()` is 8 MB / 2,000,000 tokens (the real
+  Manager bundle is ~3.4 MB / ~1.01M tokens); `Parser::err` names the token
+  index and source line/column; `src/watchdog.rs` no longer classifies a parse-budget refusal as a
+  watchdog stop and `src/scripts.rs` appends the real error to a watchdog
+  failure. Tests: `house_parse_budget_covers_the_real_manager_bundle`,
+  `parse_budget_errors_are_not_watchdog_stops`, `scripts/jawn_web_harness.pl`
+  row `real_manager_js`.
+
 

@@ -814,7 +814,11 @@ pub(crate) fn evaluate_script(
         for failure in module_report.failures {
             if let Some(stop) = watchdog.classify_message(&failure.message) {
                 killed = true;
-                report.fail(failure.source, stop.phase(), stop.message());
+                report.fail(
+                    failure.source,
+                    stop.phase(),
+                    format!("{}: {}", stop.message(), failure.message),
+                );
             } else {
                 report.fail_with_location(failure.source, "module", failure.message);
             }
@@ -861,7 +865,11 @@ pub(crate) fn evaluate_script(
             }
         }
         Ok(Err(error)) => match watchdog.classify_error(&error) {
-            Some(stop) => report.fail(loaded.source.clone(), stop.phase(), stop.message()),
+            Some(stop) => report.fail(
+                loaded.source.clone(),
+                stop.phase(),
+                format!("{}: {}", stop.message(), error.message),
+            ),
             None => report.fail_with_location(loaded.source.clone(), "eval", error.message),
         },
     }

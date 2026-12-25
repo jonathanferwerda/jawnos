@@ -90,7 +90,7 @@ like($acceptance, qr/A4\.6 jawnjs built-in methods and instanceof breadth landed
 # Slice 75: parse budgets.
 like($parser, qr/pub fn house\(\) -> ParseOptions/, 'a house parse budget exists');
 like($parser, qr/pub fn vendor\(\) -> ParseOptions/, 'a vendor parse budget exists');
-like($parser, qr/max_tokens: 250_000/, 'the house budget raises the token cap');
+like($parser, qr/max_tokens: 2_000_000/, 'the house budget raises the token cap');
 like($parser, qr/raise the script budget/, 'budget errors are actionable');
 like($runtime, qr/fn parse_budgets_are_explicit_for_house_and_vendor_bundles/, 'with a unit test');
 like($design, qr/A4\.6 jawnjs parse budgets landed 2026-12-24/, 'the design note records parse budgets');

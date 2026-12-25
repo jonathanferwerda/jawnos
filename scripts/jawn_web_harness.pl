@@ -74,6 +74,9 @@ my @rows = (
     { id => 'jquery_native', area => 'A4.8 native jQuery-compatible core (selection, traversal, DOM, events)',
       verify => 'cargo test -p jawn-web --features jawnjs --test a48_native_jquery',
       status => { jawnjs => 'UNKNOWN', none => 'SHIM-NEEDED' } },
+    { id => 'real_manager_js', area => 'A4.6 real Manager page scripts (jQuery UI load, Manager bundle parse budget)',
+      verify => 'cargo test -p jawn-web --features jawnjs --test a49_real_manager_js',
+      status => { jawnjs => 'UNKNOWN', none => 'SHIM-NEEDED' } },
 );
 
 sub machine_label {
@@ -133,6 +136,9 @@ sub run_rows {
         jquery_native => run_cargo_test(
             $cargo, '-p', 'jawn-web', '--features', 'jawnjs', '--test', 'a48_native_jquery'
         ),
+        real_manager_js => run_cargo_test(
+            $cargo, '-p', 'jawn-web', '--features', 'jawnjs', '--test', 'a49_real_manager_js'
+        ),
         script_lifecycle => run_cargo_test(
             $cargo, '-p', 'jawn-web', '--features', 'jawnjs', '--test', 'a4_watchdog'
         ),
@@ -157,7 +163,7 @@ sub run_rows {
     );
     my @failed;
     for my $id (qw(
-        jawnjs_runtime shim_parse real_page_check jquery_native
+        jawnjs_runtime shim_parse real_page_check jquery_native real_manager_js
         script_lifecycle event_loop dom_forms_events fetch_xhr_websocket
         storage_cookies promises_timers_modules error_containment
     )) {

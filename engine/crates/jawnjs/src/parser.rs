@@ -23,13 +23,13 @@ impl Default for ParseOptions {
 }
 
 impl ParseOptions {
-    /// House script budget: larger than the old cap so existing house
-    /// bundles (jquery-ui.js 102,856 tokens, music.js 151,761) parse while
-    /// still bounding hostile input (job 00000075).
+    /// House script budget: large enough for the real Manager bundle
+    /// (public/js/manager/bundle.js is ~3.4 MB / ~1.01M tokens, measured on the
+    /// laptop 2026-12-25, job 00000271) while still bounding hostile input.
     pub fn house() -> ParseOptions {
         ParseOptions {
-            max_source_bytes: 4_000_000,
-            max_tokens: 250_000,
+            max_source_bytes: 8_000_000,
+            max_tokens: 2_000_000,
             max_depth: 128,
         }
     }
@@ -155,7 +155,7 @@ impl Parser {
     fn error_at_token(&self, pos: usize, message: impl Into<String>) -> JsError {
         let tok = self.tokens.get(pos).cloned().unwrap_or(Tok::Eof);
         let span = self.span_at(pos);
-        let mut text = format!("parse error at token {:?}", tok);
+        let mut text = format!("parse error at token {} ({:?})", pos, tok);
         if let Some(span) = span {
             text.push_str(&format!(" (line {}, column {})", span.line, span.column));
         }

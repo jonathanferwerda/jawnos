@@ -788,78 +788,134 @@ pub const DOM_SHIM_JS: &str = r#"
     }).join('; ');
   }
 
+  var STYLE_PROPERTY_NAMES = [
+    'background', 'backgroundColor', 'backgroundImage', 'backgroundPosition',
+    'backgroundRepeat', 'backgroundSize', 'border', 'borderTop', 'borderRight',
+    'borderBottom', 'borderLeft', 'borderColor', 'borderStyle', 'borderWidth',
+    'borderRadius', 'borderTopLeftRadius', 'borderTopRightRadius',
+    'borderBottomLeftRadius', 'borderBottomRightRadius', 'borderCollapse',
+    'borderSpacing', 'boxSizing', 'boxShadow', 'bottom', 'clear', 'clip',
+    'color', 'content', 'cursor', 'direction', 'display', 'float', 'cssFloat',
+    'font', 'fontFamily', 'fontSize', 'fontStyle', 'fontWeight',
+    'gridTemplateColumns', 'gridTemplateRows', 'height', 'left', 'letterSpacing',
+    'lineHeight', 'listStyle', 'listStyleType', 'margin', 'marginTop',
+    'marginRight', 'marginBottom', 'marginLeft', 'maxHeight', 'maxWidth',
+    'minHeight', 'minWidth', 'opacity', 'outline', 'outlineColor',
+    'outlineOffset', 'outlineStyle', 'outlineWidth', 'overflow', 'overflowX',
+    'overflowY', 'padding', 'paddingTop', 'paddingRight', 'paddingBottom',
+    'paddingLeft', 'pointerEvents', 'position', 'resize', 'right', 'tableLayout',
+    'textAlign', 'textDecoration', 'textIndent', 'textOverflow', 'textShadow',
+    'textTransform', 'top', 'transform', 'transition', 'verticalAlign',
+    'visibility', 'whiteSpace', 'width', 'wordBreak', 'wordSpacing', 'wordWrap',
+    'zIndex', 'flex', 'flexBasis', 'flexDirection', 'flexGrow', 'flexShrink',
+    'flexWrap', 'justifyContent', 'alignItems', 'alignContent', 'alignSelf',
+    'order', 'gap', 'rowGap', 'columnGap', 'userSelect', 'filter'
+  ];
+
+  function styleCssName(prop) {
+    var name = String(prop);
+    if (name === 'cssFloat' || name === 'float') return 'float';
+    return name.replace(/[A-Z]/g, function (ch) { return '-' + ch.toLowerCase(); });
+  }
+
+  function styleCamelName(name) {
+    return String(name).replace(/-([a-z])/g, function (_m, ch) { return ch.toUpperCase(); });
+  }
+
+  function styleEntries(id) {
+    var raw = __jawn_dom_get_attr(id, 'style');
+    return parseStyleText(raw === null || raw === undefined ? '' : String(raw));
+  }
+
+  function styleStore(id, list) {
+    if (list.length) __jawn_dom_set_attr(id, 'style', serializeStyle(list));
+    else if (__jawn_dom_has_attr(id, 'style')) __jawn_dom_remove_attr(id, 'style');
+  }
+
+  function styleFind(list, name) {
+    var css = styleCssName(name).trim().toLowerCase();
+    for (var i = 0; i < list.length; i++) {
+      if (list[i].name.toLowerCase() === css) return i;
+    }
+    return -1;
+  }
+
+  var styleProto = {
+    get cssText() {
+      var value = __jawn_dom_get_attr(this._id, 'style');
+      return value === null || value === undefined ? '' : String(value);
+    },
+    set cssText(value) { __jawn_dom_set_attr(this._id, 'style', String(value)); },
+    getPropertyValue: function (name) {
+      var list = styleEntries(this._id);
+      var at = styleFind(list, name);
+      return at < 0 ? '' : list[at].value;
+    },
+    setProperty: function (name, value, priority) {
+      var key = styleCssName(name).trim().toLowerCase();
+      if (!key) return;
+      this._defineProperty(key);
+      var list = styleEntries(this._id);
+      var at = styleFind(list, key);
+      var text = value === null || value === undefined ? '' : String(value).trim();
+      if (!text) {
+        if (at >= 0) list.splice(at, 1);
+        styleStore(this._id, list);
+        return;
+      }
+      if (priority && String(priority).toLowerCase() === 'important'
+          && text.toLowerCase().indexOf('!important') < 0) {
+        text += ' !important';
+      }
+      if (at >= 0) list[at] = { name: key, value: text };
+      else list.push({ name: key, value: text });
+      styleStore(this._id, list);
+    },
+    removeProperty: function (name) {
+      var list = styleEntries(this._id);
+      var at = styleFind(list, name);
+      if (at < 0) return '';
+      var old = list[at].value;
+      list.splice(at, 1);
+      styleStore(this._id, list);
+      return old;
+    },
+    _defineProperty: function (cssName) {
+      var camel = styleCamelName(cssName);
+      if (camel === 'cssText' || camel === '_id' || camel === '_defineProperty') return;
+      if (Object.prototype.hasOwnProperty.call(this, camel)) return;
+      if (camel in styleProto) return;
+      Object.defineProperty(this, camel, {
+        configurable: true,
+        enumerable: true,
+        get: function () { return this.getPropertyValue(cssName); },
+        set: function (value) { this.setProperty(cssName, value); }
+      });
+    },
+    toString: function () { return this.cssText; }
+  };
+
+  // jawnjs has no Proxy, so define the common camelCase CSS properties on the
+  // shared prototype; unusual names get an own accessor when setProperty sees
+  // them, and any name already in the style attribute is defined on access.
+  for (var styleNameIndex = 0; styleNameIndex < STYLE_PROPERTY_NAMES.length; styleNameIndex++) {
+    (function (camel) {
+      var css = styleCssName(camel);
+      Object.defineProperty(styleProto, camel, {
+        configurable: true,
+        enumerable: true,
+        get: function () { return this.getPropertyValue(css); },
+        set: function (value) { this.setProperty(css, value); }
+      });
+    })(STYLE_PROPERTY_NAMES[styleNameIndex]);
+  }
+
   function styleFor(id) {
-    function entries() {
-      var raw = __jawn_dom_get_attr(id, 'style');
-      return parseStyleText(raw === null || raw === undefined ? '' : String(raw));
-    }
-    function store(list) {
-      if (list.length) __jawn_dom_set_attr(id, 'style', serializeStyle(list));
-      else if (__jawn_dom_has_attr(id, 'style')) __jawn_dom_remove_attr(id, 'style');
-    }
-    function find(list, name) {
-      var lower = String(name).trim().toLowerCase();
-      for (var i = 0; i < list.length; i++) {
-        if (list[i].name.toLowerCase() === lower) return i;
-      }
-      return -1;
-    }
-    var api = {
-      get cssText() {
-        var value = __jawn_dom_get_attr(id, 'style');
-        return value === null || value === undefined ? '' : String(value);
-      },
-      set cssText(value) { __jawn_dom_set_attr(id, 'style', String(value)); },
-      getPropertyValue: function (name) {
-        var list = entries();
-        var at = find(list, name);
-        return at < 0 ? '' : list[at].value;
-      },
-      setProperty: function (name, value, priority) {
-        var key = String(name).trim().toLowerCase();
-        if (!key) return;
-        var list = entries();
-        var at = find(list, key);
-        var text = value === null || value === undefined ? '' : String(value).trim();
-        if (!text) {
-          if (at >= 0) list.splice(at, 1);
-          store(list);
-          return;
-        }
-        if (priority && String(priority).toLowerCase() === 'important'
-            && text.toLowerCase().indexOf('!important') < 0) {
-          text += ' !important';
-        }
-        if (at >= 0) list[at] = { name: key, value: text };
-        else list.push({ name: key, value: text });
-        store(list);
-      },
-      removeProperty: function (name) {
-        var list = entries();
-        var at = find(list, name);
-        if (at < 0) return '';
-        var old = list[at].value;
-        list.splice(at, 1);
-        store(list);
-        return old;
-      },
-      toString: function () { return this.cssText; }
-    };
-    if (typeof Proxy !== 'function') return api;
-    return new Proxy(api, {
-      get: function (target, prop) {
-        if (prop in target || typeof prop === 'symbol') return target[prop];
-        return target.getPropertyValue(String(prop));
-      },
-      set: function (target, prop, value) {
-        if (prop in target || typeof prop === 'symbol') {
-          target[prop] = value;
-          return true;
-        }
-        target.setProperty(String(prop), value);
-        return true;
-      }
-    });
+    var style = Object.create(styleProto);
+    Object.defineProperty(style, '_id', { value: id, enumerable: false });
+    var existing = styleEntries(id);
+    for (var i = 0; i < existing.length; i++) style._defineProperty(existing[i].name);
+    return style;
   }
 
   function Event(type, init) {
@@ -1050,7 +1106,14 @@ pub const DOM_SHIM_JS: &str = r#"
     }
     return dispatch(Number(nodeId), new Event(String(type), init), true);
   };
-  globalThis.navigator = JSON.parse(String(__jawn_dom_environment()));
+  (function () {
+    var nav = globalThis.navigator;
+    if (nav === undefined || nav === null) { nav = globalThis.navigator = {}; }
+    var env = JSON.parse(String(__jawn_dom_environment()));
+    if (nav.userAgent === undefined) { nav.userAgent = env.userAgent; }
+    if (nav.language === undefined) { nav.language = env.language; }
+    if (nav.platform === undefined) { nav.platform = env.platform; }
+  })();
   globalThis.console = {
     log: function () { __jawn_console('log', Array.prototype.join.call(arguments, ' ')); },
     info: function () { __jawn_console('info', Array.prototype.join.call(arguments, ' ')); },

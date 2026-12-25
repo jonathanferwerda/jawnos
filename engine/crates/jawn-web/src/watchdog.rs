@@ -212,6 +212,15 @@ impl ScriptWatchdog {
             return Some(WatchdogStop::ScriptTime);
         }
         let lower = message.to_ascii_lowercase();
+        // A parser budget refusal names "budget" but is not a watchdog
+        // stop: report the real parse error (its token/byte counts) as an
+        // eval failure instead of "script interrupted by the watchdog".
+        if lower.contains("parse error")
+            || lower.contains("tokens, limit")
+            || lower.contains("bytes, limit")
+        {
+            return None;
+        }
         let looks_like_budget = lower.contains("budget")
             || lower.contains("interrupt")
             || lower.contains("watchdog")
@@ -302,5 +311,26 @@ mod tests {
         assert_eq!(WatchdogStop::TurnBudget.label(), "turn");
         assert_eq!(WatchdogStop::ScriptTime.phase(), "watchdog");
         assert_eq!(WatchdogStop::ScriptSteps.to_string(), WatchdogStop::ScriptSteps.message());
+    }
+
+    #[test]
+    fn parse_budget_errors_are_not_watchdog_stops() {
+        let watchdog = ScriptWatchdog::with_limits(limits(10, 1_000, 5_000));
+        assert_eq!(
+            watchdog.classify_message(
+                "parse error: 1010000 tokens, limit 250000 tokens (raise the script budget or split the bundle)"
+            ),
+            None
+        );
+        assert_eq!(
+            watchdog.classify_message(
+                "parse error: source is 9000000 bytes, limit 8000000 bytes (raise the script budget or split the bundle)"
+            ),
+            None
+        );
+        assert_eq!(
+            watchdog.classify_message("parse error at token 483903 (Punct(\"/\")): unexpected token"),
+            None
+        );
     }
 }

@@ -514,19 +514,56 @@ impl<'a> Lexer<'a> {
     }
 
     /// A `/` starts a regex literal unless the previous token can end an
-    /// expression (then it is division).
-    fn regex_allowed(prev: Option<&Tok>) -> bool {
+    /// expression (then it is division). A `)` closing an `if`/`while`/`for`/`with`
+    /// head is followed by a statement, so a regex literal may start it:
+    /// `for (...; p++) /^\s*--/.test(x) || ...` (job 00000271).
+    fn regex_allowed(tokens: &[(Tok, TokenSpan)]) -> bool {
+        let Some(prev) = tokens.last().map(|(tok, _)| tok) else {
+            return true;
+        };
         match prev {
-            None => true,
-            Some(Tok::Ident(_))
-            | Some(Tok::Num(_))
-            | Some(Tok::BigInt(_))
-            | Some(Tok::Str(_))
-            | Some(Tok::Template(_))
-            | Some(Tok::Regex { .. })
-            | Some(Tok::Eof) => false,
-            Some(Tok::Kw(kw)) => !matches!(kw, Kw::This | Kw::True | Kw::False | Kw::Null),
-            Some(Tok::Punct(p)) => !matches!(p.as_str(), ")" | "]" | "++" | "--"),
+            Tok::Ident(_)
+            | Tok::Num(_)
+            | Tok::BigInt(_)
+            | Tok::Str(_)
+            | Tok::Template(_)
+            | Tok::Regex { .. }
+            | Tok::Eof => false,
+            Tok::Kw(kw) => !matches!(kw, Kw::This | Kw::True | Kw::False | Kw::Null),
+            Tok::Punct(p) => match p.as_str() {
+                ")" => {
+                    let mut depth = 0usize;
+                    let mut open = None;
+                    for i in (0..tokens.len()).rev() {
+                        if let Tok::Punct(q) = &tokens[i].0 {
+                            if q == ")" {
+                                depth += 1;
+                            } else if q == "(" {
+                                depth = depth.saturating_sub(1);
+                                if depth == 0 {
+                                    open = Some(i);
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                    match open {
+                        Some(i) if i > 0 => {
+                            let mut before = i - 1;
+                            if matches!(&tokens[before].0, Tok::Ident(name) if name == "await") {
+                                before = before.saturating_sub(1);
+                            }
+                            matches!(
+                                tokens.get(before).map(|(tok, _)| tok),
+                                Some(Tok::Kw(Kw::If | Kw::While | Kw::For))
+                            )
+                        }
+                        _ => false,
+                    }
+                }
+                "]" | "++" | "--" => false,
+                _ => true,
+            },
         }
     }
 
@@ -780,9 +817,7 @@ impl<'a> Lexer<'a> {
             let tok = match ch {
                 b'"' | b'\'' => Tok::Str(self.read_string(ch)?),
                 b'`' => Tok::Template(self.read_template()?),
-                b'/' if Self::regex_allowed(tokens.last().map(|(tok, _)| tok)) => {
-                    self.read_regex()?
-                }
+                b'/' if Self::regex_allowed(&tokens) => self.read_regex()?,
                 b'0'..=b'9' => self.read_number(ch)?,
                 b'.' if self.peek(1).map(|c| c.is_ascii_digit()).unwrap_or(false) => {
                     self.read_number(ch)?
@@ -811,6 +846,39 @@ impl<'a> Lexer<'a> {
 }
 
 /// Tokenize source into a token vector.
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn regex_literal_may_start_a_statement_after_a_control_flow_head() {
+        for source in [
+            "for (i = 0; i < n; i++) /^\\s*--/.test(s);",
+            "if (a) /x/.test(s);",
+            "while (a) /x/.test(s);",
+        ] {
+            let tokens = tokenize(source).expect(source);
+            assert!(
+                tokens.iter().any(|t| matches!(t, Tok::Regex { .. })),
+                "{source}: {tokens:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn slash_after_an_expression_is_division_not_a_regex() {
+        let tokens = tokenize("var r = (a + b) / 2;").expect("division");
+        assert!(
+            !tokens.iter().any(|t| matches!(t, Tok::Regex { .. })),
+            "{tokens:?}"
+        );
+        assert!(
+            tokens.iter().any(|t| matches!(t, Tok::Punct(p) if p == "/")),
+            "{tokens:?}"
+        );
+    }
+}
+
 pub fn tokenize(source: &str) -> Result<Vec<Tok>, JsError> {
     Lexer::new(source).tokenize()
 }

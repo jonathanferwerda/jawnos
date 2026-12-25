@@ -1,0 +1,84 @@
+//! Real Manager page script tests for `jawnjs` (jobs 00000270 / 00000271).
+//!
+//! The vendored jQuery + jQuery UI pair is loaded through the own `jawnjs`
+//! runtime and a live `Dom` (reproducing the laptop's real Manager page), and
+//! the house parse budget is pinned against the real Manager bundle size
+//! (~3.4 MB / ~1.01M tokens, measured on the laptop 2026-12-25).
+
+#[cfg(feature = "jawnjs")]
+mod jawnjs {
+    use jawn_web::{select_runtime, JQueryPolicy, JsValue, Page, PagePolicy};
+
+    fn run_html(html: &str, probes: &[&str]) -> (Vec<String>, usize, Vec<String>) {
+        let mut page = Page::parse(html);
+        let mut runtime = select_runtime(Some("jawnjs")).expect("jawnjs runtime");
+        let mut policy = PagePolicy::first_party();
+        policy.jquery = JQueryPolicy::disabled();
+        let report = page
+            .run_page("https://jawnos.test/manager", &mut *runtime, &policy, 100_000)
+            .expect("page runs");
+        let mut values = Vec::new();
+        for probe in probes {
+            let text = match runtime.eval(probe) {
+                Ok(JsValue::String(text)) => text,
+                Ok(value) => format!("{value:?}"),
+                Err(error) => format!("error: {}", error.message),
+            };
+            values.push(text);
+        }
+        let failures = report
+            .failures
+            .iter()
+            .map(|failure| format!("{} {} {}", failure.phase, failure.location(), failure.message))
+            .collect();
+        (values, report.executed, failures)
+    }
+
+    fn page_script(source: &str) -> String {
+        source.replace("</script", "<\\/script")
+    }
+
+    #[test]
+    fn jquery_ui_loads_under_jawnjs() {
+        let jquery = page_script(include_str!("../../../../public/js/jquery.js"));
+        let jquery_ui = page_script(include_str!("../../../../public/js/jquery-ui.js"));
+        let html = format!(
+            r#"<html><body><div id="box"></div><script>{jquery}</script><script>
+try {{ {jquery_ui}
+}} catch (e) {{ globalThis.__jq_ui_err = String((e && e.message) || e); }}
+</script><script>
+globalThis.__probe = [
+  typeof Array.prototype.hasOwnProperty,
+  typeof ({{}}).hasOwnProperty,
+  typeof {{}}.hasOwnProperty,
+  typeof navigator.userAgent,
+  navigator.userAgent,
+  (typeof jQuery.ui === 'object') ? String(jQuery.ui.version) : 'no-ui'
+].join('|');
+</script></body></html>"#
+        );
+        let (values, _executed, failures) =
+            run_html(&html, &["String(globalThis.__jq_ui_err)", "globalThis.__probe"]);
+        assert!(failures.is_empty(), "page script failures: {failures:?}");
+        assert_eq!(values[0], "undefined", "jQuery UI threw: {}", values[0]);
+        assert_eq!(
+            values[1],
+            "function|function|function|string|jawn-web/0.1|1.13.2",
+            "Array.prototype inherits hasOwnProperty and navigator.userAgent is set"
+        );
+    }
+
+    #[test]
+    fn house_parse_budget_covers_the_real_manager_bundle() {
+        let house = jawnjs::ParseOptions::house();
+        assert!(house.max_tokens >= 2_000_000, "house token cap {}", house.max_tokens);
+        assert!(house.max_source_bytes >= 8_000_000);
+        // The real Manager bundle is ~1.01M tokens; a 300k-token house script
+        // (over the old 250k cap) must parse under the current budget.
+        let script = "var x = 1;\n".repeat(60_000);
+        assert!(
+            jawnjs::parse_with_options(&script, &house).is_ok(),
+            "a 300k-token house script must parse"
+        );
+    }
+}
