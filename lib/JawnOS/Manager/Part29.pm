@@ -5193,6 +5193,61 @@ sub coding_execute($c, $action, $touched, $opt = undef) {
 		if (length $out > 8000) { $out = substr($out, 0, 8000) . "\n... [trimmed]"; }
 		return $out =~ /\S/ ? $out : '(no output)';
 	}
+	if ($a eq 'team') {
+		my $repo = coding_repo();
+		my $script = "$repo/scripts/agent_teams.pl";
+		return '(no team board here: scripts/agent_teams.pl is only in the JawnOS checkout)'
+			unless -f $script;
+		my $do = $action->{'do'};
+		$do = 'list' unless defined $do && !ref $do && length "$do";
+		$do = lc "$do";
+		my @team_cmds = qw(create add remove leader status roster list send receive wait ack result close heartbeat reap);
+		return 'refused: team do must be one of ' . join(', ', @team_cmds)
+			unless grep { $_ eq $do } @team_cmds;
+		my $agent = &subs::coding_claim_agent($claim_scope);
+		my @argv = ($do, '--json');
+		my $member = $action->{'member'};
+		$member = "$member" if defined $member && !ref $member && length "$member";
+		# Messaging/liveness run as the Coding agent (--from sender, --agent mailbox);
+		# management commands name a target member whose CLI --agent is that member,
+		# and add also sends --from as the acting leader for the notify join note.
+		my $as_from = ($do =~ /^(?:send|ack|result|close|reap|add)$/) ? 1 : 0;
+		my $as_self = ($do =~ /^(?:receive|wait|heartbeat|create)$/) ? 1 : 0;
+		push @argv, '--from', $agent if $as_from;
+		push @argv, '--agent', $agent if $as_self;
+		if ($do =~ /^(?:add|remove|leader|status)$/) {
+			return "refused: team $do wants a member" unless defined $member && length $member;
+			push @argv, '--agent', $member;
+		}
+		push @argv, '--id', "$action->{'id'}"
+			if defined $action->{'id'} && !ref $action->{'id'} && length "$action->{'id'}";
+		my %team_flag = (
+			to => 'to', text => 'text', type => 'type', priority => 'priority',
+			correlation_id => 'correlation-id', reply_to => 'reply-to',
+			root_job => 'root-job', task => 'task', role => 'role',
+			thread => 'thread', host => 'host', leader => 'leader',
+			status => 'status', since_id => 'since-id',
+		);
+		for my $j (sort keys %team_flag) {
+			my $v = $action->{$j};
+			next unless defined $v && !ref $v && length "$v";
+			push @argv, "--$team_flag{$j}", "$v";
+		}
+		if ($do eq 'wait' || ($do eq 'receive' && defined $action->{'wait'})) {
+			my $secs = $action->{'wait'} // $action->{'timeout'} // 25;
+			$secs = 25 unless defined $secs && "$secs" =~ /^\d+$/ && $secs > 0;
+			$secs = 25 if $secs > 25;
+			push @argv, '--wait', "$secs";
+		}
+		push @argv, '--all' if $action->{'all'} && "$action->{'all'}" ne '0';
+		push @argv, '--notify' if $action->{'notify'} && "$action->{'notify'}" ne '0';
+		local $ENV{'JAWNOS_AGENT'} = $agent;
+		my ($out) = $coding_tool_run->([ $^X, $script, @argv ], 30, $repo);
+		$out = defined $out ? &subs::coding_text_chars($out) : '';
+		if (length $out > 8000) { $out = substr($out, 0, 8000) . "\n... [trimmed]"; }
+		return $out =~ /\S/ ? $out : '(no output)';
+	}
+
 	if ($a eq 'run') {
 		my $cmd = $action->{'command'} // '';
 		$cmd =~ s/^\s+|\s+$//g;

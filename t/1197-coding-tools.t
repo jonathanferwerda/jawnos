@@ -298,6 +298,56 @@ subtest 'job records and tracks work on the shared board' => sub {
 		'an unknown job action is refused');
 };
 
+# --- team --------------------------------------------------------------------
+subtest 'team coordinates leader/worker boards via agent_teams.pl' => sub {
+	my $tmp = tempdir(CLEANUP => 1);
+	my $repo = "$tmp/repo";
+	make_path("$repo/scripts");
+	write_file("$repo/scripts/agent_teams.pl",
+		'print "TEAM: ", join(" ", @ARGV), " agent=", ($ENV{JAWNOS_AGENT} // q{}), "\n";');
+
+	no warnings 'redefine';
+	local *subs::coding_repo = sub { $repo };
+	local *Manager::coding_repo = sub { $repo };
+
+	my $create = act({ action => 'team', do => 'create', root_job => '00000031' });
+	like($create, qr/TEAM: create --json --agent \S+/, 'create passes the acting agent');
+	like($create, qr/--root-job 00000031/, 'create passes the root job');
+	like($create, qr/agent=coding-agent/, 'the child carries the Coding agent id');
+
+	my $add = act({ action => 'team', do => 'add', id => '00000007', member => 'worker-1',
+		leader => 'lead-1', notify => 1, role => 'worker' });
+	like($add, qr/TEAM: add --json/, 'add runs the add subcommand');
+	like($add, qr/--from coding-agent/, 'add attributes the acting leader via --from');
+	like($add, qr/--agent worker-1/, 'add passes the new member as --agent');
+	like($add, qr/--id 00000007/, 'add passes the team id');
+	like($add, qr/--leader lead-1/, 'add passes the leader to promote');
+	like($add, qr/--notify/, 'add passes --notify for the dynamic-join note');
+
+	my $send = act({ action => 'team', do => 'send', id => '00000007',
+		to => 'team:00000007/worker-1', text => 'do the roster slice',
+		type => 'assign', correlation_id => 'c-1001' });
+	like($send, qr/TEAM: send --json --from coding-agent/, 'send runs as the Coding agent');
+	like($send, qr/--id 00000007/, 'send passes the team id');
+	like($send, qr{--to team:00000007/worker-1}, 'send passes the team address');
+	like($send, qr/--text do the roster slice/, 'send passes the text');
+	like($send, qr/--type assign/, 'send passes the type');
+	like($send, qr/--correlation-id c-1001/, 'send passes the correlation id');
+
+	my $wait = act({ action => 'team', do => 'wait', id => '00000007' });
+	like($wait, qr/TEAM: wait --json --agent coding-agent/, 'wait reads the mailbox as the Coding agent');
+	like($wait, qr/--wait 25/, 'wait bounds the long-poll under the runner timeout');
+
+	my $ack = act({ action => 'team', do => 'ack', id => '00000007', correlation_id => 'c-1001' });
+	like($ack, qr/TEAM: ack --json --from coding-agent/, 'ack runs as the Coding agent');
+	like($ack, qr/--correlation-id c-1001/, 'ack passes the correlation id');
+
+	like(act({ action => 'team', do => 'fly' }), qr/^refused: team do must be/,
+		'an unknown team action is refused');
+	like(act({ action => 'team', do => 'add', id => '00000007' }), qr/^refused: team add wants a member/,
+		'add without a member is refused');
+};
+
 # --- locate and help ---------------------------------------------------------
 subtest 'locate and help call the repo scripts' => sub {
 	my $tmp = tempdir(CLEANUP => 1);
