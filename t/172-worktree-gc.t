@@ -12,6 +12,7 @@ use File::Path qw(make_path);
 use File::Slurp qw(write_file);
 use File::Temp qw(tempdir);
 use IPC::Open3 qw(open3);
+use JSON::PP ();
 use Symbol qw(gensym);
 use Test::More;
 
@@ -66,6 +67,7 @@ git($primary, 'config', 'user.name',  'gc test');
 my ($trc, $fixture_top) = git($primary, 'rev-parse', '--show-toplevel');
 die "fixture repo is not isolated: $fixture_top\n" unless $trc == 0 && defined $fixture_top && $fixture_top eq $primary;
 write_file("$primary/README", "base\n");
+write_file("$primary/.gitignore", ".shots/\n");
 git($primary, 'add', '.');
 git($primary, 'commit', '-q', '-m', 'base');
 git($primary, 'remote', 'add', 'origin', $origin);
@@ -280,6 +282,66 @@ utime(time - 3 * 86400, time - 3 * 86400, $wt_recent);
 like($out, qr/idle\s+\Q$wt_recent\E \[agent\/recent\] \(younger than 1 h/,
 	'a commit ten minutes old is kept although the directory is three days old');
 ok(-d $wt_recent, 'the recently committed worktree survives --apply');
+
+# --- the land coordinator's landed stamp -------------------------------
+# A worktree whose ticket landed carries .shots/LANDED.json naming the version,
+# the branch head it landed and the landed tip on the trunk. The sweep trusts
+# it as proof the task is finished even when the rebased commit's subject no
+# longer matches, and it is the newest fact about age.
+my $wt_marked = "$dir/wt-marked";
+my $stale_head;
+git($primary, 'checkout', '-q', '-b', 'agent/marked');
+write_file("$primary/marked.txt", "marked work\n");
+git($primary, 'add', '.');
+git($primary, 'commit', '-q', '-m', 'marked: work renamed on the trunk');
+my (undef, $marked_head) = git($primary, 'rev-parse', 'HEAD');
+git($primary, 'checkout', '-q', 'main');
+git($primary, 'worktree', 'add', '-q', $wt_marked, 'agent/marked');
+# The trunk copy of that ticket committed under a different subject, so only
+# the stamp can say the work is on the trunk.
+write_file("$primary/marked.txt", "marked work\n");
+git($primary, 'add', '.');
+git($primary, 'commit', '-q', '-m', 'v0.1.9 - something else entirely');
+git($primary, 'push', '-q', 'origin', 'main');
+my (undef, $landed_sha) = git($primary, 'rev-parse', 'HEAD');
+make_path("$wt_marked/.shots");
+write_file("$wt_marked/.shots/LANDED.json", JSON::PP->new->encode({
+	version => '0.1.9', subject => 'marked: work renamed on the trunk',
+	sha => $marked_head, landed_sha => $landed_sha,
+	trunk => 'main', landed_at => time(),
+}) . "\n");
+($rc, $out) = gc($primary);
+like($out, qr/would\s+remove \Q$wt_marked\E \[agent\/marked\]/, 'a landed stamp is proof the worktree is finished');
+ok(-d $wt_marked, 'the stamp alone removes nothing in report mode');
+# A stamp for an older head is stale: the agent committed more since, so the
+# worktree's branch is ahead of what landed and must stay WIP.
+my $wt_stale = "$dir/wt-stale";
+git($primary, 'checkout', '-q', '-b', 'agent/stale');
+write_file("$primary/stale.txt", "stale work\n");
+git($primary, 'add', '.');
+git($primary, 'commit', '-q', '-m', 'stale: one');
+(undef, $stale_head) = git($primary, 'rev-parse', 'HEAD');
+git($primary, 'checkout', '-q', 'main');
+git($primary, 'worktree', 'add', '-q', $wt_stale, 'agent/stale');
+write_file("$wt_stale/stale.txt", "stale work more\n");
+git($wt_stale, 'add', '.');
+git($wt_stale, 'commit', '-q', '-m', 'stale: two');
+make_path("$wt_stale/.shots");
+write_file("$wt_stale/.shots/LANDED.json", JSON::PP->new->encode({
+	version => '0.1.9', sha => $stale_head, landed_sha => $landed_sha,
+	trunk => 'main', landed_at => time(),
+}) . "\n");
+($rc, $out) = gc($primary);
+like($out, qr/wip\s+\Q$wt_stale\E \[agent\/stale\] \(not merged/, 'a stamp for an older head does not hide a newer commit');
+ok(-d $wt_stale, 'the worktree with a stale stamp survives');
+# A freshly stamped landing is younger than the idle buffer even when the
+# directory and its commit look old.
+utime(time - 3 * 86400, time - 3 * 86400, $wt_marked);
+($rc, $out) = gc($primary, '--older-than', '1');
+like($out, qr/idle\s+\Q$wt_marked\E \[agent\/marked\] \(younger than 1 h/, 'the landed stamp is the newest fact about age');
+ok(-d $wt_marked, 'a just-landed worktree survives an idle buffer');
+# Drop it before the remote sweep so it cannot be confused for a warden tree.
+unlink "$wt_marked/.shots/LANDED.json";
 
 # --- backup branches on origin -------------------------------------------
 # The lander pushes a branch to origin before it waits for the gate. After the

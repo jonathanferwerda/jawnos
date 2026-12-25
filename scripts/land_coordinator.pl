@@ -980,6 +980,16 @@ sub mark_landed {
 		message => "landed v$version - $subject",
 	};
 	LandQueue::write_ticket($dir, $t);
+	# Stamp the worktree while the ticket still names it: the sweep trusts the
+	# stamp as proof the task is finished. The branch commit is the ticket's
+	# sha (the rebased tip on the trunk is a different hash), so the stamp
+	# names both: the sweep matches the branch head and checks the landed tip.
+	if (defined $t->{'worktree'} && length $t->{'worktree'}) {
+		LandQueue::write_landed_marker($t->{'worktree'},
+			version => $version, subject => $subject,
+			sha => $t->{'sha'}, landed_sha => $tip,
+			trunk => $opt{'trunk'}, landed_at => $finished);
+	}
 	LandQueue::event($dir, {
 		event => 'landed', id => $t->{'id'}, branch => $t->{'branch'},
 		version => $version, wait_s => $wait,

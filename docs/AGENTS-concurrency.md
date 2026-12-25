@@ -716,7 +716,12 @@ being listed here: an overlap on only prose is reported as `shares doc path` and
   shared, so the reflog subject's branch decides whose stash it is), an open
   `.shots/AGENT-CHECKPOINT.md`, or a process standing in the worktree. A warden worktree left mid-rebase
   by a conflict is reclaimed once its commit is on the trunk: the unmerged conflict entries are
-  residue, not work. That is what makes it safe to
+  residue, not work. The land coordinator **stamps a landed worktree**: when a ticket's work reaches
+  the trunk it writes `.shots/LANDED.json` (gitignored, so the tree stays clean) naming the version,
+  the branch head it landed, the landed tip on the trunk, the trunk and the moment. The sweep reads
+  that stamp as proof the task is finished, even when the rebased commit's subject no longer matches,
+  and counts the landing moment as the newest fact about the worktree's age. A stamp for an older
+  branch head does not hide a newer commit: the branch is ahead of what landed and stays `wip`. That is what makes it safe to
   run while someone is mid-task. It also deletes `origin/agent/*` backup branches whose work is on the
   trunk (`--remote-only` for just that), which is what keeps GitHub's branch list clean. A worktree
   whose directory is gone is reclaimed with `git worktree prune` (the sweep does that too).

@@ -257,6 +257,49 @@ sub queue_dir {
 # format). A landed ticket releases the claim of its local worktree, so the
 # board does not show a finished task as still working until the TTL; a remote
 # ticket carries no worktree path and is left to the worker's own release.
+# A landed ticket's worktree is stamped under .shots/ (gitignored, so the tree
+# stays clean for the sweep) with the version it landed as and the moment. The
+# sweep reads it as proof the task is finished, instead of guessing from a
+# rebased commit's subject, and it ages a worktree from the landing rather than
+# from a directory mtime the agent may have moved earlier.
+sub landed_marker_path {
+	my ($worktree) = @_;
+	return unless defined $worktree && length $worktree;
+	return "$worktree/.shots/LANDED.json";
+}
+
+sub write_landed_marker {
+	my ($worktree, %a) = @_;
+	my $path = landed_marker_path($worktree);
+	return unless defined $path && -d $worktree;
+	my $dir = dirname($path);
+	make_path($dir) unless -d $dir;
+	my $at = int($a{'landed_at'} // time);
+	my %m = (
+		version    => $a{'version'},
+		subject    => $a{'subject'},
+		sha        => $a{'sha'},
+		landed_sha => $a{'landed_sha'},
+		trunk      => $a{'trunk'},
+		landed_at  => $at,
+	);
+	open(my $fh, '>', $path) or return;
+	print $fh json()->encode(\%m), "\n";
+	close $fh or return;
+	return $at;
+}
+
+sub read_landed_marker {
+	my ($worktree) = @_;
+	my $path = landed_marker_path($worktree);
+	return unless defined $path && -f $path;
+	open(my $fh, '<', $path) or return;
+	local $/;
+	my $j = eval { json()->decode(<$fh> // '') };
+	close $fh;
+	return ref $j eq 'HASH' ? $j : undef;
+}
+
 sub release_worktree_claim {
 	my ($common, $worktree) = @_;
 	return () unless defined $common && length $common

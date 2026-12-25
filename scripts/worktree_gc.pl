@@ -163,6 +163,40 @@ sub warden_conflict_residue {
 	return 1;
 }
 
+# The land coordinator writes .shots/LANDED.json in a worktree when its ticket
+# lands (gitignored, so the tree stays clean). It names the version, sha and
+# moment the work reached the trunk: proof the task is finished that does not
+# depend on a rebased commit's subject still matching, and the age of the
+# landing rather than a directory mtime the agent may have moved earlier.
+sub landed_marker {
+	my ($path) = @_;
+	my $file = "$path/.shots/LANDED.json";
+	return unless -f $file;
+	open(my $fh, '<', $file) or return;
+	local $/;
+	my $j = eval { JSON::PP->new->decode(<$fh> // '') };
+	close $fh;
+	return ref $j eq 'HASH' ? $j : undef;
+}
+
+# A landed marker is proof only for the commit it names: a worktree the agent
+# kept working in and landed again still carries the old stamp, and its branch
+# is ahead of the landing, so it stays WIP until the new ticket lands. The
+# ticket's branch tip (`sha`) is what was rebased into `landed_sha` on the
+# trunk; the rebase gives the trunk commit a new hash, so the trunk side is
+# what must be an ancestor of the trunk ref.
+sub marker_landed {
+	my ($marker, $head) = @_;
+	my $sha = $marker->{'sha'} // '';
+	return 0 unless length $sha && defined $head && $sha eq $head;
+	my $landed = $marker->{'landed_sha'} // '';
+	return 0 unless length $landed;
+	my $trunk = $marker->{'trunk'} // '';
+	my $ref = length $trunk ? "origin/$trunk" : $trunk_ref;
+	my ($rc) = git('merge-base', '--is-ancestor', $landed, $ref);
+	return $rc == 0 ? 1 : 0;
+}
+
 # A landed branch's commit is often not an ancestor of the trunk: the gate
 # rebases and re-versions it, and a metadata-only rewrite changes every hash
 # while keeping the patch. The subject survives all of them, and that is what
@@ -213,12 +247,17 @@ for my $w ($opt{'remote-only'} ? () : @records) {
 	# WIP is decided before age: a worktree with any unfinished work is never a
 	# candidate, however long it has sat there. A detached head is judged by its
 	# commit, not skipped - an unmerged commit is work like any other.
+	# The land coordinator stamps .shots/LANDED.json when a ticket lands; that is
+	# the strongest proof, and it survives a subject rewrite or a rebased branch
+	# whose commit hash is no longer the one it landed.
+	my $marker = landed_marker($path);
 	my $wip = '';
 	if (!length $head) {
 		$wip = 'no commit to compare';
 	}
 	else {
-		my $landed = remote_landed($head, length $branch ? $branch : $head);
+		my $landed = ($marker && marker_landed($marker, $head)) ? 1 : 0;
+		$landed = remote_landed($head, length $branch ? $branch : $head) unless $landed;
 		$wip = length $branch ? "not merged into $trunk_ref"
 			: "detached at a commit not on $trunk_ref" unless $landed;
 	}
@@ -279,6 +318,13 @@ for my $w ($opt{'remote-only'} ? () : @records) {
 		if ($crc == 0 && (defined $ct) && $ct =~ /^\s*(\d+)/) {
 			my $commit_age = (time - $1) / 3600;
 			$age_h = $commit_age if !defined $age_h || $commit_age < $age_h;
+		}
+		# The landed stamp's own moment is the newest fact about the worktree:
+		# a landing a minute ago must not be swept because its commit is old.
+		my $lt = $marker ? $marker->{'landed_at'} : undef;
+		if (defined $lt && $lt =~ /^\d+$/) {
+			my $landed_age = (time - $lt) / 3600;
+			$age_h = $landed_age if !defined $age_h || $landed_age < $age_h;
 		}
 		if (!defined $age_h || $age_h < $opt{'older-than'}) {
 			say_line("idle    $path [$name] (younger than $opt{'older-than'} h)");

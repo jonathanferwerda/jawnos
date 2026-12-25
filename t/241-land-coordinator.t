@@ -394,6 +394,20 @@ subtest 'two branches land in one wave, with one suite and one restart' => sub {
 		'a landed wave releases the claims of its worktrees');
 	like($out, qr/released claim 0000000[12]/, 'and says it released them');
 
+	# Each landed ticket stamps its worktree under .shots/ so worktree_gc can
+	# collect it without guessing from a rebased commit's subject.
+	for my $row ([ $f->{'wt1'}, $t1, '0.1.2' ], [ $f->{'wt2'}, $t2, '0.1.3' ]) {
+		my ($wt, $ticket, $ver) = @$row;
+		my $file = "$wt/.shots/LANDED.json";
+		ok(-f $file, "a landed ticket stamps its worktree ($ver)");
+		my $stamp = eval { JSON::PP->new->decode(read_file($file)) } || {};
+		is($stamp->{'version'}, $ver, "the stamp carries the landed version ($ver)");
+		is($stamp->{'sha'}, $ticket->{'sha'}, "and the branch head it landed ($ver)");
+		like($stamp->{'landed_sha'} // '', qr/^[0-9a-f]{7,}$/, "and the landed tip on the trunk ($ver)");
+		is($stamp->{'trunk'}, 'main', "and the trunk it went to ($ver)");
+		like($stamp->{'landed_at'} // '', qr/^\d+$/, "and when it landed ($ver)");
+	}
+
 	my (undef, $one) = git($f->{'primary'}, 'show', 'origin/main:one.txt');
 	my (undef, $two) = git($f->{'primary'}, 'show', 'origin/main:two.txt');
 	is($one, 'one', 'the first branch is on the trunk');

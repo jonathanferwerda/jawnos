@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-25
 
+- v0.1.7273 - land coordinator: stamp a landed worktree under .shots/ so worktree_gc can collect it
 - v0.1.7272 - engine: jawn-web A5 next five slices 4 (service worker lifecycle, CSP Reporting API, profile/CHIPS, IDB transactions, download controls)
 - v0.1.7271 - engine: jawn-web A3 five more slices (bg url, text spacing/shadow/bold, z-index, align-content, drag selection)
 - v0.1.7270 - engine: jawn-web A4.8.5 jQuery measurements and jawnjs house-JS compatibility report
