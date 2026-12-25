@@ -46,7 +46,9 @@ working with no proxy in the path.
 The visible product, using today's run API.
 
 - `[x]` `ide.mode` setting (`files` | `agent` | `claims` | `land`) and a mode switch in the IDE
-  navbar (Files | Agent | Claims | Land).
+  navbar (Files | Agent | Claims | Land). The remote machine picker rides that navbar beside the
+  switch, so every pill shows it, and the Agent rail's New conversation button is the theme icon
+  set add icon.
 - `[x]` Land mode shows the developer landing queue in the IDE (`#ide_land`, `public/js/manager/ide_land.js`),
   moved out of Configure -> Plat -> QA; the card (Live, Last finished, History with From/To and a
   1,000-ticket splice) is the same summary route, scoped to the IDE window. Land is accepted by
@@ -109,8 +111,9 @@ The visible product, using today's run API.
   proxied. A remote heal also writes a local registry row so the row survives
   a reload; a conversation created on the host by another client is not merged
   yet.
-- `[x]` The rail's machine picker lists This machine and the peers; the choice
-  rides the next task and is remembered with the thread.
+- `[x]` The toolbar's machine picker (on every pill: Files, Agent, Claims and
+  Land) lists This machine and the peers; the choice rides the next task and is
+  remembered with the thread.
 - `[x]` A remote host does not require a model on the local device; the host
   enforces its own.
 - `[x]` v1 live updates are polling.
@@ -159,7 +162,7 @@ Host default and continuity:
 - `[x]` `agent_host_default()` reads `qa_nightly_device`; local when it is
   empty, `none`, or this machine, otherwise that peer.
 - `[x]` `agent_host_rows()` marks the default; `/manager/agents/list` returns
-  `default_host`, and the rail's picker preselects it for a new conversation.
+  `default_host`, and the toolbar's machine picker preselects it for a new conversation.
 - `[x]` The host's `/manager/agent/host/agents` returns shaped rows with state
   and host; the local list merges the default host's conversations, deduped.
 - `[x]` Thread/run/cancel/approve/reject/forget carry `host` from the panel on

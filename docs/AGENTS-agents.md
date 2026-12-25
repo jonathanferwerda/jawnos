@@ -151,8 +151,10 @@ working tree vs HEAD; the pre-push hook still runs the full suite.
   names the allowed verbs; the same verb twice ends the run with `stop_reason: refused twice: <verb>`
   instead of looping. The IDE's **Agent** mode
   (`templates/apps/ide_agent.html.ep`, `public/js/manager/ide_agent.js`) is the
-  whole-window surface for the same run: a conversation rail and inline chat,
-  with a machine picker; its **Defaults** panel (navbar, beside Detach; an overlay under the button, model
+  whole-window surface for the same run: a conversation rail and inline chat;
+  the machine picker rides the IDE toolbar beside the Files/Agent/Claims/Land
+  switch, so every pill shows it (and the rail's New conversation button is the
+  theme icon set add icon); its **Defaults** panel (navbar, beside Detach; an overlay under the button, model
   grouped by provider) sets model/thinking/level/access/auto-approve for new conversations (a conversation's own choices win). If the host does not answer when a task is sent, the
   panel retries the same heal three times over about ten seconds (2s/3s/5s)
   with a step line each time, then gives up, shows the peer's message, and

@@ -244,7 +244,7 @@ like($open, qr/agent_registry_note\('coding', \$conversation, \[\]\)/, 'it gives
 like($open, qr/if \(\$existing\)/, 'a thread that already has a row is left alone');
 like($agent_js, qr/function ideAgentRegister\b/, 'the rail registers a new conversation');
 like($agent_js, qr{/manager/agents/open}, 'through the open route');
-like($agent_js, qr/ideAgentRegister\(name, host\)/, '+ New registers the thread it starts');
+like($agent_js, qr/ideAgentRegister\(name, host\)/, 'the New conversation button registers the thread it starts');
 like($agent_js, qr/on\('input\.ide_agent', '\.coding_chat_input'/, 'and the first prompt typed into an unlisted thread registers it');
 like($agent_js, qr/ideAgentT\('Untitled conversation'\)/, 'a thread with no title yet reads as Untitled conversation');
 like($help, qr/appears in the rail as soon as it is started/, 'the topic says a new thread is listed as soon as it is started');
@@ -343,7 +343,8 @@ like($panels, qr/r\.error && !r\.state/, 'and a peer error is not read as a dead
 # ---- the help topic keeps up with the controls -----------------------------
 like($help, qr/'Model', 'Access', 'Auto approve', 'Think', 'Level', 'Trash'/, 'the IDE topic names the new controls');
 like($help, qr/'Folder'/, 'and the working folder');
-like($help, qr/Trash beside \+ New/, 'the trash is described in the on-screen words');
+like($help, qr/Trash beside the add button/, 'the trash is described in the on-screen words');
+like($help, qr/the add button \(New conversation\)/, 'the help names the add-icon New conversation button');
 like($help, qr/'Select all', 'Archive', 'Restore', 'Delete', 'Clear'/, 'the IDE topics name the bulk bar controls');
 like($help, qr/Select all to tick every conversation shown/, 'and explain that Select all covers the shown rows');
 like($help, qr/'Steer the running agent'/, 'the IDE topic names the steer control');

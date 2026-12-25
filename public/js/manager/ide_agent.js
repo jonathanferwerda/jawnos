@@ -856,8 +856,23 @@ function ideAgentRow(agent) {
 // runs the nightly coding), and a value already chosen by hand is kept even if
 // it is not in the roster right now, so a sleeping peer does not silently move
 // the work. The default row carries a small mark so the choice is visible.
+function ideHostChosenSaved() {
+	try { return localStorage.getItem('ide_host_chosen') || ''; } catch (e) { return ''; }
+}
+
+// The machine picker rides the IDE toolbar, so it exists on every pill (Files,
+// Agent, Claims and Land) and needs the roster in modes that do not boot the
+// agent rail. The agent rail also refreshes the list on its own timer.
+function ideHostPickBoot(win) {
+	var w = win && $(win).length ? $(win) : $('#ide');
+	if (!w.find('.ide_agent_host_pick').length) { return; }
+	$.get('/manager/agents/list', function (r) {
+		ideAgentHostsShow(r && r.hosts, r && r.default_host);
+	});
+}
+
 function ideAgentHostsShow(hosts, defaultHost) {
-	var pick = $('#ide_agent .ide_agent_host_pick');
+	var pick = $('#ide .ide_agent_host_pick');
 	if (!pick.length || !hosts || !hosts.length) { return; }
 	var want;
 	if (ide_agent_selected && ide_agent_selected.host) {
@@ -866,6 +881,11 @@ function ideAgentHostsShow(hosts, defaultHost) {
 	}
 	else if (pick.data('ide_agent_host_chosen') && pick.val()) {
 		want = pick.val();
+	}
+	else if (ideHostChosenSaved()) {
+		// a hand-picked host survives the mode switch's server redraw so the
+		// toolbar keeps the same machine on every pill
+		want = ideHostChosenSaved();
 	}
 	else {
 		// a new conversation starts on the nightly coding box when there is one
@@ -1086,13 +1106,13 @@ function ideAgentSelect(name, host, title) {
 	if (typeof codingChatStatsReset === 'function') { codingChatStatsReset(panel); }
 	$('#ide_agent .ide_agent_empty').hide();
 	panel.css('display', 'flex');
-	var pick = $('#ide_agent .ide_agent_host_pick');
+	var pick = $('#ide .ide_agent_host_pick');
 	if (pick.length) {
 		var has = pick.find('option').filter(function () { return $(this).val() === host; }).length;
 		if (!has) { pick.append($('<option></option>').val(host).text(host)); }
 		pick.val(host);
 	}
-	$('#ide_agent .ide_agent_host_indicator').attr('data-host', host);
+	$('#ide .ide_agent_host_indicator').attr('data-host', host);
 
 	var row = $('#ide_agent .ide_agent_row').filter(function () {
 		return ($(this).attr('data-name') || '') === name;
@@ -1155,11 +1175,11 @@ function ideAgentSelect(name, host, title) {
 }
 
 function ideAgentNew() {
-	var host = $('#ide_agent .ide_agent_host_pick').val() || 'local';
+	var host = $('#ide .ide_agent_host_pick').val() || 'local';
 	var name = 'ide_agent_' + Date.now();
 	ideAgentSelect(name, host, ideAgentT('New conversation'));
 	// The thread route answers a brand-new name with the house defaults and a
-	// local host; persist the host chosen beside + New so the two agree.
+	// local host; persist the host chosen beside New so the two agree.
 	ideAgentConfigSave({ host: host });
 	// Give the thread its row now, so it is in the rail before the first task.
 	ideAgentRegister(name, host);
@@ -2243,19 +2263,6 @@ function ideAgentBoot() {
 			e.stopPropagation();
 			ideAgentForget();
 		});
-		root.on('change.ide_agent', '.ide_agent_host_pick', function () {
-			var host = $(this).val() || 'local';
-			$(this).data('ide_agent_host_chosen', 1);
-			var panel = ideAgentPanel();
-			if (panel.length) { panel.data('coding_host', host); }
-			if (ide_agent_selected && ide_agent_selected.name) {
-				ideAgentRemember({ name: ide_agent_selected.name, host: host });
-			}
-			$('#ide_agent .ide_agent_host_indicator').attr('data-host', host);
-			// The host this conversation runs on is a choice of its own, saved at
-			// once rather than only when the next task is sent.
-			ideAgentConfigSave({ host: host });
-		});
 		root.on('keydown.ide_agent', '.ide_agent_input', function (e) {
 			if (e.key === 'Enter' && !e.shiftKey) {
 				e.preventDefault();
@@ -2329,8 +2336,28 @@ $(document).on('click', '.ide_mode_button', function (e) {
 	ideAgentModeSet($(this).attr('data-mode'));
 });
 
+// The machine picker lives on the IDE toolbar, so it is present on every pill
+// (Files, Agent, Claims and Land) and outside #ide_agent's direct handlers.
+$(document).on('change.ide_agent', '.ide_agent_host_pick', function () {
+	var host = $(this).val() || 'local';
+	$(this).data('ide_agent_host_chosen', 1);
+	try { localStorage.setItem('ide_host_chosen', host); } catch (e) {}
+	$('.ide_agent_host_pick').val(host).data('ide_agent_host_chosen', 1);
+	var panel = ideAgentPanel();
+	if (panel.length) { panel.data('coding_host', host); }
+	if (ide_agent_selected && ide_agent_selected.name) {
+		ideAgentRemember({ name: ide_agent_selected.name, host: host });
+	}
+	$('#ide .ide_agent_host_indicator').attr('data-host', host);
+	// The host this conversation runs on is a choice of its own, saved at once
+	// rather than only when the next task is sent; in the other pills there may
+	// be no conversation yet, and ideAgentConfigSave returns quietly then.
+	ideAgentConfigSave({ host: host });
+});
+
 // The chunk usually arrives before the IDE window, whose own script boots the
 // pane; this covers a window already on the page when the chunk loads.
 $(function () {
 	if ($('#ide_agent').length) { ideAgentBoot(); }
+	if ($('.ide_agent_host_pick').length) { ideHostPickBoot(); }
 });

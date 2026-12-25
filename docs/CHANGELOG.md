@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-25
 
+- v0.1.7301 - IDE: remote machine picker on every pill and add-icon New button
 - v0.1.7300 - oracle: charm facts for help bloat and flat palette (slice 3)
 - v0.1.7299 - engine: jawn-web A4.8.2 external jQuery 3.6.1 runs under jawnjs (five slices)
 - v0.1.7298 - compositor: five desktop-wayland/compositor slices

@@ -49,6 +49,23 @@
 	#ide_navbar .ide_mode_button + .ide_mode_button { border-left: 1px solid var(--line); }
 	#ide_navbar .ide_mode_button:hover { background: var(--panel); color: var(--ink); }
 	#ide_navbar .ide_mode_button.active { background: var(--panel); color: var(--ink); font-weight: 600; }
+	#ide_navbar .ide_agent_host_pick {
+		flex: 0 0 auto;
+		box-sizing: border-box;
+		height: 30px;
+		max-width: 150px;
+		padding: 0 6px;
+		border: 1px solid var(--line);
+		border-radius: 9px;
+		background: var(--panel);
+		color: var(--ink);
+		font-family: inherit;
+		font-size: 12px;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+	#ide_navbar .ide_agent_host_pick:hover { border-color: var(--ide-accent); }
 	#ide_navbar .ide_hold {
 		flex: 0 0 auto;
 		box-sizing: border-box;
@@ -365,6 +382,9 @@
 		<% if ($ide_mode eq 'agent') { %>
 			<button type="button" class="ide_agent_defaults_toggle hover" aria-expanded="false" aria-controls="ide_agent_defaults_row" hint="Defaults for new conversations"><%= &subs::ui('Defaults') %></button>
 		<% } %>
+		<select class="ide_agent_host_indicator ide_agent_host_pick" hint="The machine this agent runs on">
+			<option value="local">This machine</option>
+		</select>
 		<span class="ide_mode_switch" role="group" aria-label="Mode">
 			<button type="button" class="ide_mode_button<%= $ide_mode eq 'files' ? ' active' : '' %>" data-mode="files" hint="Files">Files</button>
 			<button type="button" class="ide_mode_button<%= $ide_mode eq 'agent' ? ' active' : '' %>" data-mode="agent" hint="Agent">Agent</button>
@@ -518,6 +538,7 @@
 		}
 		else if (typeof ideAgentBoot === 'function') { ideAgentBoot(ideWin); }
 	}
+	if (ideMode !== 'agent' && typeof ideHostPickBoot === 'function') { ideHostPickBoot(ideWin); }
 
 	<%# No pixel height here: #ide is height:100% of .window_contents, whose own
 	    height is definite (Part22's calc, and 100% in full screen), so the IDE
