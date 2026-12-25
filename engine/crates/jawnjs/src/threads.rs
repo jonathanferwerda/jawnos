@@ -630,6 +630,157 @@ fn sync_thread_api(rt: &mut Runtime, shared: &Arc<SharedInner>, allowed: bool) {
     });
     rt.set_prop(ns, "spawn", spawn);
     rt.set_prop(ns, "threads", Value::Bool(true));
+    install_worker_api(rt, shared);
+}
+
+struct WorkerState {
+    handler: Value,
+    control: Mutex<Option<Arc<ThreadControl>>>,
+    terminated: AtomicBool,
+}
+
+/// The thin first-party `Worker` shim over `jawnos.spawn` (A4.9.5). A worker
+/// handler is a function run off the page turn on the shared heap; `postMessage`
+/// queues it on the worker thread and `onmessage`/`onerror` fire on the page
+/// turn when the promise settles. Installed only while threads are admitted.
+fn install_worker_api(rt: &mut Runtime, shared: &Arc<SharedInner>) {
+    let weak = Arc::downgrade(shared);
+    let ctor = rt.native_closure("Worker", move |rt, args, _this, _new| {
+        let handler = args.first().cloned().unwrap_or(Value::Undefined);
+        if !rt.is_function(&handler) {
+            return Err(Signal::Throw(rt.error_value(
+                "TypeError",
+                "Worker expects a function (first-party shim over jawnos.spawn)",
+            )));
+        }
+        let worker = rt.alloc(ObjKind::Object);
+        let state = Arc::new(WorkerState {
+            handler,
+            control: Mutex::new(None),
+            terminated: AtomicBool::new(false),
+        });
+        let post_state = state.clone();
+        let post_weak = weak.clone();
+        let post_message = rt.native_closure("postMessage", move |rt, args, _this, _new| {
+            if post_state.terminated.load(Ordering::SeqCst) {
+                return Ok(Value::Undefined);
+            }
+            let message = args.first().cloned().unwrap_or(Value::Undefined);
+            let completion = rt.pending_promise();
+            let existing = post_state
+                .control
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .clone();
+            match existing {
+                Some(control) => {
+                    let mut queue = control.queue.lock().unwrap_or_else(|p| p.into_inner());
+                    if queue.closing {
+                        return Err(Signal::Throw(
+                            rt.error_value("Error", "worker is terminated"),
+                        ));
+                    }
+                    queue.tasks.push_back(ThreadTask {
+                        func: post_state.handler.clone(),
+                        args: vec![message],
+                        completion: Some(completion),
+                    });
+                    drop(queue);
+                    control.cv.notify_one();
+                }
+                None => {
+                    let inner = post_weak.upgrade().ok_or_else(|| {
+                        Signal::Throw(
+                            rt.error_value("Error", "shared runtime no longer available"),
+                        )
+                    })?;
+                    let shared = SharedRuntime { inner };
+                    let control = shared
+                        .start_worker(
+                            rt,
+                            post_state.handler.clone(),
+                            vec![message],
+                            Some(completion),
+                        )
+                        .map_err(|error| {
+                            Signal::Throw(rt.error_value("Error", &error.message))
+                        })?;
+                    *post_state.control.lock().unwrap_or_else(|p| p.into_inner()) =
+                        Some(control);
+                }
+            }
+            let promise = Value::Obj(completion);
+            let ok_worker = worker;
+            let on_ok = rt.native_closure("workerMessage", move |rt, args, _this, _new| {
+                let value = args.first().cloned().unwrap_or(Value::Undefined);
+                let event = rt.alloc(ObjKind::Object);
+                rt.set_prop(event, "data", value);
+                let target = rt.get_prop(ok_worker, "onmessage");
+                if rt.is_function(&target) {
+                    let _ = rt.call_value(
+                        target,
+                        Value::Obj(ok_worker),
+                        &[Value::Obj(event)],
+                        false,
+                    );
+                }
+                Ok(Value::Undefined)
+            });
+            let err_worker = worker;
+            let on_err = rt.native_closure("workerError", move |rt, args, _this, _new| {
+                let value = args.first().cloned().unwrap_or(Value::Undefined);
+                let message = match &value {
+                    Value::Obj(id) => match rt.get_prop(*id, "message") {
+                        Value::Str(text) => text.clone(),
+                        _ => "worker failed".to_string(),
+                    },
+                    Value::Str(text) => text.clone(),
+                    _ => "worker failed".to_string(),
+                };
+                let event = rt.alloc(ObjKind::Object);
+                rt.set_prop(event, "message", Value::Str(message));
+                rt.set_prop(event, "error", value);
+                let target = rt.get_prop(err_worker, "onerror");
+                if rt.is_function(&target) {
+                    let _ = rt.call_value(
+                        target,
+                        Value::Obj(err_worker),
+                        &[Value::Obj(event)],
+                        false,
+                    );
+                }
+                Ok(Value::Undefined)
+            });
+            rt.call_method(&promise, "then", &[on_ok, on_err])
+                .map_err(|error| Signal::Throw(rt.error_value("Error", &error.message)))?;
+            Ok(Value::Undefined)
+        });
+        rt.set_prop(worker, "postMessage", post_message);
+        let term_state = state.clone();
+        let terminate = rt.native_closure("terminate", move |_rt, _args, _this, _new| {
+            term_state.terminated.store(true, Ordering::SeqCst);
+            if let Some(control) = term_state
+                .control
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .take()
+            {
+                control.cancel.store(true, Ordering::SeqCst);
+                {
+                    let mut queue = control.queue.lock().unwrap_or_else(|p| p.into_inner());
+                    queue.closing = true;
+                }
+                control.cv.notify_all();
+            }
+            Ok(Value::Undefined)
+        });
+        rt.set_prop(worker, "terminate", terminate);
+        rt.set_prop(worker, "onmessage", Value::Null);
+        rt.set_prop(worker, "onerror", Value::Null);
+        Ok(Value::Obj(worker))
+    });
+    let global = rt.global_obj;
+    rt.set_prop(global, "Worker", ctor);
 }
 
 fn spawn_js_thread(

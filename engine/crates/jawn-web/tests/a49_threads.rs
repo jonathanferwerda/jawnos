@@ -61,7 +61,7 @@ fn untrusted_page_has_no_spawn_or_threads() {
     .unwrap();
     assert_eq!(
         runtime
-            .eval("typeof jawnos.spawn === 'undefined' && jawnos.threads === false")
+            .eval("typeof jawnos.spawn === 'undefined' && jawnos.threads === false && typeof Worker === 'undefined'")
             .unwrap(),
         JsValue::Bool(true)
     );
@@ -76,7 +76,7 @@ fn off_origin_first_party_page_has_no_spawn_or_threads() {
         .unwrap();
     assert_eq!(
         runtime
-            .eval("typeof jawnos.spawn === 'undefined' && jawnos.threads === false")
+            .eval("typeof jawnos.spawn === 'undefined' && jawnos.threads === false && typeof Worker === 'undefined'")
             .unwrap(),
         JsValue::Bool(true)
     );
@@ -88,10 +88,38 @@ fn a_runtime_without_admission_refuses_spawn() {
     runtime.set_thread_admission(false).unwrap();
     assert_eq!(
         runtime
-            .eval("typeof jawnos.spawn === 'undefined' && jawnos.threads === false")
+            .eval("typeof jawnos.spawn === 'undefined' && jawnos.threads === false && typeof Worker === 'undefined'")
             .unwrap(),
         JsValue::Bool(true)
     );
+}
+
+#[test]
+fn first_party_page_exposes_the_worker_shim() {
+    let mut page = Page::parse("<div id=\"root\">worker</div>");
+    let mut runtime = JawnJsRuntime::new().unwrap();
+    let policy = PagePolicy::first_party().allow_thread_origin("https://jawnos.test");
+    page.run_page("https://jawnos.test/manager", &mut runtime, &policy, 0)
+        .unwrap();
+    runtime
+        .eval(
+            "globalThis.workerGot = [];\n\
+             globalThis.bg = new Worker(function (n) { return n * 7; });\n\
+             bg.onmessage = function (e) { workerGot.push(e.data); };\n\
+             bg.postMessage(6);",
+        )
+        .unwrap();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        runtime.drain_jobs().unwrap();
+        if runtime.eval("workerGot.length").unwrap() == JsValue::Number(1.0) {
+            break;
+        }
+        assert!(Instant::now() < deadline, "worker onmessage did not fire");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(runtime.eval("workerGot[0]").unwrap(), JsValue::Number(42.0));
+    runtime.eval("bg.terminate();").unwrap();
 }
 
 #[test]

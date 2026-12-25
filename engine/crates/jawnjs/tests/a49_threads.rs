@@ -320,16 +320,43 @@ fn per_thread_budgets_and_thread_admission_are_isolated() {
     shared.set_threads_allowed(false);
     assert_eq!(
         shared
-            .eval("typeof jawnos.spawn === 'undefined' && jawnos.threads === false")
+            .eval("typeof jawnos.spawn === 'undefined' && jawnos.threads === false && typeof Worker === 'undefined'")
             .unwrap(),
         Value::Bool(true)
     );
     shared.set_threads_allowed(true);
     assert_eq!(
         shared
-            .eval("typeof jawnos.spawn === 'function' && jawnos.threads === true")
+            .eval("typeof jawnos.spawn === 'function' && jawnos.threads === true && typeof Worker === 'function'")
             .unwrap(),
         Value::Bool(true)
     );
+    shared.shutdown();
+}
+
+#[test]
+fn worker_shim_runs_messages_off_turn_and_terminates() {
+    let shared = SharedRuntime::new();
+    shared
+        .eval(
+            "globalThis.got = [];\n\
+             globalThis.w = new Worker(function (msg) { var s = 0; for (var i = 0; i < 200000; i++) { s += msg; } return s; });\n\
+             w.onmessage = function (e) { got.push(e.data); };\n\
+             w.postMessage(3);\n\
+             w.postMessage(5);",
+        )
+        .unwrap();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        shared.drain_jobs().unwrap();
+        if shared.eval("got.length").unwrap() == Value::Num(2.0) {
+            break;
+        }
+        assert!(Instant::now() < deadline, "worker onmessage did not fire");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(shared.eval("got[0]").unwrap(), Value::Num(600000.0));
+    assert_eq!(shared.eval("got[1]").unwrap(), Value::Num(1000000.0));
+    shared.eval("w.terminate();").unwrap();
     shared.shutdown();
 }

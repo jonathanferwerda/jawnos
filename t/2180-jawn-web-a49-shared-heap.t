@@ -65,6 +65,9 @@ for my $needle (
     'thread terminated',
     'catch_unwind',
     'Condvar',
+    'fn install_worker_api',
+    'Worker expects a function',
+    'worker is terminated',
 ) {
     like($threads, qr/\Q$needle\E/, "threads.rs provides $needle");
 }
@@ -88,6 +91,7 @@ for my $test (
     'a_panicking_thread_is_contained_and_reported',
     'gc_request_is_a_safepoint_and_idle_threads_park_and_join',
     'per_thread_budgets_and_thread_admission_are_isolated',
+    'worker_shim_runs_messages_off_turn_and_terminates',
 ) {
     like($jawnjs_tests, qr/fn \Q$test\E/, "jawnjs test $test exists");
 }
@@ -141,6 +145,7 @@ for my $test (
     'untrusted_page_has_no_spawn_or_threads',
     'off_origin_first_party_page_has_no_spawn_or_threads',
     'a_runtime_without_admission_refuses_spawn',
+    'first_party_page_exposes_the_worker_shim',
     'watchdog_budget_stops_a_runaway_worker_thread',
 ) {
     like($web_tests, qr/fn \Q$test\E/, "jawn-web test $test exists");
