@@ -128,11 +128,22 @@ if (!$t && (defined $opt{'id'} || defined $opt{'branch'})) {
 
 if ($t && $opt{'wait'}) {
 	my $deadline = time + $opt{'timeout'};
+	my $pulsed = 0;
 	while (LandQueue::live($t) && time < $deadline) {
 		sleep 2;
 		# One ticket file per poll, not a scan of the whole queue: waiters
 		# poll for up to --timeout seconds each, and the queue only grows.
 		$t = LandQueue::ticket_by_id($dir, $t->{'id'}) || $t;
+		# The agent waiting here is alive: keep its claim's landing lease
+		# alive at the slow landing cadence (30s), so a long wave does not
+		# expire the waiting agent while a crashed one still expires.
+		my $wt = $t->{'worktree'} // '';
+		if (length $wt && time - $pulsed >= 30) {
+			$pulsed = time;
+			LandQueue::claim_worktree_pulse($common, $wt, phase => 'landing',
+				tool => 'land_status', ticket => ($t->{'id'} // ''),
+				next => 'landing queue (waiting for the verdict)');
+		}
 	}
 	if (LandQueue::live($t)) {
 		print STDERR "land_status: ticket $t->{'id'} is still " . ($t->{'state'} // 'queued')

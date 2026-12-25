@@ -304,6 +304,39 @@ sub read_landed_marker {
 	return ref $j eq 'HASH' ? $j : undef;
 }
 
+# The claim lease's landing phase: a queued ticket's worktree claim moves to the
+# slow landing lease (default 3600s) and is pulsed whenever the wave touches
+# the ticket, so a landing blocked behind a long suite queue does not go stale
+# while the agent waits, yet a crash during the wait still expires. Loads the
+# pure ClaimPulse module beside this library (no house boot).
+sub claim_pulse_module {
+	return 1 if defined &subs::claim_pulse_touch;
+	my $mod = dirname(__FILE__) . '/../lib/JawnOS/Domain/ClaimPulse.pm';
+	return eval { require $mod; 1 } ? 1 : 0;
+}
+
+sub claim_worktree_pulse {
+	my ($common, $worktree, %a) = @_;
+	return 0 unless defined $common && length $common
+		&& defined $worktree && length $worktree;
+	return 0 unless claim_pulse_module();
+	my %q = (worktree => $worktree);
+	$q{'phase'} = $a{'phase'} if defined $a{'phase'} && length $a{'phase'};
+	$q{'ticket'} = $a{'ticket'} if defined $a{'ticket'} && length $a{'ticket'};
+	$q{'tool'} = $a{'tool'} if defined $a{'tool'} && length $a{'tool'};
+	$q{'next'} = $a{'next'} if defined $a{'next'} && length $a{'next'};
+	my $r = eval { subs::claim_pulse_touch($common, %q) };
+	return ref $r eq 'HASH' && $r->{'ok'} ? 1 : 0;
+}
+
+sub claim_sweep_stale {
+	my ($common, %a) = @_;
+	return () unless defined $common && length $common;
+	return () unless claim_pulse_module();
+	my @r = eval { subs::claim_pulse_sweep($common, %a) };
+	return @r;
+}
+
 sub release_worktree_claim {
 	my ($common, $worktree) = @_;
 	return () unless defined $common && length $common

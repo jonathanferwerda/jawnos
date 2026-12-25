@@ -16,6 +16,9 @@
 #   perl scripts/agent_claim.pl release --id 7
 #   perl scripts/agent_claim.pl release --worktree /path/to/.worktrees/task
 #   perl scripts/agent_claim.pl prune
+#   perl scripts/agent_claim.pl pulse [--id N | --worktree PATH | --agent ID]
+#                                    [--phase working|landing|blocked|review]
+#                                    [--tool NAME] [--lease SECONDS]
 #
 # Claims live in <git-common-dir>/agent-claims/: untracked, never committed,
 # and shared by the primary checkout and every linked worktree on this box (the
@@ -25,8 +28,13 @@
 # overlap before it writes - the land queue only knows work after it is
 # committed, and .shots/AGENT-CHECKPOINT.md stays inside one worktree.
 #
-# A claim is live while its updated time is inside the TTL (JAWNOS_CLAIM_TTL,
-# default 12h) and its worktree, when one is recorded, still exists. Re-running
+# A claim is live within the hard TTL (JAWNOS_CLAIM_TTL, default 12h), while
+# its worktree still exists, and - once it has a pulse - while its pulse is
+# inside its lease (phase working 600s, landing/blocked/review 3600s; see
+# Domain/ClaimPulse.pm). Every tool call an agent makes refreshes `pulse`;
+# a crashed agent stops pulsing and the claim goes stale at the lease, not the
+# 12h TTL. `claim` sets phase working and pulses; `pulse --phase landing` is
+# the slow lease a queued landing uses. Re-running
 # claim from the same worktree refreshes that worktree's claim and updates the
 # fields passed. A claim is refused when its paths overlap a live claim of
 # another agent on a path that is not one of the hot files named in
@@ -69,6 +77,20 @@ use Sys::Hostname qw(hostname);
 my $DIR_NAME    = 'agent-claims';
 my $LOCK_NAME   = '.lock';
 my $DEFAULT_TTL = 12 * 3600;
+
+# The pulse lease defaults live beside the claim board (Domain/ClaimPulse.pm) so
+# the script, the domain reader and the landing scripts agree. The script keeps
+# its own copy of the six-line rules so it stays standalone (no house boot) and
+# t/2119-claim-pulse.t pins the two in step.
+sub pulse_phase_ok {
+	my ($p) = @_;
+	return $p =~ /^(?:working|landing|blocked|review)$/ ? 1 : 0;
+}
+sub pulse_lease_default {
+	my ($p) = @_;
+	$p = defined $p && pulse_phase_ok($p) ? $p : 'working';
+	return ($p eq 'working') ? 600 : 3600;
+}
 
 my $JSON     = JSON::PP->new->utf8->canonical->pretty;
 my $JSON_ONE = JSON::PP->new->utf8->canonical;
@@ -121,6 +143,10 @@ my %opt = (
 	'to'    => undef,
 	'text'  => undef,
 	'priority' => undef,
+	'phase' => undef,
+	'tool'  => undef,
+	'lease' => undef,
+	'ticket' => undef,
 	'all'   => 0,
 	'json'  => 0,
 	'help'  => 0,
@@ -141,6 +167,10 @@ GetOptions(
 	'to=s'          => \$opt{'to'},
 	'text=s'        => \$opt{'text'},
 	'priority=s'    => \$opt{'priority'},
+	'phase=s'       => \$opt{'phase'},
+	'tool=s'        => \$opt{'tool'},
+	'lease=s'       => \$opt{'lease'},
+	'ticket=s'      => \$opt{'ticket'},
 	'all'           => \$opt{'all'},
 	'json'          => \$opt{'json'},
 	'help|h'        => \$opt{'help'},
@@ -157,7 +187,8 @@ elsif ($cmd eq 'prune')   { cmd_prune($root, $common) }
 elsif ($cmd eq 'warn')    { cmd_warn($root, $common) }
 elsif ($cmd eq 'message') { cmd_message($root, $common) }
 elsif ($cmd eq 'inbox')   { cmd_inbox($root, $common) }
-else { fail(2, "unknown command '$cmd' (want claim, list, check, warn, release, prune, message or inbox)") }
+elsif ($cmd eq 'pulse')   { cmd_pulse($root, $common) }
+else { fail(2, "unknown command '$cmd' (want claim, list, check, warn, release, prune, message, inbox or pulse)") }
 
 sub usage {
 	my ($code) = @_;
@@ -182,10 +213,18 @@ agent_claim.pl - the shared claim board for agents working this repo at once
                                     [--priority normal|high|emergency] [--agent ID]
                                     (--to may be omitted when priority emergency)
   perl scripts/agent_claim.pl inbox [--all] [--agent ID] [--json]
+  perl scripts/agent_claim.pl pulse [--id N | --worktree PATH | --agent ID]
+                                    [--phase working|landing|blocked|review]
+                                    [--tool NAME] [--lease SECONDS]
+                                    [--next TEXT] [--note TEXT] [--ttl SECONDS]
 
 Claims are stored in <git-common-dir>/agent-claims/, shared by every worktree.
-A claim is live for --ttl seconds (default 12h, or JAWNOS_CLAIM_TTL) and while
-its worktree exists. claim refreshes the claim of the worktree it runs in.
+A claim is live within --ttl seconds (default 12h, or JAWNOS_CLAIM_TTL), while
+its worktree exists, and while its pulse is inside its lease (phase working
+600s; landing, blocked and review 3600s; Domain/ClaimPulse.pm). Tools pulse
+the claim they are working for; a crashed agent stops pulsing and goes stale
+at the lease. `claim` sets phase working and pulses; `pulse --phase landing`
+marks a queued landing's slower lease. claim refreshes the claim of the worktree it runs in.
 --paths takes repo-relative files, directories or * globs; overlapping paths
 conflict unless they are only the hot files listed in
 docs/AGENTS-concurrency.md, or only doc/prose paths (docs/, *.md, AGENTS.md,
@@ -360,16 +399,43 @@ sub age_text {
 
 sub stale_reason {
 	my ($c, $ttl) = @_;
+	my $wt = $c->{'worktree'};
+	if (defined $wt && length $wt && !-d $wt) {
+		return 'worktree gone';
+	}
 	my $updated = $c->{'updated'} // $c->{'started'} // 0;
 	my $age = time - $updated;
 	if ($age >= $ttl) {
 		return 'age ' . age_text($age) . ' over ttl ' . age_text($ttl);
 	}
-	my $wt = $c->{'worktree'};
-	if (defined $wt && length $wt && !-d $wt) {
-		return 'worktree gone';
+	# A claim that has pulsed is a lease: it goes stale when the pulse stops,
+	# not only at the 12h hard TTL. A legacy claim (no pulse, no lease_ttl)
+	# keeps the old TTL-only rule so old board files read as they always did.
+	my $pulse = $c->{'pulse'};
+	if (defined $pulse && $pulse =~ /^\d+$/ || exists $c->{'lease_ttl'}) {
+		my $phase = claim_pulse_phase($c);
+		my $lease = claim_pulse_lease($c, $phase);
+		my $at = defined $pulse && $pulse =~ /^\d+$/ ? int($pulse) : int($updated);
+		my $pulse_age = time - $at;
+		if ($lease > 0 && $pulse_age >= $lease) {
+			return 'no pulse for ' . age_text($pulse_age) . ' over lease ' . age_text($lease)
+				. " (phase $phase)";
+		}
 	}
 	return '';
+}
+
+sub claim_pulse_phase {
+	my ($c) = @_;
+	my $p = ref $c eq 'HASH' ? ($c->{'phase'} // '') : '';
+	return pulse_phase_ok($p) ? $p : 'working';
+}
+
+sub claim_pulse_lease {
+	my ($c, $phase) = @_;
+	my $n = ref $c eq 'HASH' ? $c->{'lease_ttl'} : undef;
+	return int($n) if defined $n && $n =~ /^\d+$/ && $n > 0;
+	return pulse_lease_default($phase);
 }
 
 sub default_agent {
@@ -600,7 +666,24 @@ sub cmd_claim {
 		$c{'worktree'} = $root unless $by_id && $mine;
 		$c{'pid'}      = $$;
 		$c{'started'}  = $mine ? ($mine->{'started'} // time) : time;
-		$c{'updated'}  = time;
+		my $now = time;
+		# claim refreshes the lease: a claim without a pulse is a legacy claim,
+		# but a refresh is the owner speaking, so start its pulse and lease now.
+		my $phase = defined $opt{'phase'} && pulse_phase_ok($opt{'phase'})
+			? $opt{'phase'}
+			: ($mine ? claim_pulse_phase($mine) : 'working');
+		if (defined $opt{'phase'} && length $opt{'phase'} && !pulse_phase_ok($opt{'phase'})) {
+			fail(2, 'phase must be working, landing, blocked or review');
+		}
+		$c{'phase'} = $phase;
+		$c{'lease_ttl'} = (defined $opt{'lease'} && $opt{'lease'} =~ /^\d+$/ && $opt{'lease'} > 0)
+			? int($opt{'lease'}) : pulse_lease_default($phase);
+		$c{'pulse'} = $now;
+		$c{'pulse_count'} = (($c{'pulse_count'} // 0) + 1);
+		$c{'phase_since'} = $now if !$mine || claim_pulse_phase($mine) ne $phase || !defined $mine->{'phase_since'};
+		$c{'last_pulse_tool'} = $opt{'tool'} if defined $opt{'tool'} && length $opt{'tool'};
+		$c{'ticket'} = $opt{'ticket'} if defined $opt{'ticket'} && length $opt{'ticket'};
+		$c{'updated'}  = $now;
 
 		fail(2, 'claim needs a non-empty --goal') if !length($c{'goal'} // '');
 
@@ -654,6 +737,7 @@ sub cmd_claim {
 	print 'claimed ', $claim->{'id'}, '  ', $claim->{'task'}, '  ', $claim->{'agent'}, "\n";
 	print "  goal: $claim->{'goal'}\n" if length($claim->{'goal'} // '');
 	print "  next: $claim->{'next'}\n" if length($claim->{'next'} // '');
+	print '  phase: ', claim_pulse_phase($claim), ' (lease ', age_text(claim_pulse_lease($claim, claim_pulse_phase($claim))), ", pulse refreshes while the agent works)\n";
 	print "  shared: yes (co-edit opt-in)\n" if $claim->{'shared'};
 	print "  exclusive: yes (no overlap until released)\n" if $claim->{'exclusive'};
 	print '  paths: ', join(', ', @{ $claim->{'paths'} || [] }), "\n" if @{ $claim->{'paths'} || [] };
@@ -718,10 +802,19 @@ sub cmd_list {
 		($b->{'updated'} // 0) <=> ($a->{'updated'} // 0) || ($a->{'id'} // '') cmp ($b->{'id'} // '')
 	} read_claims($dir);
 	my (@active, @stale);
+	my $now = time;
 	for my $c (@claims) {
 		my $r = stale_reason($c, $ttl);
+		my $phase = claim_pulse_phase($c);
+		my $lease = claim_pulse_lease($c, $phase);
+		my $pulse = (defined $c->{'pulse'} && $c->{'pulse'} =~ /^\d+$/) ? int($c->{'pulse'}) : ($c->{'updated'} // $c->{'started'} // 0);
 		$c->{'stale_reason'} = $r;
-		$c->{'age'} = time - ($c->{'updated'} // 0);
+		$c->{'age'} = $now - ($c->{'updated'} // 0);
+		$c->{'phase'} = $phase;
+		$c->{'lease_ttl'} = $lease;
+		$c->{'pulse_age'} = $now - $pulse;
+		$c->{'lease_remaining'} = ($now - $pulse >= $lease ? 0 : int($lease - ($now - $pulse)));
+		$c->{'pulse_stale'} = (defined $c->{'stale_reason'} && $c->{'stale_reason'} =~ /^no pulse/) ? 1 : 0;
 		if ($r) { push @stale, $c } else { push @active, $c }
 	}
 	my @overlaps = compute_overlaps(\@active);
@@ -751,6 +844,9 @@ sub cmd_list {
 		print "    note: $c->{'note'}\n" if length($c->{'note'} // '');
 		print "    shared: yes (co-edit opt-in)\n" if $c->{'shared'};
 		print "    exclusive: yes (no overlap until released)\n" if $c->{'exclusive'};
+		print '    phase: ', $c->{'phase'}, ' (pulse ', age_text($c->{'pulse_age'} // 0),
+			' ago, lease ', age_text($c->{'lease_ttl'} // 0), ', ',
+			age_text($c->{'lease_remaining'} // 0), " left)\n";
 		print '    paths: ', join(', ', @{ $c->{'paths'} || [] }), "\n" if @{ $c->{'paths'} || [] };
 		if (defined $c->{'worktree'} && length $c->{'worktree'}) {
 			my $br = length($c->{'branch'} // '') ? " [$c->{'branch'}]" : '';
@@ -1057,6 +1153,82 @@ sub cmd_inbox {
 		my $tag = $prio eq 'emergency' ? '[emergency] ' : ($prio eq 'high' ? '[high] ' : '');
 		print $m->{'id'}, '  ', $tag, $age, ' ago  ', ($m->{'from'} // '?'), ' -> ', ($m->{'to'} // '?'), "\n";
 		print '  ', ($m->{'text'} // ''), "\n";
+	}
+}
+
+sub cmd_pulse {
+	my ($root, $common) = @_;
+	my $dir = claims_dir($common);
+	my $phase = defined $opt{'phase'} && length $opt{'phase'} ? $opt{'phase'} : undef;
+	if (defined $phase && !pulse_phase_ok($phase)) {
+		fail(2, 'phase must be working, landing, blocked or review');
+	}
+	if (defined $opt{'lease'} && $opt{'lease'} !~ /^\d+$/) {
+		fail(2, 'lease must be a number of seconds');
+	}
+	my $by_id = defined $opt{'id'} && length $opt{'id'};
+	my $by_wt = defined $opt{'worktree'} && length $opt{'worktree'};
+	my $agent = defined $opt{'agent'} && length $opt{'agent'} ? $opt{'agent'} : undef;
+	my $wt = $by_wt ? norm_path($opt{'worktree'}) : ($by_id ? '' : norm_path($root));
+	my $id = $by_id ? pad_id($opt{'id'}) : '';
+	my @touched;
+	with_lock($dir, sub {
+		my @claims = read_claims($dir);
+		my @sel;
+		if ($by_id) {
+			@sel = grep { ($_->{'id'} // '') eq $id } @claims;
+			fail(1, "no claim $id") unless @sel;
+		}
+		elsif ($by_wt) {
+			@sel = grep { norm_path($_->{'worktree'} // '') eq $wt } @claims;
+		}
+		elsif (length $wt) {
+			@sel = grep { norm_path($_->{'worktree'} // '') eq $wt } @claims;
+		}
+		if (defined $agent && length $agent) {
+			my @mine = grep { ($_->{'agent'} // '') eq $agent } @sel;
+			if (!$by_id && !$by_wt && @sel && !@mine && !$opt{'force'}) {
+				fail(1, 'this worktree is claimed by ' . ($sel[0]->{'agent'} // '?')
+					. ' (' . ($sel[0]->{'id'} // '?') . '); pass --force or --id');
+			}
+			@sel = @mine if @mine || ($by_id || $by_wt);
+		}
+		fail(1, 'no matching claim to pulse') unless @sel;
+		my $now = time;
+		for my $c (@sel) {
+			my $old_phase = claim_pulse_phase($c);
+			my $p = defined $phase ? $phase : $old_phase;
+			my $lease = (defined $opt{'lease'} && $opt{'lease'} > 0) ? int($opt{'lease'}) : pulse_lease_default($p);
+			$c->{'phase'} = $p;
+			$c->{'lease_ttl'} = $lease;
+			$c->{'pulse'} = $now;
+			$c->{'pulse_count'} = (($c->{'pulse_count'} // 0) + 1);
+			$c->{'last_pulse_tool'} = $opt{'tool'} if defined $opt{'tool'} && length $opt{'tool'};
+			if ($old_phase ne $p) {
+				$c->{'updated'} = $now;
+				$c->{'phase_since'} = $now;
+				$c->{'phase_changed'} = $now;
+			}
+			$c->{'phase_since'} = $now if !defined $c->{'phase_since'};
+			for my $field (qw(next note ticket)) {
+				next unless defined $opt{$field};
+				$c->{$field} = $opt{$field};
+				$c->{'updated'} = $now;
+			}
+			write_claim($dir, $c);
+			push @touched, $c;
+		}
+	});
+	if ($opt{'json'}) {
+		print $JSON_ONE->encode({
+			ok => JSON::PP::true,
+			claims => \@touched,
+		}), "\n";
+		return;
+	}
+	for my $c (@touched) {
+		print 'pulsed ', ($c->{'id'} // '?'), '  ', ($c->{'task'} // '?'), '  ', ($c->{'agent'} // '?'),
+			'  phase ', claim_pulse_phase($c), ' (lease ', age_text(claim_pulse_lease($c, claim_pulse_phase($c))), ")\n";
 	}
 }
 

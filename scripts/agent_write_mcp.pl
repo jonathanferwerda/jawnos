@@ -46,6 +46,11 @@ $PRIVACY_MODULE = $ENV{'JAWNOS_PRIVACY_MODULE'} if defined $ENV{'JAWNOS_PRIVACY_
 # required directly like PrivacyFilter so the server never boots the house.
 my $CLAIM_MESSAGE_MODULE = "$REPO/lib/JawnOS/Domain/ClaimMessages.pm";
 $CLAIM_MESSAGE_MODULE = $ENV{'JAWNOS_CLAIM_MESSAGE_MODULE'} if defined $ENV{'JAWNOS_CLAIM_MESSAGE_MODULE'} && length $ENV{'JAWNOS_CLAIM_MESSAGE_MODULE'};
+# The claim board's pulse/lease rules (pure core Perl, Domain/ClaimPulse.pm),
+# required directly like ClaimMessages so every MCP tool call can refresh the
+# thread's active claim without booting the house.
+my $CLAIM_PULSE_MODULE = "$REPO/lib/JawnOS/Domain/ClaimPulse.pm";
+$CLAIM_PULSE_MODULE = $ENV{'JAWNOS_CLAIM_PULSE_MODULE'} if defined $ENV{'JAWNOS_CLAIM_PULSE_MODULE'} && length $ENV{'JAWNOS_CLAIM_PULSE_MODULE'};
 # The public-http guard subs::url_public_http_ok, required directly (pure core
 # Perl, Domain/UrlPublic.pm) so jawnos_fetch can judge an address - and every
 # redirect - without booting the house. Fails closed when it cannot load.
@@ -4896,6 +4901,50 @@ my $CLAIM_SCAN_AT :shared = 0;
 my %CLAIM_DELIVERED :shared;      # "$agent|$msg-id" => 1
 my %CLAIM_AGENT_LOADED :shared;
 my $CLAIM_LOCK :shared;
+my %CLAIM_PULSED :shared;         # agent => last pulse epoch (throttled)
+
+# The pulse throttle: one board write per agent per window (default 20s; the
+# working lease is 600s). JAWNOS_CLAIM_PULSE_SECONDS overrides it for tests or
+# a tighter provider TTL; 0 pulses on every tool call.
+sub claim_pulse_throttle_seconds {
+	my $v = $ENV{'JAWNOS_CLAIM_PULSE_SECONDS'};
+	return 20 unless defined $v && $v =~ /^\d+$/;
+	return $v + 0;
+}
+
+# Pulse this thread's active claim. Every MCP tool call that carries a privacy
+# scope (the thread identity) refreshes the claim whose agent id is
+# claim_default_agent(scope), so a crashed or disconnected agent stops pulsing
+# and its claim goes stale at the lease instead of the 12h hard TTL. A call with
+# no scope or no claim is a silent no-op. The 20s throttle keeps a burst of
+# small tools to one file rewrite; the working lease is 600s, so a busy agent
+# stays well inside it. The phase is never changed here (claim and pulse tools
+# own that); a landing claim keeps its slow lease.
+sub claim_pulse_this_thread {
+	my ($args, $tool) = @_;
+	return unless defined $GIT_COMMON && length $GIT_COMMON;
+	my $scope = privacy_scope_arg($args);
+	return unless defined $scope && length $scope;
+	my $agent = claim_default_agent($scope);
+	return unless length $agent;
+	my $now = time();
+	my $throttle = claim_pulse_throttle_seconds();
+	{
+		lock($CLAIM_LOCK);
+		my $last = $CLAIM_PULSED{$agent} || 0;
+		return if $throttle > 0 && $last > 0 && $now - $last < $throttle;
+		$CLAIM_PULSED{$agent} = $now;
+	}
+	unless (defined &subs::claim_pulse_touch) {
+		my $ok = eval { require $CLAIM_PULSE_MODULE; 1 };
+		$ok ||= eval { require "$REPO/lib/JawnOS/Domain/ClaimPulse.pm"; 1 };
+		return unless $ok && defined &subs::claim_pulse_touch;
+	}
+	my $board = "$GIT_COMMON/agent-claims";
+	return unless -d $board;
+	eval { subs::claim_pulse_touch($GIT_COMMON, agent => $agent, tool => $tool) };
+	return;
+}
 
 sub claim_messages_dir {
 	return '' unless defined $GIT_COMMON && length $GIT_COMMON;
@@ -5591,6 +5640,7 @@ sub call_tool {
 	my ($name, $args, $opts) = @_;
 	my $survey_key = (ref $opts eq 'HASH' && defined $opts->{'survey_key'} && !ref $opts->{'survey_key'})
 		? "$opts->{'survey_key'}" : undef;
+	claim_pulse_this_thread($args, $name);
 	my $survey = mcp_survey_begin($name, $args, $survey_key);
 	if (ref $survey eq 'HASH' && defined $survey->{'refused'} && length $survey->{'refused'}) {
 		my $scope = privacy_scope_arg($args);

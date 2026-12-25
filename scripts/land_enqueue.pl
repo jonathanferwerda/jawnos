@@ -290,6 +290,11 @@ sub local_enqueue {
 	}
 
 	my $dir = LandQueue::queue_dir($common);
+	# The ticket moves this worktree's claim to the slow landing lease and pulses
+	# it, so a landing that waits behind a long wave does not go stale while the
+	# agent keeps watch; a crashed agent still expires at the landing lease.
+	LandQueue::claim_worktree_pulse($common, $root, phase => 'landing', tool => 'land_enqueue',
+		next => 'landing queue (waiting for the verdict)');
 	write_or_refresh($dir, {
 		branch => $branch, sha => $sha, base => $base,
 		worktree => $root, remote => 0,

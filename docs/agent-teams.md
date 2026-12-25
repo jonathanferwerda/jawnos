@@ -65,6 +65,21 @@
 - `t/2181-peasantry-pool.t`: 84 assertions — lease cap, register/list filters, conscript + leader join note, busy/team conflicts, return preserving character/model, silent take, leaderless team notice, heartbeat ceiling, reap idempotence, remove. `t/2123`, `t/2124`, `t/2125`, `t/2149`, `t/91` and `t/1197` stay green.
 - The remaining peasantry roadmap lives on the claim board (epic `00000276`, slices `00000278`–`00000282`), not a roadmap doc. The owner's layout is the peasantry at the centre of the Peasants pill image with teams around the perimeter; drag reassignments change the task immediately.
 
+## Claim lease on the team rail
+
+A claim is a lease (docs/AGENTS-concurrency.md; `lib/JawnOS/Domain/ClaimPulse.pm`): every
+MCP tool call carrying the thread's privacy scope and every Coding-agent turn refresh the claim's
+`pulse`, so a crashed or disconnected agent goes stale at its lease (600 s working, 3600 s landing)
+instead of the 12 h hard TTL. `agent_claim.pl pulse --phase landing` is the slow lease a queued
+landing uses; `land_enqueue.pl` moves the worktree's claim to it, the coordinator pulses queued and
+running tickets, and `land_status.pl --wait` pulses while it watches. The Coding agent pulses from
+`coding_run_job` (each turn and each long tool wait via `Manager::coding_execute`'s ping tick).
+
+The live claim-board relay frame (`intelligence_claim_watch_tick` → `agent_claims changed`) also
+carries `claim_leases`: id, agent, task, phase, pulse_age, lease_ttl and lease_remaining for every
+active claim, so a team or websocket surface can see a claim whose pulse stopped without a second
+board fetch; the slow landing lease is the same lease the team's worker lifecycle reaps on.
+
 ## Why
 
 The likely real workflow is not a pool of idle agents waiting for work. An agent is already doing a slice — it holds the context, the claim and the worktree — and then a person adds help: "you're part of the web team now", assigning a second agent to the same effort. The running first agent should learn that a helper arrived, assume team leadership, and hand off a disjoint piece without the person relaying every message.

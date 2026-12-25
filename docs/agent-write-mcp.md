@@ -193,6 +193,14 @@ Tools:
   also appended once to this agent's next jawnos tool result. Wraps
   `scripts/agent_claim.pl` and the output is privacy filtered.
 
+  Claim pulse: every jawnos tool call carrying the thread's privacy scope
+  refreshes the claim whose agent id is that scope's thread identity; the
+  working lease is 600 s, so a crashed or disconnected agent's claim goes stale
+  at the lease instead of holding paths for the 12 h hard TTL
+  (JAWNOS_CLAIM_PULSE_SECONDS sets the 20 s throttle; 0 pulses each call).
+  `agent_claim.pl pulse --phase landing` is the slow 3600 s lease a queued
+  landing uses; stale_reason says `no pulse for N over lease M`.
+
   High-priority and emergency delivery: after a tool result is built, the server
   appends at most one compact suffix (`[claim board] ...`, privacy filtered) for
   each unread high-priority note addressed to the calling agent id (the MCP

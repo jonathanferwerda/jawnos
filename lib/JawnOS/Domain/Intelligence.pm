@@ -598,10 +598,21 @@ my $_claim_view = sub {
 		my $gone = (length $worktree && !-d $worktree) ? 1 : 0;
 		my $old = ($ttl > 0 && $age >= $ttl) ? 1 : 0;
 		my $given = length($_claim_text->($c->{'stale_reason'})) ? 1 : 0;
-		my $is_stale = ($old || $gone || $given) ? 1 : 0;
+		my $phase = $_claim_text->($c->{'phase'});
+		$phase = 'working' unless length $phase && $phase =~ /^(?:working|landing|blocked|review)$/;
+		my $lease = (defined $c->{'lease_ttl'} && $c->{'lease_ttl'} =~ /^\d+$/ && $c->{'lease_ttl'} > 0)
+			? int($c->{'lease_ttl'}) : ($phase eq 'working' ? 600 : 3600);
+		my $pulse = (defined $c->{'pulse'} && $c->{'pulse'} =~ /^\d+$/) ? int($c->{'pulse'}) : $updated;
+		my $pulse_age = $now - $pulse;
+		$pulse_age = 0 if $pulse_age < 0;
+		my $lease_old = (exists $c->{'pulse'} || exists $c->{'lease_ttl'}) && $lease > 0 && $pulse_age >= $lease;
+		my $is_stale = ($old || $gone || $given || $lease_old) ? 1 : 0;
 		my $pct = $ttl > 0 ? ($age / $ttl) * 100 : 100;
 		$pct = 100 if $pct > 100;
 		$pct = 0 if $pct < 0;
+		my $lease_pct = $lease > 0 ? ($pulse_age / $lease) * 100 : 100;
+		$lease_pct = 100 if $lease_pct > 100;
+		$lease_pct = 0 if $lease_pct < 0;
 		my $row = {
 			id => $_claim_text->($c->{'id'}),
 			agent => $_claim_text->($c->{'agent'}),
@@ -619,8 +630,15 @@ my $_claim_view = sub {
 			ttl => $ttl,
 			percent => sprintf('%.1f', $pct),
 			remaining => ($age >= $ttl ? 0 : int($ttl - $age)),
+			phase => $phase,
+			pulse => $pulse,
+			pulse_age => int($pulse_age),
+			lease_ttl => $lease,
+			lease_percent => sprintf('%.1f', $lease_pct),
+			lease_remaining => ($pulse_age >= $lease ? 0 : int($lease - $pulse_age)),
+			ticket => $_claim_text->($c->{'ticket'}),
 			stale => $is_stale,
-			stale_kind => ($gone ? 'worktree_gone' : (($old || $given) ? 'ttl' : '')),
+			stale_kind => ($gone ? 'worktree_gone' : ($lease_old ? 'pulse' : (($old || $given) ? 'ttl' : ''))),
 		};
 		if ($is_stale) { push @stale, $row } else { push @active, $row }
 	}
@@ -768,7 +786,7 @@ my $_claim_view = sub {
 	my $strip = sub {
 		my ($row) = @_;
 		my %f = %{$row};
-		delete @f{qw(age percent remaining)};
+		delete @f{qw(age percent remaining lease_percent lease_remaining pulse_age)};
 		return \%f;
 	};
 	my $signature = md5_hex(JSON::PP->new->canonical->encode({
@@ -1924,8 +1942,26 @@ sub intelligence_claim_watch_tick {
 	my %is_target = map { ($_ => 1) } grep { defined && length } @{$targets};
 	delete $_claim_watch_sent{$_} for grep { !$is_target{$_} } keys %_claim_watch_sent;
 	my $send = ref $opts{'send'} eq 'CODE' ? $opts{'send'} : $_claim_peer_post;
+	# The claim board's pulse/lease summary rides the same live frame: each
+	# active claim's phase and remaining lease, so a listening agent or team
+	# surface can see a claim whose pulse stopped without a second board fetch.
+	my @leases;
+	for my $c ( @{ (ref $board->{'active'} eq 'ARRAY') ? $board->{'active'} : [] } ) {
+		next unless ref $c eq 'HASH';
+		push @leases, {
+			id => ($c->{'id'} // ''),
+			agent => ($c->{'agent'} // ''),
+			task => ($c->{'task'} // ''),
+			phase => ($c->{'phase'} // 'working'),
+			pulse_age => ($c->{'pulse_age'} // 0) + 0,
+			lease_ttl => ($c->{'lease_ttl'} // 0) + 0,
+			lease_remaining => ($c->{'lease_remaining'} // 0) + 0,
+		};
+	}
 	my $notify = ref $opts{'notify'} eq 'CODE' ? $opts{'notify'} : sub {
-		eval { &Websocket::send('server', { agent_claims => 'changed', signature => $_[0] }) };
+		my $frame = { agent_claims => 'changed', signature => $_[0] };
+		$frame->{'claim_leases'} = \@leases if @leases;
+		eval { &Websocket::send('server', $frame) };
 		return 1;
 	};
 	my $board_json = JSON::PP->new->utf8->canonical->encode($board);

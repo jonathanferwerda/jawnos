@@ -276,12 +276,24 @@ sub run_wave {
 
 	my $now = time;
 	for my $t (@$wave) {
+				if (($t->{'state'} // '') eq 'queued' && defined $t->{'worktree'} && length $t->{'worktree'}) {
+					# A queued ticket's claim keeps its slow landing lease while it waits
+					# in the queue, so a deep queue does not expire a watching agent.
+					LandQueue::claim_worktree_pulse($common, $t->{'worktree'}, phase => 'landing',
+						tool => 'land_coordinator', ticket => ($t->{'id'} // ''),
+						next => 'landing queue (queued)');
+				}
 		$t->{'state'}      = 'running';
 		$t->{'pid'}        = $$;
 		$t->{'started_at'} = $now;
 		$t->{'attempts'}   = ($t->{'attempts'} // 0) + 1;
 		$t->{'result'}     = { phase => 'integrating' };
 		LandQueue::write_ticket($dir, $t);
+		if (defined $t->{'worktree'} && length $t->{'worktree'}) {
+			LandQueue::claim_worktree_pulse($common, $t->{'worktree'}, phase => 'landing',
+				tool => 'land_coordinator', ticket => ($t->{'id'} // ''),
+				next => 'landing queue (integrating)');
+		}
 		LandQueue::event($dir, {
 			event => 'started', id => $t->{'id'}, branch => $t->{'branch'},
 			wave => [ map { $_->{'id'} } @$wave ],

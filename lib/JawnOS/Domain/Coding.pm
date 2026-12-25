@@ -5883,6 +5883,25 @@ sub coding_run_job {
 					? $subs::coding_repo_override : &subs::coding_repo());
 		} // '';
 		my $claim_cache = {};
+		# The claim lease: every turn and every long tool wait refreshes the
+		# pulse of the claim this thread holds, so a crashed or disconnected run
+		# stops pulsing and its claim goes stale at the lease instead of the 12h
+		# hard TTL. Throttled to 20s; a no-op when the thread holds no claim.
+		my $claim_pulse_at = 0;
+		my $claim_pulse = sub {
+			my ($what) = @_;
+			return 0 unless length $claim_common && length $claim_agent;
+			my $now = time();
+			return 0 if $claim_pulse_at > 0 && $now - $claim_pulse_at < 20;
+			$claim_pulse_at = $now;
+			my $ok = 0;
+			if (defined &subs::claim_pulse_touch) {
+				my $r = eval { &subs::claim_pulse_touch($claim_common, agent => $claim_agent,
+					tool => (defined $what && length $what ? $what : 'coding')) };
+				$ok = ref $r eq 'HASH' && $r->{'ok'} ? 1 : 0;
+			}
+			return $ok;
+		};
 		# The prior thread tells us whether this is a first ask or a follow-up. A
 		# follow-up already has the context, so the new hint is for a vague first
 		# ask; the carried window below decides if the prior hint stays.
@@ -5994,6 +6013,10 @@ sub coding_run_job {
 		my $ping_run = sub {
 			my ($why, $force) = @_;
 			$why = defined $why && !ref $why ? "$why" : '';
+			# The long tool wait calls this tick every loop; pulsing the claim
+			# here is what keeps a long test suite's lease alive without a model
+			# call (the model ping below stays disabled when its interval is 0).
+			$claim_pulse->(length $why ? "long:$why" : 'long');
 			return 0 if $ping_seconds <= 0;
 			return 0 unless length $keep_history || length $keep_system;
 			my $now = Time::HiRes::time();
@@ -6062,6 +6085,7 @@ sub coding_run_job {
 			# nobody left to report to; stop between steps rather than keep
 			# changing the tree for a house that is gone.
 			if ($master && !kill(0, $master)) { $error = 'the master that owns this worker is gone'; last; }
+			$claim_pulse->('turn');
 			if (&coding_run_cancel_requested($id)) { $final = 'Stopped at your request.'; last; }
 			my $fresh = &coding_run_state_load($id);
 			# A steer waits for the step to finish, then joins the conversation

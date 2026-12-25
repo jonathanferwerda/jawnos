@@ -137,10 +137,20 @@ worktree and paths the way `jawnos_write` names them:
   before touching a file; it exits 1 when a live claim overlaps a non-hot, non-prose path, and
   reports a hot or doc share without refusing.
 - **A claim goes stale** once its `updated` time is older than the TTL (`--ttl`, `JAWNOS_CLAIM_TTL`,
-  default 12h) or its worktree no longer exists (a landed worktree removed by the lander makes it
-  stale at once). Stale claims never block a claim or a `check`, are listed apart, and `prune`
-  removes them. `release` (no selector) removes this worktree's claim; by `--id` or `--task` another
-  agent's claim needs `--force`. Release when the task is done.
+  default 12h), its worktree no longer exists (a landed worktree removed by the lander makes it
+  stale at once), or its **pulse** stops for longer than its lease (`lib/JawnOS/Domain/ClaimPulse.pm`).
+  A claim is a lease: `claim` sets `phase: working` (600 s lease) and a `pulse`; every MCP tool call
+  carrying the thread's privacy scope and every Coding-agent turn (and long tool wait) refreshes that
+  pulse, so a crashed or disconnected agent goes stale at the lease instead of holding paths for 12h.
+  `perl scripts/agent_claim.pl pulse [--phase working|landing|blocked|review] [--lease SECONDS]`
+  refreshes a claim by worktree, id or agent (a same-phase pulse does not bump `updated`, so the board
+  signature and relay stay quiet); `landing` (3600 s) is the slow lease a queued landing uses —
+  `land_enqueue.pl` moves the worktree's claim to it, the coordinator pulses queued/running tickets, and
+  `land_status.pl --wait` pulses while it watches. Stale claims never block a claim or a `check`, are
+  listed apart (`stale_reason` says no pulse for N over lease M, `pulse_stale: 1`), and `prune`
+  removes them (a 20 s throttle is `JAWNOS_CLAIM_PULSE_SECONDS`). The live claim-board relay frame also
+  carries `claim_leases` (id, agent, task, phase, pulse_age, lease_ttl, lease_remaining) so a team or
+  websocket listener can see a claim whose pulse stopped without a second board fetch.
 - **Landing releases or removes it.** The land coordinator releases a landed ticket's claim through
   `LandQueue::release_worktree_claim` (a same-box ticket carries its worktree path; a remote ticket
   carries none and the worker releases its own); a ticket with `nothing` left to land (already on
