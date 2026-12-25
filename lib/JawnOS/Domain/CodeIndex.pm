@@ -394,6 +394,121 @@ sub code_index_chunk_file {
 	return \@out;
 }
 
+# --- claim-board jobs --------------------------------------------------------
+# The shared job board (<git-common-dir>/agent-claims/jobs/*.json) is part of
+# the corpus: an agent about to post work can ask the semantic index by meaning
+# and find an existing job instead of duplicating it. One chunk per job, kind
+# 'job', path 'job:<id>'. That path is not a repo file, so code_index_context
+# (which reads the matched range from the repo) skips it and no file tool opens
+# it; the chunk's id and name stay searchable.
+
+sub _code_index_jobs_dir {
+	my ($repo) = @_;
+	return '' unless defined $repo && length $repo;
+	return '' unless -e "$repo/.git";
+	my $common = '';
+	if (open(my $fh, '-|', 'git', '-C', $repo, 'rev-parse', '--path-format=absolute', '--git-common-dir')) {
+		local $/;
+		$common = <$fh> // '';
+		close $fh;
+	}
+	$common =~ s/\s+$//;
+	$common = "$repo/$common" if length $common && $common !~ m{^/};
+	# A fixture or a bare .git directory that git will not answer for still has
+	# its board at <repo>/.git/agent-claims/jobs.
+	my @cands = grep { defined $_ && length $_ && -d "$_/agent-claims/jobs" }
+		((length $common ? $common : ()), "$repo/.git");
+	return '' unless @cands;
+	return "$cands[0]/agent-claims/jobs";
+}
+
+# A digest of the job files by name, size and mtime; a post, take, status or
+# vote rewrites a file, so the build can tell whether the job chunks changed.
+sub _code_index_jobs_sig {
+	my ($repo) = @_;
+	my $dir = &_code_index_jobs_dir($repo);
+	return 'none' unless length $dir;
+	opendir(my $dh, $dir) or return 'none';
+	my @names = sort grep { /^\d+\.json$/ } readdir($dh);
+	closedir $dh;
+	return 'none' unless @names;
+	my @parts;
+	for my $name (@names) {
+		my @st = stat("$dir/$name");
+		push @parts, $name . ':' . ($st[7] // 0) . ':' . ($st[9] // 0);
+	}
+	return join('|', @parts);
+}
+
+# One chunk per claim-board job: the header names the virtual path, the kind and
+# the job id with its title; the words line carries the id, title, labels,
+# paths, task and body so an exact id, a label or a plain-words description all
+# find it. Capped at the embedder window like a symbol chunk.
+sub code_index_job_chunks {
+	my ($repo) = @_;
+	require JSON::PP;
+	my $dir = &_code_index_jobs_dir($repo);
+	return [] unless length $dir;
+	opendir(my $dh, $dir) or return [];
+	my @names = sort grep { /^\d+\.json$/ } readdir($dh);
+	closedir $dh;
+	my $json = JSON::PP->new->utf8;
+	my %seen_id;
+	my @out;
+	for my $name (@names) {
+		open(my $fh, '<:raw', "$dir/$name") or next;
+		local $/;
+		my $raw = <$fh>;
+		close $fh;
+		my $j = eval { $json->decode($raw // '') };
+		next unless ref $j eq 'HASH';
+		my $id = defined $j->{'id'} && length $j->{'id'} ? "$j->{'id'}" : do { (my $n = $name) =~ s/\.json$//; $n };
+		next unless length $id && !$seen_id{$id}++;
+		my $title = defined $j->{'title'} ? "$j->{'title'}" : '';
+		$title =~ s/\s+/ /g;
+		$title =~ s/^\s+|\s+$//g;
+		$title = substr($title, 0, 160);
+		my $status = defined $j->{'status'} && length $j->{'status'} ? lc "$j->{'status'}" : 'open';
+		my @labels = map { "$_" } grep { defined && !ref && length "$_" } @{ (ref $j->{'labels'} eq 'ARRAY') ? $j->{'labels'} : [] };
+		my @paths = map { "$_" } grep { defined && !ref && length "$_" } @{ (ref $j->{'paths'} eq 'ARRAY') ? $j->{'paths'} : [] };
+		my @deps = map { "$_" } grep { defined && !ref && length "$_" } @{ (ref $j->{'depends_on'} eq 'ARRAY') ? $j->{'depends_on'} : [] };
+		my $task = defined $j->{'task'} ? "$j->{'task'}" : '';
+		my $body = defined $j->{'body'} ? "$j->{'body'}" : '';
+		$body =~ s/\r\n?/\n/g;
+		my $path = "job:$id";
+		my $cname = length $title ? "$id $title" : $id;
+		my $sig = join ' ', "$id $title", $status, @labels, @paths, $task, @deps, $body;
+		my (%wseen, @w);
+		for my $word (&_code_index_words($sig)) {
+			next if $wseen{$word}++;
+			push @w, $word;
+			last if @w >= $CODE_INDEX_WORDS_MAX;
+		}
+		my $words = join ' ', @w;
+		my @meta = ('status: ' . $status);
+		push @meta, 'labels: ' . join(', ', @labels) if @labels;
+		push @meta, 'paths: ' . join(', ', @paths) if @paths;
+		push @meta, 'task: ' . $task if length $task;
+		push @meta, 'depends on: ' . join(', ', @deps) if @deps;
+		push @meta, 'parent: ' . $j->{'parent_id'} if defined $j->{'parent_id'} && length $j->{'parent_id'};
+		my $head = "$path job $cname";
+		my @parts = ((length $words ? "words: $words" : ()), "job $id $status", @meta, $body);
+		my $full = join "\n", $head, @parts;
+		my $end = scalar split /\n/, $full, -1;
+		push @out, {
+			id    => "$path#$id",
+			path  => $path,
+			name  => $cname,
+			kind  => 'job',
+			start => 1,
+			end   => $end,
+			words => $words,
+			text  => substr($full, 0, $CODE_INDEX_MAX_CHARS),
+		};
+	}
+	return \@out;
+}
+
 # Every chunk under the given repo paths (default: the coding surface).
 sub code_index_chunks {
 	my ($repo, $paths) = @_;
@@ -615,6 +730,10 @@ sub code_index_build {
 	my $commit = (defined $opts->{'indexed_commit'} && length $opts->{'indexed_commit'})
 		? $opts->{'indexed_commit'} : &_code_index_git_head($repo);
 	my $chunks = &code_index_chunks($repo, $opts->{'paths'});
+	# The job board is not a repo path; an explicit --paths narrowing samples
+	# the code tree and leaves the jobs out so the sample stays comparable.
+	my $job_chunks = (ref $opts->{'paths'} eq 'ARRAY' && @{ $opts->{'paths'} }) ? [] : &code_index_job_chunks($repo);
+	push @{$chunks}, @{$job_chunks} if ref $job_chunks eq 'ARRAY' && @{$job_chunks};
 	return { ok => 0, error => 'no chunks to index' } unless ref $chunks eq 'ARRAY' && @$chunks;
 	my $dbh = &_code_index_db($path, 1);
 	return { ok => 0, error => 'could not open the index database' } unless $dbh;
@@ -783,6 +902,8 @@ sub code_index_build {
 		model => $model, count => $n, dim => $dim, repo => $repo,
 		indexed_commit => $commit, built_at => &rightNow(), fts => $fts,
 		chunker => $CODE_INDEX_CHUNKER,
+		jobs => scalar(@{$job_chunks || []}),
+		jobs_hash => &_code_index_jobs_sig($repo),
 	);
 	foreach my $k ( sort keys %meta ) {
 		$dbh->do('insert or replace into meta (k,v) values (?,?)', undef, $k, $meta{$k});
@@ -842,6 +963,18 @@ sub code_index_due {
 	# A chunker change re-chunks once. The stored vectors are still reusable by
 	# their legacy hash, so this is not a re-embed, and a slow-loop tick may do it.
 	return 1 if (($report->{'chunker'} // '') ne $CODE_INDEX_CHUNKER);
+	# An index built before job chunks existed (no jobs_hash) gets one rebuild
+	# when the checkout has a job board, so the jobs join the corpus once; after
+	# that a new or edited job file is due too (only the changed job chunks embed).
+	{
+		my $jobs = &_code_index_jobs_sig($repo);
+		if (!defined $report->{'jobs_hash'}) {
+			return 1 if $jobs ne 'none';
+		}
+		elsif (($report->{'jobs_hash'} // '') ne $jobs) {
+			return 1;
+		}
+	}
 	# A schema upgrade: rows were built before the FTS5 mirror existed, so the
 	# next tick can populate it from the reused vectors (embedded=0). A build on
 	# an engine without FTS5 records fts=0, so its absent mirror is expected and

@@ -29,6 +29,7 @@ my @subs = qw(
 	_code_index_chunk_words _code_index_query_text _code_index_lexical_score _code_index_fts_match code_index_chunk_file
 	code_index_chunks code_index_build code_index_query code_index_get_by_name code_index_context code_index_report
 	_code_index_git_head _code_index_db _code_index_fts_present _code_index_error_kind _code_index_read_error _code_index_recover_stale_journal _code_index_probe_recover _code_index_cosine code_index_due code_index_tick
+	_code_index_jobs_dir _code_index_jobs_sig code_index_job_chunks
 );
 is_deeply(
 	[ grep { !subs::provides($_) } @subs ],
@@ -585,6 +586,59 @@ like(read_file("$root/scripts/code_index.pl"), qr/'build'/, 'the CLI can build t
 	my $cls = "class Widget {\n\trender() {\n\t\treturn 1;\n\t}\n}\n";
 	my $cc = subs::code_index_chunk_file('public/js/c.js', $cls);
 	is($cc->[0]{'name'}, 'render', 'a class method is a chunk');
+}
+
+# --- the claim-board jobs join the corpus as job chunks -------------------
+{
+	my $tmp = tempdir(CLEANUP => 1);
+	make_path("$tmp/.git/agent-claims/jobs");
+	write_file("$tmp/.git/agent-claims/jobs/00000001.json", JSON::PP->new->canonical->encode({
+		id => '00000001', title => 'camera shutter leaves the lens open',
+		body => 'The timeout path does not stop the preview.',
+		status => 'open', labels => [ 'bug', 'critical' ], paths => [ 'public/js/camera.js' ],
+		parent_id => undef,
+	}));
+	write_file("$tmp/.git/agent-claims/jobs/00000002.json", JSON::PP->new->canonical->encode({
+		id => '00000002', title => 'roadmap next slice', status => 'done',
+		labels => [ 'roadmap' ], paths => [ 'docs/roadmap.md' ],
+	}));
+	my $jc = subs::code_index_job_chunks($tmp);
+	is(scalar @$jc, 2, 'one job chunk per claim-board job');
+	my ($first) = grep { $_->{'kind'} eq 'job' && $_->{'path'} eq 'job:00000001' } @$jc;
+	ok($first, 'a job chunk carries kind job and the virtual job: path');
+	is($first->{'id'}, 'job:00000001#00000001', 'the id names the virtual path and the job id');
+	like($first->{'name'}, qr/^00000001 /, 'the name carries the job id and its title');
+	like($first->{'words'}, qr/\bcamera\b/, 'the title words are indexed');
+	like($first->{'words'}, qr/\bcritical\b/, 'the labels are indexed');
+	like($first->{'words'}, qr/public js camera js|public/, 'the paths are indexed');
+	like($first->{'text'}, qr/status: open/, 'the text carries the status line');
+	like($first->{'text'}, qr/timeout path does not stop the preview/i, 'and the body');
+	like($first->{'text'}, qr/labels: bug, critical/, 'and the labels line');
+	ok(length($first->{'text'}) <= 1600, 'a job chunk respects the embedder window cap');
+	my $sig = subs::_code_index_jobs_sig($tmp);
+	like($sig, qr/00000001\.json:/, 'the job digest names the file');
+	is(subs::code_index_job_chunks(tempdir(CLEANUP => 1))->[0], undef, 'a repo with no job board yields no job chunks');
+
+	# A full build folds the job chunks in beside the code tree.
+	no warnings 'once';
+	make_path("$tmp/lib");
+	write_file("$tmp/lib/Menu.pm", "sub companionMenuShow {\n\treturn 'open the companion overlay';\n}\n");
+	local *subs::rightNow = sub { 'now' };
+	local *subs::_semantic_normalize = sub { };
+	local *subs::_semantic_embed = sub {
+		my ($texts) = @_;
+		return { ok => 1, dim => 2, embeddings => [ map { [1, 0] } @$texts ] };
+	};
+	my $db = "$tmp/index.db";
+	my $built = subs::code_index_build({ repo => $tmp, model => 'stub', path => $db, indexed_commit => 'abc' });
+	ok($built->{'ok'}, 'the build with the default paths succeeds');
+	my $rep = subs::code_index_report({ path => $db });
+	is($rep->{'jobs'}, 2, 'the report counts the job chunks');
+	like($rep->{'jobs_hash'}, qr/00000001\.json:/, 'and records the job digest');
+	my $found = subs::code_index_query('camera shutter lens', { path => $db, limit => 3, paths => [ 'job:00000001' ] });
+	ok($found->{'ok'}, 'a job path-filtered query runs');
+	is($found->{'matches'}[0]{'kind'}, 'job', 'the match is a job chunk');
+	is($found->{'matches'}[0]{'path'}, 'job:00000001', 'and names the job virtual path');
 }
 
 # --- a repeated query reuses its embedding; a rebuild only touches the delta

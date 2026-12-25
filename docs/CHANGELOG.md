@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-25
 
+- v0.1.7359 - code index: claim-board jobs join the corpus as job chunks
 - v0.1.7358 - docs: A4.9.4 per-thread heap budget wording
 - engine: A4.9.4 per-thread heap budget and pin the prototype lock test (jobs 00000264-00000268)
 - tests: pin jawnjs prototype read through the per-object Mutex (A4.9.0)

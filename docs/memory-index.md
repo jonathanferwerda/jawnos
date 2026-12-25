@@ -15,7 +15,7 @@ It is the third index, beside:
 | Index | Corpus | File | Read by |
 |---|---|---|---|
 | `Semantic.pm` | help topics and app-action documents | `run/semantic_index.json` | the Guide and the voice router |
-| `CodeIndex.pm` | source code | `run/code_index.db` | the Coding agent |
+| `CodeIndex.pm` | source code and the claim-board jobs | `run/code_index.db` | the Coding agent |
 | `MemoryIndex.pm` | Notes and appointment notes | `run/memory_index.db` | `find` and the CLI |
 
 ## What is indexed

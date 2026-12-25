@@ -12,6 +12,7 @@ no warnings 'once';
 
 use FindBin;
 use lib "$FindBin::Bin/../lib";
+use File::Path qw(make_path);
 use File::Slurp qw(read_file write_file);
 use File::Temp qw(tempdir);
 use Test::More;
@@ -76,6 +77,24 @@ like(read_file("$root/lib/JawnOS/Domain/CodeIndex.pm"),
 	$report = { ok => 1, model => 'old-model', indexed_commit => 'old' };
 	$head   = 'new';
 	ok(!&subs::code_index_due({ repo => $tmp, path => $db }), 'a model mismatch is not due');
+
+	# A job on the claim board moves the jobs digest: an index built before the
+	# job chunks existed (no jobs_hash) is due once, and a later post is due too.
+	{
+		make_path("$tmp/.git/agent-claims/jobs");
+		write_file("$tmp/.git/agent-claims/jobs/00000001.json", '{"id":"00000001","title":"job one","status":"open"}');
+		$report = { ok => 1, model => 'm1', indexed_commit => 'new',
+			chunker => $subs::CODE_INDEX_CHUNKER, fts => 0 };
+		$head = 'new';
+		ok(&subs::code_index_due({ repo => $tmp, path => $db }),
+			'an index with no jobs digest is due once a job board exists');
+		$report = { %$report, jobs_hash => &subs::_code_index_jobs_sig($tmp) };
+		ok(!&subs::code_index_due({ repo => $tmp, path => $db }),
+			'a matching jobs digest is not due');
+		write_file("$tmp/.git/agent-claims/jobs/00000002.json", '{"id":"00000002","title":"job two","status":"open"}');
+		ok(&subs::code_index_due({ repo => $tmp, path => $db }),
+			'a new job file makes the index due');
+	}
 
 	# An index that is not built is not due either.
 	$report = { ok => 0 };

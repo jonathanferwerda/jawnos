@@ -18,9 +18,12 @@ model, builds an index, and scores a gold set.
 - **Host:** `dev`, local Ollama, CPU (no GPU).
 - **Corpus:** the coding surface from `@CODE_INDEX_DEFAULT` — `Domain/*.pm`,
   `Part29.pm`, `perl/crew.pl`, `perl/help.pl`, `thejawn_companion.js`,
-  `coding.js`. The full surface is **4,812 chunks** by the shipped chunker;
-  `--paths` samples a subtree or file list and `--limit N` caps by whole files,
-  keeping any file that holds a gold target.
+  `coding.js` — plus one `job` chunk per claim-board job
+  (`<git-common-dir>/agent-claims/jobs/*.json`, virtual path `job:<id>`,
+  kind `job`), so a plain-words ask can surface an existing job instead of a
+  duplicate. The full surface is **4,812 chunks** by the shipped chunker;
+  `--paths` samples a subtree or file list and leaves the job chunks out, and
+  `--limit N` caps by whole files, keeping any file that holds a gold target.
 - **Chunk text:** the shipped `code_index_chunk_file` (chunker 4) — one per
   top-level `sub`/`function`, including JS `export`/arrow functions and class
   methods and Perl `my $x = sub`; the end line follows brace depth with quoted
