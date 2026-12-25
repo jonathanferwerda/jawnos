@@ -583,6 +583,7 @@ checkout and the master — the authority:
   `perl scripts/land_status.pl --branch <branch> --wait --timeout 300`; a refusal exits 1.
   `perl scripts/land_status.pl` gives the position and verdict; `--stats` prints measured waits and
   suite times.
+- **Withdraw a queued ticket.** `perl scripts/land_cancel.pl --ticket 00004873 --reason withdrawn-before-landing` (or `--branch <branch>`) marks a still-live `queued` ticket terminal as `superseded` (`result.reason_class=cancelled`) through the same locked `LandQueue` writers the coordinator uses, and logs the terminal event, so the next wave skips it and it never lands or retries. It is idempotent on an already-terminal ticket. A ticket already `running` in a wave is refused unless `--force`, because the coordinator may finish that wave itself; a `landed`/`refused`/`blocked`/`superseded` ticket needs no cancel (refused is terminal and the warden, not the agent, rescues it after the grace). `--queue-dir DIR` is the hermetic override used by `t/242-land-cancel.t`.
 - **The ticket owns your worktree.** The coordinator lands from origin and never needs your
   directory; the worktree stays until the ticket is landed (then `worktree_gc` may sweep it) or
   refused (then it stays for the fix). Do not delete it before the verdict.
