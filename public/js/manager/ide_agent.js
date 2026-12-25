@@ -1588,53 +1588,64 @@ function ideClaimsPanelPaint(win) {
 }
 
 // ---- Claims Graph dependency connectors -----------------------------------
-// Each lane carries data-edges="blocked>dep;..." straight from the board render.
-// The connector runs from the blocked card to the card it waits on, dashed and
-// red while the dependency is not done. Only cards in the same lane are joined;
-// a dependency in another lane still reads on the card's Blocked by line.
+// The board carries data-edges="blocked>dep;..." straight from the board render.
+// The connector runs from the blocked card to the card it waits on, in its own
+// lane or another lane on the board, dashed and red while the dependency is not
+// done. Cards in a lane that is scrolled out of view still attach at the nearest
+// edge of the visible board.
+var ideClaimsEdgeSeq = 0;
 function ideClaimsGraphEdges(win) {
 	var w = ideWind(win);
 	if (!w || !w.length) { w = ideFrontWindow(); }
 	if (!w || !w.length) { w = $(document); }
-	w.find('.claim_graph_lane').each(function () {
-		var lane = $(this);
-		var layer = lane.children('.claim_graph_edges');
-		if (!layer.length) { return; }
+	w.find('.claim_graph_board_edges').each(function () {
+		var layer = $(this);
+		var board = layer.parent();
+		if (!board.length) { return; }
 		var spec = layer.attr('data-edges') || '';
 		var pairs = spec ? spec.split(';') : [];
+		var layerNode = layer[0];
+		var base = layerNode.getBoundingClientRect();
+		var baseLeft = base.left, baseTop = base.top;
+		var scrollW = board[0].scrollWidth || base.width || 0;
+		var scrollH = board[0].scrollHeight || base.height || 0;
+		if (scrollW || scrollH) {
+			layer.css({ width: (scrollW || base.width) + 'px', height: (scrollH || base.height) + 'px' });
+		}
 		if (!pairs.length) { layer.empty(); return; }
-		var laneRect = lane[0].getBoundingClientRect();
-		var laneId = String(lane.attr('data-job-id') || 'lane');
-		var markerId = 'ide_claim_edge_arrow_' + laneId;
+		var markerId = 'ide_claim_edge_arrow_b' + (++ideClaimsEdgeSeq);
 		var paths = [];
+		var seen = {};
 		for (var i = 0; i < pairs.length; i++) {
+			if (seen[pairs[i]]) { continue; }
+			seen[pairs[i]] = 1;
 			var bits = pairs[i].split('>');
 			if (bits.length !== 2 || !bits[0] || !bits[1]) { continue; }
-			var from = lane.find('.claim_graph_node[data-job-id="' + bits[0] + '"]').first();
-			var to = lane.find('.claim_graph_node[data-job-id="' + bits[1] + '"]').first();
+			var from = board.find('.claim_graph_node[data-job-id="' + bits[0] + '"]').first();
+			var to = board.find('.claim_graph_node[data-job-id="' + bits[1] + '"]').first();
 			if (!from.length || !to.length || from[0] === to[0]) { continue; }
 			var a = from[0].getBoundingClientRect();
 			var b = to[0].getBoundingClientRect();
 			if (!a.width || !b.width) { continue; }
 			var ax, ay, bx, by, d;
 			if (b.left >= a.right) {
-				ax = a.right - laneRect.left; ay = a.top + a.height / 2 - laneRect.top;
-				bx = b.left - laneRect.left; by = b.top + b.height / 2 - laneRect.top;
+				ax = a.right - baseLeft; ay = a.top + a.height / 2 - baseTop;
+				bx = b.left - baseLeft; by = b.top + b.height / 2 - baseTop;
 				var mx = (ax + bx) / 2;
 				d = 'M ' + ax + ' ' + ay + ' C ' + mx + ' ' + ay + ' ' + mx + ' ' + by + ' ' + bx + ' ' + by;
 			} else if (a.left >= b.right) {
-				ax = a.left - laneRect.left; ay = a.top + a.height / 2 - laneRect.top;
-				bx = b.right - laneRect.left; by = b.top + b.height / 2 - laneRect.top;
+				ax = a.left - baseLeft; ay = a.top + a.height / 2 - baseTop;
+				bx = b.right - baseLeft; by = b.top + b.height / 2 - baseTop;
 				var mx2 = (ax + bx) / 2;
 				d = 'M ' + ax + ' ' + ay + ' C ' + mx2 + ' ' + ay + ' ' + mx2 + ' ' + by + ' ' + bx + ' ' + by;
 			} else if (b.top + b.height <= a.top) {
-				ax = a.left + a.width / 2 - laneRect.left; ay = a.top - laneRect.top;
-				bx = b.left + b.width / 2 - laneRect.left; by = b.bottom - laneRect.top;
+				ax = a.left + a.width / 2 - baseLeft; ay = a.top - baseTop;
+				bx = b.left + b.width / 2 - baseLeft; by = b.bottom - baseTop;
 				var my = (ay + by) / 2;
 				d = 'M ' + ax + ' ' + ay + ' C ' + ax + ' ' + my + ' ' + bx + ' ' + my + ' ' + bx + ' ' + by;
 			} else {
-				ax = a.left + a.width / 2 - laneRect.left; ay = a.bottom - laneRect.top;
-				bx = b.left + b.width / 2 - laneRect.left; by = b.top - laneRect.top;
+				ax = a.left + a.width / 2 - baseLeft; ay = a.bottom - baseTop;
+				bx = b.left + b.width / 2 - baseLeft; by = b.top - baseTop;
 				var my2 = (ay + by) / 2;
 				d = 'M ' + ax + ' ' + ay + ' C ' + ax + ' ' + my2 + ' ' + bx + ' ' + my2 + ' ' + bx + ' ' + by;
 			}

@@ -102,6 +102,7 @@ like($ide, qr/\.claim_graph_cols/, 'the Graph panel status columns are styled');
 like($ide, qr/\.claim_graph_col_ongoing/, 'the Ongoing column carries the accent edge');
 like($ide, qr/\.claim_graph_blocked/, 'a blocked graph card is styled');
 like($ide, qr/\.claim_graph_edges/, 'the dependency connector layer is styled');
+like($ide, qr/\.claim_graph_board_edges/, 'the board-wide connector layer is stacked above the columns');
 like($ide, qr/\.claim_graph_edge\.is_open/, 'an unfinished dependency edge is dashed');
 like($ide, qr/\.claim_graph_edge_head/, 'the arrowhead is styled');
 like($ide, qr/\.claim_graph_ready/, 'a ready graph card is styled');
@@ -191,7 +192,9 @@ like($js, qr/function ideClaimsPanelPaint/, 'the claims pane paints the chosen p
 like($js, qr/ideClaimsPanelNames = \{ claims: 1, roadmap: 1, graph: 1, audit: 1 \}/, 'the panel list includes Graph');
 like($js, qr/claim_graph_node\[data-job-detail\]/, 'a Graph card opens the job detail on click');
 like($js, qr/function ideClaimsGraphEdges\b/, 'the Graph draws dependency connectors');
-like($js, qr/claim_graph_edges/, 'the connector layer is the SVG target');
+like($js, qr/claim_graph_board_edges/, 'the connector layer is the board-wide SVG target');
+like($js, qr/scrollWidth/, 'the edge layer covers the board scrolled width');
+like($js, qr/ide_claim_edge_arrow_b/, 'each draw gets its own marker id');
 like($js, qr/claim_graph_edge_head/, 'the connector carries an arrowhead');
 like($js, qr/marker-end=/, 'the edge points at the job it waits on');
 like($js, qr/ideClaimsGraphEdges\(\)/, 'a resize redraws the connectors');

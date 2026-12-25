@@ -252,7 +252,10 @@ my $search_blob = sub {
 		<% if (!@graph_roots) { %>
 			<p class="intelligence_empty"><%= &subs::ui('No jobs to draw.') %></p>
 		<% } %>
+		<%# Dependency edges across the whole board: one entry per depends_on whose job is on the board. The JS draws the connector from the blocked card up to the job it waits on, in its own lane or another. %>
+		<% my @graph_edges = map { my $jid = $_->{'id'} // ''; map { "$jid>$_" } grep { defined && length && $graph_by{$_} } @{ (ref $_->{'depends_on'} eq 'ARRAY') ? $_->{'depends_on'} : [] } } grep { ref $_ eq 'HASH' && length($_->{'id'} // '') } values %graph_by; %>
 		<div class="claim_graph_board" role="group" aria-label="<%= &subs::ui('Roadmap graph') %>">
+			<div class="claim_graph_edges claim_graph_board_edges" aria-hidden="true" data-edges="<%= join(';', @graph_edges) %>"></div>
 			<% foreach my $root (@graph_roots) { %>
 			<% my @lane_kids = @{ $graph_kids{$root->{'id'}} || [] }; %>
 			<% my ($rdone, $rtotal) = $graph_done->($root); %>
@@ -278,8 +281,6 @@ my $search_blob = sub {
 					{ key => 'ongoing', label => &subs::ui('Ongoing'),   jobs => \@k_ongoing },
 					{ key => 'done',    label => &subs::ui('Completed'), jobs => \@k_done },
 				); %>
-				<%# Dependency edges: one entry per depends_on whose job is in this lane or the board. The JS draws the connector from the blocked card up to the job it waits on. %>
-				<div class="claim_graph_edges" aria-hidden="true" data-edges="<%= join(';', map { my $jid = $_->{'id'} // ''; map { "$jid>$_" } grep { defined && length } @{ (ref $_->{'depends_on'} eq 'ARRAY') ? $_->{'depends_on'} : [] } } grep { ref $_ eq 'HASH' } @lane_kids) %>"></div>
 				<div class="claim_graph_cols">
 					<% foreach my $col (@k_cols) { %>
 					<div class="claim_graph_col claim_graph_col_<%= $col->{'key'} %>" data-graph-col="<%= $col->{'key'} %>">
