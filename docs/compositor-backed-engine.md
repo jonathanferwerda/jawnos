@@ -1392,6 +1392,22 @@ channel) remain.
   lists each waiting page with its kind and file type (`scan.refresh`). All five register
   through `UiProtocol`, require in `UiProtocol.pm` and map in `Domain/Loader.pm`. Tests:
   `t/2111-engine-ui-apps.t`.
+- **A1 Travel, Inventory, Folders, Chat and Measures protocol screens landed 2026-12-25:**
+  five more read-only protocol screens join the app ports, with public domain readers where
+  the panels had private or controller-bound helpers. `lib/JawnOS/Domain/UiTravel.pm` reads the
+  saved places and recent trips through `subs::travel_place_list`/`subs::travel_trip_list`
+  (wrapping `GuideTravel`'s private readers) and lists each place with coordinates and each
+  trip with its day and fix count (`travel.refresh`). `UiInventory.pm` reads
+  `subs::inventory_app_overview` (new in `GuideInventory.pm`) and lists each tracked app with
+  its record count, total time and total money (`inventory.refresh`). `UiFolders.pm` reads
+  `subs::folders_home_listing` (new in `GuideFolders.pm`, keeping the private gate, home-only
+  bound and sealed-name rule) and lists folders first, files and sealed names (`folders.refresh`).
+  `UiChat.pm` reads `subs::chat_conversation_list` (new in `GuideChat.pm`) and lists each
+  conversation with kind, latest preview and unread count (`chat.refresh`). `UiMeasures.pm`
+  reads the stored `settings.measures` JSON (falling back to `$gb::measures`) and lists each
+  measure with its name, app and PV (`measures.refresh`). All five register through
+  `UiProtocol`, require in `UiProtocol.pm` and map in `Domain/Loader.pm`. Tests:
+  `t/2111-engine-ui-apps.t`.
 - **A3 floats and clear landed 2026-12-23:** `src/style.rs` parses `float`
   (left/right/none) and `clear` (left/right/both/none); `src/layout.rs` adds a
   `FloatContext` that places shrink-to-fit floats at the container edge

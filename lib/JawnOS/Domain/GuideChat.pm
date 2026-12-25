@@ -623,4 +623,34 @@ sub guide_chat_answer {
 	return { ok => 1, speech => $speech . '.' };
 }
 
+# The recent conversations the Chat panel would list, shaped read-only for the
+# native Chat screen: name, kind, latest preview, unread count and timestamp.
+# Wraps the spoken answer's own grouping (_guide_chat_conversations).
+sub chat_conversation_list {
+	my $me = _guide_chat_me();
+	my $convos = _guide_chat_conversations($me);
+	my $suds = _guide_chat_suds();
+	my @out;
+	foreach my $convo (@{ ref $convos eq 'ARRAY' ? $convos : [] }) {
+		next unless ref $convo eq 'HASH';
+		my $latest = $convo->{'latest'};
+		my $preview = '';
+		if (ref $latest eq 'HASH') {
+			$preview = _guide_chat_text($suds, $latest, 90);
+			$preview = 'Me: ' . $preview if length $preview && !$latest->{'_incoming'};
+		}
+		my $name = defined $convo->{'name'} ? "$convo->{'name'}" : '';
+		$name = 'someone' unless length $name;
+		push @out, {
+			key => defined $convo->{'key'} ? "$convo->{'key'}" : '',
+			kind => _guide_chat_kind_word($convo),
+			name => $name,
+			latest_ts => int($convo->{'latest_ts'} || 0),
+			unread => int($convo->{'unread'} || 0),
+			preview => $preview,
+		};
+	}
+	return \@out;
+}
+
 1;

@@ -1,4 +1,4 @@
-# tests-for: lib/JawnOS/Domain/UiMusic.pm lib/JawnOS/Domain/UiWeather.pm lib/JawnOS/Domain/UiStore.pm lib/JawnOS/Domain/UiActivity.pm lib/JawnOS/Domain/UiNotes.pm lib/JawnOS/Domain/UiEngines.pm lib/JawnOS/Domain/UiPower.pm lib/JawnOS/Domain/UiVacation.pm lib/JawnOS/Domain/UiClimate.pm lib/JawnOS/Domain/UiNetwork.pm lib/JawnOS/Domain/UiPackages.pm lib/JawnOS/Domain/UiClothesline.pm lib/JawnOS/Domain/UiNotifications.pm lib/JawnOS/Domain/UiPeople.pm lib/JawnOS/Domain/UiTasks.pm lib/JawnOS/Domain/UiStage.pm lib/JawnOS/Domain/UiHelp.pm lib/JawnOS/Domain/UiGames.pm lib/JawnOS/Domain/UiPhone.pm lib/JawnOS/Domain/UiSearch.pm lib/JawnOS/Domain/UiOffice.pm lib/JawnOS/Domain/UiDisplay.pm lib/JawnOS/Domain/UiSound.pm lib/JawnOS/Domain/UiEmail.pm lib/JawnOS/Domain/UiCamera.pm lib/JawnOS/Domain/UiHealth.pm lib/JawnOS/Domain/UiReminders.pm lib/JawnOS/Domain/UiEmbedded.pm lib/JawnOS/Domain/UiCrypto.pm lib/JawnOS/Domain/UiProcesses.pm lib/JawnOS/Domain/UiMarket.pm lib/JawnOS/Domain/UiWarehouse.pm lib/JawnOS/Domain/UiBudget.pm lib/JawnOS/Domain/UiCards.pm lib/JawnOS/Domain/UiScan.pm lib/JawnOS/Domain/UiProtocol.pm lib/JawnOS/Domain/Loader.pm docs/compositor-backed-engine.md docs/engine-a-compatibility.md
+# tests-for: lib/JawnOS/Domain/UiMusic.pm lib/JawnOS/Domain/UiWeather.pm lib/JawnOS/Domain/UiStore.pm lib/JawnOS/Domain/UiActivity.pm lib/JawnOS/Domain/UiNotes.pm lib/JawnOS/Domain/UiEngines.pm lib/JawnOS/Domain/UiPower.pm lib/JawnOS/Domain/UiVacation.pm lib/JawnOS/Domain/UiClimate.pm lib/JawnOS/Domain/UiNetwork.pm lib/JawnOS/Domain/UiPackages.pm lib/JawnOS/Domain/UiClothesline.pm lib/JawnOS/Domain/UiNotifications.pm lib/JawnOS/Domain/UiPeople.pm lib/JawnOS/Domain/UiTasks.pm lib/JawnOS/Domain/UiStage.pm lib/JawnOS/Domain/UiHelp.pm lib/JawnOS/Domain/UiGames.pm lib/JawnOS/Domain/UiPhone.pm lib/JawnOS/Domain/UiSearch.pm lib/JawnOS/Domain/UiOffice.pm lib/JawnOS/Domain/UiDisplay.pm lib/JawnOS/Domain/UiSound.pm lib/JawnOS/Domain/UiEmail.pm lib/JawnOS/Domain/UiCamera.pm lib/JawnOS/Domain/UiHealth.pm lib/JawnOS/Domain/UiReminders.pm lib/JawnOS/Domain/UiEmbedded.pm lib/JawnOS/Domain/UiCrypto.pm lib/JawnOS/Domain/UiProcesses.pm lib/JawnOS/Domain/UiMarket.pm lib/JawnOS/Domain/UiWarehouse.pm lib/JawnOS/Domain/UiBudget.pm lib/JawnOS/Domain/UiCards.pm lib/JawnOS/Domain/UiScan.pm lib/JawnOS/Domain/UiTravel.pm lib/JawnOS/Domain/UiInventory.pm lib/JawnOS/Domain/UiFolders.pm lib/JawnOS/Domain/UiChat.pm lib/JawnOS/Domain/UiMeasures.pm lib/JawnOS/Domain/UiProtocol.pm lib/JawnOS/Domain/Loader.pm docs/compositor-backed-engine.md docs/engine-a-compatibility.md
 # covers:    the real Manager app ports to protocol screens: Music, Weather,
 #            Store, Activity and Notes read their live state, then Packages,
 #            Clothesline, Notifications, People and Tasks, Stage, Help, Games,
@@ -54,6 +54,11 @@ my $warehouse = read_file("$root/lib/JawnOS/Domain/UiWarehouse.pm");
 my $budget = read_file("$root/lib/JawnOS/Domain/UiBudget.pm");
 my $cards = read_file("$root/lib/JawnOS/Domain/UiCards.pm");
 my $scan = read_file("$root/lib/JawnOS/Domain/UiScan.pm");
+my $travel = read_file("$root/lib/JawnOS/Domain/UiTravel.pm");
+my $inventory = read_file("$root/lib/JawnOS/Domain/UiInventory.pm");
+my $folders = read_file("$root/lib/JawnOS/Domain/UiFolders.pm");
+my $chat = read_file("$root/lib/JawnOS/Domain/UiChat.pm");
+my $measures = read_file("$root/lib/JawnOS/Domain/UiMeasures.pm");
 my $loader = read_file("$root/lib/JawnOS/Domain/Loader.pm");
 my $design = read_file("$root/docs/compositor-backed-engine.md");
 my $matrix = read_file("$root/docs/engine-a-compatibility.md");
@@ -94,6 +99,11 @@ like($protocol, qr/require JawnOS::Domain::UiWarehouse/, 'and the Warehouse scre
 like($protocol, qr/require JawnOS::Domain::UiBudget/, 'and the Accounting screen');
 like($protocol, qr/require JawnOS::Domain::UiCards/, 'and the Cards screen');
 like($protocol, qr/require JawnOS::Domain::UiScan/, 'and the Scan screen');
+like($protocol, qr/require JawnOS::Domain::UiTravel/, 'and the Travel screen');
+like($protocol, qr/require JawnOS::Domain::UiInventory/, 'and the Inventory screen');
+like($protocol, qr/require JawnOS::Domain::UiFolders/, 'and the Folders screen');
+like($protocol, qr/require JawnOS::Domain::UiChat/, 'and the Chat screen');
+like($protocol, qr/require JawnOS::Domain::UiMeasures/, 'and the Measures screen');
 like($music, qr/app => 'music'/, 'Music registers its protocol screen');
 like($weather, qr/app => 'weather'/, 'Weather registers its protocol screen');
 like($store, qr/app => 'store'/, 'Store registers its protocol screen');
@@ -129,6 +139,11 @@ like($warehouse, qr/app => 'warehouse'/, 'Warehouse registers its protocol scree
 like($budget, qr/app => 'budget'/, 'Accounting registers its protocol screen');
 like($cards, qr/app => 'cards'/, 'Cards registers its protocol screen');
 like($scan, qr/app => 'scan'/, 'Scan registers its protocol screen');
+like($travel, qr/app => 'travel'/, 'Travel registers its protocol screen');
+like($inventory, qr/app => 'inventory'/, 'Inventory registers its protocol screen');
+like($folders, qr/app => 'folders'/, 'Folders registers its protocol screen');
+like($chat, qr/app => 'chat'/, 'Chat registers its protocol screen');
+like($measures, qr/app => 'measures'/, 'Measures registers its protocol screen');
 like($loader, qr/JawnOS::Domain::UiMusic/, 'the loader maps the Music helpers');
 like($loader, qr/JawnOS::Domain::UiWeather/, 'the loader maps the Weather helpers');
 like($loader, qr/JawnOS::Domain::UiStore/, 'the loader maps the Store helpers');
@@ -164,6 +179,15 @@ like($loader, qr/JawnOS::Domain::UiWarehouse/, 'the loader maps the Warehouse he
 like($loader, qr/JawnOS::Domain::UiBudget/, 'the loader maps the Accounting helpers');
 like($loader, qr/JawnOS::Domain::UiCards/, 'the loader maps the Cards helpers');
 like($loader, qr/JawnOS::Domain::UiScan/, 'the loader maps the Scan helpers');
+like($loader, qr/JawnOS::Domain::UiTravel/, 'the loader maps the Travel helpers');
+like($loader, qr/JawnOS::Domain::UiInventory/, 'the loader maps the Inventory helpers');
+like($loader, qr/JawnOS::Domain::UiFolders/, 'the loader maps the Folders helpers');
+like($loader, qr/JawnOS::Domain::UiChat/, 'the loader maps the Chat helpers');
+like($loader, qr/JawnOS::Domain::UiMeasures/, 'the loader maps the Measures helpers');
+like($loader, qr/travel_place_list travel_trip_list/, 'and the public travel readers');
+like($loader, qr/inventory_app_overview/, 'and the inventory overview reader');
+like($loader, qr/chat_conversation_list/, 'and the chat conversation reader');
+like($loader, qr/folders_home_listing/, 'and the folders home listing reader');
 
 ok(subs::ui_protocol_known('music'), 'Music is a known protocol screen');
 ok(subs::ui_protocol_known('weather'), 'Weather is a known protocol screen');
@@ -200,6 +224,11 @@ ok(subs::ui_protocol_known('warehouse'), 'Warehouse is a known protocol screen')
 ok(subs::ui_protocol_known('budget'), 'Accounting is a known protocol screen');
 ok(subs::ui_protocol_known('cards'), 'Cards is a known protocol screen');
 ok(subs::ui_protocol_known('scan'), 'Scan is a known protocol screen');
+ok(subs::ui_protocol_known('travel'), 'Travel is a known protocol screen');
+ok(subs::ui_protocol_known('inventory'), 'Inventory is a known protocol screen');
+ok(subs::ui_protocol_known('folders'), 'Folders is a known protocol screen');
+ok(subs::ui_protocol_known('chat'), 'Chat is a known protocol screen');
+ok(subs::ui_protocol_known('measures'), 'Measures is a known protocol screen');
 ok(!subs::ui_protocol_local('music'), 'Music reads the live Manager state');
 ok(!subs::ui_protocol_local('weather'), 'Weather reads the live Manager state');
 ok(!subs::ui_protocol_local('store'), 'Store reads the live Manager state');
@@ -235,6 +264,11 @@ ok(!subs::ui_protocol_local('warehouse'), 'Warehouse reads the live Manager stat
 ok(!subs::ui_protocol_local('budget'), 'Accounting reads the live Manager state');
 ok(!subs::ui_protocol_local('cards'), 'Cards reads the live Manager state');
 ok(!subs::ui_protocol_local('scan'), 'Scan reads the live Manager state');
+ok(!subs::ui_protocol_local('travel'), 'Travel reads the live Manager state');
+ok(!subs::ui_protocol_local('inventory'), 'Inventory reads the live Manager state');
+ok(!subs::ui_protocol_local('folders'), 'Folders reads the live Manager state');
+ok(!subs::ui_protocol_local('chat'), 'Chat reads the live Manager state');
+ok(!subs::ui_protocol_local('measures'), 'Measures reads the live Manager state');
 
 my $music_state = {
 	playing => 1, title => 'Song', artist => 'Band', album => 'Disc',
@@ -1677,5 +1711,243 @@ like($empty_scan_item{'empty'}{'text'}, qr/No pages waiting/, 'an empty scan poo
 
 like($design, qr/A1 Market, Warehouse, Accounting, Cards and Scan protocol screens landed/, 'the design note records the five new screens');
 like($matrix, qr/Market, Warehouse, Accounting, Cards and Scan are ported to protocol screens/, 'and the acceptance plan names them');
+
+my $travel_state = {
+	places => [ { app => 'home', name => 'Home', lat => 45.5, lon => -75.25 } ],
+	trips => [ { uuid => 't1', app => 'home', name => 'Home', at => '2026-12-24', fixes => 3 } ],
+	zone => 'UTC',
+	scroll => 0,
+};
+my $travel_ui = subs::ui_protocol_state('travel', 480, 320, $travel_state, 1);
+my %travel_item = map { ($_->{'id'} // '') => $_ } @{ $travel_ui->{'items'} || [] };
+is($travel_item{'title'}{'text'}, 'Travel', 'the Travel screen has its title');
+is($travel_item{'count'}{'text'}, '1 place - 1 trip', 'and the place and trip counts');
+is($travel_item{'travel'}{'role'}, 'list', 'with a scrollable travel list');
+is($travel_item{'place_0'}{'text'}, 'Home - 45.5000, -75.2500', 'and a place row with its coordinates');
+is($travel_item{'trip_0'}{'text'}, 'Home - 2026-12-24 - 3 fixes', 'and a trip row with its day and fixes');
+is($travel_item{'refresh'}{'action'}, 'travel.refresh', 'Refresh re-reads travel');
+my $travel_scroll = subs::ui_protocol_action('travel', { type => 'action', kind => 'scroll', target => 'travel', value => '24' });
+ok($travel_scroll->{'handled'}, 'scrolling the travel list is handled');
+my $travel_refresh = subs::ui_protocol_action('travel', { type => 'action', kind => 'press', target => 'refresh', value => 'travel.refresh' });
+ok($travel_refresh->{'handled'} && $travel_refresh->{'force'}, 'travel refresh asks for a fresh state');
+my $empty_travel = subs::ui_protocol_state('travel', 480, 320, { places => [], trips => [] }, 2);
+my %empty_travel_item = map { ($_->{'id'} // '') => $_ } @{ $empty_travel->{'items'} || [] };
+like($empty_travel_item{'empty'}{'text'}, qr/No travel entries/, 'an empty travel log says so');
+{
+	no warnings 'once';
+	local *subs::travel_place_list = sub { return [ { app => 'home', name => 'Home', lat => 1, lon => 2 } ]; };
+	local *subs::travel_trip_list = sub { return [ { uuid => 't9', app => 'home', name => 'Home', at => 1766539200000, fixes => 2 } ]; };
+	local *subs::clock_zone_house = sub { return 'UTC'; };
+	my $live = subs::ui_protocol_state('travel', 480, 320, undef, 3);
+	my %live_item = map { ($_->{'id'} // '') => $_ } @{ $live->{'items'} || [] };
+	is($live_item{'count'}{'text'}, '1 place - 1 trip', 'the Travel source reads travel_place_list and travel_trip_list');
+	like($live_item{'trip_0'}{'text'}, qr/^Home - \d{4}-\d{2}-\d{2} - 2 fixes$/, 'and formats the trip line');
+}
+{
+	no warnings 'once';
+	require JawnOS::Domain::GuideTravel;
+	local *subs::_guide_travel_places = sub { return [ { app => 'home', name => 'Home', lat => 1.5, lon => 2.5 } ]; };
+	local *subs::_guide_travel_trips = sub { return [
+		{ uuid => 'a', app => 'home', name => 'Home', at => 100, fixes => 1 },
+		{ uuid => 'b', app => 'home', name => 'Home', at => 200, fixes => 2 },
+	] };
+	my $places = subs::travel_place_list();
+	is($places->[0]{'lat'}, 1.5, 'travel_place_list wraps the place reader');
+	my $trips = subs::travel_trip_list(0, 1000);
+	is($trips->[0]{'at'}, 200, 'travel_trip_list returns newest first');
+	is($trips->[1]{'at'}, 100, 'and keeps the older trip next');
+}
+
+my $inventory_state = {
+	apps => [
+		{ app => 'app', name => 'App', records => 3, duration => 3600000, duration_text => '1 hr', total => 12.5 },
+		{ app => 'house', name => 'House', records => 1, duration => 0, duration_text => '', total => 0 },
+	],
+	scroll => 0,
+};
+my $inventory_ui = subs::ui_protocol_state('inventory', 480, 320, $inventory_state, 1);
+my %inventory_item = map { ($_->{'id'} // '') => $_ } @{ $inventory_ui->{'items'} || [] };
+is($inventory_item{'title'}{'text'}, 'Inventory', 'the Inventory screen has its title');
+is($inventory_item{'count'}{'text'}, '2 apps', 'and the tracked app count');
+is($inventory_item{'apps'}{'role'}, 'list', 'with a scrollable app list');
+is($inventory_item{'app_0'}{'text'}, 'App - 3 records - 1 hr - $12.50', 'and a row with records, duration and total');
+is($inventory_item{'app_1'}{'text'}, 'House - 1 record', 'and a row with a single record');
+is($inventory_item{'refresh'}{'action'}, 'inventory.refresh', 'Refresh re-reads the inventory');
+my $inventory_scroll = subs::ui_protocol_action('inventory', { type => 'action', kind => 'scroll', target => 'apps', value => '24' });
+ok($inventory_scroll->{'handled'}, 'scrolling the inventory list is handled');
+my $inventory_refresh = subs::ui_protocol_action('inventory', { type => 'action', kind => 'press', target => 'refresh', value => 'inventory.refresh' });
+ok($inventory_refresh->{'handled'} && $inventory_refresh->{'force'}, 'inventory refresh asks for a fresh state');
+my $empty_inventory = subs::ui_protocol_state('inventory', 480, 320, { apps => [] }, 2);
+my %empty_inventory_item = map { ($_->{'id'} // '') => $_ } @{ $empty_inventory->{'items'} || [] };
+like($empty_inventory_item{'empty'}{'text'}, qr/No tracked apps/, 'an empty inventory says so');
+{
+	no warnings 'once';
+	local *subs::inventory_app_overview = sub { return [ { app => 'app', name => 'App', records => 2, duration => 5000, duration_text => '5 sec', total => 0 } ]; };
+	my $live = subs::ui_protocol_state('inventory', 480, 320, undef, 3);
+	my %live_item = map { ($_->{'id'} // '') => $_ } @{ $live->{'items'} || [] };
+	is($live_item{'count'}{'text'}, '1 app', 'the Inventory source reads inventory_app_overview');
+	is($live_item{'app_0'}{'text'}, 'App - 2 records - 5 sec', 'and lists the tracked app');
+}
+{
+	no warnings 'once';
+	local *subs::db_query = sub { return bless { rows => [
+		{ app_name => 'app', records => 3, duration => 3600000, total => 0 },
+		{ app_name => '', records => 1, duration => 0, total => 0 },
+	] }, 'FakePeopleRows'; };
+	local *subs::format_name = sub { my $n = shift; return ucfirst $n; };
+	local *subs::duration_sayer = sub { return '1 hr'; };
+	my $overview = subs::inventory_app_overview();
+	is(scalar @{$overview}, 1, 'inventory_app_overview skips blank apps');
+	is($overview->[0]{'name'}, 'App', 'and formats the app name');
+	is($overview->[0]{'records'}, 3, 'with its record count');
+	is($overview->[0]{'duration_text'}, '1 hr', 'and its duration text');
+}
+
+my $folders_state = {
+	ok => 1, name => 'Home',
+	entries => [
+		{ name => 'docs', dir => 1, sealed => 0 },
+		{ name => 'note.txt', dir => 0, sealed => 0 },
+		{ name => 'secret.enc', dir => 0, sealed => 1 },
+	],
+	scroll => 0,
+};
+my $folders_ui = subs::ui_protocol_state('folders', 480, 320, $folders_state, 1);
+my %folders_item = map { ($_->{'id'} // '') => $_ } @{ $folders_ui->{'items'} || [] };
+is($folders_item{'title'}{'text'}, 'Folders', 'the Folders screen has its title');
+is($folders_item{'count'}{'text'}, 'Home - 3 entries', 'and the folder entry count');
+is($folders_item{'entries'}{'role'}, 'list', 'with a scrollable entry list');
+is($folders_item{'entry_0'}{'text'}, 'docs/', 'and a folder row with a slash');
+is($folders_item{'entry_1'}{'text'}, 'note.txt', 'and a plain file row');
+is($folders_item{'entry_2'}{'text'}, 'secret.enc (sealed)', 'and a sealed name marked sealed');
+is($folders_item{'refresh'}{'action'}, 'folders.refresh', 'Refresh re-reads the folder');
+my $folders_scroll = subs::ui_protocol_action('folders', { type => 'action', kind => 'scroll', target => 'entries', value => '24' });
+ok($folders_scroll->{'handled'}, 'scrolling the entry list is handled');
+my $folders_refresh = subs::ui_protocol_action('folders', { type => 'action', kind => 'press', target => 'refresh', value => 'folders.refresh' });
+ok($folders_refresh->{'handled'} && $folders_refresh->{'force'}, 'folders refresh asks for a fresh state');
+my $locked_folders = subs::ui_protocol_state('folders', 480, 320, { ok => 0, locked => 1, entries => [] }, 2);
+my %locked_folders_item = map { ($_->{'id'} // '') => $_ } @{ $locked_folders->{'items'} || [] };
+is($locked_folders_item{'count'}{'text'}, 'Locked', 'a locked folder says so');
+is($locked_folders_item{'empty'}{'text'}, 'Folder is locked', 'with a locked placeholder');
+my $error_folders = subs::ui_protocol_state('folders', 480, 320, { ok => 0, error => 'That folder is not inside your home.', entries => [] }, 3);
+my %error_folders_item = map { ($_->{'id'} // '') => $_ } @{ $error_folders->{'items'} || [] };
+like($error_folders_item{'count'}{'text'}, qr/not inside your home/, 'a refused folder shows the reason');
+my $empty_folders = subs::ui_protocol_state('folders', 480, 320, { ok => 1, name => 'Home', entries => [] }, 4);
+my %empty_folders_item = map { ($_->{'id'} // '') => $_ } @{ $empty_folders->{'items'} || [] };
+is($empty_folders_item{'count'}{'text'}, 'Home - No entries', 'an empty folder says No entries');
+is($empty_folders_item{'empty'}{'text'}, 'This folder is empty', 'with an empty placeholder');
+{
+	no warnings 'once';
+	local *subs::folders_home_listing = sub { return { ok => 1, name => 'Home', entries => [ { name => 'docs', dir => 1, sealed => 0 } ] }; };
+	my $live = subs::ui_protocol_state('folders', 480, 320, undef, 5);
+	my %live_item = map { ($_->{'id'} // '') => $_ } @{ $live->{'items'} || [] };
+	is($live_item{'count'}{'text'}, 'Home - 1 entry', 'the Folders source reads folders_home_listing');
+	is($live_item{'entry_0'}{'text'}, 'docs/', 'and lists the entry');
+}
+{
+	no warnings 'once';
+	local *subs::_guide_folders_private_open = sub { return 0; };
+	my $locked = subs::folders_home_listing('');
+	ok($locked->{'locked'}, 'folders_home_listing returns the private lock');
+	is(scalar @{ $locked->{'entries'} || [] }, 0, 'without naming any entry');
+	local *subs::_guide_folders_private_open = sub { return 1; };
+	my $tmpdir = tempdir(CLEANUP => 1);
+	mkdir "$tmpdir/docs";
+	write_file("$tmpdir/note.txt", 'x');
+	write_file("$tmpdir/secret.enc", 'x');
+	local *subs::_guide_folders_home_dir = sub { return $tmpdir; };
+	local *subs::_guide_folders_resolve_path = sub { return $tmpdir; };
+	local *subs::_guide_folders_display_name = sub { return 'Home'; };
+	local *subs::path_is_under = sub { return 1; };
+	local *subs::path_is_within = sub { return 1; };
+	my $listing = subs::folders_home_listing('');
+	ok($listing->{'ok'}, 'folders_home_listing reads an unlocked home folder');
+	is($listing->{'entries'}[0]{'name'}, 'docs', 'a folder sorts before files');
+	is($listing->{'entries'}[0]{'dir'}, 1, 'and is marked a folder');
+	is($listing->{'entries'}[2]{'name'}, 'secret.enc', 'and a sealed name is last');
+	is($listing->{'entries'}[2]{'sealed'}, 1, 'and marked sealed');
+}
+
+my $chat_state = {
+	conversations => [
+		{ key => 'c:1', name => 'Ada', kind => 'chat', preview => 'hi there', unread => 2, latest_ts => 1000 },
+		{ key => 'p:2', name => 'Bob', kind => 'text', preview => '', unread => 0, latest_ts => 500 },
+	],
+	scroll => 0,
+};
+my $chat_ui = subs::ui_protocol_state('chat', 480, 320, $chat_state, 1);
+my %chat_item = map { ($_->{'id'} // '') => $_ } @{ $chat_ui->{'items'} || [] };
+is($chat_item{'title'}{'text'}, 'Chat', 'the Chat screen has its title');
+is($chat_item{'count'}{'text'}, '2 conversations', 'and the conversation count');
+is($chat_item{'conversations'}{'role'}, 'list', 'with a scrollable conversation list');
+is($chat_item{'conversation_0'}{'text'}, 'Ada (chat); latest: hi there; 2 unread', 'and a row with preview and unread count');
+is($chat_item{'conversation_1'}{'text'}, 'Bob (text)', 'and a quiet conversation');
+is($chat_item{'refresh'}{'action'}, 'chat.refresh', 'Refresh re-reads the chats');
+my $chat_scroll = subs::ui_protocol_action('chat', { type => 'action', kind => 'scroll', target => 'conversations', value => '24' });
+ok($chat_scroll->{'handled'}, 'scrolling the conversation list is handled');
+my $chat_refresh = subs::ui_protocol_action('chat', { type => 'action', kind => 'press', target => 'refresh', value => 'chat.refresh' });
+ok($chat_refresh->{'handled'} && $chat_refresh->{'force'}, 'chat refresh asks for a fresh state');
+my $empty_chat = subs::ui_protocol_state('chat', 480, 320, { conversations => [] }, 2);
+my %empty_chat_item = map { ($_->{'id'} // '') => $_ } @{ $empty_chat->{'items'} || [] };
+like($empty_chat_item{'empty'}{'text'}, qr/No conversations/, 'an empty chat list says so');
+{
+	no warnings 'once';
+	local *subs::chat_conversation_list = sub { return [ { name => 'Ada', kind => 'chat', preview => 'hello', unread => 1 } ]; };
+	my $live = subs::ui_protocol_state('chat', 480, 320, undef, 3);
+	my %live_item = map { ($_->{'id'} // '') => $_ } @{ $live->{'items'} || [] };
+	is($live_item{'count'}{'text'}, '1 conversation', 'the Chat source reads chat_conversation_list');
+	is($live_item{'conversation_0'}{'text'}, 'Ada (chat); latest: hello; 1 unread', 'and lists the conversation');
+}
+{
+	no warnings 'once';
+	require JawnOS::Domain::GuideChat;
+	local *subs::_guide_chat_me = sub { return 'me'; };
+	local *subs::_guide_chat_suds = sub { return 'key'; };
+	local *subs::_guide_chat_text = sub { my ($suds, $row, $cap) = @_; return $row->{'body'} // ''; };
+	local *subs::_guide_chat_conversations = sub { return [
+		{ key => 'c:1', kind => 'chat', name => 'Ada', latest_ts => 100, unread => 2, latest => { body => 'hi', _incoming => 1 } },
+		{ key => 'p:2', kind => 'sms', name => 'Bob', latest_ts => 50, unread => 0, latest => { body => 'yo', _incoming => 0 } },
+	] };
+	my $list = subs::chat_conversation_list();
+	is(scalar @{$list}, 2, 'chat_conversation_list returns the conversations');
+	is($list->[0]{'preview'}, 'hi', 'an incoming preview has no Me prefix');
+	is($list->[1]{'preview'}, 'Me: yo', 'and an outgoing preview is prefixed');
+}
+
+my $measures_state = {
+	measures => [
+		{ key => 'steps', name => 'Steps', app => 'Health', pv => '1200' },
+		{ key => 'weight', name => 'weight', app => '', pv => '' },
+	],
+	scroll => 0,
+};
+my $measures_ui = subs::ui_protocol_state('measures', 480, 320, $measures_state, 1);
+my %measures_item = map { ($_->{'id'} // '') => $_ } @{ $measures_ui->{'items'} || [] };
+is($measures_item{'title'}{'text'}, 'Measures', 'the Measures screen has its title');
+is($measures_item{'count'}{'text'}, '2 measures', 'and the measure count');
+is($measures_item{'measures'}{'role'}, 'list', 'with a scrollable measure list');
+is($measures_item{'measure_0'}{'text'}, 'Steps (steps) - Health - 1200', 'and a row with name, key, app and PV');
+is($measures_item{'measure_1'}{'text'}, 'weight', 'and a bare measure row');
+is($measures_item{'refresh'}{'action'}, 'measures.refresh', 'Refresh re-reads measures');
+my $measures_scroll = subs::ui_protocol_action('measures', { type => 'action', kind => 'scroll', target => 'measures', value => '24' });
+ok($measures_scroll->{'handled'}, 'scrolling the measure list is handled');
+my $measures_refresh = subs::ui_protocol_action('measures', { type => 'action', kind => 'press', target => 'refresh', value => 'measures.refresh' });
+ok($measures_refresh->{'handled'} && $measures_refresh->{'force'}, 'measures refresh asks for a fresh state');
+my $empty_measures = subs::ui_protocol_state('measures', 480, 320, { measures => [] }, 2);
+my %empty_measures_item = map { ($_->{'id'} // '') => $_ } @{ $empty_measures->{'items'} || [] };
+like($empty_measures_item{'empty'}{'text'}, qr/No measures/, 'an empty measure list says so');
+{
+	no warnings 'once';
+	local *subs::settings_grabber = sub { return { measures => '{"steps":{"name":"Steps","app":"health","pv":"1200"},"weight":{}}' }; };
+	local *subs::format_name = sub { my $n = shift; return ucfirst $n; };
+	my $live = subs::ui_protocol_state('measures', 480, 320, undef, 3);
+	my %live_item = map { ($_->{'id'} // '') => $_ } @{ $live->{'items'} || [] };
+	is($live_item{'count'}{'text'}, '2 measures', 'the Measures source reads settings.measures');
+	is($live_item{'measure_0'}{'text'}, 'Steps (steps) - Health - 1200', 'and formats the measure row');
+	is($live_item{'measure_1'}{'text'}, 'weight', 'and a measure with no details');
+}
+
+like($design, qr/A1 Travel, Inventory, Folders, Chat and Measures protocol screens landed/, 'the design note records the five new screens');
+like($matrix, qr/Travel, Inventory, Folders, Chat and Measures are ported to protocol screens/, 'and the acceptance plan names them');
 
 done_testing();

@@ -778,4 +778,50 @@ sub guide_travel_answer {
 	return { ok => 1, speech => 'No departure from home is recorded in the last thirty days.' };
 }
 
+# The measured places a person can be at, read-only for the native Travel
+# screen. Wraps the spoken answer's own place rule (_guide_travel_places).
+sub travel_place_list {
+	my $places = _guide_travel_places();
+	$places = [] unless ref $places eq 'ARRAY';
+	my @out;
+	foreach my $p (@{ $places }) {
+		next unless ref $p eq 'HASH';
+		my $app = defined $p->{'app'} ? "$p->{'app'}" : '';
+		my $name = defined $p->{'name'} && length "$p->{'name'}" ? "$p->{'name'}" : $app;
+		next unless length $name;
+		push @out, {
+			app => $app,
+			name => $name,
+			lat => defined $p->{'lat'} ? 0 + $p->{'lat'} : 0,
+			lon => defined $p->{'lon'} ? 0 + $p->{'lon'} : 0,
+		};
+	}
+	return \@out;
+}
+
+# Trips (an appointment with filed position fixes) in an epoch-ms window;
+# newest first for the native Travel screen. Wraps _guide_travel_trips.
+sub travel_trip_list {
+	my ($begin, $end) = @_;
+	my $now = eval { &subs::rightNow() } || time() * 1000;
+	$end = $now unless defined $end && "$end" =~ /^-?\d+$/;
+	$begin = $end - 30 * 86400 * 1000 unless defined $begin && "$begin" =~ /^-?\d+$/;
+	my $trips = _guide_travel_trips($begin, $end);
+	$trips = [] unless ref $trips eq 'ARRAY';
+	my @out;
+	foreach my $t (@{ $trips }) {
+		next unless ref $t eq 'HASH';
+		my $name = defined $t->{'name'} ? "$t->{'name'}" : '';
+		$name = defined $t->{'app'} ? "$t->{'app'}" : '' unless length $name;
+		push @out, {
+			uuid => defined $t->{'uuid'} ? "$t->{'uuid'}" : '',
+			app => defined $t->{'app'} ? "$t->{'app'}" : '',
+			name => $name,
+			at => defined $t->{'at'} ? int($t->{'at'}) : 0,
+			fixes => int($t->{'fixes'} || 0),
+		};
+	}
+	return [ reverse @out ];
+}
+
 1;

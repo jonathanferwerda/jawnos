@@ -753,4 +753,36 @@ sub guide_inventory_answer {
 	return { ok => 1, speech => $speech . '.' };
 }
 
+# The house's tracked apps with their record count and total time, read-only
+# for the native Inventory screen. A row counts when the appointment carries
+# time, money, quantity or a measures batch; model names the app when app is
+# blank, matching the panel's own row selection (_guide_inventory_rows).
+sub inventory_app_overview {
+	my $rows = eval {
+		&subs::db_query(
+			"select coalesce(nullif(app,''), model) as app_name, count(*) as records, coalesce(sum(abs(cast(duration as integer))),0) as duration, coalesce(sum(abs(cast(total as real))),0) as total from appointments where coalesce(nullif(app,''), nullif(model,'')) is not null and (coalesce(duration,0) != 0 or coalesce(total,0) != 0 or coalesce(quantity,0) != 0 or (measures is not null and measures != '')) group by coalesce(nullif(app,''), model) order by records desc, app_name limit 200"
+		)->hashes;
+	} || [];
+	my @out;
+	foreach my $r (@{ ref $rows eq 'ARRAY' ? $rows : [] }) {
+		next unless ref $r eq 'HASH';
+		my $app = defined $r->{'app_name'} ? "$r->{'app_name'}" : '';
+		$app =~ s/^\s+|\s+$//g;
+		next unless length $app;
+		my $name = eval { &subs::format_name($app) };
+		$name = $app unless defined $name && length $name;
+		my $duration = int($r->{'duration'} || 0);
+		my $duration_text = _guide_inventory_fmt('duration', $duration, undef);
+		push @out, {
+			app => $app,
+			name => $name,
+			records => int($r->{'records'} || 0),
+			duration => $duration,
+			duration_text => defined $duration_text ? "$duration_text" : '',
+			total => 0 + ($r->{'total'} || 0),
+		};
+	}
+	return \@out;
+}
+
 1;

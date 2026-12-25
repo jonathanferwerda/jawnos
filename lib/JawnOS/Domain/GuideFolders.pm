@@ -526,4 +526,47 @@ sub _guide_folders_answer_inner {
 	return { ok => 1, speech => 'Folders: ' . join('; ', @parts) . '.' };
 }
 
+# One home folder's listing for the native Folders screen. It keeps the
+# spoken answer's private gate and home-only bound, reads names with readdir
+# only (dotfiles out) and never opens a sealed name. Folders sort first.
+sub folders_home_listing {
+	my ($want) = @_;
+	unless (_guide_folders_private_open({})) {
+		return { ok => 0, locked => 1, name => '', path => '', entries => [],
+			error => _guide_folders_locked_speech() };
+	}
+	my $path = _guide_folders_resolve_path($want);
+	my $home = _guide_folders_home_dir();
+	my $under = eval { &subs::path_is_under($path, $home) };
+	my $label = _guide_folders_display_name($path);
+	unless ($under) {
+		return { ok => 0, name => $label, path => '', entries => [],
+			error => 'That folder is not inside your home.' };
+	}
+	my $within = eval { &subs::path_is_within($path, $home) };
+	unless ($within) {
+		return { ok => 0, name => $label, path => '', entries => [],
+			error => 'That folder is not inside your home.' };
+	}
+	unless (-d $path) {
+		return { ok => 0, name => $label, path => '', entries => [],
+			error => 'There is no folder called ' . $label . ' in your home.' };
+	}
+	my @entries;
+	foreach my $name (_guide_folders_entry_names($path)) {
+		my $full = $path . '/' . $name;
+		push @entries, {
+			name => $name,
+			dir => (-d $full ? 1 : 0),
+			sealed => ($name =~ /\.enc$/i ? 1 : 0),
+		};
+	}
+	@entries = sort {
+		$b->{'dir'} <=> $a->{'dir'}
+			|| lc($a->{'name'}) cmp lc($b->{'name'})
+			|| $a->{'name'} cmp $b->{'name'}
+	} @entries;
+	return { ok => 1, name => $label, path => $path, entries => \@entries };
+}
+
 1;
