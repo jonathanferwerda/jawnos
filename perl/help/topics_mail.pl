@@ -109,21 +109,23 @@ $topic{'mailbox'} = {
 $topic{'process_monitor'} = {
 		title => 'Process Monitor', category => 'apps', app => 'process_monitor',
 		templates => [ 'templates/monitor/monitor.html.ep', 'public/js/manager/monitor.js' ],
-		controls => [ 'Sort by CPU to find what is busy', 'Sort by memory to find what is busy', 'Choose the machine this Process Monitor watches' ],
-		verified => '2026-12-07',
-		summary => 'Live CPU, memory and battery health, per-core graphs and a process list.',
+		controls => [ 'Sort by CPU to find what is busy', 'Sort by memory to find what is busy', 'Choose the machine this Process Monitor watches', 'History', 'Range', 'Drain' ],
+		verified => '2026-12-25',
+		summary => 'Live CPU, memory and battery health, per-core graphs and a process list, with a History view of the last week of battery, drain, screen and WebUI time and the power plan.',
 		body => [
 			'Process Monitor is the system\'s own dashboard: live CPU and memory readings, per-core graphs and a sortable process list. It is how you see what JawnOS — and everything else on the machine — is actually doing.',
 			'Choose a machine in the Machine picker at the top to watch this machine or another active machine in the house. The choice is remembered across openings, so Process Monitor returns to the machine you were looking at, and it is the peer work is outsourced to when this box is too busy. A machine that goes offline shows as offline and the list says it is unreachable until it answers again.',
 			'The health strip along the top says how many processes jawn is running (including the master), the machine\'s load average and uptime, how many sync jobs are running and how many peers are linked, and the database and write-ahead-log sizes. On a machine with a battery it also shows charge, charging state, temperature, voltage, current and battery health. PPH is the battery\'s percent-per-hour draw, measured as a robust slope over the discharging samples in the last three hours, and only once the pack has moved at least two percent across twenty minutes; on a desktop, where every process is visible, it is scaled by jawn\'s share of the CPU so it reads as jawn\'s own rate, while a phone hides other apps and therefore shows the device rate. When the slope is too flat or too noisy to measure, the strip says so rather than inventing a number. Hover the strip for the measurement window and the last sync job\'s note.',
 			'The main server adds a worker while every worker is inside a request and retires the extra one when they have been quiet for half a minute, so a burst of slow requests - a language model answer, a mail fetch - does not leave the rest of the interface queued behind them. That is why the process count can rise for a while and settle back on its own. The resting count and that ceiling are set per server under Configure -> Sys -> Workers; config.json\'s `main_workers` (0 keeps the automatic choice for the device) and `main_workers_max` remain the fallback for a headless machine.',
+			'Press History beside the Machine picker for the last week of performance for that machine, read from the battery and power log. The graph leads with the Battery percent over the range and marks a battery drain takeoff when a sustained rise is detected against the first day. Below it, the Drain chart shows percent per hour, with a selector for all drain, Screen on, Screen off, WebUI on and WebUI off, and a dashed baseline; Activity shows screen-on hours, WebUI-visible hours and CPU average; and the Power plan and Source bands show the laptop plan (Auto, Power saver, Balanced, Performance) and whether it was on mains or battery. The summary tiles give the last 24 hours and the range rate, the screen and WebUI time, the battery range and the version that recorded the rows. Range switches between 24 hours, 7 days and 30 days; the graph reads the synced rollups so a peer\'s week is there even while the peer is asleep. The rows carry the JawnOS version that made the recording, and raw samples are removed after 7 days while 15-minute, 1-hour and 6-hour summaries are kept for 30 days, 90 days and one year.',
 		],
 		steps => [
 			'Open Process Monitor.',
 			'Pick a machine from the Machine list to watch it; the choice is remembered.',
 			'Read the health strip for jawn\'s process count, load, sync, the battery\'s temperature and voltage, and PPH (jawn\'s percent-per-hour draw).',
 			'Read the headline CPU and memory figures under it.',
-			'Sort the process list by CPU or memory to find what is busy.'
+			'Sort the process list by CPU or memory to find what is busy.',
+			'Press History beside the Machine picker to see the last week of battery, drain, screen/WebUI time and the power plan for the chosen machine; pick the Range and Drain metric to change what the charts show, and press Live to go back to the process list.'
 		],
 		related => [ 'configure', 'terminal' ]
 	};

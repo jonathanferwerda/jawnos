@@ -477,11 +477,28 @@ sub action_3186 {
 sub action_4940 {
 	my $c = shift;
 	my $timestamp = $c->param('timestamp');
+	my $monitor_target = &process_monitor_remote_target();
+	my $asked = $c->param('target');
+	if (defined $asked && !ref $asked && length $asked) {
+		$asked =~ s/^\s+|\s+$//g;
+		if ($asked eq 'local') { $monitor_target = ''; }
+		else {
+			my $peer = &process_monitor_remote_peer($asked);
+			$monitor_target = $peer ? ($peer->{'uuid'} || $asked) : $asked;
+		}
+	}
+	my $view = (($c->param('view') // '') eq 'history') ? 'history' : '';
+	my $history_device = $c->param('device');
+	$history_device = '' unless defined $history_device && !ref $history_device;
+	$history_device =~ s/^\s+|\s+$//g;
+	$history_device = substr($history_device, 0, 255);
 	my $contents = $c->render_to_string(
 		template => 'monitor/monitor',
 		timestamp => $timestamp,
 		monitor_machines => &process_monitor_remote_machines(),
-		monitor_target => &process_monitor_remote_target()
+		monitor_target => $monitor_target,
+		monitor_view => $view,
+		monitor_history_device => $history_device
 	);
 	my $window = &Manager::window_maker({ user_agent => $c->param('user_agent'), app => 'process_monitor', contents => $contents }, $timestamp);
 	$c->render(json => { window => $window });

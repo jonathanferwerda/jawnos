@@ -28,20 +28,21 @@ my $soft_css = read_file($root . '/public/css/soft_keyboard.css');
 my $features_help = help_source();
 my $functions_help = read_file($root . '/perl/help/topics_functions.pl');
 
-# --- a machine's card opens remote_control on that machine -------------------
-like($htop, qr/class="level_tile level_you remote_control_open hover" machine=""/,
-	'this machine\'s card opens the Me view too');
-like($htop, qr/class="level_tile remote_control_open hover/,
-	'a peer card is the remote-control opener');
+# --- a machine's card opens Process Monitor's History on that machine -------
+like($htop, qr/class="level_tile level_you power_history_open hover" machine=""/,
+	'this machine\'s card opens its own history');
+like($htop, qr/class="level_tile power_history_open hover/,
+	'a peer card is the history opener');
 like($htop, qr/machine="<%= \$m->\{'signatorial'\} %>"/,
 	'the card names the peer it opens');
-like($htop, qr/hint="<%= &subs::ui\('Open Remote control in the Network app'\) %>"/,
+like($htop, qr/class="level_tile level_device power_history_open hover[^"]*" device="<%= \$d->\{'chip_id'\} \|\| '' %>"/,
+	'a board card is a history opener too');
+like($htop, qr/hint="<%= &subs::ui\('Open this machine\\'s history in Process Monitor'\) %>"/,
 	'the card says what the press does');
-like($menu, qr/\$\(document\)\.on\('click', '\.remote_control_open'/,
-	'the System page has the opener handler');
-like($menu, qr/appWindowOpener\('network'/, 'it opens the Network app');
-like($menu, qr/networkTabShow\('remote', true\)/, 'on its Remote Machines tab');
-like($menu, qr/network_remote_toggle/, 'and expands that machine\'s accordion');
+like($menu, qr/\$\(document\)\.on\('click', '\.power_history_open'/,
+	'the System page has the history opener handler');
+like($menu, qr/monitorOpener\(\{ target: device \? '' : machine, device: device, view: 'history' \}\)/,
+	'it opens Process Monitor with the machine, board and history view');
 like($menu, qr/if \(jawnosStartMenuOpen\(\)\) \{ startMenuToggle\(\); \}/,
 	'the press puts the start menu away');
 
@@ -90,14 +91,14 @@ like($soft, qr/top = Math\.max\(limit, Math\.min\(top, Math\.max\(limit, \$\(win
 	'its saved spot is written back inside the screen');
 
 # --- the guide says so ------------------------------------------------------
-like($features_help, qr/Network app\\'s Remote Machines tab with that machine\\'s Remote control accordion open/,
-	'the start-menu topic names the door');
-like($features_help, qr/this machine\\'s own card opens the same tab/,
-	'the start-menu topic names this machine\'s own door');
-like($functions_help, qr/opens the tab with that machine\\'s accordion already expanded/,
-	'the remote_control topic names the door');
-like($functions_help, qr/this machine\\'s own card opens the tab too/,
-	'the remote_control topic names this machine\'s card');
+like($features_help, qr/press on a peer\\'s card opens Process Monitor\\'s History view for that machine for the last week/,
+	'the start-menu topic names the history door');
+like($features_help, qr/press on a board\\'s card opens that board\\'s history/,
+	'the start-menu topic names the board door');
+like($functions_help, qr/press on a peer\\'s card on the start menu\\'s System page opens Process Monitor\\'s History view for that machine/,
+	'the remote_control topic names the history door');
+like($functions_help, qr/Network app\\'s Remote Machines tab stays the place to send a remote control command/,
+	'the remote_control topic keeps the Remote Machines door');
 
 # --- each peer card carries its own Go button, bottom right ------------------
 like($htop, qr/class="level_go remote_manager_open" uuid="<%= \$m->\{'uuid'\} %>" manager="<%= \$m->\{'manager'\} %>"/,

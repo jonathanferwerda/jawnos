@@ -168,6 +168,10 @@ sub job_slow_loops {
 		# The thermal guard rides the same ten seconds: above the chosen target it
 		# narrows the plan's speed ceiling, and restores it once the machine cools.
 		{ name => 'thermal guard', first => 15, every => 10, run => sub { &subs::power_thermal_tick(); } },
+		# The battery/power log (docs/power-log.md): one sample a minute, and a
+		# rollup/prune pass on an hourly marker. Raw stays local; the buckets sync.
+		{ name => 'power log', first => 30, every => 60, run => sub { &subs::power_log_tick(); } },
+		{ name => 'power log rollup', first => 45, every => 3600, run => sub { &subs::power_log_maintenance(); } },
 		# The network changed or a new boot reset it: keep the saved addressing
 		# profile applied. The applied row makes the minute tick a no-op while the
 		# live network already matches, and turning management off skips it.

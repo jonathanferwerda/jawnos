@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-25
 
+- v0.1.7394 - Power log S1-S5: sampling, rollup, presence, history and System card
 - v0.1.7393 - Agent teams idle wake: only queue locally when the coding host resolves here
 - v0.1.7392 - tests: pin 106/106 runtime probes, count host evals correctly and harden interrupt tests
 - engine: A4.10.5 A4.10 exit tests, console measurements and docs

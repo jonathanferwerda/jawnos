@@ -196,9 +196,9 @@ elsif ($sp->{'known'} && defined $sp->{'age'} && $sp->{'age'} < 300) {
 	<% foreach my $m ( @local ) { %>
 		<% my $b = $m->{'battery'} || {}; %>
 		<% my $pct = $b->{'percentage'}; %>
-		<%# this machine's card is its door too: no machine named means the
-		    remote_control panel opens on its Me view %>
-		<div class="level_tile level_you remote_control_open hover" machine="" hint="<%= &subs::ui('Open Remote control in the Network app') %>">
+		<%# a card is its door: the press opens Process Monitor's History for
+		    that device (docs/power-log.md) %>
+		<div class="level_tile level_you power_history_open hover" machine="" hint="<%= &subs::ui('Open this machine\'s history in Process Monitor') %>">
 			<div class="level_top">
 				<span class="level_name"><%= $m->{'hostname'} || &subs::ui('this machine') %></span>
 				<% if (defined $pct) { %><span class="level_pct <%= $level_class->($pct) %>"><%= sprintf('%.0f%%', $pct) %></span>
@@ -223,9 +223,9 @@ elsif ($sp->{'known'} && defined $sp->{'age'} && $sp->{'age'} < 300) {
 	<% foreach my $m ( @peers ) { %>
 		<% my $b = $m->{'battery'} || {}; %>
 		<% my $pct = $b->{'percentage'}; %>
-		<%# a machine's card is its door: the press opens the Assistant's
-		    remote_control panel already pointed at that peer %>
-		<div class="level_tile remote_control_open hover<% if ($m->{'stale'}) { %> level_stale<% } %>" machine="<%= $m->{'signatorial'} %>" hint="<%= &subs::ui('Open Remote control in the Network app') %>">
+		<%# a machine's card is its door: the press opens Process Monitor's
+		    History already pointed at that peer %>
+		<div class="level_tile power_history_open hover<% if ($m->{'stale'}) { %> level_stale<% } %>" machine="<%= $m->{'signatorial'} %>" hint="<%= &subs::ui('Open this machine\'s history in Process Monitor') %>">
 			<div class="level_top">
 				<span class="level_name"><%= $m->{'hostname'} || &subs::ui('machine') %></span>
 				<% if (defined $pct) { %><span class="level_pct <%= $level_class->($pct) %>"><%= sprintf('%.0f%%', $pct) %></span>
@@ -242,8 +242,8 @@ elsif ($sp->{'known'} && defined $sp->{'age'} && $sp->{'age'} < 300) {
 			<% my $eta = $eta_text->($b); %>
 			<% if ($eta ne '') { %><div class="level_eta"><%= $eta %></div><% } %>
 			<%# Go goes straight to that machine's own Manager (the roster
-			    row's uuid/manager), not the Remote control panel the card
-			    itself opens. Only a peer with a roster address gets one. %>
+			    row's uuid/manager), not the History view the card itself opens.
+			    Only a peer with a roster address gets one. %>
 			<% if (length($m->{'uuid'} || '') && length($m->{'manager'} || '')) { %><button type="button" class="level_go remote_manager_open" uuid="<%= $m->{'uuid'} %>" manager="<%= $m->{'manager'} %>" hint="<%= &subs::ui('Open this machine\'s Manager') %>"><%= &subs::lang('common.go') %></button><% } %>
 		</div>
 	<% } %>
@@ -251,7 +251,7 @@ elsif ($sp->{'known'} && defined $sp->{'age'} && $sp->{'age'} < 300) {
 		<div class="levels_caption"><%= &subs::ui('Devices') %></div>
 		<% foreach my $d ( @devices ) { %>
 			<% my $pct = $d->{'battery'}; %>
-			<div class="level_tile level_device<% if (!$d->{'online'}) { %> level_stale<% } %>">
+			<div class="level_tile level_device power_history_open hover<% if (!$d->{'online'}) { %> level_stale<% } %>" device="<%= $d->{'chip_id'} || '' %>" hint="<%= &subs::ui('Open this board\'s history in Process Monitor') %>">
 				<div class="level_top">
 					<span class="level_name"><%= $d->{'name'} || &subs::format_name($d->{'purpose'} || &subs::ui('device')) %></span>
 					<% if (defined $pct) { %><span class="level_pct <%= $level_class->($pct) %>"><%= sprintf('%.0f%%', $pct) %></span>

@@ -46,6 +46,44 @@ sub action_53011 {
 	$c->render(json => $answer);
 }
 
+# Resolve a machine card's key to the key the power log stored. An empty key or
+# 'local' is this machine; a peer uuid from Process Monitor is its signatorial;
+# a board chip id is already its key.
+sub power_history_device_key {
+	my ($raw) = @_;
+	$raw = '' unless defined $raw && !ref $raw;
+	$raw =~ s/^\s+|\s+$//g;
+	$raw = substr($raw, 0, 255);
+	my $me = eval { &subs::signatorial_designer() } || '';
+	return $me if $raw eq '' || $raw eq 'local' || (length $me && $raw eq $me);
+	my $row = eval {
+		&subs::db_query('select signatorial from remote_machines where uuid = ? limit 1', $raw)->hashes->[0];
+	};
+	return $row->{'signatorial'} if ref $row eq 'HASH' && length($row->{'signatorial'} // '');
+	return $raw;
+}
+
+# GET /manager/power/history?device=&range=&from=&to=&tier=
+# The week history calculation for a machine or board card (docs/power-log.md).
+sub action_58400 {
+	my $c = shift;
+	my $device = &power_history_device_key($c->param('device'));
+	my $now = &subs::rightNow();
+	my $to = $c->param('to');
+	$to = $now unless defined $to && !ref $to && $to =~ /^\d{1,16}$/;
+	my $from = $c->param('from');
+	my $range = $c->param('range');
+	if ((!defined $from || !length $from || $from !~ /^\d{1,16}$/)
+		&& defined $range && !ref $range && $range =~ /^\d+(?:\.\d+)?$/ && $range > 0) {
+		$from = $to - int($range * 86_400_000);
+	}
+	my $tier = $c->param('tier');
+	my $result = eval {
+		&subs::power_log_history($device, { from => $from, to => $to, tier => $tier });
+	};
+	$c->render(json => $result || { ok => 0, error => 'the power history could not be read' });
+}
+
 # POST /manager/power/plan
 #
 # Saving a source's plan is also the moment to use it, when that source is the

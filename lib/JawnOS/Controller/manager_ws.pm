@@ -588,7 +588,7 @@ sub action_47050 {
 				}
 			}
 		}
-		elsif (($data->{'type'} || '') eq 'window_event') { eval { &window_event_record({ data => $data, app => $app, browser_tab_id => $browser_tab_id, hostname => $hostname, user_agent => $user_agent }) }; }
+		elsif (($data->{'type'} || '') eq 'window_event') { eval { &window_event_record({ data => $data, app => $app, browser_tab_id => $browser_tab_id, hostname => $hostname, user_agent => $user_agent }) }; } elsif (($data->{'type'} || '') eq 'webui_visibility') { eval { &webui_visibility_record({ data => $data, app => $app, browser_tab_id => $browser_tab_id, hostname => $hostname, device_id => $data->{'device_id'} }) }; }
 		elsif (($data->{'type'} || '') eq 'terminal_open' && $app eq 'server') {
 			# Every Terminal window names its own pty. A window opened from the
 			# session list attaches to the one still running; a new window starts one.
@@ -757,7 +757,7 @@ sub action_47050 {
 			# connect to last beat, so the clothesline can tell when a device was up.
 			# A parked room row is left alone. The warranty is bounded (see
 			# websocket_retire), so the closed rows do not pile up as they once did.
-			&subs::websocket_retire({ app => $app, browser_tab_id => $browser_tab_id, room => undef });
+			&subs::websocket_retire({ app => $app, browser_tab_id => $browser_tab_id, room => undef }); eval { &subs::power_log_presence_close({ browser_tab_id => $browser_tab_id }) };
 			delete $gb::ws->{$app}->{$browser_tab_id};
 			if ($app eq 'music') {
 				if ($log_me eq 'on') {
@@ -999,4 +999,35 @@ sub window_event_record {
 		1;
 	};
 	return $ok ? 1 : 0;
+}
+
+# The JawnOS page came into or left view: one presence interval per visible
+# browser tab, feeding the power log's webui_visible state (docs/power-log.md).
+sub webui_visibility_record {
+	my ($args) = @_;
+	return 0 unless ref $args eq 'HASH';
+	my $data = (ref $args->{'data'} eq 'HASH') ? $args->{'data'} : {};
+	my $browser_tab_id = ($args->{'browser_tab_id'} // '') . '';
+	$browser_tab_id =~ s/[<>]//g;
+	$browser_tab_id = substr($browser_tab_id, 0, 255);
+	return 0 unless length $browser_tab_id;
+	my $device_id = ($args->{'device_id'} // $data->{'device_id'} // '') . '';
+	$device_id =~ s/[^A-Za-z0-9._:-]//g;
+	$device_id = substr($device_id, 0, 255);
+	my $app = ($data->{'app'} // $args->{'app'} // '') . '';
+	$app =~ s/[<>]//g;
+	$app = substr($app, 0, 255);
+	my $visible = ($data->{'visible'} // '') =~ /^(?:1|true|yes|on)$/i ? 1 : 0;
+	my $device = eval { &subs::signatorial_designer() } || '';
+	my $res = eval {
+		$visible
+			? &subs::power_log_presence_open({
+				device => $device, device_id => $device_id, browser_tab_id => $browser_tab_id,
+				hostname => $args->{'hostname'} || '', app => $app, now => &subs::rightNow(),
+			})
+			: &subs::power_log_presence_close({
+				device => $device, device_id => $device_id, browser_tab_id => $browser_tab_id, now => &subs::rightNow(),
+			});
+	};
+	return (ref $res eq 'HASH' && $res->{'ok'}) ? 1 : 0;
 }

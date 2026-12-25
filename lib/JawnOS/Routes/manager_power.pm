@@ -15,6 +15,7 @@ sub routes {
 		[53017, 'post', '/manager/power/charge',   'action_53017'],
 		[53018, 'post', '/manager/power/manage',   'action_53018'],
 		[53019, 'post', '/manager/power/guard',    'action_53019'],
+		[58400, 'get',  '/manager/power/history',  'action_58400'],
 		[58319, 'post', '/manager/power/thermal',  'action_58319'],
 		[58320, 'post', '/manager/power/boost_watts', 'action_58320'],
 		[58321, 'post', '/manager/power/brightness', 'action_58321'],

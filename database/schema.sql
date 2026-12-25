@@ -1365,3 +1365,98 @@ CREATE TABLE IF NOT EXISTS office_asset (
 );
 CREATE INDEX IF NOT EXISTS idx1_office_asset ON office_asset (document_uuid);
 CREATE INDEX IF NOT EXISTS idx2_office_asset ON office_asset (sha256);
+
+-- Battery and power log (docs/power-log.md). power_sample is this machine's
+-- raw 60s recording and never leaves it (listed in $gb::forbidden);
+-- power_bucket is the additive rollup that syncs so any machine can draw a
+-- peer's week. Every row carries the JawnOS version that made it.
+CREATE TABLE IF NOT EXISTS power_sample (
+	uuid VARCHAR(255) unique,
+	device VARCHAR(255),
+	device_name VARCHAR(500),
+	kind VARCHAR(16),
+	version VARCHAR(50),
+	at VARCHAR(25),
+	source VARCHAR(25),
+	pct VARCHAR(25),
+	status VARCHAR(25),
+	temp_c VARCHAR(25),
+	voltage VARCHAR(25),
+	current_ma VARCHAR(25),
+	power_w VARCHAR(25),
+	cpu_pct VARCHAR(25),
+	cpu_scope VARCHAR(25),
+	mem_pct VARCHAR(25),
+	cores VARCHAR(25),
+	screen_on VARCHAR(25),
+	webui_visible VARCHAR(25),
+	battery_saver VARCHAR(25),
+	thermal_status VARCHAR(25),
+	power_source VARCHAR(25),
+	power_plan VARCHAR(25),
+	plan_limit VARCHAR(25),
+	plan_boost VARCHAR(25),
+	governor VARCHAR(50),
+	epp VARCHAR(50),
+	firmware_profile VARCHAR(50),
+	cpu_temp_c VARCHAR(25),
+	fan_rpm VARCHAR(25),
+	server_time VARCHAR(25),
+	ost VARCHAR(25)
+);
+CREATE INDEX IF NOT EXISTS idx1_power_sample_device ON power_sample (device, cast(at as integer));
+CREATE INDEX IF NOT EXISTS idx2_power_sample_at ON power_sample (cast(at as integer));
+CREATE TABLE IF NOT EXISTS power_bucket (
+	uuid VARCHAR(255) unique,
+	device VARCHAR(255),
+	device_name VARCHAR(500),
+	kind VARCHAR(16),
+	version VARCHAR(50),
+	tier VARCHAR(16),
+	bucket_start VARCHAR(25),
+	bucket_end VARCHAR(25),
+	samples VARCHAR(25),
+	battery_start VARCHAR(25),
+	battery_end VARCHAR(25),
+	battery_min VARCHAR(25),
+	battery_max VARCHAR(25),
+	battery_avg VARCHAR(25),
+	span_hours VARCHAR(25),
+	drop_pct VARCHAR(25),
+	discharge_hours VARCHAR(25),
+	charge_hours VARCHAR(25),
+	ac_hours VARCHAR(25),
+	screen_on_hours VARCHAR(25),
+	webui_on_hours VARCHAR(25),
+	discharge_screen_on VARCHAR(25),
+	discharge_screen_off VARCHAR(25),
+	discharge_webui_on VARCHAR(25),
+	discharge_webui_off VARCHAR(25),
+	drop_screen_on VARCHAR(25),
+	drop_screen_off VARCHAR(25),
+	drop_webui_on VARCHAR(25),
+	drop_webui_off VARCHAR(25),
+	cpu_avg VARCHAR(25),
+	cpu_max VARCHAR(25),
+	mem_avg VARCHAR(25),
+	plan_seconds LONGTEXT,
+	source_seconds LONGTEXT,
+	server_time VARCHAR(25),
+	ost VARCHAR(25)
+);
+CREATE INDEX IF NOT EXISTS idx1_power_bucket ON power_bucket (device, tier, cast(bucket_start as integer));
+CREATE INDEX IF NOT EXISTS idx2_power_bucket_end ON power_bucket (cast(bucket_end as integer));
+CREATE TABLE IF NOT EXISTS webui_presence (
+	uuid VARCHAR(255) unique,
+	device VARCHAR(255),
+	device_id VARCHAR(255),
+	browser_tab_id VARCHAR(255),
+	hostname VARCHAR(500),
+	app VARCHAR(255),
+	started_at VARCHAR(25),
+	ended_at VARCHAR(25),
+	server_time VARCHAR(25),
+	ost VARCHAR(25)
+);
+CREATE INDEX IF NOT EXISTS idx1_webui_presence_device ON webui_presence (device, cast(started_at as integer));
+CREATE INDEX IF NOT EXISTS idx2_webui_presence_open ON webui_presence (device, browser_tab_id, ended_at);

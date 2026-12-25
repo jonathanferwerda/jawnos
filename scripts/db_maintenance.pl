@@ -15,7 +15,9 @@
 #   1. settings_prune.pl --apply --no-vacuum   (payload keys, orphans, card streams)
 #   2. notifications_retention.pl --apply --blank --keep-days 30
 #      (legacy blank rows and timestamped rows older than 30 days)
-#   3. one VACUUM through DBD::SQLite, whose build carries FTS5
+#   3. power_log_retention.pl --apply
+#      (power_log rollup and the 7d/30d/90d/1y tier deletes)
+#   4. one VACUUM through DBD::SQLite, whose build carries FTS5
 #
 # The sub-scripts own their own safety (dry run by default, a verified backup
 # before a retention delete). This script adds the stop gate and the single
@@ -83,6 +85,8 @@ sub snapshot_handle {
 	return {
 		settings_rows      => &table_rows($dbh, 'settings'),
 		notifications_rows => &table_rows($dbh, 'notifications'),
+		power_sample_rows  => &table_rows($dbh, 'power_sample'),
+		power_bucket_rows  => &table_rows($dbh, 'power_bucket'),
 		file_bytes         => &file_bytes($db),
 		free_bytes         => &free_bytes($dbh),
 	};
@@ -182,12 +186,15 @@ sub main {
 
 	my @prune  = ('scripts/settings_prune.pl', '--db', $db);
 	my @retain = ('scripts/notifications_retention.pl', '--db', $db, '--blank', '--keep-days', 30);
+	my @power  = ('scripts/power_log_retention.pl', '--db', $db);
 	if ($apply) {
 		push @prune,  '--apply', '--no-vacuum';
 		push @retain, '--apply';
+		push @power,  '--apply';
 	}
 	my ($prune_rc, $prune_out)   = &run_step(@prune);
 	my ($retain_rc, $retain_out) = &run_step(@retain);
+	my ($power_rc, $power_out)   = &run_step(@power);
 
 	my $after = &read_snapshot($db) || $before;
 
@@ -203,7 +210,7 @@ sub main {
 	}
 	my $final = &read_snapshot($db) || $after;
 
-	my $rc = ($prune_rc == 0 && $retain_rc == 0 && $vacuum !~ /^failed/) ? 0 : 1;
+	my $rc = ($prune_rc == 0 && $retain_rc == 0 && $power_rc == 0 && $vacuum !~ /^failed/) ? 0 : 1;
 
 	if ($opt{'json'}) {
 		require Mojo::JSON;
@@ -212,6 +219,7 @@ sub main {
 			before => $before, after => $after, final => $final,
 			settings_prune_rc => $prune_rc,
 			notifications_retention_rc => $retain_rc,
+			power_log_retention_rc => $power_rc,
 			vacuum => $vacuum,
 			ok => $rc == 0 ? 1 : 0,
 		}), "\n";
@@ -226,9 +234,13 @@ sub main {
 	printf("  file:          %s -> %s; free pages %s -> %s\n",
 		&human_bytes($before->{'file_bytes'}), &human_bytes($final->{'file_bytes'}),
 		&human_bytes($before->{'free_bytes'}), &human_bytes($final->{'free_bytes'}));
+	printf("  power log:     raw %d -> %d, buckets %d -> %d\n",
+		$before->{'power_sample_rows'}, $after->{'power_sample_rows'},
+		$before->{'power_bucket_rows'}, $after->{'power_bucket_rows'});
 	printf("  vacuum:        %s (DBI/DBD::SQLite)\n", $vacuum);
 	print "  settings_prune:\n", &indent($prune_out, '    | ') if length $prune_out;
 	print "  notifications_retention:\n", &indent($retain_out, '    | ') if length $retain_out;
+	print "  power_log_retention:\n", &indent($power_out, '    | ') if length $power_out;
 	return $rc;
 }
 

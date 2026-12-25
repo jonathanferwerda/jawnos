@@ -462,6 +462,7 @@ sub house_levels_sync {
 	my $devices = (($embedded_cache->{'at'} || 0) + 300000 > &rightNow())
 		? $embedded_cache->{'devices'}
 		: &embedded_levels_scan();
+	eval { &subs::power_log_board_tick($devices) if ref $devices eq 'ARRAY' && scalar @{$devices}; };
 	my $previous = &cache_get({ app => '__president', context => 'levels', subcontext => 'current' });
 	my %previous_machine = map { ($_->{'signatorial'} || '') => $_ }
 		grep { $_->{'signatorial'} } @{ (ref $previous eq 'HASH' ? $previous->{'machines'} : []) || [] };

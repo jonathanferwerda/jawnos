@@ -16,17 +16,26 @@ var monitorCpuMode = null;      // 'cores' | 'aggregate'
 var monitorMemHist = [];
 var monitorTarget = '';         // chosen remote machine uuid, '' for this machine
 var monitorPolling = false;
+var monitorHistoryMode = false;
+var monitorHistoryDevice = '';
+var monitorHistorySeq = 0;
+var monitorHistoryData = null;
 
 $(document).on('click', '.process_monitor_toggle', function() {
 	monitorOpener();
 });
 
-function monitorOpener() {
+function monitorOpener(opts) {
+	opts = opts || {};
 	var timestamp = Date.now();
+	var data = { timestamp: timestamp, user_agent: navigator.userAgent };
+	if (opts.target) { data.target = opts.target; }
+	if (opts.device) { data.device = opts.device; }
+	if (opts.view) { data.view = opts.view; }
 	$.ajax({
 		url: '/manager/process_monitor',
 		type: 'GET',
-		data: { timestamp: timestamp, user_agent: navigator.userAgent },
+		data: data,
 		success: function(response) {
 			windowMaker(response.window);
 			monitorStart();
@@ -36,10 +45,12 @@ function monitorOpener() {
 
 function monitorStart() {
 	monitorTarget = String($('#monitor_remote_machine').val() || '');
+	monitorHistoryDevice = String($('#monitor').attr('data-history-device') || '');
 	monitorSort = { key: 'cpu', dir: -1 };
 	monitorResetData();
 	monitorMarkHeaders();
-	monitorPoll();
+	monitorShowHistory(String($('#monitor').attr('data-view') || '') === 'history', true);
+	if (!monitorHistoryMode) { monitorPoll(); }
 	if (monitorInterval) { clearInterval(monitorInterval); }
 	monitorInterval = setInterval(function() {
 		if (!$('#monitor').length || !$('#monitor').is(':visible')) {
@@ -47,6 +58,7 @@ function monitorStart() {
 			monitorInterval = null;
 			return;
 		}
+		if (monitorHistoryMode) { return; }
 		monitorPoll();
 	}, 2000);
 }
@@ -334,9 +346,11 @@ $(document).on('change', '#monitor_remote_machine', function() {
 				return;
 			}
 			monitorTarget = String(reply.target || '');
+			monitorHistoryDevice = '';
 			monitorResetData();
 			monitorRemoteStatus('');
-			monitorPoll();
+			if (monitorHistoryMode) { monitorHistoryLoad(); }
+			else { monitorPoll(); }
 		},
 		error: function() {
 			select.val(previous);
@@ -351,4 +365,353 @@ $(document).on('click', '#monitor thead th.monitor_sort', function() {
 	else { monitorSort.key = key; monitorSort.dir = (key === 'name' || key === 'pid' || key === 'age') ? 1 : -1; }
 	monitorMarkHeaders();
 	monitorRender();
+});
+
+// ---- the History view (docs/power-log.md) ----------------------------------
+function monitorHistNum(value) {
+	if (value === undefined || value === null || value === '' || isNaN(Number(value))) { return null; }
+	return Number(value);
+}
+
+function monitorHistEsc(value) {
+	return $('<div>').text(value === undefined || value === null ? '' : String(value)).html();
+}
+
+function monitorHistText(text) {
+	return monitorHistEsc((typeof jawnosT === 'function') ? jawnosT(String(text)) : String(text));
+}
+
+function monitorHistRate(value) {
+	var n = monitorHistNum(value);
+	return n === null ? '—' : n.toFixed(2) + '%/h';
+}
+
+function monitorHistDuration(hours) {
+	var h = monitorHistNum(hours);
+	if (h === null || h < 0) { return '—'; }
+	var mins = Math.round(h * 60);
+	if (mins < 60) { return mins + 'm'; }
+	var hh = Math.floor(mins / 60);
+	var mm = mins % 60;
+	return hh + 'h' + (mm ? ' ' + mm + 'm' : '');
+}
+
+function monitorHistDate(ms) {
+	var t = monitorHistNum(ms);
+	if (t === null) { return ''; }
+	var d = new Date(t);
+	try { return d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' }) + ' ' + d.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' }); }
+	catch (e) { return d.toISOString().slice(5, 16).replace('T', ' '); }
+}
+
+function monitorHistDay(ms) {
+	var t = monitorHistNum(ms);
+	if (t === null) { return ''; }
+	var d = new Date(t);
+	try { return d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' }); }
+	catch (e) { return d.toISOString().slice(5, 10); }
+}
+
+function monitorHistNote(text) {
+	return '<div class="monitor_hist_note">' + monitorHistEsc(monitorRemoteText(text)) + '</div>';
+}
+
+function monitorHistoryKey() {
+	return monitorHistoryDevice || monitorTarget || '';
+}
+
+function monitorShowHistory(on, skipLoad) {
+	monitorHistoryMode = !!on;
+	$('#monitor_history_bar').toggle(monitorHistoryMode);
+	$('#monitor_history').toggle(monitorHistoryMode);
+	$('#monitor .monitor_gauges, #monitor .monitor_list').toggle(!monitorHistoryMode);
+	$('#monitor_view_toggle').text(monitorRemoteText(monitorHistoryMode ? 'Live' : 'History'));
+	if (monitorHistoryMode && !skipLoad) { monitorHistoryLoad(); }
+}
+
+function monitorHistoryLoad() {
+	var seq = ++monitorHistorySeq;
+	var range = String($('#monitor_history_range').val() || '7');
+	$('#monitor_history_note').text(monitorRemoteText('Loading\u2026'));
+	$.ajax({
+		url: '/manager/power/history',
+		type: 'GET',
+		dataType: 'json',
+		cache: false,
+		data: { device: monitorHistoryKey(), range: range },
+		success: function(reply) {
+			if (seq !== monitorHistorySeq) { return; }
+			if (!reply || !reply.ok) {
+				$('#monitor_history_note').text(monitorRemoteText((reply && reply.error) || 'the power history could not be read'));
+				monitorHistoryClear();
+				return;
+			}
+			$('#monitor_history_note').text('');
+			monitorHistoryData = reply;
+			monitorHistoryRender();
+		},
+		error: function() {
+			if (seq !== monitorHistorySeq) { return; }
+			$('#monitor_history_note').text(monitorRemoteText('the power history could not be read'));
+			monitorHistoryClear();
+		}
+	});
+}
+
+function monitorHistoryClear() {
+	$('#monitor_history_summary').empty();
+	$('#monitor_history_battery, #monitor_history_pph_chart, #monitor_history_activity, #monitor_history_plan').empty();
+}
+
+function monitorHistoryRender() {
+	var d = monitorHistoryData || {};
+	var s = d.summary || {};
+	var buckets = d.buckets || [];
+	var tiles = [];
+	function tile(label, value) {
+		tiles.push('<span class="monitor_hist_tile"><b>' + monitorHistText(label) + '</b>' + monitorHistEsc(value) + '</span>');
+	}
+	tile('Last 24h', monitorHistRate(s.pph_24h));
+	tile('Range', monitorHistRate(s.pph));
+	tile('Screen on', monitorHistRate(s.pph_screen_on));
+	tile('Screen off', monitorHistRate(s.pph_screen_off));
+	tile('WebUI on', monitorHistRate(s.pph_webui_on));
+	tile('WebUI off', monitorHistRate(s.pph_webui_off));
+	tile('Screen on time', monitorHistDuration(s.screen_on_hours));
+	tile('WebUI time', monitorHistDuration(s.webui_on_hours));
+	if (s.battery_min !== undefined && s.battery_min !== null && s.battery_max !== undefined && s.battery_max !== null) {
+		tile('Battery', Math.round(Number(s.battery_min)) + '%–' + Math.round(Number(s.battery_max)) + '%');
+	}
+	var planBits = [];
+	var planSeconds = s.plan_seconds || {};
+	Object.keys(planSeconds).sort(function(a, b) { return Number(planSeconds[b]) - Number(planSeconds[a]); }).forEach(function(key) {
+		planBits.push(key + ' ' + monitorHistDuration(Number(planSeconds[key]) / 3600));
+	});
+	if (planBits.length) { tile('Plan', planBits.join(' · ')); }
+	var sourceBits = [];
+	var sourceSeconds = s.source_seconds || {};
+	Object.keys(sourceSeconds).sort(function(a, b) { return Number(sourceSeconds[b]) - Number(sourceSeconds[a]); }).forEach(function(key) {
+		sourceBits.push(key + ' ' + monitorHistDuration(Number(sourceSeconds[key]) / 3600));
+	});
+	if (sourceBits.length) { tile('Source', sourceBits.join(' · ')); }
+	tile('Version', d.version || s.version || '—');
+	if (s.takeoff && s.takeoff.at !== undefined) {
+		tile('Takeoff', monitorHistDate(s.takeoff.at) + ' — ' + monitorHistRate(s.takeoff.pph) + ' vs ' + monitorHistRate(s.takeoff.baseline));
+	}
+	else {
+		tile('Takeoff', monitorRemoteText('none in range'));
+	}
+	$('#monitor_history_summary').html(tiles.join(''));
+	monitorHistoryBatteryChart(buckets, d);
+	monitorHistoryPphChart(buckets, d);
+	monitorHistoryActivityChart(buckets, d);
+	monitorHistoryPlanChart(buckets, d);
+}
+
+function monitorHistPlot(buckets, fromArg, toArg) {
+	var from = monitorHistNum(fromArg);
+	var to = monitorHistNum(toArg);
+	if (from === null || to === null || to <= from) {
+		from = null; to = null;
+		buckets.forEach(function(b) {
+			var st = monitorHistNum(b.start), en = monitorHistNum(b.end);
+			if (st !== null && (from === null || st < from)) { from = st; }
+			if (en !== null && (to === null || en > to)) { to = en; }
+		});
+	}
+	if (from === null || to === null || to <= from) { return null; }
+	return { from: from, to: to };
+}
+
+function monitorHistoryBatteryChart(buckets, d) {
+	var $el = $('#monitor_history_battery');
+	var plot = monitorHistPlot(buckets, d.from, d.to);
+	var pts = [];
+	buckets.forEach(function(b) {
+		var v = monitorHistNum(b.battery_avg);
+		if (v === null) { v = monitorHistNum(b.battery_end); }
+		if (v === null) { v = monitorHistNum(b.battery_start); }
+		var st = monitorHistNum(b.start), en = monitorHistNum(b.end);
+		if (v === null || st === null) { return; }
+		pts.push({ t: en === null ? st : (st + en) / 2, v: v });
+	});
+	var title = '<div class="monitor_hist_title">' + monitorHistText('Battery') + ' (%)</div>';
+	if (!pts.length || !plot) { $el.html(title + monitorHistNote('No battery history in this range yet.')); return; }
+	var W = 600, H = 170, L = 36, R = 12, T = 12, B = 22;
+	var plotW = W - L - R, plotH = H - T - B;
+	function x(t) { return L + (t - plot.from) / (plot.to - plot.from) * plotW; }
+	function y(v) { return T + (100 - Math.max(0, Math.min(100, v))) / 100 * plotH; }
+	var line = pts.map(function(p) { return x(p.t).toFixed(1) + ',' + y(p.v).toFixed(1); }).join(' ');
+	var svg = '<svg viewBox="0 0 ' + W + ' ' + H + '" role="img" aria-label="' + monitorHistText('Battery percent') + '">';
+	svg += '<line x1="' + L + '" y1="' + T + '" x2="' + L + '" y2="' + (T + plotH) + '" stroke="currentColor" opacity=".22"/>';
+	svg += '<line x1="' + L + '" y1="' + T + '" x2="' + (W - R) + '" y2="' + T + '" stroke="currentColor" opacity=".12"/>';
+	svg += '<line x1="' + L + '" y1="' + (T + plotH) + '" x2="' + (W - R) + '" y2="' + (T + plotH) + '" stroke="currentColor" opacity=".12"/>';
+	svg += '<text x="' + (L - 4) + '" y="' + (T + 4) + '" text-anchor="end" font-size="10" fill="currentColor" opacity=".6">100%</text>';
+	svg += '<text x="' + (L - 4) + '" y="' + (T + plotH + 4) + '" text-anchor="end" font-size="10" fill="currentColor" opacity=".6">0%</text>';
+	svg += '<polyline fill="none" stroke="#3b7ddd" stroke-width="2" points="' + line + '"/>';
+	var s = d.summary || {};
+	if (s.takeoff && s.takeoff.at !== undefined) {
+		var tx = Math.max(L, Math.min(W - R, x(Number(s.takeoff.at))));
+		svg += '<line x1="' + tx.toFixed(1) + '" y1="' + T + '" x2="' + tx.toFixed(1) + '" y2="' + (T + plotH) + '" stroke="#c0392b" stroke-width="1.5" stroke-dasharray="4 3"/>';
+		svg += '<text x="' + Math.min(W - R - 4, tx + 4).toFixed(1) + '" y="' + (T + 11) + '" font-size="10" fill="#c0392b">' + monitorHistText('takeoff') + '</text>';
+	}
+	svg += '<text x="' + L + '" y="' + (H - 5) + '" font-size="10" fill="currentColor" opacity=".6">' + monitorHistEsc(monitorHistDay(plot.from)) + '</text>';
+	svg += '<text x="' + (W - R) + '" y="' + (H - 5) + '" text-anchor="end" font-size="10" fill="currentColor" opacity=".6">' + monitorHistEsc(monitorHistDay(plot.to)) + '</text>';
+	svg += '</svg>';
+	$el.html(title + svg);
+}
+
+function monitorHistoryPphChart(buckets, d) {
+	var $el = $('#monitor_history_pph_chart');
+	var metric = String($('#monitor_history_metric').val() || 'pph');
+	var labels = { pph: 'All', pph_screen_on: 'Screen on', pph_screen_off: 'Screen off', pph_webui_on: 'WebUI on', pph_webui_off: 'WebUI off' };
+	var title = '<div class="monitor_hist_title">' + monitorHistText('Drain') + ' (%/h) — ' + monitorHistText(labels[metric] || metric) + '</div>';
+	var plot = monitorHistPlot(buckets, d.from, d.to);
+	var vals = [];
+	buckets.forEach(function(b) { var v = monitorHistNum(b[metric]); vals.push(v); });
+	if (!vals.some(function(v) { return v !== null && v > 0; }) || !plot) {
+		$el.html(title + monitorHistNote('No measurable drain in this range yet.'));
+		return;
+	}
+	var max = 0;
+	vals.forEach(function(v) { if (v !== null && v > max) { max = v; } });
+	if (max <= 0) { max = 1; }
+	var pos = vals.filter(function(v) { return v !== null && v > 0; }).sort(function(a, b) { return a - b; });
+	var baseline = pos.length ? pos[Math.floor(pos.length / 2)] : 0;
+	var W = 600, H = 160, L = 36, R = 12, T = 12, B = 22;
+	var plotW = W - L - R, plotH = H - T - B;
+	var step = plotW / Math.max(1, buckets.length);
+	var barW = Math.max(1, step * 0.72);
+	var svg = '<svg viewBox="0 0 ' + W + ' ' + H + '" role="img" aria-label="' + monitorHistText('Drain rate') + '">';
+	svg += '<line x1="' + L + '" y1="' + T + '" x2="' + L + '" y2="' + (T + plotH) + '" stroke="currentColor" opacity=".22"/>';
+	svg += '<line x1="' + L + '" y1="' + (T + plotH) + '" x2="' + (W - R) + '" y2="' + (T + plotH) + '" stroke="currentColor" opacity=".16"/>';
+	buckets.forEach(function(b, i) {
+		var v = vals[i];
+		if (v === null || v <= 0) { return; }
+		var bh = Math.max(1, v / max * plotH);
+		var bx = L + i * step + (step - barW) / 2;
+		svg += '<rect x="' + bx.toFixed(1) + '" y="' + (T + plotH - bh).toFixed(1) + '" width="' + barW.toFixed(1) + '" height="' + bh.toFixed(1) + '" fill="#e0704a" opacity=".85"/>';
+	});
+	if (baseline > 0) {
+		var by = T + plotH - (baseline / max * plotH);
+		svg += '<line x1="' + L + '" y1="' + by.toFixed(1) + '" x2="' + (W - R) + '" y2="' + by.toFixed(1) + '" stroke="#3b7ddd" stroke-width="1.5" stroke-dasharray="4 3"/>';
+		svg += '<text x="' + (W - R) + '" y="' + Math.max(T + 10, by - 3).toFixed(1) + '" text-anchor="end" font-size="10" fill="#3b7ddd">' + monitorHistEsc(baseline.toFixed(2) + ' %/h') + '</text>';
+	}
+	svg += '<text x="' + (L - 4) + '" y="' + (T + 4) + '" text-anchor="end" font-size="10" fill="currentColor" opacity=".6">' + monitorHistEsc(max.toFixed(1)) + '</text>';
+	svg += '<text x="' + L + '" y="' + (H - 5) + '" font-size="10" fill="currentColor" opacity=".6">' + monitorHistEsc(monitorHistDay(plot.from)) + '</text>';
+	svg += '<text x="' + (W - R) + '" y="' + (H - 5) + '" text-anchor="end" font-size="10" fill="currentColor" opacity=".6">' + monitorHistEsc(monitorHistDay(plot.to)) + '</text>';
+	svg += '</svg>';
+	$el.html(title + svg);
+}
+
+function monitorHistoryActivityChart(buckets, d) {
+	var $el = $('#monitor_history_activity');
+	var title = '<div class="monitor_hist_title">' + monitorHistText('Activity') + ' — ' + monitorHistText('Screen on') + ' / ' + monitorHistText('WebUI on') + ' / CPU</div>';
+	var plot = monitorHistPlot(buckets, d.from, d.to);
+	var maxHours = 0;
+	buckets.forEach(function(b) {
+		var a = monitorHistNum(b.screen_on_hours);
+		var c = monitorHistNum(b.webui_on_hours);
+		if (a !== null && a > maxHours) { maxHours = a; }
+		if (c !== null && c > maxHours) { maxHours = c; }
+	});
+	var hasCpu = buckets.some(function(b) { var c = monitorHistNum(b.cpu_avg); return c !== null && c > 0; });
+	if ((maxHours <= 0 && !hasCpu) || !plot) { $el.html(title + monitorHistNote('No screen or WebUI activity recorded in this range yet.')); return; }
+	if (maxHours <= 0) { maxHours = 1; }
+	var W = 600, H = 160, L = 36, R = 12, T = 12, B = 22;
+	var plotW = W - L - R, plotH = H - T - B;
+	var step = plotW / Math.max(1, buckets.length);
+	var barW = Math.max(1, step * 0.32);
+	var svg = '<svg viewBox="0 0 ' + W + ' ' + H + '" role="img" aria-label="' + monitorHistText('Activity') + '">';
+	svg += '<line x1="' + L + '" y1="' + T + '" x2="' + L + '" y2="' + (T + plotH) + '" stroke="currentColor" opacity=".22"/>';
+	svg += '<line x1="' + L + '" y1="' + (T + plotH) + '" x2="' + (W - R) + '" y2="' + (T + plotH) + '" stroke="currentColor" opacity=".16"/>';
+	buckets.forEach(function(b, i) {
+		var a = monitorHistNum(b.screen_on_hours);
+		var c = monitorHistNum(b.webui_on_hours);
+		var bx = L + i * step;
+		if (a !== null && a > 0) {
+			var ah = a / maxHours * plotH;
+			svg += '<rect x="' + (bx + step * 0.08).toFixed(1) + '" y="' + (T + plotH - ah).toFixed(1) + '" width="' + barW.toFixed(1) + '" height="' + ah.toFixed(1) + '" fill="#3fa34d" opacity=".8"/>';
+		}
+		if (c !== null && c > 0) {
+			var ch = c / maxHours * plotH;
+			svg += '<rect x="' + (bx + step * 0.08 + barW).toFixed(1) + '" y="' + (T + plotH - ch).toFixed(1) + '" width="' + barW.toFixed(1) + '" height="' + ch.toFixed(1) + '" fill="#3b7ddd" opacity=".8"/>';
+		}
+	});
+	var cpuLine = [];
+	buckets.forEach(function(b, i) {
+		var cpu = monitorHistNum(b.cpu_avg);
+		if (cpu === null) { return; }
+		var px = L + i * step + step / 2;
+		var py = T + plotH - (Math.max(0, Math.min(100, cpu)) / 100) * plotH;
+		cpuLine.push(px.toFixed(1) + ',' + py.toFixed(1));
+	});
+	if (cpuLine.length > 1) {
+		svg += '<polyline fill="none" stroke="#e0a030" stroke-width="1.5" points="' + cpuLine.join(' ') + '"/>';
+	}
+	svg += '<text x="' + L + '" y="' + (H - 5) + '" font-size="10" fill="currentColor" opacity=".6">' + monitorHistEsc(monitorHistDay(plot.from)) + '</text>';
+	svg += '<text x="' + (W - R) + '" y="' + (H - 5) + '" text-anchor="end" font-size="10" fill="currentColor" opacity=".6">' + monitorHistEsc(monitorHistDay(plot.to)) + '</text>';
+	svg += '</svg>';
+	$el.html(title + svg);
+}
+
+function monitorHistoryPlanChart(buckets, d) {
+	var $el = $('#monitor_history_plan');
+	var plot = monitorHistPlot(buckets, d.from, d.to);
+	var planColors = { auto: '#8a8a8a', saver: '#3fa34d', balanced: '#3b7ddd', performance: '#c0392b' };
+	var sourceColors = { ac: '#d4a017', battery: '#555555' };
+	var plans = buckets.map(function(b) {
+		var ps = b.plan_seconds || {};
+		var best = '', bestV = 0;
+		Object.keys(ps).forEach(function(k) { var v = monitorHistNum(ps[k]); if (v !== null && v > bestV) { bestV = v; best = k; } });
+		return best;
+	});
+	var sources = buckets.map(function(b) {
+		var ss = b.source_seconds || {};
+		var best = '', bestV = 0;
+		Object.keys(ss).forEach(function(k) { var v = monitorHistNum(ss[k]); if (v !== null && v > bestV) { bestV = v; best = k; } });
+		return best;
+	});
+	var title = '<div class="monitor_hist_title">' + monitorHistText('Power plan') + ' / ' + monitorHistText('Source') + '</div>';
+	if ((!plans.some(function(p) { return p; }) && !sources.some(function(p) { return p; })) || !plot) {
+		$el.html(title + monitorHistNote('No power plan recorded for this device in this range.'));
+		return;
+	}
+	var W = 600, H = 90, L = 36, R = 12, T = 24;
+	var plotW = W - L - R;
+	function x(t) { return L + (t - plot.from) / (plot.to - plot.from) * plotW; }
+	var svg = '<svg viewBox="0 0 ' + W + ' ' + H + '" role="img" aria-label="' + monitorHistText('Power plan') + '">';
+	svg += '<text x="' + L + '" y="12" font-size="10" fill="currentColor" opacity=".7">' + monitorHistText('Plan') + '</text>';
+	svg += '<text x="' + L + '" y="52" font-size="10" fill="currentColor" opacity=".7">' + monitorHistText('Source') + '</text>';
+	buckets.forEach(function(b, i) {
+		var st = monitorHistNum(b.start), en = monitorHistNum(b.end);
+		if (st === null) { return; }
+		if (en === null) { en = st + (buckets.length > 1 ? (monitorHistNum(buckets[1].start) || st) - st : 60_000); }
+		var x1 = Math.max(L, x(st)), x2 = Math.min(W - R, x(en));
+		var w = Math.max(1, x2 - x1);
+		var plan = plans[i];
+		if (plan) {
+			svg += '<rect x="' + x1.toFixed(1) + '" y="16" width="' + w.toFixed(1) + '" height="18" fill="' + (planColors[plan] || '#8a8a8a') + '"><title>' + monitorHistEsc(plan) + '</title></rect>';
+		}
+		var source = sources[i];
+		if (source) {
+			svg += '<rect x="' + x1.toFixed(1) + '" y="56" width="' + w.toFixed(1) + '" height="10" fill="' + (sourceColors[source] || '#8a8a8a') + '"><title>' + monitorHistEsc(source) + '</title></rect>';
+		}
+	});
+	svg += '<text x="' + L + '" y="' + (H - 5) + '" font-size="10" fill="currentColor" opacity=".6">' + monitorHistEsc(monitorHistDay(plot.from)) + '</text>';
+	svg += '<text x="' + (W - R) + '" y="' + (H - 5) + '" text-anchor="end" font-size="10" fill="currentColor" opacity=".6">' + monitorHistEsc(monitorHistDay(plot.to)) + '</text>';
+	svg += '</svg>';
+	$el.html(title + svg);
+}
+
+$(document).on('click', '#monitor_view_toggle', function() {
+	monitorShowHistory(!monitorHistoryMode);
+});
+
+$(document).on('change', '#monitor_history_range', function() {
+	if (monitorHistoryMode) { monitorHistoryLoad(); }
+});
+
+$(document).on('change', '#monitor_history_metric', function() {
+	if (monitorHistoryData) { monitorHistoryRender(); }
 });

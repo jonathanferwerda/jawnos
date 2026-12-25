@@ -7,6 +7,8 @@ Read this when a question is about the data model, the journal, maps or chat.
 `sync_cursors`, `sync_jobs`, `sync_snapshots`, `staged_appointments`. Guide turns: `guide_turn` (one row per answer, house-wide, with verdict and outcome). Evaluation reports: `evaluation_history` (one row per successful report or migrated headline; the body and the latest `evaluation_snapshot` setting are sealed with the house key). Every synced table carries `ost`
 and `server_time` or the rail skips it. Schema: `database/schema.sql`; deep notes: `docs/AGENTS-notes.md`.
 
+**Power log.** `power_sample` is each machine's raw 60-second reading (local-only, in `$gb::forbidden`; every row carries the `version` that recorded it), `power_bucket` is the additive synced rollup at tiers `15m`/`1h`/`6h`, and `webui_presence` holds the local WebUI visibility intervals. Retention is raw 7 days, `15m` 30 days, `1h` 90 days, `6h` one year. `lib/JawnOS/Domain/PowerLog.pm` owns the tick (`perl/jobs.pl` slow loops), the rollup/prune pass (`scripts/power_log_retention.pl` and `scripts/db_maintenance.pl`), the history calculation behind `GET /manager/power/history` and the `webui_visibility` presence handler. Process Monitor's History view draws it and a System card press opens it; single home: `docs/power-log.md`.
+
 **Rotation rows are per machine.** `__president/rotation_pending`, `rotation_progress` and
 `rotation_last` are in `@house_local_settings` (`lib/JawnOS/Domain/Backup.pm`), so neither the
 durable sync digest nor the merge moves them: every machine re-seals its own sealed files. Do not

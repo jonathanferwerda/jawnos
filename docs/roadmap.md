@@ -99,6 +99,7 @@ this file; an existing task slug is skipped.
 | Roadmap slices, prompts and coding threads | `docs/roadmap-slices.md` | the IDE Claims → Roadmap detail tree, slice fields and the prompt-to-thread path |
 | Agent teams, leader/worker coordination and live agent messaging | `docs/agent-teams.md` | `docs/AGENTS-concurrency.md` owns claims, one-way messages and landing; `docs/roadmap-slices.md` owns slice-to-thread start; this doc owns dynamic teams, mailboxes, wake and worker lifecycle |
 | Deferred operational items | `docs/AGENTS-roadmap.md` | handoff links here for the house key |
+| Battery/power logging and the week history graph | `docs/power-log.md` | the start menu's System page opens the history view; Process Monitor owns the chart |
 
 ## Documents, by status
 
@@ -117,6 +118,7 @@ this file; an existing task slug is skipped.
 | `docs/office-roadmap.md` | **complete — 2026-12-24** | Writer, Spreadsheet and Presentation: Phases 0–5 landed — previews and round-trips, the grid with formulas, hidden rows/columns and cell hyperlinks, PDF markup and export, Worker-side parsing, remote read-only machine reads and verified Guide office actions |
 | `docs/transcription-roadmap.md` | **complete — 2026-11-27** | whisper roles, the shelved sherpa path, and the remaining operational work |
 | `docs/AGENTS-roadmap.md` | **active** | deferred operational items |
+| `docs/power-log.md` | **built — S1–S5 landed 2026-12-25** | 60s power samples with version stamp, tiered retention to 1y, WebUI presence, `/manager/power/history`, Process Monitor History, System card press |
 | `docs/migration-roadmap.md` | **paused** | per-worker port reference; §3 baseline is stale |
 | `docs/infrastructure-roadmap.md` | **active but off-path** | hub/VPS/tailnet move |
 | `docs/studio-audio-roadmap.md` | **under way** | the native audio engine and the house patchbay |

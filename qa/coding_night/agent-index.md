@@ -56,7 +56,7 @@ Counts only: `perl scripts/agent_help.pl <app>` names every file, route, table, 
 - people (topic people): 6 file(s), 27 route(s)
 - phone (topic phone): 3 file(s), 17 route(s)
 - pipedream (topic pipedream): 4 file(s), 1 route(s)
-- power (topic power): 5 file(s), 14 route(s)
+- power (topic power): 5 file(s), 15 route(s)
 - process_monitor (topic process_monitor): 2 file(s), 3 route(s)
 - project (no topic): 1 file(s), 1 route(s)
 - relational (topic relational): 2 file(s), 9 route(s)
@@ -83,7 +83,7 @@ Counts only: `perl scripts/agent_help.pl <app>` names every file, route, table, 
 
 ## tables
 
-74 tables (database/schema.sql). Columns are inline; `perl scripts/agent_help.pl --schema <table>` adds the apps that use one.
+77 tables (database/schema.sql). Columns are inline; `perl scripts/agent_help.pl --schema <table>` adds the apps that use one.
 - agent_conversation (11): uuid, kind, name, title, preview, host, turns, created_at, updated_at, server_time, ost
 - agent_run (17): uuid, id, kind, name, host, state, task, model, started, updated, finished, final, error, version, state_json, server_time, ost
 - agent_step (10): uuid, run_id, seq, action_json, observation, reasoning, subagent_json, created_at, server_time, ost
@@ -127,6 +127,8 @@ Counts only: `perl scripts/agent_help.pl <app>` names every file, route, table, 
 - pen_messages (16): uuid, timestamp, server_time, body, app, manager_file, status, contact, person, ost, subject, attachments, conversation_uuid, cc, seen, starred
 - people (14): uuid, name, privilege, status, created, ost, server_time, app, roles, pin_hash, pin_salt, pin_set_at, till_token_hash, till_token_at
 - persona (15): uuid, version, status, name, self_description, temperament, axes, examples, charter, agenda, created, created_by, promoted_by, server_time, ost
+- power_bucket (36): uuid, device, device_name, kind, version, tier, bucket_start, bucket_end, samples, battery_start, battery_end, battery_min, battery_max, battery_avg, span_hours, drop_pct, discharge_hours, charge_hours, ac_hours, screen_on_hours, webui_on_hours, discharge_screen_on, discharge_screen_off, discharge_webui_on, discharge_webui_off, drop_screen_on, drop_screen_off, drop_webui_on, drop_webui_off, cpu_avg, cpu_max, mem_avg, plan_seconds, source_seconds, server_time, ost
+- power_sample (32): uuid, device, device_name, kind, version, at, source, pct, status, temp_c, voltage, current_ma, power_w, cpu_pct, cpu_scope, mem_pct, cores, screen_on, webui_visible, battery_saver, thermal_status, power_source, power_plan, plan_limit, plan_boost, governor, epp, firmware_profile, cpu_temp_c, fan_rpm, server_time, ost
 - remote_machines (43): uuid, ip, mac, timestamp, server_time, connected, status, log, port, buttons, manager, data, signatorial, cookie, connection, nic, deletions, ws_port, fqdn, ws_auth, manager_file, additions, edits, device, ost, hostname, tunnel, mirrors, network, tailnet_ip, pseudonyms, dock_port, archive_dir, archive, backup_quota, version, sync_cursor, pubkey, privilege, grant_scope, grant_expires, crest_uuid, crest_cosig
 - roles (7): uuid, name, department, permissions, builtin, server_time, ost
 - routers (11): uuid, ip, mac, nic, name, model, manager, last_seen, timestamp, server_time, ost
@@ -157,13 +159,14 @@ Counts only: `perl scripts/agent_help.pl <app>` names every file, route, table, 
 - websites (9): url, content, illegal_content, app, internal_url, server_time, warranty, uuid, ost
 - websocket_messages (13): timestamp, server_time, message, destination, origin, status, app, environment, sent_count, uuid, tally, ost, patience
 - websockets (27): timestamp, server_time, message, app, uuid, connection_id, browser_tab_id, browser_tab, hostname, connected, user_agent, local_address, remote_address, type, windows, room, db, music_data, jp_data, random_string, warranty, href, pathname, cookie, ost, ticket_uuid, revision
+- webui_presence (10): uuid, device, device_id, browser_tab_id, hostname, app, started_at, ended_at, server_time, ost
 - window_events (13): uuid, window_id, browser_tab_id, device_id, app, event, timestamp, server_time, hostname, user_agent, room, warranty, ost
 
 ## routes
 
-1510 routes in 97 modules.
-By controller: Root_misc (3), apps_misc (3), box_office_misc (2), crest_misc (1), download_program_misc (1), embedded_misc (1), file_open_misc (1), gate_misc (1), i18n_misc (1), js_misc (3), mail_misc (2), mail_ws (1), manager_agent_host (19), manager_agent_tools (10), manager_box_office (10), manager_budget (15), manager_budget2 (14), manager_clock (5), manager_configure (54), manager_configure2 (35), manager_configure3 (22), manager_configure4 (41), manager_configure5 (26), manager_controllers (17), manager_crypto (10), manager_device (20), manager_display_app (4), manager_embedded (28), manager_folders (15), manager_folders2 (24), manager_gallery (7), manager_games (2), manager_health_app (8), manager_help (96), manager_house (9), manager_intelligence (38), manager_mail (29), manager_mail2 (10), manager_mapping (2), manager_market (23), manager_market2 (10), manager_misc (31), manager_misc10 (45), manager_misc11 (56), manager_misc12 (25), manager_misc13 (45), manager_misc14 (11), manager_misc2 (60), manager_misc3 (27), manager_misc4 (26), manager_misc5 (18), manager_misc6 (34), manager_misc7 (18), manager_misc8 (27), manager_misc9 (74), manager_office (24), manager_packages (11), manager_pen (9), manager_people (22), manager_people2 (4), manager_phone (16), manager_power (13), manager_proxy (8), manager_records (2), manager_relational (9), manager_scan (5), manager_sco (13), manager_security (34), manager_security2 (13), manager_security3 (5), manager_silence (2), manager_sound (32), manager_stage (28), manager_store (38), manager_store2 (3), manager_transaction (6), manager_transaction2 (2), manager_travel (15), manager_ui (2), manager_vacation_keep (2), manager_vacation_notices (1), manager_watch (5), manager_weather (19), manager_window_share (4), manager_ws (3), manifest_json_misc (1), mugshot_misc (1), observer_misc (1), passkey_misc (3), pay_misc (4), privacy_misc (1), public_view_misc (1), sesh_check (1), store_misc (13), teletype_misc (1), voice_music_extra (12), watch_misc (1).
-By first path segment: / (1), /apps (3), /box_office (2), /crest (1), /device (1), /download_program (1), /embedded (1), /file_open (1), /gate (1), /house (1), /i18n (1), /invite (1), /js (3), /mail (3), /manager (1460), /manifest.json (1), /mugshot (1), /observer (1), /passkey (3), /pay (4), /privacy (1), /public_view (1), /sesh_check (1), /store (13), /teletype (1), /watch (1), /ws (1).
+1511 routes in 97 modules.
+By controller: Root_misc (3), apps_misc (3), box_office_misc (2), crest_misc (1), download_program_misc (1), embedded_misc (1), file_open_misc (1), gate_misc (1), i18n_misc (1), js_misc (3), mail_misc (2), mail_ws (1), manager_agent_host (19), manager_agent_tools (10), manager_box_office (10), manager_budget (15), manager_budget2 (14), manager_clock (5), manager_configure (54), manager_configure2 (35), manager_configure3 (22), manager_configure4 (41), manager_configure5 (26), manager_controllers (17), manager_crypto (10), manager_device (20), manager_display_app (4), manager_embedded (28), manager_folders (15), manager_folders2 (24), manager_gallery (7), manager_games (2), manager_health_app (8), manager_help (96), manager_house (9), manager_intelligence (38), manager_mail (29), manager_mail2 (10), manager_mapping (2), manager_market (23), manager_market2 (10), manager_misc (31), manager_misc10 (45), manager_misc11 (56), manager_misc12 (25), manager_misc13 (45), manager_misc14 (11), manager_misc2 (60), manager_misc3 (27), manager_misc4 (26), manager_misc5 (18), manager_misc6 (34), manager_misc7 (18), manager_misc8 (27), manager_misc9 (74), manager_office (24), manager_packages (11), manager_pen (9), manager_people (22), manager_people2 (4), manager_phone (16), manager_power (14), manager_proxy (8), manager_records (2), manager_relational (9), manager_scan (5), manager_sco (13), manager_security (34), manager_security2 (13), manager_security3 (5), manager_silence (2), manager_sound (32), manager_stage (28), manager_store (38), manager_store2 (3), manager_transaction (6), manager_transaction2 (2), manager_travel (15), manager_ui (2), manager_vacation_keep (2), manager_vacation_notices (1), manager_watch (5), manager_weather (19), manager_window_share (4), manager_ws (3), manifest_json_misc (1), mugshot_misc (1), observer_misc (1), passkey_misc (3), pay_misc (4), privacy_misc (1), public_view_misc (1), sesh_check (1), store_misc (13), teletype_misc (1), voice_music_extra (12), watch_misc (1).
+By first path segment: / (1), /apps (3), /box_office (2), /crest (1), /device (1), /download_program (1), /embedded (1), /file_open (1), /gate (1), /house (1), /i18n (1), /invite (1), /js (3), /mail (3), /manager (1461), /manifest.json (1), /mugshot (1), /observer (1), /passkey (3), /pay (4), /privacy (1), /public_view (1), /sesh_check (1), /store (13), /teletype (1), /watch (1), /ws (1).
 One route: `perl scripts/where.pl /manager/pen`.
 
 ## capabilities
@@ -174,7 +177,7 @@ One app: `perl scripts/agent_help.pl <app>` prints its full operator contract.
 ## helpers
 
 847 Manager helpers across 39 parts: `lib/JawnOS/Manager/Index.pm` (%SUB) is the name map, `t/54-manager-split.t` keeps it complete.
-6726 domain subs in subs::, mapped by `lib/JawnOS/Domain/Loader.pm` (%DOMAIN_MODULE); `t/91-domain-loader-qa.t` keeps it complete.
+6759 domain subs in subs::, mapped by `lib/JawnOS/Domain/Loader.pm` (%DOMAIN_MODULE); `t/91-domain-loader-qa.t` keeps it complete.
 One helper: `perl scripts/where.pl app_release_sync`.
 
 ## firmware

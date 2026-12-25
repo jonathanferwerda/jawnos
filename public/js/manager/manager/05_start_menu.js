@@ -228,28 +228,21 @@ $(document).on('click', '#stage_toggle, .stage_toggle', function() {
 	stageOpener();
 });
 
-// A machine's card on the System page opens the Assistant's remote_control
-// panel on that machine: the picker's value rides the render, and the setting
-// is saved so the panel opens on the same peer next time. The card names the
-// peer by its signatorial, which the panel resolves like a uuid or an ip.
-$(document).on('click', '.remote_control_open', function(e) {
-	// The card's Go button owns its press: it opens that machine's Manager,
-	// not this panel (its own handler runs jawnosRemoteManagerOpen).
+// A device card on the System page opens Process Monitor's History on that
+// machine or board for the last week (docs/power-log.md). The card names a
+// peer by its signatorial; a board carries its chip id in device. The Go
+// button on a peer card owns its own press and still opens that Manager.
+$(document).on('click', '.power_history_open', function(e) {
 	if (e && e.target && $(e.target).closest('.level_go').length) { return; }
 	var machine = $(this).attr('machine') || '';
+	var device = $(this).attr('device') || '';
 	if (jawnosStartMenuOpen()) { startMenuToggle(); }
-	if (typeof appWindowOpener === 'function') { appWindowOpener('network', Date.now(), { visible: 'yes' }); }
-	// The panel opened with a machine is that row's accordion. A fresh window
-	// renders after the opener, so retry once for the tab and the row.
-	var open = function () {
-		if (typeof networkTabShow === 'function') { networkTabShow('remote', true); }
-		if (!machine) { return true; }
-		var btn = $('.network_remote_toggle').filter(function () { return $(this).attr('machine') === machine; }).first();
-		if (!btn.length) { return false; }
-		btn.trigger('click');
-		return true;
-	};
-	if (!open()) { setTimeout(open, 400); }
+	if (typeof monitorOpener === 'function') {
+		monitorOpener({ target: device ? '' : machine, device: device, view: 'history' });
+	}
+	else if (typeof appWindowOpener === 'function') {
+		appWindowOpener('process_monitor', Date.now(), { visible: 'yes' });
+	}
 });
 
 // Running, Upcoming and Expiring are read from live appointment rows, so the
@@ -1361,6 +1354,39 @@ function htopViewerSchedule() {
 }
 
 $(function() { htopViewerSchedule(); });
+
+// WebUI on-page presence for the power log (docs/power-log.md): the tab socket
+// tells the server when this page is visible, so the 60-second power sample
+// records webui_visible and the rollup splits drain by WebUI on/off. Idempotent
+// on the server; a periodic re-send covers a reconnect.
+var jawnosPresenceVisible = null;
+function jawnosPresenceSend(visible) {
+	if (visible === jawnosPresenceVisible) { return; }
+	jawnosPresenceVisible = visible;
+	var socket = (typeof ws === 'object' && ws) ? ws['tab'] : null;
+	if (!socket || socket.readyState != 1) { return; }
+	try {
+		socket.send(JSON.stringify({
+			type: 'webui_visibility',
+			visible: visible ? 1 : 0,
+			device_id: (typeof windowEventDeviceId === 'function') ? windowEventDeviceId() : ''
+		}));
+	} catch (e) {}
+}
+function jawnosPresenceSync() {
+	var visible = !document.hidden;
+	jawnosPresenceSend(visible ? 1 : 0);
+}
+document.addEventListener('visibilitychange', jawnosPresenceSync);
+window.addEventListener('focus', jawnosPresenceSync);
+window.addEventListener('blur', jawnosPresenceSync);
+window.addEventListener('pageshow', jawnosPresenceSync);
+window.addEventListener('pagehide', function() { jawnosPresenceSend(0); });
+setInterval(function() {
+	jawnosPresenceVisible = null;
+	jawnosPresenceSync();
+}, 60000);
+$(function() { jawnosPresenceSync(); });
 
 $(document).on('click', '#browser_toggle', function() {
 	var bt = $(this);

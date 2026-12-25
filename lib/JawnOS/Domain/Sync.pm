@@ -63,6 +63,7 @@ sub sync_carry_tables {
 		continent ai_balance_reading ai_budget ai_jobs ai_house notifications
 		numbering paired_devices routers scan_house where_calls where_feedback
 		code_index_calls mcp_calls window_events clothesline_opens clothesline_hangs
+		power_bucket
 	) ];
 }
 

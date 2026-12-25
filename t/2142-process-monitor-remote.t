@@ -48,8 +48,10 @@ like($controller, qr/remote_machine_lister\(\{ self => 'no', connection => 'acti
 	'the peer is re-checked before every relay');
 like($controller, qr/monitor_machines => &process_monitor_remote_machines\(\)/,
 	'the window template receives the machine list');
-like($controller, qr/monitor_target => &process_monitor_remote_target\(\)/,
-	'and the remembered target');
+like($controller, qr/monitor_target => \$monitor_target/,
+	'the window template receives the resolved target');
+like($controller, qr/monitor_view => \$view/, 'the window template receives the requested view');
+like($controller, qr/monitor_history_device => \$history_device/, 'the window template receives a board history device');
 like($controller, qr/that machine is not reachable/, 'an unreachable target is refused');
 
 # --- the relayed data read ----------------------------------------------------
