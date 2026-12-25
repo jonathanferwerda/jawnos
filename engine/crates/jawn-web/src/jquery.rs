@@ -7,10 +7,13 @@
 //! existing native `__jawn_dom_*` bindings. It runs on both the embedded VM
 //! and `jawnjs`.
 //!
-//! This is the first native-core slice: `$`/`jQuery` selection, traversal,
-//! attributes/classes/text/value/html, DOM insertion/removal, CSS read/write,
-//! events and the core static utilities. Ajax, Deferred and animated effects
-//! remain named `needed` rows in `scripts/jquery_api_inventory.pl`.
+//! This is the native-core surface: `$`/`jQuery` selection (including the
+//! jQuery extension pseudo-classes such as `:visible`, `:first` and `:eq`),
+//! traversal, attributes/classes/text/value/html, DOM insertion/removal,
+//! CSS/dimensions, events, data, Deferred/Ajax, animated effects, wrapping,
+//! queues and the static utilities and plugin extension surface.
+//!
+//! The A4.8.5 measurements are the remaining verification item.
 
 use crate::dom::{Dom, NodeId, DOCUMENT};
 use crate::policy::JQueryPolicy;
@@ -26,7 +29,7 @@ pub const JQUERY_VERSION: &str = "jawnos-native-1";
 /// policy enabled it.
 pub fn capability_report(enabled: bool) -> String {
     format!(
-        "{{\"name\":\"jawnos-jquery\",\"version\":\"{}\",\"enabled\":{},\"features\":[\"selection\",\"traversal\",\"dom\",\"css\",\"events\",\"data\",\"deferred\",\"ajax\",\"effects\",\"wrapping\",\"queue\"]}}",
+        "{{\"name\":\"jawnos-jquery\",\"version\":\"{}\",\"enabled\":{},\"features\":[\"selection\",\"selector-extensions\",\"traversal\",\"dom\",\"css\",\"dimensions\",\"events\",\"data\",\"deferred\",\"ajax\",\"effects\",\"wrapping\",\"queue\",\"utilities\",\"plugins\"]}}",
         JQUERY_VERSION,
         if enabled { "true" } else { "false" }
     )
@@ -53,6 +56,24 @@ pub const JQUERY_SUPPORTED_API: &[&str] = &[
     "noConflict",
     "parseHTML",
     "proxy",
+    "isNumeric",
+    "isWindow",
+    "isEmptyObject",
+    "isXMLDoc",
+    "type",
+    "now",
+    "makeArray",
+    "unique",
+    "uniqueSort",
+    "noop",
+    "camelCase",
+    "nodeName",
+    "escapeSelector",
+    "parseJSON",
+    "hasData",
+    "inArray",
+    "merge",
+    "Event",
     "queue",
     "dequeue",
     // deferred / Ajax
@@ -85,6 +106,9 @@ pub const JQUERY_SUPPORTED_API: &[&str] = &[
     "prev",
     "nextAll",
     "prevAll",
+    "nextUntil",
+    "prevUntil",
+    "parentsUntil",
     "filter",
     "not",
     "is",
@@ -125,6 +149,11 @@ pub const JQUERY_SUPPORTED_API: &[&str] = &[
     "replaceWith",
     "wrap",
     "unwrap",
+    "wrapAll",
+    "wrapInner",
+    "detach",
+    "contents",
+    "replaceAll",
     // CSS / layout
     "css",
     "width",
@@ -230,6 +259,22 @@ fn push_unique(out: &mut Vec<NodeId>, id: NodeId) {
 
 fn valid_node(dom: &Dom, id: NodeId) -> bool {
     id < dom.len()
+}
+
+fn json_escape(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for ch in text.chars() {
+        match ch {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            c if (c as u32) < 0x20 => out.push_str(&format!("\\u{:04x}", c as u32)),
+            c => out.push(c),
+        }
+    }
+    out
 }
 
 /// Install the native jQuery host functions and the collection shim.
@@ -372,6 +417,24 @@ pub(super) fn install_jquery_bindings(
         Ok(JsValue::Bool(false))
     });
 
+    jquery_host!(runtime, slot, "__jawn_jquery_data_attrs", |dom, args| {
+        let id = arg_optional_id(args, 0, "node")?;
+        let Some(id) = id.filter(|&id| valid_node(dom, id)) else {
+            return Ok(JsValue::String("{}".to_string()));
+        };
+        let mut parts = Vec::new();
+        for (name, value) in dom.attrs(id) {
+            if name.starts_with("data-") {
+                parts.push(format!(
+                    "\"{}\":\"{}\"",
+                    json_escape(name),
+                    json_escape(value)
+                ));
+            }
+        }
+        Ok(JsValue::String(format!("{{{}}}", parts.join(","))))
+    });
+
     runtime.eval(JQUERY_SHIM_JS)?;
     runtime.drain_jobs()?;
     Ok(())
@@ -429,7 +492,9 @@ pub const JQUERY_SHIM_JS: &str = r#"
     return out;
   }
   function cssName(name) {
-    return String(name).replace(/[A-Z]/g, function (ch) { return '-' + ch.toLowerCase(); });
+    var text = String(name);
+    if (text.indexOf('--') === 0) return text;
+    return text.replace(/[A-Z]/g, function (ch) { return '-' + ch.toLowerCase(); });
   }
   function dataAttrName(key) {
     return 'data-' + String(key).replace(/[A-Z]/g, function (ch) {
@@ -448,6 +513,331 @@ pub const JQUERY_SHIM_JS: &str = r#"
     return text;
   }
 
+  // ----- jQuery selector extension pseudo-classes ---------------------
+  function isNameChar(ch) {
+    var code = ch.charCodeAt(0);
+    return (code >= 48 && code <= 57) || (code >= 65 && code <= 90)
+      || (code >= 97 && code <= 122) || ch === '-';
+  }
+  function tagOf(node) {
+    return isNode(node) ? String(node.tagName || '').toLowerCase() : '';
+  }
+  function inputTypeOf(node) {
+    var raw = '';
+    if (typeof node.getAttribute === 'function') {
+      var value = node.getAttribute('type');
+      if (value !== null && value !== undefined) raw = String(value);
+    }
+    if (!raw && node.type) raw = String(node.type);
+    return raw ? raw.toLowerCase() : 'text';
+  }
+  function nodeIsHidden(node) {
+    if (!isNode(node)) return true;
+    if (tagOf(node) === 'input' && inputTypeOf(node) === 'hidden') return true;
+    if (typeof node.hasAttribute === 'function' && node.hasAttribute('hidden')) return true;
+    var current = node;
+    while (isNode(current)) {
+      if (current.style && typeof current.style.getPropertyValue === 'function') {
+        if (String(current.style.getPropertyValue('display') || '') === 'none') return true;
+      }
+      current = current.parentElement;
+    }
+    if (g.getComputedStyle) {
+      try {
+        var computed = g.getComputedStyle(node);
+        if (computed && String(computed.display || '') === 'none') return true;
+      } catch (error) {}
+    }
+    return false;
+  }
+  function nodeHasContent(node) {
+    if (!isNode(node)) return false;
+    if (node.children && node.children.length) return true;
+    return String(node.textContent || '') !== '';
+  }
+  function optionValue(option) {
+    if (!isNode(option)) return '';
+    if (typeof option.getAttribute === 'function') {
+      var raw = option.getAttribute('value');
+      if (raw !== null && raw !== undefined) return String(raw);
+    }
+    if (option.value !== undefined && option.value !== null && option.value !== '') {
+      return String(option.value);
+    }
+    return trimText(option.textContent || '');
+  }
+  function optionIsSelected(option) {
+    if (!isNode(option)) return false;
+    if (option.selected !== undefined) return !!option.selected;
+    var select = option.parentElement;
+    if (select && select.selectedValues && select.selectedValues.length) {
+      var ov = optionValue(option);
+      for (var i = 0; i < select.selectedValues.length; i++) {
+        if (String(select.selectedValues[i]) === ov) return true;
+      }
+      return false;
+    }
+    return typeof option.hasAttribute === 'function' && option.hasAttribute('selected');
+  }
+  function jqExtensionMatches(node, name, arg) {
+    if (!isNode(node)) return false;
+    var tag = tagOf(node);
+    var kind = tag === 'input' ? inputTypeOf(node) : '';
+    if (name === 'visible') return !nodeIsHidden(node);
+    if (name === 'hidden') return nodeIsHidden(node);
+    if (name === 'header') {
+      return tag === 'h1' || tag === 'h2' || tag === 'h3' || tag === 'h4' || tag === 'h5' || tag === 'h6';
+    }
+    if (name === 'input') return tag === 'input' || tag === 'textarea' || tag === 'select' || tag === 'button';
+    if (name === 'button') {
+      return tag === 'button' || (tag === 'input' && (kind === 'button' || kind === 'submit' || kind === 'reset'));
+    }
+    if (name === 'text') return tag === 'input' && kind === 'text';
+    if (name === 'checkbox') return tag === 'input' && kind === 'checkbox';
+    if (name === 'radio') return tag === 'input' && kind === 'radio';
+    if (name === 'file') return tag === 'input' && kind === 'file';
+    if (name === 'password') return tag === 'input' && kind === 'password';
+    if (name === 'image') return tag === 'input' && kind === 'image';
+    if (name === 'submit') return (tag === 'input' && kind === 'submit') || tag === 'button';
+    if (name === 'reset') return (tag === 'input' && kind === 'reset') || (tag === 'button' && kind === 'reset');
+    if (name === 'selected') return tag === 'option' && optionIsSelected(node);
+    if (name === 'parent') return tag !== 'html' && nodeHasContent(node);
+    if (name === 'animated') {
+      var state = animations ? animations['n' + node._id] : null;
+      return !!state && !state.done;
+    }
+    if (name === 'focus') {
+      return !!(g.document && g.document.activeElement && g.document.activeElement._id === node._id);
+    }
+    if (name === 'contains') return String(node.textContent || '').indexOf(String(arg || '')) >= 0;
+    return false;
+  }
+  var EXT_PSEUDOS = {
+    visible: 1, hidden: 1, header: 1, input: 1, button: 1, text: 1, checkbox: 1,
+    radio: 1, file: 1, password: 1, image: 1, submit: 1, reset: 1, selected: 1,
+    parent: 1, animated: 1, focus: 1, contains: 1, scope: 1,
+    first: 1, last: 1, eq: 1, gt: 1, lt: 1, even: 1, odd: 1
+  };
+  function splitTopLevel(text, delimiter) {
+    var parts = [];
+    var depth = 0;
+    var bracket = 0;
+    var quote = '';
+    var start = 0;
+    for (var i = 0; i < text.length; i++) {
+      var ch = text.charAt(i);
+      if (quote) {
+        if (ch === '\\') { i++; continue; }
+        if (ch === quote) quote = '';
+        continue;
+      }
+      if (ch === '"' || ch === "'") { quote = ch; continue; }
+      if (ch === '[') { bracket++; continue; }
+      if (ch === ']') { if (bracket > 0) bracket--; continue; }
+      if (ch === '(') { depth++; continue; }
+      if (ch === ')') { if (depth > 0) depth--; continue; }
+      if (depth === 0 && bracket === 0 && ch === delimiter) {
+        parts.push(text.slice(start, i));
+        start = i + 1;
+      }
+    }
+    parts.push(text.slice(start));
+    return parts;
+  }
+  function unquoteArg(text) {
+    var value = trimText(text || '');
+    var first = value.charAt(0);
+    var last = value.charAt(value.length - 1);
+    if (value.length >= 2 && (first === '"' || first === "'") && last === first) {
+      return value.slice(1, value.length - 1);
+    }
+    return value;
+  }
+  function parseJQSelector(text) {
+    var source = String(text || '');
+    var base = '';
+    var tokens = [];
+    var i = 0;
+    while (i < source.length) {
+      var ch = source.charAt(i);
+      if (ch === '[' || ch === '"' || ch === "'") {
+        var closing = ch === '[' ? ']' : ch;
+        base += ch;
+        i++;
+        while (i < source.length) {
+          var c = source.charAt(i);
+          base += c;
+          i++;
+          if (c === '\\' && i < source.length) { base += source.charAt(i); i++; continue; }
+          if (c === closing) break;
+        }
+        continue;
+      }
+      if (ch === ':') {
+        if (source.charAt(i + 1) === ':') { base += ch; i++; continue; }
+        var start = i;
+        i++;
+        var name = '';
+        while (i < source.length) {
+          var nc = source.charAt(i);
+          if (isNameChar(nc)) { name += nc; i++; } else break;
+        }
+        var arg = null;
+        if (source.charAt(i) === '(') {
+          var depth = 1;
+          i++;
+          var inner = '';
+          while (i < source.length && depth > 0) {
+            var pc = source.charAt(i);
+            if (pc === '(') depth++;
+            else if (pc === ')') { depth--; if (depth === 0) { i++; break; } }
+            inner += pc;
+            i++;
+          }
+          arg = inner;
+        }
+        var lname = name.toLowerCase();
+        var isExt = !!EXT_PSEUDOS[lname];
+        if (lname === 'not' && arg !== null && selectorHasJQExtension(arg)) isExt = true;
+        if (isExt) {
+          tokens.push({ name: lname, arg: arg });
+        } else {
+          base += source.slice(start, i);
+        }
+        continue;
+      }
+      base += ch;
+      i++;
+    }
+    return { base: trimText(base), tokens: tokens };
+  }
+  function selectorHasJQExtension(text) {
+    if (splitTopLevel(String(text || ''), ',').length > 1) return true;
+    return parseJQSelector(text).tokens.length > 0;
+  }
+  function pushUniqueNode(out, node) {
+    if (!isNode(node)) return;
+    for (var i = 0; i < out.length; i++) if (out[i]._id === node._id) return;
+    out.push(node);
+  }
+  function matchesBase(node, base) {
+    var text = trimText(base || '');
+    if (!text) return true;
+    if (typeof node.matches === 'function') {
+      try { return !!node.matches(text); } catch (error) { return false; }
+    }
+    return false;
+  }
+  function matchesJQ(node, selector, rootId) {
+    if (!isNode(node)) return false;
+    var groups = splitTopLevel(String(selector || ''), ',');
+    for (var gi = 0; gi < groups.length; gi++) {
+      var parsed = parseJQSelector(groups[gi]);
+      var base = trimText(parsed.base);
+      if (base === '*' && parsed.tokens.length) base = '';
+      if (base && !matchesBase(node, base)) continue;
+      var ok = true;
+      for (var t = 0; t < parsed.tokens.length && ok; t++) {
+        var token = parsed.tokens[t];
+        if (token.name === 'scope') {
+          if (rootId === undefined || node._id !== rootId) ok = false;
+        } else if (token.name === 'not') {
+          if (matchesJQ(node, String(token.arg || ''), rootId)) ok = false;
+        } else if (token.name === 'first' || token.name === 'last' || token.name === 'eq'
+            || token.name === 'gt' || token.name === 'lt' || token.name === 'even' || token.name === 'odd') {
+          ok = false;
+        } else if (!jqExtensionMatches(node, token.name, unquoteArg(token.arg))) {
+          ok = false;
+        }
+      }
+      if (ok) return true;
+    }
+    return false;
+  }
+  function applyJQToken(nodes, token, rootId) {
+    var name = token.name;
+    var arg = token.arg === null ? '' : unquoteArg(token.arg);
+    var out = [];
+    var i;
+    if (name === 'first') return nodes.length ? [nodes[0]] : [];
+    if (name === 'last') return nodes.length ? [nodes[nodes.length - 1]] : [];
+    if (name === 'eq') {
+      var at = parseInt(arg, 10);
+      if (isNaN(at)) return [];
+      if (at < 0) at = nodes.length + at;
+      return at >= 0 && at < nodes.length ? [nodes[at]] : [];
+    }
+    if (name === 'even') { for (i = 0; i < nodes.length; i++) if (i % 2 === 0) out.push(nodes[i]); return out; }
+    if (name === 'odd') { for (i = 0; i < nodes.length; i++) if (i % 2 === 1) out.push(nodes[i]); return out; }
+    if (name === 'gt' || name === 'lt') {
+      var bound = parseInt(arg, 10);
+      if (isNaN(bound)) return [];
+      if (bound < 0) bound = nodes.length + bound;
+      for (i = 0; i < nodes.length; i++) {
+        if ((name === 'gt' && i > bound) || (name === 'lt' && i < bound)) out.push(nodes[i]);
+      }
+      return out;
+    }
+    if (name === 'not') {
+      for (i = 0; i < nodes.length; i++) {
+        if (!matchesJQ(nodes[i], String(token.arg || ''), rootId)) out.push(nodes[i]);
+      }
+      return out;
+    }
+    for (i = 0; i < nodes.length; i++) {
+      if (name === 'scope') {
+        if (rootId !== undefined && nodes[i]._id === rootId) out.push(nodes[i]);
+      } else if (jqExtensionMatches(nodes[i], name, arg)) {
+        out.push(nodes[i]);
+      }
+    }
+    return out;
+  }
+  function jqSelect(rootId, selector) {
+    var groups = splitTopLevel(String(selector || ''), ',');
+    var out = [];
+    for (var gi = 0; gi < groups.length; gi++) {
+      var parsed = parseJQSelector(groups[gi]);
+      var base = trimText(parsed.base);
+      var needsBase = !!base && base !== '*';
+      var matched = nodesFromIds(g.__jawn_jquery_select(rootId, needsBase ? base : '*'));
+      var hasScope = false;
+      for (var s = 0; s < parsed.tokens.length; s++) if (parsed.tokens[s].name === 'scope') hasScope = true;
+      if (hasScope && rootId !== undefined && rootId >= 0) {
+        var rootNode = g.__jawn_wrap(rootId);
+        if (isNode(rootNode) && (!needsBase || matchesBase(rootNode, base))) {
+          var already = false;
+          for (var m = 0; m < matched.length; m++) if (matched[m]._id === rootNode._id) already = true;
+          if (!already) matched.unshift(rootNode);
+        }
+      }
+      for (var t = 0; t < parsed.tokens.length; t++) {
+        matched = applyJQToken(matched, parsed.tokens[t], rootId);
+      }
+      for (var k = 0; k < matched.length; k++) pushUniqueNode(out, matched[k]);
+    }
+    return out;
+  }
+  function jqFilterNodes(nodes, selector, rootId) {
+    var groups = splitTopLevel(String(selector || ''), ',');
+    var out = [];
+    for (var gi = 0; gi < groups.length; gi++) {
+      var parsed = parseJQSelector(groups[gi]);
+      var base = trimText(parsed.base);
+      var matched;
+      if (base && base !== '*') {
+        matched = nodesFromIds(g.__jawn_jquery_filter(idsJsonOf(nodes), base));
+      } else {
+        matched = nodes.slice();
+      }
+      for (var t = 0; t < parsed.tokens.length; t++) {
+        matched = applyJQToken(matched, parsed.tokens[t], rootId);
+      }
+      for (var k = 0; k < matched.length; k++) pushUniqueNode(out, matched[k]);
+    }
+    return out;
+  }
+
   var dataStore = Object.create(null);
   var eventStore = Object.create(null);
   var readyQueue = [];
@@ -455,8 +845,25 @@ pub const JQUERY_SHIM_JS: &str = r#"
 
   function dataFor(node) {
     var key = 'n' + node._id;
-    if (!dataStore[key]) dataStore[key] = Object.create(null);
-    return dataStore[key];
+    var store = dataStore[key];
+    if (!store) {
+      store = node[jQuery.expando];
+      if (!store || typeof store !== 'object') store = Object.create(null);
+      dataStore[key] = store;
+    }
+    if (node[jQuery.expando] !== store) {
+      try { node[jQuery.expando] = store; } catch (error) {}
+    }
+    return store;
+  }
+  function cleanNodeData(node, recurse) {
+    if (!isNode(node)) return;
+    dataStore['n' + node._id] = Object.create(null);
+    try { node[jQuery.expando] = undefined; } catch (error) {}
+    if (recurse) {
+      var kids = node.children || [];
+      for (var i = 0; i < kids.length; i++) cleanNodeData(kids[i], true);
+    }
   }
   function readyFlush() {
     if (readyFired) return;
@@ -534,6 +941,7 @@ pub const JQUERY_SHIM_JS: &str = r#"
     if (typeof selector === 'string') {
       var text = trimText(selector);
       if (text.charAt(0) === '<') return make(toNodes(text));
+      if (selectorHasJQExtension(text)) return make(jqSelect(rootIdOf(context), text));
       var ids = g.__jawn_jquery_select(rootIdOf(context), text);
       return fromIds(ids);
     }
@@ -588,26 +996,71 @@ pub const JQUERY_SHIM_JS: &str = r#"
     }
     return out;
   };
-  jQuery.extend = function (target, a, b, c, d) {
-    if (target === null || target === undefined) target = {};
-    if (typeof target !== 'object' && typeof target !== 'function') target = {};
-    var sources = target === jQuery ? [a, b, c, d] : [a, b, c, d];
-    for (var i = 0; i < sources.length; i++) {
-      var source = sources[i];
-      if (!source) continue;
+  function isPlainObjectValue(value) {
+    if (!value || typeof value !== 'object' || isNode(value)) return false;
+    if (jQuery.isArray(value)) return false;
+    if (typeof Date !== 'undefined' && value instanceof Date) return false;
+    if (typeof RegExp !== 'undefined' && value instanceof RegExp) return false;
+    return true;
+  }
+  function extendInto(deep, target, sources) {
+    for (var s = 0; s < sources.length; s++) {
+      var source = sources[s];
+      if (!source || (typeof source !== 'object' && typeof source !== 'function')) continue;
       var keys = Object.keys(source);
-      for (var j = 0; j < keys.length; j++) target[keys[j]] = source[keys[j]];
+      for (var k = 0; k < keys.length; k++) {
+        var key = keys[k];
+        if (key === '__proto__' || key === 'constructor' || key === 'prototype') continue;
+        var copy = source[key];
+        if (deep && copy && (isPlainObjectValue(copy) || jQuery.isArray(copy))) {
+          var clone;
+          if (jQuery.isArray(copy)) {
+            clone = (target[key] && jQuery.isArray(target[key])) ? target[key] : [];
+          } else {
+            clone = isPlainObjectValue(target[key]) ? target[key] : {};
+          }
+          target[key] = extendInto(true, clone, [copy]);
+        } else if (copy !== undefined) {
+          target[key] = copy;
+        }
+      }
     }
     return target;
+  }
+  function definedValues(a, b, c, d, e) {
+    var list = [a, b, c, d, e];
+    var out = [];
+    for (var i = 0; i < list.length; i++) if (list[i] !== undefined) out.push(list[i]);
+    return out;
+  }
+  jQuery.extend = function (a, b, c, d, e, f) {
+    var deep = false;
+    var target = a;
+    var rest;
+    if (typeof target === 'boolean') {
+      deep = target;
+      target = b;
+      rest = definedValues(c, d, e, f);
+      if (!rest.length) {
+        target = this;
+        rest = definedValues(b);
+      }
+    } else {
+      rest = definedValues(b, c, d, e, f);
+      if (!rest.length) {
+        target = this;
+        rest = definedValues(a);
+      }
+    }
+    if (!target || (typeof target !== 'object' && typeof target !== 'function')) target = {};
+    return extendInto(deep, target, rest);
   };
   jQuery.trim = trimText;
   jQuery.isArray = function (value) {
     return typeof Array.isArray === 'function' ? Array.isArray(value) : (value instanceof Array);
   };
   jQuery.isFunction = function (value) { return typeof value === 'function'; };
-  jQuery.isPlainObject = function (value) {
-    return !!value && typeof value === 'object' && !jQuery.isArray(value) && !isNode(value);
-  };
+  jQuery.isPlainObject = function (value) { return isPlainObjectValue(value); };
   jQuery.contains = function (parent, child) {
     var p = parent instanceof JQ ? parent[0] : parent;
     var c = child instanceof JQ ? child[0] : child;
@@ -615,19 +1068,163 @@ pub const JQUERY_SHIM_JS: &str = r#"
     return !!g.__jawn_jquery_contains(p._id, c._id);
   };
   jQuery.noConflict = function () { return jQuery; };
-  jQuery.parseHTML = function (text) {
-    var box = g.document.createElement('div');
+  jQuery.parseHTML = function (text, context, keepScripts) {
+    var box = context && isNode(context) ? context : g.document.createElement('div');
     box.innerHTML = String(text || '');
-    return box.children.slice();
+    var nodes = box.children.slice();
+    if (!keepScripts) {
+      var kept = [];
+      for (var i = 0; i < nodes.length; i++) {
+        if (tagOf(nodes[i]) !== 'script') kept.push(nodes[i]);
+      }
+      return kept;
+    }
+    return nodes;
   };
   jQuery.proxy = function (fn, context) {
+    if (typeof fn !== 'function') return undefined;
     return function (a, b, c, d) { return fn.call(context, a, b, c, d); };
   };
+  jQuery.noop = function () {};
+  jQuery.now = function () {
+    if (typeof Date !== 'undefined' && Date && typeof Date.now === 'function') return Date.now();
+    if (typeof Date !== 'undefined' && Date) {
+      try { return new Date().getTime(); } catch (error) {}
+    }
+    return 1;
+  };
+  jQuery.type = function (value) {
+    if (value === null) return 'null';
+    if (value === undefined) return 'undefined';
+    if (jQuery.isArray(value)) return 'array';
+    if (typeof Date !== 'undefined' && value instanceof Date) return 'date';
+    if (typeof RegExp !== 'undefined' && value instanceof RegExp) return 'regexp';
+    return typeof value;
+  };
+  jQuery.isNumeric = function (value) {
+    var kind = jQuery.type(value);
+    return (kind === 'number' || kind === 'string') && !isNaN(value - parseFloat(value));
+  };
+  jQuery.isWindow = function (value) {
+    return !!value && value === value.window;
+  };
+  jQuery.isEmptyObject = function (value) {
+    if (!value || typeof value !== 'object') return true;
+    return Object.keys(value).length === 0;
+  };
+  jQuery.isXMLDoc = function () { return false; };
+  jQuery.inArray = function (elem, arr, i) {
+    if (!arr) return -1;
+    var from = i === undefined ? 0 : Number(i);
+    if (from < 0) from += arr.length;
+    for (var k = from < 0 ? 0 : from; k < arr.length; k++) {
+      if (arr[k] === elem) return k;
+    }
+    return -1;
+  };
+  jQuery.merge = function (first, second) {
+    var out = [];
+    var i;
+    if (first) for (i = 0; i < first.length; i++) out.push(first[i]);
+    if (second) for (i = 0; i < second.length; i++) out.push(second[i]);
+    return out;
+  };
+  jQuery.makeArray = function (arr) {
+    if (!arr) return [];
+    if (jQuery.isArray(arr)) return arr.slice();
+    if (arr instanceof JQ) return arr.toArray();
+    if (isNode(arr) || typeof arr === 'string') return [arr];
+    if (typeof arr.length === 'number' && arr !== g) {
+      var out = [];
+      for (var i = 0; i < arr.length; i++) out.push(arr[i]);
+      return out;
+    }
+    return [arr];
+  };
+  jQuery.uniqueSort = jQuery.unique = function (arr) {
+    var out = [];
+    if (!arr) return out;
+    for (var i = 0; i < arr.length; i++) {
+      if (isNode(arr[i])) pushUniqueNode(out, arr[i]);
+      else if (jQuery.inArray(arr[i], out) < 0) out.push(arr[i]);
+    }
+    return out;
+  };
+  jQuery.camelCase = function (text) {
+    return String(text === null || text === undefined ? '' : text).replace(/-([a-z])/g, function (match) {
+      return match.charAt(1).toUpperCase();
+    });
+  };
+  jQuery.nodeName = function (node, name) {
+    return !!node && typeof node === 'object'
+      && String(node.nodeName || '').toLowerCase() === String(name || '').toLowerCase();
+  };
+  jQuery.escapeSelector = function (text) {
+    var source = String(text === null || text === undefined ? '' : text);
+    var special = ' #!"$%&\'()*+,./:;<=>?@[\\\\]^`{|}~';
+    var out = '';
+    for (var i = 0; i < source.length; i++) {
+      var ch = source.charAt(i);
+      var code = ch.charCodeAt(0);
+      if (code === 0) out += '\uFFFD';
+      else if ((code >= 1 && code <= 31) || code === 127
+          || (i === 0 && code >= 48 && code <= 57)
+          || (i === 1 && code >= 48 && code <= 57 && source.charCodeAt(0) === 45)
+          || special.indexOf(ch) >= 0) {
+        out += '\\' + ch;
+      } else out += ch;
+    }
+    return out;
+  };
+  jQuery.parseJSON = function (text) { return JSON.parse(String(text)); };
+  jQuery.Event = function (src, props) {
+    if (!(this instanceof jQuery.Event)) return new jQuery.Event(src, props);
+    if (src && src.type) {
+      this.originalEvent = src;
+      this.type = src.type;
+    } else {
+      this.type = String(src || '');
+    }
+    this.timeStamp = jQuery.now();
+    if (props && typeof props === 'object') {
+      var keys = Object.keys(props);
+      for (var i = 0; i < keys.length; i++) this[keys[i]] = props[keys[i]];
+    }
+  };
+  function returnTrue() { return true; }
+  function returnFalse() { return false; }
+  jQuery.Event.prototype = {
+    constructor: jQuery.Event,
+    isDefaultPrevented: returnFalse,
+    isPropagationStopped: returnFalse,
+    isImmediatePropagationStopped: returnFalse,
+    preventDefault: function () { this.isDefaultPrevented = returnTrue; },
+    stopPropagation: function () { this.isPropagationStopped = returnTrue; },
+    stopImmediatePropagation: function () {
+      this.isImmediatePropagationStopped = returnTrue;
+      this.stopPropagation();
+    }
+  };
+  jQuery.fn.extend = jQuery.extend;
+  jQuery.expando = 'jQuery' + 'jawnosnative';
   jQuery.data = function (node, key, value) {
-    var jq = jQuery(node);
-    return value !== undefined ? jq.data(key, value) : jq.data(key);
+    if (node instanceof JQ) node = node[0];
+    if (!isNode(node)) return undefined;
+    if (key === undefined) return jQuery(node).data();
+    if (typeof key === 'object' && key !== null) { jQuery(node).data(key); return undefined; }
+    if (value === undefined) return jQuery(node).data(key);
+    jQuery(node).data(key, value);
+    return value;
   };
   jQuery.removeData = function (node, key) { jQuery(node).removeData(key); };
+  jQuery.hasData = function (node) {
+    if (node instanceof JQ) node = node[0];
+    if (!isNode(node)) return false;
+    var store = dataStore['n' + node._id];
+    if (store && Object.keys(store).length) return true;
+    var expando = node[jQuery.expando];
+    return !!(expando && typeof expando === 'object' && Object.keys(expando).length);
+  };
 
   JQ.prototype.get = function (index) {
     if (index === undefined) return this.toArray();
@@ -647,10 +1244,14 @@ pub const JQUERY_SHIM_JS: &str = r#"
   JQ.prototype.first = function () { return this.eq(0); };
   JQ.prototype.last = function () { return this.eq(-1); };
   JQ.prototype.slice = function (start, end) {
+    var len = this.length;
+    var s = start === undefined ? 0 : Number(start);
+    if (s < 0) s = len + s < 0 ? 0 : len + s;
+    var e = end === undefined ? len : Number(end);
+    if (e < 0) e = len + e < 0 ? 0 : len + e;
+    if (e > len) e = len;
     var out = [];
-    for (var i = 0; i < this.length; i++) {
-      if (i >= (start || 0) && (end === undefined || i < end)) out.push(this[i]);
-    }
+    for (var i = s; i < e; i++) if (i >= 0 && i < len) out.push(this[i]);
     return make(out, this);
   };
   JQ.prototype.each = function (fn) {
@@ -663,7 +1264,10 @@ pub const JQUERY_SHIM_JS: &str = r#"
     var out = [];
     for (var i = 0; i < this.length; i++) {
       var value = fn.call(this[i], i, this[i]);
-      if (value !== null && value !== undefined) out.push(value);
+      if (value === null || value === undefined) continue;
+      if (jQuery.isArray(value)) {
+        for (var j = 0; j < value.length; j++) out.push(value[j]);
+      } else out.push(value);
     }
     return make(out, this);
   };
@@ -710,36 +1314,91 @@ pub const JQUERY_SHIM_JS: &str = r#"
       });
     }
     var text = String(selector);
+    var extended = selectorHasJQExtension(text);
     var out = [];
     for (var i = 0; i < this.length; i++) {
       if (!isNode(this[i])) continue;
-      var found = nodesFromIds(g.__jawn_jquery_select(this[i]._id, text));
+      var found = extended
+        ? jqSelect(this[i]._id, text)
+        : nodesFromIds(g.__jawn_jquery_select(this[i]._id, text));
       for (var j = 0; j < found.length; j++) out.push(found[j]);
     }
     return make(uniqueNodes(out), this);
   };
   JQ.prototype.children = function (selector) {
-    var found = nodesFromIds(g.__jawn_jquery_children(idsJsonOf(this.toArray()), selector === undefined ? '' : String(selector)));
+    var text = selector === undefined ? '' : String(selector);
+    if (text && selectorHasJQExtension(text)) {
+      var all = nodesFromIds(g.__jawn_jquery_children(idsJsonOf(this.toArray()), ''));
+      return make(jqFilterNodes(all, text), this);
+    }
+    var found = nodesFromIds(g.__jawn_jquery_children(idsJsonOf(this.toArray()), text));
     return make(found, this);
   };
   JQ.prototype.parent = function (selector) {
+    var text = selector === undefined ? '' : String(selector);
     var out = [];
     for (var i = 0; i < this.length; i++) {
       if (!isNode(this[i])) continue;
       var parent = this[i].parentElement;
-      if (parent && (!selector || parent.matches(String(selector)))) out.push(parent);
+      if (parent && (!text || matchesJQ(parent, text))) out.push(parent);
     }
     return make(uniqueNodes(out), this);
   };
   JQ.prototype.parents = function (selector) {
-    var found = nodesFromIds(g.__jawn_jquery_parents(idsJsonOf(this.toArray()), selector === undefined ? '' : String(selector)));
-    return make(found, this);
+    var text = selector === undefined ? '' : String(selector);
+    if (!text || !selectorHasJQExtension(text)) {
+      var found = nodesFromIds(g.__jawn_jquery_parents(idsJsonOf(this.toArray()), text));
+      return make(found, this);
+    }
+    var all = nodesFromIds(g.__jawn_jquery_parents(idsJsonOf(this.toArray()), ''));
+    return make(jqFilterNodes(all, text), this);
+  };
+  JQ.prototype.parentsUntil = function (until, selector) {
+    var stopNode = isNode(until) ? until : null;
+    var stopText = typeof until === 'string' ? until : '';
+    var filterText = selector === undefined ? '' : String(selector);
+    var out = [];
+    for (var i = 0; i < this.length; i++) {
+      var current = isNode(this[i]) ? this[i].parentElement : null;
+      while (isNode(current)) {
+        if (stopNode && current._id === stopNode._id) break;
+        if (stopText && matchesJQ(current, stopText)) break;
+        if (!filterText || matchesJQ(current, filterText)) pushUniqueNode(out, current);
+        current = current.parentElement;
+      }
+    }
+    return make(out, this);
   };
   JQ.prototype.closest = function (selector) {
-    var found = nodesFromIds(g.__jawn_jquery_closest(idsJsonOf(this.toArray()), String(selector)));
-    return make(found, this);
+    if (isNode(selector)) {
+      var target = selector;
+      var outT = [];
+      for (var a = 0; a < this.length; a++) {
+        var curT = this[a];
+        while (isNode(curT)) {
+          if (curT._id === target._id) { outT.push(curT); break; }
+          curT = curT.parentElement;
+        }
+      }
+      return make(uniqueNodes(outT), this);
+    }
+    var text = String(selector);
+    if (!selectorHasJQExtension(text)) {
+      var found = nodesFromIds(g.__jawn_jquery_closest(idsJsonOf(this.toArray()), text));
+      return make(found, this);
+    }
+    var out = [];
+    for (var i = 0; i < this.length; i++) {
+      var node = this[i];
+      while (isNode(node)) {
+        if (matchesJQ(node, text)) { pushUniqueNode(out, node); break; }
+        node = node.parentElement;
+      }
+    }
+    return make(out, this);
   };
   JQ.prototype.siblings = function (selector) {
+    var text = selector === undefined ? '' : String(selector);
     var out = [];
     for (var i = 0; i < this.length; i++) {
       var node = this[i];
@@ -747,12 +1406,13 @@ pub const JQUERY_SHIM_JS: &str = r#"
       var kids = node.parentElement.children;
       for (var j = 0; j < kids.length; j++) {
         if (kids[j]._id === node._id) continue;
-        if (!selector || kids[j].matches(String(selector))) out.push(kids[j]);
+        if (!text || matchesJQ(kids[j], text)) out.push(kids[j]);
       }
     }
     return make(uniqueNodes(out), this);
   };
   JQ.prototype.next = function (selector) {
+    var text = selector === undefined ? '' : String(selector);
     var out = [];
     for (var i = 0; i < this.length; i++) {
       var node = this[i];
@@ -760,7 +1420,7 @@ pub const JQUERY_SHIM_JS: &str = r#"
       var kids = node.parentElement.children;
       for (var j = 0; j < kids.length - 1; j++) {
         if (kids[j]._id === node._id) {
-          if (!selector || kids[j + 1].matches(String(selector))) out.push(kids[j + 1]);
+          if (!text || matchesJQ(kids[j + 1], text)) out.push(kids[j + 1]);
           break;
         }
       }
@@ -768,6 +1428,7 @@ pub const JQUERY_SHIM_JS: &str = r#"
     return make(uniqueNodes(out), this);
   };
   JQ.prototype.prev = function (selector) {
+    var text = selector === undefined ? '' : String(selector);
     var out = [];
     for (var i = 0; i < this.length; i++) {
       var node = this[i];
@@ -775,7 +1436,7 @@ pub const JQUERY_SHIM_JS: &str = r#"
       var kids = node.parentElement.children;
       for (var j = 1; j < kids.length; j++) {
         if (kids[j]._id === node._id) {
-          if (!selector || kids[j - 1].matches(String(selector))) out.push(kids[j - 1]);
+          if (!text || matchesJQ(kids[j - 1], text)) out.push(kids[j - 1]);
           break;
         }
       }
@@ -783,12 +1444,90 @@ pub const JQUERY_SHIM_JS: &str = r#"
     return make(uniqueNodes(out), this);
   };
   JQ.prototype.nextAll = function (selector) {
-    return this.siblings(selector).filter(function () {
-      return false;
-    }).add(this.next(selector));
+    var text = selector === undefined ? '' : String(selector);
+    var out = [];
+    for (var i = 0; i < this.length; i++) {
+      var node = this[i];
+      if (!isNode(node) || !node.parentElement) continue;
+      var kids = node.parentElement.children;
+      for (var j = 0; j < kids.length; j++) {
+        if (kids[j]._id === node._id) {
+          for (var k = j + 1; k < kids.length; k++) {
+            if (!text || matchesJQ(kids[k], text)) out.push(kids[k]);
+          }
+          break;
+        }
+      }
+    }
+    return make(uniqueNodes(out), this);
   };
   JQ.prototype.prevAll = function (selector) {
-    return this.prev(selector);
+    var text = selector === undefined ? '' : String(selector);
+    var out = [];
+    for (var i = 0; i < this.length; i++) {
+      var node = this[i];
+      if (!isNode(node) || !node.parentElement) continue;
+      var kids = node.parentElement.children;
+      for (var j = 0; j < kids.length; j++) {
+        if (kids[j]._id === node._id) {
+          for (var k = j - 1; k >= 0; k--) {
+            if (!text || matchesJQ(kids[k], text)) out.push(kids[k]);
+          }
+          break;
+        }
+      }
+    }
+    return make(uniqueNodes(out), this);
+  };
+  JQ.prototype.nextUntil = function (until, selector) {
+    var stopNode = isNode(until) ? until : null;
+    var stopText = typeof until === 'string' ? until : '';
+    var filterText = selector === undefined ? '' : String(selector);
+    var out = [];
+    for (var i = 0; i < this.length; i++) {
+      var node = this[i];
+      if (!isNode(node) || !node.parentElement) continue;
+      var kids = node.parentElement.children;
+      var started = false;
+      for (var j = 0; j < kids.length; j++) {
+        if (!started) { if (kids[j]._id === node._id) started = true; continue; }
+        if (stopNode && kids[j]._id === stopNode._id) break;
+        if (stopText && matchesJQ(kids[j], stopText)) break;
+        if (!filterText || matchesJQ(kids[j], filterText)) pushUniqueNode(out, kids[j]);
+      }
+    }
+    return make(out, this);
+  };
+  JQ.prototype.prevUntil = function (until, selector) {
+    var stopNode = isNode(until) ? until : null;
+    var stopText = typeof until === 'string' ? until : '';
+    var filterText = selector === undefined ? '' : String(selector);
+    var out = [];
+    for (var i = 0; i < this.length; i++) {
+      var node = this[i];
+      if (!isNode(node) || !node.parentElement) continue;
+      var kids = node.parentElement.children;
+      for (var j = kids.length - 1; j >= 0; j--) {
+        if (kids[j]._id !== node._id) continue;
+        for (var k = j - 1; k >= 0; k--) {
+          if (stopNode && kids[k]._id === stopNode._id) break;
+          if (stopText && matchesJQ(kids[k], stopText)) break;
+          if (!filterText || matchesJQ(kids[k], filterText)) pushUniqueNode(out, kids[k]);
+        }
+        break;
+      }
+    }
+    return make(out, this);
+  };
+  JQ.prototype.contents = function () {
+    var out = [];
+    for (var i = 0; i < this.length; i++) {
+      var node = this[i];
+      if (!isNode(node)) continue;
+      var kids = node.childNodes || [];
+      for (var j = 0; j < kids.length; j++) out.push(kids[j]);
+    }
+    return make(out, this);
   };
   JQ.prototype.filter = function (selector) {
     if (typeof selector === 'function') {
@@ -802,7 +1541,23 @@ pub const JQUERY_SHIM_JS: &str = r#"
       var wanted = selector._id;
       return make(this.toArray().filter(function (node) { return node._id === wanted; }), this);
     }
-    var ids = g.__jawn_jquery_filter(idsJsonOf(this.toArray()), String(selector));
+    if (jQuery.isArray(selector)) {
+      var idSet = [];
+      for (var a = 0; a < selector.length; a++) {
+        idSet.push(isNode(selector[a]) ? selector[a]._id : String(selector[a]));
+      }
+      var byList = [];
+      for (var b = 0; b < this.length; b++) {
+        var keep = false;
+        var needle = this[b]._id;
+        for (var c = 0; c < idSet.length; c++) if (idSet[c] === needle) { keep = true; break; }
+        if (keep) byList.push(this[b]);
+      }
+      return make(byList, this);
+    }
+    var text = String(selector);
+    if (selectorHasJQExtension(text)) return make(jqFilterNodes(this.toArray(), text), this);
+    var ids = g.__jawn_jquery_filter(idsJsonOf(this.toArray()), text);
     return fromIds(ids, this);
   };
   JQ.prototype.not = function (selector) {
@@ -812,6 +1567,17 @@ pub const JQUERY_SHIM_JS: &str = r#"
         if (!selector.call(this[i], i, this[i])) picked.push(this[i]);
       }
       return make(picked, this);
+    }
+    var text = typeof selector === 'string' ? selector : '';
+    if (text && selectorHasJQExtension(text)) {
+      var excluded = jqFilterNodes(this.toArray(), text);
+      var outExt = [];
+      for (var a = 0; a < this.length; a++) {
+        var skip = false;
+        for (var b = 0; b < excluded.length; b++) if (excluded[b]._id === this[a]._id) skip = true;
+        if (!skip) outExt.push(this[a]);
+      }
+      return make(outExt, this);
     }
     var keep = make(this.toArray()).filter(selector);
     var out = [];
@@ -835,26 +1601,41 @@ pub const JQUERY_SHIM_JS: &str = r#"
       for (var j = 0; j < this.length; j++) if (this[j]._id === selector._id) return true;
       return false;
     }
-    return !!g.__jawn_jquery_matches_any(idsJsonOf(this.toArray()), String(selector));
+    if (jQuery.isArray(selector)) {
+      for (var a = 0; a < selector.length; a++) {
+        if (this.is(selector[a])) return true;
+      }
+      return false;
+    }
+    var text = String(selector);
+    if (selectorHasJQExtension(text)) {
+      for (var k = 0; k < this.length; k++) if (matchesJQ(this[k], text)) return true;
+      return false;
+    }
+    return !!g.__jawn_jquery_matches_any(idsJsonOf(this.toArray()), text);
   };
   JQ.prototype.has = function (selector) {
-    var ids = g.__jawn_jquery_filter(idsJsonOf(this.toArray()), String(selector));
-    var matched = JSON.parse(String(ids));
     var out = [];
+    var target = isNode(selector) ? selector : null;
+    var text = target ? '' : (typeof selector === 'string' ? selector : '');
     for (var i = 0; i < this.length; i++) {
       if (!isNode(this[i])) continue;
-      var descendants = nodesFromIds(g.__jawn_jquery_select(this[i]._id, String(selector)));
-      if (descendants.length || matched.length) {
-        var has = false;
-        for (var j = 0; j < matched.length; j++) {
-          if (g.__jawn_jquery_contains(this[i]._id, matched[j])) { has = true; break; }
-        }
-        if (has) out.push(this[i]);
+      var found = false;
+      if (target) {
+        found = !!g.__jawn_jquery_contains(this[i]._id, target._id);
+      } else if (text) {
+        found = jqSelect(this[i]._id, text).length > 0;
       }
+      if (found) out.push(this[i]);
     }
     return make(out, this);
   };
 
+  var BOOLEAN_ATTRS = {
+    checked: 1, selected: 1, async: 1, autofocus: 1, autoplay: 1, controls: 1, defer: 1,
+    disabled: 1, hidden: 1, ismap: 1, loop: 1, multiple: 1, open: 1, readonly: 1,
+    required: 1, scoped: 1
+  };
   JQ.prototype.attr = function (name, value) {
     if (name === undefined) return undefined;
     if (typeof name === 'object') {
@@ -873,8 +1654,12 @@ pub const JQUERY_SHIM_JS: &str = r#"
       if (!isNode(this[i])) continue;
       var next = value;
       if (typeof value === 'function') next = value.call(this[i], i, this[i].getAttribute(key));
-      if (next === null || next === undefined) this[i].removeAttribute(key);
-      else this[i].setAttribute(key, String(next));
+      if (next === null || next === undefined || (next === false && BOOLEAN_ATTRS[key.toLowerCase()])) {
+        this[i].removeAttribute(key);
+      } else {
+        var text = (next === true && BOOLEAN_ATTRS[key.toLowerCase()]) ? key : String(next);
+        this[i].setAttribute(key, text);
+      }
     }
     return this;
   };
@@ -890,6 +1675,11 @@ pub const JQUERY_SHIM_JS: &str = r#"
   };
   JQ.prototype.prop = function (name, value) {
     if (name === undefined) return undefined;
+    if (typeof name === 'object') {
+      var keys = Object.keys(name);
+      for (var k = 0; k < keys.length; k++) this.prop(keys[k], name[keys[k]]);
+      return this;
+    }
     if (value === undefined) {
       var node = this[0];
       if (!isNode(node)) return undefined;
@@ -957,18 +1747,59 @@ pub const JQUERY_SHIM_JS: &str = r#"
     if (value === undefined) {
       var node = this[0];
       if (!isNode(node)) return undefined;
-      if (node.tagName === 'SELECT' && node.multiple) {
-        var selected = [];
-        var opts = node.options || [];
-        for (var i = 0; i < opts.length; i++) if (opts[i].selected) selected.push(opts[i].value);
-        return selected;
+      var tag = tagOf(node);
+      if (tag === 'select') {
+        if (node.multiple) {
+          if (node.selectedValues) return node.selectedValues.slice();
+          var selected = [];
+          var opts0 = node.options || [];
+          for (var i = 0; i < opts0.length; i++) if (optionIsSelected(opts0[i])) selected.push(optionValue(opts0[i]));
+          return selected;
+        }
+        if (node.selectedValues && node.selectedValues.length) return String(node.selectedValues[0]);
+        return String(node.value === undefined ? '' : node.value);
+      }
+      if (tag === 'option') return optionValue(node);
+      if (tag === 'input' && (inputTypeOf(node) === 'checkbox' || inputTypeOf(node) === 'radio')) {
+        if (node.value !== undefined && node.value !== null && node.value !== '') return String(node.value);
+        if (typeof node.getAttribute === 'function') {
+          var av = node.getAttribute('value');
+          if (av !== null && av !== undefined) return String(av);
+        }
+        return 'on';
       }
       return node.value;
     }
     for (var j = 0; j < this.length; j++) {
-      if (!isNode(this[j])) continue;
-      var next = typeof value === 'function' ? value.call(this[j], j, this[j].value) : value;
-      this[j].value = next === null || next === undefined ? '' : next;
+      var target = this[j];
+      if (!isNode(target)) continue;
+      var next = typeof value === 'function' ? value.call(target, j, jQuery(target).val()) : value;
+      var tagN = tagOf(target);
+      if (tagN === 'select') {
+        var wanted = jQuery.isArray(next) ? next : [next];
+        var wantedText = [];
+        for (var w = 0; w < wanted.length; w++) wantedText.push(String(wanted[w]));
+        if (target.selectedValues !== undefined) {
+          target.selectedValues = wantedText;
+        } else {
+          var options = target.options || [];
+          for (var m = 0; m < options.length; m++) {
+            options[m].selected = jQuery.inArray(optionValue(options[m]), wantedText) >= 0;
+          }
+        }
+        continue;
+      }
+      if (tagN === 'input' && (inputTypeOf(target) === 'checkbox' || inputTypeOf(target) === 'radio')) {
+        if (jQuery.isArray(next)) {
+          var wantedVals = [];
+          for (var v = 0; v < next.length; v++) wantedVals.push(String(next[v]));
+          target.checked = jQuery.inArray(optionValue(target), wantedVals) >= 0;
+        } else {
+          target.checked = optionValue(target) === String(next);
+        }
+        continue;
+      }
+      target.value = next === null || next === undefined ? '' : next;
     }
     return this;
   };
@@ -999,10 +1830,14 @@ pub const JQUERY_SHIM_JS: &str = r#"
     }
     return this;
   };
+  function contentFor(node, content, index, old) {
+    if (typeof content === 'function') return content.call(node, index, old);
+    return content;
+  }
   JQ.prototype.append = function (content) {
-    var items = toNodes(content);
     for (var i = 0; i < this.length; i++) {
       if (!isNode(this[i])) continue;
+      var items = toNodes(contentFor(this[i], content, i, this[i].innerHTML));
       for (var j = 0; j < items.length; j++) {
         var item = (this.length > 1 && isNode(items[j])) ? items[j].cloneNode(true) : items[j];
         if (isNode(item)) this[i].appendChild(item);
@@ -1012,11 +1847,11 @@ pub const JQUERY_SHIM_JS: &str = r#"
     return this;
   };
   JQ.prototype.prepend = function (content) {
-    var items = toNodes(content);
     for (var i = 0; i < this.length; i++) {
       if (!isNode(this[i])) continue;
+      var items = toNodes(contentFor(this[i], content, i, this[i].innerHTML));
       for (var j = items.length - 1; j >= 0; j--) {
-        var item = items[j];
+        var item = (this.length > 1 && isNode(items[j])) ? items[j].cloneNode(true) : items[j];
         if (isNode(item)) this[i].insertBefore(item, this[i].firstChild);
         else this[i].insertBefore(g.document.createTextNode(String(item)), this[i].firstChild);
       }
@@ -1024,11 +1859,11 @@ pub const JQUERY_SHIM_JS: &str = r#"
     return this;
   };
   JQ.prototype.after = function (content) {
-    var items = toNodes(content);
     for (var i = 0; i < this.length; i++) {
       if (!isNode(this[i])) continue;
+      var items = toNodes(contentFor(this[i], content, i, this[i].outerHTML));
       for (var j = items.length - 1; j >= 0; j--) {
-        var item = items[j];
+        var item = (i > 0 && isNode(items[j])) ? items[j].cloneNode(true) : items[j];
         if (isNode(item)) this[i].after(item);
         else this[i].after(g.document.createTextNode(String(item)));
       }
@@ -1036,11 +1871,11 @@ pub const JQUERY_SHIM_JS: &str = r#"
     return this;
   };
   JQ.prototype.before = function (content) {
-    var items = toNodes(content);
     for (var i = 0; i < this.length; i++) {
       if (!isNode(this[i])) continue;
+      var items = toNodes(contentFor(this[i], content, i, this[i].outerHTML));
       for (var j = 0; j < items.length; j++) {
-        var item = items[j];
+        var item = (i > 0 && isNode(items[j])) ? items[j].cloneNode(true) : items[j];
         if (isNode(item)) this[i].before(item);
         else this[i].before(g.document.createTextNode(String(item)));
       }
@@ -1063,39 +1898,201 @@ pub const JQUERY_SHIM_JS: &str = r#"
     jQuery(target).before(this);
     return this;
   };
-  JQ.prototype.remove = function () {
-    for (var i = 0; i < this.length; i++) {
-      if (isNode(this[i]) && typeof this[i].remove === 'function') this[i].remove();
+  JQ.prototype.remove = function (selector) {
+    var nodes = selector === undefined ? this.toArray() : this.filter(selector).toArray();
+    for (var i = 0; i < nodes.length; i++) {
+      var node = nodes[i];
+      if (!isNode(node)) continue;
+      cleanNodeEvents(node, true);
+      cleanNodeData(node, true);
+      if (typeof node.remove === 'function') node.remove();
+      else if (node.parentNode && typeof node.parentNode.removeChild === 'function') node.parentNode.removeChild(node);
+    }
+    return this;
+  };
+  JQ.prototype.detach = function (selector) {
+    var nodes = selector === undefined ? this.toArray() : this.filter(selector).toArray();
+    for (var i = 0; i < nodes.length; i++) {
+      var node = nodes[i];
+      if (!isNode(node)) continue;
+      if (node.parentNode && typeof node.parentNode.removeChild === 'function') node.parentNode.removeChild(node);
+      else if (typeof node.remove === 'function') node.remove();
     }
     return this;
   };
   JQ.prototype.empty = function () {
     for (var i = 0; i < this.length; i++) {
-      if (isNode(this[i]) && typeof this[i].replaceChildren === 'function') this[i].replaceChildren();
+      var node = this[i];
+      if (!isNode(node)) continue;
+      var kids = node.children ? node.children.slice() : [];
+      for (var j = 0; j < kids.length; j++) {
+        cleanNodeEvents(kids[j], true);
+        cleanNodeData(kids[j], true);
+      }
+      if (typeof node.replaceChildren === 'function') node.replaceChildren();
+      else if (node.childNodes) {
+        while (node.childNodes.length) node.removeChild(node.firstChild);
+      }
     }
     return this;
   };
-  JQ.prototype.clone = function () {
+  function copyEventsData(src, dst, deep) {
+    var srcKey = 'n' + src._id;
+    var dstKey = 'n' + dst._id;
+    var store = dataStore[srcKey];
+    if (store) {
+      var copy = Object.create(null);
+      var keys = Object.keys(store);
+      for (var i = 0; i < keys.length; i++) copy[keys[i]] = store[keys[i]];
+      dataStore[dstKey] = copy;
+      try { dst[jQuery.expando] = copy; } catch (error) {}
+    }
+    var events = eventStore[srcKey];
+    if (events && events.length) {
+      for (var e = 0; e < events.length; e++) {
+        var entry = events[e];
+        addEvent(dst, entry.rawType, entry.selector, entry.data, entry.fn, false);
+      }
+    }
+    if (deep) {
+      var a = src.childNodes || [];
+      var b = dst.childNodes || [];
+      for (var j = 0; j < a.length && j < b.length; j++) copyEventsData(a[j], b[j], true);
+    }
+  }
+  JQ.prototype.clone = function (withDataAndEvents, deepDataAndEvents) {
+    var copyEvents = !!withDataAndEvents;
+    var deepCopy = deepDataAndEvents === undefined ? copyEvents : !!deepDataAndEvents;
     var out = [];
     for (var i = 0; i < this.length; i++) {
-      if (isNode(this[i])) out.push(this[i].cloneNode(true));
+      if (!isNode(this[i])) continue;
+      var cloned = this[i].cloneNode(true);
+      out.push(cloned);
+      if (copyEvents) copyEventsData(this[i], cloned, deepCopy);
     }
     return make(out, this);
   };
   JQ.prototype.replaceWith = function (content) {
-    var items = toNodes(content);
     for (var i = 0; i < this.length; i++) {
-      if (!isNode(this[i]) || typeof this[i].replaceWith !== 'function') continue;
-      this[i].replaceWith.apply(this[i], items);
+      var node = this[i];
+      if (!isNode(node) || typeof node.replaceWith !== 'function') continue;
+      var items = toNodes(contentFor(node, content, i, node.outerHTML));
+      node.replaceWith.apply(node, items);
     }
     return this;
   };
+  JQ.prototype.replaceAll = function (target) {
+    jQuery(target).replaceWith(this);
+    return this;
+  };
 
+  var CSS_NUMBER = {
+    opacity: 1, zIndex: 1, zoom: 1, lineHeight: 1, fontWeight: 1, flex: 1, flexGrow: 1,
+    flexShrink: 1, order: 1, orphans: 1, widows: 1, animationIterationCount: 1,
+    columnCount: 1, fillOpacity: 1, strokeMiterlimit: 1
+  };
+  function cssUnitless(name) {
+    var text = String(name);
+    if (text.indexOf('--') === 0) return true;
+    var camel = text.replace(/-([a-z])/g, function (match) { return match.charAt(1).toUpperCase(); });
+    return !!CSS_NUMBER[camel];
+  }
+  function computedStyleOf(node) {
+    if (!isNode(node) || !g.getComputedStyle) return {};
+    try { return g.getComputedStyle(node) || {}; } catch (error) { return {}; }
+  }
+  function computedLength(node, names) {
+    if (!isNode(node)) return 0;
+    var i;
+    if (node.style && typeof node.style.getPropertyValue === 'function') {
+      for (i = 0; i < names.length; i++) {
+        var inline = node.style.getPropertyValue(cssName(names[i]));
+        if (inline) {
+          var v = parseFloat(inline);
+          if (!isNaN(v)) return v;
+        }
+      }
+    }
+    var computed = computedStyleOf(node);
+    for (i = 0; i < names.length; i++) {
+      var value = computed[names[i]];
+      if (value === undefined || value === null || value === '') value = computed[cssName(names[i])];
+      if (value !== undefined && value !== null && value !== '') {
+        var n = parseFloat(String(value));
+        if (!isNaN(n)) return n;
+      }
+    }
+    return 0;
+  }
+  function boxSides(node, axis, what) {
+    if (what === 'padding') {
+      return axis === 'width'
+        ? computedLength(node, ['paddingLeft', 'padding-left']) + computedLength(node, ['paddingRight', 'padding-right'])
+        : computedLength(node, ['paddingTop', 'padding-top']) + computedLength(node, ['paddingBottom', 'padding-bottom']);
+    }
+    if (what === 'border') {
+      return axis === 'width'
+        ? computedLength(node, ['borderLeftWidth', 'border-left-width']) + computedLength(node, ['borderRightWidth', 'border-right-width'])
+        : computedLength(node, ['borderTopWidth', 'border-top-width']) + computedLength(node, ['borderBottomWidth', 'border-bottom-width']);
+    }
+    if (what === 'margin') {
+      return axis === 'width'
+        ? computedLength(node, ['marginLeft', 'margin-left']) + computedLength(node, ['marginRight', 'margin-right'])
+        : computedLength(node, ['marginTop', 'margin-top']) + computedLength(node, ['marginBottom', 'margin-bottom']);
+    }
+    return 0;
+  }
+  function boxDimension(node, axis) {
+    if (!isNode(node)) return 0;
+    var padding = boxSides(node, axis, 'padding');
+    var border = boxSides(node, axis, 'border');
+    var declared = 0;
+    var prop = axis === 'width' ? 'width' : 'height';
+    if (node.style && typeof node.style.getPropertyValue === 'function') {
+      var inline = node.style.getPropertyValue(prop);
+      if (inline) { var iv = parseFloat(inline); if (!isNaN(iv)) declared = iv; }
+    }
+    if (!declared) {
+      var computed = computedStyleOf(node);
+      if (computed && computed[prop] && computed[prop] !== 'auto') {
+        var cv = parseFloat(String(computed[prop]));
+        if (!isNaN(cv)) declared = cv;
+      }
+    }
+    if (declared) {
+      var computedBox = computedStyleOf(node).boxSizing || '';
+      if (!computedBox && node.style && typeof node.style.getPropertyValue === 'function') {
+        computedBox = String(node.style.getPropertyValue('box-sizing') || '');
+      }
+      if (computedBox === 'border-box') declared -= padding + border;
+      return declared;
+    }
+    var rect = node.getBoundingClientRect();
+    var total = axis === 'width' ? Number(rect.width) : Number(rect.height);
+    if (isNaN(total) || !total) return 0;
+    return total - padding - border;
+  }
+  function isWindowNode(node) {
+    return !!node && (node === g || (typeof node === 'object' && node.window === node));
+  }
+  function scrollNode(node) {
+    if (node === g || isWindowNode(node)) {
+      var doc = g.document && g.document.documentElement;
+      return doc || g.document || null;
+    }
+    if (isNode(node) && node.nodeType === 9) return node.documentElement || node;
+    return node;
+  }
   JQ.prototype.css = function (name, value) {
     if (typeof name === 'object' && name !== null) {
       var keys = Object.keys(name);
       for (var k = 0; k < keys.length; k++) this.css(keys[k], name[keys[k]]);
       return this;
+    }
+    if (jQuery.isArray(name)) {
+      var out = {};
+      for (var n = 0; n < name.length; n++) out[name[n]] = this.css(name[n]);
+      return out;
     }
     var prop = cssName(name);
     if (value === undefined) {
@@ -1103,14 +2100,22 @@ pub const JQUERY_SHIM_JS: &str = r#"
       if (!isNode(node)) return undefined;
       var inline = node.style ? node.style.getPropertyValue(prop) : '';
       if (inline) return inline;
-      var computed = g.getComputedStyle ? g.getComputedStyle(node) : {};
-      return computed[String(name)] !== undefined ? computed[String(name)] : computed[prop];
+      var computed = computedStyleOf(node);
+      if (computed[String(name)] !== undefined) return computed[String(name)];
+      if (computed[prop] !== undefined) return computed[prop];
+      var camel = String(name).replace(/-([a-z])/g, function (match) { return match.charAt(1).toUpperCase(); });
+      return computed[camel];
     }
     for (var i = 0; i < this.length; i++) {
       if (!isNode(this[i]) || !this[i].style) continue;
-      var next = typeof value === 'function' ? value.call(this[i], i, this.css(name)) : value;
-      if (next === null || next === undefined) this[i].style.removeProperty(prop);
-      else this[i].style.setProperty(prop, String(next));
+      var next = typeof value === 'function' ? value.call(this[i], i, jQuery(this[i]).css(name)) : value;
+      if (next === null || next === undefined || next === '') {
+        this[i].style.removeProperty(prop);
+      } else {
+        var text = next;
+        if (typeof next === 'number' && !cssUnitless(name)) text = next + 'px';
+        this[i].style.setProperty(prop, String(text));
+      }
     }
     return this;
   };
@@ -1118,7 +2123,7 @@ pub const JQUERY_SHIM_JS: &str = r#"
     if (value === undefined) {
       var node = this[0];
       if (!isNode(node)) return undefined;
-      return node.getBoundingClientRect().width;
+      return boxDimension(node, 'width');
     }
     return this.css('width', typeof value === 'number' ? value + 'px' : value);
   };
@@ -1126,19 +2131,57 @@ pub const JQUERY_SHIM_JS: &str = r#"
     if (value === undefined) {
       var node = this[0];
       if (!isNode(node)) return undefined;
-      return node.getBoundingClientRect().height;
+      return boxDimension(node, 'height');
     }
     return this.css('height', typeof value === 'number' ? value + 'px' : value);
   };
-  JQ.prototype.innerWidth = function () { return this.width(); };
-  JQ.prototype.innerHeight = function () { return this.height(); };
-  JQ.prototype.outerWidth = function () { return this.width(); };
-  JQ.prototype.outerHeight = function () { return this.height(); };
-  JQ.prototype.offset = function () {
+  JQ.prototype.innerWidth = function () {
     var node = this[0];
     if (!isNode(node)) return undefined;
-    var rect = node.getBoundingClientRect();
-    return { top: rect.top, left: rect.left };
+    return boxDimension(node, 'width') + boxSides(node, 'width', 'padding');
+  };
+  JQ.prototype.innerHeight = function () {
+    var node = this[0];
+    if (!isNode(node)) return undefined;
+    return boxDimension(node, 'height') + boxSides(node, 'height', 'padding');
+  };
+  JQ.prototype.outerWidth = function (includeMargin) {
+    var node = this[0];
+    if (!isNode(node)) return undefined;
+    var total = boxDimension(node, 'width') + boxSides(node, 'width', 'padding') + boxSides(node, 'width', 'border');
+    if (includeMargin) total += boxSides(node, 'width', 'margin');
+    return total;
+  };
+  JQ.prototype.outerHeight = function (includeMargin) {
+    var node = this[0];
+    if (!isNode(node)) return undefined;
+    var total = boxDimension(node, 'height') + boxSides(node, 'height', 'padding') + boxSides(node, 'height', 'border');
+    if (includeMargin) total += boxSides(node, 'height', 'margin');
+    return total;
+  };
+  JQ.prototype.offset = function (value) {
+    if (value === undefined) {
+      var node = this[0];
+      if (!isNode(node)) return undefined;
+      var rect = node.getBoundingClientRect();
+      return { top: rect.top, left: rect.left };
+    }
+    for (var i = 0; i < this.length; i++) {
+      var target = this[i];
+      if (!isNode(target) || !target.style) continue;
+      var current = jQuery(target).offset();
+      var next = typeof value === 'function' ? value.call(target, i, current) : value;
+      if (!next) continue;
+      var deltaTop = Number(next.top) - current.top;
+      var deltaLeft = Number(next.left) - current.left;
+      var position = target.style.getPropertyValue('position');
+      if (!position || position === 'static') target.style.setProperty('position', 'relative');
+      var baseTop = parseFloat(target.style.getPropertyValue('top')) || 0;
+      var baseLeft = parseFloat(target.style.getPropertyValue('left')) || 0;
+      if (!isNaN(deltaTop)) target.style.setProperty('top', (baseTop + deltaTop) + 'px');
+      if (!isNaN(deltaLeft)) target.style.setProperty('left', (baseLeft + deltaLeft) + 'px');
+    }
+    return this;
   };
   JQ.prototype.position = function () {
     var node = this[0];
@@ -1150,18 +2193,24 @@ pub const JQUERY_SHIM_JS: &str = r#"
   };
   JQ.prototype.scrollTop = function (value) {
     if (value === undefined) {
-      var node = this[0];
-      return isNode(node) ? node.scrollTop : undefined;
+      var node = scrollNode(this[0]);
+      return node ? Number(node.scrollTop) || 0 : undefined;
     }
-    for (var i = 0; i < this.length; i++) if (isNode(this[i])) this[i].scrollTop = Number(value);
+    for (var i = 0; i < this.length; i++) {
+      var target = scrollNode(this[i]);
+      if (target) target.scrollTop = Number(value);
+    }
     return this;
   };
   JQ.prototype.scrollLeft = function (value) {
     if (value === undefined) {
-      var node = this[0];
-      return isNode(node) ? node.scrollLeft : undefined;
+      var node = scrollNode(this[0]);
+      return node ? Number(node.scrollLeft) || 0 : undefined;
     }
-    for (var i = 0; i < this.length; i++) if (isNode(this[i])) this[i].scrollLeft = Number(value);
+    for (var i = 0; i < this.length; i++) {
+      var target = scrollNode(this[i]);
+      if (target) target.scrollLeft = Number(value);
+    }
     return this;
   };
   JQ.prototype.show = function () {
@@ -1190,43 +2239,101 @@ pub const JQUERY_SHIM_JS: &str = r#"
     var text = String(types || '');
     return text.split(/\s+/);
   }
-  function addEvent(node, type, selector, data, fn, once) {
+  function parseEventName(raw) {
+    var text = String(raw || '');
+    var dot = text.indexOf('.');
+    if (dot < 0) return { type: text, namespaces: [] };
+    var type = text.slice(0, dot);
+    var rest = text.slice(dot + 1);
+    return { type: type, namespaces: rest ? rest.split('.') : [] };
+  }
+  function namespaceText(namespaces) {
+    return namespaces && namespaces.length ? namespaces.join('.') : '';
+  }
+  function namespacesMatch(entryNamespaces, wanted) {
+    if (!wanted || !wanted.length) return true;
+    if (!entryNamespaces || !entryNamespaces.length) return false;
+    for (var i = 0; i < wanted.length; i++) {
+      var found = false;
+      for (var j = 0; j < entryNamespaces.length; j++) {
+        if (entryNamespaces[j] === wanted[i]) { found = true; break; }
+      }
+      if (!found) return false;
+    }
+    return true;
+  }
+  function addEvent(node, rawType, selector, data, fn, once) {
+    var parsed = parseEventName(rawType);
+    if (!parsed.type) return;
+    if (fn === false) fn = function () { return false; };
+    if (typeof fn !== 'function') return;
     var key = 'n' + node._id;
     if (!eventStore[key]) eventStore[key] = [];
+    var entryRef = {
+      type: parsed.type,
+      rawType: rawType,
+      namespaces: parsed.namespaces,
+      namespace: namespaceText(parsed.namespaces),
+      selector: selector || null,
+      data: data,
+      fn: fn,
+      wrapped: null
+    };
     var handler = function (event) {
+      if (event && event.__jawn_jq_ns && event.__jawn_jq_ns.length
+          && !namespacesMatch(entryRef.namespaces, event.__jawn_jq_ns)) return;
       var target = event && event.target ? event.target : node;
       var matched = node;
-      if (selector) {
-        if (!isNode(target) || typeof target.closest !== 'function') return;
-        matched = target.closest(selector);
+      if (entryRef.selector) {
+        matched = null;
+        if (isNode(target) && typeof target.closest === 'function') {
+          try { matched = target.closest(entryRef.selector); } catch (error) { matched = null; }
+        }
         if (!matched) return;
         if (!g.__jawn_jquery_contains(node._id, matched._id)) return;
       }
-      if (once) removeEvent(node, type, selector, fn);
-      var result = fn.call(matched, event, data);
-      if (result === false) {
+      if (once) removeEvent(node, entryRef.rawType, entryRef.selector, entryRef.fn);
+      if (event && typeof event === 'object') {
+        try { event.delegateTarget = node; } catch (error) {}
+        try { if ((event.data === undefined || event.data === null) && entryRef.data !== undefined) event.data = entryRef.data; } catch (error) {}
+        try { if (event.namespace === undefined && entryRef.namespace) event.namespace = entryRef.namespace; } catch (error) {}
+        if (event.which === undefined && event.keyCode !== undefined) {
+          try { event.which = event.keyCode; } catch (error) {}
+        }
+      }
+      var callArgs = [event];
+      if (event && event.__jawn_jq_args && event.__jawn_jq_args.length) {
+        for (var a = 0; a < event.__jawn_jq_args.length; a++) callArgs.push(event.__jawn_jq_args[a]);
+      } else if (entryRef.data !== undefined) {
+        callArgs.push(entryRef.data);
+      }
+      var result = entryRef.fn.apply(matched, callArgs);
+      if (result === false && event) {
         if (typeof event.preventDefault === 'function') event.preventDefault();
         if (typeof event.stopPropagation === 'function') event.stopPropagation();
       }
+      return result;
     };
-    eventStore[key].push({
-      type: type, selector: selector || null, data: data, fn: fn, wrapped: handler
-    });
+    entryRef.wrapped = handler;
+    eventStore[key].push(entryRef);
     if (typeof node.addEventListener === 'function') {
-      node.addEventListener(type, handler, false);
+      node.addEventListener(parsed.type, handler, false);
     }
   }
-  function removeEvent(node, type, selector, fn) {
+  function removeEvent(node, rawType, selector, fn) {
     var key = 'n' + node._id;
     var list = eventStore[key];
     if (!list) return;
+    var parsed = parseEventName(rawType || '');
     var kept = [];
     for (var i = 0; i < list.length; i++) {
       var entry = list[i];
-      var matches = (!type || entry.type === type)
-        && (!selector || entry.selector === selector)
-        && (!fn || entry.fn === fn);
-      if (matches) {
+      var typeOk = !parsed.type || entry.type === parsed.type;
+      var nsOk = parsed.namespaces && parsed.namespaces.length
+        ? namespacesMatch(entry.namespaces, parsed.namespaces) : true;
+      var selectorOk = !selector || entry.selector === selector;
+      var fnOk = !fn || entry.fn === fn;
+      if (typeOk && nsOk && selectorOk && fnOk) {
         if (typeof node.removeEventListener === 'function') {
           node.removeEventListener(entry.type, entry.wrapped, false);
         }
@@ -1236,8 +2343,39 @@ pub const JQUERY_SHIM_JS: &str = r#"
     }
     eventStore[key] = kept;
   }
-
-  JQ.prototype.on = function (types, selector, data, fn) {
+  function cleanNodeEvents(node, recurse) {
+    if (!isNode(node)) return;
+    var key = 'n' + node._id;
+    var list = eventStore[key];
+    if (list) {
+      for (var i = 0; i < list.length; i++) {
+        if (typeof node.removeEventListener === 'function') {
+          node.removeEventListener(list[i].type, list[i].wrapped, false);
+        }
+      }
+      eventStore[key] = [];
+    }
+    if (recurse) {
+      var kids = node.children || [];
+      for (var j = 0; j < kids.length; j++) cleanNodeEvents(kids[j], true);
+    }
+  }
+  function addEvents(collection, types, selector, data, fn, once) {
+    if (types && typeof types === 'object' && !(types instanceof JQ)) {
+      var map = types;
+      var keys = Object.keys(map);
+      if (typeof selector === 'function') { data = undefined; }
+      for (var m = 0; m < keys.length; m++) {
+        if (typeof map[keys[m]] === 'function') {
+          if (typeof selector === 'function') {
+            collection.on(keys[m], null, undefined, selector);
+          } else {
+            collection.on(keys[m], selector || null, data, map[keys[m]]);
+          }
+        }
+      }
+      return collection;
+    }
     if (typeof selector === 'function') {
       fn = selector;
       selector = null;
@@ -1246,39 +2384,30 @@ pub const JQUERY_SHIM_JS: &str = r#"
       fn = data;
       data = undefined;
     }
-    if (typeof fn !== 'function') return this;
+    if (typeof fn !== 'function' && fn !== false) return collection;
     var list = eventTypes(types);
-    for (var i = 0; i < this.length; i++) {
-      if (!isNode(this[i])) continue;
+    for (var i = 0; i < collection.length; i++) {
+      if (!isNode(collection[i])) continue;
       for (var j = 0; j < list.length; j++) {
-        if (list[j]) addEvent(this[i], list[j], selector, data, fn, false);
+        if (list[j]) addEvent(collection[i], list[j], selector, data, fn, once);
       }
     }
-    return this;
+    return collection;
+  }
+  JQ.prototype.on = function (types, selector, data, fn) {
+    return addEvents(this, types, selector, data, fn, false);
   };
   JQ.prototype.one = function (types, selector, data, fn) {
-    if (typeof selector === 'function') {
-      fn = selector;
-      selector = null;
-      data = undefined;
-    } else if (typeof data === 'function') {
-      fn = data;
-      data = undefined;
-    }
-    if (typeof fn !== 'function') return this;
-    var list = eventTypes(types);
-    for (var i = 0; i < this.length; i++) {
-      if (!isNode(this[i])) continue;
-      for (var j = 0; j < list.length; j++) {
-        if (list[j]) addEvent(this[i], list[j], selector, data, fn, true);
-      }
-    }
-    return this;
+    return addEvents(this, types, selector, data, fn, true);
   };
   JQ.prototype.off = function (types, selector, fn) {
-    if (typeof selector === 'function') {
+    if (typeof types === 'function') {
+      fn = types;
+      types = undefined;
+      selector = undefined;
+    } else if (typeof selector === 'function') {
       fn = selector;
-      selector = null;
+      selector = undefined;
     }
     var list = types === undefined ? [''] : eventTypes(types);
     for (var i = 0; i < this.length; i++) {
@@ -1289,32 +2418,98 @@ pub const JQUERY_SHIM_JS: &str = r#"
     }
     return this;
   };
-  JQ.prototype.bind = JQ.prototype.on;
+  JQ.prototype.bind = function (types, data, fn) {
+    return this.on(types, null, data, fn);
+  };
   JQ.prototype.unbind = JQ.prototype.off;
-  JQ.prototype.delegate = function (selector, types, fn) {
-    return this.on(types, selector, fn);
+  JQ.prototype.delegate = function (selector, types, data, fn) {
+    if (typeof data === 'function') { fn = data; data = undefined; }
+    return this.on(types, selector, data, fn);
   };
   JQ.prototype.undelegate = function (selector, types, fn) {
     return this.off(types, selector, fn);
   };
-  JQ.prototype.trigger = function (type, data) {
-    var event;
-    if (type && typeof type === 'object' && type.type) {
-      event = type;
-    } else {
-      var init = { bubbles: true, cancelable: true };
-      if (data !== undefined) init.detail = data;
-      event = new g.Event(String(type), init);
+  function makeTriggerEvent(base, namespace, args) {
+    var event = null;
+    if (typeof g.Event === 'function') {
+      try { event = new g.Event(base, { bubbles: true, cancelable: true }); }
+      catch (error) { event = null; }
     }
-    for (var i = 0; i < this.length; i++) {
-      if (isNode(this[i]) && typeof this[i].dispatchEvent === 'function') {
-        this[i].dispatchEvent(event);
+    if (!event) event = { type: base, bubbles: true, cancelable: true };
+    try {
+      event.__jawn_jq_ns = namespace ? namespace.split('.') : [];
+      event.__jawn_jq_args = args || [];
+      event.namespace = namespace || '';
+    } catch (error) {}
+    return event;
+  }
+  function invokeStoredHandlers(node, base, event, args) {
+    var key = 'n' + node._id;
+    var list = eventStore[key];
+    var result;
+    if (!list) return result;
+    var snapshot = list.slice();
+    for (var i = 0; i < snapshot.length; i++) {
+      var entry = snapshot[i];
+      if (entry.type !== base) continue;
+      if (event && event.__jawn_jq_ns && event.__jawn_jq_ns.length
+          && !namespacesMatch(entry.namespaces, event.__jawn_jq_ns)) continue;
+      var allArgs = [event];
+      for (var a = 0; a < (args || []).length; a++) allArgs.push(args[a]);
+      if (entry.selector) {
+        var target = event && event.target ? event.target : node;
+        var matched = null;
+        if (isNode(target) && typeof target.closest === 'function') {
+          try { matched = target.closest(entry.selector); } catch (error) { matched = null; }
+        }
+        if (!matched || !g.__jawn_jquery_contains(node._id, matched._id)) continue;
+        try { event.currentTarget = matched; } catch (error) {}
+        result = entry.fn.apply(matched, allArgs);
+      } else {
+        result = entry.fn.apply(node, allArgs);
       }
+    }
+    return result;
+  }
+  JQ.prototype.trigger = function (type, data) {
+    var base;
+    var namespace;
+    var userEvent = null;
+    if (type && typeof type === 'object' && type.type) {
+      userEvent = type;
+      base = String(userEvent.type);
+      namespace = userEvent.namespace || '';
+    } else {
+      var parsed = parseEventName(String(type || ''));
+      base = parsed.type;
+      namespace = namespaceText(parsed.namespaces);
+    }
+    var args = data === undefined ? [] : (jQuery.isArray(data) ? data : [data]);
+    for (var i = 0; i < this.length; i++) {
+      var node = this[i];
+      if (!isNode(node)) continue;
+      var current = userEvent || makeTriggerEvent(base, namespace, args);
+      if (userEvent) {
+        try { if (namespace) current.__jawn_jq_ns = namespace.split('.'); } catch (error) {}
+        try { if (args.length) current.__jawn_jq_args = args; } catch (error) {}
+      }
+      try { if (current.target === undefined) current.target = node; current.delegateTarget = node; } catch (error) {}
+      if (typeof node.dispatchEvent === 'function') {
+        try { node.dispatchEvent(current); continue; } catch (error) {}
+      }
+      invokeStoredHandlers(node, base, current, args);
     }
     return this;
   };
   JQ.prototype.triggerHandler = function (type, data) {
-    return this.trigger(type, data);
+    var node = this[0];
+    if (!isNode(node)) return undefined;
+    var parsed = parseEventName(String(type || ''));
+    var namespace = namespaceText(parsed.namespaces);
+    var args = data === undefined ? [] : (jQuery.isArray(data) ? data : [data]);
+    var event = makeTriggerEvent(parsed.type, namespace, args);
+    try { event.target = node; event.delegateTarget = node; } catch (error) {}
+    return invokeStoredHandlers(node, parsed.type, event, args);
   };
 
   var eventNames = ['click', 'dblclick', 'change', 'input', 'submit', 'keydown', 'keyup',
@@ -1324,7 +2519,8 @@ pub const JQUERY_SHIM_JS: &str = r#"
     for (var i = 0; i < eventNames.length; i++) {
       (function (name) {
         JQ.prototype[name] = function (handler, data) {
-          if (typeof handler === 'function') return this.on(name, handler);
+          if (typeof handler === 'function') return this.on(name, null, data, handler);
+          if (handler === false) return this.on(name, null, data, false);
           return this.trigger(name, handler);
         };
       })(eventNames[i]);
@@ -1340,11 +2536,18 @@ pub const JQUERY_SHIM_JS: &str = r#"
     if (key === undefined) {
       var node = this[0];
       if (!isNode(node)) return undefined;
+      var merged = {};
+      var attrs = dataAttrsOf(node);
+      var attrNames = Object.keys(attrs);
+      for (var a = 0; a < attrNames.length; a++) {
+        var attrName = String(attrNames[a]);
+        if (attrName.indexOf('data-') !== 0) continue;
+        merged[jQuery.camelCase(attrName.slice(5))] = parseDataValue(attrs[attrNames[a]]);
+      }
       var store = dataFor(node);
-      var copy = {};
       var keys = Object.keys(store);
-      for (var k = 0; k < keys.length; k++) copy[keys[k]] = store[keys[k]];
-      return copy;
+      for (var k = 0; k < keys.length; k++) merged[keys[k]] = store[keys[k]];
+      return merged;
     }
     if (typeof key === 'object' && key !== null) {
       var names = Object.keys(key);
@@ -1356,29 +2559,47 @@ pub const JQUERY_SHIM_JS: &str = r#"
       if (!isNode(target)) return undefined;
       var entry = dataFor(target);
       if (entry[key] !== undefined) return entry[key];
-      var attr = target.getAttribute(dataAttrName(key));
-      if (attr !== null) {
-        var parsed = parseDataValue(attr);
+      var attrs = dataAttrsOf(target);
+      var attrKey = dataAttrName(key);
+      if (attrs && attrs[attrKey] !== undefined) {
+        var parsed = parseDataValue(attrs[attrKey]);
         entry[key] = parsed;
         return parsed;
+      }
+      var attr = typeof target.getAttribute === 'function' ? target.getAttribute(attrKey) : null;
+      if (attr !== null && attr !== undefined) {
+        var parsed2 = parseDataValue(attr);
+        entry[key] = parsed2;
+        return parsed2;
       }
       return undefined;
     }
     for (var i = 0; i < this.length; i++) {
       if (!isNode(this[i])) continue;
-      var next = typeof value === 'function' ? value.call(this[i], i, this.data(key)) : value;
+      var next = typeof value === 'function' ? value.call(this[i], i, jQuery(this[i]).data(key)) : value;
       dataFor(this[i])[key] = next;
     }
     return this;
   };
+  function dataAttrsOf(node) {
+    if (typeof g.__jawn_jquery_data_attrs !== 'function') return {};
+    try { return JSON.parse(String(g.__jawn_jquery_data_attrs(node._id))) || {}; } catch (error) { return {}; }
+  }
   JQ.prototype.removeData = function (key) {
     for (var i = 0; i < this.length; i++) {
-      if (!isNode(this[i])) continue;
-      var store = dataFor(this[i]);
+      var node = this[i];
+      if (!isNode(node)) continue;
       if (key === undefined) {
-        dataStore['n' + this[i]._id] = Object.create(null);
-      } else {
-        store[key] = undefined;
+        dataStore['n' + node._id] = Object.create(null);
+        try { node[jQuery.expando] = undefined; } catch (error) {}
+        continue;
+      }
+      var store = dataFor(node);
+      var names = String(key).split(/\s+/);
+      for (var j = 0; j < names.length; j++) {
+        var name = names[j];
+        if (!name) continue;
+        store[name] = undefined;
       }
     }
     return this;
@@ -1422,31 +2643,44 @@ pub const JQUERY_SHIM_JS: &str = r#"
     return out;
   }
   function paramValue(value) { return encodeParam(value); }
-  function serializeData(data) {
+  function serializeValue(prefix, value, traditional, out) {
+    if (value === null || value === undefined || typeof value === 'function') return;
+    if (typeof value === 'object' && typeof value.getTime === 'function') {
+      value = typeof value.toISOString === 'function' ? value.toISOString() : String(value);
+    }
+    if (jQuery.isArray(value)) {
+      for (var i = 0; i < value.length; i++) {
+        if (traditional) serializeValue(prefix, value[i], traditional, out);
+        else serializeValue(prefix + '[]', value[i], traditional, out);
+      }
+      return;
+    }
+    if (typeof value === 'object' && !traditional) {
+      var keys = Object.keys(value);
+      for (var j = 0; j < keys.length; j++) {
+        var key = keys[j];
+        var next = prefix ? prefix + '[' + key + ']' : key;
+        serializeValue(next, value[key], traditional, out);
+      }
+      return;
+    }
+    if (typeof value === 'object') {
+      out.push(encodeParam(prefix) + '=' + paramValue(String(value)));
+      return;
+    }
+    out.push(encodeParam(prefix) + '=' + paramValue(value));
+  }
+  function serializeData(data, traditional) {
     if (typeof data === 'string') return data;
     if (!data || typeof data !== 'object') return '';
     var parts = [];
     var keys = Object.keys(data);
     for (var i = 0; i < keys.length; i++) {
-      var key = keys[i];
-      var value = data[key];
-      if (value === null || value === undefined || typeof value === 'function') continue;
-      if (jQuery.isArray(value)) {
-        for (var k = 0; k < value.length; k++) {
-          parts.push(encodeParam(key + '[]') + '=' + paramValue(value[k]));
-        }
-      } else if (typeof value === 'object' && typeof value.getTime !== 'function') {
-        var inner = Object.keys(value);
-        for (var j = 0; j < inner.length; j++) {
-          parts.push(encodeParam(key + '[' + inner[j] + ']') + '=' + paramValue(value[inner[j]]));
-        }
-      } else {
-        parts.push(encodeParam(key) + '=' + paramValue(value));
-      }
+      serializeValue(keys[i], data[keys[i]], !!traditional, parts);
     }
     return parts.join('&');
   }
-  jQuery.param = serializeData;
+  jQuery.param = function (data, traditional) { return serializeData(data, traditional); };
 
   function argsOf(a, b, c, d) {
     var out = [];
@@ -1679,14 +2913,18 @@ pub const JQUERY_SHIM_JS: &str = r#"
     var body = null;
     var query = '';
     if (settings.data !== undefined && settings.data !== null) {
+      var traditional = settings.traditional === undefined ? ajaxSettings.traditional : settings.traditional;
       var serialized = settings.processData === false
-        ? (typeof settings.data === 'string' ? settings.data : serializeData(settings.data))
-        : serializeData(settings.data);
+        ? (typeof settings.data === 'string' ? settings.data : serializeData(settings.data, traditional))
+        : serializeData(settings.data, traditional);
       if (method === 'GET' || method === 'HEAD') query = serialized;
       else body = serialized;
     }
     var url = String(settings.url || '');
     if (query) url += (url.indexOf('?') >= 0 ? '&' : '?') + query;
+    if (settings.cache === false && (method === 'GET' || method === 'HEAD')) {
+      url += (url.indexOf('?') >= 0 ? '&' : '?') + '_=' + jQuery.now();
+    }
 
     var jqXHR = createDeferred();
     var xhr = null;
@@ -2171,6 +3409,41 @@ pub const JQUERY_SHIM_JS: &str = r#"
         while (target.children && target.children.length) target = target.children[0];
         target.appendChild(node);
       })(this[i]);
+    }
+    return this;
+  };
+  JQ.prototype.wrapAll = function (wrapper) {
+    if (!this.length) return this;
+    var content;
+    var first = this[0];
+    if (typeof wrapper === 'function') wrapper = wrapper.call(first);
+    content = wrapper;
+    var items = toNodes(content);
+    if (!items.length) return this;
+    var element = items[0];
+    var target = element;
+    while (target.children && target.children.length) target = target.children[0];
+    if (first.parentNode) first.parentNode.insertBefore(element, first);
+    for (var i = 0; i < this.length; i++) {
+      if (isNode(this[i])) target.appendChild(this[i]);
+    }
+    return this;
+  };
+  JQ.prototype.wrapInner = function (wrapper) {
+    for (var i = 0; i < this.length; i++) {
+      var node = this[i];
+      if (!isNode(node)) continue;
+      var content;
+      if (typeof wrapper === 'function') content = wrapper.call(node);
+      else content = wrapper;
+      var items = toNodes(content);
+      if (!items.length) continue;
+      var element = items[0];
+      var target = element;
+      while (target.children && target.children.length) target = target.children[0];
+      var kids = node.childNodes ? node.childNodes.slice() : [];
+      for (var j = 0; j < kids.length; j++) target.appendChild(kids[j]);
+      node.appendChild(element);
     }
     return this;
   };

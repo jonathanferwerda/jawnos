@@ -199,6 +199,26 @@ per-element queue length. Tests:
 `jquery_policy_gates_install_by_origin_and_reports_capability` and
 `jawnjs_honors_jquery_policy_caps`. Remaining: A4.8.5 measurements.
 
+**A4.8.5 next five native jQuery slices landed 2026-12-24:** selector
+ extensions (`:visible`/`:hidden`, `:first`/`:last`/`:eq`/`:even`/`:odd`/`:gt`/
+`:lt`, `:contains`, `:header`, form pseudo-classes, `:selected`/`:parent`/
+`:animated`/`:focus`, `:not(<extension>)`, `:scope`, comma lists), event parity
+(namespaces, `event.data`/`delegateTarget`/`namespace`, `on(map)`, `one`,
+`trigger` extra args and namespace filtering, `triggerHandler`, cleanup on
+`remove`/`empty`), utility/plugin breadth (`$.extend(true, ...)`,
+`$.fn.extend`, `$.isNumeric`, `$.type`, `$.makeArray`, `$.inArray`,
+`$.merge`, `$.unique`, `$.camelCase`, `$.nodeName`, `$.escapeSelector`,
+`$.parseJSON`, `$.hasData`, `$.Event`, nested/`traditional` `$.param`),
+ traversal/manipulation (`nextAll`/`prevAll`, `nextUntil`/`prevUntil`/
+`parentsUntil`, `contents`, `detach`, `wrapAll`, `wrapInner`, `replaceAll`,
+`clone(true)`, `remove(selector)`, `map` flattening, negative `slice`, `has`,
+select/checkbox `val`), and data/dimensions (`$.expando` cache, `.data()`
+merging `data-*` via `__jawn_jquery_data_attrs`, unitless CSS numbers,
+padding/border-aware dimensions, `offset` setter, document/window
+`scrollTop`). Tests: the five `jawnjs_runs_jquery_*` cases in
+`engine/crates/jawn-web/tests/a48_native_jquery.rs`. Remaining: A4.8.5
+ startup/idle/RSS measurements.
+
 ## 3. A engine build and acceptance plan
 
 A is JawnOS's own `jawn-web` engine (`engine/crates/jawn-web`), built in Rust on

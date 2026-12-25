@@ -74,6 +74,14 @@ my %supported = map { $_ => 1 } @{ $data->{supported} || [] };
 ok($supported{attr} && $supported{text} && $supported{on}, 'supported list carries core rows');
 ok($supported{ajax} && $supported{then} && $supported{Deferred} && $supported{when},
     'supported list claims Ajax/Deferred');
+for my $name (qw(isNumeric makeArray inArray merge unique camelCase escapeSelector parseJSON)) {
+    ok($supported{$name}, "native core implements the utility row \$.$name")
+        or diag("missing supported utility: $name");
+}
+for my $name (qw(nextUntil prevUntil parentsUntil contents detach wrapAll wrapInner replaceAll)) {
+    ok($supported{$name}, "native core implements the traversal/manipulation row .$name")
+        or diag("missing supported method: $name");
+}
 
 my $text_out = `cd '$root' && $^X '$script' 2>&1`;
 is($? >> 8, 0, 'text mode exits 0');
@@ -99,6 +107,14 @@ like($source, qr/function encodeParam/, 'the core has its own URL parameter enco
 for my $needle (qw(JQ.prototype.animate JQ.prototype.stop JQ.prototype.finish JQ.prototype.queue JQ.prototype.wrap JQ.prototype.unwrap JQ.prototype.load)) {
     like($source, qr/\Q$needle\E/, "the native core defines $needle");
 }
+like($source, qr/__jawn_jquery_data_attrs/, 'the data-* attribute host is registered');
+like($source, qr/function jqSelect/, 'the native core has the jQuery selector extension path');
+like($source, qr/function parseJQSelector/, 'the native core parses jQuery extension pseudo-classes');
+like($source, qr/jQuery\.fn\.extend = jQuery\.extend/, 'plugins can extend jQuery.fn');
+like($source, qr/jQuery\.escapeSelector = function/, 'the core has the escapeSelector utility');
+like($source, qr/JQ\.prototype\.wrapAll = function/, 'the core has wrapAll/wrapInner');
+like($source, qr/JQ\.prototype\.detach = function/, 'the core has detach and contents');
+like($source, qr/function boxDimension/, 'the core computes content-box dimensions');
 unlike($source, qr/jQuery v3\.6\.1/, 'upstream jQuery source is not embedded');
 
 my $bindings = read_file($dom_bindings);
@@ -113,6 +129,11 @@ like($test_src, qr/jawnjs_runs_native_jquery_deferred_and_ajax/, 'the Ajax/Defer
 like($test_src, qr/jawnjs_runs_native_jquery_effects_wrapping_queue_and_load/, 'the effects/wrapping layer is tested');
 like($test_src, qr/jquery_policy_gates_install_by_origin_and_reports_capability/, 'the origin policy is tested');
 like($test_src, qr/jawnjs_honors_jquery_policy_caps/, 'the animation/queue caps are tested');
+like($test_src, qr/jawnjs_runs_jquery_selector_extensions/, 'the selector extensions are tested');
+like($test_src, qr/jawnjs_runs_jquery_event_parity/, 'the event parity slice is tested');
+like($test_src, qr/jawnjs_runs_jquery_utilities_and_plugins/, 'the utility/plugin slice is tested');
+like($test_src, qr/jawnjs_runs_jquery_traversal_and_manipulation/, 'the traversal/manipulation slice is tested');
+like($test_src, qr/jawnjs_runs_jquery_data_and_dimensions/, 'the data/dimensions slice is tested');
 
 my $harness_src = read_file($harness);
 like($harness_src, qr/jquery_native/, 'the compatibility harness names the jQuery row');
@@ -126,6 +147,7 @@ like($roadmap, qr/Option B native core/, 'the roadmap records the native core de
 like($roadmap, qr/Landed 2026-12-24 — A4\.8\.1/, 'the roadmap records the landed matrix/slice');
 like($roadmap, qr/engine\/crates\/jawn-web\/src\/jquery\.rs/, 'the roadmap names the core module');
 like($roadmap, qr/A4\.8\.4 origin policy and capability report landed/, 'the roadmap records the A4.8.4 slice');
+like($roadmap, qr/A4\.8\.5 next five slices landed/, 'the roadmap records the A4.8.5 five-slice landing');
 like($roadmap, qr/JQueryPolicy/, 'the roadmap records the jQuery policy type');
 my $policy_src = read_file("$root/engine/crates/jawn-web/src/policy.rs");
 like($policy_src, qr/pub struct JQueryPolicy/, 'JQueryPolicy lives in policy.rs');
@@ -144,5 +166,6 @@ like($compat_src, qr/\| `\.stop` \|[^\n]*implemented/, 'the matrix marks .stop i
 like($compat_src, qr/A4\.8\.3 Ajax\/Deferred landed/, 'the matrix records the A4.8.3 slice');
 like($compat_src, qr/A4\.8\.3b effects\/wrapping\/queue\/load landed/, 'the matrix records the A4.8.3b slice');
 like($compat_src, qr/A4\.8\.4 origin policy and capability report landed/, 'the matrix records the A4.8.4 slice');
+like($compat_src, qr/A4\.8\.5 next five native jQuery slices landed/, 'the matrix records the A4.8.5 five-slice landing');
 
 done_testing();

@@ -412,4 +412,309 @@ mod jawnjs_core {
             JsValue::String("40px|false|true;1|1".to_string())
         );
     }
+
+    #[test]
+    fn jawnjs_runs_jquery_selector_extensions() {
+        let html = r#"<html><body>
+<div id="list">
+<p class="item">one</p><p class="item">two</p><p class="item">three</p>
+<span id="hide" style="display:none">hidden</span>
+<h2>Head</h2>
+<input type="checkbox" id="cb"><input type="text" id="tb" value="v">
+<select id="sel"><option value="a">A</option><option value="b" selected>B</option></select>
+<div id="empty"></div><div id="has"><b>x</b></div>
+</div>
+<script>
+  var out = [];
+  out.push($('#list .item').first().text());
+  out.push($('#list .item').last().text());
+  out.push($('#list .item').eq(1).text());
+  out.push($('#list .item').eq(-1).text());
+  out.push($('#list .item:even').length);
+  out.push($('#list .item:odd').length);
+  out.push($('#list .item:gt(0)').length);
+  out.push($('#list .item:lt(1)').text());
+  out.push($('#list p:contains("tw")').text());
+  out.push($('#hide:visible').length + ':' + $('#hide:hidden').length);
+  out.push($('p:visible').length);
+  out.push($(':header').text());
+  out.push($('input:checkbox').attr('id'));
+  out.push($('input:text').attr('id'));
+  out.push($('#sel option:selected').text());
+  out.push($('div:parent').length);
+  out.push($('div:empty').length);
+  out.push($('#list .item:not(:visible)').length);
+  out.push($('#list p').not(':first').length);
+  out.push($('#list p').is(':contains("two")'));
+  out.push($('#list p').filter(':odd').text());
+  var $lst = $('#list');
+  $lst.animate({ width: '10px' }, 100);
+  out.push('anim:' + $lst.is(':animated'));
+  $lst.stop(true, true);
+  out.push($lst.is(':animated') ? 'y' : 'n');
+  out.push($('#list').find('p:last').text());
+  out.push($('#list p').closest('div:visible').attr('id'));
+  globalThis.__jq_sel_result = out.join('|');
+</script></body></html>"#;
+        let mut page = Page::parse(html);
+        let mut runtime = select_runtime(Some("jawnjs")).expect("jawnjs backend");
+        let policy = PagePolicy::first_party();
+        let report = page
+            .run_page("https://jawnos.test/manager", &mut *runtime, &policy, 0)
+            .expect("page runs");
+        assert!(report.ok(), "script failures: {:?}", report.failures);
+        assert_eq!(
+            runtime.eval("globalThis.__jq_sel_result").unwrap(),
+            JsValue::String(
+                "one|three|two|three|2|1|2|one|two|0:1|3|Head|cb|tb|B|2|1|0|2|true|two|anim:true|n|three|list"
+                    .to_string()
+            )
+        );
+    }
+
+    #[test]
+    fn jawnjs_runs_jquery_event_parity() {
+        let html = r#"<html><body>
+<div id="box"><button id="btn" class="btn">go</button></div>
+<script>
+  var log = [];
+  $('#box').on('click.ns1', function () { log.push('a'); });
+  $('#box').on('click.ns2', function () { log.push('b'); });
+  $('#btn').trigger('click');
+  $('#btn').trigger('click.ns1');
+  $('#box').off('click.ns1');
+  $('#btn').trigger('click');
+  $('#box').off('click.ns2');
+  log.push('/');
+  var dataSeen = '';
+  $('#box').on('click.d', '.btn', { k: 7 }, function (e) {
+    dataSeen = (e.data && e.data.k) + ':' + (e.delegateTarget && e.delegateTarget.id)
+      + ':' + this.id + ':' + (e.namespace || '');
+  });
+  $('#btn').trigger('click.d');
+  log.push(dataSeen);
+  var objOut = '';
+  $('#box').on({ mouseenter: function () { objOut += 'e'; }, mouseleave: function () { objOut += 'l'; } });
+  $('#box').trigger('mouseenter');
+  $('#box').trigger('mouseleave');
+  log.push(objOut);
+  var oneCount = 0;
+  $('#box').one('click.one', function () { oneCount++; });
+  $('#btn').trigger('click.one');
+  $('#btn').trigger('click.one');
+  log.push('one:' + oneCount);
+  var argsSeen = '';
+  $('#box').on('custom', function (e, x, y) { argsSeen = x + ',' + y; });
+  $('#box').trigger('custom', [1, 2]);
+  var retVal = 0;
+  $('#box').on('custom2', function () { return 42; });
+  retVal = $('#box').triggerHandler('custom2');
+  log.push(argsSeen + '|' + retVal);
+  var falseLog = '';
+  $('#box').on('click.false', function () { falseLog += 'x'; return false; });
+  var fe = new Event('click', { bubbles: true, cancelable: true });
+  $('#btn')[0].dispatchEvent(fe);
+  log.push(falseLog + ':' + (fe.defaultPrevented === true ? 'p' : 'np'));
+  var offCount = 0;
+  $('#box').on('ping.off', function () { offCount++; });
+  $('#box').off('.off');
+  $('#box').trigger('ping');
+  log.push('off:' + offCount);
+  globalThis.__jq_ev_result = log.join('|');
+</script></body></html>"#;
+        let mut page = Page::parse(html);
+        let mut runtime = select_runtime(Some("jawnjs")).expect("jawnjs backend");
+        let policy = PagePolicy::first_party();
+        let report = page
+            .run_page("https://jawnos.test/manager", &mut *runtime, &policy, 0)
+            .expect("page runs");
+        assert!(report.ok(), "script failures: {:?}", report.failures);
+        assert_eq!(
+            runtime.eval("globalThis.__jq_ev_result").unwrap(),
+            JsValue::String(
+                "a|b|a|b|/|7:box:btn:d|el|one:1|1,2|42|x:p|off:0".to_string()
+            )
+        );
+    }
+
+    #[test]
+    fn jawnjs_runs_jquery_utilities_and_plugins() {
+        let html = r#"<html><body>
+<div id="a"></div><div id="b"></div>
+<ul id="list"><li class="item">1</li><li class="item">2</li><li class="item">3</li></ul>
+<script>
+  var out = [];
+  var deepSource = { a: { b: 1, d: [1, 2] } };
+  var merged = $.extend(true, { a: { b: 9 } }, deepSource);
+  out.push(merged.a.b + ',' + merged.a.d.length);
+  merged.a.b = 5;
+  out.push(deepSource.a.b);
+  var base = { x: 1 };
+  var ext = $.extend({}, base, { y: 2 });
+  out.push(ext.x + ',' + ext.y + ',' + (base.y === undefined));
+  var selfExt = $.extend({ zzTest: 1 });
+  out.push((selfExt === $) + ':' + $.zzTest);
+  $.fn.extend({ triple: function () { return this.length * 3; } });
+  out.push($('#list .item').triple());
+  out.push($.isNumeric('12') + ':' + $.isNumeric('x') + ':' + $.isNumeric([1]));
+  out.push($.type([]) + ':' + $.type(null) + ':' + $.type('x'));
+  out.push($.isEmptyObject({}) + ':' + $.isEmptyObject({ a: 1 }));
+  out.push($.isWindow(window) + ':' + $.isPlainObject({}) + ':' + $.isPlainObject([]));
+  out.push($.makeArray({ 0: 'a', 1: 'b', length: 2 }).join(''));
+  out.push($.inArray(2, [1, 2, 3]) + ':' + $.inArray(4, [1, 2, 3]));
+  out.push($.merge([1, 2], [3]).join(''));
+  var da = document.getElementById('a');
+  var db = document.getElementById('b');
+  out.push($.unique([da, db, da]).length);
+  out.push($.camelCase('data-foo-bar'));
+  out.push($.nodeName($('#a')[0], 'div'));
+  out.push($.escapeSelector('a.b#c'));
+  out.push($.parseJSON('{"a":1}').a);
+  out.push($.param({ a: [1, 2] }));
+  out.push($.param({ a: [1, 2] }, true));
+  out.push($.param({ a: { b: 1 } }));
+  var ctx = { v: 5 };
+  var pf = $.proxy(function (n) { return this.v + n; }, ctx);
+  out.push(pf(3));
+  var ev = new $.Event('thing', { extra: 9 });
+  out.push(ev.type + ':' + ev.extra + ':' + ev.isDefaultPrevented());
+  out.push($.noop() === undefined);
+  globalThis.__jq_util_result = out.join('|');
+</script></body></html>"#;
+        let mut page = Page::parse(html);
+        let mut runtime = select_runtime(Some("jawnjs")).expect("jawnjs backend");
+        let policy = PagePolicy::first_party();
+        let report = page
+            .run_page("https://jawnos.test/manager", &mut *runtime, &policy, 0)
+            .expect("page runs");
+        assert!(report.ok(), "script failures: {:?}", report.failures);
+        assert_eq!(
+            runtime.eval("globalThis.__jq_util_result").unwrap(),
+            JsValue::String(
+                r#"1,2|1|1,2,true|true:1|9|true:false:false|array:null:string|true:false|true:true:false|ab|1:-1|123|2|dataFooBar|true|a\.b\#c|1|a%5B%5D=1&a%5B%5D=2|a=1&a=2|a%5Bb%5D=1|8|thing:9:false|true"#
+                    .to_string()
+            )
+        );
+    }
+
+    #[test]
+    fn jawnjs_runs_jquery_traversal_and_manipulation() {
+        let html = r#"<html><body>
+<ul id="ul"><li id="l1">1</li><li id="l2">2</li><li id="l3" class="x">3</li><li id="l4">4</li></ul>
+<div id="host"><span id="s1">a<span id="s2">b</span></span></div>
+<select id="sel"><option value="a">A</option><option value="b">B</option><option value="c">C</option></select>
+<script>
+  var out = [];
+  out.push($('#l2').nextAll().length);
+  out.push($('#l3').prevAll().length);
+  out.push($('#l2').nextAll('#l4').attr('id'));
+  out.push($('#l2').prevAll('.x').length);
+  out.push($('#l1').nextUntil('#l4').length);
+  out.push($('#l4').prevUntil('#l1').length);
+  out.push($('#s2').parentsUntil('#host').length);
+  out.push($('#s1').parents('.nothing').length);
+  out.push($('#ul').contents().length);
+  out.push($('#ul li').slice(1, 3).length);
+  out.push($('#ul li').slice(-2).length);
+  out.push($('#ul').has('#l3').length);
+  out.push($('#ul li').map(function (i, n) { return $(n).attr('id'); }).get().join(','));
+  out.push($('#ul li').map(function (i, n) { return i < 2 ? [n.id, n.id] : null; }).length);
+  var detached = $('#l1');
+  detached.data('k', 'v');
+  var dh = 0;
+  detached.on('ping.ev', function () { dh++; });
+  detached.detach();
+  out.push($('#ul li').length + ':' + detached.data('k'));
+  $('#ul').append(detached);
+  detached.trigger('ping.ev');
+  out.push('dh:' + dh + ':' + $('#ul li').length);
+  var cloned = detached.clone(true);
+  cloned.attr('id', 'lc');
+  $('#ul').append(cloned);
+  cloned.trigger('ping.ev');
+  out.push('clone:' + cloned.data('k') + ':' + dh);
+  $('#ul #lc').remove();
+  out.push($('#ul #lc').length);
+  $('<span class="r">R</span>').replaceAll('#l2');
+  out.push($('#ul #l2').length + ':' + $('#ul .r').text());
+  $('#l3, #l4').wrapAll('<div id="grp"></div>');
+  out.push($('#ul #grp > li').length);
+  $('#l1').wrapInner('<b></b>');
+  out.push($('#l1 b').text());
+  out.push($('#sel').val());
+  $('#sel').val('b');
+  out.push($('#sel').val());
+  out.push($('<input type="checkbox" value="yes">').val());
+  globalThis.__jq_trav_result = out.join('|');
+</script></body></html>"#;
+        let mut page = Page::parse(html);
+        let mut runtime = select_runtime(Some("jawnjs")).expect("jawnjs backend");
+        let policy = PagePolicy::first_party();
+        let report = page
+            .run_page("https://jawnos.test/manager", &mut *runtime, &policy, 0)
+            .expect("page runs");
+        assert!(report.ok(), "script failures: {:?}", report.failures);
+        assert_eq!(
+            runtime.eval("globalThis.__jq_trav_result").unwrap(),
+            JsValue::String(
+                "2|2|l4|0|2|2|1|0|4|2|2|1|l1,l2,l3,l4|4|3:v|dh:1:4|clone:v:2|0|0:R|2|1|a|b|yes"
+                    .to_string()
+            )
+        );
+    }
+
+    #[test]
+    fn jawnjs_runs_jquery_data_and_dimensions() {
+        let html = r#"<html><body>
+<div id="a"></div><div id="b"></div>
+<div id="d" data-foo="bar" data-count="3" data-json='{"a":1}' style="width:100px;padding-left:10px;padding-right:5px;border-left-width:2px;border-right-width:3px;margin-left:4px"></div>
+<div id="dim" style="width:120px;height:40px;padding-left:10px;padding-right:10px;padding-top:10px;padding-bottom:10px;border-left-width:5px;border-right-width:5px;border-top-width:5px;border-bottom-width:5px;box-sizing:border-box"></div>
+<script>
+  var out = [];
+  var $d = $('#d');
+  out.push($d.data('foo'));
+  out.push($d.data('count') + ':' + (typeof $d.data('count')));
+  out.push($d.data('json').a);
+  var all = $d.data();
+  out.push(all.foo + ':' + all.count);
+  $d.data('extra', 'v');
+  out.push($d.data('extra') + ':' + $.hasData($d));
+  out.push(typeof $d[0][$.expando]);
+  $d.removeData('extra');
+  out.push(String($d.data('extra')));
+  $d.css('width', 50);
+  out.push($d[0].style.getPropertyValue('width'));
+  $d.css('opacity', 0.5);
+  out.push($d[0].style.getPropertyValue('opacity'));
+  $d.css('z-index', 5);
+  out.push($d[0].style.getPropertyValue('z-index'));
+  out.push($d.width());
+  var $dim = $('#dim');
+  out.push($dim.width() + ':' + $dim.height());
+  out.push($dim.innerWidth());
+  out.push($dim.outerWidth());
+  out.push($dim.outerWidth(true));
+  $d.offset({ top: 10, left: 20 });
+  out.push($d[0].style.getPropertyValue('position'));
+  $.data($d[0], 'static', 4);
+  out.push($.data($d[0], 'static'));
+  $.removeData($d[0], 'static');
+  out.push(String($.data($d[0], 'static')));
+  globalThis.__jq_data_result = out.join('|');
+</script></body></html>"#;
+        let mut page = Page::parse(html);
+        let mut runtime = select_runtime(Some("jawnjs")).expect("jawnjs backend");
+        let policy = PagePolicy::first_party();
+        let report = page
+            .run_page("https://jawnos.test/manager", &mut *runtime, &policy, 0)
+            .expect("page runs");
+        assert!(report.ok(), "script failures: {:?}", report.failures);
+        assert_eq!(
+            runtime.eval("globalThis.__jq_data_result").unwrap(),
+            JsValue::String(
+                "bar|3:number|1|bar:3|v:true|object|undefined|50px|0.5|5|50|90:10|110|120|120|relative|4|undefined"
+                    .to_string()
+            )
+        );
+    }
 }

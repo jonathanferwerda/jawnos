@@ -2582,6 +2582,31 @@ idle timers/frames; startup and footprint are measured per machine.
   idle budget. Tests: `jquery_policy_gates_install_by_origin_and_reports_capability`
   and `jawnjs_honors_jquery_policy_caps` in `a48_native_jquery.rs`. Remaining:
   A4.8.5 startup/idle/RSS measurements on box, laptop and phone.
+- A4.8.5 next five slices landed 2026-12-24: jQuery selector extensions
+  (`:visible`/`:hidden`, `:first`/`:last`/`:eq`/`:even`/`:odd`/`:gt`/`:lt`,
+  `:contains`, `:header`, `:input`/`:button`/`:checkbox`/`:radio`/`:text` and
+  the other form pseudo-classes, `:selected`/`:parent`/`:animated`/`:focus`,
+  `:not(<extension>)`, `:scope` and comma selector lists); event parity
+  (namespaces, `event.data`/`delegateTarget`/`namespace`, `on(map)`, `one`,
+  `trigger` extra arguments and namespace filtering, `triggerHandler`,
+  `bind`/`unbind` data, handler and data cleanup on `remove`/`empty`);
+  utility/plugin breadth (`$.extend(true, ...)`, `$.fn.extend`, `$.isNumeric`,
+  `$.type`, `$.makeArray`, `$.inArray`, `$.merge`, `$.unique`, `$.camelCase`,
+  `$.nodeName`, `$.escapeSelector`, `$.parseJSON`, `$.hasData`, `$.Event`,
+  `$.now`, nested/`traditional` `$.param`); traversal/manipulation
+  (`nextAll`/`prevAll` fixes, `nextUntil`/`prevUntil`/`parentsUntil`,
+  `contents`, `detach`, `wrapAll`, `wrapInner`, `replaceAll`, `clone(true)`
+  data/events, `remove(selector)`, `map` flattening, negative `slice`, `has`,
+  select/checkbox `val`, boolean `attr`, content callbacks); and
+  data/dimensions/CSS (`$.expando` cache, `.data()` merging `data-*` through
+  `__jawn_jquery_data_attrs`, `hasData`/`removeData`, unitless CSS numbers,
+  padding/border-aware `width`/`height`/`innerWidth`/`outerWidth`, `offset`
+  setter, document/window `scrollTop`). Tests:
+  `jawnjs_runs_jquery_selector_extensions`,
+  `jawnjs_runs_jquery_event_parity`, `jawnjs_runs_jquery_utilities_and_plugins`,
+  `jawnjs_runs_jquery_traversal_and_manipulation` and
+  `jawnjs_runs_jquery_data_and_dimensions` in `a48_native_jquery.rs`.
+  Remaining: A4.8.5 startup/idle/RSS measurements on box, laptop and phone.
 
 ## 5. Measurements and targets
 
