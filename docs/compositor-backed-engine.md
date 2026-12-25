@@ -2730,6 +2730,96 @@ idle timers/frames; startup and footprint are measured per machine.
 - A4.8.5 per-machine external measurements recorded below
   (`t/2168-jawn-web-a48-next-five.t`).
 
+##### A4.9 — Multithreaded JavaScript for first-party pages (`jawnjs` only, after A4.6, 2026-12-25)
+
+**Question:** what does it take for `jawn-web` to run multithreaded
+JavaScript on JawnOS's own pages? **Answer:** a first-party worker/thread
+surface built on the own `jawnjs` runtime once A4.6 finishes. The
+**SpiderMonkey worker steps are skipped**: the embedded VM is not extended for
+threads or workers, and A4.9 waits for `jawnjs` instead.
+
+**Decision (2026-12-25):**
+
+- **`jawnjs` only, gated on A4.6.** No SpiderMonkey worker code, no C-shim
+  thread work. A4.9 starts after the A4.6 `jawnjs` exit (conformance,
+  security, footprint and idle gate). Until then `Worker` stays absent and
+  first-party pages fall back: the Office parser already does
+  (`officeParseWithWorker` answers `{fallback: true}` when
+  `typeof Worker !== 'function'`, `public/js/manager/office/02_previews.js:142`).
+- **First-party only.** A worker is admitted only for `PageTrust::FirstParty`
+  and the page's own origin. Outside websites never get `Worker` or shared
+  memory; the decision lives at the host boundary in
+  `PagePolicy`/`ScriptPolicy`, like the route bridge, and the capability
+  report names `workers` only for first-party content on a `jawnjs` build.
+- **Isolates, not shared heaps.** A worker is a thread that creates and owns
+  its own `jawnjs::Runtime` and global; it has no DOM, no `jawnos.*` route
+  bridge and no raw host pointers. Page and worker talk only through a message
+  port with a structured-clone value format; `terminate`/`close` stop the
+  thread. `SharedArrayBuffer`/`Atomics` is a later decision slice, not a
+  prerequisite.
+
+**What the tree already gives us (and what blocks it):** `HostFunction` is
+`Box<dyn FnMut(&[JsValue]) -> Result<JsValue, JsError> + Send + 'static>`
+(`engine/crates/jawn-web/src/runtime.rs:171`), so host callbacks can cross a
+thread boundary, but `DomSlot` is a raw `Dom` pointer linked for one turn
+(`src/dom_bindings.rs:1455`) and must never be linked into a worker. The script
+watchdog (`src/watchdog.rs`, `JsRuntime::set_watchdog`) and
+`ScriptPolicy::max_script_steps`/`max_script_time_ms` already define the
+stop-and-report contract a worker inherits. `jawnjs::Runtime` is
+single-threaded by construction (`heap: Vec<RefCell<ObjectData>>`,
+`Rc<RefCell<Env>>`, `NativeFn = Rc<..>`, `engine/crates/jawnjs/src/runtime.rs:211–236`),
+so a worker thread must construct and own its runtime there rather than send
+one across threads; message values crossing must be `Send` and cloned by the
+port. `Page` already keeps its viewport/style snapshot behind `Arc<Mutex<..>>`
+and visibility in an `AtomicBool` (`src/lib.rs:309–333`), which is the shared
+shape workers should follow. The locked multiprocess/sandbox model (A6) still
+applies: a worker is in-process threads, not a second content process, and
+untrusted content never shares them.
+
+**Slices:**
+
+- **A4.9.0 — Worker policy, capability gate and message contract.** Add a
+  first-party-only worker capability to `PagePolicy`/`ScriptPolicy` and the
+  `jawnjs` runtime capability report (`workers` feature reportable only when
+  the `jawnjs` backend is compiled); define the message-port value contract
+  (structured clone of primitives, objects/arrays and `ArrayBuffer`/typed
+  arrays, transfer list, message order, caps/backpressure), and the worker
+  global's allowed surface (messages, `importScripts`, timers, `console`,
+  `close`; no DOM, no route bridge).
+- **A4.9.1 — Worker host thread: own `jawnjs` runtime, port and terminate.**
+  New `src/workers.rs`: a worker thread owns its `jawnjs::Runtime` and
+  global; a command/event loop serves `postMessage`/`onmessage`/`onerror`,
+  `terminate()`/`close()` and page teardown; startup failures surface as
+  clean JS errors; no `DomSlot` or host raw pointer is installed.
+- **A4.9.2 — Worker globals and script loading under house policy.** `self`,
+  `importScripts` through the engine's network/`ScriptPolicy` (same-origin,
+  byte/count caps, no remote), worker timers/microtasks/Promise drains,
+  `console` through the privacy filter; no fetch/XHR/WebSocket unless a
+  later house need names it; modules only if the matrix names a row.
+- **A4.9.3 — Worker budgets, watchdog and crash containment.** Per-worker
+  step/time/heap budgets from `ScriptPolicy`; interrupt or terminate an
+  endless worker without freezing the page; a worker panic/OOM is contained
+  and reported (`src/containment.rs`); a per-page/profile worker cap; an idle
+  worker parks with zero wakeups and joins deterministically on teardown.
+- **A4.9.4 — First-party wiring and the Office parse worker.** Install
+  `Worker` only for first-party same-origin pages on a `jawnjs` build (CSP
+  `worker-src` admits the first-party script); run
+  `officeParseWithWorker`/`public/js/office/document_parse_worker.js` off the
+  UI thread with the existing `{fallback: true}` path still the fallback;
+  confirm an untrusted page gets no `Worker`; measure startup, active CPU,
+  RSS/PSS and page frame responsiveness on box, laptop and phone (record in
+  §5).
+- **A4.9.5 (optional decision) — SharedArrayBuffer/Atomics and parallel JS.**
+  Only if a house need is measured: decide isolate-only vs shared memory,
+  add cross-worker shared buffers/`Atomics` under policy caps in `jawnjs` and
+  the worker port. Not required for A4.9 exit.
+
+**A4.9 exit:** a first-party JawnOS page spawns a worker, exchanges messages,
+terminates it, and the page stays idle at rest; an outside page has no
+`Worker`; budgets, watchdog and crash containment hold; the Office parse
+worker runs off the UI thread and its measurements are recorded. No
+SpiderMonkey worker step is part of A4.9, and A4.9 is not an A4 v1 exit gate.
+
 ## 5. Measurements and targets
 
 Baseline to fill in during slice 0 (the 2026-12-22 desktop values above are the

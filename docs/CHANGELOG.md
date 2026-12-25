@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-25
 
+- v0.1.7331 - engine: jawn-web A4.9 multithreaded JS slices (jawnjs only, first-party, SpiderMonkey worker steps skipped)
 - v0.1.7330 - IDE Claims Audit: job search plus type/status filter buttons
 - v0.1.7329 - oracle: charm baseline store and advisory comparator (slice 5)
 - v0.1.7328 - qa/systemd: adaptive MemoryMax=50% for the fenced QA services

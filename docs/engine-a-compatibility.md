@@ -93,7 +93,7 @@ skipped; counts are regex matches / files containing at least one match):
 | JawnDesktop bridge | `jawn_desktop_bridge` | 31 / 9 | `public/js/manager/eye_tracking.js`, `public/js/manager/manager/11_lock_session.js`, `public/js/manager/packages.js` | The app key, peer windows, media, permissions and lock; A must inject the same contract. |
 | `webkit.messageHandlers` | `webkit_message_handlers` | 31 / 11 | `public/js/manager/eye_tracking.js`, `public/js/manager/junderground/01_junderground_iife.js`, `public/js/manager/keyboard.js` | Both shells install this shim; A's host must provide it. |
 | JawnBrowse | `jawn_browse` | 3 / 1 | `public/js/manager/internet.js` | External Browse launcher; host-side action, not engine. |
-| Web Worker | `workers` | 1 / 1 | `public/js/dos/emulators/emulators.js` | DOS/PDF only; DOS leaves the web UI (locked 2026-12-23), so Workers are not a required v1 row. |
+| Web Worker | `workers` | 1 / 1 | `public/js/dos/emulators/emulators.js`, `public/js/manager/office/02_previews.js`, `public/js/office/document_parse_worker.js` | House first-party Workers are A4.9 (`jawnjs` only, after A4.6; the Office parse worker is the first real path); outside websites stay default-deny. DOS leaves the web UI (locked 2026-12-23), so DOS Workers are not a required v1 row and no SpiderMonkey worker work is planned. |
 | WebAssembly | `web_assembly` | 17 / 3 | `public/js/dos/emulators/*.js` | DOS emulators; DOS leaves the web UI (locked 2026-12-23), so WebAssembly is not a required v1 row. |
 | EventSource | `event_source` | 0 / 0 | — | Not used. |
 | Clipboard | `clipboard` | 65 / 13 | `public/js/manager/chat/01_lorawan.js`, `public/js/manager/configure/06_watch_pay.js` | Copy/paste from tools; needs a host clipboard permission on desktop and Android. |
@@ -107,7 +107,10 @@ the house bridge are the non-negotiable core. Multimedia (RTC, capture, MSE,
 WebAudio, media elements) rides `jawn-video`/`jawn-audio` behind the seam. DOS
 leaves the web UI for an OS-level app, dropping its WebAssembly/WebGL/Workers
 rows from the required v1 matrix; Office vendor code remains the legacy-view
-candidate and the non-DOS 3D/guide previews are probed separately.
+candidate and the non-DOS 3D/guide previews are probed separately. First-party
+house Workers are A4.9 (`jawnjs` only, after A4.6, `docs/compositor-backed-engine.md`);
+the Office parse worker (`public/js/manager/office/02_previews.js`) is the first
+real path, and outside websites never receive `Worker` or shared memory.
 
 ## A4.8 native jQuery-compatible core: target matrix and first slice (2026-12-24)
 
