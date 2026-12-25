@@ -3,6 +3,10 @@
 Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 (`v<version> - ...`) mark the points where `VERSION` was bumped.
 
+## 2026-12-25
+
+- v0.1.7253 - docs: propose agent teams design and roadmap entry (job 00000031)
+
 ## 2026-12-24
 
 - v0.1.7252 - docs: name the app half of the A8 Android host (native web pilot, build 1549/1550)

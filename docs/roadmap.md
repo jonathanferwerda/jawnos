@@ -97,6 +97,7 @@ this file; an existing task slug is skipped.
 | Compositor-backed engine (B spine, A web engine) | `docs/compositor-backed-engine.md` | `docs/jawnos-compositor-handoff.md` owns compositor contracts; `docs/webengine-interface.md` owns the capability seam |
 | Page refreshes after a code update | `docs/refresh-roadmap.md` | `docs/AGENTS-restart.md` owns when a landing restarts the tree; this file owns how few landings still make a refresh |
 | Roadmap slices, prompts and coding threads | `docs/roadmap-slices.md` | the IDE Claims → Roadmap detail tree, slice fields and the prompt-to-thread path |
+| Agent teams, leader/worker coordination and live agent messaging | `docs/agent-teams.md` | `docs/AGENTS-concurrency.md` owns claims, one-way messages and landing; `docs/roadmap-slices.md` owns slice-to-thread start; this doc owns dynamic teams, mailboxes, wake and worker lifecycle |
 | Deferred operational items | `docs/AGENTS-roadmap.md` | handoff links here for the house key |
 
 ## Documents, by status
@@ -105,6 +106,7 @@ this file; an existing task slug is skipped.
 |---|---|---|
 | `docs/platform-roadmap.md` | **active** | Windows native install (current work); macOS deferred (D10) |
 | `docs/roadmap-slices.md` | **complete — 2026-12-24** | IDE Roadmap detail, slice tree, prompts and coding threads: all six phases landed |
+| `docs/agent-teams.md` | **active — design seed** | dynamic leader/worker teams around a running agent, non-preemptive realtime messaging (tool-result piggyback plus idle wake, never a mid-turn interrupt), team roster, correlated mailboxes and worker lifecycle; slices S1–S4 under job 00000031 |
 | `docs/desktop-wayland.md` | **under way** | the Sway desktop session for the table and laptop: decisions, session shape, native apps and windows, migration order |
 | `docs/compositor-backed-engine.md` | **active** | A web-engine destination, B checkpoint, Rust engine spine, per-window surfaces, slices and CPU targets |
 | `docs/roadmap-handoff.md` | **active** | the remaining feature plan and the multi-user/tenancy design (long; sections listed there) |

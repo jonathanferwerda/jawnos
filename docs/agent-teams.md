@@ -1,0 +1,92 @@
+# Agent teams — dynamic leader/worker coordination
+
+**Status:** design seed — slices proposed, not yet built · **Updated:** 2026-12-24 · **Board job:** `00000031` (`agent-teams`)
+
+**Single home:** this doc owns the agent-team model, live agent messaging and worker lifecycle. `docs/AGENTS-concurrency.md` owns claims, one-way messages, the job board and landing; `docs/roadmap-slices.md` owns turning a roadmap item into slices and starting a coding thread. This doc extends those systems; it does not replace them.
+
+## Why
+
+The likely real workflow is not a pool of idle agents waiting for work. An agent is already doing a slice — it holds the context, the claim and the worktree — and then a person adds help: "you're part of the web team now", assigning a second agent to the same effort. The running first agent should learn that a helper arrived, assume team leadership, and hand off a disjoint piece without the person relaying every message.
+
+The claim board already has one-way heads-up messages, and the job/thread system has persistent work, dependencies and coding threads. What is missing is the team layer: dynamic membership, a leader/worker protocol, correlated request/reply, and a wake path that does not forcibly interrupt a running agent.
+
+## Realtime without stopping or steering the turn
+
+The constraint that shapes the design: an agent turn is a stream of model tokens followed by tool calls. There is no safe, useful way to inject a message into the middle of a live generation, and cancelling a turn risks a half-finished atomic write or a released claim. "Realtime" for an agent loop therefore means **deliver at the next await boundary and make boundaries happen promptly**, not preempt the flow.
+
+Three delivery postures, all non-preemptive:
+
+1. **Agent is running (leader or worker).** Team messages are queued and appended to the next tool result through the existing high/emergency piggyback path (`scripts/agent_write_mcp.pl`, `claim_piggyback_result` / `claim_scan_high`; delivered ids under `agent-claims/delivered/`). The current atomic step finishes; the agent then reads the note and decides. This is cooperative, additive and attributed — it steers by information at a boundary, never by yanking control. The "a worker joined; you are the leader" note is exactly such a piggyback.
+2. **Agent is idle or between turns (a house Coding thread).** The `agent_claims changed` websocket broadcast (`public/js/manager/intelligence.js`, `public/js/manager/websocket/01_message_handler.js`) or a thread-run enqueue starts a **new observation/turn** that reads the team mailbox. It does not suspend or rewrite an in-flight turn. Where a parked-thread wake does not exist yet, the no-new-daemon fallback is a bounded long-poll / blocking receive (`agent_claim.pl receive --wait N`, a file watch on the messages/teams dir), re-armed under the existing run cap; it returns as soon as mail lands instead of spinning.
+3. **Agent has ended or is lost.** It cannot be woken. Leases and heartbeats detect the loss; the leader (or the board) requeues the in-flight slice and notifies. The delivered-id set keeps piggyback injection at-most-once, and assignments are lease-tracked so a dead worker does not hold a slice forever.
+
+**Communication vs control.** Team traffic — join, assign, ack, result, heartbeat, ready — is advisory observation, like claim messages today. A separate, explicit **control** class (graceful shutdown/cancel) may ask an agent to finish its atomic write, release its claim and exit, reusing the control/restart philosophy (`~/.president/control`, `scripts/restart.pl` verdict codes) rather than killing a process mid-turn. Emergency broadcast stays "next tool result to every other agent"; it is not a process kill.
+
+## Dynamic team formation (target flow)
+
+1. **A is active** on a job/slice with a claim, worktree and coding thread (for example a `jawn-web` slice under job `00000005`).
+2. **A helper is added.** The owner or leader runs a team action (`team add --leader A --worker B [--job/--slice]`) or sends the equivalent message. The roster is persisted; B is either a freshly started ready-slice thread (via the existing prompt/thread-start and gate) or an existing agent added to the team.
+3. **The leader is promoted in context.** A's next tool result carries a high-priority piggyback: team id, that B joined, that A is leader if no leader was designated, B's address/capabilities, and the team commands. A assumes leadership because it already holds the work context — no restart, no new leader thread.
+4. **Work is delegated and correlated.** A carves a disjoint slice/path set and posts an `assign` to B's mailbox with a `correlation_id`, the job/slice ref, acceptance and verify. B is woken (push or long-poll) or is already running; it acks, works in its own worktree/claim, and posts `result`/`error` with the same correlation id. A collects replies through its inbox/receive loop.
+5. **Finish and succession.** Results integrate and land through the normal queue; roster status moves joined → ready → busy → done/lost. If A completes or dies, leadership transfers to a designated member or the board reopens the leader role; closing the team releases workers' claims/threads.
+
+Claims still arbitrate edits — workers take disjoint `--paths` or co-edit with `--shared`; jobs carry acceptance/verify and dependencies; thread start and ready-gating come from `docs/roadmap-slices.md`. The team layer coordinates; it does not bypass arbitration, privacy or landing.
+
+## What exists today (reuse, do not rebuild)
+
+- **One-way messages:** `scripts/agent_claim.pl` `message` / `inbox` (`cmd_message`, `cmd_inbox`, `inbox_matches`), store `<git-common-dir>/agent-claims/messages/`, priorities normal/high/emergency, emergency defaults to `to=all`; addressing is by claim-id/task/agent only. Shared rules live in `lib/JawnOS/Domain/ClaimMessages.pm`.
+- **Pull injection:** high/emergency notes are appended once to the next MCP/Coding tool result; normal notes wait for an explicit `inbox`; the delivered set lives under `agent-claims/delivered/`. There is no team/roster, correlation/reply-to, ack/lease, blocking receive or wake of an ended run.
+- **Jobs and threads:** `scripts/agent_jobs.pl` stores one JSON per job under `agent-claims/jobs/` with parent/child slices, `depends_on`, `gate`/`ready`, status and thread/host links; `scripts/roadmap_slices.pl` slices a doc into child jobs; the prompt builder and Start thread (`intelligence_claim_thread_start`, action `92019`) launch a Coding thread and the Coding agent takes and completes the job with its `job` tool. See `docs/roadmap-slices.md` (all six phases landed 2026-12-24, job `00000014`).
+- **Runtime limit:** the editor `spawn_agent` tool runs bounded request/response subagents that cannot spawn sub-subagents and cannot be messaged after their run returns. The durable home for idle workers, wake and leader/worker teams is the house Coding-thread / manager / websocket runtime, not an editor-spawned idle pool.
+
+## Proposed data model and protocol
+
+- **Roster** `agent-claims/teams/<team-id>.json`: id, leader, root job/slice, members `{agent, thread, host, role, status, last_seen}`, created/updated, epoch. Uses the same board lock as claims/jobs.
+- **Mailbox fields added to messages:** `team_id`, `conversation_id`, `reply_to`/`correlation_id`, `type` (join/assign/ack/result/ready/error/heartbeat/shutdown), lease/ack state and attempts. Reuse `messages/` and the delivered set; do not run a second transport.
+- **Addressing:** `team:<id>`, `team:<id>/<agent>`, and `leader`; emergency remains global `all`.
+- **Commands (proposed):** a `team` surface — `create`, `add`, `remove`, `roster`, `send`, `receive`/`wait`, `ack`, `result`, `heartbeat`, `close` — on `scripts/agent_claim.pl` or a small `scripts/agent_teams.pl`, plus MCP actions and later a board/IDE view.
+- **Protocol:** `join`/roster, `assign(corr, job/slice, paths, acceptance, verify, lease)`, `ack`, `result(corr)`/`error`, `heartbeat`, `ready`, `shutdown`; timeouts requeue and notify; replies match by correlation id.
+- **Capabilities:** a new Coding guide/tool verb edits `perl/gb/coding_tools.jawncode` (and `guide_tools`/`app_actions` if exposed there); a policy capability edits `%CAPABILITY_POLICY` in `perl/help.pl`; regenerate with `scripts/jawncode_emit_registry.pl` and keep `t/628`, `t/631`, `t/639`, `t/1259` green.
+
+## Safety, privacy and lifecycle
+
+Teams are advisory like claims; path arbitration still goes through claims and the job gate. Privacy scope/placeholders pass through tool calls; tokens never resolve across scopes, so board state must hold no raw secrets and no cross-scope placeholders. Teams and mailboxes get TTL/prune. Cross-machine identity keeps the house rule: own `devices`/`remote_machines` peers, never restore one machine's `jawnos.db` onto another. Every behaviour change ships tests and its owning doc in the same commit; `docs/AGENTS-concurrency.md` is updated when messaging/teams behaviour actually lands (this design doc precedes the implementation).
+
+## Build slices
+
+The `### Slice` sections below are parsed by `scripts/roadmap_slices.pl` into child jobs under board job `00000031`. They are proposed open work; nothing here is built yet.
+
+### Slice 1 — Team roster, addressing and durable mailboxes
+
+- **Roster store:** add `agent-claims/teams/` with the shared board lock; create team, add/remove members, designate leader, persist roster, member status and last-seen, root job/slice and epoch.
+- **Mailbox model:** extend message records with `team_id`, `conversation_id`, `reply_to`/`correlation_id`, `type`, lease/ack state and attempts; add team addressing (`team:<id>`, `team:<id>/<agent>`, `leader`) while keeping emergency global `all`.
+- **Surface:** add the CLI/domain/MCP actions for `team create/add/remove/roster/send/receive/ack/result`; receive is an explicit inbox/long-poll read with no wake yet; reuse `lib/JawnOS/Domain/ClaimMessages.pm` matching, suffix and delivered tracking.
+- **Tests:** extend `t/2118-claim-messages.t`, `t/2111-agent-claim.t`, `t/2112-mcp-claim.t` and `t/2116-agent-write-claim-warn.t` with roster, correlation and team-addressing cases; run `perl scripts/tests_for.pl --staged --run`.
+
+Exit: a leader can create a named team, add members, post correlated team messages and read a team mailbox; team addressing reaches exactly its members, replies correlate by id, and the existing claim/message/inbox tests stay green.
+
+### Slice 2 — Wake, blocking receive and worker lifecycle
+
+- **Blocking receive:** add bounded long-poll `receive --wait` over the messages/teams directory (file watch, re-armed under the run cap) so an idle worker waits cooperatively instead of busy-polling.
+- **Idle wake:** wake an idle house Coding thread on assign through the existing `agent_claims changed` websocket push or thread-run enqueue, starting a new observation rather than interrupting a live turn; document the no-parked-wake fallback.
+- **Lifecycle:** add heartbeat, lease timeout, lost-worker detection, in-flight slice requeue and leader notification; keep delivered/ack/result state so a worker restart neither double-delivers nor silently drops an assignment.
+- **Tests:** cover wake/long-poll latency, at-most-once delivery, lease expiry/requeue, lost-worker notification and the no-busy-wait path; extend the message/MCP tests and add lifecycle coverage.
+
+Exit: an idle worker is woken or returns from long-poll when assigned, a lost worker's slice is requeued and the leader is notified, no message is silently dropped or double-delivered, and no busy-poll loop is required.
+
+### Slice 3 — Leader/worker protocol, team verb and thread/gate integration
+
+- **Protocol:** implement join/assign/ack/result/heartbeat/ready/shutdown with correlation and leader collection; piggyback the "worker joined, you are leader" note to the active first agent and support dynamic add around a running job.
+- **Runtime integration:** start workers through the existing gate, ready-slices and prompt/thread-start path (`intelligence_claim_thread_start`, action `92019`; the Coding `job` tool) so a leader grows the team from ready slices with disjoint paths.
+- **Capability:** add the Coding team tool/verb and, if it is a new capability, the jawncode/capability registries (`perl/gb/coding_tools.jawncode`, `%CAPABILITY_POLICY` in `perl/help.pl`, `scripts/jawncode_emit_registry.pl`); keep `t/628`, `t/631`, `t/639`, `t/1259` green.
+- **Tests:** end-to-end leader assign/collect, dynamic-join piggyback, gate/path overlap and thread start; update `t/2144-roadmap-slices.t` if slicing or thread-start changes.
+
+Exit: from one running agent a helper can be added, the leader is promoted by piggyback, work is delegated and collected with correlation, workers start through the existing gate/thread flow, and the jawncode/capability guard passes.
+
+### Slice 4 — Board/IDE view, docs and end-to-end multi-thread test
+
+- **Board view:** add a team and mailbox view (roster, leader, member status, in-flight assignments, correlation/ack state) beside the claim board, without changing the 3-second poll contract or wiping an open detail drawer.
+- **Docs:** update `docs/AGENTS-concurrency.md` messages/teams section and any help topic in the same commit; keep the `docs/roadmap.md` single-home row and the docs gate green; record measured wake/latency and idle facts with date and machine.
+- **End-to-end test:** active leader plus dynamically added worker, piggyback leadership, assign/result, worker loss/requeue and graceful shutdown; run the landing gate with `scripts/run_tests.pl`.
+
+Exit: the team and mailbox are visible in the IDE, docs match the shipped behaviour, the end-to-end multi-thread test passes, and the change lands through the queue with the docs gate and release tier green.
