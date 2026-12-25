@@ -545,6 +545,10 @@ pub fn run_document_scripts(
     let active: Vec<ScriptSpec> = specs.into_iter().take(policy.max_scripts).collect();
     let total = active.len();
     let mut watchdog = ScriptWatchdog::with_limits(policy.watchdog_limits());
+    if policy.max_heap_objects > 0 && runtime.set_heap_objects(policy.max_heap_objects).is_err() {
+        // A backend without a configurable heap keeps its own cap; the
+        // policy is a ceiling the host asks for, not a reason to skip the page.
+    }
     let mut deferred: Vec<LoadedScript> = Vec::new();
     let mut async_scripts: Vec<LoadedScript> = Vec::new();
 
@@ -619,6 +623,7 @@ pub fn run_document_scripts(
     // Best-effort lifecycle events; a missing document shim is not a failure.
     let _ = runtime.eval(LIFECYCLE_JS);
     let _ = runtime.drain_jobs();
+    let _ = runtime.collect_garbage();
     report
 }
 

@@ -44,6 +44,11 @@ pub struct ScriptPolicy {
     pub max_script_time_ms: u64,
     /// Wall-clock cap for the whole document script turn (0 = unlimited).
     pub max_turn_time_ms: u64,
+    /// Backend heap-object cap for the page (0 = backend default). The real
+    /// Manager page keeps ~195k live objects after its bundle loads and the
+    /// first timer turn peaks past the generic 500k cap, so first-party gets
+    /// room; untrusted content stays on the backend default.
+    pub max_heap_objects: usize,
 }
 
 impl Default for ScriptPolicy {
@@ -69,6 +74,7 @@ impl ScriptPolicy {
             max_script_steps: 5_000_000,
             max_script_time_ms: 1_000,
             max_turn_time_ms: 5_000,
+            max_heap_objects: 0,
         }
     }
 
@@ -85,9 +91,15 @@ impl ScriptPolicy {
             allowed_origins: Vec::new(),
             max_script_bytes: 8 * 1024 * 1024,
             max_scripts: 256,
-            max_script_steps: 50_000_000,
-            max_script_time_ms: 5_000,
-            max_turn_time_ms: 30_000,
+            // The Manager bundle is ~3.4 MB / ~1.01M tokens and evaluates
+            // slowly under jawnjs (measured on the table 2026-12-25: the page
+            // turn ~8 s, the bundle's share several seconds). Trusted
+            // first-party content keeps room; untrusted stays at 5M steps /
+            // 1 s per script.
+            max_script_steps: 500_000_000,
+            max_script_time_ms: 30_000,
+            max_turn_time_ms: 120_000,
+            max_heap_objects: 2_000_000,
         }
     }
 
@@ -106,6 +118,7 @@ impl ScriptPolicy {
             max_script_steps: 0,
             max_script_time_ms: 0,
             max_turn_time_ms: 0,
+            max_heap_objects: 0,
         }
     }
 
@@ -529,6 +542,8 @@ mod tests {
         assert!(untrusted.max_timers < first.max_timers);
         assert!(untrusted.scripts.max_script_time_ms < first.scripts.max_script_time_ms);
         assert!(untrusted.scripts.max_turn_time_ms <= first.scripts.max_turn_time_ms);
+        assert!(first.scripts.max_heap_objects > 500_000);
+        assert_eq!(untrusted.scripts.max_heap_objects, 0);
         assert!(untrusted.scripts.watchdog_limits().has_any());
         assert!(!ScriptPolicy::strict().watchdog_limits().has_any());
         assert!(untrusted.max_response_bytes < first.max_response_bytes);

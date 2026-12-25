@@ -498,6 +498,9 @@ pub const TIMER_SHIM_JS: &str = r#"
   };
   function clearTimer(id) {
     id = Number(id);
+    // Browsers treat clearTimeout(null)/0/NaN as a no-op; the host refuses a
+    // non-positive id, and page code clears timers that were never set.
+    if (!isFinite(id) || id <= 0) return;
     delete timerCallbacks[id];
     __jawn_timer_clear(id);
   }
@@ -520,6 +523,7 @@ pub const TIMER_SHIM_JS: &str = r#"
   };
   globalThis.cancelAnimationFrame = function (id) {
     id = Number(id);
+    if (!isFinite(id) || id <= 0) return;
     delete rafCallbacks[id];
     __jawn_raf_cancel(id);
   };

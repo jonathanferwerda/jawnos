@@ -705,6 +705,14 @@ impl CustomProperties {
             .map(CustomProperty::value)
     }
 
+    /// Every `--name: value` pair in slot order, for `getComputedStyle`.
+    pub fn iter(&self) -> impl Iterator<Item = (&str, &str)> + '_ {
+        self.entries
+            .iter()
+            .flatten()
+            .map(|entry| (entry.name(), entry.value()))
+    }
+
     pub fn set(&mut self, name: &str, value: &str) {
         if name.is_empty() || name.len() > MAX_CUSTOM_NAME || value.len() > MAX_CUSTOM_VALUE {
             return;
@@ -894,6 +902,9 @@ pub struct ComputedStyle {
     pub max_width: Option<Length>,
     /// Optional explicit content height in pixels.
     pub height: Option<i32>,
+    /// `height: N%`, resolved against the containing block's definite height
+    /// in layout (the Guide companion's `height: 100%` canvas host).
+    pub height_percent: Option<i32>,
     /// `width`/`height` counting only content (`content-box` default) or the
     /// full padding+border box (`border-box`).
     pub box_sizing: BoxSizing,
@@ -1026,6 +1037,7 @@ impl ComputedStyle {
             min_width: None,
             max_width: None,
             height: None,
+            height_percent: None,
             box_sizing: BoxSizing::ContentBox,
             min_height: None,
             max_height: None,
@@ -1122,6 +1134,7 @@ impl ComputedStyle {
             min_width: None,
             max_width: None,
             height: None,
+            height_percent: None,
             box_sizing: BoxSizing::ContentBox,
             min_height: None,
             max_height: None,
@@ -1242,6 +1255,13 @@ fn compute_style_for(
     let mut style = ComputedStyle::for_tag(&element.tag, parent);
     apply_form_control_ua(element, &mut style);
     apply_replaced_ua(element, &mut style);
+    // The HTML `hidden` attribute maps to the UA sheet's `[hidden] { display:
+    // none }` (the Guide companion's bubble, suggestions and menus carry it).
+    // Applied before author rules so an explicit stylesheet `display` still
+    // wins, matching a browser.
+    if pseudo.is_none() && element.attr("hidden").is_some() {
+        style.display = Display::None;
+    }
     let mut matched: Vec<(u32, usize, &Declaration)> = Vec::new();
     for (order, rule) in sheet.rules.iter().enumerate() {
         if rule.media.is_some() {
@@ -2126,9 +2146,25 @@ fn apply_property(style: &mut ComputedStyle, property: &str, value: &str, parent
             }
         }
         "height" => {
-            if let Some(px) = parse_length(value) {
-                style.height = Some(px.max(0));
-                style.replaced_intrinsic_size = None;
+            if let Some(length) = parse_length_unit(value) {
+                match length {
+                    Length::Percent(pct) => {
+                        style.height = None;
+                        style.height_percent = Some(pct.max(0));
+                        style.replaced_intrinsic_size = None;
+                    }
+                    Length::Px(px) => {
+                        style.height = Some(px.max(0));
+                        style.height_percent = None;
+                        style.replaced_intrinsic_size = None;
+                    }
+                    Length::Calc { px, percent } if percent == 0 => {
+                        style.height = Some(px.max(0));
+                        style.height_percent = None;
+                        style.replaced_intrinsic_size = None;
+                    }
+                    _ => {}
+                }
             }
         }
         "box-sizing" => match value.to_ascii_lowercase().as_str() {
@@ -4414,6 +4450,27 @@ mod tests {
         let sheet = StyleSheet::parse("span { display: inline-block }");
         let style = compute_style(&el("span", &[]), &[], &ComputedStyle::initial(), &sheet);
         assert_eq!(style.display, Display::InlineBlock);
+    }
+
+    #[test]
+    fn hidden_attribute_maps_to_display_none() {
+        let sheet = StyleSheet::default();
+        let hidden = compute_style(
+            &el("div", &[("hidden", "")]),
+            &[],
+            &ComputedStyle::initial(),
+            &sheet,
+        );
+        assert_eq!(hidden.display, Display::None);
+        // An author `display` rule still wins over the UA `[hidden]` rule.
+        let sheet = StyleSheet::parse(".open { display: block }");
+        let open = compute_style(
+            &el("div", &[("hidden", ""), ("class", "open")]),
+            &[],
+            &ComputedStyle::initial(),
+            &sheet,
+        );
+        assert_eq!(open.display, Display::Block);
     }
 
     #[test]

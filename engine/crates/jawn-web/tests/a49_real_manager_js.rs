@@ -69,6 +69,23 @@ globalThis.__probe = [
     }
 
     #[test]
+    fn clearing_a_never_set_timer_is_a_noop() {
+        // The Guide companion calls clearTimeout(null) for a timer it never
+        // armed; browsers ignore it and the host must too (job 00000283).
+        let html = r#"<html><body><script>
+var err = 'none';
+try {
+  clearTimeout(null); clearTimeout(0); clearTimeout(undefined);
+  clearInterval(NaN); cancelAnimationFrame(0); cancelAnimationFrame(null);
+} catch (e) { err = String((e && e.message) || e); }
+globalThis.__clear_probe = err;
+</script></body></html>"#;
+        let (values, _executed, failures) = run_html(html, &["globalThis.__clear_probe"]);
+        assert!(failures.is_empty(), "page script failures: {failures:?}");
+        assert_eq!(values[0], "none");
+    }
+
+    #[test]
     fn house_parse_budget_covers_the_real_manager_bundle() {
         let house = jawnjs::ParseOptions::house();
         assert!(house.max_tokens >= 2_000_000, "house token cap {}", house.max_tokens);

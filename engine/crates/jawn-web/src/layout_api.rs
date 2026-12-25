@@ -377,8 +377,19 @@ pub(crate) fn computed_style_json(dom: &Dom, layout: &LayoutBindings, node: Node
             overflow_name(style.overflow_y)
         )
     };
+    // Custom properties (`--name`) ride on the same object so
+    // `getComputedStyle(el).getPropertyValue('--thejawn-white')` works as it
+    // does in a browser (the Guide companion reads its rig colours there).
+    let mut custom = String::new();
+    for (name, value) in style.custom.iter() {
+        custom.push_str(",\"");
+        custom.push_str(&json_escape(name));
+        custom.push_str("\":\"");
+        custom.push_str(&json_escape(value));
+        custom.push('"');
+    }
     format!(
-        "{{\"display\":\"{}\",\"position\":\"{}\",\"color\":\"{}\",\"backgroundColor\":\"{}\",\"fontSize\":\"{}px\",\"textAlign\":\"{}\",\"textDecoration\":\"{}\",\"textTransform\":\"{}\",\"whiteSpace\":\"{}\",\"marginTop\":\"{}px\",\"marginRight\":\"{}px\",\"marginBottom\":\"{}px\",\"marginLeft\":\"{}px\",\"paddingTop\":\"{}px\",\"paddingRight\":\"{}px\",\"paddingBottom\":\"{}px\",\"paddingLeft\":\"{}px\",\"borderTopWidth\":\"{}px\",\"borderRightWidth\":\"{}px\",\"borderBottomWidth\":\"{}px\",\"borderLeftWidth\":\"{}px\",\"borderColor\":\"{}\",\"borderStyle\":\"{}\",\"borderRadius\":\"{}px\",\"width\":\"{}\",\"height\":\"{}\",\"boxSizing\":\"{}\",\"overflow\":\"{}\",\"flexDirection\":\"{}\",\"flexWrap\":\"{}\",\"justifyContent\":\"{}\",\"alignItems\":\"{}\",\"rowGap\":\"{}px\",\"columnGap\":\"{}px\"}}",
+        "{{\"display\":\"{}\",\"position\":\"{}\",\"color\":\"{}\",\"backgroundColor\":\"{}\",\"fontSize\":\"{}px\",\"textAlign\":\"{}\",\"textDecoration\":\"{}\",\"textTransform\":\"{}\",\"whiteSpace\":\"{}\",\"marginTop\":\"{}px\",\"marginRight\":\"{}px\",\"marginBottom\":\"{}px\",\"marginLeft\":\"{}px\",\"paddingTop\":\"{}px\",\"paddingRight\":\"{}px\",\"paddingBottom\":\"{}px\",\"paddingLeft\":\"{}px\",\"borderTopWidth\":\"{}px\",\"borderRightWidth\":\"{}px\",\"borderBottomWidth\":\"{}px\",\"borderLeftWidth\":\"{}px\",\"borderColor\":\"{}\",\"borderStyle\":\"{}\",\"borderRadius\":\"{}px\",\"width\":\"{}\",\"height\":\"{}\",\"boxSizing\":\"{}\",\"overflow\":\"{}\",\"flexDirection\":\"{}\",\"flexWrap\":\"{}\",\"justifyContent\":\"{}\",\"alignItems\":\"{}\",\"rowGap\":\"{}px\",\"columnGap\":\"{}px\"{custom}}}",
         display_name(style.display),
         position_name(style.position),
         color_hex(style.color),
@@ -466,6 +477,38 @@ pub(crate) fn bounding_rect_json(dom: &Dom, layout: &LayoutBindings, node: NodeI
         x + width,
         y + height
     )
+}
+
+/// `document.elementsFromPoint(x, y)` as a JSON array of node ids, innermost
+/// first. Uses the same depth/recency hit test as pointer input
+/// (`Dom::element_at_point`) and walks the hit element's ancestors.
+pub(crate) fn elements_from_point_json(
+    dom: &Dom,
+    layout: &LayoutBindings,
+    x: i32,
+    y: i32,
+) -> String {
+    let (viewport_width, viewport_height) = lock_viewport(layout);
+    let document = dom.to_document();
+    let sheet = lock_style(layout);
+    let boxes = layout_element_boxes(&document, &sheet, viewport_width, viewport_height);
+    let mut ids: Vec<NodeId> = Vec::new();
+    let mut current = dom.element_at_point(&boxes, x, y);
+    while let Some(node) = current {
+        if dom.is_element(node) {
+            ids.push(node);
+        }
+        current = dom.parent(node);
+    }
+    let mut out = String::from("[");
+    for (index, id) in ids.iter().enumerate() {
+        if index > 0 {
+            out.push(',');
+        }
+        out.push_str(&id.to_string());
+    }
+    out.push(']');
+    out
 }
 
 /// `element.clientWidth`/`clientHeight` as JSON (padding box: border box
@@ -556,8 +599,8 @@ mod tests {
         );
         assert_eq!(
             scroll_metrics_json(&dom, &visible, sc),
-            "{\"width\":10,\"height\":20}",
-            "a non-scroll container reports its box, not the 30px child"
+            "{\"width\":10,\"height\":8}",
+            "a non-scroll container reports its fixed box, not the 30x20 child"
         );
     }
 

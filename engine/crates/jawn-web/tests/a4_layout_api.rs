@@ -180,6 +180,116 @@ fn house_stylesheet_overrides_show_in_computed_style() {
     assert!(style.contains("\"color\":\"#111111ff\""), "{style}");
 }
 
+#[cfg(feature = "jawnjs")]
+#[test]
+fn get_computed_style_offers_get_property_value_and_custom_properties() {
+    let mut page = Page::parse(
+        "<style>\
+           body { --brand: #ff0000; }\
+           .box { display: block; width: 100px; color: #112233; --accent: #00ff00; }\
+         </style>\
+         <body><div id=\"box\" class=\"box\"></div><script>\
+           var box = document.getElementById('box');\
+           var cs = getComputedStyle(box);\
+           globalThis.__probe = [cs.getPropertyValue('display'), cs.getPropertyValue('width'), cs.getPropertyValue('color'), cs.getPropertyValue('--accent'), cs.getPropertyValue('--brand'), cs.getPropertyValue('--missing'), typeof cs.getPropertyValue].join('|');\
+           globalThis.__probe_empty = getComputedStyle(null).getPropertyValue('display');\
+         </script></body>",
+    );
+    page.set_viewport(200, 100);
+    let mut runtime = jawn_web::select_runtime(Some("jawnjs")).unwrap();
+    let policy = PagePolicy::first_party();
+    let report = page
+        .run_page("https://jawnos.test/manager", &mut *runtime, &policy, 0)
+        .unwrap();
+    assert!(report.ok(), "script failures: {:?}", report.failures);
+    assert_eq!(
+        runtime
+            .eval("globalThis.__probe")
+            .unwrap()
+            .as_str()
+            .map(str::to_string),
+        Some("block|100px|#112233ff|#00ff00|#ff0000||function".to_string())
+    );
+    assert_eq!(
+        runtime
+            .eval("globalThis.__probe_empty")
+            .unwrap()
+            .as_str()
+            .map(str::to_string),
+        Some(String::new())
+    );
+}
+
+#[cfg(feature = "jawnjs")]
+#[test]
+fn elements_from_point_returns_the_hit_stack() {
+    let mut page = Page::parse(
+        "<body style=\"margin:0\">\
+           <div id=\"a\" style=\"position:absolute;left:0;top:0;width:120px;height:80px\"></div>\
+           <div id=\"b\" style=\"position:absolute;left:10px;top:10px;width:40px;height:30px\"></div>\
+           <script>\
+             var stack = document.elementsFromPoint(20, 20);\
+             var names = [];\
+             for (var i = 0; i < stack.length; i++) { names.push(String(stack[i].id || stack[i].tagName).toLowerCase()); }\
+             var top = document.elementFromPoint(20, 20);\
+             var outside = document.elementFromPoint(400, 300);\
+             globalThis.__points = [top && top.id, names.join(','), outside === null].join('|');\
+           </script></body>",
+    );
+    page.set_viewport(200, 100);
+    let mut runtime = jawn_web::select_runtime(Some("jawnjs")).unwrap();
+    let policy = PagePolicy::first_party();
+    let report = page
+        .run_page("https://jawnos.test/manager", &mut *runtime, &policy, 0)
+        .unwrap();
+    assert!(report.ok(), "script failures: {:?}", report.failures);
+    assert_eq!(
+        runtime
+            .eval("globalThis.__points")
+            .unwrap()
+            .as_str()
+            .map(str::to_string),
+        Some("b|b,body|true".to_string())
+    );
+}
+
+#[cfg(feature = "jawnjs")]
+#[test]
+fn percentage_and_fixed_heights_hold_the_companion_box() {
+    let mut page = Page::parse(
+        "<body style=\"margin:0\">\
+           <div id=\"d\" style=\"position:fixed;left:10px;top:10px;width:72px;height:86px\">\
+             <span id=\"s\" style=\"display:block;width:100%;height:100%\">\
+               <svg id=\"v\" viewBox=\"0 0 200 240\" style=\"display:block;width:100%;height:100%\"></svg>\
+             </span>\
+           </div>\
+           <script>\
+             var out = [];\
+             var ids = ['d', 's', 'v'];\
+             for (var i = 0; i < ids.length; i++) {\
+               var r = document.getElementById(ids[i]).getBoundingClientRect();\
+               out.push(r.width + 'x' + r.height);\
+             }\
+             globalThis.__heights = out.join(',');\
+           </script></body>",
+    );
+    page.set_viewport(200, 200);
+    let mut runtime = jawn_web::select_runtime(Some("jawnjs")).unwrap();
+    let policy = PagePolicy::first_party();
+    let report = page
+        .run_page("https://jawnos.test/manager", &mut *runtime, &policy, 0)
+        .unwrap();
+    assert!(report.ok(), "script failures: {:?}", report.failures);
+    assert_eq!(
+        runtime
+            .eval("globalThis.__heights")
+            .unwrap()
+            .as_str()
+            .map(str::to_string),
+        Some("72x86,72x86,72x86".to_string())
+    );
+}
+
 #[test]
 fn viewport_tracks_scene_frame_and_height_and_shim_exposes_the_api() {
     let page = Page::parse("<body><div id=\"box\"></div></body>");

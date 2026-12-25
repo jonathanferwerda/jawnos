@@ -1267,6 +1267,12 @@ impl Page {
                 self.crashes.record("jobs", message);
             }
         }
+        /* Timers, animation frames and promise jobs leave temporary objects
+           behind (a frame's styles, paths and arrays). Collect at the turn
+           boundary, when no turn-local value is live on a Rust frame, so a
+           long-lived page (the Guide companion's paint loop) does not walk
+           into the runtime heap budget. */
+        let _ = runtime.collect_garbage();
         Ok(xhr_events + websocket_events + timer_events)
     }
 

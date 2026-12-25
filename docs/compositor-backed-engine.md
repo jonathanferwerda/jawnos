@@ -5530,4 +5530,45 @@ compiled for Android.
   `parse_budget_errors_are_not_watchdog_stops`, `scripts/jawn_web_harness.pl`
   row `real_manager_js`.
 
+### A4.4 Guide companion on jawn-web and the compositor landed 2026-12-25 (job 00000283)
+
+- **A4.6 jawnjs real-page gaps fixed for the Guide companion:**
+  `engine/crates/jawnjs/src/runtime.rs` treats computed string keys starting
+  with `#` (`obj['#thejawn_companion']`) as ordinary properties (the
+  private-name error now fires only for unrewritten
+  `MemberProp::Named("#...")`), parses negative numbers in `JSON.parse` (the
+  `getBoundingClientRect` JSON), implements `RegExp.prototype.exec`/`test`
+  `lastIndex` advance for `g`/`y` regexes (the `persona_canvas.js` path-bbox
+  loop), resets the step budget in `call_global`/`drain_jobs`, and makes
+  `String.prototype.toString`/`valueOf` return the string;
+  `engine/crates/jawnjs/src/regex.rs` parses the `y` flag.
+- **A4.3/A4.6 jawn-web shims and limits for the real Manager page:**
+  `engine/crates/jawn-web/src/dom_bindings.rs` exposes
+  `getComputedStyle().getPropertyValue` (kebab and `--custom` names),
+  `document.elementFromPoint`/`elementsFromPoint` (host hit test over
+  `Dom::element_at_point`), and the `hidden` attribute as UA `display:none`;
+  `style.rs`/`layout.rs` resolve `height: N%` against the containing block,
+  keep a fixed height from growing to overflowing children, include
+  `Position::Fixed` in positioned containing blocks and anchor fixed boxes to
+  the viewport; `timers.rs` makes `clearTimeout(0/null/NaN)` and
+  `cancelAnimationFrame(0)` no-ops; `runtime.rs`/`jawnjs_backend.rs` add
+  `JsRuntime::collect_garbage`/`set_heap_objects` and `lib.rs`/`scripts.rs`
+  collect garbage at script and pump turn boundaries; `policy.rs` raises
+  first-party budgets (500M steps / 30 s per script / 120 s per turn /
+  2,000,000 heap objects) for the real bundle. On the table the full Manager
+  page runs with 0 script failures and the companion boots, attaches its
+  72x86 canvas and paints (`alpha=4936`), visible in the presented frame.
+  Tests: `global_regexp_exec_and_test_advance_last_index`,
+  `each_top_level_turn_gets_a_fresh_step_budget`,
+  `string_to_string_and_value_of_return_the_string`,
+  `get_computed_style_offers_get_property_value_and_custom_properties`,
+  `elements_from_point_returns_the_hit_stack`,
+  `hidden_attribute_maps_to_display_none`,
+  `percentage_and_fixed_heights_hold_the_companion_box`,
+  `clearing_a_never_set_timer_is_a_noop`.
+- **Still open:** the native layer-shell overlay on the compositor session
+  remains to be verified live (the table runs Sway; job 00000131); two
+  post-10 s pump errors (`TypeError: value is not a function`) from the full
+  Manager page are tracked as a follow-up.
+
 

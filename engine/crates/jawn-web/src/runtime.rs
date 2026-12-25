@@ -226,11 +226,26 @@ pub trait JsRuntime {
         Ok(())
     }
 
+    /// Reclaim unreachable objects in the backend heap. The host calls this
+    /// between turns (after scripts, timers and jobs settle), never while a
+    /// turn is live; backends without a managed heap return 0.
+    fn collect_garbage(&mut self) -> usize {
+        0
+    }
+
     /// Configure the watchdog limits for the next script operation (`eval`,
     /// `call_global`, `drain_jobs`). Backends that can interrupt a running
     /// script enforce it; the default accepts the budget and does nothing.
     fn set_watchdog(&mut self, budget: WatchdogBudget) -> Result<(), JsError> {
         let _ = budget;
+        Ok(())
+    }
+
+    /// Cap the backend heap objects for this page (0 leaves the backend
+    /// default; jawnjs's is 500k). The first-party Manager policy raises it
+    /// because the real bundle keeps ~195k live objects after load.
+    fn set_heap_objects(&mut self, max: usize) -> Result<(), JsError> {
+        let _ = max;
         Ok(())
     }
 

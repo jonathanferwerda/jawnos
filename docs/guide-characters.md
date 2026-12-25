@@ -1014,6 +1014,36 @@ reads the compositor `list` rows (native windows and bound page-window
 content surfaces on the active desk) so the companion avoids OS windows and
 solo content views, mirroring the Sway tree reader.
 
+### Running on the real Manager page (job 00000283)
+
+On the table's real Manager page the companion only reaches its paint loop
+after the engine supplies a few more surfaces the house scripts assume:
+
+- `obj['#thejawn_companion']` (a computed string key starting with `#`) is an
+  ordinary property in `jawnjs`; the private-name error is only for
+  unrewritten `.#name` syntax. `JSON.parse` accepts negative numbers (the
+  layout JSON in `getBoundingClientRect`), `RegExp.exec`/`test` with `g`/`y`
+  advance `lastIndex` (the path-bbox scan in `persona_canvas.js`), and
+  `String.prototype.toString`/`valueOf` return the string.
+- `getComputedStyle(el).getPropertyValue(name)` reads the computed style and
+  its `--custom` properties; `document.elementFromPoint`/`elementsFromPoint`
+  mirror the pointer hit test; the `hidden` attribute is UA `display: none`.
+- `height: N%` resolves against the containing block, a fixed height is not
+  stretched by overflowing children, and `position: fixed` boxes anchor to
+  the viewport — so the companion is a 72x86 box and its canvas host/SVG fill
+  it (the canvas paints into the scene, `alpha=4936` on the table).
+- The engine collects garbage at script and pump turn boundaries, resets the
+  step budget per top-level turn, and raises the trusted first-party budgets
+  (500M steps, 30 s per script, 120 s per turn, 2,000,000 heap objects) for
+  the real Manager bundle. `clearTimeout(0/null)` and
+  `cancelAnimationFrame(0)` are no-ops.
+
+The table's full Manager page now runs with 0 script failures and the
+companion boots, mounts its canvas and is visible in the presented frame
+(`logs=4`). Still open: the native overlay's live check on the compositor
+session (the table runs Sway; job 00000131) and two post-10 s pump errors
+tracked as follow-up.
+
 ## Tests
 
 `t/786-guide-characters.t` claims the loader, the template, every data file and

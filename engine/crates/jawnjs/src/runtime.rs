@@ -2100,6 +2100,10 @@ impl Runtime {
 
     /// Call a global function by name.
     pub fn call_global(&mut self, name: &str, args: &[Value]) -> Result<Value, JsError> {
+        // A timer, animation frame or event dispatch is its own script turn:
+        // reset the step counter so a long-lived page (the Guide companion's
+        // paint loop) never accumulates earlier turns into the budget.
+        self.steps = 0;
         self.started_at = Instant::now();
         let func = self.get_prop(self.global_obj, name);
         if !self.is_function(&func) {
@@ -2124,6 +2128,7 @@ impl Runtime {
 
     /// Run queued promise jobs/microtasks and collect unhandled rejections.
     pub fn drain_jobs(&mut self) -> Result<(), JsError> {
+        self.steps = 0;
         self.started_at = Instant::now();
         self.eval_interrupt.store(false, Ordering::SeqCst);
         let mut processed = 0usize;
@@ -3797,7 +3802,19 @@ impl Runtime {
         env: &Arc<Mutex<Env>>,
     ) -> Result<String, Signal> {
         match prop {
-            MemberProp::Named(name) => Ok(name.clone()),
+            MemberProp::Named(name) => {
+                // A `#name` that reached evaluation unrewritten is private
+                // syntax outside the class body that declared it. A string
+                // key such as `obj['#id']` is a computed property and never
+                // takes this arm (job 00000283: the companion's `$('#...')`).
+                if name.starts_with('#') {
+                    return Err(Signal::Throw(self.error_value(
+                        "TypeError",
+                        "private name is not accessible outside its class",
+                    )));
+                }
+                Ok(name.clone())
+            }
             MemberProp::Computed(expr) => {
                 let value = self.eval_expr(expr, env)?;
                 Ok(to_property_key(&value))
@@ -3853,12 +3870,6 @@ impl Runtime {
                 return Ok(value);
             }
             return Ok(Value::Undefined);
-        }
-        if key.starts_with('#') {
-            return Err(Signal::Throw(self.error_value(
-                "TypeError",
-                "private name is not accessible outside its class",
-            )));
         }
         // Every function has a default `.prototype` object (the JS constructor
         // prototype). Materialize it lazily so shim/prototype setup and method
@@ -4025,12 +4036,6 @@ impl Runtime {
                 .private_props
                 .insert(key.to_string(), value);
             return Ok(());
-        }
-        if key.starts_with('#') {
-            return Err(Signal::Throw(self.error_value(
-                "TypeError",
-                "private name is not accessible outside its class",
-            )));
         }
         if self.heap[start.0].lock().unwrap_or_else(|p| p.into_inner()).frozen {
             return Ok(());
@@ -4829,6 +4834,7 @@ impl Runtime {
     ) -> Result<Value, Signal> {
         let arg0 = args.first().cloned().unwrap_or(Value::Undefined);
         match key {
+            "toString" | "valueOf" => Ok(Value::Str(text.to_string())),
             "toUpperCase" => Ok(Value::Str(text.to_uppercase())),
             "replace" => self.string_replace(text, args),
             "toLowerCase" => Ok(Value::Str(text.to_lowercase())),
@@ -5707,10 +5713,15 @@ impl Runtime {
         if flags.dot_all {
             flag_text.push('s');
         }
+        if flags.sticky {
+            flag_text.push('y');
+        }
         self.set_prop(id, "flags", Value::Str(flag_text));
         self.set_prop(id, "global", Value::Bool(flags.global));
         self.set_prop(id, "ignoreCase", Value::Bool(flags.ignore_case));
         self.set_prop(id, "multiline", Value::Bool(flags.multiline));
+        self.set_prop(id, "sticky", Value::Bool(flags.sticky));
+        self.set_prop(id, "lastIndex", Value::Num(0.0));
         id
     }
 
@@ -5734,11 +5745,54 @@ impl Runtime {
         };
         let text = args.first().map(to_string_value).unwrap_or_default();
         let chars: Vec<char> = text.chars().collect();
+        // `g`/`y` regexes read and update `lastIndex`: a `while (re.exec(s))`
+        // loop must advance or it spins forever (persona_canvas.js's path
+        // bbox scan, job 00000283).
+        let stateful = regex.flags().global || regex.flags().sticky;
+        let last_index = if stateful {
+            let object = self.heap[id.0].lock().unwrap_or_else(|p| p.into_inner());
+            match object.props.get("lastIndex") {
+                Some(Value::Num(n)) => *n,
+                Some(Value::Str(s)) => s.trim().parse::<f64>().unwrap_or(0.0),
+                _ => 0.0,
+            }
+        } else {
+            0.0
+        };
+        if !last_index.is_finite() || last_index < 0.0 || last_index as usize > chars.len() {
+            self.set_prop(id, "lastIndex", Value::Num(0.0));
+            return match key {
+                "test" => Ok(Value::Bool(false)),
+                "exec" => Ok(Value::Null),
+                _ => Err(Signal::Throw(self.error_value(
+                    "TypeError",
+                    &format!("regexp method {key} is not implemented"),
+                ))),
+            };
+        }
+        let start = last_index as usize;
+        let found = regex
+            .find_from(&chars, start)
+            .filter(|found| !regex.flags().sticky || found.start == start);
         match key {
-            "test" => Ok(Value::Bool(regex.find_from(&chars, 0).is_some())),
-            "exec" => match regex.find_from(&chars, 0) {
-                None => Ok(Value::Null),
+            "test" => {
+                if stateful {
+                    let next = found.as_ref().map(|found| found.end as f64).unwrap_or(0.0);
+                    self.set_prop(id, "lastIndex", Value::Num(next));
+                }
+                Ok(Value::Bool(found.is_some()))
+            }
+            "exec" => match found {
+                None => {
+                    if stateful {
+                        self.set_prop(id, "lastIndex", Value::Num(0.0));
+                    }
+                    Ok(Value::Null)
+                }
                 Some(found) => {
+                    if stateful {
+                        self.set_prop(id, "lastIndex", Value::Num(found.end as f64));
+                    }
                     let mut items = vec![Value::Str(
                         found.group_text(&chars, 0).unwrap_or_default(),
                     )];
@@ -8969,6 +9023,15 @@ fn json_value(rt: &mut Runtime, tokens: &[Tok], pos: &mut usize) -> Result<Value
     let token = tokens.get(*pos).cloned().ok_or("unexpected end of JSON")?;
     *pos += 1;
     match token {
+        // `tokenize` yields `-` as a separate Punct before a numeric literal,
+        // so a negative number arrives as Punct("-") + Num(n).
+        Tok::Punct(p) if p == "-" => match tokens.get(*pos).cloned() {
+            Some(Tok::Num(n)) => {
+                *pos += 1;
+                Ok(Value::Num(-n))
+            }
+            other => Err(format!("unexpected JSON token {other:?}")),
+        },
         Tok::Num(n) => Ok(Value::Num(n)),
         Tok::Str(s) => Ok(Value::Str(s)),
         Tok::Kw(Kw::True) => Ok(Value::Bool(true)),
@@ -9785,9 +9848,16 @@ mod tests {
             rt.eval("a.#x").is_err(),
             "private field is inaccessible outside the class"
         );
-        assert!(
-            rt.eval("b['#x'] = 5").is_err(),
-            "raw private names are refused"
+        assert_eq!(
+            rt.eval("b['#x'] = 5; b.read()").unwrap(),
+            Value::Num(10.0),
+            "a computed '#' string key is an ordinary property, not the private field"
+        );
+        assert_eq!(
+            rt.eval("var o = {}; o['#thejawn_companion'] = 7; o['#thejawn_companion']")
+                .unwrap(),
+            Value::Num(7.0),
+            "string keys starting with '#' are legal computed properties"
         );
     }
 
@@ -10035,6 +10105,23 @@ mod tests {
     }
 
     #[test]
+    fn each_top_level_turn_gets_a_fresh_step_budget() {
+        let mut rt = Runtime::new();
+        rt.eval("globalThis.__turn = function () { var x = 0; for (var i = 0; i < 300; i++) x += i; return x; };")
+            .unwrap();
+        rt.set_max_steps(500);
+        for _ in 0..6 {
+            assert_eq!(rt.call_global("__turn", &[]).unwrap(), Value::Num(44850.0));
+        }
+        rt.set_max_steps(500);
+        for _ in 0..3 {
+            rt.eval("Promise.resolve(1).then(function () { return 2; });")
+                .unwrap();
+            rt.drain_jobs().unwrap();
+        }
+    }
+
+    #[test]
     fn json_parse_and_stringify_round_trip() {
         let mut rt = Runtime::new();
         let value = rt
@@ -10048,6 +10135,16 @@ mod tests {
         assert_eq!(index, Value::Num(20.0));
         let parsed = rt.eval("JSON.parse('{\"ok\":true}').ok").unwrap();
         assert_eq!(parsed, Value::Bool(true));
+        // Negative numbers (the companion's layout report carries negative
+        // viewport offsets, job 00000283).
+        assert_eq!(
+            rt.eval("JSON.parse('{\"y\":-234,\"f\":-0.5,\"e\":-1e3}').y").unwrap(),
+            Value::Num(-234.0)
+        );
+        assert_eq!(
+            rt.eval("JSON.parse('[-2,-1.5,0]').join(',')").unwrap(),
+            Value::Str("-2,-1.5,0".to_string())
+        );
     }
 
     #[test]
@@ -10356,6 +10453,56 @@ mod tests {
         assert_eq!(ctor, Value::Bool(true));
         let empty = rt.eval("'bbb'.replace(/a*/g, '-').length").unwrap();
         assert_eq!(empty, Value::Num(7.0));
+    }
+
+    #[test]
+    fn string_to_string_and_value_of_return_the_string() {
+        let mut rt = Runtime::new();
+        assert_eq!(
+            rt.eval("'abc'.toString()").unwrap(),
+            Value::Str("abc".to_string())
+        );
+        assert_eq!(
+            rt.eval("('x' + 1).valueOf()").unwrap(),
+            Value::Str("x1".to_string())
+        );
+    }
+
+    #[test]
+    fn global_regexp_exec_and_test_advance_last_index() {
+        let mut rt = Runtime::new();
+        // persona_canvas.js scans SVG path data with `while ((m = re.exec(d)))`;
+        // a global regex that never advances lastIndex spins until the budget
+        // stops it (job 00000283).
+        let out = rt
+            .eval(
+                "var re = /[-+]?(?:\\d*\\.\\d+|\\d+\\.?)(?:[eE][-+]?\\d+)?/g; \
+                 var d = 'M 145.9 4.0'; var out = []; var m; \
+                 while ((m = re.exec(d))) out.push(m[0] + '@' + m.index + ':' + re.lastIndex); \
+                 out.join(',')",
+            )
+            .unwrap();
+        assert_eq!(out, Value::Str("145.9@2:7,4.0@8:11".to_string()));
+        assert_eq!(
+            rt.eval("var g = /\\d+/g; g.exec('a12b345c') && g.lastIndex").unwrap(),
+            Value::Num(3.0)
+        );
+        assert_eq!(
+            rt.eval("g.exec('a12b345c')[0] + ':' + g.lastIndex").unwrap(),
+            Value::Str("345:7".to_string())
+        );
+        assert_eq!(rt.eval("g.exec('a12b345c')").unwrap(), Value::Null);
+        assert_eq!(rt.eval("g.lastIndex").unwrap(), Value::Num(0.0));
+        // A non-global regex ignores and keeps lastIndex at 0.
+        assert_eq!(
+            rt.eval("var ng = /a/; ng.exec('ba') && ng.lastIndex").unwrap(),
+            Value::Num(0.0)
+        );
+        // Sticky matches only at lastIndex.
+        assert_eq!(
+            rt.eval("var y = /a/y; y.lastIndex = 1; y.test('ba') + ':' + y.lastIndex").unwrap(),
+            Value::Str("true:2".to_string())
+        );
     }
 
     #[test]

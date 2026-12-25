@@ -62,6 +62,7 @@ pub fn render_scene_with_canvases(
         positioned: None,
         recorder: BoxRecorder::disabled(),
         canvases,
+        viewport: (width, height),
     };
     let root_style = ComputedStyle::initial();
     layout.layout_children(
@@ -121,6 +122,7 @@ pub fn document_height(document: &Document, stylesheet: &StyleSheet, width: i32)
         positioned: None,
         recorder: BoxRecorder::disabled(),
         canvases: None,
+        viewport: (width, 0),
     };
     let root_style = ComputedStyle::initial();
     layout.layout_children(
@@ -492,6 +494,7 @@ pub fn layout_element_boxes(
         positioned: None,
         recorder,
         canvases: None,
+        viewport: (width, height),
     };
     let mut nodes = Vec::new();
     let root_style = ComputedStyle::initial();
@@ -541,6 +544,9 @@ struct Layout<'a> {
     recorder: BoxRecorder,
     /// Page canvas hub for `<canvas data-jawn-canvas="N">` elements.
     canvases: Option<&'a CanvasHub>,
+    /// The viewport size, so `position: fixed` boxes anchor to it rather than
+    /// to the body's content origin.
+    viewport: (i32, i32),
 }
 
 /// The content box of the nearest positioned ancestor (`position: relative` or
@@ -1189,6 +1195,9 @@ impl<'a> Layout<'a> {
                             (Position::Absolute, Some(block)) => {
                                 (block.x, block.y, block.width, block.height)
                             }
+                            (Position::Fixed, _) => {
+                                (0, 0, self.viewport.0, Some(self.viewport.1))
+                            }
                             _ => (x, y, width, parent_style.height),
                         };
                         let atomic = self.inline_block_atomic(element, ancestors, &style, cw);
@@ -1506,7 +1515,17 @@ impl<'a> Layout<'a> {
             }
             _ => None,
         };
-        let declared_height = replaced_height.or(style.height).or(aspect_height);
+        // `height: N%` resolves against the nearest positioned containing
+        // block's definite content height (the companion's fixed 72x86 box
+        // holds its `height: 100%` canvas host and canvas).
+        let containing_height = self.positioned.and_then(|block| block.height);
+        let percent_height = style.height_percent.and_then(|pct| {
+            containing_height.map(|basis| ((basis as i64 * pct as i64) / 100).max(0) as i32)
+        });
+        let declared_height = replaced_height
+            .or(percent_height)
+            .or(style.height)
+            .or(aspect_height);
         // Auto horizontal margins centre a block that declares a width.
         let margin_left = if style.width.is_some() && style.margin_left_auto {
             if style.margin_right_auto {
@@ -1521,7 +1540,7 @@ impl<'a> Layout<'a> {
         let content_x = box_x + border.left + padding.left;
         let content_y = box_y + border.top + padding.top;
         let saved_positioned = self.positioned;
-        if matches!(style.position, Position::Relative | Position::Absolute | Position::Sticky) {
+        if matches!(style.position, Position::Relative | Position::Absolute | Position::Sticky | Position::Fixed) {
             self.positioned = Some(PositionedBlock {
                 x: content_x,
                 y: content_y,
@@ -1597,11 +1616,9 @@ impl<'a> Layout<'a> {
             style.overflow_y,
             Overflow::Clip | Overflow::Hidden | Overflow::Scroll | Overflow::Auto
         );
-        let mut content_height = if clips_y {
-            declared_height.unwrap_or(content_height)
-        } else {
-            content_height.max(declared_height.unwrap_or(0))
-        };
+        // An explicit `height` fixes the content box; taller children overflow
+        // unless overflow clips them. `min-height` below still raises it.
+        let mut content_height = declared_height.unwrap_or(content_height);
         if let Some(min_height) = style.min_height {
             content_height = content_height.max(min_height);
         }
@@ -2019,7 +2036,11 @@ impl<'a> Layout<'a> {
         self.recorder.begin_scope();
         let saved = self.floats.replace(FloatContext::new());
         let saved_positioned = self.positioned;
-        self.positioned = None;
+        // An absolutely/fixed positioned inline-level box still resolves its
+        // percentage height against the positioned ancestor's content box.
+        if !matches!(style.position, Position::Absolute | Position::Fixed) {
+            self.positioned = None;
+        }
         let outer_height = self.layout_block(element, &sized, &next, 0, 0, basis, &mut nodes);
         self.positioned = saved_positioned;
         self.floats.replace(saved);

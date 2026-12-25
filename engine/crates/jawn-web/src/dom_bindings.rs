@@ -1132,6 +1132,26 @@ pub const DOM_SHIM_JS: &str = r#"
     fragment._fragment = true;
     return fragment;
   };
+  // Hit testing for page code (the manager's side dock, notes, the Guide
+  // conversation and window-share host use elementsFromPoint). It mirrors the
+  // pointer hit test: the deepest laid-out element containing the point,
+  // then its ancestors up to the root.
+  document.elementsFromPoint = function (x, y) {
+    var out = [];
+    var px = Number(x), py = Number(y);
+    if (!isFinite(px) || !isFinite(py)) return out;
+    if (typeof __jawn_dom_elements_from_point !== 'function') return out;
+    var ids = [];
+    try {
+      ids = JSON.parse(String(__jawn_dom_elements_from_point(px, py) || '[]')) || [];
+    } catch (error) { ids = []; }
+    for (var i = 0; i < ids.length; i++) out.push(wrap(ids[i]));
+    return out;
+  };
+  document.elementFromPoint = function (x, y) {
+    var stack = document.elementsFromPoint(x, y);
+    return stack.length ? stack[0] : null;
+  };
   document.implementation = {
     createHTMLDocument: function (title) {
       var head = document.createElement('head');
@@ -1447,9 +1467,67 @@ pub const DOM_SHIM_JS: &str = r#"
   globalThis.MutationObserver = MutationObserver;
   globalThis.window.document = document;
   globalThis.window.location = location;
+  // A CSSStyleDeclaration-like view over the computed JSON: direct camelCase
+  // properties (style.display, style.color) plus getPropertyValue for kebab
+  // names and custom properties (`--thejawn-white`). persona_face.js and the
+  // Guide companion call getPropertyValue on getComputedStyle().
+  function computedStyleApi(values) {
+    values = (values && typeof values === 'object') ? values : {};
+    function cssKey(name) {
+      var key = String(name === null || name === undefined ? '' : name).trim();
+      if (!key) return '';
+      if (key.indexOf('--') === 0) return key;
+      return key.replace(/-([a-z])/g, function (m, c) { return c.toUpperCase(); });
+    }
+    function read(key) {
+      if (Object.prototype.hasOwnProperty.call(values, key)) {
+        var value = values[key];
+        return value === null || value === undefined ? '' : String(value);
+      }
+      return '';
+    }
+    var api = {
+      getPropertyValue: function (name) {
+        var key = cssKey(name);
+        if (!key) return '';
+        var direct = read(key);
+        if (direct !== '') return direct;
+        if (key !== key.toLowerCase()) {
+          var lower = read(key.toLowerCase());
+          if (lower !== '') return lower;
+        }
+        return '';
+      },
+      getPropertyPriority: function () { return ''; },
+      setProperty: function () {},
+      removeProperty: function () { return ''; },
+      item: function (index) {
+        var keys = Object.keys(values);
+        var at = Number(index);
+        return at >= 0 && at < keys.length ? keys[at] : '';
+      },
+      toString: function () { return String(api.cssText || ''); }
+    };
+    var keys = Object.keys(values);
+    for (var i = 0; i < keys.length; i++) {
+      var name = keys[i];
+      if (!(name in api)) api[name] = values[name];
+    }
+    try {
+      Object.defineProperty(api, 'length', {
+        get: function () { return Object.keys(values).length; },
+        enumerable: false
+      });
+    } catch (error) {}
+    return api;
+  }
   globalThis.getComputedStyle = function (element) {
-    if (!element || element._id === undefined) return {};
-    return JSON.parse(String(__jawn_dom_computed_style(element._id)));
+    if (!element || element._id === undefined) return computedStyleApi({});
+    try {
+      return computedStyleApi(JSON.parse(String(__jawn_dom_computed_style(element._id))));
+    } catch (error) {
+      return computedStyleApi({});
+    }
   };
   Object.defineProperty(globalThis, 'innerWidth', {
     get: function () { return Number(JSON.parse(String(__jawn_dom_viewport())).width); },
@@ -1716,6 +1794,19 @@ fn arg_scroll(args: &[JsValue], index: usize) -> i32 {
         .filter(|value| value.is_finite())
         .unwrap_or(0.0);
     number.round().clamp(0.0, i32::MAX as f64) as i32
+}
+
+/// A viewport point in pixels; negative and fractional values are kept (a
+/// point above or left of the viewport simply hits nothing).
+fn arg_point(args: &[JsValue], index: usize) -> i32 {
+    let number = args
+        .get(index)
+        .and_then(JsValue::as_f64)
+        .filter(|value| value.is_finite())
+        .unwrap_or(0.0);
+    number
+        .round()
+        .clamp(i32::MIN as f64, i32::MAX as f64) as i32
 }
 
 fn arg_optional_id(args: &[JsValue], index: usize, what: &str) -> Result<Option<NodeId>, JsError> {
@@ -2923,6 +3014,19 @@ pub(crate) fn install_dom_host_functions_with_policy_and_console(
             Ok(JsValue::String(match layout_context.as_ref() {
                 Some(context) => crate::layout_api::computed_style_json(dom, context, node),
                 None => "{}".to_string(),
+            }))
+        });
+    }
+    {
+        let layout_context = layout.clone();
+        dom_host!(runtime, slot, "__jawn_dom_elements_from_point", |dom, args| {
+            let x = arg_point(args, 0);
+            let y = arg_point(args, 1);
+            Ok(JsValue::String(match layout_context.as_ref() {
+                Some(context) => {
+                    crate::layout_api::elements_from_point_json(dom, context, x, y)
+                }
+                None => "[]".to_string(),
             }))
         });
     }

@@ -15,6 +15,7 @@ pub struct Flags {
     pub ignore_case: bool,
     pub multiline: bool,
     pub dot_all: bool,
+    pub sticky: bool,
 }
 
 impl Flags {
@@ -26,7 +27,8 @@ impl Flags {
                 'i' => flags.ignore_case = true,
                 'm' => flags.multiline = true,
                 's' => flags.dot_all = true,
-                'u' | 'y' => {}
+                'y' => flags.sticky = true,
+                'u' => {}
                 other => return Err(format!("invalid regex flag '{other}'")),
             }
         }
@@ -141,6 +143,10 @@ impl Regex {
 
     pub fn is_multiline(&self) -> bool {
         self.flags.multiline
+    }
+
+    pub fn is_sticky(&self) -> bool {
+        self.flags.sticky
     }
 
     /// Does the pattern match anywhere in `text`?

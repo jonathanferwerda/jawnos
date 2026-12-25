@@ -18,6 +18,9 @@ use crate::watchdog::WatchdogBudget;
 /// watchdog leaves steps unlimited.
 const JAWNJS_DEFAULT_MAX_STEPS: u64 = 50_000_000;
 
+/// Mirrors `jawnjs`'s default live heap-object cap; a policy of 0 keeps it.
+const JAWNJS_DEFAULT_MAX_HEAP_OBJECTS: usize = 500_000;
+
 /// A [`JsRuntime`] backed by the own `jawnjs` interpreter.
 pub struct JawnJsRuntime {
     inner: JawnJs,
@@ -136,10 +139,23 @@ impl JsRuntime for JawnJsRuntime {
         Ok(())
     }
 
+    fn collect_garbage(&mut self) -> usize {
+        self.inner.request_gc().unwrap_or(0)
+    }
+
     fn set_watchdog(&mut self, budget: WatchdogBudget) -> Result<(), JsError> {
         self.inner
             .set_max_steps(budget.max_steps.unwrap_or(JAWNJS_DEFAULT_MAX_STEPS));
         self.inner.set_max_time_ms(budget.max_time_ms.unwrap_or(0));
+        Ok(())
+    }
+
+    fn set_heap_objects(&mut self, max: usize) -> Result<(), JsError> {
+        self.inner.set_max_heap_objects(if max > 0 {
+            max
+        } else {
+            JAWNJS_DEFAULT_MAX_HEAP_OBJECTS
+        });
         Ok(())
     }
 
