@@ -453,4 +453,14 @@ $DOMAIN_MODULE{$_} = 'JawnOS::Domain::UiEmbedded' for qw(_ui_protocol_embedded_v
 $DOMAIN_MODULE{$_} = 'JawnOS::Domain::UiCrypto' for qw(_ui_protocol_crypto_view _ui_protocol_crypto_clean _ui_protocol_crypto_source _ui_protocol_crypto_line _ui_protocol_crypto_screen _ui_protocol_crypto_scroll _ui_protocol_crypto_action);
 # UiProcesses: the Process Monitor app's protocol screen.
 $DOMAIN_MODULE{$_} = 'JawnOS::Domain::UiProcesses' for qw(_ui_protocol_processes_source _ui_protocol_processes_screen _ui_protocol_processes_action _ui_protocol_processes_uptime_text _ui_protocol_processes_mem_text);
+# UiMarket: the Market app's protocol screen.
+$DOMAIN_MODULE{$_} = 'JawnOS::Domain::UiMarket' for qw(_ui_protocol_market_view _ui_protocol_market_clean _ui_protocol_market_source _ui_protocol_market_line _ui_protocol_market_screen _ui_protocol_market_scroll _ui_protocol_market_action);
+# UiWarehouse: the Warehouse app's protocol screen.
+$DOMAIN_MODULE{$_} = 'JawnOS::Domain::UiWarehouse' for qw(_ui_protocol_warehouse_view _ui_protocol_warehouse_clean _ui_protocol_warehouse_source _ui_protocol_warehouse_line _ui_protocol_warehouse_screen _ui_protocol_warehouse_scroll _ui_protocol_warehouse_action);
+# UiBudget: the Accounting app's protocol screen.
+$DOMAIN_MODULE{$_} = 'JawnOS::Domain::UiBudget' for qw(_ui_protocol_budget_view _ui_protocol_budget_clean _ui_protocol_budget_source _ui_protocol_budget_line _ui_protocol_budget_screen _ui_protocol_budget_scroll _ui_protocol_budget_action);
+# UiCards: the Cards app's protocol screen.
+$DOMAIN_MODULE{$_} = 'JawnOS::Domain::UiCards' for qw(_ui_protocol_cards_view _ui_protocol_cards_clean _ui_protocol_cards_source _ui_protocol_cards_line _ui_protocol_cards_screen _ui_protocol_cards_scroll _ui_protocol_cards_action);
+# UiScan: the Scan app's protocol screen.
+$DOMAIN_MODULE{$_} = 'JawnOS::Domain::UiScan' for qw(_ui_protocol_scan_view _ui_protocol_scan_clean _ui_protocol_scan_source _ui_protocol_scan_line _ui_protocol_scan_screen _ui_protocol_scan_scroll _ui_protocol_scan_action);
 1;

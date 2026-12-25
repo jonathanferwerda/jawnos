@@ -1,4 +1,4 @@
-# tests-for: lib/JawnOS/Domain/UiMusic.pm lib/JawnOS/Domain/UiWeather.pm lib/JawnOS/Domain/UiStore.pm lib/JawnOS/Domain/UiActivity.pm lib/JawnOS/Domain/UiNotes.pm lib/JawnOS/Domain/UiEngines.pm lib/JawnOS/Domain/UiPower.pm lib/JawnOS/Domain/UiVacation.pm lib/JawnOS/Domain/UiClimate.pm lib/JawnOS/Domain/UiNetwork.pm lib/JawnOS/Domain/UiPackages.pm lib/JawnOS/Domain/UiClothesline.pm lib/JawnOS/Domain/UiNotifications.pm lib/JawnOS/Domain/UiPeople.pm lib/JawnOS/Domain/UiTasks.pm lib/JawnOS/Domain/UiStage.pm lib/JawnOS/Domain/UiHelp.pm lib/JawnOS/Domain/UiGames.pm lib/JawnOS/Domain/UiPhone.pm lib/JawnOS/Domain/UiSearch.pm lib/JawnOS/Domain/UiOffice.pm lib/JawnOS/Domain/UiDisplay.pm lib/JawnOS/Domain/UiSound.pm lib/JawnOS/Domain/UiEmail.pm lib/JawnOS/Domain/UiCamera.pm lib/JawnOS/Domain/UiHealth.pm lib/JawnOS/Domain/UiReminders.pm lib/JawnOS/Domain/UiEmbedded.pm lib/JawnOS/Domain/UiCrypto.pm lib/JawnOS/Domain/UiProcesses.pm lib/JawnOS/Domain/UiProtocol.pm lib/JawnOS/Domain/Loader.pm docs/compositor-backed-engine.md docs/engine-a-compatibility.md
+# tests-for: lib/JawnOS/Domain/UiMusic.pm lib/JawnOS/Domain/UiWeather.pm lib/JawnOS/Domain/UiStore.pm lib/JawnOS/Domain/UiActivity.pm lib/JawnOS/Domain/UiNotes.pm lib/JawnOS/Domain/UiEngines.pm lib/JawnOS/Domain/UiPower.pm lib/JawnOS/Domain/UiVacation.pm lib/JawnOS/Domain/UiClimate.pm lib/JawnOS/Domain/UiNetwork.pm lib/JawnOS/Domain/UiPackages.pm lib/JawnOS/Domain/UiClothesline.pm lib/JawnOS/Domain/UiNotifications.pm lib/JawnOS/Domain/UiPeople.pm lib/JawnOS/Domain/UiTasks.pm lib/JawnOS/Domain/UiStage.pm lib/JawnOS/Domain/UiHelp.pm lib/JawnOS/Domain/UiGames.pm lib/JawnOS/Domain/UiPhone.pm lib/JawnOS/Domain/UiSearch.pm lib/JawnOS/Domain/UiOffice.pm lib/JawnOS/Domain/UiDisplay.pm lib/JawnOS/Domain/UiSound.pm lib/JawnOS/Domain/UiEmail.pm lib/JawnOS/Domain/UiCamera.pm lib/JawnOS/Domain/UiHealth.pm lib/JawnOS/Domain/UiReminders.pm lib/JawnOS/Domain/UiEmbedded.pm lib/JawnOS/Domain/UiCrypto.pm lib/JawnOS/Domain/UiProcesses.pm lib/JawnOS/Domain/UiMarket.pm lib/JawnOS/Domain/UiWarehouse.pm lib/JawnOS/Domain/UiBudget.pm lib/JawnOS/Domain/UiCards.pm lib/JawnOS/Domain/UiScan.pm lib/JawnOS/Domain/UiProtocol.pm lib/JawnOS/Domain/Loader.pm docs/compositor-backed-engine.md docs/engine-a-compatibility.md
 # covers:    the real Manager app ports to protocol screens: Music, Weather,
 #            Store, Activity and Notes read their live state, then Packages,
 #            Clothesline, Notifications, People and Tasks, Stage, Help, Games,
@@ -49,6 +49,11 @@ my $reminders = read_file("$root/lib/JawnOS/Domain/UiReminders.pm");
 my $embedded = read_file("$root/lib/JawnOS/Domain/UiEmbedded.pm");
 my $crypto = read_file("$root/lib/JawnOS/Domain/UiCrypto.pm");
 my $processes = read_file("$root/lib/JawnOS/Domain/UiProcesses.pm");
+my $market = read_file("$root/lib/JawnOS/Domain/UiMarket.pm");
+my $warehouse = read_file("$root/lib/JawnOS/Domain/UiWarehouse.pm");
+my $budget = read_file("$root/lib/JawnOS/Domain/UiBudget.pm");
+my $cards = read_file("$root/lib/JawnOS/Domain/UiCards.pm");
+my $scan = read_file("$root/lib/JawnOS/Domain/UiScan.pm");
 my $loader = read_file("$root/lib/JawnOS/Domain/Loader.pm");
 my $design = read_file("$root/docs/compositor-backed-engine.md");
 my $matrix = read_file("$root/docs/engine-a-compatibility.md");
@@ -84,6 +89,11 @@ like($protocol, qr/require JawnOS::Domain::UiReminders/, 'and the Reminders scre
 like($protocol, qr/require JawnOS::Domain::UiEmbedded/, 'and the Embedded screen');
 like($protocol, qr/require JawnOS::Domain::UiCrypto/, 'and the Crypto screen');
 like($protocol, qr/require JawnOS::Domain::UiProcesses/, 'and the Process Monitor screen');
+like($protocol, qr/require JawnOS::Domain::UiMarket/, 'and the Market screen');
+like($protocol, qr/require JawnOS::Domain::UiWarehouse/, 'and the Warehouse screen');
+like($protocol, qr/require JawnOS::Domain::UiBudget/, 'and the Accounting screen');
+like($protocol, qr/require JawnOS::Domain::UiCards/, 'and the Cards screen');
+like($protocol, qr/require JawnOS::Domain::UiScan/, 'and the Scan screen');
 like($music, qr/app => 'music'/, 'Music registers its protocol screen');
 like($weather, qr/app => 'weather'/, 'Weather registers its protocol screen');
 like($store, qr/app => 'store'/, 'Store registers its protocol screen');
@@ -114,6 +124,11 @@ like($reminders, qr/app => 'reminders'/, 'Reminders registers its protocol scree
 like($embedded, qr/app => 'embedded'/, 'Embedded registers its protocol screen');
 like($crypto, qr/app => 'crypto'/, 'Crypto registers its protocol screen');
 like($processes, qr/app => 'process_monitor'/, 'Process Monitor registers its protocol screen');
+like($market, qr/app => 'market'/, 'Market registers its protocol screen');
+like($warehouse, qr/app => 'warehouse'/, 'Warehouse registers its protocol screen');
+like($budget, qr/app => 'budget'/, 'Accounting registers its protocol screen');
+like($cards, qr/app => 'cards'/, 'Cards registers its protocol screen');
+like($scan, qr/app => 'scan'/, 'Scan registers its protocol screen');
 like($loader, qr/JawnOS::Domain::UiMusic/, 'the loader maps the Music helpers');
 like($loader, qr/JawnOS::Domain::UiWeather/, 'the loader maps the Weather helpers');
 like($loader, qr/JawnOS::Domain::UiStore/, 'the loader maps the Store helpers');
@@ -144,6 +159,11 @@ like($loader, qr/JawnOS::Domain::UiReminders/, 'the loader maps the Reminders he
 like($loader, qr/JawnOS::Domain::UiEmbedded/, 'the loader maps the Embedded helpers');
 like($loader, qr/JawnOS::Domain::UiCrypto/, 'the loader maps the Crypto helpers');
 like($loader, qr/JawnOS::Domain::UiProcesses/, 'the loader maps the Process Monitor helpers');
+like($loader, qr/JawnOS::Domain::UiMarket/, 'the loader maps the Market helpers');
+like($loader, qr/JawnOS::Domain::UiWarehouse/, 'the loader maps the Warehouse helpers');
+like($loader, qr/JawnOS::Domain::UiBudget/, 'the loader maps the Accounting helpers');
+like($loader, qr/JawnOS::Domain::UiCards/, 'the loader maps the Cards helpers');
+like($loader, qr/JawnOS::Domain::UiScan/, 'the loader maps the Scan helpers');
 
 ok(subs::ui_protocol_known('music'), 'Music is a known protocol screen');
 ok(subs::ui_protocol_known('weather'), 'Weather is a known protocol screen');
@@ -175,6 +195,11 @@ ok(subs::ui_protocol_known('reminders'), 'Reminders is a known protocol screen')
 ok(subs::ui_protocol_known('embedded'), 'Embedded is a known protocol screen');
 ok(subs::ui_protocol_known('crypto'), 'Crypto is a known protocol screen');
 ok(subs::ui_protocol_known('process_monitor'), 'Process Monitor is a known protocol screen');
+ok(subs::ui_protocol_known('market'), 'Market is a known protocol screen');
+ok(subs::ui_protocol_known('warehouse'), 'Warehouse is a known protocol screen');
+ok(subs::ui_protocol_known('budget'), 'Accounting is a known protocol screen');
+ok(subs::ui_protocol_known('cards'), 'Cards is a known protocol screen');
+ok(subs::ui_protocol_known('scan'), 'Scan is a known protocol screen');
 ok(!subs::ui_protocol_local('music'), 'Music reads the live Manager state');
 ok(!subs::ui_protocol_local('weather'), 'Weather reads the live Manager state');
 ok(!subs::ui_protocol_local('store'), 'Store reads the live Manager state');
@@ -205,6 +230,11 @@ ok(!subs::ui_protocol_local('reminders'), 'Reminders reads the live Manager stat
 ok(!subs::ui_protocol_local('embedded'), 'Embedded reads the live Manager state');
 ok(!subs::ui_protocol_local('crypto'), 'Crypto reads the live Manager state');
 ok(!subs::ui_protocol_local('process_monitor'), 'Process Monitor reads the live Manager state');
+ok(!subs::ui_protocol_local('market'), 'Market reads the live Manager state');
+ok(!subs::ui_protocol_local('warehouse'), 'Warehouse reads the live Manager state');
+ok(!subs::ui_protocol_local('budget'), 'Accounting reads the live Manager state');
+ok(!subs::ui_protocol_local('cards'), 'Cards reads the live Manager state');
+ok(!subs::ui_protocol_local('scan'), 'Scan reads the live Manager state');
 
 my $music_state = {
 	playing => 1, title => 'Song', artist => 'Band', album => 'Disc',
@@ -1483,5 +1513,169 @@ is($live_processes->{'title'}, 'Process Monitor', 'and keeps its screen title');
 
 like($design, qr/A1 Health, Reminders, Embedded, Crypto and Process Monitor protocol screens landed/, 'the design note records the five new screens');
 like($matrix, qr/Health, Reminders, Embedded, Crypto and Process Monitor are ported/, 'and the acceptance plan names them');
+
+my $market_state = {
+	items => [
+		{ uuid => 'm1', text => "buy milk\nnow", kind => 'need', vendor => 'Corner shop', cart => 0, picked => 0 },
+		{ uuid => 'm2', text => 'tea', kind => 'want', vendor => '', cart => 1, picked => 1 },
+	],
+	scroll => 0,
+};
+my $market_ui = subs::ui_protocol_state('market', 480, 320, $market_state, 1);
+my %market_item = map { ($_->{'id'} // '') => $_ } @{ $market_ui->{'items'} || [] };
+is($market_item{'title'}{'text'}, 'Market', 'the Market screen has its title');
+is($market_item{'count'}{'text'}, '2 items', 'and the shopping item count');
+is($market_item{'items'}{'role'}, 'list', 'with a scrollable shopping list');
+is($market_item{'item_0'}{'text'}, 'buy milk now (need) - Corner shop', 'and a row with kind and vendor');
+is($market_item{'item_1'}{'text'}, 'tea (want) (in cart)', 'and a cart row says so');
+is($market_item{'refresh'}{'action'}, 'market.refresh', 'Refresh re-reads the list');
+my $market_scroll = subs::ui_protocol_action('market', { type => 'action', kind => 'scroll', target => 'items', value => '24' });
+ok($market_scroll->{'handled'}, 'scrolling the shopping list is handled');
+my $market_refresh = subs::ui_protocol_action('market', { type => 'action', kind => 'press', target => 'refresh', value => 'market.refresh' });
+ok($market_refresh->{'handled'} && $market_refresh->{'force'}, 'market refresh asks for a fresh state');
+my $empty_market = subs::ui_protocol_state('market', 480, 320, { items => [] }, 2);
+my %empty_market_item = map { ($_->{'id'} // '') => $_ } @{ $empty_market->{'items'} || [] };
+like($empty_market_item{'empty'}{'text'}, qr/No items/, 'an empty shopping list says so');
+{
+	no warnings 'once';
+	local *Manager::market_list = sub { return [ { uuid => 'x', text => 'bread', kind => 'need', vendor => 'bakery' }, { uuid => 'y', text => '   ' } ]; };
+	my $live = subs::ui_protocol_state('market', 480, 320, undef, 3);
+	my %live_item = map { ($_->{'id'} // '') => $_ } @{ $live->{'items'} || [] };
+	is($live_item{'count'}{'text'}, '1 item', 'the Market source reads Manager::market_list');
+	is($live_item{'item_0'}{'text'}, 'bread (need) - bakery', 'and skips blank rows');
+}
+
+my $warehouse_state = {
+	items => [
+		{ item => 'coffee', days_left => 2, state => 'Low' },
+		{ item => 'rice', days_left => 5, state => 'Running low' },
+	],
+	scroll => 0,
+};
+my $warehouse_ui = subs::ui_protocol_state('warehouse', 480, 320, $warehouse_state, 1);
+my %warehouse_item = map { ($_->{'id'} // '') => $_ } @{ $warehouse_ui->{'items'} || [] };
+is($warehouse_item{'title'}{'text'}, 'Warehouse', 'the Warehouse screen has its title');
+is($warehouse_item{'count'}{'text'}, '2 items low', 'and the low-stock count');
+is($warehouse_item{'items'}{'role'}, 'list', 'with a scrollable shelf list');
+is($warehouse_item{'item_0'}{'text'}, 'coffee - Low - 2 days left', 'and a row with state and days left');
+is($warehouse_item{'item_1'}{'text'}, 'rice - Running low - 5 days left', 'and the second low item');
+is($warehouse_item{'refresh'}{'action'}, 'warehouse.refresh', 'Refresh re-reads the shelf');
+my $warehouse_scroll = subs::ui_protocol_action('warehouse', { type => 'action', kind => 'scroll', target => 'items', value => '24' });
+ok($warehouse_scroll->{'handled'}, 'scrolling the shelf list is handled');
+my $warehouse_refresh = subs::ui_protocol_action('warehouse', { type => 'action', kind => 'press', target => 'refresh', value => 'warehouse.refresh' });
+ok($warehouse_refresh->{'handled'} && $warehouse_refresh->{'force'}, 'warehouse refresh asks for a fresh state');
+my $empty_warehouse = subs::ui_protocol_state('warehouse', 480, 320, { items => [] }, 2);
+my %empty_warehouse_item = map { ($_->{'id'} // '') => $_ } @{ $empty_warehouse->{'items'} || [] };
+like($empty_warehouse_item{'empty'}{'text'}, qr/No low stock/, 'a full shelf says so');
+{
+	no warnings 'once';
+	local *subs::rightNow = sub { return 1798213788000; };
+	local *subs::warehouse_low_stock = sub { return { count => 1, items => [ { item => 'flour', days_left => 1, state => 'Low' } ] }; };
+	my $live = subs::ui_protocol_state('warehouse', 480, 320, undef, 3);
+	my %live_item = map { ($_->{'id'} // '') => $_ } @{ $live->{'items'} || [] };
+	is($live_item{'count'}{'text'}, '1 item low', 'the Warehouse source reads warehouse_low_stock');
+	is($live_item{'item_0'}{'text'}, 'flour - Low - 1 days left', 'and lists the low item');
+}
+
+my $budget_state = {
+	count => 2, total => 45.5,
+	rows => [
+		{ uuid => 'b1', vendor => 'power_co', item => '', app => 'budget', balance => 20.5, age => 3, bucket => 'current' },
+		{ uuid => 'b2', vendor => '', item => 'rent', app => 'house', balance => 25, age => 35, bucket => '31_60' },
+	],
+	scroll => 0,
+};
+my $budget_ui = subs::ui_protocol_state('budget', 480, 320, $budget_state, 1);
+my %budget_item = map { ($_->{'id'} // '') => $_ } @{ $budget_ui->{'items'} || [] };
+is($budget_item{'title'}{'text'}, 'Accounting', 'the Accounting screen has its title');
+is($budget_item{'count'}{'text'}, '2 bills due', 'and the bill count');
+is($budget_item{'total'}{'text'}, 'Total $45.50', 'and the total owed');
+is($budget_item{'bills'}{'role'}, 'list', 'with a scrollable bill list');
+is($budget_item{'bill_0'}{'text'}, 'power_co - $20.50 (budget), 3 days', 'and a row with vendor, balance and age');
+is($budget_item{'bill_1'}{'text'}, 'rent - $25.00 (house), 35 days', 'and an item-named bill');
+is($budget_item{'refresh'}{'action'}, 'budget.refresh', 'Refresh re-reads the payables');
+my $budget_scroll = subs::ui_protocol_action('budget', { type => 'action', kind => 'scroll', target => 'bills', value => '24' });
+ok($budget_scroll->{'handled'}, 'scrolling the bill list is handled');
+my $budget_refresh = subs::ui_protocol_action('budget', { type => 'action', kind => 'press', target => 'refresh', value => 'budget.refresh' });
+ok($budget_refresh->{'handled'} && $budget_refresh->{'force'}, 'budget refresh asks for a fresh state');
+my $empty_budget = subs::ui_protocol_state('budget', 480, 320, { rows => [], total => 0 }, 2);
+my %empty_budget_item = map { ($_->{'id'} // '') => $_ } @{ $empty_budget->{'items'} || [] };
+like($empty_budget_item{'empty'}{'text'}, qr/No bills due/, 'nothing owed says so');
+{
+	no warnings 'once';
+	local *subs::rightNow = sub { return 1798213788000; };
+	local *Manager::accounting_payables = sub { return { count => 1, total => 10, rows => [ { uuid => 'z', vendor => 'shop', balance => 10, age => 1 } ] }; };
+	my $live = subs::ui_protocol_state('budget', 480, 320, undef, 3);
+	my %live_item = map { ($_->{'id'} // '') => $_ } @{ $live->{'items'} || [] };
+	is($live_item{'count'}{'text'}, '1 bill due', 'the Accounting source reads accounting_payables');
+	is($live_item{'bill_0'}{'text'}, 'shop - $10.00, 1 day', 'and formats the open bill');
+}
+
+my $cards_state = {
+	mode => 'day',
+	draws => [
+		{ title => 'Draw 1', cards => [ 'The Fool', 'The Star' ], timestamp => 1 },
+		{ title => 'Single', cards => [], timestamp => 2 },
+	],
+	scroll => 0,
+};
+my $cards_ui = subs::ui_protocol_state('cards', 480, 320, $cards_state, 1);
+my %cards_item = map { ($_->{'id'} // '') => $_ } @{ $cards_ui->{'items'} || [] };
+is($cards_item{'title'}{'text'}, 'Cards', 'the Cards screen has its title');
+is($cards_item{'count'}{'text'}, '2 draws', 'and the draw count');
+is($cards_item{'draws'}{'role'}, 'list', 'with a scrollable draw list');
+is($cards_item{'draw_0'}{'text'}, 'Draw 1 - The Fool, The Star', 'and a row with its cards');
+is($cards_item{'draw_1'}{'text'}, 'Single', 'and a title-only draw');
+is($cards_item{'refresh'}{'action'}, 'cards.refresh', 'Refresh re-reads the draws');
+my $cards_scroll = subs::ui_protocol_action('cards', { type => 'action', kind => 'scroll', target => 'draws', value => '24' });
+ok($cards_scroll->{'handled'}, 'scrolling the draw list is handled');
+my $cards_refresh = subs::ui_protocol_action('cards', { type => 'action', kind => 'press', target => 'refresh', value => 'cards.refresh' });
+ok($cards_refresh->{'handled'} && $cards_refresh->{'force'}, 'cards refresh asks for a fresh state');
+my $empty_cards = subs::ui_protocol_state('cards', 480, 320, { draws => [] }, 2);
+my %empty_cards_item = map { ($_->{'id'} // '') => $_ } @{ $empty_cards->{'items'} || [] };
+like($empty_cards_item{'empty'}{'text'}, qr/No draws/, 'no draws says so');
+{
+	no warnings 'once';
+	local *subs::setting_grabber = sub { return 'day'; };
+	local *subs::cards_list = sub { return [ { title => 'Today', cards => [ 'The Sun' ], timestamp => 1 } ]; };
+	my $live = subs::ui_protocol_state('cards', 480, 320, undef, 3);
+	my %live_item = map { ($_->{'id'} // '') => $_ } @{ $live->{'items'} || [] };
+	is($live_item{'count'}{'text'}, '1 draw', 'the Cards source reads cards_list');
+	is($live_item{'draw_0'}{'text'}, 'Today - The Sun', 'and lists the draw');
+}
+
+my $scan_state = {
+	pages => [
+		{ file_uuid => 'f1', name => 'page1.jpg', file_type => 'image', kind => 'receipt', text => 'milk' },
+		{ file_uuid => 'f2', name => 'page2.pdf', file_type => 'pdf', kind => '' },
+	],
+	scroll => 0,
+};
+my $scan_ui = subs::ui_protocol_state('scan', 480, 320, $scan_state, 1);
+my %scan_item = map { ($_->{'id'} // '') => $_ } @{ $scan_ui->{'items'} || [] };
+is($scan_item{'title'}{'text'}, 'Scan', 'the Scan screen has its title');
+is($scan_item{'count'}{'text'}, '2 pages waiting', 'and the waiting page count');
+is($scan_item{'pages'}{'role'}, 'list', 'with a scrollable page list');
+is($scan_item{'page_0'}{'text'}, 'page1.jpg (receipt) [image]', 'and a row with file type and kind');
+is($scan_item{'page_1'}{'text'}, 'page2.pdf [pdf]', 'and a page without a kind');
+is($scan_item{'refresh'}{'action'}, 'scan.refresh', 'Refresh re-reads the scan pool');
+my $scan_scroll = subs::ui_protocol_action('scan', { type => 'action', kind => 'scroll', target => 'pages', value => '24' });
+ok($scan_scroll->{'handled'}, 'scrolling the page list is handled');
+my $scan_refresh = subs::ui_protocol_action('scan', { type => 'action', kind => 'press', target => 'refresh', value => 'scan.refresh' });
+ok($scan_refresh->{'handled'} && $scan_refresh->{'force'}, 'scan refresh asks for a fresh state');
+my $empty_scan = subs::ui_protocol_state('scan', 480, 320, { pages => [] }, 2);
+my %empty_scan_item = map { ($_->{'id'} // '') => $_ } @{ $empty_scan->{'items'} || [] };
+like($empty_scan_item{'empty'}{'text'}, qr/No pages waiting/, 'an empty scan pool says so');
+{
+	no warnings 'once';
+	local *Manager::scan_pool_items = sub { return [ { file_uuid => 'f9', name => 'new.jpg', file_type => 'image', kind => 'letter', text => '' } ]; };
+	my $live = subs::ui_protocol_state('scan', 480, 320, undef, 3);
+	my %live_item = map { ($_->{'id'} // '') => $_ } @{ $live->{'items'} || [] };
+	is($live_item{'count'}{'text'}, '1 page waiting', 'the Scan source reads Manager::scan_pool_items');
+	is($live_item{'page_0'}{'text'}, 'new.jpg (letter) [image]', 'and lists the page');
+}
+
+like($design, qr/A1 Market, Warehouse, Accounting, Cards and Scan protocol screens landed/, 'the design note records the five new screens');
+like($matrix, qr/Market, Warehouse, Accounting, Cards and Scan are ported to protocol screens/, 'and the acceptance plan names them');
 
 done_testing();

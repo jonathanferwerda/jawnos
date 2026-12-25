@@ -1379,6 +1379,19 @@ channel) remain.
   through `JawnOS::Platform::Process` (no remote relay, no raw pid table) for the Process Monitor
   headline (`process_monitor.refresh`). All five register through `UiProtocol`, require in
   `UiProtocol.pm` and map in `Domain/Loader.pm`. Tests: `t/2111-engine-ui-apps.t`.
+- **A1 Market, Warehouse, Accounting, Cards and Scan protocol screens landed 2026-12-25:**
+  five more read-only protocol screens join the app ports. `lib/JawnOS/Domain/UiMarket.pm`
+  reads the shopping list through `Manager::market_list()` and lists each row with its
+  need/want kind, vendor and cart flag (`market.refresh`). `UiWarehouse.pm` reads the shelf's
+  low-stock rule (`subs::warehouse_low_stock`) and lists each low item with its state and days
+  left (`warehouse.refresh`). `UiBudget.pm` reads open payables through
+  `Manager::accounting_payables` and lists each bill with vendor or item, app, balance and age
+  plus the total (`budget.refresh`). `UiCards.pm` reads the kept draw history
+  (`subs::cards_list`) for the stored cards mode and lists each draw's title and cards
+  (`cards.refresh`). `UiScan.pm` reads the unclaimed scan pool (`Manager::scan_pool_items`) and
+  lists each waiting page with its kind and file type (`scan.refresh`). All five register
+  through `UiProtocol`, require in `UiProtocol.pm` and map in `Domain/Loader.pm`. Tests:
+  `t/2111-engine-ui-apps.t`.
 - **A3 floats and clear landed 2026-12-23:** `src/style.rs` parses `float`
   (left/right/none) and `clear` (left/right/both/none); `src/layout.rs` adds a
   `FloatContext` that places shrink-to-fit floats at the container edge
