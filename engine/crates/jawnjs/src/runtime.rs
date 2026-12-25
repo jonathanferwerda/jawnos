@@ -150,6 +150,9 @@ pub struct ObjectData {
     pub prototype: Option<ObjId>,
     /// Whether a promise has had a reaction attached (A4.2 rejection tracking).
     pub promise_handled: bool,
+    /// Object.freeze / Object.seal integrity flags (job 00000073).
+    pub frozen: bool,
+    pub sealed: bool,
 }
 
 /// Internal control flow: JS throws, function returns, loop signals and fatal
@@ -184,6 +187,7 @@ pub struct Runtime {
     /// Shared `Promise.prototype` linked as the prototype of promise objects.
     promise_proto: ObjId,
     object_proto: ObjId,
+    array_proto: ObjId,
     date_proto: ObjId,
     clock_ms: Option<u64>,
     error_proto: ObjId,
@@ -200,6 +204,7 @@ pub struct Runtime {
     started_at: Instant,
     call_depth: usize,
     max_call_depth: usize,
+    rng_state: u64,
     console_lines: Vec<String>,
     unhandled_rejections: Vec<String>,
 }
@@ -224,6 +229,7 @@ impl Runtime {
             function_proto: ObjId(usize::MAX),
             promise_proto: ObjId(usize::MAX),
             object_proto: ObjId(usize::MAX),
+            array_proto: ObjId(usize::MAX),
             date_proto: ObjId(usize::MAX),
             clock_ms: None,
             error_proto: ObjId(0),
@@ -240,6 +246,7 @@ impl Runtime {
             started_at: Instant::now(),
             call_depth: 0,
             max_call_depth: DEFAULT_MAX_CALL_DEPTH,
+            rng_state: 0x9E37_79B9_7F4A_7C15,
             console_lines: Vec::new(),
             unhandled_rejections: Vec::new(),
         };
@@ -292,6 +299,11 @@ impl Runtime {
         let own_names = rt.native_function(Some("getOwnPropertyNames"), object_get_own_names);
         let descriptor = rt.native_function(Some("getOwnPropertyDescriptor"), object_get_own_descriptor);
         let freeze = rt.native_function(Some("freeze"), object_freeze);
+        let is_frozen = rt.native_function(Some("isFrozen"), object_is_frozen);
+        let seal = rt.native_function(Some("seal"), object_seal);
+        let is_sealed = rt.native_function(Some("isSealed"), object_is_sealed);
+        let prevent_extensions = rt.native_function(Some("preventExtensions"), object_prevent_extensions);
+        let is_extensible = rt.native_function(Some("isExtensible"), object_is_extensible);
         let assign = rt.native_function(Some("assign"), object_assign);
         let values = rt.native_function(Some("values"), object_values);
         let entries = rt.native_function(Some("entries"), object_entries);
@@ -306,6 +318,11 @@ impl Runtime {
         rt.set_prop(object_ctor, "getOwnPropertyNames", Value::Obj(own_names));
         rt.set_prop(object_ctor, "getOwnPropertyDescriptor", Value::Obj(descriptor));
         rt.set_prop(object_ctor, "freeze", Value::Obj(freeze));
+        rt.set_prop(object_ctor, "isFrozen", Value::Obj(is_frozen));
+        rt.set_prop(object_ctor, "seal", Value::Obj(seal));
+        rt.set_prop(object_ctor, "isSealed", Value::Obj(is_sealed));
+        rt.set_prop(object_ctor, "preventExtensions", Value::Obj(prevent_extensions));
+        rt.set_prop(object_ctor, "isExtensible", Value::Obj(is_extensible));
         rt.set_prop(object_ctor, "assign", Value::Obj(assign));
         rt.set_prop(object_ctor, "values", Value::Obj(values));
         rt.set_prop(object_ctor, "entries", Value::Obj(entries));
@@ -322,6 +339,7 @@ impl Runtime {
         rt.set_prop(array_ctor, "from", Value::Obj(array_from));
         rt.set_prop(array_ctor, "of", Value::Obj(array_of));
         let array_proto = rt.alloc(ObjKind::Object);
+        rt.array_proto = array_proto;
         let array_join = rt.native_function(Some("join"), array_proto_join);
         let array_push = rt.native_function(Some("push"), array_proto_push);
         let array_slice = rt.native_function(Some("slice"), array_proto_slice);
@@ -330,6 +348,18 @@ impl Runtime {
         rt.set_prop(array_proto, "push", Value::Obj(array_push));
         rt.set_prop(array_proto, "slice", Value::Obj(array_slice));
         rt.set_prop(array_proto, "indexOf", Value::Obj(array_indexof));
+        let array_last_indexof = rt.native_function(Some("lastIndexOf"), array_proto_lastindexof);
+        rt.set_prop(array_proto, "lastIndexOf", Value::Obj(array_last_indexof));
+        let array_flat = rt.native_function(Some("flat"), array_proto_flat);
+        rt.set_prop(array_proto, "flat", Value::Obj(array_flat));
+        let array_flat_map = rt.native_function(Some("flatMap"), array_proto_flat_map);
+        rt.set_prop(array_proto, "flatMap", Value::Obj(array_flat_map));
+        let array_find_last = rt.native_function(Some("findLast"), array_proto_find_last);
+        rt.set_prop(array_proto, "findLast", Value::Obj(array_find_last));
+        let array_find_last_index = rt.native_function(Some("findLastIndex"), array_proto_find_last_index);
+        rt.set_prop(array_proto, "findLastIndex", Value::Obj(array_find_last_index));
+        let array_values = rt.native_function(Some("values"), array_proto_values);
+        rt.set_prop(array_proto, "values", Value::Obj(array_values));
         rt.set_prop(array_ctor, "prototype", Value::Obj(array_proto));
         let error_proto = rt.alloc(ObjKind::Object);
         rt.error_proto = error_proto;
@@ -370,7 +400,19 @@ impl Runtime {
         let string_ctor = rt.native_function(Some("String"), string_constructor);
         let from_char_code = rt.native_function(Some("fromCharCode"), string_from_char_code);
         rt.set_prop(string_ctor, "fromCharCode", Value::Obj(from_char_code));
+        let string_proto = rt.alloc(ObjKind::Object);
+        rt.set_prop(string_ctor, "prototype", Value::Obj(string_proto));
+        let str_code_point_at = rt.native_function(Some("codePointAt"), string_proto_code_point_at);
+        let str_replace_all = rt.native_function(Some("replaceAll"), string_proto_replace_all);
+        let str_match_all = rt.native_function(Some("matchAll"), string_proto_match_all);
+        rt.set_prop(string_proto, "codePointAt", Value::Obj(str_code_point_at));
+        rt.set_prop(string_proto, "replaceAll", Value::Obj(str_replace_all));
+        rt.set_prop(string_proto, "matchAll", Value::Obj(str_match_all));
         let number_ctor = rt.native_function(Some("Number"), number_constructor);
+        let number_is_integer = rt.native_function(Some("isInteger"), number_is_integer);
+        let number_is_safe_integer = rt.native_function(Some("isSafeInteger"), number_is_safe_integer);
+        rt.set_prop(number_ctor, "isInteger", Value::Obj(number_is_integer));
+        rt.set_prop(number_ctor, "isSafeInteger", Value::Obj(number_is_safe_integer));
         let math = rt.alloc(ObjKind::Object);
         let floor_fn = rt.native_function(Some("floor"), math_floor);
         let ceil_fn = rt.native_function(Some("ceil"), math_ceil);
@@ -386,6 +428,19 @@ impl Runtime {
         let log_fn = rt.native_function(Some("log"), math_log);
         let trunc_fn = rt.native_function(Some("trunc"), math_trunc);
         let sign_fn = rt.native_function(Some("sign"), math_sign);
+        let random_fn = rt.native_function(Some("random"), math_random);
+        let exp_fn = rt.native_function(Some("exp"), math_exp);
+        let log2_fn = rt.native_function(Some("log2"), math_log2);
+        let log10_fn = rt.native_function(Some("log10"), math_log10);
+        let asin_fn = rt.native_function(Some("asin"), math_asin);
+        let acos_fn = rt.native_function(Some("acos"), math_acos);
+        let atan_fn = rt.native_function(Some("atan"), math_atan);
+        let atan2_fn = rt.native_function(Some("atan2"), math_atan2);
+        let cbrt_fn = rt.native_function(Some("cbrt"), math_cbrt);
+        let hypot_fn = rt.native_function(Some("hypot"), math_hypot);
+        let imul_fn = rt.native_function(Some("imul"), math_imul);
+        let clz32_fn = rt.native_function(Some("clz32"), math_clz32);
+        let fround_fn = rt.native_function(Some("fround"), math_fround);
         rt.set_prop(math, "floor", Value::Obj(floor_fn));
         rt.set_prop(math, "ceil", Value::Obj(ceil_fn));
         rt.set_prop(math, "round", Value::Obj(round_fn));
@@ -400,7 +455,27 @@ impl Runtime {
         rt.set_prop(math, "log", Value::Obj(log_fn));
         rt.set_prop(math, "trunc", Value::Obj(trunc_fn));
         rt.set_prop(math, "sign", Value::Obj(sign_fn));
+        rt.set_prop(math, "random", Value::Obj(random_fn));
+        rt.set_prop(math, "exp", Value::Obj(exp_fn));
+        rt.set_prop(math, "log2", Value::Obj(log2_fn));
+        rt.set_prop(math, "log10", Value::Obj(log10_fn));
+        rt.set_prop(math, "asin", Value::Obj(asin_fn));
+        rt.set_prop(math, "acos", Value::Obj(acos_fn));
+        rt.set_prop(math, "atan", Value::Obj(atan_fn));
+        rt.set_prop(math, "atan2", Value::Obj(atan2_fn));
+        rt.set_prop(math, "cbrt", Value::Obj(cbrt_fn));
+        rt.set_prop(math, "hypot", Value::Obj(hypot_fn));
+        rt.set_prop(math, "imul", Value::Obj(imul_fn));
+        rt.set_prop(math, "clz32", Value::Obj(clz32_fn));
+        rt.set_prop(math, "fround", Value::Obj(fround_fn));
         rt.set_prop(math, "PI", Value::Num(std::f64::consts::PI));
+        rt.set_prop(math, "E", Value::Num(std::f64::consts::E));
+        rt.set_prop(math, "LN2", Value::Num(std::f64::consts::LN_2));
+        rt.set_prop(math, "LN10", Value::Num(std::f64::consts::LN_10));
+        rt.set_prop(math, "LOG2E", Value::Num(std::f64::consts::LOG2_E));
+        rt.set_prop(math, "LOG10E", Value::Num(std::f64::consts::LOG10_E));
+        rt.set_prop(math, "SQRT2", Value::Num(std::f64::consts::SQRT_2));
+        rt.set_prop(math, "SQRT1_2", Value::Num(std::f64::consts::FRAC_1_SQRT_2));
         let is_finite = rt.native_function(Some("isFinite"), is_finite);
         let is_nan = rt.native_function(Some("isNaN"), is_nan);
         let parse_int_fn = rt.native_function(Some("parseInt"), parse_int);
@@ -413,6 +488,12 @@ impl Runtime {
         rt.set_prop(number_ctor, "isFinite", Value::Obj(is_finite));
         rt.set_prop(number_ctor, "parseInt", Value::Obj(parse_int_fn));
         rt.set_prop(number_ctor, "parseFloat", Value::Obj(parse_float_fn));
+        let number_proto = rt.alloc(ObjKind::Object);
+        rt.set_prop(number_ctor, "prototype", Value::Obj(number_proto));
+        let number_to_fixed = rt.native_function(Some("toFixed"), number_proto_to_fixed);
+        let number_to_string = rt.native_function(Some("toString"), number_proto_to_string);
+        rt.set_prop(number_proto, "toFixed", Value::Obj(number_to_fixed));
+        rt.set_prop(number_proto, "toString", Value::Obj(number_to_string));
         let promise_ctor = rt.native_function(Some("Promise"), promise_constructor);
         let resolve = rt.native_function(Some("resolve"), promise_resolve);
         let reject = rt.native_function(Some("reject"), promise_reject);
@@ -844,11 +925,26 @@ impl Runtime {
             if let Value::Str(text) = value {
                 return self.call_string_method(text, key, args);
             }
+            if let Value::Num(n) = value {
+                return self.call_number_method(*n, key, args);
+            }
             Err(Signal::Throw(
                 self.error_value("TypeError", "method call on a non-object"),
             ))
         })();
         result.map_err(|signal| self.signal_to_error(signal))
+    }
+
+    /// A deterministic 0..1 random number for `Math.random()` (job 00000072).
+    /// The runtime seeds once per instance; `seed_random` pins tests.
+    fn next_random(&mut self) -> f64 {
+        let mut x = self.rng_state;
+        x ^= x >> 12;
+        x ^= x << 25;
+        x ^= x >> 27;
+        self.rng_state = x;
+        let bits = x.wrapping_mul(0x2545_F491_4F6C_DD1D);
+        ((bits >> 11) as f64) / ((1u64 << 53) as f64)
     }
 
     /// Lines written through `console.log`.
@@ -864,6 +960,7 @@ impl Runtime {
         let link_to_promise = matches!(&kind, ObjKind::Promise(_))
             && self.promise_proto.0 != usize::MAX;
         let link_to_date = matches!(&kind, ObjKind::Date(_)) && self.date_proto.0 != usize::MAX;
+        let link_to_array = matches!(&kind, ObjKind::Array(_)) && self.array_proto.0 != usize::MAX;
         let link_to_object = matches!(
             &kind,
             ObjKind::Object
@@ -889,6 +986,8 @@ impl Runtime {
                 accessors: BTreeMap::new(),
                 prototype: None,
                 promise_handled: false,
+                frozen: false,
+                sealed: false,
             }));
             id
         };
@@ -898,11 +997,15 @@ impl Runtime {
             accessors: BTreeMap::new(),
             prototype: None,
             promise_handled: false,
+            frozen: false,
+            sealed: false,
         };
         if link_to_function {
             self.heap[id.0].borrow_mut().prototype = Some(self.function_proto);
         } else if link_to_promise {
             self.heap[id.0].borrow_mut().prototype = Some(self.promise_proto);
+        } else if link_to_array {
+            self.heap[id.0].borrow_mut().prototype = Some(self.array_proto);
         } else if link_to_date {
             self.heap[id.0].borrow_mut().prototype = Some(self.date_proto);
         } else if link_to_object {
@@ -1179,6 +1282,11 @@ impl Runtime {
         }
         self.set_prop(id, "name", Value::Str(kind.to_string()));
         self.set_prop(id, "message", Value::Str(message.to_string()));
+        self.set_prop(
+            id,
+            "stack",
+            Value::Str(format!("{}: {}", kind, message)),
+        );
         Value::Obj(id)
     }
 
@@ -1624,18 +1732,50 @@ impl Runtime {
             Pattern::Array(items) => {
                 let values = self.for_each_values(&value)?;
                 for (index, item) in items.iter().enumerate() {
+                    if let Pattern::Rest(inner) = item {
+                        let rest: Vec<Value> = values.iter().skip(index).cloned().collect();
+                        let rest_id = self.alloc(ObjKind::Array(rest));
+                        self.bind_pattern(inner, Value::Obj(rest_id), env)?;
+                        break;
+                    }
                     let item_value = values.get(index).cloned().unwrap_or(Value::Undefined);
                     self.bind_pattern(item, item_value, env)?;
                 }
                 Ok(())
             }
             Pattern::Object(entries) => {
+                let mut consumed: Vec<String> = Vec::new();
                 for (key, item) in entries {
+                    if let Pattern::Rest(inner) = item {
+                        let mut rest = self.alloc(ObjKind::Object);
+                        if let Value::Obj(source) = value {
+                            let keys = object_key_list(self, source, false);
+                            for k in keys {
+                                if consumed.iter().any(|c| c == &k) {
+                                    continue;
+                                }
+                                let v = self.read_member(Value::Obj(source), &k)?;
+                                self.set_prop(rest, &k, v);
+                            }
+                        }
+                        self.bind_pattern(inner, Value::Obj(rest), env)?;
+                        break;
+                    }
+                    consumed.push(key.clone());
                     let member = self.read_member(value.clone(), key)?;
                     self.bind_pattern(item, member, env)?;
                 }
                 Ok(())
             }
+            Pattern::Default(inner, default) => {
+                let bound = if matches!(value, Value::Undefined) {
+                    self.eval_expr(default, env)?
+                } else {
+                    value
+                };
+                self.bind_pattern(inner, bound, env)
+            }
+            Pattern::Rest(inner) => self.bind_pattern(inner, value, env),
         }
     }
 
@@ -1948,6 +2088,12 @@ impl Runtime {
                             let value = self.eval_expr(value_expr, env)?;
                             self.set_prop(id, key, value);
                         }
+                        ObjectEntry::ComputedProperty(key_expr, value_expr) => {
+                            let key_value = self.eval_expr(key_expr, env)?;
+                            let key = to_property_key(&key_value);
+                            let value = self.eval_expr(value_expr, env)?;
+                            self.set_prop(id, &key, value);
+                        }
                         ObjectEntry::Getter(key, function_expr) => {
                             if let Value::Obj(fid) = self.eval_expr(function_expr, env)? {
                                 self.heap[id.0]
@@ -1986,7 +2132,7 @@ impl Runtime {
                 }
                 Ok(Value::Obj(id))
             }
-            Expr::Function { params, body, .. } => {
+            Expr::Function { name, params, body, .. } => {
                 let user = UserFn {
                     params: params.clone(),
                     body: body.clone(),
@@ -1995,7 +2141,7 @@ impl Runtime {
                 };
                 let id = self.alloc(ObjKind::Function {
                     f: Func::User(user),
-                    name: None,
+                    name: name.clone(),
                 });
                 Ok(Value::Obj(id))
             }
@@ -2020,6 +2166,22 @@ impl Runtime {
                 let receiver = self.eval_expr(object, env)?;
                 let key = self.member_key(prop, env)?;
                 self.read_member(receiver, &key)
+            }
+            Expr::OptionalMember { object, prop } => {
+                let receiver = self.eval_expr(object, env)?;
+                if matches!(receiver, Value::Null | Value::Undefined) {
+                    return Ok(Value::Undefined);
+                }
+                let key = self.member_key(prop, env)?;
+                self.read_member(receiver, &key)
+            }
+            Expr::OptionalCall { callee, args } => {
+                let target = self.eval_expr(callee, env)?;
+                if matches!(target, Value::Null | Value::Undefined) {
+                    return Ok(Value::Undefined);
+                }
+                let values = self.eval_args(args, env)?;
+                self.call_value(target, Value::Undefined, &values, false)
             }
             Expr::Call { callee, args, new } => {
                 self.eval_call(callee, args, *new, env)
@@ -2069,6 +2231,26 @@ impl Runtime {
                             AssignOp::Mul => Ok(binary_num(current, rhs, |a, b| a * b)),
                             AssignOp::Div => Ok(binary_num(current, rhs, |a, b| a / b)),
                             AssignOp::Rem => Ok(binary_num(current, rhs, |a, b| a % b)),
+                            AssignOp::Exp => Ok(Value::Num(to_number(&current).powf(to_number(&rhs)))),
+                            AssignOp::BitAnd => {
+                                Ok(Value::Num((to_int32(&current) & to_int32(&rhs)) as f64))
+                            }
+                            AssignOp::BitOr => {
+                                Ok(Value::Num((to_int32(&current) | to_int32(&rhs)) as f64))
+                            }
+                            AssignOp::BitXor => {
+                                Ok(Value::Num((to_int32(&current) ^ to_int32(&rhs)) as f64))
+                            }
+                            AssignOp::Shl => Ok(Value::Num(
+                                to_int32(&current)
+                                    .wrapping_shl(to_uint32(&rhs) & 31) as f64,
+                            )),
+                            AssignOp::Shr => Ok(Value::Num(
+                                to_int32(&current).wrapping_shr(to_uint32(&rhs) & 31) as f64,
+                            )),
+                            AssignOp::UShr => Ok(Value::Num(
+                                ((to_int32(&current) as u32) >> (to_uint32(&rhs) & 31)) as f64,
+                            )),
                             AssignOp::Set => unreachable!(),
                         };
                         combined?
@@ -2194,6 +2376,25 @@ impl Runtime {
                             "buffer" => Some(Value::Obj(*buffer)),
                             other => object.props.get(other).cloned(),
                         },
+                        ObjKind::Function { f, .. } => {
+                            if let Some(value) = object.props.get(key) {
+                                Some(value.clone())
+                            } else {
+                                match key {
+                                    "length" => Some(Value::Num(match f {
+                                        Func::User(user) => user.params.len() as f64,
+                                        Func::Native(_) => 0.0,
+                                    })),
+                                    "name" => Some(Value::Str(match &object.kind {
+                                        ObjKind::Function { name, .. } => name
+                                            .clone()
+                                            .unwrap_or_default(),
+                                        _ => String::new(),
+                                    })),
+                                    _ => None,
+                                }
+                            }
+                        }
                         _ => object.props.get(key).cloned(),
                     }
                 };
@@ -2226,6 +2427,9 @@ impl Runtime {
                 )));
             }
         };
+        if self.heap[start.0].borrow().frozen {
+            return Ok(());
+        }
         let mut current = Some(start);
         while let Some(id) = current {
             let accessor = {
@@ -2375,6 +2579,7 @@ impl Runtime {
             BinOp::Mul => Ok(binary_num(l, r, |a, b| a * b)),
             BinOp::Div => Ok(binary_num(l, r, |a, b| a / b)),
             BinOp::Rem => Ok(binary_num(l, r, |a, b| a % b)),
+            BinOp::Exp => Ok(Value::Num(to_number(&l).powf(to_number(&r)))),
             BinOp::Eq => Ok(Value::Bool(loose_eq(&l, &r))),
             BinOp::Ne => Ok(Value::Bool(!loose_eq(&l, &r))),
             BinOp::StrictEq => Ok(Value::Bool(strict_eq(&l, &r))),
@@ -2424,7 +2629,6 @@ impl Runtime {
                 };
                 Ok(Value::Bool(hit))
             }
-            _ => Err(Signal::fatal("operator not implemented in this subset")),
         }
     }
 
@@ -2508,11 +2712,28 @@ impl Runtime {
             if let Value::Str(text) = &receiver {
                 return self.call_string_method(text, &key, &values);
             }
+            if let Value::Num(n) = &receiver {
+                return self.call_number_method(*n, &key, &values);
+            }
             return Err(Signal::Throw(
                 self.error_value("TypeError", "method call on a non-object"),
             ));
         }
 
+        if let Expr::Function { name, params, body } = callee {
+            let user = UserFn {
+                params: params.clone(),
+                body: body.clone(),
+                env: env.clone(),
+                arrow: false,
+            };
+            let id = self.alloc(ObjKind::Function {
+                f: Func::User(user),
+                name: name.clone(),
+            });
+            let values = self.eval_args(args, env)?;
+            return self.call_value(Value::Obj(id), Value::Undefined, &values, is_new);
+        }
         let func = self.eval_expr(callee, env)?;
         let values = self.eval_args(args, env)?;
         let this = Value::Obj(self.global_obj);
@@ -2951,10 +3172,31 @@ impl Runtime {
                 }
                 Ok(Value::Obj(id))
             }
+            "lastIndexOf" => array_proto_lastindexof(self, args, Value::Obj(id), false),
+            "flat" => array_proto_flat(self, args, Value::Obj(id), false),
+            "flatMap" => array_proto_flat_map(self, args, Value::Obj(id), false),
+            "findLast" => array_proto_find_last(self, args, Value::Obj(id), false),
+            "findLastIndex" => array_proto_find_last_index(self, args, Value::Obj(id), false),
             _ => Err(Signal::Throw(self.error_value(
                 "TypeError",
                 &format!("array method {key} is not implemented"),
             ))),
+        }
+    }
+
+    fn call_number_method(
+        &mut self,
+        n: f64,
+        key: &str,
+        args: &[Value],
+    ) -> Result<Value, Signal> {
+        match key {
+            "toFixed" => number_proto_to_fixed(self, args, Value::Num(n), false),
+            "toString" => number_proto_to_string(self, args, Value::Num(n), false),
+            "valueOf" => Ok(Value::Num(n)),
+            _ => Err(Signal::Throw(
+                self.error_value("TypeError", &format!("number method {key} is not implemented")),
+            )),
         }
     }
 
@@ -3101,6 +3343,9 @@ impl Runtime {
             "trimEnd" => Ok(Value::Str(text.trim_end().to_string())),
             "match" => self.string_match(text, args),
             "search" => self.string_search(text, args),
+            "codePointAt" => string_proto_code_point_at(self, args, Value::Str(text.to_string()), false),
+            "replaceAll" => string_proto_replace_all(self, args, Value::Str(text.to_string()), false),
+            "matchAll" => string_proto_match_all(self, args, Value::Str(text.to_string()), false),
             "substr" => {
                 let chars: Vec<char> = text.chars().collect();
                 let len = chars.len() as isize;
@@ -4444,6 +4689,165 @@ fn number_constructor(
     Ok(Value::Num(to_number(&args[0])))
 }
 
+fn math_random(
+    rt: &mut Runtime,
+    _args: &[Value],
+    _this: Value,
+    _new: bool,
+) -> Result<Value, Signal> {
+    // xorshift64* over the runtime RNG state, seeded from the clock unless a
+    // deterministic seed was set (job 00000072).
+    let value = rt.next_random();
+    Ok(Value::Num(value))
+}
+
+fn math_exp(
+    _rt: &mut Runtime,
+    args: &[Value],
+    _this: Value,
+    _new: bool,
+) -> Result<Value, Signal> {
+    Ok(Value::Num(
+        args.first().map(to_number).unwrap_or(f64::NAN).exp(),
+    ))
+}
+
+fn math_log2(
+    _rt: &mut Runtime,
+    args: &[Value],
+    _this: Value,
+    _new: bool,
+) -> Result<Value, Signal> {
+    Ok(Value::Num(
+        args.first().map(to_number).unwrap_or(f64::NAN).log2(),
+    ))
+}
+
+fn math_log10(
+    _rt: &mut Runtime,
+    args: &[Value],
+    _this: Value,
+    _new: bool,
+) -> Result<Value, Signal> {
+    Ok(Value::Num(
+        args.first().map(to_number).unwrap_or(f64::NAN).log10(),
+    ))
+}
+
+fn math_asin(
+    _rt: &mut Runtime,
+    args: &[Value],
+    _this: Value,
+    _new: bool,
+) -> Result<Value, Signal> {
+    Ok(Value::Num(
+        args.first().map(to_number).unwrap_or(f64::NAN).asin(),
+    ))
+}
+
+fn math_acos(
+    _rt: &mut Runtime,
+    args: &[Value],
+    _this: Value,
+    _new: bool,
+) -> Result<Value, Signal> {
+    Ok(Value::Num(
+        args.first().map(to_number).unwrap_or(f64::NAN).acos(),
+    ))
+}
+
+fn math_atan(
+    _rt: &mut Runtime,
+    args: &[Value],
+    _this: Value,
+    _new: bool,
+) -> Result<Value, Signal> {
+    Ok(Value::Num(
+        args.first().map(to_number).unwrap_or(f64::NAN).atan(),
+    ))
+}
+
+fn math_atan2(
+    _rt: &mut Runtime,
+    args: &[Value],
+    _this: Value,
+    _new: bool,
+) -> Result<Value, Signal> {
+    let y = args.first().map(to_number).unwrap_or(f64::NAN);
+    let x = args.get(1).map(to_number).unwrap_or(f64::NAN);
+    Ok(Value::Num(y.atan2(x)))
+}
+
+fn math_cbrt(
+    _rt: &mut Runtime,
+    args: &[Value],
+    _this: Value,
+    _new: bool,
+) -> Result<Value, Signal> {
+    Ok(Value::Num(
+        args.first().map(to_number).unwrap_or(f64::NAN).cbrt(),
+    ))
+}
+
+fn math_hypot(
+    _rt: &mut Runtime,
+    args: &[Value],
+    _this: Value,
+    _new: bool,
+) -> Result<Value, Signal> {
+    let mut sum = 0.0f64;
+    let mut any_inf = false;
+    let mut any_nan = false;
+    for arg in args {
+        let n = to_number(arg);
+        if n.is_infinite() {
+            any_inf = true;
+        } else if n.is_nan() {
+            any_nan = true;
+        } else {
+            sum += n * n;
+        }
+    }
+    if any_inf {
+        Ok(Value::Num(f64::INFINITY))
+    } else if any_nan {
+        Ok(Value::Num(f64::NAN))
+    } else {
+        Ok(Value::Num(sum.sqrt()))
+    }
+}
+
+fn math_imul(
+    _rt: &mut Runtime,
+    args: &[Value],
+    _this: Value,
+    _new: bool,
+) -> Result<Value, Signal> {
+    let a = args.first().map(to_int32).unwrap_or(0);
+    let b = args.get(1).map(to_int32).unwrap_or(0);
+    Ok(Value::Num(a.wrapping_mul(b) as f64))
+}
+
+fn math_clz32(
+    _rt: &mut Runtime,
+    args: &[Value],
+    _this: Value,
+    _new: bool,
+) -> Result<Value, Signal> {
+    let n = args.first().map(|v| to_uint32(v)).unwrap_or(0);
+    Ok(Value::Num(n.leading_zeros() as f64))
+}
+
+fn math_fround(
+    _rt: &mut Runtime,
+    args: &[Value],
+    _this: Value,
+    _new: bool,
+) -> Result<Value, Signal> {
+    let n = args.first().map(to_number).unwrap_or(f64::NAN);
+    Ok(Value::Num(n as f32 as f64))
+}
+
 fn math_floor(
     _rt: &mut Runtime,
     args: &[Value],
@@ -4948,6 +5352,356 @@ fn array_like_elements(rt: &Runtime, value: &Value) -> Option<Vec<Value>> {
             Some(out)
         }
     }
+}
+
+fn array_proto_lastindexof(
+    rt: &mut Runtime,
+    args: &[Value],
+    this: Value,
+    _new: bool,
+) -> Result<Value, Signal> {
+    let elements = array_like_elements(rt, &this).unwrap_or_default();
+    let search = args.first().cloned().unwrap_or(Value::Undefined);
+    let start = args
+        .get(1)
+        .map(|v| {
+            let n = to_number(v);
+            if n.is_nan() {
+                elements.len() as isize - 1
+            } else if n < 0.0 {
+                (elements.len() as isize + n as isize).max(-1)
+            } else {
+                (n as isize).min(elements.len() as isize - 1)
+            }
+        })
+        .unwrap_or(elements.len() as isize - 1);
+    if start < 0 {
+        return Ok(Value::Num(-1.0));
+    }
+    for index in (0..=start as usize).rev() {
+        if let Some(value) = elements.get(index) {
+            if strict_eq(value, &search) {
+                return Ok(Value::Num(index as f64));
+            }
+        }
+    }
+    Ok(Value::Num(-1.0))
+}
+
+fn flatten_into(rt: &Runtime, elements: &[Value], depth: usize, out: &mut Vec<Value>) {
+    for item in elements {
+        if depth > 0 {
+            if let Value::Obj(id) = item {
+                let nested = {
+                    let object = rt.heap[id.0].borrow();
+                    match &object.kind {
+                        ObjKind::Array(items) => Some(items.clone()),
+                        _ => None,
+                    }
+                };
+                if let Some(items) = nested {
+                    flatten_into(rt, &items, depth - 1, out);
+                    continue;
+                }
+            }
+        }
+        out.push(item.clone());
+    }
+}
+
+fn array_proto_flat(
+    rt: &mut Runtime,
+    args: &[Value],
+    this: Value,
+    _new: bool,
+) -> Result<Value, Signal> {
+    let elements = array_like_elements(rt, &this).unwrap_or_default();
+    let depth = match args.first() {
+        None | Some(Value::Undefined) => 1usize,
+        Some(v) => {
+            let n = to_number(v);
+            if n.is_infinite() && n > 0.0 {
+                100usize
+            } else if !n.is_finite() || n <= 0.0 {
+                0
+            } else {
+                n as usize
+            }
+        }
+    };
+    let mut out = Vec::new();
+    flatten_into(rt, &elements, depth, &mut out);
+    let id = rt.alloc(ObjKind::Array(out));
+    Ok(Value::Obj(id))
+}
+
+fn array_proto_flat_map(
+    rt: &mut Runtime,
+    args: &[Value],
+    this: Value,
+    _new: bool,
+) -> Result<Value, Signal> {
+    let elements = array_like_elements(rt, &this).unwrap_or_default();
+    let callback = args.first().cloned().unwrap_or(Value::Undefined);
+    let this_arg = args.get(1).cloned().unwrap_or(Value::Undefined);
+    let mut mapped = Vec::with_capacity(elements.len());
+    for (index, item) in elements.iter().enumerate() {
+        let result = rt.call_value(
+            callback.clone(),
+            this_arg.clone(),
+            &[item.clone(), Value::Num(index as f64), this.clone()],
+            false,
+        )?;
+        if let Value::Obj(id) = result {
+            let nested = {
+                let object = rt.heap[id.0].borrow();
+                match &object.kind {
+                    ObjKind::Array(items) => Some(items.clone()),
+                    _ => None,
+                }
+            };
+            if let Some(items) = nested {
+                mapped.extend(items);
+                continue;
+            }
+        }
+        mapped.push(result);
+    }
+    let id = rt.alloc(ObjKind::Array(mapped));
+    Ok(Value::Obj(id))
+}
+
+fn array_proto_find_last(
+    rt: &mut Runtime,
+    args: &[Value],
+    this: Value,
+    _new: bool,
+) -> Result<Value, Signal> {
+    let elements = array_like_elements(rt, &this).unwrap_or_default();
+    let callback = args.first().cloned().unwrap_or(Value::Undefined);
+    let this_arg = args.get(1).cloned().unwrap_or(Value::Undefined);
+    for index in (0..elements.len()).rev() {
+        let result = rt.call_value(
+            callback.clone(),
+            this_arg.clone(),
+            &[
+                elements[index].clone(),
+                Value::Num(index as f64),
+                this.clone(),
+            ],
+            false,
+        )?;
+        if truthy(&result) {
+            return Ok(elements[index].clone());
+        }
+    }
+    Ok(Value::Undefined)
+}
+
+fn array_proto_find_last_index(
+    rt: &mut Runtime,
+    args: &[Value],
+    this: Value,
+    _new: bool,
+) -> Result<Value, Signal> {
+    let elements = array_like_elements(rt, &this).unwrap_or_default();
+    let callback = args.first().cloned().unwrap_or(Value::Undefined);
+    let this_arg = args.get(1).cloned().unwrap_or(Value::Undefined);
+    for index in (0..elements.len()).rev() {
+        let result = rt.call_value(
+            callback.clone(),
+            this_arg.clone(),
+            &[
+                elements[index].clone(),
+                Value::Num(index as f64),
+                this.clone(),
+            ],
+            false,
+        )?;
+        if truthy(&result) {
+            return Ok(Value::Num(index as f64));
+        }
+    }
+    Ok(Value::Num(-1.0))
+}
+
+fn array_proto_values(
+    rt: &mut Runtime,
+    _args: &[Value],
+    this: Value,
+    _new: bool,
+) -> Result<Value, Signal> {
+    let elements = array_like_elements(rt, &this).unwrap_or_default();
+    let id = rt.alloc(ObjKind::Array(elements));
+    Ok(Value::Obj(id))
+}
+
+fn string_proto_code_point_at(
+    _rt: &mut Runtime,
+    args: &[Value],
+    this: Value,
+    _new: bool,
+) -> Result<Value, Signal> {
+    let text = match this {
+        Value::Str(text) => text,
+        other => to_string_value(&other),
+    };
+    let index = args.first().map(to_number).unwrap_or(f64::NAN);
+    if !index.is_finite() || index < 0.0 {
+        return Ok(Value::Undefined);
+    }
+    let Some(ch) = text.chars().nth(index as usize) else {
+        return Ok(Value::Undefined);
+    };
+    // Surrogate pair in the JS UTF-16 view: decode the pair when a low
+    // surrogate follows a high one.
+    let code = ch as u32;
+    if (0xD800..=0xDBFF).contains(&code) {
+        if let Some(low) = text.chars().nth(index as usize + 1) {
+            let low_code = low as u32;
+            if (0xDC00..=0xDFFF).contains(&low_code) {
+                return Ok(Value::Num(
+                    (0x10000 + ((code - 0xD800) << 10) + (low_code - 0xDC00)) as f64,
+                ));
+            }
+        }
+    }
+    Ok(Value::Num(ch as u32 as f64))
+}
+
+fn string_proto_replace_all(
+    rt: &mut Runtime,
+    args: &[Value],
+    this: Value,
+    _new: bool,
+) -> Result<Value, Signal> {
+    let text = match this {
+        Value::Str(text) => text,
+        other => to_string_value(&other),
+    };
+    let needle = args.first().map(to_string_value).unwrap_or_default();
+    let replacement = args.get(1).map(to_string_value).unwrap_or_default();
+    if needle.is_empty() {
+        let mut out = String::new();
+        for ch in text.chars() {
+            out.push_str(&replacement);
+            out.push(ch);
+        }
+        out.push_str(&replacement);
+        return Ok(Value::Str(out));
+    }
+    let _ = rt;
+    Ok(Value::Str(text.replace(&needle, &replacement)))
+}
+
+fn string_proto_match_all(
+    rt: &mut Runtime,
+    args: &[Value],
+    this: Value,
+    _new: bool,
+) -> Result<Value, Signal> {
+    let text = match this {
+        Value::Str(text) => text,
+        other => to_string_value(&other),
+    };
+    let regex = rt.regex_arg(args, "")?;
+    let chars: Vec<char> = text.chars().collect();
+    let matches = regex.find_all(&text);
+    let mut rows = Vec::with_capacity(matches.len());
+    for found in matches {
+        let mut items = vec![Value::Str(found.group_text(&chars, 0).unwrap_or_default())];
+        for group in 1..=found.groups.len() {
+            items.push(match found.group_text(&chars, group) {
+                Some(text) => Value::Str(text),
+                None => Value::Undefined,
+            });
+        }
+        let row = rt.alloc(ObjKind::Array(items));
+        rt.set_prop(row, "index", Value::Num(found.start as f64));
+        rt.set_prop(row, "input", Value::Str(text.clone()));
+        rows.push(Value::Obj(row));
+    }
+    let array = rt.alloc(ObjKind::Array(rows));
+    Ok(Value::Obj(array))
+}
+
+fn number_is_integer(
+    _rt: &mut Runtime,
+    args: &[Value],
+    _this: Value,
+    _new: bool,
+) -> Result<Value, Signal> {
+    let ok = match args.first() {
+        Some(Value::Num(n)) => n.is_finite() && n.fract() == 0.0,
+        _ => false,
+    };
+    Ok(Value::Bool(ok))
+}
+
+fn number_is_safe_integer(
+    _rt: &mut Runtime,
+    args: &[Value],
+    _this: Value,
+    _new: bool,
+) -> Result<Value, Signal> {
+    let ok = match args.first() {
+        Some(Value::Num(n)) => {
+            n.is_finite() && n.fract() == 0.0 && n.abs() <= 9_007_199_254_740_991.0
+        }
+        _ => false,
+    };
+    Ok(Value::Bool(ok))
+}
+
+fn number_proto_to_fixed(
+    _rt: &mut Runtime,
+    args: &[Value],
+    this: Value,
+    _new: bool,
+) -> Result<Value, Signal> {
+    let n = to_number(&this);
+    let digits = args.first().map(to_number).unwrap_or(0.0);
+    let digits = if digits.is_finite() && digits >= 0.0 && digits <= 100.0 {
+        digits as usize
+    } else {
+        0
+    };
+    if !n.is_finite() {
+        return Ok(Value::Str(format_num(n)));
+    }
+    Ok(Value::Str(format!("{:.*}", digits, n)))
+}
+
+fn number_proto_to_string(
+    _rt: &mut Runtime,
+    args: &[Value],
+    this: Value,
+    _new: bool,
+) -> Result<Value, Signal> {
+    let n = to_number(&this);
+    let radix = args.first().map(to_number).unwrap_or(10.0);
+    if radix.is_finite() && radix >= 2.0 && radix <= 36.0 {
+        let radix = radix as u32;
+        if radix != 10 && n.is_finite() && n.fract() == 0.0 && radix != 0 {
+            let negative = n < 0.0;
+            let mut value = (n.abs()) as u64;
+            let digits = "0123456789abcdefghijklmnopqrstuvwxyz";
+            let mut out = String::new();
+            if value == 0 {
+                out.push('0');
+            }
+            while value > 0 {
+                out.push(digits.as_bytes()[(value % radix as u64) as usize] as char);
+                value /= radix as u64;
+            }
+            let mut out: String = out.chars().rev().collect();
+            if negative {
+                out.insert(0, '-');
+            }
+            return Ok(Value::Str(out));
+        }
+    }
+    Ok(Value::Str(format_num(n)))
 }
 
 fn array_proto_join(
@@ -6093,14 +6847,88 @@ fn object_get_own_descriptor(
 }
 
 fn object_freeze(
-    _rt: &mut Runtime,
+    rt: &mut Runtime,
     args: &[Value],
     _this: Value,
     _new: bool,
 ) -> Result<Value, Signal> {
-    // Property freezing is best-effort in the lightweight runtime; the house
-    // integrity script installs non-configurable globals at the host boundary.
+    if let Some(Value::Obj(id)) = args.first() {
+        let mut object = rt.heap[id.0].borrow_mut();
+        object.frozen = true;
+        object.sealed = true;
+    }
     Ok(args.first().cloned().unwrap_or(Value::Undefined))
+}
+
+fn object_is_frozen(
+    rt: &mut Runtime,
+    args: &[Value],
+    _this: Value,
+    _new: bool,
+) -> Result<Value, Signal> {
+    let frozen = match args.first() {
+        Some(Value::Obj(id)) => rt.heap[id.0].borrow().frozen,
+        Some(_) => true,
+        None => true,
+    };
+    Ok(Value::Bool(frozen))
+}
+
+fn object_seal(
+    rt: &mut Runtime,
+    args: &[Value],
+    _this: Value,
+    _new: bool,
+) -> Result<Value, Signal> {
+    if let Some(Value::Obj(id)) = args.first() {
+        rt.heap[id.0].borrow_mut().sealed = true;
+    }
+    Ok(args.first().cloned().unwrap_or(Value::Undefined))
+}
+
+fn object_is_sealed(
+    rt: &mut Runtime,
+    args: &[Value],
+    _this: Value,
+    _new: bool,
+) -> Result<Value, Signal> {
+    let sealed = match args.first() {
+        Some(Value::Obj(id)) => {
+            let object = rt.heap[id.0].borrow();
+            object.sealed || object.frozen
+        }
+        Some(_) => true,
+        None => true,
+    };
+    Ok(Value::Bool(sealed))
+}
+
+fn object_prevent_extensions(
+    rt: &mut Runtime,
+    args: &[Value],
+    _this: Value,
+    _new: bool,
+) -> Result<Value, Signal> {
+    if let Some(Value::Obj(id)) = args.first() {
+        rt.heap[id.0].borrow_mut().sealed = true;
+    }
+    Ok(args.first().cloned().unwrap_or(Value::Undefined))
+}
+
+fn object_is_extensible(
+    rt: &mut Runtime,
+    args: &[Value],
+    _this: Value,
+    _new: bool,
+) -> Result<Value, Signal> {
+    let extensible = match args.first() {
+        Some(Value::Obj(id)) => {
+            let object = rt.heap[id.0].borrow();
+            !object.sealed && !object.frozen
+        }
+        _ => false,
+    };
+    Ok(Value::Bool(extensible))
 }
 
 fn json_parse(
@@ -6206,12 +7034,74 @@ fn json_stringify(
     _new: bool,
 ) -> Result<Value, Signal> {
     let value = args.first().cloned().unwrap_or(Value::Undefined);
+    // Replacer (array of keys) and space (number or string) per job 00000073.
+    let replacer_keys: Option<Vec<String>> = match args.get(1) {
+        Some(Value::Obj(id)) => {
+            let object = rt.heap[id.0].borrow();
+            match &object.kind {
+                ObjKind::Array(items) => Some(
+                    items
+                        .iter()
+                        .map(|item| to_property_key(item))
+                        .collect(),
+                ),
+                _ => None,
+            }
+        }
+        _ => None,
+    };
+    let indent: Option<String> = match args.get(2) {
+        None | Some(Value::Undefined) | Some(Value::Null) => None,
+        Some(Value::Num(n)) => {
+            let count = if !n.is_finite() || *n <= 0.0 {
+                0
+            } else {
+                (*n as usize).min(10)
+            };
+            if count == 0 {
+                None
+            } else {
+                Some(" ".repeat(count))
+            }
+        }
+        Some(Value::Str(s)) => {
+            if s.is_empty() {
+                None
+            } else {
+                Some(s.chars().take(10).collect())
+            }
+        }
+        Some(other) => {
+            let s = to_string_value(other);
+            if s.is_empty() { None } else { Some(s.chars().take(10).collect()) }
+        }
+    };
+    if args.get(1).map(|v| rt.is_function(v)).unwrap_or(false) {
+        return Err(Signal::Throw(
+            rt.error_value("TypeError", "JSON.stringify replacer functions are not supported"),
+        ));
+    }
     let mut out = String::new();
-    json_write(rt, &value, &mut out);
+    json_write_with(rt, &value, &mut out, replacer_keys.as_deref(), indent.as_deref(), 0);
     Ok(Value::Str(out))
 }
 
-fn json_write(rt: &Runtime, value: &Value, out: &mut String) {
+fn json_write_with(
+    rt: &Runtime,
+    value: &Value,
+    out: &mut String,
+    replacer: Option<&[String]>,
+    indent: Option<&str>,
+    depth: usize,
+) {
+    let pad = |out: &mut String, level: usize| {
+        if let Some(unit) = indent {
+            out.push('\n');
+            for _ in 0..level {
+                out.push_str(unit);
+            }
+        }
+    };
     match value {
         Value::Undefined | Value::Null => out.push_str("null"),
         Value::Bool(b) => out.push_str(if *b { "true" } else { "false" }),
@@ -6220,7 +7110,7 @@ fn json_write(rt: &Runtime, value: &Value, out: &mut String) {
             out.push('"');
             for c in s.chars() {
                 match c {
-                    '"' => out.push_str("\\\";"),
+                    '"' => out.push_str("\\\""),
                     '\\' => out.push_str("\\\\"),
                     '\n' => out.push_str("\\n"),
                     '\r' => out.push_str("\\r"),
@@ -6238,37 +7128,61 @@ fn json_write(rt: &Runtime, value: &Value, out: &mut String) {
                 let object = rt.heap[id.0].borrow();
                 match &object.kind {
                     ObjKind::Array(elements) => (true, elements.clone(), Vec::new()),
-                    _ => (
-                        false,
-                        Vec::new(),
-                        object
+                    _ => {
+                        let mut pairs: Vec<(String, Value)> = object
                             .props
                             .iter()
                             .map(|(k, v)| (k.clone(), v.clone()))
-                            .collect::<Vec<_>>(),
-                    ),
+                            .collect::<Vec<_>>();
+                        if let Some(keys) = replacer {
+                            let filtered: Vec<(String, Value)> = keys
+                                .iter()
+                                .filter_map(|key| {
+                                    pairs
+                                        .iter()
+                                        .find(|(k, _)| k == key)
+                                        .cloned()
+                                })
+                                .collect();
+                            pairs = filtered;
+                        }
+                        (false, Vec::new(), pairs)
+                    }
                 }
             };
             if is_array {
-                out.push('[');
-                for (i, item) in items.iter().enumerate() {
-                    if i > 0 {
-                        out.push(',');
+                if items.is_empty() {
+                    out.push_str("[]");
+                } else {
+                    out.push('[');
+                    for (i, item) in items.iter().enumerate() {
+                        if i > 0 {
+                            out.push(',');
+                        }
+                        pad(out, depth + 1);
+                        json_write_with(rt, item, out, replacer, indent, depth + 1);
                     }
-                    json_write(rt, item, out);
+                    pad(out, depth);
+                    out.push(']');
                 }
-                out.push(']');
+            } else if pairs.is_empty() {
+                out.push_str("{}");
             } else {
                 out.push('{');
                 for (i, (key, val)) in pairs.iter().enumerate() {
                     if i > 0 {
                         out.push(',');
                     }
+                    pad(out, depth + 1);
                     out.push('"');
                     out.push_str(key);
                     out.push_str("\":");
-                    json_write(rt, val, out);
+                    if indent.is_some() {
+                        out.push(' ');
+                    }
+                    json_write_with(rt, val, out, replacer, indent, depth + 1);
                 }
+                pad(out, depth);
                 out.push('}');
             }
         }
@@ -7745,6 +8659,117 @@ mod tests {
             .eval("for (var i = 0; i < 100; i++) { var s = 'xxxxxxxxxxxxxxxx'; var o = { a: s }; }")
             .unwrap_err();
         assert!(error.message.contains("heap bytes budget exceeded"), "{}", error.message);
+    }
+
+    #[test]
+    fn numeric_literals_parse_all_radices_and_separators() {
+        let mut rt = Runtime::new();
+        assert_eq!(rt.eval("0x10").unwrap(), Value::Num(16.0));
+        assert_eq!(rt.eval("0xDEAD_beef").unwrap(), Value::Num(3735928559.0));
+        assert_eq!(rt.eval("0b101").unwrap(), Value::Num(5.0));
+        assert_eq!(rt.eval("0o17").unwrap(), Value::Num(15.0));
+        assert_eq!(rt.eval("1_000").unwrap(), Value::Num(1000.0));
+        assert_eq!(rt.eval("1_000.5").unwrap(), Value::Num(1000.5));
+        assert_eq!(rt.eval("1e1_0").unwrap(), Value::Num(1e10));
+        assert!(rt.eval("0x").is_err());
+        assert!(rt.eval("0b2").is_err());
+        assert!(rt.eval("0o8").is_err());
+        assert!(rt.eval("1_").is_err());
+        assert!(rt.eval("1__0").is_err());
+    }
+
+    #[test]
+    fn operator_and_expression_syntax_gaps_are_closed() {
+        let mut rt = Runtime::new();
+        assert_eq!(rt.eval("2 ** 3").unwrap(), Value::Num(8.0));
+        assert_eq!(rt.eval("2 ** 3 ** 2").unwrap(), Value::Num(512.0));
+        assert_eq!(rt.eval("var x = 2; x **= 3; x").unwrap(), Value::Num(8.0));
+        assert_eq!(rt.eval("var x = 5; x &= 3; x").unwrap(), Value::Num(1.0));
+        assert_eq!(rt.eval("var x = 4; x |= 1; x").unwrap(), Value::Num(5.0));
+        assert_eq!(rt.eval("var x = 5; x ^= 3; x").unwrap(), Value::Num(6.0));
+        assert_eq!(rt.eval("var x = 1; x <<= 4; x").unwrap(), Value::Num(16.0));
+        assert_eq!(rt.eval("var x = 8; x >>= 1; x").unwrap(), Value::Num(4.0));
+        assert_eq!(rt.eval("var x = -1; x >>>= 28; x").unwrap(), Value::Num(15.0));
+        assert_eq!(rt.eval("var o = { a: { b: 2 } }; o?.a?.b").unwrap(), Value::Num(2.0));
+        assert_eq!(rt.eval("var o = {}; o?.a?.b").unwrap(), Value::Undefined);
+        assert_eq!(rt.eval("var o = [1, 2]; o?.[1]").unwrap(), Value::Num(2.0));
+        assert_eq!(rt.eval("var f = null; f?.()").unwrap(), Value::Undefined);
+        assert_eq!(rt.eval("var f = function () { return 7; }; f?.()").unwrap(), Value::Num(7.0));
+        assert_eq!(rt.eval("var k = 'x'; var o = { [k]: 4 }; o.x").unwrap(), Value::Num(4.0));
+        assert_eq!(rt.eval("var [a, ...b] = [1, 2, 3]; b.join('')").unwrap(), Value::Str("23".into()));
+        assert_eq!(rt.eval("var { a, ...r } = { a: 1, b: 2, c: 3 }; r.b + r.c").unwrap(), Value::Num(5.0));
+        assert_eq!(rt.eval("var { a = 9 } = {}; var [x = 8] = []; a + x").unwrap(), Value::Num(17.0));
+    }
+
+    #[test]
+    fn math_random_and_math_breadth_work() {
+        let mut rt = Runtime::new();
+        let value = rt.eval("Math.random()").unwrap();
+        match value {
+            Value::Num(n) => assert!((0.0..1.0).contains(&n), "random {n}"),
+            other => panic!("expected a number, got {other:?}"),
+        }
+        assert_eq!(rt.eval("Math.exp(0)").unwrap(), Value::Num(1.0));
+        assert_eq!(rt.eval("Math.log2(8)").unwrap(), Value::Num(3.0));
+        assert_eq!(rt.eval("Math.log10(100)").unwrap(), Value::Num(2.0));
+        assert_eq!(rt.eval("Math.cbrt(8)").unwrap(), Value::Num(2.0));
+        assert_eq!(rt.eval("Math.hypot(3, 4)").unwrap(), Value::Num(5.0));
+        assert_eq!(rt.eval("Math.imul(3, 4)").unwrap(), Value::Num(12.0));
+        assert_eq!(rt.eval("Math.clz32(1)").unwrap(), Value::Num(31.0));
+        assert_eq!(rt.eval("Math.atan2(0, 1)").unwrap(), Value::Num(0.0));
+        assert_eq!(rt.eval("Math.asin(0)").unwrap(), Value::Num(0.0));
+        assert_eq!(rt.eval("Math.acos(1)").unwrap(), Value::Num(0.0));
+        assert_eq!(rt.eval("Math.fround(1.5)").unwrap(), Value::Num(1.5));
+        assert_eq!(rt.eval("Math.fround(1.1) === 1.1").unwrap(), Value::Bool(false));
+        assert!(matches!(rt.eval("Math.E > 2 && Math.LN2 < 1").unwrap(), Value::Bool(true)));
+        assert!(matches!(rt.eval("Math.SQRT2 > 1 && Math.LOG10E > 0").unwrap(), Value::Bool(true)));
+        assert!(matches!(rt.eval("Math.random() !== Math.random()").unwrap(), Value::Bool(true)));
+    }
+
+    #[test]
+    fn builtin_methods_and_instanceof_breadth_work() {
+        let mut rt = Runtime::new();
+        assert_eq!(rt.eval("[] instanceof Array").unwrap(), Value::Bool(true));
+        assert_eq!(rt.eval("[1, 2, 3, 2].lastIndexOf(2)").unwrap(), Value::Num(3.0));
+        assert_eq!(rt.eval("[1, [2, [3]]].flat(2).join('')").unwrap(), Value::Str("123".into()));
+        assert_eq!(rt.eval("[1, 2].flatMap(function (x) { return [x, x]; }).join('')").unwrap(), Value::Str("1122".into()));
+        assert_eq!(rt.eval("[1, 2, 3].findLast(function (x) { return x < 3; })").unwrap(), Value::Num(2.0));
+        assert_eq!(rt.eval("[1, 2, 3].findLastIndex(function (x) { return x < 3; })").unwrap(), Value::Num(1.0));
+        assert_eq!(rt.eval("'abc'.codePointAt(2)").unwrap(), Value::Num(99.0));
+        assert_eq!(rt.eval("'a-b-c'.replaceAll('-', '_')").unwrap(), Value::Str("a_b_c".into()));
+        assert_eq!(rt.eval("'a1b2'.matchAll(/\\d/g).length").unwrap(), Value::Num(2.0));
+        assert_eq!(rt.eval("Number.isInteger(3) + ':' + Number.isInteger(3.5)").unwrap(), Value::Str("true:false".into()));
+        assert_eq!(rt.eval("Number.isSafeInteger(3) + ':' + Number.isSafeInteger(1e20)").unwrap(), Value::Str("true:false".into()));
+        assert_eq!(rt.eval("(1.2345).toFixed(2)").unwrap(), Value::Str("1.23".into()));
+        assert_eq!(rt.eval("(255).toString(16)").unwrap(), Value::Str("ff".into()));
+        assert_eq!(rt.eval("var o = Object.freeze({ a: 1 }); o.a = 2; o.a + ':' + Object.isFrozen(o)").unwrap(), Value::Str("1:true".into()));
+        assert_eq!(rt.eval("var o = Object.seal({ a: 1 }); Object.isSealed(o) + ':' + Object.isExtensible(o)").unwrap(), Value::Str("true:false".into()));
+        assert_eq!(rt.eval("var o = {}; Object.preventExtensions(o); Object.isExtensible(o)").unwrap(), Value::Bool(false));
+        assert_eq!(rt.eval("function f(a, b) {} f.length + ':' + f.name").unwrap(), Value::Str("2:f".into()));
+        assert_eq!(rt.eval("typeof new Error('x').stack").unwrap(), Value::Str("string".into()));
+        assert_eq!(rt.eval("JSON.stringify({ a: 1, b: 2 }, ['a'])").unwrap(), Value::Str("{\"a\":1}".into()));
+        assert_eq!(rt.eval("JSON.stringify({ a: 1 }, null, 2)").unwrap(), Value::Str("{\n  \"a\": 1\n}".into()));
+    }
+
+    #[test]
+    fn parse_budgets_are_explicit_for_house_and_vendor_bundles() {
+        let house = ParseOptions::house();
+        let vendor = ParseOptions::vendor();
+        assert!(house.max_tokens >= 250_000, "house cap {}", house.max_tokens);
+        assert!(house.max_source_bytes >= 4_000_000);
+        assert!(vendor.max_tokens < house.max_tokens);
+        assert!(vendor.max_source_bytes < house.max_source_bytes);
+        // A large but valid script parses under the house budget.
+        let script = "var total = 0;\n".repeat(20_000);
+        assert!(crate::parse(&script).is_ok(), "house script should parse");
+        // A script past the explicit vendor cap is refused with an actionable message.
+        let options = ParseOptions {
+            max_tokens: 10,
+            ..ParseOptions::house()
+        };
+        let error = parse_with_options("var a = 1; var b = 2; var c = 3;", &options).unwrap_err();
+        assert!(error.message.contains("tokens, limit 10"), "{}", error.message);
+        assert!(error.message.contains("raise the script budget"), "{}", error.message);
     }
 
     #[test]

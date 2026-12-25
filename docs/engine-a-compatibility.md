@@ -2646,3 +2646,48 @@ and `src/layout_api.rs` reports `clip`. Tests: the crate's `parses_overflow`,
   `proxy_transport_sends_absolute_form_requests`,
   `frames_round_trip_and_settings_update_limits` and
   `t/2165-jawn-web-a5-remaining-2.t`.
+### A4 next five slices 9 landed 2026-12-24
+
+- **A4.6 jawnjs numeric literals landed 2026-12-24:** `src/lexer.rs` lexes
+  `0x`/`0X` hex, `0b`/`0B` binary and `0o`/`0O` octal literals through
+  `from_str_radix`, accepts `_` digit separators in decimal/exponent literals,
+  and rejects malformed digits or a misplaced separator with a clear lex error
+  instead of reading `0x10` as `0` plus an identifier (job 00000069). Tests:
+  `numeric_literals_parse_all_radices_and_separators` and
+  `t/2165-jawn-web-a4-five-slices-9.t`.
+- **A4.6 jawnjs operator and expression syntax landed 2026-12-24:**
+  `src/ast.rs`/`src/parser.rs`/`src/runtime.rs` add `**`/`**=` (right-associative
+  exponentiation), the compound bitwise and shift assignments (`&= |= ^= <<=
+  >>= >>>=`, with `>>>=` a new four-character lexeme), optional chaining
+  (`?.` `?.[` `?.(`), computed object property names (`{ [k]: v }`), and rest
+  plus defaults in destructuring (`[...a]`, `{ a, ...b }`, `{ a = 1 }`) (job
+  00000070). Tests: `operator_and_expression_syntax_gaps_are_closed` and
+  `t/2165-jawn-web-a4-five-slices-9.t`. Unsupported forms still fail with a
+  clear error.
+- **A4.6 jawnjs Math.random and Math breadth landed 2026-12-24:**
+  `src/runtime.rs` adds `Math.random()` over an xorshift64* runtime state
+  (seeded per runtime, deterministic for tests) plus `exp`, `log2`, `log10`,
+  `asin`, `acos`, `atan`, `atan2`, `cbrt`, `hypot`, `imul`, `clz32`, `fround`
+  and the standard constants (`E`, `LN2`, `LN10`, `LOG2E`, `LOG10E`, `SQRT2`,
+  `SQRT1_2`) (job 00000072). Tests: `math_random_and_math_breadth_work` and
+  `t/2165-jawn-web-a4-five-slices-9.t`.
+- **A4.6 jawnjs built-in methods and instanceof breadth landed 2026-12-24:**
+  `src/runtime.rs` links arrays to a shared `Array.prototype` so
+  `[] instanceof Array` is true; adds `Array.prototype.lastIndexOf`/`flat`/
+  `flatMap`/`findLast`/`findLastIndex`/`values`, `String.prototype.codePointAt`/
+  `replaceAll`/`matchAll`, `Number.isInteger`/`isSafeInteger`/`toFixed`/
+  `toString(radix)`, real `Object.freeze`/`isFrozen`/`seal`/`isSealed`/
+  `preventExtensions`/`isExtensible` flags, `Function.length`/`name`, an
+  `Error.stack` string, and `JSON.stringify` replacer keys and `space`
+  indentation (job 00000073). Tests:
+  `builtin_methods_and_instanceof_breadth_work` and
+  `t/2165-jawn-web-a4-five-slices-9.t`.
+- **A4.6 jawnjs parse budgets landed 2026-12-24:** `src/parser.rs` makes the
+  source/token budget explicit per script: `ParseOptions::house()` raises the
+  cap to 250,000 tokens and 4 MB so existing house bundles (`jquery-ui.js`
+  102,856 tokens, `music.js` 151,761) parse, `ParseOptions::vendor()` stays
+  tighter (150,000 tokens, 2 MB) for vendored bundles, and both budget errors
+  name the limit and say to raise the script budget or split the bundle (job
+  00000075). Tests:
+  `parse_budgets_are_explicit_for_house_and_vendor_bundles` and
+  `t/2165-jawn-web-a4-five-slices-9.t`.

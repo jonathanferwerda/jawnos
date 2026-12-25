@@ -550,22 +550,103 @@ impl<'a> Lexer<'a> {
     }
 
     fn read_number(&mut self, first: u8) -> Result<f64, JsError> {
+        // Radix literals: 0x/0X hex, 0b/0B binary, 0o/0O octal, with `_` digit
+        // separators (job 00000069). A malformed literal is a clear lex error
+        // instead of a silent `0` followed by an identifier.
+        if first == b'0' {
+            if let Some(tag) = self.peek(1) {
+                let radix = match tag {
+                    b'x' | b'X' => Some(16u32),
+                    b'b' | b'B' => Some(2),
+                    b'o' | b'O' => Some(8),
+                    _ => None,
+                };
+                if let Some(radix) = radix {
+                    let prefix = tag as char;
+                    self.bump(); // `0`
+                    self.bump(); // tag
+                    let mut digits = String::new();
+                    let mut last_was_sep = false;
+                    while let Some(ch) = self.peek(0) {
+                        if ch == b'_' {
+                            if digits.is_empty() || last_was_sep {
+                                return Err(JsError::new(format!(
+                                    "lex error on line {}: invalid numeric separator in 0{prefix} literal",
+                                    self.line
+                                )));
+                            }
+                            last_was_sep = true;
+                            self.bump();
+                            continue;
+                        }
+                        if (ch as char).is_digit(radix) {
+                            digits.push(ch as char);
+                            last_was_sep = false;
+                            self.bump();
+                        } else {
+                            break;
+                        }
+                    }
+                    if digits.is_empty() || last_was_sep {
+                        return Err(JsError::new(format!(
+                            "lex error on line {}: malformed 0{prefix} literal",
+                            self.line
+                        )));
+                    }
+                    if let Some(ch) = self.peek(0) {
+                        if ch.is_ascii_alphanumeric() || ch == b'_' {
+                            return Err(JsError::new(format!(
+                                "lex error on line {}: invalid digit `{}` in 0{prefix} literal",
+                                self.line,
+                                ch as char
+                            )));
+                        }
+                    }
+                    let value = u64::from_str_radix(&digits, radix).map_err(|_| {
+                        JsError::new(format!(
+                            "lex error on line {}: malformed 0{prefix} literal 0{prefix}{digits}",
+                            self.line
+                        ))
+                    })?;
+                    return Ok(value as f64);
+                }
+            }
+        }
         let mut text = String::new();
         text.push(first as char);
         self.bump(); // consume the peeked first byte
         let mut saw_dot = first == b'.';
         let mut saw_exp = false;
+        let mut last_was_sep = false;
+        let mut prev_digit = first.is_ascii_digit();
         while let Some(ch) = self.peek(0) {
             match ch {
                 b'0'..=b'9' => {
                     text.push(self.bump().unwrap() as char);
+                    last_was_sep = false;
+                    prev_digit = true;
+                }
+                b'_' => {
+                    if !prev_digit || last_was_sep {
+                        return Err(JsError::new(format!(
+                            "lex error on line {}: invalid numeric separator in `{text}_`",
+                            self.line
+                        )));
+                    }
+                    last_was_sep = true;
+                    prev_digit = false;
+                    self.bump();
                 }
                 b'.' if !saw_dot && !saw_exp => {
                     saw_dot = true;
+                    prev_digit = false;
+                    last_was_sep = false;
                     text.push(self.bump().unwrap() as char);
                 }
-                b'e' | b'E' if !saw_exp => {
+                b'e' | b'E' if !saw_exp && prev_digit => {
                     saw_exp = true;
+                    prev_digit = false;
+                    last_was_sep = false;
                     text.push(self.bump().unwrap() as char);
                     if matches!(self.peek(0), Some(b'+') | Some(b'-')) {
                         text.push(self.bump().unwrap() as char);
@@ -573,6 +654,12 @@ impl<'a> Lexer<'a> {
                 }
                 _ => break,
             }
+        }
+        if last_was_sep {
+            return Err(JsError::new(format!(
+                "lex error on line {}: numeric literal ends with `_`",
+                self.line
+            )));
         }
         text.parse::<f64>()
             .map_err(|_| JsError::new(format!("lex error on line {}: bad number {text}", self.line)))
@@ -608,23 +695,25 @@ impl<'a> Lexer<'a> {
     fn read_punct(&mut self) -> String {
         let three = [b'=', b'=', b'='];
         let _ = three;
-        let rest: String = (0..3)
+        let rest: String = (0..4)
             .filter_map(|i| self.src.get(self.pos + i).copied().map(|c| c as char))
             .collect();
-        for len in [3usize, 2, 1] {
+        for len in [4usize, 3, 2, 1] {
             let candidate: String = rest.chars().take(len).collect();
+            let known4 = candidate == ">>>=";
             let known3 = matches!(candidate.as_str(), "===" | "!==" | "..." | "**=" | "<<=" | ">>=" | ">>>");
             let known2 = matches!(
                 candidate.as_str(),
                 "==" | "!=" | "<=" | ">=" | "&&" | "||" | "??" | "++" | "--"
                     | "+=" | "-=" | "*=" | "/=" | "%=" | "=>" | "**" | "<<" | ">>" | "&=" | "|=" | "^="
-            );
+            ) || (candidate == "?." && !matches!(self.src.get(self.pos + 2), Some(c) if c.is_ascii_digit()));
             let known1 = matches!(
                 candidate.as_str(),
                 "+" | "-" | "*" | "/" | "%" | "=" | "<" | ">" | "!" | "?" | ":" | "." | ","
                     | ";" | "(" | ")" | "{" | "}" | "[" | "]" | "&" | "|" | "^" | "~"
             );
             let ok = match len {
+                4 => known4,
                 3 => known3,
                 2 => known2,
                 _ => known1,

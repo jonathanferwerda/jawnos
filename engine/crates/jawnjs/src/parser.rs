@@ -18,9 +18,28 @@ pub struct ParseOptions {
 
 impl Default for ParseOptions {
     fn default() -> ParseOptions {
+        ParseOptions::house()
+    }
+}
+
+impl ParseOptions {
+    /// House script budget: larger than the old cap so existing house
+    /// bundles (jquery-ui.js 102,856 tokens, music.js 151,761) parse while
+    /// still bounding hostile input (job 00000075).
+    pub fn house() -> ParseOptions {
         ParseOptions {
-            max_source_bytes: 1_000_000,
-            max_tokens: 100_000,
+            max_source_bytes: 4_000_000,
+            max_tokens: 250_000,
+            max_depth: 128,
+        }
+    }
+
+    /// Vendor bundle budget: bounded explicitly and more tightly than the
+    /// house default; callers opt in by name when parsing vendored scripts.
+    pub fn vendor() -> ParseOptions {
+        ParseOptions {
+            max_source_bytes: 2_000_000,
+            max_tokens: 150_000,
             max_depth: 128,
         }
     }
@@ -377,10 +396,20 @@ impl Parser {
     }
 
     fn parse_pattern(&mut self) -> Result<Pattern, JsError> {
+        if self.eat_punct("...") {
+            // Rest in destructuring: `[...rest]` / `{ a, ...rest }`.
+            let inner = self.parse_pattern()?;
+            return Ok(Pattern::Rest(Box::new(inner)));
+        }
         if self.eat_punct("[") {
             let mut items = Vec::new();
             while !self.at_punct("]") {
-                items.push(self.parse_pattern()?);
+                let mut item = self.parse_pattern()?;
+                if self.eat_punct("=") {
+                    let default = self.parse_assignment()?;
+                    item = Pattern::Default(Box::new(item), Box::new(default));
+                }
+                items.push(item);
                 if !self.eat_punct(",") {
                     break;
                 }
@@ -390,12 +419,31 @@ impl Parser {
         } else if self.eat_punct("{") {
             let mut entries = Vec::new();
             while !self.at_punct("}") {
+                if self.eat_punct("...") {
+                    let rest = self.parse_pattern()?;
+                    let key = match &rest {
+                        Pattern::Ident(name) => name.clone(),
+                        _ => {
+                            return self
+                                .err("rest element of an object pattern must be an identifier")
+                        }
+                    };
+                    entries.push((key, Pattern::Rest(Box::new(rest))));
+                    if !self.eat_punct(",") {
+                        break;
+                    }
+                    continue;
+                }
                 let key = self.property_name()?;
-                let pattern = if self.eat_punct(":") {
+                let mut pattern = if self.eat_punct(":") {
                     self.parse_pattern()?
                 } else {
                     Pattern::Ident(key.clone())
                 };
+                if self.eat_punct("=") {
+                    let default = self.parse_assignment()?;
+                    pattern = Pattern::Default(Box::new(pattern), Box::new(default));
+                }
                 entries.push((key, pattern));
                 if !self.eat_punct(",") {
                     break;
@@ -661,11 +709,25 @@ impl Parser {
             Some(AssignOp::Div)
         } else if self.at_punct("%=") {
             Some(AssignOp::Rem)
+        } else if self.at_punct("**=") {
+            Some(AssignOp::Exp)
+        } else if self.at_punct("&=") {
+            Some(AssignOp::BitAnd)
+        } else if self.at_punct("|=") {
+            Some(AssignOp::BitOr)
+        } else if self.at_punct("^=") {
+            Some(AssignOp::BitXor)
+        } else if self.at_punct("<<=") {
+            Some(AssignOp::Shl)
+        } else if self.at_punct(">>=") {
+            Some(AssignOp::Shr)
+        } else if self.at_punct(">>>=") {
+            Some(AssignOp::UShr)
         } else {
             None
         };
         if let Some(op) = op {
-            if !matches!(left, Expr::Ident(_) | Expr::Member { .. }) {
+            if !matches!(left, Expr::Ident(_) | Expr::Member { .. } | Expr::OptionalMember { .. }) {
                 return self.err("invalid assignment target");
             }
             self.bump();
@@ -889,6 +951,30 @@ impl Parser {
                 right: Box::new(right),
             };
         }
+        // `**` is right-associative and binds tighter than `*`/`/`/`%`.
+        if self.at_punct("**") {
+            self.bump();
+            let right = self.parse_exponent()?;
+            left = Expr::Binary {
+                op: BinOp::Exp,
+                left: Box::new(left),
+                right: Box::new(right),
+            };
+        }
+        Ok(left)
+    }
+
+    fn parse_exponent(&mut self) -> Result<Expr, JsError> {
+        let left = self.parse_unary()?;
+        if self.at_punct("**") {
+            self.bump();
+            let right = self.parse_exponent()?;
+            return Ok(Expr::Binary {
+                op: BinOp::Exp,
+                left: Box::new(left),
+                right: Box::new(right),
+            });
+        }
         Ok(left)
     }
 
@@ -994,7 +1080,30 @@ impl Parser {
 
     fn parse_postfix_tail(&mut self, mut expr: Expr) -> Result<Expr, JsError> {
         loop {
-            if self.at_punct(".") {
+            if self.at_punct("?.") {
+                self.bump();
+                if self.at_punct("[") {
+                    self.bump();
+                    let index = self.parse_expression()?;
+                    self.expect_punct("]")?;
+                    expr = Expr::OptionalMember {
+                        object: Box::new(expr),
+                        prop: MemberProp::Computed(Box::new(index)),
+                    };
+                } else if self.at_punct("(") {
+                    let args = self.parse_args()?;
+                    expr = Expr::OptionalCall {
+                        callee: Box::new(expr),
+                        args,
+                    };
+                } else {
+                    let name = self.property_name()?;
+                    expr = Expr::OptionalMember {
+                        object: Box::new(expr),
+                        prop: MemberProp::Named(name),
+                    };
+                }
+            } else if self.at_punct(".") {
                 self.bump();
                 let name = self.property_name()?;
                 expr = Expr::Member {
@@ -1027,7 +1136,10 @@ impl Parser {
                 UpdateOp::Decrement
             };
             self.bump();
-            if !matches!(expr, Expr::Ident(_) | Expr::Member { .. }) {
+            if !matches!(
+                expr,
+                Expr::Ident(_) | Expr::Member { .. } | Expr::OptionalMember { .. }
+            ) {
                 return self.err("invalid update target");
             }
             return Ok(Expr::Update {
@@ -1238,6 +1350,19 @@ impl Parser {
                 }
                 continue;
             }
+            // Computed property name: `{ [expr]: value }` (job 00000070).
+            if self.at_punct("[") {
+                self.bump();
+                let key_expr = self.parse_assignment()?;
+                self.expect_punct("]")?;
+                self.expect_punct(":")?;
+                let value = self.parse_assignment()?;
+                entries.push(ObjectEntry::ComputedProperty(key_expr, value));
+                if !self.eat_punct(",") {
+                    break;
+                }
+                continue;
+            }
             // `get name() {}` / `set name(v) {}`: the accessor keyword is only
             // an accessor when a property name and `(` follow (so `{ get: 1 }`
             // and a method named `get` still parse as ordinary members).
@@ -1319,7 +1444,7 @@ pub fn parse(source: &str) -> Result<Program, JsError> {
 pub fn parse_with_options(source: &str, options: &ParseOptions) -> Result<Program, JsError> {
     if source.len() > options.max_source_bytes {
         return Err(JsError::new(format!(
-            "parse error: source is {} bytes, limit {}",
+            "parse error: source is {} bytes, limit {} bytes (raise the script budget or split the bundle)",
             source.len(),
             options.max_source_bytes
         )));
@@ -1327,7 +1452,7 @@ pub fn parse_with_options(source: &str, options: &ParseOptions) -> Result<Progra
     let tokens = tokenize(source)?;
     if tokens.len() > options.max_tokens {
         return Err(JsError::new(format!(
-            "parse error: {} tokens, limit {}",
+            "parse error: {} tokens, limit {} tokens (raise the script budget or split the bundle)",
             tokens.len(),
             options.max_tokens
         )));

@@ -28,6 +28,8 @@ pub enum TemplatePart {
 #[derive(Debug, Clone, PartialEq)]
 pub enum ObjectEntry {
     Property(String, Expr),
+    /// A computed property name: `{ [expr]: value }` (job 00000070).
+    ComputedProperty(Expr, Expr),
     Getter(String, Expr),
     Setter(String, Expr),
     Spread(Expr),
@@ -48,6 +50,8 @@ pub enum BinOp {
     Mul,
     Div,
     Rem,
+    /// `**` exponentiation (job 00000070).
+    Exp,
     Eq,
     StrictEq,
     Ne,
@@ -95,6 +99,14 @@ pub enum AssignOp {
     Mul,
     Div,
     Rem,
+    /// `**=` exponentiation assignment (job 00000070).
+    Exp,
+    BitAnd,
+    BitOr,
+    BitXor,
+    Shl,
+    Shr,
+    UShr,
 }
 
 /// `++`/`--` update operators.
@@ -102,6 +114,10 @@ pub enum AssignOp {
 #[derive(Debug, Clone, PartialEq)]
 pub enum Pattern {
     Ident(String),
+    /// A rest element in a pattern: `[...rest]`, `{ a, ...rest }`.
+    Rest(Box<Pattern>),
+    /// An element with a default: `[a = 1]`, `{ a = 1 }`.
+    Default(Box<Pattern>, Box<Expr>),
     Array(Vec<Pattern>),
     Object(Vec<(String, Pattern)>),
 }
@@ -158,6 +174,16 @@ pub enum Expr {
     Member {
         object: Box<Expr>,
         prop: MemberProp,
+    },
+    /// Optional member access: `obj?.foo` / `obj?.[key]` (job 00000070).
+    OptionalMember {
+        object: Box<Expr>,
+        prop: MemberProp,
+    },
+    /// Optional call: `fn?.(args)` (job 00000070).
+    OptionalCall {
+        callee: Box<Expr>,
+        args: Vec<Expr>,
     },
     Unary {
         op: UnaryOp,
