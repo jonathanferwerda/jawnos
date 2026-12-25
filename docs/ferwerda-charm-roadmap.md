@@ -1,6 +1,6 @@
 # Ferwerda Charm roadmap
 
-Status: seed, 2026-12-24 · updated 2026-12-25 (Slices 1-5 landed)
+Status: seed, 2026-12-24 · updated 2026-12-25 (Slices 1-6 landed)
 Source: docs/ferwerda-charm-roadmap.md
 Claim: 00000020 / `ferwerda-charm`
 
@@ -218,14 +218,14 @@ and the notify payload carries the baseline fields. Tests:
 Goal: after calibration, promote stable charm rules from warn-only to blocking for new or
 changed violations, with old baseline findings accepted and burned down.
 
-- [ ] Add or extend the landing comparator used by `scripts/land_enqueue.pl`,
+- [x] Add or extend the landing comparator used by `scripts/land_enqueue.pl`,
       `scripts/land_coordinator.pl` and `scripts/agent_land.pl`; keep the fast source gate
       separate from browser/UI oracle runs unless existing wiring says otherwise.
-- [ ] Refusals must name file/route, line/rule, evidence and the review/acceptance path.
-- [ ] Update `docs/AGENTS-concurrency.md`, `qa/ui/NOTES.md`, help topics and tests in the
+- [x] Refusals must name file/route, line/rule, evidence and the review/acceptance path.
+- [x] Update `docs/AGENTS-concurrency.md`, `qa/ui/NOTES.md`, help topics and tests in the
       same change. Coordinate with claim 00000018 / agent-teams job 00000031 before editing
       shared landing, claim-message or concurrency docs.
-- [ ] Run the scoped gate and the landing/release tier required by the repo.
+- [x] Run the scoped gate and the landing/release tier required by the repo.
 
 Exit:
 
@@ -238,3 +238,19 @@ Exit:
 Likely files: `scripts/taste_gate.pl` or a dedicated charm gate,
 `scripts/land_enqueue.pl`, `scripts/land_coordinator.pl`, `scripts/agent_land.pl`,
 `docs/AGENTS-concurrency.md`, `qa/ui/NOTES.md`, `t/2157-jawn-oracle-taste.t`.
+
+As built 2026-12-25: `scripts/charm_gate.pl` is the dedicated landing comparator,
+wired into `land_enqueue.pl` preflight, `land_coordinator.pl` integration and
+`agent_land.pl` before its suite (after the taste gate). It is a fast source
+check only and never starts a browser or UI oracle probe. Promoted blocking rules
+are the stable error-copy rules `no-flat-error-copy` and
+`no-corporate-error-copy`; they judge new/changed lines only, compare against
+`qa/ui/charm_baseline.json` through `subs::charm_baseline_compare`, and refuse
+only `new` (uncovered, excess or expired) findings. A refusal names file/route,
+line/rule, evidence and the acceptance path (`scripts/charm_baseline.pl`
+add/update, reviewed in the charm dialog); accepted entries pass with their
+reason, owner and expiry. `--findings FILE` judges an existing Oracle report
+with the same baseline without launching a probe. Humor, sarcasm and the rest of
+the Slice 4 voice corpus stay advisory in `scripts/voice_charm_eval.pl`. Docs,
+the IDE Claims help topic and tests describe the warn -> baseline -> block
+lifecycle. Tests: `t/2175-charm-gate.t`, `t/2157-jawn-oracle-taste.t`.

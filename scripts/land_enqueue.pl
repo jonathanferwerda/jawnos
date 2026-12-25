@@ -175,6 +175,20 @@ sub preflight {
 		}
 	}
 
+	# The charm gate: promoted source charm rules block new or changed flat and
+	# corporate error copy; accepted legacy findings stay in the expiring
+	# qa/ui/charm_baseline.json. Fast source check only: no browser/UI probe.
+	my $charm_gate = "$root/scripts/charm_gate.pl";
+	if (-f $charm_gate) {
+		my ($gbrc, $gbase) = LandQueue::run_cmd('git', '-C', $root, 'merge-base',
+			"origin/$opt{'trunk'}", $sha);
+		if ($gbrc == 0 && defined $gbase && length $gbase) {
+			my ($grc, $gout) = LandQueue::run_cmd($^X, $charm_gate,
+				'--root', $root, '--range', "$gbase..$sha", '--rev', $sha);
+			finish(1, 'charm', "the charm gate refused the branch:\n$gout") if $grc != 0;
+		}
+	}
+
 	# --write-tree needs git >= 2.38. On an older box, or any error past a plain
 	# conflict (exit 1), say so and let the coordinator be the judge: a preflight
 	# must never block a landing it cannot evaluate.

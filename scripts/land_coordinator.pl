@@ -801,6 +801,18 @@ sub integrate_ticket {
 		}
 	}
 
+	# The charm gate: promoted source charm rules block new or changed flat and
+	# corporate error copy; accepted legacy findings stay explicit and expiring.
+	my $charm_gate = "$root/scripts/charm_gate.pl";
+	if (-f $charm_gate) {
+		my ($grc, $gout) = LandQueue::run_in($root, $^X, $charm_gate,
+			'--root', $root, '--range', "$base..$sha", '--rev', $sha);
+		if ($grc != 0) {
+			my $why = (defined $gout && length $gout) ? $gout : "charm_gate exited $grc";
+			return (0, 'charm', "the charm gate refused the branch:\n$why");
+		}
+	}
+
 	my ($mrc, $merges) = git_in($root, 'rev-list', '--merges', '--count', "$base..$sha");
 	return (0, 'rebase', 'the branch contains merge commits; rebase it linear before enqueueing')
 		if $mrc == 0 && ($merges // 0) > 0;

@@ -206,3 +206,22 @@ a bare finding array or an object with `findings`, `routes`, `pages` or
 expiry and sends them with the feedback note, so the owning agent, job or claim
 receives `Baseline: ...` and `Baseline reason: ...` in
 `charm_feedback_message_text`.
+
+## Promotion and landing gate (Slice 6)
+
+`scripts/charm_gate.pl` is the landing comparator the three landing paths run
+over the branch's commit range (`land_enqueue.pl` preflight, `land_coordinator.pl`
+integration, `agent_land.pl` before its suite). It is a fast source check only
+and never starts a browser or UI oracle probe. The promoted blocking source
+rules are the stable error-copy rules `no-flat-error-copy` and
+`no-corporate-error-copy`; they block only new or changed violations and a
+refusal names file/route, line/rule, evidence and the acceptance path
+(`scripts/charm_baseline.pl add/update` into `qa/ui/charm_baseline.json`).
+Accepted baseline entries pass with their reason, owner and expiry; an expired
+entry never accepts a finding, and an update keeps `first_seen`. An existing
+Oracle findings report can be judged with the same baseline by
+`scripts/charm_gate.pl --findings FILE` without launching a probe. Humor, sarcasm
+and the rest of the Slice 4 voice corpus stay advisory in
+`scripts/voice_charm_eval.pl`, never a blocking regex. The lifecycle is warn ->
+review feedback dialog -> reviewed expiring baseline -> promoted source gate at
+landing.

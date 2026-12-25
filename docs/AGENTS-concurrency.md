@@ -488,6 +488,19 @@ changed app-suggestion or autocomplete source must use `subs::apps_suggestible()
 `app_private_now`) so a private app never surfaces, or carry a one-line reason in
 `scripts/taste_gate_accepted.json`. A refusal names the file, line and rule
 (`no-private-in-suggestions`).
+They also run `scripts/charm_gate.pl` over that range. Its promoted fast source
+rules (`no-flat-error-copy`, `no-corporate-error-copy`) block new or changed flat
+or corporate error copy; a refusal names the file or route, line and rule,
+evidence and the acceptance path (`scripts/charm_baseline.pl add/update` into
+`qa/ui/charm_baseline.json`). Accepted legacy findings pass with their explicit
+reason, owner and expiry, an expired entry never accepts a finding, and an update
+keeps `first_seen`. The charm gate is a fast source check only and never starts a
+browser/UI oracle probe; an existing Oracle findings report can be judged with
+the same baseline by `scripts/charm_gate.pl --findings FILE`. Humor, sarcasm and
+the rest of the Slice 4 voice corpus stay advisory in
+`scripts/voice_charm_eval.pl`, never a blocking regex. The lifecycle is warn ->
+oracle report and charm review dialog -> reviewed expiring baseline -> promoted
+source gate on landing.
 `agent_land.pl` runs the same gate before its suite. With `--authority <host>` the
 ticket is written
 by the authority's copy over ssh instead, so a worker box never owns a second queue. The coordinator

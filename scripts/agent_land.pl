@@ -438,6 +438,12 @@ if (-f $taste_gate) {
 		'--range', "origin/$opt{'trunk'}..HEAD", '--rev', 'HEAD');
 	refuse("the taste gate refused the branch:\n$gout", 'taste') if $grc != 0;
 }
+my $charm_gate = -f "$primary/scripts/charm_gate.pl" ? "$primary/scripts/charm_gate.pl" : "$root/scripts/charm_gate.pl";
+if (-f $charm_gate) {
+	my ($grc, $gout) = capture($^X, $charm_gate, '--root', $root,
+		'--range', "origin/$opt{'trunk'}..HEAD", '--rev', 'HEAD');
+	refuse("the charm gate refused the branch:\n$gout", 'charm') if $grc != 0;
+}
 # Asset-only landings do not restart the tree: JS/CSS/.ep are read per request,
 # so the lander fast-forwards the primary and touches the marker the running
 # workers stat. The bundle and template loader pick the files up without a

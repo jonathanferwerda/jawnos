@@ -152,6 +152,8 @@ for my $name (qw(land_enqueue.pl land_coordinator.pl agent_land.pl)) {
 	my $src = read_file("$root/scripts/$name");
 	like($src, qr/taste_gate\.pl/, "$name runs the taste gate");
 	like($src, qr/the taste gate refused the branch/, "$name names the refusal");
+	like($src, qr/charm_gate\.pl/, "$name runs the charm gate");
+	like($src, qr/the charm gate refused the branch/, "$name names the charm-gate refusal");
 }
 
 done_testing();
