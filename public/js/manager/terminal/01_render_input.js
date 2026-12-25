@@ -342,8 +342,11 @@ function terminalApplyShellStatus(info) {
 	}
 	$(root).find('.terminal_local_connect').removeClass('current');
 	$(root).find('.terminal_remote_row').removeClass('current');
-	if (state === 'local' || info['local']) {
-		$(root).find('.terminal_local_connect').addClass('current');
+	if (info['kind'] === 'js') {
+		$(root).find('.terminal_js_connect').addClass('current');
+	}
+	else if (state === 'local' || info['local']) {
+		$(root).find('.terminal_local_connect:not(.terminal_js_connect)').addClass('current');
 	}
 	else if (info['host']) {
 		$(root).find('.terminal_remote_row[data-host="' + info['host'] + '"]').addClass('current');
@@ -351,17 +354,18 @@ function terminalApplyShellStatus(info) {
 	terminalVars.lastKnownState = state;
 }
 
-function terminalShellConnect(host, user, port) {
+function terminalShellConnect(host, user, port, kind) {
 	host = host || '';
 	user = user || '';
 	port = port || '';
-	var label = host ? ((user ? user + '@' : '') + host) : '';
+	kind = kind || '';
+	var label = host ? ((user ? user + '@' : '') + host) : (kind === 'js' ? terminalWord('JawnJS console') : '');
 	terminalReset(true);
 	terminalRender();
-	terminalApplyShellStatus({ state: host ? 'connecting' : 'local', label: label, local: !host });
+	terminalApplyShellStatus({ state: host ? 'connecting' : 'local', label: label, local: !host, kind: kind });
 	terminalSend(host
 		? { type: 'terminal_connect', host: host, user: user, port: port }
-		: { type: 'terminal_local' });
+		: (kind ? { type: 'terminal_local', kind: kind } : { type: 'terminal_local' }));
 	terminalSetView('interactive_terminal', true);
 	terminalFocusKeyboard();
 }

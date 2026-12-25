@@ -1,6 +1,6 @@
 <div id="terminal_<%= $terminal_id %>" class="terminal_app" data-terminal-id="<%= $terminal_id %>"
 	data-user="<%= $whoami %>" data-host="<%= $hostname %>"
-	data-session-host="<%= $session_host %>" data-session-user="<%= $session_user %>" data-session-port="<%= $session_port %>"
+	data-session-host="<%= $session_host %>" data-session-user="<%= $session_user %>" data-session-port="<%= $session_port %>" data-session-kind="<%= $session_kind || '' %>"
 	data-shell-label="<%= $active_shell->{'label'} %>" style="--terminal_font:<%= $font_size || 15 %>px;">
 
 	<div class="terminal_views">
@@ -101,11 +101,17 @@
 		<div class="terminal_config_body">
 			<div class="terminal_config_section">
 				<div class="terminal_config_title"><%= &subs::ui('This machine') %></div>
-				<button type="button" class="terminal_local_connect terminal_shell_connect <%= $active_shell->{'local'} ? 'current' : '' %>"
+				<button type="button" class="terminal_local_connect terminal_shell_connect <%= $active_shell->{'local'} && ($active_shell->{'kind'} || '') ne 'js' ? 'current' : '' %>"
 					data-host="" data-user="" data-port=""
 					hint="<%= &subs::ui('Run the shell on this machine') %>">
-					<span class="terminal_dot <%= $active_shell->{'local'} ? 'local' : '' %>"></span>
+					<span class="terminal_dot <%= $active_shell->{'local'} && ($active_shell->{'kind'} || '') ne 'js' ? 'local' : '' %>"></span>
 					<span><%= $me->{'label'} %></span>
+				</button>
+				<button type="button" class="terminal_local_connect terminal_js_connect terminal_shell_connect <%= ($active_shell->{'kind'} || '') eq 'js' ? 'current' : '' %>"
+					data-host="" data-user="" data-port="" data-kind="js"
+					hint="<%= &subs::ui('Run the JawnJS console on this machine') %>">
+					<span class="terminal_dot <%= ($active_shell->{'kind'} || '') eq 'js' ? 'local' : '' %>"></span>
+					<span><%= &subs::ui('JawnJS console') %></span>
 				</button>
 			</div>
 
@@ -144,7 +150,7 @@
 				<div class="terminal_config_title"><%= &subs::ui('Open sessions') %></div>
 				<% foreach my $s ( @{$session_rows} ) { %>
 					<div class="terminal_session_row" data-id="<%= $s->{'id'} %>" data-host="<%= $s->{'host'} %>"
-						data-user="<%= $s->{'user'} %>" data-port="<%= $s->{'port'} %>" data-label="<%= $s->{'label'} %>">
+						data-user="<%= $s->{'user'} %>" data-port="<%= $s->{'port'} %>" data-label="<%= $s->{'label'} %>" data-kind="<%= $s->{'kind'} || '' %>">
 						<span class="terminal_session_label"><%= $s->{'label'} %></span>
 						<span class="terminal_session_state"><%= &subs::ui($s->{'state'} eq 'local' ? 'local' : ($s->{'state'} eq 'connecting' ? 'connecting' : 'open')) %></span>
 						<button type="button" class="terminal_session_end"

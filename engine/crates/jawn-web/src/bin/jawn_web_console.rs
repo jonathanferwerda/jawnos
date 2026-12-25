@@ -26,6 +26,36 @@ fn usage(code: i32) -> ! {
     std::process::exit(code);
 }
 
+/// Drop terminal key escape sequences a canonical pty leaves in an input line
+/// (arrow and function keys), so a pasted or keyed escape never reaches the
+/// evaluator; `:quit`/`:reset` still match after stripping.
+fn strip_terminal_keys(line: &str) -> String {
+    let mut out = String::with_capacity(line.len());
+    let mut chars = line.chars().peekable();
+    while let Some(ch) = chars.next() {
+        match ch {
+            '\x1b' => match chars.peek().copied() {
+                Some('[') | Some('O') => {
+                    chars.next();
+                    for next in chars.by_ref() {
+                        if ('@'..='~').contains(&next) {
+                            break;
+                        }
+                    }
+                }
+                Some(_) => {
+                    chars.next();
+                }
+                None => {}
+            },
+            '\x03' => out.clear(),
+            c if (c as u32) < 0x20 && c != '\t' => {}
+            c => out.push(c),
+        }
+    }
+    out
+}
+
 fn main() {
     let mut url = "https://jawnos.test/console".to_string();
     let mut requested: Option<String> = None;
@@ -75,7 +105,7 @@ fn main() {
         let _ = write!(
             out,
             "{}",
-            if console.is_continuing() { "... " } else { "jawn> " }
+            if console.is_continuing() { "... " } else { "jawnjs> " }
         );
         let _ = out.flush();
         let mut line = String::new();
@@ -84,7 +114,8 @@ fn main() {
             Ok(_) => {}
             Err(_) => break,
         }
-        let line = line.trim_end_matches(&['\r', '\n'][..]);
+        let raw = line.trim_end_matches(&['\r', '\n'][..]);
+        let line = strip_terminal_keys(raw);
         if !console.is_continuing() {
             match line.trim() {
                 ":quit" | ":q" | ":exit" => break,
@@ -95,7 +126,7 @@ fn main() {
                 _ => {}
             }
         }
-        let turn = console.evaluate(runtime.as_mut(), line);
+        let turn = console.evaluate(runtime.as_mut(), &line);
         for entry in &turn.console {
             let _ = writeln!(out, "{}{}", level_prefix(entry.level), entry.text);
         }

@@ -6,7 +6,8 @@ function terminalOpenSession(view) {
 		terminal_id: view.id,
 		host: root.getAttribute('data-session-host') || '',
 		user: root.getAttribute('data-session-user') || '',
-		port: root.getAttribute('data-session-port') || ''
+		port: root.getAttribute('data-session-port') || '',
+		kind: root.getAttribute('data-session-kind') || ''
 	};
 	var tries = 0;
 	(function attempt() {
@@ -363,6 +364,7 @@ $(document).on('click', '.terminal_shell_connect', function () {
 	if (!view) { return; }
 	terminalUse(view);
 	var host = $(this).attr('data-host') || '';
+	var kind = $(this).attr('data-kind') || '';
 	var user = '';
 	var port = '';
 	if (host) {
@@ -371,7 +373,7 @@ $(document).on('click', '.terminal_shell_connect', function () {
 		port = $.trim(row.find('.terminal_remote_port').val() || '');
 	}
 	$(view.root).find('.terminal_configure').hide();
-	terminalShellConnect(host, user, port);
+	terminalShellConnect(host, user, port, kind);
 });
 
 $(document).on('change', '.terminal_remote_user, .terminal_remote_port', function () {
@@ -399,7 +401,8 @@ $(document).on('click', '.terminal_session_open', function () {
 		window_name: terminalWord('Terminal') + ' · ' + row.attr('data-label'),
 		host: row.attr('data-host'),
 		user: row.attr('data-user'),
-		port: row.attr('data-port')
+		port: row.attr('data-port'),
+		kind: row.attr('data-kind') || ''
 	});
 });
 
@@ -476,6 +479,7 @@ function terminalOpener(data) {
 			session_host: data['host'] || '',
 			session_user: data['user'] || '',
 			session_port: data['port'] || '',
+			session_kind: data['kind'] || '',
 			terminal_device: data['device'] || ''
 		},
 		success: function (response) {

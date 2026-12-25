@@ -1,6 +1,7 @@
 #!/usr/bin/perl
 # Build the JawnOS web/UI engine hosts and stage them as perl/web/jawn-web and
-# perl/ui/jawn-ui-host; the wayland coordinator example is staged as
+# perl/ui/jawn-ui-host; the JS console REPL is staged as
+# perl/web/jawn-web-console and the wayland coordinator example as
 # perl/ui/jawn-ui-coordinator.
 #
 # They are optional like the audio and video engines: a machine with no Rust
@@ -34,6 +35,7 @@ use FindBin;
 my $root     = File::Spec->rel2abs("$FindBin::Bin/..");
 my $manifest = "$root/engine/Cargo.toml";
 my $web_out  = "$root/perl/web/jawn-web";
+my $console_out = "$root/perl/web/jawn-web-console";
 my $ui_out   = "$root/perl/ui/jawn-ui-host";
 my $coord_out = "$root/perl/ui/jawn-ui-coordinator";
 my $check    = grep { $_ eq '--check' } @ARGV;
@@ -42,7 +44,7 @@ my $debug    = grep { $_ eq '--debug' } @ARGV;
 
 if ($check) {
 	my $missing = 0;
-	for my $out ( $ui_out, $web_out, $coord_out ) {
+	for my $out ( $ui_out, $web_out, $console_out, $coord_out ) {
 		if ( -x $out ) {
 			print "built: $out\n";
 		}
@@ -87,12 +89,14 @@ sub newest_source_mtime {
 
 if ($if_stale) {
 	my $source = newest_source_mtime();
-	if ( -x $web_out && -x $ui_out && -x $coord_out ) {
+	if ( -x $web_out && -x $ui_out && -x $console_out && -x $coord_out ) {
 		my $web_mtime = ( stat($web_out) )[9] || 0;
 		my $ui_mtime  = ( stat($ui_out) )[9]  || 0;
-		if ( !$source || ( $web_mtime >= $source && $ui_mtime >= $source && ( ( stat($coord_out) )[9] || 0 ) >= $source ) ) {
+		my $console_mtime = ( stat($console_out) )[9] || 0;
+		if ( !$source || ( $web_mtime >= $source && $ui_mtime >= $source && $console_mtime >= $source && ( ( stat($coord_out) )[9] || 0 ) >= $source ) ) {
 			print "fresh: $web_out\n";
 			print "fresh: $ui_out\n";
+			print "fresh: $console_out\n";
 			exit 0;
 		}
 	}
@@ -153,6 +157,15 @@ my @builds = (
 		# jawnjs is the own dependency-free JS runtime the Manager page runs on;
 		# without a backend the host reports `none` and the shell will not open.
 		features => 'wayland,jawnjs',
+	},
+	{
+		package => 'jawn-web',
+		bin     => 'jawn-web-console',
+		out     => $console_out,
+		label   => 'JS console host',
+		# The Terminal runs this REPL in a pty session; it needs only the own
+		# jawnjs runtime, not the Wayland adapter.
+		features => 'jawnjs',
 	},
 );
 

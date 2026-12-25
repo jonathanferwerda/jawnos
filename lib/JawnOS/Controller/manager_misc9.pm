@@ -136,6 +136,8 @@ sub action_27642 {
 	$session_user = '' unless $session_user =~ /^[A-Za-z0-9._\-]{1,64}$/;
 	my $session_port = $c->param('session_port') // '';
 	$session_port = '' unless $session_port =~ /^\d+$/ && $session_port > 0 && $session_port < 65536;
+	my $session_kind = $c->param('session_kind') // '';
+	$session_kind = ($session_kind eq 'js') ? 'js' : '';
 	# Sessions the websocket worker started and has not seen end. Opening one makes
 	# a window that attaches to the pty still running on the server.
 	my $session_map = &subs::cache_get({ app => 'terminal', context => 'sessions' }) || {};
@@ -151,6 +153,7 @@ sub action_27642 {
 				host => $s->{'host'} || '',
 				user => $s->{'user'} || '',
 				port => $s->{'port'} || '',
+				kind => $s->{'kind'} || '',
 				state => $s->{'state'} || 'open',
 				at => $s->{'at'} || 0
 			};
@@ -160,6 +163,8 @@ sub action_27642 {
 	splice @open_sessions, 20;
 	my $local = { user => $whoami, host => $hostname, label => $whoami . '@' . $hostname, local => 1 };
 	my $current = $local;
+	$current = { user => $whoami, host => '', label => &subs::ui('JawnJS console'), kind => 'js', local => 1 }
+		if $session_kind eq 'js';
 	my $contents = $c->render_to_string(
 		template => 'terminal/terminal',
 		window_maker => 'yes',
@@ -178,6 +183,7 @@ sub action_27642 {
 		session_host => $session_host,
 		session_user => $session_user,
 		session_port => $session_port,
+		session_kind => $session_kind,
 		open_sessions => \@open_sessions
 	);
 	if ($c->param('window_maker') eq 'yes') {

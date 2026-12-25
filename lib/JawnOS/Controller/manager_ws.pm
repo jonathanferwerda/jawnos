@@ -598,7 +598,7 @@ sub action_47050 {
 				&terminal_session_start($id, {
 					host => $data->{'host'},
 					user => $data->{'user'},
-					port => $data->{'port'}
+					port => $data->{'port'}, kind => $data->{'kind'}
 				});
 			}
 			else {
@@ -632,7 +632,7 @@ sub action_47050 {
 			});
 		}
 		elsif (($data->{'type'} || '') eq 'terminal_local' && $app eq 'server') {
-			&terminal_session_start($data->{'terminal_id'}, {});
+			&terminal_session_start($data->{'terminal_id'}, { kind => $data->{'kind'} });
 		}
 		elsif (($data->{'type'} || '') eq 'terminal_end' && $app eq 'server') {
 			&terminal_session_stop($data->{'terminal_id'});

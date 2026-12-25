@@ -1,7 +1,8 @@
-# tests-for: scripts/build_web.pl engine/crates/jawn-ui/src/bin/jawn_ui_host.rs engine/crates/jawn-web/src/bin/jawn_web.rs engine/crates/jawn-ui/Cargo.toml engine/crates/jawn-web/Cargo.toml engine/crates/jawn-ui/examples/coordinator.rs
+# tests-for: scripts/build_web.pl engine/crates/jawn-ui/src/bin/jawn_ui_host.rs engine/crates/jawn-web/src/bin/jawn_web.rs engine/crates/jawn-web/src/bin/jawn_web_console.rs engine/crates/jawn-ui/Cargo.toml engine/crates/jawn-web/Cargo.toml engine/crates/jawn-ui/examples/coordinator.rs
 # covers:    the optional host build for the web/UI engines: --check, a missing
-#            toolchain, a fake cargo build of both bins with the wayland
-#            feature, and --if-stale rebuilding only when a crate moved.
+#            toolchain, a fake cargo build of the bins with the wayland/jawnjs
+#            features (including the JS console host), and --if-stale rebuilding
+#            only when a crate moved.
 
 use strict;
 use warnings;
@@ -113,11 +114,13 @@ sub fixture {
 	my ( $status, $out ) = run_in( $dir, '--check' );
 	is( $status, 1, '--check says the hosts are missing when nothing is staged' );
 	like( $out, qr/^missing: .*jawn-web/m, 'and names the web host' );
+	like( $out, qr/^missing: .*jawn-web-console/m, 'and the JS console host' );
 	like( $out, qr/^missing: .*jawn-ui-host/m, 'and the UI host' );
 	ok( !-e "$dir/perl/web/jawn-web", '--check builds nothing' );
+	ok( !-e "$dir/perl/web/jawn-web-console", 'and stages no console host' );
 
 	make_path( "$dir/perl/web", "$dir/perl/ui" );
-	for my $path ( "$dir/perl/web/jawn-web", "$dir/perl/ui/jawn-ui-host", "$dir/perl/ui/jawn-ui-coordinator" ) {
+	for my $path ( "$dir/perl/web/jawn-web", "$dir/perl/web/jawn-web-console", "$dir/perl/ui/jawn-ui-host", "$dir/perl/ui/jawn-ui-coordinator" ) {
 		open( my $fh, '>', $path ) or die $!;
 		print {$fh} "#!/bin/sh\nexit 0\n";
 		close $fh;
@@ -126,7 +129,8 @@ sub fixture {
 	( $status, $out ) = run_in( $dir, '--check' );
 	is( $status, 0, '--check accepts both staged hosts' );
 	like( $out, qr/^built: .*jawn-ui-host/m, 'and reports the UI host' );
-	like( $out, qr/^built: .*jawn-web/m, 'and the web host' );
+	like( $out, qr/^built: .*jawn-web\n/m, 'and the web host' );
+	like( $out, qr/^built: .*jawn-web-console/m, 'and the JS console host' );
 like( $out, qr/^built: .*jawn-ui-coordinator/m, 'and the coordinator host' );
 }
 
@@ -142,6 +146,7 @@ like( $out, qr/^built: .*jawn-ui-coordinator/m, 'and the coordinator host' );
 	is( $status, 0, 'a build with no toolchain skips instead of failing' );
 	like( $out . $err, qr/skip: no Rust toolchain/, 'and says the hosts are optional' );
 	ok( !-e "$dir/perl/web/jawn-web", 'and stages nothing' );
+	ok( !-e "$dir/perl/web/jawn-web-console", 'and stages no console host' );
 }
 
 # --- a fake cargo builds and stages both hosts -------------------------------
@@ -157,8 +162,10 @@ like( $out, qr/^built: .*jawn-ui-coordinator/m, 'and the coordinator host' );
 	ok( -x "$dir/perl/ui/jawn-ui-host", 'the UI host is staged executable' );
     ok( -x "$dir/perl/ui/jawn-ui-coordinator", 'the coordinator host is staged executable' );
 	ok( -x "$dir/perl/web/jawn-web", 'the web host is staged executable' );
+	ok( -x "$dir/perl/web/jawn-web-console", 'the JS console host is staged executable' );
 	like( $stdout, qr/^built: .*jawn-ui-host/m, 'and the script says where the UI host landed' );
 	like( $stdout, qr/^built: .*jawn-web/m, 'and the web host' );
+	like( $stdout, qr/^built: .*jawn-web-console/m, 'and the JS console host' );
 
 	open( my $log, '<', "$dir/cargo-args.log" ) or die $!;
 	my $args = do { local $/; <$log> };
@@ -168,6 +175,8 @@ like( $out, qr/^built: .*jawn-ui-coordinator/m, 'and the coordinator host' );
     like( $args, qr/-p jawn-ui --example coordinator --features wayland/, 'the coordinator example builds with the wayland feature' );
 	like( $args, qr/-p jawn-web --bin jawn-web --features wayland,jawnjs/,
 		'the web host builds with the wayland feature and the jawnjs backend' );
+	like( $args, qr/-p jawn-web --bin jawn-web-console --features jawnjs/,
+		'the JS console host builds with the jawnjs backend' );
 }
 
 # --- --if-stale rebuilds only when a crate moved -----------------------------
@@ -182,13 +191,16 @@ like( $out, qr/^built: .*jawn-ui-coordinator/m, 'and the coordinator host' );
 	is( $status, 0, '--if-stale builds when nothing is staged' ) or diag( $stdout . $stderr );
 	like( $stdout, qr/^built: /m, 'and says built:' );
 	my $web_first = ( stat "$dir/perl/web/jawn-web" )[1];
+	my $console_first = ( stat "$dir/perl/web/jawn-web-console" )[1];
 	my $ui_first  = ( stat "$dir/perl/ui/jawn-ui-host" )[1];
 
 	( $status, $stdout, $stderr ) = run_in( $dir, '--if-stale' );
 	is( $status, 0, '--if-stale accepts the hosts it just staged' ) or diag( $stdout . $stderr );
 	like( $stdout, qr/^fresh: .*jawn-web/m, 'and says fresh: for the web host' );
+	like( $stdout, qr/^fresh: .*jawn-web-console/m, 'and fresh: for the JS console host' );
 	like( $stdout, qr/^fresh: .*jawn-ui-host/m, 'and the UI host' );
 	is( ( stat "$dir/perl/web/jawn-web" )[1], $web_first, 'leaving the web host in place' );
+	is( ( stat "$dir/perl/web/jawn-web-console" )[1], $console_first, 'leaving the JS console host in place' );
 	is( ( stat "$dir/perl/ui/jawn-ui-host" )[1], $ui_first, 'and the UI host' );
 
 	my $future = time + 30;
@@ -197,6 +209,7 @@ like( $out, qr/^built: .*jawn-ui-coordinator/m, 'and the coordinator host' );
 	is( $status, 0, '--if-stale rebuilds after a jawn-web source changes' ) or diag( $stdout . $stderr );
 	like( $stdout, qr/^built: /m, 'and reports the new build' );
 	isnt( ( stat "$dir/perl/web/jawn-web" )[1], $web_first, 'staging a new web host' );
+	isnt( ( stat "$dir/perl/web/jawn-web-console" )[1], $console_first, 'and a new JS console host' );
 	isnt( ( stat "$dir/perl/ui/jawn-ui-host" )[1], $ui_first, 'and a new UI host' );
 }
 

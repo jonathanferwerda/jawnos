@@ -5684,6 +5684,10 @@ and a Manager Terminal JS console mode, first-party only.
 - **A4.10.5 — Tests, measurements and docs.** Pin the REPL/console behaviour in
   `t/` tests, record startup/CPU/RSS/PSS and frame responsiveness, and update
   `docs/compositor-backed-engine.md` and `docs/engine-a-compatibility.md`.
+- **A4.10.6 — pty-backed Terminal session.** `scripts/build_web.pl` stages
+  `perl/web/jawn-web-console`; the Terminal's settings panel opens it as a
+  `kind => 'js'` pty session on this machine, shown in the Shell view and the
+  Open sessions list.
 
 **A4.10 exit:** a first-party Terminal console evaluates JS lines with
 inspection, continuation, console drain and interrupt; an untrusted page has no
@@ -5753,6 +5757,23 @@ console; errors carry line/column; tests, measurements and docs are green.
   console binary and per-machine page rows are recorded in §5
   (`### A4.10 console measurements (2026-12-25)`). Tests:
   `engine/crates/jawn-web/tests/a410_console.rs` and
+  `t/2185-jawnjs-repl-terminal-console.t`.
+
+- **A4.10.6 pty-backed Terminal JS console session landed 2026-12-25
+  (job 00000305):** `scripts/build_web.pl` stages the console REPL as
+  `perl/web/jawn-web-console` (`--bin jawn-web-console --features jawnjs`,
+  `--check` and `--if-stale` cover it). `Part37.pm` learns `kind => 'js'`:
+  `terminal_shell_clean` admits it only for the local machine,
+  `terminal_shell_label` names it "JawnJS console", `terminal_session_start`
+  runs `./perl/web/jawn-web-console` in a sane pty (or prints a not-staged
+  message), and the session list/status messages carry the kind.
+  `manager_ws.pm` forwards `kind` on `terminal_open`/`terminal_local`;
+  `GET /manager/terminal` accepts `session_kind`, seeds the shell label and
+  passes it through, and open-session rows carry `data-kind`. The Terminal UI
+  adds a JawnJS console button under This machine, keeps the kind on windows
+  opened from the session list, marks the console current in the status, and
+  `jawn-web-console` prints the `jawnjs>` prompt and strips pty key escapes
+  from a line. Tests: `t/2109-web-engine-build.t` and
   `t/2185-jawnjs-repl-terminal-console.t`.
 ### A4.6/A4.4 real Manager page fixes landed 2026-12-25 (jobs 00000270, 00000271)
 

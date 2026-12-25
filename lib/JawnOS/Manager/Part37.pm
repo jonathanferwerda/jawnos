@@ -101,11 +101,14 @@ sub terminal_shell_clean {
 		$user = '' unless $user =~ /^[A-Za-z0-9._\-]{1,64}$/;
 	}
 	$port = 8022 unless $port =~ /^\d+$/ && $port > 0 && $port < 65536;
-	return { host => $host, user => ($host ne '' ? $user : ''), port => 0 + $port };
+	# A JS console runs on this machine only; a remote host always means ssh.
+	my $kind = (($spec->{'kind'} // '') eq 'js' && $host eq '') ? 'js' : '';
+	return { host => $host, user => ($host ne '' ? $user : ''), port => 0 + $port, kind => $kind };
 }
 
 sub terminal_shell_label {
 	my ($spec) = @_;
+	return &subs::ui('JawnJS console') if (($spec->{'kind'} // '') eq 'js');
 	my $who = `whoami`;
 	chomp $who;
 	my $host = `hostname`;
@@ -143,6 +146,7 @@ sub terminal_sessions_note {
 			host => $spec->{'host'} || '',
 			user => $spec->{'user'} || '',
 			port => $spec->{'port'} || '',
+			kind => $spec->{'kind'} || '',
 			state => $state,
 			at => $now
 		};
@@ -179,6 +183,7 @@ sub terminal_session_stop {
 		&Websocket::send('server', { terminal_id => $id, terminal_shell => {
 			state => 'ended',
 			label => &terminal_shell_label($session->{'spec'} || {}),
+			kind => (($session->{'spec'} || {})->{'kind'} || ''),
 			message => &subs::ui('The shell ended.')
 		} });
 	}
@@ -201,7 +206,8 @@ sub terminal_session_start {
 			my $state = (($spec->{'host'} // '') ne '') ? 'live' : 'local';
 			&Websocket::send('server', { terminal_id => $id, terminal_shell => {
 				state => $state, label => &terminal_shell_label($spec),
-				host => $spec->{'host'}, user => $spec->{'user'}, port => $spec->{'port'}
+				host => $spec->{'host'}, user => $spec->{'user'}, port => $spec->{'port'},
+				kind => $spec->{'kind'} || ''
 			} });
 			&terminal_sessions_note($id, $session, $state);
 		}
@@ -213,6 +219,7 @@ sub terminal_session_start {
 		&Websocket::send('server', { terminal_id => $id, terminal_shell => {
 			state => 'ended',
 			label => &terminal_shell_label($spec),
+			kind => $spec->{'kind'} || '',
 			message => &subs::ui('The shell ended.')
 		} });
 		&terminal_sessions_note($id, $session, 'ended');
@@ -220,6 +227,18 @@ sub terminal_session_start {
 	# stty sane matters: IO::Pty hands the child a raw pty, so without it the shell
 	# neither echoes the keys a person types nor turns Ctrl+C into a signal.
 	my ($program, @args) = ('sh', '-c', 'stty sane 2>/dev/null; exec bash -i');
+	if (($spec->{'kind'} // '') eq 'js') {
+		# The console binary is staged by scripts/build_web.pl; a missing stage
+		# explains itself in the Shell view instead of leaving a blank window.
+		if (-x './perl/web/jawn-web-console') {
+			($program, @args) = ('sh', '-c', 'stty sane 2>/dev/null; exec ./perl/web/jawn-web-console');
+		}
+		else {
+			my $missing = &subs::ui('JawnJS console is not staged; run perl scripts/build_web.pl');
+			$missing =~ s/'/'\\''/g;
+			($program, @args) = ('sh', '-c', "stty sane 2>/dev/null; printf '%s\\r\\n' '$missing'; sleep 2");
+		}
+	}
 	my %env = (
 		%ENV,
 		INPUTRC => '/dev/null',
@@ -243,14 +262,14 @@ sub terminal_session_start {
 	$gb::terminal_sessions->{$id} = $session;
 	my $label = &terminal_shell_label($spec);
 	my $notice = "\r\n\x1b[38;5;114m[JawnOS]\x1b[0m "
-		. ($state eq 'local' ? &subs::ui('local shell') : &subs::ui('connecting to') . ' ' . $label)
+		. ($state eq 'local' ? (($spec->{'kind'} // '') eq 'js' ? &subs::ui('JawnJS console') : &subs::ui('local shell')) : &subs::ui('connecting to') . ' ' . $label)
 		. "\r\n";
 	Mojo::IOLoop->timer(0 => sub {
 		return unless $gb::terminal_sessions->{$id} && $gb::terminal_sessions->{$id}->{'fork'} == $fork;
 		&Websocket::send('server', {
 			terminal => encode_base64($notice),
 			terminal_id => $id,
-			terminal_shell => { state => $state, label => $label, host => $spec->{'host'}, user => $spec->{'user'}, port => $spec->{'port'} }
+			terminal_shell => { state => $state, label => $label, host => $spec->{'host'}, user => $spec->{'user'}, port => $spec->{'port'}, kind => $spec->{'kind'} || '' }
 		});
 	});
 	# The fork is forked on the next tick, so the pty handle exists a moment later.
@@ -294,7 +313,8 @@ sub terminal_session_status {
 		: 'local';
 	&Websocket::send('server', { terminal_id => $session->{'id'}, terminal_shell => {
 		state => $state, label => &terminal_shell_label($spec),
-		host => $spec->{'host'}, user => $spec->{'user'}, port => $spec->{'port'}
+		host => $spec->{'host'}, user => $spec->{'user'}, port => $spec->{'port'},
+		kind => $spec->{'kind'} || ''
 	} });
 }
 

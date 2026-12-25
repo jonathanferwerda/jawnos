@@ -1,4 +1,4 @@
-# tests-for: engine/crates/jawnjs/src/repl.rs engine/crates/jawnjs/src/lib.rs engine/crates/jawnjs/src/threads.rs engine/crates/jawnjs/src/runtime.rs engine/crates/jawnjs/examples/jawnjs_repl.rs engine/crates/jawnjs/examples/runtime_probe.rs engine/crates/jawnjs/tests/a410_repl.rs engine/crates/jawn-web/src/runtime.rs engine/crates/jawn-web/src/jawnjs_backend.rs engine/crates/jawn-web/src/backend.rs engine/crates/jawn-web/src/lib.rs engine/crates/jawn-web/src/policy.rs engine/crates/jawn-web/src/console.rs engine/crates/jawn-web/src/bin/jawn_web_console.rs engine/crates/jawn-web/Cargo.toml engine/crates/jawn-web/tests/a410_console.rs public/js/manager/terminal.js public/js/manager/terminal/01_render_input.js public/js/manager/terminal/03_js_console.js public/js/chunks/console_router.js templates/terminal/body.html.ep templates/terminal/style.html.ep lib/JawnOS/Controller/manager_misc9.pm docs/compositor-backed-engine.md docs/engine-a-compatibility.md
+# tests-for: engine/crates/jawnjs/src/repl.rs engine/crates/jawnjs/src/lib.rs engine/crates/jawnjs/src/threads.rs engine/crates/jawnjs/src/runtime.rs engine/crates/jawnjs/examples/jawnjs_repl.rs engine/crates/jawnjs/examples/runtime_probe.rs engine/crates/jawnjs/tests/a410_repl.rs engine/crates/jawn-web/src/runtime.rs engine/crates/jawn-web/src/jawnjs_backend.rs engine/crates/jawn-web/src/backend.rs engine/crates/jawn-web/src/lib.rs engine/crates/jawn-web/src/policy.rs engine/crates/jawn-web/src/console.rs engine/crates/jawn-web/src/bin/jawn_web_console.rs engine/crates/jawn-web/Cargo.toml engine/crates/jawn-web/tests/a410_console.rs scripts/build_web.pl lib/JawnOS/Manager/Part37.pm lib/JawnOS/Controller/manager_ws.pm lib/JawnOS/Controller/manager_misc9.pm lib/JawnOS/Controller/manager_misc9.pm public/js/manager/terminal.js public/js/manager/terminal/01_render_input.js public/js/manager/terminal/02_events.js public/js/manager/terminal/03_js_console.js public/js/chunks/console_router.js templates/terminal/body.html.ep templates/terminal/style.html.ep templates/terminal/terminal.html.ep templates/terminal/configure.html.ep perl/help/topics_web.pl docs/compositor-backed-engine.md docs/engine-a-compatibility.md
 # covers:    A4.10 jawnjs Terminal console REPL: the A4.10.1 REPL driver over a
 #            persistent runtime (incomplete continuation, inspected result,
 #            console drain/levels, interrupt, located errors), the A4.10.2
@@ -40,6 +40,12 @@ my $terminal_js = read_file("$root/public/js/manager/terminal/03_js_console.js")
 my $console_router = read_file("$root/public/js/chunks/console_router.js");
 my $terminal_controller = read_file("$root/lib/JawnOS/Controller/manager_misc9.pm");
 my $topics_web = read_file("$root/perl/help/topics_web.pl");
+my $build_web = read_file("$root/scripts/build_web.pl");
+my $part37 = read_file("$root/lib/JawnOS/Manager/Part37.pm");
+my $manager_ws = read_file("$root/lib/JawnOS/Controller/manager_ws.pm");
+my $terminal_template = read_file("$root/templates/terminal/terminal.html.ep");
+my $terminal_configure = read_file("$root/templates/terminal/configure.html.ep");
+my $terminal_events = read_file("$root/public/js/manager/terminal/02_events.js");
 my $design = read_file("$root/docs/compositor-backed-engine.md");
 my $acceptance = read_file("$root/docs/engine-a-compatibility.md");
 
@@ -148,6 +154,42 @@ for my $machine ('box (dev)', 'laptop', 'phone (android-preload)') {
     like($design, qr/\| \Q$machine\E \|/, "the measurement table has a $machine row");
 }
 
+# A4.10.6 pty-backed Terminal JS console session
+for my $needle (qw/jawn-web-console/) {
+    like($build_web, qr/\Q$needle\E/, "build_web.pl names $needle");
+}
+like($build_web, qr/features\s*=>\s*'jawnjs'/, 'build_web.pl builds the console with the jawnjs feature');
+like($part37, qr/terminal_shell_clean/, 'Part37 keeps terminal_shell_clean');
+like($part37, qr/my \$kind = \(\(\$spec->\{'kind'\} \/\/ ''\) eq 'js'/, 'terminal_shell_clean admits kind js');
+like($part37, qr/sub terminal_shell_label/, 'Part37 has terminal_shell_label');
+like($part37, qr/JawnJS console/, 'the console session label is named');
+like($part37, qr/\.\/perl\/web\/jawn-web-console/, 'the session runs the staged console binary');
+like($part37, qr/JawnJS console is not staged/, 'a missing stage explains itself');
+like($part37, qr/kind => \$spec->\{'kind'\} \|\| ''/, 'session status carries the kind');
+like($manager_ws, qr/terminal_local'.*?kind => \$data->\{'kind'\}/s, 'terminal_local forwards the kind');
+like($manager_ws, qr/kind => \$data->\{'kind'\}/, 'terminal_open forwards the kind');
+for my $needle (qw/session_kind/) {
+    like($terminal_controller, qr/\Q$needle\E/, "the Terminal controller carries $needle");
+}
+like($terminal_controller, qr/kind => \$s->\{'kind'\} \|\| ''/, 'open sessions carry the kind');
+like($terminal_template, qr/session_kind/, 'the Terminal page passes the session kind');
+like($terminal_body, qr/data-session-kind/, 'the Terminal root carries the session kind');
+like($terminal_body, qr/terminal_js_connect/, 'the Terminal has the JS console session button');
+like($terminal_body, qr/data-kind="js"/, 'the JS console button names kind js');
+like($terminal_body, qr/data-kind="<%= \$s->\{'kind'\} \|\| '' %>"/, 'open session rows carry data-kind');
+like($terminal_configure, qr/terminal_js_connect/, 'the standalone config template has the JS console button');
+like($terminal_render, qr/function terminalShellConnect\(host, user, port, kind\)/, 'terminalShellConnect takes the kind');
+like($terminal_render, qr/info\['kind'\] === 'js'/, 'the shell status marks the console current');
+like($terminal_events, qr/data-session-kind/, 'terminalOpenSession sends the session kind');
+like($terminal_events, qr/session_kind: data\['kind'\]/, 'terminalOpener passes the session kind');
+like($terminal_events, qr/kind: row\.attr\('data-kind'\)/, 'Open sessions keeps the kind');
+like($web_bin, qr/strip_terminal_keys/, 'the console binary strips pty key escapes');
+like($web_bin, qr/jawnjs> /, 'the console binary prints the jawnjs prompt');
+like($topics_web, qr/JawnJS console button/, 'the Terminal help topic describes the pty console session');
+like($topics_web, qr/choose JawnJS console/, 'the Terminal help steps open the pty console session');
+like($design, qr/A4\.10\.6 pty-backed Terminal JS console session landed 2026-12-25/, 'design doc records A4.10.6');
+like($acceptance, qr/A4\.10\.6 pty-backed Terminal JS console session landed 2026-12-25/, 'compatibility doc records A4.10.6');
+
 my $cargo = $ENV{CARGO} || '';
 if (!length $cargo) {
     my $on_path = grep { -x "$_/cargo" } split /:/, ($ENV{PATH} || '');
@@ -156,7 +198,7 @@ if (!length $cargo) {
 }
 
 SKIP: {
-    skip 'no cargo toolchain on this machine', 10 unless length $cargo;
+    skip 'no cargo toolchain on this machine', 12 unless length $cargo;
     local $ENV{PATH} = "$ENV{HOME}/.cargo/bin:$ENV{PATH}";
     my $manifest = "$root/engine/Cargo.toml";
     my $out = `'$cargo' test --offline --manifest-path '$manifest' -p jawnjs 2>&1`;
@@ -172,6 +214,9 @@ SKIP: {
     like($console, qr/console_evaluates_lines_inspects_and_drains \.\.\. ok/, 'the console eval test ran');
     like($console, qr/console_reports_located_errors_and_interrupts \.\.\. ok/, 'the console interrupt test ran');
     like($console, qr/page_console_host_evaluates_continues_drains_and_refuses \.\.\. ok/, 'the page console host test ran');
+    my $console_bin = `printf '1 + 2\n:quit\n' | '$cargo' run --offline --manifest-path '$manifest' -p jawn-web --features jawnjs --bin jawn-web-console 2>&1`;
+    is($? >> 8, 0, 'the jawn-web-console binary exits cleanly') or diag($console_bin);
+    like($console_bin, qr/jawnjs> 3/, 'the console binary evaluates 1 + 2');
 }
 
 done_testing();

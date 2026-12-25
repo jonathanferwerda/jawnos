@@ -10,6 +10,8 @@
 			<div class="terminal_config_title"><%= &subs::ui('This machine') %></div>
 			<button type="button" class="terminal_local_connect terminal_shell_connect" data-host="" data-user="" data-port=""
 				hint="<%= &subs::ui('Run the shell on this machine') %>"><%= &subs::ui('This machine') %></button>
+			<button type="button" class="terminal_local_connect terminal_js_connect terminal_shell_connect" data-host="" data-user="" data-port="" data-kind="js"
+				hint="<%= &subs::ui('Run the JawnJS console on this machine') %>"><%= &subs::ui('JawnJS console') %></button>
 		</div>
 		<div class="terminal_config_section">
 			<div class="terminal_config_title"><%= &subs::ui('Remote machines') %></div>

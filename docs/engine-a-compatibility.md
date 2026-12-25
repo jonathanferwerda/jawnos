@@ -3193,4 +3193,12 @@ settings/flag change. Tests: `desktop/tests/test_jawn_web_shell.py`,
   refusal; located errors) and console/page rows are recorded for box, laptop
   and phone in `docs/compositor-backed-engine.md` §5.
 
+- **A4.10.6 pty-backed Terminal JS console session landed 2026-12-25 (job
+  00000305):** `scripts/build_web.pl` stages `perl/web/jawn-web-console`;
+  the Terminal starts it as a `kind => 'js'` pty session from the JawnJS
+  console button in the settings panel (and reattaches it from the Open
+  sessions list), with the `jawnjs>` prompt drawn in the Shell view.
+  Tests: `t/2109-web-engine-build.t` and
+  `t/2185-jawnjs-repl-terminal-console.t`.
+
 
