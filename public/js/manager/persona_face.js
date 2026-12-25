@@ -1245,12 +1245,17 @@ function thejawnFaceCanvasPaintFrame(svg, params, opts) {
 	if (params) { box.params = params; box.opts = opts || {}; }
 	if (!box.params) { return false; }
 	var canvas = box.canvas;
-	if (!box.width || !box.height) {
-		var rect = box.wrap && box.wrap.getBoundingClientRect ? box.wrap.getBoundingClientRect() : null;
-		box.width = Math.round((rect && rect.width) || box.wrap.clientWidth || 0);
-		box.height = Math.round((rect && rect.height) || box.wrap.clientHeight || 0);
-		if (!box.width || !box.height) { return true; }
+	/* Measure every paint: a host without ResizeObserver (jawn-web) lays the
+	   rig out after mount, so the first real box can arrive on a later frame. */
+	var rect = box.wrap && box.wrap.getBoundingClientRect ? box.wrap.getBoundingClientRect() : null;
+	var measuredWidth = Math.round((rect && rect.width) || box.wrap.clientWidth || 0);
+	var measuredHeight = Math.round((rect && rect.height) || box.wrap.clientHeight || 0);
+	if (measuredWidth && measuredHeight
+			&& (measuredWidth !== box.width || measuredHeight !== box.height)) {
+		box.width = measuredWidth;
+		box.height = measuredHeight;
 	}
+	if (!box.width || !box.height) { return true; }
 	var fit = thejawnFaceCanvasFit(box);
 	if (!fit) { return true; }
 	var dpr = (typeof window !== 'undefined' && window.devicePixelRatio) || 1;

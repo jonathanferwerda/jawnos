@@ -18,6 +18,7 @@ use std::collections::HashMap;
 use jawn_ui::{Color, FrameBuffer, Node, Rect, Scene, TextAlign, GLYPH_HEIGHT};
 
 use crate::bidi::{self, Direction, UnicodeBidi};
+use crate::canvas::CanvasHub;
 use crate::css::{PseudoElement, StyleSheet};
 use crate::html::{Document, Element, Node as HtmlNode};
 use crate::text::{self, TextEngine, TextPiece};
@@ -36,6 +37,18 @@ pub fn render_scene(
     width: i32,
     height: i32,
 ) -> Scene {
+    render_scene_with_canvases(document, stylesheet, width, height, None)
+}
+
+/// Like [`render_scene`], also painting `<canvas data-jawn-canvas="N">`
+/// elements from the page's canvas hub.
+pub fn render_scene_with_canvases(
+    document: &Document,
+    stylesheet: &StyleSheet,
+    width: i32,
+    height: i32,
+    canvases: Option<&CanvasHub>,
+) -> Scene {
     let width = width.max(1);
     let height = height.max(1);
     let mut nodes = Vec::new();
@@ -48,6 +61,7 @@ pub fn render_scene(
         pending_marker: None,
         positioned: None,
         recorder: BoxRecorder::disabled(),
+        canvases,
     };
     let root_style = ComputedStyle::initial();
     layout.layout_children(
@@ -75,9 +89,21 @@ pub fn render_frame(
     width: i32,
     height: i32,
 ) -> FrameBuffer {
+    render_frame_with_canvases(document, stylesheet, width, height, None)
+}
+
+/// Like [`render_frame`], also painting `<canvas data-jawn-canvas="N">`
+/// elements from the page's canvas hub.
+pub fn render_frame_with_canvases(
+    document: &Document,
+    stylesheet: &StyleSheet,
+    width: i32,
+    height: i32,
+    canvases: Option<&CanvasHub>,
+) -> FrameBuffer {
     let width = width.max(1);
     let height = height.max(1);
-    let scene = render_scene(document, stylesheet, width, height);
+    let scene = render_scene_with_canvases(document, stylesheet, width, height, canvases);
     let mut frame = FrameBuffer::new(width as u32, height as u32);
     scene.paint(&mut frame);
     frame
@@ -94,6 +120,7 @@ pub fn document_height(document: &Document, stylesheet: &StyleSheet, width: i32)
         pending_marker: None,
         positioned: None,
         recorder: BoxRecorder::disabled(),
+        canvases: None,
     };
     let root_style = ComputedStyle::initial();
     layout.layout_children(
@@ -464,6 +491,7 @@ pub fn layout_element_boxes(
         pending_marker: None,
         positioned: None,
         recorder,
+        canvases: None,
     };
     let mut nodes = Vec::new();
     let root_style = ComputedStyle::initial();
@@ -511,6 +539,8 @@ struct Layout<'a> {
     /// Nearest positioned ancestor's content box for absolute descendants.
     positioned: Option<PositionedBlock>,
     recorder: BoxRecorder,
+    /// Page canvas hub for `<canvas data-jawn-canvas="N">` elements.
+    canvases: Option<&'a CanvasHub>,
 }
 
 /// The content box of the nearest positioned ancestor (`position: relative` or
@@ -1761,6 +1791,25 @@ impl<'a> Layout<'a> {
                         ),
                         image,
                     ));
+                }
+            }
+        }
+        if paints && element.tag == "canvas" {
+            if let (Some(canvases), Some(id)) =
+                (self.canvases, element.attr("data-jawn-canvas"))
+            {
+                if let Ok(canvas_id) = id.trim().parse::<u32>() {
+                    if let Some(node) = canvases.scene_node(
+                        canvas_id,
+                        Rect::new(
+                            content_x,
+                            content_y,
+                            content_width.max(1),
+                            content_height.max(1),
+                        ),
+                    ) {
+                        out.push(node);
+                    }
                 }
             }
         }

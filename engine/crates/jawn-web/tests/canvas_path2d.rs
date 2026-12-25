@@ -1,0 +1,189 @@
+//! Path2D + retained-path context calls under the `jawnjs` feature.
+//!
+//! The Guide's in-page persona canvas (public/js/manager/persona_canvas.js)
+//! compiles the rig into `Path2D` objects and calls `ctx.fill(path)` /
+//! `ctx.stroke(path)` / `ctx.clip(path)`. The jawn-web canvas shim must offer
+//! that standard surface for the companion to render while jawn-web hosts the
+//! Manager page.
+//!
+//! Run with: `cargo test --features jawnjs -p jawn-web --test canvas_path2d`
+#![cfg(feature = "jawnjs")]
+
+use jawn_ui::{Color, InputEvent, PointerButton};
+use jawn_web::{layout_element_boxes, select_runtime, CanvasHub, JsValue, Page, PagePolicy};
+
+fn hub_with_runtime() -> (CanvasHub, Box<dyn jawn_web::JsRuntime>) {
+    let hub = CanvasHub::new();
+    let mut runtime = select_runtime(Some("jawnjs")).unwrap();
+    hub.install_host_functions(&mut *runtime).unwrap();
+    (hub, runtime)
+}
+
+fn created_id(runtime: &mut dyn jawn_web::JsRuntime, script: &str) -> u32 {
+    runtime
+        .eval(&format!("(function(){{ {script}; return c._id; }})()"))
+        .unwrap()
+        .as_f64()
+        .expect("canvas id number") as u32
+}
+
+#[test]
+fn path2d_object_methods_fill_a_rect() {
+    let (hub, mut runtime) = hub_with_runtime();
+    let id = created_id(
+        &mut *runtime,
+        "var c = jawnosCanvas.create(16, 16); var ctx = c.getContext('2d'); \
+         ctx.fillStyle = '#ff0000'; var p = new Path2D(); p.rect(2, 2, 4, 4); \
+         ctx.fill(p)",
+    );
+    let context = hub.context(id).expect("canvas exists");
+    assert_eq!(context.canvas().pixel(3, 3), Some(Color::rgba(255, 0, 0, 255)));
+    assert_eq!(context.canvas().pixel(0, 0), Some(Color::TRANSPARENT));
+    assert_eq!(context.canvas().pixel(6, 6), Some(Color::TRANSPARENT));
+}
+
+#[test]
+fn path2d_path_data_string_fills_a_triangle() {
+    let (hub, mut runtime) = hub_with_runtime();
+    let id = created_id(
+        &mut *runtime,
+        "var c = jawnosCanvas.create(16, 16); var ctx = c.getContext('2d'); \
+         ctx.fillStyle = '#00ff00'; ctx.fill(new Path2D('M 2 2 L 12 2 L 12 12 Z'))",
+    );
+    let context = hub.context(id).expect("canvas exists");
+    assert_eq!(context.canvas().pixel(8, 5), Some(Color::rgba(0, 255, 0, 255)));
+    assert_eq!(context.canvas().pixel(2, 10), Some(Color::TRANSPARENT));
+}
+
+#[test]
+fn path2d_stroke_clip_and_curves_reach_the_canvas() {
+    let (hub, mut runtime) = hub_with_runtime();
+    let id = created_id(
+        &mut *runtime,
+        "var c = jawnosCanvas.create(16, 16); var ctx = c.getContext('2d'); \
+         ctx.fillStyle = '#0000ff'; var clip = new Path2D(); clip.rect(4, 4, 4, 4); \
+         ctx.clip(clip); ctx.fillRect(0, 0, 16, 16); \
+         var open = new Path2D(); open.moveTo(0, 0); open.quadraticCurveTo(4, 8, 8, 0); \
+         ctx.strokeStyle = '#ff0000'; ctx.stroke(open)",
+    );
+    let context = hub.context(id).expect("canvas exists");
+    // Clipped blue fill lands only inside the clip.
+    assert_eq!(context.canvas().pixel(5, 5), Some(Color::rgba(0, 0, 255, 255)));
+    assert_eq!(context.canvas().pixel(1, 1), Some(Color::TRANSPARENT));
+}
+
+#[test]
+fn path2d_add_path_copies_ops_and_respects_a_transform() {
+    let (hub, mut runtime) = hub_with_runtime();
+    let id = created_id(
+        &mut *runtime,
+        "var c = jawnosCanvas.create(20, 20); var ctx = c.getContext('2d'); \
+         ctx.fillStyle = '#ffff00'; var base = new Path2D(); base.rect(0, 0, 3, 3); \
+         var copy = new Path2D(); copy.addPath(base, {a: 1, b: 0, c: 0, d: 1, e: 4, f: 4}); \
+         ctx.fill(copy)",
+    );
+    let context = hub.context(id).expect("canvas exists");
+    assert_eq!(context.canvas().pixel(5, 5), Some(Color::rgba(255, 255, 0, 255)));
+    assert_eq!(context.canvas().pixel(1, 1), Some(Color::TRANSPARENT));
+}
+
+#[test]
+fn dom_canvas_element_gets_a_context_and_paints_into_the_page_frame() {
+    let html = r#"<html><head><style>
+        html, body { margin: 0; padding: 0; }
+        canvas { display: block; width: 20px; height: 20px; }
+      </style></head><body><canvas id="c"></canvas><script>
+      var c = document.getElementById('c');
+      c.width = 20;
+      c.height = 20;
+      var ctx = c.getContext('2d');
+      ctx.fillStyle = '#ff0000';
+      ctx.fill(new Path2D('M 0 0 L 20 0 L 20 20 L 0 20 Z'));
+      globalThis.__cw = c.width;
+      globalThis.__attr = c.getAttribute('data-jawn-canvas');
+    </script></body></html>"#;
+    let mut page = Page::parse(html);
+    let mut runtime = select_runtime(Some("jawnjs")).unwrap();
+    let policy = PagePolicy::first_party();
+    let report = page
+        .run_page("http://127.0.0.1:9000/manager", &mut *runtime, &policy, 0)
+        .expect("page runs");
+    assert!(
+        report.ok(),
+        "script failures: {:?}",
+        report.failures
+    );
+    assert_eq!(runtime.eval("globalThis.__cw").unwrap(), JsValue::Number(20.0));
+    assert!(
+        runtime
+            .eval("globalThis.__attr !== null && globalThis.__attr !== undefined && String(globalThis.__attr).length > 0")
+            .unwrap()
+            .as_bool()
+            .unwrap_or(false),
+        "canvas publishes data-jawn-canvas so layout paints it"
+    );
+    let frame = page.frame(20, 20);
+    let pixel = frame.pixel(5, 5);
+    assert_eq!(
+        (pixel.r, pixel.g, pixel.b, pixel.a),
+        (255, 0, 0, 255),
+        "the canvas element's red fill reaches the page frame"
+    );
+}
+
+#[test]
+fn pointer_input_reaches_js_listeners_for_the_floating_companion() {
+    let html = r#"<html><head><style>
+        html, body { margin: 0; padding: 0; }
+        #pad { position: absolute; left: 0; top: 0; width: 40px; height: 40px; }
+      </style></head><body><div id="pad"></div><script>
+      globalThis.__events = [];
+      var pad = document.getElementById('pad');
+      pad.addEventListener('pointerdown', function (e) {
+        globalThis.__events.push('down:' + e.clientX + ',' + e.clientY + ':' + e.target.id);
+      });
+      pad.addEventListener('pointermove', function (e) {
+        globalThis.__events.push('move:' + e.clientX + ',' + e.clientY);
+      });
+      document.addEventListener('pointerup', function (e) {
+        globalThis.__events.push('up:' + e.clientX + ',' + e.clientY);
+      });
+    </script></body></html>"#;
+    let mut page = Page::parse(html);
+    let mut runtime = select_runtime(Some("jawnjs")).unwrap();
+    let policy = PagePolicy::first_party();
+    let report = page
+        .run_page("http://127.0.0.1:9000/manager", &mut *runtime, &policy, 0)
+        .expect("page runs");
+    assert!(report.ok(), "script failures: {:?}", report.failures);
+    let boxes = layout_element_boxes(&page.document(), &page.stylesheet, 40, 40);
+    assert!(page.handle_input_to_js(
+        &mut *runtime,
+        &boxes,
+        &InputEvent::PointerButton {
+            x: 10,
+            y: 10,
+            button: PointerButton::Left,
+            pressed: true,
+        }
+    ));
+    assert!(page.handle_input_to_js(
+        &mut *runtime,
+        &boxes,
+        &InputEvent::PointerMove { x: 20, y: 12 }
+    ));
+    assert!(page.handle_input_to_js(
+        &mut *runtime,
+        &boxes,
+        &InputEvent::PointerButton {
+            x: 20,
+            y: 12,
+            button: PointerButton::Left,
+            pressed: false,
+        }
+    ));
+    assert_eq!(
+        runtime.eval("globalThis.__events.join('|')").unwrap(),
+        JsValue::String("down:10,10:pad|move:20,12|up:20,12".to_string())
+    );
+}

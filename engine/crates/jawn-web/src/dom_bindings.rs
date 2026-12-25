@@ -547,6 +547,59 @@ pub const DOM_SHIM_JS: &str = r#"
       commitComposition: function (text) { return !!__jawn_dom_composition_commit(id, String(text)); },
       cancelComposition: function () { return !!__jawn_dom_composition_cancel(id); }
     };
+    /* Canvas elements own a jawn-web CanvasHub backing when page script asks
+       for a 2D context; the `data-jawn-canvas` attribute lets layout paint the
+       pixels into the element's box. */
+    var __jawnTag = '';
+    try { __jawnTag = String(__jawn_dom_tag(id) || '').toLowerCase(); } catch (e) { __jawnTag = ''; }
+    if (__jawnTag === 'canvas') {
+      node._canvasId = undefined;
+      node._ctx = null;
+      Object.defineProperty(node, 'width', {
+        get: function () {
+          var value = Number(__jawn_dom_get_attr(id, 'width'));
+          return isFinite(value) && value > 0 ? value : 300;
+        },
+        set: function (value) {
+          var w = Math.max(1, Math.floor(Number(value) || 1));
+          __jawn_dom_set_attr(id, 'width', String(w));
+          if (node._canvasId !== undefined && globalThis.jawnosCanvas) {
+            var h = Number(__jawn_dom_get_attr(id, 'height')) || 150;
+            globalThis.jawnosCanvas.resize(node._canvasId, w, h);
+          }
+        }
+      });
+      Object.defineProperty(node, 'height', {
+        get: function () {
+          var value = Number(__jawn_dom_get_attr(id, 'height'));
+          return isFinite(value) && value > 0 ? value : 150;
+        },
+        set: function (value) {
+          var h = Math.max(1, Math.floor(Number(value) || 1));
+          __jawn_dom_set_attr(id, 'height', String(h));
+          if (node._canvasId !== undefined && globalThis.jawnosCanvas) {
+            var w = Number(__jawn_dom_get_attr(id, 'width')) || 300;
+            globalThis.jawnosCanvas.resize(node._canvasId, w, h);
+          }
+        }
+      });
+      node.getContext = function (type) {
+        if (String(type) !== '2d') { return null; }
+        if (!node._ctx) {
+          if (!globalThis.jawnosCanvas) { return null; }
+          var w = node.width;
+          var h = node.height;
+          var backing = globalThis.jawnosCanvas.create(w, h);
+          node._canvasId = backing._id;
+          node._ctx = backing.getContext('2d');
+          node._ctx.canvas = node;
+          __jawn_dom_set_attr(id, 'data-jawn-canvas', String(node._canvasId));
+          __jawn_dom_set_attr(id, 'width', String(w));
+          __jawn_dom_set_attr(id, 'height', String(h));
+        }
+        return node._ctx;
+      };
+    }
     wrappers[id] = node;
     return node;
   }
@@ -2871,6 +2924,8 @@ impl Page {
         runtime: &mut dyn JsRuntime,
         action: impl FnOnce(&mut Dom) -> R,
     ) -> R {
+        let slot = self.dom_slot.clone();
+        let _link = slot.as_ref().map(|slot| slot.link(&mut self.dom));
         self.dom.begin_event_trace();
         let result = action(&mut self.dom);
         let events = self.dom.take_event_trace();

@@ -978,6 +978,34 @@ rig missing any id `persona_face.js` looks up, and writes
 `.shots/characters/<id>.svg` plus a Chromium-rendered `.png` so the art can be
 looked at. `.shots/` is gitignored.
 
+## Jawn-web and the compositor
+
+When `jawn-web` is selected as the web engine (or hosts a Manager content
+view), the in-page companion still runs `thejawn_companion.js`,
+`persona_face.js` and `persona_canvas.js`. The engine supplies the surface
+those scripts require:
+
+- `document.createElement('canvas').getContext('2d')` is backed by the
+  engine's `CanvasHub`; the element carries `data-jawn-canvas` and layout
+  paints its pixels into the page scene.
+- `Path2D` (methods and SVG path-data strings), `ctx.fill/stroke/clip(path)`,
+  canvas resize in place and `drawImage(otherCanvas)` are implemented in the
+  canvas shim.
+- The full `Page::run_page` path installs the canvas host functions, and the
+  host routes pointer, touch and key input to the page's JS listeners
+  (`Page::handle_input_to_js`) as well as the DOM default actions, so the
+  companion's drag, gaze, click and keyboard handlers work under `jawn-web`.
+- The canvas paint frame re-measures its host on every paint, so a host
+  without `ResizeObserver` (`jawn-web`) still sizes the rig once layout lands.
+- Raster companion layers (`new Image()` from the painted sets) are still a
+  follow-up: vector/cartoon characters render today.
+
+On the JawnOS compositor session the native floating Guide is the GTK
+layer-shell overlay (`widget.py`). `desktop_obstacles.compositor_windows`
+reads the compositor `list` rows (native windows and bound page-window
+content surfaces on the active desk) so the companion avoids OS windows and
+solo content views, mirroring the Sway tree reader.
+
 ## Tests
 
 `t/786-guide-characters.t` claims the loader, the template, every data file and

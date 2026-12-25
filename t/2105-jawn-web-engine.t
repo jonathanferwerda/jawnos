@@ -1794,4 +1794,20 @@ like(read_file("$root/docs/engine-a-compatibility.md"),
 	qr/A3 visibility hidden landed 2026-12-24/,
 	'and the acceptance plan records visibility hidden');
 
+# Guide companion on jawn-web: canvas element, Path2D and host pointer events.
+like(read_file("$crate/src/canvas.rs"), qr/globalThis\.Path2D = Path2D/,
+	'jawn-web exposes Path2D for canvas rigs');
+like(read_file("$crate/src/canvas.rs"), qr/__jawn_canvas_resize/,
+	'and resizes a DOM canvas backing in place');
+like(read_file("$crate/src/dom_bindings.rs"), qr/data-jawn-canvas/,
+	'document.createElement(canvas) wires getContext to the canvas hub');
+like(read_file("$crate/src/layout.rs"), qr/render_scene_with_canvases/,
+	'layout paints canvas elements into the page scene');
+like(read_file("$crate/src/lib.rs"), qr/fn handle_input_to_js/,
+	'the host forwards pointer input to JS page listeners');
+like(read_file("$crate/src/lib.rs"), qr/install_canvas_host_functions\(runtime\)/,
+	'the full page run installs the canvas host functions');
+like(read_file("$root/docs/guide-characters.md"), qr/Jawn-web and the compositor/,
+	'and the guide doc records the jawn-web and compositor companion path');
+
  done_testing();

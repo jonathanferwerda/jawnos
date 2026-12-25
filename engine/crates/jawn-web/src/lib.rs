@@ -144,7 +144,10 @@ pub use content_process::{
     ContentProcessOutcome, ContentProcessSession, SpawnedContentProcess, StdioStream, SurfaceInfo,
 };
 pub use ipc::{IpcChannel, IpcError, IpcMessage, IPC_PROTOCOL_VERSION, MAX_IPC_LINE_BYTES};
-pub use layout::{document_height, layout_element_boxes, render_frame, render_scene, ElementBox};
+pub use layout::{
+    document_height, layout_element_boxes, render_frame, render_frame_with_canvases, render_scene,
+    render_scene_with_canvases, ElementBox,
+};
 pub use media::{
     DecodedTrackKind, MediaDecoder, MediaElement, MediaError, MediaEvent, MediaFrame, MediaHub,
     MediaKind, MediaProbe, MediaSource, MediaSourceHub, MediaState, MediaTrackInfo,
@@ -582,13 +585,25 @@ impl Page {
     /// Lay the page out into a retained scene for the given viewport size.
     pub fn scene(&self, width: i32, height: i32) -> Scene {
         self.set_viewport(width, height);
-        render_scene(&self.document(), &self.stylesheet, width, height)
+        render_scene_with_canvases(
+            &self.document(),
+            &self.stylesheet,
+            width,
+            height,
+            Some(&self.canvases),
+        )
     }
 
     /// Render the page into a CPU frame buffer.
     pub fn frame(&self, width: i32, height: i32) -> FrameBuffer {
         self.set_viewport(width, height);
-        render_frame(&self.document(), &self.stylesheet, width, height)
+        render_frame_with_canvases(
+            &self.document(),
+            &self.stylesheet,
+            width,
+            height,
+            Some(&self.canvases),
+        )
     }
 
     /// The laid-out document height at a given viewport width.
@@ -1327,6 +1342,7 @@ impl Page {
         self.install_rejection_host_functions(runtime)?;
         self.install_permission_host_functions(url, runtime)?;
         self.install_sandbox_host_functions(runtime)?;
+        self.install_canvas_host_functions(runtime)?;
         let (mut report, slot) = {
             let console = self.console.clone();
             let layout_bindings = self.layout_bindings();
@@ -1361,6 +1377,111 @@ impl Page {
         Ok(report)
     }
 
+    /// Route one host input event through the DOM default actions AND the JS
+    /// event listeners: pointer events plus the click, focus and key events the
+    /// DOM dispatches. The jawn-web host calls this so a page's jQuery and
+    /// pointer listeners (the Guide companion's drag, gaze and click handlers)
+    /// see the same input the DOM default actions do.
+    pub fn handle_input_to_js(
+        &mut self,
+        runtime: &mut dyn JsRuntime,
+        boxes: &[crate::layout::ElementBox],
+        event: &jawn_ui::InputEvent,
+    ) -> bool {
+        use jawn_ui::{InputEvent, PointerButton, TouchPhase};
+        let button_code = |button: &PointerButton| -> i16 {
+            match button {
+                PointerButton::Left => 0,
+                PointerButton::Middle => 1,
+                PointerButton::Right => 2,
+                PointerButton::Other(n) => (*n).min(i16::MAX as u32) as i16,
+            }
+        };
+        match event {
+            InputEvent::PointerButton {
+                x,
+                y,
+                button,
+                pressed,
+            } => {
+                let code = button_code(button);
+                let target = self
+                    .dom
+                    .element_at_point(boxes, *x, *y)
+                    .unwrap_or(crate::dom::DOCUMENT);
+                self.forward_dom_events_to_js(runtime, |dom| {
+                    if *pressed {
+                        dom.pointer_down(target, 1, "mouse", true, *x, *y, code);
+                    } else {
+                        dom.pointer_up(target, 1, "mouse", true, *x, *y, code);
+                    }
+                });
+                let _ = self.forward_dom_events_to_js(runtime, |dom| dom.handle_input(boxes, event));
+                true
+            }
+            InputEvent::PointerMove { x, y } => {
+                let target = self
+                    .dom
+                    .element_at_point(boxes, *x, *y)
+                    .unwrap_or(crate::dom::DOCUMENT);
+                self.forward_dom_events_to_js(runtime, |dom| {
+                    dom.pointer_move(target, 1, "mouse", true, *x, *y, 0);
+                });
+                let _ = self.forward_dom_events_to_js(runtime, |dom| dom.handle_input(boxes, event));
+                true
+            }
+            InputEvent::Touch { id, x, y, phase } => {
+                let target = self
+                    .dom
+                    .element_at_point(boxes, *x, *y)
+                    .unwrap_or(crate::dom::DOCUMENT);
+                let pointer_id = (*id).max(0) as u32;
+                self.forward_dom_events_to_js(runtime, |dom| match phase {
+                    TouchPhase::Down => {
+                        dom.pointer_down(target, pointer_id, "touch", true, *x, *y, 0);
+                    }
+                    TouchPhase::Move => {
+                        dom.pointer_move(target, pointer_id, "touch", true, *x, *y, 1);
+                    }
+                    TouchPhase::Up => {
+                        dom.pointer_up(target, pointer_id, "touch", true, *x, *y, 0);
+                    }
+                    TouchPhase::Cancel => {
+                        dom.pointer_cancel(target, pointer_id, "touch", true, *x, *y);
+                    }
+                });
+                let _ = self.forward_dom_events_to_js(runtime, |dom| dom.handle_input(boxes, event));
+                true
+            }
+            InputEvent::Key {
+                key,
+                pressed: false,
+                modifiers,
+            } => {
+                let node = self.dom.active_element().unwrap_or(crate::dom::DOCUMENT);
+                let name = match key {
+                    jawn_ui::Key::Space => " ".to_string(),
+                    jawn_ui::Key::Left => "ArrowLeft".to_string(),
+                    jawn_ui::Key::Right => "ArrowRight".to_string(),
+                    jawn_ui::Key::Up => "ArrowUp".to_string(),
+                    jawn_ui::Key::Down => "ArrowDown".to_string(),
+                    other => other.name(),
+                };
+                let events_modifiers = crate::events::Modifiers {
+                    shift: modifiers.shift,
+                    ctrl: modifiers.ctrl,
+                    alt: modifiers.alt,
+                    meta: modifiers.logo,
+                };
+                self.forward_dom_events_to_js(runtime, |dom| {
+                    dom.key_up(node, &name, events_modifiers);
+                    false
+                })
+            }
+            _ => self.forward_dom_events_to_js(runtime, |dom| dom.handle_input(boxes, event)),
+        }
+    }
+
     /// Dispatch an engine/host-originated event through the DOM's Rust
     /// listeners and then the JS shim listeners when the bindings are
     /// installed. The JS side runs via `__jawn_dom_dispatch_js`.
@@ -1370,6 +1491,8 @@ impl Page {
         target: crate::dom::NodeId,
         event: crate::events::Event,
     ) -> crate::events::Event {
+        let slot = self.dom_slot.clone();
+        let _link = slot.as_ref().map(|slot| slot.link(&mut self.dom));
         let event = self.dom.dispatch_event(target, event.clone());
         let modifiers = (event.modifiers.shift as u8)
             | ((event.modifiers.ctrl as u8) << 1)

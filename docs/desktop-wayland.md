@@ -400,6 +400,16 @@ desktop user's `~/.dmrc` stays owned by that user. Tests:
   native apps inherit it. `no_focus` on the floating Jawn widget keeps its
   Wayland re-map from taking focus from the app in front.
 
+## Compositor obstacles for the floating Guide
+
+On the JawnOS compositor the floating Guide's OS obstacle reader reads the
+compositor `list` socket (`desktop_obstacles.compositor_windows`): native
+toplevels and visible, mapped, unoccluded page-window content surfaces on the
+active desk are obstacles, while layer-shell helpers (`jawnos-voice-widget`,
+`jawnos-voice`, `jawnos-session`) and unbound page rows are skipped. This
+gives the native GTK overlay the same window avoidance the Sway tree reader
+provides on Sway.
+
 ## Testing
 
 - Pure pieces have `desktop/tests/test_*.py` unit tests (unittest), wired

@@ -36,6 +36,14 @@ try:
 except ImportError:  # pragma: no cover - direct module import in tests
     import usage  # type: ignore
 
+try:
+    from . import compositor_ipc
+except ImportError:  # pragma: no cover - direct module import in tests
+    compositor_ipc = None  # type: ignore
+
+# Layer-shell / session helpers that are never obstacles to the companion.
+COMPOSITOR_SKIP_APPS = ("jawnos-session", "jawnos-voice-widget", "jawnos-voice")
+
 LOG = logging.getLogger("jawnos.desktop.obstacles")
 
 # Relative importance when there is no fully clear cell left: a clickable is
@@ -378,6 +386,71 @@ def sway_windows(tree, own_pid=0, exclude_pids=None):
              "right": left + width, "bottom": top + height},
             app=app or "window",
             active=(focused is not None and node is focused) or bool(node.get("focused")),
+            kind="window")
+        if obstacle:
+            out.append(obstacle)
+    return out
+
+
+def compositor_windows(response=None, own_pid=0, exclude_pids=None,
+                       skip_apps=COMPOSITOR_SKIP_APPS):
+    """Visible JawnOS compositor rows as obstacles ({left,top,right,bottom,...}).
+
+    Native toplevels and page-window content surfaces on the active desk are
+    obstacles; a page row with no bound surface is DOM inside the page and is
+    already reported by the in-page layout obstacles. Rows are filtered like
+    ``sway_windows``: hidden, minimized, occluded and off-desk rows are skipped.
+    """
+    if response is None:
+        if compositor_ipc is None or not compositor_ipc.available():
+            return []
+        response = compositor_ipc.request("list")
+    if not isinstance(response, dict) or not response.get("ok"):
+        return []
+    try:
+        active = int(response.get("active_desk") or 0)
+    except (TypeError, ValueError):
+        active = 0
+    skip = {str(app) for app in (skip_apps or ())}
+    out = []
+    for row in response.get("windows") or []:
+        if not isinstance(row, dict):
+            continue
+        kind = str(row.get("kind") or "native")
+        is_page = kind == "page"
+        app = str(row.get("app") or "")
+        if app in skip:
+            continue
+        try:
+            desk = int(row.get("desk") or active or 0)
+        except (TypeError, ValueError):
+            desk = active
+        if active and desk and desk != active:
+            continue
+        if row.get("minimized"):
+            continue
+        if row.get("mapped") is False:
+            continue
+        if row.get("visible") is False:
+            continue
+        if row.get("occluded"):
+            continue
+        if is_page and not row.get("surface"):
+            continue
+        try:
+            left = float(row.get("x") or 0)
+            top = float(row.get("y") or 0)
+            width = float(row.get("w") or 0)
+            height = float(row.get("h") or 0)
+        except (TypeError, ValueError):
+            continue
+        if width <= 1 or height <= 1:
+            continue
+        obstacle = make_window_obstacle(
+            {"left": left, "top": top,
+             "right": left + width, "bottom": top + height},
+            app=app or str(row.get("name") or "window"),
+            active=bool(row.get("focused")),
             kind="window")
         if obstacle:
             out.append(obstacle)
@@ -887,6 +960,13 @@ class DesktopObstacleWatcher:
                                     exclude_pids=self.exclude_pids)
             except Exception as exc:
                 self.log.debug("sway obstacle read failed: %s", exc)
+                return []
+        if source == "compositor":
+            try:
+                return compositor_windows(own_pid=self.own_pid,
+                                          exclude_pids=self.exclude_pids)
+            except Exception as exc:
+                self.log.debug("compositor obstacle read failed: %s", exc)
                 return []
         if source == "x11":
             if self._x11 is None:

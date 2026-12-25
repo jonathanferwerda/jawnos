@@ -295,9 +295,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             );
             let mut handled = false;
             for event in &events {
-                handled |= page.dom.handle_input(&boxes, event);
+                if scriptable {
+                    if let Some(rt) = js_runtime.as_mut() {
+                        handled |= page.handle_input_to_js(&mut **rt, &boxes, event);
+                    }
+                } else {
+                    handled |= page.dom.handle_input(&boxes, event);
+                }
             }
-            if handled {
+            if handled || page.is_dirty() {
                 frame = page.frame(w, h);
                 let _ = window.present(&frame);
             }

@@ -5107,3 +5107,33 @@ compiled for Android.
   `guard_host_enforces_size_finite_arity_and_reentrancy` and
   `t/2166-jawn-web-a4-five-slices-10.t`.
 
+### Guide companion on jawn-web and the compositor landed 2026-12-25 (job 00000257)
+
+- **In-page Guide companion canvas surface landed 2026-12-25:** `src/canvas.rs`
+  exposes `Path2D` (methods, SVG path-data parsing, `addPath`) and accepts
+  `ctx.fill/stroke/clip(path)`, resizes a canvas backing in place
+  (`__jawn_canvas_resize`) and draws a DOM canvas by `_canvasId`. `src/dom_bindings.rs`
+  wires `document.createElement('canvas').getContext('2d')` to `jawnosCanvas`,
+  publishes `data-jawn-canvas` on the element, and `src/layout.rs` paints
+  canvas elements into the page scene through `render_scene_with_canvases` /
+  `render_frame_with_canvases`. `src/lib.rs` installs the canvas host functions
+  on the full `Page::run_page` path. Tests: `t/2166` companion additions in
+  `tests/canvas_path2d.rs` and `t/2105-jawn-web-engine.t`.
+- **Host input reaches JS page listeners landed 2026-12-25:**
+  `Page::handle_input_to_js` dispatches pointer, touch and key events to the
+  DOM and JS listeners (linking the DOM slot for the dispatch) so the floating
+  companion's drag, gaze, click and keyboard handlers work under the jawn-web
+  host, which now calls it from `src/bin/jawn_web.rs`. `persona_face.js`
+  re-measures the canvas host on every paint so a host without `ResizeObserver`
+  sizes the rig after layout. Tests: `pointer_input_reaches_js_listeners_for_the_floating_companion`
+  and `t/1625-persona-canvas.t`.
+- **Floating Guide obstacles on the compositor landed 2026-12-25:**
+  `desktop/jawnos_desktop/desktop_obstacles.py` adds `compositor_windows`, reading
+  the compositor `list` rows (native toplevels plus bound page-window content
+  surfaces on the active desk, skipping hidden/minimized/occluded rows and
+  layer-shell helpers), and the obstacle watcher selects it for the
+  `compositor` focus source. `t/1600-desktop-voice.t` runs the new pure test in
+  `desktop/tests/test_desktop_obstacles.py`. Raster (painted) companion layers
+  still need `Image`/`drawImage` support (job 00000262).
+
+

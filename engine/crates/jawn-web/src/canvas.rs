@@ -1644,6 +1644,21 @@ impl CanvasHub {
         self.lock().contexts.get(&id).cloned()
     }
 
+    /// Resize canvas `id` in place, clearing its pixels like a DOM canvas.
+    /// The id stays live so a context already held by page script keeps
+    /// drawing into the resized backing store.
+    pub fn resize(&self, id: u32, width: u32, height: u32) -> bool {
+        let width = width.clamp(1, 4096);
+        let height = height.clamp(1, 4096);
+        let mut state = self.lock();
+        if let Some(slot) = state.contexts.get_mut(&id) {
+            *slot = Canvas2D::new(width, height);
+            true
+        } else {
+            false
+        }
+    }
+
     pub fn remove(&self, id: u32) -> bool {
         self.lock().contexts.remove(&id).is_some()
     }
@@ -2298,6 +2313,16 @@ impl CanvasHub {
         )?;
         let hub = self.clone();
         runtime.define_host_function(
+            "__jawn_canvas_resize",
+            crate::hardening::guard_host(Box::new(move |args| {
+                let id = id_arg(args.first())?;
+                let width = u32_arg(args.get(1), "canvas width")?;
+                let height = u32_arg(args.get(2), "canvas height")?;
+                Ok(JsValue::Bool(hub.resize(id, width, height)))
+            })),
+        )?;
+        let hub = self.clone();
+        runtime.define_host_function(
             "__jawn_canvas_remove",
             crate::hardening::guard_host(Box::new(move |args| {
                 let id = id_arg(args.first())?;
@@ -2331,6 +2356,184 @@ pub const JAWNOS_CANVAS_SHIM_JS: &str = r##"
       }
     };
   }
+  function replayPath(ctx, path) {
+    ctx.beginPath();
+    for (var i = 0; i < path._ops.length; i++) {
+      var op = path._ops[i];
+      if (typeof ctx[op[0]] === "function") {
+        ctx[op[0]].apply(ctx, op.slice(1));
+      }
+    }
+  }
+
+  /* Path2D (A7): a retained path for ctx.fill(path)/stroke(path)/clip(path).
+     The constructor takes an SVG path-data string or another Path2D, matching
+     the DOM surface the Guide's persona_canvas.js builds its rig through. */
+  function Path2D(source) {
+    if (!(this instanceof Path2D)) { throw new TypeError("Path2D requires new"); }
+    this._jawnPath2D = true;
+    this._ops = [];
+    if (typeof source === "string") {
+      parsePathData(this, source);
+    } else if (source && source._jawnPath2D) {
+      for (var i = 0; i < source._ops.length; i++) {
+        this._ops.push(source._ops[i].slice());
+      }
+    }
+  }
+  Path2D.prototype._add = function (name, args) {
+    this._ops.push([name].concat(args));
+  };
+  Path2D.prototype.moveTo = function (x, y) { this._add("moveTo", [Number(x), Number(y)]); };
+  Path2D.prototype.lineTo = function (x, y) { this._add("lineTo", [Number(x), Number(y)]); };
+  Path2D.prototype.closePath = function () { this._add("closePath", []); };
+  Path2D.prototype.rect = function (x, y, w, h) {
+    this._add("rect", [Number(x), Number(y), Number(w), Number(h)]);
+  };
+  Path2D.prototype.quadraticCurveTo = function (cx, cy, x, y) {
+    this._add("quadraticCurveTo", [Number(cx), Number(cy), Number(x), Number(y)]);
+  };
+  Path2D.prototype.bezierCurveTo = function (cx1, cy1, cx2, cy2, x, y) {
+    this._add("bezierCurveTo", [
+      Number(cx1), Number(cy1), Number(cx2), Number(cy2), Number(x), Number(y)
+    ]);
+  };
+  Path2D.prototype.arc = function (cx, cy, r, start, end, ccw) {
+    this._add("arc", [Number(cx), Number(cy), Number(r), Number(start), Number(end), !!ccw]);
+  };
+  Path2D.prototype.ellipse = function (cx, cy, rx, ry, rot, start, end, ccw) {
+    this._add("ellipse", [Number(cx), Number(cy), Number(rx), Number(ry), Number(rot), Number(start), Number(end), !!ccw]);
+  };
+  Path2D.prototype.addPath = function (path, transform) {
+    if (!path || !path._jawnPath2D) { return; }
+    for (var i = 0; i < path._ops.length; i++) {
+      var op = path._ops[i];
+      var args = op.slice(1);
+      if (transform) {
+        if (op[0] === "rect") {
+          var rx = transform.a * args[0] + transform.c * args[1] + transform.e;
+          var ry = transform.b * args[0] + transform.d * args[1] + transform.f;
+          args[0] = rx; args[1] = ry;
+          args[2] = transform.a * args[2];
+          args[3] = transform.d * args[3];
+        } else if (op[0] === "moveTo" || op[0] === "lineTo" || op[0] === "quadraticCurveTo" || op[0] === "bezierCurveTo") {
+          for (var j = 0; j + 1 < args.length; j += 2) {
+            var px = args[j], py = args[j + 1];
+            args[j] = transform.a * px + transform.c * py + transform.e;
+            args[j + 1] = transform.b * px + transform.d * py + transform.f;
+          }
+        }
+      }
+      this._ops.push([op[0]].concat(args));
+    }
+  };
+  function parsePathData(path, data) {
+    var s = String(data || "");
+    var i = 0, n = s.length, cmd = "", nums = [];
+    function isSep(ch) { return ch === " " || ch === "\t" || ch === "\n" || ch === "\r" || ch === ","; }
+    function skip() { while (i < n && isSep(s.charAt(i))) { i++; } }
+    function number() {
+      skip();
+      var start = i;
+      if (s.charAt(i) === "+" || s.charAt(i) === "-") { i++; }
+      while (i < n && s.charAt(i) >= "0" && s.charAt(i) <= "9") { i++; }
+      if (s.charAt(i) === ".") { i++; while (i < n && s.charAt(i) >= "0" && s.charAt(i) <= "9") { i++; } }
+      if (s.charAt(i) === "e" || s.charAt(i) === "E") {
+        var save = i; i++;
+        if (s.charAt(i) === "+" || s.charAt(i) === "-") { i++; }
+        var digits = i;
+        while (i < n && s.charAt(i) >= "0" && s.charAt(i) <= "9") { i++; }
+        if (i === digits) { i = save; }
+      }
+      if (i === start) { return null; }
+      return parseFloat(s.slice(start, i));
+    }
+    function flag() { skip(); var ch = s.charAt(i); i++; return ch === "1"; }
+    var cx = 0, cy = 0, sx = 0, sy = 0, lastCtrlX = 0, lastCtrlY = 0, lastCmd = "";
+    while (i < n) {
+      skip();
+      if (i >= n) { break; }
+      var ch = s.charAt(i);
+      if ((ch >= "A" && ch <= "Z") || (ch >= "a" && ch <= "z")) { cmd = ch; i++; }
+      if (!cmd) { i++; continue; }
+      var rel = cmd === cmd.toLowerCase();
+      var c = cmd.toUpperCase();
+      if (c === "Z") { path.closePath(); cx = sx; cy = sy; lastCmd = c; continue; }
+      if (c === "M" || c === "L") {
+        var x = number(), y = number();
+        if (x === null || y === null) { i++; continue; }
+        if (rel) { x += cx; y += cy; }
+        if (c === "M") {
+          path.moveTo(x, y); sx = x; sy = y;
+          cmd = rel ? "l" : "L";
+        } else {
+          path.lineTo(x, y);
+        }
+        cx = x; cy = y; lastCmd = c;
+      } else if (c === "H" || c === "V") {
+        var v = number();
+        if (v === null) { i++; continue; }
+        if (c === "H") { var hx = rel ? cx + v : v; path.lineTo(hx, cy); cx = hx; }
+        else { var vy = rel ? cy + v : v; path.lineTo(cx, vy); cy = vy; }
+        lastCmd = c;
+      } else if (c === "C" || c === "S" || c === "Q" || c === "T") {
+        var x1, y1, x2, y2, ex, ey;
+        if (c === "C") {
+          x1 = number(); y1 = number(); x2 = number(); y2 = number(); ex = number(); ey = number();
+          if (ex === null) { i++; continue; }
+          if (rel) { x1 += cx; y1 += cy; x2 += cx; y2 += cy; ex += cx; ey += cy; }
+          path.bezierCurveTo(x1, y1, x2, y2, ex, ey);
+          lastCtrlX = x2; lastCtrlY = y2;
+        } else if (c === "S") {
+          x2 = number(); y2 = number(); ex = number(); ey = number();
+          if (ex === null) { i++; continue; }
+          if (rel) { x2 += cx; y2 += cy; ex += cx; ey += cy; }
+          x1 = cx; y1 = cy;
+          if (lastCmd === "C" || lastCmd === "S") { x1 = 2 * cx - lastCtrlX; y1 = 2 * cy - lastCtrlY; }
+          path.bezierCurveTo(x1, y1, x2, y2, ex, ey);
+          lastCtrlX = x2; lastCtrlY = y2;
+        } else if (c === "Q") {
+          x1 = number(); y1 = number(); ex = number(); ey = number();
+          if (ex === null) { i++; continue; }
+          if (rel) { x1 += cx; y1 += cy; ex += cx; ey += cy; }
+          path.quadraticCurveTo(x1, y1, ex, ey);
+          lastCtrlX = x1; lastCtrlY = y1;
+        } else {
+          ex = number(); ey = number();
+          if (ex === null) { i++; continue; }
+          if (rel) { ex += cx; ey += cy; }
+          x1 = cx; y1 = cy;
+          if (lastCmd === "Q" || lastCmd === "T") { x1 = 2 * cx - lastCtrlX; y1 = 2 * cy - lastCtrlY; }
+          path.quadraticCurveTo(x1, y1, ex, ey);
+          lastCtrlX = x1; lastCtrlY = y1;
+        }
+        cx = ex; cy = ey; lastCmd = c;
+      } else if (c === "A") {
+        var rx = number(), ry = number(), rot = number(), large = flag(), sweep = flag();
+        var ax = number(), ay = number();
+        if (ay === null) { i++; continue; }
+        if (rel) { ax += cx; ay += cy; }
+        /* An SVG elliptical arc as a canvas ellipse when it is a circle-like
+           sweep; the rig uses arcs only for small rounded corners. */
+        var arx = Math.abs(rx), ary = Math.abs(ry);
+        if (arx > 0 && ary > 0) {
+          var midx = (cx + ax) / 2, midy = (cy + ay) / 2;
+          var ang = Math.atan2(ay - cy, ax - cx);
+          var half = Math.sqrt(Math.pow((ax - cx) / 2, 2) + Math.pow((ay - cy) / 2, 2));
+          var start = ang - Math.PI;
+          var end = ang;
+          if (!sweep) { start = ang; end = ang + Math.PI; }
+          path.ellipse(midx, midy, arx, ary, (Number(rot) || 0) * Math.PI / 180, start, end, !sweep);
+          void half; void large;
+        }
+        cx = ax; cy = ay; lastCmd = c;
+      } else {
+        i++;
+      }
+    }
+  }
+  globalThis.Path2D = Path2D;
+
   function makeContext(id, width, height) {
     var ctx = {
       canvas: { width: width, height: height, _id: id },
@@ -2390,7 +2593,8 @@ pub const JAWNOS_CANVAS_SHIM_JS: &str = r##"
         return { width: w, height: h, data: data };
       },
       drawImage: function (source, a, b, c, d, e, f, g, h) {
-        if (!source || source._id === undefined) { return; }
+        var sourceId = source && source._canvasId !== undefined ? source._canvasId : (source ? source._id : undefined);
+        if (!source || sourceId === undefined) { return; }
         var sw = Number(source.width) || 0;
         var sh = Number(source.height) || 0;
         var args;
@@ -2402,7 +2606,7 @@ pub const JAWNOS_CANVAS_SHIM_JS: &str = r##"
           args = [Number(a), Number(b), Number(c), Number(d), Number(e), Number(f), Number(g), Number(h)];
         }
         __jawn_canvas_draw_canvas(
-          this._id, source._id,
+          this._id, sourceId,
           args[0], args[1], args[2], args[3],
           args[4], args[5], args[6], args[7]
         );
@@ -2477,9 +2681,18 @@ pub const JAWNOS_CANVAS_SHIM_JS: &str = r##"
           Number(x0), Number(y0), Number(r0), Number(x1), Number(y1), Number(r1)
         ]);
       },
-      clip: function () { __jawn_canvas_clip(this._id); },
-      fill: function () { __jawn_canvas_fill(this._id); },
-      stroke: function () { __jawn_canvas_stroke(this._id); },
+      clip: function (path, rule) {
+        if (path && path._jawnPath2D) { replayPath(this, path); }
+        __jawn_canvas_clip(this._id);
+      },
+      fill: function (path, rule) {
+        if (path && path._jawnPath2D) { replayPath(this, path); }
+        __jawn_canvas_fill(this._id);
+      },
+      stroke: function (path) {
+        if (path && path._jawnPath2D) { replayPath(this, path); }
+        __jawn_canvas_stroke(this._id);
+      },
       getPixel: function (x, y) {
         var raw = __jawn_canvas_pixel(this._id, Number(x), Number(y));
         return raw === null ? null : JSON.parse(String(raw));
@@ -2587,6 +2800,9 @@ pub const JAWNOS_CANVAS_SHIM_JS: &str = r##"
         },
         remove: function () { return __jawn_canvas_remove(id); }
       };
+    },
+    resize: function (id, width, height) {
+      return !!__jawn_canvas_resize(Number(id), Number(width) || 1, Number(height) || 1);
     }
   };
 })();

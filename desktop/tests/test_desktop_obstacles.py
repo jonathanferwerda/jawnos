@@ -124,6 +124,48 @@ class DesktopObstacleTests(unittest.TestCase):
                           windows[0]["right"], windows[0]["bottom"]),
                          (0.0, 0.0, 1200.0, 900.0))
 
+    def test_compositor_windows_maps_native_and_page_surfaces(self):
+        response = {
+            "ok": True,
+            "active_desk": 1,
+            "windows": [
+                {"kind": "native", "id": 1, "app": "foot", "name": "foot",
+                 "x": 100, "y": 80, "w": 600, "h": 400, "desk": 1,
+                 "mapped": True, "focused": True, "minimized": False},
+                {"kind": "page", "id": "music", "app": "Music",
+                 "name": "Music", "x": 200, "y": 120, "w": 420, "h": 300,
+                 "desk": 1, "mapped": True, "visible": True,
+                 "surface": True, "occluded": False, "focused": False},
+                {"kind": "page", "id": "jawnos", "app": "jawnos",
+                 "name": "JawnOS", "x": 0, "y": 0, "w": 1280, "h": 720,
+                 "desk": 1, "mapped": True, "visible": True,
+                 "surface": False, "focused": False},
+                {"kind": "page", "id": "hidden-app", "app": "Hidden",
+                 "name": "Hidden", "x": 10, "y": 10, "w": 200, "h": 200,
+                 "desk": 1, "mapped": True, "visible": True,
+                 "surface": True, "occluded": True, "focused": False},
+                {"kind": "native", "id": 2, "app": "other", "name": "Other",
+                 "x": 0, "y": 0, "w": 300, "h": 300, "desk": 2,
+                 "mapped": True, "minimized": False},
+                {"kind": "native", "id": 3, "app": "minimized",
+                 "name": "Minimized", "x": 0, "y": 0, "w": 300,
+                 "h": 300, "desk": 1, "mapped": True, "minimized": True},
+                {"kind": "native", "id": 4, "app": "jawnos-voice-widget",
+                 "name": "jawn", "x": 0, "y": 0, "w": 50, "h": 50,
+                 "desk": 1, "mapped": True, "minimized": False},
+            ],
+        }
+        windows = do.compositor_windows(response)
+        self.assertEqual([w["app"] for w in windows], ["foot", "Music"])
+        foot, music = windows
+        self.assertTrue(foot["active"])
+        self.assertEqual((foot["left"], foot["top"], foot["right"], foot["bottom"]),
+                         (100.0, 80.0, 700.0, 480.0))
+        self.assertEqual((music["left"], music["top"], music["right"], music["bottom"]),
+                         (200.0, 120.0, 620.0, 420.0))
+        self.assertFalse(music["active"])
+        self.assertEqual(do.compositor_windows({"ok": False}), [])
+
     def test_clickable_roles_cover_browser_chrome_and_action_icons(self):
         self.assertEqual(do.element_kind("page tab list"), "control")
         self.assertEqual(do.element_kind("tab list"), "control")

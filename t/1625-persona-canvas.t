@@ -64,6 +64,8 @@ like($canvas, qr/if \(typeof Path2D !== 'function'\) \{ return null; \}/,
 # --- the face wiring source -------------------------------------------------
 like($face, qr/^function thejawnFaceCanvasMirror\(svg\)/m, 'the face mirrors svg transform/opacity onto the canvas');
 like($face, qr/^function thejawnFaceCanvasPaintFrame\(svg, params, opts\)/m, 'the face paints canvas frames');
+like($face, qr/Measure every paint: a host without ResizeObserver/,
+	'the paint frame re-measures on a host without ResizeObserver (jawn-web)');
 like($face, qr/^function thejawnFaceCanvasMeasure\(svg\)/m, 'the face measures the canvas host');
 like($face, qr/^function thejawnFaceCanvasRebuild\(svg\)/m, 'the face rebuilds the compiled model after markup changes');
 like($face, qr/^function thejawnFaceCanvasAttach\(svg\)/m, 'the face attaches a sibling canvas once');
