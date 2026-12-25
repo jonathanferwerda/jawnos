@@ -116,6 +116,56 @@ pub fn decode_deflate(data: &[u8], max_output: usize) -> Result<Vec<u8>, String>
     inflate_raw(data, max_output)
 }
 
+/// Encode `data` as raw DEFLATE stored blocks (BFINAL=1 on the last block).
+pub fn deflate_raw(data: &[u8]) -> Vec<u8> {
+    let mut out = Vec::new();
+    if data.is_empty() {
+        out.extend_from_slice(&[0x01, 0x00, 0x00, 0xff, 0xff]);
+        return out;
+    }
+    let chunks: Vec<&[u8]> = data.chunks(65_535).collect();
+    for (index, chunk) in chunks.iter().enumerate() {
+        let final_block = index + 1 == chunks.len();
+        out.push(if final_block { 0x01 } else { 0x00 });
+        let len = chunk.len() as u16;
+        out.extend_from_slice(&len.to_le_bytes());
+        out.extend_from_slice(&(!len).to_le_bytes());
+        out.extend_from_slice(chunk);
+    }
+    out
+}
+
+/// Produce a raw DEFLATE stream with a sync-flush tail (untrimmed).
+pub fn deflate_stored(data: &[u8]) -> Vec<u8> {
+    let mut out = Vec::new();
+    for chunk in data.chunks(65_535) {
+        out.push(0x00);
+        let len = chunk.len() as u16;
+        out.extend_from_slice(&len.to_le_bytes());
+        out.extend_from_slice(&(!len).to_le_bytes());
+        out.extend_from_slice(chunk);
+    }
+    out.extend_from_slice(&[0x00, 0x00, 0x00, 0xff, 0xff]);
+    out
+}
+
+/// RFC 7692 permessage-deflate compression with the trailing sync-flush
+/// marker removed as the extension requires.
+pub fn permessage_deflate_compress(data: &[u8]) -> Vec<u8> {
+    let mut raw = deflate_stored(data);
+    raw.truncate(raw.len() - 4);
+    raw
+}
+
+/// RFC 7692 permessage-deflate decompression with a bounded output.
+pub fn permessage_deflate_decompress(data: &[u8], max_output: usize) -> Result<Vec<u8>, String> {
+    let mut raw = Vec::with_capacity(data.len() + 9);
+    raw.extend_from_slice(data);
+    raw.extend_from_slice(&[0x00, 0x00, 0xff, 0xff]);
+    raw.extend_from_slice(&[0x01, 0x00, 0x00, 0xff, 0xff]);
+    inflate_raw(&raw, max_output)
+}
+
 /// Inflate a raw DEFLATE (RFC 1951) stream, stopping once `max_output` bytes
 /// would be exceeded.
 pub fn inflate_raw(data: &[u8], max_output: usize) -> Result<Vec<u8>, String> {

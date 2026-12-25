@@ -42,6 +42,7 @@ mod events;
 mod forms;
 mod hardening;
 mod html;
+mod http2;
 mod image_decode;
 mod indexeddb;
 mod ipc;
@@ -155,11 +156,16 @@ pub use modules::{
     run_entry_module, static_imports, transform_module, ModuleFailure, ModuleReport,
     TransformedModule, MODULE_REGISTRY_GLOBAL,
 };
+pub use http2::{
+    client_preface, next_stream_id, parse_settings, settings_frame, Http2Connection, Http2Error,
+    Http2Frame, DEFAULT_MAX_FRAME_SIZE, FLAG_ACK, FLAG_END_HEADERS, FLAG_END_STREAM, FRAME_DATA,
+    FRAME_HEADERS, FRAME_PING, FRAME_SETTINGS, FRAME_WINDOW_UPDATE, HTTP2_PREFACE,
+};
 pub use net::{
     parse_content_range, parse_retry_after, range_header, resolve_url, Credentials, HeaderMap,
-    HttpRequest, HttpResponse, NetError, Network, OfflineTransport, RedirectMode, ReferrerPolicy,
-    RequestCache, RequestInit, RequestMode, ScriptedTransport, TcpTransport, Transport, ACCEPT_ENCODING,
-    FETCH_SHIM_JS, MAX_REDIRECTS, MAX_RETRY_AFTER_SECONDS,
+    HttpRequest, HttpResponse, NetError, Network, OfflineTransport, ProxyTransport, RedirectMode,
+    ReferrerPolicy, RequestCache, RequestInit, RequestMode, ScriptedTransport, TcpTransport,
+    Transport, ACCEPT_ENCODING, FETCH_SHIM_JS, MAX_REDIRECTS, MAX_RETRY_AFTER_SECONDS,
 };
 pub use pins::{sha256, CertificatePin, CertificatePins, PinError, PinKind};
 #[cfg(feature = "native-tls")]
@@ -266,11 +272,12 @@ pub use update::{
     UpdateManifest, HOUR_MS,
 };
 pub use websocket::{
-    accept_key, close_payload, connect_tcp, decode_frame, generate_client_key,
-    handshake_request, parse_close_code, validate_handshake, Frame, MemoryStream,
-    MessageAssembler, OpCode, WebSocket, WebSocketError, WebSocketHub, WebSocketMessage,
-    WebSocketPoll, WebSocketState, WebSocketStream, WEBSOCKET_GUID, WEBSOCKET_SHIM_JS,
-    MAX_QUEUED_SEND_BYTES,
+    accept_key, close_payload, compress_permessage_deflate, connect_tcp, decode_frame,
+    decompress_permessage_deflate, generate_client_key, handshake_request,
+    handshake_request_with_headers, parse_close_code, parse_permessage_deflate, validate_handshake, Frame, MemoryStream,
+    MessageAssembler, OpCode, PerMessageDeflate, WebSocket, WebSocketError, WebSocketHub,
+    WebSocketMessage, WebSocketPoll, WebSocketState, WebSocketStream, MAX_PERMESSAGE_DEFLATE_BYTES,
+    WEBSOCKET_GUID, WEBSOCKET_SHIM_JS, MAX_QUEUED_SEND_BYTES,
 };
 #[cfg(feature = "native-tls")]
 pub use websocket::connect_tls;

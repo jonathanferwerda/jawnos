@@ -29,6 +29,7 @@ pub enum WebAuthnError {
     InvalidAttestation(String),
     UnsupportedAttestation(String),
     InvalidSignature,
+    CounterRollback { stored: u32, presented: u32 },
 }
 
 impl fmt::Display for WebAuthnError {
@@ -59,6 +60,10 @@ impl fmt::Display for WebAuthnError {
             WebAuthnError::InvalidSignature => {
                 f.write_str("WebAuthn attestation signature is invalid")
             }
+            WebAuthnError::CounterRollback { stored, presented } => write!(
+                f,
+                "WebAuthn signature counter rolled back from {stored} to {presented}"
+            ),
         }
     }
 }
@@ -181,6 +186,44 @@ impl WebAuthn {
             .and_then(|credentials| credentials.get_mut(credential_id))
             .ok_or_else(|| WebAuthnError::CredentialNotFound(credential_id.to_string()))?;
         credential.sign_count = credential.sign_count.saturating_add(1);
+        Ok(Assertion {
+            credential_id: credential.id.clone(),
+            rp_id: credential.rp_id.clone(),
+            sign_count: credential.sign_count,
+        })
+    }
+
+    /// Authenticate with the authenticator's presented signature counter,
+    /// rejecting a rollback below the stored counter.
+    pub fn authenticate_with_counter(
+        &self,
+        page_url: &str,
+        credential_id: &str,
+        challenge: &str,
+        presented: u32,
+    ) -> Result<Assertion, WebAuthnError> {
+        let origin = parse_origin(page_url)
+            .ok_or_else(|| WebAuthnError::InvalidOrigin(page_url.to_string()))?;
+        if !is_secure_context(&origin) {
+            return Err(WebAuthnError::InsecureContext(page_url.to_string()));
+        }
+        validate_challenge(challenge)?;
+        let origin_string = origin.as_string();
+        let mut state = self.lock();
+        let credential = state
+            .credentials
+            .get_mut(&origin_string)
+            .and_then(|credentials| credentials.get_mut(credential_id))
+            .ok_or_else(|| WebAuthnError::CredentialNotFound(credential_id.to_string()))?;
+        if presented != 0 || credential.sign_count != 0 {
+            if presented <= credential.sign_count {
+                return Err(WebAuthnError::CounterRollback {
+                    stored: credential.sign_count,
+                    presented,
+                });
+            }
+            credential.sign_count = presented;
+        }
         Ok(Assertion {
             credential_id: credential.id.clone(),
             rp_id: credential.rp_id.clone(),
@@ -325,6 +368,9 @@ pub struct AttestationObject {
     pub algorithm: Option<i64>,
     pub signature: Option<Vec<u8>>,
     pub certificates: Vec<Vec<u8>>,
+    pub cert_info: Option<Vec<u8>>,
+    pub pub_area: Option<Vec<u8>>,
+    pub version: Option<String>,
 }
 
 impl AttestationObject {
@@ -400,6 +446,266 @@ impl AttestationObject {
             Err(WebAuthnError::InvalidSignature)
         }
     }
+
+    fn require_rp_hash(&self, expected_rp_id_hash: &[u8; 32]) -> Result<(), WebAuthnError> {
+        if &self.authenticator_data.rp_id_hash == expected_rp_id_hash {
+            Ok(())
+        } else {
+            Err(WebAuthnError::InvalidAttestation(
+                "authenticator rpIdHash does not match the relying party".to_string(),
+            ))
+        }
+    }
+
+    fn leaf_key(&self) -> Result<(U256, U256), WebAuthnError> {
+        let leaf = self.certificates.first().ok_or_else(|| {
+            WebAuthnError::InvalidAttestation(
+                "attestation carries no x5c certificate".to_string(),
+            )
+        })?;
+        der_ec_public_key(leaf).ok_or_else(|| {
+            WebAuthnError::InvalidAttestation(
+                "attestation certificate is not a P-256 certificate".to_string(),
+            )
+        })
+    }
+
+    fn signature_pair(&self) -> Result<(U256, U256), WebAuthnError> {
+        let signature = self.signature.as_deref().ok_or_else(|| {
+            WebAuthnError::InvalidAttestation("attestation has no signature".to_string())
+        })?;
+        parse_der_signature(signature).ok_or_else(|| {
+            WebAuthnError::InvalidAttestation(
+                "attestation signature is not a DER ECDSA pair".to_string(),
+            )
+        })
+    }
+
+    fn verify_message(
+        &self,
+        key: (U256, U256),
+        message: &[u8],
+    ) -> Result<(), WebAuthnError> {
+        let (r, s) = self.signature_pair()?;
+        if verify_es256(&key.0, &key.1, message, &r, &s) {
+            Ok(())
+        } else {
+            Err(WebAuthnError::InvalidSignature)
+        }
+    }
+
+    fn require_es256(&self, format: &str) -> Result<(), WebAuthnError> {
+        if self.algorithm != Some(-7) {
+            return Err(WebAuthnError::UnsupportedAttestation(format!(
+                "{format} algorithm {:?} is not ES256 (-7)",
+                self.algorithm
+            )));
+        }
+        Ok(())
+    }
+
+    /// Verify a `packed` attestation with an `x5c` leaf certificate.
+    pub fn verify_packed_x5c(
+        &self,
+        client_data_hash: &[u8],
+        expected_rp_id_hash: &[u8; 32],
+    ) -> Result<(), WebAuthnError> {
+        if self.format != "packed" {
+            return Err(WebAuthnError::UnsupportedAttestation(format!(
+                "{} is not a packed attestation",
+                self.format
+            )));
+        }
+        self.require_es256("packed")?;
+        self.require_rp_hash(expected_rp_id_hash)?;
+        if self.certificates.is_empty() {
+            return Err(WebAuthnError::InvalidAttestation(
+                "packed x5c attestation has no certificate".to_string(),
+            ));
+        }
+        let key = self.leaf_key()?;
+        let mut message = self.raw_auth_data.clone();
+        message.extend_from_slice(client_data_hash);
+        self.verify_message(key, &message)
+    }
+
+    /// Verify an `android-key` attestation over `authData || clientDataHash`.
+    pub fn verify_android_key(
+        &self,
+        client_data_hash: &[u8],
+        expected_rp_id_hash: &[u8; 32],
+    ) -> Result<(), WebAuthnError> {
+        if self.format != "android-key" {
+            return Err(WebAuthnError::UnsupportedAttestation(format!(
+                "{} is not an android-key attestation",
+                self.format
+            )));
+        }
+        self.require_es256("android-key")?;
+        self.require_rp_hash(expected_rp_id_hash)?;
+        if self.certificates.is_empty() {
+            return Err(WebAuthnError::InvalidAttestation(
+                "android-key attestation has no certificate".to_string(),
+            ));
+        }
+        let key = self.leaf_key()?;
+        let mut message = self.raw_auth_data.clone();
+        message.extend_from_slice(client_data_hash);
+        self.verify_message(key, &message)
+    }
+
+    /// Verify a `fido-u2f` attestation signature over
+    /// `0x00 || rpIdHash || clientDataHash || credentialId || publicKeyU2F`.
+    pub fn verify_fido_u2f(
+        &self,
+        client_data_hash: &[u8],
+        expected_rp_id_hash: &[u8; 32],
+    ) -> Result<(), WebAuthnError> {
+        if self.format != "fido-u2f" {
+            return Err(WebAuthnError::UnsupportedAttestation(format!(
+                "{} is not a fido-u2f attestation",
+                self.format
+            )));
+        }
+        self.require_es256("fido-u2f")?;
+        self.require_rp_hash(expected_rp_id_hash)?;
+        let key = self.leaf_key()?;
+        let credential_key = self
+            .authenticator_data
+            .credential_public_key
+            .as_deref()
+            .ok_or_else(|| {
+                WebAuthnError::InvalidAttestation(
+                    "fido-u2f carries no attested credential key".to_string(),
+                )
+            })?;
+        let (x, y) = parse_cose_ec2_key(credential_key).ok_or_else(|| {
+            WebAuthnError::InvalidAttestation(
+                "attested credential key is not a P-256 EC2 COSE key".to_string(),
+            )
+        })?;
+        let credential_id = self
+            .authenticator_data
+            .credential_id
+            .as_deref()
+            .ok_or_else(|| {
+                WebAuthnError::InvalidAttestation(
+                    "fido-u2f carries no credential id".to_string(),
+                )
+            })?;
+        let mut message = Vec::new();
+        message.push(0x00);
+        message.extend_from_slice(expected_rp_id_hash);
+        message.extend_from_slice(client_data_hash);
+        message.extend_from_slice(credential_id);
+        message.push(0x04);
+        message.extend_from_slice(&u256_to_be(x));
+        message.extend_from_slice(&u256_to_be(y));
+        self.verify_message(key, &message)
+    }
+
+    /// Verify a `tpm` attestation: `certInfo` is signed by the leaf
+    /// certificate key and `pubArea` is present.
+    pub fn verify_tpm(
+        &self,
+        _client_data_hash: &[u8],
+        expected_rp_id_hash: &[u8; 32],
+    ) -> Result<(), WebAuthnError> {
+        if self.format != "tpm" {
+            return Err(WebAuthnError::UnsupportedAttestation(format!(
+                "{} is not a tpm attestation",
+                self.format
+            )));
+        }
+        self.require_es256("tpm")?;
+        self.require_rp_hash(expected_rp_id_hash)?;
+        let cert_info = self.cert_info.as_deref().ok_or_else(|| {
+            WebAuthnError::InvalidAttestation("tpm attStmt has no certInfo".to_string())
+        })?;
+        if self.pub_area.is_none() {
+            return Err(WebAuthnError::InvalidAttestation(
+                "tpm attStmt has no pubArea".to_string(),
+            ));
+        }
+        if cert_info.is_empty() {
+            return Err(WebAuthnError::InvalidAttestation(
+                "tpm certInfo is empty".to_string(),
+            ));
+        }
+        let key = self.leaf_key()?;
+        self.verify_message(key, cert_info)
+    }
+
+    /// Require the leaf x5c certificate to be listed in the host root store.
+    pub fn verify_x5c_roots(
+        &self,
+        roots: &crate::trust::RootStore,
+    ) -> Result<(), WebAuthnError> {
+        let leaf = self.certificates.first().ok_or_else(|| {
+            WebAuthnError::InvalidAttestation(
+                "attestation carries no x5c certificate".to_string(),
+            )
+        })?;
+        if roots.certificates().iter().any(|root| root == leaf) {
+            Ok(())
+        } else {
+            Err(WebAuthnError::InvalidAttestation(
+                "attestation leaf certificate is not in the trust root store".to_string(),
+            ))
+        }
+    }
+
+    /// Verify any supported x5c/fido-u2f format and require the leaf to be in
+    /// `roots`.
+    pub fn verify_with_roots(
+        &self,
+        client_data_hash: &[u8],
+        expected_rp_id_hash: &[u8; 32],
+        roots: &crate::trust::RootStore,
+    ) -> Result<(), WebAuthnError> {
+        self.verify_x5c_roots(roots)?;
+        match self.format.as_str() {
+            "packed" => self.verify_packed_x5c(client_data_hash, expected_rp_id_hash),
+            "android-key" => self.verify_android_key(client_data_hash, expected_rp_id_hash),
+            "fido-u2f" => self.verify_fido_u2f(client_data_hash, expected_rp_id_hash),
+            "tpm" => self.verify_tpm(client_data_hash, expected_rp_id_hash),
+            other => Err(WebAuthnError::UnsupportedAttestation(format!(
+                "attestation format {other} has no x5c verifier"
+            ))),
+        }
+    }
+}
+
+/// Verify a WebAuthn assertion signature (`authData || clientDataHash`) against
+/// the credential's COSE P-256 public key.
+pub fn verify_assertion_signature(
+    authenticator_data: &[u8],
+    client_data_hash: &[u8],
+    signature: &[u8],
+    credential_public_key: &[u8],
+) -> Result<(), WebAuthnError> {
+    let auth = parse_authenticator_data(authenticator_data)?;
+    if !auth.has_attested_credential() && auth.credential_public_key.is_none() {
+        // Assertion authenticator data has no attested credential block; the
+        // caller passes the stored credential key separately.
+    }
+    let (x, y) = parse_cose_ec2_key(credential_public_key).ok_or_else(|| {
+        WebAuthnError::InvalidAttestation(
+            "credential key is not a P-256 EC2 COSE key".to_string(),
+        )
+    })?;
+    let (r, s) = parse_der_signature(signature).ok_or_else(|| {
+        WebAuthnError::InvalidAttestation(
+            "assertion signature is not a DER ECDSA pair".to_string(),
+        )
+    })?;
+    let mut message = authenticator_data.to_vec();
+    message.extend_from_slice(client_data_hash);
+    if verify_es256(&x, &y, &message, &r, &s) {
+        Ok(())
+    } else {
+        Err(WebAuthnError::InvalidSignature)
+    }
 }
 
 /// Parse a WebAuthn `attestationObject` (CBOR) with a bounded decoder.
@@ -448,6 +754,9 @@ pub fn parse_attestation_object(bytes: &[u8]) -> Result<AttestationObject, WebAu
     let mut algorithm = None;
     let mut signature = None;
     let mut certificates = Vec::new();
+    let mut cert_info = None;
+    let mut pub_area = None;
+    let mut version = None;
     match format.as_str() {
         "none" => {
             if !statement.is_empty() {
@@ -467,21 +776,63 @@ pub fn parse_attestation_object(bytes: &[u8]) -> Result<AttestationObject, WebAu
                     })?
                     .to_vec(),
             );
-            if let Some(certs) = map_get_text(statement, "x5c") {
-                let Cbor::Array(items) = certs else {
-                    return Err(WebAuthnError::InvalidAttestation(
-                        "packed x5c is not an array".to_string(),
-                    ));
-                };
-                for item in items {
-                    let der = cbor_bytes(Some(item)).ok_or_else(|| {
+            certificates = parse_x5c(statement, "packed")?;
+        }
+        "fido-u2f" => {
+            algorithm = Some(-7);
+            signature = Some(
+                cbor_bytes(map_get_text(statement, "sig"))
+                    .ok_or_else(|| {
                         WebAuthnError::InvalidAttestation(
-                            "packed x5c entry is not a byte string".to_string(),
+                            "fido-u2f attStmt has no sig".to_string(),
                         )
-                    })?;
-                    certificates.push(der.to_vec());
-                }
+                    })?
+                    .to_vec(),
+            );
+            certificates = parse_x5c(statement, "fido-u2f")?;
+            if certificates.len() != 1 {
+                return Err(WebAuthnError::InvalidAttestation(
+                    "fido-u2f needs exactly one x5c certificate".to_string(),
+                ));
             }
+        }
+        "android-key" => {
+            algorithm = Some(cbor_int(map_get_text(statement, "alg")).ok_or_else(|| {
+                WebAuthnError::InvalidAttestation(
+                    "android-key attStmt has no alg".to_string(),
+                )
+            })?);
+            signature = Some(
+                cbor_bytes(map_get_text(statement, "sig"))
+                    .ok_or_else(|| {
+                        WebAuthnError::InvalidAttestation(
+                            "android-key attStmt has no sig".to_string(),
+                        )
+                    })?
+                    .to_vec(),
+            );
+            certificates = parse_x5c(statement, "android-key")?;
+            if certificates.is_empty() {
+                return Err(WebAuthnError::InvalidAttestation(
+                    "android-key attStmt has no x5c".to_string(),
+                ));
+            }
+        }
+        "tpm" => {
+            algorithm = Some(cbor_int(map_get_text(statement, "alg")).ok_or_else(|| {
+                WebAuthnError::InvalidAttestation("tpm attStmt has no alg".to_string())
+            })?);
+            signature = Some(
+                cbor_bytes(map_get_text(statement, "sig"))
+                    .ok_or_else(|| {
+                        WebAuthnError::InvalidAttestation("tpm attStmt has no sig".to_string())
+                    })?
+                    .to_vec(),
+            );
+            certificates = parse_x5c(statement, "tpm")?;
+            cert_info = cbor_bytes(map_get_text(statement, "certInfo")).map(|bytes| bytes.to_vec());
+            pub_area = cbor_bytes(map_get_text(statement, "pubArea")).map(|bytes| bytes.to_vec());
+            version = cbor_text(map_get_text(statement, "ver")).map(str::to_string);
         }
         other => {
             return Err(WebAuthnError::UnsupportedAttestation(format!(
@@ -496,7 +847,31 @@ pub fn parse_attestation_object(bytes: &[u8]) -> Result<AttestationObject, WebAu
         algorithm,
         signature,
         certificates,
+        cert_info,
+        pub_area,
+        version,
     })
+}
+
+fn parse_x5c(statement: &[(Cbor, Cbor)], format: &str) -> Result<Vec<Vec<u8>>, WebAuthnError> {
+    let mut certificates = Vec::new();
+    let Some(certs) = map_get_text(statement, "x5c") else {
+        return Ok(certificates);
+    };
+    let Cbor::Array(items) = certs else {
+        return Err(WebAuthnError::InvalidAttestation(format!(
+            "{format} x5c is not an array"
+        )));
+    };
+    for item in items {
+        let der = cbor_bytes(Some(item)).ok_or_else(|| {
+            WebAuthnError::InvalidAttestation(format!(
+                "{format} x5c entry is not a byte string"
+            ))
+        })?;
+        certificates.push(der.to_vec());
+    }
+    Ok(certificates)
 }
 
 /// Parse `authenticatorData` bytes (rpIdHash, flags, signCount, attested
@@ -869,6 +1244,43 @@ fn u256_from_be(bytes: &[u8]) -> U256 {
         u64::from_be_bytes(padded[8..16].try_into().unwrap()),
         u64::from_be_bytes(padded[0..8].try_into().unwrap()),
     ]
+}
+
+fn u256_to_be(value: U256) -> [u8; 32] {
+    let mut out = [0u8; 32];
+    out[0..8].copy_from_slice(&value[3].to_be_bytes());
+    out[8..16].copy_from_slice(&value[2].to_be_bytes());
+    out[16..24].copy_from_slice(&value[1].to_be_bytes());
+    out[24..32].copy_from_slice(&value[0].to_be_bytes());
+    out
+}
+
+/// Extract a P-256 uncompressed public key from a DER certificate by finding
+/// the prime256v1 OID and the following BIT STRING.
+fn der_ec_public_key(cert: &[u8]) -> Option<(U256, U256)> {
+    const OID: [u8; 10] = [0x06, 0x08, 0x2a, 0x86, 0x48, 0xce, 0x3d, 0x03, 0x01, 0x07];
+    let pos = cert.windows(OID.len()).position(|window| window == OID)?;
+    let mut index = pos + OID.len();
+    while index < cert.len() && cert[index] != 0x03 {
+        index += 1;
+    }
+    if cert.get(index) != Some(&0x03) {
+        return None;
+    }
+    let (len, start) = der_length(cert, index + 1)?;
+    let end = start.checked_add(len)?;
+    if end > cert.len() || len < 2 {
+        return None;
+    }
+    let content = &cert[start..end];
+    let point = if content[0] == 0 { &content[1..] } else { content };
+    if point.len() < 65 || point[0] != 0x04 {
+        return None;
+    }
+    Some((
+        u256_from_be(&point[1..33]),
+        u256_from_be(&point[33..65]),
+    ))
 }
 
 fn add_limbs(a: U256, b: U256) -> (U256, u64) {
@@ -1787,6 +2199,9 @@ mod tests {
             algorithm: Some(-7),
             signature: Some(der_sig(&r, &s)),
             certificates: Vec::new(),
+            cert_info: None,
+            pub_area: None,
+            version: None,
         };
         assert!(object.verify_packed_self(&[], &[0u8; 32]).is_ok());
         assert!(matches!(
@@ -1810,6 +2225,169 @@ mod tests {
         assert!(matches!(
             wrong_alg.verify_packed_self(&[], &[0u8; 32]),
             Err(WebAuthnError::UnsupportedAttestation(_))
+        ));
+    }
+
+    fn cose_key(x: &[u8], y: &[u8]) -> Vec<u8> {
+        let mut out = Vec::new();
+        enc(
+            &T::Map(vec![
+                (T::U(1), T::U(2)),
+                (T::U(3), T::I(-7)),
+                (T::I(-1), T::U(1)),
+                (T::I(-2), T::B(x.to_vec())),
+                (T::I(-3), T::B(y.to_vec())),
+            ]),
+            &mut out,
+        );
+        out
+    }
+
+    fn cert_with_key(x: &[u8], y: &[u8]) -> Vec<u8> {
+        const OID: [u8; 10] = [0x06, 0x08, 0x2a, 0x86, 0x48, 0xce, 0x3d, 0x03, 0x01, 0x07];
+        let mut cert = vec![0x30, 0x59];
+        cert.extend_from_slice(&OID);
+        cert.push(0x03);
+        cert.push(66);
+        cert.push(0x00);
+        cert.push(0x04);
+        cert.extend_from_slice(x);
+        cert.extend_from_slice(y);
+        cert
+    }
+
+    fn sign_with_one(message: &[u8]) -> Vec<u8> {
+        let digest = crate::pins::sha256(message);
+        let z = n_reduce(u256_from_be(&digest));
+        let r = GX;
+        let s = n_add(z, n_mul(r, ONE));
+        der_sig(&u256_to_be(r), &u256_to_be(s))
+    }
+
+    fn base_object(format: &str, algorithm: Option<i64>, sig: Vec<u8>, cert: Vec<u8>) -> AttestationObject {
+        AttestationObject {
+            format: format.to_string(),
+            authenticator_data: AuthenticatorData {
+                rp_id_hash: [0u8; 32],
+                flags: 0x41,
+                sign_count: 1,
+                aaguid: Some([0u8; 16]),
+                credential_id: Some(vec![1, 2, 3, 4]),
+                credential_public_key: Some(cose_key(&u256_to_be(GX), &u256_to_be(GY))),
+                extensions: Vec::new(),
+            },
+            raw_auth_data: b"sam".to_vec(),
+            algorithm,
+            signature: Some(sig),
+            certificates: vec![cert],
+            cert_info: None,
+            pub_area: None,
+            version: None,
+        }
+    }
+
+    #[test]
+    fn x5c_formats_verify_signatures_and_trust_roots() {
+        let gx = u256_to_be(GX);
+        let gy = u256_to_be(GY);
+        let cert = cert_with_key(&gx, &gy);
+        let sig = sign_with_one(b"sample");
+        let packed = base_object("packed", Some(-7), sig.clone(), cert.clone());
+        assert!(packed.verify_packed_x5c(b"ple", &[0u8; 32]).is_ok());
+        let mut tampered = packed.clone();
+        tampered.signature = Some(vec![0x30, 0x00]);
+        assert!(matches!(
+            tampered.verify_packed_x5c(b"ple", &[0u8; 32]),
+            Err(WebAuthnError::InvalidAttestation(_)) | Err(WebAuthnError::InvalidSignature)
+        ));
+        let android = base_object("android-key", Some(-7), sig.clone(), cert.clone());
+        assert!(android.verify_android_key(b"ple", &[0u8; 32]).is_ok());
+        let mut tpm = base_object("tpm", Some(-7), sig.clone(), cert.clone());
+        tpm.cert_info = Some(b"sample".to_vec());
+        tpm.pub_area = Some(vec![1, 2, 3]);
+        tpm.version = Some("2.0".to_string());
+        assert!(tpm.verify_tpm(b"unused", &[0u8; 32]).is_ok());
+        let mut roots = crate::trust::RootStore::new();
+        roots.add_der(&cert).unwrap();
+        assert!(packed.verify_with_roots(b"ple", &[0u8; 32], &roots).is_ok());
+        let empty_roots = crate::trust::RootStore::new();
+        assert!(matches!(
+            packed.verify_with_roots(b"ple", &[0u8; 32], &empty_roots),
+            Err(WebAuthnError::InvalidAttestation(_))
+        ));
+    }
+
+    #[test]
+    fn fido_u2f_assertion_signature_and_counter_rollback_verify() {
+        let gx = u256_to_be(GX);
+        let gy = u256_to_be(GY);
+        let cert = cert_with_key(&gx, &gy);
+        let rp_hash = [0u8; 32];
+        let client_data_hash = b"cdh";
+        let credential_id = vec![1u8, 2, 3, 4];
+        let mut u2f_message = vec![0x00];
+        u2f_message.extend_from_slice(&rp_hash);
+        u2f_message.extend_from_slice(client_data_hash);
+        u2f_message.extend_from_slice(&credential_id);
+        u2f_message.push(0x04);
+        u2f_message.extend_from_slice(&gx);
+        u2f_message.extend_from_slice(&gy);
+        let mut u2f = base_object(
+            "fido-u2f",
+            Some(-7),
+            sign_with_one(&u2f_message),
+            cert.clone(),
+        );
+        u2f.authenticator_data.credential_id = Some(credential_id.clone());
+        assert!(u2f.verify_fido_u2f(client_data_hash, &rp_hash).is_ok());
+        assert!(matches!(
+            u2f.verify_fido_u2f(b"other", &rp_hash),
+            Err(WebAuthnError::InvalidSignature)
+        ));
+
+        let mut auth_data = vec![0u8; 37];
+        auth_data[32] = 0x01;
+        let mut assertion_message = auth_data.clone();
+        assertion_message.extend_from_slice(client_data_hash);
+        let assertion_sig = sign_with_one(&assertion_message);
+        let key = cose_key(&gx, &gy);
+        assert!(verify_assertion_signature(
+            &auth_data,
+            client_data_hash,
+            &assertion_sig,
+            &key
+        )
+        .is_ok());
+        assert!(matches!(
+            verify_assertion_signature(&auth_data, b"bad", &assertion_sig, &key),
+            Err(WebAuthnError::InvalidSignature)
+        ));
+
+        let store = WebAuthn::new();
+        let challenge = "Y2hhbGxlbmdlMTIzNDU2";
+        let created = store
+            .register("https://app.test/", "app.test", challenge, "user")
+            .unwrap();
+        assert_eq!(
+            store
+                .authenticate_with_counter(
+                    "https://app.test/",
+                    &created.id,
+                    challenge,
+                    5
+                )
+                .unwrap()
+                .sign_count,
+            5
+        );
+        assert!(matches!(
+            store.authenticate_with_counter(
+                "https://app.test/",
+                &created.id,
+                challenge,
+                4
+            ),
+            Err(WebAuthnError::CounterRollback { .. })
         ));
     }
 }

@@ -13,7 +13,7 @@
 //! plus `FETCH_SHIM_JS` expose a basic `fetch` to page script through the
 //! `JsRuntime` seam.
 
-mod content_encoding;
+pub(crate) mod content_encoding;
 
 use std::collections::{BTreeMap, VecDeque};
 use std::fmt;
@@ -741,6 +741,23 @@ impl HttpRequest {
     /// Serialize an HTTP/1.1 request (`Connection: close`), adding `Host` and
     /// `Content-Length` when absent.
     pub fn to_http1(&self) -> Result<Vec<u8>, NetError> {
+        self.to_http1_with_target(request_target(&self.url))
+    }
+
+    /// Serialize an HTTP/1.1 request in absolute-form for a plain-HTTP proxy.
+    pub fn to_proxy_http1(&self) -> Result<Vec<u8>, NetError> {
+        let origin =
+            parse_origin(&self.url).ok_or_else(|| NetError::InvalidUrl(self.url.clone()))?;
+        if origin.scheme != "http" {
+            return Err(NetError::Http(format!(
+                "HTTP proxy CONNECT for {}:// is not supported",
+                origin.scheme
+            )));
+        }
+        self.to_http1_with_target(strip_fragment(&self.url))
+    }
+
+    fn to_http1_with_target(&self, target: String) -> Result<Vec<u8>, NetError> {
         let origin =
             parse_origin(&self.url).ok_or_else(|| NetError::InvalidUrl(self.url.clone()))?;
         let method = self.method.to_ascii_uppercase();
@@ -750,7 +767,6 @@ impl HttpRequest {
                 self.method
             )));
         }
-        let target = request_target(&self.url);
         if target.bytes().any(|byte| byte < 0x20 || byte == 0x7f) {
             return Err(NetError::Http(
                 "request target contains control characters".to_string(),
@@ -956,6 +972,20 @@ impl std::error::Error for NetError {}
 /// The wire exchange seam: a host supplies TCP, TLS or platform sockets here.
 pub trait Transport: Send {
     fn send(&mut self, request: &HttpRequest) -> Result<HttpResponse, NetError>;
+
+    /// Send a request and hand response body bytes to `on_chunk`; transports
+    /// that can stream override this, others deliver the buffered body once.
+    fn send_stream(
+        &mut self,
+        request: &HttpRequest,
+        on_chunk: &mut dyn FnMut(&[u8]),
+    ) -> Result<HttpResponse, NetError> {
+        let response = self.send(request)?;
+        if !response.body.is_empty() {
+            on_chunk(&response.body);
+        }
+        Ok(response)
+    }
 }
 
 /// The default transport when no host socket layer is installed.
@@ -985,28 +1015,19 @@ impl Default for TcpTransport {
     }
 }
 
-impl Transport for TcpTransport {
-    fn send(&mut self, request: &HttpRequest) -> Result<HttpResponse, NetError> {
-        let origin =
-            parse_origin(&request.url).ok_or_else(|| NetError::InvalidUrl(request.url.clone()))?;
-        if origin.scheme != "http" {
-            return Err(NetError::Transport(format!(
-                "{}:// needs a TLS-capable host transport",
-                origin.scheme
-            )));
-        }
-        let wire = request.to_http1()?;
-        let address = format!(
-            "{}:{}",
-            origin.host,
-            origin.port.unwrap_or(80)
-        );
-        let mut stream = TcpStream::connect(&address)
+impl TcpTransport {
+    fn send_wire(
+        &self,
+        wire: &[u8],
+        address: &str,
+        url: &str,
+    ) -> Result<HttpResponse, NetError> {
+        let mut stream = TcpStream::connect(address)
             .map_err(|error| NetError::Transport(format!("connect {address}: {error}")))?;
         stream.set_read_timeout(Some(self.timeout)).ok();
         stream.set_write_timeout(Some(self.timeout)).ok();
         stream
-            .write_all(&wire)
+            .write_all(wire)
             .map_err(|error| NetError::Transport(format!("write {address}: {error}")))?;
         stream
             .flush()
@@ -1021,7 +1042,62 @@ impl Transport for TcpTransport {
                 "response from {address} exceeds the {MAX_RESPONSE_BYTES} byte limit"
             )));
         }
-        HttpResponse::parse_http1(&bytes, &request.url)
+        HttpResponse::parse_http1(&bytes, url)
+    }
+}
+
+impl Transport for TcpTransport {
+    fn send(&mut self, request: &HttpRequest) -> Result<HttpResponse, NetError> {
+        let origin =
+            parse_origin(&request.url).ok_or_else(|| NetError::InvalidUrl(request.url.clone()))?;
+        if origin.scheme != "http" {
+            return Err(NetError::Transport(format!(
+                "{}:// needs a TLS-capable host transport",
+                origin.scheme
+            )));
+        }
+        let wire = request.to_http1()?;
+        let address = format!("{}:{}", origin.host, origin.port.unwrap_or(80));
+        self.send_wire(&wire, &address, &request.url)
+    }
+}
+
+/// A plain-HTTP proxy transport: connects to the configured proxy and sends
+/// absolute-form request targets (`GET http://host/path HTTP/1.1`).
+#[derive(Clone, Debug)]
+pub struct ProxyTransport {
+    pub proxy: String,
+    pub timeout: Duration,
+}
+
+impl ProxyTransport {
+    pub fn new(proxy: &str) -> Result<ProxyTransport, NetError> {
+        let origin = parse_origin(proxy)
+            .ok_or_else(|| NetError::InvalidUrl(proxy.to_string()))?;
+        if origin.scheme != "http" {
+            return Err(NetError::UnsupportedScheme(origin.scheme));
+        }
+        Ok(ProxyTransport {
+            proxy: proxy.to_string(),
+            timeout: Duration::from_secs(15),
+        })
+    }
+}
+
+impl Transport for ProxyTransport {
+    fn send(&mut self, request: &HttpRequest) -> Result<HttpResponse, NetError> {
+        let proxy_origin =
+            parse_origin(&self.proxy).ok_or_else(|| NetError::InvalidUrl(self.proxy.clone()))?;
+        let wire = request.to_proxy_http1()?;
+        let address = format!(
+            "{}:{}",
+            proxy_origin.host,
+            proxy_origin.port.unwrap_or(80)
+        );
+        let plain = TcpTransport {
+            timeout: self.timeout,
+        };
+        plain.send_wire(&wire, &address, &request.url)
     }
 }
 
@@ -1209,6 +1285,11 @@ impl Network {
 
     pub fn with_transport(transport: impl Transport + 'static) -> Network {
         Network::with_transport_and_cache(transport, HttpCache::new())
+    }
+
+    /// A network that routes plain HTTP through `proxy_url`.
+    pub fn with_proxy(proxy_url: &str) -> Result<Network, NetError> {
+        Ok(Network::with_transport(ProxyTransport::new(proxy_url)?))
     }
 
     pub fn with_transport_and_cache(
@@ -1506,7 +1587,34 @@ impl Network {
             .ok_or_else(|| NetError::InvalidUrl(page_url.to_string()))?;
         let resolved = resolve_url(page_url, target)
             .ok_or_else(|| NetError::InvalidUrl(target.to_string()))?;
-        self.fetch_resolved(page_url, &page_origin, &resolved, init, cookies, now)
+        self.fetch_resolved(page_url, &page_origin, &resolved, init, cookies, now, None)
+    }
+
+    /// Fetch like `fetch`, delivering response body chunks as the transport
+    /// produces them. Returns the assembled response as well.
+    pub fn fetch_stream<F: FnMut(&[u8])>(
+        &self,
+        page_url: &str,
+        target: &str,
+        init: &RequestInit,
+        cookies: &CookieJar,
+        now: u64,
+        mut on_chunk: F,
+    ) -> Result<HttpResponse, NetError> {
+        let page_origin = parse_origin(page_url)
+            .ok_or_else(|| NetError::InvalidUrl(page_url.to_string()))?;
+        let resolved = resolve_url(page_url, target)
+            .ok_or_else(|| NetError::InvalidUrl(target.to_string()))?;
+        let mut sink = |chunk: &[u8]| on_chunk(chunk);
+        self.fetch_resolved(
+            page_url,
+            &page_origin,
+            &resolved,
+            init,
+            cookies,
+            now,
+            Some(&mut sink),
+        )
     }
 
     fn fetch_resolved(
@@ -1517,6 +1625,7 @@ impl Network {
         init: &RequestInit,
         cookies: &CookieJar,
         now: u64,
+        mut stream: Option<&mut dyn FnMut(&[u8])>,
     ) -> Result<HttpResponse, NetError> {
         let mut url = start_url.to_string();
         let trimmed_method = init.method.trim();
@@ -1739,7 +1848,10 @@ impl Network {
             };
             let mut response = match {
                 let mut transport = self.lock_transport();
-                transport.send(&request)
+                match stream.as_deref_mut() {
+                    Some(on_chunk) => transport.send_stream(&request, on_chunk),
+                    None => transport.send(&request),
+                }
             } {
                 Ok(response) => response,
                 Err(error) => {
@@ -3248,5 +3360,104 @@ mod tests {
         assert!(shim.contains("invalid fetch cache"), "cache is validated");
         assert!(shim.contains("selected[5]"), "cache reaches the host");
         assert!(shim.contains("utf8Bytes"), "Response encodes UTF-8 bodies");
+    }
+
+    #[test]
+    fn fetch_stream_delivers_transport_chunks_incrementally() {
+        struct StreamingTransport {
+            chunks: Vec<Vec<u8>>,
+        }
+        impl Transport for StreamingTransport {
+            fn send(&mut self, _request: &HttpRequest) -> Result<HttpResponse, NetError> {
+                Err(NetError::Transport("use send_stream".to_string()))
+            }
+            fn send_stream(
+                &mut self,
+                request: &HttpRequest,
+                on_chunk: &mut dyn FnMut(&[u8]),
+            ) -> Result<HttpResponse, NetError> {
+                let mut body = Vec::new();
+                for chunk in &self.chunks {
+                    on_chunk(chunk);
+                    body.extend_from_slice(chunk);
+                }
+                Ok(HttpResponse {
+                    status: 200,
+                    status_text: "OK".to_string(),
+                    headers: HeaderMap::new(),
+                    body,
+                    url: request.url.clone(),
+                    from_cache: false,
+                })
+            }
+        }
+        let network = Network::with_transport(StreamingTransport {
+            chunks: vec![b"one".to_vec(), b"two".to_vec(), b"three".to_vec()],
+        });
+        let cookies = CookieJar::new();
+        let mut seen: Vec<Vec<u8>> = Vec::new();
+        let response = network
+            .fetch_stream(
+                "https://app.test/page",
+                "/stream",
+                &RequestInit::default(),
+                &cookies,
+                100,
+                |chunk| seen.push(chunk.to_vec()),
+            )
+            .unwrap();
+        assert_eq!(
+            seen,
+            vec![b"one".to_vec(), b"two".to_vec(), b"three".to_vec()]
+        );
+        assert_eq!(response.text(), "onetwothree");
+    }
+
+    #[test]
+    fn proxy_transport_sends_absolute_form_requests() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let seen = std::sync::Arc::new(std::sync::Mutex::new(String::new()));
+        let seen_thread = std::sync::Arc::clone(&seen);
+        let handle = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut buffer = [0u8; 4096];
+            let count = stream.read(&mut buffer).unwrap();
+            *seen_thread.lock().unwrap() =
+                String::from_utf8_lossy(&buffer[..count]).into_owned();
+            let body = "proxied";
+            let response = format!(
+                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                body.len(),
+                body
+            );
+            stream.write_all(response.as_bytes()).unwrap();
+        });
+        let network = Network::with_proxy(&format!("http://{address}")).unwrap();
+        let cookies = CookieJar::new();
+        let response = network
+            .fetch(
+                "http://example.com/page",
+                "/path",
+                &RequestInit::default(),
+                &cookies,
+                100,
+            )
+            .unwrap();
+        assert_eq!(response.text(), "proxied");
+        handle.join().unwrap();
+        let request = seen.lock().unwrap();
+        assert!(
+            request.starts_with("GET http://example.com/path HTTP/1.1\r\n"),
+            "{request}"
+        );
+        let https_request = HttpRequest {
+            method: "GET".to_string(),
+            url: "https://example.com/".to_string(),
+            headers: HeaderMap::new(),
+            body: Vec::new(),
+        };
+        assert!(https_request.to_proxy_http1().is_err());
+        assert!(ProxyTransport::new("https://proxy.test").is_err());
     }
 }

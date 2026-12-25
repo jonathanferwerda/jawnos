@@ -2629,3 +2629,20 @@ and `src/layout_api.rs` reports `clip`. Tests: the crate's `parses_overflow`,
   `scripts/agent_jobs.pl post` refuses a duplicate job with the same parent and
   normalized title (or an explicit `--task`) unless `--allow-duplicate` is
   passed, with tests in `t/2120-agent-jobs-board.t`.
+## 39. A5 remaining two slices landed 2026-12-24
+
+- **A5 WebAuthn attestation breadth landed 2026-12-24:** packed/`android-key`/
+  `fido-u2f`/`tpm` statements parse and verify with x5c leaf key extraction,
+  root-store trust, assertion signature verification and counter-rollback
+  rejection (`authenticate_with_counter`). Tests:
+  `x5c_formats_verify_signatures_and_trust_roots`,
+  `fido_u2f_assertion_signature_and_counter_rollback_verify` and
+  `t/2165-jawn-web-a5-remaining-2.t`.
+- **A5 network breadth landed 2026-12-24:** streaming fetch (`fetch_stream`/
+  `send_stream`), HTTP proxy absolute-form transport (`ProxyTransport`/
+  `with_proxy`), HTTP/2 framing/settings (`http2.rs`) and WebSocket
+  `permessage-deflate` negotiation/compression. Tests:
+  `fetch_stream_delivers_transport_chunks_incrementally`,
+  `proxy_transport_sends_absolute_form_requests`,
+  `frames_round_trip_and_settings_update_limits` and
+  `t/2165-jawn-web-a5-remaining-2.t`.

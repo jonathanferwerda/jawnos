@@ -234,6 +234,100 @@ impl fmt::Display for WebSocketError {
 
 impl std::error::Error for WebSocketError {}
 
+/// The RFC 7692 permessage-deflate extension negotiated for a connection.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PerMessageDeflate {
+    pub server_no_context_takeover: bool,
+    pub client_no_context_takeover: bool,
+    pub server_max_window_bits: Option<u8>,
+    pub client_max_window_bits: Option<u8>,
+}
+
+impl Default for PerMessageDeflate {
+    fn default() -> PerMessageDeflate {
+        PerMessageDeflate {
+            server_no_context_takeover: false,
+            client_no_context_takeover: false,
+            server_max_window_bits: None,
+            client_max_window_bits: None,
+        }
+    }
+}
+
+/// Negotiated extension payload cap for one compressed WebSocket message.
+pub const MAX_PERMESSAGE_DEFLATE_BYTES: usize = 16 * 1024 * 1024;
+
+/// Parse a `Sec-WebSocket-Extensions` value for a supported
+/// `permessage-deflate` offer/response.
+pub fn parse_permessage_deflate(value: &str) -> Option<PerMessageDeflate> {
+    for offer in value.split(',') {
+        let mut parts = offer.split(';');
+        let name = parts.next()?.trim();
+        if !name.eq_ignore_ascii_case("permessage-deflate") {
+            continue;
+        }
+        let mut extension = PerMessageDeflate::default();
+        for raw in parts {
+            let parameter = raw.trim();
+            if parameter.is_empty() {
+                continue;
+            }
+            let (key, value) = match parameter.split_once('=') {
+                Some((key, value)) => (key.trim(), Some(value.trim().trim_matches('"'))),
+                None => (parameter, None),
+            };
+            match key.to_ascii_lowercase().as_str() {
+                "server_no_context_takeover" if value.is_none() => {
+                    extension.server_no_context_takeover = true;
+                }
+                "client_no_context_takeover" if value.is_none() => {
+                    extension.client_no_context_takeover = true;
+                }
+                "server_max_window_bits" => {
+                    let bits = value?.parse::<u8>().ok()?;
+                    if !(8..=15).contains(&bits) {
+                        return None;
+                    }
+                    extension.server_max_window_bits = Some(bits);
+                }
+                "client_max_window_bits" => {
+                    if let Some(bits) = value {
+                        let bits = bits.parse::<u8>().ok()?;
+                        if !(8..=15).contains(&bits) {
+                            return None;
+                        }
+                        extension.client_max_window_bits = Some(bits);
+                    }
+                }
+                _ => return None,
+            }
+        }
+        return Some(extension);
+    }
+    None
+}
+
+/// Compress one WebSocket message with permessage-deflate.
+pub fn compress_permessage_deflate(payload: &[u8]) -> Result<Vec<u8>, WebSocketError> {
+    if payload.len() > MAX_PERMESSAGE_DEFLATE_BYTES {
+        return Err(WebSocketError::Protocol(format!(
+            "permessage-deflate payload is {} bytes, over the cap",
+            payload.len()
+        )));
+    }
+    Ok(crate::net::content_encoding::permessage_deflate_compress(payload))
+}
+
+/// Decompress one WebSocket message with permessage-deflate and a bound.
+pub fn decompress_permessage_deflate(
+    payload: &[u8],
+    max_bytes: usize,
+) -> Result<Vec<u8>, WebSocketError> {
+    let limit = max_bytes.min(MAX_PERMESSAGE_DEFLATE_BYTES);
+    crate::net::content_encoding::permessage_deflate_decompress(payload, limit)
+        .map_err(|message| WebSocketError::Protocol(message))
+}
+
 impl From<WebSocketError> for NetError {
     fn from(error: WebSocketError) -> NetError {
         NetError::Transport(error.to_string())
@@ -827,6 +921,10 @@ pub fn handshake_request_with_headers(
             if !protocols.is_empty() && protocols.len() <= 16 && protocols.iter().all(|p| is_token(p)) {
                 headers.insert("Sec-WebSocket-Protocol", &protocols.join(", "));
             }
+        } else if name.eq_ignore_ascii_case("sec-websocket-extensions") {
+            if parse_permessage_deflate(value).is_some() {
+                headers.insert("Sec-WebSocket-Extensions", "permessage-deflate");
+            }
         }
     }
     Ok(HttpRequest {
@@ -965,6 +1063,8 @@ pub struct WebSocket {
     close_reason: String,
     /// The subprotocol the server selected during the handshake, if any.
     protocol: Option<String>,
+    /// The negotiated permessage-deflate extension, if any.
+    permessage_deflate: Option<PerMessageDeflate>,
 }
 
 impl WebSocket {
@@ -1025,6 +1125,26 @@ impl WebSocket {
                 let response = HttpResponse::parse_http1(&buffer[..head_end], url)
                     .map_err(WebSocketError::from)?;
                 validate_handshake(&response, key)?;
+                let permessage_deflate = match response
+                    .header("sec-websocket-extensions")
+                    .map(str::trim)
+                    .filter(|value| !value.is_empty())
+                {
+                    Some(value) => {
+                        let parsed = parse_permessage_deflate(value).ok_or_else(|| {
+                            WebSocketError::Protocol(format!(
+                                "unsupported Sec-WebSocket-Extensions {value:?}"
+                            ))
+                        })?;
+                        if request.headers.get("sec-websocket-extensions").is_none() {
+                            return Err(WebSocketError::Protocol(
+                                "server selected an unrequested extension".to_string(),
+                            ));
+                        }
+                        Some(parsed)
+                    }
+                    None => None,
+                };
                 let selected = response
                     .header("sec-websocket-protocol")
                     .map(|value| value.trim().to_string())
@@ -1045,6 +1165,7 @@ impl WebSocket {
                     close_code: None,
                     close_reason: String::new(),
                     protocol: selected,
+                    permessage_deflate,
                 });
             }
             let read = stream.read(&mut temporary)?;
@@ -1082,6 +1203,11 @@ impl WebSocket {
     /// The subprotocol the server selected during the handshake, if any.
     pub fn protocol(&self) -> Option<&str> {
         self.protocol.as_deref()
+    }
+
+    /// The negotiated permessage-deflate extension, if any.
+    pub fn permessage_deflate(&self) -> Option<&PerMessageDeflate> {
+        self.permessage_deflate.as_ref()
     }
 
     pub fn send_text(&mut self, text: &str) -> Result<(), WebSocketError> {
@@ -2874,5 +3000,37 @@ mod tests {
         assert!(runtime
             .call_global("__jawn_ws_ready_state", &[1.0.into()])
             .is_ok());
+    }
+
+    #[test]
+    fn permessage_deflate_negotiation_and_round_trip() {
+        let parsed = parse_permessage_deflate(
+            "permessage-deflate; server_no_context_takeover; client_max_window_bits=12",
+        )
+        .unwrap();
+        assert!(parsed.server_no_context_takeover);
+        assert_eq!(parsed.client_max_window_bits, Some(12));
+        assert!(parse_permessage_deflate("permessage-deflate; bogus=1").is_none());
+        let mut extra = HeaderMap::new();
+        extra.insert(
+            "sec-websocket-extensions",
+            "permessage-deflate; client_no_context_takeover",
+        );
+        let request =
+            handshake_request_with_headers("ws://example.com/ws", "key", &extra).unwrap();
+        assert_eq!(
+            request.headers.get("sec-websocket-extensions"),
+            Some("permessage-deflate")
+        );
+        let data = b"hello permessage deflate".repeat(10);
+        let compressed = compress_permessage_deflate(&data).unwrap();
+        let restored = decompress_permessage_deflate(&compressed, 1024).unwrap();
+        assert_eq!(restored, data);
+        assert!(decompress_permessage_deflate(&compressed, 10).is_err());
+        let empty = compress_permessage_deflate(b"").unwrap();
+        assert!(decompress_permessage_deflate(&empty, 10).unwrap().is_empty());
+        assert!(decompress_permessage_deflate(&[0xff, 0xff, 0xff], 100).is_err());
+        assert!(compress_permessage_deflate(&vec![0u8; MAX_PERMESSAGE_DEFLATE_BYTES + 1])
+            .is_err());
     }
 }

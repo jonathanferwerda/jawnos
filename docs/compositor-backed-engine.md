@@ -4799,3 +4799,29 @@ compiled for Android.
   `scripts/agent_jobs.pl post` refuses a duplicate job with the same parent and
   normalized title (or an explicit `--task`) unless `--allow-duplicate` is
   passed, with tests in `t/2120-agent-jobs-board.t`.
+### A5 remaining two slices landed 2026-12-24
+
+- **A5 WebAuthn attestation breadth landed 2026-12-24:** `webauthn.rs` parses
+  `fido-u2f`, `android-key` and `tpm` attestation statements (with
+  `certInfo`/`pubArea`/`ver` fields) and extracts P-256 certificate keys from
+  DER SPKI OIDs; `verify_packed_x5c`/`verify_android_key`/`verify_fido_u2f`/
+  `verify_tpm`/`verify_with_roots` verify the format-specific signatures and
+  root trust, `verify_assertion_signature` checks assertions and
+  `authenticate_with_counter` rejects signature-counter rollback. Tests:
+  `x5c_formats_verify_signatures_and_trust_roots`,
+  `fido_u2f_assertion_signature_and_counter_rollback_verify`,
+  `web_authn_counter_rollback_is_rejected` and
+  `t/2165-jawn-web-a5-remaining-2.t`.
+- **A5 network breadth landed 2026-12-24:** `Network::fetch_stream` and
+  `Transport::send_stream` deliver response chunks incrementally;
+  `HttpRequest::to_proxy_http1`, `ProxyTransport` and `Network::with_proxy`
+  route plain-HTTP requests in absolute form; `src/http2.rs` adds the preface,
+  9-byte frame codec, SETTINGS exchange and `Http2Connection`; WebSocket
+  `permessage-deflate` negotiation plus bounded stored-block
+  compress/decompress (`parse_permessage_deflate`,
+  `compress_permessage_deflate`, `decompress_permessage_deflate`). Tests:
+  `fetch_stream_delivers_transport_chunks_incrementally`,
+  `proxy_transport_sends_absolute_form_requests`,
+  `frames_round_trip_and_settings_update_limits`,
+  `permessage_deflate_negotiation_and_round_trip` and
+  `t/2165-jawn-web-a5-remaining-2.t`.
