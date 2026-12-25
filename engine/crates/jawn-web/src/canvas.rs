@@ -13,6 +13,7 @@
 //! (`clip()` from the current path's bounds).
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use jawn_ui::{
@@ -38,6 +39,22 @@ impl Canvas {
             width,
             height,
             pixels: vec![0; width as usize * height as usize * 4],
+            clip: None,
+        }
+    }
+
+    /// Build a canvas backing from a decoded image (used by `drawImage`).
+    pub fn from_image_data(image: &ImageData) -> Canvas {
+        let count = image.width as usize * image.height as usize;
+        let mut pixels = Vec::with_capacity(count * 4);
+        for color in image.pixels.iter().take(count) {
+            pixels.extend_from_slice(&[color.r, color.g, color.b, color.a]);
+        }
+        pixels.resize(count * 4, 0);
+        Canvas {
+            width: image.width,
+            height: image.height,
+            pixels,
             clip: None,
         }
     }
@@ -1051,6 +1068,24 @@ impl Canvas2D {
         }
     }
 
+    /// `drawImage` from a decoded image bitmap, with the same source/dest
+    /// scaling, transform, clip and global alpha as `draw_canvas`.
+    pub fn draw_image_data(
+        &mut self,
+        image: &ImageData,
+        sx: i32,
+        sy: i32,
+        sw: i32,
+        sh: i32,
+        dx: i32,
+        dy: i32,
+        dw: i32,
+        dh: i32,
+    ) {
+        let source = Canvas::from_image_data(image);
+        self.draw_canvas(&source, sx, sy, sw, sh, dx, dy, dw, dh);
+    }
+
     /// The current transform as `[a, b, c, d, e, f]`.
     pub fn current_transform(&self) -> [f64; 6] {
         [
@@ -1617,6 +1652,7 @@ impl Default for CanvasHubState {
 #[derive(Clone, Debug, Default)]
 pub struct CanvasHub {
     inner: Arc<Mutex<CanvasHubState>>,
+    dirty: Arc<AtomicBool>,
 }
 
 impl CanvasHub {
@@ -1637,7 +1673,22 @@ impl CanvasHub {
         let id = state.next_id.max(1);
         state.next_id = id.wrapping_add(1).max(1);
         state.contexts.insert(id, Canvas2D::new(width, height));
+        self.mark_dirty();
         id
+    }
+
+    /// True after any canvas write since the last pump/present.
+    pub fn is_dirty(&self) -> bool {
+        self.dirty.load(Ordering::Relaxed)
+    }
+
+    /// Read and clear the canvas dirty flag.
+    pub fn take_dirty(&self) -> bool {
+        self.dirty.swap(false, Ordering::Relaxed)
+    }
+
+    fn mark_dirty(&self) {
+        self.dirty.store(true, Ordering::Relaxed);
     }
 
     pub fn context(&self, id: u32) -> Option<Canvas2D> {
@@ -1653,6 +1704,7 @@ impl CanvasHub {
         let mut state = self.lock();
         if let Some(slot) = state.contexts.get_mut(&id) {
             *slot = Canvas2D::new(width, height);
+            self.mark_dirty();
             true
         } else {
             false
@@ -1660,7 +1712,11 @@ impl CanvasHub {
     }
 
     pub fn remove(&self, id: u32) -> bool {
-        self.lock().contexts.remove(&id).is_some()
+        let removed = self.lock().contexts.remove(&id).is_some();
+        if removed {
+            self.mark_dirty();
+        }
+        removed
     }
 
     /// The scene node for canvas `id` scaled into `bounds`, if live.
@@ -1711,6 +1767,24 @@ impl CanvasHub {
         })
     }
 
+    pub fn draw_image_data(
+        &self,
+        dest: u32,
+        image: &ImageData,
+        sx: i32,
+        sy: i32,
+        sw: i32,
+        sh: i32,
+        dx: i32,
+        dy: i32,
+        dw: i32,
+        dh: i32,
+    ) -> Result<(), JsError> {
+        self.with_context(dest, |ctx| {
+            ctx.draw_image_data(image, sx, sy, sw, sh, dx, dy, dw, dh)
+        })
+    }
+
     fn with_context<R>(
         &self,
         id: u32,
@@ -1721,7 +1795,9 @@ impl CanvasHub {
             .contexts
             .get_mut(&id)
             .ok_or_else(|| JsError::new(format!("unknown canvas id {id}")))?;
-        Ok(f(context))
+        let result = f(context);
+        self.mark_dirty();
+        Ok(result)
     }
 
     /// Register the `__jawn_canvas_*` host functions and evaluate
@@ -2593,10 +2669,9 @@ pub const JAWNOS_CANVAS_SHIM_JS: &str = r##"
         return { width: w, height: h, data: data };
       },
       drawImage: function (source, a, b, c, d, e, f, g, h) {
-        var sourceId = source && source._canvasId !== undefined ? source._canvasId : (source ? source._id : undefined);
-        if (!source || sourceId === undefined) { return; }
-        var sw = Number(source.width) || 0;
-        var sh = Number(source.height) || 0;
+        if (!source) { return; }
+        var sw = Number(source.naturalWidth || source.width) || 0;
+        var sh = Number(source.naturalHeight || source.height) || 0;
         var args;
         if (arguments.length === 3) {
           args = [0, 0, sw, sh, Number(a), Number(b), sw, sh];
@@ -2605,6 +2680,16 @@ pub const JAWNOS_CANVAS_SHIM_JS: &str = r##"
         } else {
           args = [Number(a), Number(b), Number(c), Number(d), Number(e), Number(f), Number(g), Number(h)];
         }
+        if (source._jawnImageId !== undefined) {
+          __jawn_canvas_draw_image(
+            this._id, Number(source._jawnImageId),
+            args[0], args[1], args[2], args[3],
+            args[4], args[5], args[6], args[7]
+          );
+          return;
+        }
+        var sourceId = source._canvasId !== undefined ? source._canvasId : source._id;
+        if (sourceId === undefined) { return; }
         __jawn_canvas_draw_canvas(
           this._id, sourceId,
           args[0], args[1], args[2], args[3],

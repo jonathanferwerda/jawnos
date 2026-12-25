@@ -5223,8 +5223,21 @@ compiled for Android.
   surfaces on the active desk, skipping hidden/minimized/occluded rows and
   layer-shell helpers), and the obstacle watcher selects it for the
   `compositor` focus source. `t/1600-desktop-voice.t` runs the new pure test in
-  `desktop/tests/test_desktop_obstacles.py`. Raster (painted) companion layers
-  still need `Image`/`drawImage` support (job 00000262).
+  `desktop/tests/test_desktop_obstacles.py`.
+- **Raster Guide companion Image/decode landed 2026-12-25 (job 00000262):**
+  `src/image_decode.rs` adds `ImageHub` (stores decoded `ImageData`, loads data
+  URLs and same-origin paths through `Network::fetch`, decodes PNG/BMP/GIF/JPEG)
+  and `IMAGE_SHIM_JS` (`Image` with `src`/`naturalWidth`/`naturalHeight`/
+  `complete`/`onload`/`onerror`/`addEventListener`/`decode`). `src/canvas.rs`
+  adds `Canvas::from_image_data`, `Canvas2D::draw_image_data`,
+  `CanvasHub::draw_image_data` and the `__jawn_canvas_draw_image` path reached
+  from the shim's `ctx.drawImage(image)`, plus a `CanvasHub` dirty flag so
+  `Page::is_dirty` sees canvas writes. `src/lib.rs` adds `Page.images`, installs
+  the image host functions and a `DATE_COMPAT_JS` local-time `Date` shim
+  (getters plus multi-argument constructor) on the script paths, and
+  `Page::pump_async_at` now keeps the DOM slot linked while timers/rAF/jobs run.
+  Tests: `tests/raster_image.rs` (data URL, same-origin fetch, onerror, and
+  `persona_canvas.js` painting a raster rig) and `t/2105-jawn-web-engine.t`.
 
 ### A4.6 jawnjs async suspension and generator runtime landed 2026-12-25
 

@@ -137,7 +137,7 @@ pub use hardening::{
 pub use html::{
     count_nodes, parse_with_limit, truncate_document, Document, Element, Node, DEFAULT_MAX_NODES,
 };
-pub use image_decode::{decode_data_url, decode_image, ImageFormat};
+pub use image_decode::{decode_data_url, decode_image, ImageFormat, ImageHub, IMAGE_SHIM_JS};
 pub use indexeddb::{IndexedDb, IndexedDbError, StoreOptions, INDEXEDDB_SHIM_JS};
 pub use content_process::{
     parse_content_process_args, run_content_process_stdio, ChildStdio, ContentProcessConfig,
@@ -313,6 +313,7 @@ pub struct Page {
     pub media: MediaHub,
     pub audio: AudioContext,
     pub canvases: CanvasHub,
+    pub images: ImageHub,
     pub webgl: WebGlHub,
     dynamic_assets: dynamic_assets::DynamicAssetState,
     dom_slot: Option<dom_bindings::DomSlot>,
@@ -332,6 +333,95 @@ pub struct Page {
     /// Whether the view is visible (mirrors `timers` for the JS visibility API).
     visible: Arc<std::sync::atomic::AtomicBool>,
 }
+
+/// Best-effort local timezone offset in minutes east of UTC (the host's zone).
+fn local_offset_minutes(now_ms: u64) -> i32 {
+    #[cfg(unix)]
+    unsafe {
+        let seconds = (now_ms / 1000) as libc::time_t;
+        let mut tm: libc::tm = std::mem::zeroed();
+        if !libc::localtime_r(&seconds, &mut tm).is_null() {
+            return (tm.tm_gmtoff / 60) as i32;
+        }
+    }
+    let _ = now_ms;
+    0
+}
+
+/// Local-time Date methods and multi-argument `new Date(y, m, d, ...)` for the
+/// `jawnjs` runtime, which currently models only UTC epoch milliseconds.
+pub const DATE_COMPAT_JS: &str = r##"
+(function () {
+  var NativeDate = globalThis.Date;
+  if (!NativeDate || !NativeDate.prototype) { return; }
+  var p = NativeDate.prototype;
+  var OFF = (__JAWN_LOCAL_OFFSET_MINUTES__) * 60000;
+  var DAY = 86400000;
+  function parts(ms) {
+    var d = Math.floor(ms / DAY);
+    var rem = ms - d * DAY;
+    var z = d + 719468;
+    var era = Math.floor(z / 146097);
+    var doe = z - era * 146097;
+    var yoe = Math.floor((doe - Math.floor(doe / 1460) + Math.floor(doe / 36524) - Math.floor(doe / 146096)) / 365);
+    var y = yoe + era * 400;
+    var doy = doe - (365 * yoe + Math.floor(yoe / 4) - Math.floor(yoe / 100));
+    var mp = Math.floor((5 * doy + 2) / 153);
+    var day = doy - Math.floor((153 * mp + 2) / 5) + 1;
+    var month = mp < 10 ? mp + 3 : mp - 9;
+    if (month <= 2) { y += 1; }
+    return {
+      year: y, month: month - 1, day: day,
+      hour: Math.floor(rem / 3600000),
+      minute: Math.floor((rem % 3600000) / 60000),
+      second: Math.floor((rem % 60000) / 1000),
+      ms: rem % 1000, days: d
+    };
+  }
+  function local(t) { var ms = Number(t.getTime()); return isFinite(ms) ? parts(ms + OFF) : null; }
+  function utc(t) { var ms = Number(t.getTime()); return isFinite(ms) ? parts(ms) : null; }
+  function weekday(x) { return x ? (((x.days % 7) + 7 + 4) % 7) : NaN; }
+  if (!p.getFullYear) { p.getFullYear = function () { var x = local(this); return x ? x.year : NaN; }; }
+  if (!p.getMonth) { p.getMonth = function () { var x = local(this); return x ? x.month : NaN; }; }
+  if (!p.getDate) { p.getDate = function () { var x = local(this); return x ? x.day : NaN; }; }
+  if (!p.getDay) { p.getDay = function () { return weekday(local(this)); }; }
+  if (!p.getHours) { p.getHours = function () { var x = local(this); return x ? x.hour : NaN; }; }
+  if (!p.getMinutes) { p.getMinutes = function () { var x = local(this); return x ? x.minute : NaN; }; }
+  if (!p.getSeconds) { p.getSeconds = function () { var x = local(this); return x ? x.second : NaN; }; }
+  if (!p.getMilliseconds) { p.getMilliseconds = function () { var x = local(this); return x ? x.ms : NaN; }; }
+  if (!p.getTimezoneOffset) { p.getTimezoneOffset = function () { return -OFF / 60000; }; }
+  if (!p.getUTCFullYear) { p.getUTCFullYear = function () { var x = utc(this); return x ? x.year : NaN; }; }
+  if (!p.getUTCMonth) { p.getUTCMonth = function () { var x = utc(this); return x ? x.month : NaN; }; }
+  if (!p.getUTCDate) { p.getUTCDate = function () { var x = utc(this); return x ? x.day : NaN; }; }
+  if (!p.getUTCDay) { p.getUTCDay = function () { return weekday(utc(this)); }; }
+  if (!p.getUTCHours) { p.getUTCHours = function () { var x = utc(this); return x ? x.hour : NaN; }; }
+  if (!p.getUTCMinutes) { p.getUTCMinutes = function () { var x = utc(this); return x ? x.minute : NaN; }; }
+  if (!p.getUTCSeconds) { p.getUTCSeconds = function () { var x = utc(this); return x ? x.second : NaN; }; }
+  if (!p.getUTCMilliseconds) { p.getUTCMilliseconds = function () { var x = utc(this); return x ? x.ms : NaN; }; }
+  function CompatDate(y, m, d, h, mi, s, ms) {
+    if (!(this instanceof CompatDate)) { return String(new NativeDate()); }
+    if (arguments.length >= 2) {
+      var year = Number(arguments[0]) || 0;
+      if (year >= 0 && year <= 99) { year += 1900; }
+      var month = Number(arguments[1]) || 0;
+      var day = arguments.length > 2 ? Number(arguments[2]) : 1;
+      var hour = arguments.length > 3 ? Number(arguments[3]) : 0;
+      var minute = arguments.length > 4 ? Number(arguments[4]) : 0;
+      var second = arguments.length > 5 ? Number(arguments[5]) : 0;
+      var milli = arguments.length > 6 ? Number(arguments[6]) : 0;
+      return new NativeDate(NativeDate.UTC(year, month, day, hour, minute, second, milli) - OFF);
+    }
+    if (arguments.length === 1) { return new NativeDate(arguments[0]); }
+    return new NativeDate();
+  }
+  CompatDate.prototype = NativeDate.prototype;
+  CompatDate.now = NativeDate.now;
+  CompatDate.parse = NativeDate.parse;
+  CompatDate.UTC = NativeDate.UTC;
+  try { Object.defineProperty(p, 'constructor', { value: CompatDate, writable: true, configurable: true }); } catch (e) { }
+  globalThis.Date = CompatDate;
+})();
+"##;
 
 /// Counts returned by an aggregate profile bundle save/load.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -371,6 +461,7 @@ impl Default for Page {
             media: MediaHub::new(),
             audio: AudioContext::new(48_000),
             canvases: CanvasHub::new(),
+            images: ImageHub::new(),
             webgl: WebGlHub::new(),
             dynamic_assets: dynamic_assets::DynamicAssetState::default(),
             dom_slot: None,
@@ -425,6 +516,7 @@ impl Page {
             media: MediaHub::new(),
             audio: AudioContext::new(48_000),
             canvases: CanvasHub::new(),
+            images: ImageHub::new(),
             webgl: WebGlHub::new(),
             dynamic_assets: dynamic_assets::DynamicAssetState::default(),
             dom_slot: None,
@@ -718,7 +810,7 @@ impl Page {
     }
 
     pub fn is_dirty(&self) -> bool {
-        self.dom.is_dirty()
+        self.dom.is_dirty() || self.canvases.take_dirty()
     }
 
     pub fn revision(&self) -> u64 {
@@ -958,6 +1050,23 @@ impl Page {
         self.canvases.install_host_functions(runtime)
     }
 
+    /// Register the page's `Image` and bitmap `drawImage` host functions and
+    /// the small Date local-time compatibility shim pages like the Guide
+    /// companion rely on under `jawnjs`.
+    pub fn install_image_host_functions(
+        &self,
+        url: &str,
+        runtime: &mut dyn JsRuntime,
+    ) -> Result<(), JsError> {
+        let offset = local_offset_minutes(self.clock.now_ms());
+        runtime.eval(&DATE_COMPAT_JS.replace(
+            "__JAWN_LOCAL_OFFSET_MINUTES__",
+            &offset.to_string(),
+        ))?;
+        self.images
+            .install_host_functions(runtime, url, &self.network, &self.cookies, Some(&self.canvases))
+    }
+
     /// Register the page's non-DOS WebGL shim host functions.
     pub fn install_webgl_host_functions(
         &self,
@@ -1085,7 +1194,7 @@ impl Page {
     /// chunks, poll WebSocket events, fire due timers and animation frames,
     /// then drain promise jobs.
     pub fn pump_async(
-        &self,
+        &mut self,
         runtime: &mut dyn JsRuntime,
         chunk_bytes: usize,
     ) -> Result<usize, JsError> {
@@ -1096,11 +1205,15 @@ impl Page {
     /// Drive one host-loop turn at an explicit monotonic time so a test or
     /// host loop can sleep to `next_wakeup_ms()` with zero frames when idle.
     pub fn pump_async_at(
-        &self,
+        &mut self,
         runtime: &mut dyn JsRuntime,
         chunk_bytes: usize,
         now_ms: u64,
     ) -> Result<usize, JsError> {
+        /* Timers, animation frames and promise jobs run page script that may
+           touch the DOM, so keep the DOM host slot linked for the turn. */
+        let slot = self.dom_slot.clone();
+        let _link = slot.as_ref().map(|slot| slot.link(&mut self.dom));
         let xhr_events = match crate::containment::contain("xhr", || {
             self.xhr.pump(runtime, chunk_bytes)
         }) {
@@ -1268,6 +1381,7 @@ impl Page {
         self.install_media_host_functions(runtime)?;
         self.install_web_audio_host_functions(runtime)?;
         self.install_canvas_host_functions(runtime)?;
+        self.install_image_host_functions(url, runtime)?;
         self.install_webgl_host_functions(runtime)?;
         self.install_rtc_host_functions(runtime)?;
         self.install_trust_host_functions(url, runtime)?;
@@ -1343,6 +1457,7 @@ impl Page {
         self.install_permission_host_functions(url, runtime)?;
         self.install_sandbox_host_functions(runtime)?;
         self.install_canvas_host_functions(runtime)?;
+        self.install_image_host_functions(url, runtime)?;
         let (mut report, slot) = {
             let console = self.console.clone();
             let layout_bindings = self.layout_bindings();
@@ -1573,6 +1688,7 @@ impl Page {
         self.install_media_host_functions(runtime)?;
         self.install_web_audio_host_functions(runtime)?;
         self.install_canvas_host_functions(runtime)?;
+        self.install_image_host_functions(url, runtime)?;
         self.install_webgl_host_functions(runtime)?;
         self.install_rtc_host_functions(runtime)?;
         self.install_trust_host_functions(url, runtime)?;
@@ -1605,6 +1721,7 @@ impl Page {
         self.install_media_host_functions(runtime)?;
         self.install_web_audio_host_functions(runtime)?;
         self.install_canvas_host_functions(runtime)?;
+        self.install_image_host_functions(url, runtime)?;
         self.install_webgl_host_functions(runtime)?;
         self.install_rtc_host_functions(runtime)?;
         self.install_trust_host_functions(url, runtime)?;
@@ -1636,6 +1753,7 @@ impl Page {
         self.install_media_host_functions(runtime)?;
         self.install_web_audio_host_functions(runtime)?;
         self.install_canvas_host_functions(runtime)?;
+        self.install_image_host_functions(url, runtime)?;
         self.install_webgl_host_functions(runtime)?;
         self.install_rtc_host_functions(runtime)?;
         self.install_trust_host_functions(url, runtime)?;
@@ -1823,7 +1941,7 @@ mod tests {
     #[test]
     fn run_scripts_for_url_installs_storage_and_cookies() {
         use crate::runtime::test_support::RecordingRuntime;
-        let page = Page::parse("<script>first()</script>");
+        let mut page = Page::parse("<script>first()</script>");
         let mut runtime = RecordingRuntime::new();
         page.run_scripts_for_url("https://example.com/app", &mut runtime)
             .unwrap();
@@ -1839,16 +1957,18 @@ mod tests {
         assert!(runtime.evals[8].contains("globalThis.jawnosMedia"));
         assert!(runtime.evals[9].contains("globalThis.jawnosWebAudio"));
         assert!(runtime.evals[10].contains("globalThis.jawnosCanvas"));
-        assert!(runtime.evals[11].contains("globalThis.jawnosWebGL"));
-        assert!(runtime.evals[12].contains("globalThis.RTCPeerConnection"));
-        assert!(runtime.evals[13].contains("globalThis.jawnTrust"));
-        assert!(runtime.evals[14].contains("globalThis.history"));
-        assert!(runtime.evals[15].contains("navigator.clipboard"));
-        assert!(runtime.evals[16].contains("globalThis.URL"));
-        assert!(runtime.evals[17].contains("globalThis.TextEncoder"));
-        assert!(runtime.evals[18].contains("navigator.permissions"));
-        assert!(runtime.evals[19].contains("jawnosSandbox"));
-        assert_eq!(runtime.evals[20], "first()");
+        assert!(runtime.evals[11].contains("__JAWN_LOCAL_OFFSET_MINUTES__") || runtime.evals[11].contains("CompatDate"));
+        assert!(runtime.evals[12].contains("globalThis.Image"));
+        assert!(runtime.evals[13].contains("globalThis.jawnosWebGL"));
+        assert!(runtime.evals[14].contains("globalThis.RTCPeerConnection"));
+        assert!(runtime.evals[15].contains("globalThis.jawnTrust"));
+        assert!(runtime.evals[16].contains("globalThis.history"));
+        assert!(runtime.evals[17].contains("navigator.clipboard"));
+        assert!(runtime.evals[18].contains("globalThis.URL"));
+        assert!(runtime.evals[19].contains("globalThis.TextEncoder"));
+        assert!(runtime.evals[20].contains("navigator.permissions"));
+        assert!(runtime.evals[21].contains("jawnosSandbox"));
+        assert_eq!(runtime.evals[22], "first()");
         runtime
             .call_global("__jawn_cookie_set", &["sid=7; Path=/".into()])
             .unwrap();
@@ -2038,17 +2158,19 @@ mod tests {
         assert!(runtime.evals[8].contains("globalThis.jawnosMedia"));
         assert!(runtime.evals[9].contains("globalThis.jawnosWebAudio"));
         assert!(runtime.evals[10].contains("globalThis.jawnosCanvas"));
-        assert!(runtime.evals[11].contains("globalThis.jawnosWebGL"));
-        assert!(runtime.evals[12].contains("globalThis.RTCPeerConnection"));
-        assert!(runtime.evals[13].contains("globalThis.jawnTrust"));
-        assert!(runtime.evals[14].contains("globalThis.history"));
-        assert!(runtime.evals[15].contains("navigator.clipboard"));
-        assert!(runtime.evals[16].contains("globalThis.URL"));
-        assert!(runtime.evals[17].contains("globalThis.TextEncoder"));
-        assert!(runtime.evals[18].contains("navigator.permissions"));
-        assert_eq!(runtime.evals[19], JAWNOS_SANDBOX_SHIM_JS.trim());
-        assert_eq!(runtime.evals[20], ROUTE_SHIM_JS.trim());
-        assert_eq!(runtime.evals[21], "first()");
+        assert!(runtime.evals[11].contains("CompatDate"));
+        assert!(runtime.evals[12].contains("globalThis.Image"));
+        assert!(runtime.evals[13].contains("globalThis.jawnosWebGL"));
+        assert!(runtime.evals[14].contains("globalThis.RTCPeerConnection"));
+        assert!(runtime.evals[15].contains("globalThis.jawnTrust"));
+        assert!(runtime.evals[16].contains("globalThis.history"));
+        assert!(runtime.evals[17].contains("navigator.clipboard"));
+        assert!(runtime.evals[18].contains("globalThis.URL"));
+        assert!(runtime.evals[19].contains("globalThis.TextEncoder"));
+        assert!(runtime.evals[20].contains("navigator.permissions"));
+        assert_eq!(runtime.evals[21], JAWNOS_SANDBOX_SHIM_JS.trim());
+        assert_eq!(runtime.evals[22], ROUTE_SHIM_JS.trim());
+        assert_eq!(runtime.evals[23], "first()");
         let result = runtime
             .call_global(
                 "jawnos_route",
@@ -2275,7 +2397,7 @@ mod tests {
         use crate::runtime::test_support::RecordingRuntime;
         use std::sync::{Arc, Mutex};
 
-        let page = Page::parse("<div></div>");
+        let mut page = Page::parse("<div></div>");
         let fired = Arc::new(Mutex::new(Vec::new()));
         let rafs = Arc::new(Mutex::new(Vec::new()));
         let mut runtime = RecordingRuntime::new();

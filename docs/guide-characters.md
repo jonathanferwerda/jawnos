@@ -997,8 +997,12 @@ those scripts require:
   companion's drag, gaze, click and keyboard handlers work under `jawn-web`.
 - The canvas paint frame re-measures its host on every paint, so a host
   without `ResizeObserver` (`jawn-web`) still sizes the rig once layout lands.
-- Raster companion layers (`new Image()` from the painted sets) are still a
-  follow-up: vector/cartoon characters render today.
+- Raster companion layers (`new Image()` from the painted sets) also load
+  and paint: `Image` accepts data URLs and same-origin paths, decodes
+  PNG/BMP/GIF/JPEG through `ImageHub`, and `ctx.drawImage(image)` blits into
+  the canvas. `Date` local-time methods and multi-argument `new Date(...)`
+  are compat-shimmed for `jawnjs`, and `Page::pump_async_at` keeps the DOM
+  binding linked while timers, animation frames and jobs run.
 
 On the JawnOS compositor session the native floating Guide is the GTK
 layer-shell overlay (`widget.py`). `desktop_obstacles.compositor_windows`

@@ -10,6 +10,15 @@
 
 use jawn_ui::{Color, ImageData};
 
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use crate::canvas::CanvasHub;
+use crate::net::{Credentials, Network, RequestInit, RequestMode};
+use crate::runtime::{JsError, JsRuntime, JsValue};
+use crate::storage::CookieJar;
+
 /// Largest accepted width or height in pixels.
 pub const MAX_IMAGE_DIMENSION: u32 = 8192;
 /// Largest accepted decoded pixel count.
@@ -98,6 +107,295 @@ pub fn decode_data_url(input: &str) -> Result<ImageData, String> {
     let mime = if mime.is_empty() { None } else { Some(mime) };
     decode_image(&bytes, mime)
 }
+
+/// Per-page decoded image store behind `new Image()` and `ctx.drawImage(Image)`.
+#[derive(Clone)]
+pub struct ImageHub {
+    inner: Arc<Mutex<ImageStore>>,
+}
+
+struct ImageStore {
+    next_id: u32,
+    images: HashMap<u32, ImageData>,
+}
+
+impl Default for ImageHub {
+    fn default() -> ImageHub {
+        ImageHub {
+            inner: Arc::new(Mutex::new(ImageStore {
+                next_id: 1,
+                images: HashMap::new(),
+            })),
+        }
+    }
+}
+
+impl ImageHub {
+    pub fn new() -> ImageHub {
+        ImageHub::default()
+    }
+
+    fn lock(&self) -> MutexGuard<'_, ImageStore> {
+        self.inner
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+    }
+
+    pub fn store(&self, image: ImageData) -> u32 {
+        let mut state = self.lock();
+        let id = state.next_id.max(1);
+        state.next_id = id.wrapping_add(1).max(1);
+        state.images.insert(id, image);
+        id
+    }
+
+    pub fn get(&self, id: u32) -> Option<ImageData> {
+        self.lock().images.get(&id).cloned()
+    }
+
+    pub fn with_image<R>(&self, id: u32, f: impl FnOnce(&ImageData) -> R) -> Option<R> {
+        self.lock().images.get(&id).map(f)
+    }
+
+    pub fn remove(&self, id: u32) -> bool {
+        self.lock().images.remove(&id).is_some()
+    }
+
+    /// Fetch (same-origin path/URL) or decode (data URL) one image, store it
+    /// and return `(id, width, height)`.
+    pub fn load(
+        &self,
+        page_url: &str,
+        target: &str,
+        network: &Network,
+        cookies: &CookieJar,
+    ) -> Result<(u32, u32, u32), String> {
+        let target = target.trim();
+        if target.is_empty() {
+            return Err("empty image URL".to_string());
+        }
+        let image = if target.starts_with("data:") {
+            decode_data_url(target)?
+        } else if target.starts_with("blob:") || target.starts_with("file:") {
+            return Err(format!("unsupported image URL scheme: {target}"));
+        } else {
+            let mut init = RequestInit::default();
+            init.mode = RequestMode::NoCors;
+            init.credentials = Credentials::SameOrigin;
+            let now = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map(|elapsed| elapsed.as_secs())
+                .unwrap_or(0);
+            let response = network
+                .fetch(page_url, target, &init, cookies, now)
+                .map_err(|error| error.to_string())?;
+            if !response.is_ok() {
+                return Err(format!("image request returned HTTP {}", response.status));
+            }
+            decode_image(&response.body, response.header("content-type"))?
+        };
+        let width = image.width;
+        let height = image.height;
+        let id = self.store(image);
+        Ok((id, width, height))
+    }
+
+    /// Install the `__jawn_image_load` / `__jawn_canvas_draw_image` host
+    /// functions and the `Image` shim for this page.
+    pub fn install_host_functions(
+        &self,
+        runtime: &mut dyn JsRuntime,
+        page_url: &str,
+        network: &Network,
+        cookies: &CookieJar,
+        canvases: Option<&CanvasHub>,
+    ) -> Result<(), JsError> {
+        let hub = self.clone();
+        let page = page_url.to_string();
+        let network = network.clone();
+        let jar = cookies.clone();
+        runtime.define_host_function(
+            "__jawn_image_load",
+            crate::hardening::guard_host(Box::new(move |args| {
+                let target = args
+                    .first()
+                    .and_then(JsValue::as_str)
+                    .ok_or_else(|| JsError::new("image src must be a string"))?;
+                Ok(JsValue::String(match hub.load(&page, target, &network, &jar) {
+                    Ok((id, width, height)) => format!(
+                        "{{\"ok\":true,\"id\":{id},\"width\":{width},\"height\":{height}}}"
+                    ),
+                    Err(error) => format!(
+                        "{{\"ok\":false,\"error\":{}}}",
+                        json_quote(&error)
+                    ),
+                }))
+            })),
+        )?;
+        if let Some(canvases) = canvases {
+            let hub = self.clone();
+            let canvases = canvases.clone();
+            runtime.define_host_function(
+                "__jawn_canvas_draw_image",
+                crate::hardening::guard_host(Box::new(move |args| {
+                    let dest = u32_arg(args.first(), "canvas drawImage destination")?;
+                    let image_id = u32_arg(args.get(1), "canvas drawImage image")?;
+                    let sx = i32_arg(args.get(2), "canvas drawImage sx")?;
+                    let sy = i32_arg(args.get(3), "canvas drawImage sy")?;
+                    let sw = i32_arg(args.get(4), "canvas drawImage sw")?;
+                    let sh = i32_arg(args.get(5), "canvas drawImage sh")?;
+                    let dx = i32_arg(args.get(6), "canvas drawImage dx")?;
+                    let dy = i32_arg(args.get(7), "canvas drawImage dy")?;
+                    let dw = i32_arg(args.get(8), "canvas drawImage dw")?;
+                    let dh = i32_arg(args.get(9), "canvas drawImage dh")?;
+                    match hub.with_image(image_id, |image| {
+                        canvases.draw_image_data(dest, image, sx, sy, sw, sh, dx, dy, dw, dh)
+                    }) {
+                        Some(Ok(())) => Ok(JsValue::Undefined),
+                        Some(Err(error)) => Err(error),
+                        None => Err(JsError::new(format!("unknown image id {image_id}"))),
+                    }
+                })),
+            )?;
+        }
+        runtime.eval(IMAGE_SHIM_JS)?;
+        Ok(())
+    }
+}
+
+fn json_quote(text: &str) -> String {
+    let mut out = String::from("\"");
+    for ch in text.chars() {
+        match ch {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            c if (c as u32) < 0x20 => out.push_str(&format!("\\u{:04x}", c as u32)),
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+    out
+}
+
+fn u32_arg(value: Option<&JsValue>, what: &str) -> Result<u32, JsError> {
+    let number = value
+        .and_then(JsValue::as_f64)
+        .filter(|number| number.is_finite() && *number >= 0.0 && *number <= u32::MAX as f64)
+        .ok_or_else(|| JsError::new(format!("{what} must be a non-negative number")))?;
+    Ok(number as u32)
+}
+
+fn i32_arg(value: Option<&JsValue>, what: &str) -> Result<i32, JsError> {
+    let number = value
+        .and_then(JsValue::as_f64)
+        .filter(|number| number.is_finite())
+        .ok_or_else(|| JsError::new(format!("{what} must be a number")))?;
+    Ok(number.round().clamp(i32::MIN as f64, i32::MAX as f64) as i32)
+}
+
+/// JavaScript `Image` constructor backed by `__jawn_image_load` (data URLs and
+/// same-origin paths) and `ctx.drawImage(image)` through `_jawnImageId`.
+pub const IMAGE_SHIM_JS: &str = r##"
+(function () {
+  function fire(target, name) {
+    var event = { type: name === 'onload' ? 'load' : 'error', target: target };
+    var handler = target[name];
+    if (typeof handler === 'function') {
+      try { handler.call(target, event); } catch (e) { }
+    }
+    var key = name === 'onload' ? 'load' : 'error';
+    var list = target._listeners && target._listeners[key];
+    if (list && list.length) {
+      var copy = list.slice();
+      for (var i = 0; i < copy.length; i++) {
+        try { copy[i].call(target, event); } catch (e) { }
+      }
+    }
+  }
+  function later(fn) {
+    if (typeof Promise === 'function' && Promise.resolve) {
+      Promise.resolve().then(fn);
+      return;
+    }
+    if (typeof queueMicrotask === 'function') { queueMicrotask(fn); return; }
+    if (typeof setTimeout === 'function') { setTimeout(fn, 0); return; }
+    fn();
+  }
+  function Image(width, height) {
+    if (!(this instanceof Image)) { return new Image(width, height); }
+    this._src = '';
+    this._jawnImageId = undefined;
+    this.naturalWidth = 0;
+    this.naturalHeight = 0;
+    this.width = Number(width) || 0;
+    this.height = Number(height) || 0;
+    this.complete = false;
+    this.onload = null;
+    this.onerror = null;
+    this.crossOrigin = null;
+    this._listeners = {};
+  }
+  Object.defineProperty(Image.prototype, 'src', {
+    get: function () { return this._src; },
+    set: function (value) {
+      var text = String(value === undefined || value === null ? '' : value);
+      this._src = text;
+      this._jawnImageId = undefined;
+      this.naturalWidth = 0;
+      this.naturalHeight = 0;
+      this.width = 0;
+      this.height = 0;
+      this.complete = false;
+      var data = null;
+      try {
+        data = typeof __jawn_image_load === 'function'
+          ? JSON.parse(String(__jawn_image_load(text))) : null;
+      } catch (e) { data = null; }
+      var self = this;
+      if (data && data.ok) {
+        this._jawnImageId = Number(data.id);
+        this.naturalWidth = Number(data.width) || 0;
+        this.naturalHeight = Number(data.height) || 0;
+        this.width = this.naturalWidth;
+        this.height = this.naturalHeight;
+        later(function () {
+          self.complete = true;
+          fire(self, 'onload');
+        });
+      } else {
+        later(function () {
+          self.complete = true;
+          fire(self, 'onerror');
+        });
+      }
+    }
+  });
+  Image.prototype.addEventListener = function (type, listener) {
+    if (typeof listener !== 'function') { return; }
+    var key = String(type).toLowerCase();
+    var list = this._listeners[key] || (this._listeners[key] = []);
+    list.push(listener);
+  };
+  Image.prototype.removeEventListener = function (type, listener) {
+    var key = String(type).toLowerCase();
+    var list = this._listeners[key];
+    if (!list) { return; }
+    this._listeners[key] = list.filter(function (item) { return item !== listener; });
+  };
+  Image.prototype.decode = function () {
+    if (typeof Promise === 'function' && Promise.resolve) {
+      if (this._jawnImageId !== undefined) { return Promise.resolve(); }
+      return Promise.reject(new Error('image not loaded'));
+    }
+    return undefined;
+  };
+  globalThis.Image = Image;
+  if (globalThis.window) { globalThis.window.Image = Image; }
+})();
+"##;
 
 fn validate_dimensions(width: u32, height: u32) -> Result<(), String> {
     if width == 0 || height == 0 {

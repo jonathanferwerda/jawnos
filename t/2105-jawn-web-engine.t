@@ -1809,5 +1809,20 @@ like(read_file("$crate/src/lib.rs"), qr/install_canvas_host_functions\(runtime\)
 	'the full page run installs the canvas host functions');
 like(read_file("$root/docs/guide-characters.md"), qr/Jawn-web and the compositor/,
 	'and the guide doc records the jawn-web and compositor companion path');
+# Raster Guide companion Image/decode (job 00000262).
+like(read_file("$crate/src/image_decode.rs"), qr/pub struct ImageHub/,
+	'jawn-web stores decoded image bitmaps behind Image');
+like(read_file("$crate/src/image_decode.rs"), qr/pub const IMAGE_SHIM_JS/,
+	'and installs an Image constructor shim');
+like(read_file("$crate/src/canvas.rs"), qr/__jawn_canvas_draw_image/,
+	'ctx.drawImage(Image) reaches the canvas hub');
+like(read_file("$crate/src/canvas.rs"), qr/pub fn draw_image_data/,
+	'and Canvas2D blits decoded image data');
+like(read_file("$crate/src/lib.rs"), qr/pub const DATE_COMPAT_JS/,
+	'jawn-web shims local-time Date methods for jawnjs');
+like(read_file("$crate/src/lib.rs"), qr/pub fn pump_async_at\(\s*&mut self/,
+	'and the host pump keeps the DOM binding linked while timers run');
+like(read_file("$crate/tests/raster_image.rs"), qr/persona_canvas_paints_a_raster_rig_in_jawn_web/,
+	'a raster rig paints through persona_canvas under jawn-web');
 
  done_testing();
