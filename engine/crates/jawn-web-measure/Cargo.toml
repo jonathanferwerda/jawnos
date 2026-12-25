@@ -1,0 +1,15 @@
+[package]
+name = "jawn-web-measure"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.70"
+description = "A preload shared library that runs the jawn-web per-machine measurement on Android phones, where app data executables and cargo are unavailable (A4.5/A4.8.5)."
+publish = false
+
+[lib]
+name = "jawn_web_measure"
+path = "src/lib.rs"
+crate-type = ["cdylib"]
+
+[dependencies]
+jawn-web = { path = "../jawn-web", features = ["jawnjs"] }

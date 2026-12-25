@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-25
 
+- v0.1.7281 - engine: jawn-web Android preload measurement runner (A4.5/A4.8.5 phone)
 - v0.1.7280 - fix(storage): do not remove the temp root in the partitioned-cookie profile test
 - engine: jawn-web A5 remaining two slices (WebAuthn attestation breadth, network breadth)
 - v0.1.7279 - docs: agent-teams slice2 root-cause note for fresh-perl marker (00000018)

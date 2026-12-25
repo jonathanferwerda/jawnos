@@ -1380,6 +1380,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "jawn-web-measure"
+version = "0.1.0"
+dependencies = [
+ "jawn-web",
+]
+
+[[package]]
 name = "jawnjs"
 version = "0.1.0"
 

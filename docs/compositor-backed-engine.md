@@ -2470,9 +2470,9 @@ Rust behind `JsRuntime` host functions; upstream jQuery 3.6.1
 oracle rather than embedded source. No library download at build or run time.
 Status: building — A4.8.1, the first native core surface, Ajax/Deferred, the
 effects/wrapping/queue/load rows, origin-policy gating and the A4.8.5 jQuery
-measurements landed 2026-12-24; remaining: A4.8.2 external jQuery 3.6.1
-runtime (slices 00000069–00000076 on the job board) and the durable phone
-measurement runner (00000078).
+measurements landed 2026-12-24; the phone measurement runner landed
+(`00000078`). Remaining: A4.8.2 external jQuery 3.6.1 runtime (slices
+00000069–00000076 on the job board).
 not an A4 exit gate. Compatibility target: `docs/engine-a-compatibility.md`
 `dom_jquery` row (14,997 matches / 317 files).
 
@@ -2636,9 +2636,9 @@ judging the focus-gated path.
 
 Measured with `engine/crates/jawn-web/examples/measure_jquery.rs` through
 `scripts/jawn_web_measure.pl --jquery <mode>` on the box (`dev`, debug build),
-the laptop (debug build over ssh) and the phone (SM-S721W, stripped aarch64
-release `.so` loaded through the app's preload bridge; a durable phone runner
-is job slice 00000078). Page: a small list with native `$` selection,
+the laptop (debug build over ssh) and the phone (SM-S721W, `--peer phone`
+auto-detects Android and runs the stripped aarch64 `libjawn_web_measure.so`
+through `LD_PRELOAD`; see the phone runner note below). Page: a small list with native `$` selection,
 traversal, attribute/class write, delegated click and a DOM event dispatch;
 480x160, 30 frames. `native` uses the built-in `$`/`jQuery` under
 `JQueryPolicy::house()`; `external` disables the native surface and inlines
@@ -2668,7 +2668,21 @@ jQuery 3.6.1 path parses through jawnjs (`parse_corpus` lists
 an early-abort measurement, not parity; native adds ~1–4 ms startup and
 ~1–2 MB RSS over the gated page. The house-JS compatibility report beside
 these numbers is in `docs/engine-a-compatibility.md` ("jawnjs house
-JavaScript compatibility report"), with follow-up slices 00000069–00000078.
+JavaScript compatibility report"), with follow-up slices 00000069–00000077.
+
+**Phone measurement runner (00000078, landed 2026-12-24):** Android peers
+have no cargo and Android blocks executing binaries from app data, so
+`scripts/jawn_web_measure.pl` probes `test -f /system/build.prop` on the peer,
+cross-builds `engine/crates/jawn-web-measure` (`crate-type = ["cdylib"]`,
+`libjawn_web_measure.so`) with the NDK's aarch64 clang, strips it, copies it to
+`$HOME/libjawn_web_measure.so` on the peer and runs it with `LD_PRELOAD`.
+The library's `.init_array` constructor runs only when
+`JAWN_MEASURE_PRELOAD=1` is set, prints the same JSON record as
+`measure_page`/`measure_jquery` plus `"runner":"android-preload"`, and exits
+before the shell runs. `perl scripts/jawn_web_measure.pl --peer phone --jquery
+native --machine phone` now records the phone row above (and the base
+`measure_page` record with no `--jquery`); `--preload` / `--no-preload` force
+either path. A laptop peer keeps the cargo path.
 
 ## 6. Risks and open questions
 
