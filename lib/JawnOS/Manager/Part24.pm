@@ -532,21 +532,24 @@ sub ide_opener($data) {
 	my $files = $search ? &subs::ide_files($root) : &subs::ide_folder_listing($root);
 
 	if ($search) {
-		my $searched_files;
+		my $searched_files = [];
 		foreach my $f ( @{$files} ) {
 			my $fi = $folder . $f->{'file'};
 			if ($folder ne './') { $fi = $f->{'file'}; }
 
 
 			my $contents;
-			if (-e $fi) {
-				$contents = read_file($fi);
+			# Search reads only regular files: an existing directory makes
+			# read_file die with 'Is a directory', which turned every search
+			# over a folder with a subdirectory into a 500.
+			if (-f $fi) {
+				$contents = eval { read_file($fi) } // '';
 			}
 			if ($contents =~ /\Q$search/gi || $fi =~ /\Q$search/gi ) {
 				push @{$searched_files}, $f, unless grep { $_->{'file'} eq $f->{'file'} } @{$searched_files};
 			}
-			$files = $searched_files;
 		}
+		$files = $searched_files;
 
 	}
 
