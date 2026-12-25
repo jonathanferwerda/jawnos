@@ -414,7 +414,7 @@ sub stale_reason {
 	my $pulse = $c->{'pulse'};
 	if (defined $pulse && $pulse =~ /^\d+$/ || exists $c->{'lease_ttl'}) {
 		my $phase = claim_pulse_phase($c);
-		my $lease = claim_pulse_lease($c, $phase);
+		my $lease = claim_pulse_lease($c, $phase) // 0;
 		my $at = defined $pulse && $pulse =~ /^\d+$/ ? int($pulse) : int($updated);
 		my $pulse_age = time - $at;
 		if ($lease > 0 && $pulse_age >= $lease) {
@@ -431,8 +431,16 @@ sub claim_pulse_phase {
 	return pulse_phase_ok($p) ? $p : 'working';
 }
 
+sub claim_pulse_has_lease {
+	my ($c) = @_;
+	return 0 unless ref $c eq 'HASH';
+	return 1 if exists $c->{'pulse'} || exists $c->{'lease_ttl'};
+	return 0;
+}
+
 sub claim_pulse_lease {
 	my ($c, $phase) = @_;
+	return undef unless claim_pulse_has_lease($c);
 	my $n = ref $c eq 'HASH' ? $c->{'lease_ttl'} : undef;
 	return int($n) if defined $n && $n =~ /^\d+$/ && $n > 0;
 	return pulse_lease_default($phase);
@@ -737,7 +745,9 @@ sub cmd_claim {
 	print 'claimed ', $claim->{'id'}, '  ', $claim->{'task'}, '  ', $claim->{'agent'}, "\n";
 	print "  goal: $claim->{'goal'}\n" if length($claim->{'goal'} // '');
 	print "  next: $claim->{'next'}\n" if length($claim->{'next'} // '');
-	print '  phase: ', claim_pulse_phase($claim), ' (lease ', age_text(claim_pulse_lease($claim, claim_pulse_phase($claim))), ", pulse refreshes while the agent works)\n";
+	my $lease = claim_pulse_lease($claim, claim_pulse_phase($claim));
+	print '  phase: ', claim_pulse_phase($claim),
+		(defined $lease ? ' (lease ' . age_text($lease) . ', pulse refreshes while the agent works)' : ' (no lease yet)'), "\n";
 	print "  shared: yes (co-edit opt-in)\n" if $claim->{'shared'};
 	print "  exclusive: yes (no overlap until released)\n" if $claim->{'exclusive'};
 	print '  paths: ', join(', ', @{ $claim->{'paths'} || [] }), "\n" if @{ $claim->{'paths'} || [] };
@@ -807,13 +817,22 @@ sub cmd_list {
 		my $r = stale_reason($c, $ttl);
 		my $phase = claim_pulse_phase($c);
 		my $lease = claim_pulse_lease($c, $phase);
-		my $pulse = (defined $c->{'pulse'} && $c->{'pulse'} =~ /^\d+$/) ? int($c->{'pulse'}) : ($c->{'updated'} // $c->{'started'} // 0);
 		$c->{'stale_reason'} = $r;
 		$c->{'age'} = $now - ($c->{'updated'} // 0);
-		$c->{'phase'} = $phase;
-		$c->{'lease_ttl'} = $lease;
-		$c->{'pulse_age'} = $now - $pulse;
-		$c->{'lease_remaining'} = ($now - $pulse >= $lease ? 0 : int($lease - ($now - $pulse)));
+		# A legacy claim (no pulse, no lease_ttl) has no lease: the board must not
+		# show a working lease or 0 left for a claim that never leased.
+		if (defined $lease) {
+			my $pulse = (defined $c->{'pulse'} && $c->{'pulse'} =~ /^\d+$/) ? int($c->{'pulse'}) : ($c->{'updated'} // $c->{'started'} // 0);
+			my $pulse_age = $now - $pulse;
+			$c->{'phase'} = $phase;
+			$c->{'lease_ttl'} = $lease;
+			$c->{'pulse_age'} = $pulse_age;
+			$c->{'lease_remaining'} = ($pulse_age >= $lease ? 0 : int($lease - $pulse_age));
+		}
+		else {
+			delete @{$c}{qw(lease_ttl pulse_age lease_remaining)};
+			$c->{'phase'} = '';
+		}
 		$c->{'pulse_stale'} = (defined $c->{'stale_reason'} && $c->{'stale_reason'} =~ /^no pulse/) ? 1 : 0;
 		if ($r) { push @stale, $c } else { push @active, $c }
 	}
@@ -844,9 +863,11 @@ sub cmd_list {
 		print "    note: $c->{'note'}\n" if length($c->{'note'} // '');
 		print "    shared: yes (co-edit opt-in)\n" if $c->{'shared'};
 		print "    exclusive: yes (no overlap until released)\n" if $c->{'exclusive'};
-		print '    phase: ', $c->{'phase'}, ' (pulse ', age_text($c->{'pulse_age'} // 0),
-			' ago, lease ', age_text($c->{'lease_ttl'} // 0), ', ',
-			age_text($c->{'lease_remaining'} // 0), " left)\n";
+		if (defined $c->{'lease_ttl'}) {
+			print '    phase: ', ($c->{'phase'} || 'working'), ' (pulse ', age_text($c->{'pulse_age'} // 0),
+				' ago, lease ', age_text($c->{'lease_ttl'} // 0), ', ',
+				age_text($c->{'lease_remaining'} // 0), " left)\n";
+		}
 		print '    paths: ', join(', ', @{ $c->{'paths'} || [] }), "\n" if @{ $c->{'paths'} || [] };
 		if (defined $c->{'worktree'} && length $c->{'worktree'}) {
 			my $br = length($c->{'branch'} // '') ? " [$c->{'branch'}]" : '';

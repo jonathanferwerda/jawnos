@@ -184,6 +184,24 @@ is($lj->{'claims'}[0]{'phase'}, 'working', 'the board row carries the phase');
 is($lj->{'claims'}[0]{'lease_ttl'}, 600, 'the board row carries the lease');
 ok($lj->{'claims'}[0]{'lease_remaining'} > 0, 'the board row carries the remaining lease');
 
+# A legacy claim (no pulse, no lease_ttl) has no lease fields on the board row.
+{
+	my $raw = read_file("$claims/00000001.json");
+	my $c = $JSON->decode($raw);
+	my $legacy = { id => '00000009', agent => 'agent-old', task => 'legacy', goal => 'old work',
+		paths => [ 'lib/Old.pm' ], worktree => $one, branch => 'agent/one',
+		started => time() - 60, updated => time() - 60, shared => 0, exclusive => 0 };
+	write_file("$claims/00000009.json", JSON::PP->new->utf8->canonical->pretty->encode($legacy));
+	my ($lrc, $lout) = claim_cmd($repo, 'list', '--json');
+	my $lj2 = $JSON->decode($lout);
+	my ($lrow) = grep { ($_->{'id'} // '') eq '00000009' } @{ $lj2->{'claims'} };
+	ok($lrow, 'the legacy claim is listed active (TTL-only rule)');
+	is($lrow->{'phase'}, '', 'a legacy claim carries no phase');
+	ok(!exists $lrow->{'lease_ttl'} || !defined $lrow->{'lease_ttl'},
+		'a legacy claim carries no lease');
+	unlink "$claims/00000009.json";
+}
+
 # Prune removes a pulse-stale claim.
 $stopped = jfile("$claims/00000001.json");
 $stopped->{'pulse'} = time() - 700;

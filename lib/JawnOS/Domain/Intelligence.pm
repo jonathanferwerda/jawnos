@@ -598,21 +598,27 @@ my $_claim_view = sub {
 		my $gone = (length $worktree && !-d $worktree) ? 1 : 0;
 		my $old = ($ttl > 0 && $age >= $ttl) ? 1 : 0;
 		my $given = length($_claim_text->($c->{'stale_reason'})) ? 1 : 0;
+		# A legacy claim (no pulse, no lease_ttl) has no lease: do not invent a
+		# working lease or show 0 left for one that never leased. Only a claim that
+		# carries a pulse or an explicit lease_tll is judged (or displayed) as a lease.
+		my $has_lease = (exists $c->{'pulse'} || exists $c->{'lease_ttl'}) ? 1 : 0;
 		my $phase = $_claim_text->($c->{'phase'});
 		$phase = 'working' unless length $phase && $phase =~ /^(?:working|landing|blocked|review)$/;
-		my $lease = (defined $c->{'lease_ttl'} && $c->{'lease_ttl'} =~ /^\d+$/ && $c->{'lease_ttl'} > 0)
-			? int($c->{'lease_ttl'}) : ($phase eq 'working' ? 600 : 3600);
+		my $lease = $has_lease
+			? ((defined $c->{'lease_ttl'} && $c->{'lease_ttl'} =~ /^\d+$/ && $c->{'lease_ttl'} > 0)
+				? int($c->{'lease_ttl'}) : ($phase eq 'working' ? 600 : 3600))
+			: undef;
 		my $pulse = (defined $c->{'pulse'} && $c->{'pulse'} =~ /^\d+$/) ? int($c->{'pulse'}) : $updated;
 		my $pulse_age = $now - $pulse;
 		$pulse_age = 0 if $pulse_age < 0;
-		my $lease_old = (exists $c->{'pulse'} || exists $c->{'lease_ttl'}) && $lease > 0 && $pulse_age >= $lease;
+		my $lease_old = $has_lease && $lease > 0 && $pulse_age >= $lease;
 		my $is_stale = ($old || $gone || $given || $lease_old) ? 1 : 0;
 		my $pct = $ttl > 0 ? ($age / $ttl) * 100 : 100;
 		$pct = 100 if $pct > 100;
 		$pct = 0 if $pct < 0;
-		my $lease_pct = $lease > 0 ? ($pulse_age / $lease) * 100 : 100;
-		$lease_pct = 100 if $lease_pct > 100;
-		$lease_pct = 0 if $lease_pct < 0;
+		my $lease_pct = ($has_lease && $lease > 0) ? ($pulse_age / $lease) * 100 : undef;
+		$lease_pct = 100 if defined $lease_pct && $lease_pct > 100;
+		$lease_pct = 0 if defined $lease_pct && $lease_pct < 0;
 		my $row = {
 			id => $_claim_text->($c->{'id'}),
 			agent => $_claim_text->($c->{'agent'}),
@@ -630,12 +636,12 @@ my $_claim_view = sub {
 			ttl => $ttl,
 			percent => sprintf('%.1f', $pct),
 			remaining => ($age >= $ttl ? 0 : int($ttl - $age)),
-			phase => $phase,
-			pulse => $pulse,
-			pulse_age => int($pulse_age),
-			lease_ttl => $lease,
-			lease_percent => sprintf('%.1f', $lease_pct),
-			lease_remaining => ($pulse_age >= $lease ? 0 : int($lease - $pulse_age)),
+			phase => $has_lease ? $phase : '',
+			pulse => $has_lease ? $pulse : '',
+			pulse_age => $has_lease ? int($pulse_age) : '',
+			lease_ttl => $has_lease ? $lease : '',
+			lease_percent => defined $lease_pct ? sprintf('%.1f', $lease_pct) : '',
+			lease_remaining => ($has_lease ? ($pulse_age >= $lease ? 0 : int($lease - $pulse_age)) : ''),
 			ticket => $_claim_text->($c->{'ticket'}),
 			stale => $is_stale,
 			stale_kind => ($gone ? 'worktree_gone' : ($lease_old ? 'pulse' : (($old || $given) ? 'ttl' : ''))),
@@ -2029,6 +2035,9 @@ sub intelligence_claim_watch_tick {
 	my @leases;
 	for my $c ( @{ (ref $board->{'active'} eq 'ARRAY') ? $board->{'active'} : [] } ) {
 		next unless ref $c eq 'HASH';
+		# A legacy claim (no lease fields) is not reported as a lease: the frame
+		# carries only claims that pulsed or had a landing/working lease.
+		next unless length($_claim_text->($c->{'phase'}));
 		push @leases, {
 			id => ($c->{'id'} // ''),
 			agent => ($c->{'agent'} // ''),
