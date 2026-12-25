@@ -215,7 +215,7 @@ my $seed_id;
 		]),
 	});
 	Manager::action_34818($again);
-	like($again->{'rendered'}{'error'} // '', qr/No model is selected/,
+	like($again->{'rendered'}{'error'} // '', qr/No Guide model is set/,
 		'a second confirmation with nothing held falls through to the no-model error');
 	is($again->{'rendered'}{'action'}, undef, 'and runs no action');
 	is($exec_calls, 1, 'and does not run the executor again');
@@ -338,7 +338,7 @@ my $seed_id;
 	# yes twice does not
 	my $again = $ask->('yes');
 	is(scalar @promoted, 1, 'a second yes does not promote it again');
-	like($again->{'error'} // '', qr/No model is selected/,
+	like($again->{'error'} // '', qr/No Guide model is set/,
 		'and falls through to the no-model answer');
 
 	# no discards

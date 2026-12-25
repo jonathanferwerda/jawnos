@@ -45,12 +45,12 @@ like( $music, qr/'Already playing ' \+ label/,
 	'a track already playing is named, not searched again' );
 like( $music, qr/'Resumed ' \+ \(s2\.title \|\| s2\.file \|\| label\)/,
 	'a resumed track is named from the read-back state' );
-like( $music, qr/There is nothing loaded to resume\. What should I play\?/,
+like( $music, qr/Nothing is loaded to resume\. What should I play\?/,
 	'an empty player asks what to play instead of searching' );
-like( $music, qr/I asked the player to resume, but it is still paused\./,
+like( $music, qr/I asked the player to play, but it stayed paused\. Try again\./,
 	'a resume that never proves playing is reported honestly' );
-like( $music, qr/I could not read the player\./, 'a failed state read is reported honestly' );
-like( $music, qr/I could not resume the music\./, 'a failed transport POST is reported honestly' );
+like( $music, qr/I could not read the player\. Try again, or open Music and check it\./, 'a failed state read is reported honestly' );
+like( $music, qr/I could not resume the music\. Try again, or open Music and check it\./, 'a failed transport POST is reported honestly' );
 
 # ------------------------------------------------- the local transport accepts it
 # "Play music" is a transport `play`; "resume music" is a transport `resume`.

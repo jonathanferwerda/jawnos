@@ -63,7 +63,8 @@ like($js, qr/\$\(document\)\.on\('change', '\.watch_prompt'/,
 like($js, qr/setting:\s*'prompt'/, 'the handler posts setting=prompt');
 like($js, qr/prompt:\s*prompt/, 'the sentence rides the request');
 like($js, qr/response\.html/, 'the pin is redrawn from the response');
-like($js, qr/I did not understand that prompt\./, 'a refusal is said in words');
+like($js, qr/That prompt did not compile into an action\./, 'a refusal is said in words');
+like($js, qr/No Guide model is set\. Pick one under Configure, Plat/, 'the no-model fallback names the setting and where to fix it');
 like($js, qr/Will run:/, 'a compiled answer is shown in words');
 
 like($js, qr/\$\(document\)\.on\('change', '\.watch_calibration'/,

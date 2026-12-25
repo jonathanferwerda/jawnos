@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-25
 
+- v0.1.7320 - oracle: house voice corpus, advisory eval and fallback copy (slice 4)
 - v0.1.7319 - scripts: cap landing suites at 10 minutes and bound slot waits
 - v0.1.7318 - Claims Graph: order badge, Blocked by and Ready on each card
 - v0.1.7317 - agents: agent teams slice 3b - Coding team verb, jawncode registry and offer/gate (job 00000031)

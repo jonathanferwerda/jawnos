@@ -21,6 +21,12 @@ function jawnEchoCheck(text, mine) {
 	return out;
 }
 
+// The canonical no-usable-speech line, mirrored from manager_help.pm's
+// help_voice_no_speech_line: aimed at the clip, never the person's speech.
+function helpVoiceNoSpeechLine() {
+	return "You're just mumbling — no usable words in that clip. Try again, or type it.";
+}
+
 function jawnClipSend(blob, opts) {
 	opts = opts || {};
 	// diagnosing a clip that arrives empty: the same switch the room reader uses
@@ -30,7 +36,7 @@ function jawnClipSend(blob, opts) {
 				+ ' size=' + (blob ? blob.size : 0) + ' chunks=' + ((jawn_clip.chunks || []).length));
 		}
 	} catch (e) {}
-	if (!blob || !blob.size) { if (opts.status) { opts.status('I did not catch any audio.'); } if (opts.onFail) { opts.onFail('empty'); } return; }
+	if (!blob || !blob.size) { if (opts.status) { opts.status('That clip was empty. Press the mic and try again, or type it.'); } if (opts.onFail) { opts.onFail('empty'); } return; }
 	// A caller that wants the clip itself (the Health window's voice enrolment)
 	// takes it here instead of sending it for a transcript.
 	if (typeof opts.onBlob === 'function') { opts.onBlob(blob); return; }
@@ -56,7 +62,7 @@ function jawnClipSend(blob, opts) {
 					if (opts.onText) { opts.onText(live); }
 					return;
 				}
-				if (opts.status) { opts.status((r && r.error) || 'I could not make out any words.'); }
+				if (opts.status) { opts.status((r && r.error) || helpVoiceNoSpeechLine()); }
 				if (opts.onFail) { opts.onFail('unreadable'); }
 				return;
 			}
@@ -71,7 +77,7 @@ function jawnClipSend(blob, opts) {
 			if (typeof jawnBetterTranscript == 'function') { said = jawnBetterTranscript(said, opts.liveTranscript); }
 			if (opts.onText) { opts.onText(said); }
 		},
-		error: function () { if (opts.status) { opts.status('I could not transcribe that.'); } if (opts.onFail) { opts.onFail('network'); } }
+		error: function () { if (opts.status) { opts.status('I could not reach the transcription service. Try again, or type it.'); } if (opts.onFail) { opts.onFail('network'); } }
 	});
 }
 

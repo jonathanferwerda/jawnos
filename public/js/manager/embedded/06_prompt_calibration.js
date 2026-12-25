@@ -24,15 +24,15 @@ function embeddedPromptActionLine(action, source) {
 }
 
 function embeddedPromptError(error) {
-	if (error == 'empty') { return jawnosT('Type what this pin should do, then try again.'); }
-	if (error == 'unknown_target') { return jawnosT('I could not find that machine.'); }
-	if (error == 'no_model') { return jawnosT('No Guide model is selected. Choose one under Settings, then try again.'); }
-	return jawnosT('I did not understand that prompt.');
+	if (error == 'empty') { return jawnosT('Empty prompt. Type what this pin should do, then try again.'); }
+	if (error == 'unknown_target') { return jawnosT('That machine is not on the roster. Check the name, then try again.'); }
+	if (error == 'no_model') { return jawnosT('No Guide model is set. Pick one under Configure, Plat, then try again.'); }
+	return jawnosT('That prompt did not compile into an action. Reword it in plainer words, or pin a simple action.');
 }
 
 function embeddedCalibrationError(error) {
-	if (error == 'empty') { return jawnosT('Fill in the calibration figures, then try again.'); }
-	return jawnosT('The calibration was not saved.');
+	if (error == 'empty') { return jawnosT('No calibration figures yet. Fill them in, then try again.'); }
+	return jawnosT('The calibration did not save. Check the figures and try again.');
 }
 
 $(document).on('change', '.watch_prompt', function() {
@@ -72,7 +72,7 @@ $(document).on('change', '.watch_prompt', function() {
 			}
 		},
 		error: function() {
-			container.find('.watch_prompt_status').text(jawnosT('The prompt did not save.'));
+			container.find('.watch_prompt_status').text(jawnosT('The prompt did not save. Check the connection and try again.'));
 		}
 	});
 });
@@ -130,7 +130,7 @@ $(document).on('change', '.watch_calibration', function() {
 			}
 		},
 		error: function() {
-			container.find('.watch_calibration_status').text(jawnosT('The calibration did not save.'));
+			container.find('.watch_calibration_status').text(jawnosT('The calibration did not save. Check the connection and try again.'));
 		}
 	});
 });

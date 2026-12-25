@@ -4,14 +4,14 @@
 // the guide only has to name the thing.
 function helpPlayMusic(query, cb, shuffle, add) {
 	var q = $.trim(query || '');
-	if (!q) { cb('I did not catch what to play.'); return; }
+	if (!q) { cb('What should I play? Name a track, an album, or a show.'); return; }
 	// A bare "play music" is not a search for the word "music". When the player
 	// already holds a track, the person means resume it; when it holds nothing,
 	// ask what to play rather than searching the library for the word.
 	var generic = /^(?:the music|some music|a thing|music|something|anything|stuff|it|that|this|more)$/i;
 	if (generic.test(q)) { helpMusicResume(q, cb); return; }
 	$.get('/manager/help/music', { q: q, shuffle: shuffle ? 1 : 0, add: add ? 1 : 0 }, function (r) {
-		if (!r || !r.found) { cb('I searched the library for “' + q + '” but found nothing to play.'); return; }
+		if (!r || !r.found) { cb('I found nothing to play for “' + q + '”. Try another name.'); return; }
 		// every match rides along, so a show plays as a list of its episodes
 		var list = (r.files && r.files.length) ? r.files : [r.file];
 		var start = r.start || r.file;
@@ -23,7 +23,7 @@ function helpPlayMusic(query, cb, shuffle, add) {
 			cb(line, line);
 			return;
 		}
-		if (typeof musicToggle !== 'function') { cb('The music app is not available here.'); return; }
+		if (typeof musicToggle !== 'function') { cb('The music app is not open here. Open Music and try again.'); return; }
 		musicToggle(list, r.same_order ? 1 : 0);
 		if (list.length > 1) {
 			cb('Playing ' + list.length + ' matches.', 'Now playing ' + list.length + ' matches.');
@@ -31,7 +31,7 @@ function helpPlayMusic(query, cb, shuffle, add) {
 		else {
 			cb('Playing ' + r.title + '.', 'Now playing ' + r.title + '.');
 		}
-	}).fail(function () { cb('I could not reach the music library.'); });
+	}).fail(function () { cb('I could not reach the music library. Try again.'); });
 }
 
 // The bare "play" path: read the player's own state, resume the loaded track
@@ -41,11 +41,11 @@ function helpPlayMusic(query, cb, shuffle, add) {
 function helpMusicResume(q, cb) {
 	$.get('/manager/music/transport_state', function (st) {
 		if (!st || st.ok === 0 || st.error) {
-			cb('I could not read the player.', 'I could not read the player.', { ok: false });
+			cb('I could not read the player. Try again, or open Music and check it.', 'I could not read the player. Try again, or open Music and check it.', { ok: false });
 			return;
 		}
 		if (!st.file) {
-			cb('There is nothing loaded to resume. What should I play?', 'There is nothing loaded to resume. What should I play?', { ok: false });
+			cb('Nothing is loaded to resume. What should I play?', 'Nothing is loaded to resume. What should I play?', { ok: false });
 			return;
 		}
 		var label = st.title || st.file;
@@ -56,11 +56,11 @@ function helpMusicResume(q, cb) {
 		}
 		$.post('/manager/music/transport', { action: 'play' }, function (r) {
 			if (!r || r.ok === 0 || r.error) {
-				cb('I could not resume the music.', 'I could not resume the music.', { ok: false });
+				cb('I could not resume the music. Try again, or open Music and check it.', 'I could not resume the music. Try again, or open Music and check it.', { ok: false });
 				return;
 			}
 			var tries = 0;
-			var miss = 'I asked the player to resume, but it is still paused.';
+			var miss = 'I asked the player to play, but it stayed paused. Try again.';
 			var poll = function () {
 				$.get('/manager/music/transport_state', function (s2) {
 					if (s2 && s2.playing) {
@@ -76,8 +76,8 @@ function helpMusicResume(q, cb) {
 				});
 			};
 			setTimeout(poll, 250);
-		}).fail(function () { cb('I could not resume the music.', 'I could not resume the music.', { ok: false }); });
-	}).fail(function () { cb('I could not read the player.', 'I could not read the player.', { ok: false }); });
+		}).fail(function () { cb('I could not resume the music. Try again, or open Music and check it.', 'I could not resume the music. Try again, or open Music and check it.', { ok: false }); });
+	}).fail(function () { cb('I could not read the player. Try again, or open Music and check it.', 'I could not read the player. Try again, or open Music and check it.', { ok: false }); });
 }
 
 // A message set to the Guide from outside this window: a clip the house heard
@@ -320,7 +320,7 @@ function jawnClipListen(opts) {
 	opts = opts || {};
 	if (jawn_clip.listening) { return false; }
 	if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-		if (opts.status) { opts.status('This device has no microphone I can reach.'); }
+		if (opts.status) { opts.status('This device has no microphone I can reach. Type it instead.'); }
 		if (opts.onFail) { opts.onFail('no microphone'); }
 		return false;
 	}
@@ -557,7 +557,7 @@ function jawnClipListen(opts) {
 				jawn_clip.recorder = null;
 				jawnClipCleanup();
 				stream.getTracks().forEach(function (t) { t.stop(); });
-				if (opts.status) { opts.status('I could not start the recorder.'); }
+				if (opts.status) { opts.status('The recorder would not start. Try again.'); }
 				if (opts.onFail) { opts.onFail('recorder'); }
 				return;
 			}
@@ -566,7 +566,7 @@ function jawnClipListen(opts) {
 	}).catch(function () {
 		jawn_clip.listening = false;
 		if (opts.onend) { opts.onend(); }
-		if (opts.status) { opts.status('I could not reach the microphone.'); }
+		if (opts.status) { opts.status('I could not reach the microphone. Check permission, then try again.'); }
 		if (opts.onFail) { opts.onFail('microphone'); }
 	});
 	return true;

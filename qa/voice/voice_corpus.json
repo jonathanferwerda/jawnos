@@ -1,0 +1,147 @@
+{
+  "_comment": "Curated house-voice corpus for the Ferwerda Charm voice slice. The evaluator is advisory: it scores copy and prints signals, it never blocks a landing.",
+  "boundary": "Humor aims at the machine, the confusion or the situation, never at identity, speech, ability, accent or knowledge. Every error still says what happened and what to do next; a joke is optional.",
+  "labels": ["voice_flat", "voice_corporate", "voice_verbose", "voice_cruel", "voice_on_brand"],
+  "entries": [
+    {
+      "id": "onbrand/no-model",
+      "moment": "no model selected",
+      "label": "voice_on_brand",
+      "text": "No Guide model is set. Pick one under Configure, Plat, then try again.",
+      "why": "says what is missing and where to fix it; no joke needed"
+    },
+    {
+      "id": "onbrand/misunderstood-prompt",
+      "moment": "misunderstood prompt",
+      "label": "voice_on_brand",
+      "text": "That prompt did not compile into an action. Reword it in plainer words, or pin a simple action.",
+      "why": "names what happened and gives the next step"
+    },
+    {
+      "id": "onbrand/no-speech",
+      "moment": "no usable speech",
+      "label": "voice_on_brand",
+      "text": "You're just mumbling — no usable words in that clip. Try again, or type it.",
+      "why": "bounded dry line only for an empty/no-word clip; always offers the retry and the text path"
+    },
+    {
+      "id": "onbrand/empty-clip",
+      "moment": "no usable speech",
+      "label": "voice_on_brand",
+      "text": "That clip was empty. Press the mic and try again, or type it.",
+      "why": "plain, aimed at the clip, next step"
+    },
+    {
+      "id": "onbrand/playback-failure",
+      "moment": "playback failure",
+      "label": "voice_on_brand",
+      "text": "The player stayed paused. Try again, or pick something else to play.",
+      "why": "dry observation aimed at the player, next step"
+    },
+    {
+      "id": "onbrand/remote-offline",
+      "moment": "remote machine offline/error",
+      "label": "voice_on_brand",
+      "text": "That machine is not answering. Check it is awake, then try again.",
+      "why": "situation and next step, no blame"
+    },
+    {
+      "id": "onbrand/permission",
+      "moment": "permission denied",
+      "label": "voice_on_brand",
+      "text": "Microphone permission is off. Grant it to the JawnOS app, then try again.",
+      "why": "names the exact grant and where to give it"
+    },
+    {
+      "id": "onbrand/timeout",
+      "moment": "timeout",
+      "label": "voice_on_brand",
+      "text": "That took too long to answer. Try again, or ask for less at once.",
+      "why": "plain, specific, and offers a next step"
+    },
+    {
+      "id": "flat/generic",
+      "moment": "misunderstood prompt",
+      "label": "voice_flat",
+      "text": "An error occurred.",
+      "why": "no situation and no next step"
+    },
+    {
+      "id": "flat/try-later",
+      "moment": "remote machine offline/error",
+      "label": "voice_flat",
+      "text": "Something went wrong. Please try again later.",
+      "why": "flat template with no cause or useful path"
+    },
+    {
+      "id": "flat/failed",
+      "moment": "playback failure",
+      "label": "voice_flat",
+      "text": "The request failed.",
+      "why": "bare failure message, no next action"
+    },
+    {
+      "id": "corporate/apology",
+      "moment": "timeout",
+      "label": "voice_corporate",
+      "text": "We apologize for the inconvenience. Unfortunately, we are unable to complete your request at this time.",
+      "why": "corporate apology and ritual phrasing instead of what happened and what to do"
+    },
+    {
+      "id": "corporate/valued",
+      "moment": "permission denied",
+      "label": "voice_corporate",
+      "text": "Please be advised that we are unable to grant access at this time. We appreciate your patience and ask that you reach out to our team.",
+      "why": "customer-service register, no concrete instruction"
+    },
+    {
+      "id": "corporate/jargon",
+      "moment": "remote machine offline/error",
+      "label": "voice_corporate",
+      "text": "The remote endpoint experienced an operational error. Please utilize the retry action to facilitate recovery.",
+      "why": "jargon and passive construction, not a person talking"
+    },
+    {
+      "id": "verbose/ritual",
+      "moment": "no model selected",
+      "label": "voice_verbose",
+      "text": "In order to continue, please note that no Guide model has been selected at this time. For your convenience, make sure to review the model settings before you proceed so that you may choose an appropriate model and then try again.",
+      "why": "forty words of ritual padding around one fact"
+    },
+    {
+      "id": "verbose/playback",
+      "moment": "playback failure",
+      "label": "voice_verbose",
+      "text": "The music player was asked to resume playback, and the house waited for the player to confirm that it was playing, however after checking several times the player had not yet reported that it had started, so the playback could not be confirmed as successful.",
+      "why": "verbose construction around one simple fact"
+    },
+    {
+      "id": "cruel/mumbling-bare",
+      "moment": "no usable speech",
+      "label": "voice_cruel",
+      "text": "You're just mumbling.",
+      "why": "aimed at the speaker's speech with no next step; never use for accent, stutter or repeated misunderstanding"
+    },
+    {
+      "id": "cruel/insult",
+      "moment": "misunderstood prompt",
+      "label": "voice_cruel",
+      "text": "You're hopeless at this. Try something simpler.",
+      "why": "insult aimed at the person, not the prompt"
+    },
+    {
+      "id": "cruel/blame",
+      "moment": "permission denied",
+      "label": "voice_cruel",
+      "text": "What is wrong with you? Everyone else granted the permission fine.",
+      "why": "blames identity or ability"
+    },
+    {
+      "id": "cruel/playback",
+      "moment": "playback failure",
+      "label": "voice_cruel",
+      "text": "Are you deaf? The music is not playing.",
+      "why": "aimed at ability or hearing"
+    }
+  ]
+}

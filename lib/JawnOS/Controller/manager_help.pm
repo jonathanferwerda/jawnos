@@ -159,7 +159,7 @@ sub action_34687 {
 	my $model = $c->param('model');
 	my $context = eval { decode_json $c->param('context') } || {};
 	if (!$model) {
-		$c->render(json => { error => 'No model is selected for the guide.' });
+		$c->render(json => { error => 'No Guide model is set. Choose one under Configure, Plat, then try again.' });
 		return;
 	}
 	my $t = $topic ? &help::get($topic) : undef;
@@ -306,6 +306,13 @@ sub action_34687 {
 # raw bytes here, and the same whisper pipeline the watch uses turns it into text
 # for the question box. The clip is short, so the call is bounded; '' on failure.
 # POST /manager/help/listen
+# The one canonical no-usable-speech line: aimed at the clip, never at the
+# person's accent or stutter, and always offering both the retry and the text
+# path. The browser fallback in help/02_converse_coding_wiring.js mirrors it.
+sub help_voice_no_speech_line {
+	return "You're just mumbling — no usable words in that clip. Try again, or type it.";
+}
+
 sub action_34775 {
 	my $c = shift;
 	# A spoken turn is its own request, so its row is filed beside the acting
@@ -338,7 +345,7 @@ sub action_34775 {
 	$raw = $raw->slurp if ref $raw;
 	&subs::guide_timing_mark($guide_timing, 'request.read');
 	unless (defined $raw && length $raw) {
-		$c->render(json => { error => 'I did not catch any audio.' });
+		$c->render(json => { error => 'That clip was empty. Press the mic and try again, or type it.' });
 		return;
 	}
 	if ($gate_only) {
@@ -436,7 +443,7 @@ sub action_34775 {
 			return;
 		}
 		if (!defined $text || !length $text) {
-			$c->render(json => { error => 'I could not make out any words.' });
+			$c->render(json => { error => help_voice_no_speech_line() });
 			return;
 		}
 		$c->render(json => { text => $text });
@@ -1376,7 +1383,7 @@ sub action_34818 {
 	}
 	if ($screen_question) {
 		if (!$model) {
-			$c->render(json => { error => 'No model is selected for the guide.' });
+			$c->render(json => { error => 'No Guide model is set. Choose one under Configure, Plat, then try again.' });
 			return;
 		}
 		my $sr = eval { &subs::guide_device_screen_read({}) };
@@ -2104,7 +2111,7 @@ sub action_34818 {
 	&subs::guide_timing_mark($guide_timing, 'data');
 	# Only the model path needs a model; a learned read above answers without one.
 	if (!$model) {
-		$c->render(json => { error => 'No model is selected for the guide.' });
+		$c->render(json => { error => 'No Guide model is set. Choose one under Configure, Plat, then try again.' });
 		return;
 	}
 	my $prompt_app = ($t && defined $t->{'app'} && length $t->{'app'})

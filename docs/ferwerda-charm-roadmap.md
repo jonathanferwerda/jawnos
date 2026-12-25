@@ -1,6 +1,6 @@
 # Ferwerda Charm roadmap
 
-Status: seed, 2026-12-24 · updated 2026-12-25 (Slices 1-3 landed)
+Status: seed, 2026-12-24 · updated 2026-12-25 (Slices 1-4 landed)
 Source: docs/ferwerda-charm-roadmap.md
 Claim: 00000020 / `ferwerda-charm`
 
@@ -130,17 +130,17 @@ Goal: stop AI-assisted professionalism from sanding down the dry, sarcastic, hum
 Humor must be aimed at the machine, confusion or situation — never at identity, speech,
 ability, accent or knowledge — and every error still says what happened and what to do next.
 
-- [ ] Inventory high-value fallbacks: misunderstood prompt, no usable speech, no model
+- [x] Inventory high-value fallbacks: misunderstood prompt, no usable speech, no model
       selected, remote machine offline/error, timeout, permission denied and playback
       failure. Start from `public/js/manager/embedded/06_prompt_calibration.js` and
       `lib/JawnOS/Manager/Part28.pm`; use the locator for Guide/Say/chat fallbacks.
-- [ ] Add a curated voice corpus and advisory evaluation with labels such as
+- [x] Add a curated voice corpus and advisory evaluation with labels such as
       `voice_flat`, `voice_corporate`, `voice_verbose`, `voice_cruel`, `voice_on_brand`.
       Do not make sarcasm a brittle blocking regex.
-- [ ] If “You’re just mumbling” is canonical, pin it only for garbled/no usable speech
+- [x] If “You’re just mumbling” is canonical, pin it only for garbled/no usable speech
       with a retry or text path; do not use it for accent, stutter or repeated
       misunderstanding.
-- [ ] Update user-facing help/docs where the voice or behavior changes; keep core labels
+- [x] Update user-facing help/docs where the voice or behavior changes; keep core labels
       translatable.
 
 Exit:
@@ -155,6 +155,22 @@ Likely files: voice call sites under `public/js/`, `lib/JawnOS/Manager/`,
 claim before editing existing Guide/JS files.
 
 Verify: `perl scripts/tests_for.pl --paths <changed voice files and tests> --run`.
+
+As built 2026-12-25: `qa/voice/voice_corpus.json` holds 20 curated lines across
+`voice_flat`, `voice_corporate`, `voice_verbose`, `voice_cruel` and
+`voice_on_brand`; `scripts/voice_charm_eval.pl` scores them from transparent
+features (generic failure wording, apology/corporate phrasing, jargon, ritual
+padding, length, insult, specific issue + next step) and is advisory only -
+a mismatch reports and never exits non-zero or gates a landing.
+`qa/voice/fallback_inventory.json` records each high-value moment's file,
+symbol, disposition and copy (`house_voice` or `accepted`). The canonical
+no-speech line `help_voice_no_speech_line` (`manager_help.pm`) and its browser
+mirror `helpVoiceNoSpeechLine` (`02_converse_coding_wiring.js`) are used only
+for an empty/no-word clip, always with retry and text paths, never for accent,
+stutter or repeated misunderstanding. The pin editor, Guide listen and Music
+voice paths carry the house copy, the Guide help topic explains the line's
+limits, and `docs/house-voice.md` holds the boundary, corpus, evaluator and
+inventory. Tests: `t/2172-house-voice.t`, `t/751`, `t/753`, `t/660`, `t/661`.
 
 ## Slice 5 — Baseline score, debt and burn-down
 

@@ -7,6 +7,7 @@
 
 use strict;
 use warnings;
+use utf8;
 no warnings 'once';
 
 use FindBin;
@@ -138,7 +139,7 @@ sub run_action {
 		whisper => sub { return '' },
 		convert => sub { return '' },
 	);
-	is($reply->{'error'}, 'I could not make out any words.', 'an empty transcript is the same clean error');
+	is($reply->{'error'}, "You're just mumbling — no usable words in that clip. Try again, or type it.", 'an empty transcript gets the canonical no-speech line with retry and text path');
 	is(scalar @{$logged}, 0, 'and nothing is logged for it');
 }
 

@@ -1,0 +1,95 @@
+{
+  "_comment": "Inventory of the high-value fallback moments for the Ferwerda Charm voice slice. A house_voice row carries the user-facing copy and its file must contain that text; an accepted row explains why the moment keeps its existing contract.",
+  "boundary": "Humor aims at the machine, the confusion or the situation, never at identity, speech, ability, accent or knowledge. Every error still says what happened and what to do next; a joke is optional.",
+  "required_moments": [
+    "misunderstood prompt",
+    "no usable speech",
+    "no model selected",
+    "remote machine offline/error",
+    "timeout",
+    "permission denied",
+    "playback failure"
+  ],
+  "moments": [
+    {
+      "moment": "misunderstood prompt",
+      "file": "public/js/manager/embedded/06_prompt_calibration.js",
+      "symbol": "embeddedPromptError",
+      "disposition": "house_voice",
+      "text": "That prompt did not compile into an action. Reword it in plainer words, or pin a simple action.",
+      "why": "the embedded pin editor now says the prompt did not compile and gives both a reword path and the pin's simple-action path"
+    },
+    {
+      "moment": "no usable speech",
+      "file": "lib/JawnOS/Controller/manager_help.pm",
+      "symbol": "help_voice_no_speech_line",
+      "disposition": "house_voice",
+      "text": "You're just mumbling — no usable words in that clip. Try again, or type it.",
+      "why": "one canonical line for an empty or no-word clip; always offers retry and the text path, never used for accent, stutter or repeated misunderstanding"
+    },
+    {
+      "moment": "no usable speech",
+      "file": "public/js/manager/help/02_converse_coding_wiring.js",
+      "symbol": "helpVoiceNoSpeechLine",
+      "disposition": "house_voice",
+      "text": "You're just mumbling — no usable words in that clip. Try again, or type it.",
+      "why": "the browser fallback mirrors the server's canonical line so the two paths agree"
+    },
+    {
+      "moment": "no model selected",
+      "file": "public/js/manager/embedded/06_prompt_calibration.js",
+      "symbol": "embeddedPromptError",
+      "disposition": "house_voice",
+      "text": "No Guide model is set. Pick one under Configure, Plat, then try again.",
+      "why": "names the missing setting and the exact place to fix it"
+    },
+    {
+      "moment": "no model selected",
+      "file": "lib/JawnOS/Controller/manager_help.pm",
+      "symbol": "action_34775",
+      "disposition": "house_voice",
+      "text": "No Guide model is set. Choose one under Configure, Plat, then try again.",
+      "why": "the Guide chat's no-model answer says where the model lives and offers the next step"
+    },
+    {
+      "moment": "remote machine offline/error",
+      "file": "lib/JawnOS/Manager/Part28.pm",
+      "symbol": "guide_play_music_machine_result",
+      "disposition": "accepted",
+      "text": "I could not find a reachable machine called",
+      "why": "pinned machine-facing error contract in t/740 and t/741; it names the machine and the reason plainly, while the stage wrapper carries the user-facing voice"
+    },
+    {
+      "moment": "timeout",
+      "file": "public/js/manager/help/02_converse_coding_wiring.js",
+      "symbol": "jawnClipSend",
+      "disposition": "house_voice",
+      "text": "I could not reach the transcription service. Try again, or type it.",
+      "why": "names the failed service and gives both a retry and the text path"
+    },
+    {
+      "moment": "permission denied",
+      "file": "public/js/manager/configure/18_accessibility_sensors.js",
+      "symbol": "accessibilityLevelProbe",
+      "disposition": "accepted",
+      "text": "Microphone permission denied. Grant it to the JawnOS app on the phone and try again.",
+      "why": "already names the exact grant and the phone app path; shown beside the permission control"
+    },
+    {
+      "moment": "playback failure",
+      "file": "public/js/manager/help/01_music_speech.js",
+      "symbol": "helpMusicResume",
+      "disposition": "house_voice",
+      "text": "I asked the player to play, but it stayed paused. Try again.",
+      "why": "dry observation aimed at the player, with a next step"
+    },
+    {
+      "moment": "playback failure",
+      "file": "public/js/manager/help/01_music_speech.js",
+      "symbol": "helpMusicResume",
+      "disposition": "house_voice",
+      "text": "I could not read the player. Try again, or open Music and check it.",
+      "why": "names the failed read and offers the retry and the Music app path"
+    }
+  ]
+}
