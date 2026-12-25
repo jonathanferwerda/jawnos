@@ -27,7 +27,10 @@ ExecStart=/usr/bin/perl /home/jawn/jawnos/qa/ux/run --root /home/jawn/jawnos-qa 
 Nice=10
 IOSchedulingClass=best-effort
 IOSchedulingPriority=7
-MemoryMax=4G
+# Adaptive ceiling: 50% of host RAM. The old fixed 4G was half of an 8GB box;
+# the percentage keeps 4G on such hosts and stops OOM-killing the fenced UX
+# harness on larger authority/QA machines. A per-box drop-in may pin a fixed G.
+MemoryMax=50%
 CPUQuota=300%
 PrivateTmp=yes
 ProtectSystem=strict

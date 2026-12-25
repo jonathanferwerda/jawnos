@@ -180,6 +180,8 @@ Install it from `qa/README.md`; logs land in `$QA_ROOT/docker/<stamp>/smoke.log`
   index audit still run from the app's own loops, but a host timer calling
   `docker compose exec ...` is the way to add a scheduled job.
 
+- **Host QA suites are memory-capped.** The nightly route suite (`qa/systemd/jawnos-qa.service`, `jawnos-qa.timer` around 05:00) and the UX loop (`jawnos-qa-ux.service`, around 05:30) are fenced *host* systemd units, not image processes. Their `MemoryMax=` is `50%` of host RAM; the old fixed `4G` was half of an 8GB box and OOM-killed the full l0-l2 run on a larger authority host. Pin a per-box ceiling with a drop-in such as `/etc/systemd/system/jawnos-qa.service.d/50-memory.conf` containing `[Service]` and `MemoryMax=32G`, then `sudo systemctl daemon-reload`; delete the drop-in to return to the unit default. The dev authority applies a 32G override to both QA services.
+
 ## Reset
 
 `docker compose down` stops the container and keeps every volume.
