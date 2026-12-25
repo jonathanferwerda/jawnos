@@ -125,12 +125,18 @@ mod with_jawnjs {
         );
 
         let _ = console.evaluate(runtime.as_mut(), "var keep = 41;");
+        let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let stop_worker = stop.clone();
         let handle = runtime.interrupt_handle().expect("jawnjs interrupt handle");
         let worker = std::thread::spawn(move || {
             std::thread::sleep(std::time::Duration::from_millis(20));
-            handle.store(true, std::sync::atomic::Ordering::SeqCst);
+            while !stop_worker.load(std::sync::atomic::Ordering::SeqCst) {
+                handle.store(true, std::sync::atomic::Ordering::SeqCst);
+                std::thread::sleep(std::time::Duration::from_millis(1));
+            }
         });
         let stopped = console.evaluate(runtime.as_mut(), "while (true) {}");
+        stop.store(true, std::sync::atomic::Ordering::SeqCst);
         worker.join().unwrap();
         let error = stopped.error.expect("runaway eval fails");
         assert!(
@@ -214,12 +220,18 @@ mod with_jawnjs {
 
         let mut console = Console::new();
         let _ = console.evaluate(runtime.as_mut(), "var keep = 41;");
+        let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let stop_worker = stop.clone();
         let handle = runtime.interrupt_handle().expect("jawnjs interrupt handle");
         let worker = std::thread::spawn(move || {
             std::thread::sleep(std::time::Duration::from_millis(20));
-            handle.store(true, std::sync::atomic::Ordering::SeqCst);
+            while !stop_worker.load(std::sync::atomic::Ordering::SeqCst) {
+                handle.store(true, std::sync::atomic::Ordering::SeqCst);
+                std::thread::sleep(std::time::Duration::from_millis(1));
+            }
         });
         let stopped = console.evaluate(runtime.as_mut(), "while (true) {}");
+        stop.store(true, std::sync::atomic::Ordering::SeqCst);
         worker.join().unwrap();
         assert!(stopped.error.is_some());
         assert_eq!(

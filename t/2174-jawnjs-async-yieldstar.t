@@ -59,7 +59,7 @@ for my $doc ([$design, 'design'], [$acceptance, 'acceptance']) {
     like($doc->[0], qr/A4\.6 jawnjs for-await-of and async iterator protocol landed 2026-12-25/,
         "$doc->[1] records the for-await slice");
 }
-like($acceptance, qr/102 of 102 pass/, 'the report pins 102/102 runtime probes');
+like($acceptance, qr/106 of 106 pass/, 'the report pins 102/102 runtime probes');
 
 my $cargo = $ENV{CARGO} || '';
 if (!length $cargo) {

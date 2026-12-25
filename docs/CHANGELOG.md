@@ -5,6 +5,12 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-25
 
+- v0.1.7392 - tests: pin 106/106 runtime probes, count host evals correctly and harden interrupt tests
+- engine: A4.10.5 A4.10 exit tests, console measurements and docs
+- engine: A4.10.4 console policy, capability gate and Terminal help topic
+- engine: A4.10.3 Terminal JS console mode (page console host, JS console view, console router)
+- engine: A4.10.2 jawn-web console seam (JsRuntime inspect/console/interrupt, Console driver, Page gate, jawn-web-console)
+- engine: A4.10.1 jawnjs REPL driver (persistent runtime, continuation, inspect, console drain, interrupt)
 - v0.1.7391 - IDE Claims: show View Agent for a slice that already has an agent thread
 - v0.1.7390 - Agent teams idle wake: enqueue a run for an idle Coding thread on assign (job 00000258)
 - v0.1.7389 - utility: hourly database_safety slot expires doctor and retention copies

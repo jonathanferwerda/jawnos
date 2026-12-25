@@ -12400,12 +12400,18 @@ mod tests {
     fn interrupt_stops_the_current_eval_and_keeps_globals() {
         let mut rt = Runtime::new();
         rt.eval("var keep = 41;").unwrap();
+        let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let stop_worker = stop.clone();
         let handle = rt.interrupt_handle();
         let worker = std::thread::spawn(move || {
             std::thread::sleep(std::time::Duration::from_millis(20));
-            handle.store(true, std::sync::atomic::Ordering::SeqCst);
+            while !stop_worker.load(std::sync::atomic::Ordering::SeqCst) {
+                handle.store(true, std::sync::atomic::Ordering::SeqCst);
+                std::thread::sleep(std::time::Duration::from_millis(1));
+            }
         });
         let error = rt.eval("while (true) {}").unwrap_err();
+        stop.store(true, std::sync::atomic::Ordering::SeqCst);
         worker.join().unwrap();
         assert!(
             error.message.contains("script interrupted"),

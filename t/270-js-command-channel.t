@@ -86,7 +86,7 @@ like($router, qr/function jawnosBrowserCommandValid\(command\)/, 'the router has
 like($router, qr/browserCommand: function \(a\)/, 'the router names browserCommand');
 like($router, qr/!jawnosBrowserCommandValid\(command\)/, 'browserCommand validates before eval');
 like($router, qr/String\(a\[1\] \|\| ''\) !== 'terminal'/, 'terminalJs refuses a frame without the marker');
-my @evals = $router =~ /eval\(/g;
+my @evals = $router =~ /(?<![A-Za-z0-9_])eval\(/g;
 is(scalar(@evals), 2, 'only terminalJs and browserCommand reach an eval');
 
 # --- a command's echo is escaped before it becomes markup -------------------

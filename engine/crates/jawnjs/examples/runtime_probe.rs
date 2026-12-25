@@ -182,14 +182,20 @@ fn api_rows() -> Vec<(&'static str, bool, String)> {
     let mut interrupt_rt = Runtime::new();
     let _ = interrupt_rt.eval("var keep = 7;");
     let flag = interrupt_rt.interrupt_handle();
+    let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let stop_worker = stop.clone();
     let worker = std::thread::spawn(move || {
         std::thread::sleep(std::time::Duration::from_millis(20));
-        flag.store(true, std::sync::atomic::Ordering::SeqCst);
+        while !stop_worker.load(std::sync::atomic::Ordering::SeqCst) {
+            flag.store(true, std::sync::atomic::Ordering::SeqCst);
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
     });
     let stopped = match interrupt_rt.eval("while (true) {}") {
         Err(error) => error.message.contains("script interrupted"),
         Ok(_) => false,
     };
+    stop.store(true, std::sync::atomic::Ordering::SeqCst);
     let _ = worker.join();
     let persisted = interrupt_rt.eval("keep + 1").ok() == Some(jawnjs::Value::Num(8.0));
     rows.push((
@@ -262,11 +268,17 @@ fn api_rows() -> Vec<(&'static str, bool, String)> {
     let mut interrupting = Repl::new();
     let _ = interrupting.evaluate("var keep = 7;");
     let flag = interrupting.interrupt_handle();
+    let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let stop_worker = stop.clone();
     let worker = std::thread::spawn(move || {
         std::thread::sleep(std::time::Duration::from_millis(20));
-        flag.store(true, std::sync::atomic::Ordering::SeqCst);
+        while !stop_worker.load(std::sync::atomic::Ordering::SeqCst) {
+            flag.store(true, std::sync::atomic::Ordering::SeqCst);
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
     });
     let stopped = interrupting.evaluate("while (true) {}");
+    stop.store(true, std::sync::atomic::Ordering::SeqCst);
     let _ = worker.join();
     let persisted = interrupting.evaluate("keep + 1").value.as_deref() == Some("8");
     let located = interrupting

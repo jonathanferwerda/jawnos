@@ -66,12 +66,18 @@ fn repl_drains_console_levels_and_reports_dropped() {
 fn repl_interrupt_stops_runaway_eval_and_keeps_globals() {
     let mut repl = Repl::new();
     repl.evaluate("var keep = 41;");
+    let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let stop_worker = stop.clone();
     let handle = repl.interrupt_handle();
     let worker = std::thread::spawn(move || {
         std::thread::sleep(std::time::Duration::from_millis(20));
-        handle.store(true, std::sync::atomic::Ordering::SeqCst);
+        while !stop_worker.load(std::sync::atomic::Ordering::SeqCst) {
+            handle.store(true, std::sync::atomic::Ordering::SeqCst);
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
     });
     let turn = repl.evaluate("while (true) {}");
+    stop.store(true, std::sync::atomic::Ordering::SeqCst);
     worker.join().unwrap();
     let error = turn.error.clone().expect("runaway eval fails");
     assert!(
