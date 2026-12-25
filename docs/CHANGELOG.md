@@ -5,6 +5,8 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-25
 
+- v0.1.7258 - fix(clothesline): use private app check in picker
+- fix(clothesline): keep repeated habits until counts are done
 - v0.1.7257 - engine: jawn-web A4 next five slices 7 (jawnjs Object.prototype, Object statics, String match/search/substr, Array.from/of, Date clock)
 - v0.1.7256 - engine: jawn-web A2 next five slices 4 (contenteditable, Selection/Range, JS bindings, pointer capture, control painting)
 - v0.1.7255 - engine: jawn-web A3 text bidi wiring (direction/unicode-bidi, visual runs in layout)

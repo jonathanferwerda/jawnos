@@ -1246,7 +1246,7 @@ sub clothesline_anticipatory_apps {
 		next unless defined $app && length $app;
 		next if $gallery_only{$app};
 		next if $seen{$app}++;
-		next if eval { &clothesline_app_off_line($app) };
+		next if eval { &clothesline_app_off_line($app) || &app_private_now($app) };
 		push @apps, { app => $app, name => &format_name($app) };
 	}
 	# an app with a clothesline setting but no appointment yet is still a pill
@@ -1255,7 +1255,7 @@ sub clothesline_anticipatory_apps {
 		my $app = &unformat_name($r->{'app'});
 		next unless length $app && !$seen{$app}++;
 		next if $gallery_only{$app};
-		next if eval { &clothesline_app_off_line($app) };
+		next if eval { &clothesline_app_off_line($app) || &app_private_now($app) };
 		push @apps, { app => $app, name => &format_name($app) };
 	}
 	@apps = sort { lc($a->{'name'}) cmp lc($b->{'name'}) || $a->{'app'} cmp $b->{'app'} } @apps;
