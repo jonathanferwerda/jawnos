@@ -156,7 +156,7 @@ agent_jobs.pl - persistent jobs/issues on the shared claim board
   perl scripts/agent_jobs.pl tree --id N [--depth D] [--json]
   perl scripts/agent_jobs.pl gate --id N [--json]
   perl scripts/agent_jobs.pl ready --parent JOB_ID [--json]
-  perl scripts/agent_jobs.pl update --id N [--title TEXT] [--body TEXT]
+  perl scripts/agent_jobs.pl update --id N [--title TEXT] [--task SLUG] [--body TEXT]
                                     [--paths a,b]
                                     [--acceptance TEXT] [--verify COMMAND]
                                     [--source-ref REF] [--order N] [--depends-on IDS]
@@ -1221,6 +1221,19 @@ sub cmd_update {
 			my $title = trim_text($opt{'title'});
 			fail(2, 'update cannot clear --title') unless length $title;
 			$job->{'title'} = $title;
+			$changed = 1;
+		}
+		if (defined $opt{'task'}) {
+			my $task = trim_text($opt{'task'});
+			fail(2, 'update cannot clear --task') unless length $task;
+			$task =~ s{[^A-Za-z0-9_.-]+}{-}g;
+			for my $existing (@jobs) {
+				next if ($existing->{'id'} // '') eq $id;
+				if (($existing->{'task'} // '') eq $task) {
+					fail(1, "duplicate task '$task' already exists on job $existing->{'id'}");
+				}
+			}
+			$job->{'task'} = $task;
 			$changed = 1;
 		}
 		if (defined $opt{'body'}) {

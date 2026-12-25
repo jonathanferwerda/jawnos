@@ -51,7 +51,7 @@ detail route carries full bodies, prompts and the nested tree.
 
 - `post` accepts the slice fields; `--depends-on` validates that each job
   exists and the new job cannot depend on itself.
-- `update --id N` changes title/body, `--paths` and the slice fields; an empty `--verify` or
+- `update --id N` changes title/body, `--task` (renames the slug; empty is refused and a duplicate slug is refused), `--paths` and the slice fields; an empty `--verify` or
   `--depends-on` clears that list.
 - `children --id N` and `tree --id N [--depth D]` read direct children and the
   nested tree (with ancestors) for the drawer.
