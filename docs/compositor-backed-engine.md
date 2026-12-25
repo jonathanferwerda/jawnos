@@ -2690,6 +2690,30 @@ idle timers/frames; startup and footprint are measured per machine.
   `engine/crates/jawn-web/tests/a48_native_jquery.rs` and
   `t/2167-jawn-web-a48-external-jquery.t`; see §5 for the dev measurement.
 
+**A4.8 follow-up slices landed 2026-12-25 (jobs 00000252–00000256):**
+
+- Native plugin surface: `jQuery.support` (ajax, checkClone, checkOn,
+  clearCloneStyle, cors, createHTMLDocument, noCloneChecked, optSelected,
+  radioValue, tbody), `jQuery.cssHooks`, `jQuery.cssNumber`, `jQuery.propHooks`,
+  `jQuery.fx` (off/speeds/step) and `jQuery.expr` in
+  `engine/crates/jawn-web/src/jquery.rs`; `.css()` consults `cssHooks` and
+  `cssNumber`, `.prop()` consults `propHooks`, and `fx.off`/`fx.speeds` drive
+  animation timing. Test: `jawnjs_runs_native_jquery_plugin_hooks_and_support`.
+- Collection parity: `pushStack(elems)` and `prevObject`, collection
+  `.promise(type, target)` backed by queue/animation idle waiters (no polling
+  timers), and `Deferred.promise(target)` attaching promise methods to a
+  target object. Test: `jawnjs_runs_native_jquery_push_stack_and_promise`.
+- Ready surface: `jQuery.holdReady(hold)` gating ready callbacks and
+  `jQuery.readyException(error)` so a throwing ready handler does not block
+  later ones. Test: `jawnjs_runs_native_jquery_hold_ready_and_ready_exception`.
+- A4.8 exit checks pinned as tests: native and external jQuery pages schedule no
+  idle timers/frames, a jQuery page keeps `jawnos_route`/`jawnos.route`
+  unchanged and a page with no fetch/XHR makes no network request. Tests:
+  `jquery_pages_have_no_idle_timers_or_frames` and
+  `jquery_keeps_the_route_bridge_and_leaves_the_network_offline`.
+- A4.8.5 per-machine external measurements recorded below
+  (`t/2168-jawn-web-a48-next-five.t`).
+
 ## 5. Measurements and targets
 
 Baseline to fill in during slice 0 (the 2026-12-22 desktop values above are the
@@ -2771,9 +2795,18 @@ idle wakeup none, animation frames false, `jquery_enabled: false`,
 same run measured `3,one,true,1` with `jquery_enabled: true`; gated still
 reports the policy refusal. The 2026-12-24 external rows stopped at
 `Math.random` (`random is not a function`); the 00000069–00000075 runtime
-slices and the 2026-12-25 slices above clear that path. Laptop and phone
-external rows are re-measured with `perl scripts/jawn_web_measure.pl --peer
-<peer> --jquery external`.
+slices and the 2026-12-25 slices above clear that path. Per-machine external jQuery 3.6.1 (2026-12-25, `measure_jquery` /
+`jawn_web_measure.pl --jquery external`; the phone row ran through the
+`android-preload` runner):
+
+| Machine | Mode | Startup ms | Frame ms | Active ms | CPU ms | RSS KiB | PSS KiB | Idle wakeup | Animation frames | Script failures | Measured |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | --- | --- | ---: | --- |
+| dev | external | 109.047 | 21.119 | 633.581 | 160 | 39,944 | 38,583 | none | false | 0 | 3,one,true,1 |
+| Laptop | external | 3.221 | 3.024 | 90.716 | 90 | 41,676 | 39,307 | none | false | 0 | 3,one,true,1 |
+| phone | external | 0.395 | 0.196 | 5.879 | 0 | 40,888 | 38,643 | none | false | 0 | 3,one,true,1 |
+
+Every row runs the page matrix (`3,one,true,1`) with `scripts_run: 2`,
+`script_failures: 0`, `jquery_enabled: false` and no idle timer/frame.
 
 ## 6. Risks and open questions
 

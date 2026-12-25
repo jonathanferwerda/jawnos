@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-25
 
+- v0.1.7314 - engine: jawn-web A4.8 follow-up five slices (plugin hooks, pushStack/promise, holdReady, exit checks, per-machine external)
 - v0.1.7313 - guide transitions: native GTK widget relocation transition
 - v0.1.7312 - downloads: the app release names 0.118.556 (jawnos-app-1554-0.118.556.apk)
 - v0.1.7311 - engine: jawn-web A3 background repeat, position and size

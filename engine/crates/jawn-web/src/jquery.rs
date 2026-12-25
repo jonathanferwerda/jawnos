@@ -842,6 +842,8 @@ pub const JQUERY_SHIM_JS: &str = r#"
   var eventStore = Object.create(null);
   var readyQueue = [];
   var readyFired = false;
+  var readyHolds = 0;
+  var readySeen = false;
 
   function dataFor(node) {
     var key = 'n' + node._id;
@@ -865,18 +867,34 @@ pub const JQUERY_SHIM_JS: &str = r#"
       for (var i = 0; i < kids.length; i++) cleanNodeData(kids[i], true);
     }
   }
+  function readyException(error) {
+    if (typeof setTimeout === 'function') {
+      setTimeout(function () { throw error; });
+    } else {
+      throw error;
+    }
+  }
+  function invokeReady(fn) {
+    try {
+      fn.call(g.document, jQuery);
+    } catch (error) {
+      if (jQuery.readyException) jQuery.readyException(error);
+      else readyException(error);
+    }
+  }
   function readyFlush() {
-    if (readyFired) return;
+    readySeen = true;
+    if (readyFired || readyHolds > 0) return;
     readyFired = true;
     var queue = readyQueue;
     readyQueue = [];
     for (var i = 0; i < queue.length; i++) {
-      queue[i].call(g.document, jQuery);
+      invokeReady(queue[i]);
     }
   }
   function ready(fn) {
     if (typeof fn === 'function') {
-      if (readyFired) fn.call(g.document, jQuery);
+      if (readyFired) invokeReady(fn);
       else readyQueue.push(fn);
     }
     return jQuery(g.document);
@@ -893,6 +911,7 @@ pub const JQUERY_SHIM_JS: &str = r#"
       }
     }
     this._prev = prev || null;
+    this.prevObject = this._prev;
   }
   function make(nodes, prev) {
     return new JQ(nodes, prev);
@@ -961,6 +980,43 @@ pub const JQUERY_SHIM_JS: &str = r#"
   };
   jQuery.prototype.jquery = 'jawnos-native-1';
   jQuery.version = 'jawnos-native-1';
+  jQuery.support = {
+    ajax: true,
+    checkClone: true,
+    checkOn: true,
+    clearCloneStyle: true,
+    cors: true,
+    createHTMLDocument: true,
+    noCloneChecked: true,
+    optSelected: true,
+    radioValue: true,
+    tbody: true
+  };
+  jQuery.cssHooks = {};
+  jQuery.cssNumber = {
+    animationIterationCount: true, columnCount: true, fillOpacity: true,
+    flexGrow: true, flexShrink: true, fontWeight: true, gridArea: true,
+    gridColumn: true, gridColumnEnd: true, gridColumnStart: true,
+    gridRow: true, gridRowEnd: true, gridRowStart: true, lineHeight: true,
+    opacity: true, order: true, orphans: true, widows: true, zIndex: true,
+    zoom: true
+  };
+  jQuery.propHooks = {};
+  jQuery.fx = {
+    off: false,
+    speeds: { slow: 600, fast: 200, _default: 400 },
+    step: {}
+  };
+  jQuery.expr = { pseudos: {}, filters: {}, find: {}, cacheLength: 50 };
+  jQuery.holdReady = function (hold) {
+    if (hold) {
+      readyHolds++;
+    } else if (readyHolds > 0) {
+      readyHolds--;
+      if (readyHolds === 0 && readySeen) readyFlush();
+    }
+  };
+  jQuery.readyException = readyException;
 
   jQuery.each = function (obj, fn) {
     if (!obj) return obj;
@@ -1276,6 +1332,13 @@ pub const JQUERY_SHIM_JS: &str = r#"
     return make(out, this);
   };
   JQ.prototype.end = function () { return this._prev || make([]); };
+  JQ.prototype.pushStack = function (elems) {
+    var nodes;
+    if (elems instanceof JQ) nodes = elems.toArray();
+    else if (typeof elems === 'string') nodes = jQuery(elems).toArray();
+    else nodes = toNodes(elems);
+    return make(nodes, this);
+  };
   JQ.prototype.addBack = function (selector) {
     var prev = this._prev;
     if (!prev) return make(this.toArray(), this);
@@ -1684,15 +1747,24 @@ pub const JQUERY_SHIM_JS: &str = r#"
       for (var k = 0; k < keys.length; k++) this.prop(keys[k], name[keys[k]]);
       return this;
     }
+    var hook = jQuery.propHooks ? jQuery.propHooks[name] : null;
     if (value === undefined) {
       var node = this[0];
       if (!isNode(node)) return undefined;
+      if (hook && typeof hook.get === 'function') {
+        var hooked = hook.get(node);
+        if (hooked !== undefined) return hooked;
+      }
       return node[name];
     }
     for (var i = 0; i < this.length; i++) {
       if (!isNode(this[i])) continue;
       var next = value;
       if (typeof value === 'function') next = value.call(this[i], i, this[i][name]);
+      if (hook && typeof hook.set === 'function') {
+        hook.set(this[i], next, name);
+        continue;
+      }
       this[i][name] = next;
     }
     return this;
@@ -1995,11 +2067,16 @@ pub const JQUERY_SHIM_JS: &str = r#"
     flexShrink: 1, order: 1, orphans: 1, widows: 1, animationIterationCount: 1,
     columnCount: 1, fillOpacity: 1, strokeMiterlimit: 1
   };
+  function camelName(name) {
+    return String(name).replace(/-([a-z])/g, function (match) {
+      return match.charAt(1).toUpperCase();
+    });
+  }
   function cssUnitless(name) {
     var text = String(name);
     if (text.indexOf('--') === 0) return true;
-    var camel = text.replace(/-([a-z])/g, function (match) { return match.charAt(1).toUpperCase(); });
-    return !!CSS_NUMBER[camel];
+    var camel = camelName(text);
+    return !!CSS_NUMBER[camel] || !!(jQuery.cssNumber && jQuery.cssNumber[camel]);
   }
   function computedStyleOf(node) {
     if (!isNode(node) || !g.getComputedStyle) return {};
@@ -2099,20 +2176,29 @@ pub const JQUERY_SHIM_JS: &str = r#"
       return out;
     }
     var prop = cssName(name);
+    var camel = camelName(name);
+    var hook = jQuery.cssHooks && (jQuery.cssHooks[String(name)] || jQuery.cssHooks[camel]);
     if (value === undefined) {
       var node = this[0];
       if (!isNode(node)) return undefined;
+      if (hook && typeof hook.get === 'function') {
+        var hooked = hook.get(node, prop);
+        if (hooked !== undefined) return hooked;
+      }
       var inline = node.style ? node.style.getPropertyValue(prop) : '';
       if (inline) return inline;
       var computed = computedStyleOf(node);
       if (computed[String(name)] !== undefined) return computed[String(name)];
       if (computed[prop] !== undefined) return computed[prop];
-      var camel = String(name).replace(/-([a-z])/g, function (match) { return match.charAt(1).toUpperCase(); });
       return computed[camel];
     }
     for (var i = 0; i < this.length; i++) {
       if (!isNode(this[i]) || !this[i].style) continue;
       var next = typeof value === 'function' ? value.call(this[i], i, jQuery(this[i]).css(name)) : value;
+      if (hook && typeof hook.set === 'function') {
+        hook.set(this[i], next, prop);
+        continue;
+      }
       if (next === null || next === undefined || next === '') {
         this[i].style.removeProperty(prop);
       } else {
@@ -2816,7 +2902,16 @@ pub const JQUERY_SHIM_JS: &str = r#"
     api.always = always;
     api.progress = progress;
     api.state = function () { return state; };
-    api.promise = function () { return api; };
+    api.promise = function (target) {
+      if (target && typeof target === 'object') {
+        var names = ['resolve', 'reject', 'notify', 'resolveWith', 'rejectWith',
+          'notifyWith', 'then', 'pipe', 'done', 'fail', 'always', 'progress',
+          'state', 'promise', 'catch'];
+        for (var i = 0; i < names.length; i++) target[names[i]] = api[names[i]];
+        return target;
+      }
+      return api;
+    };
     api.catch = function (onFail) { return then(null, onFail); };
     return api;
   }
@@ -3100,6 +3195,19 @@ pub const JQUERY_SHIM_JS: &str = r#"
   var animations = Object.create(null);
   var fxQueues = Object.create(null);
   var fxRunning = Object.create(null);
+  var fxWaiters = Object.create(null);
+  function addFxWaiter(key, fn) {
+    if (!fxWaiters[key]) fxWaiters[key] = [];
+    fxWaiters[key].push(fn);
+  }
+  function notifyFxIdle(key) {
+    var list = fxWaiters[key];
+    if (!list || !list.length) return;
+    delete fxWaiters[key];
+    for (var i = 0; i < list.length; i++) {
+      try { list[i](); } catch (error) {}
+    }
+  }
 
   function initialStyle(node, prop, name) {
     var raw = node.style ? node.style.getPropertyValue(prop) : '';
@@ -3133,13 +3241,18 @@ pub const JQUERY_SHIM_JS: &str = r#"
     }
   }
   function normalizeDuration(duration, complete) {
-    if (typeof duration === 'function') return { ms: 400, complete: duration };
+    var speeds = (jQuery.fx && jQuery.fx.speeds) || {};
+    var fallback = speeds._default !== undefined ? Number(speeds._default) : 400;
+    if (typeof duration === 'function') return { ms: fallback, complete: duration };
+    if (duration === undefined || duration === null) duration = fallback;
     if (typeof duration === 'string') {
-      if (duration === 'fast') duration = 200;
+      if (speeds[duration] !== undefined) duration = speeds[duration];
+      else if (duration === 'fast') duration = 200;
       else if (duration === 'slow') duration = 600;
     }
     var ms = Number(duration);
-    if (isNaN(ms) || ms < 0) ms = 400;
+    if (isNaN(ms) || ms < 0) ms = fallback;
+    if (jQuery.fx && jQuery.fx.off) ms = 0;
     return { ms: ms, complete: complete };
   }
   function runAnimation(node, properties, duration, complete) {
@@ -3191,6 +3304,7 @@ pub const JQUERY_SHIM_JS: &str = r#"
       if (state.timer !== null && typeof clearTimeout === 'function') clearTimeout(state.timer);
       applySpecs(node, specs, 1);
       animations[key] = null;
+      notifyFxIdle(key);
       if (typeof timing.complete === 'function') timing.complete.call(node);
     }
     state.finish = finish;
@@ -3234,6 +3348,7 @@ pub const JQUERY_SHIM_JS: &str = r#"
         state.done = true;
         if (jumpToEnd) applySpecs(node, state.specs, 1);
         animations[key] = null;
+        notifyFxIdle(key);
         if (typeof state.complete === 'function') state.complete.call(node);
       }
       if (clearQueue) fxQueues['n' + node._id + ':fx'] = [];
@@ -3342,7 +3457,10 @@ pub const JQUERY_SHIM_JS: &str = r#"
     var key = queueKey(node, name);
     if (fxRunning[key]) return;
     var queue = fxQueues[key];
-    if (!queue || queue.length === 0) return;
+    if (!queue || queue.length === 0) {
+      notifyFxIdle(key);
+      return;
+    }
     var fn = queue.shift();
     fxRunning[key] = true;
     var called = false;
@@ -3395,6 +3513,41 @@ pub const JQUERY_SHIM_JS: &str = r#"
       if (typeof setTimeout === 'function') setTimeout(function () { next(); }, wait);
       else next();
     });
+  };
+  JQ.prototype.promise = function (type, target) {
+    var deferred = jQuery.Deferred();
+    var queueName = String(type || 'fx');
+    var collection = this;
+    var nodes = [];
+    for (var i = 0; i < this.length; i++) {
+      if (isNode(this[i])) nodes.push(this[i]);
+    }
+    function pending() {
+      for (var n = 0; n < nodes.length; n++) {
+        var node = nodes[n];
+        var qkey = queueKey(node, queueName);
+        if (fxRunning[qkey]) return true;
+        var queue = fxQueues[qkey];
+        if (queue && queue.length > 0) return true;
+        var akey = 'n' + node._id;
+        if (animations[akey] && !animations[akey].done) return true;
+      }
+      return false;
+    }
+    function check() {
+      if (!pending()) deferred.resolveWith(collection);
+    }
+    if (!pending()) {
+      deferred.resolveWith(collection);
+    } else {
+      for (var j = 0; j < nodes.length; j++) {
+        addFxWaiter(queueKey(nodes[j], queueName), check);
+        addFxWaiter('n' + nodes[j]._id, check);
+      }
+    }
+    return target && typeof target === 'object'
+      ? deferred.promise(target)
+      : deferred.promise();
   };
 
   JQ.prototype.wrap = function (wrapper) {

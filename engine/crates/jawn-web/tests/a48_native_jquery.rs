@@ -125,6 +125,18 @@ fn jquery_policy_gates_install_by_origin_and_reports_capability() {
 mod jawnjs_core {
     use super::*;
     use jawn_web::select_runtime;
+    use jawn_web::{Network, RouteCall, RouteTransport, ScriptedTransport};
+
+    struct ClockTransport {
+        calls: std::cell::RefCell<Vec<String>>,
+    }
+
+    impl RouteTransport for ClockTransport {
+        fn call(&mut self, call: &RouteCall) -> Result<String, JsError> {
+            self.calls.borrow_mut().push(call.name().to_string());
+            Ok(format!("{{\"route\":\"{}\"}}", call.name()))
+        }
+    }
 
     #[test]
     fn jawnjs_runs_vendored_jquery_361_as_an_external_script() {
@@ -163,6 +175,186 @@ mod jawnjs_core {
         assert!(
             !page.jquery_enabled("https://jawnos.test/manager"),
             "external mode keeps the native surface gated off"
+        );
+    }
+
+    #[test]
+    fn jawnjs_runs_native_jquery_plugin_hooks_and_support() {
+        let html = r#"<html><body><div id="box" style="height: 20px"></div>
+<script>
+  var out = [];
+  out.push(typeof $.support === 'object' && $.support.createHTMLDocument === true);
+  out.push($.cssNumber.opacity === true && $.cssNumber.zIndex === true && $.cssNumber.lineHeight === true);
+  $.cssHooks['boxSizing'] = {
+    get: function (elem, computed) { return 'hooked:' + elem.tagName.toLowerCase(); },
+    set: function (elem, value) { elem.setAttribute('data-hook', String(value)); }
+  };
+  $('#box').css('box-sizing', 'border-box');
+  out.push($('#box').attr('data-hook'));
+  out.push($('#box').css('box-sizing'));
+  $.cssNumber.customUnits = true;
+  $('#box').css('customUnits', 3);
+  out.push($('#box').css('customUnits'));
+  $.propHooks['custom'] = {
+    get: function (elem) { return 'prop:' + elem.id; },
+    set: function (elem, value) { elem.setAttribute('data-prop', String(value)); }
+  };
+  $('#box').prop('custom', 'v');
+  out.push($('#box').attr('data-prop'));
+  out.push($('#box').prop('custom'));
+  $.fx.off = true;
+  var done = false;
+  $('#box').animate({ opacity: 0.5 }, 'slow', function () { done = true; });
+  out.push(done);
+  out.push($('#box').css('opacity'));
+  $.fx.off = false;
+  globalThis.__hooks_result = out.join('|');
+</script></body></html>"#;
+        let mut page = Page::parse(html);
+        let mut runtime = select_runtime(Some("jawnjs")).expect("jawnjs backend");
+        let policy = PagePolicy::first_party();
+        let report = page
+            .run_page("https://jawnos.test/manager", &mut *runtime, &policy, 0)
+            .expect("page runs");
+        assert!(report.ok(), "script failures: {:?}", report.failures);
+        assert_eq!(
+            runtime.eval("globalThis.__hooks_result").unwrap(),
+            JsValue::String("true|true|border-box|hooked:div|3|v|prop:box|true|0.5".to_string())
+        );
+    }
+
+    #[test]
+    fn jawnjs_runs_native_jquery_push_stack_and_promise() {
+        let html = r#"<html><body><div id="list"><p class="item">one</p><p class="item">two</p></div>
+<script>
+  var out = [];
+  var items = $('#list .item');
+  var pushed = items.eq(0).pushStack(items.toArray());
+  out.push(pushed.length);
+  out.push(pushed.prevObject.length);
+  out.push(pushed.end().length);
+  out.push($('#list').promise().state());
+  var target = {};
+  var attached = $('#list').promise('fx', target);
+  out.push(attached === target);
+  out.push(typeof target.done === 'function' && typeof target.promise === 'function');
+  var resolved = false;
+  $('#list').promise().done(function () { resolved = true; });
+  out.push(resolved);
+  globalThis.__stack_result = out.join('|');
+</script></body></html>"#;
+        let mut page = Page::parse(html);
+        let mut runtime = select_runtime(Some("jawnjs")).expect("jawnjs backend");
+        let policy = PagePolicy::first_party();
+        let report = page
+            .run_page("https://jawnos.test/manager", &mut *runtime, &policy, 0)
+            .expect("page runs");
+        assert!(report.ok(), "script failures: {:?}", report.failures);
+        assert_eq!(
+            runtime.eval("globalThis.__stack_result").unwrap(),
+            JsValue::String("2|1|1|resolved|true|true|true".to_string())
+        );
+    }
+
+    #[test]
+    fn jawnjs_runs_native_jquery_hold_ready_and_ready_exception() {
+        let html = r#"<html><body><div id="box"></div>
+<script>
+  var order = [];
+  var caught = '';
+  $.holdReady(true);
+  $.readyException = function (error) { caught = String(error && error.message || error); };
+  $(function () { throw new Error('boom'); });
+  $(function () { order.push('second'); });
+  document.dispatchEvent(new Event('DOMContentLoaded'));
+  var beforeRelease = order.length;
+  $.holdReady(false);
+  globalThis.__ready_result = [beforeRelease, order.join(','), caught].join('|');
+</script></body></html>"#;
+        let mut page = Page::parse(html);
+        let mut runtime = select_runtime(Some("jawnjs")).expect("jawnjs backend");
+        let policy = PagePolicy::first_party();
+        let report = page
+            .run_page("https://jawnos.test/manager", &mut *runtime, &policy, 0)
+            .expect("page runs");
+        assert!(report.ok(), "script failures: {:?}", report.failures);
+        assert_eq!(
+            runtime.eval("globalThis.__ready_result").unwrap(),
+            JsValue::String("0|second|boom".to_string())
+        );
+    }
+
+    #[test]
+    fn jquery_pages_have_no_idle_timers_or_frames() {
+        let page_script = r#"
+<script>
+  $('#list .item').on('click', function () {});
+  $('#list .item').first().attr('data-x', '1').addClass('on');
+  globalThis.__idle_ok = true;
+</script></body></html>"#;
+        let native_html = [
+            r#"<html><body><div id="list"><p class="item">one</p></div>"#,
+            page_script,
+        ]
+        .concat();
+        let mut page = Page::parse(&native_html);
+        let mut runtime = select_runtime(Some("jawnjs")).expect("jawnjs backend");
+        let policy = PagePolicy::first_party();
+        let report = page
+            .run_page("https://jawnos.test/manager", &mut *runtime, &policy, 0)
+            .expect("page runs");
+        assert!(report.ok(), "native script failures: {:?}", report.failures);
+        assert!(page.next_wakeup_ms().is_none(), "native jQuery page has no idle timer");
+        assert!(!page.has_animation_frames(), "native jQuery page has no animation frame");
+
+        let source = include_str!("../../../../public/js/jquery.js");
+        let safe = source.replace("</script", "<\\/script");
+        let external_html = [
+            r#"<html><body><div id="list"><p class="item">one</p></div><script>"#,
+            &safe,
+            "</script>",
+            page_script,
+        ]
+        .concat();
+        let mut page = Page::parse(&external_html);
+        let mut runtime = select_runtime(Some("jawnjs")).expect("jawnjs backend");
+        let mut policy = PagePolicy::first_party();
+        policy.jquery = JQueryPolicy::disabled();
+        let report = page
+            .run_page("https://jawnos.test/manager", &mut *runtime, &policy, 0)
+            .expect("page runs");
+        assert!(report.ok(), "external script failures: {:?}", report.failures);
+        assert!(page.next_wakeup_ms().is_none(), "external jQuery page has no idle timer");
+        assert!(!page.has_animation_frames(), "external jQuery page has no animation frame");
+    }
+
+    #[test]
+    fn jquery_keeps_the_route_bridge_and_leaves_the_network_offline() {
+        let html = r#"<html><body><div id="list"><p class="item">one</p></div>
+<script>
+  var out = [];
+  out.push($('#list .item').length);
+  out.push(jawnos.route('clock.timers').route);
+  out.push(typeof jawnos_route === 'function');
+  out.push(typeof $ === 'function' && typeof jQuery === 'function');
+  globalThis.__route_jquery = out.join('|');
+</script></body></html>"#;
+        let mut page = Page::parse(html);
+        let mut runtime = select_runtime(Some("jawnjs")).expect("jawnjs backend");
+        let transport = ClockTransport {
+            calls: std::cell::RefCell::new(Vec::new()),
+        };
+        let scripted = ScriptedTransport::new(Vec::new());
+        page.network = Network::with_transport(scripted.clone());
+        page.run_scripts_with_dom("https://jawnos.test/manager", &mut *runtime, transport)
+            .expect("page runs");
+        assert_eq!(
+            runtime.eval("globalThis.__route_jquery").unwrap(),
+            JsValue::String("1|clock.timers|true|true".to_string())
+        );
+        assert!(
+            scripted.requests().lock().unwrap().is_empty(),
+            "a jQuery page with no fetch/XHR makes no network request"
         );
     }
 

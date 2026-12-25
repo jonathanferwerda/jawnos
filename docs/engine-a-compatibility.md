@@ -244,6 +244,21 @@ self-binding, `String.prototype.concat` and generic array-like
 `jawnjs_runs_vendored_jquery_361_as_an_external_script` and
 `t/2167-jawn-web-a48-external-jquery.t`.
 
+**A4.8 follow-up slices landed 2026-12-25 (jobs 00000252–00000256):** the
+native core now exposes `jQuery.support`, `jQuery.cssHooks`, `jQuery.cssNumber`,
+`jQuery.propHooks`, `jQuery.fx` and `jQuery.expr`, honors `cssHooks`/`cssNumber`/
+`propHooks` and `fx.off`/`fx.speeds`, adds `pushStack`/`prevObject`/collection
+`.promise()` and `Deferred.promise(target)`, and `holdReady`/`readyException`.
+The A4.8 exit checks are pinned as tests (no idle timers/frames, route bridge
+unchanged, no network request) and the per-machine external jQuery 3.6.1 rows
+(dev, Laptop, phone) are recorded in `docs/compositor-backed-engine.md` §5.
+Tests: `jawnjs_runs_native_jquery_plugin_hooks_and_support`,
+`jawnjs_runs_native_jquery_push_stack_and_promise`,
+`jawnjs_runs_native_jquery_hold_ready_and_ready_exception`,
+`jquery_pages_have_no_idle_timers_or_frames`,
+`jquery_keeps_the_route_bridge_and_leaves_the_network_offline` and
+`t/2168-jawn-web-a48-next-five.t`.
+
 ## A4.6 jawnjs house JavaScript compatibility report (2026-12-25)
 
 Tools: `engine/crates/jawnjs/examples/parse_corpus.rs` (also wrapped by
