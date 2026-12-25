@@ -521,17 +521,67 @@ sub padlock_seed_default {
 	&subs::setting_setter({ app => '__president', setting => 'padlock_gate_initialized', value => 'yes' });
 }
 
+# The doctor and the notifications retention pass leave a large safety copy
+# beside the database (and the doctor a scratch directory). They stay part of
+# the working set for a one-day warranty, then they are leftovers like any
+# other. Pass the directory explicitly so the doctor can run the same expiry
+# before making another copy without waiting for a restart.
+our $safety_copy_warranty = 24 * 60 * 60;
+sub database_safety_expire {
+	my ($dir) = @_;
+	$dir = &subs::database_dir() unless defined $dir && length $dir;
+	my $now = time;
+	my $removed = 0;
+	foreach my $f ( glob("$dir/*") ) {
+		next unless $f =~ m{/(?:jawnos-before-doctor-\d+\.db|jawnos\.db\.retention-\d+\.db)(?:-journal|-shm|-wal)?$};
+		next if -d $f;
+		my $mtime = (stat($f))[9];
+		next if defined $mtime && ($now - $mtime) < $safety_copy_warranty;
+		`shred -u "$f" 2>/dev/null`;
+		unlink $f;
+		$removed++ if !-e $f;
+	}
+	require File::Find;
+	require File::Path;
+	foreach my $d ( glob("$dir/jawnos-doctor-*") ) {
+		next unless -d $d && $d =~ m{/jawnos-doctor-[A-Za-z0-9]+$};
+		my $mtime = (stat($d))[9];
+		next unless defined $mtime && ($now - $mtime) >= $safety_copy_warranty;
+		my @files;
+		File::Find::find({ no_chdir => 1, wanted => sub {
+			push @files, $File::Find::name if -f $File::Find::name && !-l $File::Find::name;
+		} }, $d);
+		foreach my $f ( @files ) {
+			`shred -u "$f" 2>/dev/null`;
+			unlink $f;
+		}
+		File::Path::remove_tree($d);
+		$removed++ if !-e $d;
+	}
+	return $removed;
+}
+
 # One machine, one database: anything else under database/ is an older
 # database's leftover (server.enc, laptop_*.enc, a stray .db) and is discarded.
 # The working set is the jawnos database and its sidecars, the factory seed, the
-# schema, and the jawnos backups - everything else is shredded. Directories are
-# never touched, so the backups/ dir itself is safe.
+# schema, the jawnos backups, and a safety copy still inside its one-day
+# warranty - everything else is shredded. Directories are never touched except
+# an abandoned doctor scratch directory past its warranty.
 sub database_tidy {
 	my $dir = &subs::database_dir();
 	my $backups = &subs::backups_dir();
+	my $now = time;
+	my $removed = &database_safety_expire($dir);
 	my @gone;
 	foreach my $f ( glob("$dir/*") ) {
 		next if $f =~ m{/(?:jawnos\.db(?:-shm|-wal)?|schema\.sql|initial\.enc|backups)$};
+		if ($f =~ m{/(?:jawnos-before-doctor-\d+\.db|jawnos\.db\.retention-\d+\.db)(?:-journal|-shm|-wal)?$}) {
+			my $mtime = (stat($f))[9];
+			next if defined $mtime && ($now - $mtime) < $safety_copy_warranty;
+			push @gone, $f;
+			next;
+		}
+		next if $f =~ m{/jawnos-doctor-[A-Za-z0-9]+$} && -d $f;
 		push @gone, $f;
 	}
 	foreach my $f ( glob("$backups/*") ) {
@@ -542,9 +592,10 @@ sub database_tidy {
 	foreach my $f ( @gone ) {
 		`shred -u "$f" 2>/dev/null`;
 		unlink $f;
+		$removed++ if !-e $f;
 	}
-	&subs::log_writer('database tidy: discarded ' . scalar(@gone) . ' leftover file(s)') if scalar @gone;
-	return scalar @gone;
+	&subs::log_writer('database tidy: discarded ' . $removed . ' leftover file(s)') if $removed;
+	return $removed;
 }
 
 # Adopt a pre-fixed-path install: move the database the old scan would have

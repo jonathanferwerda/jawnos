@@ -379,6 +379,10 @@ sub doctor_salvage {
 	}
 	eval { $db->dbh->{PrintError} = 0 };
 	my $dir = File::Basename::dirname($database);
+	# Doctor safety copies get the same one-day warranty database_tidy gives
+	# them; expire old ones now so a long-running tree does not wait for a
+	# restart or the next repair to clean them.
+	&subs::database_safety_expire($dir);
 	my $temp = File::Temp::tempdir('jawnos-doctor-XXXXXX', DIR => $dir, CLEANUP => 1);
 	my $newdb = "$temp/new.db";
 	my $schema_file = "$temp/schema.sql";
