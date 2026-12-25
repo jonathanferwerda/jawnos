@@ -267,8 +267,8 @@ SKIP: {
 # tables as plain tables, and must rebuild/copy the two virtual tables rather
 # than skip them.
 SKIP: {
-	skip 'page-level corruption needs sqlite3', 7 unless defined $tool && length $tool;
-	skip 'sqlite3 lacks FTS5', 7
+	skip 'page-level corruption needs sqlite3', 8 unless defined $tool && length $tool;
+	skip 'sqlite3 lacks FTS5', 8
 		unless system($tool, ':memory:', 'create virtual table probe using fts5(x);') == 0;
 	my $cpath = "$dir/corrupt.db";
 	system($tool, $cpath,
@@ -283,9 +283,18 @@ SKIP: {
 		. q{insert into base(body) values ('alpha'),('beta'),('gamma');}
 		. q{insert into plain_fts(name, words) values ('one','first'),('two','second'),('three','third');}
 	);
+	# A newer SQLite writes the FTS shadow tables with IF NOT EXISTS; the
+	# salvage must strip them in that shape too, not only the bare CREATE TABLE.
+	require DBI;
+	my $fdbh = DBI->connect("dbi:SQLite:dbname=$cpath", '', '', { RaiseError => 1, PrintError => 0 });
+	$fdbh->do('pragma writable_schema=1');
+	my $rewrote = $fdbh->do(q{update sqlite_master set sql = replace(sql, ?, ?) where type = ? and name like ?},
+		undef, 'CREATE TABLE ', 'CREATE TABLE IF NOT EXISTS ', 'table', '%_fts_%');
+	$fdbh->disconnect;
+	is($rewrote, 9, 'the fixture shadow tables carry IF NOT EXISTS');
 	my $page = `$tool $cpath "select pageno from dbstat where name = 't' and pagetype = 'leaf' order by pageno limit 1"`;
 	chomp $page;
-	skip 'dbstat is not available', 7 unless $page =~ /^\d+$/;
+	skip 'dbstat is not available', 8 unless $page =~ /^\d+$/;
 	open(my $fh, '+<', $cpath) or die $!;
 	binmode $fh;
 	seek($fh, ($page - 1) * 4096 + 100, 0) or die $!;

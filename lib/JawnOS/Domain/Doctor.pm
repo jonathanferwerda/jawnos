@@ -405,7 +405,7 @@ sub doctor_salvage {
 	# read, a rebuild would silently drop whatever it did not see, so stop.
 	my $dump = 'sqlite3 ' . &shell_quote($database)
 		. q{ .schema 2>/dev/null | grep -vE 'sqlite_stat|sqlite_sequence' };
-	$dump .= ' | grep -vE ' . &shell_quote("^CREATE (TABLE|INDEX) '?(" . $shadow_re . ")'?")
+	$dump .= ' | grep -vE ' . &shell_quote("^CREATE (TABLE|INDEX) (IF[[:space:]]+NOT[[:space:]]+EXISTS[[:space:]]+)?['\"]?(" . $shadow_re . ")['\"]?")
 		if length $shadow_re;
 	$dump .= ' > ' . &shell_quote($schema_file);
 	system($dump);
