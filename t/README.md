@@ -127,7 +127,8 @@ matches nothing; that is what keeps the map from rotting as files move.
 fan-out file (`Domain/Loader.pm`, the Manager maps, the route rows, the
 language/help registries, `perl/gb/03_engines_and_tools.pl`,
 `Manager/Part29.pm`) to its pin tests instead of the hundreds of dependents;
-`t/93-test-map.t` checks that mapping too.
+`t/93-test-map.t` checks that mapping too; the nightly full suite still runs the
+dependents.
 `t/99-untested.t` is the other half: every tracked source under `lib/`, `perl/`,
 `templates/`, `public/js/` and `scripts/` must be claimed by some test or named
 in its `%owed` debt list, with shell, Python and vendored files exempt. A new

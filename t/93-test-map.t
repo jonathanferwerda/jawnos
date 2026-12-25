@@ -240,7 +240,7 @@ subtest 'nightly tests are left to the nightly gate' => sub {
 subtest 'gate mode narrows a registry file to its pins' => sub {
 	# 189 tests list Domain/Loader.pm as a dependency (they preload through
 	# it), so the default picker selects 200+ tests for a one-line map
-	# change. The gate runs the map's own pins; promotion runs the rest.
+	# change. The gate runs the map's own pins; the nightly full suite runs the rest.
 	my ($out, $rc) = run_tests_for('--files', 'lib/JawnOS/Domain/Loader.pm', '--json');
 	is($rc, 0, 'the picker runs');
 	my ($default) = $out =~ /"tests":\[(.*?)\]/;
@@ -260,7 +260,7 @@ subtest 'gate mode pins the tool definitions and the Manager coding part' => sub
 	# Guide/app/coding tool fallbacks, and the lazy Manager part holds the
 	# coding/Guide helpers; ~130-150 tests preload each one, so a change there
 	# used to select the whole dependent flood. The gate runs the tests
-	# written for them; promotion and the nightly still run the rest.
+	# written for them; the nightly full suite still runs the rest.
 	my $tools = join('/', 'perl', 'gb', '03_engines_and_tools.pl');
 	my $part  = join('/', 'lib', 'JawnOS', 'Manager', 'Part29.pm');
 
