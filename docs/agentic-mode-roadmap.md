@@ -58,7 +58,8 @@ The visible product, using today's run API.
   watcher (five-second local check, remote fallback throttled to 25s) relays a changed summary to
   target machines over `POST /manager/agent_tools/landing_queue_peer` and nudges their tabs. Land is
   accepted by `POST /manager/ide/mode`, and `templates/configure/landing_queue.html.ep` plus
-  `public/js/manager/configure/16_landing_queue.js` are gone.
+  `public/js/manager/configure/16_landing_queue.js` are gone. The pane covers itself with the same
+  loading spinner until its first summary lands (`landQueueLoadingShow`).
 - `[x]` Claims mode (the shared claim board) is the IDE's third mode beside Files and Agent;
   the board was removed from the Intelligence app and the relay push nudges an open IDE Claims
   pane (`ideClaimsPushed`); the roster target check now watches both Intelligence on `agents` and

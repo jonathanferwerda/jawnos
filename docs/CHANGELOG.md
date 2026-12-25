@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-25
 
+- v0.1.7365 - IDE Land pill: loading pane with spinner while the first queue summary loads
 - v0.1.7364 - IDE claims: dereference claim paths as an arrayref in search text
 - v0.1.7363 - Peasantry S1: idle-worker pool, 30-minute lease cap and CLI
 - v0.1.7362 - agents: agent teams mixed-runtime e2e - Zed MCP and Coding members on one team (job 00000258)

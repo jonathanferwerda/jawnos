@@ -39,6 +39,31 @@ function landQueueFind(win, selector) {
 	return w.length ? w.find(selector) : $();
 }
 
+// The first summary can wait on the QA machine, so the Land pane covers itself
+// with the same loading pane the pill switch paints (templates/ide.html.ep)
+// until the first answer lands. Later polls and relays refresh quietly.
+function landQueueLoadingShow(win) {
+	var w = landQueueWin(win);
+	if (!w.length) { return; }
+	var root = w.find('#ide');
+	if (!root.length) { return; }
+	root.find('.ide_land_loading').remove();
+	var box = $('<div class="ide_mode_loading ide_land_loading" role="status" aria-live="polite"></div>');
+	box.append($('<span class="ide_mode_loading_spinner" aria-hidden="true"></span>'));
+	box.append($('<span class="ide_mode_loading_text"></span>').text(landQueueT('Loading the landing queue…')));
+	root.append(box);
+}
+
+function landQueueLoadingHide(win) {
+	var w = landQueueWin(win);
+	if (w.length) { w.find('.ide_land_loading').remove(); }
+}
+
+function landQueueLoaded(win) {
+	var pane = landQueueFind(win, '#ide_land');
+	return pane.length > 0 && (pane.attr('data-landed') || '') === '1';
+}
+
 function landQueueCounts(data) {
 	var counts = (data && data.counts) || {};
 	var order = ['running', 'queued', 'landed', 'refused', 'blocked', 'superseded', 'unknown'];
@@ -169,7 +194,9 @@ function landQueuePaintList(win, selector, tickets, emptyText, withTimes) {
 
 function landQueuePaintSummary(data, win) {
 	if (!data || data.ok === 0) {
-		landQueueSay((data && data.error) || landQueueT('The landing queue could not be read.'), win);
+		var err = (data && data.error) || landQueueT('The landing queue could not be read.');
+		landQueueSay(err, win);
+		landQueuePaintList(win, '#landing_queue_live', [], err, false);
 		return;
 	}
 	var auth = data.authority || {};
@@ -239,10 +266,21 @@ function landQueueFetchSummary(win) {
 	var w = landQueueWin(win);
 	if (!w.length || !w.find('#ide_land').length) { return; }
 	landQueueSummaryBusy = true;
+	var first = !landQueueLoaded(w);
+	if (first) { landQueueLoadingShow(w); }
 	$.getJSON('/manager/agent_tools/landing_queue', { summary: 1 })
 		.done(function(data) { landQueuePaintSummary(data, w); })
-		.fail(function() { landQueueSay(landQueueT('No answer from the house.'), w); })
-		.always(function() { landQueueSummaryBusy = false; });
+		.fail(function() {
+			landQueueSay(landQueueT('No answer from the house.'), w);
+			landQueuePaintList(w, '#landing_queue_live', [], landQueueT('No answer from the house.'), false);
+		})
+		.always(function() {
+			landQueueSummaryBusy = false;
+			if (first) {
+				w.find('#ide_land').attr('data-landed', '1');
+				landQueueLoadingHide(w);
+			}
+		});
 }
 
 function landQueueFetchHistory(win) {

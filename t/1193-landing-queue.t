@@ -202,6 +202,8 @@ like($template, qr/id="landing_queue_live"/, 'the Land pane has a live list');
 like($template, qr/id="landing_queue_history"/, 'the Land pane has a history drawer');
 like($template, qr/id="ide_land"/, 'the landing queue lives in the IDE Land pane');
 like($template, qr/data-mode="land"/, 'the IDE mode switch has a Land button');
+like($template, qr/landing_queue_loading/, 'the Land live list starts with a loading row');
+like($template, qr/ide_mode_loading_spinner/, 'and its spinner');
 my $qa = read_file("$FindBin::Bin/../templates/configure/qa_panel.html.ep");
 unlike($qa, qr/include 'configure\/landing_queue'/, 'Plat QA no longer includes the landing queue card');
 
@@ -250,5 +252,8 @@ like($js, qr/Stale running/, 'the card words a dead-pid running ticket as stale'
 like($js, qr/landQueueElapsed/, 'the card shows how long a running ticket has been going');
 like($js, qr/coordinator pid/, 'and names the coordinator pid that is gone');
 like($js, qr/landQueuePhaseNote/, 'and the wave phase a running ticket is in');
+like($js, qr/function landQueueLoadingShow\b/, 'the Land pane paints the loading pane while its first summary is read');
+like($js, qr/ide_land_loading/, 'the Land loading pane is marked apart from the mode-switch overlay');
+like($js, qr/data-landed/, 'once a summary lands the pane stops showing the loading overlay');
 
 done_testing();

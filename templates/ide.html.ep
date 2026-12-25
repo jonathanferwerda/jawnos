@@ -398,6 +398,7 @@
 	#ide_land .landing_queue_head h3 { margin: 0; font-size: 16px; }
 	#ide_land .landing_queue_actions { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
 	#ide_land .landing_queue_note { opacity: .75; font-size: 12.5px; line-height: 1.4; margin: 0 0 8px; }
+	#ide_land .landing_queue_loading { display: inline-flex; align-items: center; gap: 7px; opacity: .8; font-size: 13px; }
 	#ide_land button { font: inherit; padding: 5px 11px; border-radius: 8px; border: 1px solid var(--line); background: var(--panel); color: var(--ink); cursor: var(--jawnos-cursor-pointer, pointer); white-space: nowrap; }
 	#ide_land button:hover { border-color: var(--ide-accent); }
 	#ide_land button:disabled { opacity: .45; cursor: var(--jawnos-cursor-default, default); }
@@ -526,7 +527,7 @@
 					<div class="landing_queue_lists">
 						<div class="landing_queue_col">
 							<h4><%= &subs::ui('Live') %></h4>
-							<div id="landing_queue_live" class="landing_queue_list"><%= &subs::ui('Loading…') %></div>
+							<div id="landing_queue_live" class="landing_queue_list"><span class="landing_queue_loading"><span class="ide_mode_loading_spinner" aria-hidden="true"></span> <%= &subs::ui('Loading the landing queue…') %></span></div>
 						</div>
 						<div class="landing_queue_col">
 							<h4><%= &subs::ui('Last finished') %></h4>
