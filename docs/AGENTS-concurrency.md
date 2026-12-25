@@ -117,7 +117,10 @@ worktree and paths the way `jawnos_write` names them:
   92019 and 92021) starts the slice thread through the gate, adds its Coding worker to
   the roster and posts the join note to the leader. The claim board and the IDE Claims
   pane's Teams pill show the rosters, assignments and mailbox beside the claims. The model and
-  lifecycle live in `docs/agent-teams.md`.
+  lifecycle live in `docs/agent-teams.md`. The merged Teams pill's drag/drop is served by
+  `POST /manager/intelligence/claims/team/{assign,return,move,leader}` (actions 92024–92027,
+  `lib/JawnOS/Controller/manager_intelligence.pm`) over the same pool/roster domain; a drop changes
+  the worker's team at once and a refusal leaves it unchanged.
 - **See the board.** Intelligence → Agents draws the same board as a live chart: one bar per live
   claim filled toward its TTL, overlaps called out above it, stale claims listed apart, and the
   chart refreshing in place while the pill is open. A screen on another machine (a laptop or phone) is kept live too:

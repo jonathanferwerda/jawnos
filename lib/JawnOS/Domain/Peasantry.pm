@@ -370,6 +370,96 @@ sub agent_peasant_return {
 	});
 }
 
+# Move a worker to another team or back to the pool in one step (Peasantry S5
+# drag/drop). peasantry -> team is the existing take() conscription, team ->
+# peasantry is return(), and team -> team leaves the old roster, joins the new
+# one, reassigns the pool record and posts one high-priority join note to the
+# new leader. Membership is checked before anything changes, so a refusal
+# leaves the worker on its old team untouched.
+sub agent_peasant_move {
+	my ($common, $agent, $to_team, %a) = @_;
+	return (undef, 'agent required') unless agent_peasant_valid_agent($agent);
+	$to_team = defined $to_team && !ref $to_team ? "$to_team" : '';
+	$to_team =~ s/^\s+|\s+$//g;
+	my $rec0 = agent_peasant_load($common, $agent);
+	my $from_team = $rec0 ? ($rec0->{'team_id'} // '') : '';
+	$from_team = agent_peasant_team_for($common, $agent) unless length $from_team;
+	my $to_pool = ($to_team eq '' || $to_team =~ /^(?:peasantry|pool|idle)$/i) ? 1 : 0;
+	if ($to_pool) {
+		return agent_peasant_return($common, $agent, team => $from_team, %a);
+	}
+	return (undef, "already on team $to_team") if length $from_team && $from_team eq $to_team;
+	# peasantry -> team: conscript an idle pool worker.
+	return agent_peasant_take($common, $agent, $to_team, %a) unless length $from_team;
+	# team -> team: verify both rosters before mutating so a refusal changes nothing.
+	my ($src_roster, $src_err) = agent_team_load($common, $from_team);
+	return (undef, $src_err) if $src_err;
+	my $prev = $src_roster->{'members'}{$agent};
+	return (undef, "$agent is not in team $from_team") unless $prev;
+	my ($dst_roster, $dst_err) = agent_team_load($common, $to_team);
+	return (undef, $dst_err) if $dst_err;
+	my $thread = defined $a{'thread'} ? $a{'thread'} : ($rec0 ? $rec0->{'thread'} : $prev->{'thread'});
+	my $host   = defined $a{'host'}   ? $a{'host'}   : ($rec0 ? $rec0->{'host'}   : $prev->{'host'});
+	my ($rem, $rem_notice) = agent_team_remove_member($common, $from_team, $agent);
+	if (!$rem) {
+		return (undef, $rem_notice || "could not leave team $from_team");
+	}
+	my ($added, $add_err) = agent_team_add_member($common, $to_team, $agent,
+		role => $a{'role'} // 'worker',
+		status => (defined $a{'status'} && length $a{'status'}) ? $a{'status'} : 'ready',
+		thread => $thread, host => $host);
+	if ($add_err) {
+		# Roll the membership back so the refusal leaves the worker where it was.
+		agent_team_add_member($common, $from_team, $agent,
+			role => ($prev->{'role'} // 'worker'), status => ($prev->{'status'} // 'busy'),
+			thread => $prev->{'thread'}, host => $prev->{'host'});
+		return (undef, $add_err);
+	}
+	my $leader = $added->{'leader'};
+	my $notify = exists $a{'notify'} ? ($a{'notify'} ? 1 : 0) : 1;
+	my ($note, $note_err);
+	if ($notify) {
+		if (!defined $leader || !length $leader) {
+			$note_err = 'no leader to notify (pass --leader A)';
+		}
+		else {
+			my $char = ($rec0 && defined $rec0->{'character'} && length $rec0->{'character'}) ? ' as ' . $rec0->{'character'} : '';
+			my $text = "team $to_team: worker $agent reassigned from team $from_team$char. "
+				. "You are the leader ($leader) of team $to_team. "
+				. "Delegate a disjoint slice: agent_teams.pl send --id $to_team --from $leader --to team:$to_team/$agent --type assign --corr <corr> --text \"...\"; "
+				. "collect ack/result with: agent_teams.pl wait --id $to_team --agent $leader; "
+				. "heartbeat and lease/reap recover a lost worker.";
+			my ($m, $se) = agent_team_send($common, $to_team,
+				(defined $a{'from'} && length $a{'from'}) ? $a{'from'} : 'owner',
+				'leader', $text, type => 'join', priority => 'high',
+				worktree => $a{'worktree'}, branch => $a{'branch'});
+			if ($se) { $note_err = $se; } else { $note = $m; }
+		}
+	}
+	my ($busy, $busy_err);
+	if ($rec0) {
+		($busy, $busy_err) = agent_team_with_lock($common, sub {
+			my $r = agent_peasant_load($common, $agent);
+			return (undef, "no peasant $agent") unless $r;
+			my $now = _peasant_now();
+			$r->{'status'}    = 'busy';
+			$r->{'team_id'}   = $to_team;
+			$r->{'joined_at'} = $now;
+			$r->{'last_seen'} = $now;
+			delete @{$r}{qw(reserved_at reserved_by reserved_until)};
+			agent_peasant_write($common, $r);
+			return ($r, '');
+		});
+	}
+	return ({
+		peasant => ($busy || $rec0),
+		team => $added,
+		from_team => $from_team,
+		notified => $note,
+		notice => $note_err || ($busy_err ? $busy_err : undef),
+	}, '');
+}
+
 # Reap the pool: an idle record whose lease is past (or whose 30-minute park
 # ceiling is reached) is off lease and removed, and returned for the caller.
 # A stale reservation is reconciled against the team (busy if the add landed,

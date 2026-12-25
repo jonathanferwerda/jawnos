@@ -1631,6 +1631,7 @@ function ideClaimsPanelPaint(win) {
 		$(this).toggleClass('is_active', ($(this).attr('data-claim-panel') || '') === name);
 	});
 	idePanelFiltersApply(w);
+	ideTeamMarkDraggable(pane);
 	if (name === 'graph') { ideClaimsGraphEdges(w); }
 }
 
@@ -2031,8 +2032,155 @@ $(document).on('click', '#ide_claims .claim_audit_chip[data-panel-filter-sort]',
 	idePanelFiltersApply($(this).closest('.wind'));
 });
 
+// ---- Teams pill: drag/drop conscription, reassignment and return ----------
+// The merged Teams pill (peasantry in the centre, teams around the perimeter)
+// lets a person drag a character token from the peasantry into a team, between
+// teams, or back to the peasantry. Each drop POSTs to the claims route; the
+// move is optimistic (the token updates immediately) and rolls back when the
+// server refuses. The poll swap is deferred while a drag or POST is in flight.
+var ideTeamDragAgent = '';
+var ideTeamDragFrom = '';
+var ideTeamDragging = false;
+var ideTeamMoveBusy = false;
+
+function ideTeamDropTargets(pane) {
+	pane.find('.claim_peasantry_commons, .claim_team').each(function () {
+		var t = $(this);
+		t.attr('data-team-drop', t.hasClass('claim_peasantry_commons') ? 'peasantry' : (t.attr('data-team-id') || ''));
+	});
+}
+
+function ideTeamMarkDraggable(pane) {
+	ideTeamDropTargets(pane);
+	pane.find('.claim_peasant_token, .claim_team_member').each(function () {
+		var el = $(this);
+		var isToken = el.hasClass('claim_peasant_token');
+		var team = isToken ? (el.attr('data-team-id') || '') : ((el.closest('.claim_team').attr('data-team-id')) || '');
+		el.attr('draggable', 'true')
+			.attr('data-drag-agent', el.attr('data-agent') || '')
+			.attr('data-drag-from', team);
+		if (el.find('.claim_team_sendto').length) { return; }
+		var btn = $('<button type="button" class="claim_team_sendto" aria-label="Send to…" title="Send to…">→</button>');
+		if (isToken) { el.find('.claim_peasant_head').first().append(btn); }
+		else { el.find('td').first().append(btn); }
+	});
+}
+
+function ideTeamNotice(pane, text, ok) {
+	var box = pane.find('.claim_team_notice');
+	if (!box.length) {
+		box = $('<div class="claim_team_notice" role="status" aria-live="polite"></div>');
+		pane.prepend(box);
+	}
+	box.text(text || '').toggleClass('is_error', !ok).attr('hidden', !text);
+}
+
+function ideTeamMove(agent, from, to, pane) {
+	if (ideTeamMoveBusy) { return; }
+	agent = String(agent || ''); to = String(to || ''); from = String(from || '');
+	if (!agent || !to || from === to) { return; }
+	var token = pane.find('.claim_peasant_token[data-agent], .claim_team_member[data-agent]').filter(function () {
+		return ($(this).attr('data-agent') || '') === agent;
+	}).first();
+	var prev = null;
+	if (token.length) {
+		var st = token.find('.claim_peasant_status, .claim_team_status').first();
+		prev = { team: token.attr('data-team-id') || '', status: st.length ? st.text() : '' };
+		token.addClass('is_pending').attr('data-team-id', to === 'peasantry' ? '' : to);
+		if (st.length) { st.text(ideAgentT('moving…')); }
+	}
+	ideTeamMoveBusy = true;
+	var url = '/manager/intelligence/claims/team/move';
+	var data = { agent: agent, to: to };
+	if (to === 'peasantry') { url = '/manager/intelligence/claims/team/return'; data = { agent: agent, team: from }; }
+	else if (!from) { url = '/manager/intelligence/claims/team/assign'; data = { agent: agent, team: to }; }
+	var fail = function (msg) {
+		if (token.length && prev) {
+			token.removeClass('is_pending').attr('data-team-id', prev.team);
+			var stp = token.find('.claim_peasant_status, .claim_team_status').first();
+			if (stp.length) { stp.text(prev.status || ''); }
+		}
+		ideTeamNotice(pane, (msg || ideAgentT('The move was refused.')), false);
+	};
+	var destName = (to === 'peasantry') ? ideAgentT('peasantry') : to;
+	ideTeamNotice(pane, ideAgentT('Moving ') + agent + ' → ' + destName, true);
+	$.ajax({
+		url: url, type: 'POST', dataType: 'json', data: data,
+		success: function (r) {
+			if (!r || !r.ok) { fail(r && r.error); return; }
+			ideTeamNotice(pane, agent + ' → ' + destName, true);
+		},
+		error: function (xhr) {
+			var r = xhr && xhr.responseJSON;
+			fail(r && r.error);
+		},
+		complete: function () {
+			ideTeamMoveBusy = false;
+			ideClaimsRefresh(pane.closest('.wind'));
+		}
+	});
+}
+
+$(document).on('dragstart', '#ide_claims .claim_peasant_token, #ide_claims .claim_team_member', function (e) {
+	var el = $(this);
+	ideTeamDragAgent = el.attr('data-drag-agent') || el.attr('data-agent') || '';
+	ideTeamDragFrom = el.attr('data-drag-from') || '';
+	ideTeamDragging = true;
+	if (e.originalEvent && e.originalEvent.dataTransfer) {
+		e.originalEvent.dataTransfer.setData('text/plain', ideTeamDragAgent);
+		e.originalEvent.dataTransfer.effectAllowed = 'move';
+	}
+	el.addClass('is_dragging');
+});
+$(document).on('dragend', '#ide_claims .claim_peasant_token, #ide_claims .claim_team_member', function () {
+	$(this).removeClass('is_dragging');
+	ideTeamDragging = false;
+});
+$(document).on('dragover', '#ide_claims .claim_peasantry_commons, #ide_claims .claim_team', function (e) {
+	if (!ideTeamDragAgent) { return; }
+	e.preventDefault();
+	$(this).addClass('is_drop_target');
+});
+$(document).on('dragleave', '#ide_claims .claim_peasantry_commons, #ide_claims .claim_team', function () {
+	$(this).removeClass('is_drop_target');
+});
+$(document).on('drop', '#ide_claims .claim_peasantry_commons, #ide_claims .claim_team', function (e) {
+	e.preventDefault();
+	var el = $(this);
+	el.removeClass('is_drop_target');
+	var agent = ideTeamDragAgent;
+	var from = ideTeamDragFrom;
+	var to = el.hasClass('claim_peasantry_commons') ? 'peasantry' : (el.attr('data-team-id') || '');
+	ideTeamDragging = false;
+	ideTeamDragAgent = '';
+	if (!agent || !to || from === to) { return; }
+	ideTeamMove(agent, from, to, el.closest('#ide_claims'));
+});
+// Keyboard / touch fallback: the → button opens a destination prompt so a
+// worker can be sent without a pointer drag.
+$(document).on('click', '#ide_claims .claim_team_sendto', function (e) {
+	e.preventDefault();
+	e.stopPropagation();
+	var el = $(this).closest('.claim_peasant_token, .claim_team_member');
+	var agent = el.attr('data-drag-agent') || el.attr('data-agent') || '';
+	var from = el.attr('data-drag-from') || '';
+	var pane = el.closest('#ide_claims');
+	var teams = [];
+	pane.find('.claim_team').each(function () {
+		var id = $(this).attr('data-team-id') || '';
+		if (id) { teams.push(id); }
+	});
+	var hint = ideAgentT('Send to a team id, or "peasantry" to return:');
+	var to = window.prompt(hint + ' ' + agent, teams.length ? teams[0] : 'peasantry');
+	if (to === null) { return; }
+	to = String(to).trim();
+	if (!to) { return; }
+	ideTeamMove(agent, from, to, pane);
+});
+
 function ideClaimsRefresh(win) {
 	if (ideClaimsBusy || document.hidden) { return; }
+	if (ideTeamDragging || ideTeamMoveBusy) { setTimeout(function () { ideClaimsRefresh(win); }, 500); return; }
 	var w = ideWind(win);
 	if (!w.length) { w = ideFrontWindow(); }
 	if (!w.length) { return; }
@@ -2071,6 +2219,7 @@ function ideClaimsRefresh(win) {
 			}
 			target.attr('data-signature', sig);
 			ideClaimsPanelPaint(w);
+			ideTeamMarkDraggable(target);
 		},
 		complete: function () { ideClaimsBusy = false; }
 	});

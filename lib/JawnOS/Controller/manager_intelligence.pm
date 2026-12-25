@@ -478,6 +478,155 @@ sub action_92023 {
 	}, status => 400);
 }
 
+# The shared claims board common dir for the Teams drag/drop routes, resolved
+# the same way the claim board reads it.
+sub _claims_team_common {
+	my ($rc, $root) = &subs::land_queue_git('rev-parse', '--show-toplevel');
+	$root =~ s/\s+$// if defined $root;
+	return '' unless $rc == 0 && defined $root && length $root;
+	my $common = &subs::claim_message_common_dir($root);
+	return defined $common ? $common : '';
+}
+
+sub _claims_team_trim {
+	my ($v) = @_;
+	return '' unless defined $v && !ref $v;
+	$v = "$v";
+	$v =~ s/^\s+|\s+$//g;
+	return $v;
+}
+
+# POST /manager/intelligence/claims/team/assign
+#
+# Conscript a parked peasant into a team (peasantry -> team). The domain owns
+# the pool/roster rules, the 30-minute lease and the join note; this route only
+# forwards the drag/drop action and nudges open board pages to refresh.
+sub action_92024 {
+	my $c = shift;
+	my $agent = _claims_team_trim($c->param('agent'));
+	my $team  = _claims_team_trim($c->param('team') // $c->param('id'));
+	my $common = _claims_team_common();
+	$c->render(json => { ok => 0, error => 'The claims board is not in a git checkout.' }, status => 400)
+		unless length $common;
+	$c->render(json => { ok => 0, error => 'assign wants an agent and a team' }, status => 400)
+		unless length $agent && length $team;
+	my $from = _claims_team_trim($c->param('from') // $c->param('actor'));
+	my $leader = _claims_team_trim($c->param('leader'));
+	my $n = $c->param('notify');
+	my $notify = (defined $n && "$n" =~ /^(?:0|false|no|off)$/i) ? 0 : 1;
+	my ($res, $err) = eval {
+		&subs::agent_peasant_take($common, $agent, $team,
+			from => (length $from ? $from : 'board'),
+			(length $leader ? (leader => $leader) : ()),
+			notify => $notify)
+	};
+	$err ||= $@ unless defined $err && length $err;
+	$c->render(json => { ok => 0, error => ($err || 'could not conscript the worker') }, status => 400)
+		if !ref $res;
+	my $ok = !defined $err || !length $err;
+	eval { &Websocket::send('server', { agent_claims => 'changed' }) } if $ok;
+	$c->render(json => {
+		ok => ($ok ? 1 : 0),
+		agent => $agent, team => $team,
+		peasant => $res->{'peasant'},
+		roster => $res->{'team'},
+		notified => $res->{'notified'},
+		($res->{'notice'} ? (notice => $res->{'notice'}) : ()),
+		($ok ? () : (error => $err)),
+	}, status => ($ok ? 200 : 400));
+}
+
+# POST /manager/intelligence/claims/team/return
+#
+# Return a worker from its team to the peasantry pool (team -> peasantry).
+sub action_92025 {
+	my $c = shift;
+	my $agent = _claims_team_trim($c->param('agent'));
+	my $team  = _claims_team_trim($c->param('team') // $c->param('from_team'));
+	my $common = _claims_team_common();
+	$c->render(json => { ok => 0, error => 'The claims board is not in a git checkout.' }, status => 400)
+		unless length $common;
+	$c->render(json => { ok => 0, error => 'return wants an agent' }, status => 400)
+		unless length $agent;
+	my ($res, $err) = eval {
+		&subs::agent_peasant_return($common, $agent, (length $team ? (team => $team) : ()))
+	};
+	$err ||= $@ unless defined $err && length $err;
+	$c->render(json => { ok => 0, error => ($err || 'could not return the worker') }, status => 400)
+		if !ref $res;
+	my $ok = !defined $err || !length $err;
+	eval { &Websocket::send('server', { agent_claims => 'changed' }) } if $ok;
+	$c->render(json => {
+		ok => ($ok ? 1 : 0),
+		agent => $agent,
+		peasant => $res->{'peasant'},
+		($res->{'notice'} ? (notice => $res->{'notice'}) : ()),
+		($ok ? () : (error => $err)),
+	}, status => ($ok ? 200 : 400));
+}
+
+# POST /manager/intelligence/claims/team/move
+#
+# Drag a worker to another team or back to the peasantry in one step; the
+# target may be a team id or the word peasantry/pool/idle. A refusal leaves the
+# worker on its old team untouched.
+sub action_92026 {
+	my $c = shift;
+	my $agent = _claims_team_trim($c->param('agent'));
+	my $to    = _claims_team_trim($c->param('to') // $c->param('team') // $c->param('id'));
+	my $common = _claims_team_common();
+	$c->render(json => { ok => 0, error => 'The claims board is not in a git checkout.' }, status => 400)
+		unless length $common;
+	$c->render(json => { ok => 0, error => 'move wants an agent and a target' }, status => 400)
+		unless length $agent && length $to;
+	my $from = _claims_team_trim($c->param('from') // $c->param('actor'));
+	my $leader = _claims_team_trim($c->param('leader'));
+	my $n = $c->param('notify');
+	my $notify = (defined $n && "$n" =~ /^(?:0|false|no|off)$/i) ? 0 : 1;
+	my ($res, $err) = eval {
+		&subs::agent_peasant_move($common, $agent, $to,
+			from => (length $from ? $from : 'board'),
+			(length $leader ? (leader => $leader) : ()),
+			notify => $notify)
+	};
+	$err ||= $@ unless defined $err && length $err;
+	$c->render(json => { ok => 0, error => ($err || 'could not move the worker') }, status => 400)
+		if !ref $res;
+	my $ok = !defined $err || !length $err;
+	eval { &Websocket::send('server', { agent_claims => 'changed' }) } if $ok;
+	$c->render(json => {
+		ok => ($ok ? 1 : 0),
+		agent => $agent, to => $to,
+		peasant => $res->{'peasant'},
+		roster => $res->{'team'},
+		from_team => $res->{'from_team'},
+		notified => $res->{'notified'},
+		($res->{'notice'} ? (notice => $res->{'notice'}) : ()),
+		($ok ? () : (error => $err)),
+	}, status => ($ok ? 200 : 400));
+}
+
+# POST /manager/intelligence/claims/team/leader
+#
+# Designate a team member as leader from the board; the roster helper transfers
+# the role from any previous leader.
+sub action_92027 {
+	my $c = shift;
+	my $team  = _claims_team_trim($c->param('team') // $c->param('id'));
+	my $agent = _claims_team_trim($c->param('agent'));
+	my $common = _claims_team_common();
+	$c->render(json => { ok => 0, error => 'The claims board is not in a git checkout.' }, status => 400)
+		unless length $common;
+	$c->render(json => { ok => 0, error => 'leader wants a team and a member' }, status => 400)
+		unless length $team && length $agent;
+	my ($roster, $err) = eval { &subs::agent_team_set_leader($common, $team, $agent) };
+	$err ||= $@ unless defined $err && length $err;
+	$c->render(json => { ok => 0, error => ($err || 'could not set the leader') }, status => 400)
+		if !$roster || (defined $err && length $err);
+	eval { &Websocket::send('server', { agent_claims => 'changed' }) };
+	$c->render(json => { ok => 1, team => $team, leader => $agent, roster => $roster });
+}
+
 # POST /manager/intelligence/claims_peer
 #
 # A machine with the claim checkout relays its current board to a machine whose

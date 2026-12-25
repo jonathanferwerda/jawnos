@@ -125,6 +125,7 @@ Peasantry (idle pool, lease capped at 1800s):
   peasant register --agent A [--character C] [--model M] [--thread N] [--host H] [--ttl SECS] [--json]
   peasant list     [--status S] [--id TEAM] [--agent A] [--json]
   peasant take     --agent A --id TEAM [--from ACTOR] [--leader L] [--no-notify] [--json]
+  peasant move     --agent A --id TEAM|peasantry [--from ACTOR] [--leader L] [--no-notify] [--json]
   peasant return   --agent A [--id TEAM] [--ttl SECS] [--json]
   peasant heartbeat --agent A [--ttl SECS] [--json]
   peasant reap     [--from ACTOR] [--json]
@@ -348,6 +349,28 @@ elsif ($cmd eq 'peasant') {
 			. ($note ? " leader notified message $note->{id}" : '')
 			. ($res->{'notice'} ? "; $res->{'notice'}" : ''));
 	}
+	elsif ($op eq 'move' || $op eq 'reassign') {
+		my $target = defined $opt{'to'} && length $opt{'to'} ? $opt{'to'} : $id;
+		fail(2, 'peasant move wants --agent and --id TEAM|peasantry') unless $opt{'agent'} && defined $target && length $target;
+		my $actor = $opt{'from'} // default_agent();
+		my $notify = defined $opt{'notify'} ? ($opt{'notify'} ? 1 : 0) : 1;
+		my ($res, $err) = subs::agent_peasant_move($common, $opt{'agent'}, $target,
+			from => $actor, leader => $opt{'leader'}, notify => $notify,
+			role => $opt{'role'}, status => $opt{'status'}, thread => $opt{'thread'}, host => $opt{'host'},
+			worktree => $root, branch => $branch);
+		fail(1, $err) if $err;
+		my $team = $res->{'team'} || {};
+		my $note = $res->{'notified'};
+		my $from_team = $res->{'from_team'} // '';
+		my $to_pool = ($target =~ /^(?:peasantry|pool|idle)$/i) ? 1 : 0;
+		my $where = $to_pool ? 'the peasantry' : "team $target";
+		emit({ peasant => $res->{'peasant'}, team => $res->{'team'}, from_team => $res->{'from_team'}, notified => $note, notice => $res->{'notice'} },
+			"peasant $opt{agent} moved" . (length $from_team ? " from team $from_team" : '')
+			. " to $where"
+			. (!$to_pool && $team->{'leader'} ? " leader=" . $team->{'leader'} : '')
+			. ($note ? " leader notified message $note->{id}" : '')
+			. ($res->{'notice'} ? "; $res->{'notice'}" : ''));
+	}
 	elsif ($op eq 'return' || $op eq 'yield') {
 		fail(2, 'peasant return wants --agent') unless $opt{'agent'};
 		my ($res, $err) = subs::agent_peasant_return($common, $opt{'agent'},
@@ -379,7 +402,7 @@ elsif ($cmd eq 'peasant') {
 		emit({ peasant => $r }, "peasant $r->{agent} removed from the peasantry");
 	}
 	else {
-		fail(2, "unknown peasant command '$op' (want register, list, take, return, heartbeat, reap, remove)");
+		fail(2, "unknown peasant command '$op' (want register, list, take, move, return, heartbeat, reap, remove)");
 	}
 }
 elsif ($cmd eq 'send' || $cmd eq 'ack' || $cmd eq 'result' || $cmd eq 'close') {
