@@ -5250,10 +5250,32 @@ sub coding_execute($c, $action, $touched, $opt = undef) {
 		my $do = $action->{'do'};
 		$do = 'list' unless defined $do && !ref $do && length "$do";
 		$do = lc "$do";
-		my @team_cmds = qw(create add remove leader status roster list send receive wait ack result close heartbeat reap);
+		my @team_cmds = qw(create add start remove leader status roster list send receive wait ack result close heartbeat reap);
 		return 'refused: team do must be one of ' . join(', ', @team_cmds)
 			unless grep { $_ eq $do } @team_cmds;
 		my $agent = &subs::coding_claim_agent($claim_scope);
+		if ($do eq 'start') {
+			# Start a ready slice's Coding thread through the existing gate and
+			# thread-start path, adding that thread to the team roster as a worker
+			# and piggybacking the join note on the leader's next tool result.
+			my $job = $action->{'job'};
+			$job = "$job" if defined $job && !ref $job && length "$job";
+			$job =~ s/^\s+|\s+$//g if defined $job;
+			return 'refused: team start wants a slice job id'
+				unless defined $job && length $job && $job =~ /^\d{1,12}$/;
+			my $tid = $action->{'id'};
+			$tid = "$tid" if defined $tid && !ref $tid && length "$tid";
+			$tid =~ s/^\s+|\s+$//g if defined $tid;
+			return 'refused: team start wants the team id in id' unless defined $tid && length $tid;
+			my %tstart = (team => $tid, actor => $agent);
+			my $prompt = $action->{'prompt'};
+			$tstart{'prompt'} = "$prompt" if defined $prompt && !ref $prompt && length "$prompt";
+			my $ans = eval { &subs::intelligence_claim_thread_start($job, %tstart) };
+			$ans = { ok => 0, error => ($@ || 'the slice thread could not be started') }
+				unless ref $ans eq 'HASH';
+			my $out = &subs::coding_text_chars(encode_json($ans));
+			return length $out > 8000 ? substr($out, 0, 8000) . "\n... [trimmed]" : $out;
+		}
 		my @argv = ($do, '--json');
 		my $member = $action->{'member'};
 		$member = "$member" if defined $member && !ref $member && length "$member";

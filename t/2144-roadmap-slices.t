@@ -569,6 +569,84 @@ is($ep_enq[0][0], 'edited prompt text', 'the edited prompt is queued verbatim');
 is(job_by_id($ep_id)->{prompt}, 'edited prompt text', 'the edited prompt is stored on the job');
 is(&subs::intelligence_claim_thread_start('', detail => $remote_detail)->{ok}, 0, 'thread start refuses a missing id');
 
+# ---- starting a ready slice as a team worker --------------------------------
+my ($team, $team_err) = &subs::agent_team_create($repo_ref->{common},
+	leader => 'lead-team', root_job => '00000035', agent => 'lead-team');
+my $tid_team = $team && $team->{id} ? $team->{id} : '';
+ok(length $tid_team, 'team fixture created') or diag("team err: " . ($team_err // ''));
+
+($code, $out) = job_cmd('post', '--json', '--agent', 'thread-test',
+	'--title', 'team worker slice', '--task', 'roadmap-team-worker',
+	'--body', 'team goal', '--paths', 'lib/TeamWorker.pm');
+my $tw_id = $JSON->decode($out)->{job}{id};
+my $tw_detail = { ok => 1, id => $tw_id, ancestors => [], job => {
+	id => $tw_id, title => 'team worker slice', status => 'open', body => 'team goal',
+	paths => [ 'lib/TeamWorker.pm' ], children => [],
+} };
+my @tw_enq;
+{
+	&subs::preload('coding_privacy_scope');
+	&subs::preload('coding_claim_agent');
+	no warnings 'redefine';
+	local *subs::coding_privacy_scope = sub { my ($conv) = @_; return 'scope-' . $conv; };
+	local *subs::coding_claim_agent = sub { my ($scope) = @_; return "coding-agent/$scope"; };
+	my $tw_start = &subs::intelligence_claim_thread_start($tw_id,
+		repo => $repo_ref, detail => $tw_detail, team => $tid_team,
+		host_resolve => sub { return ('local', undef); },
+		signatorial => '', config_get => sub { return { model => 'm' } },
+		enqueue => sub { my ($p, $c) = @_; push @tw_enq, [ $p, $c ]; return 401 },
+		registry_note => sub {});
+	my $worker = 'coding-agent/scope-slice-' . $tw_id;
+	is($tw_start->{ok}, 1, 'a team slice thread starts');
+	is($tw_start->{conversation}, 'slice-' . $tw_id, 'the team slice conversation is named');
+	my $join = $tw_start->{team} || {};
+	is($join->{ok}, 1, 'the started slice joins the team');
+	is($join->{agent}, $worker, 'the slice worker is the Coding thread identity');
+	is($join->{added}, 1, 'the slice worker is newly added');
+	my ($tr) = &subs::agent_team_load($repo_ref->{common}, $tid_team);
+	ok(ref $tr eq 'HASH' && $tr->{members}{$worker}, 'the roster holds the slice worker');
+	is($tr->{members}{$worker}{thread}, 'slice-' . $tw_id, 'the roster links the slice thread');
+	is($tr->{members}{$worker}{role}, 'worker', 'the slice worker is rostered as a worker');
+	is($tr->{members}{$worker}{host}, 'local', 'the roster links the slice host');
+	my ($lead_msgs) = &subs::agent_team_receive($repo_ref->{common}, $tid_team, 'lead-team');
+	my ($note) = grep { ($_->{type} // '') eq 'join' } @{ $lead_msgs || [] };
+	ok($note, 'the leader got the join note for the slice thread');
+	is($note->{priority}, 'high', 'the slice join note is high priority');
+	is_deeply($note->{to_agents}, ['lead-team'], 'the slice join note resolves to the leader');
+	like($note->{text}, qr/worker \Q$worker\E joined/, 'the note names the slice worker');
+	like($note->{text}, qr/for slice job \Q$tw_id\E/, 'the note names the slice job');
+	like($note->{text}, qr/team:\Q$tid_team\E\/\Q$worker\E/, 'the note gives the assign address');
+
+	# Re-opening the existing thread keeps its member and sends no second note.
+	my $tw_existing = &subs::intelligence_claim_thread_start($tw_id,
+		repo => $repo_ref, team => $tid_team,
+		detail => { ok => 1, id => $tw_id, ancestors => [], job => {
+			id => $tw_id, title => 'team worker slice', thread => 'slice-' . $tw_id,
+			host => 'local', status => 'planning' } });
+	is($tw_existing->{ok}, 1, 'the existing team thread opens');
+	is($tw_existing->{existing}, 1, 'the answer marks it existing');
+	my $ejoin = $tw_existing->{team} || {};
+	is($ejoin->{agent}, $worker, 'the existing thread reports its worker');
+	is($ejoin->{already}, 1, 'the existing member is not added twice');
+	my ($lead_msgs2) = &subs::agent_team_receive($repo_ref->{common}, $tid_team, 'lead-team');
+	is(scalar(grep { ($_->{type} // '') eq 'join' } @{ $lead_msgs2 || [] }), 1,
+		'no second join note on the existing thread');
+
+	# An unknown team still starts the thread and warns instead of failing it.
+	my ($mcode, $mout) = job_cmd('post', '--json', '--agent', 'thread-test',
+		'--title', 'team missing slice', '--task', 'roadmap-team-missing', '--body', 'x');
+	my $tm_id = $JSON->decode($mout)->{job}{id};
+	my $tm_start = &subs::intelligence_claim_thread_start($tm_id,
+		repo => $repo_ref, team => '00009999',
+		detail => { ok => 1, id => $tm_id, ancestors => [], job => { id => $tm_id, title => 'team missing slice', status => 'open', children => [] } },
+		host_resolve => sub { return ('local', undef); },
+		signatorial => '', config_get => sub { return { model => 'm' } },
+		enqueue => sub { return 402 }, registry_note => sub {});
+	is($tm_start->{ok}, 1, 'a missing team does not stop the thread start');
+	is(($tm_start->{team} || {})->{ok}, 0, 'the missing team is reported');
+	like($tm_start->{warning} // '', qr/team:/, 'the answer carries a team warning');
+}
+
 # ---- scheduling: gate, ready list, blocked start and batch start ----------
 ($code, $out) = job_cmd('post', '--json', '--agent', 'sched-test',
 	'--title', 'sched root', '--task', 'roadmap-sched-root');
@@ -685,16 +763,29 @@ my $pair_detail = { ok => 1, id => $srid, ancestors => [], job => {
 	],
 } };
 my @pair_enq;
-my $pair = &subs::intelligence_claim_ready_start($srid, [ { id => $sd->{id} }, { id => $se->{id} } ],
-	repo => $repo_ref, detail => $pair_detail,
-	host_resolve => sub { return ('local', undef); }, signatorial => '',
-	config_get => sub { return { model => 'm' } },
-	enqueue => sub { my ($p, $c) = @_; push @pair_enq, [ $p, $c ]; return 200 + scalar(@pair_enq) },
-	registry_note => sub {});
+my $pair;
+{
+	no warnings 'redefine';
+	local *subs::coding_privacy_scope = sub { my ($conv) = @_; return 'scope-' . $conv; };
+	local *subs::coding_claim_agent = sub { my ($scope) = @_; return "coding-agent/$scope"; };
+	$pair = &subs::intelligence_claim_ready_start($srid, [ { id => $sd->{id} }, { id => $se->{id} } ],
+		repo => $repo_ref, detail => $pair_detail, team => $tid_team,
+		host_resolve => sub { return ('local', undef); }, signatorial => '',
+		config_get => sub { return { model => 'm' } },
+		enqueue => sub { my ($p, $c) = @_; push @pair_enq, [ $p, $c ]; return 200 + scalar(@pair_enq) },
+		registry_note => sub {});
+}
 is($pair->{ok}, 0, 'a same-batch path overlap makes the batch partial');
 is(scalar(@{ $pair->{started} }), 1, 'only the first overlapping slice starts');
 is(scalar(@{ $pair->{failed} }), 1, 'the second overlapping slice fails');
 like($pair->{failed}[0]{error}, qr/path overlap/, 'the second slice names the path overlap');
 is(scalar(@pair_enq), 1, 'only one run was queued for the overlapping pair');
+my $pair_team = $pair->{started}[0]{team} || {};
+is($pair_team->{ok}, 1, 'a batch-started slice joins the team');
+is($pair_team->{agent}, 'coding-agent/scope-slice-' . $sd->{id}, 'the batch slice worker is the Coding thread identity');
+is($pair_team->{added}, 1, 'the batch slice worker is newly added');
+my ($pmsgs) = &subs::agent_team_receive($repo_ref->{common}, $tid_team, 'lead-team');
+ok(scalar(grep { ($_->{type} // '') eq 'join' && ($_->{text} // '') =~ /\Q$sd->{id}\E/ } @{ $pmsgs || [] }),
+	'the leader was notified of the batch slice worker');
 
 done_testing;

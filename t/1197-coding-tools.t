@@ -371,6 +371,31 @@ subtest 'team coordinates leader/worker boards via agent_teams.pl' => sub {
 	like($ack, qr/TEAM: ack --json --from coding-agent/, 'ack runs as the Coding agent');
 	like($ack, qr/--correlation-id c-1001/, 'ack passes the correlation id');
 
+	my @starts;
+	{
+		no warnings 'redefine';
+		local *subs::intelligence_claim_thread_start = sub {
+			my ($job, %o) = @_;
+			push @starts, [ $job, \%o ];
+			return { ok => 1, id => $job, conversation => "slice-$job",
+				host => 'local', run => 404, queued => 1,
+				team => { ok => 1, agent => 'coding-agent/slice-scope', added => 1 } };
+		};
+		my $start = act({ action => 'team', do => 'start', id => '00000007', job => '00000035' });
+		my $start_ans = eval { decode_json($start) };
+		is(ref $start_ans, 'HASH', 'start returns the thread answer');
+		is($start_ans->{ok}, 1, 'start answers ok');
+		is($start_ans->{conversation}, 'slice-00000035', 'start names the slice thread');
+		is($start_ans->{team}{agent}, 'coding-agent/slice-scope', 'start reports the team worker');
+		is($starts[0][0], '00000035', 'start passes the slice job');
+		is($starts[0][1]{team}, '00000007', 'start passes the team id');
+		is($starts[0][1]{actor}, 'coding-agent', 'start acts as the Coding agent');
+		like(act({ action => 'team', do => 'start', id => '00000007' }),
+			qr/^refused: team start wants a slice job id/, 'start without a job is refused');
+		like(act({ action => 'team', do => 'start', job => '00000035' }),
+			qr/^refused: team start wants the team id in id/, 'start without a team id is refused');
+	}
+
 	like(act({ action => 'team', do => 'fly' }), qr/^refused: team do must be/,
 		'an unknown team action is refused');
 	like(act({ action => 'team', do => 'add', id => '00000007' }), qr/^refused: team add wants a member/,

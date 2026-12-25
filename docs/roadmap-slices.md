@@ -262,6 +262,15 @@ executed. "Break further" is the same button on any child node.
   the detail drawer's **Start ready slices** opens it and **Start selected
   threads** posts the chosen set. Completion in a run still marks the slice done,
   and the parent's slice count reflects the tree.
+- A slice thread can join an agent team: `intelligence_claim_thread_start` takes
+  `team => <id>` (passed by `POST /manager/intelligence/claims/thread` and
+  `/ready/start` as the `team` form field), adds the thread's Coding worker
+  (`coding-agent/<scope>`, the same identity its tool shells carry) to the team
+  roster as a worker with its thread and host, and posts the high join note to
+  the leader so the leader can assign through `team:<id>/<agent>`; an existing
+  thread is linked without a second note. The Coding `team` verb `do:"start"`
+  with `id` (team) and `job` (slice) calls the same path. Details in
+  `docs/agent-teams.md`.
 
 ## First example
 

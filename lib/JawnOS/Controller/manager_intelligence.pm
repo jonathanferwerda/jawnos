@@ -328,6 +328,9 @@ sub action_92019 {
 	my $host = $c->param('host') // '';
 	$host =~ s/^\s+|\s+$//g;
 	$opts{'host'} = $host if length $host;
+	my $team = $c->param('team') // '';
+	$team =~ s/[^A-Za-z0-9_-]//g;
+	$opts{'team'} = $team if length $team;
 	my %config;
 	for my $key (qw(model thinking thinking_level folder access auto_approve)) {
 		my $value = $c->param($key);
@@ -347,6 +350,7 @@ sub action_92019 {
 		run => ($ans->{'run'} // ''),
 		queued => ($ans->{'queued'} ? 1 : 0),
 		existing => ($ans->{'existing'} ? 1 : 0),
+		($ans->{'team'} ? (team => $ans->{'team'}) : ()),
 		($ans->{'warning'} ? (warning => $ans->{'warning'}) : ()),
 		($ans->{'error'} ? (error => $ans->{'error'}) : ()),
 	}, status => ($ans->{'ok'} ? 200 : 400));
@@ -405,6 +409,9 @@ sub action_92021 {
 	my $host = $c->param('host') // '';
 	$host =~ s/^\s+|\s+$//g;
 	$opts{'host'} = $host if length $host;
+	my $team = $c->param('team') // '';
+	$team =~ s/[^A-Za-z0-9_-]//g;
+	$opts{'team'} = $team if length $team;
 	my %config;
 	for my $key (qw(model thinking thinking_level folder access auto_approve)) {
 		my $value = $c->param($key);

@@ -1443,6 +1443,68 @@ sub intelligence_claim_prompt {
 # the host, copy the source conversation's config, enqueue locally or forward
 # to a peer, then link the job, store the prompt and move it to planning. One
 # live thread per slice: an existing job thread is returned without queueing.
+# Put a started slice thread on its team roster as a worker and piggyback one
+# high join note on the leader's next tool result. The worker is the same Coding
+# identity coding_run_job gives the thread's tool shells
+# (coding_claim_agent(coding_privacy_scope(conversation))), so the leader can
+# address team:<id>/<agent> and the thread's own team verb receives it. An
+# existing member updates its roster entry without a second note.
+my $_claim_team_join = sub {
+	my ($repo, $team_id, $job_id, $conversation, $host, %opts) = @_;
+	$team_id = '' unless defined $team_id && !ref $team_id;
+	$team_id =~ s/^\s+|\s+$//g;
+	return undef unless length $team_id;
+	my $common = (ref $repo eq 'HASH' && defined $repo->{'common'} && !ref $repo->{'common'})
+		? "$repo->{'common'}" : '';
+	return { ok => 0, error => 'the team board is not in a git checkout' } unless length $common;
+	my ($roster, $lerr) = &subs::agent_team_load($common, $team_id);
+	return { ok => 0, error => (length($lerr // '') ? $lerr : "no team $team_id") }
+		unless ref $roster eq 'HASH';
+	my $agent = (defined $opts{'worker_agent'} && !ref $opts{'worker_agent'} && length $opts{'worker_agent'})
+		? "$opts{'worker_agent'}" : '';
+	if (!length $agent) {
+		my $scope = eval { &subs::coding_privacy_scope($conversation) };
+		$scope = '' unless defined $scope && !ref $scope;
+		if (length $scope) {
+			$agent = eval { &subs::coding_claim_agent($scope) } // '';
+			$agent = "coding-agent/$scope" unless defined $agent && length $agent;
+		}
+		else {
+			$agent = 'coding-agent/' . $conversation;
+		}
+	}
+	$agent =~ s/^\s+|\s+$//g;
+	return { ok => 0, error => 'could not resolve the slice worker agent' } unless length $agent;
+	my $members = (ref $roster->{'members'} eq 'HASH') ? $roster->{'members'} : {};
+	my $was_member = (defined $members->{$agent} && ref $members->{$agent} eq 'HASH') ? 1 : 0;
+	my ($added, $aerr) = &subs::agent_team_add_member($common, $team_id, $agent,
+		role => 'worker', thread => $conversation, host => $host);
+	return { ok => 0, error => (length($aerr // '') ? $aerr : 'could not add the slice worker to the team') }
+		unless ref $added eq 'HASH';
+	my $leader = $added->{'leader'} // '';
+	my %ans = (ok => 1, agent => $agent, added => ($was_member ? 0 : 1), already => ($was_member ? 1 : 0));
+	return \%ans if $was_member;
+	if (!length $leader) {
+		$ans{'notice'} = 'no leader to notify';
+		return \%ans;
+	}
+	my $actor = (defined $opts{'actor'} && !ref $opts{'actor'} && length $opts{'actor'})
+		? "$opts{'actor'}" : 'slice-start';
+	my $text = "team $team_id: worker $agent joined (thread $conversation, host $host) for slice job $job_id. "
+		. "You are the leader ($leader) of team $team_id. "
+		. "Delegate a disjoint slice: agent_teams.pl send --id $team_id --from $leader --to team:$team_id/$agent --type assign --corr <corr> --text \"...\"; "
+		. "collect ack/result with: agent_teams.pl wait --id $team_id --agent $leader; "
+		. "heartbeat and lease/reap recover a lost worker. Addresses: leader, all, team:$team_id, team:$team_id/<agent>.";
+	my ($note, $serr) = &subs::agent_team_send($common, $team_id, $actor, 'leader', $text,
+		type => 'join', priority => 'high');
+	if (!ref $note || length($serr // '')) {
+		$ans{'notice'} = length($serr // '') ? $serr : 'the leader note could not be sent';
+		return \%ans;
+	}
+	$ans{'notified'} = $note;
+	return \%ans;
+};
+
 sub intelligence_claim_thread_start {
 	my ($id, %opts) = @_;
 	$id = '' unless defined $id && !ref $id;
@@ -1456,10 +1518,18 @@ sub intelligence_claim_thread_start {
 	my $job = (ref $detail->{'job'} eq 'HASH') ? $detail->{'job'} : {};
 	my $existing = $job->{'thread'} // '';
 	if (length $existing) {
-		return {
+		my $eh = $job->{'host'} // 'local';
+		my %ans = (
 			ok => 1, id => $id, conversation => $existing,
-			host => ($job->{'host'} // 'local'), existing => 1, queued => 0,
-		};
+			host => $eh, existing => 1, queued => 0,
+		);
+		if (defined $opts{'team'} && !ref $opts{'team'} && length $opts{'team'}) {
+			my $join = $_claim_team_join->($repo, $opts{'team'}, $id, $existing, $eh, %opts);
+			$ans{'team'} = $join if ref $join eq 'HASH';
+			$ans{'warning'} = 'team: ' . $join->{'error'}
+				if ref $join eq 'HASH' && !$join->{'ok'} && length($join->{'error'} // '');
+		}
+		return \%ans;
 	}
 	my $gate = &intelligence_claim_slice_gate($id, repo => $repo);
 	if (!$gate->{'ok'}) {
@@ -1577,9 +1647,19 @@ sub intelligence_claim_thread_start {
 		my $sans = eval { decode_json($sout) };
 		push @warnings, 'could not move the job to planning' if $src != 0 || ref $sans ne 'HASH' || !$sans->{'ok'};
 	}
+	my $team_join;
+	if (defined $opts{'team'} && !ref $opts{'team'} && length $opts{'team'}) {
+		my $join = $_claim_team_join->($repo, $opts{'team'}, $id, $conversation, $host, %opts);
+		if (ref $join eq 'HASH') {
+			$team_join = $join;
+			push @warnings, 'team: ' . $join->{'error'}
+				if !$join->{'ok'} && length($join->{'error'} // '');
+		}
+	}
 	return {
 		ok => 1, id => $id, conversation => $conversation, host => $host,
 		run => $run, queued => $queued,
+		($team_join ? (team => $team_join) : ()),
 		(@warnings ? (warning => join('; ', @warnings)) : ()),
 	};
 }
@@ -1679,6 +1759,7 @@ sub intelligence_claim_ready_start {
 				conversation => ($res->{'conversation'} // ''), host => ($res->{'host'} // 'local'),
 				run => ($res->{'run'} // ''), existing => ($res->{'existing'} ? 1 : 0),
 				queued => ($res->{'queued'} ? 1 : 0),
+				($res->{'team'} ? (team => $res->{'team'}) : ()),
 			};
 		}
 		else {
