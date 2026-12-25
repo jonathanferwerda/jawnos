@@ -2714,13 +2714,18 @@ sub clothesline_sequence_waves {
 	return \@waves unless ref $times eq 'ARRAY';
 	$count = scalar @{$times} unless defined $count;
 	$gap = 90 * 60 * 1000 unless defined $gap && $gap > 0;
-	my ($wave, $last);
+	my ($wave, $last, $wake_hour);
 	$wave = 0;
+	for my $ms ( @{$times} ) {
+		next unless defined $ms && $ms =~ /^\d/ && $ms > 0;
+		$wake_hour = (localtime(int($ms / 1000)))[2];
+		last;
+	}
 	for my $i ( 0 .. $count - 1 ) {
 		my $part;
 		if (defined $times->[$i] && $times->[$i] =~ /^\d/ && $times->[$i] > 0) {
 			my @t = localtime(int($times->[$i] / 1000));
-			$part = &clothesline_anticipatory_wave_name($t[2]);
+			$part = &clothesline_anticipatory_wave_name($t[2], $wake_hour);
 		}
 		if ($i > 0) {
 			my $pause = ($times->[$i] && $times->[$i - 1]

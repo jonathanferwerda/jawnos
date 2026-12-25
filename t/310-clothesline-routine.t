@@ -973,7 +973,21 @@ my $tie_rows = subs::clothesline_anticipatory_habits($trow, $tie);
 is($tie_rows->[1]{'app'}, 'yogurt', 'the habit still sits by the noon steps');
 is($tie_rows->[1]{'wave'}, 1, 'and joins the routine the day reaches first');
 is(subs::clothesline_anticipatory_wave_name(3), 'Night', 'the small hours are the night');
+is(subs::clothesline_anticipatory_wave_name(5, 9), 'Night', 'a pre-wake early hour stays in the night wave');
+is(subs::clothesline_anticipatory_wave_name(9, 9), 'Morning', 'the learned wake hour starts morning');
+is(subs::clothesline_anticipatory_wave_name(5), 'Morning', 'the fixed boundary still names early morning without a wake hour');
 is(subs::clothesline_anticipatory_wave_name(undef), 'Routine', 'a wave with no clock is a routine');
+
+my @night_tail;
+for my $spec (
+	[2026, 11, 15, 9, 0], [2026, 11, 15, 12, 0], [2026, 11, 15, 18, 0],
+	[2026, 11, 15, 22, 0], [2026, 11, 16, 1, 0], [2026, 11, 16, 5, 0],
+) {
+	push @night_tail, JawnOSTest::ts(@$spec);
+}
+my $tail_waves = subs::clothesline_sequence_waves(\@night_tail, 90 * 60 * 1000, scalar @night_tail);
+is($tail_waves->[5], $tail_waves->[4], 'pre-wake five oclock does not start a new morning wave');
+is($tail_waves->[4], $tail_waves->[3], 'the post-midnight tail stays in the night wave');
 
 # the week reads the near two months once, and can be handed that history
 # --- what started a step ----------------------------------------------------

@@ -616,7 +616,7 @@ else {
 
 print "== FORECAST\n" if $forecast_days;
 if ($forecast_days) {
-	my $fc = eval { &subs::clothesline_anticipatory_forecast($now, days => $forecast_days) } || [];
+	my $fc = eval { &subs::clothesline_anticipatory_forecast($now, days => $forecast_days, model => $predictor_model) } || [];
 	if (!@{$fc}) {
 		print "no day to emulate: too few runs to place a rest.\n";
 	}

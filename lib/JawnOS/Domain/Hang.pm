@@ -1879,6 +1879,10 @@ sub clothesline_anticipatory_phases {
 		$off_of{$r->{'app'}} = 0 + $r->{'off'}
 			if defined $r->{'off'} && $r->{'off'} =~ /^\d+$/ && !defined $off_of{$r->{'app'}};
 	}
+		my $start_app = (ref $scan eq 'HASH' && defined $scan->{'start_app'}) ? $scan->{'start_app'} : 'wake_up';
+	my $wake_hour = (ref $apps eq 'HASH' && ref $apps->{$start_app} eq 'HASH'
+		&& defined $apps->{$start_app}{'hour'} && $apps->{$start_app}{'hour'} =~ /^\d+$/)
+		? 0 + $apps->{$start_app}{'hour'} : undef;
 	my (@phases, %slot);
 	for my $app ( @{$list} ) {
 		next unless defined $app && length $app;
@@ -1914,7 +1918,7 @@ sub clothesline_anticipatory_phases {
 		foreach my $hour ( sort { $a <=> $b } keys %count ) {
 			if ($count{$hour} > $best) { ($phase->{'hour'}, $best) = (0 + $hour, $count{$hour}); }
 		}
-		$phase->{'label'} = $phase->{'key'} eq 'more' ? 'Added' : &clothesline_anticipatory_wave_name($phase->{'hour'});
+		$phase->{'label'} = $phase->{'key'} eq 'more' ? 'Added' : &clothesline_anticipatory_wave_name($phase->{'hour'}, $wake_hour);
 	}
 	# the day runs from the morning into the small hours, so one in the morning
 	# sorts after eleven at night rather than before the day it ends
@@ -2027,6 +2031,7 @@ sub clothesline_anticipatory_forecast {
 	my $tail_now = &clothesline_line_tail($now);
 	my $say = $tail_now->{'say'};
 	my $next_wave = $s->{'next_wave'} ? 1 : 0;
+	my $model = $opt{'model'};
 	my @out;
 	for my $n ( 0 .. $days - 1 ) {
 		my $mid = &calendar_shift($midnight, $n, 'day');
@@ -2127,7 +2132,9 @@ sub clothesline_anticipatory_forecast {
 		};
 		my $fc = &clothesline_forecast_day($day,
 			say => $say, next_wave => $next_wave,
-			line_of => sub { &clothesline_line_tail($_[0]) });
+			line_of => sub { &clothesline_line_tail($_[0]) },
+			(defined $model ? (model => $model) : ()),
+		);
 		push @out, $fc if ref $fc eq 'HASH';
 	}
 	$restore->() if $restore;
@@ -2260,8 +2267,12 @@ sub clothesline_head_pool {
 # The word a wave is called by, from the hour its first step usually happens.
 # English here, so a test can name it; the dialog translates it.
 sub clothesline_anticipatory_wave_name {
-	my ($hour) = @_;
+	my ($hour, $wake_hour) = @_;
 	return 'Routine' unless defined $hour && $hour =~ /^\d+$/;
+	$hour = 0 + $hour;
+	my $pre_wake_night = defined $wake_hour && $wake_hour =~ /^\d+$/ && $wake_hour >= 5 && $wake_hour < 12
+		&& $hour < 12 && $hour < (0 + $wake_hour);
+	return 'Night' if $pre_wake_night;
 	return 'Morning' if $hour >= 5 && $hour < 11;
 	return 'Midday' if $hour >= 11 && $hour < 14;
 	return 'Afternoon' if $hour >= 14 && $hour < 17;
