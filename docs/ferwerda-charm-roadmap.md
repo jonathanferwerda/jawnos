@@ -1,0 +1,197 @@
+# Ferwerda Charm roadmap
+
+Status: seed, 2026-12-24
+Source: docs/ferwerda-charm-roadmap.md
+Claim: 00000020 / `ferwerda-charm`
+
+## The standard
+
+“The Ferwerda Charm” is the house quality bar: software that is private by default,
+human, dry and a little irreverent without being offensive, visually confident rather
+than grey and generic, restrained about help text, and willing to keep the unique,
+hand-drawn, ingenious parts that make JawnOS unmistakably the house.
+
+The qualities are equal as values, but they are not equal as automated gates. Privacy,
+broken journeys, failed requests and inaccessible controls are deterministic blockers
+or near-blockers. Help density, color/flatness, voice and copy drift should warn, feed a
+baseline score, and only block new regressions after calibration. Ingenuity, hand-drawn
+assets and signature remote-media/peer-library surfaces are protected exemplars and
+review material, not a per-commit “be clever” checkbox.
+
+Today `scripts/taste_gate.pl` has one hard source rule, `no-private-in-suggestions`, and
+`qa/lib/Oracle.pm` has eight warn-level UI rules. Warnings are easy to miss. The first
+product slice is therefore a visible review and feedback loop, not another invisible
+audit.
+
+## Slice 1 — Charter and board seed
+
+Goal: write the shared rubric and put the epic and slices on the persistent job board.
+
+- [x] Define the Ferwerda Charm categories, positive/negative examples, voice boundary
+      and enforcement weights in this document.
+- [ ] Post the parent roadmap job and seed child slice jobs with
+      `scripts/roadmap_slices.pl`.
+- [ ] Keep the seed prose-only; no landing-gate behavior changes in this slice.
+
+Exit:
+
+- `docs/ferwerda-charm-roadmap.md` exists with the charm rubric and slice sections.
+- `perl scripts/agent_jobs.pl list --roots --all --json` shows the Ferwerda Charm parent.
+- `perl scripts/roadmap_slices.pl --job <id> --doc docs/ferwerda-charm-roadmap.md --dry-run --json`
+      reports the slice children, and the non-dry run creates them idempotently.
+- No private values, credentials or raw placeholders are added to the tracked doc.
+
+Files: `docs/ferwerda-charm-roadmap.md`.
+
+## Slice 2 — Visible charm review and feedback loop
+
+Goal: make Oracle/taste findings impossible to miss with a notification that opens a
+review dialog or window, previews the evidence, and sends the owner’s assessment back to
+the owning agent, job or team.
+
+- [ ] Reuse the existing Manager notification, websocket, window/modal and route
+      patterns; do not create a second notification transport.
+- [ ] Show the finding rule, route/page, detail, count, screenshot/PPM, generated icon,
+      text or image artifact, and a link back to the report/job/claim.
+- [ ] Provide an assessment input: charm / not charm / false positive, a short reason,
+      and optionally “send to agent team”. Keep the joke/feedback kind and actionable.
+- [ ] Persist feedback against a finding fingerprint (`route`, `rule`, artifact hash,
+      report time) and deliver it through the existing claim-message or job APIs. Do not
+      modify `scripts/agent_claim.pl`, `scripts/agent_jobs.pl`,
+      `lib/JawnOS/Domain/AgentTeams.pm` or `lib/JawnOS/Domain/ClaimMessages.pm` in this
+      slice; consume their existing CLI/APIs.
+- [ ] Add route/JS/domain tests and update the app help topic and translation keys for
+      any new visible words.
+
+Exit:
+
+- A charm finding or QA report can raise a notification; its action opens a review
+  surface.
+- Text, image/icon and screenshot evidence previews without exposing ticket secrets or
+  private paths.
+- Submitting an assessment stores it and delivers it to the owning claim/job/thread; the
+  agent can read it through the normal inbox/job/thread flow.
+- Scoped tests pass for the new route, domain store and JS; UI words have help/translation
+  coverage.
+
+Likely files: `public/js/manager/charm_review.js`,
+`lib/JawnOS/Controller/manager_intelligence.pm`,
+`lib/JawnOS/Routes/manager_intelligence.pm`,
+`lib/JawnOS/Domain/Charm.pm`, `lib/JawnOS/Domain/Loader.pm`,
+`t/2168-ferwerda-charm-feedback.t`; plus the existing dialog/websocket patterns mapped before edit. The review reuses `public/js/manager/dialog.js` and the intelligence claims route rail; it does not edit agent-teams, claim or job engines.
+
+Verify: `perl scripts/tests_for.pl --paths public/js/manager/charm_review.js,lib/JawnOS/Domain/Charm.pm --run`
+after the files exist, then the returned scoped test command.
+
+## Slice 3 — Oracle charm facts: restraint, color and evidence
+
+Goal: add warn-only Oracle facts and rules for the two clearest “not charm” examples:
+verbose help around every control and grey/colorless generic UI.
+
+- [ ] Add optional probe facts for per-control accessible name, placeholder, title,
+      description/help text, duplicated label/help strings, and help-text density.
+- [ ] Add optional palette facts: computed background/text/border/accent colors, neutral
+      ratio, saturation/hue distribution, contrast pairs and focus-visible styling.
+- [ ] Add `copy_help_bloat` and `visual_flat_palette` Oracle findings. Missing facts from
+      an engine must be “no finding”, not a failure; jawn-web parity can follow.
+- [ ] Include evidence in findings: selector/element, rectangle, screenshot/PPM or report
+      reference, and a short remediation hint.
+- [ ] Extend clean/dirty Oracle fixtures and `qa/ui/NOTES.md`.
+
+Exit:
+
+- A dirty fixture with repeated long help/descriptions and a neutral palette yields the
+  new findings; the existing clean report still has zero findings.
+- Chromium and Qt probes emit the facts where their engines support them; jawn-web
+  missing optional keys does not break `t/2154` or `t/2156`.
+- `qa/lib/Oracle.pm` remains the single judge; probes emit data rather than copying
+  thresholds.
+
+Likely files: `qa/lib/Oracle.pm`, `qa/ui/probe.js`, `qa/ui/webkit_probe.py`,
+`qa/ui/NOTES.md`, `t/2154-jawn-oracle.t`, `t/2156-jawn-oracle-parity.t`.
+
+Verify: `perl scripts/tests_for.pl --paths qa/lib/Oracle.pm,qa/ui/probe.js,qa/ui/webkit_probe.py,t/2154-jawn-oracle.t,t/2156-jawn-oracle-parity.t --run`.
+
+## Slice 4 — House voice and irreverent error/docs corpus
+
+Goal: stop AI-assisted professionalism from sanding down the dry, sarcastic, human voice.
+Humor must be aimed at the machine, confusion or situation — never at identity, speech,
+ability, accent or knowledge — and every error still says what happened and what to do next.
+
+- [ ] Inventory high-value fallbacks: misunderstood prompt, no usable speech, no model
+      selected, remote machine offline/error, timeout, permission denied and playback
+      failure. Start from `public/js/manager/embedded/06_prompt_calibration.js` and
+      `lib/JawnOS/Manager/Part28.pm`; use the locator for Guide/Say/chat fallbacks.
+- [ ] Add a curated voice corpus and advisory evaluation with labels such as
+      `voice_flat`, `voice_corporate`, `voice_verbose`, `voice_cruel`, `voice_on_brand`.
+      Do not make sarcasm a brittle blocking regex.
+- [ ] If “You’re just mumbling” is canonical, pin it only for garbled/no usable speech
+      with a retry or text path; do not use it for accent, stutter or repeated
+      misunderstanding.
+- [ ] Update user-facing help/docs where the voice or behavior changes; keep core labels
+      translatable.
+
+Exit:
+
+- Key fallback moments either use house voice or carry an accepted reason.
+- The advisory voice eval distinguishes flat/corporate/verbose/cruel copy from on-brand
+  dry irreverence without requiring a joke in every message.
+- Tests pin canonical lines/helpers and docs/help topics are current.
+
+Likely files: voice call sites under `public/js/`, `lib/JawnOS/Manager/`,
+`lib/JawnOS/Domain/`; voice corpus/eval scripts and tests added by this slice. Expand the
+claim before editing existing Guide/JS files.
+
+Verify: `perl scripts/tests_for.pl --paths <changed voice files and tests> --run`.
+
+## Slice 5 — Baseline score, debt and burn-down
+
+Goal: record warn findings as a baseline so old debt does not block the tree while new
+regressions are visible, scored and eventually promotable.
+
+- [ ] Add a per-route/rule baseline store with count, evidence, first seen, accepted
+      reason, expiry and finding fingerprint.
+- [ ] Add a comparator/report script, initially advisory: new finding, accepted baseline,
+      fixed finding, charm debt and trend/score. Never auto-accept new findings; baseline
+      updates are explicit and reviewed.
+- [ ] Feed baseline/new status into the Slice 2 review dialog and job/claim feedback.
+- [ ] Add tests for add/update/expire/fingerprint behavior and JSON report shape.
+
+Exit:
+
+- The report distinguishes new violations from accepted baseline debt and fixed findings.
+- Baseline JSON is explicit, reviewable and has no blank/permanent reasons without expiry
+  or owner context.
+- The review dialog can show why an old finding was accepted and when it expires.
+
+Likely files: `scripts/charm_baseline.pl`, `qa/ui/charm_baseline.json`,
+`lib/JawnOS/Domain/Charm.pm`, `public/js/manager/charm_*.js`, `t/*charm*.t`,
+`qa/ui/NOTES.md`.
+
+Verify: `perl scripts/tests_for.pl --paths scripts/charm_baseline.pl,lib/JawnOS/Domain/Charm.pm --run`.
+
+## Slice 6 — Promotion, landing wiring and docs
+
+Goal: after calibration, promote stable charm rules from warn-only to blocking for new or
+changed violations, with old baseline findings accepted and burned down.
+
+- [ ] Add or extend the landing comparator used by `scripts/land_enqueue.pl`,
+      `scripts/land_coordinator.pl` and `scripts/agent_land.pl`; keep the fast source gate
+      separate from browser/UI oracle runs unless existing wiring says otherwise.
+- [ ] Refusals must name file/route, line/rule, evidence and the review/acceptance path.
+- [ ] Update `docs/AGENTS-concurrency.md`, `qa/ui/NOTES.md`, help topics and tests in the
+      same change. Coordinate with claim 00000018 / agent-teams job 00000031 before editing
+      shared landing, claim-message or concurrency docs.
+- [ ] Run the scoped gate and the landing/release tier required by the repo.
+
+Exit:
+
+- Promoted rules block only new/changed violations; accepted baseline entries remain
+  explicit and expiring.
+- Docs and tests describe the warn → baseline → block lifecycle and the visible feedback
+  loop.
+- `perl scripts/tests_for.pl --staged --run` and the relevant landing gate pass.
+
+Likely files: `scripts/taste_gate.pl` or a dedicated charm gate,
+`scripts/land_enqueue.pl`, `scripts/land_coordinator.pl`, `scripts/agent_land.pl`,
+`docs/AGENTS-concurrency.md`, `qa/ui/NOTES.md`, `t/2157-jawn-oracle-taste.t`.

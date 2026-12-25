@@ -423,6 +423,30 @@ sub action_92021 {
 	}, status => ($ans->{'ok'} ? 200 : 400));
 }
 
+# POST /manager/intelligence/claims/feedback
+#
+# The owner's assessment from a charm/Oracle review dialog. It is delivered as
+# an ordinary claim message to the owning agent, job task or team address; this
+# route does not own the board or write a second feedback store.
+sub action_92022 {
+	my $c = shift;
+	my %p = map { $_ => ($c->param($_) // '') }
+		qw(to job claim route rule assessment reason artifact);
+	my $res = eval { &subs::charm_feedback_deliver(%p) };
+	$res = { ok => 0, errors => ['feedback could not be delivered'] }
+		unless ref $res eq 'HASH';
+	if ($res->{'ok'}) {
+		eval { &Websocket::send('server', { agent_claims => 'changed' }) };
+		$c->render(json => { ok => 1, to => ($res->{'to'} // $p{'to'}) });
+		return;
+	}
+	$c->render(json => {
+		ok => 0,
+		errors => ($res->{'errors'} || []),
+		($res->{'error'} ? (error => $res->{'error'}) : ()),
+	}, status => 400);
+}
+
 # POST /manager/intelligence/claims_peer
 #
 # A machine with the claim checkout relays its current board to a machine whose

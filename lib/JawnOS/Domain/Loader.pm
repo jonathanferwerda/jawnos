@@ -360,6 +360,7 @@ $DOMAIN_MODULE{$_} = 'JawnOS::Domain::HealthInitiative' for qw(health_initiative
 $DOMAIN_MODULE{$_} = 'JawnOS::Domain::Coding' for qw(coding_claim_agent coding_claim_messages_note);
 $DOMAIN_MODULE{$_} = 'JawnOS::Domain::ClaimMessages' for qw(claim_message_priority claim_message_is_piggyback claim_message_matches_agent claim_message_age_text claim_message_messages_dir claim_message_delivered_dir claim_message_delivered_path claim_message_delivered_read claim_message_delivered_save claim_message_suffix claim_message_unread claim_message_take claim_message_common_dir claim_message_git);
  $DOMAIN_MODULE{$_} = 'JawnOS::Domain::AgentTeams' for qw(agent_team_board_dir agent_team_teams_dir agent_team_messages_dir agent_team_with_lock agent_team_read_json agent_team_write_json_atomic agent_team_next_numeric_id agent_team_correlation_id agent_team_valid_id agent_team_load agent_team_save agent_team_create agent_team_add_member agent_team_remove_member agent_team_set_leader agent_team_set_member_status agent_team_list agent_team_address_parse agent_team_recipients agent_team_message_types agent_team_message_validate agent_team_assignment_transition agent_team_send agent_team_receive);
+ $DOMAIN_MODULE{$_} = 'JawnOS::Domain::Charm' for qw(charm_feedback_assessments charm_feedback_validate charm_feedback_message_text charm_feedback_deliver);
 # The MCP server's survey budget: read turns and minutes per thread scope
 # before a write is required, required directly by scripts/agent_write_mcp.pl
 # like Domain/PrivacyFilter.pm.
