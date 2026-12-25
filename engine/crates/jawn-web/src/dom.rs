@@ -307,6 +307,7 @@ pub struct Dom {
     /// Stored `(scrollLeft, scrollTop)` per element, non-negative pixels.
     pub(crate) scroll_state: HashMap<NodeId, (i32, i32)>,
     pub(crate) pointer_captures: HashMap<u32, crate::events::PointerCapture>,
+    pub(crate) drag_anchor: Option<(NodeId, usize)>,
     pub(crate) active_element: Option<NodeId>,
     pub(crate) mutations: Vec<MutationRecord>,
     pub(crate) revision: u64,
@@ -341,6 +342,7 @@ impl Dom {
             scroll_state: HashMap::new(),
             pointer_captures: HashMap::new(),
             active_element: None,
+            drag_anchor: None,
             mutations: Vec::new(),
             revision: 0,
             invalidation: Invalidation::NONE,

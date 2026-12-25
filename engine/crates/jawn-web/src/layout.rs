@@ -26,7 +26,7 @@ use crate::style::{
     ComputedStyle, Display, Edges, FlexDirection, FlexWrap, FloatSide, GradientStop, GridAreas,
     GridLine, GridTrack, JustifyContent, LinearGradient,
     JustifyItems, Length, LinearLength, LineHeight, ListStyle, MAX_GRID_TRACKS, Overflow, Position,
-    TextDecoration, TextOverflow, TextTransform, VerticalAlign, Visibility, WhiteSpace, WordBreak,
+    TextDecoration, TextShadow, TextOverflow, TextTransform, VerticalAlign, Visibility, WhiteSpace, WordBreak,
 };
 
 /// Layout one document into a retained scene of `width` × `height` pixels.
@@ -998,6 +998,7 @@ impl<'a> Layout<'a> {
         align: TextAlign,
         direction: Direction,
         unicode_bidi: UnicodeBidi,
+        text_style: LineTextStyle,
         spans: &[InlineSpan],
         indent: i32,
         ellipsis: bool,
@@ -1017,6 +1018,7 @@ impl<'a> Layout<'a> {
             align,
             direction,
             unicode_bidi,
+            text_style,
             spans,
             ctx,
             indent,
@@ -1042,6 +1044,7 @@ impl<'a> Layout<'a> {
         let mut inline: Vec<InlineItem> = Vec::new();
         let mut spans: Vec<InlineSpan> = Vec::new();
         let mut prev_margin_bottom = 0i32;
+        let mut positioned_nodes: Vec<(i32, Vec<Node>)> = Vec::new();
         if let Some(owner) = element {
             let owner_ancestors = if ancestors.last().map_or(false, |a| std::ptr::eq(*a, owner)) {
                 &ancestors[..ancestors.len() - 1]
@@ -1118,6 +1121,7 @@ impl<'a> Layout<'a> {
                         } else {
                             y + cursor
                         };
+                        let mut z_nodes = Vec::new();
                         for mut node in atomic.nodes {
                             let bounds = node.bounds;
                             node.bounds = Rect::new(
@@ -1126,8 +1130,9 @@ impl<'a> Layout<'a> {
                                 bounds.width,
                                 bounds.height,
                             );
-                            out.push(node);
+                            z_nodes.push(node);
                         }
+                        positioned_nodes.push((style.z_index, z_nodes));
                         self.recorder.merge_shifted(atomic.boxes, ax, ay);
                         continue;
                     }
@@ -1141,6 +1146,7 @@ impl<'a> Layout<'a> {
                                 parent_style.text_align,
                                 parent_style.direction,
                                 parent_style.unicode_bidi,
+                                LineTextStyle::from_style(parent_style),
                                 &spans,
                                 parent_style.text_indent,
                                 ellipsis,
@@ -1185,6 +1191,7 @@ impl<'a> Layout<'a> {
                                 parent_style.text_align,
                                 parent_style.direction,
                                 parent_style.unicode_bidi,
+                                LineTextStyle::from_style(parent_style),
                                 &spans,
                                 parent_style.text_indent,
                                 ellipsis,
@@ -1322,11 +1329,16 @@ impl<'a> Layout<'a> {
                 parent_style.text_align,
                 parent_style.direction,
                 parent_style.unicode_bidi,
+                LineTextStyle::from_style(parent_style),
                 &spans,
                 parent_style.text_indent,
                 ellipsis,
                 out,
             );
+        }
+        positioned_nodes.sort_by_key(|(z, _)| *z);
+        for (_, nodes) in positioned_nodes {
+            out.extend(nodes);
         }
         cursor
     }
@@ -1589,6 +1601,21 @@ impl<'a> Layout<'a> {
                         ),
                         &gradient,
                     );
+                }
+            }
+            if let Ok(image) = crate::image_decode::decode_data_url(style.background_url.as_str()) {
+                let inner_w = (border_width - border.left - border.right).max(0);
+                let inner_h = (box_height - border.top - border.bottom).max(0);
+                if inner_w > 0 && inner_h > 0 {
+                    out.push(Node::image(
+                        Rect::new(
+                            box_x + border.left,
+                            box_y + border.top,
+                            inner_w,
+                            inner_h,
+                        ),
+                        image,
+                    ));
                 }
             }
             let colors = [
@@ -2115,6 +2142,7 @@ impl<'a> Layout<'a> {
                         sized.text_align,
                         sized.direction,
                         sized.unicode_bidi,
+                        LineTextStyle::from_style(&sized),
                         &[],
                         None,
                         0,
@@ -2235,6 +2263,7 @@ impl<'a> Layout<'a> {
                         item.style.text_align,
                         item.style.direction,
                         item.style.unicode_bidi,
+                        LineTextStyle::from_style(&item.style),
                         &[],
                         None,
                         0,
@@ -2455,21 +2484,24 @@ impl<'a> Layout<'a> {
             cross_sizes.push(cross);
         }
         let reverse_lines = container.flex_wrap == FlexWrap::WrapReverse;
+        let total = cross_sizes.iter().sum::<i32>()
+            + row_gap.saturating_mul((lines.len() as i32 - 1).max(0));
+        let free = container.height.unwrap_or(0).saturating_sub(total).max(0);
+        let (start_offset, extra_gap) =
+            justify_offsets(container.align_content, free, lines.len());
         let mut offsets = vec![0i32; lines.len()];
-        let mut cursor = y;
+        let mut cursor = y + start_offset;
         if reverse_lines {
             for line in (0..lines.len()).rev() {
                 offsets[line] = cursor;
-                cursor += cross_sizes[line] + row_gap;
+                cursor += cross_sizes[line] + row_gap + extra_gap;
             }
         } else {
             for line in 0..lines.len() {
                 offsets[line] = cursor;
-                cursor += cross_sizes[line] + row_gap;
+                cursor += cross_sizes[line] + row_gap + extra_gap;
             }
         }
-        let total = cross_sizes.iter().sum::<i32>()
-            + row_gap.saturating_mul((lines.len() as i32 - 1).max(0));
         for (line, indices) in lines.iter().enumerate() {
             let refs: Vec<&FlexItem> = indices.iter().map(|index| &items[*index]).collect();
             self.layout_flex_line(
@@ -2594,6 +2626,7 @@ impl<'a> Layout<'a> {
                         sized.text_align,
                         sized.direction,
                         sized.unicode_bidi,
+                        LineTextStyle::from_style(&sized),
                         &[],
                         None,
                         0,
@@ -2669,6 +2702,7 @@ impl<'a> Layout<'a> {
                             item.style.text_align,
                             item.style.direction,
                             item.style.unicode_bidi,
+                            LineTextStyle::from_style(&item.style),
                             &[],
                             None,
                             0,
@@ -2752,6 +2786,7 @@ impl<'a> Layout<'a> {
                         item_style.text_align,
                         item_style.direction,
                         item_style.unicode_bidi,
+                        LineTextStyle::from_style(&item_style),
                         &[],
                         None,
                         0,
@@ -2889,6 +2924,7 @@ impl<'a> Layout<'a> {
                         item.style.text_align,
                         item.style.direction,
                         item.style.unicode_bidi,
+                        LineTextStyle::from_style(&item.style),
                         &[],
                         None,
                         0,
@@ -3144,12 +3180,34 @@ fn reorder_bidi(pieces: Vec<Piece>, base: Direction, unicode_bidi: UnicodeBidi) 
         out.push(piece);
         sources.push(ch.piece);
     }
-    for piece in &mut out {
+    for (index, piece) in out.iter_mut().enumerate() {
         if piece.nodes.is_none() {
-            piece.width = text::engine().width(&piece.text, piece.scale);
+            let source = sources[index];
+            if piece.text != pieces[source].text {
+                piece.width = text::engine().width(&piece.text, piece.scale);
+            }
         }
     }
     out
+}
+
+#[derive(Clone, Copy, Default)]
+struct LineTextStyle {
+    text_shadow: Option<TextShadow>,
+    word_spacing: i32,
+    letter_spacing: i32,
+    bold: bool,
+}
+
+impl LineTextStyle {
+    fn from_style(style: &ComputedStyle) -> LineTextStyle {
+        LineTextStyle {
+            text_shadow: style.text_shadow,
+            word_spacing: style.word_spacing,
+            letter_spacing: style.letter_spacing,
+            bold: style.font_weight >= 600,
+        }
+    }
 }
 
 struct LineState {
@@ -3161,6 +3219,7 @@ struct LineState {
     pending_decoration: Option<TextDecoration>,
     pending_line_height: i32,
     pending_visible: Option<bool>,
+    text_style: LineTextStyle,
 }
 
 impl LineState {
@@ -3174,7 +3233,14 @@ impl LineState {
             pending_decoration: None,
             pending_line_height: 0,
             pending_visible: None,
+            text_style: LineTextStyle::default(),
         }
+    }
+
+    fn take_line(&mut self) -> LineState {
+        let mut fresh = LineState::new();
+        fresh.text_style = self.text_style;
+        std::mem::replace(self, fresh)
     }
 
     fn push_word(
@@ -3188,7 +3254,7 @@ impl LineState {
         visible: bool,
     ) {
         if self.pending_space && !self.pieces.is_empty() {
-            let space_width = text::engine().space_width(scale);
+            let space_width = (text::engine().space_width(scale) + self.text_style.word_spacing).max(1);
             self.pieces.push(Piece {
                 text: " ".into(),
                 color,
@@ -3210,6 +3276,33 @@ impl LineState {
         self.pending_decoration = None;
         self.pending_line_height = 0;
         self.pending_visible = None;
+        let char_count = word.chars().count();
+        if self.text_style.letter_spacing != 0 && char_count > 1 {
+            for (index, ch) in word.chars().enumerate() {
+                let text = ch.to_string();
+                let mut width = text::engine().width(&text, scale);
+                if index + 1 < char_count {
+                    width = (width + self.text_style.letter_spacing).max(1);
+                }
+                self.pieces.push(Piece {
+                    text,
+                    color,
+                    scale,
+                    width,
+                    span,
+                    decoration,
+                    vertical_align: VerticalAlign::Baseline,
+                    height: 0,
+                    line_height,
+                    nodes: None,
+                    visible,
+                    boxes: None,
+                });
+                self.width += width;
+            }
+            self.max_scale = self.max_scale.max(scale);
+            return;
+        }
         let width = text::engine().width(&word, scale);
         self.pieces.push(Piece {
             text: word,
@@ -3397,6 +3490,32 @@ impl LineState {
                 piece.width.max(1),
                 piece.scale * GLYPH_HEIGHT,
             );
+            if let Some(shadow) = self.text_style.text_shadow {
+                out.push(Node::text(
+                    Rect::new(
+                        text_x + shadow.dx,
+                        text_y + shadow.dy,
+                        piece.width.max(1),
+                        piece.scale * GLYPH_HEIGHT,
+                    ),
+                    &piece.text,
+                    shadow.color,
+                    piece.scale,
+                ));
+            }
+            if self.text_style.bold {
+                out.push(Node::text(
+                    Rect::new(
+                        text_x + piece.scale.max(1),
+                        text_y,
+                        piece.width.max(1),
+                        piece.scale * GLYPH_HEIGHT,
+                    ),
+                    &piece.text,
+                    piece.color,
+                    piece.scale,
+                ));
+            }
             out.push(Node::text(bounds, &piece.text, piece.color, piece.scale));
             let scale = piece.scale.max(1);
             let width = piece.width.max(1);
@@ -3779,6 +3898,7 @@ fn layout_inline(
     align: TextAlign,
     direction: Direction,
     unicode_bidi: UnicodeBidi,
+    text_style: LineTextStyle,
     spans: &[InlineSpan],
     floats: Option<&FloatContext>,
     indent: i32,
@@ -3786,8 +3906,8 @@ fn layout_inline(
     out: &mut Vec<Node>,
 ) -> i32 {
     layout_inline_flow(
-        items, x, y, width, align, direction, unicode_bidi, spans, floats, indent, false, recorder,
-        out,
+        items, x, y, width, align, direction, unicode_bidi, text_style, spans, floats, indent, false,
+        recorder, out,
     )
 }
 
@@ -3799,6 +3919,7 @@ fn layout_inline_flow(
     align: TextAlign,
     direction: Direction,
     unicode_bidi: UnicodeBidi,
+    text_style: LineTextStyle,
     spans: &[InlineSpan],
     floats: Option<&FloatContext>,
     indent: i32,
@@ -3808,6 +3929,7 @@ fn layout_inline_flow(
 ) -> i32 {
     let mut cursor = 0i32;
     let mut current = LineState::new();
+    current.text_style = text_style;
     let mut finished: Vec<LineState> = Vec::new();
     let mut emitted = 0usize;
     let mut line_x = x;
@@ -3831,6 +3953,7 @@ fn layout_inline_flow(
         align,
         direction,
         unicode_bidi,
+        text_style,
         floats,
         spans,
         recorder,
@@ -3839,7 +3962,7 @@ fn layout_inline_flow(
     for item in items {
         match item {
             InlineItem::Break => {
-                finished.push(std::mem::replace(&mut current, LineState::new()));
+                finished.push(current.take_line());
             }
             InlineItem::Text(
                 text,
@@ -3929,7 +4052,7 @@ fn layout_inline_flow(
                         }
                     }
                     if index + 1 < segments.len() {
-                        finished.push(std::mem::replace(&mut current, LineState::new()));
+                        finished.push(current.take_line());
                         drain_finished(
                             &mut finished,
                             &flow,
@@ -3998,6 +4121,7 @@ struct LineFlow<'a> {
     align: TextAlign,
     direction: Direction,
     unicode_bidi: UnicodeBidi,
+    text_style: LineTextStyle,
     floats: Option<&'a FloatContext>,
     spans: &'a [InlineSpan],
     recorder: &'a BoxRecorder,
@@ -4087,7 +4211,7 @@ fn emit_preserved(
 ) {
     let chunk_width = text::engine().width(&text, scale);
     if !current.pieces.is_empty() && current.width + chunk_width > width {
-        lines.push(std::mem::replace(current, LineState::new()));
+        lines.push(current.take_line());
     }
     current.pending_space = false;
     current.pending_span = None;
@@ -4124,7 +4248,7 @@ fn emit_atomic(
         0
     };
     if !current.pieces.is_empty() && current.width + space_width + atomic.width > width {
-        lines.push(std::mem::replace(current, LineState::new()));
+        lines.push(current.take_line());
     }
     if current.pending_space && !current.pieces.is_empty() {
         let space_width = text::engine().space_width(1);
@@ -4204,7 +4328,7 @@ fn emit_word(
         }
         WordBreak::BreakWord if word_width > width => {
             if !current.pieces.is_empty() {
-                lines.push(std::mem::replace(current, LineState::new()));
+                lines.push(current.take_line());
             }
             emit_broken_word(
                 word,
@@ -4223,12 +4347,12 @@ fn emit_word(
         _ => {}
     }
     if !current.pieces.is_empty() && current.width + space_width + word_width > width {
-        lines.push(std::mem::replace(current, LineState::new()));
+        lines.push(current.take_line());
     }
     if current.pieces.is_empty() && word_width > width {
         if let Some((head, tail)) = engine.split_to_fit(word, scale, width) {
             current.push_word(head, color, scale, span, decoration, line_height, visible);
-            lines.push(std::mem::replace(current, LineState::new()));
+            lines.push(current.take_line());
             emit_word(
                 &tail,
                 color,
@@ -4283,7 +4407,7 @@ fn emit_broken_word(
         if !current.pieces.is_empty() {
             let first: String = rest.chars().take(1).collect();
             if engine.width(&first, scale) > available {
-                lines.push(std::mem::replace(current, LineState::new()));
+                lines.push(current.take_line());
                 continue;
             }
         }
@@ -4305,7 +4429,7 @@ fn emit_broken_word(
         rest = rest.chars().skip(consumed).collect();
         current.push_word(head, color, scale, span, decoration, line_height, visible);
         if !rest.is_empty() {
-            lines.push(std::mem::replace(current, LineState::new()));
+            lines.push(current.take_line());
         }
     }
 }
@@ -6326,5 +6450,89 @@ mod tests {
             &sheet,
         );
         assert_eq!(style.color, Color::rgba(0, 0, 255, 255));
+    }
+
+    #[test]
+    fn background_image_data_url_paints_the_box() {
+        let mut bmp = Vec::new();
+        bmp.extend_from_slice(b"BM");
+        bmp.extend_from_slice(&58u32.to_le_bytes());
+        bmp.extend_from_slice(&[0, 0, 0, 0]);
+        bmp.extend_from_slice(&54u32.to_le_bytes());
+        bmp.extend_from_slice(&40u32.to_le_bytes());
+        bmp.extend_from_slice(&1i32.to_le_bytes());
+        bmp.extend_from_slice(&1i32.to_le_bytes());
+        bmp.extend_from_slice(&1u16.to_le_bytes());
+        bmp.extend_from_slice(&24u16.to_le_bytes());
+        bmp.extend_from_slice(&0u32.to_le_bytes());
+        bmp.extend_from_slice(&4u32.to_le_bytes());
+        bmp.extend_from_slice(&[0u8; 16]);
+        bmp.extend_from_slice(&[0, 0, 255, 0]);
+        let url = format!("data:image/bmp;base64,{}", crate::pins::base64_encode(&bmp));
+        let document = parse("<div class=\"b\"></div>");
+        let sheet = StyleSheet::parse(&format!(
+            ".b {{ width: 4px; height: 4px; background-image: url(\"{url}\"); }}"
+        ));
+        let frame = render_frame(&document, &sheet, 8, 8);
+        assert_eq!(frame.pixel(2, 2), Color::rgba(255, 0, 0, 255));
+    }
+
+    #[test]
+    fn letter_and_word_spacing_change_text_positions() {
+        let document = parse("<p class=\"ls\">AB</p>");
+        let sheet = StyleSheet::parse(".ls { margin: 0; letter-spacing: 2px; }");
+        let texts = scene_text_nodes(&render_scene(&document, &sheet, 60, 20));
+        assert_eq!(texts.len(), 2);
+        assert_eq!(
+            texts[1].0.x - texts[0].0.x,
+            jawn_ui::text_size("A", 1).0 + 2
+        );
+        let spaced = parse("<p class=\"ws\">A B</p>");
+        let plain = parse("<p>A B</p>");
+        let sheet = StyleSheet::parse(".ws { margin: 0; word-spacing: 4px; }");
+        let a = scene_text_nodes(&render_scene(&plain, &StyleSheet::default(), 60, 20));
+        let b = scene_text_nodes(&render_scene(&spaced, &sheet, 60, 20));
+        assert!(b[1].0.x > a[1].0.x);
+    }
+
+    #[test]
+    fn text_shadow_and_bold_paint_extra_glyph_nodes() {
+        let document = parse("<p class=\"s\">A</p>");
+        let sheet = StyleSheet::parse(
+            ".s { margin: 0; color: #000000; text-shadow: 2px 1px #ff0000; font-weight: bold; }",
+        );
+        let texts = scene_text_nodes(&render_scene(&document, &sheet, 40, 20));
+        assert_eq!(texts.len(), 3);
+        assert!(texts
+            .iter()
+            .any(|(_, _, color, _)| *color == Color::rgba(255, 0, 0, 255)));
+    }
+
+    #[test]
+    fn z_index_orders_absolute_children() {
+        let document = parse(
+            "<div class=\"a\"></div><div class=\"b\"></div>",
+        );
+        let sheet = StyleSheet::parse(
+            ".a { position: absolute; top: 0; left: 0; width: 10px; height: 10px; background: #00ff00; z-index: 2; } \
+             .b { position: absolute; top: 0; left: 0; width: 10px; height: 10px; background: #ff0000; z-index: 1; }",
+        );
+        let frame = render_frame(&document, &sheet, 12, 12);
+        assert_eq!(frame.pixel(2, 2), Color::rgba(0, 255, 0, 255));
+    }
+
+    #[test]
+    fn flex_align_content_distributes_wrapped_lines() {
+        let document = parse(
+            "<div class=\"f\"><div class=\"i\"></div><div class=\"i\"></div><div class=\"i\"></div><div class=\"i\"></div></div>",
+        );
+        let sheet = StyleSheet::parse(
+            ".f { display: flex; flex-wrap: wrap; width: 20px; height: 30px; align-content: space-between; } \
+             .i { width: 10px; height: 4px; background: #ff0000; }",
+        );
+        let frame = render_frame(&document, &sheet, 24, 36);
+        assert_eq!(frame.pixel(0, 1), Color::rgba(255, 0, 0, 255));
+        assert_eq!(frame.pixel(0, 10), Color::WHITE);
+        assert_eq!(frame.pixel(0, 27), Color::rgba(255, 0, 0, 255));
     }
 }

@@ -2568,3 +2568,32 @@ and `src/layout_api.rs` reports `clip`. Tests: the crate's `parses_overflow`,
   `supports_rules_apply_only_supported_conditions` and
   `t/2105-jawn-web-engine.t`.
 
+
+### A3 five more slices landed 2026-12-24
+
+- **A3 background-image data URLs landed 2026-12-24:** `src/style.rs` parses
+  `background-image: url(...)` into a `ContentString` (256-byte cap) and
+  `src/layout.rs` decodes a `data:` URL through `image_decode::decode_data_url`
+  and paints it into the border box with `Node::image`. Tests:
+  `background_image_data_url_paints_the_box` and `t/2105-jawn-web-engine.t`.
+- **A3 text spacing, shadow and bold landed 2026-12-24:** `src/layout.rs` adds
+  `LineTextStyle` (inherited from `ComputedStyle`) threaded into `LineState`:
+  `word-spacing` widens space pieces, non-zero `letter-spacing` splits words into
+  per-glyph pieces, `font-weight >= 600` paints a synthetic bold duplicate and
+  `text-shadow` paints a shadow glyph behind the text. Tests:
+  `letter_and_word_spacing_change_text_positions`,
+  `text_shadow_and_bold_paint_extra_glyph_nodes` and
+  `t/2105-jawn-web-engine.t`. Remaining: real font loading/shaping metrics.
+- **A3 z-index stacking landed 2026-12-24:** absolute/fixed children are
+  collected in `layout_children` and appended after in-flow content sorted by
+  `z-index`. Tests: `z_index_orders_absolute_children` and
+  `t/2105-jawn-web-engine.t`.
+- **A3 flex align-content landed 2026-12-24:** wrapped flex lines distribute
+  free container height with `align-content` (`justify_offsets`) in
+  `layout_flex_row`. Tests: `flex_align_content_distributes_wrapped_lines` and
+  `t/2105-jawn-web-engine.t`.
+- **A3 input drag selection and blur landed 2026-12-24:** `Dom` keeps
+  `drag_anchor`; `handle_input` sets the caret on press, extends the selection on
+  `PointerMove`, clears the drag on release and blurs on `Focus { focused:
+  false }`. Tests: `host_input_clicks_focuses_types_and_composes` and
+  `t/2105-jawn-web-engine.t`.

@@ -2254,6 +2254,26 @@ impl Dom {
         best.map(|(_, node)| node)
     }
 
+    fn box_for_node<'a>(&self, boxes: &'a [ElementBox], node: NodeId) -> Option<&'a ElementBox> {
+        boxes
+            .iter()
+            .rev()
+            .find(|b| self.element_at_path(&b.path) == Some(node))
+    }
+
+    fn caret_index_for_x(&self, node: NodeId, box_rect: &ElementBox, x: i32) -> usize {
+        let len = self
+            .value(node)
+            .unwrap_or_else(|| self.text_content(node))
+            .chars()
+            .count();
+        if box_rect.width <= 0 {
+            return len;
+        }
+        let rel = (x - box_rect.x).clamp(0, box_rect.width);
+        ((rel as i64 * len as i64) / box_rect.width as i64) as usize
+    }
+
     /// Route one host window input event into the page DOM: pointer presses
     /// focus and click the hit element; keys dispatch to the active element;
     /// text and IME preedit/commit edit the focused control.
@@ -2284,8 +2304,38 @@ impl Dom {
                     PointerButton::Other(n) => (*n).min(i16::MAX as u32) as i16,
                 };
                 self.click_at(hit, *x, *y, code);
+                if code == 0 && self.is_text_editable(hit) {
+                    if let Some(rect) = self.box_for_node(boxes, hit) {
+                        let index = self.caret_index_for_x(hit, rect, *x);
+                        self.set_selection(hit, index, index);
+                        self.drag_anchor = Some((hit, index));
+                    }
+                }
                 true
             }
+            InputEvent::PointerButton {
+                pressed: false, ..
+            } => {
+                let had_drag = self.drag_anchor.take().is_some();
+                had_drag
+            }
+            InputEvent::PointerMove { x, .. } => {
+                let Some((node, anchor)) = self.drag_anchor else {
+                    return false;
+                };
+                let Some(rect) = self.box_for_node(boxes, node) else {
+                    return false;
+                };
+                let index = self.caret_index_for_x(node, rect, *x);
+                let (start, end) = if index < anchor {
+                    (index, anchor)
+                } else {
+                    (anchor, index)
+                };
+                self.set_selection(node, start, end);
+                true
+            }
+            InputEvent::Focus { focused: false } => self.blur(),
             InputEvent::Key {
                 key,
                 pressed: true,
@@ -4581,5 +4631,31 @@ mod host_input_tests {
         assert!(dom.handle_input(&boxes, &InputEvent::Text { text: "日本".into() }));
         assert!(dom.composition_text(input).is_none());
         assert!(dom.value(input).unwrap().contains("日本"));
+        dom.set_value(input, "hello");
+        let right = input_box.x + input_box.width - 1;
+        let left = input_box.x + 1;
+        assert!(dom.handle_input(
+            &boxes,
+            &InputEvent::PointerButton {
+                x: right,
+                y: py,
+                button: PointerButton::Left,
+                pressed: true,
+            }
+        ));
+        assert!(dom.handle_input(&boxes, &InputEvent::PointerMove { x: left, y: py }));
+        let selection = dom.selection(input).expect("selection");
+        assert!(selection.start < selection.end, "drag selects text");
+        assert!(dom.handle_input(
+            &boxes,
+            &InputEvent::PointerButton {
+                x: left,
+                y: py,
+                button: PointerButton::Left,
+                pressed: false,
+            }
+        ));
+        assert!(dom.handle_input(&boxes, &InputEvent::Focus { focused: false }));
+        assert_eq!(dom.active_element(), None);
     }
 }

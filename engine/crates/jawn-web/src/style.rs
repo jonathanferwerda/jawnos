@@ -601,7 +601,7 @@ pub struct LinearGradient {
     pub count: u8,
 }
 
-const MAX_CONTENT: usize = 96;
+const MAX_CONTENT: usize = 256;
 
 /// The literal text from a `content: "..."` declaration, fixed-size so
 /// `ComputedStyle` stays `Copy`.
@@ -761,6 +761,8 @@ pub struct ComputedStyle {
     pub box_shadow: Option<BoxShadow>,
     /// `background-image: linear-gradient(...)` painted over the background.
     pub background_image: Option<LinearGradient>,
+    /// `background-image: url(...)` source (data URLs are decoded at layout).
+    pub background_url: ContentString,
     /// Text scale for `jawn-ui`'s 7px bitmap font (font-size / 7, at least 1).
     pub font_scale: i32,
     /// The root element's font scale, for `rem` lengths.
@@ -927,6 +929,7 @@ impl ComputedStyle {
             background: None,
             box_shadow: None,
             background_image: None,
+            background_url: ContentString::EMPTY,
             font_scale: 1,
             root_font_scale: 1,
             direction: Direction::Ltr,
@@ -1017,6 +1020,7 @@ impl ComputedStyle {
             background: None,
             box_shadow: None,
             background_image: None,
+            background_url: ContentString::EMPTY,
             font_scale: inherited.font_scale,
             root_font_scale: inherited.root_font_scale,
             direction: inherited.direction,
@@ -1710,6 +1714,8 @@ fn apply_property(style: &mut ComputedStyle, property: &str, value: &str, parent
         "background-image" => {
             if let Some(gradient) = parse_linear_gradient(value) {
                 style.background_image = Some(gradient);
+            } else if let Some(url) = parse_css_url(value) {
+                style.background_url = url;
             }
         }
         "box-shadow" => {
@@ -2350,6 +2356,23 @@ fn parse_linear_gradient(value: &str) -> Option<LinearGradient> {
         stops,
         count: count as u8,
     })
+}
+
+fn parse_css_url(value: &str) -> Option<ContentString> {
+    let value = value.trim();
+    let lower = value.to_ascii_lowercase();
+    if !lower.starts_with("url(") || !value.ends_with(')') {
+        return None;
+    }
+    let inner = value["url(".len()..value.len() - 1].trim();
+    let inner = inner.trim_matches(|ch| ch == '"' || ch == '\'');
+    let mut out = ContentString::EMPTY;
+    out.set(inner);
+    if out.as_str().is_empty() {
+        None
+    } else {
+        Some(out)
+    }
 }
 
 fn parse_content(value: &str) -> ContentString {
