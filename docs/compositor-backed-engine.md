@@ -5845,5 +5845,22 @@ console; errors carry line/column; tests, measurements and docs are green.
   A7 matrix row against a reference oracle (`a7_compat_matrix_rows_report_pass_or_shim`);
   `scripts/jawn_web_harness.pl` carries the six `a7_*` rows and `a7_matrix`
   run; rows report PASS or SHIM-NEEDED (`get_user_media`), never FAIL.
+- **JawnOS compositor host frames landed 2026-12-25 (job 00000304):**
+  `engine/crates/jawn-ui/src/wayland.rs` presents every frame with full-buffer
+  damage (each present allocates a fresh wl_shm buffer, so partial damage left
+  the rest blank), keeps the released `wl_buffer`/pool mapped until the next
+  present replaces them (destroying on release left the window blank on the
+  JawnOS compositor), and the `jawn-web` host consumes the pending configure
+  `take_resize` after `WaylandWindow::open` so the first frame is not replaced
+  immediately by a duplicate present.
+  `engine/crates/jawn-web/src/bin/jawn_web.rs` consumes the DOM invalidation
+  after each rendered frame (and refreshes styles when style invalidation is
+  queued), ending the idle re-render loop that pinned a CPU core. Verified on
+  the table's JawnOS compositor session (`wayland-0`, 956x516 window): the
+  minimal red page and `jawn-ui-host` now appear in the compositor screenshot
+  and `snapshot`; before the fix the window showed only the compositor
+  background. Tests:
+  `releasing_a_buffer_clears_the_in_flight_flag_and_keeps_it_mapped`,
+  `host_frame_and_take_invalidation_clears_the_dirty_flag`.
 
 

@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-25
 
+- v0.1.7396 - engine: jawn-ui/jawn-web host frames on the JawnOS compositor (job 00000304)
 - v0.1.7395 - IDE Claims: link Prompt to Agent conversations to their slice on send
 - v0.1.7394 - Power log S1-S5: sampling, rollup, presence, history and System card
 - v0.1.7393 - Agent teams idle wake: only queue locally when the coding host resolves here

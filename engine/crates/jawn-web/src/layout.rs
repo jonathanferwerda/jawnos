@@ -1612,10 +1612,6 @@ impl<'a> Layout<'a> {
             )
         };
         let natural_content_height = content_height;
-        let clips_y = matches!(
-            style.overflow_y,
-            Overflow::Clip | Overflow::Hidden | Overflow::Scroll | Overflow::Auto
-        );
         // An explicit `height` fixes the content box; taller children overflow
         // unless overflow clips them. `min-height` below still raises it.
         let mut content_height = declared_height.unwrap_or(content_height);

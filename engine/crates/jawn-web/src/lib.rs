@@ -2253,6 +2253,33 @@ mod tests {
     }
 
     #[test]
+    fn host_frame_and_take_invalidation_clears_the_dirty_flag() {
+        let mut page = Page::parse(
+            "<style>body { background: #ff0000; }</style><body><div id=\"a\"></div></body>",
+        );
+        assert!(!page.is_dirty(), "a parsed page starts clean");
+        let a = page.dom.get_element_by_id("a").unwrap();
+        page.dom
+            .set_attribute(a, "style", "background: #00ff00")
+            .unwrap();
+        assert!(page.is_dirty(), "a DOM write dirties the page");
+        // The host renders at the window size and consumes the flags after the
+        // frame; without that consume the loop re-rendered on every iteration.
+        let _ = page.frame(640, 480);
+        let invalidation = page.take_invalidation();
+        assert!(
+            invalidation.style || invalidation.layout,
+            "the frame's style/layout pass queued work"
+        );
+        assert!(
+            !page.is_dirty(),
+            "take_invalidation clears the host's dirty check"
+        );
+        let _ = page.frame(640, 480);
+        assert!(!page.is_dirty(), "a same-size frame stays clean");
+    }
+
+    #[test]
     fn scene_cache_rebuilds_only_on_a_mutation() {
         let mut page = Page::parse(
             "<style>#box { background: #ff0000; height: 10px; }</style><div id=\"box\"></div>",

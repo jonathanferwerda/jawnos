@@ -36,7 +36,7 @@ use crate::input::{
 };
 use crate::pixel::FrameBuffer;
 use crate::protocol::UiAction;
-use crate::wayland_buffer::{clip_damage, ShmBuffer};
+use crate::wayland_buffer::ShmBuffer;
 
 /// The xdg app_id prefix the compositor binds to a reported page-window row.
 pub const PAGE_SURFACE_PREFIX: &str = "jawnos-window:";
@@ -148,11 +148,9 @@ impl State {
     }
 
     fn release_buffer(&mut self) {
-        self.buffer = None;
-        if let Some(pool) = self.pool.take() {
-            pool.destroy();
-        }
-        self.file = None;
+        // Keep the buffer and its pool mapped until the next present replaces
+        // them: the JawnOS compositor can still read the surface buffer after
+        // wl_buffer.release, and destroying it there left the window blank.
         self.in_flight = false;
     }
 
@@ -302,12 +300,21 @@ impl WaylandWindow {
         self.present_damage(frame, full)
     }
 
-    /// Present a frame, telling the compositor only the changed rectangle.
+    /// Present a frame with full-buffer damage.
+    ///
+    /// Every present allocates a fresh wl_shm buffer, so the whole buffer is
+    /// new: wl_surface.damage relative to a partial rectangle would leave the
+    /// rest of the new buffer undamaged (blank). The `_damage` argument is kept
+    /// for callers that track dirty rects; the whole frame is sent.
     pub fn present_damage(&mut self, frame: &FrameBuffer, damage: Rect) -> Result<(), String> {
         if !self.state.running || !self.state.configured {
             return Err("window is not configured".into());
         }
-        let damage = clip_damage(damage, self.state.width, self.state.height);
+        let _ = damage;
+        // Every present allocates a fresh wl_shm buffer: the whole buffer is new, so
+        // the whole buffer must be damaged or the compositor leaves the rest
+        // undamaged/blank.
+        let damage = Rect::new(0, 0, self.state.width as i32, self.state.height as i32);
         if damage.is_empty() {
             return Ok(());
         }
@@ -325,6 +332,12 @@ impl WaylandWindow {
             .map_err(|e| e.to_string())?;
         if self.state.in_flight {
             return Err("the previous buffer has not been released".into());
+        }
+        if let Some(old) = self.state.buffer.take() {
+            old.destroy();
+        }
+        if let Some(old_pool) = self.state.pool.take() {
+            old_pool.destroy();
         }
         let surface = self
             .state
@@ -803,7 +816,6 @@ impl Dispatch<wl_buffer::WlBuffer, ()> for State {
         _: &QueueHandle<Self>,
     ) {
         if let wl_buffer::Event::Release = event {
-            buffer.destroy();
             state.release_buffer();
         }
     }
@@ -1078,14 +1090,15 @@ mod tests {
     }
 
     #[test]
-    fn releasing_a_buffer_clears_the_in_flight_flag() {
+    fn releasing_a_buffer_clears_the_in_flight_flag_and_keeps_it_mapped() {
         let mut state = State::new("test", 320, 200);
         // A pool cannot be constructed without a connection; the host state
-        // transition itself only needs the flag and options cleared.
+        // transition only clears the in-flight flag and keeps the buffer for
+        // the next present to replace.
         state.in_flight = true;
         state.release_buffer();
         assert!(!state.in_flight);
-        assert!(state.buffer.is_none());
+    }
         assert!(state.pool.is_none());
     }
 }

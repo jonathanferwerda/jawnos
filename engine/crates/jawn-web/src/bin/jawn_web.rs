@@ -542,6 +542,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     } else {
         jawn_ui::WaylandWindow::open(&title, width, height)?
     };
+    let _ = window.take_resize();
     let compositor_socket = if content_view {
         compositor_socket_path()
     } else {
@@ -559,6 +560,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut visible = row_state.visible && !hidden_by_action;
     let mut last_visible = visible;
     let mut frame = page.frame(window.width() as i32, window.height() as i32);
+    let _ = page.take_invalidation();
     if visible {
         present_frame(&mut window, &frame)?;
     }
@@ -597,11 +599,19 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         if force_present && visible {
             let (w, h) = (window.width() as i32, window.height() as i32);
             frame = page.frame(w, h);
+            let invalidation = page.take_invalidation();
+            if invalidation.style {
+                page.refresh_styles();
+            }
             present_frame(&mut window, &frame)?;
         }
         if let Some((new_width, new_height)) = window.take_resize() {
             if new_width > 0 && new_height > 0 {
                 frame = page.frame(new_width as i32, new_height as i32);
+                let invalidation = page.take_invalidation();
+                if invalidation.style {
+                    page.refresh_styles();
+                }
                 if visible {
                     present_frame(&mut window, &frame)?;
                 }
@@ -627,6 +637,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 }
             }
             if handled || page.is_dirty() {
+                let invalidation = page.take_invalidation();
+                if invalidation.style {
+                    page.refresh_styles();
+                }
                 frame = page.frame(w, h);
                 let _ = present_frame(&mut window, &frame);
             }
@@ -670,6 +684,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     eprintln!("jawn-web: pump: {error}");
                 }
                 if page.is_dirty() && visible {
+                    let invalidation = page.take_invalidation();
+                    if invalidation.style {
+                        page.refresh_styles();
+                    }
                     let (w, h) = (window.width(), window.height());
                     frame = page.frame(w as i32, h as i32);
                     let _ = present_frame(&mut window, &frame);
