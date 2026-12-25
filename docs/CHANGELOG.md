@@ -5,6 +5,8 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-25
 
+- v0.1.7372 - docs: note a legacy claim shows no lease on the board
+- claim board: a legacy claim without a pulse shows no lease, not left=0
 - v0.1.7371 - budget_live_push: accept the no-app call; notifications: read bridge when-date as epoch; retention: 30-day window in db maintenance
 - v0.1.7370 - agents: roadmap row and concurrency doc match landed agent-teams slices
 - v0.1.7369 - agents: agent teams slice 3 runtime integration - start ready-slice threads as team workers (job 00000034)

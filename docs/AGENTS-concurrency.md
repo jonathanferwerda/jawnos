@@ -151,7 +151,9 @@ worktree and paths the way `jawnos_write` names them:
   `land_enqueue.pl` moves the worktree's claim to it, the coordinator pulses queued/running tickets, and
   `land_status.pl --wait` pulses while it watches. Stale claims never block a claim or a `check`, are
   listed apart (`stale_reason` says no pulse for N over lease M, `pulse_stale: 1`), and `prune`
-  removes them (a 20 s throttle is `JAWNOS_CLAIM_PULSE_SECONDS`). The live claim-board relay frame also
+  removes them (a 20 s throttle is `JAWNOS_CLAIM_PULSE_SECONDS`). A claim written before the lease
+  existed (no `pulse`, no `lease_ttl`) keeps the TTL-only rule and shows no phase or lease on the
+  board (not a working lease or 0 left). The live claim-board relay frame also
   carries `claim_leases` (id, agent, task, phase, pulse_age, lease_ttl, lease_remaining) so a team or
   websocket listener can see a claim whose pulse stopped without a second board fetch.
 - **Landing releases or removes it.** The land coordinator releases a landed ticket's claim through
