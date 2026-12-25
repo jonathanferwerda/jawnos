@@ -235,6 +235,106 @@ pub const FETCH_SHIM_JS: &str = r#"
     };
   }
   globalThis.Headers = Headers;
+  function utf8Bytes(text) {
+    var out = [];
+    for (var i = 0; i < text.length; i++) {
+      var code = text.charCodeAt(i);
+      if (code < 128) {
+        out.push(code);
+      } else if (code < 2048) {
+        out.push(192 | (code >> 6), 128 | (code & 63));
+      } else {
+        out.push(224 | (code >> 12), 128 | ((code >> 6) & 63), 128 | (code & 63));
+      }
+    }
+    return out;
+  }
+  function Request(input, options) {
+    options = options || {};
+    var base = (input !== null && typeof input === "object" && input.url !== undefined) ? input : null;
+    this.url = base ? String(base.url) : String(input);
+    this.method = String(options.method !== undefined ? options.method
+      : (base && base.method) || "GET").toUpperCase();
+    this.headers = new Headers(options.headers !== undefined
+      ? options.headers : (base && base.headers));
+    this.body = options.body !== undefined ? options.body
+      : (base && base.body !== undefined ? base.body : null);
+    this.credentials = String(options.credentials !== undefined ? options.credentials
+      : (base && base.credentials) || "same-origin");
+    this.mode = String(options.mode !== undefined ? options.mode
+      : (base && base.mode) || "cors");
+    this.redirect = String(options.redirect !== undefined ? options.redirect
+      : (base && base.redirect) || "follow");
+    this.cache = String(options.cache !== undefined ? options.cache
+      : (base && base.cache) || "default");
+    this.referrer = options.referrer !== undefined ? options.referrer
+      : (base ? base.referrer : undefined);
+    this.referrerPolicy = options.referrerPolicy !== undefined ? options.referrerPolicy
+      : (base ? base.referrerPolicy : undefined);
+    this.signal = options.signal !== undefined ? options.signal
+      : (base ? base.signal : null);
+  }
+  Request.prototype.clone = function () { return new Request(this); };
+  function Response(body, init) {
+    init = init || {};
+    this.status = init.status === undefined ? 200 : Number(init.status);
+    this.statusText = init.statusText === undefined ? "" : String(init.statusText);
+    this.ok = this.status >= 200 && this.status < 300;
+    this.headers = new Headers(init.headers);
+    this.url = init.url === undefined ? "" : String(init.url);
+    this.type = "default";
+    this.redirected = false;
+    this._body = body === undefined || body === null ? "" : String(body);
+    this._used = false;
+  }
+  Object.defineProperty(Response.prototype, "bodyUsed", {
+    get: function () { return this._used; }
+  });
+  Response.prototype.text = function () {
+    this._used = true;
+    return Promise.resolve(this._body);
+  };
+  Response.prototype.json = function () {
+    this._used = true;
+    return Promise.resolve(JSON.parse(this._body));
+  };
+  Response.prototype.arrayBuffer = function () {
+    this._used = true;
+    var raw = utf8Bytes(this._body);
+    if (typeof Uint8Array !== "undefined") {
+      var view = new Uint8Array(raw.length);
+      for (var i = 0; i < raw.length; i++) { view[i] = raw[i]; }
+      return Promise.resolve(view.buffer);
+    }
+    return Promise.resolve(raw);
+  };
+  Response.prototype.blob = function () {
+    this._used = true;
+    var raw = utf8Bytes(this._body);
+    var type = String(this.headers.get("content-type") || "");
+    if (typeof Blob !== "undefined") {
+      return Promise.resolve(new Blob([ raw ], { type: type }));
+    }
+    return Promise.resolve({
+      size: raw.length,
+      type: type,
+      arrayBuffer: function () {
+        var view = new Uint8Array(raw.length);
+        for (var i = 0; i < raw.length; i++) { view[i] = raw[i]; }
+        return Promise.resolve(view.buffer);
+      }
+    });
+  };
+  Response.prototype.clone = function () {
+    return new Response(this._body, {
+      status: this.status,
+      statusText: this.statusText,
+      headers: this.headers,
+      url: this.url
+    });
+  };
+  globalThis.Request = Request;
+  globalThis.Response = Response;
   function AbortSignal(controller) {
     this.aborted = false;
     this.reason = undefined;
@@ -287,6 +387,11 @@ pub const FETCH_SHIM_JS: &str = r#"
     if (redirect !== "follow" && redirect !== "error" && redirect !== "manual") {
       throw new Error("invalid fetch redirect: " + redirect);
     }
+    var cache = options.cache === undefined ? "default" : String(options.cache);
+    if (cache !== "default" && cache !== "no-store" && cache !== "reload"
+        && cache !== "no-cache" && cache !== "force-cache" && cache !== "only-if-cached") {
+      throw new Error("invalid fetch cache: " + cache);
+    }
     if (options.signal !== undefined && options.signal !== null) {
       if (typeof options.signal !== "object" || typeof options.signal.aborted !== "boolean") {
         throw new Error("fetch signal must be an AbortSignal");
@@ -301,27 +406,47 @@ pub const FETCH_SHIM_JS: &str = r#"
     var referrerPolicy = (options.referrerPolicy === undefined || options.referrerPolicy === null)
       ? null
       : String(options.referrerPolicy);
-    return [ credentials, mode, redirect, referrer, referrerPolicy ];
+    return [ credentials, mode, redirect, referrer, referrerPolicy, cache ];
   }
   globalThis.fetch = function (input, options) {
     options = options || {};
-    var target = (input !== null && typeof input === "object" && input.url !== undefined)
-      ? String(input.url)
-      : String(input);
-    var method = String(options.method || "GET").toUpperCase();
-    var body = (options.body === undefined || options.body === null)
-      ? ""
-      : String(options.body);
+    var base = (input !== null && typeof input === "object" && input.url !== undefined) ? input : null;
+    var target = base ? String(base.url) : String(input);
+    var methodSource = options.method !== undefined ? options.method
+      : (base && base.method) || "GET";
+    var method = String(methodSource).toUpperCase();
+    var bodySource = options.body !== undefined ? options.body
+      : (base && base.body !== undefined ? base.body : null);
+    var body = (bodySource === undefined || bodySource === null) ? "" : String(bodySource);
+    var headersSource = options.headers !== undefined ? options.headers
+      : (base && base.headers);
+    var settings = {};
+    if (base) {
+      settings.credentials = base.credentials;
+      settings.mode = base.mode;
+      settings.redirect = base.redirect;
+      settings.cache = base.cache;
+      settings.referrer = base.referrer;
+      settings.referrerPolicy = base.referrerPolicy;
+      settings.signal = base.signal;
+    }
+    if (options.credentials !== undefined) { settings.credentials = options.credentials; }
+    if (options.mode !== undefined) { settings.mode = options.mode; }
+    if (options.redirect !== undefined) { settings.redirect = options.redirect; }
+    if (options.cache !== undefined) { settings.cache = options.cache; }
+    if (options.referrer !== undefined) { settings.referrer = options.referrer; }
+    if (options.referrerPolicy !== undefined) { settings.referrerPolicy = options.referrerPolicy; }
+    if (options.signal !== undefined) { settings.signal = options.signal; }
     try {
-      var selected = fetchOptions(options);
+      var selected = fetchOptions(settings);
       __jawn_fetch_clear_headers();
-      var headers = normalizeHeaders(options.headers);
+      var headers = normalizeHeaders(headersSource);
       for (var i = 0; i < headers.length; i++) {
         if (!__jawn_fetch_set_header(headers[i][0], headers[i][1])) {
           throw new Error("refused request header " + headers[i][0]);
         }
       }
-      var status = __jawn_fetch(method, target, body, selected[0], selected[1], selected[2], selected[3], selected[4]);
+      var status = __jawn_fetch(method, target, body, selected[0], selected[1], selected[2], selected[3], selected[4], selected[5]);
       return Promise.resolve(responseObject(status, String(__jawn_fetch_body()), String(__jawn_fetch_url()), String(__jawn_fetch_body_b64())));
     } catch (error) {
       __jawn_fetch_clear_headers();
@@ -441,6 +566,43 @@ pub enum RedirectMode {
     Manual,
 }
 
+/// The fetch `cache` option, mapped onto the engine's HTTP cache directives.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum RequestCache {
+    #[default]
+    Default,
+    NoStore,
+    Reload,
+    NoCache,
+    ForceCache,
+    OnlyIfCached,
+}
+
+impl RequestCache {
+    pub fn parse(value: &str) -> Option<RequestCache> {
+        match value.trim().to_ascii_lowercase().as_str() {
+            "default" => Some(RequestCache::Default),
+            "no-store" => Some(RequestCache::NoStore),
+            "reload" => Some(RequestCache::Reload),
+            "no-cache" => Some(RequestCache::NoCache),
+            "force-cache" => Some(RequestCache::ForceCache),
+            "only-if-cached" => Some(RequestCache::OnlyIfCached),
+            _ => None,
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            RequestCache::Default => "default",
+            RequestCache::NoStore => "no-store",
+            RequestCache::Reload => "reload",
+            RequestCache::NoCache => "no-cache",
+            RequestCache::ForceCache => "force-cache",
+            RequestCache::OnlyIfCached => "only-if-cached",
+        }
+    }
+}
+
 /// Options for one `fetch` call.
 #[derive(Clone, Debug)]
 pub struct RequestInit {
@@ -458,6 +620,8 @@ pub struct RequestInit {
     pub referrer: Option<String>,
     /// Which `Referer` value the request sends.
     pub referrer_policy: ReferrerPolicy,
+    /// The fetch `cache` mode (default, no-store, reload, no-cache, force-cache or only-if-cached).
+    pub cache: RequestCache,
 }
 
 impl Default for RequestInit {
@@ -472,6 +636,7 @@ impl Default for RequestInit {
             top_level_navigation: false,
             referrer: None,
             referrer_policy: ReferrerPolicy::StrictOriginWhenCrossOrigin,
+            cache: RequestCache::Default,
         }
     }
 }
@@ -1324,7 +1489,14 @@ impl Network {
             base_headers.insert("content-type", "text/plain;charset=UTF-8");
         }
         let mut redirects = 0usize;
+        let csp = self.content_security_policy();
         loop {
+            if csp.upgrade_insecure_requests()
+                && url.len() >= 7
+                && url[..7].eq_ignore_ascii_case("http://")
+            {
+                url = format!("https://{}", &url[7..]);
+            }
             url = self.trust.upgrade_url(&url, now);
             let target_origin = parse_origin(&url)
                 .ok_or_else(|| NetError::InvalidUrl(url.clone()))?;
@@ -1337,21 +1509,19 @@ impl Network {
                     until,
                 });
             }
-            if !self
-                .csp
-                .lock()
-                .unwrap_or_else(|poison| poison.into_inner())
-                .allows("connect-src", &page_origin.as_string(), &url)
-            {
+            if !csp.allows("connect-src", &page_origin.as_string(), &url) {
                 return Err(NetError::CspBlocked {
                     directive: "connect-src".to_string(),
                     url: url.clone(),
                 });
             }
-            if self
+            let mixed_content = self
                 .trust
                 .is_mixed_content(&page_origin.as_string(), &target_origin.as_string())
-            {
+                || (csp.block_all_mixed_content()
+                    && crate::trust::is_secure_context(&page_origin.as_string())
+                    && !crate::trust::is_secure_context(&url));
+            if mixed_content {
                 return Err(NetError::MixedContent {
                     page: page_origin.as_string(),
                     target: url.clone(),
@@ -1417,6 +1587,30 @@ impl Network {
             }
             let mut conditional_revalidate = false;
             let mut stale_while_revalidate: Option<HttpResponse> = None;
+            let only_if_cached = init.cache == RequestCache::OnlyIfCached;
+            match init.cache {
+                RequestCache::Default => {}
+                RequestCache::NoStore => {
+                    headers.insert("cache-control", "no-store");
+                }
+                RequestCache::Reload => {
+                    headers.insert("cache-control", "max-age=0");
+                }
+                RequestCache::NoCache => {
+                    headers.insert("cache-control", "no-cache");
+                }
+                RequestCache::ForceCache => {
+                    headers.insert("cache-control", "max-stale");
+                }
+                RequestCache::OnlyIfCached => {
+                    headers.insert("cache-control", "max-stale");
+                }
+            }
+            if only_if_cached && method != "GET" {
+                return Err(NetError::Http(
+                    "only-if-cached requires a GET request".to_string(),
+                ));
+            }
             if method == "GET" {
                 match self.cache.lookup("GET", &url, &headers, now) {
                     CacheLookup::Fresh(mut cached) => {
@@ -1437,6 +1631,10 @@ impl Network {
                         served.url = url.clone();
                         check_cors(init, same_origin, page_origin, &target_origin, &served)?;
                         self.check_response_cap(&served)?;
+                        if only_if_cached {
+                            self.remember(&served);
+                            return Ok(served);
+                        }
                         stale_while_revalidate = Some(served);
                         conditional_revalidate = true;
                         if let Some(etag) = etag {
@@ -1450,6 +1648,12 @@ impl Network {
                         etag,
                         last_modified,
                     } => {
+                        if only_if_cached {
+                            return Err(NetError::Http(
+                                "only-if-cached request has no fresh cached response"
+                                    .to_string(),
+                            ));
+                        }
                         conditional_revalidate = true;
                         if let Some(etag) = etag {
                             headers.insert("if-none-match", &etag);
@@ -1458,7 +1662,13 @@ impl Network {
                             headers.insert("if-modified-since", &last_modified);
                         }
                     }
-                    CacheLookup::Miss => {}
+                    CacheLookup::Miss => {
+                        if only_if_cached {
+                            return Err(NetError::Http(
+                                "only-if-cached request has no cached response".to_string(),
+                            ));
+                        }
+                    }
                 }
             }
             let request = HttpRequest {
@@ -1707,6 +1917,13 @@ impl Network {
                     .and_then(ReferrerPolicy::parse)
                 {
                     init.referrer_policy = policy;
+                }
+                if let Some(cache) = args
+                    .get(8)
+                    .and_then(JsValue::as_str)
+                    .and_then(RequestCache::parse)
+                {
+                    init.cache = cache;
                 }
                 let response = network
                     .fetch(&page_url, target, &init, &jar, now_seconds())
@@ -2835,5 +3052,134 @@ mod tests {
             "tcp=1"
         );
         server.join().unwrap();
+    }
+
+    #[test]
+    fn csp_upgrade_insecure_requests_and_block_all_mixed_content_apply_to_fetch() {
+        let transport = ScriptedTransport::new(vec![Ok(response(
+            200,
+            &[("access-control-allow-origin", "*")],
+            "ok",
+        ))]);
+        let requests = transport.requests();
+        let network = Network::with_transport(transport);
+        network.set_content_security_policy(ContentSecurityPolicy::parse(
+            "default-src *; upgrade-insecure-requests",
+        ));
+        let cookies = CookieJar::new();
+        let upgraded = network
+            .fetch(
+                "https://app.test/page",
+                "http://cdn.test/a.js",
+                &RequestInit::default(),
+                &cookies,
+                100,
+            )
+            .unwrap();
+        assert_eq!(upgraded.url, "https://cdn.test/a.js");
+        assert_eq!(requests.lock().unwrap()[0].url, "https://cdn.test/a.js");
+
+        let blocked =
+            Network::with_transport(ScriptedTransport::new(vec![Ok(response(200, &[], "ok"))]));
+        blocked.set_content_security_policy(ContentSecurityPolicy::parse(
+            "default-src *; block-all-mixed-content",
+        ));
+        let error = blocked
+            .fetch(
+                "https://app.test/page",
+                "http://cdn.test/b.js",
+                &RequestInit::default(),
+                &cookies,
+                100,
+            )
+            .unwrap_err();
+        assert!(matches!(error, NetError::MixedContent { .. }));
+    }
+
+    #[test]
+    fn fetch_cache_modes_drive_the_http_cache_and_headers() {
+        assert_eq!(RequestCache::parse("no-store"), Some(RequestCache::NoStore));
+        assert_eq!(RequestCache::parse("bogus"), None);
+        assert_eq!(RequestCache::OnlyIfCached.as_str(), "only-if-cached");
+        let transport = ScriptedTransport::new(vec![
+            Ok(response(200, &[("cache-control", "max-age=60")], "one")),
+            Ok(response(200, &[("cache-control", "max-age=60")], "two")),
+            Ok(response(200, &[("cache-control", "max-age=60")], "three")),
+        ]);
+        let requests = transport.requests();
+        let network = Network::with_transport(transport);
+        let cookies = CookieJar::new();
+        let first = network
+            .fetch("https://app.test/", "/data", &RequestInit::default(), &cookies, 100)
+            .unwrap();
+        assert_eq!(first.text(), "one");
+        let cached = network
+            .fetch("https://app.test/", "/data", &RequestInit::default(), &cookies, 110)
+            .unwrap();
+        assert_eq!(cached.text(), "one");
+        assert_eq!(requests.lock().unwrap().len(), 1);
+
+        let mut no_store = RequestInit::default();
+        no_store.cache = RequestCache::NoStore;
+        let fresh = network
+            .fetch("https://app.test/", "/data", &no_store, &cookies, 110)
+            .unwrap();
+        assert_eq!(fresh.text(), "two");
+        assert_eq!(requests.lock().unwrap().len(), 2);
+        assert_eq!(
+            requests.lock().unwrap()[1].headers.get("cache-control"),
+            Some("no-store")
+        );
+        let still_cached = network
+            .fetch("https://app.test/", "/data", &RequestInit::default(), &cookies, 111)
+            .unwrap();
+        assert_eq!(still_cached.text(), "one");
+
+        let mut reload = RequestInit::default();
+        reload.cache = RequestCache::Reload;
+        let reloaded = network
+            .fetch("https://app.test/", "/data", &reload, &cookies, 111)
+            .unwrap();
+        assert_eq!(reloaded.text(), "three");
+        assert_eq!(
+            requests.lock().unwrap()[2].headers.get("cache-control"),
+            Some("max-age=0")
+        );
+        let cached = network
+            .fetch("https://app.test/", "/data", &RequestInit::default(), &cookies, 112)
+            .unwrap();
+        assert_eq!(cached.text(), "three");
+        assert_eq!(requests.lock().unwrap().len(), 3);
+
+        let mut only = RequestInit::default();
+        only.cache = RequestCache::OnlyIfCached;
+        let cached = network
+            .fetch("https://app.test/", "/data", &only, &cookies, 112)
+            .unwrap();
+        assert_eq!(cached.text(), "three");
+        let missing = network
+            .fetch("https://app.test/", "/missing", &only, &cookies, 112)
+            .unwrap_err();
+        assert!(matches!(missing, NetError::Http(_)));
+    }
+
+    #[test]
+    fn fetch_shim_installs_request_response_and_cache_option() {
+        let network = Network::with_transport(ScriptedTransport::new(vec![]));
+        let cookies = CookieJar::new();
+        let mut runtime = RecordingRuntime::new();
+        network
+            .install_host_functions("https://app.test/", &cookies, &mut runtime)
+            .unwrap();
+        let shim = runtime
+            .evals
+            .iter()
+            .find(|script| script.contains("globalThis.fetch"))
+            .expect("the fetch shim is installed");
+        assert!(shim.contains("globalThis.Request"), "Request is installed");
+        assert!(shim.contains("globalThis.Response"), "Response is installed");
+        assert!(shim.contains("invalid fetch cache"), "cache is validated");
+        assert!(shim.contains("selected[5]"), "cache reaches the host");
+        assert!(shim.contains("utf8Bytes"), "Response encodes UTF-8 bodies");
     }
 }

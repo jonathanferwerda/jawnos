@@ -10,7 +10,8 @@
 //! (`Content-Security-Policy-Report-Only`) never block: `allows` ignores them,
 //! `report_only_would_block` and `report_only_inline_script_would_block` answer
 //! what they would have refused, and the page records each such violation in a
-//! [`CspReportLog`]. Report endpoints (`report-uri`/`report-to` delivery) remain.
+//! [`CspReportLog`]. `report-uri` and `report-to` endpoints are parsed and
+//! violations are delivered as CSP report JSON by `Page::deliver_csp_reports`.
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -51,6 +52,33 @@ impl CspViolation {
             self.directive, self.blocked_uri, self.document_uri
         )
     }
+
+    /// A CSP report payload (`{"csp-report":{...}}`) for this violation.
+    pub fn report_json(&self, disposition: &str) -> String {
+        format!(
+            "{{\"csp-report\":{{\"document-uri\":{},\"referrer\":\"\",\"blocked-uri\":{},\"effective-directive\":{},\"violated-directive\":{},\"original-policy\":\"\",\"disposition\":{}}}}}",
+            json_escape(&self.document_uri),
+            json_escape(&self.blocked_uri),
+            json_escape(&self.directive),
+            json_escape(&self.directive),
+            json_escape(disposition)
+        )
+    }
+
+    /// The legacy report payload with the report disposition.
+    pub fn to_report_json(&self) -> String {
+        self.report_json("report")
+    }
+}
+
+/// One attempted CSP report delivery to an endpoint.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CspReportDelivery {
+    pub url: String,
+    pub violation: CspViolation,
+    pub ok: bool,
+    pub status: Option<u16>,
+    pub error: Option<String>,
 }
 
 /// Bounded log of report-only violations for one page. Clones share the log.
@@ -159,6 +187,43 @@ impl ContentSecurityPolicy {
     /// The number of report-only policies.
     pub fn report_only_len(&self) -> usize {
         self.report_only.len()
+    }
+
+    /// Absolute or relative `report-uri` endpoints across every policy, in
+    /// policy and source order, without duplicates.
+    pub fn report_uris(&self) -> Vec<String> {
+        collect_tokens(
+            self.policies
+                .iter()
+                .chain(self.report_only.iter()),
+            "report-uri",
+        )
+    }
+
+    /// `report-to` group names across every policy, in policy order, without
+    /// duplicates.
+    pub fn report_to_groups(&self) -> Vec<String> {
+        collect_tokens(
+            self.policies
+                .iter()
+                .chain(self.report_only.iter()),
+            "report-to",
+        )
+    }
+
+    /// Whether an enforcing policy requests automatic insecure-request
+    /// upgrade (`upgrade-insecure-requests`).
+    pub fn upgrade_insecure_requests(&self) -> bool {
+        self.policies
+            .iter()
+            .any(|policy| policy.directives.contains_key("upgrade-insecure-requests"))
+    }
+
+    /// Whether an enforcing policy names `block-all-mixed-content`.
+    pub fn block_all_mixed_content(&self) -> bool {
+        self.policies
+            .iter()
+            .any(|policy| policy.directives.contains_key("block-all-mixed-content"))
     }
 
     pub fn has_report_only(&self) -> bool {
@@ -387,6 +452,47 @@ fn inline_sources_allow(sources: &[String], nonce: Option<&str>, code: &str) -> 
     let digest = crate::pins::base64_encode(&crate::pins::sha256(code.as_bytes()));
     let wanted = format!("'sha256-{digest}'");
     sources.iter().any(|source| source == &wanted)
+}
+
+fn collect_tokens<'a, I>(policies: I, directive: &str) -> Vec<String>
+where
+    I: Iterator<Item = &'a Policy>,
+{
+    let mut out = Vec::new();
+    for policy in policies {
+        let Some(values) = policy.directives.get(directive) else {
+            continue;
+        };
+        for value in values {
+            let value = value.trim();
+            if value.is_empty()
+                || value.eq_ignore_ascii_case("'none'")
+                || out.iter().any(|existing| existing == value)
+            {
+                continue;
+            }
+            out.push(value.to_string());
+        }
+    }
+    out
+}
+
+fn json_escape(text: &str) -> String {
+    let mut out = String::with_capacity(text.len() + 2);
+    out.push('"');
+    for ch in text.chars() {
+        match ch {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            ch if (ch as u32) < 0x20 => out.push_str(&format!("\\u{:04x}", ch as u32)),
+            ch => out.push(ch),
+        }
+    }
+    out.push('"');
+    out
 }
 
 fn parse_policy(raw: &str) -> Option<Policy> {
@@ -640,5 +746,89 @@ mod tests {
         assert_eq!(log.len(), MAX_CSP_VIOLATIONS);
         log.clear();
         assert!(log.is_empty());
+    }
+
+    #[test]
+    fn report_endpoints_and_report_json_build_from_policies() {
+        let csp = ContentSecurityPolicy::parse(
+            "default-src 'self'; report-uri /csp https://report.test/r; \
+             report-to default; upgrade-insecure-requests; block-all-mixed-content",
+        );
+        assert_eq!(
+            csp.report_uris(),
+            vec!["/csp".to_string(), "https://report.test/r".to_string()]
+        );
+        assert_eq!(csp.report_to_groups(), vec!["default".to_string()]);
+        assert!(csp.upgrade_insecure_requests());
+        assert!(csp.block_all_mixed_content());
+
+        let report_only = ContentSecurityPolicy::parse_report_only(
+            "script-src 'self'; report-uri /only; report-to groups",
+        );
+        assert_eq!(report_only.report_uris(), vec!["/only".to_string()]);
+        assert_eq!(report_only.report_to_groups(), vec!["groups".to_string()]);
+        assert!(!report_only.upgrade_insecure_requests());
+
+        let violation = CspViolation {
+            directive: "script-src".to_string(),
+            blocked_uri: "https://evil.test/a\"b.js".to_string(),
+            document_uri: "https://app.test/page".to_string(),
+        };
+        let json = violation.report_json("report");
+        assert!(json.starts_with("{\"csp-report\":{"), "{json}");
+        assert!(json.contains("\"document-uri\":\"https://app.test/page\""));
+        assert!(json.contains("\"effective-directive\":\"script-src\""));
+        assert!(json.contains("\"blocked-uri\":\"https://evil.test/a\\\"b.js\""));
+        assert!(json.contains("\"disposition\":\"report\""));
+        assert_eq!(violation.to_report_json(), json);
+    }
+
+    #[test]
+    fn page_delivers_report_only_violations_to_report_uri_and_report_to() {
+        use crate::Page;
+        let mut page = Page::parse("<p>hi</p>");
+        page.apply_csp_report_only_header(
+            "script-src 'self'; report-uri /csp; report-to group",
+        );
+        page.register_report_endpoint("group", "https://app.test/group");
+        page.csp_reports.record(CspViolation {
+            directive: "script-src".to_string(),
+            blocked_uri: "<inline>".to_string(),
+            document_uri: "https://app.test/page".to_string(),
+        });
+        let transport = ScriptedTransport::new(vec![Ok(response(200, "ok")), Ok(response(200, "ok"))]);
+        let requests = transport.requests();
+        page.network = Network::with_transport(transport);
+        let deliveries = page.deliver_csp_reports("https://app.test/page", 100);
+        assert_eq!(deliveries.len(), 2, "{deliveries:?}");
+        assert!(deliveries.iter().all(|delivery| delivery.ok));
+        assert_eq!(deliveries[0].url, "https://app.test/csp");
+        assert_eq!(deliveries[1].url, "https://app.test/group");
+        assert!(page.csp_violations().is_empty(), "the log drained");
+        assert_eq!(
+            page.csp_report_endpoints(),
+            vec!["/csp".to_string(), "https://app.test/group".to_string()]
+        );
+        let sent = requests.lock().unwrap();
+        assert_eq!(sent.len(), 2);
+        assert_eq!(sent[0].method, "POST");
+        assert_eq!(sent[0].url, "https://app.test/csp");
+        assert_eq!(
+            sent[0].headers.get("content-type"),
+            Some("application/csp-report")
+        );
+        let body = String::from_utf8_lossy(&sent[0].body);
+        assert!(body.contains("\"document-uri\":\"https://app.test/page\""), "{body}");
+        assert!(body.contains("\"blocked-uri\":\"<inline>\""), "{body}");
+
+        // With no configured endpoint the violations stay pending.
+        let mut pending = Page::parse("<p>hi</p>");
+        pending.csp_reports.record(CspViolation {
+            directive: "script-src".to_string(),
+            blocked_uri: "<inline>".to_string(),
+            document_uri: "https://app.test/page".to_string(),
+        });
+        assert!(pending.deliver_csp_reports("https://app.test/page", 100).is_empty());
+        assert_eq!(pending.csp_violations().len(), 1);
     }
 }

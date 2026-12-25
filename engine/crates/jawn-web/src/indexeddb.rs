@@ -294,6 +294,21 @@ impl IndexedDb {
             .map_or_else(Vec::new, |databases| databases.keys().cloned().collect())
     }
 
+    /// Remove an object store and its records/indexes; returns whether it existed.
+    pub fn delete_store(
+        &self,
+        origin: &str,
+        db: &str,
+        store: &str,
+    ) -> Result<bool, IndexedDbError> {
+        let mut root = self.lock();
+        let database = root
+            .get_mut(origin)
+            .and_then(|databases| databases.get_mut(db))
+            .ok_or_else(|| IndexedDbError::DatabaseNotFound(db.to_string()))?;
+        Ok(database.stores.remove(store).is_some())
+    }
+
     /// Object-store names for a database, sorted.
     pub fn store_names(&self, origin: &str, db: &str) -> Result<Vec<String>, IndexedDbError> {
         let root = self.lock();
@@ -918,6 +933,33 @@ impl IndexedDb {
         let db = self.clone();
         let scope = origin.to_string();
         runtime.define_host_function(
+            "__jawn_idb_delete_store",
+            Box::new(move |args| {
+                let name = string_arg(args.first(), "indexeddb database name")?;
+                let store = string_arg(args.get(1), "indexeddb store name")?;
+                let removed = db
+                    .delete_store(&scope, &name, &store)
+                    .map_err(|error| JsError::new(error.to_string()))?;
+                Ok(JsValue::Bool(removed))
+            }),
+        )?;
+        let db = self.clone();
+        let scope = origin.to_string();
+        runtime.define_host_function(
+            "__jawn_idb_delete_index",
+            Box::new(move |args| {
+                let name = string_arg(args.first(), "indexeddb database name")?;
+                let store = string_arg(args.get(1), "indexeddb store name")?;
+                let index = string_arg(args.get(2), "indexeddb index name")?;
+                let removed = db
+                    .delete_index(&scope, &name, &store, &index)
+                    .map_err(|error| JsError::new(error.to_string()))?;
+                Ok(JsValue::Bool(removed))
+            }),
+        )?;
+        let db = self.clone();
+        let scope = origin.to_string();
+        runtime.define_host_function(
             "__jawn_idb_index_specs",
             Box::new(move |args| {
                 let name = string_arg(args.first(), "indexeddb database name")?;
@@ -1150,7 +1192,9 @@ pub const INDEXEDDB_SHIM_JS: &str = r#"
       }
     };
   };
-  Database.prototype.deleteObjectStore = function () { return undefined; };
+  Database.prototype.deleteObjectStore = function (store) {
+    __jawn_idb_delete_store(this.name, String(store));
+  };
   Database.prototype.close = function () { return undefined; };
   Database.prototype.transaction = function (stores, mode) {
     var db = this;
@@ -1160,7 +1204,8 @@ pub const INDEXEDDB_SHIM_JS: &str = r#"
       onerror: null,
       onabort: null,
       _pending: 0,
-      _done: false
+      _done: false,
+      _aborted: false
     };
     tx._settle = function () {
       if (tx._pending !== 0 || tx._done) return;
@@ -1170,7 +1215,14 @@ pub const INDEXEDDB_SHIM_JS: &str = r#"
       });
     };
     tx.objectStore = function (store) { return new TransactionStore(db, String(store), tx); };
-    tx.abort = function () { tx._done = true; };
+    tx.abort = function () {
+      if (tx._done) return;
+      tx._done = true;
+      tx._aborted = true;
+      Promise.resolve().then(function () {
+        if (typeof tx.onabort === 'function') tx.onabort.call(tx, { target: tx });
+      });
+    };
     tx.commit = function () { tx._settle(); };
     Promise.resolve().then(function () { tx._settle(); });
     return tx;
@@ -1282,6 +1334,9 @@ pub const INDEXEDDB_SHIM_JS: &str = r#"
       unique: !!options.unique
     };
   };
+  TransactionStore.prototype.deleteIndex = function (name) {
+    __jawn_idb_delete_index(this._db.name, this._store, String(name));
+  };
   TransactionStore.prototype.index = function (name) {
     return new IndexRef(this._db, this._store, String(name), this._tx);
   };
@@ -1308,6 +1363,9 @@ pub const INDEXEDDB_SHIM_JS: &str = r#"
     return this._run(function () {
       return __jawn_idb_index_get_key(db, store, index, String(key));
     });
+  };
+  IndexRef.prototype.delete = function () {
+    __jawn_idb_delete_index(this._db.name, this._store, this._index);
   };
   IndexRef.prototype.getAll = function (range) {
     var db = this._db.name, store = this._store, index = this._index;
@@ -2872,5 +2930,81 @@ mod tests {
                 .unwrap(),
             Some("p1".to_string())
         );
+    }
+
+    #[test]
+    fn indexeddb_delete_store_index_and_transaction_abort_shim() {
+        let db = IndexedDb::new();
+        db.open(
+            ORIGIN,
+            "app",
+            &[("people", StoreOptions::new()), ("notes", StoreOptions::new())],
+        )
+        .unwrap();
+        db.put(ORIGIN, "app", "people", Some("p1"), r#"{"role":"admin"}"#)
+            .unwrap();
+        db.create_index(ORIGIN, "app", "people", "by_role", "role", false)
+            .unwrap();
+        assert!(db.delete_index(ORIGIN, "app", "people", "by_role").unwrap());
+        assert!(!db.delete_index(ORIGIN, "app", "people", "by_role").unwrap());
+        assert!(db.delete_store(ORIGIN, "app", "notes").unwrap());
+        assert!(!db.delete_store(ORIGIN, "app", "notes").unwrap());
+        assert_eq!(db.store_names(ORIGIN, "app").unwrap(), vec!["people"]);
+
+        let mut runtime = RecordingRuntime::new();
+        db.install_host_functions(ORIGIN, &mut runtime).unwrap();
+        let shim = runtime
+            .evals
+            .iter()
+            .find(|script| script.contains("globalThis.indexedDB"))
+            .expect("the async API shim is installed");
+        assert!(shim.contains("deleteObjectStore"), "deleteObjectStore is wired");
+        assert!(shim.contains("deleteIndex"), "deleteIndex is wired");
+        assert!(shim.contains("onabort"), "transaction abort fires onabort");
+        assert!(shim.contains("_aborted"), "abort marks the transaction");
+
+        runtime
+            .call_global(
+                "__jawn_idb_create_index",
+                &[
+                    "app".into(),
+                    "people".into(),
+                    "by_role".into(),
+                    "role".into(),
+                    false.into(),
+                ],
+            )
+            .unwrap();
+        assert_eq!(
+            runtime
+                .call_global(
+                    "__jawn_idb_delete_index",
+                    &["app".into(), "people".into(), "by_role".into()]
+                )
+                .unwrap(),
+            JsValue::Bool(true)
+        );
+        assert_eq!(
+            runtime
+                .call_global(
+                    "__jawn_idb_delete_index",
+                    &["app".into(), "people".into(), "by_role".into()]
+                )
+                .unwrap(),
+            JsValue::Bool(false)
+        );
+        assert_eq!(
+            runtime
+                .call_global("__jawn_idb_delete_store", &["app".into(), "people".into()])
+                .unwrap(),
+            JsValue::Bool(true)
+        );
+        assert_eq!(
+            runtime
+                .call_global("__jawn_idb_delete_store", &["app".into(), "people".into()])
+                .unwrap(),
+            JsValue::Bool(false)
+        );
+        assert!(db.store_names(ORIGIN, "app").unwrap().is_empty());
     }
 }

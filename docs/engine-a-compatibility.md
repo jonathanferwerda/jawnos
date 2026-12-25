@@ -2319,3 +2319,35 @@ and `src/layout_api.rs` reports `clip`. Tests: the crate's `parses_overflow`,
   `date_uses_the_configurable_clock_and_formats_iso` and
   `t/2160-jawn-web-a4-five-slices-7.t`.
 
+## 37. A5 next five slices (3) landed 2026-12-24
+
+- **A5 CSP report endpoints and delivery landed 2026-12-24:**
+  `ContentSecurityPolicy` parses `report-uri`/`report-to`, `CspViolation`
+  produces report JSON and `Page::deliver_csp_reports` POSTs pending violations
+  to each endpoint with `register_report_endpoint` mapping `report-to` groups.
+  Tests: `report_endpoints_and_report_json_build_from_policies`,
+  `page_delivers_report_only_violations_to_report_uri_and_report_to` and
+  `t/2160-jawn-web-a5-five-slices-3.t`.
+- **A5 CSP `upgrade-insecure-requests` and `block-all-mixed-content` landed
+  2026-12-24:** `Network::fetch` upgrades insecure subresource URLs under
+  `upgrade-insecure-requests` and refuses mixed content under
+  `block-all-mixed-content`. Tests:
+  `csp_upgrade_insecure_requests_and_block_all_mixed_content_apply_to_fetch`
+  and `t/2160-jawn-web-a5-five-slices-3.t`.
+- **A5 IndexedDB store and index deletion and transaction abort landed
+  2026-12-24:** `IndexedDb::delete_store`, `deleteObjectStore`/`deleteIndex`
+  shim methods, index `delete` and transaction `abort` firing `onabort`. Tests:
+  `indexeddb_delete_store_index_and_transaction_abort_shim` and
+  `t/2160-jawn-web-a5-five-slices-3.t`.
+- **A5 Cache Storage query options and `add`/`addAll` landed 2026-12-24:**
+  `CacheQueryOptions`, `match_request`, host options flags and async
+  `Cache.add`/`addAll` over `fetch`. Tests:
+  `cache_storage_query_options_and_add_all_shim` and
+  `t/2160-jawn-web-a5-five-slices-3.t`.
+- **A5 fetch `Request`/`Response` constructors and `cache` option landed
+  2026-12-24:** `Request`/`Response` globals, `Request` input merging and
+  `RequestCache` mapping onto cache directives (`only-if-cached` errors on a
+  miss). Tests: `fetch_cache_modes_drive_the_http_cache_and_headers`,
+  `fetch_shim_installs_request_response_and_cache_option` and
+  `t/2160-jawn-web-a5-five-slices-3.t`.
+

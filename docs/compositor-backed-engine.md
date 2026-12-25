@@ -4454,3 +4454,49 @@ compiled for Android.
   Tests: `date_uses_the_configurable_clock_and_formats_iso` and
   `t/2160-jawn-web-a4-five-slices-7.t`.
 
+### A5 next five slices (3) landed 2026-12-24
+
+- **A5 CSP report endpoints and delivery landed 2026-12-24:**
+  `ContentSecurityPolicy::report_uris`/`report_to_groups` collect deduplicated
+  `report-uri` tokens and `report-to` group names; `CspViolation::report_json`
+  builds the legacy `{"csp-report":{...}}` payload; `Page`
+  `register_report_endpoint`/`csp_report_endpoints`/`deliver_csp_reports` POST
+  pending report-only violations as `application/csp-report` to each endpoint
+  and drain the log only when an endpoint is configured. Tests:
+  `report_endpoints_and_report_json_build_from_policies`,
+  `page_delivers_report_only_violations_to_report_uri_and_report_to`,
+  `csp_report_endpoints_and_directives_parse` and
+  `t/2160-jawn-web-a5-five-slices-3.t`.
+- **A5 CSP `upgrade-insecure-requests` and `block-all-mixed-content` landed
+  2026-12-24:** `ContentSecurityPolicy` exposes both directives and
+  `Network::fetch` rewrites `http://` subresources to `https://` under
+  `upgrade-insecure-requests` and refuses mixed content under
+  `block-all-mixed-content` even when the trust policy would allow it. Tests:
+  `csp_upgrade_insecure_requests_and_block_all_mixed_content_apply_to_fetch`
+  and `t/2160-jawn-web-a5-five-slices-3.t`.
+- **A5 IndexedDB store and index deletion and transaction abort landed
+  2026-12-24:** `IndexedDb::delete_store`, the `__jawn_idb_delete_store` and
+  `__jawn_idb_delete_index` host functions, shim `deleteObjectStore`,
+  `TransactionStore.deleteIndex` and `IndexRef.delete`, and `transaction.abort`
+  firing `onabort` with an `_aborted` flag. Tests:
+  `indexeddb_delete_store_index_and_transaction_abort_shim`,
+  `indexeddb_delete_store_and_index_round_trip` and
+  `t/2160-jawn-web-a5-five-slices-3.t`.
+- **A5 Cache Storage query options and `add`/`addAll` landed 2026-12-24:**
+  `CacheQueryOptions` (`ignoreSearch`/`ignoreMethod`/`ignoreVary`),
+  `Cache::match_request`/`CacheStorage::match_request`, host match functions
+  honouring the ignore-search flag, and the async `Cache.add`/`addAll` shim
+  over `fetch`. Tests:
+  `cache_storage_query_options_and_add_all_shim`,
+  `cache_storage_query_options_and_add_all_shim` integration and
+  `t/2160-jawn-web-a5-five-slices-3.t`.
+- **A5 fetch `Request`/`Response` constructors and `cache` option landed
+  2026-12-24:** `FETCH_SHIM_JS` installs `Request` and `Response` (headers,
+  body, `text`/`json`/`arrayBuffer`/`blob`/`clone`, UTF-8 bodies), `fetch`
+  accepts a `Request` and merges `init`, and `RequestCache` maps `default`,
+  `no-store`, `reload`, `no-cache`, `force-cache` and `only-if-cached` onto
+  HTTP cache directives with an error when `only-if-cached` misses. Tests:
+  `fetch_cache_modes_drive_the_http_cache_and_headers`,
+  `fetch_shim_installs_request_response_and_cache_option` and
+  `t/2160-jawn-web-a5-five-slices-3.t`.
+

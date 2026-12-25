@@ -55,6 +55,37 @@ impl fmt::Display for CacheStorageError {
 
 impl std::error::Error for CacheStorageError {}
 
+/// Cache query options (`Cache.match`/`CacheStorage.match`). The cache key is
+/// the request URL, so `ignore_method` and `ignore_vary` are accepted for API
+/// compatibility; `ignore_search` also matches ignoring the query string.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct CacheQueryOptions {
+    pub ignore_search: bool,
+    pub ignore_method: bool,
+    pub ignore_vary: bool,
+}
+
+impl CacheQueryOptions {
+    pub fn new() -> CacheQueryOptions {
+        CacheQueryOptions::default()
+    }
+
+    pub fn with_ignore_search(mut self) -> CacheQueryOptions {
+        self.ignore_search = true;
+        self
+    }
+
+    pub fn with_ignore_method(mut self) -> CacheQueryOptions {
+        self.ignore_method = true;
+        self
+    }
+
+    pub fn with_ignore_vary(mut self) -> CacheQueryOptions {
+        self.ignore_vary = true;
+        self
+    }
+}
+
 #[derive(Debug, Default, Clone)]
 struct NamedCache {
     entries: BTreeMap<String, HttpResponse>,
@@ -97,6 +128,17 @@ impl CacheStorage {
         self.lock()
             .get(origin)
             .map_or(false, |caches| caches.contains_key(name))
+    }
+
+    /// Match a stored response in `name` for `origin` with query options.
+    pub fn match_request(
+        &self,
+        origin: &str,
+        name: &str,
+        request_url: &str,
+        options: &CacheQueryOptions,
+    ) -> Option<HttpResponse> {
+        self.open(origin, name).match_request(request_url, options)
     }
 
     pub fn delete(&self, origin: &str, name: &str) -> bool {
@@ -326,9 +368,10 @@ impl CacheStorage {
             Box::new(move |args| {
                 let name = string_arg(args.first(), "cache name")?;
                 let url = string_arg(args.get(1), "cache request URL")?;
+                let options = cache_options_arg(args, 2);
                 let status = storage
                     .open(&scope, &name)
-                    .match_response(&url)
+                    .match_request(&url, &options)
                     .map_or(0.0, |response| response.status as f64);
                 Ok(JsValue::Number(status))
             }),
@@ -340,8 +383,9 @@ impl CacheStorage {
             Box::new(move |args| {
                 let name = string_arg(args.first(), "cache name")?;
                 let url = string_arg(args.get(1), "cache request URL")?;
+                let options = cache_options_arg(args, 2);
                 Ok(
-                    match storage.open(&scope, &name).match_response(&url) {
+                    match storage.open(&scope, &name).match_request(&url, &options) {
                         Some(response) => {
                             JsValue::String(String::from_utf8_lossy(&response.body).into_owned())
                         }
@@ -357,10 +401,11 @@ impl CacheStorage {
             Box::new(move |args| {
                 let name = string_arg(args.first(), "cache name")?;
                 let url = string_arg(args.get(1), "cache request URL")?;
+                let options = cache_options_arg(args, 2);
                 Ok(
                     match storage
                         .open(&scope, &name)
-                        .match_response(&url)
+                        .match_request(&url, &options)
                         .and_then(|response| {
                             response.headers.get("content-type").map(str::to_string)
                         }) {
@@ -443,15 +488,35 @@ pub const JAWNOS_CACHES_SHIM_JS: &str = r#"
     };
     return response;
   }
-  function matchResponse(key, url) {
-    var status = Number(__jawn_caches_match_status(key, String(url)));
+  function requestMatches(stored, wanted, options) {
+    var left = String(stored);
+    var right = String(wanted);
+    if (options && options.ignoreSearch) {
+      left = left.split('#')[0].split('?')[0];
+      right = right.split('#')[0].split('?')[0];
+    } else {
+      left = left.split('#')[0];
+      right = right.split('#')[0];
+    }
+    return left === right;
+  }
+  function queryFlags(options) {
+    options = options || {};
+    return [ !!options.ignoreSearch, !!options.ignoreMethod, !!options.ignoreVary ];
+  }
+  function matchResponse(key, url, options) {
+    var flags = queryFlags(options);
+    var status = Number(__jawn_caches_match_status(
+      key, String(url), flags[0], flags[1], flags[2]));
     if (status === 0) { return null; }
-    var body = __jawn_caches_match_body(key, String(url));
-    var type = __jawn_caches_match_type(key, String(url));
+    var body = __jawn_caches_match_body(
+      key, String(url), flags[0], flags[1], flags[2]);
+    var type = __jawn_caches_match_type(
+      key, String(url), flags[0], flags[1], flags[2]);
     return makeResponse(url, status, body, type);
   }
   function openAsyncCache(key) {
-    return {
+    var cache = {
       name: key,
       put: function (request, response) {
         return promise(function () {
@@ -471,19 +536,48 @@ pub const JAWNOS_CACHES_SHIM_JS: &str = r#"
           );
         });
       },
-      match: function (request) {
-        return promise(function () { return matchResponse(key, requestUrl(request)); });
+      match: function (request, options) {
+        return promise(function () {
+          return matchResponse(key, requestUrl(request), options);
+        });
       },
-      matchAll: function () {
+      matchAll: function (request, options) {
         return promise(function () {
           var urls = JSON.parse(String(__jawn_caches_keys_in(key)));
           var out = [];
           for (var i = 0; i < urls.length; i++) {
-            var response = matchResponse(key, urls[i]);
+            if (request !== undefined && request !== null
+                && !requestMatches(urls[i], requestUrl(request), options)) {
+              continue;
+            }
+            var response = matchResponse(key, urls[i], options);
             if (response) { out.push(response); }
           }
           return out;
         });
+      },
+      add: function (request) {
+        if (typeof globalThis.fetch !== 'function') {
+          return Promise.reject(new Error('fetch is unavailable'));
+        }
+        return globalThis.fetch(request).then(function (response) {
+          if (!response || !response.ok) {
+            throw new Error('cache add failed');
+          }
+          return cache.put(request, response).then(function () { return undefined; });
+        });
+      },
+      addAll: function (requests) {
+        if (!Array.isArray(requests)) {
+          return Promise.reject(new TypeError('addAll needs an array of requests'));
+        }
+        var chain = Promise.resolve();
+        for (var i = 0; i < requests.length; i++) {
+          chain = chain.then((function (request) {
+            return function () { return cache.add(request); };
+          })(requests[i]));
+        }
+        return chain;
       },
       delete: function (request) {
         return promise(function () {
@@ -501,6 +595,7 @@ pub const JAWNOS_CACHES_SHIM_JS: &str = r#"
         return promise(function () { return __jawn_caches_clear_entries(key); });
       }
     };
+    return cache;
   }
   function openCache(name) {
     var key = String(name);
@@ -560,12 +655,12 @@ pub const JAWNOS_CACHES_SHIM_JS: &str = r#"
     keys: function () {
       return promise(function () { return JSON.parse(String(__jawn_caches_keys())); });
     },
-    match: function (request) {
+    match: function (request, options) {
       return promise(function () {
         var url = requestUrl(request);
         var names = JSON.parse(String(__jawn_caches_keys()));
         for (var i = 0; i < names.length; i++) {
-          var found = matchResponse(names[i], url);
+          var found = matchResponse(names[i], url, options);
           if (found) { return found; }
         }
         return null;
@@ -624,6 +719,19 @@ impl Cache {
         root.get(&self.origin)
             .and_then(|caches| caches.get(&self.name))
             .and_then(|cache| cache.entries.get(&key).cloned())
+    }
+
+    /// Match a stored response by URL with query options.
+    pub fn match_request(
+        &self,
+        request_url: &str,
+        options: &CacheQueryOptions,
+    ) -> Option<HttpResponse> {
+        if options.ignore_search {
+            self.match_ignore_search(request_url)
+        } else {
+            self.match_response(request_url)
+        }
     }
 
     /// Match a stored response ignoring the query string as well as the
@@ -793,6 +901,19 @@ fn without_query(url: &str) -> String {
         .next()
         .unwrap_or(url)
         .to_string()
+}
+
+fn cache_options_arg(args: &[JsValue], offset: usize) -> CacheQueryOptions {
+    let flag = |index: usize| match args.get(offset + index) {
+        Some(JsValue::Bool(value)) => *value,
+        Some(JsValue::Number(value)) => *value != 0.0,
+        _ => false,
+    };
+    CacheQueryOptions {
+        ignore_search: flag(0),
+        ignore_method: flag(1),
+        ignore_vary: flag(2),
+    }
 }
 
 fn string_arg(value: Option<&JsValue>, what: &str) -> Result<String, JsError> {
@@ -1125,5 +1246,81 @@ mod tests {
         assert_eq!(loaded.len(), before);
         let _ = fs::remove_file(&path);
         let _ = fs::remove_file(&bad_path);
+    }
+
+    #[test]
+    fn cache_storage_query_options_and_add_all_shim() {
+        let storage = CacheStorage::new();
+        let cache = storage.open("https://app.test", "v1");
+        cache
+            .put(
+                "https://app.test/a.js?v=1",
+                &response(200, &[("content-type", "text/javascript")], "a"),
+            )
+            .unwrap();
+        assert!(cache
+            .match_request("https://app.test/a.js?v=2", &CacheQueryOptions::default())
+            .is_none());
+        let ignored = CacheQueryOptions::new().with_ignore_search();
+        assert_eq!(
+            cache
+                .match_request("https://app.test/a.js?v=2", &ignored)
+                .unwrap()
+                .text(),
+            "a"
+        );
+        assert!(ignored.ignore_search && !ignored.ignore_method && !ignored.ignore_vary);
+        assert!(CacheQueryOptions::new().with_ignore_method().ignore_method);
+        assert!(CacheQueryOptions::new().with_ignore_vary().ignore_vary);
+        assert_eq!(
+            storage
+                .match_request(
+                    "https://app.test",
+                    "v1",
+                    "https://app.test/a.js?v=9",
+                    &ignored,
+                )
+                .unwrap()
+                .status,
+            200
+        );
+
+        let mut runtime = crate::runtime::test_support::RecordingRuntime::new();
+        storage
+            .install_host_functions("https://app.test", &mut runtime)
+            .unwrap();
+        let shim = runtime
+            .evals
+            .iter()
+            .find(|script| script.contains("globalThis.caches"))
+            .expect("the async caches API shim is installed");
+        assert!(shim.contains("ignoreSearch"), "match options reach the shim");
+        assert!(shim.contains("addAll"), "Cache.addAll is installed");
+        assert!(shim.contains("cache.add(request)"), "Cache.add is installed");
+        // Host match honours the ignore-search flag.
+        assert_eq!(
+            runtime
+                .call_global(
+                    "__jawn_caches_match_status",
+                    &[
+                        "v1".into(),
+                        "https://app.test/a.js?v=9".into(),
+                        JsValue::Bool(true),
+                        JsValue::Bool(false),
+                        JsValue::Bool(false),
+                    ]
+                )
+                .unwrap(),
+            JsValue::Number(200.0)
+        );
+        assert_eq!(
+            runtime
+                .call_global(
+                    "__jawn_caches_match_status",
+                    &["v1".into(), "https://app.test/a.js?v=9".into()]
+                )
+                .unwrap(),
+            JsValue::Number(0.0)
+        );
     }
 }

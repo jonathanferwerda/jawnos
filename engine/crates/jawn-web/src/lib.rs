@@ -90,9 +90,9 @@ use jawn_ui::{FrameBuffer, Scene};
 
 pub use bidi::{paragraph_direction, visual_runs, Direction, VisualRun};
 pub use cache::{CacheLookup, HttpCache};
-pub use cache_storage::{Cache, CacheStorage, CacheStorageError, JAWNOS_CACHES_SHIM_JS};
+pub use cache_storage::{Cache, CacheQueryOptions, CacheStorage, CacheStorageError, JAWNOS_CACHES_SHIM_JS};
 pub use canvas::{Canvas, Canvas2D, CanvasHub, JAWNOS_CANVAS_SHIM_JS};
-pub use csp::{ContentSecurityPolicy, CspReportLog, CspViolation, MAX_CSP_VIOLATIONS};
+pub use csp::{ContentSecurityPolicy, CspReportDelivery, CspReportLog, CspViolation, MAX_CSP_VIOLATIONS};
 pub use clipboard::{Clipboard, ClipboardError, JAWNOS_CLIPBOARD_SHIM_JS};
 pub use accessibility::{build_accessibility_tree, AccessibilityNode, Role};
 pub use audio::{
@@ -155,7 +155,7 @@ pub use modules::{
 pub use net::{
     parse_content_range, parse_retry_after, range_header, resolve_url, Credentials, HeaderMap,
     HttpRequest, HttpResponse, NetError, Network, OfflineTransport, RedirectMode, ReferrerPolicy,
-    RequestInit, RequestMode, ScriptedTransport, TcpTransport, Transport, ACCEPT_ENCODING,
+    RequestCache, RequestInit, RequestMode, ScriptedTransport, TcpTransport, Transport, ACCEPT_ENCODING,
     FETCH_SHIM_JS, MAX_REDIRECTS, MAX_RETRY_AFTER_SECONDS,
 };
 pub use pins::{sha256, CertificatePin, CertificatePins, PinError, PinKind};
@@ -312,6 +312,8 @@ pub struct Page {
     permission_policy: PermissionPolicy,
     /// Report-only CSP violations (never blocking, only reported).
     csp_reports: crate::csp::CspReportLog,
+    /// `report-to` group name → endpoint URL configured by the host.
+    report_endpoints: std::collections::BTreeMap<String, String>,
     /// Whether the view is visible (mirrors `timers` for the JS visibility API).
     visible: Arc<std::sync::atomic::AtomicBool>,
 }
@@ -355,6 +357,7 @@ impl Default for Page {
             sandbox: SandboxBridge::new(SandboxProfile::untrusted()),
             permission_policy: PermissionPolicy::house_untrusted(),
             csp_reports: crate::csp::CspReportLog::new(),
+            report_endpoints: std::collections::BTreeMap::new(),
             visible: Arc::new(std::sync::atomic::AtomicBool::new(true)),
         }
     }
@@ -407,6 +410,7 @@ impl Page {
             sandbox: SandboxBridge::new(SandboxProfile::untrusted()),
             permission_policy: PermissionPolicy::house_untrusted(),
             csp_reports,
+            report_endpoints: std::collections::BTreeMap::new(),
             visible: Arc::new(std::sync::atomic::AtomicBool::new(true)),
         }
     }
@@ -426,6 +430,70 @@ impl Page {
     /// Drain the report-only CSP violation log.
     pub fn take_csp_violations(&self) -> Vec<crate::csp::CspViolation> {
         self.csp_reports.take()
+    }
+
+    /// Register the endpoint URL for a `report-to` group named by the policy.
+    pub fn register_report_endpoint(&mut self, group: &str, url: &str) {
+        self.report_endpoints
+            .insert(group.trim().to_string(), url.trim().to_string());
+    }
+
+    /// Every CSP report endpoint: each `report-uri` plus each `report-to`
+    /// group mapped through the host's registered endpoints.
+    pub fn csp_report_endpoints(&self) -> Vec<String> {
+        let mut urls = self.csp.report_uris();
+        for group in self.csp.report_to_groups() {
+            if let Some(url) = self.report_endpoints.get(&group) {
+                if !url.is_empty() && !urls.iter().any(|existing| existing == url) {
+                    urls.push(url.clone());
+                }
+            }
+        }
+        urls
+    }
+
+    /// Deliver the pending report-only CSP violations to every configured
+    /// endpoint as `application/csp-report` POSTs, draining the log when at
+    /// least one endpoint is configured.
+    pub fn deliver_csp_reports(
+        &mut self,
+        page_url: &str,
+        now: u64,
+    ) -> Vec<crate::csp::CspReportDelivery> {
+        let endpoints = self.csp_report_endpoints();
+        if endpoints.is_empty() {
+            return Vec::new();
+        }
+        let violations = self.csp_reports.take();
+        let mut deliveries = Vec::new();
+        for violation in violations {
+            let body = violation.report_json("report");
+            for endpoint in &endpoints {
+                let resolved = crate::net::resolve_url(page_url, endpoint)
+                    .unwrap_or_else(|| endpoint.clone());
+                let mut init = crate::net::RequestInit::default();
+                init.method = "POST".to_string();
+                init.headers.insert("content-type", "application/csp-report");
+                init.body = Some(body.as_bytes().to_vec());
+                match self.network.fetch(page_url, &resolved, &init, &self.cookies, now) {
+                    Ok(response) => deliveries.push(crate::csp::CspReportDelivery {
+                        url: resolved,
+                        violation: violation.clone(),
+                        ok: (200..300).contains(&response.status),
+                        status: Some(response.status),
+                        error: None,
+                    }),
+                    Err(error) => deliveries.push(crate::csp::CspReportDelivery {
+                        url: resolved,
+                        violation: violation.clone(),
+                        ok: false,
+                        status: None,
+                        error: Some(error.to_string()),
+                    }),
+                }
+            }
+        }
+        deliveries
     }
 
     /// Replace the page's Content Security Policy with one header value.
