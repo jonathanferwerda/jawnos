@@ -995,6 +995,20 @@ fn apply_form_control_ua(element: &Element, style: &mut ComputedStyle) {
                     bottom: 2,
                     left: 2,
                 };
+            } else if kind == "range" {
+                style.background = Some(Color::rgba(230, 230, 230, 255));
+                style.padding = Edges::default();
+                style.width = Some(Length::Px(120));
+                style.height = Some(12);
+            } else if kind == "color" {
+                style.padding = Edges {
+                    top: 1,
+                    right: 1,
+                    bottom: 1,
+                    left: 1,
+                };
+                style.width = Some(Length::Px(24));
+                style.height = Some(24);
             } else {
                 style.background = Some(Color::WHITE);
                 style.padding = Edges {
@@ -1012,6 +1026,7 @@ fn apply_form_control_ua(element: &Element, style: &mut ComputedStyle) {
             style.border = border;
             style.border_color = Some(Color::rgba(90, 90, 90, 255));
             style.color = Color::BLACK;
+            style.white_space = WhiteSpace::PreWrap;
             style.padding = Edges {
                 top: 2,
                 right: 2,
@@ -1020,6 +1035,16 @@ fn apply_form_control_ua(element: &Element, style: &mut ComputedStyle) {
             };
             style.width = Some(Length::Px(150));
             style.height = Some(30);
+        }
+        "progress" | "meter" => {
+            style.display = Display::InlineBlock;
+            style.background = Some(Color::rgba(230, 230, 230, 255));
+            style.border = border;
+            style.border_color = Some(Color::rgba(90, 90, 90, 255));
+            style.color = Color::BLACK;
+            style.padding = Edges::default();
+            style.width = Some(Length::Px(120));
+            style.height = Some(10);
         }
         "select" => {
             style.display = Display::InlineBlock;

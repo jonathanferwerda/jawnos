@@ -408,7 +408,14 @@ impl Dom {
     }
 
     /// The current value of a form control (edited state, else markup default).
+    /// A `contenteditable` host reports its live text content.
     pub fn value(&self, node: NodeId) -> Option<String> {
+        if !self.is_form_control(node)
+            && self.tag(node) != Some("option")
+            && self.contenteditable_host(node) == Some(node)
+        {
+            return Some(self.text_content(node));
+        }
         if let Some(state) = self.form_state.get(&node) {
             if let Some(values) = &state.values {
                 if let Some(first) = values.first() {
@@ -581,15 +588,30 @@ impl Dom {
         }
     }
 
-    /// Set a control's edited value; markup attributes stay untouched.
+    /// Set a control's edited value; markup attributes stay untouched. On a
+    /// `contenteditable` host this replaces its text content.
     pub fn set_value(&mut self, node: NodeId, value: impl Into<String>) -> bool {
-        if !self.is_form_control(node) && self.tag(node) != Some("option") {
+        let content_host = !self.is_form_control(node)
+            && self.tag(node) != Some("option")
+            && self.contenteditable_host(node) == Some(node);
+        if !self.is_form_control(node) && self.tag(node) != Some("option") && !content_host {
             return false;
         }
         if self.tag(node) == Some("input") && self.input_type(node) == "file" {
             return false;
         }
         let value = value.into();
+        if content_host {
+            let changed = self.text_content(node) != value;
+            if changed {
+                let _ = self.set_text_content(node, &value);
+                if let Some(state) = self.form_state.get_mut(&node) {
+                    state.value = None;
+                    state.dirty = false;
+                }
+            }
+            return changed;
+        }
         if self.tag(node) == Some("select") {
             if self.is_multiple_select(node) {
                 return self.set_selected_values(node, &[value.as_str()]);
@@ -645,8 +667,10 @@ impl Dom {
     ) -> bool {
         let changed = self.set_value(node, value.clone());
         if changed {
-            if let Some(state) = self.form_state.get_mut(&node) {
-                state.dirty = true;
+            if self.is_form_control(node) {
+                if let Some(state) = self.form_state.get_mut(&node) {
+                    state.dirty = true;
+                }
             }
             let mut event = Event::new("input")
                 .with_bubbles(true)
@@ -678,6 +702,9 @@ impl Dom {
     /// Commit a pending user edit: dispatch a bubbling `change` event when
     /// the control is dirty. Blur and form-driven commits call this.
     pub fn commit_value(&mut self, node: NodeId) -> bool {
+        if !self.is_form_control(node) {
+            return false;
+        }
         let Some(state) = self.form_state.get(&node) else {
             return false;
         };
@@ -700,7 +727,35 @@ impl Dom {
         self.dispatch_event(node, event);
     }
 
-    /// True for text-entry controls that accept a caret, edits and IME input.
+    /// The nearest `contenteditable` host (the element or an ancestor whose
+    /// `contenteditable` attribute is empty, `true` or `plaintext-only`); a
+    /// nearer `contenteditable="false"` cancels editing.
+    pub fn contenteditable_host(&self, node: NodeId) -> Option<NodeId> {
+        let mut current = Some(node);
+        while let Some(id) = current {
+            if self.is_element(id) {
+                if let Some(value) = self.attr(id, "contenteditable") {
+                    let value = value.trim().to_ascii_lowercase();
+                    if value == "false" {
+                        return None;
+                    }
+                    if value.is_empty() || value == "true" || value == "plaintext-only" {
+                        return Some(id);
+                    }
+                }
+            }
+            current = self.parent(id);
+        }
+        None
+    }
+
+    /// True when the element is inside a `contenteditable` host.
+    pub fn is_contenteditable(&self, node: NodeId) -> bool {
+        self.contenteditable_host(node).is_some() && !self.is_disabled(node)
+    }
+
+    /// True for text-entry controls that accept a caret, edits and IME input,
+    /// and for a `contenteditable` host.
     pub fn is_text_editable(&self, node: NodeId) -> bool {
         if self.is_disabled(node) || self.has_attr(node, "readonly") {
             return false;
@@ -711,7 +766,8 @@ impl Dom {
                 self.input_type(node).as_str(),
                 "text" | "search" | "url" | "tel" | "email" | "password" | "number"
             ),
-            _ => false,
+            Some("select") | Some("button") | Some("option") => false,
+            _ => self.contenteditable_host(node) == Some(node),
         }
     }
 
@@ -1004,6 +1060,12 @@ impl Dom {
             .and_then(|state| state.composition.clone())
     }
 
+    /// Insert a line break as a user edit (`beforeinput`/`input` with
+    /// `inputType: insertLineBreak`) on an editable control or content host.
+    pub fn insert_line_break(&mut self, node: NodeId) -> bool {
+        self.insert_text_with(node, "\n", "insertLineBreak")
+    }
+
     /// Map a key name or printable character to an edit against the caret.
     fn caret_to(&mut self, node: NodeId, position: usize) -> bool {
         if !self.is_text_editable(node) {
@@ -1077,6 +1139,12 @@ impl Dom {
                     return event;
                 }
                 if self.is_text_editable(node) {
+                    if self.contenteditable_host(node) == Some(node)
+                        && !self.is_form_control(node)
+                    {
+                        self.insert_line_break(node);
+                        return event;
+                    }
                     self.commit_value(node);
                     if tag == "input" {
                         self.implicit_submit(node);
@@ -1853,6 +1921,9 @@ impl Dom {
             return false;
         }
         if self.has_attr(node, "tabindex") {
+            return true;
+        }
+        if self.contenteditable_host(node) == Some(node) {
             return true;
         }
         match self.tag(node) {
@@ -4046,5 +4117,74 @@ mod tests {
         assert_eq!(submission.method, "post");
         assert!(submission.data.iter().any(|(key, _)| key == "m"));
         assert!(dom.script_submit_form(mail).is_none(), "not a form");
+    }
+
+    #[test]
+    fn contenteditable_accepts_edits_ime_and_keyboard_input() {
+        let mut dom = Dom::parse(
+            "<div id=\"ed\" contenteditable=\"true\">hi</div>\
+             <div id=\"plain\" contenteditable=\"false\">no</div>\
+             <div id=\"outer\" contenteditable><span id=\"inner\">x</span></div>",
+        );
+        let ed = dom.get_element_by_id("ed").unwrap();
+        let plain = dom.get_element_by_id("plain").unwrap();
+        let outer = dom.get_element_by_id("outer").unwrap();
+        let inner = dom.get_element_by_id("inner").unwrap();
+        assert!(dom.is_contenteditable(ed));
+        assert!(dom.is_text_editable(ed));
+        assert!(dom.is_focusable(ed));
+        assert!(!dom.is_contenteditable(plain));
+        assert!(dom.is_contenteditable(inner), "contenteditable is inherited");
+        assert_eq!(dom.contenteditable_host(inner), Some(outer));
+        assert!(!dom.is_text_editable(inner), "edits target the host");
+        assert_eq!(dom.value(ed).as_deref(), Some("hi"));
+
+        let seen = Rc::new(RefCell::new(Vec::new()));
+        let seen_in = Rc::clone(&seen);
+        dom.add_event_listener(ed, "input", false, move |event, _dom| {
+            seen_in.borrow_mut().push((
+                event.input_type.clone(),
+                event.data.clone(),
+                event.detail.clone(),
+            ));
+        });
+        assert!(dom.focus(ed));
+        assert!(dom.select_all(ed));
+        assert!(dom.insert_text(ed, "hello"));
+        assert_eq!(dom.text_content(ed), "hello");
+        assert_eq!(dom.value(ed).as_deref(), Some("hello"));
+        assert_eq!(dom.selection(ed), Some(Selection::caret(5)));
+        assert_eq!(
+            seen.borrow().last().cloned(),
+            Some((
+                Some("insertText".to_string()),
+                Some("hello".to_string()),
+                Some("hello".to_string()),
+            ))
+        );
+
+        assert!(dom.delete_backward(ed));
+        assert_eq!(dom.text_content(ed), "hell");
+        dom.key_down(ed, "!", Modifiers::default());
+        assert_eq!(dom.text_content(ed), "hell!");
+        dom.key_down(ed, "Enter", Modifiers::default());
+        assert_eq!(dom.text_content(ed), "hell!\n");
+        assert_eq!(
+            seen.borrow().last().and_then(|(kind, _, _)| kind.clone()),
+            Some("insertLineBreak".to_string())
+        );
+        assert!(!dom.blur() || dom.commit_value(ed) == false, "no change on blur");
+
+        assert!(dom.composition_start(ed));
+        assert!(dom.composition_update(ed, "に"));
+        assert!(dom.composition_commit(ed, "に"));
+        assert_eq!(dom.text_content(ed), "hell!\nに");
+        assert!(dom.set_range_text(ed, "", 0, 1));
+        assert_eq!(dom.text_content(ed), "ell!\nに");
+
+        assert!(dom.set_value(outer, "y"));
+        assert_eq!(dom.text_content(outer), "y");
+        assert!(dom.matches(ed, ":read-write"));
+        assert!(dom.matches(plain, ":read-only"));
     }
 }

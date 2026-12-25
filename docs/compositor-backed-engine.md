@@ -4349,3 +4349,50 @@ compiled for Android.
   `bidi_rtl_paragraph_orders_runs_and_reverses_hebrew`,
   `bidi_plaintext_uses_first_strong_character` and `t/2105-jawn-web-engine.t`.
 
+### A2 next five slices 4 landed 2026-12-24
+
+- **A2 contenteditable editing landed 2026-12-24:** `src/forms.rs` adds
+  `contenteditable_host`/`is_contenteditable` (empty, `true` or
+  `plaintext-only`, inherited, a nearer `false` cancels), treats the host as
+  text-editable so the selection/caret/IME/`beforeinput`/`input`/`keydown`
+  pipeline edits its text content, adds `insert_line_break` for Enter,
+  `value`/`set_value` read and replace the host text, and the host joins focus
+  and tab order; `:read-write` follows an inherited host (`src/dom.rs`). Tests:
+  `contenteditable_accepts_edits_ime_and_keyboard_input` and
+  `t/2159-jawn-web-next-five-4.t`.
+- **A2 document Selection and Range points landed 2026-12-24:**
+  `src/selection.rs` adds `SelectionPoint`/`DocumentSelection`, validated
+  child/character offsets, ordered points, cross-node text extraction,
+  collapse/extend/select-all-children/select-all/clear and `selectionchange`
+  on the document; `src/dom_bindings.rs` exposes `__jawn_selection_*` and
+  `window.getSelection()`/`document.getSelection()` with anchor/focus/
+  collapsed/text and collapse/extend/selectAllChildren/removeAllRanges.
+  Tests: `document_selection_validates_offsets_and_extracts_text`,
+  `document_selection_host_functions_roundtrip` and
+  `t/2159-jawn-web-next-five-4.t`.
+- **A2 MutationObserver, FormData and editor JS bindings landed 2026-12-24:**
+  `src/dom.rs` adds `take_observer_records`/`pending_observer_records`;
+  `src/dom_bindings.rs` exposes `MutationObserver`
+  (observe/disconnect/takeRecords over the live observer registry, callbacks
+  delivered in a microtask), `new FormData(form)` over
+  `__jawn_dom_form_entries`, and element `setRangeText`, `contentEditable`
+  and `isContentEditable`. Tests:
+  `mutation_observer_form_data_and_editor_bindings_roundtrip` and
+  `t/2159-jawn-web-next-five-4.t`.
+- **A2 pointer capture landed 2026-12-24:** `src/events.rs` adds
+  `PointerCapture`, `set_pointer_capture`/`set_pointer_capture_as`/
+  `release_pointer_capture`/`has_pointer_capture`/`pointer_capture`,
+  retargets pointer events to the capturing node, dispatches
+  `gotpointercapture`/`lostpointercapture` and releases implicitly on
+  `pointerup`/`pointercancel`; `src/dom_bindings.rs` exposes
+  `setPointerCapture`/`releasePointerCapture`/`hasPointerCapture`. Tests:
+  `pointer_capture_retargets_moves_and_releases`,
+  `pointer_capture_host_functions_roundtrip` and
+  `t/2159-jawn-web-next-five-4.t`.
+- **A2/A3 form control painting breadth landed 2026-12-24:** `src/style.rs`
+  adds UA defaults for `range`, `color`, `progress`, `meter` and `textarea`
+  `white-space: pre-wrap`; `src/layout.rs` paints the range track/thumb, colour
+  swatch, progress/meter bars and multi-line textarea text. Tests:
+  `range_color_progress_meter_and_textarea_paint` and
+  `t/2159-jawn-web-next-five-4.t`.
+

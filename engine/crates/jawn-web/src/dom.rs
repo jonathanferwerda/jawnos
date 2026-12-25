@@ -306,11 +306,13 @@ pub struct Dom {
     pub(crate) form_state: HashMap<NodeId, ElementState>,
     /// Stored `(scrollLeft, scrollTop)` per element, non-negative pixels.
     pub(crate) scroll_state: HashMap<NodeId, (i32, i32)>,
+    pub(crate) pointer_captures: HashMap<u32, crate::events::PointerCapture>,
     pub(crate) active_element: Option<NodeId>,
     pub(crate) mutations: Vec<MutationRecord>,
     pub(crate) revision: u64,
     pub(crate) invalidation: Invalidation,
     pub(crate) event_trace: Option<Vec<(NodeId, crate::events::Event)>>,
+    pub(crate) document_selection: crate::selection::DocumentSelection,
     pub(crate) max_nodes: usize,
 }
 
@@ -335,11 +337,13 @@ impl Dom {
             next_observer_id: 1,
             form_state: HashMap::new(),
             scroll_state: HashMap::new(),
+            pointer_captures: HashMap::new(),
             active_element: None,
             mutations: Vec::new(),
             revision: 0,
             invalidation: Invalidation::NONE,
             event_trace: None,
+            document_selection: crate::selection::DocumentSelection::default(),
             max_nodes: html::DEFAULT_MAX_NODES,
         }
     }
@@ -563,6 +567,22 @@ impl Dom {
 
     pub fn remove_mutation_observer(&mut self, id: MutationObserverId) {
         self.observers.remove(&id);
+    }
+
+    /// Drain the queued records of one observer without running its callback
+    /// (the JS `MutationObserver.takeRecords()` shape).
+    pub fn take_observer_records(&mut self, id: MutationObserverId) -> Vec<MutationRecord> {
+        self.observers
+            .get_mut(&id)
+            .map(|observer| std::mem::take(&mut observer.pending))
+            .unwrap_or_default()
+    }
+
+    /// The number of records currently queued for one observer.
+    pub fn pending_observer_records(&self, id: MutationObserverId) -> usize {
+        self.observers
+            .get(&id)
+            .map_or(0, |observer| observer.pending.len())
     }
 
     pub fn observer_count(&self) -> usize {
@@ -1695,11 +1715,7 @@ impl SelectorTarget for DomTarget<'_> {
     }
 
     fn is_read_write(&self) -> bool {
-        self.dom.is_text_editable(self.node)
-            || self
-                .dom
-                .attr(self.node, "contenteditable")
-                .map_or(false, |value| !value.eq_ignore_ascii_case("false"))
+        self.dom.is_text_editable(self.node) || self.dom.contenteditable_host(self.node).is_some()
     }
 
     fn is_enabled(&self) -> bool {

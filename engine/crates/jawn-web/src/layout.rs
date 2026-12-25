@@ -22,8 +22,8 @@ use crate::css::StyleSheet;
 use crate::html::{Document, Element, Node as HtmlNode};
 use crate::text::{self, TextEngine, TextPiece};
 use crate::style::{
-    compute_style, AlignItems, BorderStyle, BoxSizing, Clear, ComputedStyle, Display, Edges,
-    FlexDirection, FlexWrap, FloatSide, GridAreas, GridLine, GridTrack, JustifyContent,
+    compute_style, parse_color, AlignItems, BorderStyle, BoxSizing, Clear, ComputedStyle, Display,
+    Edges, FlexDirection, FlexWrap, FloatSide, GridAreas, GridLine, GridTrack, JustifyContent,
     JustifyItems, Length, LinearLength, LineHeight, ListStyle, MAX_GRID_TRACKS, Overflow, Position,
     TextDecoration, TextOverflow, TextTransform, VerticalAlign, Visibility, WhiteSpace, WordBreak,
 };
@@ -173,7 +173,10 @@ fn control_label(element: &Element) -> Option<String> {
     match element.tag.as_str() {
         "input" => {
             let kind = input_kind(element);
-            if matches!(kind.as_str(), "checkbox" | "radio" | "hidden") {
+            if matches!(
+                kind.as_str(),
+                "checkbox" | "radio" | "hidden" | "range" | "color"
+            ) {
                 return None;
             }
             let value = element.attr("value");
@@ -190,12 +193,103 @@ fn control_label(element: &Element) -> Option<String> {
             })
         }
         "select" => select_label(element),
+        "progress" | "meter" => Some(String::new()),
         "img" => element
             .attr("alt")
             .map(str::trim)
             .filter(|alt| !alt.is_empty())
             .map(str::to_string),
         _ => None,
+    }
+}
+
+fn attr_number(element: &Element, name: &str) -> Option<f64> {
+    element
+        .attr(name)
+        .and_then(|value| value.trim().parse::<f64>().ok())
+        .filter(|value| value.is_finite())
+}
+
+fn control_fraction(value: f64, min: f64, max: f64) -> f64 {
+    if !(max > min) {
+        return 0.0;
+    }
+    ((value - min) / (max - min)).clamp(0.0, 1.0)
+}
+
+/// Paint the value-dependent parts of form controls: range track/thumb,
+/// colour swatch, progress and meter bars. The control box, background and
+/// border come from the UA defaults and the cascade.
+fn paint_control_extras(
+    element: &Element,
+    style: &ComputedStyle,
+    content_x: i32,
+    content_y: i32,
+    content_width: i32,
+    content_height: i32,
+    out: &mut Vec<Node>,
+) {
+    let kind = match element.tag.as_str() {
+        "input" => input_kind(element),
+        "progress" | "meter" => element.tag.clone(),
+        _ => return,
+    };
+    match kind.as_str() {
+        "range" => {
+            let min = attr_number(element, "min").unwrap_or(0.0);
+            let max = attr_number(element, "max").unwrap_or(100.0);
+            let value = attr_number(element, "value").unwrap_or(min);
+            let fraction = control_fraction(value, min, max);
+            let track_height = (content_height / 3).clamp(2, 6);
+            let track_y = content_y + (content_height - track_height) / 2;
+            out.push(Node::fill(
+                Rect::new(content_x, track_y, content_width, track_height),
+                Color::rgba(180, 180, 180, 255),
+            ));
+            let thumb_width = content_height.clamp(6, 14).min(content_width.max(1));
+            let travel = (content_width - thumb_width).max(0);
+            let thumb_x = content_x + (fraction * travel as f64).round() as i32;
+            out.push(Node::fill(
+                Rect::new(thumb_x, content_y, thumb_width, content_height),
+                style.color,
+            ));
+        }
+        "color" => {
+            let colour = element
+                .attr("value")
+                .and_then(parse_color)
+                .unwrap_or(Color::BLACK);
+            out.push(Node::fill(
+                Rect::new(content_x, content_y, content_width, content_height),
+                colour,
+            ));
+        }
+        "progress" | "meter" => {
+            let (min, max, value) = if kind == "progress" {
+                let max = attr_number(element, "max").unwrap_or(1.0).max(0.0);
+                (0.0, max, attr_number(element, "value"))
+            } else {
+                let min = attr_number(element, "min").unwrap_or(0.0);
+                let max = attr_number(element, "max").unwrap_or(1.0);
+                (min, max, Some(attr_number(element, "value").unwrap_or(min)))
+            };
+            let fill_colour = if kind == "meter" {
+                Color::rgba(60, 160, 80, 255)
+            } else {
+                Color::rgba(60, 120, 220, 255)
+            };
+            if let Some(value) = value {
+                let fraction = control_fraction(value, min, max);
+                let width = (fraction * content_width as f64).round() as i32;
+                if width > 0 {
+                    out.push(Node::fill(
+                        Rect::new(content_x, content_y, width, content_height),
+                        fill_colour,
+                    ));
+                }
+            }
+        }
+        _ => {}
     }
 }
 
@@ -1419,6 +1513,17 @@ impl<'a> Layout<'a> {
                     out,
                 );
             }
+        }
+        if paints {
+            paint_control_extras(
+                element,
+                style,
+                content_x,
+                content_y,
+                content_width,
+                content_height,
+                out,
+            );
         }
         if paints && is_checkable_control(element) && element.attr("checked").is_some() {
             let inset = if input_kind(element) == "radio" { 3 } else { 2 };
@@ -5211,6 +5316,38 @@ mod tests {
         let frame = render_frame(&document, &sheet, 40, 30);
         assert_eq!(frame.pixel(30, 2), Color::rgba(255, 0, 0, 255), "first p red");
         assert_eq!(frame.pixel(30, 10), Color::rgba(0, 255, 0, 255), "second p green");
+    }
+
+    #[test]
+    fn range_color_progress_meter_and_textarea_paint() {
+        let sheet = StyleSheet::parse("");
+        let range_doc = parse("<input type=\"range\" min=\"0\" max=\"100\" value=\"50\">");
+        let frame = render_frame(&range_doc, &sheet, 140, 24);
+        assert_eq!(frame.pixel(10, 5), Color::rgba(180, 180, 180, 255), "range track");
+        assert_eq!(frame.pixel(60, 5), Color::BLACK, "range thumb at the midpoint");
+        assert_ne!(frame.pixel(115, 5), Color::BLACK, "thumb does not reach the end");
+
+        let color_doc = parse("<input type=\"color\" value=\"#ff0000\">");
+        let frame = render_frame(&color_doc, &sheet, 40, 40);
+        assert_eq!(frame.pixel(10, 10), Color::rgba(255, 0, 0, 255), "colour swatch");
+
+        let progress_doc = parse("<progress max=\"10\" value=\"5\"></progress>");
+        let frame = render_frame(&progress_doc, &sheet, 140, 24);
+        assert_eq!(frame.pixel(10, 5), Color::rgba(60, 120, 220, 255), "progress fill");
+        assert_eq!(frame.pixel(100, 5), Color::rgba(230, 230, 230, 255), "progress track");
+
+        let meter_doc = parse("<meter min=\"0\" max=\"10\" value=\"5\"></meter>");
+        let frame = render_frame(&meter_doc, &sheet, 140, 24);
+        assert_eq!(frame.pixel(10, 5), Color::rgba(60, 160, 80, 255), "meter fill");
+        assert_eq!(frame.pixel(100, 5), Color::rgba(230, 230, 230, 255), "meter track");
+
+        let textarea_doc = parse("<textarea>one\ntwo</textarea>");
+        let scene = render_scene(&textarea_doc, &sheet, 200, 60);
+        let texts = scene_text_nodes(&scene);
+        assert_eq!(texts.len(), 2, "textarea keeps both lines");
+        assert_eq!(texts[0].1, "one");
+        assert_eq!(texts[1].1, "two");
+        assert!(texts[1].0.y > texts[0].0.y, "second line sits below the first");
     }
 
     #[test]

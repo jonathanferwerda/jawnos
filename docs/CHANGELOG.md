@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-25
 
+- v0.1.7256 - engine: jawn-web A2 next five slices 4 (contenteditable, Selection/Range, JS bindings, pointer capture, control painting)
 - v0.1.7255 - engine: jawn-web A3 text bidi wiring (direction/unicode-bidi, visual runs in layout)
 - v0.1.7254 - engine: jawn-web A4 next five slices 6 (jawnjs delete, bind, Error subclasses, URI functions, do...while)
 - v0.1.7253 - docs: propose agent teams design and roadmap entry (job 00000031)

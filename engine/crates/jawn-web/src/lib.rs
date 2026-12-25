@@ -68,6 +68,7 @@ mod jawnjs_backend;
 mod runtime;
 mod sandbox;
 mod scripts;
+mod selection;
 #[cfg(feature = "spidermonkey")]
 mod spidermonkey;
 mod service_worker;
@@ -121,8 +122,9 @@ pub use download::{
 pub use dynamic_assets::{
     AssetFailure, DynamicAssetReport, MAX_DYNAMIC_PASSES, MAX_DYNAMIC_STYLE_BYTES,
 };
-pub use events::{Event, EventPhase, Listener, ListenerCallback, ListenerId, Modifiers};
+pub use events::{Event, EventPhase, Listener, ListenerCallback, ListenerId, Modifiers, PointerCapture};
 pub use forms::{ElementState, FormSubmission};
+pub use selection::{DocumentSelection, SelectionPoint};
 pub use hardening::{
     host_call_depth, install_integrity, validate_host_name, validate_host_string,
     with_host_boundary, BoundaryError, HostArguments, ReentrancyGuard,

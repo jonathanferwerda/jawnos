@@ -65,6 +65,15 @@ impl Modifiers {
     }
 }
 
+/// An active pointer capture: the element receiving the pointer's events until
+/// release, plus the pointer identity captured with it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PointerCapture {
+    pub node: NodeId,
+    pub pointer_type: String,
+    pub primary: bool,
+}
+
 /// One event crossing the DOM.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Event {
@@ -989,8 +998,84 @@ impl Dom {
         self.dispatch_event(node, event)
     }
 
+    /// Capture `pointer_id` to `node`; returns false if the pointer is already
+    /// captured by another node. Dispatches a bubbling, non-cancelable
+    /// `gotpointercapture` on the capturing node.
+    pub fn set_pointer_capture_as(
+        &mut self,
+        node: NodeId,
+        pointer_id: u32,
+        pointer_type: &str,
+        primary: bool,
+    ) -> bool {
+        if node >= self.len() {
+            return false;
+        }
+        if let Some(existing) = self.pointer_captures.get(&pointer_id) {
+            return existing.node == node;
+        }
+        let capture = PointerCapture {
+            node,
+            pointer_type: pointer_type.to_string(),
+            primary,
+        };
+        self.pointer_captures.insert(pointer_id, capture.clone());
+        self.dispatch_pointer_capture("gotpointercapture", &capture, pointer_id);
+        true
+    }
+
+    /// Capture `pointer_id` to `node` as the primary mouse pointer.
+    pub fn set_pointer_capture(&mut self, node: NodeId, pointer_id: u32) -> bool {
+        self.set_pointer_capture_as(node, pointer_id, "mouse", true)
+    }
+
+    /// Release `pointer_id` only when `node` owns the capture; dispatches a
+    /// bubbling, non-cancelable `lostpointercapture` on `node`.
+    pub fn release_pointer_capture(&mut self, node: NodeId, pointer_id: u32) -> bool {
+        let owned = self
+            .pointer_captures
+            .get(&pointer_id)
+            .map_or(false, |capture| capture.node == node);
+        if !owned {
+            return false;
+        }
+        if let Some(capture) = self.pointer_captures.remove(&pointer_id) {
+            self.dispatch_pointer_capture("lostpointercapture", &capture, pointer_id);
+        }
+        true
+    }
+
+    /// True when `node` owns the capture for `pointer_id`.
+    pub fn has_pointer_capture(&self, node: NodeId, pointer_id: u32) -> bool {
+        self.pointer_captures
+            .get(&pointer_id)
+            .map_or(false, |capture| capture.node == node)
+    }
+
+    /// The node currently capturing `pointer_id`.
+    pub fn pointer_capture(&self, pointer_id: u32) -> Option<NodeId> {
+        self.pointer_captures
+            .get(&pointer_id)
+            .map(|capture| capture.node)
+    }
+
+    fn dispatch_pointer_capture(&mut self, kind: &str, capture: &PointerCapture, pointer_id: u32) {
+        let event = Event::new(kind)
+            .with_bubbles(true)
+            .with_cancelable(false)
+            .with_pointer(pointer_id, &capture.pointer_type, capture.primary);
+        self.dispatch_event(capture.node, event);
+    }
+
+    fn implicit_release_pointer_capture(&mut self, pointer_id: u32) {
+        if let Some(capture) = self.pointer_captures.remove(&pointer_id) {
+            self.dispatch_pointer_capture("lostpointercapture", &capture, pointer_id);
+        }
+    }
+
     /// Dispatch a bubbling, cancelable pointer event with pointer identity/type,
-    /// the changed `button`, pressed `buttons` and viewport coordinates.
+    /// the changed `button`, pressed `buttons` and viewport coordinates. An
+    /// active pointer capture retargets the event to the capturing node.
     pub fn pointer_event(
         &mut self,
         kind: &str,
@@ -1003,6 +1088,11 @@ impl Dom {
         button: i16,
         buttons: u16,
     ) -> Event {
+        let target = self
+            .pointer_captures
+            .get(&pointer_id)
+            .map(|capture| capture.node)
+            .unwrap_or(node);
         let event = Event::new(kind)
             .with_bubbles(true)
             .with_cancelable(true)
@@ -1010,7 +1100,7 @@ impl Dom {
             .with_button(button)
             .with_buttons(buttons)
             .with_pointer(pointer_id, pointer_type, primary);
-        self.dispatch_event(node, event)
+        self.dispatch_event(target, event)
     }
 
     /// Dispatch `pointerdown` for a pointer pressed at viewport coordinates.
@@ -1072,7 +1162,7 @@ impl Dom {
         client_y: i32,
         button: i16,
     ) -> Event {
-        self.pointer_event(
+        let event = self.pointer_event(
             "pointerup",
             node,
             pointer_id,
@@ -1082,7 +1172,9 @@ impl Dom {
             client_y,
             button,
             0,
-        )
+        );
+        self.implicit_release_pointer_capture(pointer_id);
+        event
     }
 
     /// Dispatch `pointercancel` for a pointer the host cancelled.
@@ -1095,7 +1187,7 @@ impl Dom {
         client_x: i32,
         client_y: i32,
     ) -> Event {
-        self.pointer_event(
+        let event = self.pointer_event(
             "pointercancel",
             node,
             pointer_id,
@@ -1105,7 +1197,9 @@ impl Dom {
             client_y,
             -1,
             0,
-        )
+        );
+        self.implicit_release_pointer_capture(pointer_id);
+        event
     }
 
     /// Dispatch a touch event (`touchstart`/`touchmove`/`touchend`/
@@ -1821,5 +1915,71 @@ mod tests {
         assert!(hub.snapshot().types().is_empty());
         let session = DragSession::new();
         assert!(session.hub().snapshot().is_empty());
+    }
+
+    #[test]
+    fn pointer_capture_retargets_moves_and_releases() {
+        let mut dom = Dom::parse("<div id=\"a\"></div><div id=\"b\"><span id=\"s\"></span></div>");
+        let a = dom.get_element_by_id("a").unwrap();
+        let b = dom.get_element_by_id("b").unwrap();
+        let s = dom.get_element_by_id("s").unwrap();
+        let seen = Rc::new(RefCell::new(Vec::new()));
+        let s1 = seen.clone();
+        dom.add_event_listener(a, "gotpointercapture", false, move |event, _| {
+            s1.borrow_mut()
+                .push(format!("got:{}:{}", event.pointer_id.unwrap_or(99), event.target == Some(a)));
+        });
+        let s2 = seen.clone();
+        dom.add_event_listener(a, "lostpointercapture", false, move |event, _| {
+            s2.borrow_mut()
+                .push(format!("lost:{}:{}", event.pointer_id.unwrap_or(99), event.target == Some(a)));
+        });
+        let s3 = seen.clone();
+        dom.add_event_listener(a, "pointermove", false, move |event, _| {
+            s3.borrow_mut()
+                .push(format!("move:a:{}", event.target == Some(a)));
+        });
+        let s4 = seen.clone();
+        dom.add_event_listener(s, "pointermove", false, move |_event, _| {
+            s4.borrow_mut().push("move:s".to_string());
+        });
+        let s5 = seen.clone();
+        dom.add_event_listener(a, "pointerup", false, move |event, _| {
+            s5.borrow_mut()
+                .push(format!("up:a:{}", event.target == Some(a)));
+        });
+        let s6 = seen.clone();
+        dom.add_event_listener(b, "gotpointercapture", false, move |_event, _| {
+            s6.borrow_mut().push("got:b".to_string());
+        });
+
+        assert!(!dom.release_pointer_capture(a, 5));
+        assert!(dom.set_pointer_capture_as(a, 5, "pen", true));
+        assert!(dom.has_pointer_capture(a, 5));
+        assert!(!dom.has_pointer_capture(b, 5));
+        assert!(!dom.set_pointer_capture_as(b, 5, "pen", true));
+        let event = dom.pointer_move(s, 5, "pen", true, 10, 20, 1);
+        assert_eq!(event.target, Some(a));
+        assert_eq!(event.pointer_type.as_deref(), Some("pen"));
+        assert_eq!(dom.pointer_capture(5), Some(a));
+        let event = dom.pointer_up(s, 5, "pen", true, 10, 20, 0);
+        assert_eq!(event.target, Some(a));
+        assert_eq!(dom.pointer_capture(5), None);
+        assert!(!dom.has_pointer_capture(a, 5));
+
+        assert!(dom.set_pointer_capture(b, 5));
+        assert!(!dom.release_pointer_capture(a, 5));
+        assert!(dom.release_pointer_capture(b, 5));
+        assert_eq!(dom.pointer_capture(5), None);
+        assert_eq!(
+            seen.borrow().as_slice(),
+            [
+                "got:5:true",
+                "move:a:true",
+                "up:a:true",
+                "lost:5:true",
+                "got:b",
+            ]
+        );
     }
 }

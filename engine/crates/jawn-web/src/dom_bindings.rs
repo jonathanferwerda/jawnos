@@ -453,6 +453,29 @@ pub const DOM_SHIM_JS: &str = r#"
       setSelectionRange: function (start, end) {
         return !!__jawn_dom_set_selection(id, Number(start), Number(end));
       },
+      setRangeText: function (replacement, start, end) {
+        var current = __jawn_dom_selection(id);
+        var range = current === null || current === undefined ? null : JSON.parse(String(current));
+        var from = start === undefined ? (range ? range.start : 0) : Number(start);
+        var to = end === undefined ? (range ? range.end : from) : Number(end);
+        return !!__jawn_dom_set_range_text(id, String(replacement), from, to);
+      },
+      get contentEditable() {
+        var value = __jawn_dom_get_attr(id, 'contenteditable');
+        if (value === null || value === undefined) return 'inherit';
+        return String(value) === '' ? 'true' : String(value);
+      },
+      set contentEditable(value) { __jawn_dom_set_attr(id, 'contenteditable', String(value)); },
+      get isContentEditable() { return !!__jawn_dom_is_contenteditable(id); },
+      setPointerCapture: function (pointerId) {
+        return !!__jawn_dom_set_pointer_capture(id, Number(pointerId) || 0);
+      },
+      releasePointerCapture: function (pointerId) {
+        return !!__jawn_dom_release_pointer_capture(id, Number(pointerId) || 0);
+      },
+      hasPointerCapture: function (pointerId) {
+        return !!__jawn_dom_has_pointer_capture(id, Number(pointerId) || 0);
+      },
       select: function () { return !!__jawn_dom_select_all(id); },
       get compositionText() {
         var text = __jawn_dom_composition_text(id);
@@ -958,6 +981,33 @@ pub const DOM_SHIM_JS: &str = r#"
     enumerable: true
   });
 
+  var selectionState = function () {
+    return JSON.parse(String(__jawn_selection_state()));
+  };
+  var selectionObject = {
+    get anchorNode() { return wrap(selectionState().anchorNode); },
+    get anchorOffset() { return Number(selectionState().anchorOffset); },
+    get focusNode() { return wrap(selectionState().focusNode); },
+    get focusOffset() { return Number(selectionState().focusOffset); },
+    get isCollapsed() { return !!selectionState().collapsed; },
+    get rangeCount() { return 1; },
+    toString: function () { return String(selectionState().text); },
+    collapse: function (node, offset) {
+      var id = node && node._id !== undefined ? Number(node._id) : DOCUMENT;
+      return !!__jawn_selection_collapse(id, Number(offset) || 0);
+    },
+    extend: function (node, offset) {
+      var id = node && node._id !== undefined ? Number(node._id) : DOCUMENT;
+      return !!__jawn_selection_extend(id, Number(offset) || 0);
+    },
+    selectAllChildren: function (node) {
+      return !!(node && node._id !== undefined && __jawn_selection_select_children(Number(node._id)));
+    },
+    removeAllRanges: function () { __jawn_selection_clear(); }
+  };
+  globalThis.getSelection = function () { return selectionObject; };
+  document.getSelection = function () { return selectionObject; };
+
   var location = JSON.parse(String(__jawn_dom_location()));
   globalThis.window = globalThis;
   globalThis.self = globalThis;
@@ -965,6 +1015,126 @@ pub const DOM_SHIM_JS: &str = r#"
   globalThis.location = location;
   globalThis.Event = Event;
   globalThis.CustomEvent = CustomEvent;
+  function FormData(form) {
+    if (!(this instanceof FormData)) throw new TypeError('FormData requires new');
+    this._entries = [];
+    if (form && form._id !== undefined) {
+      var raw = __jawn_dom_form_entries(Number(form._id));
+      var pairs = raw === null || raw === undefined ? [] : JSON.parse(String(raw));
+      for (var i = 0; i < pairs.length; i++) {
+        this._entries.push([String(pairs[i][0]), String(pairs[i][1])]);
+      }
+    }
+  }
+  FormData.prototype.append = function (name, value) {
+    this._entries.push([String(name), String(value)]);
+  };
+  FormData.prototype.set = function (name, value) {
+    var key = String(name);
+    var replaced = false;
+    var next = [];
+    for (var i = 0; i < this._entries.length; i++) {
+      if (this._entries[i][0] === key) {
+        if (!replaced) {
+          next.push([key, String(value)]);
+          replaced = true;
+        }
+      } else {
+        next.push(this._entries[i]);
+      }
+    }
+    if (!replaced) next.push([key, String(value)]);
+    this._entries = next;
+  };
+  FormData.prototype.get = function (name) {
+    var key = String(name);
+    for (var i = 0; i < this._entries.length; i++) {
+      if (this._entries[i][0] === key) return this._entries[i][1];
+    }
+    return null;
+  };
+  FormData.prototype.getAll = function (name) {
+    var key = String(name);
+    var out = [];
+    for (var i = 0; i < this._entries.length; i++) {
+      if (this._entries[i][0] === key) out.push(this._entries[i][1]);
+    }
+    return out;
+  };
+  FormData.prototype.has = function (name) { return this.get(name) !== null; };
+  FormData.prototype.delete = function (name) {
+    var key = String(name);
+    this._entries = this._entries.filter(function (entry) { return entry[0] !== key; });
+  };
+  FormData.prototype.keys = function () {
+    return this._entries.map(function (entry) { return entry[0]; });
+  };
+  FormData.prototype.values = function () {
+    return this._entries.map(function (entry) { return entry[1]; });
+  };
+  FormData.prototype.entries = function () {
+    return this._entries.map(function (entry) { return [entry[0], entry[1]]; });
+  };
+  FormData.prototype.forEach = function (callback) {
+    for (var i = 0; i < this._entries.length; i++) {
+      callback.call(this._entries[i], this._entries[i][1], this._entries[i][0], this);
+    }
+  };
+  globalThis.FormData = FormData;
+
+  var mutationObservers = [];
+  var nextObserverToken = 1;
+  function MutationObserver(callback) {
+    if (!(this instanceof MutationObserver)) throw new TypeError('MutationObserver requires new');
+    this._callback = callback;
+    this._token = nextObserverToken++;
+    this._disconnected = false;
+    mutationObservers.push(this);
+  }
+  MutationObserver.prototype.observe = function (target, options) {
+    if (!target || target._id === undefined) throw new TypeError('observe target is not a Node');
+    options = options || {};
+    this._disconnected = false;
+    var filter = Array.isArray(options.attributeFilter) ? options.attributeFilter.join(',') : '';
+    __jawn_mo_observe(
+      this._token, Number(target._id),
+      !!options.childList, !!options.attributes, !!options.characterData,
+      !!options.subtree, !!options.attributeOldValue, !!options.characterDataOldValue, filter);
+    var self = this;
+    if (typeof Promise === 'function' && Promise.resolve) {
+      Promise.resolve().then(function () {
+        if (self._disconnected) return;
+        var records = self.takeRecords();
+        if (records.length && typeof self._callback === 'function') {
+          self._callback.call(self, records, self);
+        }
+      });
+    }
+  };
+  MutationObserver.prototype.disconnect = function () {
+    this._disconnected = true;
+    __jawn_mo_disconnect(this._token);
+    var at = mutationObservers.indexOf(this);
+    if (at >= 0) mutationObservers.splice(at, 1);
+  };
+  MutationObserver.prototype.takeRecords = function () {
+    if (this._disconnected) return [];
+    var raw = __jawn_mo_take(this._token);
+    var list = raw === null || raw === undefined ? [] : JSON.parse(String(raw));
+    return list.map(function (record) {
+      return {
+        type: record.type,
+        target: wrap(record.target),
+        addedNodes: (record.addedNodes || []).map(function (nodeId) { return wrap(nodeId); }),
+        removedNodes: (record.removedNodes || []).map(function (nodeId) { return wrap(nodeId); }),
+        attributeName: record.attributeName === null || record.attributeName === undefined
+          ? null : String(record.attributeName),
+        oldValue: record.oldValue === null || record.oldValue === undefined
+          ? null : String(record.oldValue)
+      };
+    });
+  };
+  globalThis.MutationObserver = MutationObserver;
   globalThis.window.document = document;
   globalThis.window.location = location;
   globalThis.getComputedStyle = function (element) {
@@ -1279,6 +1449,75 @@ fn push_json_string(out: &mut String, value: &str) {
         }
     }
     out.push('"');
+}
+
+fn mutation_records_json(records: &[crate::dom::MutationRecord]) -> String {
+    let mut out = String::from("[");
+    for (index, record) in records.iter().enumerate() {
+        if index > 0 {
+            out.push(',');
+        }
+        out.push_str("{\"type\":");
+        let kind = match record.kind {
+            crate::dom::MutationKind::ChildList => "childList",
+            crate::dom::MutationKind::Attributes => "attributes",
+            crate::dom::MutationKind::CharacterData => "characterData",
+        };
+        push_json_string(&mut out, kind);
+        out.push_str(",\"target\":");
+        out.push_str(&record.target.to_string());
+        out.push_str(",\"addedNodes\":");
+        out.push_str(&ids_json(&record.added));
+        out.push_str(",\"removedNodes\":");
+        out.push_str(&ids_json(&record.removed));
+        out.push_str(",\"attributeName\":");
+        match &record.attribute_name {
+            Some(name) => push_json_string(&mut out, name),
+            None => out.push_str("null"),
+        }
+        out.push_str(",\"oldValue\":");
+        match &record.old_value {
+            Some(value) => push_json_string(&mut out, value),
+            None => out.push_str("null"),
+        }
+        out.push('}');
+    }
+    out.push(']');
+    out
+}
+
+fn form_entries_json(entries: &[(String, String)]) -> String {
+    let mut out = String::from("[");
+    for (index, (name, value)) in entries.iter().enumerate() {
+        if index > 0 {
+            out.push(',');
+        }
+        out.push('[');
+        push_json_string(&mut out, name);
+        out.push(',');
+        push_json_string(&mut out, value);
+        out.push(']');
+    }
+    out.push(']');
+    out
+}
+
+fn selection_state_json(dom: &Dom) -> String {
+    let selection = dom.document_selection();
+    let mut out = String::from("{\"anchorNode\":");
+    out.push_str(&selection.anchor.node.to_string());
+    out.push_str(",\"anchorOffset\":");
+    out.push_str(&selection.anchor.offset.to_string());
+    out.push_str(",\"focusNode\":");
+    out.push_str(&selection.focus.node.to_string());
+    out.push_str(",\"focusOffset\":");
+    out.push_str(&selection.focus.offset.to_string());
+    out.push_str(",\"collapsed\":");
+    out.push_str(if selection.is_collapsed() { "true" } else { "false" });
+    out.push_str(",\"text\":");
+    push_json_string(&mut out, &dom.selection_text());
+    out.push('}');
+    out
 }
 
 fn strings_json(values: &[String]) -> String {
@@ -1845,6 +2084,143 @@ pub(crate) fn install_dom_host_functions_with_policy_and_console(
     dom_host!(runtime, slot, "__jawn_dom_select_all", |dom, args| {
         let node = arg_id(args, 0, "node")?;
         Ok(JsValue::Bool(dom.select_all(node)))
+    });
+    dom_host!(runtime, slot, "__jawn_selection_state", |dom, _args| {
+        Ok(JsValue::String(selection_state_json(dom)))
+    });
+    dom_host!(runtime, slot, "__jawn_selection_set", |dom, args| {
+        let anchor_node = arg_id(args, 0, "anchor node")?;
+        let anchor_offset = arg_id(args, 1, "anchor offset")?;
+        let focus_node = arg_id(args, 2, "focus node")?;
+        let focus_offset = arg_id(args, 3, "focus offset")?;
+        Ok(JsValue::Bool(dom.set_document_selection(
+            crate::selection::SelectionPoint::new(anchor_node, anchor_offset),
+            crate::selection::SelectionPoint::new(focus_node, focus_offset),
+        )))
+    });
+    dom_host!(runtime, slot, "__jawn_selection_collapse", |dom, args| {
+        let node = arg_id(args, 0, "node")?;
+        let offset = arg_id(args, 1, "offset")?;
+        Ok(JsValue::Bool(dom.collapse_document_selection(node, offset)))
+    });
+    dom_host!(runtime, slot, "__jawn_selection_extend", |dom, args| {
+        let node = arg_id(args, 0, "node")?;
+        let offset = arg_id(args, 1, "offset")?;
+        Ok(JsValue::Bool(dom.extend_document_selection(node, offset)))
+    });
+    dom_host!(runtime, slot, "__jawn_selection_select_children", |dom, args| {
+        let node = arg_id(args, 0, "node")?;
+        Ok(JsValue::Bool(dom.select_all_children(node)))
+    });
+    dom_host!(runtime, slot, "__jawn_selection_select_all", |dom, _args| {
+        Ok(JsValue::Bool(dom.select_all_document()))
+    });
+    dom_host!(runtime, slot, "__jawn_selection_clear", |dom, _args| {
+        Ok(JsValue::Bool(dom.clear_document_selection()))
+    });
+    let js_observers: Arc<Mutex<std::collections::HashMap<u64, crate::dom::MutationObserverId>>> =
+        Arc::new(Mutex::new(std::collections::HashMap::new()));
+    let js_observers_observe = Arc::clone(&js_observers);
+    dom_host!(runtime, slot, "__jawn_mo_observe", |dom, args| {
+        let token = arg_id(args, 0, "observer token")? as u64;
+        let target = arg_id(args, 1, "observer target")?;
+        if let Some(old) = js_observers_observe
+            .lock()
+            .ok()
+            .and_then(|map| map.get(&token).copied())
+        {
+            dom.remove_mutation_observer(old);
+        }
+        let mut init = crate::dom::MutationObserverInit::new();
+        if arg_bool(args, 2) {
+            init = init.child_list();
+        }
+        if arg_bool(args, 3) {
+            init = init.attributes();
+            if arg_bool(args, 6) {
+                init = init.attribute_old_value();
+            }
+            let filter = args.get(8).and_then(JsValue::as_str).unwrap_or("");
+            let names: Vec<String> = filter
+                .split(',')
+                .map(|name| name.trim().to_ascii_lowercase())
+                .filter(|name| !name.is_empty())
+                .collect();
+            let borrowed: Vec<&str> = names.iter().map(String::as_str).collect();
+            if !borrowed.is_empty() {
+                init = init.attribute_filter(&borrowed);
+            }
+        }
+        if arg_bool(args, 4) {
+            init = init.character_data();
+            if arg_bool(args, 7) {
+                init = init.character_data_old_value();
+            }
+        }
+        if arg_bool(args, 5) {
+            init = init.subtree();
+        }
+        let id = dom.add_mutation_observer(target, init, |_records, _dom| {});
+        if let Ok(mut map) = js_observers_observe.lock() {
+            map.insert(token, id);
+        }
+        Ok(JsValue::Undefined)
+    });
+    let js_observers_disconnect = Arc::clone(&js_observers);
+    dom_host!(runtime, slot, "__jawn_mo_disconnect", |dom, args| {
+        let token = arg_id(args, 0, "observer token")? as u64;
+        if let Some(id) = js_observers_disconnect
+            .lock()
+            .ok()
+            .and_then(|mut map| map.remove(&token))
+        {
+            dom.remove_mutation_observer(id);
+        }
+        Ok(JsValue::Bool(true))
+    });
+    let js_observers_take = Arc::clone(&js_observers);
+    dom_host!(runtime, slot, "__jawn_mo_take", |dom, args| {
+        let token = arg_id(args, 0, "observer token")? as u64;
+        let id = js_observers_take
+            .lock()
+            .ok()
+            .and_then(|map| map.get(&token).copied());
+        let records = match id {
+            Some(id) => dom.take_observer_records(id),
+            None => Vec::new(),
+        };
+        Ok(JsValue::String(mutation_records_json(&records)))
+    });
+    dom_host!(runtime, slot, "__jawn_dom_form_entries", |dom, args| {
+        let form = arg_id(args, 0, "form")?;
+        let entries = dom.form_data(form);
+        Ok(JsValue::String(form_entries_json(&entries)))
+    });
+    dom_host!(runtime, slot, "__jawn_dom_set_range_text", |dom, args| {
+        let node = arg_id(args, 0, "node")?;
+        let replacement = arg_str(args, 1, "replacement text")?;
+        let start = arg_id(args, 2, "range start")?;
+        let end = arg_id(args, 3, "range end")?;
+        Ok(JsValue::Bool(dom.set_range_text(node, &replacement, start, end)))
+    });
+    dom_host!(runtime, slot, "__jawn_dom_is_contenteditable", |dom, args| {
+        let node = arg_id(args, 0, "node")?;
+        Ok(JsValue::Bool(dom.is_contenteditable(node)))
+    });
+    dom_host!(runtime, slot, "__jawn_dom_set_pointer_capture", |dom, args| {
+        let node = arg_id(args, 0, "node")?;
+        let pointer_id = arg_id(args, 1, "pointer id")? as u32;
+        Ok(JsValue::Bool(dom.set_pointer_capture(node, pointer_id)))
+    });
+    dom_host!(runtime, slot, "__jawn_dom_release_pointer_capture", |dom, args| {
+        let node = arg_id(args, 0, "node")?;
+        let pointer_id = arg_id(args, 1, "pointer id")? as u32;
+        Ok(JsValue::Bool(dom.release_pointer_capture(node, pointer_id)))
+    });
+    dom_host!(runtime, slot, "__jawn_dom_has_pointer_capture", |dom, args| {
+        let node = arg_id(args, 0, "node")?;
+        let pointer_id = arg_id(args, 1, "pointer id")? as u32;
+        Ok(JsValue::Bool(dom.has_pointer_capture(node, pointer_id)))
     });
     dom_host!(runtime, slot, "__jawn_dom_insert_text", |dom, args| {
         let node = arg_id(args, 0, "node")?;
@@ -3502,6 +3878,250 @@ mod tests {
         ] {
             assert!(shim.contains(needle), "shim missing {needle}");
         }
+        drop(guard);
+    }
+
+    #[test]
+    fn document_selection_host_functions_roundtrip() {
+        let mut dom = Dom::parse("<div id=\"a\">Hello <b id=\"b\">big</b> world</div>");
+        let a = dom.get_element_by_id("a").unwrap();
+        let b = dom.get_element_by_id("b").unwrap();
+        let text_a = dom.children(a)[0];
+        let text_b = dom.children(b)[0];
+        let mut runtime = RecordingRuntime::new();
+        let guard = install_dom_host_functions(
+            &mut dom,
+            "https://example.test/selection",
+            &mut runtime,
+        )
+        .unwrap();
+        let shim = &runtime.evals[0];
+        assert!(shim.contains("globalThis.getSelection"));
+        assert!(shim.contains("selectionchange") || shim.contains("selectAllChildren"));
+        assert!(shim.contains("__jawn_selection_state"));
+
+        assert_eq!(
+            runtime
+                .call_global(
+                    "__jawn_selection_set",
+                    &[
+                        (text_a as f64).into(),
+                        2.0.into(),
+                        (text_b as f64).into(),
+                        2.0.into(),
+                    ]
+                )
+                .unwrap(),
+            JsValue::Bool(true)
+        );
+        let state = runtime
+            .call_global("__jawn_selection_state", &[])
+            .unwrap();
+        let state = state.as_str().unwrap();
+        assert!(state.contains("\"anchorNode\":"), "{state}");
+        assert!(state.contains("\"collapsed\":false"), "{state}");
+        assert!(state.contains("\"text\":\"llo bi\""), "{state}");
+        assert_eq!(dom.selection_text(), "llo bi");
+
+        assert_eq!(
+            runtime
+                .call_global("__jawn_selection_collapse", &[(text_a as f64).into(), 5.0.into()])
+                .unwrap(),
+            JsValue::Bool(true)
+        );
+        assert!(dom.document_selection().is_collapsed());
+        assert_eq!(
+            runtime
+                .call_global("__jawn_selection_extend", &[(text_b as f64).into(), 1.0.into()])
+                .unwrap(),
+            JsValue::Bool(true)
+        );
+        assert_eq!(dom.selection_text(), " b");
+        assert_eq!(
+            runtime
+                .call_global("__jawn_selection_select_children", &[(a as f64).into()])
+                .unwrap(),
+            JsValue::Bool(true)
+        );
+        assert_eq!(dom.selection_text(), "Hello big world");
+        assert_eq!(
+            runtime
+                .call_global("__jawn_selection_clear", &[])
+                .unwrap(),
+            JsValue::Bool(true)
+        );
+        assert!(dom.document_selection().is_collapsed());
+        drop(guard);
+    }
+
+    #[test]
+    fn mutation_observer_form_data_and_editor_bindings_roundtrip() {
+        let mut dom = Dom::parse(
+            "<form id=\"f\"><input name=\"q\" value=\"hi\">\
+             <input name=\"n\" value=\"2\"></form>\
+             <div id=\"box\"></div>\
+             <input id=\"t\" value=\"hello\">\
+             <div id=\"ed\" contenteditable=\"true\">x</div>",
+        );
+        let f = dom.get_element_by_id("f").unwrap();
+        let box_id = dom.get_element_by_id("box").unwrap();
+        let t = dom.get_element_by_id("t").unwrap();
+        let ed = dom.get_element_by_id("ed").unwrap();
+        let mut runtime = RecordingRuntime::new();
+        let guard = install_dom_host_functions(
+            &mut dom,
+            "https://example.test/editor",
+            &mut runtime,
+        )
+        .unwrap();
+        let shim = &runtime.evals[0];
+        for needle in [
+            "globalThis.MutationObserver",
+            "globalThis.FormData",
+            "__jawn_dom_form_entries",
+            "__jawn_mo_observe",
+            "setRangeText",
+            "get isContentEditable",
+        ] {
+            assert!(shim.contains(needle), "shim missing {needle}");
+        }
+
+        let token = 7.0;
+        assert_eq!(
+            runtime
+                .call_global(
+                    "__jawn_mo_observe",
+                    &[
+                        token.into(),
+                        (box_id as f64).into(),
+                        true.into(),
+                        false.into(),
+                        false.into(),
+                        false.into(),
+                        false.into(),
+                        false.into(),
+                        "".into(),
+                    ]
+                )
+                .unwrap(),
+            JsValue::Undefined
+        );
+        assert_eq!(dom.observer_count(), 1);
+        let child = dom.create_element("p");
+        dom.append_child(box_id, child).unwrap();
+        let records = runtime
+            .call_global("__jawn_mo_take", &[token.into()])
+            .unwrap();
+        let records = records.as_str().unwrap();
+        assert!(records.contains("\"type\":\"childList\""), "{records}");
+        assert!(records.contains(&format!("\"target\":{box_id}")), "{records}");
+        assert_eq!(
+            runtime
+                .call_global("__jawn_mo_disconnect", &[token.into()])
+                .unwrap(),
+            JsValue::Bool(true)
+        );
+        assert_eq!(dom.observer_count(), 0);
+        assert_eq!(
+            runtime
+                .call_global("__jawn_mo_take", &[token.into()])
+                .unwrap(),
+            JsValue::String("[]".into())
+        );
+
+        let entries = runtime
+            .call_global("__jawn_dom_form_entries", &[(f as f64).into()])
+            .unwrap();
+        assert_eq!(
+            entries,
+            JsValue::String("[[\"q\",\"hi\"],[\"n\",\"2\"]]".into())
+        );
+        assert_eq!(
+            runtime
+                .call_global(
+                    "__jawn_dom_set_range_text",
+                    &[(t as f64).into(), "XY".into(), 1.0.into(), 3.0.into()]
+                )
+                .unwrap(),
+            JsValue::Bool(true)
+        );
+        assert_eq!(dom.value(t).as_deref(), Some("hXYlo"));
+        assert_eq!(
+            runtime
+                .call_global("__jawn_dom_is_contenteditable", &[(ed as f64).into()])
+                .unwrap(),
+            JsValue::Bool(true)
+        );
+        drop(guard);
+    }
+
+    #[test]
+    fn pointer_capture_host_functions_roundtrip() {
+        let mut dom = Dom::parse("<div id=\"a\"></div><div id=\"b\"></div>");
+        let a = dom.get_element_by_id("a").unwrap();
+        let b = dom.get_element_by_id("b").unwrap();
+        let mut runtime = RecordingRuntime::new();
+        let guard =
+            install_dom_host_functions(&mut dom, "https://example.test/pointer", &mut runtime)
+                .unwrap();
+        let shim = &runtime.evals[0];
+        assert!(shim.contains("setPointerCapture"));
+        assert!(shim.contains("releasePointerCapture"));
+        assert!(shim.contains("hasPointerCapture"));
+        assert_eq!(
+            runtime
+                .call_global(
+                    "__jawn_dom_set_pointer_capture",
+                    &[(a as f64).into(), 3.0.into()]
+                )
+                .unwrap(),
+            JsValue::Bool(true)
+        );
+        assert_eq!(
+            runtime
+                .call_global(
+                    "__jawn_dom_has_pointer_capture",
+                    &[(a as f64).into(), 3.0.into()]
+                )
+                .unwrap(),
+            JsValue::Bool(true)
+        );
+        assert_eq!(
+            runtime
+                .call_global(
+                    "__jawn_dom_has_pointer_capture",
+                    &[(b as f64).into(), 3.0.into()]
+                )
+                .unwrap(),
+            JsValue::Bool(false)
+        );
+        assert_eq!(
+            runtime
+                .call_global(
+                    "__jawn_dom_release_pointer_capture",
+                    &[(b as f64).into(), 3.0.into()]
+                )
+                .unwrap(),
+            JsValue::Bool(false)
+        );
+        assert_eq!(
+            runtime
+                .call_global(
+                    "__jawn_dom_release_pointer_capture",
+                    &[(a as f64).into(), 3.0.into()]
+                )
+                .unwrap(),
+            JsValue::Bool(true)
+        );
+        assert_eq!(
+            runtime
+                .call_global(
+                    "__jawn_dom_has_pointer_capture",
+                    &[(a as f64).into(), 3.0.into()]
+                )
+                .unwrap(),
+            JsValue::Bool(false)
+        );
         drop(guard);
     }
 }
