@@ -3344,6 +3344,7 @@ $(document).on('change.ide_agent', '.ide_agent_host_pick', function () {
 	$('.ide_agent_host_pick').val(host).data('ide_agent_host_chosen', 1);
 	var panel = ideAgentPanel();
 	if (panel.length) { panel.data('coding_host', host); }
+	$('.coding_chat').each(function () { $(this).data('coding_host', host); });
 	if (ide_agent_selected && ide_agent_selected.name) {
 		ideAgentRemember({ name: ide_agent_selected.name, host: host });
 	}

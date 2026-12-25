@@ -1539,8 +1539,10 @@ sub coding_claim_messages_note {
 # model configured is skipped. Each assignment attempt wakes at most once
 # (keyed by corr, attempts and worker), so a thread that wakes and never acks
 # is not woken in a loop; a requeued attempt or a new assign changes the key.
-# Only a local Coding-thread member (agent coding-agent/...) with a thread
-# conversation is woken here; a remote peer's own manager runs the same tick.
+# A Coding-thread member (agent coding-agent/...) with a thread conversation is
+# woken on the machine its coding host resolves to: local here, or forwarded to
+# the peer's /manager/agent/host/wake when the conversation's host is remote
+# (e.g. the IDE machine dropdown is set to dev).
 sub coding_team_wake_tick {
 	my (%o) = @_;
 	my $common = (defined $o{'common'} && !ref $o{'common'} && length $o{'common'}) ? "$o{'common'}" : '';
@@ -1561,7 +1563,43 @@ sub coding_team_wake_tick {
 	my $host_for     = ref $o{'host_for'}     eq 'CODE' ? $o{'host_for'}     : \&subs::agent_host_for;
 	my $host_default = ref $o{'host_default'} eq 'CODE' ? $o{'host_default'} : \&subs::agent_host_default;
 	my $host_resolve = ref $o{'host_resolve'} eq 'CODE' ? $o{'host_resolve'} : \&subs::agent_host_resolve;
+	my $forward = ref $o{'forward'} eq 'CODE' ? $o{'forward'} : sub {
+		my ($host, $thread, $prompt, $tid, $corr, $worker) = @_;
+		return &subs::agent_host_forward($host, 'post', '/manager/agent/host/wake',
+			{ conversation => $thread, task => $prompt, team => $tid, corr => $corr, worker => $worker },
+			{ connect_timeout => 3, inactivity_timeout => 8, request_timeout => 15 });
+	};
 	my $msgdir = eval { &subs::agent_team_messages_dir($common) } // '';
+	my $record_wake = sub {
+		my ($tid, $corr, $worker, $attempts, $key, %f) = @_;
+		my $ok = eval {
+			&subs::agent_team_with_lock($common, sub {
+				my ($fresh) = &subs::agent_team_load($common, $tid);
+				return 0 unless ref $fresh eq 'HASH' && ref $fresh->{'assignments'} eq 'HASH';
+				my $fa = $fresh->{'assignments'}{$corr};
+				return 0 unless ref $fa eq 'HASH' && (($fa->{'state'} // 'queued') eq 'queued');
+				return 0 unless (($fa->{'worker'} // '') eq $worker);
+				return 0 unless (($fa->{'attempts'} // 1) + 0) == $attempts;
+				if ($f{'success'}) {
+					$fa->{'wake_key'} = $key;
+					$fa->{'last_wake_at'} = $now;
+					$fa->{'last_wake_run'} = $f{'run'} if defined $f{'run'} && length $f{'run'};
+					$fa->{'last_wake_forward'} = $f{'forward'} if defined $f{'forward'} && length $f{'forward'};
+					$fa->{'last_wake_skipped'} = $f{'skipped'} if defined $f{'skipped'} && length $f{'skipped'};
+					delete @{$fa}{qw(wake_try_key wake_try_at)};
+				}
+				else {
+					$fa->{'wake_try_key'} = $key;
+					$fa->{'wake_try_at'} = $now;
+					$fa->{'last_wake_error'} = $f{'error'} if defined $f{'error'} && length $f{'error'};
+				}
+				$fa->{'updated_at'} = $now;
+				&subs::agent_team_save($common, $fresh);
+				return 1;
+			});
+		};
+		return $ok ? 1 : 0;
+	};
 	my (@woken, @skipped);
 	opendir(my $dh, $teams_dir)
 		or return { ok => 1, woken => 0, skipped => 0, woken_list => [], skipped_list => [] };
@@ -1583,11 +1621,19 @@ sub coding_team_wake_tick {
 			my $thread = $member->{'thread'} // '';
 			next unless length $thread;
 			next unless $worker =~ /^coding-agent(?:\/|$)/;
-			# Only the machine the conversation is set to run on wakes it. A roster's
-			# 'local' is relative to wherever the thread started, so the truth is
-			# the conversation's coding host (the IDE machine dropdown) and, when
-			# unset, the house default coding box (agent_host_default, e.g. dev).
-			# A remote or unknown host is skipped here; its own manager wakes it.
+			my $attempts = ($a->{'attempts'} // 1) + 0;
+			my $key = join(':', $corr, $attempts, $worker);
+			next if defined $a->{'wake_key'} && $a->{'wake_key'} eq $key;
+			if (defined $a->{'wake_try_key'} && $a->{'wake_try_key'} eq $key
+				&& ($a->{'wake_try_at'} // 0) && ($now - $a->{'wake_try_at'}) < 30) {
+				push @skipped, { team => $tid, corr => $corr, worker => $worker, reason => 'retry_wait' };
+				next;
+			}
+			# Which machine owns the conversation's coding host: the IDE machine
+			# dropdown (agent_host_for) and, when unset, the house default coding
+			# box (agent_host_default, e.g. dev). A roster's 'local' is relative to
+			# wherever the thread started, so it never decides. A remote host gets
+			# the wake forwarded to its manager; an unknown host is skipped.
 			my $ch = eval { $host_for->($thread) };
 			$ch = '' unless defined $ch && !ref $ch;
 			if (!length $ch) {
@@ -1603,26 +1649,7 @@ sub coding_team_wake_tick {
 				push @skipped, { team => $tid, corr => $corr, worker => $worker, reason => 'unknown_host', host => $ch };
 				next;
 			}
-			if (defined $resolved && length $resolved && lc($resolved) ne 'local') {
-				push @skipped, { team => $tid, corr => $corr, worker => $worker, reason => 'remote_host', host => $resolved };
-				next;
-			}
-			my $attempts = ($a->{'attempts'} // 1) + 0;
-			my $key = join(':', $corr, $attempts, $worker);
-			next if defined $a->{'wake_key'} && $a->{'wake_key'} eq $key;
-			my $cur = eval { $current->($thread) } || {};
-			my $cstate = ref $cur eq 'HASH' ? ($cur->{'state'} // '') : '';
-			if ($cstate eq 'queued' || $cstate eq 'active' || $cstate eq 'thinking'
-				|| $cstate eq 'subagents' || $cstate eq 'awaiting_approval') {
-				push @skipped, { team => $tid, corr => $corr, worker => $worker, reason => 'in_flight' };
-				next;
-			}
-			my $cfg = eval { $config->($thread) } || {};
-			my $model = ref $cfg eq 'HASH' ? ($cfg->{'model'} // '') : '';
-			if (!length $model) {
-				push @skipped, { team => $tid, corr => $corr, worker => $worker, reason => 'no_model' };
-				next;
-			}
+			my $remote = (defined $resolved && length $resolved && lc($resolved) ne 'local') ? $resolved : '';
 			my $from = '';
 			my $text = '';
 			my $mid = $a->{'message_id'} // '';
@@ -1642,36 +1669,58 @@ sub coding_team_wake_tick {
 				. "ack with --type ack --corr $corr ; do the work in your worktree, "
 				. "then post result with the same --corr. "
 				. "(Idle-push wake: the assignment is already in your mailbox.)";
+			if (length $remote) {
+				my $reply = eval { $forward->($remote, $thread, $prompt, $tid, $corr, $worker) };
+				my $ferr = $@ ? "$@" : '';
+				if (!length $ferr && ref $reply eq 'HASH' && $reply->{'ok'}) {
+					my $run = defined $reply->{'run'} && !ref $reply->{'run'} ? "$reply->{'run'}" : '';
+					my $pskip = defined $reply->{'skipped'} && !ref $reply->{'skipped'} ? "$reply->{'skipped'}" : '';
+					my $saved = $record_wake->($tid, $corr, $worker, $attempts, $key,
+						success => 1, run => $run, forward => $remote, skipped => $pskip);
+					push @woken, {
+						team => $tid, corr => $corr, worker => $worker, thread => $thread,
+						run => $run, via => 'forward', forwarded_to => $remote,
+						(length $pskip ? (peer_skipped => $pskip) : ()),
+						recorded => ($saved ? 1 : 0),
+					};
+					next;
+				}
+				my $msg = length $ferr ? $ferr
+					: (ref $reply eq 'HASH' ? ($reply->{'error'} // 'the host did not queue the wake') : 'the host did not answer');
+				$msg =~ s/\s+/ /g;
+				$record_wake->($tid, $corr, $worker, $attempts, $key, success => 0, error => $msg);
+				push @skipped, { team => $tid, corr => $corr, worker => $worker, reason => "forward_failed: $msg", host => $remote };
+				next;
+			}
+			my $cur = eval { $current->($thread) } || {};
+			my $cstate = ref $cur eq 'HASH' ? ($cur->{'state'} // '') : '';
+			if ($cstate eq 'queued' || $cstate eq 'active' || $cstate eq 'thinking'
+				|| $cstate eq 'subagents' || $cstate eq 'awaiting_approval') {
+				push @skipped, { team => $tid, corr => $corr, worker => $worker, reason => 'in_flight' };
+				next;
+			}
+			my $cfg = eval { $config->($thread) } || {};
+			my $model = ref $cfg eq 'HASH' ? ($cfg->{'model'} // '') : '';
+			if (!length $model) {
+				push @skipped, { team => $tid, corr => $corr, worker => $worker, reason => 'no_model' };
+				next;
+			}
 			my $run = eval { $enqueue->($prompt, $thread, undef, '') };
 			my $erre = $@ ? "$@" : '';
 			if (length $erre) {
 				$erre =~ s/\s+/ /g;
+				$record_wake->($tid, $corr, $worker, $attempts, $key, success => 0, error => $erre);
 				push @skipped, { team => $tid, corr => $corr, worker => $worker, reason => "enqueue_failed: $erre" };
 				next;
 			}
 			next unless defined $run && length $run;
-			# Record the wake on the roster under the board lock, re-reading so a
-			# concurrent send or reap is never clobbered.
-			my $saved = eval {
-				&subs::agent_team_with_lock($common, sub {
-					my ($fresh) = &subs::agent_team_load($common, $tid);
-					return 0 unless ref $fresh eq 'HASH' && ref $fresh->{'assignments'} eq 'HASH';
-					my $fa = $fresh->{'assignments'}{$corr};
-					return 0 unless ref $fa eq 'HASH' && (($fa->{'state'} // 'queued') eq 'queued');
-					return 0 unless (($fa->{'worker'} // '') eq $worker);
-					return 0 unless (($fa->{'attempts'} // 1) + 0) == $attempts;
-					$fa->{'wake_key'} = $key;
-					$fa->{'last_wake_run'} = $run;
-					$fa->{'last_wake_at'} = $now;
-					$fa->{'updated_at'} = $now;
-					&subs::agent_team_save($common, $fresh);
-					return 1;
-				});
-			};
-			push @woken, { team => $tid, corr => $corr, worker => $worker, thread => $thread, run => $run, recorded => ($saved ? 1 : 0) };
+			my $saved = $record_wake->($tid, $corr, $worker, $attempts, $key, success => 1, run => $run);
+			push @woken, { team => $tid, corr => $corr, worker => $worker, thread => $thread, run => $run, via => 'local', recorded => ($saved ? 1 : 0) };
 		}
 	}
-	return { ok => 1, woken => scalar(@woken), skipped => scalar(@skipped), woken_list => \@woken, skipped_list => \@skipped };
+	return { ok => 1, woken => scalar(@woken), skipped => scalar(@skipped),
+		forwarded => scalar(grep { ($_->{'via'} // '') eq 'forward' } @woken),
+		woken_list => \@woken, skipped_list => \@skipped };
 }
 
 # One conversation's model, thinking and host choices. A conversation that never

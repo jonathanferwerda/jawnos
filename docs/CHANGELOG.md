@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-25
 
+- v0.1.7399 - Agent teams wake forward + coding panels follow the IDE machine picker
 - v0.1.7398 - engine: fix stray test brace from the compositor host frame change (job 00000304)
 - v0.1.7397 - Docker cut: drop Docker server install, docs, QA smoke and website offer
 - v0.1.7396 - engine: jawn-ui/jawn-web host frames on the JawnOS compositor (job 00000304)

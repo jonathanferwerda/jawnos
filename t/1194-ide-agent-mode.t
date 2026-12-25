@@ -404,11 +404,11 @@ like($js, qr/data\('ide_agent_host_chosen'\)/, 'a hand-picked host is kept for a
 like($js, qr/ideAgentT\('nightly'\)/, 'the default row is marked in the picker');
 
 my $coding_js = source('public/js/manager/coding.js');
-like($coding_js, qr/data: \{ conversation: conv, host: panel\.data\('coding_host'\) \|\| 'local' \}/, 'reattach carries the host');
-like($coding_js, qr/data: \{ task: task, conversation: [^}]*host: panel\.data\('coding_host'\)/, 'a send carries the host');
-like($coding_js, qr/data: \{[\s\S]*?id: run,[\s\S]*?host: panel\.data\('coding_host'\)/,
+like($coding_js, qr/data: \{ conversation: conv, host: codingChatHost\(panel\) \}/, 'reattach carries the host');
+like($coding_js, qr/data: \{ task: task, conversation: [^}]*host: codingChatHost\(panel\)/, 'a send carries the host');
+like($coding_js, qr/data: \{[\s\S]*?id: run,[\s\S]*?host: codingChatHost\(panel\)/,
 	'stop carries the run id and the host');
-like($coding_js, qr!/manager/coding/forget', \{ conversation: [^}]*host: panel\.data\('coding_host'\)!, 'forget carries the host');
+like($coding_js, qr!/manager/coding/forget', \{ conversation: [^}]*host: codingChatHost\(panel\)!, 'forget carries the host');
 
 # A new ask starts quietly: the person's words, then the run's real steps. The
 # old placeholder said the same thing on every ask and pushed the first step down.
@@ -418,10 +418,15 @@ unlike($coding_js, qr/codingChatAdd\(mount, 'step',[^\n]*reading and changing/,
 	'and the floating panel does too');
 
 my $panels = source('public/js/manager/coding/02_panels.js');
-like($panels, qr/data: \{\s*id: run,\s*from: parseInt\(p\.data\('coding_steps_shown'\), 10\) \|\| 0,\s*host: p\.data\('coding_host'\) \|\| 'local'\s*\}/s,
+like($panels, qr/data: \{\s*id: run,\s*from: parseInt\(p\.data\('coding_steps_shown'\), 10\) \|\| 0,\s*host: codingChatHost\(p\)\s*\}/s,
 	'the poll carries the host and the step the panel already holds');
-like($panels, qr/data: \{ id: run, host: panel\.data\('coding_host'\) \|\| 'local' \}/, 'a review post carries the host');
-like($panels, qr/data: \{ conversation: conv, host: panel\.data\('coding_host'\) \|\| 'local' \}/, 'the awaiting-approval reattach carries the host');
+like($panels, qr/data: \{ id: run, host: codingChatHost\(panel\) \}/, 'a review post carries the host');
+like($panels, qr/data: \{ conversation: conv, host: codingChatHost\(panel\) \}/, 'the awaiting-approval reattach carries the host');
+like($panels, qr/function codingChatHost\b/, 'the coding panels share a host helper');
+like($panels, qr/localStorage\.getItem\('ide_host_chosen'\)/, 'the helper reads the IDE machine picker choice');
+like($panels, qr/coding_host_default/, 'the helper falls back to the house default coding host');
+like($panels, qr{\$\.get\('/manager/agents/list'}, 'the default host is read from the agents list');
+like($js, qr/\$\('\.coding_chat'\)\.each\(function \(\) \{ \$\(this\)\.data\('coding_host', host\); \}\);/, 'the IDE machine picker applies to every coding panel');
 ok(index($panels, ':not([inline])') >= 0, 'the inline guard is kept');
 
 # --- switching threads must not be pulled back to the running one -------------

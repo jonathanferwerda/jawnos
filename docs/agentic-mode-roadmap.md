@@ -182,6 +182,12 @@ Host default and continuity:
   and host; the local list merges the default host's conversations, deduped.
 - `[x]` Thread/run/cancel/approve/reject/forget carry `host` from the panel on
   every device, so a conversation picked up on the tablet reaches the host.
+- `[x]` The floating Coding agent panels (terminal and IDE) follow the same
+  machine picker: `codingChatHost` reads `ide_host_chosen` and the house
+  `default_host`, so their heal/run/stop/config/compact/forget calls forward to
+  the chosen host and the IDE picker updates every open coding panel. The
+  idle-wake tick forwards a remote thread's team-assign wake to the host's
+  `POST /manager/agent/host/wake` (action 41220).
 - `[x]` Help and the roadmap say the agents run on the chosen host; sleeping a
   laptop does not stop them.
 - `[x]` Follow-up: merge every host's registry (not only the default) and cache

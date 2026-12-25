@@ -80,6 +80,30 @@ function codingChatArmAll(root) {
 	});
 }
 
+// The coding host a coding panel forwards its calls to. The IDE machine picker
+// saves its choice in localStorage ('ide_host_chosen'); when nothing was chosen
+// the house default coding box (/manager/agents/list default_host, e.g. dev)
+// applies, so the terminal and IDE floating coding panels follow the IDE picker
+// and forward instead of running locally.
+var coding_host_default = '';
+var coding_host_default_fetched = false;
+function codingHostChosen() {
+	try { return localStorage.getItem('ide_host_chosen') || ''; } catch (e) { return ''; }
+}
+function codingChatHost(panel) {
+	var p = panel ? $(panel) : $();
+	var h = p.length ? (p.data('coding_host') || '') : '';
+	return h || codingHostChosen() || coding_host_default || 'local';
+}
+function codingHostDefaultFetch() {
+	if (coding_host_default_fetched || codingHostChosen()) { return; }
+	coding_host_default_fetched = true;
+	$.get('/manager/agents/list', function (r) {
+		if (r && r.default_host) { coding_host_default = r.default_host; }
+	});
+}
+$(function () { codingHostDefaultFetch(); });
+
 function codingChatSpawn(mount, wanted, host) {
 	var src = mount ? codingChatPanel(mount) : $('.coding_chat').first();
 	// Re-opening a named conversation must not make a second panel when one is
@@ -139,7 +163,7 @@ function codingChatTitleShow(panel) {
 function codingChatThreadShow(mount, transcript, host, done) {
 	var panel = codingChatPanel(mount);
 	if (!panel.length) { return; }
-	host = host || 'local';
+	host = host || codingChatHost(panel) || 'local';
 	var views = {};
 	var fetches = [];
 	(transcript || []).forEach(function (m) {
@@ -200,9 +224,9 @@ function codingChatThreadShow(mount, transcript, host, done) {
 function codingChatHydrate(mount) {
 	var panel = codingChatPanel(mount);
 	if (!panel.length) { return; }
-	$.get('/manager/agents/thread', { kind: 'coding', name: mount }, function (r) {
+	$.get('/manager/agents/thread', { kind: 'coding', name: mount, host: codingChatHost(panel) }, function (r) {
 		if (r && r.title) { panel.data('title', r.title); codingChatTitleShow(panel); }
-		codingChatThreadShow(mount, (r && r.transcript) || [], panel.data('coding_host') || 'local', function (shown) {
+		codingChatThreadShow(mount, (r && r.transcript) || [], codingChatHost(panel), function (shown) {
 			if (!shown) { codingChatAdd(mount, 'step', 'Nothing has been asked here yet.'); }
 		});
 	});
@@ -1349,7 +1373,7 @@ $(document).on('click', '.coding_chat_subagent_stop', function (e) {
 			run: run,
 			slot: slot,
 			conversation: panel.attr('conversation') || panel.attr('mount'),
-			host: panel.data('coding_host') || 'local'
+			host: codingChatHost(panel)
 		},
 		success: function () {},
 		error: function () {}
@@ -1486,7 +1510,7 @@ codingChatPoll = function (mount, run) {
 			data: {
 				id: run,
 				from: parseInt(p.data('coding_steps_shown'), 10) || 0,
-				host: p.data('coding_host') || 'local'
+				host: codingChatHost(p)
 			},
 			success: function (r) {
 				// a peer that is restarting answers with { error } and no state:
@@ -1577,7 +1601,7 @@ $(document).on('click', '.coding_chat_queue', function () {
 		url: '/manager/coding/land',
 		type: 'POST',
 		dataType: 'json',
-		data: { id: run, host: panel.data('coding_host') || 'local' },
+		data: { id: run, host: codingChatHost(panel) },
 		success: function (r) {
 			if (r && r.ok) {
 				status.text((codingT('Queued as landing ticket %s. The coordinator lands it; keep the worktree until then.').replace('%s', r.ticket || '?')));
@@ -1706,7 +1730,7 @@ function codingChatReviewPost(button, url, approved) {
 		url: url,
 		type: 'POST',
 		dataType: 'json',
-		data: { id: run, host: panel.data('coding_host') || 'local' },
+		data: { id: run, host: codingChatHost(panel) },
 		success: function (r) {
 			// ok:1 says the worker has it; an error puts the buttons back
 			if (r && r.error) { codingChatReviewUndo(block, r.error); }
@@ -1739,7 +1763,7 @@ codingChatSend = function (mount) {
 					url: '/manager/coding/reject',
 					type: 'POST',
 					dataType: 'json',
-					data: { id: run, host: panel.data('coding_host') || 'local' }
+					data: { id: run, host: codingChatHost(panel) }
 				});
 			}
 		}
@@ -1764,7 +1788,7 @@ codingChatReattach = function (panel) {
 				type: 'GET',
 				dataType: 'json',
 				cache: false,
-				data: { conversation: conv, host: panel.data('coding_host') || 'local' },
+				data: { conversation: conv, host: codingChatHost(panel) },
 				success: function (r) {
 					var p = codingChatPanel(panel);
 					if (!p.length || !r || r.state !== 'awaiting_approval') { return; }
@@ -1931,7 +1955,7 @@ function jawnosCodingRunPushed(id, conversation, frame) {
 		// A remote run's live frames arrive through the host relay and carry
 		// coding_relay; a local frame for a remote panel is not ours to apply.
 		var relayed = !!(frame && frame.coding_relay);
-		if (!relayed && (panel.data('coding_host') || 'local') !== 'local') { return; }
+		if (!relayed && (codingChatHost(panel)) !== 'local') { return; }
 		var mine = parseInt(panel.data('coding_run'), 10) || 0;
 		var named = panel.attr('conversation') || mount;
 		var byRun = mine && mine === run;

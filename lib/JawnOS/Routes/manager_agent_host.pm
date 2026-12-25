@@ -28,6 +28,7 @@ sub routes {
 	[41217, 'post', '/manager/agent/host/exec', 'action_41217'],
 	[41218, 'post', '/manager/agent/host/screen', 'action_41218'],
 	[41219, 'post', '/manager/agent/host/webui', 'action_41219'],
+	[41220, 'post', '/manager/agent/host/wake', 'action_41220'],
 	);
 }
 

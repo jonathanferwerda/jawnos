@@ -85,6 +85,46 @@ sub action_41202 {
 	$c->render(json => { ok => 1, run => $run, conversation => $conversation, queued => 1 });
 }
 
+# POST /manager/agent/host/wake
+# A gateway's idle-push wake forwarded to the machine that owns the thread: the
+# peer enqueues a new observation run for an idle house Coding thread addressed
+# by a team assign (the peer half of coding_team_wake_tick's forward). An
+# in-flight run answers skipped=in_flight, never interrupted; a host with no
+# model for the conversation answers skipped=no_model.
+sub action_41220 {
+	my $c = shift;
+	my $signatorial = $c->param('signatorial');
+	my $rm = ($signatorial && &subs::db_select('remote_machines', undef, { signatorial => $signatorial })->hashes->[0]);
+	unless ($rm && $rm->{'pubkey'} && &subs::peer_verify($c, $rm) && &subs::peer_allows($c, $rm, 'trusted')) { $c->rendered(403); return; }
+	my $conversation = $c->param('conversation') // '';
+	$conversation =~ s/[^A-Za-z0-9_-]//g;
+	unless (length $conversation) { $c->render(json => { ok => 0, error => 'conversation required' }); return; }
+	my $task = $c->param('task') // '';
+	$task =~ s/^\s+|\s+$//g;
+	$task = substr($task, 0, 8000);
+	$task = 'You have a team assignment waiting. Read your team mailbox and act.' unless length $task;
+	my $cur = &subs::coding_run_current($conversation);
+	my $state = $cur->{'state'} // '';
+	if ($state eq 'queued' || $state eq 'active' || $state eq 'thinking'
+		|| $state eq 'subagents' || $state eq 'awaiting_approval') {
+		$c->render(json => { ok => 1, skipped => 'in_flight', run => ($cur->{'run'} // 0), conversation => $conversation });
+		return;
+	}
+	my $cfg = &subs::coding_conversation_config($conversation);
+	if (!length($cfg->{'model'} // '')) {
+		$c->render(json => { ok => 1, skipped => 'no_model', conversation => $conversation });
+		return;
+	}
+	my $run = eval { &subs::coding_run_enqueue($task, $conversation, undef, '') };
+	unless ($run) {
+		my $why = $@ || 'the coding queue could not be written';
+		$why =~ s/\s+/ /g;
+		$c->render(json => { ok => 0, error => $why, conversation => $conversation });
+		return;
+	}
+	$c->render(json => { ok => 1, run => $run, conversation => $conversation, queued => 1 });
+}
+
 # GET /manager/agent/host/run
 sub action_41203 {
 	my $c = shift;

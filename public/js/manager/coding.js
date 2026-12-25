@@ -108,7 +108,7 @@ function codingChatAccessSync(panel) {
 	if (!panel || !panel.length) { return; }
 	var conv = panel.attr('conversation') || panel.attr('mount');
 	if (!conv) { return; }
-	$.get('/manager/agents/thread', { kind: 'coding', name: conv, host: panel.data('coding_host') || 'local' }, function (r) {
+	$.get('/manager/agents/thread', { kind: 'coding', name: conv, host: codingChatHost(panel) }, function (r) {
 		var p = codingChatPanel(panel);
 		if (!p.length || (p.attr('conversation') || p.attr('mount')) !== conv) { return; }
 		if (r && r.config) {
@@ -151,7 +151,7 @@ function codingChatAutoApproveSave(panel, on) {
 		dataType: 'json',
 		data: {
 			conversation: panel.attr('conversation') || panel.attr('mount'),
-			host: panel.data('coding_host') || 'local',
+			host: codingChatHost(panel),
 			auto_approve: on ? 'on' : 'off'
 		},
 		success: function (r) {
@@ -171,7 +171,7 @@ function codingChatAccessSave(panel, mode) {
 		dataType: 'json',
 		data: {
 			conversation: panel.attr('conversation') || panel.attr('mount'),
-			host: panel.data('coding_host') || 'local',
+			host: codingChatHost(panel),
 			access: mode
 		},
 		success: function (r) {
@@ -253,7 +253,7 @@ function codingChatSteer(mount) {
 		url: '/manager/coding/steer',
 		type: 'POST',
 		dataType: 'json',
-		data: { id: run || '', text: text, conversation: conv, host: panel.data('coding_host') || 'local' },
+		data: { id: run || '', text: text, conversation: conv, host: codingChatHost(panel) },
 		success: function (r) {
 			var p = codingChatPanel(mount);
 			if (!p.length) { return; }
@@ -331,7 +331,7 @@ function codingChatSend(mount) {
 		url: '/manager/coding/heal',
 		type: 'POST',
 		dataType: 'json',
-		data: { task: task, conversation: panel.attr('conversation') || mount, host: panel.data('coding_host') || 'local', access: panel.data('coding_access') || 'sandbox' },
+		data: { task: task, conversation: panel.attr('conversation') || mount, host: codingChatHost(panel), access: panel.data('coding_access') || 'sandbox' },
 		success: function (r) {
 			if (!r || r.error) {
 				codingChatAdd(mount, 'guide', (r && r.error) || 'The coding agent failed.');
@@ -519,7 +519,7 @@ function codingChatReattach(panel) {
 		type: 'GET',
 		dataType: 'json',
 		cache: false,
-		data: { conversation: conv, host: panel.data('coding_host') || 'local' },
+		data: { conversation: conv, host: codingChatHost(panel) },
 		success: function (r) {
 			var p = codingChatPanel(panel);
 			if (!p.length || !r) { return; }
@@ -629,7 +629,7 @@ $(document).on('click', '.coding_chat_stop', function () {
 			id: run,
 			run: run,
 			conversation: panel.attr('conversation') || panel.attr('mount'),
-			host: panel.data('coding_host') || 'local'
+			host: codingChatHost(panel)
 		},
 		success: function () {},
 		error: function () {}
@@ -638,7 +638,7 @@ $(document).on('click', '.coding_chat_stop', function () {
 });
 $(document).on('click', '.coding_chat_forget', function () {
 	var panel = $(this).closest('.coding_chat');
-	$.post('/manager/coding/forget', { conversation: panel.attr('conversation') || panel.attr('mount'), host: panel.data('coding_host') || 'local' }, function () {
+	$.post('/manager/coding/forget', { conversation: panel.attr('conversation') || panel.attr('mount'), host: codingChatHost(panel) }, function () {
 		panel.find('.coding_chat_log').empty();
 		if (typeof codingChatStatsReset === 'function') { codingChatStatsReset(panel); }
 		codingChatRunNumber(panel, 0);
@@ -662,7 +662,7 @@ function codingChatCompact(panel, button) {
 		dataType: 'json',
 		data: {
 			conversation: panel.attr('conversation') || panel.attr('mount'),
-			host: panel.data('coding_host') || 'local'
+			host: codingChatHost(panel)
 		},
 		success: function (r) {
 			if (r && r.ok) {

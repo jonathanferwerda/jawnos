@@ -123,9 +123,10 @@ worktree and paths the way `jawnos_write` names them:
   the worker's team at once and a refusal leaves it unchanged. The peasantry idle pool, park/await
   protocol, character-to-model resolver and end-to-end test live in `docs/agent-teams.md`. An idle
   Coding thread addressed by a team assign is woken by the utility watcher
-  (`coding_team_wake_tick`), which queues a new observation run instead of interrupting a live turn,
-  and only on the machine the conversation's coding host resolves to (the IDE machine dropdown,
-  else the house default coding box such as dev).
+  (`coding_team_wake_tick`), which queues a new observation run instead of interrupting a live turn.
+  The wake follows the conversation's coding host (the IDE machine dropdown, else the house default
+  coding box such as dev): a local host queues here, a remote peer receives the wake forwarded to
+  its `/manager/agent/host/wake`, an unknown host is skipped.
 - **See the board.** Intelligence → Agents draws the same board as a live chart: one bar per live
   claim filled toward its TTL, overlaps called out above it, stale claims listed apart, and the
   chart refreshing in place while the pill is open. A screen on another machine (a laptop or phone) is kept live too:
