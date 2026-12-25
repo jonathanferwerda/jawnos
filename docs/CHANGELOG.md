@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-25
 
+- v0.1.7388 - Peasantry S6: end-to-end, cross-link docs and binding on move
 - v0.1.7387 - engine: A4.9.6 SharedArrayBuffer/Atomics deferred decision
 - engine: A4.6 jawnjs for-await-of and async iterator protocol
 - v0.1.7386 - engine: compositor and jawn-web next five slices

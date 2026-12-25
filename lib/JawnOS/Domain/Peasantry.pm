@@ -428,12 +428,20 @@ sub agent_peasant_move {
 	my ($added, $add_err) = agent_team_add_member($common, $to_team, $agent,
 		role => $a{'role'} // 'worker',
 		status => (defined $a{'status'} && length $a{'status'}) ? $a{'status'} : 'ready',
-		thread => $thread, host => $host);
+		thread => $thread, host => $host,
+		character => ($rec0 ? $rec0->{'character'} : $prev->{'character'}),
+		model => ($rec0 ? $rec0->{'model'} : $prev->{'model'}),
+		model_reason => ($rec0 ? $rec0->{'model_reason'} : $prev->{'model_reason'}),
+		model_source => ($rec0 ? $rec0->{'model_source'} : $prev->{'model_source'}),
+		work_profile => ($rec0 ? $rec0->{'work_profile'} : $prev->{'work_profile'}));
 	if ($add_err) {
 		# Roll the membership back so the refusal leaves the worker where it was.
 		agent_team_add_member($common, $from_team, $agent,
 			role => ($prev->{'role'} // 'worker'), status => ($prev->{'status'} // 'busy'),
-			thread => $prev->{'thread'}, host => $prev->{'host'});
+			thread => $prev->{'thread'}, host => $prev->{'host'},
+			character => $prev->{'character'}, model => $prev->{'model'},
+			model_reason => $prev->{'model_reason'}, model_source => $prev->{'model_source'},
+			work_profile => $prev->{'work_profile'});
 		return (undef, $add_err);
 	}
 	my $leader = $added->{'leader'};
