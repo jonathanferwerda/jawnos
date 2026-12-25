@@ -359,12 +359,25 @@ while (1) {
 
 	my (undef, $unmerged) = git('diff', '--name-only', '--diff-filter=U');
 	my @unmerged = grep { length } split /\n/, $unmerged;
-	if (@unmerged && !grep { !LandQueue::is_generated_path($_) } @unmerged) {
+	my @code = grep {
+		!LandQueue::is_generated_path($_) && !LandQueue::is_doc_path($_)
+	} @unmerged;
+	if (@unmerged && !@code) {
 		# The generated files belong to the trunk: keep its copies and let
-		# refresh_generated() write them for the rebased tree below.
-		say_step('the generated files conflict with the trunk (' . join(', ', @unmerged)
-			. '); keeping the trunk copies and regenerating them');
-		git('checkout', '--ours', '--', @unmerged);
+		# refresh_generated() write them for the rebased tree below. Doc
+		# conflicts are shared append-only notes: keep both sides.
+		my @generated = grep { LandQueue::is_generated_path($_) } @unmerged;
+		my @docs = grep { !LandQueue::is_generated_path($_) } @unmerged;
+		if (@generated) {
+			say_step('the generated files conflict with the trunk (' . join(', ', @generated)
+				. '); keeping the trunk copies and regenerating them');
+			git('checkout', '--ours', '--', @generated);
+		}
+		for my $path (@docs) {
+			say_step("the doc $path conflicts with the trunk; keeping both sides");
+			my ($ok, $why) = LandQueue::resolve_doc_union(getcwd(), $path);
+			refuse("the doc union merge failed for $path: $why", 'rebase') if !$ok;
+		}
 		git('add', '--', @unmerged);
 		my ($crc, $cout) = git('rebase', '--continue');
 		refuse("git rebase --continue failed:\n$cout", 'rebase') if $crc != 0;

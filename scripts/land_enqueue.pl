@@ -185,10 +185,15 @@ sub preflight {
 	}
 	return unless @conflicts;
 
-	my @real = grep { !LandQueue::is_generated_path($_) } @conflicts;
+	my @real = grep {
+		!LandQueue::is_generated_path($_) && !LandQueue::is_doc_path($_)
+	} @conflicts;
 	if (!@real) {
-		print STDERR 'land_enqueue: the merge conflicts only in generated files ('
-			. join(', ', @conflicts) . "); the lander regenerates them\n";
+		my @docs = grep { LandQueue::is_doc_path($_) } @conflicts;
+		print STDERR 'land_enqueue: the merge conflicts only in generated files'
+			. (@docs ? ' or shared docs' : '')
+			. ' (' . join(', ', @conflicts)
+			. "); the lander resolves/regenerates them\n";
 		return;
 	}
 

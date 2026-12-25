@@ -517,6 +517,11 @@ checkout and the master — the authority:
   `qa/coding_night/agent-index.md` and `docs/coding_agent_protocols.md` are regenerated at the tip;
   a branch hunk that conflicts on only those is resolved in the trunk's favour. `database/initial.enc`
   is not in that set, so a conflict there is a real refusal.
+- **Doc conflicts keep both sides.** Prose/doc paths (`docs/`, `*.md`, `AGENTS.md`, `LICENSE`,
+  `.agents/`) are shared append-only notes: a conflict confined to them is union-merged by
+  `LandQueue::resolve_doc_union` (both sides kept, conflict markers refused) instead of blocking the
+  landing, in the preflight and in the coordinator/agent_land rebase loop. A conflict on any code
+  path is still a refusal.
 - **Waves coalesce.** A drain starts immediately (the enqueue kick), then before **every** wave
   waits until the queued tickets have been quiet `--coalesce-quiet` seconds (default 2), capped at
   `--coalesce` seconds (default 10): a lone ticket waits ~2 s, a burst batches after the last

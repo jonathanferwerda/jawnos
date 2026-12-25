@@ -66,6 +66,17 @@ sub is_generated_path {
 	return 0;
 }
 
+# Prose and documentation paths. Many branches append to the same doc tail,
+# so conflicts confined to these are resolved by keeping both sides instead of
+# blocking the landing; code conflicts still need a human.
+sub is_doc_path {
+	my ($path) = @_;
+	return 0 unless defined $path && length $path;
+	return 1 if $path =~ m{^docs/} || $path =~ m{^\.agents/};
+	return 1 if $path eq 'AGENTS.md' || $path eq 'LICENSE' || $path =~ m{\.md$};
+	return 0;
+}
+
 # A landing needs a restart only when it changes code a running process cannot
 # reload. JS, CSS and .ep templates are read from disk per request (the bundle
 # rebuilds from their mtimes, the template loader checks mtimes), so an
@@ -169,6 +180,57 @@ sub run_in {
 	my $all = $stdout;
 	$all .= (length $all ? "\n" : '') . $stderr if length $stderr;
 	return ($code, $all);
+}
+
+# Resolve one conflicted doc file in a working tree by union-merging its
+# stage-1 base, stage-2 ours and stage-3 theirs blobs (`git merge-file
+# --union`) and staging the result. Returns (ok, message); a result that still
+# contains conflict markers is refused.
+sub resolve_doc_union {
+	my ($dir, $path) = @_;
+	return (0, 'no path') unless defined $path && length $path;
+	my $root = abs_path($dir) || $dir;
+	my %blob;
+	for my $stage (1, 2, 3) {
+		my ($rc, $out, $err) = run_in_split($root, 'git', 'show', ":$stage:$path");
+		return (0, "cannot read stage $stage of $path: $err") if $rc != 0;
+		$blob{$stage} = $out;
+	}
+	my $tmp = "$root/.git-union-$$";
+	mkdir $tmp or return (0, "cannot create $tmp: $!");
+	my ($cur, $base, $other) = ("$tmp/ours", "$tmp/base", "$tmp/theirs");
+	for my $pair ([$cur, $blob{2}], [$base, $blob{1}], [$other, $blob{3}]) {
+		open(my $fh, '>', $pair->[0])
+			or return (0, "cannot write $pair->[0]: $!");
+		binmode $fh;
+		print {$fh} $pair->[1];
+		close $fh;
+	}
+	my ($mrc, $mout) = run_cmd('git', 'merge-file', '--union', $cur, $base, $other);
+	open(my $in, '<', $cur) or return (0, "cannot read merged $path: $!");
+	binmode $in;
+	local $/;
+	my $merged = <$in> // '';
+	close $in;
+	unlink $cur, $base, $other;
+	rmdir $tmp;
+	if ($mrc != 0 && length $mout && $mout =~ /error/i) {
+		return (0, "git merge-file --union failed for $path: $mout");
+	}
+	return (0, "union merge left conflict markers in $path")
+		if $merged =~ /^<<<<<<< /m;
+	my $dest = "$root/$path";
+	my ($parent) = $dest =~ m{^(.*)/[^/]+$};
+	if (defined $parent && length $parent && !-d $parent) {
+		make_path($parent);
+	}
+	open(my $out, '>', $dest) or return (0, "cannot write $dest: $!");
+	binmode $out;
+	print {$out} $merged;
+	close $out;
+	my ($arc, $aout) = run_in($root, 'git', 'add', '--', $path);
+	return (0, "cannot stage merged $path: $aout") if $arc != 0;
+	return (1, 'union');
 }
 
 sub repo {

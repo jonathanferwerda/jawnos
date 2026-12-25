@@ -781,11 +781,25 @@ sub integrate_ticket {
 	while ($prc != 0) {
 		my (undef, $unmerged) = git_in($tmp, 'diff', '--name-only', '--diff-filter=U');
 		my @unmerged = grep { length } split /\n/, $unmerged;
-		if (@unmerged && !grep { !LandQueue::is_generated_path($_) } @unmerged) {
+		my @code = grep {
+			!LandQueue::is_generated_path($_) && !LandQueue::is_doc_path($_)
+		} @unmerged;
+		if (@unmerged && !@code) {
 			# VERSION, the changelog and the regenerated index/protocols belong to
 			# the train. Keep its copy; the bump, the changelog append and
-			# regenerate() below write the branch's meaning back at the tip.
-			git_in($tmp, 'checkout', '--ours', '--', @unmerged);
+			# regenerate() below write the branch's meaning back at the tip. Doc
+			# conflicts are shared append-only notes: keep both sides.
+			for my $path (@unmerged) {
+				if (LandQueue::is_generated_path($path)) {
+					git_in($tmp, 'checkout', '--ours', '--', $path);
+				} else {
+					my ($ok, $why) = LandQueue::resolve_doc_union($tmp, $path);
+					if (!$ok) {
+						git_in($tmp, 'cherry-pick', '--abort');
+						return (0, 'rebase', "the branch conflicts with the train ($path) and the doc union merge failed: $why");
+					}
+				}
+			}
 			git_in($tmp, 'add', '--', @unmerged);
 			($prc, $pout) = git_in($tmp, 'cherry-pick', '--continue');
 			next;

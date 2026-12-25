@@ -1561,6 +1561,38 @@ subtest 'a generated index conflict is resolved in the trunk and the source land
 	is($st->{'ticket'}{'state'}, 'landed', 'and the ticket is landed');
 };
 
+subtest 'a doc conflict keeps both sides and the source lands' => sub {
+	my $f = fixture();
+	my $base = read_file("$f->{'primary'}/docs/engine.md");
+
+	# The trunk appends to the shared doc while the branch works.
+	write_file("$f->{'primary'}/docs/engine.md", $base . "Trunk note.\n");
+	git($f->{'primary'}, 'add', '--', 'docs/engine.md');
+	git($f->{'primary'}, 'commit', '-m', 'trunk: add a doc note');
+	git($f->{'primary'}, 'push', 'origin', 'main');
+
+	# The branch appends to the same doc and adds a source file.
+	write_file("$f->{'wt1'}/docs/engine.md", $base . "Branch note.\n");
+	write_file("$f->{'wt1'}/one.txt", "one\n");
+	git($f->{'wt1'}, 'add', '--', 'docs/engine.md', 'one.txt');
+	my ($cc, $co) = git($f->{'wt1'}, 'commit', '-m', 'one: add a doc note and a source file');
+	die "commit: $co" if $cc != 0;
+
+	my ($erc, $eout) = enqueue($f, $f->{'wt1'});
+	is($erc, 0, 'the branch enqueues through a doc conflict') or diag($eout);
+	my ($rc, $out) = coordinator($f, '--train-size', '1', '--jobs', '1', '--no-restart');
+	is($rc, 0, 'the coordinator drains') or diag($out);
+
+	my (undef, $one) = git($f->{'primary'}, 'show', 'origin/main:one.txt');
+	is($one, 'one', 'the source change landed');
+	my (undef, $doc) = git($f->{'primary'}, 'show', 'origin/main:docs/engine.md');
+	like($doc, qr/Trunk note\./, 'the trunk doc note is kept');
+	like($doc, qr/Branch note\./, 'and the branch doc note is kept');
+	unlike($doc, qr/^<<<<<<< /m, 'no conflict markers remain');
+	my (undef, $st) = status($f, '--branch', 'agent/one');
+	is($st->{'ticket'}{'state'}, 'landed', 'and the ticket is landed');
+};
+
 subtest '--coalesce 0 parses and leaves the drain immediate' => sub {
 	my $f = fixture();
 	commit_file($f->{'wt1'}, 'one.txt', "one\n", 'one: add a branch');
