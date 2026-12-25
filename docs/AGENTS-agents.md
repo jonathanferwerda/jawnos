@@ -81,7 +81,12 @@ working tree vs HEAD; the pre-push hook still runs the full suite.
   else the mail app's, else 6/12). A subagent has the same budget (see `agent`), and
   its own turn and time budget: it defaults to the run's 60 turns (up to 300)
   and the `agent` child gets the read-only investigation verbs (`list`, `read`,
-  `grep`, `git`, `tests_for`, `test`, `locate`, `help`, `semantic`, `run`). Each turn also carries one line of its reasoning forward (`NOTE:`), and an
+  `grep`, `git`, `tests_for`, `test`, `locate`, `help`, `semantic`, `run`). A
+  child may start a nested subagent with the same `agent` verb while it is below
+  the depth cap (two levels below the run's own child, `$coding_child_depth = 2`),
+  and one tree of nested children shares `$coding_child_tree_max = 12` spawns; a
+  read-scope child may not start a write-scope child, and a nested write-scope
+  child's paths must sit inside its parent's allowed paths. Each turn also carries one line of its reasoning forward (`NOTE:`), and an
   incomplete run's answer ends with a handoff (reads, writes, why it stopped) so the next run resumes instead of
   re-surveying. The thinking level is per-turn adaptive: survey continuations run at `low`, while decision
   turns (the first turn, a turn at the soft survey limit, or a turn after a write or check) run at the

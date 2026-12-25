@@ -1399,6 +1399,13 @@ our $coding_live_bytes = 4000;
 # readable), and how deep one may go. A child is depth 1, so the depth check
 # refuses a child that asks for another child.
 our $coding_child_max = 30;
+# Depth cap for nested subagents: the run's own child is depth 0, a child of a
+# child depth 1, and a child at $coding_child_depth may not start another (so
+# up to $coding_child_depth + 1 levels of subagents). A tree of nested children
+# under one run shares $coding_child_tree_max spawns, so recursion cannot
+# multiply model spend without bound.
+our $coding_child_depth = 2;
+our $coding_child_tree_max = 12;
 
 # A child's live stream is bounded on purpose: one event keeps at most this much
 # of a reasoning or answer, the parent shows at most this many one-line steps,
@@ -3910,7 +3917,8 @@ sub coding_child_allowed {
 	return 1 if $action eq 'list' || $action eq 'read' || $action eq 'grep'
 		|| $action eq 'git' || $action eq 'tests_for' || $action eq 'test'
 		|| $action eq 'locate' || $action eq 'help' || $action eq 'semantic'
-		|| $action eq 'run' || $action eq 'say' || $action eq 'done';
+		|| $action eq 'run' || $action eq 'say' || $action eq 'done'
+		|| $action eq 'agent';
 	return 0;
 }
 
@@ -3931,14 +3939,15 @@ sub coding_child_run_ok {
 	return 1;
 }
 
-# $max children per run (the configured cap by default), and a child (depth 1)
-# may not start one of its own. A max of 0 refuses every child.
+# $max children per run (the configured cap by default), and a child at or
+# below $coding_child_depth may not start one of its own. A max of 0 refuses
+# every child.
 sub coding_child_limit_ok {
 	my ($depth, $count, $max) = @_;
 	$depth = 0 unless defined $depth;
 	$count = 0 unless defined $count;
 	$max = &coding_child_max_setting() unless defined $max;
-	return 0 if $depth >= 1;
+	return 0 if $depth > $coding_child_depth;
 	return 0 if $count >= $max;
 	return 1;
 }
@@ -4106,15 +4115,16 @@ sub coding_run_subagent {
 		started => &subs::rightNow(),
 	};
 	my $depth = $opt->{'depth'} // 0;
+	my $tree_left = defined $opt->{'tree_left'} ? $opt->{'tree_left'} + 0 : $coding_child_tree_max;
 	my $child_slot = ($opt->{'slot'} // 0);
 	my $child_run = $opt->{'run'};
-	&coding_child_cancel_clear($child_run, $child_slot) if defined $child_run;
+	&coding_child_cancel_clear($child_run, $child_slot) if defined $child_run && $depth == 0;
 	my $count = $opt->{'count'} // 0;
 	my $max = $opt->{'max'};
 	$max = &coding_child_max_setting() unless defined $max;
 	unless (&coding_child_limit_ok($depth, $count, $max)) {
-		$record->{'error'} = $depth >= 1
-			? 'a subagent may not start another subagent'
+		$record->{'error'} = $depth > $coding_child_depth
+			? 'a subagent at the deepest level (' . $coding_child_depth . ') may not start another subagent'
 			: "this run has already used its $max subagents";
 		$record->{'ms'} = int((Time::HiRes::time() - $child_t0) * 1000);
 		return $record;
@@ -4142,16 +4152,17 @@ sub coding_run_subagent {
 			$model_ms += int((Time::HiRes::time() - $t0) * 1000);
 			return ($p, $e);
 		};
-		my $child_tail = "\n\nYou are a subagent. Do only the task below. Do not bump, commit, push or restart, and do not ask for another agent. Read what you need. When done, reply with done and a short summary."
+		my $child_tail = "\n\nYou are a subagent. Do only the task below. Do not bump, commit, push or restart." . ($depth < $coding_child_depth ? '' : ' Do not ask for another agent: you are at the deepest level (' . $coding_child_depth . ').') . ' Read what you need. When done, reply with done and a short summary.'
 			# The prompt above is the parent's: its tool list and finishing
 			# routine promise verbs a child may not send, and a refusal burns
 			# one of its few turns. State the child's real vocabulary here,
 			# overriding the list, so nothing it sends is refused for scope.
 			. " Your verbs, overriding the list and rules above: list, read, grep, git, tests_for, test, locate, help, semantic, run, say and done"
+			. ($depth < $coding_child_depth ? ', plus agent for a nested subagent (you are level ' . ($depth + 1) . '; up to ' . $coding_child_depth . ' levels)' : '')
 			. ($scope eq 'write'
 				? ', plus patch and write only inside ALLOWED PATHS (every hunk path too)'
 				: '')
-			. ". Batch the read-only ones (list, read, grep, git, tests_for, test, locate, help, semantic) up to 6 as one actions object, when several independent reads are needed. Every other verb above (sql, web_search, web_fetch, terminal, screen, webui, agent, bump, commit, push, restart, learn, and patch/write in read scope) will be refused, and the bump/commit/land finishing routine is the parent's, not yours.";
+			. ". Batch the read-only ones (list, read, grep, git, tests_for, test, locate, help, semantic) up to 6 as one actions object, when several independent reads are needed. Every other verb above (sql, web_search, web_fetch, terminal, screen, webui, bump, commit, push, restart, learn, and patch/write in read scope) will be refused, and the bump/commit/land finishing routine is the parent's, not yours.";
 		# A child gets the same stable head as the run: the full protocols on every
 		# call, so its prompt is append-only and the provider cache holds it.
 		# The child shares the run's phase so a read-only task's subagents do
@@ -4363,6 +4374,9 @@ sub coding_run_subagent {
 					$batch_seen = 1 if @{$batch_list} >= 2;
 				}
 			}
+			elsif ($verb eq 'agent') {
+				$obs = &coding_child_agent($act, $opt, $depth, $tree_left, \%touched, \$model_ms);
+			}
 			elsif (($verb eq 'write' || $verb eq 'patch') && $scope eq 'write') {
 				# Every path the patch will write, not just the top-level one:
 				# a multi-hunk patch may name a path per hunk, and checking
@@ -4381,6 +4395,9 @@ sub coding_run_subagent {
 					? &Manager::coding_execute(undef, $act, \%touched, { ping => $child_ping, run => $opt->{'run'}, privacy_scope => $opt->{'privacy_scope'} })
 					: 'refused: that path is not one of this subagent\'s allowed paths';
 			}
+			elsif ($verb eq 'write' || $verb eq 'patch') {
+				$obs = 'refused: this subagent is read-only; it may not write or patch';
+			}
 			elsif (&coding_child_allowed($verb)) {
 				if ($verb eq 'run' && !&coding_child_run_ok($act->{'command'})) {
 					$obs = 'refused: a subagent may not ship or restart the tree';
@@ -4389,7 +4406,7 @@ sub coding_run_subagent {
 			}
 			else {
 				$obs = 'refused: a subagent may not ' . ($verb || 'do that')
-					. '; it may list, read, grep, git, tests_for, test, locate, help, semantic, run, say and done'
+					. '; it may list, read, grep, git, tests_for, test, locate, help, semantic, run, agent, say and done'
 					. ($scope eq 'write' ? ', and write or patch inside its allowed paths' : '');
 			}
 			if (@batch_steps) {
@@ -4455,6 +4472,101 @@ sub coding_action_tasks {
 		};
 	}
 	return @tasks;
+}
+
+# A child may nest one subagent while it is below $coding_child_depth, and
+# never beyond it. Returns the refusal reason, or '' when the nested task may
+# run: a read-scope parent may not start a write-scope child, and a write-scope
+# child's paths must sit inside the parent's allowed paths (a nested child never
+# widens its parent's write scope).
+sub coding_child_spawn_ok {
+	my ($depth, $parent_scope, $parent_paths, $task) = @_;
+	$depth = defined $depth && "$depth" =~ /^\d+$/ ? $depth + 0 : 0;
+	$parent_scope = lc(defined $parent_scope ? "$parent_scope" : 'read');
+	$parent_scope = 'read' unless $parent_scope eq 'write';
+	$parent_paths = [] unless ref $parent_paths eq 'ARRAY';
+	$task = {} unless ref $task eq 'HASH';
+	return 'a subagent at the deepest level (' . $coding_child_depth . ') may not start another subagent'
+		if $depth >= $coding_child_depth;
+	my $scope = lc($task->{'scope'} // 'read');
+	$scope = 'read' unless $scope eq 'write';
+	if ($scope eq 'write') {
+		return 'a read-scope subagent may not start a write-scope subagent' unless $parent_scope eq 'write';
+		my @paths = ref $task->{'paths'} eq 'ARRAY' ? grep { defined $_ && length "$_" } @{ $task->{'paths'} } : ();
+		return 'a nested write-scope subagent needs its own paths list' unless @paths;
+		my $parent_rooted = grep { &coding_child_norm_path($_) eq '.' } @{$parent_paths};
+		return '' if $parent_rooted;
+		foreach my $p (@paths) {
+			my $np = &coding_child_norm_path($p);
+			my $inside = 0;
+			foreach my $a (@{$parent_paths}) {
+				my $na = &coding_child_norm_path($a);
+				next unless length $na && length $np;
+				$inside = 1 if $np eq $na || index($np, "$na/") == 0;
+			}
+			return "nested write path $p is outside this subagent's allowed paths" unless $inside;
+		}
+	}
+	return '';
+}
+
+# A child (depth 0 is the run's own agent) may start another child while it is
+# below $coding_child_depth; the tree's remaining spawns ($tree_left) are shared
+# by every nested child so a loop cannot multiply model spend without bound.
+sub coding_child_agent {
+	my ($act, $opt, $depth, $tree_left, $touched, $model_ms) = @_;
+	$opt = {} unless ref $opt eq 'HASH';
+	$depth = defined $depth ? $depth + 0 : 0;
+	$tree_left = defined $tree_left ? $tree_left + 0 : $coding_child_tree_max;
+	my $parent_scope = lc($opt->{'action'} && ref $opt->{'action'} eq 'HASH' ? ($opt->{'action'}{'scope'} // 'read') : 'read');
+	my $parent_paths = $opt->{'action'} && ref $opt->{'action'} eq 'HASH' && ref $opt->{'action'}{'paths'} eq 'ARRAY'
+		? $opt->{'action'}{'paths'} : [];
+	my @asked = &coding_action_tasks($act);
+	return 'no task to run' unless @asked;
+	my @tasks;
+	my @refusals;
+	foreach my $t (@asked) {
+		my $why = &coding_child_spawn_ok($depth, $parent_scope, $parent_paths, $t);
+		if (length $why) { push @refusals, 'refused: ' . (defined $t->{'task'} && length "$t->{'task'}" ? substr("$t->{'task'}", 0, 60) . ': ' : '') . $why; next; }
+		push @tasks, $t;
+	}
+	return join("\n", @refusals) unless @tasks;
+	return "refused: the nested subagent budget is spent" if $tree_left <= 0;
+	my $extra = 0;
+	if (scalar @tasks > $tree_left) {
+		$extra = scalar(@tasks) - $tree_left;
+		@tasks = @tasks[ 0 .. ($tree_left - 1) ];
+	}
+	my $clash = &coding_child_batch_clash(\@tasks);
+	return $clash if length $clash;
+	my $left = $tree_left - scalar(@tasks);
+	my $share = $left > 0 ? int($left / scalar(@tasks)) : 0;
+	my $child_opt = {
+		model        => $opt->{'model'},
+		fallback     => $opt->{'fallback'},
+		thinking     => $opt->{'thinking'},
+		parent_task  => ($opt->{'action'} && ref $opt->{'action'} eq 'HASH' ? ($opt->{'action'}{'task'} // '') : ''),
+		depth        => $depth + 1,
+		tree_left    => $share,
+		count        => 0,
+		run          => $opt->{'run'},
+		privacy_scope => $opt->{'privacy_scope'},
+		conversation => $opt->{'conversation'},
+		phase        => $opt->{'phase'},
+		system       => $opt->{'system'},
+		parent_pid   => $opt->{'parent_pid'},
+	};
+	my $batch = &coding_run_subagents(\@tasks, $child_opt);
+	foreach my $r (@{ $batch->{'records'} }) {
+		if (ref $touched eq 'HASH') {
+			foreach my $f ( ref $r->{'touched'} eq 'ARRAY' ? @{ $r->{'touched'} } : () ) { $touched->{$f} = 1; }
+		}
+		if (ref $model_ms eq 'SCALAR') { $$model_ms += ($r->{'model_ms'} // 0); }
+	}
+	my @lines = map { &coding_child_line($_) } @{ $batch->{'records'} };
+	push @lines, "$extra more tasks were not attempted (nested subagent budget spent)" if $extra;
+	push @lines, @refusals if @refusals;
+	return join("\n", @lines);
 }
 
 # The record a task that never ran still gets, so the parent has one answer per
@@ -6314,6 +6426,7 @@ sub coding_run_job {
 						thinking     => $thinking,
 						parent_task  => $task,
 						depth        => 0,
+						tree_left    => $coding_child_tree_max,
 						count        => $children,
 						max          => $child_max,
 						run          => $id,

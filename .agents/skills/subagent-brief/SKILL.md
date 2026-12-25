@@ -21,7 +21,10 @@ was meant to save. Every spawn prompt must be self-contained:
 - **Same model**: pass your own model's display name or `provider:model` id as `model`
   unless the user asked for a different one. The house catalogue resolves the display name;
   omitting it uses the Coding agent's configured model.
-- **No recursion**: never ask a subagent to spawn another subagent.
+- **Bounded nesting**: a subagent may start a nested subagent (MCP `spawn` action or
+al Coding agent `agent` verb) up to three levels below the calling agent and at
+  most twelve spawns in one nested tree; a read-scope subagent may not start a
+  write-scope one, and nested write paths stay inside the parent's allowed paths.
 - **The parent owns the claim**: claim the task and paths before spawning (`jawnos_claim`, or
   `agent_claim.pl claim`), and give the subagent the claim id and its disjoint paths. A subagent
   does not claim or release; it may read the board with `jawnos_claims` (list or check). Release

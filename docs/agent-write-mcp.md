@@ -277,8 +277,13 @@ Tools:
   released to the idle pool for the next subagent). When the named model cannot
   be reached and the request gave no fallback, the bridge retries the call on
   the Coding agent's configured model. A
-  subagent cannot see this thread, start another subagent, commit, push or
+  subagent cannot see this thread, commit, push or
   restart; up to six at once per server process (the bridge retries a 429). A
+  subagent may start a nested subagent with the `spawn` action (up to three
+  levels below the calling agent, at most twelve spawns in one nested tree
+  shared across siblings); a read-scope subagent may not start a write-scope
+  one, and a nested write-scope child's paths must sit inside its parent's
+  allowed paths. A
   subagent has its own survey budget, like an agent thread: a read-scope child is
   declared a research thread (counted, never refused a read) and a write-scope
   child is a build thread (a write resets its turns); the budget is keyed apart

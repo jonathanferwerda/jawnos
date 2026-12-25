@@ -120,7 +120,7 @@ our @coding_tools_generated = (
 	},
 	{
 		name => 'agent',
-		desc => 'hand self-contained investigations or scoped edits to subagents: "task" runs one, or "tasks" (a list of objects with "task", and optional "scope" and "paths") runs several at the same time. "scope":"read" (the default) lets a subagent list, read and run checks anywhere; "scope":"write" also needs "paths", a list of repo paths it may write within, and two write-scope tasks in one batch may not overlap. A subagent cannot ship: it never bumps, commits, pushes or restarts, and it cannot ask for another agent',
+		desc => 'hand self-contained investigations or scoped edits to subagents: "task" runs one, or "tasks" (a list of objects with "task", and optional "scope" and "paths") runs several at the same time. "scope":"read" (the default) lets a subagent list, read and run checks anywhere; "scope":"write" also needs "paths", a list of repo paths it may write within, and two write-scope tasks in one batch may not overlap. A subagent cannot ship: it never bumps, commits, pushes or restarts. A subagent may start its own subagents, up to three levels below the calling agent and twelve spawns in one tree; a read-scope subagent may not start a write-scope one, and nested write paths stay inside the parent\'s allowed paths',
 		example => '{"action":"agent","tasks":[{"task":"where is the sync cursor written?","scope":"read"},{"task":"read the retry policy","scope":"read"}]}',
 		surfaces => [qw(coding)],
 	},

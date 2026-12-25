@@ -104,6 +104,11 @@ my $LEDGER_THREAD;
 # batch of spawn_agent calls from multiplying model spend without bound.
 my $SPAWN_ACTIVE :shared = 0;
 my $SPAWN_LOCK :shared;
+# Each nested tree of subagents (one root spawn plus everything it starts) has a
+# shared remaining-spawn count, so recursion cannot multiply model spend
+# without bound even when several siblings run at once.
+my %SPAWN_TREES :shared;
+my $SPAWN_TREE_SEQ :shared = 0;
 # Each subagent gets its own survey budget key (its sequence below the thread's
 # privacy scope), so its reads neither spend nor trip the parent thread's budget.
 my $SPAWN_SURVEY_SEQ :shared = 0;
@@ -111,6 +116,12 @@ my $SPAWN_SURVEY_SEQ :shared = 0;
 # fan-out against one model provider returned "Too Many Requests" in practice; the
 # bridge retries a 429 now, so six can run at once.
 my $SPAWN_LIMIT = 6;
+# A subagent may start a nested subagent, bounded both ways: at most this many
+# levels below the calling agent (1 = the direct child) and at most this many
+# spawns in one nested tree, so recursion cannot multiply model spend without
+# bound.
+my $SPAWN_MAX_DEPTH = 3;
+my $SPAWN_TREE_MAX = 12;
 # The subagent loop's output caps. One action's observation may use this much,
 # an older exchange is dropped only above the history cap, and a batch of
 # read-only actions trims each item and the whole answer so one turn stays
@@ -1181,8 +1192,11 @@ sub tool_list {
 				. 'default) lets it use jawnos_read, jawnos_grep, jawnos_where, jawnos_semantic, jawnos_time, jawnos_fetch, jawnos_tests, jawnos_claims and '
 				. 'jawnos_run for checks; scope "write" also needs paths (the repo paths it may write '
 				. 'within, the same way you would name them to jawnos_write) and lets it use jawnos_write '
-				. 'and jawnos_patch inside those paths. A subagent never commits, pushes, restarts or '
-				. 'starts another subagent. Send several spawn_agent calls in one message to run them in '
+				. 'and jawnos_patch inside those paths. A subagent never commits, pushes or '
+				. 'restarts, and may start a nested subagent up to three levels below the '
+				. 'calling agent (at most twelve spawns in one nested tree); a read-scope '
+				. 'subagent may not start a write-scope one, and nested write paths stay '
+				. 'inside the parent\'s allowed paths. Send several spawn_agent calls in one message to run them in '
 				. 'parallel; keep them on disjoint paths. Pass the model you are running on as model '
 				. '(from your Model Information) unless the user asked for a different one. A subagent has its own survey budget (a read-scope child is a research thread: counted, never refused a read) and its own turn and time budget, shared with no other thread.',
 			inputSchema => {
@@ -3492,10 +3506,12 @@ sub spawn_run_ok {
 }
 
 sub spawn_system_prompt {
-	my ($scope, $paths, $privacy_scope) = @_;
+	my ($scope, $paths, $privacy_scope, $depth) = @_;
 	my $write = $scope eq 'write';
+	$depth = defined $depth && "$depth" =~ /^\d+$/ ? $depth + 0 : 0;
+	my $can_nest = $depth < $SPAWN_MAX_DEPTH;
 	my @lines = (
-		'You are a subagent in the JawnOS repository. Do only the task given below. Do not ask questions and never commit, push, restart or start another agent. Do not use XML or tool-call tags; every reply is plain JSON.',
+		'You are a subagent in the JawnOS repository. Do only the task given below. Do not ask questions and never commit, push or restart. Do not use XML or tool-call tags; every reply is plain JSON.',
 		'Reply with exactly one JSON object on one line per turn and nothing else. Each object is one action:',
 		'{"action":"read","path":"...","offset":1,"limit":100} - read a file or line range (offset is 1-based; limit is lines; optional max_bytes).',
 		'{"action":"grep","pattern":"...","path":"...","include":"*.pm","max_matches":20} - regex search over text files; ask "where" first for a named symbol and never grep a bare identifier before that.',
@@ -3507,6 +3523,14 @@ sub spawn_system_prompt {
 		'{"action":"fetch","url":"https://example.com/page","max_chars":8000} - fetch one public web page as readable text plus links (private/local addresses and URLs carrying private data are refused).',
 		'{"action":"run","command":"...","cwd":"...","timeout":60} - one shell command for checks and searches; never commit, push, reset, or run a restart/land/bump/publish script.',
 	);
+	if ($can_nest) {
+		push @lines,
+			'{"action":"spawn","task":"...","scope":"read","paths":["..."]} - run a nested subagent for a self-contained task (up to ' . $SPAWN_MAX_DEPTH . ' levels deep, ' . $SPAWN_TREE_MAX . ' spawns in one tree); give it exact paths, constraints and the required output format.';
+	}
+	else {
+		push @lines,
+			'You are at the deepest subagent level: you may not start another subagent.';
+	}
 	if ($write) {
 		push @lines,
 			'{"action":"write","path":"...","content":"..."} - write a whole file; path must be inside ALLOWED PATHS.',
@@ -3567,7 +3591,8 @@ sub spawn_restore_action_paths {
 }
 
 sub spawn_action_call {
-	my ($verb, $act, $scope, $paths, $privacy_scope) = @_;
+	my ($verb, $act, $scope, $paths, $privacy_scope, $ctx) = @_;
+	$ctx = {} unless ref $ctx eq 'HASH';
 	$verb = lc(defined $verb ? "$verb" : '');
 	return (undef, undef, 'unknown action: use read, grep, where, semantic, time, fetch, run or done')
 		unless length $verb;
@@ -3652,6 +3677,16 @@ sub spawn_action_call {
 		spawn_restore_action_paths(\%a, $privacy_scope);
 		return ('jawnos_run', \%a, undef);
 	}
+	if ($verb eq 'spawn' || $verb eq 'agent' || $verb eq 'spawn_agent') {
+		if (($ctx->{'depth'} // 0) >= $SPAWN_MAX_DEPTH) {
+			return (undef, undef, 'refused: a subagent at the deepest level (' . $SPAWN_MAX_DEPTH . ') may not start another subagent');
+		}
+		my %a;
+		for my $k (qw(task scope paths max_turns timeout model)) {
+			$a{$k} = $act->{$k} if exists $act->{$k} && defined $act->{$k};
+		}
+		return ('spawn_agent', \%a, undef);
+	}
 	if ($verb eq 'write' || $verb eq 'patch') {
 		return (undef, undef, 'refused: this subagent is read-only (spawn it with scope "write" and paths to edit)')
 			unless $scope eq 'write';
@@ -3679,6 +3714,7 @@ sub spawn_action_call {
 sub spawn_batch_tool_ok {
 	my ($tool, $item) = @_;
 	return 0 unless defined $tool;
+	return 0 if $tool eq 'spawn_agent';
 	return 1 if $tool eq 'jawnos_read' || $tool eq 'jawnos_grep' || $tool eq 'jawnos_where'
 		|| $tool eq 'jawnos_semantic' || $tool eq 'jawnos_focus'
 		|| $tool eq 'jawnos_help' || $tool eq 'jawnos_fetch'
@@ -3727,7 +3763,9 @@ sub spawn_batch_observe {
 			$obs = 'refused: each batch item must be one JSON action object';
 		}
 		else {
-			my ($tool, $targs, $refusal) = spawn_action_call(lc($verb), $item, $scope, $paths, $opt->{privacy_scope});
+			my ($tool, $targs, $refusal) = spawn_action_call(lc($verb), $item, $scope, $paths, $opt->{privacy_scope}, {
+				depth => $opt->{depth}, tree => $opt->{tree}, parent_scope => $scope, parent_paths => $paths,
+			});
 			if (defined $tool && ref $targs eq 'HASH' && defined $opt->{privacy_scope} && length $opt->{privacy_scope}) {
 				$targs->{scope} = $opt->{privacy_scope};
 			}
@@ -3741,7 +3779,13 @@ sub spawn_batch_observe {
 				$obs = 'refused: a batch may carry only read, grep, where, semantic, focus, help, fetch and tests without run';
 			}
 			else {
-				my ($res, $terr) = call_tool($tool, $targs, { survey_key => $opt->{survey_key} });
+				my ($res, $terr) = call_tool($tool, $targs, {
+					survey_key => $opt->{survey_key},
+					depth => $opt->{depth},
+					tree => $opt->{tree},
+					parent_scope => $scope,
+					parent_paths => $paths,
+				});
 				if ($terr) {
 					$obs = 'tool error: ' . ($terr->{message} // 'bad arguments');
 				}
@@ -4081,14 +4125,20 @@ sub spawn_loop {
 	my $scope = $opt->{scope};
 	my @paths = @{ $opt->{paths} || [] };
 	my $deadline = time() + $opt->{timeout};
+	# A subagent started from inside a subagent runs deeper; the root sets no
+	# depth (0), so a nested spawn in the same server process is refused past
+	# the cap by call_spawn_agent_tool's own depth check.
+	my $depth = defined $opt->{depth} ? $opt->{depth} + 0 : 0;
 	my ($bridge, $berr) = spawn_bridge_open($dir);
 	return (0, "the subagent's model call failed: " . (defined $berr ? $berr : 'unknown error'))
 		unless $bridge;
 	my $task_shown = privacy_filter_text($opt->{task}, $opt->{privacy_scope});
 	my $cwd_shown = privacy_filter_text($opt->{cwd}, $opt->{privacy_scope});
 	my $messages = [
-		{ role => 'system', content => spawn_system_prompt($scope, \@paths, $opt->{privacy_scope}) },
+		{ role => 'system', content => spawn_system_prompt($scope, \@paths, $opt->{privacy_scope}, $opt->{depth}) },
 		{ role => 'user', content => 'TASK: ' . $task_shown . "\n\nWorking folder: " . $cwd_shown
+			. '\nLevel: ' . ($depth > 0 ? $depth : 1) . ' of ' . $SPAWN_MAX_DEPTH
+			. ($depth < $SPAWN_MAX_DEPTH ? '; you may start a nested subagent with {"action":"spawn","task":"..."}' : '')
 			. "\nReply with one JSON action per turn; finish with {\"action\":\"done\",\"text\":\"...\"}." },
 	];
 	my $last_obs = '';
@@ -4140,7 +4190,9 @@ sub spawn_loop {
 			$obs = spawn_batch_observe($opt, $act->{'actions'}, $scope, \@paths);
 		}
 		else {
-			my ($tool, $targs, $refusal) = spawn_action_call($verb, $act, $scope, \@paths, $opt->{privacy_scope});
+			my ($tool, $targs, $refusal) = spawn_action_call($verb, $act, $scope, \@paths, $opt->{privacy_scope}, {
+				depth => $opt->{depth}, tree => $opt->{tree}, parent_scope => $scope, parent_paths => \@paths,
+			});
 			if (defined $tool && ref $targs eq 'HASH' && defined $opt->{privacy_scope} && length $opt->{privacy_scope}) {
 				$targs->{scope} = $opt->{privacy_scope};
 			}
@@ -4151,7 +4203,13 @@ sub spawn_loop {
 				$obs = 'refused: that action did not map to a tool';
 			}
 			else {
-				my ($res, $terr) = call_tool($tool, $targs, { survey_key => $opt->{survey_key} });
+				my ($res, $terr) = call_tool($tool, $targs, {
+					survey_key => $opt->{survey_key},
+					depth => $opt->{depth},
+					tree => $opt->{tree},
+					parent_scope => $scope,
+					parent_paths => \@paths,
+				});
 				if ($terr) {
 					$obs = 'tool error: ' . ($terr->{message} // 'bad arguments');
 				}
@@ -4204,7 +4262,8 @@ sub spawn_run {
 }
 
 sub call_spawn_agent_tool {
-	my ($args) = @_;
+	my ($args, $opts) = @_;
+	$opts = {} unless ref $opts eq 'HASH';
 	my $e = check_keys($args, qw(task scope paths max_turns timeout model privacy_scope));
 	return _bad_arg($e) if defined $e;
 	my $privacy_scope;
@@ -4217,9 +4276,17 @@ sub call_spawn_agent_tool {
 		lock($PRIVACY_LOCK);
 		$privacy_scope = defined $PRIVACY_SCOPE && length $PRIVACY_SCOPE ? "$PRIVACY_SCOPE" : undef;
 	}
-	my $depth = defined $ENV{'JAWNOS_SUBAGENT_DEPTH'} ? $ENV{'JAWNOS_SUBAGENT_DEPTH'} : 0;
-	if ($depth =~ /^\d+$/ && $depth >= 1) {
-		return (tool_result('refused: a subagent may not start another subagent', 1), undef);
+	# The nesting depth: the calling agent is depth 0 and its direct child depth
+	# 1. A server started with JAWNOS_SUBAGENT_DEPTH is already inside a
+	# subagent, so that env value is the floor and a nested spawn adds its own
+	# opts depth on top.
+	my $env_depth = (defined $ENV{'JAWNOS_SUBAGENT_DEPTH'} && $ENV{'JAWNOS_SUBAGENT_DEPTH'} =~ /^\d+$/)
+		? $ENV{'JAWNOS_SUBAGENT_DEPTH'} + 0 : 0;
+	my $opt_depth = (defined $opts->{'depth'} && "$opts->{'depth'}" =~ /^\d+$/) ? $opts->{'depth'} + 0 : 0;
+	my $depth = $env_depth + $opt_depth;
+	if ($depth >= $SPAWN_MAX_DEPTH) {
+		return (tool_result('refused: a subagent at the deepest level (' . $SPAWN_MAX_DEPTH
+			. ') may not start another subagent', 1), undef);
 	}
 	my $task = $args->{task};
 	return _bad_arg('task must be a non-empty string')
@@ -4240,6 +4307,35 @@ sub call_spawn_agent_tool {
 		}
 	}
 	return _bad_arg('write scope needs a non-empty paths list') if $scope eq 'write' && !@paths;
+	# A nested spawn never widens its parent's reach: a read-scope parent may not
+	# start a write-scope child, and a nested write-scope child's paths must sit
+	# inside its parent's allowed paths.
+	if ($depth > 0 || defined $opts->{'parent_scope'}) {
+		my $p_scope = lc(defined $opts->{'parent_scope'} ? "$opts->{'parent_scope'}" : 'read');
+		$p_scope = 'read' unless $p_scope eq 'write';
+		if ($scope eq 'write' && $p_scope ne 'write') {
+			return (tool_result('refused: a read-scope subagent may not start a write-scope subagent', 1), undef);
+		}
+		if ($scope eq 'write') {
+			my @parent_paths = ref $opts->{'parent_paths'} eq 'ARRAY' ? @{ $opts->{'parent_paths'} } : ();
+			my $parent_rooted = grep { spawn_norm_path($_) eq '.' } @parent_paths;
+			unless ($parent_rooted) {
+				foreach my $p (@paths) {
+					my $inside = 0;
+					foreach my $a (@parent_paths) {
+						my $na = spawn_norm_path($a);
+						next unless length $na && length $p;
+						$inside = 1 if $p eq $na || index($p, "$na/") == 0;
+					}
+					return (tool_result(privacy_filter_text("refused: nested write path $p is outside this subagent's allowed paths", $privacy_scope), 1), undef)
+						unless $inside;
+				}
+			}
+		}
+	}
+	# The nested tree's shared spawn budget and the concurrency cap are acquired
+	# together, after every argument has been checked: a bad call never mints a
+	# tree or spends a spawn that never ran.
 	my $model;
 	if (defined $args->{model}) {
 		$model = $args->{model};
@@ -4258,14 +4354,35 @@ sub call_spawn_agent_tool {
 	my ($timeout, $te) = _int_arg($args->{timeout}, 'timeout', 5, 3600);
 	return _bad_arg($te) if defined $te;
 	$timeout //= 1800;
+	my $tree_id = defined $opts->{'tree'} && length "$opts->{'tree'}" ? "$opts->{'tree'}" : '';
+	my $tree_root = 0;
+	unless (length $tree_id) {
+		lock($SPAWN_TREE_SEQ);
+		$SPAWN_TREE_SEQ++;
+		$tree_id = "t$SPAWN_TREE_SEQ";
+		$tree_root = 1;
+	}
 	{
 		lock($SPAWN_LOCK);
 		if ($SPAWN_ACTIVE >= $SPAWN_LIMIT) {
 			return (tool_result("refused: $SPAWN_LIMIT subagents are already running in this session", 1), undef);
 		}
+		if ($tree_root) {
+			$SPAWN_TREES{$tree_id} = $SPAWN_TREE_MAX;
+		}
+		else {
+			my $left = $SPAWN_TREES{$tree_id} // 0;
+			if ($left <= 0) {
+				return (tool_result('refused: the nested subagent budget is spent (at most '
+					. $SPAWN_TREE_MAX . ' spawns in one tree)', 1), undef);
+			}
+			$SPAWN_TREES{$tree_id} = $left - 1;
+		}
 		$SPAWN_ACTIVE++;
 	}
 	my $cwd = getcwd() || $REPO;
+	# A nested child shares its tree's budget and its parent's reach check; the
+	# root keeps the parent_scope/paths undefined so it mints its own tree.
 	my $opt = {
 		task => privacy_filter_text($task, $privacy_scope),
 		scope => $scope,
@@ -4276,12 +4393,15 @@ sub call_spawn_agent_tool {
 		model => $model,
 		cwd => $cwd,
 		max_tokens => 24576,
+		depth => $depth + 1,
+		tree => $tree_id,
 	};
 	my @res = eval { spawn_run($opt) };
 	my $err = $@;
 	{
 		lock($SPAWN_LOCK);
 		$SPAWN_ACTIVE--;
+		delete $SPAWN_TREES{$tree_id} if $tree_root;
 	}
 	if ($err) {
 		my $why = "$err";
@@ -5444,13 +5564,13 @@ sub call_tool {
 		my $scope = privacy_scope_arg($args);
 		return (tool_result(privacy_filter_text($survey->{'refused'}, $scope), 0), undef);
 	}
-	my ($result, $error) = call_tool_direct($name, $args);
+	my ($result, $error) = call_tool_direct($name, $args, $opts);
 	return ($result, $error) if defined $error;
 	return (mcp_survey_annotate($result, $name, $survey), undef);
 }
 
 sub call_tool_direct {
-	my ($name, $args) = @_;
+	my ($name, $args, $opts) = @_;
 	if (ref $args eq 'HASH' && exists $args->{'scope'} && !defined privacy_scope_valid($args->{'scope'})) {
 		return (undef, { code => -32602, message => 'scope must be 4-120 characters of letters, digits, . _ : -' });
 	}
@@ -5469,7 +5589,7 @@ sub call_tool_direct {
 	return call_jobs_tool($args) if $name eq 'jawnos_jobs';
 	return call_team_tool($args) if $name eq 'jawnos_team';
 	return call_run_tool($args) if $name eq 'jawnos_run';
-	return call_spawn_agent_tool($args) if $name eq 'spawn_agent';
+	return call_spawn_agent_tool($args, $opts) if $name eq 'spawn_agent';
 	return (undef, { code => -32602, message => "unknown tool '$name'" })
 		unless $name eq 'jawnos_write' || $name eq 'jawnos_patch';
 

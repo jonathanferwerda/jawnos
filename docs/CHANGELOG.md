@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-25
 
+- v0.1.7355 - subagents: allow bounded nested subagents (depth cap and shared tree budget)
 - v0.1.7354 - docs: note the route_page example removal in the engine acceptance doc
 - v0.1.7353 - jawn-web host: wait for Wayland buffer release before presenting
 - v0.1.7352 - tests_for: note that the nightly full suite runs the pinned dependents

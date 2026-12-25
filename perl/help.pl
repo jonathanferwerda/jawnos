@@ -9886,8 +9886,10 @@ TXT
   list, not an actions-batch) when they do not depend on each other: they run at the same time, and one answer per task comes back. Write-scope tasks in
   one batch must
   not cover the same paths, and a batch is refused if they do. A subagent cannot
-  ship: you still bump, commit, push and restart. Never ask a subagent to spawn
-  another.
+  ship: you still bump, commit, push and restart. A subagent may start its own
+  subagents, up to three levels below the calling agent and twelve spawns in one
+  tree; a read-scope subagent may not start a write-scope one, and nested write
+  paths stay inside the parent's allowed paths.
 - Never commit code that failed its check. Fix it and check again.
 - When you change behaviour, add or update the tests in t/ and run them with
   test (or "prove -l t") before you commit. A defect you find but do not fix gets

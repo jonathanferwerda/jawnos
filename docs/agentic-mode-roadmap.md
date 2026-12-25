@@ -263,7 +263,11 @@ Tools:
   investigation verbs (`list`, `read`, `grep`, `git`, `tests_for`, `test`,
   `locate`, `help`, `semantic`, `run`), with a write-scope child adding
   `write`/`patch` inside its allowed paths and a survey budget like a write
-  run. Each turn's reasoning leaves one `NOTE:` line
+  run. A child may nest a subagent of its own with the same `agent` verb while
+  it is below the depth cap (two levels below the run's own child), up to
+  twelve spawns in one nested tree; a read-scope child may not start a
+  write-scope one, and nested write paths stay inside the parent's allowed
+  paths. Each turn's reasoning leaves one `NOTE:` line
   for the next turn, and an incomplete run's final answer carries a handoff
   (reads/writes/why it stopped) into the next run.
   A redirect to `/dev/null` is not staged as a system-path write. A resumed

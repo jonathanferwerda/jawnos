@@ -164,8 +164,38 @@ elsif ($mode eq 'bad_json') {
 }
 elsif ($mode eq 'unknown') {
 	$text = $turns == 0
-		? $plain->encode({ action => 'spawn_agent', task => 'nested' })
+		? $plain->encode({ action => 'sql', query => 'select 1' })
 		: $plain->encode({ action => 'done', text => 'OBS:' . $last });
+}
+elsif ($mode eq 'nested_deep') {
+	# Every level spawns one more until the depth cap refuses the innermost spawn.
+	$text = $turns == 0
+		? $plain->encode({ action => 'spawn', task => 'deeper still', scope => 'read' })
+		: $plain->encode({ action => 'done', text => 'DEEP:' . $last });
+}
+elsif ($mode =~ /^nested/) {
+	# The nested child is the second process to ask this mode its first question;
+	# a counter file under the temp dir tells the two first turns apart.
+	my $count_file = (defined $ENV{'SPAWN_FAKE_COUNTER'} && length $ENV{'SPAWN_FAKE_COUNTER'})
+		? $ENV{'SPAWN_FAKE_COUNTER'} : (File::Temp::tempdir(CLEANUP => 1) . '/counter');
+	if ($turns == 0) {
+		my $n = 0;
+		if (open(my $cf, '<', $count_file)) { local $/; $n = (<$cf> // 0) + 0; close $cf; }
+		$n++;
+		if (open(my $cf, '>', $count_file)) { print $cf $n; close $cf; }
+		if ($n > 1) {
+			$text = $plain->encode({ action => 'done', text => 'nested child done' });
+		}
+		else {
+			my $act = $mode eq 'nested' ? { action => 'spawn', task => 'nested read', scope => 'read' }
+				: $mode eq 'nested_write_from_read' ? { action => 'spawn', task => 'nested write', scope => 'write', paths => ['lib/Out.pm'] }
+				: { action => 'spawn', task => 'nested write', scope => 'write', paths => ['perl/Out.pm'] };
+			$text = $plain->encode($act);
+		}
+	}
+	else {
+		$text = $plain->encode({ action => 'done', text => 'NESTED:' . $mode . ':' . $last });
+	}
 }
 elsif ($mode eq 'xml') {
 	$text = $turns == 0
@@ -323,7 +353,8 @@ is_deeply($by_name{spawn_agent}{inputSchema}{properties}{scope}{enum}, ['read', 
 ok($by_name{spawn_agent}{inputSchema}{properties}{model}, 'spawn_agent accepts a model');
 is($by_name{spawn_agent}{inputSchema}{properties}{model}{type}, 'string', 'the model argument is a string');
 like($by_name{spawn_agent}{description} // '', qr/cannot see this thread/, 'spawn_agent says the brief must be self-contained');
-like($by_name{spawn_agent}{description} // '', qr/never commits, pushes, restarts or starts another subagent/, 'spawn_agent says a subagent cannot ship or recurse');
+like($by_name{spawn_agent}{description} // '', qr/never commits, pushes or restarts/, 'spawn_agent says a subagent cannot ship');
+like($by_name{spawn_agent}{description} // '', qr/may start a nested subagent up to three levels/, 'spawn_agent says a subagent may nest, bounded');
 
 # --- read scope: the subagent reads through the filtered tool and answers ----
 {
@@ -371,11 +402,41 @@ like($by_name{spawn_agent}{description} // '', qr/never commits, pushes, restart
 	is($r->{result}{content}[0]{text} // '', 'XML:BOUNCED', 'the XML reply is bounced back to JSON');
 }
 
-# --- an unknown action (including a nested spawn) is refused -----------------
+# --- an unknown action is refused -------------------------------------------
 {
-	my ($c, $r) = spawn_call(13, { task => 'Try to nest.' }, 'unknown');
+	my ($c, $r) = spawn_call(13, { task => 'Try an unknown verb.' }, 'unknown');
 	is($r->{result}{isError}, 0, 'unknown action does not fail the spawn');
-	like($r->{result}{content}[0]{text} // '', qr/refused: a subagent may not "spawn_agent"/, 'a subagent may not call spawn_agent');
+	like($r->{result}{content}[0]{text} // '', qr/refused: a subagent may not "sql"/, 'a subagent may not use an access-gated verb like sql');
+}
+
+# --- a subagent may start a nested subagent, bounded by depth and tree -------
+{
+	my $counter = "$tmp/nested-counter";
+	unlink $counter;
+	my ($c, $r) = spawn_call(60, { task => 'Start a nested read.' }, 'nested', { SPAWN_FAKE_COUNTER => $counter });
+	is($r->{result}{isError}, 0, 'a nested spawn succeeds');
+	like($r->{result}{content}[0]{text} // '', qr/NESTED:nested:.*nested child done/s, 'the nested read child ran and its summary came back to the child');
+}
+{
+	my $counter = "$tmp/nested-write-counter";
+	unlink $counter;
+	my ($c, $r) = spawn_call(61, { task => 'Try a nested write from read.' }, 'nested_write_from_read', { SPAWN_FAKE_COUNTER => $counter });
+	is($r->{result}{isError}, 0, 'a read-scope nested write attempt still completes');
+	like($r->{result}{content}[0]{text} // '', qr/read-scope subagent may not start a write-scope subagent/, 'a read-scope child may not start a write-scope child');
+}
+{
+	my $counter = "$tmp/nested-outside-counter";
+	unlink $counter;
+	my ($c, $r) = spawn_call(62, { task => 'Try a nested write outside.', scope => 'write', paths => ['.worktrees/task/lib'] }, 'nested_write_outside', { SPAWN_FAKE_COUNTER => $counter });
+	is($r->{result}{isError}, 0, 'a nested write outside attempt still completes');
+	like($r->{result}{content}[0]{text} // '', qr/nested write path perl\/Out\.pm is outside this subagent's allowed paths/, 'a nested write path outside the parent scope is refused');
+}
+{
+	my $counter = "$tmp/nested-deep-counter";
+	unlink $counter;
+	my ($c, $r) = spawn_call(63, { task => 'Nest deep.' }, 'nested_deep', { SPAWN_FAKE_COUNTER => $counter });
+	is($r->{result}{isError}, 0, 'a deeply nested spawn still completes');
+	like($r->{result}{content}[0]{text} // '', qr/deepest level \(3\) may not start another subagent/, 'a subagent at the deepest level may not start another');
 }
 
 # --- read scope refuses writes, and nothing lands in the worktree ------------
@@ -448,9 +509,9 @@ for my $case ([17, 'run_blocked', qr/restart\/land\/bump\/publish/, 'a restart s
 
 # --- recursion is refused at the tool boundary and in bad arguments ----------
 {
-	my ($c, $r) = spawn_call(20, { task => 'Nested.' }, 'read', { JAWNOS_SUBAGENT_DEPTH => 1 });
-	is($r->{result}{isError}, 1, 'a depth-1 server refuses spawn_agent');
-	like($r->{result}{content}[0]{text} // '', qr/may not start another subagent/, 'the recursion refusal names the rule');
+	my ($c, $r) = spawn_call(20, { task => 'Nested.' }, 'read', { JAWNOS_SUBAGENT_DEPTH => 3 });
+	is($r->{result}{isError}, 1, 'a depth-3 server refuses spawn_agent');
+	like($r->{result}{content}[0]{text} // '', qr/deepest level \(3\) may not start another subagent/, 'the recursion refusal names the rule');
 }
 {
 	my ($c, $r) = spawn_call(21, { task => 'x', scope => 'write' }, 'read');
@@ -580,7 +641,7 @@ for my $case ([17, 'run_blocked', qr/restart\/land\/bump\/publish/, 'a restart s
 	like($mcp, qr/mcp_survey_declare\(\$survey_key, \$scope eq 'write' \? 'build' : 'research'\)/,
 		'a read-scope subagent is declared research on its own survey key; a write-scope one is build');
 	like($mcp, qr/\$opt->\{survey_key\} = \$survey_key/, 'the survey key rides the subagent options');
-	like($mcp, qr/call_tool\(\$tool, \$targs, \{ survey_key => \$opt->\{survey_key\} \}\)/,
+	like($mcp, qr/call_tool\(\$tool, \$targs, \{[^}]*survey_key => \$opt->\{survey_key\}/s,
 		'its tool calls run under its own survey key');
 	like($mcp, qr/sub mcp_survey_drop/, 'a finished subagent\'s survey state is dropped');
 	like($mcp, qr/\$SPAWN_LIMIT = 6/, 'six subagents may run at once');

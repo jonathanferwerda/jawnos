@@ -101,7 +101,7 @@ ok(!&subs::coding_child_allowed('bump'), 'a child may not bump');
 ok(!&subs::coding_child_allowed('commit'), 'a child may not commit');
 ok(!&subs::coding_child_allowed('push'), 'a child may not push');
 ok(!&subs::coding_child_allowed('restart'), 'a child may not restart');
-ok(!&subs::coding_child_allowed('agent'), 'a child may not start another child');
+ok(&subs::coding_child_allowed('agent'), 'a child may start a nested subagent (bounded by depth and tree budget)');
 
 # --- batched read-only actions ------------------------------------------------
 {
@@ -244,7 +244,9 @@ ok(&subs::coding_child_limit_ok(0, 9, 10), 'the parent may start a child before 
 ok(!&subs::coding_child_limit_ok(0, 10, 10), 'a child at the cap is refused');
 ok(!&subs::coding_child_limit_ok(0, 2, 2), 'a child at a lower cap is refused');
 ok(!&subs::coding_child_limit_ok(0, 0, 0), 'a max of 0 refuses every child');
-ok(!&subs::coding_child_limit_ok(1, 0, 10), 'a child at depth 1 may not start one');
+ok(&subs::coding_child_limit_ok(1, 0, 10), 'a child at depth 1 may still start one nested child');
+ok(&subs::coding_child_limit_ok(2, 0, 10), 'and a depth-2 child may start the last level');
+ok(!&subs::coding_child_limit_ok(3, 0, 10), 'a child at depth 3 is at the cap and may not start one');
 }
 
 # A symlink is not the folder it is named after.
@@ -917,7 +919,7 @@ like($tools, qr/"symbol"\s*:\s*"coding_read_range"/, 'the read entry shows a sym
 my $help = source('perl/help.pl');
 like($help, qr/Use agent for a self-contained investigation or a scoped edit/,
 	'the coding prompt tells the agent when to use a subagent');
-like($help, qr/Never ask a subagent to spawn/, 'the coding prompt forbids nesting');
+like($help, qr/A subagent may start its own\s+subagents/, 'the coding prompt says a subagent may nest, bounded');
 like($help, qr/they run at the same\s+time/, 'the coding prompt says a batch runs at once');
 like($help, qr/Prefer patch to write/, 'the coding prompt tells the agent to prefer patch');
 like($help, qr/try jawncode first/, 'the coding prompt prefers jawncode for a Guide capability');
