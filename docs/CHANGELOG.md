@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-25
 
+- v0.1.7363 - Peasantry S1: idle-worker pool, 30-minute lease cap and CLI
 - v0.1.7362 - agents: agent teams mixed-runtime e2e - Zed MCP and Coding members on one team (job 00000258)
 - v0.1.7361 - IDE Claims pill: loading pane with spinner and cache-first first paint
 - v0.1.7360 - IDE: folder selector search reads regular files, not directories

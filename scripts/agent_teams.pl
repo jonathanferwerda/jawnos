@@ -44,7 +44,9 @@ my %opt = (
 	type => undef, priority => undef, 'correlation-id' => undef, 'reply-to' => undef,
 	'root-job' => undef, task => undef, role => undef, thread => undef, host => undef,
 	status => undef, 'since-id' => undef, leader => undef, all => 0, json => 0, help => 0,
-	notify => 0, wait => undef, timeout => undef,
+	notify => undef, wait => undef, timeout => undef,
+	character => undef, model => undef, 'model-reason' => undef, capabilities => undef,
+	note => undef, ttl => undef,
 );
 GetOptions(
 	'agent=s'          => \$opt{'agent'},
@@ -67,14 +69,20 @@ GetOptions(
 	'all'              => \$opt{'all'},
 	'json'             => \$opt{'json'},
 	'help|h'           => \$opt{'help'},
-	'notify'           => \$opt{'notify'},
+	'character=s'      => \$opt{'character'},
+	'model=s'          => \$opt{'model'},
+	'model-reason=s'   => \$opt{'model_reason'},
+	'capabilities=s'   => \$opt{'capabilities'},
+	'note=s'           => \$opt{'note'},
+	'ttl=i'            => \$opt{'ttl'},
+	'notify!'          => \$opt{'notify'},
 	'wait=i'           => \$opt{'wait'},
 	'timeout=i'        => \$opt{'timeout'},
 ) or usage(2);
 
 usage(0) if $opt{'help'};
 
-my @KNOWN = qw(create add remove leader status roster list send receive ack result close wait heartbeat reap);
+my @KNOWN = qw(create add remove leader status roster list send receive ack result close wait heartbeat reap peasant);
 unless (grep { $_ eq $cmd } @KNOWN) {
 	fail(2, "unknown command '$cmd' (want @KNOWN)");
 }
@@ -113,8 +121,18 @@ agent_teams.pl - durable leader/worker teams on the claim/job board
   reap    [--id T] [--from A] [--json]   # requeue expired leases, notify leaders
   close   --id T --from A [--text "..."] [--json]   # graceful shutdown message
 
+Peasantry (idle pool, lease capped at 1800s):
+  peasant register --agent A [--character C] [--model M] [--thread N] [--host H] [--ttl SECS] [--json]
+  peasant list     [--status S] [--id TEAM] [--agent A] [--json]
+  peasant take     --agent A --id TEAM [--from ACTOR] [--leader L] [--no-notify] [--json]
+  peasant return   --agent A [--id TEAM] [--ttl SECS] [--json]
+  peasant heartbeat --agent A [--ttl SECS] [--json]
+  peasant reap     [--from ACTOR] [--json]
+  peasant remove   --agent A [--json]
+
 Addresses: team:<id>, team:<id>/<agent>, leader, all, or a direct agent/claim/task.
 Teams and messages persist under <git-common-dir>/agent-claims/ (teams/, messages/).
+Peasants persist under <git-common-dir>/agent-claims/peasants/.
 USAGE
 	exit $code;
 }
@@ -281,6 +299,88 @@ elsif ($cmd eq 'roster') {
 elsif ($cmd eq 'list') {
 	my $teams = subs::agent_team_list($common);
 	emit({ teams => $teams }, 'teams: ' . scalar(@$teams));
+}
+elsif ($cmd eq 'peasant') {
+	my $peasant_lib = "$root/lib/JawnOS/Domain/Peasantry.pm";
+	fail(2, "cannot load $peasant_lib") unless -f $peasant_lib;
+	require $peasant_lib;
+	my $op = @ARGV ? shift @ARGV : 'list';
+	$op = 'list' unless defined $op && length $op;
+	if ($op eq 'register' || $op eq 'park') {
+		my $who = $opt{'agent'} // default_agent();
+		my ($r, $err) = subs::agent_peasant_register($common,
+			agent => $who, thread => $opt{'thread'}, host => $opt{'host'},
+			character => $opt{'character'}, model => $opt{'model'},
+			model_reason => $opt{'model_reason'}, capabilities => $opt{'capabilities'},
+			note => $opt{'note'}, ttl => $opt{'ttl'});
+		fail(1, $err) if $err;
+		emit({ peasant => $r }, "peasant $r->{agent} parked in the peasantry lease_until=$r->{lease_until} (max " . subs::agent_peasant_max_lease() . "s)");
+	}
+	elsif ($op eq 'list') {
+		my ($rows, $err) = subs::agent_peasant_list($common,
+			status => $opt{'status'}, team => $id, agent => $opt{'agent'});
+		fail(1, $err) if $err;
+		my @lines;
+		for my $r (@$rows) {
+			my @bits = ($r->{'agent'}, '[' . ($r->{'status'} // 'idle') . ']');
+			push @bits, 'character=' . $r->{'character'} if defined $r->{'character'} && length $r->{'character'};
+			push @bits, 'model=' . $r->{'model'} if defined $r->{'model'} && length $r->{'model'};
+			push @bits, 'team=' . $r->{'team_id'} if defined $r->{'team_id'} && length $r->{'team_id'};
+			push @bits, 'lease_until=' . ($r->{'lease_until'} // 0);
+			push @lines, '  ' . join(' ', @bits);
+		}
+		emit({ peasants => $rows }, 'peasants: ' . scalar(@$rows) . (@lines ? "\n" . join("\n", @lines) : ''));
+	}
+	elsif ($op eq 'take' || $op eq 'conscript') {
+		fail(2, 'peasant take wants --agent and --id TEAM') unless $opt{'agent'} && $id;
+		my $actor = $opt{'from'} // default_agent();
+		my $notify = defined $opt{'notify'} ? ($opt{'notify'} ? 1 : 0) : 1;
+		my ($res, $err) = subs::agent_peasant_take($common, $opt{'agent'}, $id,
+			from => $actor, leader => $opt{'leader'}, notify => $notify,
+			role => $opt{'role'}, status => $opt{'status'}, thread => $opt{'thread'}, host => $opt{'host'},
+			worktree => $root, branch => $branch);
+		fail(1, $err) if $err;
+		my $p = $res->{'peasant'} || {};
+		my $team = $res->{'team'} || {};
+		my $note = $res->{'notified'};
+		emit({ peasant => $p, team => $res->{'team'}, notified => $note, notice => $res->{'notice'} },
+			"peasant $p->{agent} conscripted into team $id leader=" . ($team->{'leader'} // '')
+			. ($note ? " leader notified message $note->{id}" : '')
+			. ($res->{'notice'} ? "; $res->{'notice'}" : ''));
+	}
+	elsif ($op eq 'return' || $op eq 'yield') {
+		fail(2, 'peasant return wants --agent') unless $opt{'agent'};
+		my ($res, $err) = subs::agent_peasant_return($common, $opt{'agent'},
+			team => $id, ttl => $opt{'ttl'},
+			(defined $opt{'thread'} ? (thread => $opt{'thread'}) : ()),
+			(defined $opt{'host'} ? (host => $opt{'host'}) : ()),
+			(defined $opt{'character'} ? (character => $opt{'character'}) : ()),
+			(defined $opt{'model'} ? (model => $opt{'model'}) : ()));
+		fail(1, $err) if $err;
+		my $p = $res->{'peasant'} || {};
+		emit({ peasant => $p, notice => $res->{'notice'} },
+			"peasant $p->{agent} returned to the peasantry" . ($res->{'notice'} ? " - $res->{'notice'}" : ''));
+	}
+	elsif ($op eq 'heartbeat' || $op eq 'ping') {
+		fail(2, 'peasant heartbeat wants --agent') unless $opt{'agent'};
+		my ($r, $err) = subs::agent_peasant_heartbeat($common, $opt{'agent'}, ttl => $opt{'ttl'});
+		fail(1, $err) if $err;
+		emit({ peasant => $r }, "peasant $r->{agent} heartbeat lease_until=" . ($r->{'lease_until'} // 0));
+	}
+	elsif ($op eq 'reap') {
+		my ($expired, $err) = subs::agent_peasant_reap_expired($common, from => ($opt{'from'} // default_agent()));
+		fail(1, $err) if $err;
+		emit({ reaped => $expired }, 'reaped ' . scalar(@$expired) . ' expired peasant(s)');
+	}
+	elsif ($op eq 'remove' || $op eq 'dismiss') {
+		fail(2, 'peasant remove wants --agent') unless $opt{'agent'};
+		my ($r, $err) = subs::agent_peasant_remove($common, $opt{'agent'});
+		fail(1, $err) if $err;
+		emit({ peasant => $r }, "peasant $r->{agent} removed from the peasantry");
+	}
+	else {
+		fail(2, "unknown peasant command '$op' (want register, list, take, return, heartbeat, reap, remove)");
+	}
 }
 elsif ($cmd eq 'send' || $cmd eq 'ack' || $cmd eq 'result' || $cmd eq 'close') {
 	fail(2, '--id, --from and --to/--corr/--text required') unless $id && $opt{'from'};

@@ -2,7 +2,7 @@
 
 **Status:** Slices 1–2, Slice 3a, the Slice 3b Coding verb + Zed `jawnos_team` MCP wrapper, Slice 4's end-to-end test and IDE Teams view, and the mixed Zed-MCP + Coding-thread runtime are implemented (jobs `00000032`, `00000033`, `00000034`, `00000035`, `00000258`). Still open: the runtime wake/tee-fold and ready-slice thread-start (`00000258`). Design seed 2026-12-24 · **Board job:** `00000031` (`agent-teams`)
 
-**Single home:** this doc owns the agent-team model, live agent messaging and worker lifecycle. `docs/AGENTS-concurrency.md` owns claims, one-way messages, the job board and landing; `docs/roadmap-slices.md` owns turning a roadmap item into slices and starting a coding thread. This doc extends those systems; it does not replace them.
+**Single home:** this doc owns the agent-team model, live agent messaging and worker lifecycle (including the peasantry idle pool). `docs/AGENTS-concurrency.md` owns claims, one-way messages, the job board and landing; `docs/roadmap-slices.md` owns turning a roadmap item into slices and starting a coding thread. This doc extends those systems; it does not replace them.
 
 ## Implementation status
 
@@ -56,6 +56,14 @@
 - `t/2182-agent-teams-mixed-runtime.t` (`# suite: fresh-perl`, 77 assertions): the real `scripts/agent_write_mcp.pl` over JSON-RPC (initialised as `zed`) creates the team as `mcp:zed/<scope>` and adds a Coding worker (`coding-agent/<scope>`) with the join piggyback delivered once, assigns a correlated slice, the Coding runtime receives/acks/results through `Manager::coding_execute`, the MCP leader collects ack+result, a second Coding worker is reaped by a Coding thread after lease expiry (requeued with one leader piggyback), and the finished worker closes gracefully; no message is dropped or double-delivered.
 
 - Still open for the Slice 3b runtime remainder and Slice 4: websocket/thread-run idle push and the tee/fork mid-call fold (deliver only at tool-result/await boundaries; design note `00000081`); gate/ready-slice thread-start runtime. The Coding `team` verb, the Zed `jawnos_team` MCP wrapper, the mixed-runtime e2e, the IDE Teams view, the end-to-end test and the `docs/AGENTS-concurrency.md` teams section landed 2026-12-25.
+
+**Peasantry Slice 1 (idle-worker pool + CLI) — implemented 2026-12-25, board job `00000277` (epic `00000276`).**
+
+- `lib/JawnOS/Domain/Peasantry.pm`: idle-worker pool under `<git-common-dir>/agent-claims/peasants/` sharing the claims/teams board lock; a record joins agent (agent/thread/host) to character and model binding, with status `idle`/`reserved`/`busy`, `parked_at`, `lease_ttl`/`lease_until` capped at 1800 s (30 min; at the cap the worker is off lease and closes the turn), and `last_seen`. `agent_peasant_register/heartbeat/list/take/return/remove/reap_expired`: register parks an idle worker (refuses reserved/busy or an agent already on a team); take reserves the record, adds the member to the team roster, sends the existing high-priority `join` note to the leader and marks it `busy`; return removes the team member and parks the record idle again (preserving character/model); reap removes expired idle leases and reconciles stale reservations against the team.
+- `scripts/agent_teams.pl`: `peasant register|list|take|return|heartbeat|reap|remove` (plus aliases), with `--character`, `--model`, `--thread`, `--host`, `--ttl`, `--note` and `--no-notify`; `peasant take` notifies the leader by default. `notify` is now negatable without changing existing `add` behaviour.
+- `lib/JawnOS/Domain/Loader.pm`: `agent_peasant_*` (and the module's private helpers, for the `t/91` pin) mapped to `JawnOS::Domain::Peasantry`.
+- `t/2181-peasantry-pool.t`: 84 assertions — lease cap, register/list filters, conscript + leader join note, busy/team conflicts, return preserving character/model, silent take, leaderless team notice, heartbeat ceiling, reap idempotence, remove. `t/2123`, `t/2124`, `t/2125`, `t/2149`, `t/91` and `t/1197` stay green.
+- The remaining peasantry roadmap lives on the claim board (epic `00000276`, slices `00000278`–`00000282`), not a roadmap doc. The owner's layout is the peasantry at the centre of the Peasants pill image with teams around the perimeter; drag reassignments change the task immediately.
 
 ## Why
 
