@@ -1,6 +1,6 @@
 # Agent teams — dynamic leader/worker coordination
 
-**Status:** Slices 1–2 plus the Slice 3a increment implemented (jobs `00000032`, `00000033`; Slice 1 landed 2026-12-24, Slice 2 landing with this change); the Slice 3b verb/MCP/runtime work and Slice 4 remain proposed. Design seed 2026-12-24 · **Board job:** `00000031` (`agent-teams`)
+**Status:** Slices 1–2, Slice 3a and the Slice 3b Coding verb + Zed `jawnos_team` MCP wrapper are implemented, and Slice 4's end-to-end test and IDE Teams view landed 2026-12-25 (jobs `00000032`, `00000033`, `00000034`, `00000035`). Still open: the runtime wake/tee-fold, ready-slice thread-start and the mixed-runtime Zed + Coding e2e (`00000258`). Design seed 2026-12-24 · **Board job:** `00000031` (`agent-teams`)
 
 **Single home:** this doc owns the agent-team model, live agent messaging and worker lifecycle. `docs/AGENTS-concurrency.md` owns claims, one-way messages, the job board and landing; `docs/roadmap-slices.md` owns turning a roadmap item into slices and starting a coding thread. This doc extends those systems; it does not replace them.
 
@@ -42,7 +42,13 @@
 
 - `t/2149-agent-teams-e2e.t` (`# suite: fresh-perl`): 89 assertions over the real `scripts/agent_teams.pl` against a temp board (`AGENT_TEAMS_COMMON`) - an active leader, a dynamically added worker with the high-priority join piggyback (ClaimMessages matches the leader only), a correlated `assign -> ack -> result` exchange collected by the leader (assignment queued -> acked -> replied), a second worker whose expired lease is reaped (worker marked lost, slice requeued with `attempts >= 2` and a single piggyback leader notification, idempotent on a second reap), and a graceful `close` shutdown. Every actor action goes through the CLI; the lease-expiry seam is the same direct roster edit `t/2124` uses.
 
-- Still open for the Slice 3b runtime remainder and Slice 4 (the Coding `team` verb and the Zed `jawnos_team` MCP wrapper landed 2026-12-25; mixed-runtime e2e is tracked by `00000258`): websocket/thread-run idle push and the tee/fork mid-call fold (deliver only at tool-result/await boundaries; design note `00000081`); gate/ready-slice thread-start runtime; then Slice 4's IDE team/mailbox view and the `docs/AGENTS-concurrency.md` teams section (job `00000035`; its end-to-end test landed 2026-12-25).
+**Slice 4 IDE Teams view - implemented 2026-12-25, job `00000035`.**
+
+- `lib/JawnOS/Domain/Intelligence.pm`: the claim board reads `<git-common-dir>/agent-claims/teams/*.json` and the team messages once per cached board (`$_teams_token` in the signature, `$_teams_run` grouping messages by `team_id`); `$_claim_view` shapes `teams[]` (id, leader, root_job, task, epoch, created/updated times, shaped `members[]`, `assignments[]` with corr/state/worker/attempts/lease_until, and `mailbox[]` with id/from/to/type/priority/correlation_id/to_agents/text) sorted by `updated_at`, adds `counts->{teams}` and pins the teams in the signature hash. The 3-second poll contract and the open detail drawer are unchanged.
+- `templates/apps/intelligence/claim_board.html.ep`: a **Teams** pill after Audit and its `data-claim-panel="teams"` panel beside the claim board, showing each team's leader/root job/task/age, `claim_team_members` roster (agent, role, status, thread, host, last seen), `claim_team_assign` in-flight assignments (corr, state, worker, attempts, lease) and the `claim_team_message` mailbox. `public/js/manager/ide_agent.js` adds `teams: 1` to `ideClaimsPanelNames`; `templates/ide.html.ep` adds the `#ide_claims .claim_team*` styles; `perl/help/topics_apps.pl` lists the Teams pill and describes the view.
+- Tests: `t/1194-ide-agent-mode.t` (pill/panel/class names, help topic controls and wording) and `t/464-intelligence-app.t` (the shaped `teams` payload: roster, assignments, mailbox, counts and signature).
+
+- Still open for the Slice 3b runtime remainder and Slice 4 (the Coding `team` verb and the Zed `jawnos_team` MCP wrapper landed 2026-12-25; mixed-runtime e2e is tracked by `00000258`): websocket/thread-run idle push and the tee/fork mid-call fold (deliver only at tool-result/await boundaries; design note `00000081`); gate/ready-slice thread-start runtime; and the `docs/AGENTS-concurrency.md` teams section. The IDE Teams view and the end-to-end test landed 2026-12-25.
 
 ## Why
 

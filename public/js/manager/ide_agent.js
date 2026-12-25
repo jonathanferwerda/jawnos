@@ -1558,9 +1558,9 @@ var ideClaimsTimer = null;
 var ideClaimsBusy = false;
 var ideClaimsInterval = 3000;
 var ideClaimsPanel = '';
-var ideClaimsPanelNames = { claims: 1, roadmap: 1, graph: 1, audit: 1 };
+var ideClaimsPanelNames = { claims: 1, roadmap: 1, graph: 1, audit: 1, teams: 1 };
 
-// The pill chosen in the Claims pane (Claims, Roadmap, Graph or Audit) is kept in this
+// The pill chosen in the Claims pane (Claims, Roadmap, Graph, Audit or Teams) is kept in this
 // browser so a reload or a poll swap comes back to the same panel.
 function ideClaimsPanelSaved() {
 	if (ideClaimsPanel && ideClaimsPanelNames[ideClaimsPanel]) { return ideClaimsPanel; }

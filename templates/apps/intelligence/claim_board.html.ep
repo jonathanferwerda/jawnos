@@ -9,6 +9,7 @@
 <% my $overlaps = (ref $b->{'overlaps'} eq 'ARRAY') ? $b->{'overlaps'} : []; %>
 <% my $worktrees = (ref $b->{'worktrees'} eq 'ARRAY') ? $b->{'worktrees'} : []; %>
 <% my $jobs = (ref $b->{'jobs'} eq 'ARRAY') ? $b->{'jobs'} : []; %>
+<% my $teams = (ref $b->{'teams'} eq 'ARRAY') ? $b->{'teams'} : []; %>
 <% my $counts = (ref $b->{'counts'} eq 'HASH') ? $b->{'counts'} : {}; %>
 <% my $ttl = (defined $b->{'ttl'} && $b->{'ttl'} =~ /^\d+$/) ? int($b->{'ttl'}) : 12 * 3600; %>
 <% my $dur = sub {
@@ -84,6 +85,7 @@ my $search_blob = sub {
 		<button type="button" class="ide_claim_pill" data-claim-pill="roadmap" role="tab" aria-selected="false" hint="<%= &subs::ui('Roadmap') %>"><%= &subs::ui('Roadmap') %> <span class="ide_claim_pill_count"><%= scalar @{$jobs} %></span></button>
 		<button type="button" class="ide_claim_pill" data-claim-pill="graph" role="tab" aria-selected="false" hint="<%= &subs::ui('Graph') %>"><%= &subs::ui('Graph') %> <span class="ide_claim_pill_count"><%= scalar @{$jobs} %></span></button>
 		<button type="button" class="ide_claim_pill" data-claim-pill="audit" role="tab" aria-selected="false" hint="<%= &subs::ui('Audit') %>"><%= &subs::ui('Audit') %> <span class="ide_claim_pill_count"><%= scalar @{$jobs} %></span></button>
+		<button type="button" class="ide_claim_pill" data-claim-pill="teams" role="tab" aria-selected="false" hint="<%= &subs::ui('Teams') %>"><%= &subs::ui('Teams') %> <span class="ide_claim_pill_count"><%= scalar @{$teams} %></span></button>
 	</div>
 
 	<div class="claim_panel is_active" data-claim-panel="claims" role="tabpanel">
@@ -441,6 +443,79 @@ my $search_blob = sub {
 			</div>
 			<% } %>
 		</div>
+	</div>
+
+	<div class="claim_panel" data-claim-panel="teams" role="tabpanel">
+		<% if (!@{$teams}) { %>
+			<p class="intelligence_empty"><%= &subs::ui('No teams yet.') %></p>
+		<% } else { %>
+		<% foreach my $t (@{$teams}) { %>
+		<% my @members = @{ (ref $t->{'members'} eq 'ARRAY') ? $t->{'members'} : [] };
+		   my @assigns = @{ (ref $t->{'assignments'} eq 'ARRAY') ? $t->{'assignments'} : [] };
+		   my @mailbox = @{ (ref $t->{'mailbox'} eq 'ARRAY') ? $t->{'mailbox'} : [] };
+		   my $age = time() - int(($t->{'updated_at'} || 0) / 1000); $age = 0 if $age < 0; %>
+		<div class="claim_team" data-team-id="<%= $t->{'id'} %>">
+			<div class="claim_team_head">
+				<b><%= $t->{'id'} %></b>
+				<span><%= &subs::ui('leader') %>: <%= $t->{'leader'} || '-' %></span>
+				<% if (length($t->{'root_job'} // '')) { %><span><%= &subs::ui('job') %> <%= $t->{'root_job'} %></span><% } %>
+				<% if (length($t->{'task'} // '')) { %><span><%= $t->{'task'} %></span><% } %>
+				<span class="claim_meta_right"><%= $dur->($age) %> <%= &subs::ui('since last update') %></span>
+			</div>
+			<% if (@members) { %>
+			<table class="claim_team_members">
+				<thead><tr><th><%= &subs::ui('Agent') %></th><th><%= &subs::ui('Role') %></th><th><%= &subs::ui('Status') %></th><th><%= &subs::ui('Thread') %></th><th><%= &subs::ui('Host') %></th><th><%= &subs::ui('Last seen') %></th></tr></thead>
+				<tbody>
+					<% foreach my $m (@members) { %>
+					<% my $seen = int(($m->{'last_seen'} || 0) / 1000); my $seen_age = $seen > 0 ? time() - $seen : 0; $seen_age = 0 if $seen_age < 0; %>
+					<tr class="claim_team_member" data-agent="<%= $m->{'agent'} %>">
+						<td><%= $m->{'agent'} %></td>
+						<td><%= length($m->{'role'} // '') ? $m->{'role'} : '-' %></td>
+						<td class="claim_team_status"><%= length($m->{'status'} // '') ? $m->{'status'} : '-' %></td>
+						<td><%= length($m->{'thread'} // '') ? $m->{'thread'} : '-' %></td>
+						<td><%= length($m->{'host'} // '') ? $m->{'host'} : '-' %></td>
+						<td><%= $seen > 0 ? $dur->($seen_age) : '-' %></td>
+					</tr>
+					<% } %>
+				</tbody>
+			</table>
+			<% } %>
+			<% if (@assigns) { %>
+			<table class="claim_team_assign">
+				<thead><tr><th><%= &subs::ui('Correlation') %></th><th><%= &subs::ui('State') %></th><th><%= &subs::ui('Worker') %></th><th><%= &subs::ui('Attempts') %></th><th><%= &subs::ui('Lease') %></th></tr></thead>
+				<tbody>
+					<% foreach my $a (@assigns) { %>
+					<% my $lease = int(($a->{'lease_until'} || 0) / 1000); my $left = $lease > 0 ? $lease - time() : 0; %>
+					<tr class="claim_team_assignment" data-corr="<%= $a->{'corr'} %>">
+						<td><%= $a->{'corr'} %></td>
+						<td class="claim_team_status"><%= length($a->{'state'} // '') ? $a->{'state'} : '-' %></td>
+						<td><%= length($a->{'worker'} // '') ? $a->{'worker'} : '-' %></td>
+						<td><%= $a->{'attempts'} %></td>
+						<td><%= $lease > 0 ? ($left > 0 ? $dur->($left) : &subs::ui('expired')) : '-' %></td>
+					</tr>
+					<% } %>
+				</tbody>
+			</table>
+			<% } %>
+			<% if (@mailbox) { %>
+			<ul class="claim_team_messages">
+				<% foreach my $m (@mailbox) { %>
+				<% my $mt = int(($m->{'created_at'} || 0) / 1000); my $mt_age = $mt > 0 ? time() - $mt : 0; $mt_age = 0 if $mt_age < 0; %>
+				<li class="claim_team_message" data-message-id="<%= $m->{'id'} %>">
+					<b><%= $m->{'from'} || '?' %></b>
+					<span><%= length($m->{'to'} // '') ? $m->{'to'} : join(',', @{ $m->{'to_agents'} || [] }) %></span>
+					<% if (length($m->{'type'} // '')) { %><span class="claim_path"><%= $m->{'type'} %></span><% } %>
+					<% if (length($m->{'priority'} // '') && $m->{'priority'} ne 'normal') { %><span class="claim_path"><%= $m->{'priority'} %></span><% } %>
+					<% if (length($m->{'correlation_id'} // '')) { %><span class="claim_meta"><%= &subs::ui('corr') %> <%= $m->{'correlation_id'} %></span><% } %>
+					<span class="claim_meta_right"><%= $mt > 0 ? $dur->($mt_age) : '' %></span>
+					<% if (length($m->{'text'} // '')) { %><span class="claim_team_message_text"><%= $m->{'text'} %></span><% } %>
+				</li>
+				<% } %>
+			</ul>
+			<% } %>
+		</div>
+		<% } %>
+		<% } %>
 	</div>
 	<% } %>
 </div>

@@ -447,6 +447,87 @@ my $_job_run = sub {
 	return (ref $raw eq 'HASH') ? $raw : undef;
 };
 
+# A digest of the team rosters and the message files: a roster edit (member
+# status, assignment state or lease) or a new team message rewrites one of
+# them, so a cached board must not outlive the change.
+my $_teams_token = sub {
+	my ($dir) = @_;
+	my @parts;
+	my $tdir = $dir . '/teams';
+	if (opendir(my $dh, $tdir)) {
+		my @names = sort grep { /^[0-9]+[.]json$/ } readdir($dh);
+		closedir $dh;
+		for my $name (@names) {
+			open(my $fh, '<:raw', $tdir . '/' . $name) or next;
+			local $/;
+			my $raw = <$fh> // '';
+			close $fh;
+			push @parts, 't/' . $name . ':' . md5_hex($raw);
+		}
+	}
+	my $mdir = $dir . '/messages';
+	if (opendir(my $dh, $mdir)) {
+		my @names = sort grep { /^[0-9]+[.]json$/ } readdir($dh);
+		closedir $dh;
+		for my $name (@names) {
+			my @st = stat($mdir . '/' . $name);
+			next unless @st;
+			push @parts, 'm/' . $name . ':' . $st[7] . ':' . $st[9];
+		}
+	}
+	return @parts ? join('|', @parts) : 'none';
+};
+
+# The team rosters plus the messages each team owns, grouped for the board's
+# Teams view. The roster files are the owner of the team state (agent_teams.pl
+# and AgentTeams.pm); the board only reads them.
+my $_teams_run = sub {
+	my ($dir) = @_;
+	return [] unless defined $dir && length $dir;
+	my $tdir = $dir . '/teams';
+	opendir(my $dh, $tdir) or return [];
+	my @names = sort grep { /^[0-9]+[.]json$/ } readdir($dh);
+	closedir $dh;
+	my %teams;
+	my @ids;
+	for my $name (@names) {
+		open(my $fh, '<:raw', $tdir . '/' . $name) or next;
+		local $/;
+		my $raw = <$fh> // '';
+		close $fh;
+		my $t = eval { decode_json($raw) };
+		next unless ref $t eq 'HASH';
+		my $id = (defined $t->{'id'} && !ref $t->{'id'}) ? $t->{'id'} : '';
+		if (!length $id) { $id = $name; $id =~ s{[.]json$}{}; }
+		next unless length $id;
+		$t->{'id'} = $id;
+		$t->{'messages'} = [];
+		$teams{$id} = $t;
+		push @ids, $id;
+	}
+	my $mdir = $dir . '/messages';
+	if (@ids && opendir(my $mdh, $mdir)) {
+		my @mnames = sort grep { /^[0-9]+[.]json$/ } readdir($mdh);
+		closedir $mdh;
+		for my $name (@mnames) {
+			open(my $fh, '<:raw', $mdir . '/' . $name) or next;
+			local $/;
+			my $raw = <$fh> // '';
+			close $fh;
+			my $m = eval { decode_json($raw) };
+			next unless ref $m eq 'HASH';
+			my $tid = (defined $m->{'team_id'} && !ref $m->{'team_id'}) ? $m->{'team_id'} : '';
+			next unless length $tid && $teams{$tid};
+			push @{ $teams{$tid}->{'messages'} }, $m;
+		}
+	}
+	for my $id (@ids) {
+		my $msgs = $teams{$id}->{'messages'};
+		@{ $msgs } = @{$msgs}[ -60 .. -1 ] if @$msgs > 60;
+	}
+	return [ map { $teams{$_} } @ids ];
+};
+
 # --- the claim board's remote copy ------------------------------------------
 # A machine without the checkout (a laptop or phone) shows the board the machine
 # with the claim files relayed to it. The snapshot lives in this machine's own
@@ -620,6 +701,68 @@ my $_claim_view = sub {
 		grep { ($_->{'status'} // '') eq 'done' } @jobs;
 	@done_jobs = @done_jobs[0 .. 39] if @done_jobs > 40;
 	@jobs = (@active_jobs, @done_jobs);
+	my @teams;
+	for my $t ( @{ (ref $raw->{'teams'} eq 'ARRAY') ? $raw->{'teams'} : [] } ) {
+		next unless ref $t eq 'HASH';
+		my $tid = $_claim_text->($t->{'id'});
+		next unless length $tid;
+		my @members;
+		my $mem = (ref $t->{'members'} eq 'HASH') ? $t->{'members'} : {};
+		for my $agent ( sort keys %$mem ) {
+			my $m = $mem->{$agent};
+			next unless ref $m eq 'HASH';
+			push @members, {
+				agent => $_claim_text->($m->{'agent'} // $agent),
+				role => $_claim_text->($m->{'role'}),
+				status => $_claim_text->($m->{'status'}),
+				thread => $_claim_text->($m->{'thread'}),
+				host => $_claim_text->($m->{'host'}),
+				last_seen => int($m->{'last_seen'} || 0),
+			};
+		}
+		my @assigns;
+		my $as = (ref $t->{'assignments'} eq 'HASH') ? $t->{'assignments'} : {};
+		for my $corr ( sort keys %$as ) {
+			my $a = $as->{$corr};
+			next unless ref $a eq 'HASH';
+			push @assigns, {
+				corr => $_claim_text->($corr),
+				state => $_claim_text->($a->{'state'}),
+				worker => $_claim_text->($a->{'worker'} // $a->{'last_worker'}),
+				attempts => int($a->{'attempts'} || 0),
+				lease_until => int($a->{'lease_until'} || 0),
+				result_message_id => $_claim_text->($a->{'result_message_id'}),
+			};
+		}
+		my @mailbox;
+		for my $m ( @{ (ref $t->{'messages'} eq 'ARRAY') ? $t->{'messages'} : [] } ) {
+			next unless ref $m eq 'HASH';
+			push @mailbox, {
+				id => $_claim_text->($m->{'id'}),
+				from => $_claim_text->($m->{'from'}),
+				to => $_claim_text->($m->{'to'}),
+				type => $_claim_text->($m->{'type'}),
+				priority => $_claim_text->($m->{'priority'}),
+				correlation_id => $_claim_text->($m->{'correlation_id'}),
+				to_agents => [ map { $_claim_text->($_) } grep { defined && !ref } @{ (ref $m->{'to_agents'} eq 'ARRAY') ? $m->{'to_agents'} : [] } ],
+				text => substr($_claim_text->($m->{'text'}), 0, 400),
+				created_at => int($m->{'created_at'} || 0),
+			};
+		}
+		push @teams, {
+			id => $tid,
+			leader => $_claim_text->($t->{'leader'}),
+			root_job => $_claim_text->($t->{'root_job'}),
+			task => $_claim_text->($t->{'task'}),
+			epoch => int($t->{'epoch'} || 0),
+			created_at => int($t->{'created_at'} || 0),
+			updated_at => int($t->{'updated_at'} || 0),
+			members => \@members,
+			assignments => \@assigns,
+			mailbox => \@mailbox,
+		};
+	}
+	@teams = sort { ($b->{'updated_at'} <=> $a->{'updated_at'}) || ($a->{'id'} cmp $b->{'id'}) } @teams;
 	my $unclaimed = scalar grep { !length ($_->{'claim'} // '') } @worktrees;
 	my $hard = scalar grep { $_->{'kind'} eq 'hard' } @overlaps;
 	my $strip = sub {
@@ -635,6 +778,7 @@ my $_claim_view = sub {
 		overlaps => \@overlaps,
 		worktrees => \@worktrees,
 		jobs => \@jobs,
+		teams => \@teams,
 	}));
 	my $ok = (exists $raw->{'ok'} && !$raw->{'ok'}) ? 0 : 1;
 	return {
@@ -647,11 +791,13 @@ my $_claim_view = sub {
 		overlaps => \@overlaps,
 		worktrees => \@worktrees,
 		jobs => \@jobs,
+		teams => \@teams,
 		counts => {
 			active => scalar @active, stale => scalar @stale,
 			overlaps => scalar @overlaps, hard => $hard,
 			hot => scalar(@overlaps) - $hard,
 			worktrees => scalar @worktrees, unclaimed => $unclaimed,
+			teams => scalar @teams,
 		},
 		signature => $signature,
 	};
@@ -1581,7 +1727,7 @@ sub intelligence_claim_board {
 			my $dir = (defined $opts{'dir'} && length $opts{'dir'}) ? $opts{'dir'} : $repo->{'dir'};
 			my $token = 'no-dir';
 			if (defined $dir && -d $dir) {
-				$token = $_claim_token->($dir) . '|' . $_jobs_token->($dir);
+				$token = $_claim_token->($dir) . '|' . $_jobs_token->($dir) . '|' . $_teams_token->($dir);
 			}
 			my $entry = $_claim_cache{$dir};
 			my $use_cache = 0;
@@ -1603,6 +1749,7 @@ sub intelligence_claim_board {
 				if (ref $raw eq 'HASH') {
 					my $jobs_raw = $_job_run->($repo);
 					$raw->{'jobs'} = (ref $jobs_raw eq 'HASH' && ref $jobs_raw->{'jobs'} eq 'ARRAY') ? $jobs_raw->{'jobs'} : [];
+						$raw->{'teams'} = $_teams_run->($dir);
 				}
 				my $expires = $now + 60;
 				my @wts;

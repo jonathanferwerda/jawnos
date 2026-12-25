@@ -139,6 +139,45 @@ subs::preload($_) for qw(
 	is(scalar @{ $empty->{'jobs'} }, 0, 'an empty board has no jobs');
 	is($empty->{'counts'}->{'active'}, 0, 'and its count is zero');
 
+	# --- agent teams on the board ---
+	{
+		my $teams_raw = {
+			ttl => 100,
+			teams => [
+				{
+					id => '00000001', leader => 'lead-1', root_job => '00000035', task => 'agent-teams',
+					updated_at => $now - 30,
+					members => {
+						'lead-1' => { agent => 'lead-1', role => 'leader', status => 'joined', last_seen => $now - 20 },
+						'worker-1' => { agent => 'worker-1', role => 'worker', status => 'busy', last_seen => $now - 10, thread => 'slice-00000035', host => 'local' },
+					},
+					assignments => {
+						'c-1' => { state => 'acked', worker => 'worker-1', attempts => 1, lease_until => $now + 120 },
+					},
+					messages => [
+						{ id => '00000005', from => 'lead-1', to => 'leader', to_agents => [ 'lead-1' ], type => 'join', priority => 'high', text => 'worker-1 joined', created_at => $now - 15 },
+					],
+				},
+			],
+		};
+		my $teams_board = &subs::intelligence_claim_board(raw => $teams_raw, now => $now, ttl => 100);
+		is(ref $teams_board->{'teams'}, 'ARRAY', 'the board carries the agent teams');
+		is(scalar @{ $teams_board->{'teams'} }, 1, 'one team is shaped');
+		my $team = $teams_board->{'teams'}->[0];
+		is($team->{'leader'}, 'lead-1', 'the team leader is carried');
+		is(scalar @{ $team->{'members'} }, 2, 'the roster members are carried');
+		my ($worker) = grep { $_->{'agent'} eq 'worker-1' } @{ $team->{'members'} };
+		ok($worker && $worker->{'status'} eq 'busy', 'a member status is carried');
+		is($team->{'assignments'}->[0]->{'corr'}, 'c-1', 'in-flight assignment correlation is carried');
+		is($team->{'assignments'}->[0]->{'state'}, 'acked', 'assignment ack state is carried');
+		ok($team->{'assignments'}->[0]->{'lease_until'} > $now, 'assignment lease is carried');
+		is(scalar @{ $team->{'mailbox'} }, 1, 'the team mailbox messages are carried');
+		is($team->{'mailbox'}->[0]->{'type'}, 'join', 'mailbox message type is carried');
+		is($teams_board->{'counts'}->{'teams'}, 1, 'the team count is carried');
+		my $teams_moved = { %$teams_raw, teams => [ { %{ $teams_raw->{'teams'}->[0] }, leader => 'lead-2' } ] };
+		isnt(&subs::intelligence_claim_board(raw => $teams_moved, now => $now, ttl => 100)->{'signature'}, $teams_board->{'signature'}, 'a team change changes the signature');
+	}
+
 	my $phases = &subs::intelligence_claim_board(raw => { ttl => 100, jobs => [
 		{ id => '00000010', title => 'planning one', status => 'planning', labels => [], parent_id => undef, claim_id => undef, claimed_by => 'a', completed_by => undef },
 		{ id => '00000011', title => 'done one', status => 'done', labels => [], parent_id => undef, claim_id => undef, claimed_by => 'a', completed_by => 'a' },

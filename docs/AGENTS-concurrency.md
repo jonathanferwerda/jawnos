@@ -103,6 +103,13 @@ worktree and paths the way `jawnos_write` names them:
   of the messages dir, files are parsed once per process, and the Coding agent caches per run.
   Messages are advisory like claims (never committed, no TTL), for heads-up about edits on shared
   files.
+- **Teams and team mailboxes.** A team is a roster under `<git-common-dir>/agent-claims/teams/<id>.json`
+  with a leader, root job and members, managed by `scripts/agent_teams.pl` (the Coding `team` verb
+  and the Zed MCP `jawnos_team` tool wrap it) over `lib/JawnOS/Domain/AgentTeams.pm`; team messages
+  reuse the messages store with `team_id`, `correlation_id` and typed `join/assign/ack/result/ready/error/heartbeat/shutdown`
+  records, and the same high/emergency piggyback delivery. The claim board and the IDE Claims
+  pane's Teams pill show the rosters, assignments and mailbox beside the claims. The model and
+  lifecycle live in `docs/agent-teams.md`.
 - **See the board.** Intelligence → Agents draws the same board as a live chart: one bar per live
   claim filled toward its TTL, overlaps called out above it, stale claims listed apart, and the
   chart refreshing in place while the pill is open. A screen on another machine (a laptop or phone) is kept live too:
