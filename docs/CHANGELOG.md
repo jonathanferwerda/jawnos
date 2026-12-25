@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-25
 
+- v0.1.7288 - compositor: fix duplicate out declaration breaking jawnos-lock-ui build
 - v0.1.7287 - engine: narrow engine_tests.pl reverse-dependency selection
 - v0.1.7286 - mcp: an unscoped read is not counted, so threads no longer share one exhausted survey bucket
 - v0.1.7285 - engine: jawn-web A7 fourth five slices (canvas dash, stereo panner, media loop/rate, rtc reliability, webgl scissor)

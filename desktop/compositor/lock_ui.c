@@ -850,7 +850,7 @@ int main(int argc, char *argv[]) {
 		wl_list_remove(&s->link);
 		free(s);
 	}
-	struct lock_output *out, *otmp;
+	struct lock_output *otmp;
 	wl_list_for_each_safe(out, otmp, &ui.outputs, link) {
 		remove_lock_output(&ui, out);
 	}
