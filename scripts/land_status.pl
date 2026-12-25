@@ -321,7 +321,7 @@ sub stats {
 			if $have_push;
 		# Fixed keys keep the shape stable; the coordinator emits just these.
 		$out{'suite_classes'} = { map { $_ => ($suite_class{$_} // 0) }
-			qw(pass load deterministic unknown reused) } if %suite_class;
+			qw(pass load deterministic timeout unknown reused) } if %suite_class;
 		$out{'top_failing'} = [ map { { test => $_, count => $fail{$_} } } @top ] if @top;
 		print JSON::PP->new->canonical->encode(\%out), "\n";
 		return;
@@ -338,7 +338,7 @@ sub stats {
 	print 'push classes: ', join(', ', map { "$_ " . ($push{$_} // 0) } qw(trunk guard network other)), "\n"
 		if $have_push;
 	print 'suite classes: ', join(', ', map { "$_ " . ($suite_class{$_} // 0) }
-		qw(pass load deterministic unknown reused)), "\n" if %suite_class;
+		qw(pass load deterministic timeout unknown reused)), "\n" if %suite_class;
 	if (@top) {
 		print "top failing tests:\n";
 		printf "  %3d  %s\n", $fail{$_}, $_ for @top;

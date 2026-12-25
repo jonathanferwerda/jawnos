@@ -185,6 +185,13 @@ sub gate_write {
 	my $dir = slots_dir();
 	eval { File::Path::make_path($dir) unless -d $dir };
 	return 0 unless -d $dir && -w $dir;
+	# A live lease belongs to the lander that wrote it. Do not take it over:
+	# whoever overwrites a live lease could clear it when its own run ends and
+	# leave an still-running landing wave with no lease, so the iterate suites
+	# start refilling the slots the wave is waiting for. Our own lease (same
+	# pid) or a stale one may be replaced.
+	my $live = gate_active();
+	return 1 if $live && $live->{'pid'} != $$;
 	my $tmp = "$dir/gate.lease.$$";
 	open(my $fh, '>', $tmp) or return 0;
 	print {$fh} "$$ " . time() . " " . ($jobs + 0) . "\n";
@@ -220,6 +227,13 @@ sub gate_active {
 }
 
 sub gate_clear {
+	my ($owner) = @_;
+	$owner = $$ unless defined $owner;
+	my $lease = gate_read();
+	# Only the owner clears a live lease. A second land process (a promotion
+	# beside a landing) or a stray clear must not delete the running wave's
+	# lease; a stale or absent lease is always safe to remove.
+	return if $lease && $lease->{'pid'} != $owner && gate_active();
 	unlink gate_path();
 	return;
 }

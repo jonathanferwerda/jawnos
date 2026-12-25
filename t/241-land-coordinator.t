@@ -45,6 +45,11 @@ close $tests_fh;
 open(my $cwd_fh, '>>', "$dir/cwd") or die $!;
 print $cwd_fh getcwd(), "\n";
 close $cwd_fh;
+# The suite timeout the coordinator handed this run, so a test can prove the
+# option reached the suite environment.
+open(my $to_fh, '>>', "$dir/suite-timeout") or die $!;
+print $to_fh (defined $ENV{'JAWNOS_SUITE_TIMEOUT'} ? $ENV{'JAWNOS_SUITE_TIMEOUT'} : ''), "\n";
+close $to_fh;
 # Count invocations so a load fixture can fail once and pass on the retry.
 my $n = 0;
 if (open(my $cf, '<', "$dir/suite-count")) { $n = <$cf> // 0; close $cf; $n =~ s/\D+//g; $n = 0 unless length $n }
@@ -63,6 +68,13 @@ if (defined $ENV{'JAWNOS_TEST_SLOTS_DIR'} && length $ENV{'JAWNOS_TEST_SLOTS_DIR'
 # The train worktree is the cwd, so a branch that adds BREAK makes this red.
 if (-e 'BREAK') {
 	my $mode = $ENV{'LAND_SUITE_MODE'} || 'always';
+	if ($mode eq 'timeout') {
+		print "t/999-fixture.t                 TIMEOUT  60000 ms\n";
+		print "--- t/999-fixture.t failed\n";
+		print "  (killed by the suite timeout at 77 s)\n";
+		print "Result: FAIL (suite timeout)\n";
+		exit 1;
+	}
 	if ($mode ne 'first' || $n == 1) {
 		# run_tests_fork's shape: the failing file, the assertion, and its line.
 		print "t/999-fixture.t                  FAIL     10 ms\n";
@@ -239,6 +251,9 @@ sub promoter {
 	my ($f, @args) = @_;
 	local $ENV{'LAND_TEST_DIR'} = $f->{'marker'};
 	local $ENV{'JAWNOS_QA_ROOT'} = $f->{'qa'};
+	local $ENV{'JAWNOS_TEST_SLOTS_DIR'} =
+		defined $ENV{'JAWNOS_TEST_SLOTS_DIR'} && length $ENV{'JAWNOS_TEST_SLOTS_DIR'}
+			? $ENV{'JAWNOS_TEST_SLOTS_DIR'} : "$f->{'marker'}/slots";
 	my $cwd = getcwd();
 	chdir $f->{'primary'} or die "chdir primary: $!";
 	my ($rc, $out) = sh($^X, 'scripts/land_promote.pl', '--once', @args);
@@ -263,6 +278,12 @@ sub coordinator {
 	local $ENV{'LAND_TEST_DIR'} = $f->{'marker'};
 	local $ENV{'JAWNOS_QA_ROOT'} = $f->{'qa'};
 	local $ENV{'JAWNOS_ASSET_REVISION_FILE'} = "$f->{'marker'}/asset-revision";
+	# Isolate the gate lease pool so a fixture drain beside a live landing wave
+	# cannot overwrite or clear that wave's lease. A test that wants its own
+	# slot directory has already set one and keeps it.
+	local $ENV{'JAWNOS_TEST_SLOTS_DIR'} =
+		defined $ENV{'JAWNOS_TEST_SLOTS_DIR'} && length $ENV{'JAWNOS_TEST_SLOTS_DIR'}
+			? $ENV{'JAWNOS_TEST_SLOTS_DIR'} : "$f->{'marker'}/slots";
 	my $cwd = getcwd();
 	chdir $f->{'primary'} or die "chdir primary: $!";
 	my ($rc, $out) = sh($^X, 'scripts/land_coordinator.pl', @args);
@@ -633,6 +654,30 @@ subtest 'a repeat failure retries only the named file and refuses' => sub {
 	my $wave = wave_event($f, 'red');
 	is($wave->{'suite_class'}, 'deterministic', 'the wave classifies the repeat as deterministic');
 	is_deeply($wave->{'failed_tests'}, ['t/999-fixture.t'], 'and keeps the failed file');
+};
+
+subtest 'a suite timeout refuses the ticket without a retry' => sub {
+	my $f = fixture();
+	commit_file($f->{'wt1'}, 'BREAK', "1\n", 'one: break the suite');
+	enqueue($f, $f->{'wt1'});
+
+	local $ENV{'LAND_SUITE_MODE'} = 'timeout';
+	my ($rc, $out) = coordinator($f, '--train-size', '1', '--jobs', '1',
+		'--suite-timeout', '77', '--no-restart');
+	is($rc, 0, 'the coordinator drains') or diag($out);
+
+	my @suite = lines("$f->{'marker'}/suite");
+	is(scalar @suite, 1, 'the suite ran once; a timeout is not retried');
+	my @timeouts = lines("$f->{'marker'}/suite-timeout");
+	is($timeouts[0], '77', 'the coordinator forwarded its suite timeout');
+
+	my (undef, $st) = status($f, '--branch', 'agent/one');
+	is($st->{'ticket'}{'state'}, 'refused', 'the ticket is refused');
+	is($st->{'ticket'}{'result'}{'reason_class'}, 'suite', 'with the suite class');
+	like($st->{'ticket'}{'result'}{'message'}, qr/timeout/i, 'and names the timeout');
+
+	my $wave = wave_event($f, 'red');
+	is($wave->{'suite_class'}, 'timeout', 'the wave classifies the timeout');
 };
 
 subtest 'the wave leases the box while its suite runs' => sub {

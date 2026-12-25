@@ -12,6 +12,7 @@ use warnings;
 use FindBin;
 use lib "$FindBin::Bin/lib", "t/lib";
 use File::Temp qw(tempdir);
+use Fcntl qw(:flock);
 use IPC::Open3 qw(open3);
 use POSIX ();
 use Symbol qw(gensym);
@@ -295,6 +296,80 @@ subtest 'the per-test timeout follows the duration hint' => sub {
 	is($out, "42\n", 'an absolute --test-timeout wins over the hint');
 	($rc, $out) = engine_cmd('--no-test-timeout', '--print-timeout', 't/hint.t');
 	is($out, "0\n", '--no-test-timeout prints 0');
+};
+
+# 7e2. the whole-run cap is ten minutes for a landing (role land) and off for
+# iterate; the flag and environment override it.
+subtest 'the suite timeout follows the role and can be overridden' => sub {
+	local $ENV{JAWNOS_SUITE_TIMEOUT};
+	local $ENV{JAWNOS_TEST_ROLE};
+	local $ENV{JAWNOS_TEST_RESERVE};
+	my ($rc, $out) = engine_cmd('--role', 'land', '--print-suite-timeout');
+	is($rc, 0, '--print-suite-timeout answers');
+	is($out, "600\n", 'the land role defaults to a 600 s suite cap');
+	($rc, $out) = engine_cmd('--role', 'iterate', '--print-suite-timeout');
+	is($out, "0\n", 'iterate has no suite cap by default');
+	($rc, $out) = engine_cmd('--role', 'land', '--suite-timeout', '42', '--print-suite-timeout');
+	is($out, "42\n", '--suite-timeout overrides the role default');
+	{
+		local $ENV{JAWNOS_SUITE_TIMEOUT} = '9';
+		($rc, $out) = engine_cmd('--role', 'land', '--print-suite-timeout');
+		is($out, "9\n", 'JAWNOS_SUITE_TIMEOUT overrides the role default');
+	}
+	($rc, $out) = engine_cmd('--role', 'land', '--no-suite-timeout', '--print-suite-timeout');
+	is($out, "0\n", '--no-suite-timeout disables the cap');
+};
+
+# 7e3. a hung child, and a wait for slots that never frees, both turn into a
+# failed run at the cap instead of a suite that never returns.
+subtest 'the suite timeout stops a hung run' => sub {
+	my $dir = tempdir(CLEANUP => 1);
+	my $hang = "$dir/hang.t";
+	open(my $fh, '>', $hang) or die "$hang: $!";
+	print $fh "use Test::More; ok(1, 'started'); select(undef, undef, undef, 30); done_testing;\n";
+	close $fh;
+	local $ENV{JAWNOS_SUITE_TIMEOUT};
+	local $ENV{JAWNOS_TEST_ROLE};
+	local $ENV{JAWNOS_IN_SUITE} = '';
+	local $ENV{JAWNOS_TEST_TIMES};
+	my $t0 = time;
+	my ($rc, $out) = run_engine('--no-pool', '--jobs', 1, '--suite-timeout', 1, $hang);
+	ok($rc != 0, 'the run fails at the suite cap');
+	like($out, qr/suite timed out after 1 s/, 'the output names the suite timeout');
+	like($out, qr/Result: FAIL \(suite timeout\)/, 'and the summary is a suite timeout');
+	cmp_ok(time - $t0, '<', 20, 'it did not wait out the hanging test');
+};
+
+subtest 'the suite timeout bounds an exclusive slot wait' => sub {
+	my $dir = tempdir(CLEANUP => 1);
+	my $excl = "$dir/exclusive.t";
+	open(my $fh, '>', $excl) or die "$excl: $!";
+	print $fh "# suite: exclusive\nuse Test::More; ok(1, 'ran'); done_testing;\n";
+	close $fh;
+	my $holder = fork();
+	die "fork: $!" unless defined $holder;
+	if (!$holder) {
+		open(my $slot, '>>', "$dir/slot-0") or POSIX::_exit(1);
+		flock($slot, LOCK_EX) or POSIX::_exit(1);
+		select(undef, undef, undef, 15);
+		POSIX::_exit(0);
+	}
+	select(undef, undef, undef, 0.3);
+	local $ENV{JAWNOS_TEST_SLOTS_DIR} = $dir;
+	local $ENV{JAWNOS_TEST_SLOTS} = 2;
+	local $ENV{JAWNOS_SUITE_TIMEOUT};
+	local $ENV{JAWNOS_TEST_ROLE};
+	local $ENV{JAWNOS_IN_SUITE} = '';
+	local $ENV{JAWNOS_TEST_TIMES};
+	my $t0 = time;
+	my ($rc, $out) = run_engine('--slots', 2, '--jobs', 1, '--suite-timeout', 1, $excl);
+	kill 'TERM', $holder;
+	waitpid($holder, 0);
+	ok($rc != 0, 'the run fails while the exclusive test waits for the pool');
+	like($out, qr/suite timed out after 1 s/, 'the output names the suite timeout');
+	like($out, qr/no test finished/, 'and says no test could start');
+	like($out, qr/not run: .*exclusive\.t/, 'and names the unrun test');
+	cmp_ok(time - $t0, '<', 20, 'it did not wait for the other holder');
 };
 
 # 7f. an iterating run yields the lander's reserved slots; a landing run may

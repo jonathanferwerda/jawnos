@@ -61,6 +61,7 @@ my %opt = (
 	'jobs'          => LandQueue::suite_jobs(),
 	'suite_retries' => 1,
 	'suite_scope'   => 'auto',
+	'suite_timeout' => 600,
 	'coalesce'      => 10,
 	'coalesce_quiet' => 2,
 	'no_reuse_tested_tree' => 0,
@@ -76,6 +77,7 @@ GetOptions(
 	'jobs=s'         => \$opt{'jobs'},
 	'suite-retries=s'=> \$opt{'suite_retries'},
 	'suite-scope=s' => \$opt{'suite_scope'},
+	'suite-timeout=s' => \$opt{'suite_timeout'},
 	'coalesce=s'    => \$opt{'coalesce'},
 	'coalesce-quiet=s' => \$opt{'coalesce_quiet'},
 	'no-restart'     => sub { $opt{'restart'} = 0 },
@@ -92,6 +94,7 @@ usage(2) unless $opt{'train_size'} =~ /^\d+$/ && $opt{'train_size'} >= 1 && $opt
 usage(2) unless $opt{'jobs'} =~ /^\d+$/ && $opt{'jobs'} >= 1 && $opt{'jobs'} <= 256;
 usage(2) unless $opt{'suite_retries'} =~ /^\d+$/ && $opt{'suite_retries'} <= 3;
 usage(2) unless $opt{'suite_scope'} =~ /^(?:auto|full)$/;
+usage(2) unless $opt{'suite_timeout'} =~ /^\d+$/;
 usage(2) unless $opt{'coalesce'} =~ /^\d+$/;
 usage(2) unless $opt{'coalesce_quiet'} =~ /^\d+$/;
 usage(2) unless $opt{'wait'} =~ /^\d+$/;
@@ -439,15 +442,21 @@ sub run_wave {
 	# The eval is only there to clear the lease: a die in the suite must not
 	# leave iterate suites waiting on a coordinator that is gone.
 	my $suite_ran = eval {
-		($sok, $sout) = run_suite($root, $tmp, $opt->{'jobs'}, $scoped);
+		($sok, $sout) = run_suite($root, $tmp, $opt->{'jobs'}, $scoped, $opt->{'suite_timeout'});
 		if (!$sok) {
 			# Name the files first: a targeted retry is both cheaper and the
 			# honest test of whether the box was busy or the tree is broken.
 			@failed = LandQueue::suite_failed_tests($sout);
-			if ($opt->{'suite_retries'} > 0) {
+			if ($sout =~ /run_tests_fork: suite timed out|Result: FAIL \(suite timeout\)/i) {
+				# The wall-clock cap already spent the landing budget on a stuck
+				# suite (often a slot wait); retrying would spend it again.
+				$suite_class = 'timeout';
+				logit('the suite timed out; refusing without a retry');
+			}
+			elsif ($opt->{'suite_retries'} > 0) {
 				if (@failed) {
 					logit('retrying only ' . scalar(@failed) . ' failed test(s)');
-					my ($rok, $rout) = run_suite($root, $tmp, $opt->{'jobs'}, \@failed);
+					my ($rok, $rout) = run_suite($root, $tmp, $opt->{'jobs'}, \@failed, $opt->{'suite_timeout'});
 					$attempts++;
 					if ($rok) {
 						# The tree is fine; the first run lost to load.
@@ -466,7 +475,7 @@ sub run_wave {
 					while (!$sok && $attempts < $opt->{'suite_retries'}) {
 						$attempts++;
 						logit("the suite named no failing file; retrying the whole selection ($attempts)");
-						($sok, $sout) = run_suite($root, $tmp, $opt->{'jobs'}, $scoped);
+						($sok, $sout) = run_suite($root, $tmp, $opt->{'jobs'}, $scoped, $opt->{'suite_timeout'});
 					}
 					$suite_class = $sok ? 'load' : 'unknown';
 				}
@@ -968,7 +977,7 @@ sub refresh_code_index {
 }
 
 sub run_suite {
-	my ($root, $tmp, $jobs, $tests) = @_;
+	my ($root, $tmp, $jobs, $tests, $suite_timeout) = @_;
 	# An empty list is a real answer (no test observes this wave), not "run
 	# everything": run_tests.pl with no arguments boots the whole suite.
 	return (1, '') if defined $tests && !@$tests;
@@ -976,6 +985,9 @@ sub run_suite {
 	# A landing is what the agents are waiting on, so ask the runner for the
 	# reserved land role and leave the children at the caller's priority.
 	local $ENV{'JAWNOS_TEST_ROLE'} = 'land';
+	local $ENV{'JAWNOS_SUITE_TIMEOUT'};
+	$ENV{'JAWNOS_SUITE_TIMEOUT'} = $suite_timeout
+		if defined $suite_timeout && length $suite_timeout;
 	my @role = LandQueue::suite_role_args("$tmp/scripts/run_tests.pl");
 	my ($rc, $out) = LandQueue::run_in($tmp, $^X, "$tmp/scripts/run_tests.pl",
 		'--jobs', $jobs, '--nice', '0', @role, @args);
@@ -1219,6 +1231,7 @@ sub usage {
 land_coordinator.pl - drain the landing queue in waves
   perl scripts/land_coordinator.pl [--train-size 1] [--jobs N] [--once]
                                    [--suite-retries 1] [--suite-scope auto|full]
+                                   [--suite-timeout 600]
                                    [--coalesce 10] [--coalesce-quiet 2]
                                    [--no-reuse-tested-tree]
                                    [--no-restart] [--no-apply]
@@ -1226,7 +1239,9 @@ land_coordinator.pl - drain the landing queue in waves
                                    [--dry-run]
   Run it from the primary checkout. One instance per repository.
   --suite-scope auto picks the tests that claim the wave's files; full runs
-  every test. --coalesce N caps the settle wait before each wave;
+  every test. --suite-timeout N caps the wave's suite at N seconds (default
+  600; 0 disables): a stuck suite is killed and the wave refused as timeout,
+  without a retry, so the queue drains again. --coalesce N caps the settle wait before each wave;
   --coalesce-quiet N is the quiet window (default 2), so a lone ticket
   waits about N seconds and a burst waits for its last arrival (0 disables the
   wait). --no-reuse-tested-tree makes a moved trunk re-run the wave's suite

@@ -84,8 +84,8 @@ like($out, qr/^push classes: trunk 1, guard 1, network 0, other 0$/m,
 	'the push classes count each class, including the empty ones');
 like($out, qr/^wait \(s\): p50 12\.0/m, 'the wait line is kept');
 like($out, qr/^suite \(s\): p50 /m, 'the suite line is kept');
-like($out, qr/^suite classes: pass 4, load 0, deterministic 1, unknown 1, reused 1$/m,
-	'the suite classes count the reused wave');
+like($out, qr/^suite classes: pass 4, load 0, deterministic 1, timeout 0, unknown 1, reused 1$/m,
+	'the suite classes count the reused wave and the timeout class');
 like($out, qr/^wave size: /m, 'the wave size line is kept');
 
 # The monitor reads the same numbers as one object.
@@ -101,8 +101,8 @@ is($j->{'push_classes'}{'trunk'}, 1, 'the JSON counts the trunk rejection');
 is($j->{'push_classes'}{'guard'}, 1, 'and the guard rejection');
 is($j->{'results'}{'red'}, 2, 'the JSON keeps the result counts');
 is_deeply($j->{'suite_classes'},
-	{ pass => 4, load => 0, deterministic => 1, unknown => 1, reused => 1 },
-	'the JSON aggregates suite_class into five fixed keys');
+	{ pass => 4, load => 0, deterministic => 1, timeout => 0, unknown => 1, reused => 1 },
+	'the JSON aggregates suite_class into six fixed keys');
 
 # An old ledger with none of the new text fields must not error or print an
 # empty section: only the lines it can fill.

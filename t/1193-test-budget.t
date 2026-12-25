@@ -196,6 +196,30 @@ subtest 'the lease round-trips and clears' => sub {
 	ok(!TestBudget::gate_active(), 'and it is no longer active');
 };
 
+subtest 'a live foreign lease is not overwritten or cleared' => sub {
+	my $dir = tempdir(CLEANUP => 1);
+	local %ENV = %ENV;
+	$ENV{'JAWNOS_TEST_SLOTS_DIR'} = $dir;
+
+	my $pid = fork();
+	die "fork: $!" unless defined $pid;
+	if (!$pid) { select(undef, undef, undef, 15); POSIX::_exit(0); }
+	open(my $fh, '>', "$dir/gate.lease") or die "$dir/gate.lease: $!";
+	print $fh "$pid " . int(time()) . " 2\n";
+	close $fh;
+
+	ok(TestBudget::gate_active(), 'the foreign lease is live');
+	is(TestBudget::gate_write(4), 1, 'gate_write reports a lease is held');
+	is(TestBudget::gate_read()->{'pid'}, $pid, 'and does not take over the foreign pid');
+	TestBudget::gate_clear();
+	ok(-e "$dir/gate.lease", 'gate_clear leaves a live foreign lease in place');
+
+	kill 'TERM', $pid;
+	waitpid($pid, 0);
+	TestBudget::gate_clear();
+	ok(!-e "$dir/gate.lease", 'a stale foreign lease can be cleared');
+};
+
 subtest 'a lease past its age is ignored' => sub {
 	my $dir = tempdir(CLEANUP => 1);
 	local %ENV = %ENV;

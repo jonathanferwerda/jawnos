@@ -81,7 +81,7 @@ $ENV{'JAWNOS_WHERE_LOG_OFF'} = 1;
 # this checkout. Start every run with the git environment cleared.
 delete @ENV{qw(GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_COMMON_DIR)};
 
-my ($jobs, $serial, $dry, $jobs_given, $prove, $nightly, $slots, $slots_given, $no_pool, $nice, $nice_given, $test_timeout, $test_timeout_given, $role, $role_given, $reserve, $reserve_given);
+my ($jobs, $serial, $dry, $jobs_given, $prove, $nightly, $slots, $slots_given, $no_pool, $nice, $nice_given, $test_timeout, $test_timeout_given, $suite_timeout, $suite_timeout_given, $role, $role_given, $reserve, $reserve_given);
 my @pass;
 while (@ARGV) {
 	my $arg = shift @ARGV;
@@ -104,6 +104,9 @@ while (@ARGV) {
 	elsif ($arg eq '--test-timeout') { $test_timeout_given = 1; $test_timeout = shift @ARGV }
 	elsif ($arg =~ /^--test-timeout=(.*)$/) { $test_timeout_given = 1; $test_timeout = $1 }
 	elsif ($arg eq '--no-test-timeout') { $test_timeout_given = 1; $test_timeout = 0 }
+	elsif ($arg eq '--suite-timeout') { $suite_timeout_given = 1; $suite_timeout = shift @ARGV }
+	elsif ($arg =~ /^--suite-timeout=(.*)$/) { $suite_timeout_given = 1; $suite_timeout = $1 }
+	elsif ($arg eq '--no-suite-timeout') { $suite_timeout_given = 1; $suite_timeout = 0 }
 	else                        { push @pass, $arg }
 }
 if ($slots_given) {
@@ -136,6 +139,10 @@ if ($test_timeout_given) {
 	die "run_tests: --test-timeout needs a number of seconds (0 disables)\n"
 		unless defined $test_timeout && $test_timeout =~ /^\d+$/;
 }
+if ($suite_timeout_given) {
+	die "run_tests: --suite-timeout needs a number of seconds (0 disables)\n"
+		unless defined $suite_timeout && $suite_timeout =~ /^\d+$/;
+}
 if ($jobs_given) {
 	die "run_tests: --jobs needs a positive number\n" unless defined $jobs && $jobs =~ /^\d+$/ && $jobs > 0;
 	my $capacity = TestBudget::capacity();
@@ -161,6 +168,7 @@ if ($engine eq 'fork') {
 	push @cmd, '--reserve', $reserve if $reserve_given && defined $reserve;
 	push @cmd, '--nice', $nice if defined $nice;
 	push @cmd, '--test-timeout', $test_timeout if $test_timeout_given;
+	push @cmd, '--suite-timeout', $suite_timeout if $suite_timeout_given;
 	push @cmd, '--no-pool' if $no_pool;
 	push @cmd, grep { $_ eq '--quiet' } @switches;
 	push @cmd, '-v' if grep { $_ eq '-v' || $_ eq '--verbose' } @switches;
@@ -177,6 +185,9 @@ else {
 	# "filter" choice for the fallback; without it prove would run a directory
 	# wholesale and the landing gate would pick up the hardware gates.
 	push @cmd, prove_targets($nightly, @targets);
+	if ($suite_timeout_given && $suite_timeout > 0) {
+		@cmd = ('timeout', '-k', '10', $suite_timeout, @cmd);
+	}
 }
 
 if ($dry) {
@@ -258,6 +269,9 @@ Usage: perl scripts/run_tests.pl [options] [test files or prove switches...]
   --no-pool  run without the shared pool (a nested or single-purpose run)
   --nice N   lower test children's priority by N (default 10; 0 disables)
   --test-timeout N  kill a test past N seconds (default 600; 0 disables)
+  --suite-timeout N  cap the whole suite at N seconds (default: 600 for the
+             land role, none for iterate; 0 disables). JAWNOS_SUITE_TIMEOUT
+             overrides it.
   --prove    use prove instead of the forking engine
   --nightly  include `# suite: nightly` tests (skipped by default)
   --dry-run  print the command and exit (skips the guide preflight)

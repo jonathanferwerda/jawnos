@@ -43,6 +43,10 @@
 # --test-timeout, --no-test-timeout or JAWNOS_TEST_TIMEOUT, the limit is per
 # test: ten times its recorded duration, clamped to 120..1800 s, or 600 s for a
 # test the hints do not know. --print-timeout <test> prints that number.
+# The whole run has its own wall-clock cap: --suite-timeout N (or
+# JAWNOS_SUITE_TIMEOUT) kills every child at N seconds and fails the run with
+# `Result: FAIL (suite timeout)`. A landing run (role land) defaults to 600 s;
+# iterate runs have no cap unless one is set. --print-suite-timeout prints it.
 #
 # `--slots N` (or JAWNOS_TEST_SLOTS) bounds how many test children every suite
 # on the box runs at once. Each child holds its slot(s) for its whole life, and
@@ -120,7 +124,8 @@ delete @ENV{qw(GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_COM
 my $head_before = head_commit();
 
 my ($jobs, $serial, $verbose, $quiet, $nightly, $slots, $no_pool, $nice,
-	$role_opt, $reserve_opt, $print_timeout, $print_slots, $test_timeout_given);
+	$role_opt, $reserve_opt, $print_timeout, $print_slots, $test_timeout_given,
+	$suite_timeout, $print_suite_timeout);
 # A per-test wall-clock limit. 600 s is several times the slowest test on a
 # loaded box, so a legitimate run never reaches it; it is the backstop that turns
 # a hung child into a failure instead of a suite that never returns. An explicit
@@ -137,9 +142,12 @@ GetOptions(
 	'role=s'        => \$role_opt,
 	'reserve=s'     => \$reserve_opt,
 	'print-timeout=s' => \$print_timeout,
+	'print-suite-timeout' => \$print_suite_timeout,
 	'print-slots=s' => \$print_slots,
 	'test-timeout=s' => sub { $test_timeout = $_[1]; $test_timeout_given = 1 },
 	'no-test-timeout' => sub { $test_timeout = 0; $test_timeout_given = 1 },
+	'suite-timeout=s' => sub { $suite_timeout = $_[1] },
+	'no-suite-timeout' => sub { $suite_timeout = 0 },
 	'no-pool'       => \$no_pool,
 	'serial'        => sub { $serial = 1 },
 	'nightly'       => \$nightly,
@@ -182,6 +190,24 @@ my $role = defined $role_opt ? $role_opt
 		? $ENV{'JAWNOS_TEST_ROLE'} : 'iterate';
 if ($role !~ /^(?:land|iterate)$/) {
 	print STDERR "run_tests_fork: JAWNOS_TEST_ROLE needs land or iterate\n";
+	exit 2;
+}
+
+# The whole-run wall-clock cap: a landing wave that has not finished its suite
+# within ten minutes is stuck (the landing suite's p99 is well under six), so
+# the land role gets a 600 s default. Iterate runs have no suite cap unless one
+# is asked for; their per-test limit is the backstop. JAWNOS_SUITE_TIMEOUT or
+# --suite-timeout overrides either way, and 0 disables.
+if (!defined $suite_timeout) {
+	if (defined $ENV{'JAWNOS_SUITE_TIMEOUT'} && length $ENV{'JAWNOS_SUITE_TIMEOUT'}) {
+		$suite_timeout = $ENV{'JAWNOS_SUITE_TIMEOUT'};
+	}
+	else {
+		$suite_timeout = $role eq 'land' ? 600 : 0;
+	}
+}
+if ($suite_timeout !~ /^\d+$/) {
+	print STDERR "run_tests_fork: --suite-timeout needs a number of seconds (0 disables)\n";
 	exit 2;
 }
 if (defined $reserve_opt && $reserve_opt !~ /^\d+$/) {
@@ -236,6 +262,10 @@ if (defined $print_timeout) {
 		? $test_timeout
 		: per_test_timeout($h{$display});
 	print "$seconds\n";
+	exit 0;
+}
+if (defined $print_suite_timeout) {
+	print "$suite_timeout\n";
 	exit 0;
 }
 if (defined $print_slots) {
@@ -332,6 +362,9 @@ if (!$booted) {
 # --- run ---------------------------------------------------------------------
 
 my $started = time();
+my $suite_deadline = $suite_timeout > 0 ? $started + $suite_timeout : 0;
+my $suite_timed_out = 0;
+my @not_run;
 my (%running, @failed, @passed, %durations);
 
 # Each child is its own process group so a timeout can stop what it spawned;
@@ -344,7 +377,7 @@ $SIG{'INT'} = $SIG{'TERM'} = sub {
 my $assertions = 0;
 
 run_batch($limit, @parallel);
-run_batch(1, @exclusive) if @exclusive;
+run_batch(1, @exclusive) if @exclusive && !$suite_timed_out;
 
 my $wall = time() - $started;
 write_hints(%durations);
@@ -355,6 +388,18 @@ write_hints(%durations);
 # the numbers it is about.
 my $head_after = head_commit();
 
+if ($suite_timed_out) {
+	my $not_run_note = '';
+	if (@not_run) {
+		my @show = @not_run > 5 ? @not_run[0 .. 4] : @not_run;
+		$not_run_note = ', ' . scalar(@not_run) . ' not run: '
+			. join(' ', map { display_name($_) } @show);
+		$not_run_note .= ' ...' if @not_run > 5;
+	}
+	print "\nrun_tests_fork: suite timed out after ${suite_timeout} s; "
+		. (@failed ? scalar(@failed) . ' running test(s) killed' : 'no test finished')
+		. "$not_run_note\n";
+}
 if (@failed) {
 	for my $f (@failed) {
 		print "\n--- $f->{'display'} failed\n";
@@ -368,7 +413,8 @@ if (@failed) {
 printf "%d files, %d assertions, %.1f s wallclock (HEAD %s)\n",
 	scalar(@tests), $assertions, $wall,
 	(length $head_before ? $head_before : 'unknown');
-print @failed ? "Result: FAIL (" . scalar(@failed) . " test file(s))\n"
+print $suite_timed_out ? "Result: FAIL (suite timeout)\n"
+              : @failed ? "Result: FAIL (" . scalar(@failed) . " test file(s))\n"
               : "Result: PASS\n";
 
 # A moved HEAD is a warning, not a failure: the tests that ran did pass. It is
@@ -379,7 +425,7 @@ if (length $head_before && length $head_after && $head_after ne $head_before) {
 		"run_tests_fork: WARNING: these results span two trees; do not attribute them to either commit alone.\n";
 }
 
-exit(@failed ? 1 : 0);
+exit( (@failed || $suite_timed_out) ? 1 : 0 );
 
 # --- helpers -----------------------------------------------------------------
 
@@ -453,7 +499,8 @@ sub test_slot_need {
 
 # Ten times a test's recorded duration, clamped to 120..1800 s, or 600 s when
 # the hints do not know it. This is the per-test limit when no absolute
-# override was given.
+# override was given; a landing run's suite-timeout cap (600 s by default) is
+# the tighter backstop on the whole run.
 sub per_test_timeout {
 	my ($hint) = @_;
 	return 600 unless defined $hint && $hint =~ /^\d+(?:\.\d+)?$/ && $hint > 0;
@@ -469,6 +516,23 @@ sub run_batch {
 	my ($limit, @batch) = @_;
 	my @queue = @batch;
 	while (@queue || keys %running) {
+		# The whole-run deadline is checked before starting anything and in
+		# the wait below, so a suite stuck on a slow child or on slot
+		# acquisition (an exclusive test waiting for the whole pool) fails
+		# at the cap instead of blocking forever.
+		if ($suite_deadline && !$suite_timed_out && time() >= $suite_deadline) {
+			$suite_timed_out = 1;
+			my $now = time();
+			for my $child (sort keys %running) {
+				my $r = $running{$child};
+				$r->{'suite_timed_out'} = 1;
+				$r->{'timed_out'}      = 1;
+				$r->{'kill_at'}        = $now;
+				signal_child($child, 'TERM');
+			}
+			push @not_run, @queue;
+			@queue = ();
+		}
 		my $gate_blocked = 0;
 		while (@queue && keys(%running) < $limit) {
 			my $slots = $pool_on ? acquire_slots(test_slot_need($queue[0])) : undef;
@@ -486,6 +550,7 @@ sub run_batch {
 		# wait longer: the lease is not going anywhere, and a hot spin only burns the
 		# box the gate is trying to keep stable.
 		if (!keys %running) {
+			next if $suite_timed_out && !@queue;
 			sleep($gate_blocked ? 0.2 : 0.05);
 			next;
 		}
@@ -689,8 +754,11 @@ sub finish_test {
 sub failure_excerpt {
 	my ($result) = @_;
 	my $tap = $result->{'tap'} // '';
-	my $note = $result->{'timed_out'}
-		? "  (timed out after " . ($result->{'timeout'} // $test_timeout) . " s; the child was killed)\n" : '';
+	my $note = $result->{'suite_timed_out'}
+		? "  (killed by the suite timeout at $suite_timeout s)\n"
+		: $result->{'timed_out'}
+			? "  (timed out after " . ($result->{'timeout'} // $test_timeout) . " s; the child was killed)\n"
+			: '';
 	my @lines = split /\n/, $tap;
 	unless (@lines) {
 		# Name how it ended, so the next silent death says which kind it was.
@@ -859,7 +927,12 @@ Usage: perl scripts/run_tests_fork.pl [options] [test files or directories...]
   --test-timeout N  kill a test that runs past N seconds (0 disables) and
              report it as TIMEOUT; without an override the limit is ten times
              the test's recorded duration, clamped to 120..1800 s, or 600 s
+  --suite-timeout N  cap the whole run at N seconds (0 disables); a timed-out
+             run kills its children and reports Result: FAIL (suite timeout).
+             Default 600 s for the land role, no cap for iterate, overridden
+             by JAWNOS_SUITE_TIMEOUT.
   --print-timeout TEST  print the computed timeout for TEST and exit
+  --print-suite-timeout  print the resolved suite timeout and exit
   --print-slots TEST    print the parsed slot count for TEST and exit
   --serial   run one file at a time
   --nightly  include `# suite: nightly` tests when expanding a directory

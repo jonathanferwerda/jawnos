@@ -560,6 +560,20 @@ checkout and the master — the authority:
   is `deterministic`. If it is still red, the wave becomes single-ticket waves. The bad branch is
   refused with its focused failing lines and the rest land; the wave event records `suite_class` and
   `failed_tests`.
+- **A landing suite has a ten-minute cap.** `--suite-timeout` (default 600 s, `0`
+  disables; `JAWNOS_SUITE_TIMEOUT` overrides) is the wall-clock limit for one wave's
+  suite, forwarded by the coordinator to the runner. At the cap the runner kills the
+  suite's children, reports `Result: FAIL (suite timeout)` and exits 1; the coordinator
+  refuses the wave with `suite_class=timeout` and skips the targeted retry, so a hung
+  suite cannot hold the queue for more than one cap. The same deadline bounds an
+  `# suite: exclusive` test waiting for all slots (a scoped wave's `t/00-load.t`
+  pin did this on 2026-12-25 while iterate children held two slots), so a slot
+  deadlock reads as a timeout instead of a wave that never ends. The cap is on the
+  active suite, not on queue wait: a ticket may sit in the queue longer when the
+  queue is deep. `land_promote.pl`, `agent_land.pl` and the coordinator all run role
+  `land`, so they all inherit the 600 s default; iterate runs have no suite cap
+  unless one is asked for. The per-test limit below is still the first line of
+  defense for one slow test.
 - **The refused board.** `land_status.pl --refused` lists every ticket that did not land, with its
   class and the message the coordinator left; `--check` exits 1 while one is waiting (a monitor's
   signal), and `--all` includes the landed tickets. This is the read-only answer to "what is
@@ -640,7 +654,8 @@ so a killed runner cannot leak one.
 - **The per-test timeout is duration-aware.** With no `--test-timeout`/`JAWNOS_TEST_TIMEOUT`
   override, a test gets `clamp(10 x its last recorded duration, 120, 1800)` seconds, or 600 s when
   the hints do not know it. A 60 s test under load is no longer killed at the same limit as a 1 s
-  test, and a real hang still fails fast.
+  test, and a real hang still fails fast. A landing run's 600 s `--suite-timeout` is the tighter
+  maximum timeframe for the whole suite even when one test's own limit is larger.
 - `perl scripts/run_tests.pl --slots N` sets the pool's capacity (also `JAWNOS_TEST_SLOTS`).
 - `--no-pool` runs without it; a suite started from inside a test (`JAWNOS_IN_SUITE`) bypasses it
   automatically, so the nested run `t/43` makes cannot deadlock on the outer suite's slots.
@@ -689,6 +704,11 @@ A landing wave writes `gate.lease` in the same slot directory before its suite a
 new child beyond `capacity - jobs` while it is live: children already running finish, only new starts
 yield, so the gate begins on a box it controls. A lease older than `JAWNOS_GATE_LEASE_MAX` (default
 3600 s) or whose pid is dead is ignored, so a killed coordinator cannot wedge iterate work forever.
+The lease belongs to the process that wrote it: `gate_write` keeps an existing live
+lease instead of taking it over, and `gate_clear` only removes the caller's own lease
+(or a stale one), so a second land process (a promotion beside a landing, or an
+agent clearance) cannot delete a running wave's lease and let iterate suites refill
+the slots the wave is waiting for.
 The slot directory prefers `~/.president` over `XDG_RUNTIME_DIR` so the systemd lander's lease and the
 agents' pool always meet in one place.
 

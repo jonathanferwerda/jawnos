@@ -168,7 +168,7 @@ knowing by name when a change moves one:
 
 | Test | Keeps honest |
 | --- | --- |
-| `43-test-runner.t` | `scripts/run_tests.pl`: the fork engine, its job cap and the prove fallback |
+| `43-test-runner.t` | `scripts/run_tests.pl`: the fork engine, its job cap, the suite-timeout cap and the prove fallback |
 | `54-manager-split.t` | the Manager split: `lib/JawnOS*`, `Routes*`, `Controller/*` and the `Index.pm`/`Declarations.pm` name maps |
 | `58-route-contract.t` | every route path has one action, and the table is registered in a fixed order |
 | `63-js-parts.t` | a split browser script keeps its index and parts, and a lazy app's files, entry functions and toggle are mapped |
@@ -282,7 +282,10 @@ while `land` may lock any, so the lander's reserved slots survive a busy agent.
 `JAWNOS_TEST_RESERVE` defaults to a third of the capacity, clamped to
 `capacity - 1`. A landing wave writes a gate lease beside the pool; while it is
 live an iterate suite starts no new child beyond `capacity - jobs`, and a
-running child finishes rather than being killed. A red wave's suite is retried
+running child finishes rather than being killed. The lease belongs to the
+process that wrote it: `gate_write` keeps a live foreign lease and `gate_clear`
+clears only its own, so a fixture or promotion cannot erase a running wave's
+lease. A red wave's suite is retried
 once, on only the files the first run named as failed. Children run at nice
 10 by default (`--nice 0` disables), and the
 lander passes `--nice 0` so the gate wins over the agents it serializes. A test
@@ -293,7 +296,11 @@ still needs `# suite: exclusive`, which runs it after the parallel phase and
 gives it the whole pool for that role. With no absolute override, a test's
 timeout is `clamp(10 x its last recorded
 duration, 120, 1800)` seconds, or 600 s when the hints do not know it, so a slow
-test under load is no longer killed at the same limit as a 1 s test. Prefer the
+test under load is no longer killed at the same limit as a 1 s test. The whole
+run also has a wall-clock cap: `--suite-timeout N` (or `JAWNOS_SUITE_TIMEOUT`)
+defaults to 600 s for the land role and is off for iterate; at the cap the
+runner kills its children and fails with `Result: FAIL (suite timeout)`, which
+also bounds an `# suite: exclusive` test waiting for the whole pool. Prefer the
 fix at the race. The pool bounds contention; it does not excuse a race - a test
 that still fails alone is still a defect.
 
