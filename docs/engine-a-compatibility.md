@@ -284,15 +284,16 @@ async/await and class/fields/private/generator syntax (**00000071**), and
 parse budgets (**00000075**); the remaining files are vendored or DOS bundles
 excluded from the house set on purpose.
 
-**Runtime probe: 90 of 90 pass.** `Math.random` (**00000072**), `[] instanceof
+**Runtime probe: 94 of 94 pass.** `Math.random` (**00000072**), `[] instanceof
 Array` and the built-in method breadth (**00000073**), and `Symbol`,
 `WeakMap`/`WeakSet`, `BigInt`/`10n` and generator/label syntax (**00000074**,
-**00000071**, **00000052**) all pass; the async/generator suspension slice
-(**00000236**) adds generator `next`/`return`/`throw` and synchronous-to-first-`await`
-probes; the probe is pinned by `t/2163-jawnjs-house-js.t`.
+**00000071**, **00000052**) all pass; the async/generator suspension and
+`yield*`/async-generator slices (**00000236**, **00000261**) add generator
+`next`/`return`/`throw`, synchronous-to-first-`await`, `yield*` and
+async-generator probes; the probe is pinned by `t/2163-jawnjs-house-js.t`.
 
 **Verdict:** the hand-written JawnOS WebUI JavaScript parses in `jawnjs`
-(347/347 house files) and the 90-probe runtime matrix is green; the smoke
+(347/347 house files) and the 94-probe runtime matrix is green; the smoke
 run of the Clock helpers and manager boot index under the `jawn-web` DOM/jQuery
 shims passes (`engine/crates/jawn-web/tests/a4_house_smoke.rs`). The A4.8.2
 external jQuery 3.6.1 slice (00000076) and the durable phone measurement
@@ -2811,7 +2812,7 @@ compositor content-view work remain jobs 00000249–00000251.
   `t/2166-jawn-web-a4-five-slices-10.t`.
 - **A4.6 jawnjs house WebUI parse/run harness landed 2026-12-25:** the corpus
   report is now 353/364 files (347/347 hand-written house files, 0 house
-  failures) and the runtime probe 90/90; a new
+  failures) and the runtime probe 94/94; a new
   `engine/crates/jawn-web/tests/a4_house_smoke.rs` parses representative
   manager boot, Clock and form-helper scripts and loads the Clock helpers and
   manager boot index under the DOM/native-jQuery shims on jawnjs; the native
@@ -2851,4 +2852,23 @@ compositor content-view work remain jobs 00000249–00000251.
   `generator_loop_budget_is_enforced_across_next_calls` and
   `t/2169-jawnjs-async-generator.t` (job 00000236). Async generators and
   `yield*` delegation are tracked as **00000261**.
+
+### A4.6 jawnjs async generators and yield* delegation landed 2026-12-25
+
+- **A4.6 jawnjs async generators and yield* delegation landed 2026-12-25:**
+  `src/ast.rs`/`src/parser.rs` distinguish `yield*` as `Expr::YieldStar`.
+  `src/runtime_suspend.rs` delegates `yield*` over generator/custom iterator
+  objects (`next`/`return`/`throw` and resume values, awaiting a promise
+  result from an async iterator) and over array/string/collection values;
+  `GeneratorState` records `is_async`, and async generator
+  `next`/`return`/`throw` return promises resolving `{value, done}` (awaiting
+  yielded promises and internal `await`, rejecting on uncaught throw, running
+  `finally` on return). Budgets keep ticking across resumed slices.
+  `examples/runtime_probe.rs` adds `yield*` delegation/array and
+  async-generator probes (94/94). Tests:
+  `yield_star_delegates_values_return_and_throw`,
+  `async_generators_await_yield_and_return_promises`,
+  `async_generator_yield_star_delegation_and_budget` and
+  `t/2174-jawnjs-async-yieldstar.t` (job 00000261). `for await...of` and
+  `Symbol.asyncIterator` are tracked as **00000263**.
 

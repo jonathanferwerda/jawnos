@@ -1133,8 +1133,8 @@ impl Parser {
         if self.generator_depth > 0 && self.at_ident("yield") {
             self.bump();
             if self.eat_punct("*") {
-                let operand = self.parse_unary()?;
-                return Ok(Expr::Yield(Some(Box::new(operand))));
+                let operand = self.parse_assignment()?;
+                return Ok(Expr::YieldStar(Box::new(operand)));
             }
             if self.at_punct(";")
                 || self.at_punct("}")

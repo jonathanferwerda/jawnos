@@ -51,7 +51,7 @@ like($design, qr/A4\.6 jawnjs async suspension and generator runtime landed 2026
     'the design note records the slice');
 like($acceptance, qr/A4\.6 jawnjs async suspension and generator runtime landed 2026-12-25/,
     'the acceptance plan records the slice');
-like($acceptance, qr/90 of 90 pass/, 'the report pins 90/90 runtime probes');
+like($acceptance, qr/94 of 94 pass/, 'the report pins 94/94 runtime probes');
 
 my $cargo = $ENV{CARGO} || '';
 if (!length $cargo) {

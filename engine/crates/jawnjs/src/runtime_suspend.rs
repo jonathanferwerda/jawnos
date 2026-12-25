@@ -43,7 +43,7 @@ fn prop_has_suspend(prop: &MemberProp) -> bool {
 
 fn expr_has_suspend(expr: &Expr) -> bool {
     match expr {
-        Expr::Await(_) | Expr::Yield(_) => true,
+        Expr::Await(_) | Expr::Yield(_) | Expr::YieldStar(_) => true,
         Expr::Lit(_) | Expr::Ident(_) | Expr::This | Expr::Super | Expr::Regex { .. } => false,
         // Nested function/class bodies own their own async/generator context.
         Expr::Function { .. } | Expr::Arrow { .. } | Expr::Class { .. } => false,
@@ -163,6 +163,162 @@ fn yield_flow(value: Value, cont: S<Value>) -> SuspendFlow {
     SuspendFlow::Yield(
         value,
         Box::new(move |rt, result| call(&cont, rt, result)),
+    )
+}
+
+fn iterator_method(
+    rt: &mut Runtime,
+    iterator: &Value,
+    method: &str,
+) -> Result<Option<Value>, Signal> {
+    let found = rt.read_member(iterator.clone(), method)?;
+    if rt.is_function(&found) {
+        Ok(Some(found))
+    } else {
+        Ok(None)
+    }
+}
+
+fn iterator_result(rt: &mut Runtime, result: Value) -> Result<(Value, bool), Signal> {
+    if !matches!(result, Value::Obj(_)) {
+        return Err(Signal::Throw(
+            rt.error_value("TypeError", "iterator result is not an object"),
+        ));
+    }
+    let done = truthy(&rt.read_member(result.clone(), "done")?);
+    let value = rt.read_member(result, "value")?;
+    Ok((value, done))
+}
+
+fn start_yield_star(rt: &mut Runtime, iterable: Value, cont: S<Value>) -> SuspendFlow {
+    let has_next = match &iterable {
+        Value::Obj(id) => match iterator_method(rt, &iterable, "next") {
+            Ok(method) => method.is_some() || rt.kind_tag(*id) == "generator",
+            Err(sig) => return call(&cont, rt, Err(sig)),
+        },
+        _ => false,
+    };
+    if has_next {
+        return yield_star_object_step(rt, iterable, Ok(Value::Undefined), cont);
+    }
+    match rt.for_each_values(&iterable) {
+        Ok(values) => {
+            yield_star_values_step(rt, Rc::new(values), 0, Ok(Value::Undefined), cont)
+        }
+        Err(sig) => call(&cont, rt, Err(sig)),
+    }
+}
+
+fn yield_star_values_step(
+    rt: &mut Runtime,
+    values: Rc<Vec<Value>>,
+    index: usize,
+    resume: Result<Value, Signal>,
+    cont: S<Value>,
+) -> SuspendFlow {
+    match resume {
+        Ok(_) => {
+            if index < values.len() {
+                let value = values[index].clone();
+                let values2 = values.clone();
+                let cont2 = cont.clone();
+                SuspendFlow::Yield(
+                    value,
+                    Box::new(move |rt, next| {
+                        yield_star_values_step(
+                            rt,
+                            values2.clone(),
+                            index + 1,
+                            next,
+                            cont2.clone(),
+                        )
+                    }),
+                )
+            } else {
+                call(&cont, rt, Ok(Value::Undefined))
+            }
+        }
+        Err(Signal::Return(value)) => call(&cont, rt, Err(Signal::Return(value))),
+        Err(Signal::Throw(value)) => call(&cont, rt, Err(Signal::Throw(value))),
+        Err(other) => call(&cont, rt, Err(other)),
+    }
+}
+
+fn yield_star_object_step(
+    rt: &mut Runtime,
+    iterator: Value,
+    resume: Result<Value, Signal>,
+    cont: S<Value>,
+) -> SuspendFlow {
+    let (method, arg, outer_return) = match resume {
+        Ok(sent) => ("next", sent, false),
+        Err(Signal::Return(value)) => ("return", value, true),
+        Err(Signal::Throw(error)) => ("throw", error, false),
+        Err(other) => return call(&cont, rt, Err(other)),
+    };
+    let method_fn = match iterator_method(rt, &iterator, method) {
+        Ok(Some(found)) => found,
+        Ok(None) => {
+            if outer_return {
+                return call(&cont, rt, Err(Signal::Return(arg)));
+            }
+            if method == "throw" {
+                return call(&cont, rt, Err(Signal::Throw(arg)));
+            }
+            let error = rt.error_value(
+                "TypeError",
+                &format!("iterator has no {method} method"),
+            );
+            return call(&cont, rt, Err(Signal::Throw(error)));
+        }
+        Err(sig) => return call(&cont, rt, Err(sig)),
+    };
+    let result = match rt.call_value(method_fn, iterator.clone(), &[arg], false) {
+        Ok(value) => value,
+        Err(sig) => return call(&cont, rt, Err(sig)),
+    };
+    if let Some(pid) = rt.is_promise(&result) {
+        rt.mark_handled(pid);
+        let iterator2 = iterator.clone();
+        let cont2 = cont.clone();
+        return SuspendFlow::Await(
+            pid,
+            Box::new(move |rt, settled| match settled {
+                Err(sig) => call(&cont2, rt, Err(sig)),
+                Ok(resolved) => {
+                    finish_yield_star_result(rt, &iterator2, resolved, outer_return, cont2.clone())
+                }
+            }),
+        );
+    }
+    finish_yield_star_result(rt, &iterator, result, outer_return, cont)
+}
+
+fn finish_yield_star_result(
+    rt: &mut Runtime,
+    iterator: &Value,
+    result: Value,
+    outer_return: bool,
+    cont: S<Value>,
+) -> SuspendFlow {
+    let (value, done) = match iterator_result(rt, result) {
+        Ok(pair) => pair,
+        Err(sig) => return call(&cont, rt, Err(sig)),
+    };
+    if done {
+        return if outer_return {
+            call(&cont, rt, Err(Signal::Return(value)))
+        } else {
+            call(&cont, rt, Ok(value))
+        };
+    }
+    let iterator2 = iterator.clone();
+    let cont2 = cont.clone();
+    SuspendFlow::Yield(
+        value,
+        Box::new(move |rt, next| {
+            yield_star_object_step(rt, iterator2.clone(), next, cont2.clone())
+        }),
     )
 }
 
@@ -752,6 +908,18 @@ fn eval_expr_cps(
                 )
             }
         },
+        Expr::YieldStar(inner) => {
+            let cont2 = cont.clone();
+            eval_expr_cps(
+                rt,
+                &inner,
+                &env,
+                sc::<Value, _>(move |rt, result| match result {
+                    Err(sig) => call(&cont2, rt, Err(sig)),
+                    Ok(iterable) => start_yield_star(rt, iterable, cont2.clone()),
+                }),
+            )
+        }
         Expr::Binary { op, left, right } => {
             let cont2 = cont.clone();
             let env2 = env.clone();
@@ -1960,6 +2128,7 @@ pub(super) fn make_generator_object(
         resume: Some(start),
         started: false,
         done: false,
+        is_async: user.is_async,
     }));
     let next_fn = rt.native_closure("next", move |rt, args, _this, _new| {
         call_generator_method(rt, id, "next", args)
@@ -1982,6 +2151,15 @@ fn generator_flags(rt: &Runtime, id: ObjId) -> (bool, bool) {
         (state.started, state.done)
     } else {
         (false, true)
+    }
+}
+
+fn generator_is_async(rt: &Runtime, id: ObjId) -> bool {
+    let object = rt.heap[id.0].borrow();
+    if let ObjKind::Generator(state) = &object.kind {
+        state.is_async
+    } else {
+        false
     }
 }
 
@@ -2027,6 +2205,11 @@ fn generator_result(rt: &mut Runtime, value: Value, done: bool) -> Value {
     Value::Obj(obj)
 }
 
+fn resolve_generator_out(rt: &mut Runtime, out: ObjId, value: Value, done: bool) {
+    let result = generator_result(rt, value, done);
+    rt.resolve_derived(out, result);
+}
+
 fn finish_generator_flow(
     rt: &mut Runtime,
     id: ObjId,
@@ -2065,6 +2248,9 @@ pub(super) fn call_generator_method(
     key: &str,
     args: &[Value],
 ) -> Result<Value, Signal> {
+    if generator_is_async(rt, id) {
+        return call_async_generator_method(rt, id, key, args);
+    }
     let (started, done) = generator_flags(rt, id);
     match key {
         "next" => {
@@ -2117,5 +2303,187 @@ pub(super) fn call_generator_method(
             &format!("generator method {key} is not supported"),
         ))),
     }
+}
+
+fn call_async_generator_method(
+    rt: &mut Runtime,
+    id: ObjId,
+    key: &str,
+    args: &[Value],
+) -> Result<Value, Signal> {
+    let (started, done) = generator_flags(rt, id);
+    let out = rt.pending_promise();
+    match key {
+        "next" => {
+            if done {
+                resolve_generator_out(rt, out, Value::Undefined, true);
+                return Ok(Value::Obj(out));
+            }
+            let Some(cont) = take_generator_resume(rt, id) else {
+                close_generator(rt, id);
+                resolve_generator_out(rt, out, Value::Undefined, true);
+                return Ok(Value::Obj(out));
+            };
+            let sent = if started {
+                args.first().cloned().unwrap_or(Value::Undefined)
+            } else {
+                Value::Undefined
+            };
+            mark_generator_running(rt, id);
+            let flow = cont(rt, Ok(sent));
+            drive_async_generator_flow(rt, id, out, flow)?;
+            Ok(Value::Obj(out))
+        }
+        "return" => {
+            let value = args.first().cloned().unwrap_or(Value::Undefined);
+            if done || !started {
+                close_generator(rt, id);
+                resolve_generator_out(rt, out, value, true);
+                return Ok(Value::Obj(out));
+            }
+            let Some(cont) = take_generator_resume(rt, id) else {
+                close_generator(rt, id);
+                resolve_generator_out(rt, out, value, true);
+                return Ok(Value::Obj(out));
+            };
+            mark_generator_running(rt, id);
+            let flow = cont(rt, Err(Signal::Return(value)));
+            drive_async_generator_flow(rt, id, out, flow)?;
+            Ok(Value::Obj(out))
+        }
+        "throw" => {
+            let error_value = args.first().cloned().unwrap_or(Value::Undefined);
+            if done || !started {
+                close_generator(rt, id);
+                rt.settle_promise(out, false, error_value);
+                return Ok(Value::Obj(out));
+            }
+            let Some(cont) = take_generator_resume(rt, id) else {
+                close_generator(rt, id);
+                rt.settle_promise(out, false, error_value);
+                return Ok(Value::Obj(out));
+            };
+            mark_generator_running(rt, id);
+            let flow = cont(rt, Err(Signal::Throw(error_value)));
+            drive_async_generator_flow(rt, id, out, flow)?;
+            Ok(Value::Obj(out))
+        }
+        _ => Err(Signal::Throw(rt.error_value(
+            "TypeError",
+            &format!("generator method {key} is not supported"),
+        ))),
+    }
+}
+
+fn drive_async_generator_flow(
+    rt: &mut Runtime,
+    id: ObjId,
+    out: ObjId,
+    flow: SuspendFlow,
+) -> Result<(), Signal> {
+    match flow {
+        SuspendFlow::Done(Ok(value)) | SuspendFlow::Done(Err(Signal::Return(value))) => {
+            close_generator(rt, id);
+            resolve_generator_out(rt, out, value, true);
+            Ok(())
+        }
+        SuspendFlow::Done(Err(Signal::Throw(reason))) => {
+            close_generator(rt, id);
+            rt.settle_promise(out, false, reason);
+            Ok(())
+        }
+        SuspendFlow::Done(Err(Signal::Fatal(message))) => Err(Signal::Fatal(message)),
+        SuspendFlow::Done(Err(_)) => {
+            let error = rt.error_value("SyntaxError", "illegal control flow in async generator");
+            close_generator(rt, id);
+            rt.settle_promise(out, false, error);
+            Ok(())
+        }
+        SuspendFlow::Await(pid, cont) => {
+            rt.mark_handled(pid);
+            let shared: Rc<RefCell<Option<SuspendCont>>> = Rc::new(RefCell::new(Some(cont)));
+            let s1 = shared.clone();
+            let on_fulfilled = rt.native_closure(
+                "asyncGeneratorAwaitFulfilled",
+                move |rt, args, _this, _new| {
+                    let value = args.first().cloned().unwrap_or(Value::Undefined);
+                    resume_async_generator(rt, id, out, &s1, Ok(value))
+                },
+            );
+            let s2 = shared.clone();
+            let on_rejected = rt.native_closure(
+                "asyncGeneratorAwaitRejected",
+                move |rt, args, _this, _new| {
+                    let reason = args.first().cloned().unwrap_or(Value::Undefined);
+                    resume_async_generator(rt, id, out, &s2, Err(Signal::Throw(reason)))
+                },
+            );
+            rt.attach_reaction(
+                pid,
+                Reaction {
+                    on_fulfilled,
+                    on_rejected,
+                    derived: None,
+                },
+            );
+            Ok(())
+        }
+        SuspendFlow::Yield(value, cont) => {
+            if let Some(pid) = rt.is_promise(&value) {
+                rt.mark_handled(pid);
+                let shared: Rc<RefCell<Option<SuspendCont>>> =
+                    Rc::new(RefCell::new(Some(cont)));
+                let s1 = shared.clone();
+                let on_fulfilled = rt.native_closure(
+                    "asyncGeneratorYieldFulfilled",
+                    move |rt, args, _this, _new| {
+                        let value = args.first().cloned().unwrap_or(Value::Undefined);
+                        let cont = s1.borrow_mut().take();
+                        if let Some(cont) = cont {
+                            suspend_generator(rt, id, cont);
+                            resolve_generator_out(rt, out, value, false);
+                        }
+                        Ok(Value::Undefined)
+                    },
+                );
+                let s2 = shared.clone();
+                let on_rejected = rt.native_closure(
+                    "asyncGeneratorYieldRejected",
+                    move |rt, args, _this, _new| {
+                        let reason = args.first().cloned().unwrap_or(Value::Undefined);
+                        resume_async_generator(rt, id, out, &s2, Err(Signal::Throw(reason)))
+                    },
+                );
+                rt.attach_reaction(
+                    pid,
+                    Reaction {
+                        on_fulfilled,
+                        on_rejected,
+                        derived: None,
+                    },
+                );
+                Ok(())
+            } else {
+                suspend_generator(rt, id, cont);
+                resolve_generator_out(rt, out, value, false);
+                Ok(())
+            }
+        }
+    }
+}
+
+fn resume_async_generator(
+    rt: &mut Runtime,
+    id: ObjId,
+    out: ObjId,
+    shared: &Rc<RefCell<Option<SuspendCont>>>,
+    result: Result<Value, Signal>,
+) -> Result<Value, Signal> {
+    let cont = shared.borrow_mut().take();
+    if let Some(cont) = cont {
+        let flow = cont(rt, result);
+        drive_async_generator_flow(rt, id, out, flow)?;
+    }
+    Ok(Value::Undefined)
 }
 

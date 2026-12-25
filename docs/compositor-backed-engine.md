@@ -5179,7 +5179,7 @@ compiled for Android.
   `t/2166-jawn-web-a4-five-slices-10.t`.
 - **A4.6 jawnjs house WebUI parse/run harness landed 2026-12-25:** the corpus
   report is now 353/364 files (347/347 hand-written house files, 0 house
-  failures) and the runtime probe 90/90; a new
+  failures) and the runtime probe 94/94; a new
   `engine/crates/jawn-web/tests/a4_house_smoke.rs` parses representative
   manager boot, Clock and form-helper scripts and loads the Clock helpers and
   manager boot index under the DOM/native-jQuery shims on jawnjs; the native
@@ -5264,4 +5264,22 @@ compiled for Android.
   `jawn_web_shell` adapter (job 00000248; the launcher names the missing adapter
   until it lands). Tests: `desktop/tests/test_jawn_web_runtime.py`,
   `t/187-desktop-engines.t`, `t/2118-jawn-web-a47-wiring.t`.
+### A4.6 jawnjs async generators and yield* delegation landed 2026-12-25
+
+- **A4.6 jawnjs async generators and yield* delegation landed 2026-12-25:**
+  `src/ast.rs`/`src/parser.rs` distinguish `yield*` as `Expr::YieldStar`.
+  `src/runtime_suspend.rs` delegates `yield*` over generator/custom iterator
+  objects (`next`/`return`/`throw` and resume values, awaiting a promise
+  result from an async iterator) and over array/string/collection values;
+  `GeneratorState` records `is_async`, and async generator
+  `next`/`return`/`throw` return promises resolving `{value, done}` (awaiting
+  yielded promises and internal `await`, rejecting on uncaught throw, running
+  `finally` on return). Budgets keep ticking across resumed slices.
+  `examples/runtime_probe.rs` adds `yield*` delegation/array and
+  async-generator probes (94/94). Tests:
+  `yield_star_delegates_values_return_and_throw`,
+  `async_generators_await_yield_and_return_promises`,
+  `async_generator_yield_star_delegation_and_budget` and
+  `t/2174-jawnjs-async-yieldstar.t` (job 00000261). `for await...of` and
+  `Symbol.asyncIterator` are tracked as **00000263**.
 

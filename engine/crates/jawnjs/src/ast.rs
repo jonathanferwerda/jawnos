@@ -176,6 +176,8 @@ pub enum Expr {
     Await(Box<Expr>),
     /// `yield expr` inside a generator method/function (job 00000071).
     Yield(Option<Box<Expr>>),
+    /// `yield* expr` delegating to an inner iterator (job 00000261).
+    YieldStar(Box<Expr>),
     /// A class expression (job 00000071).
     Class {
         name: Option<String>,

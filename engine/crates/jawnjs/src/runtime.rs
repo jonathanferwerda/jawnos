@@ -38,6 +38,7 @@ pub struct GeneratorState {
     pub(crate) resume: Option<SuspendCont>,
     pub(crate) started: bool,
     pub(crate) done: bool,
+    pub(crate) is_async: bool,
 }
 
 /// A JavaScript value crossing the host ABI.
@@ -2390,6 +2391,7 @@ impl Runtime {
                 Some(inner) => self.eval_expr(inner, env),
                 None => Ok(Value::Undefined),
             },
+            Expr::YieldStar(inner) => self.eval_expr(inner, env),
             Expr::Class { name, super_class, methods, fields } => {
                 let class_name = name.clone().unwrap_or_default();
                 self.eval_class(&class_name, super_class.as_deref(), methods, fields, env)
@@ -9688,6 +9690,118 @@ mod tests {
         assert_eq!(rt.eval("h2.value + ':' + h2.done").unwrap(), Value::Str("2:false".into()));
         assert_eq!(rt.eval("h3.value + ':' + h3.done").unwrap(), Value::Str("3:false".into()));
         assert_eq!(rt.eval("h4.value + ':' + h4.done").unwrap(), Value::Str("ab:z:true".into()));
+    }
+
+    #[test]
+    fn yield_star_delegates_values_return_and_throw() {
+        let mut rt = Runtime::new();
+        rt.eval(
+            "function* inner() { var x = yield 1; yield x + 2; return 'innerdone'; } function* outer() { var r = yield* inner(); yield 'after:' + r; return 'outerdone'; } var it = outer();",
+        )
+        .unwrap();
+        assert_eq!(rt.eval("var a = it.next(); a.value + ':' + a.done").unwrap(), Value::Str("1:false".into()));
+        assert_eq!(rt.eval("var b = it.next(10); b.value + ':' + b.done").unwrap(), Value::Str("12:false".into()));
+        assert_eq!(rt.eval("var c = it.next(); c.value + ':' + c.done").unwrap(), Value::Str("after:innerdone:false".into()));
+        assert_eq!(rt.eval("var d = it.next(); d.value + ':' + d.done").unwrap(), Value::Str("outerdone:true".into()));
+
+        rt.eval("function* arr() { var r = yield* [1, 2]; return 'ret:' + r; } var ai = arr();")
+            .unwrap();
+        assert_eq!(rt.eval("var a1 = ai.next(); a1.value + ':' + a1.done").unwrap(), Value::Str("1:false".into()));
+        assert_eq!(rt.eval("var a2 = ai.next(); a2.value + ':' + a2.done").unwrap(), Value::Str("2:false".into()));
+        assert_eq!(rt.eval("var a3 = ai.next(); a3.value + ':' + a3.done").unwrap(), Value::Str("ret:undefined:true".into()));
+
+        rt.eval(
+            "var fin = ''; function* guarded() { try { yield 1; yield 2; } finally { fin = 'done'; } } function* og() { yield* guarded(); yield 'never'; } var gi = og();",
+        )
+        .unwrap();
+        assert_eq!(rt.eval("var g1 = gi.next(); g1.value + ':' + g1.done").unwrap(), Value::Str("1:false".into()));
+        assert_eq!(rt.eval("var g2 = gi.return(9); g2.value + ':' + g2.done + ':' + fin").unwrap(), Value::Str("9:true:done".into()));
+        assert_eq!(rt.eval("var g3 = gi.next(); g3.value + ':' + g3.done").unwrap(), Value::Str("undefined:true".into()));
+
+        rt.eval(
+            "function* catcher() { try { yield 'a'; } catch (e) { yield 'caught:' + e; } return 'iend'; } function* oc() { var r = yield* catcher(); yield 'after:' + r; } var ci = oc();",
+        )
+        .unwrap();
+        assert_eq!(rt.eval("var c1 = ci.next(); c1.value + ':' + c1.done").unwrap(), Value::Str("a:false".into()));
+        assert_eq!(rt.eval("var c2 = ci.throw('X'); c2.value + ':' + c2.done").unwrap(), Value::Str("caught:X:false".into()));
+        assert_eq!(rt.eval("var c3 = ci.next(); c3.value + ':' + c3.done").unwrap(), Value::Str("after:iend:false".into()));
+        assert_eq!(rt.eval("var c4 = ci.next(); c4.value + ':' + c4.done").unwrap(), Value::Str("undefined:true".into()));
+    }
+
+    #[test]
+    fn async_generators_await_yield_and_return_promises() {
+        let mut rt = Runtime::new();
+        rt.eval(
+            "var log = ''; var release; async function* ag() { var a = await Promise.resolve(1); yield a; var b = await new Promise(function (resolve) { release = resolve; }); yield b * 2; return 'end'; } var g = ag(); g.next().then(function (r) { log += r.value + ':' + r.done + ';'; return g.next(); }).then(function (r) { log += r.value + ':' + r.done + ';'; return g.next(); }).then(function (r) { log += r.value + ':' + r.done + ';'; });",
+        )
+        .unwrap();
+        rt.drain_jobs().unwrap();
+        assert_eq!(rt.eval("log").unwrap(), Value::Str("1:false;".into()));
+        rt.eval("release(5)").unwrap();
+        rt.drain_jobs().unwrap();
+        assert_eq!(
+            rt.eval("log").unwrap(),
+            Value::Str("1:false;10:false;end:true;".into())
+        );
+
+        rt.eval(
+            "var pv = ''; async function* pg() { yield Promise.resolve(5); } pg().next().then(function (r) { pv = r.value + ':' + r.done; });",
+        )
+        .unwrap();
+        rt.drain_jobs().unwrap();
+        assert_eq!(rt.eval("pv").unwrap(), Value::Str("5:false".into()));
+
+        rt.eval(
+            "var fin = ''; var outR = ''; async function* rg() { try { yield 1; } finally { fin = 'done'; } } var rgi = rg(); rgi.next().then(function (r) { outR += r.value + ':' + r.done + ';'; return rgi.return(7); }).then(function (r) { outR += r.value + ':' + r.done + ':' + fin; });",
+        )
+        .unwrap();
+        rt.drain_jobs().unwrap();
+        assert_eq!(rt.eval("outR").unwrap(), Value::Str("1:false;7:true:done".into()));
+
+        rt.eval(
+            "var tlog = ''; async function* tg() { try { yield 'a'; } catch (e) { yield 'caught:' + e; } return 'tend'; } var tgi = tg(); tgi.next().then(function (r) { tlog += r.value + ':' + r.done + ';'; return tgi.throw('X'); }).then(function (r) { tlog += r.value + ':' + r.done + ';'; return tgi.next(); }).then(function (r) { tlog += r.value + ':' + r.done + ';'; });",
+        )
+        .unwrap();
+        rt.drain_jobs().unwrap();
+        assert_eq!(
+            rt.eval("tlog").unwrap(),
+            Value::Str("a:false;caught:X:false;tend:true;".into())
+        );
+
+        rt.eval(
+            "var berr = ''; async function* bg() { yield 1; throw new Error('boom'); } var bgi = bg(); bgi.next().then(function (r) { return bgi.next(); }).then(function () { berr = 'no'; }, function (e) { berr = e.message; });",
+        )
+        .unwrap();
+        rt.drain_jobs().unwrap();
+        assert_eq!(rt.eval("berr").unwrap(), Value::Str("boom".into()));
+    }
+
+    #[test]
+    fn async_generator_yield_star_delegation_and_budget() {
+        let mut rt = Runtime::new();
+        rt.eval(
+            "var l2 = ''; var rel2; async function* gi() { yield await Promise.resolve(1); var v = await new Promise(function (r) { rel2 = r; }); yield v; return 'id'; } async function* go() { var r = yield* gi(); return 'got:' + r; } var ggo = go(); ggo.next().then(function (r) { l2 += r.value + ':' + r.done + ';'; return ggo.next(); }).then(function (r) { l2 += r.value + ':' + r.done + ';'; return ggo.next(); }).then(function (r) { l2 += r.value + ':' + r.done + ';'; });",
+        )
+        .unwrap();
+        rt.drain_jobs().unwrap();
+        assert_eq!(rt.eval("l2").unwrap(), Value::Str("1:false;".into()));
+        rt.eval("rel2(7)").unwrap();
+        rt.drain_jobs().unwrap();
+        assert_eq!(
+            rt.eval("l2").unwrap(),
+            Value::Str("1:false;7:false;got:id:true;".into())
+        );
+
+        let mut rt = Runtime::new();
+        rt.eval("async function* spin() { yield 1; while (true) { } } var sp = spin(); sp.next();")
+            .unwrap();
+        rt.set_max_steps(500);
+        let error = rt.eval("sp.next()").unwrap_err();
+        assert!(
+            error.message.contains("instruction budget"),
+            "expected an instruction-budget stop, got {}",
+            error.message
+        );
     }
 
     #[test]
