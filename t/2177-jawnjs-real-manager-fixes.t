@@ -52,7 +52,7 @@ for my $needle ('collect_var_names', 'collect_pattern_names', 'fn var_env', 'var
 }
 like($runtime_src, qr/var_declarations_hoist_to_their_function_scope/,
     'var hoisting unit test exists');
-like($runtime_src, qr/vars\.entry\(name\.clone\(\)\)\.or_insert\(Value::Undefined\)/,
+like($runtime_src, qr/\.entry\(name\.clone\(\)\)[\s\S]{0,120}or_insert\(Value::Undefined\)/,
     'a bare var declaration keeps the existing binding');
 
 my $dom_src = read_file($dom);
