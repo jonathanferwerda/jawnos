@@ -46,7 +46,7 @@ for my $doc ([$design, 'design'], [$acceptance, 'acceptance']) {
     like($doc->[0], qr/A4\.6 jawnjs async generators and yield\* delegation landed 2026-12-25/,
         "$doc->[1] records the slice");
 }
-like($acceptance, qr/94 of 94 pass/, 'the report pins 94/94 runtime probes');
+like($acceptance, qr/100 of 100 pass/, 'the report pins 100/100 runtime probes');
 
 my $cargo = $ENV{CARGO} || '';
 if (!length $cargo) {

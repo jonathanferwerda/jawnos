@@ -8,7 +8,7 @@
 //! "will the existing JavaScript run in jawnjs" report beside
 //! `examples/parse_corpus.rs`.
 
-use jawnjs::Runtime;
+use jawnjs::{ConsoleLevel, Runtime};
 
 fn fmt(value: &jawnjs::Value) -> String {
     match value {
@@ -133,7 +133,87 @@ fn probes() -> Vec<(&'static str, &'static str, Option<&'static str>)> {
         ("exponent_operator", "2 ** 3", Some("8")),
         ("computed_property", "var k = 'x'; var o = { [k]: 4 }; o.x", Some("4")),
         ("label_break", "var n = 0; outer: for (;;) { n++; break outer; } n", Some("1")),
+        ("console_method_breadth", "typeof console.log + ':' + typeof console.info + ':' + typeof console.warn + ':' + typeof console.error + ':' + typeof console.debug", Some("function:function:function:function:function")),
     ]
+}
+
+fn api_rows() -> Vec<(&'static str, bool, String)> {
+    let mut rows = Vec::new();
+
+    let mut inspect_rt = Runtime::new();
+    let object = inspect_rt
+        .eval("var o = { a: [1, 2] }; o")
+        .expect("object eval");
+    let got = inspect_rt.inspect(&object);
+    rows.push((
+        "inspect_object",
+        got == "{ a: [1, 2] }",
+        format!("got `{got}`"),
+    ));
+    let cycle = inspect_rt
+        .eval("var c = {}; c.self = c; c")
+        .expect("cycle eval");
+    let got = inspect_rt.inspect(&cycle);
+    rows.push((
+        "inspect_cycle",
+        got == "{ self: [Circular] }",
+        format!("got `{got}`"),
+    ));
+
+    let mut console_rt = Runtime::new();
+    let _ = console_rt
+        .eval("console.log('a'); console.info('b'); console.warn('c'); console.error('d');");
+    let entries = console_rt.take_console_entries();
+    let levels_ok = entries.len() == 4
+        && entries[0].level == ConsoleLevel::Log
+        && entries[1].level == ConsoleLevel::Info
+        && entries[2].level == ConsoleLevel::Warn
+        && entries[3].level == ConsoleLevel::Error
+        && console_rt.console_lines().is_empty();
+    rows.push((
+        "console_level_drain",
+        levels_ok,
+        format!("got {} entries", entries.len()),
+    ));
+
+    let mut interrupt_rt = Runtime::new();
+    let _ = interrupt_rt.eval("var keep = 7;");
+    let flag = interrupt_rt.interrupt_handle();
+    let worker = std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        flag.store(true, std::sync::atomic::Ordering::SeqCst);
+    });
+    let stopped = match interrupt_rt.eval("while (true) {}") {
+        Err(error) => error.message.contains("script interrupted"),
+        Ok(_) => false,
+    };
+    let _ = worker.join();
+    let persisted = interrupt_rt.eval("keep + 1").ok() == Some(jawnjs::Value::Num(8.0));
+    rows.push((
+        "interrupt_keeps_globals",
+        stopped && persisted,
+        format!("stopped={stopped} persisted={persisted}"),
+    ));
+
+    let located = matches!(
+        jawnjs::parse("var x = ;"),
+        Err(ref error) if error.line == Some(1) && error.column == Some(9) && !error.is_incomplete()
+    );
+    let incomplete = matches!(
+        jawnjs::parse("function f() {"),
+        Err(ref error) if error.is_incomplete() && error.line == Some(1)
+    );
+    let unterminated = matches!(
+        jawnjs::parse("'abc"),
+        Err(ref error) if error.is_incomplete() && error.line == Some(1)
+    );
+    rows.push((
+        "parse_location_incomplete",
+        located && incomplete && unterminated,
+        format!("located={located} incomplete={incomplete} unterminated={unterminated}"),
+    ));
+
+    rows
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -155,6 +235,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
             Err(error) => (false, format!("error: {error}")),
         };
+        if ok {
+            passed += 1;
+        } else {
+            failed.push((name, detail.clone()));
+        }
+        rows.push((name, ok, detail));
+    }
+    for (name, ok, detail) in api_rows() {
         if ok {
             passed += 1;
         } else {

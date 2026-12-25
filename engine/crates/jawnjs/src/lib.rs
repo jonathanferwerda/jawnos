@@ -17,8 +17,8 @@ pub mod runtime;
 
 pub use parser::{parse, parse_with_options, ParseOptions};
 pub use runtime::{
-    run_conformance_scripts, Func, ModuleLoader, NativeFn, ObjId, ObjKind, ObjectData, PromiseState,
-    Runtime, Signal, UserFn, Value, CONFORMANCE_SCRIPTS,
+    run_conformance_scripts, ConsoleLevel, ConsoleLine, Func, ModuleLoader, NativeFn, ObjId,
+    ObjKind, ObjectData, PromiseState, Runtime, Signal, UserFn, Value, CONFORMANCE_SCRIPTS,
 };
 pub use runtime::{EnvId, ThreadContext, ThreadHandle, ThreadPolicy, SharedRuntime};
 
@@ -30,6 +30,13 @@ pub struct JsError {
     pub message: String,
     /// Optional stack trace carried from the thrown error object.
     pub stack: Option<String>,
+    /// 1-based source line when a parse/lex failure named one (A4.10.0).
+    pub line: Option<usize>,
+    /// 1-based source column when a parse/lex failure named one (A4.10.0).
+    pub column: Option<usize>,
+    /// True when a parse/lex failure stopped at the end of incomplete input,
+    /// so a REPL should wait for more lines instead of reporting a syntax error.
+    pub incomplete: bool,
 }
 
 impl JsError {
@@ -38,6 +45,9 @@ impl JsError {
             name: "Error".to_string(),
             message: message.into(),
             stack: None,
+            line: None,
+            column: None,
+            incomplete: false,
         }
     }
 
@@ -46,12 +56,33 @@ impl JsError {
             name: name.into(),
             message: message.into(),
             stack: None,
+            line: None,
+            column: None,
+            incomplete: false,
         }
     }
 
     pub fn with_stack(mut self, stack: impl Into<String>) -> JsError {
         self.stack = Some(stack.into());
         self
+    }
+
+    /// Attach a 1-based source line and column.
+    pub fn with_location(mut self, line: usize, column: usize) -> JsError {
+        self.line = Some(line);
+        self.column = Some(column);
+        self
+    }
+
+    /// Mark this error as an incomplete-input stop for a REPL continuation.
+    pub fn with_incomplete(mut self) -> JsError {
+        self.incomplete = true;
+        self
+    }
+
+    /// True when the failure reached the end of incomplete input.
+    pub fn is_incomplete(&self) -> bool {
+        self.incomplete
     }
 }
 

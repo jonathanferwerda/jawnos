@@ -73,7 +73,7 @@ like($smoke_src, qr/select_runtime\(Some\("jawnjs"\)\)/, 'the smoke harness runs
 like($design, qr/A4\.6 jawnjs house WebUI parse\/run harness landed 2026-12-25/, 'the design note records the harness');
 like($acceptance, qr/A4\.6 jawnjs house WebUI parse\/run harness landed 2026-12-25/, 'the acceptance plan records the harness');
 like($acceptance, qr/347 files, 347 parse, 0 fail/, 'the report pins 347/347 house parse coverage');
-like($acceptance, qr/94 of 94 pass/, 'the report pins 94/94 runtime probes');
+like($acceptance, qr/100 of 100 pass/, 'the report pins 100/100 runtime probes');
 
 # Job 00000056: A4.5 host-boundary audit for newer host surfaces.
 ok(-f $audit, 'the boundary audit test exists');

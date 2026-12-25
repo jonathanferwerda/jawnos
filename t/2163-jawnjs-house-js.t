@@ -74,7 +74,7 @@ my $compat_src = read_file($compat);
 like($compat_src, qr/A4\.6 jawnjs house JavaScript compatibility report \(2026-12-25\)/,
     'the compatibility matrix records the house-JS report');
 like($compat_src, qr/347 files, 347 parse, 0 fail/, 'the report records the house parse coverage');
-like($compat_src, qr/94 of 94 pass/, 'the report records the runtime probe coverage');
+like($compat_src, qr/100 of 100 pass/, 'the report records the runtime probe coverage');
 like($compat_src, qr/00000069.*00000078/s, 'the report lists the gap slices');
 for my $id (qw(00000069 00000070 00000071 00000072 00000073 00000074 00000075 00000076 00000077 00000078)) {
     like($compat_src, qr/\b$id\b/, "the report names slice $id");

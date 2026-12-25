@@ -63,6 +63,35 @@ pub enum Value {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct ObjId(pub usize);
 
+/// A console method level (A4.10.0).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ConsoleLevel {
+    Log,
+    Info,
+    Warn,
+    Error,
+    Debug,
+}
+
+impl ConsoleLevel {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            ConsoleLevel::Log => "log",
+            ConsoleLevel::Info => "info",
+            ConsoleLevel::Warn => "warn",
+            ConsoleLevel::Error => "error",
+            ConsoleLevel::Debug => "debug",
+        }
+    }
+}
+
+/// One console line with its level, as a REPL drains it (A4.10.0).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ConsoleLine {
+    pub level: ConsoleLevel,
+    pub text: String,
+}
+
 /// Lexical environment record.
 pub struct Env {
     vars: BTreeMap<String, Value>,
@@ -218,6 +247,11 @@ const DEFAULT_MAX_STEPS: u64 = 50_000_000;
 const DEFAULT_MAX_HEAP_OBJECTS: usize = 500_000;
 const DEFAULT_MAX_CALL_DEPTH: usize = 256;
 const MAX_JOBS_PER_DRAIN: usize = 100_000;
+const DEFAULT_MAX_CONSOLE_LINES: usize = 1000;
+const DEFAULT_MAX_CONSOLE_LINE_BYTES: usize = 8192;
+pub const INSPECT_MAX_DEPTH: usize = 3;
+pub const INSPECT_MAX_ITEMS: usize = 100;
+pub const INSPECT_MAX_CHARS: usize = 8192;
 /// Module graph limits mirrored from `jawn-web`'s modules policy (job 00000053).
 pub const MAX_MODULE_DEPTH: usize = 16;
 pub const MODULE_REGISTRY_LIMIT: usize = 64;
@@ -299,6 +333,11 @@ pub struct Runtime {
     symbol_counter: u64,
     symbol_registry: BTreeMap<String, u64>,
     console_lines: Vec<String>,
+    console_levels: Vec<ConsoleLevel>,
+    console_dropped: usize,
+    max_console_lines: usize,
+    max_console_line_bytes: usize,
+    eval_interrupt: Arc<AtomicBool>,
     unhandled_rejections: Vec<String>,
     module_loader: Option<Arc<Mutex<Box<dyn ModuleLoader + Send>>>>,
     modules: BTreeMap<String, ModuleRecord>,
@@ -356,6 +395,11 @@ impl Runtime {
             symbol_counter: 1,
             symbol_registry: BTreeMap::new(),
             console_lines: Vec::new(),
+            console_levels: Vec::new(),
+            console_dropped: 0,
+            max_console_lines: DEFAULT_MAX_CONSOLE_LINES,
+            max_console_line_bytes: DEFAULT_MAX_CONSOLE_LINE_BYTES,
+            eval_interrupt: Arc::new(AtomicBool::new(false)),
             unhandled_rejections: Vec::new(),
             module_loader: None,
             modules: BTreeMap::new(),
@@ -656,8 +700,16 @@ impl Runtime {
         rt.set_prop(promise_proto, "catch", Value::Obj(proto_catch));
         rt.set_prop(promise_proto, "finally", Value::Obj(proto_finally));
         let console = rt.alloc(ObjKind::Object);
-        let log = rt.native_function(Some("log"), console_log);
-        rt.set_prop(console, "log", Value::Obj(log));
+        for (name, level) in [
+            ("log", ConsoleLevel::Log),
+            ("info", ConsoleLevel::Info),
+            ("warn", ConsoleLevel::Warn),
+            ("error", ConsoleLevel::Error),
+            ("debug", ConsoleLevel::Debug),
+        ] {
+            let method = rt.native_function(Some(name), console_method(level));
+            rt.set_prop(console, name, Value::Obj(method));
+        }
         let json = rt.alloc(ObjKind::Object);
         let json_parse = rt.native_function(Some("parse"), json_parse);
         let json_stringify = rt.native_function(Some("stringify"), json_stringify);
@@ -750,6 +802,9 @@ impl Runtime {
             "heap-budget",
             "time-budget",
             "threads",
+            "console-drain",
+            "inspect",
+            "interrupt",
         ]
     }
 
@@ -1011,6 +1066,25 @@ impl Runtime {
         self.max_time_ms
     }
 
+    /// Shared interrupt flag another thread can set to stop the current eval.
+    pub fn interrupt_handle(&self) -> Arc<AtomicBool> {
+        Arc::clone(&self.eval_interrupt)
+    }
+
+    /// Request cooperative interruption of the running eval (A4.10.0).
+    pub fn interrupt(&self) {
+        self.eval_interrupt.store(true, Ordering::SeqCst);
+    }
+
+    /// Clear a pending interrupt (eval and drain_jobs also clear it at start).
+    pub fn clear_interrupt(&self) {
+        self.eval_interrupt.store(false, Ordering::SeqCst);
+    }
+
+    pub fn is_interrupted(&self) -> bool {
+        self.eval_interrupt.load(Ordering::SeqCst)
+    }
+
     /// Fix the clock `Date` reads (tests and the house clock seam).
     pub fn set_clock_ms(&mut self, epoch_ms: u64) {
         self.clock_ms = Some(epoch_ms);
@@ -1126,9 +1200,447 @@ impl Runtime {
         ((bits >> 11) as f64) / ((1u64 << 53) as f64)
     }
 
-    /// Lines written through `console.log`.
+    /// Lines written through `console.log`/`info`/`warn`/`error`/`debug`.
     pub fn console_lines(&self) -> &[String] {
         &self.console_lines
+    }
+
+    /// The level of each line in [`Runtime::console_lines`], in the same order.
+    pub fn console_levels(&self) -> &[ConsoleLevel] {
+        &self.console_levels
+    }
+
+    /// Lines dropped after the configured console line cap (A4.10.0).
+    pub fn console_dropped(&self) -> usize {
+        self.console_dropped
+    }
+
+    /// Cap retained console lines and bytes per line.
+    pub fn set_console_limits(&mut self, max_lines: usize, max_line_bytes: usize) {
+        self.max_console_lines = max_lines.max(1);
+        self.max_console_line_bytes = max_line_bytes.max(1);
+        while self.console_lines.len() > self.max_console_lines {
+            self.console_lines.remove(0);
+            self.console_levels.remove(0);
+            self.console_dropped += 1;
+        }
+    }
+
+    /// Drain console lines with their levels (a REPL calls this after eval).
+    pub fn take_console_entries(&mut self) -> Vec<ConsoleLine> {
+        let lines = std::mem::take(&mut self.console_lines);
+        let levels = std::mem::take(&mut self.console_levels);
+        lines
+            .into_iter()
+            .zip(levels.into_iter().chain(std::iter::repeat(ConsoleLevel::Log)))
+            .map(|(text, level)| ConsoleLine { level, text })
+            .collect()
+    }
+
+    /// Drain console lines without levels.
+    pub fn take_console_lines(&mut self) -> Vec<String> {
+        self.console_levels.clear();
+        std::mem::take(&mut self.console_lines)
+    }
+
+    /// Clear retained console lines and reset the dropped count.
+    pub fn clear_console_lines(&mut self) {
+        self.console_lines.clear();
+        self.console_levels.clear();
+        self.console_dropped = 0;
+    }
+
+    fn push_console_line(&mut self, level: ConsoleLevel, text: String) {
+        let text = truncate_text(&text, self.max_console_line_bytes);
+        if self.console_lines.len() >= self.max_console_lines {
+            self.console_lines.remove(0);
+            self.console_levels.remove(0);
+            self.console_dropped += 1;
+        }
+        self.console_lines.push(text);
+        self.console_levels.push(level);
+    }
+
+    /// Inspect a value the way a console prints it, bounded to defaults.
+    pub fn inspect(&self, value: &Value) -> String {
+        self.inspect_with_limits(value, INSPECT_MAX_DEPTH, INSPECT_MAX_ITEMS, INSPECT_MAX_CHARS)
+    }
+
+    /// Inspect a value with explicit depth, item and character caps.
+    pub fn inspect_with_limits(
+        &self,
+        value: &Value,
+        max_depth: usize,
+        max_items: usize,
+        max_chars: usize,
+    ) -> String {
+        let mut state = InspectState {
+            seen: HashSet::new(),
+            max_depth,
+            max_items,
+            max_chars,
+            truncated: false,
+        };
+        let mut out = String::new();
+        self.inspect_value(value, 0, &mut state, &mut out);
+        if state.truncated && !out.ends_with('…') {
+            out.push('…');
+        }
+        out
+    }
+
+    fn inspect_value(
+        &self,
+        value: &Value,
+        depth: usize,
+        state: &mut InspectState,
+        out: &mut String,
+    ) {
+        if state.truncated {
+            return;
+        }
+        match value {
+            Value::Undefined => inspect_append(state, out, "undefined"),
+            Value::Null => inspect_append(state, out, "null"),
+            Value::Bool(true) => inspect_append(state, out, "true"),
+            Value::Bool(false) => inspect_append(state, out, "false"),
+            Value::Num(n) => inspect_append(state, out, &format_num(*n)),
+            Value::Str(text) => inspect_append(state, out, &quote_string(text)),
+            Value::BigInt(n) => inspect_append(state, out, &format!("{n}n")),
+            Value::Symbol(_, description) => {
+                inspect_append(state, out, &format!("Symbol({description})"))
+            }
+            Value::Obj(id) => self.inspect_object(*id, depth, state, out),
+        }
+    }
+
+    fn inspect_object(
+        &self,
+        id: ObjId,
+        depth: usize,
+        state: &mut InspectState,
+        out: &mut String,
+    ) {
+        if state.truncated {
+            return;
+        }
+        let Some(slot) = self.heap.get(id.0) else {
+            inspect_append(state, out, "[object]");
+            return;
+        };
+        if state.seen.contains(&id.0) {
+            inspect_append(state, out, "[Circular]");
+            return;
+        }
+        let object = slot.lock().unwrap_or_else(|poison| poison.into_inner());
+        if matches!(object.kind, ObjKind::Free) {
+            inspect_append(state, out, "undefined");
+            return;
+        }
+        if depth >= state.max_depth {
+            let tag = match &object.kind {
+                ObjKind::Array(_) => "[Array]",
+                ObjKind::Function { .. } => "[Function]",
+                ObjKind::Map(_) => "[Map]",
+                ObjKind::Set(_) => "[Set]",
+                ObjKind::RegExp(_) => "[RegExp]",
+                ObjKind::Date(_) => "[Date]",
+                ObjKind::Promise(_) => "[Promise]",
+                ObjKind::Error => "[Error]",
+                ObjKind::Global => "[Global]",
+                _ => "[Object]",
+            };
+            inspect_append(state, out, tag);
+            return;
+        }
+        state.seen.insert(id.0);
+        match &object.kind {
+            ObjKind::Function { name, .. } => {
+                let label = match name {
+                    Some(name) if !name.is_empty() => format!("[Function: {name}]"),
+                    _ => "[Function (anonymous)]".to_string(),
+                };
+                inspect_append(state, out, &label);
+            }
+            ObjKind::Array(elements) => {
+                inspect_append(state, out, "[");
+                for (index, item) in elements.iter().enumerate() {
+                    if index >= state.max_items {
+                        inspect_append(state, out, ", …");
+                        break;
+                    }
+                    if index > 0 {
+                        inspect_append(state, out, ", ");
+                    }
+                    self.inspect_value(item, depth + 1, state, out);
+                    if state.truncated {
+                        break;
+                    }
+                }
+                inspect_append(state, out, "]");
+            }
+            ObjKind::Map(entries) => self.inspect_entries("Map", entries, depth, state, out),
+            ObjKind::Set(items) => {
+                inspect_append(state, out, &format!("Set({})", items.len()));
+                if items.is_empty() {
+                    inspect_append(state, out, " {}");
+                } else {
+                    inspect_append(state, out, " { ");
+                    for (index, item) in items.iter().enumerate() {
+                        if index >= state.max_items {
+                            inspect_append(state, out, ", …");
+                            break;
+                        }
+                        if index > 0 {
+                            inspect_append(state, out, ", ");
+                        }
+                        self.inspect_value(item, depth + 1, state, out);
+                        if state.truncated {
+                            break;
+                        }
+                    }
+                    inspect_append(state, out, " }");
+                }
+            }
+            ObjKind::WeakMap(entries) => {
+                inspect_append(state, out, &format!("WeakMap({})", entries.len()));
+                if entries.is_empty() {
+                    inspect_append(state, out, " {}");
+                } else {
+                    inspect_append(state, out, " { ");
+                    for (index, (key, value)) in entries.iter().enumerate() {
+                        if index >= state.max_items {
+                            inspect_append(state, out, ", …");
+                            break;
+                        }
+                        if index > 0 {
+                            inspect_append(state, out, ", ");
+                        }
+                        self.inspect_value(&Value::Obj(*key), depth + 1, state, out);
+                        if state.truncated {
+                            break;
+                        }
+                        inspect_append(state, out, " => ");
+                        self.inspect_value(value, depth + 1, state, out);
+                        if state.truncated {
+                            break;
+                        }
+                    }
+                    inspect_append(state, out, " }");
+                }
+            }
+            ObjKind::WeakSet(items) => {
+                inspect_append(state, out, &format!("WeakSet({})", items.len()));
+                if items.is_empty() {
+                    inspect_append(state, out, " {}");
+                } else {
+                    inspect_append(state, out, " { ");
+                    for (index, item) in items.iter().enumerate() {
+                        if index >= state.max_items {
+                            inspect_append(state, out, ", …");
+                            break;
+                        }
+                        if index > 0 {
+                            inspect_append(state, out, ", ");
+                        }
+                        self.inspect_value(&Value::Obj(*item), depth + 1, state, out);
+                        if state.truncated {
+                            break;
+                        }
+                    }
+                    inspect_append(state, out, " }");
+                }
+            }
+            ObjKind::Error => {
+                let name = object
+                    .props
+                    .get("name")
+                    .map(display_value)
+                    .unwrap_or_else(|| "Error".to_string());
+                let message = object.props.get("message").map(display_value);
+                let label = match message {
+                    Some(message) if !message.is_empty() => format!("{name}: {message}"),
+                    _ => name,
+                };
+                inspect_append(state, out, &label);
+            }
+            ObjKind::Promise(PromiseState::Pending { .. }) => {
+                inspect_append(state, out, "Promise { <pending> }");
+            }
+            ObjKind::Promise(PromiseState::Fulfilled(value)) => {
+                inspect_append(state, out, "Promise { ");
+                self.inspect_value(value, depth + 1, state, out);
+                inspect_append(state, out, " }");
+            }
+            ObjKind::Promise(PromiseState::Rejected(value)) => {
+                inspect_append(state, out, "Promise { <rejected> ");
+                self.inspect_value(value, depth + 1, state, out);
+                inspect_append(state, out, " }");
+            }
+            ObjKind::RegExp(regex) => {
+                let flags = regex.flags();
+                let mut text = format!("/{}/", regex.source());
+                if flags.global {
+                    text.push('g');
+                }
+                if flags.ignore_case {
+                    text.push('i');
+                }
+                if flags.multiline {
+                    text.push('m');
+                }
+                if flags.dot_all {
+                    text.push('s');
+                }
+                inspect_append(state, out, &text);
+            }
+            ObjKind::Date(ms) => {
+                inspect_append(state, out, &format!("Date({})", iso_from_ms(*ms)));
+            }
+            ObjKind::ArrayBuffer(bytes) => {
+                inspect_append(state, out, &format!("ArrayBuffer({})", bytes.len()));
+            }
+            ObjKind::TypedArray {
+                kind,
+                buffer,
+                byte_offset,
+                length,
+            } => {
+                let label = match kind {
+                    TypedKind::Uint8 => "Uint8Array",
+                    TypedKind::Int32 => "Int32Array",
+                    TypedKind::Float64 => "Float64Array",
+                };
+                inspect_append(state, out, &format!("{label}({length}) ["));
+                for index in 0..*length {
+                    if index >= state.max_items {
+                        inspect_append(state, out, ", …");
+                        break;
+                    }
+                    if index > 0 {
+                        inspect_append(state, out, ", ");
+                    }
+                    let value = self.typed_get(*kind, *buffer, *byte_offset, *length, index);
+                    self.inspect_value(&value, depth + 1, state, out);
+                    if state.truncated {
+                        break;
+                    }
+                }
+                inspect_append(state, out, "]");
+            }
+            ObjKind::DataView { byte_length, .. } => {
+                inspect_append(state, out, &format!("DataView({byte_length})"));
+            }
+            ObjKind::Generator(generator) => {
+                inspect_append(
+                    state,
+                    out,
+                    &format!("Generator {{ done: {} }}", generator.done),
+                );
+            }
+            ObjKind::Object | ObjKind::Global => {
+                self.inspect_properties(&object, depth, state, out);
+            }
+            ObjKind::Free => inspect_append(state, out, "undefined"),
+        }
+        state.seen.remove(&id.0);
+    }
+
+    fn inspect_entries(
+        &self,
+        label: &str,
+        entries: &[(Value, Value)],
+        depth: usize,
+        state: &mut InspectState,
+        out: &mut String,
+    ) {
+        inspect_append(state, out, &format!("{label}({})", entries.len()));
+        if entries.is_empty() {
+            inspect_append(state, out, " {}");
+            return;
+        }
+        inspect_append(state, out, " { ");
+        for (index, (key, value)) in entries.iter().enumerate() {
+            if index >= state.max_items {
+                inspect_append(state, out, ", …");
+                break;
+            }
+            if index > 0 {
+                inspect_append(state, out, ", ");
+            }
+            self.inspect_value(key, depth + 1, state, out);
+            if state.truncated {
+                break;
+            }
+            inspect_append(state, out, " => ");
+            self.inspect_value(value, depth + 1, state, out);
+            if state.truncated {
+                break;
+            }
+        }
+        inspect_append(state, out, " }");
+    }
+
+    fn inspect_properties(
+        &self,
+        object: &ObjectData,
+        depth: usize,
+        state: &mut InspectState,
+        out: &mut String,
+    ) {
+        inspect_append(state, out, "{");
+        let mut shown = 0usize;
+        let mut any = false;
+        for (key, value) in &object.props {
+            if shown >= state.max_items {
+                inspect_append(state, out, ", …");
+                any = true;
+                break;
+            }
+            if any {
+                inspect_append(state, out, ", ");
+            } else {
+                inspect_append(state, out, " ");
+                any = true;
+            }
+            inspect_append(state, out, &property_label(key));
+            inspect_append(state, out, ": ");
+            self.inspect_value(value, depth + 1, state, out);
+            shown += 1;
+            if state.truncated {
+                break;
+            }
+        }
+        for (key, accessor) in &object.accessors {
+            if shown >= state.max_items {
+                if any {
+                    inspect_append(state, out, ", …");
+                }
+                any = true;
+                break;
+            }
+            if any {
+                inspect_append(state, out, ", ");
+            } else {
+                inspect_append(state, out, " ");
+                any = true;
+            }
+            inspect_append(state, out, &property_label(key));
+            inspect_append(state, out, ": ");
+            let label = match (accessor.get.is_some(), accessor.set.is_some()) {
+                (true, true) => "[Getter/Setter]",
+                (true, false) => "[Getter]",
+                (false, true) => "[Setter]",
+                (false, false) => "[Accessor]",
+            };
+            inspect_append(state, out, label);
+            shown += 1;
+        }
+        if any {
+            inspect_append(state, out, " }");
+        } else {
+            inspect_append(state, out, "}");
+        }
     }
 
     // ----- heap ---------------------------------------------------------
@@ -1576,6 +2088,7 @@ impl Runtime {
     pub fn eval(&mut self, source: &str) -> Result<Value, JsError> {
         self.steps = 0;
         self.started_at = Instant::now();
+        self.eval_interrupt.store(false, Ordering::SeqCst);
         let program = parse(source)?;
         let result = self.exec_stmts(&program.body, self.global_env.clone());
         match result {
@@ -1587,6 +2100,7 @@ impl Runtime {
     /// Run queued promise jobs/microtasks and collect unhandled rejections.
     pub fn drain_jobs(&mut self) -> Result<(), JsError> {
         self.started_at = Instant::now();
+        self.eval_interrupt.store(false, Ordering::SeqCst);
         let mut processed = 0usize;
         while let Some(job) = self.jobs.pop_front() {
             processed += 1;
@@ -1742,11 +2256,11 @@ impl Runtime {
                 .filter(|name| !name.is_empty())
                 .unwrap_or_else(|| "Error".to_string());
             let stack = object.props.get("stack").map(display_value);
-            return JsError {
-                name,
-                message,
-                stack,
-            };
+            let mut error = JsError::with_name(name, message);
+            if let Some(stack) = stack {
+                error = error.with_stack(stack);
+            }
+            return error;
         }
         JsError::new(display_value(value))
     }
@@ -2278,6 +2792,9 @@ impl Runtime {
             if flag.load(Ordering::Relaxed) {
                 return Err(Signal::Fatal("thread terminated".to_string()));
             }
+        }
+        if self.eval_interrupt.load(Ordering::Relaxed) {
+            return Err(Signal::Fatal("script interrupted".to_string()));
         }
         if let Some(hits) = &self.safepoint_hits {
             if let Some(flag) = &self.gc_requested {
@@ -7336,15 +7853,94 @@ fn promise_all_settled(
     Ok(Value::Obj(result))
 }
 
-fn console_log(
+fn console_method(
+    level: ConsoleLevel,
+) -> impl Fn(&mut Runtime, &[Value], Value, bool) -> Result<Value, Signal> + 'static {
+    move |rt, args, _this, _new| console_write(rt, args, level)
+}
+
+fn console_write(
     rt: &mut Runtime,
     args: &[Value],
-    _this: Value,
-    _new: bool,
+    level: ConsoleLevel,
 ) -> Result<Value, Signal> {
     let line = args.iter().map(to_string_value).collect::<Vec<_>>().join(" ");
-    rt.console_lines.push(line);
+    rt.push_console_line(level, line);
     Ok(Value::Undefined)
+}
+
+struct InspectState {
+    seen: HashSet<usize>,
+    max_depth: usize,
+    max_items: usize,
+    max_chars: usize,
+    truncated: bool,
+}
+
+fn inspect_append(state: &mut InspectState, out: &mut String, text: &str) {
+    if state.truncated || text.is_empty() {
+        return;
+    }
+    if out.len() + text.len() <= state.max_chars {
+        out.push_str(text);
+        return;
+    }
+    let remaining = state.max_chars.saturating_sub(out.len());
+    let mut end = remaining.min(text.len());
+    while end > 0 && !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    out.push_str(&text[..end]);
+    state.truncated = true;
+}
+
+fn truncate_text(text: &str, max_bytes: usize) -> String {
+    if text.len() <= max_bytes {
+        return text.to_string();
+    }
+    let budget = max_bytes.saturating_sub(3);
+    let mut end = budget.min(text.len());
+    while end > 0 && !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    let mut out = text[..end].to_string();
+    if out.len() + 3 <= max_bytes {
+        out.push('…');
+    }
+    out
+}
+
+fn quote_string(text: &str) -> String {
+    let mut out = String::with_capacity(text.len() + 2);
+    out.push('"');
+    for ch in text.chars() {
+        match ch {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            ch if (ch as u32) < 0x20 => out.push_str(&format!("\\u{:04x}", ch as u32)),
+            ch => out.push(ch),
+        }
+    }
+    out.push('"');
+    out
+}
+
+fn property_label(key: &str) -> String {
+    let mut chars = key.chars();
+    let valid = match chars.next() {
+        Some(ch) if ch.is_ascii_alphabetic() || ch == '_' || ch == '$' => {
+            chars.all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '$')
+        }
+        _ => false,
+    };
+    if valid {
+        key.to_string()
+    } else {
+        quote_string(key)
+    }
 }
 
 // ----- value helpers ----------------------------------------------------
@@ -11030,5 +11626,144 @@ mod tests {
         assert_eq!(rt.eval("(10n === 10)").unwrap(), Value::Bool(false));
         assert_eq!(rt.eval("BigInt('42')").unwrap(), Value::BigInt(42));
         assert_eq!(rt.eval("typeof BigInt(3)").unwrap(), Value::Str("bigint".into()));
+    }
+
+    #[test]
+    fn inspect_formats_values_collections_cycles_and_caps() {
+        let mut rt = Runtime::new();
+        assert_eq!(rt.inspect(&Value::Undefined), "undefined");
+        assert_eq!(rt.inspect(&Value::Str("a\n\"b".into())), "\"a\\n\\\"b\"");
+        let object = rt
+            .eval("var o = { a: 1, list: [2, 'x'], nested: { on: true } }; o")
+            .unwrap();
+        assert_eq!(
+            rt.inspect(&object),
+            "{ a: 1, list: [2, \"x\"], nested: { on: true } }"
+        );
+        let circular = rt.eval("var c = { name: 'c' }; c.self = c; c").unwrap();
+        assert_eq!(rt.inspect(&circular), "{ name: \"c\", self: [Circular] }");
+        let map = rt.eval("var m = new Map(); m.set('k', 3); m").unwrap();
+        assert_eq!(rt.inspect(&map), "Map(1) { \"k\" => 3 }");
+        let set = rt.eval("var s = new Set([1, 2]); s").unwrap();
+        assert_eq!(rt.inspect(&set), "Set(2) { 1, 2 }");
+        let date = rt.eval("new Date(0)").unwrap();
+        assert_eq!(rt.inspect(&date), "Date(1970-01-01T00:00:00.000Z)");
+        let regex = rt.eval("/ab/gi").unwrap();
+        assert_eq!(rt.inspect(&regex), "/ab/gi");
+        let function = rt.eval("function named() {}; named").unwrap();
+        assert_eq!(rt.inspect(&function), "[Function: named]");
+        let pending = rt.eval("new Promise(function () {})").unwrap();
+        assert_eq!(rt.inspect(&pending), "Promise { <pending> }");
+        let array = rt.eval("[1, 2, 3, 4]").unwrap();
+        assert_eq!(rt.inspect_with_limits(&array, 3, 2, 8192), "[1, 2, …]");
+        let deep = rt.eval("({ a: { b: { c: 1 } } })").unwrap();
+        assert_eq!(rt.inspect_with_limits(&deep, 1, 10, 8192), "{ a: [Object] }");
+        let long = rt.eval("('x').repeat(100)").unwrap();
+        let capped = rt.inspect_with_limits(&long, 3, 100, 12);
+        assert!(capped.contains('…'), "bounded inspect output: {capped}");
+    }
+
+    #[test]
+    fn console_levels_drain_and_limits_hold() {
+        let mut rt = Runtime::new();
+        rt.eval(
+            "console.log('a', 2); console.info('b'); console.warn('c'); console.error('d'); console.debug('e');",
+        )
+        .unwrap();
+        assert_eq!(
+            rt.console_lines().iter().map(String::as_str).collect::<Vec<_>>(),
+            vec!["a 2", "b", "c", "d", "e"]
+        );
+        assert_eq!(
+            rt.console_levels().to_vec(),
+            vec![
+                ConsoleLevel::Log,
+                ConsoleLevel::Info,
+                ConsoleLevel::Warn,
+                ConsoleLevel::Error,
+                ConsoleLevel::Debug,
+            ]
+        );
+        let entries = rt.take_console_entries();
+        assert_eq!(entries.len(), 5);
+        assert_eq!(
+            entries[3],
+            ConsoleLine {
+                level: ConsoleLevel::Error,
+                text: "d".to_string(),
+            }
+        );
+        assert!(rt.console_lines().is_empty());
+        assert!(rt.console_levels().is_empty());
+
+        rt.eval("console.log('one'); console.log('two');").unwrap();
+        assert_eq!(rt.take_console_lines(), vec!["one", "two"]);
+        rt.eval("console.log('keep');").unwrap();
+        rt.clear_console_lines();
+        assert!(rt.console_lines().is_empty());
+
+        rt.set_console_limits(2, 8);
+        rt.eval("console.log('1234567890'); console.log('b'); console.log('c');")
+            .unwrap();
+        assert_eq!(
+            rt.console_lines().iter().map(String::as_str).collect::<Vec<_>>(),
+            vec!["b", "c"]
+        );
+        assert_eq!(rt.console_dropped(), 1);
+        rt.set_console_limits(2, 5);
+        rt.eval("console.log('1234567890')").unwrap();
+        let truncated = rt.console_lines().last().unwrap();
+        assert_eq!(truncated, "12…");
+        assert!(truncated.len() <= 5);
+    }
+
+    #[test]
+    fn interrupt_stops_the_current_eval_and_keeps_globals() {
+        let mut rt = Runtime::new();
+        rt.eval("var keep = 41;").unwrap();
+        let handle = rt.interrupt_handle();
+        let worker = std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(20));
+            handle.store(true, std::sync::atomic::Ordering::SeqCst);
+        });
+        let error = rt.eval("while (true) {}").unwrap_err();
+        worker.join().unwrap();
+        assert!(
+            error.message.contains("script interrupted"),
+            "got {}",
+            error.message
+        );
+        assert_eq!(rt.eval("keep + 1").unwrap(), Value::Num(42.0));
+    }
+
+    #[test]
+    fn parse_errors_carry_location_and_incomplete_input() {
+        let error = crate::parse("var a = 1;\nvar b = ;").unwrap_err();
+        assert_eq!(error.line, Some(2));
+        assert_eq!(error.column, Some(9));
+        assert!(!error.is_incomplete());
+        assert!(
+            error.message.contains("line 2, column 9"),
+            "got {}",
+            error.message
+        );
+
+        let incomplete = crate::parse("function f() {").unwrap_err();
+        assert!(incomplete.is_incomplete(), "got {}", incomplete.message);
+        assert_eq!(incomplete.line, Some(1));
+        assert!(incomplete.message.contains("line 1"));
+
+        let call = crate::parse("foo(").unwrap_err();
+        assert!(call.is_incomplete(), "got {}", call.message);
+
+        let token = crate::parse("let 1").unwrap_err();
+        assert!(!token.is_incomplete());
+        assert_eq!(token.line, Some(1));
+        assert_eq!(token.column, Some(5));
+
+        let unterminated = crate::parse("'abc").unwrap_err();
+        assert!(unterminated.is_incomplete(), "got {}", unterminated.message);
+        assert_eq!(unterminated.line, Some(1));
+        assert_eq!(unterminated.column, Some(5));
     }
 }

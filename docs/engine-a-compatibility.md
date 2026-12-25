@@ -312,7 +312,7 @@ Tests: `jawnjs_runs_native_jquery_plugin_hooks_and_support`,
 
 Tools: `engine/crates/jawnjs/examples/parse_corpus.rs` (also wrapped by
 `scripts/jawnjs_corpus_report.pl`) parses every `.js` under a root;
-`engine/crates/jawnjs/examples/runtime_probe.rs` runs 86 fresh-runtime
+`engine/crates/jawnjs/examples/runtime_probe.rs` runs 100 fresh-runtime
 probes with expected values. The report was re-taken at `v0.1.7295` after the
 A4 next five slices 10 (async/await, Symbol/WeakMap/BigInt, harness).
 
@@ -330,7 +330,7 @@ async/await and class/fields/private/generator syntax (**00000071**), and
 parse budgets (**00000075**); the remaining files are vendored or DOS bundles
 excluded from the house set on purpose.
 
-**Runtime probe: 94 of 94 pass.** `Math.random` (**00000072**), `[] instanceof
+**Runtime probe: 100 of 100 pass.** `Math.random` (**00000072**), `[] instanceof
 Array` and the built-in method breadth (**00000073**), and `Symbol`,
 `WeakMap`/`WeakSet`, `BigInt`/`10n` and generator/label syntax (**00000074**,
 **00000071**, **00000052**) all pass; the async/generator suspension and
@@ -2967,4 +2967,27 @@ settings/flag change. Tests: `desktop/tests/test_jawn_web_shell.py`,
   `measure_page`/preload report fps, idle CPU, PSS, idle wakeup and animation
   frames; the dev/Laptop/phone `jawnjs` and `none` rows are in
   `docs/compositor-backed-engine.md` §5.
+
+### A4.10.0 jawnjs REPL support landed 2026-12-25
+
+- **A4.10.0 jawnjs REPL support landed 2026-12-25 (claim 00000066):**
+  `Runtime::inspect` / `inspect_with_limits` prints values with quoted strings,
+  arrays, objects, Map/Set/Weak collections, Date/RegExp/Promise/functions,
+  accessors, cycles, and depth/item/character caps. `ConsoleLevel` and
+  `ConsoleLine` with `take_console_entries`/`take_console_lines`,
+  `clear_console_lines`, `set_console_limits`, `console_dropped`, and
+  `console.info`/`warn`/`error`/`debug` give a REPL a bounded, drainable
+  console. `interrupt_handle`/`interrupt`/`clear_interrupt`/`is_interrupted`
+  and a `tick` check stop the current eval with `script interrupted` while
+  globals persist. `JsError` gains `line`, `column`, `incomplete`,
+  `with_location`, `with_incomplete` and `is_incomplete`; the lexer adds
+  `TokenSpan`/`tokenize_with_spans` with column tracking, the parser adds
+  `new_with_spans`/`error_at_token` and marks end-of-input failures incomplete
+  (a nested EOF statement is now an incomplete-input error).
+  `examples/runtime_probe.rs` adds six rows (100/100). Tests:
+  `inspect_formats_values_collections_cycles_and_caps`,
+  `console_levels_drain_and_limits_hold`,
+  `interrupt_stops_the_current_eval_and_keeps_globals`,
+  `parse_errors_carry_location_and_incomplete_input` and
+  `t/2182-jawnjs-console-repl.t`.
 

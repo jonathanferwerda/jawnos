@@ -65,10 +65,18 @@ pub enum TemplatePart {
     Expr(String),
 }
 
+/// 1-based source position of one token (A4.10.0).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TokenSpan {
+    pub line: usize,
+    pub column: usize,
+}
+
 pub struct Lexer<'a> {
     src: &'a [u8],
     pos: usize,
     line: usize,
+    column: usize,
 }
 
 fn keyword(word: &str) -> Option<Kw> {
@@ -115,6 +123,7 @@ impl<'a> Lexer<'a> {
             src: src.as_bytes(),
             pos: 0,
             line: 1,
+            column: 1,
         }
     }
 
@@ -127,12 +136,28 @@ impl<'a> Lexer<'a> {
         self.pos += 1;
         if ch == b'\n' {
             self.line += 1;
+            self.column = 1;
+        } else {
+            self.column += 1;
         }
         Some(ch)
     }
 
-    fn err<T>(&self, message: &str) -> Result<T, JsError> {
-        Err(JsError::new(format!("lex error on line {}: {message}", self.line)))
+    fn err_msg(&self, message: impl Into<String>) -> JsError {
+        let message = message.into();
+        let mut error = JsError::new(format!(
+            "lex error on line {}, column {}: {message}",
+            self.line, self.column
+        ))
+        .with_location(self.line, self.column);
+        if self.pos >= self.src.len() {
+            error = error.with_incomplete();
+        }
+        error
+    }
+
+    fn err<T>(&self, message: impl Into<String>) -> Result<T, JsError> {
+        Err(self.err_msg(message))
     }
 
     fn skip_ws_and_comments(&mut self) -> Result<(), JsError> {
@@ -207,7 +232,7 @@ impl<'a> Lexer<'a> {
                                 return self.err("bad \\u escape");
                             };
                             let hex = (d as char).to_digit(16).ok_or_else(|| {
-                                JsError::new(format!("lex error on line {}: bad \\u hex", self.line))
+                                self.err_msg("bad \\u hex")
                             })?;
                             code = code * 16 + hex;
                         }
@@ -224,7 +249,7 @@ impl<'a> Lexer<'a> {
                                 return self.err("bad \\x escape");
                             };
                             let hex = (d as char).to_digit(16).ok_or_else(|| {
-                                JsError::new(format!("lex error on line {}: bad \\x hex", self.line))
+                                self.err_msg("bad \\x hex")
                             })?;
                             code = code * 16 + hex;
                         }
@@ -286,7 +311,7 @@ impl<'a> Lexer<'a> {
                         return self.err("bad \\u escape");
                     };
                     let hex = (d as char).to_digit(16).ok_or_else(|| {
-                        JsError::new(format!("lex error on line {}: bad \\u hex", self.line))
+                        self.err_msg("bad \\u hex")
                     })?;
                     code = code * 16 + hex;
                 }
@@ -303,7 +328,7 @@ impl<'a> Lexer<'a> {
                         return self.err("bad \\x escape");
                     };
                     let hex = (d as char).to_digit(16).ok_or_else(|| {
-                        JsError::new(format!("lex error on line {}: bad \\x hex", self.line))
+                        self.err_msg("bad \\x hex")
                     })?;
                     code = code * 16 + hex;
                 }
@@ -543,12 +568,8 @@ impl<'a> Lexer<'a> {
                 break;
             }
         }
-        let pattern = String::from_utf8(pattern).map_err(|_| {
-            JsError::new(format!(
-                "lex error on line {}: invalid utf-8 in regex literal",
-                self.line
-            ))
-        })?;
+        let pattern = String::from_utf8(pattern)
+            .map_err(|_| self.err_msg("invalid utf-8 in regex literal"))?;
         Ok(Tok::Regex { pattern, flags })
     }
 
@@ -573,10 +594,9 @@ impl<'a> Lexer<'a> {
                     while let Some(ch) = self.peek(0) {
                         if ch == b'_' {
                             if digits.is_empty() || last_was_sep {
-                                return Err(JsError::new(format!(
-                                    "lex error on line {}: invalid numeric separator in 0{prefix} literal",
-                                    self.line
-                                )));
+                                return self.err(format!(
+                                    "invalid numeric separator in 0{prefix} literal"
+                                ));
                             }
                             last_was_sep = true;
                             self.bump();
@@ -591,35 +611,27 @@ impl<'a> Lexer<'a> {
                         }
                     }
                     if digits.is_empty() || last_was_sep {
-                        return Err(JsError::new(format!(
-                            "lex error on line {}: malformed 0{prefix} literal",
-                            self.line
-                        )));
+                        return self.err(format!("malformed 0{prefix} literal"));
                     }
                     if let Some(ch) = self.peek(0) {
                         if ch.is_ascii_alphanumeric() || ch == b'_' {
-                            return Err(JsError::new(format!(
-                                "lex error on line {}: invalid digit `{}` in 0{prefix} literal",
-                                self.line,
+                            return self.err(format!(
+                                "invalid digit `{}` in 0{prefix} literal",
                                 ch as char
-                            )));
+                            ));
                         }
                     }
                     if self.peek(0) == Some(b'n') {
                         self.bump();
                         let value = u128::from_str_radix(&digits, radix).map_err(|_| {
-                            JsError::new(format!(
-                                "lex error on line {}: malformed 0{prefix} literal 0{prefix}{digits}n",
-                                self.line
+                            self.err_msg(format!(
+                                "malformed 0{prefix} literal 0{prefix}{digits}n"
                             ))
                         })?;
                         return Ok(Tok::BigInt(value.to_string()));
                     }
                     let value = u64::from_str_radix(&digits, radix).map_err(|_| {
-                        JsError::new(format!(
-                            "lex error on line {}: malformed 0{prefix} literal 0{prefix}{digits}",
-                            self.line
-                        ))
+                        self.err_msg(format!("malformed 0{prefix} literal 0{prefix}{digits}"))
                     })?;
                     return Ok(Tok::Num(value as f64));
                 }
@@ -641,10 +653,9 @@ impl<'a> Lexer<'a> {
                 }
                 b'_' => {
                     if !prev_digit || last_was_sep {
-                        return Err(JsError::new(format!(
-                            "lex error on line {}: invalid numeric separator in `{text}_`",
-                            self.line
-                        )));
+                        return self.err(format!(
+                            "invalid numeric separator in `{text}_`"
+                        ));
                     }
                     last_was_sep = true;
                     prev_digit = false;
@@ -669,31 +680,24 @@ impl<'a> Lexer<'a> {
             }
         }
         if last_was_sep {
-            return Err(JsError::new(format!(
-                "lex error on line {}: numeric literal ends with `_`",
-                self.line
-            )));
+            return self.err("numeric literal ends with `_`");
         }
         if self.peek(0) == Some(b'n') {
             if saw_dot || saw_exp {
-                return Err(JsError::new(format!(
-                    "lex error on line {}: BigInt literal cannot have a decimal point or exponent",
-                    self.line
-                )));
+                return self.err(
+                    "BigInt literal cannot have a decimal point or exponent",
+                );
             }
             self.bump();
             let digits: String = text.chars().filter(|c| *c != '_').collect();
             if digits.is_empty() || !digits.chars().all(|c| c.is_ascii_digit()) {
-                return Err(JsError::new(format!(
-                    "lex error on line {}: malformed BigInt literal",
-                    self.line
-                )));
+                return self.err("malformed BigInt literal");
             }
             return Ok(Tok::BigInt(digits));
         }
         text.parse::<f64>()
             .map(|n| Tok::Num(n))
-            .map_err(|_| JsError::new(format!("lex error on line {}: bad number {text}", self.line)))
+            .map_err(|_| self.err_msg(format!("bad number {text}")))
     }
 
     fn read_ident(&mut self, first: u8) -> String {
@@ -761,18 +765,24 @@ impl<'a> Lexer<'a> {
         (ch as char).to_string()
     }
 
-    pub fn tokenize(&mut self) -> Result<Vec<Tok>, JsError> {
+    pub fn tokenize_with_spans(&mut self) -> Result<Vec<(Tok, TokenSpan)>, JsError> {
         let mut tokens = Vec::new();
         loop {
             self.skip_ws_and_comments()?;
+            let span = TokenSpan {
+                line: self.line,
+                column: self.column,
+            };
             let Some(ch) = self.peek(0) else {
-                tokens.push(Tok::Eof);
+                tokens.push((Tok::Eof, span));
                 return Ok(tokens);
             };
             let tok = match ch {
                 b'"' | b'\'' => Tok::Str(self.read_string(ch)?),
                 b'`' => Tok::Template(self.read_template()?),
-                b'/' if Self::regex_allowed(tokens.last()) => self.read_regex()?,
+                b'/' if Self::regex_allowed(tokens.last().map(|(tok, _)| tok)) => {
+                    self.read_regex()?
+                }
                 b'0'..=b'9' => self.read_number(ch)?,
                 b'.' if self.peek(1).map(|c| c.is_ascii_digit()).unwrap_or(false) => {
                     self.read_number(ch)?
@@ -790,12 +800,22 @@ impl<'a> Lexer<'a> {
                 }
                 _ => Tok::Punct(self.read_punct()),
             };
-            tokens.push(tok);
+            tokens.push((tok, span));
         }
+    }
+
+    pub fn tokenize(&mut self) -> Result<Vec<Tok>, JsError> {
+        self.tokenize_with_spans()
+            .map(|tokens| tokens.into_iter().map(|(tok, _)| tok).collect())
     }
 }
 
 /// Tokenize source into a token vector.
 pub fn tokenize(source: &str) -> Result<Vec<Tok>, JsError> {
     Lexer::new(source).tokenize()
+}
+
+/// Tokenize source into tokens paired with their 1-based source spans.
+pub fn tokenize_with_spans(source: &str) -> Result<Vec<(Tok, TokenSpan)>, JsError> {
+    Lexer::new(source).tokenize_with_spans()
 }

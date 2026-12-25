@@ -5,7 +5,7 @@
 //! than a panic, and source/token/depth budgets bound hostile input.
 
 use crate::ast::*;
-use crate::lexer::{tokenize, Kw, TemplatePart as LexTemplatePart, Tok};
+use crate::lexer::{tokenize_with_spans, Kw, TemplatePart as LexTemplatePart, Tok, TokenSpan};
 use crate::JsError;
 
 /// Parse options bounding hostile input.
@@ -58,6 +58,7 @@ impl ParseOptions {
 
 pub struct Parser {
     tokens: Vec<Tok>,
+    spans: Vec<TokenSpan>,
     pos: usize,
     depth: usize,
     max_depth: usize,
@@ -106,8 +107,17 @@ fn kw_name(kw: Kw) -> &'static str {
 
 impl Parser {
     pub fn new(tokens: Vec<Tok>, max_depth: usize) -> Parser {
+        Parser::new_with_spans(tokens, Vec::new(), max_depth)
+    }
+
+    pub fn new_with_spans(
+        tokens: Vec<Tok>,
+        spans: Vec<TokenSpan>,
+        max_depth: usize,
+    ) -> Parser {
         Parser {
             tokens,
+            spans,
             pos: 0,
             depth: 0,
             max_depth,
@@ -132,12 +142,37 @@ impl Parser {
         tok
     }
 
+    fn span_at(&self, pos: usize) -> Option<TokenSpan> {
+        self.spans.get(pos).copied().or_else(|| {
+            if pos >= self.tokens.len() {
+                self.spans.last().copied()
+            } else {
+                None
+            }
+        })
+    }
+
+    fn error_at_token(&self, pos: usize, message: impl Into<String>) -> JsError {
+        let tok = self.tokens.get(pos).cloned().unwrap_or(Tok::Eof);
+        let span = self.span_at(pos);
+        let mut text = format!("parse error at token {:?}", tok);
+        if let Some(span) = span {
+            text.push_str(&format!(" (line {}, column {})", span.line, span.column));
+        }
+        text.push_str(": ");
+        text.push_str(&message.into());
+        let mut error = JsError::new(text);
+        if let Some(span) = span {
+            error = error.with_location(span.line, span.column);
+        }
+        if matches!(tok, Tok::Eof) {
+            error = error.with_incomplete();
+        }
+        error
+    }
+
     fn err<T>(&self, message: impl Into<String>) -> Result<T, JsError> {
-        Err(JsError::new(format!(
-            "parse error at token {:?}: {}",
-            self.peek(),
-            message.into()
-        )))
+        Err(self.error_at_token(self.pos, message))
     }
 
     fn enter(&mut self) -> Result<(), JsError> {
@@ -191,24 +226,24 @@ impl Parser {
     }
 
     fn expect_ident(&mut self) -> Result<String, JsError> {
+        let pos = self.pos;
         match self.bump() {
             Tok::Ident(name) => Ok(name),
             Tok::Kw(kw) => Ok(kw_name(kw).to_string()),
-            other => Err(JsError::new(format!("parse error: expected name, got {other:?}"))),
+            other => Err(self.error_at_token(pos, format!("expected name, got {other:?}"))),
         }
     }
 
     /// Property name after `.` or in an object literal: identifiers,
     /// reserved words, strings and numbers are all valid keys.
     fn property_name(&mut self) -> Result<String, JsError> {
+        let pos = self.pos;
         match self.bump() {
             Tok::Ident(name) => Ok(name),
             Tok::Kw(kw) => Ok(kw_name(kw).to_string()),
             Tok::Str(s) => Ok(s),
             Tok::Num(n) => Ok(number_to_key(n)),
-            other => Err(JsError::new(format!(
-                "parse error: expected property name, got {other:?}"
-            ))),
+            other => Err(self.error_at_token(pos, format!("expected property name, got {other:?}"))),
         }
     }
 
@@ -235,12 +270,11 @@ impl Parser {
     }
 
     fn binding_name(&mut self) -> Result<String, JsError> {
+        let pos = self.pos;
         match self.bump() {
             Tok::Ident(name) => Ok(name),
             Tok::Kw(kw) => Ok(kw_name(kw).to_string()),
-            other => Err(JsError::new(format!(
-                "parse error: expected binding name, got {other:?}"
-            ))),
+            other => Err(self.error_at_token(pos, format!("expected binding name, got {other:?}"))),
         }
     }
 
@@ -316,12 +350,16 @@ impl Parser {
         } else {
             return self.err("import needs `from`");
         }
-        let source = match self.bump() {
-            Tok::Str(source) => source,
-            other => {
-                return Err(JsError::new(format!(
-                    "parse error: expected module specifier string, got {other:?}"
-                )))
+        let source = {
+            let pos = self.pos;
+            match self.bump() {
+                Tok::Str(source) => source,
+                other => {
+                    return Err(self.error_at_token(
+                        pos,
+                        format!("expected module specifier string, got {other:?}"),
+                    ))
+                }
             }
         };
         self.skip_semicolon();
@@ -423,12 +461,16 @@ impl Parser {
             } else {
                 return self.err("export * needs `from`");
             }
-            let source = match self.bump() {
-                Tok::Str(source) => source,
-                other => {
-                    return Err(JsError::new(format!(
-                        "parse error: expected module specifier string, got {other:?}"
-                    )))
+            let source = {
+                let pos = self.pos;
+                match self.bump() {
+                    Tok::Str(source) => source,
+                    other => {
+                        return Err(self.error_at_token(
+                            pos,
+                            format!("expected module specifier string, got {other:?}"),
+                        ))
+                    }
                 }
             };
             self.skip_semicolon();
@@ -452,12 +494,14 @@ impl Parser {
             self.expect_punct("}")?;
             let source = if self.at_ident("from") {
                 self.bump();
+                let pos = self.pos;
                 match self.bump() {
                     Tok::Str(source) => Some(source),
                     other => {
-                        return Err(JsError::new(format!(
-                            "parse error: expected module specifier string, got {other:?}"
-                        )))
+                        return Err(self.error_at_token(
+                            pos,
+                            format!("expected module specifier string, got {other:?}"),
+                        ))
                     }
                 }
             } else {
@@ -488,7 +532,7 @@ impl Parser {
 
     fn parse_statement_inner(&mut self) -> Result<Stmt, JsError> {
         if matches!(self.peek(), Tok::Eof) {
-            return Ok(Stmt::Empty);
+            return self.err("unexpected end of input");
         }
         if self.at_punct(";") {
             self.bump();
@@ -1706,14 +1750,18 @@ impl Parser {
                         }
                         LexTemplatePart::Expr(source) => {
                             self.enter()?;
-                            let parsed = tokenize(&source).and_then(|tokens| {
-                                let mut sub = Parser::new(tokens, self.max_depth);
+                            let parsed = tokenize_with_spans(&source).and_then(|spanned| {
+                                let (tokens, spans): (Vec<Tok>, Vec<TokenSpan>) =
+                                    spanned.into_iter().unzip();
+                                let mut sub =
+                                    Parser::new_with_spans(tokens, spans, self.max_depth);
                                 sub.async_depth = self.async_depth;
                                 sub.generator_depth = self.generator_depth;
                                 let expr = sub.parse_expression()?;
                                 if !matches!(sub.peek(), Tok::Eof) {
-                                    return Err(JsError::new(
-                                        "parse error: unexpected token in template interpolation",
+                                    return Err(sub.error_at_token(
+                                        sub.pos,
+                                        "unexpected token in template interpolation",
                                     ));
                                 }
                                 Ok(expr)
@@ -2057,14 +2105,15 @@ pub fn parse_with_options(source: &str, options: &ParseOptions) -> Result<Progra
             options.max_source_bytes
         )));
     }
-    let tokens = tokenize(source)?;
-    if tokens.len() > options.max_tokens {
+    let spanned = tokenize_with_spans(source)?;
+    if spanned.len() > options.max_tokens {
         return Err(JsError::new(format!(
             "parse error: {} tokens, limit {} tokens (raise the script budget or split the bundle)",
-            tokens.len(),
+            spanned.len(),
             options.max_tokens
         )));
     }
-    let mut parser = Parser::new(tokens, options.max_depth);
+    let (tokens, spans): (Vec<Tok>, Vec<TokenSpan>) = spanned.into_iter().unzip();
+    let mut parser = Parser::new_with_spans(tokens, spans, options.max_depth);
     parser.parse_program()
 }
