@@ -1,4 +1,4 @@
-# tests-for: templates/ide.html.ep templates/apps/ide_agent.html.ep public/js/manager/ide_agent.js public/js/manager/coding.js public/js/manager/coding/02_panels.js lib/JawnOS/Manager/Part24.pm lib/JawnOS/Controller/manager_misc9.pm lib/JawnOS/Routes/manager_misc9.pm lib/JawnOS/Manager/Core1_tables_hooks.pm perl/help/topics_apps.pl
+# tests-for: templates/ide.html.ep templates/apps/ide_agent.html.ep public/js/manager/ide_agent.js public/js/manager/ide_land.js public/js/manager/coding.js public/js/manager/coding/02_panels.js lib/JawnOS/Manager/Part24.pm lib/JawnOS/Controller/manager_misc9.pm lib/JawnOS/Routes/manager_misc9.pm lib/JawnOS/Manager/Core1_tables_hooks.pm perl/help/topics_apps.pl
 # covers:    the IDE's agent mode - the ide.mode setting, the mode route, the
 #           Files/Agent switch, the conversation rail and the inline coding chat
 #           that reuses the existing codingChat* run renderers.
@@ -31,6 +31,7 @@ my $opener = sub_body($part24, 'ide_opener');
 like($opener, qr/\$settings->\{'mode'\}/, 'ide_opener reads the mode setting');
 like($opener, qr/eq 'agent'/, 'agent is an accepted non-default mode');
 like($opener, qr/eq 'claims'/, 'claims is an accepted non-default mode');
+like($opener, qr/eq 'land'/, 'land is an accepted non-default mode');
 like($opener, qr/intelligence_claim_board/, 'claims mode reads the shared claim board');
 like($opener, qr/mode\s*=>\s*\$mode/, 'the template is handed the mode');
 
@@ -39,8 +40,8 @@ my $controller = source('lib/JawnOS/Controller/manager_misc9.pm');
 my $action = sub_body($controller, 'action_30891');
 like($action, qr/setting_setter/, 'the action saves the mode');
 like($action, qr/app => 'ide', setting => 'mode'/, 'it saves ide.mode');
-like($action, qr/\$mode eq 'files' \|\| \$mode eq 'agent' \|\| \$mode eq 'claims'/, 'files, agent and claims are accepted');
-like($action, qr/mode must be files, agent or claims/, 'the closed-set error names all three modes');
+like($action, qr/\$mode eq 'files' \|\| \$mode eq 'agent' \|\| \$mode eq 'claims' \|\| \$mode eq 'land'/, 'files, agent, claims and land are accepted');
+like($action, qr/mode must be files, agent, claims or land/, 'the closed-set error names all four modes');
 like($action, qr/ok => 1, mode => \$mode/, 'it answers with the saved mode');
 
 require JawnOS::Routes::manager_misc9;
@@ -76,6 +77,9 @@ my ($ide_row) = ($apps_block // '') =~ /ide\s*=>\s*\[qw\(([^)]*)\)\]/;
 like($ide_row // '', qr{/js/manager/ide_agent\.js}, 'the IDE chunk loads ide_agent.js');
 ok(index($ide_row // '', '/js/manager/ide_agent.js') > index($ide_row // '', '/js/manager/ide_code.js'),
 	'ide_agent.js comes after the editor parts');
+like($ide_row // '', qr{/js/manager/ide_land\.js}, 'the IDE chunk loads ide_land.js');
+ok(index($ide_row // '', '/js/manager/ide_land.js') > index($ide_row // '', '/js/manager/ide_agent.js'),
+	'ide_land.js comes after ide_agent.js');
 my $coding_core = source('lib/JawnOS/Manager/Core1_tables_hooks.pm');
 like($coding_core, qr{/js/manager/coding\.js}, 'coding.js stays in the core bundle, so its renderers are already there');
 
@@ -84,6 +88,9 @@ my $ide = source('templates/ide.html.ep');
 like($ide, qr/data-mode="files"/, 'the switch has a Files button');
 like($ide, qr/data-mode="agent"/, 'the switch has an Agent button');
 like($ide, qr/data-mode="claims"/, 'the switch has a Claims button');
+like($ide, qr/data-mode="land"/, 'the switch has a Land button');
+like($ide, qr/id="ide_land"/, 'land mode renders a landing queue pane');
+like($ide, qr/ideLandBoot/, 'the template boots the landing queue in land mode');
 like($ide, qr/id="ide_claims"/, 'claims mode renders a claims pane');
 like($ide, qr{include 'apps/intelligence/claim_board'}, 'the claims pane reuses the shared board partial');
 like($ide, qr/data-signature=/, 'the pane carries the board signature for a no-flash first poll');
@@ -142,6 +149,8 @@ like($js, qr{/manager/coding/cancel}, 'stop goes through the cancel route');
 like($js, qr{/manager/coding/forget}, 'forget goes through the forget route');
 like($js, qr{/manager/ide/mode}, 'the mode switch posts its own route');
 like($js, qr/mode !== 'claims'/, 'the mode switch accepts claims as a mode');
+like($js, qr/mode !== 'land'/, 'the mode switch accepts land as a mode');
+like($js, qr/mode === 'land'/, 'the post-redraw boot wait handles land mode');
 like($js, qr/function ideClaimsBoot/, 'claims mode boots a board poller');
 like($js, qr/function ideClaimsPushed/, 'a relayed board nudge refreshes an open claims pane');
 like($js, qr{/manager/intelligence/claims}, 'the claims poller reads the shared board route');

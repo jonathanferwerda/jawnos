@@ -15,7 +15,6 @@
      13_weather.js         - Plat's Weather pill: radar archive and model forecast
      14_guide_audit.js     - the Guide audit: run now and its cadence
      15_agent_tools.js     - the Guide's tool proposals: build, approve, merge, disable
-     16_landing_queue.js   - the landing queue: live, last finished and the history drawer
      17_accessibility.js   - the Accessibility pill: per-machine settings, tracked apps and probe
      18_accessibility_sensors.js - phone sensor readouts, Wi-Fi, location, device state and hardware list
      19_accessibility_computer.js - Linux/peer sensor review over ssh

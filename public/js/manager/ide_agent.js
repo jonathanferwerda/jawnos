@@ -1492,15 +1492,17 @@ function ideAgentBootWhenReady(mode) {
 		tries += 1;
 		if (mode === 'agent' && $('#ide_agent').length) { clearInterval(timer); ideAgentBoot(); return; }
 		if (mode === 'claims' && $('#ide_claims').length) { clearInterval(timer); if (typeof ideClaimsBoot === 'function') { ideClaimsBoot(); } return; }
-		if (mode === 'files' && !$('#ide_agent').length && !$('#ide_claims').length) { clearInterval(timer); return; }
+		if (mode === 'land' && $('#ide_land').length) { clearInterval(timer); if (typeof ideLandBoot === 'function') { ideLandBoot(); } return; }
+		if (mode === 'files' && !$('#ide_agent').length && !$('#ide_claims').length && !$('#ide_land').length) { clearInterval(timer); return; }
 		if (tries > 60) { clearInterval(timer); }
 	}, 100);
 }
 
 function ideAgentModeSet(mode) {
-	if (mode !== 'agent' && mode !== 'files' && mode !== 'claims') { return; }
+	if (mode !== 'agent' && mode !== 'files' && mode !== 'claims' && mode !== 'land') { return; }
 	if (mode === ideAgentMode()) { return; }
 	ideAgentDefaultsClose();
+	if (mode !== 'land' && typeof landQueueStop === 'function') { landQueueStop(); }
 	$.ajax({
 		url: '/manager/ide/mode',
 		type: 'POST',

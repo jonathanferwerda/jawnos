@@ -1,10 +1,13 @@
-// ---- landing queue (Configure -> Plat -> QA) -------------------------------
+// ---- landing queue (IDE Land mode) ------------------------------------------
 // The developer's landing queue, read on the machine chosen for the nightly QA
 // run. Live and the last few finished tickets stay on the card; History is a
 // drawer of 50 at a time with a From/To range and a 1,000-ticket splice. A
 // ticket's branch, reason and times are data, so every value is written with
 // .text(), never as markup. The server caps each history response at 1,000
 // tickets and the 30-second refresh asks for the summary only.
+//
+// The pane lives in the IDE window (mode 'land'), so every query is scoped to
+// that window; a page can have two IDE windows open, each with its own pane.
 function landQueueT(text) {
 	return (typeof jawnosT === 'function') ? jawnosT(text) : text;
 }
@@ -17,6 +20,23 @@ var landQueueHistory = { offset: 0, limit: 50, start: '', end: '', total: 0, spl
 function landQueueNumber(value, fallback) {
 	var n = Number(value);
 	return isFinite(n) ? n : (fallback || 0);
+}
+
+function landQueueWin(win) {
+	if (typeof ideWind === 'function') {
+		var w = ideWind(win);
+		if (w.length) { return w; }
+		if (typeof ideFrontWindow === 'function') {
+			w = ideFrontWindow();
+			if (w.length) { return w; }
+		}
+	}
+	return $('.wind[app="ide"]').last();
+}
+
+function landQueueFind(win, selector) {
+	var w = landQueueWin(win);
+	return w.length ? w.find(selector) : $();
 }
 
 function landQueueCounts(data) {
@@ -86,17 +106,15 @@ function landQueueStateWord(state) {
 	return landQueueT(words[state] || state || '');
 }
 
-function landQueueSay(text) {
-	$('#landing_queue_status').text(text || '');
+function landQueueSay(text, win) {
+	landQueueFind(win, '#landing_queue_status').text(text || '');
 }
 
 function landQueueRow(ticket, withTimes) {
-	var row = $('<div>').addClass('landing_queue_row')
-		.css({ borderBottom: '1px solid rgba(128,128,128,.25)', padding: '4px 0', 'overflow-wrap': 'anywhere' });
-	var head = $('<div>').addClass('cfg-row')
-		.css({ 'align-items': 'baseline', gap: '6px', 'flex-wrap': 'wrap' });
+	var row = $('<div>').addClass('landing_queue_row');
+	var head = $('<div>').addClass('landing_queue_row_head');
 	if (ticket.position) {
-		$('<span>').addClass('cfg-note').text('#' + ticket.position).appendTo(head);
+		$('<span>').addClass('landing_queue_note').text('#' + ticket.position).appendTo(head);
 	}
 	// A running ticket whose coordinator pid is gone on the queue's machine
 	// is not work in flight: the next drain requeues it. Say so stale, rather
@@ -133,13 +151,13 @@ function landQueueRow(ticket, withTimes) {
 	if (withTimes) { meta.push(landQueueTime(ticket.start_time) + ' - ' + landQueueTime(ticket.end_time)); }
 	if (ticket.reason) { meta.push(ticket.reason); }
 	if (meta.length) {
-		$('<div>').addClass('cfg-note').css({ margin: '1px 0 0' }).text(meta.join(' · ')).appendTo(row);
+		$('<div>').addClass('landing_queue_note').css({ margin: '1px 0 0' }).text(meta.join(' · ')).appendTo(row);
 	}
 	return row;
 }
 
-function landQueuePaintList(selector, tickets, emptyText, withTimes) {
-	var box = $(selector);
+function landQueuePaintList(win, selector, tickets, emptyText, withTimes) {
+	var box = landQueueFind(win, selector);
 	if (!box.length) { return; }
 	box.empty();
 	if (!Array.isArray(tickets) || !tickets.length) {
@@ -149,9 +167,9 @@ function landQueuePaintList(selector, tickets, emptyText, withTimes) {
 	tickets.forEach(function(ticket) { box.append(landQueueRow(ticket, withTimes)); });
 }
 
-function landQueuePaintSummary(data) {
+function landQueuePaintSummary(data, win) {
 	if (!data || data.ok === 0) {
-		landQueueSay((data && data.error) || landQueueT('The landing queue could not be read.'));
+		landQueueSay((data && data.error) || landQueueT('The landing queue could not be read.'), win);
 		return;
 	}
 	var auth = data.authority || {};
@@ -165,23 +183,23 @@ function landQueuePaintSummary(data) {
 	else if (auth.label || auth.hostname) {
 		source = landQueueT('Queue on') + ' ' + (auth.label || auth.hostname);
 	}
-	$('#landing_queue_source').text(source);
+	landQueueFind(win, '#landing_queue_source').text(source);
 
 	var line = landQueueCounts(data);
 	if (data.generated_at) {
 		line += (line ? ' · ' : '') + landQueueT('updated') + ' ' + landQueueAge(data.generated_at) + ' ' + landQueueT('ago');
 	}
-	$('#landing_queue_counts').text(line);
-	$('#landing_queue_history_status').text(
+	landQueueFind(win, '#landing_queue_counts').text(line);
+	landQueueFind(win, '#landing_queue_history_status').text(
 		data.history_total ? landQueueNumber(data.history_total, 0).toLocaleString() + ' ' + landQueueT('tickets') : ''
 	);
 
-	landQueuePaintList('#landing_queue_live', data.live, landQueueT('Nothing is queued or running.'), false);
-	landQueuePaintList('#landing_queue_recent', data.recent, landQueueT('Nothing has finished yet.'), true);
+	landQueuePaintList(win, '#landing_queue_live', data.live, landQueueT('Nothing is queued or running.'), false);
+	landQueuePaintList(win, '#landing_queue_recent', data.recent, landQueueT('Nothing has finished yet.'), true);
 }
 
-function landQueuePaintHistory(data) {
-	var box = $('#landing_queue_history_rows');
+function landQueuePaintHistory(data, win) {
+	var box = landQueueFind(win, '#landing_queue_history_rows');
 	if (!box.length) { return; }
 	if (!data || data.ok === 0) {
 		box.text((data && data.error) || landQueueT('The history could not be read.'));
@@ -207,55 +225,68 @@ function landQueuePaintHistory(data) {
 	var last = Math.min(offset + rows.length, total);
 	var spliceStart = Math.floor(offset / splice) * splice + 1;
 	var spliceEnd = Math.min(spliceStart + splice - 1, total);
-	$('#landing_queue_history_page').text(
+	landQueueFind(win, '#landing_queue_history_page').text(
 		first + '–' + last + ' ' + landQueueT('of') + ' ' + total
 		+ ' (' + landQueueT('splice') + ' ' + spliceStart + '–' + spliceEnd + ')'
 	);
-	$('#landing_queue_history_prev').prop('disabled', offset <= 0);
-	$('#landing_queue_history_next').prop('disabled', offset + rows.length >= total);
-	$('#landing_queue_history_splice').prop('disabled', offset + rows.length >= total);
+	landQueueFind(win, '#landing_queue_history_prev').prop('disabled', offset <= 0);
+	landQueueFind(win, '#landing_queue_history_next').prop('disabled', offset + rows.length >= total);
+	landQueueFind(win, '#landing_queue_history_splice').prop('disabled', offset + rows.length >= total);
 }
 
-function landQueueFetchSummary() {
+function landQueueFetchSummary(win) {
 	if (landQueueSummaryBusy) { return; }
+	var w = landQueueWin(win);
+	if (!w.length || !w.find('#ide_land').length) { return; }
 	landQueueSummaryBusy = true;
 	$.getJSON('/manager/agent_tools/landing_queue', { summary: 1 })
-		.done(landQueuePaintSummary)
-		.fail(function() { landQueueSay(landQueueT('No answer from the house.')); })
+		.done(function(data) { landQueuePaintSummary(data, w); })
+		.fail(function() { landQueueSay(landQueueT('No answer from the house.'), w); })
 		.always(function() { landQueueSummaryBusy = false; });
 }
 
-function landQueueFetchHistory() {
+function landQueueFetchHistory(win) {
 	if (landQueueHistoryBusy) { return; }
+	var w = landQueueWin(win);
+	if (!w.length || !w.find('#ide_land').length) { return; }
 	landQueueHistoryBusy = true;
 	var params = { history: 1, offset: landQueueHistory.offset, limit: landQueueHistory.limit };
 	if (landQueueHistory.start) { params.start = landQueueHistory.start; }
 	if (landQueueHistory.end) { params.end = landQueueHistory.end; }
 	$.getJSON('/manager/agent_tools/landing_queue', params)
-		.done(landQueuePaintHistory)
-		.fail(function() { $('#landing_queue_history_rows').text(landQueueT('No answer from the house.')); })
+		.done(function(data) { landQueuePaintHistory(data, w); })
+		.fail(function() { landQueueFind(w, '#landing_queue_history_rows').text(landQueueT('No answer from the house.')); })
 		.always(function() { landQueueHistoryBusy = false; });
 }
 
-function landQueueRefresh() {
-	landQueueFetchSummary();
+function landQueueRefresh(win) {
+	landQueueFetchSummary(win);
 }
 
 function landQueueNudge() {
-	if (!landQueueVisible()) { return; }
-	landQueueFetchSummary();
-	if ($('#landing_queue_history').is(':visible')) { landQueueFetchHistory(); }
+	$('.wind[app="ide"]').each(function() {
+		var w = $(this);
+		if (!w.find('#ide_land').length) { return; }
+		landQueueFetchSummary(w);
+		if (w.find('#landing_queue_history').is(':visible')) { landQueueFetchHistory(w); }
+	});
 }
 
-function landQueueVisible() {
-	return $('#landing_queue_card').length > 0 && $('#plat_qa').is(':visible');
+function landQueueVisible(win) {
+	if (document.hidden) { return false; }
+	if (win && win.length) { return win.find('#ide_land').length > 0; }
+	return $('.wind[app="ide"] #ide_land').length > 0;
 }
 
-function landQueueStart() {
+function landQueueStart(win) {
 	if (landQueueTimer) { return; }
-	if (!landQueueVisible() || document.hidden) { return; }
-	landQueueTimer = setInterval(landQueueFetchSummary, 30000);
-	landQueueFetchSummary();
+	if (!landQueueVisible(win)) { return; }
+	landQueueTimer = setInterval(function () {
+		var w = landQueueWin(win);
+		if (!landQueueVisible(w)) { landQueueStop(); return; }
+		landQueueFetchSummary(w);
+	}, 30000);
+	landQueueFetchSummary(win);
 }
 
 function landQueueStop() {
@@ -265,9 +296,16 @@ function landQueueStop() {
 	}
 }
 
-function landQueueMaybeStart() {
-	if (landQueueVisible() && !document.hidden) { landQueueStart(); }
+function landQueueMaybeStart(win) {
+	if (landQueueVisible(win)) { landQueueStart(win); }
 	else { landQueueStop(); }
+}
+
+// Boot for the IDE's Land pane: the template calls this once the pane is there.
+function ideLandBoot(win) {
+	var w = landQueueWin(win);
+	if (!w.length || !w.find('#ide_land').length) { return; }
+	landQueueMaybeStart(w);
 }
 
 function landQueueLocalEpoch(value) {
@@ -278,64 +316,67 @@ function landQueueLocalEpoch(value) {
 }
 
 $(document).on('click', '#landing_queue_refresh', function() {
-	landQueueSay('');
-	landQueueFetchSummary();
+	var w = landQueueWin(this);
+	landQueueSay('', w);
+	landQueueFetchSummary(w);
 });
 
 $(document).on('click', '#landing_queue_history_toggle', function() {
-	var box = $('#landing_queue_history');
+	var w = landQueueWin(this);
+	var box = w.find('#landing_queue_history');
 	if (box.is(':visible')) {
 		box.hide();
 		return;
 	}
 	box.show();
 	landQueueHistory.offset = 0;
-	landQueueFetchHistory();
+	landQueueFetchHistory(w);
 });
 
 $(document).on('click', '#landing_queue_history_apply', function() {
-	landQueueHistory.start = landQueueLocalEpoch($('#landing_queue_start').val());
-	landQueueHistory.end = landQueueLocalEpoch($('#landing_queue_end').val());
+	var w = landQueueWin(this);
+	landQueueHistory.start = landQueueLocalEpoch(w.find('#landing_queue_start').val());
+	landQueueHistory.end = landQueueLocalEpoch(w.find('#landing_queue_end').val());
 	landQueueHistory.offset = 0;
-	landQueueFetchHistory();
+	landQueueFetchHistory(w);
 });
 
 $(document).on('click', '#landing_queue_history_clear', function() {
-	$('#landing_queue_start').val('');
-	$('#landing_queue_end').val('');
+	var w = landQueueWin(this);
+	w.find('#landing_queue_start').val('');
+	w.find('#landing_queue_end').val('');
 	landQueueHistory.start = '';
 	landQueueHistory.end = '';
 	landQueueHistory.offset = 0;
-	landQueueFetchHistory();
+	landQueueFetchHistory(w);
 });
 
 $(document).on('click', '#landing_queue_history_prev', function() {
+	var w = landQueueWin(this);
 	landQueueHistory.offset = Math.max(0, landQueueHistory.offset - landQueueHistory.limit);
-	landQueueFetchHistory();
+	landQueueFetchHistory(w);
 });
 
 $(document).on('click', '#landing_queue_history_next', function() {
+	var w = landQueueWin(this);
 	if (landQueueHistory.offset + landQueueHistory.limit < landQueueHistory.total) {
 		landQueueHistory.offset += landQueueHistory.limit;
-		landQueueFetchHistory();
+		landQueueFetchHistory(w);
 	}
 });
 
 $(document).on('click', '#landing_queue_history_splice', function() {
+	var w = landQueueWin(this);
 	var splice = landQueueHistory.splice || 1000;
 	var next = (Math.floor(landQueueHistory.offset / splice) + 1) * splice;
 	if (next < landQueueHistory.total) {
 		landQueueHistory.offset = next;
-		landQueueFetchHistory();
+		landQueueFetchHistory(w);
 	}
 });
 
-$(document).on('click', '#plat_setting_list .cfg_tab_toggle', function() {
-	if ($(this).attr('tab') === 'plat_qa') { landQueueMaybeStart(); }
-	else { landQueueStop(); }
-});
-
 $(document).on('visibilitychange', function() {
+	if (document.hidden) { landQueueStop(); return; }
 	landQueueMaybeStart();
 });
 

@@ -106,7 +106,9 @@ sub _guide_ide_root {
 sub _guide_ide_mode {
 	my ($settings) = @_;
 	$settings = {} unless ref $settings eq 'HASH';
-	return (_guide_ide_clean($settings->{'mode'}) eq 'agent') ? 'agent' : 'files';
+	my $mode = _guide_ide_clean($settings->{'mode'});
+	return $mode if $mode eq 'agent' || $mode eq 'claims' || $mode eq 'land';
+	return 'files';
 }
 
 sub _guide_ide_view {
@@ -360,10 +362,17 @@ sub guide_ide_answer {
 	}
 
 	# status: the remembered window, not the editor's words.
-	my $mode_word = _guide_ide_mode($settings) eq 'agent' ? 'Agent mode (the coding conversation rail)' : 'Files mode';
+	my %mode_word = (
+		agent  => 'Agent mode (the coding conversation rail)',
+		claims => 'Claims mode (the claim board)',
+		land   => 'Land mode (the landing queue)',
+		files  => 'Files mode',
+	);
+	my $ide_mode = _guide_ide_mode($settings);
+	my $mode_word = $mode_word{$ide_mode} || 'Files mode';
 	my @parts = ($mode_word, 'working in ' . _guide_ide_root($settings));
 	push @parts, 'showing the ' . (_guide_ide_view($settings) eq 'editor' ? 'editor' : 'file list')
-		if _guide_ide_mode($settings) eq 'files';
+		if $ide_mode eq 'files';
 	if (@{$open}) {
 		my $line = scalar(@{$open}) . ' file' . (@{$open} == 1 ? '' : 's') . ' open';
 		$line .= ' (' . $active->{'name'} . ' active)' if $active;

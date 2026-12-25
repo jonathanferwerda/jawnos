@@ -45,8 +45,13 @@ working with no proxy in the path.
 
 The visible product, using today's run API.
 
-- `[x]` `ide.mode` setting (`files` | `agent` | `claims`) and a mode switch in the IDE
-  navbar.
+- `[x]` `ide.mode` setting (`files` | `agent` | `claims` | `land`) and a mode switch in the IDE
+  navbar (Files | Agent | Claims | Land).
+- `[x]` Land mode shows the developer landing queue in the IDE (`#ide_land`, `public/js/manager/ide_land.js`),
+  moved out of Configure -> Plat -> QA; the card (Live, Last finished, History with From/To and a
+  1,000-ticket splice) is the same summary route, scoped to the IDE window. Land is accepted by
+  `POST /manager/ide/mode`, and `templates/configure/landing_queue.html.ep` plus
+  `public/js/manager/configure/16_landing_queue.js` are gone.
 - `[x]` Claims mode (the shared claim board) is the IDE's third mode beside Files and Agent;
   the board was removed from the Intelligence app and the relay push nudges an open IDE Claims
   pane (`ideClaimsPushed`). Its job board is a whiteboard with To do, Ongoing (planning,
@@ -73,7 +78,7 @@ The visible product, using today's run API.
 - Touch: `templates/ide.html.ep`, new `templates/apps/ide_agent.html.ep`, new
   `public/js/manager/ide_agent.js`, `lib/JawnOS/Manager/Part24.pm`,
   `lib/JawnOS/Controller/manager_misc9.pm`, `lib/JawnOS/Routes/manager_misc9.pm`,
-  `lib/JawnOS/Manager/Core1_tables_hooks.pm`, new `t/` test.
+  `lib/JawnOS/Manager/Core1_tables_hooks.pm` (now also `/js/manager/ide_land.js`), new `t/` test.
 
 ### Phase 2 — live subagents `[x]`
 

@@ -1,4 +1,4 @@
-# tests-for: lib/JawnOS/Domain/Land.pm lib/JawnOS/Controller/manager_agent_tools.pm lib/JawnOS/Routes/manager_agent_tools.pm lib/JawnOS/Domain/Loader.pm templates/configure/landing_queue.html.ep public/js/manager/configure/16_landing_queue.js
+# tests-for: lib/JawnOS/Domain/Land.pm lib/JawnOS/Controller/manager_agent_tools.pm lib/JawnOS/Routes/manager_agent_tools.pm lib/JawnOS/Domain/Loader.pm templates/ide.html.ep public/js/manager/ide_land.js
 # covers:    The landing queue card reads the ticket directory on the QA nightly machine: counts, live tickets, the last few finished ones, and a history drawer of 50 at a time capped at 1,000. A ticket's binary suite excerpt must never reach the snapshot, and an unchanged queue must not be read twice.
 
 use strict;
@@ -169,9 +169,13 @@ like($routes, qr/\[86208,\s*'get',\s*'\/manager\/agent_tools\/landing_queue',\s*
 my $controller = read_file("$FindBin::Bin/../lib/JawnOS/Controller/manager_agent_tools.pm");
 like($controller, qr/land_queue_summary_cached/,
 	'the summary route reads the sidecar before the full cache');
-my $template = read_file("$FindBin::Bin/../templates/configure/landing_queue.html.ep");
-like($template, qr/id="landing_queue_live"/, 'the card has a live list');
-like($template, qr/id="landing_queue_history"/, 'the card has a history drawer');
+my $template = read_file("$FindBin::Bin/../templates/ide.html.ep");
+like($template, qr/id="landing_queue_live"/, 'the Land pane has a live list');
+like($template, qr/id="landing_queue_history"/, 'the Land pane has a history drawer');
+like($template, qr/id="ide_land"/, 'the landing queue lives in the IDE Land pane');
+like($template, qr/data-mode="land"/, 'the IDE mode switch has a Land button');
+my $qa = read_file("$FindBin::Bin/../templates/configure/qa_panel.html.ep");
+unlike($qa, qr/include 'configure\/landing_queue'/, 'Plat QA no longer includes the landing queue card');
 
 # --- live progress: phase, attempts, and a coordinator pid that is gone ----
 # A ticket left "running" by a dead coordinator must not read like work in
@@ -213,7 +217,7 @@ $manual->{'authority'} = { local => 0 };
 is(&subs::land_queue_summary($manual)->{'live'}[0]{'pid_alive'}, 0,
 	'a remote authority snapshot keeps its own machine\'s answer');
 
-my $js = read_file("$FindBin::Bin/../public/js/manager/configure/16_landing_queue.js");
+my $js = read_file("$FindBin::Bin/../public/js/manager/ide_land.js");
 like($js, qr/Stale running/, 'the card words a dead-pid running ticket as stale');
 like($js, qr/landQueueElapsed/, 'the card shows how long a running ticket has been going');
 like($js, qr/coordinator pid/, 'and names the coordinator pid that is gone');

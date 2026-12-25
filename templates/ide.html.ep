@@ -1,5 +1,5 @@
 <% no warnings 'uninitialized'; %>
-<% my $ide_mode = (($mode // '') eq 'agent' || ($mode // '') eq 'claims') ? ($mode // '') : 'files'; %>
+<% my $ide_mode = (($mode // '') eq 'agent' || ($mode // '') eq 'claims' || ($mode // '') eq 'land') ? ($mode // '') : 'files'; %>
 
 <%# The IDE's chrome (toolbar, tree and code pane). The code view's own colours
     live in manager.css beside the token palette; the chrome below wears the
@@ -298,6 +298,31 @@
 	#ide_claim_detail .claim_proposal_actions { display:flex; flex-wrap:wrap; gap:6px; }
 	#ide_claim_detail .claim_proposal_accept { border-color:var(--ide-accent); }
 	#ide_claim_detail .claim_proposal_status { min-height:1em; }
+	/* Land mode: the developer landing queue fills the pane. The card styles live
+	   here because the Configure card styles it used to borrow exist only while
+	   that window is open. */
+	#ide_land {
+		flex: 1 1 auto; min-height: 0; overflow: auto; box-sizing: border-box;
+		padding: 14px 18px; background: var(--panel);
+	}
+	#ide_land .landing_queue_inner { max-width: 980px; margin: 0 auto; }
+	#ide_land .landing_queue_card { border: 1px solid var(--line); border-radius: 10px; background: var(--panel-2, var(--panel)); padding: 10px 12px; }
+	#ide_land .landing_queue_head { display: flex; gap: 10px; align-items: baseline; justify-content: space-between; flex-wrap: wrap; }
+	#ide_land .landing_queue_head h3 { margin: 0; font-size: 16px; }
+	#ide_land .landing_queue_actions { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+	#ide_land .landing_queue_note { opacity: .75; font-size: 12.5px; line-height: 1.4; margin: 0 0 8px; }
+	#ide_land button { font: inherit; padding: 5px 11px; border-radius: 8px; border: 1px solid var(--line); background: var(--panel); color: var(--ink); cursor: var(--jawnos-cursor-pointer, pointer); white-space: nowrap; }
+	#ide_land button:hover { border-color: var(--ide-accent); }
+	#ide_land button:disabled { opacity: .45; cursor: var(--jawnos-cursor-default, default); }
+	#ide_land .landing_queue_lists { display: flex; gap: 18px; flex-wrap: wrap; align-items: flex-start; }
+	#ide_land .landing_queue_col { flex: 1 1 320px; min-width: 260px; }
+	#ide_land .landing_queue_col h4 { margin: 0 0 4px; font-size: 13px; }
+	#ide_land .landing_queue_row { border-bottom: 1px solid rgba(128,128,128,.25); padding: 4px 0; overflow-wrap: anywhere; }
+	#ide_land .landing_queue_row_head { display: flex; gap: 6px; align-items: baseline; flex-wrap: wrap; }
+	#ide_land .landing_queue_rows { margin-top: 8px; }
+	#ide_land .landing_queue_history_controls { display: flex; gap: 8px; align-items: flex-end; flex-wrap: wrap; }
+	#ide_land .landing_queue_history_controls label { font-size: 12px; opacity: .85; }
+	#ide_land input[type="datetime-local"] { font: inherit; padding: 4px 6px; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); color: var(--ink); }
 </style>
 
 <div id="ide" class="theme_surface ide_root" data-ide-mode="<%= $ide_mode %>" data-ide-sidebar="open" data-ide-folder="<%= $settings->{'folder_selector'} %>" style="background-color:<%= $background_colour || 'var(--panel)' %>;">
@@ -326,6 +351,7 @@
 			<button type="button" class="ide_mode_button<%= $ide_mode eq 'files' ? ' active' : '' %>" data-mode="files" hint="Files">Files</button>
 			<button type="button" class="ide_mode_button<%= $ide_mode eq 'agent' ? ' active' : '' %>" data-mode="agent" hint="Agent">Agent</button>
 				<button type="button" class="ide_mode_button<%= $ide_mode eq 'claims' ? ' active' : '' %>" data-mode="claims" hint="Claims">Claims</button>
+			<button type="button" class="ide_mode_button<%= $ide_mode eq 'land' ? ' active' : '' %>" data-mode="land" hint="Land">Land</button>
 		</span>
 	</div>
 	<% if ($ide_mode eq 'files') { %>
@@ -391,6 +417,54 @@
 				<%= include 'apps/intelligence/claim_board', board => $claim_board %>
 			</div>
 			<div id="ide_claim_detail" class="ide_claim_detail" hidden></div>
+		<% } elsif ($ide_mode eq 'land') { %>
+		<div id="ide_land" class="ide_land_pane">
+			<div class="landing_queue_inner">
+				<div class="landing_queue_card" id="landing_queue_card">
+					<div class="landing_queue_head">
+						<h3><%= &subs::ui('Landing queue') %></h3>
+						<div class="landing_queue_actions">
+							<span id="landing_queue_source" class="landing_queue_note" style="margin:0 8px 0 0;"></span>
+							<button type="button" id="landing_queue_refresh" class="button"><%= &subs::ui('Refresh') %></button>
+						</div>
+					</div>
+					<div style="margin:6px 0 8px;">
+						<%== &subs::help_note(&subs::ui('The landing queue on the machine chosen for the nightly QA run, refreshed every thirty seconds; every screen in the house is told when it changes. The queue belongs to that machine\'s checkout, so a worker\'s own checkout has no queue to show.'), topic => 'ide') %>
+					</div>
+					<div id="landing_queue_counts" class="landing_queue_note" style="margin:0 0 4px;"></div>
+					<div id="landing_queue_status" class="landing_queue_note" style="margin:0 0 8px;white-space:pre-wrap;"></div>
+					<div class="landing_queue_lists">
+						<div class="landing_queue_col">
+							<h4><%= &subs::ui('Live') %></h4>
+							<div id="landing_queue_live" class="landing_queue_list"><%= &subs::ui('Loading…') %></div>
+						</div>
+						<div class="landing_queue_col">
+							<h4><%= &subs::ui('Last finished') %></h4>
+							<div id="landing_queue_recent" class="landing_queue_list"></div>
+						</div>
+					</div>
+					<div class="landing_queue_actions" style="margin-top:10px;">
+						<button type="button" id="landing_queue_history_toggle" class="button"><%= &subs::ui('History') %></button>
+						<span id="landing_queue_history_status" class="landing_queue_note" style="margin:0 0 0 8px;"></span>
+					</div>
+					<div id="landing_queue_history" style="display:none;margin-top:8px;">
+						<div class="landing_queue_history_controls">
+							<label><%= &subs::ui('From') %><br><input type="datetime-local" id="landing_queue_start"></label>
+							<label><%= &subs::ui('To') %><br><input type="datetime-local" id="landing_queue_end"></label>
+							<button type="button" id="landing_queue_history_apply" class="button"><%= &subs::ui('Show') %></button>
+							<button type="button" id="landing_queue_history_clear" class="button"><%= &subs::ui('All time') %></button>
+						</div>
+						<div id="landing_queue_history_rows" class="landing_queue_rows"></div>
+						<div class="landing_queue_actions" style="margin-top:6px;align-items:center;">
+							<button type="button" id="landing_queue_history_prev" class="button"><%= &subs::ui('Previous 50') %></button>
+							<button type="button" id="landing_queue_history_next" class="button"><%= &subs::ui('Next 50') %></button>
+							<button type="button" id="landing_queue_history_splice" class="button"><%= &subs::ui('Next 1,000') %></button>
+							<span id="landing_queue_history_page" class="landing_queue_note" style="margin:0 0 0 8px;"></span>
+						</div>
+					</div>
+				</div>
+			</div>
+		</div>
 		<% } else { %>
 	<%= include 'apps/ide_agent' %>
 	<% } %>
@@ -419,9 +493,12 @@
 		var ideS = ideStateFor(ideWin);
 		ideS.searchActive = false;
 		if (ideMode === 'claims') {
-				if (typeof ideClaimsBoot === 'function') { ideClaimsBoot(ideWin); }
-			}
-			else if (typeof ideAgentBoot === 'function') { ideAgentBoot(ideWin); }
+			if (typeof ideClaimsBoot === 'function') { ideClaimsBoot(ideWin); }
+		}
+		else if (ideMode === 'land') {
+			if (typeof ideLandBoot === 'function') { ideLandBoot(ideWin); }
+		}
+		else if (typeof ideAgentBoot === 'function') { ideAgentBoot(ideWin); }
 	}
 
 	<%# No pixel height here: #ide is height:100% of .window_contents, whose own

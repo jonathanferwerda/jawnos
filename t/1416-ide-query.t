@@ -186,6 +186,20 @@ sub qa {
 	$r = qa({ mode => 'status' });
 	like($r->{'speech'}, qr/showing the file list/, 'the pane follows the view setting');
 
+	setting_set('mode', 'claims');
+	$r = qa({ mode => 'status' });
+	like($r->{'speech'}, qr/^IDE: Claims mode \(the claim board\); working in the jawnos repo/,
+		'claims mode reads as the claim board');
+	unlike($r->{'speech'}, qr/showing the editor/, 'claims mode names no files pane');
+
+	setting_set('mode', 'land');
+	$r = qa({ mode => 'status' });
+	like($r->{'speech'}, qr/^IDE: Land mode \(the landing queue\); working in the jawnos repo/,
+		'land mode reads as the landing queue');
+	unlike($r->{'speech'}, qr/showing the editor/, 'land mode names no files pane');
+
+	setting_set('mode', 'files');
+
 	setting_set('open_tabs', '{}');
 	setting_set('active_tab', $readme);
 	$r = qa({ mode => 'tabs' });
