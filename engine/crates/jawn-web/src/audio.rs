@@ -1,16 +1,21 @@
 //! WebAudio graph core for `jawn-web` (A7).
 //!
-//! `AudioContext` owns a small mono audio graph: an oscillator source
-//! (sine/square/sawtooth/triangle), gain nodes and the destination, with
-//! `connect`/`disconnect`, `start`/`stop` and block `render(frames)`.
+//! `AudioContext` owns a small stereo-aware audio graph: oscillator and buffer
+//! sources, gain, filter, delay, analyser, wave shaper, stereo/spatial panners,
+//! channel merger/splitter, dynamics compressor, convolver and the destination,
+//! with `connect`/`disconnect`, `start`/`stop` and block `render(frames)`.
 //! Connections reject self-loops, cycles, destination-as-source and
 //! oscillator-as-destination. Host functions (`__jawn_audio_*`) and
 //! `JAWNOS_WEB_AUDIO_SHIM_JS` (`jawnosWebAudio`) expose the graph to page
-//! script. Stereo output duplicates the mono mix to two channels and
-//! `AudioSink`/`RecordingAudioSink` plus `render_to_sink`/`present` form the
-//! `jawn-audio` device boundary; `Automation` schedules `setValueAtTime`,
+//! script. `render_stereo` carries left/right channels through panners and
+//! channel nodes so `StereoPannerNode` gains apply in a stereo-aware render,
+//! and `AudioSink`/`RecordingAudioSink` plus `render_to_sink`/`present` form
+//! the `jawn-audio` device boundary; `Automation` schedules `setValueAtTime`,
 //! linear/exponential ramps, `setTargetAtTime` and `cancelScheduledValues`
 //! over the oscillator frequency and gain parameters.
+//!
+//! `OfflineAudioContext` is tracked, not implemented yet: offline rendering
+//! reuses this graph synchronously once a demand-driven render clock lands.
 
 use std::cell::RefCell;
 use std::collections::BTreeMap;
@@ -446,6 +451,38 @@ pub fn stereo_pan_gains(pan: f64) -> (f64, f64) {
 }
 
 #[derive(Clone, Debug, PartialEq)]
+struct CompressorState {
+    envelope: f64,
+}
+
+impl CompressorState {
+    fn new() -> CompressorState {
+        CompressorState { envelope: 1.0 }
+    }
+}
+
+/// Distance attenuation for a spatial panner at (x, y, z).
+pub fn panner_distance_gain(x: f64, y: f64, z: f64) -> f64 {
+    let distance = (x * x + y * y + z * z).sqrt();
+    if !distance.is_finite() || distance <= 0.0 {
+        1.0
+    } else {
+        (1.0 / distance.max(1.0)).clamp(0.0, 1.0)
+    }
+}
+
+/// Equal-power azimuth pan (-1..=1) for a spatial panner position.
+pub fn panner_azimuth_pan(x: f64, y: f64, z: f64) -> f64 {
+    let _ = y;
+    let distance = (x * x + z * z).sqrt();
+    if !distance.is_finite() || distance <= 0.0 {
+        0.0
+    } else {
+        (x / distance).clamp(-1.0, 1.0)
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
 enum NodeKind {
     Oscillator {
         waveform: Waveform,
@@ -481,6 +518,30 @@ enum NodeKind {
     },
     StereoPanner {
         pan: f64,
+    },
+    DynamicsCompressor {
+        threshold_db: f64,
+        knee_db: f64,
+        ratio: f64,
+        attack_s: f64,
+        release_s: f64,
+        compressor_state: RefCell<CompressorState>,
+    },
+    Convolver {
+        buffer: Option<u32>,
+        normalize: bool,
+        history: RefCell<Vec<f64>>,
+    },
+    ChannelMerger {
+        channels: u16,
+    },
+    ChannelSplitter {
+        channels: u16,
+    },
+    Panner {
+        x: f64,
+        y: f64,
+        z: f64,
     },
     Destination,
 }
@@ -1019,6 +1080,211 @@ impl AudioContext {
         }
     }
 
+    pub fn create_dynamics_compressor(&self) -> u32 {
+        allocate(
+            &mut self.lock(),
+            NodeKind::DynamicsCompressor {
+                threshold_db: -24.0,
+                knee_db: 30.0,
+                ratio: 12.0,
+                attack_s: 0.003,
+                release_s: 0.25,
+                compressor_state: RefCell::new(CompressorState::new()),
+            },
+        )
+    }
+
+    fn set_compressor_param(&self, id: u32, name: &str, value: f64) -> bool {
+        if !value.is_finite() {
+            return false;
+        }
+        let mut state = self.lock();
+        let Some(node) = state.nodes.get_mut(&id) else {
+            return false;
+        };
+        match &mut node.kind {
+            NodeKind::DynamicsCompressor {
+                threshold_db,
+                knee_db,
+                ratio,
+                attack_s,
+                release_s,
+                ..
+            } => match name {
+                "threshold" => {
+                    *threshold_db = value.clamp(-100.0, 0.0);
+                    true
+                }
+                "knee" => {
+                    *knee_db = value.clamp(0.0, 40.0);
+                    true
+                }
+                "ratio" => {
+                    *ratio = value.clamp(1.0, 20.0);
+                    true
+                }
+                "attack" => {
+                    *attack_s = value.clamp(0.0, 1.0);
+                    true
+                }
+                "release" => {
+                    *release_s = value.clamp(0.0, 1.0);
+                    true
+                }
+                _ => false,
+            },
+            _ => false,
+        }
+    }
+
+    pub fn compressor_param(&self, id: u32, name: &str) -> Option<f64> {
+        let state = self.lock();
+        match &state.nodes.get(&id)?.kind {
+            NodeKind::DynamicsCompressor {
+                threshold_db,
+                knee_db,
+                ratio,
+                attack_s,
+                release_s,
+                ..
+            } => match name {
+                "threshold" => Some(*threshold_db),
+                "knee" => Some(*knee_db),
+                "ratio" => Some(*ratio),
+                "attack" => Some(*attack_s),
+                "release" => Some(*release_s),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
+    pub fn set_compressor_threshold(&self, id: u32, value: f64) -> bool {
+        self.set_compressor_param(id, "threshold", value)
+    }
+
+    pub fn set_compressor_knee(&self, id: u32, value: f64) -> bool {
+        self.set_compressor_param(id, "knee", value)
+    }
+
+    pub fn set_compressor_ratio(&self, id: u32, value: f64) -> bool {
+        self.set_compressor_param(id, "ratio", value)
+    }
+
+    pub fn set_compressor_attack(&self, id: u32, value: f64) -> bool {
+        self.set_compressor_param(id, "attack", value)
+    }
+
+    pub fn set_compressor_release(&self, id: u32, value: f64) -> bool {
+        self.set_compressor_param(id, "release", value)
+    }
+
+    pub fn create_convolver(&self) -> u32 {
+        allocate(
+            &mut self.lock(),
+            NodeKind::Convolver {
+                buffer: None,
+                normalize: true,
+                history: RefCell::new(Vec::new()),
+            },
+        )
+    }
+
+    pub fn set_convolver_buffer(&self, id: u32, buffer: u32) -> bool {
+        let mut state = self.lock();
+        if !state.buffers.contains_key(&buffer) {
+            return false;
+        }
+        match state.nodes.get_mut(&id) {
+            Some(node) => match &mut node.kind {
+                NodeKind::Convolver { buffer: slot, .. } => {
+                    *slot = Some(buffer);
+                    true
+                }
+                _ => false,
+            },
+            None => false,
+        }
+    }
+
+    pub fn convolver_buffer(&self, id: u32) -> Option<u32> {
+        let state = self.lock();
+        match &state.nodes.get(&id)?.kind {
+            NodeKind::Convolver { buffer, .. } => *buffer,
+            _ => None,
+        }
+    }
+
+    pub fn create_channel_merger(&self, channels: u16) -> u32 {
+        allocate(
+            &mut self.lock(),
+            NodeKind::ChannelMerger {
+                channels: channels.clamp(1, 32),
+            },
+        )
+    }
+
+    pub fn create_channel_splitter(&self, channels: u16) -> u32 {
+        allocate(
+            &mut self.lock(),
+            NodeKind::ChannelSplitter {
+                channels: channels.clamp(1, 32),
+            },
+        )
+    }
+
+    pub fn channel_count(&self, id: u32) -> Option<u16> {
+        let state = self.lock();
+        match &state.nodes.get(&id)?.kind {
+            NodeKind::ChannelMerger { channels } | NodeKind::ChannelSplitter { channels } => {
+                Some(*channels)
+            }
+            _ => None,
+        }
+    }
+
+    pub fn create_panner(&self) -> u32 {
+        allocate(
+            &mut self.lock(),
+            NodeKind::Panner {
+                x: 0.0,
+                y: 0.0,
+                z: 0.0,
+            },
+        )
+    }
+
+    pub fn set_panner_position(&self, id: u32, x: f64, y: f64, z: f64) -> bool {
+        if !x.is_finite() || !y.is_finite() || !z.is_finite() {
+            return false;
+        }
+        let mut state = self.lock();
+        match state.nodes.get_mut(&id) {
+            Some(node) => match &mut node.kind {
+                NodeKind::Panner {
+                    x: sx,
+                    y: sy,
+                    z: sz,
+                } => {
+                    *sx = x;
+                    *sy = y;
+                    *sz = z;
+                    true
+                }
+                _ => false,
+            },
+            None => false,
+        }
+    }
+
+    pub fn panner_position(&self, id: u32) -> Option<(f64, f64, f64)> {
+        let state = self.lock();
+        match &state.nodes.get(&id)?.kind {
+            NodeKind::Panner { x, y, z } => Some((*x, *y, *z)),
+            _ => None,
+        }
+    }
+
     pub fn set_wave_shaper_curve(&self, id: u32, curve: &[f32]) -> bool {
         if curve.is_empty() || curve.len() > 4096 || !curve.iter().all(|value| value.is_finite()) {
             return false;
@@ -1121,6 +1387,11 @@ impl AudioContext {
             | NodeKind::Analyser { .. }
             | NodeKind::WaveShaper { .. }
             | NodeKind::StereoPanner { .. }
+            | NodeKind::DynamicsCompressor { .. }
+            | NodeKind::Convolver { .. }
+            | NodeKind::ChannelMerger { .. }
+            | NodeKind::ChannelSplitter { .. }
+            | NodeKind::Panner { .. }
             | NodeKind::Destination => return None,
         })
     }
@@ -1374,12 +1645,21 @@ impl AudioContext {
     }
 
     /// Render `frames` frames as interleaved stereo (left, right).
+    ///
+    /// A stereo-aware pass carries left/right channels through the graph so
+    /// `StereoPannerNode`/`PannerNode` gains and channel nodes shape the mix.
     pub fn render_stereo(&self, frames: usize) -> Vec<f32> {
-        let mono = self.render(frames);
-        let mut out = Vec::with_capacity(mono.len() * 2);
-        for sample in mono {
-            out.push(sample);
-            out.push(sample);
+        let frames = frames.min(1_000_000);
+        let mut state = self.lock();
+        let mut out = Vec::with_capacity(frames * 2);
+        for _ in 0..frames {
+            let sample_index = state.rendered_frames;
+            let mut visiting = Vec::new();
+            let (left, right) =
+                sample_node_stereo(&state, state.destination, sample_index, &mut visiting);
+            out.push(left as f32);
+            out.push(right as f32);
+            state.rendered_frames += 1;
         }
         out
     }
@@ -1878,6 +2158,89 @@ impl AudioContext {
                 })
             })),
         )?;
+        let ctx = self.clone();
+        runtime.define_host_function(
+            "__jawn_audio_create_compressor",
+            crate::hardening::guard_host(Box::new(move |_args| {
+                Ok(JsValue::Number(ctx.create_dynamics_compressor() as f64))
+            })),
+        )?;
+        for (host, name) in [
+            ("__jawn_audio_compressor_threshold", "threshold"),
+            ("__jawn_audio_compressor_knee", "knee"),
+            ("__jawn_audio_compressor_ratio", "ratio"),
+            ("__jawn_audio_compressor_attack", "attack"),
+            ("__jawn_audio_compressor_release", "release"),
+        ] {
+            let ctx = self.clone();
+            let param = name.to_string();
+            runtime.define_host_function(
+                host,
+                crate::hardening::guard_host(Box::new(move |args| {
+                    let id = id_arg(args.first())?;
+                    let value = number_arg(args.get(1), "audio compressor parameter")?;
+                    Ok(JsValue::Bool(ctx.set_compressor_param(id, &param, value)))
+                })),
+            )?;
+        }
+        let ctx = self.clone();
+        runtime.define_host_function(
+            "__jawn_audio_create_convolver",
+            crate::hardening::guard_host(Box::new(move |_args| {
+                Ok(JsValue::Number(ctx.create_convolver() as f64))
+            })),
+        )?;
+        let ctx = self.clone();
+        runtime.define_host_function(
+            "__jawn_audio_convolver_buffer",
+            crate::hardening::guard_host(Box::new(move |args| {
+                let id = id_arg(args.first())?;
+                let buffer = id_arg(args.get(1))?;
+                Ok(JsValue::Bool(ctx.set_convolver_buffer(id, buffer)))
+            })),
+        )?;
+        let ctx = self.clone();
+        runtime.define_host_function(
+            "__jawn_audio_create_channel_merger",
+            crate::hardening::guard_host(Box::new(move |args| {
+                let channels = args
+                    .first()
+                    .and_then(JsValue::as_f64)
+                    .filter(|value| value.is_finite() && *value >= 0.0)
+                    .unwrap_or(2.0) as u16;
+                Ok(JsValue::Number(ctx.create_channel_merger(channels) as f64))
+            })),
+        )?;
+        let ctx = self.clone();
+        runtime.define_host_function(
+            "__jawn_audio_create_channel_splitter",
+            crate::hardening::guard_host(Box::new(move |args| {
+                let channels = args
+                    .first()
+                    .and_then(JsValue::as_f64)
+                    .filter(|value| value.is_finite() && *value >= 0.0)
+                    .unwrap_or(2.0) as u16;
+                Ok(JsValue::Number(ctx.create_channel_splitter(channels) as f64))
+            })),
+        )?;
+        let ctx = self.clone();
+        runtime.define_host_function(
+            "__jawn_audio_create_panner",
+            crate::hardening::guard_host(Box::new(move |_args| {
+                Ok(JsValue::Number(ctx.create_panner() as f64))
+            })),
+        )?;
+        let ctx = self.clone();
+        runtime.define_host_function(
+            "__jawn_audio_panner_position",
+            crate::hardening::guard_host(Box::new(move |args| {
+                let id = id_arg(args.first())?;
+                let x = number_arg(args.get(1), "panner x")?;
+                let y = number_arg(args.get(2), "panner y")?;
+                let z = number_arg(args.get(3), "panner z")?;
+                Ok(JsValue::Bool(ctx.set_panner_position(id, x, y, z)))
+            })),
+        )?;
         runtime.eval(JAWNOS_WEB_AUDIO_SHIM_JS)?;
         Ok(())
     }
@@ -2048,9 +2411,8 @@ fn sample_node(
             visiting.pop();
             shape_curve(curve, input)
         }
-        // The graph is a mono mix duplicated to two channels at the stereo
-        // sink, so the panner sums its input here; `stereo_pan_gains(pan)` is
-        // the equal-power law a later stereo-aware graph applies to the mix.
+        // The mono graph sums the panner's input here; `render_stereo` uses
+        // `sample_node_stereo` so the equal-power gains apply per channel.
         NodeKind::StereoPanner { .. } => {
             visiting.push(id);
             let sum: f64 = node
@@ -2060,6 +2422,114 @@ fn sample_node(
                 .sum();
             visiting.pop();
             sum
+        }
+        NodeKind::DynamicsCompressor {
+            threshold_db,
+            knee_db,
+            ratio,
+            attack_s,
+            release_s,
+            compressor_state,
+        } => {
+            visiting.push(id);
+            let input: f64 = node
+                .inputs
+                .iter()
+                .map(|input| sample_node(state, *input, sample_index, visiting))
+                .sum();
+            visiting.pop();
+            let level_db = 20.0 * input.abs().max(1e-9).log10();
+            let over = level_db - *threshold_db;
+            let slope = 1.0 - 1.0 / ratio.max(1.0);
+            let reduction_db = if *knee_db > 0.0 && over > -*knee_db / 2.0 && over < *knee_db / 2.0 {
+                let t = over + *knee_db / 2.0;
+                (t * t / (2.0 * *knee_db)) * slope
+            } else if over > 0.0 {
+                over * slope
+            } else {
+                0.0
+            };
+            let desired = 10f64.powf(-reduction_db / 20.0).clamp(0.0, 1.0);
+            let mut env = compressor_state.borrow_mut();
+            let rate = state.sample_rate as f64;
+            let coeff = if desired < env.envelope {
+                1.0 - (-1.0 / (attack_s.max(0.0001) * rate)).exp()
+            } else {
+                1.0 - (-1.0 / (release_s.max(0.0001) * rate)).exp()
+            };
+            env.envelope += coeff * (desired - env.envelope);
+            input * env.envelope
+        }
+        NodeKind::Convolver {
+            buffer,
+            normalize,
+            history,
+        } => {
+            visiting.push(id);
+            let input: f64 = node
+                .inputs
+                .iter()
+                .map(|input| sample_node(state, *input, sample_index, visiting))
+                .sum();
+            visiting.pop();
+            let mut hist = history.borrow_mut();
+            hist.insert(0, input);
+            let Some(buffer_id) = buffer else {
+                hist.truncate(1);
+                return input;
+            };
+            let Some(audio_buffer) = state.buffers.get(buffer_id) else {
+                hist.truncate(1);
+                return input;
+            };
+            let frames = audio_buffer.frames;
+            if frames == 0 {
+                return input;
+            }
+            hist.truncate(frames.max(1));
+            let scale = if *normalize {
+                let energy: f64 = (0..frames)
+                    .map(|index| {
+                        let sample = audio_buffer.mono_sample(index);
+                        sample * sample
+                    })
+                    .sum();
+                if energy > 0.0 {
+                    1.0 / energy.sqrt()
+                } else {
+                    1.0
+                }
+            } else {
+                1.0
+            };
+            let mut out = 0.0;
+            for (k, sample) in hist.iter().enumerate() {
+                if k >= frames {
+                    break;
+                }
+                out += sample * audio_buffer.mono_sample(k) * scale;
+            }
+            out
+        }
+        NodeKind::ChannelMerger { .. } | NodeKind::ChannelSplitter { .. } => {
+            visiting.push(id);
+            let sum: f64 = node
+                .inputs
+                .iter()
+                .map(|input| sample_node(state, *input, sample_index, visiting))
+                .sum();
+            visiting.pop();
+            sum
+        }
+        NodeKind::Panner { x, y, z } => {
+            visiting.push(id);
+            let sum: f64 = node
+                .inputs
+                .iter()
+                .map(|input| sample_node(state, *input, sample_index, visiting))
+                .sum();
+            visiting.pop();
+            sum * panner_distance_gain(*x, *y, *z)
         }
         NodeKind::Destination => {
             visiting.push(id);
@@ -2074,6 +2544,104 @@ fn sample_node(
     }
 }
 
+fn sum_stereo_inputs(
+    state: &AudioContextState,
+    inputs: &[u32],
+    sample_index: u64,
+    visiting: &mut Vec<u32>,
+) -> (f64, f64) {
+    let mut left = 0.0;
+    let mut right = 0.0;
+    for input in inputs {
+        let (l, r) = sample_node_stereo(state, *input, sample_index, visiting);
+        left += l;
+        right += r;
+    }
+    (left, right)
+}
+
+fn sample_node_stereo(
+    state: &AudioContextState,
+    id: u32,
+    sample_index: u64,
+    visiting: &mut Vec<u32>,
+) -> (f64, f64) {
+    if visiting.contains(&id) {
+        return (0.0, 0.0);
+    }
+    let Some(node) = state.nodes.get(&id) else {
+        return (0.0, 0.0);
+    };
+    match &node.kind {
+        NodeKind::Destination | NodeKind::Gain { .. } => {
+            visiting.push(id);
+            let (left, right) = sum_stereo_inputs(state, &node.inputs, sample_index, visiting);
+            visiting.pop();
+            match &node.kind {
+                NodeKind::Gain {
+                    gain,
+                    gain_automation,
+                } => {
+                    let time = sample_index as f64 / state.sample_rate as f64;
+                    let gain = gain_automation.value_at(*gain, time).clamp(-100.0, 100.0);
+                    (left * gain, right * gain)
+                }
+                _ => (left, right),
+            }
+        }
+        NodeKind::StereoPanner { pan } => {
+            visiting.push(id);
+            let (left, right) = sum_stereo_inputs(state, &node.inputs, sample_index, visiting);
+            visiting.pop();
+            let mono = (left + right) * 0.5;
+            let (gl, gr) = stereo_pan_gains(*pan);
+            (mono * gl, mono * gr)
+        }
+        NodeKind::Panner { x, y, z } => {
+            visiting.push(id);
+            let (left, right) = sum_stereo_inputs(state, &node.inputs, sample_index, visiting);
+            visiting.pop();
+            let mono = (left + right) * 0.5;
+            let gain = panner_distance_gain(*x, *y, *z);
+            let pan = panner_azimuth_pan(*x, *y, *z);
+            let (gl, gr) = stereo_pan_gains(pan);
+            (mono * gain * gl, mono * gain * gr)
+        }
+        NodeKind::ChannelMerger { channels } => {
+            visiting.push(id);
+            let mut left = 0.0;
+            let mut right = 0.0;
+            for (index, input) in node.inputs.iter().enumerate() {
+                let (il, ir) = sample_node_stereo(state, *input, sample_index, visiting);
+                let mono = (il + ir) * 0.5;
+                if index == 0 {
+                    left += mono;
+                } else if index == 1 {
+                    right += mono;
+                } else if *channels > 2 {
+                    if index % 2 == 0 {
+                        left += mono;
+                    } else {
+                        right += mono;
+                    }
+                }
+            }
+            visiting.pop();
+            (left, right)
+        }
+        NodeKind::ChannelSplitter { .. } => {
+            visiting.push(id);
+            let (left, right) = sum_stereo_inputs(state, &node.inputs, sample_index, visiting);
+            visiting.pop();
+            (left, right)
+        }
+        _ => {
+            let mono = sample_node(state, id, sample_index, visiting);
+            (mono, mono)
+        }
+    }
+}
+
 fn node_automation_mut(node: &mut AudioNode) -> Option<&mut Automation> {
     match &mut node.kind {
         NodeKind::Oscillator { frequency_automation, .. } => Some(frequency_automation),
@@ -2084,6 +2652,11 @@ fn node_automation_mut(node: &mut AudioNode) -> Option<&mut Automation> {
         | NodeKind::Analyser { .. }
         | NodeKind::WaveShaper { .. }
         | NodeKind::StereoPanner { .. }
+        | NodeKind::DynamicsCompressor { .. }
+        | NodeKind::Convolver { .. }
+        | NodeKind::ChannelMerger { .. }
+        | NodeKind::ChannelSplitter { .. }
+        | NodeKind::Panner { .. }
         | NodeKind::Destination => None,
     }
 }
@@ -2225,6 +2798,86 @@ pub const JAWNOS_WEB_AUDIO_SHIM_JS: &str = r#"
             },
             linearRampToValueAtTime: function (value) {
               if (__jawn_audio_set_pan(node.id, Number(value))) {
+                this.value = Number(value);
+              }
+            }
+          };
+          return node;
+        },
+        createDynamicsCompressor: function () {
+          var node = makeNode(__jawn_audio_create_compressor(), "dynamicscompressor");
+          function param(name, host, initial) {
+            return {
+              value: initial,
+              setValueAtTime: function (value) {
+                if (host(node.id, Number(value))) { this.value = Number(value); }
+              },
+              linearRampToValueAtTime: function (value) {
+                if (host(node.id, Number(value))) { this.value = Number(value); }
+              }
+            };
+          }
+          node.threshold = param("threshold", __jawn_audio_compressor_threshold, -24);
+          node.knee = param("knee", __jawn_audio_compressor_knee, 30);
+          node.ratio = param("ratio", __jawn_audio_compressor_ratio, 12);
+          node.attack = param("attack", __jawn_audio_compressor_attack, 0.003);
+          node.release = param("release", __jawn_audio_compressor_release, 0.25);
+          return node;
+        },
+        createConvolver: function () {
+          var node = makeNode(__jawn_audio_create_convolver(), "convolver");
+          node.buffer = null;
+          node.normalize = true;
+          node.setBuffer = function (buffer) {
+            var bufferId = buffer && buffer._id !== undefined ? buffer._id : Number(buffer);
+            if (__jawn_audio_convolver_buffer(node.id, bufferId)) {
+              this.buffer = buffer;
+              return true;
+            }
+            return false;
+          };
+          return node;
+        },
+        createChannelMerger: function (channels) {
+          return makeNode(
+            __jawn_audio_create_channel_merger(Number(channels) || 2), "channelmerger"
+          );
+        },
+        createChannelSplitter: function (channels) {
+          return makeNode(
+            __jawn_audio_create_channel_splitter(Number(channels) || 2), "channelsplitter"
+          );
+        },
+        createPanner: function () {
+          var node = makeNode(__jawn_audio_create_panner(), "panner");
+          node.setPosition = function (x, y, z) {
+            return !!__jawn_audio_panner_position(
+              node.id, Number(x) || 0, Number(y) || 0, Number(z) || 0
+            );
+          };
+          node.positionX = {
+            value: 0,
+            setValueAtTime: function (value) {
+              if (__jawn_audio_panner_position(node.id, Number(value), node._y || 0, node._z || 0)) {
+                node._x = Number(value);
+                this.value = Number(value);
+              }
+            }
+          };
+          node.positionY = {
+            value: 0,
+            setValueAtTime: function (value) {
+              if (__jawn_audio_panner_position(node.id, node._x || 0, Number(value), node._z || 0)) {
+                node._y = Number(value);
+                this.value = Number(value);
+              }
+            }
+          };
+          node.positionZ = {
+            value: 0,
+            setValueAtTime: function (value) {
+              if (__jawn_audio_panner_position(node.id, node._x || 0, node._y || 0, Number(value))) {
+                node._z = Number(value);
                 this.value = Number(value);
               }
             }
@@ -3201,6 +3854,180 @@ mod tests {
                 .call_global("__jawn_audio_sample_rate", &[])
                 .unwrap(),
             JsValue::Number(48_000.0)
+        );
+    }
+
+    #[test]
+    fn audio_dynamics_compressor_attenuates_and_round_trips() {
+        let context = AudioContext::new(1000);
+        let destination = context.destination();
+        let oscillator = context.create_oscillator();
+        assert!(context.set_frequency(oscillator, 250.0));
+        let compressor = context.create_dynamics_compressor();
+        assert_eq!(context.compressor_param(compressor, "threshold"), Some(-24.0));
+        assert!(context.set_compressor_threshold(compressor, -40.0));
+        assert!(context.set_compressor_ratio(compressor, 10.0));
+        assert!(context.set_compressor_attack(compressor, 0.0));
+        assert!(context.set_compressor_release(compressor, 0.0));
+        assert!(!context.set_compressor_ratio(compressor, f64::NAN));
+        assert_eq!(context.compressor_param(compressor, "ratio"), Some(10.0));
+        assert_eq!(context.compressor_param(destination, "ratio"), None);
+        assert!(context.connect(oscillator, compressor).is_ok());
+        assert!(context.connect(compressor, destination).is_ok());
+        assert!(context.start(oscillator));
+        let out = context.render(4);
+        assert!(out.iter().all(|value| value.is_finite()), "{out:?}");
+        assert!(out[1].abs() < 0.5, "compressed peak {out:?}");
+    }
+
+    #[test]
+    fn audio_convolver_impulse_and_host_seam() {
+        let context = AudioContext::new(1000);
+        let destination = context.destination();
+        let buffer = context.create_buffer(1, 1, 1000).unwrap();
+        assert!(context.write_buffer(buffer, 0, &[1.0]));
+        let convolver = context.create_convolver();
+        assert_eq!(context.convolver_buffer(convolver), None);
+        assert!(!context.set_convolver_buffer(convolver, 999));
+        assert!(context.set_convolver_buffer(convolver, buffer));
+        assert_eq!(context.convolver_buffer(convolver), Some(buffer));
+        let oscillator = context.create_oscillator();
+        assert!(context.set_frequency(oscillator, 250.0));
+        assert!(context.connect(oscillator, convolver).is_ok());
+        assert!(context.connect(convolver, destination).is_ok());
+        assert!(context.start(oscillator));
+        assert_close(&context.render(4), &[0.0, 1.0, 0.0, -1.0]);
+    }
+
+    #[test]
+    fn audio_channel_merger_splitter_and_panner_nodes() {
+        let context = AudioContext::new(1000);
+        assert_eq!(context.channel_count(context.create_channel_merger(2)), Some(2));
+        assert_eq!(context.channel_count(context.create_channel_splitter(4)), Some(4));
+        assert_eq!(context.channel_count(context.create_channel_merger(99)), Some(32));
+        let destination = context.destination();
+        let panner = context.create_panner();
+        assert_eq!(context.panner_position(panner), Some((0.0, 0.0, 0.0)));
+        assert!(context.set_panner_position(panner, -1.0, 0.0, 0.0));
+        assert_eq!(context.panner_position(panner), Some((-1.0, 0.0, 0.0)));
+        assert!(!context.set_panner_position(panner, f64::NAN, 0.0, 0.0));
+        let oscillator = context.create_oscillator();
+        assert!(context.set_frequency(oscillator, 250.0));
+        assert!(context.connect(oscillator, panner).is_ok());
+        assert!(context.connect(panner, destination).is_ok());
+        assert!(context.start(oscillator));
+        let stereo = context.render_stereo(4);
+        assert_close(
+            &stereo,
+            &[0.0, 0.0, 1.0, 0.0, 0.0, 0.0, -1.0, 0.0],
+        );
+    }
+
+    #[test]
+    fn audio_stereo_panner_applies_gains_in_stereo_render() {
+        let context = AudioContext::new(1000);
+        let destination = context.destination();
+        let oscillator = context.create_oscillator();
+        assert!(context.set_frequency(oscillator, 250.0));
+        let panner = context.create_stereo_panner();
+        assert!(context.set_pan(panner, -1.0));
+        let gain = context.create_gain();
+        assert!(context.set_gain(gain, 1.0));
+        assert!(context.connect(oscillator, panner).is_ok());
+        assert!(context.connect(panner, gain).is_ok());
+        assert!(context.connect(gain, destination).is_ok());
+        assert!(context.start(oscillator));
+        assert_close(
+            &context.render_stereo(4),
+            &[0.0, 0.0, 1.0, 0.0, 0.0, 0.0, -1.0, 0.0],
+        );
+
+        let right_osc = context.create_oscillator();
+        assert!(context.set_frequency(right_osc, 250.0));
+        let right_panner = context.create_stereo_panner();
+        assert!(context.set_pan(right_panner, 1.0));
+        assert!(context.connect(right_osc, right_panner).is_ok());
+        assert!(context.connect(right_panner, destination).is_ok());
+        assert!(context.start(right_osc));
+        let stereo = context.render_stereo(4);
+        assert!(stereo[1].abs() > 0.0 || stereo[3].abs() > 0.0, "{stereo:?}");
+    }
+
+    #[test]
+    fn audio_new_nodes_host_functions_and_shim_cross_the_seam() {
+        let context = AudioContext::new(1000);
+        let mut runtime = RecordingRuntime::new();
+        context.install_host_functions(&mut runtime).unwrap();
+        assert!(runtime.evals.iter().any(|script| {
+            script.contains("createDynamicsCompressor")
+                && script.contains("createConvolver")
+                && script.contains("createChannelMerger")
+                && script.contains("createChannelSplitter")
+                && script.contains("createPanner")
+        }));
+        let compressor = runtime
+            .call_global("__jawn_audio_create_compressor", &[])
+            .unwrap()
+            .as_f64()
+            .unwrap();
+        assert_eq!(
+            runtime
+                .call_global(
+                    "__jawn_audio_compressor_threshold",
+                    &[compressor.into(), (-30.0).into()]
+                )
+                .unwrap(),
+            JsValue::Bool(true)
+        );
+        assert_eq!(
+            context.compressor_param(compressor as u32, "threshold"),
+            Some(-30.0)
+        );
+        let convolver = runtime
+            .call_global("__jawn_audio_create_convolver", &[])
+            .unwrap()
+            .as_f64()
+            .unwrap();
+        let buffer = context.create_buffer(1, 1, 1000).unwrap();
+        assert_eq!(
+            runtime
+                .call_global(
+                    "__jawn_audio_convolver_buffer",
+                    &[convolver.into(), (buffer as f64).into()]
+                )
+                .unwrap(),
+            JsValue::Bool(true)
+        );
+        assert_eq!(context.convolver_buffer(convolver as u32), Some(buffer));
+        let merger = runtime
+            .call_global("__jawn_audio_create_channel_merger", &[2.0.into()])
+            .unwrap()
+            .as_f64()
+            .unwrap();
+        assert_eq!(context.channel_count(merger as u32), Some(2));
+        let splitter = runtime
+            .call_global("__jawn_audio_create_channel_splitter", &[2.0.into()])
+            .unwrap()
+            .as_f64()
+            .unwrap();
+        assert_eq!(context.channel_count(splitter as u32), Some(2));
+        let panner = runtime
+            .call_global("__jawn_audio_create_panner", &[])
+            .unwrap()
+            .as_f64()
+            .unwrap();
+        assert_eq!(
+            runtime
+                .call_global(
+                    "__jawn_audio_panner_position",
+                    &[panner.into(), 1.0.into(), 2.0.into(), 3.0.into()]
+                )
+                .unwrap(),
+            JsValue::Bool(true)
+        );
+        assert_eq!(
+            context.panner_position(panner as u32),
+            Some((1.0, 2.0, 3.0))
         );
     }
 }

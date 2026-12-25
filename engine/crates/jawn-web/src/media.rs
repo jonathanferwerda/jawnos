@@ -46,6 +46,15 @@ pub enum MediaEvent {
     VolumeChange,
     RateChange,
     Error,
+    LoadedData,
+    DurationChange,
+    CanPlayThrough,
+    Waiting,
+    Stalled,
+    Suspend,
+    Abort,
+    Emptied,
+    Progress,
 }
 
 impl MediaEvent {
@@ -64,6 +73,15 @@ impl MediaEvent {
             MediaEvent::VolumeChange => "volumechange",
             MediaEvent::RateChange => "ratechange",
             MediaEvent::Error => "error",
+            MediaEvent::LoadedData => "loadeddata",
+            MediaEvent::DurationChange => "durationchange",
+            MediaEvent::CanPlayThrough => "canplaythrough",
+            MediaEvent::Waiting => "waiting",
+            MediaEvent::Stalled => "stalled",
+            MediaEvent::Suspend => "suspend",
+            MediaEvent::Abort => "abort",
+            MediaEvent::Emptied => "emptied",
+            MediaEvent::Progress => "progress",
         }
     }
 }
@@ -101,6 +119,8 @@ pub struct SinkFrame {
     pub paused: bool,
     pub ended: bool,
     pub playback_rate: i32,
+    pub default_playback_rate: i32,
+    pub codec: String,
 }
 
 /// Host seam for the `jawn-video`/`jawn-audio` device sink.
@@ -443,7 +463,10 @@ impl MediaElement {
         self.state = MediaState::Ready;
         self.duration_ms = duration_ms;
         events.push(MediaEvent::LoadedMetadata);
+        events.push(MediaEvent::LoadedData);
+        events.push(MediaEvent::DurationChange);
         events.push(MediaEvent::CanPlay);
+        events.push(MediaEvent::CanPlayThrough);
         events
     }
 
@@ -475,11 +498,26 @@ impl MediaElement {
         vec![MediaEvent::Pause]
     }
 
+    /// Abort an in-flight load and empty the element.
+    pub fn abort(&mut self) -> Vec<MediaEvent> {
+        self.paused = true;
+        self.ended = false;
+        self.current_time_ms = 0;
+        self.src.clear();
+        self.state = MediaState::Empty;
+        vec![MediaEvent::Abort, MediaEvent::Emptied]
+    }
+
+    /// Suspend background loading; playback state is unchanged.
+    pub fn suspend(&mut self) -> Vec<MediaEvent> {
+        vec![MediaEvent::Suspend]
+    }
+
     /// Seek to `time_ms` (clamped to the duration).
     pub fn seek(&mut self, time_ms: u64) -> Vec<MediaEvent> {
         self.current_time_ms = time_ms.min(self.duration_ms);
         self.ended = false;
-        vec![MediaEvent::Seeking, MediaEvent::Seeked]
+        vec![MediaEvent::Seeking, MediaEvent::TimeUpdate, MediaEvent::Seeked]
     }
 
     /// Advance playback by `delta_ms` wall-clock milliseconds.
@@ -711,6 +749,26 @@ impl MediaElement {
         self.video_frame(width, height, self.current_time_ms)
     }
 
+    /// The codec the seam decoder reports for this element's kind.
+    pub fn codec(&self) -> String {
+        match self.probe() {
+            Ok(probe) => probe
+                .tracks
+                .iter()
+                .find(|track| {
+                    matches!(
+                        (track.kind, self.kind),
+                        (DecodedTrackKind::Video, MediaKind::Video)
+                            | (DecodedTrackKind::Audio, MediaKind::Audio)
+                    )
+                })
+                .or_else(|| probe.tracks.first())
+                .map(|track| track.codec.clone())
+                .unwrap_or_default(),
+            Err(_) => String::new(),
+        }
+    }
+
     /// The frame this element would hand to the media device sink.
     pub fn sink_frame(&self, element_id: u32) -> SinkFrame {
         SinkFrame {
@@ -725,6 +783,8 @@ impl MediaElement {
             paused: self.paused,
             ended: self.ended,
             playback_rate: self.playback_rate,
+            default_playback_rate: self.default_playback_rate,
+            codec: self.codec(),
         }
     }
 }
@@ -1229,6 +1289,14 @@ impl MediaHub {
         self.with_element(id, |element| element.pause())
     }
 
+    pub fn abort(&self, id: u32) -> Result<Vec<MediaEvent>, MediaError> {
+        self.with_element(id, |element| element.abort())
+    }
+
+    pub fn suspend(&self, id: u32) -> Result<Vec<MediaEvent>, MediaError> {
+        self.with_element(id, |element| element.suspend())
+    }
+
     /// The ids of elements currently playing (used by the Android host's
     /// background lifecycle).
     pub fn playing_ids(&self) -> Vec<u32> {
@@ -1315,6 +1383,20 @@ impl MediaHub {
         time_ms: u64,
     ) -> Result<Vec<TextTrackCue>, MediaError> {
         self.with_element(id, |element| element.active_cues(track_id, time_ms))
+    }
+
+    /// Render the active cues at `time_ms` as overlay text lines.
+    pub fn active_cue_lines(
+        &self,
+        id: u32,
+        track_id: Option<u32>,
+        time_ms: u64,
+    ) -> Result<Vec<String>, MediaError> {
+        Ok(self
+            .active_cues(id, track_id, time_ms)?
+            .into_iter()
+            .map(|cue| cue.text)
+            .collect())
     }
 
     pub fn text_tracks(&self, id: u32) -> Result<Vec<TextTrack>, MediaError> {
@@ -1486,6 +1568,28 @@ impl MediaHub {
         )?;
         let hub = self.clone();
         runtime.define_host_function(
+            "__jawn_media_abort",
+            crate::hardening::guard_host(Box::new(move |args| {
+                let id = id_arg(args.first())?;
+                let events = hub
+                    .abort(id)
+                    .map_err(|error| JsError::new(error.to_string()))?;
+                Ok(JsValue::String(events_string(&events)))
+            })),
+        )?;
+        let hub = self.clone();
+        runtime.define_host_function(
+            "__jawn_media_suspend",
+            crate::hardening::guard_host(Box::new(move |args| {
+                let id = id_arg(args.first())?;
+                let events = hub
+                    .suspend(id)
+                    .map_err(|error| JsError::new(error.to_string()))?;
+                Ok(JsValue::String(events_string(&events)))
+            })),
+        )?;
+        let hub = self.clone();
+        runtime.define_host_function(
             "__jawn_media_seek",
             crate::hardening::guard_host(Box::new(move |args| {
                 let id = id_arg(args.first())?;
@@ -1578,7 +1682,7 @@ impl MediaHub {
                     .ok_or_else(|| JsError::new("unknown media element"))?;
                 Ok(JsValue::String(format!(
                     "{{\"currentTime\":{},\"duration\":{},\"paused\":{},\"ended\":{},\
-                     \"volume\":{},\"muted\":{},\"playbackRate\":{},\"state\":{},\"error\":{}}}",
+                     \"volume\":{},\"muted\":{},\"playbackRate\":{},\"defaultPlaybackRate\":{},\\n                     \"codec\":{},\"state\":{},\"error\":{}}}",
                     element.current_time_ms,
                     element.duration_ms,
                     element.paused,
@@ -1586,6 +1690,8 @@ impl MediaHub {
                     element.volume_percent,
                     element.muted,
                     element.playback_rate,
+                    element.default_playback_rate,
+                    json_quote(&element.codec()),
                     state_quote(element.state),
                     match &element.error {
                         Some(error) => format!("\"{}\"", error.replace('"', "\\\"")),
@@ -1667,6 +1773,20 @@ impl MediaHub {
                     .active_cues(id, track_id, time)
                     .map_err(|error| JsError::new(error.to_string()))?;
                 Ok(JsValue::String(cues_json(&cues)))
+            })),
+        )?;
+        let hub = self.clone();
+        runtime.define_host_function(
+            "__jawn_media_active_cue_lines",
+            crate::hardening::guard_host(Box::new(move |args| {
+                let id = id_arg(args.first())?;
+                let track = id_arg(args.get(1))?;
+                let time = number_arg(args.get(2), "cue time")?.max(0.0) as u64;
+                let track_id = if track == 0 { None } else { Some(track) };
+                let lines = hub
+                    .active_cue_lines(id, track_id, time)
+                    .map_err(|error| JsError::new(error.to_string()))?;
+                Ok(JsValue::String(lines_json(&lines)))
             })),
         )?;
         let hub = self.clone();
@@ -1914,6 +2034,15 @@ pub const JAWNOS_MEDIA_SHIM_JS: &str = r#"
         onvolumechange: null,
         onratechange: null,
         onerror: null,
+        onloadeddata: null,
+        ondurationchange: null,
+        oncanplaythrough: null,
+        onwaiting: null,
+        onstalled: null,
+        onsuspend: null,
+        onabort: null,
+        onemptied: null,
+        onprogress: null,
         load: function (src, durationMs) {
           fire(this, __jawn_media_load(this._id, String(src), Number(durationMs) || 0));
         },
@@ -1921,6 +2050,13 @@ pub const JAWNOS_MEDIA_SHIM_JS: &str = r#"
         pause: function () { fire(this, __jawn_media_pause(this._id)); },
         seek: function (ms) { fire(this, __jawn_media_seek(this._id, Number(ms) || 0)); },
         advance: function (ms) { fire(this, __jawn_media_advance(this._id, Number(ms) || 0)); },
+        abort: function () { fire(this, __jawn_media_abort(this._id)); },
+        suspend: function () { fire(this, __jawn_media_suspend(this._id)); },
+        activeCues: function (seconds, trackId) {
+          return JSON.parse(String(__jawn_media_active_cue_lines(
+            this._id, Number(trackId) || 0, Math.round((Number(seconds) || 0) * 1000)
+          )));
+        },
         addEventListener: function (type, fn) {
           if (!this._listeners[type]) { this._listeners[type] = []; }
           this._listeners[type].push(fn);
@@ -1976,12 +2112,9 @@ pub const JAWNOS_MEDIA_SHIM_JS: &str = r#"
         }
       });
       Object.defineProperty(element, "defaultPlaybackRate", {
-        get: function () {
-          return this._defaultPlaybackRate === undefined ? 1 : this._defaultPlaybackRate;
-        },
+        get: function () { return this.property().defaultPlaybackRate / 100; },
         set: function (value) {
           var rate = Number(value);
-          this._defaultPlaybackRate = rate;
           fire(this, __jawn_media_set_default_rate(this._id, Math.round(rate * 100)));
         }
       });
@@ -2252,6 +2385,18 @@ fn cues_json(cues: &[TextTrackCue]) -> String {
     out
 }
 
+fn lines_json(lines: &[String]) -> String {
+    let mut out = String::from("[");
+    for (index, line) in lines.iter().enumerate() {
+        if index > 0 {
+            out.push(',');
+        }
+        out.push_str(&json_quote(line));
+    }
+    out.push(']');
+    out
+}
+
 fn tracks_json(tracks: &[TextTrack]) -> String {
     let mut out = String::from("[");
     for (index, track) in tracks.iter().enumerate() {
@@ -2306,7 +2451,7 @@ fn frame_json(frame: &SinkFrame) -> String {
     };
     format!(
         "{{\"elementId\":{},\"kind\":{},\"src\":{},\"state\":{},\"currentTime\":{},\
-         \"duration\":{},\"volume\":{},\"muted\":{},\"paused\":{},\"ended\":{},\n         \"playbackRate\":{}}}",
+         \"duration\":{},\"volume\":{},\"muted\":{},\"paused\":{},\"ended\":{},\n         \"playbackRate\":{},\"defaultPlaybackRate\":{},\"codec\":{}}}",
         frame.element_id,
         kind,
         json_quote(&frame.src),
@@ -2317,7 +2462,9 @@ fn frame_json(frame: &SinkFrame) -> String {
         frame.muted,
         frame.paused,
         frame.ended,
-        frame.playback_rate
+        frame.playback_rate,
+        frame.default_playback_rate,
+        json_quote(&frame.codec)
     )
 }
 
@@ -2369,7 +2516,10 @@ mod tests {
             vec![
                 MediaEvent::LoadStart,
                 MediaEvent::LoadedMetadata,
-                MediaEvent::CanPlay
+                MediaEvent::LoadedData,
+                MediaEvent::DurationChange,
+                MediaEvent::CanPlay,
+                MediaEvent::CanPlayThrough
             ]
         );
         assert_eq!(element.state, MediaState::Ready);
@@ -2405,7 +2555,10 @@ mod tests {
         element.play().unwrap();
         assert_eq!(element.pause(), vec![MediaEvent::Pause]);
         assert!(element.pause().is_empty());
-        assert_eq!(element.seek(900), vec![MediaEvent::Seeking, MediaEvent::Seeked]);
+        assert_eq!(
+            element.seek(900),
+            vec![MediaEvent::Seeking, MediaEvent::TimeUpdate, MediaEvent::Seeked]
+        );
         assert_eq!(element.current_time_ms, 500);
         element.seek(100);
         assert_eq!(element.current_time_ms, 100);
@@ -2558,7 +2711,9 @@ mod tests {
                     &[id.into(), "/song.mp3".into(), 1000.0.into()]
                 )
                 .unwrap(),
-            JsValue::String("loadstart,loadedmetadata,canplay".into())
+            JsValue::String(
+                "loadstart,loadedmetadata,loadeddata,durationchange,canplay,canplaythrough".into()
+            )
         );
         assert_eq!(
             runtime
@@ -3081,6 +3236,161 @@ mod tests {
                 .unwrap()
                 .contains("\"state\":\"empty\""),
             true
+        );
+    }
+
+    #[test]
+    fn media_remaining_events_dispatch_in_order() {
+        let names: Vec<&str> = [
+            MediaEvent::LoadedData,
+            MediaEvent::DurationChange,
+            MediaEvent::CanPlayThrough,
+            MediaEvent::Waiting,
+            MediaEvent::Stalled,
+            MediaEvent::Suspend,
+            MediaEvent::Abort,
+            MediaEvent::Emptied,
+            MediaEvent::Progress,
+        ]
+        .iter()
+        .map(|event| event.as_str())
+        .collect();
+        assert_eq!(
+            names,
+            vec![
+                "loadeddata",
+                "durationchange",
+                "canplaythrough",
+                "waiting",
+                "stalled",
+                "suspend",
+                "abort",
+                "emptied",
+                "progress",
+            ]
+        );
+        let mut element = MediaElement::new(MediaKind::Video);
+        let loaded = element.load("/clip.mp4", 1000);
+        let position = |want: MediaEvent, events: &[MediaEvent]| {
+            events.iter().position(|event| *event == want).unwrap()
+        };
+        assert!(position(MediaEvent::LoadedData, &loaded)
+            < position(MediaEvent::DurationChange, &loaded));
+        assert!(position(MediaEvent::CanPlay, &loaded)
+            < position(MediaEvent::CanPlayThrough, &loaded));
+        assert_eq!(element.suspend(), vec![MediaEvent::Suspend]);
+        assert_eq!(element.abort(), vec![MediaEvent::Abort, MediaEvent::Emptied]);
+        assert_eq!(element.state, MediaState::Empty);
+        assert!(element.src.is_empty());
+    }
+
+    #[test]
+    fn media_default_rate_cues_and_state_json() {
+        let hub = MediaHub::new();
+        let id = hub.create(MediaKind::Video);
+        hub.load(id, "/clip.mp4", 5000).unwrap();
+        let track = hub
+            .add_text_track(id, "captions", "English", "en")
+            .unwrap();
+        hub.add_cue(id, track, 0, 1000, "Hello").unwrap();
+        hub.add_cue(id, track, 500, 1500, "World").unwrap();
+        hub.add_cue(id, track, 2000, 3000, "Later").unwrap();
+        assert_eq!(
+            hub.active_cue_lines(id, None, 750).unwrap(),
+            vec!["Hello".to_string(), "World".to_string()]
+        );
+        assert_eq!(
+            hub.active_cue_lines(id, None, 1200).unwrap(),
+            vec!["World".to_string()]
+        );
+        assert!(hub.active_cue_lines(id, None, 4000).unwrap().is_empty());
+
+        hub.with_element(id, |element| element.set_default_playback_rate(200))
+            .unwrap();
+        let mut runtime = RecordingRuntime::new();
+        hub.install_host_functions(&mut runtime).unwrap();
+        let state = runtime
+            .call_global("__jawn_media_state", &[(id as f64).into()])
+            .unwrap();
+        let state = state.as_str().unwrap();
+        assert!(state.contains("\"defaultPlaybackRate\":200"), "{state}");
+        let lines = runtime
+            .call_global(
+                "__jawn_media_active_cue_lines",
+                &[(id as f64).into(), 0.0.into(), 750.0.into()],
+            )
+            .unwrap();
+        assert_eq!(lines.as_str().unwrap(), "[\"Hello\",\"World\"]");
+    }
+
+    #[test]
+    fn media_sink_frame_reports_codec_and_rate() {
+        let mut element = MediaElement::new(MediaKind::Video);
+        element.load("/clip.mp4", 1000);
+        element.set_default_playback_rate(150);
+        let frame = element.sink_frame(7);
+        assert_eq!(frame.element_id, 7);
+        assert_eq!(frame.codec, "avc1");
+        assert_eq!(frame.default_playback_rate, 150);
+        let json = frame_json(&frame);
+        assert!(json.contains("\"codec\":\"avc1\""), "{json}");
+        assert!(json.contains("\"defaultPlaybackRate\":150"), "{json}");
+    }
+
+    #[test]
+    fn media_cue_and_event_host_functions_cross_the_seam() {
+        let hub = MediaHub::new();
+        let mut runtime = RecordingRuntime::new();
+        hub.install_host_functions(&mut runtime).unwrap();
+        let id = runtime
+            .call_global("__jawn_media_create", &["video".into()])
+            .unwrap()
+            .as_f64()
+            .unwrap();
+        let loaded = runtime
+            .call_global(
+                "__jawn_media_load",
+                &[id.into(), "/clip.mp4".into(), 2000.0.into()],
+            )
+            .unwrap();
+        assert_eq!(
+            loaded,
+            JsValue::String(
+                "loadstart,loadedmetadata,loadeddata,durationchange,canplay,canplaythrough".into()
+            )
+        );
+        let track = runtime
+            .call_global(
+                "__jawn_media_add_track",
+                &[id.into(), "captions".into(), "EN".into(), "en".into()],
+            )
+            .unwrap()
+            .as_f64()
+            .unwrap();
+        runtime
+            .call_global(
+                "__jawn_media_add_cue",
+                &[id.into(), track.into(), 0.0.into(), 1000.0.into(), "Seam".into()],
+            )
+            .unwrap();
+        let lines = runtime
+            .call_global(
+                "__jawn_media_active_cue_lines",
+                &[id.into(), 0.0.into(), 500.0.into()],
+            )
+            .unwrap();
+        assert_eq!(lines, JsValue::String("[\"Seam\"]".into()));
+        assert_eq!(
+            runtime
+                .call_global("__jawn_media_abort", &[id.into()])
+                .unwrap(),
+            JsValue::String("abort,emptied".into())
+        );
+        assert_eq!(
+            runtime
+                .call_global("__jawn_media_suspend", &[id.into()])
+                .unwrap(),
+            JsValue::String("suspend".into())
         );
     }
 }

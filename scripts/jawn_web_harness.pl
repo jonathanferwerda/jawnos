@@ -77,6 +77,24 @@ my @rows = (
     { id => 'real_manager_js', area => 'A4.6 real Manager page scripts (jQuery UI load, Manager bundle parse budget)',
       verify => 'cargo test -p jawn-web --features jawnjs --test a49_real_manager_js',
       status => { jawnjs => 'UNKNOWN', none => 'SHIM-NEEDED' } },
+    { id => 'a7_canvas2d', area => 'A7 canvas 2D shim (fillRect + getImageData)',
+      verify => 'cargo test -p jawn-web --features jawnjs --test a7_compat_harness',
+      status => { jawnjs => 'PASS', none => 'SHIM-NEEDED' } },
+    { id => 'a7_webgl', area => 'A7 WebGL software raster shim (clear + readPixels)',
+      verify => 'cargo test -p jawn-web --features jawnjs --test a7_compat_harness',
+      status => { jawnjs => 'PASS', none => 'SHIM-NEEDED' } },
+    { id => 'a7_rtc_datachannel', area => 'A7 RTC data channel shim (RTCPeerConnection/createDataChannel)',
+      verify => 'cargo test -p jawn-web --features jawnjs --test a7_compat_harness',
+      status => { jawnjs => 'PASS', none => 'SHIM-NEEDED' } },
+    { id => 'a7_get_user_media', area => 'A7 getUserMedia capture shim (host grant required)',
+      verify => 'cargo test -p jawn-web --features jawnjs --test a7_compat_harness',
+      status => { jawnjs => 'SHIM-NEEDED', none => 'SHIM-NEEDED' } },
+    { id => 'a7_mse', area => 'A7 MediaSource shim (addSourceBuffer + appendBuffer)',
+      verify => 'cargo test -p jawn-web --features jawnjs --test a7_compat_harness',
+      status => { jawnjs => 'PASS', none => 'SHIM-NEEDED' } },
+    { id => 'a7_webaudio', area => 'A7 WebAudio graph shim (oscillator/gain/render)',
+      verify => 'cargo test -p jawn-web --features jawnjs --test a7_compat_harness',
+      status => { jawnjs => 'PASS', none => 'SHIM-NEEDED' } },
 );
 
 sub machine_label {
@@ -139,6 +157,9 @@ sub run_rows {
         real_manager_js => run_cargo_test(
             $cargo, '-p', 'jawn-web', '--features', 'jawnjs', '--test', 'a49_real_manager_js'
         ),
+        a7_matrix => run_cargo_test(
+            $cargo, '-p', 'jawn-web', '--features', 'jawnjs', '--test', 'a7_compat_harness'
+        ),
         script_lifecycle => run_cargo_test(
             $cargo, '-p', 'jawn-web', '--features', 'jawnjs', '--test', 'a4_watchdog'
         ),
@@ -164,6 +185,7 @@ sub run_rows {
     my @failed;
     for my $id (qw(
         jawnjs_runtime shim_parse real_page_check jquery_native real_manager_js
+        a7_matrix
         script_lifecycle event_loop dom_forms_events fetch_xhr_websocket
         storage_cookies promises_timers_modules error_containment
     )) {
@@ -181,6 +203,9 @@ sub row_statuses {
         }
         if ($row->{id} eq 'error_containment') {
             $status{jawnjs} = $run->{results}{real_page_check}{ok} ? 'PASS' : 'FAIL';
+        }
+        if ($row->{id} =~ /^a7_/ && $run->{results}{a7_matrix}) {
+            $status{jawnjs} = 'FAIL' unless $run->{results}{a7_matrix}{ok};
         }
     }
     return \%status;

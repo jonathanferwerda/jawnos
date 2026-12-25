@@ -3051,5 +3051,73 @@ settings/flag change. Tests: `desktop/tests/test_jawn_web_shell.py`,
   `hidden_attribute_maps_to_display_none`,
   `percentage_and_fixed_heights_hold_the_companion_box`,
   `clearing_a_never_set_timer_is_a_noop`.
+## A7 breadth and compatibility harness landed 2026-12-25 (jobs 00000218-00000221, 00000223)
+
+- **A7 WebAudio compressor, convolver, channel merge/split and spatial panner
+  landed 2026-12-25:** `src/audio.rs` adds `DynamicsCompressor` (threshold,
+  knee, ratio, attack/release with an envelope follower), `Convolver`
+  (impulse `AudioBuffer` with bounded history and normalisation),
+  `ChannelMerger`/`ChannelSplitter` (1..=32 channels),
+  `Panner` (spatial position, equal-power azimuth and distance attenuation),
+  `render_stereo` is stereo-aware through gain/analyser/wave-shaper/panner and
+  channel nodes so `StereoPannerNode` gains apply per channel, hosts
+  `__jawn_audio_create_compressor` + parameter hosts,
+  `__jawn_audio_create_convolver`/`_convolver_buffer`,
+  `__jawn_audio_create_channel_merger`/`_splitter`,
+  `__jawn_audio_create_panner`/`__jawn_audio_panner_position`, and shim
+  `createDynamicsCompressor`/`createConvolver`/`createChannelMerger`/
+  `createChannelSplitter`/`createPanner`; `OfflineAudioContext` is tracked.
+  Tests: `audio_dynamics_compressor_attenuates_and_round_trips`,
+  `audio_convolver_impulse_and_host_seam`,
+  `audio_channel_merger_splitter_and_panner_nodes`,
+  `audio_stereo_panner_applies_gains_in_stereo_render`,
+  `audio_new_nodes_host_functions_and_shim_cross_the_seam`.
+- **A7 media default-rate state JSON, cue rendering and remaining events
+  landed 2026-12-25:** `src/media.rs` adds `LoadedData`, `DurationChange`,
+  `CanPlayThrough`, `Waiting`, `Stalled`, `Suspend`, `Abort`, `Emptied` and
+  `Progress` to `MediaEvent` (dispatch on load/seek/abort/suspend),
+  `defaultPlaybackRate` and the seam `codec` in the state/frame JSON and
+  `SinkFrame`, `MediaHub::active_cue_lines` for overlay cue rendering,
+  `__jawn_media_active_cue_lines`/`__jawn_media_abort`/`__jawn_media_suspend`
+  hosts and the shim's `activeCues`/event handlers. Tests:
+  `media_remaining_events_dispatch_in_order`,
+  `media_default_rate_cues_and_state_json`,
+  `media_sink_frame_reports_codec_and_rate`,
+  `media_cue_and_event_host_functions_cross_the_seam`.
+- **A7 RTC reliability wiring, DTMF sender and transport seam landed
+  2026-12-25:** `src/rtc.rs` adds
+  `create_data_channel_with_reliability` and host
+  `__jawn_rtc_create_data_channel_reliable` so the shim's `createDataChannel`
+  forwards `maxRetransmits`/`maxPacketLifeTime`/`protocol` (invalid
+  configurations refused), a DTMF sender (`DtmfSender`,
+  `create_dtmf_sender`/`insert_dtmf`/`take_dtmf_tones`,
+  `__jawn_rtc_create_dtmf_sender`/`__jawn_rtc_insert_dtmf`/
+  `__jawn_rtc_take_dtmf_tones`, shim `createDTMFSender`), channel reliability
+  in the channel state JSON, and the `RtcTransport` seam with
+  `RecordingRtcTransport`. Tests:
+  `rtc_reliability_reaches_create_data_channel_host_and_shim`,
+  `rtc_dtmf_sender_validates_and_queues_tones`,
+  `rtc_native_transport_seam_records_sends`,
+  `rtc_stats_and_dtmf_host_functions_cross_the_seam`.
+- **A7 WebGL stencil, polygon offset and line width landed 2026-12-25:**
+  `src/webgl.rs` adds stencil state (`stencilFunc`/`stencilOp`/`stencilMask`/
+  `clearStencil` and a per-pixel stencil buffer applied in the raster),
+  `polygonOffset` (depth offset when `GL_POLYGON_OFFSET_FILL` is enabled) and
+  `lineWidth`, with hosts `__jawn_webgl_stencil_func`/`_stencil_op`/
+  `_stencil_mask`/`_clear_stencil`/`_polygon_offset`/`_line_width` and shim
+  methods; the module doc records the WebGL2 entry points and the software
+  raster seam. Tests:
+  `webgl_stencil_func_ops_mask_and_clear_state`,
+  `webgl_stencil_test_masks_pixels_in_raster`,
+  `webgl_polygon_offset_and_line_width_state_validate`,
+  `webgl_stencil_offset_line_width_hosts_and_shim_cross_the_seam`.
+- **A7 compatibility harness runtime pages landed 2026-12-25:**
+  `engine/crates/jawn-web/tests/a7_compat_harness.rs` boots one runtime page
+  per A7 matrix row (canvas2d, webgl, rtc_datachannel, get_user_media, mse,
+  webaudio) on `jawnjs`, reports PASS/FAIL/SHIM-NEEDED against the reference
+  oracle table and records `get_user_media` as SHIM-NEEDED (host grant);
+  `scripts/jawn_web_harness.pl` adds the six `a7_*` rows and the `a7_matrix`
+  cargo run. Tests: `a7_compat_matrix_rows_report_pass_or_shim` and
+  `t/2181-jawn-web-a7-testing-next5.t`.
 
 

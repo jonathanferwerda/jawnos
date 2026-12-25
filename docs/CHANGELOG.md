@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-25
 
+- v0.1.7379 - engine: jawn-web A7 breadth and compatibility harness (jobs 218-221, 223)
 - v0.1.7378 - engine: A4.9.5e per-machine thread measurements
 - engine: A4.9.5d A4.9 exit checks and docs
 - engine: A4.9.5c Office parse thread on jawnos.spawn with fallback

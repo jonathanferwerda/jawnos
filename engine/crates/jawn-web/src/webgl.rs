@@ -8,6 +8,23 @@
 //! Canvas 2D. Host functions `__jawn_webgl_*` and `JAWNOS_WEBGL_SHIM_JS`
 //! expose the context to page script and install `WebGLRenderingContext`;
 //! strides and offsets are in float elements for the shim.
+//!
+//! **Software raster seam:** `draw_arrays` builds a `RasterState` and calls
+//! `rasterize_triangle`, which walks each triangle's pixel box, interpolates
+//! depth/colour/UV with barycentrics, applies the stencil test/ops, the depth
+//! test (with optional polygon offset), blending and the colour write mask,
+//! and writes pixels into the `jawn-ui`-backed `Canvas` (plus the depth and
+//! stencil buffers). A future GPU or fixed-function seam plugs in behind
+//! `rasterize_triangle` without changing the `WebGlContext` state or the JS
+//! surface.
+//!
+//! **WebGL2 entry points:** `getContext("webgl2")` returns this same context
+//! (see the shim's `getContext`), so the WebGL1 surface is reachable from
+//! WebGL2 pages. WebGL2-only entry points not yet implemented are tracked:
+//! `createVertexArray`/VAOs, `texImage3D`/`texSubImage2D`, transform
+//! feedback, uniform buffer objects, instanced draws (`drawArraysInstanced`),
+//! the integer/GLSL ES 3.00 shader surface and `getBufferSubData`/
+//! `getQueryParameter`.
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -61,6 +78,17 @@ pub const GL_BACK: u32 = 0x0405;
 pub const GL_FRONT_AND_BACK: u32 = 0x0408;
 pub const GL_CW: u32 = 0x0900;
 pub const GL_CCW: u32 = 0x0901;
+pub const GL_STENCIL_TEST: u32 = 0x0b90;
+pub const GL_STENCIL_BUFFER_BIT: u32 = 0x0400;
+pub const GL_KEEP: u32 = 0x1e00;
+pub const GL_REPLACE: u32 = 0x1e01;
+pub const GL_INCR: u32 = 0x1e02;
+pub const GL_DECR: u32 = 0x1e03;
+pub const GL_INVERT: u32 = 0x150a;
+pub const GL_INCR_WRAP: u32 = 0x8507;
+pub const GL_DECR_WRAP: u32 = 0x8508;
+pub const GL_POLYGON_OFFSET_FILL: u32 = 0x8037;
+pub const MAX_WEBGL_LINE_WIDTH: f32 = 64.0;
 pub const MAX_WEBGL_BUFFER_FLOATS: usize = 65_536;
 pub const MAX_WEBGL_DRAW_VERTICES: usize = 16_384;
 pub const MAX_WEBGL_DIMENSION: u32 = 4096;
@@ -244,6 +272,19 @@ pub struct WebGlContext {
     depth_mask: bool,
     clear_depth: f32,
     depth_buffer: Vec<f32>,
+    stencil_test: bool,
+    stencil_func: u32,
+    stencil_ref: u8,
+    stencil_value_mask: u8,
+    stencil_fail: u32,
+    stencil_zfail: u32,
+    stencil_zpass: u32,
+    stencil_write_mask: u8,
+    clear_stencil: i32,
+    stencil_buffer: Vec<u8>,
+    polygon_offset: Option<(f32, f32)>,
+    polygon_offset_fill: bool,
+    line_width: f32,
     blend: bool,
     blend_src: u32,
     blend_dst: u32,
@@ -288,6 +329,19 @@ impl WebGlContext {
             depth_mask: true,
             clear_depth: 1.0,
             depth_buffer: vec![1.0; (width * height) as usize],
+            stencil_test: false,
+            stencil_func: GL_ALWAYS,
+            stencil_ref: 0,
+            stencil_value_mask: 0xff,
+            stencil_fail: GL_KEEP,
+            stencil_zfail: GL_KEEP,
+            stencil_zpass: GL_KEEP,
+            stencil_write_mask: 0xff,
+            clear_stencil: 0,
+            stencil_buffer: vec![0u8; (width * height) as usize],
+            polygon_offset: None,
+            polygon_offset_fill: false,
+            line_width: 1.0,
             blend: false,
             blend_src: GL_ONE,
             blend_dst: GL_ZERO,
@@ -373,6 +427,10 @@ impl WebGlContext {
             let depth = self.clear_depth;
             self.depth_buffer.fill(depth);
         }
+        if mask & GL_STENCIL_BUFFER_BIT != 0 {
+            let value = self.clear_stencil as u8;
+            self.stencil_buffer.fill(value);
+        }
     }
 
     pub fn viewport(&mut self, x: i32, y: i32, width: i32, height: i32) {
@@ -420,6 +478,8 @@ impl WebGlContext {
             GL_DEPTH_TEST => self.depth_test = true,
             GL_BLEND => self.blend = true,
             GL_CULL_FACE => self.cull_face = true,
+            GL_STENCIL_TEST => self.stencil_test = true,
+            GL_POLYGON_OFFSET_FILL => self.polygon_offset_fill = true,
             0x0c11 => self.scissor_test = true, // GL_SCISSOR_TEST
             _ => {}
         }
@@ -430,6 +490,8 @@ impl WebGlContext {
             GL_DEPTH_TEST => self.depth_test = false,
             GL_BLEND => self.blend = false,
             GL_CULL_FACE => self.cull_face = false,
+            GL_STENCIL_TEST => self.stencil_test = false,
+            GL_POLYGON_OFFSET_FILL => self.polygon_offset_fill = false,
             0x0c11 => self.scissor_test = false, // GL_SCISSOR_TEST
             _ => {}
         }
@@ -440,6 +502,8 @@ impl WebGlContext {
             GL_DEPTH_TEST => self.depth_test,
             GL_BLEND => self.blend,
             GL_CULL_FACE => self.cull_face,
+            GL_STENCIL_TEST => self.stencil_test,
+            GL_POLYGON_OFFSET_FILL => self.polygon_offset_fill,
             0x0c11 => self.scissor_test, // GL_SCISSOR_TEST
             _ => false,
         }
@@ -471,6 +535,83 @@ impl WebGlContext {
 
     pub fn clear_depth_value(&self) -> f32 {
         self.clear_depth
+    }
+
+    pub fn set_stencil_function(&mut self, func: u32, reference: i32, mask: u32) -> bool {
+        if !is_depth_function(func) {
+            return false;
+        }
+        self.stencil_func = func;
+        self.stencil_ref = reference.clamp(0, 255) as u8;
+        self.stencil_value_mask = (mask & 0xff) as u8;
+        true
+    }
+
+    pub fn stencil_function(&self) -> (u32, u8, u8) {
+        (self.stencil_func, self.stencil_ref, self.stencil_value_mask)
+    }
+
+    pub fn set_stencil_op(&mut self, fail: u32, zfail: u32, zpass: u32) -> bool {
+        if !is_stencil_op(fail) || !is_stencil_op(zfail) || !is_stencil_op(zpass) {
+            return false;
+        }
+        self.stencil_fail = fail;
+        self.stencil_zfail = zfail;
+        self.stencil_zpass = zpass;
+        true
+    }
+
+    pub fn stencil_op(&self) -> (u32, u32, u32) {
+        (self.stencil_fail, self.stencil_zfail, self.stencil_zpass)
+    }
+
+    pub fn set_stencil_mask(&mut self, mask: u32) {
+        self.stencil_write_mask = (mask & 0xff) as u8;
+    }
+
+    pub fn stencil_mask(&self) -> u8 {
+        self.stencil_write_mask
+    }
+
+    pub fn set_clear_stencil(&mut self, value: i32) {
+        self.clear_stencil = value.clamp(0, 255);
+    }
+
+    pub fn clear_stencil_value(&self) -> i32 {
+        self.clear_stencil
+    }
+
+    pub fn set_polygon_offset(&mut self, factor: f32, units: f32) -> bool {
+        if !factor.is_finite() || !units.is_finite() {
+            return false;
+        }
+        self.polygon_offset = Some((factor, units));
+        true
+    }
+
+    pub fn polygon_offset(&self) -> Option<(f32, f32)> {
+        self.polygon_offset
+    }
+
+    pub fn set_line_width(&mut self, width: f32) -> bool {
+        if !width.is_finite() || width < 0.0 {
+            return false;
+        }
+        self.line_width = width.min(MAX_WEBGL_LINE_WIDTH);
+        true
+    }
+
+    pub fn line_width(&self) -> f32 {
+        self.line_width
+    }
+
+    pub fn stencil_at(&self, x: u32, y: u32) -> Option<u8> {
+        if x >= self.width || y >= self.height {
+            return None;
+        }
+        self.stencil_buffer
+            .get((y * self.width + x) as usize)
+            .copied()
     }
 
     pub fn depth_at(&self, x: u32, y: u32) -> Option<f32> {
@@ -1137,6 +1278,16 @@ impl WebGlContext {
             } else {
                 None
             },
+            stencil_test: self.stencil_test,
+            stencil_func: self.stencil_func,
+            stencil_ref: self.stencil_ref,
+            stencil_value_mask: self.stencil_value_mask,
+            stencil_fail: self.stencil_fail,
+            stencil_zfail: self.stencil_zfail,
+            stencil_zpass: self.stencil_zpass,
+            stencil_write_mask: self.stencil_write_mask,
+            polygon_offset: self.polygon_offset,
+            polygon_offset_fill: self.polygon_offset_fill,
         };
         let mut drawn = 0usize;
         for (i0, i1, i2) in triangles {
@@ -1158,6 +1309,7 @@ impl WebGlContext {
             rasterize_triangle(
                 &mut self.canvas,
                 &mut self.depth_buffer,
+                &mut self.stencil_buffer,
                 &raster,
                 RasterVertex { x: ax, y: ay, z: a.z, color: a.color, uv: a.uv },
                 RasterVertex { x: bx, y: by, z: b.z, color: b.color, uv: b.uv },
@@ -1364,6 +1516,51 @@ fn depth_compare(func: u32, incoming: f32, stored: f32) -> bool {
     }
 }
 
+fn is_stencil_op(op: u32) -> bool {
+    matches!(
+        op,
+        GL_ZERO
+            | GL_KEEP
+            | GL_REPLACE
+            | GL_INCR
+            | GL_DECR
+            | GL_INVERT
+            | GL_INCR_WRAP
+            | GL_DECR_WRAP
+    )
+}
+
+fn stencil_compare(func: u32, reference: u8, stored: u8) -> bool {
+    match func {
+        GL_NEVER => false,
+        GL_LESS => reference < stored,
+        GL_EQUAL => reference == stored,
+        GL_LEQUAL => reference <= stored,
+        GL_GREATER => reference > stored,
+        GL_NOTEQUAL => reference != stored,
+        GL_GEQUAL => reference >= stored,
+        _ => true,
+    }
+}
+
+fn apply_stencil_op(buffer: &mut [u8], index: usize, op: u32, write_mask: u8, reference: u8) {
+    let Some(slot) = buffer.get_mut(index) else {
+        return;
+    };
+    let stored = *slot;
+    let next = match op {
+        GL_ZERO => 0,
+        GL_REPLACE => reference,
+        GL_INCR => stored.saturating_add(1),
+        GL_DECR => stored.saturating_sub(1),
+        GL_INVERT => !stored,
+        GL_INCR_WRAP => stored.wrapping_add(1),
+        GL_DECR_WRAP => stored.wrapping_sub(1),
+        _ => stored,
+    };
+    *slot = (stored & !write_mask) | (next & write_mask);
+}
+
 fn blend_factor_value(factor: u32, src_alpha: f32, dst_alpha: f32) -> f32 {
     match factor {
         GL_ZERO => 0.0,
@@ -1402,6 +1599,16 @@ struct RasterState {
     depth_func: u32,
     depth_mask: bool,
     blend: Option<(u32, u32)>,
+    stencil_test: bool,
+    stencil_func: u32,
+    stencil_ref: u8,
+    stencil_value_mask: u8,
+    stencil_fail: u32,
+    stencil_zfail: u32,
+    stencil_zpass: u32,
+    stencil_write_mask: u8,
+    polygon_offset: Option<(f32, f32)>,
+    polygon_offset_fill: bool,
 }
 
 struct RasterVertex {
@@ -1415,6 +1622,7 @@ struct RasterVertex {
 fn rasterize_triangle(
     canvas: &mut Canvas,
     depth_buffer: &mut [f32],
+    stencil_buffer: &mut [u8],
     state: &RasterState,
     a: RasterVertex,
     b: RasterVertex,
@@ -1454,13 +1662,56 @@ fn rasterize_triangle(
             let l1 = w1 / total;
             let l2 = w2 / total;
             let z = l0 * a.z + l1 * b.z + l2 * c.z;
-            let fragment_depth = ((z + 1.0) * 0.5).clamp(0.0, 1.0) as f32;
+            let mut fragment_depth = ((z + 1.0) * 0.5).clamp(0.0, 1.0) as f32;
+            if state.polygon_offset_fill {
+                if let Some((factor, units)) = state.polygon_offset {
+                    let slope =
+                        ((a.z - b.z).abs() + (b.z - c.z).abs() + (c.z - a.z).abs()) as f32;
+                    fragment_depth = (fragment_depth + factor * slope + units / 65536.0)
+                        .clamp(0.0, 1.0);
+                }
+            }
             let index = (y as u32 * canvas.width() + x as u32) as usize;
+            if state.stencil_test {
+                let stored = stencil_buffer.get(index).copied().unwrap_or(0);
+                if !stencil_compare(
+                    state.stencil_func,
+                    state.stencil_ref & state.stencil_value_mask,
+                    stored & state.stencil_value_mask,
+                ) {
+                    apply_stencil_op(
+                        stencil_buffer,
+                        index,
+                        state.stencil_fail,
+                        state.stencil_write_mask,
+                        state.stencil_ref,
+                    );
+                    continue;
+                }
+            }
             if state.depth_test {
                 let stored = depth_buffer.get(index).copied().unwrap_or(1.0);
                 if !depth_compare(state.depth_func, fragment_depth, stored) {
+                    if state.stencil_test {
+                        apply_stencil_op(
+                            stencil_buffer,
+                            index,
+                            state.stencil_zfail,
+                            state.stencil_write_mask,
+                            state.stencil_ref,
+                        );
+                    }
                     continue;
                 }
+            }
+            if state.stencil_test {
+                apply_stencil_op(
+                    stencil_buffer,
+                    index,
+                    state.stencil_zpass,
+                    state.stencil_write_mask,
+                    state.stencil_ref,
+                );
             }
             let texel = texture.map(|texture| {
                 let uv = match (a.uv, b.uv, c.uv) {
@@ -2092,6 +2343,78 @@ impl WebGlHub {
         )?;
         let hub = self.clone();
         runtime.define_host_function(
+            "__jawn_webgl_stencil_func",
+            Box::new(move |args| {
+                let id = u32_arg(args.first(), "webgl context")?;
+                let func = u32_arg(args.get(1), "stencil function")?;
+                let reference = i32_arg(args.get(2), "stencil reference")?;
+                let mask = u32_arg(args.get(3), "stencil value mask")?;
+                let ok =
+                    hub.with_context(id, |ctx| Ok(ctx.set_stencil_function(func, reference, mask)))?;
+                Ok(JsValue::Bool(ok))
+            }),
+        )?;
+        let hub = self.clone();
+        runtime.define_host_function(
+            "__jawn_webgl_stencil_op",
+            Box::new(move |args| {
+                let id = u32_arg(args.first(), "webgl context")?;
+                let fail = u32_arg(args.get(1), "stencil fail op")?;
+                let zfail = u32_arg(args.get(2), "stencil zfail op")?;
+                let zpass = u32_arg(args.get(3), "stencil zpass op")?;
+                let ok = hub.with_context(id, |ctx| Ok(ctx.set_stencil_op(fail, zfail, zpass)))?;
+                Ok(JsValue::Bool(ok))
+            }),
+        )?;
+        let hub = self.clone();
+        runtime.define_host_function(
+            "__jawn_webgl_stencil_mask",
+            Box::new(move |args| {
+                let id = u32_arg(args.first(), "webgl context")?;
+                let mask = u32_arg(args.get(1), "stencil write mask")?;
+                hub.with_context(id, |ctx| {
+                    ctx.set_stencil_mask(mask);
+                    Ok(())
+                })?;
+                Ok(JsValue::Undefined)
+            }),
+        )?;
+        let hub = self.clone();
+        runtime.define_host_function(
+            "__jawn_webgl_clear_stencil",
+            Box::new(move |args| {
+                let id = u32_arg(args.first(), "webgl context")?;
+                let value = i32_arg(args.get(1), "clear stencil")?;
+                hub.with_context(id, |ctx| {
+                    ctx.set_clear_stencil(value);
+                    Ok(())
+                })?;
+                Ok(JsValue::Undefined)
+            }),
+        )?;
+        let hub = self.clone();
+        runtime.define_host_function(
+            "__jawn_webgl_polygon_offset",
+            Box::new(move |args| {
+                let id = u32_arg(args.first(), "webgl context")?;
+                let factor = number_arg(args.get(1), "polygon offset factor")? as f32;
+                let units = number_arg(args.get(2), "polygon offset units")? as f32;
+                let ok = hub.with_context(id, |ctx| Ok(ctx.set_polygon_offset(factor, units)))?;
+                Ok(JsValue::Bool(ok))
+            }),
+        )?;
+        let hub = self.clone();
+        runtime.define_host_function(
+            "__jawn_webgl_line_width",
+            Box::new(move |args| {
+                let id = u32_arg(args.first(), "webgl context")?;
+                let width = number_arg(args.get(1), "line width")? as f32;
+                let ok = hub.with_context(id, |ctx| Ok(ctx.set_line_width(width)))?;
+                Ok(JsValue::Bool(ok))
+            }),
+        )?;
+        let hub = self.clone();
+        runtime.define_host_function(
             "__jawn_webgl_remove",
             Box::new(move |args| {
                 let id = u32_arg(args.first(), "webgl context")?;
@@ -2209,6 +2532,16 @@ pub const JAWNOS_WEBGL_SHIM_JS: &str = r#"
     FRONT_AND_BACK: 0x0408,
     CW: 0x0900,
     CCW: 0x0901,
+    STENCIL_TEST: 0x0b90,
+    STENCIL_BUFFER_BIT: 0x0400,
+    KEEP: 0x1e00,
+    REPLACE: 0x1e01,
+    INCR: 0x1e02,
+    DECR: 0x1e03,
+    INVERT: 0x150a,
+    INCR_WRAP: 0x8507,
+    DECR_WRAP: 0x8508,
+    POLYGON_OFFSET_FILL: 0x8037,
     NO_ERROR: 0
   };
   function base64FromBytes(bytes) {
@@ -2273,6 +2606,31 @@ pub const JAWNOS_WEBGL_SHIM_JS: &str = r#"
       },
       frontFace: function (face) {
         return !!__jawn_webgl_front_face(this._id, Number(face) || 0);
+      },
+      stencilFunc: function (func, ref, mask) {
+        return !!__jawn_webgl_stencil_func(
+          this._id, Number(func) || 0, Number(ref) || 0,
+          mask === undefined ? 255 : Number(mask) || 0
+        );
+      },
+      stencilOp: function (fail, zfail, zpass) {
+        return !!__jawn_webgl_stencil_op(
+          this._id, Number(fail) || 0, Number(zfail) || 0, Number(zpass) || 0
+        );
+      },
+      stencilMask: function (mask) {
+        return __jawn_webgl_stencil_mask(this._id, Number(mask) || 0);
+      },
+      clearStencil: function (value) {
+        return __jawn_webgl_clear_stencil(this._id, Math.round(Number(value) || 0));
+      },
+      polygonOffset: function (factor, units) {
+        return !!__jawn_webgl_polygon_offset(
+          this._id, Number(factor) || 0, Number(units) || 0
+        );
+      },
+      lineWidth: function (width) {
+        return !!__jawn_webgl_line_width(this._id, Number(width) || 0);
       },
       createShader: function (kind) {
         return __jawn_webgl_create_shader(this._id, Number(kind) || 0);
@@ -3177,5 +3535,165 @@ mod tests {
                 .unwrap(),
             JsValue::Bool(true)
         );
+    }
+
+    #[test]
+    fn webgl_stencil_func_ops_mask_and_clear_state() {
+        let mut ctx = WebGlContext::new(1, 4, 4);
+        assert_eq!(ctx.stencil_function(), (GL_ALWAYS, 0, 0xff));
+        assert_eq!(ctx.stencil_op(), (GL_KEEP, GL_KEEP, GL_KEEP));
+        assert_eq!(ctx.stencil_mask(), 0xff);
+        assert_eq!(ctx.clear_stencil_value(), 0);
+        assert!(ctx.set_stencil_function(GL_LESS, 300, 0x1ff));
+        assert_eq!(ctx.stencil_function(), (GL_LESS, 255, 0xff));
+        assert!(!ctx.set_stencil_function(0xdead, 0, 0xff));
+        assert_eq!(ctx.stencil_function(), (GL_LESS, 255, 0xff));
+        assert!(ctx.set_stencil_op(GL_KEEP, GL_REPLACE, GL_INVERT));
+        assert_eq!(ctx.stencil_op(), (GL_KEEP, GL_REPLACE, GL_INVERT));
+        assert!(!ctx.set_stencil_op(0xdead, GL_KEEP, GL_KEEP));
+        assert_eq!(ctx.stencil_op(), (GL_KEEP, GL_REPLACE, GL_INVERT));
+        ctx.set_stencil_mask(0x0f);
+        assert_eq!(ctx.stencil_mask(), 0x0f);
+        assert!(!ctx.is_enabled(GL_STENCIL_TEST));
+        ctx.enable(GL_STENCIL_TEST);
+        assert!(ctx.is_enabled(GL_STENCIL_TEST));
+        ctx.disable(GL_STENCIL_TEST);
+        assert!(!ctx.is_enabled(GL_STENCIL_TEST));
+        ctx.set_clear_stencil(200);
+        assert_eq!(ctx.clear_stencil_value(), 200);
+        ctx.clear(GL_STENCIL_BUFFER_BIT);
+        assert_eq!(ctx.stencil_at(0, 0), Some(200));
+        assert_eq!(ctx.stencil_at(4, 0), None);
+    }
+
+    #[test]
+    fn webgl_stencil_test_masks_pixels_in_raster() {
+        let mut ctx = WebGlContext::new(1, 8, 8);
+        ctx.set_clear_color(0.0, 0.0, 0.0, 1.0);
+        ctx.clear(GL_COLOR_BUFFER_BIT | GL_STENCIL_BUFFER_BIT);
+        let program = program(&mut ctx);
+        let uniform = ctx.get_uniform_location(program, "uColor").unwrap();
+        ctx.uniform4f(uniform, 1.0, 0.0, 0.0, 1.0).unwrap();
+        let buffer = ctx.create_buffer();
+        ctx.bind_buffer(buffer).unwrap();
+        ctx.buffer_data(&[-1.0, -1.0, 3.0, -1.0, -1.0, 3.0]).unwrap();
+        ctx.enable_vertex_attrib_array(0);
+        ctx.vertex_attrib_pointer(0, 2, 0, 0);
+        ctx.enable(GL_STENCIL_TEST);
+        assert!(ctx.set_stencil_function(GL_ALWAYS, 1, 0xff));
+        assert!(ctx.set_stencil_op(GL_KEEP, GL_KEEP, GL_REPLACE));
+        ctx.set_stencil_mask(0xff);
+        ctx.draw_arrays(GL_TRIANGLES, 0, 3).unwrap();
+        assert_eq!(ctx.stencil_at(4, 4), Some(1));
+        assert_eq!(ctx.canvas().pixel(4, 4), Some(Color::rgba(255, 0, 0, 255)));
+        ctx.set_clear_color(0.0, 0.0, 0.0, 1.0);
+        ctx.clear(GL_COLOR_BUFFER_BIT);
+        assert_eq!(ctx.stencil_at(4, 4), Some(1));
+        ctx.uniform4f(uniform, 0.0, 1.0, 0.0, 1.0).unwrap();
+        assert!(ctx.set_stencil_function(GL_EQUAL, 0, 0xff));
+        ctx.draw_arrays(GL_TRIANGLES, 0, 3).unwrap();
+        assert_eq!(ctx.canvas().pixel(4, 4), Some(Color::rgba(0, 0, 0, 255)));
+        assert!(ctx.set_stencil_function(GL_EQUAL, 1, 0xff));
+        ctx.draw_arrays(GL_TRIANGLES, 0, 3).unwrap();
+        assert_eq!(ctx.canvas().pixel(4, 4), Some(Color::rgba(0, 255, 0, 255)));
+    }
+
+    #[test]
+    fn webgl_polygon_offset_and_line_width_state_validate() {
+        let mut ctx = WebGlContext::new(1, 4, 4);
+        assert_eq!(ctx.line_width(), 1.0);
+        assert!(ctx.set_line_width(2.5));
+        assert_eq!(ctx.line_width(), 2.5);
+        assert!(ctx.set_line_width(999.0));
+        assert_eq!(ctx.line_width(), MAX_WEBGL_LINE_WIDTH);
+        assert!(!ctx.set_line_width(-1.0));
+        assert!(!ctx.set_line_width(f32::NAN));
+        assert_eq!(ctx.line_width(), MAX_WEBGL_LINE_WIDTH);
+        assert_eq!(ctx.polygon_offset(), None);
+        assert!(ctx.set_polygon_offset(1.0, 2.0));
+        assert_eq!(ctx.polygon_offset(), Some((1.0, 2.0)));
+        assert!(!ctx.set_polygon_offset(f32::INFINITY, 0.0));
+        assert!(!ctx.set_polygon_offset(0.0, f32::NAN));
+        assert_eq!(ctx.polygon_offset(), Some((1.0, 2.0)));
+        assert!(!ctx.is_enabled(GL_POLYGON_OFFSET_FILL));
+        ctx.enable(GL_POLYGON_OFFSET_FILL);
+        assert!(ctx.is_enabled(GL_POLYGON_OFFSET_FILL));
+        ctx.disable(GL_POLYGON_OFFSET_FILL);
+        assert!(!ctx.is_enabled(GL_POLYGON_OFFSET_FILL));
+    }
+
+    #[test]
+    fn webgl_stencil_offset_line_width_hosts_and_shim_cross_the_seam() {
+        let hub = WebGlHub::new();
+        let mut runtime = RecordingRuntime::new();
+        hub.install_host_functions(&mut runtime).unwrap();
+        assert!(runtime.evals.iter().any(|script| {
+            script.contains("stencilFunc")
+                && script.contains("stencilOp")
+                && script.contains("polygonOffset")
+                && script.contains("lineWidth")
+                && script.contains("STENCIL_TEST: 0x0b90")
+        }));
+        let ctx = runtime
+            .call_global("__jawn_webgl_create", &[4.0.into(), 4.0.into()])
+            .unwrap()
+            .as_f64()
+            .unwrap();
+        assert_eq!(
+            runtime
+                .call_global(
+                    "__jawn_webgl_stencil_func",
+                    &[
+                        ctx.into(),
+                        (GL_ALWAYS as f64).into(),
+                        1.0.into(),
+                        255.0.into()
+                    ]
+                )
+                .unwrap(),
+            JsValue::Bool(true)
+        );
+        assert_eq!(
+            runtime
+                .call_global(
+                    "__jawn_webgl_stencil_op",
+                    &[
+                        ctx.into(),
+                        (GL_KEEP as f64).into(),
+                        (GL_KEEP as f64).into(),
+                        (GL_REPLACE as f64).into()
+                    ]
+                )
+                .unwrap(),
+            JsValue::Bool(true)
+        );
+        runtime
+            .call_global("__jawn_webgl_stencil_mask", &[ctx.into(), 15.0.into()])
+            .unwrap();
+        runtime
+            .call_global("__jawn_webgl_clear_stencil", &[ctx.into(), 9.0.into()])
+            .unwrap();
+        assert_eq!(
+            runtime
+                .call_global(
+                    "__jawn_webgl_polygon_offset",
+                    &[ctx.into(), 1.0.into(), 2.0.into()]
+                )
+                .unwrap(),
+            JsValue::Bool(true)
+        );
+        assert_eq!(
+            runtime
+                .call_global("__jawn_webgl_line_width", &[ctx.into(), 3.0.into()])
+                .unwrap(),
+            JsValue::Bool(true)
+        );
+        let stored = hub.context(ctx as u32).unwrap();
+        assert_eq!(stored.stencil_function(), (GL_ALWAYS, 1, 255));
+        assert_eq!(stored.stencil_op(), (GL_KEEP, GL_KEEP, GL_REPLACE));
+        assert_eq!(stored.stencil_mask(), 15);
+        assert_eq!(stored.clear_stencil_value(), 9);
+        assert_eq!(stored.polygon_offset(), Some((1.0, 2.0)));
+        assert_eq!(stored.line_width(), 3.0);
     }
 }

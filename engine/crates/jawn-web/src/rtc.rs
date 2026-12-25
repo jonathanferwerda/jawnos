@@ -254,6 +254,14 @@ pub struct RtcDataChannel {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DtmfSender {
+    pub id: u32,
+    pub tones: Vec<String>,
+    pub duration_ms: u16,
+    pub inter_tone_gap_ms: u16,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct IceCandidatePair {
     pub local: String,
     pub remote: String,
@@ -364,6 +372,8 @@ pub struct RtcConnection {
     messages_received: u64,
     pub data_channels: BTreeMap<u32, RtcDataChannel>,
     next_channel: u32,
+    next_dtmf_sender: u32,
+    dtmf_senders: BTreeMap<u32, DtmfSender>,
 }
 
 impl RtcConnection {
@@ -385,6 +395,8 @@ impl RtcConnection {
             messages_received: 0,
             data_channels: BTreeMap::new(),
             next_channel: 1,
+            next_dtmf_sender: 1,
+            dtmf_senders: BTreeMap::new(),
         }
     }
 
@@ -634,12 +646,13 @@ impl RtcConnection {
         }
     }
 
-    /// Create a data channel; it opens once the connection is negotiated.
-    pub fn create_data_channel(
+    /// Create a data channel with an explicit reliability configuration.
+    pub fn create_data_channel_with_reliability(
         &mut self,
         label: &str,
-        ordered: bool,
+        reliability: DataChannelReliability,
     ) -> Result<u32, RtcError> {
+        reliability.validate()?;
         self.ensure_open()?;
         let label = label.trim();
         if label.is_empty() {
@@ -660,10 +673,10 @@ impl RtcConnection {
             RtcDataChannel {
                 id,
                 label: label.to_string(),
-                ordered,
-                max_retransmits: None,
-                max_packet_life_time_ms: None,
-                protocol: String::new(),
+                ordered: reliability.ordered,
+                max_retransmits: reliability.max_retransmits,
+                max_packet_life_time_ms: reliability.max_packet_life_time_ms,
+                protocol: reliability.protocol,
                 state,
                 messages: Vec::new(),
                 received: Vec::new(),
@@ -672,6 +685,92 @@ impl RtcConnection {
             },
         );
         Ok(id)
+    }
+
+    /// Create a data channel; it opens once the connection is negotiated.
+    pub fn create_data_channel(
+        &mut self,
+        label: &str,
+        ordered: bool,
+    ) -> Result<u32, RtcError> {
+        self.create_data_channel_with_reliability(label, DataChannelReliability::from_ordered(ordered))
+    }
+
+    /// Create a DTMF sender on this connection (needs an open connection).
+    pub fn create_dtmf_sender(&mut self) -> Result<u32, RtcError> {
+        self.ensure_open()?;
+        let id = self.next_dtmf_sender.max(1);
+        self.next_dtmf_sender = id.wrapping_add(1).max(1);
+        self.dtmf_senders.insert(
+            id,
+            DtmfSender {
+                id,
+                tones: Vec::new(),
+                duration_ms: 100,
+                inter_tone_gap_ms: 70,
+            },
+        );
+        Ok(id)
+    }
+
+    /// Queue DTMF tones on a sender, validating tone characters and timing.
+    pub fn insert_dtmf(
+        &mut self,
+        sender_id: u32,
+        tones: &str,
+        duration_ms: u16,
+        inter_tone_gap_ms: u16,
+    ) -> Result<Vec<String>, RtcError> {
+        self.ensure_open()?;
+        if duration_ms != 0 && !(40..=6000).contains(&duration_ms) {
+            return Err(RtcError::InvalidConfiguration(
+                "DTMF duration must be 40..=6000 ms".to_string(),
+            ));
+        }
+        if inter_tone_gap_ms != 0 && !(30..=6000).contains(&inter_tone_gap_ms) {
+            return Err(RtcError::InvalidConfiguration(
+                "DTMF interToneGap must be 30..=6000 ms".to_string(),
+            ));
+        }
+        let mut queued = Vec::new();
+        for ch in tones.chars() {
+            if ch.is_whitespace() {
+                continue;
+            }
+            let upper = ch.to_ascii_uppercase();
+            if !matches!(upper, '0'..='9' | '#' | '*' | 'A'..='D') {
+                return Err(RtcError::InvalidConfiguration(format!(
+                    "invalid DTMF tone {ch:?}"
+                )));
+            }
+            queued.push(upper.to_string());
+        }
+        if queued.is_empty() {
+            return Err(RtcError::InvalidConfiguration(
+                "DTMF tones must not be empty".to_string(),
+            ));
+        }
+        let sender = self
+            .dtmf_senders
+            .get_mut(&sender_id)
+            .ok_or(RtcError::UnknownDataChannel(sender_id))?;
+        sender.duration_ms = if duration_ms == 0 { 100 } else { duration_ms };
+        sender.inter_tone_gap_ms = if inter_tone_gap_ms == 0 { 70 } else { inter_tone_gap_ms };
+        sender.tones.extend(queued.iter().cloned());
+        Ok(queued)
+    }
+
+    /// Drain queued tones for a sender (the shim's `toneBuffer`).
+    pub fn take_dtmf_tones(&mut self, sender_id: u32) -> Result<Vec<String>, RtcError> {
+        let sender = self
+            .dtmf_senders
+            .get_mut(&sender_id)
+            .ok_or(RtcError::UnknownDataChannel(sender_id))?;
+        Ok(std::mem::take(&mut sender.tones))
+    }
+
+    pub fn dtmf_sender(&self, sender_id: u32) -> Option<DtmfSender> {
+        self.dtmf_senders.get(&sender_id).cloned()
     }
 
     /// Queue a text message on an open data channel.
@@ -813,7 +912,8 @@ impl RtcConnection {
             .ok_or(RtcError::UnknownDataChannel(channel_id))?;
         Ok(format!(
             "{{\"id\":{},\"label\":{},\"ordered\":{},\"readyState\":\"{}\",\
-             \"bufferedAmount\":{},\"received\":{},\"receivedBinary\":{}}}",
+             \"bufferedAmount\":{},\"received\":{},\"receivedBinary\":{},\
+             \"maxRetransmits\":{},\"maxPacketLifeTime\":{},\"protocol\":{}}}",
             channel.id,
             json_quote(&channel.label),
             channel.ordered,
@@ -829,7 +929,16 @@ impl RtcConnection {
                     .map(|payload| payload.len())
                     .sum::<usize>(),
             channel.received.len(),
-            channel.received_binary.len()
+            channel.received_binary.len(),
+            channel
+                .max_retransmits
+                .map(|v| v.to_string())
+                .unwrap_or_else(|| "null".to_string()),
+            channel
+                .max_packet_life_time_ms
+                .map(|v| v.to_string())
+                .unwrap_or_else(|| "null".to_string()),
+            json_quote(&channel.protocol)
         ))
     }
 
@@ -1001,6 +1110,64 @@ struct RtcHubState {
     next_track: u32,
     tracks: BTreeMap<u32, CaptureTrack>,
     capture_granted: bool,
+    transport: Option<Box<dyn RtcTransport>>,
+}
+
+/// A message handed to the native RTC transport seam.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TransportSend {
+    pub connection: u32,
+    pub channel: u32,
+    pub message: String,
+}
+
+/// The native transport seam for data-channel traffic.
+///
+/// The default hub has no transport (messages queue on the channel only). A
+/// host installs a transport to forward sends and connection closes to the
+/// native backend; `RecordingRtcTransport` is the test fake.
+pub trait RtcTransport: std::fmt::Debug + Send {
+    fn send(&mut self, connection: u32, channel: u32, message: &str);
+    fn close(&mut self, connection: u32);
+}
+
+/// A recording transport fake for tests.
+#[derive(Clone, Debug, Default)]
+pub struct RecordingRtcTransport {
+    sent: Arc<Mutex<Vec<TransportSend>>>,
+    closed: Arc<Mutex<Vec<u32>>>,
+}
+
+impl RecordingRtcTransport {
+    pub fn new() -> RecordingRtcTransport {
+        RecordingRtcTransport::default()
+    }
+
+    pub fn sent(&self) -> Vec<TransportSend> {
+        self.sent.lock().map(|list| list.clone()).unwrap_or_default()
+    }
+
+    pub fn closed(&self) -> Vec<u32> {
+        self.closed.lock().map(|list| list.clone()).unwrap_or_default()
+    }
+}
+
+impl RtcTransport for RecordingRtcTransport {
+    fn send(&mut self, connection: u32, channel: u32, message: &str) {
+        if let Ok(mut list) = self.sent.lock() {
+            list.push(TransportSend {
+                connection,
+                channel,
+                message: message.to_string(),
+            });
+        }
+    }
+
+    fn close(&mut self, connection: u32) {
+        if let Ok(mut list) = self.closed.lock() {
+            list.push(connection);
+        }
+    }
 }
 
 /// Per-page RTC connections and capture tracks; clones share the same state.
@@ -1148,7 +1315,56 @@ impl RtcHub {
     ) -> Result<(), RtcError> {
         self.with_connection(id, |connection| {
             connection.send_data_channel(channel_id, message)
+        })?;
+        let mut state = self.lock();
+        if let Some(transport) = state.transport.as_mut() {
+            transport.send(id, channel_id, message);
+        }
+        Ok(())
+    }
+
+    pub fn create_data_channel_with_reliability(
+        &self,
+        id: u32,
+        label: &str,
+        reliability: DataChannelReliability,
+    ) -> Result<u32, RtcError> {
+        self.with_connection(id, |connection| {
+            connection.create_data_channel_with_reliability(label, reliability)
         })
+    }
+
+    pub fn create_dtmf_sender(&self, id: u32) -> Result<u32, RtcError> {
+        self.with_connection(id, |connection| connection.create_dtmf_sender())
+    }
+
+    pub fn insert_dtmf(
+        &self,
+        id: u32,
+        sender_id: u32,
+        tones: &str,
+        duration_ms: u16,
+        inter_tone_gap_ms: u16,
+    ) -> Result<Vec<String>, RtcError> {
+        self.with_connection(id, |connection| {
+            connection.insert_dtmf(sender_id, tones, duration_ms, inter_tone_gap_ms)
+        })
+    }
+
+    pub fn take_dtmf_tones(&self, id: u32, sender_id: u32) -> Result<Vec<String>, RtcError> {
+        self.with_connection(id, |connection| connection.take_dtmf_tones(sender_id))
+    }
+
+    pub fn dtmf_sender(&self, id: u32, sender_id: u32) -> Option<DtmfSender> {
+        self.connection(id).and_then(|c| c.dtmf_sender(sender_id))
+    }
+
+    pub fn set_transport(&self, transport: Box<dyn RtcTransport>) {
+        self.lock().transport = Some(transport);
+    }
+
+    pub fn clear_transport(&self) {
+        self.lock().transport = None;
     }
 
     pub fn receive_data_channel(
@@ -1213,13 +1429,20 @@ impl RtcHub {
     }
 
     pub fn close_connection(&self, id: u32) -> bool {
-        match self.lock().connections.get_mut(&id) {
+        let mut state = self.lock();
+        let closed = match state.connections.get_mut(&id) {
             Some(connection) => {
                 connection.close();
                 true
             }
             None => false,
+        };
+        if closed {
+            if let Some(transport) = state.transport.as_mut() {
+                transport.close(id);
+            }
         }
+        closed
     }
 
     /// Grant the host capture permission for this page.
@@ -1540,6 +1763,70 @@ impl RtcHub {
                     .create_data_channel(id, &label, ordered)
                     .map_err(|error| JsError::new(error.to_string()))?;
                 Ok(JsValue::Number(channel as f64))
+            })),
+        )?;
+        let hub = self.clone();
+        runtime.define_host_function(
+            "__jawn_rtc_create_data_channel_reliable",
+            crate::hardening::guard_host(Box::new(move |args| {
+                let id = u32_arg(args.first(), "rtc connection id")?;
+                let label = string_arg(args.get(1), "data channel label")?;
+                let ordered = args.get(2).and_then(JsValue::as_bool).unwrap_or(true);
+                let max_retransmits = optional_u32(args.get(3)).map(|v| v.min(u16::MAX as u32) as u16);
+                let max_packet_life_time_ms =
+                    optional_u32(args.get(4)).map(|v| v.min(u16::MAX as u32) as u16);
+                let protocol = args
+                    .get(5)
+                    .and_then(JsValue::as_str)
+                    .unwrap_or("")
+                    .to_string();
+                let reliability = DataChannelReliability {
+                    ordered,
+                    max_retransmits,
+                    max_packet_life_time_ms,
+                    protocol,
+                };
+                let channel = hub
+                    .create_data_channel_with_reliability(id, &label, reliability)
+                    .map_err(|error| JsError::new(error.to_string()))?;
+                Ok(JsValue::Number(channel as f64))
+            })),
+        )?;
+        let hub = self.clone();
+        runtime.define_host_function(
+            "__jawn_rtc_create_dtmf_sender",
+            crate::hardening::guard_host(Box::new(move |args| {
+                let id = u32_arg(args.first(), "rtc connection id")?;
+                let sender = hub
+                    .create_dtmf_sender(id)
+                    .map_err(|error| JsError::new(error.to_string()))?;
+                Ok(JsValue::Number(sender as f64))
+            })),
+        )?;
+        let hub = self.clone();
+        runtime.define_host_function(
+            "__jawn_rtc_insert_dtmf",
+            crate::hardening::guard_host(Box::new(move |args| {
+                let id = u32_arg(args.first(), "rtc connection id")?;
+                let sender = u32_arg(args.get(1), "dtmf sender id")?;
+                let tones = string_arg(args.get(2), "dtmf tones")?;
+                let duration = optional_u32(args.get(3)).unwrap_or(100) as u16;
+                let gap = optional_u32(args.get(4)).unwrap_or(70) as u16;
+                hub.insert_dtmf(id, sender, &tones, duration, gap)
+                    .map_err(|error| JsError::new(error.to_string()))?;
+                Ok(JsValue::Bool(true))
+            })),
+        )?;
+        let hub = self.clone();
+        runtime.define_host_function(
+            "__jawn_rtc_take_dtmf_tones",
+            crate::hardening::guard_host(Box::new(move |args| {
+                let id = u32_arg(args.first(), "rtc connection id")?;
+                let sender = u32_arg(args.get(1), "dtmf sender id")?;
+                let tones = hub
+                    .take_dtmf_tones(id, sender)
+                    .map_err(|error| JsError::new(error.to_string()))?;
+                Ok(JsValue::String(messages_json(&tones)))
             })),
         )?;
         let hub = self.clone();
@@ -1910,12 +2197,22 @@ pub const JAWNOS_RTC_SHIM_JS: &str = r#"
     },
     createDataChannel: function (label, options) {
       var ordered = !(options && options.ordered === false);
-      var id = Number(__jawn_rtc_create_data_channel(this._id, String(label), ordered));
+      var retransmits = options && options.maxRetransmits !== undefined && options.maxRetransmits !== null
+        ? Number(options.maxRetransmits) : null;
+      var lifetime = options && options.maxPacketLifeTime !== undefined && options.maxPacketLifeTime !== null
+        ? Number(options.maxPacketLifeTime) : null;
+      var protocol = options && options.protocol !== undefined ? String(options.protocol) : "";
+      var id = Number(__jawn_rtc_create_data_channel_reliable(
+        this._id, String(label), ordered, retransmits, lifetime, protocol
+      ));
       var self = this;
       var channel = {
         id: id,
         label: String(label),
         ordered: ordered,
+        maxRetransmits: retransmits,
+        maxPacketLifeTime: lifetime,
+        protocol: protocol,
         binaryType: "arraybuffer",
         readyState: "open",
         _listeners: {},
@@ -1978,6 +2275,33 @@ pub const JAWNOS_RTC_SHIM_JS: &str = r#"
       var keys = Object.keys(this._channels);
       for (var i = 0; i < keys.length; i++) { this._channels[keys[i]].readyState = "closed"; }
       emit(this, "connectionstatechange", {});
+    },
+    createDTMFSender: function () {
+      var self = this;
+      var senderId = Number(__jawn_rtc_create_dtmf_sender(this._id));
+      var sender = {
+        _id: senderId,
+        toneBuffer: "",
+        ontonechange: null,
+        _listeners: {},
+        insertDTMF: function (tones, duration, interToneGap) {
+          __jawn_rtc_insert_dtmf(
+            self._id, senderId, String(tones),
+            duration === undefined ? 100 : Number(duration),
+            interToneGap === undefined ? 70 : Number(interToneGap)
+          );
+          var queued = JSON.parse(String(__jawn_rtc_take_dtmf_tones(self._id, senderId)));
+          this.toneBuffer = queued.join("");
+          var event = { type: "tonechange", toneBuffer: this.toneBuffer, target: this, currentTarget: this };
+          if (typeof this.ontonechange === "function") { this.ontonechange.call(this, event); }
+          var list = (this._listeners.tonechange || []).slice();
+          for (var j = 0; j < list.length; j++) { list[j].call(this, event); }
+          return this.toneBuffer;
+        },
+        addEventListener: function (type, fn) { listen(this, type, fn); },
+        removeEventListener: function (type, fn) { unlisten(this, type, fn); }
+      };
+      return sender;
     },
     addEventListener: function (type, fn, options) { listen(this, type, fn, options); },
     removeEventListener: function (type, fn) { unlisten(this, type, fn); }
@@ -2945,5 +3269,167 @@ mod tests {
             .evals
             .iter()
             .any(|script| script.contains("RTCPeerConnection")));
+    }
+
+    #[test]
+    fn rtc_reliability_reaches_create_data_channel_host_and_shim() {
+        let hub = RtcHub::new();
+        let mut runtime = RecordingRuntime::new();
+        hub.install_host_functions(&mut runtime).unwrap();
+        assert!(runtime.evals.iter().any(|script| {
+            script.contains("createDataChannel")
+                && script.contains("maxRetransmits")
+                && script.contains("maxPacketLifeTime")
+                && script.contains("createDTMFSender")
+        }));
+        let id = hub.create_connection();
+        let channel = runtime
+            .call_global(
+                "__jawn_rtc_create_data_channel_reliable",
+                &[
+                    (id as f64).into(),
+                    "cfg".into(),
+                    false.into(),
+                    3.0.into(),
+                    JsValue::Null,
+                    "proto".into(),
+                ],
+            )
+            .unwrap()
+            .as_f64()
+            .unwrap() as u32;
+        let stored = hub.connection(id).unwrap();
+        let stored = stored.data_channels.get(&channel).unwrap();
+        assert!(!stored.ordered);
+        assert_eq!(stored.max_retransmits, Some(3));
+        assert_eq!(stored.max_packet_life_time_ms, None);
+        assert_eq!(stored.protocol, "proto");
+        let state = hub.channel_state(id, channel).unwrap();
+        assert!(state.contains("\"maxRetransmits\":3"), "{state}");
+        assert!(state.contains("\"protocol\":\"proto\""), "{state}");
+        assert!(runtime
+            .call_global(
+                "__jawn_rtc_create_data_channel_reliable",
+                &[
+                    (id as f64).into(),
+                    "bad".into(),
+                    true.into(),
+                    3.0.into(),
+                    500.0.into(),
+                    "".into(),
+                ],
+            )
+            .is_err());
+    }
+
+    #[test]
+    fn rtc_dtmf_sender_validates_and_queues_tones() {
+        let hub = RtcHub::new();
+        let id = hub.create_connection();
+        let sender = hub.create_dtmf_sender(id).unwrap();
+        assert_eq!(
+            hub.insert_dtmf(id, sender, "123", 100, 70).unwrap(),
+            vec!["1", "2", "3"]
+        );
+        assert_eq!(
+            hub.insert_dtmf(id, sender, "a#d*", 0, 0).unwrap(),
+            vec!["A", "#", "D", "*"]
+        );
+        assert!(hub.insert_dtmf(id, sender, "12Z", 100, 70).is_err());
+        assert!(hub.insert_dtmf(id, sender, "1", 10, 70).is_err());
+        assert!(hub.insert_dtmf(id, sender, "1", 100, 10).is_err());
+        assert!(hub.insert_dtmf(id, sender, "   ", 100, 70).is_err());
+        assert_eq!(
+            hub.take_dtmf_tones(id, sender).unwrap(),
+            vec!["1", "2", "3", "A", "#", "D", "*"]
+        );
+        assert!(hub.take_dtmf_tones(id, sender).unwrap().is_empty());
+        assert_eq!(hub.dtmf_sender(id, sender).unwrap().duration_ms, 100);
+    }
+
+    #[test]
+    fn rtc_native_transport_seam_records_sends() {
+        let hub = RtcHub::new();
+        let recorder = RecordingRtcTransport::new();
+        hub.set_transport(Box::new(recorder.clone()));
+        let caller = hub.create_connection();
+        let callee = hub.create_connection();
+        let offer = hub.create_offer(caller).unwrap();
+        let answer_sdp = answer_for(&hub, callee, &offer.sdp);
+        hub.set_remote_description(caller, DescriptionKind::Answer, &answer_sdp)
+            .unwrap();
+        let channel = hub.create_data_channel(caller, "chat", true).unwrap();
+        hub.send_data_channel(caller, channel, "hello").unwrap();
+        hub.send_data_channel(caller, channel, "again").unwrap();
+        assert_eq!(
+            recorder.sent(),
+            vec![
+                TransportSend {
+                    connection: caller,
+                    channel,
+                    message: "hello".to_string(),
+                },
+                TransportSend {
+                    connection: caller,
+                    channel,
+                    message: "again".to_string(),
+                },
+            ]
+        );
+        assert!(hub.close_connection(caller));
+        assert_eq!(recorder.closed(), vec![caller]);
+        hub.clear_transport();
+    }
+
+    #[test]
+    fn rtc_stats_and_dtmf_host_functions_cross_the_seam() {
+        let hub = RtcHub::new();
+        let mut runtime = RecordingRuntime::new();
+        hub.install_host_functions(&mut runtime).unwrap();
+        let id = hub.create_connection();
+        let sender = runtime
+            .call_global("__jawn_rtc_create_dtmf_sender", &[(id as f64).into()])
+            .unwrap()
+            .as_f64()
+            .unwrap();
+        assert_eq!(
+            runtime
+                .call_global(
+                    "__jawn_rtc_insert_dtmf",
+                    &[
+                        (id as f64).into(),
+                        sender.into(),
+                        "12".into(),
+                        100.0.into(),
+                        70.0.into()
+                    ]
+                )
+                .unwrap(),
+            JsValue::Bool(true)
+        );
+        assert!(runtime
+            .call_global(
+                "__jawn_rtc_insert_dtmf",
+                &[
+                    (id as f64).into(),
+                    sender.into(),
+                    "Z".into(),
+                    100.0.into(),
+                    70.0.into()
+                ]
+            )
+            .is_err());
+        let tones = runtime
+            .call_global(
+                "__jawn_rtc_take_dtmf_tones",
+                &[(id as f64).into(), sender.into()],
+            )
+            .unwrap();
+        assert_eq!(tones.as_str().unwrap(), "[\"1\",\"2\"]");
+        let stats = runtime
+            .call_global("__jawn_rtc_stats", &[(id as f64).into()])
+            .unwrap();
+        let stats = stats.as_str().unwrap();
+        assert!(stats.contains("\"connectionId\":"), "{stats}");
     }
 }

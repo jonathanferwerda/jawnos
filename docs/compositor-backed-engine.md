@@ -5635,5 +5635,32 @@ compiled for Android.
   remains to be verified live (the table runs Sway; job 00000131); two
   post-10 s pump errors (`TypeError: value is not a function`) from the full
   Manager page are tracked as a follow-up.
+### A7 breadth and compatibility harness landed 2026-12-25 (jobs 00000218-00000221, 00000223)
+
+- **A7 WebAudio breadth landed 2026-12-25:** `audio.rs` adds
+  `DynamicsCompressor`, `Convolver`, `ChannelMerger`/`ChannelSplitter` and
+  spatial `Panner` nodes with hosts and shim, and `render_stereo` is
+  stereo-aware so `StereoPanner` gains apply per channel; `OfflineAudioContext`
+  is tracked. Tests in `audio` and `t/2181-jawn-web-a7-testing-next5.t`.
+- **A7 media breadth landed 2026-12-25:** `media.rs` adds the remaining media
+  events (`loadeddata`, `durationchange`, `canplaythrough`, `waiting`,
+  `stalled`, `suspend`, `abort`, `emptied`, `progress`), `defaultPlaybackRate`
+  and the seam `codec` in the state/frame JSON, active cue lines for overlay
+  rendering and the matching hosts/shim. Tests in `media` and
+  `t/2181-jawn-web-a7-testing-next5.t`.
+- **A7 RTC breadth landed 2026-12-25:** `rtc.rs` wires
+  `DataChannelReliability` through the createDataChannel host and shim
+  (`maxRetransmits`/`maxPacketLifeTime`/`protocol`), adds a DTMF sender and
+  the `RtcTransport` native seam with `RecordingRtcTransport`. Tests in `rtc`
+  and `t/2181-jawn-web-a7-testing-next5.t`.
+- **A7 WebGL breadth landed 2026-12-25:** `webgl.rs` adds stencil
+  function/ops/mask/clear, `polygonOffset` and `lineWidth` with hosts and shim,
+  and documents the WebGL2 entry points and the software raster seam. Tests in
+  `webgl` and `t/2181-jawn-web-a7-testing-next5.t`.
+- **A7 compatibility harness landed 2026-12-25:**
+  `engine/crates/jawn-web/tests/a7_compat_harness.rs` runs one runtime page per
+  A7 matrix row against a reference oracle (`a7_compat_matrix_rows_report_pass_or_shim`);
+  `scripts/jawn_web_harness.pl` carries the six `a7_*` rows and `a7_matrix`
+  run; rows report PASS or SHIM-NEEDED (`get_user_media`), never FAIL.
 
 
