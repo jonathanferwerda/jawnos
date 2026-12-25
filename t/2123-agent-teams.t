@@ -64,6 +64,8 @@ is_deeply(\@one, ['worker-1'], 'member address resolves to exactly that worker')
 my $addr_lead = { kind => 'leader' };
 my @lead_recv = subs::agent_team_recipients($addr_lead, $r2, 'worker-1');
 is_deeply(\@lead_recv, ['lead-1'], 'leader address resolves to the leader');
+my @lead_self = subs::agent_team_recipients($addr_lead, $r2, 'lead-1');
+is_deeply(\@lead_self, ['lead-1'], 'a leader addressing the leader still reaches the leader');
 
 # ---- correlated assign to one worker ----------------------------------------
 my ($assign, $ae) = subs::agent_team_send($common, $id, 'lead-1', "team:$id/worker-1",

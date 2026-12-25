@@ -323,7 +323,11 @@ sub agent_team_recipients {
 		@agents = ($parsed->{'agent'}) if defined $parsed->{'agent'} && length $parsed->{'agent'};
 	}
 	my %seen;
-	return grep { defined $_ && length $_ && !$seen{$_}++ && (!defined $sender || $_ ne $sender) } @agents;
+	# The leader address names the leader even when the leader is the sender:
+	# the dynamic-join note an active leader sends when it adds a helper has to
+	# reach that same leader, and reap's lost-worker note names the leader too.
+	my $keep_sender = ($kind eq 'leader') ? 1 : 0;
+	return grep { defined $_ && length $_ && !$seen{$_}++ && ($keep_sender || !defined $sender || $_ ne $sender) } @agents;
 }
 
 # ---- messages / correlation / assignment state -----------------------------
