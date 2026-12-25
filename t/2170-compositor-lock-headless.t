@@ -233,13 +233,6 @@ ok(!-e $socket, 'and removes its IPC socket');
 
 done_testing();
 
-sub first_exe {
-	for my $p (@_) {
-		return $p if defined $p && -x $p;
-	}
-	return undef;
-}
-
 sub slurp {
 	my ($path) = @_;
 	return '' unless defined $path;

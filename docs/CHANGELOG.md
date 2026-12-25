@@ -5,6 +5,9 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-25
 
+- v0.1.7276 - chore: drop unused first_exe helper from lock headless test
+- docs: record headless lock/crash-takeover test and compositor gap status
+- compositor: headless lock, capture-refused and crash-takeover test
 - v0.1.7275 - log_writer: guard against re-entry through settings_grabber/setting_setter
 - v0.1.7274 - oracle: charm review feedback loop and Ferwerda Charm roadmap
 - v0.1.7273 - land coordinator: stamp a landed worktree under .shots/ so worktree_gc can collect it
