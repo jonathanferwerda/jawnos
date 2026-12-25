@@ -211,6 +211,13 @@ sub expect {
 			'the room resolves to its one output: "' . $text . '"');
 	}
 
+	# A misspelled room still names its one output.
+	@calls = ();
+	my $typo = answer('Play the music through the kitchin speakers.');
+	ok($typo && $typo->{'handled'}, 'a misspelled room name is still handled');
+	is(last_call()->{'action'}->{'params'}->{'output'}, $outputs[2]{'key'},
+		'the one near room resolves for a spoken typo');
+
 	# A room the house does not list is not guessed at.
 	@calls = ();
 	ok(!answer('Play the music through the garden speakers.'), 'an unknown room declines');

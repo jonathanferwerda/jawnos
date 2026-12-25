@@ -581,75 +581,9 @@ sub help_music_file($c, $q, $shuffle, $add = 0) {
 	# words with a small edit budget, and only a name that wins by a clear
 	# margin is trusted - two close names are a question, not a guess.
 	if (!$artist_only && !@resolved) {
-		my $word_edits = sub {
-			my ($a, $b) = @_;
-			return 0 if $a eq $b;
-			my ($la, $lb) = (length $a, length $b);
-			return 99 if $la < 3 || $lb < 3;
-			return 99 if abs($la - $lb) > 2;
-			# Damerau-Levenshtein: an adjacent swap ("bnad" for "band") is
-			# one slip of the tongue, not two edits.
-			my @d;
-			for my $i ( 0 .. $la ) { $d[$i][0] = $i; }
-			for my $j ( 0 .. $lb ) { $d[0][$j] = $j; }
-			for my $i ( 1 .. $la ) {
-				for my $j ( 1 .. $lb ) {
-					my $cost = substr($a, $i - 1, 1) eq substr($b, $j - 1, 1) ? 0 : 1;
-					my $v = $d[$i - 1][$j] + 1;
-					my $ins = $d[$i][$j - 1] + 1;
-					my $sub = $d[$i - 1][$j - 1] + $cost;
-					$v = $ins if $ins < $v;
-					$v = $sub if $sub < $v;
-					if ($i > 1 && $j > 1
-						&& substr($a, $i - 1, 1) eq substr($b, $j - 2, 1)
-						&& substr($a, $i - 2, 1) eq substr($b, $j - 1, 1)) {
-						my $tr = $d[$i - 2][$j - 2] + 1;
-						$v = $tr if $tr < $v;
-					}
-					$d[$i][$j] = $v;
-				}
-			}
-			return $d[$la][$lb];
-		};
-		my $near_name = sub {
-			my ($qname, $cname) = @_;
-			my $qn = $norm->($qname);
-			my $cn = $norm->($cname);
-			return 0 unless length $qn && length $cn;
-			return 1 if $qn eq $cn;
-			my @qt = grep { length } split / /, $qn;
-			my @ct = grep { length } split / /, $cn;
-			return 0 unless @qt && scalar @qt == scalar @ct;
-			# pair the words by their closest spelling first
-			my @pair;
-			for my $i ( 0 .. $#qt ) {
-				for my $j ( 0 .. $#ct ) {
-					push @pair, [ $i, $j, $word_edits->($qt[$i], $ct[$j]) ];
-				}
-			}
-			@pair = sort { $a->[2] <=> $b->[2] || $a->[0] <=> $b->[0] || $a->[1] <=> $b->[1] } @pair;
-			my (%used_q, %used_c);
-			my ($edits, $chars) = (0, 0);
-			foreach my $p ( @pair ) {
-				next if $used_q{$p->[0]} || $used_c{$p->[1]};
-				$used_q{$p->[0]} = 1;
-				$used_c{$p->[1]} = 1;
-				my $d = $p->[2];
-				return 0 if $d > 2;
-				my $lq = length $qt[$p->[0]];
-				my $lc = length $ct[$p->[1]];
-				my $longest = $lq > $lc ? $lq : $lc;
-				return 0 if $longest >= 3 && (1 - $d / $longest) < 0.75;
-				$edits += $d;
-				$chars += $longest;
-			}
-			return 0 unless scalar(keys %used_q) == scalar(@qt);
-			return $chars ? (1 - $edits / $chars) : 0;
-		};
-
 		my (@near_artist, @near_album, @near_track);
 		foreach my $artist_n ( sort keys %artist_dirs ) {
-			my $s = $near_name->($q, $artist_n);
+			my $s = &subs::guide_name_near_score($q, $artist_n);
 			push @near_artist, { key => 'artist:' . $artist_n, name => $artist_n, score => $s,
 				dirs => $artist_dirs{$artist_n} }
 				if $s >= 0.8;
@@ -659,8 +593,8 @@ sub help_music_file($c, $q, $shuffle, $add = 0) {
 			my $a = $album_at{$dir};
 			my $album_n = $norm->($a->{'album'});
 			next unless length $album_n;
-			my $s = $near_name->($q, $album_n);
-			my $sj = $near_name->($q, $a->{'artist'} . ' ' . $a->{'album'});
+			my $s = &subs::guide_name_near_score($q, $album_n);
+			my $sj = &subs::guide_name_near_score($q, $a->{'artist'} . ' ' . $a->{'album'});
 			$s = $sj if $sj > $s;
 			next unless $s >= 0.8;
 			# two artists' albums of one name stay two names, never merged
@@ -684,7 +618,7 @@ sub help_music_file($c, $q, $shuffle, $add = 0) {
 				$bare =~ s/^\s*\d+[\s._-]+//;
 				my $bn = $norm->($bare);
 				next unless length $bn;
-				my $s = $near_name->($q, $bare);
+				my $s = &subs::guide_name_near_score($q, $bare);
 				push @near_track, { key => 'track:' . $dir . ':' . $i, name => $bn, score => $s,
 					dir => $dir, index => $i }
 					if $s >= 0.8;

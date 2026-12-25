@@ -269,6 +269,13 @@ sub answer {
 
 	my $from = answer('how far is home from the river trail');
 	ok($from && $from->{'handled'}, 'the order of the two places does not matter');
+	my $typo = answer('how far is the river tail from home');
+	ok($typo && $typo->{'handled'}, 'a misspelled place name is still answered');
+	like($typo->{'speech'}, qr/^River Trail is about 5\.6 km from home\.$/,
+		'the one near place resolves for a spoken typo');
+	my $typo2 = answer('how far is the river trail from hoem');
+	ok($typo2 && $typo2->{'handled'}, 'a misspelled source place is still answered');
+	like($typo2->{'speech'}, qr/from Home\.$/, 'and the near source place is used');
 	like($from->{'speech'}, qr/^Home is about 5\.6 km from River Trail\.$/, 'and the names follow the order');
 }
 

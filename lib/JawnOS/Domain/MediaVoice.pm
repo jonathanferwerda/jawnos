@@ -647,6 +647,24 @@ sub _media_output_match($place, $outputs) {
 			|| (length $key && index($key, $want) >= 0));
 		push @match, $out->{'key'} if $hit;
 	}
+	if (!@match) {
+		# A spoken room name can misspell the output's label ("kitchin"); a
+		# single clear near match is used and a tie is still a decline.
+		my @near;
+		foreach my $out ( @{ $outputs || [] } ) {
+			next unless ref $out eq 'HASH' && length($out->{'key'} // '');
+			my $s = &guide_name_near_score($place, $out->{'key'});
+			my $sl = &guide_name_near_score($place, $out->{'label'});
+			$s = $sl if $sl > $s;
+			push @near, [ $out->{'key'}, $s ] if $s >= 0.75;
+		}
+		if (@near) {
+			@near = sort { $b->[1] <=> $a->[1] } @near;
+			return $near[0][0]
+				if scalar @near == 1 || $near[0][1] - $near[1][1] >= 0.05;
+		}
+		return undef;
+	}
 	my %seen;
 	@match = grep { !$seen{$_}++ } @match;
 	return $match[0] if scalar @match == 1;

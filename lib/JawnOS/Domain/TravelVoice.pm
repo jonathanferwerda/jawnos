@@ -458,6 +458,21 @@ sub _travel_pick_place($candidates, $name) {
 		length $app && (index($app, $key) >= 0 || index($key, $app) >= 0);
 	} @{$candidates};
 	return $part[0] if @part == 1;
+	return undef if @part > 1;
+	# A spoken name can misspell the place ("river tail" for "River Trail");
+	# one clear near match is read and a tie is still a question for the Guide.
+	my @near;
+	foreach my $cand ( @{$candidates} ) {
+		my $s = &guide_name_near_score($name, $cand->{'app'});
+		my $sn = &guide_name_near_score($name, $cand->{'name'});
+		$s = $sn if $sn > $s;
+		push @near, [ $cand, $s ] if $s >= 0.75;
+	}
+	if (@near) {
+		@near = sort { $b->[1] <=> $a->[1] } @near;
+		return $near[0][0]
+			if scalar @near == 1 || $near[0][1] - $near[1][1] >= 0.05;
+	}
 	return undef;
 }
 

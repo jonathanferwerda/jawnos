@@ -446,12 +446,28 @@ rest of that list follows; it never replaces the playlist with a single track.
 An ambiguous match falls back to the old word search rather than guessing, and a
 lone word-search hit inside a folder is widened to that folder so it too has a
 next track. When no exact shape names anything, a close spelling of an artist,
-album or track is accepted word by word (Damerau-Levenshtein with a small edit
-budget, e.g. "Sufjahn Stevens" or "Sufian Steven" for Sufjan Stevens), but only
-when one name clearly beats the rest; two near names still fall back to the word
-search. Transport (play, pause, next, previous, stop) is
-`POST /manager/music/transport` (`voice_music_extra`), which sends the browser's
-own `musicTransportLocal`.
+album or track is accepted word by word through the shared
+`subs::guide_name_near_score` (below), e.g. "Sufjahn Stevens" or "Sufian
+Steven" for Sufjan Stevens, but only when one name clearly beats the rest; two
+near names still fall back to the word search. Transport (play, pause, next,
+previous, stop) is `POST /manager/music/transport` (`voice_music_extra`), which
+sends the browser's own `musicTransportLocal`.
+
+### Spoken names: the shared near-name reconciler
+
+`subs::guide_name_near_score($query, $candidate)` (`lib/JawnOS/Domain/Guide.pm`)
+is the one word-wise spelling comparison for spoken names. It normalises case,
+`&` and punctuation on both sides, compares each query word with its own target
+word using Damerau-Levenshtein (an adjacent swap is one slip), rejects words
+under three letters unless spelled the same, rejects a different word count,
+and returns a 0..1 score. Callers accept 0.75 or better (one edit in a
+four-letter word) and only when the best candidate beats the next by 0.05, so two
+near names are a question or a decline, never a guess. It is used by
+`Manager::help_music_file` (artist/album/track), `_guide_sound_find_target`
+(named sound target's label/id/app/media/channel), `_media_output_match` (the
+room's speaker output) and `_travel_pick_place` (a measured place's name). A
+resolver that calls it gets the Guide module loaded, so a test that stubs a
+`subs::` Guide function must require `JawnOS/Domain/Guide.pm` before the stub.
 
 ### Remote machines
 

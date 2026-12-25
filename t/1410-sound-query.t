@@ -157,6 +157,12 @@ sub qa {
 	like($r->{'speech'}, qr/at 100 percent/, 'the alarm channel reads its level');
 	$r = qa({ mode => 'volume', name => 'studio engine' });
 	like($r->{'speech'}, qr/at 60 percent/, 'a named sound target reads its level');
+	$r = qa({ mode => 'volume', name => 'podcst' });
+	like($r->{'speech'}, qr/^The volume of 'Podcast' at 50 percent\.$/,
+		'a misspelled target name still finds the one near target');
+	$r = qa({ mode => 'volume', name => 'stuedio engne' });
+	like($r->{'speech'}, qr/^The volume of 'Studio Engine' at 60 percent\.$/,
+		'a two-word target tolerates a slip in each word');
 	$r = qa({ mode => 'volume', name => 'zzz' });
 	like($r->{'speech'}, qr/^No sound target on this machine matches zzz\.$/, 'an unknown name says so');
 	$r = qa({ mode => 'volume', name => 'e' });

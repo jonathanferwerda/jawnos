@@ -1372,6 +1372,87 @@ sub guide_name_distance {
 	return $prev[-1];
 }
 
+# A spoken or typed name a word or two from the house's own name: "Sufjahn
+# Stevens" for "Sufjan Stevens", "podcst" for "Podcast". The words are compared
+# with Damerau-Levenshtein (an adjacent swap is one slip of the tongue), each
+# query word must land on its own target word, and the answer is a 0..1 score
+# so the caller can demand a clear winner. Short words only match spelled the
+# same, and a different word count is never "near" - two names are being
+# compared, not two phrases searched.
+sub guide_name_near_score {
+	my ($query, $candidate) = @_;
+	$query = '' unless defined $query && !ref $query;
+	$candidate = '' unless defined $candidate && !ref $candidate;
+	my $norm = sub {
+		my $s = lc($_[0] // '');
+		$s =~ s/&/ and /g;
+		$s =~ s/[^a-z0-9]+/ /g;
+		$s =~ s/^\s+|\s+$//g;
+		$s =~ s/\s+/ /g;
+		return $s;
+	};
+	my $qn = $norm->($query);
+	my $cn = $norm->($candidate);
+	return 0 unless length $qn && length $cn;
+	return 1 if $qn eq $cn;
+	my @qt = grep { length } split / /, $qn;
+	my @ct = grep { length } split / /, $cn;
+	return 0 unless @qt && scalar @qt == scalar @ct;
+	my $edits_of = sub {
+		my ($a, $b) = @_;
+		return 0 if $a eq $b;
+		my ($la, $lb) = (length $a, length $b);
+		return 99 if $la < 3 || $lb < 3;
+		return 99 if abs($la - $lb) > 2;
+		my @d;
+		for my $i ( 0 .. $la ) { $d[$i][0] = $i; }
+		for my $j ( 0 .. $lb ) { $d[0][$j] = $j; }
+		for my $i ( 1 .. $la ) {
+			for my $j ( 1 .. $lb ) {
+				my $cost = substr($a, $i - 1, 1) eq substr($b, $j - 1, 1) ? 0 : 1;
+				my $v = $d[$i - 1][$j] + 1;
+				my $ins = $d[$i][$j - 1] + 1;
+				my $sub = $d[$i - 1][$j - 1] + $cost;
+				$v = $ins if $ins < $v;
+				$v = $sub if $sub < $v;
+				if ($i > 1 && $j > 1
+					&& substr($a, $i - 1, 1) eq substr($b, $j - 2, 1)
+					&& substr($a, $i - 2, 1) eq substr($b, $j - 1, 1)) {
+					my $tr = $d[$i - 2][$j - 2] + 1;
+					$v = $tr if $tr < $v;
+				}
+				$d[$i][$j] = $v;
+			}
+		}
+		return $d[$la][$lb];
+	};
+	# pair the words by their closest spelling first
+	my @pair;
+	for my $i ( 0 .. $#qt ) {
+		for my $j ( 0 .. $#ct ) {
+			push @pair, [ $i, $j, $edits_of->($qt[$i], $ct[$j]) ];
+		}
+	}
+	@pair = sort { $a->[2] <=> $b->[2] || $a->[0] <=> $b->[0] || $a->[1] <=> $b->[1] } @pair;
+	my (%used_q, %used_c);
+	my ($edits, $chars) = (0, 0);
+	foreach my $p ( @pair ) {
+		next if $used_q{$p->[0]} || $used_c{$p->[1]};
+		$used_q{$p->[0]} = 1;
+		$used_c{$p->[1]} = 1;
+		my $d = $p->[2];
+		return 0 if $d > 2;
+		my $lq = length $qt[$p->[0]];
+		my $lc = length $ct[$p->[1]];
+		my $longest = $lq > $lc ? $lq : $lc;
+		return 0 if $longest >= 3 && (1 - $d / $longest) < 0.75;
+		$edits += $d;
+		$chars += $longest;
+	}
+	return 0 unless scalar(keys %used_q) == scalar(@qt);
+	return $chars ? (1 - $edits / $chars) : 0;
+}
+
 sub guide_target_label {
 	my ($cand) = @_;
 	return '' unless ref $cand eq 'HASH';

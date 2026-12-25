@@ -303,4 +303,22 @@ like($eastman_answer->{'speech'} // '', qr/Which one did you mean\?/, 'and which
 		'the near-miss Jam Eastman does not fast-route to recall');
 }
 
+# ---- the shared near-name scorer -------------------------------------------
+{
+	is(&subs::guide_name_near_score('Sufjan Stevens', 'sufjan stevens'), 1,
+		'an exact name scores 1');
+	cmp_ok(&subs::guide_name_near_score('Sufjahn Stevens', 'Sufjan Stevens'), '>=', 0.8,
+		'an extra letter in a name is still near');
+	cmp_ok(&subs::guide_name_near_score('Sufian Steven', 'Sufjan Stevens'), '>=', 0.8,
+		'a dropped letter in each word is still near');
+	cmp_ok(&subs::guide_name_near_score('sufajn stevens', 'Sufjan Stevens'), '>=', 0.8,
+		'an adjacent swap is one slip, not two edits');
+	cmp_ok(&subs::guide_name_near_score('podcst', 'Podcast'), '>=', 0.8,
+		'a missing letter in one word is near');
+	is(&subs::guide_name_near_score('cat', 'hat'), 0, 'a short word is only matched spelled the same');
+	is(&subs::guide_name_near_score('Sufjan', 'Sufjan Stevens'), 0,
+		'a different word count is not near');
+	is(&subs::guide_name_near_score('garden', 'garage'), 0, 'a distant name stays unmatched');
+}
+
 done_testing();

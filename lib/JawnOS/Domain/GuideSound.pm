@@ -165,6 +165,25 @@ sub _guide_sound_find_target {
 	my @loose = grep { index($key_of->($_), $needle) >= 0 } @{$rows};
 	if (@loose == 1) { return ($loose[0], 'loose'); }
 	if (@loose > 1)  { return (undef, 'ambiguous'); }
+	# A spoken name can misspell the target ("podcst" for "Podcast"): compare
+	# the words with the shared near-name score and trust one clear winner.
+	my @near;
+	foreach my $row ( @{$rows} ) {
+		my $best = 0;
+		foreach my $field ( $row->{'label'}, $row->{'id'}, $row->{'app'}, $row->{'media'},
+			$row->{'channel'}, (($row->{'channel'} // '') . ' channel') ) {
+			next unless defined $field && length $field;
+			my $s = &guide_name_near_score($want // '', $field);
+			$best = $s if $s > $best;
+		}
+		push @near, [ $row, $best ] if $best >= 0.75;
+	}
+	if (@near) {
+		@near = sort { $b->[1] <=> $a->[1] } @near;
+		return ($near[0][0], 'near')
+			if scalar @near == 1 || $near[0][1] - $near[1][1] >= 0.05;
+		return (undef, 'ambiguous');
+	}
 	return (undef, '');
 }
 

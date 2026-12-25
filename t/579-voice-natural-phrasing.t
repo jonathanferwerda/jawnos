@@ -1,4 +1,4 @@
-# tests-for: lib/JawnOS/Domain/Recall.pm lib/JawnOS/Domain/TravelVoice.pm lib/JawnOS/Domain/MediaVoice.pm lib/JawnOS/Domain/DailyVoice.pm lib/JawnOS/Domain/Ai.pm
+# tests-for: lib/JawnOS/Domain/Recall.pm lib/JawnOS/Domain/TravelVoice.pm lib/JawnOS/Domain/MediaVoice.pm lib/JawnOS/Domain/DailyVoice.pm lib/JawnOS/Domain/Ai.pm lib/JawnOS/Domain/Guide.pm
 # covers:    A natural-speech paraphrase matrix over the wave-2 voice resolvers
 #           (recall, travel, media, daily) and the last-reply repeat. For each
 #           intent several phrasings a person actually says - word order,
@@ -27,6 +27,10 @@ use Mojo::JSON qw(encode_json);
 
 require './perl/help.pl';
 require 'JawnOS/Domain/VoiceFunnel.pm';
+# Load Guide before guide_resolve_target is stubbed: the near-name reconciler in
+# the resolvers below reaches Guide through the loader and would otherwise
+# replace the local stub with the real definition.
+require 'JawnOS/Domain/Guide.pm';
 require 'JawnOS/Domain/Recall.pm';
 require 'JawnOS/Domain/TravelVoice.pm';
 require 'JawnOS/Domain/MediaVoice.pm';
