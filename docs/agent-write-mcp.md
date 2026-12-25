@@ -198,8 +198,10 @@ Tools:
   working lease is 600 s, so a crashed or disconnected agent's claim goes stale
   at the lease instead of holding paths for the 12 h hard TTL
   (JAWNOS_CLAIM_PULSE_SECONDS sets the 20 s throttle; 0 pulses each call).
-  `agent_claim.pl pulse --phase landing` is the slow 3600 s lease a queued
-  landing uses; stale_reason says `no pulse for N over lease M`.
+  A wait for a yielded job (jawnos_run with a job id, or jawnos_tests run) pulses
+  the job's own scope when the wait carries none, so a long suite keeps the
+  claim's lease alive. `agent_claim.pl pulse --phase landing` is the slow 3600 s
+  lease a queued landing uses; stale_reason says `no pulse for N over lease M`.
 
   High-priority and emergency delivery: after a tool result is built, the server
   appends at most one compact suffix (`[claim board] ...`, privacy filtered) for

@@ -5,6 +5,8 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-25
 
+- v0.1.7373 - docs: note the yielded job wait pulses the job's scope
+- claim pulse: a wait for a yielded job pulses its own scope
 - v0.1.7372 - docs: note a legacy claim shows no lease on the board
 - claim board: a legacy claim without a pulse shows no lease, not left=0
 - v0.1.7371 - budget_live_push: accept the no-app call; notifications: read bridge when-date as epoch; retention: 30-day window in db maintenance
