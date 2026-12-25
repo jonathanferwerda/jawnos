@@ -1529,6 +1529,126 @@ sub coding_claim_messages_note {
 	return &subs::claim_message_suffix($msgs);
 }
 
+# ---- team idle wake --------------------------------------------------------
+# An idle house Coding thread addressed by a team assign is woken by queuing a
+# NEW observation run that reads its team mailbox and acks (docs/agent-teams.md,
+# design note 00000081). The five-second utility tick calls this beside the
+# board watcher, so a parked or between-turns worker does not poll and a live
+# turn is never interrupted: a run already in flight is skipped (its existing
+# piggyback delivers the assign on the next observation), and a thread with no
+# model configured is skipped. Each assignment attempt wakes at most once
+# (keyed by corr, attempts and worker), so a thread that wakes and never acks
+# is not woken in a loop; a requeued attempt or a new assign changes the key.
+# Only a local Coding-thread member (agent coding-agent/...) with a thread
+# conversation is woken here; a remote peer's own manager runs the same tick.
+sub coding_team_wake_tick {
+	my (%o) = @_;
+	my $common = (defined $o{'common'} && !ref $o{'common'} && length $o{'common'}) ? "$o{'common'}" : '';
+	if (!length $common) {
+		my ($rc, $root) = eval { &subs::land_queue_git('rev-parse', '--show-toplevel') };
+		$root =~ s/\s+$// if defined $root;
+		$common = eval { &subs::claim_message_common_dir($root) } // ''
+			if $rc == 0 && defined $root && length $root;
+	}
+	return { ok => 0, error => 'no claim board', woken => 0, skipped => 0 } unless length $common;
+	my $teams_dir = eval { &subs::agent_team_teams_dir($common) } // '';
+	return { ok => 0, error => 'no team board', woken => 0, skipped => 0 }
+		unless defined $teams_dir && length $teams_dir && -d $teams_dir;
+	my $now = (defined $o{'now'} && !ref $o{'now'} && "$o{'now'}" =~ /^\d+$/) ? int($o{'now'}) : time();
+	my $enqueue = ref $o{'enqueue'} eq 'CODE' ? $o{'enqueue'} : \&coding_run_enqueue;
+	my $current = ref $o{'current'} eq 'CODE' ? $o{'current'} : \&coding_run_current;
+	my $config  = ref $o{'config'}  eq 'CODE' ? $o{'config'}  : \&coding_conversation_config;
+	my $msgdir = eval { &subs::agent_team_messages_dir($common) } // '';
+	my (@woken, @skipped);
+	opendir(my $dh, $teams_dir)
+		or return { ok => 1, woken => 0, skipped => 0, woken_list => [], skipped_list => [] };
+	my @names = sort grep { /^[A-Za-z0-9_.-]+\.json$/ } readdir($dh);
+	closedir $dh;
+	for my $name (@names) {
+		my $roster = eval { &subs::agent_team_read_json("$teams_dir/$name") };
+		next unless ref $roster eq 'HASH' && ref $roster->{'members'} eq 'HASH' && ref $roster->{'assignments'} eq 'HASH';
+		my $tid = $roster->{'id'} // '';
+		next unless length $tid;
+		for my $corr (sort keys %{ $roster->{'assignments'} }) {
+			my $a = $roster->{'assignments'}{$corr};
+			next unless ref $a eq 'HASH';
+			next unless (($a->{'state'} // 'queued') eq 'queued');
+			my $worker = $a->{'worker'} // '';
+			next unless defined $worker && length $worker;
+			my $member = $roster->{'members'}{$worker};
+			next unless ref $member eq 'HASH';
+			my $thread = $member->{'thread'} // '';
+			my $host = $member->{'host'} // '';
+			next unless length $thread;
+			next unless $host eq '' || $host eq 'local';
+			next unless $worker =~ /^coding-agent(?:\/|$)/;
+			my $attempts = ($a->{'attempts'} // 1) + 0;
+			my $key = join(':', $corr, $attempts, $worker);
+			next if defined $a->{'wake_key'} && $a->{'wake_key'} eq $key;
+			my $cur = eval { $current->($thread) } || {};
+			my $cstate = ref $cur eq 'HASH' ? ($cur->{'state'} // '') : '';
+			if ($cstate eq 'queued' || $cstate eq 'active' || $cstate eq 'thinking'
+				|| $cstate eq 'subagents' || $cstate eq 'awaiting_approval') {
+				push @skipped, { team => $tid, corr => $corr, worker => $worker, reason => 'in_flight' };
+				next;
+			}
+			my $cfg = eval { $config->($thread) } || {};
+			my $model = ref $cfg eq 'HASH' ? ($cfg->{'model'} // '') : '';
+			if (!length $model) {
+				push @skipped, { team => $tid, corr => $corr, worker => $worker, reason => 'no_model' };
+				next;
+			}
+			my $from = '';
+			my $text = '';
+			my $mid = $a->{'message_id'} // '';
+			if (length $mid && length $msgdir) {
+				my $m = eval { &subs::agent_team_read_json("$msgdir/$mid.json") };
+				if (ref $m eq 'HASH') {
+					$from = $m->{'from'} // '';
+					$text = $m->{'text'} // '';
+				}
+			}
+			$text =~ s/\s+/ /g;
+			$text = substr($text, 0, 1200) . '...' if length $text > 1200;
+			my $prompt = "Team $tid assignment $corr from " . (length($from) ? $from : 'leader') . ": "
+				. (length($text) ? $text : '(see the team mailbox)') . "\n"
+				. "You are worker $worker on team $tid. Read the team mailbox and act now: "
+				. "agent_teams.pl receive --id $tid --agent $worker --json ; "
+				. "ack with --type ack --corr $corr ; do the work in your worktree, "
+				. "then post result with the same --corr. "
+				. "(Idle-push wake: the assignment is already in your mailbox.)";
+			my $run = eval { $enqueue->($prompt, $thread, undef, '') };
+			my $erre = $@ ? "$@" : '';
+			if (length $erre) {
+				$erre =~ s/\s+/ /g;
+				push @skipped, { team => $tid, corr => $corr, worker => $worker, reason => "enqueue_failed: $erre" };
+				next;
+			}
+			next unless defined $run && length $run;
+			# Record the wake on the roster under the board lock, re-reading so a
+			# concurrent send or reap is never clobbered.
+			my $saved = eval {
+				&subs::agent_team_with_lock($common, sub {
+					my ($fresh) = &subs::agent_team_load($common, $tid);
+					return 0 unless ref $fresh eq 'HASH' && ref $fresh->{'assignments'} eq 'HASH';
+					my $fa = $fresh->{'assignments'}{$corr};
+					return 0 unless ref $fa eq 'HASH' && (($fa->{'state'} // 'queued') eq 'queued');
+					return 0 unless (($fa->{'worker'} // '') eq $worker);
+					return 0 unless (($fa->{'attempts'} // 1) + 0) == $attempts;
+					$fa->{'wake_key'} = $key;
+					$fa->{'last_wake_run'} = $run;
+					$fa->{'last_wake_at'} = $now;
+					$fa->{'updated_at'} = $now;
+					&subs::agent_team_save($common, $fresh);
+					return 1;
+				});
+			};
+			push @woken, { team => $tid, corr => $corr, worker => $worker, thread => $thread, run => $run, recorded => ($saved ? 1 : 0) };
+		}
+	}
+	return { ok => 1, woken => scalar(@woken), skipped => scalar(@skipped), woken_list => \@woken, skipped_list => \@skipped };
+}
+
 # One conversation's model, thinking and host choices. A conversation that never
 # chose any of them answers with the house's coding role, so an old thread keeps
 # behaving as it did and only a deliberate choice departs from the default.

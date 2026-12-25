@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-25
 
+- v0.1.7390 - Agent teams idle wake: enqueue a run for an idle Coding thread on assign (job 00000258)
 - v0.1.7389 - utility: hourly database_safety slot expires doctor and retention copies
 - v0.1.7388 - Peasantry S6: end-to-end, cross-link docs and binding on move
 - v0.1.7387 - engine: A4.9.6 SharedArrayBuffer/Atomics deferred decision

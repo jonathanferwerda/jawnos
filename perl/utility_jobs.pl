@@ -749,7 +749,11 @@ sub utility_functions() {
 		# the screens there and relays changes to machines whose roster has
 		# the Agents pill open; elsewhere it stays idle.
 		$gb::timeouts->{'intelligence_claim_watch'}->{'subroutine'} = sub {
-			return eval { &subs::intelligence_claim_watch_tick() } // 'claim board: no answer';
+			my $line = eval { &subs::intelligence_claim_watch_tick() } // 'claim board: no answer';
+			# An idle house Coding thread addressed by a team assign is woken by a
+			# new observation run; a live turn is never interrupted.
+			eval { &subs::coding_team_wake_tick() };
+			return $line;
 		};
 
 		$gb::timeouts->{'headless_browser'}->{'subroutine'} = sub {
