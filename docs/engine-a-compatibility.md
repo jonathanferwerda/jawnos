@@ -633,8 +633,9 @@ is green; their builds are comparisons, not the base.
    element/node wrappers, mutation, selectors, `window.location`,
    `Event`/`CustomEvent` and listeners); `Page::run_scripts_for_url_with_dom`
    and `run_scripts_with_dom` (trusted first-party, with the route bridge) run
-   page scripts with the bindings, and `examples/route_page.rs` renders route
-   data into the page.
+   page scripts with the bindings. The `route_page` example was removed with
+   the SpiderMonkey backend on 2026-12-25 (see
+   `docs/compositor-backed-engine.md`).
    **A3 floats and clear landed 2026-12-23:** `float`/`clear` resolve in
    `src/style.rs`; `src/layout.rs` places shrink-to-fit floats at the container
    edge, wraps inline lines beside them and clears boxes below them.
