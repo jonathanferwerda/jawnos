@@ -489,6 +489,20 @@ is($m30->{'apps'}{'every_30'}{'cadence'}, 30, 'the month is the cadence it learn
 my $m30b = subs::clothesline_routine_scan(\@monthly, JawnOSTest::ts(2026, 11, 17, 12, 0), window_days => 60, session_days => 14);
 is($m30b->{'apps'}{'every_30'}{'due'}, 0, 'and off the rest of the month');
 
+# Repeated morning steps keep their learned daily occurrence count.
+my @repeated_counts;
+for my $day (10 .. 16) {
+	push @repeated_counts, row('coffee', JawnOSTest::ts(2026, 11, $day, 8, 0));
+	push @repeated_counts, row('coffee', JawnOSTest::ts(2026, 11, $day, 10, 0));
+	push @repeated_counts, row('vape', JawnOSTest::ts(2026, 11, $day, 7, 0));
+	push @repeated_counts, row('vape', JawnOSTest::ts(2026, 11, $day, 9, 0));
+	push @repeated_counts, row('vape', JawnOSTest::ts(2026, 11, $day, 11, 0)) if $day < 16;
+}
+my $count_scan = subs::clothesline_routine_scan(\@repeated_counts,
+	JawnOSTest::ts(2026, 11, 16, 12, 0), window_days => 60, session_days => 14);
+is($count_scan->{'apps'}{'coffee'}{'max_daily_count'}, 2, 'the scan learns two coffees as the daily count');
+is($count_scan->{'apps'}{'vape'}{'max_daily_count'}, 3, 'and the repeated vape count');
+
 # --- the routine keeps its own day past midnight ----------------------------
 my @night = (
 	row('wake_up', JawnOSTest::ts(2026, 11, 15, 14, 0)),
@@ -1581,6 +1595,36 @@ my $rail_habits = subs::clothesline_anticipatory_habits($rhythm_rows, $rhythm_sc
 my %rail_have = map { $_->{'app'} => 1 } @{$rail_habits};
 ok(!$rail_have{'daily_missed'}, 'the rail leaves the daily habits to the settings week');
 ok($rail_have{'weekly'} && $rail_have{'monthly'}, 'but keeps the weekly and monthly rhythms');
+
+# A rhythm already completed in the remaining run is not added again; the
+# whole-day settings week still shows it.
+my $done_scan = { %{$rhythm_scan}, done => { weekly => 1 } };
+my $done_rail = subs::clothesline_anticipatory_habits($rhythm_rows, $done_scan, rhythms_only => 1, skip_done => 1);
+my %done_rail_have = map { $_->{'app'} => 1 } @{$done_rail};
+ok(!$done_rail_have{'weekly'}, 'a completed rhythm is not re-added to the remaining head');
+ok($done_rail_have{'monthly'}, 'other due rhythms still join the head');
+my $done_week = subs::clothesline_anticipatory_habits($rhythm_rows, $done_scan);
+my %done_week_have = map { $_->{'app'} => 1 } @{$done_week};
+ok($done_week_have{'weekly'}, 'the whole-day settings week still shows a completed habit');
+
+# Repeated consumables stay until the learned day's occurrence count is done.
+my $repeat_scan = { apps => {
+	coffee => { due => 1, hour => 8, recent_days => 9, days => 9, cadence => 1, max_daily_count => 2 },
+	water  => { due => 1, hour => 9, recent_days => 9, days => 9, cadence => 1, max_daily_count => 3 },
+	vape   => { due => 1, hour => 9, recent_days => 9, days => 9, cadence => 1, max_daily_count => 5 },
+	salmon => { due => 1, hour => 18, recent_days => 2, days => 2, cadence => 9, max_daily_count => 1 },
+}, done => { coffee => 1, water => 2, vape => 2, salmon => 1 } };
+my $repeat_habits = subs::clothesline_anticipatory_habits([], $repeat_scan, skip_done => 1);
+my %repeat_have = map { $_->{'app'} => 1 } @{$repeat_habits};
+ok($repeat_have{'coffee'}, 'the second coffee remains after the first');
+ok($repeat_have{'water'}, 'water remains while its learned daily count is not reached');
+ok($repeat_have{'vape'}, 'a repeated vape remains for its next occurrence');
+ok(!$repeat_have{'salmon'}, 'a completed one-occurrence rhythm still drops');
+
+my $repeat_done_scan = { %{$repeat_scan}, done => { coffee => 2, water => 3, vape => 5, salmon => 1 } };
+my $repeat_done_habits = subs::clothesline_anticipatory_habits([], $repeat_done_scan, skip_done => 1);
+is(scalar @{$repeat_done_habits}, 0,
+	'repeated habits wait for the next day once the learned counts are done');
 
 # The next-step predictor leads with what followed the last step most often.
 my $predict_scan = {

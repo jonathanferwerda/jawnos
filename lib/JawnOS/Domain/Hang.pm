@@ -920,7 +920,7 @@ sub clothesline_head_build {
 	my $anticipation = &clothesline_sequence_anticipate($scan, $server_time, limit => 40, next_wave => $next_wave);
 	my $current_wave = $anticipation->{'current_wave'} || 0;
     my $current_subwave = defined $anticipation->{'current_subwave'} ? $anticipation->{'current_subwave'} : 0;
-	my $anticipated = &clothesline_anticipatory_habits($anticipation->{'list'} || [], $scan, rhythms_only => 1);
+	my $anticipated = &clothesline_anticipatory_habits($anticipation->{'list'} || [], $scan, rhythms_only => 1, skip_done => 1);
 	# The line leads with the step the person is most likely to press next. The
 	# transitions of their own recent days re-rank the head, and a learned habit
 	# or a pill from the alphabetical rest is promoted when it is the likelier
@@ -2169,6 +2169,17 @@ sub clothesline_anticipatory_habits {
 		# the line is a public surface: a private app and a caller's number are not
 		# habits, however often they happen
 		next if &clothesline_app_off_line($app);
+		# A habit that has reached its learned daily count is not a future step. The canonical
+		# sequence subtracts its own done occurrences; a habit added here is absent
+		# from that sequence, so a just-logged child option learned as a rare rhythm
+		# would otherwise be re-offered for the rest of the evening. Whole-day callers
+		# leave skip_done off.
+		if ($opt{'skip_done'} && ref $scan->{'done'} eq 'HASH') {
+				my $done_count = $scan->{'done'}{$app} || 0;
+				my $expected_count = 0 + ($row->{'max_daily_count'} || 1);
+				$expected_count = 1 if $expected_count < 1;
+				next if $done_count >= $expected_count;
+			}
 		push @add, { app => $app, hour => (0 + $row->{'hour'}) };
 	}
 	return [ @{$rows} ] unless @add;
@@ -2233,7 +2244,7 @@ sub clothesline_anticipatory_habits {
 sub clothesline_head_pool {
 	my ($rows, $scan, $line) = @_;
 	$rows = [] unless ref $rows eq 'ARRAY';
-	my $pool = &clothesline_anticipatory_habits($rows, $scan);
+	my $pool = &clothesline_anticipatory_habits($rows, $scan, skip_done => 1);
 	my %in_head = map { $_->{'app'} => 1 } grep { ref $_ eq 'HASH' && defined $_->{'app'} } @{$rows};
 	my %line_now;
 	foreach my $item ( ref $line eq 'ARRAY' ? @{$line} : () ) {

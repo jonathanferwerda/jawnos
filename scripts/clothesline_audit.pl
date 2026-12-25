@@ -127,8 +127,8 @@ my $predictor_model = eval { &subs::clothesline_predictor_build(90) } || {};
 my $head_order = sub {
 	my ($sc, $at, $ant) = @_;
 	my $base = ref $ant->{'list'} eq 'ARRAY' ? $ant->{'list'} : [];
-	my $rhythms = &subs::clothesline_anticipatory_habits($base, $sc, rhythms_only => 1);
-	my $pool = &subs::clothesline_anticipatory_habits($base, $sc);
+	my $rhythms = &subs::clothesline_anticipatory_habits($base, $sc, rhythms_only => 1, skip_done => 1);
+	my $pool = &subs::clothesline_anticipatory_habits($base, $sc, skip_done => 1);
 	my %seen = map { $_->{'app'} => 1 } grep { ref $_ eq 'HASH' && defined $_->{'app'} } @{$pool};
 	foreach my $app ( sort keys %{ $sc->{'apps'} || {} } ) {
 		my $r = $sc->{'apps'}{$app};

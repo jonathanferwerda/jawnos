@@ -2448,10 +2448,12 @@ sub clothesline_routine_scan {
 		$offered{$wd}++;
 	}
 
-	my (%app_days, %hour_days, %recent_days, %last_seen);
+	my (%app_days, %app_day_counts, %hour_days, %recent_days, %last_seen);
 	foreach my $r ( @completed ) {
 		my $app = $r->{'app'};
-		$app_days{$app}->{&clothesline_day_index($r->{'ms'})} = 1;
+		my $day_index = &clothesline_day_index($r->{'ms'});
+		$app_days{$app}{$day_index} = 1;
+		$app_day_counts{$app}{$day_index}++;
 		$last_seen{$app} = $r->{'ms'} if !defined $last_seen{$app} || $r->{'ms'} > $last_seen{$app};
 	}
 	foreach my $r ( @recent_completed ) {
@@ -2546,9 +2548,16 @@ sub clothesline_routine_scan {
 		}
 		# how many of the last two weeks the step happened on, which is what tells
 		# a habit apart from a thing done once in a while
+		my $max_daily_count = 1;
+		if (ref $app_day_counts{$app} eq 'HASH') {
+			foreach my $count ( values %{ $app_day_counts{$app} } ) {
+				$max_daily_count = $count if $count > $max_daily_count;
+			}
+		}
 		$apps->{$app} = { hour => $best_hour, hour_days => $best_days, days => $days,
 			recent_days => scalar keys %{ $recent_days{$app} || {} },
-			due => $due, cadence => $cadence, last_seen => $last_seen{$app} };
+			due => $due, cadence => $cadence, last_seen => $last_seen{$app},
+			max_daily_count => $max_daily_count };
 		# the middle length, so one runaway session does not stretch the step
 		if (ref $lengths{$app} eq 'ARRAY' && @{$lengths{$app}}) {
 			my @sorted = sort { $a <=> $b } @{$lengths{$app}};
