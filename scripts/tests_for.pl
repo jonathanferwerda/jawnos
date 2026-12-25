@@ -606,6 +606,11 @@ else {
 	if (@deferred) {
 		print "DEFERRED to promotion: $_\n" for @deferred;
 	}
+	my @engine_changed = grep { m{^engine/} } @changed;
+	if (@engine_changed) {
+		print "engine: ", scalar(@engine_changed), " path(s) under engine/ - cargo tests are not Perl tests;\n"
+			. "        select them with: perl scripts/engine_tests.pl --staged --run\n";
+	}
 	if (!@tests) {
 		print "no test needs to run for this change\n";
 		exit 0;

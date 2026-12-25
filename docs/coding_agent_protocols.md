@@ -37,13 +37,14 @@ for the exact file/folder/name. A wrong guess costs far more tokens than a quest
   detached process.
 - **Restart needed?** `.ep` no (mtime per request) · `.pl` yes (`perl -c perl/Manager.pl` first) ·
   `public/js/*.js` no (revalidate; bundle rebuilds from mtimes).
-- **Tests:** `perl scripts/tests_for.pl --staged --run` while iterating and before commit
-  (`scripts/tools/test-suite.sh`; `--full`, `--nightly`). `perl scripts/run_tests.pl` is the
-  landing/release gate: it first runs `scripts/guide_test.pl --strict` (a missing script or
-  `--dry-run` skips it), so an app write with no verify clause and no accepted reason fails
-  before tests; it skips `# suite: nightly` (name one file to run it anyway), which
+- **Tests:** `perl scripts/tests_for.pl --staged --run` while iterating
+  (`scripts/tools/test-suite.sh`; `--full`, `--nightly`); cargo:
+  `scripts/engine_tests.pl --staged --run`. `perl scripts/run_tests.pl` is the
+  landing/release gate: it runs `scripts/guide_test.pl --strict` (missing script or
+  `--dry-run` skips it), so an app write without a verify clause/accepted reason fails first;
+  it skips `# suite: nightly` (name a file to run it), which
   `perl qa/run.pl --profile full` runs with `$HOME/.cargo/bin` on PATH. Never bare `prove -l t`.
-  `docs/`, `.md` and `LICENSE` observe nothing (a test's `tests-for:` header can still claim one).
+  `docs/`, `.md`, `LICENSE` observe nothing (a test's `tests-for:` header can still claim one).
 - Engines and staged builds, master plumbing, verify manifest, restart record, sockets, Docker,
   installers: `docs/AGENTS-restart.md`, `docs/docker.md`, `docs/install-updates.md`. Engine builds:
   `scripts/build_engine.pl --if-stale`, `scripts/build_video.pl --if-stale`, the optional grep

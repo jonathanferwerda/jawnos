@@ -638,6 +638,28 @@ so a killed runner cannot leak one.
   `$XDG_RUNTIME_DIR/jawnos-test-slots-<uid>`, else the system temp dir. They are empty files; deleting
   the directory is harmless.
 
+### Engine test selection (`scripts/engine_tests.pl`)
+
+The Rust engine's cargo tests get the same staged/affected-only treatment as the Perl suite: a
+change outside `engine/` selects no cargo test at all, and a change inside it selects only the
+package and the narrowest test unit it touches, instead of every `t/21xx` pin rebuilding and running
+the whole crate.
+
+- `perl scripts/engine_tests.pl --staged --run` (also `--range A..B`, `--files a b`, `--all`,
+  `--dry-run`, `--json`) maps the change to units: `crates/<pkg>/tests/<t>.rs` runs
+  `-p <pkg> --test <t>`; `crates/<pkg>/src/<mod>.rs` (or `engine/src/<mod>.rs` for the audio engine)
+  runs `-p <pkg> --lib <mod::path>`; a manifest, library root, binary, example, helper or deleted
+  file runs the whole crate. Three or more units in one crate collapse into one whole-crate run.
+- Packages are read from `engine/Cargo.toml` and the workspace members, and reverse path
+dependencies are followed: a `jawn-ui` or `jawnjs` src change runs `jawn-web` and `jawn-web-android`
+whole, because their tests link the changed crate. The audio engine is `jawn-audio` (`engine/src`,
+`engine/tests`) with `jawn-synth` and `jawn-drums`; the video engine is `jawn-video`.
+- `--run` reuses one shared `CARGO_TARGET_DIR` (`$JAWNOS_CARGO_TARGET_CACHE`, else
+  `$XDG_CACHE_HOME/jawnos-cargo/engine`), caps `CARGO_BUILD_JOBS` (default 4, `--cargo-jobs`) and
+  runs at nice 10 (`--nice 0` disables), so parallel engine agents do not each build a cold crate.
+- No Rust toolchain is a skip, not a failure, exactly like `scripts/build_engine.pl` and
+  `scripts/build_video.pl`. `--strict` exits 2 for an unmapped path instead of ignoring it.
+
 ### Gate lease
 
 A landing wave writes `gate.lease` in the same slot directory before its suite and clears it after
