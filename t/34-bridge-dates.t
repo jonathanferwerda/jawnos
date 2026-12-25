@@ -89,6 +89,9 @@ is &subs::records_bad_date_fix({ timestamp => -2000000000000000, ost => '', serv
 		'and writes it through records_repair_date';
 	like $subs, qr/sub records_bad_dates_scan/, 'the bad-date scan is reusable';
 	like $subs, qr/sub records_repair_bad_dates/, 'with a repair-only pass for a peer';
+	my $part21 = $read->("$root/lib/JawnOS/Manager/Part21.pm");
+	like $part21, qr/\$ts = &subs::epoch_or_span\(\$n->\{'when'\}, \$timestamp\);/,
+		'the Android notification bridge when-date goes through epoch_or_span, not ago_calc';
 	my $manager = manager_source();
 	like $manager, qr/eq 'bad_dates'/, 'the records/repair rail offers the bad-date pass';
 	like $manager, qr/subs::records_repair_bad_dates/, 'and calls it';

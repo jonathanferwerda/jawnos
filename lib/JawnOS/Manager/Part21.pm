@@ -400,7 +400,7 @@ sub notification_grabber($data) {
 				? grep { (($_->{'key'} || '') eq $key) } @{$more_notifications}
 				: grep { defined $n->{'id'} && defined $_->{'id'} && $_->{'id'} eq $n->{'id'} } @{$more_notifications};
 			next if $seen;
-			my $ts = &subs::ago_calc($n->{'when'},$timestamp);
+			my $ts = &subs::epoch_or_span($n->{'when'}, $timestamp);
 			&subs::db_insert('notifications', {
 				id => $n->{'id'},
 				app => &subs::unformat_name($n->{'title'}),

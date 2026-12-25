@@ -870,7 +870,8 @@ sub appointment_overlap {
 # own chunk (budget.js) simply ignores the frame. A transaction recorded here,
 # relayed from another machine, merged by sync, edited, deleted, reconciled or
 # booked as a payable all land through the same helper.
-sub budget_live_push($app) {
+sub budget_live_push {
+	my ($app) = @_;
 	return unless defined &Websocket::send;
 	&Websocket::send('tab', {
 		type => 'budget_changed',

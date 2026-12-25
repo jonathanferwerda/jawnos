@@ -37,6 +37,10 @@ sub source { my $text = read_file("$root/$_[0]"); return defined $text ? $text :
 	is($Websocket::sent[0][1]{'type'}, 'budget_changed', 'the frame names the budget change');
 	is($Websocket::sent[0][1]{'app'}, 'groceries', 'and the app whose rows moved');
 	is($Websocket::sent[0][1]{'timestamp'}, 1798151033578, 'stamped with the house time');
+	@Websocket::sent = ();
+	subs::budget_live_push();
+	is(scalar @Websocket::sent, 1, 'budget_live_push with no app still sends (sync merge)');
+	is($Websocket::sent[0][1]{'app'}, '', 'and names no app');
 }
 
 like(source('lib/JawnOS/Domain/Loader.pm'), qr/Domain::Budget' for qw\([^)]*\bbudget_live_push\b/,

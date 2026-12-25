@@ -13,7 +13,8 @@
 #
 # The pass is exactly three actions:
 #   1. settings_prune.pl --apply --no-vacuum   (payload keys, orphans, card streams)
-#   2. notifications_retention.pl --apply --blank   (legacy blank rows)
+#   2. notifications_retention.pl --apply --blank --keep-days 30
+#      (legacy blank rows and timestamped rows older than 30 days)
 #   3. one VACUUM through DBD::SQLite, whose build carries FTS5
 #
 # The sub-scripts own their own safety (dry run by default, a verified backup
@@ -180,7 +181,7 @@ sub main {
 	}
 
 	my @prune  = ('scripts/settings_prune.pl', '--db', $db);
-	my @retain = ('scripts/notifications_retention.pl', '--db', $db, '--blank');
+	my @retain = ('scripts/notifications_retention.pl', '--db', $db, '--blank', '--keep-days', 30);
 	if ($apply) {
 		push @prune,  '--apply', '--no-vacuum';
 		push @retain, '--apply';

@@ -57,8 +57,8 @@ sub backups {
 }
 
 # Settings: a payload key, an orphan, a cards draw carrying a stream, and an
-# ordinary setting. Notifications: one blank timestamp (the retention target),
-# one old row and one recent row (both kept by --blank). The FTS5 table mirrors
+# ordinary setting. Notifications: one blank timestamp and one 60-day-old row
+# (both retention targets), and one recent row (kept). The FTS5 table mirrors
 # the house database, which is why the CLI without FTS5 is the wrong VACUUM.
 sub fixture {
 	my $dir = tempdir(CLEANUP => 1);
@@ -193,9 +193,8 @@ sub run_main {
 		'an FTS5 table still reads after the vacuum');
 	$dbh->disconnect;
 
-	is(count_rows($db, 'notifications'), 2, 'the blank notification is gone');
-	is(count_rows($db, 'notifications', 'cast(timestamp as integer) > 0'), 2,
-		'the timestamped notifications are kept');
+	is(count_rows($db, 'notifications'), 1, 'the blank and 60-day-old notifications are gone');
+	is(count_rows($db, 'notifications', "message = 'recent'"), 1, 'the recent notification survives');
 	is(scalar backups($dir), 1, 'the retention delete took one verified backup');
 	ok(file_size($db) <= $before_size, 'the vacuum did not grow the file');
 
@@ -204,7 +203,7 @@ sub run_main {
 	is($rc2, 0, 'a second apply exits 0') or diag($out2);
 	like($out2, qr/vacuum:\s+skipped-nothing-to-reclaim/, 'and skips a VACUUM with nothing to reclaim');
 	is(count_rows($db, 'settings'), 2, 'the settings row count holds');
-	is(count_rows($db, 'notifications'), 2, 'the notification row count holds');
+	is(count_rows($db, 'notifications'), 1, 'the notification row count holds');
 	is(file_size($db), $after_first, 'the file is unchanged');
 	is(scalar backups($dir), 1, 'no second backup is taken');
 }

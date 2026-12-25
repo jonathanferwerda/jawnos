@@ -7,7 +7,7 @@ schedule; the service is the oneshot it fires.
 ## jawnos-db-maintenance
 
 Daily 04:00 stopped-tree pass: `scripts/settings_prune.pl`, then
-`scripts/notifications_retention.pl`, then one `VACUUM` through DBD::SQLite.
+`scripts/notifications_retention.pl` (blank rows and rows older than 30 days), then one `VACUUM` through DBD::SQLite.
 Install it on the box that owns the database:
 
 ```
