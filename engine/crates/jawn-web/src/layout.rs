@@ -22,7 +22,7 @@ use crate::css::{PseudoElement, StyleSheet};
 use crate::html::{Document, Element, Node as HtmlNode};
 use crate::text::{self, TextEngine, TextPiece};
 use crate::style::{
-    compute_pseudo_style, compute_style, parse_color, AlignItems, BorderStyle, BoxSizing, Clear,
+    compute_pseudo_style, compute_style, parse_color, AlignItems, BackgroundSize, BorderStyle, BoxSizing, Clear,
     ComputedStyle, Display, Edges, FlexDirection, FlexWrap, FloatSide, GradientStop, GridAreas,
     GridAutoFlow, GridLine, GridTrack, JustifyContent, LinearGradient,
     JustifyItems, Length, LinearLength, LineHeight, ListStyle, MAX_GRID_TRACKS, Overflow, Position,
@@ -1681,15 +1681,12 @@ impl<'a> Layout<'a> {
                 let inner_w = (border_width - border.left - border.right).max(0);
                 let inner_h = (box_height - border.top - border.bottom).max(0);
                 if inner_w > 0 && inner_h > 0 {
-                    out.push(Node::image(
-                        Rect::new(
-                            box_x + border.left,
-                            box_y + border.top,
-                            inner_w,
-                            inner_h,
-                        ),
-                        image,
-                    ));
+                    paint_background_image(
+                        out,
+                        &image,
+                        Rect::new(box_x + border.left, box_y + border.top, inner_w, inner_h),
+                        style,
+                    );
                 }
             }
             let colors = [
@@ -3697,6 +3694,128 @@ fn paint_decoration_line(
                 out.push(Node::fill(Rect::new(x + offset, y, length, thickness), color));
                 offset += dash + gap;
             }
+        }
+    }
+}
+
+const MAX_BACKGROUND_TILES: i32 = 256;
+
+fn background_position_length(length: Length, basis: i32) -> i32 {
+    match length {
+        Length::Px(px) => px,
+        Length::Percent(pct) => ((basis as i64 * pct as i64) / 100) as i32,
+        _ => resolve_length(length, basis),
+    }
+}
+
+fn background_size_length(length: Length, basis: i32) -> i32 {
+    match length {
+        Length::Px(px) => px.max(1),
+        Length::Percent(pct) => ((basis as i64 * pct as i64) / 100).max(1) as i32,
+        _ => resolve_length(length, basis).max(1),
+    }
+}
+
+fn resolve_background_tile(
+    style: &ComputedStyle,
+    image_w: i32,
+    image_h: i32,
+    box_w: i32,
+    box_h: i32,
+) -> (i32, i32) {
+    let image_w = image_w.max(1);
+    let image_h = image_h.max(1);
+    let box_w = box_w.max(1);
+    let box_h = box_h.max(1);
+    match style.background_size {
+        BackgroundSize::Auto => (image_w, image_h),
+        BackgroundSize::Cover => {
+            let scale = (box_w as f64 / image_w as f64).max(box_h as f64 / image_h as f64);
+            (
+                (image_w as f64 * scale).round().max(1.0) as i32,
+                (image_h as f64 * scale).round().max(1.0) as i32,
+            )
+        }
+        BackgroundSize::Contain => {
+            let scale = (box_w as f64 / image_w as f64).min(box_h as f64 / image_h as f64);
+            (
+                (image_w as f64 * scale).round().max(1.0) as i32,
+                (image_h as f64 * scale).round().max(1.0) as i32,
+            )
+        }
+        BackgroundSize::Explicit { width, height } => {
+            let w = width.map(|length| background_size_length(length, box_w));
+            let h = height.map(|length| background_size_length(length, box_h));
+            match (w, h) {
+                (Some(w), Some(h)) => (w, h),
+                (Some(w), None) => (
+                    w,
+                    ((image_h as i64 * w as i64) / image_w as i64).max(1) as i32,
+                ),
+                (None, Some(h)) => (
+                    ((image_w as i64 * h as i64) / image_h as i64).max(1) as i32,
+                    h,
+                ),
+                (None, None) => (image_w, image_h),
+            }
+        }
+    }
+}
+
+fn paint_background_image(
+    out: &mut Vec<Node>,
+    image: &jawn_ui::ImageData,
+    box_rect: Rect,
+    style: &ComputedStyle,
+) {
+    let (tile_w, tile_h) = resolve_background_tile(
+        style,
+        image.width as i32,
+        image.height as i32,
+        box_rect.width,
+        box_rect.height,
+    );
+    let (pos_x_length, pos_y_length) = style.background_position;
+    let pos_x = background_position_length(pos_x_length, box_rect.width - tile_w);
+    let pos_y = background_position_length(pos_y_length, box_rect.height - tile_h);
+    let mut xs: Vec<i32> = Vec::new();
+    if style.background_repeat_x {
+        let phase = pos_x.rem_euclid(tile_w.max(1));
+        let mut x = box_rect.x + phase;
+        if phase > 0 {
+            x -= tile_w;
+        }
+        while x < box_rect.x + box_rect.width && xs.len() < MAX_BACKGROUND_TILES as usize {
+            xs.push(x);
+            x += tile_w.max(1);
+        }
+    } else {
+        xs.push(box_rect.x + pos_x);
+    }
+    let mut ys: Vec<i32> = Vec::new();
+    if style.background_repeat_y {
+        let phase = pos_y.rem_euclid(tile_h.max(1));
+        let mut y = box_rect.y + phase;
+        if phase > 0 {
+            y -= tile_h;
+        }
+        while y < box_rect.y + box_rect.height && ys.len() < MAX_BACKGROUND_TILES as usize {
+            ys.push(y);
+            y += tile_h.max(1);
+        }
+    } else {
+        ys.push(box_rect.y + pos_y);
+    }
+    let mut count = 0i32;
+    'tiles: for y in ys {
+        for &x in &xs {
+            if count >= MAX_BACKGROUND_TILES {
+                break 'tiles;
+            }
+            out.push(
+                Node::image(Rect::new(x, y, tile_w, tile_h), image.clone()).with_clip(box_rect),
+            );
+            count += 1;
         }
     }
 }
@@ -6695,6 +6814,54 @@ mod tests {
         ));
         let frame = render_frame(&document, &sheet, 8, 8);
         assert_eq!(frame.pixel(2, 2), Color::rgba(255, 0, 0, 255));
+    }
+
+    #[test]
+    fn background_image_repeat_position_and_size_paint() {
+        let mut bmp = Vec::new();
+        bmp.extend_from_slice(b"BM");
+        bmp.extend_from_slice(&58u32.to_le_bytes());
+        bmp.extend_from_slice(&[0, 0, 0, 0]);
+        bmp.extend_from_slice(&54u32.to_le_bytes());
+        bmp.extend_from_slice(&40u32.to_le_bytes());
+        bmp.extend_from_slice(&1i32.to_le_bytes());
+        bmp.extend_from_slice(&1i32.to_le_bytes());
+        bmp.extend_from_slice(&1u16.to_le_bytes());
+        bmp.extend_from_slice(&24u16.to_le_bytes());
+        bmp.extend_from_slice(&0u32.to_le_bytes());
+        bmp.extend_from_slice(&4u32.to_le_bytes());
+        bmp.extend_from_slice(&[0u8; 16]);
+        bmp.extend_from_slice(&[0, 0, 255, 0]);
+        let url = format!("data:image/bmp;base64,{}", crate::pins::base64_encode(&bmp));
+        let document = parse("<div class=\"b\"></div>");
+
+        let sheet = StyleSheet::parse(&format!(
+            ".b {{ width: 4px; height: 4px; background-image: url(\"{url}\"); background-repeat: no-repeat; background-position: right bottom; }}"
+        ));
+        let frame = render_frame(&document, &sheet, 8, 8);
+        assert_eq!(frame.pixel(3, 3), Color::rgba(255, 0, 0, 255));
+        assert_eq!(frame.pixel(0, 0), Color::WHITE);
+
+        let sheet = StyleSheet::parse(&format!(
+            ".b {{ width: 4px; height: 4px; background-image: url(\"{url}\"); background-repeat: no-repeat; background-position: 2px 1px; }}"
+        ));
+        let frame = render_frame(&document, &sheet, 8, 8);
+        assert_eq!(frame.pixel(2, 1), Color::rgba(255, 0, 0, 255));
+        assert_eq!(frame.pixel(0, 0), Color::WHITE);
+
+        let sheet = StyleSheet::parse(&format!(
+            ".b {{ width: 6px; height: 4px; background-image: url(\"{url}\"); background-size: 2px 2px; background-repeat: repeat-x; }}"
+        ));
+        let frame = render_frame(&document, &sheet, 8, 8);
+        assert_eq!(frame.pixel(5, 1), Color::rgba(255, 0, 0, 255));
+        assert_eq!(frame.pixel(0, 2), Color::WHITE);
+
+        let sheet = StyleSheet::parse(&format!(
+            ".b {{ width: 4px; height: 4px; background-image: url(\"{url}\"); background-size: cover; background-repeat: no-repeat; }}"
+        ));
+        let frame = render_frame(&document, &sheet, 8, 8);
+        assert_eq!(frame.pixel(0, 0), Color::rgba(255, 0, 0, 255));
+        assert_eq!(frame.pixel(3, 3), Color::rgba(255, 0, 0, 255));
     }
 
     #[test]

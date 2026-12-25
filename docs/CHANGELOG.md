@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-25
 
+- v0.1.7311 - engine: jawn-web A3 background repeat, position and size
 - v0.1.7310 - engine: jawn-web A4 next five slices 10 (async/await syntax+runtime, Symbol/WeakMap/BigInt, house JS harness, host boundary audit)
 - v0.1.7309 - engine: jawn-web A1 next five protocol screens (Market, Warehouse, Accounting, Cards, Scan)
 - v0.1.7308 - downloads: the app release names 0.118.555 (jawnos-app-1553-0.118.555.apk)

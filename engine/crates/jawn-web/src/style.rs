@@ -776,6 +776,18 @@ fn find_matching_paren(text: &str) -> Option<usize> {
     None
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum BackgroundSize {
+    #[default]
+    Auto,
+    Cover,
+    Contain,
+    Explicit {
+        width: Option<Length>,
+        height: Option<Length>,
+    },
+}
+
 /// The resolved style for one element.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ComputedStyle {
@@ -788,6 +800,14 @@ pub struct ComputedStyle {
     pub background_image: Option<LinearGradient>,
     /// `background-image: url(...)` source (data URLs are decoded at layout).
     pub background_url: ContentString,
+    /// `background-repeat` tiles the background image horizontally (default true).
+    pub background_repeat_x: bool,
+    /// `background-repeat` tiles the background image vertically (default true).
+    pub background_repeat_y: bool,
+    /// `background-size` for the background image (default auto = intrinsic).
+    pub background_size: BackgroundSize,
+    /// `background-position` x and y lengths/percentages (default 0% 0%).
+    pub background_position: (Length, Length),
     /// Text scale for `jawn-ui`'s 7px bitmap font (font-size / 7, at least 1).
     pub font_scale: i32,
     /// The root element's font scale, for `rem` lengths.
@@ -958,6 +978,10 @@ impl ComputedStyle {
             box_shadow: None,
             background_image: None,
             background_url: ContentString::EMPTY,
+            background_repeat_x: true,
+            background_repeat_y: true,
+            background_size: BackgroundSize::Auto,
+            background_position: (Length::Percent(0), Length::Percent(0)),
             font_scale: 1,
             root_font_scale: 1,
             direction: Direction::Ltr,
@@ -1050,6 +1074,10 @@ impl ComputedStyle {
             box_shadow: None,
             background_image: None,
             background_url: ContentString::EMPTY,
+            background_repeat_x: true,
+            background_repeat_y: true,
+            background_size: BackgroundSize::Auto,
+            background_position: (Length::Percent(0), Length::Percent(0)),
             font_scale: inherited.font_scale,
             root_font_scale: inherited.root_font_scale,
             direction: inherited.direction,
@@ -1752,6 +1780,35 @@ fn apply_property(style: &mut ComputedStyle, property: &str, value: &str, parent
                 style.background_image = Some(gradient);
             } else if let Some(url) = parse_css_url(value) {
                 style.background_url = url;
+            }
+        }
+        "background-repeat" => match value.trim().to_ascii_lowercase().as_str() {
+            "repeat" => {
+                style.background_repeat_x = true;
+                style.background_repeat_y = true;
+            }
+            "repeat-x" => {
+                style.background_repeat_x = true;
+                style.background_repeat_y = false;
+            }
+            "repeat-y" => {
+                style.background_repeat_x = false;
+                style.background_repeat_y = true;
+            }
+            "no-repeat" => {
+                style.background_repeat_x = false;
+                style.background_repeat_y = false;
+            }
+            _ => {}
+        },
+        "background-size" => {
+            if let Some(size) = parse_background_size(value) {
+                style.background_size = size;
+            }
+        }
+        "background-position" => {
+            if let Some(position) = parse_background_position(value) {
+                style.background_position = position;
             }
         }
         "box-shadow" => {
@@ -2559,6 +2616,80 @@ fn parse_line_height(value: &str) -> Option<LineHeight> {
         return None;
     }
     Some(LineHeight::Factor((factor * 100.0).round() as i32))
+}
+
+fn parse_background_size(value: &str) -> Option<BackgroundSize> {
+    let lower = value.trim().to_ascii_lowercase();
+    if lower == "cover" {
+        return Some(BackgroundSize::Cover);
+    }
+    if lower == "contain" {
+        return Some(BackgroundSize::Contain);
+    }
+    let parts: Vec<&str> = lower.split_whitespace().collect();
+    if parts.is_empty() || parts.len() > 2 {
+        return None;
+    }
+    let component = |token: &str| -> Option<Option<Length>> {
+        if token == "auto" {
+            Some(None)
+        } else {
+            parse_length_unit(token).map(Some)
+        }
+    };
+    let width = component(parts[0])?;
+    let height = match parts.get(1) {
+        Some(token) => component(token)?,
+        None => None,
+    };
+    Some(BackgroundSize::Explicit { width, height })
+}
+
+fn background_axis_length(token: &str, horizontal: bool) -> Option<Length> {
+    match token.trim().to_ascii_lowercase().as_str() {
+        "center" => Some(Length::Percent(50)),
+        "left" if horizontal => Some(Length::Percent(0)),
+        "right" if horizontal => Some(Length::Percent(100)),
+        "top" if !horizontal => Some(Length::Percent(0)),
+        "bottom" if !horizontal => Some(Length::Percent(100)),
+        "left" | "right" | "top" | "bottom" => None,
+        _ => parse_length_unit(token),
+    }
+}
+
+fn parse_background_position(value: &str) -> Option<(Length, Length)> {
+    let parts: Vec<&str> = value.split_whitespace().collect();
+    match parts.as_slice() {
+        [single] => {
+            let lower = single.to_ascii_lowercase();
+            if lower == "top" || lower == "bottom" {
+                Some((
+                    Length::Percent(50),
+                    background_axis_length(single, false)?,
+                ))
+            } else {
+                Some((
+                    background_axis_length(single, true)?,
+                    Length::Percent(50),
+                ))
+            }
+        }
+        [first, second] => {
+            let first_lower = first.to_ascii_lowercase();
+            if first_lower == "top" || first_lower == "bottom" {
+                Some((
+                    background_axis_length(second, true)?,
+                    background_axis_length(first, false)?,
+                ))
+            } else {
+                Some((
+                    background_axis_length(first, true)?,
+                    background_axis_length(second, false)?,
+                ))
+            }
+        }
+        _ => None,
+    }
 }
 
 fn parse_gap(value: &str) -> Option<(i32, i32)> {
@@ -4724,6 +4855,57 @@ mod tests {
         assert!(doubled.text_decoration.underline);
         assert_eq!(doubled.text_decoration.style, TextDecorationStyle::Double);
         assert_eq!(doubled.text_decoration.color, None);
+    }
+
+    #[test]
+    fn parses_background_repeat_position_and_size() {
+        let sheet = StyleSheet::parse(
+            ".a { background-repeat: no-repeat; background-position: right bottom; background-size: cover; } \
+             .b { background-repeat: repeat-x; background-position: 4px 50%; background-size: 10px 20px; } \
+             .c { background-position: top; background-size: contain; }",
+        );
+        let a = compute_style(
+            &el("div", &[("class", "a")]),
+            &[],
+            &ComputedStyle::initial(),
+            &sheet,
+        );
+        assert!(!a.background_repeat_x);
+        assert!(!a.background_repeat_y);
+        assert_eq!(
+            a.background_position,
+            (Length::Percent(100), Length::Percent(100))
+        );
+        assert_eq!(a.background_size, BackgroundSize::Cover);
+
+        let b = compute_style(
+            &el("div", &[("class", "b")]),
+            &[],
+            &ComputedStyle::initial(),
+            &sheet,
+        );
+        assert!(b.background_repeat_x);
+        assert!(!b.background_repeat_y);
+        assert_eq!(
+            b.background_position,
+            (Length::Px(4), Length::Percent(50))
+        );
+        assert_eq!(
+            b.background_size,
+            BackgroundSize::Explicit {
+                width: Some(Length::Px(10)),
+                height: Some(Length::Px(20)),
+            }
+        );
+
+        let c = compute_style(
+            &el("div", &[("class", "c")]),
+            &[],
+            &ComputedStyle::initial(),
+            &sheet,
+        );
+        assert_eq!(c.background_position, (Length::Percent(50), Length::Percent(0)));
+        assert_eq!(c.background_size, BackgroundSize::Contain);
     }
 
     #[test]

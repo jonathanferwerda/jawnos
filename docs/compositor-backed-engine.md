@@ -4859,6 +4859,16 @@ compiled for Android.
   `src/layout.rs` decodes a `data:` URL through `image_decode::decode_data_url`
   and paints it into the border box with `Node::image`. Tests:
   `background_image_data_url_paints_the_box` and `t/2105-jawn-web-engine.t`.
+- **A3 background repeat, position and size landed 2026-12-25:** `src/style.rs`
+  parses `background-repeat` (`repeat`/`repeat-x`/`repeat-y`/`no-repeat`),
+  `background-position` (keywords, px and % of the free space) and
+  `background-size` (`auto` intrinsic, `cover`, `contain`, explicit
+  length/percent pair) into `ComputedStyle`; `src/layout.rs`
+  (`paint_background_image`) tiles the decoded `background-image: url(...)`
+  inside the inner box clipped to it under the CSS default repeat/auto/0% 0%.
+  Tests: `parses_background_repeat_position_and_size`,
+  `background_image_repeat_position_and_size_paint` and
+  `t/2105-jawn-web-engine.t`.
 - **A3 text spacing, shadow and bold landed 2026-12-24:** `src/layout.rs` adds
   `LineTextStyle` (inherited from `ComputedStyle`) threaded into `LineState`:
   `word-spacing` widens space pieces, non-zero `letter-spacing` splits words into
