@@ -1,0 +1,324 @@
+"""Tests for the jawn-web desktop shell adapter (job 00000248).
+
+Pure checks of the injected record/bridge shim, the host argv, the bridge
+actions and the loopback proxy (with a fake HTTP upstream and a real bridge
+POST); no Wayland, Qt or live Manager is needed.
+"""
+
+import contextlib
+import http.cookiejar
+import http.server
+import io
+import json
+import os
+import shutil
+import sys
+import tempfile
+import threading
+import unittest
+import unittest.mock
+import urllib.error
+import urllib.request
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+
+from jawnos_desktop import engine, jawn_web_shell as shell  # noqa: E402
+
+
+class _FakeNative:
+    def windows(self):
+        return [{"id": 1, "title": "window"}]
+
+    def action(self, window_id, action):
+        return {"ok": True, "id": window_id, "action": action}
+
+    def switch_desk(self, desk):
+        return {"ok": True, "desk": desk}
+
+    def report_page_windows(self, windows, active_desk):
+        return {"ok": True, "windows": windows, "desk": active_desk}
+
+
+class _FakeApps:
+    def catalog(self, icon_data=None):
+        return [{"id": "foot", "name": "foot"}]
+
+    def launch(self, app_id):
+        return {"ok": True, "id": app_id}
+
+
+class _FakeInhibitor:
+    def __init__(self):
+        self.calls = []
+
+    def inhibit(self, reason=""):
+        self.calls.append(("inhibit", reason))
+
+    def uninhibit(self):
+        self.calls.append(("uninhibit", ""))
+
+
+class ShellAdapterTests(unittest.TestCase):
+    def test_capability_record_publishes_the_honest_floor_and_withdraws_shims(self):
+        js = shell.capability_js()
+        self.assertIn("window.JawnDesktop.engine", js)
+        self.assertIn('"kind": "jawn-web"', js)
+        self.assertIn('"rtc": false', js)
+        self.assertIn('"getUserMedia": false', js)
+        self.assertIn('"displayCapture": false', js)
+        self.assertIn("RTCPeerConnection = undefined", js)
+        self.assertIn("getUserMedia = undefined", js)
+        self.assertIn("getDisplayMedia = undefined", js)
+        self.assertIn("window.JawnBrowse", js)
+        self.assertIn("media_state", js)
+        # With every row true the shims stay installed.
+        kept = shell.degrade_js({"rtc": True, "getUserMedia": True,
+                                 "displayCapture": True})
+        self.assertNotIn("undefined", kept)
+
+    def test_bridge_shim_posts_to_the_token_endpoint(self):
+        js = shell.bridge_shim_js("tok123")
+        self.assertIn("/__jawn_bridge/tok123", js)
+        self.assertIn("messageHandlers.jawnos", js)
+        self.assertIn("jawnos_browse", js)
+        self.assertIn("__jawnAppResult", js)
+        self.assertIn("xhr.send(text)", js)
+
+    def test_inject_head_puts_the_script_first(self):
+        html = ("<!doctype html><html><head><title>x</title>"
+                "<script>var a=1;</script></head><body></body></html>")
+        out = shell.inject_head(html, "INJECT")
+        self.assertLess(out.index("INJECT"), out.index("var a=1"))
+        self.assertIn("<head>\n<script>\nINJECT\n</script>", out)
+        out2 = shell.inject_head("<html><body>hi</body></html>", "INJECT")
+        self.assertTrue(out2.startswith("<html>\n<script>"))
+        out3 = shell.inject_head("<p>hi</p>", "INJECT")
+        self.assertTrue(out3.startswith("\n<script>"))
+
+    def test_host_argv_uses_the_staged_host_and_the_local_origin(self):
+        view = shell.Shell("/opt/perl/web/jawn-web", "jawnjs",
+                           "https://host:3000/manager", width=900, height=600,
+                           title="JawnOS")
+        view.local_origin = "http://127.0.0.1:1234"
+        argv = view.host_argv()
+        self.assertEqual(argv[0], "/opt/perl/web/jawn-web")
+        self.assertEqual(argv[1], "host")
+        self.assertIn("--url", argv)
+        self.assertEqual(argv[argv.index("--url") + 1],
+                         "http://127.0.0.1:1234/manager")
+        self.assertEqual(argv[argv.index("--runtime") + 1], "jawnjs")
+        self.assertIn("--first-party", argv)
+        self.assertEqual(argv[argv.index("--width") + 1], "900")
+        self.assertEqual(argv[argv.index("--height") + 1], "600")
+        self.assertEqual(argv[argv.index("--title") + 1], "JawnOS")
+
+    def test_bridge_actions_answer_the_house_contract(self):
+        spawned = []
+
+        def spawn(argv, log):
+            spawned.append((argv, log))
+            return True
+
+        actions = shell.BridgeActions(
+            manager_url="https://host:3000/manager", spawn=spawn,
+            launcher=lambda: ["/usr/bin/jawnos-browse"],
+            pubkey=lambda: "PEM", sign=lambda message: "SIG:" + message,
+            sidecar=lambda call: ["jawnos-desktop", "--engine", "qt",
+                                  "--call", call],
+            native=_FakeNative(), apps=_FakeApps(),
+            inhibitor=_FakeInhibitor())
+        self.assertEqual(actions.handle({"action": "app_pubkey"}),
+                         {"ok": True, "pubkey": "PEM", "kind": "ed25519"})
+        self.assertEqual(
+            actions.handle({"action": "app_sign", "args": {"message": "b64"}}),
+            {"ok": True, "signature": "SIG:b64"})
+        self.assertEqual(
+            actions.handle({"action": "media_state", "audio": True,
+                            "video": False}),
+            {"ok": True})
+        self.assertEqual(actions.media, {"audio": True, "video": False})
+        self.assertEqual(actions.inhibitor.calls[-1],
+                         ("inhibit", "media playing"))
+        actions.handle({"action": "media_state", "audio": False,
+                        "video": False})
+        self.assertEqual(actions.inhibitor.calls[-1], ("uninhibit", ""))
+        actions.handle({"action": "media_state", "audio": False,
+                        "video": True})
+        self.assertEqual(actions.inhibitor.calls[-1],
+                         ("inhibit", "media playing"))
+        actions.shutdown()
+        self.assertEqual(actions.inhibitor.calls[-1], ("uninhibit", ""))
+        browse = actions.handle({
+            "action": "browse", "url": "https://example.test/x",
+            "mode": "measure", "app": "internet"})
+        self.assertTrue(browse["ok"])
+        self.assertIn("--manager", spawned[-1][0])
+        self.assertIn("measure", spawned[-1][0])
+        self.assertFalse(actions.handle(
+            {"action": "browse", "url": "javascript:alert(1)"})["ok"])
+        self.assertTrue(actions.handle(
+            {"action": "rtc_sidecar", "call": "abc"})["ok"])
+        self.assertIn("abc", spawned[-1][0])
+        self.assertEqual(actions.handle({"action": "screen_list"}),
+                         {"ok": True})
+        self.assertEqual(actions.handle({"action": "sway_windows"})["windows"],
+                         [{"id": 1, "title": "window"}])
+        self.assertEqual(
+            actions.handle({"action": "native_apps"})["apps"],
+            [{"id": "foot", "name": "foot"}])
+        self.assertTrue(actions.handle(
+            {"action": "page_windows", "args": {"windows": [{"id": "w"}],
+                                                "active_desk": 2}})["ok"])
+        self.assertFalse(actions.handle({"action": "unknown"})["ok"])
+        self.assertFalse(actions.handle("not a dict")["ok"])
+
+    def test_upstream_headers_authenticate_and_rewrite(self):
+        headers = shell.upstream_headers({
+            "Cookie": "client=leak", "Accept": "text/html",
+            "Origin": "http://127.0.0.1:9", "Referer": "http://127.0.0.1:9/",
+            "Content-Type": "application/json",
+        }, "https://host:3000", body_length=12)
+        self.assertNotIn("Cookie", headers)
+        self.assertEqual(headers["Origin"], "https://host:3000")
+        self.assertEqual(headers["Referer"], "https://host:3000/manager")
+        self.assertEqual(headers["X-Requested-With"], "XMLHttpRequest")
+        self.assertEqual(headers["Host"], "host:3000")
+        self.assertEqual(headers["Content-Length"], "12")
+        self.assertEqual(headers["Accept"], "text/html")
+        self.assertEqual(
+            shell.rewrite_location("https://host:3000/manager",
+                                   "https://host:3000",
+                                   "http://127.0.0.1:1234"),
+            "http://127.0.0.1:1234/manager")
+        self.assertEqual(
+            shell.rewrite_location("https://else.test/x",
+                                   "https://host:3000",
+                                   "http://127.0.0.1:1234"),
+            "https://else.test/x")
+
+    def test_probe_facts_reports_the_staged_host_and_runtime(self):
+        tmp = tempfile.mkdtemp()
+        try:
+            host = os.path.join(tmp, "jawn-web")
+            with open(host, "w", encoding="utf-8") as handle:
+                handle.write("#!/bin/sh\necho '{\"jsBackends\":[\"none\","
+                             "\"jawnjs\"],\"auto\":\"jawnjs\"}'\n")
+            os.chmod(host, 0o755)
+            facts = shell.probe_facts(host, "auto")
+            self.assertTrue(facts["available"])
+            self.assertEqual(facts["host"], host)
+            self.assertEqual(facts["runtime"]["selected"], "jawnjs")
+            self.assertEqual(facts["capabilities"]["kind"], "jawn-web")
+            missing = shell.probe_facts(os.path.join(tmp, "absent"), "auto")
+            self.assertFalse(missing["available"])
+            self.assertEqual(missing["runtime"]["selected"], "none")
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
+    def test_main_without_host_prints_the_build_hint(self):
+        with unittest.mock.patch.object(engine, "jawn_web_host",
+                                        return_value=None):
+            err = io.StringIO()
+            with contextlib.redirect_stderr(err):
+                code = shell.main(["--probe", "--webview", "--no-start"])
+        self.assertEqual(code, 2)
+        self.assertIn("build_web.pl", err.getvalue())
+
+    def test_proxy_bridge_endpoint_answers_and_refuses_wrong_token(self):
+        actions = shell.BridgeActions(pubkey=lambda: "PEM", sign=lambda m: "SIG")
+        view = shell.Shell("/bin/true", "jawnjs", "https://host:3000/manager",
+                           upstream="http://127.0.0.1:9", actions=actions,
+                           token="secret")
+        server = shell._ProxyServer(view)
+        view._server = server
+        view.local_origin = "http://127.0.0.1:%d" % server.server_address[1]
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            body = json.dumps({"action": "app_pubkey"}).encode("utf-8")
+            request = urllib.request.Request(
+                view.local_origin + "/__jawn_bridge/secret", data=body,
+                headers={"Content-Type": "application/json"})
+            with urllib.request.urlopen(request, timeout=5) as response:
+                self.assertEqual(
+                    json.loads(response.read().decode("utf-8")),
+                    {"ok": True, "pubkey": "PEM", "kind": "ed25519"})
+            wrong = urllib.request.Request(
+                view.local_origin + "/__jawn_bridge/wrong", data=body,
+                headers={"Content-Type": "application/json"})
+            with self.assertRaises(urllib.error.HTTPError) as caught:
+                urllib.request.urlopen(wrong, timeout=5)
+            self.assertNotEqual(caught.exception.code, 200)
+        finally:
+            server.shutdown()
+            server.server_close()
+
+    def test_proxy_forwards_authenticated_get_and_rewrites_location(self):
+        received = {}
+        base = {"origin": ""}
+
+        class Upstream(http.server.BaseHTTPRequestHandler):
+            protocol_version = "HTTP/1.1"
+
+            def log_message(self, fmt, *args):
+                return
+
+            def do_GET(self):
+                received["path"] = self.path
+                received["headers"] = dict(self.headers.items())
+                if self.path.startswith("/redirect"):
+                    self.send_response(302)
+                    self.send_header("Location", base["origin"] + "/manager")
+                    self.send_header("Content-Length", "0")
+                    self.end_headers()
+                    return
+                body = b"<html>ok</html>"
+                self.send_response(200)
+                self.send_header("Content-Type", "text/html")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+        upstream_server = http.server.ThreadingHTTPServer(("127.0.0.1", 0),
+                                                          Upstream)
+        threading.Thread(target=upstream_server.serve_forever, daemon=True).start()
+        upstream = "http://127.0.0.1:%d" % upstream_server.server_address[1]
+        base["origin"] = upstream
+        jar = http.cookiejar.CookieJar()
+        jar.set_cookie(http.cookiejar.Cookie(
+            0, "session", "abc", None, False, "127.0.0.1", False, False, "/",
+            True, False, None, False, None, None, {}, False))
+        opener = urllib.request.build_opener(
+            urllib.request.HTTPCookieProcessor(jar))
+        view = shell.Shell("/bin/true", "jawnjs", upstream + "/manager",
+                           opener=opener, jar=jar, upstream=upstream)
+        view.start_proxy()
+        try:
+            with urllib.request.urlopen(view.local_origin + "/manager",
+                                        timeout=5) as response:
+                self.assertEqual(response.read(), b"<html>ok</html>")
+            self.assertEqual(received["path"], "/manager")
+            self.assertEqual(received["headers"].get("Cookie"), "session=abc")
+            self.assertEqual(received["headers"].get("X-Requested-With"),
+                             "XMLHttpRequest")
+            self.assertEqual(received["headers"].get("Origin"), upstream)
+
+            class NoRedirect(urllib.request.HTTPRedirectHandler):
+                def redirect_request(self, *args, **kwargs):
+                    return None
+            opener2 = urllib.request.build_opener(NoRedirect)
+            try:
+                opener2.open(view.local_origin + "/redirect", timeout=5)
+                self.fail("expected the 302 to surface")
+            except urllib.error.HTTPError as error:
+                self.assertEqual(error.code, 302)
+                self.assertEqual(error.headers.get("Location"),
+                                 view.local_origin + "/manager")
+        finally:
+            view.stop_proxy()
+            upstream_server.shutdown()
+            upstream_server.server_close()
+
+
+if __name__ == "__main__":
+    unittest.main()

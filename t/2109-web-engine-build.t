@@ -166,8 +166,8 @@ like( $out, qr/^built: .*jawn-ui-coordinator/m, 'and the coordinator host' );
 	like( $args, qr/-p jawn-ui --bin jawn-ui-host --features wayland/,
 		'the UI host builds with the wayland feature' );
     like( $args, qr/-p jawn-ui --example coordinator --features wayland/, 'the coordinator example builds with the wayland feature' );
-	like( $args, qr/-p jawn-web --bin jawn-web --features wayland/,
-		'the web host builds with the wayland feature' );
+	like( $args, qr/-p jawn-web --bin jawn-web --features wayland,jawnjs/,
+		'the web host builds with the wayland feature and the jawnjs backend' );
 }
 
 # --- --if-stale rebuilds only when a crate moved -----------------------------

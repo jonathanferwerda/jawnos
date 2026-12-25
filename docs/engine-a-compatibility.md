@@ -2777,6 +2777,22 @@ accepts `--engine jawn-web` (and `jawnweb`/`jawn_web`) and dispatches to the
 `t/2118-jawn-web-a47-wiring.t`. The real-Manager load on the laptop and the
 compositor content-view work remain jobs 00000249–00000251.
 
+### jawn-web desktop shell adapter landed 2026-12-25
+
+**jawn-web desktop shell adapter landed 2026-12-25 (job 00000248):**
+`desktop/jawnos_desktop/jawn_web_shell.py` hosts the jawn-web Manager view for
+`jawnos-desktop --engine jawn-web`: it fetches the page through the desktop's
+ticket session (`qt_shell.ticket_candidates`/`manager_url`), serves it to the
+staged `perl/web/jawn-web host` process through a loopback HTTP+WebSocket
+proxy carrying the session cookie and rewritten Origin/Referer, and injects
+the marker, capability record, section 4 RTC/mediaDevices shim withdrawal
+and the `window.webkit.messageHandlers` bridge shim. `BridgeActions` answers
+the house bridge from `bridge.py`/`native_windows.py`/`native_apps.py`. The
+embedding path is a separate Wayland toplevel process (no X11 host today), so
+a session without `WAYLAND_DISPLAY` exits 2; switching back to qt/webkit is a
+settings/flag change. Tests: `desktop/tests/test_jawn_web_shell.py`,
+`t/2175-jawn-web-desktop-shell.t`.
+
 - **A7 media loop and default playback rate landed 2026-12-24:** `src/media.rs` adds `loop_playback`/`default_playback_rate` state on `MediaElement` with `set_loop`/`is_looping`/`set_default_playback_rate`/`default_playback_rate`, wraps playback at the duration instead of ending while looping (non-loop end behavior unchanged), adds `__jawn_media_set_loop`/`__jawn_media_set_default_rate` hosts and `loop`/`defaultPlaybackRate` shim properties. Tests: `media_loop_wraps_at_end_and_default_rate_is_stored` and `t/2161-jawn-web-a7-slices-4.t`.
 - **A7 RTC data channel reliability configuration landed 2026-12-24:** `src/rtc.rs` adds `DataChannelReliability` (`ordered`/`from_ordered`/`default`, `max_retransmits`, `max_packet_life_time_ms`, `protocol`) with `validate()` enforcing the WebRTC mutual exclusion of retransmit and lifetime options via `RtcError::InvalidConfiguration`, and records the init fields on `RtcDataChannel`. Tests: `rtc_data_channel_reliability_validates_and_defaults` and `t/2161-jawn-web-a7-slices-4.t`.
 

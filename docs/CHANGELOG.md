@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-25
 
+- v0.1.7334 - desktop: jawn-web view shell adapter with the house bridge and login
 - v0.1.7333 - Claims Graph: cross-lane dependency connectors
 - v0.1.7332 - engine: jawnjs async generators and yield* delegation (job 00000261)
 - v0.1.7331 - engine: jawn-web A4.9 multithreaded JS slices (jawnjs only, first-party, SpiderMonkey worker steps skipped)

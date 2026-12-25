@@ -677,7 +677,12 @@ the opt-in second engine (the GTK panel in `gtk_panel.py` over the view in
 command line. The own **jawn-web** engine is the opt-in third engine: it is
 offered only when the staged `perl/web/jawn-web` host is built (`perl
 scripts/build_web.pl`), and the launcher dispatches to its desktop shell
-adapter (job 00000248); `auto` never picks it. Both panels save the choice to
+adapter (job 00000248); `auto` never picks it. When the own engine is
+chosen, `desktop/jawnos_desktop/jawn_web_shell.py` fetches the Manager through
+the desktop ticket session, proxies it (HTTP and the live WebSocket) to the
+staged `perl/web/jawn-web host` view with the house bridge shim, and requires
+a Wayland session today (the engine has no X11 host, so the laptop's XFCE/X11
+needs Sway/the compositor or the render path). Both panels save the choice to
 the same `engine` setting and offer a restart into it; the precedence is
 `--engine` flag, then `JAWNOS_DESKTOP_ENGINE`, then the saved setting, then
 auto. Ladybird is deferred — it cannot be embedded yet — and the launcher

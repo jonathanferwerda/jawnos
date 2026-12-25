@@ -1,0 +1,827 @@
+"""jawn-web in a standalone Wayland view -- the own engine's desktop shell adapter.
+
+The launcher (``desktop/jawnos-desktop --engine jawn-web``) dispatches here
+(``main``) after the registry accepted the engine in ``engine.py``.  The staged
+``perl/web/jawn-web host`` binary is the view: it opens one Wayland toplevel,
+parses the HTML file it is given and runs the page under the first-party engine
+policy.  This adapter is the shell around it:
+
+* **login session:** the Manager page is fetched through the desktop's own
+  ticket session (``qt_shell.ticket_candidates``/``manager_url``, the same
+  ticket the Qt and WebKit shells use) and served to the engine through a
+  loopback HTTP proxy.  The proxy adds the session cookie, ``Origin``,
+  ``Referer`` and ``X-Requested-With`` on the way to the Manager and rewrites
+  relative ``Location`` back, so the page's XHR, fetch and WebSocket are
+  authenticated without handing the session cookie to page script.
+* **house bridge:** an injected shim turns ``window.webkit.messageHandlers.jawnos``
+  and ``jawnos_browse`` into same-origin POSTs to the proxy's bridge endpoint.
+  ``BridgeActions`` answers them with the same Python helpers the Qt and GTK
+  shells use (``bridge.py``, ``native_windows.py``, ``native_apps.py``):
+  ``app_pubkey``/``app_sign`` (the app login), ``browse``, ``rtc_sidecar``,
+  ``media_state`` and the native window/app actions.
+* **capabilities:** the page gets the declared floor through
+  ``engine.caps_js("jawn-web")``; the RTC/mediaDevices shims the first-party
+  engine policy installs are withdrawn where that floor is false, so the page's
+  own feature detection agrees with the record and takes the
+  ``docs/webengine-interface.md`` section 4 degradations (calls open the Qt
+  sidecar, no Screen source).
+
+Embedding path: a separate Wayland toplevel process, because the engine has a
+Wayland client adapter only (no X11 host).  On a machine whose session is X11
+(the laptop's XFCE today) the view therefore needs a Wayland session (Sway or
+the JawnOS compositor) or the engine's render/offscreen path; ``main`` says so
+and exits 2 when ``WAYLAND_DISPLAY`` is unset.  The default engine stays Qt
+WebEngine.
+"""
+
+import argparse
+import http.cookiejar
+import http.server
+import json
+import os
+import secrets
+import socket
+import ssl
+import subprocess
+import sys
+import tempfile
+import threading
+import urllib.error
+import urllib.parse
+import urllib.request
+
+from . import DESKTOP_DIR, bridge, core, engine, native_windows
+from .core_paths import state_dir
+
+DEFAULT_WIDTH = 1100
+DEFAULT_HEIGHT = 820
+BRIDGE_PREFIX = "/__jawn_bridge/"
+
+# Request/response headers the proxy never forwards; Host and Content-Length
+# are rewritten for the upstream request, Content-Length for the reply.
+_HOP_BY_HOP = frozenset({
+    "connection", "keep-alive", "proxy-authenticate", "proxy-authorization",
+    "te", "trailer", "transfer-encoding", "upgrade", "content-length",
+})
+
+
+# --------------------------------------------------------------------------
+# the login session (the desktop ticket the other shells use)
+# --------------------------------------------------------------------------
+
+def manager_base(jawn_dir=None, ticket=None):
+    """The Manager origin (``https://host:port``) the ticket belongs to."""
+    from . import qt_shell
+    parts = urllib.parse.urlsplit(qt_shell.manager_url(jawn_dir, ticket))
+    return "%s://%s" % (parts.scheme, parts.netloc)
+
+
+def manager_page_url(jawn_dir=None, ticket=None):
+    return manager_base(jawn_dir, ticket) + "/manager"
+
+
+def login_ticket(jawn_dir=None):
+    """The best stored login ticket, or None."""
+    try:
+        from . import qt_shell
+        candidates = qt_shell.ticket_candidates(jawn_dir)
+    except Exception:
+        candidates = []
+    return candidates[0] if candidates else None
+
+
+def login_session(jawn_dir=None, timeout=6.0):
+    """Mint the Manager session cookie from the stored ticket.
+
+    Returns ``(opener, jar, base)``: a urllib opener whose cookie jar holds the
+    session, and the https Manager origin.  Each ticket candidate is tried (and
+    its loopback address), exactly like ``usage.ManagerClient``; a missing or
+    refused ticket falls back to loopback for a live boot and the caller sees
+    an empty jar.
+    """
+    from . import qt_shell
+    jar = http.cookiejar.CookieJar()
+    opener = urllib.request.build_opener(
+        urllib.request.HTTPCookieProcessor(jar),
+        urllib.request.HTTPSHandler(context=ssl._create_unverified_context()),
+    )
+    try:
+        candidates = list(qt_shell.ticket_candidates(jawn_dir))
+    except Exception:
+        candidates = []
+    port = core.jawn_working_port(jawn_dir)
+    urls = []
+    for ticket in candidates:
+        urls.append(ticket)
+        try:
+            parts = urllib.parse.urlsplit(ticket)
+            host = parts.hostname or ""
+            if host and host not in ("127.0.0.1", "localhost", "::1"):
+                urls.append(urllib.parse.urlunsplit(parts._replace(
+                    netloc="127.0.0.1:%d" % (parts.port or port))))
+        except ValueError:
+            pass
+    base_host = ""
+    for url in urls:
+        try:
+            request = urllib.request.Request(
+                url, headers={"X-Requested-With": "jawnos-usage"})
+            with opener.open(request, timeout=timeout) as response:
+                response.read(200000)
+        except Exception:
+            continue
+        if len(jar):
+            base_host = urllib.parse.urlsplit(url).hostname or ""
+            break
+    if not base_host:
+        base_host = "127.0.0.1"
+    return opener, jar, "https://%s:%d" % (base_host, port)
+
+
+# --------------------------------------------------------------------------
+# the document-start record and the house bridge shim
+# --------------------------------------------------------------------------
+
+def capability_js():
+    """The marker, capability floor and bridge detection the page starts with."""
+    caps = engine.declared_capabilities("jawn-web")
+    return "\n".join([
+        bridge.DESKTOP_MARKER_JS,
+        engine.caps_js("jawn-web", caps),
+        degrade_js(caps),
+        bridge.BROWSE_BRIDGE_JS,
+        bridge.MEDIA_MONITOR_JS,
+    ])
+
+
+def degrade_js(caps):
+    """Withdraw engine RTC/capture shims where the declared floor is false.
+
+    The first-party engine policy installs ``RTCPeerConnection`` and
+    ``navigator.mediaDevices`` shims even though the shell declares no native
+    transport; withdrawing them here makes the page's own feature detection
+    agree with the record, so docs/webengine-interface.md section 4 applies
+    (calls open the Qt sidecar, the Screen source is hidden).
+    """
+    caps = caps or {}
+    lines = ["(function () {", "  try {"]
+    if not caps.get("rtc"):
+        lines.append("    try { globalThis.RTCPeerConnection = undefined; } catch (e) {}")
+    if not caps.get("getUserMedia"):
+        lines.append("    if (navigator.mediaDevices) { try { "
+                     "navigator.mediaDevices.getUserMedia = undefined; } catch (e) {} }")
+    if not caps.get("displayCapture"):
+        lines.append("    if (navigator.mediaDevices) { try { "
+                     "navigator.mediaDevices.getDisplayMedia = undefined; } catch (e) {} }")
+    lines += ["  } catch (e) {}", "})();"]
+    return "\n".join(lines)
+
+
+def bridge_shim_js(token):
+    """Turn the page's ``window.webkit.messageHandlers`` into bridge POSTs."""
+    endpoint = BRIDGE_PREFIX + token
+    return r"""
+(function () {
+  var ENDPOINT = %s;
+  function post(raw) {
+    try {
+      var text = String(raw === undefined || raw === null ? '' : raw);
+      var id = '';
+      try {
+        var msg = JSON.parse(text);
+        if (msg && msg.id) { id = String(msg.id); }
+      } catch (e) {}
+      var xhr = new XMLHttpRequest();
+      xhr.open('POST', ENDPOINT, true);
+      xhr.setRequestHeader('Content-Type', 'application/json');
+      xhr.onreadystatechange = function () {
+        if (xhr.readyState !== 4) { return; }
+        var reply = { ok: false, error: 'bridge' };
+        try { reply = JSON.parse(String(xhr.responseText || '{}')); } catch (e) {}
+        if (id && typeof window.__jawnAppResult === 'function') {
+          try { window.__jawnAppResult(id, reply); } catch (e) {}
+        }
+      };
+      xhr.send(text);
+    } catch (e) {}
+  }
+  window.webkit = window.webkit || {};
+  window.webkit.messageHandlers = window.webkit.messageHandlers || {};
+  window.webkit.messageHandlers.jawnos = { postMessage: post };
+  window.webkit.messageHandlers.jawnos_browse = { postMessage: post };
+  window.JawnDesktop = window.JawnDesktop || {};
+})();
+""" % json.dumps(endpoint)
+
+
+def inject_head(html, script):
+    """Insert a document-start script right after the page's opening tag."""
+    block = "\n<script>\n" + script + "\n</script>\n"
+    text = html or ""
+    lowered = text.lower()
+    for marker in ("<head>", "<head ", "<html>", "<html ", "<!doctype"):
+        index = lowered.find(marker)
+        if index == -1:
+            continue
+        end = lowered.find(">", index)
+        if end == -1:
+            continue
+        return text[:end + 1] + block + text[end + 1:]
+    return block + text
+
+
+# --------------------------------------------------------------------------
+# the house bridge actions (the same helpers the Qt and GTK shells use)
+# --------------------------------------------------------------------------
+
+def _spawn(argv, log_name="jawn-web-bridge.log"):
+    """Spawn a sibling desktop process, detached (like the other shells)."""
+    try:
+        log = os.path.join(state_dir() or tempfile.gettempdir(), log_name)
+        core.spawn_detached(list(argv), DESKTOP_DIR, log)
+        return True
+    except Exception:
+        return False
+
+
+class BridgeActions:
+    """Answers to the page's house bridge messages (``BridgeActions.handle``).
+
+    The spawning, launcher, signing and native-window lookups are injectable so
+    the pure tests need no live key, window manager or child process.
+    """
+
+    def __init__(self, manager_url="", spawn=None, launcher=None, pubkey=None,
+                 sign=None, sidecar=None, native=None, apps=None,
+                 inhibitor=None):
+        self.manager_url = manager_url
+        self.spawn = spawn or _spawn
+        self.launcher = launcher or bridge.browse_launcher
+        self.pubkey = pubkey or bridge.app_public_pem
+        self.sign = sign or bridge.app_sign_b64
+        self.sidecar = sidecar or bridge.sidecar_argv
+        self.native = native or native_windows
+        self.apps = apps
+        self.inhibitor = inhibitor
+        self.media = {"audio": False, "video": False}
+
+    def _apps_module(self):
+        if self.apps is not None:
+            return self.apps
+        from . import native_apps
+        return native_apps
+
+    def handle(self, message):
+        """Return the JSON-able reply for one bridge message."""
+        if not isinstance(message, dict):
+            return {"ok": False, "error": "bad message"}
+        action = message.get("action")
+        args = message.get("args") if isinstance(message.get("args"), dict) else {}
+        try:
+            if action == "app_pubkey":
+                return {"ok": True, "pubkey": self.pubkey(), "kind": "ed25519"}
+            if action == "app_sign":
+                return {"ok": True, "signature": self.sign(str(args.get("message") or ""))}
+            if action == "browse":
+                return self._browse(message)
+            if action == "media_state":
+                self.media = {"audio": bool(message.get("audio")),
+                              "video": bool(message.get("video"))}
+                self._reconcile_inhibitor()
+                return {"ok": True}
+            if action == "rtc_sidecar":
+                argv = self.sidecar(str(message.get("call") or ""))
+                return {"ok": bool(argv and self.spawn(argv, "sidecar.log"))}
+            if action in ("screen_list", "screen_want", "screen_cancel",
+                          "gaze_overlay"):
+                return {"ok": True}
+            if action in ("native_apps", "native_launch", "sway_windows",
+                          "sway_window_action", "sway_desk", "page_windows"):
+                return self._native(action, args)
+            if action == "open_manager":
+                return {"ok": False, "error": "unavailable"}
+        except Exception:
+            return {"ok": False, "error": "unavailable"}
+        return {"ok": False, "error": "unknown action"}
+
+    def _reconcile_inhibitor(self):
+        """Hold the screensaver off while the page reports media playing."""
+        try:
+            if self.inhibitor is None:
+                from . import keepawake
+                self.inhibitor = keepawake.ScreensaverInhibitor()
+            media = self.media or {}
+            if media.get("audio") or media.get("video"):
+                self.inhibitor.inhibit("media playing")
+            else:
+                self.inhibitor.uninhibit()
+        except Exception:
+            pass
+
+    def shutdown(self):
+        """Release the media inhibitor when the view ends."""
+        try:
+            if self.inhibitor is not None:
+                self.inhibitor.uninhibit()
+        except Exception:
+            pass
+
+    def _browse(self, message):
+        url = str(message.get("url") or "")
+        parsed = urllib.parse.urlsplit(url)
+        if parsed.scheme not in ("http", "https") or not parsed.netloc:
+            return {"ok": False, "error": "bad url"}
+        launcher = self.launcher()
+        if not launcher:
+            return {"ok": False, "error": "unavailable"}
+        argv = list(launcher) + [
+            "--manager", self.manager_url,
+            "--url", url,
+            "--mode", "measure" if message.get("mode") == "measure" else "browse",
+            "--app", str(message.get("app") or "")[:200],
+            "--uuid", str(message.get("uuid") or "")[:200],
+        ]
+        return {"ok": bool(self.spawn(argv, "browse.log"))}
+
+    def _native(self, action, args):
+        if action == "native_apps":
+            return {"ok": True, "apps": self._apps_module().catalog(None)}
+        if action == "native_launch":
+            return self._apps_module().launch(str(args.get("id") or ""))
+        if action == "sway_windows":
+            return {"ok": True, "windows": self.native.windows()}
+        if action == "sway_desk":
+            return self.native.switch_desk(args.get("id"))
+        if action == "page_windows":
+            return self.native.report_page_windows(
+                args.get("windows"), args.get("active_desk"))
+        return self.native.action(args.get("id"), args.get("action"))
+
+
+# --------------------------------------------------------------------------
+# the loopback proxy (authenticated Manager + the bridge endpoint)
+# --------------------------------------------------------------------------
+
+def upstream_headers(client_headers, upstream_origin, body_length=None):
+    """Rewrite the browser's request headers for the authenticated Manager."""
+    parts = urllib.parse.urlsplit(upstream_origin)
+    out = {}
+    for key, value in (client_headers.items() if client_headers else []):
+        low = key.lower()
+        if low in _HOP_BY_HOP or low in (
+                "cookie", "origin", "referer", "accept-encoding"):
+            continue
+        out[key] = value
+    out["Host"] = parts.netloc
+    out["Origin"] = upstream_origin
+    out["Referer"] = upstream_origin + "/manager"
+    out["X-Requested-With"] = "XMLHttpRequest"
+    out["Accept-Encoding"] = "identity"
+    if body_length is not None:
+        out["Content-Length"] = str(body_length)
+    return out
+
+
+def rewrite_location(value, upstream_origin, local_origin):
+    """Point an upstream redirect at the local proxy origin."""
+    if value and value.startswith(upstream_origin):
+        return local_origin + value[len(upstream_origin):]
+    return value
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    """Keep an upstream 3xx reply so the proxy can rewrite its Location."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+class _ProxyHandler(http.server.BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+
+    def log_message(self, fmt, *args):
+        return
+
+    @property
+    def shell(self):
+        return self.server.shell
+
+    def do_GET(self):
+        if (self.headers.get("Upgrade") or "").lower() == "websocket":
+            return self._websocket()
+        return self._forward("GET")
+
+    def do_HEAD(self):
+        return self._forward("HEAD")
+
+    def do_POST(self):
+        if self._bridge_path():
+            return self._bridge()
+        return self._forward("POST")
+
+    def do_PUT(self):
+        return self._forward("PUT")
+
+    def do_PATCH(self):
+        return self._forward("PATCH")
+
+    def do_DELETE(self):
+        return self._forward("DELETE")
+
+    def _bridge_path(self):
+        path = urllib.parse.urlsplit(self.path).path
+        return path == BRIDGE_PREFIX + self.shell.token
+
+    def _bridge(self):
+        try:
+            length = int(self.headers.get("Content-Length") or 0)
+        except ValueError:
+            length = 0
+        raw = self.rfile.read(min(max(length, 0), 1 << 20)) if length else b""
+        try:
+            message = json.loads(raw.decode("utf-8", "replace"))
+        except ValueError:
+            message = None
+        reply = self.shell.actions.handle(message)
+        body = json.dumps(reply).encode("utf-8")
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def _forward(self, method):
+        shell = self.shell
+        parsed = urllib.parse.urlsplit(self.path)
+        target = shell.upstream + parsed.path + (
+            ("?" + parsed.query) if parsed.query else "")
+        try:
+            length = int(self.headers.get("Content-Length") or 0)
+        except ValueError:
+            length = 0
+        body = self.rfile.read(length) if length else None
+        headers = upstream_headers(self.headers, shell.upstream,
+                                   len(body) if body is not None else None)
+        request = urllib.request.Request(target, data=body, headers=headers,
+                                         method=method)
+        opener = shell.no_redirect_opener()
+        if opener is None:
+            self._fail(502, b"jawn-web proxy: no Manager session\n")
+            return
+        try:
+            with opener.open(request, timeout=30) as response:
+                payload = response.read(64 * 1024 * 1024)
+                status = int(getattr(response, "status", 200) or 200)
+                resp_headers = list(response.headers.items())
+        except urllib.error.HTTPError as error:
+            payload = error.read(64 * 1024 * 1024)
+            status = int(error.code or 500)
+            resp_headers = list(error.headers.items()) if error.headers else []
+        except Exception as exc:  # noqa: BLE001
+            self._fail(502, ("jawn-web proxy: %s\n" % exc).encode("utf-8"))
+            return
+        self.send_response(status)
+        for key, value in resp_headers:
+            low = key.lower()
+            if low in _HOP_BY_HOP or low in (
+                    "set-cookie", "set-cookie2", "content-encoding"):
+                continue
+            if low == "location":
+                value = rewrite_location(value, shell.upstream,
+                                         shell.local_origin)
+            self.send_header(key, value)
+        self.send_header("Content-Length", str(len(payload)))
+        self.end_headers()
+        if method != "HEAD" and payload:
+            self.wfile.write(payload)
+
+    def _fail(self, status, body):
+        self.send_response(status)
+        self.send_header("Content-Type", "text/plain")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def _websocket(self):
+        shell = self.shell
+        parsed = urllib.parse.urlsplit(self.path)
+        parts = urllib.parse.urlsplit(shell.upstream)
+        host = parts.hostname or "127.0.0.1"
+        port = parts.port or (443 if parts.scheme == "https" else 80)
+        lines = [
+            "GET %s%s HTTP/1.1" % (
+                parsed.path or "/",
+                ("?" + parsed.query) if parsed.query else ""),
+            "Host: %s" % parts.netloc,
+            "Upgrade: websocket",
+            "Connection: Upgrade",
+        ]
+        for key in ("Sec-WebSocket-Key", "Sec-WebSocket-Version",
+                    "Sec-WebSocket-Protocol", "Sec-WebSocket-Extensions"):
+            value = self.headers.get(key)
+            if value:
+                lines.append("%s: %s" % (key, value))
+        cookie = shell.cookie_header(shell.upstream)
+        if cookie:
+            lines.append("Cookie: %s" % cookie)
+        lines.append("Origin: %s" % shell.upstream)
+        lines.append("Referer: %s/manager" % shell.upstream)
+        lines += ["", ""]
+        try:
+            raw = socket.create_connection((host, port), timeout=15)
+            if parts.scheme == "https":
+                raw = ssl._create_unverified_context().wrap_socket(
+                    raw, server_hostname=host)
+        except Exception as exc:  # noqa: BLE001
+            body = ("jawn-web proxy websocket: %s\n" % exc).encode("utf-8")
+            self.send_response(502)
+            self.send_header("Content-Type", "text/plain")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            return
+        try:
+            raw.sendall("\r\n".join(lines).encode("utf-8"))
+            head = b""
+            while b"\r\n\r\n" not in head and len(head) < 65536:
+                chunk = raw.recv(4096)
+                if not chunk:
+                    break
+                head += chunk
+        except Exception:
+            raw.close()
+            return
+        if not head.lower().startswith(b"http/1.1 101"):
+            self.wfile.write(head)
+            raw.close()
+            return
+        self.wfile.write(head)
+        self.wfile.flush()
+        try:
+            self._splice(self.connection, raw)
+        finally:
+            try:
+                raw.close()
+            except Exception:
+                pass
+            self.close_connection = True
+
+    @staticmethod
+    def _splice(a, b):
+        def pump(src, dst):
+            try:
+                while True:
+                    data = src.recv(65536)
+                    if not data:
+                        break
+                    dst.sendall(data)
+            except Exception:
+                pass
+            try:
+                dst.shutdown(socket.SHUT_WR)
+            except Exception:
+                pass
+        threads = [threading.Thread(target=pump, args=(a, b), daemon=True),
+                   threading.Thread(target=pump, args=(b, a), daemon=True)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join()
+
+
+class _ProxyServer(http.server.ThreadingHTTPServer):
+    daemon_threads = True
+    allow_reuse_address = True
+
+    def __init__(self, shell):
+        self.shell = shell
+        super().__init__(("127.0.0.1", 0), _ProxyHandler)
+
+
+class Shell:
+    """One jawn-web view: the authenticated proxy plus the staged host process."""
+
+    def __init__(self, host, runtime, manager_url, opener=None, jar=None,
+                 upstream="", width=DEFAULT_WIDTH, height=DEFAULT_HEIGHT,
+                 title="JawnOS", jawn_dir="", actions=None, token=None):
+        self.host = host
+        self.runtime = runtime
+        self.manager_url = manager_url
+        parts = urllib.parse.urlsplit(manager_url or "")
+        origin = ("%s://%s" % (parts.scheme, parts.netloc)
+                  if parts.scheme and parts.netloc else "")
+        self.upstream = (upstream or origin).rstrip("/")
+        self.opener = opener
+        self.jar = jar
+        self.width = int(width)
+        self.height = int(height)
+        self.title = title
+        self.jawn_dir = jawn_dir
+        self.token = token or secrets.token_urlsafe(18)
+        self.actions = actions or BridgeActions(manager_url=manager_url)
+        self.local_origin = ""
+        self._server = None
+        self._thread = None
+        self._no_redirect = None
+
+    def no_redirect_opener(self):
+        """The session opener with redirects disabled (for proxy replies)."""
+        if self._no_redirect is None and self.opener is not None:
+            handlers = [h for h in getattr(self.opener, "handlers", [])
+                        if not isinstance(h, urllib.request.HTTPRedirectHandler)]
+            handlers.append(_NoRedirect())
+            self._no_redirect = urllib.request.build_opener(*handlers)
+        return self._no_redirect
+
+    def start_proxy(self):
+        self._server = _ProxyServer(self)
+        self.local_origin = "http://127.0.0.1:%d" % self._server.server_address[1]
+        self._thread = threading.Thread(target=self._server.serve_forever,
+                                        name="jawn-web-proxy", daemon=True)
+        self._thread.start()
+        return self.local_origin
+
+    def stop_proxy(self):
+        if self._server is not None:
+            try:
+                self._server.shutdown()
+            except Exception:
+                pass
+            try:
+                self._server.server_close()
+            except Exception:
+                pass
+            self._server = None
+
+    def cookie_header(self, url):
+        if not self.jar:
+            return ""
+        try:
+            request = urllib.request.Request(url)
+            self.jar.add_cookie_header(request)
+            return request.get_header("Cookie") or ""
+        except Exception:
+            return ""
+
+    def fetch_page(self, limit=8 * 1024 * 1024):
+        """Fetch the authenticated Manager page (the login session)."""
+        if self.opener is None:
+            raise RuntimeError("no Manager session")
+        url = self.manager_url or (self.upstream + "/manager")
+        request = urllib.request.Request(
+            url, headers={"X-Requested-With": "XMLHttpRequest"})
+        with self.opener.open(request, timeout=15) as response:
+            return response.read(limit).decode("utf-8", "replace")
+
+    def injected_page(self, html=None):
+        if html is None:
+            html = self.fetch_page()
+        script = capability_js() + "\n" + bridge_shim_js(self.token)
+        return inject_head(html, script)
+
+    def view_path(self, directory=None):
+        directory = directory or state_dir() or tempfile.gettempdir()
+        try:
+            os.makedirs(directory, exist_ok=True)
+        except OSError:
+            directory = tempfile.gettempdir()
+        handle, path = tempfile.mkstemp(prefix="jawn-web-view-", suffix=".html",
+                                        dir=directory)
+        os.close(handle)
+        return path
+
+    def host_argv(self, page_url=None):
+        url = page_url or (self.local_origin + "/manager")
+        return [
+            self.host, "host",
+            "--url", url,
+            "--runtime", self.runtime,
+            "--first-party",
+            "--title", self.title,
+            "--width", str(self.width),
+            "--height", str(self.height),
+        ]
+
+    def run(self, html=None, timeout=None):
+        """Start the proxy, write the injected page, run the host, stop."""
+        self.start_proxy()
+        path = self.view_path()
+        try:
+            with open(path, "w", encoding="utf-8") as handle:
+                handle.write(self.injected_page(html))
+            env = dict(os.environ)
+            if self.jawn_dir:
+                env.setdefault("JAWNOS_ROOT", self.jawn_dir)
+            proc = subprocess.Popen(self.host_argv() + [path], env=env)
+            try:
+                return proc.wait(timeout=timeout)
+            except subprocess.TimeoutExpired:
+                proc.terminate()
+                try:
+                    return proc.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    proc.kill()
+                    return proc.wait()
+            except KeyboardInterrupt:
+                proc.terminate()
+                try:
+                    return proc.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    proc.kill()
+                    return proc.wait()
+        finally:
+            try:
+                os.unlink(path)
+            except OSError:
+                pass
+            try:
+                self.actions.shutdown()
+            except Exception:
+                pass
+            self.stop_proxy()
+
+
+# --------------------------------------------------------------------------
+# launcher entry
+# --------------------------------------------------------------------------
+
+def probe_facts(host=None, requested="auto"):
+    """The availability, JS backend and capability facts for --probe."""
+    record = engine.probe_jawn_web(host=host)
+    status = engine.js_runtime_status(
+        record.get("jsBackends") or ["none"], requested)
+    return {
+        "engine": "jawn-web",
+        "host": record.get("path") or "",
+        "available": bool(record.get("available")),
+        "jsBackends": record.get("jsBackends") or ["none"],
+        "runtime": status,
+        "capabilities": engine.declared_capabilities("jawn-web"),
+        "wayland": bool(os.environ.get("WAYLAND_DISPLAY")),
+    }
+
+
+def failure(text):
+    sys.stderr.write("jawnos-desktop (jawn-web): %s\n" % text)
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(
+        prog="jawn-web-shell",
+        description="JawnOS in the own jawn-web engine view")
+    parser.add_argument("--url", help="override the Manager page URL")
+    parser.add_argument("--runtime",
+                        help="jawn-web JS backend (auto, spidermonkey, jawnjs, none)")
+    parser.add_argument("--width", type=int, default=DEFAULT_WIDTH)
+    parser.add_argument("--height", type=int, default=DEFAULT_HEIGHT)
+    parser.add_argument("--title", default="JawnOS")
+    parser.add_argument("--seconds", type=float, default=None,
+                        help="stop the view after this many seconds")
+    parser.add_argument("--probe", action="store_true",
+                        help="print the engine facts as JSON and exit")
+    # Shell flags the other engines take (--webview, --no-start, --call, ...)
+    # are engine-specific; ignore them so the same session line works for all.
+    args, _unknown = parser.parse_known_args(argv)
+
+    settings = core.load_settings()
+    jawn_dir = os.path.expanduser(
+        settings.get("jawn_dir") or core.default_jawn_dir() or "")
+    host = engine.jawn_web_host(jawn_dir)
+    if not host:
+        failure(engine.JAWN_WEB_HINT)
+        return 2
+    requested = (args.runtime or os.environ.get("JAWNOS_JAWN_WEB_RUNTIME")
+                 or "auto")
+    facts = probe_facts(host, requested)
+    if args.probe:
+        print(json.dumps(facts))
+        return 0 if (facts["available"]
+                     and facts["runtime"]["selected"] != "none") else 1
+    if not facts["available"]:
+        failure(engine.JAWN_WEB_HINT)
+        return 2
+    if facts["runtime"]["selected"] == "none":
+        failure(facts["runtime"].get("reason")
+                or "no JavaScript backend is compiled in this jawn-web host")
+        return 2
+    if not os.environ.get("WAYLAND_DISPLAY"):
+        failure("the jawn-web view needs a Wayland session today "
+                "(the engine has no X11 host); run it under Sway or the "
+                "JawnOS compositor, or use qt/webkit")
+        return 2
+    opener = jar = None
+    upstream = ""
+    if args.url:
+        manager_url = args.url
+    else:
+        opener, jar, upstream = login_session(jawn_dir)
+        manager_url = upstream + "/manager"
+    shell = Shell(host, facts["runtime"]["selected"], manager_url,
+                  opener=opener, jar=jar, upstream=upstream,
+                  width=args.width, height=args.height, title=args.title,
+                  jawn_dir=jawn_dir)
+    return shell.run(timeout=args.seconds)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

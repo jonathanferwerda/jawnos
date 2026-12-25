@@ -211,3 +211,26 @@ takes the §4 degradations (calls open the Qt sidecar, no Screen source).
 which the desktop shell adapter job (00000248) provides; until then it reports
 the missing adapter by name. Tests: `desktop/tests/test_jawn_web_runtime.py`,
 `t/187-desktop-engines.t`, `t/2118-jawn-web-a47-wiring.t`.
+
+**jawn-web desktop shell adapter (2026-12-25, job 00000248):**
+`desktop/jawnos_desktop/jawn_web_shell.py` is the shell `jawnos-desktop
+--engine jawn-web` dispatches to. It fetches the Manager page through the
+desktop's own ticket session (`qt_shell.ticket_candidates`/`manager_url`, the
+same login the Qt and WebKitGTK shells use), serves it to the staged
+`perl/web/jawn-web host` process through a loopback HTTP proxy that adds the
+session cookie, `Origin`, `Referer` and `X-Requested-With` upstream and
+forwards the Manager's live WebSocket, and injects a document-start script
+with the marker, the `declared_capabilities("jawn-web")` record and a
+`window.webkit.messageHandlers` shim (`jawnos`, `jawnos_browse`) posting to
+the proxy's token-gated `/__jawn_bridge/` endpoint. `BridgeActions` answers
+the house bridge with `bridge.py`/`native_windows.py`/`native_apps.py`
+(`app_pubkey`/`app_sign`, `browse`, `rtc_sidecar`, `media_state`, native
+window/app actions, `page_windows`). The engine RTC/mediaDevices shims are
+withdrawn where the declared floor is false, so section 4 applies (calls open
+the Qt sidecar, the Screen source is hidden). Embedding path: a separate
+Wayland toplevel process, because the engine has a Wayland adapter only; a
+session without `WAYLAND_DISPLAY` (the laptop's XFCE/X11 today) prints that
+message and exits 2 — the view needs Sway/the compositor or the engine's
+render/offscreen path. Switching back to qt/webkit is the saved engine
+setting or `--engine`, with no code change. Tests:
+`desktop/tests/test_jawn_web_shell.py` and `t/2175-jawn-web-desktop-shell.t`.

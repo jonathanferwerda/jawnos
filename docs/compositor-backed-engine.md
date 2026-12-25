@@ -5283,3 +5283,24 @@ compiled for Android.
   `t/2174-jawnjs-async-yieldstar.t` (job 00000261). `for await...of` and
   `Symbol.asyncIterator` are tracked as **00000263**.
 
+### jawn-web desktop shell adapter landed 2026-12-25
+
+- **jawn-web desktop shell adapter landed 2026-12-25 (job 00000248):**
+  `desktop/jawnos_desktop/jawn_web_shell.py` is the shell behind
+  `jawnos-desktop --engine jawn-web`: it fetches the Manager page with the
+  desktop ticket session (`qt_shell.ticket_candidates`/`manager_url`) and
+  serves it to the staged `perl/web/jawn-web host` process through a loopback
+  HTTP+WebSocket proxy (session cookie, `Origin`, `Referer` and
+  `X-Requested-With` upstream), injecting the marker, the
+  `declared_capabilities("jawn-web")` record, the section 4 RTC/mediaDevices
+  shim withdrawal and the `window.webkit.messageHandlers` bridge shim
+  (`jawnos`, `jawnos_browse`) posting to the token-gated
+  `/__jawn_bridge/` endpoint. `BridgeActions` answers the house bridge from
+  `bridge.py`/`native_windows.py`/`native_apps.py` (`app_pubkey`/`app_sign`,
+  `browse`, `rtc_sidecar`, `media_state`, native window/app actions,
+  `page_windows`). The embedding path is a separate Wayland toplevel process
+  (the engine has no X11 host); a session without `WAYLAND_DISPLAY` exits 2
+  with that message, so the laptop's XFCE/X11 needs Sway/the compositor or
+  the render/offscreen path. Tests:
+  `desktop/tests/test_jawn_web_shell.py`, `t/2175-jawn-web-desktop-shell.t`.
+

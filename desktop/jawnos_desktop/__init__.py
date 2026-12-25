@@ -17,6 +17,7 @@ two things on a desktop:
     jawnos_desktop.engine    the engine registry (availability + capabilities)
     jawnos_desktop.gtk_shell the opt-in WebKitGTK view
     jawnos_desktop.gtk_panel the GTK control panel for that engine
+    jawnos_desktop.jawn_web_shell the own jawn-web engine view (Wayland)
     jawnos_desktop.shell  the Qt session bar
     jawnos_desktop.lock   the padlock session lock driver (jawnos-lock)
     jawnos_desktop.single_instance  one desktop window per user (focus socket)
@@ -46,6 +47,6 @@ PKG_DIR = os.path.dirname(os.path.abspath(__file__))
 DESKTOP_DIR = os.path.dirname(PKG_DIR)
 
 __all__ = ["core", "bridge", "ble", "cli", "companion", "session", "voice_service",
-           "engine", "gtk_shell", "gtk_panel", "qt_shell", "qt_panel", "shell",
+           "engine", "gtk_shell", "gtk_panel", "jawn_web_shell", "qt_shell", "qt_panel", "shell",
            "lock", "compositor_ipc", "compositor_ctl", "voice", "usage",
            "__version__", "PKG_DIR", "DESKTOP_DIR"]
