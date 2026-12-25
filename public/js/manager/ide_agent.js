@@ -1584,6 +1584,66 @@ function ideClaimsPanelPaint(win) {
 	pane.find('.claim_panel').each(function () {
 		$(this).toggleClass('is_active', ($(this).attr('data-claim-panel') || '') === name);
 	});
+	if (name === 'graph') { ideClaimsGraphEdges(w); }
+}
+
+// ---- Claims Graph dependency connectors -----------------------------------
+// Each lane carries data-edges="blocked>dep;..." straight from the board render.
+// The connector runs from the blocked card to the card it waits on, dashed and
+// red while the dependency is not done. Only cards in the same lane are joined;
+// a dependency in another lane still reads on the card's Blocked by line.
+function ideClaimsGraphEdges(win) {
+	var w = ideWind(win);
+	if (!w || !w.length) { w = ideFrontWindow(); }
+	if (!w || !w.length) { w = $(document); }
+	w.find('.claim_graph_lane').each(function () {
+		var lane = $(this);
+		var layer = lane.children('.claim_graph_edges');
+		if (!layer.length) { return; }
+		var spec = layer.attr('data-edges') || '';
+		var pairs = spec ? spec.split(';') : [];
+		if (!pairs.length) { layer.empty(); return; }
+		var laneRect = lane[0].getBoundingClientRect();
+		var laneId = String(lane.attr('data-job-id') || 'lane');
+		var markerId = 'ide_claim_edge_arrow_' + laneId;
+		var paths = [];
+		for (var i = 0; i < pairs.length; i++) {
+			var bits = pairs[i].split('>');
+			if (bits.length !== 2 || !bits[0] || !bits[1]) { continue; }
+			var from = lane.find('.claim_graph_node[data-job-id="' + bits[0] + '"]').first();
+			var to = lane.find('.claim_graph_node[data-job-id="' + bits[1] + '"]').first();
+			if (!from.length || !to.length || from[0] === to[0]) { continue; }
+			var a = from[0].getBoundingClientRect();
+			var b = to[0].getBoundingClientRect();
+			if (!a.width || !b.width) { continue; }
+			var ax, ay, bx, by, d;
+			if (b.left >= a.right) {
+				ax = a.right - laneRect.left; ay = a.top + a.height / 2 - laneRect.top;
+				bx = b.left - laneRect.left; by = b.top + b.height / 2 - laneRect.top;
+				var mx = (ax + bx) / 2;
+				d = 'M ' + ax + ' ' + ay + ' C ' + mx + ' ' + ay + ' ' + mx + ' ' + by + ' ' + bx + ' ' + by;
+			} else if (a.left >= b.right) {
+				ax = a.left - laneRect.left; ay = a.top + a.height / 2 - laneRect.top;
+				bx = b.right - laneRect.left; by = b.top + b.height / 2 - laneRect.top;
+				var mx2 = (ax + bx) / 2;
+				d = 'M ' + ax + ' ' + ay + ' C ' + mx2 + ' ' + ay + ' ' + mx2 + ' ' + by + ' ' + bx + ' ' + by;
+			} else if (b.top + b.height <= a.top) {
+				ax = a.left + a.width / 2 - laneRect.left; ay = a.top - laneRect.top;
+				bx = b.left + b.width / 2 - laneRect.left; by = b.bottom - laneRect.top;
+				var my = (ay + by) / 2;
+				d = 'M ' + ax + ' ' + ay + ' C ' + ax + ' ' + my + ' ' + bx + ' ' + my + ' ' + bx + ' ' + by;
+			} else {
+				ax = a.left + a.width / 2 - laneRect.left; ay = a.bottom - laneRect.top;
+				bx = b.left + b.width / 2 - laneRect.left; by = b.top - laneRect.top;
+				var my2 = (ay + by) / 2;
+				d = 'M ' + ax + ' ' + ay + ' C ' + ax + ' ' + my2 + ' ' + bx + ' ' + my2 + ' ' + bx + ' ' + by;
+			}
+			var open = (to.attr('data-status') || '') !== 'done';
+			paths.push('<path class="claim_graph_edge' + (open ? ' is_open' : '') + '" d="' + d + '" marker-end="url(#' + markerId + ')"/>');
+		}
+		if (!paths.length) { layer.empty(); return; }
+		layer.html('<svg class="claim_graph_edges_svg" aria-hidden="true" focusable="false"><defs><marker id="' + markerId + '" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="claim_graph_edge_head" d="M 0 0 L 8 4 L 0 8 z"/></marker></defs>' + paths.join('') + '</svg>');
+	});
 }
 
 function ideClaimsPanelSet(name, win) {
@@ -2336,6 +2396,7 @@ $(document).on('keydown', function (e) {
 $(window).on('resize', function () {
 	if (ide_agent_menu) { ideAgentMenuClose(); }
 	ideAgentDefaultsClose();
+	if (typeof ideClaimsGraphEdges === 'function') { ideClaimsGraphEdges(); }
 });
 
 $(document).on('click', '.ide_mode_button', function (e) {

@@ -128,7 +128,12 @@ kanban lanes:
   **Blocked by** the ids whose status is not `done`, or **Ready** when every
   dependency is done. The check reads the same board payload, so it matches
   `scripts/agent_jobs.pl gate` for the status half; path overlap is checked
-  only when a slice starts.
+  only when a slice starts. A lane also carries `data-edges="blocked>dep;..."`
+  and the browser draws a curved arrow from each blocked card to the card it
+  waits on (dashed red while the dependency is not done); a dependency in
+  another lane still reads on the Blocked by line. Connector geometry lives in
+  `public/js/manager/ide_agent.js` (`ideClaimsGraphEdges`), drawn on panel
+  paint, poll swap and window resize.
 
 The graph is drawn from the same board payload the other pills use, so no new
 route or domain read is added and the 3-second poll swap keeps it current. A

@@ -88,6 +88,9 @@ like($graph_node, qr/claim_graph_ready/, 'a card whose dependencies are done rea
 like($graph_node, qr/Blocked by/, 'the blocker line names the blocked wording');
 like($graph_node, qr/depends_on/, 'the card reads the job depends_on list');
 like($board, qr/jobs => \\%graph_by/, 'the graph passes the job map for the ready/blocked check');
+like($board, qr/claim_graph_edges/, 'each lane carries a dependency-edge layer');
+like($board, qr/data-edges=/, 'the lane hands its depends_on pairs to the connector drawer');
+like($board, qr/\"\$jid>\$_\"/, 'the edge spec is blocked>dependency');
 
 # The roadmap board only shows roots in the columns and opens detail on click.
 like($board, qr/data-job-detail=/, 'a roadmap card opens its detail');
