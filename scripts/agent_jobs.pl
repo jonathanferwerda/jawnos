@@ -88,6 +88,7 @@ GetOptions(
 	'claim=s'       => \$opt{'claim'},
 	'parent=s'      => \$opt{'parent'},
 	'task=s'        => \$opt{'task'},
+	'allow-duplicate!' => \$opt{'allow_duplicate'},
 	'auto-close!'   => \$opt{'auto_close'},
 	'acceptance=s'  => \$opt{'acceptance'},
 	'verify=s@'     => \$opt{'verify'},
@@ -677,6 +678,26 @@ sub cmd_post {
 		if (defined $parent) {
 			my ($parent_job) = grep { ($_->{'id'} // '') eq $parent } @jobs;
 			fail(1, "no parent job $parent") unless $parent_job;
+		}
+		if (!$opt{'allow_duplicate'}) {
+			my $norm = lc $title;
+			$norm =~ s/\s+/ /g;
+			$norm =~ s/^\s+|\s+$//g;
+			for my $existing (@jobs) {
+				my $existing_parent = $existing->{'parent_id'};
+				my $same_parent = (!defined $parent && !defined $existing_parent)
+					|| (defined $parent && defined $existing_parent && $existing_parent eq $parent);
+				next unless $same_parent;
+				my $existing_title = lc($existing->{'title'} // '');
+				$existing_title =~ s/\s+/ /g;
+				$existing_title =~ s/^\s+|\s+$//g;
+				if ($existing_title eq $norm) {
+					fail(1, "duplicate job $existing->{'id'} ('$existing->{'title'}') already exists; pass --allow-duplicate to post another");
+				}
+				if (defined $opt{'task'} && length $opt{'task'} && ($existing->{'task'} // '') eq $task) {
+					fail(1, "duplicate task '$task' already exists on job $existing->{'id'}; pass --allow-duplicate to post another");
+				}
+			}
 		}
 		my $my_id = next_job_id(\@jobs, $jdir);
 		for my $dep (@depends) {

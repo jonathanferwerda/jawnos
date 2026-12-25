@@ -24,7 +24,7 @@ use crate::text::{self, TextEngine, TextPiece};
 use crate::style::{
     compute_pseudo_style, compute_style, parse_color, AlignItems, BorderStyle, BoxSizing, Clear,
     ComputedStyle, Display, Edges, FlexDirection, FlexWrap, FloatSide, GradientStop, GridAreas,
-    GridLine, GridTrack, JustifyContent, LinearGradient,
+    GridAutoFlow, GridLine, GridTrack, JustifyContent, LinearGradient,
     JustifyItems, Length, LinearLength, LineHeight, ListStyle, MAX_GRID_TRACKS, Overflow, Position,
     TextDecoration, TextShadow, TextOverflow, TextTransform, VerticalAlign, Visibility, WhiteSpace, WordBreak,
 };
@@ -871,8 +871,13 @@ fn mark_grid_area(
 fn place_grid_items(
     items: &[FlexItem],
     base_columns: usize,
+    base_rows: usize,
     areas: &GridAreas,
+    flow: GridAutoFlow,
 ) -> (Vec<GridCell>, usize) {
+    let column_flow = matches!(flow, GridAutoFlow::Column | GridAutoFlow::DenseColumn);
+    let dense = matches!(flow, GridAutoFlow::DenseRow | GridAutoFlow::DenseColumn);
+    let mut row_limit = base_rows.max(1);
     let mut column_count = base_columns.max(1).max(areas.cols());
     let mut occupied: Vec<Vec<bool>> = Vec::new();
     let mut placements: Vec<Option<GridCell>> = vec![None; items.len()];
@@ -945,18 +950,45 @@ fn place_grid_items(
                 (r, c)
             }
             (None, None) => {
-                let mut r = cursor_row;
-                let mut c = cursor_col;
-                loop {
-                    if c + col_span > column_count {
+                if column_flow {
+                    let mut r = if dense { 0 } else { cursor_row };
+                    let mut c = if dense { 0 } else { cursor_col };
+                    loop {
+                        if r + row_span > row_limit {
+                            r = 0;
+                            c += 1;
+                            continue;
+                        }
+                        if c + col_span > column_count {
+                            column_count = c + col_span;
+                            ensure_grid_cells(
+                                &mut occupied,
+                                row_limit.max(r + row_span),
+                                column_count,
+                            );
+                        }
+                        if row_limit < r + row_span {
+                            row_limit = r + row_span;
+                        }
+                        if grid_area_free(&occupied, r, c, row_span, col_span) {
+                            break (r, c);
+                        }
                         r += 1;
-                        c = 0;
-                        continue;
                     }
-                    if grid_area_free(&occupied, r, c, row_span, col_span) {
-                        break (r, c);
+                } else {
+                    let mut r = if dense { 0 } else { cursor_row };
+                    let mut c = if dense { 0 } else { cursor_col };
+                    loop {
+                        if c + col_span > column_count {
+                            r += 1;
+                            c = 0;
+                            continue;
+                        }
+                        if grid_area_free(&occupied, r, c, row_span, col_span) {
+                            break (r, c);
+                        }
+                        c += 1;
                     }
-                    c += 1;
                 }
             }
         };
@@ -967,11 +999,20 @@ fn place_grid_items(
             column_span: col_span,
             row_span,
         });
-        cursor_row = row;
-        cursor_col = col + col_span;
-        if cursor_col >= column_count {
-            cursor_col = 0;
-            cursor_row += 1;
+        if column_flow {
+            cursor_row = row + row_span;
+            cursor_col = col;
+            if cursor_row >= row_limit {
+                cursor_row = 0;
+                cursor_col = col + col_span;
+            }
+        } else {
+            cursor_row = row;
+            cursor_col = col + col_span;
+            if cursor_col >= column_count {
+                cursor_col = 0;
+                cursor_row += 1;
+            }
         }
     }
     let placements = placements
@@ -1989,14 +2030,35 @@ impl<'a> Layout<'a> {
         }
         // `order` sorts items ascending, keeping source order for ties.
         items.sort_by_key(|item| item.style.order);
-        let columns = container.grid_columns.tracks();
         let column_gap = container.column_gap.max(0);
         let row_gap = container.row_gap.max(0);
         let width = width.max(0);
+        let mut columns: Vec<GridTrack> = container.grid_columns.tracks().to_vec();
+        if columns.iter().any(|track| matches!(track, GridTrack::AutoFit(_))) {
+            let mut expanded = Vec::new();
+            for track in columns {
+                if let GridTrack::AutoFit(size) = track {
+                    let count = if size <= 0 {
+                        1
+                    } else {
+                        ((width + column_gap) / (size + column_gap)).max(1) as usize
+                    };
+                    for _ in 0..count.min(MAX_GRID_TRACKS) {
+                        expanded.push(GridTrack::Px(size));
+                    }
+                } else {
+                    expanded.push(track);
+                }
+            }
+            columns = expanded;
+        }
+        let base_rows = container.grid_rows.tracks().len();
         let (placements, column_count) = place_grid_items(
             &items,
             columns.len().max(1).max(container.grid_areas.cols()),
+            base_rows,
             &container.grid_areas,
+            container.grid_auto_flow,
         );
 
         // 1. Resolve fixed/percentage tracks, then auto tracks from the widest
@@ -2009,6 +2071,7 @@ impl<'a> Layout<'a> {
         for (c, track) in (0..column_count).map(|c| (c, columns.get(c).copied())) {
             match track {
                 Some(GridTrack::Px(px)) => col_widths[c] = px.max(0),
+                Some(GridTrack::AutoFit(px)) => col_widths[c] = px.max(0),
                 Some(GridTrack::Percent(pct)) => {
                     col_widths[c] = ((width as i64 * pct as i64) / 100).max(0) as i32;
                 }
@@ -6534,5 +6597,41 @@ mod tests {
         assert_eq!(frame.pixel(0, 1), Color::rgba(255, 0, 0, 255));
         assert_eq!(frame.pixel(0, 10), Color::WHITE);
         assert_eq!(frame.pixel(0, 27), Color::rgba(255, 0, 0, 255));
+    }
+
+    #[test]
+    fn grid_auto_flow_column_places_items_down_columns() {
+        let document = parse(
+            "<div class=\"g\"><div class=\"a\"></div><div class=\"b\"></div><div class=\"c\"></div><div class=\"d\"></div></div>",
+        );
+        let sheet = StyleSheet::parse(
+            ".g { display: grid; grid-auto-flow: column; grid-template-columns: 10px 10px; \
+             grid-template-rows: 10px 10px; width: 20px; height: 20px; } \
+             .a { background: #ff0000; } .b { background: #00ff00; } \
+             .c { background: #0000ff; } .d { background: #ffff00; }",
+        );
+        let frame = render_frame(&document, &sheet, 20, 20);
+        assert_eq!(frame.pixel(5, 5), Color::rgba(255, 0, 0, 255));
+        assert_eq!(frame.pixel(5, 15), Color::rgba(0, 255, 0, 255));
+        assert_eq!(frame.pixel(15, 5), Color::rgba(0, 0, 255, 255));
+        assert_eq!(frame.pixel(15, 15), Color::rgba(255, 255, 0, 255));
+    }
+
+    #[test]
+    fn repeat_auto_fit_expands_to_fill_the_track_width() {
+        let document = parse(
+            "<div class=\"g\"><div class=\"a\"></div><div class=\"b\"></div><div class=\"c\"></div><div class=\"d\"></div></div>",
+        );
+        let sheet = StyleSheet::parse(
+            ".g { display: grid; width: 100px; grid-template-columns: repeat(auto-fit, 25px); } \
+             .g > div { height: 10px; } \
+             .a { background: #ff0000; } .b { background: #00ff00; } \
+             .c { background: #0000ff; } .d { background: #ffff00; }",
+        );
+        let frame = render_frame(&document, &sheet, 100, 10);
+        assert_eq!(frame.pixel(5, 5), Color::rgba(255, 0, 0, 255));
+        assert_eq!(frame.pixel(30, 5), Color::rgba(0, 255, 0, 255));
+        assert_eq!(frame.pixel(55, 5), Color::rgba(0, 0, 255, 255));
+        assert_eq!(frame.pixel(80, 5), Color::rgba(255, 255, 0, 255));
     }
 }

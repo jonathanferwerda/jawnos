@@ -63,6 +63,10 @@ detail route carries full bodies, prompts and the nested tree.
 Job ids remain eight-digit strings; thread names are limited to letters, digits,
 `_` and `-`.
 
+`post` refuses a duplicate job when another job has the same parent and
+normalized title, or when an explicit `--task` already exists under the same
+parent; pass `--allow-duplicate` to post anyway.
+
 ## The Roadmap detail drawer (Phase 2)
 
 - Clicking a Roadmap card asks `GET /manager/intelligence/claims/job?id=N`

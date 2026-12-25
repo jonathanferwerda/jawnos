@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-25
 
+- v0.1.7277 - engine: jawn-web A3 closeout (shaping fallback metrics, grid-auto-flow/auto-fit, docs dedupe, duplicate job guard)
 - v0.1.7276 - chore: drop unused first_exe helper from lock headless test
 - docs: record headless lock/crash-takeover test and compositor gap status
 - compositor: headless lock, capture-refused and crash-takeover test

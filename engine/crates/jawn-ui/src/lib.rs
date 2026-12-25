@@ -61,6 +61,7 @@ pub use screen_mode::{
     COORDINATOR_APP_ID, COORDINATOR_WINDOW_TITLE,
 };
 pub use text::{text_size, GLYPH_HEIGHT, GLYPH_WIDTH};
+pub use text::has_glyph;
 pub use text::{
     draw_text_styled, draw_text_wrapped, ellipsize, text_size_styled, wrap_text, wrap_text_size,
     FontFamily, TextAlign, TextStyle,

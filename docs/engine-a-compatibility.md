@@ -2541,32 +2541,6 @@ and `src/layout_api.rs` reports `clip`. Tests: the crate's `parses_overflow`,
   `supports_rules_apply_only_supported_conditions` and
   `t/2105-jawn-web-engine.t`.
 
-### A3 final four slices landed 2026-12-24
-
-- **A3 CSS font properties and grid breadth landed 2026-12-24:** `src/style.rs`
-  parses and inherits `font-family` (mono/proportional), `font-weight`,
-  `font-style`, `letter-spacing`, `word-spacing` and `text-shadow`; adds
-  `grid-auto-flow` (row/column/dense), `align-content`, `minmax()` tracks and
-  `repeat(auto-fit|auto-fill, ...)`; `td`/`th` get flex grow/shrink so
-  `tr`-as-flex rows lay out a table subset. Tests:
-  `parses_font_properties_effects_and_grid_breadth`,
-  `table_rows_lay_out_cells_side_by_side` and `t/2105-jawn-web-engine.t`.
-  Remaining: real font loading/shaping/metrics, visual letter/word spacing.
-- **A3 CSS effects tail landed 2026-12-24:** `transform: translate(...)` offsets
-  a block and inline-block in `src/layout.rs`; `z-index` and `text-shadow` parse
-  and inherit (`TextShadow`). Tests: `transform_translate_offsets_a_block`,
-  `parses_font_properties_effects_and_grid_breadth` and
-  `t/2105-jawn-web-engine.t`. Remaining: text-shadow glyph painting and z-index
-  stacking order.
-- **A3 CSS at-rules and pseudo-elements landed 2026-12-24:** `src/css.rs`
-  evaluates simple `@supports` conditions (including `not`/`and`/`or` over the
-  supported property list), keeps `@font-face`/`@keyframes`/`@import` as
-  documented no-ops, and parses `::before`/`::after` selectors
-  (`PseudoElement`); `src/style.rs` computes pseudo styles with fixed-size
-  `ContentString` content; `src/layout.rs` injects generated text before/after
-  a block's children. Tests: `pseudo_elements_generate_before_and_after_content`,
-  `supports_rules_apply_only_supported_conditions` and
-  `t/2105-jawn-web-engine.t`.
 ## 38. A5 next five slices (4) landed 2026-12-24
 
 - **A5 service worker lifecycle landed 2026-12-24:** `ServiceWorkerGuard`
@@ -2631,3 +2605,27 @@ and `src/layout_api.rs` reports `clip`. Tests: the crate's `parses_overflow`,
   `PointerMove`, clears the drag on release and blurs on `Focus { focused:
   false }`. Tests: `host_input_clicks_focuses_types_and_composes` and
   `t/2105-jawn-web-engine.t`.
+
+### A3 closeout landed 2026-12-24
+
+- **A3 text shaping metrics and glyph fallback landed 2026-12-24:**
+  `engine/crates/jawn-ui/src/text.rs` adds `has_glyph` and paints a visible
+  tofu box for unknown non-ASCII code points instead of `?`;
+  `engine/crates/jawn-web/src/text.rs` adds `ShapedGlyph` and
+  `TextEngine::shape`/`has_glyph`/`glyph_advance` (per-glyph advances and
+  fallback flags) and drives `width` from the shaped metrics. Tests:
+  `unknown_glyphs_report_fallback_and_keep_metrics`,
+  `unknown_non_ascii_glyphs_use_a_visible_fallback_box` and
+  `t/2105-jawn-web-engine.t`.
+- **A3 grid-auto-flow and auto-fit landed 2026-12-24:** `src/layout.rs`
+  `place_grid_items` takes the `GridAutoFlow` mode and lays out `column`/`dense`
+  auto-placement column-major; `GridTrack::AutoFit` expands `repeat(auto-fit,
+  <size>)` columns to the container width (`MAX_GRID_TRACKS` cap). Tests:
+  `grid_auto_flow_column_places_items_down_columns`,
+  `repeat_auto_fit_expands_to_fill_the_track_width` and
+  `t/2105-jawn-web-engine.t`.
+- **A3 docs dedupe and claim-board duplicate guard landed 2026-12-24:** the
+  duplicated `A3 final four slices` roadmap section is removed from both docs;
+  `scripts/agent_jobs.pl post` refuses a duplicate job with the same parent and
+  normalized title (or an explicit `--task`) unless `--allow-duplicate` is
+  passed, with tests in `t/2120-agent-jobs-board.t`.

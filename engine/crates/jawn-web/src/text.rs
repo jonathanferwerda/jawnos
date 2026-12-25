@@ -27,6 +27,15 @@ pub enum TextPiece {
 #[derive(Debug, Clone, Copy, Default)]
 pub struct UiTextEngine;
 
+/// One shaped glyph from a text backend: its advance width and whether the
+/// backend had to fall back to a replacement glyph.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ShapedGlyph {
+    pub ch: char,
+    pub advance: i32,
+    pub fallback: bool,
+}
+
 /// Everything layout needs from a text backend.
 ///
 /// Implementations own metrics and break rules; layout never measures a string
@@ -34,6 +43,27 @@ pub struct UiTextEngine;
 pub trait TextEngine {
     /// The advance width of already-collapsed `text` at `scale`.
     fn width(&self, text: &str, scale: i32) -> i32;
+
+    /// Shape `text` into per-glyph advances and fallback flags.
+    fn shape(&self, text: &str, scale: i32) -> Vec<ShapedGlyph> {
+        text.chars()
+            .map(|ch| ShapedGlyph {
+                ch,
+                advance: jawn_ui::text_size(&ch.to_string(), scale).0,
+                fallback: false,
+            })
+            .collect()
+    }
+
+    /// Whether the backend has a dedicated glyph for `ch`.
+    fn has_glyph(&self, _ch: char) -> bool {
+        true
+    }
+
+    /// Advance width of one glyph at `scale`.
+    fn glyph_advance(&self, ch: char, scale: i32) -> i32 {
+        jawn_ui::text_size(&ch.to_string(), scale).0
+    }
 
     /// The advance width of one collapsed space at `scale` — the separator
     /// layout inserts between runs.
@@ -158,13 +188,48 @@ impl UiTextEngine {
 }
 
 impl TextEngine for UiTextEngine {
+    fn shape(&self, text: &str, scale: i32) -> Vec<ShapedGlyph> {
+        let cleaned = Self::measure_text(text);
+        cleaned
+            .chars()
+            .map(|ch| ShapedGlyph {
+                ch,
+                advance: self.glyph_advance(ch, scale),
+                fallback: !self.has_glyph(ch) && !ch.is_whitespace(),
+            })
+            .collect()
+    }
+
+    fn has_glyph(&self, ch: char) -> bool {
+        jawn_ui::has_glyph(ch)
+    }
+
+    fn glyph_advance(&self, ch: char, scale: i32) -> i32 {
+        (jawn_ui::text_size(&ch.to_string(), 1).0 + 1) * scale.max(1)
+    }
+
     fn space_width(&self, scale: i32) -> i32 {
         jawn_ui::text_size(" ", scale).0
     }
 
     fn width(&self, text: &str, scale: i32) -> i32 {
         let cleaned = Self::measure_text(text);
-        jawn_ui::text_size(&cleaned, scale).0
+        cleaned
+            .split('\n')
+            .map(|line| {
+                if line.is_empty() {
+                    0
+                } else {
+                    let advances: i32 = self
+                        .shape(line, scale)
+                        .iter()
+                        .map(|glyph| glyph.advance)
+                        .sum();
+                    (advances - scale.max(1)).max(0)
+                }
+            })
+            .max()
+            .unwrap_or(0)
     }
 
     fn collapse(&self, text: &str) -> String {
@@ -315,5 +380,23 @@ mod tests {
                 TextPiece::Space,
             ]
         );
+    }
+}
+
+#[cfg(test)]
+mod fallback_tests {
+    use super::*;
+
+    #[test]
+    fn unknown_glyphs_report_fallback_and_keep_metrics() {
+        let engine = engine();
+        assert!(!engine.has_glyph('中'));
+        assert!(engine.has_glyph('A'));
+        let shaped = engine.shape("A中", 1);
+        assert_eq!(shaped.len(), 2);
+        assert!(!shaped[0].fallback);
+        assert!(shaped[1].fallback);
+        assert!(shaped.iter().all(|glyph| glyph.advance >= 6));
+        assert_eq!(engine.width("A中", 1), 11);
     }
 }

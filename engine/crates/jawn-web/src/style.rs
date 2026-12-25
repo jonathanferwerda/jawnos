@@ -343,6 +343,7 @@ pub enum GridTrack {
     Px(i32),
     Percent(i32),
     Fr(i32),
+    AutoFit(i32),
 }
 
 impl Default for GridTrack {
@@ -433,9 +434,9 @@ pub fn parse_grid_template(value: &str) -> Option<GridTemplate> {
         let inside = &after[..end];
         let (count_text, track_text) = inside.split_once(',')?;
         let count_label = count_text.trim();
-        let count: usize = if count_label.eq_ignore_ascii_case("auto-fit")
-            || count_label.eq_ignore_ascii_case("auto-fill")
-        {
+        let auto_fit = count_label.eq_ignore_ascii_case("auto-fit")
+            || count_label.eq_ignore_ascii_case("auto-fill");
+        let count: usize = if auto_fit {
             1
         } else {
             count_label.parse().ok()?
@@ -445,7 +446,11 @@ pub fn parse_grid_template(value: &str) -> Option<GridTemplate> {
             return None;
         }
         for _ in 0..count {
-            tokens.push(track.to_string());
+            if auto_fit {
+                tokens.push(format!("autofit:{track}"));
+            } else {
+                tokens.push(track.to_string());
+            }
         }
         rest = &after[end + 1..];
         if tokens.len() > MAX_GRID_TRACKS * 4 {
@@ -479,7 +484,12 @@ pub fn parse_grid_template(value: &str) -> Option<GridTemplate> {
         if tracks.len() >= MAX_GRID_TRACKS {
             break;
         }
-        let track = if let Some(inner) = token
+        let track = if let Some(rest) = token.strip_prefix("autofit:") {
+            match parse_grid_track(rest)? {
+                GridTrack::Px(px) => GridTrack::AutoFit(px),
+                other => other,
+            }
+        } else if let Some(inner) = token
             .strip_prefix("minmax(")
             .and_then(|rest| rest.strip_suffix(')'))
         {
@@ -5080,7 +5090,7 @@ mod tests {
         assert_eq!(style.align_content, JustifyContent::SpaceBetween);
         assert_eq!(style.grid_auto_flow, GridAutoFlow::DenseColumn);
         assert_eq!(style.grid_columns.tracks[0], GridTrack::Fr(100));
-        assert_eq!(style.grid_columns.tracks[1], GridTrack::Px(20));
+        assert_eq!(style.grid_columns.tracks[1], GridTrack::AutoFit(20));
         let child = compute_style(&el("span", &[]), &[], &style, &StyleSheet::parse(""));
         assert_eq!(child.font_family, FontFamily::Mono, "font inherits");
         assert_eq!(child.transform_translate, None);

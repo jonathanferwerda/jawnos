@@ -582,4 +582,18 @@ is($rc, 2, 'ready without a parent is a usage error');
 ($rc, $out) = job_cmd($repo, 'gate', '--id', '999999');
 is($rc, 1, 'gate of a missing job is refused');
 
+# 24. Duplicate post guard (same parent and title/task).
+($rc, $out) = job_cmd($repo, 'post', '--json', '--title', 'dup guard job', '--task', 'dup-guard', '--parent', $root_id, '--agent', 'dup-a');
+is($rc, 0, 'first dup guard post succeeds');
+my $dup_id = $JSON->decode($out)->{job}{id};
+($rc, $out) = job_cmd($repo, 'post', '--title', 'Dup  Guard Job', '--task', 'dup-guard-2', '--parent', $root_id, '--agent', 'dup-b');
+is($rc, 1, 'duplicate title under the same parent is refused');
+like($out, qr/duplicate job/, 'duplicate refusal names the job');
+($rc, $out) = job_cmd($repo, 'post', '--title', 'other title', '--task', 'dup-guard', '--parent', $root_id, '--agent', 'dup-b');
+is($rc, 1, 'duplicate task under the same parent is refused');
+($rc, $out) = job_cmd($repo, 'post', '--title', 'Dup Guard Job', '--task', 'dup-guard-3', '--parent', $root_id, '--agent', 'dup-b', '--allow-duplicate');
+is($rc, 0, '--allow-duplicate posts the duplicate');
+($rc, $out) = job_cmd($repo, 'post', '--title', 'dup guard job', '--task', 'dup-guard-other', '--agent', 'dup-b');
+is($rc, 0, 'the same title at another parent is allowed');
+
 done_testing;

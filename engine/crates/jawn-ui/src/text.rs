@@ -922,12 +922,26 @@ fn special_rows(ch: char) -> Option<[u8; 7]> {
     punctuation_symbol(ch)
 }
 
-/// Seven 5-bit rows for one character; unknown characters render as `?`.
+/// True when the built-in bitmap font has a dedicated shape for `ch`.
+pub fn has_glyph(ch: char) -> bool {
+    (' '..='~').contains(&ch) || special_rows(ch).is_some()
+}
+
+/// The tofu box painted for characters with no dedicated glyph.
+fn fallback_glyph() -> [u8; 7] {
+    decode_pattern("#####/#...#/#...#/#...#/#...#/#...#/#####")
+}
+
+/// Seven 5-bit rows for one character; unknown non-ASCII characters render as
+/// a visible fallback box while unknown ASCII controls still use `?`.
 pub fn glyph_rows(ch: char) -> [u8; 7] {
     if let Some(rows) = special_rows(ch) {
         return rows;
     }
-    ascii_glyph(ch)
+    if (' '..='~').contains(&ch) {
+        return ascii_glyph(ch);
+    }
+    fallback_glyph()
 }
 
 /// (first inked column, inked width) for one glyph.
@@ -1504,9 +1518,11 @@ mod tests {
     }
 
     #[test]
-    fn unknown_characters_fall_back_to_question_mark() {
+    fn unknown_characters_fall_back_to_a_box() {
         let prop = TextStyle::proportional(1);
-        assert_eq!(text_size_styled("中", &prop), text_size_styled("?", &prop));
+        assert_eq!(glyph_rows('中'), fallback_glyph());
+        assert_ne!(glyph_rows('中'), glyph_rows('?'));
+        assert_eq!(text_size_styled("中", &prop).0, 5);
         assert_eq!(text_size_styled("é\nΩ", &prop).1, 15);
     }
 
@@ -1764,5 +1780,18 @@ mod tests {
             assert_ne!(glyph_rows(ch), glyph_rows('?'), "{ch} has its own glyph");
         }
         assert_ne!(glyph_rows('Ø'), glyph_rows('O'));
+    }
+}
+
+#[cfg(test)]
+mod fallback_glyph_tests {
+    use super::*;
+
+    #[test]
+    fn unknown_non_ascii_glyphs_use_a_visible_fallback_box() {
+        assert!(has_glyph('A'));
+        assert!(!has_glyph('中'));
+        assert_eq!(glyph_rows('中'), fallback_glyph());
+        assert_ne!(fallback_glyph(), ascii_glyph('?'));
     }
 }
