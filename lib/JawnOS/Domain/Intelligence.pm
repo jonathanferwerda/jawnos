@@ -860,7 +860,9 @@ my $_claim_source_fetch = sub {
 
 # Prefer the local checkout when it has claims; otherwise look to the coding
 # agent's host, then the last board relayed here. That keeps a laptop or phone
-# current without asking it to carry the repo.
+# current without asking it to carry the repo. prefer_cache asks for the last
+# relayed board first so a pane's first paint on a machine with no checkout does
+# not wait on the coding host; its own poll still brings the live board.
 my $_claim_live = sub {
 	my ($local, $opts) = @_;
 	$opts = {} unless ref $opts eq 'HASH';
@@ -870,6 +872,13 @@ my $_claim_live = sub {
 		&& ((ref $local->{'active'} eq 'ARRAY' && @{ $local->{'active'} })
 			|| (ref $local->{'stale'} eq 'ARRAY' && @{ $local->{'stale'} }))) ? 1 : 0;
 	return $local if $local_has;
+	if ($opts->{'prefer_cache'}) {
+		my $cached = $_claim_remote_read->($path);
+		my $cboard = $cached ? $cached->{'board'} : undef;
+		if (ref $cboard eq 'HASH' && ($cboard->{'ok'} // 1)) {
+			return { %{$cboard}, remote => 1, source => ($cached->{'source'} // '') };
+		}
+	}
 	my $host = defined $opts->{'host'} ? $_claim_text->($opts->{'host'}) : $_claim_coding_host->();
 	if (length $host) {
 		my $fetched = ref $opts->{'fetch'} eq 'CODE'

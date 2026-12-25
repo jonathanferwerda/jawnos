@@ -81,6 +81,12 @@ parent; pass `--allow-duplicate` to post anyway.
 - The drawer lives beside `#ide_claims` in `templates/ide.html.ep`, not inside
   the 3-second board poll target (`public/js/manager/ide_agent.js`,
   `ideClaimsRefresh`), so a board swap never wipes an open job or its slice tree.
+- Switching pills paints a loading pane with a spinner at once
+  (`ideModeLoadingPaint` in `public/js/manager/ide_agent.js`, styled in
+  `templates/ide.html.ep`) while the window redraws. On a machine without the
+  checkout the Claims first paint uses the last relayed board (`prefer_cache`
+  in `intelligence_claim_board`), so the pane appears at once and the poll
+  brings the live board a moment later.
 - The IDE stamps its current pill as `data-workspace-section` (synced on every mode
   switch), so the claim board relay (`intelligence_claim_board_targets`) reaches a
   machine with the IDE Claims pane open as well as Intelligence → Agents; the

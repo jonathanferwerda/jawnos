@@ -33,6 +33,7 @@ like($opener, qr/eq 'agent'/, 'agent is an accepted non-default mode');
 like($opener, qr/eq 'claims'/, 'claims is an accepted non-default mode');
 like($opener, qr/eq 'land'/, 'land is an accepted non-default mode');
 like($opener, qr/intelligence_claim_board/, 'claims mode reads the shared claim board');
+like($opener, qr/intelligence_claim_board\(live\s*=>\s*1,\s*prefer_cache\s*=>\s*1\)/, 'claims mode first paint prefers the relayed cached board');
 like($opener, qr/mode\s*=>\s*\$mode/, 'the template is handed the mode');
 
 # --- the mode route ----------------------------------------------------------
@@ -94,6 +95,8 @@ like($ide, qr/ideLandBoot/, 'the template boots the landing queue in land mode')
 like($ide, qr/id="ide_claims"/, 'claims mode renders a claims pane');
 like($ide, qr{include 'apps/intelligence/claim_board'}, 'the claims pane reuses the shared board partial');
 like($ide, qr/data-signature=/, 'the pane carries the board signature for a no-flash first poll');
+like($ide, qr/\.ide_mode_loading\b/, 'the IDE styles the mode-switch loading pane');
+like($ide, qr/\.ide_mode_loading_spinner/, 'the loading pane has a spinner');
 like($ide, qr/ideClaimsBoot/, 'the template boots the claims poll in claims mode');
 like($ide, qr/claim_whiteboard/, 'the claims pane styles the whiteboard');
 like($ide, qr/\.wb_col/, 'the whiteboard columns are styled');
@@ -173,6 +176,11 @@ like($js, qr/function ideAgentSelect\b/, 'ideAgentSelect exists');
 like($js, qr/function ideAgentSend\b/, 'ideAgentSend exists');
 like($js, qr/function ideAgentRefresh\b/, 'the rail refreshes');
 like($js, qr/function ideAgentModeSet\b/, 'the mode switch saves through the route');
+like($js, qr/function ideModeLoadingPaint\b/, 'a mode switch paints a loading pane at once');
+like($js, qr/ide_mode_loading_spinner/, 'the loading pane draws its spinner');
+like($js, qr/Loading the claim board/, 'the claims mode has its own loading message');
+like($js, qr/ideAgentModeSet\(\$\(this\)\.attr\('data-mode'\), \$\(this\)\.closest\('\.wind'\)\)/, 'the mode button hands its own window to the switch');
+like($js, qr/ideModeLoadingClear\(w\)/, 'a refused mode switch clears the loading pane');
 like($js, qr{/manager/agents/list}, 'the rail reads the agents list');
 like($js, qr{/manager/agents/thread}, 'a selected conversation replays its turns');
 like($js, qr{/manager/coding/heal}, 'send goes through the coding run route');

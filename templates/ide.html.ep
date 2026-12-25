@@ -163,6 +163,21 @@
 		}
 		#ide[data-ide-sidebar="open"] #ide_main_window { display: none; }
 	}
+	/* A mode switch redraws the whole window from the server. When the new pane
+	   has to wait on another machine (the Claims board on a laptop pulls from
+	   the box that holds the checkout), this covers the pane at once with a
+	   spinner so the press is answered while the render is in flight. */
+	.ide_mode_loading {
+		position: absolute; left: 0; right: 0; top: 50px; bottom: 0;
+		z-index: 20; display: flex; align-items: center; justify-content: center; gap: 10px;
+		background: var(--panel); color: var(--ink-muted); font-size: 14px;
+	}
+	@keyframes ideModeSpin { to { transform: rotate(360deg); } }
+	.ide_mode_loading_spinner {
+		display: inline-block; width: 16px; height: 16px; flex: 0 0 auto;
+		border: 2px solid var(--line); border-top-color: var(--ide-accent);
+		border-radius: 50%; animation: ideModeSpin 0.8s linear infinite;
+	}
 	/* Claims mode: the shared claim board fills the pane. The board partial is
 	   the same one Intelligence renders, but its styles are scoped to
 	   #intelligence there, so the IDE carries a matching set under #ide_claims. */

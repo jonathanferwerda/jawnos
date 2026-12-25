@@ -36,7 +36,10 @@ before the first edit, where the land queue only sees work after it is committed
 
 The board is shown in the IDE as the third Files | Agent | Claims mode; it was removed from the
 Intelligence app, which no longer embeds it (its controller still hosts the shared live read
-route and the relay). A relayed board nudges an open IDE Claims pane (`ideClaimsPushed`).
+route and the relay). A relayed board nudges an open IDE Claims pane (`ideClaimsPushed`). Choosing
+another IDE pill paints a loading pane with a spinner at once (`ideModeLoadingPaint`) while the
+window redraws; on a machine without the checkout the first paint takes the last relayed board
+(`prefer_cache`) so the pane appears at once, and its poll brings the live board.
 
 Claims live in `<git-common-dir>/agent-claims/` — untracked, never committed, shared by the primary
 checkout and every linked worktree on the box, beside `land-queue/`. One JSON file per claim. The

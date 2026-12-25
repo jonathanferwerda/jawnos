@@ -593,7 +593,10 @@ sub ide_opener($data) {
 	# surface; files/agent opens do not pay for it.
 	my $claim_board;
 	if ($mode eq 'claims') {
-		$claim_board = eval { &subs::intelligence_claim_board(live => 1) }
+		# A first paint on a machine without the checkout uses the last board
+		# relayed here when one exists, so the pane appears at once instead of
+		# waiting on the coding host; the pane's own poll brings the live board.
+		$claim_board = eval { &subs::intelligence_claim_board(live => 1, prefer_cache => 1) }
 			|| { ok => 0, error => 'The claim board could not be read.' };
 	}
 	my $contents = $c->render_to_string(

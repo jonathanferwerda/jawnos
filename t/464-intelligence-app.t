@@ -855,6 +855,28 @@ subs::preload($_) for qw(
 		now => $now, ttl => 3600);
 	is($local_board->{'active'}->[0]->{'id'}, '00000011', 'a checkout with its own claims keeps showing its own board');
 
+	# A first paint on a machine with no checkout can take the relayed board
+	# without dialling the coding host; the pane's own poll still brings the
+	# live board. Without prefer_cache the live host is still asked first.
+	{
+		my @prefer_asked;
+		my $quick = &subs::intelligence_claim_board(
+			live => 1, prefer_cache => 1, host => 'sig-devbox',
+			remote_path => $remote_path, raw => { ttl => 3600 }, now => $now, ttl => 3600,
+			fetch => sub { push @prefer_asked, $_[0]; return { ok => 1, active => [ { id => '00000030' } ], stale => [] }; });
+		is(scalar @prefer_asked, 0, 'prefer_cache uses the relayed board without asking the coding host');
+		is($quick->{'active'}->[0]->{'id'}, '00000010', 'and draws the cached board');
+		is($quick->{'remote'}, 1, 'marked remote');
+		is($quick->{'source'}, 'sig-server', 'with the relay source');
+		my @live_asked;
+		my $fresh = &subs::intelligence_claim_board(
+			live => 1, host => 'sig-devbox', remote_path => $remote_path,
+			raw => { ttl => 3600 }, now => $now, ttl => 3600,
+			fetch => sub { push @live_asked, $_[0]; return { ok => 1, active => [ { id => '00000030' } ], stale => [] }; });
+		is_deeply(\@live_asked, ['sig-devbox'], 'a normal live read still asks the coding host first');
+		is($fresh->{'active'}->[0]->{'id'}, '00000030', 'and shows that host board');
+	}
+
 	# The coding agent is set to the dev box: an empty checkout automatically
 	# asks that host for the board rather than waiting for a relay.
 	my $fetched = { ok => 1, active => [ { id => '00000030' } ], stale => [], signature => 'sig-fetched' };

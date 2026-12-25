@@ -62,7 +62,9 @@ The visible product, using today's run API.
 - `[x]` Claims mode (the shared claim board) is the IDE's third mode beside Files and Agent;
   the board was removed from the Intelligence app and the relay push nudges an open IDE Claims
   pane (`ideClaimsPushed`); the roster target check now watches both Intelligence on `agents` and
-  the IDE on `claims`. Its job board is a whiteboard with To do, Ongoing (planning,
+  the IDE on `claims`. Switching pills paints a loading pane with a spinner at once
+  (`ideModeLoadingPaint`); the Claims first paint on a machine without the checkout takes the last
+  relayed board (`prefer_cache`) and its poll brings the live board. Its job board is a whiteboard with To do, Ongoing (planning,
   building, testing) and Completed columns. Agents post discovered work automatically: the Coding
   agent's `job` verb and the `jawnos_jobs` MCP tool post, phase and complete jobs. The Claims
   pane's pills split Claims, Roadmap and Audit; each job has thumbs up/down and a double-click

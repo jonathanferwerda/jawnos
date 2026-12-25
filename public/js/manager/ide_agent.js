@@ -1525,28 +1525,73 @@ function ideAgentBootWhenReady(mode) {
 	}, 100);
 }
 
-function ideAgentModeSet(mode) {
+// The mode switch redraws the IDE window from the server, and the new pane can
+// wait on another machine (the Claims board on a laptop pulls from the box that
+// holds the checkout). Paint the chosen pill and a loading pane at once so the
+// press is answered while that render is in flight; the window redraw replaces
+// it. The spinner is styled in templates/ide.html.ep.
+function ideModeButtonsPaint(mode, w) {
+	if (!w || !w.length) { return; }
+	w.find('.ide_mode_button').each(function () {
+		$(this).toggleClass('active', ($(this).attr('data-mode') || '') === mode);
+	});
+}
+
+function ideModeLoadingPaint(mode, win) {
+	var w = ideWind(win);
+	if (!w.length) { w = ideFrontWindow(); }
+	if (!w.length) { return w; }
+	var root = w.find('#ide');
+	if (!root.length) { return w; }
+	ideModeButtonsPaint(mode, root);
+	root.find('.ide_mode_loading').remove();
+	var text = mode === 'claims' ? ideAgentT('Loading the claim board…')
+		: mode === 'land' ? ideAgentT('Loading the landing queue…')
+		: mode === 'agent' ? ideAgentT('Loading the conversation…')
+		: ideAgentT('Loading…');
+	var box = $('<div class="ide_mode_loading" role="status" aria-live="polite"></div>');
+	box.append($('<span class="ide_mode_loading_spinner" aria-hidden="true"></span>'));
+	box.append($('<span class="ide_mode_loading_text"></span>').text(text));
+	root.append(box);
+	return w;
+}
+
+function ideModeLoadingClear(win) {
+	var w = ideWind(win);
+	if (!w.length) { w = ideFrontWindow(); }
+	if (w.length) { w.find('.ide_mode_loading').remove(); }
+}
+
+function ideAgentModeSet(mode, win) {
 	if (mode !== 'agent' && mode !== 'files' && mode !== 'claims' && mode !== 'land') { return; }
 	if (mode === ideAgentMode()) { return; }
 	ideAgentDefaultsClose();
 	if (mode !== 'land' && typeof landQueueStop === 'function') { landQueueStop(); }
+	var w = ideModeLoadingPaint(mode, win);
+	if (!w || !w.length) { w = ideFrontWindow(); }
 	$.ajax({
 		url: '/manager/ide/mode',
 		type: 'POST',
 		dataType: 'json',
 		data: { mode: mode },
 		success: function (r) {
-			if (!r || r.ok === 0) { return; }
+			if (!r || r.ok === 0) {
+				// The switch did not take; put the pill back on the mode this window is on.
+				ideModeLoadingClear(w);
+				ideModeButtonsPaint(w.length ? (w.find('#ide').attr('data-ide-mode') || '') : '', w);
+				return;
+			}
 			if (typeof ideFolderSelector === 'function') {
 				// Redraw through the IDE's own refresh with the folder it already
 				// had, so the tree's unfolded folders are not reset by the switch.
-				var folder = $('#ide').attr('data-ide-folder');
-				ideFolderSelector(folder);
+				var folder = w.length ? (w.find('#ide').attr('data-ide-folder') || '') : '';
+				if (!folder) { folder = $('#ide').attr('data-ide-folder'); }
+				ideFolderSelector(folder, undefined, w);
 				ideAgentBootWhenReady(mode);
 			}
 			else { location.reload(); }
 		},
-		error: function () { location.reload(); }
+		error: function () { ideModeLoadingClear(w); location.reload(); }
 	});
 }
 
@@ -2743,7 +2788,7 @@ $(window).on('resize', function () {
 
 $(document).on('click', '.ide_mode_button', function (e) {
 	e.preventDefault();
-	ideAgentModeSet($(this).attr('data-mode'));
+	ideAgentModeSet($(this).attr('data-mode'), $(this).closest('.wind'));
 });
 
 // The machine picker lives on the IDE toolbar, so it is present on every pill

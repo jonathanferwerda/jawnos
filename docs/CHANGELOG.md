@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-25
 
+- v0.1.7361 - IDE Claims pill: loading pane with spinner and cache-first first paint
 - v0.1.7360 - IDE: folder selector search reads regular files, not directories
 - v0.1.7359 - code index: claim-board jobs join the corpus as job chunks
 - v0.1.7358 - docs: A4.9.4 per-thread heap budget wording
