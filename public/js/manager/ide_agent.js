@@ -1037,6 +1037,51 @@ function ideAgentTitleShow(title, fallback) {
 	if (panel.length) { panel.find('.ide_agent_chat_title').text(title || fallback || 'Agent'); }
 }
 
+// A prompt staged by the Claims pane for a fresh Agent conversation. It rides
+// sessionStorage across the mode switch (the Agent pane is redrawn server-side
+// and its own script boots a moment later), then lands in the composer as a
+// draft the person sends with Enter. It is keyed by conversation so switching
+// to another thread never picks it up.
+var ide_agent_pending_draft_key = 'ide_agent_pending_draft';
+
+function ideAgentPendingDraftPut(name, host, prompt) {
+	name = String(name || '');
+	if (!name) { return; }
+	try {
+		sessionStorage.setItem(ide_agent_pending_draft_key, JSON.stringify({
+			name: name, host: host || 'local', prompt: String(prompt || ''), at: Date.now()
+		}));
+	} catch (e) { /* the composer still opens; a private store loses the text */ }
+}
+
+function ideAgentPendingDraftClear() {
+	try { sessionStorage.removeItem(ide_agent_pending_draft_key); } catch (e) {}
+}
+
+function ideAgentPendingDraftApply(panel) {
+	if (!panel || !panel.length) { return false; }
+	var raw = '';
+	try { raw = sessionStorage.getItem(ide_agent_pending_draft_key) || ''; } catch (e) { raw = ''; }
+	if (!raw) { return false; }
+	var entry = null;
+	try { entry = JSON.parse(raw); } catch (e) { entry = null; }
+	if (!entry || !entry.name || String(entry.name) !== (panel.attr('conversation') || '')) { return false; }
+	var prompt = String(entry.prompt || '');
+	ideAgentPendingDraftClear();
+	if (!prompt) { return true; }
+	var input = panel.find('.coding_chat_input');
+	if (!input.length) { return true; }
+	input.val(prompt);
+	// Keep the normal draft store in step: the IndexedDB copy survives a hard
+	// reload that never fires beforeunload; the beforeunload save writes the
+	// sessionStorage map with the same text when the page goes normally.
+	if (typeof codingChatDraftKey === 'function' && typeof jawnosDraftPut === 'function') {
+		var key = codingChatDraftKey(panel);
+		if (key) { jawnosDraftPut(key, prompt); }
+	}
+	return true;
+}
+
 // Pick a conversation: the inline panel takes that name and host, its log is
 // cleared, the remembered turns are replayed, and the run (if one is going) is
 // picked back up through codingChatReattach. A reload returns here because the
@@ -1102,6 +1147,7 @@ function ideAgentSelect(name, host, title) {
 	// The inline chat changes threads in one panel; its draft is keyed by the
 	// conversation, so the one typed here comes back after a reload.
 	if (typeof codingChatDraftRestore === 'function') { codingChatDraftRestore(panel); }
+	ideAgentPendingDraftApply(panel);
 	// a fresh thread starts with an empty stats line; the reattach fills it in
 	if (typeof codingChatStatsReset === 'function') { codingChatStatsReset(panel); }
 	$('#ide_agent .ide_agent_empty').hide();
@@ -2335,6 +2381,20 @@ $(document).on('click', '.claim_slice_open, .claim_job_ancestor', function (e) {
 	ideClaimDetailOpen($(this).attr('data-job-id'), $(this).closest('.wind'));
 });
 
+// Right-click (or long-press) a Roadmap card, a Graph node/slice, an Audit row
+// or a drawer slice to send it to the Agent pane. Delegated so the 3-second
+// board refresh cannot drop it; only the nearest matching node answers, so a
+// nested graph slice is not shadowed by its parent card.
+$(document).on('contextmenu', ide_claim_menu_sel, function (e) {
+	var nearest = $(e.target).closest(ide_claim_menu_sel);
+	if (nearest.length && nearest[0] !== this) { return; }
+	var id = $(this).attr('data-job-id') || '';
+	if (!id) { return; }
+	e.preventDefault();
+	e.stopPropagation();
+	ideClaimMenuShow(e.clientX || 0, e.clientY || 0, id);
+});
+
 // Ask the coding-assistant role for child slices and show a reviewable preview;
 // only the person's ticked slices are posted, through the accept route.
 function ideClaimDecompose(id, win) {
@@ -2522,6 +2582,178 @@ function ideClaimThreadStart(id, win) {
 	});
 }
 
+// ---- Send to Agent / Prompt to Agent from the Claims pane ---------------
+// Send starts the slice thread at once through the existing thread route,
+// which keeps the normal cacheable coding run (stable system prefix, carried
+// window and the provider's prompt_cache_key). Prompt stages the built prompt
+// in a fresh Agent conversation and waits for Enter, so pressing Enter uses the
+// ordinary coding chat path and the same cacheable run. Building the prompt
+// calls no model.
+var ide_claim_menu = null;
+var ide_claim_agent_busy = {};
+var ide_claim_menu_sel = '.wb_card[data-job-id], .claim_graph_node[data-job-id], .claim_slice[data-job-id], .claim_audit_row[data-job-id], .claim_job_detail_inner[data-job-id]';
+
+function ideClaimAgentNote(text) {
+	text = String(text || '');
+	if (!text) { return; }
+	if (typeof jawnosUpdateNote === 'function') { jawnosUpdateNote(text); }
+}
+
+function ideClaimPromptFetch(id, done) {
+	id = String(id || '');
+	if (!id) { return; }
+	$.ajax({
+		url: '/manager/intelligence/claims/prompt',
+		type: 'POST',
+		dataType: 'json',
+		data: { id: id },
+		success: function (r) {
+			if (r && r.ok) { done(String(r.prompt || '')); return; }
+			done('', (r && r.error) || ideAgentT('The prompt could not be built.'));
+		},
+		error: function () { done('', ideAgentT('The prompt could not be built.')); }
+	});
+}
+
+function ideClaimSendToAgent(id, win, prompt) {
+	id = String(id || '');
+	if (!id) { return; }
+	var key = 'send:' + id;
+	if (ide_claim_agent_busy[key]) { return; }
+	ide_claim_agent_busy[key] = 1;
+	var data = { id: id };
+	if (typeof prompt === 'string' && prompt.trim().length) { data.prompt = prompt; }
+	var source = ideClaimSourceConversation();
+	if (source) { data.source = source; }
+	var host = $('#ide .ide_agent_host_pick').val() || '';
+	if (host) { data.host = host; }
+	$.ajax({
+		url: '/manager/intelligence/claims/thread',
+		type: 'POST',
+		dataType: 'json',
+		data: data,
+		success: function (r) {
+			if (r && r.ok && r.conversation) {
+				ideClaimThreadOpen(r.conversation, r.host || 'local');
+			} else {
+				ideClaimAgentNote((r && r.error) || ideAgentT('The coding thread could not be started.'));
+			}
+		},
+		error: function () { ideClaimAgentNote(ideAgentT('The coding thread could not be started.')); },
+		complete: function () { delete ide_claim_agent_busy[key]; }
+	});
+}
+
+// Give a brand-new conversation its host and the selected conversation's
+// settings before its pane exists: the Claims pane can stage a thread and
+// switch modes, and ideAgentConfigSave needs a mounted panel, which Claims
+// mode does not have yet. Copying the source keeps the same model, folder,
+// access and thinking slot as Start thread, so the cacheable run prefix stays
+// aligned across slice threads too.
+function ideClaimConfigCopy(conversation, host, done) {
+	conversation = String(conversation || '');
+	if (!conversation) { if (done) { done(); } return; }
+	var finish = function (fields) {
+		var data = { conversation: conversation, host: host || 'local' };
+		if (fields) {
+			$.each(['model', 'thinking', 'thinking_level', 'folder', 'access', 'auto_approve'], function (i, key) {
+				if (fields[key] !== undefined && fields[key] !== null) { data[key] = fields[key]; }
+			});
+		}
+		$.ajax({
+			url: '/manager/coding/config',
+			type: 'POST',
+			dataType: 'json',
+			data: data,
+			complete: function () { if (done) { done(); } },
+			error: function () {}
+		});
+	};
+	var source = ideClaimSourceConversation();
+	if (!source) { finish(null); return; }
+	var stored = ideAgentStored();
+	var srcHost = (stored && stored.name === source && stored.host) ? stored.host : 'local';
+	$.ajax({
+		url: '/manager/agents/thread',
+		type: 'GET',
+		dataType: 'json',
+		data: { kind: 'coding', name: source, host: srcHost },
+		success: function (r) { finish((r && r.config) ? r.config : null); },
+		error: function () { finish(null); }
+	});
+}
+
+function ideClaimPromptToAgentStage(id, prompt, win, done) {
+	id = String(id || '');
+	if (!id) { if (done) { done(); } return; }
+	var host = $('#ide .ide_agent_host_pick').val() || 'local';
+	var name = 'ide_agent_' + Date.now();
+	ideClaimConfigCopy(name, host, function () {
+		ideAgentPendingDraftPut(name, host, prompt || '');
+		ideAgentRegister(name, host);
+		ideAgentRemember({ name: name, host: host });
+		// Already in Agent mode (a changed mode switch or a future caller made
+		// from the Agent pane): open the fresh thread directly; select applies
+		// the draft.
+		if (typeof ideAgentMode === 'function' && ideAgentMode() === 'agent' && ideAgentPanel().length) {
+			ideAgentSelect(name, host, ideAgentT('New conversation'));
+		}
+		else if (typeof ideAgentModeSet === 'function') {
+			ideAgentModeSet('agent', win || undefined);
+		}
+		else { location.reload(); }
+		if (done) { done(); }
+	});
+}
+
+function ideClaimPromptToAgent(id, win, prompt) {
+	id = String(id || '');
+	if (!id) { return; }
+	var key = 'prompt:' + id;
+	if (ide_claim_agent_busy[key]) { return; }
+	ide_claim_agent_busy[key] = 1;
+	var go = function (text, error) {
+		if (error) { delete ide_claim_agent_busy[key]; ideClaimAgentNote(error); return; }
+		ideClaimPromptToAgentStage(id, text, win, function () { delete ide_claim_agent_busy[key]; });
+	};
+	if (typeof prompt === 'string') { go(prompt); return; }
+	ideClaimPromptFetch(id, go);
+}
+
+function ideClaimMenuClose() {
+	if (ide_claim_menu) { ide_claim_menu.remove(); ide_claim_menu = null; }
+}
+
+function ideClaimMenuButton(label, hint, handler) {
+	return $('<button type="button" role="menuitem"></button>')
+		.text(ideAgentT(label))
+		.attr('hint', ideAgentT(hint))
+		.on('click', function (e) {
+			e.preventDefault();
+			e.stopPropagation();
+			ideClaimMenuClose();
+			handler();
+		});
+}
+
+function ideClaimMenuShow(x, y, id) {
+	id = String(id || '');
+	if (!id) { return; }
+	ideClaimMenuClose();
+	var menu = $('<div class="ide_claim_menu" role="menu"></div>');
+	menu.append(ideClaimMenuButton('Send to Agent', 'Start a coding thread for this slice now', function () { ideClaimSendToAgent(id); }));
+	menu.append(ideClaimMenuButton('Prompt to Agent', 'Fill a new agent conversation with this slice prompt', function () { ideClaimPromptToAgent(id); }));
+	$('body').append(menu);
+	var w = menu.outerWidth() || 170;
+	var h = menu.outerHeight() || 80;
+	var left = Math.max(6, Math.min(x || 0, (window.innerWidth || 0) - w - 6));
+	var top = Math.max(6, Math.min(y || 0, (window.innerHeight || 0) - h - 6));
+	menu.css({ left: left + 'px', top: top + 'px' });
+	ide_claim_menu = menu;
+}
+
+if (typeof jawnosContextMenuOn === 'function') { jawnosContextMenuOn(ide_claim_menu_sel); }
+
 function ideClaimReadyOpen(id, win) {
 	id = String(id || '');
 	if (!id) { return; }
@@ -2630,6 +2862,25 @@ $(document).on('click', '.claim_job_thread_open', function (e) {
 	e.preventDefault();
 	e.stopPropagation();
 	ideClaimThreadOpen($(this).attr('data-conversation'), $(this).attr('data-host'));
+});
+$(document).on('click', '.claim_job_send_agent', function (e) {
+	e.preventDefault();
+	e.stopPropagation();
+	var box = $(this).closest('.wind').find('#ide_claim_detail');
+	var panel = box.find('.claim_job_thread_panel');
+	var prompt = '';
+	if (panel.length && !panel.prop('hidden')) { prompt = panel.find('.claim_job_thread_text').val() || ''; }
+	ideClaimSendToAgent($(this).attr('data-job-id') || ideClaimDetailId, $(this).closest('.wind'), prompt);
+});
+$(document).on('click', '.claim_job_prompt_agent', function (e) {
+	e.preventDefault();
+	e.stopPropagation();
+	var box = $(this).closest('.wind').find('#ide_claim_detail');
+	var panel = box.find('.claim_job_thread_panel');
+	var prompt = '';
+	if (panel.length && !panel.prop('hidden')) { prompt = panel.find('.claim_job_thread_text').val() || ''; }
+	if (prompt.trim().length) { ideClaimPromptToAgent($(this).attr('data-job-id') || ideClaimDetailId, $(this).closest('.wind'), prompt); }
+	else { ideClaimPromptToAgent($(this).attr('data-job-id') || ideClaimDetailId, $(this).closest('.wind')); }
 });
 $(document).on('click', '.claim_job_ready_open', function (e) {
 	e.preventDefault();
@@ -2932,8 +3183,19 @@ $(document).on('keydown', function (e) {
 });
 $(window).on('resize', function () {
 	if (ide_agent_menu) { ideAgentMenuClose(); }
+	if (ide_claim_menu) { ideClaimMenuClose(); }
 	ideAgentDefaultsClose();
 	if (typeof ideClaimsGraphEdges === 'function') { ideClaimsGraphEdges(); }
+});
+
+$(document).on('click', function (e) {
+	if (ide_claim_menu && !$(e.target).closest('.ide_claim_menu').length) { ideClaimMenuClose(); }
+});
+$(document).on('contextmenu', function (e) {
+	if (ide_claim_menu && !$(e.target).closest(ide_claim_menu_sel).length && !$(e.target).closest('.ide_claim_menu').length) { ideClaimMenuClose(); }
+});
+$(document).on('keydown', function (e) {
+	if (e.key === 'Escape' && ide_claim_menu) { ideClaimMenuClose(); }
 });
 
 $(document).on('click', '.ide_mode_button', function (e) {

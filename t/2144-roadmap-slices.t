@@ -454,6 +454,9 @@ like($pt, qr/Work in a worktree on a branch from origin\/working/, 'the prompt c
 like($pt, qr/perl scripts\/land_enqueue\.pl --trunk working --wait/, 'the prompt carries the landing rule');
 like($pt, qr/take with id 00000123/, 'the prompt names taking the job');
 like($pt, qr/complete with id 00000123/, 'the prompt names completing the job');
+my $built_again = &subs::intelligence_claim_prompt('00000123', detail => $prompt_detail);
+is($built_again->{prompt}, $pt, 'the slice prompt is byte-identical on a second build for prompt caching');
+unlike($pt, qr/Right now it is/, 'the slice prompt carries no changing clock line');
 is(&subs::intelligence_claim_prompt('', detail => $prompt_detail)->{ok}, 0, 'the prompt builder refuses a missing id');
 
 # ---- starting a coding thread (local, existing, errors, remote) -----------

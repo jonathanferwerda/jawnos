@@ -304,6 +304,45 @@ like($js, qr/\.claim_ready_start/, 'the Start selected threads button is bound')
 like($js, qr/\.claim_ready_cancel/, 'the ready cancel button is bound');
 like($js, qr/\.claim_ready_check:checked/, 'only ticked ready slices are started');
 like($js, qr/\.claim_ready_prompt/, 'the reviewed prompt is read per slice');
+
+# --- Send to Agent and Prompt to Agent from the Claims pane ------------------
+# Both entry points keep the cacheable coding run: Send posts the existing slice
+# thread route, Prompt stages the deterministic prompt (no model call) and
+# Enter sends it through the normal coding chat path.
+my $claim_job_tpl_agent = source('templates/apps/intelligence/claim_job.html.ep');
+like($claim_job_tpl_agent, qr/claim_job_send_agent/, 'the drawer offers Send to Agent');
+like($claim_job_tpl_agent, qr/claim_job_prompt_agent/, 'the drawer offers Prompt to Agent');
+like($claim_job_tpl_agent, qr/Send to Agent/, 'the drawer Send to Agent button is named');
+like($claim_job_tpl_agent, qr/Prompt to Agent/, 'the drawer Prompt to Agent button is named');
+like($js, qr/function ideClaimSendToAgent\b/, 'Send to Agent has one start function');
+like($js, qr/function ideClaimPromptToAgent\b/, 'Prompt to Agent has one stage function');
+like($js, qr/function ideClaimMenuShow\b/, 'the Claims context menu has one show function');
+like($js, qr/function ideClaimMenuClose\b/, 'and one close function');
+like($js, qr/ide_claim_menu_sel = '\.wb_card\[data-job-id\], \.claim_graph_node\[data-job-id\], \.claim_slice\[data-job-id\]/,
+	'the context menu covers Roadmap cards, Graph nodes/slices and drawer slices');
+like($js, qr/\$\(document\)\.on\('contextmenu', ide_claim_menu_sel/, 'the context menu is delegated so the board poll cannot drop it');
+like($js, qr/nearest = \$\(e\.target\)\.closest\(ide_claim_menu_sel\)/, 'a nested graph slice answers for itself, not its parent');
+like($js, qr/jawnosContextMenuOn\(ide_claim_menu_sel\)/, 'a touch long press opens the same menu');
+like($js, qr/\$\(document\)\.on\('click', '\.claim_job_send_agent'/, 'the drawer Send to Agent button is bound');
+like($js, qr/\$\(document\)\.on\('click', '\.claim_job_prompt_agent'/, 'the drawer Prompt to Agent button is bound');
+like($js, qr/data\.prompt = prompt/, 'Send uses the edited prompt when Make prompt is open');
+like($js, qr{/manager/intelligence/claims/thread}, 'Send to Agent reuses the slice thread route and its cacheable run');
+like($js, qr{/manager/intelligence/claims/prompt}, 'Prompt to Agent reuses the prompt builder route');
+like($js, qr/function ideClaimPromptFetch\b/, 'the claim menu shares one prompt fetch');
+like($js, qr/data: \{ id: id \},\s*\n\s*success: function \(r\) \{\s*\n\s*if \(r && r\.ok\) \{ done\(String\(r\.prompt/, 'the prompt fetch calls no model');
+like($js, qr/function ideAgentPendingDraftPut\b/, 'a staged prompt rides sessionStorage across the mode switch');
+like($js, qr/function ideAgentPendingDraftApply\b/, 'and the Agent pane applies it to the matching conversation');
+like($js, qr/codingChatDraftRestore\(panel\); \}\s*\n\s*ideAgentPendingDraftApply\(panel\);/, 'the staged prompt lands after the normal draft restore');
+like($js, qr/jawnosDraftPut\(key, prompt\)/, 'the staged draft is saved in the normal draft store');
+like($js, qr/function ideClaimConfigCopy\b/, 'the new conversation settings can be saved before its pane exists');
+like($js, qr/ideClaimConfigCopy\(name, host, function/, 'Prompt to Agent copies the conversation settings before switching');
+like($js, qr/'model', 'thinking', 'thinking_level', 'folder', 'access', 'auto_approve'/, 'it copies the same settings Start thread copies');
+like($js, qr{/manager/agents/thread.*?/manager/coding/config}s, 'it reads the source config and posts it to the new conversation');
+like($js, qr/ideAgentModeSet\('agent', win \|\| undefined\)/, 'Prompt to Agent switches the IDE to Agent mode');
+like($js, qr/\$\(document\)\.on\('keydown', function \(e\) \{/, 'the claim menu shares the document key handler');
+like($ide, qr/\.ide_claim_menu\b/, 'the Claims mode styles the context menu on body');
+like($js, qr/ideClaimThreadOpen\(r\.conversation, r\.host \|\| 'local'\)/, 'Send to Agent opens the started slice thread in Agent mode');
+unlike($js, qr/function ideClaimPromptToAgent[\s\S]{0,1800}ai_chat_raw/, 'Prompt to Agent makes no model call');
 like($js, qr/host: host/, 'send carries the host');
 like($js, qr/ideAgentHostsShow/, 'the rail fills the machine picker from the roster');
 like($js, qr/change\.ide_agent.*ide_agent_host_pick/, 'changing the picker keeps the chosen host');

@@ -261,6 +261,11 @@ is(subs::ai_custom_endpoint_url('https://api.example.com/v1', 'audio/transcripti
 		is($err3, undef, 'the no-max_tokens model answered');
 		ok(!exists $ua->{'payloads'}[1]{'payload'}{'max_tokens'},
 			'max_tokens is omitted when max_tokens_parameter is false');
+		my ($body4, $err4) = subs::ai_chat_raw('custom_my_endpoint:deepseek-v4.1-flash-1214',
+			[ { role => 'system', content => 'Rules' }, { role => 'user', content => 'Slice' } ], '', 'coding_assistant', {});
+		is($err4, undef, 'the coding role calls the custom endpoint');
+		is($ua->{'payloads'}[-1]{'payload'}{'prompt_cache_key'}, 'jawnos:coding_assistant:deepseek-v4.1-flash-1214',
+			'the coding thread shares the same prompt_cache_key slot');
 	}
 
 	# Transcription: a custom endpoint posts to /audio/transcriptions.

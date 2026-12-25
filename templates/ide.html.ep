@@ -385,9 +385,9 @@
 	#ide_claim_detail .claim_job_status { font-size:11px; padding:1px 7px; border-radius:999px; border:1px solid var(--line); background:var(--panel); white-space:nowrap; }
 	#ide_claim_detail .claim_job_status_claimed, #ide_claim_detail .claim_job_status_planning, #ide_claim_detail .claim_job_status_building, #ide_claim_detail .claim_job_status_testing { border-color:var(--ide-accent); }
 	#ide_claim_detail .claim_job_status_done { opacity:.7; }
-	#ide_claim_detail .claim_job_actions { display:flex; gap:6px; }
-	#ide_claim_detail .claim_job_decompose, #ide_claim_detail .claim_job_prompt_open, #ide_claim_detail .claim_job_thread_open, #ide_claim_detail .claim_job_thread_start, #ide_claim_detail .claim_job_ready_open, #ide_claim_detail .claim_ready_start, #ide_claim_detail .claim_ready_cancel, #ide_claim_detail .claim_proposal_accept, #ide_claim_detail .claim_proposal_cancel { font:inherit; font-size:12.5px; padding:4px 10px; border:1px solid var(--line); border-radius:8px; background:var(--panel-2, var(--panel)); color:inherit; cursor:var(--jawnos-cursor-pointer, pointer); }
-	#ide_claim_detail .claim_job_decompose:hover, #ide_claim_detail .claim_job_prompt_open:hover, #ide_claim_detail .claim_job_thread_open:hover, #ide_claim_detail .claim_job_thread_start:hover, #ide_claim_detail .claim_job_ready_open:hover, #ide_claim_detail .claim_ready_start:hover, #ide_claim_detail .claim_ready_cancel:hover, #ide_claim_detail .claim_proposal_accept:hover, #ide_claim_detail .claim_proposal_cancel:hover { border-color:var(--ide-accent); }
+	#ide_claim_detail .claim_job_actions { display:flex; flex-wrap:wrap; gap:6px; }
+	#ide_claim_detail .claim_job_decompose, #ide_claim_detail .claim_job_prompt_open, #ide_claim_detail .claim_job_prompt_agent, #ide_claim_detail .claim_job_send_agent, #ide_claim_detail .claim_job_thread_open, #ide_claim_detail .claim_job_thread_start, #ide_claim_detail .claim_job_ready_open, #ide_claim_detail .claim_ready_start, #ide_claim_detail .claim_ready_cancel, #ide_claim_detail .claim_proposal_accept, #ide_claim_detail .claim_proposal_cancel { font:inherit; font-size:12.5px; padding:4px 10px; border:1px solid var(--line); border-radius:8px; background:var(--panel-2, var(--panel)); color:inherit; cursor:var(--jawnos-cursor-pointer, pointer); }
+	#ide_claim_detail .claim_job_decompose:hover, #ide_claim_detail .claim_job_prompt_open:hover, #ide_claim_detail .claim_job_prompt_agent:hover, #ide_claim_detail .claim_job_send_agent:hover, #ide_claim_detail .claim_job_thread_open:hover, #ide_claim_detail .claim_job_thread_start:hover, #ide_claim_detail .claim_job_ready_open:hover, #ide_claim_detail .claim_ready_start:hover, #ide_claim_detail .claim_ready_cancel:hover, #ide_claim_detail .claim_proposal_accept:hover, #ide_claim_detail .claim_proposal_cancel:hover { border-color:var(--ide-accent); }
 	#ide_claim_detail .claim_job_decompose:disabled, #ide_claim_detail .claim_job_thread_start:disabled, #ide_claim_detail .claim_job_ready_open:disabled, #ide_claim_detail .claim_ready_start:disabled, #ide_claim_detail .claim_proposal_accept:disabled { opacity:.5; cursor:var(--jawnos-cursor-default, default); }
 	#ide_claim_detail .claim_job_thread_panel { display:flex; flex-direction:column; gap:6px; border:1px dashed var(--line); border-radius:8px; padding:8px 10px; }
 	#ide_claim_detail .claim_job_thread_panel[hidden] { display:none; }
@@ -414,6 +414,11 @@
 	#ide_claim_detail .claim_proposal_actions { display:flex; flex-wrap:wrap; gap:6px; }
 	#ide_claim_detail .claim_proposal_accept { border-color:var(--ide-accent); }
 	#ide_claim_detail .claim_proposal_status { min-height:1em; }
+	/* The Claims context menu sits on body so the three-second board swap never
+	   replaces it; it matches the Agent rail's own menu. */
+	.ide_claim_menu { position: fixed; z-index: 4000; min-width: 170px; padding: 4px; background: var(--panel); border: 1px solid var(--line); border-radius: 9px; box-shadow: 0 8px 26px rgba(0,0,0,.28); }
+	.ide_claim_menu button { display: block; width: 100%; box-sizing: border-box; text-align: left; border: 0; background: transparent; color: var(--ink); font: inherit; font-size: 13px; padding: 7px 9px; border-radius: 6px; cursor: var(--jawnos-cursor-pointer, pointer); }
+	.ide_claim_menu button:hover { background: var(--panel-2); }
 	/* Land mode: the developer landing queue fills the pane. The card styles live
 	   here because the Configure card styles it used to borrow exist only while
 	   that window is open. */

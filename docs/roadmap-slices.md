@@ -241,6 +241,18 @@ executed. "Break further" is the same button on any child node.
   Agent mode on that conversation. One live thread per slice: an existing job
   thread returns without queueing another run, and **Open thread** jumps to it.
   The Coding agent takes and completes the job with its own `job` tool.
+- The Roadmap card, Graph card/slice, Audit row and drawer slice also carry a
+  right-click (and long-press) menu with **Send to Agent** and **Prompt to
+  Agent**; the same two buttons sit in the drawer action row. **Send to Agent**
+  starts the slice thread immediately through `POST
+  /manager/intelligence/claims/thread` (same gate, link and heal path as **Start
+  thread**). **Prompt to Agent** builds the prompt with no model call, opens a
+  fresh `ide_agent_<ms>` conversation in Agent mode and stages the text in its
+  input as a draft, so pressing Enter sends it through the normal coding chat
+  path (`POST /manager/coding/heal`). When **Make prompt** is open, both use the
+  edited textarea. Both entry points reuse the cacheable coding run (stable
+  system prompt, carried window, provider `prompt_cache_key`), and the slice
+  prompt stays deterministic for prompt caching (`t/2144`).
 
 ### Phase 6 — Scheduling (landed)
 

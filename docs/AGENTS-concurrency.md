@@ -236,7 +236,11 @@ are the shared playbook for what agents should build, fix, verify or watch for.
   **Start thread** calls `POST /manager/intelligence/claims/thread` (action `92019`): the domain
   reuses the healing host/enqueue rail under `slice-<jobid>`, links the job (`thread`, `host`),
   stores the prompt and moves it to `planning`; the IDE opens Agent mode on it. One live thread
-  per slice; an existing thread is opened instead of queueing another run. Starting is gated:
+  per slice; an existing thread is opened instead of queueing another run. Right-clicking (or
+  long-pressing) a Roadmap card, Graph slice or drawer slice offers the same **Send to Agent**,
+  and **Prompt to Agent** builds the prompt without a model call and stages it in a fresh Agent
+  conversation for Enter to send through the normal cacheable coding chat path; both also sit in
+  the drawer action row. Starting is gated:
   `agent_jobs.pl gate --id N` checks `depends_on` are done and no active job shares a path, and
   `intelligence_claim_thread_start` refuses a blocked slice. `POST /manager/intelligence/claims/ready`
   (action `92020`) lists ready child slices with editable prompts and blocked reasons;
