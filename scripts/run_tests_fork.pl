@@ -410,6 +410,21 @@ sub is_exclusive {
 	return 0;
 }
 
+# A test declares it must run in a clean perl interpreter (not the COW
+# app-preloaded fork child) with `# suite: fresh-perl` in its first 40 lines.
+# start_test execs a fresh $^X for it; timeout, slots, pgrp and TAP capture
+# stay with the fork supervisor.
+sub is_fresh_perl {
+	my ($file) = @_;
+	open(my $fh, '<', $file) or return 0;
+	my $line_no = 0;
+	while (defined(my $line = <$fh>)) {
+		return 1 if $line =~ /^\s*#\s*suite:\s*fresh-perl\b/;
+		last if ++$line_no >= 40;
+	}
+	return 0;
+}
+
 # A test may ask for several slots with `# suite: slots N` in its first 40
 # lines. N is clamped to the pool capacity; it is the number of distinct slot
 # files the child holds for its whole life.
@@ -571,6 +586,14 @@ sub start_test {
 		# assertion to read (that is how t/75 once failed with no 'not ok').
 		select(STDERR); $| = 1; select(STDOUT); $| = 1;
 		chdir $root or POSIX::_exit(127);
+
+		# A test marked `# suite: fresh-perl` cannot run in this COW app-loaded
+		# child (inherited Loader/AUTOLOAD + flock/app state); exec a clean perl
+		# with the same captured fds, pgrp, timeout and slot accounting.
+		if (is_fresh_perl($test)) {
+			exec($^X, '-Ilib', $test)
+				or do { warn "run_tests_fork: fresh-perl exec failed for $test: $!"; POSIX::_exit(127); };
+		}
 
 		# Each test gets its own copy of the house database; see JawnOSTest.
 		if (!eval { JawnOSTest::isolate(); 1 }) {

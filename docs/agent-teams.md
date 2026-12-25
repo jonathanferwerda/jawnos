@@ -1,6 +1,6 @@
 # Agent teams — dynamic leader/worker coordination
 
-**Status:** Slice 1 implemented on `agent/agent-teams-s1` (job `00000032`, landing 2026-12-24); Slices 2–4 proposed. Design seed 2026-12-24 · **Board job:** `00000031` (`agent-teams`)
+**Status:** Slices 1–2 implemented (jobs `00000032`, `00000033`; Slice 1 landed 2026-12-24, Slice 2 landing with this change); Slices 3–4 proposed. Design seed 2026-12-24 · **Board job:** `00000031` (`agent-teams`)
 
 **Single home:** this doc owns the agent-team model, live agent messaging and worker lifecycle. `docs/AGENTS-concurrency.md` owns claims, one-way messages, the job board and landing; `docs/roadmap-slices.md` owns turning a roadmap item into slices and starting a coding thread. This doc extends those systems; it does not replace them.
 
@@ -13,6 +13,13 @@
 - `lib/JawnOS/Domain/Loader.pm`: `agent_team_*` mapped to `JawnOS::Domain::AgentTeams` for lazy domain load and the `t/91` pin.
 - `t/2123-agent-teams.t`: 57 assertions — roster, team/member/leader addressing, correlated assign/ack/result, leader-removal transfer, persistence, and compatibility with `ClaimMessages` matching/piggyback.
 - Deferred: the Zed MCP team-tool wrapper and the Coding-agent `team` verb / jawncode capability are Slice 3 (runtime/thread integration); websocket idle wake, long-poll receive and worker lifecycle/requeue are Slice 2. Slice 1 ships the board CLI, domain store and tests only, so `docs/AGENTS-concurrency.md` message behavior is unchanged until Slices 2–3 wire delivery.
+
+**Slice 2 (wake, blocking receive, worker lifecycle) — implemented 2026-12-24, board job `00000033`.**
+
+- `AgentTeams.pm`: `agent_team_wait_mail` / `agent_team_scan_mail` lock-free bounded long-poll (sleeps between dir scans, holds no board flock while blocked; returns as soon as mail matches or the timeout elapses); `agent_team_heartbeat` (member last-seen/status + active-assignment lease extension); `agent_team_reap_expired` lost-worker recovery — an expired lease with no heartbeat marks the worker `lost`, requeues the slice (`attempts+1`, `last_worker`, cleared active lease) and posts one high/piggyback leader note; idempotent via the cleared lease and the terminal `replied`/`error` states. Assigns carry `lease_until` / `lease_ttl` (300 s).
+- `t/2124-agent-teams-wake.t`: 38 assertions — long-poll pending/timeout, heartbeat lease, idempotent reap/requeue/leader notify. Marked `# suite: fresh-perl`: the lease/flock lifecycle does not run correctly in `run_tests_fork.pl`'s copy-on-write app-preloaded child (the supervised child returned no reaped assignments while a clean interpreter is green), so the runner execs a fresh `$^X` for it.
+- `scripts/run_tests_fork.pl`: `is_fresh_perl` marker parser (`# suite: fresh-perl` in the first 40 lines) and a fresh-interpreter `exec` branch in `start_test`, reusing the existing process group, timeout, slot and TAP-capture supervision; runner tests `t/43-test-runner.t`, `t/242-test-scratch-cleanup.t`, `t/2029-guide-gate-preflight.t` green.
+- Deferred: operator CLI wrappers for `receive --wait` / `heartbeat` / `reap` on `scripts/agent_teams.pl` (the domain API is ready; the Slice 1 CLI is unchanged), and the websocket/thread-run idle push plus the MCP tee/fork mid-call fold — Slice 3 runtime integration (board note `00000081`).
 
 ## Why
 

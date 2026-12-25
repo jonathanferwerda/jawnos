@@ -11,6 +11,13 @@
 # wake primitive is the lock-free dir scan + sleep loop exercised here. The
 # websocket/thread-run idle wake and the MCP tee/fork mid-call fold are Slice 3
 # runtime integration (board message 00000081).
+#
+# suite: fresh-perl
+# This wait/lease/reap lifecycle test must run in a clean perl interpreter,
+# not run_tests_fork's copy-on-write app-preloaded child (the inherited
+# Loader/AUTOLOAD + flock state makes the supervised child skip the lease
+# recovery path; prove/fresh perl is green). The fork runner honors this
+# marker by exec'ing a fresh $^X subprocess under the same timeout/pool/capture.
 
 use strict;
 use warnings;

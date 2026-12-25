@@ -63,6 +63,8 @@ the queue. A prove switch the engine does not know (`--timer`, `--failures`, ...
 falls back to prove automatically, as does `--prove`. The runner is what
 `.githooks/pre-push` calls, with a `prove -l t` fallback when it is absent.
 
+A test whose first 40 lines carry `# suite: fresh-perl` cannot run in the fork engine's copy-on-write, app-preloaded child (inherited Loader/AUTOLOAD and flock/app state); `is_fresh_perl` in `scripts/run_tests_fork.pl` detects the marker and `start_test` execs a clean `$^X -Ilib` interpreter for that file, reusing the same process group, timeout, slot accounting and TAP capture. Prefer making a test fork-safe; `fresh-perl` is the supported escape hatch for a lease/flock lifecycle test that is correct under prove/perl but not in the inherited child (`t/2124-agent-teams-wake.t` is the first user).
+
 Concurrent files are safe because every one of them gets a private temp
 sandbox (below) and the socket tests bind ephemeral ports. Nothing in `t/`
 writes to the live database, the repo, or a fixed port; a test that needs a git
