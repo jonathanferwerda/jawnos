@@ -129,8 +129,8 @@ fn stmt_has_suspend(stmt: &Stmt) -> bool {
                         || case.body.iter().any(stmt_has_suspend)
                 })
         }
-        Stmt::ForEach { iterable, body, .. } => {
-            expr_has_suspend(iterable) || stmt_has_suspend(body)
+        Stmt::ForEach { kind, iterable, body, .. } => {
+            *kind == ForEachKind::OfAwait || expr_has_suspend(iterable) || stmt_has_suspend(body)
         }
         Stmt::Destructure { init, .. } => expr_has_suspend(init),
         Stmt::Throw(expr) => expr_has_suspend(expr),
@@ -1656,6 +1656,8 @@ fn exec_stmt_cps(
         Stmt::ForEach { kind, target, iterable, body, .. } => {
             let cont2 = cont.clone();
             let env2 = env.clone();
+            let target2 = Arc::new(target);
+            let body2 = Arc::new(*body);
             eval_expr_cps(
                 rt,
                 &iterable,
@@ -1663,6 +1665,16 @@ fn exec_stmt_cps(
                 sc(move |rt, ires| match ires {
                     Err(sig) => call(&cont2, rt, Err(sig)),
                     Ok(value) => {
+                        if kind == ForEachKind::OfAwait {
+                            return start_for_await(
+                                rt,
+                                value,
+                                target2.clone(),
+                                body2.clone(),
+                                env2.clone(),
+                                cont2.clone(),
+                            );
+                        }
                         let items: Result<Vec<Value>, Signal> = match kind {
                             ForEachKind::In => Ok(rt
                                 .for_each_keys(&value)
@@ -1670,13 +1682,14 @@ fn exec_stmt_cps(
                                 .map(Value::Str)
                                 .collect()),
                             ForEachKind::Of => rt.for_each_values(&value),
+                            ForEachKind::OfAwait => unreachable!(),
                         };
                         match items {
                             Err(sig) => call(&cont2, rt, Err(sig)),
                             Ok(items) => foreach_cps(
                                 rt,
-                                Arc::new(target.clone()),
-                                Arc::new((*body).clone()),
+                                target2.clone(),
+                                body2.clone(),
                                 Arc::new(items),
                                 0,
                                 env2.clone(),
@@ -2030,6 +2043,287 @@ fn foreach_cps(
     exec_stmt_cps(rt, &body, env, after)
 }
 
+fn start_for_await(
+    rt: &mut Runtime,
+    iterable: Value,
+    target: Arc<Pattern>,
+    body: Arc<Stmt>,
+    env: Arc<Mutex<Env>>,
+    cont: S<Value>,
+) -> SuspendFlow {
+    let mut method = match iterator_method(rt, &iterable, "Symbol(asyncIterator)") {
+        Ok(found) => found,
+        Err(sig) => return call(&cont, rt, Err(sig)),
+    };
+    if method.is_none() {
+        method = match iterator_method(rt, &iterable, "Symbol(iterator)") {
+            Ok(found) => found,
+            Err(sig) => return call(&cont, rt, Err(sig)),
+        };
+    }
+    if let Some(method) = method {
+        let iterator = match rt.call_value(method, iterable.clone(), &[], false) {
+            Ok(value) => value,
+            Err(sig) => return call(&cont, rt, Err(sig)),
+        };
+        if !matches!(iterator, Value::Obj(_)) {
+            let error = rt.error_value("TypeError", "async iterator is not an object");
+            return call(&cont, rt, Err(Signal::Throw(error)));
+        }
+        return for_await_step(rt, iterator, target, body, env, cont);
+    }
+    match rt.for_each_values(&iterable) {
+        Ok(items) => for_await_items_cps(rt, target, body, Arc::new(items), 0, env, cont),
+        Err(sig) => call(&cont, rt, Err(sig)),
+    }
+}
+
+fn for_await_step(
+    rt: &mut Runtime,
+    iterator: Value,
+    target: Arc<Pattern>,
+    body: Arc<Stmt>,
+    env: Arc<Mutex<Env>>,
+    cont: S<Value>,
+) -> SuspendFlow {
+    if let Err(sig) = rt.tick() {
+        return call(&cont, rt, Err(sig));
+    }
+    let next = match iterator_method(rt, &iterator, "next") {
+        Ok(Some(found)) => found,
+        Ok(None) => {
+            let error = rt.error_value("TypeError", "iterator has no next method");
+            return call(&cont, rt, Err(Signal::Throw(error)));
+        }
+        Err(sig) => return call(&cont, rt, Err(sig)),
+    };
+    let result = match rt.call_value(next, iterator.clone(), &[], false) {
+        Ok(value) => value,
+        Err(sig) => return call(&cont, rt, Err(sig)),
+    };
+    let iterator2 = iterator.clone();
+    let target2 = target.clone();
+    let body2 = body.clone();
+    let env2 = env.clone();
+    let cont2 = cont.clone();
+    if let Some(pid) = rt.is_promise(&result) {
+        rt.mark_handled(pid);
+        return SuspendFlow::Await(
+            pid,
+            Box::new(move |rt, settled| match settled {
+                Err(sig) => call(&cont2, rt, Err(sig)),
+                Ok(resolved) => for_await_result_cps(
+                    rt,
+                    iterator2.clone(),
+                    target2.clone(),
+                    body2.clone(),
+                    env2.clone(),
+                    cont2.clone(),
+                    resolved,
+                ),
+            }),
+        );
+    }
+    for_await_result_cps(rt, iterator, target, body, env, cont, result)
+}
+
+fn for_await_result_cps(
+    rt: &mut Runtime,
+    iterator: Value,
+    target: Arc<Pattern>,
+    body: Arc<Stmt>,
+    env: Arc<Mutex<Env>>,
+    cont: S<Value>,
+    result: Value,
+) -> SuspendFlow {
+    let (value, done) = match iterator_result(rt, result) {
+        Ok(pair) => pair,
+        Err(sig) => return call(&cont, rt, Err(sig)),
+    };
+    if done {
+        return call(&cont, rt, Ok(Value::Undefined));
+    }
+    let iterator2 = iterator.clone();
+    let target2 = target.clone();
+    let body2 = body.clone();
+    let env2 = env.clone();
+    let cont2 = cont.clone();
+    if let Some(pid) = rt.is_promise(&value) {
+        rt.mark_handled(pid);
+        return SuspendFlow::Await(
+            pid,
+            Box::new(move |rt, settled| match settled {
+                Err(sig) => call(&cont2, rt, Err(sig)),
+                Ok(resolved) => for_await_body_cps(
+                    rt,
+                    iterator2.clone(),
+                    target2.clone(),
+                    body2.clone(),
+                    env2.clone(),
+                    cont2.clone(),
+                    resolved,
+                ),
+            }),
+        );
+    }
+    for_await_body_cps(rt, iterator, target, body, env, cont, value)
+}
+
+fn for_await_body_cps(
+    rt: &mut Runtime,
+    iterator: Value,
+    target: Arc<Pattern>,
+    body: Arc<Stmt>,
+    env: Arc<Mutex<Env>>,
+    cont: S<Value>,
+    value: Value,
+) -> SuspendFlow {
+    if let Err(sig) = rt.bind_pattern(&target, value, &env) {
+        return call(&cont, rt, Err(sig));
+    }
+    let iterator2 = iterator.clone();
+    let target2 = target.clone();
+    let body2 = body.clone();
+    let env2 = env.clone();
+    let cont2 = cont.clone();
+    let after = sc(move |rt, bres| match bres {
+        Ok(_) | Err(Signal::Continue) => for_await_step(
+            rt,
+            iterator2.clone(),
+            target2.clone(),
+            body2.clone(),
+            env2.clone(),
+            cont2.clone(),
+        ),
+        Err(Signal::Break) => {
+            close_for_await(rt, iterator2.clone(), Ok(Value::Undefined), cont2.clone())
+        }
+        Err(sig @ Signal::Fatal(_)) => call(&cont2, rt, Err(sig)),
+        Err(other) => close_for_await(rt, iterator2.clone(), Err(other), cont2.clone()),
+    });
+    exec_stmt_cps(rt, &body, env, after)
+}
+
+fn for_await_items_cps(
+    rt: &mut Runtime,
+    target: Arc<Pattern>,
+    body: Arc<Stmt>,
+    items: Arc<Vec<Value>>,
+    index: usize,
+    env: Arc<Mutex<Env>>,
+    cont: S<Value>,
+) -> SuspendFlow {
+    if index >= items.len() {
+        return call(&cont, rt, Ok(Value::Undefined));
+    }
+    if let Err(sig) = rt.tick() {
+        return call(&cont, rt, Err(sig));
+    }
+    let item = items[index].clone();
+    let target2 = target.clone();
+    let body2 = body.clone();
+    let items2 = items.clone();
+    let env2 = env.clone();
+    let cont2 = cont.clone();
+    if let Some(pid) = rt.is_promise(&item) {
+        rt.mark_handled(pid);
+        return SuspendFlow::Await(
+            pid,
+            Box::new(move |rt, settled| match settled {
+                Err(sig) => call(&cont2, rt, Err(sig)),
+                Ok(resolved) => for_await_item_cps(
+                    rt,
+                    target2.clone(),
+                    body2.clone(),
+                    items2.clone(),
+                    index,
+                    env2.clone(),
+                    cont2.clone(),
+                    resolved,
+                ),
+            }),
+        );
+    }
+    for_await_item_cps(rt, target, body, items, index, env, cont, item)
+}
+
+fn for_await_item_cps(
+    rt: &mut Runtime,
+    target: Arc<Pattern>,
+    body: Arc<Stmt>,
+    items: Arc<Vec<Value>>,
+    index: usize,
+    env: Arc<Mutex<Env>>,
+    cont: S<Value>,
+    value: Value,
+) -> SuspendFlow {
+    if let Err(sig) = rt.bind_pattern(&target, value, &env) {
+        return call(&cont, rt, Err(sig));
+    }
+    let target2 = target.clone();
+    let body2 = body.clone();
+    let items2 = items.clone();
+    let env2 = env.clone();
+    let cont2 = cont.clone();
+    let after = sc(move |rt, bres| match bres {
+        Ok(_) | Err(Signal::Continue) => for_await_items_cps(
+            rt,
+            target2.clone(),
+            body2.clone(),
+            items2.clone(),
+            index + 1,
+            env2.clone(),
+            cont2.clone(),
+        ),
+        Err(Signal::Break) => call(&cont2, rt, Ok(Value::Undefined)),
+        Err(other) => call(&cont2, rt, Err(other)),
+    });
+    exec_stmt_cps(rt, &body, env, after)
+}
+
+fn close_for_await(
+    rt: &mut Runtime,
+    iterator: Value,
+    completion: Result<Value, Signal>,
+    cont: S<Value>,
+) -> SuspendFlow {
+    let method = match iterator_method(rt, &iterator, "return") {
+        Ok(Some(found)) => found,
+        Ok(None) => {
+            return match completion {
+                Ok(value) => call(&cont, rt, Ok(value)),
+                Err(sig) => call(&cont, rt, Err(sig)),
+            };
+        }
+        Err(sig) => return call(&cont, rt, Err(sig)),
+    };
+    let ret = match rt.call_value(method, iterator.clone(), &[], false) {
+        Ok(value) => value,
+        Err(sig) => {
+            return match completion {
+                Ok(_) => call(&cont, rt, Err(sig)),
+                Err(original) => call(&cont, rt, Err(original)),
+            };
+        }
+    };
+    let cont2 = cont.clone();
+    if let Some(pid) = rt.is_promise(&ret) {
+        rt.mark_handled(pid);
+        return SuspendFlow::Await(
+            pid,
+            Box::new(move |rt, settled| match (completion, settled) {
+                (Err(original), _) => call(&cont2, rt, Err(original)),
+                (Ok(_), Err(Signal::Throw(reason))) => call(&cont2, rt, Err(Signal::Throw(reason))),
+                (Ok(value), _) => call(&cont2, rt, Ok(value)),
+            }),
+        );
+    }
+    match completion {
+        Ok(value) => call(&cont, rt, Ok(value)),
+        Err(sig) => call(&cont, rt, Err(sig)),
+    }
+}
+
 fn try_cps(
     rt: &mut Runtime,
     body: Arc<Vec<Stmt>>,
@@ -2231,6 +2525,18 @@ pub(super) fn make_generator_object(
     rt.set_prop(id, "next", next_fn);
     rt.set_prop(id, "return", return_fn);
     rt.set_prop(id, "throw", throw_fn);
+    let self_ref = id;
+    if user.is_async {
+        let hook = rt.native_closure("asyncIterator", move |_rt, _args, _this, _new| {
+            Ok(Value::Obj(self_ref))
+        });
+        rt.set_prop(id, "Symbol(asyncIterator)", hook);
+    } else {
+        let hook = rt.native_closure("iterator", move |_rt, _args, _this, _new| {
+            Ok(Value::Obj(self_ref))
+        });
+        rt.set_prop(id, "Symbol(iterator)", hook);
+    }
     id
 }
 

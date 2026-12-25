@@ -59,7 +59,7 @@ for my $needle (qw/console_method_breadth inspect_object inspect_cycle console_l
 
 like($design, qr/A4\.10\.0 jawnjs REPL support landed 2026-12-25/, 'design doc records A4.10.0');
 like($acceptance, qr/A4\.10\.0 jawnjs REPL support landed 2026-12-25/, 'compatibility doc records A4.10.0');
-like($acceptance, qr/100 of 100 pass/, 'the report pins 100/100 runtime probes');
+like($acceptance, qr/102 of 102 pass/, 'the report pins 102/102 runtime probes');
 
 my $cargo = $ENV{CARGO} || '';
 if (!length $cargo) {

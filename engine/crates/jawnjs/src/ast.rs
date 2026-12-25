@@ -268,6 +268,8 @@ pub enum ForInit {
 pub enum ForEachKind {
     In,
     Of,
+    /// `for await...of`: awaits each async iterator step (job 00000263).
+    OfAwait,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

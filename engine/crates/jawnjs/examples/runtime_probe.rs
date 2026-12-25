@@ -125,6 +125,8 @@ fn probes() -> Vec<(&'static str, &'static str, Option<&'static str>)> {
         ("yield_star_array", "function* a() { yield* [3, 4]; return 5; } var it = a(); var out = []; var r; while (!(r = it.next()).done) out.push(r.value); out.push(r.value); out.join(',')", Some("3,4,5")),
         ("async_generator_method", "async function* ag() { yield 1; } var it = ag(); typeof it.next + ':' + typeof it.next()", Some("function:object")),
         ("async_generator_start_sync", "var out = ''; async function* ag() { out += 'a'; yield await Promise.resolve(1); out += 'b'; } var it = ag(); it.next(); out", Some("a")),
+        ("for_await_syntax", "typeof (async function () { for await (const v of []) { } })", Some("function")),
+        ("async_iterator_hooks", "var ag = (async function* () {})(); var g = (function* () {})(); (ag[Symbol.asyncIterator]() === ag) + ':' + (g[Symbol.iterator]() === g) + ':' + typeof Symbol.asyncIterator", Some("true:true:symbol")),
         ("generator_next", "function* g() { yield 1; yield 2; } var it = g(); var a = it.next(); var b = it.next(); a.value + ':' + a.done + ':' + b.value + ':' + b.done", Some("1:false:2:false")),
         ("generator_resume_value", "function* g() { var x = yield 1; return x + 1; } var it = g(); it.next(); var r = it.next(4); r.value + ':' + r.done", Some("5:true")),
         ("generator_throw_caught", "function* g() { try { yield 1; } catch (e) { yield 'caught:' + e; } } var it = g(); it.next(); var r = it.throw('x'); r.value + ':' + r.done", Some("caught:x:false")),

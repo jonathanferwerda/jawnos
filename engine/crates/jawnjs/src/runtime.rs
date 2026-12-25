@@ -2904,6 +2904,67 @@ impl Runtime {
         }
     }
 
+    /// `for await...of` in the non-CPS interpreter path (the async function
+    /// driver normally runs the CPS loop): prefer `Symbol.asyncIterator`, then
+    /// `Symbol.iterator` (awaiting promise values), then native collections,
+    /// and await each value.
+    fn for_await_values(&mut self, value: &Value) -> Result<Vec<Value>, Signal> {
+        let async_method = self.read_member(value.clone(), "Symbol(asyncIterator)")?;
+        let method = if self.is_function(&async_method) {
+            Some(async_method)
+        } else {
+            let sync_method = self.read_member(value.clone(), "Symbol(iterator)")?;
+            if self.is_function(&sync_method) {
+                Some(sync_method)
+            } else {
+                None
+            }
+        };
+        let mut out = Vec::new();
+        if let Some(method) = method {
+            let iterator = self.call_value(method, value.clone(), &[], false)?;
+            if !matches!(iterator, Value::Obj(_)) {
+                return Err(Signal::Throw(
+                    self.error_value("TypeError", "async iterator is not an object"),
+                ));
+            }
+            let mut guard = 0usize;
+            loop {
+                self.tick()?;
+                guard += 1;
+                if guard > 1_000_000 {
+                    return Err(Signal::fatal("for await iteration budget exceeded"));
+                }
+                let next = self.read_member(iterator.clone(), "next")?;
+                if !self.is_function(&next) {
+                    return Err(Signal::Throw(
+                        self.error_value("TypeError", "iterator has no next method"),
+                    ));
+                }
+                let result = self.call_value(next, iterator.clone(), &[], false)?;
+                let result = self.await_value(result)?;
+                if !matches!(result, Value::Obj(_)) {
+                    return Err(Signal::Throw(
+                        self.error_value("TypeError", "iterator result is not an object"),
+                    ));
+                }
+                let done = truthy(&self.read_member(result.clone(), "done")?);
+                if done {
+                    break;
+                }
+                let item = self.read_member(result, "value")?;
+                out.push(self.await_value(item)?);
+            }
+            return Ok(out);
+        }
+        let items = self.for_each_values(value)?;
+        for item in items {
+            self.tick()?;
+            out.push(self.await_value(item)?);
+        }
+        Ok(out)
+    }
+
     fn bind_params(
         &mut self,
         params: &[Param],
@@ -3324,6 +3385,7 @@ impl Runtime {
                         .map(Value::Str)
                         .collect(),
                     ForEachKind::Of => self.for_each_values(&value)?,
+                    ForEachKind::OfAwait => self.for_await_values(&value)?,
                 };
                 for item in items {
                     self.tick()?;
@@ -11841,6 +11903,135 @@ mod tests {
             .unwrap();
         rt.set_max_steps(500);
         let error = rt.eval("sp.next()").unwrap_err();
+        assert!(
+            error.message.contains("instruction budget"),
+            "expected an instruction-budget stop, got {}",
+            error.message
+        );
+    }
+
+    #[test]
+    fn for_await_iterates_async_generators_and_async_iterables() {
+        let mut rt = Runtime::new();
+        rt.eval(
+            "var out = '';\n\
+             async function* ag() { yield await Promise.resolve(1); yield 2; }\n\
+             async function runGen() { for await (const v of ag()) { out += v; } return out; }\n\
+             globalThis.genPromise = runGen();",
+        )
+        .unwrap();
+        rt.drain_jobs().unwrap();
+        assert_eq!(rt.eval("out").unwrap(), Value::Str("12".into()));
+        assert_eq!(
+            rt.eval("var g2 = ag(); g2[Symbol.asyncIterator]() === g2")
+                .unwrap(),
+            Value::Bool(true)
+        );
+
+        rt.eval(
+            "var customOut = '';\n\
+             var custom = { [Symbol.asyncIterator]: function () { var i = 0; return { next: function () { i++; if (i <= 2) { return Promise.resolve({ value: 'c' + i, done: false }); } return Promise.resolve({ value: undefined, done: true }); } }; } };\n\
+             var syncGen = function* () { yield 4; yield 5; };\n\
+             async function runCustom() { for await (const v of custom) { customOut += v; } for await (const v of [Promise.resolve(6), 7]) { customOut += v; } for await (const v of syncGen()) { customOut += v; } return customOut; }\n\
+             globalThis.customPromise = runCustom();",
+        )
+        .unwrap();
+        rt.drain_jobs().unwrap();
+        assert_eq!(
+            rt.eval("customOut").unwrap(),
+            Value::Str("c1c26745".into())
+        );
+
+        rt.eval(
+            "var waits = '';\n\
+             var release;\n\
+             var slow = { [Symbol.asyncIterator]: function () { var i = 0; return { next: function () { i++; if (i === 1) { return new Promise(function (r) { release = r; }); } return Promise.resolve({ value: 'done', done: true }); } }; } };\n\
+             async function runSlow() { for await (const v of slow) { waits += v; } }\n\
+             globalThis.slowPromise = runSlow();",
+        )
+        .unwrap();
+        rt.drain_jobs().unwrap();
+        assert_eq!(rt.eval("waits").unwrap(), Value::Str("".into()));
+        rt.eval("release({ value: 'r1', done: false })").unwrap();
+        rt.drain_jobs().unwrap();
+        assert_eq!(rt.eval("waits").unwrap(), Value::Str("r1".into()));
+        rt.eval("release({ value: 'r2', done: true })").unwrap();
+        rt.drain_jobs().unwrap();
+        assert_eq!(rt.eval("waits").unwrap(), Value::Str("r1".into()));
+    }
+
+    #[test]
+    fn for_await_closes_iterator_on_break_throw_and_return() {
+        let mut rt = Runtime::new();
+        rt.eval(
+            "var closed = [];\n\
+             function makeIter(tag) { return { [Symbol.asyncIterator]: function () { var i = 0; return { next: function () { i++; return Promise.resolve(i <= 3 ? { value: i, done: false } : { value: undefined, done: true }); }, return: function () { closed.push(tag); return Promise.resolve({ value: undefined, done: true }); } }; } }; }\n\
+             var broke = '';\n\
+             async function runBreak() { for await (const v of makeIter('break')) { broke += v; if (v === 2) { break; } } }\n\
+             globalThis.breakPromise = runBreak();",
+        )
+        .unwrap();
+        rt.drain_jobs().unwrap();
+        assert_eq!(rt.eval("broke").unwrap(), Value::Str("12".into()));
+        assert_eq!(
+            rt.eval("closed.join(',')").unwrap(),
+            Value::Str("break".into())
+        );
+
+        rt.eval(
+            "var caught = '';\n\
+             async function runThrow() { try { for await (const v of makeIter('throw')) { throw new Error('stop'); } } catch (e) { caught = e.message; } }\n\
+             globalThis.throwPromise = runThrow();",
+        )
+        .unwrap();
+        rt.drain_jobs().unwrap();
+        assert_eq!(rt.eval("caught").unwrap(), Value::Str("stop".into()));
+        assert_eq!(
+            rt.eval("closed.join(',')").unwrap(),
+            Value::Str("break,throw".into())
+        );
+
+        rt.eval(
+            "var ret = '';\n\
+             async function inner() { for await (const v of makeIter('return')) { return 'early:' + v; } }\n\
+             globalThis.returnPromise = inner().then(function (v) { ret = v; });",
+        )
+        .unwrap();
+        rt.drain_jobs().unwrap();
+        assert_eq!(rt.eval("ret").unwrap(), Value::Str("early:1".into()));
+        assert_eq!(
+            rt.eval("closed.join(',')").unwrap(),
+            Value::Str("break,throw,return".into())
+        );
+    }
+
+    #[test]
+    fn for_await_parses_only_in_async_and_honours_budgets() {
+        let mut rt = Runtime::new();
+        let outside = rt.eval("for await (const x of [1]) {}").unwrap_err();
+        assert!(
+            outside.message.contains("only valid inside an async function"),
+            "{}",
+            outside.message
+        );
+        let bad = rt
+            .eval("async function bad() { for await (const x in [1]) {} }")
+            .unwrap_err();
+        assert!(
+            bad.message.contains("must iterate with `of`"),
+            "{}",
+            bad.message
+        );
+
+        let mut rt = Runtime::new();
+        rt.eval(
+            "var spin = { [Symbol.asyncIterator]: function () { return { next: function () { return Promise.resolve({ value: 1, done: false }); } }; } };\n\
+             async function forever() { for await (const v of spin) {} }\n\
+             globalThis.foreverPromise = forever();",
+        )
+        .unwrap();
+        rt.set_max_steps(500);
+        let error = rt.drain_jobs().unwrap_err();
         assert!(
             error.message.contains("instruction budget"),
             "expected an instruction-budget stop, got {}",

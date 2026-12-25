@@ -975,9 +975,21 @@ impl Parser {
 
     fn parse_for(&mut self) -> Result<Stmt, JsError> {
         self.expect_kw(Kw::For)?;
+        let is_await = if self.at_ident("await") {
+            self.bump();
+            if self.async_depth == 0 {
+                return self.err("for await is only valid inside an async function");
+            }
+            true
+        } else {
+            false
+        };
         self.expect_punct("(")?;
-        if let Some(stmt) = self.try_parse_for_each()? {
+        if let Some(stmt) = self.try_parse_for_each(is_await)? {
             return Ok(stmt);
+        }
+        if is_await {
+            return self.err("for await must iterate with `of`");
         }
         let init = if self.at_punct(";") {
             None
@@ -1031,7 +1043,7 @@ impl Parser {
         })
     }
 
-    fn try_parse_for_each(&mut self) -> Result<Option<Stmt>, JsError> {
+    fn try_parse_for_each(&mut self, is_await: bool) -> Result<Option<Stmt>, JsError> {
         let saved = self.pos;
         let decl = if self.at_kw(Kw::Var) {
             self.bump();
@@ -1054,10 +1066,17 @@ impl Parser {
         };
         let kind = if self.at_kw(Kw::In) {
             self.bump();
+            if is_await {
+                return self.err("for await must iterate with `of`");
+            }
             ForEachKind::In
         } else if self.at_ident("of") {
             self.bump();
-            ForEachKind::Of
+            if is_await {
+                ForEachKind::OfAwait
+            } else {
+                ForEachKind::Of
+            }
         } else {
             self.pos = saved;
             return Ok(None);
