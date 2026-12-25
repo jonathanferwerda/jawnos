@@ -575,7 +575,7 @@ sub vacation_detect_tick($opts) {
 }
 
 # What a card or a status call needs, without every caller reading the JSON.
-sub vacation_status($ts) {
+sub vacation_status($ts = undef) {
 	$ts = &rightNow() unless defined $ts;
 	my $current = &vacation_now($ts);
 	my ($next, $last);

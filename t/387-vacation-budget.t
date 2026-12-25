@@ -101,6 +101,15 @@ ok(!$planned->{'active'}, 'a future period is not active yet');
 ok($planned->{'next'} && $planned->{'next'}->{'from'} > $now, 'it is offered as the next away period');
 set_vacation($start, $end);
 
+# The configure Me card and UiVacation call vacation_status with no argument.
+# The optional timestamp must fall back to now instead of dying on a required arg.
+{
+	local *subs::rightNow = sub { return $start + 3 * 86400000 };
+	my $live = &subs::vacation_status();
+	ok($live->{'active'}, 'vacation_status with no argument reads the current clock');
+	ok(ref $live->{'periods'} eq 'ARRAY', 'and returns the shape the card reads');
+}
+
 # an ended period leaves a short return digest
 set_vacation($now - 10 * 86400000, $now - 5 * 86400000, {}, 'ended');
 my $ended = &subs::vacation_status($now);

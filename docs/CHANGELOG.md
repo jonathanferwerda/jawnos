@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-25
 
+- v0.1.7345 - fix(vacation): vacation_status takes an optional timestamp for zero-arg callers
 - v0.1.7344 - docs: raise the land repair-refusal limit from two to five
 - docs-gate: accept reason for t/2077 count-only MCP assertion bump
 - test: expect 18 MCP tools after jawnos_team (t/2077, t/2080)

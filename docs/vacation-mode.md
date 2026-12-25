@@ -11,6 +11,9 @@ and routine actions.
   `vacation_overlap`, `vacation_active_ms`, `vacation_day_mask`,
   `vacation_policy_for`, `vacation_notify_allowed`, `vacation_routine_skip`,
   `vacation_start/end/extend/cancel`, `vacation_close_open_sessions`).
+- `vacation_status($ts = undef)` reads the period state at `$ts`, or at the house
+  clock when called with no argument (the configure Me card and `UiVacation.pm`
+  call it that way); an explicit moment reads that moment instead.
 - The setting is `__president` / `vacation` / `all`, a JSON list of periods. A
   missing or malformed row reads as the defaults. Proposed periods never pause a
   budget; only accepted ones do.
@@ -71,7 +74,8 @@ and routine actions.
 ## Tests
 
 `t/387-vacation-budget.t` covers the model, the budget modes, the notification
-allowlist, the stock runway, the open-session boundary and the opt-in detector.
+allowlist, the stock runway, the open-session boundary, the zero-argument status
+call and the opt-in detector.
 `t/388-vacation-activity.t` covers the house-wide activity union and gaps;
 `t/389-vacation-keep.t` the keep lists; `t/390-vacation-notices.t` the held
 notices; `t/391-vacation-calendar.t` the calendar band; `t/392-vacation-phone-
