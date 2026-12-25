@@ -32,6 +32,9 @@ my $previews = slurp('public/js/manager/office/02_previews.js');
 like($previews, qr/function officeParseWithWorker\(format, bytes, opts, onDone\)/, 'the page has a worker helper');
 like($previews, qr/new Worker\('\/js\/office\/document_parse_worker\.js'\)/, 'which starts the parse worker');
 like($previews, qr/\{ fallback: true \}/, 'and falls back when Workers cannot load');
+like($previews, qr/function officeParseOnHeap\(format, bytes, opts\)/, 'the page has an on-heap dispatcher');
+like($previews, qr/jawnos\.spawn\(officeParseOnHeap, format, bytes, opts \|\| \{\}\)/, 'a first-party jawnjs page parses on jawnos.spawn');
+like($previews, qr/spawnHandle\.join\(\)\.then\(/, 'the spawn handle promise answers the caller');
 
 my $docx = slurp('public/js/manager/office/03_docx.js');
 like($docx, qr/officeParseWithWorker\('docx', buffer, \{\}/, 'DOCX import asks the worker first');
@@ -111,6 +114,62 @@ JS
 		ok($out->{'refused'}->{'refused'}, 'a refused document stays refused');
 		is($out->{'xlsx'}->{'dropped'}->{'charts'}, 1, 'the XLSX dropped counts come back');
 		like($out->{'bad'}->{'error'}, qr/unsupported format/, 'an unknown format is refused');
+	}
+}
+
+SKIP: {
+	skip 'node is needed to exercise the on-heap Office parse', 1 unless $node && -x $node;
+	my ($hfh, $harness) = tempfile(SUFFIX => '.js', UNLINK => 1);
+	print $hfh <<'JS';
+var fs = require('fs'), vm = require('vm');
+var src = fs.readFileSync(process.argv[2], 'utf8');
+var ctx = { console: console, Math: Math, JSON: JSON, Date: Date, Promise: Promise,
+	Uint8Array: Uint8Array, setTimeout: setTimeout, clearTimeout: clearTimeout,
+	JSZip: { loadAsync: function() { return Promise.resolve('zip'); } },
+	XLSX: { read: function() { return { SheetNames: [], Sheets: {} }; } },
+	officeDocxParse: function(zip, opts) {
+		if (opts && opts.refuse) { return Promise.resolve({ error: 'macro enabled', refused: true }); }
+		return Promise.resolve({ model: { schema: 1, blocks: [ { type: 'p', runs: [ { t: 'hi' } ] } ] } });
+	},
+	officePptxParse: function() { return Promise.resolve({ model: { schema: 1, slides: [] } }); },
+	officeSheetXlsxModel: function() { return { model: { schema: 1, sheets: [] }, dropped: { charts: 1 } }; } };
+vm.createContext(ctx);
+vm.runInContext(src, ctx);
+function assert(c, l) { if (!c) { throw new Error(l); } }
+async function main() {
+	var docx = await ctx.officeParseOnHeap('docx', new Uint8Array([1, 2]), {});
+	assert(docx.model && docx.model.blocks[0].runs[0].t === 'hi', 'on-heap docx');
+	var refused = await ctx.officeParseOnHeap('docx', new Uint8Array([1]), { refuse: true });
+	assert(refused.refused === true, 'on-heap refused');
+	var xlsx = await ctx.officeParseOnHeap('xlsx', new Uint8Array([1]), {});
+	assert(xlsx.dropped && xlsx.dropped.charts === 1, 'on-heap xlsx');
+	var bad = await ctx.officeParseOnHeap('pdf', new Uint8Array([1]), {});
+	assert(/unsupported format/.test(bad.error), 'on-heap unsupported');
+	var spawned = [];
+	ctx.jawnos = { threads: true, spawn: function(fn, format, bytes, opts) {
+		spawned.push(format);
+		return { join: function() { return Promise.resolve(fn(format, bytes, opts)); }, terminate: function() {} };
+	} };
+	var got = await new Promise(function(resolve) {
+		ctx.officeParseWithWorker('xlsx', new Uint8Array([1]), {}, resolve);
+	});
+	assert(spawned[0] === 'xlsx', 'spawn used');
+	assert(got.dropped && got.dropped.charts === 1, 'spawn result');
+	delete ctx.jawnos;
+	var fb = await new Promise(function(resolve) {
+		ctx.officeParseWithWorker('docx', new Uint8Array([1]), {}, resolve);
+	});
+	assert(fb.fallback === true, 'fallback');
+	console.log(JSON.stringify({ ok: true, spawned: spawned }));
+}
+main().catch(function(e) { console.log(JSON.stringify({ error: String(e && e.message || e) })); });
+JS
+	close $hfh;
+	my $json = `$node $harness "$root/public/js/manager/office/02_previews.js" 2>&1`;
+	my $out = eval { JSON::PP->new->decode($json) };
+	ok(ref $out eq 'HASH' && !$out->{'error'}, 'the page dispatcher and spawn path run in a bare vm (' . ($json || '') . ')');
+	if (ref $out eq 'HASH' && !$out->{'error'}) {
+		is($out->{'spawned'}->[0], 'xlsx', 'the first-party page parsed through jawnos.spawn');
 	}
 }
 

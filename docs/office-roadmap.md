@@ -713,6 +713,7 @@ now in the tree: document parsing runs in a Web Worker (`public/js/office/docume
 for DOCX, PPTX and XLSX with a main-thread fallback, and a floating Writer picture wraps
 following text beside it in the PDF export (a left/right `wrapBand` the paragraph, list, code
 and placeholder drawing reads). `t/office-writer-wrap.t` and `t/office-parse-worker.t` pin them.
+**Shared-heap Office parse (2026-12-25):** on a first-party `jawnjs` page the Office import parse runs off the page loop on `jawnos.spawn` over the shared heap (`officeParseOnHeap` in `public/js/manager/office/02_previews.js`, A4.9.5) instead of building a Web Worker; other engines keep the `document_parse_worker.js` Worker path and every engine keeps the `{fallback: true}` main-thread fallback, and a parser refusal (`{error, refused}`) is still returned as-is.
 **Writer image alignment (2026-12-23):** a floating picture's Word anchor keeps its left, centre or
 right alignment in the model (`officeDocxImpImageAlign`), renders with CSS float or centring in the
 Writer page, positions in PDF export and emits `<w:jc>` on the picture paragraph in DOCX export.

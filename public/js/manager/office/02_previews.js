@@ -133,16 +133,66 @@ function officeFetch(file, ok, fail) {
 	request.send();
 }
 
+// Run the Office parse on the page's own shared heap (A4.9.5): the parsers and
+// vendor libraries are already loaded here, so a first-party jawnjs page can
+// parse off the page loop with jawnos.spawn instead of building a Web Worker.
+// Keep the format branches in step with document_parse_worker.js.
+function officeParseOnHeap(format, bytes, opts) {
+	opts = opts || {};
+	return new Promise(function(resolve) {
+		var fail = function(error, refused) {
+			var out = { error: String(error || 'parse failed') };
+			if (refused) { out.refused = true; }
+			resolve(out);
+		};
+		try {
+			if (format === 'docx' || format === 'pptx') {
+				if (typeof JSZip === 'undefined') { fail('the ZIP library is unavailable'); return; }
+				if (format === 'docx' && typeof officeDocxParse !== 'function') { fail('the Word parser is unavailable'); return; }
+				if (format === 'pptx' && typeof officePptxParse !== 'function') { fail('the presentation parser is unavailable'); return; }
+				JSZip.loadAsync(bytes).then(function(zip) {
+					return (format === 'docx') ? officeDocxParse(zip, opts) : officePptxParse(zip, opts);
+				}).then(function(parsed) {
+					if (!parsed || parsed.error || parsed.refused || !parsed.model) {
+						fail((parsed && parsed.error) || 'parse failed', !!(parsed && parsed.refused));
+						return;
+					}
+					resolve({ model: parsed.model });
+				}, function(err) {
+					fail((err && err.message) || 'parse failed');
+				});
+				return;
+			}
+			if (format === 'xlsx') {
+				if (typeof XLSX === 'undefined' || typeof officeSheetXlsxModel !== 'function') {
+					fail('the spreadsheet parser is unavailable');
+					return;
+				}
+				var workbook = XLSX.read(new Uint8Array(bytes), { type: 'array', cellDates: false, cellNF: true, cellStyles: true });
+				var built = officeSheetXlsxModel(workbook, bytes);
+				if (!built || !built.model) { fail('parse failed'); return; }
+				resolve({ model: built.model, dropped: built.dropped || null });
+				return;
+			}
+			fail('unsupported format: ' + format);
+		}
+		catch (err) {
+			fail((err && err.message) || 'parse failed');
+		}
+	});
+}
+
 // Parse an imported Office document off the UI thread (docs/office-roadmap.md
-// §7, §8). The worker loads the same host-free parsers and answers with the
-// house model; a missing Worker or a worker load error answers {fallback:true}
-// so the page parser runs as before, while a parser refusal ({error, refused})
-// is returned as-is and never retried on the UI thread.
+// §7, §8). On a first-party jawnjs page the parse runs on jawnos.spawn over
+// the shared heap; other engines get a Web Worker. A missing thread surface or a
+// worker load error answers {fallback:true} so the page parser runs as before,
+// while a parser refusal ({error, refused}) is returned as-is and never retried
+// on the UI thread.
 var officeParseWorkerSerial = 0;
 function officeParseWithWorker(format, bytes, opts, onDone) {
 	var done = (typeof onDone == 'function') ? onDone : function() {};
-	if (typeof Worker !== 'function') { done({ fallback: true }); return; }
 	var worker = null;
+	var spawnHandle = null;
 	var settled = false;
 	var timer = 0;
 	var finish = function(result) {
@@ -150,8 +200,31 @@ function officeParseWithWorker(format, bytes, opts, onDone) {
 		settled = true;
 		if (timer) { clearTimeout(timer); timer = 0; }
 		try { if (worker) { worker.terminate(); } } catch (e) {}
+		try { if (spawnHandle) { spawnHandle.terminate(); } } catch (e) {}
 		done(result || { fallback: true });
 	};
+	if (typeof jawnos === 'object' && jawnos && typeof jawnos.spawn === 'function' && jawnos.threads === true) {
+		try {
+			spawnHandle = jawnos.spawn(officeParseOnHeap, format, bytes, opts || {});
+			timer = setTimeout(function() { finish({ fallback: true }); }, 30000);
+			spawnHandle.join().then(function(value) {
+				if (value && typeof value.then === 'function') {
+					value.then(function(result) { finish(result); }, function(err) {
+						finish({ error: String((err && err.message) || err || 'parse failed') });
+					});
+					return;
+				}
+				finish(value);
+			}, function() { finish({ fallback: true }); });
+			return;
+		}
+		catch (e) {
+			spawnHandle = null;
+			finish({ fallback: true });
+			return;
+		}
+	}
+	if (typeof Worker !== 'function') { done({ fallback: true }); return; }
 	try { worker = new Worker('/js/office/document_parse_worker.js'); }
 	catch (e) { finish({ fallback: true }); return; }
 	timer = setTimeout(function() { finish({ fallback: true }); }, 30000);
