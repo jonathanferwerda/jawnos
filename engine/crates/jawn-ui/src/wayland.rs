@@ -1099,6 +1099,4 @@ mod tests {
         state.release_buffer();
         assert!(!state.in_flight);
     }
-        assert!(state.pool.is_none());
-    }
 }

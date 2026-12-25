@@ -5861,6 +5861,7 @@ console; errors carry line/column; tests, measurements and docs are green.
   and `snapshot`; before the fix the window showed only the compositor
   background. Tests:
   `releasing_a_buffer_clears_the_in_flight_flag_and_keeps_it_mapped`,
-  `host_frame_and_take_invalidation_clears_the_dirty_flag`.
+  `host_frame_and_take_invalidation_clears_the_dirty_flag`; the crate's Wayland
+  unit tests pass (`cargo test -p jawn-ui --lib`, 104 tests).
 
 
