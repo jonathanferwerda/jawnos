@@ -5061,6 +5061,37 @@ sub claim_piggyback_result {
 	return $result;
 }
 
+# True when this thread has an unread high/emergency note waiting. The long
+# calls (a yielded jawnos_run job wait and the initial keep-warm slice) check
+# this so a high/emergency team or claim note folds into an early return at an
+# await boundary instead of blocking until the slice ends. It does not mark the
+# note delivered: the normal piggyback on the tool result delivers it once.
+sub claim_pending_high_for {
+	my ($scope) = @_;
+	my $agent = claim_default_agent($scope);
+	return 0 unless length $agent;
+	my $dir = claim_messages_dir();
+	return 0 unless length $dir && -d $dir;
+	unless (defined &subs::claim_message_matches_agent) {
+		my $ok = eval { require $CLAIM_MESSAGE_MODULE; 1 };
+		return 0 unless $ok;
+	}
+	my $pending = 0;
+	lock($CLAIM_LOCK);
+	claim_delivered_load($agent);
+	for my $id (claim_scan_high()) {
+		next unless exists $CLAIM_MSG_CACHE{$id};
+		my $v = $CLAIM_MSG_CACHE{$id};
+		next unless length $v > 2 && substr($v, 0, 2) eq 'H:';
+		my $m = eval { $JSON->decode(substr($v, 2)) };
+		next unless &subs::claim_message_matches_agent($m, $agent);
+		next if $CLAIM_DELIVERED{"$agent|$id"};
+		$pending = 1;
+		last;
+	}
+	return $pending;
+}
+
 sub call_claim_tool {
 	my ($args) = @_;
 	my $scope = privacy_scope_arg($args);
@@ -6211,6 +6242,9 @@ sub wait_job_tool {
 		}
 		my $st = job_state($job);
 		return (undef, { code => -32602, message => "unknown job: $job" }) unless $st;
+		# A high/emergency note waits at this await boundary: return early so
+		# the leader can ack/cancel/keep-waiting instead of blocking the slice.
+		last if claim_pending_high_for($scope);
 		my $left = $deadline - Time::HiRes::time();
 		last if $left <= 0;
 		select(undef, undef, undef, $left < 0.02 ? $left : 0.02);
@@ -6279,6 +6313,7 @@ sub answer_yielding_tool_call {
 			thread_detach($inner);
 			return;
 		}
+		last if claim_pending_high_for(privacy_scope_arg($args));
 		my $left = $deadline - Time::HiRes::time();
 		last if $left <= 0;
 		select(undef, undef, undef, $left < 0.02 ? $left : 0.02);
