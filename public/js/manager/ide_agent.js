@@ -1673,7 +1673,7 @@ function ideClaimDetailOpen(id, win) {
 			if (seq !== ideClaimDetailSeq || ideClaimDetailId !== id) { return; }
 			var r = xhr && xhr.responseJSON;
 			var msg = (r && r.error) ? String(r.error) : ideAgentT('The job could not be read.') + (xhr && xhr.status ? ' (HTTP ' + xhr.status + ')' : '');
-			box.html($('<div class="claim_job_detail_loading intelligence_sub"></div>').text(msg));
+			box.html($('<div class="claim_job_detail_loading intelligence_sub"></div>').text(msg).css('white-space', 'pre-line'));
 		}
 	});
 }

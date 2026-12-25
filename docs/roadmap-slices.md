@@ -83,6 +83,15 @@ parent; pass `--allow-duplicate` to post anyway.
 - The board payload stays bounded: `intelligence_claim_board` returns at most
   800 characters of body and no prompt text; the detail route is the only place
   that returns full text and a depth-bounded tree.
+- People-first layout: the slice tree sits directly under a one-line description
+  preview, so a Roadmap click shows its slices without scrolling past agent
+  metadata. The lead is the first ~220 characters of the body; the rest of the
+  description and the dense read-only fields (Done when, Verify, Paths, Source,
+  order, dependencies, thread, claimed/completed) are behind native `<details>`
+  expanders. Action buttons and their proposal/ready/thread panels stay in the
+  main flow, so the drawer JS handlers are unchanged. Templates
+  `claim_job.html.ep` / `claim_job_node.html.ep`; coverage in
+  `t/2144-roadmap-slices.t`.
 - A failed read shows the reason, not one generic line: the drawer AJAX error
   handler (`ideClaimDetailOpen` in `public/js/manager/ide_agent.js`) displays
   `responseJSON.error`, the domain or `agent_jobs.pl` message, and appends the

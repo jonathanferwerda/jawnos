@@ -1,6 +1,8 @@
 <%# One Roadmap job and its slice tree, drawn in the IDE Claims detail drawer.
    The drawer is a sibling of the polled claim board, so a board refresh never
-   replaces it. Clicking a child or ancestor asks for that node's own detail. %>
+   replaces it. Clicking a child or ancestor asks for that node's own detail.
+   People-first order: a one-line brief, the slice tree, then actions; the full
+   description remainder and the dense agent metadata sit behind expanders. %>
 <% my $j = (ref $job eq 'HASH') ? $job : {}; %>
 <% my $anc = (ref $ancestors eq 'ARRAY') ? $ancestors : []; %>
 <% my @labels = grep { defined && !ref } @{ (ref $j->{'labels'} eq 'ARRAY') ? $j->{'labels'} : [] }; %>
@@ -9,6 +11,27 @@
 <% my @depends = grep { defined && !ref } @{ (ref $j->{'depends_on'} eq 'ARRAY') ? $j->{'depends_on'} : [] }; %>
 <% my @kids = grep { ref $_ eq 'HASH' } @{ (ref $j->{'children'} eq 'ARRAY') ? $j->{'children'} : [] }; %>
 <% my $status = $j->{'status'} // 'open'; %>
+<% my $body_all = defined $j->{'body'} ? $j->{'body'} : ''; %>
+<% my ($lead, $rest) = ('', ''); %>
+<% if (length $body_all) {
+	my @blines = split /\r?\n/, $body_all, -1;
+	my $acc = '';
+	my $bi = 0;
+	for (; $bi <= $#blines; $bi++) {
+		my $try_line = $blines[$bi];
+		my $try = length($acc) ? "$acc\n$try_line" : $try_line;
+		last if length($acc) > 0 && length($try) > 220;
+		$acc = $try;
+	}
+	$lead = $acc;
+	$lead =~ s/\s+\z// if length $lead;
+	if ($bi <= $#blines) {
+		my @rem = @blines[$bi .. $#blines];
+		shift @rem while @rem && $rem[0] =~ /^\s*$/;
+		$rest = join("\n", @rem);
+	}
+} %>
+<% my $has_rest = length($rest) > 0; %>
 <div class="claim_job_detail_inner" data-job-id="<%= $j->{'id'} %>">
 	<div class="claim_job_detail_head">
 		<div class="claim_job_detail_ids">
@@ -28,31 +51,25 @@
 		<span class="claim_job_ancestor_current"><%= $j->{'title'} %></span>
 	</nav>
 	<% } %>
-	<% if (length($j->{'body'} // '')) { %><div class="claim_job_body"><%= $j->{'body'} %></div><% } %>
-	<div class="claim_job_fields">
-		<% if (length($j->{'acceptance'} // '')) { %>
-		<div class="claim_job_field"><b><%= &subs::ui('Done when') %></b><span><%= $j->{'acceptance'} %></span></div>
-		<% } %>
-		<% if (@verify) { %>
-		<div class="claim_job_field"><b><%= &subs::ui('Verify') %></b>
-			<ul class="claim_job_verify"><% foreach my $v (@verify) { %><li><code><%= $v %></code></li><% } %></ul>
-		</div>
-		<% } %>
-		<% if (@paths) { %>
-		<div class="claim_job_field"><b><%= &subs::ui('Paths') %></b>
-			<div class="claim_paths"><% foreach my $p (@paths) { %><span class="claim_path"><%= $p %></span><% } %></div>
-		</div>
-		<% } %>
-		<% if (length($j->{'source_ref'} // '')) { %><div class="claim_meta"><%= &subs::ui('Source') %>: <%= $j->{'source_ref'} %></div><% } %>
-		<% if (defined $j->{'order'}) { %><div class="claim_meta"><%= &subs::ui('Order') %>: <%= $j->{'order'} %></div><% } %>
-		<% if (@depends) { %><div class="claim_meta"><%= &subs::ui('Depends on') %>: <%= join(', ', @depends) %></div><% } %>
-		<% if (length($j->{'generated_by'} // '')) { %><div class="claim_meta"><%= &subs::ui('Sliced by') %>: <%= $j->{'generated_by'} %></div><% } %>
-		<% if (length($j->{'thread'} // '')) { %>
-		<div class="claim_meta"><%= &subs::ui('Thread') %>: <%= $j->{'thread'} %><% if (length($j->{'host'} // '')) { %> (<%= $j->{'host'} %>)<% } %></div>
-		<% } %>
-		<% if (length($j->{'claimed_by'} // '')) { %><div class="claim_meta"><%= &subs::ui('claimed by') %> <%= $j->{'claimed_by'} %></div><% } %>
-		<% if (length($j->{'completed_by'} // '')) { %><div class="claim_meta"><%= &subs::ui('completed by') %> <%= $j->{'completed_by'} %></div><% } %>
+	<% if (length $lead) { %>
+	<div class="claim_job_body claim_job_brief"><%= $lead %></div>
+	<% if ($has_rest) { %>
+	<details class="claim_job_desc_more">
+		<summary><%= &subs::ui('Read the rest of the description') %></summary>
+		<div class="claim_job_body"><%= $rest %></div>
+	</details>
+	<% } %>
+	<% } %>
+	<% if (@kids) { %>
+	<div class="claim_job_slices">
+		<div class="intelligence_sub"><%= &subs::ui('Slices') %> (<%= scalar @kids %>)</div>
+		<ul class="claim_slice_tree">
+			<% foreach my $k (@kids) { %><%= include 'apps/intelligence/claim_job_node', node => $k %><% } %>
+		</ul>
 	</div>
+	<% } else { %>
+	<div class="claim_job_no_slices intelligence_sub"><%= &subs::ui('No slices yet') %></div>
+	<% } %>
 	<div class="claim_job_actions">
 		<button type="button" class="claim_job_decompose hover" data-job-id="<%= $j->{'id'} %>" hint="<%= &subs::ui('Ask the model for child slices') %>"><%= &subs::ui('Break into slices') %></button>
 		<button type="button" class="claim_job_prompt_open hover" data-job-id="<%= $j->{'id'} %>" hint="<%= &subs::ui('Build a reviewable coding prompt') %>"><%= &subs::ui('Make prompt') %></button>
@@ -77,14 +94,31 @@
 	<% if (length($j->{'prompt'} // '')) { %>
 	<details class="claim_job_prompt"><summary><%= &subs::ui('Prompt') %></summary><pre><%= $j->{'prompt'} %></pre></details>
 	<% } %>
-	<% if (@kids) { %>
-	<div class="claim_job_slices">
-		<div class="intelligence_sub"><%= &subs::ui('Slices') %> (<%= scalar @kids %>)</div>
-		<ul class="claim_slice_tree">
-			<% foreach my $k (@kids) { %><%= include 'apps/intelligence/claim_job_node', node => $k %><% } %>
-		</ul>
-	</div>
-	<% } else { %>
-	<div class="claim_job_no_slices intelligence_sub"><%= &subs::ui('No slices yet') %></div>
-	<% } %>
+	<details class="claim_job_fields_more">
+		<summary><%= &subs::ui('Details, acceptance and verification') %></summary>
+		<div class="claim_job_fields">
+			<% if (length($j->{'acceptance'} // '')) { %>
+			<div class="claim_job_field"><b><%= &subs::ui('Done when') %></b><span><%= $j->{'acceptance'} %></span></div>
+			<% } %>
+			<% if (@verify) { %>
+			<div class="claim_job_field"><b><%= &subs::ui('Verify') %></b>
+				<ul class="claim_job_verify"><% foreach my $v (@verify) { %><li><code><%= $v %></code></li><% } %></ul>
+			</div>
+			<% } %>
+			<% if (@paths) { %>
+			<div class="claim_job_field"><b><%= &subs::ui('Paths') %></b>
+				<div class="claim_paths"><% foreach my $p (@paths) { %><span class="claim_path"><%= $p %></span><% } %></div>
+			</div>
+			<% } %>
+			<% if (length($j->{'source_ref'} // '')) { %><div class="claim_meta"><%= &subs::ui('Source') %>: <%= $j->{'source_ref'} %></div><% } %>
+			<% if (defined $j->{'order'}) { %><div class="claim_meta"><%= &subs::ui('Order') %>: <%= $j->{'order'} %></div><% } %>
+			<% if (@depends) { %><div class="claim_meta"><%= &subs::ui('Depends on') %>: <%= join(', ', @depends) %></div><% } %>
+			<% if (length($j->{'generated_by'} // '')) { %><div class="claim_meta"><%= &subs::ui('Sliced by') %>: <%= $j->{'generated_by'} %></div><% } %>
+			<% if (length($j->{'thread'} // '')) { %>
+			<div class="claim_meta"><%= &subs::ui('Thread') %>: <%= $j->{'thread'} %><% if (length($j->{'host'} // '')) { %> (<%= $j->{'host'} %>)<% } %></div>
+			<% } %>
+			<% if (length($j->{'claimed_by'} // '')) { %><div class="claim_meta"><%= &subs::ui('claimed by') %> <%= $j->{'claimed_by'} %></div><% } %>
+			<% if (length($j->{'completed_by'} // '')) { %><div class="claim_meta"><%= &subs::ui('completed by') %> <%= $j->{'completed_by'} %></div><% } %>
+		</div>
+	</details>
 </div>
