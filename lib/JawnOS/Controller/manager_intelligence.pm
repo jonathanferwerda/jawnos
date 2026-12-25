@@ -447,6 +447,27 @@ sub action_92022 {
 	}, status => 400);
 }
 
+# POST /manager/intelligence/claims/charm/notify
+#
+# Raise a live charm/Oracle review notification. The websocket push opens the
+# review dialog in open Manager tabs; feedback delivery stays on the feedback route.
+sub action_92023 {
+	my $c = shift;
+	my %p = map { $_ => ($c->param($_) // '') }
+		qw(title rule route detail count artifact job claim_id to task agent engine url report);
+	my $res = eval { &subs::charm_review_notify(\%p) };
+	$res = { ok => 0, errors => ['charm notification could not be raised'] }
+		unless ref $res eq 'HASH';
+	if ($res->{'ok'}) {
+		$c->render(json => { ok => 1 });
+		return;
+	}
+	$c->render(json => {
+		ok => 0,
+		errors => ($res->{'errors'} || []),
+	}, status => 400);
+}
+
 # POST /manager/intelligence/claims_peer
 #
 # A machine with the claim checkout relays its current board to a machine whose

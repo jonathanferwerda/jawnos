@@ -1,4 +1,4 @@
-# tests-for: lib/JawnOS/Domain/Charm.pm lib/JawnOS/Domain/Loader.pm lib/JawnOS/Controller/manager_intelligence.pm lib/JawnOS/Routes/manager_intelligence.pm public/js/manager/charm_review.js docs/ferwerda-charm-roadmap.md t/2168-ferwerda-charm-feedback.t
+# tests-for: lib/JawnOS/Domain/Charm.pm lib/JawnOS/Domain/Loader.pm lib/JawnOS/Controller/manager_intelligence.pm lib/JawnOS/Routes/manager_intelligence.pm public/js/manager/charm_review.js public/js/manager/websocket/01_message_handler.js docs/ferwerda-charm-roadmap.md t/2168-ferwerda-charm-feedback.t
 # covers:    Ferwerda Charm Slice 2: owner review feedback validation, claim-message
 #            delivery, the intelligence feedback route/action, and the review dialog.
 
@@ -106,5 +106,33 @@ my $doc = read_file("$root/docs/ferwerda-charm-roadmap.md");
 like($doc, qr/Slice 2 — Visible charm review and feedback loop/, 'the roadmap owns Slice 2');
 like($doc, qr{public/js/manager/charm_review\.js}, 'the roadmap names the dialog file');
 like($doc, qr{lib/JawnOS/Routes/manager_intelligence\.pm}, 'the roadmap names the route map');
+
+# --- live notification trigger ------------------------------------------------
+my $bad_note = subs::charm_review_notify({});
+is($bad_note->{ok}, 0, 'an empty charm notification is refused');
+ok(grep({ /rule, route or detail/ } @{$bad_note->{errors} || []}), 'the missing-finding error is named');
+
+my (@note_app, @note_msg);
+my $note_res = subs::charm_review_notify(
+	{
+		rule => 'visual_flat_palette', route => '/manager/notes', detail => 'all grey',
+		artifact => 'results/ui/notes.png', job => '00000081', claim_id => '00000031', to => 'ferwerda-charm',
+	},
+	sender => sub { my ($app, $msg) = @_; push @note_app, $app; push @note_msg, $msg; return 1; },
+);
+is($note_res->{ok}, 1, 'a valid charm notification is sent');
+is($note_app[0], 'server', 'the notification uses the existing server websocket rail');
+is(ref $note_msg[0]{'charm_review'}, 'HASH', 'the websocket frame carries charm_review');
+is($note_msg[0]{'charm_review'}{'rule'}, 'visual_flat_palette', 'the finding rule is carried');
+is($note_msg[0]{'charm_review'}{'artifact'}, 'results/ui/notes.png', 'the artifact path is carried');
+
+like($loader, qr/charm_review_notify/, 'the loader maps the notifier');
+like($routes, qr!92023.*charm/notify.*action_92023!s, 'the notify route is 92023 POST charm/notify');
+like($controller, qr/action_92023/, 'the controller defines the notify action');
+like($controller, qr/charm_review_notify/, 'the notify action calls the domain helper');
+
+my $ws_handler = read_file("$root/public/js/manager/websocket/01_message_handler.js");
+like($ws_handler, qr/charm_review/, 'the websocket handler knows the charm_review frame');
+like($ws_handler, qr/trigger..charm:review/, 'the frame is re-emitted as the dialog event');
 
 done_testing();

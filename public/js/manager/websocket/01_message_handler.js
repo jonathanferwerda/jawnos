@@ -330,6 +330,11 @@ function wsMessageDispatch(raw) {
 		if (data['agent_claims'] && typeof ideClaimsPushed === 'function') {
 			ideClaimsPushed(data['signature']);
 		}
+		// A live charm/Oracle review request opens the same evidence dialog in
+		// every open Manager tab; the dialog itself posts feedback back.
+		if (data['charm_review']) {
+			$(document).trigger('charm:review', [data['charm_review']]);
+		}
 		// The reception's live transcript: the sentence being recognised, then the
 		// finished line. Pushed on the phone's channel, so only the Phone pane
 		// draws it; a pane that missed the push catches up from the status poll.

@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-25
 
+- v0.1.7291 - oracle: push charm review findings to the Manager dialog
 - v0.1.7290 - land: a Jawn-Job commit trailer completes the named claim-board job on landing
 - v0.1.7289 - IDE: Land mode for the landing queue, moved out of Configure -> Plat -> QA
 - v0.1.7288 - compositor: fix duplicate out declaration breaking jawnos-lock-ui build

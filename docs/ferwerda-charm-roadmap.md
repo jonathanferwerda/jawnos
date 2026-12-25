@@ -78,7 +78,7 @@ Likely files: `public/js/manager/charm_review.js`,
 `lib/JawnOS/Controller/manager_intelligence.pm`,
 `lib/JawnOS/Routes/manager_intelligence.pm`,
 `lib/JawnOS/Domain/Charm.pm`, `lib/JawnOS/Domain/Loader.pm`,
-`t/2168-ferwerda-charm-feedback.t`; plus the existing dialog/websocket patterns mapped before edit. The review reuses `public/js/manager/dialog.js` and the intelligence claims route rail; it does not edit agent-teams, claim or job engines.
+`t/2168-ferwerda-charm-feedback.t`; plus the existing dialog/websocket patterns mapped before edit. The review reuses `public/js/manager/dialog.js`, the `server` websocket rail and the intelligence claims routes; it does not edit agent-teams, claim or job engines. The live trigger is `action_92023` / `POST /manager/intelligence/claims/charm/notify`, which validates one finding and pushes `{ charm_review => $finding }`; `public/js/manager/websocket/01_message_handler.js` re-emits that frame as `charm:review`, and `public/js/manager/charm_review.js` opens the review dialog. QA/Oracle producers and report pages call the notify route/helper when they have a finding; isolated test/CI runs do not pop the live Manager.
 
 Verify: `perl scripts/tests_for.pl --paths public/js/manager/charm_review.js,lib/JawnOS/Domain/Charm.pm --run`
 after the files exist, then the returned scoped test command.

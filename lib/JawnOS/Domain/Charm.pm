@@ -102,4 +102,52 @@ sub charm_feedback_deliver {
 	return { ok => 1, to => $f->{'to'} };
 }
 
+sub charm_review_notify {
+	my ($finding, %o) = @_;
+	$finding = {} unless ref $finding eq 'HASH';
+
+	my %p = (
+		title    => $trim->($finding->{'title'}, 160),
+		rule     => $trim->($finding->{'rule'}, 120),
+		route    => $trim->($finding->{'route'}, 240),
+		detail   => $trim->($finding->{'detail'} // $finding->{'message'}, 1000),
+		artifact => $trim->($finding->{'artifact'} // $finding->{'screenshot'}, 1200),
+		job      => $trim->($finding->{'job'} // $finding->{'job_id'}, 80),
+		claim_id => $trim->($finding->{'claim_id'} // $finding->{'claim'}, 80),
+		to       => $trim->($finding->{'to'} // $finding->{'task'} // $finding->{'agent'}, 160),
+		task     => $trim->($finding->{'task'}, 120),
+		agent    => $trim->($finding->{'agent'}, 120),
+		engine   => $trim->($finding->{'engine'}, 80),
+		url      => $trim->($finding->{'url'} // $finding->{'report_url'}, 1000),
+		report   => $trim->($finding->{'report'} // $finding->{'report_path'}, 1000),
+	);
+	$p{'count'} = defined $finding->{'count'} ? int($finding->{'count'}) : 0;
+
+	my @errors;
+	push @errors, 'a charm notification needs a rule, route or detail'
+		unless length($p{'rule'}) || length($p{'route'}) || length($p{'detail'});
+	if (length $p{'artifact'}) {
+		my $art = $p{'artifact'};
+		my $safe_art = $art =~ m{^(?:/|https?:|data:image/)}i
+			|| ($art !~ m{(?:^|/)\.\.(?:/|$)} && $art =~ m{^[A-Za-z0-9._/-]+$});
+		push @errors, 'artifact must be a local path, http(s) URL or data image' unless $safe_art;
+	}
+	return { ok => 0, errors => \@errors } if @errors;
+
+	my $payload = { charm_review => \%p };
+	if (ref $o{'sender'} eq 'CODE') {
+		my $sent = eval { $o{'sender'}->('server', $payload) };
+		if ($@ || !$sent) {
+			return { ok => 0, errors => ["notification sender failed: $@"], payload => \%p };
+		}
+		return { ok => 1, payload => \%p };
+	}
+
+	my $sent = eval { &Websocket::send('server', $payload) };
+	if ($@ || !$sent) {
+		return { ok => 0, errors => ["websocket notification failed: $@"], payload => \%p };
+	}
+	return { ok => 1, payload => \%p };
+}
+
 1;
