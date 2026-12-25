@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-25
 
+- v0.1.7275 - log_writer: guard against re-entry through settings_grabber/setting_setter
 - v0.1.7274 - oracle: charm review feedback loop and Ferwerda Charm roadmap
 - v0.1.7273 - land coordinator: stamp a landed worktree under .shots/ so worktree_gc can collect it
 - v0.1.7272 - engine: jawn-web A5 next five slices 4 (service worker lifecycle, CSP Reporting API, profile/CHIPS, IDB transactions, download controls)

@@ -820,8 +820,19 @@ sub sync_trace {
 	return 1;
 }
 
+# Re-entry guard for log_writer: see the note on the sub itself.
+our $log_writer_busy;
+
 sub log_writer {
 	my $data = shift;
+	# log_writer persists the log as a `settings` row, and writing that row
+	# reads the terminal settings first. If that read has to write its own
+	# uuid row (a fresh app with no uuid), and the write cannot see the
+	# database, its own logging called back into here with no base case and
+	# grew a forked test child to gigabytes (2026-12-25). A nested call
+	# returns to its caller; the outer write is already making the entry.
+	return $data if $log_writer_busy;
+	local $log_writer_busy = 1;
 	my $log_data;
 	my $timestamp = &subs::rightNow();
 	if ( eval { @{$data} } ) {
