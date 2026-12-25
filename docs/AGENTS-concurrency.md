@@ -122,8 +122,10 @@ worktree and paths the way `jawnos_write` names them:
   `lib/JawnOS/Controller/manager_intelligence.pm`) over the same pool/roster domain; a drop changes
   the worker's team at once and a refusal leaves it unchanged. The peasantry idle pool, park/await
   protocol, character-to-model resolver and end-to-end test live in `docs/agent-teams.md`. An idle
-  local Coding thread addressed by a team assign is woken by the five-second utility watcher
-  (`coding_team_wake_tick`), which queues a new observation run instead of interrupting a live turn.
+  Coding thread addressed by a team assign is woken by the utility watcher
+  (`coding_team_wake_tick`), which queues a new observation run instead of interrupting a live turn,
+  and only on the machine the conversation's coding host resolves to (the IDE machine dropdown,
+  else the house default coding box such as dev).
 - **See the board.** Intelligence → Agents draws the same board as a live chart: one bar per live
   claim filled toward its TTL, overlaps called out above it, stale claims listed apart, and the
   chart refreshing in place while the pill is open. A screen on another machine (a laptop or phone) is kept live too:

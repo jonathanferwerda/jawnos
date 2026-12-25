@@ -5,8 +5,12 @@
 #            woken by a new observation run that reads its team mailbox; an
 #            in-flight run is skipped (never interrupted), a thread with no
 #            model is skipped, non-Coding and remote workers are skipped, each
-#            attempt wakes once, and a requeued attempt wakes again. The utility
-#            watcher calls the wake tick beside the board watcher.
+#            attempt wakes once, and a requeued attempt wakes again. The wake
+#            respects the coding host: it only queues on the machine the
+#            conversation's coding host resolves to (IDE machine dropdown, else
+#            the house default coding box such as dev), never on another box
+#            reading a roster whose host reads 'local'. The utility watcher
+#            calls the wake tick beside the board watcher.
 
 use strict;
 use warnings;
@@ -51,9 +55,20 @@ my $enqueue = sub {
 };
 my $current = sub { my ($t) = @_; return { state => ($cur_state{$t} // 'none') }; };
 my $config  = sub { return { model => 'local:fast' }; };
+# This machine is the coding host: conversation host local, default box local.
+my %h_local = (
+	host_for     => sub { return 'local' },
+	host_default => sub { return 'local' },
+	host_resolve => sub { return ('local', undef) },
+);
+my $hr_simple = sub {
+	my ($t, $r, $h) = @_;
+	return ('local', undef) if !defined $h || !length $h || lc($h) eq 'local';
+	return ($h, { signatorial => $h });
+};
 
 # ---- wake an idle Coding worker --------------------------------------------
-my $r = subs::coding_team_wake_tick(common => $common,
+my $r = subs::coding_team_wake_tick(common => $common, %h_local,
 	enqueue => $enqueue, current => $current, config => $config, now => 1000);
 ok($r->{'ok'}, 'wake tick ok');
 is($r->{'woken'}, 1, 'one idle Coding thread woken');
@@ -72,7 +87,7 @@ is($fresh->{'assignments'}{$corr}{'last_wake_at'}, 1000, 'wake time recorded');
 
 # ---- each attempt wakes once (no wake loop) --------------------------------
 $cur_state{'slice-7777'} = 'none';   # pretend the run finished without an ack
-my $r2 = subs::coding_team_wake_tick(common => $common,
+my $r2 = subs::coding_team_wake_tick(common => $common, %h_local,
 	enqueue => $enqueue, current => $current, config => $config, now => 1010);
 is($r2->{'woken'}, 0, 'the same attempt is not woken twice');
 is(scalar @enq, 1, 'no second run for the same attempt');
@@ -81,7 +96,7 @@ is(scalar @enq, 1, 'no second run for the same attempt');
 subs::agent_team_send($common, $tid, 'lead-w',
 	"team:$tid/coding-agent/scope-1", 'second', type => 'assign', correlation_id => 'wake-corr-2');
 $cur_state{'slice-7777'} = 'active';
-my $r3 = subs::coding_team_wake_tick(common => $common,
+my $r3 = subs::coding_team_wake_tick(common => $common, %h_local,
 	enqueue => $enqueue, current => $current, config => $config, now => 1020);
 is($r3->{'woken'}, 0, 'an active run is not interrupted');
 ok((grep { ($_->{'reason'} // '') eq 'in_flight' } @{ $r3->{'skipped_list'} || [] }),
@@ -90,7 +105,7 @@ ok((grep { ($_->{'reason'} // '') eq 'in_flight' } @{ $r3->{'skipped_list'} || [
 # ---- a thread with no model is skipped -------------------------------------
 $cur_state{'slice-7777'} = 'none';
 my $no_model = sub { return { model => '' } };
-my $r4 = subs::coding_team_wake_tick(common => $common,
+my $r4 = subs::coding_team_wake_tick(common => $common, %h_local,
 	enqueue => $enqueue, current => $current, config => $no_model, now => 1030);
 is($r4->{'woken'}, 0, 'a thread with no model is not woken');
 ok((grep { ($_->{'reason'} // '') eq 'no_model' } @{ $r4->{'skipped_list'} || [] }),
@@ -110,7 +125,9 @@ subs::agent_team_add_member($common2, $t3->{'id'}, 'mcp:zed/scope-3',
 subs::agent_team_send($common2, $t3->{'id'}, 'lead-3',
 	"team:$t3->{'id'}/mcp:zed/scope-3", 'mcp work', type => 'assign', correlation_id => 'mcp-corr');
 my $r5 = subs::coding_team_wake_tick(common => $common2,
-	enqueue => $enqueue, current => sub { return { state => 'none' } }, config => $config, now => 1040);
+	enqueue => $enqueue, current => sub { return { state => 'none' } }, config => $config,
+	host_for => sub { return '' }, host_default => sub { return 'dev-box' },
+	host_resolve => $hr_simple, now => 1040);
 is($r5->{'woken'}, 0, 'remote host and non-Coding worker are not woken locally');
 is(scalar @enq, 1, 'no extra runs for the skipped workers');
 
@@ -121,16 +138,65 @@ subs::agent_team_with_lock($common, sub {
 	$a->{'wake_key'} = 'wake-corr-2:1:coding-agent/scope-1';   # woken at attempt 1
 	$a->{'attempts'} = 2;                                      # then requeued
 	$a->{'worker'} = 'coding-agent/scope-1';
-	$ros->{'members'}{'coding-agent/scope-1'}{'thread'} = 'slice-7777';
-	$ros->{'members'}{'coding-agent/scope-1'}{'host'} = 'local';
 	subs::agent_team_save($common, $ros);
 	return 1;
 });
 $cur_state{'slice-7777'} = 'none';
-my $r6 = subs::coding_team_wake_tick(common => $common,
+my $r6 = subs::coding_team_wake_tick(common => $common, %h_local,
 	enqueue => $enqueue, current => $current, config => $config, now => 1050);
 is($r6->{'woken'}, 1, 'a requeued attempt is woken again');
 is(scalar @enq, 2, 'a second run is enqueued for the requeued attempt');
+
+# ---- coding host gate: dev is the box, so another machine must not queue ----
+my $common3 = tempdir(CLEANUP => 1);
+make_path("$common3/agent-claims");
+my ($t4) = subs::agent_team_create($common3, leader => 'lead-4');
+subs::agent_team_add_member($common3, $t4->{'id'}, 'coding-agent/scope-4',
+	role => 'worker', status => 'ready', thread => 'slice-9000', host => 'local');
+subs::agent_team_send($common3, $t4->{'id'}, 'lead-4',
+	"team:$t4->{'id'}/coding-agent/scope-4", 'boxed work', type => 'assign', correlation_id => 'host-corr');
+
+# conversation host unset and the house default coding box is a peer (dev):
+# a manager on another machine must not queue locally even though the roster
+# host reads 'local' (which is relative to where the thread started).
+my @enq3;
+my $enq3 = sub { push @enq3, [@_]; return 5001 };
+my $r7 = subs::coding_team_wake_tick(common => $common3,
+	enqueue => $enq3, current => sub { return { state => 'none' } }, config => $config,
+	host_for => sub { return '' }, host_default => sub { return 'dev-box' },
+	host_resolve => $hr_simple, now => 1100);
+is($r7->{'woken'}, 0, 'a machine that is not the coding box does not queue locally');
+ok((grep { ($_->{'reason'} // '') eq 'remote_host' } @{ $r7->{'skipped_list'} || [] }),
+	'remote_host records the box gate');
+is(scalar @enq3, 0, 'no local run queued for the remote box');
+
+# the dropdown explicitly set to this machine (local): local queueing allowed.
+my $r8 = subs::coding_team_wake_tick(common => $common3,
+	enqueue => $enq3, current => sub { return { state => 'none' } }, config => $config,
+	host_for => sub { return 'local' }, host_default => sub { return 'dev-box' },
+	host_resolve => $hr_simple, now => 1110);
+is($r8->{'woken'}, 1, 'an explicit local machine choice wakes locally');
+is(scalar @enq3, 1, 'one local run queued when the dropdown says this machine');
+
+# an unknown coding host is not queued locally (safer than running it here).
+my $common4 = tempdir(CLEANUP => 1);
+make_path("$common4/agent-claims");
+my ($t5) = subs::agent_team_create($common4, leader => 'lead-5');
+subs::agent_team_add_member($common4, $t5->{'id'}, 'coding-agent/scope-5',
+	role => 'worker', status => 'ready', thread => 'slice-9100', host => 'local');
+subs::agent_team_send($common4, $t5->{'id'}, 'lead-5',
+	"team:$t5->{'id'}/coding-agent/scope-5", 'ghost host', type => 'assign', correlation_id => 'ghost-corr');
+my @enq4;
+my $r9 = subs::coding_team_wake_tick(common => $common4,
+	enqueue => sub { push @enq4, [@_]; return 5002 },
+	current => sub { return { state => 'none' } }, config => $config,
+	host_for => sub { return '' }, host_default => sub { return 'ghost-box' },
+	host_resolve => sub { my ($t, $r, $h) = @_; return ('local', undef, "unknown agent host: $h"); },
+	now => 1120);
+is($r9->{'woken'}, 0, 'an unknown coding host is not queued locally');
+ok((grep { ($_->{'reason'} // '') eq 'unknown_host' } @{ $r9->{'skipped_list'} || [] }),
+	'unknown_host records the skip');
+is(scalar @enq4, 0, 'no run queued for an unknown host');
 
 # ---- utility watcher wiring and docs ---------------------------------------
 my $util = read_file("$root/perl/utility_jobs.pl");
@@ -143,5 +209,6 @@ my $loader = read_file("$root/lib/JawnOS/Domain/Loader.pm");
 like($loader, qr/coding_team_wake_tick/, 'Loader maps the wake tick for the utility worker');
 my $doc = read_file("$root/docs/agent-teams.md");
 like($doc, qr/idle Coding.thread (?:push|wake)/i, 'docs/agent-teams.md records the idle Coding-thread wake');
+like($doc, qr/coding host|machine the conversation/i, 'docs/agent-teams.md records the coding-host gate');
 
 done_testing();

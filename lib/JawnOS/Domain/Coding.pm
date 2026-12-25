@@ -1558,6 +1558,9 @@ sub coding_team_wake_tick {
 	my $enqueue = ref $o{'enqueue'} eq 'CODE' ? $o{'enqueue'} : \&coding_run_enqueue;
 	my $current = ref $o{'current'} eq 'CODE' ? $o{'current'} : \&coding_run_current;
 	my $config  = ref $o{'config'}  eq 'CODE' ? $o{'config'}  : \&coding_conversation_config;
+	my $host_for     = ref $o{'host_for'}     eq 'CODE' ? $o{'host_for'}     : \&subs::agent_host_for;
+	my $host_default = ref $o{'host_default'} eq 'CODE' ? $o{'host_default'} : \&subs::agent_host_default;
+	my $host_resolve = ref $o{'host_resolve'} eq 'CODE' ? $o{'host_resolve'} : \&subs::agent_host_resolve;
 	my $msgdir = eval { &subs::agent_team_messages_dir($common) } // '';
 	my (@woken, @skipped);
 	opendir(my $dh, $teams_dir)
@@ -1578,10 +1581,32 @@ sub coding_team_wake_tick {
 			my $member = $roster->{'members'}{$worker};
 			next unless ref $member eq 'HASH';
 			my $thread = $member->{'thread'} // '';
-			my $host = $member->{'host'} // '';
 			next unless length $thread;
-			next unless $host eq '' || $host eq 'local';
 			next unless $worker =~ /^coding-agent(?:\/|$)/;
+			# Only the machine the conversation is set to run on wakes it. A roster's
+			# 'local' is relative to wherever the thread started, so the truth is
+			# the conversation's coding host (the IDE machine dropdown) and, when
+			# unset, the house default coding box (agent_host_default, e.g. dev).
+			# A remote or unknown host is skipped here; its own manager wakes it.
+			my $ch = eval { $host_for->($thread) };
+			$ch = '' unless defined $ch && !ref $ch;
+			if (!length $ch) {
+				my $mh = $member->{'host'} // '';
+				$mh = '' unless defined $mh && !ref $mh;
+				$ch = (length $mh && lc($mh) ne 'local') ? $mh : (eval { $host_default->() } // '');
+				$ch = '' unless defined $ch && !ref $ch;
+			}
+			my @res = eval { $host_resolve->($thread, undef, $ch) };
+			my $resolved = @res ? $res[0] : 'local';
+			my $herr = @res > 2 ? $res[2] : undef;
+			if (defined $herr && length $herr) {
+				push @skipped, { team => $tid, corr => $corr, worker => $worker, reason => 'unknown_host', host => $ch };
+				next;
+			}
+			if (defined $resolved && length $resolved && lc($resolved) ne 'local') {
+				push @skipped, { team => $tid, corr => $corr, worker => $worker, reason => 'remote_host', host => $resolved };
+				next;
+			}
 			my $attempts = ($a->{'attempts'} // 1) + 0;
 			my $key = join(':', $corr, $attempts, $worker);
 			next if defined $a->{'wake_key'} && $a->{'wake_key'} eq $key;
