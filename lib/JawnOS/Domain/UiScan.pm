@@ -2,7 +2,7 @@ package subs;
 
 # UiScan: the Scan app's protocol screen.
 #
-# Read-only glance over the unclaimed scan pool (Manager::scan_pool_items): it
+# Read-only glance over the unclaimed scan pool (subs::scan_pool_items): it
 # lists each waiting page with its file type and document kind, scrolls with
 # the wheel and keys and re-reads on Refresh.  Loaded by UiProtocol.
 use strict;
@@ -25,7 +25,8 @@ sub _ui_protocol_scan_clean {
 
 sub _ui_protocol_scan_source {
 	local $@;
-	my $items = eval { &Manager::scan_pool_items(undef) } || [];
+	my $suds = eval { &subs::session_suds(undef) };
+	my $items = eval { &subs::scan_pool_items($suds) } || [];
 	my @pages;
 	foreach my $entry (@{ ref $items eq 'ARRAY' ? $items : [] }) {
 		next unless ref $entry eq 'HASH';

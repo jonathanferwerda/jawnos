@@ -169,5 +169,32 @@ class HandoffMarkerTests(unittest.TestCase):
         self.assertEqual(nc.handoff_js(1), nc.HOST_MARKER_JS)
 
 
+class CoordinatorPageRetirementTests(unittest.TestCase):
+    def test_retirable_only_when_native_bar_views_and_rows_are_covered(self):
+        self.assertTrue(nc.page_retirable(
+            base_env(), enabled=True, content_views_enabled=True,
+            rows_covered=True))
+        self.assertFalse(nc.page_retirable(
+            base_env(), enabled=False, content_views_enabled=True,
+            rows_covered=True))
+        self.assertFalse(nc.page_retirable(
+            base_env(), enabled=True, content_views_enabled=False,
+            rows_covered=True))
+        self.assertFalse(nc.page_retirable(
+            base_env(), enabled=True, content_views_enabled=True,
+            rows_covered=False))
+
+    def test_retirable_uses_the_flag_and_session_when_enabled_is_omitted(self):
+        self.assertTrue(nc.page_retirable(
+            base_env(), content_views_enabled=True, rows_covered=True))
+        env = base_env()
+        del env["JAWNOS_COMPOSITOR_SOCKET"]
+        self.assertFalse(nc.page_retirable(
+            env, content_views_enabled=True, rows_covered=True))
+        self.assertFalse(nc.page_retirable(
+            base_env(JAWNOS_NATIVE_COORDINATOR="0"),
+            content_views_enabled=True, rows_covered=True))
+
+
 if __name__ == "__main__":
     unittest.main()

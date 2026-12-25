@@ -2975,14 +2975,35 @@ def main(argv=None):
                 elif action == "sway_desk":
                     reply = native_windows.switch_desk(args.get("id"))
                 elif action == "page_windows":
-                    reply = native_windows.report_page_windows(
-                        args.get("windows"), args.get("active_desk"))
-                    if view_obj is view:
+                    rows = args.get("windows") or []
+                    active_desk = args.get("active_desk")
+                    solo_ident = content_views.view_ident_for(
+                        content_view_state.get("views"), view_obj)
+                    if solo_ident:
+                        reports = content_view_state.setdefault("reports", {})
+                        reports[solo_ident] = rows
+                        sources = []
+                        if not content_view_state.get("coordinator_retired"):
+                            sources.append(content_view_state.get("coordinator_rows")
+                                           or [])
+                        sources.extend(reports.values())
+                        merged = content_views.merge_rows(*sources)
+                        reply = native_windows.report_page_windows(merged,
+                                                                   active_desk)
                         try:
-                            content_views_sync(args.get("windows"),
-                                               args.get("active_desk"))
+                            content_views_sync(merged, active_desk)
                         except Exception:
                             pass
+                        _maybe_retire_coordinator_page(merged)
+                    else:
+                        content_view_state["coordinator_rows"] = rows
+                        reply = native_windows.report_page_windows(rows,
+                                                                   active_desk)
+                        if view_obj is view:
+                            try:
+                                content_views_sync(rows, active_desk)
+                            except Exception:
+                                pass
                 else:
                     reply = native_windows.action(args.get("id"),
                                                   args.get("action"))
@@ -3183,7 +3204,9 @@ def main(argv=None):
     # each row gets its own top-level Manager view in solo mode. The compositor
     # binds that view's surface to the row by the jawnos-window: title prefix,
     # places/stacks it, and the coordinator stops painting the DOM window.
-    content_view_state = {"views": {}, "enabled": None, "timer": None}
+    content_view_state = {"views": {}, "enabled": None, "timer": None,
+                          "reports": {}, "coordinator_rows": [],
+                          "coordinator_retired": False}
 
     def content_views_enabled():
         cached = content_view_state.get("enabled")
@@ -3194,6 +3217,32 @@ def main(argv=None):
               and compositor_ipc.supports_page_surfaces())
         content_view_state["enabled"] = ok
         return ok
+
+    def _maybe_retire_coordinator_page(rows):
+        if content_view_state.get("coordinator_retired"):
+            return False
+        if not host_native_coordinator or not content_views_enabled():
+            return False
+        if not native_coordinator.page_retirable(
+                os.environ, enabled=host_native_coordinator,
+                content_views_enabled=True,
+                rows_covered=content_views.rows_covered(
+                    rows, content_view_state.get("reports") or {})):
+            return False
+        content_view_state["coordinator_retired"] = True
+        try:
+            page.runJavaScript("window.jawnosCoordinatorRetired = true;")
+        except Exception:
+            pass
+        try:
+            view.hide()
+        except Exception:
+            pass
+        try:
+            page.setHtml("<html><body></body></html>")
+        except Exception:
+            pass
+        return True
 
     def _coordinator_surface_js(ident, bound):
         try:
@@ -3220,11 +3269,46 @@ def main(argv=None):
         except Exception:
             pass
 
+    def _content_view_close_jawn_web(entry):
+        proc = entry.get("proc")
+        if proc is not None:
+            try:
+                proc.terminate()
+            except Exception:
+                pass
+            try:
+                proc.wait(timeout=3)
+            except Exception:
+                try:
+                    proc.kill()
+                except Exception:
+                    pass
+        shell_obj = entry.get("shell")
+        if shell_obj is not None:
+            try:
+                shell_obj.actions.shutdown()
+            except Exception:
+                pass
+            try:
+                shell_obj.stop_proxy()
+            except Exception:
+                pass
+        path = entry.get("path")
+        if path:
+            try:
+                os.unlink(path)
+            except OSError:
+                pass
+
     def _content_view_close(ident):
         entry = content_view_state["views"].pop(ident, None)
         if entry is None:
             return
+        content_view_state.get("reports", {}).pop(ident, None)
         _coordinator_surface_js(ident, False)
+        if entry.get("engine") == "jawn-web":
+            _content_view_close_jawn_web(entry)
+            return
         view_obj = entry.get("view")
         page_obj = entry.get("page")
         if view_obj is not None:
@@ -3243,11 +3327,90 @@ def main(argv=None):
             except Exception:
                 pass
 
+    def _content_view_open_jawn_web(row, ident, url):
+        import subprocess
+        shell_obj = None
+        path = None
+        try:
+            from . import jawn_web_shell
+            jawn_dir = os.path.expanduser(str(settings.get("jawn_dir") or ""))
+            host = engine.jawn_web_host(jawn_dir)
+            if not host or not os.environ.get("WAYLAND_DISPLAY"):
+                return None
+            requested = os.environ.get("JAWNOS_JAWN_WEB_RUNTIME") or "auto"
+            facts = jawn_web_shell.probe_facts(host, requested)
+            runtime = (facts.get("runtime") or {}).get("selected") or "none"
+            if not facts.get("available") or runtime == "none":
+                return None
+            opener, jar, upstream = jawn_web_shell.login_session(jawn_dir)
+            if not upstream:
+                return None
+            solo_upstream = content_views.solo_url(upstream, row)
+            if not solo_upstream:
+                return None
+            width, height = content_views.row_size(row)
+            title = content_views.surface_title(row)
+            shell_obj = jawn_web_shell.Shell(
+                host, runtime, solo_upstream, opener=opener, jar=jar,
+                upstream=upstream, width=width, height=height,
+                title=title, jawn_dir=jawn_dir)
+            local_origin = shell_obj.start_proxy()
+            parsed = urlparse(url)
+            page_url = local_origin + (parsed.path or "/manager")
+            if parsed.query:
+                page_url += "?" + parsed.query
+            path = shell_obj.view_path()
+            with open(path, "w", encoding="utf-8") as handle:
+                handle.write(shell_obj.injected_page())
+            env = dict(os.environ)
+            if jawn_dir:
+                env.setdefault("JAWNOS_ROOT", jawn_dir)
+            argv = content_views.jawn_web_host_argv(
+                host, runtime, page_url, row, title=title,
+                width=width, height=height) + [path]
+            log_path = os.path.join(state_dir(), "jawn-web-content-view.log")
+            try:
+                os.makedirs(os.path.dirname(log_path), exist_ok=True)
+            except OSError:
+                pass
+            with open(log_path, "ab") as log:
+                proc = subprocess.Popen(
+                    argv, env=env, stdout=log, stderr=log,
+                    start_new_session=True, close_fds=True)
+            return {"view": None, "page": None, "row": dict(row),
+                    "shown": True, "engine": "jawn-web", "shell": shell_obj,
+                    "proc": proc, "path": path, "argv": argv}
+        except Exception as exc:
+            if os.environ.get("JAWNOS_QT_DEBUG"):
+                sys.stderr.write("qt-content-view open %s jawn-web failed: %s\n"
+                                 % (ident, exc))
+            if shell_obj is not None:
+                try:
+                    shell_obj.stop_proxy()
+                except Exception:
+                    pass
+            if path:
+                try:
+                    os.unlink(path)
+                except OSError:
+                    pass
+            return None
+
     def _content_view_open(row):
         ident = str(row.get("id") or "").strip()
         url = content_views.solo_url(manager or manager_base, row)
         if not ident or not url:
             return None
+        if content_views.jawn_web_enabled(settings, os.environ):
+            entry = _content_view_open_jawn_web(row, ident, url)
+            if entry is not None:
+                content_view_state["views"][ident] = entry
+                _coordinator_surface_js(ident, True)
+                if os.environ.get("JAWNOS_QT_DEBUG"):
+                    sys.stderr.write(
+                        "qt-content-view open %s engine=jawn-web url=%s\n"
+                        % (ident, url))
+                return entry.get("view")
         try:
             solo = JawnView(settings, save_state=False)
             solo_page = JawnPage(profile, solo,
@@ -3274,6 +3437,7 @@ def main(argv=None):
                 pass
             install_bridge(solo_page, solo, host or "", manager_base,
                            desktop_js,
+                           extra_js=content_views.self_report_js(),
                            native_origin=url_origin(manager) if manager else "",
                            native_local=bool(manager), host_backdrop=False)
             solo.setWindowTitle(content_views.surface_title(row))
@@ -3315,8 +3479,11 @@ def main(argv=None):
         title = content_views.surface_title(row)
         if not title:
             return
+        view_obj = entry.get("view")
+        if view_obj is None:
+            return
         try:
-            entry["view"].setWindowTitle(title)
+            view_obj.setWindowTitle(title)
         except Exception:
             pass
 

@@ -551,8 +551,14 @@ Headless verification 2026-12-25 (wlroots target box, grim screencopy): `t/2118-
    placement/sizing/stacking, focus, `page-snapshot`, occluded-view unmapping).
    Page-surface title-bar controls are now in through the `page-actions`
    channel (`page-action` queues one; page-window reporting returns actions).
-   Still to build: retiring the coordinator WebEngine page for the “no web-engine
-   process” exit (engine work). xdg-decoration is exposed and forced server-side.
+   Coordinator WebEngine page retirement is wired (job 00000124): solo views
+   self-report their rows (`content_views.self_report_js`,
+   `JawnDesktop.hostSoloView`), `qt_shell.py` merges them and
+   `native_coordinator.page_retirable` hides and unloads the coordinator Manager
+   document once the native bar, content views and full row coverage are present;
+   the legacy coordinator page stays the default. `jawn-web` content surfaces bind
+   with `--content-view --app-id` (job 00000247) and the content-view engine can
+   select `jawn-web` (job 00000250). xdg-decoration is exposed and forced server-side.
    Design and slices: `docs/compositor-backed-engine.md`.
 2. **Input/desktop conventions:** screen capture protocols (`wlr-screencopy`,
    `ext-image-copy-capture`, `export-dmabuf`, `xdg-output`) are exposed for

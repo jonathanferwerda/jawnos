@@ -486,6 +486,31 @@ machines and beats the current idle cost. After this, effort moves to A.
   windows and a title-bar drag-move; `main.c` animates
   open/move/resize/pile motion for page surfaces and leaves a fading close
   ghost that outlives client unmap.
+- **jawn-web host content-surface binding landed 2026-12-25 (job 00000247):**
+  `engine/crates/jawn-web/src/bin/jawn_web.rs` accepts `--content-view --app-id ID`
+  and `--rect X,Y,W,H`, opens its toplevel through `WaylandWindow::open_with_app_id`
+  with the `jawnos-window:<id>` app id, follows the compositor `list` row
+  (visible/occluded/minimized/desk) to suppress frames, drains `page-actions`
+  (close exits, minimize toggles hidden, fullscreen re-presents) and routes seat
+  input to the page DOM/forms. Pure identity, rect, row-state and action tests
+  run in the binary target; `t/2118-compositor-headless.t` stays the wlroots-box
+  check.
+- **jawn-web content-view selection landed 2026-12-25 (job 00000250):**
+  `desktop/jawnos_desktop/content_views.py` selects the engine from
+  `JAWNOS_CONTENT_VIEW_ENGINE` or the `content_view_engine` setting (default `qt`)
+  and builds `jawn_web_host_argv`; `qt_shell.py` opens one jawn-web content view per
+  row through the jawn-web shell proxy and login session, closes its proxy and
+  process with the row, and falls back to the legacy Qt solo view when the host,
+  backend or Wayland session is unavailable. Tests: `desktop/tests/test_content_views.py`.
+- **Coordinator WebEngine page retirement landed 2026-12-25 (job 00000124):**
+  `content_views.py` adds `self_report_js`/`merge_rows`/`rows_covered`/`view_ident_for`
+  and `saved_window_rows`; `03_page_windows.js` lets a solo view with the
+  `JawnDesktop.hostSoloView` marker report its own row; `qt_shell.py` merges solo
+  and coordinator snapshots and calls `native_coordinator.page_retirable` to hide
+  and unload the coordinator Manager document once the native bar, content views
+  and full row coverage are present (legacy coordinator page remains default).
+  Tests: `desktop/tests/test_native_coordinator.py`, `desktop/tests/test_content_views.py`,
+  `t/2102-compositor-content-views.t`.
 - A single-window Manager route/mode and a small coordinator page keep sockets
   alive while hidden app views throttle/freeze instead of the mains no-throttle
   rule.
@@ -1368,6 +1393,12 @@ channel) remain.
   through `JawnOS::Platform::Process` (no remote relay, no raw pid table) for the Process Monitor
   headline (`process_monitor.refresh`). All five register through `UiProtocol`, require in
   `UiProtocol.pm` and map in `Domain/Loader.pm`. Tests: `t/2111-engine-ui-apps.t`.
+- **A1 Scan pool reads OCR without a controller landed 2026-12-25 (job 00000232):**
+  `lib/JawnOS/Domain/Scan.pm` adds `subs::scan_pool_items($suds)`, the unclaimed scan
+  pool read with a supplied decryption key (an empty key leaves OCR blank and the
+  kind `blank`); `Manager::scan_pool_items($c)` delegates with the session key and
+  `UiScan.pm` calls it with `subs::session_suds(undef)`. Tests:
+  `t/2111-engine-ui-apps.t`, `t/293-scan-app.t`.
 - **A1 Market, Warehouse, Accounting, Cards and Scan protocol screens landed 2026-12-25:**
   five more read-only protocol screens join the app ports. `lib/JawnOS/Domain/UiMarket.pm`
   reads the shopping list through `Manager::market_list()` and lists each row with its
@@ -4003,6 +4034,12 @@ compiled for Android.
   `data_url_decodes_png_and_rejects_bad_input`,
   `image_dimension_and_corrupt_stream_caps_are_enforced` and
   `t/2138-jawn-web-a7-five-slices.t`.
+- **A7 createImageBitmap landed 2026-12-25 (job 00000222):** `image_decode.rs`
+  adds the `createImageBitmap` shim (data URL, existing `Image`, and Blob
+  `arrayBuffer`), resolving to a bitmap drawable through `ctx.drawImage`; the
+  PNG inflate and GIF LZW decoders were already in. WebP decode remains tracked as
+  a follow-up. Tests: crate `image_decode` tests and
+  `engine/crates/jawn-web/tests/raster_image.rs`.
 - **A7 WebGL shim core landed 2026-12-24:** `src/webgl.rs` adds
   `WebGlHub`/`WebGlContext` with shader/program objects (attribute and uniform
   locations parsed from source), vertex buffers/attributes, a colour uniform,

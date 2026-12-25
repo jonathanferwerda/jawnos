@@ -294,6 +294,45 @@ sub scan_doc_kind {
 	return 'document';
 }
 
+# The unclaimed scan pool, read with a key rather than a controller: each
+# waiting page with its guessed kind and the start of its OCR text, newest
+# first.  Pass the house key ($suds); an empty key leaves the text blank.
+sub scan_pool_items {
+	my ($suds) = @_;
+	my $held = eval {
+		&db_select('appointments', undef, { app => 'scan', source => 'unclaimed' })->hashes
+	} || [];
+	my @items;
+	foreach my $h ( @{ ref $held eq 'ARRAY' ? $held : [] } ) {
+		$h = { %{$h} } if ref $h eq 'HASH';
+		next unless ref $h eq 'HASH';
+		my $files = eval { decode_json($h->{'file'}) } || [];
+		next unless ref $files eq 'ARRAY' && scalar @{$files};
+		my $text = '';
+		foreach my $f ( @{$files} ) {
+			next unless ref $f eq 'HASH' && $f->{'uuid'};
+			my $ocr = '';
+			if ((defined $suds && "$suds" ne '') && (($f->{'ocr'} || '') ne '')) {
+				$ocr = eval { &note_decrypter($suds, $f->{'ocr'}) } || '';
+			}
+			$text = $ocr if $text eq '';
+			(my $name = $f->{'f'} || '') =~ s{.*/}{};
+			push @items, {
+				file_uuid   => $f->{'uuid'},
+				appt_uuid   => $h->{'uuid'},
+				app         => 'scan',
+				name        => $name,
+				file_type   => (eval { &media_file_type($f->{'f'} || '') } || 'file'),
+				kind        => (eval { &scan_doc_kind($ocr) } || 'blank'),
+				text        => (length $ocr > 300 ? substr($ocr, 0, 300) : $ocr),
+				server_time => $f->{'server_time'} || $h->{'server_time'} || 0,
+				warranty    => $h->{'warranty'} || 0,
+			};
+		}
+	}
+	return [ sort { ($b->{'server_time'} || 0) <=> ($a->{'server_time'} || 0) } @items ];
+}
+
 # ---- what the automatic scan service does ----------------------------------
 # The ADF watcher and the Scan app share one rule per scanner, kept house-wide in
 # the settings table (device 'all') so every machine reads the same choice. A

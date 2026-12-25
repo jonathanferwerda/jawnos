@@ -392,8 +392,74 @@ pub const IMAGE_SHIM_JS: &str = r##"
     }
     return undefined;
   };
+  function makeBitmap(id, width, height) {
+    return {
+      width: Number(width) || 0,
+      height: Number(height) || 0,
+      _jawnImageId: Number(id),
+      close: function () { this.width = 0; this.height = 0; this._jawnImageId = undefined; }
+    };
+  }
+  function bitmapFromSource(source) {
+    if (source === undefined || source === null) {
+      return { ok: false, error: 'createImageBitmap requires an image source' };
+    }
+    if (typeof source === 'string') {
+      if (typeof __jawn_image_load !== 'function') {
+        return { ok: false, error: 'image decoding is unavailable' };
+      }
+      var data = null;
+      try { data = JSON.parse(String(__jawn_image_load(source))); } catch (e) { data = null; }
+      if (data && data.ok) {
+        return { ok: true, id: data.id, width: data.width, height: data.height };
+      }
+      return { ok: false, error: (data && data.error) ? String(data.error) : 'failed to decode image source' };
+    }
+    if (typeof source === 'object' && source._jawnImageId !== undefined && source._jawnImageId !== null && !isNaN(Number(source._jawnImageId))) {
+      return {
+        ok: true,
+        id: Number(source._jawnImageId),
+        width: Number(source.naturalWidth || source.width) || 0,
+        height: Number(source.naturalHeight || source.height) || 0
+      };
+    }
+    return { ok: false, error: 'unsupported createImageBitmap source' };
+  }
+  function blobDataUrl(blob) {
+    if (typeof blob._jawnDataUrl === 'string') { return Promise.resolve(blob._jawnDataUrl); }
+    if (typeof blob.dataUrl === 'string') { return Promise.resolve(blob.dataUrl); }
+    if (typeof blob.arrayBuffer === 'function' && typeof btoa === 'function' && typeof Uint8Array === 'function') {
+      return blob.arrayBuffer().then(function (buffer) {
+        var bytes = new Uint8Array(buffer);
+        var binary = '';
+        for (var i = 0; i < bytes.length; i++) { binary += String.fromCharCode(bytes[i]); }
+        return 'data:' + (blob.type || 'application/octet-stream') + ';base64,' + btoa(binary);
+      });
+    }
+    return Promise.reject(new Error('unsupported Blob source for createImageBitmap'));
+  }
+  globalThis.createImageBitmap = function (source) {
+    if (typeof Promise !== 'function' || !Promise.resolve) {
+      throw new Error('createImageBitmap requires Promise support');
+    }
+    return Promise.resolve().then(function () {
+      if (source && typeof source === 'object' && typeof source.arrayBuffer === 'function' && source._jawnImageId === undefined) {
+        return blobDataUrl(source).then(function (url) {
+          var result = bitmapFromSource(url);
+          if (!result.ok) { throw new Error(result.error); }
+          return makeBitmap(result.id, result.width, result.height);
+        });
+      }
+      var result = bitmapFromSource(source);
+      if (!result.ok) { throw new Error(result.error); }
+      return makeBitmap(result.id, result.width, result.height);
+    });
+  };
   globalThis.Image = Image;
-  if (globalThis.window) { globalThis.window.Image = Image; }
+  if (globalThis.window) {
+    globalThis.window.Image = Image;
+    globalThis.window.createImageBitmap = globalThis.createImageBitmap;
+  }
 })();
 "##;
 

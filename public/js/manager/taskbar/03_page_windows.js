@@ -14,9 +14,12 @@ var jawnosPageWindowsInFlight = false;
 var jawnosPageWindowsTimer = 0;
 
 function jawnosPageWindowsSupported() {
-	return !window.jawnos_solo_view
-		&& !!(window.JawnDesktop && window.JawnDesktop.hostWindows
-		&& typeof jawnosDesktopCall === 'function');
+	if (!(window.JawnDesktop && window.JawnDesktop.hostWindows
+		&& typeof jawnosDesktopCall === 'function')) { return false; }
+	// The coordinator reports every .wind row; a solo content view reports
+	// only its own row when the shell injects the hostSoloView marker.
+	if (window.jawnos_solo_view && !window.JawnDesktop.hostSoloView) { return false; }
+	return true;
 }
 
 // The coordinator keeps a surface-bound window's .wind as its model row but

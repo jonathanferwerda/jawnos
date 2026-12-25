@@ -15,10 +15,12 @@ that actually launch the returned argv and withdraw the Qt coordinator chrome;
 until every condition below is met the answer is off and the Qt coordinator
 runs exactly as before.
 
-Phased handoff: the hidden Qt coordinator page stays alive for now. It still
-owns the Manager socket, app key, peer/media bridge and the ``page_windows``
-reporting that populates the compositor window list the native bar displays.
-Killing that WebEngine process is the later Slice 5/6 cutover, not this seam.
+Phased handoff: the hidden Qt coordinator page used to stay alive for the
+Manager socket, app key, peer/media bridge and the ``page_windows`` reporting
+that populates the compositor window list the native bar displays. Now solo
+content views report their own page-window rows, so once every row is covered
+the coordinator page is no longer required and the shell retires it
+(``page_retirable``).
 
 Enable with ``JAWNOS_NATIVE_COORDINATOR=1`` inside a jawnos compositor session
 (the session wrapper exports ``JAWNOS_COMPOSITOR_SOCKET``). It is never enabled
@@ -114,10 +116,10 @@ def launch_argv(host):
 # The Qt-web coordinator page's half of the handoff: when the native jawn-ui
 # coordinator bar is running on the compositor, the Qt coordinator page
 # withdraws its own visible coordinator bar (the HTML taskbar) so the native bar
-# is the only one. The page itself stays alive for the Manager socket, app key
-# and page_windows reporting; killing the WebEngine process is the later Slice
-# 5/6 cutover. This mirrors bridge.HOST_BACKDROP_JS: a marker on
-# window.JawnDesktop and a class on <html>/<body> that the stylesheet keys off.
+# is the only one. Solo views self-report their page-window rows, so the
+# coordinator page can be retired once they cover every row (page_retirable).
+# This mirrors bridge.HOST_BACKDROP_JS: a marker on window.JawnDesktop and a
+# class on <html>/<body> that the stylesheet keys off.
 HOST_MARKER_JS = """
 (function () {
     window.JawnDesktop = window.JawnDesktop || {};
@@ -195,6 +197,21 @@ def evaluate(env, *, root=None, compositor_available=False, page_surfaces=False,
         "socket": socket_path,
         "argv": launch_argv(host) if enabled else [],
     }
+
+
+def page_retirable(env, *, enabled=None, content_views_enabled=False,
+                   rows_covered=False):
+    """Whether the coordinator WebEngine page is no longer required.
+
+    True when the native coordinator bar is running, the compositor session
+    has content views, and every reported page-window row is covered by a
+    self-reporting solo view. The legacy coordinator page stays required in
+    every other case.
+    """
+    env = env or {}
+    if enabled is None:
+        enabled = flag_enabled(env) and bool(compositor_socket(env))
+    return bool(enabled and content_views_enabled and rows_covered)
 
 
 def _real_probes():

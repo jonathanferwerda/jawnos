@@ -142,6 +142,94 @@ fn bad_image_fires_onerror_without_drawing() {
     );
 }
 
+#[test]
+fn create_image_bitmap_from_data_url_draws_and_rejects_bad_input() {
+    let url = bmp_data_url();
+    let url_json = serde_json_string(&url);
+    let html = format!(
+        r#"<html><body><canvas id="c"></canvas><script>
+      var c = document.getElementById('c');
+      c.width = 4; c.height = 4;
+      var ctx = c.getContext('2d');
+      globalThis.__loaded = '';
+      globalThis.__drawn = 0;
+      globalThis.__rejected = 0;
+      globalThis.__unexpected = 0;
+      createImageBitmap({url_json}).then(function (b) {{
+        globalThis.__loaded = b.width + 'x' + b.height;
+        ctx.drawImage(b, 0, 0, 4, 4);
+        globalThis.__drawn = 1;
+        b.close();
+        return createImageBitmap({{}});
+      }}).then(function () {{
+        globalThis.__unexpected = 1;
+      }}, function () {{
+        globalThis.__rejected = 1;
+      }});
+      </script></body></html>"#,
+        url_json = url_json
+    );
+    let mut page = Page::parse(&html);
+    let mut runtime = select_runtime(Some("jawnjs")).unwrap();
+    let report = page
+        .run_page("http://127.0.0.1:9000/manager", &mut *runtime, &PagePolicy::first_party(), 0)
+        .expect("page runs");
+    assert!(report.ok(), "script failures: {:?}", report.failures);
+    runtime.drain_jobs().unwrap();
+    assert_eq!(
+        runtime.eval("globalThis.__loaded").unwrap(),
+        JsValue::String("2x2".to_string())
+    );
+    assert_eq!(runtime.eval("globalThis.__drawn").unwrap(), JsValue::Number(1.0));
+    assert_eq!(runtime.eval("globalThis.__rejected").unwrap(), JsValue::Number(1.0));
+    assert_eq!(runtime.eval("globalThis.__unexpected").unwrap(), JsValue::Number(0.0));
+    let frame = page.frame(4, 4);
+    let blue = frame.pixel(0, 0);
+    assert_eq!((blue.r, blue.g, blue.b), (0, 0, 255));
+    let green = frame.pixel(3, 3);
+    assert_eq!((green.r, green.g, green.b), (0, 255, 0));
+}
+
+#[test]
+fn create_image_bitmap_from_an_image_draws_into_the_canvas() {
+    let url = bmp_data_url();
+    let url_json = serde_json_string(&url);
+    let html = format!(
+        r#"<html><body><canvas id="c"></canvas><script>
+      var c = document.getElementById('c');
+      c.width = 4; c.height = 4;
+      var ctx = c.getContext('2d');
+      globalThis.__loaded = '';
+      globalThis.__drawn = 0;
+      var img = new Image();
+      img.onload = function () {{
+        createImageBitmap(img).then(function (b) {{
+          globalThis.__loaded = b.width + 'x' + b.height;
+          ctx.drawImage(b, 0, 0, 4, 4);
+          globalThis.__drawn = 1;
+        }});
+      }};
+      img.src = {url_json};
+      </script></body></html>"#,
+        url_json = url_json
+    );
+    let mut page = Page::parse(&html);
+    let mut runtime = select_runtime(Some("jawnjs")).unwrap();
+    let report = page
+        .run_page("http://127.0.0.1:9000/manager", &mut *runtime, &PagePolicy::first_party(), 0)
+        .expect("page runs");
+    assert!(report.ok(), "script failures: {:?}", report.failures);
+    runtime.drain_jobs().unwrap();
+    assert_eq!(
+        runtime.eval("globalThis.__loaded").unwrap(),
+        JsValue::String("2x2".to_string())
+    );
+    assert_eq!(runtime.eval("globalThis.__drawn").unwrap(), JsValue::Number(1.0));
+    let frame = page.frame(4, 4);
+    let red = frame.pixel(0, 3);
+    assert_eq!((red.r, red.g, red.b), (255, 0, 0));
+}
+
 fn serde_json_string(text: &str) -> String {
     let mut out = String::from("\"");
     for ch in text.chars() {

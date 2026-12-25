@@ -1791,6 +1791,11 @@ and `src/layout_api.rs` reports `clip`. Tests: the crate's `parses_overflow`,
   `jawn-ui::ImageData`, including `data:image/...;base64,...` URLs, with
   dimension/pixel caps; `lib.rs` declares the module. Tests: crate
   `image_decode` tests and `t/2138-jawn-web-a7-five-slices.t`.
+- **A7 createImageBitmap landed 2026-12-25 (job 00000222):** `image_decode.rs`
+  installs `createImageBitmap` for data URLs, existing `Image` objects and Blob
+  `arrayBuffer` sources, resolving to a bitmap usable by `ctx.drawImage`; PNG
+  inflate and GIF LZW were already in and WebP decode stays a tracked follow-up.
+  Tests: crate `image_decode` tests and `tests/raster_image.rs`.
 - **A7 WebGL shim core landed 2026-12-24:** `webgl.rs` adds
   `WebGlHub`/`WebGlContext` (shaders, programs, buffers, attributes,
   uniforms, clear/viewport, `readPixels`, software `drawArrays` rasterizing

@@ -29,7 +29,8 @@ fn usage() {
     println!(
         "usage: jawn-web [render|host] [--width N] [--height N] [--out FILE] \
          [--seconds N] [--title TEXT] [--runtime NAME] [--url URL] \
-         [--first-party] [--route-bridge] [FILE]"
+         [--first-party] [--route-bridge] [--content-view --app-id ID] \
+         [--rect X,Y,W,H] [FILE]"
     );
 }
 
@@ -102,6 +103,204 @@ fn present_frame(
     }
 }
 
+fn parse_rect_parts(value: &str) -> Option<(u32, u32)> {
+    let parts: Vec<&str> = value.split(',').collect();
+    if parts.len() != 4 {
+        return None;
+    }
+    let mut nums = [0i64; 4];
+    for (index, part) in parts.iter().enumerate() {
+        nums[index] = part.trim().parse::<i64>().ok()?;
+    }
+    if nums[2] <= 0 || nums[3] <= 0 {
+        return None;
+    }
+    Some((nums[2] as u32, nums[3] as u32))
+}
+
+fn parse_rect(value: &str) -> (u32, u32) {
+    match parse_rect_parts(value) {
+        Some(size) => size,
+        None => {
+            eprintln!("jawn-web: --rect wants X,Y,W,H");
+            std::process::exit(2);
+        }
+    }
+}
+
+fn content_view_app_id(value: &str) -> String {
+    let trimmed = value.trim();
+    if trimmed.is_empty() {
+        return String::new();
+    }
+    if trimmed.starts_with(jawn_ui::PAGE_SURFACE_PREFIX) {
+        trimmed.to_string()
+    } else {
+        jawn_ui::page_surface_app_id(trimmed)
+    }
+}
+
+fn content_view_page_id(app_id: &str) -> String {
+    app_id
+        .trim()
+        .strip_prefix(jawn_ui::PAGE_SURFACE_PREFIX)
+        .unwrap_or(app_id.trim())
+        .split_whitespace()
+        .next()
+        .unwrap_or("")
+        .to_string()
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct PageRowState {
+    found: bool,
+    visible: bool,
+    minimized: bool,
+    width: u32,
+    height: u32,
+}
+
+impl Default for PageRowState {
+    fn default() -> Self {
+        PageRowState {
+            found: false,
+            visible: true,
+            minimized: false,
+            width: 0,
+            height: 0,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ViewAction {
+    Close,
+    Minimize,
+    Fullscreen,
+}
+
+/// Read the bound page row from a compositor `list` line. A hidden, occluded,
+/// minimized or off-desk row is not shown; an unreadable line keeps the view
+/// visible instead of blanking it.
+fn page_row_state(list_line: &str, page_id: &str) -> PageRowState {
+    let screen = match jawn_ui::CoordinatorScreen::from_list_line(list_line) {
+        Ok(screen) => screen,
+        Err(_) => return PageRowState::default(),
+    };
+    let Some(row) = screen
+        .rows
+        .iter()
+        .find(|row| row.kind == "page" && row.id == page_id)
+    else {
+        return PageRowState {
+            found: false,
+            visible: false,
+            minimized: false,
+            width: 0,
+            height: 0,
+        };
+    };
+    let visible = row.visible
+        && !row.occluded
+        && !row.minimized
+        && row.desk == screen.active_desk;
+    PageRowState {
+        found: true,
+        visible,
+        minimized: row.minimized,
+        width: row.rect.width.max(0) as u32,
+        height: row.rect.height.max(0) as u32,
+    }
+}
+
+fn take_json_string(input: &str) -> Option<(String, &str)> {
+    let mut chars = input.char_indices();
+    let (_, first) = chars.next()?;
+    if first != '"' {
+        return None;
+    }
+    let mut out = String::new();
+    let mut escaped = false;
+    for (index, ch) in chars {
+        if escaped {
+            out.push(ch);
+            escaped = false;
+            continue;
+        }
+        if ch == '\\' {
+            escaped = true;
+            continue;
+        }
+        if ch == '"' {
+            return Some((out, &input[index + 1..]));
+        }
+        out.push(ch);
+    }
+    None
+}
+
+/// Parse a `page-actions` reply line into every queued `(id, action)` pair.
+fn parse_actions_line(line: &str) -> Vec<(String, ViewAction)> {
+    let mut out = Vec::new();
+    for chunk in line.split("{\"id\":").skip(1) {
+        let Some((id, rest)) = take_json_string(chunk) else {
+            continue;
+        };
+        let Some(pos) = rest.find("\"action\":") else {
+            continue;
+        };
+        let after = rest[pos + "\"action\":".len()..].trim_start();
+        let Some((action, _)) = take_json_string(after) else {
+            continue;
+        };
+        let verb = match action.as_str() {
+            "close" => ViewAction::Close,
+            "minimize" => ViewAction::Minimize,
+            "fullscreen" => ViewAction::Fullscreen,
+            _ => continue,
+        };
+        out.push((id, verb));
+    }
+    out
+}
+
+fn actions_for_page(line: &str, page_id: &str) -> Vec<ViewAction> {
+    parse_actions_line(line)
+        .into_iter()
+        .filter(|(id, _)| id == page_id)
+        .map(|(_, action)| action)
+        .collect()
+}
+
+fn compositor_socket_path() -> Option<String> {
+    if let Ok(explicit) = std::env::var("JAWNOS_COMPOSITOR_SOCKET") {
+        if !explicit.trim().is_empty() {
+            return Some(explicit.trim().to_string());
+        }
+    }
+    if let Ok(runtime) = std::env::var("XDG_RUNTIME_DIR") {
+        if !runtime.trim().is_empty() {
+            return Some(format!("{}/jawnos-compositor.sock", runtime.trim()));
+        }
+    }
+    None
+}
+
+fn compositor_request(socket: &str, command: &str) -> Option<String> {
+    use std::io::{BufRead, BufReader, Write};
+    use std::os::unix::net::UnixStream;
+    use std::time::Duration;
+    let mut stream = UnixStream::connect(socket).ok()?;
+    let _ = stream.set_read_timeout(Some(Duration::from_millis(250)));
+    let _ = stream.set_write_timeout(Some(Duration::from_millis(250)));
+    stream.write_all(command.as_bytes()).ok()?;
+    stream.write_all(b"\n").ok()?;
+    let mut reader = BufReader::new(stream);
+    let mut line = String::new();
+    reader.read_line(&mut line).ok()?;
+    Some(line)
+}
+
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let raw_args: Vec<String> = std::env::args().skip(1).collect();
     if raw_args.iter().any(|arg| arg == jawn_web::CONTENT_PROCESS_FLAG) {
@@ -150,6 +349,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut url_arg: Option<String> = None;
     let mut first_party = false;
     let mut route_bridge = false;
+    let mut content_view = false;
+    let mut content_app_id_arg: Option<String> = None;
+    let mut rect_size: Option<(u32, u32)> = None;
 
     let mut args = raw_args.into_iter();
     while let Some(arg) = args.next() {
@@ -188,6 +390,18 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             "--route-bridge" => {
                 route_bridge = true;
             }
+            "--content-view" | "--view" => {
+                content_view = true;
+            }
+            "--app-id" | "--page-window" => {
+                let value = args.next().ok_or("--app-id wants an id")?;
+                content_app_id_arg = Some(value);
+                content_view = true;
+            }
+            "--rect" => {
+                let value = args.next().ok_or("--rect wants X,Y,W,H")?;
+                rect_size = Some(parse_rect(&value));
+            }
             "--capabilities" => {
                 capabilities = true;
             }
@@ -213,6 +427,20 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     if capabilities {
         println!("{}", jawn_web::runtime_capabilities_json());
         return Ok(());
+    }
+
+    let content_app_id = content_app_id_arg
+        .as_deref()
+        .map(content_view_app_id)
+        .unwrap_or_default();
+    if content_view && content_app_id.is_empty() {
+        eprintln!("jawn-web: --content-view wants --app-id ID or --page-window ID");
+        std::process::exit(2);
+    }
+    let content_page_id = content_view_page_id(&content_app_id);
+    if let Some((rect_width, rect_height)) = rect_size {
+        width = rect_width;
+        height = rect_height;
     }
 
     // Select and construct the requested JS backend, degrading with a clean
@@ -309,19 +537,78 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         return Ok(());
     }
 
-    let mut window = jawn_ui::WaylandWindow::open(&title, width, height)?;
+    let mut window = if content_view {
+        jawn_ui::WaylandWindow::open_with_app_id(&title, &content_app_id, width, height)?
+    } else {
+        jawn_ui::WaylandWindow::open(&title, width, height)?
+    };
+    let compositor_socket = if content_view {
+        compositor_socket_path()
+    } else {
+        None
+    };
+    let mut row_state = PageRowState::default();
+    if content_view {
+        if let Some(socket) = compositor_socket.as_deref() {
+            if let Some(line) = compositor_request(socket, "list") {
+                row_state = page_row_state(&line, &content_page_id);
+            }
+        }
+    }
+    let mut hidden_by_action = false;
+    let mut visible = row_state.visible && !hidden_by_action;
+    let mut last_visible = visible;
     let mut frame = page.frame(window.width() as i32, window.height() as i32);
-    present_frame(&mut window, &frame)?;
+    if visible {
+        present_frame(&mut window, &frame)?;
+    }
     let deadline = seconds.map(|s| Instant::now() + Duration::from_secs_f32(s.max(0.0)));
+    let content_refresh = Duration::from_millis(500);
     while window.is_running() {
+        let mut force_present = false;
+        if content_view {
+            if let Some(socket) = compositor_socket.as_deref() {
+                if let Some(line) = compositor_request(socket, "list") {
+                    row_state = page_row_state(&line, &content_page_id);
+                }
+                if let Some(line) = compositor_request(socket, "page-actions") {
+                    for action in actions_for_page(&line, &content_page_id) {
+                        match action {
+                            ViewAction::Close => return Ok(()),
+                            ViewAction::Minimize => {
+                                hidden_by_action = !hidden_by_action;
+                                force_present = !hidden_by_action;
+                            }
+                            ViewAction::Fullscreen => {
+                                force_present = true;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        visible = row_state.visible && !hidden_by_action;
+        if visible != last_visible {
+            if visible {
+                force_present = true;
+            }
+            last_visible = visible;
+        }
+        if force_present && visible {
+            let (w, h) = (window.width() as i32, window.height() as i32);
+            frame = page.frame(w, h);
+            present_frame(&mut window, &frame)?;
+        }
         if let Some((new_width, new_height)) = window.take_resize() {
             if new_width > 0 && new_height > 0 {
                 frame = page.frame(new_width as i32, new_height as i32);
-                present_frame(&mut window, &frame)?;
+                if visible {
+                    present_frame(&mut window, &frame)?;
+                }
             }
         }
         let events = window.take_input();
-        if !events.is_empty() {
+        if !events.is_empty() && visible {
             let (w, h) = (window.width() as i32, window.height() as i32);
             let boxes = jawn_web::layout_element_boxes(
                 &page.document(),
@@ -364,6 +651,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 timeout = Some(timeout.map(|t| t.min(wait)).unwrap_or(wait));
             }
         }
+        if content_view {
+            timeout = Some(
+                timeout
+                    .map(|t| t.min(content_refresh))
+                    .unwrap_or(content_refresh),
+            );
+        }
 
         window.poll(timeout)?;
 
@@ -375,7 +669,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     // compositor keep running (A4.1 watchdog/error containment).
                     eprintln!("jawn-web: pump: {error}");
                 }
-                if page.is_dirty() {
+                if page.is_dirty() && visible {
                     let (w, h) = (window.width(), window.height());
                     frame = page.frame(w as i32, h as i32);
                     let _ = present_frame(&mut window, &frame);
@@ -385,4 +679,60 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     println!("presented {}x{} page in {:?}", window.width(), window.height(), title);
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn content_view_identity_accepts_bare_and_prefixed_ids() {
+        assert_eq!(content_view_app_id("window_10"), "jawnos-window:window_10");
+        assert_eq!(
+            content_view_app_id("jawnos-window:window_10"),
+            "jawnos-window:window_10"
+        );
+        assert_eq!(content_view_app_id("  "), "");
+        assert_eq!(content_view_page_id("jawnos-window:window_10"), "window_10");
+        assert_eq!(content_view_page_id("window_10 Inbox"), "window_10");
+        assert_eq!(content_view_page_id("   "), "");
+    }
+
+    #[test]
+    fn rect_parser_accepts_the_row_geometry() {
+        assert_eq!(parse_rect_parts("10,20,500,400"), Some((500, 400)));
+        assert_eq!(parse_rect_parts("0,0,320,200"), Some((320, 200)));
+        assert_eq!(parse_rect_parts("10,20,0,400"), None);
+        assert_eq!(parse_rect_parts("10,20,500"), None);
+        assert_eq!(parse_rect_parts("bad"), None);
+    }
+
+    #[test]
+    fn page_row_state_follows_visible_and_occluded_rows() {
+        let line = r#"{"ok":true,"active_desk":1,"usable":[0,0,1280,690],"windows":[{"kind":"page","id":"window_10","app":"mail","title":"Inbox","x":40,"y":70,"w":500,"h":400,"focused":false,"mapped":true,"visible":true,"occluded":false,"minimized":false,"desk":1,"stack":5},{"kind":"page","id":"window_11","app":"notes","title":"Notes","x":0,"y":0,"w":500,"h":400,"focused":false,"mapped":true,"visible":true,"occluded":true,"minimized":false,"desk":1,"stack":6},{"kind":"page","id":"window_12","app":"clock","title":"Clock","x":0,"y":0,"w":500,"h":400,"focused":false,"mapped":true,"visible":true,"occluded":false,"minimized":false,"desk":2,"stack":7}]}"#;
+        let shown = page_row_state(line, "window_10");
+        assert!(shown.found && shown.visible);
+        assert_eq!((shown.width, shown.height), (500, 400));
+        let occluded = page_row_state(line, "window_11");
+        assert!(occluded.found && !occluded.visible);
+        let off_desk = page_row_state(line, "window_12");
+        assert!(off_desk.found && !off_desk.visible);
+        assert!(!page_row_state(line, "window_99").found);
+        assert!(page_row_state("not json", "window_10").visible);
+    }
+
+    #[test]
+    fn page_actions_are_filtered_by_page_id() {
+        let line = r#"{"ok":true,"actions":[{"id":"window_10","action":"close"},{"id":"window_11","action":"minimize"},{"id":"window_10","action":"fullscreen"}]}"#;
+        assert_eq!(
+            actions_for_page(line, "window_10"),
+            vec![ViewAction::Close, ViewAction::Fullscreen]
+        );
+        assert_eq!(
+            actions_for_page(line, "window_11"),
+            vec![ViewAction::Minimize]
+        );
+        assert!(actions_for_page(line, "window_99").is_empty());
+        assert!(parse_actions_line("{\"ok\":true,\"actions\":[]}").is_empty());
+    }
 }

@@ -1,4 +1,4 @@
-# tests-for: lib/JawnOS/Domain/UiMusic.pm lib/JawnOS/Domain/UiWeather.pm lib/JawnOS/Domain/UiStore.pm lib/JawnOS/Domain/UiActivity.pm lib/JawnOS/Domain/UiNotes.pm lib/JawnOS/Domain/UiEngines.pm lib/JawnOS/Domain/UiPower.pm lib/JawnOS/Domain/UiVacation.pm lib/JawnOS/Domain/UiClimate.pm lib/JawnOS/Domain/UiNetwork.pm lib/JawnOS/Domain/UiPackages.pm lib/JawnOS/Domain/UiClothesline.pm lib/JawnOS/Domain/UiNotifications.pm lib/JawnOS/Domain/UiPeople.pm lib/JawnOS/Domain/UiTasks.pm lib/JawnOS/Domain/UiStage.pm lib/JawnOS/Domain/UiHelp.pm lib/JawnOS/Domain/UiGames.pm lib/JawnOS/Domain/UiPhone.pm lib/JawnOS/Domain/UiSearch.pm lib/JawnOS/Domain/UiOffice.pm lib/JawnOS/Domain/UiDisplay.pm lib/JawnOS/Domain/UiSound.pm lib/JawnOS/Domain/UiEmail.pm lib/JawnOS/Domain/UiCamera.pm lib/JawnOS/Domain/UiHealth.pm lib/JawnOS/Domain/UiReminders.pm lib/JawnOS/Domain/UiEmbedded.pm lib/JawnOS/Domain/UiCrypto.pm lib/JawnOS/Domain/UiProcesses.pm lib/JawnOS/Domain/UiMarket.pm lib/JawnOS/Domain/UiWarehouse.pm lib/JawnOS/Domain/UiBudget.pm lib/JawnOS/Domain/UiCards.pm lib/JawnOS/Domain/UiScan.pm lib/JawnOS/Domain/UiTravel.pm lib/JawnOS/Domain/UiInventory.pm lib/JawnOS/Domain/UiFolders.pm lib/JawnOS/Domain/UiChat.pm lib/JawnOS/Domain/UiMeasures.pm lib/JawnOS/Domain/UiProtocol.pm lib/JawnOS/Domain/Loader.pm docs/compositor-backed-engine.md docs/engine-a-compatibility.md
+# tests-for: lib/JawnOS/Domain/UiMusic.pm lib/JawnOS/Domain/UiWeather.pm lib/JawnOS/Domain/UiStore.pm lib/JawnOS/Domain/UiActivity.pm lib/JawnOS/Domain/UiNotes.pm lib/JawnOS/Domain/UiEngines.pm lib/JawnOS/Domain/UiPower.pm lib/JawnOS/Domain/UiVacation.pm lib/JawnOS/Domain/UiClimate.pm lib/JawnOS/Domain/UiNetwork.pm lib/JawnOS/Domain/UiPackages.pm lib/JawnOS/Domain/UiClothesline.pm lib/JawnOS/Domain/UiNotifications.pm lib/JawnOS/Domain/UiPeople.pm lib/JawnOS/Domain/UiTasks.pm lib/JawnOS/Domain/UiStage.pm lib/JawnOS/Domain/UiHelp.pm lib/JawnOS/Domain/UiGames.pm lib/JawnOS/Domain/UiPhone.pm lib/JawnOS/Domain/UiSearch.pm lib/JawnOS/Domain/UiOffice.pm lib/JawnOS/Domain/UiDisplay.pm lib/JawnOS/Domain/UiSound.pm lib/JawnOS/Domain/UiEmail.pm lib/JawnOS/Domain/UiCamera.pm lib/JawnOS/Domain/UiHealth.pm lib/JawnOS/Domain/UiReminders.pm lib/JawnOS/Domain/UiEmbedded.pm lib/JawnOS/Domain/UiCrypto.pm lib/JawnOS/Domain/UiProcesses.pm lib/JawnOS/Domain/UiMarket.pm lib/JawnOS/Domain/UiWarehouse.pm lib/JawnOS/Domain/UiBudget.pm lib/JawnOS/Domain/UiCards.pm lib/JawnOS/Domain/UiScan.pm lib/JawnOS/Domain/Scan.pm lib/JawnOS/Domain/UiTravel.pm lib/JawnOS/Domain/UiInventory.pm lib/JawnOS/Domain/UiFolders.pm lib/JawnOS/Domain/UiChat.pm lib/JawnOS/Domain/UiMeasures.pm lib/JawnOS/Domain/UiProtocol.pm lib/JawnOS/Domain/Loader.pm docs/compositor-backed-engine.md docs/engine-a-compatibility.md
 # covers:    the real Manager app ports to protocol screens: Music, Weather,
 #            Store, Activity and Notes read their live state, then Packages,
 #            Clothesline, Notifications, People and Tasks, Stage, Help, Games,
@@ -1702,11 +1702,37 @@ my %empty_scan_item = map { ($_->{'id'} // '') => $_ } @{ $empty_scan->{'items'}
 like($empty_scan_item{'empty'}{'text'}, qr/No pages waiting/, 'an empty scan pool says so');
 {
 	no warnings 'once';
-	local *Manager::scan_pool_items = sub { return [ { file_uuid => 'f9', name => 'new.jpg', file_type => 'image', kind => 'letter', text => '' } ]; };
+	local *subs::scan_pool_items = sub { return [ { file_uuid => 'f9', name => 'new.jpg', file_type => 'image', kind => 'letter', text => '' } ]; };
 	my $live = subs::ui_protocol_state('scan', 480, 320, undef, 3);
 	my %live_item = map { ($_->{'id'} // '') => $_ } @{ $live->{'items'} || [] };
-	is($live_item{'count'}{'text'}, '1 page waiting', 'the Scan source reads Manager::scan_pool_items');
+	is($live_item{'count'}{'text'}, '1 page waiting', 'the Scan source reads subs::scan_pool_items');
 	is($live_item{'page_0'}{'text'}, 'new.jpg (letter) [image]', 'and lists the page');
+}
+{
+	package FakeScanPoolRows;
+	sub new { my ($class, $rows) = @_; return bless { rows => $rows }, $class; }
+	sub hashes { return $_[0]->{'rows'}; }
+}
+{
+	no warnings 'once';
+	require "$root/lib/JawnOS/Domain/Scan.pm";
+	my $rows = [ {
+		uuid => 'scan-1', server_time => 100, warranty => 0,
+		file => '[{"uuid":"f1","f":"/tmp/page.jpg","ocr":"SEALED","server_time":100}]',
+	} ];
+	local *subs::db_select = sub { return FakeScanPoolRows->new($rows); };
+	local *subs::media_file_type = sub { return 'image'; };
+	local *subs::note_decrypter = sub {
+		my ($key, $sealed) = @_;
+		return $key eq 'house-key' && $sealed eq 'SEALED'
+			? "ACME HARDWARE\nSubtotal 4.10\nTOTAL \$4.43\nCARD 4.43" : '';
+	};
+	my $items = subs::scan_pool_items('house-key');
+	is($items->[0]{'kind'}, 'receipt', 'the domain reader decrypts OCR with the supplied key');
+	like($items->[0]{'text'}, qr/TOTAL \$4\.43/, 'and returns the page text');
+	my $locked = subs::scan_pool_items('');
+	is($locked->[0]{'text'}, '', 'an empty key leaves the OCR text blank');
+	is($locked->[0]{'kind'}, 'blank', 'and the kind blank');
 }
 
 like($design, qr/A1 Market, Warehouse, Accounting, Cards and Scan protocol screens landed/, 'the design note records the five new screens');

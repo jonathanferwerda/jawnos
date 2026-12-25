@@ -68,8 +68,15 @@ like($qt, qr{_content_view_show\(entry, content_views\.should_show\(comp\)\)},
 	'hiding occluded or hidden views');
 like($qt, qr{window\.jawnosHostSurfaceSet},
 	'and hiding the coordinator DOM window while the surface is bound');
-like($qt, qr{content_views_sync\(args\.get\("windows"\)},
-	'the page_windows bridge action drives content_views_sync');
+like($qt, qr{content_views_sync\(merged},
+	'the page_windows bridge action drives content_views_sync with merged rows');
+like($qt, qr{content_views\.merge_rows\(\*sources\)},
+	'and merges self-reported solo rows before reporting');
+like($qt, qr{content_views\.self_report_js\(\)},
+	'solo views receive the self-report marker');
+like($qt, qr{native_coordinator\.page_retirable\(},
+	'and the coordinator page retires once the views cover the rows');
+like($page_js, qr/JawnDesktop\.hostSoloView/, 'the page accepts the solo self-report marker');
 
 like($client, qr{def supports_page_surfaces\(},
 	'the IPC client exposes the page_surfaces capability');
