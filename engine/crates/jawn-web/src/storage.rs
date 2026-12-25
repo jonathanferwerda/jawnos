@@ -2831,8 +2831,5 @@ mod tests {
         assert!(cookies[0].partitioned);
         assert_eq!(cookies[0].partition_key.as_deref(), Some("https://top.test"));
         let _ = fs::remove_file(&path);
-        if let Some(parent) = path.parent() {
-            let _ = fs::remove_dir_all(parent);
-        }
     }
 }

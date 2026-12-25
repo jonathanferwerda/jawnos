@@ -5,6 +5,8 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-25
 
+- v0.1.7280 - fix(storage): do not remove the temp root in the partitioned-cookie profile test
+- engine: jawn-web A5 remaining two slices (WebAuthn attestation breadth, network breadth)
 - v0.1.7279 - docs: agent-teams slice2 root-cause note for fresh-perl marker (00000018)
 - agents: slice 2 wake/lease/reap + fresh-perl fork marker (job 00000033)
 - agents: WIP slice 2 wake/lease/reap board primitives (job 00000033)
