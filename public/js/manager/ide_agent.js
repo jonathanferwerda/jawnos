@@ -1584,6 +1584,7 @@ function ideClaimsPanelPaint(win) {
 	pane.find('.claim_panel').each(function () {
 		$(this).toggleClass('is_active', ($(this).attr('data-claim-panel') || '') === name);
 	});
+	idePanelFiltersApply(w);
 	if (name === 'graph') { ideClaimsGraphEdges(w); }
 }
 
@@ -1743,6 +1744,247 @@ $(document).on('click', '#ide_claims .claim_audit_chip[data-filter-status]', fun
 	ideAuditApply($(this).closest('.wind'));
 });
 
+// ---- Claims, Roadmap and Graph search / filter / sort ----------------------
+// The same tools the Audit panel has, in a bar on each of the other three
+// panels. State lives here and is re-applied after every board poll swap
+// (idePanelFiltersApply), which the poll calls beside ideAuditApply.
+var idePanelFilter = {
+	claims:  { q: '', status: 'all', sort: 'priority' },
+	roadmap: { q: '', type: 'all', status: 'all', sort: 'priority' },
+	graph:   { q: '', type: 'all', status: 'all', sort: 'priority' }
+};
+
+function idePanelState(which) {
+	if (!idePanelFilter[which]) {
+		idePanelFilter[which] = { q: '', type: 'all', status: 'all', sort: 'priority' };
+	}
+	return idePanelFilter[which];
+}
+
+function idePanelTerms(q) {
+	q = (q || '').trim().toLowerCase();
+	return q ? q.split(/\s+/) : [];
+}
+
+function idePanelMatch(el, state) {
+	var row = $(el);
+	var hay = row.attr('data-search') || '';
+	var terms = idePanelTerms(state.q);
+	for (var i = 0; i < terms.length; i++) {
+		if (hay.indexOf(terms[i]) === -1) { return false; }
+	}
+	var type = state.type || 'all';
+	if (type !== 'all') {
+		var tokens = (row.attr('data-type') || '').split(/\s+/).filter(function (t) { return t; });
+		if (type === 'other') {
+			if (tokens.length) { return false; }
+		} else if (tokens.indexOf(type) === -1) {
+			return false;
+		}
+	}
+	var status = state.status || 'all';
+	if (status !== 'all') {
+		var group = row.attr('data-status-group') || row.attr('data-state') || '';
+		if (group !== status) { return false; }
+	}
+	return true;
+}
+
+function idePanelSortCmp(sort) {
+	return function (a, b) {
+		var pa = parseInt($(a).attr('data-priority'), 10); if (isNaN(pa)) { pa = 1; }
+		var pb = parseInt($(b).attr('data-priority'), 10); if (isNaN(pb)) { pb = 1; }
+		var da = parseInt($(a).attr('data-date'), 10) || 0;
+		var db = parseInt($(b).attr('data-date'), 10) || 0;
+		if (sort === 'newest') { return (db - da) || (pb - pa); }
+		if (sort === 'oldest') { return (da - db) || (pb - pa); }
+		return (pb - pa) || (db - da);
+	};
+}
+
+function idePanelTextMatches(el, state) {
+	var terms = idePanelTerms(state.q);
+	if (!terms.length) { return true; }
+	var hay = ($(el).text() || '').toLowerCase();
+	for (var i = 0; i < terms.length; i++) {
+		if (hay.indexOf(terms[i]) === -1) { return false; }
+	}
+	return true;
+}
+
+function idePanelApplyClaims(pane, w) {
+	var panel = pane.find('.claim_panel[data-claim-panel="claims"]');
+	if (!panel.length) { return; }
+	var state = idePanelState('claims');
+	var status = state.status || 'all';
+	var chart = panel.find('.claim_chart');
+	var rows = chart.find('.claim_row');
+	var visible = 0;
+	rows.each(function () {
+		var show = idePanelMatch(this, state);
+		$(this).toggle(show);
+		if (show) { visible++; }
+	});
+	if (rows.length) {
+		var sorted = rows.get();
+		sorted.sort(idePanelSortCmp(state.sort));
+		for (var i = 0; i < sorted.length; i++) { chart.append(sorted[i]); }
+	}
+	if (chart.length) { chart.toggle(status !== 'stale' && visible > 0); }
+	var staleRows = panel.find('.claim_stale_row');
+	var staleVisible = 0;
+	staleRows.each(function () {
+		var show = idePanelMatch(this, state);
+		$(this).toggle(show);
+		if (show) { staleVisible++; }
+	});
+	var staleBlock = panel.find('.claim_stale');
+	if (staleBlock.length) { staleBlock.toggle(staleVisible > 0 && status !== 'active'); }
+	panel.find('.claim_overlaps').each(function () {
+		$(this).toggle(status !== 'stale' && idePanelTextMatches(this, state));
+	});
+	var total = rows.length + staleRows.length;
+	var noMatch = panel.find('[data-panel-filter-no-match="claims"]');
+	if (noMatch.length) { noMatch.prop('hidden', !(total > 0 && visible + staleVisible === 0)); }
+}
+
+function idePanelApplyRoadmap(pane, w) {
+	var panel = pane.find('.claim_panel[data-claim-panel="roadmap"]');
+	if (!panel.length) { return; }
+	var state = idePanelState('roadmap');
+	var total = 0, visible = 0;
+	panel.find('.wb_col').each(function () {
+		var col = $(this);
+		var cards = col.find('.wb_card');
+		var shown = [];
+		cards.each(function () {
+			total++;
+			var show = idePanelMatch(this, state);
+			$(this).toggle(show);
+			if (show) { visible++; shown.push(this); }
+		});
+		shown.sort(idePanelSortCmp(state.sort));
+		for (var i = 0; i < shown.length; i++) { col.append(shown[i]); }
+		var count = col.find('.wb_col_head .wb_count');
+		if (count.length) { count.text(shown.length); }
+		var empty = col.find('.wb_empty').filter(':not(.wb_empty_made)');
+		if (empty.length) { empty.toggle(shown.length === 0); }
+		if (shown.length === 0 && !empty.length && !col.find('.wb_empty_made').length) {
+			col.append($('<div class="wb_empty wb_empty_made"></div>').text(ideAgentT('Nothing here')));
+		}
+		if (shown.length > 0) { col.find('.wb_empty_made').remove(); }
+	});
+	var noMatch = panel.find('[data-panel-filter-no-match="roadmap"]');
+	if (noMatch.length) { noMatch.prop('hidden', !(total > 0 && visible === 0)); }
+}
+
+function idePanelApplyGraph(pane, w) {
+	var panel = pane.find('.claim_panel[data-claim-panel="graph"]');
+	if (!panel.length) { return; }
+	var state = idePanelState('graph');
+	var board = panel.find('.claim_graph_board');
+	if (!board.length) { return; }
+	var applyNode = function (node) {
+		var self = idePanelMatch(node, state);
+		var anyKid = false;
+		$(node).children('.claim_graph_children').children('.claim_graph_node').each(function () {
+			if (applyNode(this)) { anyKid = true; }
+		});
+		var show = self || anyKid;
+		$(node).toggle(show);
+		return show;
+	};
+	var lanesShown = 0, lanes = board.children('.claim_graph_lane');
+	lanes.each(function () {
+		var lane = $(this);
+		var root = lane.children('.claim_graph_root');
+		var show = root.length ? applyNode(root[0]) : false;
+		lane.toggle(show);
+		if (show) { lanesShown++; }
+	});
+	if (lanes.length) {
+		var sorted = lanes.get();
+		sorted.sort(function (a, b) {
+			var ra = $(a).children('.claim_graph_root')[0] || a;
+			var rb = $(b).children('.claim_graph_root')[0] || b;
+			return idePanelSortCmp(state.sort)(ra, rb);
+		});
+		for (var i = 0; i < sorted.length; i++) { board.append(sorted[i]); }
+	}
+	panel.find('.claim_graph_col').each(function () {
+		var col = $(this);
+		var nodes = col.children('.claim_graph_node');
+		if (!nodes.length) { return; }
+		var sorted = nodes.get();
+		sorted.sort(idePanelSortCmp(state.sort));
+		for (var i = 0; i < sorted.length; i++) { col.append(sorted[i]); }
+		var shown = col.find('.claim_graph_node:visible').length;
+		var count = col.find('.claim_graph_col_head .wb_count');
+		if (count.length) { count.text(shown); }
+	});
+	var noMatch = panel.find('[data-panel-filter-no-match="graph"]');
+	if (noMatch.length) { noMatch.prop('hidden', !(lanes.length > 0 && lanesShown === 0)); }
+	if (typeof ideClaimsGraphEdges === 'function') { ideClaimsGraphEdges(w); }
+}
+
+function idePanelFiltersApply(win) {
+	var w = ideWind(win);
+	if (!w.length) { w = ideFrontWindow(); }
+	if (!w.length) { return; }
+	var pane = w.find('#ide_claims');
+	if (!pane.length) { return; }
+	idePanelApplyClaims(pane, w);
+	idePanelApplyRoadmap(pane, w);
+	idePanelApplyGraph(pane, w);
+	pane.find('.claim_filter_bar').each(function () {
+		var bar = $(this);
+		var which = bar.attr('data-panel-filter-bar') || '';
+		var state = idePanelState(which);
+		bar.find('.claim_audit_chip[data-panel-filter-type]').each(function () {
+			var on = ($(this).attr('data-panel-filter-type') || '') === (state.type || 'all');
+			$(this).toggleClass('is_active', on).attr('aria-pressed', on ? 'true' : 'false');
+		});
+		bar.find('.claim_audit_chip[data-panel-filter-status]').each(function () {
+			var on = ($(this).attr('data-panel-filter-status') || '') === (state.status || 'all');
+			$(this).toggleClass('is_active', on).attr('aria-pressed', on ? 'true' : 'false');
+		});
+		bar.find('.claim_audit_chip[data-panel-filter-sort]').each(function () {
+			var on = ($(this).attr('data-panel-filter-sort') || '') === (state.sort || 'priority');
+			$(this).toggleClass('is_active', on).attr('aria-pressed', on ? 'true' : 'false');
+		});
+		var input = bar.find('.claim_filter_search');
+		if (input.length && input.val() !== state.q) { input.val(state.q); }
+	});
+}
+
+$(document).on('input', '#ide_claims .claim_filter_search', function () {
+	var which = $(this).attr('data-panel-filter-search') || '';
+	if (!which) { return; }
+	idePanelState(which).q = $(this).val() || '';
+	idePanelFiltersApply($(this).closest('.wind'));
+});
+$(document).on('click', '#ide_claims .claim_audit_chip[data-panel-filter-type]', function (e) {
+	e.preventDefault();
+	var which = $(this).attr('data-panel-filter-for') || '';
+	if (!which) { return; }
+	idePanelState(which).type = $(this).attr('data-panel-filter-type') || 'all';
+	idePanelFiltersApply($(this).closest('.wind'));
+});
+$(document).on('click', '#ide_claims .claim_audit_chip[data-panel-filter-status]', function (e) {
+	e.preventDefault();
+	var which = $(this).attr('data-panel-filter-for') || '';
+	if (!which) { return; }
+	idePanelState(which).status = $(this).attr('data-panel-filter-status') || 'all';
+	idePanelFiltersApply($(this).closest('.wind'));
+});
+$(document).on('click', '#ide_claims .claim_audit_chip[data-panel-filter-sort]', function (e) {
+	e.preventDefault();
+	var which = $(this).attr('data-panel-filter-for') || '';
+	if (!which) { return; }
+	idePanelState(which).sort = $(this).attr('data-panel-filter-sort') || 'priority';
+	idePanelFiltersApply($(this).closest('.wind'));
+});
+
 function ideClaimsRefresh(win) {
 	if (ideClaimsBusy || document.hidden) { return; }
 	var w = ideWind(win);
@@ -1761,18 +2003,26 @@ function ideClaimsRefresh(win) {
 			if (!target.length || !response || !response.ok || typeof response.html !== 'string') { return; }
 			var sig = response.signature || '';
 			if (sig && sig === (target.attr('data-signature') || '')) { return; }
-			var auditSearchEl = target.find('.claim_audit_search')[0];
-				var auditHadFocus = auditSearchEl && document.activeElement === auditSearchEl;
-				var auditCaret = auditHadFocus ? { start: auditSearchEl.selectionStart, end: auditSearchEl.selectionEnd } : null;
-				target.html(response.html);
-				ideAuditApply(w);
-				if (auditHadFocus) {
-					var auditNewInput = target.find('.claim_audit_search')[0];
-					if (auditNewInput) {
-						auditNewInput.focus();
-						try { auditNewInput.setSelectionRange(auditCaret.start, auditCaret.end); } catch (e) {}
-					}
+			var searches = target.find('.claim_audit_search, .claim_filter_search');
+			var searchHad = [];
+			searches.each(function () {
+				var key = $(this).attr('data-panel-filter-search') || 'audit';
+				var had = document.activeElement === this;
+				searchHad.push({ key: key, focus: had, caret: had ? { start: this.selectionStart, end: this.selectionEnd } : null });
+			});
+			target.html(response.html);
+			ideAuditApply(w);
+			idePanelFiltersApply(w);
+			for (var si = 0; si < searchHad.length; si++) {
+				if (!searchHad[si].focus) { continue; }
+				var sel = searchHad[si].key === 'audit' ? '.claim_audit_search' : '.claim_filter_search[data-panel-filter-search="' + searchHad[si].key + '"]';
+				var newInput = target.find(sel)[0];
+				if (newInput) {
+					newInput.focus();
+					try { newInput.setSelectionRange(searchHad[si].caret.start, searchHad[si].caret.end); } catch (e) {}
 				}
+				break;
+			}
 			target.attr('data-signature', sig);
 			ideClaimsPanelPaint(w);
 		},

@@ -610,6 +610,7 @@ my $_claim_view = sub {
 			thread => $_claim_text->($j->{'thread'}),
 			host => $_claim_text->($j->{'host'}),
 			has_prompt => (length($j->{'prompt'} // '') ? 1 : 0),
+			created_at => int($j->{'created_at'} || 0),
 		};
 	}
 	# The whiteboard shows every active job and the newest completed ones; an

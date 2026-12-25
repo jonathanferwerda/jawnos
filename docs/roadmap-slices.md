@@ -152,6 +152,14 @@ board` warning (JSON carries it under `similar`); `--no-similar` skips it. The
 MCP `jawnos_jobs` `similar` action and the Coding `job` verb expose the same
 search. Coverage: `t/2120-agent-jobs-board.t`, `t/2121-mcp-jobs.t`,
 `t/1197-coding-tools.t`.
+Claims, Roadmap and Graph each carry the Audit panel's search box, Type and
+Status button rows and Sort row (`Priority`, `Newest`, `Oldest`). Every card -
+`claim_row` / `claim_stale_row`, `wb_card` and `claim_graph_node` - emits
+`data-search`, `data-type`, `data-status-group`, `data-date` and `data-priority`,
+so one comparator and one matcher in `ide_agent.js` (`idePanelMatch`,
+`idePanelSortCmp`, `idePanelApplyClaims` / `idePanelApplyRoadmap` /
+`idePanelApplyGraph`) serve all three. Filter state lives in `idePanelFilter`,
+survives the poll swap, and the Graph redraws its arrows after a filter.
 
 ## The rest of the system
 

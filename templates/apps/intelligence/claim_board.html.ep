@@ -87,6 +87,24 @@ my $search_blob = sub {
 	</div>
 
 	<div class="claim_panel is_active" data-claim-panel="claims" role="tabpanel">
+			<div class="claim_audit_filters claim_filter_bar" data-panel-filter-bar="claims">
+				<div class="claim_audit_search_row">
+					<input type="search" class="claim_filter_search" data-panel-filter-search="claims" autocomplete="off" placeholder="<%= &subs::ui('Search title, body, label, path or person') %>" aria-label="<%= &subs::ui('Search jobs') %>" title="<%= &subs::ui('Search every part of a job; all words must match') %>">
+				</div>
+				<div class="claim_audit_filter_row" role="group" aria-label="<%= &subs::ui('Filter by status') %>">
+					<span class="claim_audit_filter_label"><%= &subs::ui('Status') %></span>
+					<button type="button" class="claim_audit_chip is_active" data-panel-filter-status="all" data-panel-filter-for="claims" aria-pressed="true"><%= &subs::ui('All') %></button>
+					<button type="button" class="claim_audit_chip" data-panel-filter-status="active" data-panel-filter-for="claims" aria-pressed="false"><%= &subs::ui('Active') %></button>
+					<button type="button" class="claim_audit_chip" data-panel-filter-status="stale" data-panel-filter-for="claims" aria-pressed="false"><%= &subs::ui('Stale') %></button>
+				</div>
+				<div class="claim_audit_filter_row claim_audit_sort_row" role="group" aria-label="<%= &subs::ui('Sort jobs') %>">
+					<span class="claim_audit_filter_label"><%= &subs::ui('Sort') %></span>
+					<button type="button" class="claim_audit_chip is_active" data-panel-filter-sort="priority" data-panel-filter-for="claims" aria-pressed="true"><%= &subs::ui('Priority') %></button>
+					<button type="button" class="claim_audit_chip" data-panel-filter-sort="newest" data-panel-filter-for="claims" aria-pressed="false"><%= &subs::ui('Newest') %></button>
+					<button type="button" class="claim_audit_chip" data-panel-filter-sort="oldest" data-panel-filter-for="claims" aria-pressed="false"><%= &subs::ui('Oldest') %></button>
+				</div>
+			</div>
+			<p class="intelligence_empty claim_filter_no_match" data-panel-filter-no-match="claims" hidden><%= &subs::ui('No jobs match your search or filters.') %></p>
 		<div class="intelligence_metric_row claim_board_counts">
 			<div class="intelligence_metric"><b data-reading="intelligence.claims.active"><%= scalar @{$active} %></b><span><%= &subs::ui('active claims') %></span></div>
 			<div class="intelligence_metric"><b data-reading="intelligence.claims.overlaps"><%= scalar @{$overlaps} %></b><span><%= &subs::ui('overlaps') %></span></div>
@@ -112,7 +130,7 @@ my $search_blob = sub {
 			<% foreach my $c (@{$active}) { %>
 			<% my $id = $c->{'id'} // ''; my $pct = $c->{'percent'} // '0'; %>
 			<% my $wt = $c->{'worktree'} // ''; my $wt_name = $wt; $wt_name =~ s{.*/}{}; %>
-			<div class="claim_row<%= $overlap_ids{$id} ? ' is_overlap' : '' %>" data-claim-id="<%= $id %>">
+			<div class="claim_row<%= $overlap_ids{$id} ? ' is_overlap' : '' %>" data-claim-id="<%= $id %>" data-search="<%= lc join(' ', grep { defined && length } $c->{'id'}, $c->{'agent'}, $c->{'task'}, $c->{'goal'}, $c->{'next'}, $c->{'note'}, $c->{'branch'}, $c->{'worktree'}, @{ (ref $c->{'paths'} eq 'ARRAY') ? @{$c->{'paths'}} : [] }) %>" data-state="active" data-date="<%= $c->{'updated'} // 0 %>" data-priority="<%= $overlap_ids{$id} ? 2 : 1 %>">
 				<div class="claim_row_head">
 					<span class="claim_agent"><%= $c->{'agent'} || &subs::ui('Unknown') %></span>
 					<span class="claim_task"><%= $c->{'task'} || $id %></span>
@@ -149,7 +167,7 @@ my $search_blob = sub {
 			<div class="intelligence_sub"><%= &subs::ui('Stale claims (they do not block a new claim)') %></div>
 			<ul class="intelligence_list">
 				<% foreach my $c (@{$stale}) { %>
-				<li>
+				<li class="claim_stale_row" data-search="<%= lc join(' ', grep { defined && length } $c->{'id'}, $c->{'agent'}, $c->{'task'}, $c->{'goal'}, $c->{'next'}, $c->{'note'}, $c->{'branch'}, $c->{'worktree'}, @{ (ref $c->{'paths'} eq 'ARRAY') ? @{$c->{'paths'}} : [] }) %>" data-state="stale" data-date="<%= $c->{'updated'} // 0 %>" data-priority="0">
 					<span class="intelligence_name"><%= ($c->{'task'} || $c->{'id'} || '?') %> · <%= $c->{'agent'} || &subs::ui('Unknown') %></span>
 					<span><%= ($c->{'stale_kind'} // '') eq 'worktree_gone' ? &subs::ui('worktree gone') : &subs::ui('overdue') %></span>
 				</li>
@@ -160,6 +178,33 @@ my $search_blob = sub {
 	</div>
 
 	<div class="claim_panel" data-claim-panel="roadmap" role="tabpanel">
+			<div class="claim_audit_filters claim_filter_bar" data-panel-filter-bar="roadmap">
+				<div class="claim_audit_search_row">
+					<input type="search" class="claim_filter_search" data-panel-filter-search="roadmap" autocomplete="off" placeholder="<%= &subs::ui('Search title, body, label, path or person') %>" aria-label="<%= &subs::ui('Search jobs') %>" title="<%= &subs::ui('Search every part of a job; all words must match') %>">
+				</div>
+				<div class="claim_audit_filter_row" role="group" aria-label="<%= &subs::ui('Filter by type') %>">
+					<span class="claim_audit_filter_label"><%= &subs::ui('Type') %></span>
+					<button type="button" class="claim_audit_chip is_active" data-panel-filter-type="all" data-panel-filter-for="roadmap" aria-pressed="true"><%= &subs::ui('All') %></button>
+					<% foreach my $tdef (@job_types) { %>
+					<button type="button" class="claim_audit_chip" data-panel-filter-type="<%= $tdef->{'key'} %>" data-panel-filter-for="roadmap" aria-pressed="false"><%= $tdef->{'label'} %></button>
+					<% } %>
+					<button type="button" class="claim_audit_chip" data-panel-filter-type="other" data-panel-filter-for="roadmap" aria-pressed="false"><%= &subs::ui('Other') %></button>
+				</div>
+				<div class="claim_audit_filter_row" role="group" aria-label="<%= &subs::ui('Filter by status') %>">
+					<span class="claim_audit_filter_label"><%= &subs::ui('Status') %></span>
+					<button type="button" class="claim_audit_chip is_active" data-panel-filter-status="all" data-panel-filter-for="roadmap" aria-pressed="true"><%= &subs::ui('All') %></button>
+					<button type="button" class="claim_audit_chip" data-panel-filter-status="open" data-panel-filter-for="roadmap" aria-pressed="false"><%= &subs::ui('Open') %></button>
+					<button type="button" class="claim_audit_chip" data-panel-filter-status="active" data-panel-filter-for="roadmap" aria-pressed="false"><%= &subs::ui('In progress') %></button>
+					<button type="button" class="claim_audit_chip" data-panel-filter-status="done" data-panel-filter-for="roadmap" aria-pressed="false"><%= &subs::ui('Done') %></button>
+				</div>
+				<div class="claim_audit_filter_row claim_audit_sort_row" role="group" aria-label="<%= &subs::ui('Sort jobs') %>">
+					<span class="claim_audit_filter_label"><%= &subs::ui('Sort') %></span>
+					<button type="button" class="claim_audit_chip is_active" data-panel-filter-sort="priority" data-panel-filter-for="roadmap" aria-pressed="true"><%= &subs::ui('Priority') %></button>
+					<button type="button" class="claim_audit_chip" data-panel-filter-sort="newest" data-panel-filter-for="roadmap" aria-pressed="false"><%= &subs::ui('Newest') %></button>
+					<button type="button" class="claim_audit_chip" data-panel-filter-sort="oldest" data-panel-filter-for="roadmap" aria-pressed="false"><%= &subs::ui('Oldest') %></button>
+				</div>
+			</div>
+			<p class="intelligence_empty claim_filter_no_match" data-panel-filter-no-match="roadmap" hidden><%= &subs::ui('No jobs match your search or filters.') %></p>
 		<% my %slice_children;
 		my @wb_jobs = grep { !grep { lc($_ // '') eq 'slice' } @{ $_->{'labels'} || [] } } @{$jobs};
 		foreach my $j (@{$jobs}) {
@@ -184,7 +229,7 @@ my $search_blob = sub {
 				<% } %>
 				<% foreach my $j (@{$col->{'jobs'}}) { %>
 				<% my $st = $j->{'status'} // 'open'; my $v = $j->{'vote'} // ''; %>
-				<div class="wb_card" data-job-id="<%= $j->{'id'} %>" data-job-detail="<%= $j->{'id'} %>" data-status="<%= $st %>" data-vote="<%= $v %>" role="button" tabindex="0">
+				<div class="wb_card" data-job-id="<%= $j->{'id'} %>" data-job-detail="<%= $j->{'id'} %>" data-status="<%= $st %>" data-vote="<%= $v %>" data-status-group="<%= $status_group->($j->{'status'}) %>" data-type="<%= join(' ', @{ $job_type_keys->($j) }) %>" data-date="<%= $j->{'created_at'} // 0 %>" data-priority="<%= $v eq 'up' ? 2 : $v eq 'down' ? 0 : 1 %>" data-search="<%= $search_blob->($j) %>" role="button" tabindex="0">
 					<div class="wb_card_head">
 						<span class="wb_id"><%= $j->{'id'} %></span>
 						<span class="claim_job_status claim_job_status_<%= $st %>"><%= $st %></span>
@@ -210,6 +255,33 @@ my $search_blob = sub {
 	</div>
 
 	<div class="claim_panel" data-claim-panel="graph" role="tabpanel">
+			<div class="claim_audit_filters claim_filter_bar" data-panel-filter-bar="graph">
+				<div class="claim_audit_search_row">
+					<input type="search" class="claim_filter_search" data-panel-filter-search="graph" autocomplete="off" placeholder="<%= &subs::ui('Search title, body, label, path or person') %>" aria-label="<%= &subs::ui('Search jobs') %>" title="<%= &subs::ui('Search every part of a job; all words must match') %>">
+				</div>
+				<div class="claim_audit_filter_row" role="group" aria-label="<%= &subs::ui('Filter by type') %>">
+					<span class="claim_audit_filter_label"><%= &subs::ui('Type') %></span>
+					<button type="button" class="claim_audit_chip is_active" data-panel-filter-type="all" data-panel-filter-for="graph" aria-pressed="true"><%= &subs::ui('All') %></button>
+					<% foreach my $tdef (@job_types) { %>
+					<button type="button" class="claim_audit_chip" data-panel-filter-type="<%= $tdef->{'key'} %>" data-panel-filter-for="graph" aria-pressed="false"><%= $tdef->{'label'} %></button>
+					<% } %>
+					<button type="button" class="claim_audit_chip" data-panel-filter-type="other" data-panel-filter-for="graph" aria-pressed="false"><%= &subs::ui('Other') %></button>
+				</div>
+				<div class="claim_audit_filter_row" role="group" aria-label="<%= &subs::ui('Filter by status') %>">
+					<span class="claim_audit_filter_label"><%= &subs::ui('Status') %></span>
+					<button type="button" class="claim_audit_chip is_active" data-panel-filter-status="all" data-panel-filter-for="graph" aria-pressed="true"><%= &subs::ui('All') %></button>
+					<button type="button" class="claim_audit_chip" data-panel-filter-status="open" data-panel-filter-for="graph" aria-pressed="false"><%= &subs::ui('Open') %></button>
+					<button type="button" class="claim_audit_chip" data-panel-filter-status="active" data-panel-filter-for="graph" aria-pressed="false"><%= &subs::ui('In progress') %></button>
+					<button type="button" class="claim_audit_chip" data-panel-filter-status="done" data-panel-filter-for="graph" aria-pressed="false"><%= &subs::ui('Done') %></button>
+				</div>
+				<div class="claim_audit_filter_row claim_audit_sort_row" role="group" aria-label="<%= &subs::ui('Sort jobs') %>">
+					<span class="claim_audit_filter_label"><%= &subs::ui('Sort') %></span>
+					<button type="button" class="claim_audit_chip is_active" data-panel-filter-sort="priority" data-panel-filter-for="graph" aria-pressed="true"><%= &subs::ui('Priority') %></button>
+					<button type="button" class="claim_audit_chip" data-panel-filter-sort="newest" data-panel-filter-for="graph" aria-pressed="false"><%= &subs::ui('Newest') %></button>
+					<button type="button" class="claim_audit_chip" data-panel-filter-sort="oldest" data-panel-filter-for="graph" aria-pressed="false"><%= &subs::ui('Oldest') %></button>
+				</div>
+			</div>
+			<p class="intelligence_empty claim_filter_no_match" data-panel-filter-no-match="graph" hidden><%= &subs::ui('No jobs match your search or filters.') %></p>
 		<%# Kanban graph: one lane per roadmap root, its jobs in To do / Ongoing / Completed columns and each job's subjobs nested below it. Cards keep data-job-detail so a click opens the same detail drawer as the Roadmap panel. %>
 		<% my %graph_by = map { ($_->{'id'} => $_) } grep { ref $_ eq 'HASH' && length($_->{'id'} // '') } @{$jobs};
 		my %graph_kids;
@@ -261,7 +333,7 @@ my $search_blob = sub {
 			<% my ($rdone, $rtotal) = $graph_done->($root); %>
 			<% my $rst = $root->{'status'} // 'open'; %>
 			<div class="claim_graph_lane" data-job-id="<%= $root->{'id'} %>">
-				<div class="claim_graph_root claim_graph_node" data-job-id="<%= $root->{'id'} %>" data-job-detail="<%= $root->{'id'} %>" data-status="<%= $rst %>" role="button" tabindex="0">
+				<div class="claim_graph_root claim_graph_node" data-job-id="<%= $root->{'id'} %>" data-job-detail="<%= $root->{'id'} %>" data-status="<%= $rst %>" data-status-group="<%= $status_group->($root->{'status'}) %>" data-type="<%= join(' ', @{ $job_type_keys->($root) }) %>" data-date="<%= $root->{'created_at'} // 0 %>" data-priority="<%= ($root->{'vote'} // '') eq 'up' ? 2 : ($root->{'vote'} // '') eq 'down' ? 0 : 1 %>" data-search="<%= $search_blob->($root) %>" role="button" tabindex="0">
 					<div class="claim_graph_node_head">
 						<span class="wb_id"><%= $root->{'id'} %></span>
 						<% if (defined $root->{'order'}) { %><span class="claim_graph_order" hint="<%= &subs::ui('Order') %>"><%= $root->{'order'} %></span><% } %>
@@ -288,7 +360,7 @@ my $search_blob = sub {
 						<% if (!@{ $col->{'jobs'} }) { %>
 						<div class="wb_empty"><%= &subs::ui('Nothing here') %></div>
 						<% } %>
-						<% foreach my $job (@{ $col->{'jobs'} }) { %><%= include 'apps/intelligence/claim_graph_node', node => $job, children => \%graph_kids, jobs => \%graph_by, seen => { $root->{'id'} => 1 }, depth => 0 %><% } %>
+						<% foreach my $job (@{ $col->{'jobs'} }) { %><%= include 'apps/intelligence/claim_graph_node', node => $job, children => \%graph_kids, jobs => \%graph_by, seen => { $root->{'id'} => 1 }, depth => 0, type_keys => $job_type_keys, search_blob => $search_blob, status_group => $status_group %><% } %>
 					</div>
 					<% } %>
 				</div>

@@ -14,7 +14,12 @@
 <% my @kids = ($by->{$id} && ref $by->{$id} eq 'ARRAY') ? @{ $by->{$id} } : (); %>
 <% $seen->{$id} = 1 if length $id; %>
 <% my @show = $depth < 6 ? grep { ref $_ eq 'HASH' && !$seen->{ $_->{'id'} // '' } } @kids : (); %>
-<div class="claim_graph_node claim_graph_depth_<%= $depth %>" data-job-id="<%= $id %>" data-job-detail="<%= $id %>" data-status="<%= $status %>" role="button" tabindex="0">
+<% my $type_keys = (ref $type_keys eq 'CODE') ? $type_keys : sub { return [] }; %>
+<% my $search_blob = (ref $search_blob eq 'CODE') ? $search_blob : sub { return '' }; %>
+<% my $status_group = (ref $status_group eq 'CODE') ? $status_group : sub { return 'open' }; %>
+<% my $vote = $n->{'vote'} // ''; %>
+<% my $priority = $vote eq 'up' ? 2 : $vote eq 'down' ? 0 : 1; %>
+<div class="claim_graph_node claim_graph_depth_<%= $depth %>" data-job-id="<%= $id %>" data-job-detail="<%= $id %>" data-status="<%= $status %>" data-status-group="<%= $status_group->($n->{'status'}) %>" data-type="<%= join(' ', @{ $type_keys->($n) }) %>" data-date="<%= $n->{'created_at'} // 0 %>" data-priority="<%= $priority %>" data-search="<%= $search_blob->($n) %>" role="button" tabindex="0">
 	<div class="claim_graph_node_head">
 		<span class="wb_id"><%= $id %></span>
 		<% if (defined $n->{'order'}) { %><span class="claim_graph_order" hint="<%= &subs::ui('Order') %>"><%= $n->{'order'} %></span><% } %>
@@ -25,7 +30,7 @@
 	<% if (length($n->{'claimed_by'} // '')) { %><div class="claim_meta"><%= &subs::ui('claimed by') %> <%= $n->{'claimed_by'} %></div><% } %>
 	<% if (@show) { %>
 	<div class="claim_graph_children">
-		<% foreach my $k (@show) { %><%= include 'apps/intelligence/claim_graph_node', node => $k, children => $by, jobs => $all, seen => $seen, depth => $depth + 1 %><% } %>
+		<% foreach my $k (@show) { %><%= include 'apps/intelligence/claim_graph_node', node => $k, children => $by, jobs => $all, seen => $seen, depth => $depth + 1, type_keys => $type_keys, search_blob => $search_blob, status_group => $status_group %><% } %>
 	</div>
 	<% } %>
 </div>
