@@ -1139,6 +1139,41 @@ sub tool_list {
 			},
 		},
 		{
+			name => 'jawnos_team',
+			description => 'Durable leader/worker agent teams on the shared claim/job board (scripts/agent_teams.pl): dynamic roster, correlated assign/ack/result mailboxes, leases and wake. Actions: create, add (with leader+notify for the dynamic "you are leader" join piggyback), remove, leader, status, roster, list, send, receive, wait (bounded long-poll), ack, result, close, heartbeat, reap. Team messages reuse the claim high/emergency piggyback and reach this thread at the next tool result; there is no mid-turn inject. Zed MCP and house Coding threads address the same roster via agent/thread/host. Pass worktree/cwd to target a checkout and scope on every call.',
+			inputSchema => {
+				type => 'object',
+				properties => {
+					action => { type => 'string', enum => ['create','add','remove','leader','status','roster','list','send','receive','wait','ack','result','close','heartbeat','reap'], description => 'team subcommand; list is the default' },
+					id => { type => 'string', description => 'team id' },
+					to => { type => 'string', description => 'recipient address: team:<id>, team:<id>/<agent>, leader, all or an agent id' },
+					text => { type => 'string', description => 'message text (send/result/close)' },
+					member => { type => 'string', description => 'target member agent id for add/remove/leader/status' },
+					role => { type => 'string', description => 'add: worker or leader' },
+					thread => { type => 'string', description => 'add/create: worker thread id' },
+					host => { type => 'string', description => 'add/create: worker host' },
+					leader => { type => 'string', description => 'create/add: leader agent id to designate or promote' },
+					notify => { type => 'boolean', description => 'add: post the high-priority "worker joined, you are leader" note to the leader' },
+					type => { type => 'string', description => 'send: message type, e.g. assign/ready/error (default assign)' },
+					priority => { type => 'string', description => 'send: normal/high/emergency' },
+					correlation_id => { type => 'string', description => 'assign/ack/result correlation id' },
+					reply_to => { type => 'string', description => 'reply-to / correlation fallback' },
+					root_job => { type => 'string', description => 'create: board job id the team works' },
+					task => { type => 'string', description => 'create: task slug' },
+					status => { type => 'string', description => 'status/heartbeat: member status (joined/ready/busy/done/lost) or lease state' },
+					since_id => { type => 'string', description => 'receive/wait: only mail after this id' },
+					wait => { type => 'integer', description => 'wait/receive: long-poll seconds, bounded to 25 under the 30s runner cap' },
+					timeout => { type => 'integer', description => 'alias for wait seconds' },
+					all => { type => 'boolean', description => 'receive/wait/list: include sent/all messages' },
+					agent => { type => 'string', description => 'override the acting agent id; defaults to this MCP label and thread scope' },
+					worktree => { type => 'string', description => 'task name under .worktrees/ (for example agent-teams-mcp)' },
+					cwd => { type => 'string', description => 'repo folder or worktree root the team/board belongs to' },
+					scope => { type => 'string', description => 'Agent-thread privacy scope id from jawnos_privacy_scope; pass the same id on every call' },
+				},
+				additionalProperties => JSON::PP::false(),
+			},
+		},
+		{
 			name => 'spawn_agent',
 			description => 'Run a subagent that does one self-contained task with the jawnos tools '
 				. 'and returns its short summary. A subagent cannot see this thread: put exact paths, '
@@ -4610,6 +4645,104 @@ sub job_run {
 	return (tool_result($text, ($code == 0 && !$timed) ? 0 : 1), undef);
 }
 
+sub team_script_path {
+	my ($root) = @_;
+	for my $p (
+		(defined $root && length $root ? "$root/scripts/agent_teams.pl" : ()),
+		"$REPO/scripts/agent_teams.pl",
+		"$PRIMARY_REAL/scripts/agent_teams.pl",
+	) {
+		return $p if defined $p && length $p && -f $p;
+	}
+	return '';
+}
+
+sub team_run {
+	my ($root, $scope, @argv) = @_;
+	my $script = team_script_path($root);
+	return (tool_result(privacy_filter_text('scripts/agent_teams.pl is not in this checkout', $scope), 1), undef)
+		unless length $script;
+	my ($code, $out, $err, $timed) = run_cmd_capture($root, 30, $^X, $script, @argv);
+	my $text = decode_text($out);
+	my $eout = decode_text($err);
+	$text .= (length($text) && length($eout) ? "\n" : '') . $eout if length $eout;
+	$text = privacy_filter_text($text, $scope);
+	$text = clip_text($text, $MAX_OUT, 'team output truncated');
+	$text = "(no output; exit $code)" if !length $text && ($code != 0 || $timed);
+	$text .= "\n(timed out)" if $timed;
+	return (tool_result($text, ($code == 0 && !$timed) ? 0 : 1), undef);
+}
+
+# jawnos_team wraps scripts/agent_teams.pl. The MCP thread is one runtime on a
+# mixed Zed/Coding team: self is the MCP label+scope (the --from sender and the
+# mailbox/--agent identity), while add/remove/leader/status name a target
+# member via the CLI's --agent flag. Team traffic is advisory board coordination
+# over the whitelisted CLI, like jawnos_jobs/jawnos_claim, never a shell.
+sub call_team_tool {
+	my ($args) = @_;
+	$args = {} unless ref $args eq 'HASH';
+	my $scope = privacy_scope_arg($args);
+	my $e = check_keys($args, qw(action id to text member role thread host leader notify type priority correlation_id reply_to root_job task status since_id wait timeout all agent worktree cwd scope));
+	return _bad_arg($e) if defined $e;
+
+	my ($root, $err) = claim_target($args, $scope);
+	return _bad_arg(privacy_filter_text($err, $scope)) if defined $err;
+	$root = real_path($REPO) || $REPO unless defined $root && length $root;
+	return _bad_arg('the target checkout is not readable') unless -d $root;
+
+	my $self = defined $args->{'agent'} && is_str($args->{'agent'}) && length $args->{'agent'}
+		? privacy_restore_text("$args->{'agent'}", $scope)
+		: claim_default_agent($scope);
+	return _bad_arg('agent must be a non-empty string') unless is_str($self) && length $self;
+
+	my $do = lc(defined $args->{'action'} && !ref $args->{'action'} ? "$args->{'action'}" : 'list');
+	my @cmds = qw(create add remove leader status roster list send receive wait ack result close heartbeat reap);
+	return _bad_arg("action must be one of: " . join(' ', @cmds))
+		unless grep { $_ eq $do } @cmds;
+
+	my $ts = sub {
+		my ($v) = @_;
+		return undef unless defined $v && !ref $v && length "$v";
+		return privacy_restore_text("$v", $scope);
+	};
+	my $id     = $ts->($args->{id});
+	my $member = $ts->($args->{member});
+
+	my @argv = ($do, '--json');
+	my $as_from = ($do =~ /^(?:send|ack|result|close|reap|add)$/) ? 1 : 0;
+	my $as_self = ($do =~ /^(?:receive|wait|heartbeat|create)$/) ? 1 : 0;
+	push @argv, '--from', $self if $as_from;
+	push @argv, '--agent', $self if $as_self;
+
+	if ($do =~ /^(?:add|remove|leader|status)$/) {
+		return _bad_arg("team $do wants a member") unless defined $member && length $member;
+		push @argv, '--agent', $member;
+	}
+	push @argv, '--id', $id if defined $id && length $id;
+
+	my %flag = (
+		to => 'to', text => 'text', type => 'type', priority => 'priority',
+		correlation_id => 'correlation-id', reply_to => 'reply-to', root_job => 'root-job',
+		task => 'task', role => 'role', thread => 'thread', host => 'host',
+		leader => 'leader', status => 'status', since_id => 'since-id',
+	);
+	for my $k (sort keys %flag) {
+		my $v = $ts->($args->{$k});
+		push @argv, "--$flag{$k}", $v if defined $v && length $v;
+	}
+
+	if ($do eq 'wait' || ($do eq 'receive' && exists $args->{'wait'})) {
+		my $secs = $args->{'wait'} // $args->{'timeout'} // 25;
+		$secs = 25 unless defined $secs && "$secs" =~ /^\d+$/ && $secs > 0;
+		$secs = 25 if $secs > 25;
+		push @argv, '--wait', "$secs";
+	}
+	push @argv, '--all' if $args->{'all'} && "$args->{'all'}" ne '0';
+	push @argv, '--notify' if $do eq 'add' && $args->{'notify'} && "$args->{'notify'}" ne '0';
+
+	return team_run($root, $scope, @argv);
+}
+
 # A claim belongs to a thread: the privacy scope id is the one per-thread
 # identifier the server already has, so two threads on the same box do not read
 # as one agent. Without a scope it falls back to the environment label.
@@ -5318,6 +5451,7 @@ sub call_tool_direct {
 	return call_claim_tool($args) if $name eq 'jawnos_claim';
 	return call_claims_tool($args) if $name eq 'jawnos_claims';
 	return call_jobs_tool($args) if $name eq 'jawnos_jobs';
+	return call_team_tool($args) if $name eq 'jawnos_team';
 	return call_run_tool($args) if $name eq 'jawnos_run';
 	return call_spawn_agent_tool($args) if $name eq 'spawn_agent';
 	return (undef, { code => -32602, message => "unknown tool '$name'" })
@@ -5558,7 +5692,7 @@ sub mcp_call_summary {
 		my $mc = $num->($args->{'max_chars'});
 		$sum{'max_chars'} = $mc if defined $mc;
 	}
-	elsif ($tool eq 'jawnos_claim' || $tool eq 'jawnos_claims' || $tool eq 'jawnos_jobs') {
+	elsif ($tool eq 'jawnos_claim' || $tool eq 'jawnos_claims' || $tool eq 'jawnos_jobs' || $tool eq 'jawnos_team') {
 		my $act = $str->($args->{'action'}, 20);
 		$sum{'action'} = $act if defined $act;
 		my $paths = $args->{'paths'};

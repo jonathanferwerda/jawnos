@@ -1,0 +1,189 @@
+#!/usr/bin/perl
+# tests-for: scripts/agent_write_mcp.pl scripts/agent_teams.pl lib/JawnOS/Domain/AgentTeams.pm docs/agent-write-mcp.md
+# covers:    jawnos_team MCP tool - tools/list, create, roster, add and list through
+#            the shared agent-team board in a temp git worktree; the Zed MCP runtime
+#            wraps scripts/agent_teams.pl with the thread identity, like jawnos_jobs.
+
+use strict;
+use warnings;
+
+use Cwd qw(abs_path);
+use File::Copy qw(copy);
+use File::Path qw(make_path);
+use File::Temp qw(tempdir);
+use FindBin;
+use IO::Select;
+use JSON::PP ();
+use IPC::Open3 qw(open3);
+use Symbol qw(gensym);
+use Test::More;
+
+my $root = abs_path("$FindBin::Bin/..");
+my $git = '';
+for my $dir (split /:/, ($ENV{'PATH'} // '')) {
+	next unless length $dir;
+	if (-x "$dir/git") { $git = "$dir/git"; last; }
+}
+plan skip_all => 'git is required' unless length $git;
+
+my $tmp = tempdir(CLEANUP => 1);
+my $repo = "$tmp/jawnos";
+make_path("$repo/scripts", "$repo/lib/JawnOS/Domain");
+
+sub put_file {
+	my ($path, $content) = @_;
+	open(my $fh, '>:raw', $path) or die "open $path: $!";
+	print $fh $content;
+	close $fh;
+}
+
+sub read_raw {
+	my ($path) = @_;
+	open(my $fh, '<:raw', $path) or return '';
+	local $/;
+	my $d = <$fh>;
+	close $fh;
+	return defined $d ? $d : '';
+}
+
+sub git_in {
+	my ($dir, @args) = @_;
+	my $old = Cwd::getcwd();
+	chdir($dir) or die "chdir $dir: $!";
+	my $rc = system({ $git } $git, @args);
+	chdir($old);
+	return $rc >> 8;
+}
+
+put_file("$repo/.gitignore", "/.worktrees/\n.shots/\n");
+put_file("$repo/README", "fixture\n");
+
+sub copy_exe {
+	my ($src, $dst) = @_;
+	copy($src, $dst) or die "copy $src -> $dst: $!";
+	chmod(0755, $dst);
+}
+copy_exe("$root/scripts/agent_write_mcp.pl", "$repo/scripts/agent_write_mcp.pl");
+copy_exe("$root/scripts/agent_claim.pl", "$repo/scripts/agent_claim.pl");
+copy_exe("$root/scripts/agent_teams.pl", "$repo/scripts/agent_teams.pl");
+copy("$root/lib/JawnOS/Domain/PrivacyFilter.pm", "$repo/lib/JawnOS/Domain/PrivacyFilter.pm")
+	or die "copy PrivacyFilter.pm: $!";
+copy("$root/lib/JawnOS/Domain/ClaimMessages.pm", "$repo/lib/JawnOS/Domain/ClaimMessages.pm")
+	or die "copy ClaimMessages.pm: $!";
+copy("$root/lib/JawnOS/Domain/AgentTeams.pm", "$repo/lib/JawnOS/Domain/AgentTeams.pm")
+	or die "copy AgentTeams.pm: $!";
+
+is(git_in($repo, 'init', '-q'), 0, 'temp repo initialised');
+git_in($repo, 'config', 'user.email', 'team-mcp@example.test');
+git_in($repo, 'config', 'user.name',  'team mcp test');
+git_in($repo, 'checkout', '-q', '-b', 'working');
+git_in($repo, 'add', '.');
+is(git_in($repo, 'commit', '-q', '-m', 'seed'), 0, 'seed commit');
+is(git_in($repo, 'worktree', 'add', '-q', "$repo/.worktrees/task", '-b', 'agent/task'), 0, 'fixture worktree');
+
+my $JSON = JSON::PP->new->utf8;
+
+sub mcp_line {
+	return JSON::PP->new->utf8->encode($_[0]) . "\n";
+}
+
+sub run_mcp_steps {
+	my ($cwd, @requests) = @_;
+	my $old = Cwd::getcwd();
+	chdir($cwd) or die "chdir $cwd: $!";
+	my $in;
+	my $out = gensym();
+	my $err = gensym();
+	my $pid = open3($in, $out, $err, $^X, "$repo/scripts/agent_write_mcp.pl");
+	chdir($old);
+	binmode($in, ':raw');
+	binmode($out, ':raw');
+	binmode($err, ':raw');
+	my $se = '';
+	my @msgs;
+	for my $req (@requests) {
+		my $line = mcp_line($req);
+		my $off = 0;
+		while ($off < length $line) {
+			my $n = syswrite($in, $line, length($line) - $off, $off);
+			die "write mcp request: $!" unless defined $n && $n > 0;
+			$off += $n;
+		}
+		my $buf = '';
+		my $sel = IO::Select->new($out, $err);
+		while ($buf !~ /\n/) {
+			my @ready = $sel->can_read(20);
+			die 'timed out waiting for MCP response' unless @ready;
+			for my $fh (@ready) {
+				my $n = sysread($fh, my $chunk, 65536);
+				if (!defined $n || $n == 0) { $sel->remove($fh); next; }
+				if (fileno($fh) == fileno($out)) { $buf .= $chunk; }
+				else { $se .= $chunk; }
+			}
+		}
+		my $msg = eval { JSON::PP->new->utf8->decode($buf) };
+		push @msgs, defined $msg ? $msg : { parse_error => $@ };
+	}
+	close $in;
+	waitpid($pid, 0);
+	return ($? >> 8, \@msgs, $se);
+}
+
+sub call {
+	my ($id, $name, $args) = @_;
+	return {
+		jsonrpc => '2.0', id => $id, method => 'tools/call',
+		params => { name => $name, arguments => $args },
+	};
+}
+
+my ($code, $msgs, $err) = run_mcp_steps($repo,
+	{ jsonrpc => '2.0', id => 1, method => 'tools/list' },
+	call(2, 'jawnos_team', {
+		action => 'create', leader => 'lead-1', root_job => '00000031',
+		worktree => 'task', scope => 'teamscope01',
+	}),
+	call(3, 'jawnos_team', {
+		action => 'roster', id => '00000001', worktree => 'task', scope => 'teamscope01',
+	}),
+	call(4, 'jawnos_team', {
+		action => 'add', id => '00000001', member => 'worker-1', role => 'worker',
+		worktree => 'task', scope => 'teamscope01',
+	}),
+	call(5, 'jawnos_team', {
+		action => 'list', worktree => 'task', scope => 'teamscope01',
+	}),
+);
+
+is($code, 0, 'team MCP session exits 0') or diag("stderr: $err");
+my @tools = map { $_->{name} } @{ $msgs->[0]{result}{tools} // [] };
+ok((grep { $_ eq 'jawnos_team' } @tools), 'tools/list offers jawnos_team');
+
+my $create_text = $msgs->[1]{result}{content}[0]{text} // '';
+is($msgs->[1]{result}{isError}, 0, 'create succeeds through MCP') or diag($create_text);
+like($create_text, qr/"ok":true/, 'create returns a JSON ok payload');
+my ($tid) = ($create_text =~ /"id":"([^"]+)"/);
+ok(defined $tid && length $tid, 'create returns a team id') or diag($create_text);
+like($create_text, qr/lead-1/, 'create records the leader');
+
+my $roster = $msgs->[2]{result}{content}[0]{text} // '';
+is($msgs->[2]{result}{isError}, 0, 'roster succeeds');
+like($roster, qr/lead-1/, 'roster shows the leader');
+
+my $add = $msgs->[3]{result}{content}[0]{text} // '';
+is($msgs->[3]{result}{isError}, 0, 'add member succeeds through MCP') or diag($add);
+like($add, qr/worker-1/, 'add names the new worker');
+
+my $list = $msgs->[4]{result}{content}[0]{text} // '';
+is($msgs->[4]{result}{isError}, 0, 'list succeeds');
+like($list, qr/\Q$tid\E/, 'list shows the team');
+
+my @team_files = glob("$repo/.git/agent-claims/teams/*.json");
+ok(@team_files >= 1, 'team roster persisted to the shared temp board');
+
+my ($team_tool) = grep { ($_->{name} // '') eq 'jawnos_team' } @{ $msgs->[0]{result}{tools} || [] };
+my $action_enum = $team_tool->{inputSchema}{properties}{action}{enum} || [];
+ok((grep { $_ eq 'reap' } @$action_enum), 'the schema offers the reap action');
+like($team_tool->{description} // '', qr/agent_teams\.pl/, 'the description names the team CLI');
+
+done_testing;

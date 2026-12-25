@@ -209,6 +209,8 @@ Tools:
   the Coding agent shares the same rules and sees the note on its next
   observation (its run identity is `coding-agent/<thread privacy scope>`).
 - `jawnos_jobs` — persistent agent job/issues whiteboard. Actions: `similar` (find duplicate jobs for `title`, `body`, `paths`, `labels` or `task` before posting; optional `status`, `all`, and `id` to exclude a job), `list` (the default; active jobs — open and the in-progress phases — with `all`, `status`, `labels` and `id` filters), `post` (`title` required; optional `body`, `labels` array, `paths`, `task`, `parent` job id and `auto_close` boolean; the answer carries any similar jobs already on the board), `take` (`id`; links the job to this worktree's active claim or an explicit `claim` id; optional `status` planning, building or testing starts it in that phase), `status` (`id` and `status` open, claimed, planning, building or testing; moves a job through its phases, and `open` reopens a done job), and `complete` (`id`; marks the job done and auto-closes explicit auto-close children). Run `similar` before posting when the work may already be on the board, and check the `post` answer, so a duplicate is linked, taken or outweighed rather than posted twice. Post a job for any work you find or defer that needs completing — a bug, gap, caveat, risk, follow-up or feature, even one outside this task — with `parent` when it belongs to an existing job. `worktree`, `cwd`, `agent` and `scope` behave like the claim tools. Wraps `scripts/agent_jobs.pl`; job records live in `<git-common-dir>/agent-claims/jobs/`, persist after claim release, and output is privacy filtered.
+- `jawnos_jobs` — persistent agent job/issues whiteboard. Actions: `list` (the default; active jobs — open and the in-progress phases — with `all`, `status`, `labels` and `id` filters), `post` (`title` required; optional `body`, `labels` array, `paths`, `task`, `parent` job id and `auto_close` boolean), `take` (`id`; links the job to this worktree's active claim or an explicit `claim` id; optional `status` planning, building or testing starts it in that phase), `status` (`id` and `status` open, claimed, planning, building or testing; moves a job through its phases, and `open` reopens a done job), and `complete` (`id`; marks the job done and auto-closes explicit auto-close children). Post a job for any work you find or defer that needs completing — a bug, gap, caveat, risk, follow-up or feature, even one outside this task — with `parent` when it belongs to an existing job. `worktree`, `cwd`, `agent` and `scope` behave like the claim tools. Wraps `scripts/agent_jobs.pl`; job records live in `<git-common-dir>/agent-claims/jobs/`, persist after claim release, and output is privacy filtered.
+- `jawnos_team` - durable leader/worker agent teams on the shared claim/job board (`scripts/agent_teams.pl`): `create`, `add` (with `leader` and `notify` for the dynamic join piggyback), `send`, `receive`, bounded long-poll `wait`, `ack`, `result`, `heartbeat`, `reap`, plus `roster`, `status`, `leader`, `remove` and `close`. Zed MCP and house Coding-thread agents address one roster via agent/thread/host; high-priority join notes arrive at the next tool result, never mid-turn. `worktree`, `cwd`, `agent` and `scope` behave like the claim/jobs tools.
 - `jawnos_run` — arguments `command` (required unless `job` is given), optional
   `cwd` (repo folder), `timeout` seconds (1..300, default 60), `job`, `scope`.
   Runs one shell command on the
@@ -527,6 +529,7 @@ the MCP tools (name the built-in tools exactly as your Zed version lists them;
               "jawnos_claim": true,
               "jawnos_claims": true,
               "jawnos_jobs": true,
+              "jawnos_team": true,
               "jawnos_run": true,
               "jawnos_fetch": true,
               "spawn_agent": true,
@@ -561,6 +564,7 @@ Optionally allow the MCP tools explicitly through tool permissions:
         "mcp:jawnos-write:jawnos_claim": { "default": "allow" },
         "mcp:jawnos-write:jawnos_claims": { "default": "allow" },
         "mcp:jawnos-write:jawnos_jobs": { "default": "allow" },
+        "mcp:jawnos-write:jawnos_team": { "default": "allow" },
         "mcp:jawnos-write:jawnos_run": { "default": "allow" },
         "mcp:jawnos-write:jawnos_fetch": { "default": "allow" },
         "mcp:jawnos-write:spawn_agent": { "default": "allow" },
