@@ -424,7 +424,7 @@ sub agent_team_send {
 			$roster->{'assignments'}{$corr} = {
 				corr => $corr, state => 'queued', worker => $worker,
 				message_id => $mid, created_at => $now, updated_at => $now,
-				attempts => 1,
+				attempts => 1, lease_ttl => agent_team_lease_ttl(), lease_until => $now + agent_team_lease_ttl(),
 			};
 			if ($worker && $roster->{'members'}{$worker}) {
 				$roster->{'members'}{$worker}{'status'} = 'busy';
@@ -487,6 +487,151 @@ sub agent_team_receive {
 		}
 		@out = sort { ($a->{'time'}//0) <=> ($b->{'time'}//0) || ($a->{'id'}//'') cmp ($b->{'id'}//'') } @out;
 		return (\@out, '');
+	});
+}
+
+sub agent_team_lease_ttl { return 300; }
+
+sub agent_team_scan_mail {
+	my ($common, $id, $agent, %o) = @_;
+	my $mdir = agent_team_messages_dir($common);
+	my $since = $o{'since_id'};
+	$since = 0 unless defined $since && $since =~ /^\d+$/;
+	my @out;
+	opendir(my $dh, $mdir) or return @out;
+	my @files = sort grep { /^\d+\.json$/ } readdir($dh);
+	closedir $dh;
+	my $roster;
+	for my $name (@files) {
+		my ($mid) = $name =~ /^(\d+)\.json$/;
+		next if $mid + 0 <= $since + 0;
+		my $m = agent_team_read_json("$mdir/$name");
+		next unless $m && ($m->{'team_id'} // '') eq $id;
+		next if defined $agent && length $agent && ($m->{'from'} // '') eq $agent && !$o{'include_sent'};
+		if (defined $agent && length $agent) {
+			my $to_agents = $m->{'to_agents'};
+			my $hit = 0;
+			if (ref $to_agents eq 'ARRAY' && @$to_agents) {
+				$hit = 1 if grep { $_ eq $agent } @$to_agents;
+			} else {
+				$roster //= (agent_team_load($common, $id))[0];
+				my $parsed = agent_team_address_parse($m->{'to'});
+				my @r = agent_team_recipients($parsed, $roster, $m->{'from'});
+				$hit = 1 if grep { $_ eq $agent } @r;
+			}
+			next unless $hit;
+		}
+		push @out, $m;
+	}
+	@out = sort { ($a->{'time'}//0) <=> ($b->{'time'}//0) || ($a->{'id'}//'') cmp ($b->{'id'}//'') } @out;
+	return @out;
+}
+
+sub agent_team_wait_mail {
+	my ($common, $id, $agent, $timeout, %o) = @_;
+	$timeout = 0 unless defined $timeout && $timeout =~ /^\d+/;
+	$timeout = int($timeout);
+	my $deadline = time() + $timeout;
+	my @found;
+	while (1) {
+		@found = agent_team_scan_mail($common, $id, $agent, %o);
+		last if @found;
+		last if time() >= $deadline;
+		sleep 1;
+	}
+	return (\@found, '');
+}
+
+sub agent_team_heartbeat {
+	my ($common, $id, $agent, %o) = @_;
+	return (undef, 'agent required') unless defined $agent && length $agent;
+	return agent_team_with_lock($common, sub {
+		my ($roster, $err) = agent_team_load($common, $id);
+		return (undef, $err) if $err;
+		my $now = time();
+		my $m = $roster->{'members'}{$agent};
+		return (undef, "$agent is not in team $id") unless $m;
+		$m->{'last_seen'} = $now;
+		$m->{'status'} = $o{'status'} if defined $o{'status'} && length $o{'status'};
+		my $corr = $o{'correlation_id'};
+		if ($corr && ref $roster->{'assignments'} eq 'HASH' && (my $a = $roster->{'assignments'}{$corr})) {
+			$a->{'lease_until'} = $now + agent_team_lease_ttl();
+			$a->{'updated_at'} = $now;
+			$a->{'worker'} = $agent unless defined $a->{'worker'} && length $a->{'worker'};
+		}
+		agent_team_save($common, $roster);
+		return ($roster, '');
+	});
+}
+
+sub agent_team_reap_expired {
+	my ($common, %o) = @_;
+	my $from = $o{'agent'} // 'reaper';
+	return agent_team_with_lock($common, sub {
+		my $now = time();
+		my $ttl = agent_team_lease_ttl();
+		my $tdir = agent_team_teams_dir($common);
+		my @ids = $o{'id'} ? ($o{'id'}) : do {
+			my @d;
+			if (opendir(my $dh, $tdir)) { @d = map { /^(\d+)\.json$/ ? $1 : () } readdir($dh); closedir $dh; }
+			sort @d;
+		};
+		my @reaped;
+		for my $tid (@ids) {
+			my ($roster, $err) = agent_team_load($common, $tid);
+			next if $err || !$roster;
+			my $as = $roster->{'assignments'};
+			next unless ref $as eq 'HASH';
+			my $dirty = 0;
+			for my $corr (keys %$as) {
+				my $a = $as->{$corr};
+				next unless ref $a eq 'HASH';
+				my $state = $a->{'state'} // '';
+				next if $state eq 'replied' || $state eq 'error';
+				my $worker = $a->{'worker'};
+				next unless defined $worker && length $worker;
+				my $expired = 0;
+				if ($a->{'lease_until'} && $a->{'lease_until'} =~ /^\d+$/) {
+					next if $a->{'lease_until'} == 0;
+					$expired = 1 if $a->{'lease_until'} < $now;
+				} else {
+					my $base = $a->{'updated_at'} || $a->{'created_at'} || 0;
+					$expired = 1 if $base && ($now - $base) > $ttl;
+				}
+				next unless $expired;
+
+				my $leader = $roster->{'leader'};
+				my @to = $leader ? agent_team_recipients({ kind => 'leader' }, $roster, $from) : ();
+				@to = ($leader) if !@to && $leader;
+				my $mdir = agent_team_messages_dir($common);
+				my $mid = agent_team_next_numeric_id($mdir);
+				my $text = "worker $worker lost after lease expiry; slice $corr requeued";
+				my $note = {
+					id => $mid, from => $from, to => 'leader', text => $text,
+					priority => 'high', time => $now, team_id => $tid, type => 'error',
+					correlation_id => $corr, to_agents => \@to,
+				};
+				agent_team_write_json_atomic("$mdir/$mid.json", $note);
+
+				if ($roster->{'members'}{$worker}) {
+					$roster->{'members'}{$worker}{'status'} = 'lost';
+					$roster->{'members'}{$worker}{'last_seen'} = $now;
+				}
+				$a->{'last_worker'} = $worker;
+				$a->{'worker'} = undef;
+				$a->{'state'} = 'queued';
+				$a->{'attempts'} = ($a->{'attempts'} || 1) + 1;
+				$a->{'lease_until'} = 0;
+				$a->{'updated_at'} = $now;
+				$a->{'reap_count'} = ($a->{'reap_count'} || 0) + 1;
+				$a->{'last_notify_id'} = $mid;
+				$a->{'last_reaped_at'} = $now;
+				$dirty = 1;
+				push @reaped, { team => $tid, corr => $corr, worker => $worker, notify_id => $mid };
+			}
+			agent_team_save($common, $roster) if $dirty;
+		}
+		return (\@reaped, '');
 	});
 }
 
