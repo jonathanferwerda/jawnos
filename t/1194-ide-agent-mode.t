@@ -126,6 +126,11 @@ like($audit_board, qr/claim_audit_no_match/, 'the Audit panel has a no-match mes
 like($audit_board, qr/key => 'feature'/, 'jobs have a feature type');
 like($audit_board, qr/key => 'bug'/, 'jobs have a bug type');
 like($audit_board, qr/key => 'vulnerability'/, 'jobs have a vulnerability type');
+like($audit_board, qr/data-date=/, 'audit rows carry a created date for sorting');
+like($audit_board, qr/data-priority=/, 'audit rows carry a vote-derived priority');
+like($audit_board, qr/data-filter-sort="priority"/, 'the Audit panel has a Priority sort');
+like($audit_board, qr/data-filter-sort="newest"/, 'the Audit panel has a Newest date sort');
+like($audit_board, qr/data-filter-sort="oldest"/, 'the Audit panel has an Oldest date sort');
 like($ide, qr/data-ide-mode=/, 'the window carries the current mode');
 like($ide, qr/data-ide-folder=/, 'the current folder rides the switch, so the tree is not reset');
 like($ide, qr/data-workspace-section="<%= \$ide_mode %>"/, 'the IDE reports its current pill as the roster section');
@@ -261,6 +266,12 @@ like($js, qr/claim_audit_chip\[data-panel-filter-sort\]/, 'panel sort chip click
 like($js, qr/idePanelFiltersApply\(w\)/, 'a board poll re-applies the panel filters after swapping the partial');
 like($js, qr/idePanelApplyGraph\(pane, w\)/, 'the mesh of filters is applied to the Graph panel too');
 like($js, qr/ideClaimsGraphEdges\(w\); \}/, 'the Graph connectors are redrawn after a filter');
+like($js, qr/IDE_AUDIT_PAGE/, 'large audit boards are windowed into pages');
+like($js, qr/IntersectionObserver/, 'more rows reveal as the audit list scrolls');
+like($js, qr/claim_audit_more_btn/, 'a Load more fallback is rendered');
+like($js, qr/data-filter-sort/, 'sort chip clicks are bound');
+like($js, qr/matching\.sort/, 'matching rows are sorted by priority or date');
+like($js, qr/function ideAuditMore/, 'the lazy footer and scroll observer are maintained');
 like($js, qr{/manager/ide/claims/vote}, 'a thumb posts the vote route');
 like($js, qr{/manager/ide/claims/delete}, 'the trash posts the delete route');
 like($js, qr/dblclick[^\n]*ide_claim_trash/, 'the trash removes on a double click');

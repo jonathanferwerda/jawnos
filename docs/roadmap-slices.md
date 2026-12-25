@@ -176,6 +176,10 @@ so one comparator and one matcher in `ide_agent.js` (`idePanelMatch`,
 `idePanelApplyGraph`) serve all three. Filter state lives in `idePanelFilter`,
 survives the poll swap, and the Graph redraws its arrows after a filter.
 
+The Audit panel keeps its own search, Type and Status controls and adds a Sort row (`Priority`,
+`Newest`, `Oldest`) over its rows, which emit `data-date` and `data-priority`; lists over 100
+matches reveal 100 at a time as the list scrolls, with a `Load more` button as a fallback.
+
 ## The rest of the system
 
 ### Phase 3 — Doc slicer (landed)

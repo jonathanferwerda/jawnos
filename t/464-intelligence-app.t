@@ -117,6 +117,8 @@ subs::preload($_) for qw(
 	is($board->{'jobs'}->[0]{'thread'}, 'slice-00000007', 'job thread is carried');
 	is($board->{'jobs'}->[0]{'host'}, 'local', 'job host is carried');
 	is($board->{'jobs'}->[0]{'has_prompt'}, 1, 'the board names a stored prompt without carrying its text');
+ok(exists $board->{'jobs'}->[0]{'created_at'}, 'the board job carries created_at for date sorting');
+like($board->{'jobs'}->[0]{'created_at'}, qr/^\d+$/, 'created_at is an epoch number, defaulting to 0 when the fixture omits it');
 	ok(!exists $board->{'jobs'}->[0]{'prompt'}, 'the board does not carry the full prompt text');
 	is($board->{'overlaps'}->[0]->{'a_agent'}, 'zed', 'the overlap labels its first claim');
 	is($board->{'counts'}->{'active'}, 2, 'the active count is carried');

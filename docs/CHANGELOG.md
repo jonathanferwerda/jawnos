@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-25
 
+- v0.1.7383 - IDE Claims Audit: sort row (priority/newest/oldest) and lazy 100-row paging
 - v0.1.7382 - IDE Claims: Send to Agent and Prompt to Agent for roadmap/slices
 - v0.1.7381 - tidy: keep doctor and retention safety copies for one day
 - v0.1.7380 - Peasantry S5: drag/drop conscription, reassignment and return

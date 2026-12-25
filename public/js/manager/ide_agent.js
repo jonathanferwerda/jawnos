@@ -1771,7 +1771,9 @@ function ideClaimsStop() {
 // The Audit panel is re-rendered by every board poll, so filter state lives
 // here and is re-applied after each swap (ideAuditApply), including the search
 // text and chip selection. Search matches every flattened job field.
-var ideAuditFilter = { q: '', type: 'all', status: 'all' };
+var IDE_AUDIT_PAGE = 100;
+var ideAuditObserver = null;
+var ideAuditFilter = { q: '', type: 'all', status: 'all', sort: 'priority', limit: IDE_AUDIT_PAGE };
 
 function ideAuditApply(win) {
 	var w = ideWind(win);
@@ -1783,9 +1785,10 @@ function ideAuditApply(win) {
 	var terms = q ? q.split(/\s+/) : [];
 	var type = ideAuditFilter.type || 'all';
 	var status = ideAuditFilter.status || 'all';
-	var visible = 0;
 	var total = 0;
-	pane.find('.claim_audit_list .claim_audit_row').each(function () {
+	var matching = [];
+	var listEl = pane.find('.claim_audit_list');
+	listEl.find('.claim_audit_row').each(function () {
 		total++;
 		var row = $(this);
 		var hay = row.attr('data-search') || '';
@@ -1805,9 +1808,27 @@ function ideAuditApply(win) {
 		if (show && status !== 'all') {
 			show = (group === status);
 		}
-		row.toggle(show);
-		if (show) { visible++; }
+		if (show) {
+			matching.push({ row: row, pri: parseInt(row.attr('data-priority'), 10) || 1, date: parseInt(row.attr('data-date'), 10) || 0, id: String(row.attr('data-job-id') || '') });
+		} else {
+			row.hide();
+		}
 	});
+	var sort = ideAuditFilter.sort || 'priority';
+	var idCmp = function (a, b) { return a < b ? -1 : (a > b ? 1 : 0); };
+	matching.sort(function (a, b) {
+		if (sort === 'newest') { return (b.date - a.date) || (b.pri - a.pri) || idCmp(b.id, a.id); }
+		if (sort === 'oldest') { return (a.date - b.date) || (b.pri - a.pri) || idCmp(b.id, a.id); }
+		return (b.pri - a.pri) || (b.date - a.date) || idCmp(b.id, a.id);
+	});
+	var limit = ideAuditFilter.limit || IDE_AUDIT_PAGE;
+	var shown = Math.min(limit, matching.length);
+	for (var mi = 0; mi < matching.length; mi++) {
+		var item = matching[mi];
+		listEl.append(item.row);
+		item.row.toggle(mi < shown);
+	}
+
 	pane.find('.claim_audit_chip[data-filter-type]').each(function () {
 		var on = ($(this).attr('data-filter-type') || '') === type;
 		$(this).toggleClass('is_active', on).attr('aria-pressed', on ? 'true' : 'false');
@@ -1816,10 +1837,16 @@ function ideAuditApply(win) {
 		var on = ($(this).attr('data-filter-status') || '') === status;
 		$(this).toggleClass('is_active', on).attr('aria-pressed', on ? 'true' : 'false');
 	});
+	pane.find('.claim_audit_chip[data-filter-sort]').each(function () {
+		var on = ($(this).attr('data-filter-sort') || '') === sort;
+		$(this).toggleClass('is_active', on).attr('aria-pressed', on ? 'true' : 'false');
+	});
 	var input = pane.find('.claim_audit_search');
 	if (input.length && input.val() !== ideAuditFilter.q) { input.val(ideAuditFilter.q); }
 	var noMatch = pane.find('.claim_audit_no_match');
-	if (noMatch.length) { noMatch.prop('hidden', !(total > 0 && visible === 0)); }
+	if (noMatch.length) { noMatch.prop('hidden', !(total > 0 && matching.length === 0)); }
+
+	ideAuditMore(pane, w, matching.length, shown);
 }
 
 $(document).on('input', '#ide_claims .claim_audit_search', function () {
@@ -1836,6 +1863,43 @@ $(document).on('click', '#ide_claims .claim_audit_chip[data-filter-status]', fun
 	ideAuditFilter.status = $(this).attr('data-filter-status') || 'all';
 	ideAuditApply($(this).closest('.wind'));
 });
+$(document).on('click', '#ide_claims .claim_audit_chip[data-filter-sort]', function (e) {
+	e.preventDefault();
+	ideAuditFilter.sort = $(this).attr('data-filter-sort') || 'priority';
+	ideAuditFilter.limit = IDE_AUDIT_PAGE;
+	ideAuditApply($(this).closest('.wind'));
+});
+$(document).on('click', '#ide_claims .claim_audit_more_btn', function (e) {
+	e.preventDefault();
+	ideAuditFilter.limit = (ideAuditFilter.limit || IDE_AUDIT_PAGE) + IDE_AUDIT_PAGE;
+	ideAuditApply($(this).closest('.wind'));
+});
+function ideAuditMore(pane, win, matchCount, shown) {
+	var listEl = pane.find('.claim_audit_list');
+	var footer = pane.find('.claim_audit_more');
+	var hasMore = matchCount > shown;
+	if (ideAuditObserver) { try { ideAuditObserver.disconnect(); } catch (e) {} ideAuditObserver = null; }
+	if (!hasMore) { if (footer.length) { footer.remove(); } return; }
+	if (!footer.length) {
+		footer = $('<div class="claim_audit_more"><button type="button" class="claim_audit_more_btn"></button><span class="claim_audit_more_note intelligence_sub"></span></div>');
+		listEl.after(footer);
+	}
+	var hiddenN = matchCount - shown;
+	footer.find('.claim_audit_more_btn').text(ideAgentT('Load more'));
+	footer.find('.claim_audit_more_note').text(shown + ' / ' + matchCount + '  (+' + hiddenN + ')');
+	if (typeof IntersectionObserver !== 'undefined' && footer[0]) {
+		ideAuditObserver = new IntersectionObserver(function (entries) {
+			for (var k = 0; k < entries.length; k++) {
+				if (entries[k].isIntersecting) {
+					ideAuditFilter.limit = (ideAuditFilter.limit || IDE_AUDIT_PAGE) + IDE_AUDIT_PAGE;
+					ideAuditApply(win);
+					break;
+				}
+			}
+		}, { rootMargin: '240px' });
+		ideAuditObserver.observe(footer[0]);
+	}
+}
 
 // ---- Claims, Roadmap and Graph search / filter / sort ----------------------
 // The same tools the Audit panel has, in a bar on each of the other three

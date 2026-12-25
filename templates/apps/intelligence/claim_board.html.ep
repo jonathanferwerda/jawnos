@@ -412,7 +412,8 @@ my $search_blob = sub {
 		<button type="button" class="claim_audit_chip" data-filter-status="done" aria-pressed="false"><%= &subs::ui('Done') %> <span class="claim_audit_chip_count"><%= $status_count{'done'} || 0 %></span></button>
 	</div>
 </div>
-<p class="intelligence_empty claim_audit_no_match" hidden><%= &subs::ui('No jobs match your search or filters.') %></p>
+<div class="claim_audit_filter_row claim_audit_sort_row" role="group" aria-label="<%= &subs::ui('Sort jobs') %>"><span class="claim_audit_filter_label"><%= &subs::ui('Sort') %></span><button type="button" class="claim_audit_chip is_active" data-filter-sort="priority" aria-pressed="true"><%= &subs::ui('Priority') %></button><button type="button" class="claim_audit_chip" data-filter-sort="newest" aria-pressed="false"><%= &subs::ui('Newest') %></button><button type="button" class="claim_audit_chip" data-filter-sort="oldest" aria-pressed="false"><%= &subs::ui('Oldest') %></button></div>
+	<p class="intelligence_empty claim_audit_no_match" hidden><%= &subs::ui('No jobs match your search or filters.') %></p>
 <% } %>
 <% if (!@audit_rows) { %>
 			<p class="intelligence_empty"><%= &subs::ui('No jobs to audit.') %></p>
@@ -420,7 +421,7 @@ my $search_blob = sub {
 		<div class="claim_audit_list">
 			<% foreach my $j (@audit_rows) { %>
 			<% my $st = $j->{'status'} // 'open'; my $v = $j->{'vote'} // ''; %>
-			<div class="claim_audit_row" data-job-id="<%= $j->{'id'} %>" data-vote="<%= $v %>" data-status="<%= $st %>" data-status-group="<%= $status_group->($j->{'status'}) %>" data-type="<%= join(' ', @{ $job_type_keys->($j) }) %>" data-search="<%= $search_blob->($j) %>">
+			<div class="claim_audit_row" data-job-id="<%= $j->{'id'} %>" data-vote="<%= $v %>" data-status="<%= $st %>" data-status-group="<%= $status_group->($j->{'status'}) %>" data-type="<%= join(' ', @{ $job_type_keys->($j) }) %>" data-search="<%= $search_blob->($j) %>" data-date="<%= $j->{'created_at'} // 0 %>" data-priority="<%= ($j->{'vote'} // '') eq 'up' ? 2 : ($j->{'vote'} // '') eq 'down' ? 0 : 1 %>">
 				<div class="claim_audit_head">
 					<span class="wb_id"><%= $j->{'id'} %></span>
 					<span class="claim_job_status claim_job_status_<%= $st %>"><%= $st %></span>
