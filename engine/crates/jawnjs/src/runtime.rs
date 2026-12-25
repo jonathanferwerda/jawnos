@@ -18,6 +18,28 @@ use crate::parser::parse;
 use crate::regex::Regex;
 use crate::JsError;
 
+#[path = "runtime_suspend.rs"]
+mod suspend;
+
+/// A continuation resumed by an awaited promise reaction or a generator
+/// `next`/`return`/`throw` call (job 00000236).
+pub(crate) type SuspendCont =
+    Box<dyn FnOnce(&mut Runtime, Result<Value, Signal>) -> SuspendFlow>;
+
+/// The outcome of one resumable execution slice.
+pub(crate) enum SuspendFlow {
+    Done(Result<Value, Signal>),
+    Await(ObjId, SuspendCont),
+    Yield(Value, SuspendCont),
+}
+
+/// The suspended state of a generator object.
+pub struct GeneratorState {
+    pub(crate) resume: Option<SuspendCont>,
+    pub(crate) started: bool,
+    pub(crate) done: bool,
+}
+
 /// A JavaScript value crossing the host ABI.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Value {
@@ -97,6 +119,7 @@ pub enum ObjKind {
     Set(Vec<Value>),
     WeakMap(Vec<(ObjId, Value)>),
     WeakSet(Vec<ObjId>),
+    Generator(GeneratorState),
     Date(i64),
     ArrayBuffer(Vec<u8>),
     TypedArray {
@@ -691,6 +714,7 @@ impl Runtime {
                 ObjKind::Set(items) => items.len() * 16,
                 ObjKind::WeakMap(entries) => entries.len() * 32,
                 ObjKind::WeakSet(items) => items.len() * 16,
+                ObjKind::Generator(_) => 256,
                 ObjKind::ArrayBuffer(bytes) => bytes.len(),
                 ObjKind::TypedArray { length, .. } => *length * 16,
                 ObjKind::DataView { byte_length, .. } => *byte_length,
@@ -741,9 +765,24 @@ impl Runtime {
             }
         }
         envs.push(self.global_env.clone());
+        let mut has_generator = false;
         for (index, object) in self.heap.iter().enumerate() {
-            let root = matches!(object.borrow().kind, ObjKind::Function { .. } | ObjKind::Promise(_));
+            let borrow = object.borrow();
+            let is_generator = matches!(&borrow.kind, ObjKind::Generator(_));
+            let root = is_generator
+                || matches!(&borrow.kind, ObjKind::Function { .. } | ObjKind::Promise(_));
+            drop(borrow);
+            if is_generator {
+                has_generator = true;
+            }
             if root {
+                objects.push(ObjId(index));
+            }
+        }
+        // A suspended generator's continuation closures can capture values we
+        // cannot introspect; keep its heap reachable while one is live.
+        if has_generator {
+            for index in 0..len {
                 objects.push(ObjId(index));
             }
         }
@@ -1031,6 +1070,7 @@ impl Runtime {
                 | ObjKind::Set(_)
                 | ObjKind::WeakMap(_)
                 | ObjKind::WeakSet(_)
+                | ObjKind::Generator(_)
                 | ObjKind::Date(_)
                 | ObjKind::ArrayBuffer(_)
                 | ObjKind::TypedArray { .. }
@@ -1314,6 +1354,7 @@ impl Runtime {
             ObjKind::Set(_) => "set",
             ObjKind::WeakMap(_) => "weakmap",
             ObjKind::WeakSet(_) => "weakset",
+            ObjKind::Generator(_) => "generator",
             ObjKind::Date(_) => "date",
             ObjKind::ArrayBuffer(_) => "arraybuffer",
             ObjKind::TypedArray { .. } => "typed",
@@ -3037,28 +3078,18 @@ impl Runtime {
                         .insert("this".to_string(), this_value.clone());
                 }
 
+                if user.generator {
+                    let generator = suspend::make_generator_object(self, &user, call_env);
+                    self.call_depth = self.call_depth.saturating_sub(1);
+                    return Ok(Value::Obj(generator));
+                }
+                if user.is_async {
+                    let outcome = suspend::eval_user_async(self, &user, call_env);
+                    self.call_depth = self.call_depth.saturating_sub(1);
+                    return outcome;
+                }
                 let result = self.exec_stmts(&user.body, call_env);
                 self.call_depth = self.call_depth.saturating_sub(1);
-                if user.is_async {
-                    let promise = self.pending_promise();
-                    match result {
-                        Ok(value) | Err(Signal::Return(value)) => {
-                            self.settle_promise(promise, true, value);
-                        }
-                        Err(Signal::Throw(reason)) => {
-                            self.settle_promise(promise, false, reason);
-                        }
-                        Err(Signal::Fatal(message)) => return Err(Signal::Fatal(message)),
-                        Err(_) => {
-                            let error = self.error_value(
-                                "SyntaxError",
-                                "illegal control flow in async function",
-                            );
-                            self.settle_promise(promise, false, error);
-                        }
-                    }
-                    return Ok(Value::Obj(promise));
-                }
                 match result {
                     Err(Signal::Return(value)) => {
                         if is_new {
@@ -9467,6 +9498,196 @@ mod tests {
         .unwrap();
         rt.drain_jobs().unwrap();
         assert_eq!(rt.eval("flow").unwrap(), Value::Str("y".into()));
+    }
+
+    #[test]
+    fn async_await_suspends_until_a_later_host_turn() {
+        let mut rt = Runtime::new();
+        rt.eval(
+            "var order = ''; var release; var releaseBad; var result; var err; \
+             async function wait() { order += 'a'; var v = await new Promise(function (resolve) { release = resolve; }); order += 'b'; return v + 1; } \
+             async function rejected() { try { await new Promise(function (resolve, reject) { releaseBad = reject; }); } catch (e) { err = e; } } \
+             var pending = wait(); pending.then(function (v) { result = v; }); rejected(); order += 'z';",
+        )
+        .unwrap();
+        // Ran synchronously to the first await; the await did not drain or throw.
+        assert_eq!(rt.eval("order").unwrap(), Value::Str("az".into()));
+        assert_eq!(rt.eval("typeof result").unwrap(), Value::Str("undefined".into()));
+        rt.drain_jobs().unwrap();
+        assert_eq!(rt.eval("order").unwrap(), Value::Str("az".into()));
+        // The pending promise settles on a later turn, then the drain resumes it.
+        rt.eval("release(41)").unwrap();
+        assert_eq!(rt.eval("order").unwrap(), Value::Str("az".into()));
+        rt.drain_jobs().unwrap();
+        assert_eq!(rt.eval("order").unwrap(), Value::Str("azb".into()));
+        assert_eq!(rt.eval("result").unwrap(), Value::Num(42.0));
+        rt.eval("releaseBad('nope')").unwrap();
+        rt.drain_jobs().unwrap();
+        assert_eq!(rt.eval("err").unwrap(), Value::Str("nope".into()));
+    }
+
+    #[test]
+    fn async_await_in_loops_and_budgets_across_turns() {
+        let mut rt = Runtime::new();
+        rt.eval(
+            "var count = 0; var total; async function sum() { for (var i = 0; i < 3; i++) { count += await Promise.resolve(1); } return count; } sum().then(function (v) { total = v; });",
+        )
+        .unwrap();
+        rt.drain_jobs().unwrap();
+        assert_eq!(rt.eval("total").unwrap(), Value::Num(3.0));
+
+        let mut rt = Runtime::new();
+        rt.eval(
+            "var go; async function spin() { await new Promise(function (resolve) { go = resolve; }); while (true) { await Promise.resolve(1); } } spin();",
+        )
+        .unwrap();
+        rt.set_max_steps(800);
+        rt.eval("go(1)").unwrap();
+        let error = rt.drain_jobs().unwrap_err();
+        assert!(
+            error.message.contains("instruction budget"),
+            "expected an instruction-budget stop, got {}",
+            error.message
+        );
+    }
+
+    #[test]
+    fn generators_yield_next_return_and_throw_flow() {
+        let mut rt = Runtime::new();
+        rt.eval("function* seq() { var x = yield 1; yield x + 1; return 99; } var g = seq();")
+            .unwrap();
+        assert_eq!(
+            rt.eval("var a = g.next(); a.value + ':' + a.done").unwrap(),
+            Value::Str("1:false".into())
+        );
+        assert_eq!(
+            rt.eval("var b = g.next(10); b.value + ':' + b.done").unwrap(),
+            Value::Str("11:false".into())
+        );
+        assert_eq!(
+            rt.eval("var c = g.next(); c.value + ':' + c.done").unwrap(),
+            Value::Str("99:true".into())
+        );
+        assert_eq!(
+            rt.eval("var d = g.next(); d.value + ':' + d.done").unwrap(),
+            Value::Str("undefined:true".into())
+        );
+
+        assert_eq!(
+            rt.eval(
+                "function* range(n) { for (var i = 0; i < n; i++) { yield i * 2; } } \
+                 var it = range(3); var vals = []; for (var r = it.next(); !r.done; r = it.next()) vals.push(r.value); vals.join(',')"
+            )
+            .unwrap(),
+            Value::Str("0,2,4".into())
+        );
+
+        rt.eval(
+            "var fin = ''; function* guarded() { try { yield 1; yield 2; } finally { fin = 'done'; } } var h = guarded(); var h1 = h.next(); var h2 = h.return(7);",
+        )
+        .unwrap();
+        assert_eq!(
+            rt.eval("h1.value + ':' + h1.done").unwrap(),
+            Value::Str("1:false".into())
+        );
+        assert_eq!(
+            rt.eval("h2.value + ':' + h2.done + ':' + fin").unwrap(),
+            Value::Str("7:true:done".into())
+        );
+        assert_eq!(
+            rt.eval("var h3 = h.next(); h3.value + ':' + h3.done").unwrap(),
+            Value::Str("undefined:true".into())
+        );
+
+        rt.eval(
+            "function* catchIt() { try { yield 'a'; } catch (e) { yield 'caught:' + e; } return 'end'; } var k = catchIt(); var k1 = k.next(); var k2 = k.throw('x'); var k3 = k.next();",
+        )
+        .unwrap();
+        assert_eq!(
+            rt.eval("k1.value + ':' + k1.done").unwrap(),
+            Value::Str("a:false".into())
+        );
+        assert_eq!(
+            rt.eval("k2.value + ':' + k2.done").unwrap(),
+            Value::Str("caught:x:false".into())
+        );
+        assert_eq!(
+            rt.eval("k3.value + ':' + k3.done").unwrap(),
+            Value::Str("end:true".into())
+        );
+
+        rt.eval("function* boom() { yield 1; } var b = boom(); b.next();")
+            .unwrap();
+        let error = rt.eval("b.throw('bad')").unwrap_err();
+        assert!(error.message.contains("bad"), "{}", error.message);
+        assert_eq!(
+            rt.eval("var b2 = b.next(); b2.value + ':' + b2.done").unwrap(),
+            Value::Str("undefined:true".into())
+        );
+    }
+
+    #[test]
+    fn generator_loop_budget_is_enforced_across_next_calls() {
+        let mut rt = Runtime::new();
+        rt.eval("function* spin() { yield 1; while (true) { } } var s = spin(); s.next();")
+            .unwrap();
+        rt.set_max_steps(500);
+        let error = rt.eval("s.next()").unwrap_err();
+        assert!(
+            error.message.contains("instruction budget"),
+            "expected an instruction-budget stop, got {}",
+            error.message
+        );
+    }
+
+    #[test]
+    fn async_suspend_covers_expression_and_control_forms() {
+        let mut rt = Runtime::new();
+        rt.eval(
+            "var out = ''; async function forms() { \
+             var a = [await Promise.resolve(1), 2]; \
+             var o = { k: await Promise.resolve(3), ['x' + (await Promise.resolve(4))]: 5 }; \
+             var t = `v=${await Promise.resolve(6)}`; \
+             var m = (await Promise.resolve({ f: function (v) { return v + 1; } })).f(await Promise.resolve(7)); \
+             var r = 0; r += await Promise.resolve(2); r *= await Promise.resolve(3); r++; \
+             var s = false; s = false || (await Promise.resolve('or')); \
+             var cond = (await Promise.resolve(true)) ? 'yes' : await Promise.resolve('no'); \
+             switch (await Promise.resolve(2)) { case 1: out += 'bad'; break; case 2: out += 'two'; break; } \
+             while (await Promise.resolve(r > 0)) { r = -1; out += 'w'; } \
+             try { await Promise.reject('e'); } catch (err) { out += ':' + err; } finally { out += ':fin'; } \
+             return a.join(',') + ':' + o.k + ':' + o.x4 + ':' + t + ':' + m + ':' + r + ':' + s + ':' + cond; } \
+             var res; forms().then(function (v) { res = v; });",
+        )
+        .unwrap();
+        rt.drain_jobs().unwrap();
+        assert_eq!(
+            rt.eval("out").unwrap(),
+            Value::Str("twow:e:fin".into())
+        );
+        assert_eq!(
+            rt.eval("res").unwrap(),
+            Value::Str("1,2:3:5:v=6:8:-1:or:yes".into())
+        );
+    }
+
+    #[test]
+    fn generators_yield_in_expressions_and_collections() {
+        let mut rt = Runtime::new();
+        rt.eval(
+            "function* g() { var y = (yield 1) + (yield 2); return y; } var it = g(); var a = it.next(); var b = it.next(10); var c = it.next(20);",
+        )
+        .unwrap();
+        assert_eq!(rt.eval("a.value + ':' + a.done").unwrap(), Value::Str("1:false".into()));
+        assert_eq!(rt.eval("b.value + ':' + b.done").unwrap(), Value::Str("2:false".into()));
+        assert_eq!(rt.eval("c.value + ':' + c.done").unwrap(), Value::Str("30:true".into()));
+
+        rt.eval(
+            "function* h() { var a = [yield 1, yield 2]; var o = { x: yield 3 }; return a.join('') + ':' + o.x; } var ih = h(); ih.next(); var h2 = ih.next('a'); var h3 = ih.next('b'); var h4 = ih.next('z');",
+        )
+        .unwrap();
+        assert_eq!(rt.eval("h2.value + ':' + h2.done").unwrap(), Value::Str("2:false".into()));
+        assert_eq!(rt.eval("h3.value + ':' + h3.done").unwrap(), Value::Str("3:false".into()));
+        assert_eq!(rt.eval("h4.value + ':' + h4.done").unwrap(), Value::Str("ab:z:true".into()));
     }
 
     #[test]

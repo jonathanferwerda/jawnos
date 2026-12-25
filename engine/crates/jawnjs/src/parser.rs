@@ -1410,6 +1410,8 @@ impl Parser {
                             self.enter()?;
                             let parsed = tokenize(&source).and_then(|tokens| {
                                 let mut sub = Parser::new(tokens, self.max_depth);
+                                sub.async_depth = self.async_depth;
+                                sub.generator_depth = self.generator_depth;
                                 let expr = sub.parse_expression()?;
                                 if !matches!(sub.peek(), Tok::Eof) {
                                     return Err(JsError::new(

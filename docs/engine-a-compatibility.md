@@ -281,13 +281,15 @@ async/await and class/fields/private/generator syntax (**00000071**), and
 parse budgets (**00000075**); the remaining files are vendored or DOS bundles
 excluded from the house set on purpose.
 
-**Runtime probe: 86 of 86 pass.** `Math.random` (**00000072**), `[] instanceof
+**Runtime probe: 90 of 90 pass.** `Math.random` (**00000072**), `[] instanceof
 Array` and the built-in method breadth (**00000073**), and `Symbol`,
 `WeakMap`/`WeakSet`, `BigInt`/`10n` and generator/label syntax (**00000074**,
-**00000071**, **00000052**) all pass; the probe is pinned by `t/2163-jawnjs-house-js.t`.
+**00000071**, **00000052**) all pass; the async/generator suspension slice
+(**00000236**) adds generator `next`/`return`/`throw` and synchronous-to-first-`await`
+probes; the probe is pinned by `t/2163-jawnjs-house-js.t`.
 
 **Verdict:** the hand-written JawnOS WebUI JavaScript parses in `jawnjs`
-(347/347 house files) and the 86-probe runtime matrix is green; the smoke
+(347/347 house files) and the 90-probe runtime matrix is green; the smoke
 run of the Clock helpers and manager boot index under the `jawn-web` DOM/jQuery
 shims passes (`engine/crates/jawn-web/tests/a4_house_smoke.rs`). The A4.8.2
 external jQuery 3.6.1 slice (00000076) and the durable phone measurement
@@ -2789,7 +2791,7 @@ and `src/layout_api.rs` reports `clip`. Tests: the crate's `parses_overflow`,
   `t/2166-jawn-web-a4-five-slices-10.t`.
 - **A4.6 jawnjs house WebUI parse/run harness landed 2026-12-25:** the corpus
   report is now 353/364 files (347/347 hand-written house files, 0 house
-  failures) and the runtime probe 86/86; a new
+  failures) and the runtime probe 90/90; a new
   `engine/crates/jawn-web/tests/a4_house_smoke.rs` parses representative
   manager boot, Clock and form-helper scripts and loads the Clock helpers and
   manager boot index under the DOM/native-jQuery shims on jawnjs; the native
@@ -2806,4 +2808,27 @@ and `src/layout_api.rs` reports `clip`. Tests: the crate's `parses_overflow`,
   `every_audited_surface_registers_guarded_host_functions`,
   `guard_host_enforces_size_finite_arity_and_reentrancy` and
   `t/2166-jawn-web-a4-five-slices-10.t`.
+
+### A4.6 jawnjs async suspension and generator runtime landed 2026-12-25
+
+- **A4.6 jawnjs async suspension and generator runtime landed 2026-12-25:**
+  `src/runtime_suspend.rs` adds a continuation/CPS execution layer for
+  functions containing `await` or `yield`: an async function runs
+  synchronously to its first `await`, returns a pending promise, attaches a
+  promise reaction, and resumes on a later drain/host turn without pumping the
+  job queue or throwing when the promise is not yet settled; rejections resume
+  as catchable throws and instruction/time budgets keep ticking on every
+  resumed slice. Generators return a generator object with
+  `next`/`return`/`throw`, resume values into `yield`, and carry `try`/`finally`
+  and loop control flow through the same continuations; template
+  interpolation inherits the async/generator context; generator objects are
+  counted in heap bytes and kept conservative in the mark/sweep GC.
+  `examples/runtime_probe.rs` adds generator, resume-value, caught-throw and
+  synchronous-await probes (90/90). Tests:
+  `async_await_suspends_until_a_later_host_turn`,
+  `async_await_in_loops_and_budgets_across_turns`,
+  `generators_yield_next_return_and_throw_flow`,
+  `generator_loop_budget_is_enforced_across_next_calls` and
+  `t/2169-jawnjs-async-generator.t` (job 00000236). Async generators and
+  `yield*` delegation are tracked as **00000261**.
 

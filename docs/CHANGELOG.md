@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-25
 
+- v0.1.7324 - engine: jawnjs async suspension and generator runtime (job 00000236)
 - v0.1.7323 - guide: floating thejawn companion on jawn-web and compositor
 - v0.1.7322 - IDE: realtime claim and landing relays to open pill screens
 - v0.1.7321 - engine: jawn-web A1 next five protocol screens (Travel, Inventory, Folders, Chat, Measures)
