@@ -93,9 +93,10 @@ like($py, qr/def normalize_js_runtime/, 'engine.py normalizes JS runtime names')
 like($py, qr/def js_runtime_status/, 'engine.py applies degradation status');
 like($py, qr/def jawn_web_capabilities/, 'engine.py parses the host capability record');
 like($py, qr/v8 backend is not built/, 'v8 degrades with an honest reason');
-# The own engine is a JS backend seam, NOT a desktop shell choice: qt/webkit
-# remain the only launchable ENGINES and ladybird stays deferred.
-like($py, qr/ENGINES = \("qt", "webkit"\)/, 'qt/webkit remain the only desktop engines');
+# The own engine is both a JS backend seam and (job 00000246) a selectable
+# desktop engine, off by default and never chosen by auto; ladybird stays
+# reserved/deferred.
+like($py, qr/ENGINES = \("qt", "webkit", "jawn-web"\)/, 'qt, webkit and jawn-web are the desktop engines');
 like($py, qr/DEFERRED = \("ladybird",\)/, 'ladybird stays reserved/deferred');
 
 ok(-f $py_test, 'the python seam unittest file exists');

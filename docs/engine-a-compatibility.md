@@ -2756,6 +2756,23 @@ and `src/layout_api.rs` reports `clip`. Tests: the crate's `parses_overflow`,
 - **A7 WebAudio stereo panner node landed 2026-12-24:** `src/audio.rs` adds `NodeKind::StereoPanner` with equal-power `stereo_pan_gains` (clamped -1..=1), `create_stereo_panner`/`set_pan`/`pan`, the `__jawn_audio_create_stereo_panner`/`__jawn_audio_set_pan` hosts and the `createStereoPanner` shim with an AudioParam-like `pan`; the mono graph passes panner input through until a stereo-aware render applies the gains. Tests: `audio_stereo_panner_gains_clamp_and_node_round_trip` and `t/2161-jawn-web-a7-slices-4.t`.
 - **A7 WebGL scissor box and color mask state landed 2026-12-24:** `src/webgl.rs` adds a scissor rectangle, scissor-test flag and RGBA color write mask with validating `set_scissor`/`scissor`/`set_scissor_test`/`set_color_mask`/`color_mask`, wires `GL_SCISSOR_TEST` into enable/disable, adds `__jawn_webgl_scissor`/`__jawn_webgl_color_mask` hosts and the `scissor`/`colorMask` shim methods. Tests: `webgl_scissor_and_color_mask_state_validate_and_round_trip` and `t/2161-jawn-web-a7-slices-4.t`.
 
+### jawn-web desktop engine entry landed 2026-12-25
+
+**jawn-web desktop engine entry landed 2026-12-25 (job 00000246):** the own
+`jawn-web` engine joined the desktop registry (`ENGINES` in
+`desktop/jawnos_desktop/engine.py`) beside `qt`/`webkit`, off by default and
+never chosen by `auto`. Availability and the JS-backend record are probed from
+the staged `perl/web/jawn-web` host (`--capabilities`; `JAWNOS_JAWN_WEB`
+overrides the path), both panels offer the engine, and
+`declared_capabilities("jawn-web")` declares the honest floor (no native
+RTC/capture transport, guard-only service workers, bridge/profiles/downloads/
+webauthn present) so the page applies the section 4 degradations. The launcher
+accepts `--engine jawn-web` (and `jawnweb`/`jawn_web`) and dispatches to the
+`jawn_web_shell` adapter (job 00000248). Tests:
+`desktop/tests/test_jawn_web_runtime.py`, `t/187-desktop-engines.t`,
+`t/2118-jawn-web-a47-wiring.t`. The real-Manager load on the laptop and the
+compositor content-view work remain jobs 00000249–00000251.
+
 - **A7 media loop and default playback rate landed 2026-12-24:** `src/media.rs` adds `loop_playback`/`default_playback_rate` state on `MediaElement` with `set_loop`/`is_looping`/`set_default_playback_rate`/`default_playback_rate`, wraps playback at the duration instead of ending while looping (non-loop end behavior unchanged), adds `__jawn_media_set_loop`/`__jawn_media_set_default_rate` hosts and `loop`/`defaultPlaybackRate` shim properties. Tests: `media_loop_wraps_at_end_and_default_rate_is_stored` and `t/2161-jawn-web-a7-slices-4.t`.
 - **A7 RTC data channel reliability configuration landed 2026-12-24:** `src/rtc.rs` adds `DataChannelReliability` (`ordered`/`from_ordered`/`default`, `max_retransmits`, `max_packet_life_time_ms`, `protocol`) with `validate()` enforcing the WebRTC mutual exclusion of retransmit and lifetime options via `RtcError::InvalidConfiguration`, and records the init fields on `RtcDataChannel`. Tests: `rtc_data_channel_reliability_validates_and_defaults` and `t/2161-jawn-web-a7-slices-4.t`.
 

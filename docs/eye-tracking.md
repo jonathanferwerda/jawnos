@@ -457,7 +457,9 @@ instead so it stays visible over other applications:
   model (eyes plus head pose, robust eye measurement, adaptive filter and the
   13-step calibration), the gaze_overlay bridge action and the template/script
   wiring. `t/185-desktop-qt-shell.t` and `t/187-desktop-engines.t` pin the Qt and
-  GTK native overlay widgets and the marker.
+  GTK native overlay widgets and the marker; `t/187-desktop-engines.t` also pins
+  the desktop engine registry (qt, webkit, the opt-in jawn-web entry and its
+  declared capability floor) and both panels' engine choices.
 - Vendor smoke check (no camera): load
   `/js/vendor/face-api/face-api.min.js`, load the three nets from
   `/js/vendor/face-api/weights`, run one `detectSingleFace` on a blank canvas.

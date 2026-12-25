@@ -1,13 +1,14 @@
 #!/usr/bin/env python3
 """jawnos-desktop -- the JawnOS desktop window.
 
-Two engines, both hosted by this entry point (see
+Three engines, all hosted by this entry point (see
 ``jawnos_desktop/engine.py`` for the capability registry):
 
     ./jawnos-desktop                  # the saved engine (default Qt WebEngine)
     ./jawnos-desktop --engine auto    # Qt if installed, else WebKitGTK
     ./jawnos-desktop --engine qt      # Qt WebEngine (Chromium, full WebRTC)
     ./jawnos-desktop --engine webkit  # WebKitGTK (GTK shell; RTC is probed)
+    ./jawnos-desktop --engine jawn-web  # the own jawn-web engine (off by default)
     ./jawnos-desktop --power-saver    # let Chromium throttle a hidden view
 
 The battery takes the power-saver path by default: a laptop that is discharging
@@ -30,7 +31,7 @@ _here = os.path.dirname(os.path.realpath(__file__))
 if _here not in sys.path:
     sys.path.insert(0, _here)
 
-ENGINES = ("auto", "qt", "webkit")
+ENGINES = ("auto", "qt", "webkit", "jawn-web")
 
 # Chromium throttles and eventually freezes a hidden or occluded page. The
 # desktop is a house view, not a battery-limited tab: behind Zed its socket
@@ -62,6 +63,12 @@ def _webkit_available():
     """True when PyGObject can load the WebKitGTK 4.1 typelib."""
     from jawnos_desktop import engine
     return engine.webkit_available()
+
+
+def _jawn_web_available():
+    """True when the staged jawn-web host answers --capabilities."""
+    from jawnos_desktop import engine
+    return engine.jawn_web_available()
 
 
 def _saved_engine():
@@ -138,12 +145,13 @@ def _engine(argv):
 
 
 def choose_engine(requested, saved=None):
-    """Resolve the engine name: qt, or webkit, or a refusal that says why.
+    """Resolve the engine name: qt, webkit or jawn-web, or a refusal.
 
     ``auto`` (and an empty request with no saved setting) prefers Qt
     WebEngine and falls back to WebKitGTK, so a machine with only one of
-    the two installed still opens. An explicit name is honoured or refused
-    -- never silently swapped for the other engine.
+    the two installed still opens; the own jawn-web engine is never chosen
+    by ``auto`` and stays opt-in. An explicit name is honoured or refused
+    -- never silently swapped for another engine.
     """
     from jawnos_desktop import engine as _engines
     name = _engines.normalize(requested or (saved or ""))
@@ -159,7 +167,7 @@ def choose_engine(requested, saved=None):
         raise ValueError(
             "the Ladybird engine is deferred: it cannot be embedded in the "
             "desktop yet (use qt or webkit)")
-    raise ValueError("unknown engine %r (use qt, webkit or auto)" % requested)
+    raise ValueError("unknown engine %r (use qt, webkit, jawn-web or auto)" % requested)
 
 
 def _drop_flag(args, flag):
@@ -210,6 +218,22 @@ def main(argv=None):
             sys.stderr.write("jawnos-desktop: could not start Qt WebEngine: %s\n" % exc)
             return 2
         return qt_main(args)
+    if engine == "jawn-web":
+        if not _jawn_web_available():
+            from jawnos_desktop import engine as _engines
+            sys.stderr.write("jawnos-desktop: %s\n" % _engines.JAWN_WEB_HINT)
+            return 2
+        try:
+            from jawnos_desktop.jawn_web_shell import main as jawn_web_main  # noqa: E402
+        except ImportError:
+            sys.stderr.write(
+                "jawnos-desktop: the jawn-web view adapter is not installed "
+                "yet; use qt or webkit\n")
+            return 2
+        except Exception as exc:  # noqa: BLE001
+            sys.stderr.write("jawnos-desktop: could not start jawn-web: %s\n" % exc)
+            return 2
+        return jawn_web_main(args)
     # WebKitGTK: the GTK dashboard (control panel + embedded view). --call is
     # a Qt-sidecar spelling and means nothing here; drop it rather than fail.
     if not _webkit_available():

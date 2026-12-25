@@ -7,7 +7,10 @@ the staged `jawn-web --capabilities-json` host record. No display or Qt needed.
 
 import json
 import os
+import runpy
+import shutil
 import sys
+import tempfile
 import unittest
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
@@ -71,6 +74,98 @@ class JawnWebRuntimeSeamTests(unittest.TestCase):
         bad = engine.jawn_web_capabilities("not json")
         self.assertFalse(bad["host"])
         self.assertIn("none", bad["jsBackends"])
+
+
+class JawnWebDesktopEngineEntryTests(unittest.TestCase):
+    """Job 00000246: jawn-web is a selectable desktop engine, off by default."""
+
+    def test_engine_is_registered_and_normalized(self):
+        self.assertIn("jawn-web", engine.ENGINES)
+        self.assertEqual(engine.normalize("jawn-web"), "jawn-web")
+        self.assertEqual(engine.normalize("jawnweb"), "jawn-web")
+        self.assertEqual(engine.normalize("jawn_web"), "jawn-web")
+        self.assertEqual(engine.normalize("auto"), "auto")
+
+    def test_declared_capabilities_are_an_honest_floor(self):
+        caps = engine.declared_capabilities("jawn-web")
+        self.assertEqual(caps["kind"], "jawn-web")
+        self.assertFalse(caps["rtc"])
+        self.assertFalse(caps["getUserMedia"])
+        self.assertFalse(caps["displayCapture"])
+        self.assertTrue(caps["bridge"])
+        self.assertTrue(caps["profiles"])
+        self.assertTrue(caps["downloads"])
+        self.assertFalse(caps["serviceWorkers"])
+        self.assertTrue(caps["webauthn"])
+        self.assertFalse(caps["virtualScreen"])
+        self.assertEqual(caps["sendVideoCodecs"], [])
+        self.assertEqual(caps["recvVideoCodecs"], [])
+        js = engine.caps_js("jawn-web")
+        self.assertIn('"name": "jawn-web"', js)
+        self.assertIn("window.JawnDesktop.engine", js)
+
+    def test_probe_runs_the_staged_host_and_degrades_without_one(self):
+        tmp = tempfile.mkdtemp()
+        try:
+            host = os.path.join(tmp, "jawn-web")
+            with open(host, "w", encoding="utf-8") as fh:
+                fh.write("#!/bin/sh\nprintf '%s\\n' "
+                         "'{\"jsBackends\":[\"none\",\"spidermonkey\"],"
+                         "\"auto\":\"spidermonkey\"}'\n")
+            os.chmod(host, 0o755)
+            record = engine.probe_jawn_web(host=host)
+            self.assertTrue(record["available"])
+            self.assertTrue(record["host"])
+            self.assertEqual(record["path"], host)
+            self.assertIn("spidermonkey", record["jsBackends"])
+            self.assertEqual(record["auto"], "spidermonkey")
+
+            missing = engine.probe_jawn_web(host=os.path.join(tmp, "absent"))
+            self.assertFalse(missing["available"])
+            self.assertFalse(missing["host"])
+            self.assertEqual(missing["path"], "")
+
+            bad = os.path.join(tmp, "bad")
+            with open(bad, "w", encoding="utf-8") as fh:
+                fh.write("#!/bin/sh\necho not-json\nexit 0\n")
+            os.chmod(bad, 0o755)
+            self.assertFalse(engine.probe_jawn_web(host=bad)["available"])
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
+    def test_available_uses_the_staged_host_override(self):
+        old = os.environ.get("JAWNOS_JAWN_WEB")
+        tmp = tempfile.mkdtemp()
+        try:
+            host = os.path.join(tmp, "jawn-web")
+            with open(host, "w", encoding="utf-8") as fh:
+                fh.write("#!/bin/sh\necho '{\"jsBackends\":[\"none\"],"
+                         "\"auto\":\"none\"}'\n")
+            os.chmod(host, 0o755)
+            os.environ["JAWNOS_JAWN_WEB"] = host
+            ok, reason = engine.available("jawn-web")
+            self.assertTrue(ok, reason)
+            os.environ["JAWNOS_JAWN_WEB"] = os.path.join(tmp, "absent")
+            ok, reason = engine.available("jawn-web")
+            self.assertFalse(ok)
+            self.assertIn("jawn-web", reason)
+        finally:
+            if old is None:
+                os.environ.pop("JAWNOS_JAWN_WEB", None)
+            else:
+                os.environ["JAWNOS_JAWN_WEB"] = old
+            shutil.rmtree(tmp, ignore_errors=True)
+
+    def test_launcher_accepts_jawn_web_and_auto_stays_qt_or_webkit(self):
+        launcher = os.path.join(
+            os.path.dirname(__file__), "..", "jawnos-desktop")
+        module = runpy.run_path(os.path.abspath(launcher))
+        self.assertIn("jawn-web", module["ENGINES"])
+        self.assertEqual(module["choose_engine"]("jawn-web"), "jawn-web")
+        self.assertEqual(module["choose_engine"]("jawnweb"), "jawn-web")
+        self.assertIn(module["choose_engine"]("auto"), ("qt", "webkit"))
+        with self.assertRaises(ValueError):
+            module["choose_engine"]("nonsense")
 
 
 if __name__ == "__main__":

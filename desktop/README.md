@@ -19,7 +19,11 @@ for the GUI — PySide6 with **Qt WebEngine** (Chromium: the manager view, the
 separate **Browse** window, and the session bar), or the opt-in **WebKitGTK**
 manager view. Qt WebEngine is the default and has the full WebRTC stack;
 WebKitGTK's is probed at runtime (Debian's build has no `RTCPeerConnection`,
-so calls there open a Qt sidecar window). Chat's SMS emoji want a colour emoji font (Noto Color
+so calls there open a Qt sidecar window). The own **jawn-web** engine is a third,
+opt-in engine: the launcher offers it when the staged `perl/web/jawn-web` host
+is built (`perl scripts/build_web.pl`) and its desktop shell adapter lands
+(job 00000248); it declares no native RTC transport yet, so calls open the same
+Qt sidecar. Chat's SMS emoji want a colour emoji font (Noto Color
 Emoji). Everything is per-user; nothing needs root.
 
 ## Layout
@@ -27,7 +31,7 @@ Emoji). Everything is per-user; nothing needs root.
 ```
 desktop/
   jawnosctl              the command line (start/stop/status/log/ble/…)
-  jawnos-desktop         the desktop window (Qt default, WebKitGTK opt-in)
+  jawnos-desktop         the desktop window (Qt default, WebKitGTK and jawn-web opt-in)
   jawnos-qt              the Qt WebEngine view directly
   jawnos-browse          the native Browse window (Qt WebEngine)
   jawnos-bt-daemon       the BLE bridge daemon (127.0.0.1:45999)
@@ -663,17 +667,21 @@ per-millisecond decay. A wheel the app handled itself is left alone, as are the
 wardrobe's canvases (they already glide). `JAWNOS_MOMENTUM=0` in
 `~/.config/jawnos/qt.env` turns it off.
 
-## Desktop engines: Qt WebEngine (default) and WebKitGTK (opt-in)
+## Desktop engines: Qt WebEngine (default), WebKitGTK and jawn-web (opt-in)
 
 The desktop shell's default engine is **Qt WebEngine** (Chromium): it has the
 reference WebRTC implementation the chat and the screening's Connect me need,
 and it is the engine family Android's WebView already uses. **WebKitGTK** is
 the opt-in second engine (the GTK panel in `gtk_panel.py` over the view in
 `gtk_shell.py`), chosen in either control panel's Settings card or on the
-command line. Both panels save the choice to the same `engine` setting and
-offer a restart into it; the precedence is `--engine` flag, then
-`JAWNOS_DESKTOP_ENGINE`, then the saved setting, then auto. Ladybird is
-deferred — it cannot be embedded yet — and the launcher refuses it by name.
+command line. The own **jawn-web** engine is the opt-in third engine: it is
+offered only when the staged `perl/web/jawn-web` host is built (`perl
+scripts/build_web.pl`), and the launcher dispatches to its desktop shell
+adapter (job 00000248); `auto` never picks it. Both panels save the choice to
+the same `engine` setting and offer a restart into it; the precedence is
+`--engine` flag, then `JAWNOS_DESKTOP_ENGINE`, then the saved setting, then
+auto. Ladybird is deferred — it cannot be embedded yet — and the launcher
+refuses it by name.
 
 The GTK window opens on the JawnOS view, as the Qt shell does, and starts jawn
 when it is down (`--no-start` leaves it alone); its control panel is the
@@ -707,6 +715,7 @@ cannot exist. Measure any machine before choosing:
     ./jawnos-desktop --engine auto    # Qt if installed, else WebKitGTK
     ./jawnos-desktop --engine qt      # explicit Qt WebEngine
     ./jawnos-desktop --engine webkit  # explicit WebKitGTK
+    ./jawnos-desktop --engine jawn-web  # the own jawn-web engine (host must be built)
     ./jawnos-desktop --power-saver    # let Chromium throttle a hidden view
     ./desktop/jawnos-qt --url https://<house>:3000/manager
     ./desktop/jawnos-qt --probe       # WebRTC, media and bridge support

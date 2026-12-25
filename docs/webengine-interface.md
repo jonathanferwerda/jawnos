@@ -3,9 +3,13 @@
 > **Status:** implemented in its small slice, 2026-12-12 (design sketch 2026-12-06; option
 > note 2026-12-12). `jawnos_desktop/engine.py` is the registry (availability + declared
 > capabilities; shells probe and correct), Qt WebEngine remains the default, and WebKitGTK
-> is an opt-in second engine with a Qt sidecar for calls its build cannot carry. Ladybird
-> stays deferred. **D7 is amended accordingly** (`docs/platform-roadmap.md`): Qt default,
-> WebKitGTK opt-in and capability-gated, no other engine promised.
+> is an opt-in second engine with a Qt sidecar for calls its build cannot carry. The own
+> `jawn-web` engine joined the registry as a third, opt-in engine (2026-12-25, job
+> 00000246; off by default and never chosen by `auto`): the launcher offers it when the
+> staged `perl/web/jawn-web` host answers `--capabilities`, and its declared floor takes
+> the §4 degradations until the desktop shell adapter lands. Ladybird stays deferred.
+> **D7 is amended accordingly** (`docs/platform-roadmap.md`): Qt default, WebKitGTK and
+> jawn-web opt-in and capability-gated, no other engine promised.
 
 ## 1. Purpose
 
@@ -139,10 +143,10 @@ second line of defence.
   native layer.
 - **Not forking Chromium.** A fork is an engine with an unbounded maintenance tail, and it would not
   make the seam smaller.
-- **Not changing D7 today.** Qt WebEngine remains the default and only supported engine
-  (`docs/platform-roadmap.md:54`); `choose_engine` continues to refuse anything but `qt`
-  (`desktop/jawnos-desktop:69`), and no new `--engine` value is promised. §6 keeps the seam, not a
-  second shell.
+- **Not changing the default today.** Qt WebEngine remains the default
+  (`docs/platform-roadmap.md:54`); `choose_engine` accepts `qt`, `webkit` and the opt-in
+  `jawn-web` (2026-12-25, job 00000246), and `auto` still prefers Qt then WebKitGTK.
+  §6 keeps the seam, not a second shell.
 - **Not moving house APIs into the engine.** The app key, peer windows, Browse, media keep-awake and
   video embed stay in `bridge.py` and the page. An engine that learned them would become another
   JawnOS, not another engine.
@@ -180,9 +184,8 @@ selector, and the Qt sidecar for calls on no-RTC builds. This page remains the y
 for the next candidate.
 
 **jawn-web JS backend seam (2026-12-24):** the own `jawn-web` engine's JavaScript
-runtime is a capability record, not a desktop shell choice: qt/webkit remain the
-only `ENGINES` the launcher offers and `ladybird` stays deferred. The staged
-`jawn-web --capabilities-json` host reports its compiled
+runtime is a capability record separate from the desktop engine entry. The staged
+`jawn-web --capabilities` host reports its compiled
 `spidermonkey`/`jawnjs`/`none` backends (`v8` is reserved and degrades to
 `none`); `desktop/jawnos_desktop/engine.py` `jawn_web_capabilities` parses that
 record and `js_runtime_status` applies the §4 honest-degradation rule (auto
@@ -190,3 +193,21 @@ prefers the embedded VM, then `jawnjs`, then `none`; an unavailable explicit
 backend reports why and selects `none`). Pure tests:
 `desktop/tests/test_jawn_web_runtime.py`; Rust adapter/selection tests:
 `t/2118-jawn-web-a47-wiring.t`.
+
+**jawn-web desktop engine entry (2026-12-25, job 00000246):** `jawn-web` is
+registered in `ENGINES` beside `qt`/`webkit` and is offered in both panels'
+View engine selector (off by default; `auto` still prefers Qt then WebKitGTK,
+and `ladybird` stays deferred). `engine.jawn_web_host` looks for the staged
+`perl/web/jawn-web` host (`JAWNOS_JAWN_WEB` overrides), `probe_jawn_web` runs
+`jawn-web --capabilities` and parses its JS-backend record, and
+`available("jawn-web")` is true only when that host answers (else
+`JAWN_WEB_HINT` names `perl scripts/build_web.pl`). `declared_capabilities`
+for `jawn-web` declares an honest floor — `rtc`, `getUserMedia` and
+`displayCapture` false (no native RTC/capture transport yet), `serviceWorkers`
+false (guard only), `bridge`/`profiles`/`downloads`/`webauthn` true — so a page
+takes the §4 degradations (calls open the Qt sidecar, no Screen source).
+`desktop/jawnos-desktop` accepts `--engine jawn-web` (and the `jawnweb`/
+`jawn_web` spellings), normalizes aliases, and dispatches to `jawn_web_shell`,
+which the desktop shell adapter job (00000248) provides; until then it reports
+the missing adapter by name. Tests: `desktop/tests/test_jawn_web_runtime.py`,
+`t/187-desktop-engines.t`, `t/2118-jawn-web-a47-wiring.t`.

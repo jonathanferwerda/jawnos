@@ -1,6 +1,7 @@
 # tests-for: desktop/jawnos_desktop/engine.py desktop/jawnos_desktop/gtk_shell.py desktop/jawnos_desktop/gtk_panel.py desktop/jawnos_desktop/qt_panel.py desktop/jawnos_desktop/qt_shell.py desktop/jawnos_desktop/bridge.py desktop/jawnos_desktop/core.py desktop/jawnos_desktop/trust.py public/js/manager/screening.js public/js/manager/screen_sources.js public/js/music.js public/js/manager/junderground/01_junderground_iife.js engine/crates/jawn-video/src/screen.rs engine/crates/jawn-video/src/bin/jawn_video.rs engine/crates/jawn-video/src/remote.rs engine/crates/jawn-video/src/remote_session.rs engine/crates/jawn-video/src/remote_chunk.rs engine/crates/jawn-video/src/remote_turn.rs engine/crates/jawn-video/src/serve.rs lib/JawnOS/Video/Engine.pm lib/JawnOS/Controller/manager_misc2.pm lib/JawnOS/Routes/manager_misc2.pm scripts/jawnos_deps.pl
-# covers:    the desktop's second engine: the engine registry (qt default,
-#            webkit opt-in, ladybird deferred by name), the saved setting both
+# covers:    the desktop's engines: the engine registry (qt default,
+#            webkit opt-in, the own jawn-web opt-in and off by default,
+#            ladybird deferred by name), the saved setting both
 #            panels write and the launcher reads, the capability record the
 #            shells publish and the GTK shell probes, the Qt sidecar a no-RTC
 #            engine spawns for Connect me, the virtual-screen fallback in the
@@ -33,9 +34,12 @@ my $video_bin = read_file("$root/engine/crates/jawn-video/src/bin/jawn_video.rs"
 my $deps = read_file("$root/scripts/jawnos_deps.pl");
 
 # --- the registry ------------------------------------------------------------
-like($engine, qr/ENGINES = \("qt", "webkit"\)/, 'qt and webkit are the engines');
+like($engine, qr/ENGINES = \("qt", "webkit", "jawn-web"\)/, 'qt, webkit and the own jawn-web are the engines');
 like($engine, qr/DEFERRED = \("ladybird",\)/, 'ladybird is reserved and deferred, not offered');
 like($engine, qr/def webkit_available/, 'WebKitGTK availability is probed, like Qt');
+like($engine, qr/def jawn_web_host/, 'the staged jawn-web host is looked up, not assumed');
+like($engine, qr/def probe_jawn_web/, 'its availability and JS backends are probed from the host');
+like($engine, qr/JAWN_WEB_HINT/, 'an unbuilt host names the build command');
 like($engine, qr/gi\.require_version\("WebKit2", "4\.1"\)/, 'the probe asks for the 4.1 typelib');
 like($engine, qr/window\.JawnDesktop\.engine/, 'the caps record is published to the page');
 like($engine, qr/def relaunch_argv/, 'a restart after an engine change drops the old --engine flag');
@@ -44,6 +48,8 @@ like($engine, qr/def desktop_launcher/, 'the sidecar launcher resolves this inst
 my $caps = `cd "$root" && PYTHONPATH=desktop python3 -c 'from jawnos_desktop import engine; print(engine.declared_capabilities("qt")["rtc"], engine.declared_capabilities("webkit")["rtc"], engine.declared_capabilities("webkit")["displayCapture"], engine.normalize("gtk"), engine.available("ladybird")[0], engine.relaunch_argv(["--engine", "qt", "--webview"]))' 2>&1`;
 like($caps, qr/^True False True webkit False \['--webview'\]$/m, 'Qt declares RTC, WebKitGTK the measured no-RTC floor with display capture');
 like($caps, qr/^True False True webkit False/m, 'the gtk spelling means webkit and ladybird is unavailable by name');
+my $jw_caps = `cd "$root" && PYTHONPATH=desktop python3 -c 'from jawnos_desktop import engine; c=engine.declared_capabilities("jawn-web"); print(c["kind"], c["rtc"], c["bridge"], engine.normalize("jawnweb"))' 2>&1`;
+like($jw_caps, qr/^jawn-web False True jawn-web\s*$/m, 'jawn-web declares an honest floor and normalizes its spelling');
 
 # --- the saved setting --------------------------------------------------------
 my $home = tempdir(CLEANUP => 1);
@@ -64,9 +70,11 @@ like($core, qr/"engine": "qt"/, 'the default setting is qt');
 # --- both panels offer the choice and restart into it -------------------------
 like($qt_panel, qr/QComboBox/, 'the Qt panel has an engine selector');
 like($qt_panel, qr/WebKitGTK/, 'worded in the on-screen words');
+like($qt_panel, qr/jawn-web \(own engine\)/, 'the Qt panel offers the own jawn-web engine');
 like($qt_panel, qr/_save_settings_clicked/, 'saving an engine change asks about restarting');
 like($qt_shell, qr/"engine": "qt"/, 'the Qt shell tells its panel which engine is running');
 like($gtk_panel, qr/engine_combo/, 'the GTK panel has the same selector');
+like($gtk_panel, qr/jawn-web \(own engine\)/, 'and offers the own jawn-web engine too');
 like($gtk_panel, qr/_restart_self/, 'and restarts into the choice');
 like($gtk_panel, qr/relaunch_argv/, 'dropping a pinned --engine flag on the way');
 like($gtk_panel, qr/from \. import gtk_shell/, 'the GTK panel embeds the GTK shell view');
@@ -187,6 +195,8 @@ like($picker, qr/if \(!found\) \{ virtualDevicePromise = null; \}/,
 	'a virtual-device miss is retried, not cached forever');
 my $eqform = `cd "$root" && python3 -c 'import runpy; m=runpy.run_path("desktop/jawnos-desktop"); print(m["_engine"](["--engine=webkit", "--webview"]))' 2>&1`;
 like($eqform, qr/\('webkit', \['--webview'\]\)/, 'the launcher parses --engine=<name> too');
+my $jw_engine = `cd "$root" && python3 -c 'import runpy; m=runpy.run_path("desktop/jawnos-desktop"); print(m["choose_engine"]("jawn-web"), m["choose_engine"]("jawnweb"), m["choose_engine"]("auto") in ("qt", "webkit"))' 2>&1`;
+like($jw_engine, qr/^jawn-web jawn-web True\s*$/m, 'the launcher accepts jawn-web (and auto never picks it)');
 
 # --- the mesh-call sidecar ----------------------------------------------------
 like($jg, qr/function jgSidecarMesh\(handle, room\)/, 'the mesh asks for a sidecar where RTC is absent');

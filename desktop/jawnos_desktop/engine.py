@@ -19,6 +19,12 @@ Ladybird is deliberately absent: it is not embeddable (its LibWebView is a
 C++ application framework, not a widget), it is not packaged by the distros
 we ship on, and hosting it as an external window is deferred. The registry
 keeps the name reserved so the launcher can refuse it by name.
+
+The own ``jawn-web`` engine is a selectable third engine, off by default:
+``auto`` still prefers Qt then WebKitGTK. It is offered only when the staged
+``perl/web/jawn-web`` host answers ``--capabilities``; its declared floor is
+honest where the engine has no native transport yet, and its desktop shell
+adapter is a separate integration step.
 """
 
 import os
@@ -27,7 +33,7 @@ import sys
 
 # The engines the launcher will dispatch to, in panel order. ``auto`` is a
 # launcher-only spelling, never a stored setting.
-ENGINES = ("qt", "webkit")
+ENGINES = ("qt", "webkit", "jawn-web")
 DEFERRED = ("ladybird",)
 
 QT_HINT = (
@@ -42,6 +48,10 @@ WEBKIT_HINT = (
     "  Debian: sudo apt install python3-gi gir1.2-webkit2-4.1 gir1.2-gtk-3.0\n"
     "  Fedora: sudo dnf install python3-gobject webkit2gtk4.1")
 
+JAWN_WEB_HINT = (
+    "The jawn-web engine host is not built.\n"
+    "  Run: perl scripts/build_web.pl   (stages perl/web/jawn-web)")
+
 
 def normalize(name):
     """The canonical engine name for a spelling, or '' for auto/unknown."""
@@ -54,6 +64,8 @@ def normalize(name):
         return "qt"
     if name in ("gtk", "webkitgtk"):
         return "webkit"
+    if name in ("jawnweb", "jawn_web"):
+        return "jawn-web"
     return name
 
 
@@ -85,6 +97,69 @@ def webkit_available():
         return False
 
 
+def jawn_web_host(jawn_dir=None):
+    """The staged ``perl/web/jawn-web`` host, or None when it is not built.
+
+    ``JAWNOS_JAWN_WEB`` wins so a test or an installer can name the host; else
+    the saved ``jawn_dir`` checkout and the tree beside this desktop are asked
+    for their staged ``perl/web/jawn-web``.
+    """
+    override = (os.environ.get("JAWNOS_JAWN_WEB") or "").strip()
+    candidates = []
+    if override:
+        candidates.append(override)
+    if not jawn_dir:
+        try:
+            from . import core
+            jawn_dir = (core.load_settings().get("jawn_dir") or "")
+        except Exception:
+            jawn_dir = ""
+    if jawn_dir:
+        candidates.append(os.path.join(
+            os.path.expanduser(jawn_dir), "perl", "web", "jawn-web"))
+    from . import DESKTOP_DIR
+    candidates.append(os.path.join(
+        os.path.dirname(DESKTOP_DIR), "perl", "web", "jawn-web"))
+    for path in candidates:
+        if path and os.path.isfile(path) and (
+                os.name == "nt" or os.access(path, os.X_OK)):
+            return path
+    return None
+
+
+def probe_jawn_web(host=None, timeout=5.0):
+    """Probe the staged jawn-web host for availability and its JS backends.
+
+    Runs ``jawn-web --capabilities``; a missing host, a non-zero exit, a
+    timeout or invalid JSON degrades to the dependency-free record (host
+    False), never an exception.
+    """
+    import subprocess
+    path = host if host is not None else jawn_web_host()
+    ready = bool(path) and os.path.isfile(path) and (
+        os.name == "nt" or os.access(path, os.X_OK))
+    if not ready:
+        path = ""
+    proc = None
+    if path:
+        try:
+            proc = subprocess.run(
+                [path, "--capabilities"], capture_output=True, text=True,
+                timeout=timeout)
+        except (OSError, ValueError, subprocess.SubprocessError):
+            proc = None
+    record = jawn_web_capabilities(
+        proc.stdout if proc is not None and proc.returncode == 0 else None)
+    record["path"] = path
+    record["available"] = bool(record.get("host"))
+    return record
+
+
+def jawn_web_available(host=None):
+    """True when the staged jawn-web host exists and answers ``--capabilities``."""
+    return bool(probe_jawn_web(host).get("available"))
+
+
 def available(name):
     """(ok, reason) for an engine: ok to offer it, else why it is greyed out."""
     name = normalize(name)
@@ -94,6 +169,8 @@ def available(name):
         if os.name == "nt":
             return False, "WebKitGTK is Linux-only; Windows uses Qt WebEngine."
         return (True, "") if webkit_available() else (False, WEBKIT_HINT)
+    if name == "jawn-web":
+        return (True, "") if jawn_web_available() else (False, JAWN_WEB_HINT)
     if name == "auto":
         return available("qt" if qt_available() else "webkit")
     if name in DEFERRED:
@@ -102,11 +179,10 @@ def available(name):
 
 
 # The own jawn-web engine's JavaScript backends (A4.7). These are the Rust
-# `JsRuntime` seam names `jawn-web --capabilities-json` reports, NOT desktop
-# shell engines: qt/webkit stay the only ENGINES the launcher offers. The
-# jawn-web own engine is not a full shell yet, so its JS backend is a capability
-# record the host/panels report, never an ENGINES choice (like ladybird, the
-# name is reserved and an unavailable request degrades honestly).
+# `JsRuntime` seam names `jawn-web --capabilities` reports, separate from the
+# desktop engine entry: `jawn-web` is an ENGINES choice (off by default,
+# offered only when the staged host answers), while its JS backend stays a
+# capability record that degrades honestly.
 JS_RUNTIME_BACKENDS = ("spidermonkey", "jawnjs", "v8", "none")
 JS_RUNTIME_AUTO = "auto"
 
@@ -128,7 +204,7 @@ def normalize_js_runtime(name):
 
 
 def jawn_web_capabilities(host_json=None):
-    """Parse the staged `jawn-web --capabilities-json` host record.
+    """Parse the staged `jawn-web --capabilities` host record.
 
     Missing or invalid host output (no staged binary, older host) degrades to
     the dependency-free record: only the unavailable `none` backend. The pure
@@ -185,6 +261,9 @@ def declared_capabilities(name):
     Keys are the house names the page branches on. ``rtc`` for WebKitGTK is
     False here because the measured Debian build lacks it entirely; the GTK
     shell probes the real page and corrects the record (see CAPS_PROBE_JS).
+    ``jawn-web`` declares the honest floor for the own engine today: no native
+    RTC/capture transport and no service-worker runtime, so the page applies
+    the section 4 degradations (calls open the Qt sidecar, no Screen source).
     """
     name = normalize(name)
     if name == "webkit":
@@ -198,6 +277,21 @@ def declared_capabilities(name):
             "downloads": True,
             "serviceWorkers": True,
             "virtualScreen": False,
+        }
+    if name == "jawn-web":
+        return {
+            "kind": "jawn-web",
+            "rtc": False,
+            "getUserMedia": False,
+            "displayCapture": False,
+            "bridge": True,
+            "profiles": True,
+            "downloads": True,
+            "serviceWorkers": False,
+            "webauthn": True,
+            "virtualScreen": False,
+            "sendVideoCodecs": [],
+            "recvVideoCodecs": [],
         }
     return {
         "kind": "qwebengine",

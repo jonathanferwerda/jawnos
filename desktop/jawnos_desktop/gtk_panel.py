@@ -347,7 +347,9 @@ class Dashboard(Gtk.Window):
         engine_title.get_style_context().add_class("dim")
         settings_card.pack_start(engine_title, False, True, 0)
         self.engine_combo = Gtk.ComboBoxText()
-        for label, value in (("Qt WebEngine", "qt"), ("WebKitGTK", "webkit")):
+        for label, value in (
+                ("Qt WebEngine", "qt"), ("WebKitGTK", "webkit"),
+                ("jawn-web (own engine)", "jawn-web")):
             self.engine_combo.append(value, label)
         saved_engine = engines.normalize(self.settings.get("engine") or "")
         self.engine_combo.set_active_id(
@@ -469,6 +471,9 @@ class Dashboard(Gtk.Window):
         elif choice == "webkit":
             text = ("running now. WebKitGTK: calls open a Qt window "
                     "(its own build may have no WebRTC)")
+        elif choice == "jawn-web":
+            text = ("running now. jawn-web: calls open a Qt window "
+                    "(no RTC transport yet)")
         else:
             text = "running now"
         ok, reason = engines.available(choice)

@@ -246,7 +246,9 @@ class ControlPanel(QDialog):
         self.engine_combo = QComboBox()
         self._running_engine = engines.normalize(
             self.actions.get("engine") or "qt")
-        for label, value in (("Qt WebEngine", "qt"), ("WebKitGTK", "webkit")):
+        for label, value in (
+                ("Qt WebEngine", "qt"), ("WebKitGTK", "webkit"),
+                ("jawn-web (own engine)", "jawn-web")):
             self.engine_combo.addItem(label, value)
             ok, _reason = engines.available(value)
             if not ok:
@@ -311,6 +313,8 @@ class ControlPanel(QDialog):
             if choice == "webkit":
                 text = ("WebKitGTK: calls open a Qt window (its own build "
                         "may have no WebRTC)")
+            if choice == "jawn-web":
+                text = "jawn-web: calls open a Qt window (no RTC transport yet)"
         ok, reason = engines.available(choice)
         if not ok and reason:
             text = reason.splitlines()[0]

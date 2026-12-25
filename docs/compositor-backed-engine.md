@@ -5159,3 +5159,19 @@ compiled for Android.
   `t/2169-jawnjs-async-generator.t` (job 00000236). Async generators and
   `yield*` delegation are tracked as **00000261**.
 
+### jawn-web desktop engine entry landed 2026-12-25
+
+- **jawn-web desktop engine entry landed 2026-12-25 (job 00000246):**
+  `desktop/jawnos_desktop/engine.py` registers `jawn-web` in `ENGINES` beside
+  `qt`/`webkit`, looks up the staged `perl/web/jawn-web` host (`JAWNOS_JAWN_WEB`
+  overrides) and probes `--capabilities` for availability and JS backends;
+  `declared_capabilities("jawn-web")` declares the honest floor (no native
+  RTC/capture transport, guard-only service workers, bridge/profiles/downloads/
+  webauthn present) so the page takes the §4 degradations, and both panels offer
+  the engine with `JAWN_WEB_HINT` when the host is not built.
+  `desktop/jawnos-desktop` accepts `--engine jawn-web` (aliases `jawnweb`/
+  `jawn_web`), leaves `auto` on Qt then WebKitGTK, and dispatches to the
+  `jawn_web_shell` adapter (job 00000248; the launcher names the missing adapter
+  until it lands). Tests: `desktop/tests/test_jawn_web_runtime.py`,
+  `t/187-desktop-engines.t`, `t/2118-jawn-web-a47-wiring.t`.
+
