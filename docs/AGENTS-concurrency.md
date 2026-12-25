@@ -204,6 +204,15 @@ are the shared playbook for what agents should build, fix, verify or watch for.
   `complete --id N` marks it `done` and records the agent, time and originating claim. Repeating
   `complete` is idempotent; a done job is not silently re-taken. Release the file claim through the
   normal landing/release flow; job history persists.
+- **Mark the job on the commit, and landing completes it.** Put `Jawn-Job: 00000042` in the commit
+  message's trailer block (or pass `land_enqueue.pl --job 42`, repeatable) when the branch is the
+  whole job. `land_enqueue.pl` reads the trailer from the branch's own commits
+  (`base..sha`) and records the job ids on the ticket (`jobs`); the coordinator's
+  `complete_ticket_jobs` then runs `scripts/agent_jobs.pl complete --id N --agent land` when the
+  ticket lands, and the result rides on the landed ticket (`result.jobs`). A job that was deleted
+  or not found is logged and recorded as `ok: false` and never fails the landing. A **partial**
+  branch (some of the job's slices, the rest still open) carries no trailer and no `--job`: it
+  completes nothing when it lands, and the job stays on the board for the rest.
 - **Vote and remove (the auditor).** The IDE Claims pane's pills split **Claims** (live claims),
   **Roadmap** (the job whiteboard) and **Audit** (every job for review). In Roadmap and Audit each
   job carries thumbs up/down (`agent_jobs.pl vote --id N --vote up|down|none`, kept on the job as

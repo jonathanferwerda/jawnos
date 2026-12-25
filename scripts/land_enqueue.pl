@@ -33,6 +33,12 @@
 # landed, 1 refused and 2 no verdict. Without --wait the exit is 0 once the
 # ticket exists; read the verdict later with land_status.pl --branch.
 #
+# --job JOB_ID marks the claim-board job (scripts/agent_jobs.pl) this branch
+# completes, so the coordinator completes it when the ticket lands. A commit can
+# mark the same job itself with a `Jawn-Job: 00000042` trailer; the ticket
+# carries the union of both. A partial branch passes neither and completes no
+# job when it lands.
+#
 # --allow-dirty records on the ticket that the primary checkout's uncommitted
 # work must not block this landing: it sets JAWNOS_ALLOW_DIRTY_PRIMARY=1 for
 # this process (and forwards the flag to a remote authority), and the
@@ -80,6 +86,7 @@ GetOptions(
 	'no-kick'        => \$opt{'no_kick'},
 	'no-preflight'   => \$opt{'no_preflight'},
 	'allow-dirty'    => \$opt{'allow_dirty'},
+	'job=s@'         => \$opt{'job'},
 	'help'           => \$opt{'help'},
 ) or usage(2);
 usage(0) if $opt{'help'};
@@ -89,6 +96,10 @@ usage(2) unless $opt{'timeout'} =~ /^\d+$/ && $opt{'timeout'} > 0;
 finish(2, 'usage', '--wait and --json cannot be combined; wait without --json, '
 	. 'or read the verdict with land_status.pl --json')
 	if $opt{'wait'} && $opt{'json'};
+for my $job (@{ $opt{'job'} || [] }) {
+	finish(2, 'usage', "--job '$job' is not a claim-board job id")
+		unless defined $job && $job =~ /^\d+$/;
+}
 
 # The flag is the env var, set here so a caller with no terminal to export it
 # in (a sandboxed coding agent) gets the same deliberate escape the hook
@@ -268,8 +279,16 @@ sub local_enqueue {
 	write_or_refresh($dir, {
 		branch => $branch, sha => $sha, base => $base,
 		worktree => $root, remote => 0,
+		jobs => [ ticket_jobs($root, $base, $sha) ],
 	});
 	return ($branch, 0, $primary);
+}
+
+# The jobs this branch completes: the `Jawn-Job:` trailer on its own commits
+# (base..sha, so the trunk's history never leaks in) plus any explicit --job.
+sub ticket_jobs {
+	my ($root, $base, $sha) = @_;
+	return LandQueue::parse_job_ids(LandQueue::commit_jobs($root, $base, $sha), @{ $opt{'job'} || [] });
 }
 
 # One wait, whichever queue owns the ticket. The authority path asks its own
@@ -313,6 +332,7 @@ sub enqueue_on_authority {
 	push @fwd, '--json' if $opt{'json'};
 	push @fwd, '--no-preflight' if $opt{'no_preflight'};
 	push @fwd, '--allow-dirty' if $opt{'allow_dirty'};
+	push @fwd, '--job', $_ for @{ $opt{'job'} || [] };
 
 	print STDERR "land_enqueue: pushed $branch; enqueueing on $opt{'authority'}\n"
 		unless $opt{'json'} || LandQueue::is_local_host($opt{'authority'});
@@ -403,6 +423,7 @@ sub remote_enqueue {
 		branch => $branch, sha => $sha, base => $base,
 		worktree => '', remote => 1,
 		box => $opt{'box'} // 'remote',
+		jobs => [ ticket_jobs($root, $base, $sha) ],
 	});
 }
 
@@ -424,6 +445,7 @@ sub write_or_refresh {
 		$existing->{'remote'}     = $w->{'remote'};
 		$existing->{'allow_dirty'} = $opt{'allow_dirty'} ? 1 : 0;
 		$existing->{'worktree'}   = $w->{'worktree'} if defined $w->{'worktree'};
+		$existing->{'jobs'}       = $w->{'jobs'} if defined $w->{'jobs'};
 		$existing->{'not_before'} = 0;
 		LandQueue::write_ticket($dir, $existing);
 		my $pos = LandQueue::position($dir, $existing->{'id'});
@@ -445,6 +467,7 @@ sub write_or_refresh {
 		worktree     => $w->{'worktree'},
 		remote       => $w->{'remote'} ? 1 : 0,
 		allow_dirty  => $opt{'allow_dirty'} ? 1 : 0,
+		jobs         => $w->{'jobs'} || [],
 		box          => $w->{'box'} // hostname(),
 		agent        => agent_name(),
 		reason       => $opt{'reason'} // '',
@@ -462,6 +485,7 @@ sub write_or_refresh {
 	LandQueue::event($dir, {
 		event => 'enqueued', id => $id, branch => $branch, sha => $w->{'sha'},
 		box => $t->{'box'}, agent => $t->{'agent'}, remote => $t->{'remote'},
+		jobs => $t->{'jobs'},
 	});
 	my $kicked = kick_coordinator();
 	output($t, $pos, "queued $branch as ticket $id (position $pos)", $kicked);
@@ -510,6 +534,7 @@ sub output {
 		print JSON::PP->new->canonical->encode({
 			ok => 1, id => $t->{'id'}, branch => $t->{'branch'}, sha => $t->{'sha'},
 			position => $pos, remote => $t->{'remote'} ? 1 : 0,
+			jobs => $t->{'jobs'} || [],
 		}), "\n";
 		print STDERR "land_enqueue: $line\nland_enqueue: $next\n";
 	}
@@ -534,11 +559,15 @@ sub usage {
 	print STDERR <<'USAGE';
 land_enqueue.pl - put one committed branch in the landing queue
   perl scripts/land_enqueue.pl [--branch B] [--reason TEXT] [--agent NAME]
-                               [--trunk main] [--max-queue 12] [--json]
+                               [--job JOB_ID] [--trunk main] [--max-queue 12] [--json]
                                [--wait] [--timeout 300] [--no-kick]
                                [--no-preflight] [--allow-dirty]
                                [--authority HOST] [--authority-root PATH]
                                [--authority-port 8022]
+  --job JOB_ID marks a claim-board job (scripts/agent_jobs.pl) to complete when
+  the ticket lands; repeated, and combined with any `Jawn-Job: 00000042` commit
+  trailer on the branch (base..sha). Leave both off for a partial branch: it
+  completes no job.
   --wait holds this call until the ticket lands (exit 0), is refused (exit 1)
   or --timeout seconds pass (exit 2). --json cannot be combined with --wait.
   Before writing the ticket it warns when the branch is behind the trunk and

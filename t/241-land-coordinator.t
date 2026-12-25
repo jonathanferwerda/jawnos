@@ -1,4 +1,4 @@
-# tests-for: scripts/land_lib.pl scripts/land_enqueue.pl scripts/land_status.pl scripts/land_coordinator.pl scripts/land_warden.pl scripts/land_promote.pl scripts/systemd/jawnos-land-coordinator.service scripts/systemd/jawnos-land-coordinator.timer scripts/systemd/jawnos-land-warden.service scripts/systemd/jawnos-land-warden.timer scripts/systemd/jawnos-land-promote.service scripts/systemd/jawnos-land-promote.timer scripts/systemd/jawnos-land-testing.service scripts/systemd/jawnos-land-testing.timer
+# tests-for: scripts/land_lib.pl scripts/land_enqueue.pl scripts/land_status.pl scripts/land_coordinator.pl scripts/land_warden.pl scripts/land_promote.pl scripts/agent_jobs.pl scripts/systemd/jawnos-land-coordinator.service scripts/systemd/jawnos-land-coordinator.timer scripts/systemd/jawnos-land-warden.service scripts/systemd/jawnos-land-warden.timer scripts/systemd/jawnos-land-promote.service scripts/systemd/jawnos-land-promote.timer scripts/systemd/jawnos-land-testing.service scripts/systemd/jawnos-land-testing.timer
 # suite: slots 4
 # covers:    the landing queue - enqueue validation and the backup push, the
 #           coordinator's waves, one suite and one restart per wave, the hot-file
@@ -163,7 +163,7 @@ sub fixture {
 	write_file("$primary/scripts/run_tests.pl", $SUITE);
 	write_file("$primary/scripts/restart.pl", $RESTART);
 	write_file("$primary/scripts/version_bump.pl", read_file("$real/scripts/version_bump.pl"));
-	for my $name (qw(test_budget.pl land_lib.pl land_enqueue.pl land_status.pl land_coordinator.pl land_warden.pl land_promote.pl docs_gate.pl docs_gate_accepted.json)) {
+	for my $name (qw(test_budget.pl land_lib.pl land_enqueue.pl land_status.pl land_coordinator.pl land_warden.pl land_promote.pl docs_gate.pl docs_gate_accepted.json agent_jobs.pl)) {
 		write_file("$primary/scripts/$name", read_file("$real/scripts/$name"));
 	}
 	# The wave gate picks its tests through the real picker, so the fixture
@@ -1988,6 +1988,88 @@ subtest 'stamp_phase writes progress to running tickets only, and reap clears it
 	my $reaped = LandQueue::read_ticket("$dir/00000003.json");
 	is($reaped->{'state'}, 'queued', 'the reaped ticket is queued again');
 	is_deeply($reaped->{'result'}, {}, 'and its stale phase is cleared');
+};
+
+# --- claim-board jobs named by a commit trailer ----------------------------
+subtest 'only the final trailer block names a claim-board job' => sub {
+	require "$real/scripts/land_lib.pl";
+	my $d = tempdir(CLEANUP => 1);
+	sh('git', 'init', '-q', '-b', 'main', $d);
+	git($d, 'config', 'user.email', '[[EMAIL_779ABC7E]]');
+	git($d, 'config', 'user.name',  'job trailer test');
+	write_file("$d/a.txt", "a\n");
+	git($d, 'add', '.');
+	git($d, 'commit', '-q', '-m', 'base');
+	my (undef, $base) = git($d, 'rev-parse', 'HEAD');
+	write_file("$d/b.txt", "b\n");
+	git($d, 'add', '.');
+	git($d, 'commit', '-q', '-m', "first\n\nWe mention Jawn-Job: 00000009 in prose.\n\nMore prose here.");
+	write_file("$d/c.txt", "c\n");
+	git($d, 'add', '.');
+	git($d, 'commit', '-q', '-m', "second\n\nJawn-Job: 42");
+	my (undef, $tip) = git($d, 'rev-parse', 'HEAD');
+	is_deeply([ LandQueue::commit_jobs($d, $base, $tip) ], ['00000042'],
+		'only the trailer block names a job, padded to the board id');
+	is_deeply([ LandQueue::parse_job_ids('00000042', '42, 7', '7') ], ['00000042', '00000007'],
+		'parse_job_ids pads and dedupes');
+};
+
+subtest 'a landed branch completes the job its commit marked' => sub {
+	my $f = fixture();
+	my $jdir = "$f->{'primary'}/.git/agent-claims/jobs";
+	my $cwd = getcwd();
+	chdir $f->{'primary'} or die "chdir primary: $!";
+	my ($prc, $pout) = sh($^X, 'scripts/agent_jobs.pl', 'post', '--json',
+		'--title', 'marked job', '--agent', 'agent-a');
+	chdir $cwd or die "chdir back: $!";
+	is($prc, 0, 'the fixture posts a job') or diag($pout);
+	my ($jr) = $pout =~ /(\{.*\})/s;
+	my $jid = (eval { JSON::PP->new->decode($jr // '') } || {})->{'job'}{'id'};
+	is($jid, '00000001', 'the job id is the board id');
+
+	write_file("$f->{'wt1'}/one.txt", "one\n");
+	git($f->{'wt1'}, 'add', '--', 'one.txt');
+	my ($mrc, $mout) = git($f->{'wt1'}, 'commit', '-m',
+		"one: finish the job\n\nJawn-Job: $jid");
+	is($mrc, 0, 'the marking commit is made') or diag($mout);
+	commit_file($f->{'wt2'}, 'two.txt', "two\n", 'two: a partial branch');
+
+	my ($c1, $o1) = enqueue($f, $f->{'wt1'});
+	is($c1, 0, 'the marking branch enqueues') or diag($o1);
+	my $t1 = ticket_json($o1);
+	is_deeply($t1->{'jobs'}, [$jid], 'the ticket records the job the trailer named');
+	my ($c2, $o2) = enqueue($f, $f->{'wt2'});
+	is($c2, 0, 'the partial branch enqueues') or diag($o2);
+	is_deeply(ticket_json($o2)->{'jobs'}, [], 'a partial branch records no job');
+
+	my ($drc, $dout) = coordinator($f, '--train-size', '1', '--jobs', '1', '--no-restart');
+	is($drc, 0, 'the coordinator drains') or diag($dout);
+	my (undef, $st1) = status($f, '--id', $t1->{'id'});
+	is($st1->{'ticket'}{'state'}, 'landed', 'the marking ticket landed');
+	my @jres = @{ $st1->{'ticket'}{'result'}{'jobs'} || [] };
+	is($jres[0]{'id'}, $jid, 'the landed ticket records the job result');
+	ok($jres[0]{'ok'}, 'and the job completed');
+	my $job_file = "$jdir/$jid.json";
+	ok(-f $job_file, 'the job file is on the board');
+	my $job = eval { JSON::PP->new->decode(scalar read_file($job_file)) } || {};
+	is($job->{'status'}, 'done', 'the landed job is done');
+	is($job->{'completed_by'}, 'land', 'completed by the lander');
+};
+
+subtest 'a job named only on the ticket still lands when the board lacks it' => sub {
+	my $f = fixture();
+	commit_file($f->{'wt1'}, 'one.txt', "one\n", 'one: a branch');
+	my ($c1, $o1) = enqueue($f, $f->{'wt1'}, '--job', '99999999');
+	is($c1, 0, 'the branch enqueues with an explicit job') or diag($o1);
+	my $t = ticket_json($o1);
+	is_deeply($t->{'jobs'}, ['99999999'], 'the ticket carries the --job id');
+	my ($drc, $dout) = coordinator($f, '--train-size', '1', '--jobs', '1', '--no-restart');
+	is($drc, 0, 'the coordinator drains') or diag($dout);
+	my (undef, $st) = status($f, '--id', $t->{'id'});
+	is($st->{'ticket'}{'state'}, 'landed', 'the branch still lands');
+	my @jres = @{ $st->{'ticket'}{'result'}{'jobs'} || [] };
+	ok(!$jres[0]{'ok'}, 'the missing job is reported, not fatal');
+	like($jres[0]{'message'} // '', qr/no job 99999999/, 'and the reason names the job');
 };
 
 done_testing();

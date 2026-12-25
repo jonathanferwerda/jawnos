@@ -11,7 +11,11 @@
 # A ticket is one committed branch waiting to land:
 #
 #   { id, branch, sha, base, worktree, box, agent, reason, submitted_at,
-#     state, attempts, not_before, pid, started_at, finished_at, result }
+#     state, attempts, not_before, pid, started_at, finished_at, result, jobs }
+#
+# `jobs` names the claim-board job ids (scripts/agent_jobs.pl) the branch's
+# commits marked with a `Jawn-Job:` trailer: the coordinator completes them when
+# the ticket lands. A partial branch names none and completes none.
 #
 # state: queued -> running -> landed | refused | blocked | superseded
 # queued and running are live; the rest are terminal and never retried.
@@ -336,6 +340,72 @@ sub release_worktree_claim {
 	closedir $dh;
 	close $lock;
 	return @released;
+}
+
+# --- claim-board jobs named by a commit -------------------------------------
+# An agent marks the job a commit completes with a `Jawn-Job: 00000042`
+# trailer (the eight-digit id of scripts/agent_jobs.pl). A partial commit
+# leaves the trailer off and names nothing, so landing completes only what a
+# commit actually claimed. Git's own trailer parser reads the trailer block,
+# so a line in the message body that merely mentions the job is not a mark.
+sub parse_job_ids {
+	my (@raw) = @_;
+	my (@ids, %seen);
+	for my $chunk (@raw) {
+		next unless defined $chunk && length $chunk;
+		for my $part (split /[\s,\x00\x1e]+/, $chunk) {
+			next unless $part =~ /^\d+$/;
+			my $id = sprintf('%08d', $part);
+			next if $seen{$id}++;
+			push @ids, $id;
+		}
+	}
+	return @ids;
+}
+
+# The job ids the branch's own commits name (base..sha, never the trunk's).
+sub commit_jobs {
+	my ($root, $base, $sha) = @_;
+	return () unless defined $root && length $root
+		&& defined $sha && length $sha;
+	my $range = (defined $base && length $base) ? "$base..$sha" : $sha;
+	my ($rc, $out) = run_cmd('git', '-C', $root, 'log',
+		'--format=%x1e%(trailers:key=Jawn-Job,valueonly,unfold,separator=%x00)', $range);
+	return () if $rc != 0;
+	return parse_job_ids($out);
+}
+
+# Mark each named job done through the board's own writer, so the free-text
+# checks and auto-close rules of agent_jobs.pl complete stay in one place. A
+# landing never fails on a job: a job deleted or not found is reported back
+# with ok false and the ticket still lands.
+sub complete_jobs {
+	my ($root, $jobs, %a) = @_;
+	my @ids = parse_job_ids(@{ $jobs || [] });
+	return [] unless @ids;
+	my $script = (defined $a{'script'} && length $a{'script'}) ? $a{'script'}
+		: (defined $root && length $root ? "$root/scripts/agent_jobs.pl" : '');
+	return [ map { { id => $_, ok => 0, message => "no scripts/agent_jobs.pl in $root" } } @ids ]
+		unless length $script && -f $script;
+	my $agent = (defined $a{'agent'} && length $a{'agent'}) ? $a{'agent'} : 'land';
+	my @results;
+	for my $id (@ids) {
+		my ($rc, $out) = run_in($root, $^X, $script, 'complete',
+			'--id', $id, '--agent', $agent, '--json');
+		my $j = eval { json()->decode($out) };
+		if ($rc == 0 && ref $j eq 'HASH' && $j->{'ok'}) {
+			push @results, { id => $id, ok => 1,
+				(($j->{'already_done'} ? 1 : 0) ? (already_done => 1) : ()) };
+		}
+		else {
+			my $why = (ref $j eq 'HASH' && defined $j->{'message'} && length $j->{'message'})
+				? $j->{'message'} : $out;
+			$why =~ s/\s+/ /g;
+			$why = substr($why, 0, 300);
+			push @results, { id => $id, ok => 0, message => $why };
+		}
+	}
+	return \@results;
 }
 
 sub metrics_path {

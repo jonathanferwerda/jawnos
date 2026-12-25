@@ -644,6 +644,7 @@ sub run_wave {
 		my $t = $i->{'ticket'};
 		my $wait = ($t->{'started_at'} // $finished) - ($t->{'submitted_at'} // $finished);
 		mark_landed($dir, $t, $i->{'version'}, $i->{'subject'}, $i->{'tip'}, $wait, $finished);
+		complete_ticket_jobs($dir, $root, $t);
 		release_ticket_claim($t, 'landed');
 		git_in($root, 'push', 'origin', '--delete', $t->{'branch'});
 	}
@@ -1019,6 +1020,29 @@ sub refuse_ticket {
 	# A ticket with nothing left to land is already on the trunk, so its
 	# worktree's claim goes too; a real refusal keeps the claim for the fix.
 	release_ticket_claim($t, 'already on the trunk') if ($class // '') eq 'nothing';
+}
+
+# A landed ticket completes the claim-board jobs its branch marked (the
+# `Jawn-Job:` trailer on its commits plus any enqueue --job). The board is
+# shared in the git common dir and scripts/agent_jobs.pl is its only writer, so
+# the completion goes through that script; the result rides on the landed ticket
+# and a job that was deleted or not found never fails the landing. A ticket with
+# no job marked (a partial branch) completes nothing.
+sub complete_ticket_jobs {
+	my ($dir, $root, $t) = @_;
+	my @jobs = LandQueue::parse_job_ids(@{ $t->{'jobs'} || [] });
+	return unless @jobs;
+	my $results = LandQueue::complete_jobs($root, \@jobs, agent => 'land');
+	my @done = grep { $_->{'ok'} } @$results;
+	my @miss = grep { !$_->{'ok'} } @$results;
+	logit('completed job(s) ' . join(', ', map { $_->{'id'} } @done)
+		. " for ticket $t->{'id'}") if @done;
+	for my $m (@miss) {
+		logit('could not complete job ' . $m->{'id'} . " for ticket $t->{'id'}: " . ($m->{'message'} // ''));
+	}
+	$t->{'result'}{'jobs'} = $results if ref $t->{'result'} eq 'HASH';
+	LandQueue::write_ticket($dir, $t);
+	return;
 }
 
 # A landed ticket releases its local worktree's claim (the board is shared in

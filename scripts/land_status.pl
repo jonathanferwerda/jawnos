@@ -205,6 +205,8 @@ sub print_ticket {
 	print '  branch: ', ($t->{'branch'} // '?'), "\n";
 	print '  box: ', ($t->{'box'} // '?'), ', agent: ', ($t->{'agent'} // '?'), "\n";
 	print '  reason: ', ($t->{'reason'} // ''), "\n" if length($t->{'reason'} // '');
+	my @jobs = LandQueue::parse_job_ids(@{ $t->{'jobs'} || [] });
+	print '  jobs: ', join(', ', @jobs), "\n" if @jobs;
 	print '  submitted: ', age($t->{'submitted_at'}), " ago\n";
 	if (ref $t->{'result'} eq 'HASH' && length($t->{'result'}{'message'} // '')) {
 		print '  result: ', $t->{'result'}{'message'}, "\n";

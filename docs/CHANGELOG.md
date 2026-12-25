@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-25
 
+- v0.1.7290 - land: a Jawn-Job commit trailer completes the named claim-board job on landing
 - v0.1.7289 - IDE: Land mode for the landing queue, moved out of Configure -> Plat -> QA
 - v0.1.7288 - compositor: fix duplicate out declaration breaking jawnos-lock-ui build
 - v0.1.7287 - engine: narrow engine_tests.pl reverse-dependency selection

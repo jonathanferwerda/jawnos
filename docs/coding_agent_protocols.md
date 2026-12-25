@@ -63,9 +63,9 @@ for the exact file/folder/name. A wrong guess costs far more tokens than a quest
   overlap on only hot files or docs (`docs/`, `*.md`, `AGENTS.md`, `.agents/`, `LICENSE`) is reported and allowed unless a claim passes `--exclusive` (refused even then);
   use `message --to <claim-id|task|agent> --text "..."` (`priority: high` appends it once to the
   recipient's next tool result; `emergency` broadcasts it to every other agent) and `inbox` to tell
-  another agent what you are changing; see `list` and `check`. Release when the work lands — the land coordinator, the lander and
-  `worktree_gc` release a landed ticket's claim automatically. Doc: `docs/AGENTS-concurrency.md`, "The claim board".
-- **Job board:** post work needing completion with `jawnos_jobs` `post`.
+  another agent what you are changing; see `list` and `check`. Release when the work lands — the coordinator,
+  lander and `worktree_gc` release a landed claim automatically. Doc: `docs/AGENTS-concurrency.md`.
+- **Job board:** `jawnos_jobs` `post`; a `Jawn-Job: 42` commit trailer completes it on landing.
 - Branch from `origin/working`; queue with `scripts/land_enqueue.pl --trunk working --wait`, sole
   agent or not. Agents never land on `main` or `testing`.
 - **Never run `scripts/agent_land.pl`** — it pushes `main` directly and starves the queue — unless
