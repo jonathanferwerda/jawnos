@@ -5,6 +5,9 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-25
 
+- v0.1.7279 - docs: agent-teams slice2 root-cause note for fresh-perl marker (00000018)
+- agents: slice 2 wake/lease/reap + fresh-perl fork marker (job 00000033)
+- agents: WIP slice 2 wake/lease/reap board primitives (job 00000033)
 - v0.1.7278 - engine: affected-only cargo test selector (scripts/engine_tests.pl)
 - v0.1.7277 - engine: jawn-web A3 closeout (shaping fallback metrics, grid-auto-flow/auto-fit, docs dedupe, duplicate job guard)
 - v0.1.7276 - chore: drop unused first_exe helper from lock headless test
