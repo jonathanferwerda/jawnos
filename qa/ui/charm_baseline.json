@@ -1,0 +1,5 @@
+{
+  "_comment": "Reviewed charm baseline. Every entry is explicit: fingerprint (sha256 of route + rule), route, rule, count, evidence, first_seen, accepted_reason, owner, expires (YYYY-MM-DD) or owner context for a permanent row, updated. scripts/charm_baseline.pl compare is advisory and never writes this file; only explicit add/update commands do, and new findings are never auto-accepted. The seed carries no accepted violations.",
+  "version": 1,
+  "entries": []
+}

@@ -21,14 +21,37 @@
 		var artifact = safeArtifact(finding.artifact);
 		var detail = finding.detail || finding.message || '';
 		var title = finding.title || finding.rule || jawnosT('Charm review');
+		var baseline = finding.baseline && typeof finding.baseline === 'object' ? finding.baseline : {};
+		var bstatus = baseline.status || finding.baseline_status || '';
+		var breason = baseline.reason || baseline.accepted_reason || finding.baseline_reason || finding.accepted_reason || '';
+		var bexpires = baseline.expires || finding.baseline_expires || finding.expires || '';
+		var bowner = baseline.owner || finding.owner || '';
+		var bcount = baseline.count || finding.baseline_count || '';
+		var baseline_html = '';
+		if (bstatus) {
+			var bword = (bstatus === 'accepted' || bstatus === 'excess') ? jawnosT('Accepted baseline')
+				: bstatus === 'expired' ? jawnosT('Baseline expired')
+				: bstatus === 'fixed' ? jawnosT('Fixed finding')
+				: jawnosT('New finding');
+			baseline_html = '<div class="charm_review_baseline" data-baseline-status="' + esc(bstatus) + '"><b>' + esc(bword) + '</b>'
+				+ (bexpires ? ' · ' + esc(jawnosT('expires')) + ' ' + esc(bexpires) : '')
+				+ (bowner ? ' · ' + esc(bowner) : '')
+				+ (bcount ? ' · ' + esc(jawnosT('count')) + ' ' + esc(bcount) : '')
+				+ (breason ? '<br><span class="charm_review_baseline_reason">' + esc(breason) + '</span>' : '')
+				+ '</div>';
+		}
 
 		var html =
-			'<form id="charm_review_form" class="charm_review" data-rule="' + esc(finding.rule) + '" data-route="' + esc(finding.route) + '">' +
+			'<form id="charm_review_form" class="charm_review" data-rule="' + esc(finding.rule) + '" data-route="' + esc(finding.route) + '" data-baseline-status="' + esc(bstatus) + '">' +
 				field('job', finding.job) +
 				field('claim', finding.claim_id || finding.claim) +
 				field('route', finding.route) +
 				field('rule', finding.rule) +
 				field('artifact', finding.artifact) +
+				field('baseline_status', bstatus) +
+				field('baseline_reason', breason) +
+				field('baseline_expires', bexpires) +
+				field('baseline_count', bcount) +
 				'<input type="hidden" name="assessment" value="">' +
 				'<p class="charm_review_lead">' + jawnosT('How does this look? Your note goes back to the agent or team.') + '</p>' +
 				'<div class="charm_review_finding">' +
@@ -36,6 +59,7 @@
 					(finding.route ? ' <span class="charm_review_route">· ' + esc(finding.route) + '</span>' : '') +
 					(detail ? '<br><span class="charm_review_detail">' + esc(detail) + '</span>' : '') +
 				'</div>' +
+				baseline_html +
 				(artifact ? '<div class="charm_review_artifact"><img src="' + esc(artifact) + '" alt="' + jawnosT('Review artifact') + '"></div>' : '') +
 				(!artifact && finding.artifact ? '<p class="charm_review_artifact_path">' + esc(finding.artifact) + '</p>' : '') +
 				'<label class="charm_review_to">' + jawnosT('Deliver to') +
@@ -102,7 +126,11 @@
 			rule: form.find('[name=rule]').val(),
 			artifact: form.find('[name=artifact]').val(),
 			assessment: assessment,
-			reason: reason
+			reason: reason,
+			baseline_status: form.find('[name=baseline_status]').val(),
+			baseline_reason: form.find('[name=baseline_reason]').val(),
+			baseline_expires: form.find('[name=baseline_expires]').val(),
+			baseline_count: form.find('[name=baseline_count]').val()
 		};
 
 		status.text(jawnosT('Sending...'));

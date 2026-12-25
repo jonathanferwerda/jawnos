@@ -175,3 +175,34 @@ and skipped; exit 1 on a disagreement or an engine error.
 perl qa/ui/oracle_parity.pl --fixture dirty --json \
   --expect overflow,unlabeled_controls,unlabeled_inputs,image_alt,small_targets
 ```
+
+## Charm baseline and advisory comparator (Slice 5)
+
+`qa/ui/charm_baseline.json` is the reviewed baseline for jawn-oracle warn
+findings. Each entry carries `fingerprint` (sha256 of route + rule), `route`,
+`rule`, `count`, `evidence`, `first_seen`, `updated`, `accepted_reason`, `owner`
+and `expires` (YYYY-MM-DD; a permanent row needs owner context). A blank reason,
+an impossible date or a silent permanent row is refused, and an update keeps
+the original `first_seen`.
+
+`scripts/charm_baseline.pl` is the only writer (`add`, `update`, `list`,
+`check`, `compare`):
+
+```sh
+perl scripts/charm_baseline.pl add --route /manager --rule visual_flat_palette \
+  --count 2 --evidence '100% neutral palette' --reason 'old palette before accent pass' \
+  --owner owner --expires 2027-01-31 --today 2026-12-25 --json
+perl scripts/charm_baseline.pl compare --findings findings.json --json
+```
+
+`compare --findings FILE` is advisory: it never auto-accepts a new finding
+and never writes the baseline. It prints `new` (not covered or above the baseline
+count), `accepted_baseline` (with the accepted reason and expiry), `fixed`
+(baseline count no longer present) and `expired` entries. Expired entries never
+accept a finding. `charm_violations` is the current total warn count; `score = 100 - 10 * new_count - 2 * accepted_count`
+(clamped 0..100); the trend compares current total with the unexpired baseline count. `--findings` accepts
+a bare finding array or an object with `findings`, `routes`, `pages` or
+`engines`. The review dialog shows the baseline status, accepted reason and
+expiry and sends them with the feedback note, so the owning agent, job or claim
+receives `Baseline: ...` and `Baseline reason: ...` in
+`charm_feedback_message_text`.

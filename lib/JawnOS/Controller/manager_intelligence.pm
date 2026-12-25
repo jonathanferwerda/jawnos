@@ -434,7 +434,7 @@ sub action_92021 {
 sub action_92022 {
 	my $c = shift;
 	my %p = map { $_ => ($c->param($_) // '') }
-		qw(to job claim route rule assessment reason artifact);
+		qw(to job claim route rule assessment reason artifact baseline_status baseline_reason baseline_expires baseline_count);
 	my $res = eval { &subs::charm_feedback_deliver(%p) };
 	$res = { ok => 0, errors => ['feedback could not be delivered'] }
 		unless ref $res eq 'HASH';
@@ -457,7 +457,7 @@ sub action_92022 {
 sub action_92023 {
 	my $c = shift;
 	my %p = map { $_ => ($c->param($_) // '') }
-		qw(title rule route detail count artifact job claim_id to task agent engine url report);
+		qw(title rule route detail count artifact job claim_id to task agent engine url report baseline_status baseline_reason baseline_expires);
 	my $res = eval { &subs::charm_review_notify(\%p) };
 	$res = { ok => 0, errors => ['charm notification could not be raised'] }
 		unless ref $res eq 'HASH';

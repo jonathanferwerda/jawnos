@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-25
 
+- v0.1.7329 - oracle: charm baseline store and advisory comparator (slice 5)
 - v0.1.7328 - qa/systemd: adaptive MemoryMax=50% for the fenced QA services
 - v0.1.7327 - Claims Graph: dependency connector lines between job cards
 - v0.1.7326 - guide name reconciler: extend the near-name score to the remaining spoken names

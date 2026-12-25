@@ -1,6 +1,6 @@
 # Ferwerda Charm roadmap
 
-Status: seed, 2026-12-24 · updated 2026-12-25 (Slices 1-4 landed)
+Status: seed, 2026-12-24 · updated 2026-12-25 (Slices 1-5 landed)
 Source: docs/ferwerda-charm-roadmap.md
 Claim: 00000020 / `ferwerda-charm`
 
@@ -177,13 +177,13 @@ inventory. Tests: `t/2172-house-voice.t`, `t/751`, `t/753`, `t/660`, `t/661`.
 Goal: record warn findings as a baseline so old debt does not block the tree while new
 regressions are visible, scored and eventually promotable.
 
-- [ ] Add a per-route/rule baseline store with count, evidence, first seen, accepted
+- [x] Add a per-route/rule baseline store with count, evidence, first seen, accepted
       reason, expiry and finding fingerprint.
-- [ ] Add a comparator/report script, initially advisory: new finding, accepted baseline,
+- [x] Add a comparator/report script, initially advisory: new finding, accepted baseline,
       fixed finding, charm debt and trend/score. Never auto-accept new findings; baseline
       updates are explicit and reviewed.
-- [ ] Feed baseline/new status into the Slice 2 review dialog and job/claim feedback.
-- [ ] Add tests for add/update/expire/fingerprint behavior and JSON report shape.
+- [x] Feed baseline/new status into the Slice 2 review dialog and job/claim feedback.
+- [x] Add tests for add/update/expire/fingerprint behavior and JSON report shape.
 
 Exit:
 
@@ -197,6 +197,21 @@ Likely files: `scripts/charm_baseline.pl`, `qa/ui/charm_baseline.json`,
 `qa/ui/NOTES.md`.
 
 Verify: `perl scripts/tests_for.pl --paths scripts/charm_baseline.pl,lib/JawnOS/Domain/Charm.pm --run`.
+
+As built 2026-12-25: `qa/ui/charm_baseline.json` is the reviewed per-route/rule
+store (fingerprint, route, rule, count, evidence, first_seen, updated,
+accepted_reason, owner, expires; a blank reason, impossible date or silent
+permanent row is refused and an update keeps first_seen).
+`scripts/charm_baseline.pl` is the only writer (`add`, `update`, `list`,
+`check`, `compare`). `compare` is advisory: it reports `new`, `accepted_baseline`
+(with reason and expiry), `fixed` and `expired`, totals `charm_violations`,
+computes `score = 100 - 10 * new_count - 2 * accepted_count` (clamped 0..100) and
+a trend against the unexpired baseline, never writes the baseline and never
+auto-accepts a new finding. `charm_review.js` shows the baseline status,
+accepted reason and expiry; the feedback route passes them and
+`charm_feedback_message_text` includes `Baseline: ...` and `Baseline reason:`,
+and the notify payload carries the baseline fields. Tests:
+`t/2174-charm-baseline.t` and `t/2168-ferwerda-charm-feedback.t`.
 
 ## Slice 6 — Promotion, landing wiring and docs
 
