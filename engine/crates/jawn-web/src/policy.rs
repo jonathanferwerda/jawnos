@@ -25,6 +25,9 @@ pub struct ScriptPolicy {
     pub allow_inline: bool,
     pub allow_external: bool,
     pub allow_modules: bool,
+    /// Whether modules may load from another origin; off keeps the graph
+    /// same-origin and refuses remote module dependencies.
+    pub allow_remote_modules: bool,
     /// Inline `on*` attributes are a separate, default-deny capability.
     pub allow_inline_handlers: bool,
     /// When true only URLs on the page's own origin may load.
@@ -57,6 +60,7 @@ impl ScriptPolicy {
             allow_inline: true,
             allow_external: true,
             allow_modules: true,
+            allow_remote_modules: true,
             allow_inline_handlers: false,
             same_origin_only: false,
             allowed_origins: Vec::new(),
@@ -75,6 +79,7 @@ impl ScriptPolicy {
             allow_inline: true,
             allow_external: true,
             allow_modules: true,
+            allow_remote_modules: false,
             allow_inline_handlers: true,
             same_origin_only: true,
             allowed_origins: Vec::new(),
@@ -92,6 +97,7 @@ impl ScriptPolicy {
             allow_inline: false,
             allow_external: false,
             allow_modules: false,
+            allow_remote_modules: false,
             allow_inline_handlers: false,
             same_origin_only: true,
             allowed_origins: Vec::new(),
@@ -105,6 +111,12 @@ impl ScriptPolicy {
 
     pub fn allow_origin(mut self, origin: &str) -> ScriptPolicy {
         self.allowed_origins.push(origin.to_string());
+        self
+    }
+
+    /// Deny module dependencies from another origin (a house module graph).
+    pub fn deny_remote_modules(mut self) -> ScriptPolicy {
+        self.allow_remote_modules = false;
         self
     }
 
@@ -181,6 +193,22 @@ impl ScriptPolicy {
         }
         // An explicit allowlist that did not match refuses the script.
         self.allowed_origins.is_empty()
+    }
+
+    /// Whether a module URL may be part of the graph for `page_url`.
+    pub fn allows_module(&self, page_url: &str, target_url: &str) -> bool {
+        if !self.allow_modules || !self.allows_origin(page_url, target_url) {
+            return false;
+        }
+        if self.allow_remote_modules {
+            return true;
+        }
+        let resolved = crate::net::resolve_url(page_url, target_url)
+            .unwrap_or_else(|| target_url.to_string());
+        let Some(target) = parse_origin(&resolved) else {
+            return false;
+        };
+        parse_origin(page_url).map(|page| page == target).unwrap_or(false)
     }
 }
 
@@ -449,6 +477,28 @@ mod tests {
         assert!(wildcard.allows_origin(
             "https://example.com/",
             "https://other.example.test/app.js"
+        ));
+    }
+
+    #[test]
+    fn module_policy_can_deny_remote_graphs() {
+        let denied = ScriptPolicy::house().deny_remote_modules();
+        assert!(denied.allows_module(
+            "https://example.test/index.html",
+            "/app.js"
+        ));
+        assert!(!denied.allows_module(
+            "https://example.test/index.html",
+            "https://cdn.example.test/lib.js"
+        ));
+        let allowed = ScriptPolicy::house().allow_origin("https://cdn.example.test");
+        assert!(allowed.allows_module(
+            "https://example.test/index.html",
+            "https://cdn.example.test/lib.js"
+        ));
+        assert!(!ScriptPolicy::strict().allows_module(
+            "https://example.test/index.html",
+            "/app.js"
         ));
     }
 

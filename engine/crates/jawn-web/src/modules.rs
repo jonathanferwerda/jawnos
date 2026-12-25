@@ -878,7 +878,7 @@ impl<'a> Graph<'a> {
         for dep in &transformed.deps {
             let resolved = resolve_url(base_url, dep)
                 .ok_or_else(|| format!("invalid module specifier {dep:?} in {id}"))?;
-            if !self.policy.allows_origin(self.page_url, &resolved) {
+            if !self.policy.allows_module(self.page_url, &resolved) {
                 return Err(format!(
                     "module origin {resolved} is not allowed for {}",
                     self.page_url
@@ -1169,6 +1169,46 @@ mod tests {
             "Object.defineProperty(__exports, \"default\", { enumerable: true, configurable: true, get: function () { return total; } });"
         ));
         assert!(!body.contains("__exports.total = total;"));
+    }
+
+    #[test]
+    fn deny_remote_modules_refuses_cross_origin_graphs() {
+        let page = Page::parse("<div></div>");
+        let mut runtime = RecordingRuntime::new();
+        let report = run_entry_module(
+            &page,
+            "https://example.test/index.html",
+            "https://example.test/index.html#inline-module-0",
+            "https://example.test/index.html",
+            "import { x } from \"https://cdn.example.test/lib.js\";\nconsole.log(x);",
+            &ScriptPolicy::house()
+                .allow_origin("https://cdn.example.test")
+                .deny_remote_modules(),
+            0,
+            &mut runtime,
+        );
+        assert!(
+            report
+                .failures
+                .iter()
+                .any(|failure| failure.message.contains("not allowed")),
+            "{report:?}"
+        );
+        assert_eq!(report.evaluated, 0);
+
+        let mut runtime = RecordingRuntime::new();
+        let same_origin = run_entry_module(
+            &page,
+            "https://example.test/index.html",
+            "https://example.test/index.html#inline-module-0",
+            "https://example.test/index.html",
+            "export const x = 1;",
+            &ScriptPolicy::house().deny_remote_modules(),
+            0,
+            &mut runtime,
+        );
+        assert!(same_origin.failures.is_empty(), "{same_origin:?}");
+        assert_eq!(same_origin.evaluated, 1);
     }
 
     #[cfg(feature = "jawnjs")]

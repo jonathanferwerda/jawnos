@@ -4542,3 +4542,42 @@ compiled for Android.
   `host_input_clicks_focuses_types_and_composes` and
   `t/2105-jawn-web-engine.t`.
 
+### A4 next five slices (3) landed 2026-12-24
+
+- **A4.6 jawnjs classes and inheritance landed 2026-12-24:**
+  `src/lexer.rs`/`src/ast.rs`/`src/parser.rs` parse `class Name [extends Base]
+  { ... }` with constructor, methods, static methods, getters/setters and
+  `super(...)`/`super.method(...)`; `src/runtime.rs` builds the constructor,
+  prototype chain, getters/setters and default subclass constructor, so
+  `new`, `instanceof` and `super` work. Tests:
+  `classes_support_methods_statics_getters_inheritance_and_super` and
+  `t/2162-jawn-web-a4-five-slices-8.t`.
+- **A4.6 jawnjs typed arrays and DataView landed 2026-12-24:** `src/runtime.rs`
+  adds `ArrayBuffer`, `Uint8Array`/`Int32Array`/`Float64Array` with indexing,
+  `length`/`byteLength`/`byteOffset`/`buffer`, `subarray`, `slice`, `set`,
+  `fill` and a core `DataView` (`getUint8`/`setUint8`/`getInt32`/`setInt32`/
+  `getFloat64`/`setFloat64`, bounds checked, big-endian default). Tests:
+  `typed_arrays_and_data_view_share_buffers_and_bounds` and
+  `t/2162-jawn-web-a4-five-slices-8.t`.
+- **A4.6 jawnjs heap budgets and mark/sweep landed 2026-12-24:** `src/runtime.rs`
+  adds `heap_bytes()` accounting, `set_max_heap_bytes` enforcement, a free list
+  and bounded `collect_garbage()` mark/sweep (reclaiming unreachable objects,
+  arrays, buffers and views while keeping functions/promises conservative
+  roots), `gc_collections`/`gc_reclaimed`. Tests:
+  `heap_bytes_accounting_and_mark_sweep_reclaim_unreachable_objects` and
+  `t/2162-jawn-web-a4-five-slices-8.t`.
+- **A4.7 harness executes all jawnjs rows landed 2026-12-24:**
+  `scripts/jawn_web_harness.pl --run` now runs the script_lifecycle,
+  event_loop, dom_forms_events, fetch_xhr_websocket, storage_cookies,
+  promises_timers_modules and error_containment rows through cargo tests and
+  reports PASS/FAIL while `--list` keeps the recorded SHIM-NEEDED rows. Tests:
+  `t/2162-jawn-web-a4-five-slices-8.t`.
+- **A4.1 module policy edge landed 2026-12-24:** `ScriptPolicy` gains
+  `allow_remote_modules` (`deny_remote_modules()`), `allows_module` and the
+  first-party/strict presets deny cross-origin module graphs; `modules.rs`
+  and `scripts.rs` use it for entry and dependency resolution (import maps
+  remain a recorded no-op because the compatibility matrix does not name
+  them). Tests: `deny_remote_modules_refuses_cross_origin_graphs`,
+  `module_policy_can_deny_remote_graphs` and
+  `t/2162-jawn-web-a4-five-slices-8.t`.
+

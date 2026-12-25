@@ -643,7 +643,15 @@ fn load_script(
         }
         let resolved = resolve_url(url, src)
             .ok_or_else(|| (src.clone(), "policy", "invalid script URL".to_string()))?;
-        if !policy.allows_origin(url, &resolved) {
+        if spec.is_module() {
+            if !policy.allows_module(url, &resolved) {
+                return Err((
+                    resolved.clone(),
+                    "policy",
+                    format!("module origin is not allowed for {url}"),
+                ));
+            }
+        } else if !policy.allows_origin(url, &resolved) {
             return Err((
                 resolved.clone(),
                 "policy",

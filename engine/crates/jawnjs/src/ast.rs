@@ -137,6 +137,7 @@ pub enum Expr {
     Regex { pattern: String, flags: String },
     Ident(String),
     This,
+    Super,
     Array(Vec<Expr>),
     Object(Vec<ObjectEntry>),
     Spread(Box<Expr>),
@@ -213,6 +214,24 @@ pub enum ForEachKind {
     Of,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ClassMethodKind {
+    Constructor,
+    Method,
+    Getter,
+    Setter,
+}
+
+/// One method member of a class body.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ClassMethod {
+    pub name: String,
+    pub kind: ClassMethodKind,
+    pub is_static: bool,
+    pub params: Vec<Param>,
+    pub body: Vec<Stmt>,
+}
+
 /// One `case` (or `default`) arm of a `switch` statement.
 #[derive(Debug, Clone, PartialEq)]
 pub struct SwitchCase {
@@ -231,6 +250,11 @@ pub enum Stmt {
         name: String,
         params: Vec<Param>,
         body: Vec<Stmt>,
+    },
+    Class {
+        name: String,
+        super_class: Option<Expr>,
+        methods: Vec<ClassMethod>,
     },
     Expr(Expr),
     Return(Option<Expr>),

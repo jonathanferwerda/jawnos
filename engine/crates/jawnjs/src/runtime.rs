@@ -8,7 +8,7 @@
 //! `jawn-web` build yet.
 
 use std::cell::RefCell;
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, HashSet, VecDeque};
 use std::rc::Rc;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
@@ -61,6 +61,24 @@ pub type NativeFn = Rc<
     dyn Fn(&mut Runtime, &[Value], Value, bool) -> Result<Value, Signal>,
 >;
 
+/// A typed array element format.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TypedKind {
+    Uint8,
+    Int32,
+    Float64,
+}
+
+impl TypedKind {
+    fn size(self) -> usize {
+        match self {
+            TypedKind::Uint8 => 1,
+            TypedKind::Int32 => 4,
+            TypedKind::Float64 => 8,
+        }
+    }
+}
+
 /// The kind and storage of a heap object.
 pub enum ObjKind {
     Object,
@@ -72,6 +90,19 @@ pub enum ObjKind {
     Map(Vec<(Value, Value)>),
     Set(Vec<Value>),
     Date(i64),
+    ArrayBuffer(Vec<u8>),
+    TypedArray {
+        kind: TypedKind,
+        buffer: ObjId,
+        byte_offset: usize,
+        length: usize,
+    },
+    DataView {
+        buffer: ObjId,
+        byte_offset: usize,
+        byte_length: usize,
+    },
+    Free,
     Global,
 }
 
@@ -158,9 +189,13 @@ pub struct Runtime {
     error_proto: ObjId,
     error_protos: BTreeMap<String, ObjId>,
     jobs: VecDeque<PromiseJob>,
+    free_list: Vec<usize>,
+    gc_collections: u64,
+    gc_reclaimed: usize,
     steps: u64,
     max_steps: u64,
     max_heap_objects: usize,
+    max_heap_bytes: usize,
     max_time_ms: u64,
     started_at: Instant,
     call_depth: usize,
@@ -194,9 +229,13 @@ impl Runtime {
             error_proto: ObjId(0),
             error_protos: BTreeMap::new(),
             jobs: VecDeque::new(),
+            free_list: Vec::new(),
+            gc_collections: 0,
+            gc_reclaimed: 0,
             steps: 0,
             max_steps: DEFAULT_MAX_STEPS,
             max_heap_objects: DEFAULT_MAX_HEAP_OBJECTS,
+            max_heap_bytes: 0,
             max_time_ms: 0,
             started_at: Instant::now(),
             call_depth: 0,
@@ -424,8 +463,18 @@ impl Runtime {
         rt.set_prop(date_proto, "toJSON", Value::Obj(date_to_json));
         rt.set_prop(date_proto, "toString", Value::Obj(date_to_string));
 
+        let array_buffer_ctor = rt.native_function(Some("ArrayBuffer"), array_buffer_constructor);
+        let uint8_ctor = rt.native_function(Some("Uint8Array"), uint8_array_constructor);
+        let int32_ctor = rt.native_function(Some("Int32Array"), int32_array_constructor);
+        let float64_ctor = rt.native_function(Some("Float64Array"), float64_array_constructor);
+        let data_view_ctor = rt.native_function(Some("DataView"), data_view_constructor);
         rt.set_prop(global, "Object", Value::Obj(object_ctor));
         rt.set_prop(global, "Array", Value::Obj(array_ctor));
+        rt.set_prop(global, "ArrayBuffer", Value::Obj(array_buffer_ctor));
+        rt.set_prop(global, "Uint8Array", Value::Obj(uint8_ctor));
+        rt.set_prop(global, "Int32Array", Value::Obj(int32_ctor));
+        rt.set_prop(global, "Float64Array", Value::Obj(float64_ctor));
+        rt.set_prop(global, "DataView", Value::Obj(data_view_ctor));
         rt.set_prop(global, "Function", Value::Obj(function_ctor));
         rt.set_prop(global, "String", Value::Obj(string_ctor));
         rt.set_prop(global, "Number", Value::Obj(number_ctor));
@@ -492,7 +541,206 @@ impl Runtime {
 
     /// Live heap objects allocated by the runtime.
     pub fn heap_objects(&self) -> usize {
-        self.heap.len()
+        self.heap.len().saturating_sub(self.free_list.len())
+    }
+
+    /// Cap the estimated live heap bytes (0 = unlimited).
+    pub fn set_max_heap_bytes(&mut self, max: usize) {
+        self.max_heap_bytes = max;
+    }
+
+    pub fn max_heap_bytes(&self) -> usize {
+        self.max_heap_bytes
+    }
+
+    /// Estimated bytes held by live heap objects, properties, arrays and strings.
+    pub fn heap_bytes(&self) -> usize {
+        let mut total = 0usize;
+        for object in &self.heap {
+            let object = object.borrow();
+            if matches!(object.kind, ObjKind::Free) {
+                continue;
+            }
+            total += 64;
+            total += match &object.kind {
+                ObjKind::Array(elements) => elements.len() * 16,
+                ObjKind::Map(entries) => entries.len() * 32,
+                ObjKind::Set(items) => items.len() * 16,
+                ObjKind::ArrayBuffer(bytes) => bytes.len(),
+                ObjKind::TypedArray { length, .. } => *length * 16,
+                ObjKind::DataView { byte_length, .. } => *byte_length,
+                ObjKind::Function { name, .. } => name.as_ref().map(|n| n.len()).unwrap_or(0),
+                _ => 0,
+            };
+            for (key, value) in &object.props {
+                total += key.len() + 16 + value_heap_bytes(value);
+            }
+            total += object.accessors.len() * 16;
+        }
+        total
+    }
+
+    pub fn gc_collections(&self) -> u64 {
+        self.gc_collections
+    }
+
+    pub fn gc_reclaimed(&self) -> usize {
+        self.gc_reclaimed
+    }
+
+    /// Bounded mark/sweep pass. Functions and promises are conservative roots
+    /// because native closures can hold opaque object ids; plain objects,
+    /// arrays, buffers and views are reclaimed when no live root reaches them.
+    pub fn collect_garbage(&mut self) -> usize {
+        let len = self.heap.len();
+        let mut marked = vec![false; len];
+        let mut objects: Vec<ObjId> = Vec::new();
+        let mut envs: Vec<Rc<RefCell<Env>>> = Vec::new();
+        let mut env_seen: HashSet<usize> = HashSet::new();
+        for id in [
+            self.global_obj,
+            self.function_proto,
+            self.promise_proto,
+            self.object_proto,
+            self.date_proto,
+            self.error_proto,
+        ] {
+            if id.0 < len {
+                objects.push(id);
+            }
+        }
+        objects.extend(self.error_protos.values().copied());
+        for value in self.global_env.borrow().vars.values() {
+            if let Value::Obj(id) = value {
+                objects.push(*id);
+            }
+        }
+        envs.push(self.global_env.clone());
+        for (index, object) in self.heap.iter().enumerate() {
+            let root = matches!(object.borrow().kind, ObjKind::Function { .. } | ObjKind::Promise(_));
+            if root {
+                objects.push(ObjId(index));
+            }
+        }
+        for job in &self.jobs {
+            for value in [&job.callback, &job.argument] {
+                if let Value::Obj(id) = value {
+                    objects.push(*id);
+                }
+            }
+            if let Some(id) = job.derived {
+                objects.push(ObjId(id.0));
+            }
+        }
+        loop {
+            while let Some(id) = objects.pop() {
+                if id.0 >= len || marked[id.0] {
+                    continue;
+                }
+                marked[id.0] = true;
+                let object = self.heap[id.0].borrow();
+                if let Some(proto) = object.prototype {
+                    objects.push(proto);
+                }
+                for value in object.props.values() {
+                    if let Value::Obj(child) = value {
+                        objects.push(*child);
+                    }
+                }
+                for accessor in object.accessors.values() {
+                    if let Some(get) = accessor.get {
+                        objects.push(get);
+                    }
+                    if let Some(set) = accessor.set {
+                        objects.push(set);
+                    }
+                }
+                match &object.kind {
+                    ObjKind::Array(elements) | ObjKind::Set(elements) => {
+                        for value in elements {
+                            if let Value::Obj(child) = value {
+                                objects.push(*child);
+                            }
+                        }
+                    }
+                    ObjKind::Map(entries) => {
+                        for (key, value) in entries {
+                            for value in [key, value] {
+                                if let Value::Obj(child) = value {
+                                    objects.push(*child);
+                                }
+                            }
+                        }
+                    }
+                    ObjKind::TypedArray { buffer, .. } | ObjKind::DataView { buffer, .. } => {
+                        objects.push(*buffer);
+                    }
+                    ObjKind::Function { f: Func::User(user), .. } => {
+                        envs.push(user.env.clone());
+                    }
+                    ObjKind::Promise(PromiseState::Fulfilled(value))
+                    | ObjKind::Promise(PromiseState::Rejected(value)) => {
+                        if let Value::Obj(child) = value {
+                            objects.push(*child);
+                        }
+                    }
+                    ObjKind::Promise(PromiseState::Pending { reactions }) => {
+                        for reaction in reactions {
+                            for value in [&reaction.on_fulfilled, &reaction.on_rejected] {
+                                if let Value::Obj(child) = value {
+                                    objects.push(*child);
+                                }
+                            }
+                            if let Some(derived) = reaction.derived {
+                                objects.push(ObjId(derived.0));
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            while let Some(env) = envs.pop() {
+                let ptr = Rc::as_ptr(&env) as usize;
+                if !env_seen.insert(ptr) {
+                    continue;
+                }
+                let (values, parent) = {
+                    let scope = env.borrow();
+                    (scope.vars.values().cloned().collect::<Vec<_>>(), scope.parent.clone())
+                };
+                for value in values {
+                    if let Value::Obj(id) = value {
+                        objects.push(id);
+                    }
+                }
+                if let Some(parent) = parent {
+                    envs.push(parent);
+                }
+            }
+            if objects.is_empty() && envs.is_empty() {
+                break;
+            }
+        }
+        let mut reclaimed = 0usize;
+        for index in 0..len {
+            if marked[index] {
+                continue;
+            }
+            let mut object = self.heap[index].borrow_mut();
+            if matches!(object.kind, ObjKind::Free) {
+                continue;
+            }
+            object.kind = ObjKind::Free;
+            object.props.clear();
+            object.accessors.clear();
+            object.prototype = None;
+            object.promise_handled = false;
+            self.free_list.push(index);
+            reclaimed += 1;
+        }
+        self.gc_collections += 1;
+        self.gc_reclaimed += reclaimed;
+        reclaimed
     }
 
     /// Wall-clock budget for one script turn; 0 means unlimited.
@@ -585,6 +833,8 @@ impl Runtime {
                     "regexp" => return self.call_regexp_method(*id, key, args),
                     "map" => return self.call_map_method(*id, key, args),
                     "set" => return self.call_set_method(*id, key, args),
+                    "typed" => return self.call_typed_method(*id, key, args),
+                    "dataview" => return self.call_dataview_method(*id, key, args),
                     _ => {}
                 }
                 return Err(Signal::Throw(
@@ -625,15 +875,30 @@ impl Runtime {
                 | ObjKind::Map(_)
                 | ObjKind::Set(_)
                 | ObjKind::Date(_)
+                | ObjKind::ArrayBuffer(_)
+                | ObjKind::TypedArray { .. }
+                | ObjKind::DataView { .. }
         ) && self.object_proto.0 != usize::MAX;
-        let id = ObjId(self.heap.len());
-        self.heap.push(RefCell::new(ObjectData {
+        let id = if let Some(index) = self.free_list.pop() {
+            ObjId(index)
+        } else {
+            let id = ObjId(self.heap.len());
+            self.heap.push(RefCell::new(ObjectData {
+                kind: ObjKind::Free,
+                props: BTreeMap::new(),
+                accessors: BTreeMap::new(),
+                prototype: None,
+                promise_handled: false,
+            }));
+            id
+        };
+        *self.heap[id.0].borrow_mut() = ObjectData {
             kind,
             props: BTreeMap::new(),
             accessors: BTreeMap::new(),
             prototype: None,
             promise_handled: false,
-        }));
+        };
         if link_to_function {
             self.heap[id.0].borrow_mut().prototype = Some(self.function_proto);
         } else if link_to_promise {
@@ -660,6 +925,20 @@ impl Runtime {
                         .unwrap_or(false)
             }
             ObjKind::Map(_) | ObjKind::Set(_) => key == "size",
+            ObjKind::ArrayBuffer(_) => key == "byteLength",
+            ObjKind::TypedArray { length, .. } => {
+                key == "length"
+                    || key == "byteLength"
+                    || key == "byteOffset"
+                    || key == "buffer"
+                    || key
+                        .parse::<usize>()
+                        .map(|index| index < *length)
+                        .unwrap_or(false)
+            }
+            ObjKind::DataView { .. } => {
+                key == "byteLength" || key == "byteOffset" || key == "buffer"
+            }
             _ => false,
         }
     }
@@ -704,6 +983,25 @@ impl Runtime {
     }
 
     fn set_prop(&mut self, id: ObjId, key: &str, value: Value) {
+        let typed = {
+            let object = self.heap[id.0].borrow();
+            match &object.kind {
+                ObjKind::TypedArray { kind, buffer, byte_offset, length } => {
+                    Some((*kind, *buffer, *byte_offset, *length))
+                }
+                _ => None,
+            }
+        };
+        if let Some((kind, buffer, byte_offset, length)) = typed {
+            if let Ok(index) = key.parse::<usize>() {
+                if index < length {
+                    self.typed_set(kind, buffer, byte_offset, length, index, &value);
+                }
+                return;
+            }
+            self.heap[id.0].borrow_mut().props.insert(key.to_string(), value);
+            return;
+        }
         let mut object = self.heap[id.0].borrow_mut();
         match &mut object.kind {
             ObjKind::Array(elements) => {
@@ -718,6 +1016,74 @@ impl Runtime {
             }
             _ => {
                 object.props.insert(key.to_string(), value);
+            }
+        }
+    }
+
+    fn typed_get(
+        &self,
+        kind: TypedKind,
+        buffer: ObjId,
+        byte_offset: usize,
+        length: usize,
+        index: usize,
+    ) -> Value {
+        if index >= length {
+            return Value::Undefined;
+        }
+        let start = byte_offset + index * kind.size();
+        let object = self.heap[buffer.0].borrow();
+        let ObjKind::ArrayBuffer(bytes) = &object.kind else {
+            return Value::Undefined;
+        };
+        let slice = bytes.get(start..start + kind.size());
+        let Some(slice) = slice else {
+            return Value::Undefined;
+        };
+        match kind {
+            TypedKind::Uint8 => Value::Num(slice[0] as f64),
+            TypedKind::Int32 => Value::Num(i32::from_ne_bytes([slice[0], slice[1], slice[2], slice[3]]) as f64),
+            TypedKind::Float64 => {
+                let mut raw = [0u8; 8];
+                raw.copy_from_slice(slice);
+                Value::Num(f64::from_ne_bytes(raw))
+            }
+        }
+    }
+
+    fn typed_set(
+        &mut self,
+        kind: TypedKind,
+        buffer: ObjId,
+        byte_offset: usize,
+        length: usize,
+        index: usize,
+        value: &Value,
+    ) {
+        if index >= length {
+            return;
+        }
+        let start = byte_offset + index * kind.size();
+        let number = to_number(value);
+        let object = self.heap[buffer.0].borrow();
+        if !matches!(object.kind, ObjKind::ArrayBuffer(_)) {
+            return;
+        }
+        drop(object);
+        let mut object = self.heap[buffer.0].borrow_mut();
+        if let ObjKind::ArrayBuffer(bytes) = &mut object.kind {
+            let end = start + kind.size();
+            if end > bytes.len() {
+                return;
+            }
+            match kind {
+                TypedKind::Uint8 => bytes[start] = (to_int32(value) & 0xff) as u8,
+                TypedKind::Int32 => {
+                    bytes[start..end].copy_from_slice(&to_int32(value).to_ne_bytes())
+                }
+                TypedKind::Float64 => {
+                    bytes[start..end].copy_from_slice(&number.to_ne_bytes())
+                }
             }
         }
     }
@@ -746,6 +1112,28 @@ impl Runtime {
                 }
                 object.props.get(key).cloned().unwrap_or(Value::Undefined)
             }
+            ObjKind::ArrayBuffer(bytes) => {
+                if key == "byteLength" {
+                    return Value::Num(bytes.len() as f64);
+                }
+                object.props.get(key).cloned().unwrap_or(Value::Undefined)
+            }
+            ObjKind::TypedArray { kind, buffer, byte_offset, length } => match key {
+                "length" => Value::Num(*length as f64),
+                "byteLength" => Value::Num((*length * kind.size()) as f64),
+                "byteOffset" => Value::Num(*byte_offset as f64),
+                "buffer" => Value::Obj(*buffer),
+                other => match other.parse::<usize>() {
+                    Ok(index) => self.typed_get(*kind, *buffer, *byte_offset, *length, index),
+                    Err(_) => object.props.get(other).cloned().unwrap_or(Value::Undefined),
+                },
+            },
+            ObjKind::DataView { buffer, byte_offset, byte_length } => match key {
+                "byteLength" => Value::Num(*byte_length as f64),
+                "byteOffset" => Value::Num(*byte_offset as f64),
+                "buffer" => Value::Obj(*buffer),
+                other => object.props.get(other).cloned().unwrap_or(Value::Undefined),
+            },
             _ => object.props.get(key).cloned().unwrap_or(Value::Undefined),
         }
     }
@@ -762,6 +1150,10 @@ impl Runtime {
             ObjKind::Map(_) => "map",
             ObjKind::Set(_) => "set",
             ObjKind::Date(_) => "date",
+            ObjKind::ArrayBuffer(_) => "arraybuffer",
+            ObjKind::TypedArray { .. } => "typed",
+            ObjKind::DataView { .. } => "dataview",
+            ObjKind::Free => "free",
             ObjKind::Global => "global",
         }
     }
@@ -992,6 +1384,117 @@ impl Runtime {
         JsError::new(display_value(value))
     }
 
+    fn eval_class(
+        &mut self,
+        name: &str,
+        super_class: Option<&Expr>,
+        methods: &[ClassMethod],
+        env: &Rc<RefCell<Env>>,
+    ) -> Result<Value, Signal> {
+        let (super_ctor, super_proto) = match super_class {
+            Some(expr) => {
+                let value = self.eval_expr(expr, env)?;
+                let Value::Obj(ctor_id) = value else {
+                    return Err(Signal::Throw(
+                        self.error_value("TypeError", "class extends must be a constructor"),
+                    ));
+                };
+                let proto = match self.read_member(Value::Obj(ctor_id), "prototype")? {
+                    Value::Obj(proto_id) => proto_id,
+                    _ => {
+                        return Err(Signal::Throw(
+                            self.error_value("TypeError", "superclass has no prototype"),
+                        ))
+                    }
+                };
+                (Value::Obj(ctor_id), Value::Obj(proto))
+            }
+            None => (Value::Undefined, Value::Undefined),
+        };
+        let class_env = Self::child_env(env.clone());
+        class_env
+            .borrow_mut()
+            .vars
+            .insert("__super_ctor__".to_string(), super_ctor.clone());
+        class_env
+            .borrow_mut()
+            .vars
+            .insert("__super_proto__".to_string(), super_proto.clone());
+        let constructor = methods
+            .iter()
+            .find(|method| method.kind == ClassMethodKind::Constructor)
+            .cloned();
+        let (params, body) = match &constructor {
+            Some(method) => (method.params.clone(), method.body.clone()),
+            None if matches!(super_ctor, Value::Obj(_)) => (
+                Vec::new(),
+                vec![Stmt::Expr(Expr::Call {
+                    callee: Box::new(Expr::Super),
+                    args: vec![Expr::Spread(Box::new(Expr::Ident("arguments".to_string())))],
+                    new: false,
+                })],
+            ),
+            None => (Vec::new(), Vec::new()),
+        };
+        let user = UserFn {
+            params,
+            body,
+            env: class_env.clone(),
+            arrow: false,
+        };
+        let ctor_id = self.alloc(ObjKind::Function {
+            f: Func::User(user),
+            name: Some(name.to_string()),
+        });
+        let proto_id = self.alloc(ObjKind::Object);
+        if let Value::Obj(super_proto_id) = super_proto {
+            self.heap[proto_id.0].borrow_mut().prototype = Some(super_proto_id);
+        }
+        self.set_prop(ctor_id, "prototype", Value::Obj(proto_id));
+        self.set_prop(proto_id, "constructor", Value::Obj(ctor_id));
+        env.borrow_mut()
+            .vars
+            .insert(name.to_string(), Value::Obj(ctor_id));
+        for method in methods {
+            if method.kind == ClassMethodKind::Constructor {
+                continue;
+            }
+            let user = UserFn {
+                params: method.params.clone(),
+                body: method.body.clone(),
+                env: class_env.clone(),
+                arrow: false,
+            };
+            let fn_id = self.alloc(ObjKind::Function {
+                f: Func::User(user),
+                name: Some(method.name.clone()),
+            });
+            let target = if method.is_static { ctor_id } else { proto_id };
+            match method.kind {
+                ClassMethodKind::Getter => {
+                    self.heap[target.0]
+                        .borrow_mut()
+                        .accessors
+                        .entry(method.name.clone())
+                        .or_default()
+                        .get = Some(fn_id);
+                }
+                ClassMethodKind::Setter => {
+                    self.heap[target.0]
+                        .borrow_mut()
+                        .accessors
+                        .entry(method.name.clone())
+                        .or_default()
+                        .set = Some(fn_id);
+                }
+                _ => {
+                    self.set_prop(target, &method.name, Value::Obj(fn_id));
+                }
+            }
+        }
+        Ok(Value::Obj(ctor_id))
+    }
+
     fn tick(&mut self) -> Result<(), Signal> {
         self.steps += 1;
         if self.steps > self.max_steps {
@@ -999,9 +1502,14 @@ impl Runtime {
                 "instruction budget exceeded; script stopped".to_string(),
             ));
         }
-        if self.heap.len() > self.max_heap_objects {
+        if self.heap_objects() > self.max_heap_objects {
             return Err(Signal::Fatal(
                 "heap budget exceeded; script stopped".to_string(),
+            ));
+        }
+        if self.max_heap_bytes > 0 && self.heap_bytes() > self.max_heap_bytes {
+            return Err(Signal::Fatal(
+                "heap bytes budget exceeded; script stopped".to_string(),
             ));
         }
         if self.max_time_ms > 0
@@ -1176,6 +1684,9 @@ impl Runtime {
         match stmt {
             Stmt::Empty | Stmt::Function { .. } => Ok(Value::Undefined),
             Stmt::Block(body) => self.exec_stmts(body, env),
+            Stmt::Class { name, super_class, methods } => {
+                self.eval_class(name, super_class.as_ref(), methods, &env)
+            }
             Stmt::Var(_kind, decls) => {
                 for (name, init) in decls {
                     let value = match init {
@@ -1581,6 +2092,9 @@ impl Runtime {
                 }
                 Ok(last)
             }
+            Expr::Super => Err(Signal::fatal(
+                "super is only valid inside a class method or constructor",
+            )),
         }
     }
 
@@ -1657,6 +2171,29 @@ impl Runtime {
                                 object.props.get(key).cloned()
                             }
                         }
+                        ObjKind::ArrayBuffer(bytes) => {
+                            if key == "byteLength" {
+                                Some(Value::Num(bytes.len() as f64))
+                            } else {
+                                object.props.get(key).cloned()
+                            }
+                        }
+                        ObjKind::TypedArray { kind, buffer, byte_offset, length } => match key {
+                            "length" => Some(Value::Num(*length as f64)),
+                            "byteLength" => Some(Value::Num((*length * kind.size()) as f64)),
+                            "byteOffset" => Some(Value::Num(*byte_offset as f64)),
+                            "buffer" => Some(Value::Obj(*buffer)),
+                            other => match other.parse::<usize>() {
+                                Ok(index) => Some(self.typed_get(*kind, *buffer, *byte_offset, *length, index)),
+                                Err(_) => object.props.get(other).cloned(),
+                            },
+                        },
+                        ObjKind::DataView { buffer, byte_offset, byte_length } => match key {
+                            "byteLength" => Some(Value::Num(*byte_length as f64)),
+                            "byteOffset" => Some(Value::Num(*byte_offset as f64)),
+                            "buffer" => Some(Value::Obj(*buffer)),
+                            other => object.props.get(other).cloned(),
+                        },
                         _ => object.props.get(key).cloned(),
                     }
                 };
@@ -1916,6 +2453,32 @@ impl Runtime {
         is_new: bool,
         env: &Rc<RefCell<Env>>,
     ) -> Result<Value, Signal> {
+        if let Expr::Member { object, prop } = callee {
+            if matches!(**object, Expr::Super) {
+                let super_proto = self.lookup_ident(env, "__super_proto__");
+                if !matches!(super_proto, Value::Obj(_)) {
+                    return Err(Signal::Throw(
+                        self.error_value("TypeError", "super member used without a superclass"),
+                    ));
+                }
+                let key = self.member_key(prop, env)?;
+                let values = self.eval_args(args, env)?;
+                let method = self.read_member(super_proto, &key)?;
+                let this_value = self.lookup_ident(env, "this");
+                return self.call_value(method, this_value, &values, false);
+            }
+        }
+        if matches!(callee, Expr::Super) {
+            let super_ctor = self.lookup_ident(env, "__super_ctor__");
+            if !self.is_function(&super_ctor) {
+                return Err(Signal::Throw(
+                    self.error_value("TypeError", "super() used without a superclass constructor"),
+                ));
+            }
+            let values = self.eval_args(args, env)?;
+            let this_value = self.lookup_ident(env, "this");
+            return self.call_value(super_ctor, this_value, &values, false);
+        }
         // Method call: `receiver.key(args)`.
         if let Expr::Member { object, prop } = callee {
             let receiver = self.eval_expr(object, env)?;
@@ -1933,6 +2496,8 @@ impl Runtime {
                     "regexp" => return self.call_regexp_method(id, &key, &values),
                     "map" => return self.call_map_method(id, &key, &values),
                     "set" => return self.call_set_method(id, &key, &values),
+                    "typed" => return self.call_typed_method(id, &key, &values),
+                    "dataview" => return self.call_dataview_method(id, &key, &values),
                     _ => {}
                 }
                 return Err(Signal::Throw(self.error_value(
@@ -2591,6 +3156,226 @@ impl Runtime {
                 &format!("string method {key} is not implemented"),
             ))),
         }
+    }
+
+    fn call_typed_method(
+        &mut self,
+        id: ObjId,
+        key: &str,
+        args: &[Value],
+    ) -> Result<Value, Signal> {
+        let snapshot = {
+            let object = self.heap[id.0].borrow();
+            match &object.kind {
+                ObjKind::TypedArray { kind, buffer, byte_offset, length } => {
+                    Some((*kind, *buffer, *byte_offset, *length))
+                }
+                _ => None,
+            }
+        };
+        let Some((kind, buffer, byte_offset, length)) = snapshot else {
+            return Err(Signal::Throw(
+                self.error_value("TypeError", "typed array method on non-typed-array"),
+            ));
+        };
+        let size = kind.size();
+        let index_arg = |value: Option<&Value>, default: usize| -> usize {
+            match value {
+                Some(value) => {
+                    let n = to_number(value);
+                    if !n.is_finite() {
+                        default
+                    } else if n < 0.0 {
+                        (length as isize + n as isize).max(0) as usize
+                    } else {
+                        (n as usize).min(length)
+                    }
+                }
+                None => default,
+            }
+        };
+        match key {
+            "subarray" => {
+                let begin = index_arg(args.first(), 0);
+                let end = index_arg(args.get(1), length);
+                let (begin, end) = if begin <= end { (begin, end) } else { (end, begin) };
+                let view = self.alloc(ObjKind::TypedArray {
+                    kind,
+                    buffer,
+                    byte_offset: byte_offset + begin * size,
+                    length: end - begin,
+                });
+                Ok(Value::Obj(view))
+            }
+            "slice" => {
+                let begin = index_arg(args.first(), 0);
+                let end = index_arg(args.get(1), length);
+                let (begin, end) = if begin <= end { (begin, end) } else { (end, begin) };
+                let count = end - begin;
+                let mut bytes = vec![0u8; count * size];
+                for index in 0..count {
+                    let source_start = byte_offset + (begin + index) * size;
+                    let src = self.heap[buffer.0].borrow();
+                    if let ObjKind::ArrayBuffer(source) = &src.kind {
+                        if let Some(slice) = source.get(source_start..source_start + size) {
+                            bytes[index * size..(index + 1) * size].copy_from_slice(slice);
+                        }
+                    }
+                }
+                let new_buffer = self.alloc(ObjKind::ArrayBuffer(bytes));
+                let view = self.alloc(ObjKind::TypedArray {
+                    kind,
+                    buffer: new_buffer,
+                    byte_offset: 0,
+                    length: count,
+                });
+                Ok(Value::Obj(view))
+            }
+            "set" => {
+                let source = args.first().cloned().unwrap_or(Value::Undefined);
+                let start = match args.get(1) {
+                    Some(value) => {
+                        let n = to_number(value);
+                        if !n.is_finite() || n < 0.0 { 0 } else { n as usize }
+                    }
+                    None => 0,
+                };
+                let values = typed_or_array_values(self, &source);
+                for (offset, value) in values.into_iter().enumerate() {
+                    let target = start + offset;
+                    if target >= length {
+                        break;
+                    }
+                    self.typed_set(kind, buffer, byte_offset, length, target, &value);
+                }
+                Ok(Value::Undefined)
+            }
+            "fill" => {
+                let value = args.first().cloned().unwrap_or(Value::Undefined);
+                let begin = index_arg(args.get(1), 0);
+                let end = index_arg(args.get(2), length);
+                for index in begin..end {
+                    self.typed_set(kind, buffer, byte_offset, length, index, &value);
+                }
+                Ok(Value::Obj(id))
+            }
+            _ => Err(Signal::Throw(
+                self.error_value("TypeError", &format!("typed array method {key} is not implemented")),
+            )),
+        }
+    }
+
+    fn call_dataview_method(
+        &mut self,
+        id: ObjId,
+        key: &str,
+        args: &[Value],
+    ) -> Result<Value, Signal> {
+        let snapshot = {
+            let object = self.heap[id.0].borrow();
+            match &object.kind {
+                ObjKind::DataView { buffer, byte_offset, byte_length } => {
+                    Some((*buffer, *byte_offset, *byte_length))
+                }
+                _ => None,
+            }
+        };
+        let Some((buffer, byte_offset, byte_length)) = snapshot else {
+            return Err(Signal::Throw(
+                self.error_value("TypeError", "DataView method on non-DataView"),
+            ));
+        };
+        let (kind, writing, default_little) = match key {
+            "getUint8" => (TypedKind::Uint8, false, false),
+            "setUint8" => (TypedKind::Uint8, true, false),
+            "getInt32" => (TypedKind::Int32, false, false),
+            "setInt32" => (TypedKind::Int32, true, false),
+            "getFloat64" => (TypedKind::Float64, false, false),
+            "setFloat64" => (TypedKind::Float64, true, false),
+            _ => {
+                return Err(Signal::Throw(
+                    self.error_value("TypeError", &format!("DataView method {key} is not implemented")),
+                ))
+            }
+        };
+        let index = match args.first().map(to_number) {
+            Some(value) if value.is_finite() && value >= 0.0 => value as usize,
+            _ => {
+                return Err(Signal::Throw(
+                    self.error_value("RangeError", "DataView offset out of bounds"),
+                ))
+            }
+        };
+        let size = kind.size();
+        if index.saturating_add(size) > byte_length {
+            return Err(Signal::Throw(
+                self.error_value("RangeError", "DataView offset out of bounds"),
+            ));
+        }
+        let value_arg = if writing { args.get(1) } else { None };
+        let little = match if writing { args.get(2) } else { args.get(1) } {
+            Some(Value::Bool(flag)) => *flag,
+            _ => default_little,
+        };
+        let start = byte_offset + index;
+        if writing {
+            let number = value_arg.map(to_number).unwrap_or(0.0);
+            let mut object = self.heap[buffer.0].borrow_mut();
+            if let ObjKind::ArrayBuffer(bytes) = &mut object.kind {
+                let end = start + size;
+                if end <= bytes.len() {
+                    match kind {
+                        TypedKind::Uint8 => bytes[start] = (to_int32(&Value::Num(number)) & 0xff) as u8,
+                        TypedKind::Int32 => {
+                            let raw = to_int32(&Value::Num(number)).to_ne_bytes();
+                            if little {
+                                bytes[start..end].copy_from_slice(&raw);
+                            } else {
+                                bytes[start..end].copy_from_slice(&raw);
+                                bytes[start..end].reverse();
+                            }
+                        }
+                        TypedKind::Float64 => {
+                            let mut raw = number.to_ne_bytes();
+                            if !little {
+                                raw.reverse();
+                            }
+                            bytes[start..end].copy_from_slice(&raw);
+                        }
+                    }
+                }
+            }
+            return Ok(Value::Undefined);
+        }
+        let object = self.heap[buffer.0].borrow();
+        let bytes = match &object.kind {
+            ObjKind::ArrayBuffer(bytes) => bytes,
+            _ => return Ok(Value::Undefined),
+        };
+        let slice = match bytes.get(start..start + size) {
+            Some(slice) => slice,
+            None => return Ok(Value::Undefined),
+        };
+        let value = match kind {
+            TypedKind::Uint8 => Value::Num(slice[0] as f64),
+            TypedKind::Int32 => {
+                let mut raw = [0u8; 4];
+                raw.copy_from_slice(slice);
+                if !little {
+                    raw.reverse();
+                }
+                Value::Num(i32::from_ne_bytes(raw) as f64)
+            }
+            TypedKind::Float64 => {
+                let mut raw = [0u8; 8];
+                raw.copy_from_slice(slice);
+                if !little {
+                    raw.reverse();
+                }
+                Value::Num(f64::from_ne_bytes(raw))
+            }
+        };
+        Ok(value)
     }
 
     fn call_promise_method(
@@ -3321,6 +4106,197 @@ fn object_constructor(
     _new: bool,
 ) -> Result<Value, Signal> {
     let id = rt.alloc(ObjKind::Object);
+    Ok(Value::Obj(id))
+}
+
+fn typed_or_array_values(rt: &mut Runtime, value: &Value) -> Vec<Value> {
+    if let Some(items) = array_like_elements(rt, value) {
+        return items;
+    }
+    if let Value::Obj(id) = value {
+        let snapshot = {
+            let object = rt.heap[id.0].borrow();
+            match &object.kind {
+                ObjKind::TypedArray { kind, buffer, byte_offset, length } => {
+                    (Some((*kind, *buffer, *byte_offset, *length)), None, None)
+                }
+                ObjKind::Set(items) => (None, Some(items.clone()), None),
+                ObjKind::Map(entries) => (None, None, Some(entries.clone())),
+                _ => (None, None, None),
+            }
+        };
+        if let Some((kind, buffer, byte_offset, length)) = snapshot.0 {
+            return (0..length)
+                .map(|index| rt.typed_get(kind, buffer, byte_offset, length, index))
+                .collect();
+        }
+        if let Some(items) = snapshot.1 {
+            return items;
+        }
+        if let Some(entries) = snapshot.2 {
+            return entries
+                .into_iter()
+                .map(|(key, value)| {
+                    let pair = rt.alloc(ObjKind::Array(vec![key, value]));
+                    Value::Obj(pair)
+                })
+                .collect();
+        }
+    }
+    match value {
+        Value::Str(text) => text.chars().map(|ch| Value::Str(ch.to_string())).collect(),
+        _ => Vec::new(),
+    }
+}
+
+fn array_buffer_constructor(
+    rt: &mut Runtime,
+    args: &[Value],
+    _this: Value,
+    _new: bool,
+) -> Result<Value, Signal> {
+    let length = args.first().map(to_number).unwrap_or(0.0);
+    let length = if length.is_finite() && length > 0.0 {
+        (length as usize).min(64 * 1024 * 1024)
+    } else {
+        0
+    };
+    let id = rt.alloc(ObjKind::ArrayBuffer(vec![0u8; length]));
+    Ok(Value::Obj(id))
+}
+
+fn typed_array_constructor(
+    rt: &mut Runtime,
+    kind: TypedKind,
+    args: &[Value],
+) -> Result<Value, Signal> {
+    let size = kind.size();
+    let first = args.first().cloned().unwrap_or(Value::Undefined);
+    match first {
+        Value::Num(length) => {
+            let length = if length.is_finite() && length > 0.0 {
+                (length as usize).min(16 * 1024 * 1024 / size.max(1))
+            } else {
+                0
+            };
+            let buffer = rt.alloc(ObjKind::ArrayBuffer(vec![0u8; length * size]));
+            let view = rt.alloc(ObjKind::TypedArray {
+                kind,
+                buffer,
+                byte_offset: 0,
+                length,
+            });
+            Ok(Value::Obj(view))
+        }
+        Value::Obj(id) => {
+            let buffer_len = {
+                let object = rt.heap[id.0].borrow();
+                match &object.kind {
+                    ObjKind::ArrayBuffer(bytes) => Some(bytes.len()),
+                    _ => None,
+                }
+            };
+            if let Some(buffer_len) = buffer_len {
+                let offset = match args.get(1).map(to_number) {
+                    Some(value) if value.is_finite() && value >= 0.0 => value as usize,
+                    _ => 0,
+                };
+                let length = match args.get(2).map(to_number) {
+                    Some(value) if value.is_finite() && value >= 0.0 => value as usize,
+                    _ => (buffer_len.saturating_sub(offset)) / size,
+                };
+                if offset.saturating_add(length * size) > buffer_len {
+                    return Err(Signal::Throw(
+                        rt.error_value("RangeError", "typed array view out of bounds"),
+                    ));
+                }
+                let view = rt.alloc(ObjKind::TypedArray {
+                    kind,
+                    buffer: id,
+                    byte_offset: offset,
+                    length,
+                });
+                return Ok(Value::Obj(view));
+            }
+            let values = typed_or_array_values(rt, &first);
+            let buffer = rt.alloc(ObjKind::ArrayBuffer(vec![0u8; values.len() * size]));
+            let view = rt.alloc(ObjKind::TypedArray {
+                kind,
+                buffer,
+                byte_offset: 0,
+                length: values.len(),
+            });
+            for (index, value) in values.iter().enumerate() {
+                rt.typed_set(kind, buffer, 0, values.len(), index, value);
+            }
+            Ok(Value::Obj(view))
+        }
+        _ => {
+            let buffer = rt.alloc(ObjKind::ArrayBuffer(Vec::new()));
+            let view = rt.alloc(ObjKind::TypedArray {
+                kind,
+                buffer,
+                byte_offset: 0,
+                length: 0,
+            });
+            Ok(Value::Obj(view))
+        }
+    }
+}
+
+fn uint8_array_constructor(rt: &mut Runtime, args: &[Value], _this: Value, _new: bool) -> Result<Value, Signal> {
+    typed_array_constructor(rt, TypedKind::Uint8, args)
+}
+
+fn int32_array_constructor(rt: &mut Runtime, args: &[Value], _this: Value, _new: bool) -> Result<Value, Signal> {
+    typed_array_constructor(rt, TypedKind::Int32, args)
+}
+
+fn float64_array_constructor(rt: &mut Runtime, args: &[Value], _this: Value, _new: bool) -> Result<Value, Signal> {
+    typed_array_constructor(rt, TypedKind::Float64, args)
+}
+
+fn data_view_constructor(
+    rt: &mut Runtime,
+    args: &[Value],
+    _this: Value,
+    _new: bool,
+) -> Result<Value, Signal> {
+    let Some(Value::Obj(buffer)) = args.first().cloned() else {
+        return Err(Signal::Throw(
+            rt.error_value("TypeError", "DataView requires an ArrayBuffer"),
+        ));
+    };
+    let buffer_len = {
+        let object = rt.heap[buffer.0].borrow();
+        match &object.kind {
+            ObjKind::ArrayBuffer(bytes) => Some(bytes.len()),
+            _ => None,
+        }
+    };
+    let Some(buffer_len) = buffer_len else {
+        return Err(Signal::Throw(
+            rt.error_value("TypeError", "DataView requires an ArrayBuffer"),
+        ));
+    };
+    let byte_offset = match args.get(1).map(to_number) {
+        Some(value) if value.is_finite() && value >= 0.0 => value as usize,
+        _ => 0,
+    };
+    let byte_length = match args.get(2).map(to_number) {
+        Some(value) if value.is_finite() && value >= 0.0 => value as usize,
+        _ => buffer_len.saturating_sub(byte_offset),
+    };
+    if byte_offset.saturating_add(byte_length) > buffer_len {
+        return Err(Signal::Throw(
+            rt.error_value("RangeError", "DataView range out of bounds"),
+        ));
+    }
+    let id = rt.alloc(ObjKind::DataView {
+        buffer,
+        byte_offset,
+        byte_length,
+    });
     Ok(Value::Obj(id))
 }
 
@@ -4361,6 +5337,13 @@ fn console_log(
 }
 
 // ----- value helpers ----------------------------------------------------
+
+fn value_heap_bytes(value: &Value) -> usize {
+    match value {
+        Value::Str(text) => text.len(),
+        _ => 0,
+    }
+}
 
 fn object_has_own_property(
     rt: &mut Runtime,
@@ -6670,6 +7653,98 @@ mod tests {
         );
         rt.clear_clock_ms();
         assert!(rt.clock_now_ms() > 0);
+    }
+
+    #[test]
+    fn classes_support_methods_statics_getters_inheritance_and_super() {
+        let mut rt = Runtime::new();
+        assert_eq!(
+            rt.eval("class Point { constructor(x, y) { this.x = x; this.y = y; } sum() { return this.x + this.y; } static zero() { return new Point(0, 0); } get mag() { return this.x * this.x + this.y * this.y; } set mag(v) { this.x = v; } } var p = new Point(3, 4); p.sum() + ':' + p.mag + ':' + Point.zero().sum() + ':' + (p instanceof Point)")
+                .unwrap(),
+            Value::Str("7:25:0:true".to_string())
+        );
+        assert_eq!(
+            rt.eval("p.mag = 10; p.x")
+                .unwrap(),
+            Value::Num(10.0)
+        );
+        assert_eq!(
+            rt.eval("class Base { constructor(x) { this.x = x; } value() { return this.x; } static kind() { return 'base'; } } class Child extends Base { constructor(x, y) { super(x); this.y = y; } value() { return super.value() + this.y; } static kind() { return 'child'; } } var c = new Child(2, 3); c.value() + ':' + (c instanceof Child) + ':' + (c instanceof Base) + ':' + Child.kind()")
+                .unwrap(),
+            Value::Str("5:true:true:child".to_string())
+        );
+        assert_eq!(
+            rt.eval("class Wrapper extends Base {} new Wrapper(9).value()")
+                .unwrap(),
+            Value::Num(9.0)
+        );
+    }
+
+    #[test]
+    fn typed_arrays_and_data_view_share_buffers_and_bounds() {
+        let mut rt = Runtime::new();
+        assert_eq!(
+            rt.eval("var b = new ArrayBuffer(8); b.byteLength")
+                .unwrap(),
+            Value::Num(8.0)
+        );
+        assert_eq!(
+            rt.eval("var u = new Uint8Array(b); u[0] = 255; u[1] = 300; u[0] + ':' + u[1] + ':' + u.length + ':' + u.byteLength + ':' + u.byteOffset")
+                .unwrap(),
+            Value::Str("255:44:8:8:0".to_string())
+        );
+        assert_eq!(
+            rt.eval("var i = new Int32Array(2); i[0] = -5; i[1] = 123456; i[0] + ':' + i[1] + ':' + i.byteLength")
+                .unwrap(),
+            Value::Str("-5:123456:8".to_string())
+        );
+        assert_eq!(
+            rt.eval("var f = new Float64Array([1.5, 2.25]); f[0] + f[1]")
+                .unwrap(),
+            Value::Num(3.75)
+        );
+        assert_eq!(
+            rt.eval("var s = u.subarray(0, 2); s[0] = 7; var c = u.slice(0, 2); c[0] = 9; u[0] + ':' + s[0] + ':' + c[0] + ':' + s.length")
+                .unwrap(),
+            Value::Str("7:7:9:2".to_string())
+        );
+        assert_eq!(
+            rt.eval("var t = new Uint8Array(4); t.set([1, 2, 3], 1); t[0] + ':' + t[1] + ':' + t[2] + ':' + t[3]")
+                .unwrap(),
+            Value::Str("0:1:2:3".to_string())
+        );
+        assert_eq!(
+            rt.eval("var dv = new DataView(b); dv.setUint8(0, 42); dv.setInt32(4, 16909060); dv.getUint8(0) + ':' + dv.getInt32(4) + ':' + dv.getUint8(4) + ':' + dv.getUint8(7)")
+                .unwrap(),
+            Value::Str("42:16909060:1:4".to_string())
+        );
+    }
+
+    #[test]
+    fn heap_bytes_accounting_and_mark_sweep_reclaim_unreachable_objects() {
+        let mut rt = Runtime::new();
+        rt.eval("for (var i = 0; i < 100; i++) { var temp = { value: 'x' + i }; }")
+            .unwrap();
+        let live = rt.heap_objects();
+        let bytes = rt.heap_bytes();
+        let reclaimed = rt.collect_garbage();
+        assert!(reclaimed > 0, "reclaimed {reclaimed}");
+        assert!(rt.heap_objects() < live);
+        assert!(rt.heap_bytes() < bytes);
+        assert_eq!(rt.gc_collections(), 1);
+        assert!(rt.gc_reclaimed() >= reclaimed);
+
+        rt.eval("var keep = { value: 42 }; for (var j = 0; j < 20; j++) { var drop = [j, j + 1]; }")
+            .unwrap();
+        rt.collect_garbage();
+        assert_eq!(rt.eval("keep.value").unwrap(), Value::Num(42.0));
+
+        let mut bounded = Runtime::new();
+        bounded.set_max_heap_bytes(1024);
+        let error = bounded
+            .eval("for (var i = 0; i < 100; i++) { var s = 'xxxxxxxxxxxxxxxx'; var o = { a: s }; }")
+            .unwrap_err();
+        assert!(error.message.contains("heap bytes budget exceeded"), "{}", error.message);
     }
 
     #[test]

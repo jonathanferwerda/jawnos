@@ -2393,3 +2393,29 @@ and `src/layout_api.rs` reports `clip`. Tests: the crate's `parses_overflow`,
   `host_input_clicks_focuses_types_and_composes` and
   `t/2105-jawn-web-engine.t`.
 
+## 38. A4 jawnjs classes, typed arrays, heap budgets, harness rows and module policy landed 2026-12-24
+
+- **A4.6 jawnjs classes and inheritance landed 2026-12-24:** class declarations
+  with constructor/methods/statics/getters/setters, `extends` and `super` calls
+  plus a default subclass constructor. Tests:
+  `classes_support_methods_statics_getters_inheritance_and_super` and
+  `t/2162-jawn-web-a4-five-slices-8.t`.
+- **A4.6 jawnjs typed arrays and DataView landed 2026-12-24:** `ArrayBuffer`,
+  `Uint8Array`/`Int32Array`/`Float64Array` views and core `DataView` accessors
+  with bounds checks. Tests:
+  `typed_arrays_and_data_view_share_buffers_and_bounds` and
+  `t/2162-jawn-web-a4-five-slices-8.t`.
+- **A4.6 jawnjs heap budgets and mark/sweep landed 2026-12-24:** byte
+  accounting, heap-byte budget refusal, a free list and conservative bounded
+  mark/sweep reclamation. Tests:
+  `heap_bytes_accounting_and_mark_sweep_reclaim_unreachable_objects` and
+  `t/2162-jawn-web-a4-five-slices-8.t`.
+- **A4.7 harness executes all jawnjs rows landed 2026-12-24:** `--run` covers
+  every jawnjs matrix row with cargo tests while `--list` preserves recorded
+  SHIM-NEEDED rows. Tests: `t/2162-jawn-web-a4-five-slices-8.t`.
+- **A4.1 module policy edge landed 2026-12-24:** `allow_remote_modules` and
+  same-origin module graph refusal; import maps recorded as not needed by the
+  matrix. Tests: `deny_remote_modules_refuses_cross_origin_graphs`,
+  `module_policy_can_deny_remote_graphs` and
+  `t/2162-jawn-web-a4-five-slices-8.t`.
+

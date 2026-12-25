@@ -134,9 +134,34 @@ sub run_rows {
         jquery_native => run_cargo_test(
             $cargo, '-p', 'jawn-web', '--features', 'jawnjs', '--test', 'a48_native_jquery'
         ),
+        script_lifecycle => run_cargo_test(
+            $cargo, '-p', 'jawn-web', '--features', 'jawnjs', '--test', 'a4_watchdog'
+        ),
+        event_loop => run_cargo_test(
+            $cargo, '-p', 'jawn-web', '--features', 'jawnjs', '--test', 'a4_five_slices'
+        ),
+        dom_forms_events => run_cargo_test(
+            $cargo, '-p', 'jawn-web', '--features', 'jawnjs', '--test', 'a4_five_slices_next'
+        ),
+        fetch_xhr_websocket => run_cargo_test(
+            $cargo, '-p', 'jawn-web', '--features', 'jawnjs', '--lib', 'net::'
+        ),
+        storage_cookies => run_cargo_test(
+            $cargo, '-p', 'jawn-web', '--features', 'jawnjs', '--lib', 'storage::'
+        ),
+        promises_timers_modules => run_cargo_test(
+            $cargo, '-p', 'jawn-web', '--features', 'jawnjs', '--test', 'a4_slices_six'
+        ),
+        error_containment => run_cargo_test(
+            $cargo, '-p', 'jawn-web', '--features', 'jawnjs', '--test', 'a4_containment'
+        ),
     );
     my @failed;
-    for my $id (qw(jawnjs_runtime shim_parse real_page_check jquery_native)) {
+    for my $id (qw(
+        jawnjs_runtime shim_parse real_page_check jquery_native
+        script_lifecycle event_loop dom_forms_events fetch_xhr_websocket
+        storage_cookies promises_timers_modules error_containment
+    )) {
         push @failed, $id unless $results{$id}{ok};
     }
     return { skipped => 0, results => \%results, failed => \@failed };

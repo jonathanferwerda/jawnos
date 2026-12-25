@@ -55,6 +55,9 @@ fn kw_name(kw: Kw) -> &'static str {
         Kw::Catch => "catch",
         Kw::Finally => "finally",
         Kw::New => "new",
+        Kw::Class => "class",
+        Kw::Extends => "extends",
+        Kw::Super => "super",
         Kw::Typeof => "typeof",
         Kw::Void => "void",
         Kw::Delete => "delete",
@@ -219,6 +222,9 @@ impl Parser {
         if self.at_kw(Kw::Function) {
             return self.parse_function_decl();
         }
+        if self.at_kw(Kw::Class) {
+            return self.parse_class();
+        }
         if self.at_kw(Kw::Return) {
             self.bump();
             let value = if self.at_punct(";") || self.at_punct("}") || matches!(self.peek(), Tok::Eof) {
@@ -279,6 +285,60 @@ impl Parser {
         let expr = self.parse_expression()?;
         self.skip_semicolon();
         Ok(Stmt::Expr(expr))
+    }
+
+    fn parse_class(&mut self) -> Result<Stmt, JsError> {
+        self.expect_kw(Kw::Class)?;
+        let name = self.expect_ident()?;
+        let super_class = if self.at_kw(Kw::Extends) {
+            self.bump();
+            Some(self.parse_unary()?)
+        } else {
+            None
+        };
+        self.expect_punct("{")?;
+        let mut methods = Vec::new();
+        while !self.at_punct("}") && !matches!(self.peek(), Tok::Eof) {
+            if self.eat_punct(";") {
+                continue;
+            }
+            let mut is_static = false;
+            if self.at_ident("static") && matches!(self.peek_at(1), Tok::Ident(_)) {
+                self.bump();
+                is_static = true;
+            }
+            let mut kind = ClassMethodKind::Method;
+            if (self.at_ident("get") || self.at_ident("set"))
+                && matches!(self.peek_at(1), Tok::Ident(_))
+            {
+                let getter = self.at_ident("get");
+                self.bump();
+                kind = if getter {
+                    ClassMethodKind::Getter
+                } else {
+                    ClassMethodKind::Setter
+                };
+            }
+            let method_name = self.expect_ident()?;
+            let params = self.parse_params()?;
+            let body = self.parse_block_body()?;
+            if method_name == "constructor" && !is_static && kind == ClassMethodKind::Method {
+                kind = ClassMethodKind::Constructor;
+            }
+            methods.push(ClassMethod {
+                name: method_name,
+                kind,
+                is_static,
+                params,
+                body,
+            });
+        }
+        self.expect_punct("}")?;
+        Ok(Stmt::Class {
+            name,
+            super_class,
+            methods,
+        })
     }
 
     fn parse_var_decl(&mut self) -> Result<Stmt, JsError> {
@@ -1088,6 +1148,10 @@ impl Parser {
             Tok::Kw(Kw::This) => {
                 self.bump();
                 Ok(Expr::This)
+            }
+            Tok::Kw(Kw::Super) => {
+                self.bump();
+                Ok(Expr::Super)
             }
             Tok::Ident(name) => {
                 self.bump();
