@@ -30,6 +30,47 @@
 <% my $thumb_up = q{<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M7 10v12"/><path d="M15 5.88 14 10h5.83a2 2 0 0 1 1.92 2.56l-2.33 8A2 2 0 0 1 17.5 22H4a2 2 0 0 1-2-2v-8a2 2 0 0 1 2-2h2.76a2 2 0 0 0 1.79-1.11L12 2a3.13 3.13 0 0 1 3 3.88Z"/></svg>}; %>
 <% my $thumb_down = q{<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M17 14V2"/><path d="M9 18.12 10 14H4.17a2 2 0 0 1-1.92-2.56l2.33-8A2 2 0 0 1 6.5 2H20a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-2.76a2 2 0 0 0-1.79 1.11L12 22a3.13 3.13 0 0 1-3-3.88Z"/></svg>}; %>
 <% my $trash_icon = '<img class="tiny_thumb" src="' . &subs::icon_for('/icons/trash.png') . '" alt="" aria-hidden="true">'; %>
+<%# Standard job type vocabulary. Labels stay free-form (severity, area, slice);
+   these are the recognized categories the Audit panel filters by. %>
+<% my @job_types = (
+	{ key => 'feature',       label => &subs::ui('Feature') },
+	{ key => 'bug',           label => &subs::ui('Bug') },
+	{ key => 'vulnerability', label => &subs::ui('Vulnerability') },
+	{ key => 'risk',          label => &subs::ui('Risk') },
+	{ key => 'task',          label => &subs::ui('Task') },
+	{ key => 'idea',          label => &subs::ui('Idea') },
+);
+my %type_is = map { $_->{'key'} => 1 } @job_types;
+my $job_type_keys = sub {
+	my ($j) = @_;
+	my %lab = map { lc($_ // '') => 1 } @{ (ref $j->{'labels'} eq 'ARRAY') ? $j->{'labels'} : [] };
+	return [ grep { $lab{$_} } map { $_->{'key'} } @job_types ];
+};
+my $status_group = sub {
+	my ($s) = @_;
+	$s = lc($s // 'open');
+	return 'done' if $s eq 'done';
+	return 'open' if $s eq 'open';
+	return 'active';
+};
+my $search_blob = sub {
+	my ($j) = @_;
+	my @parts = (
+		$j->{'id'}, $j->{'title'}, ($j->{'status'} // 'open'), ($j->{'vote'} // ''),
+		@{ (ref $j->{'labels'} eq 'ARRAY') ? $j->{'labels'} : [] },
+		@{ (ref $j->{'paths'} eq 'ARRAY') ? $j->{'paths'} : [] },
+		$j->{'body'}, $j->{'parent_id'}, $j->{'claim_id'},
+		$j->{'claimed_by'}, $j->{'completed_by'}, $j->{'created_by'}, $j->{'task'},
+		$j->{'acceptance'},
+		@{ (ref $j->{'verify'} eq 'ARRAY') ? $j->{'verify'} : [] },
+		$j->{'source_ref'},
+		@{ (ref $j->{'depends_on'} eq 'ARRAY') ? $j->{'depends_on'} : [] },
+		$j->{'generated_by'}, $j->{'thread'}, $j->{'host'},
+	);
+	my $blob = lc join(' ', grep { defined && length } @parts);
+	$blob =~ s/\s+/ /g;
+	return $blob;
+}; %>
 <div class="claim_board_inner">
 	<div class="claim_board_head">
 		<h4><%= &subs::ui('Claim board') %></h4>
@@ -266,13 +307,44 @@
 			<span class="claim_audit_mid"><b><%= scalar @audit_mid %></b> <%= &subs::ui('undecided') %></span>
 			<span class="claim_audit_down"><b><%= scalar @audit_down %></b> <%= &subs::ui('thumbs down') %></span>
 		</div>
-		<% if (!@audit_rows) { %>
+		<% if (@audit_rows) {
+	my (%type_count, %status_count); my $other_count = 0;
+	for my $j (@audit_rows) {
+		my $t = $job_type_keys->($j);
+		if (@$t) { $type_count{$_}++ for @$t; } else { $other_count++; }
+		$status_count{ $status_group->($j->{'status'}) }++;
+	}
+	my $total_jobs = scalar @audit_rows;
+%>
+<div class="claim_audit_filters">
+	<div class="claim_audit_search_row">
+		<input type="search" class="claim_audit_search" autocomplete="off" placeholder="<%= &subs::ui('Search title, body, label, path or person') %>" aria-label="<%= &subs::ui('Search jobs') %>" title="<%= &subs::ui('Search every part of a job; all words must match') %>">
+	</div>
+	<div class="claim_audit_filter_row" role="group" aria-label="<%= &subs::ui('Filter by type') %>">
+		<span class="claim_audit_filter_label"><%= &subs::ui('Type') %></span>
+		<button type="button" class="claim_audit_chip is_active" data-filter-type="all" aria-pressed="true"><%= &subs::ui('All') %> <span class="claim_audit_chip_count"><%= $total_jobs %></span></button>
+		<% foreach my $tdef (@job_types) { my $tk = $tdef->{'key'}; %>
+		<button type="button" class="claim_audit_chip" data-filter-type="<%= $tk %>" aria-pressed="false"><%= $tdef->{'label'} %> <span class="claim_audit_chip_count"><%= $type_count{$tk} || 0 %></span></button>
+		<% } %>
+		<button type="button" class="claim_audit_chip" data-filter-type="other" aria-pressed="false"><%= &subs::ui('Other') %> <span class="claim_audit_chip_count"><%= $other_count %></span></button>
+	</div>
+	<div class="claim_audit_filter_row" role="group" aria-label="<%= &subs::ui('Filter by status') %>">
+		<span class="claim_audit_filter_label"><%= &subs::ui('Status') %></span>
+		<button type="button" class="claim_audit_chip is_active" data-filter-status="all" aria-pressed="true"><%= &subs::ui('All') %> <span class="claim_audit_chip_count"><%= $total_jobs %></span></button>
+		<button type="button" class="claim_audit_chip" data-filter-status="open" aria-pressed="false"><%= &subs::ui('Open') %> <span class="claim_audit_chip_count"><%= $status_count{'open'} || 0 %></span></button>
+		<button type="button" class="claim_audit_chip" data-filter-status="active" aria-pressed="false"><%= &subs::ui('In progress') %> <span class="claim_audit_chip_count"><%= $status_count{'active'} || 0 %></span></button>
+		<button type="button" class="claim_audit_chip" data-filter-status="done" aria-pressed="false"><%= &subs::ui('Done') %> <span class="claim_audit_chip_count"><%= $status_count{'done'} || 0 %></span></button>
+	</div>
+</div>
+<p class="intelligence_empty claim_audit_no_match" hidden><%= &subs::ui('No jobs match your search or filters.') %></p>
+<% } %>
+<% if (!@audit_rows) { %>
 			<p class="intelligence_empty"><%= &subs::ui('No jobs to audit.') %></p>
 		<% } %>
 		<div class="claim_audit_list">
 			<% foreach my $j (@audit_rows) { %>
 			<% my $st = $j->{'status'} // 'open'; my $v = $j->{'vote'} // ''; %>
-			<div class="claim_audit_row" data-job-id="<%= $j->{'id'} %>" data-vote="<%= $v %>">
+			<div class="claim_audit_row" data-job-id="<%= $j->{'id'} %>" data-vote="<%= $v %>" data-status="<%= $st %>" data-status-group="<%= $status_group->($j->{'status'}) %>" data-type="<%= join(' ', @{ $job_type_keys->($j) }) %>" data-search="<%= $search_blob->($j) %>">
 				<div class="claim_audit_head">
 					<span class="wb_id"><%= $j->{'id'} %></span>
 					<span class="claim_job_status claim_job_status_<%= $st %>"><%= $st %></span>

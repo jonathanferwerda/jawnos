@@ -1662,6 +1662,76 @@ function ideClaimsStop() {
 	if (ideClaimsTimer) { clearInterval(ideClaimsTimer); ideClaimsTimer = null; }
 }
 
+// ---- Audit search + type/status filters -----------------------------------
+// The Audit panel is re-rendered by every board poll, so filter state lives
+// here and is re-applied after each swap (ideAuditApply), including the search
+// text and chip selection. Search matches every flattened job field.
+var ideAuditFilter = { q: '', type: 'all', status: 'all' };
+
+function ideAuditApply(win) {
+	var w = ideWind(win);
+	if (!w.length) { w = ideFrontWindow(); }
+	if (!w.length) { return; }
+	var pane = w.find('#ide_claims');
+	if (!pane.length) { return; }
+	var q = (ideAuditFilter.q || '').trim().toLowerCase();
+	var terms = q ? q.split(/\s+/) : [];
+	var type = ideAuditFilter.type || 'all';
+	var status = ideAuditFilter.status || 'all';
+	var visible = 0;
+	var total = 0;
+	pane.find('.claim_audit_list .claim_audit_row').each(function () {
+		total++;
+		var row = $(this);
+		var hay = row.attr('data-search') || '';
+		var typeTokens = (row.attr('data-type') || '').split(/\s+/);
+		var group = row.attr('data-status-group') || 'open';
+		var show = true;
+		for (var i = 0; i < terms.length; i++) {
+			if (hay.indexOf(terms[i]) === -1) { show = false; break; }
+		}
+		if (show && type !== 'all') {
+			if (type === 'other') {
+				show = typeTokens.join('') === '';
+			} else {
+				show = typeTokens.indexOf(type) !== -1;
+			}
+		}
+		if (show && status !== 'all') {
+			show = (group === status);
+		}
+		row.toggle(show);
+		if (show) { visible++; }
+	});
+	pane.find('.claim_audit_chip[data-filter-type]').each(function () {
+		var on = ($(this).attr('data-filter-type') || '') === type;
+		$(this).toggleClass('is_active', on).attr('aria-pressed', on ? 'true' : 'false');
+	});
+	pane.find('.claim_audit_chip[data-filter-status]').each(function () {
+		var on = ($(this).attr('data-filter-status') || '') === status;
+		$(this).toggleClass('is_active', on).attr('aria-pressed', on ? 'true' : 'false');
+	});
+	var input = pane.find('.claim_audit_search');
+	if (input.length && input.val() !== ideAuditFilter.q) { input.val(ideAuditFilter.q); }
+	var noMatch = pane.find('.claim_audit_no_match');
+	if (noMatch.length) { noMatch.prop('hidden', !(total > 0 && visible === 0)); }
+}
+
+$(document).on('input', '#ide_claims .claim_audit_search', function () {
+	ideAuditFilter.q = $(this).val() || '';
+	ideAuditApply($(this).closest('.wind'));
+});
+$(document).on('click', '#ide_claims .claim_audit_chip[data-filter-type]', function (e) {
+	e.preventDefault();
+	ideAuditFilter.type = $(this).attr('data-filter-type') || 'all';
+	ideAuditApply($(this).closest('.wind'));
+});
+$(document).on('click', '#ide_claims .claim_audit_chip[data-filter-status]', function (e) {
+	e.preventDefault();
+	ideAuditFilter.status = $(this).attr('data-filter-status') || 'all';
+	ideAuditApply($(this).closest('.wind'));
+});
+
 function ideClaimsRefresh(win) {
 	if (ideClaimsBusy || document.hidden) { return; }
 	var w = ideWind(win);
@@ -1680,7 +1750,18 @@ function ideClaimsRefresh(win) {
 			if (!target.length || !response || !response.ok || typeof response.html !== 'string') { return; }
 			var sig = response.signature || '';
 			if (sig && sig === (target.attr('data-signature') || '')) { return; }
-			target.html(response.html);
+			var auditSearchEl = target.find('.claim_audit_search')[0];
+				var auditHadFocus = auditSearchEl && document.activeElement === auditSearchEl;
+				var auditCaret = auditHadFocus ? { start: auditSearchEl.selectionStart, end: auditSearchEl.selectionEnd } : null;
+				target.html(response.html);
+				ideAuditApply(w);
+				if (auditHadFocus) {
+					var auditNewInput = target.find('.claim_audit_search')[0];
+					if (auditNewInput) {
+						auditNewInput.focus();
+						try { auditNewInput.setSelectionRange(auditCaret.start, auditCaret.end); } catch (e) {}
+					}
+				}
 			target.attr('data-signature', sig);
 			ideClaimsPanelPaint(w);
 		},

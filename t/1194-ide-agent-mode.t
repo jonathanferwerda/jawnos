@@ -109,6 +109,19 @@ like($ide, qr/\.claim_graph_node\[data-job-detail\]/, 'a Graph card shows it ope
 like($ide, qr/ide_claim_pills/, 'the claims pane styles the pill row');
 like($ide, qr/\.claim_audit_row/, 'the audit rows are styled');
 like($ide, qr/\.ide_claim_vote/, 'the vote buttons are styled');
+
+# --- Audit search and type/status filters -----------------------------------
+my $audit_board = source('templates/apps/intelligence/claim_board.html.ep');
+like($audit_board, qr/class="claim_audit_search"/, 'the Audit panel has a job search box');
+like($audit_board, qr/data-filter-type="all"/, 'the Audit panel has job type filter buttons');
+like($audit_board, qr/data-filter-status="all"/, 'the Audit panel has job status filter buttons');
+like($audit_board, qr/data-status-group=/, 'audit rows carry a status group for filtering');
+like($audit_board, qr/data-type=/, 'audit rows carry their canonical type labels');
+like($audit_board, qr/data-search=/, 'audit rows carry a flattened search blob');
+like($audit_board, qr/claim_audit_no_match/, 'the Audit panel has a no-match message');
+like($audit_board, qr/key => 'feature'/, 'jobs have a feature type');
+like($audit_board, qr/key => 'bug'/, 'jobs have a bug type');
+like($audit_board, qr/key => 'vulnerability'/, 'jobs have a vulnerability type');
 like($ide, qr/data-ide-mode=/, 'the window carries the current mode');
 like($ide, qr/data-ide-folder=/, 'the current folder rides the switch, so the tree is not reset');
 like($ide, qr/data-workspace-section="<%= \$ide_mode %>"/, 'the IDE reports its current pill as the roster section');
@@ -184,6 +197,12 @@ like($js, qr/marker-end=/, 'the edge points at the job it waits on');
 like($js, qr/ideClaimsGraphEdges\(\)/, 'a resize redraws the connectors');
 like($js, qr/closest\('\[data-job-detail\]'\)/, 'a click on a nested subjob opens that subjob, not its roadmap root');
 like($js, qr/ideClaimsPanelSet/, 'the pill switch remembers the panel');
+like($js, qr/function ideAuditApply/, 'audit search and filters are applied client-side');
+like($js, qr/var ideAuditFilter/, 'audit filter state is kept across poll swaps');
+like($js, qr/on\('input', '#ide_claims \.claim_audit_search'/, 'the audit search box is bound by delegation');
+like($js, qr/\.claim_audit_chip\[data-filter-type\]/, 'type filter clicks are bound');
+like($js, qr/\.claim_audit_chip\[data-filter-status\]/, 'status filter clicks are bound');
+like($js, qr/ideAuditApply\(w\)/, 'a board poll re-applies audit filters after swapping the partial');
 like($js, qr{/manager/ide/claims/vote}, 'a thumb posts the vote route');
 like($js, qr{/manager/ide/claims/delete}, 'the trash posts the delete route');
 like($js, qr/dblclick[^\n]*ide_claim_trash/, 'the trash removes on a double click');
