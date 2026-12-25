@@ -44,6 +44,10 @@ for my $slice (
 }
 like($engine_doc, qr/A4\.9 is not an A4 v1 exit gate/,
     'A4.9 is not an A4 v1 exit gate');
+like($engine_doc, qr/A4\.9\.5 first-party policy, capability gate and Office/,
+    'the roadmap records the landed A4.9.5 work');
+like($engine_doc, qr/PagePolicy::allows_threads_for/,
+    'and the origin-bound thread admission');
 
 like($compat_doc, qr/House threads are A4\.9: a shared-heap `jawnjs` runtime/,
     'the compatibility matrix points Workers at the shared-heap A4.9');
@@ -51,5 +55,7 @@ like($compat_doc, qr/outside\nwebsites never receive threads, spawn or shared me
     'and keeps outside websites off threads, spawn and shared memory');
 like($compat_doc, qr/document_parse_worker\.js/,
     'and names the Office parse worker as the first real path');
+like($compat_doc, qr/allows_threads_for/,
+    'the compatibility matrix records the A4.9.5 origin gate');
 
 done_testing();

@@ -2896,6 +2896,46 @@ loop with its measurements recorded. A4.9 is not an A4 v1 exit gate.
   `hardened_worker_panic_is_contained_and_reported`,
   `watchdog_budget_stops_a_runaway_worker_thread`.
 
+**Landed 2026-12-25 — A4.9.5 first-party policy, capability gate and Office
+parse thread (jobs 00000284–00000288):**
+
+- **A4.9.5a origin-bound admission and capability gate (job 00000284):**
+  `PagePolicy::allows_threads_for(page_url)` admits threads only for a
+  `PageTrust::FirstParty` page on its own origin; an optional `thread_origins`
+  allowlist pins the house origin, and `Page::run_page` forwards the decision to
+  the runtime. An untrusted or off-origin page has no `jawnos.spawn`,
+  `jawnos.threads` or `Worker` (the thread globals are withdrawn, not merely
+  refused), and `runtime_capabilities_json` reports `"capabilities":["threads"]`
+  only on a `jawnjs` build. Tests:
+  `threads_are_admitted_only_for_first_party_on_an_allowed_origin`,
+  `capabilities_json_reports_threads_only_on_a_jawnjs_build`,
+  `untrusted_page_has_no_spawn_or_threads`,
+  `off_origin_first_party_page_has_no_spawn_or_threads`,
+  `a_runtime_without_admission_refuses_spawn`.
+- **A4.9.5b first-party `Worker` shim over `jawnos.spawn` (job 00000285):**
+  `install_worker_api` in `engine/crates/jawnjs/src/threads.rs` exposes `Worker`
+  only while threads are admitted. `postMessage` queues the handler on the
+  worker thread off the page turn, `onmessage`/`onerror` fire on the page turn
+  when its Promise settles, and `terminate` closes the thread. Tests:
+  `worker_shim_runs_messages_off_turn_and_terminates`,
+  `first_party_page_exposes_the_worker_shim`.
+- **A4.9.5c Office parse thread on spawn (job 00000286):**
+  `officeParseWithWorker` (`public/js/manager/office/02_previews.js`) runs the
+  DOCX/PPTX/XLSX parse off the page loop on `jawnos.spawn(officeParseOnHeap, ...)`
+  using the parsers the page already loaded; other engines keep the
+  `document_parse_worker.js` Worker path, every engine keeps the
+  `{fallback: true}` page fallback, and refusal results stay as-is. Tests:
+  `t/office-parse-worker.t`.
+- **A4.9.5d exit checks (job 00000287):**
+  `two_spawned_callbacks_run_at_once_on_the_shared_heap` (jawnjs) and
+  `a49_exit_first_party_page_runs_two_callbacks_at_once_and_passes_a_closure`
+  (jawn-web) pin two callbacks at once, a thread around a JS function, a closure
+  and global passed between threads, and a page loop that stays idle at rest;
+  the untrusted/off-origin tests pin no spawn/threads/`Worker`/shared memory,
+  and the A4.9.2–A4.9.4 tests pin budgets, watchdog, GC safepoints and
+  containment.
+- **A4.9.5e per-machine measurements (job 00000288):** recorded in §5.
+
 ## 5. Measurements and targets
 
 Baseline to fill in during slice 0 (the 2026-12-22 desktop values above are the

@@ -138,7 +138,7 @@ skipped; counts are regex matches / files containing at least one match):
 | JawnDesktop bridge | `jawn_desktop_bridge` | 31 / 9 | `public/js/manager/eye_tracking.js`, `public/js/manager/manager/11_lock_session.js`, `public/js/manager/packages.js` | The app key, peer windows, media, permissions and lock; A must inject the same contract. |
 | `webkit.messageHandlers` | `webkit_message_handlers` | 31 / 11 | `public/js/manager/eye_tracking.js`, `public/js/manager/junderground/01_junderground_iife.js`, `public/js/manager/keyboard.js` | Both shells install this shim; A's host must provide it. |
 | JawnBrowse | `jawn_browse` | 3 / 1 | `public/js/manager/internet.js` | External Browse launcher; host-side action, not engine. |
-| Web Worker | `workers` | 1 / 1 | `public/js/dos/emulators/emulators.js`, `public/js/manager/office/02_previews.js`, `public/js/office/document_parse_worker.js` | House threads are A4.9: a shared-heap `jawnjs` runtime (concurrent callbacks, `jawnos.spawn(fn)`), first-party only. A4.9.0–A4.9.4 landed 2026-12-25 (jobs 00000264–00000268): shared value model, `SharedRuntime`/`ThreadContext`, `jawnos.spawn` with handle/promise and thread cap, host-boundary tagging with `SecurityError` refusals and main-thread-only `DomSlot`/`jawnos_route`, GC safepoints, per-thread budgets/watchdog interrupts, panic containment and idle-thread teardown. `Worker` as a thin shim over spawn and the Office parse thread are job 00000269. Outside websites stay default-deny. DOS leaves the web UI (locked 2026-12-23), so DOS Workers are not a required v1 row. |
+| Web Worker | `workers` | 1 / 1 | `public/js/dos/emulators/emulators.js`, `public/js/manager/office/02_previews.js`, `public/js/office/document_parse_worker.js` | House threads are A4.9: a shared-heap `jawnjs` runtime (concurrent callbacks, `jawnos.spawn(fn)`), first-party only. A4.9.0–A4.9.4 landed 2026-12-25 (jobs 00000264–00000268): shared value model, `SharedRuntime`/`ThreadContext`, `jawnos.spawn` with handle/promise and thread cap, host-boundary tagging with `SecurityError` refusals and main-thread-only `DomSlot`/`jawnos_route`, GC safepoints, per-thread budgets/watchdog interrupts, panic containment and idle-thread teardown. `Worker` as a thin shim over spawn and the Office parse thread are job 00000269. A4.9.5 landed 2026-12-25 (jobs 00000284–00000288): origin-bound admission via `PagePolicy::allows_threads_for` (untrusted and off-origin pages have no `jawnos.spawn`, `jawnos.threads` or `Worker`), the `threads` capability reported only on a `jawnjs` build, `Worker` as a thin first-party shim over `jawnos.spawn`, and the Office parse off the page loop on `jawnos.spawn` (`officeParseOnHeap`) with the `{fallback: true}` worker fallback. Outside websites stay default-deny. DOS leaves the web UI (locked 2026-12-23), so DOS Workers are not a required v1 row. |
 | WebAssembly | `web_assembly` | 17 / 3 | `public/js/dos/emulators/*.js` | DOS emulators; DOS leaves the web UI (locked 2026-12-23), so WebAssembly is not a required v1 row. |
 | EventSource | `event_source` | 0 / 0 | — | Not used. |
 | Clipboard | `clipboard` | 65 / 13 | `public/js/manager/chat/01_lorawan.js`, `public/js/manager/configure/06_watch_pay.js` | Copy/paste from tools; needs a host clipboard permission on desktop and Android. |
@@ -154,8 +154,10 @@ leaves the web UI for an OS-level app, dropping its WebAssembly/WebGL/Workers
 rows from the required v1 matrix; Office vendor code remains the legacy-view
 candidate and the non-DOS 3D/guide previews are probed separately. First-party
 house threads are A4.9 (shared-heap `jawnjs` runtime, first-party only,
-`docs/compositor-backed-engine.md`); the Office parse worker
-(`public/js/manager/office/02_previews.js`) is the first real path, and outside
+`docs/compositor-backed-engine.md`); on a first-party `jawnjs` page the Office
+parse (`public/js/manager/office/02_previews.js`, `officeParseOnHeap`) runs on
+`jawnos.spawn` over the shared heap and other engines use the Office parse
+worker, and outside
 websites never receive threads, spawn or shared memory.
 
 ## A4.8 native jQuery-compatible core: target matrix and first slice (2026-12-24)

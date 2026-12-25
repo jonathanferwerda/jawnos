@@ -360,3 +360,41 @@ fn worker_shim_runs_messages_off_turn_and_terminates() {
     shared.eval("w.terminate();").unwrap();
     shared.shutdown();
 }
+
+#[test]
+fn two_spawned_callbacks_run_at_once_on_the_shared_heap() {
+    let shared = SharedRuntime::new();
+    shared
+        .eval(
+            "globalThis.seen = [];\n\
+             globalThis.slow = function (tag) { var s = 0; for (var i = 0; i < 10000; i++) { s += i; } return tag + ':' + s; };\n\
+             globalThis.h1 = jawnos.spawn(slow, 'a');\n\
+             globalThis.h2 = jawnos.spawn(slow, 'b');\n\
+             h1.join().then(function (v) { seen.push(v); });\n\
+             h2.join().then(function (v) { seen.push(v); });",
+        )
+        .unwrap();
+    assert!(
+        shared.active_threads() >= 2,
+        "two callbacks run on two worker threads"
+    );
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        shared.drain_jobs().unwrap();
+        if shared.eval("seen.length").unwrap() == Value::Num(2.0) {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "two spawned callbacks did not settle"
+        );
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(
+        shared
+            .eval("seen.indexOf('a:49995000') !== -1 && seen.indexOf('b:49995000') !== -1")
+            .unwrap(),
+        Value::Bool(true)
+    );
+    shared.shutdown();
+}
