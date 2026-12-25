@@ -1,7 +1,8 @@
 #!/usr/bin/perl
 # tests-for: scripts/agent_jobs.pl
 # covers:    persistent agent job board - post/list/jobs, labels and filters,
-#            take linking to an active claim, complete/idempotency, and usage errors
+#            take linking to an active claim, complete/idempotency, similar
+#            search and the post near-duplicate warning, and usage errors
 
 use strict;
 use warnings;
@@ -582,6 +583,38 @@ is($rc, 2, 'gate without an id is a usage error');
 is($rc, 2, 'ready without a parent is a usage error');
 ($rc, $out) = job_cmd($repo, 'gate', '--id', '999999');
 is($rc, 1, 'gate of a missing job is refused');
+
+# 25. Similar-job search and the post warning.
+($rc, $out) = job_cmd($repo, 'post', '--json', '--agent', 'sim-a',
+	'--title', 'camera shutter timeout fix', '--body', 'preview stays open on timeout',
+	'--paths', 'public/js/camera.js', '--label', 'bug', '--task', 'camera-shutter');
+is($rc, 0, 'similar fixture job posted');
+my $sim_id = $JSON->decode($out)->{job}{id};
+($rc, $out) = job_cmd($repo, 'similar', '--title', 'fix the camera shutter timeout', '--paths', 'public/js/camera.js', '--json');
+is($rc, 0, 'similar succeeds');
+my $sim = $JSON->decode($out);
+is($sim->{count}, 1, 'similar finds the one matching job');
+is($sim->{similar}[0]{id}, $sim_id, 'similar ranks the same-path job first');
+like(join(' ', @{ $sim->{similar}[0]{why} }), qr/paths/, 'similar explains the path match');
+($rc, $out) = job_cmd($repo, 'similar', '--title', 'completely unrelated zebra tuning', '--json');
+is($JSON->decode($out)->{count}, 0, 'an unrelated probe finds nothing');
+($rc, $out) = job_cmd($repo, 'similar', '--paths', 'public/js/camera.js', '--limit', '1', '--json');
+my $sim_lim = $JSON->decode($out);
+is($sim_lim->{count}, 1, 'limit caps the answer');
+is($sim_lim->{similar}[0]{id}, $sim_id, 'the path probe hits the camera job');
+($rc, $out) = job_cmd($repo, 'similar', '--title', 'fix the camera shutter timeout', '--exclude', $sim_id, '--json');
+my $sim_ex = $JSON->decode($out);
+ok(!grep({ $_->{id} eq $sim_id } @{ $sim_ex->{similar} }), 'exclude drops the named job');
+($rc, $out) = job_cmd($repo, 'similar');
+is($rc, 2, 'similar without a probe is a usage error');
+($rc, $out) = job_cmd($repo, 'post', '--title', 'camera shutter timeout fix again',
+	'--paths', 'public/js/camera.js', '--agent', 'sim-b');
+is($rc, 0, 'a near-duplicate post still succeeds');
+like($out, qr/similar jobs already on the board/, 'post warns about near-duplicate jobs');
+($rc, $out) = job_cmd($repo, 'post', '--title', 'camera shutter timeout fix it again',
+	'--paths', 'public/js/camera.js', '--agent', 'sim-b', '--no-similar');
+is($rc, 0, '--no-similar skips the warning');
+unlike($out, qr/similar jobs already on the board/, 'the warning is skipped with --no-similar');
 
 # 24. Duplicate post guard (same parent and title/task).
 ($rc, $out) = job_cmd($repo, 'post', '--json', '--title', 'dup guard job', '--task', 'dup-guard', '--parent', $root_id, '--agent', 'dup-a');

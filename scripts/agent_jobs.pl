@@ -74,6 +74,10 @@ my %opt = (
 	host => undef,
 	roots => 0,
 	depth => undef,
+	exclude => undef,
+	limit => undef,
+	min => undef,
+	no_similar => 0,
 );
 GetOptions(
 	'agent=s'       => \$opt{'agent'},
@@ -102,6 +106,10 @@ GetOptions(
 	'host=s'        => \$opt{'host'},
 	'roots'         => \$opt{'roots'},
 	'depth=i'       => \$opt{'depth'},
+	'exclude=s'     => \$opt{'exclude'},
+	'limit=i'       => \$opt{'limit'},
+	'min=i'         => \$opt{'min'},
+	'no-similar'    => sub { $opt{'no_similar'} = 1 },
 	'all'           => \$opt{'all'},
 	'json'          => \$opt{'json'},
 	'help|h'        => \$opt{'help'},
@@ -123,7 +131,8 @@ elsif ($cmd eq 'gate')                { cmd_gate($root, $common) }
 elsif ($cmd eq 'ready')               { cmd_ready($root, $common) }
 elsif ($cmd eq 'update')              { cmd_update($root, $common) }
 elsif ($cmd eq 'link')                { cmd_link($root, $common) }
-else { fail(2, "unknown command '$cmd' (want post, list, jobs, take, status, vote, delete, complete, children, tree, gate, ready, update or link)") }
+elsif ($cmd eq 'similar' || $cmd eq 'find') { cmd_similar($root, $common) }
+else { fail(2, "unknown command '$cmd' (want post, list, jobs, take, status, vote, delete, complete, children, tree, gate, ready, update, link or similar)") }
 
 sub usage {
 	my ($code) = @_;
@@ -161,6 +170,15 @@ agent_jobs.pl - persistent jobs/issues on the shared claim board
                                      [--agent ID] [--json]
   perl scripts/agent_jobs.pl vote --id N --vote up|down|none [--agent ID] [--json]
   perl scripts/agent_jobs.pl delete --id N [--json]
+  perl scripts/agent_jobs.pl similar --title "TEXT" [--body "TEXT"] [--paths a,b]
+                                    [--label NAME] [--task slug] [--exclude JOB_ID]
+                                    [--status active|all|...] [--all] [--limit N] [--min N] [--json]
+
+similar ranks existing jobs against a probe (the same title, body, paths, labels
+and task slug a post would carry) by shared paths, title words, task slug and
+labels; the same check runs on every post and prints near-duplicates as a
+warning so an agent can link, take or outweigh an existing job instead of
+posting a second one. --no-similar skips that warning.
 
 Jobs are stored in <git-common-dir>/agent-claims/jobs/, beside the ephemeral
 claim files. Claims still answer who is editing which paths; jobs answer what
@@ -499,6 +517,98 @@ sub jobs_path_overlap {
 	return 0;
 }
 
+my %SIM_STOP = map { $_ => 1 } qw(the and for with from this that into onto of to in on at is are was were be been or by as it its an a job add fix make use new all not no via per row set get put);
+
+sub job_tokens {
+	my ($text) = @_;
+	$text = defined $text ? lc "$text" : '';
+	$text =~ s/[^a-z0-9_]+/ /g;
+	my %seen;
+	return grep { length($_) >= 3 && !$SIM_STOP{$_} && !$seen{$_}++ } split / /, $text;
+}
+
+sub norm_title {
+	my ($t) = @_;
+	$t = defined $t ? lc "$t" : '';
+	$t =~ s/\s+/ /g;
+	$t =~ s/^\s+|\s+$//g;
+	return $t;
+}
+
+# How much an existing job looks like the probe (a post about to happen, or a
+# search): shared paths weigh most, then title words, task slug and labels.
+# Doc-only path matches (a roadmap doc every slice shares) weigh little.
+sub job_similar {
+	my ($jobs, $probe, $opts) = @_;
+	$probe = {} unless ref $probe eq 'HASH';
+	$opts  = {} unless ref $opts eq 'HASH';
+	my $exclude = lc($opts->{'exclude'} // '');
+	my $min     = defined $opts->{'min'} ? $opts->{'min'} : 15;
+	my $limit   = (defined $opts->{'limit'} && $opts->{'limit'} =~ /^\d+$/) ? int($opts->{'limit'}) : 8;
+	my @probe_paths = @{ (ref $probe->{'paths'} eq 'ARRAY') ? $probe->{'paths'} : [] };
+	my %probe_labels = map { lc($_) => 1 } @{ (ref $probe->{'labels'} eq 'ARRAY') ? $probe->{'labels'} : [] };
+	my $probe_task = lc($probe->{'task'} // '');
+	my $probe_title = norm_title($probe->{'title'} // '');
+	my %pt = map { $_ => 1 } (job_tokens($probe->{'title'}), job_tokens($probe->{'body'}));
+	my @out;
+	for my $j (@{$jobs || []}) {
+		next unless ref $j eq 'HASH';
+		my $id = $j->{'id'} // '';
+		next unless length $id;
+		next if length $exclude && lc($id) eq $exclude;
+		my $score = 0;
+		my @why;
+		my @shared_paths;
+		for my $a (@probe_paths) {
+			for my $b (@{ $j->{'paths'} || [] }) {
+				next unless job_path_matches($a, $b);
+				push @shared_paths, $a unless grep { $_ eq $a } @shared_paths;
+			}
+		}
+		if (@shared_paths) {
+			my @code = grep { !/^docs\/.*\.md$/ } @shared_paths;
+			my $p = @code ? (40 + 30 * (scalar(@code) - 1)) : 8;
+			$p = 100 if $p > 100;
+			$score += $p;
+			push @why, 'paths ' . join(',', @shared_paths);
+		}
+		my $jt = norm_title($j->{'title'} // '');
+		if (length $probe_title && length $jt) {
+			if ($probe_title eq $jt) { $score += 120; push @why, 'same title'; }
+			elsif (index($jt, $probe_title) >= 0 || index($probe_title, $jt) >= 0) { $score += 40; push @why, 'title contains'; }
+		}
+		my @jtok = job_tokens($j->{'title'});
+		if (@jtok && %pt) {
+			my %it = map { $_ => 1 } @jtok;
+			my $shared = scalar grep { $pt{$_} } @jtok;
+			my $union  = scalar(keys %pt) + scalar(keys %it) - $shared;
+			my $jac = $union > 0 ? $shared / $union : 0;
+			if ($shared >= 2) {
+				$score += int(60 * $jac + 0.5);
+				push @why, "$shared title words";
+			}
+		}
+		if (length $probe_task && lc($j->{'task'} // '') eq $probe_task) { $score += 80; push @why, 'same task'; }
+		my $lab = 0;
+		for my $l (map { lc } @{ $j->{'labels'} || [] }) { $lab++ if $probe_labels{$l}; }
+		if ($lab) { $score += ($lab > 3 ? 3 : $lab) * 4; push @why, 'labels'; }
+		next if $score < $min;
+		push @out, {
+			id => $id, title => ($j->{'title'} // ''), status => ($j->{'status'} // 'open'),
+			parent_id => ($j->{'parent_id'} // ''), labels => $j->{'labels'} || [],
+			paths => \@shared_paths, task => ($j->{'task'} // ''), score => $score, why => \@why,
+		};
+	}
+	@out = sort { $b->{'score'} <=> $a->{'score'} || $a->{'id'} cmp $b->{'id'} } @out;
+	@out = @out[0 .. $limit - 1] if $limit > 0 && @out > $limit;
+	return @out;
+}
+
+sub similar_line {
+	my ($r) = @_;
+	return sprintf("  %s  %-8s  (%s)  %s", $r->{'id'}, $r->{'status'}, join('; ', @{ $r->{'why'} || [] }), $r->{'title'});
+}
+
 # Whether a job may start now: every dependency is done and no other active job
 # shares a path. Ancestors are ignored so a parent roadmap container never
 # blocks its own slice. Used by gate and ready, and by the thread route.
@@ -673,7 +783,7 @@ sub cmd_post {
 	fail(2, "thread name '$thread' must use letters, digits, _ or -") unless !length($thread) || thread_name_ok($thread);
 	my $host = defined $opt{'host'} ? trim_text($opt{'host'}) : '';
 
-	my $job;
+	my ($job, $similar);
 	with_lock($board, sub {
 		my @jobs = read_jobs($jdir);
 		if (defined $parent) {
@@ -704,6 +814,12 @@ sub cmd_post {
 		for my $dep (@depends) {
 			fail(1, "no job $dep for depends-on") unless grep { ($_->{'id'} // '') eq $dep } @jobs;
 			fail(2, "job $my_id cannot depend on itself") if $dep eq $my_id;
+		}
+		if (!$opt{'no_similar'}) {
+			my @near = job_similar(\@jobs, {
+				title => $title, body => $body, paths => \@paths, labels => \@labels, task => $task,
+			}, { exclude => $my_id, min => 25, limit => 5 });
+			$similar = \@near if @near;
 		}
 		my $now  = time;
 		$job = {
@@ -742,11 +858,50 @@ sub cmd_post {
 	});
 
 	if ($opt{'json'}) {
-		print $JSON_ONE->encode({ ok => JSON::PP::true, job => $job }), "\n";
+		print $JSON_ONE->encode({ ok => JSON::PP::true, job => $job, similar => ($similar || []) }), "\n";
 		return;
 	}
 	print "posted job $job->{'id'}\n";
 	print_job($job);
+	if ($similar && @{$similar}) {
+		print "similar jobs already on the board (take or link one instead, or pass --allow-duplicate if this is new):\n";
+		print similar_line($_) . "\n" for @{$similar};
+	}
+}
+
+sub cmd_similar {
+	my ($root, $common) = @_;
+	my $board = board_dir($common);
+	my $jdir  = jobs_dir($board);
+	my @jobs  = read_jobs($jdir);
+	my $probe = {
+		title  => defined $opt{'title'} ? trim_text($opt{'title'}) : '',
+		body   => defined $opt{'body'} ? trim_text($opt{'body'}) : (defined $opt{'note'} ? trim_text($opt{'note'}) : ''),
+		paths  => [ split_paths(@{ $opt{'paths'} || [] }) ],
+		labels => [ split_labels(@{ $opt{'label'} || [] }) ],
+		task   => defined $opt{'task'} ? trim_text($opt{'task'}) : '',
+	};
+	fail(2, 'similar wants --title, --body, --paths, --label or --task')
+		unless length $probe->{'title'} || length $probe->{'body'} || @{ $probe->{'paths'} } || @{ $probe->{'labels'} } || length $probe->{'task'};
+	my $status = defined $opt{'status'} && length $opt{'status'} ? lc $opt{'status'} : ($opt{'all'} ? 'all' : 'active');
+	my %allowed = map { $_ => 1 } qw(active all open claimed planning building testing done completed);
+	fail(2, "unknown status '$status' (want active, open, claimed, planning, building, testing, done or all)")
+		unless $allowed{$status};
+	my @pool = grep { job_matches($_, $status, [], undef) } @jobs;
+	my $limit = (defined $opt{'limit'} && $opt{'limit'} =~ /^\d+$/) ? int($opt{'limit'}) : 8;
+	my $min = (defined $opt{'min'} && $opt{'min'} =~ /^\d+$/) ? int($opt{'min'}) : 15;
+	$min = 4 if length $probe->{'task'} && !$probe->{'title'} && !$probe->{'body'} && !@{ $probe->{'paths'} } && !@{ $probe->{'labels'} };
+	$min = 4 if @{ $probe->{'labels'} } && !$probe->{'title'} && !$probe->{'body'} && !@{ $probe->{'paths'} } && !length $probe->{'task'};
+	my $exclude = defined $opt{'exclude'} && length $opt{'exclude'} ? pad_id(trim_text($opt{'exclude'})) : '';
+	my @found = job_similar(\@pool, $probe, { exclude => $exclude, limit => $limit, min => $min });
+	if ($opt{'json'}) {
+		print $JSON_ONE->encode({ ok => JSON::PP::true, dir => $jdir, count => scalar(@found),
+			probe => $probe, similar => \@found }), "\n";
+		return;
+	}
+	print "similar jobs  $jdir  (status: $status)\n";
+	if (!@found) { print "  no similar job found\n"; return; }
+	print similar_line($_) . "\n" for @found;
 }
 
 sub cmd_list {

@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-25
 
+- v0.1.7340 - job board: similar-jobs search and a near-duplicate warning on post
 - v0.1.7339 - engine: remove the SpiderMonkey backend and planning; jawnjs is the JS runtime
 - v0.1.7338 - oracle: promoted charm source gate on landing (slice 6)
 - v0.1.7337 - engine: jawnjs A4.6 five slices (ES modules, private brands, vendor parse, full-page smoke, runtime measurements)

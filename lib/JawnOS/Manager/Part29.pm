@@ -5134,8 +5134,8 @@ sub coding_execute($c, $action, $touched, $opt = undef) {
 		my $do = $action->{'do'};
 		$do = 'list' unless defined $do && !ref $do && length "$do";
 		$do = lc "$do";
-		return 'refused: job do must be post, list, take, status or complete'
-			unless $do =~ /^(?:list|post|take|status|complete)$/;
+		return 'refused: job do must be post, list, similar, take, status or complete'
+			unless $do =~ /^(?:list|post|similar|take|status|complete)$/;
 		my $agent = &subs::coding_claim_agent($claim_scope);
 		my @argv = ($do, '--json', '--agent', $agent);
 		my @labels = map { "$_" } grep { defined && !ref && length "$_" } @{ (ref $action->{'labels'} eq 'ARRAY') ? $action->{'labels'} : [] };
@@ -5169,6 +5169,24 @@ sub coding_execute($c, $action, $touched, $opt = undef) {
 			push @argv, '--label', join(',', @labels) if @labels;
 			my $id = $action->{'id'};
 			push @argv, '--id', "$id" if defined $id && !ref $id && length "$id";
+		}
+		elsif ($do eq 'similar') {
+			my $title = $action->{'title'};
+			my $body = $action->{'body'};
+			my $task = $action->{'task'};
+			return 'refused: job similar wants title, body, paths, labels or task'
+				unless (defined $title && !ref $title && length "$title") || (defined $body && !ref $body && length "$body")
+					|| @labels || @paths || (defined $task && !ref $task && length "$task");
+			push @argv, '--title', "$title" if defined $title && !ref $title && length "$title";
+			push @argv, '--body', "$body" if defined $body && !ref $body && length "$body";
+			push @argv, '--label', join(',', @labels) if @labels;
+			push @argv, '--paths', join(',', @paths) if @paths;
+			push @argv, '--task', "$task" if defined $task && !ref $task && length "$task";
+			push @argv, '--all' if $action->{'all'} && "$action->{'all'}" ne '0';
+			my $status = $action->{'status'};
+			push @argv, '--status', "$status" if defined $status && !ref $status && length "$status";
+			my $id = $action->{'id'};
+			push @argv, '--exclude', "$id" if defined $id && !ref $id && length "$id";
 		}
 		else {
 			my $id = $action->{'id'};

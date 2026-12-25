@@ -173,6 +173,10 @@ my ($code, $msgs, $err) = run_mcp_steps($repo,
 	call(11, 'jawnos_jobs', {
 		action => 'complete', id => '2', worktree => 'task', scope => 'jobsscope01',
 	}),
+	call(12, 'jawnos_jobs', {
+		action => 'similar', title => 'MCP job board smoke test', paths => [ 'lib/Foo.pm' ], all => 1,
+		worktree => 'task', scope => 'jobsscope01',
+	}),
 );
 
 is($code, 0, 'jobs MCP session exits 0') or diag("stderr: $err");
@@ -225,5 +229,10 @@ like($building_list, qr/MCP phase job/, 'status=building shows the phase job');
 
 is($msgs->[10]{result}{isError}, 0, 'phase job completes');
 is(job_file('00000002')->{'status'}, 'done', 'phase job done');
+
+my $similar_ans = $msgs->[11]{result}{content}[0]{text} // '';
+is($msgs->[11]{result}{isError}, 0, 'similar action succeeds');
+like($similar_ans, qr/MCP job board smoke test/, 'similar names the matching job');
+like($similar_ans, qr/similar/, 'similar answers with its ranked list');
 
 done_testing;

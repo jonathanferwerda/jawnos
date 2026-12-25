@@ -1114,11 +1114,11 @@ sub tool_list {
 		},
 		{
 			name => 'jawnos_jobs',
-			description => 'Persistent agent job/issues whiteboard on the shared claim board. Actions: list (the default; active jobs, open and the in-progress phases, with all/status/label/id filters), post (title required; body, labels, paths, task, parent and auto_close), take (id; links the job to this worktree active claim or claim id; optional status planning, building or testing starts it in that phase), status (id and status open, claimed, planning, building or testing; moves a job through its phases and open reopens a done job), and complete (id; marks the job done and auto-closes explicit auto-close children). Post a job for any work you find or defer that needs completing - a bug, gap, caveat, risk, follow-up or feature, even one outside this task - so it lands on the whiteboard; link it to its parent with parent. Jobs persist in agent-claims/jobs beside ephemeral worktree claims and messages; claim release and TTL prune do not remove them. Use jawnos_claim and jawnos_claims for active edit claims, check, prune, inbox and messages.',
+			description => 'Persistent agent job/issues whiteboard on the shared claim board. Actions: similar (find duplicate jobs for a title, body, paths, labels or task before posting), list (the default; active jobs, open and the in-progress phases, with all/status/label/id filters), post (title required; body, labels, paths, task, parent and auto_close; the answer carries any similar jobs already on the board), take (id; links the job to this worktree active claim or claim id; optional status planning, building or testing starts it in that phase), status (id and status open, claimed, planning, building or testing; moves a job through its phases and open reopens a done job), and complete (id; marks the job done and auto-closes explicit auto-close children). Run similar before posting when the work may already be on the board, and check its answer so a duplicate is linked, taken or outweighed rather than posted twice. Post a job for any work you find or defer that needs completing - a bug, gap, caveat, risk, follow-up or feature, even one outside this task - so it lands on the whiteboard; link it to its parent with parent. Jobs persist in agent-claims/jobs beside ephemeral worktree claims and messages; claim release and TTL prune do not remove them. Use jawnos_claim and jawnos_claims for active edit claims, check, prune, inbox and messages.',
 			inputSchema => {
 				type => 'object',
 				properties => {
-					action => { type => 'string', enum => ['list', 'post', 'take', 'status', 'complete'], description => 'list reads jobs; post creates a job; take marks it claimed and links a claim; status moves a job through planning, building or testing (or open to reopen); complete marks it done' },
+					action => { type => 'string', enum => ['list', 'post', 'similar', 'take', 'status', 'complete'], description => 'list reads jobs; post creates a job; similar finds duplicate jobs for a title, body, paths, labels or task before posting; take marks it claimed and links a claim; status moves a job through planning, building or testing (or open to reopen); complete marks it done' },
 					title => { type => 'string', description => 'For post: short job or issue summary' },
 					body => { type => 'string', description => 'For post: details, caveat, risk, gap or reproduction notes' },
 					labels => { type => 'array', items => { type => 'string' }, description => 'Labels such as bug, critical, risk, gap, caveat, follow-up or roadmap' },
@@ -4885,8 +4885,8 @@ sub call_jobs_tool {
 	my $e = check_keys($args, qw(action title body labels paths task id claim parent status all auto_close agent worktree cwd scope));
 	return _bad_arg($e) if defined $e;
 	my $action = defined $args->{'action'} ? $args->{'action'} : 'list';
-	return _bad_arg('action must be list, post, take, status or complete')
-		unless is_str($action) && ($action eq 'list' || $action eq 'post' || $action eq 'take' || $action eq 'status' || $action eq 'complete');
+	return _bad_arg('action must be list, post, similar, take, status or complete')
+		unless is_str($action) && ($action eq 'list' || $action eq 'post' || $action eq 'similar' || $action eq 'take' || $action eq 'status' || $action eq 'complete');
 	return _bad_arg('all must be a boolean') if exists $args->{'all'} && !is_bool($args->{'all'});
 	return _bad_arg('auto_close must be a boolean') if exists $args->{'auto_close'} && !is_bool($args->{'auto_close'});
 
@@ -4923,6 +4923,38 @@ sub call_jobs_tool {
 			push @argv, '--id', privacy_restore_text($args->{'id'}, $scope);
 		}
 		push @argv, '--all' if $args->{'all'} && "$args->{'all'}" ne '0';
+		return job_run($root, $scope, @argv);
+	}
+
+	if ($action eq 'similar') {
+		my @argv = ('similar');
+		my $title = defined $args->{'title'} ? privacy_restore_text($args->{'title'}, $scope) : '';
+		my $body = defined $args->{'body'} ? privacy_restore_text($args->{'body'}, $scope) : '';
+		return _bad_arg('similar wants title, body, paths, labels or task') unless length $title || length $body || @$paths || defined $args->{'labels'} || defined $args->{'task'};
+		push @argv, '--title', $title if length $title;
+		push @argv, '--body', $body if length $body;
+		if (exists $args->{'labels'} && defined $args->{'labels'}) {
+			return _bad_arg('labels must be an array of strings') unless ref $args->{'labels'} eq 'ARRAY';
+			my @labels;
+			for my $label (@{ $args->{'labels'} }) {
+				return _bad_arg('labels must be an array of strings') unless is_str($label) && length $label;
+				push @labels, privacy_restore_text($label, $scope);
+			}
+			push @argv, '--label', join(',', @labels) if @labels;
+		}
+		push @argv, '--paths', join(',', @$paths) if @$paths;
+		my $task = defined $args->{'task'} ? privacy_restore_text($args->{'task'}, $scope) : '';
+		push @argv, '--task', $task if length $task;
+		if (defined $args->{'status'} && length $args->{'status'}) {
+			my $status = privacy_restore_text($args->{'status'}, $scope);
+			return _bad_arg('status must be active, open, claimed, planning, building, testing, done, completed or all')
+				unless $status =~ /^(?:active|open|claimed|planning|building|testing|done|completed|all)$/;
+			push @argv, '--status', $status;
+		}
+		push @argv, '--all' if $args->{'all'} && "$args->{'all'}" ne '0';
+		if (defined $args->{'id'} && length $args->{'id'}) {
+			push @argv, '--exclude', privacy_restore_text($args->{'id'}, $scope);
+		}
 		return job_run($root, $scope, @argv);
 	}
 

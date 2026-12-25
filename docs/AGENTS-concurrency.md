@@ -160,7 +160,14 @@ are the shared playbook for what agents should build, fix, verify or watch for.
 - **Post work or a finding:** `post --title "short summary" [--body "detail"]
   [--label bug,critical] [--label risk] [--paths a,b] [--task slug] [--json]`. Labels are
   free-form; shared vocabulary includes `bug`, `critical`, `risk`, `gap`, `caveat`, `follow-up`,
-  `roadmap` and `job`. `--paths` names affected files without claiming them.
+  `roadmap` and `job`. `--paths` names affected files without claiming them. Before posting
+  work that may already be on the board, run `similar --title "..." [--paths a,b] [--body
+  "..."] [--label ...] [--task slug] [--all] [--exclude JOB_ID] [--limit N] [--json]` (or
+  the MCP `jawnos_jobs` `similar` action): it ranks existing jobs by shared paths, title
+  words, task slug and labels with the reason for each hit. `post` runs the same check on
+  its own probe and prints a **similar jobs already on the board** warning (the JSON answer
+  carries the list under `similar`); `--no-similar` skips it. Use it to link, take or
+  outweigh an existing job instead of posting a second one.
 - **Read the whiteboard:** `list` (or `jobs`) shows active jobs (open and the in-progress phases); `--all` includes
   completed jobs, `--status open|claimed|planning|building|testing|done|all` filters by state, `--label NAME` narrows by
   label, `--id N` selects one job, `--parent ID` selects direct children, `--roots` keeps only

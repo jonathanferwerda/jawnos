@@ -730,7 +730,9 @@ is the input too:
 - coding tools: `perl/gb/coding_tools.jawncode` compiles to
   `perl/gb/coding_tools_generated.pl` (name, desc, surfaces and the fallback's
   JSON example). The body is a `tool` marker, not an executor term: the Coding
-  agent's prompt lists the verbs and its own executor runs them. `--coding-out`
+  agent's prompt lists the verbs and its own executor runs them (the `job` verb
+  now also carries the `similar` action that ranks duplicate jobs before a
+  post). `--coding-out`
   bootstraps the source from `@gb::coding_tools_fallback`; `--coding-check` and
   `--coding-module-check` pin the source and the module (`t/1259`).
 - policy: `--policy-out`/`--policy-check` pin

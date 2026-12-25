@@ -287,6 +287,13 @@ subtest 'job records and tracks work on the shared board' => sub {
 		qr/JOB: complete --json --agent \S+ --id 2/, 'complete passes the id');
 	like(act({ action => 'job', do => 'list' }),
 		qr/JOB: list --json --agent \S+/, 'list defaults to the JSON job list');
+	like(act({ action => 'job', do => 'similar', title => 'camera timeout', paths => [ 'public/js/manager/camera.js' ] }),
+		qr/JOB: similar --json --agent \S+ --title camera timeout/,
+		'similar passes the probe title');
+	like(act({ action => 'job', do => 'similar', title => 'camera timeout', paths => [ 'public/js/manager/camera.js' ] }),
+		qr/--paths public\/js\/manager\/camera\.js/, 'similar passes the probe paths');
+	like(act({ action => 'job', do => 'similar' }), qr/^refused: job similar wants/,
+		'similar without a probe is refused');
 
 	like(act({ action => 'job', do => 'post' }), qr/^refused: job post wants a title/,
 		'post without a title is refused');

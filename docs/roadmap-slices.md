@@ -142,6 +142,17 @@ card carries `data-job-detail`, so clicking a subjob opens the nearest card's
 detail drawer (`ideClaimDetailOpen`); a click on a nested card does not open its
 ancestor.
 
+## Similar-job search (duplicate guard)
+
+`scripts/agent_jobs.pl similar --title/--body/--paths/--label/--task [--all]
+[--exclude ID] [--limit N] [--json]` ranks existing jobs against a probe by
+shared paths, title words, task slug and labels, and each hit names why. `post`
+runs the same check on its own probe and prints a `similar jobs already on the
+board` warning (JSON carries it under `similar`); `--no-similar` skips it. The
+MCP `jawnos_jobs` `similar` action and the Coding `job` verb expose the same
+search. Coverage: `t/2120-agent-jobs-board.t`, `t/2121-mcp-jobs.t`,
+`t/1197-coding-tools.t`.
+
 ## The rest of the system
 
 ### Phase 3 — Doc slicer (landed)
