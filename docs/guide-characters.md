@@ -1002,7 +1002,11 @@ those scripts require:
   PNG/BMP/GIF/JPEG through `ImageHub`, and `ctx.drawImage(image)` blits into
   the canvas. `Date` local-time methods and multi-argument `new Date(...)`
   are compat-shimmed for `jawnjs`, and `Page::pump_async_at` keeps the DOM
-  binding linked while timers, animation frames and jobs run.
+  binding linked while timers, animation frames and jobs run. DOM nodes also
+  expose `ownerDocument`, `localName`, `isConnected`, `getAttributeNS` and
+  `document.baseURI` so `persona_canvas.js` can attach its canvas, and the
+  deflate distance table's codes 28/29 use the RFC 1951 13 extra bits so the
+  600x720 painted character PNGs decode (table test, job 00000273).
 
 On the JawnOS compositor session the native floating Guide is the GTK
 layer-shell overlay (`widget.py`). `desktop_obstacles.compositor_windows`

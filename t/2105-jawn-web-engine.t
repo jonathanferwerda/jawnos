@@ -1806,5 +1806,13 @@ like(read_file("$crate/src/lib.rs"), qr/pub fn pump_async_at\(\s*&mut self/,
 	'and the host pump keeps the DOM binding linked while timers run');
 like(read_file("$crate/tests/raster_image.rs"), qr/persona_canvas_paints_a_raster_rig_in_jawn_web/,
 	'a raster rig paints through persona_canvas under jawn-web');
+like(read_file("$crate/src/dom_bindings.rs"), qr/get ownerDocument\(\)/,
+	'jawn-web nodes expose ownerDocument for the persona canvas attach');
+like(read_file("$crate/src/dom_bindings.rs"), qr/getAttributeNS: function/,
+	'and getAttributeNS for SVG image/use hrefs');
+like(read_file("$crate/src/image_decode.rs"), qr/13, 13,/,
+	'deflate distance codes 28 and 29 carry 13 extra bits');
+like(read_file("$crate/tests/guide_assets_png.rs"), qr/painted_guide_assets_decode/,
+	'the real painted Guide PNG assets decode in CI');
 
  done_testing();

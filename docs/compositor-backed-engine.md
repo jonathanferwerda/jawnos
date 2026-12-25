@@ -5236,6 +5236,15 @@ compiled for Android.
   `Page::pump_async_at` now keeps the DOM slot linked while timers/rAF/jobs run.
   Tests: `tests/raster_image.rs` (data URL, same-origin fetch, onerror, and
   `persona_canvas.js` painting a raster rig) and `t/2105-jawn-web-engine.t`.
+- **Guide companion DOM attach and painted PNG decode landed 2026-12-25
+  (job 00000273):** `src/dom_bindings.rs` adds `ownerDocument`, `localName`,
+  `isConnected` and `getAttributeNS` on element wrappers and `document.baseURI`,
+  so `persona_canvas.js` attaches its canvas under jawn-web (`persona_face.js`
+  checked `svg.ownerDocument.createElement`). `src/image_decode.rs` corrects the
+  deflate distance extra-bit table for codes 28/29 from 12/13 to 13/13 (RFC
+  1951), fixing the 600x720 painted Guide PNG layers (`base`, `festival`,
+  `sundress`) that previously failed mid-stream. Tests: `tests/guide_assets_png.rs`,
+  `tests/raster_image.rs` and `t/2105-jawn-web-engine.t`.
 
 ### A4.6 jawnjs async suspension and generator runtime landed 2026-12-25
 

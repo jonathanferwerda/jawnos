@@ -515,7 +515,8 @@ fn decode_png(bytes: &[u8]) -> Result<ImageData, String> {
     }
     let stride = header.width as usize * header.channels;
     let expected = (stride + 1) * header.height as usize;
-    let filtered = inflate_zlib(&idat, expected)?;
+    let filtered = inflate_zlib(&idat, expected)
+        .map_err(|error| format!("{error} (idat {} bytes, expected {expected}, {}x{} channels {})", idat.len(), header.width, header.height, header.channels))?;
     if filtered.len() < expected {
         return Err(format!(
             "PNG image data has {} byte(s), expected at least {expected}",
@@ -1607,30 +1608,37 @@ fn inflate_zlib(data: &[u8], max_output: usize) -> Result<Vec<u8>, String> {
     let body = &data[2..data.len() - 4];
     let mut reader = BitReader { data: body, bit: 0 };
     let mut out = Vec::new();
+    let mut block_index = 0usize;
     loop {
+        let bit_at_block = reader.bit;
         let final_block = reader.read_bit()? != 0;
         let block_type = reader.read_bits(2)?;
+        let context = format!("block {block_index} at bit {bit_at_block}, type {block_type}");
         match block_type {
             0 => {
                 reader.align_byte();
                 let length = reader.read_aligned_u16()? as usize;
                 let complement = reader.read_aligned_u16()?;
                 if length as u16 != !complement {
-                    return Err("stored deflate block has a bad length".to_string());
+                    return Err(format!("stored deflate block has a bad length ({context})"));
                 }
                 reader.copy_aligned(&mut out, length, max_output)?;
             }
             1 => {
                 let lit = fixed_literal_huffman();
                 let dist = fixed_distance_huffman();
-                decode_deflate_block(&mut reader, &lit, &dist, &mut out, max_output)?;
+                decode_deflate_block(&mut reader, &lit, &dist, &mut out, max_output)
+                    .map_err(|error| format!("{error} ({context})"))?;
             }
             2 => {
-                let (lit, dist) = dynamic_huffman(&mut reader)?;
-                decode_deflate_block(&mut reader, &lit, &dist, &mut out, max_output)?;
+                let (lit, dist) = dynamic_huffman(&mut reader)
+                    .map_err(|error| format!("{error} ({context})"))?;
+                decode_deflate_block(&mut reader, &lit, &dist, &mut out, max_output)
+                    .map_err(|error| format!("{error} ({context})"))?;
             }
-            _ => return Err("deflate block type is invalid".to_string()),
+            _ => return Err(format!("deflate block type is invalid ({context})")),
         }
+        block_index += 1;
         if final_block {
             break;
         }
@@ -1841,7 +1849,7 @@ const DIST_BASE: [u16; 30] = [
 ];
 const DIST_EXTRA: [u8; 30] = [
     0, 0, 0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6, 7, 7, 8, 8, 9, 9, 10, 10, 11, 11, 12, 12,
-    12, 13,
+    13, 13,
 ];
 
 fn decode_deflate_block(
@@ -2011,6 +2019,23 @@ mod tests {
         out.extend_from_slice(&png_chunk(b"IDAT", &zlib_stored(raw)));
         out.extend_from_slice(&png_chunk(b"IEND", &[]));
         out
+    }
+
+    #[test]
+    fn deflate_distance_extra_bits_match_rfc1951() {
+        assert_eq!(DIST_EXTRA.len(), DIST_BASE.len());
+        assert_eq!(LENGTH_EXTRA.len(), LENGTH_BASE.len());
+        assert_eq!(DIST_EXTRA[28], 13);
+        assert_eq!(DIST_EXTRA[29], 13);
+        for index in 0..DIST_BASE.len() {
+            let max_distance = DIST_BASE[index] as u32 + ((1u32 << DIST_EXTRA[index]) - 1);
+            if index + 1 < DIST_BASE.len() {
+                assert!(
+                    max_distance < DIST_BASE[index + 1] as u32,
+                    "distance table entry {index} overlaps the next"
+                );
+            }
+        }
     }
 
     #[test]

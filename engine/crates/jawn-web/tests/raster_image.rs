@@ -158,6 +158,33 @@ fn serde_json_string(text: &str) -> String {
     out
 }
 
+#[test]
+fn dom_nodes_expose_owner_document_names_and_base_uri() {
+    let html = r#"<html><body><svg id="s"><image href="/img.png"></image></svg><script>
+      var svg = document.getElementById('s');
+      var image = document.querySelector('image');
+      globalThis.__dom_check = [
+        String(svg.ownerDocument === document),
+        typeof svg.ownerDocument.createElement,
+        svg.localName,
+        image.localName,
+        String(svg.isConnected),
+        String(image.getAttributeNS('http://www.w3.org/1999/xlink', 'href')),
+        String(document.baseURI.indexOf('http://127.0.0.1:9000') === 0)
+      ].join('|');
+    </script></body></html>"#;
+    let mut page = Page::parse(html);
+    let mut runtime = select_runtime(Some("jawnjs")).unwrap();
+    let report = page
+        .run_page("http://127.0.0.1:9000/manager", &mut *runtime, &PagePolicy::first_party(), 0)
+        .expect("page runs");
+    assert!(report.ok(), "script failures: {:?}", report.failures);
+    assert_eq!(
+        runtime.eval("globalThis.__dom_check").unwrap(),
+        JsValue::String("true|function|svg|image|true|/img.png|true".to_string())
+    );
+}
+
 fn bmp_data_url() -> String {
     format!("data:image/bmp;base64,{}", base64_encode(&bmp_2x2()))
 }

@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-25
 
+- v0.1.7342 - guide: jawn-web companion DOM ownerDocument and painted PNG decode
 - v0.1.7341 - engine: jawn-web host transport, ws proxy tunnel and laptop real-Manager measurement
 - v0.1.7340 - job board: similar-jobs search and a near-duplicate warning on post
 - v0.1.7339 - engine: remove the SpiderMonkey backend and planning; jawnjs is the JS runtime

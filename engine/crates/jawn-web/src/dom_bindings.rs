@@ -173,6 +173,17 @@ pub const DOM_SHIM_JS: &str = r#"
           id, this.scrollLeft + (Number(dx) || 0), this.scrollTop + (Number(dy) || 0));
       },
       get parentNode() { return wrap(__jawn_dom_parent(id)); },
+      get ownerDocument() {
+        return kindOf(id) === 'document' ? null : wrap(DOCUMENT);
+      },
+      get localName() {
+        var tag = __jawn_dom_tag(id);
+        return tag === null || tag === undefined ? '' : String(tag).toLowerCase();
+      },
+      get isConnected() {
+        var root = Number(__jawn_dom_get_root_node(id));
+        return isFinite(root) && root === DOCUMENT;
+      },
       get parentElement() {
         var parent = Number(__jawn_dom_parent(id));
         if (!isFinite(parent) || parent < 0 || kindOf(parent) !== 'element') return null;
@@ -194,6 +205,17 @@ pub const DOM_SHIM_JS: &str = r#"
       },
       getAttribute: function (name) {
         var value = __jawn_dom_get_attr(id, String(name));
+        return value === null || value === undefined ? null : String(value);
+      },
+      getAttributeNS: function (namespace, name) {
+        var key = String(name === undefined || name === null ? '' : name);
+        var value = __jawn_dom_get_attr(id, key);
+        if (value === null || value === undefined) {
+          value = __jawn_dom_get_attr(id, 'xlink:' + key);
+        }
+        if (value === null || value === undefined) {
+          value = __jawn_dom_get_attr(id, 'xml:' + key);
+        }
         return value === null || value === undefined ? null : String(value);
       },
       setAttribute: function (name, value) {
@@ -1115,6 +1137,14 @@ pub const DOM_SHIM_JS: &str = r#"
   });
   Object.defineProperty(document, 'defaultView', {
     get: function () { return globalThis.window; },
+    enumerable: true
+  });
+  Object.defineProperty(document, 'baseURI', {
+    get: function () {
+      try {
+        return globalThis.location && globalThis.location.href ? String(globalThis.location.href) : '';
+      } catch (e) { return ''; }
+    },
     enumerable: true
   });
 
