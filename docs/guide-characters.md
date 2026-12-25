@@ -845,9 +845,14 @@ left/top transition in the WebUI companion and the native move animation
 on the phone). On plays the chosen transition out at the old spot, places
 him at the new spot at mid-swap, and plays the incoming half there —
 `thejawnFaceRelocate` for the WebUI companion and the overlay page,
-`placeAt` on the Android bridge for the jump. Shuffle rotates the effects
-for moves too; None makes a move instant. Dragging is always the person's
-own motion and never plays a transition.
+`placeAt` on the Android bridge for the jump. The native GTK widget
+(`desktop/jawnos_desktop/widget.py`) reads `character_transition` and
+`relocate_transition` from the page's layout payload and fades the face
+out at the old spot, jumps, and fades it in at the new one; GTK paints a
+static SVG rather than the JS theatre, so each effect gets its own fade
+length and Shuffle rotates the effects by move. Shuffle rotates the
+effects for moves too; None makes a move instant in every surface.
+Dragging is always the person's own motion and never plays a transition.
 
 ## Their tools
 

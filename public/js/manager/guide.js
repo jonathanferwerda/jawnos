@@ -596,6 +596,7 @@ function guideTransitionApply(win, value) {
 	guideSelect(win, '#health_guide_face svg, #health_guide_room_face svg, #thejawn_companion svg').each(function() {
 		if (this.__thejawnFace && this.__thejawnFace.opts) { this.__thejawnFace.opts.transition = transition; }
 	});
+	if (typeof thejawnVoiceLayoutPoke === 'function') { thejawnVoiceLayoutPoke(); }
 }
 
 $(document).on('change', '#health_guide_transition', function() {
@@ -614,12 +615,14 @@ $(document).on('change', '#health_guide_relocate_transition', function() {
 	var on = $(this).is(':checked') ? 1 : 0;
 	guideSelect(win, '#health_guide_face, #health_guide_room_face, #thejawn_companion')
 		.attr('data-relocate-transition', String(on));
+	if (typeof thejawnVoiceLayoutPoke === 'function') { thejawnVoiceLayoutPoke(); }
 	guidePost({ op: 'guide_character_relocate_transition', value: on ? 'on' : 'off' }, function(r) {
 		if (r && r.ok) {
 			var v = r.value ? 1 : 0;
 			guideSelect(win, '#health_guide_relocate_transition').prop('checked', !!v);
 			guideSelect(win, '#health_guide_face, #health_guide_room_face, #thejawn_companion')
 				.attr('data-relocate-transition', String(v));
+			if (typeof thejawnVoiceLayoutPoke === 'function') { thejawnVoiceLayoutPoke(); }
 		}
 	}, win);
 });

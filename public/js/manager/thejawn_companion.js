@@ -6395,6 +6395,10 @@ function thejawnVoiceLayoutPayload() {
 		})(),
 		status: el.length ? String(el.attr('data-status') || 'active') : 'active',
 		size: el.length ? thejawnCompanionSizeName(el.attr('data-size')) : 'medium',
+		character_transition: el.length
+			? String(el.attr('data-character-transition') || 'shuffle') : 'shuffle',
+		relocate_transition: el.length
+			? String(el.attr('data-relocate-transition') || '') === '1' : false,
 		fullscreen: !!(document.fullscreenElement || document.webkitFullscreenElement),
 		front: (typeof topWindow == 'function') ? String(topWindow() || '') : '',
 		/* Whether this page window is actually on the glass. Adaptive uses it
@@ -6625,6 +6629,7 @@ if (typeof MutationObserver !== 'undefined' && typeof document !== 'undefined'
 			attributes: true,
 			attributeFilter: ['style', 'class', 'hidden', 'data-status', 'data-size',
 				'data-character-choice', 'data-face-choice', 'data-frame-inset',
+				'data-character-transition', 'data-relocate-transition',
 				'data-companion-on', 'data-voice-surface', 'data-voice-native', 'data-voice-overlay']
 		});
 }

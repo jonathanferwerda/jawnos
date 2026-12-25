@@ -124,6 +124,21 @@ VOICE_YELLOW = (255, 212, 0)
 VOICE_BLUE = (110, 203, 255)
 VOICE_GREEN = (53, 212, 97)
 VOICE_RED = (255, 59, 48)
+
+# The GTK widget paints a static SVG rather than persona_face.js's theatre;
+# a relocation transition is a fade out at the old spot, a jump, and a fade
+# in at the new one, paced per effect to match the JS durations.
+RELOCATE_TRANSITION_EFFECTS = (
+    "poof", "door", "shrink", "features", "twirl", "bubbles", "transporter")
+RELOCATE_TRANSITION_MS = {
+    "poof": 0.38,
+    "door": 0.52,
+    "shrink": 0.42,
+    "features": 0.46,
+    "twirl": 0.38,
+    "bubbles": 0.46,
+    "transporter": 0.56,
+}
 # The listening ring's pulse is 1.8 s (0.55 s while hearing): redrawing at
 # 30 fps cost a measurable idle core while the face sat still. 10 fps for the
 # calm ring and 15 fps while capturing/speaking is smooth enough; a hidden
@@ -1047,6 +1062,12 @@ class FloatingJawn:
         self.glide_from = None
         self.glide_to = None
         self.glide_started = 0.0
+        self.transition_timer = 0
+        self.transition_to = None
+        self.transition_jumped = False
+        self.transition_started = 0.0
+        self.transition_duration = 0.38
+        self.relocate_transition_count = 0
         self.quitting = False
         self.face_loaded = False
         self.svg_text = ""
@@ -5304,15 +5325,106 @@ class FloatingJawn:
         self.avoid_soft = soft
         self._log_event("soft" if soft else "clear-soft", obstacles=obstacles)
 
+    def _relocate_transition_on(self):
+        """Whether the house asks automatic moves to play a transition."""
+        layout = self.layout if isinstance(self.layout, dict) else {}
+        value = layout.get("relocate_transition")
+        if isinstance(value, str):
+            return value.strip().lower() in ("1", "true", "on", "yes")
+        return bool(value)
+
+    def _relocate_transition_effect(self):
+        """The chosen effect, resolved the way persona_face.js resolves it.
+
+        GTK paints a static SVG rather than the JS theatre, so each named
+        effect gets its own fade length; Shuffle rotates the effects by move.
+        """
+        layout = self.layout if isinstance(self.layout, dict) else {}
+        choice = str(layout.get("character_transition") or "shuffle").strip().lower()
+        if choice in ("none", "off"):
+            return "none"
+        effects = RELOCATE_TRANSITION_EFFECTS
+        if choice in ("", "shuffle"):
+            self.relocate_transition_count = getattr(
+                self, "relocate_transition_count", 0) + 1
+            return effects[self.relocate_transition_count % len(effects)]
+        return choice if choice in effects else effects[0]
+
+    def _set_face_opacity(self, value):
+        try:
+            if self.face is not None and hasattr(self.face, "set_opacity"):
+                self.face.set_opacity(max(0.0, min(1.0, float(value))))
+        except Exception:
+            pass
+
+    def _stop_relocate_transition(self):
+        if self.transition_timer:
+            try:
+                GLib.source_remove(self.transition_timer)
+            except Exception:
+                pass
+            self.transition_timer = 0
+        self.transition_to = None
+        self.transition_jumped = False
+        self._set_face_opacity(1.0)
+
+    def _relocate_with_transition(self, left, top, effect):
+        """Fade out at the old spot, jump at mid-swap, fade in at the new."""
+        if not self.window or self.stop_event.is_set():
+            return
+        self._stop_glide()
+        self._stop_relocate_transition()
+        duration = RELOCATE_TRANSITION_MS.get(effect, 0.38)
+        self.transition_to = (int(left), int(top))
+        self.transition_jumped = False
+        self.transition_started = time.time()
+        self.transition_duration = max(0.12, duration)
+        self.transition_timer = GLib.timeout_add(
+            16, self._relocate_transition_step)
+
+    def _relocate_transition_step(self):
+        if (not self.window or self.stop_event.is_set() or self.drag
+                or self.transition_to is None):
+            self.transition_timer = 0
+            self.transition_to = None
+            self.transition_jumped = False
+            self._set_face_opacity(1.0)
+            return False
+        now = time.time()
+        total = max(0.12, self.transition_duration)
+        elapsed = now - self.transition_started
+        t = min(1.0, max(0.0, elapsed / total))
+        if t < 0.5:
+            k = min(1.0, elapsed / (total * 0.45))
+            self._set_face_opacity(1.0 - k * k)
+            return True
+        if not self.transition_jumped:
+            self.transition_jumped = True
+            left, top = self.transition_to
+            try:
+                self._move_window(left, top)
+            except Exception:
+                pass
+        k = min(1.0, max(0.0, (t - 0.5) / 0.5))
+        self._set_face_opacity(k * (2.0 - k))
+        if t >= 1.0:
+            self.transition_timer = 0
+            self.transition_to = None
+            self.transition_jumped = False
+            self._set_face_opacity(1.0)
+            return False
+        return True
+
     def _stop_glide(self):
         if self.glide_timer:
             GLib.source_remove(self.glide_timer)
             self.glide_timer = 0
         self.glide_from = None
         self.glide_to = None
+        self._stop_relocate_transition()
 
     def _glide_to(self, left, top):
-        """Walk the face to a new spot instead of teleporting there."""
+        """Walk the face to a new spot, or play the chosen transition there."""
         if not self.window or self.stop_event.is_set():
             return
         # An automatic step is a new place for the face; a pending bubble
@@ -5325,6 +5437,18 @@ class FloatingJawn:
             return
         if abs(current[0] - left) < 1 and abs(current[1] - top) < 1:
             return
+        if self._relocate_transition_on():
+            effect = self._relocate_transition_effect()
+            if effect == "none":
+                self._stop_glide()
+                try:
+                    self._move_window(int(left), int(top))
+                except Exception:
+                    pass
+                return
+            self._relocate_with_transition(left, top, effect)
+            return
+        self._stop_relocate_transition()
         self._stop_glide()
         self.glide_from = current
         self.glide_to = (int(left), int(top))

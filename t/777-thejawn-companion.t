@@ -210,6 +210,7 @@ like($companion_widget, qr/elif self\.status == "calm":\s*\n\s+every, pause = 6,
 like($companion, qr/field !== 'at'/, 'the layout key ignores the report clock');
 like($companion, qr/var changed = signature !== thejawnVoiceLayoutLast;/,
 	'so an unchanged desk posts on the heartbeat, not on every pass');
+like($companion, qr/data-relocate-transition.*data-voice-overlay/s, 'a transition setting change broadcasts a layout report');
 like($companion, qr/var THEJAWN_VOICE_LAYOUT_BEAT_MS = 30000;/, 'the unchanged layout heartbeat is slow');
 like($companion, qr/function thejawnVoiceLayoutQuiet\(/, 'the layout observer drops the clock and sync dot churn');
 like($companion, qr/thejawnVoiceLayoutQuietSelector = '#taskbar_clock, #yellow_dot/, 'the quiet list names the clock and the sync dot');
@@ -234,6 +235,12 @@ like($companion, qr/window\.thejawnCompanionLogLines/, 'the page keeps a bounded
 like($companion, qr/adaptive hide page face/, 'adaptive hand-off to the native overlay is logged');
 like($companion, qr/adaptive show page face/, 'adaptive hand-back to the page is logged');
 like($companion_widget, qr/def _log_move/, 'the native widget has one move logger');
+like($companion_widget, qr/def _relocate_transition_on\s*\(/, 'the native widget reads the relocation transition switch');
+like($companion_widget, qr/def _relocate_with_transition\s*\(/, 'and has one relocation transition helper');
+like($companion_widget, qr/def _relocate_transition_step\s*\(/, 'the transition fades out, jumps at mid-swap and fades in');
+like($companion_widget, qr/RELOCATE_TRANSITION_MS/, 'the native fade is paced per effect like the JS durations');
+like($companion, qr/relocate_transition: el\.length/, 'the layout report carries the relocation switch to the widget');
+like($companion, qr/character_transition: el\.length/, 'and the chosen character transition');
 like($companion_widget, qr/placement\.movement_line/, 'the native widget logs moves through the shared movement line');
 like($companion_widget, qr/thejawn layout %s/, 'layout changes that wake the avoidance pass are logged');
 like($companion, qr/^function thejawnCompanionAreasStored\s*\(/m, 'the stored usual spots are parsed');
