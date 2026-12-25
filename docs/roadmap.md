@@ -106,7 +106,7 @@ this file; an existing task slug is skipped.
 |---|---|---|
 | `docs/platform-roadmap.md` | **active** | Windows native install (current work); macOS deferred (D10) |
 | `docs/roadmap-slices.md` | **complete — 2026-12-24** | IDE Roadmap detail, slice tree, prompts and coding threads: all six phases landed |
-| `docs/agent-teams.md` | **active — S1–S3 + S4 e2e and IDE Teams view (2026-12-25)** | dynamic leader/worker teams around a running agent, non-preemptive realtime messaging (tool-result piggyback plus idle wake, never a mid-turn interrupt), team roster, correlated mailboxes and worker lifecycle; runtime wake/thread-start and mixed-runtime e2e open under job 00000031 / 00000258 |
+| `docs/agent-teams.md` | **active — S1–S4 landed; runtime wake open (2026-12-25)** | dynamic leader/worker teams around a running agent, non-preemptive realtime messaging (tool-result piggyback plus idle wake, never a mid-turn interrupt), team roster, correlated mailboxes, mixed Zed-MCP + Coding runtime and worker lifecycle; S1–S4, mixed-runtime e2e and ready-slice `team start` landed, runtime idle wake/tee-fold open under job 00000031 / 00000258 |
 | `docs/desktop-wayland.md` | **under way** | the Sway desktop session for the table and laptop: decisions, session shape, native apps and windows, migration order |
 | `docs/compositor-backed-engine.md` | **active** | A web-engine destination, B checkpoint, Rust engine spine, per-window surfaces, slices and CPU targets |
 | `docs/roadmap-handoff.md` | **active** | the remaining feature plan and the multi-user/tenancy design (long; sections listed there) |

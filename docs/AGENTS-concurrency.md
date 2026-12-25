@@ -112,7 +112,10 @@ worktree and paths the way `jawnos_write` names them:
   reuse the messages store with `team_id`, `correlation_id` and typed `join/assign/ack/result/ready/error/heartbeat/shutdown`
   records, and the same high/emergency piggyback delivery. A Zed MCP thread
   (`mcp:<client>/<scope>`) and a house Coding thread (`coding-agent/<scope>`) are two
-  identities on the same roster and mailbox. The claim board and the IDE Claims
+  identities on the same roster and mailbox. A leader grows the team from ready slices:
+  the Coding `team` verb's `do:"start"` (or the `team` option on thread-start / routes
+  92019 and 92021) starts the slice thread through the gate, adds its Coding worker to
+  the roster and posts the join note to the leader. The claim board and the IDE Claims
   pane's Teams pill show the rosters, assignments and mailbox beside the claims. The model and
   lifecycle live in `docs/agent-teams.md`.
 - **See the board.** Intelligence → Agents draws the same board as a live chart: one bar per live
