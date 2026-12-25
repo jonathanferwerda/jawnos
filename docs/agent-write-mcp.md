@@ -254,8 +254,8 @@ Tools:
   public-page shape as the Coding agent's `web_fetch` verb.
 - `spawn_agent` — arguments `task` (required, self-contained), `scope` (`read`
   default, or `write`), `paths` (repo paths it may write within; required for
-  `write`), `max_turns` (1..72, default 36), `timeout` seconds (5..1800, default
-  720), `model` (optional model id `provider:model` or catalogue display name;
+  `write`), `max_turns` (1..300, default 60 — the Coding agent's own default turn
+  budget), `timeout` seconds (5..3600, default 1800), `model` (optional model id `provider:model` or catalogue display name;
   pass the calling agent's own model unless the user asked for another, and the
   house catalogue resolves the name — omitted uses the Coding agent's configured
   model), `privacy_scope` (the thread's privacy scope id; defaults to the active
@@ -277,7 +277,14 @@ Tools:
   be reached and the request gave no fallback, the bridge retries the call on
   the Coding agent's configured model. A
   subagent cannot see this thread, start another subagent, commit, push or
-  restart; up to 3 run at once per server process. A turn may batch up to 6
+  restart; up to six at once per server process (the bridge retries a 429). A
+  subagent has its own survey budget, like an agent thread: a read-scope child is
+  declared a research thread (counted, never refused a read) and a write-scope
+  child is a build thread (a write resets its turns); the budget is keyed apart
+  from the parent scope and dropped when the child finishes, so its reads neither
+  spend nor trip the parent thread's budget. One model call may take up to 600s
+  (the Coding agent's own request timeout); the bridge uses the Coding agent's
+  configured thinking level. A turn may batch up to 6
   independent read-only actions as `{"actions":[...]}` (`read`, `grep`, `where`,
   `semantic`, `focus`, `help`, `fetch`, `time`, `claims` (list or check), and `tests`
   without `run`), whose
@@ -415,9 +422,13 @@ then any row), cached for 15 seconds, so a save applies without a restart;
 `_MINUTES_HARD` override the saved rows for tests or a machine. A bad value
 falls back to the default and the ends are clamped (soft turns 1–60, hard turns
 2–300, soft minutes 1–60, hard minutes 2–180; hard is always above soft). The
-state is per scope in the server process and clears when the server restarts;
-subagents inherit the parent thread's scope, so their reads count against it
-too.
+state is per scope in the server process and clears when the server restarts.
+A subagent gets a budget of its own, not the parent thread's: its survey key is
+namespaced apart from the scope (`<scope>#spawn-N`) and dropped when the child
+finishes, a read-scope child is declared a research thread (counted, never
+refused a read) and a write-scope child is a build thread (a write resets its
+turns). The child shares the parent's privacy scope and placeholder vault, but
+not its reads or its repeat fingerprints.
 The `test` option and the returned `tests` use the gate-tier picker
 (`scripts/tests_for.pl --json --gate --files`), the same selection as
 `jawnos_tests`.

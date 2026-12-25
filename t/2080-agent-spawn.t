@@ -563,15 +563,42 @@ for my $case ([17, 'run_blocked', qr/restart\/land\/bump\/publish/, 'a restart s
 	like($out->{error} // '', qr/cannot read request/, 'the bridge names the read failure');
 }
 
-# --- the subagent caps are three times the old ceilings ----------------------
+# --- a subagent has the agent's own turn and time budget --------------------
 {
 	my ($c, $r) = spawn_call(40, { task => 'Never finish.' }, 'never');
 	is($r->{result}{isError}, 1, 'a subagent that never finishes is an error result');
-	like($r->{result}{content}[0]{text} // '', qr/used all 36 turns/, 'the default turn cap is 36');
+	like($r->{result}{content}[0]{text} // '', qr/used all 60 turns/, 'the default turn cap is 60, the Coding agent\'s own default');
 }
 {
 	my ($c, $r) = spawn_call(41, { task => 'Never finish.', max_turns => 500 }, 'never');
-	like($r->{result}{content}[0]{text} // '', qr/used all 72 turns/, 'the turn cap clamps to 72');
+	like($r->{result}{content}[0]{text} // '', qr/used all 300 turns/, 'the turn cap clamps to 300');
+}
+
+# --- a subagent gets its own survey budget, not the parent thread's ----------
+{
+	my $mcp = read_raw("$repo/scripts/agent_write_mcp.pl");
+	like($mcp, qr/mcp_survey_declare\(\$survey_key, \$scope eq 'write' \? 'build' : 'research'\)/,
+		'a read-scope subagent is declared research on its own survey key; a write-scope one is build');
+	like($mcp, qr/\$opt->\{survey_key\} = \$survey_key/, 'the survey key rides the subagent options');
+	like($mcp, qr/call_tool\(\$tool, \$targs, \{ survey_key => \$opt->\{survey_key\} \}\)/,
+		'its tool calls run under its own survey key');
+	like($mcp, qr/sub mcp_survey_drop/, 'a finished subagent\'s survey state is dropped');
+	like($mcp, qr/\$SPAWN_LIMIT = 6/, 'six subagents may run at once');
+}
+{
+	my $mcp = read_raw("$repo/scripts/agent_write_mcp.pl");
+	my ($key_line) = $mcp =~ /(#spawn-.*)/;
+	ok(defined $key_line, 'the subagent survey key is namespaced apart from the parent scope');
+}
+
+# --- the model request carries no forced thinking slot -----------------------
+{
+	my $req_log = "$tmp/spawn-think.log";
+	unlink $req_log;
+	my ($c, $r) = spawn_call(46, { task => 'Say something.' }, 'prose', { SPAWN_REQUEST_LOG => $req_log });
+	my ($line) = split /\n/, read_raw($req_log);
+	my $req = eval { JSON::PP->new->utf8->decode($line) } || {};
+	is($req->{thinking} // '', '', 'the subagent request leaves thinking to the bridge (the Coding agent\'s configured level)');
 }
 
 # --- a batch of read-only actions runs in one turn ---------------------------

@@ -78,7 +78,10 @@ working tree vs HEAD; the pre-push hook still runs the full suite.
   read-only turns advance it — checks (`run`/`test`, a build-shaped `terminal`) and refused turns leave it
   where it was, and two survey refusals in a row end the run. A write, patch,
   bump or commit resets it. The soft/hard limits are per conversation (`coding_survey_soft_`/`coding_survey_hard_`,
-  else the mail app's, else 6/12). Each turn also carries one line of its reasoning forward (`NOTE:`), and an
+  else the mail app's, else 6/12). A subagent has the same budget (see `agent`), and
+  its own turn and time budget: it defaults to the run's 60 turns (up to 300)
+  and the `agent` child gets the read-only investigation verbs (`list`, `read`,
+  `grep`, `git`, `tests_for`, `test`, `locate`, `help`, `semantic`, `run`). Each turn also carries one line of its reasoning forward (`NOTE:`), and an
   incomplete run's answer ends with a handoff (reads, writes, why it stopped) so the next run resumes instead of
   re-surveying. The thinking level is per-turn adaptive: survey continuations run at `low`, while decision
   turns (the first turn, a turn at the soft survey limit, or a turn after a write or check) run at the

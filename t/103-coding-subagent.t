@@ -86,6 +86,16 @@ is(&subs::coding_child_norm_path(''), '', 'an empty scope stays empty, not every
 ok(&subs::coding_child_allowed('list'), 'a child may list');
 ok(&subs::coding_child_allowed('read'), 'a child may read');
 ok(&subs::coding_child_allowed('run'), 'a child may run a checked command');
+ok(&subs::coding_child_allowed('grep'), 'a child may grep; the prompt asks the locator first');
+ok(&subs::coding_child_allowed('locate'), 'a child may locate');
+ok(&subs::coding_child_allowed('semantic'), 'a child may ask the semantic index');
+ok(&subs::coding_child_allowed('git'), 'a child may read git history');
+ok(&subs::coding_child_allowed('tests_for'), 'a child may find the tests that claim a path');
+ok(&subs::coding_child_allowed('test'), 'a child may run the scoped tests');
+ok(&subs::coding_child_allowed('help'), 'a child may read the generated app brief');
+ok(!&subs::coding_child_allowed('sql'), 'sql stays the parent\'s (access-gated)');
+ok(!&subs::coding_child_allowed('terminal'), 'terminal stays the parent\'s');
+ok(!&subs::coding_child_allowed('web_fetch'), 'web_fetch stays the parent\'s');
 ok(!&subs::coding_child_allowed('write'), 'write needs the scope check, not the bare vocabulary');
 ok(!&subs::coding_child_allowed('bump'), 'a child may not bump');
 ok(!&subs::coding_child_allowed('commit'), 'a child may not commit');
@@ -128,7 +138,11 @@ ok(!&subs::coding_child_allowed('agent'), 'a child may not start another child')
 
 	($list, $err) = &subs::coding_batch_validate(
 		{ actions => [ { action => 'read', path => 'a.pl' }, { action => 'grep', pattern => 'x' } ] }, 1);
-	ok(!defined $list && defined $err, 'a child batch is refused a verb it may not use alone');
+	ok($list && !$err, 'a child batch may carry a grep with its reads');
+
+	($list, $err) = &subs::coding_batch_validate(
+		{ actions => [ { action => 'read', path => 'a.pl' }, { action => 'sql', query => 'select 1' } ] }, 1);
+	ok(!defined $list && defined $err, 'a child batch is refused an access-gated verb it may not use alone');
 
 	($list, $err) = &subs::coding_batch_validate(
 		{ actions => [ { action => 'list', path => 'lib' }, { action => 'read', path => 'a.pl' } ] }, 1);
@@ -339,17 +353,17 @@ ok(!&subs::coding_child_limit_ok(1, 0, 10), 'a child at depth 1 may not start on
 	no warnings 'redefine';
 	local *subs::setting_grabber = sub { $value };
 	$value = undef;
-	is(&subs::coding_child_turns_setting(), 18, 'a missing turn setting falls back to eighteen');
-	$value = '18';
-	is(&subs::coding_child_turns_setting(), 18, 'a setting of eighteen is eighteen');
-	$value = '54';
-	is(&subs::coding_child_turns_setting(), 54, 'a setting of fifty-four is fifty-four');
-	$value = '99';
-	is(&subs::coding_child_turns_setting(), 54, 'anything above fifty-four is capped at fifty-four');
+	is(&subs::coding_child_turns_setting(), 60, 'a missing turn setting falls back to sixty, the run\'s own default');
+	$value = '60';
+	is(&subs::coding_child_turns_setting(), 60, 'a setting of sixty is sixty');
+	$value = '300';
+	is(&subs::coding_child_turns_setting(), 300, 'a setting of three hundred is three hundred');
+	$value = '999';
+	is(&subs::coding_child_turns_setting(), 300, 'anything above three hundred is capped at three hundred');
 	$value = '0';
 	is(&subs::coding_child_turns_setting(), 1, 'zero turns still gives the child one turn');
 	$value = 'x';
-	is(&subs::coding_child_turns_setting(), 18, 'a non-numeric setting falls back to eighteen');
+	is(&subs::coding_child_turns_setting(), 60, 'a non-numeric setting falls back to sixty');
 }
 
 # --- the run loop, with the model and the tools stubbed ----------------------

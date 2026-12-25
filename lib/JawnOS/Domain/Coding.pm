@@ -1385,10 +1385,11 @@ sub coding_terminal_redact {
 }
 
 # How many turns a child one parent hands a task to may take, and how many
-# children one run may use. A subagent is bounded on purpose: it is an
-# investigation, not a second run that can go on spending tokens by itself.
-our $coding_child_turns = 18;
-our $coding_child_turns_max = 54;
+# children one run may use. A child now gets the parent's own turn-budget shape
+# by default: a bounded child that ran out of turns mid-investigation cost more
+# than the guardrail saved.
+our $coding_child_turns = 60;
+our $coding_child_turns_max = 300;
 
 # How much of the live answer the panel keeps while the model is thinking. The
 # newest text is the useful part, so the tail is kept and the cut is marked.
@@ -1437,7 +1438,8 @@ sub coding_child_max_setting {
 
 # The configured turn budget for one child: Configure -> Plat -> Coding ->
 # Subagent turns. A missing, empty or non-numeric setting falls back to the
-# same eighteen; the loop always gets at least one turn and at most fifty-four.
+# same sixty; the loop always gets at least one turn and at most three hundred,
+# the same shape as the run's own turn budget (coding_run_turn_max).
 sub coding_child_turns_setting {
 	my $n = &subs::setting_grabber({ app => 'mail', setting => 'coding_child_turns' });
 	return $coding_child_turns unless defined $n && "$n" =~ /^[0-9]+$/;
@@ -3082,7 +3084,8 @@ sub coding_looks_like_action {
 }
 
 # The verbs one {"actions":[...]} batch may carry, parent and child. A child
-# gets only list and read. A parent may also batch the checked commands (run,
+# gets the read-only investigation and check verbs (list, read, grep, git,
+# tests_for, test, locate, help, semantic). A parent may also batch the checked commands (run,
 # terminal) and the writes (write, patch, test): items run in order through
 # the same gates as lone actions, and the batch loop snapshots a write's
 # targets first so a refused item rolls the whole batch back. commit, bump,
@@ -3106,7 +3109,7 @@ sub coding_batch_validate {
 		}
 	}
 	my %ok = $child
-		? map { $_ => 1 } qw(list read)
+		? map { $_ => 1 } qw(list read grep git tests_for test locate help semantic)
 		: map { $_ => 1 } qw(list read grep git tests_for locate help sql web_search web_fetch semantic run terminal screen webui write patch test);
 	# The names this batch has located so far: seeded from the run, then each
 	# locate item in order, so [locate X, grep X] is allowed while a bare
@@ -3122,7 +3125,7 @@ sub coding_batch_validate {
 		return (undef, 'batch item ' . ($i + 1) . ' has no "action" verb')
 			unless length $verb;
 		return (undef, $child
-			? "batch item " . ($i + 1) . " ($verb): a subagent batch may carry only list and read; drop $verb or send an allowed verb alone"
+			? "batch item " . ($i + 1) . " ($verb): a subagent batch may carry only list, read, grep, git, tests_for, test, locate, help and semantic; drop $verb or send an allowed verb alone"
 			: "batch item " . ($i + 1) . " ($verb) cannot batch; batch only list, read, grep, git, tests_for, locate, help, sql, web_search, web_fetch, semantic, run, terminal, screen, webui, write, patch, test - send $verb alone next turn")
 			unless $ok{$verb};
 		if (!$child && $verb eq 'locate') {
@@ -3896,14 +3899,18 @@ sub coding_reasoning_view {
 	return $text;
 }
 
-# A child's tool vocabulary. write is deliberately not here: it is allowed only
-# when the child was given write scope and the path is inside one of its own
-# allowed paths (coding_child_write_ok).
+# A child's tool vocabulary: the read-phase investigation and check verbs,
+# plus run; write is deliberately not here: it is allowed only when the child
+# was given write scope and the path is inside one of its own allowed paths
+# (coding_child_write_ok). The access-gated verbs (sql, web_search, web_fetch,
+# terminal, screen, webui) and the shipping verbs are the parent's alone.
 sub coding_child_allowed {
 	my ($action) = @_;
 	$action = '' unless defined $action;
-	return 1 if $action eq 'list' || $action eq 'read' || $action eq 'run'
-		|| $action eq 'say' || $action eq 'done';
+	return 1 if $action eq 'list' || $action eq 'read' || $action eq 'grep'
+		|| $action eq 'git' || $action eq 'tests_for' || $action eq 'test'
+		|| $action eq 'locate' || $action eq 'help' || $action eq 'semantic'
+		|| $action eq 'run' || $action eq 'say' || $action eq 'done';
 	return 0;
 }
 
@@ -4140,11 +4147,11 @@ sub coding_run_subagent {
 			# routine promise verbs a child may not send, and a refusal burns
 			# one of its few turns. State the child's real vocabulary here,
 			# overriding the list, so nothing it sends is refused for scope.
-			. " Your verbs, overriding the list and rules above: list, read, run, say and done"
+			. " Your verbs, overriding the list and rules above: list, read, grep, git, tests_for, test, locate, help, semantic, run, say and done"
 			. ($scope eq 'write'
 				? ', plus patch and write only inside ALLOWED PATHS (every hunk path too)'
 				: '')
-			. ". Batch only list and read, up to 6, as one actions object, when several independent reads are needed. Every other verb above (grep, locate, semantic, git, tests_for, help, test, agent, bump, commit, push, restart, learn, and patch/write in read scope) will be refused, and the bump/commit/land finishing routine is the parent's, not yours.";
+			. ". Batch the read-only ones (list, read, grep, git, tests_for, test, locate, help, semantic) up to 6 as one actions object, when several independent reads are needed. Every other verb above (sql, web_search, web_fetch, terminal, screen, webui, agent, bump, commit, push, restart, learn, and patch/write in read scope) will be refused, and the bump/commit/land finishing routine is the parent's, not yours.";
 		# A child gets the same stable head as the run: the full protocols on every
 		# call, so its prompt is append-only and the provider cache holds it.
 		# The child shares the run's phase so a read-only task's subagents do
@@ -4183,6 +4190,12 @@ sub coding_run_subagent {
 		my $child_force_no_thinking = 0;
 		my $last_act;
 		my %child_think_state;
+		# A write-scope child has the same survey guardrail as a write run: a
+		# streak of read-only turns past the hard limit is refused until it writes.
+		# A read-scope child is an investigation (research): told its count, never
+		# refused a read.
+		my ($child_survey_soft, $child_survey_hard) = &coding_survey_limits($opt->{'conversation'});
+		my $child_read_streak = 0;
 		# A child's window is sized the same way: the role's context, less its
 		# own system prompt and the output budget. Its stream is short (the
 		# child turn budget above), so this mostly matters on a small local window.
@@ -4219,11 +4232,14 @@ sub coding_run_subagent {
 			$child_keep_system = $system;
 			$child_keep_history = $child_call_win->{'text'};
 			$child_keep_thinking = $child_thinking;
+			my $child_survey_note = $scope eq 'write'
+				? &coding_survey_note($child_read_streak, $child_survey_soft, $child_survey_hard) : '';
+			my $child_survey_prefix = length $child_survey_note ? $child_survey_note . "\n\n" : '';
 			my ($parts, $err) = $timed_model->(
 				$opt->{'model'}, $opt->{'fallback'},
 				[ { role => 'system', content => $system },
 				  { role => 'user', content => $child_call_win->{'text'} },
-				  { role => 'user', content => "Reply with one actions-batch of every independent read you need next (up to 6 read-only actions your tool list lets you batch). Send a single action only when exactly one read is needed, or when the action spawns an agent or ends the turn (say/done) - those always go alone. write, patch, test, run and terminal commands may batch: they run in order, each still checked (a destructive terminal still waits for its yes unless the thread auto-approves), and if any item is refused the batch's writes roll back.\n\n" . &coding_turn_note($turns, $child_turns) . "\n" . &coding_time_line() } ],
+				  { role => 'user', content => $child_survey_prefix . "Reply with one actions-batch of every independent read you need next (up to 6 read-only actions your tool list lets you batch). Send a single action only when exactly one read is needed, or when the action spawns an agent or ends the turn (say/done) - those always go alone. write, patch, test, run and terminal commands may batch: they run in order, each still checked (a destructive terminal still waits for its yes unless the thread auto-approves), and if any item is refused the batch's writes roll back.\n\n" . &coding_turn_note($turns, $child_turns) . "\n" . &coding_time_line() } ],
 				$child_thinking, 'coding_assistant', { run => $opt->{'run'}, json => 1, cache_note => $child_cache_note, privacy_scope => $opt->{'privacy_scope'} }
 			);
 			my $text = &subs::ai_parts_text($parts, 'text');
@@ -4240,7 +4256,7 @@ sub coding_run_subagent {
 					$opt->{'model'}, $opt->{'fallback'},
 					[ { role => 'system', content => $system },
 					  { role => 'user', content => $retry_win->{'text'} },
-					  { role => 'user', content => "Reply with one actions-batch of every independent read you need next (up to 6 read-only actions your tool list lets you batch). Send a single action only when exactly one read is needed, or when the action spawns an agent or ends the turn (say/done) - those always go alone. write, patch, test, run and terminal commands may batch: they run in order, each still checked (a destructive terminal still waits for its yes unless the thread auto-approves), and if any item is refused the batch's writes roll back.\n\n" . &coding_turn_note($turns, $child_turns) . "\n" . &coding_time_line() } ],
+					  { role => 'user', content => $child_survey_prefix . "Reply with one actions-batch of every independent read you need next (up to 6 read-only actions your tool list lets you batch). Send a single action only when exactly one read is needed, or when the action spawns an agent or ends the turn (say/done) - those always go alone. write, patch, test, run and terminal commands may batch: they run in order, each still checked (a destructive terminal still waits for its yes unless the thread auto-approves), and if any item is refused the batch's writes roll back.\n\n" . &coding_turn_note($turns, $child_turns) . "\n" . &coding_time_line() } ],
 					'', 'coding_assistant', { run => $opt->{'run'}, json => 1, num_predict => 16384, cache_note => 'subagent retry (thinking off, raised output)', privacy_scope => $opt->{'privacy_scope'} }
 				);
 				$text = &subs::ai_parts_text($parts, 'text');
@@ -4271,7 +4287,7 @@ sub coding_run_subagent {
 					$opt->{'model'}, $opt->{'fallback'},
 					[ { role => 'system', content => $system },
 					  { role => 'user', content => $retry_win->{'text'} },
-					  { role => 'user', content => "Reply with one actions-batch of every independent read you need next (up to 6 read-only actions your tool list lets you batch). Send a single action only when exactly one read is needed, or when the action spawns an agent or ends the turn (say/done) - those always go alone. write, patch, test, run and terminal commands may batch: they run in order, each still checked (a destructive terminal still waits for its yes unless the thread auto-approves), and if any item is refused the batch's writes roll back.\n\n" . &coding_turn_note($turns, $child_turns) . "\n" . &coding_time_line() } ],
+					  { role => 'user', content => $child_survey_prefix . "Reply with one actions-batch of every independent read you need next (up to 6 read-only actions your tool list lets you batch). Send a single action only when exactly one read is needed, or when the action spawns an agent or ends the turn (say/done) - those always go alone. write, patch, test, run and terminal commands may batch: they run in order, each still checked (a destructive terminal still waits for its yes unless the thread auto-approves), and if any item is refused the batch's writes roll back.\n\n" . &coding_turn_note($turns, $child_turns) . "\n" . &coding_time_line() } ],
 					'', 'coding_assistant', { run => $opt->{'run'}, json => 1, num_predict => 16384, cache_note => 'subagent retry (thinking off, raised output)', privacy_scope => $opt->{'privacy_scope'} }
 				);
 				$text = &subs::ai_parts_text($parts, 'text');
@@ -4311,8 +4327,16 @@ sub coding_run_subagent {
 			}
 			my $obs;
 			my @batch_steps;
-			my $bounce = &coding_batch_bounce($act, 1, $batch_bounced, $batch_seen);
-			if (length $bounce) {
+			my $child_survey_refused = '';
+			if ($scope eq 'write' && $child_read_streak >= $child_survey_hard
+				&& &coding_action_read_only($act)) {
+				$child_survey_refused = "refused: the survey budget is spent ($child_read_streak turns without a write). Read-only actions are closed for this task; write or patch with what you have, or reply done and say what is still missing.";
+			}
+			my $bounce = length $child_survey_refused ? '' : &coding_batch_bounce($act, 1, $batch_bounced, $batch_seen);
+			if (length $child_survey_refused) {
+				$obs = $child_survey_refused;
+			}
+			elsif (length $bounce) {
 				$batch_bounced = 1;
 				$obs = $bounce;
 			}
@@ -4365,7 +4389,7 @@ sub coding_run_subagent {
 			}
 			else {
 				$obs = 'refused: a subagent may not ' . ($verb || 'do that')
-					. '; it may list, read, run, say and done'
+					. '; it may list, read, grep, git, tests_for, test, locate, help, semantic, run, say and done'
 					. ($scope eq 'write' ? ', and write or patch inside its allowed paths' : '');
 			}
 			if (@batch_steps) {
@@ -4387,6 +4411,8 @@ sub coding_run_subagent {
 			push @lines, 'OBSERVATION: ' . (defined $obs ? $obs : '');
 			my $child_digest = &coding_reasoning_digest($reasoning);
 			push @lines, 'NOTE: ' . $child_digest if length $child_digest;
+			$child_read_streak = &coding_survey_streak($child_read_streak, $act, length $child_survey_refused ? 1 : 0)
+				if $scope eq 'write';
 			$last_act = $act;
 		}
 		1;

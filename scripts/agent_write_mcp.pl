@@ -104,9 +104,13 @@ my $LEDGER_THREAD;
 # batch of spawn_agent calls from multiplying model spend without bound.
 my $SPAWN_ACTIVE :shared = 0;
 my $SPAWN_LOCK :shared;
+# Each subagent gets its own survey budget key (its sequence below the thread's
+# privacy scope), so its reads neither spend nor trip the parent thread's budget.
+my $SPAWN_SURVEY_SEQ :shared = 0;
 # Up to this many subagents run at once per server process. Kept low: a wider
-# fan-out against one model provider returned "Too Many Requests" in practice.
-my $SPAWN_LIMIT = 3;
+# fan-out against one model provider returned "Too Many Requests" in practice; the
+# bridge retries a 429 now, so six can run at once.
+my $SPAWN_LIMIT = 6;
 # The subagent loop's output caps. One action's observation may use this much,
 # an older exchange is dropped only above the history cap, and a batch of
 # read-only actions trims each item and the whole answer so one turn stays
@@ -1145,15 +1149,15 @@ sub tool_list {
 				. 'and jawnos_patch inside those paths. A subagent never commits, pushes, restarts or '
 				. 'starts another subagent. Send several spawn_agent calls in one message to run them in '
 				. 'parallel; keep them on disjoint paths. Pass the model you are running on as model '
-				. '(from your Model Information) unless the user asked for a different one.',
+				. '(from your Model Information) unless the user asked for a different one. A subagent has its own survey budget (a read-scope child is a research thread: counted, never refused a read) and its own turn and time budget, shared with no other thread.',
 			inputSchema => {
 				type => 'object',
 				properties => {
 					task => { type => 'string' },
 					scope => { type => 'string', enum => ['read', 'write'] },
 					paths => { type => 'array', items => { type => 'string' } },
-					max_turns => { type => 'integer' },
-					timeout => { type => 'integer' },
+					max_turns => { type => 'integer', description => 'Turn budget for the subagent (1..300, default 60)' },
+					timeout => { type => 'integer', description => 'Wall-clock seconds for the whole subagent (5..3600, default 1800)' },
 					model => { type => 'string', description => 'Model for the subagent: a model id (provider:model) or the display name from your Model Information. Pass the model you are running on unless the user asked for a different one; omitted uses the Coding agent\'s configured model' },
 					privacy_scope => { type => 'string', description => 'Agent-thread privacy scope id from jawnos_privacy_scope; defaults to the active scope so the subagent inherits the thread vault' },
 				},
@@ -3702,7 +3706,7 @@ sub spawn_batch_observe {
 				$obs = 'refused: a batch may carry only read, grep, where, semantic, focus, help, fetch and tests without run';
 			}
 			else {
-				my ($res, $terr) = call_tool($tool, $targs);
+				my ($res, $terr) = call_tool($tool, $targs, { survey_key => $opt->{survey_key} });
 				if ($terr) {
 					$obs = 'tool error: ' . ($terr->{message} // 'bad arguments');
 				}
@@ -3977,7 +3981,9 @@ sub spawn_bridge_call {
 	unlink $res_file if -e $res_file;
 	my $left = $deadline - time();
 	return (undef, 'the subagent ran out of time') if $left <= 0;
-	my $call_timeout = $left > 450 ? 450 : $left;
+	# One model call may take as long as the Coding agent's own request timeout
+	# (600s), not a shorter 450s cut.
+	my $call_timeout = $left > 600 ? 600 : $left;
 	my $job = $JSON->encode({ request => $req_file, result => $res_file }) . "\n";
 	return (undef, 'the model bridge stopped before taking the turn')
 		unless bridge_write_job($bridge->{'fifo'}, $job);
@@ -4053,6 +4059,19 @@ sub spawn_loop {
 	my $last_obs = '';
 	my $turns = 0;
 	my ($final, $done);
+	# A subagent gets the same survey guardrail an agent thread has, on a budget
+	# of its own: a read-scope investigation is declared research (counted, never
+	# refused a read) and a write-scope child is build (a write resets its turns).
+	# Without its own key its reads spent the parent's budget, and the parent's
+	# repeat breaker could refuse a file the child needed.
+	{
+		lock($SPAWN_SURVEY_SEQ);
+		$SPAWN_SURVEY_SEQ++;
+	}
+	my $survey_key = (defined $opt->{privacy_scope} && length $opt->{privacy_scope}
+		? $opt->{privacy_scope} : 'noscope') . '#spawn-' . $SPAWN_SURVEY_SEQ;
+	$opt->{survey_key} = $survey_key;
+	mcp_survey_declare($survey_key, $scope eq 'write' ? 'build' : 'research');
 	while ($turns++ < $opt->{max_turns}) {
 		my ($reply, $merr) = spawn_bridge_call($bridge, $opt, $messages, $deadline);
 		unless (defined $reply) {
@@ -4097,7 +4116,7 @@ sub spawn_loop {
 				$obs = 'refused: that action did not map to a tool';
 			}
 			else {
-				my ($res, $terr) = call_tool($tool, $targs);
+				my ($res, $terr) = call_tool($tool, $targs, { survey_key => $opt->{survey_key} });
 				if ($terr) {
 					$obs = 'tool error: ' . ($terr->{message} // 'bad arguments');
 				}
@@ -4138,6 +4157,7 @@ sub spawn_run {
 		unless defined $dir && length $dir;
 	my ($ok, $text) = eval { spawn_loop($opt, $dir) };
 	my $err = $@;
+	mcp_survey_drop($opt->{'survey_key'}) if defined $opt->{'survey_key'};
 	unlink "$dir/request.json", "$dir/response.json", "$dir/bridge.err";
 	rmdir $dir;
 	if ($err) {
@@ -4194,12 +4214,15 @@ sub call_spawn_agent_tool {
 		return _bad_arg('model must be a non-empty string') unless length $model;
 		return _bad_arg('model must not contain control characters') if $model =~ /[\x00-\x1f\x7f]/;
 	}
-	my ($max_turns, $me) = _int_arg($args->{max_turns}, 'max_turns', 1, 72);
+	# The same budget shape as an agent run: the Coding agent's default turn
+	# budget is 60 (up to 300), and a subagent's wall clock is its own timeout,
+	# raised so a long investigation is not cut short mid-turn.
+	my ($max_turns, $me) = _int_arg($args->{max_turns}, 'max_turns', 1, 300);
 	return _bad_arg($me) if defined $me;
-	$max_turns //= 36;
-	my ($timeout, $te) = _int_arg($args->{timeout}, 'timeout', 5, 1800);
+	$max_turns //= 60;
+	my ($timeout, $te) = _int_arg($args->{timeout}, 'timeout', 5, 3600);
 	return _bad_arg($te) if defined $te;
-	$timeout //= 720;
+	$timeout //= 1800;
 	{
 		lock($SPAWN_LOCK);
 		if ($SPAWN_ACTIVE >= $SPAWN_LIMIT) {
@@ -5120,14 +5143,14 @@ sub mcp_survey_scope_line {
 # answered twice: the caller shows this instead of the tool answer) or note
 # (the line appended to a read/run answer).
 sub mcp_survey_begin {
-	my ($name, $args) = @_;
+	my ($name, $args, $survey_key) = @_;
 	return { kind => 'none' } unless mcp_survey_module_loaded();
 	my $kind = eval { subs::mcp_survey_tool_kind($name, $args) };
 	return { kind => 'none' } unless defined $kind && length $kind && $kind ne 'none';
 	my $limits = mcp_survey_limits();
 	return { kind => 'none' } unless defined $limits;
 	my $now = Time::HiRes::time();
-	my $key = mcp_survey_key($args);
+	my $key = (defined $survey_key && !ref $survey_key && length $survey_key) ? $survey_key : mcp_survey_key($args);
 	# The budget is per thread scope. A call with no scope has no thread
 	# identity, so it is neither counted nor refused: one process-wide bucket
 	# would let one thread's unscoped reads refuse every later thread before
@@ -5202,6 +5225,17 @@ sub mcp_survey_seen_reset {
 	return;
 }
 
+# Forget a finished subagent's survey state and repeat fingerprints, so the
+# process does not keep one bucket per spawn for its lifetime.
+sub mcp_survey_drop {
+	my ($key) = @_;
+	return unless defined $key && !ref $key && length $key;
+	lock($MCP_SURVEY_LOCK);
+	delete $MCP_SURVEY{$key};
+	mcp_survey_seen_reset($key);
+	return;
+}
+
 # Append the survey line to a read/run answer. The scope tool builds its own
 # line and a write/patch answer stays the exact JSON agent_write.pl printed.
 sub mcp_survey_annotate {
@@ -5221,8 +5255,10 @@ sub mcp_survey_annotate {
 }
 
 sub call_tool {
-	my ($name, $args) = @_;
-	my $survey = mcp_survey_begin($name, $args);
+	my ($name, $args, $opts) = @_;
+	my $survey_key = (ref $opts eq 'HASH' && defined $opts->{'survey_key'} && !ref $opts->{'survey_key'})
+		? "$opts->{'survey_key'}" : undef;
+	my $survey = mcp_survey_begin($name, $args, $survey_key);
 	if (ref $survey eq 'HASH' && defined $survey->{'refused'} && length $survey->{'refused'}) {
 		my $scope = privacy_scope_arg($args);
 		return (tool_result(privacy_filter_text($survey->{'refused'}, $scope), 0), undef);

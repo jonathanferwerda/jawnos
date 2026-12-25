@@ -292,13 +292,13 @@
 					</div>
 					<%
 						my $child_turns = &subs::setting_grabber({ app => 'mail', setting => 'coding_child_turns' });
-						$child_turns = 18 unless defined $child_turns && $child_turns =~ /^\d+$/;
+						$child_turns = 60 unless defined $child_turns && $child_turns =~ /^\d+$/;
 						$child_turns = 1 if $child_turns < 1;
-						$child_turns = 54 if $child_turns > 54;
+						$child_turns = 300 if $child_turns > 300;
 					%>
 					<div class="cfg-row">
 						<label><%= &subs::ui('Turns per subagent') %></label>
-						<input type="number" min="1" max="54" class="configure_input" data-reading="configure.plat.coding_child_turns" app="mail" setting="coding_child_turns" value="<%= $child_turns %>" hint="<%= &subs::ui('How many model turns one subagent gets before it stops; the default is 18 and the most is 54') %>">
+						<input type="number" min="1" max="300" class="configure_input" data-reading="configure.plat.coding_child_turns" app="mail" setting="coding_child_turns" value="<%= $child_turns %>" hint="<%= &subs::ui('How many model turns one subagent gets before it stops; the default is 60 and the most is 300') %>">
 					</div>
 					<%
 						my $turns = &subs::setting_grabber({ app => 'mail', setting => 'coding_turns' });

@@ -256,7 +256,14 @@ Tools:
   Only read-only turns advance it (checks and refused turns do not; a
   build-shaped `terminal` is a check, a survey-shaped one a look), two
   refusals in a row end the run, and the limits are configurable per
-  conversation or house-wide. Each turn's reasoning leaves one `NOTE:` line
+  conversation or house-wide. A subagent has the same guardrails, not a
+  smaller set: its default turn budget is the run's 60 (up to 300, Configure
+  → Plat → Coding → Turns per subagent), it gets a research survey budget of
+  its own on the MCP side, and its `agent` toolset is the read-only
+  investigation verbs (`list`, `read`, `grep`, `git`, `tests_for`, `test`,
+  `locate`, `help`, `semantic`, `run`), with a write-scope child adding
+  `write`/`patch` inside its allowed paths and a survey budget like a write
+  run. Each turn's reasoning leaves one `NOTE:` line
   for the next turn, and an incomplete run's final answer carries a handoff
   (reads/writes/why it stopped) into the next run.
   A redirect to `/dev/null` is not staged as a system-path write. A resumed
