@@ -206,6 +206,23 @@ fn control_label(element: &Element) -> Option<String> {
     }
 }
 
+/// Truncate an `alt` label to the content box width (no ellipsis).
+fn fit_alt_text(text: &str, max_width: i32, scale: i32) -> String {
+    if max_width <= 0 {
+        return String::new();
+    }
+    let mut out = String::new();
+    for ch in text.chars() {
+        let mut candidate = out.clone();
+        candidate.push(ch);
+        if text::engine().width(&candidate, scale) > max_width {
+            break;
+        }
+        out = candidate;
+    }
+    out
+}
+
 fn attr_number(element: &Element, name: &str) -> Option<f64> {
     element
         .attr(name)
@@ -1446,7 +1463,20 @@ impl<'a> Layout<'a> {
             }
             _ => None,
         };
-        let declared_height = style.height.or(aspect_height);
+        let replaced_height = match style.replaced_intrinsic_size {
+            Some((intrinsic_width, intrinsic_height))
+                if intrinsic_width > 0
+                    && intrinsic_height > 0
+                    && content_width != intrinsic_width =>
+            {
+                Some(
+                    ((intrinsic_height as i64 * content_width as i64) / intrinsic_width as i64)
+                        .max(1) as i32,
+                )
+            }
+            _ => None,
+        };
+        let declared_height = replaced_height.or(style.height).or(aspect_height);
         // Auto horizontal margins centre a block that declares a width.
         let margin_left = if style.width.is_some() && style.margin_left_auto {
             if style.margin_right_auto {
@@ -1470,7 +1500,10 @@ impl<'a> Layout<'a> {
             });
         }
         let mut children = Vec::new();
-        let content_height = if let Some(label) = control_label(element) {
+        let content_height = if let Some(mut label) = control_label(element) {
+            if element.tag == "img" {
+                label = fit_alt_text(&label, content_width, style.font_scale);
+            }
             let mut height = 0;
             if !label.is_empty() {
                 let scale = style.font_scale;
@@ -5393,7 +5426,7 @@ mod tests {
         let scene = render_scene(&document, &sheet, 40, 30);
         let texts = scene_text_nodes(&scene);
         assert_eq!(texts.len(), 1);
-        assert_eq!(texts[0].1, "Logo");
+        assert_eq!(texts[0].1, "Log");
         let frame = render_frame(&document, &sheet, 40, 30);
         assert_eq!(frame.pixel(0, 0), Color::BLACK, "alt text paints over the box");
         assert_eq!(frame.pixel(19, 9), Color::rgba(255, 0, 0, 255));
@@ -5429,6 +5462,45 @@ mod tests {
         assert_eq!(frame.pixel(30, 0), Color::rgba(0, 0, 255, 255));
         assert_eq!(frame.pixel(49, 7), Color::rgba(0, 0, 255, 255));
         assert_eq!(frame.pixel(30, 8), Color::WHITE);
+    }
+
+    #[test]
+    fn image_scales_height_from_its_attribute_aspect_ratio() {
+        let document = parse("<img class=\"pic\" width=\"20\" height=\"10\" alt=\"\">");
+        let sheet = StyleSheet::parse(".pic { width: 40px; background: #ff0000; }");
+        let frame = render_frame(&document, &sheet, 60, 40);
+        assert_eq!(frame.pixel(39, 19), Color::rgba(255, 0, 0, 255));
+        assert_eq!(frame.pixel(40, 0), Color::WHITE);
+        assert_eq!(frame.pixel(0, 20), Color::WHITE);
+        assert_eq!(document_height(&document, &sheet, 60), 20);
+    }
+
+    #[test]
+    fn image_css_height_wins_over_the_attribute_aspect_ratio() {
+        let document = parse("<img class=\"pic\" width=\"20\" height=\"10\" alt=\"\">");
+        let sheet = StyleSheet::parse(".pic { width: 40px; height: 10px; background: #ff0000; }");
+        assert_eq!(document_height(&document, &sheet, 60), 10);
+    }
+
+    #[test]
+    fn image_alt_text_is_truncated_to_the_content_box() {
+        let document = parse("<img class=\"pic\" width=\"60\" height=\"20\" alt=\"Hello world\">");
+        let sheet = StyleSheet::parse(".pic { color: #00ff00; background: #000000; }");
+        let scene = render_scene(&document, &sheet, 80, 30);
+        let texts = scene_text_nodes(&scene);
+        assert_eq!(texts.len(), 1);
+        assert!(texts[0].1.starts_with("Hello"), "{}", texts[0].1);
+        assert!(texts[0].0.right() <= 60, "{}", texts[0].1);
+
+        let narrow = parse("<img class=\"pic\" width=\"20\" height=\"20\" alt=\"Hello world\">");
+        let scene = render_scene(&narrow, &sheet, 80, 30);
+        let texts = scene_text_nodes(&scene);
+        assert_eq!(texts.len(), 1);
+        assert!(texts[0].1.len() < "Hello world".len());
+        assert!(texts[0].0.right() <= 20, "{}", texts[0].1);
+
+        let empty = parse("<img class=\"pic\" width=\"20\" height=\"20\" alt=\"\">");
+        assert!(scene_text_nodes(&render_scene(&empty, &sheet, 80, 30)).is_empty());
     }
 
     #[test]

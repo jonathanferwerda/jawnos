@@ -1229,6 +1229,13 @@ like(read_file("$crate/src/style.rs"), qr/fn apply_replaced_ua/,
 like(read_file("$crate/src/layout.rs"),
 	qr/fn replaced_elements_paint_boxes_from_attributes_and_alt_text/,
 	'and paint their boxes and alt text');
+like(read_file("$crate/src/style.rs"), qr/replaced_intrinsic_size/,
+	'replaced elements keep their attribute aspect ratio');
+like(read_file("$crate/src/layout.rs"), qr/fn fit_alt_text/,
+	'and fit img alt text to the content box');
+like(read_file("$root/docs/compositor-backed-engine.md"),
+	qr/A3 replaced-element attribute ratio and alt-text fitting landed 2026-12-25/,
+	'and records the replaced-element ratio slice');
 like(read_file("$root/docs/compositor-backed-engine.md"),
 	qr/A3 replaced elements landed 2026-12-23/,
 	'and records the replaced-elements slice');

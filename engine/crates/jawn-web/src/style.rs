@@ -923,6 +923,9 @@ pub struct ComputedStyle {
     pub grid_area: u32,
     /// Preferred `aspect-ratio` as `(width, height)`; derives an auto height.
     pub aspect_ratio: Option<(i32, i32)>,
+    /// Attribute width/height aspect size of a replaced element; cleared when
+    /// CSS `height` or `aspect-ratio` overrides it.
+    pub replaced_intrinsic_size: Option<(i32, i32)>,
 }
 
 impl Default for ComputedStyle {
@@ -1008,6 +1011,7 @@ impl ComputedStyle {
             grid_areas: GridAreas::default(),
             grid_area: 0,
             aspect_ratio: None,
+            replaced_intrinsic_size: None,
             justify_items: JustifyItems::Stretch,
             justify_self: None,
             position: Position::Static,
@@ -1099,6 +1103,7 @@ impl ComputedStyle {
             grid_areas: GridAreas::default(),
             grid_area: 0,
             aspect_ratio: None,
+            replaced_intrinsic_size: None,
             justify_items: JustifyItems::Stretch,
             justify_self: None,
             position: Position::Static,
@@ -1309,6 +1314,12 @@ fn apply_replaced_ua(element: &Element, style: &mut ComputedStyle) {
     }
     if style.background.is_none() {
         style.background = Some(Color::rgba(224, 224, 224, 255));
+    }
+    if let (Some(width), Some(height)) = (
+        attr_dimension(element, "width"),
+        attr_dimension(element, "height"),
+    ) {
+        style.replaced_intrinsic_size = Some((width, height));
     }
 }
 
@@ -2015,6 +2026,7 @@ fn apply_property(style: &mut ComputedStyle, property: &str, value: &str, parent
         "height" => {
             if let Some(px) = parse_length(value) {
                 style.height = Some(px.max(0));
+                style.replaced_intrinsic_size = None;
             }
         }
         "box-sizing" => match value.to_ascii_lowercase().as_str() {
@@ -2227,6 +2239,7 @@ fn apply_property(style: &mut ComputedStyle, property: &str, value: &str, parent
         "aspect-ratio" => {
             if let Some(ratio) = parse_aspect_ratio(value) {
                 style.aspect_ratio = ratio;
+                style.replaced_intrinsic_size = None;
             }
         }
         _ => {}
@@ -4274,6 +4287,31 @@ mod tests {
         assert_eq!(style.display, Display::InlineBlock);
         assert_eq!(style.width, Some(Length::Px(300)));
         assert_eq!(style.height, Some(150));
+    }
+
+    #[test]
+    fn replaced_elements_track_the_attribute_ratio_until_css_overrides_it() {
+        let sheet = StyleSheet::parse(
+            ".w { width: 40px; } .h { height: 12px; } .r { aspect-ratio: 1 / 1; }",
+        );
+        let img = el("img", &[("class", "w"), ("width", "20"), ("height", "10")]);
+        let style = compute_style(&img, &[], &ComputedStyle::initial(), &sheet);
+        assert_eq!(style.width, Some(Length::Px(40)));
+        assert_eq!(style.height, Some(10));
+        assert_eq!(style.replaced_intrinsic_size, Some((20, 10)));
+
+        let forced = el("img", &[("class", "w h"), ("width", "20"), ("height", "10")]);
+        let style = compute_style(&forced, &[], &ComputedStyle::initial(), &sheet);
+        assert_eq!(style.height, Some(12));
+        assert_eq!(style.replaced_intrinsic_size, None);
+
+        let ratio = el("img", &[("class", "r"), ("width", "20"), ("height", "10")]);
+        let style = compute_style(&ratio, &[], &ComputedStyle::initial(), &sheet);
+        assert_eq!(style.replaced_intrinsic_size, None);
+
+        let single = el("img", &[("width", "20")]);
+        let style = compute_style(&single, &[], &ComputedStyle::initial(), &style_sheet_empty());
+        assert_eq!(style.replaced_intrinsic_size, None);
     }
 
     fn style_sheet_empty() -> StyleSheet {

@@ -4875,6 +4875,21 @@ compiled for Android.
   `scripts/agent_jobs.pl post` refuses a duplicate job with the same parent and
   normalized title (or an explicit `--task`) unless `--allow-duplicate` is
   passed, with tests in `t/2120-agent-jobs-board.t`.
+
+### A3 replaced-element ratio and alt-text fitting landed 2026-12-25
+
+- **A3 replaced-element attribute ratio and alt-text fitting landed 2026-12-25:**
+  `src/style.rs` records a replaced element's `width`/`height` attribute ratio
+  (`replaced_intrinsic_size`, cleared when CSS `height` or `aspect-ratio` wins);
+  `src/layout.rs` scales the content height from that ratio when CSS changes the
+  used width, and truncates an `img`'s `alt` label to the content box (no
+  ellipsis). The landed `img` 16×16 default and decoded `img` paint are
+  unchanged. Tests:
+  `replaced_elements_track_the_attribute_ratio_until_css_overrides_it`,
+  `image_scales_height_from_its_attribute_aspect_ratio`,
+  `image_css_height_wins_over_the_attribute_aspect_ratio`,
+  `image_alt_text_is_truncated_to_the_content_box` and
+  `t/2105-jawn-web-engine.t`.
 ### A5 remaining two slices landed 2026-12-24
 
 - **A5 WebAuthn attestation breadth landed 2026-12-24:** `webauthn.rs` parses
