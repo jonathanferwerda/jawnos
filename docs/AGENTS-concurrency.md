@@ -243,7 +243,8 @@ are the shared playbook for what agents should build, fix, verify or watch for.
   long-pressing) a Roadmap card, Graph slice or drawer slice offers the same **Send to Agent**,
   and **Prompt to Agent** builds the prompt without a model call and stages it in a fresh Agent
   conversation for Enter to send through the normal cacheable coding chat path; both also sit in
-  the drawer action row. Starting is gated:
+  the drawer action row. When the slice already has a thread, **View Agent** replaces them in the
+  drawer and the menu and opens that thread. Starting is gated:
   `agent_jobs.pl gate --id N` checks `depends_on` are done and no active job shares a path, and
   `intelligence_claim_thread_start` refuses a blocked slice. `POST /manager/intelligence/claims/ready`
   (action `92020`) lists ready child slices with editable prompts and blocked reasons;

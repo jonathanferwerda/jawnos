@@ -32,7 +32,7 @@
 	}
 } %>
 <% my $has_rest = length($rest) > 0; %>
-<div class="claim_job_detail_inner" data-job-id="<%= $j->{'id'} %>">
+<div class="claim_job_detail_inner" data-job-id="<%= $j->{'id'} %>" data-thread="<%= $j->{'thread'} // '' %>" data-host="<%= $j->{'host'} // '' %>">
 	<div class="claim_job_detail_head">
 		<div class="claim_job_detail_ids">
 			<span class="wb_id"><%= $j->{'id'} %></span>
@@ -73,13 +73,14 @@
 	<div class="claim_job_actions">
 		<button type="button" class="claim_job_decompose hover" data-job-id="<%= $j->{'id'} %>" hint="<%= &subs::ui('Ask the model for child slices') %>"><%= &subs::ui('Break into slices') %></button>
 		<button type="button" class="claim_job_prompt_open hover" data-job-id="<%= $j->{'id'} %>" hint="<%= &subs::ui('Build a reviewable coding prompt') %>"><%= &subs::ui('Make prompt') %></button>
+		<% if (length($j->{'thread'} // '')) { %>
+		<button type="button" class="claim_job_thread_open hover" data-conversation="<%= $j->{'thread'} %>" data-host="<%= $j->{'host'} || 'local' %>" hint="<%= &subs::ui('View the coding agent thread') %>"><%= &subs::ui('View Agent') %></button>
+		<% } else { %>
 		<button type="button" class="claim_job_prompt_agent hover" data-job-id="<%= $j->{'id'} %>" hint="<%= &subs::ui('Fill a new agent conversation with this prompt (the edited prompt when Make prompt is open); press Enter to run it') %>"><%= &subs::ui('Prompt to Agent') %></button>
 		<button type="button" class="claim_job_send_agent hover" data-job-id="<%= $j->{'id'} %>" hint="<%= &subs::ui('Start a coding thread for this slice now') %>"><%= &subs::ui('Send to Agent') %></button>
+		<% } %>
 		<% if (@kids) { %>
 		<button type="button" class="claim_job_ready_open hover" data-job-id="<%= $j->{'id'} %>" hint="<%= &subs::ui('Review and start slices whose dependencies are done') %>"><%= &subs::ui('Start ready slices') %></button>
-		<% } %>
-		<% if (length($j->{'thread'} // '')) { %>
-		<button type="button" class="claim_job_thread_open hover" data-conversation="<%= $j->{'thread'} %>" data-host="<%= $j->{'host'} || 'local' %>" hint="<%= &subs::ui('Open the coding thread') %>"><%= &subs::ui('Open thread') %></button>
 		<% } %>
 	</div>
 	<div class="claim_job_proposal" hidden></div>

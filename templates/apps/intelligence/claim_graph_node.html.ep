@@ -19,7 +19,7 @@
 <% my $status_group = (ref $status_group eq 'CODE') ? $status_group : sub { return 'open' }; %>
 <% my $vote = $n->{'vote'} // ''; %>
 <% my $priority = $vote eq 'up' ? 2 : $vote eq 'down' ? 0 : 1; %>
-<div class="claim_graph_node claim_graph_depth_<%= $depth %>" data-job-id="<%= $id %>" data-job-detail="<%= $id %>" data-status="<%= $status %>" data-status-group="<%= $status_group->($n->{'status'}) %>" data-type="<%= join(' ', @{ $type_keys->($n) }) %>" data-date="<%= $n->{'created_at'} // 0 %>" data-priority="<%= $priority %>" data-search="<%= $search_blob->($n) %>" role="button" tabindex="0">
+<div class="claim_graph_node claim_graph_depth_<%= $depth %>" data-job-id="<%= $id %>" data-job-detail="<%= $id %>" data-thread="<%= $n->{'thread'} // '' %>" data-host="<%= $n->{'host'} // '' %>" data-status="<%= $status %>" data-status-group="<%= $status_group->($n->{'status'}) %>" data-type="<%= join(' ', @{ $type_keys->($n) }) %>" data-date="<%= $n->{'created_at'} // 0 %>" data-priority="<%= $priority %>" data-search="<%= $search_blob->($n) %>" role="button" tabindex="0">
 	<div class="claim_graph_node_head">
 		<span class="wb_id"><%= $id %></span>
 		<% if (defined $n->{'order'}) { %><span class="claim_graph_order" hint="<%= &subs::ui('Order') %>"><%= $n->{'order'} %></span><% } %>

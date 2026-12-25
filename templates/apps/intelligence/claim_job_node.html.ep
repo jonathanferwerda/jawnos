@@ -3,7 +3,7 @@
 <% my $n = (ref $node eq 'HASH') ? $node : {}; %>
 <% my @kids = grep { ref $_ eq 'HASH' } @{ (ref $n->{'children'} eq 'ARRAY') ? $n->{'children'} : [] }; %>
 <% my $status = $n->{'status'} // 'open'; %>
-<li class="claim_slice" data-job-id="<%= $n->{'id'} %>">
+<li class="claim_slice" data-job-id="<%= $n->{'id'} %>" data-thread="<%= $n->{'thread'} // '' %>" data-host="<%= $n->{'host'} // '' %>">
 	<button type="button" class="claim_slice_open" data-job-id="<%= $n->{'id'} %>" hint="<%= &subs::ui('Open this slice') %>">
 		<span class="wb_id"><%= $n->{'id'} %></span>
 		<span class="claim_job_status claim_job_status_<%= $status %>"><%= $status %></span>

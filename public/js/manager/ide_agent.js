@@ -2448,15 +2448,17 @@ $(document).on('click', '.claim_slice_open, .claim_job_ancestor', function (e) {
 // Right-click (or long-press) a Roadmap card, a Graph node/slice, an Audit row
 // or a drawer slice to send it to the Agent pane. Delegated so the 3-second
 // board refresh cannot drop it; only the nearest matching node answers, so a
-// nested graph slice is not shadowed by its parent card.
+// nested graph slice is not shadowed by its parent card. A slice already sent
+// to the Agent (its data-thread) offers View Agent instead.
 $(document).on('contextmenu', ide_claim_menu_sel, function (e) {
 	var nearest = $(e.target).closest(ide_claim_menu_sel);
 	if (nearest.length && nearest[0] !== this) { return; }
-	var id = $(this).attr('data-job-id') || '';
+	var el = $(this);
+	var id = el.attr('data-job-id') || '';
 	if (!id) { return; }
 	e.preventDefault();
 	e.stopPropagation();
-	ideClaimMenuShow(e.clientX || 0, e.clientY || 0, id);
+	ideClaimMenuShow(e.clientX || 0, e.clientY || 0, id, el.attr('data-thread') || '', el.attr('data-host') || '');
 });
 
 // Ask the coding-assistant role for child slices and show a reviewable preview;
@@ -2800,13 +2802,19 @@ function ideClaimMenuButton(label, hint, handler) {
 		});
 }
 
-function ideClaimMenuShow(x, y, id) {
+function ideClaimMenuShow(x, y, id, thread, host) {
 	id = String(id || '');
 	if (!id) { return; }
+	thread = String(thread || '');
+	host = String(host || 'local');
 	ideClaimMenuClose();
 	var menu = $('<div class="ide_claim_menu" role="menu"></div>');
-	menu.append(ideClaimMenuButton('Send to Agent', 'Start a coding thread for this slice now', function () { ideClaimSendToAgent(id); }));
-	menu.append(ideClaimMenuButton('Prompt to Agent', 'Fill a new agent conversation with this slice prompt', function () { ideClaimPromptToAgent(id); }));
+	if (thread) {
+		menu.append(ideClaimMenuButton('View Agent', 'Open the coding agent thread for this slice', function () { ideClaimThreadOpen(thread, host); }));
+	} else {
+		menu.append(ideClaimMenuButton('Send to Agent', 'Start a coding thread for this slice now', function () { ideClaimSendToAgent(id); }));
+		menu.append(ideClaimMenuButton('Prompt to Agent', 'Fill a new agent conversation with this slice prompt', function () { ideClaimPromptToAgent(id); }));
+	}
 	$('body').append(menu);
 	var w = menu.outerWidth() || 170;
 	var h = menu.outerHeight() || 80;

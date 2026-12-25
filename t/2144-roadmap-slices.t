@@ -59,6 +59,8 @@ like($detail, qr/No slices yet/, 'the detail partial explains an empty tree');
 
 like($node, qr/claim_slice_open/, 'a slice node opens its own detail');
 like($node, qr/data-job-id=/, 'a slice node carries its job id');
+like($node, qr/data-thread=/, 'a slice node carries its linked thread for the View Agent menu');
+like($node, qr/data-host=/, 'a slice node carries its linked host');
 like($node, qr/include 'apps\/intelligence\/claim_job_node'/, 'a slice node recurses for children');
 
 # The Graph panel draws the roadmap -> job -> subjob kanban and opens detail on click.

@@ -75,14 +75,16 @@ The visible product, using today's run API.
   slices** in the drawer asks the coding-assistant role for child slices, shows a ticked
   preview and posts only the accepted slices. **Make prompt** builds an editable deterministic
   prompt and **Start thread** queues it on the coding agent, links the slice job and opens the
-  conversation in Agent mode; **Open thread** returns to an existing one. **Start ready slices**
+  conversation in Agent mode; **View Agent** returns to an existing one and replaces **Send to
+  Agent** / **Prompt to Agent** once a slice has a thread. **Start ready slices**
   lists the child slices whose dependencies are done and whose paths do not overlap a running
   slice, with an editable prompt each and the blocked reasons; **Start selected threads** starts
   the ticked ones and re-checks the gate for each. The design is in `docs/roadmap-slices.md`. A
   right-click (or long-press) menu on Roadmap cards, Graph nodes/slices, Audit rows and drawer
   slices offers **Send to Agent** (start the slice thread now) and **Prompt to Agent** (stage the
   deterministic prompt in a fresh Agent conversation; Enter sends it through the cacheable coding
-  chat run); the same two actions sit in the drawer.
+  chat run); the same two actions sit in the drawer, and a threaded slice shows **View Agent**
+  instead in both the drawer and the menu.
 - `[x]` `templates/apps/ide_agent.html.ep`: conversation rail + inline chat.
 - `[x]` `public/js/manager/ide_agent.js`: list, select, hydrate, reattach,
   mode toggle; reuse the `codingChat*` renderers.

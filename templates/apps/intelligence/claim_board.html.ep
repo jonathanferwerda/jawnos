@@ -232,7 +232,7 @@ my $search_blob = sub {
 				<% } %>
 				<% foreach my $j (@{$col->{'jobs'}}) { %>
 				<% my $st = $j->{'status'} // 'open'; my $v = $j->{'vote'} // ''; %>
-				<div class="wb_card" data-job-id="<%= $j->{'id'} %>" data-job-detail="<%= $j->{'id'} %>" data-status="<%= $st %>" data-vote="<%= $v %>" data-status-group="<%= $status_group->($j->{'status'}) %>" data-type="<%= join(' ', @{ $job_type_keys->($j) }) %>" data-date="<%= $j->{'created_at'} // 0 %>" data-priority="<%= $v eq 'up' ? 2 : $v eq 'down' ? 0 : 1 %>" data-search="<%= $search_blob->($j) %>" role="button" tabindex="0">
+				<div class="wb_card" data-job-id="<%= $j->{'id'} %>" data-job-detail="<%= $j->{'id'} %>" data-thread="<%= $j->{'thread'} // '' %>" data-host="<%= $j->{'host'} // '' %>" data-status="<%= $st %>" data-vote="<%= $v %>" data-status-group="<%= $status_group->($j->{'status'}) %>" data-type="<%= join(' ', @{ $job_type_keys->($j) }) %>" data-date="<%= $j->{'created_at'} // 0 %>" data-priority="<%= $v eq 'up' ? 2 : $v eq 'down' ? 0 : 1 %>" data-search="<%= $search_blob->($j) %>" role="button" tabindex="0">
 					<div class="wb_card_head">
 						<span class="wb_id"><%= $j->{'id'} %></span>
 						<span class="claim_job_status claim_job_status_<%= $st %>"><%= $st %></span>
@@ -336,7 +336,7 @@ my $search_blob = sub {
 			<% my ($rdone, $rtotal) = $graph_done->($root); %>
 			<% my $rst = $root->{'status'} // 'open'; %>
 			<div class="claim_graph_lane" data-job-id="<%= $root->{'id'} %>">
-				<div class="claim_graph_root claim_graph_node" data-job-id="<%= $root->{'id'} %>" data-job-detail="<%= $root->{'id'} %>" data-status="<%= $rst %>" data-status-group="<%= $status_group->($root->{'status'}) %>" data-type="<%= join(' ', @{ $job_type_keys->($root) }) %>" data-date="<%= $root->{'created_at'} // 0 %>" data-priority="<%= ($root->{'vote'} // '') eq 'up' ? 2 : ($root->{'vote'} // '') eq 'down' ? 0 : 1 %>" data-search="<%= $search_blob->($root) %>" role="button" tabindex="0">
+				<div class="claim_graph_root claim_graph_node" data-job-id="<%= $root->{'id'} %>" data-job-detail="<%= $root->{'id'} %>" data-thread="<%= $root->{'thread'} // '' %>" data-host="<%= $root->{'host'} // '' %>" data-status="<%= $rst %>" data-status-group="<%= $status_group->($root->{'status'}) %>" data-type="<%= join(' ', @{ $job_type_keys->($root) }) %>" data-date="<%= $root->{'created_at'} // 0 %>" data-priority="<%= ($root->{'vote'} // '') eq 'up' ? 2 : ($root->{'vote'} // '') eq 'down' ? 0 : 1 %>" data-search="<%= $search_blob->($root) %>" role="button" tabindex="0">
 					<div class="claim_graph_node_head">
 						<span class="wb_id"><%= $root->{'id'} %></span>
 						<% if (defined $root->{'order'}) { %><span class="claim_graph_order" hint="<%= &subs::ui('Order') %>"><%= $root->{'order'} %></span><% } %>
@@ -421,7 +421,7 @@ my $search_blob = sub {
 		<div class="claim_audit_list">
 			<% foreach my $j (@audit_rows) { %>
 			<% my $st = $j->{'status'} // 'open'; my $v = $j->{'vote'} // ''; %>
-			<div class="claim_audit_row" data-job-id="<%= $j->{'id'} %>" data-vote="<%= $v %>" data-status="<%= $st %>" data-status-group="<%= $status_group->($j->{'status'}) %>" data-type="<%= join(' ', @{ $job_type_keys->($j) }) %>" data-search="<%= $search_blob->($j) %>" data-date="<%= $j->{'created_at'} // 0 %>" data-priority="<%= ($j->{'vote'} // '') eq 'up' ? 2 : ($j->{'vote'} // '') eq 'down' ? 0 : 1 %>">
+			<div class="claim_audit_row" data-job-id="<%= $j->{'id'} %>" data-thread="<%= $j->{'thread'} // '' %>" data-host="<%= $j->{'host'} // '' %>" data-vote="<%= $v %>" data-status="<%= $st %>" data-status-group="<%= $status_group->($j->{'status'}) %>" data-type="<%= join(' ', @{ $job_type_keys->($j) }) %>" data-search="<%= $search_blob->($j) %>" data-date="<%= $j->{'created_at'} // 0 %>" data-priority="<%= ($j->{'vote'} // '') eq 'up' ? 2 : ($j->{'vote'} // '') eq 'down' ? 0 : 1 %>">
 				<div class="claim_audit_head">
 					<span class="wb_id"><%= $j->{'id'} %></span>
 					<span class="claim_job_status claim_job_status_<%= $st %>"><%= $st %></span>
