@@ -66,6 +66,7 @@ enum Node {
         max: Option<usize>,
         greedy: bool,
     },
+    Lookahead(Box<Node>, bool),
 }
 
 /// A compiled regular expression.
@@ -261,11 +262,20 @@ impl<'a> PatternParser<'a> {
         match ch {
             '(' => {
                 let mut index = None;
+                let mut lookahead: Option<bool> = None;
                 if self.peek() == Some('?') {
                     self.pos += 1;
                     match self.peek() {
                         Some(':') => {
                             self.pos += 1;
+                        }
+                        Some('=') => {
+                            self.pos += 1;
+                            lookahead = Some(false);
+                        }
+                        Some('!') => {
+                            self.pos += 1;
+                            lookahead = Some(true);
                         }
                         other => {
                             return Err(format!(
@@ -282,7 +292,11 @@ impl<'a> PatternParser<'a> {
                 if !self.eat(')') {
                     return Err("unclosed group in regex".to_string());
                 }
-                Ok(Node::Group(Box::new(inner), index))
+                if let Some(negative) = lookahead {
+                    Ok(Node::Lookahead(Box::new(inner), negative))
+                } else {
+                    Ok(Node::Group(Box::new(inner), index))
+                }
             }
             '[' => self.parse_class(),
             '.' => Ok(Node::Any),
@@ -326,7 +340,11 @@ impl<'a> PatternParser<'a> {
             'n' => Ok(Node::Literal('\n')),
             'r' => Ok(Node::Literal('\r')),
             't' => Ok(Node::Literal('\t')),
+            'f' => Ok(Node::Literal('\u{0C}')),
+            'v' => Ok(Node::Literal('\u{0B}')),
             '0' => Ok(Node::Literal('\0')),
+            'x' => Ok(Node::Literal(self.parse_hex_escape(2)?)),
+            'u' => Ok(Node::Literal(self.parse_hex_escape(4)?)),
             'b' => Ok(Node::Empty), // word boundary is relaxed in this subset
             other => Ok(Node::Literal(other)),
         }
@@ -366,6 +384,18 @@ impl<'a> PatternParser<'a> {
                             self.pos = save;
                             atoms.push(ClassAtom::Range(low, high));
                         }
+                        Some('\\') => {
+                            self.pos += 1;
+                            match self.parse_class_escape()? {
+                                ClassAtom::Range(_, end) => {
+                                    atoms.push(ClassAtom::Range(low, end));
+                                }
+                                other => {
+                                    atoms.push(ClassAtom::Range(low, high));
+                                    atoms.push(other);
+                                }
+                            }
+                        }
                         Some(end) => {
                             self.pos += 1;
                             atoms.push(ClassAtom::Range(low, end));
@@ -393,8 +423,34 @@ impl<'a> PatternParser<'a> {
             'n' => ClassAtom::Range('\n', '\n'),
             'r' => ClassAtom::Range('\r', '\r'),
             't' => ClassAtom::Range('\t', '\t'),
+            'f' => ClassAtom::Range('\u{0C}', '\u{0C}'),
+            'v' => ClassAtom::Range('\u{0B}', '\u{0B}'),
+            'b' => ClassAtom::Range('\u{08}', '\u{08}'),
+            '0' => ClassAtom::Range('\0', '\0'),
+            'x' => {
+                let ch = self.parse_hex_escape(2)?;
+                ClassAtom::Range(ch, ch)
+            }
+            'u' => {
+                let ch = self.parse_hex_escape(4)?;
+                ClassAtom::Range(ch, ch)
+            }
             other => ClassAtom::Range(other, other),
         })
+    }
+
+    fn parse_hex_escape(&mut self, digits: usize) -> Result<char, String> {
+        let mut value = 0u32;
+        for _ in 0..digits {
+            let Some(ch) = self.bump() else {
+                return Err("truncated escape in regex".to_string());
+            };
+            let Some(digit) = ch.to_digit(16) else {
+                return Err(format!("invalid hex escape digit '{ch}' in regex"));
+            };
+            value = value * 16 + digit;
+        }
+        char::from_u32(value).ok_or_else(|| "invalid code point in regex escape".to_string())
     }
 
     fn parse_quantifier(&mut self, atom: Node) -> Result<Node, String> {
@@ -562,6 +618,21 @@ impl<'a> Matcher<'a> {
                 out
             }
             Node::Seq(nodes) => self.match_seq_all(nodes, pos, caps),
+            Node::Lookahead(inner, negative) => {
+                let found = self.match_node_all(inner, pos, caps).into_iter().next();
+                if *negative {
+                    if found.is_none() {
+                        vec![(pos, caps.clone())]
+                    } else {
+                        Vec::new()
+                    }
+                } else {
+                    match found {
+                        Some((_, next_caps)) => vec![(pos, next_caps)],
+                        None => Vec::new(),
+                    }
+                }
+            }
             Node::Repeat {
                 node,
                 min,
@@ -731,5 +802,15 @@ mod tests {
         assert!(Regex::compile("[abc", "").is_err());
         assert!(Regex::compile("a{2", "").is_ok());
         assert!(Regex::compile("*a", "").is_err());
+    }
+
+    #[test]
+    fn lookahead_assertions_and_escaped_classes() {
+        assert_eq!(find("a(?=b)", "", "ab"), Some("a".to_string()));
+        assert_eq!(find("a(?=b)", "", "ac"), None);
+        assert_eq!(find("a(?!b)", "", "ac"), Some("a".to_string()));
+        assert_eq!(find("a(?!b)", "", "ab"), None);
+        assert_eq!(find("[\\x20\\t]+", "", "a \t b"), Some(" \t ".to_string()));
+        assert_eq!(find("[^\\0-\\x7f]", "", "abc\u{e9}"), Some("\u{e9}".to_string()));
     }
 }

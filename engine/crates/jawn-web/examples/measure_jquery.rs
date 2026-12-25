@@ -15,7 +15,7 @@
 //!       [--mode native|external|gated] [--runtime jawnjs] [--jquery-file PATH] \
 //!       [--frames N] [--width N] [--height N]
 
-use jawn_web::{measure_page, select_runtime, JQueryPolicy, Page, PagePolicy};
+use jawn_web::{measure_page, select_runtime, JQueryPolicy, JsValue, Page, PagePolicy};
 
 const URL: &str = "https://box.jawnos.test/manager/clock";
 
@@ -166,6 +166,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .first()
         .map(|failure| failure.summary())
         .unwrap_or_default();
+    let measured = match runtime.eval("String(globalThis.__jquery_measured || '')") {
+        Ok(JsValue::String(text)) => text,
+        _ => String::new(),
+    };
 
     let measurement = measure_page(&page, width, height, frames);
     let idle = match idle_wakeup_ms {
@@ -173,7 +177,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         None => "null".to_string(),
     };
     println!(
-        "{{\"machine\":\"{}\",\"mode\":\"{}\",\"runtime\":\"{}\",\"backend\":\"{}\",\"startup_ms\":{:.3},\"frame_ms\":{:.3},\"active_ms\":{:.3},\"frames\":{},\"cpu_ms\":{:.3},\"rss_kb\":{},\"pss_kb\":{},\"idle_wakeup_ms\":{},\"animation_frames\":{},\"jquery_enabled\":{},\"scripts_run\":{},\"script_failures\":{},\"failure_sample\":\"{}\",\"capabilities\":\"{}\"}}",
+        "{{\"machine\":\"{}\",\"mode\":\"{}\",\"runtime\":\"{}\",\"backend\":\"{}\",\"startup_ms\":{:.3},\"frame_ms\":{:.3},\"active_ms\":{:.3},\"frames\":{},\"cpu_ms\":{:.3},\"rss_kb\":{},\"pss_kb\":{},\"idle_wakeup_ms\":{},\"animation_frames\":{},\"jquery_enabled\":{},\"scripts_run\":{},\"script_failures\":{},\"failure_sample\":\"{}\",\"measured\":\"{}\",\"capabilities\":\"{}\"}}",
         escape(&measurement.machine),
         escape(&mode),
         escape(&runtime_name),
@@ -191,6 +195,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         report.executed,
         report.failures.len(),
         escape(&failure_sample),
+        escape(&measured),
         escape(&capabilities),
     );
     Ok(())

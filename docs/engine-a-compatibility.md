@@ -222,8 +222,27 @@ padding/border-aware dimensions, `offset` setter, document/window
 `scrollTop`). Tests: the five `jawnjs_runs_jquery_*` cases in
 `engine/crates/jawn-web/tests/a48_native_jquery.rs`. A4.8.5 measurements
 landed 2026-12-24 (see `docs/compositor-backed-engine.md` §5); remaining:
-A4.8.2 external jQuery 3.6.1 runtime (job slice 00000076) and the durable
-phone measurement runner (00000078).
+A4.8.2 external jQuery 3.6.1 runtime (job slice 00000076, landed 2026-12-25
+below) and the durable phone measurement runner (00000078, landed 2026-12-24).
+
+**A4.8.2 external jQuery 3.6.1 runtime landed 2026-12-25:** vendored
+`public/js/jquery.js` 3.6.1 loads and runs the A4.8 page matrix under `jawnjs`
+in `measure_jquery --mode external` with 0 script failures (`scripts_run: 2`,
+`measured: 3,one,true,1`, `jquery_enabled: false`); native remains policy-gated.
+The closing slices: RegExp lookahead `(?=...)`/`(?!...)`, `\xHH`/`\uHHHH`/`\f`/
+`\v`/`\b` escapes and escaped class ranges (`engine/crates/jawnjs/src/regex.rs`);
+assignment target evaluation before the RHS, named function expression
+self-binding, `String.prototype.concat` and generic array-like
+`Array.prototype.push` (`engine/crates/jawnjs/src/runtime.rs`);
+`document.implementation.createHTMLDocument` in the DOM shim
+(`engine/crates/jawn-web/src/dom_bindings.rs`); and `measured` in
+`measure_jquery`. Tests:
+`lookahead_assertions_and_escaped_classes`,
+`assignment_evaluates_target_before_right_hand_side`,
+`named_function_expression_binds_its_own_name`,
+`string_concat_joins_arguments`, `array_push_is_generic_over_array_like_objects`,
+`jawnjs_runs_vendored_jquery_361_as_an_external_script` and
+`t/2167-jawn-web-a48-external-jquery.t`.
 
 ## A4.6 jawnjs house JavaScript compatibility report (2026-12-24)
 
@@ -280,6 +299,11 @@ run its page on jawnjs and is measured across box, laptop and phone (see
 methods/instanceof, 00000074 Symbol/WeakMap/BigInt, 00000075 parse budgets,
 00000076 A4.8.2 external jQuery 3.6.1 on jawnjs, 00000077 house WebUI
 parse/run harness, 00000078 durable phone measurement runner.
+
+**Update 2026-12-25:** after slices 00000069–00000075 and the A4.8.2 runtime
+slices, the external jQuery 3.6.1 no longer stops at `Math.random`
+(`random is not a function` was the 2026-12-24 state); it loads and runs the
+A4.8 page matrix under `jawnjs` with 0 script failures (see A4.8.2 above).
 
 ## 3. A engine build and acceptance plan
 

@@ -994,6 +994,26 @@ pub const DOM_SHIM_JS: &str = r#"
     fragment._fragment = true;
     return fragment;
   };
+  document.implementation = {
+    createHTMLDocument: function (title) {
+      var head = document.createElement('head');
+      var body = document.createElement('body');
+      return {
+        nodeType: 9,
+        nodeName: '#document',
+        title: title === undefined ? '' : String(title),
+        head: head,
+        body: body,
+        documentElement: document.createElement('html'),
+        createElement: function (tag) { return document.createElement(tag); },
+        createTextNode: function (text) { return document.createTextNode(text); },
+        createComment: function (text) { return document.createComment(text); },
+        createDocumentFragment: function () { return document.createDocumentFragment(); },
+        querySelector: function (selector) { return document.querySelector(selector); },
+        querySelectorAll: function (selector) { return document.querySelectorAll(selector); }
+      };
+    }
+  };
   Object.defineProperty(document, 'documentElement', {
     get: function () { return wrap(__jawn_dom_document_element()); },
     enumerable: true

@@ -928,9 +928,10 @@ impl Runtime {
             if let Value::Num(n) = value {
                 return self.call_number_method(*n, key, args);
             }
-            Err(Signal::Throw(
-                self.error_value("TypeError", "method call on a non-object"),
-            ))
+            Err(Signal::Throw(self.error_value(
+                "TypeError",
+                &format!("method call '{key}' on a non-object"),
+            )))
         })();
         result.map_err(|signal| self.signal_to_error(signal))
     }
@@ -2133,16 +2134,31 @@ impl Runtime {
                 Ok(Value::Obj(id))
             }
             Expr::Function { name, params, body, .. } => {
+                let self_env = name.as_ref().map(|_| {
+                    Rc::new(RefCell::new(Env {
+                        vars: BTreeMap::new(),
+                        parent: Some(env.clone()),
+                    }))
+                });
                 let user = UserFn {
                     params: params.clone(),
                     body: body.clone(),
-                    env: env.clone(),
+                    env: self_env
+                        .as_ref()
+                        .map(|scope| scope.clone())
+                        .unwrap_or_else(|| env.clone()),
                     arrow: false,
                 };
                 let id = self.alloc(ObjKind::Function {
                     f: Func::User(user),
                     name: name.clone(),
                 });
+                if let (Some(name), Some(scope)) = (name.as_ref(), self_env.as_ref()) {
+                    scope
+                        .borrow_mut()
+                        .vars
+                        .insert(name.clone(), Value::Obj(id));
+                }
                 Ok(Value::Obj(id))
             }
             Expr::Arrow { params, body } => {
@@ -2220,11 +2236,36 @@ impl Runtime {
                 }
             }
             Expr::Assign { op, target, value } => {
+                enum Slot<'a> {
+                    Ident(&'a str),
+                    Member(Value, String),
+                }
+                // ECMAScript evaluates the assignment target reference before the
+                // right-hand side; a chained `(o.p = {...}).x = o.p.y = ...`
+                // depends on that order.
+                let slot = match target.as_ref() {
+                    Expr::Ident(name) => Slot::Ident(name),
+                    Expr::Member { object, prop } => {
+                        let receiver = self.eval_expr(object, env)?;
+                        let key = self.member_key(prop, env)?;
+                        Slot::Member(receiver, key)
+                    }
+                    _ => return Err(Signal::fatal("invalid assignment target")),
+                };
+                let current = match op {
+                    AssignOp::Set => None,
+                    _ => Some(match &slot {
+                        Slot::Ident(name) => self.lookup_ident(env, name),
+                        Slot::Member(receiver, key) => {
+                            self.read_member(receiver.clone(), key)?
+                        }
+                    }),
+                };
                 let rhs = self.eval_expr(value, env)?;
                 let new_value = match op {
                     AssignOp::Set => rhs,
                     _ => {
-                        let current = self.eval_expr(target, env)?;
+                        let current = current.unwrap_or(Value::Undefined);
                         let combined = match op {
                             AssignOp::Add => binary_add(current, rhs),
                             AssignOp::Sub => Ok(binary_num(current, rhs, |a, b| a - b)),
@@ -2256,7 +2297,12 @@ impl Runtime {
                         combined?
                     }
                 };
-                self.assign_target(target, new_value.clone(), env)?;
+                match &slot {
+                    Slot::Ident(name) => self.assign_ident(env, name, new_value.clone()),
+                    Slot::Member(receiver, key) => {
+                        self.write_member(receiver.clone(), key, new_value.clone())?
+                    }
+                }
                 Ok(new_value)
             }
             Expr::Conditional { test, then, els } => {
@@ -2715,9 +2761,10 @@ impl Runtime {
             if let Value::Num(n) = &receiver {
                 return self.call_number_method(*n, &key, &values);
             }
-            return Err(Signal::Throw(
-                self.error_value("TypeError", "method call on a non-object"),
-            ));
+            return Err(Signal::Throw(self.error_value(
+                "TypeError",
+                &format!("method call '{key}' on a non-object"),
+            )));
         }
 
         if let Expr::Function { name, params, body } = callee {
@@ -3242,6 +3289,13 @@ impl Runtime {
                 Ok(Value::Str(chars[begin..end].iter().collect()))
             }
             "trim" => Ok(Value::Str(text.trim().to_string())),
+            "concat" => {
+                let mut out = String::from(text);
+                for value in args {
+                    out.push_str(&to_string_value(value));
+                }
+                Ok(Value::Str(out))
+            }
             "substring" => {
                 let chars: Vec<char> = text.chars().collect();
                 let len = chars.len();
@@ -5726,18 +5780,24 @@ fn array_proto_push(
     _new: bool,
 ) -> Result<Value, Signal> {
     if let Value::Obj(id) = this {
-        let length = {
-            let mut object = rt.heap[id.0].borrow_mut();
-            if let ObjKind::Array(elements) = &mut object.kind {
-                elements.extend_from_slice(args);
-                Some(elements.len() as f64)
-            } else {
-                None
-            }
-        };
-        if let Some(length) = length {
-            return Ok(Value::Num(length));
+        let mut object = rt.heap[id.0].borrow_mut();
+        if let ObjKind::Array(elements) = &mut object.kind {
+            elements.extend_from_slice(args);
+            return Ok(Value::Num(elements.len() as f64));
         }
+        // Array.prototype.push is intentionally generic over array-like objects.
+        let mut index = match object.props.get("length") {
+            Some(Value::Num(n)) if n.is_finite() && *n > 0.0 => *n as usize,
+            _ => 0,
+        };
+        for value in args {
+            object.props.insert(index.to_string(), value.clone());
+            index += 1;
+        }
+        object
+            .props
+            .insert("length".to_string(), Value::Num(index as f64));
+        return Ok(Value::Num(index as f64));
     }
     Err(Signal::Throw(
         rt.error_value("TypeError", "Array.prototype.push requires an array"),
@@ -7602,6 +7662,66 @@ mod tests {
         rt.eval("o.p=41;").unwrap();
         assert_eq!(rt.eval("got").unwrap(), Value::Num(41.0));
         assert_eq!(rt.eval("o.p").unwrap(), Value::Num(42.0));
+    }
+
+    #[test]
+    fn array_push_is_generic_over_array_like_objects() {
+        let mut rt = Runtime::new();
+        assert_eq!(
+            rt.eval(
+                "var o = { length: 1, 0: 'a' }; o.push = Array.prototype.push; \
+                 var n = o.push('b'); n + ':' + o.length + ':' + o[0] + o[1]"
+            )
+            .unwrap(),
+            Value::Str("2:2:ab".to_string())
+        );
+    }
+
+    #[test]
+    fn named_function_expression_binds_its_own_name() {
+        let mut rt = Runtime::new();
+        assert_eq!(
+            rt.eval("var f = function recur(n){ return n <= 1 ? 1 : n * recur(n - 1); }; f(5)")
+                .unwrap(),
+            Value::Num(120.0)
+        );
+        assert_eq!(
+            rt.eval("typeof recur").unwrap(),
+            Value::Str("undefined".to_string())
+        );
+        // A closure created inside the named expression still sees itself.
+        assert_eq!(
+            rt.eval("var g = function twice(fn){ return function(){ return fn(); }; }; var h = g(function(){ return 7; }); h()").unwrap(),
+            Value::Num(7.0)
+        );
+    }
+
+    #[test]
+    fn string_concat_joins_arguments() {
+        let mut rt = Runtime::new();
+        assert_eq!(
+            rt.eval("'a'.concat('b', 1, true)").unwrap(),
+            Value::Str("ab1true".to_string())
+        );
+        assert_eq!(rt.eval("''.concat()").unwrap(), Value::Str(String::new()));
+    }
+
+    #[test]
+    fn assignment_evaluates_target_before_right_hand_side() {
+        let mut rt = Runtime::new();
+        rt.eval(
+            "var a = {}; var outer = (a.p = { q: 1 }).scrollTop = a.p.scrollLeft = { set: 5 };",
+        )
+        .unwrap();
+        assert_eq!(rt.eval("a.p.q").unwrap(), Value::Num(1.0));
+        assert_eq!(rt.eval("a.p.scrollLeft.set").unwrap(), Value::Num(5.0));
+        assert_eq!(rt.eval("a.p.scrollTop.set").unwrap(), Value::Num(5.0));
+        assert_eq!(rt.eval("outer.set").unwrap(), Value::Num(5.0));
+        // Compound assignment reads the target before evaluating the RHS.
+        let order = rt
+            .eval("var box = { n: 1 }; box.n += (box.n = 10, 2); box.n")
+            .unwrap();
+        assert_eq!(order, Value::Num(3.0));
     }
 
     #[test]

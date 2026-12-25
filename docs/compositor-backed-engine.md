@@ -2479,11 +2479,11 @@ content.
 Rust behind `JsRuntime` host functions; upstream jQuery 3.6.1
 (`public/js/jquery.js`, MIT, `docs/THIRD-PARTY.md` 2.9) stays the compatibility
 oracle rather than embedded source. No library download at build or run time.
-Status: building — A4.8.1, the first native core surface, Ajax/Deferred, the
-effects/wrapping/queue/load rows, origin-policy gating and the A4.8.5 jQuery
-measurements landed 2026-12-24; the phone measurement runner landed
-(`00000078`). Remaining: A4.8.2 external jQuery 3.6.1 runtime (slices
-00000069–00000076 on the job board).
+Status: A4.8 exit met 2026-12-25 — A4.8.1, the first native core surface,
+Ajax/Deferred, the effects/wrapping/queue/load rows, origin-policy gating, the
+A4.8.5 jQuery measurements and the phone measurement runner (`00000078`)
+landed 2026-12-24; A4.8.2 external jQuery 3.6.1 runs under `jawnjs` with 0
+script failures (job slice `00000076`, 2026-12-25).
 not an A4 exit gate. Compatibility target: `docs/engine-a-compatibility.md`
 `dom_jquery` row (14,997 matches / 317 files).
 
@@ -2620,9 +2620,35 @@ idle timers/frames; startup and footprint are measured per machine.
   `jawnjs_runs_jquery_event_parity`, `jawnjs_runs_jquery_utilities_and_plugins`,
   `jawnjs_runs_jquery_traversal_and_manipulation` and
   `jawnjs_runs_jquery_data_and_dimensions` in `a48_native_jquery.rs`.
-  A4.8.5 measurements landed 2026-12-24 (see §5); remaining: A4.8.2 external
-  jQuery 3.6.1 runtime (job slice 00000076) and the durable phone runner
-  (00000078).
+  A4.8.5 measurements landed 2026-12-24 (see §5); the durable phone runner
+  (`00000078`) landed 2026-12-24; remaining A4.8.2 external jQuery 3.6.1
+  runtime (job slice 00000076) landed 2026-12-25 (below).
+
+**Landed 2026-12-25 — A4.8.2 external jQuery 3.6.1 runs under `jawnjs`:**
+
+- `engine/crates/jawnjs/src/regex.rs`: RegExp lookahead assertions
+  `(?=...)`/`(?!...)`, `\xHH`/`\uHHHH`/`\f`/`\v`/`\b` escapes (outside and
+  inside character classes) and escaped character-class range endpoints, so
+  jQuery 3.6.1's Sizzle selector regexes compile.
+- `engine/crates/jawnjs/src/runtime.rs`: assignment evaluates the target
+  reference before the right-hand side and reads the target before the RHS for
+  compound operators (chained property assignments); named function
+  expressions bind their own name in their closure; `String.prototype.concat`;
+  `Array.prototype.push` accepts array-like objects.
+- `engine/crates/jawn-web/src/dom_bindings.rs`: `document.implementation`
+  with `createHTMLDocument(title)` so the jQuery `support.createHTMLDocument`
+  feature probe returns a document with `head`/`body` and factory methods.
+- `engine/crates/jawn-web/examples/measure_jquery.rs` records the page result
+  in `measured`; `measure_jquery --mode external` now runs the vendored jQuery
+  3.6.1 and the page matrix (`3,one,true,1`) with `scripts_run: 2`,
+  `script_failures: 0` and `jquery_enabled: false`; native stays policy-gated.
+  Tests: `lookahead_assertions_and_escaped_classes`,
+  `assignment_evaluates_target_before_right_hand_side`,
+  `named_function_expression_binds_its_own_name`,
+  `string_concat_joins_arguments`, `array_push_is_generic_over_array_like_objects`,
+  `jawnjs_runs_vendored_jquery_361_as_an_external_script` in
+  `engine/crates/jawn-web/tests/a48_native_jquery.rs` and
+  `t/2167-jawn-web-a48-external-jquery.t`; see §5 for the dev measurement.
 
 ## 5. Measurements and targets
 
@@ -2694,6 +2720,20 @@ before the shell runs. `perl scripts/jawn_web_measure.pl --peer phone --jquery
 native --machine phone` now records the phone row above (and the base
 `measure_page` record with no `--jquery`); `--preload` / `--no-preload` force
 either path. A laptop peer keeps the cargo path.
+
+### A4.8.2 external jQuery 3.6.1 measurement (2026-12-25)
+
+`measure_jquery --mode external` now runs the vendored jQuery 3.6.1 and the
+page matrix under `jawnjs`. Dev row (debug build): startup 62.852 ms, frame
+13.274 ms, active 398.232 ms, CPU 160 ms, RSS 39,872 KiB, PSS 38,530 KiB,
+idle wakeup none, animation frames false, `jquery_enabled: false`,
+`scripts_run: 2`, `script_failures: 0`, `measured: 3,one,true,1`. Native on the
+same run measured `3,one,true,1` with `jquery_enabled: true`; gated still
+reports the policy refusal. The 2026-12-24 external rows stopped at
+`Math.random` (`random is not a function`); the 00000069–00000075 runtime
+slices and the 2026-12-25 slices above clear that path. Laptop and phone
+external rows are re-measured with `perl scripts/jawn_web_measure.pl --peer
+<peer> --jquery external`.
 
 ## 6. Risks and open questions
 

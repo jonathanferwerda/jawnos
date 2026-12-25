@@ -127,6 +127,46 @@ mod jawnjs_core {
     use jawn_web::select_runtime;
 
     #[test]
+    fn jawnjs_runs_vendored_jquery_361_as_an_external_script() {
+        let source = include_str!("../../../../public/js/jquery.js");
+        let safe = source.replace("</script", "<\\/script");
+        let html = [
+            r#"<html><body><div id="list"><p class="item">one</p><p class="item">two</p><p class="item">three</p></div><script>"#,
+            &safe,
+            r#"</script><script>
+  var out = [];
+  var items = $('#list .item');
+  out.push(items.length);
+  items.first().attr('data-measured', 'yes').addClass('on');
+  out.push(items.first().text());
+  out.push(items.is('.item'));
+  var clicked = 0;
+  $('#list').on('click', '.item', function () { clicked++; });
+  document.querySelector('.item').dispatchEvent(new Event('click', { bubbles: true }));
+  out.push(clicked);
+  globalThis.__jquery_measured = out.join(',');
+</script></body></html>"#,
+        ]
+        .concat();
+        let mut page = Page::parse(&html);
+        let mut runtime = select_runtime(Some("jawnjs")).expect("jawnjs backend");
+        let mut policy = PagePolicy::first_party();
+        policy.jquery = JQueryPolicy::disabled();
+        let report = page
+            .run_page("https://jawnos.test/manager", &mut *runtime, &policy, 100_000)
+            .expect("page runs");
+        assert!(report.ok(), "script failures: {:?}", report.failures);
+        assert_eq!(
+            runtime.eval("globalThis.__jquery_measured").unwrap(),
+            JsValue::String("3,one,true,1".to_string())
+        );
+        assert!(
+            !page.jquery_enabled("https://jawnos.test/manager"),
+            "external mode keeps the native surface gated off"
+        );
+    }
+
+    #[test]
     fn jawnjs_runs_the_native_jquery_core() {
         let html = r#"<html><body>
 <div id="list"><p class="item" data-id="7">one</p><p class="item">two</p><span>three</span></div>
