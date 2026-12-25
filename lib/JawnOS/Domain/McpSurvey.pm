@@ -247,4 +247,13 @@ sub mcp_survey_repeat_refusal {
 		. " the answer will not change - $ask";
 }
 
+# The line a read without a scope carries: the budget is keyed by the thread
+# scope, so an unscoped call is not counted or refused (mcp_survey_begin in
+# the server) instead of sharing one process-wide bucket across threads.
+sub mcp_survey_unscoped_note {
+	return 'Survey: no scope on this call - it is not counted; call jawnos_privacy_scope'
+		. ' once for this thread and pass its scope on every call so the survey budget'
+		. ' is tracked per thread.';
+}
+
 1;

@@ -389,7 +389,11 @@ stops paying. A thread declared `intent: "research"` on `jawnos_privacy_scope`
 is told `Survey (research): N turns and M min surveyed; no write is required`
 and is never refused, so a question-only thread keeps its budget from blocking
 it; the refusal names that declaration. `jawnos_privacy_scope` and `jawnos_time`
-are neutral (neither counted nor resetting).
+are neutral (neither counted nor resetting). A read/run call with no `scope` is
+not counted and never refused either: the budget is per thread scope, and one
+process-wide unscoped bucket would let every thread in the server process share
+it (a new thread hit an exhausted budget before it declared its own scope). The
+answer says the call carried no scope and asks for `jawnos_privacy_scope`.
 
 A read the scope already answered twice is refused too, whatever the budget:
 `refused: this is the same request this thread already answered N times (tool);

@@ -78,7 +78,8 @@ my %RUN_GREP_BOUNCED :shared;
 my $LOOKUP_LOCK :shared;
 # Per-scope survey budget state (read/run turns and minutes since the last
 # write, patch or claim), shared by the worker threads and keyed by the
-# thread's privacy scope; an empty key is a call without a scope.
+# thread's privacy scope; an empty key is a call without a scope, which is
+# neither counted nor refused (mcp_survey_begin).
 my %MCP_SURVEY :shared;
 my $MCP_SURVEY_LOCK :shared;
 # Request fingerprints of read calls each scope already answered, so a loop of
@@ -5127,6 +5128,14 @@ sub mcp_survey_begin {
 	return { kind => 'none' } unless defined $limits;
 	my $now = Time::HiRes::time();
 	my $key = mcp_survey_key($args);
+	# The budget is per thread scope. A call with no scope has no thread
+	# identity, so it is neither counted nor refused: one process-wide bucket
+	# would let one thread's unscoped reads refuse every later thread before
+	# it declared its own scope.
+	if (!length $key) {
+		my $note = eval { subs::mcp_survey_unscoped_note() };
+		return { kind => 'read', note => (defined $note ? $note : '') };
+	}
 	my $st = mcp_survey_state_get($key);
 	if ($kind eq 'progress') {
 		my $new = eval { subs::mcp_survey_step($st, 'progress', $now) };

@@ -119,6 +119,10 @@ unlike(subs::mcp_survey_repeat_refusal(2, 'jawnos_read', 'research'), qr/write w
 	'a research thread is not told to write');
 like(subs::mcp_survey_repeat_refusal(2, 'jawnos_read', 'research'), qr/stop and answer with what you have/,
 	'it is told to change the request or answer');
+like(subs::mcp_survey_unscoped_note(), qr/no scope on this call - it is not counted/,
+	'an unscoped call is told it is not counted');
+like(subs::mcp_survey_unscoped_note(), qr/call jawnos_privacy_scope/,
+	'and to declare the thread scope');
 
 # --- the Configure -> Plat rows and the help topic --------------------------
 my $plat = '';
@@ -425,5 +429,24 @@ my ($c5, $m5, $e5) = run_mcp_steps($repo, {},
 is($c5, 0, 'claims session exits 0') or diag("stderr: $e5");
 like(text($m5->[0]), qr/Survey: 4 turns and \d+ min left before a write is required/,
 	'the claim board answer carries the survey line');
+
+# --- an unscoped call is not counted and cannot refuse a later thread -------
+my $U = 'unscopedprobe01';
+my ($c6, $m6, $e6) = run_mcp_steps($repo, {},
+	map { call($_, 'jawnos_read', { path => 'lib/Thing.txt', offset => 1, limit => $_ }) } (1 .. 7)
+);
+is($c6, 0, 'unscoped session exits 0') or diag("stderr: $e6");
+my $unscoped_refused = 0;
+for my $i (0 .. 6) { $unscoped_refused++ if text($m6->[$i]) =~ /^refused:/; }
+is($unscoped_refused, 0, 'unscoped reads past the hard limit are still answered');
+like(text($m6->[6]), qr/no scope on this call - it is not counted/,
+	'and say the call is not counted');
+my ($c7, $m7, $e7) = run_mcp_steps($repo, {},
+	call(1, 'jawnos_privacy_scope', { id => $U }),
+	$read->(2, $U, 1),
+);
+is($c7, 0, 'fresh scope session exits 0') or diag("stderr: $e7");
+like(text($m7->[1]), qr/Survey: 4 turns and \d+ min left before a write is required/,
+	'a new thread scope starts with a fresh budget after unscoped calls');
 
 done_testing();
