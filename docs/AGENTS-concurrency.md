@@ -107,12 +107,16 @@ worktree and paths the way `jawnos_write` names them:
   claim filled toward its TTL, overlaps called out above it, stale claims listed apart, and the
   chart refreshing in place while the pill is open. A screen on another machine (a laptop or phone) is kept live too:
   the machine with the claim files relays each change to machines whose workspace roster shows Intelligence → Agents
-  open, and that machine stores the board and nudges its own open pages. A machine with no local claims also asks the
+  or the IDE Claims pill open, and that machine stores the board and nudges its own open pages. The landing queue's
+  authority does the same for the IDE Land pill (`POST /manager/agent_tools/landing_queue_peer`): its five-second
+  watcher relays the summary to those targets and nudges their tabs, while the remote fallback read is throttled to
+  25 seconds. A machine with no local claims also asks the
   coding agent's host (its `agent_host_default` or saved conversation host, the dev box) directly over the signed host
   rail at `GET /manager/intelligence/claims_source`, so the chart finds the board even before a relay arrives. The board reader and relay are in
    `lib/JawnOS/Domain/Intelligence.pm`; the routes are `lib/JawnOS/Controller/manager_intelligence.pm` and
    `lib/JawnOS/Routes/manager_intelligence.pm`; the watcher is the `intelligence_claim_watch` slot in
-   `perl/gb/01_state_and_defaults.pl` attached by `perl/utility_jobs.pl`; the browser poll and push handling
+   `perl/gb/01_state_and_defaults.pl` (which also carries the `land_queue_watch` five-second landing slot) attached by
+   `perl/utility_jobs.pl`; the browser poll and push handling
    are `public/js/manager/intelligence.js` and `public/js/manager/websocket/01_message_handler.js`; the
    Agents help topic is `perl/help/topics_apps.pl`; the permission map in `lib/JawnOS/Domain/Access.pm` keeps the
    claims routes under intelligence and the shared UI protocol rails under core. `perl scripts/agent_claim.pl list` prints live claims, stale ones, every

@@ -144,9 +144,11 @@ our $timeouts = {
 	# own minute instead of waking with a pool (the Fast pool's fifteen minutes
 	# once held a relayed change for a quarter of an hour).
 	'remote_relay' => { interval => 60, toggle => 'on', timeout => 120 },
-	# The landing queue view: read the queue on the QA nightly machine every
-	# thirty seconds, keep a small snapshot and nudge this machine's screens.
-	'land_queue_watch' => { interval => 30, toggle => 'on', timeout => 45 },
+	# The landing queue view: check the queue on the QA nightly machine every five
+	# seconds (the local directory's mtime is cheap; remote screens get a push
+	# and only fall back to a remote read every 25 seconds), keep a small
+	# snapshot and nudge this machine's screens.
+	'land_queue_watch' => { interval => 5, toggle => 'on', timeout => 45 },
 	# The claim board: watch the checkout's claims and relay changes to the
 	# machines whose workspace roster has the Agents pill open.
 	'intelligence_claim_watch' => { interval => 4, toggle => 'on', timeout => 20 },

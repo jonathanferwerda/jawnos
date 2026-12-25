@@ -474,9 +474,9 @@ sub action_92023 {
 # POST /manager/intelligence/claims_peer
 #
 # A machine with the claim checkout relays its current board to a machine whose
-# Agents pill is open. Authenticated by the signed peer rail; the payload is
-# stored locally for this machine's claim route and every open page is nudged
-# to refresh in place.
+# Agents pill or IDE Claims pane is open. Authenticated by the signed peer rail;
+# the payload is stored locally for this machine's claim route and every open
+# page is nudged to refresh in place.
 sub action_92013 {
 	my $c = shift;
 	my $peer_sig = $c->param('signatorial') || $c->param('source_signatorial') || '';

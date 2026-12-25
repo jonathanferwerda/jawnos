@@ -77,6 +77,12 @@ parent; pass `--allow-duplicate` to post anyway.
 - The drawer lives beside `#ide_claims` in `templates/ide.html.ep`, not inside
   the 3-second board poll target (`public/js/manager/ide_agent.js`,
   `ideClaimsRefresh`), so a board swap never wipes an open job or its slice tree.
+- The IDE stamps its current pill as `data-workspace-section` (synced on every mode
+  switch), so the claim board relay (`intelligence_claim_board_targets`) reaches a
+  machine with the IDE Claims pane open as well as Intelligence → Agents; the
+  landing queue authority pushes to IDE Land the same way. Coverage: the target
+  scan in `t/464-intelligence-app.t` and the template wiring in
+  `t/1194-ide-agent-mode.t`.
 - A node shows its ancestors, full body, acceptance, verify commands, paths,
   source, order, dependencies, thread link and prompt (collapsed). Any child or
   ancestor opens its own detail; Close clears the drawer.

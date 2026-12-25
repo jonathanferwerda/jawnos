@@ -475,4 +475,34 @@ sub action_86208 {
 	$c->render(json => $answer);
 }
 
+# POST /manager/agent_tools/landing_queue_peer
+#
+# The landing queue authority pushes its changed summary to a machine whose IDE
+# Land pane is open. Authenticated by the signed peer rail; the snapshot is
+# stored in the local cache and every open page is nudged to refresh in place.
+sub action_86209 {
+	my $c = shift;
+	my $peer_sig = $c->param('signatorial') || $c->param('source_signatorial') || '';
+	my $peer_rm = $peer_sig ? &subs::db_select('remote_machines', undef, { signatorial => $peer_sig })->hash : undef;
+	unless (($peer_rm && $peer_rm->{'pubkey'} && &subs::peer_verify($c, $peer_rm)) || &app_peer_ok($c)) {
+		$c->render(json => { ok => 0, error => 'peer signature required' }, status => 403);
+		return;
+	}
+	my $snapshot = eval { decode_json($c->param('snapshot') // '') };
+	unless (ref $snapshot eq 'HASH') {
+		$c->render(json => { ok => 0, error => 'no snapshot' });
+		return;
+	}
+	my $result = eval { &subs::land_queue_peer_accept($snapshot, $peer_sig) }
+		|| { ok => 0, error => 'could not store the landing snapshot' };
+	if ($result->{'ok'}) {
+		eval { &Websocket::send('tab', { land_queue => 'changed' }) };
+	}
+	$c->render(json => {
+		ok => ($result->{'ok'} ? 1 : 0),
+		signature => ($result->{'signature'} // ''),
+		($result->{'error'} ? (error => $result->{'error'}) : ()),
+	});
+}
+
 1;

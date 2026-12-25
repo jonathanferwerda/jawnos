@@ -546,7 +546,107 @@ sub land_queue_fetch {
 	return { ok => 0, error => 'the landing authority refused the request (is this machine paired with it?)' };
 }
 
-# The few bytes a thirty-second tick needs beside the snapshot: which queue
+# Which machines have the IDE Land pane open? Each machine's workspace roster
+# carries the window's current sub-screen (the IDE stamps its mode as
+# data-workspace-section); only those screens need the authority's push.
+sub land_queue_watch_targets {
+	my (%opts) = @_;
+	my $house = ref $opts{'house'} eq 'HASH' ? $opts{'house'} : (eval { &subs::workspace_house_read() } || {});
+	my $self = defined $opts{'self'} ? lc($opts{'self'}) : lc(eval { &subs::signatorial_designer() } || '');
+	my $now = (defined $opts{'now'} && $opts{'now'} =~ /^\d+$/) ? int($opts{'now'}) : (eval { &subs::rightNow() } || time * 1000);
+	my $stale_cut = $now - 15 * 60 * 1000;
+	my $text = sub {
+		my ($v) = @_;
+		return '' unless defined $v && !ref $v;
+		my $t = "$v";
+		$t =~ s/^\s+|\s+$//g;
+		return lc $t;
+	};
+	my $has_land = sub {
+		my ($windows) = @_;
+		return 0 unless ref $windows eq 'ARRAY';
+		for my $w ( @{$windows} ) {
+			next unless ref $w eq 'HASH';
+			next unless (($w->{'app'} // '') eq 'ide');
+			my $section = lc($w->{'section'} // '');
+			return 1 if $section eq 'land' || $section eq '';
+		}
+		return 0;
+	};
+	my %seen;
+	for my $desk ( @{ (ref $house->{'workspaces'} eq 'ARRAY') ? $house->{'workspaces'} : [] } ) {
+		next unless ref $desk eq 'HASH';
+		my $rosters = ref $desk->{'rosters'} eq 'ARRAY' ? $desk->{'rosters'} : [];
+		if (@{$rosters}) {
+			for my $r ( @{$rosters} ) {
+				next unless ref $r eq 'HASH';
+				my $sig = $text->($r->{'signatorial'});
+				next unless length $sig && $sig ne $self;
+				my $updated = $r->{'updated'} // 0;
+				next if $updated && $updated =~ /^\d+$/ && $updated < $stale_cut;
+				$seen{$sig} = 1 if $has_land->($r->{'windows'});
+			}
+		}
+		else {
+			my $host = $text->($desk->{'host'});
+			next unless length $host && $host ne $self;
+			$seen{$host} = 1 if $has_land->($desk->{'windows'});
+		}
+	}
+	return [ sort keys %seen ];
+}
+
+# Signed POST to one machine's landing_queue_peer route, the same signed rail
+# the claim board relay and remote_relay use. The snapshot is the shaped
+# summary (counts, live, recent), never the ticket history.
+sub land_queue_relay_post {
+	my ($sig, $params) = @_;
+	return 0 unless defined $sig && length $sig;
+	my $rows = eval { &subs::remote_machine_lister({ signatorial => $sig }) } || [];
+	$rows = [ $rows ] if ref $rows eq 'HASH';
+	my ($rm) = grep { ref $_ eq 'HASH' && (($_->{'signatorial'} // '') eq $sig) } @{$rows};
+	return 0 unless $rm;
+	my $peer = eval { &subs::remote_useragent_maker({ rm => $rm, signatorial => $sig }) };
+	return 0 unless ref $peer eq 'HASH' && $peer->{'ua'} && $peer->{'manager'};
+	my $res = eval {
+		$peer->{'ua'}->inactivity_timeout(5)->post(
+			$peer->{'manager'} . '/manager/agent_tools/landing_queue_peer' => form => $params
+		)->result
+	};
+	my $answer = ($res && eval { $res->is_success }) ? eval { decode_json($res->body || '') } : undef;
+	return 1 if ref $answer eq 'HASH' && $answer->{'ok'};
+	my ($hres) = eval {
+		&subs::peer_hop_call($rm, {
+			method => 'POST',
+			path => '/manager/agent_tools/landing_queue_peer',
+			params => $params,
+			timeout => 8,
+		})
+	};
+	$answer = ($hres && eval { $hres->is_success }) ? eval { decode_json($hres->body || '') } : undef;
+	return (ref $answer eq 'HASH' && $answer->{'ok'}) ? 1 : 0;
+}
+
+# Store a summary snapshot the landing authority pushed here. The shaped rows
+# are already safe to serve; the cache is marked remote so this machine's
+# summary route paints them at once and its pid liveness stays the authority's.
+sub land_queue_peer_accept {
+	my ($snap, $source, $path) = @_;
+	return { ok => 0, error => 'no landing snapshot' } unless ref $snap eq 'HASH';
+	return { ok => 0, error => 'not a landing snapshot' }
+		unless $snap->{'ok'} && ref $snap->{'counts'} eq 'HASH';
+	$snap = { %{$snap} };
+	$snap->{'source'} = 'remote';
+	$snap->{'fetched_at'} = time;
+	my $auth = ref $snap->{'authority'} eq 'HASH' ? $snap->{'authority'} : {};
+	$snap->{'authority'} = { %{$auth}, local => 0, signatorial => ($auth->{'signatorial'} || $source || '') };
+	my $sig = &land_queue_signature($snap);
+	return { ok => 0, error => 'could not store the landing queue' }
+		unless &land_queue_cache_write($snap, $sig, $path);
+	return { ok => 1, signature => $sig };
+}
+
+# The few bytes a quick tick needs beside the snapshot: which queue
 # directory, its mtime, the signature and the counts. A tick on an unchanged
 # queue reads this instead of decoding the megabyte of history the card pages
 # through on demand - 3,800 tickets made that decode ~400 ms of CPU every
@@ -700,12 +800,41 @@ sub land_queue_summary_cached {
 	return &land_queue_summary($summary);
 }
 
-# The thirty-second watcher. On the QA machine it reads the local queue and
-# writes the snapshot; on every other computer or server it asks the QA machine
-# over the signed rail. A changed queue sends the local "changed" nudge, so
-# every tab on that manager refreshes, and each machine's watcher does the same
-# for its own screens. That is the house broadcast without a frame flood.
+# The quick watcher. On the QA machine it reads the local queue and writes the
+# snapshot; on every other computer or server it asks the QA machine over the
+# signed rail, at most once every 25 seconds (the authority pushes changes to
+# machines whose IDE Land pane is open). A changed queue sends the local
+# "changed" nudge, and on the QA machine it also relays the summary to those
+# target screens over the signed peer rail. That is the house broadcast without
+# a frame flood.
+my %_land_watch_sent;
+
+# Relay the shaped summary to the target screens (IDE Land open), skipping a
+# target that already has this signature. Returns how many relays were sent.
+my $_land_watch_relay = sub {
+	my ($snap, $signature, $self, $opts) = @_;
+	return 0 unless ref $snap eq 'HASH';
+	my $targets = (ref $opts->{'targets'} eq 'ARRAY') ? $opts->{'targets'} : &land_queue_watch_targets(self => $self);
+	my %is_target = map { ($_ => 1) } grep { defined && length } @{$targets};
+	delete $_land_watch_sent{$_} for grep { !$is_target{$_} } keys %_land_watch_sent;
+	my $send = ref $opts->{'send'} eq 'CODE' ? $opts->{'send'} : \&land_queue_relay_post;
+	my $snapshot_json = JSON::PP->new->utf8->canonical->encode($snap);
+	my $sent = 0;
+	for my $target ( sort keys %is_target ) {
+		next if exists $_land_watch_sent{$target} && $_land_watch_sent{$target} eq $signature;
+		my $ok = $send->($target, {
+			signatorial => $self,
+			source_signatorial => $self,
+			snapshot => $snapshot_json,
+			signature => $signature,
+		});
+		if ($ok) { $_land_watch_sent{$target} = $signature; $sent++; }
+	}
+	return $sent;
+};
+
 sub land_queue_watch_tick {
+	my (%opts) = @_;
 	my $kind = eval { &device_setter() } // '';
 	return 'land queue: not a computer or server' unless &qa_device_kind_eligible($kind);
 	my $authority = &land_queue_authority();
@@ -722,9 +851,18 @@ sub land_queue_watch_tick {
 		my $dir = &land_queue_dir();
 		my $mtime = (defined $dir && length $dir) ? ((stat($dir))[9] // 0) : 0;
 		if (&land_queue_stamp_matches($stamp, $dir, $mtime)) {
+			# The queue is quiet, but a screen may have just opened Land: the
+			# small sidecar already says what is live, so a new target gets
+			# the current summary without rebuilding the snapshot.
+			my $sent = 0;
+			my $summary = &land_queue_summary_cached(undef, $dir, $mtime);
+			if (ref $summary eq 'HASH') {
+				my $self = defined $opts{'self'} ? $opts{'self'} : (eval { &subs::signatorial_designer() } || '');
+				$sent = $_land_watch_relay->($summary, ($stamp->{'signature'} // ''), $self, \%opts);
+			}
 			my $counts = $stamp->{'counts'} || {};
 			my $live = ($counts->{'queued'} // 0) + ($counts->{'running'} // 0);
-			return 'land queue: ' . $live . ' live, unchanged';
+			return 'land queue: ' . $live . ' live, unchanged' . ($sent ? ', sent to ' . $sent : '');
 		}
 		# The stamp proved the queue moved. Build only the summary rows (counts,
 		# live, recent) and refresh the cache/stamp; the history is rebuilt on
@@ -732,6 +870,16 @@ sub land_queue_watch_tick {
 		$snap = &land_queue_snapshot({ cache => 1, summary => 1, refresh => 1 });
 	}
 	else {
+		# The authority relays changes here when this machine has an IDE Land
+		# pane open; this remote read is the fallback. Do not ask the authority
+		# on every quick tick: once every 25 seconds keeps a quiet laptop cheap.
+		my $stamp_source = ref $stamp eq 'HASH' ? ($stamp->{'source'} // '') : '';
+		my $fetched_at = ref $stamp eq 'HASH' ? ($stamp->{'fetched_at'} // 0) : 0;
+		if ($stamp_source eq 'remote' && $fetched_at && time - $fetched_at < 25) {
+			my $counts = (ref $stamp eq 'HASH' && ref $stamp->{'counts'} eq 'HASH') ? $stamp->{'counts'} : {};
+			my $live = ($counts->{'queued'} // 0) + ($counts->{'running'} // 0);
+			return 'land queue: ' . $live . ' live, unchanged';
+		}
 		$snap = &land_queue_fetch({ target => $authority->{'target'}, summary => 1 });
 	}
 	return 'land queue: ' . ($snap->{'error'} || 'no answer')
@@ -749,11 +897,24 @@ sub land_queue_watch_tick {
 	my $needs_write = $changed
 		|| ($authority->{'local'} && ($previous_mtime != ($snap->{'dir_mtime'} // -2)));
 	&land_queue_cache_write($snap, $signature) if $needs_write;
+	# A quiet remote read still advances the throttle stamp so the fallback
+	# stays at one authority request every 25 seconds.
+	&land_queue_stamp_write($snap, $signature) if !$needs_write && !$authority->{'local'};
 	eval { &Websocket::send('tab', { land_queue => 'changed' }) } if $changed;
+	# The QA machine pushes the summary to machines whose IDE Land pane is
+	# open; a target receives the fresh snapshot on its own signed rail and
+	# nudges its tabs, so the laptop does not wait out the fallback poll.
+	my $sent = 0;
+	if ($authority->{'local'}) {
+		my $self = defined $opts{'self'} ? $opts{'self'} : (eval { &subs::signatorial_designer() } || '');
+		$sent = $_land_watch_relay->($snap, $signature, $self, \%opts);
+	}
 
 	my $counts = $snap->{'counts'} || {};
 	my $live = ($counts->{'queued'} // 0) + ($counts->{'running'} // 0);
-	return 'land queue: ' . $live . ' live, ' . ($changed ? 'changed' : 'unchanged');
+	return 'land queue: ' . $live . ' live, '
+		. ($changed ? 'changed' : 'unchanged')
+		. ($sent ? ', sent to ' . $sent : '');
 }
 
 1;

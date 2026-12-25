@@ -1503,6 +1503,13 @@ function ideAgentTrashToggle() {
 	ideAgentRefresh();
 }
 
+// The window roster carries the pill a window is on, so the claim board and
+// landing relays target a machine whose IDE has that pane open.
+function ideRosterSectionSync(mode) {
+	if (mode) { $('#ide').attr('data-workspace-section', mode); }
+	if (typeof jawnosWorkspaceRosterSync === 'function') { jawnosWorkspaceRosterSync(); }
+}
+
 // The switch saves the mode first, then lets the IDE's own refresh redraw the
 // window. That refresh replaces the window contents without running the new
 // template's script, so boot is nudged in once the agent pane is actually there.
@@ -1510,10 +1517,10 @@ function ideAgentBootWhenReady(mode) {
 	var tries = 0;
 	var timer = setInterval(function () {
 		tries += 1;
-		if (mode === 'agent' && $('#ide_agent').length) { clearInterval(timer); ideAgentBoot(); return; }
-		if (mode === 'claims' && $('#ide_claims').length) { clearInterval(timer); if (typeof ideClaimsBoot === 'function') { ideClaimsBoot(); } return; }
-		if (mode === 'land' && $('#ide_land').length) { clearInterval(timer); if (typeof ideLandBoot === 'function') { ideLandBoot(); } return; }
-		if (mode === 'files' && !$('#ide_agent').length && !$('#ide_claims').length && !$('#ide_land').length) { clearInterval(timer); return; }
+		if (mode === 'agent' && $('#ide_agent').length) { clearInterval(timer); ideRosterSectionSync(mode); ideAgentBoot(); return; }
+		if (mode === 'claims' && $('#ide_claims').length) { clearInterval(timer); ideRosterSectionSync(mode); if (typeof ideClaimsBoot === 'function') { ideClaimsBoot(); } return; }
+		if (mode === 'land' && $('#ide_land').length) { clearInterval(timer); ideRosterSectionSync(mode); if (typeof ideLandBoot === 'function') { ideLandBoot(); } return; }
+		if (mode === 'files' && !$('#ide_agent').length && !$('#ide_claims').length && !$('#ide_land').length) { clearInterval(timer); ideRosterSectionSync(mode); return; }
 		if (tries > 60) { clearInterval(timer); }
 	}, 100);
 }

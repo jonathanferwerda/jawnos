@@ -1623,22 +1623,26 @@ sub intelligence_claim_board {
 	return $board;
 }
 
-# Which machines have the Agents pill open? Each machine's workspace roster
-# carries its current sub-screen, so this reads the house rosters and returns
-# the signatorials with an intelligence window on agents.
+# Which machines have the claim board on screen? Each machine's workspace
+# roster carries its current sub-screen, so this reads the house rosters and
+# returns the signatorials with an intelligence window on agents or an IDE
+# window on its Claims pill (the IDE template stamps its mode as
+# data-workspace-section).
 sub intelligence_claim_board_targets {
 	my (%opts) = @_;
 	my $house = ref $opts{'house'} eq 'HASH' ? $opts{'house'} : (eval { &subs::workspace_house_read() } || {});
 	my $self = defined $opts{'self'} ? $opts{'self'} : (eval { &subs::signatorial_designer() } || '');
 	my $now = (defined $opts{'now'} && $opts{'now'} =~ /^\d+$/) ? int($opts{'now'}) : (eval { &subs::rightNow() } || time * 1000);
 	my $stale_cut = $now - 15 * 60 * 1000;
-	my $has_agents = sub {
+	my $has_board = sub {
 		my ($windows) = @_;
 		return 0 unless ref $windows eq 'ARRAY';
 		for my $w ( @{$windows} ) {
 			next unless ref $w eq 'HASH';
-			next unless (($w->{'app'} // '') eq 'intelligence');
-			return 1 if lc($w->{'section'} // '') eq 'agents';
+			my $app = $w->{'app'} // '';
+			my $section = lc($w->{'section'} // '');
+			return 1 if $app eq 'intelligence' && $section eq 'agents';
+			return 1 if $app eq 'ide' && ($section eq 'claims' || $section eq '');
 		}
 		return 0;
 	};
@@ -1653,13 +1657,13 @@ sub intelligence_claim_board_targets {
 				next unless length $sig && $sig ne $self;
 				my $updated = $r->{'updated'} // 0;
 				next if $updated && $updated =~ /^\d+$/ && $updated < $stale_cut;
-				$seen{$sig} = 1 if $has_agents->($r->{'windows'});
+				$seen{$sig} = 1 if $has_board->($r->{'windows'});
 			}
 		}
 		else {
 			my $host = $_claim_text->($desk->{'host'});
 			next unless length $host && $host ne $self;
-			$seen{$host} = 1 if $has_agents->($desk->{'windows'});
+			$seen{$host} = 1 if $has_board->($desk->{'windows'});
 		}
 	}
 	return [ sort keys %seen ];
@@ -1740,8 +1744,9 @@ my $_claim_watch_state_write = sub {
 
 # The five-second utility tick: watch the board on the machine with the checkout
 # and relay a change only to machines whose workspace roster shows the Agents
-# pill open. A target that opens the pill later receives the current board on
-# the next tick. A local websocket nudge refreshes this machine's own screens.
+# pill or the IDE Claims pill open. A target that opens the pill later receives
+# the current board on the next tick. A local websocket nudge refreshes this
+# machine's own screens.
 sub intelligence_claim_watch_tick {
 	my (%opts) = @_;
 	my $board = ref $opts{'board'} eq 'HASH' ? $opts{'board'} : (eval { intelligence_claim_board() } || { ok => 0 });

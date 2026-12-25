@@ -367,7 +367,7 @@
 	#ide_land input[type="datetime-local"] { font: inherit; padding: 4px 6px; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); color: var(--ink); }
 </style>
 
-<div id="ide" class="theme_surface ide_root" data-ide-mode="<%= $ide_mode %>" data-ide-sidebar="open" data-ide-folder="<%= $settings->{'folder_selector'} %>" style="background-color:<%= $background_colour || 'var(--panel)' %>;">
+<div id="ide" class="theme_surface ide_root" data-ide-mode="<%= $ide_mode %>" data-workspace-section="<%= $ide_mode %>" data-ide-sidebar="open" data-ide-folder="<%= $settings->{'folder_selector'} %>" style="background-color:<%= $background_colour || 'var(--panel)' %>;">
 	<div id="ide_navbar" class="ide_navbar">
 		<span class="ide_tools">
 			<img id="ide_hamburger" class="ide_icon hover" src="<%= &subs::icon_for('/images/make believe/burger.png') %>" hint="Menu">
@@ -474,7 +474,7 @@
 						</div>
 					</div>
 					<div style="margin:6px 0 8px;">
-						<%== &subs::help_note(&subs::ui('The landing queue on the machine chosen for the nightly QA run, refreshed every thirty seconds; every screen in the house is told when it changes. The queue belongs to that machine\'s checkout, so a worker\'s own checkout has no queue to show.'), topic => 'ide') %>
+						<%== &subs::help_note(&subs::ui('The landing queue on the machine chosen for the nightly QA run, refreshed as the queue changes with a thirty-second fallback poll; every screen in the house is told when it changes. The queue belongs to that machine\'s checkout, so a worker\'s own checkout has no queue to show.'), topic => 'ide') %>
 					</div>
 					<div id="landing_queue_counts" class="landing_queue_note" style="margin:0 0 4px;"></div>
 					<div id="landing_queue_status" class="landing_queue_note" style="margin:0 0 8px;white-space:pre-wrap;"></div>
@@ -520,6 +520,10 @@
 	// is the one reliable identity while two IDE windows are on the page.
 	var ideWin = (document.currentScript && document.currentScript.closest) ? $(document.currentScript.closest('.wind')) : $();
 	if (!ideWin.length) { ideWin = $('.wind[app="ide"]').last(); }
+	// The workspace roster carries which pill this window is on, so the claim
+	// board and landing queue relays can target a machine with that pane open.
+	$('#ide').attr('data-workspace-section', ideMode);
+	if (typeof jawnosWorkspaceRosterSync === 'function') { jawnosWorkspaceRosterSync(); }
 	var ideCwd = '<%= &subs::home($settings->{'folder_selector'}) %>';
 	ideStateCwd(ideWin, ideCwd);
 	ideStateView(ideWin, <%== $view_json %>);

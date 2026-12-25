@@ -508,6 +508,12 @@ duplicate indexes, and that every action is routed. Use indexes `86200..86209`.
 | POST | `/manager/agent_tools/merge` | 86205 | person |
 | POST | `/manager/agent_tools/disable` | 86206 | person |
 | POST | `/manager/agent_tools/relay` | 86207 | a trusted peer (build/merge) |
+| GET | `/manager/agent_tools/landing_queue` | 86208 | a person or signed peer (queue summary) |
+| POST | `/manager/agent_tools/landing_queue_peer` | 86209 | a signed peer (landing summary push) |
+
+The landing queue watcher slot (`land_queue_watch`, five seconds) in `perl/gb/01_state_and_defaults.pl` checks the
+QA authority's local directory cheaply and pushes a changed summary to machines whose IDE Land pane is open over
+`landing_queue_peer`; a remote machine's fallback read is throttled to 25 seconds.
 
 Controller actions live in `lib/JawnOS/Controller/manager_agent_tools.pm`
 (package `Manager`). Every action renders JSON. The routes never accept an

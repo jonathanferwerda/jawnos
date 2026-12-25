@@ -785,11 +785,14 @@ subs::preload($_) for qw(
 			{ signatorial => 'sig-phone',  name => 'phone',  updated => $now_ms - 1000, windows => [ { app => 'intelligence', section => 'cost' } ] },
 			{ signatorial => 'sig-old',    name => 'old',    updated => $now_ms - 20 * 60 * 1000, windows => [ { app => 'intelligence', section => 'agents' } ] },
 			{ signatorial => 'sig-self',   name => 'self',   updated => $now_ms - 1000, windows => [ { app => 'intelligence', section => 'agents' } ] },
+			{ signatorial => 'sig-ide', name => 'ide-laptop', updated => $now_ms - 1000, windows => [ { app => 'ide', section => 'claims' } ] },
+			{ signatorial => 'sig-ideland', name => 'ide-land', updated => $now_ms - 1000, windows => [ { app => 'ide', section => 'land' } ] },
+			{ signatorial => 'sig-idefiles', name => 'ide-files', updated => $now_ms - 1000, windows => [ { app => 'ide', section => 'files' } ] },
 		] },
 	] };
 	my $targets = &subs::intelligence_claim_board_targets(house => $house, self => 'sig-self', now => $now_ms);
-	is_deeply($targets, [ 'sig-laptop', 'sig-server' ],
-		'only fresh remote rosters with Intelligence on Agents are relay targets');
+	is_deeply($targets, [ 'sig-ide', 'sig-laptop', 'sig-server' ],
+		'fresh remote rosters with Intelligence on Agents or the IDE Claims pill are relay targets');
 
 	my $dir = tempdir(CLEANUP => 1);
 	my $now = 1800000000;

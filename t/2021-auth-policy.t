@@ -147,6 +147,7 @@ sub ref_session_exempt {
 		$path eq '/manager/configure/qa_schedule' ||
 		$path eq '/manager/configure/qa_reports' ||
 		$path eq '/manager/agent_tools/landing_queue' ||
+			$path eq '/manager/agent_tools/landing_queue_peer' ||
 		$path eq '/manager/address_report' ||
 		$path eq '/manager/address_directory' ||
 		$path eq '/manager/address_lookup' ||
@@ -243,6 +244,7 @@ my @probes = qw(
 	/manager/legacy_keys /manager/operator_door /manager/remote_auth_test
 	/manager/configure/qa_device_ready /manager/configure/qa_schedule
 	/manager/configure/qa_reports /manager/agent_tools/landing_queue
+	/manager/agent_tools/landing_queue_peer
 	/manager/navigation/position /manager/configure/backup_now
 	/manager/configure/backup_status /manager/backup_serve
 	/manager/backup/confirm /manager/sync_rows /manager/sync_tombstones

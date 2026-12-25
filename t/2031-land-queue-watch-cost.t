@@ -1,5 +1,5 @@
 # tests-for: lib/JawnOS/Domain/Land.pm
-# covers:    the thirty-second watcher keeps a quiet queue on the stamp
+# covers:    the quick watcher keeps a quiet queue on the stamp
 #            fast-path, and a changed local queue builds only the summary
 #            rows (counts/live/recent), never decoding the full history cache.
 #            Summary and full snapshots agree on counts, live/recent and the
@@ -203,6 +203,9 @@ $out = subs::land_queue_watch_tick();
 is($out, 'land queue: 1 live, unchanged', 'an unchanged remote summary answers from the stamp');
 is($cache_read_calls, 0, 'the unchanged remote tick decodes no cache');
 is(scalar @NUDGES, 1, 'and sends no extra nudge');
+# Age the remote stamp so the next tick is allowed to ask the authority again.
+my $aged = subs::land_queue_stamp_read();
+subs::land_queue_stamp_write({ %$aged, fetched_at => time - 60 }, $aged->{'signature'});
 
 $fetch_response->{'counts'}{'landed'} = 5;
 $fetch_response->{'total'} = 6;
@@ -212,5 +215,25 @@ $out = subs::land_queue_watch_tick();
 like($out, qr/1 live, changed/, 'a changed remote summary reports changed');
 is($cache_read_calls, 0, 'the changed remote tick decodes no full cache');
 is(scalar @NUDGES, 2, 'and nudges the tabs');
+
+# On the QA authority a changed summary is relayed to the screens whose IDE
+# Land pane is open; a screen that opens Land later gets the quiet summary.
+$AUTHORITY = { ok => 1, local => 1 };
+$QUEUE_DIR = $queue;
+my @relay;
+my $relay_send = sub { my ($target, $params) = @_; push @relay, [ $target, $params ]; return 1; };
+$out = subs::land_queue_watch_tick(targets => [ 'sig-laptop' ], self => 'sig-dev', send => $relay_send);
+like($out, qr/3 live, changed, sent to 1/, 'a changed authority summary is relayed to an open IDE Land screen');
+is(scalar @relay, 1, 'one signed relay is sent');
+like($relay[0][1]{snapshot}, qr/"counts"/, 'with the shaped summary snapshot');
+like($relay[0][1]{signature}, qr/\|/, 'and its signature');
+@relay = ();
+$out = subs::land_queue_watch_tick(targets => [ 'sig-laptop' ], self => 'sig-dev', send => $relay_send);
+is($out, 'land queue: 3 live, unchanged', 'a quiet authority queue is not relayed again');
+is(scalar @relay, 0, 'no duplicate relay is sent');
+$out = subs::land_queue_watch_tick(targets => [ 'sig-laptop', 'sig-phone' ], self => 'sig-dev', send => $relay_send);
+like($out, qr/3 live, unchanged, sent to 1/, 'a screen that opens IDE Land later gets the current summary');
+is(scalar @relay, 1, 'only the new target is sent to');
+is($relay[0][0], 'sig-phone', 'and it is the new screen');
 
 done_testing();

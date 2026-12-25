@@ -163,12 +163,40 @@ ok(!defined &subs::land_queue_summary_cached($cache, "$queue/other", $queue_mtim
 ok(!defined &subs::land_queue_summary_cached($cache, $queue, $queue_mtime),
 	'a remote sidecar is not treated as a local summary');
 
+# The authority pushes its shaped summary to machines whose IDE Land pane is
+# open; the peer route stores it and nudges local tabs.
+my $peer_cache = "$cache_dir/peer_land_queue.json";
+my $peer_acc = &subs::land_queue_peer_accept(&subs::land_queue_summary($snap), 'sig-dev', $peer_cache);
+is($peer_acc->{'ok'}, 1, 'a pushed landing summary is accepted');
+my $peer_doc = &subs::land_queue_cache_read($peer_cache);
+is($peer_doc->{'source'}, 'remote', 'and cached as a remote snapshot');
+is($peer_doc->{'snapshot'}{'authority'}{'local'}, 0, 'with a remote authority so pid liveness stays the pushed answer');
+ok(!exists $peer_doc->{'snapshot'}{'history'}, 'the pushed snapshot carries no ticket history');
+my $peer_bad = &subs::land_queue_peer_accept({ ok => 1 }, 'sig-dev', $peer_cache);
+is($peer_bad->{'ok'}, 0, 'a push without counts is refused');
+my $targets_now = 1800000000000;
+my $target_house = { workspaces => [ { id => 'desk-1', rosters => [
+	{ signatorial => 'sig-land', updated => $targets_now - 1000, windows => [ { app => 'ide', section => 'land' } ] },
+	{ signatorial => 'sig-claims', updated => $targets_now - 1000, windows => [ { app => 'ide', section => 'claims' } ] },
+	{ signatorial => 'sig-files', updated => $targets_now - 1000, windows => [ { app => 'ide', section => 'files' } ] },
+	{ signatorial => 'sig-old', updated => $targets_now - 20 * 60 * 1000, windows => [ { app => 'ide', section => 'land' } ] },
+	{ signatorial => 'sig-self', updated => $targets_now - 1000, windows => [ { app => 'ide', section => 'land' } ] },
+] } ] };
+is_deeply(&subs::land_queue_watch_targets(house => $target_house, self => 'sig-self', now => $targets_now), [ 'sig-land' ],
+	'only fresh remote rosters with the IDE Land pane open are relay targets');
+
 my $routes = read_file("$FindBin::Bin/../lib/JawnOS/Routes/manager_agent_tools.pm");
 like($routes, qr/\[86208,\s*'get',\s*'\/manager\/agent_tools\/landing_queue',\s*'action_86208'\]/,
 	'the landing queue route is registered');
+like($routes, qr/\[86209,\s*'post',\s*'\/manager\/agent_tools\/landing_queue_peer',\s*'action_86209'\]/,
+	'the landing queue peer push route is registered');
 my $controller = read_file("$FindBin::Bin/../lib/JawnOS/Controller/manager_agent_tools.pm");
 like($controller, qr/land_queue_summary_cached/,
 	'the summary route reads the sidecar before the full cache');
+like($controller, qr/sub action_86209\b/, 'the landing queue peer push action exists');
+like($controller, qr/peer_verify/, 'the peer push action verifies the signed peer');
+like($controller, qr/land_queue_peer_accept/, 'the peer push stores the summary snapshot');
+like($controller, qr/Websocket::send\('tab', \{ land_queue => 'changed' \}\)/, 'the peer push nudges local tabs');
 my $template = read_file("$FindBin::Bin/../templates/ide.html.ep");
 like($template, qr/id="landing_queue_live"/, 'the Land pane has a live list');
 like($template, qr/id="landing_queue_history"/, 'the Land pane has a history drawer');

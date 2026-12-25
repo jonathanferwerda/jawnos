@@ -1,5 +1,5 @@
 # tests-for: lib/JawnOS/Domain/Land.pm
-# covers:    the thirty-second landing-queue watcher answers an unchanged queue
+# covers:    the quick landing-queue watcher answers an unchanged queue
 #            from a small stamp instead of decoding the megabyte of history;
 #            the stamp round-trips, and only a local queue on the same mtime
 #            matches.
@@ -66,6 +66,10 @@ my $snap_at  = index($watcher, 'land_queue_snapshot');
 ok($stamp_at >= 0 && $snap_at > $stamp_at, 'the stamp is checked before the snapshot');
 like($watcher, qr/live, unchanged/, 'and an unchanged queue says so without a rebuild');
 like($watcher, qr/summary\s*=>\s*1/, 'and a changed queue asks only for summary rows');
+like($watcher, qr/\$_land_watch_relay->/, 'the watcher relays through the target helper');
+like($land, qr/sub land_queue_watch_targets\b/, 'the helper finds IDE Land screens from the rosters');
+like($land, qr/sub land_queue_relay_post\b/, 'and pushes changes over the signed peer rail');
+like($watcher, qr/land_queue_summary_cached/, 'a quiet queue still relays new targets from the small sidecar');
 unlike($watcher, qr/land_queue_cache_read/, 'without decoding the full cache itself');
 like($land, qr/&land_queue_stamp_write\(\$snap, \$signature, \$path\) if \$ok/,
 	'every cache write maintains the stamp');

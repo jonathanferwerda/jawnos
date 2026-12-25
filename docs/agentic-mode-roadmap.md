@@ -48,15 +48,21 @@ The visible product, using today's run API.
 - `[x]` `ide.mode` setting (`files` | `agent` | `claims` | `land`) and a mode switch in the IDE
   navbar (Files | Agent | Claims | Land). The remote machine picker rides that navbar beside the
   switch, so every pill shows it, and the Agent rail's New conversation button is the theme icon
-  set add icon.
+  set add icon. The IDE stamps its current pill as `data-workspace-section` (synced on every mode
+  switch), so the claim board relay reaches a machine with the IDE Claims pane open and the
+  landing queue authority pushes its summary to one with the IDE Land pane open; each target
+  stores the pushed state and its local websocket nudge refreshes the pane at once.
 - `[x]` Land mode shows the developer landing queue in the IDE (`#ide_land`, `public/js/manager/ide_land.js`),
   moved out of Configure -> Plat -> QA; the card (Live, Last finished, History with From/To and a
-  1,000-ticket splice) is the same summary route, scoped to the IDE window. Land is accepted by
-  `POST /manager/ide/mode`, and `templates/configure/landing_queue.html.ep` plus
+  1,000-ticket splice) is the same summary route, scoped to the IDE window. The QA authority's
+  watcher (five-second local check, remote fallback throttled to 25s) relays a changed summary to
+  target machines over `POST /manager/agent_tools/landing_queue_peer` and nudges their tabs. Land is
+  accepted by `POST /manager/ide/mode`, and `templates/configure/landing_queue.html.ep` plus
   `public/js/manager/configure/16_landing_queue.js` are gone.
 - `[x]` Claims mode (the shared claim board) is the IDE's third mode beside Files and Agent;
   the board was removed from the Intelligence app and the relay push nudges an open IDE Claims
-  pane (`ideClaimsPushed`). Its job board is a whiteboard with To do, Ongoing (planning,
+  pane (`ideClaimsPushed`); the roster target check now watches both Intelligence on `agents` and
+  the IDE on `claims`. Its job board is a whiteboard with To do, Ongoing (planning,
   building, testing) and Completed columns. Agents post discovered work automatically: the Coding
   agent's `job` verb and the `jawnos_jobs` MCP tool post, phase and complete jobs. The Claims
   pane's pills split Claims, Roadmap and Audit; each job has thumbs up/down and a double-click

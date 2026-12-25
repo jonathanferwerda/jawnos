@@ -115,7 +115,9 @@ out for itself.
 
 - `section` is the app's current sub-screen when it reports one. Intelligence marks its active pill
   (`data-workspace-section`) and asks the roster to sync on a pill change, so a house-wide live view
-  can tell which machines have a particular screen open - the claim board watches for `agents`.
+  can tell which machines have a particular screen open - the claim board watches for `agents` on
+  Intelligence and `claims` on the IDE, and the landing queue watches for `land` on the IDE. The IDE
+  stamps its current mode as `data-workspace-section` and syncs on every mode switch.
 
 The machine builds each roster from the windows whose own desk is that one (`jawnosWorkspaceRoster`),
 and `jawnosWorkspaceRosterPush` posts one roster per desk to
