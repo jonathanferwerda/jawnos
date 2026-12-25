@@ -529,6 +529,8 @@ Test commands:
 ```sh
 cd ~/jawnos && sh desktop/compositor/build-lock.sh
 perl scripts/run_tests.pl --jobs 2 t/jawnos-compositor.t t/jawnos-compositor-session.t t/jawnos-compositor-ipc.t t/jawnos-lock.t t/2095-sway-idle.t
+# wlroots box only (these skip on a host without wlroots-0.20):
+perl scripts/run_tests.pl --jobs 2 t/2118-compositor-headless.t t/2170-compositor-lock-headless.t
 ```
 
 Headless verification 2026-12-24 (table, native coordinator bar): the staged `perl/ui/jawn-ui-coordinator` ran against an isolated headless compositor (`XDG_RUNTIME_DIR=/tmp/jw-coord-smoke`, `JAWNOS_COMPOSITOR_SOCKET`, no live session): `list` reported `page_surfaces:true` and the mapped, focused native `jawnos-coordinator` toplevel, `engine_coordinator_bridge.pl` streamed the compositor state, `screenshot` wrote a 1280x720 PPM, and the bar stderr was empty; the live Sway session stayed untouched.
@@ -565,13 +567,16 @@ Headless verification 2026-12-24 (table, `wlroots-0.20`, v0.1.7182 and the `outp
 3. **Session hardening:** verify portal/Qt app id (`jawnos-session` app info
    warning); test the compositor session on the laptop and a real two-monitor
    layout (the config position/scale path is unit-tested and headless-ready
-   but not yet exercised on two physical outputs); a lock client crash stays
-   black and a new lock client can take over.
+   but not yet exercised on two physical outputs); the lock-client
+   crash/takeover is now covered headless by `t/2170-compositor-lock-headless.t`
+   (kill the lock-ui client after locked: capture stays refused and a second
+   client takes over and unlocks). The portal/Qt app-id warning, the live
+   portal D-Bus/ScreenCast flight and two physical outputs remain manual
+   live-session checks.
 4. **Tests:** `t/2118-compositor-headless.t` builds and starts the headless
 compositor against a real wlroots buffer (outputs/config transform, runtime
 scale, page-window rows, background + screenshot PPM and a clean SIGTERM exit)
-when `wlroots-0.20` is installed; a capture/lock integration test on the
-table still needs the lock-surface path exercised the same way.
+when `wlroots-0.20` is installed; the lock/capture integration is now `t/2170-compositor-lock-headless.t` (builds compositor + lock-ui in a private runtime dir, locks over the lock-ui stdin/stdout protocol, asserts capture is refused while locked, kills the lock client and checks the session stays locked with a fresh client taking over and unlocking, then a clean SIGTERM; skips without wlroots-0.20/wayland-client/cairo and runs on the wlroots box).
 Keep `t/99-untested.t` happy when adding
 files (claim them in the `# tests-for:` header of the relevant `t/` file).
 
