@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-25
 
+- v0.1.7348 - agents: agent teams slice 4 - end-to-end multi-thread e2e test (job 00000035)
 - v0.1.7347 - jobs: update --task renames a job slug
 - v0.1.7346 - IDE Claims pane: search, type/status filter and sort on Claims, Roadmap and Graph
 - v0.1.7345 - fix(vacation): vacation_status takes an optional timestamp for zero-arg callers
