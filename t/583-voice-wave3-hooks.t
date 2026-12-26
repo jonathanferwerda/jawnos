@@ -7,6 +7,25 @@ use warnings;
 use Test::More;
 use FindBin;
 use lib "$FindBin::Bin/../lib";
+use lib "$FindBin::Bin/lib", "t/lib";
+use RepoSource;
+
+sub module_source {
+	my ($rel) = @_;
+	$rel =~ s{^/+}{};
+	my $root = RepoSource::repo_root();
+	my $stem = $rel;
+	$stem =~ s{\.pm$}{};
+	my $text = q{};
+	for my $file ("$root/$rel", sort glob("$root/${stem}[0-9]*.pm")) {
+		next unless -f $file;
+		open(my $fh, "<", $file) or next;
+		local $/;
+		$text .= <$fh> . "\n";
+		close $fh;
+	}
+	return $text;
+}
 
 require JawnOS::Domain::LifeVoice;
 require JawnOS::Domain::ErrandVoice;
@@ -30,7 +49,7 @@ my $gb = do { local (@ARGV, $/) = ('perl/gb.pl'); <> };
 like($gb, qr/12_voice_actions_errand\.pl/, 'gb.pl requires the errand action file');
 like($gb, qr/13_voice_actions_media\.pl/, 'gb.pl requires the media action file');
 
-my $vf = do { local (@ARGV, $/) = ('lib/JawnOS/Domain/VoiceFunnel.pm'); <> };
+my $vf = module_source('lib/JawnOS/Domain/VoiceFunnel.pm');
 like($vf, qr/&voice_life_answer\(\$text, \$meta\)/, 'the fast path calls life');
 like($vf, qr/&voice_errand_answer\(\$text, \$meta\)/, 'the fast path calls errand');
 like($vf, qr/&voice_machine_answer\(\$text, \$meta\)/, 'the fast path calls machine');

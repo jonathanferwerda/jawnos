@@ -7,6 +7,25 @@ use warnings;
 use Test::More;
 use FindBin;
 use lib "$FindBin::Bin/../lib";
+use lib "$FindBin::Bin/lib", "t/lib";
+use RepoSource;
+
+sub module_source {
+	my ($rel) = @_;
+	$rel =~ s{^/+}{};
+	my $root = RepoSource::repo_root();
+	my $stem = $rel;
+	$stem =~ s{\.pm$}{};
+	my $text = q{};
+	for my $file ("$root/$rel", sort glob("$root/${stem}[0-9]*.pm")) {
+		next unless -f $file;
+		open(my $fh, "<", $file) or next;
+		local $/;
+		$text .= <$fh> . "\n";
+		close $fh;
+	}
+	return $text;
+}
 
 require JawnOS::Domain::TravelVoice;
 require JawnOS::Domain::MediaVoice;
@@ -20,7 +39,7 @@ ok(!&subs::voice_travel_answer('what is the weather tomorrow'), 'the travel reso
 ok(!&subs::voice_media_answer('how far is home'), 'the media resolver declines a travel question');
 ok(!&subs::voice_daily_answer('who did i see last week'), 'the daily resolver declines a recall question');
 
-my $vf = do { local (@ARGV, $/) = ('lib/JawnOS/Domain/VoiceFunnel.pm'); <> };
+my $vf = module_source('lib/JawnOS/Domain/VoiceFunnel.pm');
 like($vf, qr/&voice_travel_answer\(\$text, \$meta\)/, 'the fast path calls travel');
 like($vf, qr/&voice_media_answer\(\$text, \$meta\)/, 'the fast path calls media');
 like($vf, qr/&voice_daily_answer\(\$text, \$meta\)/, 'the fast path calls daily');

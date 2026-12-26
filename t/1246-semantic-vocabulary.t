@@ -13,6 +13,23 @@ no warnings 'once';
 use FindBin;
 use lib "$FindBin::Bin/lib", "t/lib", "$FindBin::Bin/../lib";
 use RepoSource;
+
+sub module_source {
+	my ($rel) = @_;
+	$rel =~ s{^/+}{};
+	my $root = RepoSource::repo_root();
+	my $stem = $rel;
+	$stem =~ s{\.pm$}{};
+	my $text = q{};
+	for my $file ("$root/$rel", sort glob("$root/${stem}[0-9]*.pm")) {
+		next unless -f $file;
+		open(my $fh, "<", $file) or next;
+		local $/;
+		$text .= <$fh> . "\n";
+		close $fh;
+	}
+	return $text;
+}
 use Test::More;
 use File::Temp qw(tempdir);
 use JawnOSTest;
@@ -85,7 +102,7 @@ isnt($with, $without, 'the source hash follows the vocabulary documents');
 my $prompt = subs::health_vocabulary_prompt('I feel discouraged and my lower back hurts');
 like($prompt, qr/discouraged/, 'the prompt names the feeling');
 like($prompt, qr/lower_back/, 'and the body zone');
-my $voice = read_file_slurp("$root/lib/JawnOS/Domain/VoiceFunnel.pm");
+my $voice = module_source('lib/JawnOS/Domain/VoiceFunnel.pm');
 like($voice, qr/health_vocabulary_prompt/, 'the voice prompt reads the vocabulary');
 my $guide = help_source();
 like($guide, qr/health_vocabulary_prompt/, 'the typed Guide prompt reads it too');

@@ -14,6 +14,25 @@ use utf8;
 
 use FindBin;
 use lib "$FindBin::Bin/../lib";
+use lib "$FindBin::Bin/lib", "t/lib";
+use RepoSource;
+
+sub module_source {
+	my ($rel) = @_;
+	$rel =~ s{^/+}{};
+	my $root = RepoSource::repo_root();
+	my $stem = $rel;
+	$stem =~ s{\.pm$}{};
+	my $text = q{};
+	for my $file ("$root/$rel", sort glob("$root/${stem}[0-9]*.pm")) {
+		next unless -f $file;
+		open(my $fh, "<", $file) or next;
+		local $/;
+		$text .= <$fh> . "\n";
+		close $fh;
+	}
+	return $text;
+}
 use File::Path qw(make_path);
 use File::Temp qw(tempdir);
 use Test::More;
@@ -126,7 +145,7 @@ like($rb->{'reason'} // '', qr/fell back to/, 'and names the fallback placement'
 	};
 	my ($primary, $fallback) = subs::ai_role_models('help_assistant');
 	is($primary, 'bound:model', 'a role with a character uses the character-resolved model');
-	my $coding = do { local $/; open my $fh, '<', "$root/lib/JawnOS/Domain/Coding.pm"; <$fh> };
+	my $coding = module_source('lib/JawnOS/Domain/Coding.pm');
 	like($coding, qr/coding_assistant_character/, 'the House Coding config reads the character binding');
 	like($coding, qr/agent_peasant_resolve_model\(\$house_char/, 'and resolves it through the character resolver');
 	my $ui = do { local $/; open my $fh, '<', "$root/templates/configure/plat_setting_list.html.ep"; <$fh> };
