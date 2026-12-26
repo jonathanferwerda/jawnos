@@ -46,7 +46,7 @@ like($template, qr/\.office_grid_cell\.office_grid_has_link \{ color: #1a4f9c; t
 my $help = slurp('perl/help/topics_apps.pl');
 like($help, qr/Link \(add, edit, open or remove a cell hyperlink; Ctrl\+click or Cmd\+click opens one\)/,
 	'the help topic explains the Link submenu');
-like($help, qr/carrying its formulas, number formats, hyperlinks and hidden rows and columns/,
+like($help, qr/carrying its formulas, number formats, hyperlinks, hidden rows and columns, column widths, named ranges and active sheet/,
 	'and that XLSX import carries hyperlinks');
 like(slurp('docs/office-roadmap.md'), qr/Spreadsheet hidden rows\/columns and cell links \(2026-12-24\)/,
 	'the roadmap records the slice');
