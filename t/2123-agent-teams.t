@@ -157,4 +157,64 @@ ok(subs::claim_message_is_piggyback($hm), 'a high team assign piggybacks');
 ok(subs::claim_message_matches_agent($hm, 'worker-1'), 'ClaimMessages matches the target worker');
 ok(!subs::claim_message_matches_agent($hm, 'worker-2'), 'ClaimMessages does not match a non-recipient');
 
+# ---- named create, self join, roster wait ------------------------------------
+{
+	my ($nr, $nerr) = subs::agent_team_create($common, id => 'web', leader => 'lead-web', task => 'web');
+	ok(!$nerr && ref $nr eq 'HASH', 'a named team is created with an explicit id') or diag($nerr // '');
+	is($nr->{'id'}, 'web', 'the named team carries its id');
+	my ($dup, $derr) = subs::agent_team_create($common, id => 'web', leader => 'other');
+	ok(!$dup && $derr && $derr =~ /already exists/, 'a duplicate named team is refused by default');
+	my ($reuse, $rerr) = subs::agent_team_create($common, id => 'web', leader => 'new-lead', if_missing => 1);
+	ok(!$rerr && ref $reuse eq 'HASH', 'if_missing reuses the existing team') or diag($rerr // '');
+	is($reuse->{'leader'}, 'lead-web', 'if_missing keeps the existing leader');
+	ok($reuse->{'reused'}, 'the reused roster says it was reused');
+
+	my $listed = subs::agent_team_list($common);
+	my ($web) = grep { ($_->{'id'} // '') eq 'web' } @$listed;
+	ok($web && ($web->{'leader'} // '') eq 'lead-web', 'the named team appears in the team list');
+
+	my ($j1, $je1) = subs::agent_team_join($common, 'web', 'helper-1', host => 'box');
+	ok(!$je1 && $j1->{'added'} && !$j1->{'already'}, 'a helper joins by itself') or diag($je1 // '');
+	my $jnote = $j1->{'notified'};
+	ok($jnote && ($jnote->{'type'} // '') eq 'join' && ($jnote->{'priority'} // '') eq 'high', 'join posts one high join note');
+	is_deeply($jnote->{'to_agents'}, ['lead-web'], 'the join note reaches the leader');
+	like($jnote->{'text'}, qr/helper-1 joined/, 'the join note names the helper');
+	my ($j1b, $je1b) = subs::agent_team_join($common, 'web', 'helper-1', host => 'box');
+	ok(!$je1b && $j1b->{'already'} && !$j1b->{'added'}, 'a second join is idempotent');
+	ok(!$j1b->{'notified'}, 'a second join sends no second note');
+	my ($j2, $je2) = subs::agent_team_join($common, 'web', 'helper-2', host => 'box');
+	ok(!$je2 && $j2->{'added'}, 'a second helper joins');
+	my ($jn, $jnerr) = subs::agent_team_join($common, 'no-such-team', 'helper-3');
+	ok(!$jn && $jnerr =~ /no team no-such-team/, 'joining a missing team is refused');
+
+	my ($w0, $we0) = subs::agent_team_wait_members($common, 'web', 'lead-web', 3, 0);
+	ok(!$we0 && $w0, 'wait_members answers immediately at timeout 0') or diag($we0 // '');
+	is($w0->{'joined'}, 2, 'two other members joined (the leader excluded)');
+	is($w0->{'pending'}, 1, 'one more is pending');
+	ok(!$w0->{'ready'}, 'not ready at three');
+	is($w0->{'want'}, 3, 'the wanted count is carried');
+	my ($w1, $we1) = subs::agent_team_wait_members($common, 'web', 'lead-web', 2, 0);
+	ok(!$we1 && $w1->{'ready'}, 'ready once the wanted count is met');
+	is($w1->{'joined'}, 2, 'joined is the present other-member count');
+	is_deeply([ map { $_->{'agent'} } @{ $w1->{'members'} } ], ['helper-1', 'helper-2'], 'the joined members are named');
+
+	subs::agent_team_set_member_status($common, 'web', 'helper-2', 'done');
+	my ($w2, $we2) = subs::agent_team_wait_members($common, 'web', 'lead-web', 2, 0);
+	ok(!$we2 && !$w2->{'ready'}, 'a done member no longer counts');
+	is($w2->{'joined'}, 1, 'one live helper remains');
+	my ($wm, $wmerr) = subs::agent_team_wait_members($common, 'missing-team', 'lead-web', 1, 0);
+	ok(!$wm && $wmerr =~ /no team missing-team/, 'wait_members refuses a missing team');
+
+	# Reap walks named team rosters too, not only numeric ids.
+	my ($am, $amerr) = subs::agent_team_send($common, 'web', 'lead-web', 'team:web/helper-1', 'do the slice',
+		type => 'assign', correlation_id => 'web-corr-1');
+	ok(!$amerr && $am, 'assign to the named team') or diag($amerr // '');
+	my ($ar) = subs::agent_team_load($common, 'web');
+	$ar->{'assignments'}{'web-corr-1'}{'lease_until'} = time() - 5;
+	subs::agent_team_save($common, $ar);
+	my ($reaped, $reap_err) = subs::agent_team_reap_expired($common);
+	ok(!$reap_err && ref $reaped eq 'ARRAY', 'reap runs across named teams');
+	ok((grep { ($_->{'team'} // '') eq 'web' && ($_->{'corr'} // '') eq 'web-corr-1' } @$reaped), 'the named team assignment is reaped');
+}
+
 done_testing();

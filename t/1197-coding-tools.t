@@ -398,6 +398,22 @@ subtest 'team coordinates leader/worker boards via agent_teams.pl' => sub {
 			qr/^refused: team start wants the team id in id/, 'start without a team id is refused');
 	}
 
+	my $create_named = act({ action => 'team', do => 'create', id => 'web', if_missing => 1, leader => 'lead-web' });
+	like($create_named, qr/TEAM: create --json --agent \S+/, 'named create runs as the Coding agent');
+	like($create_named, qr/--id web/, 'create passes the explicit team id');
+	like($create_named, qr/--if-missing/, 'create passes --if-missing');
+	like($create_named, qr/--leader lead-web/, 'create passes the leader');
+
+	my $join = act({ action => 'team', do => 'join', id => 'web' });
+	like($join, qr/TEAM: join --json --agent coding-agent/, 'join adds the Coding agent itself');
+	like($join, qr/--id web/, 'join passes the team id');
+	like(act({ action => 'team', do => 'join', id => 'web', notify => 0 }),
+		qr/--no-notify/, 'join can suppress the leader note');
+
+	my $wait_joins = act({ action => 'team', do => 'wait', id => 'web', joins => 3 });
+	like($wait_joins, qr/--joins 3/, 'wait passes the wanted join count');
+	like($wait_joins, qr/--wait 25/, 'wait --joins is bounded under the runner timeout');
+
 	like(act({ action => 'team', do => 'fly' }), qr/^refused: team do must be/,
 		'an unknown team action is refused');
 	like(act({ action => 'team', do => 'add', id => '00000007' }), qr/^refused: team add wants a member/,

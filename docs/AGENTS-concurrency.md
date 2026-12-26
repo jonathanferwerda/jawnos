@@ -130,7 +130,11 @@ worktree and paths the way `jawnos_write` names them:
   reuse the messages store with `team_id`, `correlation_id` and typed `join/assign/ack/result/ready/error/heartbeat/shutdown`
   records, and the same high/emergency piggyback delivery. A Zed MCP thread
   (`mcp:<client>/<scope>`) and a house Coding thread (`coding-agent/<scope>`) are two
-  identities on the same roster and mailbox. A leader grows the team from ready slices:
+  identities on the same roster and mailbox; any other runtime (opencode, a third-party
+  IDE) joins with `agent_teams.pl join --id <team>` and its own agent id (`--agent` or
+  `JAWNOS_AGENT`). A team can be named (`create --id web [--if-missing]`), and a leader
+  waits for helpers with `wait --joins N` (other live members excluding itself, bounded
+  like the mailbox wait). A leader grows the team from ready slices:
   the Coding `team` verb's `do:"start"` (or the `team` option on thread-start / routes
   92019 and 92021) starts the slice thread through the gate, adds its Coding worker to
   the roster and posts the join note to the leader. The claim board and the IDE Claims

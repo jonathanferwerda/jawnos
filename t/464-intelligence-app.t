@@ -771,6 +771,7 @@ like($board->{'jobs'}->[0]{'created_at'}, qr/^\d+$/, 'created_at is an epoch num
 	like $domain, qr/sub intelligence_claim_board/, 'the domain defines the claim board reader';
 	like $domain, qr/agent_claim\.pl.*list.*--json/s, 'it reads the claim script\'s JSON answer';
 	like $domain, qr/agent_jobs\.pl.*list.*--json/s, 'it reads the persistent job board JSON';
+	like $domain, qr/\[A-Za-z0-9_\.-\]\+\[\.\]json/, 'the board reads named team rosters such as web';
 	like $domain, qr/\$_claim_token/, 'and digests the claim files as a cheap change signal';
 	my $loader = read_file("$FindBin::Bin/../lib/JawnOS/Domain/Loader.pm");
 	like $loader, qr/\bintelligence_claim_board\b/, 'the loader maps the claim board reader';

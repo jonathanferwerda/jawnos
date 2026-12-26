@@ -121,4 +121,68 @@ ok($d->{notified}, 'promotion note sent');
 is($d->{notified}{to_agents}[0], 'new-lead', 'promotion note addressed to new-lead');
 like($d->{notified}{text}, qr/You are the leader .new-lead./, 'promotion text names new-lead');
 
+# --- named team: create --id / --if-missing, self join, wait --joins -----------
+($rc, $d, $err) = run_cli('create', '--id', 'web', '--leader', 'lead-web', '--task', 'web-join', '--json');
+is($rc, 0, 'named create rc=0') or diag('stderr=' . $err);
+ok($d && $d->{ok}, 'named create ok');
+is($d->{team}{id}, 'web', 'create uses the explicit team id');
+is($d->{created}, 1, 'a new team reports created=1');
+is($d->{existing}, 0, 'a new team is not existing');
+
+($rc, $d, $err) = run_cli('create', '--id', 'web', '--leader', 'other-lead', '--json');
+is($rc, 1, 'duplicate named create is refused without --if-missing');
+like($d->{error} // '', qr/already exists/, 'the refusal names the existing team');
+
+($rc, $d, $err) = run_cli('create', '--id', 'web', '--leader', 'other-lead', '--if-missing', '--json');
+is($rc, 0, 'create --if-missing rc=0') or diag('stderr=' . $err);
+is($d->{existing}, 1, 'create --if-missing reports the existing team');
+is($d->{created}, 0, 'create --if-missing reports created=0');
+is($d->{team}{leader}, 'lead-web', 'create --if-missing keeps the existing leader');
+
+($rc, $d, $err) = run_cli('join', '--id', 'web', '--agent', 'helper-1', '--host', 'box-a', '--json');
+is($rc, 0, 'join rc=0') or diag('stderr=' . $err);
+ok($d && $d->{ok}, 'join ok');
+is($d->{member}, 'helper-1', 'join names the member');
+is($d->{added}, 1, 'join reports added=1');
+is($d->{team}{members}{'helper-1'}{host}, 'box-a', 'join records the helper host');
+ok($d->{notified}, 'join notifies the leader by default');
+is($d->{notified}{type}, 'join', 'join note type join');
+is($d->{notified}{priority}, 'high', 'join note is high priority');
+is_deeply($d->{notified}{to_agents}, ['lead-web'], 'join note addresses the leader');
+like($d->{notified}{text}, qr/helper-1 joined/, 'join note names the helper');
+
+($rc, $d, $err) = run_cli('join', '--id', 'web', '--agent', 'helper-1', '--json');
+is($rc, 0, 'second join rc=0');
+is($d->{already}, 1, 'second join reports already=1');
+is($d->{added}, 0, 'second join reports added=0');
+ok(!$d->{notified}, 'second join sends no second note');
+
+($rc, $d, $err) = run_cli('join', '--id', 'web', '--agent', 'helper-2', '--no-notify', '--json');
+is($rc, 0, 'quiet join rc=0');
+ok(!$d->{notified}, '--no-notify suppresses the join note');
+
+($rc, $d, $err) = run_cli('join', '--id', 'web', '--agent', 'helper-3', '--json');
+is($rc, 0, 'third join rc=0');
+
+($rc, $d, $err) = run_cli('list', '--json');
+ok((grep { ($_->{id} // '') eq 'web' } @{ $d->{teams} || [] }), 'the named team appears in the team list');
+
+($rc, $d, $err) = run_cli('wait', '--id', 'web', '--agent', 'lead-web', '--joins', '3', '--wait', '2', '--json');
+is($rc, 0, 'wait --joins rc=0') or diag('stderr=' . $err);
+ok($d && $d->{ready}, 'wait --joins is ready with three helpers');
+is($d->{joined}, 3, 'three other members joined');
+is($d->{pending}, 0, 'no pending helpers');
+is_deeply([ map { $_->{agent} } @{ $d->{members} } ], ['helper-1', 'helper-2', 'helper-3'], 'the joined helpers are listed');
+
+# wait --joins times out with ready=false and the count so far (exit 0).
+($rc, $d, $err) = run_cli('create', '--id', 'web-wait', '--leader', 'lead-w', '--json');
+is($rc, 0, 'create wait team rc=0');
+($rc, $d, $err) = run_cli('join', '--id', 'web-wait', '--agent', 'only-one', '--json');
+is($rc, 0, 'join wait team rc=0');
+($rc, $d, $err) = run_cli('wait', '--id', 'web-wait', '--agent', 'lead-w', '--joins', '2', '--wait', '1', '--json');
+is($rc, 0, 'timed-out wait --joins rc=0');
+ok($d && !$d->{ready}, 'timed-out wait --joins is not ready');
+is($d->{joined}, 1, 'the joined helper is counted');
+is($d->{pending}, 1, 'the missing helper is pending');
+
 done_testing();

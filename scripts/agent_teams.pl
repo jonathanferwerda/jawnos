@@ -44,7 +44,7 @@ my %opt = (
 	type => undef, priority => undef, 'correlation-id' => undef, 'reply-to' => undef,
 	'root-job' => undef, task => undef, role => undef, thread => undef, host => undef,
 	status => undef, 'since-id' => undef, leader => undef, all => 0, json => 0, help => 0,
-	notify => undef, wait => undef, timeout => undef,
+	notify => undef, wait => undef, timeout => undef, if_missing => 0, joins => undef,
 	character => undef, model => undef, 'model-reason' => undef, capabilities => undef,
 	note => undef, ttl => undef,
 );
@@ -78,11 +78,13 @@ GetOptions(
 	'notify!'          => \$opt{'notify'},
 	'wait=i'           => \$opt{'wait'},
 	'timeout=i'        => \$opt{'timeout'},
+	'joins=i'          => \$opt{'joins'},
+	'if-missing'       => \$opt{'if_missing'},
 ) or usage(2);
 
 usage(0) if $opt{'help'};
 
-my @KNOWN = qw(create add remove leader status roster list send receive ack result close wait heartbeat reap peasant);
+my @KNOWN = qw(create join add remove leader status roster list send receive ack result close wait heartbeat reap peasant);
 unless (grep { $_ eq $cmd } @KNOWN) {
 	fail(2, "unknown command '$cmd' (want @KNOWN)");
 }
@@ -103,7 +105,9 @@ sub usage {
 	print <<'USAGE';
 agent_teams.pl - durable leader/worker teams on the claim/job board
 
-  create  [--leader A] [--root-job J] [--task T] [--agent A] [--json]
+  create  [--leader A] [--id T] [--if-missing] [--root-job J] [--task T] [--agent A] [--json]
+  join    --id T [--agent A] [--role worker|leader] [--thread N] [--host H]
+          [--notify|--no-notify] [--json]     # self-join an existing team (any runtime)
   add     --id T --agent A [--role worker|leader] [--thread N] [--host H]
           [--leader A] [--notify] [--json]
   remove  --id T --agent A [--json]
@@ -114,7 +118,7 @@ agent_teams.pl - durable leader/worker teams on the claim/job board
   send    --id T --from A --to ADDR --text "..." [--type T] [--priority P]
           [--correlation-id C] [--reply-to R] [--json]
   receive --id T --agent A [--since-id N] [--all] [--wait SECS] [--json]
-  wait    --id T --agent A [--wait SECS|--timeout SECS] [--since-id N] [--all] [--json]
+  wait    --id T --agent A [--wait SECS|--timeout SECS] [--joins N] [--since-id N] [--all] [--json]
   ack     --id T --from A --corr C [--to leader] [--json]
   result  --id T --from A --corr C --text "..." [--to leader] [--json]
   heartbeat --id T --agent A [--status S] [--correlation-id C] [--json]
@@ -208,11 +212,31 @@ my $id = $opt{'id'};
 if ($cmd eq 'create') {
 	my $leader = $opt{'leader'} // $opt{'from'} // $agent;
 	my ($r, $err) = subs::agent_team_create($common,
-		leader => $leader, agent => $agent,
+		id => $id, leader => $leader, agent => $agent,
+		if_missing => $opt{'if_missing'},
 		root_job => $opt{'root-job'}, task => $opt{'task'},
 		thread => $opt{'thread'}, host => $opt{'host'});
 	fail(1, $err) if $err;
-	emit({ team => $r }, "team $r->{id} created leader=$leader members=" . scalar(keys %{ $r->{members} }));
+	my $reused = delete $r->{'reused'} ? 1 : 0;
+	emit({ team => $r, created => ($reused ? 0 : 1), existing => $reused },
+		$reused
+			? "team $r->{id} already exists leader=" . ($r->{'leader'} // '') . " members=" . scalar(keys %{ $r->{'members'} || {} })
+			: "team $r->{id} created leader=$leader members=" . scalar(keys %{ $r->{members} || {} }));
+}
+elsif ($cmd eq 'join') {
+	fail(2, '--id required') unless $id;
+	my $who = $opt{'agent'} // $opt{'from'} // default_agent();
+	my $host = defined $opt{'host'} && length $opt{'host'} ? $opt{'host'} : eval { hostname() };
+	my $notify = defined $opt{'notify'} ? ($opt{'notify'} ? 1 : 0) : 1;
+	my ($res, $err) = subs::agent_team_join($common, $id, $who,
+		role => $opt{'role'}, thread => $opt{'thread'}, host => $host,
+		status => $opt{'status'}, notify => $notify,
+		worktree => $root, branch => $branch);
+	fail(1, $err) if $err;
+	my $note = $res->{'notified'};
+	emit($res, "team $id member $who " . ($res->{'already'} ? 'already joined' : 'joined')
+		. ($note ? "; leader notified message $note->{id}" : '')
+		. ($res->{'notice'} ? "; $res->{'notice'}" : ''));
 }
 elsif ($cmd eq 'add') {
 	fail(2, '--id and --agent required') unless $id && $opt{'agent'};
@@ -252,15 +276,8 @@ elsif ($cmd eq 'add') {
 		if (!defined $lead || !length $lead) {
 			$note_err = 'no leader to notify (pass --leader A)';
 		} else {
-			my $job = $r->{'root_job'} ? " for job $r->{root_job}" : '';
-			my @where;
-			push @where, 'thread ' . $opt{'thread'} if defined $opt{'thread'} && length $opt{'thread'};
-			push @where, 'host ' . $opt{'host'} if defined $opt{'host'} && length $opt{'host'};
-			my $where = @where ? ' (' . join(', ', @where) . ')' : '';
-			my $text = "team $id: worker $worker joined$where. You are the leader ($lead) of team $id$job. "
-				. "Delegate a disjoint slice: agent_teams.pl send --id $id --from $lead --to team:$id/$worker --type assign --corr <corr> --text \"...\"; "
-				. "collect ack/result with: agent_teams.pl wait --id $id --agent $lead; "
-				. "heartbeat and lease/reap recover a lost worker. Addresses: leader, all, team:$id, team:$id/<agent>.";
+			my $text = subs::agent_team_join_note_text($id, $r, $worker,
+				thread => $opt{'thread'}, host => $opt{'host'});
 			my ($m, $se) = subs::agent_team_send($common, $id, $actor, 'leader', $text,
 				type => 'join', priority => 'high', worktree => $root, branch => $branch);
 			fail(1, $se) if $se;
@@ -464,19 +481,33 @@ elsif ($cmd eq 'send' || $cmd eq 'ack' || $cmd eq 'result' || $cmd eq 'close') {
 }
 elsif ($cmd eq 'receive' || $cmd eq 'wait') {
 	fail(2, '--id and --agent required') unless $id && $opt{'agent'};
-	my $secs = $opt{'wait'} // $opt{'timeout'};
-	$secs = 30 if $cmd eq 'wait' && (!defined $secs || $secs <= 0);
-	my ($msgs, $err);
-	if (defined $secs && $secs > 0) {
-		($msgs, $err) = subs::agent_team_wait_mail($common, $id, $opt{'agent'}, int($secs),
-			since_id => $opt{'since-id'}, include_sent => $opt{'all'});
-	} else {
-		($msgs, $err) = subs::agent_team_receive($common, $id, $opt{'agent'},
-			since_id => $opt{'since-id'}, include_sent => $opt{'all'});
+	if (defined $opt{'joins'}) {
+		my $secs = $opt{'wait'} // $opt{'timeout'};
+		$secs = 30 if $cmd eq 'wait' && (!defined $secs || $secs <= 0);
+		$secs = 0 if !defined $secs || $secs < 0;
+		my ($res, $err) = subs::agent_team_wait_members($common, $id, $opt{'agent'},
+			int($opt{'joins'}), int($secs));
+		fail(1, $err) if $err;
+		my $names = join(', ', map { $_->{'agent'} } @{ $res->{'members'} || [] });
+		emit($res, "team $id joined " . $res->{'joined'} . '/' . $res->{'want'} . ' other member(s)'
+			. ($res->{'ready'} ? ' - ready' : ' - waiting for ' . $res->{'pending'})
+			. (length $names ? " ($names)" : ''));
 	}
-	fail(1, $err) if $err;
-	emit({ messages => $msgs, waited => (defined $secs && $secs > 0 ? int($secs) : 0) },
-		'messages: ' . scalar(@$msgs));
+	else {
+		my $secs = $opt{'wait'} // $opt{'timeout'};
+		$secs = 30 if $cmd eq 'wait' && (!defined $secs || $secs <= 0);
+		my ($msgs, $err);
+		if (defined $secs && $secs > 0) {
+			($msgs, $err) = subs::agent_team_wait_mail($common, $id, $opt{'agent'}, int($secs),
+				since_id => $opt{'since-id'}, include_sent => $opt{'all'});
+		} else {
+			($msgs, $err) = subs::agent_team_receive($common, $id, $opt{'agent'},
+				since_id => $opt{'since-id'}, include_sent => $opt{'all'});
+		}
+		fail(1, $err) if $err;
+		emit({ messages => $msgs, waited => (defined $secs && $secs > 0 ? int($secs) : 0) },
+			'messages: ' . scalar(@$msgs));
+	}
 }
 elsif ($cmd eq 'heartbeat') {
 	fail(2, '--id and --agent required') unless $id && $opt{'agent'};

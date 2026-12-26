@@ -455,7 +455,7 @@ my $_teams_token = sub {
 	my @parts;
 	my $tdir = $dir . '/teams';
 	if (opendir(my $dh, $tdir)) {
-		my @names = sort grep { /^[0-9]+[.]json$/ } readdir($dh);
+		my @names = sort grep { /^[A-Za-z0-9_.-]+[.]json$/ } readdir($dh);
 		closedir $dh;
 		for my $name (@names) {
 			open(my $fh, '<:raw', $tdir . '/' . $name) or next;
@@ -526,7 +526,7 @@ my $_teams_run = sub {
 	return [] unless defined $dir && length $dir;
 	my $tdir = $dir . '/teams';
 	opendir(my $dh, $tdir) or return [];
-	my @names = sort grep { /^[0-9]+[.]json$/ } readdir($dh);
+	my @names = sort grep { /^[A-Za-z0-9_.-]+[.]json$/ } readdir($dh);
 	closedir $dh;
 	my %teams;
 	my @ids;

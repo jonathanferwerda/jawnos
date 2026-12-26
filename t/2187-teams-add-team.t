@@ -36,6 +36,11 @@ my ($dup, $dup_err) = subs::agent_team_create($common, id => '00007701', leader 
 ok(!$dup && $dup_err, 'a duplicate team id is refused');
 like($dup_err // '', qr/already exists/, 'the duplicate refusal names the team');
 
+my ($reuse, $reuse_err) = subs::agent_team_create($common, id => '00007701', leader => 'lead-9', if_missing => 1);
+ok(ref $reuse eq 'HASH' && !$reuse_err, 'if_missing returns the existing team') or diag($reuse_err // '');
+is($reuse->{'leader'}, 'lead-7', 'if_missing keeps the existing leader');
+ok($reuse->{'reused'}, 'the reused team says it was reused');
+
 my ($bad, $bad_err) = subs::agent_team_create($common, id => '00007702');
 ok(!$bad && $bad_err, 'a team without a leader is refused');
 like($bad_err // '', qr/leader/, 'the missing-leader refusal names the leader');

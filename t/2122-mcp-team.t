@@ -153,6 +153,22 @@ my ($code, $msgs, $err) = run_mcp_steps($repo,
 	call(5, 'jawnos_team', {
 		action => 'list', worktree => 'task', scope => 'teamscope01',
 	}),
+	call(6, 'jawnos_team', {
+		action => 'create', id => 'web', leader => 'lead-web',
+		worktree => 'task', scope => 'teamscope01',
+	}),
+	call(7, 'jawnos_team', {
+		action => 'create', id => 'web', leader => 'other', if_missing => 1,
+		worktree => 'task', scope => 'teamscope01',
+	}),
+	call(8, 'jawnos_team', {
+		action => 'join', id => 'web', agent => 'helper-mcp',
+		worktree => 'task', scope => 'teamscope01',
+	}),
+	call(9, 'jawnos_team', {
+		action => 'wait', id => 'web', agent => 'lead-web', joins => 1, wait => 1,
+		worktree => 'task', scope => 'teamscope01',
+	}),
 );
 
 is($code, 0, 'team MCP session exits 0') or diag("stderr: $err");
@@ -178,12 +194,32 @@ my $list = $msgs->[4]{result}{content}[0]{text} // '';
 is($msgs->[4]{result}{isError}, 0, 'list succeeds');
 like($list, qr/\Q$tid\E/, 'list shows the team');
 
+my $named = $msgs->[5]{result}{content}[0]{text} // '';
+is($msgs->[5]{result}{isError}, 0, 'named create succeeds through MCP') or diag($named);
+like($named, qr/"id":"web"/, 'create uses the explicit team id');
+like($named, qr/"created":1/, 'named create reports created=1');
+my $reuse = $msgs->[6]{result}{content}[0]{text} // '';
+is($msgs->[6]{result}{isError}, 0, 'create if_missing succeeds through MCP') or diag($reuse);
+like($reuse, qr/"existing":1/, 'if_missing reports the existing team');
+like($reuse, qr/"leader":"lead-web"/, 'if_missing keeps the existing leader');
+my $join = $msgs->[7]{result}{content}[0]{text} // '';
+is($msgs->[7]{result}{isError}, 0, 'join succeeds through MCP') or diag($join);
+like($join, qr/"member":"helper-mcp"/, 'join adds the acting agent');
+like($join, qr/"type":"join"/, 'join posts a join note');
+my $wj = $msgs->[8]{result}{content}[0]{text} // '';
+is($msgs->[8]{result}{isError}, 0, 'wait --joins succeeds through MCP') or diag($wj);
+like($wj, qr/"ready":true/, 'wait --joins reports ready');
+like($wj, qr/"joined":1/, 'wait --joins counts the helper');
+
 my @team_files = glob("$repo/.git/agent-claims/teams/*.json");
 ok(@team_files >= 1, 'team roster persisted to the shared temp board');
 
 my ($team_tool) = grep { ($_->{name} // '') eq 'jawnos_team' } @{ $msgs->[0]{result}{tools} || [] };
 my $action_enum = $team_tool->{inputSchema}{properties}{action}{enum} || [];
 ok((grep { $_ eq 'reap' } @$action_enum), 'the schema offers the reap action');
+ok((grep { $_ eq 'join' } @$action_enum), 'the schema offers the join action');
+ok(exists $team_tool->{inputSchema}{properties}{joins}, 'the schema offers joins');
+ok(exists $team_tool->{inputSchema}{properties}{if_missing}, 'the schema offers if_missing');
 like($team_tool->{description} // '', qr/agent_teams\.pl/, 'the description names the team CLI');
 
 done_testing;

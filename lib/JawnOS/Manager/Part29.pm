@@ -5337,7 +5337,7 @@ sub coding_execute($c, $action, $touched, $opt = undef) {
 		my $do = $action->{'do'};
 		$do = 'list' unless defined $do && !ref $do && length "$do";
 		$do = lc "$do";
-		my @team_cmds = qw(create add start remove leader status roster list send receive wait ack result close heartbeat reap peasant);
+		my @team_cmds = qw(create join add start remove leader status roster list send receive wait ack result close heartbeat reap peasant);
 		return 'refused: team do must be one of ' . join(', ', @team_cmds)
 			unless grep { $_ eq $do } @team_cmds;
 		my $agent = &subs::coding_claim_agent($claim_scope);
@@ -5413,7 +5413,7 @@ sub coding_execute($c, $action, $touched, $opt = undef) {
 		# management commands name a target member whose CLI --agent is that member,
 		# and add also sends --from as the acting leader for the notify join note.
 		my $as_from = ($do =~ /^(?:send|ack|result|close|reap|add)$/) ? 1 : 0;
-		my $as_self = ($do =~ /^(?:receive|wait|heartbeat|create)$/) ? 1 : 0;
+		my $as_self = ($do =~ /^(?:receive|wait|heartbeat|create|join)$/) ? 1 : 0;
 		push @argv, '--from', $agent if $as_from;
 		push @argv, '--agent', $agent if $as_self;
 		if ($do =~ /^(?:add|remove|leader|status)$/) {
@@ -5440,8 +5440,15 @@ sub coding_execute($c, $action, $touched, $opt = undef) {
 			$secs = 25 if $secs > 25;
 			push @argv, '--wait', "$secs";
 		}
+		if ($do eq 'wait' && defined $action->{'joins'} && !ref $action->{'joins'} && "$action->{'joins'}" =~ /^\d+$/) {
+			push @argv, '--joins', "$action->{'joins'}";
+		}
 		push @argv, '--all' if $action->{'all'} && "$action->{'all'}" ne '0';
-		push @argv, '--notify' if $action->{'notify'} && "$action->{'notify'}" ne '0';
+		push @argv, '--notify' if $do eq 'add' && $action->{'notify'} && "$action->{'notify'}" ne '0';
+		if ($do eq 'join' && defined $action->{'notify'}) {
+			push @argv, ($action->{'notify'} && "$action->{'notify'}" ne '0') ? '--notify' : '--no-notify';
+		}
+		push @argv, '--if-missing' if $action->{'if_missing'} && "$action->{'if_missing'}" ne '0';
 		local $ENV{'JAWNOS_AGENT'} = $agent;
 		my ($out) = $coding_tool_run->([ $^X, $script, @argv ], 30, $repo);
 		$out = defined $out ? &subs::coding_text_chars($out) : '';

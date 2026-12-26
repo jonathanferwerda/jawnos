@@ -145,7 +145,16 @@ sub agent_team_create {
 		}
 		return (undef, "invalid team id $id") unless agent_team_valid_id($id);
 		my $path = "$tdir/$id.json";
-		return (undef, "team $id already exists") if -f $path;
+		if (-f $path) {
+			if ($a{'if_missing'}) {
+				my $existing = agent_team_read_json($path);
+				if (ref $existing eq 'HASH') {
+					$existing->{'reused'} = JSON::PP::true;
+					return ($existing, '');
+				}
+			}
+			return (undef, "team $id already exists");
+		}
 		my $now = time();
 		my $roster = {
 			id         => $id,
@@ -224,6 +233,85 @@ sub agent_team_add_member {
 	});
 }
 
+# Text of the high-priority "worker joined; you are the leader" note. Shared
+# by `add --notify` (the owner adds a helper around a running job) and `join`
+# (an agent from any runtime adds itself), so the leader sees the same assign
+# address and wait command either way.
+sub agent_team_join_note_text {
+	my ($id, $roster, $worker, %o) = @_;
+	my $lead = $roster->{'leader'} // '';
+	my $job = $roster->{'root_job'} ? " for job $roster->{root_job}" : '';
+	my @where;
+	push @where, 'thread ' . $o{'thread'} if defined $o{'thread'} && length $o{'thread'};
+	push @where, 'host ' . $o{'host'} if defined $o{'host'} && length $o{'host'};
+	my $where = @where ? ' (' . join(', ', @where) . ')' : '';
+	return "team $id: worker $worker joined$where. You are the leader ($lead) of team $id$job. "
+		. "Delegate a disjoint slice: agent_teams.pl send --id $id --from $lead --to team:$id/$worker --type assign --corr <corr> --text \"...\"; "
+		. "collect ack/result with: agent_teams.pl wait --id $id --agent $lead; "
+		. "heartbeat and lease/reap recover a lost worker. Addresses: leader, all, team:$id, team:$id/<agent>.";
+}
+
+# Self-join: any runtime (Zed MCP, opencode, a Coding thread, a third-party
+# IDE) adds its acting agent to an existing team and notifies the leader once.
+# An existing member is refreshed without a second note; host defaults to the
+# caller's host and the caller supplies a unique agent id via --agent or
+# JAWNOS_AGENT. Returns the roster, added/already and the join note.
+sub agent_team_join {
+	my ($common, $id, $agent, %a) = @_;
+	return (undef, 'agent required') unless defined $agent && length $agent;
+	return (undef, 'team id required') unless agent_team_valid_id($id);
+	my ($roster, $err, $added);
+	($roster, $err, $added) = agent_team_with_lock($common, sub {
+		my ($r, $e) = agent_team_load($common, $id);
+		return (undef, $e) if $e;
+		my $now = time();
+		my $is_new = $r->{'members'}{$agent} ? 0 : 1;
+		my $role = $a{'role'} // 'worker';
+		$role = 'worker' unless $ROLES{$role};
+		if (my $m = $r->{'members'}{$agent}) {
+			$m->{'thread'} = $a{'thread'} if exists $a{'thread'};
+			$m->{'host'}   = $a{'host'}   if exists $a{'host'};
+			$m->{'status'} = $a{'status'} if defined $a{'status'} && $STATUSES{$a{'status'}};
+			$m->{'last_seen'} = $now;
+		} else {
+			$r->{'members'}{$agent} = {
+				agent => $agent, role => $role,
+				status => (defined $a{'status'} && $STATUSES{$a{'status'}}) ? $a{'status'} : 'joined',
+				thread => $a{'thread'} // undef, host => $a{'host'} // undef,
+				last_seen => $now,
+			};
+		}
+		agent_team_save($common, $r);
+		return ($r, '', $is_new);
+	});
+	return (undef, $err) if $err;
+	my $notify = exists $a{'notify'} ? ($a{'notify'} ? 1 : 0) : 1;
+	my $lead = $roster->{'leader'} // '';
+	my ($note, $notice) = (undef, '');
+	if ($notify && $added) {
+		if (!length $lead) {
+			$notice = 'no leader to notify';
+		} elsif ($lead eq $agent) {
+			$notice = 'leader joined the team';
+		} else {
+			my $text = agent_team_join_note_text($id, $roster, $agent,
+				thread => $a{'thread'}, host => $a{'host'});
+			my ($m, $se) = agent_team_send($common, $id, $agent, 'leader', $text,
+				type => 'join', priority => 'high',
+				worktree => $a{'worktree'}, branch => $a{'branch'});
+			if ($se) { $notice = $se; } else { $note = $m; }
+		}
+	}
+	return ({
+		team     => $roster,
+		member   => $agent,
+		added    => ($added ? 1 : 0),
+		already  => ($added ? 0 : 1),
+		notified => $note,
+		notice   => $notice,
+	}, '');
+}
+
 sub agent_team_remove_member {
 	my ($common, $id, $agent) = @_;
 	return agent_team_with_lock($common, sub {
@@ -289,7 +377,7 @@ sub agent_team_list {
 		my @out;
 		opendir(my $dh, $tdir) or return \@out;
 		for my $name (sort readdir($dh)) {
-			next unless $name =~ /^(\d+)\.json$/;
+			next unless $name =~ /^([A-Za-z0-9_.-]+)\.json$/;
 			my $r = agent_team_read_json("$tdir/$name");
 			next unless $r;
 			push @out, {
@@ -572,6 +660,64 @@ sub agent_team_wait_mail {
 	return (\@found, '');
 }
 
+# Other rostered agents that joined the team: every member except the waiting
+# agent, with a live status (joined/ready/busy/acked/replied); a done or lost
+# member no longer counts.
+sub agent_team_joined_others {
+	my ($roster, $self) = @_;
+	my $members = (ref $roster eq 'HASH' && ref $roster->{'members'} eq 'HASH') ? $roster->{'members'} : {};
+	my @out;
+	for my $a (sort keys %$members) {
+		next if defined $self && length $self && $a eq $self;
+		my $m = $members->{$a};
+		next unless ref $m eq 'HASH';
+		my $st = lc($m->{'status'} // 'joined');
+		next if $st eq 'done' || $st eq 'lost';
+		push @out, {
+			agent     => $a,
+			role      => ($m->{'role'} // 'worker'),
+			status    => $st,
+			thread    => ($m->{'thread'} // ''),
+			host      => ($m->{'host'} // ''),
+			last_seen => ($m->{'last_seen'} // 0),
+		};
+	}
+	return \@out;
+}
+
+# Poll the roster until at least $want other agents have joined, sleeping
+# between reads without the board lock (like agent_team_wait_mail). Returns as
+# soon as the count is met or the timeout elapses: ready is true only when the
+# count is met, pending is how many more are needed.
+sub agent_team_wait_members {
+	my ($common, $id, $agent, $want, $timeout) = @_;
+	$want = (defined $want && "$want" =~ /^\d+$/) ? int($want) : 0;
+	$timeout = (defined $timeout && "$timeout" =~ /^\d+/) ? int($timeout) : 0;
+	my $started = time();
+	my $deadline = $started + $timeout;
+	my ($roster, $err, $others);
+	while (1) {
+		($roster, $err) = agent_team_load($common, $id);
+		return (undef, $err) if $err;
+		$others = agent_team_joined_others($roster, $agent);
+		last if scalar(@$others) >= $want;
+		last if time() >= $deadline;
+		sleep 1;
+	}
+	my $n = scalar(@$others);
+	return ({
+		team    => $id,
+		agent   => $agent,
+		leader  => ($roster->{'leader'} // ''),
+		want    => $want,
+		joined  => $n,
+		pending => ($n >= $want ? 0 : $want - $n),
+		ready   => ($n >= $want ? JSON::PP::true : JSON::PP::false),
+		members => $others,
+		waited  => time() - $started,
+	}, '');
+}
+
 sub agent_team_heartbeat {
 	my ($common, $id, $agent, %o) = @_;
 	return (undef, 'agent required') unless defined $agent && length $agent;
@@ -603,7 +749,7 @@ sub agent_team_reap_expired {
 		my $tdir = agent_team_teams_dir($common);
 		my @ids = $o{'id'} ? ($o{'id'}) : do {
 			my @d;
-			if (opendir(my $dh, $tdir)) { @d = map { /^(\d+)\.json$/ ? $1 : () } readdir($dh); closedir $dh; }
+			if (opendir(my $dh, $tdir)) { @d = map { /^([A-Za-z0-9_.-]+)\.json$/ ? $1 : () } readdir($dh); closedir $dh; }
 			sort @d;
 		};
 		my @reaped;
@@ -621,7 +767,7 @@ sub agent_team_reap_expired {
 				my $worker = $a->{'worker'};
 				next unless defined $worker && length $worker;
 				my $expired = 0;
-				if ($a->{'lease_until'} && $a->{'lease_until'} =~ /^\d+$/) {
+				if ($a->{'lease_until'} && $a->{'lease_until'} =~ /^\d+(?:\.\d+)?$/) {
 					next if $a->{'lease_until'} == 0;
 					$expired = 1 if $a->{'lease_until'} < $now;
 				} else {
