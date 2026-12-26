@@ -5,6 +5,9 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-26
 
+- v0.1.7430 - docs: note the MCP survey lifetime cap in agent work notes
+- v0.1.7427 - mcp: keep the write/patch survey kind compatible across server versions
+- v0.1.7426 - survey budget: configurable lifetime ceiling and Coding no-op signal
 - v0.1.7429 - agent teams: named create-if-missing, self join and wait for N joiners
 - v0.1.7428 - Survey: count a new file written in a worktree as a survey write
 - v0.1.7427 - fix: load the Coding2 and VoiceFunnel2 parts one-way only

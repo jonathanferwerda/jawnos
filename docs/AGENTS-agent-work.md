@@ -40,7 +40,9 @@ that into a slow patch instead of a frozen machine. Protect the work, not the ch
   worktree and the `.shots/` beside it across a landing, so a task that lands a first piece and
   goes on does not lose its screenshots or probes. **A checkpoint write is gitignored scratch and
   resets neither the MCP nor the Coding survey budget** — only a changed write to a
-  tracked or new file (a new file in a worktree counts) does; use it to survive a crash, not to buy another survey turn.
+  tracked or new file (a new file in a worktree counts) does; use it to survive a crash, not to buy another survey turn. A thread also has a lifetime
+  cap across writes (Configure → Plat → Coding's MCP survey turns (total) and minutes (total));
+  past it a write no longer reopens reads, and a fresh thread is the answer.
 - **The checkpoint file may be shared.** More than one agent can be writing `.shots/AGENT-CHECKPOINT.md`
   at the same time, so **identify yourself** — put an agent id/model and a timestamp on your section,
   re-read before you write, and only replace your own entry. Never overwrite another agent's section or
