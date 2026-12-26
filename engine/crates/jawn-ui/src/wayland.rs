@@ -75,6 +75,7 @@ struct State {
     buffer: Option<wl_buffer::WlBuffer>,
     pool: Option<wl_shm_pool::WlShmPool>,
     file: Option<File>,
+    buffer_size: (u32, u32),
     in_flight: bool,
     seat: Option<wl_seat::WlSeat>,
     pointer: Option<wl_pointer::WlPointer>,
@@ -108,6 +109,7 @@ impl State {
             buffer: None,
             pool: None,
             file: None,
+            buffer_size: (0, 0),
             in_flight: false,
             seat: None,
             pointer: None,
@@ -145,6 +147,12 @@ impl State {
             self.height = height;
             self.size_changed = true;
         }
+    }
+
+    /// Whether a present at this frame size needs a new wl_shm buffer/pool
+    /// (none yet, or the window resized).
+    fn needs_buffer_alloc(&self, width: u32, height: u32) -> bool {
+        self.buffer_size != (width, height)
     }
 
     fn release_buffer(&mut self) {
@@ -302,18 +310,20 @@ impl WaylandWindow {
 
     /// Present a frame with full-buffer damage.
     ///
-    /// Every present allocates a fresh wl_shm buffer, so the whole buffer is
-    /// new: wl_surface.damage relative to a partial rectangle would leave the
-    /// rest of the new buffer undamaged (blank). The `_damage` argument is kept
-    /// for callers that track dirty rects; the whole frame is sent.
+    /// One wl_shm buffer/pool is kept per window size and rewritten after the
+    /// previous frame has been released; a new buffer is allocated only when
+    /// the frame size changes. The whole buffer is damaged on every commit: the
+    /// pixels are rewritten in place and the JawnOS compositor does not repaint
+    /// a wl_buffer replaced by a new one on the same xdg surface. The `damage`
+    /// argument is kept for callers that track dirty rects; the whole frame is
+    /// sent.
     pub fn present_damage(&mut self, frame: &FrameBuffer, damage: Rect) -> Result<(), String> {
         if !self.state.running || !self.state.configured {
             return Err("window is not configured".into());
         }
         let _ = damage;
-        // Every present allocates a fresh wl_shm buffer: the whole buffer is new, so
-        // the whole buffer must be damaged or the compositor leaves the rest
-        // undamaged/blank.
+        // The whole buffer is rewritten and re-attached on every present, so
+        // mark all of it damaged.
         let damage = Rect::new(0, 0, self.state.width as i32, self.state.height as i32);
         if damage.is_empty() {
             return Ok(());
@@ -333,12 +343,6 @@ impl WaylandWindow {
         if self.state.in_flight {
             return Err("the previous buffer has not been released".into());
         }
-        if let Some(old) = self.state.buffer.take() {
-            old.destroy();
-        }
-        if let Some(old_pool) = self.state.pool.take() {
-            old_pool.destroy();
-        }
         let surface = self
             .state
             .surface
@@ -350,30 +354,52 @@ impl WaylandWindow {
             .as_ref()
             .ok_or_else(|| "wl_shm is unavailable".to_string())?;
         let buffer = ShmBuffer::from_frame(frame);
-        let mut file = create_memfd(buffer.byte_len())?;
-        file.seek(SeekFrom::Start(0))
-            .map_err(|e| e.to_string())?;
-        file.write_all(&buffer.bytes)
-            .map_err(|e| e.to_string())?;
-        file.flush().map_err(|e| e.to_string())?;
-
-        let qh: QueueHandle<State> = self.event_queue.handle();
-        let pool = shm_global.create_pool(file.as_fd(), buffer.byte_len() as i32, &qh, ());
-        let wl_buffer = pool.create_buffer(
-            0,
-            buffer.width as i32,
-            buffer.height as i32,
-            buffer.stride as i32,
-            wl_shm::Format::Argb8888,
-            &qh,
-            (),
-        );
-        surface.attach(Some(&wl_buffer), 0, 0);
+        let reuse = !self.state.needs_buffer_alloc(buffer.width, buffer.height);
+        if reuse {
+            if let Some(file) = self.state.file.as_mut() {
+                file.seek(SeekFrom::Start(0))
+                    .map_err(|e| e.to_string())?;
+                file.write_all(&buffer.bytes)
+                    .map_err(|e| e.to_string())?;
+                file.flush().map_err(|e| e.to_string())?;
+            }
+        } else {
+            if let Some(old) = self.state.buffer.take() {
+                old.destroy();
+            }
+            if let Some(old_pool) = self.state.pool.take() {
+                old_pool.destroy();
+            }
+            let mut file = create_memfd(buffer.byte_len())?;
+            file.seek(SeekFrom::Start(0))
+                .map_err(|e| e.to_string())?;
+            file.write_all(&buffer.bytes)
+                .map_err(|e| e.to_string())?;
+            file.flush().map_err(|e| e.to_string())?;
+            let qh: QueueHandle<State> = self.event_queue.handle();
+            let pool = shm_global.create_pool(file.as_fd(), buffer.byte_len() as i32, &qh, ());
+            let wl_buffer = pool.create_buffer(
+                0,
+                buffer.width as i32,
+                buffer.height as i32,
+                buffer.stride as i32,
+                wl_shm::Format::Argb8888,
+                &qh,
+                (),
+            );
+            self.state.buffer = Some(wl_buffer);
+            self.state.pool = Some(pool);
+            self.state.file = Some(file);
+            self.state.buffer_size = (buffer.width, buffer.height);
+        }
+        let wl_buffer = self
+            .state
+            .buffer
+            .as_ref()
+            .ok_or_else(|| "window has no buffer".to_string())?;
+        surface.attach(Some(wl_buffer), 0, 0);
         surface.damage(damage.x, damage.y, damage.width, damage.height);
         surface.commit();
-        self.state.buffer = Some(wl_buffer);
-        self.state.pool = Some(pool);
-        self.state.file = Some(file);
         self.state.in_flight = true;
         self.event_queue.flush().map_err(|e| e.to_string())
     }
@@ -809,7 +835,7 @@ impl Dispatch<xdg_toplevel::XdgToplevel, ()> for State {
 impl Dispatch<wl_buffer::WlBuffer, ()> for State {
     fn event(
         state: &mut Self,
-        buffer: &wl_buffer::WlBuffer,
+        _buffer: &wl_buffer::WlBuffer,
         event: wl_buffer::Event,
         _: &(),
         _: &Connection,
@@ -1087,6 +1113,15 @@ mod tests {
         assert_eq!(state.app_id.as_deref(), Some("jawnos-window:window_10"));
         let state = State::new("test", 320, 200).with_app_id("");
         assert!(state.app_id.is_none());
+    }
+
+    #[test]
+    fn a_same_size_present_reuses_the_buffer_and_a_resize_allocates() {
+        let mut state = State::new("test", 320, 200);
+        assert!(state.needs_buffer_alloc(320, 200), "no buffer yet");
+        state.buffer_size = (320, 200);
+        assert!(!state.needs_buffer_alloc(320, 200));
+        assert!(state.needs_buffer_alloc(640, 200), "a resize allocates");
     }
 
     #[test]

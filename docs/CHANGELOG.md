@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-26
 
+- v0.1.7413 - engine: jawn-ui wayland reuse one wl_shm buffer per window size (job 00000337)
 - v0.1.7412 - office: keep the XLSX help sentence the cell-links test reads
 - office: five slices - Writer table merges, named ranges/active sheet/column widths, PPTX transitions report, page columns, merged cells in page view
 - v0.1.7411 - engine: A4.10.7 pty console Ctrl+C interrupt/clear and Ctrl+D close

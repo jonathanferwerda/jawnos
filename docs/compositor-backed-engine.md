@@ -6008,6 +6008,16 @@ console; errors carry line/column; tests, measurements and docs are green.
   `releasing_a_buffer_clears_the_in_flight_flag_and_keeps_it_mapped`,
   `host_frame_and_take_invalidation_clears_the_dirty_flag`; the crate's Wayland
   unit tests pass (`cargo test -p jawn-ui --lib`, 104 tests).
+- **JawnOS compositor host buffer reuse landed 2026-12-25 (job 00000337):**
+  `engine/crates/jawn-ui/src/wayland.rs` keeps one wl_shm buffer/pool per
+  window size and rewrites its pixels after the previous release (allocating
+  anew only when the frame size changes), with full-buffer damage on every
+  commit. The JawnOS compositor showed the first buffer but left the window
+  blank/white when a second frame attached a new `wl_buffer` on the same xdg
+  surface (GTK reuses its `wl_buffer`). Verified on the table's compositor
+  with a two-frame page (red to green+blue after 700 ms): the second frame
+  appears in the compositor screenshot and snapshot. Tests:
+  `a_same_size_present_reuses_the_buffer_and_a_resize_allocates`.
 
 ### A3 CSS breadth landed 2026-12-25 (job 00000303)
 
