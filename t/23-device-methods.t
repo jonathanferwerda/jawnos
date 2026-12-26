@@ -22,6 +22,7 @@ subs::preload('device_setter');
 my %known = map { $_ => 1 } qw(
 	activity.start
 	battery.status
+	device.state
 	network.interfaces
 	image.resize
 	image.save

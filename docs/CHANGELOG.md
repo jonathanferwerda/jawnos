@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-26
 
+- v0.1.7460 - t/23: list device.state bridge method
 - v0.1.7459 - docs: A10.2 record legacy-view exceptions for interactive templates
 - v0.1.7458 - engine: surface Android host script failures; record phone cookie/device runs
 - v0.1.7457 - engine(jawn-web-android): rich accessibility FFI snapshot + on-device gap (job 00000325, partial)
