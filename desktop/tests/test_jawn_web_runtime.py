@@ -151,6 +151,17 @@ class JawnWebDesktopEngineEntryTests(unittest.TestCase):
                 os.environ["JAWNOS_JAWN_WEB"] = old
             shutil.rmtree(tmp, ignore_errors=True)
 
+    def test_not_ready_engine_reverts_to_previous(self):
+        self.assertTrue(engine.not_ready("jawn-web"))
+        self.assertFalse(engine.not_ready("qt"))
+        self.assertFalse(engine.not_ready("webkit"))
+        self.assertEqual(engine.NOT_READY_MESSAGE, "not ready yet")
+        self.assertEqual(engine.revert_engine("qt", "qt"), "qt")
+        self.assertEqual(engine.revert_engine("webkit", "qt"), "webkit")
+        self.assertEqual(engine.revert_engine("jawn-web", "qt"), "qt")
+        self.assertEqual(engine.revert_engine("", "webkit"), "webkit")
+        self.assertEqual(engine.revert_engine("jawn-web", "jawn-web"), "qt")
+
     def test_launcher_accepts_jawn_web_and_auto_stays_qt_or_webkit(self):
         launcher = os.path.join(
             os.path.dirname(__file__), "..", "jawnos-desktop")

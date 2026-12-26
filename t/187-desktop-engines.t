@@ -72,9 +72,18 @@ like($qt_panel, qr/QComboBox/, 'the Qt panel has an engine selector');
 like($qt_panel, qr/WebKitGTK/, 'worded in the on-screen words');
 like($qt_panel, qr/jawn-web \(own engine\)/, 'the Qt panel offers the own jawn-web engine');
 like($qt_panel, qr/_save_settings_clicked/, 'saving an engine change asks about restarting');
+like($qt_panel, qr/engines\.not_ready\(choice\)/, 'the Qt panel marks jawn-web not ready yet');
+like($qt_panel, qr/QMessageBox\.information\(\s*self, "View engine", engines\.NOT_READY_MESSAGE\)/s,
+	'saving jawn-web alerts "not ready yet"');
+like($qt_panel, qr/engines\.revert_engine\(\s*self\.settings\.get\("engine"\), self\._running_engine\)/s,
+	'and reverts to the previously saved engine');
 like($qt_shell, qr/"engine": "qt"/, 'the Qt shell tells its panel which engine is running');
 like($gtk_panel, qr/engine_combo/, 'the GTK panel has the same selector');
 like($gtk_panel, qr/jawn-web \(own engine\)/, 'and offers the own jawn-web engine too');
+like($gtk_panel, qr/engines\.not_ready\(choice\)/, 'the GTK panel marks jawn-web not ready yet');
+like($gtk_panel, qr/text=engines\.NOT_READY_MESSAGE/, 'saving jawn-web alerts "not ready yet"');
+like($gtk_panel, qr/engines\.revert_engine\(\s*self\.settings\.get\("engine"\), self\._running_engine\)/s,
+	'and reverts to the previously saved engine');
 like($gtk_panel, qr/_restart_self/, 'and restarts into the choice');
 like($gtk_panel, qr/relaunch_argv/, 'dropping a pinned --engine flag on the way');
 like($gtk_panel, qr/from \. import gtk_shell/, 'the GTK panel embeds the GTK shell view');

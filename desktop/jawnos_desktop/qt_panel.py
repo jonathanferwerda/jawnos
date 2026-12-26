@@ -306,6 +306,9 @@ class ControlPanel(QDialog):
 
     def _engine_note(self):
         choice = self._engine_choice()
+        if engines.not_ready(choice):
+            self.engine_note.setText(engines.NOT_READY_MESSAGE)
+            return
         if choice != self._running_engine:
             text = "applies when the desktop restarts"
         else:
@@ -313,8 +316,6 @@ class ControlPanel(QDialog):
             if choice == "webkit":
                 text = ("WebKitGTK: calls open a Qt window (its own build "
                         "may have no WebRTC)")
-            if choice == "jawn-web":
-                text = "jawn-web: calls open a Qt window (no RTC transport yet)"
         ok, reason = engines.available(choice)
         if not ok and reason:
             text = reason.splitlines()[0]
@@ -330,7 +331,22 @@ class ControlPanel(QDialog):
             if answer == QMessageBox.StandardButton.Yes:
                 self.actions.get("restart", lambda: None)()
 
+    def _revert_not_ready_engine(self):
+        """Show "not ready yet" and keep the previous engine for a gated one."""
+        if not engines.not_ready(self._engine_choice()):
+            return False
+        previous = engines.revert_engine(
+            self.settings.get("engine"), self._running_engine)
+        index = self.engine_combo.findData(previous)
+        if index >= 0:
+            self.engine_combo.setCurrentIndex(index)
+        self._engine_note()
+        QMessageBox.information(
+            self, "View engine", engines.NOT_READY_MESSAGE)
+        return True
+
     def _save(self):
+        self._revert_not_ready_engine()
         self.settings["jawn_dir"] = os.path.expanduser(
             self.dir_entry.text().strip() or core.default_jawn_dir())
         self.settings["engine"] = self._engine_choice()

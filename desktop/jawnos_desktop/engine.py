@@ -35,6 +35,11 @@ import sys
 # launcher-only spelling, never a stored setting.
 ENGINES = ("qt", "webkit", "jawn-web")
 DEFERRED = ("ladybird",)
+# The own jawn-web engine is offered in the panels but not verified for a
+# saved choice yet: saving it shows "not ready yet" and keeps the previous
+# engine. Remove this gate once the desktop adapter is verified on the laptop.
+NOT_READY = ("jawn-web",)
+NOT_READY_MESSAGE = "not ready yet"
 
 QT_HINT = (
     "PySide6 with Qt WebEngine is not installed.\n"
@@ -158,6 +163,24 @@ def probe_jawn_web(host=None, timeout=5.0):
 def jawn_web_available(host=None):
     """True when the staged jawn-web host exists and answers ``--capabilities``."""
     return bool(probe_jawn_web(host).get("available"))
+
+
+def not_ready(name):
+    """True when the engine is offered but must not be saved yet."""
+    return normalize(name) in NOT_READY
+
+
+def revert_engine(previous, running="qt"):
+    """The engine to keep when a not-ready choice is refused on save.
+
+    The previously saved engine wins; a missing or also-not-ready value falls
+    back to the running engine, then Qt. Never returns a not-ready engine.
+    """
+    for candidate in (previous, running, "qt"):
+        name = normalize(candidate)
+        if name in ENGINES and not not_ready(name):
+            return name
+    return "qt"
 
 
 def available(name):

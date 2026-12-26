@@ -683,7 +683,10 @@ the desktop ticket session, proxies it (HTTP and the live WebSocket) to the
 staged `perl/web/jawn-web host` view with the house bridge shim, and requires
 a Wayland session today (the engine has no X11 host, so the laptop's XFCE/X11
 needs Sway/the compositor or the render path). Both panels save the choice to
-the same `engine` setting and offer a restart into it; the precedence is
+the same `engine` setting and offer a restart into it; until the jawn-web
+adapter is verified on the laptop, choosing jawn-web in either panel and
+saving shows an alert that says "not ready yet" and keeps the previously
+saved engine. The precedence is
 `--engine` flag, then `JAWNOS_DESKTOP_ENGINE`, then the saved setting, then
 auto. Ladybird is deferred — it cannot be embedded yet — and the launcher
 refuses it by name.

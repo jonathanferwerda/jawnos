@@ -466,14 +466,14 @@ class Dashboard(Gtk.Window):
 
     def _engine_note(self):
         choice = self._engine_choice()
+        if engines.not_ready(choice):
+            self.engine_note.set_text(engines.NOT_READY_MESSAGE)
+            return
         if choice != self._running_engine:
             text = "applies when the desktop restarts"
         elif choice == "webkit":
             text = ("running now. WebKitGTK: calls open a Qt window "
                     "(its own build may have no WebRTC)")
-        elif choice == "jawn-web":
-            text = ("running now. jawn-web: calls open a Qt window "
-                    "(no RTC transport yet)")
         else:
             text = "running now"
         ok, reason = engines.available(choice)
@@ -492,7 +492,27 @@ class Dashboard(Gtk.Window):
         except Exception as exc:  # noqa: BLE001
             self._say("could not restart: %s" % exc)
 
+    def _revert_not_ready_engine(self):
+        """Show "not ready yet" and keep the previous engine for a gated one."""
+        if not engines.not_ready(self._engine_choice()):
+            return False
+        previous = engines.revert_engine(
+            self.settings.get("engine"), self._running_engine)
+        self.engine_combo.set_active_id(previous)
+        self._engine_note()
+        dialog = Gtk.MessageDialog(
+            transient_for=self, flags=0,
+            message_type=Gtk.MessageType.INFO,
+            buttons=Gtk.ButtonsType.OK,
+            text=engines.NOT_READY_MESSAGE)
+        try:
+            dialog.run()
+        finally:
+            dialog.destroy()
+        return True
+
     def _save(self):
+        self._revert_not_ready_engine()
         self.settings["jawn_dir"] = os.path.expanduser(self.dir_entry.get_text().strip() or core.default_jawn_dir())
         self.settings["ble_with_jawn"] = self.ble_with_jawn.get_active()
         self.settings["engine"] = self._engine_choice()
@@ -502,8 +522,8 @@ class Dashboard(Gtk.Window):
         self._engine_note()
 
     def action_save(self):
-        changed = self._engine_choice() != self._running_engine
         self._save()
+        changed = self._engine_choice() != self._running_engine
         self.refresh()
         if changed:
             dialog = Gtk.MessageDialog(

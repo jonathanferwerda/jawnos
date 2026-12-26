@@ -209,8 +209,12 @@ takes the §4 degradations (calls open the Qt sidecar, no Screen source).
 `desktop/jawnos-desktop` accepts `--engine jawn-web` (and the `jawnweb`/
 `jawn_web` spellings), normalizes aliases, and dispatches to `jawn_web_shell`,
 which the desktop shell adapter job (00000248) provides; until then it reports
-the missing adapter by name. Tests: `desktop/tests/test_jawn_web_runtime.py`,
-`t/187-desktop-engines.t`, `t/2118-jawn-web-a47-wiring.t`.
+the missing adapter by name. Until the desktop adapter is verified on the
+laptop, saving `jawn-web` from either control panel is refused with an alert
+that says "not ready yet" and keeps the previously saved engine
+(`engine.NOT_READY`/`revert_engine`). Tests:
+`desktop/tests/test_jawn_web_runtime.py`, `t/187-desktop-engines.t`,
+`t/2118-jawn-web-a47-wiring.t`.
 
 **jawn-web desktop shell adapter (2026-12-25, job 00000248):**
 `desktop/jawnos_desktop/jawn_web_shell.py` is the shell `jawnos-desktop
