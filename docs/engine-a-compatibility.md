@@ -3385,9 +3385,23 @@ The live host loop now keeps a real Manager page's async work alive:
   (`table`, JawnOS compositor `wayland-0`): `real_page_check` PASS,
   `a47_real_page` 5 passed, measurement `startup_ms` 4.357, `frame_ms` 4.138,
   `active_ms` 20.689, `rss_kb` 42388, and the real Manager page ran 16 scripts
-  with 0 failures and no pump errors for the 20 s live host run. Remaining
-  device-only work: jobs 00000363 (laptop live host loop, needs a Wayland
-  session) and 00000364 (phone Android host exit). Tests:
+  with 0 failures and no pump errors for the 20 s live host run. Laptop
+  device run 2026-12-26 (`vivotop`, Sway 1.12 headless on `wayland-1`):
+  `real_page_check` PASS, `a47_real_page` 5 passed, measurement `startup_ms`
+  3.380, `frame_ms` 3.234, `active_ms` 16.168, `rss_kb` 84824, and the real
+  Manager page ran 16 scripts with 0 failures for the 20 s live host run
+  (host sample with the companion animation: 990 CPU ticks/10 s, PSS 864 MB,
+  RSS 867 MB; job 00000294). Phone device run 2026-12-26 (SM-S721W, app 1554 /
+  0.118.556): the real Manager page through `JawnNativeWebActivity` logged
+  `native web: loadHtml=1` on successive 30 s refreshes (activity resumed,
+  SurfaceView layer present); the durable phone runner row is `startup_ms`
+  0.353, `frame_ms` 0.135, `active_ms` 4.062, `frames` 30, `rss_kb` 17852,
+  `pss_kb` 15565, `script_failures` 0, `runner: android-preload`, and the live
+  activity measured ~108,634 kB PSS / ~195,673 kB RSS and 38 CPU ticks/10 s
+  (whole app process). Blockers posted as jobs 00000381 (stale WebView
+  `jawnos_president` cookie on `127.0.0.1`; the run used a temporary
+  `loopback_manager: false` and restored it) and 00000382 (Android host drops
+  `ScriptReport.failures`). Tests:
   `t/2191-jawn-web-a47-live-host-loop.t`, `desktop/tests/test_jawn_web_shell.py`,
   `desktop/tests/test_content_views.py`.
 

@@ -5827,9 +5827,33 @@ claim 00000356):
   "rss_kb":42388}`; and the real Manager page through
   `desktop/jawnos_desktop/jawn_web_shell.py --runtime jawnjs --seconds 20` ran
   16 scripts with 0 failures and no pump errors for the full 20 s live host
-  run. The remaining device-only work is posted as jobs 00000363 (laptop live
-  host loop, needs a Wayland session; also 00000272) and 00000364 (phone
-  Android host exit; also 00000320).
+  run. **Laptop device run (2026-12-26, `vivotop`):** installed Sway 1.12
+  and ran a headless Sway session (`WLR_BACKENDS=headless`, `wayland-1`); the
+  harness `real_page_check` row is PASS on `jawnjs`, `a47_real_page` passed 5
+  tests with the recorded measurement `{"machine":"vivotop","backend":"default",
+  "startup_ms":3.380,"frame_ms":3.234,"active_ms":16.168,"frames":5,
+  "cpu_ms":70.000,"rss_kb":84824}`, and the real Manager page through
+  `desktop/jawnos_desktop/jawn_web_shell.py --runtime jawnjs --seconds 20` ran
+  16 scripts with 0 failures for the 20 s live host run; while the Manager
+  companion animation ran the host sampled 990 CPU ticks over 10 s (~99% of
+  one core), PSS 864 MB and RSS 867 MB (the known first-paint/companion cost,
+  job 00000294). **Phone device run (2026-12-26, SM-S721W, app 1554 /
+  0.118.556):** the real Manager page through `JawnNativeWebActivity` on the
+  phone's Android host logged `native web: loadHtml=1` on successive 30 s
+  refreshes (activity resumed, SurfaceView layer present), with the durable
+  phone runner row `{"machine":"phone","mode":"base","runtime":"jawnjs",
+  "backend":"jawnjs","startup_ms":0.353,"frame_ms":0.135,"active_ms":4.062,
+  "fps":7386.106,"frames":30,"cpu_ms":0.000,"idle_cpu_ms":0.000,
+  "rss_kb":17852,"pss_kb":15565,"idle_wakeup_ms":null,
+  "animation_frames":false,"jquery_enabled":true,"scripts_run":1,
+  "script_failures":0,"runner":"android-preload"}`; the live activity
+  measured ~108,634 kB PSS / ~195,673 kB RSS and 38 CPU ticks over 10 s (whole
+  app process). Two blockers found and posted: job 00000381 (a stale WebView
+  `jawnos_president` cookie for `127.0.0.1` causes 401 `cookie-unreadable`
+  and the clear does not stick; the run used a temporary
+  `loopback_manager: false` so the domain ticket minted a fresh cookie, then
+  restored the config) and job 00000382 (the Android host discards
+  `ScriptReport.failures`; the desktop host run of the same page reports 0).
 
 ### A4.10.0 jawnjs REPL support landed 2026-12-25
 
