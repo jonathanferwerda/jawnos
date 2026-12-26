@@ -1054,5 +1054,55 @@ t/office-revisions.t                     version checks and conflicts
    peer's office files read-only and the Guide's office actions verify their writes; no named
    work remains in the plan.
 
+## 16. Build slices — proposed open work
+
+The `### Slice` sections below are parsed by `scripts/roadmap_slices.pl` into child jobs under board
+job `00000009`. They are proposed open work; nothing here is built yet. Each names the files it
+owns and the contract clause it closes.
+
+### Slice 1 — Writer tracked changes and editable comments
+
+- **Notes editing:** a comment in `model.notes` opens for editing in the Notes panel (author and text) and saves through the same version-checked document route; a footnote stays read-only.
+- **Tracked changes:** a tracked insertion/deletion imports as a marked run (`ins`/`del`) instead of flattening to the accepted view, shows with review styling in the page view and exports as `w:ins`/`w:del`; an Accept and a Reject press resolve one change or all.
+- **Server check:** the save route shape-checks the run marks and the notes list (bounded text, allowed kinds).
+- **Tests:** extend `t/office-writer.t` with tracked-change and comment-edit round-trips; run `perl scripts/tests_for.pl --staged --run`.
+
+Exit: a tracked change survives DOCX import → page edit → DOCX export with Accept/Reject, a comment can be edited and saved, and the existing Writer tests stay green.
+
+### Slice 2 — Writer plain text and Markdown import/export
+
+- **Import:** a loose `.txt` or `.md` file imports into a house writer document (paragraphs, Markdown headings, lists and inline bold/italic as runs) under the existing caps and trust gate.
+- **Export:** a writer document exports as plain text or Markdown (headings, lists, bold/italic, links) from the ribbon, never writing the loose source.
+- **Preview:** the Writer preview lists `.txt`/`.md` with an Import button like `.docx`.
+- **Tests:** a node-vm round-trip and a route test in a new `t/office-writer-text.t`; keep `t/office-writer.t` green.
+
+Exit: a `.md` file imports to a house document, exports back as Markdown, and the loose file is never written.
+
+### Slice 3 — Spreadsheet conditional formatting and data validation reported
+
+- **Import report:** XLSX conditional-formatting rules and data-validation ranges are counted from the workbook parts into the import report (converted or dropped, whichever the contract covers) and named on the status line.
+- **Preserve or drop:** choose one per feature with a pinned rule (recommended: keep the rules as sheet metadata and render the mapped number-format subset, report the rest).
+- **Server check:** shape-check the new sheet keys (bounded rule list, range in bounds, no formula evaluation).
+- **Tests:** extend `t/office-xlsx-objects.t` and add a fixture for both parts.
+
+Exit: an imported workbook with conditional formatting and data validation reports both, the kept subset renders or exports, and an unsupported rule is named rather than silent.
+
+### Slice 4 — Spreadsheet chart import as real deck-like chart shapes
+
+- **Model:** a workbook chart imports as a house chart shape on the sheet (kind, categories, series) instead of a placeholder count.
+- **Render and export:** the grid draws the chart beside the cells and the XLSX export rebuilds a native chart part from it.
+- **Report:** the import report names the charts promoted and any left as placeholders.
+- **Tests:** extend `t/office-xlsx-objects.t` and add a chart round-trip in the node-vm harness.
+
+Exit: a workbook with one bar chart imports, shows the chart on the sheet, and exports it back as a native XLSX chart part.
+
+### Slice 5 — Presentation slide reorder by drag and a presenter notes view
+
+- **Reorder:** slides drag in the rail (and Move up/Move down in the Slide menu) with order saved through the version-checked deck route.
+- **Presenter view:** Present mode gains a notes pane showing Speaker notes for the current slide and a next-slide preview, toggleable without leaving full screen.
+- **Help and tests:** the Presentation help topic names both; `t/office-slides.t` covers the reorder helper and the notes view state.
+
+Exit: a slide can be dragged to a new index and saved, Present mode shows speaker notes for the current slide, and the deck still exports to PPTX in the new order.
+
 The first landing is safe on its own: a person with a `.docx` in Folders gets a read-only notice
 instead of mojibake, and Save cannot write it.
