@@ -83,6 +83,21 @@ like($widget, qr/for edge in \(GtkLayerShell\.Edge\.LEFT, GtkLayerShell\.Edge\.R
 like($widget, qr/if self\.layer_shell and GtkLayerShell is not None:\n\s+GtkLayerShell\.init_for_window\(win\)/,
 	'instead of X11 move/resize');
 
+# The companion menu is its own layer-shell surface: a Gtk.Menu popup from a
+# layer-shell window is an xdg_popup with no xdg_surface parent.
+like($widget, qr/GtkLayerShell\.set_namespace\(win, "jawnos-voice-menu"\)/,
+	'the right-click menu is its own layer-shell surface');
+like($widget, qr/GtkLayerShell\.set_keyboard_mode\(\s*win, GtkLayerShell\.KeyboardMode\.EXCLUSIVE\)/,
+	'taking the layer keyboard while it is open');
+like($widget, qr/def _menu_close\(self\):/, 'and handing it back when it closes');
+like($widget, qr/def _menu_key\(self, _widget, event\):/, 'Escape closes the menu');
+like($widget, qr/set_propagate_natural_height\(True\)/,
+	'a long menu scrolls inside its surface');
+like($widget, qr/self\._menu_close\(\)\n\s+self\._menu_act\(row_id\)/,
+	'choosing a row closes the menu first');
+unlike($widget, qr/Gtk\.Menu\(\)/, 'the widget no longer builds a Gtk.Menu popup');
+unlike($widget, qr/popup_at_pointer/, 'nor pops up an unparented xdg_popup');
+
 # Typing focus: layer keyboard mode instead of an X11 window hint re-map.
 like($widget, qr/if self\.layer_shell and GtkLayerShell is not None:\n\s+# Layer-shell keyboard mode replaces the X11 window hint/,
 	'the bubble entry uses layer keyboard mode on Wayland');

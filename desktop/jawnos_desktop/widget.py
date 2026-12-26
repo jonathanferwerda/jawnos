@@ -120,6 +120,8 @@ CHAT_ME = "#2b4a33"
 CHAT_THEM = "#24394f"
 BUBBLE_W = 320
 BUBBLE_R = 12
+MENU_WIDTH = 232
+MENU_MAX_HEIGHT = 468
 VOICE_YELLOW = (255, 212, 0)
 VOICE_BLUE = (110, 203, 255)
 VOICE_GREEN = (53, 212, 97)
@@ -198,6 +200,15 @@ window { background-color: transparent; }
     padding: 4px 8px; font-size: 13px; min-height: 20px; box-shadow: none;
 }
 #jawn_panel_status { color: #8a94a6; font-size: 12px; }
+#jawn_menu_window { background-color: #1b1d21; border: 1px solid #3a3f47; border-radius: 10px; }
+#jawn_menu_outer, #jawn_menu_scroll, #jawn_menu_box { background-color: #1b1d21; }
+.jawn_menu_head { color: #8a94a6; font-size: 11px; padding: 6px 10px 2px 10px; }
+.jawn_menu_row {
+    padding: 5px 10px; min-height: 0; border: none; border-radius: 6px;
+    background-color: transparent; background-image: none; box-shadow: none;
+    color: #e9e6dc; font-size: 13px;
+}
+.jawn_menu_row:hover { background-color: #2b2f36; }
 """
 
 
@@ -1022,6 +1033,9 @@ class FloatingJawn:
         self.circle = None
         self.circle_window = None
         self.circle_area = None
+        self.menu_window = None
+        self.menu_box = None
+        self.menu_scroll = None
         self.stop_event = threading.Event()
         self.layout_lock = threading.Lock()
         self.layout = {}
@@ -2438,6 +2452,7 @@ class FloatingJawn:
         if event.button == 3:
             self._menu(event)
             return True
+        self._menu_close()
         if event.button != 1:
             return False
         self._stop_glide()
@@ -3484,28 +3499,6 @@ class FloatingJawn:
             return self.surface == "adaptive"
         return False
 
-    def _menu_add_items(self, menu, items):
-        radio_group = None
-        for item in items or []:
-            item = item if isinstance(item, dict) else {}
-            row_id = str(item.get("id") or "")
-            if not row_id:
-                continue
-            text = str(item.get("label") or row_id)
-            if item.get("kind") == "radio":
-                if radio_group is None:
-                    row = Gtk.RadioMenuItem(label=text)
-                    radio_group = row
-                else:
-                    row = Gtk.RadioMenuItem.new_with_label_from_widget(
-                        radio_group, text)
-                row.set_active(self._menu_checked(row_id))
-            else:
-                row = Gtk.MenuItem(label=text)
-            row.connect("activate",
-                        lambda _w, action=row_id: self._menu_act(action))
-            menu.append(row)
-
     def _companion_reading(self):
         try:
             raw = self.client.get_text("/manager/sound/wake/companion?state=1",
@@ -3523,6 +3516,136 @@ class FloatingJawn:
         if reading is not None:
             self._apply_size(str(reading.get("size") or ""))
 
+    def _menu_group_head(self, group):
+        head = str(group.get("head") or "Activity")
+        if head in ("Status", "Activity"):
+            head = "Activity: " + self.status.capitalize()
+        elif head == "Size":
+            head += ": " + SIZE_LABELS.get(self.size, "Medium")
+        elif head == "Character":
+            current = "character:" + self.character_choice
+            for item in group.get("items") or []:
+                if (isinstance(item, dict)
+                        and item.get("id") == current):
+                    head += ": " + str(item.get("label")
+                                        or self.character_choice)
+                    break
+        return head
+
+    def _menu_add_items(self, box, items):
+        for item in items or []:
+            item = item if isinstance(item, dict) else {}
+            row_id = str(item.get("id") or "")
+            if not row_id:
+                continue
+            text = str(item.get("label") or row_id)
+            if item.get("kind") == "radio":
+                text = ("\u25cf " if self._menu_checked(row_id) else "   ") + text
+            row = Gtk.Button(label=text)
+            row.set_relief(Gtk.ReliefStyle.NONE)
+            row.set_halign(Gtk.Align.FILL)
+            row.get_style_context().add_class("jawn_menu_row")
+            child = row.get_child()
+            if isinstance(child, Gtk.Label):
+                child.set_xalign(0)
+            row.connect("clicked",
+                        lambda _b, action=row_id: self._menu_choose(action))
+            box.pack_start(row, False, False, 0)
+
+    def _menu_choose(self, row_id):
+        self._menu_close()
+        self._menu_act(row_id)
+        return True
+
+    def _menu_close(self):
+        if self.menu_window is None:
+            return
+        try:
+            if self.layer_shell and GtkLayerShell is not None:
+                GtkLayerShell.set_keyboard_mode(
+                    self.menu_window, GtkLayerShell.KeyboardMode.NONE)
+            self.menu_window.hide()
+        except Exception:
+            pass
+
+    def _menu_key(self, _widget, event):
+        try:
+            if event.keyval == Gdk.KEY_Escape:
+                self._menu_close()
+                return True
+        except Exception:
+            pass
+        return False
+
+    def _menu_height(self, spec):
+        rows = 0
+        for group in spec.get("groups") or []:
+            group = group if isinstance(group, dict) else {}
+            rows += len(group.get("items") or [])
+            if group.get("submenu") or group.get("head"):
+                rows += 1
+        groups = len(spec.get("groups") or [])
+        return min(MENU_MAX_HEIGHT,
+                   max(80, 8 + rows * 29 + max(0, groups - 1) * 9))
+
+    def _build_menu_window(self):
+        """The companion menu is its own layer-shell surface, not a Gtk.Menu
+
+        GTK's menu popup from a layer-shell window is an xdg_popup with no
+        xdg_surface parent; the JawnOS compositor rejected it (and older
+        builds crashed). An overlay layer surface with margins and the layer
+        keyboard while it is open is a proper Wayland surface on both Sway
+        and the JawnOS compositor.
+        """
+        if self.menu_window is not None:
+            return self.menu_window
+        win = Gtk.Window(type=Gtk.WindowType.POPUP)
+        win.set_name("jawn_menu_window")
+        win.set_title("JawnOS menu")
+        win.set_decorated(False)
+        win.set_resizable(False)
+        win.set_app_paintable(True)
+        screen = win.get_screen()
+        visual = screen.get_rgba_visual()
+        if visual and screen.is_composited():
+            win.set_visual(visual)
+        win.connect("key-press-event", self._menu_key)
+        if self.layer_shell and GtkLayerShell is not None:
+            try:
+                GtkLayerShell.init_for_window(win)
+                GtkLayerShell.set_namespace(win, "jawnos-voice-menu")
+                GtkLayerShell.set_layer(win, GtkLayerShell.Layer.OVERLAY)
+                GtkLayerShell.set_exclusive_zone(win, -1)
+                GtkLayerShell.set_keyboard_mode(
+                    win, GtkLayerShell.KeyboardMode.NONE)
+                for edge in (GtkLayerShell.Edge.LEFT,
+                             GtkLayerShell.Edge.TOP):
+                    GtkLayerShell.set_anchor(win, edge, True)
+            except Exception as exc:
+                self.log.warning("menu layer-shell unavailable: %s", exc)
+        else:
+            win.set_keep_above(True)
+            win.set_skip_taskbar_hint(True)
+            win.set_skip_pager_hint(True)
+            win.set_type_hint(Gdk.WindowTypeHint.NOTIFICATION)
+        outer = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
+        outer.set_name("jawn_menu_outer")
+        outer.set_size_request(MENU_WIDTH, -1)
+        scroller = Gtk.ScrolledWindow()
+        scroller.set_name("jawn_menu_scroll")
+        scroller.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+        scroller.set_max_content_height(MENU_MAX_HEIGHT)
+        scroller.set_propagate_natural_height(True)
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
+        box.set_name("jawn_menu_box")
+        scroller.add(box)
+        outer.pack_start(scroller, True, True, 0)
+        win.add(outer)
+        self.menu_window = win
+        self.menu_box = box
+        self.menu_scroll = scroller
+        return win
+
     def _menu(self, event):
         # Opening the menu is not a tap: a single tap still waiting out its
         # double-tap beat must not pop the bubble under the menu.
@@ -3533,40 +3656,55 @@ class FloatingJawn:
         self._refresh_size()
         spec = self._menu_spec()
         self.surface = str(spec.get("surface") or self.surface or "desktop")
-        menu = Gtk.Menu()
+        win = self._build_menu_window()
+        box = self.menu_box
+        for child in list(box.get_children()):
+            box.remove(child)
         groups = spec.get("groups") or []
         for index, group in enumerate(groups):
             group = group if isinstance(group, dict) else {}
-            if group.get("submenu"):
-                head = str(group.get("head") or "Activity")
-                if head in ("Status", "Activity"):
-                    head = "Activity: " + self.status.capitalize()
-                elif head == "Size":
-                    head += ": " + SIZE_LABELS.get(self.size, "Medium")
-                elif head == "Character":
-                    current = "character:" + self.character_choice
-                    for item in group.get("items") or []:
-                        if (isinstance(item, dict)
-                                and item.get("id") == current):
-                            head += ": " + str(item.get("label")
-                                                or self.character_choice)
-                            break
-                parent = Gtk.MenuItem(label=head)
-                submenu = Gtk.Menu()
-                self._menu_add_items(submenu, group.get("items") or [])
-                parent.set_submenu(submenu)
-                menu.append(parent)
-            else:
-                head = group.get("head")
-                if head:
-                    title = Gtk.MenuItem(label=str(head))
-                    title.set_sensitive(False)
-                    menu.append(title)
-                self._menu_add_items(menu, group.get("items") or [])
+            head = (self._menu_group_head(group) if group.get("submenu")
+                    else group.get("head"))
+            if head:
+                title = Gtk.Label(label=str(head))
+                title.set_xalign(0)
+                title.get_style_context().add_class("jawn_menu_head")
+                box.pack_start(title, False, False, 0)
+            self._menu_add_items(box, group.get("items") or [])
             if index < len(groups) - 1:
-                menu.append(Gtk.SeparatorMenuItem())
-        menu.show_all()
-        menu.popup_at_pointer(event)
+                sep = Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL)
+                sep.set_margin_top(3)
+                sep.set_margin_bottom(3)
+                box.pack_start(sep, False, False, 0)
+        box.show_all()
+        win.show_all()
+        height = self._menu_height(spec)
+        screen = win.get_screen()
+        sw, sh = screen.get_width(), screen.get_height()
+        wx, wy = self._window_origin()
+        px = wx + float(getattr(event, "x", 0) or 0)
+        py = wy + float(getattr(event, "y", 0) or 0)
+        if not self.layer_shell:
+            px = float(getattr(event, "x_root", px) or px)
+            py = float(getattr(event, "y_root", py) or py)
+        left = int(min(max(8, px + 4), max(8, sw - MENU_WIDTH - 8)))
+        top = int(min(max(8, py + 4), max(8, sh - height - 8)))
+        if self.layer_shell and GtkLayerShell is not None:
+            try:
+                GtkLayerShell.set_margin(win, GtkLayerShell.Edge.LEFT, left)
+                GtkLayerShell.set_margin(win, GtkLayerShell.Edge.TOP, top)
+                GtkLayerShell.set_keyboard_mode(
+                    win, GtkLayerShell.KeyboardMode.EXCLUSIVE)
+                win.present()
+            except Exception:
+                pass
+        else:
+            try:
+                win.resize(MENU_WIDTH, height)
+                win.move(left, top)
+                win.present()
+            except Exception:
+                pass
         return True
 
     def _menu_act(self, row_id):
@@ -4340,6 +4478,7 @@ class FloatingJawn:
         if event.button == 3:
             self._menu(event)
             return True
+        self._menu_close()
         return False
 
     def _next_outfit(self):
@@ -4359,6 +4498,14 @@ class FloatingJawn:
     def _quit(self):
         self.quitting = True
         self._stop_glide()
+        if self.menu_window is not None:
+            try:
+                self.menu_window.destroy()
+            except Exception:
+                pass
+            self.menu_window = None
+            self.menu_box = None
+            self.menu_scroll = None
         if self.panel_window is not None:
             try:
                 self.panel_window.destroy()

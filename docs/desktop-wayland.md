@@ -292,8 +292,12 @@ Not started in the Sway session: `xfce4-session`, `xfwm4`, `xfce4-panel`,
   while the Ask entry wants typing, released when the pointer leaves or the
   bubble hides) positioned by layer margins instead of
   `window.move()`; dragging follows local pointer deltas, gaze reads the local
-  motion events (no X11 RECORD/poll), and the circle overlay is its own
-  full-output layer surface. The X11 path stays for the XFCE fallback session.
+  motion events (no X11 RECORD/poll), the circle overlay is its own
+  full-output layer surface, and the right-click companion menu is its own
+  `jawnos-voice-menu` overlay layer surface (`Gtk.Box` rows in a scrolling
+  window, keyboard `EXCLUSIVE` while open) rather than a `Gtk.Menu` popup: a
+  GTK menu popup from a layer-shell window is an `xdg_popup` with no
+  `xdg_surface` parent. The X11 path stays for the XFCE fallback session.
   `sway.conf`'s `no_focus` now matches only the face title (`^Jawn$`) so the
   Guide panel (`Jawn — Guide`) can still take the keyboard. Tests:
   `t/2093-sway-voice-widget.t`.
