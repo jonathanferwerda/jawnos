@@ -94,6 +94,8 @@ pub const JQUERY_SUPPORTED_API: &[&str] = &[
     "getJSON",
     "getScript",
     "param",
+    "serialize",
+    "serializeArray",
     "load",
     // selection / traversal
     "find",
@@ -2771,6 +2773,47 @@ pub const JQUERY_SHIM_JS: &str = r#"
     return parts.join('&');
   }
   jQuery.param = function (data, traditional) { return serializeData(data, traditional); };
+  function serializeFields(form) {
+    var elements = (form && form.elements) || [];
+    var fields = [];
+    for (var i = 0; i < elements.length; i++) {
+      var el = elements[i];
+      if (!el || !el.name || el.disabled) continue;
+      var type = String(el.type || '').toLowerCase();
+      if (type === 'file' || type === 'submit' || type === 'button' || type === 'reset' || type === 'image') continue;
+      var tag = String(el.nodeName || '').toLowerCase();
+      if (tag === 'select') {
+        var options = el.options || [];
+        for (var j = 0; j < options.length; j++) {
+          if (options[j].selected && !options[j].disabled) fields.push({ name: el.name, value: String(options[j].value) });
+        }
+        continue;
+      }
+      if ((type === 'checkbox' || type === 'radio') && !el.checked) continue;
+      fields.push({ name: el.name, value: String(el.value === undefined || el.value === null ? '' : el.value) });
+    }
+    return fields;
+  }
+  JQ.prototype.serializeArray = function () {
+    var out = [];
+    for (var i = 0; i < this.length; i++) {
+      var element = this[i];
+      if (!element) continue;
+      var form = String(element.nodeName || '').toLowerCase() === 'form' ? element : (element.elements ? element : null);
+      if (!form) continue;
+      var fields = serializeFields(form);
+      for (var j = 0; j < fields.length; j++) out.push(fields[j]);
+    }
+    return out;
+  };
+  JQ.prototype.serialize = function () {
+    var fields = this.serializeArray();
+    var parts = [];
+    for (var i = 0; i < fields.length; i++) {
+      parts.push(encodeParam(fields[i].name) + '=' + encodeParam(fields[i].value));
+    }
+    return parts.join('&');
+  };
 
   function argsOf(a, b, c, d) {
     var out = [];

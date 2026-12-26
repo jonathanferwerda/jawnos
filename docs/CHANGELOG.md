@@ -5,6 +5,8 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-26
 
+- v0.1.7406 - engine: jawn-web A4.8 native jQuery serialize and serializeArray
+- engine: jawn-web A1 finish - Appointments, Remote, Security, Studio, Synth and Folders/Inventory/Travel depth
 - v0.1.7405 - stage: next five slices - rooms/All off, readback skip, Clock schedules, picture modes, RC5/RC6
 - v0.1.7404 - power log: History loads when opened from a System card (monitorStart skipLoad fix)
 - v0.1.7403 - Peasantry S7-S11: Teams board add/manage, drawing and E2E
