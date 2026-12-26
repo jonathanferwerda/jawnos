@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-26
 
+- v0.1.7445 - jawn-web A10.2: five native protocol screens (eval/reports, handbook, rollup, names)
 - v0.1.7444 - docs: record laptop and phone A4.7 device runs, blockers and measurements
 - v0.1.7443 - engine: jawn-web A6 live host content-process wiring
 - v0.1.7442 - engine: jawn-web A7 WebP lossy VP8 keyframe decode

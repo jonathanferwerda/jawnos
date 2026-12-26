@@ -1452,6 +1452,7 @@ channel) remain.
   its route and nearest-place detail through `subs::travel_trip_detail` (new in `GuideTravel.pm`),
   with `travel.back` to close the detail. All three map their new helpers in `Domain/Loader.pm`.
   Tests: `t/2111-engine-ui-apps.t`.
+- **A1 next five protocol screens landed 2026-12-26 (A10.2):** the remaining read-only Manager pages port to native protocol screens behind the existing UiProtocol entry: Evaluation headlines (`UiEvalHeadlines.pm`, over `evaluation_headline_list`), Evaluation reports (`UiEvalReports.pm`, over `evaluation_history_reports`), Handbook journal (`UiHandbookJournal.pm`, over `Manager::handbook_journal_entries`), Appointment activity (`UiApptRollup.pm`, over `appointment_rollup('__president')`) and Tracked apps (`UiApptNames.pm`, over `appointment_names`). All five register through `UiProtocol`, are required in `UiProtocol.pm`, map their view subs in `Domain/Loader.pm` and are covered by `t/2192-jawn-web-ui-a10-screens.t`; `t/2111-engine-ui-apps.t` and `t/91-domain-loader-qa.t` stay green.
 - **A3 floats and clear landed 2026-12-23:** `src/style.rs` parses `float`
   (left/right/none) and `clear` (left/right/both/none); `src/layout.rs` adds a
   `FloatContext` that places shrink-to-fit floats at the container edge
