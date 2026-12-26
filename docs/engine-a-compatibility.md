@@ -3470,4 +3470,22 @@ The live host loop now keeps a real Manager page's async work alive:
   `t/2209-jawn-web-a6-live-isolation.t`. Remaining: update-cadence hook and
   script execution in the content process.
 
+## 51. A4.7 laptop live host loop on Sway landed 2026-12-26 (job 00000272)
+
+- **Laptop live host view on Sway 1.12 landed 2026-12-26:** the laptop
+  (`vivotop`) now has Sway 1.12; a headless Wayland session
+  (`WLR_BACKENDS=headless WLR_RENDERER=pixman`, `wayland-1`) runs the real
+  Manager page through `desktop/jawnos_desktop/jawn_web_shell.py --runtime
+  jawnjs` and the staged `perl/web/jawn-web host`: 16 scripts executed, 0
+  skipped, 0 failures; the page booted in ~6-8 s to script completion; the
+  loopback proxy held ESTAB WebSocket/XHR sessions to the Manager on port
+  45545 (live WebSocket pump and async house bridge); the host process
+  measured RSS ~820 MB, PSS 818-854 MB, and ~98% of one core while the
+  Manager companion animation ran on jawnjs (known cost, job 00000294);
+  `real_page_check` is PASS on the laptop (`a47_real_page` 5 passed, startup
+  3.380 ms / frame 3.234 ms / rss 84824 kB), so the idle-frame, socket and
+  bridge tests pass there too. The Qt baseline is renderer 23-50% CPU,
+  ~920 MB RSS. Tests: `t/2191-jawn-web-a47-live-host-loop.t`,
+  `desktop/tests/test_jawn_web_shell.py`.
+
 

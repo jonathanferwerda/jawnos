@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-26
 
+- v0.1.7453 - engine: record laptop jawn-web live host loop on Sway (job 00000272)
 - v0.1.7452 - land coordinator: broadcast a refused landing as an emergency note
 - v0.1.7451 - compositor: verify jawn-web content views on the table session (job 00000251, partial)
 - v0.1.7450 - jawn-web A10.2: five more native protocol screens (mailbox, people rels/dupes, appt stats, video)
