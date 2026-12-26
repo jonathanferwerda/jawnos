@@ -153,7 +153,7 @@ subtest 'a behind branch with a generated-only conflict still enqueues' => sub {
 	is(scalar @t, 1, 'a ticket was written');
 };
 
-# --- a real-file conflict is refused, and --no-preflight skips the checks ------
+# --- a real-file conflict is refused as a rebase, and --no-preflight skips the checks
 subtest 'a real-file conflict is refused before a ticket is written' => sub {
 	my $f = fixture();
 	commit_in($f->{'wt'}, 'real.txt', "agent\n", 'agent real');
@@ -164,8 +164,9 @@ subtest 'a real-file conflict is refused before a ticket is written' => sub {
 
 	my ($rc, $out) = enqueue($f);
 	is($rc, 1, 'the enqueue is refused');
-	like($out, qr/"reason_class":"conflict"/, 'the reason class is conflict');
+	like($out, qr/"reason_class":"rebase"/, 'the reason class is rebase (the agent rebases its own worktree)');
 	like($out, qr/real\.txt/, 'the message names the real file');
+	like($out, qr/coding_rebase\.pl/, 'and points at the sanctioned rebase');
 	my @t = tickets($f);
 	is(scalar @t, 0, 'no ticket was written');
 	like($out, qr/behind origin\/working/, 'it still warns that the branch is behind');
@@ -174,6 +175,30 @@ subtest 'a real-file conflict is refused before a ticket is written' => sub {
 	is($rc2, 0, '--no-preflight queues the branch anyway') or diag($out2);
 	unlike($out2, qr/behind origin\/working/, 'no behind warning with --no-preflight');
 	unlike($out2, qr/conflicts only in generated files/, 'no conflict note either');
+	my @t2 = tickets($f);
+	is(scalar @t2, 1, 'a ticket is written');
+};
+
+# --- the agent rebases itself: after a fetch + rebase the same branch enqueues --
+subtest 'a branch that carries merge commits is told to rebase linear' => sub {
+	my $f = fixture();
+	commit_in($f->{'wt'}, 'one.txt', "one\n", 'one: on the branch');
+	# Merge the trunk into the branch the way a busy agent might: the branch
+	# now carries a merge commit the lander refuses.
+	advance($f, 'two.txt' => "two\n");
+	git($f->{'wt'}, 'fetch', 'origin', 'working');
+	git($f->{'wt'}, 'merge', '--no-edit', 'origin/working');
+
+	my ($rc, $out) = enqueue($f);
+	is($rc, 1, 'the enqueue is refused');
+	like($out, qr/"reason_class":"rebase"/, 'with the rebase class');
+	like($out, qr/merge commits/, 'naming the merge commits');
+	my @t = tickets($f);
+	is(scalar @t, 0, 'no ticket was written');
+
+	git($f->{'wt'}, 'rebase', 'origin/working');
+	my ($rc2, $out2) = enqueue($f);
+	is($rc2, 0, 'once the agent rebases, the branch enqueues') or diag($out2);
 	my @t2 = tickets($f);
 	is(scalar @t2, 1, 'a ticket is written');
 };

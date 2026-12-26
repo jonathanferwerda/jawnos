@@ -57,9 +57,10 @@ working tree vs HEAD; the pre-push hook still runs the full suite.
   compiles, bumps/commits/pushes, restarts. A conversation runs in its own worktree and lands
   through `scripts/land_enqueue.pl`; a finished run records how many commits the worktree still
   holds, the panel offers **Queue the branch**, and `scripts/coding_land_audit.pl` reports any
-  worktree left ahead of the trunk (read-only). A branch the queue refuses for a conflict is
-  rebased with `scripts/coding_rebase.pl` (fetch, name the conflicted files, `--continue`/`--abort`);
-  `run` still refuses a raw `git rebase`. Its tool shells carry the thread's agent id
+  worktree left ahead of the trunk (read-only). A branch that conflicts with the trunk is refused
+  by the enqueue preflight (`rebase`) before a ticket, so the agent rebases its own worktree with
+  `scripts/coding_rebase.pl` (fetch, name the conflicted files, `--continue`/`--abort`) and enqueues
+  again; `run` still refuses a raw `git rebase`. Its tool shells carry the thread's agent id
   `coding-agent/<privacy scope>` on the shared claim board, and unread high-priority or emergency
   board messages ride on the run's next observation (`Domain/ClaimMessages.pm`). **Compact** (the bar's button or `/compact` in the
   composer) replaces a long thread's earlier turns with a handoff note and keeps its last two, and

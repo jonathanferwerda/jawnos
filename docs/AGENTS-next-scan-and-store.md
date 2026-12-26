@@ -79,7 +79,9 @@ vendor matches the name the House already keeps (`market_vendor_resolve`).
   (never bare `prove`). Help: `perl scripts/help_audit.pl`.
 - Land: `perl scripts/land_enqueue.pl --trunk working --wait`. Expect VERSION and
   `qa/coding_night/agent-index.md` conflicts - rebase, regenerate the index with
-  `perl scripts/agent_help.pl --write-index`, retitle with the new version.
+  `perl scripts/agent_help.pl --write-index`, retitle with the new version. A real conflict on a
+  source file or merge commits makes the preflight refuse with the `rebase` class: rebase your
+  worktree onto `origin/working`, resolve, re-run the scoped tests, commit, and enqueue again.
 - Known parallel flakes: `t/57-control-socket`, `t/78-manager-killer`; both pass alone.
 - Tests added in v0.1.3000: `t/303-pdf-subset`, `t/304-store-receipt-paper`, and this run's
   `t/305-paper-images`; `t/302-packages`, `t/302-pdf-writer`, `t/262-store-scope`, `t/196-cups-print`,

@@ -474,7 +474,12 @@ For the queue, a refusal is a verdict, not the end. `land_enqueue.pl --wait` (or
 `land_status.pl --branch <branch> --wait --timeout 300`) exits **0** landed, **1** refused, **2** no
 verdict yet. On 1, read the class:
 
-- `rebase`, `suite`, `commit`: repair it once in the same worktree, enqueue again, and wait again.
+- `rebase`: the branch conflicts with the trunk or carries merge commits. Rebase your own worktree
+  onto `origin/working` (`git fetch origin && git rebase origin/working`; the Coding agent runs
+  `perl scripts/coding_rebase.pl`), resolve the files it names, re-run the scoped tests, commit,
+  and enqueue again. The enqueue preflight refuses this before a ticket, so an agent that lands
+  through the queue usually meets it there and never pays a queue slot for it.
+- `suite`, `commit`: repair it once in the same worktree, enqueue again, and wait again.
 - `guard`: the pre-push parse/help guard refused the tree (`verify_change`/`help_audit`). It is
   deterministic: fix the failing file and enqueue again; re-running the suite cannot change it. The
   coordinator refuses it and continues the drain instead of requeueing it forever, and the warden
@@ -564,7 +569,16 @@ not the normal one.
 Queueing is the agent default, sole agent included; the lander is the owner's permission-gated
 emergency path, not a lone agent's shortcut.
 `perl scripts/land_enqueue.pl --trunk working --wait` from the worktree validates the branch, backs
-it up to origin and writes a ticket in `<git-common-dir>/land-queue/`. Its preflight (and the
+it up to origin and writes a ticket in `<git-common-dir>/land-queue/`. Its preflight first refuses
+a branch that needs a rebase — its merge conflicts with the trunk on a real file, or it carries
+merge commits — with the `rebase` class, in the coordinator's own words
+(`LandQueue::prescan_ticket`, computed from the two commit ids alone). **The agent rebases its own
+worktree and enqueues again**: `git fetch origin && git rebase origin/working`, resolve the named
+files, re-run the scoped tests, commit, then enqueue (the Coding agent uses
+`perl scripts/coding_rebase.pl`, its sanctioned rebase). A branch that merges cleanly is queued as
+it is and the lander rebases it there; a conflict confined to files the lander regenerates
+(`VERSION`, the changelog, the agent index, the baked protocols) or union-merges (shared docs) is
+not a refusal. The preflight (and the
 coordinator before integrating a ticket) runs `scripts/docs_gate.pl` over the branch's commit
 range: a changed source path that a tracked doc names needs one of those docs updated in the same
 branch, or a one-line accepted reason in `scripts/docs_gate_accepted.json`; a refusal names the

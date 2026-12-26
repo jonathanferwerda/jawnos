@@ -728,24 +728,24 @@ sub prescan_ticket {
 	return (0, 'stale', 'the ticket has no sha') unless length $sha;
 
 	my ($erc) = run_cmd('git', '-C', $root, 'cat-file', '-e', "$sha^{commit}");
-	return (0, 'stale', "the ticket's commit $sha is not in the repository; enqueue again")
+	return (0, 'stale', "the ticket's commit $sha is not in the repository; enqueue again", [])
 		if $erc != 0;
 
 	my ($brc, $base) = run_cmd('git', '-C', $root, 'merge-base', $trunk, $sha);
-	return (0, 'stale', "cannot find the merge base of $sha with $trunk")
+	return (0, 'stale', "cannot find the merge base of $sha with $trunk", [])
 		unless $brc == 0 && defined $base && length $base;
 
 	my ($mrc, $merges) = run_cmd('git', '-C', $root, 'rev-list', '--merges', '--count', "$base..$sha");
-	return (0, 'rebase', 'the branch contains merge commits; rebase it linear before enqueueing')
+	return (0, 'rebase', 'the branch contains merge commits; rebase it linear before enqueueing', [])
 		if $mrc == 0 && ($merges // 0) > 0;
 
 	my ($crc, $count) = run_cmd('git', '-C', $root, 'rev-list', '--count', "$base..$sha");
-	return (0, 'nothing', 'the branch has no commits left to land; it is already on the trunk')
+	return (0, 'nothing', 'the branch has no commits left to land; it is already on the trunk', [])
 		if $crc == 0 && ($count // 0) == 0;
 
 	my ($trc, $tout) = run_cmd('git', '-C', $root, 'merge-tree',
 		'--write-tree', '--name-only', $trunk, $sha);
-	return (1, '', '') unless $trc == 1;    # clean, or a git too old to judge
+	return (1, '', '', []) unless $trc == 1;    # clean, or a git too old to judge
 
 	my @lines = split /\n/, ($tout // '');
 	shift @lines if @lines;    # the merged tree's oid
@@ -755,12 +755,12 @@ sub prescan_ticket {
 		push @conflicts, $line;
 	}
 	my @real = grep { !is_generated_path($_) && !is_doc_path($_) } @conflicts;
-	return (1, '', '') unless @real;
+	return (1, '', '', \@conflicts) unless @real;
 
 	return (0, 'rebase', 'the branch conflicts with the train (' . join(', ', @real) . '); '
 		. 'rebase it onto the new trunk and enqueue again '
 		. '(perl scripts/coding_rebase.pl fetches and rebases the worktree; resolve its named files, '
-		. 'then run it with --continue)');
+		. 'then run it with --continue)', \@conflicts);
 }
 
 sub changed_files {

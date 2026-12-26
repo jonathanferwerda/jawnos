@@ -196,10 +196,10 @@ sixteen, the rest translated **on demand**. Make text translatable in the same c
   `Domain/Loader.pm` `qw(...)` (`t/91`); route action → `lib/JawnOS/Routes/` row (`t/58`); new app
   page → help topic `app => <name>` (`t/11`).
 - **Cap parallel jobs:** `pio run -j 4`, `gradle --max-workers=4`, `make -j4`.
-- **Land once, then repair or stop.** Commit in the worktree,
-  `scripts/land_enqueue.pl --trunk working --wait`, read the verdict. `scripts/agent_land.pl` only
-  with the owner's explicit `--owner-permission` (refused otherwise; `--dry-run` excepted). Repair a
-  refused `rebase`/`suite`/`commit` and re-enqueue; a 5th refusal stops. Docs-only landing skips
+- **Land once, then repair or stop.** Rebase first when it conflicts (`rebase`).
+  Commit, `scripts/land_enqueue.pl --trunk working --wait`, read the verdict. `scripts/agent_land.pl`
+  only with the owner's explicit `--owner-permission` (else refused; `--dry-run` excepted).
+  Repair a refused `rebase`/`suite`/`commit`, re-enqueue; a 5th stops. Docs-only skips
   the suite. Commit identity: `docs/AGENTS-concurrency.md`.
 
 ---

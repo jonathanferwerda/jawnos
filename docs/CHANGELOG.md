@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-26
 
+- v0.1.7456 - land_enqueue: refuse a branch that needs a rebase so the agent rebases before landing
 - v0.1.7455 - Add WebUI page-load latency and fix monitor history strip
 - v0.1.7454 - engine: fix update re-export ordering and raise jawnjs thread-test deadlines
 - engine: jawn-web next five - A6.4 update cadence, A9.1 AT-SPI bridge, A10 harness rows, A11.2 live measurement, A11.3 default flip

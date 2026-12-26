@@ -129,13 +129,18 @@ sub repo_or_finish {
 	return ($root, $common, LandQueue::primary_checkout($root));
 }
 
-# Warn, before a ticket is written, when the branch is behind the trunk or its
-# merge already conflicts. The coordinator used to discover this only after a
-# wave: it refused with "the branch conflicts with the train", and the agent had
-# wasted a queue slot. The merge is computed from the two commit ids alone
-# (git merge-tree --write-tree), so the branch and its worktree are untouched.
-# The generated files are excluded: the lander owns VERSION, the changelog, the
-# coding-night index and its protocol doc, and rebases/regenerates them itself.
+# Refuse, before a ticket is written, a branch that needs a rebase: one that
+# carries merge commits or whose merge conflicts with the trunk on a real file.
+# The lander would refuse the same branch later with the `rebase` class, after
+# the agent waited out a queue slot. The answer is the coordinator's own
+# LandQueue::prescan_ticket, computed from the two commit ids alone, so the
+# agent rebases its own worktree (git fetch origin && git rebase origin/<trunk>,
+# or perl scripts/coding_rebase.pl for the Coding agent), resolves the conflict,
+# and enqueues again. A branch that merges cleanly stays queued: the lander
+# rebases it, and the confirmation warns how far behind it was. The generated
+# files are excluded from the conflict test: the lander owns VERSION, the
+# changelog, the coding-night index and its protocol doc, and rebases/regenerates
+# them itself.
 sub preflight {
 	my ($root, $sha) = @_;
 	return if $opt{'no_preflight'};
@@ -143,8 +148,29 @@ sub preflight {
 
 	my (undef, $behind) = LandQueue::run_cmd('git', '-C', $root, 'rev-list', '--count',
 		"$sha..$trunk");
-	print STDERR "land_enqueue: branch is $behind commit(s) behind $trunk; the lander will rebase it\n"
+	print STDERR "land_enqueue: branch is $behind commit(s) behind $trunk; it merges cleanly, "
+		. 'so the lander will rebase it (rebase it yourself first if you prefer: '
+		. "git fetch origin && git rebase $trunk)\n"
 		if ($behind // '') =~ /^\d+$/ && $behind > 0;
+
+	# A branch that needs a rebase is the agent's to rebase, before it queues.
+	# LandQueue::prescan_ticket is the coordinator's own answer (merge commits,
+	# or a conflict on any path that is not generated or a shared doc) from the
+	# commit ids alone, so the ticket the queue would refuse later with `rebase`
+	# is never written, and the agent rebases its worktree and enqueues again.
+	# Asked before the gates: they judge the range this rebase rewrites.
+	my ($ok, $class, $why, $conflicts) = LandQueue::prescan_ticket($root, { sha => $sha }, $trunk);
+	finish(1, 'rebase', $why) if !$ok && $class eq 'rebase' && length $why;
+
+	# A branch that merges cleanly stays queued; only note that the conflict
+	# is confined to files the lander regenerates or union-merges itself.
+	if ($ok && ref $conflicts eq 'ARRAY' && @{$conflicts}) {
+		my @docs = grep { LandQueue::is_doc_path($_) } @{$conflicts};
+		print STDERR 'land_enqueue: the merge conflicts only in generated files'
+			. (@docs ? ' or shared docs' : '')
+			. ' (' . join(', ', @{$conflicts})
+			. "); the lander resolves/regenerates them\n";
+	}
 
 	# The docs gate: a changed source path that a tracked doc names needs one of
 	# those docs updated in the same branch, or a one-line accepted reason in
@@ -188,42 +214,6 @@ sub preflight {
 			finish(1, 'charm', "the charm gate refused the branch:\n$gout") if $grc != 0;
 		}
 	}
-
-	# --write-tree needs git >= 2.38. On an older box, or any error past a plain
-	# conflict (exit 1), say so and let the coordinator be the judge: a preflight
-	# must never block a landing it cannot evaluate.
-	my ($mrc, $mout) = LandQueue::run_cmd('git', '-C', $root, 'merge-tree',
-		'--write-tree', '--name-only', $trunk, $sha);
-	return if $mrc == 0;
-	if ($mrc != 1) {
-		print STDERR "land_enqueue: could not preflight the merge against $trunk "
-			. "(git merge-tree exit $mrc); continuing\n";
-		return;
-	}
-
-	my @lines = split /\n/, ($mout // '');
-	shift @lines if @lines;    # the first line is the merged tree's oid
-	my @conflicts;
-	for my $line (@lines) {
-		last unless length $line;    # a blank line opens the informational messages
-		push @conflicts, $line;
-	}
-	return unless @conflicts;
-
-	my @real = grep {
-		!LandQueue::is_generated_path($_) && !LandQueue::is_doc_path($_)
-	} @conflicts;
-	if (!@real) {
-		my @docs = grep { LandQueue::is_doc_path($_) } @conflicts;
-		print STDERR 'land_enqueue: the merge conflicts only in generated files'
-			. (@docs ? ' or shared docs' : '')
-			. ' (' . join(', ', @conflicts)
-			. "); the lander resolves/regenerates them\n";
-		return;
-	}
-
-	finish(1, 'conflict', "$opt{'trunk'} has moved under this branch; it conflicts at "
-		. join(', ', @real) . ". Rebase onto $trunk and resolve, then enqueue again");
 }
 
 sub local_enqueue {
@@ -589,9 +579,16 @@ land_enqueue.pl - put one committed branch in the landing queue
   completes no job.
   --wait holds this call until the ticket lands (exit 0), is refused (exit 1)
   or --timeout seconds pass (exit 2). --json cannot be combined with --wait.
-  Before writing the ticket it warns when the branch is behind the trunk and
-  refuses when its merge conflicts on a real file (a generated file the lander
-  regenerates does not count). --no-preflight skips both checks.
+  Before writing the ticket it refuses when the branch needs a rebase: its
+  merge conflicts with the trunk on a real file, or it carries merge commits
+  (LandQueue::prescan_ticket, the coordinator's own test, so the refusal reads
+  the same as a refused ticket). The agent rebases its worktree itself
+  (git fetch origin && git rebase origin/<trunk>, or perl scripts/coding_rebase.pl
+  for the Coding agent), resolves the named files, re-runs the scoped tests,
+  commits, and enqueues again; a generated file or shared doc the lander
+  regenerates or union-merges does not count. A branch that merges cleanly
+  stays queued and is told how far behind the trunk it was. --no-preflight
+  skips the checks.
   --allow-dirty sets JAWNOS_ALLOW_DIRTY_PRIMARY=1 here and records it on the
   ticket: the coordinator lands it but does not fast-forward the primary over
   its uncommitted work (promotion meets that later).
