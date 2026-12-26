@@ -32,6 +32,8 @@ is($L->{turns_soft}, 12, 'default soft turn budget is 12');
 is($L->{turns_hard}, 30, 'default hard turn budget is 30');
 is($L->{minutes_soft}, 10, 'default soft minute budget is 10');
 is($L->{minutes_hard}, 25, 'default hard minute budget is 25');
+is($L->{turns_total_hard}, 120, 'default lifetime turn cap is four times hard (120)');
+is($L->{minutes_total_hard}, 100, 'default lifetime minute cap is four times hard (100)');
 
 my $C = subs::mcp_survey_limits({ turns_soft => 999, turns_hard => 9999, minutes_soft => 'x', minutes_hard => 0 });
 is($C->{turns_soft}, 60, 'a huge soft turn budget is clamped to 60');
@@ -40,6 +42,13 @@ is($C->{minutes_soft}, 10, 'a bad soft minute value falls back to the default');
 is($C->{minutes_hard}, 11, 'a hard minute value below soft is pushed above it');
 my $C2 = subs::mcp_survey_limits({ turns_soft => 20, turns_hard => 5 });
 is($C2->{turns_hard}, 21, 'a hard turn budget not above soft is pushed above it');
+my $CT = subs::mcp_survey_limits({ turns_soft => 2, turns_hard => 5, turns_total => 9, minutes_soft => 1, minutes_hard => 25, minutes_total => 60 });
+is($CT->{turns_total_hard}, 9, 'a saved total turn row sets the lifetime cap');
+is($CT->{minutes_total_hard}, 60, 'a saved total minute row sets the lifetime cap');
+is(subs::mcp_survey_limits($CT)->{turns_total_hard}, 9, 'limits on an already-computed limits hash keeps the configured total');
+my $CT2 = subs::mcp_survey_limits({ turns_soft => 2, turns_hard => 5, turns_total => 3, minutes_soft => 1, minutes_hard => 25, minutes_total => 5 });
+is($CT2->{turns_total_hard}, 6, 'a total turn cap at or below hard is pushed above it');
+is($CT2->{minutes_total_hard}, 26, 'a total minute cap at or below hard is pushed above it');
 
 is(subs::mcp_survey_tool_kind('jawnos_write', {}), 'write', 'a write is a progress candidate decided after its result');
 is(subs::mcp_survey_tool_kind('jawnos_patch', {}), 'write', 'a patch is a progress candidate too');
@@ -162,6 +171,10 @@ like($plat, qr/'mcp_survey_turns_soft'/, 'and saves it as mcp_survey_turns_soft'
 like($plat, qr/'mcp_survey_turns_hard'/, 'Plat saves the hard turn row too');
 like($plat, qr/'mcp_survey_minutes_soft'/, 'Plat saves the soft minute row');
 like($plat, qr/'mcp_survey_minutes_hard'/, 'and the hard minute row');
+like($plat, qr/MCP survey turns \(total\)/, 'Plat offers the lifetime total turn row');
+like($plat, qr/'mcp_survey_turns_total'/, 'and saves it as mcp_survey_turns_total');
+like($plat, qr/MCP survey minutes \(total\)/, 'and the total minute row');
+like($plat, qr/'mcp_survey_minutes_total'/, 'saved as mcp_survey_minutes_total');
 like($plat, qr/setting="<%= \$name %>"/, 'each row saves under its own setting name');
 like($plat, qr/Read\/run turns before a Zed MCP agent is told to write/, 'the soft row hint names the effect');
 my $help = '';
@@ -173,6 +186,7 @@ my $help = '';
 }
 like($help, qr/MCP survey turns \(soft\) and \(hard\)/, 'the Configure help topic names the survey rows');
 like($help, qr/MCP survey minutes \(soft\) and \(hard\)/, 'and the minute rows');
+like($help, qr/MCP survey turns \(total\) and MCP survey minutes \(total\)/, 'the Configure help topic names the lifetime total rows');
 
 # --- the server end to end ---------------------------------------------------
 my $git = '';
@@ -235,6 +249,8 @@ sub run_mcp_steps {
 		JAWNOS_MCP_SURVEY_TURNS_HARD => '5',
 		JAWNOS_MCP_SURVEY_MINUTES_SOFT => '10',
 		JAWNOS_MCP_SURVEY_MINUTES_HARD => '25',
+		JAWNOS_MCP_SURVEY_TURNS_TOTAL => undef,
+		JAWNOS_MCP_SURVEY_MINUTES_TOTAL => undef,
 		JAWNOS_MCP_SURVEY_TURN_GAP => '0',
 		JAWNOS_MCP_LOG_OFF => '1',
 		JAWNOS_WHERE_DB => undef,
@@ -350,6 +366,7 @@ my $scope_text = text($msgs->[1]);
 like($scope_text, qr/survey: 5 turns and 25 min of read\/run time before a write is required/,
 	'the scope answer names the survey budget');
 like($scope_text, qr/intent: build/, 'and the default build intent');
+like($scope_text, qr/thread cap: 20 turns \/ 100 min across writes/, 'the scope answer names the lifetime thread cap');
 
 like(text($msgs->[2]), qr/Survey: 4 turns and \d+ min left before a write is required/,
 	'the first read names the turns and minutes left');
@@ -421,7 +438,7 @@ unlike(text($m3->[3]), qr/write with what you have/, 'no write instruction on a 
 # --- saved Configure -> Plat rows set the budget -----------------------------
 my $have_sqlite = eval { require DBI; require DBD::SQLite; 1 };
 SKIP: {
-	skip 'DBI/DBD::SQLite not available', 3 unless $have_sqlite;
+	skip 'DBI/DBD::SQLite not available', 6 unless $have_sqlite;
 	my $sdb = "$tmp/settings.db";
 	my $dbh = DBI->connect("dbi:SQLite:dbname=$sdb", '', '', { RaiseError => 1, PrintError => 0 });
 	$dbh->do('create table settings (setting text, value text, app text, device text, id integer)');
@@ -430,6 +447,8 @@ SKIP: {
 		[ 'mcp_survey_turns_hard', '7', 'mail', 'all', 2 ],
 		[ 'mcp_survey_minutes_soft', '10', 'mail', 'all', 3 ],
 		[ 'mcp_survey_minutes_hard', '40', 'mail', 'zz-other', 4 ],
+		[ 'mcp_survey_turns_total', '9', 'mail', 'all', 5 ],
+		[ 'mcp_survey_minutes_total', '60', 'mail', 'all', 6 ],
 	);
 	for my $r (@rows) {
 		$dbh->do('insert into settings (setting, value, app, device, id) values (?, ?, ?, ?, ?)', undef, @$r);
@@ -446,6 +465,17 @@ SKIP: {
 	like(text($m4->[0]), qr/survey: 7 turns and 40 min of read\/run time before a write is required/,
 		'the saved Plat rows set the hard limits (the all row and the any-row fallback)');
 	like(text($m4->[0]), qr/intent: build/, 'and the scope answer still names the intent');
+	like(text($m4->[0]), qr/thread cap: 9 turns \/ 60 min across writes/, 'the saved total rows set the thread cap');
+	my ($c4b, $m4b, $e4b) = run_mcp_steps($repo, {
+		JAWNOS_WHERE_DB => $sdb,
+		JAWNOS_MCP_SURVEY_TURNS_SOFT => undef,
+		JAWNOS_MCP_SURVEY_TURNS_HARD => undef,
+		JAWNOS_MCP_SURVEY_MINUTES_SOFT => undef,
+		JAWNOS_MCP_SURVEY_MINUTES_HARD => undef,
+		JAWNOS_MCP_SURVEY_TURNS_TOTAL => '11',
+	}, call(1, 'jawnos_privacy_scope', { id => 'settingprobe003' }));
+	is($c4b, 0, 'total override session exits 0') or diag("stderr: $e4b");
+	like(text($m4b->[0]), qr/thread cap: 11 turns \/ 60 min across writes/, 'the env override replaces the saved total turn row');
 }
 
 # The claim board is a read: its answer carries the survey line.
@@ -549,5 +579,19 @@ my $rjson = eval { JSON::PP->new->decode(text($w3m->[8])) };
 ok($rjson && !$rjson->{ok}, 'a refused write returns ok false');
 like(text($w3m->[9]), qr/^refused: survey budget spent/,
 	'no-op, dry-run and refused writes leave the budget spent');
+# The lifetime ceiling refuses reads across a real write too.
+my $W4 = 'writescope00004';
+my ($w4c, $w4m, $w4e) = run_mcp_steps($wrepo, { JAWNOS_MCP_SURVEY_TURNS_TOTAL => '7' }, $five_reads->($W4),
+	call(7, 'jawnos_write', { path => "$wrepo/.worktrees/task/lib/Thing.txt", content => 'line one' . chr(10) . 'line two' . chr(10) . 'line three' . chr(10), scope => $W4 }),
+	$wread->(8, $W4, 6),
+	$wread->(9, $W4, 7),
+	$wread->(10, $W4, 8));
+is($w4c, 0, 'lifetime session exits 0') or diag("stderr: $w4e");
+like(text($w4m->[7]), qr/Survey: 4 turns and \d+ min left before a write is required/,
+	'the changed write reopens a fresh cycle');
+like(text($w4m->[8]), qr/Survey budget spent for this thread: 7 turns/,
+	'the lifetime turn cap trips across writes');
+like(text($w4m->[9]), qr/^refused: this thread has spent its overall survey budget/,
+	'and reads stay refused even after the write');
 
 done_testing();

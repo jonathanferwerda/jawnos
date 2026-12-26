@@ -5124,6 +5124,7 @@ sub coding_execute($c, $action, $touched, $opt = undef) {
 		my ($skind, $sline) = $secret_problem->($previous, $content, !$existed);
 		return "refused: content looks like a secret literal ($skind) at line $sline; not written."
 			if defined $skind;
+		return 'no change to ' . $rel if $existed && defined $previous && $content eq $previous;
 		require File::Basename;
 		my $dir = File::Basename::dirname($abs);
 		if (!-d $dir) { require File::Path; File::Path::make_path($dir); }

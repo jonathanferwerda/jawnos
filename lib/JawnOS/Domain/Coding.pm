@@ -236,14 +236,14 @@ sub coding_path_scratch {
 }
 
 # A turn that changes the tree (or ships it) resets the survey budget. A refused
-# write or patch does not (it changed nothing), and neither does a write to a
-# gitignored scratch/checkpoint path: those count as an ordinary turn. A
-# write-scope subagent is delegation, not a tracked write by this turn. Pure.
+# or no-op write/patch does not, and neither does a write to a gitignored
+# scratch/checkpoint path: those count as an ordinary turn. A write-scope
+# subagent is delegation, not a tracked write by this turn. Pure.
 sub coding_action_progress {
 	my ($action, $obs) = @_;
 	return 0 unless ref $action eq 'HASH';
 	return 0 if ref $action->{'actions'} eq 'ARRAY';
-	return 0 if defined $obs && $obs =~ /^refused:/;
+	return 0 if defined $obs && $obs =~ /^(?:refused:|no change\b)/;
 	my $verb = $action->{'action'} // '';
 	$verb = '' if ref $verb;
 	if ($verb eq 'write' || $verb eq 'patch') {

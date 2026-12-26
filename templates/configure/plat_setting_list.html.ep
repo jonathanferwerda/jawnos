@@ -320,6 +320,10 @@
 							  'Minutes of reading before a Zed MCP agent is told to write; the default is 10' ],
 							[ 'mcp_survey_minutes_hard', 'MCP survey minutes (hard)', 25, 2, 180,
 							  'Minutes of reading before read-only tools are refused until a changed tracked write (a checkpoint or scratch write does not count); the default is 25' ],
+							[ 'mcp_survey_turns_total', 'MCP survey turns (total)', 120, 2, 2000,
+							  'Read/run turns across writes before reads stay closed even after a write (the thread should finish or start fresh); the default is 120' ],
+							[ 'mcp_survey_minutes_total', 'MCP survey minutes (total)', 100, 2, 1200,
+							  'Minutes of reading across writes before reads stay closed even after a write (the thread should finish or start fresh); the default is 100' ],
 						);
 					%>
 					<% foreach my $row (@mcp_survey) {

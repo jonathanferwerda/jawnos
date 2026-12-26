@@ -267,7 +267,10 @@ Tools:
   write task also has a survey budget: six read-only turns earn a warning and
   twelve refuse a read-only reply (a shell survey included); a changed write to a
   tracked path, bump or commit resets it (a scratch/checkpoint write, a no-op, a
-  refused write or a write-scope subagent does not);
+  refused write or a write-scope subagent does not), and a write of identical
+  content reports `no change` and does not reset it; the MCP thread's lifetime
+  ceiling across writes is set by Configure's MCP survey turns (total) and
+  minutes (total) rows;
   the thinking level is per-turn adaptive (survey continuations at `low`, decision turns at the configured
   level, the `NOTE:` digest carrying the plan), and terminal commands cap at 16384 characters so heredoc edits fit.
   Only read-only turns advance it (checks and refused turns do not; a
