@@ -1369,7 +1369,10 @@ CREATE INDEX IF NOT EXISTS idx2_office_asset ON office_asset (sha256);
 -- Battery and power log (docs/power-log.md). power_sample is this machine's
 -- raw 60s recording and never leaves it (listed in $gb::forbidden);
 -- power_bucket is the additive rollup that syncs so any machine can draw a
--- peer's week. Every row carries the JawnOS version that made it.
+-- peer's week. Every row carries the JawnOS version that made it. webui_latency
+-- is the browser-measured interaction latency (ms) log behind the general
+-- WebUI latency figure; it is local like webui_presence and rolls up into
+-- power_bucket.latency_*.
 CREATE TABLE IF NOT EXISTS power_sample (
 	uuid VARCHAR(255) unique,
 	device VARCHAR(255),
@@ -1441,11 +1444,31 @@ CREATE TABLE IF NOT EXISTS power_bucket (
 	mem_avg VARCHAR(25),
 	plan_seconds LONGTEXT,
 	source_seconds LONGTEXT,
+	latency_ms VARCHAR(25),
+	latency_max VARCHAR(25),
+	latency_n VARCHAR(25),
+	latency_kinds LONGTEXT,
 	server_time VARCHAR(25),
 	ost VARCHAR(25)
 );
 CREATE INDEX IF NOT EXISTS idx1_power_bucket ON power_bucket (device, tier, cast(bucket_start as integer));
 CREATE INDEX IF NOT EXISTS idx2_power_bucket_end ON power_bucket (cast(bucket_end as integer));
+CREATE TABLE IF NOT EXISTS webui_latency (
+	uuid VARCHAR(255) unique,
+	device VARCHAR(255),
+	device_name VARCHAR(500),
+	device_id VARCHAR(255),
+	browser_tab_id VARCHAR(255),
+	kind VARCHAR(50),
+	app VARCHAR(255),
+	ms VARCHAR(25),
+	at VARCHAR(25),
+	version VARCHAR(50),
+	server_time VARCHAR(25),
+	ost VARCHAR(25)
+);
+CREATE INDEX IF NOT EXISTS idx1_webui_latency_device ON webui_latency (device, cast(at as integer));
+CREATE INDEX IF NOT EXISTS idx2_webui_latency_at ON webui_latency (cast(at as integer));
 CREATE TABLE IF NOT EXISTS webui_presence (
 	uuid VARCHAR(255) unique,
 	device VARCHAR(255),

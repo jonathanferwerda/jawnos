@@ -207,7 +207,9 @@ function jawnosHeaderApply(app, html, timestamp) {
 	if (incoming_stamp && existing_stamp && incoming_stamp < existing_stamp) { return incoming_stamp; }
 	header.replaceWith('' + html + '');
 	header = $('.wind[app="' + app + '"]').find('.appointment_header_background');
-	header.attr('last_updated', incoming_stamp || Date.now());
+	var applied_stamp = incoming_stamp || Date.now();
+	header.attr('last_updated', applied_stamp);
+	if (typeof jawnosLatencyHeaderApplied === 'function') { jawnosLatencyHeaderApplied(app, header[0], applied_stamp); }
 	if (typeof appointment_chron === 'function') { appointment_chron(); }
 	if (typeof jawnosTimePreviewPaintApp === 'function') { jawnosTimePreviewPaintApp(app); }
 	// The header is the half of a window that moves all day; keep the shell's

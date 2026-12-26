@@ -274,6 +274,7 @@ function managerReset(caller,e,press) {
 	var details = caller;
 	var pa = projectAccountGrabber(details);
 	var app = details.attr('app');
+	if (app && typeof jawnosLatencyRecordStart === 'function') { jawnosLatencyRecordStart(app, Date.now()); }
 	var container = details.closest('.appointment');
 	var form = container.find('.app_details');
 	former = form;
@@ -713,6 +714,7 @@ function centreViewWriter(response, refreshWin, options) {
 
 
 function appointmentGrabber(app,timestamp,source) {
+	var latencyAt = Date.now();
 	var waiter = 0;
 	if (timestamp == '') {
 		timestamp = jawnosWindowTimestamp();
@@ -751,6 +753,7 @@ function appointmentGrabber(app,timestamp,source) {
 				centreViewWriter(response, appt_target);
 				jpRestore(app,jpR);
 				var done = Date.now();
+				if (typeof jawnosLatencyReport === 'function') { jawnosLatencyReport({ kind: 'appointment_open', app: app, ms: done - latencyAt, at: latencyAt }); }
 				console.log(app + ' ' + numeral(done - timestamp).value());
 			},
 			error: function(e) {

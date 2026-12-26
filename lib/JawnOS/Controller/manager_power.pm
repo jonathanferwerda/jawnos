@@ -84,6 +84,49 @@ sub action_58400 {
 	$c->render(json => $result || { ok => 0, error => 'the power history could not be read' });
 }
 
+# POST /manager/webui_latency
+#
+# Browser-measured interaction latency in milliseconds: opening an appointment
+# window, recording an appointment until its header shows the new timestamp,
+# and opening other windows. Accepts one event's fields or a JSON { events: [] }
+# batch and records each into webui_latency, updating its power_bucket bucket.
+sub action_58401 {
+	my $c = shift;
+	my $body = eval { $c->req->json };
+	$body = {} unless ref $body eq 'HASH';
+	my @events;
+	if (ref $body->{'events'} eq 'ARRAY') {
+		@events = @{$body->{'events'}};
+	}
+	elsif (defined $c->param('kind') || defined $body->{'kind'}) {
+		my %event;
+		foreach my $key (qw(kind app ms at browser_tab_id device_id)) {
+			my $value = defined $body->{$key} ? $body->{$key} : $c->param($key);
+			$event{$key} = $value if defined $value;
+		}
+		@events = (\%event);
+	}
+	splice(@events, 100) if scalar @events > 100;
+	my $now = &subs::rightNow();
+	my $recorded = 0;
+	foreach my $event ( @events ) {
+		next unless ref $event eq 'HASH';
+		my $result = eval {
+			&subs::webui_latency_record({
+				kind => $event->{'kind'},
+				app => $event->{'app'},
+				ms => $event->{'ms'},
+				at => $event->{'at'},
+				browser_tab_id => $event->{'browser_tab_id'},
+				device_id => $event->{'device_id'},
+				now => $now,
+			});
+		};
+		$recorded++ if ref $result eq 'HASH' && $result->{'ok'};
+	}
+	$c->render(json => { ok => ($recorded ? 1 : 0), recorded => $recorded });
+}
+
 # POST /manager/power/plan
 #
 # Saving a source's plan is also the moment to use it, when that source is the

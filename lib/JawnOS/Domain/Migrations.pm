@@ -1761,11 +1761,19 @@ FROM scored},
 			mem_avg VARCHAR(25),
 			plan_seconds LONGTEXT,
 			source_seconds LONGTEXT,
+			latency_ms VARCHAR(25),
+			latency_max VARCHAR(25),
+			latency_n VARCHAR(25),
+			latency_kinds LONGTEXT,
 			server_time VARCHAR(25),
 			ost VARCHAR(25)
 		)',
 		'create index if not exists idx1_power_bucket on power_bucket (device, tier, cast(bucket_start as integer))',
 		'create index if not exists idx2_power_bucket_end on power_bucket (cast(bucket_end as integer))',
+		'alter table power_bucket add column latency_ms VARCHAR(25)',
+		'alter table power_bucket add column latency_max VARCHAR(25)',
+		'alter table power_bucket add column latency_n VARCHAR(25)',
+		'alter table power_bucket add column latency_kinds LONGTEXT',
 		'create table if not exists webui_presence (
 			uuid VARCHAR(255) unique,
 			device VARCHAR(255),
@@ -1779,7 +1787,23 @@ FROM scored},
 			ost VARCHAR(25)
 		)',
 		'create index if not exists idx1_webui_presence_device on webui_presence (device, cast(started_at as integer))',
-		'create index if not exists idx2_webui_presence_open on webui_presence (device, browser_tab_id, ended_at)'
+		'create index if not exists idx2_webui_presence_open on webui_presence (device, browser_tab_id, ended_at)',
+		'create table if not exists webui_latency (
+			uuid VARCHAR(255) unique,
+			device VARCHAR(255),
+			device_name VARCHAR(500),
+			device_id VARCHAR(255),
+			browser_tab_id VARCHAR(255),
+			kind VARCHAR(50),
+			app VARCHAR(255),
+			ms VARCHAR(25),
+			at VARCHAR(25),
+			version VARCHAR(50),
+			server_time VARCHAR(25),
+			ost VARCHAR(25)
+		)',
+		'create index if not exists idx1_webui_latency_device on webui_latency (device, cast(at as integer))',
+		'create index if not exists idx2_webui_latency_at on webui_latency (cast(at as integer))'
 	];
 	foreach my $t ( qw/model option option_category subcategory/) {
 		foreach my $h ( qw/month day hour wday/ ) {

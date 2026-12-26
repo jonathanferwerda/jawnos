@@ -81,7 +81,7 @@ sub read_buckets {
 sub run_rollup {
 	my ($dbh, $now, $apply) = @_;
 	my (%devices, $raw_rows, $built);
-	foreach my $q ( 'select distinct device from power_sample', 'select distinct device from power_bucket' ) {
+	foreach my $q ( 'select distinct device from power_sample', 'select distinct device from power_bucket', 'select distinct device from webui_latency' ) {
 		my $rows = $dbh->selectall_arrayref($q, { Slice => {} });
 		foreach my $r ( @{$rows} ) {
 			$devices{$r->{'device'}} = 1 if defined $r->{'device'} && length $r->{'device'};
@@ -94,6 +94,11 @@ sub run_rollup {
 		);
 		$raw_rows += scalar @{$samples};
 		my $first = @{$samples} ? &subs::power_log_build_buckets($samples, '15m', now => $now) : [];
+		my $latency = $dbh->selectall_arrayref(
+			'select * from webui_latency where device = ? order by cast(at as integer) asc',
+			{ Slice => {} }, $device
+		);
+		$first = &subs::power_log_attach_latency($first, $latency, '15m', now => $now) if scalar @{$latency};
 		if ($apply) {
 			&upsert_bucket($dbh, $_, $now) for @{$first};
 		}
@@ -138,6 +143,8 @@ sub run_prune {
 			'select count(*) from power_sample where cast(at as integer) < ?', $raw_cut ],
 		[ webui_presence => q{delete from webui_presence where cast(coalesce(nullif(ended_at, ''), started_at) as integer) < ?},
 			q{select count(*) from webui_presence where cast(coalesce(nullif(ended_at, ''), started_at) as integer) < ?}, $raw_cut ],
+		[ webui_latency => 'delete from webui_latency where cast(at as integer) < ?',
+			'select count(*) from webui_latency where cast(at as integer) < ?', $raw_cut ],
 	);
 	foreach my $t ( @subs::POWER_LOG_TIERS ) {
 		my $cut = $now - $t->{'retention_ms'};

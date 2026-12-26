@@ -19,6 +19,8 @@ our $POWER_LOG_SAMPLE_MS = 60_000;
 our $POWER_LOG_BOARD_GAP_MS = 240_000;
 our $POWER_LOG_GAP_MS = 1_800_000;          # 30 minutes: a longer gap is not one interval
 our $POWER_LOG_RATE_MIN_HOURS = 0.1666667;  # 10 minutes: below this a state PPH is null
+our @POWER_LOG_LATENCY_KINDS = qw(appointment_open appointment_record window_open);
+our $POWER_LOG_LATENCY_MAX_MS = 600_000;
 
 # Retention ends at one year: raw 7 days, 15m 30 days, 1h 90 days, 6h 1 year.
 our $POWER_LOG_RAW_RETENTION_MS = 7 * 86_400_000;
@@ -34,7 +36,9 @@ our @POWER_LOG_BUCKET_COLS = qw(
 	drop_pct discharge_hours charge_hours ac_hours screen_on_hours webui_on_hours
 	discharge_screen_on discharge_screen_off discharge_webui_on discharge_webui_off
 	drop_screen_on drop_screen_off drop_webui_on drop_webui_off
-	cpu_avg cpu_max mem_avg plan_seconds source_seconds server_time ost
+	cpu_avg cpu_max mem_avg plan_seconds source_seconds
+	latency_ms latency_max latency_n latency_kinds
+	server_time ost
 );
 
 sub power_log_tier_valid {
@@ -132,6 +136,92 @@ sub _power_log_seconds_hash {
 	return ref $h eq 'HASH' ? %{$h} : ();
 }
 
+sub _power_log_latency_kind {
+	my ($kind) = @_;
+	my $s = lc(&_power_log_str($kind) // '');
+	$s =~ s/[^a-z0-9_]+/_/g;
+	$s = substr($s, 0, 50);
+	return length $s ? $s : 'window_open';
+}
+
+sub _power_log_latency_kinds_parse {
+	my ($raw) = @_;
+	my $h = $raw;
+	if (defined $raw && !ref $raw && length $raw) {
+		$h = eval { decode_json($raw) };
+	}
+	return {} unless ref $h eq 'HASH';
+	my %out;
+	foreach my $kind ( keys %{$h} ) {
+		my $v = $h->{$kind};
+		next unless ref $v eq 'HASH';
+		my $n = int(&_power_log_num($v->{'n'}) // 0);
+		next unless $n > 0;
+		$out{$kind} = {
+			n => $n,
+			total_ms => &_power_log_num($v->{'total_ms'}) // 0,
+			max_ms => &_power_log_num($v->{'max_ms'}),
+		};
+	}
+	return \%out;
+}
+
+sub _power_log_latency_kinds_json {
+	my ($h) = @_;
+	$h = {} unless ref $h eq 'HASH';
+	my %out;
+	foreach my $kind ( sort keys %{$h} ) {
+		my $v = $h->{$kind};
+		next unless ref $v eq 'HASH';
+		my $n = int(&_power_log_num($v->{'n'}) // 0);
+		next unless $n > 0;
+		my $max = &_power_log_num($v->{'max_ms'} // $v->{'max'});
+		$out{$kind} = {
+			n => $n,
+			total_ms => &_power_log_round(&_power_log_num($v->{'total_ms'} // $v->{'total'}) // 0, 2),
+			(defined $max ? (max_ms => &_power_log_round($max, 2)) : ()),
+		};
+	}
+	return encode_json(\%out);
+}
+
+# Merge one latency aggregate into a finished bucket row (used when an event is
+# recorded and when raw events are attached to freshly built buckets).
+sub _power_log_latency_apply {
+	my ($b, $stat) = @_;
+	return unless ref $b eq 'HASH' && ref $stat eq 'HASH';
+	my $n0 = int(&_power_log_num($b->{'latency_n'}) // 0);
+	my $kinds = &_power_log_latency_kinds_parse($b->{'latency_kinds'});
+	my $sum0 = 0;
+	my $known = 0;
+	foreach my $k ( keys %{$kinds} ) {
+		$sum0 += &_power_log_num($kinds->{$k}{'total_ms'}) // 0;
+		$known += int(&_power_log_num($kinds->{$k}{'n'}) // 0);
+	}
+	$sum0 = $n0 * (&_power_log_num($b->{'latency_ms'}) // 0) if $known != $n0;
+	my $n = $n0 + (int(&_power_log_num($stat->{'n'}) // 0));
+	my $sum = $sum0 + (&_power_log_num($stat->{'sum'}) // 0);
+	my $max = &_power_log_num($b->{'latency_max'});
+	my $smax = &_power_log_num($stat->{'max'});
+	$max = $smax if defined $smax && (!defined $max || $smax > $max);
+	my %merged = %{$kinds};
+	foreach my $k ( keys %{ $stat->{'kinds'} || {} } ) {
+		my $s = $stat->{'kinds'}{$k};
+		my $m = $merged{$k} ||= { n => 0, total_ms => 0, max_ms => undef };
+		my $sn = int(&_power_log_num($s->{'n'}) // 0);
+		my $st = &_power_log_num($s->{'total_ms'} // $s->{'total'}) // 0;
+		my $sm = &_power_log_num($s->{'max_ms'} // $s->{'max'});
+		$m->{'n'} += $sn;
+		$m->{'total_ms'} += $st;
+		$m->{'max_ms'} = $sm if defined $sm && (!defined $m->{'max_ms'} || $sm > $m->{'max_ms'});
+	}
+	$b->{'latency_n'} = $n;
+	$b->{'latency_ms'} = $n > 0 ? &_power_log_round($sum / $n, 2) : undef;
+	$b->{'latency_max'} = defined $max ? &_power_log_round($max, 2) : undef;
+	$b->{'latency_kinds'} = &_power_log_latency_kinds_json(\%merged);
+	return $b;
+}
+
 sub _power_log_new_bucket {
 	my ($device, $device_name, $kind, $tier, $start, $ms) = @_;
 	return {
@@ -169,6 +259,10 @@ sub _power_log_new_bucket {
 		mem_avg => undef,
 		plan_seconds => '{}',
 		source_seconds => '{}',
+		latency_ms => undef,
+		latency_max => undef,
+		latency_n => 0,
+		latency_kinds => '{}',
 		server_time => undef,
 		ost => undef,
 		# scratch, removed by _power_log_finish_bucket
@@ -176,6 +270,7 @@ sub _power_log_new_bucket {
 		_cpu_sum => 0, _cpu_w => 0,
 		_mem_sum => 0, _mem_w => 0,
 		_plan => {}, _source => {},
+		_latency_n => 0, _latency_sum => 0, _latency_max => undef, _latency_kinds => {},
 	};
 }
 
@@ -201,7 +296,18 @@ sub _power_log_finish_bucket {
 	$b->{'cpu_max'} = &_power_log_round($b->{'cpu_max'}, 3) if defined $b->{'cpu_max'};
 	$b->{'plan_seconds'} = &_power_log_json_seconds($b->{'_plan'});
 	$b->{'source_seconds'} = &_power_log_json_seconds($b->{'_source'});
-	delete @{$b}{qw(_pct_sum _pct_n _cpu_sum _cpu_w _mem_sum _mem_w _plan _source)};
+	$b->{'latency_n'} = int($b->{'_latency_n'} || 0);
+	if ($b->{'_latency_n'}) {
+		$b->{'latency_ms'} = &_power_log_round($b->{'_latency_sum'} / $b->{'_latency_n'}, 2);
+		$b->{'latency_max'} = defined $b->{'_latency_max'} ? &_power_log_round($b->{'_latency_max'}, 2) : undef;
+		$b->{'latency_kinds'} = &_power_log_latency_kinds_json($b->{'_latency_kinds'});
+	}
+	else {
+		$b->{'latency_ms'} = undef;
+		$b->{'latency_max'} = undef;
+		$b->{'latency_kinds'} = '{}';
+	}
+	delete @{$b}{qw(_pct_sum _pct_n _cpu_sum _cpu_w _mem_sum _mem_w _plan _source _latency_n _latency_sum _latency_max _latency_kinds)};
 	return $b;
 }
 
@@ -365,6 +471,31 @@ sub power_log_coarsen_buckets {
 			) ) {
 				$b->{$k} += ( &_power_log_num($f->{$k}) // 0 );
 			}
+			my $ln = int(&_power_log_num($f->{'latency_n'}) // 0);
+			if ($ln > 0) {
+				my $lsum = 0;
+				my $lknown = 0;
+				my $fk = &_power_log_latency_kinds_parse($f->{'latency_kinds'});
+				foreach my $kind ( keys %{$fk} ) {
+					$lsum += &_power_log_num($fk->{$kind}{'total_ms'}) // 0;
+					$lknown += int(&_power_log_num($fk->{$kind}{'n'}) // 0);
+				}
+				$lsum = $ln * (&_power_log_num($f->{'latency_ms'}) // 0) if $lknown != $ln;
+				$b->{'_latency_n'} += $ln;
+				$b->{'_latency_sum'} += $lsum;
+				my $lmax = &_power_log_num($f->{'latency_max'});
+				$b->{'_latency_max'} = $lmax if defined $lmax && (!defined $b->{'_latency_max'} || $lmax > $b->{'_latency_max'});
+				foreach my $kind ( keys %{$fk} ) {
+					my $src = $fk->{$kind};
+					my $dst = $b->{'_latency_kinds'}{$kind} ||= { n => 0, total => 0, max => undef };
+					my $sn = int(&_power_log_num($src->{'n'}) // 0);
+					my $st = &_power_log_num($src->{'total_ms'}) // 0;
+					my $sm = &_power_log_num($src->{'max_ms'});
+					$dst->{'n'} += $sn;
+					$dst->{'total'} += $st;
+					$dst->{'max'} = $sm if defined $sm && (!defined $dst->{'max'} || $sm > $dst->{'max'});
+				}
+			}
 			my $bs = &_power_log_num($f->{'battery_start'});
 			$b->{'battery_start'} = $bs if !defined $b->{'battery_start'} && defined $bs;
 			my $be = &_power_log_num($f->{'battery_end'});
@@ -406,6 +537,72 @@ sub power_log_coarsen_buckets {
 		$done->{'server_time'} = $opt{'now'} if defined $opt{'now'};
 		$done->{'ost'} = $opt{'now'} if defined $opt{'now'};
 		push @out, $done;
+	}
+	return \@out;
+}
+
+# Attach raw WebUI latency events to a tier's buckets. Existing buckets get
+# the event totals merged in; a bucket with latency but no power sample is
+# created so a quiet machine still records its interaction latency.
+sub power_log_attach_latency {
+	my ($buckets, $events, $tier, %opt) = @_;
+	$buckets = &_power_log_array($buckets);
+	$events = &_power_log_array($events);
+	my $tier_ms = $opt{'tier_ms'} || &power_log_tier_ms($tier);
+	return $buckets unless defined $tier_ms && $tier_ms > 0 && scalar @{$events};
+	my @out = @{$buckets};
+	my %by_start;
+	for my $i ( 0 .. $#out ) {
+		my $s = &_power_log_num($out[$i]{'bucket_start'});
+		$by_start{$s} = $i if defined $s;
+	}
+	my %stats;
+	foreach my $e ( @{$events} ) {
+		next unless ref $e eq 'HASH';
+		my $at = &_power_log_num($e->{'at'});
+		next unless defined $at;
+		my $ms = &_power_log_num($e->{'ms'});
+		next unless defined $ms && $ms >= 0;
+		$ms = $POWER_LOG_LATENCY_MAX_MS if $ms > $POWER_LOG_LATENCY_MAX_MS;
+		my $start = &power_log_bucket_start($at, $tier_ms);
+		next unless defined $start;
+		my $st = $stats{$start} ||= {
+			n => 0, sum => 0, max => undef, kinds => {},
+			device => $e->{'device'}, device_name => $e->{'device_name'},
+			kind => $e->{'kind'}, version => $e->{'version'},
+		};
+		$st->{'n'}++;
+		$st->{'sum'} += $ms;
+		$st->{'max'} = $ms if !defined $st->{'max'} || $ms > $st->{'max'};
+		my $kind = &_power_log_latency_kind($e->{'kind'});
+		my $ke = $st->{'kinds'}{$kind} ||= { n => 0, total_ms => 0, max_ms => undef };
+		$ke->{'n'}++;
+		$ke->{'total_ms'} += $ms;
+		$ke->{'max_ms'} = $ms if !defined $ke->{'max_ms'} || $ms > $ke->{'max_ms'};
+		$st->{'device_name'} ||= $e->{'device_name'};
+		$st->{'version'} ||= $e->{'version'};
+	}
+	foreach my $start ( sort { $a <=> $b } keys %stats ) {
+		my $st = $stats{$start};
+		if (exists $by_start{$start}) {
+			&_power_log_latency_apply($out[$by_start{$start}], $st);
+			next;
+		}
+		my $b = &_power_log_finish_bucket(&_power_log_new_bucket(
+			$st->{'device'} // ($opt{'device'} // ''),
+			$st->{'device_name'},
+			$st->{'kind'} // 'machine',
+			$tier,
+			$start,
+			$tier_ms,
+		));
+		$b->{'version'} = &_power_log_str($st->{'version'}) if defined $st->{'version'} && length($st->{'version'} // '');
+		$b->{'server_time'} = $opt{'now'} if defined $opt{'now'};
+		$b->{'ost'} = $opt{'now'} if defined $opt{'now'};
+		$b->{'device_name'} ||= $st->{'device_name'};
+		&_power_log_latency_apply($b, $st);
+		$by_start{$start} = scalar @out;
+		push @out, $b;
 	}
 	return \@out;
 }
@@ -630,7 +827,7 @@ sub power_log_rollup {
 	$opts = {} unless ref $opts eq 'HASH';
 	my $now = defined $opts->{'now'} ? &_power_log_num($opts->{'now'}) : &rightNow();
 	my %devices;
-	foreach my $q ( 'select distinct device from power_sample', 'select distinct device from power_bucket' ) {
+	foreach my $q ( 'select distinct device from power_sample', 'select distinct device from power_bucket', 'select distinct device from webui_latency' ) {
 		my $rows = eval { &subs::db_query($q)->hashes } || [];
 		foreach my $r ( @{$rows} ) {
 			my $d = &_power_log_str($r->{'device'});
@@ -646,10 +843,15 @@ sub power_log_rollup {
 			)->hashes;
 		} || [];
 		$raw_rows += scalar @{$samples};
-		if (scalar @{$samples}) {
-			my $buckets = &power_log_build_buckets($samples, '15m', now => $now);
-			$built += &power_log_upsert_buckets($buckets, $now);
-		}
+		my $latency = eval {
+			&subs::db_query(
+				'select * from webui_latency where device = ? order by cast(at as integer) asc',
+				$device
+			)->hashes;
+		} || [];
+		my $buckets = scalar @{$samples} ? &power_log_build_buckets($samples, '15m', now => $now) : [];
+		$buckets = &power_log_attach_latency($buckets, $latency, '15m', now => $now) if scalar @{$latency};
+		$built += &power_log_upsert_buckets($buckets, $now) if scalar @{$buckets};
 		foreach my $step ( [ '15m', '1h' ], [ '1h', '6h' ] ) {
 			my ($from_tier, $to_tier) = @{$step};
 			my $finer = eval {
@@ -677,6 +879,8 @@ sub power_log_prune {
 	$deleted{'power_sample'} = $r ? ($r->rows || 0) : 0;
 	$r = eval { &subs::db_query(q{delete from webui_presence where cast(coalesce(nullif(ended_at, ''), started_at) as integer) < ?}, $raw_cut) };
 	$deleted{'webui_presence'} = $r ? ($r->rows || 0) : 0;
+	$r = eval { &subs::db_query('delete from webui_latency where cast(at as integer) < ?', $raw_cut) };
+	$deleted{'webui_latency'} = $r ? ($r->rows || 0) : 0;
 	foreach my $t ( @POWER_LOG_TIERS ) {
 		my $cut = $now - $t->{'retention_ms'};
 		my $key = 'power_bucket_' . $t->{'tier'};
@@ -726,6 +930,7 @@ sub power_log_history_summary {
 	$buckets = &_power_log_array($buckets);
 	my @out;
 	my (%plan_total, %source_total, %sum);
+	my ($lat_n, $lat_sum, $lat_max, %lat_kinds) = (0, 0, undef);
 	foreach my $k ( qw(
 		drop_pct discharge_hours
 		drop_screen_on discharge_screen_on drop_screen_off discharge_screen_off
@@ -765,6 +970,10 @@ sub power_log_history_summary {
 			mem_avg => &_power_log_num($b->{'mem_avg'}),
 			plan_seconds => \%plan,
 			source_seconds => \%source,
+			latency_ms => &_power_log_num($b->{'latency_ms'}),
+			latency_max => &_power_log_num($b->{'latency_max'}),
+			latency_n => int(&_power_log_num($b->{'latency_n'}) // 0),
+			latency_kinds => &_power_log_latency_kinds_parse($b->{'latency_kinds'}),
 		};
 		push @out, $row;
 		$version = $row->{'version'} if defined $row->{'version'} && length $row->{'version'};
@@ -775,6 +984,27 @@ sub power_log_history_summary {
 		}
 		$plan_total{$_} += ( &_power_log_num($plan{$_}) // 0 ) for keys %plan;
 		$source_total{$_} += ( &_power_log_num($source{$_}) // 0 ) for keys %source;
+		my $ln = int(&_power_log_num($b->{'latency_n'}) // 0);
+		if ($ln > 0) {
+			my $lk = $row->{'latency_kinds'};
+			my $lsum = 0;
+			my $lknown = 0;
+			foreach my $kind ( keys %{$lk} ) {
+				my $kn = int(&_power_log_num($lk->{$kind}{'n'}) // 0);
+				my $kt = &_power_log_num($lk->{$kind}{'total_ms'}) // 0;
+				my $km = &_power_log_num($lk->{$kind}{'max_ms'});
+				$lsum += $kt;
+				$lknown += $kn;
+				my $dst = $lat_kinds{$kind} ||= { n => 0, total_ms => 0, max_ms => undef };
+				$dst->{'n'} += $kn;
+				$dst->{'total_ms'} += $kt;
+				$dst->{'max_ms'} = $km if defined $km && (!defined $dst->{'max_ms'} || $km > $dst->{'max_ms'});
+			}
+			$lsum = $ln * ($row->{'latency_ms'} // 0) if $lknown != $ln;
+			$lat_n += $ln;
+			$lat_sum += $lsum;
+			$lat_max = $row->{'latency_max'} if defined $row->{'latency_max'} && (!defined $lat_max || $row->{'latency_max'} > $lat_max);
+		}
 	}
 	my $summary = {
 		pph => &_power_log_rate($sum{'drop_pct'}, $sum{'discharge_hours'}),
@@ -794,6 +1024,18 @@ sub power_log_history_summary {
 		version => $version,
 		plan_seconds => { map { $_ => &_power_log_round($plan_total{$_}, 1) } keys %plan_total },
 		source_seconds => { map { $_ => &_power_log_round($source_total{$_}, 1) } keys %source_total },
+		latency_n => int($lat_n),
+		latency_ms => $lat_n > 0 ? &_power_log_round($lat_sum / $lat_n, 2) : undef,
+		latency_max => defined $lat_max ? &_power_log_round($lat_max, 2) : undef,
+		latency_kinds => {
+			map {
+				$_ => {
+					n => int($lat_kinds{$_}{'n'} // 0),
+					ms => ($lat_kinds{$_}{'n'} ? &_power_log_round(($lat_kinds{$_}{'total_ms'} // 0) / $lat_kinds{$_}{'n'}, 2) : undef),
+					max_ms => (defined $lat_kinds{$_}{'max_ms'} ? &_power_log_round($lat_kinds{$_}{'max_ms'}, 2) : undef),
+				}
+			} grep { ($lat_kinds{$_}{'n'} // 0) > 0 } keys %lat_kinds
+		},
 	};
 	# Last 24 hours: the live figure the card leads with.
 	my $last_day = defined $to ? $to - 86_400_000 : undef;
@@ -892,6 +1134,16 @@ sub power_log_history {
 		if (scalar @{$raw}) {
 			$rows = &power_log_build_buckets($raw, $tier);
 		}
+		my $lat = eval {
+			&subs::db_query(
+				'select * from webui_latency where device = ? and cast(at as integer) >= ? and cast(at as integer) <= ? '
+				. 'order by cast(at as integer) asc',
+				$device, $from, $to
+			)->hashes;
+		} || [];
+		if (scalar @{$lat}) {
+			$rows = &power_log_attach_latency($rows, $lat, $tier);
+		}
 	}
 	my $sum = &power_log_history_summary($rows, $from, $to);
 	my $device_name;
@@ -912,6 +1164,141 @@ sub power_log_history {
 		buckets => $sum->{'buckets'},
 		summary => $sum->{'summary'},
 		notable => $sum->{'notable'},
+	};
+}
+
+# ---- WebUI interaction latency (browser-measured, machine-local) ----------
+
+# Keep the current bucket's latency fields current at every tier so any History
+# range sees a fresh reading without waiting for the hourly rollup. The next
+# rollup rebuilds the tiers from the raw events and lands the same totals.
+sub _power_log_latency_bucket_add {
+	my ($device, $device_name, $kind, $at, $ms, $version, $now) = @_;
+	my $added = 0;
+	foreach my $tier_info ( @POWER_LOG_TIERS ) {
+		my $tier = $tier_info->{'tier'};
+		my $tier_ms = $tier_info->{'ms'};
+		my $start = &power_log_bucket_start($at, $tier_ms);
+		next unless defined $start;
+		my $found = eval {
+			&subs::db_query(
+				'select * from power_bucket where device = ? and tier = ? and cast(bucket_start as integer) = ? limit 1',
+				$device, $tier, $start
+			)->hashes->[0];
+		};
+		my $b = ref $found eq 'HASH' ? $found : undef;
+		if (!$b) {
+			$b = &_power_log_finish_bucket(&_power_log_new_bucket($device, $device_name, 'machine', $tier, $start, $tier_ms));
+			$b->{'version'} = $version if defined $version && length($version // '');
+			$b->{'server_time'} = $now;
+			$b->{'ost'} = $now;
+		}
+		&_power_log_latency_apply($b, {
+			n => 1, sum => $ms, max => $ms,
+			kinds => { $kind => { n => 1, total_ms => $ms, max_ms => $ms } },
+		});
+		$b->{'server_time'} = $now;
+		$b->{'ost'} = $now;
+		$added += &power_log_upsert_bucket($b);
+	}
+	return $added;
+}
+
+# One browser-measured interaction latency in milliseconds. kind is one of
+# appointment_open, appointment_record or window_open; the raw row stays on
+# this machine and feeds the general latency in power_bucket.
+sub webui_latency_record {
+	my ($opts) = @_;
+	$opts = {} unless ref $opts eq 'HASH';
+	my $now = defined $opts->{'now'} ? &_power_log_num($opts->{'now'}) : &rightNow();
+	$now = &rightNow() unless defined $now;
+	my $device = defined $opts->{'device'} && length $opts->{'device'}
+		? $opts->{'device'}
+		: (eval { &signatorial_designer() } || eval { &machine_hostname() } || 'this-machine');
+	my $device_name = $opts->{'device_name'} // (eval { &machine_hostname() } || '');
+	my $kind = &_power_log_latency_kind($opts->{'kind'});
+	return { ok => 0, error => 'unknown latency kind' } unless grep { $_ eq $kind } @POWER_LOG_LATENCY_KINDS;
+	my $ms = &_power_log_num($opts->{'ms'});
+	return { ok => 0, error => 'latency is not a number' } unless defined $ms && $ms >= 0;
+	$ms = $POWER_LOG_LATENCY_MAX_MS if $ms > $POWER_LOG_LATENCY_MAX_MS;
+	my $at = &_power_log_num($opts->{'at'});
+	$at = $now unless defined $at && $at <= $now + 300_000 && $at >= $now - 86_400_000;
+	my $device_id = ($opts->{'device_id'} // '') . '';
+	$device_id =~ s/[^A-Za-z0-9._:-]//g;
+	$device_id = substr($device_id, 0, 255);
+	my $tab = ($opts->{'browser_tab_id'} // '') . '';
+	$tab =~ s/[<>]//g;
+	$tab = substr($tab, 0, 255);
+	my $row = {
+		uuid => 'wl_' . &subs::random_string_creator(15),
+		device => $device,
+		device_name => $device_name,
+		device_id => $device_id,
+		browser_tab_id => $tab,
+		kind => $kind,
+		app => substr(&_power_log_str($opts->{'app'}) // '', 0, 255),
+		ms => &_power_log_round($ms, 1),
+		at => $at,
+		version => (eval { &subs::jawn_version() } || ''),
+		server_time => $now,
+		ost => $now,
+	};
+	my $ok = eval { &subs::db_insert('webui_latency', $row) } ? 1 : 0;
+	if ($ok) {
+		eval { &_power_log_latency_bucket_add($device, $device_name, $kind, $at, $ms, $row->{'version'}, $now) };
+	}
+	return { ok => $ok, device => $device, kind => $kind, ms => $row->{'ms'}, at => $at, error => ($ok ? undef : 'insert failed') };
+}
+
+# The general WebUI latency for a window of raw events (default the last hour),
+# condensed across every kind and broken down per kind for the health strip.
+sub webui_latency_summary {
+	my ($opts) = @_;
+	$opts = {} unless ref $opts eq 'HASH';
+	my $now = defined $opts->{'now'} ? &_power_log_num($opts->{'now'}) : &rightNow();
+	$now = &rightNow() unless defined $now;
+	my $to = defined $opts->{'to'} ? &_power_log_num($opts->{'to'}) : $now;
+	$to = $now unless defined $to;
+	my $since = defined $opts->{'since'} ? &_power_log_num($opts->{'since'}) : $to - 3_600_000;
+	$since = $to - 3_600_000 unless defined $since;
+	$since = $to - $POWER_LOG_RAW_RETENTION_MS if $since < $to - $POWER_LOG_RAW_RETENTION_MS;
+	my $device = defined $opts->{'device'} && length $opts->{'device'}
+		? $opts->{'device'}
+		: (eval { &signatorial_designer() } || eval { &machine_hostname() } || '');
+	my $rows = eval {
+		&subs::db_query(
+			'select kind, count(*) as n, sum(cast(ms as real)) as total_ms, max(cast(ms as real)) as max_ms '
+			. 'from webui_latency where device = ? and cast(at as integer) >= ? and cast(at as integer) <= ? group by kind',
+			$device, $since, $to
+		)->hashes;
+	} || [];
+	my ($n, $sum, $max) = (0, 0, undef);
+	my %kinds;
+	foreach my $r ( @{$rows} ) {
+		next unless ref $r eq 'HASH';
+		my $kind = &_power_log_latency_kind($r->{'kind'});
+		my $rn = int(&_power_log_num($r->{'n'}) // 0);
+		next unless $rn > 0;
+		my $rt = &_power_log_num($r->{'total_ms'}) // 0;
+		my $rm = &_power_log_num($r->{'max_ms'});
+		$n += $rn;
+		$sum += $rt;
+		$max = $rm if defined $rm && (!defined $max || $rm > $max);
+		$kinds{$kind} = {
+			n => $rn,
+			ms => &_power_log_round($rt / $rn, 2),
+			max_ms => (defined $rm ? &_power_log_round($rm, 2) : undef),
+		};
+	}
+	return {
+		ok => 1,
+		device => $device,
+		since => $since,
+		to => $to,
+		latency_n => int($n),
+		latency_ms => ($n > 0 ? &_power_log_round($sum / $n, 2) : undef),
+		latency_max => (defined $max ? &_power_log_round($max, 2) : undef),
+		latency_kinds => \%kinds,
 	};
 }
 

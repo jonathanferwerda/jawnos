@@ -649,6 +649,7 @@ sub action_4950 {
 		last_job => { note => $last_job->{'note'} || '', updated => $last_job->{'updated'} || '' },
 		peers_active => $active_peers + 0,
 		battery => &subs::battery_sample(),
+		latency => (eval { &subs::webui_latency_summary({}) } || { ok => 0 }),
 	};
 	$c->render(json => { at => &subs::rightNow(), clk => $clk, mem_total => $mem_total, mem_avail => $mem_avail, cpus => $cpus, procs => \@procs, health => $health });
 }

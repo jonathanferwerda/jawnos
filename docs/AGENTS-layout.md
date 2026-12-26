@@ -31,7 +31,8 @@ template and script calls.
   and the two eager `require`s of the **Core** parts. The three `$ENV{PURPOSE}` blocks a worker runs at
   load (websocket sockets, sessions/secrets) live in `Manager/Core2_worker_boot.pm`; **they must stay
   eager** — in a lazy part the worker boots deaf and cookieless. `Core1_tables_hooks.pm` is eager too:
-  it holds the table hooks and the manager bundle maps. The pure-package `perl/*.pl` preloads
+  it holds the table hooks and the manager bundle maps (including the WebUI latency
+  collector `/js/manager/webui_latency.js` beside `windows.js`). The pure-package `perl/*.pl` preloads
   (`help`, `crew`, `AddressDirectory`, `tls`, `webauthn`, `Tunnel`, the junderground client) are
   PURPOSE-gated through `Manager/Deferred.pm`: the main pool loads them eagerly, other pools load
   on first call through a package `AUTOLOAD` (the junderground client itself through `Manager::AUTOLOAD`;

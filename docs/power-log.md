@@ -110,11 +110,49 @@ cpu_max VARCHAR(25),
 mem_avg VARCHAR(25),
 plan_seconds LONGTEXT,        -- JSON object, seconds per plan
 source_seconds LONGTEXT,      -- JSON object, seconds per ac/battery
+latency_ms VARCHAR(25),       -- general WebUI interaction latency, ms average
+latency_max VARCHAR(25),      -- slowest measured interaction in the bucket
+latency_n VARCHAR(25),        -- measured interactions behind latency_ms
+latency_kinds LONGTEXT,       -- JSON object, per-kind { n, total_ms, max_ms }
 server_time VARCHAR(25),
 ost VARCHAR(25)
 ```
 
 Index: `(device, tier, cast(bucket_start as integer))`.
+
+### `webui_latency` (local raw latency)
+
+```
+uuid VARCHAR(255) unique,
+device VARCHAR(255),          -- serving machine signatorial
+device_name VARCHAR(500),
+device_id VARCHAR(255),       -- the browser's persisted id
+browser_tab_id VARCHAR(255),
+kind VARCHAR(50),             -- appointment_open | appointment_record | window_open
+app VARCHAR(255),             -- the app involved, when known
+ms VARCHAR(25),               -- measured duration in milliseconds
+at VARCHAR(25),               -- epoch milliseconds when the interaction started
+version VARCHAR(50),          -- JawnOS version that recorded the row
+server_time VARCHAR(25),
+ost VARCHAR(25)
+```
+
+Index: `(device, cast(at as integer))`. Posted in batches by
+`public/js/manager/webui_latency.js` to `POST /manager/webui_latency`:
+
+- `appointment_open`: the press that opens an app window (`/manager/centre_view`)
+  until the window is painted;
+- `appointment_record`: a save press until the `appointment_header` shows the new
+  timestamp (whichever arrives first, the reply or the socket push);
+- `window_open`: any other window opened through `windowMaker`, from the request
+  start to the new `.wind` landing.
+
+The raw rows stay on the machine that measured them (listed in `$gb::forbidden`
+like `power_sample` and `webui_presence`) and follow the raw 7-day retention. The
+general latency and the per-kind breakdown are condensed into the `power_bucket`
+`latency_*` columns by the same rollup and coarsening as the power fields, and
+the recording handler also updates the current 15-minute bucket at once so the
+History view stays fresh between hourly rollups.
 
 ### `webui_presence` (local raw presence)
 
@@ -191,10 +229,12 @@ is missing.
   buckets: [ { start, end, battery_start/end/min/max/avg,
                pph, pph_screen_on, pph_screen_off, pph_webui_on, pph_webui_off,
                screen_on_hours, webui_on_hours, cpu_avg, cpu_max, mem_avg,
-               plan_seconds, source_seconds, samples } ],
+               plan_seconds, source_seconds, samples,
+               latency_ms, latency_max, latency_n, latency_kinds } ],
   summary: { pph_7d, pph_24h, pph_screen_on, pph_screen_off,
              pph_webui_on, pph_webui_off, screen_on_hours, webui_hours,
-             plan_seconds, source_seconds, takeoff: { at, pph, baseline, ratio } },
+             plan_seconds, source_seconds, takeoff: { at, pph, baseline, ratio },
+             latency_ms, latency_max, latency_n, latency_kinds },
   notable: [ { at, pph, baseline, ratio, state } ] }
 ```
 
@@ -219,7 +259,12 @@ The Process Monitor History view (destination of the System card press) draws:
 3. activity: screen-on minutes, WebUI-visible minutes and CPU average per
    bucket;
 4. on a laptop, a plan/source band (auto, saver, balanced, performance; AC vs
-   battery) and the hours per plan in the summary.
+   battery) and the hours per plan in the summary;
+5. WebUI latency: the general latency per bucket and summary tiles for the
+   general figure and each measured kind (appointment open, appointment record,
+   window open). The x-axis is clamped to the logged extent, so a range whose
+   start predates the first recording begins at that first bucket instead of
+   claiming days with no log.
 
 ## Slices on the claim board
 
@@ -230,3 +275,4 @@ The Process Monitor History view (destination of the System card press) draws:
 | 3 | WebUI presence: browser visibility event, socket handler, `webui_presence` + rollup | done | manager JS, `manager_ws.pm`, `PowerLog.pm`, `t/2191` | S1 |
 | 4 | History route + calculation + Process Monitor History view | done | `manager_power.pm`, routes, monitor template/JS, help topic, `t/2192` | S1, S2, S3 |
 | 5 | System panel card press opens Process Monitor History; help + docs refresh | done | `htop.html.ep`, `05_start_menu.js`, `topics_features.pl`, `docs/*`, `t/2193` | S4 |
+| 6 | WebUI interaction latency log: browser timing, `webui_latency` + `power_bucket.latency_*`, Process Monitor health/History and time-scope clamp | done | `PowerLog.pm`, `webui_latency.js`, `monitor.js`, `manager_power.pm`, `t/2194` | S4 |

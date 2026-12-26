@@ -147,6 +147,7 @@ our @manager_bundle_files = qw(
 	/js/manager/configure.js
 	/js/manager/model_picker.js
 	/js/manager/windows.js
+	/js/manager/webui_latency.js
 	/js/manager/editor.js
 	/js/manager/ide.js
 	/js/manager/ide_code.js

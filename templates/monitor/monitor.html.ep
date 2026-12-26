@@ -65,6 +65,7 @@
 		<span class="monitor_health_item"><b>uptime</b><span data-h="uptime">&mdash;</span></span>
 		<span class="monitor_health_item"><b>sync</b><span data-h="sync">&mdash;</span></span>
 		<span class="monitor_health_item"><b>peers</b><span data-h="peers">&mdash;</span></span>
+		<span class="monitor_health_item"><b>latency</b><span data-h="latency">&mdash;</span></span>
 		<span class="monitor_health_item"><b>db</b><span data-h="db">&mdash;</span></span>
 		<span class="monitor_health_item"><b>wal</b><span data-h="wal">&mdash;</span></span>
 		<span class="monitor_health_item"><b>v</b><span data-h="version">&mdash;</span></span>
@@ -91,6 +92,7 @@
 		<div id="monitor_history_battery" class="monitor_history_chart"></div>
 		<div id="monitor_history_pph_chart" class="monitor_history_chart"></div>
 		<div id="monitor_history_activity" class="monitor_history_chart"></div>
+		<div id="monitor_history_latency" class="monitor_history_chart"></div>
 		<div id="monitor_history_plan" class="monitor_history_chart"></div>
 	</div>
 	<div class="monitor_gauges">

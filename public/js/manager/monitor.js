@@ -225,6 +225,23 @@ function monitorRenderHealth(h, jawnShare) {
 	put('uptime', (h.uptime === undefined || h.uptime === null) ? '—' : monitorFormatAge(h.uptime));
 	put('sync', (h.running_jobs === undefined) ? '—' : h.running_jobs + ' running');
 	put('peers', (h.peers_active === undefined) ? '—' : h.peers_active + ' active');
+	var lat = h.latency || {};
+	var latMs = monitorHistNum(lat.latency_ms);
+	if (latMs === null) {
+		put('latency', '—');
+		$('#monitor_health [data-h="latency"]').attr('title', 'no WebUI interaction measured in the last hour');
+	}
+	else {
+		put('latency', Math.round(latMs) + ' ms');
+		var latBits = [];
+		var latKinds = lat.latency_kinds || {};
+		Object.keys(latKinds).forEach(function(k) {
+			var v = latKinds[k] || {};
+			if (v.ms === undefined || v.ms === null) { return; }
+			latBits.push(k.replace(/_/g, ' ') + ' ' + Math.round(Number(v.ms)) + ' ms (' + (v.n || 0) + ')');
+		});
+		$('#monitor_health [data-h="latency"]').attr('title', 'general WebUI latency over ' + (lat.latency_n || 0) + ' measured interactions' + (latBits.length ? ' — ' + latBits.join(' · ') : ''));
+	}
 	if (h.database) {
 		put('db', number(h.database.bytes / 1048576, 1, ' MB'));
 		put('wal', number(h.database.wal_bytes / 1048576, 1, ' MB'));
@@ -396,6 +413,12 @@ function monitorHistDuration(hours) {
 	return hh + 'h' + (mm ? ' ' + mm + 'm' : '');
 }
 
+function monitorHistMs(value) {
+	var n = monitorHistNum(value);
+	if (n === null || n < 0) { return '—'; }
+	return (n >= 100 ? Math.round(n) : (Math.round(n * 10) / 10)) + ' ms';
+}
+
 function monitorHistDate(ms) {
 	var t = monitorHistNum(ms);
 	if (t === null) { return ''; }
@@ -460,7 +483,7 @@ function monitorHistoryLoad() {
 
 function monitorHistoryClear() {
 	$('#monitor_history_summary').empty();
-	$('#monitor_history_battery, #monitor_history_pph_chart, #monitor_history_activity, #monitor_history_plan').empty();
+	$('#monitor_history_battery, #monitor_history_pph_chart, #monitor_history_activity, #monitor_history_latency, #monitor_history_plan').empty();
 }
 
 function monitorHistoryRender() {
@@ -479,6 +502,14 @@ function monitorHistoryRender() {
 	tile('WebUI off', monitorHistRate(s.pph_webui_off));
 	tile('Screen on time', monitorHistDuration(s.screen_on_hours));
 	tile('WebUI time', monitorHistDuration(s.webui_on_hours));
+	tile('WebUI latency', s.latency_n ? monitorHistMs(s.latency_ms) + ' (' + s.latency_n + ')' : '—');
+	var kindLabels = { appointment_open: 'Appointment open', appointment_record: 'Appointment record', window_open: 'Window open' };
+	if (s.latency_kinds && typeof s.latency_kinds === 'object') {
+		Object.keys(kindLabels).forEach(function(key) {
+			var kind = s.latency_kinds[key];
+			if (kind && monitorHistNum(kind.ms) !== null) { tile(kindLabels[key], monitorHistMs(kind.ms) + ' (' + (kind.n || 0) + ')'); }
+		});
+	}
 	if (s.battery_min !== undefined && s.battery_min !== null && s.battery_max !== undefined && s.battery_max !== null) {
 		tile('Battery', Math.round(Number(s.battery_min)) + '%–' + Math.round(Number(s.battery_max)) + '%');
 	}
@@ -505,19 +536,28 @@ function monitorHistoryRender() {
 	monitorHistoryBatteryChart(buckets, d);
 	monitorHistoryPphChart(buckets, d);
 	monitorHistoryActivityChart(buckets, d);
+	monitorHistoryLatencyChart(buckets, d);
 	monitorHistoryPlanChart(buckets, d);
 }
 
 function monitorHistPlot(buckets, fromArg, toArg) {
 	var from = monitorHistNum(fromArg);
 	var to = monitorHistNum(toArg);
+	var dataFrom = null, dataTo = null;
+	buckets.forEach(function(b) {
+		var st = monitorHistNum(b.start), en = monitorHistNum(b.end);
+		if (st !== null && (dataFrom === null || st < dataFrom)) { dataFrom = st; }
+		if (en === null) { en = st; }
+		if (en !== null && (dataTo === null || en > dataTo)) { dataTo = en; }
+	});
 	if (from === null || to === null || to <= from) {
-		from = null; to = null;
-		buckets.forEach(function(b) {
-			var st = monitorHistNum(b.start), en = monitorHistNum(b.end);
-			if (st !== null && (from === null || st < from)) { from = st; }
-			if (en !== null && (to === null || en > to)) { to = en; }
-		});
+		from = dataFrom; to = dataTo;
+	}
+	else if (dataFrom !== null) {
+		// Do not claim time before the log began or after its last bucket: a
+		// 7-day window on yesterday's first recording starts at that recording.
+		if (from < dataFrom) { from = dataFrom; }
+		if (dataTo !== null && to > dataTo) { to = dataTo; }
 	}
 	if (from === null || to === null || to <= from) { return null; }
 	return { from: from, to: to };
@@ -649,6 +689,42 @@ function monitorHistoryActivityChart(buckets, d) {
 	if (cpuLine.length > 1) {
 		svg += '<polyline fill="none" stroke="#e0a030" stroke-width="1.5" points="' + cpuLine.join(' ') + '"/>';
 	}
+	svg += '<text x="' + L + '" y="' + (H - 5) + '" font-size="10" fill="currentColor" opacity=".6">' + monitorHistEsc(monitorHistDay(plot.from)) + '</text>';
+	svg += '<text x="' + (W - R) + '" y="' + (H - 5) + '" text-anchor="end" font-size="10" fill="currentColor" opacity=".6">' + monitorHistEsc(monitorHistDay(plot.to)) + '</text>';
+	svg += '</svg>';
+	$el.html(title + svg);
+}
+
+function monitorHistoryLatencyChart(buckets, d) {
+	var $el = $('#monitor_history_latency');
+	var plot = monitorHistPlot(buckets, d.from, d.to);
+	var title = '<div class="monitor_hist_title">' + monitorHistText('WebUI latency') + ' (ms)</div>';
+	var pts = [];
+	var max = 0;
+	buckets.forEach(function(b) {
+		var v = monitorHistNum(b.latency_ms);
+		var st = monitorHistNum(b.start), en = monitorHistNum(b.end);
+		if (v === null || st === null) { return; }
+		if (v > max) { max = v; }
+		pts.push({ t: (en === null ? st : (st + en) / 2), v: v });
+	});
+	if (!pts.length || !plot) { $el.html(title + monitorHistNote('No WebUI interaction latency recorded in this range yet.')); return; }
+	if (max <= 0) { max = 1; }
+	var W = 600, H = 150, L = 36, R = 12, T = 12, B = 22;
+	var plotW = W - L - R, plotH = H - T - B;
+	function x(t) { return L + (t - plot.from) / (plot.to - plot.from) * plotW; }
+	function y(v) { return T + plotH - (Math.max(0, Math.min(max, v)) / max) * plotH; }
+	var line = pts.map(function(p) { return x(p.t).toFixed(1) + ',' + y(p.v).toFixed(1); }).join(' ');
+	var svg = '<svg viewBox="0 0 ' + W + ' ' + H + '" role="img" aria-label="' + monitorHistText('WebUI latency') + '">';
+	svg += '<line x1="' + L + '" y1="' + T + '" x2="' + L + '" y2="' + (T + plotH) + '" stroke="currentColor" opacity=".22"/>';
+	svg += '<line x1="' + L + '" y1="' + (T + plotH) + '" x2="' + (W - R) + '" y2="' + (T + plotH) + '" stroke="currentColor" opacity=".16"/>';
+	svg += '<text x="' + (L - 4) + '" y="' + (T + 4) + '" text-anchor="end" font-size="10" fill="currentColor" opacity=".6">' + monitorHistEsc(Math.round(max) + ' ms') + '</text>';
+	if (pts.length > 1) {
+		svg += '<polyline fill="none" stroke="#8e44ad" stroke-width="2" points="' + line + '"/>';
+	}
+	pts.forEach(function(p) {
+		svg += '<circle cx="' + x(p.t).toFixed(1) + '" cy="' + y(p.v).toFixed(1) + '" r="2" fill="#8e44ad" opacity=".85"><title>' + monitorHistEsc(monitorHistMs(p.v)) + '</title></circle>';
+	});
 	svg += '<text x="' + L + '" y="' + (H - 5) + '" font-size="10" fill="currentColor" opacity=".6">' + monitorHistEsc(monitorHistDay(plot.from)) + '</text>';
 	svg += '<text x="' + (W - R) + '" y="' + (H - 5) + '" text-anchor="end" font-size="10" fill="currentColor" opacity=".6">' + monitorHistEsc(monitorHistDay(plot.to)) + '</text>';
 	svg += '</svg>';
