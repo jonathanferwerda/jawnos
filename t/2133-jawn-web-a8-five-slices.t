@@ -65,8 +65,9 @@ like($input_src, qr/page\.dom\.click_at\(node, touch\.x, touch\.y, 0\)/,
 # Slice 4: IME and lifecycle/background audio.
 my $ime_src = read_file("$crate/src/ime.rs");
 like($ime_src, qr/pub enum AndroidImeEvent/, 'IME events are modelled');
-like($ime_src, qr/composition_start\(node\)/, 'composition begins on the focused control');
-like($ime_src, qr/composition_commit\(node, &text\)/, 'and commits text');
+like($ime_src, qr/composition_start_to_js\(runtime, node\)/, 'composition begins on the focused control through the JS-forwarding wrapper');
+like($ime_src, qr/composition_commit_to_js\(runtime, node, &text\)/, 'and commits text through the JS-forwarding wrapper');
+like($ime_src, qr/insert_text_to_js\(runtime, node/, 'text and key inserts use the JS-forwarding wrappers');
 like($ime_src, qr/fn handle_key/, 'hardware keys go through keydown');
 my $life_src = read_file("$crate/src/lifecycle.rs");
 like($life_src, qr/BackgroundAudio/, 'background audio is a lifecycle state');
@@ -102,6 +103,11 @@ for my $needle (
     like(read_file($compat_doc), qr/\Q$needle\E/,
         "the compatibility doc records: $needle");
 }
+for my $doc_pair ([ 'the engine design doc', $engine_doc ], [ 'the compatibility doc', $compat_doc ]) {
+    like(read_file($doc_pair->[1]),
+        qr/A3\/A8 phone soft-keyboard IME run recorded 2026-12-25 \(job 00000231\)/,
+        "$doc_pair->[0] records the phone soft-keyboard IME run");
+}
 
 # The crate tests run on the desktop (jawnjs runtime, pure host).
 my $cargo = $ENV{CARGO} || '';
@@ -112,7 +118,7 @@ if (!length $cargo) {
 }
 
 SKIP: {
-    skip 'no cargo toolchain on this machine', 3 unless length $cargo;
+    skip 'no cargo toolchain on this machine', 4 unless length $cargo;
 
     my $target = tempdir(CLEANUP => 1);
     local $ENV{CARGO_TARGET_DIR} = $target;
@@ -122,6 +128,8 @@ SKIP: {
     like($out, qr/test result: ok/, 'the jawn-web-android tests ran');
     like($out, qr/jni_bridge_contract_validates_and_crosses_the_js_shim/,
         'the JNI bridge/JS shim test ran');
+    like($out, qr/ime_composition_and_input_events_reach_js_listeners/,
+        'the IME JS listener test ran');
 }
 
 done_testing();

@@ -13,3 +13,4 @@ crate-type = ["cdylib"]
 
 [dependencies]
 jawn-web = { path = "../jawn-web", features = ["jawnjs"] }
+jawn-web-android = { path = "../jawn-web-android" }

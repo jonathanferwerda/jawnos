@@ -20,6 +20,7 @@
 use std::io::Write;
 
 use jawn_web::{measure_page, select_runtime, JQueryPolicy, JsValue, Page, PagePolicy};
+use jawn_web_android::{AndroidImeEvent, AndroidPageHost};
 
 const URL: &str = "https://box.jawnos.test/manager/clock";
 const THREADS_URL: &str = "https://box.jawnos.test/manager/office";
@@ -347,6 +348,66 @@ fn measure_jquery(mode: &str, runtime_name: &str, frames: u64, width: i32, heigh
     )
 }
 
+const IME_PAGE: &str = r#"<form id="f"><input id="q" value=""><button type="submit" id="go">Go</button></form>
+<script>
+globalThis.__ime = { start: 0, update: 0, end: 0, input: 0, types: [] };
+var q = document.getElementById('q');
+q.addEventListener('compositionstart', function () { __ime.start += 1; });
+q.addEventListener('compositionupdate', function () { __ime.update += 1; });
+q.addEventListener('compositionend', function () { __ime.end += 1; });
+q.addEventListener('input', function (e) { __ime.input += 1; __ime.types.push((e && e.inputType) || ''); });
+</script>"#;
+
+fn measure_ime(runtime_name: &str) -> String {
+    let machine = machine_label();
+    let mut host = match AndroidPageHost::new(IME_PAGE, "https://jawnos.test", 320, 160, true) {
+        Ok(host) => host,
+        Err(error) => return error_json(&machine, "ime", &error),
+    };
+    let input = match host.page().dom.get_element_by_id("q") {
+        Some(id) => id,
+        None => return error_json(&machine, "ime", "missing input"),
+    };
+    if !host.page_mut().dom.focus(input) {
+        return error_json(&machine, "ime", "input not focusable");
+    }
+    let begin = host.ime(AndroidImeEvent::BeginComposing);
+    let update = host.ime(AndroidImeEvent::UpdateComposing("ka".to_string()));
+    let preedit = host.page().dom.composition_text(input).unwrap_or_default();
+    let commit = host.ime(AndroidImeEvent::Commit("か".to_string()));
+    let value = host.page().dom.value(input).unwrap_or_default();
+    let after = host.page().dom.composition_text(input).unwrap_or_default();
+    let events = host
+        .runtime_mut()
+        .eval("__ime.start + ',' + __ime.update + ',' + __ime.end + ',' + __ime.input + ',' + __ime.types.join('|')")
+        .ok()
+        .and_then(|value| value.as_str().map(|text| text.to_string()))
+        .unwrap_or_default();
+    let js_events_ok = events.starts_with("1,1,1,1,");
+    let ok = begin.editable
+        && begin.composing
+        && update.handled
+        && preedit == "ka"
+        && commit.changed
+        && value == "か"
+        && !commit.composing
+        && after.is_empty()
+        && js_events_ok;
+    format!(
+        "{{\"machine\":\"{}\",\"mode\":\"ime\",\"runtime\":\"{}\",\"runner\":\"android-preload\",\"ok\":{},\"begin_editable\":{},\"begin_composing\":{},\"preedit\":\"{}\",\"commit_changed\":{},\"value\":\"{}\",\"composing_after_commit\":{},\"events\":\"{}\"}}",
+        escape(&machine),
+        escape(runtime_name),
+        ok,
+        begin.editable,
+        begin.composing,
+        escape(&preedit),
+        commit.changed,
+        escape(&value),
+        commit.composing,
+        escape(&events),
+    )
+}
+
 fn error_json(machine: &str, mode: &str, error: &str) -> String {
     format!(
         "{{\"machine\":\"{}\",\"mode\":\"{}\",\"error\":\"{}\",\"runner\":\"android-preload\"}}",
@@ -365,6 +426,8 @@ pub fn run_from_env() {
     let height = env_u64("JAWN_MEASURE_HEIGHT", 160) as i32;
     let line = if mode == "base" {
         measure_base(&runtime_name, frames, width, height)
+    } else if mode == "ime" {
+        measure_ime(&runtime_name)
     } else if mode == "threads" {
         measure_threads(&runtime_name, frames, width, height)
     } else {
@@ -389,3 +452,16 @@ extern "C" fn init() {
 #[used]
 #[link_section = ".init_array"]
 static INIT: extern "C" fn() = init;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ime_probe_passes_on_the_host() {
+        let line = measure_ime("jawnjs");
+        assert!(line.contains("\"ok\":true"), "{line}");
+        assert!(line.contains("\"value\":\"か\""), "{line}");
+    }
+
+}

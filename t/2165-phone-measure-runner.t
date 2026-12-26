@@ -30,6 +30,7 @@ my $help = `$^X '$script' --help 2>&1`;
 is($? >> 8, 0, 'jawn_web_measure.pl --help exits 0');
 like($help, qr/--preload/, 'the help documents --preload');
 like($help, qr/--threads/, 'the help documents --threads');
+like($help, qr/--ime/, 'the help documents --ime');
 like($help, qr/--no-preload/, 'the help documents --no-preload');
 like($help, qr/Android LD_PRELOAD runner/, 'the help names the Android LD_PRELOAD runner');
 
@@ -43,6 +44,7 @@ like($script_src, qr/LD_PRELOAD=/, 'the script runs the library through LD_PRELO
 like($script_src, qr/JAWN_MEASURE_PRELOAD/, 'the script sets the preload opt-in flag');
 like($script_src, qr/JAWN_MEASURE_MODE/, 'the script forwards the page mode');
 like($script_src, qr/'--mode', 'threads'/, 'the script forwards the threads mode');
+like($script_src, qr/\$opt\{ime\} \? 'ime'/, 'the script forwards the IME probe mode');
 like($script_src, qr/llvm-strip/, 'the script strips the aarch64 library');
 like($script_src, qr/base64 -d > "\$HOME\/libjawn_web_measure\.so"/, 'the script copies the library to the peer');
 
@@ -50,6 +52,8 @@ my $crate = read_file($crate_toml);
 like($crate, qr/crate-type = \["cdylib"\]/, 'jawn-web-measure builds as a cdylib');
 like($crate, qr/jawn-web = \{ path = "\.\.\/jawn-web", features = \["jawnjs"\] \}/,
     'the preload library links jawn-web with jawnjs');
+like($crate, qr/jawn-web-android = \{ path = "\.\.\/jawn-web-android" \}/,
+    'and the Android host for the IME probe');
 
 my $source = read_file($crate_src);
 like($source, qr/link_section = "\.init_array"/, 'the library runs from an init_array constructor');
@@ -62,6 +66,10 @@ like($source, qr/mode == "base"/, 'the library supports the base measurement pag
 like($source, qr/fn measure_threads/, 'the library has a threads measurement');
 like($source, qr/__threads\.done/, 'the threads page waits for spawned callbacks');
 like($source, qr/threads_ok/, 'the threads record reports callback results');
+like($source, qr/fn measure_ime/, 'the library has an IME composition/commit probe');
+like($source, qr/AndroidImeEvent::BeginComposing/, 'which drives the Android IME bridge begin/update/commit');
+like($source, qr/js_events_ok/, 'and checks the JS composition/input listeners saw the events');
+like($source, qr/mode == "ime"/, 'the library supports the IME probe mode');
 like($source, qr/std::process::exit\(0\)/, 'the constructor exits before the shell runs');
 
 my $ws = read_file($workspace);
@@ -78,5 +86,8 @@ like($doc_src, qr/A4\.9\.5 per-machine thread measurements \(2026-12-25\)/,
 like($doc_src, qr/\| dev \| threads \|/, 'the thread measurement table has the dev row');
 like($doc_src, qr/\| Laptop \| threads \|/, 'the thread measurement table has the laptop row');
 like($doc_src, qr/\| phone \| threads \|/, 'the thread measurement table has the phone row');
+like($doc_src, qr/A3\/A8 phone soft-keyboard IME run recorded 2026-12-25/,
+    'the roadmap records the phone soft-keyboard IME run');
+like($doc_src, qr/--peer phone --ime/, 'the roadmap shows the phone IME command');
 
 done_testing();

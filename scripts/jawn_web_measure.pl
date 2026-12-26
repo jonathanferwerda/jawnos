@@ -42,6 +42,7 @@ my %opt = (
     peer_root => '~/jawnos',
     jquery => '',
     threads => 0,
+    ime => 0,
     preload => 0,
     no_preload => 0,
     json => 0,
@@ -65,6 +66,7 @@ jawn_web_measure.pl - A4.5 per-machine jawn-web measurement
   --json           print only the JSON line (default: the same line)
   --jquery MODE    run the A4.8.5 jQuery page (native/external/gated)
   --threads        run the A4.9.5 threads page (jawnos.spawn and Office parse)
+  --ime            run the A8 Android host IME composition/commit probe (Android preload)
   --peer MACHINE   run on a JawnOS peer resolved by remote_machine.pl
   --peer-root DIR  the peer's checkout root (default ~/jawnos)
   --preload        force the Android LD_PRELOAD runner
@@ -85,6 +87,10 @@ while (@argv) {
     }
     if ($arg eq '--threads') {
         $opt{threads} = 1;
+        next;
+    }
+    if ($arg eq '--ime') {
+        $opt{ime} = 1;
         next;
     }
     if ($arg eq '--preload') {
@@ -110,8 +116,8 @@ while (@argv) {
     exit 2;
 }
 
-if ($opt{threads} && length $opt{jquery}) {
-    print STDERR "jawn_web_measure: --threads and --jquery are mutually exclusive\n";
+if (($opt{threads} ? 1 : 0) + ($opt{ime} ? 1 : 0) + (length $opt{jquery} ? 1 : 0) > 1) {
+    print STDERR "jawn_web_measure: --threads, --ime and --jquery are mutually exclusive\n";
     exit 2;
 }
 
@@ -182,6 +188,10 @@ my $command;
 my $preload = $opt{preload}
     || (!$opt{no_preload} && length $opt{peer} && peer_is_android($opt{peer}));
 
+if ($opt{ime} && !$preload) {
+    print STDERR "jawn_web_measure: --ime runs through the Android preload runner; pass --peer MACHINE (Android)\n";
+    exit 2;
+}
 if ($preload) {
     if (!length $opt{peer}) {
         print STDERR "jawn_web_measure: --preload needs --peer MACHINE\n";
@@ -249,7 +259,7 @@ if ($preload) {
         exit 1;
     }
 
-    my $mode = length $opt{jquery} ? $opt{jquery} : ($opt{threads} ? 'threads' : 'base');
+    my $mode = $opt{ime} ? 'ime' : (length $opt{jquery} ? $opt{jquery} : ($opt{threads} ? 'threads' : 'base'));
     my %envs = (
         JAWN_MEASURE_PRELOAD => '1',
         JAWN_MEASURE_MODE => $mode,

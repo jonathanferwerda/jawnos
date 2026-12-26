@@ -3143,6 +3143,21 @@ impl Page {
         result
     }
 
+    /// Forward one DOM event that a `Dom` action already dispatched to the JS
+    /// shim listeners, linking the DOM slot so the shim's DOM host calls work.
+    pub fn forward_dispatched_event_to_js(
+        &mut self,
+        runtime: &mut dyn JsRuntime,
+        target: NodeId,
+        event: &Event,
+    ) {
+        let slot = self.dom_slot.clone();
+        let _link = slot.as_ref().map(|slot| slot.link(&mut self.dom));
+        if let Err(message) = forward_event_to_js(runtime, target, event) {
+            self.crashes.record("dispatch", message);
+        }
+    }
+
     /// Focus a node from the engine side and forward the resulting
     /// blur/focusout/focus/focusin events to JS listeners.
     pub fn focus_node(&mut self, runtime: &mut dyn JsRuntime, node: NodeId) -> bool {

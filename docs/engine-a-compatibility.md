@@ -144,7 +144,7 @@ skipped; counts are regex matches / files containing at least one match):
 | Clipboard | `clipboard` | 65 / 13 | `public/js/manager/chat/01_lorawan.js`, `public/js/manager/configure/06_watch_pay.js` | Copy/paste from tools; needs a host clipboard permission on desktop and Android. |
 | Fullscreen | `fullscreen` | 41 / 11 | `public/js/manager/gaze_tracking.js`, `public/js/manager/keyboard/03_editor_switcher.js` | Fullscreen video/pads; compositor and Android window flags. |
 | Drag and drop | `drag_drop` | 341 / 107 | `public/js/chunks/assistant.js`, `backgroundprinter.js` | In-page window dragging and file drop; pointer/touch mapping. |
-| contenteditable / IME | `ime_contenteditable` | 101 / 41 | `public/js/manager/chat/03_photos.js`, `public/js/manager/clock.js` | Text entry and IME; must be tested with soft keyboard on phone. |
+| contenteditable / IME | `ime_contenteditable` | 101 / 41 | `public/js/manager/chat/03_photos.js`, `public/js/manager/clock.js` | Text entry and IME. **Recorded 2026-12-25 (job 00000231):** the Android host IME probe runs on the phone through the Android preload runner: composition begin/update/commit (`ka` -> `か`), JS `compositionstart`/`compositionupdate`/`compositionend`/`input` delivered once each, no preedit left after commit. |
 | Android native bridges | — (app repo) | TO INVENTORY | `~/jawnos-app/termux-app` Java bridges: SMS, contacts, camera, location, audio, notifications | **Locked 2026-12-23:** reuse the existing Java JNI bridge classes through JNI/`ANativeWindow`, extending them only for new capabilities; do not rewrite them in the engine. |
 
 **Reading of the matrix:** DOM/events, canvas 2D, WebSockets/fetch, storage and
@@ -907,8 +907,8 @@ is green; their builds are comparisons, not the base.
    (layout-visible APIs, per-machine measurements); CSS
    breadth,
    form control layout/focus/IME (range/color/progress/meter/textarea painting
-   and contenteditable editing landed 2026-12-24; soft-keyboard IME on the
-   phone is still to test);
+   and contenteditable editing landed 2026-12-24; the phone soft-keyboard IME
+   run recorded 2026-12-25);
    native certificate pin transport checks (the pin set and TLS check landed
    2026-12-24); native RTC/capture transport; Android host and
    bridges.
@@ -1535,6 +1535,22 @@ and `src/layout_api.rs` reports `clip`. Tests: the crate's `parses_overflow`,
   `ime_composes_commits_edits_and_handles_keys`,
   `lifecycle_suspends_timers_and_background_audio_keeps_audio_running` and
   `t/2133-jawn-web-a8-five-slices.t`.
+- **A3/A8 phone soft-keyboard IME run recorded 2026-12-25 (job 00000231):**
+  `scripts/jawn_web_measure.pl --peer phone --ime` runs the Android preload
+  IME probe (`engine/crates/jawn-web-measure`, `mode: ime`) on the phone
+  (SM-S721W): `AndroidPageHost` focuses an input, `ImeBridge` runs
+  `BeginComposing`, `UpdateComposing("ka")` and `Commit("か")`, and the record
+  reads `ok: true`, `preedit: "ka"`, `value: "か"`,
+  `composing_after_commit: false` and JS event counts
+  `events: "1,1,1,1,insertCompositionText"`. The run exposed one fix: the
+  Android bridge called the raw DOM composition/edit methods and dispatched
+  JS events without linking the DOM slot, so JS listeners saw no
+  composition/input events; it now uses the `Page::*_to_js` wrappers and the
+  new `Page::forward_dispatched_event_to_js` links the slot for touch/form
+  clicks and input notifications. Tests:
+  `ime_composition_and_input_events_reach_js_listeners`,
+  `ime_composes_commits_edits_and_handles_keys`, `ime_probe_passes_on_the_host`
+  and `t/2133-jawn-web-a8-five-slices.t`.
 - **A8 existing JNI bridges landed 2026-12-24:** `src/bridge.rs` declares the
   existing `com/jawnos/app/Jawn*` classes and forwards validated
   `jawnos.android.call(...)` calls over a `BridgeTransport` (first-party only;

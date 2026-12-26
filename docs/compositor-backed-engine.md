@@ -3867,6 +3867,22 @@ compiled for Android.
   `ime_composes_commits_edits_and_handles_keys`,
   `lifecycle_suspends_timers_and_background_audio_keeps_audio_running` and
   `t/2133-jawn-web-a8-five-slices.t`.
+- **A3/A8 phone soft-keyboard IME run recorded 2026-12-25 (job 00000231):**
+  `scripts/jawn_web_measure.pl --peer phone --ime` runs the Android preload
+  IME probe (`engine/crates/jawn-web-measure`, `mode: ime`) on the phone
+  (SM-S721W): `AndroidPageHost` focuses an input, `ImeBridge` runs
+  `BeginComposing`, `UpdateComposing("ka")` and `Commit("か")`, and the record
+  reads `ok: true`, `preedit: "ka"`, `value: "か"`,
+  `composing_after_commit: false` and JS event counts
+  `events: "1,1,1,1,insertCompositionText"`. The run exposed one fix: the
+  Android bridge called the raw DOM composition/edit methods and dispatched
+  JS events without linking the DOM slot, so JS listeners saw no
+  composition/input events; it now uses the `Page::*_to_js` wrappers and the
+  new `Page::forward_dispatched_event_to_js` links the slot for touch/form
+  clicks and input notifications. Tests:
+  `ime_composition_and_input_events_reach_js_listeners`,
+  `ime_composes_commits_edits_and_handles_keys`, `ime_probe_passes_on_the_host`
+  and `t/2133-jawn-web-a8-five-slices.t`.
 - **A8 existing JNI bridges landed 2026-12-24:** `src/bridge.rs`
   `BRIDGE_CLASSES` declares the existing `com/jawnos/app/Jawn*` Java bridge
   classes (SMS, contacts, camera, location, audio, phone, storage, network,

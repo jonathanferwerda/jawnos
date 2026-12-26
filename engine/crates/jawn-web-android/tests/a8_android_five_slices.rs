@@ -171,6 +171,33 @@ fn ime_composes_commits_edits_and_handles_keys() {
 }
 
 #[test]
+fn ime_composition_and_input_events_reach_js_listeners() {
+    let html = "<form id=\"f\"><input id=\"q\" value=\"\"></form><script>\
+globalThis.__ime = { start: 0, update: 0, end: 0, input: 0, types: [] };\
+var q = document.getElementById('q');\
+q.addEventListener('compositionstart', function () { __ime.start += 1; });\
+q.addEventListener('compositionupdate', function () { __ime.update += 1; });\
+q.addEventListener('compositionend', function () { __ime.end += 1; });\
+q.addEventListener('input', function (e) { __ime.input += 1; __ime.types.push((e && e.inputType) || ''); });\
+</script>";
+    let mut host = host_with(html, true);
+    let input = host.page().dom.get_element_by_id("q").unwrap();
+    assert!(host.page_mut().dom.focus(input));
+    host.ime(AndroidImeEvent::BeginComposing);
+    host.ime(AndroidImeEvent::UpdateComposing("ka".to_string()));
+    host.ime(AndroidImeEvent::Commit("か".to_string()));
+    let seen = host
+        .runtime_mut()
+        .eval("__ime.start + ',' + __ime.update + ',' + __ime.end + ',' + __ime.input + ',' + __ime.types.join('|')")
+        .unwrap()
+        .as_str()
+        .unwrap()
+        .to_string();
+    assert_eq!(seen, "1,1,1,1,insertCompositionText");
+    assert_eq!(host.page().dom.value(input).as_deref(), Some("か"));
+}
+
+#[test]
 fn lifecycle_suspends_timers_and_background_audio_keeps_audio_running() {
     let mut controller = LifecycleController::new(false);
     let stopped = controller.effects();

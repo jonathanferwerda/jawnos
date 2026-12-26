@@ -236,7 +236,7 @@ impl TouchAdapter {
                     // `click_at` runs the Rust listeners and the form default
                     // action (toggle/submit/reset); notify the JS shim once.
                     let dispatched = page.dom.click_at(node, touch.x, touch.y, 0);
-                    dispatch_event_to_js_only(runtime, node, &dispatched);
+                    dispatch_event_to_js_only(page, runtime, node, &dispatched);
                     clicked = true;
                 } else {
                     let returned = page.dispatch_event_to_js(runtime, node, click);
