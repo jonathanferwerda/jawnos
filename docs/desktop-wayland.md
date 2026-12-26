@@ -602,13 +602,17 @@ render/effect layer; it is not a Sway fork.
   `t/jawnos-compositor.t`, `t/2118-compositor-headless.t`,
   `t/jawnos-compositor-ipc.t`,
   `desktop/tests/test_compositor_ipc.py`, `desktop/tests/test_jawnos_display.py`.
-- **Coordinator WebEngine page retired on the native-bar session (2026-12-25, job 00000124):**
+- **Coordinator WebEngine page retired on the native-bar session (2026-12-25, job 00000124; destroyed on retirement 2026-12-26, job 00000387):**
   solo content views self-report their page-window rows (`content_views.self_report_js`,
   `JawnDesktop.hostSoloView`, `03_page_windows.js`); `content_views.merge_rows`/`rows_covered`
-  merge those reports, and `native_coordinator.page_retirable` gates hiding and unloading the
+  merge those reports, and `native_coordinator.page_retirable` gates retirement of the
   coordinator Manager document only when the native bar, content views and full row coverage are
-  present. `content_views.saved_window_rows` reads the tab's saved `window_storage` JSON so views
-  can be seeded without the coordinator DOM; the legacy coordinator page stays the default.
+  present (hidden rows with no solo query do not block it). Retirement destroys the coordinator
+  page/view/profile on the GUI thread so no `QtWebEngineProcess` remains, and exited/closed
+  jawn-web content views are reaped from the merged rows; `page-actions <id>` drains only that
+  page row's action. `content_views.saved_window_rows` reads the tab's saved `window_storage` JSON
+  so views can be seeded without the coordinator DOM; the legacy coordinator page stays the
+  default.
   Tests: `desktop/tests/test_native_coordinator.py`, `desktop/tests/test_content_views.py`,
   `t/2102-compositor-content-views.t`.
 - **Next slices:** input/

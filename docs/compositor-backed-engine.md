@@ -516,12 +516,13 @@ machines and beats the current idle cost. After this, effort moves to A.
   rule.
 
 **Exit:** two app windows and one native window interleave; hidden or occluded
-views produce no frames; closing all apps leaves no web-engine process. The
-first two are met by the landed compositor binding + solo views; the third
-still leaves the coordinator desktop page as a WebEngine process until the
-engine spine (B) or A replaces that shell. JawnOS decoration/CSD beyond the
-compositor bar (and window controls for page-surface rows, which need a page
-channel) remain.
+views produce no frames; closing all apps leaves no web-engine process. All
+three are met as of v0.1.7464 (jobs 00000251, 00000387): two jawn-web content
+views interleaved with a native window on the box compositor, hidden/occluded
+views emit no frames, and coordinator retirement destroys the page/view/profile
+so closing all apps leaves no `QtWebEngineProcess`. JawnOS decoration/CSD
+beyond the compositor bar remains; page-surface window controls go through the
+`page-actions` channel.
 
 **Live verification 2026-12-26 (table compositor session, v0.1.7443, job 00000251):** with `--engine qt`, `JAWNOS_NATIVE_COORDINATOR=1` and `JAWNOS_CONTENT_VIEW_ENGINE=jawn-web`, two app windows (`clock`, `folders`) opened as jawn-web content views (`surface:true` page rows, 16 scripts each, 0 failures) interleaved with the native `xfce4-terminal`; native/page focus, `cycle`, `page-snapshot`, Guide `--act activate --target` (`page-focus`) and `--read` (page capture), and `page-action`/`page-actions` worked. Closing both apps removed both content-view hosts and rows, but the coordinator `QtWebEngineProcess` remained: the coordinator page did not retire because the hidden `assistant_view` row has no solo view (`rows_covered` false), and `qt_shell` only hides/unloads the coordinator document (job 00000387). `t/2118-compositor-headless.t` now covers overlapping page-row occlusion, `page-actions` queue/drain and a bound `foot` `jawnos-window:` surface with `page-focus`/`page-snapshot` (57/57 on the box).
 
@@ -538,6 +539,14 @@ steal each other's close actions; the jawn-web host sends it. Verified live on
 the box (no `QtWebEngineProcess`, content views 17 scripts/0 failures) and
 headless (`t/2118` 60/60; content_views, native_coordinator and jawn-web bin
 tests).
+
+**Slice 3 exit met 2026-12-26 (jobs 00000251, 00000387, v0.1.7464):** the two
+jawn-web content views (`clock`, `folders`) and the native `xfce4-terminal`
+interleaved through `focus`/`cycle`/`page-focus` on the box compositor
+session, hidden and occluded views are unmapped (headless
+`t/2118-compositor-headless.t` 60/60), and closing both apps left the desktop
+process and native coordinator bar up with no `QtWebEngineProcess`; the live
+run is recorded in `docs/jawnos-compositor-handoff.md`.
 
 ### Slice 4 — Web engine A (`jawn-web`, own engine)
 

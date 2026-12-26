@@ -574,12 +574,14 @@ the jawn-web binary tests cover filtering by page id.
    placement/sizing/stacking, focus, `page-snapshot`, occluded-view unmapping).
    Page-surface title-bar controls are now in through the `page-actions`
    channel (`page-action` queues one; page-window reporting returns actions).
-   Coordinator WebEngine page retirement is wired (job 00000124): solo views
-   self-report their rows (`content_views.self_report_js`,
-   `JawnDesktop.hostSoloView`), `qt_shell.py` merges them and
-   `native_coordinator.page_retirable` hides and unloads the coordinator Manager
-   document once the native bar, content views and full row coverage are present;
-   the legacy coordinator page stays the default. `jawn-web` content surfaces bind
+   Coordinator WebEngine page retirement is wired (job 00000124) and destroys
+   the coordinator page/view/profile on the GUI thread (job 00000387) so
+   closing all apps leaves no `QtWebEngineProcess`: solo views self-report
+   their rows (`content_views.self_report_js`, `JawnDesktop.hostSoloView`),
+   `rows_covered` ignores hidden rows with no solo query, `qt_shell.py` merges
+   the reports and `native_coordinator.page_retirable` gates retirement on the
+   native bar, content views and full row coverage; the legacy coordinator page
+   stays the default. `jawn-web` content surfaces bind
    with `--content-view --app-id` (job 00000247) and the content-view engine can
    select `jawn-web` (job 00000250). xdg-decoration is exposed and forced server-side.
    Design and slices: `docs/compositor-backed-engine.md`.
