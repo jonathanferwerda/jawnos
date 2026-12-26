@@ -5,6 +5,16 @@ this file, adds the release date and the version codes that are actually
 staged, and writes it back to the release. Keep the newest release at the top
 under a dated heading; older sections stay as history.
 
+## 2026-12-26 — native web session remint and failure log
+
+- **The Rust web engine view signs in again after a stale session.**
+  `JawnNativeWebActivity` force-mints the president cookie from the saved
+  ticket after a 401 (skipping a stale WebView cookie), clears with
+  `Secure`/`HttpOnly`, and logs the engine's script-failure summary after
+  `loadHtml`; `JawnPhoneBridge` stores the minted cookie with its server
+  attributes and `JawnWebViewActivity` copies a domain session to loopback
+  before checking it. Build 1555 / 0.118.557.
+
 ## 2026-12-24 — the native web view pilot
 
 - **The Rust web engine runs on the phone.** `JawnNativeWebActivity` hosts the

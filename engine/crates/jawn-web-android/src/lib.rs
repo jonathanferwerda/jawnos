@@ -40,7 +40,7 @@ pub use chooser::{
     DownloadBridge, DownloadReceipt, DownloadTransport, FileChooserBridge, FileChooserRequest,
     HostIoError, RecordingDownloadTransport, MAX_DELIVERY_BYTES, REQUEST_FILE_CHOOSER,
 };
-pub use host::{AndroidPageHost, FrameTarget, RecordingFrameTarget};
+pub use host::{load_result_abi, AndroidPageHost, FrameTarget, RecordingFrameTarget};
 pub use ime::{AndroidImeEvent, ImeBridge, ImeOutcome};
 pub use input::{
     hit_test, node_from_element_path, AndroidTouchPhase, TouchAdapter, TouchEvent, TouchOutcome,

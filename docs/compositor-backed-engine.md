@@ -6299,4 +6299,30 @@ unsupported.
   unavailable. Rollback is saving `engine=qt` or `webkit`. Tests:
   `desktop/tests/test_jawn_web_runtime.py` and `t/2213-jawn-web-a11-default-flip.t`.
 
+### A4.7/A8 Android host cookie remint and script-failure reporting landed 2026-12-26
+
+- **Stale session cookie fix (job 00000381, app build 1555 / 0.118.557):**
+  `JawnPhoneBridge.presidentCookie(..., forceMint)` mints from the saved
+  ticket after a 401 instead of resending a stale WebView cookie, stores the
+  cookie with its server attributes (`Secure`/`HttpOnly`), `JawnNativeWebActivity`
+  clears the cookie with secure attributes, `JawnWebViewActivity` copies a
+  domain session to loopback before `hasSession`, and the activity logs
+  `JawnWebEngine.error()` after `loadHtml`. Verified on the phone (SM-S721W,
+  build 1555) under `loopback_manager: true`: `native web: attached
+  1080x2340` and `native web: loadHtml=1` on successive 30 s refreshes.
+- **Android host script-failure summary (job 00000382):**
+  `AndroidPageHost::new`/`load_html` summarize `ScriptReport.failures` into
+  `last_error` (`N script failure(s): <first location/phase/message>`),
+  `jawn_web_android_load_html` publishes that summary through
+  `jawn_web_android_error()` on success and clears it on a clean load.
+  `load_html_surfaces_script_failures_in_last_error` and
+  `load_result_abi_reports_code_and_summary` pin it; the arm64
+  `libjawn_web_android.so` cross-builds cleanly and, staged at the phone's
+  `$PREFIX/lib`, a fresh `JawnNativeWebActivity` process logged
+  `JawnWebAndroidJni: loaded libjawn_web_android.so from
+  .../files/usr/lib/libjawn_web_android.so`, `native web: attached 1080x2340`,
+  `native web: loadHtml=1`, and no `native web: engine:` failure summary (0
+  script failures). Tests: `cargo test -p jawn-web-android` (8 + 5 passed),
+  `t/2133` (66 assertions), app `scripts/t/native-web.t` (39 assertions).
+
 

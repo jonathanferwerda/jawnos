@@ -46,6 +46,14 @@ like($host_src, qr/ProcessTable::new\(\)/, 'the host binds a content process');
 like($host_src, qr/SiteKey::new\(origin, "android"\)/, 'bound to the page site');
 like($host_src, qr/pub fn present_if_needed/, 'presentation is damage-driven');
 like($host_src, qr/pub fn load_html/, 'and a reload rebinds the process');
+like($host_src, qr/fn script_failure_summary/, 'contained script failures are summarized in last_error');
+like($host_src, qr/Ok\(report\) => script_failure_summary\(&report\)/,
+    'the page run records its script report');
+like($host_src, qr/fn load_result_abi/, 'the host maps a load result to the ABI code and error');
+like(read_file("$crate/src/abi.rs"), qr/crate::load_result_abi\(result, summary\.as_deref\(\)\)/,
+    'the C ABI publishes the failure summary after loadHtml');
+like(read_file("$crate/tests/a8_android_five_slices.rs"), qr/load_result_abi_reports_code_and_summary/,
+    'and a host test pins the result mapping');
 like(read_file("$crate/src/abi.rs"), qr/jawn_web_android_attach/,
     'the C ABI attaches an ANativeWindow Surface');
 like(read_file("$crate/src/abi.rs"), qr/jawn_web_android_present/,

@@ -3516,4 +3516,24 @@ The live host loop now keeps a real Manager page's async work alive:
   jawn-web host; rollback by saving qt/webkit. Tests:
   `desktop/tests/test_jawn_web_runtime.py`, `t/2213-jawn-web-a11-default-flip.t`.
 
+## 52. A4.7/A8 Android host cookie remint and script-failure reporting landed 2026-12-26
+
+Jobs 00000381 and 00000382 closed the two phone blockers from the A4.7 device
+run. `JawnPhoneBridge.presidentCookie(..., forceMint)` mints from the saved
+ticket after a 401, stores the server cookie attributes, and
+`JawnNativeWebActivity` clears with `Secure`/`HttpOnly` and logs
+`JawnWebEngine.error()`; verified on SM-S721W build 1555 under
+`loopback_manager: true` (`native web: attached 1080x2340`, `native web:
+loadHtml=1` on successive refreshes). `AndroidPageHost::new`/`load_html`
+summarize `ScriptReport.failures` into `last_error` and the C ABI publishes
+that summary through `jawn_web_android_error()` on success (cleared on a clean
+load), pinned by `load_html_surfaces_script_failures_in_last_error` and
+`load_result_abi_reports_code_and_summary`. With the rebuilt arm64
+`libjawn_web_android.so` staged in the phone's `$PREFIX/lib`, a fresh
+`JawnNativeWebActivity` process logged `JawnWebAndroidJni: loaded
+libjawn_web_android.so from .../files/usr/lib/libjawn_web_android.so`, `native
+web: attached 1080x2340`, `native web: loadHtml=1`, and no `native web:
+engine:` summary (0 script failures). `t/2133` (66 assertions) and app
+`scripts/t/native-web.t` (39).
+
 

@@ -344,3 +344,38 @@ fn jni_bridge_contract_validates_and_crosses_the_js_shim() {
     );
     assert_eq!(host_recorder.calls().len(), 1);
 }
+
+#[test]
+fn load_html_surfaces_script_failures_in_last_error() {
+    let mut host = host_with(
+        "<html><body><script>throw new Error('boom');</script></body></html>",
+        true,
+    );
+    let summary = host.last_error().expect("failure summary recorded");
+    assert!(summary.contains("1 script failure(s)"), "{summary}");
+    assert!(summary.contains("boom"), "{summary}");
+
+    host.load_html(
+        "<html><body><script>globalThis.__ok = 1;</script></body></html>",
+        "https://jawnos.test",
+        true,
+    )
+    .expect("clean page loads");
+    assert!(
+        host.last_error().is_none(),
+        "clean load clears the previous summary"
+    );
+}
+
+#[test]
+fn load_result_abi_reports_code_and_summary() {
+    assert_eq!(
+        load_result_abi(Ok(()), Some("1 script failure(s): boom")),
+        (1, "1 script failure(s): boom".to_string())
+    );
+    assert_eq!(load_result_abi(Ok(()), None), (1, String::new()));
+    assert_eq!(
+        load_result_abi(Err("bind failed".to_string()), None),
+        (0, "bind failed".to_string())
+    );
+}

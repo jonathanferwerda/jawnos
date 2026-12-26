@@ -205,12 +205,12 @@ pub extern "C" fn jawn_web_android_load_html(
     } else {
         origin
     };
-    with_host(|host| match host.load_html(&html, &origin, first_party != 0) {
-        Ok(()) => 1,
-        Err(error) => {
-            set_error(&error);
-            0
-        }
+    with_host(|host| {
+        let result = host.load_html(&html, &origin, first_party != 0);
+        let summary = host.last_error().map(str::to_string);
+        let (code, message) = crate::load_result_abi(result, summary.as_deref());
+        set_error(&message);
+        code
     })
     .unwrap_or_else(|| {
         set_error("no Android page host attached");

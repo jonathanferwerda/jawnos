@@ -101,6 +101,33 @@ pub struct AndroidPageHost {
     last_error: Option<String>,
 }
 
+/// Maximum script-failure detail carried in `last_error`, so the Android log
+/// stays bounded while still naming the first fault.
+const FAILURE_SAMPLE_CHARS: usize = 160;
+
+/// Summarize a page's contained script failures (None when the page ran clean).
+fn script_failure_summary(report: &jawn_web::ScriptReport) -> Option<String> {
+    let first = report.failures.first()?;
+    let mut sample = first.summary();
+    if sample.chars().count() > FAILURE_SAMPLE_CHARS {
+        sample = sample.chars().take(FAILURE_SAMPLE_CHARS).collect::<String>();
+        sample.push_str("...");
+    }
+    Some(format!(
+        "{} script failure(s): {sample}",
+        report.failures.len()
+    ))
+}
+
+/// The C ABI outcome for a page load: 1 with the failure summary (or an empty
+/// error) on success, 0 with the error message on a hard failure.
+pub fn load_result_abi(result: Result<(), String>, summary: Option<&str>) -> (i32, String) {
+    match result {
+        Ok(()) => (1, summary.unwrap_or("").to_string()),
+        Err(error) => (0, error),
+    }
+}
+
 impl AndroidPageHost {
     /// Create a host for `html` at `origin` in a new content process bound to
     /// the site. `first_party` selects the Manager policy (and installs the
@@ -133,10 +160,10 @@ impl AndroidPageHost {
         let mut page = Page::parse(html);
         page.set_viewport(width as i32, height as i32);
         let mut runtime = select_runtime(Some("jawnjs")).map_err(|error| error.to_string())?;
-        let mut last_error = None;
-        if let Err(error) = page.run_page(origin, &mut *runtime, &policy, crate::now_ms()) {
-            last_error = Some(error.to_string());
-        }
+        let mut last_error = match page.run_page(origin, &mut *runtime, &policy, crate::now_ms()) {
+            Ok(report) => script_failure_summary(&report),
+            Err(error) => Some(error.to_string()),
+        };
         // `run_page` installs the script/session host functions; the page
         // history and clipboard shims are added here so the Android Back
         // button and copy/paste see the page's own entries.
@@ -353,8 +380,10 @@ impl AndroidPageHost {
         } else {
             PermissionPolicy::house_untrusted()
         });
-        if let Err(error) = page.run_page(origin, &mut *runtime, &policy, crate::now_ms()) {
-            self.last_error = Some(error.to_string());
+        self.last_error = None;
+        match page.run_page(origin, &mut *runtime, &policy, crate::now_ms()) {
+            Ok(report) => self.last_error = script_failure_summary(&report),
+            Err(error) => self.last_error = Some(error.to_string()),
         }
         if let Err(error) = page.install_history_host_functions(origin, &mut *runtime) {
             self.last_error = Some(error.to_string());
