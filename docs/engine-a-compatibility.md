@@ -3348,8 +3348,13 @@ The live host loop now keeps a real Manager page's async work alive:
 - **Harness:** `scripts/jawn_web_harness.pl` `real_page_check` (PASS on
   `jawnjs`, SHIM-NEEDED on `none`) runs `a47_real_page` with all five tests;
   dev-box measurement 2026-12-26: `startup_ms` 4.564, `frame_ms` 4.455,
-  `active_ms` 22.276, `rss_kb` 63204. The laptop live host loop (job 00000272)
-  and the phone runner row remain device-only runs. Tests:
+  `active_ms` 22.276, `rss_kb` 63204; table device run 2026-12-26
+  (`table`, JawnOS compositor `wayland-0`): `real_page_check` PASS,
+  `a47_real_page` 5 passed, measurement `startup_ms` 4.357, `frame_ms` 4.138,
+  `active_ms` 20.689, `rss_kb` 42388, and the real Manager page ran 16 scripts
+  with 0 failures and no pump errors for the 20 s live host run. Remaining
+  device-only work: jobs 00000363 (laptop live host loop, needs a Wayland
+  session) and 00000364 (phone Android host exit). Tests:
   `t/2191-jawn-web-a47-live-host-loop.t`, `desktop/tests/test_jawn_web_shell.py`,
   `desktop/tests/test_content_views.py`.
 

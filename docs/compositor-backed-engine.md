@@ -5819,9 +5819,17 @@ claim 00000356):
   (SHIM-NEEDED for `none`). Dev-box run 2026-12-26: 5 passed; the recorded
   real-page measurement is `{"machine":"dev","backend":"default",
   "startup_ms":4.564,"frame_ms":4.455,"active_ms":22.276,"frames":5,
-  "cpu_ms":70.000,"rss_kb":63204}`. The laptop live host loop still needs a
-  Wayland session (job 00000272) and the phone preload runner row is the new
-  device run.
+  "cpu_ms":70.000,"rss_kb":63204}`. **Table device run (2026-12-26,
+  JawnOS compositor `wayland-0`):** the harness `real_page_check` row is PASS
+  on `jawnjs`; `a47_real_page` passed 5 tests with the recorded measurement
+  `{"machine":"table","backend":"default","startup_ms":4.357,
+  "frame_ms":4.138,"active_ms":20.689,"frames":5,"cpu_ms":50.000,
+  "rss_kb":42388}`; and the real Manager page through
+  `desktop/jawnos_desktop/jawn_web_shell.py --runtime jawnjs --seconds 20` ran
+  16 scripts with 0 failures and no pump errors for the full 20 s live host
+  run. The remaining device-only work is posted as jobs 00000363 (laptop live
+  host loop, needs a Wayland session; also 00000272) and 00000364 (phone
+  Android host exit; also 00000320).
 
 ### A4.10.0 jawnjs REPL support landed 2026-12-25
 
