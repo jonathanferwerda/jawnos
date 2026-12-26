@@ -1778,6 +1778,114 @@ sub coding_team_wake_tick {
 		woken_list => \@woken, skipped_list => \@skipped };
 }
 
+# ---- plain message idle wake ------------------------------------------------
+# A house Coding thread addressed by a plain (non-assign) high-priority or
+# emergency claim/team message is woken the same cooperative way the team
+# assign tick wakes it: a NEW observation run is enqueued to read its inbox,
+# and a live turn is never interrupted. The message store sunders every runtime
+# (the same messages/ dir claims and teams share); a message names a Coding
+# thread as coding-agent/<scope> (to, to_agents, or the owner of a to_claims
+# claim), so the scope is mapped back to its conversation through the
+# conversation registry. Each message wakes one conversation at most once
+# (keyed by message id + agent).
+sub coding_message_wake_tick {
+	my (%o) = @_;
+	my $common = (defined $o{'common'} && !ref $o{'common'} && length $o{'common'}) ? "$o{'common'}" : '';
+	if (!length $common) {
+		my ($rc, $root) = eval { &subs::land_queue_git('rev-parse', '--show-toplevel') };
+		$root =~ s/\s+$// if defined $root;
+		$common = eval { &subs::claim_message_common_dir($root) } // ''
+			if $rc == 0 && defined $root && length $root;
+	}
+	return { ok => 0, error => 'no claim board', woken => 0, skipped => 0 } unless length $common;
+	my $now = (defined $o{'now'} && !ref $o{'now'} && "$o{'now'}" =~ /^\d+$/) ? int($o{'now'}) : time();
+	my $enqueue = ref $o{'enqueue'} eq 'CODE' ? $o{'enqueue'} : \&coding_run_enqueue;
+	my $current = ref $o{'current'} eq 'CODE' ? $o{'current'} : \&coding_run_current;
+	my $config  = ref $o{'config'}  eq 'CODE' ? $o{'config'}  : \&coding_conversation_config;
+	my $registry = ref $o{'registry'} eq 'CODE' ? $o{'registry'} : sub {
+		return [] unless defined &subs::agent_store_registry;
+		my $rows = eval { &subs::agent_store_registry() };
+		return ref $rows eq 'ARRAY' ? $rows : [];
+	};
+	my $mdir = eval { &subs::claim_message_messages_dir($common) } // '';
+	my $cdir = eval { &subs::claim_message_messages_dir($common) } // '';
+	return { ok => 0, error => 'no message board', woken => 0, skipped => 0 }
+		unless length $mdir && -d $mdir;
+	$cdir =~ s{/messages$}{};
+	my $state_path = "$common/agent-claims/message_wake.json";
+	my $seen = {};
+	if (-f $state_path) {
+		$seen = eval { &subs::agent_team_read_json($state_path) } || {};
+	}
+	# The scope -> conversation map, computed once per tick from the registry.
+	my %scope_conv;
+	for my $row (@{ $registry->() }) {
+		next unless ref $row eq 'HASH';
+		my $kind = defined $row->{'kind'} && length $row->{'kind'} ? $row->{'kind'} : 'coding';
+		next unless $kind eq 'coding';
+		my $name = $row->{'name'} // '';
+		next unless length $name;
+		my $scope = eval { &coding_privacy_scope($name) } // '';
+		$scope_conv{$scope} = $name if defined $scope && length $scope;
+	}
+	return { ok => 1, woken => 0, skipped => 0, woken_list => [], skipped_list => [] }
+		unless %scope_conv;
+	opendir(my $dh, $mdir) or return { ok => 1, woken => 0, skipped => 0, woken_list => [], skipped_list => [] };
+	my @ids = sort { $a <=> $b } map { /^(\d+)\.json$/ ? $1 : () } readdir($dh);
+	closedir $dh;
+	@ids = @ids[ -300 .. $#ids ] if @ids > 300;
+	my (@woken, @skipped);
+	my $changed = 0;
+	for my $id (@ids) {
+		my $m = eval { &subs::agent_team_read_json("$mdir/$id.json") };
+		next unless ref $m eq 'HASH';
+		next unless &subs::claim_message_is_piggyback($m);
+		for my $agent (sort keys %scope_conv) {
+			next unless &subs::claim_message_matches_agent($m, $agent, { claims_dir => $cdir });
+			my $thread = $scope_conv{$agent};
+			my $key = "$id|$agent";
+			next if $seen->{$key};
+			my $cur = eval { $current->($thread) } || {};
+			my $cstate = ref $cur eq 'HASH' ? ($cur->{'state'} // '') : '';
+			if ($cstate eq 'queued' || $cstate eq 'active' || $cstate eq 'thinking'
+				|| $cstate eq 'subagents' || $cstate eq 'awaiting_approval') {
+				push @skipped, { message => $id, thread => $thread, agent => $agent, reason => 'in_flight' };
+				next;
+			}
+			my $cfg = eval { $config->($thread) } || {};
+			my $model = ref $cfg eq 'HASH' ? ($cfg->{'model'} // '') : '';
+			if (!length $model) {
+				push @skipped, { message => $id, thread => $thread, agent => $agent, reason => 'no_model' };
+				next;
+			}
+			my $from = $m->{'from'} // '';
+			my $text = $m->{'text'} // '';
+			$text =~ s/\s+/ /g;
+			$text = substr($text, 0, 1200) . '...' if length $text > 1200;
+			my $prompt = "Unread claim-board message #$id from " . (length($from) ? $from : 'another agent')
+				. ' (' . ($m->{'priority'} // 'high') . '): ' . (length $text ? $text : '(see the inbox)')
+				. "\nYou are $agent. Read your inbox now (jawnos_claims action inbox, or perl scripts/agent_claim.pl inbox)"
+				. " and act on it; reply with jawnos_claim action reply (or agent_claim.pl reply --id $id).";
+			my $run = eval { $enqueue->($prompt, $thread, undef, '') };
+			my $erre = $@ ? "$@" : '';
+			if (length $erre) {
+				$erre =~ s/\s+/ /g;
+				push @skipped, { message => $id, thread => $thread, agent => $agent, reason => "enqueue_failed: $erre" };
+				next;
+			}
+			next unless defined $run && length $run;
+			$seen->{$key} = $now;
+			$changed = 1;
+			push @woken, { message => $id, thread => $thread, agent => $agent, run => $run, via => 'local' };
+		}
+	}
+	if ($changed) {
+		eval { &subs::agent_team_with_lock($common, sub { &subs::agent_team_write_json_atomic($state_path, $seen) }) };
+	}
+	return { ok => 1, woken => scalar(@woken), skipped => scalar(@skipped),
+		woken_list => \@woken, skipped_list => \@skipped };
+}
+
 # One conversation's model, thinking and host choices. A conversation that never
 # chose any of them answers with the house's coding role, so an old thread keeps
 # behaving as it did and only a deliberate choice departs from the default.

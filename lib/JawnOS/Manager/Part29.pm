@@ -5170,7 +5170,7 @@ sub coding_execute($c, $action, $touched, $opt = undef) {
 		my $do = $action->{'do'};
 		$do = 'list' unless defined $do && !ref $do && length "$do";
 		$do = lc "$do";
-		my @claim_cmds = qw(claim release message list check prune inbox);
+		my @claim_cmds = qw(claim release message reply list check prune inbox);
 		return 'refused: claim do must be one of ' . join(', ', @claim_cmds)
 			unless grep { $_ eq $do } @claim_cmds;
 		my $agent = &subs::coding_claim_agent($claim_scope);
@@ -5229,6 +5229,30 @@ sub coding_execute($c, $action, $touched, $opt = undef) {
 			return 'refused: claim message to is too long' if length("$to") > 400;
 			return 'refused: claim message text is too long' if length("$text") > 4000;
 			push @argv, '--to', "$to", '--text', "$text", '--priority', "$priority", '--agent', $agent;
+			my $rto = $action->{'reply_to'};
+			push @argv, '--reply-to', "$rto" if defined $rto && !ref $rto && length "$rto";
+			push @argv, '--reply-all' if $flag->('reply_all');
+			my $st = $action->{'status'};
+			push @argv, '--status', "$st" if defined $st && !ref $st && length "$st";
+		}
+		elsif ($do eq 'reply') {
+			my $text = $action->{'text'};
+			my $rto = $action->{'reply_to'};
+			$rto = $action->{'id'} if (!defined $rto || !length "$rto") && defined $action->{'id'};
+			return 'refused: claim reply wants reply_to (the message id)'
+				unless defined $rto && !ref $rto && length "$rto";
+			return 'refused: claim reply wants text'
+				unless defined $text && !ref $text && length "$text";
+			return 'refused: claim reply text is too long' if length("$text") > 4000;
+			my $priority = defined $action->{'priority'} ? $action->{'priority'} : 'normal';
+			return 'refused: claim reply priority must be normal, high or emergency'
+				unless defined $priority && !ref $priority && $priority =~ /^(?:normal|high|emergency)$/;
+			push @argv, '--id', "$rto", '--text', "$text", '--priority', "$priority", '--agent', $agent;
+			my $to = $action->{'to'};
+			push @argv, '--to', "$to" if defined $to && !ref $to && length "$to";
+			push @argv, '--all' if $flag->('reply_all') || $flag->('all');
+			my $st = $action->{'status'};
+			push @argv, '--status', "$st" if defined $st && !ref $st && length "$st";
 		}
 		elsif ($do eq 'list') {
 			push @argv, '--ttl', $ttl if defined $ttl;
@@ -5431,7 +5455,7 @@ sub coding_execute($c, $action, $touched, $opt = undef) {
 		my $do = $action->{'do'};
 		$do = 'list' unless defined $do && !ref $do && length "$do";
 		$do = lc "$do";
-		my @team_cmds = qw(create join add start remove leader status roster list send receive wait ack result close heartbeat reap peasant);
+		my @team_cmds = qw(create join add start remove leader status roster list send reply receive wait ack result close heartbeat reap peasant);
 		return 'refused: team do must be one of ' . join(', ', @team_cmds)
 			unless grep { $_ eq $do } @team_cmds;
 		my $agent = &subs::coding_claim_agent($claim_scope);
@@ -5506,7 +5530,7 @@ sub coding_execute($c, $action, $touched, $opt = undef) {
 		# Messaging/liveness run as the Coding agent (--from sender, --agent mailbox);
 		# management commands name a target member whose CLI --agent is that member,
 		# and add also sends --from as the acting leader for the notify join note.
-		my $as_from = ($do =~ /^(?:send|ack|result|close|reap|add)$/) ? 1 : 0;
+		my $as_from = ($do =~ /^(?:send|reply|ack|result|close|reap|add)$/) ? 1 : 0;
 		my $as_self = ($do =~ /^(?:receive|wait|heartbeat|create|join)$/) ? 1 : 0;
 		push @argv, '--from', $agent if $as_from;
 		push @argv, '--agent', $agent if $as_self;
@@ -5527,6 +5551,11 @@ sub coding_execute($c, $action, $touched, $opt = undef) {
 			my $v = $action->{$j};
 			next unless defined $v && !ref $v && length "$v";
 			push @argv, "--$team_flag{$j}", "$v";
+		}
+		push @argv, '--reply-all' if $action->{'reply_all'} && "$action->{'reply_all'}" ne '0';
+		if ($do eq 'reply' && !grep { $_ eq '--reply-to' } @argv) {
+			my $rid = $action->{'id'};
+			push @argv, '--reply-to', "$rid" if defined $rid && !ref $rid && length "$rid";
 		}
 		if ($do eq 'wait' || ($do eq 'receive' && defined $action->{'wait'})) {
 			my $secs = $action->{'wait'} // $action->{'timeout'} // 25;

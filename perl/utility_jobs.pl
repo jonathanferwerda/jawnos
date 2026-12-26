@@ -756,6 +756,9 @@ sub utility_functions() {
 			# Expired team assignment leases and expired idle peasants are
 			# reaped at a bounded cadence; the sweep itself throttles the scan.
 			eval { &subs::agent_peasant_lifecycle_tick() };
+			# A house Coding thread addressed by a plain high/emergency claim or
+			# team message is woken the same cooperative way.
+			eval { &subs::coding_message_wake_tick() };
 			return $line;
 		};
 
