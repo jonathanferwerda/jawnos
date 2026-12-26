@@ -124,7 +124,7 @@ worktree and paths the way `jawnos_write` names them:
   also reaches the claim's owning agent even when the claim was stale at send time.
   Every written message is pushed to the house's live pages: the websocket frame
   `{ agent_message => {...}, agent_claims => 'changed' }` reaches open tabs through the
-  websocket worker (`claim_message_push`, best-effort; silent with no worker), so an open Claims
+  websocket worker (`claim_message_push`, best-effort; silent with no worker; `JAWNOS_WS_SOCKET` forces the socket path over `Websocket::send` for a test or a separate host), so an open Claims
   pane refreshes at once; delivery to agents stays the one-time piggyback/inbox below.
   MCP: `jawnos_claim`
   action `message` with `to`/`text`/`priority` (plus `reply_to`/`reply_all`/`status`), action

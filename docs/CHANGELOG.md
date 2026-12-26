@@ -5,6 +5,12 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-26
 
+- v0.1.7474 - agent messages: note the JAWNOS_WS_SOCKET seam in the concurrency doc
+- agent messages: JAWNOS_WS_SOCKET forces the realtime push socket over Websocket::send (t/2210 in the learner/trainer)
+- agent messages: claim_message_push drops the Transport tcp() probe (t/49 cross-package guard, t/2210 fallback)
+- agent messages: reply/status in MCP and Coding verbs, realtime frame, docs, help, new test t/2210
+- agent messages: MCP and Coding verb reply args, coding_message_wake_tick, Part29
+- agent messages: realtime push, reply/reply-all, ack/affirm/dismiss, team note default and cross-team
 - v0.1.7473 - Peasantry S15: Teams board assign a job and collect ack/result
 - v0.1.7472 - Peasantry S13: team and mailbox TTL/prune
 - v0.1.7471 - Peasantry S14: team close marks members done and releases their claims
