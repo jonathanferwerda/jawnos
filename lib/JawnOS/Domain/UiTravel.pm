@@ -11,7 +11,7 @@ use warnings;
 use utf8;
 use POSIX ();
 
-our %UI_PROTOCOL_TRAVEL_VIEW = ( scroll => 0, scroll_max => 0 );
+our %UI_PROTOCOL_TRAVEL_VIEW = ( scroll => 0, scroll_max => 0, period => 30, uuid => '', trips => [] );
 
 sub _ui_protocol_travel_view {
 	return \%UI_PROTOCOL_TRAVEL_VIEW;
@@ -47,6 +47,11 @@ sub _ui_protocol_travel_source {
 	local $@;
 	my $zone = eval { &subs::clock_zone_house() };
 	$zone = '' unless defined $zone && length $zone;
+	my $period = int($UI_PROTOCOL_TRAVEL_VIEW{'period'} || 30);
+	$period = 30 unless $period == 7 || $period == 30 || $period == 90;
+	$UI_PROTOCOL_TRAVEL_VIEW{'period'} = $period;
+	my $now = eval { &subs::rightNow() } || int(time() * 1000);
+	my $begin = $now - $period * 86400 * 1000;
 	my $raw_places = eval { &subs::travel_place_list() } || [];
 	my @places;
 	foreach my $p (@{ ref $raw_places eq 'ARRAY' ? $raw_places : [] }) {
@@ -62,7 +67,7 @@ sub _ui_protocol_travel_source {
 			lon => defined $p->{'lon'} ? 0 + $p->{'lon'} : 0,
 		};
 	}
-	my $raw_trips = eval { &subs::travel_trip_list() } || [];
+	my $raw_trips = eval { &subs::travel_trip_list($begin, $now) } || [];
 	my @trips;
 	foreach my $t (@{ ref $raw_trips eq 'ARRAY' ? $raw_trips : [] }) {
 		next unless ref $t eq 'HASH';
@@ -78,11 +83,48 @@ sub _ui_protocol_travel_source {
 			fixes => int($t->{'fixes'} || 0),
 		};
 	}
+	my $uuid = _ui_protocol_travel_clean($UI_PROTOCOL_TRAVEL_VIEW{'uuid'});
+	my $detail;
+	if (length $uuid) {
+		my $d = eval { &subs::travel_trip_detail($uuid, $begin, $now) };
+		if (ref $d eq 'HASH' && $d->{'ok'}) {
+			my @points;
+			foreach my $p (@{ ref $d->{'points'} eq 'ARRAY' ? $d->{'points'} : [] }) {
+				next unless ref $p eq 'HASH';
+				push @points, {
+					lat => defined $p->{'lat'} ? 0 + $p->{'lat'} : 0,
+					lon => defined $p->{'lon'} ? 0 + $p->{'lon'} : 0,
+					at => int($p->{'at'} || 0),
+					place => _ui_protocol_travel_clean($p->{'place'}),
+					place_metres => int($p->{'place_metres'} || 0),
+				};
+			}
+			my @places = grep { length } map { _ui_protocol_travel_clean($_) }
+				@{ ref $d->{'places'} eq 'ARRAY' ? $d->{'places'} : [] };
+			$detail = {
+				ok => 1,
+				uuid => $uuid,
+				name => _ui_protocol_travel_clean($d->{'name'}),
+				at => int($d->{'at'} || 0),
+				fixes => int($d->{'fixes'} || 0),
+				distance_text => _ui_protocol_travel_clean($d->{'distance_text'}),
+				points => \@points,
+				places => \@places,
+			};
+		}
+		else {
+			$detail = { ok => 0, uuid => $uuid,
+				error => _ui_protocol_travel_clean(ref $d eq 'HASH' ? $d->{'error'} : '') };
+		}
+	}
 	return {
 		ok => 1,
 		places => \@places,
 		trips => \@trips,
 		zone => $zone,
+		period => $period,
+		period_label => $period . ' ' . _ui_protocol_ui('days'),
+		detail => $detail,
 		scroll => int($UI_PROTOCOL_TRAVEL_VIEW{'scroll'} || 0),
 	};
 }
@@ -125,6 +167,8 @@ sub _ui_protocol_travel_screen {
 	$pad = 12 if $pad < 12;
 	$pad = 24 if $pad > 24;
 	my $text_w = $w - $pad * 2;
+	my $detail = ref $state->{'detail'} eq 'HASH' ? $state->{'detail'} : undef;
+	my $period_label = _ui_protocol_travel_clean($state->{'period_label'});
 
 	my @out = (
 		ui_protocol_panel('bg', [ 0, 0, $w, $h ], '#0d1117'),
@@ -139,7 +183,11 @@ sub _ui_protocol_travel_screen {
 
 	my $button_h = 28;
 	my $button_y = $h - $pad - $button_h;
-	my $list_y = $pad + 30;
+	if (length $period_label) {
+		push @out, ui_protocol_text('period', [ $pad, $pad + 30, $text_w, 7 ],
+			ui_protocol_fit_text($period_label, $text_w, 1), '#a0afc3', 1);
+	}
+	my $list_y = $pad + (length $period_label ? 40 : 30);
 	my $list_h = $button_y - $pad - $list_y;
 	$list_h = 40 if $list_h < 40;
 	my $row_h = 24;
@@ -152,6 +200,7 @@ sub _ui_protocol_travel_screen {
 	$scroll = $scroll_max if $scroll > $scroll_max;
 	$UI_PROTOCOL_TRAVEL_VIEW{'scroll'} = $scroll;
 	$UI_PROTOCOL_TRAVEL_VIEW{'scroll_max'} = $scroll_max;
+	$UI_PROTOCOL_TRAVEL_VIEW{'trips'} = [ map { _ui_protocol_travel_clean($_->{'uuid'}) } @{$trips} ];
 
 	push @out, ui_protocol_list('travel', [ $pad, $list_y, $text_w, $list_h ],
 		'#111927', $scroll, $scroll_max, text_color => '#ffffff', radius => 6);
@@ -175,16 +224,66 @@ sub _ui_protocol_travel_screen {
 		for my $trip (@{$trips}) {
 			my $row = $place_count + $trip_index;
 			my $y = $list_y + 4 + $row * $row_h - $scroll;
-			push @out, ui_protocol_text("trip_$trip_index",
-				[ $pad + 6, $y, $text_w - 20, $row_h - 4 ],
+			push @out, ui_protocol_button("trip_$trip_index",
+				[ $pad + 4, $y, $text_w - 16, $row_h - 2 ],
 				ui_protocol_fit_text(_ui_protocol_travel_trip_line($trip, $zone), $text_w - 20, 1),
-				'#ffffff', 1, clip => $clip);
+				'#182636', '#ffffff', "travel.select:$trip_index",
+				radius => 4, clip => $clip, scale => 1);
 			$trip_index++;
 		}
 	}
 
-	push @out, ui_protocol_button('refresh', [ $pad, $button_y, 110, $button_h ],
-		_ui_protocol_ui('Refresh'), '#233044', '#ffffff', 'travel.refresh', radius => 6);
+	if ($detail) {
+		if ($detail->{'ok'}) {
+			my $name = _ui_protocol_travel_clean($detail->{'name'});
+			my $date = _ui_protocol_travel_date($detail->{'at'}, $zone);
+			my $line = $name;
+			$line .= ' - ' . $date if length $line && length $date;
+			my $fixes = int($detail->{'fixes'} || 0);
+			$line .= ' - ' . $fixes . ' ' . ($fixes == 1 ? _ui_protocol_ui('fix') : _ui_protocol_ui('fixes')) if $fixes > 0;
+			my $dist = _ui_protocol_travel_clean($detail->{'distance_text'});
+			$line .= ' - ' . $dist if length $dist;
+			push @out, ui_protocol_text('detail', [ $pad, $button_y - 50, $text_w, 7 ],
+				ui_protocol_fit_text($line, $text_w, 1), '#ffffff', 1);
+			my @places = grep { length } @{ ref $detail->{'places'} eq 'ARRAY' ? $detail->{'places'} : [] };
+			my $route_text = '';
+			if (@places) {
+				$route_text = _ui_protocol_ui('Route') . ': ' . join(' -> ', @places);
+			}
+			else {
+				my $pts = ref $detail->{'points'} eq 'ARRAY' ? $detail->{'points'} : [];
+				if (@{$pts}) {
+					my $first = $pts->[0];
+					my $last = $pts->[-1];
+					$route_text = _ui_protocol_ui('Route') . ': '
+						. sprintf('%.4f, %.4f -> %.4f, %.4f',
+							$first->{'lat'} || 0, $first->{'lon'} || 0,
+							$last->{'lat'} || 0, $last->{'lon'} || 0);
+				}
+			}
+			if (length $route_text) {
+				push @out, ui_protocol_text('detail_route', [ $pad, $button_y - 40, $text_w, 7 ],
+					ui_protocol_fit_text($route_text, $text_w, 1), '#a0afc3', 1);
+			}
+		}
+		else {
+			my $err = _ui_protocol_travel_clean($detail->{'error'});
+			push @out, ui_protocol_text('detail', [ $pad, $button_y - 50, $text_w, 7 ],
+				ui_protocol_fit_text(length $err ? $err : _ui_protocol_ui('That trip is not in this window'), $text_w, 1),
+				'#dc8c50', 1);
+		}
+		push @out, ui_protocol_button('back', [ $pad, $button_y, 110, $button_h ],
+			_ui_protocol_ui('Back'), '#233044', '#ffffff', 'travel.back', radius => 6);
+		push @out, ui_protocol_button('refresh', [ $pad + 122, $button_y, 110, $button_h ],
+			_ui_protocol_ui('Refresh'), '#233044', '#ffffff', 'travel.refresh', radius => 6);
+	}
+	else {
+		push @out, ui_protocol_button('refresh', [ $pad, $button_y, 110, $button_h ],
+			_ui_protocol_ui('Refresh'), '#233044', '#ffffff', 'travel.refresh', radius => 6);
+		push @out, ui_protocol_button('period', [ $pad + 122, $button_y, 130, $button_h ],
+			ui_protocol_fit_text(length $period_label ? $period_label : _ui_protocol_ui('Days'), 120, 1),
+			'#233044', '#ffffff', 'travel.period', radius => 6);
+	}
 	return \@out;
 }
 
@@ -207,6 +306,32 @@ sub _ui_protocol_travel_action {
 	if (($kind eq 'press' || !length $kind)
 		&& ($value eq 'travel.refresh' || $target eq 'refresh')) {
 		return { handled => 1, force => 1 };
+	}
+	if (($kind eq 'press' || !length $kind)
+		&& ($value eq 'travel.period' || $target eq 'period')) {
+		my $period = int($UI_PROTOCOL_TRAVEL_VIEW{'period'} || 30);
+		my @periods = (7, 30, 90);
+		my $index = 0;
+		for my $i (0 .. $#periods) {
+			$index = $i if $periods[$i] == $period;
+		}
+		$UI_PROTOCOL_TRAVEL_VIEW{'period'} = $periods[($index + 1) % scalar @periods];
+		$UI_PROTOCOL_TRAVEL_VIEW{'uuid'} = '';
+		$UI_PROTOCOL_TRAVEL_VIEW{'scroll'} = 0;
+		return { handled => 1, changed => 1 };
+	}
+	if (($kind eq 'press' || !length $kind) && $value =~ /^travel\.select:(\d+)$/) {
+		my $index = int($1);
+		my $trips = ref $UI_PROTOCOL_TRAVEL_VIEW{'trips'} eq 'ARRAY' ? $UI_PROTOCOL_TRAVEL_VIEW{'trips'} : [];
+		return { handled => 1 } unless $index >= 0 && $index < scalar @{$trips};
+		$UI_PROTOCOL_TRAVEL_VIEW{'uuid'} = $trips->[$index];
+		$UI_PROTOCOL_TRAVEL_VIEW{'scroll'} = 0;
+		return { handled => 1, changed => 1 };
+	}
+	if (($kind eq 'press' || !length $kind)
+		&& ($value eq 'travel.back' || $target eq 'back')) {
+		$UI_PROTOCOL_TRAVEL_VIEW{'uuid'} = '';
+		return { handled => 1, changed => 1 };
 	}
 	if ($kind eq 'scroll' && $target eq 'travel') {
 		my $delta = int($value);

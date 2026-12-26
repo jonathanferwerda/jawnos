@@ -785,4 +785,52 @@ sub inventory_app_overview {
 	return \@out;
 }
 
+# One tracked app's measures for the native Inventory screen: the measure
+# keys the panel reads (_guide_inventory_measures) over the app's own rows,
+# each with its reading count, total, range and latest value. Read-only.
+sub inventory_app_measures {
+	my ($app_words) = @_;
+	$app_words = defined $app_words && !ref $app_words ? "$app_words" : '';
+	$app_words =~ s/^\s+|\s+$//g;
+	return [] unless length $app_words;
+	my $app = eval { &subs::unformat_name($app_words) } || $app_words;
+	my $settings = _guide_inventory_settings($app);
+	my $rows = _guide_inventory_rows($app);
+	my $names = _guide_inventory_measures($rows, $settings);
+	my @out;
+	foreach my $name (@{ ref $names eq 'ARRAY' ? $names : [] }) {
+		next unless defined $name && length $name;
+		my ($count, $sum, $high, $low, $last, $last_ts) = (0, 0, undef, undef, undef, -1);
+		foreach my $row (@{ ref $rows eq 'ARRAY' ? $rows : [] }) {
+			next unless ref $row eq 'HASH';
+			my $readings = eval { decode_json($row->{'measures'} // '') };
+			next unless ref $readings eq 'ARRAY';
+			foreach my $reading (@{$readings}) {
+				next unless ref $reading eq 'HASH';
+				my $value = _guide_inventory_num($reading->{$name});
+				next unless defined $value;
+				$count++;
+				$sum += $value;
+				$high = $value if !defined $high || $value > $high;
+				$low = $value if !defined $low || $value < $low;
+				my $rts = _guide_inventory_num($reading->{'ts'} // $reading->{'timestamp'});
+				$rts = _guide_inventory_num($row->{'timestamp'}) // 0 if !defined $rts;
+				if ($rts > $last_ts) { $last_ts = $rts; $last = $value; }
+			}
+		}
+		next if $count == 0;
+		push @out, {
+			name => $name,
+			count => $count,
+			total => $sum,
+			high => $high,
+			low => $low,
+			last => $last,
+			last_ts => ($last_ts > -1 ? $last_ts : 0),
+			unit => (_guide_inventory_unit_for($name, $settings) // ''),
+		};
+	}
+	return \@out;
+}
+
 1;

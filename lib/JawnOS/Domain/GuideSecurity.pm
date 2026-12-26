@@ -558,4 +558,39 @@ sub guide_security_answer {
 	return $answer->('Security: ' . join('; ', @parts) . '.');
 }
 
+# Read-only security summary for the native Security screen. The fingerprint
+# gate comes first, before any source is read: a locked answer carries no
+# data. When open, each item is one label and value from the same helpers the
+# spoken answer uses.
+sub security_overview {
+	my ($args) = @_;
+	$args = {} unless ref $args eq 'HASH';
+	unless (_guide_security_private_open($args)) {
+		return { ok => 1, locked => 1, items => [], reason => _guide_security_locked_speech() };
+	}
+	my $device = _guide_security_device($args);
+	my $lock = _guide_security_house_lock($device);
+	my $devices = _guide_security_devices($args);
+	my $pending = _guide_security_pending_requests({});
+	my $lockdown = eval { &subs::lockdown_active() } ? 1 : 0;
+	my $policy = _guide_security_shamir();
+	my $shares = _guide_security_share_counts();
+	my $rotation = _guide_security_rotation();
+	my $last = $rotation->{'last'};
+	my $rotation_text = $rotation->{'pending'}
+		? ('pending (' . ($rotation->{'phase'} // 'unknown') . ')')
+		: ($last && ($last->{'at'} // 0) > 0 ? 'last ' . _guide_security_when($last->{'at'}) : 'never');
+	my @items = (
+		{ key => 'lock', label => 'House lock', value => _guide_security_lock_part($lock) },
+		{ key => 'lockdown', label => 'Lockdown', value => $lockdown ? 'active' : 'none' },
+		{ key => 'devices', label => 'Paired devices', value => sprintf('%d', scalar @{ ref $devices eq 'ARRAY' ? $devices : [] }) },
+		{ key => 'pending', label => 'Waiting requests', value => sprintf('%d', scalar @{ ref $pending eq 'ARRAY' ? $pending : [] }) },
+		{ key => 'recovery', label => 'Recovery code', value => _guide_security_setting_present('recovery') ? 'set' : 'not set' },
+		{ key => 'shares', label => 'Key shares', value => sprintf('%d held, %d holders', $shares->{'held'} || 0, $shares->{'holders'} || 0)
+			. ($policy ? sprintf(' (%d of %d)', $policy->{'k'}, $policy->{'n'}) : '') },
+		{ key => 'rotation', label => 'Key rotation', value => $rotation_text },
+	);
+	return { ok => 1, locked => 0, items => \@items };
+}
+
 1;

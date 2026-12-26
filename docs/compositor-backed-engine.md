@@ -1428,6 +1428,30 @@ channel) remain.
   measure with its name, app and PV (`measures.refresh`). All five register through
   `UiProtocol`, require in `UiProtocol.pm` and map in `Domain/Loader.pm`. Tests:
   `t/2111-engine-ui-apps.t`.
+- **A1 Appointments, Remote, Security, Studio and Synth protocol screens landed 2026-12-25 (job 00000259):**
+  five more read-only protocol screens join the app ports, with public domain readers
+  (`appointments_recent` in `GuideAppointments.pm`, `security_overview` in `GuideSecurity.pm`,
+  `studio_overview` in `GuideStudio.pm`, `synth_overview` in `GuideSynth.pm`; `subs::remote_machine_lister`
+  for Remote). `UiAppointments.pm` lists recent appointments through the panel visibility and
+  private gate (`appointments.refresh`); `UiRemote.pm` lists each linked peer with address,
+  reachable state and privilege (`remote.refresh`); `UiSecurity.pm` reads `security_overview`,
+  which keeps the fingerprint gate first and returns no items while locked (`security.refresh`);
+  `UiStudio.pm` lists the Studio songs, last song and engine/transport status (`studio.refresh`);
+  `UiSynth.pm` lists the preset families with counts from the shipped presets file, parsed as data
+  (`synth.refresh`). All five register through `UiProtocol`, require in `UiProtocol.pm` and map in
+  `Domain/Loader.pm`. Tests: `t/2111-engine-ui-apps.t`.
+- **A1 Folders navigation, Inventory measures and Travel route detail landed 2026-12-25 (job 00000260):**
+  the three A1 depth screens add read-only depth behind the landed readers. `UiFolders.pm` keeps
+  the current folder in its view, opens a child folder (`folders.open:<n>`) and goes back
+  (`folders.back`), and shows the archive queue (`subs::folders_pending_queue`) and this machine's
+  free space (`subs::folders_home_status`); it still keeps the private lock and home-only bound.
+  `UiInventory.pm` lets a tracked app row be selected (`inventory.select:<n>`), reads its measures
+  through `subs::inventory_app_measures` (new in `GuideInventory.pm`) and cycles them with
+  `inventory.measure`, with `inventory.back` to the overview. `UiTravel.pm` cycles the trip
+  window between 7, 30 and 90 days (`travel.period`) and selects a trip (`travel.select:<n>`) for
+  its route and nearest-place detail through `subs::travel_trip_detail` (new in `GuideTravel.pm`),
+  with `travel.back` to close the detail. All three map their new helpers in `Domain/Loader.pm`.
+  Tests: `t/2111-engine-ui-apps.t`.
 - **A3 floats and clear landed 2026-12-23:** `src/style.rs` parses `float`
   (left/right/none) and `clear` (left/right/both/none); `src/layout.rs` adds a
   `FloatContext` that places shrink-to-fit floats at the container edge

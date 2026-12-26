@@ -901,7 +901,7 @@ is green; their builds are comparisons, not the base.
    screens (`UiStage.pm`, `UiHelp.pm`, `UiGames.pm`, `UiPhone.pm`,
    `UiSearch.pm`); Office, Display, Sound, Email and Camera are ported to
    protocol screens (`UiOffice.pm`, `UiDisplay.pm`, `UiSound.pm`,
-   `UiEmail.pm`, `UiCamera.pm`); Health, Reminders, Embedded, Crypto and Process Monitor are ported to protocol screens (`UiHealth.pm`, `UiReminders.pm`, `UiEmbedded.pm`, `UiCrypto.pm`, `UiProcesses.pm`); Market, Warehouse, Accounting, Cards and Scan are ported to protocol screens (`UiMarket.pm`, `UiWarehouse.pm`, `UiBudget.pm`, `UiCards.pm`, `UiScan.pm`); Travel, Inventory, Folders, Chat and Measures are ported to protocol screens (`UiTravel.pm`, `UiInventory.pm`, `UiFolders.pm`, `UiChat.pm`, `UiMeasures.pm`); see
+   `UiEmail.pm`, `UiCamera.pm`); Health, Reminders, Embedded, Crypto and Process Monitor are ported to protocol screens (`UiHealth.pm`, `UiReminders.pm`, `UiEmbedded.pm`, `UiCrypto.pm`, `UiProcesses.pm`); Market, Warehouse, Accounting, Cards and Scan are ported to protocol screens (`UiMarket.pm`, `UiWarehouse.pm`, `UiBudget.pm`, `UiCards.pm`, `UiScan.pm`); Travel, Inventory, Folders, Chat and Measures are ported to protocol screens (`UiTravel.pm`, `UiInventory.pm`, `UiFolders.pm`, `UiChat.pm`, `UiMeasures.pm`); Appointments, Remote, Security, Studio and Synth are ported to protocol screens (`UiAppointments.pm`, `UiRemote.pm`, `UiSecurity.pm`, `UiStudio.pm`, `UiSynth.pm`); Folders can open a child folder, Inventory cycles an app's measures and Travel selects a trip window with route detail; see
    `docs/compositor-backed-engine.md` slice 4);
    finishing `jawnjs`; the remaining A4 items
    (layout-visible APIs, per-machine measurements); CSS

@@ -569,4 +569,42 @@ sub folders_home_listing {
 	return { ok => 1, name => $label, path => $path, entries => \@entries };
 }
 
+# The archive/pending job queue for the native Folders screen: the same
+# pending rule as the spoken status (inactive/active jobs), each as one
+# bounded line, with the job id, task and state.
+sub folders_pending_queue {
+	my ($limit) = @_;
+	$limit = 50 unless defined $limit && "$limit" =~ /^\d+$/ && $limit > 0;
+	$limit = 200 if $limit > 200;
+	my $jobs = _guide_folders_pending(_guide_folders_jobs());
+	my @out;
+	foreach my $job (@{ ref $jobs eq 'ARRAY' ? $jobs : [] }) {
+		last if scalar(@out) >= $limit;
+		next unless ref $job eq 'HASH';
+		push @out, {
+			id => _guide_folders_clean($job->{'id'}),
+			task => _guide_folders_clean($job->{'task'}),
+			state => _guide_folders_clean($job->{'state'}),
+			line => _guide_folders_job_line($job),
+		};
+	}
+	return \@out;
+}
+
+# This machine's free space for the native Folders screen, read the same way
+# the spoken status reads it.
+sub folders_home_status {
+	my $space = _guide_folders_self_space();
+	return { ok => 0, free_bytes => 0, free_text => '', total_text => '' }
+		unless ref $space eq 'HASH' && ($space->{'status'} // '') eq 'ok';
+	my $free = _guide_folders_data_text($space->{'free_bytes'});
+	my $total = _guide_folders_data_text($space->{'total_bytes'});
+	return {
+		ok => 1,
+		free_bytes => (defined $space->{'free_bytes'} ? 0 + $space->{'free_bytes'} : 0),
+		free_text => (defined $free ? "$free" : ''),
+		total_text => (defined $total ? "$total" : ''),
+	};
+}
+
 1;

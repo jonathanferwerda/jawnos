@@ -661,4 +661,27 @@ sub guide_synth_answer {
 	return { ok => 0, error => 'I could not read that synth question.' };
 }
 
+# Read-only Synth library summary for the native Synth screen: the preset
+# families and counts parsed from the shipped presets file (data, never
+# evaluated), with no Mojo controller or open Synth window required.
+sub synth_overview {
+	my $library = _guide_synth_library();
+	my $families = ref $library->{'families'} eq 'ARRAY' ? $library->{'families'} : [];
+	my @out;
+	foreach my $family (@{$families}) {
+		next unless ref $family eq 'HASH';
+		my $name = _guide_synth_clean($family->{'name'});
+		next unless length $name;
+		my $presets = ref $family->{'presets'} eq 'ARRAY' ? $family->{'presets'} : [];
+		my @names = grep { length } map { _guide_synth_clean($_) } @{$presets};
+		push @out, { name => $name, count => scalar @names, presets => \@names };
+	}
+	return {
+		ok => 1,
+		families => \@out,
+		total_families => int($library->{'total_families'} || scalar @out),
+		total_presets => int($library->{'total_presets'} || 0),
+	};
+}
+
 1;

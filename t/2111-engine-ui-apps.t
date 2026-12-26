@@ -1,4 +1,4 @@
-# tests-for: lib/JawnOS/Domain/UiMusic.pm lib/JawnOS/Domain/UiWeather.pm lib/JawnOS/Domain/UiStore.pm lib/JawnOS/Domain/UiActivity.pm lib/JawnOS/Domain/UiNotes.pm lib/JawnOS/Domain/UiEngines.pm lib/JawnOS/Domain/UiPower.pm lib/JawnOS/Domain/UiVacation.pm lib/JawnOS/Domain/UiClimate.pm lib/JawnOS/Domain/UiNetwork.pm lib/JawnOS/Domain/UiPackages.pm lib/JawnOS/Domain/UiClothesline.pm lib/JawnOS/Domain/UiNotifications.pm lib/JawnOS/Domain/UiPeople.pm lib/JawnOS/Domain/UiTasks.pm lib/JawnOS/Domain/UiStage.pm lib/JawnOS/Domain/UiHelp.pm lib/JawnOS/Domain/UiGames.pm lib/JawnOS/Domain/UiPhone.pm lib/JawnOS/Domain/UiSearch.pm lib/JawnOS/Domain/UiOffice.pm lib/JawnOS/Domain/UiDisplay.pm lib/JawnOS/Domain/UiSound.pm lib/JawnOS/Domain/UiEmail.pm lib/JawnOS/Domain/UiCamera.pm lib/JawnOS/Domain/UiHealth.pm lib/JawnOS/Domain/UiReminders.pm lib/JawnOS/Domain/UiEmbedded.pm lib/JawnOS/Domain/UiCrypto.pm lib/JawnOS/Domain/UiProcesses.pm lib/JawnOS/Domain/UiMarket.pm lib/JawnOS/Domain/UiWarehouse.pm lib/JawnOS/Domain/UiBudget.pm lib/JawnOS/Domain/UiCards.pm lib/JawnOS/Domain/UiScan.pm lib/JawnOS/Domain/Scan.pm lib/JawnOS/Domain/UiTravel.pm lib/JawnOS/Domain/UiInventory.pm lib/JawnOS/Domain/UiFolders.pm lib/JawnOS/Domain/UiChat.pm lib/JawnOS/Domain/UiMeasures.pm lib/JawnOS/Domain/UiProtocol.pm lib/JawnOS/Domain/Loader.pm docs/compositor-backed-engine.md docs/engine-a-compatibility.md
+# tests-for: lib/JawnOS/Domain/UiMusic.pm lib/JawnOS/Domain/UiWeather.pm lib/JawnOS/Domain/UiStore.pm lib/JawnOS/Domain/UiActivity.pm lib/JawnOS/Domain/UiNotes.pm lib/JawnOS/Domain/UiEngines.pm lib/JawnOS/Domain/UiPower.pm lib/JawnOS/Domain/UiVacation.pm lib/JawnOS/Domain/UiClimate.pm lib/JawnOS/Domain/UiNetwork.pm lib/JawnOS/Domain/UiPackages.pm lib/JawnOS/Domain/UiClothesline.pm lib/JawnOS/Domain/UiNotifications.pm lib/JawnOS/Domain/UiPeople.pm lib/JawnOS/Domain/UiTasks.pm lib/JawnOS/Domain/UiStage.pm lib/JawnOS/Domain/UiHelp.pm lib/JawnOS/Domain/UiGames.pm lib/JawnOS/Domain/UiPhone.pm lib/JawnOS/Domain/UiSearch.pm lib/JawnOS/Domain/UiOffice.pm lib/JawnOS/Domain/UiDisplay.pm lib/JawnOS/Domain/UiSound.pm lib/JawnOS/Domain/UiEmail.pm lib/JawnOS/Domain/UiCamera.pm lib/JawnOS/Domain/UiHealth.pm lib/JawnOS/Domain/UiReminders.pm lib/JawnOS/Domain/UiEmbedded.pm lib/JawnOS/Domain/UiCrypto.pm lib/JawnOS/Domain/UiProcesses.pm lib/JawnOS/Domain/UiMarket.pm lib/JawnOS/Domain/UiWarehouse.pm lib/JawnOS/Domain/UiBudget.pm lib/JawnOS/Domain/UiCards.pm lib/JawnOS/Domain/UiScan.pm lib/JawnOS/Domain/Scan.pm lib/JawnOS/Domain/UiTravel.pm lib/JawnOS/Domain/UiInventory.pm lib/JawnOS/Domain/UiFolders.pm lib/JawnOS/Domain/UiChat.pm lib/JawnOS/Domain/UiMeasures.pm lib/JawnOS/Domain/UiAppointments.pm lib/JawnOS/Domain/UiRemote.pm lib/JawnOS/Domain/UiSecurity.pm lib/JawnOS/Domain/UiStudio.pm lib/JawnOS/Domain/UiSynth.pm lib/JawnOS/Domain/UiProtocol.pm lib/JawnOS/Domain/Loader.pm docs/compositor-backed-engine.md docs/engine-a-compatibility.md
 # covers:    the real Manager app ports to protocol screens: Music, Weather,
 #            Store, Activity and Notes read their live state, then Packages,
 #            Clothesline, Notifications, People and Tasks, Stage, Help, Games,
@@ -1764,6 +1764,8 @@ like($empty_travel_item{'empty'}{'text'}, qr/No travel entries/, 'an empty trave
 	local *subs::travel_place_list = sub { return [ { app => 'home', name => 'Home', lat => 1, lon => 2 } ]; };
 	local *subs::travel_trip_list = sub { return [ { uuid => 't9', app => 'home', name => 'Home', at => 1766539200000, fixes => 2 } ]; };
 	local *subs::clock_zone_house = sub { return 'UTC'; };
+	local *subs::rightNow = sub { return 1798241764000; };
+	%subs::UI_PROTOCOL_TRAVEL_VIEW = (scroll => 0, scroll_max => 0, period => 30, uuid => '', trips => []);
 	my $live = subs::ui_protocol_state('travel', 480, 320, undef, 3);
 	my %live_item = map { ($_->{'id'} // '') => $_ } @{ $live->{'items'} || [] };
 	is($live_item{'count'}{'text'}, '1 place - 1 trip', 'the Travel source reads travel_place_list and travel_trip_list');
@@ -1865,6 +1867,9 @@ is($empty_folders_item{'empty'}{'text'}, 'This folder is empty', 'with an empty 
 {
 	no warnings 'once';
 	local *subs::folders_home_listing = sub { return { ok => 1, name => 'Home', entries => [ { name => 'docs', dir => 1, sealed => 0 } ] }; };
+	local *subs::folders_pending_queue = sub { return []; };
+	local *subs::folders_home_status = sub { return { ok => 1, free_text => '', total_text => '' }; };
+	%subs::UI_PROTOCOL_FOLDERS_VIEW = (scroll => 0, scroll_max => 0, rel => '', names => [], dirs => []);
 	my $live = subs::ui_protocol_state('folders', 480, 320, undef, 5);
 	my %live_item = map { ($_->{'id'} // '') => $_ } @{ $live->{'items'} || [] };
 	is($live_item{'count'}{'text'}, 'Home - 1 entry', 'the Folders source reads folders_home_listing');
@@ -1975,5 +1980,428 @@ like($empty_measures_item{'empty'}{'text'}, qr/No measures/, 'an empty measure l
 
 like($design, qr/A1 Travel, Inventory, Folders, Chat and Measures protocol screens landed/, 'the design note records the five new screens');
 like($matrix, qr/Travel, Inventory, Folders, Chat and Measures are ported to protocol screens/, 'and the acceptance plan names them');
+
+# --- A1 remaining screens: Appointments, Remote, Security, Studio, Synth ---
+
+my $appointments_state = {
+	appointments => [
+		{ uuid => 'a1', app => 'Health', label => 'Dentist', type => 'start', at => '2026-12-24' },
+		{ uuid => 'a2', app => 'Home', label => 'Boiler check', type => '', at => 1766539200000 },
+	],
+	zone => 'UTC',
+	scroll => 0,
+};
+my $appointments_ui = subs::ui_protocol_state('appointments', 480, 320, $appointments_state, 1);
+my %appointments_item = map { ($_->{'id'} // '') => $_ } @{ $appointments_ui->{'items'} || [] };
+is($appointments_item{'title'}{'text'}, 'Appointments', 'the Appointments screen has its title');
+is($appointments_item{'count'}{'text'}, '2 appointments', 'and the appointment count');
+is($appointments_item{'appointments'}{'role'}, 'list', 'with a scrollable appointment list');
+is($appointments_item{'appointment_0'}{'text'}, 'Dentist - Health - 2026-12-24 - start', 'and a row with label, app, day and type');
+like($appointments_item{'appointment_1'}{'text'}, qr/^Boiler check - Home - \d{4}-\d{2}-\d{2}$/, 'and a row with a numeric timestamp');
+is($appointments_item{'refresh'}{'action'}, 'appointments.refresh', 'Refresh re-reads the appointments');
+my $appointments_scroll = subs::ui_protocol_action('appointments', { type => 'action', kind => 'scroll', target => 'appointments', value => '24' });
+ok($appointments_scroll->{'handled'}, 'scrolling the appointment list is handled');
+my $appointments_refresh = subs::ui_protocol_action('appointments', { type => 'action', kind => 'press', target => 'refresh', value => 'appointments.refresh' });
+ok($appointments_refresh->{'handled'} && $appointments_refresh->{'force'}, 'appointments refresh asks for a fresh state');
+my $empty_appointments = subs::ui_protocol_state('appointments', 480, 320, { appointments => [] }, 2);
+my %empty_appointments_item = map { ($_->{'id'} // '') => $_ } @{ $empty_appointments->{'items'} || [] };
+is($empty_appointments_item{'count'}{'text'}, 'No appointments', 'an empty appointment list says so');
+is($empty_appointments_item{'empty'}{'text'}, 'No appointments', 'with a placeholder line');
+{
+	no warnings 'once';
+	local *subs::appointments_recent = sub { return [ { uuid => 'a1', app => 'Health', name => 'Health', label => 'Dentist', type => 'start', at => 1766539200000 } ]; };
+	local *subs::clock_zone_house = sub { return 'UTC'; };
+	my $live = subs::ui_protocol_state('appointments', 480, 320, undef, 3);
+	my %live_item = map { ($_->{'id'} // '') => $_ } @{ $live->{'items'} || [] };
+	is($live_item{'count'}{'text'}, '1 appointment', 'the Appointments source reads appointments_recent');
+	like($live_item{'appointment_0'}{'text'}, qr/^Dentist - Health - \d{4}-\d{2}-\d{2} - start$/, 'and formats the appointment row');
+}
+{
+	no warnings 'once';
+	require JawnOS::Domain::GuideAppointments;
+	local *subs::db_query = sub { return bless { rows => [
+		{ uuid => 'x1', app => 'health', type => 'start', timestamp => '1766539200000', notes => 'Dentist' },
+		{ uuid => 'x2', app => 'home', type => 'stop', timestamp => '1766539300000', notes => 'Older' },
+	] }, 'FakePeopleRows'; };
+	local *subs::format_name = sub { my $n = shift; return ucfirst $n; };
+	local *subs::appointment_private_now = sub { return 0; };
+	local *subs::private_reachable_now = sub { return 0; };
+	local *subs::private_revealed = sub { return 0; };
+	my $recent = subs::appointments_recent();
+	is(scalar @{$recent}, 2, 'appointments_recent returns the visible rows');
+	is($recent->[0]{'uuid'}, 'x2', 'newest first');
+	is($recent->[0]{'label'}, 'Older', 'with its label');
+	is($recent->[1]{'name'}, 'Health', 'and the formatted app name');
+	local *subs::appointment_private_now = sub { return 1; };
+	my $gated = subs::appointments_recent();
+	is(scalar @{$gated}, 0, 'a private appointment is hidden while the private gate is closed');
+	local *subs::private_reachable_now = sub { return 1; };
+	local *subs::private_revealed = sub { return 1; };
+	my $open = subs::appointments_recent();
+	is(scalar @{$open}, 2, 'and shown when the private gate is open');
+}
+
+my $remote_state = {
+	machines => [
+		{ uuid => 'm1', name => 'laptop', address => '10.0.0.5', reachable => 1, privilege => 'citizen' },
+		{ uuid => 'm2', name => 'phone', address => '', reachable => 0, privilege => '' },
+	],
+	scroll => 0,
+};
+my $remote_ui = subs::ui_protocol_state('remote', 480, 320, $remote_state, 1);
+my %remote_item = map { ($_->{'id'} // '') => $_ } @{ $remote_ui->{'items'} || [] };
+is($remote_item{'title'}{'text'}, 'Remote', 'the Remote screen has its title');
+is($remote_item{'count'}{'text'}, '2 machines', 'and the machine count');
+is($remote_item{'machines'}{'role'}, 'list', 'with a scrollable machine list');
+is($remote_item{'machine_0'}{'text'}, 'laptop - 10.0.0.5 - reachable - citizen', 'and a peer row with address, state and privilege');
+is($remote_item{'machine_1'}{'text'}, 'phone - offline', 'and an offline peer row');
+is($remote_item{'refresh'}{'action'}, 'remote.refresh', 'Refresh re-reads the peers');
+my $remote_scroll = subs::ui_protocol_action('remote', { type => 'action', kind => 'scroll', target => 'machines', value => '24' });
+ok($remote_scroll->{'handled'}, 'scrolling the machine list is handled');
+my $remote_refresh = subs::ui_protocol_action('remote', { type => 'action', kind => 'press', target => 'refresh', value => 'remote.refresh' });
+ok($remote_refresh->{'handled'} && $remote_refresh->{'force'}, 'remote refresh asks for a fresh state');
+my $empty_remote = subs::ui_protocol_state('remote', 480, 320, { machines => [] }, 2);
+my %empty_remote_item = map { ($_->{'id'} // '') => $_ } @{ $empty_remote->{'items'} || [] };
+is($empty_remote_item{'count'}{'text'}, 'No linked machines', 'an empty Remote list says so');
+is($empty_remote_item{'empty'}{'text'}, 'No linked machines', 'with a placeholder line');
+{
+	no warnings 'once';
+	local *subs::signatorial_designer = sub { return 'selfsig'; };
+	local *subs::remote_machine_lister = sub { return [
+		{ uuid => 's', hostname => 'me', signatorial => 'selfsig', ip => '127.0.0.1' },
+		{ uuid => 'm1', hostname => 'laptop', signatorial => 'peersig', ip => '10.0.0.5', connection => 'active', privilege => 'citizen' },
+		{ uuid => 'm2', hostname => '', fqdn => 'phone.lan', signatorial => 'phonesig', lan_ip => '10.0.0.6', lan => 'yes' },
+	]; };
+	my $live = subs::ui_protocol_state('remote', 480, 320, undef, 3);
+	my %live_item = map { ($_->{'id'} // '') => $_ } @{ $live->{'items'} || [] };
+	is($live_item{'count'}{'text'}, '2 machines', 'the Remote source reads remote_machine_lister and drops this machine');
+	is($live_item{'machine_0'}{'text'}, 'laptop - 10.0.0.5 - reachable - citizen', 'and lists a reachable peer');
+	is($live_item{'machine_1'}{'text'}, 'phone.lan - 10.0.0.6 - reachable', 'and a LAN peer by its fqdn and lan address');
+}
+
+my $locked_security_state = { locked => 1, reason => 'Security is locked. Unlock it with your fingerprint first.' };
+my $locked_security_ui = subs::ui_protocol_state('security', 480, 320, $locked_security_state, 1);
+my %locked_security_item = map { ($_->{'id'} // '') => $_ } @{ $locked_security_ui->{'items'} || [] };
+is($locked_security_item{'title'}{'text'}, 'Security', 'the Security screen has its title');
+is($locked_security_item{'count'}{'text'}, 'Locked', 'a locked Security screen says Locked');
+like($locked_security_item{'empty'}{'text'}, qr/Unlock it with your fingerprint/, 'and shows the locked reason');
+is($locked_security_item{'refresh'}{'action'}, 'security.refresh', 'Refresh re-reads Security');
+my $security_state = { locked => 0, items => [
+	{ key => 'lock', label => 'House lock', value => 'the house is open on this device' },
+	{ key => 'devices', label => 'Paired devices', value => '2' },
+], scroll => 0 };
+my $security_ui = subs::ui_protocol_state('security', 480, 320, $security_state, 2);
+my %security_item = map { ($_->{'id'} // '') => $_ } @{ $security_ui->{'items'} || [] };
+is($security_item{'count'}{'text'}, '2 items', 'an unlocked Security screen counts its items');
+is($security_item{'security'}{'role'}, 'list', 'with a scrollable security list');
+is($security_item{'item_0'}{'text'}, 'House lock: the house is open on this device', 'and a label: value row');
+is($security_item{'item_1'}{'text'}, 'Paired devices: 2', 'and the device count');
+my $security_scroll = subs::ui_protocol_action('security', { type => 'action', kind => 'scroll', target => 'security', value => '24' });
+ok($security_scroll->{'handled'}, 'scrolling the security list is handled');
+my $security_refresh = subs::ui_protocol_action('security', { type => 'action', kind => 'press', target => 'refresh', value => 'security.refresh' });
+ok($security_refresh->{'handled'} && $security_refresh->{'force'}, 'security refresh asks for a fresh state');
+{
+	no warnings 'once';
+	require JawnOS::Domain::GuideSecurity;
+	local *subs::private_reachable_now = sub { return 0; };
+	local *subs::private_revealed = sub { return 0; };
+	my $overview = subs::security_overview();
+	ok($overview->{'locked'}, 'security_overview keeps the fingerprint gate closed');
+	is(scalar @{ $overview->{'items'} || [] }, 0, 'and returns no items while locked');
+	local *subs::private_reachable_now = sub { return 1; };
+	local *subs::private_revealed = sub { return 1; };
+	local *subs::_guide_security_device = sub { return 'dev1'; };
+	local *subs::_guide_security_house_lock = sub { return { has_padlock => 1, locked => 0, contexts => ['general'] }; };
+	local *subs::_guide_security_devices = sub { return [ { name => 'phone', kind => 'phone' }, { name => 'laptop', kind => 'app' } ]; };
+	local *subs::_guide_security_pending_requests = sub { return [ { name => 'tablet', status => 'pending' } ]; };
+	local *subs::_guide_security_setting_present = sub { return 1; };
+	local *subs::_guide_security_shamir = sub { return { k => 2, n => 3 }; };
+	local *subs::_guide_security_share_counts = sub { return { held => 3, holders => 2, open => 0, has_set => 1 }; };
+	local *subs::_guide_security_rotation = sub { return { pending => 0, phase => 'unknown', last => undef }; };
+	local *subs::lockdown_active = sub { return 0; };
+	my $sec_open = subs::security_overview();
+	is($sec_open->{'locked'}, 0, 'security_overview opens with the fingerprint gate');
+	my %by = map { $_->{'key'} => $_->{'value'} } @{ $sec_open->{'items'} || [] };
+	is($by{'lock'}, 'the house is open on this device', 'and reports the house lock');
+	is($by{'devices'}, '2', 'the paired device count');
+	is($by{'pending'}, '1', 'the waiting request count');
+	is($by{'shares'}, '3 held, 2 holders (2 of 3)', 'the key share counts and policy');
+	is($by{'rotation'}, 'never', 'and the rotation state');
+	local *subs::security_overview = sub { return { ok => 1, locked => 1, reason => 'Locked by gate.' }; };
+	my $locked_live = subs::ui_protocol_state('security', 480, 320, undef, 3);
+	my %locked_live_item = map { ($_->{'id'} // '') => $_ } @{ $locked_live->{'items'} || [] };
+	is($locked_live_item{'count'}{'text'}, 'Locked', 'the Security source follows the locked overview');
+	is($locked_live_item{'empty'}{'text'}, 'Locked by gate.', 'and shows its reason');
+}
+
+my $studio_state = {
+	songs => [
+		{ uuid => 's1', name => 'Demo', at => '2026-12-24' },
+		{ uuid => 's2', name => 'Second', at => 1766539200000 },
+	],
+	last_name => 'Demo',
+	engine => { state => 'ready', backend => 'alsa', device => 'hw:0' },
+	transport => { state => 'stopped' },
+	zone => 'UTC',
+	scroll => 0,
+};
+my $studio_ui = subs::ui_protocol_state('studio', 480, 320, $studio_state, 1);
+my %studio_item = map { ($_->{'id'} // '') => $_ } @{ $studio_ui->{'items'} || [] };
+is($studio_item{'title'}{'text'}, 'Studio', 'the Studio screen has its title');
+is($studio_item{'count'}{'text'}, '2 songs', 'and the song count');
+is($studio_item{'last'}{'text'}, 'Last song: Demo', 'and the last song line');
+is($studio_item{'engine'}{'text'}, 'Engine: ready - alsa (hw:0)', 'and the engine status');
+is($studio_item{'transport'}{'text'}, 'Transport: stopped', 'and the transport state');
+is($studio_item{'songs'}{'role'}, 'list', 'with a scrollable song list');
+is($studio_item{'song_0'}{'text'}, 'Demo - 2026-12-24', 'and a song row with its date');
+like($studio_item{'song_1'}{'text'}, qr/^Second - \d{4}-\d{2}-\d{2}$/, 'and a numeric song date');
+is($studio_item{'refresh'}{'action'}, 'studio.refresh', 'Refresh re-reads Studio');
+my $studio_scroll = subs::ui_protocol_action('studio', { type => 'action', kind => 'scroll', target => 'songs', value => '24' });
+ok($studio_scroll->{'handled'}, 'scrolling the song list is handled');
+my $studio_refresh = subs::ui_protocol_action('studio', { type => 'action', kind => 'press', target => 'refresh', value => 'studio.refresh' });
+ok($studio_refresh->{'handled'} && $studio_refresh->{'force'}, 'studio refresh asks for a fresh state');
+my $empty_studio = subs::ui_protocol_state('studio', 480, 320, { songs => [] }, 2);
+my %empty_studio_item = map { ($_->{'id'} // '') => $_ } @{ $empty_studio->{'items'} || [] };
+is($empty_studio_item{'count'}{'text'}, 'No studio songs', 'an empty Studio says No studio songs');
+is($empty_studio_item{'engine'}{'text'}, 'Engine: not running', 'and says the engine is not running');
+is($empty_studio_item{'empty'}{'text'}, 'No studio songs', 'with a placeholder line');
+{
+	no warnings 'once';
+	require JawnOS::Domain::GuideStudio;
+	local *subs::_guide_studio_songs = sub { return [ { uuid => 's9', app => 'song', name => 'Take nine', timestamp => '1766539200000' } ]; };
+	local *subs::_guide_studio_last_song = sub { return { uuid => 's9', name => 'Take nine' }; };
+	local *subs::_guide_studio_engine_data = sub { return { state => 'ready', backend => 'pipewire', device => 'out' }; };
+	local *subs::_guide_studio_transport_data = sub { return { state => 'playing' }; };
+	local *subs::_guide_studio_library = sub { return []; };
+	local *subs::clock_zone_house = sub { return 'UTC'; };
+	my $overview = subs::studio_overview();
+	is($overview->{'songs'}[0]{'name'}, 'Take nine', 'studio_overview reads the song rows');
+	is($overview->{'last_name'}, 'Take nine', 'and the last song');
+	is($overview->{'engine'}{'state'}, 'ready', 'and the engine state');
+	is($overview->{'transport'}{'state'}, 'playing', 'and the transport state');
+	is($overview->{'pedalboards'}, 0, 'and the saved pedalboard count');
+	my $live = subs::ui_protocol_state('studio', 480, 320, undef, 3);
+	my %live_item = map { ($_->{'id'} // '') => $_ } @{ $live->{'items'} || [] };
+	is($live_item{'count'}{'text'}, '1 song', 'the Studio source reads studio_overview');
+	is($live_item{'last'}{'text'}, 'Last song: Take nine', 'and shows the last song');
+	is($live_item{'engine'}{'text'}, 'Engine: ready - pipewire (out)', 'and the engine line');
+}
+
+my $synth_state = {
+	families => [
+		{ name => 'Bass', count => 2, presets => [ 'Sub', 'Pluck' ] },
+		{ name => 'Pad', count => 1, presets => [ 'Soft' ] },
+	],
+	total_families => 2,
+	total_presets => 3,
+	scroll => 0,
+};
+my $synth_ui = subs::ui_protocol_state('synth', 480, 320, $synth_state, 1);
+my %synth_item = map { ($_->{'id'} // '') => $_ } @{ $synth_ui->{'items'} || [] };
+is($synth_item{'title'}{'text'}, 'Synth', 'the Synth screen has its title');
+is($synth_item{'count'}{'text'}, '2 families - 3 presets', 'and the family and preset counts');
+is($synth_item{'families'}{'role'}, 'list', 'with a scrollable family list');
+is($synth_item{'family_0'}{'text'}, 'Bass - 2 presets', 'and a family row with its preset count');
+is($synth_item{'family_1'}{'text'}, 'Pad - 1 preset', 'and a single-preset family');
+is($synth_item{'refresh'}{'action'}, 'synth.refresh', 'Refresh re-reads Synth');
+my $synth_scroll = subs::ui_protocol_action('synth', { type => 'action', kind => 'scroll', target => 'families', value => '24' });
+ok($synth_scroll->{'handled'}, 'scrolling the family list is handled');
+my $synth_refresh = subs::ui_protocol_action('synth', { type => 'action', kind => 'press', target => 'refresh', value => 'synth.refresh' });
+ok($synth_refresh->{'handled'} && $synth_refresh->{'force'}, 'synth refresh asks for a fresh state');
+my $empty_synth = subs::ui_protocol_state('synth', 480, 320, { families => [] }, 2);
+my %empty_synth_item = map { ($_->{'id'} // '') => $_ } @{ $empty_synth->{'items'} || [] };
+is($empty_synth_item{'count'}{'text'}, 'No synth presets', 'an empty Synth library says so');
+is($empty_synth_item{'empty'}{'text'}, 'No synth presets', 'with a placeholder line');
+{
+	no warnings 'once';
+	require JawnOS::Domain::GuideSynth;
+	local *subs::_guide_synth_library = sub { return { families => [ { name => 'Bass', count => 2, presets => [ 'Sub', 'Pluck' ] } ], presets => [], total_families => 1, total_presets => 2 }; };
+	my $overview = subs::synth_overview();
+	is($overview->{'families'}[0]{'name'}, 'Bass', 'synth_overview reads the library families');
+	is($overview->{'families'}[0]{'count'}, 2, 'with their preset counts');
+	is($overview->{'total_presets'}, 2, 'and the total preset count');
+	my $live = subs::ui_protocol_state('synth', 480, 320, undef, 3);
+	my %live_item = map { ($_->{'id'} // '') => $_ } @{ $live->{'items'} || [] };
+	is($live_item{'count'}{'text'}, '1 family - 2 presets', 'the Synth source reads synth_overview');
+	is($live_item{'family_0'}{'text'}, 'Bass - 2 presets', 'and lists the family');
+}
+{
+	no warnings 'once';
+	my $dir = tempdir(CLEANUP => 1);
+	my $js = "$dir/presets.js";
+	open(my $fh, '>', $js) or die "open $js: $!";
+	print $fh "var SYNTH_PRESETS = [\n"
+		. "  { name: 'Bass', base: {}, presets: [ ['Sub', { cutoff: 200 }], ['Pluck', {}] ] },\n"
+		. "  { name: 'Pad', base: {}, presets: [ ['Soft', { cutoff: 900 }] ] }\n"
+		. "];\n";
+	close $fh;
+	local *subs::_guide_synth_library_file = sub { return $js; };
+	my $overview = subs::synth_overview();
+	is($overview->{'total_families'}, 2, 'synth_overview parses the presets file families');
+	is($overview->{'total_presets'}, 3, 'and counts its presets');
+	is($overview->{'families'}[0]{'name'}, 'Bass', 'naming the first family');
+	is(scalar @{ $overview->{'families'}[0]{'presets'} || [] }, 2, 'with its preset names');
+}
+
+# --- A1 depth: Folders navigation, Inventory measures, Travel route detail ---
+
+{
+	no warnings 'once';
+	local *subs::folders_home_listing = sub {
+		my $rel = shift;
+		return { ok => 1, name => length $rel ? 'Docs' : 'Home', path => '/home/x', rel => $rel,
+			entries => length $rel
+				? [ { name => 'plan.txt', dir => 0, sealed => 0 } ]
+				: [ { name => 'docs', dir => 1, sealed => 0 }, { name => 'note.txt', dir => 0, sealed => 0 } ] };
+	};
+	local *subs::folders_pending_queue = sub { return [ { id => 'j1', task => 'cloud_sync', state => 'active', line => 'job j1; cloud sync; is active' } ]; };
+	local *subs::folders_home_status = sub { return { ok => 1, free_text => '12 GB', total_text => '100 GB' }; };
+	%subs::UI_PROTOCOL_FOLDERS_VIEW = (scroll => 0, scroll_max => 0, rel => '', names => [], dirs => []);
+	my $live = subs::ui_protocol_state('folders', 480, 320, undef, 10);
+	my %li = map { ($_->{'id'} // '') => $_ } @{ $live->{'items'} || [] };
+	is($li{'space'}{'text'}, 'Free space: 12 GB of 100 GB', 'the Folders screen shows the free space');
+	is($li{'pending_count'}{'text'}, '1 pending', 'and the pending job count');
+	is($li{'pending_0'}{'text'}, 'job j1; cloud sync; is active', 'with the pending job row');
+	is($li{'entry_0'}{'action'}, 'folders.open:0', 'a folder row opens the child folder');
+	ok(!defined $li{'entry_1'}{'action'}, 'a file row has no open action');
+	my $opened = subs::ui_protocol_action('folders', { type => 'action', kind => 'press', target => 'entry_0', value => 'folders.open:0' });
+	ok($opened->{'handled'} && $opened->{'changed'}, 'opening a child folder is handled');
+	is(subs::_ui_protocol_folders_view()->{'rel'}, 'docs', 'and enters the child folder');
+	my $child = subs::ui_protocol_state('folders', 480, 320, undef, 11);
+	my %ci = map { ($_->{'id'} // '') => $_ } @{ $child->{'items'} || [] };
+	is($ci{'count'}{'text'}, 'Docs - 1 entry', 'the child folder listing is shown');
+	is($ci{'back'}{'action'}, 'folders.back', 'with a Back button');
+	my $back = subs::ui_protocol_action('folders', { type => 'action', kind => 'press', target => 'back', value => 'folders.back' });
+	ok($back->{'handled'} && $back->{'changed'}, 'going back is handled');
+	is(subs::_ui_protocol_folders_view()->{'rel'}, '', 'and returns to the home listing');
+}
+{
+	no warnings 'once';
+	require JawnOS::Domain::GuideFolders;
+	local *subs::_guide_folders_jobs = sub { return [
+		{ id => 'j1', task => 'archive_transfer', state => 'active', item => { path => '/home/x/a.enc' }, progress => '50%' },
+		{ id => 'j2', task => 'cloud_sync', state => 'done' },
+	]; };
+	my $queue = subs::folders_pending_queue();
+	is(scalar @{$queue}, 1, 'folders_pending_queue keeps the active/inactive jobs');
+	is($queue->[0]{'id'}, 'j1', 'with the job id');
+	is($queue->[0]{'line'}, 'job j1; archive transfer; is active; for a.enc (sealed); 50%', 'and a bounded job line');
+	local *subs::_guide_folders_self_space = sub { return { status => 'ok', free_bytes => 2000, total_bytes => 10000 }; };
+	local *subs::data_size = sub { my $n = shift; return $n == 2000 ? '2 KB' : '10 KB'; };
+	my $status = subs::folders_home_status();
+	is($status->{'ok'}, 1, 'folders_home_status reports the space');
+	is($status->{'free_text'}, '2 KB', 'with the free text');
+	is($status->{'total_text'}, '10 KB', 'and the total text');
+}
+{
+	no warnings 'once';
+	local *subs::inventory_app_overview = sub { return [ { app => 'app', name => 'App', records => 2, duration => 5000, duration_text => '5 sec', total => 0 } ]; };
+	local *subs::inventory_app_measures = sub { return [
+		{ name => 'steps', count => 2, total => 3000, high => 2000, low => 1000, last => 2000, unit => '' },
+		{ name => 'weight', count => 1, total => 70, high => 70, low => 70, last => 70, unit => 'kg' },
+	]; };
+	%subs::UI_PROTOCOL_INVENTORY_VIEW = (scroll => 0, scroll_max => 0, app => '', measure => 0, apps => [], measure_count => 0);
+	my $overview = subs::ui_protocol_state('inventory', 480, 320, undef, 10);
+	my %oi = map { ($_->{'id'} // '') => $_ } @{ $overview->{'items'} || [] };
+	is($oi{'app_0'}{'action'}, 'inventory.select:0', 'an app row selects the app');
+	my $sel = subs::ui_protocol_action('inventory', { type => 'action', kind => 'press', target => 'app_0', value => 'inventory.select:0' });
+	ok($sel->{'handled'} && $sel->{'changed'}, 'selecting an app is handled');
+	is(subs::_ui_protocol_inventory_view()->{'app'}, 'app', 'and remembers the app');
+	my $measured = subs::ui_protocol_state('inventory', 480, 320, undef, 11);
+	my %mi = map { ($_->{'id'} // '') => $_ } @{ $measured->{'items'} || [] };
+	is($mi{'count'}{'text'}, 'App - 2 measures', 'the measures view names the app and count');
+	is($mi{'measure'}{'text'}, 'steps - 2 readings - last 2000 (high 2000, low 1000)', 'and shows the first measure');
+	is($mi{'measure_btn'}{'action'}, 'inventory.measure', 'with a Measure button');
+	is($mi{'back'}{'action'}, 'inventory.back', 'and a Back button');
+	my $next = subs::ui_protocol_action('inventory', { type => 'action', kind => 'press', target => 'measure_btn', value => 'inventory.measure' });
+	ok($next->{'handled'} && $next->{'changed'}, 'cycling the measure is handled');
+	is(subs::_ui_protocol_inventory_view()->{'measure'}, 1, 'and moves to the next measure');
+	my $second = subs::ui_protocol_state('inventory', 480, 320, undef, 12);
+	my %s2 = map { ($_->{'id'} // '') => $_ } @{ $second->{'items'} || [] };
+	is($s2{'measure'}{'text'}, 'weight - 1 reading - last 70 kg (high 70 kg, low 70 kg)', 'the second measure is shown');
+	my $back = subs::ui_protocol_action('inventory', { type => 'action', kind => 'press', target => 'back', value => 'inventory.back' });
+	ok($back->{'handled'} && $back->{'changed'}, 'going back is handled');
+	is(subs::_ui_protocol_inventory_view()->{'app'}, '', 'and returns to the overview');
+}
+{
+	no warnings 'once';
+	require JawnOS::Domain::GuideInventory;
+	local *subs::unformat_name = sub { return lc shift; };
+	local *subs::settings_grabber = sub { return { app_measures => '{"steps":{"unit":"steps"}}' }; };
+	local *subs::db_query = sub { return bless { rows => [
+		{ uuid => 'r1', app => 'app', timestamp => '1000', measures => '[{"steps":100},{"steps":300,"weight":70}]' },
+		{ uuid => 'r2', app => 'app', timestamp => '2000', measures => '[{"steps":200}]' },
+	] }, 'FakePeopleRows'; };
+	my $rows = subs::inventory_app_measures('App');
+	my %by = map { $_->{'name'} => $_ } @{$rows};
+	ok($by{'steps'}, 'inventory_app_measures reads the app measures');
+	is($by{'steps'}{'count'}, 3, 'with the reading count');
+	is($by{'steps'}{'total'}, 600, 'the total');
+	is($by{'steps'}{'high'}, 300, 'the high');
+	is($by{'steps'}{'low'}, 100, 'the low');
+	is($by{'steps'}{'last'}, 200, 'and the latest value');
+	is($by{'steps'}{'unit'}, 'steps', 'with the configured unit');
+	is($by{'weight'}{'last'}, 70, 'and a second measure from the readings');
+}
+{
+	no warnings 'once';
+	local *subs::travel_place_list = sub { return [ { app => 'home', name => 'Home', lat => 1, lon => 2 } ]; };
+	local *subs::travel_trip_list = sub { return [ { uuid => 't9', app => 'home', name => 'Home', at => 1766539200000, fixes => 2 } ]; };
+	local *subs::travel_trip_detail = sub {
+		my $uuid = shift;
+		return { ok => 1, uuid => $uuid, name => 'Home', at => 1766539200000, fixes => 2,
+			distance_text => '1.2 km', places => [ 'Home', 'School' ],
+			points => [ { lat => 1, lon => 2, at => 1766539200000 }, { lat => 1.1, lon => 2.1, at => 1766539300000 } ] };
+	};
+	local *subs::clock_zone_house = sub { return 'UTC'; };
+	local *subs::rightNow = sub { return 1798241764000; };
+	%subs::UI_PROTOCOL_TRAVEL_VIEW = (scroll => 0, scroll_max => 0, period => 30, uuid => '', trips => []);
+	my $live = subs::ui_protocol_state('travel', 480, 320, undef, 10);
+	my %li = map { ($_->{'id'} // '') => $_ } @{ $live->{'items'} || [] };
+	is($li{'period'}{'text'}, '30 days', 'the Travel screen shows the trip window');
+	is($li{'period'}{'action'}, 'travel.period', 'with a period button');
+	is($li{'trip_0'}{'action'}, 'travel.select:0', 'a trip row selects the trip');
+	my $period_action = subs::ui_protocol_action('travel', { type => 'action', kind => 'press', target => 'period', value => 'travel.period' });
+	ok($period_action->{'handled'} && $period_action->{'changed'}, 'cycling the trip window is handled');
+	is(subs::_ui_protocol_travel_view()->{'period'}, 90, 'to the next window');
+	my $select = subs::ui_protocol_action('travel', { type => 'action', kind => 'press', target => 'trip_0', value => 'travel.select:0' });
+	ok($select->{'handled'} && $select->{'changed'}, 'selecting a trip is handled');
+	is(subs::_ui_protocol_travel_view()->{'uuid'}, 't9', 'and remembers the trip');
+	my $detail = subs::ui_protocol_state('travel', 480, 320, undef, 11);
+	my %di = map { ($_->{'id'} // '') => $_ } @{ $detail->{'items'} || [] };
+	like($di{'detail'}{'text'}, qr/^Home - \d{4}-\d{2}-\d{2} - 2 fixes - 1\.2 km$/, 'the trip detail line shows date, fixes and distance');
+	is($di{'detail_route'}{'text'}, 'Route: Home -> School', 'and the route places');
+	is($di{'back'}{'action'}, 'travel.back', 'with a Back button');
+	my $back = subs::ui_protocol_action('travel', { type => 'action', kind => 'press', target => 'back', value => 'travel.back' });
+	ok($back->{'handled'} && $back->{'changed'}, 'going back is handled');
+	is(subs::_ui_protocol_travel_view()->{'uuid'}, '', 'and closes the detail');
+}
+{
+	no warnings 'once';
+	require JawnOS::Domain::GuideTravel;
+	local *subs::_guide_travel_trips = sub { return [ { uuid => 't1', app => 'home', name => 'Home', at => 100, fixes => 2 } ]; };
+	local *subs::_guide_travel_fixes = sub { return [
+		{ app => 'home', lat => 1, lon => 2, timestamp => 100, uuid => 't1-1' },
+		{ app => 'home', lat => 1.1, lon => 2.1, timestamp => 200, uuid => 't1-2' },
+		{ app => 'home', lat => 9, lon => 9, timestamp => 300, uuid => 'other' },
+	]; };
+	local *subs::_guide_travel_nearest_place = sub { return { place => { name => 'Home' }, metres => 5 }; };
+	local *subs::_guide_travel_metres = sub { return 100; };
+	my $detail = subs::travel_trip_detail('t1', 0, 1000);
+	is($detail->{'ok'}, 1, 'travel_trip_detail reads the chosen trip');
+	is($detail->{'fixes'}, 2, 'and counts only its fixes');
+	is($detail->{'points'}[0]{'place'}, 'Home', 'and names the nearest place of the first fix');
+	is($detail->{'distance_text'}, '100 m', 'and reports the route distance');
+	is($detail->{'places'}[0], 'Home', 'with the route place list');
+	my $missing = subs::travel_trip_detail('nope', 0, 1000);
+	is($missing->{'ok'}, 0, 'a trip outside the window is refused');
+	my $empty = subs::travel_trip_detail('', 0, 1000);
+	is($empty->{'ok'}, 0, 'and a blank trip is refused');
+}
+
+like($design, qr/A1 Appointments, Remote, Security, Studio and Synth protocol screens landed/, 'the design note records the five remaining screens');
+like($matrix, qr/Appointments, Remote, Security, Studio and Synth are ported to protocol screens/, 'and the acceptance plan names them');
+like($design, qr/A1 Folders navigation, Inventory measures and Travel route detail landed/, 'the design note records the A1 depth');
+like($matrix, qr/Folders can open a child folder, Inventory cycles an app/, 'and the acceptance plan names the depth');
 
 done_testing();

@@ -485,4 +485,40 @@ sub guide_studio_answer {
 	return { ok => 1, speech => 'Studio: ' . join('; ', @parts) . '.' };
 }
 
+# Read-only Studio summary for the native Studio screen. Reads the song rows
+# and the engine/transport status from the domain/settings seam only - no Mojo
+# controller or open browser window is required.
+sub studio_overview {
+	my $songs = _guide_studio_songs();
+	my $last = _guide_studio_last_song();
+	my $engine = _guide_studio_engine_data();
+	my $transport = _guide_studio_transport_data();
+	my @out;
+	foreach my $song (@{ ref $songs eq 'ARRAY' ? $songs : [] }) {
+		next unless ref $song eq 'HASH';
+		my $name = _guide_studio_clean($song->{'name'});
+		$name = 'studio song' unless length $name;
+		push @out, {
+			uuid => defined $song->{'uuid'} ? "$song->{'uuid'}" : '',
+			app => defined $song->{'app'} ? "$song->{'app'}" : '',
+			name => $name,
+			at => _guide_studio_num($song->{'timestamp'}) // 0,
+		};
+	}
+	return {
+		ok => 1,
+		songs => \@out,
+		last_uuid => ($last && defined $last->{'uuid'}) ? "$last->{'uuid'}" : '',
+		last_name => ($last && defined $last->{'name'}) ? "$last->{'name'}" : '',
+		engine => {
+			state => lc _guide_studio_clean($engine->{'state'}),
+			backend => _guide_studio_clean($engine->{'backend'}),
+			device => _guide_studio_clean($engine->{'device'}),
+		},
+		transport => { state => lc _guide_studio_clean($transport->{'state'}) },
+		pedalboards => scalar @{ _guide_studio_library('pedalboards') },
+		master_racks => scalar @{ _guide_studio_library('master_racks') },
+	};
+}
+
 1;

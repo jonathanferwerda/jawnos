@@ -2,15 +2,19 @@ package subs;
 
 # UiFolders: the Folders app's protocol screen.
 #
-# Read-only glance over the home folder listing (subs::folders_home_listing):
-# it lists folders first, then files, marks sealed names and respects the same
-# private lock as the Folders panel; scrolls with the wheel and keys and
-# re-reads on Refresh.  Loaded by UiProtocol.
+# Read-only glance over a folder listing inside home (subs::folders_home_listing):
+# it lists folders first, then files and sealed names, opens a child folder,
+# shows the archive queue (subs::folders_pending_queue) and this machine's
+# free space (subs::folders_home_status).  It keeps the same private lock as
+# the spoken answer, scrolls with the wheel and keys and re-reads on Refresh.
+# Loaded by UiProtocol.
 use strict;
 use warnings;
 use utf8;
 
-our %UI_PROTOCOL_FOLDERS_VIEW = ( scroll => 0, scroll_max => 0 );
+our %UI_PROTOCOL_FOLDERS_VIEW = (
+	scroll => 0, scroll_max => 0, rel => '', names => [], dirs => [],
+);
 
 sub _ui_protocol_folders_view {
 	return \%UI_PROTOCOL_FOLDERS_VIEW;
@@ -26,7 +30,8 @@ sub _ui_protocol_folders_clean {
 
 sub _ui_protocol_folders_source {
 	local $@;
-	my $res = eval { &subs::folders_home_listing('') };
+	my $rel = _ui_protocol_folders_clean($UI_PROTOCOL_FOLDERS_VIEW{'rel'});
+	my $res = eval { &subs::folders_home_listing($rel) };
 	$res = { ok => 0, entries => [], name => '', error => '' } unless ref $res eq 'HASH';
 	my @entries;
 	foreach my $entry (@{ ref $res->{'entries'} eq 'ARRAY' ? $res->{'entries'} : [] }) {
@@ -39,12 +44,36 @@ sub _ui_protocol_folders_source {
 			sealed => $entry->{'sealed'} ? 1 : 0,
 		};
 	}
+	my (@pending, $free_text, $total_text);
+	unless ($res->{'locked'}) {
+		my $pending_raw = eval { &subs::folders_pending_queue() } || [];
+		foreach my $job (@{ ref $pending_raw eq 'ARRAY' ? $pending_raw : [] }) {
+			next unless ref $job eq 'HASH';
+			my $line = _ui_protocol_folders_clean($job->{'line'});
+			next unless length $line;
+			push @pending, {
+				id => _ui_protocol_folders_clean($job->{'id'}),
+				task => _ui_protocol_folders_clean($job->{'task'}),
+				state => _ui_protocol_folders_clean($job->{'state'}),
+				line => $line,
+			};
+		}
+		my $status = eval { &subs::folders_home_status() } || {};
+		if (ref $status eq 'HASH') {
+			$free_text = _ui_protocol_folders_clean($status->{'free_text'});
+			$total_text = _ui_protocol_folders_clean($status->{'total_text'});
+		}
+	}
 	return {
 		ok => $res->{'ok'} ? 1 : 0,
 		locked => $res->{'locked'} ? 1 : 0,
 		name => _ui_protocol_folders_clean($res->{'name'}),
+		rel => $rel,
 		error => _ui_protocol_folders_clean($res->{'error'}),
 		entries => \@entries,
+		pending => \@pending,
+		free_text => (defined $free_text ? $free_text : ''),
+		total_text => (defined $total_text ? $total_text : ''),
 		scroll => int($UI_PROTOCOL_FOLDERS_VIEW{'scroll'} || 0),
 	};
 }
@@ -62,7 +91,11 @@ sub _ui_protocol_folders_screen {
 	my $state = ref $raw eq 'HASH' ? $raw : {};
 	my $rows_in = ref $state->{'entries'} eq 'ARRAY' ? $state->{'entries'} : [];
 	my @rows = grep { ref $_ eq 'HASH' } @{$rows_in};
+	my $pending_in = ref $state->{'pending'} eq 'ARRAY' ? $state->{'pending'} : [];
+	my @pending = grep { ref $_ eq 'HASH' } @{$pending_in};
 	my $count = scalar @rows;
+	my $pending_count = scalar @pending;
+	my $locked = $state->{'locked'} ? 1 : 0;
 	my $w = int($width || 0) || 480;
 	$w = 240 if $w < 240;
 	my $h = int($height || 0) || 320;
@@ -78,7 +111,7 @@ sub _ui_protocol_folders_screen {
 			_ui_protocol_ui('Folders'), '#ffffff', 2),
 	);
 	my $count_text;
-	if ($state->{'locked'}) {
+	if ($locked) {
 		$count_text = _ui_protocol_ui('Locked');
 	}
 	elsif (length $state->{'error'}) {
@@ -94,27 +127,49 @@ sub _ui_protocol_folders_screen {
 	push @out, ui_protocol_text('count', [ $pad, $pad + 20, $text_w, 7 ],
 		ui_protocol_fit_text($count_text, $text_w, 1), '#a0afc3', 1);
 
+	my $meta_y = $pad + 30;
+	unless ($locked) {
+		my $free_text = _ui_protocol_folders_clean($state->{'free_text'});
+		if (length $free_text) {
+			my $total_text = _ui_protocol_folders_clean($state->{'total_text'});
+			my $space_text = _ui_protocol_ui('Free space') . ': ' . $free_text
+				. (length $total_text ? ' ' . _ui_protocol_ui('of') . ' ' . $total_text : '');
+			push @out, ui_protocol_text('space', [ $pad, $meta_y, $text_w, 7 ],
+				ui_protocol_fit_text($space_text, $text_w, 1), '#a0afc3', 1);
+			$meta_y += 10;
+		}
+		my $pending_text = $pending_count
+			? sprintf('%d %s', $pending_count, _ui_protocol_ui('pending'))
+			: _ui_protocol_ui('No pending jobs');
+		push @out, ui_protocol_text('pending_count', [ $pad, $meta_y, $text_w, 7 ],
+			ui_protocol_fit_text($pending_text, $text_w, 1), '#a0afc3', 1);
+		$meta_y += 10;
+	}
+
 	my $button_h = 28;
 	my $button_y = $h - $pad - $button_h;
-	my $list_y = $pad + 30;
+	my $list_y = $meta_y + 2;
 	my $list_h = $button_y - $pad - $list_y;
 	$list_h = 40 if $list_h < 40;
 	my $row_h = 24;
 	my $viewport = $list_h - 8;
 	$viewport = 1 if $viewport < 1;
-	my $scroll_max = $count * $row_h - $viewport;
+	my $total_rows = $count + ($locked ? 0 : $pending_count);
+	my $scroll_max = $total_rows * $row_h - $viewport;
 	$scroll_max = 0 if $scroll_max < 0;
 	my $scroll = int($state->{'scroll'} || 0);
 	$scroll = 0 if $scroll < 0;
 	$scroll = $scroll_max if $scroll > $scroll_max;
 	$UI_PROTOCOL_FOLDERS_VIEW{'scroll'} = $scroll;
 	$UI_PROTOCOL_FOLDERS_VIEW{'scroll_max'} = $scroll_max;
+	$UI_PROTOCOL_FOLDERS_VIEW{'names'} = [ map { $_->{'name'} } @rows ];
+	$UI_PROTOCOL_FOLDERS_VIEW{'dirs'} = [ map { $_->{'dir'} ? 1 : 0 } @rows ];
 
 	push @out, ui_protocol_list('entries', [ $pad, $list_y, $text_w, $list_h ],
 		'#111927', $scroll, $scroll_max, text_color => '#ffffff', radius => 6);
 	my $clip = [ $pad + 2, $list_y + 2, $text_w - 10, $list_h - 4 ];
 	if (!$count) {
-		my $placeholder = $state->{'locked'} ? _ui_protocol_ui('Folder is locked')
+		my $placeholder = $locked ? _ui_protocol_ui('Folder is locked')
 			: length $state->{'error'} ? $state->{'error'}
 			: _ui_protocol_ui('This folder is empty');
 		push @out, ui_protocol_text('empty',
@@ -124,15 +179,41 @@ sub _ui_protocol_folders_screen {
 	else {
 		for my $index (0 .. $#rows) {
 			my $y = $list_y + 4 + $index * $row_h - $scroll;
-			push @out, ui_protocol_text("entry_$index",
+			my $line = ui_protocol_fit_text(_ui_protocol_folders_line($rows[$index]), $text_w - 20, 1);
+			if ($rows[$index]->{'dir'}) {
+				push @out, ui_protocol_button("entry_$index",
+					[ $pad + 4, $y, $text_w - 16, $row_h - 2 ],
+					$line, '#182636', '#ffffff', "folders.open:$index",
+					radius => 4, clip => $clip, scale => 1);
+			}
+			else {
+				push @out, ui_protocol_text("entry_$index",
+					[ $pad + 6, $y, $text_w - 20, $row_h - 4 ],
+					$line, '#ffffff', 1, clip => $clip);
+			}
+		}
+	}
+	unless ($locked) {
+		for my $index (0 .. $#pending) {
+			my $row = $count + $index;
+			my $y = $list_y + 4 + $row * $row_h - $scroll;
+			push @out, ui_protocol_text("pending_$index",
 				[ $pad + 6, $y, $text_w - 20, $row_h - 4 ],
-				ui_protocol_fit_text(_ui_protocol_folders_line($rows[$index]), $text_w - 20, 1),
-				'#ffffff', 1, clip => $clip);
+				ui_protocol_fit_text(_ui_protocol_folders_clean($pending[$index]->{'line'}), $text_w - 20, 1),
+				'#a0afc3', 1, clip => $clip);
 		}
 	}
 
-	push @out, ui_protocol_button('refresh', [ $pad, $button_y, 110, $button_h ],
-		_ui_protocol_ui('Refresh'), '#233044', '#ffffff', 'folders.refresh', radius => 6);
+	if (length _ui_protocol_folders_clean($state->{'rel'})) {
+		push @out, ui_protocol_button('back', [ $pad, $button_y, 110, $button_h ],
+			_ui_protocol_ui('Back'), '#233044', '#ffffff', 'folders.back', radius => 6);
+		push @out, ui_protocol_button('refresh', [ $pad + 122, $button_y, 110, $button_h ],
+			_ui_protocol_ui('Refresh'), '#233044', '#ffffff', 'folders.refresh', radius => 6);
+	}
+	else {
+		push @out, ui_protocol_button('refresh', [ $pad, $button_y, 110, $button_h ],
+			_ui_protocol_ui('Refresh'), '#233044', '#ffffff', 'folders.refresh', radius => 6);
+	}
 	return \@out;
 }
 
@@ -146,6 +227,31 @@ sub _ui_protocol_folders_scroll {
 	return { handled => 1, changed => 1 };
 }
 
+sub _ui_protocol_folders_open {
+	my ($index) = @_;
+	my $names = ref $UI_PROTOCOL_FOLDERS_VIEW{'names'} eq 'ARRAY' ? $UI_PROTOCOL_FOLDERS_VIEW{'names'} : [];
+	my $dirs = ref $UI_PROTOCOL_FOLDERS_VIEW{'dirs'} eq 'ARRAY' ? $UI_PROTOCOL_FOLDERS_VIEW{'dirs'} : [];
+	return { handled => 1 } unless $index >= 0 && $index < scalar @{$names} && $dirs->[$index];
+	my $name = $names->[$index];
+	return { handled => 1 } unless defined $name && length $name;
+	my $rel = _ui_protocol_folders_clean($UI_PROTOCOL_FOLDERS_VIEW{'rel'});
+	$UI_PROTOCOL_FOLDERS_VIEW{'rel'} = length $rel ? $rel . '/' . $name : $name;
+	$UI_PROTOCOL_FOLDERS_VIEW{'scroll'} = 0;
+	return { handled => 1, changed => 1 };
+}
+
+sub _ui_protocol_folders_back {
+	my $rel = _ui_protocol_folders_clean($UI_PROTOCOL_FOLDERS_VIEW{'rel'});
+	if ($rel =~ m{^(.*)/[^/]+$}) {
+		$UI_PROTOCOL_FOLDERS_VIEW{'rel'} = $1;
+	}
+	else {
+		$UI_PROTOCOL_FOLDERS_VIEW{'rel'} = '';
+	}
+	$UI_PROTOCOL_FOLDERS_VIEW{'scroll'} = 0;
+	return { handled => 1, changed => 1 };
+}
+
 sub _ui_protocol_folders_action {
 	my ($message) = @_;
 	return { handled => 0 } unless ref $message eq 'HASH';
@@ -155,6 +261,13 @@ sub _ui_protocol_folders_action {
 	if (($kind eq 'press' || !length $kind)
 		&& ($value eq 'folders.refresh' || $target eq 'refresh')) {
 		return { handled => 1, force => 1 };
+	}
+	if (($kind eq 'press' || !length $kind) && $value =~ /^folders\.open:(\d+)$/) {
+		return _ui_protocol_folders_open(int($1));
+	}
+	if (($kind eq 'press' || !length $kind)
+		&& ($value eq 'folders.back' || $target eq 'back')) {
+		return _ui_protocol_folders_back();
 	}
 	if ($kind eq 'scroll' && $target eq 'entries') {
 		my $delta = int($value);

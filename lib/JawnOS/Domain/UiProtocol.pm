@@ -716,6 +716,11 @@ require JawnOS::Domain::UiInventory;
 require JawnOS::Domain::UiFolders;
 require JawnOS::Domain::UiChat;
 require JawnOS::Domain::UiMeasures;
+require JawnOS::Domain::UiAppointments;
+require JawnOS::Domain::UiRemote;
+require JawnOS::Domain::UiSecurity;
+require JawnOS::Domain::UiStudio;
+require JawnOS::Domain::UiSynth;
 
 ui_protocol_register(
 	app => 'clock',

@@ -575,4 +575,32 @@ sub guide_appointments_answer {
 	return { ok => 1, speech => $speech . '.' };
 }
 
+# The visible appointment rows for the native Appointments screen, newest
+# first and bounded. It reuses the spoken answer's own row rule (the app
+# visibility and private gate) so a private appointment never appears while
+# the gate is closed.
+sub appointments_recent {
+	my ($count) = @_;
+	$count = 200 unless defined $count && "$count" =~ /^\d+$/ && $count > 0;
+	$count = 500 if $count > 500;
+	my $rows = _guide_appointments_rows(undef);
+	my @sorted = sort { ($b->{'ts'} // 0) <=> ($a->{'ts'} // 0) } @{ ref $rows eq 'ARRAY' ? $rows : [] };
+	splice(@sorted, $count) if @sorted > $count;
+	my @out;
+	foreach my $row (@sorted) {
+		next unless ref $row eq 'HASH';
+		my $app = defined $row->{'app'} ? "$row->{'app'}" : '';
+		next unless length $app;
+		push @out, {
+			uuid => defined $row->{'uuid'} ? "$row->{'uuid'}" : '',
+			app => $app,
+			name => _guide_appointments_app_name($app),
+			label => _guide_appointments_label($row),
+			type => defined $row->{'type'} ? "$row->{'type'}" : '',
+			at => defined $row->{'ts'} ? int($row->{'ts'}) : 0,
+		};
+	}
+	return \@out;
+}
+
 1;

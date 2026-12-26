@@ -824,4 +824,60 @@ sub travel_trip_list {
 	return [ reverse @out ];
 }
 
+# One trip's route and nearest-place detail for the native Travel screen,
+# inside the same [begin, end) window as travel_trip_list. Wraps the spoken
+# answer's own fix and place readers.
+sub travel_trip_detail {
+	my ($uuid, $begin, $end) = @_;
+	$uuid = defined $uuid && !ref $uuid ? "$uuid" : '';
+	return { ok => 0, error => 'No trip chosen.', uuid => '', points => [] } unless length $uuid;
+	my $now = eval { &subs::rightNow() } || time() * 1000;
+	$end = $now unless defined $end && "$end" =~ /^-?\d+$/;
+	$begin = $end - 30 * 86400 * 1000 unless defined $begin && "$begin" =~ /^-?\d+$/;
+	my $trips = travel_trip_list($begin, $end);
+	my ($trip) = grep { ref $_ eq 'HASH' && ($_->{'uuid'} // '') eq $uuid } @{ ref $trips eq 'ARRAY' ? $trips : [] };
+	return { ok => 0, error => 'That trip is not in this window.', uuid => $uuid, points => [] } unless $trip;
+	my @fixes;
+	foreach my $fix (@{ _guide_travel_fixes($begin, $end, 'asc') }) {
+		next unless ref $fix eq 'HASH';
+		my $fuuid = $fix->{'uuid'} // '';
+		next unless $fuuid eq $uuid || index($fuuid, $uuid . '-') == 0;
+		push @fixes, $fix;
+	}
+	my (@points, @places, $metres, $prev);
+	foreach my $fix (@fixes) {
+		my $lat = $fix->{'lat'};
+		my $lon = $fix->{'lon'};
+		my $near = _guide_travel_nearest_place($lat, $lon);
+		my $place = $near ? _guide_travel_clean($near->{'place'}->{'name'}) : '';
+		my $place_metres = $near ? $near->{'metres'} : undef;
+		if ($prev) {
+			my $m = _guide_travel_metres($prev, $fix);
+			$metres += $m if defined $m;
+		}
+		$prev = $fix;
+		push @points, {
+			lat => $lat,
+			lon => $lon,
+			at => int($fix->{'timestamp'} || 0),
+			place => $place,
+			place_metres => (defined $place_metres ? int($place_metres) : 0),
+		};
+		push @places, $place if length $place && (!@places || $places[-1] ne $place);
+	}
+	my $distance = defined $metres ? $metres : 0;
+	return {
+		ok => 1,
+		uuid => $uuid,
+		app => $trip->{'app'} // '',
+		name => $trip->{'name'} // '',
+		at => int($trip->{'at'} || 0),
+		fixes => scalar @fixes,
+		distance_metres => int($distance),
+		distance_text => _guide_travel_distance_words($distance),
+		points => \@points,
+		places => \@places,
+	};
+}
+
 1;
