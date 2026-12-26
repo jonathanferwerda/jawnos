@@ -6,7 +6,7 @@ package subs;
 # holds a claim refreshes the claim's pulse; a claim that stops pulsing is no
 # longer live, so a crashed or disconnected agent cannot hold paths for the
 # whole 12h hard TTL. The phase changes the lease:
-#   working  - the agent is editing/reading; short lease (default 1200 s)
+#   working  - the agent is editing/reading; short lease (default 1800 s)
 #   landing  - the branch is queued for landing; slow lease (default 3600 s)
 #   blocked  - the agent is waiting on a person or another agent; slow lease
 # The hard TTL (JAWNOS_CLAIM_TTL, default 12h) still caps a claim even when it
@@ -31,7 +31,7 @@ use File::Path qw(make_path);
 use JSON::PP ();
 
 my $JSON = JSON::PP->new->utf8->canonical;
-my $DEFAULT_WORK_LEASE = 1200;
+my $DEFAULT_WORK_LEASE = 1800;
 my $DEFAULT_LANDING_LEASE = 3600;
 my $LOCK_NAME = '.lock';
 my %PHASE_LEASE = (

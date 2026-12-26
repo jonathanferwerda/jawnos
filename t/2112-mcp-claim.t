@@ -260,6 +260,13 @@ like($m4->[5]{result}{content}[0]{text} // '', qr/no messages/, 'unrelated inbox
 
 # Release and prune run in their own sessions after the file assertions, so
 # the claim files are still there when they are read above.
+my ($rc2a, $m2a, $e2a) = run_mcp_steps($repo,
+	call(1, 'jawnos_claim', { action => 'release', worktree => 'other', scope => 'claimtestscope01' }),
+);
+is($rc2a, 0, 'foreign release MCP session exits 0') or diag("stderr: $e2a");
+is($m2a->[0]{result}{isError}, 1, 'release of another scope claim is an error result');
+like($m2a->[0]{result}{content}[0]{text} // '', qr/belongs to another agent or worktree/, 'the refusal names the owner rule');
+ok(-f "$claims/00000002.json", 'the foreign claim is kept');
 my ($rc2, $m2, $e2) = run_mcp_steps($repo,
 	call(1, 'jawnos_claim', { action => 'release', worktree => 'other', scope => 'claimtestscope02' }),
 );

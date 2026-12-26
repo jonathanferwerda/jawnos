@@ -399,11 +399,16 @@ sub mcp_agent_label {
 	return length $env ? "mcp:$env" : 'mcp';
 }
 
+our $RUN_AGENT_LABEL;
+
 sub run_cmd_capture {
 	my ($cwd, $timeout, @cmd) = @_;
 	# A worker thread's localized %ENV is not inherited by the forked child, so
-	# set the agent label in the child's shell before it execs the command.
-	my $agent = mcp_agent_label();
+	# set the agent label in the child's shell before it execs the command. A
+	# call that carries a thread scope sets the scoped identity here, so a
+	# command the thread runs (e.g. agent_claim.pl release) knows its owner.
+	my $agent = (defined $RUN_AGENT_LABEL && length $RUN_AGENT_LABEL)
+		? $RUN_AGENT_LABEL : mcp_agent_label();
 	my ($in, $out, $err) = (undef, gensym(), gensym());
 	my $pid;
 	{
@@ -1071,7 +1076,8 @@ sub tool_list {
 				. 'for the other agent\'s inbox. The claim '
 				. 'is keyed to the worktree: pass worktree, cwd or worktree-prefixed paths when working in '
 				. 'a worktree, or the claim lands on the primary checkout. Re-running claim in the same '
-				. 'worktree refreshes it.',
+				. 'worktree refreshes it. release removes only the calling thread\'s own claim on the worktree '
+				. '(another agent\'s needs force); its scoped agent identity is passed automatically.',
 			inputSchema => {
 				type => 'object',
 				properties => {
@@ -2402,7 +2408,12 @@ sub call_run_tool {
 	if (length $run_refuse) {
 		return (tool_result(privacy_filter_text($run_refuse, $scope), 1), undef);
 	}
-	my ($code, $out, $err, $timed_out) = run_cmd_capture($cwd, $timeout, '/bin/sh', '-c', $cmd);
+	my ($code, $out, $err, $timed_out);
+	{
+		local $RUN_AGENT_LABEL = (defined $scope && length $scope)
+			? claim_default_agent($scope) : '';
+		($code, $out, $err, $timed_out) = run_cmd_capture($cwd, $timeout, '/bin/sh', '-c', $cmd);
+	}
 	my $text = decode_text($out);
 	my $eout = decode_text($err);
 	$text .= (length($text) && length($eout) ? "\n" : '') . $eout if length $eout;
@@ -4969,7 +4980,7 @@ my $CLAIM_LOCK :shared;
 my %CLAIM_PULSED :shared;         # agent => last pulse epoch (throttled)
 
 # The pulse throttle: one board write per agent per window (default 20s; the
-# working lease is 1200s). JAWNOS_CLAIM_PULSE_SECONDS overrides it for tests or
+# working lease is 1800s). JAWNOS_CLAIM_PULSE_SECONDS overrides it for tests or
 # a tighter provider TTL; 0 pulses on every tool call.
 sub claim_pulse_throttle_seconds {
 	my $v = $ENV{'JAWNOS_CLAIM_PULSE_SECONDS'};
@@ -5037,7 +5048,7 @@ sub claim_args_worktree {
 # or disconnected agent stops pulsing and its claim goes stale at the lease
 # instead of the 12h hard TTL. A call with no scope and no worktree is a silent
 # no-op. The 20s throttle keeps a burst of small tools to one file rewrite; the
-# working lease is 1200s, so a busy agent stays well inside it. The phase is
+# working lease is 1800s, so a busy agent stays well inside it. The phase is
 # never changed here (claim and pulse tools own that); a landing claim keeps
 # its slow lease.
 sub claim_pulse_this_thread {
@@ -5299,11 +5310,9 @@ sub call_claim_tool {
 			return _bad_arg("$k must be a string") unless is_str($v);
 			push @argv, "--$k", privacy_restore_text($v, $scope);
 		}
-		if (defined $args->{'agent'}) {
-			my $v = $args->{'agent'};
-			return _bad_arg('agent must be a string') unless is_str($v);
-			push @argv, '--agent', privacy_restore_text($v, $scope);
-		}
+		my $v = defined $args->{'agent'} ? $args->{'agent'} : claim_default_agent($scope);
+		return _bad_arg('agent must be a non-empty string') unless is_str($v) && length $v;
+		push @argv, '--agent', privacy_restore_text($v, $scope);
 	}
 	push @argv, '--ttl', $ttl if defined $ttl;
 	push @argv, '--force' if exists $args->{'force'} && is_bool($args->{'force'})

@@ -180,9 +180,13 @@ is_deeply($c2->{'override'}, ['00000001'], 'override recorded');
 ($rc, $out) = claim_cmd($two, 'list');
 like($out, qr/HARD/, 'list reports the hard overlap');
 
-# 7. Release: own worktree by default; another agent's claim needs --force.
+# 7. Release: own claim only on the worktree; another agent's claim needs --force.
 ($rc, $out) = claim_cmd($two, 'release');
-is($rc, 0, 'release own claim');
+is($rc, 1, 'release without the owner agent is refused');
+like($out, qr/belongs to another agent or worktree/, 'names the reason');
+ok(-f "$claims/00000002.json", 'the claim is kept');
+($rc, $out) = claim_cmd($two, 'release', '--agent', 'agent-b');
+is($rc, 0, 'release own claim with its agent');
 like($out, qr/released 00000002/, 'release prints the id');
 ok(!-f "$claims/00000002.json", 'released claim file removed');
 ($rc, $out) = claim_cmd($two, 'release', '--id', '1');
@@ -194,6 +198,25 @@ is($rc, 0, 'release with --force removes it');
 ok(!-f "$claims/00000001.json", 'forced release removed the file');
 ($rc, $out) = claim_cmd($two, 'release');
 like($out, qr/no claim for/, 'releasing nothing is not an error');
+
+# 7b. A scoped caller owns a bare-label claim of its client; a bare label
+# cannot release a scoped claim.
+($rc, $out) = claim_cmd($two, 'claim', '--goal', 'scoped owner', '--paths', 'lib/Scoped.pm', '--agent', 'mcp:zed/scopeq');
+is($rc, 0, 'scoped claim') or diag($out);
+my ($sid) = $out =~ /claimed (\d+)/;
+($rc, $out) = claim_cmd($two, 'release', '--agent', 'mcp:zed');
+is($rc, 1, 'a bare label cannot release a scoped claim');
+like($out, qr/belongs to another agent or worktree/, 'the refusal names the reason');
+ok(-f "$claims/$sid.json", 'the scoped claim is kept');
+($rc, $out) = claim_cmd($two, 'release', '--agent', 'mcp:zed/scopeq');
+is($rc, 0, 'the scoped owner releases its claim') or diag($out);
+ok(!-f "$claims/$sid.json", 'the scoped claim is removed');
+($rc, $out) = claim_cmd($two, 'claim', '--goal', 'bare owner', '--paths', 'lib/BareOwner.pm', '--agent', 'mcp:zed');
+is($rc, 0, 'bare-label claim') or diag($out);
+my ($bid2) = $out =~ /claimed (\d+)/;
+($rc, $out) = claim_cmd($two, 'release', '--agent', 'mcp:zed/scopeq');
+is($rc, 0, 'a scoped caller releases a bare-label claim of its client') or diag($out);
+ok(!-f "$claims/$bid2.json", 'the bare-label claim is removed');
 
 # 8. Usage: a new claim needs a goal.
 ($rc, $out) = claim_cmd($one, 'claim', '--agent', 'agent-a');
@@ -330,8 +353,8 @@ like($out, qr/exclusive: yes/, 'hot refusal names exclusivity');
 ($rc, $out) = claim_cmd($excl_a, 'warn', '--paths', 'lib/JawnOS/Manager/Index.pm', '--json');
 my $excl_warn = $JSON->decode($out);
 is($excl_warn->{'warnings'}[0]{'exclusive'}, 1, 'warn carries the exclusive flag');
-($rc, $out) = claim_cmd($excl_a, 'release');
-($rc, $out) = claim_cmd($excl_b, 'release');
+($rc, $out) = claim_cmd($excl_a, 'release', '--agent', 'agent-a');
+($rc, $out) = claim_cmd($excl_b, 'release', '--agent', 'agent-b');
 git($repo, 'worktree', 'remove', '--force', $excl_a);
 git($repo, 'worktree', 'remove', '--force', $excl_b);
 

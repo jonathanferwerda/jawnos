@@ -30,7 +30,7 @@
 #
 # A claim is live within the hard TTL (JAWNOS_CLAIM_TTL, default 12h), while
 # its worktree still exists, and - once it has a pulse - while its pulse is
-# inside its lease (phase working 1200s, landing/blocked/review 3600s; see
+# inside its lease (phase working 1800s, landing/blocked/review 3600s; see
 # Domain/ClaimPulse.pm). Every tool call an agent makes refreshes `pulse`;
 # a crashed agent stops pulsing and the claim goes stale at the lease, not the
 # 12h TTL. `claim` sets phase working and pulses; `pulse --phase landing` is
@@ -55,7 +55,8 @@
 # Coding agent) and one with --priority emergency is broadcast to every agent
 # on its next tool result; --to may be omitted for an emergency.
 # release --worktree PATH is the system path the lander and worktree_gc use
-# after removing a worktree.
+# after removing a worktree (no owner check); any other release removes only
+# the caller's own claim unless --force.
 #
 # Exit: 0 ok / claimed / no conflicting claim - 1 refused or a conflict was
 # found by check - 2 usage or not inside a git worktree.
@@ -89,7 +90,7 @@ sub pulse_phase_ok {
 sub pulse_lease_default {
 	my ($p) = @_;
 	$p = defined $p && pulse_phase_ok($p) ? $p : 'working';
-	return ($p eq 'working') ? 1200 : 3600;
+	return ($p eq 'working') ? 1800 : 3600;
 }
 
 # An agent id may carry its thread scope after a slash (mcp:zed/<scope>,
@@ -109,6 +110,20 @@ sub same_claim_owner {
 	return 1 if $stored eq $caller;
 	my ($sb, $cb) = (claim_agent_base($stored), claim_agent_base($caller));
 	return 1 if length $sb && $sb eq $cb && ($stored eq $sb || $caller eq $cb);
+	return 0;
+}
+
+# Release is stricter than claim/pulse: only the exact id, or a scoped caller
+# releasing a bare-label claim of its client, owns a claim for removal. A
+# scope-less caller cannot say which thread a scoped claim belongs to.
+sub release_owner_ok {
+	my ($stored, $caller) = @_;
+	$stored = defined $stored ? "$stored" : '';
+	$caller = defined $caller ? "$caller" : '';
+	return 0 unless length $stored && length $caller;
+	return 1 if $stored eq $caller;
+	my $cb = claim_agent_base($caller);
+	return 1 if $cb ne $caller && $stored eq $cb;
 	return 0;
 }
 
@@ -249,7 +264,7 @@ agent_claim.pl - the shared claim board for agents working this repo at once
 Claims are stored in <git-common-dir>/agent-claims/, shared by every worktree.
 A claim is live within --ttl seconds (default 12h, or JAWNOS_CLAIM_TTL), while
 its worktree exists, and while its pulse is inside its lease (phase working
-1200s; landing, blocked and review 3600s; Domain/ClaimPulse.pm). Tools pulse
+1800s; landing, blocked and review 3600s; Domain/ClaimPulse.pm). Tools pulse
 the claim they are working for; a crashed agent stops pulsing and goes stale
 at the lease. `claim` sets phase working and pulses; `pulse --phase landing`
 marks a queued landing's slower lease. claim refreshes the claim of the worktree it runs in.
@@ -267,9 +282,11 @@ conflict unless they are only the hot files listed in
 docs/AGENTS-concurrency.md, or only doc/prose paths (docs/, *.md, AGENTS.md,
 .agents/, LICENSE; reported as a doc overlap and allowed), or both claims mark
 their paths --shared (a recognized shared co-edit, reported as a shared
-overlap). One-sided --shared does not admit overlap. release with no selector removes this worktree's
-claim; --worktree PATH removes the claim of that worktree (the path the lander
-and worktree_gc use); prune removes stale ones. message leaves a note for a
+overlap). One-sided --shared does not admit overlap. release removes the caller's
+own claim on this worktree (a scoped agent also owns a bare-label claim of its
+client); another agent's claim needs --force. --worktree PATH removes the claim
+of that worktree with no owner check (the path the lander and worktree_gc use);
+prune removes stale ones. message leaves a note for a
 claim id, task or agent; --priority high (default normal) appends the unread
 note once to the recipient's next tool result, and --priority emergency
 broadcasts it to every agent except the sender on its next tool result
@@ -1044,17 +1061,21 @@ sub compute_overlaps {
 	for my $i (0 .. $#$claims) {
 		for my $j ($i + 1 .. $#$claims) {
 			my ($h, $w, $s, $t, $d) = claim_overlaps($claims->[$i], $claims->[$j]);
+			# Name the pair by claim id so the board lines read the same
+			# whichever order the claims were sorted into.
+			my ($ai, $bi) = (($claims->[$i]{'id'} // ''), ($claims->[$j]{'id'} // ''));
+			($ai, $bi) = ($bi, $ai) if ($ai // '') gt ($bi // '');
 			if (@$h || @$t) {
-				push @out, { kind => 'hard', a => $claims->[$i]{'id'}, b => $claims->[$j]{'id'}, paths => $h, tasks => $t };
+				push @out, { kind => 'hard', a => $ai, b => $bi, paths => $h, tasks => $t };
 			}
 			if (@$w) {
-				push @out, { kind => 'hot', a => $claims->[$i]{'id'}, b => $claims->[$j]{'id'}, paths => $w };
+				push @out, { kind => 'hot', a => $ai, b => $bi, paths => $w };
 			}
 			if (@$d) {
-				push @out, { kind => 'doc', a => $claims->[$i]{'id'}, b => $claims->[$j]{'id'}, paths => $d };
+				push @out, { kind => 'doc', a => $ai, b => $bi, paths => $d };
 			}
 			if (@$s) {
-				push @out, { kind => 'shared', a => $claims->[$i]{'id'}, b => $claims->[$j]{'id'}, paths => $s };
+				push @out, { kind => 'shared', a => $ai, b => $bi, paths => $s };
 			}
 		}
 	}
@@ -1277,7 +1298,8 @@ sub cmd_warn {
 sub cmd_release {
 	my ($root, $common) = @_;
 	my $dir   = claims_dir($common);
-	my $agent = defined $opt{'agent'} && length $opt{'agent'} ? $opt{'agent'} : undef;
+	my $explicit_agent = defined $opt{'agent'} && length $opt{'agent'} ? $opt{'agent'} : undef;
+	my $caller = defined $explicit_agent ? $explicit_agent : default_agent();
 	my $by_worktree = defined $opt{'worktree'} && length $opt{'worktree'};
 	my @removed;
 	with_lock($dir, sub {
@@ -1292,20 +1314,24 @@ sub cmd_release {
 			fail(1, "no claim $id") unless @sel;
 		} elsif (defined $opt{'task'} && length $opt{'task'}) {
 			my $t = $opt{'task'};
-			@sel = grep { ($_->{'task'} // '') eq $t && (!$agent || ($_->{'agent'} // '') eq $agent) } @claims;
+			@sel = grep { ($_->{'task'} // '') eq $t } @claims;
 		} else {
-			@sel = grep {
-				norm_path($_->{'worktree'} // '') eq norm_path($root)
-					&& (!$agent || ($_->{'agent'} // '') eq $agent)
-			} @claims;
+			@sel = grep { norm_path($_->{'worktree'} // '') eq norm_path($root) } @claims;
 		}
-		my @foreign = $by_worktree ? () : grep {
-			norm_path($_->{'worktree'} // '') ne norm_path($root)
-				&& !($agent && ($_->{'agent'} // '') eq $agent)
-		} @sel;
-		if (@foreign && !$opt{'force'}) {
-			fail(1, 'claim ' . join(', ', map { $_->{'id'} } @foreign)
-				. ' belongs to another agent or worktree; pass --force to remove');
+		# release --worktree PATH is the system path the lander and worktree_gc
+		# use and has no owner check. Any other selection removes only the
+		# caller's own claim (a scoped caller also owns a bare-label claim of its
+		# client); another agent's claim needs --force.
+		if (!$by_worktree && @sel && !$opt{'force'}) {
+			my @foreign = grep {
+				!release_owner_ok($_->{'agent'} // '', $caller)
+					|| (norm_path($_->{'worktree'} // '') ne norm_path($root) && !$explicit_agent)
+			} @sel;
+			if (@foreign) {
+				fail(1, 'claim ' . join(', ', map {
+					($_->{'id'} // '?') . ' by ' . ($_->{'agent'} // '?')
+				} @foreign) . ' belongs to another agent or worktree; pass --force to remove');
+			}
 		}
 		for my $c (@sel) {
 			unlink "$dir/$c->{'id'}.json";

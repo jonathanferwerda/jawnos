@@ -35,18 +35,18 @@ require "$root/lib/JawnOS/Domain/ClaimPulse.pm";
 
 # --- the pure module's lease rules ------------------------------------------
 my $now = 1_800_000_000;
-my $fresh = { phase => 'working', pulse => $now - 30, updated => $now - 100, lease_ttl => 1200 };
+my $fresh = { phase => 'working', pulse => $now - 30, updated => $now - 100, lease_ttl => 1800 };
 my $st = subs::claim_pulse_state($fresh, $now, 12 * 3600);
 is($st->{'stale'}, 0, 'a freshly pulsed working claim is live');
 is($st->{'phase'}, 'working', 'the phase reads working');
-is($st->{'lease_ttl'}, 1200, 'the working lease default is 1200s');
-is($st->{'lease_remaining'}, 1170, 'the remaining lease counts from the pulse');
+is($st->{'lease_ttl'}, 1800, 'the working lease default is 1800s');
+is($st->{'lease_remaining'}, 1770, 'the remaining lease counts from the pulse');
 
-my $old_pulse = { phase => 'working', pulse => $now - 1201, updated => $now - 1300, lease_ttl => 1200 };
+my $old_pulse = { phase => 'working', pulse => $now - 1801, updated => $now - 1900, lease_ttl => 1800 };
 $st = subs::claim_pulse_state($old_pulse, $now, 12 * 3600);
 is($st->{'stale'}, 1, 'a working claim whose pulse stopped past its lease is stale');
 is($st->{'kind'}, 'pulse', 'the slow gone-pulse state is named pulse');
-like($st->{'reason'}, qr/no pulse for .* over lease 20m \(phase working\)/, 'the reason names the lease and phase');
+like($st->{'reason'}, qr/no pulse for .* over lease 30m \(phase working\)/, 'the reason names the lease and phase');
 
 my $landing = { phase => 'landing', pulse => $now - 700, updated => $now - 800, lease_ttl => 3600 };
 $st = subs::claim_pulse_state($landing, $now, 12 * 3600);
@@ -63,7 +63,7 @@ $st = subs::claim_pulse_state($hard, $now, 12 * 3600);
 is($st->{'stale'}, 1, 'the 12h hard TTL still caps a claim that keeps pulsing');
 is($st->{'kind'}, 'ttl', 'and the stale kind is ttl');
 
-is(subs::claim_pulse_lease_default('working'), 1200, 'lease_default working');
+is(subs::claim_pulse_lease_default('working'), 1800, 'lease_default working');
 is(subs::claim_pulse_lease_default('landing'), 3600, 'lease_default landing');
 is(subs::claim_pulse_phase_ok('working'), 1, 'working is a phase');
 is(subs::claim_pulse_phase_ok('nope'), 0, 'an unknown phase is refused');
@@ -126,7 +126,7 @@ like($out, qr/phase: working/, 'claim prints the working phase');
 my $c1_text = read_file("$claims/00000001.json");
 my $c1 = eval { $JSON->decode($c1_text) };
 is($c1->{'phase'}, 'working', 'claim records phase working');
-is($c1->{'lease_ttl'}, 1200, 'claim records the working lease');
+is($c1->{'lease_ttl'}, 1800, 'claim records the working lease');
 ok(defined $c1->{'pulse'} && $c1->{'pulse'} > 0, 'claim starts the pulse');
 is($c1->{'pulse_count'}, 1, 'claim counts its first pulse');
 
@@ -163,9 +163,9 @@ like($out, qr/claimed by agent-a/, 'the refusal names the holder');
 # A stopped pulse is stale at the lease, not at the 12h hard TTL.
 my $stopped = jfile("$claims/00000001.json");
 $stopped->{'phase'} = 'working';
-$stopped->{'lease_ttl'} = 1200;
-$stopped->{'pulse'} = time() - 1300;
-$stopped->{'updated'} = time() - 1400;
+$stopped->{'lease_ttl'} = 1800;
+$stopped->{'pulse'} = time() - 1900;
+$stopped->{'updated'} = time() - 2000;
 write_file("$claims/00000001.json", JSON::PP->new->utf8->canonical->pretty->encode($stopped));
 ($rc, $out) = claim_cmd($repo, 'list', '--json');
 my $lj = $JSON->decode($out);
@@ -181,7 +181,7 @@ is($rc, 0, 'pulsing a stale claim revives it');
 $lj = $JSON->decode($out);
 is(scalar(@{ $lj->{'claims'} }), 1, 'the revived claim is active again');
 is($lj->{'claims'}[0]{'phase'}, 'working', 'the board row carries the phase');
-is($lj->{'claims'}[0]{'lease_ttl'}, 1200, 'the board row carries the lease');
+is($lj->{'claims'}[0]{'lease_ttl'}, 1800, 'the board row carries the lease');
 ok($lj->{'claims'}[0]{'lease_remaining'} > 0, 'the board row carries the remaining lease');
 
 # A legacy claim (no pulse, no lease_ttl) has no lease fields on the board row.
@@ -204,8 +204,8 @@ ok($lj->{'claims'}[0]{'lease_remaining'} > 0, 'the board row carries the remaini
 
 # Prune removes a pulse-stale claim.
 $stopped = jfile("$claims/00000001.json");
-$stopped->{'pulse'} = time() - 1300;
-$stopped->{'updated'} = time() - 1400;
+$stopped->{'pulse'} = time() - 1900;
+$stopped->{'updated'} = time() - 2000;
 write_file("$claims/00000001.json", JSON::PP->new->utf8->canonical->pretty->encode($stopped));
 ($rc, $out) = claim_cmd($repo, 'prune');
 is($rc, 0, 'prune runs');
@@ -227,7 +227,7 @@ is(LandQueue::claim_worktree_pulse($common, "$tmp/not-a-worktree", phase => 'lan
 	'a worktree with no claim is a no-op');
 my @swept = LandQueue::claim_sweep_stale($common);
 is(scalar(grep { $_->{'id'} eq '00000001' } @swept), 0, 'a live landing claim is not swept');
-($rc, $out) = claim_cmd($one, 'release');
+($rc, $out) = claim_cmd($one, 'release', '--agent', 'agent-a');
 is($rc, 0, 'release the worktree claim');
 
 # --- a scoped pulse matches a bare-label claim in the same worktree and upgrades it ---
@@ -272,6 +272,10 @@ is($rc, 0, 'release the worktree claim');
 	is($rc, 0, 'a scoped re-claim refreshes the claim it upgraded') or diag($out);
 	($rc, $out) = claim_cmd($one, 'claim', '--goal', 'other worktree task', '--agent', 'mcp:zed/scope-d');
 	is($rc, 1, 'a re-claim from a different scope is refused');
+	($rc, $out) = claim_cmd($one, 'release', '--agent', 'mcp:zed');
+	is($rc, 1, 'a scope-less release cannot remove a scoped claim');
+	($rc, $out) = claim_cmd($one, 'release', '--agent', 'mcp:zed/scope-c');
+	is($rc, 0, 'the scoped owner releases its claim') or diag($out);
 	unlink "$claims/$_.json" for $oid, $bid;
 }
 
@@ -380,6 +384,17 @@ is($rc, 0, 'release the worktree claim');
 	is($after->{'pulse_count'}, $bare_before + 1, 'the scoped tool call pulses the claim in its worktree');
 	is($after->{'last_pulse_tool'}, 'jawnos_read', 'the pulse records the tool');
 	is(jfile($files[0])->{'pulse_count'}, $task1_before, 'the other worktree claim is not pulsed');
+	# A jawnos_run child carries the scoped thread identity so a release or job
+	# the command runs knows its owner.
+	($mrc, $mres, $merr) = $run_mcp->(
+		{ jsonrpc => '2.0', id => 0, method => 'initialize',
+			params => { protocolVersion => '2024-11-05', clientInfo => { name => 'zed' } } },
+		$call->(2, 'jawnos_run', { command => 'printf %s "$JAWNOS_AGENT"', scope => 'pulsetestscope02' }),
+	);
+	is($mrc, 0, 'mcp scoped run session exits 0') or diag($merr // '');
+	my ($run_text) = map { ($_->{'id'} // '') eq '2' ? ($_->{'result'}{'content'}[0]{'text'} // '') : () } @$mres;
+	like($run_text, qr/^mcp:zed\/pulsetestscope02\s*$/, 'a jawnos_run child carries the scoped agent label')
+		or diag('run text=' . ($run_text // 'undef'));
 }
 
 done_testing;

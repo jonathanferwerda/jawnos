@@ -173,7 +173,7 @@ worktree and paths the way `jawnos_write` names them:
 - **A claim goes stale** once its `updated` time is older than the TTL (`--ttl`, `JAWNOS_CLAIM_TTL`,
   default 12h), its worktree no longer exists (a landed worktree removed by the lander makes it
   stale at once), or its **pulse** stops for longer than its lease (`lib/JawnOS/Domain/ClaimPulse.pm`).
-  A claim is a lease: `claim` sets `phase: working` (1200 s lease) and a `pulse`; every MCP tool call
+  A claim is a lease: `claim` sets `phase: working` (1800 s lease) and a `pulse`; every MCP tool call
   carrying the thread's privacy scope and every Coding-agent turn (and long tool wait) refreshes that
   pulse, so a crashed or disconnected agent goes stale at the lease instead of holding paths for 12h.
   A MCP call also names the checkout it touches (`worktree`/`cwd`/`path`), so it refreshes a claim
@@ -200,6 +200,10 @@ worktree and paths the way `jawnos_write` names them:
   continuing thread that still needs the board re-claims from the same worktree. `land_status`
   prints `perl scripts/agent_claim.pl release` as the first safe cleanup step on a landed verdict
   (before `git worktree remove`), so an agent with a remote/authority landing releases it manually.
+  Any other selection removes only the caller's own claim on the worktree (a scoped agent also owns
+  a bare-label claim of its client); another agent's claim needs `--force`. The MCP `release` action
+  passes the thread's scoped agent, and a `jawnos_run` child carries that scoped `JAWNOS_AGENT`, so
+  the cleanup command knows its owner.
 
 The board is advisory state for agents, not a gate: the pre-commit hook, the landing queue and the
 `VERSION` lock still enforce the rules they own. A thread that crashes leaves a claim that goes

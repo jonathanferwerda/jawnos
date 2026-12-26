@@ -57,7 +57,8 @@ answer (the locator for a name, `jawnos_semantic` for a phrase). The
 server keeps the answered names per process, so the rule holds across calls without changing the
 cached `tools/list` schema.
 The server's `initialize` response carries the same instruction, and it sets
-`JAWNOS_AGENT=mcp:<env>` on every child process so `where_calls` and `code_index_calls` record
+`JAWNOS_AGENT=mcp:<env>` on child processes (or `mcp:<env>/<scope>` for a `jawnos_run`
+command that carries the thread's privacy scope) so `where_calls` and `code_index_calls` record
 the agent rather than a person. `<env>` is the canonical environment hosting the MCP session:
 `zed`, `opencode`, `command-code`, `coding-agent`, or a lowercased client name (for example
 `mcp:zed`, `mcp:opencode`, `mcp:command-code`, `mcp:coding-agent`, `mcp:zed-test`). The
@@ -186,7 +187,9 @@ Tools:
   `claim` in the same worktree refreshes it. When the checkout has `scripts/agent_jobs.pl`, a claim also
 guards the slice on the job board: it links or creates a slice job, refuses a slice already done or
 claimed by another agent/worktree/claim (error result, names the holder; `force` overrides), and
-takes the linked slice. `agent_write.pl` / `jawnos_write` / `jawnos_patch` refuse a changed write
+takes the linked slice. `release` removes only the calling thread's own claim on the worktree
+(another agent's claim needs `force`) and passes the thread's scoped agent automatically.
+`agent_write.pl` / `jawnos_write` / `jawnos_patch` refuse a changed write
 until the worktree claim links a live slice (`.shots/` and gitignored files exempt).
 - `jawnos_claims` — arguments `action` (`list`, the default; `check`; `prune`;
   `inbox`), `paths` (array; for check, and worktree-prefixed paths pick the
@@ -210,7 +213,7 @@ until the worktree claim links a live slice (`.shots/` and gitignored files exem
   naming a worktree, cwd or path also refreshes a bare-label claim (`mcp:zed`)
   in that checkout and upgrades its agent id to the scoped one, so a claim
   written without the scope cannot expire at its lease while its thread works.
-  The working lease is 1200 s, so a crashed or disconnected agent's claim goes
+  The working lease is 1800 s, so a crashed or disconnected agent's claim goes
   stale at the lease instead of holding paths for the 12 h hard TTL
   (JAWNOS_CLAIM_PULSE_SECONDS sets the 20 s throttle; 0 pulses each call).
   A wait for a yielded job (jawnos_run with a job id, or jawnos_tests run) pulses
