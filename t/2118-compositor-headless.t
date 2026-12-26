@@ -145,12 +145,20 @@ SKIP: {
 		is($byid{window_high}{occluded} ? 1 : 0, 0, 'the higher overlapping row is not occluded');
 		is($byid{window_low}{occluded} ? 1 : 0, 1, 'the lower overlapping row is marked occluded');
 		ok($ipc->('page-action window_low fullscreen')->{ok}, 'page-action queues a control action');
-		my $acts = $ipc->('page-actions');
-		my ($got) = grep {
+		ok($ipc->('page-action window_high minimize')->{ok}, 'page-action queues another row action');
+		my $high = $ipc->('page-actions window_high');
+		my ($got_high) = grep {
+			ref($_) eq 'HASH' && ($_->{id} // '') eq 'window_high'
+				&& ($_->{action} // '') eq 'minimize'
+		} @{ $high->{actions} || [] };
+		ok($got_high, 'page-actions <id> drains the matching row action');
+		is(scalar @{ $high->{actions} || [] }, 1, 'and only that row action');
+		my $low = $ipc->('page-actions window_low');
+		my ($got_low) = grep {
 			ref($_) eq 'HASH' && ($_->{id} // '') eq 'window_low'
 				&& ($_->{action} // '') eq 'fullscreen'
-		} @{ $acts->{actions} || [] };
-		ok($got, 'page-actions drains the queued action');
+		} @{ $low->{actions} || [] };
+		ok($got_low, 'page-actions <id> leaves and drains the other row action');
 		is(scalar @{ $ipc->('page-actions')->{actions} || [] }, 0, 'the action queue is empty after draining');
 		ok($ipc->('page-windows clear')->{ok}, 'page-windows clear clears the overlap rows');
 

@@ -2997,13 +2997,11 @@ def main(argv=None):
                         _maybe_retire_coordinator_page(merged)
                     else:
                         content_view_state["coordinator_rows"] = rows
-                        reply = native_windows.report_page_windows(rows,
-                                                                   active_desk)
                         if view_obj is view:
-                            try:
-                                content_views_sync(rows, active_desk)
-                            except Exception:
-                                pass
+                            reply = _report_page_rows(active_desk)
+                        else:
+                            reply = native_windows.report_page_windows(rows,
+                                                                       active_desk)
                 else:
                     reply = native_windows.action(args.get("id"),
                                                   args.get("action"))
@@ -3218,7 +3216,14 @@ def main(argv=None):
         content_view_state["enabled"] = ok
         return ok
 
-    def _maybe_retire_coordinator_page(rows):
+    def _merged_page_rows():
+        sources = []
+        if not content_view_state.get("coordinator_retired"):
+            sources.append(content_view_state.get("coordinator_rows") or [])
+        sources.extend((content_view_state.get("reports") or {}).values())
+        return content_views.merge_rows(*sources)
+
+    def _maybe_retire_now(rows):
         if content_view_state.get("coordinator_retired"):
             return False
         if not host_native_coordinator or not content_views_enabled():
@@ -3242,9 +3247,78 @@ def main(argv=None):
             page.setHtml("<html><body></body></html>")
         except Exception:
             pass
+        try:
+            nav_guard.stop()
+            retry_timer.stop()
+        except Exception:
+            pass
+        try:
+            app.setQuitOnLastWindowClosed(False)
+        except Exception:
+            pass
+        retire_profile = True
+        for entry in content_view_state.get("views", {}).values():
+            if entry.get("view") is not None:
+                retire_profile = False
+                break
+        if retire_profile:
+            try:
+                for widget in QApplication.topLevelWidgets():
+                    if widget is view:
+                        continue
+                    if isinstance(widget, QWebEngineView):
+                        retire_profile = False
+                        break
+            except Exception:
+                retire_profile = False
+        try:
+            page.deleteLater()
+        except Exception:
+            pass
+        try:
+            view.deleteLater()
+        except Exception:
+            pass
+        if retire_profile:
+            try:
+                profile.deleteLater()
+            except Exception:
+                pass
+        try:
+            QApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+        except Exception:
+            pass
         return True
 
+    class _CoordinatorRetireRelay(QObject):
+        requested = Signal(object)
+
+        def __init__(self, handler):
+            super().__init__()
+            self._handler = handler
+            self.requested.connect(self._deliver)
+
+        @Slot(object)
+        def _deliver(self, rows):
+            try:
+                self._handler(rows)
+            except Exception:
+                pass
+
+    retire_relay = _CoordinatorRetireRelay(_maybe_retire_now)
+
+    def _maybe_retire_coordinator_page(rows):
+        if threading.current_thread() is not threading.main_thread():
+            try:
+                retire_relay.requested.emit(rows)
+            except Exception:
+                pass
+            return False
+        return _maybe_retire_now(rows)
+
     def _coordinator_surface_js(ident, bound):
+        if content_view_state.get("coordinator_retired"):
+            return
         try:
             page.runJavaScript(
                 "window.jawnosHostSurfaceSet && window.jawnosHostSurfaceSet(%s, %s);"
@@ -3350,18 +3424,41 @@ def main(argv=None):
                 return None
             width, height = content_views.row_size(row)
             title = content_views.surface_title(row)
+
+            class _SoloNative:
+                def __init__(self, view_ident):
+                    self._ident = view_ident
+
+                def report_page_windows(self, windows, active_desk=None,
+                                         path=None):
+                    reports = content_view_state.setdefault("reports", {})
+                    reports[self._ident] = [
+                        dict(r) for r in (windows or [])
+                        if isinstance(r, dict)
+                    ]
+                    return _report_page_rows(active_desk)
+
+                def __getattr__(self, name):
+                    return getattr(native_windows, name)
+
             shell_obj = jawn_web_shell.Shell(
                 host, runtime, solo_upstream, opener=opener, jar=jar,
                 upstream=upstream, width=width, height=height,
-                title=title, jawn_dir=jawn_dir)
+                title=title, jawn_dir=jawn_dir,
+                actions=jawn_web_shell.BridgeActions(
+                    manager_url=solo_upstream,
+                    native=_SoloNative(ident)))
             local_origin = shell_obj.start_proxy()
             parsed = urlparse(url)
             page_url = local_origin + (parsed.path or "/manager")
             if parsed.query:
                 page_url += "?" + parsed.query
             path = shell_obj.view_path()
+            injected = shell_obj.injected_page()
+            injected = jawn_web_shell.inject_head(
+                injected, content_views.self_report_js())
             with open(path, "w", encoding="utf-8") as handle:
-                handle.write(shell_obj.injected_page())
+                handle.write(injected)
             env = dict(os.environ)
             if jawn_dir:
                 env.setdefault("JAWNOS_ROOT", jawn_dir)
@@ -3488,9 +3585,27 @@ def main(argv=None):
             pass
 
     def content_views_refresh():
-        if not content_view_state["views"]:
-            return
         if not content_views_enabled():
+            return
+        closed_any = False
+        for ident, entry in list(content_view_state["views"].items()):
+            proc = entry.get("proc")
+            if proc is not None:
+                try:
+                    exited = proc.poll() is not None
+                except Exception:
+                    exited = False
+                if exited:
+                    _content_view_close(ident)
+                    closed_any = True
+        if closed_any:
+            try:
+                merged = _merged_page_rows()
+                native_windows.report_page_windows(merged)
+                _maybe_retire_coordinator_page(merged)
+            except Exception:
+                pass
+        if not content_view_state["views"]:
             return
         try:
             comp_rows = compositor_ipc.page_rows()
@@ -3501,10 +3616,21 @@ def main(argv=None):
             comp = by_id.get(ident)
             if comp is None:
                 _content_view_show(entry, False)
+                if (content_view_state.get("coordinator_retired")
+                        and entry.get("comp") is not None):
+                    _content_view_close(ident)
+                    closed_any = True
                 continue
             entry["comp"] = comp
             _content_view_title(entry, comp)
             _content_view_show(entry, content_views.should_show(comp))
+        if closed_any:
+            try:
+                merged = _merged_page_rows()
+                native_windows.report_page_windows(merged)
+                _maybe_retire_coordinator_page(merged)
+            except Exception:
+                pass
 
     def content_views_sync(rows, active_desk=None):
         if not content_views_enabled():
@@ -3526,6 +3652,25 @@ def main(argv=None):
             _content_view_show(entry, content_views.should_show(row))
         content_views_refresh()
 
+    def _report_page_rows(active_desk=None, sync=True):
+        merged = _merged_page_rows()
+        reply = native_windows.report_page_windows(merged, active_desk)
+        if sync:
+            try:
+                content_views_sync(merged, active_desk)
+            except Exception:
+                pass
+        _maybe_retire_coordinator_page(merged)
+        return reply
+
+    def _set_view_url(target):
+        if content_view_state.get("coordinator_retired"):
+            return
+        try:
+            view.setUrl(QUrl(target))
+        except Exception:
+            pass
+
     if host_backdrop and manager and not args.probe:
         content_timer = QTimer()
         content_timer.timeout.connect(content_views_refresh)
@@ -3543,7 +3688,8 @@ def main(argv=None):
 
     def restart_self():
         try:
-            view._save_state()
+            if not content_view_state.get("coordinator_retired"):
+                view._save_state()
             os.execv(sys.executable,
                      [sys.executable, os.path.realpath(sys.argv[0])]
                      + engine.relaunch_argv(sys.argv[1:]))
@@ -3552,6 +3698,8 @@ def main(argv=None):
                 "jawnos-qt: updated - close and reopen to run it (%s)\n" % exc)
 
     def show_window():
+        if content_view_state.get("coordinator_retired"):
+            return
         if view.isMinimized():
             view.showNormal()
         else:
@@ -3577,15 +3725,23 @@ def main(argv=None):
     quitter.done.connect(app.quit)
 
     def quit_only():
-        view._save_state()
+        if not content_view_state.get("coordinator_retired"):
+            try:
+                view._save_state()
+            except Exception:
+                pass
         # The floating Jawn leaves with the app; stop it before asking Qt to
         # quit so a lingering engine window cannot keep him on the glass.
         companion.session_stop()
         app.quit()
 
     def quit_and_stop():
-        view._save_state()
-        view.hide()
+        if not content_view_state.get("coordinator_retired"):
+            try:
+                view._save_state()
+                view.hide()
+            except Exception:
+                pass
         companion.session_stop()
         with_ble = bool(settings.get("ble_with_jawn", True))
 
@@ -3650,6 +3806,8 @@ def main(argv=None):
         ticket that resolves it) when the current page is not it.
         """
         try:
+            if content_view_state.get("coordinator_retired"):
+                return
             target = manager or url
             current = page.url().toString()
             if target and (not current or current.startswith("data:")
@@ -4035,12 +4193,16 @@ def main(argv=None):
         retry_timer.start(RETRY_MS)
 
     def retry_fire():
+        if content_view_state.get("coordinator_retired"):
+            return
         if nav["retry"]:
-            view.setUrl(QUrl(nav["retry"]))
+            _set_view_url(nav["retry"])
 
     retry_timer.timeout.connect(retry_fire)
 
     def show_unanswered(target):
+        if content_view_state.get("coordinator_retired"):
+            return
         if args.probe or not target:
             return
         # Drawing the dark page is a load of its own, and a successful
@@ -4060,6 +4222,8 @@ def main(argv=None):
         retry_navigation(target)
 
     def on_stall():
+        if content_view_state.get("coordinator_retired"):
+            return
         nav["stalled"] = True
         try:
             view.stop()
@@ -4071,12 +4235,16 @@ def main(argv=None):
     nav_guard.timeout.connect(on_stall)
 
     def load_begun():
+        if content_view_state.get("coordinator_retired"):
+            return
         # Each navigation starts clean: an HTTP answer from the last load must
         # not excuse a real failure in this one.
         nav["answered_error"] = False
         nav_guard.start(LOAD_TIMEOUT_MS)
 
     def on_loading(info):
+        if content_view_state.get("coordinator_retired"):
+            return
         # Qt reports a document served under an HTTP error status as a failed
         # load. The locked screen answers 423 with the page the person needs to
         # see, so remember that this failure was the server's answer rather than
@@ -4094,6 +4262,8 @@ def main(argv=None):
     def settle(_ok):
         nonlocal login_pending, migration_pending
         nonlocal ticket, ticket_used, candidate_tickets, stored_ticket_now
+        if content_view_state.get("coordinator_retired"):
+            return
         if not _ok and nav.pop("answered_error", False):
             # The server answered with a page under an error status (the locked
             # screen's 423, a 404 document): the Manager did answer, and its own
@@ -4110,7 +4280,7 @@ def main(argv=None):
             current = view.url().toString()
             retry = current if current.startswith(("http://", "https://")) else url
             if load_failures["n"] <= 6 and not args.probe:
-                QTimer.singleShot(1500, lambda: view.setUrl(QUrl(retry)))
+                QTimer.singleShot(1500, lambda: _set_view_url(retry))
                 return
             show_unanswered(retry)
             return
@@ -4131,7 +4301,7 @@ def main(argv=None):
             ticket_used = ticket
             ticket_won["ok"] = False
             login_pending = True
-            view.setUrl(QUrl(ticket))
+            _set_view_url(ticket)
             return
         if login_pending:
             # The ticket page mints the session cookie; give it a moment, the
@@ -4152,7 +4322,7 @@ def main(argv=None):
                     ticket_page_loaded)
             except Exception:
                 pass
-            QTimer.singleShot(1500, lambda: view.setUrl(QUrl(manager)))
+            QTimer.singleShot(1500, lambda: _set_view_url(manager))
             return
         current = urlparse(view.url().toString())
         on_manager = (manager and current.hostname == host

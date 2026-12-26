@@ -904,6 +904,31 @@ size_t jw_wm_page_action_take(jw_wm *wm, jw_page_action *out, size_t max) {
 	return count;
 }
 
+/* Take only the queued actions for one page id, leaving the others queued. */
+size_t jw_wm_page_action_take_for(jw_wm *wm, const char *id,
+		jw_page_action *out, size_t max) {
+	if (wm == NULL || id == NULL || out == NULL || max == 0
+			|| wm->page_action_count == 0) {
+		return 0;
+	}
+	size_t count = 0;
+	size_t keep = 0;
+	for (size_t i = 0; i < wm->page_action_count; i++) {
+		if (strcmp(wm->page_actions[i].id, id) == 0) {
+			if (count < max) {
+				out[count++] = wm->page_actions[i];
+			}
+			continue;
+		}
+		if (keep != i) {
+			wm->page_actions[keep] = wm->page_actions[i];
+		}
+		keep++;
+	}
+	wm->page_action_count = keep;
+	return count;
+}
+
 size_t jw_wm_stack_rows(const jw_wm *wm, jw_stack_row *out, size_t max) {
 	if (wm == NULL || out == NULL || max == 0) {
 		return 0;

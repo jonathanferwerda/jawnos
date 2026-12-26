@@ -598,14 +598,17 @@ static void handle_request(struct jw_ipc *ipc, char *line, struct sbuf *sb) {
 		return;
 	}
 	if (strcmp(cmd, "page-actions") == 0) {
-		if (ntok != 1) {
-			json_error(sb, "usage: page-actions");
+		if (ntok != 1 && ntok != 2) {
+			json_error(sb, "usage: page-actions [id]");
 			return;
 		}
 		jw_wm_page_settle_focus(ipc->wm);
 		jw_page_action actions[JW_MAX_PAGE_ACTIONS];
-		size_t count = jw_wm_page_action_take(ipc->wm, actions,
-			JW_MAX_PAGE_ACTIONS);
+		size_t count = ntok == 2
+			? jw_wm_page_action_take_for(ipc->wm, tokens[1], actions,
+				JW_MAX_PAGE_ACTIONS)
+			: jw_wm_page_action_take(ipc->wm, actions,
+				JW_MAX_PAGE_ACTIONS);
 		sbuf_append(sb, "{\"ok\":true,\"actions\":[");
 		for (size_t i = 0; i < count; i++) {
 			if (i > 0) {

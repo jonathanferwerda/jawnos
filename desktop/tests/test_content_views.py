@@ -230,6 +230,19 @@ class SelfReportTests(unittest.TestCase):
         self.assertTrue(content_views.rows_covered(rows, reports))
         self.assertFalse(content_views.rows_covered([], reports))
 
+    def test_rows_covered_ignores_hidden_uncoverable_rows(self):
+        rows = [{"id": "window_1", "app": "mail"},
+                {"id": "assistant_view", "app": "assistant",
+                 "visible": False}]
+        reports = {"window_1": [{"id": "window_1", "app": "mail"}]}
+        self.assertTrue(content_views.rows_covered(rows, reports))
+        visible_plain = rows + [{"id": "page_bad", "app": "mail",
+                                 "visible": True}]
+        self.assertFalse(content_views.rows_covered(visible_plain, reports))
+        hidden_plain_empty = [{"id": "assistant_view", "app": "assistant",
+                               "visible": False}]
+        self.assertFalse(content_views.rows_covered(hidden_plain_empty, reports))
+
     def test_view_ident_for_maps_an_open_view_to_its_row(self):
         view_obj = object()
         views = {"window_1": {"view": view_obj},

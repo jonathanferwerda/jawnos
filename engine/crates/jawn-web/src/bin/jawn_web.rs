@@ -755,7 +755,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 if let Some(line) = compositor_request(socket, "list") {
                     row_state = page_row_state(&line, &content_page_id);
                 }
-                if let Some(line) = compositor_request(socket, "page-actions") {
+                let command = if content_page_id.is_empty() {
+                    "page-actions".to_string()
+                } else {
+                    format!("page-actions {}", content_page_id)
+                };
+                if let Some(line) = compositor_request(socket, &command) {
                     for action in actions_for_page(&line, &content_page_id) {
                         match action {
                             ViewAction::Close => return Ok(()),

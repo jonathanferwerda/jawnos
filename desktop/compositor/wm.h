@@ -169,6 +169,8 @@ void jw_wm_page_settle_focus(jw_wm *wm);
  * take copies the pending actions FIFO (up to max) and removes them. */
 bool jw_wm_page_action_add(jw_wm *wm, const char *id, const char *action);
 size_t jw_wm_page_action_take(jw_wm *wm, jw_page_action *out, size_t max);
+size_t jw_wm_page_action_take_for(jw_wm *wm, const char *id,
+	jw_page_action *out, size_t max);
 
 /* Every native and page window, bottom to top by stack. */
 size_t jw_wm_stack_rows(const jw_wm *wm, jw_stack_row *out, size_t max);

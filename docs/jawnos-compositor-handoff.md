@@ -172,7 +172,7 @@ Commands (text lines):
   the model seam, and a per-window content surface binds to a row by setting
   its xdg app_id to `jawnos-window:<page id>`, or (for a legacy view that
   cannot set a per-window app id) by starting its xdg title with that prefix.
-- `page-actions` — drain the queued page-window control actions;
+- `page-actions [id]` — drain the queued page-window control actions (all, or only that page id's while leaving the rest queued);
   `{"ok":true,"actions":[{"id":"<id>","action":"close|minimize|fullscreen"}]}`.
 - `page-action <id> <close|minimize|fullscreen>` — queue one control action for
   the page to apply to that DOM window; `{"ok":true,"id":"<id>","action":"..."}`.
@@ -542,6 +542,27 @@ Headless verification 2026-12-25 (wlroots target box, isolated headless session)
 Headless verification 2026-12-25 (wlroots target box, grim screencopy): `t/2118-compositor-headless.t` passes 35/35 on the box (private runtime dir/socket, detached `/tmp` worktree, live Sway untouched): `grim -t ppm -o HEADLESS-1` captures over wlr-screencopy and writes a binary P6 whose pixel matches the configured `#102030` background and the IPC screenshot pixel; the grim check skips without `grim` or `wlroots-0.20`.
 
 Live verification 2026-12-26 (the table compositor session, v0.1.7443, job 00000251): with the desktop shell on `--engine qt --webview`, `JAWNOS_NATIVE_COORDINATOR=1`, `JAWNOS_CONTENT_VIEW_ENGINE=jawn-web` and the staged `perl/web/jawn-web` host: two app windows (`clock`, `folders`) opened on the real Manager coordinator opened two jawn-web content views (`--content-view --app-id window_...`, 16 scripts each, 0 failures) that bound as `surface:true` page rows while a native `xfce4-terminal` window interleaved in `list` (stacks 47..104). `focus 3` (native) and `page-focus window_...` crossed kinds; `cycle 1` moved focus between page rows; `page-snapshot` wrote valid PPMs (480x640, 1366x571); `page-action ... fullscreen` queued and `page-actions` drained; Guide `--act activate --target window_...` ran `page-focus`, and `--read` returned the page capture (`kind:page`, `surface:1`, `capture:window`; the clock capture OCR'd 0 text nodes). Closing both app windows removed both content-view hosts and their rows (no jawn-web host remains); the coordinator Qt WebEngine renderer (`QtWebEngineProcess`) stayed because the coordinator page does not retire while the hidden `assistant_view` row has no solo view (`rows_covered` false; `window.jawnosCoordinatorRetired` undefined) - follow-up job 00000387. Hidden row reporting (`assistant_view` visible/mapped false) and occluded-row marking were checked headless: `t/2118-compositor-headless.t` now also covers overlapping page rows (lower occluded), `page-actions` queue/drain, and a bound foot `jawnos-window:` surface with `page-focus`/`page-snapshot` (57/57 on the box). The live session was restored to its single native terminal afterwards.
+
+**Coordinator retirement fixed 2026-12-26 (job 00000387):** jawn-web solo
+content views now inject `content_views.self_report_js()` and route
+`page_windows` through a `BridgeActions` native adapter in `qt_shell`, so
+`content_view_state["reports"]` covers each row; `rows_covered` ignores
+hidden rows with no solo query (the coordinator's own hidden `assistant_view`)
+while a visible uncoverable row still keeps the coordinator alive. Retirement
+destroys the coordinator page/view and (when no other Qt WebEngine view or
+legacy content view exists) its profile on the GUI thread, stopping
+`QtWebEngineProcess` while the desktop process, native coordinator bar and
+jawn-web content views stay up; the retired state guards navigation, tray,
+reload and surface calls, `content_views_refresh` closes exited/closed jawn-web
+views and republishes the merged rows, and `page-actions <id>` now drains only
+that page row's queued action so concurrent content views cannot steal each
+other's close/minimize/fullscreen actions (the jawn-web host sends the
+filtered command). Verified on the box live (coordinator page gone,
+`QtWebEngineProcess` 0, desktop app and both content views alive with 17
+scripts/0 failures each) and headless: `t/2118-compositor-headless.t` 60/60
+covers filtered actions, overlapping-row occlusion and foot surface binding;
+`desktop/tests/test_content_views.py` covers hidden/uncoverable row handling;
+the jawn-web binary tests cover filtering by page id.
 
 ## Known gaps / next slices
 

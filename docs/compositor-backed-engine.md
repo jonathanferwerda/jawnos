@@ -525,6 +525,20 @@ channel) remain.
 
 **Live verification 2026-12-26 (table compositor session, v0.1.7443, job 00000251):** with `--engine qt`, `JAWNOS_NATIVE_COORDINATOR=1` and `JAWNOS_CONTENT_VIEW_ENGINE=jawn-web`, two app windows (`clock`, `folders`) opened as jawn-web content views (`surface:true` page rows, 16 scripts each, 0 failures) interleaved with the native `xfce4-terminal`; native/page focus, `cycle`, `page-snapshot`, Guide `--act activate --target` (`page-focus`) and `--read` (page capture), and `page-action`/`page-actions` worked. Closing both apps removed both content-view hosts and rows, but the coordinator `QtWebEngineProcess` remained: the coordinator page did not retire because the hidden `assistant_view` row has no solo view (`rows_covered` false), and `qt_shell` only hides/unloads the coordinator document (job 00000387). `t/2118-compositor-headless.t` now covers overlapping page-row occlusion, `page-actions` queue/drain and a bound `foot` `jawnos-window:` surface with `page-focus`/`page-snapshot` (57/57 on the box).
 
+**Coordinator retirement fixed 2026-12-26 (job 00000387):** jawn-web solo
+content views inject the `hostSoloView` self-report marker and report
+`page_windows` through `qt_shell` so the merged reports cover each row;
+`rows_covered` ignores hidden rows with no solo query (the hidden
+`assistant_view`) while keeping a visible uncoverable row; retirement destroys
+the coordinator page/view/profile on the GUI thread so `QtWebEngineProcess`
+exits while the desktop process, native coordinator bar and content views
+stay up, and exited/closed content views are reaped from the merged rows.
+`page-actions [id]` drains only one page row's action so multiple views cannot
+steal each other's close actions; the jawn-web host sends it. Verified live on
+the box (no `QtWebEngineProcess`, content views 17 scripts/0 failures) and
+headless (`t/2118` 60/60; content_views, native_coordinator and jawn-web bin
+tests).
+
 ### Slice 4 — Web engine A (`jawn-web`, own engine)
 
 - **First slice landed 2026-12-23:** `engine/crates/jawn-web` is a workspace

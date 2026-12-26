@@ -238,8 +238,17 @@ def merge_rows(*reports):
 
 
 def rows_covered(rows, reported):
-    """True when every wanted row id has a self-reporting solo view."""
-    wanted = [_ident(row) for row in normalize_rows(rows)]
+    """True when every wanted row id has a self-reporting solo view.
+
+    A hidden row with no solo query (the coordinator's own hidden assistant
+    panel) has no solo view to cover it and is not wanted; a visible row that
+    cannot get a solo view stays wanted so the coordinator page is kept.
+    """
+    wanted = []
+    for row in normalize_rows(rows):
+        if not solo_query(row) and not should_show(row):
+            continue
+        wanted.append(_ident(row))
     if not wanted:
         return False
     have = set()
