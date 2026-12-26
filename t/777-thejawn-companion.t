@@ -48,6 +48,8 @@ use utf8;
 
 use FindBin;
 use lib "$FindBin::Bin/lib", "t/lib";
+use lib "$FindBin::Bin/lib", "t/lib";
+use RepoSource;
 use Test::More;
 use File::Slurp qw(read_file);
 use File::Temp qw(tempfile);
@@ -67,7 +69,7 @@ my $help_path         = "$root/perl/help/topics_apps.pl";
 ok(-f $_, "the file exists: $_") for
 	$companion_js_path, $manager_ep_path, $core_path, $controller_path, $misc_path, $defaults_path;
 
-my $companion = read_file($companion_js_path);
+my $companion = js_source('public/js/manager/thejawn_companion.js');
 my $companion_widget = read_file("$root/desktop/jawnos_desktop/widget.py");
 my $manager_ep = read_file($manager_ep_path);
 my $core = read_file($core_path);
@@ -955,9 +957,10 @@ if (bad.length) {
 console.log('ok');
 JS
 	my ($ch, $checker) = tempfile(SUFFIX => '.js', UNLINK => 1);
+	my ($cf, $compfile) = tempfile(SUFFIX => '.js', UNLINK => 1); print $cf $companion; close $cf;
 	print $ch $check;
 	close $ch;
-	my $out = `$node "$checker" "$companion_js_path" 2>&1`;
+	my $out = `$node "$checker" "$compfile" 2>&1`;
 	is($? >> 8, 0, 'the pure helpers clamp, default and judge drags correctly')
 		or diag($out);
 	my $syn_out = `$node --check "$companion_js_path" 2>&1`;

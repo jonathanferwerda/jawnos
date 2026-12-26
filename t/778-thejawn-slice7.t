@@ -15,6 +15,8 @@ use utf8;
 
 use FindBin;
 use lib "$FindBin::Bin/lib", "t/lib";
+use lib "$FindBin::Bin/lib", "t/lib";
+use RepoSource;
 use Test::More;
 use File::Slurp qw(read_file);
 use File::Temp qw(tempfile);
@@ -39,9 +41,9 @@ my $topic_path     = "$root/perl/help/topics_apps.pl";
 ok(-f $_, "the file exists: $_") for $grounding_path, $companion_path, $face_js_path;
 
 my $loader    = read_file($loader_path);
-my $help_pl   = read_file($help_pl_path);
+my $help_pl   = help_source();
 my $help_ctl  = read_file($help_ctl_path);
-my $companion = read_file($companion_path);
+my $companion = js_source('public/js/manager/thejawn_companion.js');
 my $managerjs = read_file($manager_js);
 my $managerep = read_file($manager_ep);
 my $face_js   = read_file($face_js_path);
