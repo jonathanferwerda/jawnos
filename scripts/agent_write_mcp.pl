@@ -2369,11 +2369,17 @@ sub call_run_tool {
 		{
 			my $st = job_state($job);
 			my $js = $st && defined $st->{'scope'} ? $st->{'scope'} : '';
+			my $jwt = $st && defined $st->{'worktree'} ? $st->{'worktree'} : '';
 			if (!defined $scope && length $js) {
 				$args->{scope} = $js;
 				$scope = $js;
 			}
-			claim_pulse_this_thread($args, 'jawnos_run_job') if length $js;
+			if (length $js || length $jwt) {
+				my $pa = { %$args };
+				$pa->{cwd} = $jwt if length $jwt
+					&& !defined $pa->{cwd} && !defined $pa->{worktree} && !defined $pa->{path};
+				claim_pulse_this_thread($pa, 'jawnos_run_job');
+			}
 		}
 		return wait_job_tool($job, $scope);
 	}
@@ -4963,7 +4969,7 @@ my $CLAIM_LOCK :shared;
 my %CLAIM_PULSED :shared;         # agent => last pulse epoch (throttled)
 
 # The pulse throttle: one board write per agent per window (default 20s; the
-# working lease is 600s). JAWNOS_CLAIM_PULSE_SECONDS overrides it for tests or
+# working lease is 1200s). JAWNOS_CLAIM_PULSE_SECONDS overrides it for tests or
 # a tighter provider TTL; 0 pulses on every tool call.
 sub claim_pulse_throttle_seconds {
 	my $v = $ENV{'JAWNOS_CLAIM_PULSE_SECONDS'};
@@ -4971,28 +4977,87 @@ sub claim_pulse_throttle_seconds {
 	return $v + 0;
 }
 
+# The checkout a tool call operates in, for the claim pulse: a worktree name,
+# a cwd, or a path argument inside one. A claim is keyed to its worktree, so
+# this lets a call refresh that checkout's claim even when the claim was
+# written without the thread's scope (its agent carries only the bare label).
+# Pure string checks so the pulse never shells out to git on a hot tool call;
+# a call with no worktree/cwd/path returns ''.
+sub claim_args_worktree {
+	my ($args, $scope) = @_;
+	return '' unless ref $args eq 'HASH';
+	if (defined $args->{'worktree'} && is_str($args->{'worktree'}) && length $args->{'worktree'}) {
+		my $w = privacy_restore_text($args->{'worktree'}, $scope);
+		$w =~ s/^\s+|\s+$//g;
+		$w =~ s{^\.worktrees/}{};
+		$w =~ s{/+$}{};
+		if (length $w && $w !~ m{/} && $w !~ m{\.\.} && $w !~ /[\\\x00-\x1f"`]/) {
+			my $root = "$PRIMARY_REAL/.worktrees/$w";
+			return $root if -d $root;
+		}
+	}
+	my @paths;
+	push @paths, $args->{'cwd'}
+		if defined $args->{'cwd'} && is_str($args->{'cwd'}) && length $args->{'cwd'};
+	for my $k (qw(path outline)) {
+		push @paths, $args->{$k} if defined $args->{$k} && is_str($args->{$k}) && length $args->{$k};
+	}
+	if (ref $args->{'paths'} eq 'ARRAY') {
+		for my $p (@{ $args->{'paths'} }) {
+			push @paths, $p if defined $p && is_str($p) && length $p;
+		}
+	}
+	my $pname = basename($PRIMARY);
+	for my $raw (@paths) {
+		my $p = privacy_restore_text($raw, $scope);
+		$p =~ s/^\s+|\s+$//g;
+		next unless length $p;
+		my $abs = ($p =~ m{^/}) ? 1 : 0;
+		my $rel = $p;
+		$rel =~ s{^\./+}{};
+		$rel =~ s{^/+}{};
+		$rel =~ s{^\Q$pname\E/+}{} if length $pname;
+		if ($rel =~ m{(?:^|/)\.worktrees/([^/]+)(?:/|$)} ) {
+			my $task = $1;
+			next if $task =~ m{\.\.} || $task =~ /[\\\x00-\x1f"`]/;
+			my $root = "$PRIMARY_REAL/.worktrees/$task";
+			return $root if -d $root;
+			next;
+		}
+		next if $abs && index($p, "$PRIMARY_REAL/") != 0 && $p ne $PRIMARY_REAL;
+		return $PRIMARY_REAL if -d $PRIMARY_REAL;
+	}
+	return '';
+}
+
 # Pulse this thread's active claim. Every MCP tool call that carries a privacy
 # scope (the thread identity) refreshes the claim whose agent id is
-# claim_default_agent(scope), so a crashed or disconnected agent stops pulsing
-# and its claim goes stale at the lease instead of the 12h hard TTL. A call with
-# no scope or no claim is a silent no-op. The 20s throttle keeps a burst of
-# small tools to one file rewrite; the working lease is 600s, so a busy agent
-# stays well inside it. The phase is never changed here (claim and pulse tools
-# own that); a landing claim keeps its slow lease.
+# claim_default_agent(scope), and a call that names a worktree/cwd/path also
+# refreshes a bare-label claim there (upgraded to the scoped id), so a crashed
+# or disconnected agent stops pulsing and its claim goes stale at the lease
+# instead of the 12h hard TTL. A call with no scope and no worktree is a silent
+# no-op. The 20s throttle keeps a burst of small tools to one file rewrite; the
+# working lease is 1200s, so a busy agent stays well inside it. The phase is
+# never changed here (claim and pulse tools own that); a landing claim keeps
+# its slow lease.
 sub claim_pulse_this_thread {
 	my ($args, $tool) = @_;
 	return unless defined $GIT_COMMON && length $GIT_COMMON;
 	my $scope = privacy_scope_arg($args);
-	return unless defined $scope && length $scope;
-	my $agent = claim_default_agent($scope);
+	my $agent = (defined $scope && length $scope) ? claim_default_agent($scope) : mcp_agent_label();
 	return unless length $agent;
+	my $wt = claim_args_worktree($args, $scope);
+	# A scope-less call shares the bare client label across threads, so it needs
+	# the worktree to pick the claim; a scoped id names this thread's own claim.
+	return unless (defined $scope && length $scope) || length $wt;
 	my $now = time();
 	my $throttle = claim_pulse_throttle_seconds();
+	my $key = $agent . "\0" . $wt;
 	{
 		lock($CLAIM_LOCK);
-		my $last = $CLAIM_PULSED{$agent} || 0;
+		my $last = $CLAIM_PULSED{$key} || 0;
 		return if $throttle > 0 && $last > 0 && $now - $last < $throttle;
-		$CLAIM_PULSED{$agent} = $now;
+		$CLAIM_PULSED{$key} = $now;
 	}
 	unless (defined &subs::claim_pulse_touch) {
 		my $ok = eval { require $CLAIM_PULSE_MODULE; 1 };
@@ -5001,7 +5066,10 @@ sub claim_pulse_this_thread {
 	}
 	my $board = "$GIT_COMMON/agent-claims";
 	return unless -d $board;
-	eval { subs::claim_pulse_touch($GIT_COMMON, agent => $agent, tool => $tool) };
+	eval {
+		subs::claim_pulse_touch($GIT_COMMON, agent => $agent,
+			(length $wt ? (worktree => $wt) : ()), tool => $tool);
+	};
 	return;
 }
 
@@ -6273,7 +6341,7 @@ sub tool_can_yield {
 }
 
 sub job_create {
-	my ($tool, $started, $scope) = @_;
+	my ($tool, $started, $scope, $wt) = @_;
 	lock($JOBS_LOCK);
 	$JOB_SEQ++;
 	my $id = sprintf('%x%04x%04x%04x', time(), $$ & 0xffff, $JOB_SEQ & 0xffff, int(rand(65536)));
@@ -6282,6 +6350,7 @@ sub job_create {
 	$JOBS{"$id:tool"} = defined $tool ? "$tool" : '';
 	$JOBS{"$id:started"} = $started;
 	$JOBS{"$id:scope"} = defined $scope && length $scope ? "$scope" : '';
+	$JOBS{"$id:worktree"} = defined $wt && length $wt ? "$wt" : '';
 	$JOBS{"$id:done"} = 0;
 	return $id;
 }
@@ -6289,7 +6358,7 @@ sub job_create {
 sub job_discard {
 	my ($id) = @_;
 	lock($JOBS_LOCK);
-	for my $k (qw(exists tool started scope done result error)) {
+	for my $k (qw(exists tool started scope worktree done result error)) {
 		delete $JOBS{"$id:$k"};
 	}
 }
@@ -6307,6 +6376,8 @@ sub job_state {
 		$state{'started'} = defined $started ? $started + 0 : 0;
 		my $scope = $JOBS{"$id:scope"};
 		$state{'scope'} = defined $scope ? "$scope" : '';
+		my $wt = $JOBS{"$id:worktree"};
+		$state{'worktree'} = defined $wt ? "$wt" : '';
 	}
 	return \%state;
 }
@@ -6332,7 +6403,7 @@ sub job_take {
 		my $e = $JOBS{"$id:error"};
 		$rj = defined $r ? "$r" : '';
 		$ej = defined $e ? "$e" : '';
-		for my $k (qw(exists tool started scope done result error)) {
+		for my $k (qw(exists tool started scope worktree done result error)) {
 			delete $JOBS{"$id:$k"};
 		}
 	}
@@ -6417,7 +6488,8 @@ sub job_runner {
 sub answer_yielding_tool_call {
 	my ($id, $name, $args, $started) = @_;
 	my $slice = keep_warm_seconds();
-	my $job = job_create($name, $started, privacy_scope_arg($args));
+	my $scope = privacy_scope_arg($args);
+	my $job = job_create($name, $started, $scope, claim_args_worktree($args, $scope));
 	my $inner = eval { thread_create(\&job_runner, $job, $name, $args, $started) };
 	if (!$inner) {
 		job_discard($job);

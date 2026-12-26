@@ -206,14 +206,16 @@ until the worktree claim links a live slice (`.shots/` and gitignored files exem
   `coding-agent/<scope>` identity.
 
   Claim pulse: every jawnos tool call carrying the thread's privacy scope
-  refreshes the claim whose agent id is that scope's thread identity; the
-  working lease is 600 s, so a crashed or disconnected agent's claim goes stale
-  at the lease instead of holding paths for the 12 h hard TTL
+  refreshes the claim whose agent id is that scope's thread identity; a call
+  naming a worktree, cwd or path also refreshes a bare-label claim (`mcp:zed`)
+  in that checkout and upgrades its agent id to the scoped one, so a claim
+  written without the scope cannot expire at its lease while its thread works.
+  The working lease is 1200 s, so a crashed or disconnected agent's claim goes
+  stale at the lease instead of holding paths for the 12 h hard TTL
   (JAWNOS_CLAIM_PULSE_SECONDS sets the 20 s throttle; 0 pulses each call).
   A wait for a yielded job (jawnos_run with a job id, or jawnos_tests run) pulses
-  the job's own scope when the wait carries none, so a long suite keeps the
-  claim's lease alive. `agent_claim.pl pulse --phase landing` is the slow 3600 s
-  lease a queued landing uses; stale_reason says `no pulse for N over lease M`.
+  the job's own scope and worktree when the wait carries neither, so a long suite
+  keeps the claim's lease alive. `agent_claim.pl pulse --phase landing` is the slow lease a queued landing uses; stale_reason says `no pulse for N over lease M`.
 
   High-priority and emergency delivery: after a tool result is built, the server
   appends at most one compact suffix (`[claim board] ...`, privacy filtered) for

@@ -6,11 +6,15 @@ package subs;
 # holds a claim refreshes the claim's pulse; a claim that stops pulsing is no
 # longer live, so a crashed or disconnected agent cannot hold paths for the
 # whole 12h hard TTL. The phase changes the lease:
-#   working  - the agent is editing/reading; short lease (default 600 s)
+#   working  - the agent is editing/reading; short lease (default 1200 s)
 #   landing  - the branch is queued for landing; slow lease (default 3600 s)
 #   blocked  - the agent is waiting on a person or another agent; slow lease
 # The hard TTL (JAWNOS_CLAIM_TTL, default 12h) still caps a claim even when it
 # keeps pulsing, so an abandoned session cannot live forever.
+# A claim written without its thread's scope carries only the client label
+# (mcp:zed) while the thread's tool calls pulse the scoped id (mcp:zed/<scope>).
+# A pulse that names the worktree refreshes such a bare-label claim there and
+# upgrades its agent to the scoped id, so a live thread cannot expire at its own lease.
 #
 # Pure core Perl: scripts/agent_claim.pl, scripts/agent_write_mcp.pl,
 # lib/JawnOS/Domain/Coding.pm and the landing scripts require this file
@@ -27,7 +31,7 @@ use File::Path qw(make_path);
 use JSON::PP ();
 
 my $JSON = JSON::PP->new->utf8->canonical;
-my $DEFAULT_WORK_LEASE = 600;
+my $DEFAULT_WORK_LEASE = 1200;
 my $DEFAULT_LANDING_LEASE = 3600;
 my $LOCK_NAME = '.lock';
 my %PHASE_LEASE = (
@@ -227,6 +231,24 @@ sub claim_pulse_touch {
 	open(my $lock, '>>', "$dir/$LOCK_NAME") or return { ok => 0, reason => "cannot open lock: $!" };
 	flock($lock, LOCK_EX) or do { close $lock; return { ok => 0, reason => "cannot lock: $!" } };
 	my @found = claim_pulse_find($common, id => $id, worktree => $wt, agent => $agent);
+	my $upgrade = '';
+	# The exact agent matched nothing: a claim written without its thread scope
+	# carries the bare base label (the id before /<scope>) while its thread's
+	# calls pulse the scoped id. A scoped pulse refreshes that bare-label claim
+	# in the same worktree and upgrades its agent id; a scope-less pulse (bare
+	# label) refreshes the same-client claim in that worktree.
+	if (!@found && !length $id && length $wt && length $agent) {
+		my $caller_base = $agent =~ m{^(.+?)/[A-Za-z0-9._:-]{4,120}$} ? $1 : $agent;
+		my @same = grep {
+			my $a = $_->{'claim'}{'agent'} // '';
+			my $ab = $a =~ m{^(.+?)/[A-Za-z0-9._:-]{4,120}$} ? $1 : $a;
+			$ab eq $caller_base && ($a eq $caller_base || $agent eq $caller_base)
+		} claim_pulse_find($common, worktree => $wt);
+		if (@same) {
+			@found = @same;
+			$upgrade = ($caller_base ne $agent) ? $caller_base : '';
+		}
+	}
 	my @touched;
 	my $skipped = '';
 	for my $f (@found) {
@@ -238,6 +260,7 @@ sub claim_pulse_touch {
 		my $lease = $q{'lease'};
 		$lease = claim_pulse_lease_default($p) unless defined $lease && $lease =~ /^\d+$/ && $lease > 0;
 		my $old_phase = claim_pulse_phase($c);
+		my $old_agent = $c->{'agent'} // '';
 		$c->{'phase'} = $p;
 		$c->{'lease_ttl'} = int($lease);
 		# A pulse is not a board edit: it refreshes the lease without bumping
@@ -245,6 +268,10 @@ sub claim_pulse_touch {
 		# live agent is not mistaken for somebody editing its claim fields. A
 		# phase change or an explicit field does move `updated`.
 		my $changed = $old_phase ne $p;
+		if (length $upgrade && $old_agent eq $upgrade) {
+			$c->{'agent'} = $agent;
+			$changed = 1;
+		}
 		$c->{'pulse'} = $now;
 		$c->{'pulse_count'} = (($c->{'pulse_count'} // 0) + 1);
 		$c->{'last_pulse_tool'} = "$q{'tool'}" if defined $q{'tool'} && length $q{'tool'};

@@ -173,9 +173,13 @@ worktree and paths the way `jawnos_write` names them:
 - **A claim goes stale** once its `updated` time is older than the TTL (`--ttl`, `JAWNOS_CLAIM_TTL`,
   default 12h), its worktree no longer exists (a landed worktree removed by the lander makes it
   stale at once), or its **pulse** stops for longer than its lease (`lib/JawnOS/Domain/ClaimPulse.pm`).
-  A claim is a lease: `claim` sets `phase: working` (600 s lease) and a `pulse`; every MCP tool call
+  A claim is a lease: `claim` sets `phase: working` (1200 s lease) and a `pulse`; every MCP tool call
   carrying the thread's privacy scope and every Coding-agent turn (and long tool wait) refreshes that
   pulse, so a crashed or disconnected agent goes stale at the lease instead of holding paths for 12h.
+  A MCP call also names the checkout it touches (`worktree`/`cwd`/`path`), so it refreshes a claim
+  written without the thread's scope (agent `mcp:zed`, no `/scope`) in that worktree and upgrades its
+  agent id to the scoped one; a scope-less call refreshes the same-client claim there without
+  upgrading it.
   `perl scripts/agent_claim.pl pulse [--phase working|landing|blocked|review] [--lease SECONDS]`
   refreshes a claim by worktree, id or agent (a same-phase pulse does not bump `updated`, so the board
   signature and relay stay quiet); `landing` (3600 s) is the slow lease a queued landing uses —

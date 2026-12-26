@@ -30,7 +30,7 @@
 #
 # A claim is live within the hard TTL (JAWNOS_CLAIM_TTL, default 12h), while
 # its worktree still exists, and - once it has a pulse - while its pulse is
-# inside its lease (phase working 600s, landing/blocked/review 3600s; see
+# inside its lease (phase working 1200s, landing/blocked/review 3600s; see
 # Domain/ClaimPulse.pm). Every tool call an agent makes refreshes `pulse`;
 # a crashed agent stops pulsing and the claim goes stale at the lease, not the
 # 12h TTL. `claim` sets phase working and pulses; `pulse --phase landing` is
@@ -89,7 +89,27 @@ sub pulse_phase_ok {
 sub pulse_lease_default {
 	my ($p) = @_;
 	$p = defined $p && pulse_phase_ok($p) ? $p : 'working';
-	return ($p eq 'working') ? 600 : 3600;
+	return ($p eq 'working') ? 1200 : 3600;
+}
+
+# An agent id may carry its thread scope after a slash (mcp:zed/<scope>,
+# coding-agent/<scope>); a claim written without the scope carries only the
+# base label. The bare label and a scoped id from the same base are one owner,
+# so a scoped claim or pulse refreshes that claim and upgrades its agent id.
+sub claim_agent_base {
+	my ($a) = @_;
+	return '' unless defined $a && length $a;
+	return $1 if $a =~ m{^(.+?)/[A-Za-z0-9._:-]{4,120}$};
+	return $a;
+}
+sub same_claim_owner {
+	my ($stored, $caller) = @_;
+	$stored = defined $stored ? "$stored" : '';
+	$caller = defined $caller ? "$caller" : '';
+	return 1 if $stored eq $caller;
+	my ($sb, $cb) = (claim_agent_base($stored), claim_agent_base($caller));
+	return 1 if length $sb && $sb eq $cb && ($stored eq $sb || $caller eq $cb);
+	return 0;
 }
 
 my $JSON     = JSON::PP->new->utf8->canonical->pretty;
@@ -229,7 +249,7 @@ agent_claim.pl - the shared claim board for agents working this repo at once
 Claims are stored in <git-common-dir>/agent-claims/, shared by every worktree.
 A claim is live within --ttl seconds (default 12h, or JAWNOS_CLAIM_TTL), while
 its worktree exists, and while its pulse is inside its lease (phase working
-600s; landing, blocked and review 3600s; Domain/ClaimPulse.pm). Tools pulse
+1200s; landing, blocked and review 3600s; Domain/ClaimPulse.pm). Tools pulse
 the claim they are working for; a crashed agent stops pulsing and goes stale
 at the lease. `claim` sets phase working and pulses; `pulse --phase landing`
 marks a queued landing's slower lease. claim refreshes the claim of the worktree it runs in.
@@ -820,12 +840,12 @@ sub cmd_claim {
 			my $id = pad_id($opt{'id'});
 			($mine) = grep { ($_->{'id'} // '') eq $id } @claims;
 			fail(1, "no claim $id") unless $mine;
-			if (($mine->{'agent'} // '') ne $agent && !$opt{'force'}) {
+			if (!same_claim_owner($mine->{'agent'} // '', $agent) && !$opt{'force'}) {
 				fail(1, "claim $id belongs to " . ($mine->{'agent'} // '?') . '; pass --force to take it');
 			}
 		} else {
 			($mine) = grep { norm_path($_->{'worktree'} // '') eq norm_path($root) } @claims;
-			if ($mine && ($mine->{'agent'} // '') ne $agent && !$opt{'force'}) {
+			if ($mine && !same_claim_owner($mine->{'agent'} // '', $agent) && !$opt{'force'}) {
 				fail(1, 'this worktree is already claimed by ' . ($mine->{'agent'} // '?')
 					. " ($mine->{'id'}); use another worktree or --force");
 			}
@@ -839,7 +859,11 @@ sub cmd_claim {
 		my $id = $mine ? $mine->{'id'} : next_id(\@claims);
 		my %c = $mine ? %$mine : ();
 		$c{'id'}       = $id;
-		$c{'agent'}    = $agent;
+		# A scope-less call must not strip a stored scoped agent id; a scoped
+		# call upgrading a bare-label claim keeps its own scoped id.
+		$c{'agent'}    = (length($mine->{'agent'} // '')
+			&& claim_agent_base($mine->{'agent'}) ne $mine->{'agent'}
+			&& claim_agent_base($agent) eq $agent) ? $mine->{'agent'} : $agent;
 		$c{'task'}     = ($by_id && $mine && !defined $opt{'task'}) ? ($mine->{'task'} // $task) : $task;
 		$c{'goal'}     = defined $opt{'goal'} ? $opt{'goal'} : ($mine ? ($mine->{'goal'} // '') : '');
 		$c{'paths'}    = $paths_given ? \@paths : ($mine && ref $mine->{'paths'} eq 'ARRAY' ? $mine->{'paths'} : []);
@@ -1440,7 +1464,7 @@ sub cmd_pulse {
 			@sel = grep { norm_path($_->{'worktree'} // '') eq $wt } @claims;
 		}
 		if (defined $agent && length $agent) {
-			my @mine = grep { ($_->{'agent'} // '') eq $agent } @sel;
+			my @mine = grep { same_claim_owner($_->{'agent'} // '', $agent) } @sel;
 			if (!$by_id && !$by_wt && @sel && !@mine && !$opt{'force'}) {
 				fail(1, 'this worktree is claimed by ' . ($sel[0]->{'agent'} // '?')
 					. ' (' . ($sel[0]->{'id'} // '?') . '); pass --force or --id');
@@ -1453,15 +1477,21 @@ sub cmd_pulse {
 			my $old_phase = claim_pulse_phase($c);
 			my $p = defined $phase ? $phase : $old_phase;
 			my $lease = (defined $opt{'lease'} && $opt{'lease'} > 0) ? int($opt{'lease'}) : pulse_lease_default($p);
+			my $old_agent = $c->{'agent'} // '';
+			my $upgraded = (defined $agent && length $agent
+				&& claim_agent_base($agent) ne $agent
+				&& claim_agent_base($old_agent) eq $old_agent
+				&& same_claim_owner($old_agent, $agent)) ? 1 : 0;
 			$c->{'phase'} = $p;
 			$c->{'lease_ttl'} = $lease;
+			$c->{'agent'} = $agent if $upgraded;
 			$c->{'pulse'} = $now;
 			$c->{'pulse_count'} = (($c->{'pulse_count'} // 0) + 1);
 			$c->{'last_pulse_tool'} = $opt{'tool'} if defined $opt{'tool'} && length $opt{'tool'};
-			if ($old_phase ne $p) {
+			if ($old_phase ne $p || $upgraded) {
 				$c->{'updated'} = $now;
 				$c->{'phase_since'} = $now;
-				$c->{'phase_changed'} = $now;
+				$c->{'phase_changed'} = $now if $old_phase ne $p;
 			}
 			$c->{'phase_since'} = $now if !defined $c->{'phase_since'};
 			for my $field (qw(next note ticket)) {
