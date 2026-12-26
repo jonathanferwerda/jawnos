@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-26
 
+- v0.1.7469 - docs: record A9.1 live AT-SPI and A11.2 idle live-host hardware verification (box and laptop)
 - v0.1.7468 - claim release: prefer own claim and suggest the owner agent
 - v0.1.7467 - docs: record compositor slice 3 exit met and coordinator retirement
 - v0.1.7466 - docs: note sibling-checkout write roots and JAWNOS_EXTRA_ROOTS

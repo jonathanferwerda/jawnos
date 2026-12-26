@@ -3576,4 +3576,35 @@ engine:` summary (0 script failures). `t/2133` (66 assertions) and app
   `Component.GrabFocus` and `serve_with_actions`. Tests:
   `t/2211-jawn-web-a9-atspi-bridge.t`, `tests/a9_atspi_bridge.rs`.
 
+### Hardware verification — live AT-SPI and idle live-host cost (2026-12-26, job 00000389)
+
+**A9.1 live AT-SPI session bus (box and laptop, v0.1.7462).** On both machines
+`examples/jawn_web_atspi.rs` connected through `DBUS_SESSION_BUS_ADDRESS` to
+the accessibility bus (`unix:path=/run/user/1000/at-spi/bus_0`), embedded via
+`org.a11y.atspi.Socket.Embed`, and was listed by the registry
+(`GetChildren`): box `:1.1411` (3 → 4 apps), laptop `:1.3965` (25 apps incl.
+itself). The probe walked the same 9 nodes on both (`document web`
+"jawn-atspi" → landmark → heading "JawnOS AT-SPI" → text "Name" → `entry`
+"Name" → `push button` "Go", entry/button state `0x02000900`),
+`Component.GrabFocus` and `Action.DoAction(0)` returned true, the server
+logged `focused handle=8 ok=true`, `activated handle=9 ok=true`, `focused
+handle=9 ok=true`, and an external `gdbus call` on the a11y bus answered
+`GetRoleName` = `'document web'` and `GetChildren` =
+`/org/a11y/atspi/accessible/2`. The laptop run used D-Bus only (Zed/XFCE
+untouched).
+
+**A11.2 idle live-host cost (box and laptop, v0.1.7462).** Staged
+`perl/web/jawn-web host` hosting a scriptless 800x300 page in a private
+headless session (JawnOS compositor `--headless 1280x720` on the box, Sway
+1.12 headless on the laptop), 5 s warm-up + 10 s sample with `WAYLAND_DEBUG`
+frame counting: box 0.00% of one core, 28.8 MB RSS, 26.4 MB PSS, 0.0
+wakeups/s, 0 frames in the window (2 initial commits); laptop 0.00% CPU,
+30.4 MB RSS, 28.1 MB PSS, 0.0 wakeups/s, 0 frames in the window (2 initial
+commits). Both meet the <3% idle CPU / <800 MB PSS targets; the Qt baseline
+in §1 is 49% + 34% of one core on the box and 23–50% / ~920 MB on the laptop.
+The real Manager live view numbers (box/laptop 16 scripts 0 failures; laptop
+companion ~99% of one core and 864 MB PSS; phone Android host ~108,634 kB
+PSS and 38 ticks / 10 s) stay recorded in the A4.7 section; the phone
+idle/battery baseline remains A8.4 (job 00000323).
+
 

@@ -3293,7 +3293,7 @@ for the shimmed part with the shim name recorded.
 | Office vendor code | legacy content view (Office pages stay there) | the remaining legacy-view candidate; Office parse runs on `jawnos.spawn` under jawn-web |
 | Manager's own screens | house UI protocol screens (`Ui*` modules, 40 today) | no WebUI fallback once the screen has a `Ui*` port; 32 template apps still lack one (job 00000328) |
 | JS runtime | `jawnjs` for first-party pages; `NullRuntime`/`none` reported cleanly on an offline build | `webengine-interface.md` §4 degradation; v8 reserved, never built |
-| Accessibility (live AT-SPI / Android bridge) | legacy engine's accessibility until A9.1/A9.2 (jobs 00000324/00000325) connect the model to the session bus / device | the model (snapshot JSON, walker) is not a live bridge yet |
+| Accessibility (live AT-SPI / Android bridge) | legacy engine's accessibility until A9.2 (job 00000325) connects the model to the Android device; the Linux A9.1 session-bus bridge is live and verified on box and laptop (2026-12-26) | Android accessibility bridge still the model only |
 | Untrusted web content | default-deny house policy; `jawn-web` only for first-party origins until A6 live isolation ships (jobs 00000316–00000319) | no untrusted content while the sandbox is the model only |
 
 The per-row evidence is the harness table in
@@ -6404,5 +6404,49 @@ unsupported.
   `Component.GrabFocus` and `serve_with_actions` (activation and focus
   callbacks; `serve` delegates). Tests: `t/2211-jawn-web-a9-atspi-bridge.t`
   and `tests/a9_atspi_bridge.rs`.
+
+### Hardware verification — live AT-SPI and idle live-host cost (2026-12-26, job 00000389)
+
+**A9.1 live AT-SPI session bus.** `examples/jawn_web_atspi.rs` (built at
+v0.1.7462) ran on the box and the laptop. Both used the session bus
+`DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus` and the accessibility
+bus `unix:path=/run/user/1000/at-spi/bus_0`:
+
+- **Box** (:1.1411) embedded through `org.a11y.atspi.Socket.Embed`; the
+  registry's `GetChildren` grew from 3 to 4 apps including `:1.1411`. The
+  probe walked 9 nodes (`document web` "jawn-atspi" → landmark → heading
+  "JawnOS AT-SPI" → text "Name" → `entry` "Name" → `push button` "Go";
+  entry/button state `0x02000900` = enabled+focusable+showing).
+  `Component.GrabFocus` on the entry and button and `Action.DoAction(0)` on
+  the button all returned true; the server logged `focused handle=8 ok=true`,
+  `activated handle=9 ok=true`, `focused handle=9 ok=true`. An external
+  `gdbus call` on the a11y bus saw `:1.1411` in the registry and answered
+  `GetRoleName` = `'document web'`, `GetChildren` =
+  `/org/a11y/atspi/accessible/2`.
+- **Laptop** (vivotop, XFCE session bus, :1.3965): the same 9-node walk and
+  states, registry with 25 apps including `:1.3965`, the same `GrabFocus` /
+  `DoAction` true results and server events, and the same external gdbus
+  checks. Only D-Bus was used; Zed and the XFCE session were not touched.
+
+**A11.2 idle live-host cost.** The staged `perl/web/jawn-web` host
+(v0.1.7462) hosted a scriptless 800x300 page (`--first-party --runtime
+jawnjs --url https://idle.test/`) in a private headless session, with
+`WAYLAND_DEBUG=1` counting `wl_surface.commit` frames, 5 s warm-up and a
+10 s sample:
+
+| Machine | Session | CPU | RSS | PSS | Wakeups | Frames in 10 s |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| box | JawnOS compositor `--headless 1280x720` | 0.00% of one core | 28.8 MB | 26.4 MB | 0.0/s | 0 (2 initial commits before the window) |
+| laptop | headless Sway 1.12 (private runtime dir) | 0.00% of one core | 30.4 MB | 28.1 MB | 0.0/s | 0 (2 initial commits before the window) |
+
+Both idle live views meet the roadmap targets (<3% idle CPU, <800 MB PSS) by
+a wide margin against the Qt baseline in §1 (box renderer ~49% + app ~34% of
+one core idle; laptop 23–50% CPU / ~920 MB RSS idle, same-day Qt live tree
+103.67% of one core / 875.9 MB PSS). The real Manager live view is recorded
+in the A4.7 section (box and laptop 16 scripts / 0 failures; with the
+companion animation on the laptop ~99% of one core and 864 MB PSS — the known
+companion/first-paint cost, job 00000294); the phone live-view row is the
+Android host run there (~108,634 kB PSS, 38 CPU ticks / 10 s), while the
+phone idle/battery baseline remains A8.4 (job 00000323).
 
 
