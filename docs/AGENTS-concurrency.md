@@ -77,11 +77,13 @@ worktree and paths the way `jawnos_write` names them:
   `agent_claim.pl write-guard` before changing a file: the writing worktree must hold an active
   claim whose linked slice is not done and not held by another agent/worktree/claim, otherwise the
   write is refused (exit 1) before anything is written. The Coding agent's own `write` and `patch`
-  verbs run the same guard (`lib/JawnOS/Manager/Part29.pm`); a slice taken through its `job` verb
-  (`take`) for the same agent and worktree also satisfies the guard, so a slice thread can take its
-  job and write without a separate claim record. `.shots/` and gitignored files are exempt,
-  and a fixture checkout without `scripts/agent_claim.pl` keeps the warning-only behaviour. The
-  claim-board `warn` lines below remain advisory for other agents' claims on the file.
+  verbs run the same guard (`lib/JawnOS/Manager/Part29.pm`); its `job` verb `take` first calls
+  `agent_claim.pl claim --job N`, which runs the job guard (refusing a done job or one active for
+  another agent/worktree/claim) and creates or refreshes the worktree claim with the job linked
+  before taking it. A write or patch without a linked job is stopped with the instruction to
+  create a job and claim it. `.shots/` and gitignored files are exempt, and a fixture checkout
+  without `scripts/agent_claim.pl` keeps the warning-only behaviour. The claim-board `warn` lines
+  below remain advisory for other agents' claims on the file.
 - **A conflict refuses.** `claim` refuses (exit 1, nothing written) when a live claim of another
   agent overlaps a non-hot, non-prose path or claims the same task name. It names the other claim, its agent,
   goal and worktree. Coordinate through the board, narrow `--paths`, use `--shared` when both

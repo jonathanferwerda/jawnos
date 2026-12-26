@@ -693,9 +693,9 @@ sub cmd_write_guard {
 	my ($mine) = grep {
 		norm_path($_->{'worktree'} // '') eq norm_path($wt) && !stale_reason($_, $ttl)
 	} @claims;
-	$failed->("no active claim for $wt; claim a slice first: $command") unless $mine;
+	$failed->("no active claim for $wt; create a job and claim it: $command (the claim creates or links the slice job)") unless $mine;
 	my $job_id = defined $mine->{'job_id'} && length $mine->{'job_id'} ? pad_id($mine->{'job_id'}) : '';
-	$failed->("claim $mine->{'id'} has no linked slice; run $command to link or create one") unless length $job_id;
+	$failed->("claim $mine->{'id'} has no linked slice; create a job and claim it: run $command (or agent_jobs.pl post then claim --job N)") unless length $job_id;
 	my $script = jobs_script_for($wt);
 	$failed->('scripts/agent_jobs.pl is missing; cannot verify the claimed slice') unless length $script;
 	my ($code, $data, $raw) = run_jobs_json($wt, $script, 'guard', '--job', $job_id,

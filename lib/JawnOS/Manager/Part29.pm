@@ -4002,9 +4002,8 @@ sub coding_execute($c, $action, $touched, $opt = undef) {
 		return '';
 	};
 	# The claim-slice guard mirrors agent_write.pl: a Coding write needs an active
-	# claim linked to a live slice when the checkout has the claim board, or a
-	# slice taken by this Coding agent/worktree through the job verb. .shots and
-	# gitignored files stay exempt; fixture repos without the scripts skip it.
+	# claim linked to a live slice when the checkout has the claim board. .shots
+	# and gitignored files stay exempt; fixture repos without the scripts skip it.
 	my $claim_guard_block = sub {
 		my ($rel) = @_;
 		$rel = '' unless defined $rel;
@@ -4026,35 +4025,10 @@ sub coding_execute($c, $action, $touched, $opt = undef) {
 		my $claim_err = (ref $data eq 'HASH' && defined $data->{'error'} && length $data->{'error'})
 			? "$data->{'error'}"
 			: do { my $t = $out; $t =~ s/^\s+|\s+$//g; substr($t, 0, 400) };
-		# A slice taken with the Coding job verb counts as the worktree's claimed slice.
-		my $jobs_script = "$repo/scripts/agent_jobs.pl";
-		if (-f $jobs_script) {
-			my ($jout) = $coding_tool_run->([ $^X, $jobs_script, 'list', '--status', 'active', '--json' ], 15, $repo);
-			$jout = defined $jout ? &subs::coding_text_chars($jout) : '';
-			my $jd = eval { decode_json($jout) };
-			my $jobs = (ref $jd eq 'HASH' && ref $jd->{'jobs'} eq 'ARRAY') ? $jd->{'jobs'} : [];
-			my $norm = sub {
-				my ($p) = @_;
-				$p = defined $p ? "$p" : '';
-				$p =~ s{/+$}{};
-				return $p;
-			};
-			my $repo_n = $norm->($root);
-			for my $job (@$jobs) {
-				next unless ref $job eq 'HASH';
-				my $st = lc($job->{'status'} // 'open');
-				next unless $st =~ /^(?:claimed|planning|building|testing)$/;
-				my $by = $job->{'claimed_by'} // '';
-				my $wt = $norm->($job->{'worktree'} // '');
-				next unless length $by && defined $agent && length $agent && $by eq $agent
-					&& length $wt && $wt eq $repo_n;
-				return '';
-			}
-		}
 		$claim_err = 'the claimed slice guard could not run' unless defined $claim_err && length $claim_err;
 		$claim_err =~ s/\s+/ /g;
 		return "refused: claim guard: $claim_err\n"
-			. "(claim a slice first: run `perl scripts/agent_claim.pl claim --goal <task> --paths $rel`, or take the slice with the job verb; .shots/ and gitignored files are exempt)";
+			. "(create a job and claim it: use the job verb post then take, or run `perl scripts/agent_claim.pl claim --goal <task> --paths $rel` which creates/links a job; .shots/ and gitignored files are exempt)";
 	};
 	my $added_lines = sub {
 		my ($old_text, $new_text, $is_new) = @_;
@@ -5306,8 +5280,45 @@ sub coding_execute($c, $action, $touched, $opt = undef) {
 				push @argv, '--status', "$status";
 			}
 			elsif ($do eq 'take') {
-				my $claim = $action->{'claim'};
-				push @argv, '--claim', "$claim" if defined $claim && !ref $claim && length "$claim";
+				# A Coding job take also claims the slice: the claim script runs the
+				# job guard (refusing done or another agent's active job) before
+				# creating/refreshing this worktree's claim and taking the job.
+				my $claim_script = "$repo/scripts/agent_claim.pl";
+				my $auto_claim = '';
+				if (-f $claim_script) {
+					my ($jout) = $coding_tool_run->([ $^X, $script, 'list', '--id', "$id", '--status', 'all', '--json' ], 15, $repo);
+					$jout = defined $jout ? &subs::coding_text_chars($jout) : '';
+					my $jd = eval { decode_json($jout) };
+					my $jobj = (ref $jd eq 'HASH' && ref $jd->{'jobs'} eq 'ARRAY' && @{ $jd->{'jobs'} }
+						&& ref $jd->{'jobs'}[0] eq 'HASH') ? $jd->{'jobs'}[0] : undef;
+					if ($jobj) {
+						my $title = defined $jobj->{'title'} && length "$jobj->{'title'}" ? "$jobj->{'title'}" : "job $id";
+						$title =~ s/^\s+|\s+$//g;
+						my @jpaths = grep { defined && !ref && length "$_" }
+							@{ (ref $jobj->{'paths'} eq 'ARRAY') ? $jobj->{'paths'} : [] };
+						my @cargv = ($claim_script, 'claim', '--goal', $title, '--agent', $agent, '--job', "$id");
+						push @cargv, '--task', "$jobj->{'task'}"
+							if defined $jobj->{'task'} && !ref $jobj->{'task'} && length "$jobj->{'task'}";
+						push @cargv, '--paths', join(',', @jpaths) if @jpaths;
+						if (defined $action->{'claim'} && !ref $action->{'claim'} && length "$action->{'claim'}") {
+							push @cargv, '--id', "$action->{'claim'}";
+						}
+						push @cargv, '--force' if $action->{'force'} && "$action->{'force'}" ne '0';
+						local $ENV{'JAWNOS_AGENT'} = $agent;
+						my ($cout, $cok) = $coding_tool_run->([ $^X, @cargv ], 30, $repo);
+						$cout = defined $cout ? &subs::coding_text_chars($cout) : '';
+						if (!$cok || $cout !~ /claimed\s+(\d+)/) {
+							$cout =~ s/^\s+|\s+$//g;
+							$cout = substr($cout, 0, 800) if length $cout > 800;
+							return 'refused: job take could not claim slice ' . $id . ': '
+								. (length $cout ? $cout : 'the claim did not report an id');
+						}
+						$auto_claim = $1;
+					}
+				}
+				my $claim = length($auto_claim) ? $auto_claim
+					: (defined $action->{'claim'} && !ref $action->{'claim'} && length "$action->{'claim'}" ? "$action->{'claim'}" : '');
+				push @argv, '--claim', "$claim" if length $claim;
 				push @argv, '--status', "$status" if defined $status && !ref $status && length "$status";
 				push @argv, '--force' if $action->{'force'} && "$action->{'force'}" ne '0';
 			}

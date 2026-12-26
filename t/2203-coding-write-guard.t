@@ -88,6 +88,10 @@ my $wt2 = "$repo/.worktrees/two";
 ($rc) = git_in($repo, 'worktree', 'add', '-q', $wt2, '-b', 'agent/two');
 is($rc, 0, 'second worktree');
 write_file("$wt2/lib/Two.pm", "package Two;\nour \$v = 1;\n1;\n");
+my $wt3 = "$repo/.worktrees/three";
+($rc) = git_in($repo, 'worktree', 'add', '-q', $wt3, '-b', 'agent/three');
+is($rc, 0, 'third worktree');
+write_file("$wt3/lib/Three.pm", "package Three;\nour \$v = 1;\n1;\n");
 
 my $active_repo = $repo;
 no warnings 'redefine';
@@ -100,6 +104,27 @@ sub act {
 	return Manager::coding_execute(undef, $action, {},
 		$opt // { privacy_scope => 'codingguard01' });
 }
+
+sub norm_wt {
+	my ($p) = @_;
+	$p = defined $p ? "$p" : '';
+	$p =~ s{/+$}{};
+	my $r = eval { abs_path($p) };
+	return defined $r && length $r ? $r : $p;
+}
+
+sub claim_for {
+	my ($wt) = @_;
+	for my $cf (sort glob("$repo/.git/agent-claims/*.json")) {
+		my $raw = read_file($cf);
+		my $c = eval { decode_json($raw) };
+		next unless ref $c eq 'HASH';
+		return $c if norm_wt($c->{'worktree'}) eq norm_wt($wt);
+	}
+	return undef;
+}
+
+my $opt2 = { privacy_scope => 'codingguard02' };
 
 # 1. write and patch are refused before a slice is claimed.
 my $out = act({ action => 'write', path => 'lib/Thing.pm',
@@ -138,7 +163,7 @@ $out = act({ action => 'write', path => 'lib/Thing.pm',
 like($out, qr/^refused: claim guard: .*already done/, 'write after the slice is done is refused');
 is(read_file("$repo/lib/Thing.pm"), "package Thing;\nour \$v = 3;\n1;\n", 'the done-slice refusal changed nothing');
 
-# 4. a slice taken through the Coding job verb counts in its worktree.
+# 4. job verb take creates/refreshes the worktree's claim with the job linked.
 $active_repo = $wt2;
 my $post = act({ action => 'job', do => 'post', title => 'job take slice',
 	paths => ['lib/Two.pm'], task => 'jobtake' });
@@ -148,9 +173,36 @@ my $jid = $job->{job}{id} // '';
 $out = act({ action => 'job', do => 'take', id => $jid });
 my $taken = eval { decode_json($out) };
 is(ref $taken eq 'HASH' ? $taken->{job}{status} : '', 'claimed', 'the Coding job verb takes the slice');
+my $c2 = claim_for($wt2);
+ok($c2, 'job take creates a claim for its worktree');
+is($c2->{'job_id'} // '', $jid, 'the claim links the taken job');
+is_deeply($c2->{'paths'} // [], ['lib/Two.pm'], 'the claim carries the job paths');
+
+# 4b. a job already being worked on is refused before any claim or take.
+$active_repo = $wt3;
+$out = act({ action => 'job', do => 'take', id => $jid }, $opt2);
+like($out, qr/^refused: job take could not claim slice/, 'taking another agent active job is refused');
+like($out, qr/slice \Q$jid\E is already claimed by/, 'the refusal names the active holder');
+ok(!claim_for($wt3), 'a refused job take creates no claim');
+$out = act({ action => 'write', path => 'lib/Three.pm',
+	content => "package Three;\nour \$v = 2;\n1;\n" }, $opt2);
+like($out, qr/^refused: claim guard: no active claim/, 'write after a refused take is refused');
+is(read_file("$wt3/lib/Three.pm"), "package Three;\nour \$v = 1;\n1;\n", 'the refused write changed nothing');
+
+# 4c. a claim without a job is stopped and told to create a job and claim it.
+my $run3 = act({ action => 'run',
+	command => 'perl scripts/agent_claim.pl claim --goal no_job_work --paths lib/Three.pm --no-job' }, $opt2);
+like($run3, qr/claimed \d+/, 'a --no-job claim can still be created for legacy callers');
+$out = act({ action => 'write', path => 'lib/Three.pm',
+	content => "package Three;\nour \$v = 2;\n1;\n" }, $opt2);
+like($out, qr/^refused: claim guard: claim \d+ has no linked slice/, 'write with a claim but no job is refused');
+like($out, qr/create a job and claim it/, 'the refusal tells the agent to create a job and claim it');
+is(read_file("$wt3/lib/Three.pm"), "package Three;\nour \$v = 1;\n1;\n", 'the no-job refusal changed nothing');
+
+$active_repo = $wt2;
 $out = act({ action => 'write', path => 'lib/Two.pm',
 	content => "package Two;\nour \$v = 2;\n1;\n" });
-like($out, qr/^wrote /, 'write succeeds with a slice taken by the job verb') or diag($out);
+like($out, qr/^wrote /, 'write succeeds after job take created the claim') or diag($out);
 like(read_file("$wt2/lib/Two.pm"), qr/our \$v = 2;/, 'the worktree write landed');
 
 $out = act({ action => 'patch', path => 'lib/Two.pm',
@@ -163,13 +215,27 @@ like($out, qr/^wrote /, '.shots write is exempt from the claim guard');
 $out = act({ action => 'write', path => 'ignored.txt', content => "scratch\n" });
 like($out, qr/^wrote /, 'gitignored write is exempt from the claim guard');
 
-# 6. a done job no longer counts through the job fallback.
+# 6. once the taken slice completes, the claim no longer lets the worktree write.
 $out = act({ action => 'job', do => 'complete', id => $jid });
 $done = eval { decode_json($out) };
 is(ref $done eq 'HASH' ? $done->{job}{status} : '', 'done', 'the taken slice completes');
 $out = act({ action => 'write', path => 'lib/Two.pm',
 	content => "package Two;\nour \$v = 9;\n1;\n" });
-like($out, qr/^refused: claim guard:/, 'write after the taken slice completes is refused');
+like($out, qr/^refused: claim guard:.*already done/, 'write after the taken slice completes is refused');
 is(read_file("$wt2/lib/Two.pm"), "package Two;\nour \$v = 3;\n1;\n", 'the refusal changed nothing');
+
+# 6b. taking a completed job is refused before any claim or take.
+$active_repo = $wt3;
+$out = act({ action => 'job', do => 'take', id => $jid }, $opt2);
+like($out, qr/^refused: job take could not claim slice/, 'taking a completed job is refused');
+like($out, qr/already done/, 'the refusal names the completed slice');
+my $c3 = claim_for($wt3);
+is(ref $c3 eq 'HASH' ? ($c3->{'job_id'} // '') : 'missing', '', 'the completed job was not linked to the worktree claim');
+
+# 7. a completed job alone no longer allows a write in its old worktree.
+$active_repo = $wt2;
+$out = act({ action => 'write', path => 'lib/Two.pm',
+	content => "package Two;\nour \$v = 7;\n1;\n" });
+like($out, qr/^refused: claim guard:/, 'a done job does not satisfy the write guard');
 
 done_testing;

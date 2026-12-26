@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-26
 
+- v0.1.7419 - coding job take creates the claim; writes require a linked job
 - v0.1.7418 - compositor: survive an unparented xdg_popup instead of crashing the session
 - v0.1.7417 - coding agent: guard write and patch with the claimed slice check
 - v0.1.7416 - engine: jawn-web A3/A8 phone soft-keyboard IME run and JS event delivery (job 00000231)
