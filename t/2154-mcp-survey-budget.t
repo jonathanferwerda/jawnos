@@ -3,7 +3,7 @@
 # covers:    the MCP survey budget - every read/run answer names the turns and
 #            minutes left before a write is required, the soft line asks for a
 #            write, the hard limit refuses read-side tools until a changed write
-#            to a tracked file resets it (a checkpoint/scratch write, a no-op,
+#            to a tracked or new file resets it (a checkpoint/scratch write, a no-op,
 #            dry-run, refused write, claim or write-scope spawn does not), a
 #            lifetime ceiling bounds a thread across writes, intent "research"
 #            keeps a question-only thread counted but never refused, a third
@@ -56,6 +56,12 @@ my $jp_true = JSON::PP::true;
 my $jp_false = JSON::PP::false;
 is(subs::mcp_survey_write_progress({ ok => $jp_true, files => [ { changed => $jp_true, ignored => $jp_false } ] }), 1,
 	'a changed tracked write is progress');
+is(subs::mcp_survey_write_progress({ ok => $jp_true, files => [ { new => $jp_true, changed => $jp_true, ignored => $jp_false } ] }), 1,
+	'a new file in a worktree is progress even though git does not track it yet');
+is(subs::mcp_survey_write_progress({ ok => $jp_true, files => [ { new => $jp_true, ignored => $jp_false } ] }), 1,
+	'a created file counts as progress by its new flag alone');
+is(subs::mcp_survey_write_progress({ ok => $jp_true, files => [ { new => $jp_true, ignored => $jp_true } ] }), 0,
+	'but a new gitignored scratch file still does not');
 is(subs::mcp_survey_write_progress({ ok => $jp_true, files => [ { changed => $jp_true, ignored => $jp_true } ] }), 0,
 	'a changed gitignored scratch write is not progress');
 is(subs::mcp_survey_write_progress({ ok => $jp_true, files => [ { changed => $jp_false, ignored => $jp_false } ] }), 0,
@@ -102,7 +108,7 @@ like(subs::mcp_survey_note({ turns => 3, started => 100, last => 100, intent => 
 	qr/^Survey low: 2 turns and 24 min left before a write is required/,
 	'the soft line names what is left and asks for a write');
 like(subs::mcp_survey_note({ turns => 4, started => 100, last => 100, intent => 'build' }, $lim, 160),
-	qr/a changed write to a tracked file resets it/, 'the note says what resets the budget');
+	qr/a changed write to a tracked or new file resets it/, 'the note says what resets the budget');
 like(subs::mcp_survey_note({ turns => 1, started => 100, last => 100, intent => 'research' }, $lim, 160),
 	qr/^Survey \(research\): 1 turns and 1 min surveyed; no write is required/,
 	'a research thread is told its totals and that no write is required');
@@ -358,7 +364,7 @@ like(text($msgs->[3]), qr/Survey: 3 turns and \d+ min left before a write is req
 like(text($msgs->[4]), qr/Survey low: 2 turns and \d+ min left before a write is required - write with what you have now/,
 	'the soft limit asks for a write on the read answer');
 like(text($msgs->[5]), qr/Survey low: 1 turns and \d+ min left/, 'the last turn before the hard limit is still low');
-like(text($msgs->[6]), qr/Survey budget spent: 5 turns and 0 min without a write; read-only and run tools are closed until you write a changed tracked file/,
+like(text($msgs->[6]), qr/Survey budget spent: 5 turns and 0 min without a write; read-only and run tools are closed until you write a changed tracked or new file/,
 	'the read that spends the hard limit names it');
 is($msgs->[7]{result}{isError}, 0, 'the refusal is a plain result, not a protocol error');
 like(text($msgs->[7]), qr/^refused: survey budget spent \(5 turns and 0 min without a write\)/,
@@ -475,7 +481,7 @@ is($c7, 0, 'fresh scope session exits 0') or diag("stderr: $e7");
 like(text($m7->[1]), qr/Survey: 4 turns and \d+ min left before a write is required/,
 	'a new thread scope starts with a fresh budget after unscoped calls');
 
-# --- a write resets only when it changed a tracked file ----------------------
+# --- a write resets only when it changed or created a tree file --------------
 my $wrepo = "$tmp/writerepo";
 make_path("$wrepo/scripts", "$wrepo/lib", "$wrepo/lib/JawnOS/Domain");
 put_file("$wrepo/.gitignore", "/.worktrees/" . chr(10) . ".shots/" . chr(10));
@@ -533,6 +539,21 @@ ok($w2json && $w2json->{files}[0]{changed}, 'and reports changed');
 ok($w2json && !$w2json->{files}[0]{ignored}, 'and that the path is tracked, not scratch');
 like(text($w2m->[7]), qr/Survey: 4 turns and \d+ min left before a write is required/,
 	'a changed tracked write resets the budget for the next read');
+
+my $W4 = 'writescope00004';
+
+# A new (untracked) file in the worktree resets the budget: it is the work.
+my ($w4c, $w4m, $w4e) = run_mcp_steps($wrepo, {}, $five_reads->($W4),
+	call(7, 'jawnos_write', { path => "$wrepo/.worktrees/task/lib/New.txt", content => 'brand new' . chr(10), scope => $W4 }),
+	$wread->(8, $W4, 6));
+is($w4c, 0, 'new-file write session exits 0') or diag("stderr: $w4e");
+my $w4json = eval { JSON::PP->new->decode(text($w4m->[6])) };
+ok($w4json && $w4json->{ok}, 'the new-file write succeeds') or diag('text: ' . text($w4m->[6]));
+ok($w4json && $w4json->{files}[0]{new}, 'and reports the file is new');
+ok($w4json && $w4json->{files}[0]{changed}, 'and changed');
+ok($w4json && !$w4json->{files}[0]{ignored}, 'and that a worktree new file is not scratch');
+like(text($w4m->[7]), qr/Survey: 4 turns and \d+ min left before a write is required/,
+	'a new file written in the worktree resets the budget for the next read');
 
 # A no-op, a dry-run and a refused write do not reset it either.
 my ($w3c, $w3m, $w3e) = run_mcp_steps($wrepo, {}, $five_reads->($W3),

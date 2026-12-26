@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-26
 
+- v0.1.7428 - Survey: count a new file written in a worktree as a survey write
 - v0.1.7427 - fix: load the Coding2 and VoiceFunnel2 parts one-way only
 - test: finish reading split companion and help sources in 777/778
 - test: read the split VoiceFunnel in the remaining voice hooks tests

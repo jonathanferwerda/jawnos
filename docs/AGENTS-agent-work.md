@@ -39,8 +39,8 @@ that into a slow patch instead of a frozen machine. Protect the work, not the ch
   reads it first; delete it when the task is done. While it is open the lander keeps your
   worktree and the `.shots/` beside it across a landing, so a task that lands a first piece and
   goes on does not lose its screenshots or probes. **A checkpoint write is gitignored scratch and
-  resets neither the MCP nor the Coding survey budget** — only a changed write to a tracked file
-  does; use it to survive a crash, not to buy another survey turn.
+  resets neither the MCP nor the Coding survey budget** — only a changed write to a
+  tracked or new file (a new file in a worktree counts) does; use it to survive a crash, not to buy another survey turn.
 - **The checkpoint file may be shared.** More than one agent can be writing `.shots/AGENT-CHECKPOINT.md`
   at the same time, so **identify yourself** — put an agent id/model and a timestamp on your section,
   re-read before you write, and only replace your own entry. Never overwrite another agent's section or

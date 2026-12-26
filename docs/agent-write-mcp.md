@@ -305,7 +305,7 @@ until the worktree claim links a live slice (`.shots/` and gitignored files exem
   allowed paths. A
   subagent has its own survey budget, like an agent thread: a read-scope child is
   declared a research thread (counted, never refused a read) and a write-scope
-  child is a build thread (a changed tracked write resets its turns); the budget is keyed apart
+  child is a build thread (a changed write to a tracked or new file resets its turns); the budget is keyed apart
   from the parent scope and dropped when the child finishes, so its reads neither
   spend nor trip the parent thread's budget. One model call may take up to 600s
   (the Coding agent's own request timeout); the bridge uses the Coding agent's
@@ -412,21 +412,22 @@ two axes:
 - **minutes** — wall time since the first read after the last write.
 
 Every read/run answer ends with the line `Survey: N turns and M min left before
-a write is required (a changed write to a tracked file resets it; scratch writes
+a write is required (a changed write to a tracked or new file resets it; scratch writes
 do not).`; at the soft limit (default 12 turns or 10 min) it becomes `Survey low:
 … write with what you have now (or say what is still missing)`. At the hard limit
 (default 30 turns or 25 min) read-only and run tools (`jawnos_read`, `jawnos_grep`,
 `jawnos_where`, `jawnos_semantic`, `jawnos_focus`, `jawnos_help`, `jawnos_fetch`,
 `jawnos_tests`, `jawnos_run`, `jawnos_claims`, and a `spawn_agent` of either scope)
 are refused with `refused: survey budget spent (N turns and M min without a
-write)` until a changed write to a tracked file resets the budget. A write is
+write)` until a changed write to a tracked or new file resets the budget. A write is
 decided after its result: only a `jawnos_write`/`jawnos_patch` that reported `ok`,
-`changed` and a path that is not gitignored scratch counts as progress - a
+`changed` (or a newly created file) and a path that is not gitignored scratch
+counts as progress - a
 checkpoint in `.shots/`, a no-op rewrite, a `--dry-run`, a refused or failed
 write, a `jawnos_claim` (neutral bookkeeping) and a `spawn_agent` (a survey turn
 in either scope) do not reset it. A lifetime ceiling (four times the hard limits
 by default: 120 turns or 100 min read across writes for one scope) refuses reads
-even after a write, so alternating a trivial tracked write with reads cannot
+even after a write, so alternating a trivial write with reads cannot
 survey without bound; that refusal says to finish or start a fresh thread. The
 refusal is a plain tool result (not a protocol error) and is instant, so looping
 stops paying. A thread declared `intent: "research"` on `jawnos_privacy_scope`
@@ -444,7 +445,7 @@ A read the scope already answered twice is refused too, whatever the budget:
 the answer will not change - write with what you have, change the request, or
 stop and say what is still missing.` The fingerprint is the tool name and its
 arguments without `scope` (canonical JSON), kept per scope for the last 60
-distinct requests and cleared by a changed tracked write; a first repeat is
+distinct requests and cleared by a changed write to a tracked or new file; a first repeat is
 still answered (the file may have changed outside), the third is refused. A
 `jawnos_run` job wait (`{"job":"..."}`) is not tracked - it repeats by
 design. A research thread's repeat refusal drops the write instruction.

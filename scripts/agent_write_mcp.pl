@@ -5679,9 +5679,9 @@ sub mcp_survey_begin {
 	return { kind => 'read', note => (defined $note ? $note : '') };
 }
 
-# Decide a write/patch after it ran: a changed tracked file resets the survey
-# (and the repeat fingerprints); a checkpoint or gitignored scratch write, a
-# no-op, a dry-run or a refused/failed write counts as a read turn instead.
+# Decide a write/patch after it ran: a changed or newly created tree file resets
+# the survey (and the repeat fingerprints); a checkpoint or gitignored scratch
+# write, a no-op, a dry-run or a refused/failed write counts as a read turn instead.
 sub mcp_survey_finish {
 	my ($survey, $result, $error) = @_;
 	return $survey unless ref $survey eq 'HASH' && ($survey->{'kind'} // '') eq 'write';

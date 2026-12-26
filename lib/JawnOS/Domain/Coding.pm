@@ -232,7 +232,8 @@ sub coding_action_paths {
 
 # A path that is gitignored scratch or outside the tree: a write there does not
 # change the tracked work, so it must not reset the survey budget. Covers the
-# .shots/ checkpoint and conventional build/temp locations. Pure.
+# .shots/ checkpoint and conventional build/temp locations; a path inside a
+# linked worktree (.worktrees/<task>/...) is real work and returns 0. Pure.
 sub coding_path_scratch {
 	my ($path) = @_;
 	return 0 unless defined $path && !ref $path && length $path;
@@ -247,14 +248,22 @@ sub coding_path_scratch {
 }
 
 # A turn that changes the tree (or ships it) resets the survey budget. A refused
-# write or patch does not (it changed nothing), and neither does a write to a
-# gitignored scratch/checkpoint path: those count as an ordinary turn. A
-# write-scope subagent is delegation, not a tracked write by this turn. Pure.
+# or rolled-back write or patch does not (it changed nothing), and neither does
+# a write to a gitignored scratch/checkpoint path: those count as an ordinary
+# turn. A new (untracked) file in a worktree is the work and does count, and a
+# batch counts when any item is a progress action. A write-scope subagent is
+# delegation, not a tracked write by this turn. Pure.
 sub coding_action_progress {
 	my ($action, $obs) = @_;
 	return 0 unless ref $action eq 'HASH';
-	return 0 if ref $action->{'actions'} eq 'ARRAY';
 	return 0 if defined $obs && $obs =~ /^refused:/;
+	return 0 if defined $obs && $obs =~ /batch rolled back/;
+	if (ref $action->{'actions'} eq 'ARRAY') {
+		foreach my $item (@{ $action->{'actions'} }) {
+			return 1 if &coding_action_progress($item, undef);
+		}
+		return 0;
+	}
 	my $verb = $action->{'action'} // '';
 	$verb = '' if ref $verb;
 	if ($verb eq 'write' || $verb eq 'patch') {

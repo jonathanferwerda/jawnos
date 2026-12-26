@@ -12,7 +12,7 @@ package subs;
 # the first read after the last progress write). Every read/run answer names
 # the turns and minutes left before a write is required. At the soft limit the
 # line asks for a write; at the hard limit the read-side tools are refused
-# until a changed write to a tracked file resets the budget. A write is only a
+# until a changed write to a tracked or new file resets the budget. A write is only a
 # candidate until its result is read: a checkpoint or gitignored scratch write,
 # a no-op rewrite or a refused/failed write does not reset anything, and a
 # lifetime ceiling across writes keeps alternating a trivial write with reads
@@ -77,8 +77,8 @@ sub mcp_survey_limits {
 
 # How one call counts. A write or patch is a *candidate* for progress: the
 # server checks its result after the write runs (mcp_survey_write_progress) and
-# only a changed tracked file resets the budget - a scratch/checkpoint file, a
-# no-op rewrite or a refused/failed write does not. A read, grep, run, tests,
+# only a changed tracked or new (untracked) file resets the budget - a
+# scratch/checkpoint file, a no-op rewrite or a refused/failed write does not. A read, grep, run, tests,
 # help, fetch or subagent (any scope: delegation is a survey turn, not a tracked
 # write by this thread) is a survey turn; the scope, clock and claim-board tools
 # are neutral bookkeeping.
@@ -92,8 +92,9 @@ sub mcp_survey_tool_kind {
 }
 
 # Whether a write/patch result counts as progress: the write succeeded, at
-# least one file actually changed, and the changed path is not gitignored
-# scratch (a checkpoint in .shots/, a build artifact, a release asset).
+# least one file was created or changed, and the path is not gitignored
+# scratch (a checkpoint in .shots/, a build artifact, a release asset). A new
+# file in a worktree is untracked in git but still counts: it is the work.
 # $result is the decoded agent_write JSON. Pure.
 sub mcp_survey_write_progress {
 	my ($result) = @_;
@@ -103,7 +104,7 @@ sub mcp_survey_write_progress {
 	my $files = ref $result->{'files'} eq 'ARRAY' ? $result->{'files'} : [];
 	for my $f (@$files) {
 		next unless ref $f eq 'HASH';
-		next unless $f->{'changed'};
+		next unless $f->{'changed'} || $f->{'new'};
 		next if $f->{'ignored'};
 		return 1;
 	}
@@ -210,7 +211,7 @@ sub mcp_survey_note {
 	if (&mcp_survey_intent($state) eq 'research') {
 		return "Survey (research): $turns turns and " . sprintf('%.0f', $min)
 			. " min surveyed; no write is required on a research thread"
-			. " (a changed tracked write still resets the cycle).";
+			. " (a changed write to a tracked or new file still resets the cycle).";
 	}
 	my $v = &mcp_survey_verdict($state, $l, $now);
 	if ($v eq 'hard') {
@@ -221,15 +222,15 @@ sub mcp_survey_note {
 				. " min across writes; a write no longer reopens reads - write with what you have and finish, or start a fresh thread.";
 		}
 		return "Survey budget spent: $turns turns and " . sprintf('%.0f', $min)
-			. " min without a write; read-only and run tools are closed until you write a changed tracked file (a checkpoint or scratch write does not count).";
+			. " min without a write; read-only and run tools are closed until you write a changed tracked or new file (a checkpoint or scratch write does not count).";
 	}
 	if ($v eq 'soft') {
 		return "Survey low: $tleft turns and $mleft min left before a write is required"
 			. " - write with what you have now (or say what is still missing);"
-			. " a changed write to a tracked file resets it.";
+			. " a changed write to a tracked or new file resets it.";
 	}
 	return "Survey: $tleft turns and $mleft min left before a write is required"
-		. " (a changed write to a tracked file resets it; scratch writes do not).";
+		. " (a changed write to a tracked or new file resets it; scratch writes do not).";
 }
 
 # The refusal shown when a read/run call arrives past a hard limit. Empty below
@@ -247,7 +248,7 @@ sub mcp_survey_refusal {
 	my $min = &mcp_survey_minutes_used($state, $now);
 	return 'refused: survey budget spent (' . $turns . ' turns and ' . sprintf('%.0f', $min)
 		. ' min without a write). Read-only and run tools are closed until you write a changed'
-		. ' tracked file (a checkpoint or gitignored scratch write does not count); write with'
+		. ' tracked or new file (a checkpoint or gitignored scratch write does not count); write with'
 		. ' what you have, or say what is still missing. If this thread is research only (no'
 		. ' build was asked for), call jawnos_privacy_scope with intent "research" to keep reading.';
 }

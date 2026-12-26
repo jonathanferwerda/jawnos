@@ -1,9 +1,10 @@
 # tests-for: lib/JawnOS/Domain/Coding.pm perl/help.pl perl/help/topics_apps.pl perl/gb/coding_tools.jawncode
 # covers:    A write run cannot read forever. Six turns that only read earn a
 #           warning, twelve make a read-only reply refused until the agent
-#           writes; a patch, write, bump or commit to a tracked path resets the
-#           budget (a scratch/checkpoint write, a refused write or a write-scope
-#           subagent does not). A Guard shell does not mistake 2>/dev/null for
+#           writes; a patch, write, bump or commit to a tracked path (or a new
+#           file in a worktree, alone or inside a batch) resets the
+#           budget (a scratch/checkpoint write, a refused or rolled-back write
+#           or a write-scope subagent does not). A Guard shell does not mistake 2>/dev/null for
 #           a destructive redirect. The batch rules are stated in the prompt,
 #           custom survey limits still warn and spend, and a stopped run hands
 #           over what it read.
@@ -98,6 +99,28 @@ ok(!&subs::coding_action_progress({ action => 'write', path => '/tmp/scratch.txt
 	'a write to /tmp does not reset it');
 ok(&subs::coding_action_progress({ action => 'patch', path => 'lib/Real.pm' }),
 	'a patch to a tracked file does reset it');
+ok(&subs::coding_action_progress({ action => 'write', path => '.worktrees/task/t/new.t' },
+	'wrote 40 bytes to .worktrees/task/t/new.t'),
+	'a new (untracked) file in a worktree counts as a write');
+ok(&subs::coding_action_progress({ action => 'write', path => 'lib/New.pm' },
+	'wrote 40 bytes to lib/New.pm'),
+	'a new file at the repo root counts as a write too');
+ok(!&subs::coding_action_progress({ action => 'write', path => '.worktrees/task/.shots/AGENT-CHECKPOINT.md' }),
+	'a scratch checkpoint inside a worktree still does not count');
+ok(&subs::coding_action_progress({ actions => [
+		{ action => 'write', path => '.worktrees/task/t/new.t' },
+		{ action => 'run', command => 'perl -Ilib t/new.t' },
+	] }, "[1/2] write .worktrees/task/t/new.t\nwrote 40 bytes\n[2/2] run\nok"),
+	'a batch that writes a new file counts as progress');
+ok(!&subs::coding_action_progress({ actions => [
+		{ action => 'write', path => '.shots/AGENT-CHECKPOINT.md' },
+		{ action => 'read', path => 'lib/Real.pm' },
+	] }, 'wrote and read'),
+	'a batch of only a scratch write and a read is not progress');
+ok(!&subs::coding_action_progress({ actions => [
+		{ action => 'write', path => '.worktrees/task/t/new.t' },
+	] }, "[1/1] write .worktrees/task/t/new.t\nwrote 40 bytes\n\n[batch rolled back: 1 file(s) restored - nothing from this batch was kept]"),
+	'a rolled-back batch write does not reset it');
 ok(!&subs::coding_action_progress({ action => 'patch', path => 'lib/Real.pm' }, 'refused: no match'),
 	'a refused patch does not reset it');
 ok(survey_call('coding_path_scratch', '.shots/AGENT-CHECKPOINT.md'), 'the checkpoint path is scratch');
@@ -205,6 +228,10 @@ is(survey_call('coding_survey_streak', 3, { action => 'patch', path => '.shots/A
 	'a scratch patch leaves the streak unchanged');
 is(survey_call('coding_survey_streak', 3, { action => 'patch', path => 'lib/Real.pm' }, 1), 3,
 	'a refused patch leaves the streak unchanged');
+is(survey_call('coding_survey_streak', 3, { action => 'write', path => '.worktrees/task/t/new.t' }, 0), 0,
+	'a new file in a worktree resets the streak');
+is(survey_call('coding_survey_streak', 3, { actions => [ { action => 'write', path => '.worktrees/task/t/new.t' } ] }, 0, 'wrote'), 0,
+	'a batch write to a new file resets the streak');
 is(survey_call('coding_survey_streak', 3, { action => 'agent', scope => 'write' }, 0), 3,
 	'a write-scope subagent leaves the streak unchanged');
 

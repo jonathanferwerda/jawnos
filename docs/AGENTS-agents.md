@@ -77,8 +77,9 @@ working tree vs HEAD; the pre-push hook still runs the full suite.
   instruction says to stop surveying; after twelve, a read-only reply (including a shell survey) is refused. Only
   read-only turns advance it — checks (`run`/`test`, a build-shaped `terminal`) and refused turns leave it
   where it was, and two survey refusals in a row end the run. A changed write to a
-  tracked path, bump or commit resets it; a scratch/checkpoint write (`.shots/`), a
-  no-op, a refused write or a write-scope subagent does not. The soft/hard limits are per conversation (`coding_survey_soft_`/`coding_survey_hard_`,
+  tracked or new file (including a new file in a worktree, alone or in a batch),
+  bump or commit resets it; a scratch/checkpoint write (`.shots/`), a
+  no-op, a refused or rolled-back write or a write-scope subagent does not. The soft/hard limits are per conversation (`coding_survey_soft_`/`coding_survey_hard_`,
   else the mail app's, else 6/12). A subagent has the same budget (see `agent`), and
   its own turn and time budget: it defaults to the run's 60 turns (up to 300)
   and the `agent` child gets the read-only investigation verbs (`list`, `read`,
