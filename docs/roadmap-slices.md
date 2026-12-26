@@ -281,6 +281,13 @@ executed. "Break further" is the same button on any child node.
   cacheable coding run (stable system prompt, carried window, provider
   `prompt_cache_key`), and the slice prompt stays deterministic for prompt
   caching (`t/2144`).
+- The parent line on a Roadmap card and an Audit row names the parent job's
+  title from the board payload (the numeric id stays in the span's `title`
+  hint, and is the fallback when the parent is not on the board). The
+  delegated contextmenu selector (`ide_claim_menu_sel`) must be assigned before
+  the `$(document).on('contextmenu', ...)` binding: a later `var` assignment
+  would bind the handler to `document` itself and the menu would never open
+  (`t/1194`).
 
 ### Phase 6 — Scheduling (landed)
 

@@ -2585,6 +2585,11 @@ $(document).on('click', '.claim_slice_open, .claim_job_ancestor', function (e) {
 	ideClaimDetailOpen($(this).attr('data-job-id'), $(this).closest('.wind'));
 });
 
+// The selector must be assigned before the delegated binding below: a var
+// hoists its declaration, not its value, so a later assignment would bind as a
+// plain document handler and the menu would never open on a card.
+var ide_claim_menu_sel = '.wb_card[data-job-id], .claim_graph_node[data-job-id], .claim_slice[data-job-id], .claim_audit_row[data-job-id], .claim_job_detail_inner[data-job-id]';
+
 // Right-click (or long-press) a Roadmap card, a Graph node/slice, an Audit row
 // or a drawer slice to send it to the Agent pane. Delegated so the 3-second
 // board refresh cannot drop it; only the nearest matching node answers, so a
@@ -2797,7 +2802,6 @@ function ideClaimThreadStart(id, win) {
 // calls no model.
 var ide_claim_menu = null;
 var ide_claim_agent_busy = {};
-var ide_claim_menu_sel = '.wb_card[data-job-id], .claim_graph_node[data-job-id], .claim_slice[data-job-id], .claim_audit_row[data-job-id], .claim_job_detail_inner[data-job-id]';
 
 function ideClaimAgentNote(text) {
 	text = String(text || '');

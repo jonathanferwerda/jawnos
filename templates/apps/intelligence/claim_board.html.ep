@@ -209,6 +209,14 @@ my $search_blob = sub {
 			</div>
 			<p class="intelligence_empty claim_filter_no_match" data-panel-filter-no-match="roadmap" hidden><%= &subs::ui('No jobs match your search or filters.') %></p>
 		<% my %slice_children;
+		my %job_title_by_id = map { my $jid = $_->{'id'} // ''; length $jid ? ($jid => ($_->{'title'} // '')) : () } grep { ref $_ eq 'HASH' } @{$jobs};
+		my $parent_title = sub {
+			my ($j) = @_;
+			my $pid = (ref $j eq 'HASH') ? ($j->{'parent_id'} // '') : '';
+			return '' unless length $pid;
+			my $pt = $job_title_by_id{$pid} // '';
+			return length $pt ? $pt : $pid;
+		};
 		my @wb_jobs = grep { !grep { lc($_ // '') eq 'slice' } @{ $_->{'labels'} || [] } } @{$jobs};
 		foreach my $j (@{$jobs}) {
 			next unless grep { lc($_ // '') eq 'slice' } @{ $j->{'labels'} || [] };
@@ -247,7 +255,7 @@ my $search_blob = sub {
 					<div class="claim_paths"><% foreach my $l (@{ $j->{'labels'} }) { %><span class="claim_path"><%= $l %></span><% } %></div>
 					<% } %>
 					<% if ($slice_children{$j->{'id'}} // 0) { %><div class="claim_meta"><%= &subs::ui('Slices') %>: <%= $slice_children{$j->{'id'}} %></div><% } %>
-					<% if (length($j->{'parent_id'} // '')) { %><div class="claim_meta"><%= &subs::ui('parent') %> <%= $j->{'parent_id'} %></div><% } %>
+					<% if (length($j->{'parent_id'} // '')) { %><div class="claim_meta"><%= &subs::ui('parent') %> <span class="claim_meta_parent" title="<%= $j->{'parent_id'} %>"><%= $parent_title->($j) %></span></div><% } %>
 					<% if (length($j->{'claimed_by'} // '')) { %><div class="claim_meta"><%= &subs::ui('claimed by') %> <%= $j->{'claimed_by'} %></div><% } %>
 					<% if (length($j->{'completed_by'} // '')) { %><div class="claim_meta"><%= &subs::ui('completed by') %> <%= $j->{'completed_by'} %></div><% } %>
 				</div>
@@ -439,7 +447,7 @@ my $search_blob = sub {
 				<% if (ref $j->{'paths'} eq 'ARRAY' && @{ $j->{'paths'} }) { %>
 				<div class="claim_paths"><% foreach my $p (@{ $j->{'paths'} }) { %><span class="claim_path"><%= $p %></span><% } %></div>
 				<% } %>
-				<% if (length($j->{'parent_id'} // '')) { %><div class="claim_meta"><%= &subs::ui('parent') %> <%= $j->{'parent_id'} %></div><% } %>
+				<% if (length($j->{'parent_id'} // '')) { %><div class="claim_meta"><%= &subs::ui('parent') %> <span class="claim_meta_parent" title="<%= $j->{'parent_id'} %>"><%= $parent_title->($j) %></span></div><% } %>
 				<% if (length($j->{'claimed_by'} // '')) { %><div class="claim_meta"><%= &subs::ui('claimed by') %> <%= $j->{'claimed_by'} %></div><% } %>
 				<% if (length($j->{'completed_by'} // '')) { %><div class="claim_meta"><%= &subs::ui('completed by') %> <%= $j->{'completed_by'} %></div><% } %>
 			</div>

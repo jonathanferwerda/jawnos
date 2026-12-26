@@ -331,6 +331,8 @@ like($claim_job_tpl_agent, qr/data-thread=/, 'the drawer carries the job thread 
 my $claim_board_agent = source('templates/apps/intelligence/claim_board.html.ep');
 like($claim_board_agent, qr/wb_card[\s\S]{0,500}?data-thread=/, 'Roadmap cards carry their thread for the menu');
 like($claim_board_agent, qr/claim_audit_row[\s\S]{0,400}?data-thread=/, 'Audit rows carry their thread for the menu');
+like($claim_board_agent, qr/%job_title_by_id/, 'the Roadmap and Audit panels index job titles by id');
+like($claim_board_agent, qr/claim_meta_parent[^\n]*<%= \$parent_title->\(\$j\) %>/, 'a parent meta line names the parent job title (the id stays in the title hint)');
 my $claim_node_agent = source('templates/apps/intelligence/claim_job_node.html.ep');
 like($claim_node_agent, qr/claim_slice[\s\S]{0,400}?data-thread=/, 'drawer slice rows carry their thread for the menu');
 my $claim_graph_agent = source('templates/apps/intelligence/claim_graph_node.html.ep');
@@ -347,6 +349,10 @@ like($js, qr/function ideClaimMenuClose\b/, 'and one close function');
 like($js, qr/ide_claim_menu_sel = '\.wb_card\[data-job-id\], \.claim_graph_node\[data-job-id\], \.claim_slice\[data-job-id\]/,
 	'the context menu covers Roadmap cards, Graph nodes/slices and drawer slices');
 like($js, qr/\$\(document\)\.on\('contextmenu', ide_claim_menu_sel/, 'the context menu is delegated so the board poll cannot drop it');
+my $sel_at = index($js, "var ide_claim_menu_sel =");
+my $bind_at = index($js, "\$(document).on('contextmenu', ide_claim_menu_sel");
+ok($sel_at >= 0 && $bind_at >= 0 && $sel_at < $bind_at,
+	'the selector is assigned before the delegated binding (a var hoists only the declaration)');
 like($js, qr/nearest = \$\(e\.target\)\.closest\(ide_claim_menu_sel\)/, 'a nested graph slice answers for itself, not its parent');
 like($js, qr/jawnosContextMenuOn\(ide_claim_menu_sel\)/, 'a touch long press opens the same menu');
 like($js, qr/\$\(document\)\.on\('click', '\.claim_job_send_agent'/, 'the drawer Send to Agent button is bound');
