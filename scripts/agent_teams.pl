@@ -84,7 +84,7 @@ GetOptions(
 
 usage(0) if $opt{'help'};
 
-my @KNOWN = qw(create join add remove leader status roster list send receive ack result close wait heartbeat reap peasant);
+my @KNOWN = qw(create join add remove leader status roster list send receive ack result close close-team wait heartbeat reap peasant);
 unless (grep { $_ eq $cmd } @KNOWN) {
 	fail(2, "unknown command '$cmd' (want @KNOWN)");
 }
@@ -124,6 +124,7 @@ agent_teams.pl - durable leader/worker teams on the claim/job board
   heartbeat --id T --agent A [--status S] [--correlation-id C] [--json]
   reap    [--id T] [--from A] [--json]   # requeue expired leases, notify leaders
   close   --id T --from A [--text "..."] [--json]   # graceful shutdown message
+  close-team --id T --from A [--text "..."] [--json]   # close team: members done, claims released
 
 Peasantry (idle pool, lease capped at 1800s):
   peasant register --agent A [--character C] [--model M] [--thread N] [--host H] [--ttl SECS] [--json]
@@ -194,6 +195,8 @@ if (defined $ENV{'AGENT_TEAMS_COMMON'} && length $ENV{'AGENT_TEAMS_COMMON'} && -
 my $lib = "$root/lib/JawnOS/Domain/AgentTeams.pm";
 fail(2, "cannot load $lib") unless -f $lib;
 require $lib;
+my $close_lib = "$root/lib/JawnOS/Domain/AgentTeamsClose.pm";
+require $close_lib if -f $close_lib;
 
 my $agent = $opt{'agent'} // $opt{'from'} // default_agent();
 my $branch = current_branch();
@@ -522,6 +525,18 @@ elsif ($cmd eq 'reap') {
 	fail(1, $err) if $err;
 	my $n = scalar(@$reaped);
 	emit({ reaped => $reaped }, "reaped $n expired assignment(s)");
+}
+elsif ($cmd eq 'close-team') {
+	fail(2, '--id and --from required') unless $id && $opt{'from'};
+	my ($res, $err) = subs::agent_team_close($common, $id,
+		from => $opt{'from'},
+		(defined $opt{'text'} && length $opt{'text'} ? (text => $opt{'text'}) : ()));
+	fail(1, $err) if $err;
+	my %out = %$res; delete $out{'ok'};
+	emit(\%out, "team $id closed by " . ($res->{'closed_by'} // $opt{'from'})
+		. ": members=" . ($res->{'members_done'} // 0)
+		. " assignments=" . ($res->{'assignments_closed'} // 0)
+		. " claims=" . scalar(@{ $res->{'claims_released'} || [] }));
 }
 
 exit 0;

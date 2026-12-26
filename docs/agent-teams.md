@@ -135,6 +135,12 @@
 - `lib/JawnOS/Domain/Loader.pm` maps `agent_peasant_lifecycle_tick` to Peasantry (t/91). `perl/utility_jobs.pl` calls it from the `intelligence_claim_watch` subroutine beside `intelligence_claim_watch_tick` and `coding_team_wake_tick`, so an expired assignment lease is requeued with one high leader note and an expired idle peasant leaves the pool without a manual `reap`.
 - `t/2210-agent-teams-lifecycle.t` (`# suite: fresh-perl`, 40 assertions): expired assignment requeued, worker lost, one high leader note, live assignment untouched; expired idle peasant removed and fresh one kept; interval throttle and later sweep; failing reaper reported without throwing; watcher, Loader and Peasantry pins.
 
+**Peasantry S14 (team close) — implemented 2026-12-26, board job `00000377` (roadmap `00000373`).**
+
+- `lib/JawnOS/Domain/AgentTeamsClose.pm` (continuation of `AgentTeams.pm`): `agent_team_close($common, $id, from => A, text => ...)` sends one high `shutdown` note to `all` from the closer (default leader; required when the team has no leader), then under the board lock marks every member `done`, moves queued/acked assignments to terminal `error` with `lease_until` cleared and `closed_at`/`closed_by` recorded (so reap never requeues a deliberate close), and releases each member's active claim (`agent-claims/<n>.json` whose agent matches a member, including a scoped `member/...` identity) while leaving other agents' claims alone. Threads are not killed; the note is advisory. A refusal (unknown team, no closer) changes nothing.
+- `scripts/agent_teams.pl`: `close-team --id T --from A [--text ...]` calls it (existing `close` stays the single shutdown message). `POST /manager/intelligence/claims/team/close` (action 92034) forwards the board button; a Close team button on the team card confirms, shows the refusal inline and nudges `agent_claims changed`. `lib/JawnOS/Domain/Loader.pm` maps `agent_team_close` (t/91). Help topic and docs describe it.
+- `t/2212-team-close.t` (`# suite: fresh-perl`): domain close (members done, one open assignment terminated, member claims released and unrelated kept, high shutdown note to the other members, reap after close is a no-op, refusals), CLI `close-team`, and route/controller/template/JS/help/Loader pins.
+
 ## Claim lease on the team rail
 
 A claim is a lease (docs/AGENTS-concurrency.md; `lib/JawnOS/Domain/ClaimPulse.pm`): every

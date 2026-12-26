@@ -1800,4 +1800,37 @@ sub action_92411 {
 	$c->render(json => { ok => 0, error => $saved->{'error'} || 'the gesture binding could not be saved' });
 }
 
+# POST /manager/intelligence/claims/team/close
+#
+# Close a team from the Teams board: send the advisory shutdown note, mark the
+# members done, terminate open assignments and release the members' claims.
+sub action_92034 {
+	my $c = shift;
+	my $common = _claims_team_common();
+	$c->render(json => { ok => 0, error => 'The claims board is not in a git checkout.' }, status => 400)
+		unless length $common;
+	my $team = _claims_team_trim($c->param('team') // $c->param('id'));
+	$c->render(json => { ok => 0, error => 'close team wants a team id' }, status => 400)
+		unless length $team;
+	my $from = _claims_team_trim($c->param('from') // $c->param('agent') // 'board');
+	my $text = _claims_team_trim($c->param('text'));
+	my ($res, $err) = eval {
+		&subs::agent_team_close($common, $team,
+			from => $from,
+			(length($text) ? (text => $text) : ()))
+	};
+	$err ||= $@ unless defined $err && length $err;
+	$c->render(json => { ok => 0, error => ($err || 'could not close the team') }, status => 400)
+		if !ref $res || (defined $err && length $err);
+	eval { &Websocket::send('server', { agent_claims => 'changed' }) };
+	$c->render(json => {
+		ok => 1, team => $team,
+		closed_by => $res->{'closed_by'},
+		members_done => $res->{'members_done'},
+		assignments_closed => $res->{'assignments_closed'},
+		claims_released => $res->{'claims_released'},
+		roster => $res,
+	});
+}
+
 1;

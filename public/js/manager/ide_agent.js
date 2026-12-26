@@ -2417,6 +2417,17 @@ $(document).on('click', '#ide_claims .claim_team_delete', function (e) {
 		el.closest('#ide_claims'), ideAgentT('Deleting…'), ideAgentT('Team deleted'));
 });
 
+$(document).on('click', '#ide_claims .claim_team_close', function (e) {
+	e.preventDefault();
+	e.stopPropagation();
+	var el = $(this).closest('.claim_team');
+	var team = el.attr('data-team-id') || '';
+	if (!team) { return; }
+	if (!window.confirm(ideAgentT('Close this team? Members are marked done and their claims released.'))) { return; }
+	ideTeamAction('/manager/intelligence/claims/team/close', { team: team },
+		el.closest('#ide_claims'), ideAgentT('Closing…'), ideAgentT('Team closed'));
+});
+
 $(document).on('click', '#ide_claims .claim_team_make_leader', function (e) {
 	e.preventDefault();
 	e.stopPropagation();
