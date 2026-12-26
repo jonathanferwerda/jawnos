@@ -3953,7 +3953,6 @@ sub _voice_funnel_appointments_params {
 }
 
 
-$INC{"JawnOS/Domain/VoiceFunnel.pm"} = __FILE__;
 require "JawnOS/Domain/VoiceFunnel2.pm";
 
 1;

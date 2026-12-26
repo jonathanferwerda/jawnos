@@ -8,9 +8,6 @@ use Mojo::JSON qw(decode_json encode_json);
 use Mojo::Util qw(md5_sum);
 use Time::Piece;
 
-BEGIN { $INC{"JawnOS/Domain/VoiceFunnel2.pm"} = __FILE__; }
-require "JawnOS/Domain/VoiceFunnel.pm" unless $INC{"JawnOS/Domain/VoiceFunnel.pm"};
-
 our $CATALOG;
 our %STOP;
 our %VF_COMMAND_VERB;

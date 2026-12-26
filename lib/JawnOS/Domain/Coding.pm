@@ -3632,7 +3632,6 @@ our $coding_window_estimate_chars = 4;
 # not report a window) keeps the fixed fallback. Pure: nothing is read here, so
 # the arithmetic is testable without a model or a machine.
 
-$INC{"JawnOS/Domain/Coding.pm"} = __FILE__;
 require "JawnOS/Domain/Coding2.pm";
 
 1;

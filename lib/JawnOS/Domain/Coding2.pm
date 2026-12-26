@@ -15,9 +15,6 @@ use IO::Handle ();
 use Time::HiRes ();
 use JawnOS::Platform::Process ();
 
-BEGIN { $INC{"JawnOS/Domain/Coding2.pm"} = __FILE__; }
-require "JawnOS/Domain/Coding.pm" unless $INC{"JawnOS/Domain/Coding.pm"};
-
 our $coding_batch_item_chars;
 our $coding_batch_max;
 our $coding_batch_total_chars;

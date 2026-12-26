@@ -5,6 +5,15 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-26
 
+- v0.1.7427 - fix: load the Coding2 and VoiceFunnel2 parts one-way only
+- test: finish reading split companion and help sources in 777/778
+- test: read the split VoiceFunnel in the remaining voice hooks tests
+- test: fix the t/103 model stub recursion under the fork suite
+- test: inline module_source so the shared RepoSource stays untouched
+- test: read split coding sources in the review and window checks
+- test: break the ai_role_models recursion under the fork suite
+- test: isolate t/100 from the shared settings DB
+- perf: split the 7k+ index giants and fix t/97 budget
 - v0.1.7426 - wayland: self-hosted tray dot and menu; keep tray hosts to X11
 - v0.1.7425 - wayland: context menus as layer-shell surfaces with click-outside backdrops
 - v0.1.7424 - mcp/coding: survey budget resets only on a changed tracked write
