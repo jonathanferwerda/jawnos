@@ -5,6 +5,8 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-26
 
+- v0.1.7466 - docs: note sibling-checkout write roots and JAWNOS_EXTRA_ROOTS
+- agent_write: serve sibling checkouts (jawnos-app, jawnos-website)
 - v0.1.7465 - engine: jawn-web A9.1 live AT-SPI runner (serve --embed and probe) with Component.GrabFocus
 - v0.1.7464 - compositor: retire coordinator WebEngine page and filter page actions
 - v0.1.7463 - claim lease 30m, release owner guard, canonical overlap order

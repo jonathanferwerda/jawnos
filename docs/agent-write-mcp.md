@@ -692,3 +692,22 @@ messages, not file bodies.
 - **No pre-write interception exists** in Zed for the native file tools. The
   `agent-write` skill and `scripts/agent_write.pl` remain the fallback when
   MCP tools are unavailable.
+
+
+## Sibling checkouts and extra write roots
+
+The worktree-aware writer and the MCP read/grep resolver serve the jawnos
+primary and its `.worktrees/`, plus the sibling checkouts the house also works
+in: the Android app fork (`../jawnos-app/termux-app` with its
+`~/jawnos-app/worktrees/<task>` worktrees) and the website
+(`../jawnos-website`). Each sibling's own `git worktree list` roots are
+accepted, so an absolute path under one of those checkouts resolves instead of
+being refused as "outside the repo and its worktrees".
+
+Set `JAWNOS_EXTRA_ROOTS` to a colon-separated list of additional repo
+primaries to allow more checkouts; the two house siblings are added
+automatically when present. The same traversal (`..`), real-path/symlink,
+forbidden-path and primary-checkout checks apply to every root, and the jawnos
+primary stays read-only for agents. Reads and greps use the same root list
+after the MCP server reconnects; write/patch calls go through the per-call
+writer subprocess.
