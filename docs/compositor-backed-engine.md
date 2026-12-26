@@ -520,9 +520,14 @@ views produce no frames; closing all apps leaves no web-engine process. All
 three are met as of v0.1.7464 (jobs 00000251, 00000387): two jawn-web content
 views interleaved with a native window on the box compositor, hidden/occluded
 views emit no frames, and coordinator retirement destroys the page/view/profile
-so closing all apps leaves no `QtWebEngineProcess`. JawnOS decoration/CSD
-beyond the compositor bar remains; page-surface window controls go through the
-`page-actions` channel.
+so closing all apps leaves no `QtWebEngineProcess`. Page-surface title-bar controls already route through the `page-actions`
+channel (`close`/`minimize`/`fullscreen`): the jawn-web host drains
+`page-actions <id>` and page-window reporting returns queued actions to
+legacy views (`native_windows.report_page_windows`); the compositor frame,
+22px bar and server-side xdg-decoration are in, and the row-scoped drain keeps
+one content view from taking another's actions (jobs 00000247/00000387/00000092;
+`docs/jawnos-compositor-handoff.md`). The open Slice 3 tail is hidden-view
+throttle/freeze while the solo/coordinator socket stays alive (job 00000404).
 
 **Live verification 2026-12-26 (table compositor session, v0.1.7443, job 00000251):** with `--engine qt`, `JAWNOS_NATIVE_COORDINATOR=1` and `JAWNOS_CONTENT_VIEW_ENGINE=jawn-web`, two app windows (`clock`, `folders`) opened as jawn-web content views (`surface:true` page rows, 16 scripts each, 0 failures) interleaved with the native `xfce4-terminal`; native/page focus, `cycle`, `page-snapshot`, Guide `--act activate --target` (`page-focus`) and `--read` (page capture), and `page-action`/`page-actions` worked. Closing both apps removed both content-view hosts and rows, but the coordinator `QtWebEngineProcess` remained: the coordinator page did not retire because the hidden `assistant_view` row has no solo view (`rows_covered` false), and `qt_shell` only hides/unloads the coordinator document (job 00000387). `t/2118-compositor-headless.t` now covers overlapping page-row occlusion, `page-actions` queue/drain and a bound `foot` `jawnos-window:` surface with `page-focus`/`page-snapshot` (57/57 on the box).
 
