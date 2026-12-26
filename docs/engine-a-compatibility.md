@@ -3366,5 +3366,17 @@ The live host loop now keeps a real Manager page's async work alive:
   `engine/crates/jawn-web/tests/fixtures/webp/` are compared pixel-for-pixel
   against libwebp's RGBA output in `tests/a7_webp_decode.rs`. Lossy VP8 chunks
   remain open as the child job of 00000336.
+## 48. A6 live isolation landed 2026-12-26
+
+- **A6 guest Linux namespace isolation landed 2026-12-26 (job 00000311):**
+  `enforce_sandbox_in_process` applies user/pid/mount namespaces (and net
+  when `network` is false) on Linux, maps the caller uid/gid into the new
+  user namespace via stack-buffer writes to `/proc/self/uid_map` and
+  `gid_map`, makes the mount namespace private, and fails closed off Linux
+  when namespaces are requested. Tests: crate `process` tests
+  (`isolation_flags_follow_the_sandbox_profile`,
+  `user_namespace_isolation_is_enforced_in_a_forked_child`) and
+  `t/2209-jawn-web-a6-live-isolation.t`. Remaining: seccomp, `pivot_root`
+  confinement, and wiring `ProcessHost` into the live host.
 
 

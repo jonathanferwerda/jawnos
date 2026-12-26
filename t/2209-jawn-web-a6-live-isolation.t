@@ -1,0 +1,36 @@
+# tests-for: engine/crates/jawn-web/src/process.rs docs/compositor-backed-engine.md docs/engine-a-compatibility.md
+# covers:    A6 live isolation slice: guest-side Linux namespace isolation in
+#            enforce_sandbox_in_process (unshare of user/pid/mount/net, uid/gid
+#            maps, private mount root), fail-closed off Linux, and the forked
+#            child verification test. Crate tests (run by t/2105) cover
+#            behavior; this pins the source and docs.
+
+use strict;
+use warnings;
+
+use Cwd qw(abs_path);
+use FindBin;
+use Test::More;
+use File::Slurp qw(read_file);
+
+my $root = abs_path("$FindBin::Bin/..");
+my $crate = "$root/engine/crates/jawn-web";
+my $design = read_file("$root/docs/compositor-backed-engine.md");
+my $acceptance = read_file("$root/docs/engine-a-compatibility.md");
+my $process = read_file("$crate/src/process.rs");
+
+like($process, qr/fn apply_namespace_isolation\b/, 'guest namespace isolation helper is present');
+like($process, qr/libc::unshare\(flags\)/, 'the helper unshares the requested namespaces');
+like($process, qr/libc::CLONE_NEWUSER/, 'with a user namespace');
+like($process, qr/libc::CLONE_NEWPID/, 'a pid namespace');
+like($process, qr/libc::CLONE_NEWNS/, 'a mount namespace');
+like($process, qr/libc::CLONE_NEWNET/, 'and a network namespace when network is false');
+like($process, qr/fn write_id_map\b/, 'uid/gid maps are written from stack buffers');
+like($process, qr/libc::MS_REC \| libc::MS_PRIVATE/, 'the mount namespace is made private');
+like($process, qr/namespace isolation is only enforced on Linux/, 'non-Linux runs fail closed');
+like($process, qr/fn isolation_unshare_flags\b/, 'the unshare flags follow the profile');
+like($process, qr/fn user_namespace_isolation_is_enforced_in_a_forked_child\b/, 'a forked child verifies real user-namespace isolation');
+like($design, qr/guest Linux namespace isolation landed 2026-12-26/, 'the design note records guest namespace isolation');
+like($acceptance, qr/guest Linux namespace isolation landed 2026-12-26/, 'and the acceptance plan records it');
+
+done_testing();

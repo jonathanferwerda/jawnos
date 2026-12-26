@@ -6111,5 +6111,22 @@ WebP: predictor, cross-colour, subtract-green and colour-indexing transforms
 colour cache and meta Huffman groups, verified pixel-for-pixel against libwebp
 on real encoder fixtures in `engine/crates/jawn-web/tests/fixtures/webp/`
 (`tests/a7_webp_decode.rs`). Lossy VP8 chunks remain open under job 00000336.
+### A6 live isolation landed 2026-12-26
+
+- **A6 guest Linux namespace isolation landed 2026-12-26 (job 00000311):**
+  `enforce_sandbox_in_process` now applies the profile's `SandboxIsolation`
+  on Linux: `unshare` with `CLONE_NEWUSER`/`CLONE_NEWPID`/`CLONE_NEWNS`
+  (plus `CLONE_NEWNET` when `network` is false), `setgroups` deny and
+  uid/gid maps written to `/proc/self/{uid,gid}_map` from stack buffers so
+  the calls stay usable between `fork` and `exec`, and a private
+  (`MS_REC|MS_PRIVATE`) mount root. Non-Linux Unix and non-Unix profiles
+  that request namespaces fail closed with `SandboxEnforcement`. Tests:
+  `isolation_flags_follow_the_sandbox_profile`,
+  `user_namespace_isolation_is_enforced_in_a_forked_child` (a forked child,
+  because `CLONE_NEWUSER` needs a single-threaded caller; skips cleanly when
+  the kernel refuses unprivileged user namespaces) and
+  `t/2209-jawn-web-a6-live-isolation.t`. Remaining: seccomp filter and
+  `pivot_root` root-filesystem confinement, and the live host still does not
+  drive `ProcessHost` for untrusted pages.
 
 

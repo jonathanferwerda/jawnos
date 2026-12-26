@@ -948,12 +948,27 @@ fn apply_no_new_privs() -> io::Result<()> {
     Ok(())
 }
 
-/// Apply the sandbox's resource limits and no-new-privs flag to the current
-/// process (the content-process guest side).
+/// Apply the sandbox's OS isolation (Linux namespaces), resource limits and
+/// no-new-privs flag to the current process (the content-process guest side).
+///
+/// Fails closed: when the profile asks for user/pid/mount/network isolation
+/// and the kernel refuses it, the guest returns `SandboxEnforcement` so the
+/// host never runs content outside the sandbox.
 pub fn enforce_sandbox_in_process(sandbox: &SandboxProfile) -> Result<(), ProcessError> {
     sandbox.validate()?;
     #[cfg(unix)]
     {
+        #[cfg(target_os = "linux")]
+        apply_namespace_isolation(sandbox)
+            .map_err(|error| ProcessError::SandboxEnforcement(error.to_string()))?;
+        #[cfg(all(unix, not(target_os = "linux")))]
+        {
+            if wants_namespace_isolation(sandbox) {
+                return Err(ProcessError::SandboxEnforcement(
+                    "namespace isolation is only enforced on Linux".to_string(),
+                ));
+            }
+        }
         enforce_limits_raw(&sandbox.limits)
             .map_err(|error| ProcessError::SandboxEnforcement(error.to_string()))?;
         if sandbox.isolation.no_new_privs {
@@ -963,10 +978,150 @@ pub fn enforce_sandbox_in_process(sandbox: &SandboxProfile) -> Result<(), Proces
     }
     #[cfg(not(unix))]
     {
-        if sandbox.limits.is_limited() || sandbox.isolation.no_new_privs {
+        if sandbox.limits.is_limited()
+            || sandbox.isolation.no_new_privs
+            || wants_namespace_isolation(sandbox)
+        {
             return Err(ProcessError::SandboxEnforcement(
-                "resource limits are not enforced on this platform".to_string(),
+                "resource limits and namespace isolation are not enforced on this platform"
+                    .to_string(),
             ));
+        }
+    }
+    Ok(())
+}
+
+/// Whether `sandbox` asks for an OS namespace that must be enforced.
+fn wants_namespace_isolation(sandbox: &SandboxProfile) -> bool {
+    sandbox.isolation.user
+        || sandbox.isolation.pid
+        || sandbox.isolation.mount
+        || !sandbox.network
+}
+
+/// The `unshare(2)` flags a profile asks for on Linux.
+#[cfg(target_os = "linux")]
+fn isolation_unshare_flags(sandbox: &SandboxProfile) -> libc::c_int {
+    let mut flags: libc::c_int = 0;
+    if sandbox.isolation.user {
+        flags |= libc::CLONE_NEWUSER;
+    }
+    if sandbox.isolation.pid {
+        flags |= libc::CLONE_NEWPID;
+    }
+    if sandbox.isolation.mount {
+        flags |= libc::CLONE_NEWNS;
+    }
+    if !sandbox.network {
+        flags |= libc::CLONE_NEWNET;
+    }
+    flags
+}
+
+/// Write `"0 <outside> 1\n"` to a proc id-map file with only stack buffers so
+/// the call stays usable between `fork` and `exec`.
+#[cfg(target_os = "linux")]
+fn write_id_map(path: &[u8], outside: u32) -> io::Result<()> {
+    let fd = unsafe { libc::open(path.as_ptr() as *const libc::c_char, libc::O_WRONLY) };
+    if fd < 0 {
+        return Err(io::Error::last_os_error());
+    }
+    let mut buf = [0u8; 32];
+    let mut len = 0usize;
+    buf[len] = b'0';
+    len += 1;
+    buf[len] = b' ';
+    len += 1;
+    let mut digits = [0u8; 10];
+    let mut count = 0usize;
+    let mut value = outside;
+    if value == 0 {
+        digits[0] = b'0';
+        count = 1;
+    }
+    while value > 0 {
+        digits[count] = b'0' + (value % 10) as u8;
+        value /= 10;
+        count += 1;
+    }
+    for index in 0..count {
+        buf[len] = digits[count - 1 - index];
+        len += 1;
+    }
+    buf[len] = b' ';
+    len += 1;
+    buf[len] = b'1';
+    len += 1;
+    buf[len] = b'\n';
+    len += 1;
+    let written = unsafe { libc::write(fd, buf.as_ptr() as *const libc::c_void, len) };
+    let close_rc = unsafe { libc::close(fd) };
+    if written < 0 {
+        return Err(io::Error::last_os_error());
+    }
+    if written as usize != len {
+        return Err(io::Error::new(
+            io::ErrorKind::WriteZero,
+            "short write to id map",
+        ));
+    }
+    if close_rc != 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(())
+}
+
+/// Put this process into the requested Linux namespaces, map the caller's
+/// uid/gid into a new user namespace and make the mount namespace private.
+#[cfg(target_os = "linux")]
+fn apply_namespace_isolation(sandbox: &SandboxProfile) -> io::Result<()> {
+    if !wants_namespace_isolation(sandbox) {
+        return Ok(());
+    }
+    let flags = isolation_unshare_flags(sandbox);
+    if flags == 0 {
+        return Ok(());
+    }
+    // Capture the caller's host uid/gid before unshare: inside a fresh user
+    // namespace these read as the overflow ids until the map is written.
+    let host_uid = unsafe { libc::geteuid() };
+    let host_gid = unsafe { libc::getegid() };
+    if unsafe { libc::unshare(flags) } != 0 {
+        return Err(io::Error::last_os_error());
+    }
+    if sandbox.isolation.user {
+        // Unprivileged gid maps require setgroups to be denied first; the
+        // file is absent on kernels that predate it, which is fine.
+        let setgroups = b"/proc/self/setgroups\0";
+        let fd = unsafe {
+            libc::open(
+                setgroups.as_ptr() as *const libc::c_char,
+                libc::O_WRONLY,
+            )
+        };
+        if fd >= 0 {
+            let text = b"deny\n";
+            unsafe {
+                libc::write(fd, text.as_ptr() as *const libc::c_void, text.len());
+                libc::close(fd);
+            }
+        }
+        write_id_map(b"/proc/self/uid_map\0", host_uid)?;
+        write_id_map(b"/proc/self/gid_map\0", host_gid)?;
+    }
+    if sandbox.isolation.mount {
+        let root = b"/\0";
+        let rc = unsafe {
+            libc::mount(
+                std::ptr::null(),
+                root.as_ptr() as *const libc::c_char,
+                std::ptr::null(),
+                libc::MS_REC | libc::MS_PRIVATE,
+                std::ptr::null(),
+            )
+        };
+        if rc != 0 {
+            return Err(io::Error::last_os_error());
         }
     }
     Ok(())
@@ -3051,5 +3206,136 @@ mod tests {
             host.spawn_launch(id, &wrong, 300),
             Err(ProcessError::SiteIsolationViolation { .. })
         ));
+    }
+
+    #[test]
+    fn isolation_flags_follow_the_sandbox_profile() {
+        assert!(wants_namespace_isolation(&SandboxProfile::untrusted()));
+        let mut plain = SandboxProfile::untrusted();
+        plain.isolation = SandboxIsolation {
+            user: false,
+            pid: false,
+            mount: false,
+            no_new_privs: false,
+        };
+        assert!(!wants_namespace_isolation(&plain));
+
+        #[cfg(target_os = "linux")]
+        {
+            let mut sandbox = SandboxProfile::untrusted();
+            assert_eq!(
+                isolation_unshare_flags(&sandbox),
+                libc::CLONE_NEWUSER | libc::CLONE_NEWPID | libc::CLONE_NEWNS
+            );
+            sandbox.network = false;
+            assert_eq!(
+                isolation_unshare_flags(&sandbox),
+                libc::CLONE_NEWUSER
+                    | libc::CLONE_NEWPID
+                    | libc::CLONE_NEWNS
+                    | libc::CLONE_NEWNET
+            );
+            sandbox.isolation = SandboxIsolation {
+                user: false,
+                pid: false,
+                mount: false,
+                no_new_privs: true,
+            };
+            sandbox.network = true;
+            assert_eq!(isolation_unshare_flags(&sandbox), 0);
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn user_namespace_isolation_is_enforced_in_a_forked_child() {
+        // unshare(CLONE_NEWUSER) is refused in a threaded process, so run the
+        // enforcement in a fresh forked child.
+        let sandbox = SandboxProfile {
+            name: "probe".to_string(),
+            filesystem_read_roots: Vec::new(),
+            filesystem_write_roots: Vec::new(),
+            network: true,
+            devices: Vec::new(),
+            route_bridge: false,
+            limits: SandboxLimits::unlimited(),
+            isolation: SandboxIsolation {
+                user: true,
+                pid: false,
+                mount: false,
+                no_new_privs: true,
+            },
+        };
+        let pid = unsafe { libc::fork() };
+        assert!(pid >= 0, "fork failed: {}", io::Error::last_os_error());
+        if pid == 0 {
+            let code = match enforce_sandbox_in_process(&sandbox) {
+                Ok(()) => {
+                    let euid = unsafe { libc::geteuid() };
+                    let mut buf = [0u8; 64];
+                    let fd = unsafe {
+                        libc::open(
+                            b"/proc/self/uid_map\0".as_ptr() as *const libc::c_char,
+                            libc::O_RDONLY,
+                        )
+                    };
+                    let mut ok = euid == 0 && fd >= 0;
+                    if fd >= 0 {
+                        let read = unsafe {
+                            libc::read(fd, buf.as_mut_ptr() as *mut libc::c_void, buf.len())
+                        };
+                        unsafe { libc::close(fd) };
+                        // The kernel prints the map with fixed-width, space-padded
+                        // columns, e.g. "         0       1000          1".
+                        let mut offset = 0usize;
+                        let length = read.max(0) as usize;
+                        while offset < length && buf[offset] == b' ' {
+                            offset += 1;
+                        }
+                        let mapped = offset + 1 < length
+                            && buf[offset] == b'0'
+                            && buf[offset + 1] == b' ';
+                        if !mapped {
+                            ok = false;
+                        }
+                    }
+                    if ok {
+                        0
+                    } else {
+                        3
+                    }
+                }
+                Err(error) => {
+                    let text = error.to_string();
+                    if text.contains("Operation not permitted")
+                        || text.contains("Permission denied")
+                        || text.contains("Invalid argument")
+                    {
+                        2
+                    } else {
+                        4
+                    }
+                }
+            };
+            unsafe { libc::_exit(code) };
+        }
+        let mut status: libc::c_int = 0;
+        let waited = unsafe { libc::waitpid(pid, &mut status, 0) };
+        assert_eq!(
+            waited,
+            pid,
+            "waitpid failed: {}",
+            io::Error::last_os_error()
+        );
+        let code = if libc::WIFEXITED(status) {
+            libc::WEXITSTATUS(status)
+        } else {
+            -1
+        };
+        match code {
+            0 => {}
+            2 => eprintln!("skipping: unprivileged user namespaces unavailable"),
+            other => panic!("sandbox child exited with status {other}"),
+        }
     }
 }
