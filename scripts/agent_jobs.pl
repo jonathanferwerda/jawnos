@@ -80,6 +80,10 @@ my %opt = (
 	file => undef,
 	docs => 0,
 	no_similar => 0,
+	force => 0,
+	goal => undef,
+	job => undef,
+	worktree => undef,
 );
 GetOptions(
 	'agent=s'       => \$opt{'agent'},
@@ -114,6 +118,10 @@ GetOptions(
 	'file=s'        => \$opt{'file'},
 	'docs'          => \$opt{'docs'},
 	'no-similar'    => sub { $opt{'no_similar'} = 1 },
+	'force'         => \$opt{'force'},
+	'goal=s'        => \$opt{'goal'},
+	'job=s'         => \$opt{'job'},
+	'worktree=s'    => \$opt{'worktree'},
 	'all'           => \$opt{'all'},
 	'json'          => \$opt{'json'},
 	'help|h'        => \$opt{'help'},
@@ -137,7 +145,8 @@ elsif ($cmd eq 'update')              { cmd_update($root, $common) }
 elsif ($cmd eq 'link')                { cmd_link($root, $common) }
 elsif ($cmd eq 'similar' || $cmd eq 'find') { cmd_similar($root, $common) }
 elsif ($cmd eq 'overlaps' || $cmd eq 'overlap') { cmd_overlaps($root, $common) }
-else { fail(2, "unknown command '$cmd' (want post, list, jobs, take, status, vote, delete, complete, children, tree, gate, ready, update, link, similar or overlaps)") }
+elsif ($cmd eq 'guard')               { cmd_guard($root, $common) }
+else { fail(2, "unknown command '$cmd' (want post, list, jobs, take, status, vote, delete, complete, children, tree, gate, ready, update, link, similar, overlaps or guard)") }
 
 sub usage {
 	my ($code) = @_;
@@ -169,7 +178,7 @@ agent_jobs.pl - persistent jobs/issues on the shared claim board
                                     [--prompt TEXT] [--json]
   perl scripts/agent_jobs.pl link --id N --thread NAME [--host HOST] [--json]
   perl scripts/agent_jobs.pl take --id N [--claim CLAIM_ID] [--status planning|building|testing]
-                                     [--agent ID] [--json]
+                                     [--agent ID] [--force] [--json]
   perl scripts/agent_jobs.pl complete --id N [--agent ID] [--json]
   perl scripts/agent_jobs.pl status --id N --status open|claimed|planning|building|testing
                                      [--agent ID] [--json]
@@ -180,6 +189,9 @@ agent_jobs.pl - persistent jobs/issues on the shared claim board
                                     [--status active|all|...] [--all] [--limit N] [--min N] [--json]
   perl scripts/agent_jobs.pl overlaps [--status active|all|...] [--all] [--file FILE]
                                     [--docs] [--limit N] [--json]
+  perl scripts/agent_jobs.pl guard [--job JOB_ID | --goal "TEXT" | --title "TEXT"]
+                                    [--paths a,b] [--task slug] [--agent ID]
+                                    [--worktree PATH] [--claim CLAIM_ID] [--force] [--json]
 
 similar ranks existing jobs against a probe (the same title, body, paths, labels
 and task slug a post would carry) by shared paths, title words, task slug and
@@ -192,6 +204,13 @@ matches are hidden unless --docs), a direct depends_on between them, or the
 same task slug. Ancestor/descendant pairs are skipped. --file narrows the
 report to jobs touching one file; --status/--all choose the pool (active is
 every job not done).
+
+guard checks a slice before work starts: a matching job that is done or is
+claimed by another agent/worktree/claim refuses (exit 1, names the job and
+holder) unless --force; a matching open or own job is returned to use; when
+nothing matches the answer is post (no slice exists yet). agent_claim.pl claim
+calls guard, links or creates the slice, and agent_write.pl refuses a write
+until the worktree claim carries a live slice.
 
 Jobs are stored in <git-common-dir>/agent-claims/jobs/, beside the ephemeral
 claim files. Claims still answer who is editing which paths; jobs answer what
@@ -886,6 +905,219 @@ sub print_job {
 	}
 }
 
+# Whether an in-progress job belongs to someone other than this agent,
+# worktree or claim.
+sub job_owner_differs {
+	my ($job, $agent, $worktree, $claim_id) = @_;
+	my $st = lc($job->{'status'} // 'open');
+	return 0 if $st eq 'open' || $st eq 'done';
+	my $by = $job->{'claimed_by'} // '';
+	return 0 if length $by && defined $agent && length $agent && $by eq $agent;
+	my $wt = norm_path($job->{'worktree'} // '');
+	my $mywt = norm_path($worktree // '');
+	return 0 if length $wt && length $mywt && $wt eq $mywt;
+	my $jc = $job->{'claim_id'} // '';
+	return 0 if defined $claim_id && length $claim_id && length $jc && pad_id($jc) eq pad_id($claim_id);
+	return 1 if $st =~ /^(?:claimed|planning|building|testing)$/
+		|| length($job->{'thread'} // '') || length $by;
+	return 0;
+}
+
+# One refusal record for a job that cannot be worked now (done, or held by
+# another agent/worktree/claim), or undef when it is open or ours.
+sub job_guard_blocker {
+	my ($job, $agent, $worktree, $claim_id) = @_;
+	my $st = lc($job->{'status'} // 'open');
+	my $id = $job->{'id'} // '';
+	my $title = $job->{'title'} // '';
+	if ($st eq 'done') {
+		return { kind => 'done', id => $id, title => $title, status => $st,
+			claimed_by => ($job->{'claimed_by'} // ''),
+			completed_by => ($job->{'completed_by'} // ''),
+			worktree => ($job->{'worktree'} // ''),
+			claim_id => ($job->{'claim_id'} // ''),
+			reason => "slice $id is already done" };
+	}
+	if (job_owner_differs($job, $agent, $worktree, $claim_id)) {
+		return { kind => 'claimed', id => $id, title => $title, status => $st,
+			claimed_by => ($job->{'claimed_by'} // ''),
+			worktree => ($job->{'worktree'} // ''),
+			claim_id => ($job->{'claim_id'} // ''),
+			thread => ($job->{'thread'} // ''),
+			reason => "slice $id is already $st by "
+				. (length($job->{'claimed_by'} // '') ? $job->{'claimed_by'} : 'another agent') };
+	}
+	return undef;
+}
+
+# A title/task match: the same explicit task slug, the same title, one title
+# containing the other, or at least two shared title words.
+sub guard_title_match {
+	my ($j, $probe) = @_;
+	my $task = lc($probe->{'task'} // '');
+	return 1 if length $task && lc($j->{'task'} // '') eq $task && job_task_explicit($j);
+	my $pt = norm_title($probe->{'title'} // '');
+	my $jt = norm_title($j->{'title'} // '');
+	if (length $pt && length $jt) {
+		return 1 if $pt eq $jt;
+		my $short = length($pt) <= length($jt) ? $pt : $jt;
+		my $long  = length($pt) <= length($jt) ? $jt : $pt;
+		return 1 if length($short) >= 8 && index($long, $short) >= 0;
+	}
+	my %ptok = map { $_ => 1 } job_tokens($probe->{'title'});
+	my @jtok = job_tokens($j->{'title'});
+	if (%ptok && @jtok) {
+		my %it = map { $_ => 1 } @jtok;
+		my $shared = scalar grep { $ptok{$_} } @jtok;
+		my $union  = scalar(keys %ptok) + scalar(keys %it) - $shared;
+		my $jac    = $union > 0 ? $shared / $union : 0;
+		return 1 if $shared >= 2 && $jac >= 0.35;
+	}
+	return 0;
+}
+
+# Jobs that look like the proposed slice: task/title matches, plus a shared
+# non-doc path only while the other job is active (a done job that once
+# touched the same file is not the same slice). Roadmap containers are plans,
+# not slices, so they are excluded.
+sub guard_matching_jobs {
+	my ($jobs, $probe) = @_;
+	my @probe_paths = @{ (ref $probe->{'paths'} eq 'ARRAY') ? $probe->{'paths'} : [] };
+	my %cand;
+	for my $j (@{$jobs || []}) {
+		next unless ref $j eq 'HASH';
+		my $id = $j->{'id'} // '';
+		next unless length $id;
+		next if grep { lc($_) eq 'roadmap' } @{ $j->{'labels'} || [] };
+		my $hit = guard_title_match($j, $probe) ? 1 : 0;
+		my $st = lc($j->{'status'} // 'open');
+		my $is_active = ($st eq 'done') ? 0
+			: (($st =~ /^(?:claimed|planning|building|testing)$/
+				|| ($st eq 'open' && (length($j->{'thread'} // '') || length($j->{'claimed_by'} // '')))) ? 1 : 0);
+		# An active job sharing a code path blocks; a done job needs a title/task
+		# match, and an open job of a different title is not the same slice.
+		if (!$hit && $is_active) {
+			for my $a (@probe_paths) {
+				for my $b (@{ $j->{'paths'} || [] }) {
+					next unless job_path_matches($a, $b);
+					next if job_doc_path($a) && job_doc_path($b);
+					$hit = 1;
+				}
+			}
+		}
+		$cand{$id} = 1 if $hit;
+	}
+	my %by = map { ($_->{'id'} // '') => $_ } grep { ref $_ eq 'HASH' } @{$jobs || []};
+	return map { $by{$_} } grep { $by{$_} } sort keys %cand;
+}
+
+sub guard_emit {
+	my ($out, $code) = @_;
+	if ($opt{'json'}) {
+		print $JSON_ONE->encode($out), "\n";
+		exit $code;
+	}
+	print "refused: $out->{'reason'}\n";
+	exit $code;
+}
+
+# guard: match a proposed slice against the job board before work begins.
+sub cmd_guard {
+	my ($root, $common) = @_;
+	my $board = board_dir($common);
+	my $jdir  = jobs_dir($board);
+	my $agent = defined $opt{'agent'} && length $opt{'agent'} ? $opt{'agent'} : default_agent();
+	my $wt    = defined $opt{'worktree'} && length $opt{'worktree'} ? $opt{'worktree'} : $root;
+	my $claim_id = defined $opt{'claim'} && length $opt{'claim'} ? pad_id($opt{'claim'}) : undef;
+	my @paths = split_paths(@{ $opt{'paths'} || [] });
+	my @labels = split_labels(@{ $opt{'label'} || [] });
+	my $title = defined $opt{'title'} && length trim_text($opt{'title'}) ? trim_text($opt{'title'})
+		: (defined $opt{'goal'} ? trim_text($opt{'goal'}) : '');
+	my $task = defined $opt{'task'} && length $opt{'task'} ? $opt{'task'} : default_task($root, current_branch());
+	$task =~ s{[^A-Za-z0-9_.-]+}{-}g;
+	my $explicit = defined $opt{'job'} && length $opt{'job'} ? pad_id($opt{'job'})
+		: (defined $opt{'id'} && length $opt{'id'} ? pad_id($opt{'id'}) : undef);
+	my @jobs = read_jobs($jdir);
+	my ($job, $action, @blockers, @similar);
+	if (defined $explicit) {
+		($job) = grep { ($_->{'id'} // '') eq $explicit } @jobs;
+		if (!$job) {
+			guard_emit({ ok => JSON::PP::false, action => 'refuse', job => undef,
+				blockers => [ { kind => 'missing', id => $explicit, reason => "no job $explicit" } ],
+				reason => "no job $explicit" }, 1);
+			return;
+		}
+		my $b = job_guard_blocker($job, $agent, $wt, $claim_id);
+		push @blockers, $b if $b;
+		$action = @blockers ? ($opt{'force'} ? 'force' : 'refuse') : 'use';
+	}
+	else {
+		my $probe = { title => $title, body => (defined $opt{'body'} ? trim_text($opt{'body'}) : ''),
+			paths => \@paths, labels => \@labels, task => $task };
+		my @matches = guard_matching_jobs(\@jobs, $probe);
+		my (@usable_mine, @usable_open);
+		for my $m (@matches) {
+			my $b = job_guard_blocker($m, $agent, $wt, $claim_id);
+			if ($b) { push @blockers, $b; next; }
+			my $st = lc($m->{'status'} // 'open');
+			if ($st eq 'open') { push @usable_open, $m; }
+			else { push @usable_mine, $m; }
+		}
+		@similar = map { { id => ($_->{'id'} // ''), title => ($_->{'title'} // ''),
+			status => ($_->{'status'} // 'open'), score => $_->{'score'}, why => $_->{'why'} } }
+			job_similar(\@jobs, $probe, { min => 25, limit => 5 });
+		my $pick = $usable_mine[0] || $usable_open[0];
+		if (@blockers && !$opt{'force'}) {
+			$action = 'refuse';
+			$job = undef;
+		}
+		elsif (@blockers && $opt{'force'}) {
+			$action = 'force';
+			$job = $pick;
+		}
+		elsif ($pick) {
+			$action = 'use';
+			$job = $pick;
+		}
+		else {
+			$action = 'post';
+			$job = undef;
+		}
+	}
+	my %out = (
+		ok => ($action eq 'refuse' ? JSON::PP::false : JSON::PP::true),
+		action => $action,
+		job => ($job ? { id => ($job->{'id'} // ''), title => ($job->{'title'} // ''),
+			status => ($job->{'status'} // 'open'), claimed_by => ($job->{'claimed_by'} // ''),
+			worktree => ($job->{'worktree'} // ''), claim_id => ($job->{'claim_id'} // '') } : undef),
+		blockers => \@blockers,
+		similar => \@similar,
+		probe => { title => $title, task => $task, paths => \@paths },
+	);
+	$out{'reason'} = join('; ', map { $_->{'reason'} } @blockers) if @blockers;
+	if ($opt{'json'}) {
+		print $JSON_ONE->encode(\%out), "\n";
+		exit($action eq 'refuse' ? 1 : 0);
+	}
+	if ($action eq 'refuse') {
+		print "refused: this slice already exists on the job board\n";
+		print "  $_->{'reason'}  ", ($_->{'title'} // ''), "\n" for @blockers;
+		print "  Take the existing slice, message its holder, or pass --force to claim anyway.\n";
+		exit 1;
+	}
+	if ($action eq 'use') {
+		print "use job $job->{'id'}  [$job->{'status'}]  $job->{'title'}\n";
+	}
+	elsif ($action eq 'post') {
+		print "no existing slice matches; post one first (agent_jobs.pl post --title \"$title\" --paths ...)\n";
+	}
+	else {
+		print 'forced over ', scalar(@blockers), " existing slice(s)\n";
+		print "  $_->{'reason'}\n" for @blockers;
+	}
+	return;
+}
+
 sub cmd_post {
 	my ($root, $common) = @_;
 	my $board = board_dir($common);
@@ -1106,6 +1338,18 @@ sub cmd_take {
 		fail(1, "no job $id") unless $job;
 		if (($job->{'status'} // 'open') eq 'done') {
 			fail(1, "job $id is already completed; post a follow-up or reopen it before taking it");
+		}
+		my $st = lc($job->{'status'} // 'open');
+		if ($st =~ /^(?:claimed|planning|building|testing)$/ && !$opt{'force'}) {
+			my $by = $job->{'claimed_by'} // '';
+			my $wt = norm_path($job->{'worktree'} // '');
+			my $mywt = norm_path($root);
+			my $jc = $job->{'claim_id'} // '';
+			my $same = (length $by && $by eq $agent)
+				|| (length $wt && length $mywt && $wt eq $mywt)
+				|| (defined $explicit_claim && length $explicit_claim && length $jc && pad_id($jc) eq $explicit_claim);
+			fail(1, "job $id is already $st by " . (length $by ? $by : 'another agent')
+				. (length $wt ? " in worktree $wt" : '') . '; pass --force to take it over') unless $same;
 		}
 		$claim_id = $explicit_claim;
 		if (!defined $claim_id) {

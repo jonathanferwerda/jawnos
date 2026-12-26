@@ -5134,8 +5134,8 @@ sub coding_execute($c, $action, $touched, $opt = undef) {
 		my $do = $action->{'do'};
 		$do = 'list' unless defined $do && !ref $do && length "$do";
 		$do = lc "$do";
-		return 'refused: job do must be post, list, similar, overlaps, tree, children, ready, gate, take, status or complete'
-			unless $do =~ /^(?:list|post|similar|overlaps|tree|children|ready|gate|take|status|complete)$/;
+		return 'refused: job do must be post, list, similar, overlaps, tree, children, ready, gate, guard, take, status or complete'
+			unless $do =~ /^(?:list|post|similar|overlaps|tree|children|ready|gate|guard|take|status|complete)$/;
 		my $agent = &subs::coding_claim_agent($claim_scope);
 		my @argv = ($do, '--json', '--agent', $agent);
 		my @labels = map { "$_" } grep { defined && !ref && length "$_" } @{ (ref $action->{'labels'} eq 'ARRAY') ? $action->{'labels'} : [] };
@@ -5219,6 +5219,20 @@ sub coding_execute($c, $action, $touched, $opt = undef) {
 				unless defined $parent && !ref $parent && length "$parent";
 			push @argv, '--parent', "$parent";
 		}
+		elsif ($do eq 'guard') {
+			push @argv, '--worktree', $repo;
+			for my $k (qw(goal title body task)) {
+				my $v = $action->{$k};
+				push @argv, "--$k", "$v" if defined $v && !ref $v && length "$v";
+			}
+			my $id = $action->{'id'};
+			$id = $action->{'job'} unless defined $id && !ref $id && length "$id";
+			push @argv, '--job', "$id" if defined $id && !ref $id && length "$id";
+			my $claim = $action->{'claim'};
+			push @argv, '--claim', "$claim" if defined $claim && !ref $claim && length "$claim";
+			push @argv, '--paths', join(',', @paths) if @paths;
+			push @argv, '--force' if $action->{'force'} && "$action->{'force'}" ne '0';
+		}
 		else {
 			my $id = $action->{'id'};
 			return "refused: job $do wants an id"
@@ -5234,6 +5248,7 @@ sub coding_execute($c, $action, $touched, $opt = undef) {
 				my $claim = $action->{'claim'};
 				push @argv, '--claim', "$claim" if defined $claim && !ref $claim && length "$claim";
 				push @argv, '--status', "$status" if defined $status && !ref $status && length "$status";
+				push @argv, '--force' if $action->{'force'} && "$action->{'force'}" ne '0';
 			}
 		}
 		local $ENV{'JAWNOS_AGENT'} = $agent;

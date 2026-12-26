@@ -164,7 +164,7 @@ put_file("$repo/.gitignore", "/.worktrees/\n.shots/\n");
 put_file("$repo/lib/Shared.pm", "package Shared;\nsub value { return 1; }\n1;\n");
 put_file("$repo/lib/Feature.pm", "package Feature;\nsub one { return 1; }\n1;\n");
 put_file("$repo/lib/Own.pm", "package Own;\n1;\n");
-for my $name (qw(agent_write.pl agent_write_mcp.pl agent_claim.pl worktree_delta.pl)) {
+for my $name (qw(agent_write.pl agent_write_mcp.pl agent_claim.pl agent_jobs.pl worktree_delta.pl)) {
 	copy("$root/scripts/$name", "$repo/scripts/$name") or die "copy $name: $!";
 	chmod(0755, "$repo/scripts/$name");
 }
@@ -201,6 +201,17 @@ $wj = eval { JSON::PP->new->utf8->decode($out) };
 is(scalar(@{ $wj->{warnings} // [] }), 0, 'warn ignores the writing worktree own claim');
 ($rc, $out, $err) = sh($other, $^X, "$repo/scripts/agent_claim.pl", 'warn', '--paths', 'lib/NoOne.pm');
 like($out, qr/^clear: no other active claim/m, 'warn says clear when no one else holds the path');
+
+# The writing worktree claims its slice so the write guard allows the edit.
+($rc, $out, $err) = sh($task, $^X, "$repo/scripts/agent_claim.pl", 'claim',
+	'--goal', 'task write guard', '--agent', 'agent-a');
+is($rc, 0, 'task worktree claims its slice') or diag("$out$err");
+like($out, qr/claimed 00000002/, 'task claim id 00000002');
+like($out, qr/slice: 0000000\d/, 'claim links a slice job');
+($rc, $out, $err) = sh($ship, $^X, "$repo/scripts/agent_claim.pl", 'claim',
+	'--goal', 'ship write guard', '--agent', 'agent-a');
+is($rc, 0, 'ship worktree claims its slice') or diag("$out$err");
+like($out, qr/claimed 00000003/, 'ship claim id 00000003');
 
 # A CLI write in the task worktree warns with the claim board id.
 ($rc, $out, $err) = run_aw($task, "package Shared;\nsub value { return 2; }\n1;\n", 'lib/Shared.pm');
@@ -258,9 +269,14 @@ like(join("\n", @{ $mp->{warnings} // [] }), qr/claim board: lib\/Shared\.pm.*cl
 
 # A stale claim does not warn.
 {
-	local $ENV{JAWNOS_CLAIM_TTL} = '0';
+	my $oc = eval { JSON::PP->new->utf8->decode(read_raw("$repo/.git/agent-claims/00000001.json")) };
+	my $old = time - 13 * 3600;
+	$oc->{'updated'} = $old;
+	$oc->{'pulse'} = $old;
+	put_file("$repo/.git/agent-claims/00000001.json", JSON::PP->new->utf8->canonical->pretty->encode($oc));
 	($rc, $out, $err) = run_aw($task, '[{"old":"return 6","new":"return 7"}]', '--patch', '--json', 'lib/Shared.pm');
 	$pj = eval { JSON::PP->new->utf8->decode($out) };
+	ok($pj && $pj->{ok}, 'write with a stale other claim succeeds') or diag("stderr: $err");
 	is(scalar(@{ $pj->{warnings} // [] }), 0, 'a claim past its ttl is not warned about');
 }
 

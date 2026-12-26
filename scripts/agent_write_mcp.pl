@@ -1055,11 +1055,12 @@ sub tool_list {
 				. 'unless both claims pass shared (recognized co-editing); an overlap on only hot files or '
 				. 'doc/prose paths (docs/, *.md, AGENTS.md, .agents/, LICENSE) is reported and allowed, '
 				. 'unless either claim is exclusive (overlap refused even when both pass shared). '
+				. 'When the checkout has scripts/agent_jobs.pl the claim also guards the slice on the job board: a matching slice already done or claimed by another agent/worktree/claim refuses (names the job id; force overrides), a matching open or own slice is linked, and when none matches a slice job is created and linked. Pass job to link an explicit slice. '
 				. 'Arguments: action (claim, the default; release; message), goal (what you are doing; required '
 				. 'for a new claim), paths (array of repo paths, directories or * globs, relative to the '
 				. 'worktree; worktree-prefixed paths such as .worktrees/<task>/lib/Foo.pm are accepted '
 				. 'and stripped), task (slug; defaults to the branch with agent/ removed), next (the step '
-				. 'you are on), note, exclusive (keep these paths exclusive: overlap refused even where hot/doc '
+				. 'you are on), note, job (explicit slice job id to link), exclusive (keep these paths exclusive: overlap refused even where hot/doc '
 				. 'would be allowed), shared (mark these paths as shared co-editing; another shared claim '
 				. 'may overlap), agent (defaults to this MCP label and thread scope), id (update a '
 				. 'claim), force (claim over a conflict and record the override), ttl (seconds; default '
@@ -1080,6 +1081,7 @@ sub tool_list {
 					task => { type => 'string' },
 					next => { type => 'string' },
 					note => { type => 'string' },
+					job => { type => 'string', description => 'Explicit slice job id to link to this claim' },
 					shared => { type => 'boolean', description => 'Mark the claimed paths as shared co-editing (both claims must opt in to overlap)' },
 					to => { type => 'string', description => 'Message recipient: claim id, task or agent (optional for an emergency broadcast)' },
 					text => { type => 'string', description => 'Message text for the other agent' },
@@ -1130,12 +1132,14 @@ sub tool_list {
 		},
 		{
 			name => 'jawnos_jobs',
-			description => 'Persistent agent job/issues whiteboard on the shared claim board. Actions: list (the default; active jobs, open and the in-progress phases, with all/status/labels/id/parent/roots filters), tree (id required; the job and its nested slice tree, optional depth 0..8), children (id required; the direct child slices), ready (parent required; the child slices with ready/blocked state and blockers), gate (id required; checks the job depends_on and path overlaps), similar (find duplicate jobs for a title, body, paths, labels or task before posting), overlaps (pairs of active jobs that share code paths, a depends_on edge or a task slug; optional file/docs), post (title required; body, labels, paths, task, parent and auto_close; the answer carries any similar jobs already on the board), take (id; links the job to this worktree active claim or claim id; optional status planning, building or testing starts it in that phase), status (id and status open, claimed, planning, building or testing; moves a job through its phases and open reopens a done job), and complete (id; marks the job done and auto-closes explicit auto-close children). Run similar before posting when the work may already be on the board, and check its answer so a duplicate is linked, taken or outweighed rather than posted twice. Post a job for any work you find or defer that needs completing - a bug, gap, caveat, risk, follow-up or feature, even one outside this task - so it lands on the whiteboard; link it to its parent with parent. Jobs persist in agent-claims/jobs beside ephemeral worktree claims and messages; claim release and TTL prune do not remove them. Use jawnos_claim and jawnos_claims for active edit claims, check, prune, inbox and messages.',
+			description => 'Persistent agent job/issues whiteboard on the shared claim board. Actions: list (the default; active jobs, open and the in-progress phases, with all/status/labels/id/parent/roots filters), tree (id required; the job and its nested slice tree, optional depth 0..8), children (id required; the direct child slices), ready (parent required; the child slices with ready/blocked state and blockers), gate (id required; checks the job depends_on and path overlaps), guard (checks a proposed slice against the board: a matching job done or held by another agent/worktree/claim refuses, a matching open or own job is returned, otherwise post is suggested; optional id/job, goal/title, body, paths, task, force), similar (find duplicate jobs for a title, body, paths, labels or task before posting), overlaps (pairs of active jobs that share code paths, a depends_on edge or a task slug; optional file/docs), post (title required; body, labels, paths, task, parent and auto_close; the answer carries any similar jobs already on the board), take (id; links the job to this worktree active claim or claim id; optional status planning, building or testing starts it in that phase; refuses another agent\'s active claim unless force), status (id and status open, claimed, planning, building or testing; moves a job through its phases and open reopens a done job), and complete (id; marks the job done and auto-closes explicit auto-close children). Run similar or guard before posting when the work may already be on the board, and check its answer so a duplicate is linked, taken or outweighed rather than posted twice. Post a job for any work you find or defer that needs completing - a bug, gap, caveat, risk, follow-up or feature, even one outside this task - so it lands on the whiteboard; link it to its parent with parent. Jobs persist in agent-claims/jobs beside ephemeral worktree claims and messages; claim release and TTL prune do not remove them. Use jawnos_claim and jawnos_claims for active edit claims, check, prune, inbox and messages.',
 			inputSchema => {
 				type => 'object',
 				properties => {
-					action => { type => 'string', enum => ['list', 'post', 'similar', 'overlaps', 'tree', 'children', 'ready', 'gate', 'take', 'status', 'complete'], description => 'list reads jobs; post creates a job; similar finds duplicate jobs for a title, body, paths, labels or task before posting; overlaps lists every pair of active jobs that shares code paths, a depends_on edge or the same task slug; tree reads a job and its nested slice tree; children lists a job direct slices; ready lists a parent child slices with blockers; gate checks a job depends_on and path overlaps; take marks it claimed and links a claim; status moves a job through planning, building or testing (or open to reopen); complete marks it done' },
+					action => { type => 'string', enum => ['list', 'post', 'similar', 'overlaps', 'tree', 'children', 'ready', 'gate', 'guard', 'take', 'status', 'complete'], description => 'list reads jobs; post creates a job; guard checks a proposed slice and refuses a done or already-held match; similar finds duplicate jobs for a title, body, paths, labels or task before posting; overlaps lists every pair of active jobs that shares code paths, a depends_on edge or the same task slug; tree reads a job and its nested slice tree; children lists a job direct slices; ready lists a parent child slices with blockers; gate checks a job depends_on and path overlaps; take marks it claimed and links a claim (refuses another agent\'s active claim unless force); status moves a job through planning, building or testing (or open to reopen); complete marks it done' },
 					title => { type => 'string', description => 'For post: short job or issue summary' },
+					goal => { type => 'string', description => 'For guard: the proposed slice goal (used like title)' },
+					force => { type => 'boolean', description => 'For guard or take: override a done or another agent\'s active slice' },
 					body => { type => 'string', description => 'For post: details, caveat, risk, gap or reproduction notes' },
 					labels => { type => 'array', items => { type => 'string' }, description => 'Labels such as bug, critical, risk, gap, caveat, follow-up or roadmap' },
 					paths => { type => 'array', items => { type => 'string' }, description => 'Related repo paths or globs; worktree-prefixed paths are accepted and stripped' },
@@ -5137,7 +5141,7 @@ sub claim_pending_high_for {
 sub call_claim_tool {
 	my ($args) = @_;
 	my $scope = privacy_scope_arg($args);
-	my $e = check_keys($args, qw(action goal paths task next note shared exclusive to text priority agent id worktree cwd ttl force scope));
+	my $e = check_keys($args, qw(action goal paths task next note shared exclusive to text priority agent id job worktree cwd ttl force scope));
 	return _bad_arg($e) if defined $e;
 	my $action = defined $args->{'action'} ? $args->{'action'} : 'claim';
 	return _bad_arg('action must be claim, release or message')
@@ -5179,7 +5183,7 @@ sub call_claim_tool {
 
 	my @argv = ($action);
 	if ($action eq 'claim') {
-		for my $k (qw(goal task next note id)) {
+		for my $k (qw(goal task next note id job)) {
 			next unless exists $args->{$k} && defined $args->{$k};
 			my $v = $args->{$k};
 			return _bad_arg("$k must be a string") unless is_str($v);
@@ -5263,11 +5267,12 @@ sub call_claims_tool {
 sub call_jobs_tool {
 	my ($args) = @_;
 	my $scope = privacy_scope_arg($args);
-	my $e = check_keys($args, qw(action title body labels paths task id claim parent status all auto_close roots depth agent worktree cwd scope file docs));
+	my $e = check_keys($args, qw(action title body labels paths task id claim parent status all auto_close roots depth agent worktree cwd scope file docs goal force));
 	return _bad_arg($e) if defined $e;
 	my $action = defined $args->{'action'} ? $args->{'action'} : 'list';
-	return _bad_arg('action must be list, post, similar, overlaps, tree, children, ready, gate, take, status or complete')
-		unless is_str($action) && ($action eq 'list' || $action eq 'post' || $action eq 'similar' || $action eq 'overlaps' || $action eq 'tree' || $action eq 'children' || $action eq 'ready' || $action eq 'gate' || $action eq 'take' || $action eq 'status' || $action eq 'complete');
+	return _bad_arg('action must be list, post, similar, overlaps, tree, children, ready, gate, guard, take, status or complete')
+		unless is_str($action) && ($action eq 'list' || $action eq 'post' || $action eq 'similar' || $action eq 'overlaps' || $action eq 'tree' || $action eq 'children' || $action eq 'ready' || $action eq 'gate' || $action eq 'guard' || $action eq 'take' || $action eq 'status' || $action eq 'complete');
+	return _bad_arg('force must be a boolean') if exists $args->{'force'} && !is_bool($args->{'force'});
 	return _bad_arg('all must be a boolean') if exists $args->{'all'} && !is_bool($args->{'all'});
 	return _bad_arg('auto_close must be a boolean') if exists $args->{'auto_close'} && !is_bool($args->{'auto_close'});
 	return _bad_arg('roots must be a boolean') if exists $args->{'roots'} && !is_bool($args->{'roots'});
@@ -5385,6 +5390,25 @@ sub call_jobs_tool {
 		return job_run($root, $scope, 'ready', '--parent', $parent, '--agent', $agent);
 	}
 
+	if ($action eq 'guard') {
+		my @argv = ('guard', '--json', '--agent', $agent, '--worktree', $root);
+		for my $k (qw(goal title body task)) {
+			next unless defined $args->{$k} && is_str($args->{$k}) && length $args->{$k};
+			my $v = privacy_restore_text($args->{$k}, $scope);
+			return _bad_arg("$k is too long") if length $v > 4000;
+			push @argv, "--$k", $v;
+		}
+		if (defined $args->{'id'} && is_str($args->{'id'}) && length $args->{'id'}) {
+			push @argv, '--job', privacy_restore_text($args->{'id'}, $scope);
+		}
+		if (defined $args->{'claim'} && is_str($args->{'claim'}) && length $args->{'claim'}) {
+			push @argv, '--claim', privacy_restore_text($args->{'claim'}, $scope);
+		}
+		push @argv, '--paths', join(',', @$paths) if @$paths;
+		push @argv, '--force' if $args->{'force'} && "$args->{'force'}" ne '0';
+		return job_run($root, $scope, @argv);
+	}
+
 	if ($action eq 'post') {
 		my $title = $args->{'title'};
 		return _bad_arg('post wants title') unless is_str($title) && length $title;
@@ -5428,6 +5452,7 @@ sub call_jobs_tool {
 		return _bad_arg('claim is too long') if length $claim > 100;
 		push @argv, '--claim', $claim;
 	}
+	push @argv, '--force' if $args->{'force'} && "$args->{'force'}" ne '0';
 	if ($action eq 'status') {
 		my $phase = $args->{'status'};
 		return _bad_arg('status wants a phase (open, claimed, planning, building or testing)')

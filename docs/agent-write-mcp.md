@@ -161,7 +161,7 @@ Tools:
   `goal` (required for a new claim), `paths` (array of repo paths, directories
   or `*` globs, relative to the worktree; worktree-prefixed paths such as
   `.worktrees/<task>/lib/Foo.pm` are accepted and stripped), `task`, `next`,
-  `note`, `shared` (mark the paths for opt-in shared co-editing), `exclusive`
+  `note`, `job` (explicit slice job id to link), `shared` (mark the paths for opt-in shared co-editing), `exclusive`
   (keep these paths exclusive: overlap refused even where hot/doc would be allowed,
   and even when both sides pass `shared`), `agent`
   (default: this MCP label and the thread privacy scope, so two threads on the
@@ -178,7 +178,11 @@ Tools:
   claim is refused (error result) and names the holder unless both claims pass
   `shared` (recognized as a shared co-edit and allowed); a hot-file or doc/prose
   overlap is reported and allowed unless either claim is `exclusive`. Re-running
-  `claim` in the same worktree refreshes it.
+  `claim` in the same worktree refreshes it. When the checkout has `scripts/agent_jobs.pl`, a claim also
+guards the slice on the job board: it links or creates a slice job, refuses a slice already done or
+claimed by another agent/worktree/claim (error result, names the holder; `force` overrides), and
+takes the linked slice. `agent_write.pl` / `jawnos_write` / `jawnos_patch` refuse a changed write
+until the worktree claim links a live slice (`.shots/` and gitignored files exempt).
 - `jawnos_claims` — arguments `action` (`list`, the default; `check`; `prune`;
   `inbox`), `paths` (array; for check, and worktree-prefixed paths pick the
   worktree), `task`, `shared` (for check, ask as a shared co-editor), `all`
@@ -218,7 +222,7 @@ Tools:
   once per process, and nothing is written or appended unless a note is unread;
   the Coding agent shares the same rules and sees the note on its next
   observation (its run identity is `coding-agent/<thread privacy scope>`).
-- `jawnos_jobs` — persistent agent job/issues whiteboard. Actions: `similar` (find duplicate jobs for `title`, `body`, `paths`, `labels` or `task` before posting; optional `status`, `all`, and `id` to exclude a job), `overlaps` (list every pair of jobs that shares code paths, a `depends_on` edge or an explicit `task` slug; optional `status`, `all`, `file` to narrow to one file and `docs` to include doc-only matches), `tree` (`id` required; the job and its nested slice tree, optional `depth` 0..8), `children` (`id` required; direct child slices), `ready` (`parent` required; child slices with ready/blocked state and blockers), `gate` (`id` required; checks `depends_on` and path overlaps), `list` (the default; active jobs — open and the in-progress phases — with `all`, `status`, `labels`, `id`, `parent` and `roots` filters), `post` (`title` required; optional `body`, `labels` array, `paths`, `task`, `parent` job id and `auto_close` boolean; the answer carries any similar jobs already on the board), `take` (`id`; links the job to this worktree's active claim or an explicit `claim` id; optional `status` planning, building or testing starts it in that phase), `status` (`id` and `status` open, claimed, planning, building or testing; moves a job through its phases, and `open` reopens a done job), and `complete` (`id`; marks the job done and auto-closes explicit auto-close children). Run `similar` before posting when the work may already be on the board, and check the `post` answer, so a duplicate is linked, taken or outweighed rather than posted twice. Post a job for any work you find or defer that needs completing — a bug, gap, caveat, risk, follow-up or feature, even one outside this task — with `parent` when it belongs to an existing job. `worktree`, `cwd`, `agent` and `scope` behave like the claim tools. Wraps `scripts/agent_jobs.pl`; job records live in `<git-common-dir>/agent-claims/jobs/`, persist after claim release, and output is privacy filtered.
+- `jawnos_jobs` — persistent agent job/issues whiteboard. Actions: `guard` (checks a proposed slice with `id`/`goal`/`title`, `body`, `paths`, `task`, `claim` and `force`: a matching done or other-holder job refuses, an open or own job returns `use`, no match answers `post`), `similar` (find duplicate jobs for `title`, `body`, `paths`, `labels` or `task` before posting; optional `status`, `all`, and `id` to exclude a job), `overlaps` (list every pair of jobs that shares code paths, a `depends_on` edge or an explicit `task` slug; optional `status`, `all`, `file` to narrow to one file and `docs` to include doc-only matches), `tree` (`id` required; the job and its nested slice tree, optional `depth` 0..8), `children` (`id` required; direct child slices), `ready` (`parent` required; child slices with ready/blocked state and blockers), `gate` (`id` required; checks `depends_on` and path overlaps), `list` (the default; active jobs — open and the in-progress phases — with `all`, `status`, `labels`, `id`, `parent` and `roots` filters), `post` (`title` required; optional `body`, `labels` array, `paths`, `task`, `parent` job id and `auto_close` boolean; the answer carries any similar jobs already on the board), `take` (`id`; links the job to this worktree's active claim or an explicit `claim` id; optional `status` planning, building or testing starts it in that phase; refuses another agent's active job unless `force`), `status` (`id` and `status` open, claimed, planning, building or testing; moves a job through its phases, and `open` reopens a done job), and `complete` (`id`; marks the job done and auto-closes explicit auto-close children). Run `guard` or `similar` before posting when the work may already be on the board, and check the `post` answer, so a duplicate is linked, taken or outweighed rather than posted twice. Post a job for any work you find or defer that needs completing — a bug, gap, caveat, risk, follow-up or feature, even one outside this task — with `parent` when it belongs to an existing job. `worktree`, `cwd`, `agent` and `scope` behave like the claim tools. Wraps `scripts/agent_jobs.pl`; job records live in `<git-common-dir>/agent-claims/jobs/`, persist after claim release, and output is privacy filtered.
 - `jawnos_team` - durable leader/worker agent teams on the shared claim/job board (`scripts/agent_teams.pl`): `create`, `add` (with `leader` and `notify` for the dynamic join piggyback), `send`, `receive`, bounded long-poll `wait`, `ack`, `result`, `heartbeat`, `reap`, plus `roster`, `status`, `leader`, `remove` and `close`. Zed MCP and house Coding-thread agents address one roster via agent/thread/host; high-priority join notes arrive at the next tool result, never mid-turn. `worktree`, `cwd`, `agent` and `scope` behave like the claim/jobs tools.
 - `jawnos_run` — arguments `command` (required unless `job` is given), optional
   `cwd` (repo folder), `timeout` seconds (1..300, default 60), `job`, `scope`.
@@ -368,7 +372,11 @@ raw term. The same restore runs on a `jawnos_run` command before it executes.
 
 Write and patch results are the tool's JSON object (or stderr on a crash):
 `ok`, `files` (with `path`, `display`, `rel`, `sha256`, `hunks`), `tests`,
-`help`, `hints`, `warnings`, `test`, `diff`; the read-side tools return plain filtered text.`warnings` is the same list`warnings` is the same list `agent_write.pl` prints as `warning:` lines: the
+`help`, `hints`, `warnings`, `test`, `diff`; the read-side tools return plain filtered text. Before a
+changed write, `agent_write.pl` runs `agent_claim.pl write-guard`: the writing worktree must have
+an active claim linked to a live slice job (not done, not held by another agent/worktree/claim),
+otherwise the write is refused (`ok:false` / exit 1) and nothing is written; `.shots/` and
+gitignored files are exempt.`warnings` is the same list`warnings` is the same list `agent_write.pl` prints as `warning:` lines: the
 claim board's `warn` answer for every other worktree's active claim on the
 written file (its claim id, agent, task and goal, with the `jawnos_claim
 message --to <id>` command), ignoring the writing worktree's own claim; and

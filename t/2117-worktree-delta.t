@@ -182,7 +182,7 @@ put_file("$repo/.gitignore", "/.worktrees/\n.shots/\n");
 put_file("$repo/lib/Shared.pm", "package Shared;\nsub value { return 1; }\n1;\n");
 put_file("$repo/lib/Feature.pm", "package Feature;\nsub one { return 1; }\n1;\n");
 put_file("$repo/lib/Own.pm", "package Own;\n1;\n");
-for my $name (qw(agent_write.pl agent_write_mcp.pl agent_claim.pl worktree_delta.pl)) {
+for my $name (qw(agent_write.pl agent_write_mcp.pl agent_claim.pl agent_jobs.pl worktree_delta.pl)) {
 	copy("$root/scripts/$name", "$repo/scripts/$name") or die "copy $name: $!";
 	chmod(0755, "$repo/scripts/$name");
 }
@@ -205,6 +205,12 @@ is(git_ok($repo, 'worktree', 'add', '-q', $ship, '-b', 'agent/ship', 'origin/wor
 my ($rc, $out, $err) = sh($other, $^X, "$repo/scripts/agent_claim.pl", 'claim',
 	'--goal', 'camera shutter', '--paths', 'lib/Shared.pm', '--agent', 'agent-b');
 is($rc, 0, 'other worktree claims lib/Shared.pm') or diag("$out$err");
+($rc, $out, $err) = sh($task, $^X, "$repo/scripts/agent_claim.pl", 'claim',
+	'--goal', 'task write guard', '--agent', 'agent-a');
+is($rc, 0, 'task worktree claims its slice') or diag("$out$err");
+($rc, $out, $err) = sh($ship, $^X, "$repo/scripts/agent_claim.pl", 'claim',
+	'--goal', 'ship write guard', '--agent', 'agent-a');
+is($rc, 0, 'ship worktree claims its slice') or diag("$out$err");
 put_file("$ship/lib/Feature.pm", "package Feature;\nsub one { return 2; }\n1;\n");
 is(git_ok($ship, 'commit', '-q', '-am', 'add feature thing'), 1, 'ship commit');
 

@@ -1,0 +1,285 @@
+#!/usr/bin/perl
+# tests-for: scripts/agent_jobs.pl scripts/agent_claim.pl scripts/agent_write.pl
+# covers:    the slice claim guard - claim links or auto-creates a slice job,
+#            refuses a slice already claimed or done (unless --force), explicit
+#            --job linking, guard action, take refusing another agent's active
+#            job, and agent_write refusing a write until the worktree claim
+#            carries a live slice.
+
+use strict;
+use warnings;
+use utf8;
+
+use Cwd qw(abs_path getcwd);
+use File::Copy qw(copy);
+use File::Path qw(make_path);
+use File::Temp qw(tempdir);
+use FindBin;
+use IPC::Open3 qw(open3);
+use IO::Select;
+use JSON::PP ();
+use Symbol qw(gensym);
+use Test::More;
+
+my $root = abs_path("$FindBin::Bin/..");
+delete $ENV{'JAWNOS_AGENT'};
+delete $ENV{'JAWNOS_CLAIM_TTL'};
+
+my $git = '';
+for my $dir (split /:/, ($ENV{'PATH'} // '')) {
+	next unless length $dir;
+	if (-x "$dir/git") { $git = "$dir/git"; last; }
+}
+plan skip_all => 'git is required' unless length $git;
+
+my $tmp = tempdir(CLEANUP => 1);
+my $repo = "$tmp/jawnos";
+make_path("$repo/scripts", "$repo/lib", "$repo/lib/JawnOS/Domain");
+
+sub put_file {
+	my ($path, $content) = @_;
+	open(my $fh, '>:raw', $path) or die "open $path: $!";
+	print $fh $content;
+	close $fh;
+}
+
+sub read_raw {
+	my ($path) = @_;
+	open(my $fh, '<:raw', $path) or return '';
+	local $/;
+	my $d = <$fh>;
+	close $fh;
+	return defined $d ? $d : '';
+}
+
+sub clean_env {
+	delete local $ENV{'GIT_DIR'};
+	delete local $ENV{'GIT_WORK_TREE'};
+	delete local $ENV{'GIT_INDEX_FILE'};
+	delete local $ENV{'GIT_OBJECT_DIRECTORY'};
+	delete local $ENV{'GIT_COMMON_DIR'};
+	delete local $ENV{'JAWNOS_CLAIM_TTL'};
+	delete local $ENV{'JAWNOS_AGENT'};
+}
+
+sub sh {
+	my ($cwd, @cmd) = @_;
+	clean_env();
+	my $old = getcwd();
+	chdir($cwd) or die "chdir $cwd: $!";
+	my $err = gensym;
+	my ($in, $out);
+	my $pid = open3($in, $out, $err, @cmd);
+	close $in;
+	my $sel = IO::Select->new($out, $err);
+	my ($so, $se) = ('', '');
+	my $out_fd = fileno($out);
+	while ($sel->count) {
+		for my $fh ($sel->can_read(20)) {
+			my $n = sysread($fh, my $chunk, 65536);
+			if (!defined $n || $n == 0) { $sel->remove($fh); next; }
+			if (fileno($fh) == $out_fd) { $so .= $chunk } else { $se .= $chunk }
+		}
+	}
+	waitpid($pid, 0);
+	chdir($old) or die "chdir $old: $!";
+	return ($? >> 8, $so, $se);
+}
+
+sub git_in {
+	my ($dir, @args) = @_;
+	my ($code, $out, $err) = sh($dir, $git, @args);
+	$out =~ s/\s+$//;
+	return ($code, $out, $err);
+}
+
+sub claim_cmd {
+	my ($cwd, @args) = @_;
+	return sh($cwd, $^X, "$repo/scripts/agent_claim.pl", @args);
+}
+
+sub job_cmd {
+	my ($cwd, @args) = @_;
+	return sh($cwd, $^X, "$repo/scripts/agent_jobs.pl", @args);
+}
+
+sub run_aw {
+	my ($cwd, $stdin, @args) = @_;
+	clean_env();
+	my $old = getcwd();
+	chdir($cwd) or die "chdir $cwd: $!";
+	my $in;
+	my $out = gensym();
+	my $err = gensym();
+	my $pid = open3($in, $out, $err, $^X, "$repo/scripts/agent_write.pl", @args);
+	chdir($old);
+	print $in $stdin if defined $stdin;
+	close $in;
+	my $sel = IO::Select->new($out, $err);
+	my ($so, $se) = ('', '');
+	my $out_fd = fileno($out);
+	while ($sel->count) {
+		for my $fh ($sel->can_read(20)) {
+			my $n = sysread($fh, my $chunk, 65536);
+			if (!defined $n || $n == 0) { $sel->remove($fh); next; }
+			if (fileno($fh) == $out_fd) { $so .= $chunk } else { $se .= $chunk }
+		}
+	}
+	waitpid($pid, 0);
+	return ($? >> 8, $so, $se);
+}
+
+sub json_file {
+	my ($path) = @_;
+	return eval { JSON::PP->new->utf8->decode(read_raw($path)) };
+}
+
+put_file("$repo/.gitignore", "/.worktrees/\n.shots/\n");
+put_file("$repo/lib/Camera.pm", "package Camera;\nsub shoot { return 1; }\n1;\n");
+put_file("$repo/lib/Other.pm", "package Other;\n1;\n");
+for my $name (qw(agent_write.pl agent_claim.pl agent_jobs.pl)) {
+	copy("$root/scripts/$name", "$repo/scripts/$name") or die "copy $name: $!";
+	chmod(0755, "$repo/scripts/$name");
+}
+copy("$root/lib/JawnOS/Domain/PrivacyFilter.pm", "$repo/lib/JawnOS/Domain/PrivacyFilter.pm")
+	or die "copy PrivacyFilter.pm: $!";
+
+my ($rc, $out, $err);
+($rc) = git_in($repo, 'init', '-q', '-b', 'working');
+is($rc, 0, 'temp repo initialised');
+git_in($repo, 'config', 'user.email', 'testing@jawnos.invalid');
+git_in($repo, 'config', 'user.name',  'slice guard test');
+git_in($repo, 'add', '.');
+($rc) = git_in($repo, 'commit', '-q', '-m', 'seed');
+is($rc, 0, 'seed commit');
+for my $wt (qw(one two three four)) {
+	($rc) = git_in($repo, 'worktree', 'add', '-q', "$repo/.worktrees/$wt", '-b', "agent/$wt");
+	is($rc, 0, "worktree $wt");
+}
+my $one   = "$repo/.worktrees/one";
+my $two   = "$repo/.worktrees/two";
+my $three = "$repo/.worktrees/three";
+my $four  = "$repo/.worktrees/four";
+my $claims = "$repo/.git/agent-claims";
+my $jobs   = "$claims/jobs";
+
+# 1. claim auto-creates and links a slice when none matches.
+($rc, $out, $err) = claim_cmd($one, 'claim', '--goal', 'camera shutter',
+	'--paths', 'lib/Camera.pm', '--agent', 'agent-a');
+is($rc, 0, 'first claim succeeds') or diag("$out$err");
+like($out, qr/claimed 00000001/, 'claim id');
+like($out, qr/slice: 00000001 \(created\)/, 'claim creates and names its slice');
+my $c1 = json_file("$claims/00000001.json");
+is($c1->{'job_id'}, '00000001', 'claim records the linked job');
+my $j1 = json_file("$jobs/00000001.json");
+ok($j1, 'slice job file written');
+is($j1->{'status'}, 'claimed', 'slice is claimed');
+is($j1->{'claim_id'}, '00000001', 'slice links the claim');
+is($j1->{'generated_by'}, 'claim', 'slice records generated_by claim');
+is_deeply($j1->{'paths'}, ['lib/Camera.pm'], 'slice carries the claimed paths');
+
+# 2. another worktree cannot claim the same active slice.
+($rc, $out, $err) = claim_cmd($three, 'claim', '--goal', 'camera shutter',
+	'--paths', 'lib/Camera.pm', '--agent', 'agent-c');
+is($rc, 1, 'duplicate active slice claim is refused');
+like($out . $err, qr/slice 00000001 is already claimed by agent-a/, 'refusal names the slice and holder');
+ok(!-f "$claims/00000002.json", 'refused claim writes nothing');
+
+# 3. unrelated work claims create their own slice.
+($rc, $out, $err) = claim_cmd($two, 'claim', '--goal', 'unrelated chore',
+	'--paths', 'lib/Other.pm', '--agent', 'agent-b');
+is($rc, 0, 'different work claim succeeds') or diag("$out$err");
+like($out, qr/slice: 00000002 \(created\)/, 'a different slice job is created');
+
+# 4. a completed slice is refused too.
+($rc, $out) = job_cmd($one, 'complete', '--id', '1', '--agent', 'agent-a');
+is($rc, 0, 'first slice completes');
+($rc, $out, $err) = claim_cmd($three, 'claim', '--goal', 'camera shutter',
+	'--paths', 'lib/Camera.pm', '--agent', 'agent-c');
+is($rc, 1, 'claim on a completed slice is refused');
+like($out . $err, qr/slice 00000001 is already done/, 'refusal names the done slice');
+
+# 4b. a done job sharing a code path does not block differently titled work.
+($rc, $out) = job_cmd($one, 'post', '--json', '--title', 'done path history',
+	'--paths', 'lib/DonePath.pm', '--agent', 'agent-a');
+my $done_path_job = JSON::PP->new->utf8->decode($out)->{job}{id};
+($rc, $out) = job_cmd($one, 'take', '--id', $done_path_job, '--agent', 'agent-a');
+($rc, $out) = job_cmd($one, 'complete', '--id', $done_path_job, '--agent', 'agent-a');
+is($rc, 0, 'history slice completes');
+($rc, $out, $err) = claim_cmd($four, 'claim', '--goal', 'camera strap painting',
+	'--paths', 'lib/DonePath.pm', '--agent', 'agent-d');
+is($rc, 0, 'a done job sharing a path does not block different work') or diag("$out$err");
+like($out, qr/slice: \d+ \(created\)/, 'different work creates its own slice');
+
+# 5. the guard action reports claimed and done, and --force overrides.
+($rc, $out) = job_cmd($two, 'post', '--json', '--title', 'guard probe slice',
+	'--paths', 'lib/Guard.pm', '--agent', 'agent-b');
+my $gid = JSON::PP->new->utf8->decode($out)->{job}{id};
+($rc, $out) = job_cmd($two, 'take', '--id', $gid, '--agent', 'agent-b');
+is($rc, 0, 'guard probe slice taken by agent-b');
+($rc, $out) = job_cmd($one, 'guard', '--job', $gid, '--agent', 'agent-a',
+	'--worktree', $one, '--json');
+is($rc, 1, 'guard refuses a slice claimed by another agent');
+my $gd = JSON::PP->new->utf8->decode($out);
+is($gd->{action}, 'refuse', 'guard action is refuse');
+is($gd->{blockers}[0]{kind}, 'claimed', 'guard blocker kind is claimed');
+($rc, $out) = job_cmd($one, 'guard', '--job', $gid, '--agent', 'agent-a',
+	'--worktree', $one, '--force', '--json');
+is($rc, 0, 'guard --force exits 0');
+is(JSON::PP->new->utf8->decode($out)->{action}, 'force', 'guard --force names force');
+($rc, $out, $err) = job_cmd($one, 'take', '--id', $gid, '--agent', 'agent-a');
+is($rc, 1, 'take refuses another agent active job');
+like($out . $err, qr/already claimed by agent-b/, 'take refusal names the holder');
+($rc, $out) = job_cmd($one, 'take', '--id', $gid, '--agent', 'agent-a', '--force');
+is($rc, 0, 'take --force takes the job over');
+($rc, $out) = job_cmd($two, 'complete', '--id', $gid, '--agent', 'agent-b');
+is($rc, 0, 'guard probe slice completes');
+($rc, $out) = job_cmd($one, 'guard', '--job', $gid, '--agent', 'agent-a',
+	'--worktree', $one, '--json');
+is($rc, 1, 'guard refuses a done slice');
+is(JSON::PP->new->utf8->decode($out)->{blockers}[0]{kind}, 'done', 'guard blocker kind is done');
+
+# 6. explicit --job links an open slice and takes it.
+($rc, $out) = job_cmd($two, 'post', '--json', '--title', 'explicit link slice',
+	'--paths', 'lib/Explicit.pm', '--agent', 'agent-b');
+my $eid = JSON::PP->new->utf8->decode($out)->{job}{id};
+($rc, $out, $err) = claim_cmd($two, 'claim', '--goal', 'explicit link work',
+	'--paths', 'lib/Explicit.pm', '--job', $eid, '--agent', 'agent-b');
+is($rc, 0, 'claim --job links an existing open slice') or diag("$out$err");
+like($out, qr/slice: $eid/, 'claim names the linked slice');
+my $ej = json_file("$jobs/$eid.json");
+is($ej->{'status'}, 'claimed', 'explicit slice is taken');
+is($ej->{'claim_id'}, '00000002', 'explicit slice links the claim');
+
+# 7. agent_write requires a claim linked to a live slice.
+($rc, $out, $err) = run_aw($three, "package Other;\nsub x { return 1; }\n1;\n", 'lib/Other.pm');
+is($rc, 1, 'write without a claim is refused');
+like($out . $err, qr/claim guard: no active claim/, 'write refusal says to claim a slice');
+ok(index(read_raw("$three/lib/Other.pm"), 'sub x') < 0, 'refused write changed nothing');
+
+($rc, $out, $err) = claim_cmd($three, 'claim', '--goal', 'legacy no-job work',
+	'--paths', 'lib/Other.pm', '--no-job', '--agent', 'agent-c');
+is($rc, 0, 'claim --no-job still works for legacy callers') or diag("$out$err");
+($rc, $out, $err) = run_aw($three, "package Other;\nsub x { return 2; }\n1;\n", 'lib/Other.pm');
+is($rc, 1, 'write with an unlinked claim is refused');
+like($out . $err, qr/has no linked slice/, 'refusal names the missing linked slice');
+
+($rc, $out, $err) = run_aw($one, "package Camera;\nsub shoot { return 2; }\n1;\n", 'lib/Camera.pm');
+is($rc, 1, 'write after the linked slice was completed is refused');
+like($out . $err, qr/slice 00000001 is already done/, 'write refusal names the completed slice');
+
+($rc, $out) = job_cmd($one, 'post', '--json', '--title', 'camera follow-up slice',
+	'--paths', 'lib/Camera.pm', '--agent', 'agent-a');
+my $fid = JSON::PP->new->utf8->decode($out)->{job}{id};
+($rc, $out, $err) = claim_cmd($one, 'claim', '--goal', 'camera follow-up work',
+	'--paths', 'lib/Camera.pm', '--job', $fid, '--agent', 'agent-a');
+is($rc, 0, 'claim links a new live slice') or diag("$out$err");
+($rc, $out, $err) = run_aw($one, "package Camera;\nsub shoot { return 2; }\n1;\n", 'lib/Camera.pm');
+is($rc, 0, 'write with a claim linked to a claimed slice succeeds') or diag("stderr: $err");
+like(read_raw("$one/lib/Camera.pm"), qr/sub shoot \{ return 2; \}/, 'the write landed');
+
+# 8. .shots checkpoints do not need a claim.
+($rc, $out, $err) = run_aw($three, "# checkpoint\n", '.shots/AGENT-CHECKPOINT.md');
+is($rc, 0, 'a .shots checkpoint write is exempt from the claim guard') or diag("stderr: $err");
+
+done_testing;

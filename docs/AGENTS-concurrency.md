@@ -66,6 +66,19 @@ worktree and paths the way `jawnos_write` names them:
   the goal, paths, worktree, branch and `--agent` (MCP: the server label and the thread privacy
   scope, so two threads are not one agent; CLI: `JAWNOS_AGENT`, else `user@host`), and prints its
   id. Re-running `claim` in the same worktree refreshes that claim and updates the fields passed.
+- **Claiming guards the slice on the job board.** When the worktree has `scripts/agent_jobs.pl`,
+  `claim` runs `agent_jobs.pl guard` first: a matching slice job that is done or already claimed by
+  another agent/worktree/claim refuses the claim (exit 1, names the slice and holder; `--force`
+  overrides), a matching open or own slice is linked, and when none matches claim creates a slice
+  job (title from `--goal`, paths, task, label `job`, `generated_by: claim`) and links it. `--job N`
+  links an explicit slice (refused when done or held by someone else); `--no-job` skips the slice
+  guard. After the claim is written, the linked slice is taken (`agent_jobs.pl take --claim`).
+- **Writes require a claimed slice.** `agent_write.pl`, `jawnos_write` and `jawnos_patch` run
+  `agent_claim.pl write-guard` before changing a file: the writing worktree must hold an active
+  claim whose linked slice is not done and not held by another agent/worktree/claim, otherwise the
+  write is refused (exit 1) before anything is written. `.shots/` and gitignored files are exempt,
+  and a fixture checkout without `scripts/agent_claim.pl` keeps the warning-only behaviour. The
+  claim-board `warn` lines below remain advisory for other agents' claims on the file.
 - **A conflict refuses.** `claim` refuses (exit 1, nothing written) when a live claim of another
   agent overlaps a non-hot, non-prose path or claims the same task name. It names the other claim, its agent,
   goal and worktree. Coordinate through the board, narrow `--paths`, use `--shared` when both
@@ -257,7 +270,11 @@ are the shared playbook for what agents should build, fix, verify or watch for.
   review and re-checks the gate for each, so a path overlap or dependency in the same batch still
   blocks the later slice. The Roadmap slice/prompt/thread design is `docs/roadmap-slices.md`.
 - **Take, phase and complete:** make the normal file claim first, then `take --id N`; the job links to
-  this worktree's active claim, or to `--claim ID`, and becomes `claimed`. `take --status
+  this worktree's active claim, or to `--claim ID`, and becomes `claimed`. `take` refuses an active job
+  already held by another agent/worktree/claim (exit 1, names the holder) unless `--force` is passed.
+  `guard --job N` (or probe with `--title`/`--paths`/`--task`) is the read-only slice check that
+  `claim` uses: done and other-holder matches refuse, an open or own match is returned, and no
+  match answers `post`. `take --status
   planning|building|testing` starts it in that phase, and `status --id N --status
   planning|building|testing|claimed|open` moves it as the work proceeds (`--status open` returns it to
   the backlog and reopens a done job). After the work lands,

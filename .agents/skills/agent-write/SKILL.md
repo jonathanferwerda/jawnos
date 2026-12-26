@@ -11,7 +11,10 @@ If the `jawnos_write` / `jawnos_patch` MCP tools are available (see
 
 Before the first edit, claim the task and paths on the shared board (`jawnos_claim` with
 `worktree` or `cwd`, or `perl scripts/agent_claim.pl claim --goal "..." --paths a,b`);
-`jawnos_claims` / `perl scripts/agent_claim.pl list` shows who else is on what. Release the
+`jawnos_claims` / `perl scripts/agent_claim.pl list` shows who else is on what. When the checkout
+has `scripts/agent_jobs.pl`, the claim links or creates a slice job and refuses a slice already
+done or claimed by another agent; `agent_write.pl` refuses a changed write until this worktree's
+claim is linked to a live slice (`.shots/` and gitignored files are exempt). Release the
 claim when the work lands (`docs/AGENTS-concurrency.md`, "The claim board").
 
 Zed's `edit_file` and `write_file` resolve through the project snapshot, which

@@ -986,6 +986,23 @@ sub claim_warnings {
 	return @msgs;
 }
 
+sub claim_guard_problem {
+	my ($root, $rel) = @_;
+	return '' unless defined $root && length $root && defined $rel && length $rel;
+	return '' if $rel =~ m{^\.shots/};
+	return '' if git_ignored($root, $rel);
+	my $script = claim_script_for($root);
+	return '' unless length $script;
+	my ($raw, $code) = run_in($root, 15, $^X, $script, 'write-guard', '--worktree', $root, '--paths', $rel, '--json');
+	return '' if $code == 0;
+	my $data = eval { JSON::PP->new->utf8->decode($raw // '') };
+	if (ref $data eq 'HASH' && defined $data->{'error'} && length $data->{'error'}) {
+		return "claim guard: $data->{'error'}";
+	}
+	my $text = defined $raw && $raw =~ /\S/ ? $raw : 'claim guard failed';
+	return "claim guard: $text";
+}
+
 sub emit_warnings {
 	my ($records) = @_;
 	return if $no_warn;
@@ -1385,6 +1402,15 @@ if ($batch) {
 		};
 	}
 
+	my %guard_checked;
+	for my $plan (@plans) {
+		next unless $plan->{'changed'};
+		my $key = $plan->{'root'} . "\0" . $plan->{'rel'};
+		next if $guard_checked{$key}++;
+		my $why = claim_guard_problem($plan->{'root'}, $plan->{'rel'});
+		fail("$plan->{'rel'}: $why") if length $why;
+	}
+
 	if ($dry_run) {
 		for my $plan (@plans) {
 			if (!$plan->{'changed'}) {
@@ -1546,6 +1572,8 @@ if (!$changed) {
 	}
 	exit 0;
 }
+my $guard_why = claim_guard_problem($root, $rel);
+fail($guard_why) if length $guard_why;
 if ($dry_run) {
 	my $dt = print_dry_run_diff($rel, $previous, $new_text, $existed);
 	push @j_diff, $dt if $json;

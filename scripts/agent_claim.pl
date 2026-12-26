@@ -64,7 +64,7 @@ use strict;
 use warnings;
 use utf8;
 
-use Cwd qw(abs_path);
+use Cwd qw(abs_path getcwd);
 use Fcntl qw(:flock);
 use File::Basename qw(basename);
 use File::Path qw(make_path);
@@ -143,6 +143,8 @@ my %opt = (
 	'to'    => undef,
 	'text'  => undef,
 	'priority' => undef,
+	'job'   => undef,
+	'no_job' => 0,
 	'phase' => undef,
 	'tool'  => undef,
 	'lease' => undef,
@@ -164,6 +166,8 @@ GetOptions(
 	'force'         => \$opt{'force'},
 	'shared!'       => \$opt{'shared'},
 	'exclusive!'    => \$opt{'exclusive'},
+	'job=s'         => \$opt{'job'},
+	'no-job'        => \$opt{'no_job'},
 	'to=s'          => \$opt{'to'},
 	'text=s'        => \$opt{'text'},
 	'priority=s'    => \$opt{'priority'},
@@ -188,7 +192,8 @@ elsif ($cmd eq 'warn')    { cmd_warn($root, $common) }
 elsif ($cmd eq 'message') { cmd_message($root, $common) }
 elsif ($cmd eq 'inbox')   { cmd_inbox($root, $common) }
 elsif ($cmd eq 'pulse')   { cmd_pulse($root, $common) }
-else { fail(2, "unknown command '$cmd' (want claim, list, check, warn, release, prune, message, inbox or pulse)") }
+elsif ($cmd eq 'write-guard') { cmd_write_guard($root, $common) }
+else { fail(2, "unknown command '$cmd' (want claim, list, check, warn, release, prune, message, inbox, pulse or write-guard)") }
 
 sub usage {
 	my ($code) = @_;
@@ -198,6 +203,7 @@ agent_claim.pl - the shared claim board for agents working this repo at once
 
   perl scripts/agent_claim.pl claim --goal "TEXT" [--paths a,b,c] [--task slug]
                                     [--next TEXT] [--note TEXT] [--agent ID]
+                                    [--job JOB_ID] [--no-job]
                                     [--id N] [--shared | --no-shared]
                                     [--exclusive | --no-exclusive]
                                     [--force] [--ttl SECONDS]
@@ -217,6 +223,8 @@ agent_claim.pl - the shared claim board for agents working this repo at once
                                     [--phase working|landing|blocked|review]
                                     [--tool NAME] [--lease SECONDS]
                                     [--next TEXT] [--note TEXT] [--ttl SECONDS]
+  perl scripts/agent_claim.pl write-guard [--worktree PATH] [--paths a,b,c]
+                                    [--ttl SECONDS] [--json]
 
 Claims are stored in <git-common-dir>/agent-claims/, shared by every worktree.
 A claim is live within --ttl seconds (default 12h, or JAWNOS_CLAIM_TTL), while
@@ -225,6 +233,15 @@ its worktree exists, and while its pulse is inside its lease (phase working
 the claim they are working for; a crashed agent stops pulsing and goes stale
 at the lease. `claim` sets phase working and pulses; `pulse --phase landing`
 marks a queued landing's slower lease. claim refreshes the claim of the worktree it runs in.
+When the checkout has scripts/agent_jobs.pl, claim also guards the slice on
+the job board: an existing matching slice that is done or already claimed by
+another agent/worktree/claim refuses with its id (--force overrides), a
+matching open or own slice is linked, and when nothing matches claim creates
+a slice job (title from --goal, paths and task) and links it. --job N links an
+explicit slice (refused when done or held by someone else); --no-job skips the
+slice guard. write-guard is the check agent_write.pl runs before a write: the
+worktree must have an active claim carrying a live slice that is not done or
+held by another agent.
 --paths takes repo-relative files, directories or * globs; overlapping paths
 conflict unless they are only the hot files listed in
 docs/AGENTS-concurrency.md, or only doc/prose paths (docs/, *.md, AGENTS.md,
@@ -620,6 +637,91 @@ sub print_conflict {
 	print "    worktree: $o->{'worktree'}\n" if defined $o->{'worktree'} && length $o->{'worktree'};
 }
 
+# The job board writer beside this checkout. A fixture repo without the script
+# (or an older copy without guard) skips slice linking rather than failing.
+sub jobs_script_for {
+	my ($root) = @_;
+	return '' unless defined $root && length $root;
+	my $p = "$root/scripts/agent_jobs.pl";
+	return '' unless -f $p;
+	open(my $fh, '<', $p) or return '';
+	local $/;
+	my $text = <$fh>;
+	close $fh;
+	return (defined $text && $text =~ /cmd eq 'guard'/) ? $p : '';
+}
+
+sub run_jobs_json {
+	my ($root, $script, @args) = @_;
+	my $cwd = getcwd();
+	chdir $root or return (2, undef, "cannot chdir $root: $!");
+	my $err = gensym;
+	my ($in, $out);
+	my $pid = eval { open3($in, $out, $err, $^X, $script, @args) };
+	unless ($pid) {
+		chdir $cwd;
+		return (127, undef, 'could not start agent_jobs.pl');
+	}
+	close $in;
+	local $/;
+	my $text = <$out> // '';
+	my $e = <$err> // '';
+	waitpid($pid, 0);
+	my $code = $? >> 8;
+	chdir $cwd or die "chdir back to $cwd: $!";
+	my $data = eval { $JSON_ONE->decode($text) };
+	return ($code, (ref $data eq 'HASH' ? $data : undef), $text . $e);
+}
+
+# The write guard: this worktree must hold an active claim linked to a live
+# slice job that is not done and not held by another agent/worktree/claim.
+sub cmd_write_guard {
+	my ($root, $common) = @_;
+	my $dir = claims_dir($common);
+	my $command = 'perl scripts/agent_claim.pl claim --goal "..." --paths ...';
+	my $wt = defined $opt{'worktree'} && length $opt{'worktree'} ? $opt{'worktree'} : $root;
+	my $ttl = ttl($opt{'ttl'});
+	my $failed = sub {
+		my ($msg) = @_;
+		if ($opt{'json'}) {
+			print $JSON_ONE->encode({ ok => JSON::PP::false, error => $msg }), "\n";
+			exit 1;
+		}
+		fail(1, $msg);
+	};
+	my @claims = read_claims($dir);
+	my ($mine) = grep {
+		norm_path($_->{'worktree'} // '') eq norm_path($wt) && !stale_reason($_, $ttl)
+	} @claims;
+	$failed->("no active claim for $wt; claim a slice first: $command") unless $mine;
+	my $job_id = defined $mine->{'job_id'} && length $mine->{'job_id'} ? pad_id($mine->{'job_id'}) : '';
+	$failed->("claim $mine->{'id'} has no linked slice; run $command to link or create one") unless length $job_id;
+	my $script = jobs_script_for($wt);
+	$failed->('scripts/agent_jobs.pl is missing; cannot verify the claimed slice') unless length $script;
+	my ($code, $data, $raw) = run_jobs_json($wt, $script, 'guard', '--job', $job_id,
+		'--agent', ($mine->{'agent'} // ''), '--worktree', $wt, '--claim', $mine->{'id'}, '--json');
+	if ($code != 0 || ref $data ne 'HASH' || !$data->{'ok'}) {
+		my $why = (ref $data eq 'HASH' && defined $data->{'reason'} && length $data->{'reason'})
+			? $data->{'reason'}
+			: (defined $raw && $raw =~ /\S/ ? $raw : "job board guard failed (exit $code)");
+		$failed->($why);
+	}
+	my $job = ref $data->{'job'} eq 'HASH' ? $data->{'job'} : {};
+	my $jst = lc($job->{'status'} // 'open');
+	$failed->("slice $job_id is still open; take it first: perl scripts/agent_jobs.pl take --id $job_id")
+		if $jst eq 'open';
+	if ($opt{'json'}) {
+		print $JSON_ONE->encode({ ok => JSON::PP::true,
+			claim => { id => ($mine->{'id'} // ''), agent => ($mine->{'agent'} // ''),
+				task => ($mine->{'task'} // ''), job_id => $job_id },
+			job => $job }), "\n";
+		exit 0;
+	}
+	print "claim $mine->{'id'} links slice $job_id",
+		(length($job->{'title'} // '') ? "  $job->{'title'}" : ''), "\n";
+	exit 0;
+}
+
 sub cmd_claim {
 	my ($root, $common) = @_;
 	my $dir    = claims_dir($common);
@@ -630,6 +732,85 @@ sub cmd_claim {
 	$task =~ s{[^A-Za-z0-9_.-]+}{-}g;
 	my $paths_given = (defined $opt{'paths'} && @{ $opt{'paths'} }) ? 1 : 0;
 	my @paths = split_paths(@{ $opt{'paths'} || [] });
+
+	# Before claiming, guard the slice on the job board. Runs outside the claim
+	# lock because agent_jobs.pl takes the same board lock. Fixture repos without
+	# a guard-capable agent_jobs.pl keep the claim-only behaviour.
+	my $jobs_script = jobs_script_for($root);
+	my $slice_mode = ($jobs_script && !$opt{'no_job'}) ? 1 : 0;
+	my $explicit_job = defined $opt{'job'} && length $opt{'job'} ? pad_id($opt{'job'}) : undef;
+	my $guard_wt = $root;
+	my $guard_claim_id;
+	my ($pre_mine, $pre_existing);
+	my ($slice_action, $slice_job_id, $slice_force, $slice_guard_args, $want_job);
+	if ($slice_mode) {
+		my @pre = read_claims($dir);
+		if (defined $opt{'id'} && length $opt{'id'}) {
+			my $pid = pad_id($opt{'id'});
+			($pre_mine) = grep { ($_->{'id'} // '') eq $pid } @pre;
+		}
+		else {
+			($pre_mine) = grep { norm_path($_->{'worktree'} // '') eq norm_path($root) } @pre;
+		}
+		$pre_existing = $pre_mine ? 1 : 0;
+		$guard_wt = ($pre_mine && length($pre_mine->{'worktree'} // '')) ? $pre_mine->{'worktree'} : $root;
+		$guard_claim_id = $pre_mine ? ($pre_mine->{'id'} // undef) : undef;
+		$want_job = $explicit_job;
+		$want_job = pad_id($pre_mine->{'job_id'})
+			if !defined $want_job && $pre_mine && defined $pre_mine->{'job_id'} && length $pre_mine->{'job_id'};
+		my @gargv = ('guard', '--agent', $agent, '--worktree', $guard_wt, '--json');
+		push @gargv, '--claim', $guard_claim_id if defined $guard_claim_id && length $guard_claim_id;
+		push @gargv, '--force' if $opt{'force'};
+		if (defined $want_job && length $want_job) {
+			push @gargv, '--job', $want_job;
+		}
+		else {
+			my $goal = defined $opt{'goal'} && length $opt{'goal'} ? $opt{'goal'}
+				: ($pre_mine ? ($pre_mine->{'goal'} // '') : '');
+			my $body = defined $opt{'next'} ? $opt{'next'} : (defined $opt{'note'} ? $opt{'note'} : '');
+			push @gargv, '--title', $goal if length $goal;
+			push @gargv, '--body', $body if length $body;
+			push @gargv, '--paths', join(',', @paths) if @paths;
+			push @gargv, '--task', $task if length $task;
+		}
+		$slice_guard_args = [@gargv];
+		my ($gcode, $gdata, $graw) = run_jobs_json($root, $jobs_script, @gargv);
+		if (ref $gdata ne 'HASH') {
+			fail(1, 'job board guard failed: ' . (defined $graw && $graw =~ /\S/ ? $graw : "exit $gcode"));
+		}
+		my $gaction = $gdata->{'action'} // 'refuse';
+		if ($gcode != 0 || $gaction eq 'refuse') {
+			my @blockers = @{ $gdata->{'blockers'} || [] };
+			my $msg = join('; ', map {
+				($_->{'reason'} // "slice $_->{'id'}")
+					. (defined $_->{'title'} && length $_->{'title'} ? " ($_->{'title'})" : '')
+			} @blockers);
+			$msg = 'this slice already exists on the job board' unless length $msg;
+			fail(1, "$msg; take the existing slice, coordinate with its holder, or pass --force to claim anyway");
+		}
+		if ($gaction eq 'use') {
+			my $jid = ref $gdata->{'job'} eq 'HASH' ? ($gdata->{'job'}{'id'} // '') : '';
+			fail(1, 'job board guard returned use without a job id') unless length $jid;
+			$slice_action = 'use';
+			$slice_job_id = pad_id($jid);
+		}
+		elsif ($gaction eq 'post') {
+			$slice_action = 'post';
+		}
+		elsif ($gaction eq 'force') {
+			if (defined $want_job && length $want_job) {
+				$slice_action = 'use';
+				$slice_job_id = pad_id($want_job);
+			}
+			else {
+				$slice_action = 'post';
+			}
+			$slice_force = 1;
+		}
+		else {
+			fail(1, "job board guard returned an unknown action '$gaction'");
+		}
+	}
 
 	my ($status, $claim, $hard, $hot, $shared, $doc);
 	with_lock($dir, sub {
@@ -692,6 +873,7 @@ sub cmd_claim {
 		$c{'last_pulse_tool'} = $opt{'tool'} if defined $opt{'tool'} && length $opt{'tool'};
 		$c{'ticket'} = $opt{'ticket'} if defined $opt{'ticket'} && length $opt{'ticket'};
 		$c{'updated'}  = $now;
+		$c{'job_id'}   = $slice_job_id if defined $slice_job_id && length $slice_job_id;
 
 		fail(2, 'claim needs a non-empty --goal') if !length($c{'goal'} // '');
 
@@ -714,6 +896,54 @@ sub cmd_claim {
 		write_claim($dir, \%c);
 		($status, $claim, $hard, $hot, $shared, $doc) = ('ok', \%c, \@hard, \@hot, \@shared, \@doc);
 	});
+
+	my $slice_posted;
+	if ($status eq 'ok' && $slice_mode && defined $slice_action) {
+		my $need_post = (!defined $slice_job_id || !length $slice_job_id) && $slice_action eq 'post';
+		if ($need_post) {
+			my $post_title = defined $opt{'goal'} && length $opt{'goal'} ? $opt{'goal'} : ($claim->{'goal'} // 'slice');
+			$post_title =~ s/^\s+|\s+$//g;
+			$post_title = substr($post_title, 0, 200) if length($post_title) > 200;
+			my @pargv = ('post', '--title', $post_title, '--task', ($claim->{'task'} // $task),
+				'--label', 'job', '--generated-by', 'claim', '--agent', ($claim->{'agent'} // $agent), '--json');
+			push @pargv, '--paths', join(',', @{ $claim->{'paths'} || [] }) if @{ $claim->{'paths'} || [] };
+			my $pbody = ($claim->{'note'} // '') || ($claim->{'next'} // '');
+			push @pargv, '--body', $pbody if length $pbody;
+			push @pargv, '--allow-duplicate' if $slice_force;
+			my ($pcode, $pdata, $praw) = run_jobs_json($root, $jobs_script, @pargv);
+			if ($pcode == 0 && ref $pdata eq 'HASH' && ref $pdata->{'job'} eq 'HASH'
+				&& length($pdata->{'job'}{'id'} // '')) {
+				$slice_job_id = pad_id($pdata->{'job'}{'id'});
+				$slice_posted = $slice_job_id;
+			}
+			else {
+				# A concurrent post won the race: re-run the guard to use or refuse it.
+				my ($rcode, $rdata) = run_jobs_json($root, $jobs_script, @{ $slice_guard_args || [] });
+				my $jid = ref $rdata eq 'HASH' && ref $rdata->{'job'} eq 'HASH' ? ($rdata->{'job'}{'id'} // '') : '';
+				if ($rcode == 0 && length $jid) {
+					$slice_job_id = pad_id($jid);
+				}
+				else {
+					unlink "$dir/$claim->{'id'}.json" unless $pre_existing;
+					fail(1, 'could not post or link a slice job: '
+						. (defined $praw && $praw =~ /\S/ ? $praw : "exit $pcode"));
+				}
+			}
+			$claim->{'job_id'} = $slice_job_id;
+			with_lock($dir, sub { write_claim($dir, $claim) });
+		}
+		my @targv = ('take', '--id', $slice_job_id, '--claim', ($claim->{'id'} // ''),
+			'--agent', ($claim->{'agent'} // $agent), '--json');
+		push @targv, '--force' if $slice_force;
+		my ($tcode, $tdata, $traw) = run_jobs_json($root, $jobs_script, @targv);
+		if ($tcode != 0 || ref $tdata ne 'HASH' || !$tdata->{'ok'}) {
+			my $why = (ref $tdata eq 'HASH' && defined $tdata->{'message'}) ? $tdata->{'message'}
+				: (defined $traw && $traw =~ /\S/ ? $traw : "exit $tcode");
+			unlink "$dir/$claim->{'id'}.json" unless $pre_existing;
+			fail(1, "could not take slice $slice_job_id: $why");
+		}
+		$claim->{'job_id'} = $slice_job_id;
+	}
 
 	if ($opt{'json'}) {
 		print $JSON_ONE->encode({
@@ -745,6 +975,9 @@ sub cmd_claim {
 	print 'claimed ', $claim->{'id'}, '  ', $claim->{'task'}, '  ', $claim->{'agent'}, "\n";
 	print "  goal: $claim->{'goal'}\n" if length($claim->{'goal'} // '');
 	print "  next: $claim->{'next'}\n" if length($claim->{'next'} // '');
+	if (defined $claim->{'job_id'} && length $claim->{'job_id'}) {
+		print "  slice: $claim->{'job_id'}", ($slice_posted ? ' (created)' : ''), "\n";
+	}
 	my $lease = claim_pulse_lease($claim, claim_pulse_phase($claim));
 	print '  phase: ', claim_pulse_phase($claim),
 		(defined $lease ? ' (lease ' . age_text($lease) . ', pulse refreshes while the agent works)' : ' (no lease yet)'), "\n";

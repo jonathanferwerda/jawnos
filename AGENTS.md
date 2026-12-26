@@ -143,6 +143,7 @@ for the exact file/folder/name. A wrong guess costs far more tokens than a quest
 
 - **Claim before you edit.** MCP: `jawnos_claim` (claim / release / message, pass `worktree` or `cwd`) and
   `jawnos_claims` (list / check / prune / inbox); otherwise `perl scripts/agent_claim.pl claim --goal "<task>" --paths a,b`.
+  It links/creates a job slice; writes need a live linked slice.
   Claims live in `<git-common-dir>/agent-claims/` (shared by every worktree); a non-hot, non-prose overlap with
   another agent's live claim is refused unless both claims pass `--shared` (recognized shared co-editing);
   overlap on only hot files or docs (`docs/`, `*.md`, `AGENTS.md`, `.agents/`, `LICENSE`) is reported and allowed unless a claim passes `--exclusive` (refused even then);

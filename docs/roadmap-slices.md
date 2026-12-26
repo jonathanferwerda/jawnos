@@ -160,6 +160,23 @@ shared paths, title words, task slug and labels, and each hit names why. `post`
 runs the same check on its own probe and prints a `similar jobs already on the
 board` warning (JSON carries it under `similar`); `--no-similar` skips it. The same check runs on the MCP `jawnos_jobs` `similar` action and the Coding `job` verb.
 
+## Slice guard before writing
+
+`scripts/agent_jobs.pl guard --job ID | --title/--goal TEXT [--paths a,b] [--task slug]
+[--agent ID] [--worktree PATH] [--claim ID] [--force] [--json]` checks a proposed slice against
+the board: a matching job that is `done` or is active for another agent/worktree/claim refuses
+(exit 1, names the job and holder; `--force` overrides), a matching open or own job returns
+`use`, and no match returns `post`.
+
+`agent_claim.pl claim` runs that guard before writing a claim when the checkout has
+`scripts/agent_jobs.pl`: it links an existing open/own slice, creates a slice job when none
+matches (`generated_by: claim`, label `job`), refuses a duplicate active/done slice, and takes
+the linked slice for the claim. `--job N` links an explicit slice; `--no-job` skips the guard.
+`agent_claim.pl write-guard` is what `agent_write.pl`, `jawnos_write` and `jawnos_patch` run
+before changing a file: the writing worktree must hold an active claim linked to a slice that
+is not done and not held by another agent (`.shots/` and gitignored files are exempt). `take`
+refuses another agent's active job unless `--force` is passed. Coverage: `t/2202-slice-claim-guard.t`.
+
 ## Overlap report
 
 `scripts/agent_jobs.pl overlaps --file FILE` (or the MCP `overlaps` action and the Coding
