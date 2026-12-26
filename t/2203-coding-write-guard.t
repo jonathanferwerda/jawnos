@@ -199,6 +199,23 @@ like($out, qr/^refused: claim guard: claim \d+ has no linked slice/, 'write with
 like($out, qr/create a job and claim it/, 'the refusal tells the agent to create a job and claim it');
 is(read_file("$wt3/lib/Three.pm"), "package Three;\nour \$v = 1;\n1;\n", 'the no-job refusal changed nothing');
 
+# 4d. the Coding claim verb claims the paths and links or creates a slice.
+my $wt4 = "$repo/.worktrees/four";
+($rc) = git_in($repo, 'worktree', 'add', '-q', $wt4, '-b', 'agent/four');
+is($rc, 0, 'fourth worktree');
+write_file("$wt4/lib/Four.pm", "package Four;\nour \$v = 1;\n1;\n");
+$active_repo = $wt4;
+$out = act({ action => 'claim', do => 'claim', goal => 'coding claim verb work',
+	paths => ['lib/Four.pm'] }, $opt2);
+my $cv = eval { decode_json($out) };
+ok(ref $cv eq 'HASH' && $cv->{ok}, 'the claim verb claims the paths') or diag($out);
+like($out, qr/"job_id"/, 'and links or creates a slice job');
+$out = act({ action => 'write', path => 'lib/Four.pm',
+	content => "package Four;\nour \$v = 2;\n1;\n" }, $opt2);
+like($out, qr/^wrote /, 'write succeeds after the claim verb created the claim') or diag($out);
+$out = act({ action => 'claim', do => 'release' }, $opt2);
+like($out, qr/"released"/, 'the claim verb releases the worktree claim') or diag($out);
+
 $active_repo = $wt2;
 $out = act({ action => 'write', path => 'lib/Two.pm',
 	content => "package Two;\nour \$v = 2;\n1;\n" });

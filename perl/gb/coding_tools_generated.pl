@@ -155,6 +155,12 @@ our @coding_tools_generated = (
 		surfaces => [qw(coding)],
 	},
 	{
+		name => 'claim',
+		desc => 'claim the task and paths on the shared claim board (scripts/agent_claim.pl) before the first edit: "do":"claim" creates or refreshes this worktree\'s claim (goal; optional paths, task, next, note, job for an explicit slice job id, shared, exclusive, force, ttl, id); "do":"release" drops this worktree\'s claim or the one named by id or task; "do":"message" leaves a note for to (claim id, task or agent; optional for emergency) with text and priority (normal, high is appended once to the recipient\'s next tool result, emergency broadcasts to every other agent); "do":"list" reads the board (active and stale claims, worktrees and overlaps); "do":"check" finds another active claim on paths or task (shared opt-in); "do":"prune" removes stale claims; "do":"inbox" reads notes for this agent or worktree (all shows every message). The acting Coding agent is the claim\'s agent; an overlap on a non-hot, non-prose path is refused unless both claims pass shared; a Coding write needs a live claim linked to a slice job (.shots/ and gitignored files are exempt). Release when the work lands',
+		example => '{"action":"claim","do":"claim","goal":"fix the camera shutter timeout","paths":["public/js/manager/camera.js"]}',
+		surfaces => [qw(coding)],
+	},
+	{
 		name => 'say',
 		desc => 'answer or report in words, then stop',
 		example => '{"action":"say","text":"..."}',

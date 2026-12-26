@@ -200,7 +200,10 @@ until the worktree claim links a live slice (`.shots/` and gitignored files exem
   `prune` removes stale claims; `inbox` prints messages addressed to this agent
   or this worktree's claims, and a high-priority or emergency unread note is
   also appended once to this agent's next jawnos tool result. Wraps
-  `scripts/agent_claim.pl` and the output is privacy filtered.
+  `scripts/agent_claim.pl` and the output is privacy filtered. The Coding
+  agent's `claim` verb wraps the same CLI with `do` one of claim, release,
+  message, list, check, prune or inbox (always `--json`), acting as its
+  `coding-agent/<scope>` identity.
 
   Claim pulse: every jawnos tool call carrying the thread's privacy scope
   refreshes the claim whose agent id is that scope's thread identity; the

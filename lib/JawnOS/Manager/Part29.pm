@@ -4028,7 +4028,7 @@ sub coding_execute($c, $action, $touched, $opt = undef) {
 		$claim_err = 'the claimed slice guard could not run' unless defined $claim_err && length $claim_err;
 		$claim_err =~ s/\s+/ /g;
 		return "refused: claim guard: $claim_err\n"
-			. "(create a job and claim it: use the job verb post then take, or run `perl scripts/agent_claim.pl claim --goal <task> --paths $rel` which creates/links a job; .shots/ and gitignored files are exempt)";
+			. "(claim the paths with the claim verb (do:\"claim\", goal, paths) or run `perl scripts/agent_claim.pl claim --goal <task> --paths $rel` which creates/links a job, or create a job and claim it: use the job verb post then take; .shots/ and gitignored files are exempt)";
 	};
 	my $added_lines = sub {
 		my ($old_text, $new_text, $is_new) = @_;
@@ -5162,6 +5162,99 @@ sub coding_execute($c, $action, $touched, $opt = undef) {
 		}
 		return $out;
 	}
+	if ($a eq 'claim') {
+		my $repo = coding_repo();
+		my $script = "$repo/scripts/agent_claim.pl";
+		return '(no claim board here: scripts/agent_claim.pl is only in the JawnOS checkout)'
+			unless -f $script;
+		my $do = $action->{'do'};
+		$do = 'list' unless defined $do && !ref $do && length "$do";
+		$do = lc "$do";
+		my @claim_cmds = qw(claim release message list check prune inbox);
+		return 'refused: claim do must be one of ' . join(', ', @claim_cmds)
+			unless grep { $_ eq $do } @claim_cmds;
+		my $agent = &subs::coding_claim_agent($claim_scope);
+		my @paths = map { "$_" } grep { defined && !ref && length "$_" } @{ (ref $action->{'paths'} eq 'ARRAY') ? $action->{'paths'} : [] };
+		my $ttl;
+		if (defined $action->{'ttl'} && !ref $action->{'ttl'} && length "$action->{'ttl'}") {
+			return 'refused: claim ttl must be a number of seconds (0..604800)'
+				unless "$action->{'ttl'}" =~ /^\d+$/ && $action->{'ttl'} <= 7 * 86400;
+			$ttl = "$action->{'ttl'}";
+		}
+		my $flag = sub {
+			my ($k) = @_;
+			my $v = $action->{$k};
+			return undef unless defined $v && !ref $v && length "$v";
+			return ($v && "$v" ne '0') ? 1 : 0;
+		};
+		my @argv = ($do, '--json');
+		if ($do eq 'claim') {
+			for my $k (qw(goal task next note id job)) {
+				next unless defined $action->{$k};
+				my $v = $action->{$k};
+				return "refused: claim $k must be a string" if ref $v;
+				$v = "$v";
+				$v =~ s/^\s+|\s+$//g;
+				next unless length $v;
+				return "refused: claim $k is too long" if length($v) > 4000;
+				push @argv, "--$k", $v;
+			}
+			push @argv, '--paths', join(',', @paths) if @paths;
+			push @argv, '--agent', $agent;
+			my $shared = $flag->('shared');
+			push @argv, $shared ? '--shared' : '--no-shared' if defined $shared;
+			my $exclusive = $flag->('exclusive');
+			push @argv, $exclusive ? '--exclusive' : '--no-exclusive' if defined $exclusive;
+			push @argv, '--force' if $flag->('force');
+		}
+		elsif ($do eq 'release') {
+			for my $k (qw(id task)) {
+				next unless defined $action->{$k} && !ref $action->{$k} && length "$action->{$k}";
+				push @argv, "--$k", "$action->{$k}";
+			}
+			push @argv, '--agent', $agent;
+			push @argv, '--force' if $flag->('force');
+		}
+		elsif ($do eq 'message') {
+			my $to = $action->{'to'};
+			my $text = $action->{'text'};
+			my $priority = defined $action->{'priority'} ? $action->{'priority'} : 'normal';
+			return 'refused: claim message priority must be normal, high or emergency'
+				unless defined $priority && !ref $priority && $priority =~ /^(?:normal|high|emergency)$/;
+			$to = 'all' if (!defined $to || !length "$to") && $priority eq 'emergency';
+			return 'refused: claim message wants to (claim id, task or agent)'
+				unless defined $to && !ref $to && length "$to";
+			return 'refused: claim message wants text (the change)'
+				unless defined $text && !ref $text && length "$text";
+			return 'refused: claim message to is too long' if length("$to") > 400;
+			return 'refused: claim message text is too long' if length("$text") > 4000;
+			push @argv, '--to', "$to", '--text', "$text", '--priority', "$priority", '--agent', $agent;
+		}
+		elsif ($do eq 'list') {
+			push @argv, '--ttl', $ttl if defined $ttl;
+		}
+		elsif ($do eq 'check') {
+			return 'refused: claim check wants paths or a task'
+				unless @paths || (defined $action->{'task'} && !ref $action->{'task'} && length "$action->{'task'}");
+			push @argv, '--paths', join(',', @paths) if @paths;
+			push @argv, '--task', "$action->{'task'}" if defined $action->{'task'} && !ref $action->{'task'} && length "$action->{'task'}";
+			push @argv, '--shared' if $flag->('shared');
+			push @argv, '--ttl', $ttl if defined $ttl;
+		}
+		elsif ($do eq 'prune') {
+			push @argv, '--ttl', $ttl if defined $ttl;
+		}
+		elsif ($do eq 'inbox') {
+			push @argv, '--agent', $agent;
+			push @argv, '--all' if $flag->('all');
+		}
+		local $ENV{'JAWNOS_AGENT'} = $agent;
+		my ($out) = $coding_tool_run->([ $^X, $script, @argv ], 30, $repo);
+		$out = defined $out ? &subs::coding_text_chars($out) : '';
+		if (length $out > 8000) { $out = substr($out, 0, 8000) . "\n... [trimmed]"; }
+		return $out =~ /\S/ ? $out : '(no output)';
+	}
+
 	if ($a eq 'job') {
 		my $repo = coding_repo();
 		my $script = "$repo/scripts/agent_jobs.pl";

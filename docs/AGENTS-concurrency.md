@@ -318,7 +318,7 @@ are the shared playbook for what agents should build, fix, verify or watch for.
   and `complete`, including the `planning`/`building`/`testing` phases), the Coding agent's `job` verb
   (same actions), the house person's Audit panel (thumbs up/down and a double-click trash can),
   `jawnos_run`, or a plain shell (`perl scripts/agent_jobs.pl ...`).
-  `jawnos_claim` / `jawnos_claims` cover claims, messages, check, prune and inbox; the IDE's Claims pane renders the whiteboard (To do, Ongoing with planning/building/testing, Completed). Job files are ignored by claim list, prune and
+  `jawnos_claim` / `jawnos_claims` cover claims, messages, check, prune and inbox, and the Coding agent's `claim` verb (do: claim, release, message, list, check, prune or inbox) wraps the same CLI; the IDE's Claims pane renders the whiteboard (To do, Ongoing with planning/building/testing, Completed). Job files are ignored by claim list, prune and
   release.
 
 ## The changelog is written by the lander

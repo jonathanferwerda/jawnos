@@ -1,6 +1,6 @@
 ---
 name: claim-board
-description: Use when a task starts from the roadmaps, slices or jobs on the shared claim board — read the roadmap docs and the board through the MCP jawnos_jobs tool, the Coding job verb or the agent_jobs.pl CLI, then work the ready slices and record new work as jobs.
+description: Use when a task starts from the roadmaps, slices or jobs on the shared claim board — read the roadmap docs and the board through the MCP jawnos_jobs tool, the Coding job and claim verbs or the agent_jobs.pl CLI, then work the ready slices and record new work as jobs.
 ---
 
 # Reading the roadmaps, slices and jobs from the claim board
@@ -36,13 +36,13 @@ by label and `id` selects one job. The CLI also prints human output without `--j
 ## Working a slice
 
 - **Claiming links or creates the slice.** When the checkout has `scripts/agent_jobs.pl`,
-  `agent_claim.pl claim` (and the MCP `jawnos_claim` tool) runs `agent_jobs.pl guard` first: a
+  `agent_claim.pl claim` (and the MCP `jawnos_claim` tool or the Coding `claim` verb) runs `agent_jobs.pl guard` first: a
   matching slice job already `done` or active for another agent/worktree/claim refuses the claim
   (exit 1, names the job and holder; `--force` overrides), a matching open or own slice is linked,
   and when none matches a slice job is created and linked. Pass `--job N` to link an explicit
   slice, or `--no-job` to skip the guard. `agent_write.pl` refuses a changed write until the
   worktree claim carries a live slice (`agent_claim.pl write-guard`).
-- **Claims are not jobs.** Claim the paths first (`jawnos_claim` / `agent_claim.pl claim`), then
+- **Claims are not jobs.** Claim the paths first (`jawnos_claim` / Coding `claim` verb / `agent_claim.pl claim`), then
   `take` the job (`action:"take"` / `"do":"take"`) so it links to this worktree's claim.
 - **Only `scripts/agent_jobs.pl` writes the board** (`<git-common-dir>/agent-claims/jobs/`); the
   MCP tool and the Coding verb call it. Never edit the job JSON directly.

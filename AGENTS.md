@@ -142,14 +142,14 @@ for the exact file/folder/name. A wrong guess costs far more tokens than a quest
 ## Many agents at once
 
 - **Claim before you edit.** MCP: `jawnos_claim` (claim / release / message, pass `worktree` or `cwd`) and
-  `jawnos_claims` (list / check / prune / inbox); otherwise `perl scripts/agent_claim.pl claim --goal "<task>" --paths a,b`.
+  `jawnos_claims` (list / check / prune / inbox); Coding `claim` verb; otherwise `perl scripts/agent_claim.pl claim --goal "<task>" --paths a,b`.
   It links/creates a job slice; writes need a live linked slice.
   Claims live in `<git-common-dir>/agent-claims/` (shared by every worktree); a non-hot, non-prose overlap with
   another agent's live claim is refused unless both claims pass `--shared` (recognized shared co-editing);
   overlap on only hot files or docs (`docs/`, `*.md`, `AGENTS.md`, `.agents/`, `LICENSE`) is reported and allowed unless a claim passes `--exclusive` (refused even then);
   use `message --to <claim-id|task|agent> --text "..."` (`priority: high` appends it once to the
   recipient's next tool result; `emergency` broadcasts it to every other agent) and `inbox` to tell
-  another agent what you are changing; see `list` and `check`. Release when the work lands — the coordinator,
+  another agent what you are changing. Release when the work lands — the coordinator,
   lander and `worktree_gc` release a landed claim automatically. Doc: `docs/AGENTS-concurrency.md`.
 - **Job board:** `jawnos_jobs` `post`; a `Jawn-Job: 42` commit trailer completes it on landing.
 - Branch from `origin/working`; queue with `scripts/land_enqueue.pl --trunk working --wait`, sole

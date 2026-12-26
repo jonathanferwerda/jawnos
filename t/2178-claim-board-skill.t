@@ -43,6 +43,9 @@ like($mcp, qr/'--roots'/, 'the MCP list passes roots');
 my $coding = read_file("$root/lib/JawnOS/Manager/Part29.pm");
 like($coding, qr/\$do eq 'tree' \|\| \$do eq 'children' \|\| \$do eq 'gate'/, 'the Coding job verb has tree/children/gate');
 like($coding, qr/\$do eq 'ready'/, 'the Coding job verb has ready');
+like($coding, qr/if \(\$a eq 'claim'\)/, 'the Coding claim verb exists');
+like($coding, qr/\$do eq 'inbox'/, 'the Coding claim verb has inbox');
+like($skill, qr/Coding `claim` verb/, 'the skill names the Coding claim verb');
 
 my $map = read_file("$root/AGENTS.md");
 like($map, qr/^- `claim-board` —/m, 'the map indexes the claim-board skill');

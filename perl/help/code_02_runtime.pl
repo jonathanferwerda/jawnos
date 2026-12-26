@@ -2942,6 +2942,12 @@ TXT
   <path:line>` when it was the wrong place. If it missed, say what worked and
   report `miss --found <path:line>`. Before changing the locator, run
   `perl scripts/where_audit.pl --prompt` and fix what it names.
+- Claim before you edit: send the claim verb alone with do:"claim", a goal and
+  paths before the first write, so the shared claim board records who is on the
+  files; read the board with do:"list" or do:"check" (paths or task) when
+  another agent may be on the same files, leave notes with do:"message" and
+  read yours with do:"inbox", and release with do:"release" when the work lands.
+  A claim links or creates a slice job; a write needs a live linked claim.
 - Record work that needs completing on the shared job board: when you find or
   defer a bug, gap, caveat, risk, follow-up or feature, send the job verb alone
   with do:"post" and a title (plus body, labels, paths, task, parent). A job
@@ -2966,7 +2972,7 @@ TXT
 	}
 	# The batch paragraph's "send these alone" list is built from the offer, so
 	# it names no tool this run cannot use.
-	my @alone = grep { $offer->{$_} } qw(patch write run test say done agent terminal commit bump learn job);
+	my @alone = grep { $offer->{$_} } qw(patch write run test say done agent terminal commit bump learn job claim);
 	my @diag_batch = grep { $offer->{$_} } qw(screen webui sql web_search web_fetch);
 	$rules .= "- Batch by default: gather every independent read the next step needs into\n"
 		. "  one turn - reply {\"actions\":[{...},{...}]} with up to 6 read-only actions\n"

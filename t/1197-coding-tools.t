@@ -329,6 +329,56 @@ subtest 'job records and tracks work on the shared board' => sub {
 		'an unknown job action is refused');
 };
 
+# --- claim -------------------------------------------------------------------
+subtest 'claim works the shared claim board via agent_claim.pl' => sub {
+	my $tmp = tempdir(CLEANUP => 1);
+	my $repo = "$tmp/repo";
+	make_path("$repo/scripts");
+	write_file("$repo/scripts/agent_claim.pl",
+		'print "CLAIM: ", join(" ", @ARGV), " agent=", ($ENV{JAWNOS_AGENT} // q{}), "\n";');
+
+	no warnings 'redefine';
+	local *subs::coding_repo = sub { $repo };
+	local *Manager::coding_repo = sub { $repo };
+
+	my $claim = act({ action => 'claim', do => 'claim', goal => 'fix the camera timeout',
+		paths => [ 'public/js/manager/camera.js' ], task => 'camera-timeout', next => 'wire the route',
+		note => 'stay out of my way', shared => 1, force => 1 });
+	like($claim, qr/CLAIM: claim --json .*--goal fix the camera timeout/s, 'claim passes the goal');
+	like($claim, qr/--paths public\/js\/manager\/camera\.js/, 'claim passes the paths');
+	like($claim, qr/--task camera-timeout/, 'claim passes the task');
+	like($claim, qr/--next wire the route/, 'claim passes the next step');
+	like($claim, qr/--note stay out of my way/, 'claim passes the note');
+	like($claim, qr/--shared/, 'claim passes the shared opt-in');
+	like($claim, qr/--force/, 'claim passes force');
+	like($claim, qr/--agent coding-agent\b/, 'claim runs as the Coding agent');
+	like($claim, qr/agent=coding-agent\b/, 'the child carries the Coding agent id');
+
+	like(act({ action => 'claim', do => 'list' }), qr/CLAIM: list --json agent=/, 'list reads the board');
+	like(act({ action => 'claim' }), qr/CLAIM: list --json/, 'list is the default');
+	like(act({ action => 'claim', do => 'check', paths => ['lib/A.pm'] }),
+		qr/CLAIM: check --json --paths lib\/A\.pm/, 'check passes the paths');
+	like(act({ action => 'claim', do => 'check', task => 'camera-timeout', shared => 1 }),
+		qr/CLAIM: check --json --task camera-timeout --shared/, 'check passes the task and shared');
+	like(act({ action => 'claim', do => 'check' }), qr/^refused: claim check wants paths or a task/,
+		'check without paths or task is refused');
+	like(act({ action => 'claim', do => 'release', id => '00000007' }),
+		qr/CLAIM: release --json --id 00000007 --agent \S+/, 'release passes the claim id and agent');
+	like(act({ action => 'claim', do => 'message', to => '00000007', text => 'changing camera.js', priority => 'high' }),
+		qr/CLAIM: message --json --to 00000007 --text changing camera\.js --priority high --agent \S+/,
+		'message passes the recipient, text and priority');
+	like(act({ action => 'claim', do => 'message', text => 'everyone stop' }), qr/^refused: claim message wants to/,
+		'message without to is refused');
+	like(act({ action => 'claim', do => 'message', to => 'all', priority => 'emergency', text => 'stop' }),
+		qr/CLAIM: message --json --to all --text stop --priority emergency --agent \S+/,
+		'an emergency message may broadcast to all');
+	like(act({ action => 'claim', do => 'inbox' }), qr/CLAIM: inbox --json --agent \S+/, 'inbox reads this agent mail');
+	like(act({ action => 'claim', do => 'inbox', all => 1 }), qr/CLAIM: inbox --json --agent \S+ --all/, 'inbox all passes --all');
+	like(act({ action => 'claim', do => 'prune', ttl => 60 }), qr/CLAIM: prune --json --ttl 60/, 'prune passes the ttl');
+	like(act({ action => 'claim', do => 'prune', ttl => 'soon' }), qr/^refused: claim ttl must be/, 'a non-numeric ttl is refused');
+	like(act({ action => 'claim', do => 'fly' }), qr/^refused: claim do must be/, 'an unknown claim action is refused');
+};
+
 # --- team --------------------------------------------------------------------
 subtest 'team coordinates leader/worker boards via agent_teams.pl' => sub {
 	my $tmp = tempdir(CLEANUP => 1);
@@ -966,5 +1016,7 @@ like($prompt, qr/up to 6 independent read-only actions in ONE reply/, 'the tool 
 like($prompt, qr/delegate the reading/, 'the prompt tells the agent to delegate wide investigations');
 like($prompt, qr/job board/, 'the prompt tells the agent to record discovered work on the job board');
 like($prompt, qr/send the job verb alone/, 'and to send the job verb alone');
+like($prompt, qr/Claim before you edit/, 'the prompt tells the agent to claim before its first edit');
+like($prompt, qr/send the claim verb alone/, 'and to send the claim verb alone');
 
 done_testing();
