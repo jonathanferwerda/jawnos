@@ -1,4 +1,5 @@
 {
+  "qa/systemd/jawnos-security-audit.timer": "qa/README.md names this timer only for the install command; this change clears a stale mention of the removed Docker smoke from its comment and does not change the QA timer, gating or schedule.",
   ".gitignore": "docs/AGENTS-layout.md:51 names .gitignore as a root-file inventory; this change only rewords its .env comment after removing the Docker .env.example path and does not change the layout that doc describes.",
   "lib/JawnOS/Manager/Part06.pm": "The docs naming Part06.pm (docs/platform-go-no-go.md, docs/roadmap-handoff.md) are broad manager-helper inventories; this change only makes Manager::scan_pool_items delegate to the new domain reader subs::scan_pool_items in Domain/Scan.pm, keeping its return shape and t/293-scan-app.t green, and the A1 scan-pool change is recorded in docs/compositor-backed-engine.md.",
   "t/2109-engine-route-bridge.t": "Header hygiene only: removes the deleted engine/crates/jawn-web/examples/route_page.rs glob left by the SpiderMonkey removal (v0.1.7339, recorded in docs/compositor-backed-engine.md); no test behaviour changes.",

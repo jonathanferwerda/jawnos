@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-26
 
+- v0.1.7402 - Docker follow-ups: allowlist the Music 04 TLS fallback, clear stale timer comment
 - v0.1.7401 - engine: jawn-web next five (WebP VP8L, canvas 2D breadth, A1 closeout, docs renumber, Health monitor pin)
 
 ## 2026-12-25

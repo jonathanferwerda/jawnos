@@ -73,6 +73,12 @@
 	},
 	{
 		"id": "tls.insecure",
+		"path": "perl/Music/04_music_websockets.pl",
+		"evidence": "if ($verified) { &subs::peer_tls_verify($ua) } else { $ua->insecure(1) }",
+		"reason": "studio_camera_peer_uri decides whether the shared camera peer is proved by its house-CA leaf; a proven peer is verified and an unproven one keeps the signed insecure camera stream. The peer signature authenticates the stream."
+	},
+	{
+		"id": "tls.insecure",
 		"path": "lib/JawnOS/Manager/Part10.pm",
 		"evidence": "$ua->insecure(1);",
 		"reason": "The remote auth/test path mirrors the peer rail: peer_secure_url and peer_tls_verify choose the transport, and an unproven listener keeps the signed insecure fallback. The request is signed by peer_sign_request."
