@@ -1284,6 +1284,35 @@ fn apply_ua_typography(tag: &str, style: &mut ComputedStyle) {
 
 /// Resolve the cascade for one element: UA defaults, matching sheet rules by
 /// specificity/source order, then the inline `style` attribute.
+/// A4.4 house display cap: the minimum `font_scale` the house user stylesheet
+/// enforces for untrusted pages (14 px for the 7 px bitmap font).
+pub const HOUSE_MIN_FONT_SCALE: i32 = 2;
+
+/// A4.4 house CSS/display caps applied after the cascade when the house user
+/// stylesheet is installed (`!sheet.user_rules.is_empty()`): no pinned
+/// `position: fixed` overlays and 1 px tracking pixels hidden.
+fn apply_house_caps(element: &Element, style: &mut ComputedStyle) {
+    if style.font_scale < HOUSE_MIN_FONT_SCALE {
+        style.font_scale = HOUSE_MIN_FONT_SCALE;
+        if style.root_font_scale < HOUSE_MIN_FONT_SCALE {
+            style.root_font_scale = HOUSE_MIN_FONT_SCALE;
+        }
+    }
+    if style.position == Position::Fixed {
+        style.position = Position::Static;
+    }
+    if matches!(
+        element.tag.as_str(),
+        "img" | "iframe" | "embed" | "object" | "video"
+    ) {
+        let wide_one = matches!(style.width, Some(Length::Px(1)));
+        let tall_one = style.height == Some(1);
+        if wide_one || tall_one {
+            style.display = Display::None;
+        }
+    }
+}
+
 pub fn compute_style(
     element: &Element,
     ancestors: &[&Element],
@@ -1407,6 +1436,12 @@ fn compute_style_for(
         let value = resolve_custom_properties(&declaration.value, &style.custom);
         apply_property(&mut style, &declaration.property, value.trim(), parent.font_scale);
     }
+    if !sheet.user_rules.is_empty() && style.font_scale < HOUSE_MIN_FONT_SCALE {
+        style.font_scale = HOUSE_MIN_FONT_SCALE;
+        if ancestors.is_empty() {
+            style.root_font_scale = style.font_scale;
+        }
+    }
     let font_scale = style.font_scale;
     let root_scale = style.root_font_scale;
     style.width = style.width.map(|length| finalize_length(length, font_scale, root_scale));
@@ -1417,6 +1452,9 @@ fn compute_style_for(
     style.right = style.right.map(|length| finalize_length(length, font_scale, root_scale));
     style.bottom = style.bottom.map(|length| finalize_length(length, font_scale, root_scale));
     style.left = style.left.map(|length| finalize_length(length, font_scale, root_scale));
+    if !sheet.user_rules.is_empty() {
+        apply_house_caps(element, &mut style);
+    }
     style
 }
 

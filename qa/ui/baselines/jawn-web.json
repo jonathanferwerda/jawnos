@@ -1,0 +1,70 @@
+{
+   "baselines" : {
+      "charm" : {
+         "counts" : {
+            "buttons" : 2,
+            "imgsNoAlt" : 0,
+            "inputs" : 1,
+            "nodes" : 18,
+            "overflow" : 0,
+            "smallTargets" : 0,
+            "unlabeled" : 0,
+            "unlabeledInputs" : 0
+         },
+         "mode" : "html",
+         "rules" : []
+      },
+      "clean" : {
+         "counts" : {
+            "buttons" : 1,
+            "imgsNoAlt" : 0,
+            "inputs" : 1,
+            "nodes" : 10,
+            "overflow" : 0,
+            "smallTargets" : 0,
+            "unlabeled" : 0,
+            "unlabeledInputs" : 0
+         },
+         "mode" : "html",
+         "rules" : []
+      },
+      "dirty" : {
+         "counts" : {
+            "buttons" : 2,
+            "imgsNoAlt" : 1,
+            "inputs" : 2,
+            "nodes" : 12,
+            "overflow" : 1,
+            "smallTargets" : 3,
+            "unlabeled" : 1,
+            "unlabeledInputs" : 1
+         },
+         "mode" : "html",
+         "rules" : [
+            "image_alt",
+            "overflow",
+            "small_targets",
+            "unlabeled_controls",
+            "unlabeled_inputs"
+         ]
+      },
+      "ui-clock" : {
+         "counts" : {
+            "buttons" : 2,
+            "imgsNoAlt" : 0,
+            "inputs" : 0,
+            "nodes" : 4,
+            "overflow" : 0,
+            "smallTargets" : 0,
+            "unlabeled" : 1,
+            "unlabeledInputs" : 0
+         },
+         "mode" : "state",
+         "rules" : [
+            "unlabeled_controls"
+         ]
+      }
+   },
+   "engine" : "jawnweb",
+   "harness" : "jawn-oracle-baselines"
+}

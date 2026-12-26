@@ -1322,7 +1322,7 @@ pub struct StyleSheet {
 
 /// The house user stylesheet: JawnOS's own readable defaults applied after
 /// site CSS (`PagePolicy::house_stylesheet`).
-pub const HOUSE_STYLESHEET: &str = "body { color: #111111; font-size: 12px; } p { max-width: 720px; } img[width=\"1\"], img[height=\"1\"] { display: none; }";
+pub const HOUSE_STYLESHEET: &str = "html, body { overflow: auto; } body { color: #111111; font-size: 14px; } p { max-width: 720px; } img[width=\"1\"], img[height=\"1\"], iframe[width=\"1\"], iframe[height=\"1\"], embed[width=\"1\"], embed[height=\"1\"], object[width=\"1\"], object[height=\"1\"] { display: none; }";
 
 impl StyleSheet {
     pub fn parse(css: &str) -> StyleSheet {

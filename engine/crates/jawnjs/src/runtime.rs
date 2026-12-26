@@ -4049,89 +4049,93 @@ impl Runtime {
         if let Value::Obj(start) = receiver {
             let mut current = Some(start);
             while let Some(id) = current {
-                let getter = {
+                let (getter, data, prototype) = {
                     let object = self.heap[id.0].lock().unwrap_or_else(|p| p.into_inner());
-                    object.accessors.get(key).and_then(|accessor| accessor.get)
+                    let getter = object.accessors.get(key).and_then(|accessor| accessor.get);
+                    let data = if getter.is_some() {
+                        None
+                    } else {
+                        match &object.kind {
+                            ObjKind::Array(elements) => {
+                                if key == "length" {
+                                    Some(Value::Num(elements.len() as f64))
+                                } else if let Ok(index) = key.parse::<usize>() {
+                                    elements.get(index).cloned()
+                                } else {
+                                    object.props.get(key).cloned()
+                                }
+                            }
+                            ObjKind::Map(entries) => {
+                                if key == "size" {
+                                    Some(Value::Num(entries.len() as f64))
+                                } else {
+                                    object.props.get(key).cloned()
+                                }
+                            }
+                            ObjKind::Set(items) => {
+                                if key == "size" {
+                                    Some(Value::Num(items.len() as f64))
+                                } else {
+                                    object.props.get(key).cloned()
+                                }
+                            }
+                            ObjKind::ArrayBuffer(bytes) => {
+                                if key == "byteLength" {
+                                    Some(Value::Num(bytes.len() as f64))
+                                } else {
+                                    object.props.get(key).cloned()
+                                }
+                            }
+                            ObjKind::TypedArray { kind, buffer, byte_offset, length } => match key {
+                                "length" => Some(Value::Num(*length as f64)),
+                                "byteLength" => Some(Value::Num((*length * kind.size()) as f64)),
+                                "byteOffset" => Some(Value::Num(*byte_offset as f64)),
+                                "buffer" => Some(Value::Obj(*buffer)),
+                                other => match other.parse::<usize>() {
+                                    Ok(index) => Some(self.typed_get(*kind, *buffer, *byte_offset, *length, index)),
+                                    Err(_) => object.props.get(other).cloned(),
+                                },
+                            },
+                            ObjKind::DataView { buffer, byte_offset, byte_length } => match key {
+                                "byteLength" => Some(Value::Num(*byte_length as f64)),
+                                "byteOffset" => Some(Value::Num(*byte_offset as f64)),
+                                "buffer" => Some(Value::Obj(*buffer)),
+                                other => object.props.get(other).cloned(),
+                            },
+                            ObjKind::Function { f, .. } => {
+                                if let Some(value) = object.props.get(key) {
+                                    Some(value.clone())
+                                } else {
+                                    match key {
+                                        "length" => Some(Value::Num(match f {
+                                            Func::User(user) => user.params.len() as f64,
+                                            Func::Native(_) => 0.0,
+                                        })),
+                                        "name" => Some(Value::Str(match &object.kind {
+                                            ObjKind::Function { name, .. } => name
+                                                .clone()
+                                                .unwrap_or_default(),
+                                            _ => String::new(),
+                                        })),
+                                        _ => None,
+                                    }
+                                }
+                            }
+                            _ => object.props.get(key).cloned(),
+                        }
+                    };
+                    let prototype = object.prototype;
+                    (getter, data, prototype)
                 };
                 if let Some(getter_id) = getter {
                     return self.call_value(Value::Obj(getter_id), receiver, &[], false);
                 }
-                let data = {
-                    let object = self.heap[id.0].lock().unwrap_or_else(|p| p.into_inner());
-                    match &object.kind {
-                        ObjKind::Array(elements) => {
-                            if key == "length" {
-                                Some(Value::Num(elements.len() as f64))
-                            } else if let Ok(index) = key.parse::<usize>() {
-                                elements.get(index).cloned()
-                            } else {
-                                object.props.get(key).cloned()
-                            }
-                        }
-                        ObjKind::Map(entries) => {
-                            if key == "size" {
-                                Some(Value::Num(entries.len() as f64))
-                            } else {
-                                object.props.get(key).cloned()
-                            }
-                        }
-                        ObjKind::Set(items) => {
-                            if key == "size" {
-                                Some(Value::Num(items.len() as f64))
-                            } else {
-                                object.props.get(key).cloned()
-                            }
-                        }
-                        ObjKind::ArrayBuffer(bytes) => {
-                            if key == "byteLength" {
-                                Some(Value::Num(bytes.len() as f64))
-                            } else {
-                                object.props.get(key).cloned()
-                            }
-                        }
-                        ObjKind::TypedArray { kind, buffer, byte_offset, length } => match key {
-                            "length" => Some(Value::Num(*length as f64)),
-                            "byteLength" => Some(Value::Num((*length * kind.size()) as f64)),
-                            "byteOffset" => Some(Value::Num(*byte_offset as f64)),
-                            "buffer" => Some(Value::Obj(*buffer)),
-                            other => match other.parse::<usize>() {
-                                Ok(index) => Some(self.typed_get(*kind, *buffer, *byte_offset, *length, index)),
-                                Err(_) => object.props.get(other).cloned(),
-                            },
-                        },
-                        ObjKind::DataView { buffer, byte_offset, byte_length } => match key {
-                            "byteLength" => Some(Value::Num(*byte_length as f64)),
-                            "byteOffset" => Some(Value::Num(*byte_offset as f64)),
-                            "buffer" => Some(Value::Obj(*buffer)),
-                            other => object.props.get(other).cloned(),
-                        },
-                        ObjKind::Function { f, .. } => {
-                            if let Some(value) = object.props.get(key) {
-                                Some(value.clone())
-                            } else {
-                                match key {
-                                    "length" => Some(Value::Num(match f {
-                                        Func::User(user) => user.params.len() as f64,
-                                        Func::Native(_) => 0.0,
-                                    })),
-                                    "name" => Some(Value::Str(match &object.kind {
-                                        ObjKind::Function { name, .. } => name
-                                            .clone()
-                                            .unwrap_or_default(),
-                                        _ => String::new(),
-                                    })),
-                                    _ => None,
-                                }
-                            }
-                        }
-                        _ => object.props.get(key).cloned(),
-                    }
-                };
                 if let Some(value) = data {
                     return Ok(value);
                 }
-                current = self.heap[id.0].lock().unwrap_or_else(|p| p.into_inner()).prototype;
+                current = prototype;
             }
+            return Ok(self.member_value(receiver, key));
         }
         Ok(self.member_value(receiver, key))
     }
@@ -4197,9 +4201,9 @@ impl Runtime {
         }
         let mut current = Some(start);
         while let Some(id) = current {
-            let accessor = {
+            let (accessor, prototype) = {
                 let object = self.heap[id.0].lock().unwrap_or_else(|p| p.into_inner());
-                object.accessors.get(key).cloned()
+                (object.accessors.get(key).cloned(), object.prototype)
             };
             if let Some(accessor) = accessor {
                 if let Some(setter_id) = accessor.set {
@@ -4209,7 +4213,7 @@ impl Runtime {
                 // create a shadowing data property.
                 return Ok(());
             }
-            current = self.heap[id.0].lock().unwrap_or_else(|p| p.into_inner()).prototype;
+            current = prototype;
         }
         self.set_prop(start, key, value);
         Ok(())

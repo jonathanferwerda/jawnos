@@ -6137,4 +6137,49 @@ on real encoder fixtures in `engine/crates/jawn-web/tests/fixtures/webp/`
   `pivot_root` root-filesystem confinement, and the live host still does not
   drive `ProcessHost` for untrusted pages.
 
+- **A4.4 house CSS/display policy caps landed 2026-12-26 (job 00000357):**
+  `HOUSE_STYLESHEET` now keeps `html, body` scrollable (`overflow: auto`),
+  sets the body font to 14px and hides 1 px `img`/`iframe`/`embed`/`object`
+  tracking pixels; when the house stylesheet is installed, `apply_house_caps`
+  (`style.rs`) enforces the `HOUSE_MIN_FONT_SCALE` floor (14 px), downgrades
+  `position: fixed` overlays to `static` and hides replaced elements resolved
+  to 1 px. First-party pages (no house sheet) keep their author styles. Tests:
+  `engine/crates/jawn-web/tests/a4_house_css_caps.rs` and
+  `t/2204-jawn-web-a4-house-css.t`.
+
+- **A4.4 policy refusal matrix landed 2026-12-26 (job 00000357):**
+  `engine/crates/jawn-web/tests/a4_policy_refusals.rs` pins one refusal per
+  house policy: third-party and script cookies (house `CookieJar`), over-quota
+  and disallowed storage, the untrusted route bridge, the timer cap and delay
+  clamp, the DOM node cap (parse truncation and refused growth), the network
+  body cap, the privacy-filtered console and the stylesheet caps. Tests:
+  `t/2205-jawn-web-a4-policy-refusals.t` and the crate test.
+
+- **A4.5 fuzz/soak corpus landed 2026-12-26 (job 00000357):**
+  `engine/crates/jawn-web/tests/a4_fuzz_soak.rs` runs a deterministic LCG
+  mutation corpus (256 malformed HTML/script variants) through parse/scene/
+  frame/scripts without a panic, refuses hostile host-boundary arguments
+  (`validate_host_name`/`validate_host_string` NUL/oversize and the
+  re-entrancy depth cap) and drives a long-running page with a one-shot timer
+  to idle at rest (`next_wakeup_ms` None, `has_animation_frames` false, hidden
+  view zero wakeups). Tests: `t/2206-jawn-web-a4-fuzz-soak.t`.
+
+- **A4.5 jawn-oracle per-page baselines and protocol-screen sweep landed
+  2026-12-26 (job 00000357):** `qa/ui/oracle_baselines.pl` runs the jawn-web
+  oracle probe on the clean/dirty/charm HTML fixtures and the built-in
+  `ui-clock` protocol UiState screen (`--sweep`; more screens with `--state
+  FILE`), records each page's finding rules and counts into
+  `qa/ui/baselines/jawn-web.json` (`--record`) and checks them (`--check`).
+  Tests: `t/2207-jawn-web-a4-oracle-baselines.t`.
+
+- **A4.6 jawnjs first-turn cost and single-lock member lookup landed
+  2026-12-26 (job 00000357):** `Runtime::read_member` shares one heap lock
+  per prototype level for accessor, data and prototype lookup and
+  `write_member` for accessor and prototype, halving the per-level lock
+  acquisitions on the hot property path; `engine/crates/jawnjs/tests/
+  a46_first_turn.rs` records a bundle-sized script's parse/eval time (27 KB,
+  ~200 ms in a debug build on dev) with a generous bound and checks accessor,
+  prototype, array, map, function and inherited-setter resolution. Tests:
+  `t/2208-jawnjs-a46-first-turn.t`.
+
 

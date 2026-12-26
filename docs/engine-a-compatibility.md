@@ -3328,6 +3328,39 @@ previously saved engine (`engine.NOT_READY`/`revert_engine`). Tests:
   the pty console session interrupts a running eval on Ctrl+C (globals
   kept), clears a pending line on Ctrl+C at the prompt, and closes on Ctrl+D,
   pinned by an IO::Pty test in `t/2185-jawnjs-repl-terminal-console.t`.
+- **A4.4 house CSS/display policy caps landed 2026-12-26 (job 00000357):**
+  the house user stylesheet keeps `html, body` scrollable, sets a 14px body
+  font and hides 1 px `img`/`iframe`/`embed`/`object` tracking pixels;
+  `apply_house_caps` in `style.rs` clamps the font scale to
+  `HOUSE_MIN_FONT_SCALE`, downgrades `position: fixed` to `static` and hides
+  replaced elements resolved to 1 px, only while the house stylesheet is
+  installed (untrusted pages); first-party pages keep author styles. Tests:
+  `tests/a4_house_css_caps.rs` and `t/2204-jawn-web-a4-house-css.t`.
+- **A4.4 policy refusal matrix landed 2026-12-26 (job 00000357):**
+  `tests/a4_policy_refusals.rs` pins one refusal per house policy:
+  third-party/script cookies, over-quota and disallowed storage, the untrusted
+  route bridge, the timer cap and delay clamp, the DOM node cap, the network
+  body cap, the privacy-filtered console and the stylesheet caps. Tests:
+  `t/2205-jawn-web-a4-policy-refusals.t` and the crate test.
+- **A4.5 fuzz/soak corpus landed 2026-12-26 (job 00000357):**
+  `tests/a4_fuzz_soak.rs` mutates a seed HTML/script page deterministically
+  (256 variants through parse/scene/frame/scripts with no panic), refuses
+  hostile host-boundary arguments (NUL/oversize names and strings, re-entrancy
+  past the cap) and soaks a long-running page with a one-shot timer to idle at
+  rest (no wakeup, no animation frames, hidden view zero wakeups). Tests:
+  `t/2206-jawn-web-a4-fuzz-soak.t`.
+- **A4.5 jawn-oracle per-page baselines landed 2026-12-26 (job 00000357):**
+  `qa/ui/oracle_baselines.pl` records (`--record`) and checks (`--check`) the
+  jawn-web oracle probe's finding rules and counts per page in the tracked
+  `qa/ui/baselines/jawn-web.json` for the clean/dirty/charm HTML fixtures and
+  the `ui-clock` protocol UiState screen (`--sweep`, extra screens `--state
+  FILE`). Tests: `t/2207-jawn-web-a4-oracle-baselines.t`.
+- **A4.6 jawnjs first-turn cost landed 2026-12-26 (job 00000357):**
+  `read_member`/`write_member` share one heap lock per prototype level for
+  accessor, data and prototype lookup; `tests/a46_first_turn.rs` records a
+  bundle-sized script's parse/eval time (27 KB, ~200 ms debug on dev) and
+  covers accessor/prototype/array/map/function/inherited-setter resolution.
+  Tests: `t/2208-jawnjs-a46-first-turn.t`.
 
 ## A4.7 real Manager page exit — live host loop landed 2026-12-26 (job 00000335)
 
