@@ -129,6 +129,12 @@
 
 **Teams board listing and timestamps — fixed 2026-12-26.** Named team rosters (any valid id such as `web1`) are listed, shaped and drawn by the board, so a team created from the Add team form appears on the next board refresh and becomes a drag target; numeric ids behave the same. Team age, member last seen, assignment lease, peasant lease and last seen are computed from the epoch seconds the stores write instead of being treated as milliseconds (a fresh team showed thousands of days since its update and leases read expired), and team mailbox messages carry their stored `time` field into the board's `created_at` so each note shows its age. Tests: `t/464-intelligence-app.t` (named team id, mailbox time shaping), `t/2184-peasantry-pill.t` (timestamp units).
 
+**Peasantry S12 (watcher lifecycle sweep) — implemented 2026-12-26, board job `00000374` (roadmap `00000373`).**
+
+- `lib/JawnOS/Domain/Peasantry.pm`: `agent_peasant_lifecycle_tick` runs `agent_team_reap_expired` and `agent_peasant_reap_expired` one after the other at a bounded cadence (default 60 s); each reaper takes the shared board lock itself and they are never nested. State in `~/.president/agent_teams_lifecycle.json` keeps the last sweep so the 5-second claim-board watcher does not scan the board every tick; a throttled tick returns `throttled` without reaping. Seams `common`, `now`, `interval`, `state_path`, `state_read`, `state_write`, `reap_teams` and `reap_peasants` keep it testable on a temp board. A failing reaper is reported in `error`/`errors` without throwing and the other reaper still runs; the answer carries `teams`, `peasants` and `reaped` rows.
+- `lib/JawnOS/Domain/Loader.pm` maps `agent_peasant_lifecycle_tick` to Peasantry (t/91). `perl/utility_jobs.pl` calls it from the `intelligence_claim_watch` subroutine beside `intelligence_claim_watch_tick` and `coding_team_wake_tick`, so an expired assignment lease is requeued with one high leader note and an expired idle peasant leaves the pool without a manual `reap`.
+- `t/2210-agent-teams-lifecycle.t` (`# suite: fresh-perl`, 40 assertions): expired assignment requeued, worker lost, one high leader note, live assignment untouched; expired idle peasant removed and fresh one kept; interval throttle and later sweep; failing reaper reported without throwing; watcher, Loader and Peasantry pins.
+
 ## Claim lease on the team rail
 
 A claim is a lease (docs/AGENTS-concurrency.md; `lib/JawnOS/Domain/ClaimPulse.pm`): every

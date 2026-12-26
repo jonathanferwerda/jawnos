@@ -753,6 +753,9 @@ sub utility_functions() {
 			# An idle house Coding thread addressed by a team assign is woken by a
 			# new observation run; a live turn is never interrupted.
 			eval { &subs::coding_team_wake_tick() };
+			# Expired team assignment leases and expired idle peasants are
+			# reaped at a bounded cadence; the sweep itself throttles the scan.
+			eval { &subs::agent_peasant_lifecycle_tick() };
 			return $line;
 		};
 

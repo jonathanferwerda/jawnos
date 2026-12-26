@@ -779,4 +779,101 @@ sub agent_peasant_apply_model {
 	return $rec;
 }
 
+# The watcher's lifecycle sweep: reap expired team assignment leases and expired
+# idle peasants at a bounded cadence. Both reapers take the shared board lock
+# themselves, so they run one after the other and never nested; a state file
+# keeps the 5-second claim-board watcher from scanning the board every tick.
+# Seams (common, now, interval, state_path, state_read, state_write, reap_teams,
+# reap_peasants) make it testable on a temp board.
+sub agent_peasant_lifecycle_tick {
+	my ($common, %o) = @_;
+	$common = (defined $common && !ref $common && length $common) ? "$common" : '';
+	if (!length $common) {
+		my ($rc, $root) = eval { &subs::land_queue_git('rev-parse', '--show-toplevel') };
+		$root =~ s/\s+$// if defined $root;
+		$common = eval { &subs::claim_message_common_dir($root) } // ''
+			if $rc == 0 && defined $root && length $root;
+	}
+	return { ok => 0, error => 'no claim board', throttled => 0, teams => 0, peasants => 0, reaped => [] }
+		unless length $common;
+	my $now = (defined $o{'now'} && !ref $o{'now'} && "$o{'now'}" =~ /^\d+$/) ? int($o{'now'}) : time();
+	my $interval = (defined $o{'interval'} && !ref $o{'interval'} && "$o{'interval'}" =~ /^\d+$/) ? int($o{'interval'}) : 60;
+	$interval = 1 if $interval < 1;
+	my $state_path = (defined $o{'state_path'} && !ref $o{'state_path'} && length $o{'state_path'})
+		? "$o{'state_path'}"
+		: (eval { &subs::home('~/.president/agent_teams_lifecycle.json') }
+			|| (($ENV{'HOME'} // '') . '/.president/agent_teams_lifecycle.json'));
+	my $state_read = ref $o{'state_read'} eq 'CODE' ? $o{'state_read'} : sub {
+		return {} unless defined $state_path && length $state_path && -f $state_path;
+		open(my $fh, '<:raw', $state_path) or return {};
+		local $/;
+		my $raw = <$fh> // '';
+		close $fh;
+		my $d = eval { JSON::PP->new->utf8->decode($raw) };
+		return ref $d eq 'HASH' ? $d : {};
+	};
+	my $state_write = ref $o{'state_write'} eq 'CODE' ? $o{'state_write'} : sub {
+		my ($s) = @_;
+		return 0 unless defined $state_path && length $state_path;
+		my ($dir) = $state_path =~ m{^(.*)/[^/]+$};
+		eval { make_path($dir) } if defined $dir && length $dir && !-d $dir;
+		my $tmp = "$state_path.$$.tmp";
+		open(my $fh, '>:raw', $tmp) or return 0;
+		print $fh JSON::PP->new->utf8->canonical->encode($s);
+		close $fh or do { unlink $tmp; return 0 };
+		return rename($tmp, $state_path) ? 1 : 0;
+	};
+	my $state = $state_read->();
+	$state = {} unless ref $state eq 'HASH';
+	my $last = int($state->{'last'} || 0);
+	if ($last > 0 && $now >= $last && $now - $last < $interval) {
+		return { ok => 1, throttled => 1, last => $last, interval => $interval,
+			teams => 0, peasants => 0, reaped => [] };
+	}
+	my $who = (defined $o{'agent'} && !ref $o{'agent'} && length $o{'agent'}) ? "$o{'agent'}" : 'watch';
+	my $reap_teams = ref $o{'reap_teams'} eq 'CODE' ? $o{'reap_teams'} : sub {
+		return &subs::agent_team_reap_expired($_[0], agent => $_[1]);
+	};
+	my $reap_peasants = ref $o{'reap_peasants'} eq 'CODE' ? $o{'reap_peasants'} : sub {
+		return &subs::agent_peasant_reap_expired($_[0], from => $_[1]);
+	};
+	my ($team_reaped, $team_err, $peasant_reaped, $peasant_err) = ([], '', [], '');
+	($team_reaped, $team_err) = eval { $reap_teams->($common, $who) };
+	if ($@ && !$team_err) { $team_err = "$@"; }
+	$team_err = '' unless defined $team_err;
+	$team_reaped = [] unless ref $team_reaped eq 'ARRAY';
+	($peasant_reaped, $peasant_err) = eval { $reap_peasants->($common, $who) };
+	if ($@ && !$peasant_err) { $peasant_err = "$@"; }
+	$peasant_err = '' unless defined $peasant_err;
+	$peasant_reaped = [] unless ref $peasant_reaped eq 'ARRAY';
+	my @reaped;
+	for my $t (@$team_reaped) {
+		next unless ref $t eq 'HASH';
+		push @reaped, {
+			kind => 'team',
+			team => ($t->{'team'} // ''),
+			corr => ($t->{'corr'} // $t->{'correlation_id'} // ''),
+			worker => ($t->{'worker'} // ''),
+		};
+	}
+	for my $p (@$peasant_reaped) {
+		next unless ref $p eq 'HASH';
+		push @reaped, { kind => 'peasant', agent => ($p->{'agent'} // '') };
+	}
+	$state_write->({ last => $now, agent => $who, teams => scalar(@$team_reaped), peasants => scalar(@$peasant_reaped) });
+	my @errors;
+	push @errors, "team: $team_err" if length $team_err;
+	push @errors, "peasant: $peasant_err" if length $peasant_err;
+	return {
+		ok => (@errors ? 0 : 1),
+		throttled => 0,
+		now => $now,
+		interval => $interval,
+		teams => scalar(@$team_reaped),
+		peasants => scalar(@$peasant_reaped),
+		reaped => \@reaped,
+		(@errors ? (error => join('; ', @errors), errors => \@errors) : ()),
+	};
+}
+
 1;
