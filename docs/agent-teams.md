@@ -141,6 +141,12 @@
 - `scripts/agent_teams.pl`: `close-team --id T --from A [--text ...]` calls it (existing `close` stays the single shutdown message). `POST /manager/intelligence/claims/team/close` (action 92034) forwards the board button; a Close team button on the team card confirms, shows the refusal inline and nudges `agent_claims changed`. `lib/JawnOS/Domain/Loader.pm` maps `agent_team_close` (t/91). Help topic and docs describe it.
 - `t/2212-team-close.t` (`# suite: fresh-perl`): domain close (members done, one open assignment terminated, member claims released and unrelated kept, high shutdown note to the other members, reap after close is a no-op, refusals), CLI `close-team`, and route/controller/template/JS/help/Loader pins.
 
+**Peasantry S13 (team and mailbox TTL/prune) — implemented 2026-12-26, board job `00000376` (roadmap `00000373`).**
+
+- `lib/JawnOS/Domain/AgentTeamsPrune.pm` (continuation of `AgentTeams.pm`): `agent_team_prune($common, now => ..., messages_days => 14, teams_days => 30, dry_run => ...)` removes abandoned rosters (no live member in joined/ready/busy/acked/replied and no queued/acked assignment, older than teams_days), team messages carrying a `team_id` older than messages_days, and delivered-id entries whose message file is gone (including messages pruned in the same pass); dry run reports the same counts without deleting. The answer carries `teams_removed`, `messages_removed`, `delivered_removed`, `teams[]`, `messages[]` and `delivered[]`.
+- `lib/JawnOS/Domain/Loader.pm` maps `agent_team_prune` to AgentTeamsPrune.pm (t/91). `agent_peasant_lifecycle_tick` in `Peasantry.pm` runs the prune on its own daily cadence (`prune_interval`, default 86400, state key `prune_last`) and reports `pruned` or a `prune:` error without failing the sweep. `scripts/agent_teams.pl prune [--messages-days N] [--teams-days N] [--dry-run] [--json]` runs the same domain helper.
+- `t/2211-agent-teams-prune.t` (`# suite: fresh-perl`): dry run counts without deleting; real prune removes the abandoned roster, old team messages and stale delivered ids while keeping a live-member team, a team with a queued assignment, a recent finished team, fresh team messages and old non-team notes; second prune is a no-op; CLI `prune` dry-run and real; Loader, module, CLI and lifecycle-tick pins.
+
 ## Claim lease on the team rail
 
 A claim is a lease (docs/AGENTS-concurrency.md; `lib/JawnOS/Domain/ClaimPulse.pm`): every

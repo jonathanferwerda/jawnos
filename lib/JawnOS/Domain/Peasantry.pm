@@ -860,10 +860,34 @@ sub agent_peasant_lifecycle_tick {
 		next unless ref $p eq 'HASH';
 		push @reaped, { kind => 'peasant', agent => ($p->{'agent'} // '') };
 	}
-	$state_write->({ last => $now, agent => $who, teams => scalar(@$team_reaped), peasants => scalar(@$peasant_reaped) });
+	# The team/mailbox TTL prune runs on its own daily cadence (default 1 day)
+	# so abandoned rosters and old team messages do not grow forever.
+	my $prune_interval = (defined $o{'prune_interval'} && !ref $o{'prune_interval'} && "$o{'prune_interval'}" =~ /^\d+$/)
+		? int($o{'prune_interval'}) : 86400;
+	$prune_interval = 1 if $prune_interval < 1;
+	my $prune_last = int($state->{'prune_last'} || 0);
+	my ($pruned, $prune_error);
+	if ($prune_last <= 0 || $now < $prune_last || $now - $prune_last >= $prune_interval) {
+		my ($pr, $perr);
+		($pr, $perr) = eval { &subs::agent_team_prune($common, now => $now) };
+		if ($@ && !$perr) { $perr = "$@"; }
+		$perr = '' unless defined $perr;
+		if (ref $pr eq 'HASH') {
+			$pruned = $pr;
+			$prune_last = $now if !length $perr;
+		}
+		$prune_error = $perr if length $perr;
+	}
+	my %new_state = (
+		last => $now, agent => $who,
+		teams => scalar(@$team_reaped), peasants => scalar(@$peasant_reaped),
+	);
+	$new_state{'prune_last'} = $prune_last if $prune_last > 0;
+	$state_write->(\%new_state);
 	my @errors;
 	push @errors, "team: $team_err" if length $team_err;
 	push @errors, "peasant: $peasant_err" if length $peasant_err;
+	push @errors, "prune: $prune_error" if defined $prune_error && length $prune_error;
 	return {
 		ok => (@errors ? 0 : 1),
 		throttled => 0,
@@ -872,6 +896,7 @@ sub agent_peasant_lifecycle_tick {
 		teams => scalar(@$team_reaped),
 		peasants => scalar(@$peasant_reaped),
 		reaped => \@reaped,
+		(defined $pruned ? (pruned => $pruned) : ()),
 		(@errors ? (error => join('; ', @errors), errors => \@errors) : ()),
 	};
 }

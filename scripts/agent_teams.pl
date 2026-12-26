@@ -39,6 +39,21 @@ if (@ARGV && $ARGV[0] !~ /^-/) {
 	$cmd = shift @ARGV;
 }
 
+my ($prune_messages_days, $prune_teams_days, $prune_dry_run);
+{
+	my @keep;
+	for (my $i = 0; $i < @ARGV; $i++) {
+		my $a = $ARGV[$i];
+		if ($a eq '--messages-days' && defined $ARGV[$i + 1]) { $prune_messages_days = $ARGV[++$i]; next; }
+		if ($a =~ /^--messages-days=(.*)$/) { $prune_messages_days = $1; next; }
+		if ($a eq '--teams-days' && defined $ARGV[$i + 1]) { $prune_teams_days = $ARGV[++$i]; next; }
+		if ($a =~ /^--teams-days=(.*)$/) { $prune_teams_days = $1; next; }
+		if ($a eq '--dry-run') { $prune_dry_run = 1; next; }
+		push @keep, $a;
+	}
+	@ARGV = @keep;
+}
+
 my %opt = (
 	agent => undef, id => undef, to => undef, from => undef, text => undef,
 	type => undef, priority => undef, 'correlation-id' => undef, 'reply-to' => undef,
@@ -84,7 +99,7 @@ GetOptions(
 
 usage(0) if $opt{'help'};
 
-my @KNOWN = qw(create join add remove leader status roster list send receive ack result close close-team wait heartbeat reap peasant);
+my @KNOWN = qw(create join add remove leader status roster list send receive ack result close close-team wait heartbeat reap prune peasant);
 unless (grep { $_ eq $cmd } @KNOWN) {
 	fail(2, "unknown command '$cmd' (want @KNOWN)");
 }
@@ -125,6 +140,7 @@ agent_teams.pl - durable leader/worker teams on the claim/job board
   reap    [--id T] [--from A] [--json]   # requeue expired leases, notify leaders
   close   --id T --from A [--text "..."] [--json]   # graceful shutdown message
   close-team --id T --from A [--text "..."] [--json]   # close team: members done, claims released
+  prune   [--messages-days N] [--teams-days N] [--dry-run] [--json]   # team/mailbox TTL prune
 
 Peasantry (idle pool, lease capped at 1800s):
   peasant register --agent A [--character C] [--model M] [--thread N] [--host H] [--ttl SECS] [--json]
@@ -197,6 +213,8 @@ fail(2, "cannot load $lib") unless -f $lib;
 require $lib;
 my $close_lib = "$root/lib/JawnOS/Domain/AgentTeamsClose.pm";
 require $close_lib if -f $close_lib;
+my $prune_lib = "$root/lib/JawnOS/Domain/AgentTeamsPrune.pm";
+require $prune_lib if -f $prune_lib;
 
 my $agent = $opt{'agent'} // $opt{'from'} // default_agent();
 my $branch = current_branch();
@@ -537,6 +555,17 @@ elsif ($cmd eq 'close-team') {
 		. ": members=" . ($res->{'members_done'} // 0)
 		. " assignments=" . ($res->{'assignments_closed'} // 0)
 		. " claims=" . scalar(@{ $res->{'claims_released'} || [] }));
+}
+elsif ($cmd eq 'prune') {
+	my ($res, $err) = subs::agent_team_prune($common,
+		(defined $prune_messages_days && $prune_messages_days =~ /^\d+$/ ? (messages_days => int($prune_messages_days)) : ()),
+		(defined $prune_teams_days && $prune_teams_days =~ /^\d+$/ ? (teams_days => int($prune_teams_days)) : ()),
+		($prune_dry_run ? (dry_run => 1) : ()));
+	fail(1, $err) if $err;
+	my %out = %$res; delete $out{'ok'};
+	emit(\%out, "pruned " . ($res->{'teams_removed'} // 0) . " team(s), "
+		. ($res->{'messages_removed'} // 0) . " message(s), "
+		. ($res->{'delivered_removed'} // 0) . " delivered id(s)" . ($res->{'dry_run'} ? ' (dry run)' : ''));
 }
 
 exit 0;
