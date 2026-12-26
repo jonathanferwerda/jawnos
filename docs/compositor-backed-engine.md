@@ -6096,9 +6096,22 @@ console; errors carry line/column; tests, measurements and docs are green.
   `percentage_and_fixed_heights_hold_the_companion_box`,
   `clearing_a_never_set_timer_is_a_noop`.
 - **Still open:** the native layer-shell overlay on the compositor session
-  remains to be verified live (the table runs Sway; job 00000131); two
-  post-10 s pump errors (`TypeError: value is not a function`) from the full
-  Manager page are tracked as a follow-up.
+  remains to be verified live (the table runs Sway; job 00000131).
+  The two post-10 s pump errors (`TypeError: value is not a function`) from the
+  full Manager page no longer reproduce after the 2026-12-25 host/companion
+  presentation fixes (jobs 00000304/00000337), and the live pump path is now
+  contained and regression-tested (job 00000294, landed 2026-12-26):
+  `Page::pump_async_at` (`engine/crates/jawn-web/src/lib.rs:1229`) catches each
+  timer/rAF/XHR/WebSocket/jobs callback throw per turn, labels its source
+  (`[timer]`, `[raf]`, `[xhr]`, `[websocket]`, `[jobs]`), keeps sibling due
+  callbacks, later events and turn-end GC running, and returns the labelled
+  error after the turn so the host bin still logs `jawn-web: pump: ...`; a
+  contained page throw is not a host panic/crash. Test:
+  `ready_exception_timer_throw_is_contained_and_does_not_starve_siblings` in
+  `engine/crates/jawn-web/tests/a47_real_page.rs` (jawnjs; 6 a47 + 822 jawn-web
+  lib tests pass). The remaining jawnjs first-paint/companion animation CPU
+  cost on the real Manager page is the separate performance follow-up
+  job 00000397.
 ### A7 breadth and compatibility harness landed 2026-12-25 (jobs 00000218-00000221, 00000223)
 
 - **A7 WebAudio breadth landed 2026-12-25:** `audio.rs` adds

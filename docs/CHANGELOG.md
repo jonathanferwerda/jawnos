@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-26
 
+- v0.1.7477 - engine: jawn-web contain pump callback throws per turn and label the source (job 00000294)
 - v0.1.7476 - network: chirp mesh and beacon switches in P2P, beacon jawncode pair
 - v0.1.7475 - configure: chirp enable/disable jawncode capabilities
 - v0.1.7474 - agent messages: note the JAWNOS_WS_SOCKET seam in the concurrency doc

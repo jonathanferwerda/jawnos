@@ -368,3 +368,82 @@ fn real_manager_live_host_loop_boots_with_route_bridge_socket_and_timer() {
     assert_eq!(page.crash_count(), 0, "no pump panic was contained");
 }
 
+#[test]
+fn ready_exception_timer_throw_is_contained_and_does_not_starve_siblings() {
+    // Job 00000294: the real Manager page logged two post-10s
+    // `jawn-web: pump: TypeError: value is not a function` errors, traced to a
+    // jQuery readyException re-throw timer and an XHR callback. A throwing
+    // async callback must be labelled and contained per turn: it must not
+    // abort the pump turn, drop sibling due timers, or count as a host crash.
+    const PAGE: &str = r#"<html><body><div id="out">boot</div><script>
+  // Mimic jQuery.readyException: a ready-handler TypeError is caught and
+  // re-thrown on a timer so the initial synchronous script still reports zero
+  // failures while the same error surfaces on a later pump turn.
+  try {
+    var notCallable = {};
+    notCallable();
+  } catch (readyError) {
+    setTimeout(function () { throw readyError; }, 25);
+  }
+  // A sibling timer due in the same batch must still run after the throw.
+  setTimeout(function () { globalThis.__sibling_fired = 'yes'; }, 25);
+</script></body></html>"#;
+
+    let mut page = Page::parse(PAGE);
+    let mut runtime = select_runtime(Some("jawnjs")).expect("jawnjs backend");
+    let policy = PagePolicy::first_party();
+    let start = 1_000_000_000_000u64;
+    let report = page
+        .run_page(
+            "https://box.jawnos.test/manager",
+            &mut *runtime,
+            &policy,
+            start,
+        )
+        .expect("page runs");
+    assert!(
+        report.ok(),
+        "the synchronous ready-handler error was caught: {:?}",
+        report.failures
+    );
+
+    // Drive the host loop like `drive_live_loop`, but a contained callback
+    // throw is returned as a labelled Err after the whole turn ran. Record it
+    // and keep pumping until the timer queue settles.
+    let mut now = start;
+    let mut turns = 0usize;
+    let mut pump_errors: Vec<String> = Vec::new();
+    while let Some(wake) = page.next_wakeup_ms() {
+        turns += 1;
+        assert!(turns < 200, "timer loop did not settle after {turns} turns");
+        let future = wake > now;
+        now = if future { wake } else { now + 1 };
+        if future {
+            thread::sleep(Duration::from_millis(2));
+        }
+        if let Err(error) = page.pump_async_at(&mut *runtime, 4096, now) {
+            pump_errors.push(error.message);
+        }
+    }
+
+    let joined = pump_errors.join(" | ");
+    assert!(
+        joined.contains("value is not a function"),
+        "the readyException timer re-threw the original TypeError: {joined}"
+    );
+    assert!(
+        joined.contains("[timer"),
+        "the pump error is traced to its timer source: {joined}"
+    );
+    assert_eq!(
+        eval_string(&mut *runtime, "String(globalThis.__sibling_fired)"),
+        "yes",
+        "a throwing timer must not drop sibling due callbacks"
+    );
+    assert_eq!(
+        page.crash_count(),
+        0,
+        "a contained page callback throw is not a host panic/crash"
+    );
+}
+

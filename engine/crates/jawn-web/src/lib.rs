@@ -1236,10 +1236,19 @@ impl Page {
            touch the DOM, so keep the DOM host slot linked for the turn. */
         let slot = self.dom_slot.clone();
         let _link = slot.as_ref().map(|slot| slot.link(&mut self.dom));
+        // Page-callback JS errors (a throwing timer/XHR/raf/job) are collected
+        // with their source label and contained per turn instead of propagating
+        // through `?` on the first failure, which aborted the turn and dropped
+        // sibling due callbacks already dequeued by `take_due` (job 00000294).
+        let mut pump_errors: Vec<String> = Vec::new();
         let xhr_events = match crate::containment::contain("xhr", || {
             self.xhr.pump(runtime, chunk_bytes)
         }) {
-            Ok(result) => result?,
+            Ok(Ok(events)) => events,
+            Ok(Err(error)) => {
+                pump_errors.push(format!("[xhr] {}", error.message));
+                0
+            }
             Err(message) => {
                 self.crashes.record("xhr", message);
                 0
@@ -1248,7 +1257,11 @@ impl Page {
         let websocket_events = match crate::containment::contain("websocket", || {
             self.websockets.pump(runtime, 64)
         }) {
-            Ok(result) => result?,
+            Ok(Ok(events)) => events,
+            Ok(Err(error)) => {
+                pump_errors.push(format!("[websocket] {}", error.message));
+                0
+            }
             Err(message) => {
                 self.crashes.record("websocket", message);
                 0
@@ -1260,9 +1273,11 @@ impl Page {
             match crate::containment::contain("timer", || {
                 runtime.call_global("__jawn_timer_due", &[JsValue::Number(id as f64)])
             }) {
-                Ok(result) => {
-                    result?;
+                Ok(Ok(_)) => {
                     timer_events += 1;
+                }
+                Ok(Err(error)) => {
+                    pump_errors.push(format!("[timer id={:?}] {}", id, error.message));
                 }
                 Err(message) => {
                     self.crashes.record("timer", message);
@@ -1276,9 +1291,11 @@ impl Page {
                     &[JsValue::Number(id as f64), JsValue::Number(now_ms as f64)],
                 )
             }) {
-                Ok(result) => {
-                    result?;
+                Ok(Ok(_)) => {
                     timer_events += 1;
+                }
+                Ok(Err(error)) => {
+                    pump_errors.push(format!("[raf id={:?}] {}", id, error.message));
                 }
                 Err(message) => {
                     self.crashes.record("raf", message);
@@ -1286,7 +1303,10 @@ impl Page {
             }
         }
         match crate::containment::contain("jobs", || runtime.drain_jobs()) {
-            Ok(result) => result?,
+            Ok(Ok(_)) => {}
+            Ok(Err(error)) => {
+                pump_errors.push(format!("[jobs] {}", error.message));
+            }
             Err(message) => {
                 self.crashes.record("jobs", message);
             }
@@ -1297,6 +1317,14 @@ impl Page {
            long-lived page (the Guide companion's paint loop) does not walk
            into the runtime heap budget. */
         let _ = runtime.collect_garbage();
+        // Return the labelled callback error only after the whole turn ran, so
+        // the host bin keeps logging `jawn-web: pump: ...` while sibling timers,
+        // later XHR/WS events and turn-end GC were not starved. A caught
+        // host-shim panic (Err arm above) is the only thing recorded as a crash
+        // that may ask for a view reload; a page script throw is contained.
+        if !pump_errors.is_empty() {
+            return Err(JsError::new(pump_errors.join("; ")));
+        }
         Ok(xhr_events + websocket_events + timer_events)
     }
 
