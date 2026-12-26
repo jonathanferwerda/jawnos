@@ -33,9 +33,11 @@ our $mcp_survey_minutes_hard = 25;
 # batch from one model reply), so a wide batch does not burn the turn allowance
 # while it still costs wall-clock minutes.
 our $mcp_survey_turn_gap = 5;
-# The lifetime ceiling: progress clears the cycle's turns and clock but not the
-# cumulative read turns and minutes, so a thread that keeps making trivial
-# tracked writes to reopen its budget is still refused after this many cycles.
+# The lifetime ceiling's default: progress clears the cycle's turns and clock
+# but not the cumulative read turns and minutes, so a thread that keeps making
+# trivial tracked writes to reopen its budget is still refused after this many
+# cycles. Configure's total rows (mcp_survey_turns_total/_minutes_total) override
+# the multiple.
 our $mcp_survey_total_turns_mult = 4;
 our $mcp_survey_total_minutes_mult = 4;
 
@@ -49,13 +51,14 @@ sub mcp_survey_num {
 }
 
 # The clamped limits. A saved Configure -> Plat -> Coding survey row
-# (mcp_survey_turns_soft/_hard, mcp_survey_minutes_soft/_hard, mail app) is the
-# first source; an environment variable overrides it for tests or a machine:
-# JAWNOS_MCP_SURVEY_TURNS_SOFT/_HARD and JAWNOS_MCP_SURVEY_MINUTES_SOFT/_HARD.
-# The lifetime ceiling rides on the hard limits. A missing or bad value uses the
-# house default; the low and high ends are clamped so a typo cannot make every
-# read refused at once or let a thread survey without bound. Hard is always
-# above soft.
+# (mcp_survey_turns_soft/_hard/_total, mcp_survey_minutes_soft/_hard/_total,
+# mail app) is the first source; an environment variable overrides it for tests
+# or a machine: JAWNOS_MCP_SURVEY_TURNS_SOFT/_HARD/_TOTAL and
+# JAWNOS_MCP_SURVEY_MINUTES_SOFT/_HARD/_TOTAL. The lifetime ceiling is the total
+# rows, defaulting to four times the hard limits and always above them. A
+# missing or bad value uses the house default; the low and high ends are clamped
+# so a typo cannot make every read refused at once or let a thread survey
+# without bound. Hard is always above soft.
 sub mcp_survey_limits {
 	my ($raw) = @_;
 	$raw = {} unless ref $raw eq 'HASH';
@@ -65,13 +68,24 @@ sub mcp_survey_limits {
 	my $ms = &mcp_survey_num($raw->{'minutes_soft'}, $mcp_survey_minutes_soft, 1, 60);
 	my $mh = &mcp_survey_num($raw->{'minutes_hard'}, $mcp_survey_minutes_hard, 2, 180);
 	$mh = $ms + 1 if $mh <= $ms;
+	# Accept either the raw Configure key (turns_total) or an already-computed
+	# limits hash (turns_total_hard) so calling limits on a limits hash is
+	# idempotent and keeps a configured ceiling.
+	my $tt = &mcp_survey_num(
+		defined $raw->{'turns_total'} ? $raw->{'turns_total'} : $raw->{'turns_total_hard'},
+		$th * $mcp_survey_total_turns_mult, 2, 2000);
+	$tt = $th + 1 if $tt <= $th;
+	my $mt = &mcp_survey_num(
+		defined $raw->{'minutes_total'} ? $raw->{'minutes_total'} : $raw->{'minutes_total_hard'},
+		$mh * $mcp_survey_total_minutes_mult, 2, 1200);
+	$mt = $mh + 1 if $mt <= $mh;
 	return {
 		turns_soft => $ts,
 		turns_hard => $th,
 		minutes_soft => $ms,
 		minutes_hard => $mh,
-		turns_total_hard => $th * $mcp_survey_total_turns_mult,
-		minutes_total_hard => $mh * $mcp_survey_total_minutes_mult,
+		turns_total_hard => $tt,
+		minutes_total_hard => $mt,
 	};
 }
 

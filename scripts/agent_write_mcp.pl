@@ -5487,9 +5487,10 @@ sub mcp_survey_module_loaded {
 }
 
 # The clamped limits. A saved Configure -> Plat -> Coding survey row
-# (mcp_survey_turns_soft/_hard, mcp_survey_minutes_soft/_hard, mail app) is the
-# first source; an environment variable overrides it for tests or a machine:
-# JAWNOS_MCP_SURVEY_TURNS_SOFT/_HARD and JAWNOS_MCP_SURVEY_MINUTES_SOFT/_HARD.
+# (mcp_survey_turns_soft/_hard/_total, mcp_survey_minutes_soft/_hard/_total,
+# mail app) is the first source; an environment variable overrides it for tests
+# or a machine: JAWNOS_MCP_SURVEY_TURNS_SOFT/_HARD/_TOTAL and
+# JAWNOS_MCP_SURVEY_MINUTES_SOFT/_HARD/_TOTAL.
 sub mcp_survey_limits {
 	return undef unless mcp_survey_module_loaded();
 	my $set = mcp_survey_settings();
@@ -5504,6 +5505,8 @@ sub mcp_survey_limits {
 			turns_hard => $pick->('JAWNOS_MCP_SURVEY_TURNS_HARD', 'mcp_survey_turns_hard'),
 			minutes_soft => $pick->('JAWNOS_MCP_SURVEY_MINUTES_SOFT', 'mcp_survey_minutes_soft'),
 			minutes_hard => $pick->('JAWNOS_MCP_SURVEY_MINUTES_HARD', 'mcp_survey_minutes_hard'),
+			turns_total => $pick->('JAWNOS_MCP_SURVEY_TURNS_TOTAL', 'mcp_survey_turns_total'),
+			minutes_total => $pick->('JAWNOS_MCP_SURVEY_MINUTES_TOTAL', 'mcp_survey_minutes_total'),
 		})
 	};
 	return ref $l eq 'HASH' ? $l : undef;
@@ -5535,7 +5538,7 @@ sub mcp_survey_settings {
 			};
 			if ($dbh) {
 				my @devices = (mcp_time_device(), 'all', '');
-				for my $name (qw(mcp_survey_turns_soft mcp_survey_turns_hard mcp_survey_minutes_soft mcp_survey_minutes_hard)) {
+				for my $name (qw(mcp_survey_turns_soft mcp_survey_turns_hard mcp_survey_turns_total mcp_survey_minutes_soft mcp_survey_minutes_hard mcp_survey_minutes_total)) {
 					for my $device (@devices) {
 						my ($sth, $ok, $value);
 						if (length $device) {
@@ -5632,7 +5635,8 @@ sub mcp_survey_scope_line {
 		. ' min of read/run time before a write is required (a changed tracked write resets it);'
 		. ' intent: ' . $intent
 		. ($intent eq 'research' ? ' (no write required)'
-			: ' (pass intent "research" for a question-only thread that should not be refused a read)');
+			: ' (pass intent "research" for a question-only thread that should not be refused a read)')
+		. '; thread cap: ' . $limits->{'turns_total_hard'} . ' turns / ' . $limits->{'minutes_total_hard'} . ' min across writes';
 }
 
 # Advance the budget for one tool call. Returns a hashref: kind, and either

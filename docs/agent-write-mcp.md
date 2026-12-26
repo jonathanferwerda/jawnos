@@ -425,9 +425,10 @@ decided after its result: only a `jawnos_write`/`jawnos_patch` that reported `ok
 counts as progress - a
 checkpoint in `.shots/`, a no-op rewrite, a `--dry-run`, a refused or failed
 write, a `jawnos_claim` (neutral bookkeeping) and a `spawn_agent` (a survey turn
-in either scope) do not reset it. A lifetime ceiling (four times the hard limits
-by default: 120 turns or 100 min read across writes for one scope) refuses reads
-even after a write, so alternating a trivial write with reads cannot
+in either scope) do not reset it. A lifetime ceiling (Configure's total rows,
+four times the hard limits by default: 120 turns or 100 min read across writes
+for one scope) refuses reads even after a write, so alternating a trivial
+tracked write with reads cannot
 survey without bound; that refusal says to finish or start a fresh thread. The
 refusal is a plain tool result (not a protocol error) and is instant, so looping
 stops paying. A thread declared `intent: "research"` on `jawnos_privacy_scope`
@@ -451,15 +452,22 @@ still answered (the file may have changed outside), the third is refused. A
 design. A research thread's repeat refusal drops the write instruction.
 
 Limits are read from Configure → Plat → Coding: **MCP survey turns (soft)**,
-**(hard)**, **MCP survey minutes (soft)** and **(hard)** (`mail` app settings
-`mcp_survey_turns_soft`, `mcp_survey_turns_hard`, `mcp_survey_minutes_soft`,
-`mcp_survey_minutes_hard`; defaults 12, 30, 10 and 25). The server reads the
+**(hard)** and **(total)**, **MCP survey minutes (soft)**, **(hard)** and
+**(total)** (`mail` app settings `mcp_survey_turns_soft`,
+`mcp_survey_turns_hard`, `mcp_survey_turns_total`, `mcp_survey_minutes_soft`,
+`mcp_survey_minutes_hard`, `mcp_survey_minutes_total`; defaults 12, 30, 120,
+10, 25 and 100). The total rows are the lifetime ceiling across writes
+(`turns_total_hard`/`minutes_total_hard`); left unset they default to four
+times the hard limits and are always kept above them, and the scope answer
+names them as `thread cap: N turns / M min across writes`. The server reads the
 saved rows from the live database through DBI (this machine's row, then `all`,
 then any row), cached for 15 seconds, so a save applies without a restart;
-`JAWNOS_MCP_SURVEY_TURNS_SOFT`, `_TURNS_HARD`, `_MINUTES_SOFT` and
-`_MINUTES_HARD` override the saved rows for tests or a machine. A bad value
+`JAWNOS_MCP_SURVEY_TURNS_SOFT`, `_TURNS_HARD`, `_TURNS_TOTAL`,
+`JAWNOS_MCP_SURVEY_MINUTES_SOFT`, `_MINUTES_HARD` and `_MINUTES_TOTAL` override
+the saved rows for tests or a machine. A bad value
 falls back to the default and the ends are clamped (soft turns 1–60, hard turns
-2–300, soft minutes 1–60, hard minutes 2–180; hard is always above soft). The
+2–300, total turns 2–2000, soft minutes 1–60, hard minutes 2–180, total minutes
+2–1200; hard is always above soft and total above hard). The
 state is per scope in the server process and clears when the server restarts.
 A subagent gets a budget of its own, not the parent thread's: its survey key is
 namespaced apart from the scope (`<scope>#spawn-N`) and dropped when the child

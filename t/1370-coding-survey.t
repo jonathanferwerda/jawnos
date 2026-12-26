@@ -123,6 +123,8 @@ ok(!&subs::coding_action_progress({ actions => [
 	'a rolled-back batch write does not reset it');
 ok(!&subs::coding_action_progress({ action => 'patch', path => 'lib/Real.pm' }, 'refused: no match'),
 	'a refused patch does not reset it');
+ok(!&subs::coding_action_progress({ action => 'write', path => 'lib/Real.pm' }, 'no change to lib/Real.pm'),
+	'a no-op write does not reset it');
 ok(survey_call('coding_path_scratch', '.shots/AGENT-CHECKPOINT.md'), 'the checkpoint path is scratch');
 ok(!survey_call('coding_path_scratch', 'lib/JawnOS/Domain/Coding.pm'), 'a tracked source path is not scratch');
 
@@ -234,6 +236,8 @@ is(survey_call('coding_survey_streak', 3, { actions => [ { action => 'write', pa
 	'a batch write to a new file resets the streak');
 is(survey_call('coding_survey_streak', 3, { action => 'agent', scope => 'write' }, 0), 3,
 	'a write-scope subagent leaves the streak unchanged');
+is(survey_call('coding_survey_streak', 3, { action => 'write', path => 'lib/Real.pm' }, 0, 'no change to lib/Real.pm'), 3,
+	'a no-op write leaves the streak unchanged');
 
 # --- the thinking level adapts per turn ---------------------------------------
 is(survey_call('coding_thinking_for_turn', 'high', undef, 0, 6), 'high',

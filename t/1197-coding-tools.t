@@ -687,6 +687,10 @@ subtest 'a write or patch that fails its checks is rolled back' => sub {
 		'overwriting with a broken file is refused and restored');
 	is(read_file("$repo/lib/Good.pm"), "package Good;\n1;\n",
 		'and the previous content is back');
+	my $noop = act({ action => 'write', path => 'lib/Good.pm',
+		content => "package Good;\n1;\n" });
+	like($noop, qr/^no change to lib\/Good\.pm/, 'a write of identical content reports no change');
+	is(read_file("$repo/lib/Good.pm"), "package Good;\n1;\n", 'and leaves the file as it was');
 };
 
 # --- a multi-hunk patch applies together or not at all -------------------------
