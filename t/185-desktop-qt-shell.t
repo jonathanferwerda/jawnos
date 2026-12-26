@@ -2135,8 +2135,8 @@ like(gps_says(qq({"gps_device": "$gps_dev"}), ''), qr/^True$/m,
 	'a named gps_device that exists counts too');
 unlike($session, qr/--engine webkit|WebKitGTK/,
 	'the Sway session no longer falls back to WebKitGTK');
-like($session, qr/the Qt WebEngine view could not start/,
-	'and reports a failed Qt shell instead of silently dropping to nothing');
+like($session, qr/desktop view exited with status/,
+	'and reports a failed desktop view instead of silently dropping to nothing');
 like($qt, qr/from \.qt_panel import ControlPanel/, 'the shell loads the Qt panel');
 like($qt, qr/\("Control panel", show_panel\)/, 'the tray opens it');
 # A view can be left wedged - an update restarts jawn and the shell reloads the

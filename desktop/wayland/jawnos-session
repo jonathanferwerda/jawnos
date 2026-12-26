@@ -38,11 +38,12 @@ while [ "$i" -lt 30 ]; do
 	sleep 1
 done
 
-# The view on the JawnOS tab; Sway's window rule fullscreens it. Qt WebEngine is
-# the only engine, so a failure here is reported rather than papered over with a
-# fallback the desktop no longer has.
-if ! "$JAWNOS_APP" --webview; then
-	echo "jawnos-session: the Qt WebEngine view could not start; install PySide6" >&2
-	echo "  and qt6-webengine (see desktop/README.md)" >&2
-	exit 1
+# The saved engine (jawn-web, Qt, or another launcher-supported engine) is selected by jawnos-desktop.
+# The launcher prints the engine-specific missing-host hint; preserve the exit
+# status so the compositor session supervisor can log and respawn the view.
+view_rc=0
+"$JAWNOS_APP" --webview || view_rc=$?
+if [ "$view_rc" -ne 0 ]; then
+	echo "jawnos-session: desktop view exited with status $view_rc" >&2
+	exit "$view_rc"
 fi

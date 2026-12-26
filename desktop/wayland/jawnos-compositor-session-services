@@ -113,8 +113,15 @@ finish() {
 }
 trap 'finish; exit 0' TERM INT HUP
 
-# The desktop session is the one that owns the life of the session: when it
-# exits (or the compositor terminates this script), tear down the others so
-# no helpers are left behind.
-wait "$SESSION_PID" || true
-finish
+# The desktop view is the main surface in the dedicated compositor session.
+# jawnos-session exits when that view exits or crashes; rather than leaving
+# wallpaper/shell/idle with no Manager window, supervise it and bring it back.
+# TERM/INT/HUP run the trap above, which kills the session and exits this loop.
+SESSION_RESTART_DELAY=${JAWNOS_SESSION_RESTART_DELAY:-2}
+while :; do
+	wait "$SESSION_PID" || true
+	echo "jawnos-compositor-session: desktop session exited; restarting in ${SESSION_RESTART_DELAY}s" >&2
+	sleep "$SESSION_RESTART_DELAY"
+	run_bg "$JAWNOS_ROOT/desktop/wayland/jawnos-session"
+	SESSION_PID=$!
+done

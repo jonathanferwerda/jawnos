@@ -79,6 +79,10 @@ like($dry_arg, qr/--startup/, 'and prints the same command');
 like($services_src, qr/^set -eu$/m, 'the services script is strict POSIX sh');
 like($services_src, qr/SESSION_PID=\$!/, 'it tracks the desktop session pid');
 like($services_src, qr/wait "\$SESSION_PID"/, 'and waits for it to exit');
+like($services_src, qr/while :; do/, 'it supervises the desktop session instead of ending at the first view exit');
+like($services_src, qr/JAWNOS_SESSION_RESTART_DELAY/, 'with a configurable restart delay');
+like($services_src, qr/desktop session exited; restarting/, 'and logs each respawn');
+like($services_src, qr/run_bg .*jawnos-session/, 'respawning the same session script');
 like($services_src, qr/trap 'finish; exit 0' TERM INT HUP/,
 	'cleaning up and exiting on compositor termination');
 like($services_src, qr/\[ "\$rc" -ne 3 \] && return 0/,

@@ -480,12 +480,17 @@ render/effect layer; it is not a Sway fork.
   headless compositor maps `foot` as a 70% centred floating window
   (`window 1 mapped app=foot ... 896x504`) and accepts `jawnos-shell` as a
   layer surface.
-- **Session:** `desktop/wayland/jawnos-compositor-session` builds or rebuids (with
+- **Session:** `desktop/wayland/jawnos-compositor-session` builds or rebuilds (with
   `--if-stale`) and starts the
   compositor and hands `--startup` to
   `desktop/wayland/jawnos-compositor-session-services`, which starts the same
   services the Sway session used (audio/jawn/desktop, wallpaper, shell,
-  usage, idle, polkit). `desktop/wayland/jawnos-compositor.desktop.in` is the
+  usage, idle, polkit) and supervises `jawnos-session`: when the desktop view
+  exits or crashes it logs the restart and runs the session script again after
+  `JAWNOS_SESSION_RESTART_DELAY` (default 2s); the TERM/INT/HUP trap tears the
+  session down. `jawnos-session` stays engine-agnostic and preserves the
+  `jawnos-desktop` exit status instead of naming a Qt-only install hint.
+  `desktop/wayland/jawnos-compositor.desktop.in` is the
   LightDM entry template; the table has it installed as a selectable session
   while the default remains Sway. Tests: `t/jawnos-compositor-session.t`.
 - **Window IPC / Guide API:** the compositor serves a user-only Unix socket

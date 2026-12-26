@@ -236,7 +236,10 @@ Wayland toplevel process, because the engine has a Wayland adapter only; a
 session without `WAYLAND_DISPLAY` (the laptop's XFCE/X11 today) prints that
 message and exits 2 — the view needs Sway/the compositor or the engine's
 render/offscreen path. Switching back to qt/webkit is the saved engine
-setting or `--engine`, with no code change. Tests:
+setting or `--engine`, with no code change. The standalone host restores saved
+`window_width`/`window_height` from `desktop.json` when explicit `--width` or
+`--height` flags are absent; invalid or zero values fall back to the adapter
+defaults. Tests:
 `desktop/tests/test_jawn_web_shell.py` and `t/2175-jawn-web-desktop-shell.t`.
 
 **jawn-web laptop measurement (2026-12-25, job 00000249):** the real Manager

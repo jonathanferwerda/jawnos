@@ -917,6 +917,25 @@ def sample_host(pid, seconds=4.0, proc_root="/proc", clock_ticks=100,
     return sample
 
 
+def positive_dimension(value, fallback):
+    """Return a positive int dimension, falling back for bad/zero values."""
+    try:
+        number = int(value)
+    except (TypeError, ValueError):
+        return fallback
+    return number if number > 0 else fallback
+
+
+def resolve_window_dimensions(args, settings):
+    """CLI size wins; otherwise restore the saved desktop.json geometry."""
+    saved = settings if isinstance(settings, dict) else {}
+    width = args.width if getattr(args, "width", None) is not None else positive_dimension(
+        saved.get("window_width"), DEFAULT_WIDTH)
+    height = args.height if getattr(args, "height", None) is not None else positive_dimension(
+        saved.get("window_height"), DEFAULT_HEIGHT)
+    return width, height
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(
         prog="jawn-web-shell",
@@ -924,8 +943,10 @@ def main(argv=None):
     parser.add_argument("--url", help="override the Manager page URL")
     parser.add_argument("--runtime",
                         help="jawn-web JS backend (auto, jawnjs, none)")
-    parser.add_argument("--width", type=int, default=DEFAULT_WIDTH)
-    parser.add_argument("--height", type=int, default=DEFAULT_HEIGHT)
+    parser.add_argument("--width", type=int, default=None,
+                        help="window width (default: saved desktop.json)")
+    parser.add_argument("--height", type=int, default=None,
+                        help="window height (default: saved desktop.json)")
     parser.add_argument("--title", default="JawnOS")
     parser.add_argument("--seconds", type=float, default=None,
                         help="stop the view after this many seconds")
@@ -974,6 +995,9 @@ def main(argv=None):
                 "(the engine has no X11 host); run it under Sway or the "
                 "JawnOS compositor, or use qt/webkit")
         return 2
+
+    width, height = resolve_window_dimensions(args, settings)
+
     opener = jar = None
     upstream = ""
     if args.url:

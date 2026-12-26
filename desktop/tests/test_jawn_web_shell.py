@@ -410,5 +410,31 @@ class JawnWebLiveMeasurementTests(unittest.TestCase):
         self.assertEqual(data["pid"], os.getpid())
 
 
+class WindowDimensionTests(unittest.TestCase):
+    def test_saved_dimensions_restore_when_cli_is_unset(self):
+        args = unittest.mock.Mock(width=None, height=None)
+        width, height = shell.resolve_window_dimensions(
+            args, {"window_width": 1366, "window_height": 738})
+        self.assertEqual((width, height), (1366, 738))
+
+    def test_explicit_cli_dimensions_override_saved_geometry(self):
+        args = unittest.mock.Mock(width=1000, height=700)
+        width, height = shell.resolve_window_dimensions(
+            args, {"window_width": 1366, "window_height": 738})
+        self.assertEqual((width, height), (1000, 700))
+
+    def test_invalid_saved_dimensions_fall_back_to_defaults(self):
+        args = unittest.mock.Mock(width=None, height=None)
+        width, height = shell.resolve_window_dimensions(
+            args, {"window_width": "bad", "window_height": 0})
+        self.assertEqual((width, height),
+                         (shell.DEFAULT_WIDTH, shell.DEFAULT_HEIGHT))
+
+    def test_missing_settings_uses_default_dimensions(self):
+        args = unittest.mock.Mock(width=None, height=None)
+        self.assertEqual(shell.resolve_window_dimensions(args, None),
+                         (shell.DEFAULT_WIDTH, shell.DEFAULT_HEIGHT))
+
+
 if __name__ == "__main__":
     unittest.main()
