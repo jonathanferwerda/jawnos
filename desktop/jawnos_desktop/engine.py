@@ -157,6 +157,7 @@ def probe_jawn_web(host=None, timeout=5.0):
         proc.stdout if proc is not None and proc.returncode == 0 else None)
     record["path"] = path
     record["available"] = bool(record.get("host"))
+    record["features"] = jawn_web_feature_report(record)
     return record
 
 
@@ -230,6 +231,9 @@ def jawn_web_capabilities(host_json=None):
     Missing or invalid host output (no staged binary, older host) degrades to
     the dependency-free record: only the unavailable `none` backend. The pure
     js_runtime_status rule decides what a request selects from this record.
+    The host's own feature flags (``console``, ``capabilities`` such as
+    ``threads``) are carried through as reported; a missing field stays absent
+    and reads False in the feature report, never assumed.
     """
     import json
     if not host_json:
@@ -238,10 +242,68 @@ def jawn_web_capabilities(host_json=None):
         record = json.loads(host_json)
     except (ValueError, TypeError):
         return {"jsBackends": ["none"], "auto": "none", "host": False, "error": "invalid-json"}
+    if not isinstance(record, dict):
+        return {"jsBackends": ["none"], "auto": "none", "host": False, "error": "invalid-json"}
     backends = list(record.get("jsBackends") or ["none"])
     if "none" not in backends:
         backends.append("none")
-    return {"jsBackends": backends, "auto": record.get("auto", "none"), "host": True}
+    features = [str(name) for name in (record.get("capabilities") or [])]
+    out = {
+        "jsBackends": backends,
+        "auto": record.get("auto", "none"),
+        "host": True,
+        "reserved": [str(name) for name in (record.get("reserved") or [])],
+        "capabilities": features,
+        "console": bool(record.get("console", False)),
+    }
+    return out
+
+
+def jawn_web_feature_report(host_record):
+    """Per-feature availability from a parsed host record, with a reason.
+
+    Each row is ``{"feature", "available", "reason"}``: the engine seam's
+    degradation answers come from the staged binary's own report, not a
+    hardcoded list. A partial build (no jawnjs, or an older host that reports
+    no console/threads field) degrades with a named reason.
+    """
+    record = host_record or {}
+    host = bool(record.get("host"))
+    backends = set(record.get("jsBackends") or ["none"])
+    has_jawnjs = "jawnjs" in backends
+    declared = set(record.get("capabilities") or [])
+    if not host:
+        missing = "no staged jawn-web host; build it with perl scripts/build_web.pl"
+        return [
+            {"feature": "host", "available": False, "reason": missing},
+            {"feature": "js_runtime", "available": False, "reason": missing},
+            {"feature": "console", "available": False, "reason": missing},
+            {"feature": "threads", "available": False, "reason": missing},
+        ]
+    rows = [{"feature": "host", "available": True, "reason": ""}]
+    if has_jawnjs:
+        rows.append({"feature": "js_runtime", "available": True,
+                     "selected": "jawnjs", "reason": ""})
+    else:
+        rows.append({
+            "feature": "js_runtime", "available": False, "selected": "none",
+            "reason": "no JavaScript backend compiled; scripts report unavailable",
+        })
+    if bool(record.get("console")) and has_jawnjs:
+        rows.append({"feature": "console", "available": True, "reason": ""})
+    else:
+        rows.append({
+            "feature": "console", "available": False,
+            "reason": "console needs the jawnjs backend in this host",
+        })
+    if "threads" in declared and has_jawnjs:
+        rows.append({"feature": "threads", "available": True, "reason": ""})
+    else:
+        rows.append({
+            "feature": "threads", "available": False,
+            "reason": "threads need a jawnjs host built with the first-party thread admission",
+        })
+    return rows
 
 
 def js_runtime_status(compiled, requested="auto"):
@@ -276,7 +338,7 @@ def js_runtime_status(compiled, requested="auto"):
             "reason": "%s backend is not compiled in this jawn-web host; rebuild with its feature or select none" % name}
 
 
-def declared_capabilities(name):
+def declared_capabilities(name, host_record=None):
     """The capability floor a panel may promise before any page is probed.
 
     Keys are the house names the page branches on. ``rtc`` for WebKitGTK is
@@ -300,7 +362,7 @@ def declared_capabilities(name):
             "virtualScreen": False,
         }
     if name == "jawn-web":
-        return {
+        floor = {
             "kind": "jawn-web",
             "rtc": False,
             "getUserMedia": False,
@@ -313,7 +375,17 @@ def declared_capabilities(name):
             "virtualScreen": False,
             "sendVideoCodecs": [],
             "recvVideoCodecs": [],
+            "console": False,
+            "threads": False,
         }
+        if host_record:
+            # The staged host's own report raises the floor where the binary
+            # says the feature is compiled in; an absent field stays False.
+            features = {row.get("feature"): row.get("available")
+                        for row in (host_record.get("features") or [])}
+            floor["console"] = bool(features.get("console", False))
+            floor["threads"] = bool(features.get("threads", False))
+        return floor
     return {
         "kind": "qwebengine",
         "rtc": True,

@@ -64,11 +64,62 @@ class JawnWebRuntimeSeamTests(unittest.TestCase):
         self.assertEqual(caps["auto"], "jawnjs")
         self.assertIn("jawnjs", caps["jsBackends"])
         self.assertIn("none", caps["jsBackends"])
+        self.assertFalse(caps["console"])
+        self.assertEqual(caps["capabilities"], [])
 
         self.assertFalse(engine.jawn_web_capabilities("")["host"])
         bad = engine.jawn_web_capabilities("not json")
         self.assertFalse(bad["host"])
         self.assertIn("none", bad["jsBackends"])
+
+    def test_feature_report_reads_the_hosts_own_record(self):
+        full = engine.jawn_web_capabilities(json.dumps({
+            "jsBackends": ["none", "jawnjs"], "auto": "jawnjs",
+            "capabilities": ["threads"], "console": True,
+        }))
+        rows = {r["feature"]: r for r in engine.jawn_web_feature_report(full)}
+        self.assertTrue(rows["host"]["available"])
+        self.assertTrue(rows["js_runtime"]["available"])
+        self.assertEqual(rows["js_runtime"]["selected"], "jawnjs")
+        self.assertTrue(rows["console"]["available"])
+        self.assertTrue(rows["threads"]["available"])
+
+        partial = engine.jawn_web_capabilities(json.dumps({
+            "jsBackends": ["none"], "auto": "none"}))
+        prows = {r["feature"]: r for r in engine.jawn_web_feature_report(partial)}
+        self.assertFalse(prows["js_runtime"]["available"])
+        self.assertIn("no JavaScript backend", prows["js_runtime"]["reason"])
+        self.assertFalse(prows["console"]["available"])
+        self.assertFalse(prows["threads"]["available"])
+        self.assertEqual(prows["threads"]["selected"] if "selected" in prows["threads"] else "none", "none")
+
+        missing = engine.jawn_web_feature_report({"host": False})
+        mrows = {r["feature"]: r for r in missing}
+        self.assertFalse(mrows["host"]["available"])
+        self.assertIn("build_web.pl", mrows["host"]["reason"])
+
+    def test_declared_capabilities_raise_from_the_host_record_only(self):
+        floor = engine.declared_capabilities("jawn-web")
+        self.assertFalse(floor["console"])
+        self.assertFalse(floor["threads"])
+
+        full = engine.jawn_web_capabilities(json.dumps({
+            "jsBackends": ["none", "jawnjs"], "auto": "jawnjs",
+            "capabilities": ["threads"], "console": True,
+        }))
+        full["features"] = engine.jawn_web_feature_report(full)
+        raised = engine.declared_capabilities("jawn-web", full)
+        self.assertTrue(raised["console"])
+        self.assertTrue(raised["threads"])
+        self.assertFalse(raised["rtc"])
+
+        # A host that reports no console or threads field stays at the floor.
+        partial = engine.jawn_web_capabilities(json.dumps({
+            "jsBackends": ["none"], "auto": "none"}))
+        partial["features"] = engine.jawn_web_feature_report(partial)
+        stays = engine.declared_capabilities("jawn-web", partial)
+        self.assertFalse(stays["console"])
+        self.assertFalse(stays["threads"])
 
 
 class JawnWebDesktopEngineEntryTests(unittest.TestCase):

@@ -27,7 +27,11 @@ my $manifest = File::Spec->catfile($root, 'engine', 'Cargo.toml');
 my @BACKENDS = qw(jawnjs none);
 
 # id, area, how verified, and the status per backend. Status is one of PASS,
-# FAIL, SHIM-NEEDED, UNKNOWN. `--run` refines the jawnjs rows it executes.
+# FAIL, SHIM-NEEDED, UNKNOWN. `--run` executes the jawnjs rows and refines
+# their status from the real cargo result; without `--run` the table gives the
+# recorded decision from the last run on the dev box (2026-12-25, job
+# 00000327: every jawnjs row PASS except `a7_get_user_media`, a recorded
+# host-grant SHIM-NEEDED decision, and `none` rows are SHIM-NEEDED by design).
 my @rows = (
     { id => 'runtime_seam', area => 'A4.0 JsRuntime seam, capabilities, conformance corpus',
       verify => 'jawnjs conformance + t/2105',
@@ -52,7 +56,7 @@ my @rows = (
       status => { jawnjs => 'SHIM-NEEDED', none => 'SHIM-NEEDED' } },
     { id => 'error_containment', area => 'A4.1/A4.2/A4.5 script failure containment',
       verify => 't/2105 + a4_containment + a47 real-page untrusted failure',
-      status => { jawnjs => 'UNKNOWN', none => 'SHIM-NEEDED' } },
+      status => { jawnjs => 'PASS', none => 'SHIM-NEEDED' } },
     { id => 'house_policy', area => 'A4.4 first-party vs untrusted capability policy',
       verify => 't/2105 policy + a47 real-page bridge refusal',
       status => { jawnjs => 'PASS', none => 'SHIM-NEEDED' } },
@@ -61,22 +65,22 @@ my @rows = (
       status => { jawnjs => 'PASS', none => 'PASS' } },
     { id => 'jawnjs_runtime', area => 'A4.6 jawnjs parser/interpreter/host ABI/promises',
       verify => 'cargo test -p jawnjs',
-      status => { jawnjs => 'UNKNOWN', none => 'SHIM-NEEDED' } },
+      status => { jawnjs => 'PASS', none => 'SHIM-NEEDED' } },
     { id => 'shim_parse', area => 'A4.6 every house shim script parses on jawnjs',
       verify => 'cargo test -p jawn-web --features jawnjs --test a47_jawnjs_wiring',
-      status => { jawnjs => 'UNKNOWN', none => 'SHIM-NEEDED' } },
+      status => { jawnjs => 'PASS', none => 'SHIM-NEEDED' } },
     { id => 'real_page_check', area => 'A4.7 first-party vs untrusted real page + measurement',
       verify => 'cargo test -p jawn-web --features jawnjs --test a47_real_page',
-      status => { jawnjs => 'UNKNOWN', none => 'SHIM-NEEDED' } },
+      status => { jawnjs => 'PASS', none => 'SHIM-NEEDED' } },
     { id => 'backend_wiring', area => 'A4.7 backend selection + engine.py seam',
       verify => 't/2118 + tests/a47_jawnjs_wiring',
       status => { jawnjs => 'PASS', none => 'PASS' } },
     { id => 'jquery_native', area => 'A4.8 native jQuery-compatible core (selection, traversal, DOM, events)',
       verify => 'cargo test -p jawn-web --features jawnjs --test a48_native_jquery',
-      status => { jawnjs => 'UNKNOWN', none => 'SHIM-NEEDED' } },
+      status => { jawnjs => 'PASS', none => 'SHIM-NEEDED' } },
     { id => 'real_manager_js', area => 'A4.6 real Manager page scripts (jQuery UI load, Manager bundle parse budget)',
       verify => 'cargo test -p jawn-web --features jawnjs --test a49_real_manager_js',
-      status => { jawnjs => 'UNKNOWN', none => 'SHIM-NEEDED' } },
+      status => { jawnjs => 'PASS', none => 'SHIM-NEEDED' } },
     { id => 'a7_canvas2d', area => 'A7 canvas 2D shim (fillRect + getImageData)',
       verify => 'cargo test -p jawn-web --features jawnjs --test a7_compat_harness',
       status => { jawnjs => 'PASS', none => 'SHIM-NEEDED' } },
@@ -254,14 +258,14 @@ sub print_list {
         $width = length($row->{id}) if length($row->{id}) > $width;
     }
     $width = 22 if $width < 22;
-    printf "%-${width}s %-12s %-12s %-12s %s\n", 'ROW', @BACKENDS, 'AREA';
+    printf "%-${width}s %-12s %-12s %s\n", 'ROW', @BACKENDS, 'AREA';
     for my $row (@rows) {
         my $statuses = row_statuses($row, $run);
-        printf "%-${width}s %-12s %-12s %-12s %s\n",
+        printf "%-${width}s %-12s %-12s %s\n",
             $row->{id},
             (map { $statuses->{$_} } @BACKENDS),
             $row->{area};
-        printf "%-${width}s %-12s %-12s %-12s verify: %s\n", '', '', '', '', $row->{verify};
+        printf "%-${width}s %-12s %-12s verify: %s\n", '', '', '', $row->{verify};
     }
     if ($run && $run->{skipped}) {
         print "\nno cargo toolchain on this machine; --run skipped\n";

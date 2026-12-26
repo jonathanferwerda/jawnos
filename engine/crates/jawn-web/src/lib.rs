@@ -98,7 +98,10 @@ pub use csp::{
     ReportToGroup, MAX_CSP_VIOLATIONS,
 };
 pub use clipboard::{Clipboard, ClipboardError, JAWNOS_CLIPBOARD_SHIM_JS};
-pub use accessibility::{build_accessibility_tree, AccessibilityNode, Role};
+pub use accessibility::{
+    activate_accessibility_node, build_accessibility_tree, focus_accessibility_node,
+    AccessibilityNode, AtspiEntry, AtspiWalker, Role,
+};
 pub use audio::{
     AudioBuffer, AudioContext, AudioError, AudioSink, FilterKind, RecordingAudioSink,
     RenderedAudio, Waveform, JAWNOS_WEB_AUDIO_SHIM_JS, MAX_AUDIO_BUFFER_FRAMES,

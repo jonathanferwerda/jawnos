@@ -3236,5 +3236,60 @@ previously saved engine (`engine.NOT_READY`/`revert_engine`). Tests:
   `layout_expands_tabs_with_tab_size_in_measure_and_paint`,
   `layout_hyphens_none_disables_soft_hyphen_breaks` and
   `t/2186-jawn-web-a3-css-breadth.t`.
+## A9/A10/A11 exit and seam slices landed 2026-12-26 (jobs 00000326, 00000327, 00000329, 00000330, 00000333)
+
+- **A9.3 accessibility exit checks landed (job 00000326):** the A9 exit is
+  pinned as executable tests in
+  `engine/crates/jawn-web/tests/a9_accessibility_exit.rs` — the tree from a
+  live `Page` (document title, heading, link, search box, checkbox, disabled
+  button), the AT-SPI snapshot JSON (role names `document web`/`push
+  button`/`entry`/`link`, interfaces `component`/`action`/`text`,
+  `editabletext`, `hyperlink`, states `required`/`showing`/`checked`, stable
+  handles starting at 1), the handle-indexed walker (parent/children/path,
+  `focus`/`activate` against the live DOM, disabled and unknown handles
+  refused), the Android snapshot (`android.widget.EditText`/`Button`,
+  clickable/editable/checkable/checked/enabled false) and keyboard focus
+  navigation (`focusable_nodes`/`next_focusable` skipping the disabled
+  button). `lib.rs` re-exports `focus_accessibility_node`,
+  `activate_accessibility_node`, `AtspiEntry` and `AtspiWalker` for the host
+  shells. Measured: box `cargo test -p jawn-web --test a9_accessibility_exit`
+  4 passed; the laptop and phone rows and the live session D-Bus AT-SPI
+  connection remain job 00000324/A9.1 and 00000325/A9.2 (not yet
+  measured; the bridge is the model only).
+- **A10.1 harness rows closed (job 00000327):** `scripts/jawn_web_harness.pl`
+  no longer reports `UNKNOWN` on any row; the six rows that read `UNKNOWN` on
+  `jawnjs` (`error_containment`, `jawnjs_runtime`, `shim_parse`,
+  `real_page_check`, `jquery_native`, `real_manager_js`) now carry the
+  recorded `PASS` from the `--run` result on the dev box (2026-12-25, all
+  twelve jawnjs rows PASS; `a7_get_user_media` stays a recorded host-grant
+  `SHIM-NEEDED`, `none` rows stay `SHIM-NEEDED` by design). The listing also
+  had a `printf` argument mismatch (one `%-12s` too many for the row and the
+  verify line) that printed `Missing argument in printf` — fixed in the same
+  change.
+- **A10.3 legacy fallback policy (job 00000329):** the per-row fallback
+  selection is recorded in `docs/compositor-backed-engine.md` §6 (Risks and
+  open questions) and in this document's matrix reading: Qt WebEngine stays
+  the desktop fallback, WebKitGTK the second desktop fallback, Android WebView
+  the phone fallback, `jawn-video`/`jawn-audio` behind the seam for media,
+  the Office vendor code the remaining legacy content view; a row moves off
+  its fallback only when its harness row is `PASS` on that machine.
+- **A11.1 engine seam capability report (job 00000330):**
+  `desktop/jawnos_desktop/engine.py` `jawn_web_capabilities` now carries the
+  host's own `capabilities`/`reserved`/`console` fields through, and
+  `jawn_web_feature_report` turns the parsed record into per-feature
+  `{feature, available, reason}` rows (`host`, `js_runtime`, `console`,
+  `threads`) with a named reason for a partial or missing build;
+  `declared_capabilities("jawn-web", host_record)` raises the `console`/
+  `threads` floor only where the staged host reports them, and
+  `jawn_web_shell.probe_facts` reports the feature rows. Pure tests:
+  `desktop/tests/test_jawn_web_runtime.py`
+  (`test_feature_report_reads_the_hosts_own_record`,
+  `test_declared_capabilities_raise_from_the_host_record_only`).
+- **A11.4 re-baseline (job 00000333):** the A-slice estimate in
+  `docs/compositor-backed-engine.md` (Remaining `jawn-web` build slices,
+  written 2026-12-23) is re-baselined from the measured burn — 239 engine
+  commits and 151k lines in ~55.5 h from v0.1.6918, 154 board jobs done —
+  with ~35–45 agent-weeks remaining and a 3–6 week (8–12 if A6/A8 stalls)
+  completion range instead of the original 10–13 months.
 
 

@@ -804,7 +804,13 @@ class Shell:
 # --------------------------------------------------------------------------
 
 def probe_facts(host=None, requested="auto"):
-    """The availability, JS backend and capability facts for --probe."""
+    """The availability, JS backend and capability facts for --probe.
+
+    The capability floor comes from the staged host's own report (engine.py
+    jawn_web_feature_report), so a partial build (no jawnjs, no console or
+    threads feature) is visible here with its named reason instead of a
+    hardcoded floor.
+    """
     record = engine.probe_jawn_web(host=host)
     status = engine.js_runtime_status(
         record.get("jsBackends") or ["none"], requested)
@@ -814,7 +820,8 @@ def probe_facts(host=None, requested="auto"):
         "available": bool(record.get("available")),
         "jsBackends": record.get("jsBackends") or ["none"],
         "runtime": status,
-        "capabilities": engine.declared_capabilities("jawn-web"),
+        "features": record.get("features") or [],
+        "capabilities": engine.declared_capabilities("jawn-web", record),
         "wayland": bool(os.environ.get("WAYLAND_DISPLAY")),
     }
 

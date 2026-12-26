@@ -249,3 +249,15 @@ jobs 00000270/00000271. The host binary now installs the wire transport after
 `Page::parse` (it defaulted to `OfflineTransport`), and the adapter rewrites
 the absolute `ws_url` through `/__jawn_ws/`. A live host loop on the laptop
 awaits a Wayland session (job 00000272).
+
+**jawn-web seam capability report (2026-12-26, job 00000330):** the seam's
+per-feature answers come from the staged host's own `--capabilities` record,
+not a hardcoded list. `engine.jawn_web_capabilities` carries the host's
+`capabilities`/`reserved`/`console` fields through;
+`engine.jawn_web_feature_report` turns them into `{feature, available, reason}`
+rows (`host`, `js_runtime`, `console`, `threads`), each with a named reason
+when a partial or missing build lacks the feature; and
+`engine.declared_capabilities("jawn-web", host_record)` raises the `console`
+and `threads` floor only where the staged host reports them (the RTC/capture
+floor stays false). `jawn_web_shell.probe_facts` reports the feature rows.
+Tests: `desktop/tests/test_jawn_web_runtime.py`, `t/2201-jawn-web-rebaseline.t`.

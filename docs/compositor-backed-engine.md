@@ -2234,6 +2234,38 @@ Durations are calendar time with three agents in parallel on disjoint
 crates/modules, assuming the landed first slice and the B spine. Estimates are
 engineering ranges, not commitments.
 
+> **Re-baselined 2026-12-26 (A11.4, job 00000333).** The table below was
+> written 2026-12-23 before any slice landed. Measured burn from the first
+> `jawn-web` commit (2026-12-23 16:45 UTC, v0.1.6918) to 2026-12-26 00:16 UTC
+> (**~55.5 h**): 239 commits touched `engine/crates`, 151,000+ lines added
+> across `jawn-web`/`jawnjs`/`jawn-ui`/`jawn-web-android`/`jawn-web-measure`,
+> and 154 board jobs completed (about 100 engine-ish). What landed in that
+> window is roughly the first three months of the original plan: A2 and A5
+> done (6 + 8 jobs), A1 at 40 protocol-screen `Ui*` modules (2 jobs in
+> landing), A3 text/CSS through bitmap metrics (12 jobs; the real font stack
+> is still open, job 00000334), A4 through A4.10 console/REPL (49 jobs; the
+> real Manager page exit is job 00000335), A7 breadth + harness (9 jobs; WebP
+> job 00000336 open), and the A6/A8/A9 models (live isolation, device parity
+> and the D-Bus AT-SPI bridge remain — jobs 00000311–00000326).
+>
+> **Re-baselined remaining work: ~35–45 agent-weeks** of the original 110–170
+> (A3 real font stack ~5.5, A6 live multiprocess/sandbox ~6, A8 on-device
+> parity ~5.5, A9 live AT-SPI + Android ~4.5, A10 remaining ~32 pages and
+> harness decisions ~8–12, A11 live measurements + rollback + cutover ~3.5,
+> A1/A4 remainder ~3). The original speed assumption was wrong for breadth
+> slice work (it ran ~10th of the budgeted time), but the remaining work is
+> a different kind: hardware-bound (phone, box compositor, laptop Wayland
+> session — jobs 00000251/00000272/00000304), OS-bound (namespaces/seccomp,
+> session D-Bus), and long-tail (32 template apps, harness rows). **Re-baselined
+> completion: 3–6 calendar weeks for v1 cutover if the hardware/OS-bound
+> slices do not stall (mid-January 2027), 8–12 weeks if A6 OS sandbox or A8
+> device parity stalls.** The original 10–13 months and the 3-month gate
+> sentence below are superseded by this paragraph: the gate's own criteria
+> (protocol screens on real apps, DOM/events, CSS/text, own JS runtime on a
+> test page) are essentially met except real fonts and a zero-failure live
+> Manager boot; the <3% idle / <800 MB PSS live target is still **unmeasured**
+> (only the laptop one-shot render path is: ~147 MB PSS, 0.54 s CPU).
+
 | Slice | Work | Agents | Calendar |
 | --- | --- | --- | --- |
 | A1 Protocol screen platform | generic Manager `UiState` stream route + transport, widget/role set (input/IME, list/scroll, image, focus), per-window solo/coordinator switch, port 2–3 real apps | 1–2 | 4–5 weeks |
@@ -2252,7 +2284,9 @@ engineering ranges, not commitments.
 the `JsRuntime` seam; the earlier embedded VM was removed 2026-12-25.
 
 **Total:** roughly 110–170 agent-weeks; with three agents that is **about 10–13
-months to a v1 cutover**. The first **3-month gate** is credible as a checkpoint
+months to a v1 cutover**. *Superseded 2026-12-26 by the re-baseline above
+(remaining ~35–45 agent-weeks, 3–6 weeks with the measured pace, 8–12 if A6 or
+A8 stalls).* The first **3-month gate** is credible as a checkpoint
 — protocol screens running real apps, DOM/events and CSS/text rendering, and the
 own JS runtime executing scripts on a test page — not matrix parity. Best
 case is ~8–10 months; multiprocess/sandbox is the schedule risk. `jawnjs` runs
@@ -3211,6 +3245,33 @@ through the `android-preload` runner (`JAWN_MEASURE_MODE=threads`).
 - **Roadmap.** `docs/roadmap.md` now records B as the active checkpoint and A as
   the long-term engine, replacing "native UI is a later project". A still keeps
   the WebUI as fallback until the compatibility matrix is green.
+
+#### Legacy fallback selection policy per matrix row and machine (2026-12-26, A10.3)
+
+Kept per the locked 2026-12-23 decision: the reference engines stay the
+production fallback until `jawn-web`'s row is green. The rule for every row
+and every legacy view is the same — a row stays on its fallback until its
+`scripts/jawn_web_harness.pl` row (or the matching `tests/a7_compat_harness.rs`
+page) reports PASS on that machine; a SHIM-NEEDED row stays on the fallback
+for the shimmed part with the shim name recorded.
+
+| Area | Fallback until the jawn-web row is PASS | Trigger / condition |
+| --- | --- | --- |
+| Desktop shell / Manager pages | Qt WebEngine (default; `docs/webengine-interface.md` §4 degradation) | `--engine jawn-web` or the saved setting; a row moves once its harness row is PASS on box and laptop |
+| Desktop second engine | WebKitGTK 4.1 | opt-in; RTC is build-dependent and probed; never auto-selected before Qt |
+| Phone / Android | Android WebView inside the app, plus the JawnOS JNI bridges | app pilot only (release notes 2026-12-24); a row moves after A8.1 on-device parity |
+| Media (RTC, capture, MSE, WebAudio, media elements) | `jawn-video` / `jawn-audio` behind the seam + JS shims; `a7_get_user_media` is SHIM-NEEDED (host grant) | shim rows need the host grant; otherwise the Qt sidecar opens for calls |
+| WebGL (non-DOS 3D previews) | legacy content view for the remaining non-DOS uses | DOS leaves the web UI (locked 2026-12-23) and drops its required row |
+| Office vendor code | legacy content view (Office pages stay there) | the remaining legacy-view candidate; Office parse runs on `jawnos.spawn` under jawn-web |
+| Manager's own screens | house UI protocol screens (`Ui*` modules, 40 today) | no WebUI fallback once the screen has a `Ui*` port; 32 template apps still lack one (job 00000328) |
+| JS runtime | `jawnjs` for first-party pages; `NullRuntime`/`none` reported cleanly on an offline build | `webengine-interface.md` §4 degradation; v8 reserved, never built |
+| Accessibility (live AT-SPI / Android bridge) | legacy engine's accessibility until A9.1/A9.2 (jobs 00000324/00000325) connect the model to the session bus / device | the model (snapshot JSON, walker) is not a live bridge yet |
+| Untrusted web content | default-deny house policy; `jawn-web` only for first-party origins until A6 live isolation ships (jobs 00000316–00000319) | no untrusted content while the sandbox is the model only |
+
+The per-row evidence is the harness table in
+`docs/engine-a-compatibility.md` (all twelve jawnjs rows PASS on the dev box
+2026-12-25; `a7_get_user_media` SHIM-NEEDED; `none` rows SHIM-NEEDED by
+design) plus the §5 measurements.
 
 ## 7. Next step
 
