@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-26
 
+- v0.1.7426 - wayland: self-hosted tray dot and menu; keep tray hosts to X11
 - v0.1.7425 - wayland: context menus as layer-shell surfaces with click-outside backdrops
 - v0.1.7424 - mcp/coding: survey budget resets only on a changed tracked write
 - v0.1.7423 - perf: scale lookup, code index and test map toward 10M LOC

@@ -37,6 +37,10 @@ was built and booted on VM103, `docs/roadmap.md` step 3).
    `xfce4-power-manager` in the Sway session. Use the JawnOS apps (Network,
    Sound, Power, Notifications) and open `blueman-manager`/`pamac-manager` by
    hand when a native tool is needed.
+   On Wayland the desktop app's own tray is a self-hosted layer-shell status
+   dot (`jawnos-tray` at the top-right) whose right-click menu is its own
+   layer surface over a fullscreen backdrop; `Gtk.StatusIcon`/`AppIndicator3`
+   and `QSystemTrayIcon` are kept only for X11.
 2. **Native JawnOS notifications.** No `mako` and no `xfce4-notifyd`: JawnOS
    shows its own notification cards in the upper-right corner, as a native
    surface so they are visible over native apps. The source of truth is the

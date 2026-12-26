@@ -1737,7 +1737,7 @@ like($qt, qr/QMouseEvent\(kind, QPointF\(pt\), proxy\.mapToGlobal\(pt\)/,
 like($qt, qr/QEvent\.Type\.MouseButtonPress,[\s\S]{0,80}QEvent\.Type\.MouseButtonRelease/,
 	'the release follows the press');
 like($qt, qr/reply = \{"ok": synthetic_click\(view_obj, px, py\)\}/, 'and the action answers through the bridge');
-like($qt, qr/from PySide6\.QtGui import QIcon, QMouseEvent/, 'with the trusted event type imported');
+like($qt, qr/from PySide6\.QtGui import QGuiApplication, QIcon, QMouseEvent/, 'with the trusted event type imported');
 
 # The two capabilities WebKitGTK gave a page by default and Qt does not:
 # downloads (Qt cancels one nothing accepts) and window.open/target=_blank
@@ -1941,6 +1941,12 @@ SKIP: {
 		'an HTTP-status page is an answer; a transport failure and Chromium\'s own page are not');
 }
 like($qt, qr/QSystemTrayIcon/, 'the shell keeps a tray');
+like($qt, qr/def make_layer_tray\(\):/,
+	'the Qt tray is a self-hosted layer-shell surface on Wayland');
+like($qt, qr/LayerTrayIcon/, 'with a layer-shell status dot');
+like($qt, qr/QGuiApplication\.platformName\(\)\.startswith\("wayland"\)/,
+	'chosen on a Wayland session');
+like($qt, qr/return make_layer_tray\(\)/, 'instead of QSystemTrayIcon');
 like($qt, qr/class Supervisor/, 'and supervises jawn');
 like($qt, qr/auto_update_available/, 'including the desktop self-update');
 like($qt, qr/jawnos_desktop_app/, 'the desktop page is marked pill-only');

@@ -1643,7 +1643,7 @@ def main(argv=None):
             Signal,
             Slot,
         )
-        from PySide6.QtGui import QIcon, QMouseEvent
+        from PySide6.QtGui import QGuiApplication, QIcon, QMouseEvent
         from PySide6.QtGui import QColor, QPainter, QPen
         from PySide6.QtWidgets import (
             QApplication,
@@ -3660,17 +3660,8 @@ def main(argv=None):
         except Exception as exc:
             sys.stderr.write("jawnos-qt: reload failed: %s\n" % exc)
 
-    def make_tray():
-        try:
-            if not QSystemTrayIcon.isSystemTrayAvailable():
-                return None
-        except Exception:
-            return None
-        icon = QIcon(icon_path) if os.path.exists(icon_path) else QIcon.fromTheme("jawnos")
-        tray = QSystemTrayIcon(icon, app)
-        tray.setToolTip("JawnOS")
-        menu = QMenu()
-        for label, callback in (
+    def tray_menu_entries():
+        return [
             ("Control panel", show_panel),
             ("Show JawnOS", show_window),
             ("Reload view", reload_view),
@@ -3683,7 +3674,112 @@ def main(argv=None):
             ("Log", show_log),
             ("Quit and stop jawn", quit_and_stop),
             ("Quit", quit_only),
-        ):
+        ]
+
+    def make_layer_tray():
+        """The tray dot + menu as self-hosted layer-shell surfaces.
+
+        No external SNI host is used on Wayland: the dot is a layer surface at
+        the top-right under the bar and the menu is its own layer surface over
+        a fullscreen backdrop.
+        """
+        try:
+            from .shell import (
+                _LAYER_SHELL, LayerTrayIcon, _LayerMenu, _LayerMenuBackdrop)
+        except Exception:
+            return None
+        if not _LAYER_SHELL.available():
+            return None
+        icon = QIcon(icon_path) if os.path.exists(icon_path) else QIcon.fromTheme("jawnos")
+        tray = LayerTrayIcon(icon, on_activate=show_window)
+        if not getattr(tray, "using_layer_shell", False):
+            try:
+                tray.deleteLater()
+            except Exception:
+                pass
+            return None
+        menu_state = {"menu": None, "backdrop": None}
+
+        def close_menu():
+            for key in ("menu", "backdrop"):
+                win = menu_state.get(key)
+                menu_state[key] = None
+                if win is not None:
+                    try:
+                        win.hide()
+                        win.deleteLater()
+                    except Exception:
+                        pass
+
+        def open_menu():
+            close_menu()
+            backdrop = _LayerMenuBackdrop(close_menu)
+            menu = _LayerMenu(tray_menu_entries(), close_menu)
+            screen = None
+            try:
+                screen = QGuiApplication.primaryScreen()
+            except Exception:
+                screen = None
+            geo = screen.availableGeometry() if screen is not None else None
+            hint = menu.sizeHint()
+            width = max(150, int(hint.width()))
+            height = max(36, int(hint.height()))
+            if geo is not None:
+                left = geo.x() + geo.width() - width - 8
+                top = geo.y() + 36
+            else:
+                left, top = 100, 40
+            menu.setFixedSize(width, height)
+            bg_ok = _LAYER_SHELL.claim(
+                backdrop, 0,
+                anchors=(_LAYER_SHELL.ANCHOR_TOP
+                         | _LAYER_SHELL.ANCHOR_BOTTOM
+                         | _LAYER_SHELL.ANCHOR_LEFT
+                         | _LAYER_SHELL.ANCHOR_RIGHT),
+                zone=-1, layer=_LAYER_SHELL.LAYER_TOP,
+                keyboard=_LAYER_SHELL.KEYBOARD_NONE)
+            menu_ok = _LAYER_SHELL.claim(
+                menu, 0,
+                anchors=(_LAYER_SHELL.ANCHOR_TOP
+                         | _LAYER_SHELL.ANCHOR_LEFT),
+                zone=-1, layer=_LAYER_SHELL.LAYER_OVERLAY,
+                keyboard=_LAYER_SHELL.KEYBOARD_EXCLUSIVE,
+                margins=(left, top, 0, 0))
+            if not bg_ok and geo is not None:
+                backdrop.setGeometry(geo)
+            backdrop.show()
+            backdrop.raise_()
+            if not menu_ok:
+                menu.move(left, top)
+            menu.show()
+            menu.raise_()
+            try:
+                menu.activateWindow()
+                menu.setFocus()
+            except Exception:
+                pass
+            menu_state["menu"] = menu
+            menu_state["backdrop"] = backdrop
+
+        tray._on_menu = open_menu
+        tray.show()
+        tray.raise_()
+        return tray
+
+    def make_tray():
+        if (QGuiApplication is not None
+                and QGuiApplication.platformName().startswith("wayland")):
+            return make_layer_tray()
+        try:
+            if not QSystemTrayIcon.isSystemTrayAvailable():
+                return None
+        except Exception:
+            return None
+        icon = QIcon(icon_path) if os.path.exists(icon_path) else QIcon.fromTheme("jawnos")
+        tray = QSystemTrayIcon(icon, app)
+        tray.setToolTip("JawnOS")
+        menu = QMenu()
+        for label, callback in tray_menu_entries():
             action = menu.addAction(label)
             action.triggered.connect(callback)
         tray.setContextMenu(menu)

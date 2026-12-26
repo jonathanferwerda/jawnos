@@ -459,7 +459,9 @@ instead so it stays visible over other applications:
   wiring. `t/185-desktop-qt-shell.t` and `t/187-desktop-engines.t` pin the Qt and
   GTK native overlay widgets and the marker; `t/187-desktop-engines.t` also pins
   the desktop engine registry (qt, webkit, the opt-in jawn-web entry and its
-  declared capability floor) and both panels' engine choices.
+  declared capability floor) and both panels' engine choices. The desktop
+  shells' Wayland tray is pinned there too: a self-hosted layer-shell dot and
+  layer-shell menu on Wayland, with the X11 tray path still kept.
 - Vendor smoke check (no camera): load
   `/js/vendor/face-api/face-api.min.js`, load the three nets from
   `/js/vendor/face-api/weights`, run one `detectSingleFace` on a blank canvas.

@@ -26,6 +26,12 @@ gi.require_version("Gdk", "3.0")
 gi.require_version("GdkPixbuf", "2.0")
 from gi.repository import Gdk, GdkPixbuf, GLib, Gtk  # noqa: E402
 
+try:  # wlr-layer-shell on Wayland: the tray dot and its menu are layer surfaces
+    gi.require_version("GtkLayerShell", "0.1")
+    from gi.repository import GtkLayerShell  # noqa: E402
+except Exception:  # X11 session (or gtk-layer-shell not installed)
+    GtkLayerShell = None
+
 from . import DESKTOP_DIR, core, companion, single_instance  # noqa: E402
 from . import engine as engines  # noqa: E402
 
@@ -53,6 +59,15 @@ _CSS = """
 .jawnos entry { background-color: #262626; color: #ededed; border: 1px solid #2c2c2c;
         border-radius: 10px; padding: 9px; }
 .jawnos checkbutton { color: #ededed; }
+#jawnos_tray_dot { background-color: transparent; }
+#jawnos_tray_menu { background-color: #1b1d21; border: 1px solid #3a3f47; border-radius: 10px; }
+#jawnos_tray_menu button {
+    background-image: none; background-color: transparent; color: #ededed;
+    border: none; border-radius: 6px; padding: 6px 10px; box-shadow: none;
+    font-size: 13px;
+}
+#jawnos_tray_menu button:hover { background-color: #2b2f36; }
+#jawnos_tray_menu_backdrop { background-color: transparent; }
 """
 
 # The live status dots, the same greens/ambers/reds the manager and the Android
@@ -125,6 +140,17 @@ def _workarea_at(x, y):
             except Exception:
                 return screen.get_monitor_geometry(monitor)
     return _primary_workarea()
+
+
+def _display_is_wayland():
+    display = Gdk.Display.get_default()
+    if display is None:
+        return False
+    try:
+        kind = display.__gtype__.name
+    except AttributeError:
+        kind = type(display).__name__
+    return "Wayland" in kind
 
 
 def _can_position_window():
@@ -1140,20 +1166,24 @@ def _safe_tray_apply(window, rgb):
         pass
 
 
+def _tray_entries(window):
+    return [
+        ("Show Dashboard", lambda: window.present_dashboard()),
+        ("Start jawn", lambda: window.action_start()),
+        ("Stop jawn", lambda: window.action_stop()),
+        ("Restart jawn", lambda: window.action_restart()),
+        # Quitting stops jawn too, so the label says so.
+        ("Quit and stop jawn", lambda: window.action_quit()),
+        # Plain Quit leaves the jawn tree alone -- the app is only the window.
+        ("Quit", lambda: window.action_quit_only()),
+    ]
+
+
 def _tray_menu(window):
     menu = Gtk.Menu()
-    for label, callback in (
-        ("Show Dashboard", lambda _i: window.present_dashboard()),
-        ("Start jawn", lambda _i: window.action_start()),
-        ("Stop jawn", lambda _i: window.action_stop()),
-        ("Restart jawn", lambda _i: window.action_restart()),
-        # Quitting stops jawn too, so the label says so.
-        ("Quit and stop jawn", lambda _i: window.action_quit()),
-        # Plain Quit leaves the jawn tree alone -- the app is only the window.
-        ("Quit", lambda _i: window.action_quit_only()),
-    ):
+    for label, callback in _tray_entries(window):
         item = Gtk.MenuItem(label=label)
-        item.connect("activate", callback)
+        item.connect("activate", lambda _i, cb=callback: cb())
         menu.append(item)
     menu.show_all()
     # AppIndicator's secondary (middle) activation can only reach a menu item, so
@@ -1162,16 +1192,182 @@ def _tray_menu(window):
     return menu
 
 
+def _make_wayland_tray(window):
+    """The tray dot and menu as self-hosted layer-shell surfaces.
+
+    No XEmbed/StatusNotifier/AppIndicator host is used on Wayland: the dot is a
+    small layer surface at the top-right under the bar and its right-click menu
+    is its own layer surface over a fullscreen backdrop.
+    """
+    if GtkLayerShell is None:
+        return None
+    _apply_css()
+    win = Gtk.Window(type=Gtk.WindowType.POPUP)
+    win.set_name("jawnos_tray_dot")
+    win.set_title("JawnOS tray")
+    win.set_decorated(False)
+    win.set_resizable(False)
+    win.set_accept_focus(False)
+    win.set_focus_on_map(False)
+    win.set_can_focus(False)
+    win.set_app_paintable(True)
+    screen = win.get_screen()
+    visual = screen.get_rgba_visual()
+    if visual and screen.is_composited():
+        win.set_visual(visual)
+    GtkLayerShell.init_for_window(win)
+    GtkLayerShell.set_namespace(win, "jawnos-tray")
+    GtkLayerShell.set_layer(win, GtkLayerShell.Layer.OVERLAY)
+    GtkLayerShell.set_exclusive_zone(win, -1)
+    GtkLayerShell.set_keyboard_mode(win, GtkLayerShell.KeyboardMode.NONE)
+    GtkLayerShell.set_anchor(win, GtkLayerShell.Edge.TOP, True)
+    GtkLayerShell.set_anchor(win, GtkLayerShell.Edge.RIGHT, True)
+    GtkLayerShell.set_margin(win, GtkLayerShell.Edge.TOP, 4)
+    GtkLayerShell.set_margin(win, GtkLayerShell.Edge.RIGHT, 8)
+    image = Gtk.Image()
+    image.set_size_request(22, 22)
+    win.add(image)
+    win.add_events(Gdk.EventMask.BUTTON_PRESS_MASK)
+
+    def paint(rgb):
+        scaled = _tray_pixbuf(rgb).scale_simple(
+            22, 22, GdkPixbuf.InterpType.BILINEAR)
+        image.set_from_pixbuf(scaled)
+
+    window._tray_paint = paint
+    window._tray_rgb = DIM_RGB
+    paint(window._tray_rgb)
+
+    def apply(rgb):
+        window._tray_rgb = rgb
+        if window._tray_paint is not None:
+            window._tray_paint(rgb)
+    window._tray_apply = apply
+
+    menu_state = {"menu": None, "backdrop": None}
+
+    def close_menu():
+        for key in ("menu", "backdrop"):
+            widget = menu_state.get(key)
+            menu_state[key] = None
+            if widget is not None:
+                try:
+                    widget.hide()
+                except Exception:
+                    pass
+
+    def menu_choose(callback):
+        close_menu()
+        try:
+            callback()
+        except Exception:
+            pass
+
+    def menu_key(_widget, event):
+        try:
+            if event.keyval == Gdk.KEY_Escape:
+                close_menu()
+                return True
+        except Exception:
+            pass
+        return False
+
+    def open_menu():
+        close_menu()
+        backdrop = Gtk.Window(type=Gtk.WindowType.POPUP)
+        backdrop.set_name("jawnos_tray_menu_backdrop")
+        backdrop.set_decorated(False)
+        backdrop.set_resizable(False)
+        backdrop.set_accept_focus(False)
+        backdrop.set_focus_on_map(False)
+        backdrop.set_can_focus(False)
+        backdrop.set_app_paintable(True)
+        bscreen = backdrop.get_screen()
+        bvisual = bscreen.get_rgba_visual()
+        if bvisual and bscreen.is_composited():
+            backdrop.set_visual(bvisual)
+        backdrop.add_events(Gdk.EventMask.BUTTON_PRESS_MASK)
+        backdrop.connect("button-press-event",
+                         lambda *_a: (close_menu(), True)[1])
+        GtkLayerShell.init_for_window(backdrop)
+        GtkLayerShell.set_namespace(backdrop, "jawnos-tray-menu-backdrop")
+        GtkLayerShell.set_layer(backdrop, GtkLayerShell.Layer.TOP)
+        GtkLayerShell.set_exclusive_zone(backdrop, -1)
+        GtkLayerShell.set_keyboard_mode(
+            backdrop, GtkLayerShell.KeyboardMode.NONE)
+        for edge in (GtkLayerShell.Edge.LEFT, GtkLayerShell.Edge.RIGHT,
+                     GtkLayerShell.Edge.TOP, GtkLayerShell.Edge.BOTTOM):
+            GtkLayerShell.set_anchor(backdrop, edge, True)
+
+        menu = Gtk.Window(type=Gtk.WindowType.POPUP)
+        menu.set_name("jawnos_tray_menu")
+        menu.set_title("JawnOS menu")
+        menu.set_decorated(False)
+        menu.set_resizable(False)
+        menu.set_app_paintable(True)
+        mscreen = menu.get_screen()
+        mvisual = mscreen.get_rgba_visual()
+        if mvisual and mscreen.is_composited():
+            menu.set_visual(mvisual)
+        GtkLayerShell.init_for_window(menu)
+        GtkLayerShell.set_namespace(menu, "jawnos-tray-menu")
+        GtkLayerShell.set_layer(menu, GtkLayerShell.Layer.OVERLAY)
+        GtkLayerShell.set_exclusive_zone(menu, -1)
+        GtkLayerShell.set_keyboard_mode(
+            menu, GtkLayerShell.KeyboardMode.EXCLUSIVE)
+        GtkLayerShell.set_anchor(menu, GtkLayerShell.Edge.TOP, True)
+        GtkLayerShell.set_anchor(menu, GtkLayerShell.Edge.RIGHT, True)
+        GtkLayerShell.set_margin(menu, GtkLayerShell.Edge.TOP, 36)
+        GtkLayerShell.set_margin(menu, GtkLayerShell.Edge.RIGHT, 8)
+        menu.connect("key-press-event", menu_key)
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+        box.set_border_width(4)
+        for label, callback in _tray_entries(window):
+            row = Gtk.Button(label=label)
+            row.set_relief(Gtk.ReliefStyle.NONE)
+            row.set_halign(Gtk.Align.FILL)
+            child = row.get_child()
+            if isinstance(child, Gtk.Label):
+                child.set_xalign(0)
+            row.connect("clicked",
+                        lambda _b, cb=callback: menu_choose(cb))
+            box.pack_start(row, False, False, 0)
+        menu.add(box)
+        box.show_all()
+        backdrop.show_all()
+        menu.show_all()
+        menu.present()
+        menu_state["backdrop"] = backdrop
+        menu_state["menu"] = menu
+
+    def on_press(_widget, event):
+        try:
+            if event.button == 3:
+                open_menu()
+                return True
+            if event.button == 1:
+                window.present_window()
+                return True
+        except Exception:
+            pass
+        return False
+
+    win.connect("button-press-event", on_press)
+    win.show_all()
+    window._tray_wayland = win
+    return win
+
+
 def _make_tray(window):
     """A status-tray icon, on any desktop.
 
-    Prefers the legacy system tray (Gtk.StatusIcon), because it is the only
-    backend that tells a left click from a right click -- left opens the window,
-    right shows the menu. Where there is no legacy tray (GNOME, Cinnamon, a bare
-    compositor) it falls back to the StatusNotifier/AppIndicator protocol, whose
-    own left click shows the menu (a middle click opens the window there).
-    Returns None if neither is available, in which case closing the window
-    quits."""
+    On Wayland there is no external SNI/XEmbed tray by design: the dot and its
+    menu are self-hosted layer surfaces. X11 keeps the legacy Gtk.StatusIcon /
+    AppIndicator backends, where a left click can open the window and a right
+    click show the menu.
+    """
+    if _display_is_wayland():
+        return _make_wayland_tray(window)
     menu = _tray_menu(window)
     # AppIndicator and Gtk.StatusIcon do not hold a reference to the menu, so if
     # nothing else does PyGObject collects it and every tray command goes

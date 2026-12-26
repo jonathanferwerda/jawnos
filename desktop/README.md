@@ -505,6 +505,9 @@ stopped. Left-click opens the window, right-click shows the menu, and **Quit and
 stop jawn** takes the jawn tree (and the bridge) down before the app exits, so
 quitting from the tray leaves no process behind. The plain **Quit** item closes
 only this dashboard process and leaves jawn (and the bridge) running.
+On Wayland the tray dot and its menu are self-hosted layer-shell surfaces
+(`jawnos-tray`, anchored top-right under the bar) rather than a StatusNotifier,
+AppIndicator or `QSystemTrayIcon` host menu; the legacy tray paths remain for X11.
 
 The jawn directory is found automatically (the checkout this lives in, else
 `~/jawnos`); override it with `jawnosctl dir`, the `JAWNOS_DIR` environment

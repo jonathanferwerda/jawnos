@@ -107,6 +107,13 @@ like($gtk_panel, qr/self\._restarting = True\s*\n\s*core\.mark_start_requested\(
 	'and painting amber before a version restart blocks its probe');
 like($gtk_panel, qr/_safe_tray_apply\(self, colour\)/,
 	'so the tray badge mirrors the same colour');
+like($gtk_panel, qr/def _display_is_wayland\(\):/, 'the GTK panel detects Wayland');
+like($gtk_panel, qr/def _make_wayland_tray\(window\):/,
+	'and hosts its tray dot and menu as layer-shell surfaces');
+like($gtk_panel, qr/set_namespace\(win, "jawnos-tray"\)/, 'the tray dot surface');
+like($gtk_panel, qr/set_namespace\(menu, "jawnos-tray-menu"\)/, 'and its menu surface');
+like($gtk_panel, qr/if _display_is_wayland\(\):\n\s+return _make_wayland_tray\(window\)/,
+	'with the X11 StatusIcon/AppIndicator path left to X11');
 like($gtk_panel, qr/core\.jawn_booting\(\)/,
 	'and adopts a restart another process began');
 like($gtk_panel, qr/show_web=not args\.panel or args\.webview or bool\(args\.url\)/,

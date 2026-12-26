@@ -724,6 +724,72 @@ class _LayerMenu(QWidget):
         super().keyPressEvent(event)
 
 
+class LayerTrayIcon(QWidget):
+    """The desktop tray status dot as its own layer-shell surface.
+
+    It sits at the top-right corner under the bar; a left click opens the app
+    window and a right click asks ``_on_menu`` to show the tray menu as a layer
+    surface (``_LayerMenu``), instead of relying on an external SNI/XEmbed tray
+    host.
+    """
+
+    def __init__(self, icon, on_activate=None, on_menu=None):
+        super().__init__()
+        self._icon = icon
+        self._on_activate = on_activate
+        self._on_menu = on_menu
+        self._claimed = False
+        self.setObjectName("layer_tray")
+        self.setFixedSize(24, 24)
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
+        self.setWindowFlags(Qt.WindowType.FramelessWindowHint
+                            | Qt.WindowType.WindowStaysOnTopHint
+                            | Qt.WindowType.Tool)
+        self._label = QLabel(self)
+        self._label.setGeometry(2, 2, 20, 20)
+        self._label.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
+        self._paint_icon()
+        try:
+            if _LAYER_SHELL.available():
+                self._claimed = _LAYER_SHELL.claim(
+                    self, 0,
+                    anchors=(_LAYER_SHELL.ANCHOR_TOP
+                             | _LAYER_SHELL.ANCHOR_RIGHT),
+                    zone=-1, layer=_LAYER_SHELL.LAYER_OVERLAY,
+                    keyboard=_LAYER_SHELL.KEYBOARD_NONE,
+                    margins=(0, 4, 8, 0))
+        except Exception:
+            self._claimed = False
+
+    @property
+    def using_layer_shell(self):
+        return self._claimed
+
+    def _paint_icon(self):
+        if self._icon is not None and not self._icon.isNull():
+            self._label.setPixmap(self._icon.pixmap(20, 20))
+
+    def setIcon(self, icon):
+        self._icon = icon
+        self._paint_icon()
+
+    def showMessage(self, title, body, *_args, **_kwargs):
+        LOG.info("%s: %s", title, body)
+
+    def mouseReleaseEvent(self, event):
+        try:
+            button = event.button()
+            if button == Qt.MouseButton.LeftButton:
+                if self._on_activate is not None:
+                    self._on_activate()
+            elif button == Qt.MouseButton.RightButton:
+                if self._on_menu is not None:
+                    self._on_menu()
+        except Exception:
+            LOG.debug("tray press failed", exc_info=True)
+        event.accept()
+
+
 class _Signals(QObject):
     """Worker -> GUI hand-off (Qt queues these onto the GUI thread)."""
 
