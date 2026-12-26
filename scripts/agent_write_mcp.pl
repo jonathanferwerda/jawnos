@@ -5662,8 +5662,9 @@ sub mcp_survey_begin {
 	}
 	# A write or patch is decided after its result (mcp_survey_finish): only a
 	# changed tracked file resets the budget, never a checkpoint or gitignored
-	# scratch write, a no-op, a dry-run or a refused/failed write.
-	if ($kind eq 'write') {
+	# scratch write, a no-op, a dry-run or a refused/failed write. 'progress' is
+	# the legacy label from an older McpSurvey; accept both.
+	if ($kind eq 'write' || $kind eq 'progress') {
 		return { kind => 'write', key => $key, now => $now };
 	}
 	my $st = mcp_survey_state_get($key);

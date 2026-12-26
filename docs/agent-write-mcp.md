@@ -425,7 +425,11 @@ decided after its result: only a `jawnos_write`/`jawnos_patch` that reported `ok
 counts as progress - a
 checkpoint in `.shots/`, a no-op rewrite, a `--dry-run`, a refused or failed
 write, a `jawnos_claim` (neutral bookkeeping) and a `spawn_agent` (a survey turn
-in either scope) do not reset it. A lifetime ceiling (Configure's total rows,
+in either scope) do not reset it. The pure rule reports a write/patch as the
+legacy `progress` kind so a server script started before an update still resets
+as before, while the current server accepts both `progress` and `write` and
+decides from the result; a script and library from different versions therefore
+cannot deadlock on an unknown kind. A lifetime ceiling (Configure's total rows,
 four times the hard limits by default: 120 turns or 100 min read across writes
 for one scope) refuses reads even after a write, so alternating a trivial
 tracked write with reads cannot

@@ -50,8 +50,8 @@ my $CT2 = subs::mcp_survey_limits({ turns_soft => 2, turns_hard => 5, turns_tota
 is($CT2->{turns_total_hard}, 6, 'a total turn cap at or below hard is pushed above it');
 is($CT2->{minutes_total_hard}, 26, 'a total minute cap at or below hard is pushed above it');
 
-is(subs::mcp_survey_tool_kind('jawnos_write', {}), 'write', 'a write is a progress candidate decided after its result');
-is(subs::mcp_survey_tool_kind('jawnos_patch', {}), 'write', 'a patch is a progress candidate too');
+is(subs::mcp_survey_tool_kind('jawnos_write', {}), 'progress', 'a write keeps the legacy progress label so old scripts understand it');
+is(subs::mcp_survey_tool_kind('jawnos_patch', {}), 'progress', 'a patch keeps it too');
 is(subs::mcp_survey_tool_kind('jawnos_claim', { action => 'claim' }), 'none', 'a claim is neutral bookkeeping, not a reset');
 is(subs::mcp_survey_tool_kind('jawnos_claim', { action => 'message' }), 'none', 'a claim message is neutral too');
 is(subs::mcp_survey_tool_kind('spawn_agent', { scope => 'write' }), 'read', 'a write-scope subagent is a survey turn, not a reset');

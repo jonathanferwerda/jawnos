@@ -92,15 +92,18 @@ sub mcp_survey_limits {
 # How one call counts. A write or patch is a *candidate* for progress: the
 # server checks its result after the write runs (mcp_survey_write_progress) and
 # only a changed tracked or new (untracked) file resets the budget - a
-# scratch/checkpoint file, a no-op rewrite or a refused/failed write does not. A read, grep, run, tests,
-# help, fetch or subagent (any scope: delegation is a survey turn, not a tracked
-# write by this thread) is a survey turn; the scope, clock and claim-board tools
-# are neutral bookkeeping.
+# scratch/checkpoint file, a no-op rewrite or a refused/failed write does not.
+# It keeps the legacy 'progress' label so an old server script resets on it as
+# before and a new script treats it as the post-result candidate too; an old
+# script with a new library can never fall through to a refusal on an unknown
+# kind. A read, grep, run, tests, help, fetch or subagent (any scope: delegation
+# is a survey turn, not a tracked write by this thread) is a survey turn; the
+# scope, clock and claim-board tools are neutral bookkeeping.
 sub mcp_survey_tool_kind {
 	my ($tool, $args) = @_;
 	return 'none' unless defined $tool && !ref $tool && length $tool;
 	return 'none' if $tool eq 'jawnos_privacy_scope' || $tool eq 'jawnos_time';
-	return 'write' if $tool eq 'jawnos_write' || $tool eq 'jawnos_patch';
+	return 'progress' if $tool eq 'jawnos_write' || $tool eq 'jawnos_patch';
 	return 'none' if $tool eq 'jawnos_claim';
 	return 'read';
 }
