@@ -192,7 +192,6 @@ sub claim_message_push {
 		my $ok = eval { &Websocket::send('server', \%frame) ? 1 : 0 };
 		return $ok ? 1 : 0;
 	}
-	return 0 if eval { require JawnOS::Transport; JawnOS::Transport::tcp() };
 	my @cands;
 	push @cands, $ENV{'JAWNOS_WS_SOCKET'} if defined $ENV{'JAWNOS_WS_SOCKET'} && length $ENV{'JAWNOS_WS_SOCKET'};
 	push @cands, "$root/run/ws/ws" if defined $root && length $root;
