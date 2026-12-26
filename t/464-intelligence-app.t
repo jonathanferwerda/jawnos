@@ -147,7 +147,7 @@ like($board->{'jobs'}->[0]{'created_at'}, qr/^\d+$/, 'created_at is an epoch num
 			ttl => 100,
 			teams => [
 				{
-					id => '00000001', leader => 'lead-1', root_job => '00000035', task => 'agent-teams',
+					id => 'web1', leader => 'lead-1', root_job => '00000035', task => 'agent-teams',
 					updated_at => $now - 30,
 					members => {
 						'lead-1' => { agent => 'lead-1', role => 'leader', status => 'joined', last_seen => $now - 20 },
@@ -157,7 +157,7 @@ like($board->{'jobs'}->[0]{'created_at'}, qr/^\d+$/, 'created_at is an epoch num
 						'c-1' => { state => 'acked', worker => 'worker-1', attempts => 1, lease_until => $now + 120 },
 					},
 					messages => [
-						{ id => '00000005', from => 'lead-1', to => 'leader', to_agents => [ 'lead-1' ], type => 'join', priority => 'high', text => 'worker-1 joined', created_at => $now - 15 },
+						{ id => '00000005', from => 'lead-1', to => 'leader', to_agents => [ 'lead-1' ], type => 'join', priority => 'high', text => 'worker-1 joined', time => $now - 15 },
 					],
 				},
 			],
@@ -166,6 +166,7 @@ like($board->{'jobs'}->[0]{'created_at'}, qr/^\d+$/, 'created_at is an epoch num
 		is(ref $teams_board->{'teams'}, 'ARRAY', 'the board carries the agent teams');
 		is(scalar @{ $teams_board->{'teams'} }, 1, 'one team is shaped');
 		my $team = $teams_board->{'teams'}->[0];
+		is($team->{'id'}, 'web1', 'a named team id is shaped like a numeric one');
 		is($team->{'leader'}, 'lead-1', 'the team leader is carried');
 		is(scalar @{ $team->{'members'} }, 2, 'the roster members are carried');
 		my ($worker) = grep { $_->{'agent'} eq 'worker-1' } @{ $team->{'members'} };
@@ -175,6 +176,7 @@ like($board->{'jobs'}->[0]{'created_at'}, qr/^\d+$/, 'created_at is an epoch num
 		ok($team->{'assignments'}->[0]->{'lease_until'} > $now, 'assignment lease is carried');
 		is(scalar @{ $team->{'mailbox'} }, 1, 'the team mailbox messages are carried');
 		is($team->{'mailbox'}->[0]->{'type'}, 'join', 'mailbox message type is carried');
+		is($team->{'mailbox'}->[0]->{'created_at'}, $now - 15, 'mailbox message time (seconds) becomes the carried created_at');
 		is($teams_board->{'counts'}->{'teams'}, 1, 'the team count is carried');
 		my $teams_moved = { %$teams_raw, teams => [ { %{ $teams_raw->{'teams'}->[0] }, leader => 'lead-2' } ] };
 		isnt(&subs::intelligence_claim_board(raw => $teams_moved, now => $now, ttl => 100)->{'signature'}, $teams_board->{'signature'}, 'a team change changes the signature');

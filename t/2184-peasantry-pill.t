@@ -36,6 +36,16 @@ like($board, qr/claim_team_message/, 'the team mailbox stays in the merged panel
 like($board, qr/No peasants parked right now\./, 'an empty pool has its own message');
 like($board, qr/Peasantry/, 'the commons names the peasantry');
 
+# Team, member, lease and mailbox timestamps are stored as epoch seconds; the
+# board must not divide them by 1000 (that showed a fresh team as days old).
+like($board, qr/my \$age = time\(\) - int\(\$t->\{'updated_at'\} \|\| 0\);/, 'team age is computed from the stored seconds');
+unlike($board, qr/\$t->\{'updated_at'\} \|\| 0\) \/ 1000/, 'team age is not treated as milliseconds');
+unlike($board, qr/\$m->\{'last_seen'\} \|\| 0\) \/ 1000/, 'member last seen is not treated as milliseconds');
+unlike($board, qr/\$a->\{'lease_until'\} \|\| 0\) \/ 1000/, 'assignment lease is not treated as milliseconds');
+unlike($board, qr/\$p->\{'lease_until'\} \|\| 0\) \/ 1000/, 'peasant lease is not treated as milliseconds');
+unlike($board, qr/\$p->\{'last_seen'\} \|\| 0\) \/ 1000/, 'peasant last seen is not treated as milliseconds');
+unlike($board, qr/\$m->\{'created_at'\} \|\| 0\) \/ 1000/, 'mailbox age is not treated as milliseconds');
+
 like($js, qr/ideClaimsPanelNames = \{ claims: 1, roadmap: 1, graph: 1, audit: 1, teams: 1 \}/,
 	'the panel names keep Teams and add no Peasants pill');
 like($js, qr/peasantry-and-teams view; there is no separate Peasants pill/,

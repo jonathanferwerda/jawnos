@@ -814,7 +814,7 @@ my $_claim_view = sub {
 				correlation_id => $_claim_text->($m->{'correlation_id'}),
 				to_agents => [ map { $_claim_text->($_) } grep { defined && !ref } @{ (ref $m->{'to_agents'} eq 'ARRAY') ? $m->{'to_agents'} : [] } ],
 				text => substr($_claim_text->($m->{'text'}), 0, 400),
-				created_at => int($m->{'created_at'} || 0),
+				created_at => int($m->{'time'} || $m->{'created_at'} || 0),
 			};
 		}
 		push @teams, {

@@ -127,6 +127,8 @@
 - `templates/apps/intelligence/claim_board.html.ep` + `public/js/manager/ide_agent.js` + `templates/ide.html.ep`: the merged Teams pill gains Add team and Add worker forms (character datalist from the Guide cast, resolved model chip/reason), inline notices, optimistic/refusal handling and refresh; idle worker remove, empty-team delete and member make-leader buttons; and the `public/images/peasantry/board.svg` village-green illustration behind the interactive commons and perimeter team plots (WebP mirror cached).
 - Help topic and docs describe the new controls and asset. Tests: `t/2187-teams-add-team.t`, `t/2188-teams-add-worker.t`, `t/2189-peasantry-drawing.t`, `t/2194-teams-board-manage.t`, `t/2195-teams-board-e2e.t`.
 
+**Teams board listing and timestamps — fixed 2026-12-26.** Named team rosters (any valid id such as `web1`) are listed, shaped and drawn by the board, so a team created from the Add team form appears on the next board refresh and becomes a drag target; numeric ids behave the same. Team age, member last seen, assignment lease, peasant lease and last seen are computed from the epoch seconds the stores write instead of being treated as milliseconds (a fresh team showed thousands of days since its update and leases read expired), and team mailbox messages carry their stored `time` field into the board's `created_at` so each note shows its age. Tests: `t/464-intelligence-app.t` (named team id, mailbox time shaping), `t/2184-peasantry-pill.t` (timestamp units).
+
 ## Claim lease on the team rail
 
 A claim is a lease (docs/AGENTS-concurrency.md; `lib/JawnOS/Domain/ClaimPulse.pm`): every

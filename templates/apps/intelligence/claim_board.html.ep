@@ -492,8 +492,8 @@ my $search_blob = sub {
 				   my $pchar = $p->{'character'} // '';
 				   my $pmodel = $p->{'model'} // '';
 				   my $preason = $p->{'model_reason'} // '';
-				   my $please = int(($p->{'lease_until'} || 0) / 1000); my $pleft = $please > 0 ? $please - time() : 0;
-				   my $pseen = int(($p->{'last_seen'} || 0) / 1000); my $page = $pseen > 0 ? time() - $pseen : 0; $page = 0 if $page < 0; %>
+				   my $please = int($p->{'lease_until'} || 0); my $pleft = $please > 0 ? $please - time() : 0;
+				   my $pseen = int($p->{'last_seen'} || 0); my $page = $pseen > 0 ? time() - $pseen : 0; $page = 0 if $page < 0; %>
 				<div class="claim_peasant_token claim_peasant_token_<%= $pstatus %>" data-agent="<%= $p->{'agent'} %>" data-status="<%= $pstatus %>" data-character="<%= $pchar %>" data-team-id="<%= $p->{'team_id'} // '' %>">
 					<div class="claim_peasant_figure" aria-hidden="true"><span class="claim_peasant_avatar"><%= uc(substr($pchar || $p->{'agent'} || '?', 0, 1)) %></span></div>
 					<div class="claim_peasant_body">
@@ -525,7 +525,7 @@ my $search_blob = sub {
 		<% my @members = @{ (ref $t->{'members'} eq 'ARRAY') ? $t->{'members'} : [] };
 		   my @assigns = @{ (ref $t->{'assignments'} eq 'ARRAY') ? $t->{'assignments'} : [] };
 		   my @mailbox = @{ (ref $t->{'mailbox'} eq 'ARRAY') ? $t->{'mailbox'} : [] };
-		   my $age = time() - int(($t->{'updated_at'} || 0) / 1000); $age = 0 if $age < 0; %>
+		   my $age = time() - int($t->{'updated_at'} || 0); $age = 0 if $age < 0; %>
 		<div class="claim_team" data-team-id="<%= $t->{'id'} %>">
 			<div class="claim_team_head">
 				<b><%= $t->{'id'} %></b>
@@ -540,7 +540,7 @@ my $search_blob = sub {
 				<thead><tr><th><%= &subs::ui('Agent') %></th><th><%= &subs::ui('Role') %></th><th><%= &subs::ui('Character') %></th><th><%= &subs::ui('Model') %></th><th><%= &subs::ui('Status') %></th><th><%= &subs::ui('Thread') %></th><th><%= &subs::ui('Host') %></th><th><%= &subs::ui('Last seen') %></th></tr></thead>
 				<tbody>
 					<% foreach my $m (@members) { %>
-					<% my $seen = int(($m->{'last_seen'} || 0) / 1000); my $seen_age = $seen > 0 ? time() - $seen : 0; $seen_age = 0 if $seen_age < 0; %>
+					<% my $seen = int($m->{'last_seen'} || 0); my $seen_age = $seen > 0 ? time() - $seen : 0; $seen_age = 0 if $seen_age < 0; %>
 					<tr class="claim_team_member" data-agent="<%= $m->{'agent'} %>">
 						<td><%= $m->{'agent'} %><% if (($m->{'role'} // '') ne 'leader') { %> <button type="button" class="claim_team_make_leader" title="<%= &subs::ui('Make leader') %>" aria-label="<%= &subs::ui('Make leader') %>">★</button><% } %></td>
 						<td><%= length($m->{'role'} // '') ? $m->{'role'} : '-' %></td>
@@ -560,7 +560,7 @@ my $search_blob = sub {
 				<thead><tr><th><%= &subs::ui('Correlation') %></th><th><%= &subs::ui('State') %></th><th><%= &subs::ui('Worker') %></th><th><%= &subs::ui('Attempts') %></th><th><%= &subs::ui('Lease') %></th></tr></thead>
 				<tbody>
 					<% foreach my $a (@assigns) { %>
-					<% my $lease = int(($a->{'lease_until'} || 0) / 1000); my $left = $lease > 0 ? $lease - time() : 0; %>
+					<% my $lease = int($a->{'lease_until'} || 0); my $left = $lease > 0 ? $lease - time() : 0; %>
 					<tr class="claim_team_assignment" data-corr="<%= $a->{'corr'} %>">
 						<td><%= $a->{'corr'} %></td>
 						<td class="claim_team_status"><%= length($a->{'state'} // '') ? $a->{'state'} : '-' %></td>
@@ -575,7 +575,7 @@ my $search_blob = sub {
 			<% if (@mailbox) { %>
 			<ul class="claim_team_messages">
 				<% foreach my $m (@mailbox) { %>
-				<% my $mt = int(($m->{'created_at'} || 0) / 1000); my $mt_age = $mt > 0 ? time() - $mt : 0; $mt_age = 0 if $mt_age < 0; %>
+				<% my $mt = int($m->{'created_at'} || 0); my $mt_age = $mt > 0 ? time() - $mt : 0; $mt_age = 0 if $mt_age < 0; %>
 				<li class="claim_team_message" data-message-id="<%= $m->{'id'} %>">
 					<b><%= $m->{'from'} || '?' %></b>
 					<span><%= length($m->{'to'} // '') ? $m->{'to'} : join(',', @{ $m->{'to_agents'} || [] }) %></span>
