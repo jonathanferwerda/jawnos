@@ -1669,9 +1669,44 @@ subtest 'a doc conflict keeps both sides and the source lands' => sub {
 	my (undef, $doc) = git($f->{'primary'}, 'show', 'origin/main:docs/engine.md');
 	like($doc, qr/Trunk note\./, 'the trunk doc note is kept');
 	like($doc, qr/Branch note\./, 'and the branch doc note is kept');
+	unlike($out, qr/DOC-UNION-OVERLAP/, 'append-only doc notes union without an overlap warning');
 	unlike($doc, qr/^<<<<<<< /m, 'no conflict markers remain');
 	my (undef, $st) = status($f, '--branch', 'agent/one');
 	is($st->{'ticket'}{'state'}, 'landed', 'and the ticket is landed');
+};
+
+subtest 'overlapping doc rewrites union-merge and are reported for review' => sub {
+	my $f = fixture();
+
+	# Trunk rewrites the single shared paragraph in place while the branch works.
+	my $trunk_doc = "TRUNK EDIT: the engine feature code lives in lib/feature.rs and the train owns this shared paragraph alpha.\n";
+	write_file("$f->{'primary'}/docs/engine.md", $trunk_doc);
+	git($f->{'primary'}, 'add', '--', 'docs/engine.md');
+	git($f->{'primary'}, 'commit', '-m', 'trunk: rewrite the engine doc paragraph');
+	git($f->{'primary'}, 'push', 'origin', 'main');
+
+	# The branch rewrites the SAME paragraph differently and adds a source file.
+	my $branch_doc = "BRANCH EDIT: the engine feature code lives in lib/feature.rs and the worktree owns this shared paragraph beta.\n";
+	write_file("$f->{'wt1'}/docs/engine.md", $branch_doc);
+	write_file("$f->{'wt1'}/one.txt", "one\n");
+	git($f->{'wt1'}, 'add', '--', 'docs/engine.md', 'one.txt');
+	my ($cc, $co) = git($f->{'wt1'}, 'commit', '-m', 'one: rewrite the same doc paragraph and add a source file');
+	die "commit: $co" if $cc != 0;
+
+	my ($erc, $eout) = enqueue($f, $f->{'wt1'});
+	is($erc, 0, 'the branch enqueues through an overlapping doc conflict') or diag($eout);
+	my ($rc, $out) = coordinator($f, '--train-size', '1', '--jobs', '1', '--no-restart');
+	is($rc, 0, 'the coordinator drains') or diag($out);
+
+	my (undef, $one) = git($f->{'primary'}, 'show', 'origin/main:one.txt');
+	is($one, 'one', 'the source change landed');
+	my (undef, $doc) = git($f->{'primary'}, 'show', 'origin/main:docs/engine.md');
+	like($doc, qr/TRUNK EDIT/, 'the trunk paragraph is kept by the union');
+	like($doc, qr/BRANCH EDIT/, 'the branch paragraph is kept by the union');
+	unlike($doc, qr/^<<<<<<< /m, 'no conflict markers remain');
+	like($out, qr/DOC-UNION-OVERLAP/, 'overlapping doc edits are reported to the console/event, not landed silently');
+	my (undef, $st) = status($f, '--branch', 'agent/one');
+	is($st->{'ticket'}{'state'}, 'landed', 'and the union-merged ticket still lands');
 };
 
 subtest 'a conflicting ticket is refused before the train or the suite runs' => sub {

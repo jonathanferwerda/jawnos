@@ -190,6 +190,58 @@ sub run_in {
 # stage-1 base, stage-2 ours and stage-3 theirs blobs (`git merge-file
 # --union`) and staging the result. Returns (ok, message); a result that still
 # contains conflict markers is refused.
+# Split a doc into normalized non-trivial prose blocks for duplicate detection.
+sub doc_union_blocks {
+	my ($text) = @_;
+	$text = '' unless defined $text;
+	my @blocks;
+	for my $b (split /\n{2,}/, $text) {
+		$b =~ s/^\s+|\s+$//g;
+		$b =~ s/\s+/ /g;
+		next if length($b) < 24;
+		next unless $b =~ /[A-Za-z]/;
+		next if $b =~ /^[|=~#\-\s\d.:]+$/;
+		push @blocks, $b;
+	}
+	return @blocks;
+}
+
+# Prose blocks the union driver repeated (shared context emitted from both
+# sides, or both competing rewrites of the same region).
+sub doc_union_duplicates {
+	my ($merged) = @_;
+	my (%count, @order);
+	for my $b (doc_union_blocks($merged)) {
+		push @order, $b unless $count{$b};
+		$count{$b}++;
+	}
+	my @dups;
+	for my $b (@order) {
+		next unless $count{$b} > 1;
+		my $preview = substr($b, 0, 80);
+		push @dups, $preview unless grep { $_ eq $preview } @dups;
+	}
+	return @dups;
+}
+
+# The safe shared-notes union: both sides are the base plus independent tail
+# additions (the base is a prefix of each side). In-place paragraph rewrites are
+# not tail appends and overlap in the merge.
+sub doc_union_is_tail_append {
+	my ($base, $ours, $theirs) = @_;
+	return 0 unless defined $base && length $base;
+	for my $side ($ours, $theirs) {
+		return 0 unless defined $side && length $side;
+		my $b = $base;
+		my $s = $side;
+		$b =~ s/\s+\z//;
+		$s =~ s/\s+\z//;
+		return 0 unless index($s, $b) == 0;
+		return 0 unless length($s) > length($b);
+	}
+	return 1;
+}
+
 sub resolve_doc_union {
 	my ($dir, $path) = @_;
 	return (0, 'no path') unless defined $path && length $path;
@@ -234,6 +286,19 @@ sub resolve_doc_union {
 	close $out;
 	my ($arc, $aout) = run_in($root, 'git', 'add', '--', $path);
 	return (0, "cannot stage merged $path: $aout") if $arc != 0;
+	my @dups = doc_union_duplicates($merged);
+	my $append_only = doc_union_is_tail_append($blob{1}, $blob{2}, $blob{3});
+	my $overlap = (@dups || !$append_only) ? 1 : 0;
+	if ($overlap) {
+		my $snippets = join(' | ', @dups[0 .. 2]);
+		my $detail = @dups ? "duplicated blocks: $snippets" : 'both competing prose versions were kept';
+		my $report = "overlapping doc edits union-merged in $path (merge conflicts=$mrc; $detail); review the merged paragraph and split or tidy duplicated prose";
+		print STDOUT "DOC-UNION-OVERLAP $report\n";
+		return (1, "union; DOC-UNION-OVERLAP $report", {
+			overlap => 1, conflicts => $mrc, duplicates => \@dups,
+			append_only => $append_only, report => $report,
+		});
+	}
 	return (1, 'union');
 }
 

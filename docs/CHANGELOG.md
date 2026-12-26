@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-26
 
+- v0.1.7462 - lander: report overlapping doc union merges instead of silent both-sides
 - v0.1.7461 - engine: jawn-web A6 content-process timers and input-to-JS
 - engine: jawn-web A6 content-process script execution
 - v0.1.7460 - t/23: list device.state bridge method
