@@ -318,6 +318,11 @@ async function officePptxParseSlide(ctx, slidePath, slidesBaseDir) {
 	rels = officeDocxParseRels(relsRoot);
 	var cSld = officeDocxFindFirst(root, 'cSld');
 	var spTree = cSld ? officeDocxChildByLocal(cSld, 'spTree') : null;
+	// Transitions and animations are dropped and reported (docs/office-roadmap.md
+	// §6.3, Presentation dropped): a p:transition or p:timing on the slide XML
+	// is counted once per slide, the same way other dropped parts are.
+	if (officeDocxChildByLocal(root, 'transition')) { ctx.incDrop('transitions'); }
+	if (officeDocxChildByLocal(root, 'timing')) { ctx.incDrop('animations'); }
 	var shapes = [];
 	var nextShapeId = 1;
 

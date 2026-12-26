@@ -183,6 +183,21 @@ function officeFormulaAstHasBareName(root) {
 	return false;
 }
 
+function officeFormulaAstHasUnknownName(root, ctx, currentSheet) {
+	var stack = [root];
+	while (stack.length) {
+		var node = stack.pop();
+		if (!node || typeof node !== 'object') { continue; }
+		if (node.type === 'name') {
+			var resolveCtx = { currentSheet: currentSheet, sheetByName: ctx.sheetByName, sheetByLower: ctx.sheetByLower, names: ctx.names };
+			if (!officeFormulaResolveName(resolveCtx, node)) { return true; }
+		}
+		var kids = officeFormulaAstChildren(node);
+		for (var i = 0; i < kids.length; i++) { stack.push(kids[i]); }
+	}
+	return false;
+}
+
 function officeFormulaParseInternal(f) {
 	var s = String(f).slice(1);
 	var pos = 0;
@@ -1258,9 +1273,76 @@ function officeFormulaMakeContext(model, opts) {
 	return {
 		model: model, sheets: model.sheets, currentSheet: 0, steps: 0,
 		sheetByName: sheetByName, sheetByLower: sheetByLower, widths: widths,
+		names: officeFormulaNamedRanges(model),
 		date1904: date1904, today: todayCivil, todaySerial: todaySerial, nowFrac: nowFrac,
 		variables: variables
 	};
+}
+
+// Named ranges (docs/office-roadmap.md §4.3, §6.3): model.names maps an upper
+// NAME to its sheet reference, such as 'Sheet1!$A$1:$B$2' or 'Sheet1!$B$1'.
+// Resolved to a rect in the workbook context when a formula asks for it; an
+// unparseable name is simply absent (so it stays #NAME? like an unknown name).
+function officeFormulaNamedRanges(model) {
+	var out = Object.create ? Object.create(null) : {};
+	if (!model || !model.names || typeof model.names !== 'object' || Array.isArray(model.names)) { return out; }
+	Object.keys(model.names).slice(0, 100).forEach(function(rawName) {
+		var name = String(rawName).toUpperCase();
+		if (!/^[A-Z_\\][A-Z0-9_.]{0,63}$/.test(name)) { return; }
+		var ref = model.names[rawName];
+		if (typeof ref !== 'string') { return; }
+		ref = ref.replace(/^\s+|\s+$/g, '');
+		if (ref.length > 1024) { return; }
+		var sheet = null;
+		var rest = ref;
+		var bang = ref.lastIndexOf('!');
+		if (bang >= 0) {
+			var sheetPart = ref.slice(0, bang);
+			rest = ref.slice(bang + 1);
+			if (sheetPart.charAt(0) === "'" && sheetPart.charAt(sheetPart.length - 1) === "'") {
+				sheetPart = sheetPart.slice(1, -1).replace(/''/g, "'");
+			}
+			if (!sheetPart) { return; }
+			sheet = sheetPart;
+		}
+		var m1 = /^\$?([A-Za-z]+)\$?(\d+)$/.exec(rest);
+		var m2 = /^\$?([A-Za-z]+)\$?(\d+)\s*:\s*\$?([A-Za-z]+)\$?(\d+)$/.exec(rest);
+		var c1;
+		var r1;
+		var c2;
+		var r2;
+		if (m2) {
+			c1 = officeFormulaColumnIndex(m2[1]);
+			r1 = parseInt(m2[2], 10) - 1;
+			c2 = officeFormulaColumnIndex(m2[3]);
+			r2 = parseInt(m2[4], 10) - 1;
+		}
+		else if (m1) {
+			c1 = officeFormulaColumnIndex(m1[1]);
+			r1 = parseInt(m1[2], 10) - 1;
+			c2 = c1;
+			r2 = r1;
+		}
+		else { return; }
+		if (!isFinite(r1) || !isFinite(r2) || c1 < 0 || c2 < 0 || r1 < 0 || r2 < 0) { return; }
+		if (c1 > c2) { var tc = c1; c1 = c2; c2 = tc; }
+		if (r1 > r2) { var tr = r1; r1 = r2; r2 = tr; }
+		out[name] = { sheet: sheet, r1: r1, r2: r2, c1: c1, c2: c2 };
+	});
+	return out;
+}
+
+// A named range used as a formula operand: expanded to its sheet rect on the
+// current sheet (or its own sheet when the name carries one). The AST node
+// records the resolved rect and sheet so the evaluator, dependency collector
+// and a second recalc pass all read the same place.
+function officeFormulaResolveName(ctx, node) {
+	if (!node || node.type !== 'name' || !ctx || !ctx.names) { return null; }
+	var rect = ctx.names[node.name];
+	if (!rect) { return null; }
+	var sheet = rect.sheet === null || rect.sheet === undefined ? ctx.currentSheet : officeFormulaResolveSheet(ctx, rect.sheet, ctx.currentSheet);
+	if (sheet < 0) { return null; }
+	return { sheet: sheet, r1: rect.r1, r2: rect.r2, c1: rect.c1, c2: rect.c2 };
 }
 
 function officeFormulaResolveSheet(ctx, name, currentSheet) {
@@ -1334,7 +1416,14 @@ function officeFormulaEvalNode(ctx, node) {
 		return officeFormulaTextTyped(String(variableValue));
 	}
 	if (node.type === 'bool') { return officeFormulaBoolTyped(!!node.value); }
-	if (node.type === 'name') { return officeFormulaErrorTyped('#NAME?'); }
+	if (node.type === 'name') {
+		var named = officeFormulaResolveName(ctx, node);
+		if (!named) { return officeFormulaErrorTyped('#NAME?'); }
+		if (named.r1 === named.r2 && named.c1 === named.c2) {
+			return officeFormulaReadCellTyped(ctx, named.sheet, named.r1, named.c1);
+		}
+		return { kind: 'range', sheet: named.sheet, r1: named.r1, r2: named.r2, c1: named.c1, c2: named.c2 };
+	}
 	if (node.type === 'error') { return officeFormulaErrorTyped(node.value || '#REF!'); }
 	if (node.type === 'ref') {
 		sheetIdx = officeFormulaResolveSheet(ctx, node.sheet, ctx.currentSheet);
@@ -2260,6 +2349,15 @@ function officeFormulaCollectRefRects(ctx, root, currentSheet, rects) {
 				rects.push({ sheet: rangeSheet, r1: node.r1, r2: node.r2, c1: node.c1, c2: node.c2 });
 			}
 		}
+		else if (node.type === 'name') {
+			// A named range is a dependency too: recalculate its dependants when
+			// a cell inside it changes.
+			var nameCtx = { currentSheet: currentSheet, sheetByName: ctx.sheetByName, sheetByLower: ctx.sheetByLower, names: ctx.names };
+			var namedRect = officeFormulaResolveName(nameCtx, node);
+			if (namedRect) {
+				rects.push({ sheet: namedRect.sheet, r1: namedRect.r1, r2: namedRect.r2, c1: namedRect.c1, c2: namedRect.c2 });
+			}
+		}
 		var kids = officeFormulaAstChildren(node);
 		for (var i = 0; i < kids.length; i++) { stack.push(kids[i]); }
 	}
@@ -2288,7 +2386,7 @@ function officeFormulaCollectFormulaCells(ctx) {
 				var parsed = officeFormulaParseInternal(cell.f);
 				if (parsed && parsed.ast) {
 					info.ast = parsed.ast;
-					if (officeFormulaAstHasBareName(info.ast)) { info.parseError = '#NAME?'; }
+					if (officeFormulaAstHasUnknownName(info.ast, ctx, s)) { info.parseError = '#NAME?'; }
 					officeFormulaCollectRefRects(ctx, info.ast, s, info.depRects);
 				}
 				else { info.parseError = parsed && parsed.error ? parsed.error : '#VALUE!'; }

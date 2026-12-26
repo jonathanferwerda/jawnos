@@ -115,7 +115,7 @@ this file; an existing task slug is skipped.
 | `docs/guide-contract.md` | **built — first slice** | the twelve-verb Guide contract (six core and six record verbs), its semantic candidate resolver, the rollback setting and the replay harness |
 | `docs/affect-roadmap.md` | **active** | the personable machine: feelings, voice prosody, the Prolog/logic question |
 | `docs/personality-roadmap.md` | **active** | the House persona: one character across Guide/associate/voice, its name and face, the Health tuning panel |
-| `docs/office-roadmap.md` | **complete — 2026-12-24** | Writer, Spreadsheet and Presentation: Phases 0–5 landed — previews and round-trips, the grid with formulas, hidden rows/columns and cell hyperlinks, PDF markup and export, Worker-side parsing, remote read-only machine reads and verified Guide office actions |
+| `docs/office-roadmap.md` | **complete — 2026-12-25** | Writer, Spreadsheet and Presentation: Phases 0–5 landed — previews and round-trips, the grid with formulas, hidden rows/columns and cell hyperlinks, PDF markup and export, Worker-side parsing, remote read-only machine reads and verified Guide office actions; next five slices (table merges, named ranges, active sheet, column widths, PPTX transitions report, page columns) |
 | `docs/transcription-roadmap.md` | **complete — 2026-11-27** | whisper roles, the shelved sherpa path, and the remaining operational work |
 | `docs/AGENTS-roadmap.md` | **active** | deferred operational items |
 | `docs/power-log.md` | **built — S1–S5 landed 2026-12-25** | 60s power samples with version stamp, tiered retention to 1y, WebUI presence, `/manager/power/history`, Process Monitor History, System card press |

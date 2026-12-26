@@ -22,6 +22,9 @@ chart/pivot import report, PDF text wrapping beside a floating Writer picture an
 (Web Worker) document parsing are in the tree on top of that (2026-12-24). Remote reads
 (the machine picker reading a peer's office files read-only) and the Guide's office actions
 reading their writes back live are in the tree on top of that (2026-12-24); Phase 5 is complete.
+Next five slices are in the tree (2026-12-25): Writer table merges (`w:gridSpan`/`w:vMerge`),
+Spreadsheet named ranges, active sheet and column widths, PPTX slide transitions/animations in
+the import report, Writer page columns, and merged Writer cells drawn in the page view.
 **Entry point:** `docs/roadmap.md`.
 **Working rule:** this document is updated in the same landing as any Office work. A change that
 moves a phase, a trust rule, the file map or a landing note edits this file before it is queued.
@@ -931,6 +934,15 @@ generated registry, hand-written fallback speech and golden fixture in step. `t/
 and `t/office-guide-actions.t` drive the real routes, the relay and the live app-action bridge
 (confirmation staging, create, document read, variables, CSV import and export, verification and
 errors). **Phase 5 is complete (2026-12-24).**
+
+**Office next five slices (2026-12-25).** Five gaps named in the contract landed together: 
+- **Writer table merges** — `09_docx.js` now keeps a Word table's `w:gridSpan` and `w:vMerge` on the cell (`span` and `vmerge: 'restart'|'continue'`, the covered slaves pushed with `spanSlave`) instead of flattening them into empty cells, and the DOCX exporter writes `w:gridSpan` / `w:vMerge` (with the combined `tcW`) back out. The page view (`08_writer.js`) draws the merged cell with `colspan`/`rowspan`, the PDF export spans the columns and skips covered cells, and the save route shape-checks `span` (2–100) and `vmerge`.
+- **Spreadsheet named ranges, active sheet and column widths** — XLSX import reads `Workbook.Names`, `Workbook.Views.ActiveTab` and `!cols` widths into `model.names`, `model.activeSheet` and `sheet.colWidths` (`wch`/`wpx` → whole pixels), and export writes them back. The formula engine resolves a named range as an operand and as a dependency (`officeFormulaNamedRanges`), so `=SUM(Sales)` recalculates when a covered cell changes, while an unknown name stays `#NAME?`. The grid reopens on the recorded active sheet.
+- **Presentation transitions and animations reported** — a slide carrying `p:transition` or `p:timing` counts `transitions` / `animations` in the PPTX import report's dropped list.
+- **Writer page columns** — a multi-column `w:cols` section keeps its count on `page.columns` (2–6), the Writer page lays the body out in columns, and the DOCX export writes `w:cols` back.
+- **Writer merged cells in the page view** — the `colspan`/`rowspan` drawing above.
+
+`t/office-next5.t` pins the five slices (the pure DOCX/PPTX/formula/sheet modules in a bare node vm).
 
 **Done when:** a private document is invisible while locked and sealed at rest; two devices
 produce a conflict revision instead of losing one; the Guide creates a document without ever

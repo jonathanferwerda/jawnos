@@ -1296,31 +1296,42 @@ async function officeDocxImpTable(tblNode, ctx, depth) {
 			var tcNode = tcNodes[c];
 			var tcPr = officeDocxChildByLocal(tcNode, 'tcPr');
 			var span = 1;
-			var verticalContinue = false;
+			var vmerge = '';
 			if (tcPr) {
 				var spanNode = officeDocxChildByLocal(tcPr, 'gridSpan');
 				if (spanNode) {
 					var parsedSpan = parseInt(officeDocxAttr(spanNode, 'val'), 10);
-					if (isFinite(parsedSpan) && parsedSpan > 1) { span = parsedSpan; }
+					if (isFinite(parsedSpan) && parsedSpan > 1) { span = Math.min(parsedSpan, 100); }
 				}
 				var mergeNode = officeDocxChildByLocal(tcPr, 'vMerge');
-				if (mergeNode && String(officeDocxAttr(mergeNode, 'val') || '') !== 'restart') {
-					verticalContinue = true;
+				if (mergeNode) {
+					vmerge = String(officeDocxAttr(mergeNode, 'val') || '').toLowerCase() === 'restart' ? 'restart' : 'continue';
 				}
 			}
-			if (verticalContinue) {
-				row.push({ blocks: [officeDocxEmptyParaBlock()] });
-			}
-			else {
+			// Merges stay on the cell (docs/office-roadmap.md §6.3): span is the
+			// horizontal gridSpan and vmerge 'restart'/'continue' the vertical
+			// merge, so export writes the merged cells back instead of losing
+			// them as empty cells. The spanned slaves are still pushed so the
+			// row keeps its column positions.
+			var cell = vmerge === 'continue'
+				? { blocks: [officeDocxEmptyParaBlock()], vmerge: 'continue' }
+				: { blocks: [] };
+			if (vmerge === 'restart') { cell.vmerge = 'restart'; }
+			if (vmerge !== 'continue') {
 				var cellBlocks = await officeDocxImpBlocksFromNodes(
 					officeDocxElementChildren(tcNode), ctx, false, depth + 1);
 				if (!cellBlocks.length) { cellBlocks = [officeDocxEmptyParaBlock()]; }
-				row.push({ blocks: cellBlocks });
+				cell.blocks = cellBlocks;
 			}
 			if (span > 1) {
+				cell.span = span;
 				officeDocxImpInc(ctx.converted, 'tableMerges');
+			}
+			if (vmerge) { officeDocxImpInc(ctx.converted, 'tableMerges'); }
+			row.push(cell);
+			if (span > 1) {
 				for (var spanned = 1; spanned < span; spanned++) {
-					row.push({ blocks: [officeDocxEmptyParaBlock()] });
+					row.push({ blocks: [officeDocxEmptyParaBlock()], spanSlave: true });
 				}
 			}
 		}
@@ -1607,6 +1618,9 @@ async function officeDocxParseInner(zip, opts) {
 		if (colsNode) {
 			var colCount = parseInt(officeDocxAttr(colsNode, 'num'), 10);
 			if (isFinite(colCount) && colCount > 1) {
+				// A multi-column section keeps its count (docs/office-roadmap.md
+				// §4.2, §6.3): the page renders in columns and exports w:cols back.
+				page.columns = Math.min(colCount, 6);
 				officeDocxImpInc(ctx.converted, 'columns');
 			}
 		}
@@ -1770,6 +1784,10 @@ function officeDocxNormPage(pageIn) {
 	};
 	if (String(page.orient || '').toLowerCase() === 'landscape') {
 		normalized.orient = 'landscape';
+	}
+	var columns = parseInt(page.columns, 10);
+	if (isFinite(columns) && columns > 1) {
+		normalized.columns = Math.min(columns, 6);
 	}
 	if (normalized.marginMm.l + normalized.marginMm.r >= normalized.wMm) {
 		normalized.marginMm.l = 20;
@@ -2008,12 +2026,30 @@ function officeDocxExpTableXml(block, ctx) {
 		for (var c = 0; c < nCols; c++) {
 			var cell = c < row.length ? row[c] : null;
 			var cellBlocks = [];
+			var cellSpan = 1;
+			var cellVmerge = '';
+			var cellSlave = false;
+			if (cell && typeof cell === 'object' && !Array.isArray(cell)) {
+				var spanValue = parseInt(cell.span, 10);
+				if (isFinite(spanValue) && spanValue > 1) {
+					cellSpan = Math.min(spanValue, nCols - c);
+				}
+				if (cell.vmerge === 'restart' || cell.vmerge === 'continue') { cellVmerge = cell.vmerge; }
+				if (cell.spanSlave === true) { cellSlave = true; }
+			}
+			if (cellSlave) { continue; }
 			if (Array.isArray(cell)) { cellBlocks = cell; }
 			else if (cell && Array.isArray(cell.blocks)) { cellBlocks = cell.blocks; }
 			else if (cell && Array.isArray(cell.runs)) { cellBlocks = [{ type: 'p', runs: cell.runs }]; }
 			else if (cell && typeof cell === 'object' && cell.type) { cellBlocks = [cell]; }
-			out += '<w:tc><w:tcPr><w:tcW w:w="' + colsDxa[c] + '" w:type="dxa"/></w:tcPr>';
-			if (!cellBlocks.length) {
+			var cellWidthDxa = 0;
+			for (var wc = c; wc < c + cellSpan && wc < nCols; wc++) { cellWidthDxa += colsDxa[wc]; }
+			out += '<w:tc><w:tcPr><w:tcW w:w="' + cellWidthDxa + '" w:type="dxa"/>';
+			if (cellSpan > 1) { out += '<w:gridSpan w:val="' + cellSpan + '"/>'; }
+			if (cellVmerge === 'restart') { out += '<w:vMerge w:val="restart"/>'; }
+			else if (cellVmerge === 'continue') { out += '<w:vMerge/>'; }
+			out += '</w:tcPr>';
+			if (cellVmerge === 'continue' || !cellBlocks.length) {
 				out += '<w:p><w:r><w:t xml:space="preserve"> </w:t></w:r></w:p>';
 			}
 			else {
@@ -2022,6 +2058,7 @@ function officeDocxExpTableXml(block, ctx) {
 				});
 			}
 			out += '</w:tc>';
+			c += cellSpan - 1;
 		}
 		out += '</w:tr>';
 	});
@@ -2105,6 +2142,10 @@ function officeDocxExpSectPrXml(ctx) {
 		'" w:bottom="' + officeDocxMmToDxa(page.marginMm.b) +
 		'" w:left="' + officeDocxMmToDxa(page.marginMm.l) +
 		'" w:header="720" w:footer="720" w:gutter="0"/>';
+	var pageCols = parseInt(page.columns, 10);
+	if (isFinite(pageCols) && pageCols > 1) {
+		out += '<w:cols w:num="' + Math.min(pageCols, 6) + '"/>';
+	}
 	out += '</w:sectPr>';
 	return out;
 }

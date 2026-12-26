@@ -1050,7 +1050,7 @@ function officeGridLoadDocument(uuid, onDone) {
 				version: doc.version !== undefined ? doc.version : (response.version !== undefined ? response.version : ''),
 				title: doc.title || '',
 				model: model,
-				activeSheet: 0,
+				activeSheet: (function() { var t = parseInt(model.activeSheet, 10); return (isFinite(t) && t >= 0 && t < model.sheets.length) ? t : 0; })(),
 				dirty: false,
 				saving: false,
 				queued: false,

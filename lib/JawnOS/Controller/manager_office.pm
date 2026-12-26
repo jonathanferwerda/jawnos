@@ -1062,21 +1062,38 @@ sub action_99964 {
 						if ($table_cells > 10000) {
 							return $fail_writer->(413, 'the writer document is over the save cap');
 						}
-						for my $cell (@{ $row }) {
-							my @cell_blocks;
-							if (ref $cell eq 'ARRAY') {
-								@cell_blocks = @{ $cell };
-							}
-							elsif (ref $cell eq 'HASH' && ref $cell->{'blocks'} eq 'ARRAY') {
-								@cell_blocks = @{ $cell->{'blocks'} };
-							}
-							else {
-								return $fail_writer->(400, 'a writer table cell must be a blocks list');
-							}
-							for my $cell_block (@cell_blocks) {
-								return 0 unless $walk->($cell_block, $depth + 1);
+				for my $cell (@{ $row }) {
+					my @cell_blocks;
+					if (ref $cell eq 'ARRAY') {
+						@cell_blocks = @{ $cell };
+					}
+					elsif (ref $cell eq 'HASH' && ref $cell->{'blocks'} eq 'ARRAY') {
+						@cell_blocks = @{ $cell->{'blocks'} };
+					}
+					else {
+						return $fail_writer->(400, 'a writer table cell must be a blocks list');
+					}
+					# A merged cell (docs/office-roadmap.md §6.3): the importer keeps span
+					# (1..100) and vmerge ('restart' or 'continue') on the cell object, so
+					# the save route shape-checks both and keeps the merge across a save.
+					if (ref $cell eq 'HASH') {
+						if (exists $cell->{'span'}) {
+							my $span = $cell->{'span'};
+							unless (defined $span && !ref $span && $span =~ /^\d+$/ && $span >= 2 && $span <= 100) {
+								return $fail_writer->(400, 'a writer table cell span must be a number from 2 to 100');
 							}
 						}
+						if (exists $cell->{'vmerge'}) {
+							my $vm = $cell->{'vmerge'};
+							unless (defined $vm && !ref $vm && ($vm eq 'restart' || $vm eq 'continue')) {
+								return $fail_writer->(400, 'a writer table cell vmerge must be restart or continue');
+							}
+						}
+					}
+					for my $cell_block (@cell_blocks) {
+						return 0 unless $walk->($cell_block, $depth + 1);
+					}
+				}
 					}
 				}
 				unless ($seen_rows) {

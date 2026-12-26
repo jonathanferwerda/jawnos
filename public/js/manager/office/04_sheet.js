@@ -271,6 +271,26 @@ function officeSheetXlsxModel(workbook, rawBytes) {
 	if (workbook.Workbook && workbook.Workbook.WBProps && workbook.Workbook.WBProps.date1904 === true) {
 		model.date1904 = true;
 	}
+	// The active sheet and the workbook's named ranges are preserved
+	// (docs/office-roadmap.md §4.3, §6.3): names stay a plain map of
+	// NAME -> sheet reference, and the grid opens on the sheet the file had.
+	var views = (workbook.Workbook && Array.isArray(workbook.Workbook.Views)) ? workbook.Workbook.Views : [];
+	var activeTab = views.length && views[0] ? parseInt(views[0].ActiveTab, 10) : NaN;
+	if (isFinite(activeTab) && activeTab >= 0 && activeTab < names.length) { model.activeSheet = activeTab; }
+	var modelNames = {};
+	var namesIn = (workbook.Workbook && Array.isArray(workbook.Workbook.Names)) ? workbook.Workbook.Names : [];
+	var nameCount = 0;
+	for (var ni = 0; ni < namesIn.length && nameCount < 100; ni++) {
+		var def = namesIn[ni];
+		if (!def || typeof def !== 'object') { continue; }
+		var defName = String(def.Name || '');
+		var defRef = String(def.Ref || '');
+		if (!/^[A-Za-z_\\][A-Za-z0-9_.]{0,63}$/.test(defName) || !defRef || defRef.length > 1024 || /[\x00-\x1f]/.test(defRef)) { continue; }
+		if (Object.prototype.hasOwnProperty.call(modelNames, defName)) { continue; }
+		modelNames[defName] = defRef;
+		nameCount++;
+	}
+	if (nameCount) { model.names = modelNames; }
 	var metaSheets = (workbook.Workbook && Array.isArray(workbook.Workbook.Sheets)) ? workbook.Workbook.Sheets : [];
 	var hasFormula = false;
 	names.forEach(function(name, sheetIndex) {
@@ -401,6 +421,25 @@ function officeSheetXlsxModel(workbook, rawBytes) {
 			});
 		}
 		if (hiddenCols.length) { sheetOut.hiddenCols = hiddenCols; }
+		// Column widths (docs/office-roadmap.md §6.3, Spreadsheet preserved: row/column
+		// sizes): SheetJS reports a column's character width as wch (pixels as wpx).
+		// The grid stores whole pixels (28..500), so a width maps to px and back.
+		var widthsOut = [];
+		if (ws && Array.isArray(ws['!cols'])) {
+			ws['!cols'].forEach(function(colInfo, index) {
+				if (!colInfo || typeof colInfo !== 'object' || colInfo.hidden === true) { return; }
+				var wpx = Number(colInfo.wpx);
+				var wch = Number(colInfo.wch !== undefined ? colInfo.wch : colInfo.width);
+				var px = NaN;
+				if (isFinite(wpx) && wpx > 0) { px = Math.round(wpx); }
+				else if (isFinite(wch) && wch > 0) { px = Math.round(wch * 7 + 5); }
+				if (!isFinite(px) || px < 28 || px > 500) { return; }
+				while (widthsOut.length < index) { widthsOut.push(null); }
+				widthsOut[index] = px;
+			});
+		}
+		while (widthsOut.length && (widthsOut[widthsOut.length - 1] === null || widthsOut[widthsOut.length - 1] === undefined)) { widthsOut.pop(); }
+		if (widthsOut.length) { sheetOut.colWidths = widthsOut; }
 		model.sheets.push(sheetOut);
 	});
 	var objectReport = (typeof officeSheetXlsxObjectReport == 'function') ? officeSheetXlsxObjectReport(rawBytes) : { charts: 0, pivots: 0 };
@@ -597,13 +636,49 @@ function officeSheetBuildXlsxBytes(onDone) {
 					});
 					if (xlsxCols.length) { ws['!cols'] = xlsxCols; }
 				}
+				var modelWidths = (sheet && Array.isArray(sheet.colWidths)) ? sheet.colWidths : null;
+				if (modelWidths && modelWidths.length) {
+					var widthsXlsx = (ws['!cols'] && ws['!cols'].slice()) || [];
+					modelWidths.forEach(function(wpx, index) {
+						if (wpx === null || wpx === undefined) { return; }
+						var px = Math.trunc(Number(wpx));
+						if (!isFinite(px) || px < 28 || px > 500 || index > 499) { return; }
+						if (!widthsXlsx[index] || typeof widthsXlsx[index] !== 'object') { widthsXlsx[index] = {}; }
+						widthsXlsx[index].wch = Math.max(1, Math.round((px - 5) / 7 * 100) / 100);
+						if (index > maxC) { maxC = index; }
+					});
+					if (widthsXlsx.length) { ws['!cols'] = widthsXlsx; }
+				}
 				ws['!ref'] = written
 					? XLSX.utils.encode_range({ s: { r: 0, c: 0 }, e: { r: maxR, c: maxC } })
 					: 'A1';
 				XLSX.utils.book_append_sheet(wb, ws, officeSheetXlsxLegalName(sheet && sheet.name, sheetIndex, usedNames));
 			});
+			var usedNamesCount = Object.keys(usedNames).length;
 			if (model.date1904 === true) {
-				wb.Workbook = { WBProps: { date1904: true } };
+				wb.Workbook = wb.Workbook || {};
+				wb.Workbook.WBProps = wb.Workbook.WBProps || {};
+				wb.Workbook.WBProps.date1904 = true;
+			}
+			if (model.activeSheet !== undefined) {
+				var activeOut = parseInt(model.activeSheet, 10);
+				if (isFinite(activeOut) && activeOut >= 0 && activeOut < usedNamesCount) {
+					wb.Workbook = wb.Workbook || {};
+					wb.Workbook.Views = [ { ActiveTab: activeOut } ];
+				}
+			}
+			if (model.names && typeof model.names === 'object' && !Array.isArray(model.names)) {
+				var defsOut = [];
+				Object.keys(model.names).slice(0, 100).forEach(function(defName) {
+					if (!/^[A-Za-z_\\][A-Za-z0-9_.]{0,63}$/.test(defName)) { return; }
+					var defRef = model.names[defName];
+					if (typeof defRef !== 'string' || !defRef || defRef.length > 1024) { return; }
+					defsOut.push({ Name: defName, Ref: defRef });
+				});
+				if (defsOut.length) {
+					wb.Workbook = wb.Workbook || {};
+					wb.Workbook.Names = defsOut;
+				}
 			}
 			var buf = XLSX.write(wb, { type: 'array', bookType: 'xlsx' });
 			done(buf, officeSheetXlsxFilename(state.title || ''));

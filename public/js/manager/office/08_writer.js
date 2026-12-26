@@ -492,9 +492,35 @@ function officeWriterRenderTable(block, editable) {
 	rowsSpec.forEach(function(spec) {
 		var tr = document.createElement('tr');
 		var cells = Array.isArray(spec.cells) ? spec.cells : [];
-		cells.forEach(function(cell, cellIndex) {
+		for (var cellIndex = 0; cellIndex < cells.length; cellIndex++) {
+			var cell = cells[cellIndex];
+			// A merged cell (docs/office-roadmap.md §6.3): the importer keeps span on
+			// the anchor and a vmerge 'continue' on each covered cell below, and
+			// pushes the spanned slaves in the row. Skip the slaves and emit
+			// colspan/rowspan so the merged cell draws as it did in Word.
+			if (cell && typeof cell == 'object' && (cell.vmerge === 'continue' || cell.spanSlave)) { continue; }
+			var colspan = 1;
+			var rowspan = 1;
+			if (cell && typeof cell == 'object') {
+				var spanValue = parseInt(cell.span, 10);
+				if (isFinite(spanValue) && spanValue > 1) { colspan = spanValue; }
+				if (cell.vmerge === 'restart') {
+					var col = cellIndex;
+					var below = sourceRows.indexOf(spec.cells);
+					if (below >= 0) {
+						for (var nr = below + 1; nr < sourceRows.length; nr++) {
+							var nextRow = sourceRows[nr];
+							var belowCell = Array.isArray(nextRow) ? nextRow[col] : null;
+							if (belowCell && typeof belowCell == 'object' && belowCell.vmerge === 'continue') { rowspan++; }
+							else { break; }
+						}
+					}
+				}
+			}
 			var td = document.createElement(spec.isHeader ? 'th' : 'td');
 			td.className = 'office_writer_cell';
+			if (colspan > 1) { td.setAttribute('colspan', String(colspan)); }
+			if (rowspan > 1) { td.setAttribute('rowspan', String(rowspan)); }
 			if (cell && typeof cell == 'object' && Array.isArray(cell.blocks) && cell.blocks.length) {
 				cell.blocks.forEach(function(cellBlock, blockIndex) {
 					var firstEditable = editable && blockIndex === 0 && !!cellBlock
@@ -512,7 +538,8 @@ function officeWriterRenderTable(block, editable) {
 				td.appendChild(document.createTextNode(String(cell.text)));
 			}
 			tr.appendChild(td);
-		});
+			cellIndex += colspan - 1;
+		}
 		table.appendChild(tr);
 	});
 	return table;
@@ -606,6 +633,10 @@ function officeWriterPageOf(model) {
 	return {
 		wMm: officeWriterMm(page.wMm, 210),
 		hMm: officeWriterMm(page.hMm, 297),
+		columns: (function() {
+			var cols = parseInt(page.columns, 10);
+			return isFinite(cols) && cols > 1 ? Math.min(cols, 6) : 1;
+		})(),
 		marginMm: {
 			t: officeWriterMm(margins.t, 20, true),
 			r: officeWriterMm(margins.r, 20, true),
@@ -851,6 +882,12 @@ function officeWriterRender() {
 	}
 	var bodyEl = document.createElement('div');
 	bodyEl.className = 'office_writer_body';
+	// A multi-column section (docs/office-roadmap.md §4.2, §6.3) lays the body out
+	// in columns in the page view, matching the w:cols the DOCX export writes.
+	if (pageInfo.columns > 1) {
+		bodyEl.style.columnCount = String(pageInfo.columns);
+		bodyEl.style.columnGap = '24px';
+	}
 	var blocks = Array.isArray(model.blocks) ? model.blocks : [];
 	blocks.forEach(function(block) { bodyEl.appendChild(officeWriterRenderBlock(block, true)); });
 	if (!blocks.length && !(Array.isArray(model.header) && model.header.length) && !(Array.isArray(model.footer) && model.footer.length)) {
@@ -2119,26 +2156,58 @@ async function officeWriterBuildPdfBytes(onDone) {
 						if (Array.isArray(block.header)) { return ri === 0; }
 						return false;
 					};
+					var covered = {};
 					var drawRow = function(row, ri, repeat) {
 						var cells = Array.isArray(row) ? row : [];
 						var cellLines = [];
+						var cellWidths = [];
 						var maxLines = 1;
 						for (var ci = 0; ci < cols; ci++) {
-							var text = cellText(cells[ci]);
-							var lines = officeDocxPdfWrapLines([{ text: text, font: 'regular' }], Math.max(24, colWs[ci] - 10), measureAt(11));
+							var cellIn = cells[ci];
+							if (covered[ri + ':' + ci]) {
+								cellLines.push([]); cellWidths.push(0); continue;
+							}
+							// A covered cell (docs/office-roadmap.md §6.3) draws nothing: the anchor
+							// above already fills it (a rowspan from an earlier row is in covered).
+							if (cellIn && typeof cellIn === 'object' && (cellIn.vmerge === 'continue' || cellIn.spanSlave)) {
+								cellLines.push([]); cellWidths.push(0); continue;
+							}
+							var cspan = 1;
+							if (cellIn && typeof cellIn === 'object') {
+								var cs = parseInt(cellIn.span, 10);
+								if (isFinite(cs) && cs > 1) { cspan = Math.min(cs, cols - ci); }
+								if (cellIn.vmerge === 'restart') {
+									for (var nr = ri + 1; nr < rowsIn.length; nr++) {
+										var below = Array.isArray(rowsIn[nr]) ? rowsIn[nr][ci] : null;
+										if (!(below && typeof below === 'object' && below.vmerge === 'continue')) { break; }
+										for (var rc = ci; rc < ci + cspan; rc++) { covered[nr + ':' + rc] = true; }
+									}
+								}
+							}
+							var w = 0;
+							for (var wj = ci; wj < ci + cspan; wj++) { w += colWs[wj]; }
+							var text = cellText(cellIn);
+							var lines = officeDocxPdfWrapLines([{ text: text, font: 'regular' }], Math.max(24, w - 10), measureAt(11));
 							if (!lines.length) { lines = [[]]; }
 							cellLines.push(lines);
+							cellWidths.push(w);
 							maxLines = Math.max(maxLines, lines.length);
+							for (var sc = ci + 1; sc < ci + cspan; sc++) {
+								cellLines.push([]); cellWidths.push(0);
+							}
+							ci = ci + cspan - 1;
 						}
 						var rowH = maxLines * 16 + 7;
 						ensureSpace(rowH);
 						var x = mLeft;
 						var topY = y;
 						for (var ci2 = 0; ci2 < cols; ci2++) {
+							var cellW = cellWidths[ci2] || 0;
+							if (cellW <= 0) { x += colWs[ci2]; continue; }
 							if (isHeader(ri)) {
-								page.drawRectangle({ x: x, y: topY - rowH, width: colWs[ci2], height: rowH, color: PDFLib.rgb(0.85, 0.89, 0.96) });
+								page.drawRectangle({ x: x, y: topY - rowH, width: cellW, height: rowH, color: PDFLib.rgb(0.85, 0.89, 0.96) });
 							}
-							page.drawRectangle({ x: x, y: topY - rowH, width: colWs[ci2], height: rowH, borderColor: PDFLib.rgb(0.6, 0.6, 0.6), borderWidth: 0.75 });
+							page.drawRectangle({ x: x, y: topY - rowH, width: cellW, height: rowH, borderColor: PDFLib.rgb(0.6, 0.6, 0.6), borderWidth: 0.75 });
 							cellLines[ci2].forEach(function(line, li) {
 								var lx = x + 5;
 								line.forEach(function(seg) {
@@ -2147,7 +2216,7 @@ async function officeWriterBuildPdfBytes(onDone) {
 									lx += font.widthOfTextAtSize(seg.text, 11);
 								});
 							});
-							x += colWs[ci2];
+							x += cellW;
 						}
 						y = topY - rowH;
 					};
