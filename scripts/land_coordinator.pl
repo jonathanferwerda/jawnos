@@ -1076,9 +1076,30 @@ sub refuse_ticket {
 	$event{'excerpt'} = $excerpt if defined $excerpt && length $excerpt;
 	LandQueue::event($dir, \%event);
 	logit("refused $t->{'branch'} ($class): $why");
+	broadcast_refusal($t, $class, $why);
 	# A ticket with nothing left to land is already on the trunk, so its
 	# worktree's claim goes too; a real refusal keeps the claim for the fix.
 	release_ticket_claim($t, 'already on the trunk') if ($class // '') eq 'nothing';
+}
+
+# Tell every other running agent a landing was refused and why with an
+# emergency note on the claim board, so they see the branch, class and reason
+# on their next tool result before they land. Stale and already-merged tickets
+# need no fix and are not broadcast; a failed notice never fails the refusal.
+sub broadcast_refusal {
+	my ($t, $class, $why) = @_;
+	return if ($class // '') eq 'stale' || ($class // '') eq 'nothing';
+	my $branch = defined $t->{'branch'} && length $t->{'branch'} ? $t->{'branch'}
+		: (defined $t->{'id'} && length $t->{'id'} ? $t->{'id'} : 'branch');
+	my $reason = defined $why ? "$why" : '';
+	$reason =~ s/\s+/ /g;
+	$reason =~ s/^\s+|\s+$//g;
+	$reason = 'no reason recorded' unless length $reason;
+	$reason = substr($reason, 0, 800) . '...' if length $reason > 800;
+	my $text = "landing refused for $branch ($class): $reason - fix needed before landing";
+	my $ok = LandQueue::broadcast_emergency($root, 'land_coordinator', $text);
+	logit("emergency broadcast failed for $branch ($class)") unless $ok;
+	return;
 }
 
 # A landed ticket completes the claim-board jobs its branch marked (the

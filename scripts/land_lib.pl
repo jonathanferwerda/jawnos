@@ -337,6 +337,24 @@ sub claim_sweep_stale {
 	return @r;
 }
 
+# An emergency note on the claim board reaches every other running agent (MCP
+# or Coding) on its next tool result; the lander uses it to say a landing was
+# refused and why, so agents know a fix is needed before they land. The helper
+# owns the message store and its lock, and a missing helper or failed write is
+# a no-op so a refused landing is never turned into an error by the notice.
+sub broadcast_emergency {
+	my ($root, $from, $text) = @_;
+	return 0 unless defined $root && length $root
+		&& defined $text && length $text;
+	my $helper = dirname(__FILE__) . '/agent_claim.pl';
+	return 0 unless -f $helper;
+	my ($rc) = run_in($root, $^X, $helper, 'message',
+		'--priority', 'emergency',
+		'--agent', (defined $from && length $from ? $from : 'land_coordinator'),
+		'--text', $text);
+	return $rc == 0 ? 1 : 0;
+}
+
 sub release_worktree_claim {
 	my ($common, $worktree) = @_;
 	return () unless defined $common && length $common

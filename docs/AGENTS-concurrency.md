@@ -660,7 +660,10 @@ checkout and the master — the authority:
   get refused by rules the new code no longer has.
 - **A refusal carries the failure.** The refused ticket and its event include a capped `excerpt`,
   and `land_status.pl` prints it; `--stats` adds the red rate, the top failing tests and the push
-  classes. A timeout and a boot death no longer read as "failed with no assertions".
+  classes. A timeout and a boot death no longer read as "failed with no assertions". A refusal that
+  needs a fix (anything but a `stale` or `nothing` ticket) is also broadcast on the claim board as
+  an emergency note from `land_coordinator`, naming the branch, class and reason, so every other
+  running agent sees it on its next tool result before it lands.
 - **A red wave is split, not retried forever.** The suite is retried once, but only the files the first
   run named as failed (`--- t/<file> failed`): a passing retry is a `load` transient, a second failure
   is `deterministic`. If it is still red, the wave becomes single-ticket waves. The bad branch is

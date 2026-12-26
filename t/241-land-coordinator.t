@@ -175,7 +175,7 @@ sub fixture {
 	write_file("$primary/scripts/run_tests.pl", $SUITE);
 	write_file("$primary/scripts/restart.pl", $RESTART);
 	write_file("$primary/scripts/version_bump.pl", read_file("$real/scripts/version_bump.pl"));
-	for my $name (qw(test_budget.pl land_lib.pl land_enqueue.pl land_status.pl land_coordinator.pl land_warden.pl land_promote.pl docs_gate.pl docs_gate_accepted.json agent_jobs.pl)) {
+	for my $name (qw(test_budget.pl land_lib.pl land_enqueue.pl land_status.pl land_coordinator.pl land_warden.pl land_promote.pl docs_gate.pl docs_gate_accepted.json agent_claim.pl agent_jobs.pl)) {
 		write_file("$primary/scripts/$name", read_file("$real/scripts/$name"));
 	}
 	# The wave gate picks its tests through the real picker, so the fixture
@@ -596,6 +596,28 @@ subtest 'a red wave splits and lands the branches that pass' => sub {
 	is($s2->{'ticket'}{'state'}, 'landed', 'the good ticket is landed');
 	ok(!-f "$claims/00000002.json", 'the landed branch claim is released');
 	ok(-f "$claims/00000001.json", 'the refused branch keeps its claim for the fix');
+};
+
+subtest 'a refused landing broadcasts an emergency note to running agents' => sub {
+	my $f = fixture();
+	commit_file($f->{'wt1'}, 'BREAK', "1\n", 'one: break the suite');
+	enqueue($f, $f->{'wt1'});
+
+	my ($rc, $out) = coordinator($f, '--train-size', '1', '--jobs', '1',
+		'--suite-retries', '0', '--no-restart');
+	is($rc, 0, 'the coordinator drains') or diag($out);
+
+	my $mdir = "$f->{'primary'}/.git/agent-claims/messages";
+	my @files = -d $mdir ? sort glob("$mdir/*.json") : ();
+	is(scalar @files, 1, 'one emergency message was written') or diag($out);
+	my $raw = @files ? read_file($files[0]) : '';
+	my $m = eval { JSON::PP->new->decode($raw // '') } || {};
+	is($m->{'priority'}, 'emergency', 'with emergency priority');
+	is($m->{'from'}, 'land_coordinator', 'from the land coordinator');
+	is($m->{'to'}, 'all', 'addressed to all agents');
+	like($m->{'text'}, qr/agent\/one/, 'it names the refused branch');
+	like($m->{'text'}, qr/\(suite\)/, 'and the refusal class');
+	like($m->{'text'}, qr/t\/999-fixture\.t/, 'and the reason the suite gave');
 };
 
 # --- the retry is targeted at the files that failed ------------------------
