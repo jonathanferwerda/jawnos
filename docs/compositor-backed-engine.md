@@ -5780,6 +5780,49 @@ compiled for Android.
   up through its configure resize; remaining Manager bundle script failures
   are tracked by job 00000270/00000271.
 
+### A4.7 real Manager page exit — live host loop landed 2026-12-26
+
+The A4.7 real-page exit's live-host gap closed in five slices (job 00000335,
+claim 00000356):
+
+- **Host-loop async wakeups (slice 1).** `Page::next_wakeup_ms()` no longer
+  looks only at timers. `XhrHub::has_pending()` and
+  `WebSocketHub::needs_immediate_pump()`/`has_open_socket()` make a queued or
+  streaming XHR, or a connecting/open/closing WebSocket, wake the loop: an
+  immediate turn while an XHR fetches/streams or a socket connects/closes, and
+  a poll every `ASYNC_POLL_MS` (50 ms) while a socket is open. A hidden page
+  still sleeps until its next timer. This is what lets the Manager page's async
+  bridge POST and live WebSocket deliver their events under the live
+  Wayland/Android host loop with no page timer (`src/lib.rs`, `src/xhr.rs`,
+  `src/websocket.rs`).
+- **Shell and content views carry the typed route bridge (slice 2).**
+  `desktop/jawnos_desktop/jawn_web_shell.py` `host_argv` and
+  `desktop/jawnos_desktop/content_views.py` `jawn_web_host_argv` pass
+  `--route-bridge` for the first-party Manager page, so `jawnos.route` answers
+  through `scripts/engine_route_bridge.pl` in the live host (`JAWNOS_ROOT` is
+  already set by both launchers). Tests: `desktop/tests/test_jawn_web_shell.py`,
+  `desktop/tests/test_content_views.py`.
+- **Live-loop integration tests (slices 3–4).**
+  `engine/crates/jawn-web/tests/a47_real_page.rs` drives the real
+  `TcpTransport` and WebSocket client against a loopback HTTP + WebSocket
+  server through the same sleep/pump loop the hosts use:
+  `pending_xhr_and_websocket_wake_the_live_host_loop` shows a page with no
+  timer still wakes, streams the async bridge response (`bridge-ok`), receives
+  a WebSocket text frame (`hello-ws`) and settles idle once the socket closes;
+  `real_manager_live_host_loop_boots_with_route_bridge_socket_and_timer` boots
+  a Manager-shaped page with the typed `jawnos.route` bridge, the async bridge
+  XHR, the live socket and a `setTimeout`, with zero script failures and zero
+  contained pump panics.
+- **Harness and measurement (slice 5).** `real_page_check` in
+  `scripts/jawn_web_harness.pl` now describes and runs the live-loop real
+  Manager exit (`a47_real_page`, 5 tests) and reports PASS for `jawnjs`
+  (SHIM-NEEDED for `none`). Dev-box run 2026-12-26: 5 passed; the recorded
+  real-page measurement is `{"machine":"dev","backend":"default",
+  "startup_ms":4.564,"frame_ms":4.455,"active_ms":22.276,"frames":5,
+  "cpu_ms":70.000,"rss_kb":63204}`. The laptop live host loop still needs a
+  Wayland session (job 00000272) and the phone preload runner row is the new
+  device run.
+
 ### A4.10.0 jawnjs REPL support landed 2026-12-25
 
 - **A4.10.0 jawnjs REPL support landed 2026-12-25 (claim 00000066):**

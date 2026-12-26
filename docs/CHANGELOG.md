@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-26
 
+- v0.1.7431 - engine: jawn-web A4.7 real Manager page exit - live host loop five slices
 - v0.1.7430 - docs: note the MCP survey lifetime cap in agent work notes
 - v0.1.7427 - mcp: keep the write/patch survey kind compatible across server versions
 - v0.1.7426 - survey budget: configurable lifetime ceiling and Coding no-op signal

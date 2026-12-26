@@ -3329,4 +3329,28 @@ previously saved engine (`engine.NOT_READY`/`revert_engine`). Tests:
   kept), clears a pending line on Ctrl+C at the prompt, and closes on Ctrl+D,
   pinned by an IO::Pty test in `t/2185-jawnjs-repl-terminal-console.t`.
 
+## A4.7 real Manager page exit — live host loop landed 2026-12-26 (job 00000335)
+
+The live host loop now keeps a real Manager page's async work alive:
+
+- **Async wakeups:** `Page::next_wakeup_ms()` combines the timer deadline with
+  pending XHR (`XhrHub::has_pending`) and WebSocket state
+  (`WebSocketHub::needs_immediate_pump`/`has_open_socket`): an immediate turn
+  while an XHR fetches/streams or a socket connects/closes, and an
+  `ASYNC_POLL_MS` (50 ms) poll while a socket is open; a hidden page still
+  sleeps until its next timer. Tests in `tests/a47_real_page.rs`:
+  `pending_xhr_and_websocket_wake_the_live_host_loop` and
+  `real_manager_live_host_loop_boots_with_route_bridge_socket_and_timer` drive
+  a loopback HTTP + WebSocket server through `TcpTransport` and the pump loop.
+- **Route bridge in the live host:** `jawn_web_shell.py` and
+  `content_views.py` pass `--route-bridge` (first-party), so `jawnos.route`
+  reaches `scripts/engine_route_bridge.pl` in the Manager view.
+- **Harness:** `scripts/jawn_web_harness.pl` `real_page_check` (PASS on
+  `jawnjs`, SHIM-NEEDED on `none`) runs `a47_real_page` with all five tests;
+  dev-box measurement 2026-12-26: `startup_ms` 4.564, `frame_ms` 4.455,
+  `active_ms` 22.276, `rss_kb` 63204. The laptop live host loop (job 00000272)
+  and the phone runner row remain device-only runs. Tests:
+  `t/2191-jawn-web-a47-live-host-loop.t`, `desktop/tests/test_jawn_web_shell.py`,
+  `desktop/tests/test_content_views.py`.
+
 

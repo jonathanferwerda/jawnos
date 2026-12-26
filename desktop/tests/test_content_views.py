@@ -179,6 +179,7 @@ class JawnWebArgvTests(unittest.TestCase):
         self.assertEqual(argv[argv.index("--app-id") + 1], "window_10")
         self.assertEqual(argv[argv.index("--runtime") + 1], "jawnjs")
         self.assertIn("--first-party", argv)
+        self.assertIn("--route-bridge", argv)
         self.assertEqual(argv[argv.index("--url") + 1],
                          "http://127.0.0.1:9000/manager?solo=1")
         self.assertEqual(argv[argv.index("--title") + 1],

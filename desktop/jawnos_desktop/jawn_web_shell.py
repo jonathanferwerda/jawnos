@@ -755,6 +755,7 @@ class Shell:
             "--url", url,
             "--runtime", self.runtime,
             "--first-party",
+            "--route-bridge",
             "--title", self.title,
             "--width", str(self.width),
             "--height", str(self.height),

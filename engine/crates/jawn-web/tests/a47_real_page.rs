@@ -154,3 +154,217 @@ fn house_policy_and_untrusted_presets_differ_only_by_capability() {
     assert!(trusted.max_response_bytes > untrusted.max_response_bytes);
     assert!(trusted.max_timers > untrusted.max_timers);
 }
+
+// ---------------------------------------------------------------------------
+// A4.7 live host-loop exit: pending XHR/WebSocket wake the loop and drain.
+// ---------------------------------------------------------------------------
+
+use std::io::{Read, Write};
+use std::net::{TcpListener, TcpStream};
+use std::thread;
+use std::time::Duration;
+
+use jawn_web::TcpTransport;
+
+fn read_headers(stream: &mut TcpStream) -> String {
+    let mut buf = Vec::new();
+    let mut chunk = [0u8; 1024];
+    loop {
+        match stream.read(&mut chunk) {
+            Ok(0) | Err(_) => break,
+            Ok(n) => {
+                buf.extend_from_slice(&chunk[..n]);
+                if buf.windows(4).any(|window| window == b"\r\n\r\n") {
+                    break;
+                }
+            }
+        }
+    }
+    String::from_utf8_lossy(&buf).to_string()
+}
+
+/// A loopback server that answers an HTTP bridge POST and a WebSocket
+/// handshake + text frame on one origin, so the live host loop can be driven
+/// over the real transports with no external network.
+fn start_async_server() -> u16 {
+    let listener = TcpListener::bind("127.0.0.1:0").expect("bind test server");
+    let port = listener.local_addr().unwrap().port();
+    thread::spawn(move || {
+        for stream in listener.incoming() {
+            let Ok(mut stream) = stream else { break };
+            thread::spawn(move || {
+                let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
+                let request = read_headers(&mut stream);
+                let lower = request.to_ascii_lowercase();
+                if lower.contains("upgrade: websocket") {
+                    let key = request
+                        .lines()
+                        .find_map(|line| {
+                            let (name, value) = line.split_once(':')?;
+                            name.trim()
+                                .eq_ignore_ascii_case("sec-websocket-key")
+                                .then(|| value.trim().to_string())
+                        })
+                        .unwrap_or_default();
+                    let accept = jawn_web::accept_key(&key);
+                    let reply = format!(
+                        "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: {accept}\r\n\r\n"
+                    );
+                    let _ = stream.write_all(reply.as_bytes());
+                    let _ = stream.flush();
+                    // Let the client finish its handshake before the frame so
+                    // the two do not coalesce in one read.
+                    thread::sleep(Duration::from_millis(20));
+                    let payload = b"hello-ws";
+                    let mut frame = vec![0x81u8, payload.len() as u8];
+                    frame.extend_from_slice(payload);
+                    let _ = stream.write_all(&frame);
+                    let _ = stream.flush();
+                } else {
+                    let body = b"bridge-ok";
+                    let reply = format!(
+                        "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                        body.len()
+                    );
+                    let _ = stream.write_all(reply.as_bytes());
+                    let _ = stream.write_all(body);
+                    let _ = stream.flush();
+                }
+            });
+        }
+    });
+    port
+}
+
+/// Drive the host loop exactly as the Wayland/Android hosts do: sleep to
+/// `next_wakeup_ms()` and pump one turn, until the page is idle.
+fn drive_live_loop(
+    page: &mut Page,
+    runtime: &mut dyn jawn_web::JsRuntime,
+    start_ms: u64,
+) -> usize {
+    let mut now = start_ms;
+    let mut turns = 0usize;
+    while let Some(wake) = page.next_wakeup_ms() {
+        turns += 1;
+        assert!(turns < 500, "live host loop did not settle after {turns} turns");
+        let future = wake > now;
+        now = if future { wake } else { now + 1 };
+        if future {
+            // Real time for the loopback server thread to deliver the frame.
+            thread::sleep(Duration::from_millis(2));
+        }
+        page.pump_async_at(runtime, 4096, now).expect("pump turn");
+    }
+    turns
+}
+
+fn live_page(port: u16, extra: &str) -> String {
+    format!(
+        r#"<html><body><div id="out">boot</div><script>
+  var xhr = new XMLHttpRequest();
+  xhr.open('POST', '/__jawn_bridge/token', true);
+  xhr.onreadystatechange = function () {{
+    if (xhr.readyState === 4) {{ globalThis.__bridge_reply = String(xhr.responseText); }}
+  }};
+  xhr.send('{{"id":"1"}}');
+  var ws = new WebSocket('ws://127.0.0.1:{port}/ws');
+  ws.onopen = function () {{ globalThis.__ws_open = String(true); }};
+  ws.onmessage = function (event) {{ globalThis.__ws_msg = String(event.data); }};
+  document.getElementById('out').textContent = 'ready';
+  {extra}
+</script></body></html>"#
+    )
+}
+
+fn eval_string(runtime: &mut dyn jawn_web::JsRuntime, expr: &str) -> String {
+    match runtime.eval(expr) {
+        Ok(JsValue::String(text)) => text,
+        Ok(other) => format!("{other:?}"),
+        Err(error) => format!("error: {}", error.message),
+    }
+}
+
+#[test]
+fn pending_xhr_and_websocket_wake_the_live_host_loop() {
+    let port = start_async_server();
+    let mut page = Page::parse(&live_page(port, ""));
+    page.network
+        .set_transport(Box::new(TcpTransport::default()));
+    let mut runtime = select_runtime(Some("jawnjs")).expect("jawnjs backend");
+    let policy = PagePolicy::first_party();
+    let start = 1_000_000_000_000u64;
+    let url = format!("http://127.0.0.1:{port}/manager");
+    let report = page
+        .run_page(&url, &mut *runtime, &policy, start)
+        .expect("first-party page runs");
+    assert!(report.ok(), "script failures: {:?}", report.failures);
+
+    // The page scheduled no timer, only the async bridge XHR and live socket;
+    // both must keep the host loop awake rather than blocking forever.
+    assert!(page.has_pending_async(), "the bridge XHR and live socket are active");
+    assert!(page.next_wakeup_ms().is_some(), "async I/O wakes the loop with no timer");
+
+    let turns = drive_live_loop(&mut page, &mut *runtime, start);
+    assert!(turns >= 1, "the loop pumped the async work");
+    assert!(!page.has_pending_async(), "the bridge and socket drained");
+    assert!(page.next_wakeup_ms().is_none(), "the page is idle once the socket closes");
+
+    assert_eq!(
+        eval_string(&mut *runtime, "String(globalThis.__bridge_reply)"),
+        "bridge-ok",
+        "the async XHR delivered its response"
+    );
+    assert_eq!(
+        eval_string(&mut *runtime, "String(globalThis.__ws_msg)"),
+        "hello-ws",
+        "the live WebSocket delivered a message"
+    );
+    assert_eq!(eval_string(&mut *runtime, "String(globalThis.__ws_open)"), "true");
+    assert_eq!(page.crash_count(), 0, "no pump panic was contained");
+}
+
+#[test]
+fn real_manager_live_host_loop_boots_with_route_bridge_socket_and_timer() {
+    let port = start_async_server();
+    let script = "globalThis.__route = JSON.stringify(jawnos.route('box_office.requests'));
+  setTimeout(function () { globalThis.__timer_fired = 'yes'; }, 25);";
+    let mut page = Page::parse(&live_page(port, script));
+    page.network
+        .set_transport(Box::new(TcpTransport::default()));
+    let mut runtime = select_runtime(Some("jawnjs")).expect("jawnjs backend");
+    let policy = PagePolicy::first_party();
+    page.install_route_bridge_with_policy(&mut *runtime, &policy, EchoRoute)
+        .expect("first-party page installs the typed route bridge");
+    let start = 1_000_000_000_000u64;
+    let url = format!("http://127.0.0.1:{port}/manager");
+    let report = page
+        .run_page(&url, &mut *runtime, &policy, start)
+        .expect("Manager-shaped page boots");
+    assert!(report.ok(), "boot script failures: {:?}", report.failures);
+
+    let turns = drive_live_loop(&mut page, &mut *runtime, start);
+    assert!(turns >= 1, "the live host loop pumped the page");
+    assert!(page.next_wakeup_ms().is_none(), "the Manager page settles idle");
+    assert!(!page.has_pending_async(), "no async work is left open");
+
+    let route = eval_string(&mut *runtime, "String(globalThis.__route)");
+    assert!(route.contains("box_office.requests"), "route bridge answered: {route}");
+    assert_eq!(
+        eval_string(&mut *runtime, "String(globalThis.__bridge_reply)"),
+        "bridge-ok",
+        "the async house bridge answered"
+    );
+    assert_eq!(
+        eval_string(&mut *runtime, "String(globalThis.__ws_msg)"),
+        "hello-ws",
+        "the live socket delivered a message"
+    );
+    assert_eq!(
+        eval_string(&mut *runtime, "String(globalThis.__timer_fired)"),
+        "yes",
+        "the page timer fired inside the loop"
+    );
+    assert_eq!(page.crash_count(), 0, "no pump panic was contained");
+}
+

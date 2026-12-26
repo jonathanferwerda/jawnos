@@ -135,6 +135,7 @@ class ShellAdapterTests(unittest.TestCase):
                          "http://127.0.0.1:1234/manager")
         self.assertEqual(argv[argv.index("--runtime") + 1], "jawnjs")
         self.assertIn("--first-party", argv)
+        self.assertIn("--route-bridge", argv)
         self.assertEqual(argv[argv.index("--width") + 1], "900")
         self.assertEqual(argv[argv.index("--height") + 1], "600")
         self.assertEqual(argv[argv.index("--title") + 1], "JawnOS")

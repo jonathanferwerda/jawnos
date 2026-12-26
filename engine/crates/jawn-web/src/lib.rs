@@ -292,6 +292,10 @@ pub use websocket::{
 pub use websocket::connect_tls;
 pub use xhr::{XhrHub, XhrReadyState, XmlHttpRequest, XHR_SHIM_JS};
 
+/// How often the host loop polls a live async resource (an open WebSocket or
+/// a streaming XHR) when no timer is due sooner.
+pub const ASYNC_POLL_MS: u64 = 50;
+
 /// A parsed page: its live DOM and the CSS collected from `<style>` elements.
 pub struct Page {
     pub dom: Dom,
@@ -1365,10 +1369,39 @@ impl Page {
         self.timers.is_visible()
     }
 
+    /// Whether the page has async I/O the host loop must keep draining: queued
+    /// or streaming XHR, or a connecting, open or closing WebSocket.
+    pub fn has_pending_async(&self) -> bool {
+        self.xhr.has_pending()
+            || self.websockets.needs_immediate_pump()
+            || self.websockets.has_open_socket()
+    }
+
     /// The next monotonic deadline the host loop must wake for, or `None` when
     /// the page is idle/hidden and can sleep with zero frames.
+    ///
+    /// A live socket or an in-flight XHR makes the page active: the loop wakes
+    /// immediately while an XHR fetches/streams or a socket connects/closes, and
+    /// polls an open socket every `ASYNC_POLL_MS` so incoming messages reach the
+    /// page without a timer. A hidden page sleeps until its next timer so an
+    /// occluded view costs no wakeups.
     pub fn next_wakeup_ms(&self) -> Option<u64> {
-        self.timers.next_deadline()
+        let timer = self.timers.next_deadline();
+        if !self.is_visible() {
+            return timer;
+        }
+        let immediate = self.xhr.has_pending() || self.websockets.needs_immediate_pump();
+        let open_socket = self.websockets.has_open_socket();
+        if !immediate && !open_socket {
+            return timer;
+        }
+        let now = self.timers.now();
+        let poll = if immediate {
+            now
+        } else {
+            now.saturating_add(ASYNC_POLL_MS)
+        };
+        Some(timer.map_or(poll, |deadline| deadline.min(poll)))
     }
 
     pub fn has_animation_frames(&self) -> bool {

@@ -69,7 +69,7 @@ my @rows = (
     { id => 'shim_parse', area => 'A4.6 every house shim script parses on jawnjs',
       verify => 'cargo test -p jawn-web --features jawnjs --test a47_jawnjs_wiring',
       status => { jawnjs => 'PASS', none => 'SHIM-NEEDED' } },
-    { id => 'real_page_check', area => 'A4.7 first-party vs untrusted real page + measurement',
+    { id => 'real_page_check', area => 'A4.7 real Manager page boot in the live host loop (bridge, live socket wakeups) + measurement',
       verify => 'cargo test -p jawn-web --features jawnjs --test a47_real_page',
       status => { jawnjs => 'PASS', none => 'SHIM-NEEDED' } },
     { id => 'backend_wiring', area => 'A4.7 backend selection + engine.py seam',

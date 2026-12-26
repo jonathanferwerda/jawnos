@@ -1633,6 +1633,29 @@ impl WebSocketHub {
         WebSocketHub::with_headers_connector(default_connect)
     }
 
+    /// Whether any connection needs the host loop to pump now: a connecting or
+    /// closing socket, queued outbound data, or undelivered events.
+    pub fn needs_immediate_pump(&self) -> bool {
+        let state = self.lock();
+        state.connections.values().any(|connection| {
+            !connection.events.is_empty()
+                || !connection.queued.is_empty()
+                || matches!(
+                    connection.state,
+                    WebSocketState::Connecting | WebSocketState::Closing
+                )
+        })
+    }
+
+    /// Whether any socket is open and waiting for incoming messages.
+    pub fn has_open_socket(&self) -> bool {
+        let state = self.lock();
+        state
+            .connections
+            .values()
+            .any(|connection| matches!(connection.state, WebSocketState::Open))
+    }
+
     pub fn with_connector(
         mut connector: impl FnMut(&str) -> Result<WebSocket, WebSocketError> + Send + 'static,
     ) -> WebSocketHub {

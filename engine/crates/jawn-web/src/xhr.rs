@@ -638,6 +638,13 @@ impl XhrHub {
         XhrHub::default()
     }
 
+    /// Whether any async request is queued or still streaming, so the host
+    /// loop keeps pumping even when the page has no timers scheduled.
+    pub fn has_pending(&self) -> bool {
+        let state = self.lock();
+        !state.queued.is_empty() || !state.pending.is_empty()
+    }
+
     fn lock(&self) -> MutexGuard<'_, XhrState> {
         self.inner
             .lock()
