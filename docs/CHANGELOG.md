@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-26
 
+- v0.1.7491 - downloads: the app release names 0.118.560 (jawnos-app-1558-0.118.560.apk)
 - v0.1.7490 - jawn-web: adaptive turn-boundary GC for the real Manager companion page
 - v0.1.7489 - docs(engine): box GPU and WebKitGTK Wayland probe verdicts; GPU=1 no GL delta under jawn-web probe (job 00000406)
 - v0.1.7488 - downloads: the app release names 0.118.559 (jawnos-app-1557-0.118.559.apk)
