@@ -1,4 +1,4 @@
-# tests-for: engine/Cargo.toml engine/Cargo.lock engine/crates/jawn-web/ engine/crates/jawn-web/src/runtime.rs engine/crates/jawn-web/src/policy.rs engine/crates/jawn-web/src/rejections.rs engine/crates/jawn-web/src/scripts.rs engine/crates/jawn-web/src/modules.rs engine/crates/jawn-web/src/timers.rs engine/crates/jawn-web/src/process.rs engine/crates/jawn-web/src/permissions.rs engine/crates/jawn-web/src/storage.rs engine/crates/jawn-web/src/net.rs engine/crates/jawn-web/src/websocket.rs engine/crates/jawn-web/src/xhr.rs engine/crates/jawn-web/src/cache.rs docs/compositor-backed-engine.md docs/webengine-interface.md docs/engine-a-compatibility.md
+# tests-for: engine/Cargo.toml engine/Cargo.lock engine/crates/jawn-web/ engine/crates/jawn-web/src/font.rs engine/crates/jawn-web/tests/a3_font_stack.rs engine/crates/jawn-web/src/runtime.rs engine/crates/jawn-web/src/policy.rs engine/crates/jawn-web/src/rejections.rs engine/crates/jawn-web/src/scripts.rs engine/crates/jawn-web/src/modules.rs engine/crates/jawn-web/src/timers.rs engine/crates/jawn-web/src/process.rs engine/crates/jawn-web/src/permissions.rs engine/crates/jawn-web/src/storage.rs engine/crates/jawn-web/src/net.rs engine/crates/jawn-web/src/websocket.rs engine/crates/jawn-web/src/xhr.rs engine/crates/jawn-web/src/cache.rs docs/compositor-backed-engine.md docs/webengine-interface.md docs/engine-a-compatibility.md
 # covers:    A is JawnOS's own jawn-web engine: the first slice parses HTML and
 #            CSS, resolves a small cascade, lays out blocks and inline text and
 #            paints through the jawn-ui scene; the docs no longer reject building
@@ -1814,5 +1814,29 @@ like(read_file("$crate/src/image_decode.rs"), qr/13, 13,/,
 	'deflate distance codes 28 and 29 carry 13 extra bits');
 like(read_file("$crate/tests/guide_assets_png.rs"), qr/painted_guide_assets_decode/,
 	'the real painted Guide PNG assets decode in CI');
+
+like(read_file("$crate/src/font.rs"), qr/pub struct FontStack/,
+	'the real font stack is an ordered fallback chain');
+like(read_file("$crate/src/font.rs"), qr/pub fn rasterize_glyph/,
+	'glyf outlines rasterize with antialiasing');
+like(read_file("$crate/src/font.rs"), qr/fn format4_lookup/,
+	'cmap format 4 lookups are parsed');
+like(read_file("$crate/src/font.rs"), qr/fn parse_kern/,
+	'the kern format-0 table shapes pair kerning');
+like(read_file("$crate/src/text.rs"), qr/pub struct FontTextEngine/,
+	'the text seam has a real font engine');
+like(read_file("$crate/src/text.rs"), qr/pub fn text_node/,
+	'layout paints real font images');
+like(read_file("$crate/tests/a3_font_stack.rs"),
+	qr/fn layout_page_widths_match_the_qt_reference/,
+	'the integration test compares layout widths against the Qt reference');
+like(read_file("$crate/tests/a3_font_stack.rs"),
+	qr/fn layout_paints_antialiased_glyphs_from_the_font_file/,
+	'and checks antialiased painting');
+like($doc, qr/A3 real font stack landed 2026-12-25 \(job 00000334\)/,
+	'the design note records the real font stack');
+like(read_file("$root/docs/engine-a-compatibility.md"),
+	qr/A3 real font stack landed 2026-12-25 \(job 00000334\)/,
+	'the compatibility matrix records the real font stack');
 
  done_testing();

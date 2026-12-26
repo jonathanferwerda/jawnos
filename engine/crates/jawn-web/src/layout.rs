@@ -1558,7 +1558,7 @@ impl<'a> Layout<'a> {
                 let scale = style.font_scale;
                 if paints {
                     let width = text::engine().width(&label, scale).min(content_width).max(1);
-                    children.push(Node::text(
+                    children.push(text::text_node(
                         Rect::new(content_x, content_y, width, scale * GLYPH_HEIGHT),
                         &label,
                         style.color,
@@ -1858,7 +1858,7 @@ impl<'a> Layout<'a> {
                 let scale = style.font_scale.max(1);
                 let width = text::engine().width(&marker, scale).max(1);
                 let marker_x = (content_x - width - 4).max(0);
-                children.push(Node::text(
+                children.push(text::text_node(
                     Rect::new(marker_x, content_y, width, scale * GLYPH_HEIGHT),
                     &marker,
                     style.color,
@@ -3663,7 +3663,7 @@ impl LineState {
                 piece.scale * GLYPH_HEIGHT,
             );
             if let Some(shadow) = self.text_style.text_shadow {
-                out.push(Node::text(
+                out.push(text::text_node(
                     Rect::new(
                         text_x + shadow.dx,
                         text_y + shadow.dy,
@@ -3676,7 +3676,7 @@ impl LineState {
                 ));
             }
             if self.text_style.bold {
-                out.push(Node::text(
+                out.push(text::text_node(
                     Rect::new(
                         text_x + piece.scale.max(1),
                         text_y,
@@ -3688,7 +3688,7 @@ impl LineState {
                     piece.scale,
                 ));
             }
-            out.push(Node::text(bounds, &piece.text, piece.color, piece.scale));
+            out.push(text::text_node(bounds, &piece.text, piece.color, piece.scale));
             let scale = piece.scale.max(1);
             let width = piece.width.max(1);
             let decoration_color = piece.decoration.color.unwrap_or(piece.color);

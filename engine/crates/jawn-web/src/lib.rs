@@ -75,6 +75,7 @@ mod service_worker;
 mod spawn;
 mod storage;
 mod style;
+pub mod font;
 mod text;
 mod timers;
 mod trust;
@@ -131,6 +132,8 @@ pub use dynamic_assets::{
 };
 pub use events::{Event, EventPhase, Listener, ListenerCallback, ListenerId, Modifiers, PointerCapture};
 pub use forms::{ElementState, FormSubmission};
+pub use font::{Font, FontError, FontStack, RasterGlyph};
+pub use text::{font_stack, set_font_stack, text_node, FontTextEngine, TextEngine};
 pub use selection::{DocumentSelection, SelectionPoint};
 pub use spawn::{spawn_contained_worker, HostThreadPolicy, PostedHostCall, ThreadBoundary};
 pub use hardening::{

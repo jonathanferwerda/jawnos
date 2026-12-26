@@ -2242,14 +2242,14 @@ engineering ranges, not commitments.
 > and 154 board jobs completed (about 100 engine-ish). What landed in that
 > window is roughly the first three months of the original plan: A2 and A5
 > done (6 + 8 jobs), A1 at 40 protocol-screen `Ui*` modules (2 jobs in
-> landing), A3 text/CSS through bitmap metrics (12 jobs; the real font stack
-> is still open, job 00000334), A4 through A4.10 console/REPL (49 jobs; the
+> landing), A3 text/CSS through bitmap metrics then the real font stack (13
+> jobs; job 00000334 landed), A4 through A4.10 console/REPL (49 jobs; the
 > real Manager page exit is job 00000335), A7 breadth + harness (9 jobs; WebP
 > job 00000336 open), and the A6/A8/A9 models (live isolation, device parity
 > and the D-Bus AT-SPI bridge remain — jobs 00000311–00000326).
 >
 > **Re-baselined remaining work: ~35–45 agent-weeks** of the original 110–170
-> (A3 real font stack ~5.5, A6 live multiprocess/sandbox ~6, A8 on-device
+> (A6 live multiprocess/sandbox ~6, A8 on-device
 > parity ~5.5, A9 live AT-SPI + Android ~4.5, A10 remaining ~32 pages and
 > harness decisions ~8–12, A11 live measurements + rollback + cutover ~3.5,
 > A1/A4 remainder ~3). The original speed assumption was wrong for breadth
@@ -2262,7 +2262,7 @@ engineering ranges, not commitments.
 > device parity stalls.** The original 10–13 months and the 3-month gate
 > sentence below are superseded by this paragraph: the gate's own criteria
 > (protocol screens on real apps, DOM/events, CSS/text, own JS runtime on a
-> test page) are essentially met except real fonts and a zero-failure live
+> test page) are essentially met except a zero-failure live
 > Manager boot; the <3% idle / <800 MB PSS live target is still **unmeasured**
 > (only the laptop one-shot render path is: ~147 MB PSS, 0.54 s CPU).
 
@@ -2270,7 +2270,7 @@ engineering ranges, not commitments.
 | --- | --- | --- | --- |
 | A1 Protocol screen platform | generic Manager `UiState` stream route + transport, widget/role set (input/IME, list/scroll, image, focus), per-window solo/coordinator switch, port 2–3 real apps | 1–2 | 4–5 weeks |
 | A2 DOM + events | DOM tree/mutation/query, event dispatch, style/layout invalidation, forms basics | 1–2 | 5–6 weeks |
-| A3 CSS/layout + Rust text stack | box model, borders/backgrounds, inline boxes, floats, flex/grid, replaced elements; shaping/fonts/line-break/bidi, IME (text seam landed, UI bitmap metrics) | 1 | 5–6 weeks |
+| A3 CSS/layout + Rust text stack | box model, borders/backgrounds, inline boxes, floats, flex/grid, replaced elements; shaping/fonts/line-break/bidi, IME (real font stack, IME and 13 CSS/layout slices landed) | 1 | 5–6 weeks |
 | A4 JS runtime integration | per the A4 breakdown below: runtime seam/backend contract, script lifecycle, event loop + idle, DOM/window bindings, house policy (cookies/CSS/timers/capabilities), hardening; `jawnjs` stays a parallel long-term track | 1–2 | 4–6 weeks |
 | A5 Networking + storage | fetch/XHR, WebSocket, cookies/cache/TLS/trust, origin/profile, localStorage/IndexedDB, service-worker guard, downloads | 1 | 5–6 weeks |
 | A6 Process + security | multiprocess host/renderer split, sandbox, IPC, site isolation, crash recovery, permission broker, update cadence | 1–2 | 5–7 weeks |
@@ -5279,7 +5279,7 @@ compiled for Android.
   `tr`-as-flex rows lay out a table subset. Tests:
   `parses_font_properties_effects_and_grid_breadth`,
   `table_rows_lay_out_cells_side_by_side` and `t/2105-jawn-web-engine.t`.
-  Remaining: real font loading/shaping/metrics, visual letter/word spacing.
+  Real font loading/shaping/metrics landed 2026-12-25 (job 00000334).
 - **A3 CSS effects tail landed 2026-12-24:** `transform: translate(...)` offsets
   a block and inline-block in `src/layout.rs`; `z-index` and `text-shadow` parse
   and inherit (`TextShadow`). Tests: `transform_translate_offsets_a_block`,
@@ -5372,7 +5372,8 @@ compiled for Android.
   `text-shadow` paints a shadow glyph behind the text. Tests:
   `letter_and_word_spacing_change_text_positions`,
   `text_shadow_and_bold_paint_extra_glyph_nodes` and
-  `t/2105-jawn-web-engine.t`. Remaining: real font loading/shaping metrics.
+  `t/2105-jawn-web-engine.t`. Real font loading/shaping/metrics landed 2026-12-25
+  (job 00000334).
 - **A3 z-index stacking landed 2026-12-24:** absolute/fixed children are
   collected in `layout_children` and appended after in-flow content sorted by
   `z-index`. Tests: `z_index_orders_absolute_children` and
@@ -5410,6 +5411,22 @@ compiled for Android.
   `scripts/agent_jobs.pl post` refuses a duplicate job with the same parent and
   normalized title (or an explicit `--task`) unless `--allow-duplicate` is
   passed, with tests in `t/2120-agent-jobs-board.t`.
+- **A3 real font stack landed 2026-12-25 (job 00000334):** `engine/crates/jawn-web/src/font.rs`
+  parses TrueType/sfnt in pure Rust (table directory, `head`/`hhea`/`maxp`/`hmtx`,
+  `cmap` format 4 and 12, `loca`/`glyf`, composite glyphs and the `kern` format-0
+  pair table) with no Cairo, Pango, HarfBuzz or FreeType. `glyf` quadratic
+  outlines are flattened to polygons and rasterized with nonzero winding and 4x4
+  supersampled antialiasing (`RasterGlyph` alpha coverage). `FontStack` is an
+  ordered fallback chain: a character the primary face lacks (U+26A1 in
+  Liberation Sans, CJK in Droid Sans Fallback) shapes and rasterizes from the
+  next face. `text.rs` adds `FontTextEngine` (hmtx advances with kerning, scale
+  mapped to pixels as `scale * 7`), process-wide `set_font_stack`/`font_stack`,
+  and `text_node`, which paints real glyph images in layout when a stack is
+  installed while keeping the bitmap metrics as the fallback.
+  `engine/crates/jawn-web/tests/a3_font_stack.rs` compares engine and layout page
+  widths against the Qt reference (`QFontMetricsF` on Liberation Sans at
+  14px/28px, kerning on) and checks antialiased frame output. Tests:
+  `font::tests::*`, `a3_font_stack` and `t/2105-jawn-web-engine.t`.
 
 ### A3 replaced-element ratio and alt-text fitting landed 2026-12-25
 

@@ -12,6 +12,12 @@
 //! A real engine plugs in as another [`TextEngine`] impl and no layout code
 //! changes; the crate still depends only on `jawn-ui`.
 
+use std::sync::{Arc, OnceLock, RwLock};
+
+use jawn_ui::{Color, ImageData, Node, Rect};
+
+use crate::font::FontStack;
+
 /// One item the seam splits a text node into: an unbreakable run, or a
 /// collapsed space (a whitespace run yields one `Space`, never two).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -295,9 +301,202 @@ impl TextEngine for UiTextEngine {
     }
 }
 
+/// A real-font text engine: hmtx advances from an installed [`FontStack`]
+/// (with the fallback chain for missing glyphs), while whitespace collapsing
+/// and break decisions stay the shared rules below.
+#[derive(Debug, Clone)]
+pub struct FontTextEngine {
+    stack: Arc<FontStack>,
+}
+
+impl FontTextEngine {
+    pub fn new(stack: Arc<FontStack>) -> FontTextEngine {
+        FontTextEngine { stack }
+    }
+
+    fn pixel_size(scale: i32) -> i32 {
+        scale.max(1) * jawn_ui::GLYPH_HEIGHT
+    }
+}
+
+impl TextEngine for FontTextEngine {
+    fn shape(&self, text: &str, scale: i32) -> Vec<ShapedGlyph> {
+        let cleaned = UiTextEngine::measure_text(text);
+        let px = Self::pixel_size(scale);
+        let mut previous: Option<char> = None;
+        cleaned
+            .chars()
+            .map(|ch| {
+                let kern = previous
+                    .map(|prev| self.stack.kerning_px(prev, ch, px).round() as i32)
+                    .unwrap_or(0);
+                let glyph = ShapedGlyph {
+                    ch,
+                    advance: self.stack.advance_px(ch, px).0 + kern,
+                    fallback: !self.stack.has_glyph(ch) && !ch.is_whitespace(),
+                };
+                previous = Some(ch);
+                glyph
+            })
+            .collect()
+    }
+
+    fn has_glyph(&self, ch: char) -> bool {
+        self.stack.has_glyph(ch)
+    }
+
+    fn glyph_advance(&self, ch: char, scale: i32) -> i32 {
+        self.stack.advance_px(ch, Self::pixel_size(scale)).0.max(0)
+    }
+
+    fn space_width(&self, scale: i32) -> i32 {
+        self.stack.advance_px(' ', Self::pixel_size(scale)).0.max(1)
+    }
+
+    fn width(&self, text: &str, scale: i32) -> i32 {
+        let cleaned = UiTextEngine::measure_text(text);
+        let px_size = Self::pixel_size(scale);
+        let px = px_size as f32;
+        cleaned
+            .split('\n')
+            .map(|line| {
+                if line.is_empty() {
+                    return 0;
+                }
+                let mut total = 0.0f32;
+                let mut previous: Option<char> = None;
+                for ch in line.chars() {
+                    if let Some((index, gid)) = self.stack.font_for(ch) {
+                        if let Some(font) = self.stack.font(index) {
+                            total += font.advance_units(gid) as f32 * px
+                                / font.units_per_em().max(1) as f32;
+                        }
+                    } else if let Some(font) = self.stack.primary() {
+                        total += font.advance_units(0) as f32 * px
+                            / font.units_per_em().max(1) as f32;
+                    }
+                    if let Some(prev) = previous {
+                        total += self.stack.kerning_px(prev, ch, px_size);
+                    }
+                    previous = Some(ch);
+                }
+                (total + 0.5).floor() as i32
+            })
+            .max()
+            .unwrap_or(0)
+    }
+
+    fn collapse(&self, text: &str) -> String {
+        UiTextEngine.collapse(text)
+    }
+
+    fn pieces(&self, text: &str) -> Vec<TextPiece> {
+        UiTextEngine.pieces(text)
+    }
+
+    fn break_before(&self, previous: char, next: char) -> bool {
+        UiTextEngine.break_before(previous, next)
+    }
+}
+
+static FONT_STACK: OnceLock<RwLock<Option<Arc<FontStack>>>> = OnceLock::new();
+
+fn font_stack_cell() -> &'static RwLock<Option<Arc<FontStack>>> {
+    FONT_STACK.get_or_init(|| RwLock::new(None))
+}
+
+/// Install or clear the process-wide real font fallback chain. With a stack
+/// installed [`engine`] measures with real hmtx advances and layout paints
+/// glyphs rasterized from the font files; with none it keeps the bitmap
+/// metrics.
+pub fn set_font_stack(stack: Option<Arc<FontStack>>) {
+    if let Ok(mut guard) = font_stack_cell().write() {
+        *guard = stack;
+    }
+}
+
+/// The active real font fallback chain, if one is installed.
+pub fn font_stack() -> Option<Arc<FontStack>> {
+    font_stack_cell().read().ok().and_then(|guard| guard.clone())
+}
+
+fn raster_text_image(
+    stack: &FontStack,
+    width: i32,
+    height: i32,
+    text: &str,
+    scale: i32,
+    color: Color,
+) -> Option<ImageData> {
+    let width = width.max(1) as u32;
+    let height = height.max(1) as u32;
+    let px = scale.max(1) * jawn_ui::GLYPH_HEIGHT;
+    let cleaned = UiTextEngine::measure_text(text);
+    let glyphs: Vec<char> = cleaned.chars().filter(|ch| *ch != '\n').collect();
+    if glyphs.iter().all(|ch| ch.is_whitespace()) {
+        return None;
+    }
+    let ascent = stack.ascent_px(px).max(1);
+    let descent = stack.descent_px(px).max(0);
+    let line = (ascent + descent).max(1);
+    let baseline = ((height as i32 * ascent) / line).clamp(0, height as i32);
+    let mut pixels = vec![Color::TRANSPARENT; (width as usize) * (height as usize)];
+    let mut pen_x = 0i32;
+    for ch in glyphs {
+        let (advance, _) = stack.advance_px(ch, px);
+        if let Some((_, glyph)) = stack.rasterize_char(ch, px) {
+            let x0 = pen_x + glyph.left;
+            let y0 = baseline + glyph.top;
+            for gy in 0..glyph.height as i32 {
+                let dy = y0 + gy;
+                if dy < 0 || dy >= height as i32 {
+                    continue;
+                }
+                for gx in 0..glyph.width as i32 {
+                    let dx = x0 + gx;
+                    if dx < 0 || dx >= width as i32 {
+                        continue;
+                    }
+                    let coverage = glyph.alpha_at(gx as u32, gy as u32);
+                    if coverage == 0 {
+                        continue;
+                    }
+                    let alpha = ((coverage as u32 * color.a as u32 + 127) / 255) as u8;
+                    let source = Color::rgba(color.r, color.g, color.b, alpha);
+                    let index = (dy as usize) * (width as usize) + dx as usize;
+                    pixels[index] = source.blend_over(pixels[index]);
+                }
+            }
+        }
+        pen_x += advance.max(0);
+    }
+    Some(ImageData {
+        width,
+        height,
+        pixels,
+    })
+}
+
+/// A scene node for one painted text run: an image rasterized from the active
+/// real font stack when one is installed, else the bitmap text node.
+pub fn text_node(bounds: Rect, text: &str, color: Color, scale: i32) -> Node {
+    if let Some(stack) = font_stack() {
+        if let Some(image) =
+            raster_text_image(&stack, bounds.width, bounds.height, text, scale, color)
+        {
+            return Node::image(bounds, image);
+        }
+    }
+    Node::text(bounds, text, color, scale)
+}
+
 /// The engine layout uses for measurement and break decisions.
-pub fn engine() -> UiTextEngine {
-    UiTextEngine
+pub fn engine() -> Box<dyn TextEngine> {
+    if let Some(stack) = font_stack() {
+        Box::new(FontTextEngine::new(stack))
+    } else {
+        Box::new(UiTextEngine)
+    }
 }
 
 /// Expand `\t` to the next tab stop `tab_px` pixels wide, measuring each

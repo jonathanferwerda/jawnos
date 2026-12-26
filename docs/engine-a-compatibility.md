@@ -2657,7 +2657,7 @@ and `src/layout_api.rs` reports `clip`. Tests: the crate's `parses_overflow`,
   `tr`-as-flex rows lay out a table subset. Tests:
   `parses_font_properties_effects_and_grid_breadth`,
   `table_rows_lay_out_cells_side_by_side` and `t/2105-jawn-web-engine.t`.
-  Remaining: real font loading/shaping/metrics, visual letter/word spacing.
+  Real font loading/shaping/metrics landed 2026-12-25 (job 00000334).
 - **A3 CSS effects tail landed 2026-12-24:** `transform: translate(...)` offsets
   a block and inline-block in `src/layout.rs`; `z-index` and `text-shadow` parse
   and inherit (`TextShadow`). Tests: `transform_translate_offsets_a_block`,
@@ -2734,7 +2734,8 @@ and `src/layout_api.rs` reports `clip`. Tests: the crate's `parses_overflow`,
   `text-shadow` paints a shadow glyph behind the text. Tests:
   `letter_and_word_spacing_change_text_positions`,
   `text_shadow_and_bold_paint_extra_glyph_nodes` and
-  `t/2105-jawn-web-engine.t`. Remaining: real font loading/shaping metrics.
+  `t/2105-jawn-web-engine.t`. Real font loading/shaping/metrics landed 2026-12-25
+  (job 00000334).
 - **A3 z-index stacking landed 2026-12-24:** absolute/fixed children are
   collected in `layout_children` and appended after in-flow content sorted by
   `z-index`. Tests: `z_index_orders_absolute_children` and
@@ -2772,6 +2773,22 @@ and `src/layout_api.rs` reports `clip`. Tests: the crate's `parses_overflow`,
   `scripts/agent_jobs.pl post` refuses a duplicate job with the same parent and
   normalized title (or an explicit `--task`) unless `--allow-duplicate` is
   passed, with tests in `t/2120-agent-jobs-board.t`.
+- **A3 real font stack landed 2026-12-25 (job 00000334):** `engine/crates/jawn-web/src/font.rs`
+  parses TrueType/sfnt in pure Rust (table directory, `head`/`hhea`/`maxp`/`hmtx`,
+  `cmap` format 4 and 12, `loca`/`glyf`, composite glyphs and the `kern` format-0
+  pair table) with no Cairo, Pango, HarfBuzz or FreeType. `glyf` quadratic
+  outlines are flattened to polygons and rasterized with nonzero winding and 4x4
+  supersampled antialiasing (`RasterGlyph` alpha coverage). `FontStack` is an
+  ordered fallback chain: a character the primary face lacks (U+26A1 in
+  Liberation Sans, CJK in Droid Sans Fallback) shapes and rasterizes from the
+  next face. `text.rs` adds `FontTextEngine` (hmtx advances with kerning, scale
+  mapped to pixels as `scale * 7`), process-wide `set_font_stack`/`font_stack`,
+  and `text_node`, which paints real glyph images in layout when a stack is
+  installed while keeping the bitmap metrics as the fallback.
+  `engine/crates/jawn-web/tests/a3_font_stack.rs` compares engine and layout page
+  widths against the Qt reference (`QFontMetricsF` on Liberation Sans at
+  14px/28px, kerning on) and checks antialiased frame output. Tests:
+  `font::tests::*`, `a3_font_stack` and `t/2105-jawn-web-engine.t`.
 - **A3 replaced-element attribute ratio and alt-text fitting landed 2026-12-25:**
   `src/style.rs` records a replaced element's `width`/`height` attribute ratio
   (`replaced_intrinsic_size`, cleared by CSS `height`/`aspect-ratio`);
