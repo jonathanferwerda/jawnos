@@ -188,12 +188,13 @@ sub claim_message_push {
 	my ($common, $root, $payload) = @_;
 	return 0 unless ref $payload eq 'HASH';
 	my %frame = %$payload;
-	if (defined &Websocket::send) {
+	my $forced = (defined $ENV{'JAWNOS_WS_SOCKET'} && length $ENV{'JAWNOS_WS_SOCKET'}) ? $ENV{'JAWNOS_WS_SOCKET'} : '';
+	if (!length $forced && defined &Websocket::send) {
 		my $ok = eval { &Websocket::send('server', \%frame) ? 1 : 0 };
 		return $ok ? 1 : 0;
 	}
 	my @cands;
-	push @cands, $ENV{'JAWNOS_WS_SOCKET'} if defined $ENV{'JAWNOS_WS_SOCKET'} && length $ENV{'JAWNOS_WS_SOCKET'};
+	push @cands, $forced if length $forced;
 	push @cands, "$root/run/ws/ws" if defined $root && length $root;
 	my $home = $ENV{'HOME'};
 	if (defined $home && length $home) {
