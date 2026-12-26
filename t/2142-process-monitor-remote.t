@@ -91,6 +91,7 @@ like($js, qr/monitorResetData\(\);[\s\S]{0,120}?monitorPoll\(\);/,
 	'a new machine starts from a clean sample');
 like($js, qr/if \(monitorPolling\) \{ return; \}/, 'one poll is in flight at a time');
 like($js, qr/monitorRemoteError\(/, 'an unreachable machine is shown as an error');
+like($js, qr/monitor_health, #monitor .monitor_gauges, #monitor .monitor_list/, 'history view hides the live-only health strip with the gauges and process list');
 like($js, qr/that machine is not reachable/, 'and a refused choice says so');
 like($js, qr{/manager/process_monitor/remote_target[\s\S]{0,700}?error: function\(\) \{\s*select\.val\(previous\);},
 	'a failed save puts the picker back');

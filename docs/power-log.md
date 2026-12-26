@@ -128,7 +128,7 @@ device VARCHAR(255),          -- serving machine signatorial
 device_name VARCHAR(500),
 device_id VARCHAR(255),       -- the browser's persisted id
 browser_tab_id VARCHAR(255),
-kind VARCHAR(50),             -- appointment_open | appointment_record | window_open
+kind VARCHAR(50),             -- appointment_open | appointment_record | window_open | page_load
 app VARCHAR(255),             -- the app involved, when known
 ms VARCHAR(25),               -- measured duration in milliseconds
 at VARCHAR(25),               -- epoch milliseconds when the interaction started
@@ -146,6 +146,8 @@ Index: `(device, cast(at as integer))`. Posted in batches by
   timestamp (whichever arrives first, the reply or the socket push);
 - `window_open`: any other window opened through `windowMaker`, from the request
   start to the new `.wind` landing.
+- `page_load`: the initial full WebUI page load, from browser navigation start to
+  the load event.
 
 The raw rows stay on the machine that measured them (listed in `$gb::forbidden`
 like `power_sample` and `webui_presence`) and follow the raw 7-day retention. The

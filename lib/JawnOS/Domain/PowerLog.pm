@@ -19,7 +19,7 @@ our $POWER_LOG_SAMPLE_MS = 60_000;
 our $POWER_LOG_BOARD_GAP_MS = 240_000;
 our $POWER_LOG_GAP_MS = 1_800_000;          # 30 minutes: a longer gap is not one interval
 our $POWER_LOG_RATE_MIN_HOURS = 0.1666667;  # 10 minutes: below this a state PPH is null
-our @POWER_LOG_LATENCY_KINDS = qw(appointment_open appointment_record window_open);
+our @POWER_LOG_LATENCY_KINDS = qw(appointment_open appointment_record window_open page_load);
 our $POWER_LOG_LATENCY_MAX_MS = 600_000;
 
 # Retention ends at one year: raw 7 days, 15m 30 days, 1h 90 days, 6h 1 year.
@@ -1205,7 +1205,7 @@ sub _power_log_latency_bucket_add {
 }
 
 # One browser-measured interaction latency in milliseconds. kind is one of
-# appointment_open, appointment_record or window_open; the raw row stays on
+# appointment_open, appointment_record, window_open or page_load; the raw row stays on
 # this machine and feeds the general latency in power_bucket.
 sub webui_latency_record {
 	my ($opts) = @_;

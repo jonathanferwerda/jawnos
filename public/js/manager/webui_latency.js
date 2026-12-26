@@ -11,6 +11,8 @@
  *                        reply or the websocket push);
  *   window_open        - any other window opened through windowMaker, from the
  *                        request start to the window landing.
+ *   page_load          - the initial full WebUI page load, from navigation start
+ *                        to the browser load event.
  *
  * Every collector is wrapped and the queue is capped, so a page with a broken
  * socket or a blocked fetch never loses its window or its timer.
@@ -75,7 +77,7 @@
 		post(JSON.stringify({ events: batch }), !!beacon);
 	}
 
-	function report(event) {
+	function report(event, options) {
 		try {
 			if (!event || !event.kind) { return; }
 			var ms = Number(event.ms);
@@ -90,7 +92,7 @@
 				device_id: deviceId()
 			});
 			if (queue.length > QUEUE_MAX) { queue.splice(0, queue.length - QUEUE_MAX); }
-			if (!flushTimer) { flushTimer = setTimeout(function () { flush(false); }, 1500); }
+			if ((!options || !options.defer) && !flushTimer) { flushTimer = setTimeout(function () { flush(false); }, 1500); }
 		} catch (e) {}
 	}
 
@@ -237,6 +239,35 @@
 	};
 
 	window.jawnosLatencyReport = report;
+  window.jawnosLatencyFlush = function (beacon) { try { flush(!!beacon); } catch (e) {} };
+
+  var pageLoadReported = false;
+  function pageLoadMs() {
+    try {
+      var nav = performance.getEntriesByType && performance.getEntriesByType('navigation')[0];
+      if (nav && nav.loadEventEnd > 0) { return nav.loadEventEnd; }
+      var timing = performance.timing;
+      if (timing && timing.loadEventEnd && timing.navigationStart) {
+        return timing.loadEventEnd - timing.navigationStart;
+      }
+    } catch (e) {}
+    return null;
+  }
+  function reportPageLoad() {
+    if (pageLoadReported) { return; }
+    var ms = pageLoadMs();
+    if (ms === null || !isFinite(ms) || ms < 0) { return; }
+    pageLoadReported = true;
+    var app = 'webui';
+    try { app = String(location.pathname || app).slice(0, 255); } catch (e) {}
+    // Load timing only arms the existing batched drain; the power timer, next interaction, or page-hide beacon flushes it.
+    report({ kind: 'page_load', app: app, ms: ms, at: Date.now() }, { defer: true });
+  }
+  if (document.readyState === 'complete') {
+    setTimeout(reportPageLoad, 0);
+  } else {
+    window.addEventListener('load', function () { setTimeout(reportPageLoad, 0); });
+  }
 
 	try {
 		wrapAjax();

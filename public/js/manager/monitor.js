@@ -447,7 +447,7 @@ function monitorShowHistory(on, skipLoad) {
 	monitorHistoryMode = !!on;
 	$('#monitor_history_bar').toggle(monitorHistoryMode);
 	$('#monitor_history').toggle(monitorHistoryMode);
-	$('#monitor .monitor_gauges, #monitor .monitor_list').toggle(!monitorHistoryMode);
+	$('#monitor .monitor_health, #monitor .monitor_gauges, #monitor .monitor_list').toggle(!monitorHistoryMode);
 	$('#monitor_view_toggle').text(monitorRemoteText(monitorHistoryMode ? 'Live' : 'History'));
 	if (monitorHistoryMode && !skipLoad) { monitorHistoryLoad(); }
 }
@@ -503,7 +503,7 @@ function monitorHistoryRender() {
 	tile('Screen on time', monitorHistDuration(s.screen_on_hours));
 	tile('WebUI time', monitorHistDuration(s.webui_on_hours));
 	tile('WebUI latency', s.latency_n ? monitorHistMs(s.latency_ms) + ' (' + s.latency_n + ')' : '—');
-	var kindLabels = { appointment_open: 'Appointment open', appointment_record: 'Appointment record', window_open: 'Window open' };
+	var kindLabels = { appointment_open: 'Appointment open', appointment_record: 'Appointment record', window_open: 'Window open', page_load: 'Page load' };
 	if (s.latency_kinds && typeof s.latency_kinds === 'object') {
 		Object.keys(kindLabels).forEach(function(key) {
 			var kind = s.latency_kinds[key];

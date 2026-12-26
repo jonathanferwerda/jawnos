@@ -1,4 +1,4 @@
-# tests-for: public/js/manager/webui_latency.js public/js/manager/manager/09_app_back.js public/js/manager/websocket/01_message_handler.js lib/JawnOS/Manager/Core1_tables_hooks.pm scripts/power_log_retention.pl lib/JawnOS/Controller/manager_misc.pm
+# tests-for: public/js/manager/webui_latency.js public/js/manager/manager/09_app_back.js public/js/manager/websocket/01_message_handler.js lib/JawnOS/Manager/Core1_tables_hooks.pm scripts/power_log_retention.pl lib/JawnOS/Controller/manager_misc.pm public/js/manager/monitor.js lib/JawnOS/Domain/PowerLog.pm public/js/manager/taskbar_power.js
 # covers:    the WebUI interaction latency log: the browser measures appointment
 #            window opens, recording an appointment until the appointment_header
 #            shows the new timestamp, and other window opens; the server records
@@ -119,6 +119,15 @@ is($sum->{'latency_kinds'}{'window_open'}{'ms'}, 50, 'the summary gives the per-
 my $pruned = subs::power_log_prune({ now => $NOW + 30 * 86_400_000 });
 ok($pruned->{'deleted'}{'webui_latency'} >= 3, 'raw latency rows follow the raw retention');
 
+my $r4 = subs::webui_latency_record({ kind => 'page_load', app => 'webui', ms => 320, at => $NOW + 40_000 });
+ok($r4->{'ok'}, 'a page-load latency is recorded');
+is($r4->{'kind'}, 'page_load', 'page_load is an accepted latency kind');
+my $page_row = $db->query("select * from webui_latency where kind = 'page_load' order by cast(at as integer) desc limit 1")->hashes->[0];
+is($page_row->{'ms'}, 320, 'the page-load row keeps its timing');
+my $page_sum = subs::webui_latency_summary({ since => $NOW - 600_000, to => $NOW + 120_000 });
+is($page_sum->{'latency_kinds'}{'page_load'}{'n'}, 1, 'the summary breaks out page load');
+is($page_sum->{'latency_kinds'}{'page_load'}{'ms'}, 320, 'the page-load average is kept');
+
 # --- the browser, route, controller, bundle and UI wiring --------------------
 my $hooks = read_file("$root/perl/gb/01_state_and_defaults.pl");
 like($hooks, qr/webui_latency/, 'webui_latency is on the local-only forbidden list');
@@ -139,6 +148,9 @@ my $js = read_file("$root/public/js/manager/webui_latency.js");
 like($js, qr/jawnosLatencyRecordStart/, 'the script starts the record-to-header timer');
 like($js, qr/jawnosLatencyHeaderApplied/, 'the script ends the timer when the header updates');
 like($js, qr/kind = 'window_open'/, 'the script measures other window opens');
+like($js, qr/kind: 'page_load'/, 'the script reports page-load latency');
+like($js, qr/defer: true/, 'page-load timing waits for a later batched drain instead of arming its own POST');
+like($js, qr/jawnosLatencyFlush/, 'the latency queue exposes a drain hook for an existing periodic timer');
 like($js, qr/kind: 'appointment_record'/, 'the script reports the record-to-header latency');
 like($js, qr{/manager/webui_latency}, 'the script posts to the latency route');
 my $app_back = read_file("$root/public/js/manager/manager/09_app_back.js");
@@ -149,6 +161,10 @@ like($ws, qr/jawnosLatencyHeaderApplied/, 'the header apply reports the new time
 my $monitor_js = read_file("$root/public/js/manager/monitor.js");
 like($monitor_js, qr/function monitorHistoryLatencyChart/, 'Process Monitor draws the latency chart');
 like($monitor_js, qr/monitorHistMs\(s\.latency_ms\)/, 'Process Monitor shows the general latency tile');
+like($monitor_js, qr/page_load: 'Page load'/, 'Process Monitor labels the page-load latency tile');
+
+my $taskbar_power = read_file("$root/public/js/manager/taskbar_power.js");
+like($taskbar_power, qr/jawnosLatencyFlush/, 'the 60s power timer drains the deferred latency queue');
 like($monitor_js, qr/if \(from < dataFrom\) \{ from = dataFrom; \}/, 'the history plot clamps the start to the logged extent');
 like($monitor_js, qr/if \(dataTo !== null && to > dataTo\) \{ to = dataTo; \}/, 'the history plot clamps the end to the logged extent');
 my $tmpl = read_file("$root/templates/monitor/monitor.html.ep");

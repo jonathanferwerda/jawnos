@@ -353,5 +353,8 @@ $(document).on('click', '#taskbar_power_panel [data-power-limit-step]', function
 
 $(function() {
 	setTimeout(jawnosPowerTaskbarLoad, 1500);
-	setInterval(jawnosPowerTaskbarLoad, 60000);
+	setInterval(function() {
+		jawnosPowerTaskbarLoad();
+		try { if (typeof window.jawnosLatencyFlush === 'function') { window.jawnosLatencyFlush(false); } } catch (e) {}
+	}, 60000);
 });
