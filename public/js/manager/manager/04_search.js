@@ -498,6 +498,13 @@ function jawnosSearchMove(direction) {
 // glass, as a background tap moves it to the tap, and ask for the tuck
 // outright.
 function jawnosSearchLeave() {
+	// A result was chosen or Enter opened a window: empty the box and its list
+	// so the next search starts clean instead of backspacing the name that just
+	// opened. Do not reset jawnosSearchEnterConsumed here - the Enter keyup still
+	// has to consume it so the box's own timed_input add does not fire too.
+	$('#search').val('');
+	$('#search_results').hide();
+	jawnosSearchSelected = -1;
 	if (typeof jawnosSearchCapsuleOpen == 'function') { jawnosSearchCapsuleOpen(0); }
 	if (typeof jawnosSideSearchVisible == 'function' && jawnosSideSearchVisible() && typeof jawnosSideSearchShow == 'function') { jawnosSideSearchShow(0); }
 	if (typeof mouse_position_set == 'function') { mouse_position_set($(window).width() / 2, $(window).height() / 2); }

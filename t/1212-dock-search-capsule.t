@@ -121,6 +121,17 @@ like($search_leave, qr/pseudonymHomeHider\(1\)/,
 	'and the dock tucks outright instead of waiting out the idle interval');
 unlike($search_leave, qr/pseudonymHomeHider\(pseudonymHIntervals\)/,
 	'the touch path the idle ask could never satisfy is gone');
+# Choosing a result or Enter-opening a window empties the box, so the next
+# search starts without backspacing the previous query. The pending Enter
+# claim is left for the keyup to consume, not reset by the leave door.
+like($search_leave, qr/\$\('#search'\)\.val\(''\)/,
+	'leaving the search empties the dock input');
+like($search_leave, qr/\$\('#search_results'\)\.hide\(\)/,
+	'and puts the results list away');
+like($search_leave, qr/jawnosSearchSelected = -1/,
+	'and resets the walked row');
+unlike($search_leave, qr/jawnosSearchEnterConsumed = false/,
+	'it does not clear the Enter claim the keyup still has to consume');
 my ($search_open) = $search_js =~ /function jawnosSearchOpen\(app\) \{(.*?)\n\}/s;
 ok(defined $search_open && length $search_open, 'the search opener is found');
 like($search_open, qr/jawnosSearchLeave\(\);/,
