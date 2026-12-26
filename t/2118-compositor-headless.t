@@ -132,6 +132,67 @@ SKIP: {
 			@{ $cleared->{windows} || [] };
 		is(scalar @pages, 0, 'and the page row is gone');
 
+		ok($ipc->('page-window window_low mail 1 10 10 200 150 5 1 Low')->{ok},
+			'page-window adds a lower overlapping page row');
+		ok($ipc->('page-window window_high mail 1 10 10 200 150 6 1 High')->{ok},
+			'page-window adds a higher overlapping page row');
+		my $stack = $ipc->('list');
+		my %byid = map { (($_->{id} // '') => $_) }
+			grep { ref($_) eq 'HASH' && ($_->{kind} // '') eq 'page' }
+			@{ $stack->{windows} || [] };
+		ok($byid{window_high}, 'list includes the higher row');
+		ok($byid{window_low}, 'and the lower row');
+		is($byid{window_high}{occluded} ? 1 : 0, 0, 'the higher overlapping row is not occluded');
+		is($byid{window_low}{occluded} ? 1 : 0, 1, 'the lower overlapping row is marked occluded');
+		ok($ipc->('page-action window_low fullscreen')->{ok}, 'page-action queues a control action');
+		my $acts = $ipc->('page-actions');
+		my ($got) = grep {
+			ref($_) eq 'HASH' && ($_->{id} // '') eq 'window_low'
+				&& ($_->{action} // '') eq 'fullscreen'
+		} @{ $acts->{actions} || [] };
+		ok($got, 'page-actions drains the queued action');
+		is(scalar @{ $ipc->('page-actions')->{actions} || [] }, 0, 'the action queue is empty after draining');
+		ok($ipc->('page-windows clear')->{ok}, 'page-windows clear clears the overlap rows');
+
+		SKIP: {
+			my $foot = `command -v foot 2>/dev/null`;
+			chomp $foot;
+			skip 'foot is not installed here', 7 unless length($foot) && -x $foot;
+			ok($ipc->('page-window window_foot foot 1 20 30 320 200 9 1 Foot')->{ok},
+				'page-window adds a foot row');
+			my $fpid = fork();
+			die "fork failed: $!" unless defined $fpid;
+			if ($fpid == 0) {
+				open(STDOUT, '>', "$tmp/foot.log") or POSIX::_exit(127);
+				open(STDERR, '>&', \*STDOUT) or POSIX::_exit(127);
+				$ENV{XDG_RUNTIME_DIR} = $runtime;
+				$ENV{WAYLAND_DISPLAY} = $wayland_display;
+				exec($foot, '--app-id=jawnos-window:window_foot', '--', 'sleep', '20');
+				POSIX::_exit(127);
+			}
+			my ($surf, $frow) = (0, undef);
+			my $fd = time() + 10;
+			while (time() < $fd) {
+				my $l = $ipc->('list');
+				($frow) = grep {
+					ref($_) eq 'HASH' && ($_->{kind} // '') eq 'page'
+						&& ($_->{id} // '') eq 'window_foot'
+				} @{ $l->{windows} || [] };
+				if ($frow && $frow->{surface}) { $surf = 1; last; }
+				select undef, undef, undef, 0.2;
+			}
+			ok($surf, 'a foot toplevel binds to the jawnos-window: row')
+				or diag(slurp("$tmp/foot.log"));
+			my $pf = $ipc->('page-focus window_foot');
+			ok($pf->{ok}, 'page-focus accepts the bound page row') or diag($pf->{error});
+			my $ps = $ipc->("page-snapshot window_foot $tmp/page_foot.ppm");
+			ok($ps->{ok}, 'page-snapshot captures the bound page surface') or diag($ps->{error});
+			ok(-s "$tmp/page_foot.ppm", 'page-snapshot wrote a PPM');
+			kill 'TERM', $fpid;
+			waitpid($fpid, 0);
+			ok(1, 'the foot client exits');
+			ok($ipc->('page-windows clear')->{ok}, 'the foot row clears');
+		}
 		ok($ipc->('background plain #102030')->{ok}, 'background plain sets a colour');
 		my $ppm = "$tmp/shot.ppm";
 		my $shot = $ipc->("screenshot $ppm");

@@ -523,6 +523,8 @@ engine spine (B) or A replaces that shell. JawnOS decoration/CSD beyond the
 compositor bar (and window controls for page-surface rows, which need a page
 channel) remain.
 
+**Live verification 2026-12-26 (table compositor session, v0.1.7443, job 00000251):** with `--engine qt`, `JAWNOS_NATIVE_COORDINATOR=1` and `JAWNOS_CONTENT_VIEW_ENGINE=jawn-web`, two app windows (`clock`, `folders`) opened as jawn-web content views (`surface:true` page rows, 16 scripts each, 0 failures) interleaved with the native `xfce4-terminal`; native/page focus, `cycle`, `page-snapshot`, Guide `--act activate --target` (`page-focus`) and `--read` (page capture), and `page-action`/`page-actions` worked. Closing both apps removed both content-view hosts and rows, but the coordinator `QtWebEngineProcess` remained: the coordinator page did not retire because the hidden `assistant_view` row has no solo view (`rows_covered` false), and `qt_shell` only hides/unloads the coordinator document (job 00000387). `t/2118-compositor-headless.t` now covers overlapping page-row occlusion, `page-actions` queue/drain and a bound `foot` `jawnos-window:` surface with `page-focus`/`page-snapshot` (57/57 on the box).
+
 ### Slice 4 — Web engine A (`jawn-web`, own engine)
 
 - **First slice landed 2026-12-23:** `engine/crates/jawn-web` is a workspace
