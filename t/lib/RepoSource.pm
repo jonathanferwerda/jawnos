@@ -23,8 +23,8 @@ use Exporter 'import';
 use Cwd       qw(abs_path);
 use File::Basename qw(dirname);
 
-our @EXPORT_OK = qw(repo_root manager_source template_source js_source language_source help_source music_source module_source);
-our @EXPORT    = qw(repo_root manager_source template_source js_source language_source help_source music_source module_source);
+our @EXPORT_OK = qw(repo_root manager_source template_source js_source language_source help_source music_source);
+our @EXPORT    = qw(repo_root manager_source template_source js_source language_source help_source music_source);
 
 sub repo_root { abs_path(dirname(__FILE__) . '/../..') }
 
@@ -72,26 +72,6 @@ sub template_source {
 # (its first part), and the rest live in a folder of the same name in numeric
 # order. A source-grep test that pins a script reads all of it, so moving a
 # function into a part does not silently stop the check.
-# A Domain module may be split into its index plus numbered sibling modules
-# (Coding.pm + Coding2.pm); a source-grep test reads all of them.
-sub module_source {
-	my $rel = shift;
-	$rel =~ s{^/+}{};
-	my $root = repo_root();
-	my $index = "$root/$rel";
-	my @files = -f $index ? ($index) : ();
-	(my $stem = $rel) =~ s{\.pm$}{};
-	push @files, sort grep { -f } glob("$root/${stem}[0-9]*.pm");
-	my $text = '';
-	for my $file (@files) {
-		open(my $fh, '<', $file) or die "$file: $!";
-		local $/;
-		$text .= <$fh> . "\n";
-		close $fh;
-	}
-	return $text;
-}
-
 sub js_source {
 	my $rel = shift;
 	$rel =~ s{^/+}{};

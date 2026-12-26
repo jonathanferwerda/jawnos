@@ -13,6 +13,23 @@ use FindBin;
 use lib "$FindBin::Bin/../lib";
 use lib "$FindBin::Bin/lib", "t/lib";
 use RepoSource;
+
+sub module_source {
+	my ($rel) = @_;
+	$rel =~ s{^/+}{};
+	my $root = RepoSource::repo_root();
+	my $stem = $rel;
+	$stem =~ s{\.pm$}{};
+	my $text = q{};
+	for my $file ("$root/$rel", sort glob("$root/${stem}[0-9]*.pm")) {
+		next unless -f $file;
+		open(my $fh, "<", $file) or next;
+		local $/;
+		$text .= <$fh> . "\n";
+		close $fh;
+	}
+	return $text;
+}
 use File::Temp qw(tempdir);
 use File::Path qw(make_path);
 use File::Slurp qw(read_file write_file);
