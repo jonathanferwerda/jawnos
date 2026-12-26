@@ -29,6 +29,10 @@ require JawnOS::Domain::Ai2;
 require JawnOS::Domain::Device2;
 require JawnOS::Domain::AgentStore;
 
+# Never write the shared settings DB from this test: under the fork suite's
+# AUTOLOAD the real setting_setter can block on a contended DB.
+local *subs::setting_setter = sub { 1 };
+
 sub source {
 	my ($rel) = @_;
 	return read_file("$root/$rel");

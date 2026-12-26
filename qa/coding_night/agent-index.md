@@ -38,7 +38,7 @@ Counts only: `perl scripts/agent_help.pl <app>` names every file, route, table, 
 - ide (topic ide): 17 file(s), 12 route(s)
 - ide_agent (topic ide_agent): 9 file(s)
 - information (no topic): 1 file(s), 3 route(s)
-- intelligence (topic intelligence): 22 file(s), 43 route(s)
+- intelligence (topic intelligence): 25 file(s), 43 route(s)
 - internet (topic internet): 4 file(s), 4 route(s)
 - inventory (topic inventory): 3 file(s), 5 route(s)
 - mailbox (topic mailbox): 4 file(s), 1 route(s)
