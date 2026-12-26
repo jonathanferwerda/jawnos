@@ -396,6 +396,109 @@ sub action_41213 {
 	$c->render(json => { ok => 1 });
 }
 
+# POST /manager/agent/host/claims
+# The host owns the claim job files (a laptop's claim board is relayed from
+# here). A job-scoped claim action relayed here runs against this checkout's
+# board: the job read, prompt build, ready slices, slice thread start and link.
+# no_relay keeps a peer action from bouncing back; store_host records this
+# machine's signatorial on the thread for the gateway that asked.
+sub action_41221 {
+	my $c = shift;
+	my $signatorial = $c->param('signatorial');
+	my $rm = ($signatorial && &subs::db_select('remote_machines', undef, { signatorial => $signatorial })->hashes->[0]);
+	unless ($rm && $rm->{'pubkey'} && &subs::peer_verify($c, $rm) && &subs::peer_allows($c, $rm, 'trusted')) { $c->rendered(403); return; }
+	my $op = $c->param('op') // '';
+	my $id = $c->param('id') // '';
+	my $me = &subs::agent_host_sig();
+	if ($op eq 'job') {
+		my $ans = eval { &subs::intelligence_claim_job($id, no_relay => 1) } || { ok => 0, error => 'The job could not be read.' };
+		$c->render(json => $ans);
+		return;
+	}
+	if ($op eq 'prompt') {
+		my $ans = eval { &subs::intelligence_claim_prompt($id, no_relay => 1) } || { ok => 0, error => 'The prompt could not be built.' };
+		$c->render(json => $ans);
+		return;
+	}
+	if ($op eq 'ready') {
+		my $ans = eval { &subs::intelligence_claim_ready_slices($id, no_relay => 1) } || { ok => 0, error => 'The ready slices could not be read.' };
+		$c->render(json => $ans);
+		return;
+	}
+	my %opts = ( no_relay => 1 );
+	if ($op eq 'thread') {
+		$opts{'store_host'} = $me if length $me;
+		my $prompt = $c->param('prompt');
+		$opts{'prompt'} = $prompt if defined $prompt && length $prompt;
+		my $source = $c->param('source') // '';
+		$source =~ s/[^A-Za-z0-9_-]//g;
+		$opts{'source'} = $source if length $source;
+		my $host = $c->param('host') // '';
+		$host =~ s/^\s+|\s+$//g;
+		$opts{'host'} = $host if length $host;
+		my $team = $c->param('team') // '';
+		$team =~ s/[^A-Za-z0-9_-]//g;
+		$opts{'team'} = $team if length $team;
+		my $agent = $c->param('agent') // '';
+		$agent =~ s/[^A-Za-z0-9_-]//g;
+		$opts{'agent'} = $agent if length $agent;
+		my %config;
+		for my $key (qw(model thinking thinking_level folder access auto_approve)) {
+			my $value = $c->param($key);
+			$config{$key} = $value if defined $value;
+		}
+		$opts{'config'} = \%config if scalar keys %config;
+		my $ans = eval { &subs::intelligence_claim_thread_start($id, %opts) } || { ok => 0, error => 'The coding thread could not be started.' };
+		$c->render(json => $ans);
+		return;
+	}
+	if ($op eq 'link') {
+		my $conversation = $c->param('conversation') // '';
+		$conversation =~ s/[^A-Za-z0-9_-]//g;
+		my $host = $c->param('host') // '';
+		$host =~ s/^\s+|\s+$//g;
+		$host = $me if !length $host || lc($host) eq 'local';
+		$opts{'conversation'} = $conversation if length $conversation;
+		$opts{'host'} = $host if length $host;
+		my $prompt = $c->param('prompt');
+		$opts{'prompt'} = $prompt if defined $prompt && length $prompt;
+		my $agent = $c->param('agent') // '';
+		$agent =~ s/[^A-Za-z0-9_-]//g;
+		$opts{'agent'} = $agent if length $agent;
+		my $ans = eval { &subs::intelligence_claim_thread_link($id, %opts) } || { ok => 0, id => $id, error => 'The slice thread could not be linked.' };
+		$c->render(json => $ans);
+		return;
+	}
+	if ($op eq 'ready_start') {
+		my $raw = $c->param('slices') // '';
+		my $slices = eval { decode_json($raw) };
+		unless (ref $slices eq 'ARRAY') {
+			$c->render(json => { ok => 0, error => 'slices must be a JSON list' }, status => 400);
+			return;
+		}
+		$opts{'store_host'} = $me if length $me;
+		my $source = $c->param('source') // '';
+		$source =~ s/[^A-Za-z0-9_-]//g;
+		$opts{'source'} = $source if length $source;
+		my $host = $c->param('host') // '';
+		$host =~ s/^\s+|\s+$//g;
+		$opts{'host'} = $host if length $host;
+		my $team = $c->param('team') // '';
+		$team =~ s/[^A-Za-z0-9_-]//g;
+		$opts{'team'} = $team if length $team;
+		my %config;
+		for my $key (qw(model thinking thinking_level folder access auto_approve)) {
+			my $value = $c->param($key);
+			$config{$key} = $value if defined $value;
+		}
+		$opts{'config'} = \%config if scalar keys %config;
+		my $ans = eval { &subs::intelligence_claim_ready_start($id, $slices, %opts) } || { ok => 0, error => 'The ready slices could not be started.' };
+		$c->render(json => $ans);
+		return;
+	}
+	$c->render(json => { ok => 0, error => 'unknown claim operation' });
+}
+
 # POST /manager/agent/host/land
 # The run lives here, so its worktree does too: the local panel forwards this
 # press, and the branch is queued from the machine that made it.

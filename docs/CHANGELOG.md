@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-26
 
+- v0.1.7448 - IDE Claims: relay job-scoped claim actions to the host that owns the board
 - v0.1.7447 - downloads: the app release names 0.118.557 (jawnos-app-1555-0.118.557.apk)
 - v0.1.7446 - claim pulse: match the worktree and lengthen the working lease
 - v0.1.7445 - jawn-web A10.2: five native protocol screens (eval/reports, handbook, rollup, names)

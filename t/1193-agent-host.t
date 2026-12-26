@@ -180,7 +180,7 @@ ok(
 
 require JawnOS::Routes::manager_agent_host;
 my @rows = JawnOS::Routes::manager_agent_host->routes;
-is(scalar @rows, 20, 'the peer host group has twenty routes');
+is(scalar @rows, 21, 'the peer host group has twenty-one routes');
 
 my %route_at = map { $_->[2] => $_ } @rows;
 my %expected = (
@@ -204,6 +204,7 @@ my %expected = (
 	'/manager/agent/host/screen'  => 'post',
 	'/manager/agent/host/webui'   => 'post',
 	'/manager/agent/host/wake'    => 'post',
+	'/manager/agent/host/claims'  => 'post',
 );
 is_deeply([ sort keys %route_at ], [ sort keys %expected ], 'every peer path is present exactly once');
 for my $path ( sort keys %expected ) {

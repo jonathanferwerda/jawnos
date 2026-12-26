@@ -922,6 +922,73 @@ my $_claim_coding_host = sub {
 	return '';
 };
 
+# A machine without the claim checkout (a laptop) shows the board relayed from
+# the coding host, but the job files live on that host. Find whether this
+# checkout owns the claim files, and when it does not name the host that does so
+# job-scoped claim actions can be relayed there instead of failing on an empty
+# local jobs directory.
+my $_claim_local_board = sub {
+	my ($repo) = @_;
+	return 0 unless ref $repo eq 'HASH' && length($repo->{'dir'} // '');
+	my $dir = $repo->{'dir'};
+	for my $d ( $dir, "$dir/jobs" ) {
+		opendir(my $dh, $d) or next;
+		my $found = 0;
+		while (my $e = readdir $dh) {
+			next if $e eq '.' || $e eq '..';
+			next if $d eq $dir && $e !~ /\.json$/;
+			$found = 1;
+			last;
+		}
+		closedir $dh;
+		return 1 if $found;
+	}
+	return 0;
+};
+
+# The host that holds the claim job files when this machine's checkout has none.
+# claim_host is a test seam; production reads the coding host the board is drawn
+# from, so an action always lands on the machine that owns the job board.
+sub intelligence_claim_remote_host {
+	my (%opts) = @_;
+	my $forced = (defined $opts{'claim_host'} && !ref $opts{'claim_host'}) ? "$opts{'claim_host'}" : '';
+	$forced =~ s/^\s+|\s+$//g;
+	return $forced if length $forced;
+	my $repo = (ref $opts{'repo'} eq 'HASH') ? $opts{'repo'} : $_claim_repo->();
+	return '' unless $repo;
+	return '' if $_claim_local_board->($repo);
+	my $me = eval { &subs::agent_host_sig() } || '';
+	my @cands;
+	my $coding = $_claim_coding_host->();
+	push @cands, $coding if length $coding;
+	push @cands, $opts{'host'} if defined $opts{'host'} && !ref $opts{'host'} && length $opts{'host'};
+	for my $h ( @cands ) {
+		$h = $_claim_text->($h);
+		next unless length $h;
+		next if lc($h) eq 'local';
+		next if length $me && $h eq $me;
+		return $h;
+	}
+	return '';
+}
+
+# Relay one job-scoped claim operation to the host that owns the claim files.
+# claim_forward is a test seam. A transport error becomes the normal { ok => 0,
+# error => ... } answer so the pane names the reason.
+my $_claim_relay = sub {
+	my ($host, $op, $params, $opts) = @_;
+	$params = {} unless ref $params eq 'HASH';
+	$opts = {} unless ref $opts eq 'HASH';
+	my %form = %{$params};
+	$form{'op'} = $op;
+	my $reply = ref $opts->{'claim_forward'} eq 'CODE'
+		? $opts->{'claim_forward'}->($host, 'post', '/manager/agent/host/claims', \%form)
+		: eval { &subs::agent_host_forward($host, 'post', '/manager/agent/host/claims', \%form) };
+	return $reply if ref $reply eq 'HASH' && !($reply->{'error'} // '');
+	my $err = (ref $reply eq 'HASH' && $reply->{'error'}) ? $reply->{'error'} : 'the claim board host did not answer';
+	return { ok => 0, error => $err };
+};
+
 # Fetch the board from the coding host over the signed host rail. A short memo
 # keeps a 2s page poll from dialling the peer every two seconds while still
 # following a change promptly; a failed call is remembered a little longer so
@@ -994,10 +1061,14 @@ my $_claim_live = sub {
 # script owns the tree walk; this shapes the answer and keeps every field a
 # plain value. Jobs stay in the shared common dir, so this is read-only.
 sub intelligence_claim_job {
-	my ($id) = @_;
+	my ($id, %opts) = @_;
 	$id = '' unless defined $id && !ref $id;
 	$id =~ s/^\s+|\s+$//g;
 	return { ok => 0, error => 'job id is required' } unless $id =~ /^\d{1,12}$/;
+	if (!$opts{'no_relay'} && ref $opts{'repo'} ne 'HASH') {
+		my $host = &intelligence_claim_remote_host(claim_host => $opts{'claim_host'});
+		return $_claim_relay->($host, 'job', { id => $id }, \%opts) if length $host;
+	}
 	my $repo = $_claim_repo->();
 	return { ok => 0, error => 'The job board is not in a git checkout.' } unless $repo;
 	my ($rc, $out, $err) = $_job_exec->($repo, 'tree', '--id', $id, '--depth', '6', '--json');
@@ -1509,7 +1580,11 @@ sub intelligence_claim_prompt {
 	$id = '' unless defined $id && !ref $id;
 	$id =~ s/^\s+|\s+$//g;
 	return { ok => 0, error => 'job id is required' } unless $id =~ /^\d{1,12}$/;
-	my $detail = ref $opts{'detail'} eq 'HASH' ? $opts{'detail'} : &intelligence_claim_job($id);
+	if (!$opts{'no_relay'} && ref $opts{'repo'} ne 'HASH' && ref $opts{'detail'} ne 'HASH') {
+		my $host = &intelligence_claim_remote_host(claim_host => $opts{'claim_host'});
+		return $_claim_relay->($host, 'prompt', { id => $id }, \%opts) if length $host;
+	}
+	my $detail = ref $opts{'detail'} eq 'HASH' ? $opts{'detail'} : &intelligence_claim_job($id, no_relay => $opts{'no_relay'} ? 1 : 0);
 	return { ok => 0, error => ($detail->{'error'} // 'could not read the job') }
 		unless ref $detail eq 'HASH' && $detail->{'ok'};
 	return { ok => 1, id => ($detail->{'id'} // $id), prompt => $_claim_prompt_build->($detail) };
@@ -1586,6 +1661,42 @@ sub intelligence_claim_thread_start {
 	$id = '' unless defined $id && !ref $id;
 	$id =~ s/^\s+|\s+$//g;
 	return { ok => 0, error => 'job id is required' } unless $id =~ /^\d{1,12}$/;
+	if (!$opts{'no_relay'} && ref $opts{'repo'} ne 'HASH' && ref $opts{'host_resolve'} ne 'CODE'
+		&& ref $opts{'enqueue'} ne 'CODE' && ref $opts{'config_get'} ne 'CODE' && ref $opts{'config_set'} ne 'CODE'
+		&& ref $opts{'detail'} ne 'HASH' && ref $opts{'host_forward'} ne 'CODE') {
+		my $host = &intelligence_claim_remote_host(claim_host => $opts{'claim_host'});
+		if (length $host) {
+			my %p = ( id => $id );
+			for my $k (qw(prompt source host team agent)) {
+				$p{$k} = $opts{$k} if defined $opts{$k} && !ref $opts{$k} && length $opts{$k};
+			}
+			my %copy;
+			if (defined $opts{'source'} && !ref $opts{'source'} && length $opts{'source'} && $opts{'source'} ne ('slice-' . $id)) {
+				my $src = eval { &subs::coding_conversation_config($opts{'source'}) };
+				if (ref $src eq 'HASH') {
+					for my $k (qw(model thinking thinking_level folder access)) {
+						$copy{$k} = $src->{$k} if defined $src->{$k};
+					}
+				}
+			}
+			if (ref $opts{'config'} eq 'HASH') {
+				for my $k (qw(model thinking thinking_level folder access auto_approve)) {
+					$copy{$k} = $opts{'config'}->{$k} if defined $opts{'config'}->{$k};
+				}
+			}
+			for my $k ( keys %copy ) {
+				$p{$k} = $copy{$k};
+			}
+			my $reply = $_claim_relay->($host, 'thread', \%p, \%opts);
+			if (ref $opts{'claim_forward'} ne 'CODE' && ref $reply eq 'HASH' && $reply->{'ok'} && length($reply->{'conversation'} // '')) {
+				my $ch = length($reply->{'host'} // '') ? $reply->{'host'} : $host;
+				eval { &subs::agent_host_set($reply->{'conversation'}, $ch) };
+				eval { &subs::agent_host_run_set($reply->{'run'}, $ch) } if ($reply->{'run'} // '') =~ /^[0-9]+$/ && $ch ne 'local';
+			}
+			return $reply;
+		}
+	}
+	my $store_host = (defined $opts{'store_host'} && !ref $opts{'store_host'} && length $opts{'store_host'}) ? "$opts{'store_host'}" : '';
 	my $repo = ref $opts{'repo'} eq 'HASH' ? $opts{'repo'} : $_claim_repo->();
 	return { ok => 0, error => 'The job board is not in a git checkout.' } unless $repo;
 	my $detail = ref $opts{'detail'} eq 'HASH' ? $opts{'detail'} : &intelligence_claim_job($id);
@@ -1595,12 +1706,13 @@ sub intelligence_claim_thread_start {
 	my $existing = $job->{'thread'} // '';
 	if (length $existing) {
 		my $eh = $job->{'host'} // 'local';
+		my $show_host = ($eh eq 'local' && length $store_host) ? $store_host : $eh;
 		my %ans = (
 			ok => 1, id => $id, conversation => $existing,
-			host => $eh, existing => 1, queued => 0,
+			host => $show_host, existing => 1, queued => 0,
 		);
 		if (defined $opts{'team'} && !ref $opts{'team'} && length $opts{'team'}) {
-			my $join = $_claim_team_join->($repo, $opts{'team'}, $id, $existing, $eh, %opts);
+			my $join = $_claim_team_join->($repo, $opts{'team'}, $id, $existing, $show_host, %opts);
 			$ans{'team'} = $join if ref $join eq 'HASH';
 			$ans{'warning'} = 'team: ' . $join->{'error'}
 				if ref $join eq 'HASH' && !$join->{'ok'} && length($join->{'error'} // '');
@@ -1707,8 +1819,9 @@ sub intelligence_claim_thread_start {
 		$_claim_registry_note->($conversation, $prompt, \%opts);
 	}
 
+	my $link_host = ($host ne 'local') ? $host : (length $store_host ? $store_host : $host);
 	my @warnings;
-	my ($lrc, $lout, $lerr) = $_job_exec->($repo, 'link', '--id', $id, '--thread', $conversation, '--host', $host, '--json');
+	my ($lrc, $lout, $lerr) = $_job_exec->($repo, 'link', '--id', $id, '--thread', $conversation, '--host', $link_host, '--json');
 	my $lans = eval { decode_json($lout) };
 	if ($lrc != 0 || ref $lans ne 'HASH' || !$lans->{'ok'}) {
 		$lerr =~ s/\s+$// if defined $lerr;
@@ -1725,7 +1838,7 @@ sub intelligence_claim_thread_start {
 	}
 	my $team_join;
 	if (defined $opts{'team'} && !ref $opts{'team'} && length $opts{'team'}) {
-		my $join = $_claim_team_join->($repo, $opts{'team'}, $id, $conversation, $host, %opts);
+		my $join = $_claim_team_join->($repo, $opts{'team'}, $id, $conversation, $link_host, %opts);
 		if (ref $join eq 'HASH') {
 			$team_join = $join;
 			push @warnings, 'team: ' . $join->{'error'}
@@ -1733,7 +1846,7 @@ sub intelligence_claim_thread_start {
 		}
 	}
 	return {
-		ok => 1, id => $id, conversation => $conversation, host => $host,
+		ok => 1, id => $id, conversation => $conversation, host => $link_host,
 		run => $run, queued => $queued,
 		($team_join ? (team => $team_join) : ()),
 		(@warnings ? (warning => join('; ', @warnings)) : ()),
@@ -1753,6 +1866,16 @@ sub intelligence_claim_thread_link {
 	my $conversation = defined $opts{'conversation'} && !ref $opts{'conversation'} ? "$opts{'conversation'}" : '';
 	$conversation =~ s/[^A-Za-z0-9_-]//g;
 	return { ok => 0, id => $id, error => 'a conversation name is required' } unless length $conversation;
+	if (!$opts{'no_relay'} && ref $opts{'repo'} ne 'HASH' && ref $opts{'detail'} ne 'HASH') {
+		my $host = &intelligence_claim_remote_host(claim_host => $opts{'claim_host'});
+		if (length $host) {
+			my %p = ( id => $id, conversation => $conversation );
+			for my $k (qw(host prompt agent)) {
+				$p{$k} = $opts{$k} if defined $opts{$k} && !ref $opts{$k} && length $opts{$k};
+			}
+			return $_claim_relay->($host, 'link', \%p, \%opts);
+		}
+	}
 	my $repo = ref $opts{'repo'} eq 'HASH' ? $opts{'repo'} : $_claim_repo->();
 	return { ok => 0, id => $id, error => 'The job board is not in a git checkout.' } unless $repo;
 	my $detail = ref $opts{'detail'} eq 'HASH' ? $opts{'detail'} : &intelligence_claim_job($id);
@@ -1802,6 +1925,10 @@ sub intelligence_claim_ready_slices {
 	$parent_id = '' unless defined $parent_id && !ref $parent_id;
 	$parent_id =~ s/^\s+|\s+$//g;
 	return { ok => 0, error => 'job id is required' } unless $parent_id =~ /^\d{1,12}$/;
+	if (!$opts{'no_relay'} && ref $opts{'repo'} ne 'HASH' && ref $opts{'detail'} ne 'HASH') {
+		my $host = &intelligence_claim_remote_host(claim_host => $opts{'claim_host'});
+		return $_claim_relay->($host, 'ready', { id => $parent_id }, \%opts) if length $host;
+	}
 	my $repo = ref $opts{'repo'} eq 'HASH' ? $opts{'repo'} : $_claim_repo->();
 	return { ok => 0, error => 'The job board is not in a git checkout.' } unless $repo;
 	my ($rc, $out, $err) = $_job_exec->($repo, 'ready', '--parent', $parent_id, '--json');
@@ -1856,6 +1983,21 @@ sub intelligence_claim_ready_start {
 	my $list = ref $raw eq 'ARRAY' ? $raw : (ref $raw eq 'HASH' && ref $raw->{'slices'} eq 'ARRAY' ? $raw->{'slices'} : undef);
 	return { ok => 0, error => 'slices must be a JSON list' } unless ref $list eq 'ARRAY';
 	return { ok => 0, error => 'no slices selected' } unless @$list;
+	if (!$opts{'no_relay'} && ref $opts{'repo'} ne 'HASH' && ref $opts{'detail'} ne 'HASH') {
+		my $host = &intelligence_claim_remote_host(claim_host => $opts{'claim_host'});
+		if (length $host) {
+			my %p = ( id => $parent_id, slices => encode_json($list) );
+			for my $k (qw(source host team agent)) {
+				$p{$k} = $opts{$k} if defined $opts{$k} && !ref $opts{$k} && length $opts{$k};
+			}
+			if (ref $opts{'config'} eq 'HASH') {
+				for my $k (qw(model thinking thinking_level folder access auto_approve)) {
+					$p{$k} = $opts{'config'}->{$k} if defined $opts{'config'}->{$k};
+				}
+			}
+			return $_claim_relay->($host, 'ready_start', \%p, \%opts);
+		}
+	}
 	my $repo = ref $opts{'repo'} eq 'HASH' ? $opts{'repo'} : $_claim_repo->();
 	return { ok => 0, error => 'The job board is not in a git checkout.' } unless $repo;
 	my $pdetail = ref $opts{'detail'} eq 'HASH' ? $opts{'detail'} : &intelligence_claim_job($parent_id);

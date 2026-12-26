@@ -288,6 +288,17 @@ executed. "Break further" is the same button on any child node.
   the `$(document).on('contextmenu', ...)` binding: a later `var` assignment
   would bind the handler to `document` itself and the menu would never open
   (`t/1194`).
+- A machine without the claim job files (a laptop whose board is relayed from
+  the coding host) relays job-scoped claim actions to the host that owns them:
+  `intelligence_claim_remote_host` picks the coding host, the domain posts the
+  operation to the peer's `POST /manager/agent/host/claims` (action `41221`;
+  route in `lib/JawnOS/Routes/manager_agent_host.pm`, action in
+  `lib/JawnOS/Controller/manager_agent_host.pm`), and the peer runs it against
+  its own board with `no_relay` and `store_host`
+  so a slice thread records that host's signatorial. The prompt, job detail,
+  ready slices, thread start, thread link and ready start all travel this way;
+  the IDE's Send to Agent and Prompt to Agent now work from the laptop with
+  the dev box selected (`t/2214`).
 
 ### Phase 6 — Scheduling (landed)
 
