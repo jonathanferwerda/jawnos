@@ -58,6 +58,45 @@ phone's cores).
 Still **TO MEASURE**: active interaction, home/background, and screen-off
 battery cost. The app was left foreground after the sample.
 
+### Box GPU and WebKitGTK/Wayland probe - measured 2026-12-26 (job 00000406)
+
+Live read-only probe over `remote_machine` ssh to the compositor box (uid 1000,
+`XDG_RUNTIME_DIR=/run/user/1000`, `WAYLAND_DISPLAY=wayland-0`; no `wayland-1`/Sway
+socket was present at probe time; X11 sockets `X0`/`X1`). No box code or
+configuration was changed. Live-session hardware/software:
+
+- GPU render nodes `/dev/dri/card1` and `/dev/dri/renderD128` (Intel HD 530);
+  WebKitGTK **2.54.2** via `webkit2gtk-4.1` (`webkit2gtk-4.0` absent); system Qt
+  `qmake6` **6.12.0**. The historical Qt WebEngine 6.14 / Skylake software-GL
+  baseline is the table above and `docs/compositor-backed-engine.md` §1.
+- `desktop/jawnos-desktop --probe` now reports the **jawn-web** engine (the
+  default after the A11.3 engine flip, batch job 00000372): host
+  `perl/web/jawn-web`, jawnjs runtime, bridge/profiles/downloads/webauthn/
+  console/threads capabilities, `wayland:true`. A `JAWNOS_GPU=1` run produced
+  the same jawn-web JSON with no GL or capability delta: the current cheap
+  probe does not initialize Qt WebEngine GL, so the old Qt GPU experiment is
+  not observable through it and there is **no stable new GPU result to promote
+  into `desktop/jawnos_desktop/gpu.py`** (left unchanged). The documented Skylake
+  Qt WebEngine software-GL fallback (`--disable-gpu-compositing` /
+  `--use-angle=swiftshader`) remains the Qt verdict; a fresh native Qt WebEngine
+  GL log would need an explicit interactive Qt-engine (`--engine qt`) run and is
+  not re-measured here.
+- WebKitGTK native Wayland: `GDK_BACKEND=wayland ... jawnos-desktop --engine
+  webkit --probe` initialized under `WAYLAND_DISPLAY=wayland-0` and returned
+  `media/display/serviceWorkers/secure` available, `mse:function`, with no
+  Wayland-backend or connection error and no forced X11 fallback at probe level.
+  Caveats: WebKitGTK's UA always carries the fixed `X11; Linux x86_64` platform
+  token, so the UA is not backend evidence; and `--probe` is a capability/init
+  check, not a visible-window/compositor integration sign-off. The explicit
+  X11/XWayland Skylake fallback in `desktop/jawnos_desktop/gtk_shell.py` stays
+  as the legacy path.
+
+Phone scope: this is a box-only Slice 0 probe. The phone background/home/active
+and screen-off battery baseline is **A8.4 job 00000323** (Android host parity),
+coordinated with the active Android notification-filter claim `00000039`; the
+foreground-idle result is the 2026-12-23 table above, and no adb was run from
+this box probe.
+
 ### jawn-web real Manager on the laptop — measured 2026-12-25 (job 00000249)
 
 Machine: laptop (vivotop), XFCE/X11 (`DISPLAY=:0.0`, `XDG_SESSION_TYPE=x11`,

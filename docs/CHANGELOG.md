@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-26
 
+- v0.1.7489 - docs(engine): box GPU and WebKitGTK Wayland probe verdicts; GPU=1 no GL delta under jawn-web probe (job 00000406)
 - v0.1.7488 - downloads: the app release names 0.118.559 (jawnos-app-1557-0.118.559.apk)
 - v0.1.7487 - docs(engine): record A4.7 real Manager page exit closeout and green jawn-web gate (job 00000335)
 - v0.1.7486 - desktop: pass resolved jawn-web dimensions to shell
