@@ -6513,4 +6513,34 @@ laptop; a zero-copy present additionally needs a new wgpu surface/dmabuf
 integration into `wayland_buffer.rs`, which does not exist yet. Live box/laptop
 GPU sign-off remains hardware/session-bound work, not a default-build blocker.
 
+### A4.7 adaptive turn-boundary GC landed 2026-12-26 (job 00000397)
+
+The real Manager companion page holds a stable ~195k live objects against the
+jawnjs 500k+ heap cap, while its rAF/animation loop drives ~60 pump turns/s.
+The host ran a full mark/sweep after every timer/rAF/promise turn
+(`Page::pump_async_at` -> `JsRuntime::collect_garbage`), scanning the whole heap
+~60x/s even when little garbage accumulated; the per-tick heap cap is a fatal
+stop, not a GC trigger, so the every-turn collection was a conservative safety
+net for the long-lived companion paint loop.
+
+Turn GC is adaptive now. `SharedRuntime::maybe_collect_at_turn`
+(engine/crates/jawnjs/src/threads.rs) runs a full collection only on the first
+turn (baseline), on heap growth (10% of post-GC live objects, 4096-object
+floor), after a 2 s max interval, or at 85% near-cap pressure; otherwise the
+hot turn skips the scan. Explicit teardown `collect_garbage` (scripts.rs), the
+worker/safepoint `request_gc` and the A4.9 shared-heap protocol are unchanged.
+The neutral seam gains `JsRuntime::collect_garbage_turn(now_ms)` with a default
+that delegates to `collect_garbage` (other backends keep per-turn behavior);
+the jawnjs backend overrides it to the adaptive path and the pump call site in
+engine/crates/jawn-web/src/lib.rs is renamed. Policy, baseline state and unit
+tests live in jawnjs threads.rs (`turn_gc_is_due`).
+
+Verification on the v0.1.7487 rebase: `cargo test -p jawnjs` (lib +
+turn_gc_policy + a49 threads/repl/first-turn) and
+`cargo test -p jawn-web --features jawnjs --lib` (822 tests) are green; the
+existing GC-safepoint/request_gc test confirms explicit shared-heap GC is
+unchanged. Live companion CPU/heap and first-paint numbers on box/laptop/phone
+are still pending the next device run; job 00000397 stays open for that
+measurement and any threshold tuning.
+
 

@@ -152,6 +152,14 @@ impl JsRuntime for JawnJsRuntime {
         self.inner.request_gc().unwrap_or(0)
     }
 
+    fn collect_garbage_turn(&mut self, now_ms: u64) -> usize {
+        // Adaptive turn-boundary GC (job 00000397): skip the full shared-heap
+        // mark/sweep while the companion/page heap is stable and recent;
+        // explicit collect_garbage/request_gc and teardown stay full. Best
+        // effort, matching the `let _ =` call site.
+        self.inner.maybe_collect_at_turn(now_ms).unwrap_or(0)
+    }
+
     fn set_watchdog(&mut self, budget: WatchdogBudget) -> Result<(), JsError> {
         self.inner
             .set_max_steps(budget.max_steps.unwrap_or(JAWNJS_DEFAULT_MAX_STEPS));

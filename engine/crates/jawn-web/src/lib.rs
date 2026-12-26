@@ -1312,11 +1312,14 @@ impl Page {
             }
         }
         /* Timers, animation frames and promise jobs leave temporary objects
-           behind (a frame's styles, paths and arrays). Collect at the turn
-           boundary, when no turn-local value is live on a Rust frame, so a
-           long-lived page (the Guide companion's paint loop) does not walk
-           into the runtime heap budget. */
-        let _ = runtime.collect_garbage();
+           behind (a frame's styles, paths and arrays). Give the backend a
+           turn-boundary collection point when no turn-local value is live on a
+           Rust frame, so a long-lived page (the Guide companion's paint loop)
+           does not walk into the runtime heap budget. The jawnjs backend
+           throttles the expensive full mark/sweep to heap growth, elapsed time
+           and near-cap pressure (job 00000397); explicit teardown and
+           worker/safepoint GC stay full. */
+        let _ = runtime.collect_garbage_turn(now_ms);
         // Return the labelled callback error only after the whole turn ran, so
         // the host bin keeps logging `jawn-web: pump: ...` while sibling timers,
         // later XHR/WS events and turn-end GC were not starved. A caught

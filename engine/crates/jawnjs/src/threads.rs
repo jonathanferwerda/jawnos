@@ -88,6 +88,115 @@ impl ThreadHandle {
     }
 }
 
+/// Minimum post-GC live-object growth that triggers another turn collection,
+/// so small heaps do not scan on every handful of temporary objects.
+const TURN_GC_MIN_GROWTH_OBJECTS: usize = 4_096;
+/// Garbage-growth fraction of the post-GC live set that triggers a turn GC.
+/// For the ~195k-object Manager bundle this is ~19.5k garbage objects, turning
+/// ~60 full collections/s during a 60 fps companion animation into a handful.
+const TURN_GC_GROWTH_FRACTION_NUM: usize = 1;
+const TURN_GC_GROWTH_FRACTION_DEN: usize = 10;
+/// Longest gap between turn-boundary collections while turns are flowing: a
+/// safety/hygiene bound for low-rate long-lived pages and slow leaks.
+const TURN_GC_MAX_INTERVAL_MS: u64 = 2_000;
+/// Start a collection at this fraction of the hard per-tick cap, reclaiming
+/// before the fatal heap-budget stop can trip for a long-lived companion page.
+const TURN_GC_NEAR_CAP_NUM: usize = 85;
+const TURN_GC_NEAR_CAP_DEN: usize = 100;
+
+/// Heap snapshot recorded just after an adaptive turn collection.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct TurnGcBaseline {
+    at_ms: u64,
+    live_objects: usize,
+}
+
+/// Decide whether a full mark/sweep is due at a host pump turn.
+///
+/// `baseline` is `None` before the first adaptive collection; the first turn
+/// always collects to establish one. `max_heap_objects == 0` means there is no
+/// hard cap. Pure so the cadence policy is unit-testable without a runtime or
+/// a live clock (job 00000397: companion animation / turn-end GC CPU cost).
+fn turn_gc_is_due(
+    now_ms: u64,
+    heap_objects: usize,
+    max_heap_objects: usize,
+    baseline: Option<TurnGcBaseline>,
+) -> bool {
+    let Some(base) = baseline else {
+        return true;
+    };
+    if max_heap_objects > 0
+        && heap_objects
+            >= max_heap_objects
+                .saturating_mul(TURN_GC_NEAR_CAP_NUM)
+                / TURN_GC_NEAR_CAP_DEN
+    {
+        return true;
+    }
+    let garbage = heap_objects.saturating_sub(base.live_objects);
+    let growth_threshold = base
+        .live_objects
+        .saturating_mul(TURN_GC_GROWTH_FRACTION_NUM)
+        / TURN_GC_GROWTH_FRACTION_DEN;
+    let growth_threshold = growth_threshold.max(TURN_GC_MIN_GROWTH_OBJECTS);
+    if garbage >= growth_threshold {
+        return true;
+    }
+    now_ms.saturating_sub(base.at_ms) >= TURN_GC_MAX_INTERVAL_MS
+}
+
+#[cfg(test)]
+mod turn_gc_policy_tests {
+    use super::*;
+
+    fn base(at_ms: u64, live: usize) -> Option<TurnGcBaseline> {
+        Some(TurnGcBaseline { at_ms, live_objects: live })
+    }
+
+    #[test]
+    fn first_turn_always_collects() {
+        assert!(turn_gc_is_due(100, 10, 500_000, None));
+    }
+
+    #[test]
+    fn stable_heap_within_interval_skips() {
+        // 195k live, 500 garbage, 100 ms after the last GC: nothing to do.
+        assert!(!turn_gc_is_due(2_100, 195_500, 500_000, base(2_000, 195_000)));
+    }
+
+    #[test]
+    fn garbage_growth_triggers() {
+        // ~19.5k growth threshold for a 195k live heap; 20k garbage at 100 ms.
+        assert!(turn_gc_is_due(2_100, 215_000, 500_000, base(2_000, 195_000)));
+        // 15k garbage is just under the threshold and the interval is fresh.
+        assert!(!turn_gc_is_due(2_100, 210_000, 500_000, base(2_000, 195_000)));
+    }
+
+    #[test]
+    fn max_interval_triggers_on_low_growth() {
+        // Only 100 garbage, but 3 s since the last turn collection.
+        assert!(turn_gc_is_due(5_000, 195_100, 500_000, base(2_000, 195_000)));
+    }
+
+    #[test]
+    fn near_cap_triggers_before_the_fatal_stop() {
+        // Large post-GC live set (420k); 10k new garbage is under the 42k
+        // growth threshold and the turn is fresh, but 430k >= 85% of 500k.
+        assert!(turn_gc_is_due(2_050, 430_000, 500_000, base(2_000, 420_000)));
+        // With no cap (0), the same fresh, below-growth numbers skip.
+        assert!(!turn_gc_is_due(2_050, 430_000, 0, base(2_000, 420_000)));
+    }
+
+    #[test]
+    fn small_heap_uses_the_growth_floor() {
+        // live=100 -> 10% is 10, floored to 4096; 1000 garbage, fresh: skip.
+        assert!(!turn_gc_is_due(2_050, 1_100, 500_000, base(2_000, 100)));
+        // 5000 garbage crosses the floor: collect.
+        assert!(turn_gc_is_due(2_050, 5_100, 500_000, base(2_000, 100)));
+    }
+}
+
 struct SharedInner {
     runtime: Mutex<Runtime>,
     active_threads: AtomicUsize,
@@ -96,6 +205,7 @@ struct SharedInner {
     gc_requested: Arc<AtomicBool>,
     safepoint_hits: Arc<AtomicUsize>,
     gc_collections: AtomicU64,
+    turn_gc: Mutex<Option<TurnGcBaseline>>,
     panic_reports: Mutex<Vec<String>>,
     idle_threads: AtomicUsize,
     controls: Mutex<Vec<Arc<ThreadControl>>>,
@@ -224,6 +334,7 @@ impl SharedRuntime {
             gc_requested: Arc::new(AtomicBool::new(false)),
             safepoint_hits: Arc::new(AtomicUsize::new(0)),
             gc_collections: AtomicU64::new(0),
+            turn_gc: Mutex::new(None),
             panic_reports: Mutex::new(Vec::new()),
             idle_threads: AtomicUsize::new(0),
             controls: Mutex::new(Vec::new()),
@@ -514,6 +625,52 @@ impl SharedRuntime {
             .gc_collections
             .store(rt.gc_collections(), Ordering::SeqCst);
         self.inner.gc_requested.store(false, Ordering::SeqCst);
+        Ok(reclaimed)
+    }
+
+    /// Best-effort collection at a host pump turn (timers, animation frames and
+    /// jobs settled). The hot rAF/timer path calls this every turn; the full
+    /// shared-heap mark/sweep is skipped unless heap growth, elapsed time or
+    /// near-cap pressure warrants it, so an idle or companion-animated page does
+    /// not run ~60 full collections per second over a stable ~195k-object live
+    /// set. The first turn establishes a baseline. Explicit [`Self::request_gc`],
+    /// teardown and worker/safepoint collections stay full.
+    pub fn maybe_collect_at_turn(&self, now_ms: u64) -> Result<usize, JsError> {
+        let baseline = self
+            .inner
+            .turn_gc
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .as_ref()
+            .copied();
+        let (heap_objects, max_heap_objects) = {
+            let rt = self
+                .inner
+                .runtime
+                .lock()
+                .unwrap_or_else(|p| p.into_inner());
+            (rt.heap_objects(), rt.max_heap_objects)
+        };
+        if !turn_gc_is_due(now_ms, heap_objects, max_heap_objects, baseline) {
+            return Ok(0);
+        }
+        let reclaimed = self.request_gc()?;
+        let live_objects = {
+            let rt = self
+                .inner
+                .runtime
+                .lock()
+                .unwrap_or_else(|p| p.into_inner());
+            rt.heap_objects()
+        };
+        *self
+            .inner
+            .turn_gc
+            .lock()
+            .unwrap_or_else(|p| p.into_inner()) = Some(TurnGcBaseline {
+            at_ms: now_ms,
+            live_objects,
+        });
         Ok(reclaimed)
     }
 

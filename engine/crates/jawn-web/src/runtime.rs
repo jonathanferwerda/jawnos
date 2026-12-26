@@ -302,9 +302,21 @@ pub trait JsRuntime {
 
     /// Reclaim unreachable objects in the backend heap. The host calls this
     /// between turns (after scripts, timers and jobs settle), never while a
-    /// turn is live; backends without a managed heap return 0.
+    /// turn is live; backends without a managed heap return 0. Explicit
+    /// teardown and worker/safepoint collections use this full pass.
     fn collect_garbage(&mut self) -> usize {
         0
+    }
+
+    /// Best-effort collection at a hot host pump turn (timers, animation frames
+    /// and promise jobs settled). Backends with a large long-lived heap may
+    /// throttle full mark/sweep passes to heap growth, elapsed time or near-cap
+    /// pressure instead of scanning the whole heap every animation frame. The
+    /// default preserves the historical per-turn full collection by delegating
+    /// to [`Self::collect_garbage`]; explicit teardown and worker/safepoint
+    /// callers continue to use [`Self::collect_garbage`] directly.
+    fn collect_garbage_turn(&mut self, _now_ms: u64) -> usize {
+        self.collect_garbage()
     }
 
     /// Configure the watchdog limits for the next script operation (`eval`,
