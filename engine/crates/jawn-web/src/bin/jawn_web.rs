@@ -301,6 +301,133 @@ fn compositor_request(socket: &str, command: &str) -> Option<String> {
     Some(line)
 }
 
+fn rgb_to_frame(width: u32, height: u32, bytes: &[u8]) -> Option<jawn_ui::FrameBuffer> {
+    let pixel_count = (width as usize).checked_mul(height as usize)?;
+    if pixel_count == 0 || bytes.len() < pixel_count * 3 {
+        return None;
+    }
+    let mut frame = jawn_ui::FrameBuffer::new(width, height);
+    let mut pixels = Vec::with_capacity(pixel_count);
+    for chunk in bytes.chunks_exact(3).take(pixel_count) {
+        pixels.push(jawn_ui::Color {
+            r: chunk[0],
+            g: chunk[1],
+            b: chunk[2],
+            a: 255,
+        });
+    }
+    if frame.copy_pixels(&pixels) {
+        Some(frame)
+    } else {
+        None
+    }
+}
+
+fn present_pixels(
+    window: &mut jawn_ui::WaylandWindow,
+    pixels: &Option<(u32, u32, Vec<u8>)>,
+) -> Result<(), String> {
+    if let Some((width, height, bytes)) = pixels {
+        if let Some(frame) = rgb_to_frame(*width, *height, bytes) {
+            present_frame(window, &frame)?;
+        }
+    }
+    Ok(())
+}
+
+/// Run an untrusted page in a sandboxed content process (A6) and present its
+/// frames in a Wayland toplevel. The guest renders the page, the host routes
+/// input, captures frames over IPC and restarts the guest after a crash.
+fn run_isolated_host(
+    title: &str,
+    url: Option<&str>,
+    html: &str,
+    width: u32,
+    height: u32,
+    seconds: Option<f32>,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let program = std::env::current_exe()?.to_string_lossy().to_string();
+    let page_url = url.unwrap_or("https://localhost/");
+    let mut host = jawn_web::WindowContentHost::open(
+        1,
+        page_url,
+        html,
+        program,
+        width,
+        height,
+        unix_ms(),
+    )?;
+    let mut window = jawn_ui::WaylandWindow::open(title, width, height)?;
+    let _ = window.take_resize();
+    let mut pixels = host.capture().unwrap_or(None);
+    present_pixels(&mut window, &pixels)?;
+    let deadline = seconds.map(|s| Instant::now() + Duration::from_secs_f32(s.max(0.0)));
+    while window.is_running() {
+        if let Some((new_width, new_height)) = window.take_resize() {
+            if new_width > 0 && new_height > 0 {
+                let _ = host.resize(new_width, new_height);
+                pixels = host.capture().unwrap_or(None);
+                present_pixels(&mut window, &pixels)?;
+            }
+        }
+        let events = window.take_input();
+        if !events.is_empty() {
+            let mut forwarded = false;
+            for event in &events {
+                if host.send_input("input", &format!("{event:?}")).is_ok() {
+                    forwarded = true;
+                }
+            }
+            if forwarded {
+                pixels = host.capture().unwrap_or(None);
+                present_pixels(&mut window, &pixels)?;
+            }
+        }
+        match host.step(unix_ms()) {
+            Ok(jawn_web::ContentHostStep::Crashed {
+                reason,
+                next_restart_ms,
+            }) => {
+                eprintln!(
+                    "jawn-web: content process crashed ({reason}); next restart at {next_restart_ms:?}"
+                );
+            }
+            Ok(jawn_web::ContentHostStep::Restarted) => {
+                eprintln!("jawn-web: content process restarted");
+                pixels = host.capture().unwrap_or(None);
+                present_pixels(&mut window, &pixels)?;
+            }
+            Ok(jawn_web::ContentHostStep::Healthy) => {}
+            Err(error) => eprintln!("jawn-web: content process health: {error}"),
+        }
+        let mut timeout = match deadline {
+            Some(deadline) => {
+                let now = Instant::now();
+                if now >= deadline {
+                    break;
+                }
+                Some(deadline - now)
+            }
+            None => None,
+        };
+        // Wake periodically to poll the child's health; no frame is presented
+        // while the page is idle.
+        let health_poll = Duration::from_millis(250);
+        timeout = Some(timeout.map(|t| t.min(health_poll)).unwrap_or(health_poll));
+        window.poll(timeout)?;
+    }
+    host.shutdown();
+    println!(
+        "presented {}x{} page in {:?} (isolated, {} frames, {} restarts)",
+        window.width(),
+        window.height(),
+        title,
+        host.frames,
+        host.restarts
+    );
+    Ok(())
+}
+
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let raw_args: Vec<String> = std::env::args().skip(1).collect();
     if raw_args.iter().any(|arg| arg == jawn_web::CONTENT_PROCESS_FLAG) {
@@ -460,6 +587,21 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     };
 
     let html = read_html(file.as_deref())?;
+    // Untrusted content never renders in the host process: `host` mode runs it
+    // in a sandboxed content process (A6) with live crash recovery. First-party
+    // Manager views keep the in-process script path for now.
+    if mode == "host" && !first_party {
+        let scriptable = js_runtime
+            .as_ref()
+            .map(|runtime| runtime.name() != "none")
+            .unwrap_or(false);
+        if scriptable {
+            eprintln!(
+                "jawn-web: untrusted page runs in a sandboxed content process; page scripts are not executed in isolated host mode yet"
+            );
+        }
+        return run_isolated_host(&title, url_arg.as_deref(), &html, width, height, seconds);
+    }
     let mut page = jawn_web::Page::parse(&html);
     // The standalone host supplies the wire transport: plain HTTP over TCP by
     // default, or native-tls when that feature is compiled. The library default

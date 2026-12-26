@@ -91,6 +91,19 @@ pub enum IpcMessage {
         url: String,
         html: String,
     },
+    /// Host asks the content process for the pixels of a window's last frame.
+    Capture {
+        window_id: u64,
+    },
+    /// Content process reply to `Capture`: the rendered frame as base64 RGB24.
+    Pixels {
+        window_id: u64,
+        sequence: u64,
+        width: u32,
+        height: u32,
+        format: String,
+        data: String,
+    },
     Crash {
         process_id: u64,
         reason: String,
@@ -116,6 +129,8 @@ impl IpcMessage {
             IpcMessage::Input { .. } => "input",
             IpcMessage::Action { .. } => "action",
             IpcMessage::Navigate { .. } => "navigate",
+            IpcMessage::Capture { .. } => "capture",
+            IpcMessage::Pixels { .. } => "pixels",
             IpcMessage::Crash { .. } => "crash",
             IpcMessage::Shutdown { .. } => "shutdown",
             IpcMessage::Ping { .. } => "ping",
@@ -132,7 +147,9 @@ impl IpcMessage {
             | IpcMessage::Frame { window_id, .. }
             | IpcMessage::Input { window_id, .. }
             | IpcMessage::Action { window_id, .. }
-            | IpcMessage::Navigate { window_id, .. } => Some(*window_id),
+            | IpcMessage::Navigate { window_id, .. }
+            | IpcMessage::Capture { window_id, .. }
+            | IpcMessage::Pixels { window_id, .. } => Some(*window_id),
             _ => None,
         }
     }
@@ -210,6 +227,22 @@ impl IpcMessage {
                 field_str(&mut out, "url", url);
                 field_str(&mut out, "html", html);
             }
+            IpcMessage::Capture { window_id } => field_u64(&mut out, "windowId", *window_id),
+            IpcMessage::Pixels {
+                window_id,
+                sequence,
+                width,
+                height,
+                format,
+                data,
+            } => {
+                field_u64(&mut out, "windowId", *window_id);
+                field_u64(&mut out, "sequence", *sequence);
+                field_u64(&mut out, "width", *width as u64);
+                field_u64(&mut out, "height", *height as u64);
+                field_str(&mut out, "format", format);
+                field_str(&mut out, "data", data);
+            }
             IpcMessage::Crash { process_id, reason } => {
                 field_u64(&mut out, "processId", *process_id);
                 field_str(&mut out, "reason", reason);
@@ -276,6 +309,17 @@ impl IpcMessage {
                 window_id: required_u64(&fields, "windowId")?,
                 url: required_str(&fields, "url")?,
                 html: required_str(&fields, "html")?,
+            }),
+            "capture" => Ok(IpcMessage::Capture {
+                window_id: required_u64(&fields, "windowId")?,
+            }),
+            "pixels" => Ok(IpcMessage::Pixels {
+                window_id: required_u64(&fields, "windowId")?,
+                sequence: required_u64(&fields, "sequence")?,
+                width: required_u64(&fields, "width")? as u32,
+                height: required_u64(&fields, "height")? as u32,
+                format: required_str(&fields, "format")?,
+                data: required_str(&fields, "data")?,
             }),
             "crash" => Ok(IpcMessage::Crash {
                 process_id: required_u64(&fields, "processId")?,

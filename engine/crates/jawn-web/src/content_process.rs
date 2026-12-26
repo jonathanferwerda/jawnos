@@ -10,9 +10,12 @@ use std::collections::BTreeMap;
 use std::io::{self, Read, Write};
 use std::process::{Child, ChildStdin, ChildStdout, ExitStatus};
 
+use crate::encoding::{base64_decode, base64_encode};
 use crate::ipc::{IpcChannel, IpcError, IpcMessage};
 use crate::process::{
-    ProcessLaunch, SandboxIsolation, SandboxLimits, SandboxProfile, SiteKey, CONTENT_PROCESS_FLAG,
+    ChildHealth, ProcessError, ProcessHost, ProcessId, ProcessLaunch, ProcessPolicy, ProcessState,
+    ProcessSupervisor, SandboxIsolation, SandboxLimits, SandboxProfile, SiteKey,
+    CONTENT_PROCESS_FLAG,
 };
 use crate::Page;
 
@@ -303,6 +306,7 @@ struct DocumentState {
     height: u32,
     node_count: usize,
     nonwhite_pixels: usize,
+    pixels: Option<String>,
 }
 
 #[derive(Clone, Debug)]
@@ -490,6 +494,28 @@ impl ContentProcessSession {
                 self.handled.push(message);
                 Some(self.next_frame(window_id))
             }
+            IpcMessage::Capture { window_id } => {
+                let window_id = *window_id;
+                if let Some(document) = self.documents.get(&window_id) {
+                    if let Some(data) = &document.pixels {
+                        let sequence = self.frame_sequence(window_id);
+                        let width = document.width;
+                        let height = document.height;
+                        let data = data.clone();
+                        self.handled.push(message);
+                        return Some(IpcMessage::Pixels {
+                            window_id,
+                            sequence,
+                            width,
+                            height,
+                            format: "rgb24".to_string(),
+                            data,
+                        });
+                    }
+                }
+                self.handled.push(message);
+                Some(self.next_frame(window_id))
+            }
             _ => {
                 self.handled.push(message);
                 None
@@ -559,18 +585,330 @@ pub fn run_content_process_stdio(
     session.run(&mut channel)
 }
 
+/// One host-side result of servicing a live content-process window.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ContentHostStep {
+    /// The child is alive (or waiting out its restart backoff).
+    Healthy,
+    /// The child died; the supervisor recorded the crash.
+    Crashed {
+        reason: String,
+        next_restart_ms: Option<u64>,
+    },
+    /// A crashed child was relaunched and re-navigated to the window's page.
+    Restarted,
+}
+
+/// A live host's single-window handle onto a sandboxed content process. It
+/// routes the window through `ProcessHost`, spawns the guest, performs the
+/// handshake, sends the window surface and document, captures the rendered
+/// frame as RGB bytes and restarts the guest with the supervisor's backoff
+/// after a crash.
+pub struct WindowContentHost {
+    pub host: ProcessHost,
+    pub window_id: u64,
+    pub program: String,
+    pub profile: String,
+    pub width: u32,
+    pub height: u32,
+    pub url: String,
+    pub html: String,
+    pub process: Option<ProcessId>,
+    pub spawned: Option<SpawnedContentProcess>,
+    pub launch_override: Option<ProcessLaunch>,
+    pub frames: u64,
+    pub restarts: u64,
+    pub last_crash: Option<String>,
+    pub last_pixels: Option<(u32, u32, Vec<u8>)>,
+}
+
+impl WindowContentHost {
+    /// Open a window for an untrusted page and launch `program` as its
+    /// sandboxed content process.
+    pub fn open(
+        window_id: u64,
+        url: &str,
+        html: &str,
+        program: impl Into<String>,
+        width: u32,
+        height: u32,
+        now_ms: u64,
+    ) -> Result<WindowContentHost, ProcessError> {
+        let host = ProcessHost::new(
+            ProcessPolicy::default(),
+            ProcessSupervisor::with_backoff(3, 100, 2000).with_stability(10_000),
+        );
+        let mut window = WindowContentHost {
+            host,
+            window_id,
+            program: program.into(),
+            profile: "default".to_string(),
+            width,
+            height,
+            url: url.to_string(),
+            html: html.to_string(),
+            process: None,
+            spawned: None,
+            launch_override: None,
+            frames: 0,
+            restarts: 0,
+            last_crash: None,
+            last_pixels: None,
+        };
+        let process = window.host.open_view(window_id, url, window.profile.clone(), now_ms)?;
+        window.process = Some(process);
+        window.spawn_now(now_ms)?;
+        Ok(window)
+    }
+
+    /// Open a window and spawn a caller-built launch (used by tests and by
+    /// hosts that build the launch specification themselves).
+    pub fn open_with_launch(
+        window_id: u64,
+        url: &str,
+        html: &str,
+        launch: ProcessLaunch,
+        width: u32,
+        height: u32,
+        now_ms: u64,
+    ) -> Result<WindowContentHost, ProcessError> {
+        let host = ProcessHost::new(
+            ProcessPolicy::default(),
+            ProcessSupervisor::with_backoff(3, 100, 2000).with_stability(10_000),
+        );
+        let mut window = WindowContentHost {
+            host,
+            window_id,
+            program: launch.program.clone(),
+            profile: launch.site.profile.clone(),
+            width,
+            height,
+            url: url.to_string(),
+            html: html.to_string(),
+            process: None,
+            spawned: None,
+            launch_override: Some(launch.clone()),
+            frames: 0,
+            restarts: 0,
+            last_crash: None,
+            last_pixels: None,
+        };
+        let process = window.host.open_view(
+            window_id,
+            url,
+            window.profile.clone(),
+            now_ms,
+        )?;
+        window.process = Some(process);
+        window.spawn_now(now_ms)?;
+        Ok(window)
+    }
+
+    fn spawn_now(&mut self, now_ms: u64) -> Result<(), ProcessError> {
+        let id = self
+            .process
+            .ok_or(ProcessError::UnknownProcess(ProcessId(0)))?;
+        let launch = match &self.launch_override {
+            Some(launch) => launch.clone(),
+            None => self.host.launch_plan(id, self.program.clone())?,
+        };
+        let mut spawned = self.host.spawn_launch(id, &launch, now_ms)?;
+        self.configure(&mut spawned)?;
+        self.spawned = Some(spawned);
+        Ok(())
+    }
+
+    fn configure(&mut self, spawned: &mut SpawnedContentProcess) -> Result<(), ProcessError> {
+        let surface = IpcMessage::Surface {
+            window_id: self.window_id,
+            width: self.width,
+            height: self.height,
+            format: "rgb24".to_string(),
+        };
+        spawned
+            .send(&surface)
+            .map_err(|error| ProcessError::LaunchFailed(error.to_string()))?;
+        let reply = spawned
+            .recv()
+            .map_err(|error| ProcessError::LaunchFailed(error.to_string()))?;
+        if let IpcMessage::Frame { .. } = reply {
+            self.frames += 1;
+        }
+        if let Some(id) = self.process {
+            let _ = self.host.ingest_message(id, &reply, 0);
+        }
+        let navigate = IpcMessage::Navigate {
+            window_id: self.window_id,
+            url: self.url.clone(),
+            html: self.html.clone(),
+        };
+        spawned
+            .send(&navigate)
+            .map_err(|error| ProcessError::LaunchFailed(error.to_string()))?;
+        let reply = spawned
+            .recv()
+            .map_err(|error| ProcessError::LaunchFailed(error.to_string()))?;
+        if let IpcMessage::Frame { .. } = reply {
+            self.frames += 1;
+        }
+        if let Some(id) = self.process {
+            let _ = self.host.ingest_message(id, &reply, 0);
+        }
+        Ok(())
+    }
+
+    /// Reconfigure the window surface after a host resize.
+    pub fn resize(&mut self, width: u32, height: u32) -> Result<(), ProcessError> {
+        self.width = width;
+        self.height = height;
+        let Some(spawned) = self.spawned.as_mut() else {
+            return Ok(());
+        };
+        let surface = IpcMessage::Surface {
+            window_id: self.window_id,
+            width,
+            height,
+            format: "rgb24".to_string(),
+        };
+        spawned
+            .send(&surface)
+            .map_err(|error| ProcessError::LaunchFailed(error.to_string()))?;
+        let reply = spawned
+            .recv()
+            .map_err(|error| ProcessError::LaunchFailed(error.to_string()))?;
+        if let Some(id) = self.process {
+            let _ = self.host.ingest_message(id, &reply, 0);
+        }
+        Ok(())
+    }
+
+    /// Ask the guest for the window's rendered frame as RGB24 bytes. Returns
+    /// `None` when the frame is too large to ship or no child is alive.
+    pub fn capture(&mut self) -> Result<Option<(u32, u32, Vec<u8>)>, ProcessError> {
+        let Some(spawned) = self.spawned.as_mut() else {
+            return Ok(None);
+        };
+        spawned
+            .send(&IpcMessage::Capture {
+                window_id: self.window_id,
+            })
+            .map_err(|error| ProcessError::LaunchFailed(error.to_string()))?;
+        let reply = spawned
+            .recv()
+            .map_err(|error| ProcessError::LaunchFailed(error.to_string()))?;
+        if let Some(id) = self.process {
+            let _ = self.host.ingest_message(id, &reply, 0);
+        }
+        match reply {
+            IpcMessage::Pixels {
+                width,
+                height,
+                data,
+                ..
+            } => {
+                let bytes = base64_decode(&data)
+                    .map_err(|error| ProcessError::LaunchFailed(error.to_string()))?;
+                self.frames += 1;
+                self.last_pixels = Some((width, height, bytes));
+                Ok(self.last_pixels.clone())
+            }
+            IpcMessage::Frame { .. } => {
+                self.frames += 1;
+                Ok(None)
+            }
+            _ => Ok(None),
+        }
+    }
+
+    /// Forward a host input event to the guest.
+    pub fn send_input(&mut self, kind: &str, detail: &str) -> Result<(), ProcessError> {
+        let Some(spawned) = self.spawned.as_mut() else {
+            return Ok(());
+        };
+        spawned
+            .send(&IpcMessage::Input {
+                window_id: self.window_id,
+                kind: kind.to_string(),
+                detail: detail.to_string(),
+            })
+            .map_err(|error| ProcessError::LaunchFailed(error.to_string()))?;
+        let reply = spawned
+            .recv()
+            .map_err(|error| ProcessError::LaunchFailed(error.to_string()))?;
+        if let Some(id) = self.process {
+            let _ = self.host.ingest_message(id, &reply, 0);
+        }
+        Ok(())
+    }
+
+    /// Poll child health: detect a crash (recorded by the supervisor) and,
+    /// once the backoff cooldown elapses, relaunch and re-navigate the window.
+    pub fn step(&mut self, now_ms: u64) -> Result<ContentHostStep, ProcessError> {
+        let Some(id) = self.process else {
+            return Ok(ContentHostStep::Healthy);
+        };
+        if let Some(spawned) = self.spawned.as_mut() {
+            match self.host.check_child(id, spawned, now_ms)? {
+                ChildHealth::Running => return Ok(ContentHostStep::Healthy),
+                ChildHealth::Exited {
+                    reason,
+                    next_restart_ms,
+                } => {
+                    self.spawned = None;
+                    self.last_crash = Some(reason.clone());
+                    return Ok(ContentHostStep::Crashed {
+                        reason,
+                        next_restart_ms,
+                    });
+                }
+            }
+        }
+        if self.host.supervisor.state(id) != Some(ProcessState::Crashed) {
+            return Ok(ContentHostStep::Healthy);
+        }
+        match self.host.restart_due(id, now_ms)? {
+            None => Ok(ContentHostStep::Healthy),
+            Some(_) => {
+                self.spawn_now(now_ms)?;
+                self.restarts += 1;
+                Ok(ContentHostStep::Restarted)
+            }
+        }
+    }
+
+    /// Ask the child to shut down and release the window's view.
+    pub fn shutdown(&mut self) {
+        if let Some(spawned) = self.spawned.as_mut() {
+            let _ = spawned.shutdown("host closed");
+            let _ = spawned.wait();
+        }
+        self.spawned = None;
+        let _ = self.host.close_view_if_idle(self.window_id);
+    }
+}
+
 fn render_document(url: &str, html: &str, width: u32, height: u32) -> DocumentState {
     let page = Page::parse(html);
     let frame = page.frame(width as i32, height as i32);
     let mut nonwhite_pixels = 0usize;
+    let mut rgb = Vec::with_capacity(width as usize * height as usize * 3);
     for y in 0..height {
         for x in 0..width {
             let pixel = frame.pixel(x as i32, y as i32);
             if pixel.r != 255 || pixel.g != 255 || pixel.b != 255 {
                 nonwhite_pixels += 1;
             }
+            rgb.push(pixel.r);
+            rgb.push(pixel.g);
+            rgb.push(pixel.b);
         }
     }
+    // Ship pixels for `Capture` only when the base64 line fits the IPC bound.
+    let pixels = if (rgb.len() / 3) * 4 + 4096 <= crate::ipc::MAX_IPC_LINE_BYTES {
+        Some(base64_encode(&rgb))
+    } else {
+        None
+    };
     DocumentState {
         url: url.to_string(),
         html: html.to_string(),
@@ -579,6 +917,7 @@ fn render_document(url: &str, html: &str, width: u32, height: u32) -> DocumentSt
         height,
         node_count: page.dom.node_count(),
         nonwhite_pixels,
+        pixels,
     }
 }
 
@@ -1070,5 +1409,106 @@ mod tests {
         spawned.shutdown("host closed").unwrap();
         let status = spawned.wait().unwrap();
         assert!(status.success());
+    }
+
+    #[test]
+    fn capture_replies_with_rgb_pixels_for_a_navigated_window() {
+        let site = SiteKey::new("https://example.test", "default");
+        let mut session = ContentProcessSession::new(site);
+        let surface = session
+            .handle(IpcMessage::Surface {
+                window_id: 7,
+                width: 4,
+                height: 2,
+                format: "rgb24".to_string(),
+            })
+            .unwrap();
+        assert!(matches!(surface, IpcMessage::Frame { window_id: 7, .. }));
+        let navigate = session
+            .handle(IpcMessage::Navigate {
+                window_id: 7,
+                url: "https://example.test/page".to_string(),
+                html: "<body style=\"margin:0\"><div style=\"width:4px;height:2px;background:#000\"></div></body>".to_string(),
+            })
+            .unwrap();
+        assert!(matches!(navigate, IpcMessage::Frame { window_id: 7, .. }));
+        let reply = session
+            .handle(IpcMessage::Capture { window_id: 7 })
+            .unwrap();
+        match reply {
+            IpcMessage::Pixels {
+                window_id,
+                width,
+                height,
+                format,
+                data,
+                ..
+            } => {
+                assert_eq!((window_id, width, height, format.as_str()), (7, 4, 2, "rgb24"));
+                let bytes = crate::encoding::base64_decode(&data).unwrap();
+                assert_eq!(bytes.len(), 4 * 2 * 3);
+            }
+            other => panic!("expected pixels, got {other:?}"),
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn window_content_host_captures_frames_and_restarts_after_a_crash() {
+        let site = SiteKey::new("https://example.test", "default");
+        let script = r#"printf '%s\n' '{"type":"hello","version":1,"site":"https://example.test","profile":"default"}'
+read ready
+while read line; do
+  case "$line" in
+    *'"type":"surface"'*) printf '%s\n' '{"type":"frame","windowId":1,"sequence":1}' ;;
+    *'"type":"navigate"'*) printf '%s\n' '{"type":"frame","windowId":1,"sequence":2}' ;;
+    *'"type":"capture"'*) printf '%s\n' '{"type":"pixels","windowId":1,"sequence":2,"width":2,"height":1,"format":"rgb24","data":"////////"}'; exit 7 ;;
+    *'"type":"input"'*) printf '%s\n' '{"type":"frame","windowId":1,"sequence":3}' ;;
+  esac
+done"#;
+        let launch = ProcessLaunch {
+            program: "/bin/sh".to_string(),
+            args: vec!["-c".to_string(), script.to_string()],
+            env: Vec::new(),
+            working_directory: None,
+            site: site.clone(),
+            sandbox: SandboxProfile::untrusted(),
+        };
+        let mut host = WindowContentHost::open_with_launch(
+            1,
+            "https://example.test/page",
+            "<p>hello</p>",
+            launch,
+            2,
+            1,
+            100,
+        )
+        .unwrap();
+        let pixels = host.capture().unwrap().unwrap();
+        assert_eq!((pixels.0, pixels.1), (2, 1));
+        assert_eq!(pixels.2, vec![255, 255, 255, 255, 255, 255]);
+        // The script exits 7 right after replying; poll briefly for the exit.
+        let mut crash = None;
+        for _ in 0..100 {
+            match host.step(200).unwrap() {
+                ContentHostStep::Crashed {
+                    reason,
+                    next_restart_ms,
+                } => {
+                    crash = Some((reason, next_restart_ms));
+                    break;
+                }
+                _ => std::thread::sleep(std::time::Duration::from_millis(10)),
+            }
+        }
+        let (reason, next_restart_ms) = crash.expect("guest should crash after capture");
+        assert!(reason.contains("status 7"), "{reason}");
+        assert_eq!(next_restart_ms, Some(300));
+        assert_eq!(host.step(250).unwrap(), ContentHostStep::Healthy);
+        assert_eq!(host.step(320).unwrap(), ContentHostStep::Restarted);
+        assert_eq!(host.restarts, 1);
+        let again = host.capture().unwrap().unwrap();
+        assert_eq!((again.0, again.1), (2, 1));
+        host.shutdown();
     }
 }

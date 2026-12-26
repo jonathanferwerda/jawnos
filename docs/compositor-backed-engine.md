@@ -6211,4 +6211,25 @@ unsupported.
   `t/2209-jawn-web-a6-live-isolation.t`. Remaining: wiring `ProcessHost`
   into the live host for untrusted pages and the update-cadence hook.
 
+### A6 live host content-process wiring landed 2026-12-26
+
+- **A6 live host content-process wiring landed 2026-12-26 (job 00000311):**
+  `ipc.rs` adds `Capture { window_id }` and `Pixels { window_id, sequence,
+  width, height, format, data }` (base64 RGB24) messages. `content_process.rs`
+  renders each window to RGB24 (shipping pixels only when the base64 line fits
+  `MAX_IPC_LINE_BYTES`), answers `Capture` with `Pixels`, and adds
+  `WindowContentHost`/`ContentHostStep`: it opens a view through `ProcessHost`,
+  spawns the guest, handshakes, sends `Surface`/`Navigate`, forwards input,
+  captures rendered frames as RGB bytes and restarts a crashed guest after
+  the supervisor's backoff (re-navigating the window). `bin/jawn_web.rs`
+  `host` mode routes untrusted (`!first_party`) pages through
+  `WindowContentHost` and presents the captured frames in the Wayland
+  toplevel; first-party Manager views keep the in-process script path because
+  page scripts are not executed in the content process yet. Tests:
+  `capture_replies_with_rgb_pixels_for_a_navigated_window`,
+  `window_content_host_captures_frames_and_restarts_after_a_crash` and
+  `t/2209-jawn-web-a6-live-isolation.t`. Remaining: update-cadence hook,
+  script execution in the content process, and the desktop shell's untrusted
+  route.
+
 

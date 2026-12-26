@@ -3442,4 +3442,18 @@ The live host loop now keeps a real Manager page's async work alive:
   `t/2209-jawn-web-a6-live-isolation.t`. Remaining: live-host `ProcessHost`
   wiring and update-cadence hook.
 
+## 50. A6 live host content-process wiring landed 2026-12-26
+
+- **A6 live host content-process wiring landed 2026-12-26 (job 00000311):**
+  new `Capture`/`Pixels` IPC messages carry base64 RGB24 frames;
+  `WindowContentHost` in `content_process.rs` spawns the guest through
+  `ProcessHost`, handshakes, sends `Surface`/`Navigate`, forwards input,
+  captures rendered frames and restarts a crashed guest after the supervisor
+  backoff; `bin/jawn_web.rs` `host` mode routes untrusted pages through it and
+  presents the frames in the Wayland window. Tests: crate `content_process`
+  tests (`capture_replies_with_rgb_pixels_for_a_navigated_window`,
+  `window_content_host_captures_frames_and_restarts_after_a_crash`) and
+  `t/2209-jawn-web-a6-live-isolation.t`. Remaining: update-cadence hook and
+  script execution in the content process.
+
 

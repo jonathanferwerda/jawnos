@@ -18,6 +18,9 @@ my $crate = "$root/engine/crates/jawn-web";
 my $design = read_file("$root/docs/compositor-backed-engine.md");
 my $acceptance = read_file("$root/docs/engine-a-compatibility.md");
 my $process = read_file("$crate/src/process.rs");
+my $content_process = read_file("$crate/src/content_process.rs");
+my $ipc = read_file("$crate/src/ipc.rs");
+my $host_bin = read_file("$crate/src/bin/jawn_web.rs");
 
 like($process, qr/fn apply_namespace_isolation\b/, 'guest namespace isolation helper is present');
 like($process, qr/libc::unshare\(flags\)/, 'the helper unshares the requested namespaces');
@@ -41,5 +44,15 @@ like($process, qr/SECCOMP_RET_ALLOW/, 'and an allowlist');
 like($process, qr/fn seccomp_allowed_syscalls\b/, 'conditional on the network policy');
 like($design, qr/seccomp and pivot_root confinement landed 2026-12-26/, 'the design note records seccomp and pivot_root confinement');
 like($acceptance, qr/seccomp and pivot_root confinement landed 2026-12-26/, 'and the acceptance plan records it');
+
+like($ipc, qr/IpcMessage::Capture\b/, 'the Capture IPC message asks for pixels');
+like($ipc, qr/IpcMessage::Pixels\b/, 'and Pixels returns the frame data');
+like($content_process, qr/pub struct WindowContentHost\b/, 'the host-side window driver is present');
+like($content_process, qr/pub enum ContentHostStep\b/, 'with a crash/restart step result');
+like($content_process, qr/pub fn capture\b/, 'it captures rendered frames');
+like($content_process, qr/pub fn resize\b/, 'and reconfigures the surface on resize');
+like($host_bin, qr/fn run_isolated_host\b/, 'the host binary routes untrusted pages to the content process');
+like($design, qr/live host content-process wiring landed 2026-12-26/, 'the design note records live-host wiring');
+like($acceptance, qr/live host content-process wiring landed 2026-12-26/, 'and the acceptance plan records it');
 
 done_testing();
