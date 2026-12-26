@@ -92,6 +92,10 @@ like($main_c, qr/begin_interactive\(edge_toplevel, JW_CURSOR_RESIZE,/,
 
 like($main_c, qr/wlr_backend_autocreate\(/, 'the compositor creates a wlroots backend');
 like($main_c, qr/wlr_xdg_shell_create\(/, 'and an xdg-shell');
+like($main_c, qr/if \(xdg_popup->parent != NULL\) \{\s*parent = wlr_xdg_surface_try_from_wlr_surface\(xdg_popup->parent\);\s*\}/,
+	'an unparented xdg_popup never passes NULL to wlroots');
+like($main_c, qr/struct wlr_scene_tree \*parent_tree = server->windows_tree;/,
+	'and falls back to the windows tree instead of crashing the session');
 like($main_c, qr/wlr_layer_shell_v1_create\(/, 'and the layer-shell global for the bar');
 like($main_c, qr/wlr_scene_create\(/, 'and uses the wlroots scene graph');
 like($main_c, qr/wlr_headless_add_output\(/, 'a headless output is available for smoke tests');

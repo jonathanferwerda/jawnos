@@ -184,6 +184,160 @@ SKIP: {
 				'grim and the IPC screenshot agree on the pixel');
 		}
 
+		# A client passing a NULL parent to xdg_surface_get_popup (GTK does
+		# this for a Gtk.Menu opened from a layer-shell window) used to take
+		# the session down in wlr_xdg_surface_try_from_wlr_surface.
+		SKIP: {
+			my $cc = `command -v cc 2>/dev/null`;
+			chomp $cc;
+			my $wdir = `pkg-config --variable=pkgdatadir wayland-protocols 2>/dev/null`;
+			chomp $wdir;
+			my $wxml = '';
+			for my $cand (
+				'/usr/share/wayland-protocols/stable/xdg-shell/xdg-shell.xml',
+				(length $wdir ? "$wdir/stable/xdg-shell/xdg-shell.xml" : ()),
+			) {
+				if (-f $cand) { $wxml = $cand; last; }
+			}
+			skip 'wayland-client tooling is not installed here', 5
+				unless length($cc) && length($wxml)
+					&& system('pkg-config --exists wayland-client 2>/dev/null') == 0;
+			my $cdir = "$tmp/popup-client";
+			mkdir $cdir;
+			my $gen = `wayland-scanner client-header '$wxml' '$cdir/xdg-shell-client-protocol.h' 2>&1; wayland-scanner private-code '$wxml' '$cdir/xdg-shell-protocol.c' 2>&1`;
+			my $src = "$cdir/unparented_popup.c";
+			open(my $cfh, '>', $src) or die "$src: $!";
+			print {$cfh} <<'CLIENT';
+#include <string.h>
+#include <wayland-client.h>
+#include "xdg-shell-client-protocol.h"
+
+static struct wl_compositor *compositor;
+static struct xdg_wm_base *wm_base;
+
+static void registry_global(void *data, struct wl_registry *registry,
+		uint32_t name, const char *interface, uint32_t version) {
+	(void)data;
+	(void)version;
+	if (strcmp(interface, wl_compositor_interface.name) == 0) {
+		compositor = wl_registry_bind(registry, name,
+			&wl_compositor_interface, 4);
+	} else if (strcmp(interface, xdg_wm_base_interface.name) == 0) {
+		wm_base = wl_registry_bind(registry, name,
+			&xdg_wm_base_interface, 3);
+	}
+}
+
+static void registry_remove(void *data, struct wl_registry *registry,
+		uint32_t name) {
+	(void)data;
+	(void)registry;
+	(void)name;
+}
+
+static const struct wl_registry_listener registry_listener = {
+	registry_global, registry_remove,
+};
+
+static void wm_ping(void *data, struct xdg_wm_base *wm, uint32_t serial) {
+	(void)data;
+	xdg_wm_base_pong(wm, serial);
+}
+
+static const struct xdg_wm_base_listener wm_listener = { wm_ping };
+
+static void surface_configure(void *data, struct xdg_surface *surface,
+		uint32_t serial) {
+	(void)data;
+	xdg_surface_ack_configure(surface, serial);
+}
+
+static const struct xdg_surface_listener surface_listener = {
+	surface_configure,
+};
+
+static void popup_configure(void *data, struct xdg_popup *popup,
+		int32_t x, int32_t y, int32_t width, int32_t height) {
+	(void)data;
+	(void)popup;
+	(void)x;
+	(void)y;
+	(void)width;
+	(void)height;
+}
+
+static void popup_done(void *data, struct xdg_popup *popup) {
+	(void)data;
+	(void)popup;
+}
+
+static const struct xdg_popup_listener popup_listener = {
+	popup_configure, popup_done, NULL,
+};
+
+int main(void) {
+	struct wl_display *display = wl_display_connect(NULL);
+	if (display == NULL) {
+		return 1;
+	}
+	struct wl_registry *registry = wl_display_get_registry(display);
+	wl_registry_add_listener(registry, &registry_listener, NULL);
+	if (wl_display_roundtrip(display) < 0 || compositor == NULL
+			|| wm_base == NULL) {
+		return 2;
+	}
+	xdg_wm_base_add_listener(wm_base, &wm_listener, NULL);
+	struct wl_surface *surface = wl_compositor_create_surface(compositor);
+	struct xdg_surface *xdg_surface =
+		xdg_wm_base_get_xdg_surface(wm_base, surface);
+	xdg_surface_add_listener(xdg_surface, &surface_listener, NULL);
+	struct xdg_positioner *positioner =
+		xdg_wm_base_create_positioner(wm_base);
+	xdg_positioner_set_size(positioner, 216, 468);
+	xdg_positioner_set_anchor_rect(positioner, 44, 45, 1, 1);
+	xdg_positioner_set_anchor(positioner,
+		XDG_POSITIONER_ANCHOR_BOTTOM_RIGHT);
+	xdg_positioner_set_gravity(positioner,
+		XDG_POSITIONER_GRAVITY_BOTTOM_RIGHT);
+	/* GTK passes NULL for a Gtk.Menu on a layer-shell window. */
+	struct xdg_popup *popup = xdg_surface_get_popup(xdg_surface, NULL,
+		positioner);
+	xdg_popup_add_listener(popup, &popup_listener, NULL);
+	wl_display_roundtrip(display);
+	wl_display_dispatch_pending(display);
+	wl_display_disconnect(display);
+	return 0;
+}
+CLIENT
+			close $cfh;
+			my $cflags = `pkg-config --cflags --libs wayland-client 2>/dev/null`;
+			chomp $cflags;
+			my $cout = `'$cc' -std=c11 -Wall -Wextra -I'$cdir' '$src' '$cdir/xdg-shell-protocol.c' -o '$cdir/unparented_popup' $cflags 2>&1`;
+			my $crc = $? >> 8;
+			is($crc, 0, 'the unparented xdg_popup client builds') or diag($cout . $gen);
+			SKIP: {
+				skip 'the unparented xdg_popup client did not build', 4 unless $crc == 0;
+				my $prc;
+				{
+					local %ENV = (%ENV,
+						XDG_RUNTIME_DIR => $runtime,
+						WAYLAND_DISPLAY => $wayland_display,
+					);
+					$prc = system("$cdir/unparented_popup");
+				}
+				is($prc, 0, 'the client creates a NULL-parent xdg_popup and exits cleanly');
+				ok(kill(0, $pid), 'the compositor survives an unparented xdg_popup');
+				ok($ipc->('outputs')->{ok}, 'and still answers its IPC socket');
+				my $deadline2 = time() + 2;
+				my $still = 0;
+				while (time() < $deadline2) {
+					$still = 1 if kill(0, $pid);
+					select undef, undef, undef, 0.1;
+				}
+				ok($still, 'and stays up after the popup client exits');
+			}
+		}
+
 		kill 'TERM', $pid;
 		waitpid($pid, 0);
 		my $status = $? >> 8;

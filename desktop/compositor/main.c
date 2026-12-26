@@ -5413,16 +5413,29 @@ static void xdg_popup_destroy(struct wl_listener *listener, void *data) {
 }
 
 static void server_new_xdg_popup(struct wl_listener *listener, void *data) {
+	struct jw_server *server =
+		wl_container_of(listener, server, new_xdg_popup);
 	struct wlr_xdg_popup *xdg_popup = data;
 	struct jw_popup *popup = calloc(1, sizeof(*popup));
-	popup->xdg_popup = xdg_popup;
-	struct wlr_xdg_surface *parent =
-		wlr_xdg_surface_try_from_wlr_surface(xdg_popup->parent);
-	if (parent == NULL) {
-		free(popup);
+	if (popup == NULL) {
+		wlr_log(WLR_ERROR, "out of memory for an xdg_popup");
 		return;
 	}
-	struct wlr_scene_tree *parent_tree = parent->data;
+	popup->xdg_popup = xdg_popup;
+	/* A GTK menu opened from a layer-shell window (or another client
+	 * without an xdg_surface parent) can reach us with parent NULL or a
+	 * non-xdg parent. wlr_xdg_surface_try_from_wlr_surface() dereferences
+	 * its argument, so never pass it NULL; an unparented popup goes in
+	 * the windows tree and still gets its configure instead of taking the
+	 * whole session down. */
+	struct wlr_xdg_surface *parent = NULL;
+	if (xdg_popup->parent != NULL) {
+		parent = wlr_xdg_surface_try_from_wlr_surface(xdg_popup->parent);
+	}
+	struct wlr_scene_tree *parent_tree = server->windows_tree;
+	if (parent != NULL && parent->data != NULL) {
+		parent_tree = parent->data;
+	}
 	xdg_popup->base->data = wlr_scene_xdg_surface_create(parent_tree,
 		xdg_popup->base);
 	popup->commit.notify = xdg_popup_commit;

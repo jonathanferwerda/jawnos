@@ -141,6 +141,13 @@ keyboard_interactivity exclusive/on_demand (fuzzel, the launcher) take and
 restore keyboard focus. ext-idle-notify-v1 and idle-inhibit-v1 are exposed
 and input resets idle.
 
+## Popups
+
+An `xdg_popup` with no parent (a GTK `Gtk.Menu` opened from a layer-shell
+window sends one) is placed in the windows scene tree and still configured,
+instead of passing NULL into `wlr_xdg_surface_try_from_wlr_surface()` and
+taking the session down.
+
 ## Session and IPC
 
 - `../wayland/jawnos-compositor-session` starts this binary with `--startup`
