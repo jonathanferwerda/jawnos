@@ -147,6 +147,8 @@ like($js, qr/pph_webui_off/, 'the chart script knows the WebUI-off PPH');
 like($js, qr/plan_seconds/, 'the chart script draws the plan seconds');
 like($js, qr/source_seconds/, 'the chart script draws the source seconds');
 like($js, qr/monitorHistoryDevice = String\(\$\('#monitor'\)\.attr\('data-history-device'\)/, 'the script reads the history device');
+unlike($js, qr/monitorShowHistory\(String\(\$\('#monitor'\)\.attr\('data-view'\) \|\| ''\) === 'history', true\)/, 'the initial History view is not opened with the load skipped');
+like($js, qr/if \(monitorHistoryMode && !skipLoad\) \{ monitorHistoryLoad\(\); \}/, 'the History view loads its data when it is shown');
 
 like($help, qr/Process Monitor/, 'the Process Monitor help topic exists');
 like($help, qr/Press History beside the Machine picker/, 'the help topic explains the History view');

@@ -49,7 +49,7 @@ function monitorStart() {
 	monitorSort = { key: 'cpu', dir: -1 };
 	monitorResetData();
 	monitorMarkHeaders();
-	monitorShowHistory(String($('#monitor').attr('data-view') || '') === 'history', true);
+	monitorShowHistory(String($('#monitor').attr('data-view') || '') === 'history');
 	if (!monitorHistoryMode) { monitorPoll(); }
 	if (monitorInterval) { clearInterval(monitorInterval); }
 	monitorInterval = setInterval(function() {
