@@ -35,10 +35,11 @@ import sys
 # launcher-only spelling, never a stored setting.
 ENGINES = ("qt", "webkit", "jawn-web")
 DEFERRED = ("ladybird",)
-# The own jawn-web engine is offered in the panels but not verified for a
-# saved choice yet: saving it shows "not ready yet" and keeps the previous
-# engine. Remove this gate once the desktop adapter is verified on the laptop.
-NOT_READY = ("jawn-web",)
+# A11.3 default flip: the own jawn-web engine is verified for a saved choice
+# (the desktop adapter and its live host loop landed); the NOT_READY gate is
+# kept empty for any future engine offered before it is verified. Roll the
+# flip back by saving qt or webkit (`rollback_default`).
+NOT_READY = ()
 NOT_READY_MESSAGE = "not ready yet"
 
 QT_HINT = (
@@ -182,6 +183,72 @@ def revert_engine(previous, running="qt"):
         if name in ENGINES and not not_ready(name):
             return name
     return "qt"
+
+
+# A11.3 default flip ---------------------------------------------------------
+# The legacy default chain `auto` resolves through, and the flipped engine a
+# machine may save once the own engine is verified there.
+LEGACY_DEFAULT_CHAIN = ("qt", "webkit")
+FLIPPED_DEFAULT = "jawn-web"
+
+
+def default_engine():
+    """The legacy auto default: Qt WebEngine, then WebKitGTK."""
+    for name in LEGACY_DEFAULT_CHAIN:
+        if name == "qt" and qt_available():
+            return name
+        if name == "webkit" and webkit_available():
+            return name
+    return "qt"
+
+
+def legacy_fallback_order():
+    """The legacy engines tried after the flipped default."""
+    return list(LEGACY_DEFAULT_CHAIN)
+
+
+def flip_default(settings, engine_name=FLIPPED_DEFAULT, available_only=False):
+    """Return settings with the saved engine flipped to jawn-web (A11.3).
+
+    Refused with ValueError for an unknown engine, or when ``available_only``
+    is set and the engine is not available on this machine.
+    """
+    name = normalize(engine_name)
+    if name not in ENGINES or name == "auto":
+        raise ValueError("unknown engine %r" % engine_name)
+    if available_only:
+        ok, reason = available(name)
+        if not ok:
+            raise ValueError("%s is not available here: %s" % (name, reason))
+    out = dict(settings or {})
+    out["engine"] = name
+    return out
+
+
+def rollback_default(settings, previous="qt"):
+    """Undo the flip: save the legacy engine (qt by default) in the settings."""
+    name = normalize(previous or "qt")
+    if name in ("auto", ""):
+        name = default_engine()
+    if name not in LEGACY_DEFAULT_CHAIN:
+        raise ValueError("unknown rollback engine %r" % previous)
+    out = dict(settings or {})
+    out["engine"] = name
+    return out
+
+
+def engine_for_launch(settings, requested=""):
+    """The engine a launch uses: an explicit request, then the saved setting
+    (including the A11.3 flip), failing back to the legacy default when the
+    saved engine is unavailable here so a missing flipped host rolls back.
+    """
+    name = normalize(requested) if requested else "auto"
+    if name != "auto":
+        return name
+    saved = normalize((settings or {}).get("engine"))
+    if saved != "auto":
+        return saved if available(saved)[0] else default_engine()
+    return default_engine()
 
 
 def available(name):

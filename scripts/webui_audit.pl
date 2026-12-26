@@ -50,6 +50,8 @@ webui_audit.pl - real numbers from the connected WebUI pages plus power context
   --no-power      skip the server power context
   --no-clients    skip the local JawnOS client process trees
   --client-pid N  sample this pid as a client process tree (repeatable)
+  --jawn-web-pid N  sample a live jawn-web host pid's idle CPU/PSS/wakeups
+                  and compare them with the roadmap targets (A11.2)
   --log-hours N   manager.log window for the power context (default 1)
   --top N         rows in the human group/process lists (default 10)
   --root DIR      the JawnOS tree holding config.json, power_audit.pl and
@@ -418,6 +420,29 @@ sub webui_audit_clients {
 	return \@clients;
 }
 
+# ---- A11.2 live jawn-web host measurement ---------------------------------
+
+sub webui_audit_jawn_web_live {
+	my ($opt) = @_;
+	$opt = {} unless ref $opt eq 'HASH';
+	my $pid = int($opt->{'pid'} // 0);
+	return undef unless $pid > 0;
+	my $root = $opt->{'root'} || "$RealBin/..";
+	my $shell = "$root/desktop/jawnos_desktop/jawn_web_shell.py";
+	return { ok => 0, pid => $pid, error => "shell adapter not found ($shell)" }
+		unless -f $shell;
+	my $python = ( defined $ENV{'PYTHON'} && length $ENV{'PYTHON'} ) ? $ENV{'PYTHON'} : 'python3';
+	my $seconds = 0 + ($opt->{'seconds'} // 4);
+	$seconds = 1 if $seconds < 1;
+	$seconds = 30 if $seconds > 30;
+	local $ENV{'PYTHONPATH'} = ( defined $ENV{'PYTHONPATH'} && length $ENV{'PYTHONPATH'} ? "$ENV{'PYTHONPATH'}:" : '' ) . "$root/desktop";
+	my $out = `'$python' -m jawnos_desktop.jawn_web_shell --measure-pid $pid --measure-seconds $seconds 2>&1`;
+	my $sample = eval { JSON::PP->new->decode($out) };
+	return { ok => 0, pid => $pid, error => "measure helper exited " . ( $? >> 8 ) }
+		unless ref $sample eq 'HASH';
+	return $sample;
+}
+
 # ---- report -----------------------------------------------------------------
 
 sub webui_audit_report {
@@ -567,6 +592,19 @@ sub webui_audit_human {
 		}
 	}
 
+	my $jw = ref $report->{'jawn_web_live'} eq 'HASH' ? $report->{'jawn_web_live'} : {};
+	if (%$jw) {
+		if ($jw->{'ok'}) {
+			my $meets = ref $jw->{'meets_targets'} eq 'HASH' ? $jw->{'meets_targets'} : {};
+			$out .= sprintf("live jawn-web host pid %d (%.1fs window): CPU %.2f%% of one core, PSS %.1f MB, RSS %.1f MB, wakeups %.1f/s | targets: idle CPU <3%% %s, PSS <800 MB %s\n",
+				($jw->{'pid'} // 0), ($jw->{'seconds'} // 0), ($jw->{'cpu_pct'} // 0), ($jw->{'pss_mb'} // 0), ($jw->{'rss_mb'} // 0), ($jw->{'wakeups_per_s'} // 0),
+				($meets->{'idle_cpu'} ? 'pass' : 'fail'), ($meets->{'pss'} ? 'pass' : 'fail'));
+		}
+		else {
+			$out .= 'live jawn-web host pid ' . ($jw->{'pid'} // 0) . ': ' . ($jw->{'error'} // 'no sample') . "\n";
+		}
+	}
+
 	my $power = ref $report->{'power'} eq 'HASH' ? $report->{'power'} : {};
 	$out .= "\n";
 	if ($power->{'ok'}) {
@@ -623,6 +661,7 @@ sub main {
 		no_power => 0,
 		no_clients => 0,
 		client_pids => [],
+		jawn_web_pid => undef,
 		log_hours => 1,
 		top => 10,
 		root => "$RealBin/..",
@@ -637,6 +676,8 @@ sub main {
 		elsif ($a eq '--no-clients') { $opt{'no_clients'} = 1; }
 		elsif ($a =~ /^--client-pid=(\d+)$/) { push @{ $opt{'client_pids'} }, $1; }
 		elsif ($a eq '--client-pid' && defined $argv[$i + 1] && $argv[$i + 1] =~ /^\d+$/) { push @{ $opt{'client_pids'} }, $argv[++$i]; }
+		elsif ($a =~ /^--jawn-web-pid=(\d+)$/) { $opt{'jawn_web_pid'} = 0 + $1; }
+		elsif ($a eq '--jawn-web-pid' && defined $argv[$i + 1] && $argv[$i + 1] =~ /^\d+$/) { $opt{'jawn_web_pid'} = 0 + $argv[++$i]; }
 		elsif ($a =~ /^--seconds=(.+)$/) { $opt{'seconds'} = $1; }
 		elsif ($a eq '--seconds' && defined $argv[$i + 1]) { $opt{'seconds'} = $argv[++$i]; }
 		elsif ($a =~ /^--wait=(.+)$/) { $opt{'wait'} = $1; }
@@ -693,6 +734,14 @@ sub main {
 		sent => $asked->{'sent'},
 		error => $asked->{'error'},
 	});
+
+	if (defined $opt{'jawn_web_pid'}) {
+		$report->{'jawn_web_live'} = &webui_audit_jawn_web_live({
+			root => $opt{'root'},
+			pid => $opt{'jawn_web_pid'},
+			seconds => ($opt{'power'} > 0 ? $opt{'power'} : $opt{'seconds'}),
+		});
+	}
 
 	if ($opt{'json'}) {
 		print JSON::PP->new->canonical->encode($report), "\n";

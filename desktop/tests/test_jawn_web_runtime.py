@@ -203,15 +203,33 @@ class JawnWebDesktopEngineEntryTests(unittest.TestCase):
             shutil.rmtree(tmp, ignore_errors=True)
 
     def test_not_ready_engine_reverts_to_previous(self):
-        self.assertTrue(engine.not_ready("jawn-web"))
+        self.assertFalse(engine.not_ready("jawn-web"))
         self.assertFalse(engine.not_ready("qt"))
         self.assertFalse(engine.not_ready("webkit"))
         self.assertEqual(engine.NOT_READY_MESSAGE, "not ready yet")
         self.assertEqual(engine.revert_engine("qt", "qt"), "qt")
         self.assertEqual(engine.revert_engine("webkit", "qt"), "webkit")
-        self.assertEqual(engine.revert_engine("jawn-web", "qt"), "qt")
+        self.assertEqual(engine.revert_engine("jawn-web", "qt"), "jawn-web")
         self.assertEqual(engine.revert_engine("", "webkit"), "webkit")
-        self.assertEqual(engine.revert_engine("jawn-web", "jawn-web"), "qt")
+
+    def test_default_flip_to_jawn_web_and_rollback(self):
+        flipped = engine.flip_default({})
+        self.assertEqual(flipped["engine"], "jawn-web")
+        expected = (
+            "jawn-web" if engine.available("jawn-web")[0]
+            else engine.default_engine())
+        self.assertEqual(engine.engine_for_launch(flipped), expected)
+        rolled = engine.rollback_default(flipped)
+        self.assertEqual(rolled["engine"], "qt")
+        self.assertEqual(engine.rollback_default(flipped, "webkit")["engine"], "webkit")
+        self.assertEqual(engine.legacy_fallback_order(), ["qt", "webkit"])
+        self.assertIn(engine.default_engine(), ("qt", "webkit"))
+        # An explicit request still wins over the saved flip.
+        self.assertEqual(engine.engine_for_launch(flipped, "qt"), "qt")
+        with self.assertRaises(ValueError):
+            engine.flip_default({}, "nonsense")
+        with self.assertRaises(ValueError):
+            engine.rollback_default({}, "jawn-web")
 
     def test_launcher_accepts_jawn_web_and_auto_stays_qt_or_webkit(self):
         launcher = os.path.join(
@@ -221,6 +239,12 @@ class JawnWebDesktopEngineEntryTests(unittest.TestCase):
         self.assertEqual(module["choose_engine"]("jawn-web"), "jawn-web")
         self.assertEqual(module["choose_engine"]("jawnweb"), "jawn-web")
         self.assertIn(module["choose_engine"]("auto"), ("qt", "webkit"))
+        # A saved jawn-web flip without a staged host rolls back to legacy.
+        saved = module["choose_engine"](None, "jawn-web")
+        if engine.available("jawn-web")[0]:
+            self.assertEqual(saved, "jawn-web")
+        else:
+            self.assertIn(saved, ("qt", "webkit"))
         with self.assertRaises(ValueError):
             module["choose_engine"]("nonsense")
 

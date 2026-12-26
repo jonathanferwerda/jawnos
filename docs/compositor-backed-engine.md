@@ -6260,4 +6260,43 @@ unsupported.
   script execution in the content process, and the desktop shell's untrusted
   route.
 
+### Next five engine slices landed 2026-12-26 (job 00000372)
+
+- **A6.4 update cadence landed 2026-12-26:** `update.rs` gains the staged-host
+  channel (`staged_host_manifest`, `write_manifest_sidecar`,
+  `read_manifest_sidecar`, `check_staged_host`, `apply_staged_host_update`,
+  `rollback_staged_host`); `scripts/build_web.pl` writes the
+  `perl/web/jawn-web.update` sidecar from VERSION, the channel and the staged
+  binary's sha256/size; `examples/jawn_web_update.rs` is the `--check` /
+  `--apply` / `--rollback` CLI. Tests: `tests/a6_update_cadence.rs` and
+  `t/2210-jawn-web-a6-update-cadence.t`.
+
+- **A9.1 live AT-SPI bridge landed 2026-12-26:** `src/atspi_bridge.rs` adds a
+  dependency-free D-Bus wire codec (`DbusMessage`/`DbusValue`), the EXTERNAL
+  auth handshake, `BusConnection`/`connect_atspi_bus`/`serve` and an
+  `AtspiBridge` over the `AtspiWalker` answering Accessible (children, role,
+  name, state, interfaces, parent/application), Action (actions, DoAction),
+  Component, Text and Properties calls. Tests: `tests/a9_atspi_bridge.rs`
+  (object tree and a scripted bus socket) and `t/2211-jawn-web-a9-atspi-bridge.t`.
+
+- **A10 harness recorded rows landed 2026-12-26:** the six executed jawnjs
+  rows (`script_lifecycle`, `event_loop`, `dom_forms_events`,
+  `fetch_xhr_websocket`, `storage_cookies`, `promises_timers_modules`) are
+  recorded PASS in `scripts/jawn_web_harness.pl` (the `none` fallback stays
+  SHIM-NEEDED); `t/2127-jawn-web-a4-exit.t` pins them.
+
+- **A11.2 live-host measurement landed 2026-12-26:** `jawn_web_shell.py` adds
+  `sample_host` (/proc CPU ticks, RSS/PSS, context-switch wakeups against the
+  roadmap targets) and the `--measure-pid` JSON CLI; `scripts/webui_audit.pl`
+  gains `--jawn-web-pid N` and reports `jawn_web_live`. Tests:
+  `desktop/tests/test_jawn_web_shell.py` and `t/2212-jawn-web-a11-live-measure.t`.
+
+- **A11.3 default flip landed 2026-12-26:** the `NOT_READY` gate is empty
+  (jawn-web is verified for a saved choice); `engine.py` adds
+  `default_engine`/`legacy_fallback_order`/`flip_default`/`rollback_default`/
+  `engine_for_launch`, and `desktop/jawnos-desktop` `choose_engine` rolls a
+  saved jawn-web back to the legacy default when its staged host is
+  unavailable. Rollback is saving `engine=qt` or `webkit`. Tests:
+  `desktop/tests/test_jawn_web_runtime.py` and `t/2213-jawn-web-a11-default-flip.t`.
+
 

@@ -30,6 +30,7 @@ use File::Find ();
 use File::Path qw(make_path);
 use File::Spec;
 use File::Temp qw(tempfile);
+use Digest::SHA qw(sha256_hex);
 use FindBin;
 
 my $root     = File::Spec->rel2abs("$FindBin::Bin/..");
@@ -196,6 +197,45 @@ for my $build (@builds) {
 		die "could not stage $built at $build->{out}: $err\n";
 	}
 	print "built: $build->{out}\n";
+
+	# A6.4 update cadence: the staged web host gets a manifest sidecar
+	# (version, channel, sha256 and size of the staged binary) that the
+	# host's update path (update.rs check_staged_host/apply_staged_host_update)
+	# verifies before replacing perl/web/jawn-web.
+	if ( $build->{bin} eq 'jawn-web' ) {
+		my $version = '';
+		if ( open my $vfh, '<', "$root/VERSION" ) {
+			local $/;
+			$version = <$vfh> // '';
+			close $vfh;
+		}
+		$version =~ s/^\s+|\s+$//g;
+		my $channel = ( defined $ENV{'JAWN_WEB_CHANNEL'} && length $ENV{'JAWN_WEB_CHANNEL'} )
+			? $ENV{'JAWN_WEB_CHANNEL'} : 'working';
+		if ( $version =~ /^\d+\.\d+\.\d+$/ && $channel =~ /^(stable|working)$/ ) {
+			open my $bfh, '<:raw', $build->{out}
+				or die "cannot read $build->{out}: $!\n";
+			local $/;
+			my $bytes = <$bfh>;
+			close $bfh;
+			my $digest = sha256_hex($bytes);
+			my $size   = length($bytes);
+			my $sidecar = "$build->{out}.update";
+			my ( $sfh, $tmpm ) = tempfile(
+				'jawn-web.update.XXXXXX',
+				DIR => dirname($sidecar), UNLINK => 0,
+			);
+			print $sfh "version=$version channel=$channel sha256=$digest artifact=$build->{bin} size=$size\n";
+			close $sfh;
+			if ( !rename( $tmpm, $sidecar ) ) {
+				my $err = $!;
+				unlink $tmpm if -e $tmpm;
+				die "could not stage $sidecar: $err\n";
+			}
+			print "update-manifest: $sidecar (version=$version channel=$channel sha256=",
+				substr( $digest, 0, 12 ), " size=$size)\n";
+		}
+	}
 }
 
 # The native coordinator bar is the wayland-gated `coordinator` example, not a

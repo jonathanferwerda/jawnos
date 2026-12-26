@@ -3487,5 +3487,32 @@ The live host loop now keeps a real Manager page's async work alive:
   bridge tests pass there too. The Qt baseline is renderer 23-50% CPU,
   ~920 MB RSS. Tests: `t/2191-jawn-web-a47-live-host-loop.t`,
   `desktop/tests/test_jawn_web_shell.py`.
+### Next five engine slices landed 2026-12-26 (job 00000372)
+
+- **A6.4 update cadence landed 2026-12-26:** the staged-host update channel in
+  `update.rs` (manifest sidecar read/write/verify, `apply_staged_host_update`
+  with digest check and `<host>.previous` rollback), the
+  `perl/web/jawn-web.update` sidecar written by `scripts/build_web.pl`, and
+  the `jawn_web_update` CLI example. Tests: `tests/a6_update_cadence.rs`,
+  `t/2210-jawn-web-a6-update-cadence.t`.
+
+- **A9.1 live AT-SPI bridge landed 2026-12-26:** `src/atspi_bridge.rs` (D-Bus
+  wire codec, EXTERNAL auth, `BusConnection`/`connect_atspi_bus`/`serve` and
+  the `AtspiBridge` tree answering Accessible/Action/Component/Text/
+  Properties). Tests: `tests/a9_atspi_bridge.rs`,
+  `t/2211-jawn-web-a9-atspi-bridge.t`.
+
+- **A10 harness recorded rows landed 2026-12-26:** the six executed jawnjs
+  rows are recorded PASS in `scripts/jawn_web_harness.pl`; `t/2127` pins it.
+
+- **A11.2 live-host measurement landed 2026-12-26:** `jawn_web_shell.py`
+  `sample_host` + `--measure-pid` and `webui_audit.pl --jawn-web-pid`
+  (`jawn_web_live` row against the <3% CPU / <800 MB PSS targets). Tests:
+  `desktop/tests/test_jawn_web_shell.py`, `t/2212-jawn-web-a11-live-measure.t`.
+
+- **A11.3 default flip landed 2026-12-26:** `NOT_READY` emptied, `engine.py`
+  flip/rollback helpers, launcher legacy fallback for an unavailable saved
+  jawn-web host; rollback by saving qt/webkit. Tests:
+  `desktop/tests/test_jawn_web_runtime.py`, `t/2213-jawn-web-a11-default-flip.t`.
 
 

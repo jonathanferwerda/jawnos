@@ -150,18 +150,22 @@ def choose_engine(requested, saved=None):
     ``auto`` (and an empty request with no saved setting) prefers Qt
     WebEngine and falls back to WebKitGTK, so a machine with only one of
     the two installed still opens; the own jawn-web engine is never chosen
-    by ``auto`` and stays opt-in. An explicit name is honoured or refused
-    -- never silently swapped for another engine.
+    by ``auto`` and stays opt-in through the saved setting (the A11.3
+    default flip). A saved jawn-web whose staged host is unavailable on this
+    machine rolls back to the legacy default instead of failing to launch.
+    An explicit name is honoured or refused -- never silently swapped.
     """
     from jawnos_desktop import engine as _engines
     name = _engines.normalize(requested or (saved or ""))
     if name == "auto":
-        if _engines.qt_available():
-            return "qt"
-        if _engines.webkit_available():
-            return "webkit"
-        return "qt"  # the refusal below names the Qt install hint first
+        return _engines.default_engine()
     if name in _engines.ENGINES:
+        if (
+            not requested
+            and name == _engines.FLIPPED_DEFAULT
+            and not _engines.available(name)[0]
+        ):
+            return _engines.default_engine()
         return name
     if name == "ladybird":
         raise ValueError(

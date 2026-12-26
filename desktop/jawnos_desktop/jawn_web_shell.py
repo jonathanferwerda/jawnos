@@ -48,6 +48,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -831,6 +832,91 @@ def failure(text):
     sys.stderr.write("jawnos-desktop (jawn-web): %s\n" % text)
 
 
+# --------------------------------------------------------------------------
+# A11.2 live host measurement
+# --------------------------------------------------------------------------
+
+# Roadmap targets for an idle live view (docs/compositor-backed-engine.md §1).
+ROADMAP_TARGETS = {"idle_cpu_pct": 3.0, "pss_mb": 800.0}
+
+
+def _read_proc_stat_ticks(proc_root, pid):
+    """The process's user+system CPU ticks from `<proc_root>/<pid>/stat`."""
+    with open(os.path.join(proc_root, str(pid), "stat"), "r", encoding="utf-8") as handle:
+        data = handle.read()
+    tail = data.rsplit(")", 1)[1].split()
+    return int(tail[11]) + int(tail[12])
+
+
+def _read_proc_status(proc_root, pid):
+    """(rss_kb, context-switch wakeups) from `<proc_root>/<pid>/status`."""
+    rss_kb = 0
+    wakeups = 0
+    path = os.path.join(proc_root, str(pid), "status")
+    with open(path, "r", encoding="utf-8", errors="replace") as handle:
+        for line in handle:
+            if line.startswith("VmRSS:"):
+                rss_kb = int(line.split()[1])
+            elif line.startswith(("voluntary_ctxt_switches:", "nonvoluntary_ctxt_switches:")):
+                wakeups += int(line.split()[1])
+    return rss_kb, wakeups
+
+
+def _read_proc_pss_kb(proc_root, pid):
+    """PSS in kB from `<proc_root>/<pid>/smaps_rollup` (0 when unavailable)."""
+    path = os.path.join(proc_root, str(pid), "smaps_rollup")
+    try:
+        with open(path, "r", encoding="utf-8", errors="replace") as handle:
+            for line in handle:
+                if line.startswith("Pss:"):
+                    return int(line.split()[1])
+    except OSError:
+        pass
+    return 0
+
+
+def sample_host(pid, seconds=4.0, proc_root="/proc", clock_ticks=100,
+                sleep_fn=time.sleep, now_fn=time.monotonic):
+    """Sample a live jawn-web host process's idle cost (A11.2).
+
+    Reads CPU ticks, RSS/PSS and context-switch wakeups from `<proc_root>/<pid>`
+    over `seconds` and returns a JSON-safe dict with CPU % of one core,
+    PSS/RSS in MB, wakeups/s and whether the roadmap targets (<3% idle CPU,
+    <800 MB PSS) hold.
+    """
+    pid = int(pid)
+    try:
+        started = now_fn()
+        ticks_before = _read_proc_stat_ticks(proc_root, pid)
+        rss_before, wake_before = _read_proc_status(proc_root, pid)
+        pss_before = _read_proc_pss_kb(proc_root, pid)
+        sleep_fn(seconds)
+        ticks_after = _read_proc_stat_ticks(proc_root, pid)
+        rss_after, wake_after = _read_proc_status(proc_root, pid)
+        pss_after = _read_proc_pss_kb(proc_root, pid)
+    except (OSError, ValueError, IndexError) as exc:
+        return {"ok": False, "pid": pid, "error": str(exc)}
+    elapsed = max(now_fn() - started, 0.001)
+    cpu_pct = (ticks_after - ticks_before) / float(clock_ticks) / elapsed * 100.0
+    wakeups_per_s = (wake_after - wake_before) / elapsed
+    pss_kb = pss_after or pss_before
+    sample = {
+        "ok": True,
+        "pid": pid,
+        "seconds": round(elapsed, 2),
+        "cpu_pct": round(cpu_pct, 2),
+        "rss_mb": round((rss_before + rss_after) / 2.0 / 1024.0, 1),
+        "pss_mb": round(pss_kb / 1024.0, 1),
+        "wakeups_per_s": round(wakeups_per_s, 1),
+        "targets": dict(ROADMAP_TARGETS),
+    }
+    sample["meets_targets"] = {
+        "idle_cpu": sample["cpu_pct"] < ROADMAP_TARGETS["idle_cpu_pct"],
+        "pss": sample["pss_mb"] < ROADMAP_TARGETS["pss_mb"],
+    }
+    return sample
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(
         prog="jawn-web-shell",
@@ -845,9 +931,22 @@ def main(argv=None):
                         help="stop the view after this many seconds")
     parser.add_argument("--probe", action="store_true",
                         help="print the engine facts as JSON and exit")
+    parser.add_argument("--measure-pid", type=int, default=None,
+                        help="sample this live jawn-web host pid's idle cost as JSON and exit (A11.2)")
+    parser.add_argument("--measure-seconds", type=float, default=4.0,
+                        help="sample window for --measure-pid (default 4)")
     # Shell flags the other engines take (--webview, --no-start, --call, ...)
     # are engine-specific; ignore them so the same session line works for all.
     args, _unknown = parser.parse_known_args(argv)
+
+    if args.measure_pid is not None:
+        if args.measure_pid <= 0:
+            failure("--measure-pid needs a positive process id")
+            return 2
+        seconds = max(0.1, min(float(args.measure_seconds or 4.0), 30.0))
+        sample = sample_host(args.measure_pid, seconds=seconds)
+        print(json.dumps(sample))
+        return 0 if sample.get("ok") else 1
 
     settings = core.load_settings()
     jawn_dir = os.path.expanduser(

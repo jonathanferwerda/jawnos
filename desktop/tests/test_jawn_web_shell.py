@@ -347,6 +347,68 @@ class ShellAdapterTests(unittest.TestCase):
             upstream_server.shutdown()
             upstream_server.server_close()
 
+class JawnWebLiveMeasurementTests(unittest.TestCase):
+    """A11.2: sample a live host process from a fake /proc tree."""
+
+    def _fake_proc(self, root, pid, *, utime, stime, rss_kb, wakeups, pss_kb):
+        base = os.path.join(root, str(pid))
+        os.makedirs(base, exist_ok=True)
+        fields = "R " + " ".join(["0"] * 10) + " %d %d " % (utime, stime) + " ".join(["0"] * 10)
+        with open(os.path.join(base, "stat"), "w", encoding="utf-8") as handle:
+            handle.write("%d (jawn-web) %s\n" % (pid, fields))
+        with open(os.path.join(base, "status"), "w", encoding="utf-8") as handle:
+            handle.write(
+                "Name:\tjawn-web\nVmRSS:\t    %d kB\nvoluntary_ctxt_switches:\t%d\n"
+                "nonvoluntary_ctxt_switches:\t2\n" % (rss_kb, wakeups))
+        with open(os.path.join(base, "smaps_rollup"), "w", encoding="utf-8") as handle:
+            handle.write("Pss:\t   %d kB\n" % pss_kb)
+
+    def test_sample_host_reads_cpu_pss_rss_and_wakeups(self):
+        tmp = tempfile.mkdtemp()
+        try:
+            pid = 4242
+            self._fake_proc(tmp, pid, utime=100, stime=20, rss_kb=2048, wakeups=10, pss_kb=1024)
+            calls = {"now": 0}
+
+            def fake_now():
+                calls["now"] += 1
+                return 0.0 if calls["now"] == 1 else 2.0
+
+            def fake_sleep(seconds):
+                # Advance the process: +20 user ticks, +20 wakeups over 2 s.
+                self._fake_proc(tmp, pid, utime=120, stime=20, rss_kb=2048, wakeups=30, pss_kb=1024)
+
+            sample = shell.sample_host(pid, seconds=2.0, proc_root=tmp,
+                                       clock_ticks=100, sleep_fn=fake_sleep, now_fn=fake_now)
+            self.assertTrue(sample["ok"], sample)
+            self.assertAlmostEqual(sample["cpu_pct"], 10.0)
+            self.assertAlmostEqual(sample["pss_mb"], 1.0)
+            self.assertAlmostEqual(sample["rss_mb"], 2.0)
+            self.assertAlmostEqual(sample["wakeups_per_s"], 10.0)
+            self.assertEqual(sample["targets"], {"idle_cpu_pct": 3.0, "pss_mb": 800.0})
+            self.assertFalse(sample["meets_targets"]["idle_cpu"])
+            self.assertTrue(sample["meets_targets"]["pss"])
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
+    def test_sample_host_reports_a_missing_process(self):
+        tmp = tempfile.mkdtemp()
+        try:
+            sample = shell.sample_host(999999, seconds=0.1, proc_root=tmp)
+            self.assertFalse(sample["ok"])
+            self.assertIn("error", sample)
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
+    def test_cli_measure_pid_prints_json(self):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            rc = shell.main(["--measure-pid", str(os.getpid()), "--measure-seconds", "0.1"])
+        self.assertEqual(rc, 0)
+        data = json.loads(out.getvalue())
+        self.assertTrue(data["ok"])
+        self.assertEqual(data["pid"], os.getpid())
+
 
 if __name__ == "__main__":
     unittest.main()

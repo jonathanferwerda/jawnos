@@ -704,6 +704,205 @@ impl UpdateCadence {
     }
 }
 
+/// The suffix of the per-host update manifest sidecar written beside a staged
+/// host (for example `perl/web/jawn-web.update`).
+pub const UPDATE_MANIFEST_SUFFIX: &str = ".update";
+/// The suffix of the saved previous staged host used for rollback.
+pub const HOST_PREVIOUS_SUFFIX: &str = ".previous";
+/// The suffix of the persisted update-cadence state record.
+pub const UPDATE_STATE_SUFFIX: &str = ".update-state";
+
+/// The manifest sidecar path for a staged host binary.
+pub fn update_manifest_path(host: &str) -> String {
+    format!("{host}{UPDATE_MANIFEST_SUFFIX}")
+}
+
+/// The saved-previous host path used for rollback.
+pub fn host_previous_path(host: &str) -> String {
+    format!("{host}{HOST_PREVIOUS_SUFFIX}")
+}
+
+/// The persisted update-cadence state path.
+pub fn update_state_path(host: &str) -> String {
+    format!("{host}{UPDATE_STATE_SUFFIX}")
+}
+
+fn write_atomic(path: &str, bytes: &[u8], executable: bool) -> Result<(), UpdateError> {
+    let target = std::path::Path::new(path);
+    let parent = target.parent().unwrap_or_else(|| std::path::Path::new("."));
+    let name = target
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or("jawn-web");
+    let tmp = parent.join(format!(".{name}.tmp.{}", std::process::id()));
+    std::fs::write(&tmp, bytes).map_err(|err| {
+        UpdateError::InvalidState(format!("cannot write {}: {err}", tmp.display()))
+    })?;
+    if executable {
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o755));
+        }
+    }
+    if let Err(err) = std::fs::rename(&tmp, target) {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(UpdateError::InvalidState(format!(
+            "cannot replace {path}: {err}"
+        )));
+    }
+    Ok(())
+}
+
+/// Build the update manifest for the host binary at `host`: its version,
+/// channel, byte size and SHA-256 digest.
+pub fn staged_host_manifest(
+    host: &str,
+    version: EngineVersion,
+    channel: UpdateChannel,
+) -> Result<UpdateManifest, UpdateError> {
+    let bytes = std::fs::read(host).map_err(|err| {
+        UpdateError::InvalidState(format!("cannot read staged host {host}: {err}"))
+    })?;
+    let artifact = std::path::Path::new(host)
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or("jawn-web")
+        .to_string();
+    let manifest = UpdateManifest {
+        version,
+        channel,
+        sha256: hex_digest(&crate::pins::sha256(&bytes)),
+        artifact,
+        size_bytes: Some(bytes.len() as u64),
+    };
+    manifest.validate()?;
+    Ok(manifest)
+}
+
+/// Write a manifest sidecar atomically beside `host`.
+pub fn write_manifest_sidecar(host: &str, manifest: &UpdateManifest) -> Result<String, UpdateError> {
+    manifest.validate()?;
+    let path = update_manifest_path(host);
+    write_atomic(&path, format!("{}\n", manifest.to_line()).as_bytes(), false)?;
+    Ok(path)
+}
+
+/// Read the manifest sidecar beside `host`.
+pub fn read_manifest_sidecar(host: &str) -> Result<UpdateManifest, UpdateError> {
+    let path = update_manifest_path(host);
+    let text = std::fs::read_to_string(&path).map_err(|err| {
+        UpdateError::InvalidState(format!("cannot read update manifest {path}: {err}"))
+    })?;
+    UpdateManifest::parse(text.trim())
+}
+
+/// Verify the staged host's bytes against its manifest sidecar without
+/// changing anything.
+pub fn check_staged_host(host: &str) -> Result<UpdateManifest, UpdateError> {
+    let manifest = read_manifest_sidecar(host)?;
+    let bytes = std::fs::read(host).map_err(|err| {
+        UpdateError::InvalidState(format!("cannot read staged host {host}: {err}"))
+    })?;
+    if !manifest.verify_artifact(&bytes) {
+        return Err(UpdateError::ArtifactMismatch {
+            version: manifest.version,
+        });
+    }
+    Ok(manifest)
+}
+
+/// Apply a staged host update: verify `artifact_bytes` against `manifest`, save
+/// the current host as `<host>.previous`, activate the new build, persist the
+/// cadence record and replace the host atomically. A digest/size mismatch is
+/// refused with `ArtifactMismatch` and leaves the host and state untouched; a
+/// write failure restores the previous host and state.
+pub fn apply_staged_host_update(
+    host: &str,
+    manifest: UpdateManifest,
+    artifact_bytes: &[u8],
+    cadence: &mut UpdateCadence,
+    now_ms: u64,
+) -> Result<UpdateStatus, UpdateError> {
+    manifest.validate()?;
+    if !manifest.verify_artifact(artifact_bytes) {
+        return Err(UpdateError::ArtifactMismatch {
+            version: manifest.version,
+        });
+    }
+    let state_path = update_state_path(host);
+    let previous_state = std::fs::read(&state_path).ok();
+    let previous_host = std::fs::read(host).ok();
+    let mut next = cadence.clone();
+    let status = next.record_manifest(now_ms, manifest)?;
+    if matches!(status, UpdateStatus::UpToDate) {
+        return Ok(status);
+    }
+    next.activate_verified(artifact_bytes)?;
+    if let Some(bytes) = &previous_host {
+        write_atomic(&host_previous_path(host), bytes, true)?;
+    }
+    let applied = (|| -> Result<(), UpdateError> {
+        write_atomic(&state_path, next.to_record().as_bytes(), false)?;
+        write_atomic(host, artifact_bytes, true)?;
+        Ok(())
+    })();
+    match applied {
+        Ok(()) => {
+            *cadence = next;
+            Ok(status)
+        }
+        Err(err) => {
+            if let Some(bytes) = &previous_host {
+                let _ = write_atomic(host, bytes, true);
+            }
+            match &previous_state {
+                Some(bytes) => {
+                    let _ = write_atomic(&state_path, bytes, false);
+                }
+                None => {
+                    let _ = std::fs::remove_file(&state_path);
+                }
+            }
+            Err(err)
+        }
+    }
+}
+
+/// Roll a staged host back to the saved `<host>.previous` copy and record the
+/// startup-crash rollback in the persisted cadence state.
+pub fn rollback_staged_host(host: &str, policy: UpdatePolicy) -> Result<EngineVersion, UpdateError> {
+    let previous = std::fs::read(host_previous_path(host)).map_err(|err| {
+        UpdateError::InvalidState(format!("no previous host for {host}: {err}"))
+    })?;
+    write_atomic(host, &previous, true)?;
+    let state_path = update_state_path(host);
+    let state = std::fs::read_to_string(&state_path).ok();
+    let mut restored = None;
+    if let Some(text) = state {
+        if let Ok(mut cadence) = UpdateCadence::from_record(policy, text.trim()) {
+            for _ in 0..8 {
+                match cadence.record_startup_crash() {
+                    Some(version) => {
+                        restored = Some(version);
+                        break;
+                    }
+                    None => {
+                        if cadence.previous_version().is_none() {
+                            break;
+                        }
+                    }
+                }
+            }
+            if restored.is_none() {
+                restored = cadence.previous_version();
+            }
+            let _ = write_atomic(&state_path, cadence.to_record().as_bytes(), false);
+        }
+    }
+    restored.ok_or_else(|| UpdateError::InvalidState(format!("no rollback state for {host}")))
+}
+
 fn parse_state_version(value: &str, line: usize) -> Result<EngineVersion, UpdateError> {
     EngineVersion::parse(value).ok_or_else(|| {
         UpdateError::InvalidState(format!("line {}: invalid version {value:?}", line + 1))

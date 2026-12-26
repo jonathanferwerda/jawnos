@@ -78,8 +78,8 @@ is(system($^X, '-c', $harness) >> 8, 0, 'the harness compiles');
 my $list = `$^X "$harness" --list --machine dev-box 2>&1`;
 is($? >> 8, 0, 'harness --list exits 0');
 like($list, qr/machine: dev-box/, '--list prints the machine label');
-like($list, qr/dom_forms_events.*SHIM-NEEDED.*SHIM-NEEDED/,
-    '--list shows a status per backend for a matrix row');
+like($list, qr/dom_forms_events\s+PASS\s+SHIM-NEEDED/,
+    '--list shows the executed jawnjs row PASS and the none fallback SHIM-NEEDED');
 like($list, qr/real_page_check/, '--list prints the real-page row');
 
 my $json = `$^X "$harness" --json --machine dev-box 2>&1`;
@@ -90,6 +90,11 @@ like($json, qr/"backends":\["jawnjs","none"\]/,
     '--json names the backends');
 like($json, qr/"id":"real_page_check".*"jawnjs":/s,
     '--json carries a status per backend');
+for my $row (qw(script_lifecycle event_loop dom_forms_events fetch_xhr_websocket
+    storage_cookies promises_timers_modules)) {
+    like($json, qr/"id":"\Q$row\E".*?"jawnjs":"PASS"/s,
+        "--json records the executed jawnjs row $row PASS");
+}
 
 # --- docs ---------------------------------------------------------------
 like(read_file($engine_doc), qr/A4\.7 harness per-backend rows and A4\.5\/A4\.7 exit checks landed 2026-12-24/,

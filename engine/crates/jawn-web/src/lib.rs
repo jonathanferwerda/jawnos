@@ -23,6 +23,7 @@
 //! slices while the legacy engines stay the fallback.
 
 mod accessibility;
+mod atspi_bridge;
 mod audio;
 mod bidi;
 mod cache;
@@ -103,6 +104,12 @@ pub use accessibility::{
     activate_accessibility_node, build_accessibility_tree, focus_accessibility_node,
     AccessibilityNode, AtspiEntry, AtspiWalker, Role,
 };
+pub use atspi_bridge::{
+    parse_unix_path, AtspiBridge, AtspiReply, DbusMessage, DbusValue, ATSPI_PREFIX,
+    MESSAGE_ERROR, MESSAGE_METHOD_CALL, MESSAGE_METHOD_RETURN, MESSAGE_SIGNAL,
+};
+#[cfg(unix)]
+pub use atspi_bridge::{connect_atspi_bus, serve, BusConnection};
 pub use audio::{
     AudioBuffer, AudioContext, AudioError, AudioSink, FilterKind, RecordingAudioSink,
     RenderedAudio, Waveform, JAWNOS_WEB_AUDIO_SHIM_JS, MAX_AUDIO_BUFFER_FRAMES,
@@ -278,8 +285,11 @@ pub use trust::{
     TRUST_SHIM_JS,
 };
 pub use update::{
-    EngineVersion, UpdateCadence, UpdateChannel, UpdateError, UpdatePolicy, UpdateStatus,
-    UpdateManifest, HOUR_MS,
+    apply_staged_host_update, check_staged_host, host_previous_path, read_manifest_sidecar,
+    rollback_staged_host, staged_host_manifest, update_manifest_path, update_state_path,
+    write_manifest_sidecar, EngineVersion, UpdateCadence, UpdateChannel, UpdateError,
+    UpdatePolicy, UpdateStatus, UpdateManifest, HOST_PREVIOUS_SUFFIX, HOUR_MS,
+    UPDATE_MANIFEST_SUFFIX, UPDATE_STATE_SUFFIX,
 };
 pub use websocket::{
     accept_key, close_payload, compress_permessage_deflate, connect_tcp, decode_frame,
