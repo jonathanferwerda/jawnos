@@ -12,11 +12,13 @@ use std::process::{Child, ChildStdin, ChildStdout, ExitStatus};
 
 use crate::encoding::{base64_decode, base64_encode};
 use crate::ipc::{IpcChannel, IpcError, IpcMessage};
+use crate::policy::PagePolicy;
 use crate::process::{
     ChildHealth, ProcessError, ProcessHost, ProcessId, ProcessLaunch, ProcessPolicy, ProcessState,
     ProcessSupervisor, SandboxIsolation, SandboxLimits, SandboxProfile, SiteKey,
     CONTENT_PROCESS_FLAG,
 };
+use crate::runtime::JsRuntime;
 use crate::Page;
 
 /// Why a content-process session stopped.
@@ -33,6 +35,7 @@ pub struct ContentProcessConfig {
     pub site: SiteKey,
     pub sandbox: SandboxProfile,
     pub ipc_stdio: bool,
+    pub runtime: Option<String>,
 }
 
 impl ContentProcessConfig {
@@ -73,6 +76,7 @@ pub fn parse_content_process_args(
     let mut network = true;
     let mut route_bridge = true;
     let mut ipc_stdio = false;
+    let mut runtime: Option<String> = None;
     let mut limits = SandboxLimits::unlimited();
     let mut isolation = SandboxIsolation {
         user: false,
@@ -87,6 +91,7 @@ pub fn parse_content_process_args(
         match arg {
             CONTENT_PROCESS_FLAG => {}
             "--ipc-stdio" => ipc_stdio = true,
+            "--runtime" => runtime = Some(next_value(args, &mut index, "--runtime")?),
             "--site" => origin = Some(next_value(args, &mut index, "--site")?),
             "--profile" => profile = Some(next_value(args, &mut index, "--profile")?),
             "--sandbox" => sandbox_name = next_value(args, &mut index, "--sandbox")?,
@@ -136,6 +141,7 @@ pub fn parse_content_process_args(
             isolation,
         },
         ipc_stdio,
+        runtime,
     };
     config.validate()?;
     Ok(Some(config))
@@ -297,7 +303,6 @@ pub struct SurfaceInfo {
     pub format: String,
 }
 
-#[derive(Clone, Debug)]
 struct DocumentState {
     url: String,
     html: String,
@@ -307,9 +312,9 @@ struct DocumentState {
     node_count: usize,
     nonwhite_pixels: usize,
     pixels: Option<String>,
+    page: Page,
 }
 
-#[derive(Clone, Debug)]
 pub struct ContentProcessSession {
     pub site: SiteKey,
     pub process_id: Option<u64>,
@@ -322,10 +327,24 @@ pub struct ContentProcessSession {
     actions: u64,
     refused_navigations: u64,
     redraws: u64,
+    runtime: Option<Box<dyn JsRuntime>>,
+    policy: PagePolicy,
+    scripts_executed: u64,
+    script_failures: u64,
 }
 
 impl ContentProcessSession {
     pub fn new(site: SiteKey) -> ContentProcessSession {
+        ContentProcessSession::with_runtime(site, None, PagePolicy::untrusted())
+    }
+
+    /// A session that runs page scripts under `policy` with `runtime` (None
+    /// renders static documents).
+    pub fn with_runtime(
+        site: SiteKey,
+        runtime: Option<Box<dyn JsRuntime>>,
+        policy: PagePolicy,
+    ) -> ContentProcessSession {
         ContentProcessSession {
             site,
             process_id: None,
@@ -338,7 +357,26 @@ impl ContentProcessSession {
             actions: 0,
             refused_navigations: 0,
             redraws: 0,
+            runtime,
+            policy,
+            scripts_executed: 0,
+            script_failures: 0,
         }
+    }
+
+    /// The page policy applied to scripts in this content process.
+    pub fn policy(&self) -> &PagePolicy {
+        &self.policy
+    }
+
+    /// Scripts executed by the content process's runtime.
+    pub fn scripts_executed(&self) -> u64 {
+        self.scripts_executed
+    }
+
+    /// Scripts (or page runs) that failed in the content process.
+    pub fn script_failures(&self) -> u64 {
+        self.script_failures
     }
 
     pub fn handled(&self) -> &[IpcMessage] {
@@ -444,7 +482,7 @@ impl ContentProcessSession {
                     if let Some(previous) = self.documents.remove(&window_id) {
                         self.documents.insert(
                             window_id,
-                            render_document(&previous.url, &previous.html, width, height),
+                            render_existing_document(previous, width, height),
                         );
                         self.redraws += 1;
                     }
@@ -489,8 +527,27 @@ impl ContentProcessSession {
                     .map(|surface| (surface.width, surface.height))
                     .filter(|(width, height)| *width > 0 && *height > 0)
                     .unwrap_or((480, 320));
+                let mut page = Page::parse(html);
+                // The content process owns the page's network transport; the
+                // sandbox profile (network namespace / seccomp) enforces access.
+                #[cfg(feature = "native-tls")]
+                page.network
+                    .set_transport(Box::new(crate::NativeTlsTransport::default()));
+                #[cfg(not(feature = "native-tls"))]
+                page.network
+                    .set_transport(Box::new(crate::TcpTransport::default()));
+                if let Some(runtime) = self.runtime.as_mut() {
+                    let now = unix_ms();
+                    match page.run_page(url, &mut **runtime, &self.policy, now) {
+                        Ok(report) => {
+                            self.scripts_executed += report.executed as u64;
+                            self.script_failures += report.failures.len() as u64;
+                        }
+                        Err(_) => self.script_failures += 1,
+                    }
+                }
                 self.documents
-                    .insert(window_id, render_document(url, html, width, height));
+                    .insert(window_id, render_page(url, html, page, width, height));
                 self.handled.push(message);
                 Some(self.next_frame(window_id))
             }
@@ -580,8 +637,21 @@ impl ContentProcessSession {
 pub fn run_content_process_stdio(
     config: &ContentProcessConfig,
 ) -> Result<ContentProcessOutcome, IpcError> {
+    let runtime = match crate::select_runtime(config.runtime.as_deref()) {
+        Ok(runtime) => {
+            if runtime.name() != "none" {
+                eprintln!("jawn-web: content process JS runtime {}", runtime.name());
+            }
+            Some(runtime)
+        }
+        Err(error) => {
+            eprintln!("jawn-web: content process runtime: {error}");
+            None
+        }
+    };
+    let policy = crate::host_page_policy(config.sandbox.name == "first-party");
     let mut channel = IpcChannel::new(StdioStream::new());
-    let mut session = ContentProcessSession::new(config.site.clone());
+    let mut session = ContentProcessSession::with_runtime(config.site.clone(), runtime, policy);
     session.run(&mut channel)
 }
 
@@ -616,6 +686,7 @@ pub struct WindowContentHost {
     pub process: Option<ProcessId>,
     pub spawned: Option<SpawnedContentProcess>,
     pub launch_override: Option<ProcessLaunch>,
+    pub runtime: Option<String>,
     pub frames: u64,
     pub restarts: u64,
     pub last_crash: Option<String>,
@@ -630,6 +701,7 @@ impl WindowContentHost {
         url: &str,
         html: &str,
         program: impl Into<String>,
+        runtime: Option<&str>,
         width: u32,
         height: u32,
         now_ms: u64,
@@ -650,6 +722,7 @@ impl WindowContentHost {
             process: None,
             spawned: None,
             launch_override: None,
+            runtime: runtime.map(|name| name.to_string()),
             frames: 0,
             restarts: 0,
             last_crash: None,
@@ -688,6 +761,7 @@ impl WindowContentHost {
             process: None,
             spawned: None,
             launch_override: Some(launch.clone()),
+            runtime: None,
             frames: 0,
             restarts: 0,
             last_crash: None,
@@ -710,7 +784,14 @@ impl WindowContentHost {
             .ok_or(ProcessError::UnknownProcess(ProcessId(0)))?;
         let launch = match &self.launch_override {
             Some(launch) => launch.clone(),
-            None => self.host.launch_plan(id, self.program.clone())?,
+            None => {
+                let mut launch = self.host.launch_plan(id, self.program.clone())?;
+                if let Some(runtime) = &self.runtime {
+                    launch.args.push("--runtime".to_string());
+                    launch.args.push(runtime.clone());
+                }
+                launch
+            }
         };
         let mut spawned = self.host.spawn_launch(id, &launch, now_ms)?;
         self.configure(&mut spawned)?;
@@ -887,8 +968,14 @@ impl WindowContentHost {
     }
 }
 
-fn render_document(url: &str, html: &str, width: u32, height: u32) -> DocumentState {
-    let page = Page::parse(html);
+fn unix_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|duration| duration.as_millis() as u64)
+        .unwrap_or(0)
+}
+
+fn render_page(url: &str, html: &str, page: Page, width: u32, height: u32) -> DocumentState {
     let frame = page.frame(width as i32, height as i32);
     let mut nonwhite_pixels = 0usize;
     let mut rgb = Vec::with_capacity(width as usize * height as usize * 3);
@@ -918,7 +1005,13 @@ fn render_document(url: &str, html: &str, width: u32, height: u32) -> DocumentSt
         node_count: page.dom.node_count(),
         nonwhite_pixels,
         pixels,
+        page,
     }
+}
+
+fn render_existing_document(document: DocumentState, width: u32, height: u32) -> DocumentState {
+    let DocumentState { url, html, page, .. } = document;
+    render_page(&url, &html, page, width, height)
 }
 
 fn document_text_from(nodes: &[crate::html::Node]) -> String {
@@ -1360,7 +1453,10 @@ mod tests {
             let mut channel = IpcChannel::new(child_stream);
             let mut session = ContentProcessSession::new(child_site);
             let outcome = session.run(&mut channel);
-            (outcome, session)
+            let input_handled = session.handled().iter().any(|message| {
+                matches!(message, IpcMessage::Input { window_id: 2, .. })
+            });
+            (outcome, session.process_id, session.pings(), input_handled)
         });
 
         let mut host = IpcChannel::new(host_stream);
@@ -1377,17 +1473,14 @@ mod tests {
         })
         .unwrap();
 
-        let (outcome, session) = child.join().unwrap();
+        let (outcome, process_id, pings, input_handled) = child.join().unwrap();
         assert_eq!(
             outcome.unwrap(),
             ContentProcessOutcome::Shutdown("host closed".to_string())
         );
-        assert_eq!(session.process_id, Some(11));
-        assert_eq!(session.pings(), 1);
-        assert!(session.handled().iter().any(|message| matches!(
-            message,
-            IpcMessage::Input { window_id: 2, .. }
-        )));
+        assert_eq!(process_id, Some(11));
+        assert_eq!(pings, 1);
+        assert!(input_handled);
     }
 
     #[cfg(unix)]
@@ -1510,5 +1603,82 @@ done"#;
         let again = host.capture().unwrap().unwrap();
         assert_eq!((again.0, again.1), (2, 1));
         host.shutdown();
+    }
+
+    #[test]
+    fn parse_content_process_args_reads_optional_runtime() {
+        let args: Vec<String> = [
+            "--content-process",
+            "--ipc-stdio",
+            "--site",
+            "https://example.test",
+            "--profile",
+            "work",
+            "--runtime",
+            "jawnjs",
+        ]
+        .iter()
+        .map(|value| value.to_string())
+        .collect();
+        let config = parse_content_process_args(&args).unwrap().unwrap();
+        assert_eq!(config.runtime.as_deref(), Some("jawnjs"));
+        let plain: Vec<String> = [
+            "--content-process",
+            "--ipc-stdio",
+            "--site",
+            "https://example.test",
+        ]
+        .iter()
+        .map(|value| value.to_string())
+        .collect();
+        let config = parse_content_process_args(&plain).unwrap().unwrap();
+        assert_eq!(config.runtime, None);
+    }
+
+    #[test]
+    fn content_process_session_defaults_to_an_untrusted_policy() {
+        let session = ContentProcessSession::new(SiteKey::new("https://example.test", "default"));
+        assert!(!session.policy().allows_route_bridge());
+        assert_eq!(session.scripts_executed(), 0);
+        assert_eq!(session.script_failures(), 0);
+    }
+
+    #[cfg(feature = "jawnjs")]
+    #[test]
+    fn content_process_runs_page_scripts_and_renders_the_mutated_dom() {
+        let site = SiteKey::new("https://example.test", "default");
+        let runtime = crate::select_runtime(Some("jawnjs")).unwrap();
+        let policy = crate::host_page_policy(false);
+        let mut session = ContentProcessSession::with_runtime(site, Some(runtime), policy);
+        let surface = session
+            .handle(IpcMessage::Surface {
+                window_id: 3,
+                width: 64,
+                height: 32,
+                format: "rgb24".to_string(),
+            })
+            .unwrap();
+        assert!(matches!(surface, IpcMessage::Frame { window_id: 3, .. }));
+        let html = "<body><div id=\"out\">before</div><script>document.getElementById('out').textContent = 'after';</script></body>";
+        let reply = session
+            .handle(IpcMessage::Navigate {
+                window_id: 3,
+                url: "https://example.test/page".to_string(),
+                html: html.to_string(),
+            })
+            .unwrap();
+        assert!(matches!(reply, IpcMessage::Frame { window_id: 3, .. }));
+        assert!(
+            session.scripts_executed() >= 1,
+            "the page script should execute in the content process"
+        );
+        assert_eq!(session.script_failures(), 0);
+        let text = session.document_text(3).unwrap();
+        assert!(
+            text.contains("after"),
+            "DOM text should show the script's result: {text}"
+        );
+        let pixels = session.handle(IpcMessage::Capture { window_id: 3 }).unwrap();
+        assert!(matches!(pixels, IpcMessage::Pixels { window_id: 3, .. }));
     }
 }

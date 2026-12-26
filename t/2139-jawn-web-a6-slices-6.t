@@ -40,7 +40,7 @@ like($ipc, qr/Navigate \{\s*window_id: u64,\s*url: String,\s*html: String,/, 'th
 like($ipc, qr/"navigate" => Ok\(IpcMessage::Navigate/, 'and decodes it');
 like($content, qr/pub fn document_url\b/, 'the session records the document URL');
 like($content, qr/pub fn document_metrics\b/, 'and the rendered document metrics');
-like($content, qr/let page = Page::parse\(html\);/, 'parsing the navigated document');
+like($content, qr/let (?:mut )?page = Page::parse\(html\);/, 'parsing the navigated document');
 like($design, qr/content-process navigation and rendering landed 2026-12-24/, 'the design note records navigation rendering');
 like($acceptance, qr/content-process navigation and rendering landed 2026-12-24/, 'and the acceptance plan records it');
 

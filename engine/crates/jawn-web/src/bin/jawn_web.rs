@@ -342,6 +342,7 @@ fn run_isolated_host(
     title: &str,
     url: Option<&str>,
     html: &str,
+    runtime: Option<&str>,
     width: u32,
     height: u32,
     seconds: Option<f32>,
@@ -353,6 +354,7 @@ fn run_isolated_host(
         page_url,
         html,
         program,
+        runtime,
         width,
         height,
         unix_ms(),
@@ -588,19 +590,19 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let html = read_html(file.as_deref())?;
     // Untrusted content never renders in the host process: `host` mode runs it
-    // in a sandboxed content process (A6) with live crash recovery. First-party
-    // Manager views keep the in-process script path for now.
+    // in a sandboxed content process (A6) with live crash recovery and page
+    // scripts executed inside the guest. First-party Manager views keep the
+    // in-process script path for now.
     if mode == "host" && !first_party {
-        let scriptable = js_runtime
-            .as_ref()
-            .map(|runtime| runtime.name() != "none")
-            .unwrap_or(false);
-        if scriptable {
-            eprintln!(
-                "jawn-web: untrusted page runs in a sandboxed content process; page scripts are not executed in isolated host mode yet"
-            );
-        }
-        return run_isolated_host(&title, url_arg.as_deref(), &html, width, height, seconds);
+        return run_isolated_host(
+            &title,
+            url_arg.as_deref(),
+            &html,
+            runtime_name.as_deref(),
+            width,
+            height,
+            seconds,
+        );
     }
     let mut page = jawn_web::Page::parse(&html);
     // The standalone host supplies the wire transport: plain HTTP over TCP by

@@ -55,4 +55,12 @@ like($host_bin, qr/fn run_isolated_host\b/, 'the host binary routes untrusted pa
 like($design, qr/live host content-process wiring landed 2026-12-26/, 'the design note records live-host wiring');
 like($acceptance, qr/live host content-process wiring landed 2026-12-26/, 'and the acceptance plan records it');
 
+like($content_process, qr/"--runtime"/, 'the content process accepts a runtime flag');
+like($content_process, qr/pub fn with_runtime\b/, 'the session takes a JS runtime and policy');
+like($content_process, qr/page\.run_page\(url, &mut \*\*runtime, &self\.policy/, 'the content process runs page scripts under its policy');
+like($content_process, qr/pub fn scripts_executed\b/, 'and exposes script execution counters');
+like($host_bin, qr/runtime_name\.as_deref\(\)/, 'the host forwards its runtime name to the guest');
+like($design, qr/content-process script execution landed 2026-12-26/, 'the design note records script execution in the content process');
+like($acceptance, qr/content-process script execution landed 2026-12-26/, 'and the acceptance plan records it');
+
 done_testing();

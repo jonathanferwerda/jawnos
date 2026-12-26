@@ -37,7 +37,7 @@ like($acceptance, qr/process policy validation landed 2026-12-24/, 'and the acce
 
 # Slice 3: content-process resize repaint.
 like($content, qr/pub fn redraws\(&self\) -> u64/, 'the session counts document redraws');
-like($content, qr/fn render_document\b/, 'and renders documents through one helper');
+like($content, qr/fn render_page\b/, 'and renders documents through one helper');
 like($content, qr/self\.redraws \+= 1;/, 'incremented when a surface resize repaints');
 like($design, qr/content-process resize repaint landed 2026-12-24/, 'the design note records resize repaint');
 like($acceptance, qr/content-process resize repaint landed 2026-12-24/, 'and the acceptance plan records it');

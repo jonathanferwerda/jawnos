@@ -3535,5 +3535,18 @@ libjawn_web_android.so from .../files/usr/lib/libjawn_web_android.so`, `native
 web: attached 1080x2340`, `native web: loadHtml=1`, and no `native web:
 engine:` summary (0 script failures). `t/2133` (66 assertions) and app
 `scripts/t/native-web.t` (39).
+## 52. A6 content-process script execution landed 2026-12-26
+
+- **A6 content-process script execution landed 2026-12-26 (job 00000311):**
+  the content process selects a JS runtime from `--runtime NAME` (or auto),
+  applies the untrusted/first-party page policy and runs `Page::run_page` on
+  each `Navigate`, keeping the parsed `Page` per window so resize and
+  `Capture` render the script-mutated DOM; `bin/jawn_web.rs` forwards the
+  host runtime name to the isolated guest. Tests: crate `content_process`
+  tests (`parse_content_process_args_reads_optional_runtime`,
+  `content_process_session_defaults_to_an_untrusted_policy`,
+  `content_process_runs_page_scripts_and_renders_the_mutated_dom` under the
+  jawnjs feature) and `t/2209-jawn-web-a6-live-isolation.t`. Remaining:
+  timers/async and input-to-JS in the guest, update cadence, desktop route.
 
 

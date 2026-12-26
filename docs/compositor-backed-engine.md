@@ -6325,5 +6325,26 @@ unsupported.
   `native web: loadHtml=1`, and no `native web: engine:` failure summary (0
   script failures). Tests: `cargo test -p jawn-web-android` (8 + 5 passed),
   `t/2133` (66 assertions), app `scripts/t/native-web.t` (39 assertions).
+### A6 content-process script execution landed 2026-12-26
+
+- **A6 content-process script execution landed 2026-12-26 (job 00000311):**
+  `ContentProcessConfig` accepts an optional `--runtime NAME` (emitted by
+  `WindowContentHost` from the host's selected runtime) and
+  `run_content_process_stdio` builds the JS runtime, applies
+  `host_page_policy` (untrusted for an untrusted sandbox, first-party for a
+  `first-party` sandbox) and constructs `ContentProcessSession::with_runtime`.
+  On `Navigate` the session parses the page, installs the TCP/native-tls
+  transport, runs `Page::run_page` under its policy (inline/external scripts
+  with the house script caps, no route bridge for untrusted content) and
+  keeps the `Page` per window so resize and `Capture` render the
+  script-mutated DOM; `scripts_executed`/`script_failures` expose the
+  counters. The host binary's isolated path now forwards its `--runtime` name
+  to the guest instead of warning that scripts are skipped. Tests:
+  `parse_content_process_args_reads_optional_runtime`,
+  `content_process_session_defaults_to_an_untrusted_policy`,
+  `content_process_runs_page_scripts_and_renders_the_mutated_dom` (jawnjs
+  feature) and `t/2209-jawn-web-a6-live-isolation.t`. Remaining: timers/async
+  pumping and input-to-JS inside the content process, the update-cadence
+  hook, and the desktop shell's untrusted route.
 
 
