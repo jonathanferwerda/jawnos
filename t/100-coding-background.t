@@ -28,10 +28,7 @@ require JawnOS::Domain::Misc;
 require JawnOS::Domain::Ai2;
 require JawnOS::Domain::Device2;
 require JawnOS::Domain::AgentStore;
-
-# Never write the shared settings DB from this test: under the fork suite's
-# AUTOLOAD the real setting_setter can block on a contended DB.
-local *subs::setting_setter = sub { 1 };
+require JawnOS::Domain::Name;
 
 sub source {
 	my ($rel) = @_;
@@ -175,7 +172,13 @@ sub run_fake_job {
 	{
 		no warnings 'redefine';
 		local *subs::rightNow = sub { 123 };
-		local *subs::setting_grabber = sub { 'fake-model' };
+		local *subs::setting_grabber = sub {
+			my ($a) = @_;
+			my $s = ref $a eq 'HASH' ? ($a->{'setting'} // '') : '';
+			return undef if $s =~ /_character$/;
+			return 'fake-model';
+		};
+		local *subs::setting_setter = sub { 1 };
 		# The job reads the conversation folder, which expands ~ through home().
 		local *subs::home = sub { my $p = shift; $p = '' unless defined $p; $p =~ s{^~}{$root}; return $p };
 		local *subs::agent_host_for = sub { q(local) };
@@ -250,7 +253,6 @@ sub run_fake_job {
 		local *Manager::coding_system_prompt = sub { 'system' };
 		local *Manager::coding_execute = $execute || sub { 'read 42 bytes' };
 		local *Manager::agent_registry_note = sub { { title => 'A title' } };
-		local *subs::setting_setter = sub { 1 };
 		my %data = ( task => 'do it', conversation => 'selftest' );
 	$data{'note_uuid'} = $note_uuid if defined $note_uuid && length $note_uuid;
 	$data{'pen_uuid'} = $pen_uuid if defined $pen_uuid && length $pen_uuid;
