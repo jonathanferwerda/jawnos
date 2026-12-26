@@ -63,4 +63,15 @@ like($host_bin, qr/runtime_name\.as_deref\(\)/, 'the host forwards its runtime n
 like($design, qr/content-process script execution landed 2026-12-26/, 'the design note records script execution in the content process');
 like($acceptance, qr/content-process script execution landed 2026-12-26/, 'and the acceptance plan records it');
 
+like($ipc, qr/IpcMessage::Pump\b/, 'the Pump IPC message drives due async work');
+like($ipc, qr/IpcMessage::Pumped\b/, 'and Pumped reports change and next wakeup');
+like($content_process, qr/fn pump_document\b/, 'the session pumps timers and async jobs');
+like($content_process, qr/pub fn encode_input_event\b/, 'input events encode for the guest');
+like($content_process, qr/pub fn decode_input_event\b/, 'and decode back to input events');
+like($content_process, qr/pub fn send_input_event\b/, 'the host forwards typed input events');
+like($content_process, qr/pub fn pump\b/, 'and pumps the guest');
+like($content_process, qr/async_pumps/, 'the session counts async pumps');
+like($design, qr/content-process timers and input landed 2026-12-26/, 'the design note records timers and input in the guest');
+like($acceptance, qr/content-process timers and input landed 2026-12-26/, 'and the acceptance plan records it');
+
 done_testing();

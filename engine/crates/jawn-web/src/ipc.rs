@@ -104,6 +104,17 @@ pub enum IpcMessage {
         format: String,
         data: String,
     },
+    /// Host asks the content process to run due timers/async work.
+    Pump {
+        window_id: u64,
+    },
+    /// Content process reply to `Pump`: whether the page changed and its next
+    /// wakeup deadline (epoch ms).
+    Pumped {
+        window_id: u64,
+        changed: bool,
+        next_wakeup_ms: Option<u64>,
+    },
     Crash {
         process_id: u64,
         reason: String,
@@ -131,6 +142,8 @@ impl IpcMessage {
             IpcMessage::Navigate { .. } => "navigate",
             IpcMessage::Capture { .. } => "capture",
             IpcMessage::Pixels { .. } => "pixels",
+            IpcMessage::Pump { .. } => "pump",
+            IpcMessage::Pumped { .. } => "pumped",
             IpcMessage::Crash { .. } => "crash",
             IpcMessage::Shutdown { .. } => "shutdown",
             IpcMessage::Ping { .. } => "ping",
@@ -149,7 +162,9 @@ impl IpcMessage {
             | IpcMessage::Action { window_id, .. }
             | IpcMessage::Navigate { window_id, .. }
             | IpcMessage::Capture { window_id, .. }
-            | IpcMessage::Pixels { window_id, .. } => Some(*window_id),
+            | IpcMessage::Pixels { window_id, .. }
+            | IpcMessage::Pump { window_id, .. }
+            | IpcMessage::Pumped { window_id, .. } => Some(*window_id),
             _ => None,
         }
     }
@@ -243,6 +258,19 @@ impl IpcMessage {
                 field_str(&mut out, "format", format);
                 field_str(&mut out, "data", data);
             }
+            IpcMessage::Pump { window_id } => field_u64(&mut out, "windowId", *window_id),
+            IpcMessage::Pumped {
+                window_id,
+                changed,
+                next_wakeup_ms,
+            } => {
+                field_u64(&mut out, "windowId", *window_id);
+                out.push_str(",\"changed\":");
+                out.push_str(if *changed { "true" } else { "false" });
+                if let Some(wakeup) = next_wakeup_ms {
+                    field_u64(&mut out, "nextWakeupMs", *wakeup);
+                }
+            }
             IpcMessage::Crash { process_id, reason } => {
                 field_u64(&mut out, "processId", *process_id);
                 field_str(&mut out, "reason", reason);
@@ -320,6 +348,14 @@ impl IpcMessage {
                 height: required_u64(&fields, "height")? as u32,
                 format: required_str(&fields, "format")?,
                 data: required_str(&fields, "data")?,
+            }),
+            "pump" => Ok(IpcMessage::Pump {
+                window_id: required_u64(&fields, "windowId")?,
+            }),
+            "pumped" => Ok(IpcMessage::Pumped {
+                window_id: required_u64(&fields, "windowId")?,
+                changed: required_bool(&fields, "changed")?,
+                next_wakeup_ms: optional_u64(&fields, "nextWakeupMs")?,
             }),
             "crash" => Ok(IpcMessage::Crash {
                 process_id: required_u64(&fields, "processId")?,
@@ -555,6 +591,34 @@ fn required_u64(fields: &BTreeMap<String, JsonValue>, name: &str) -> Result<u64,
             message: "expected a non-negative integer".to_string(),
         }),
         None => Err(IpcError::MissingField(name.to_string())),
+    }
+}
+
+fn required_bool(
+    fields: &BTreeMap<String, JsonValue>,
+    name: &str,
+) -> Result<bool, IpcError> {
+    match fields.get(name) {
+        Some(JsonValue::Bool(value)) => Ok(*value),
+        Some(_) => Err(IpcError::BadField {
+            field: name.to_string(),
+            message: "expected a boolean".to_string(),
+        }),
+        None => Err(IpcError::MissingField(name.to_string())),
+    }
+}
+
+fn optional_u64(
+    fields: &BTreeMap<String, JsonValue>,
+    name: &str,
+) -> Result<Option<u64>, IpcError> {
+    match fields.get(name) {
+        None | Some(JsonValue::Null) => Ok(None),
+        Some(JsonValue::Number(value)) => Ok(Some(number_to_u64(*value, name)?)),
+        Some(_) => Err(IpcError::BadField {
+            field: name.to_string(),
+            message: "expected a non-negative integer".to_string(),
+        }),
     }
 }
 

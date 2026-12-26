@@ -331,6 +331,7 @@ pub struct ContentProcessSession {
     policy: PagePolicy,
     scripts_executed: u64,
     script_failures: u64,
+    async_pumps: u64,
 }
 
 impl ContentProcessSession {
@@ -361,6 +362,7 @@ impl ContentProcessSession {
             policy,
             scripts_executed: 0,
             script_failures: 0,
+            async_pumps: 0,
         }
     }
 
@@ -377,6 +379,11 @@ impl ContentProcessSession {
     /// Scripts (or page runs) that failed in the content process.
     pub fn script_failures(&self) -> u64 {
         self.script_failures
+    }
+
+    /// `Pump` messages serviced by the content process.
+    pub fn async_pumps(&self) -> u64 {
+        self.async_pumps
     }
 
     pub fn handled(&self) -> &[IpcMessage] {
@@ -490,9 +497,16 @@ impl ContentProcessSession {
                 self.handled.push(message);
                 Some(self.next_frame(window_id))
             }
-            IpcMessage::Input { window_id, .. } => {
+            IpcMessage::Input {
+                window_id,
+                kind,
+                detail,
+            } => {
                 let window_id = *window_id;
+                let kind = kind.clone();
+                let detail = detail.clone();
                 self.inputs += 1;
+                self.dispatch_input_to_js(window_id, &kind, &detail);
                 self.handled.push(message);
                 Some(self.next_frame(window_id))
             }
@@ -553,6 +567,7 @@ impl ContentProcessSession {
             }
             IpcMessage::Capture { window_id } => {
                 let window_id = *window_id;
+                let _ = self.pump_document(window_id, unix_ms());
                 if let Some(document) = self.documents.get(&window_id) {
                     if let Some(data) = &document.pixels {
                         let sequence = self.frame_sequence(window_id);
@@ -573,11 +588,76 @@ impl ContentProcessSession {
                 self.handled.push(message);
                 Some(self.next_frame(window_id))
             }
+            IpcMessage::Pump { window_id } => {
+                let window_id = *window_id;
+                self.async_pumps += 1;
+                let (changed, next_wakeup_ms) = self.pump_document(window_id, unix_ms());
+                self.handled.push(message);
+                Some(IpcMessage::Pumped {
+                    window_id,
+                    changed,
+                    next_wakeup_ms,
+                })
+            }
             _ => {
                 self.handled.push(message);
                 None
             }
         }
+    }
+
+    /// Decode a host input event (kind/detail) and dispatch it to the page
+    /// script when the content process has a runtime.
+    fn dispatch_input_to_js(&mut self, window_id: u64, kind: &str, detail: &str) {
+        let Some(event) = decode_input_event(kind, detail) else {
+            return;
+        };
+        let (Some(runtime), Some(document)) = (
+            self.runtime.as_mut(),
+            self.documents.get_mut(&window_id),
+        ) else {
+            return;
+        };
+        let width = document.width as i32;
+        let height = document.height as i32;
+        let boxes = crate::layout_element_boxes(
+            &document.page.document(),
+            &document.page.stylesheet,
+            width,
+            height,
+        );
+        let handled = document
+            .page
+            .handle_input_to_js(&mut **runtime, &boxes, &event);
+        if handled || document.page.is_dirty() {
+            let invalidation = document.page.take_invalidation();
+            if invalidation.style {
+                document.page.refresh_styles();
+            }
+            refresh_document(document);
+        }
+    }
+
+    /// Run due timers, animation frames and async jobs for a window's page and
+    /// re-render it when it changed; returns `(changed, next_wakeup_ms)`.
+    fn pump_document(&mut self, window_id: u64, now_ms: u64) -> (bool, Option<u64>) {
+        let (Some(runtime), Some(document)) = (
+            self.runtime.as_mut(),
+            self.documents.get_mut(&window_id),
+        ) else {
+            return (false, None);
+        };
+        let _ = document.page.pump_async_at(&mut **runtime, 1024, now_ms);
+        let dirty = document.page.is_dirty();
+        if dirty {
+            let invalidation = document.page.take_invalidation();
+            if invalidation.style {
+                document.page.refresh_styles();
+            }
+            refresh_document(document);
+        }
+        let next = document.page.next_wakeup_ms();
+        (dirty, next)
     }
 
     fn next_frame(&mut self, window_id: u64) -> IpcMessage {
@@ -669,6 +749,14 @@ pub enum ContentHostStep {
     Restarted,
 }
 
+/// The guest's `Pump` reply: whether the page changed and when its next
+/// timer/async wakeup is due.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PumpStatus {
+    pub changed: bool,
+    pub next_wakeup_ms: Option<u64>,
+}
+
 /// A live host's single-window handle onto a sandboxed content process. It
 /// routes the window through `ProcessHost`, spawns the guest, performs the
 /// handshake, sends the window surface and document, captures the rendered
@@ -688,6 +776,7 @@ pub struct WindowContentHost {
     pub launch_override: Option<ProcessLaunch>,
     pub runtime: Option<String>,
     pub frames: u64,
+    pub pumps: u64,
     pub restarts: u64,
     pub last_crash: Option<String>,
     pub last_pixels: Option<(u32, u32, Vec<u8>)>,
@@ -724,6 +813,7 @@ impl WindowContentHost {
             launch_override: None,
             runtime: runtime.map(|name| name.to_string()),
             frames: 0,
+            pumps: 0,
             restarts: 0,
             last_crash: None,
             last_pixels: None,
@@ -763,6 +853,7 @@ impl WindowContentHost {
             launch_override: Some(launch.clone()),
             runtime: None,
             frames: 0,
+            pumps: 0,
             restarts: 0,
             last_crash: None,
             last_pixels: None,
@@ -922,6 +1013,51 @@ impl WindowContentHost {
         Ok(())
     }
 
+    /// Ask the guest to run due timers/async work; returns whether the page
+    /// changed and its next wakeup deadline.
+    pub fn pump(&mut self) -> Result<PumpStatus, ProcessError> {
+        let Some(spawned) = self.spawned.as_mut() else {
+            return Ok(PumpStatus {
+                changed: false,
+                next_wakeup_ms: None,
+            });
+        };
+        spawned
+            .send(&IpcMessage::Pump {
+                window_id: self.window_id,
+            })
+            .map_err(|error| ProcessError::LaunchFailed(error.to_string()))?;
+        let reply = spawned
+            .recv()
+            .map_err(|error| ProcessError::LaunchFailed(error.to_string()))?;
+        if let Some(id) = self.process {
+            let _ = self.host.ingest_message(id, &reply, 0);
+        }
+        self.pumps += 1;
+        match reply {
+            IpcMessage::Pumped {
+                changed,
+                next_wakeup_ms,
+                ..
+            } => Ok(PumpStatus {
+                changed,
+                next_wakeup_ms,
+            }),
+            _ => Ok(PumpStatus {
+                changed: false,
+                next_wakeup_ms: None,
+            }),
+        }
+    }
+
+    /// Forward a typed host input event to the guest.
+    pub fn send_input_event(&mut self, event: &jawn_ui::InputEvent) -> Result<(), ProcessError> {
+        let Some((kind, detail)) = encode_input_event(event) else {
+            return Ok(());
+        };
+        self.send_input(&kind, &detail)
+    }
+
     /// Poll child health: detect a crash (recorded by the supervisor) and,
     /// once the backoff cooldown elapses, relaunch and re-navigate the window.
     pub fn step(&mut self, now_ms: u64) -> Result<ContentHostStep, ProcessError> {
@@ -976,6 +1112,21 @@ fn unix_ms() -> u64 {
 }
 
 fn render_page(url: &str, html: &str, page: Page, width: u32, height: u32) -> DocumentState {
+    let (text, node_count, nonwhite_pixels, pixels) = snapshot_page(&page, width, height);
+    DocumentState {
+        url: url.to_string(),
+        html: html.to_string(),
+        text,
+        width,
+        height,
+        node_count,
+        nonwhite_pixels,
+        pixels,
+        page,
+    }
+}
+
+fn snapshot_page(page: &Page, width: u32, height: u32) -> (String, usize, usize, Option<String>) {
     let frame = page.frame(width as i32, height as i32);
     let mut nonwhite_pixels = 0usize;
     let mut rgb = Vec::with_capacity(width as usize * height as usize * 3);
@@ -996,22 +1147,203 @@ fn render_page(url: &str, html: &str, page: Page, width: u32, height: u32) -> Do
     } else {
         None
     };
-    DocumentState {
-        url: url.to_string(),
-        html: html.to_string(),
-        text: document_text_from(&page.document().children),
-        width,
-        height,
-        node_count: page.dom.node_count(),
+    (
+        document_text_from(&page.document().children),
+        page.dom.node_count(),
         nonwhite_pixels,
         pixels,
-        page,
-    }
+    )
+}
+
+fn refresh_document(document: &mut DocumentState) {
+    let (text, node_count, nonwhite_pixels, pixels) =
+        snapshot_page(&document.page, document.width, document.height);
+    document.text = text;
+    document.node_count = node_count;
+    document.nonwhite_pixels = nonwhite_pixels;
+    document.pixels = pixels;
 }
 
 fn render_existing_document(document: DocumentState, width: u32, height: u32) -> DocumentState {
     let DocumentState { url, html, page, .. } = document;
     render_page(&url, &html, page, width, height)
+}
+
+/// Encode a host input event into the `(kind, detail)` strings carried by
+/// `IpcMessage::Input`. Unsupported events return `None`.
+pub fn encode_input_event(event: &jawn_ui::InputEvent) -> Option<(String, String)> {
+    use jawn_ui::InputEvent;
+    match event {
+        InputEvent::PointerMove { x, y } => Some(("pointer-move".to_string(), format!("{x},{y}"))),
+        InputEvent::PointerButton {
+            x,
+            y,
+            button,
+            pressed,
+        } => {
+            let button = match button {
+                jawn_ui::PointerButton::Left => "left".to_string(),
+                jawn_ui::PointerButton::Right => "right".to_string(),
+                jawn_ui::PointerButton::Middle => "middle".to_string(),
+                jawn_ui::PointerButton::Other(code) => format!("other:{code}"),
+            };
+            Some((
+                "pointer-button".to_string(),
+                format!(
+                    "{x},{y},{button},{}",
+                    if *pressed { "true" } else { "false" }
+                ),
+            ))
+        }
+        InputEvent::Key {
+            key,
+            pressed,
+            modifiers,
+        } => {
+            let key_name = match key {
+                jawn_ui::Key::Character(ch) => format!("Char{}", *ch as u32),
+                other => other.name(),
+            };
+            Some((
+                "key".to_string(),
+                format!(
+                    "{key_name},{},{},{},{},{}",
+                    if *pressed { "true" } else { "false" },
+                    if modifiers.shift { 1 } else { 0 },
+                    if modifiers.ctrl { 1 } else { 0 },
+                    if modifiers.alt { 1 } else { 0 },
+                    if modifiers.logo { 1 } else { 0 },
+                ),
+            ))
+        }
+        InputEvent::Text { text } => Some(("text".to_string(), text.clone())),
+        InputEvent::Focus { focused } => Some((
+            "focus".to_string(),
+            if *focused { "true" } else { "false" }.to_string(),
+        )),
+        _ => None,
+    }
+}
+
+/// Decode the `(kind, detail)` pair from `encode_input_event` back into an
+/// input event.
+pub fn decode_input_event(kind: &str, detail: &str) -> Option<jawn_ui::InputEvent> {
+    use jawn_ui::InputEvent;
+    match kind {
+        "pointer-move" => {
+            let (x, y) = parse_pair(detail)?;
+            Some(InputEvent::PointerMove { x, y })
+        }
+        "pointer-button" => {
+            let parts: Vec<&str> = detail.split(',').collect();
+            if parts.len() != 4 {
+                return None;
+            }
+            let x = parts[0].parse().ok()?;
+            let y = parts[1].parse().ok()?;
+            let button = match parts[2] {
+                "left" => jawn_ui::PointerButton::Left,
+                "right" => jawn_ui::PointerButton::Right,
+                "middle" => jawn_ui::PointerButton::Middle,
+                other => {
+                    jawn_ui::PointerButton::Other(other.strip_prefix("other:")?.parse().ok()?)
+                }
+            };
+            let pressed = parse_bool(parts[3])?;
+            Some(InputEvent::PointerButton {
+                x,
+                y,
+                button,
+                pressed,
+            })
+        }
+        "key" => {
+            let parts: Vec<&str> = detail.split(',').collect();
+            if parts.len() != 6 {
+                return None;
+            }
+            let key = parse_key_name(parts[0])?;
+            let pressed = parse_bool(parts[1])?;
+            let modifiers = jawn_ui::Modifiers {
+                shift: parse_flag(parts[2])?,
+                ctrl: parse_flag(parts[3])?,
+                alt: parse_flag(parts[4])?,
+                logo: parse_flag(parts[5])?,
+            };
+            Some(InputEvent::Key {
+                key,
+                pressed,
+                modifiers,
+            })
+        }
+        "text" => Some(InputEvent::Text {
+            text: detail.to_string(),
+        }),
+        "focus" => Some(InputEvent::Focus {
+            focused: parse_bool(detail)?,
+        }),
+        _ => None,
+    }
+}
+
+fn parse_bool(value: &str) -> Option<bool> {
+    match value {
+        "true" => Some(true),
+        "false" => Some(false),
+        _ => None,
+    }
+}
+
+fn parse_flag(value: &str) -> Option<bool> {
+    match value {
+        "0" => Some(false),
+        "1" => Some(true),
+        _ => None,
+    }
+}
+
+fn parse_pair(detail: &str) -> Option<(i32, i32)> {
+    let mut parts = detail.split(',');
+    let x = parts.next()?.parse().ok()?;
+    let y = parts.next()?.parse().ok()?;
+    if parts.next().is_some() {
+        return None;
+    }
+    Some((x, y))
+}
+
+fn parse_key_name(name: &str) -> Option<jawn_ui::Key> {
+    if let Some(code) = name.strip_prefix("Char") {
+        return char::from_u32(code.parse().ok()?).map(jawn_ui::Key::Character);
+    }
+    let key = match name {
+        "Escape" => jawn_ui::Key::Escape,
+        "Enter" => jawn_ui::Key::Enter,
+        "Backspace" => jawn_ui::Key::Backspace,
+        "Tab" => jawn_ui::Key::Tab,
+        "Space" => jawn_ui::Key::Space,
+        "Left" => jawn_ui::Key::Left,
+        "Right" => jawn_ui::Key::Right,
+        "Up" => jawn_ui::Key::Up,
+        "Down" => jawn_ui::Key::Down,
+        "Home" => jawn_ui::Key::Home,
+        "End" => jawn_ui::Key::End,
+        "PageUp" => jawn_ui::Key::PageUp,
+        "PageDown" => jawn_ui::Key::PageDown,
+        other => {
+            if let Some(code) = other.strip_prefix("Key") {
+                jawn_ui::Key::Unknown(code.parse().ok()?)
+            } else {
+                let mut chars = other.chars();
+                let ch = chars.next()?;
+                if chars.next().is_some() {
+                    return None;
+                }
+                jawn_ui::Key::Character(ch)
+            }
+        }
+    };
+    Some(key)
 }
 
 fn document_text_from(nodes: &[crate::html::Node]) -> String {
@@ -1680,5 +2012,139 @@ done"#;
         );
         let pixels = session.handle(IpcMessage::Capture { window_id: 3 }).unwrap();
         assert!(matches!(pixels, IpcMessage::Pixels { window_id: 3, .. }));
+    }
+
+    #[test]
+    fn input_events_round_trip_through_kind_and_detail() {
+        use jawn_ui::{InputEvent, Key, Modifiers, PointerButton};
+        let modifiers = Modifiers {
+            shift: true,
+            ctrl: false,
+            alt: false,
+            logo: false,
+        };
+        let events = vec![
+            InputEvent::PointerMove { x: 12, y: -4 },
+            InputEvent::PointerButton {
+                x: 5,
+                y: 6,
+                button: PointerButton::Left,
+                pressed: true,
+            },
+            InputEvent::PointerButton {
+                x: 5,
+                y: 6,
+                button: PointerButton::Other(9),
+                pressed: false,
+            },
+            InputEvent::Key {
+                key: Key::Enter,
+                pressed: true,
+                modifiers: modifiers.clone(),
+            },
+            InputEvent::Key {
+                key: Key::Character(','),
+                pressed: true,
+                modifiers: Modifiers {
+                    shift: false,
+                    ctrl: true,
+                    alt: false,
+                    logo: false,
+                },
+            },
+            InputEvent::Text {
+                text: "hi, there".to_string(),
+            },
+            InputEvent::Focus { focused: true },
+        ];
+        for event in events {
+            let (kind, detail) = encode_input_event(&event).expect("supported event");
+            let decoded = decode_input_event(&kind, &detail).expect("decodes");
+            assert_eq!(decoded, event);
+        }
+        assert!(decode_input_event("bogus", "x").is_none());
+    }
+
+    #[cfg(feature = "jawnjs")]
+    #[test]
+    fn pump_runs_timers_and_reports_changes_in_the_session() {
+        let site = SiteKey::new("https://example.test", "default");
+        let runtime = crate::select_runtime(Some("jawnjs")).unwrap();
+        let policy = crate::host_page_policy(false);
+        let mut session = ContentProcessSession::with_runtime(site, Some(runtime), policy);
+        session.handle(IpcMessage::Surface {
+            window_id: 5,
+            width: 32,
+            height: 16,
+            format: "rgb24".to_string(),
+        });
+        let html = "<body><div id=\"o\">start</div><script>setTimeout(function(){ document.getElementById('o').textContent = 'later'; }, 20);</script></body>";
+        session.handle(IpcMessage::Navigate {
+            window_id: 5,
+            url: "https://example.test/page".to_string(),
+            html: html.to_string(),
+        });
+        assert!(session.document_text(5).unwrap().contains("start"));
+        let first_changed = match session.handle(IpcMessage::Pump { window_id: 5 }).unwrap() {
+            IpcMessage::Pumped { changed, .. } => changed,
+            other => panic!("expected pumped, got {other:?}"),
+        };
+        if !first_changed {
+            std::thread::sleep(std::time::Duration::from_millis(60));
+            let later_changed = match session.handle(IpcMessage::Pump { window_id: 5 }).unwrap() {
+                IpcMessage::Pumped { changed, .. } => changed,
+                other => panic!("expected pumped, got {other:?}"),
+            };
+            assert!(later_changed, "the timer should fire on a later pump");
+        }
+        assert!(session.document_text(5).unwrap().contains("later"));
+        assert!(session.async_pumps() >= 1);
+    }
+
+    #[cfg(feature = "jawnjs")]
+    #[test]
+    fn input_events_reach_page_scripts_in_the_content_process() {
+        use jawn_ui::{InputEvent, PointerButton};
+        let site = SiteKey::new("https://example.test", "default");
+        let runtime = crate::select_runtime(Some("jawnjs")).unwrap();
+        let policy = crate::host_page_policy(false);
+        let mut session = ContentProcessSession::with_runtime(site, Some(runtime), policy);
+        session.handle(IpcMessage::Surface {
+            window_id: 9,
+            width: 80,
+            height: 40,
+            format: "rgb24".to_string(),
+        });
+        let html = "<body style=\"margin:0\"><div id=\"b\" style=\"width:80px;height:40px;background:#233\"></div><div id=\"o\">idle</div><script>document.getElementById('b').addEventListener('click', function(){ document.getElementById('o').textContent = 'clicked'; });</script></body>";
+        session.handle(IpcMessage::Navigate {
+            window_id: 9,
+            url: "https://example.test/page".to_string(),
+            html: html.to_string(),
+        });
+        let events = [
+            InputEvent::PointerMove { x: 12, y: 12 },
+            InputEvent::PointerButton {
+                x: 12,
+                y: 12,
+                button: PointerButton::Left,
+                pressed: true,
+            },
+            InputEvent::PointerButton {
+                x: 12,
+                y: 12,
+                button: PointerButton::Left,
+                pressed: false,
+            },
+        ];
+        for event in events {
+            let (kind, detail) = encode_input_event(&event).unwrap();
+            session.handle(IpcMessage::Input {
+                window_id: 9,
+                kind,
+                detail,
+            });
+        }
+        let text = session.document_text(9).unwrap();
+        assert!(text.contains("clicked"), "DOM text should show the click: {text}");
     }
 }

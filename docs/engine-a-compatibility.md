@@ -3549,4 +3549,20 @@ engine:` summary (0 script failures). `t/2133` (66 assertions) and app
   jawnjs feature) and `t/2209-jawn-web-a6-live-isolation.t`. Remaining:
   timers/async and input-to-JS in the guest, update cadence, desktop route.
 
+## 53. A6 content-process timers and input landed 2026-12-26
+
+- **A6 content-process timers and input landed 2026-12-26 (job 00000311):**
+  `Pump`/`Pumped` IPC messages let the host drive due timers, animation
+  frames and async jobs in the guest, which re-renders and returns `changed`
+  plus `next_wakeup_ms`; input `kind`/`detail` events are decoded and
+  dispatched to page scripts via `Page::handle_input_to_js`.
+  `WindowContentHost::pump`/`send_input_event` and the host binary's isolated
+  loop use them, sleeping to the guest deadline and presenting only changed
+  frames. Tests: crate `content_process` tests
+  (`input_events_round_trip_through_kind_and_detail`,
+  `pump_runs_timers_and_reports_changes_in_the_session`,
+  `input_events_reach_page_scripts_in_the_content_process` under jawnjs) and
+  `t/2209-jawn-web-a6-live-isolation.t`. Remaining: update-cadence hook and
+  the desktop shell's untrusted route.
+
 

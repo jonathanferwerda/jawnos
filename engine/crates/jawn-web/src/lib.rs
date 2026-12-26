@@ -154,9 +154,10 @@ pub use html::{
 pub use image_decode::{decode_data_url, decode_image, ImageFormat, ImageHub, IMAGE_SHIM_JS};
 pub use indexeddb::{IndexedDb, IndexedDbError, StoreOptions, INDEXEDDB_SHIM_JS};
 pub use content_process::{
-    parse_content_process_args, run_content_process_stdio, ChildStdio, ContentHostStep,
-    ContentProcessConfig, ContentProcessOutcome, ContentProcessSession, SpawnedContentProcess,
-    StdioStream, SurfaceInfo, WindowContentHost,
+    decode_input_event, encode_input_event, parse_content_process_args,
+    run_content_process_stdio, ChildStdio, ContentHostStep, ContentProcessConfig,
+    ContentProcessOutcome, ContentProcessSession, PumpStatus, SpawnedContentProcess, StdioStream,
+    SurfaceInfo, WindowContentHost,
 };
 pub use ipc::{IpcChannel, IpcError, IpcMessage, IPC_PROTOCOL_VERSION, MAX_IPC_LINE_BYTES};
 pub use layout::{

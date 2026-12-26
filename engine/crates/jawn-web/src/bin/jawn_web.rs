@@ -335,6 +335,27 @@ fn present_pixels(
     Ok(())
 }
 
+fn present_pixels_changed(
+    window: &mut jawn_ui::WaylandWindow,
+    pixels: &Option<(u32, u32, Vec<u8>)>,
+    presented: &mut Option<(u32, u32, Vec<u8>)>,
+) -> Result<(), String> {
+    let Some((width, height, bytes)) = pixels else {
+        return Ok(());
+    };
+    let unchanged = presented
+        .as_ref()
+        .map(|(last_width, last_height, last_bytes)| {
+            *last_width == *width && *last_height == *height && last_bytes == bytes
+        })
+        .unwrap_or(false);
+    if unchanged {
+        return Ok(());
+    }
+    *presented = Some((*width, *height, bytes.clone()));
+    present_pixels(window, pixels)
+}
+
 /// Run an untrusted page in a sandboxed content process (A6) and present its
 /// frames in a Wayland toplevel. The guest renders the page, the host routes
 /// input, captures frames over IPC and restarts the guest after a crash.
@@ -362,28 +383,41 @@ fn run_isolated_host(
     let mut window = jawn_ui::WaylandWindow::open(title, width, height)?;
     let _ = window.take_resize();
     let mut pixels = host.capture().unwrap_or(None);
-    present_pixels(&mut window, &pixels)?;
+    let mut presented: Option<(u32, u32, Vec<u8>)> = None;
+    present_pixels_changed(&mut window, &pixels, &mut presented)?;
     let deadline = seconds.map(|s| Instant::now() + Duration::from_secs_f32(s.max(0.0)));
     while window.is_running() {
         if let Some((new_width, new_height)) = window.take_resize() {
             if new_width > 0 && new_height > 0 {
                 let _ = host.resize(new_width, new_height);
                 pixels = host.capture().unwrap_or(None);
-                present_pixels(&mut window, &pixels)?;
+                present_pixels_changed(&mut window, &pixels, &mut presented)?;
             }
         }
         let events = window.take_input();
         if !events.is_empty() {
             let mut forwarded = false;
             for event in &events {
-                if host.send_input("input", &format!("{event:?}")).is_ok() {
+                if host.send_input_event(event).is_ok() {
                     forwarded = true;
                 }
             }
             if forwarded {
                 pixels = host.capture().unwrap_or(None);
-                present_pixels(&mut window, &pixels)?;
+                present_pixels_changed(&mut window, &pixels, &mut presented)?;
             }
+        }
+        // Run due timers/async work in the guest; capture only when the page changed.
+        let mut next_wakeup = None;
+        match host.pump() {
+            Ok(pumped) => {
+                next_wakeup = pumped.next_wakeup_ms;
+                if pumped.changed {
+                    pixels = host.capture().unwrap_or(None);
+                    present_pixels_changed(&mut window, &pixels, &mut presented)?;
+                }
+            }
+            Err(error) => eprintln!("jawn-web: content process pump: {error}"),
         }
         match host.step(unix_ms()) {
             Ok(jawn_web::ContentHostStep::Crashed {
@@ -397,7 +431,7 @@ fn run_isolated_host(
             Ok(jawn_web::ContentHostStep::Restarted) => {
                 eprintln!("jawn-web: content process restarted");
                 pixels = host.capture().unwrap_or(None);
-                present_pixels(&mut window, &pixels)?;
+                present_pixels_changed(&mut window, &pixels, &mut presented)?;
             }
             Ok(jawn_web::ContentHostStep::Healthy) => {}
             Err(error) => eprintln!("jawn-web: content process health: {error}"),
@@ -412,10 +446,14 @@ fn run_isolated_host(
             }
             None => None,
         };
-        // Wake periodically to poll the child's health; no frame is presented
-        // while the page is idle.
+        // Wake periodically to poll the child's health, and at the guest's next
+        // timer/async deadline; no frame is presented while the page is idle.
         let health_poll = Duration::from_millis(250);
         timeout = Some(timeout.map(|t| t.min(health_poll)).unwrap_or(health_poll));
+        if let Some(wakeup) = next_wakeup {
+            let wait = Duration::from_millis(wakeup.saturating_sub(unix_ms()).max(1));
+            timeout = Some(timeout.map(|t| t.min(wait)).unwrap_or(wait));
+        }
         window.poll(timeout)?;
     }
     host.shutdown();

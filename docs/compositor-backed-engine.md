@@ -6347,4 +6347,25 @@ unsupported.
   pumping and input-to-JS inside the content process, the update-cadence
   hook, and the desktop shell's untrusted route.
 
+### A6 content-process timers and input landed 2026-12-26
+
+- **A6 content-process timers and input landed 2026-12-26 (job 00000311):**
+  `ipc.rs` adds `Pump { window_id }` and `Pumped { window_id, changed,
+  next_wakeup_ms }`. `ContentProcessSession` now runs due timers, animation
+  frames and async jobs in the guest (`pump_async_at` + `is_dirty` +
+  re-render via `snapshot_page`/`refresh_document`) when the host sends
+  `Pump` or `Capture`, reports `(changed, next_wakeup_ms)` back and counts
+  `async_pumps`; `Input` kind/detail events are decoded
+  (`decode_input_event`/`encode_input_event`) and dispatched to page scripts
+  through `Page::handle_input_to_js` using the window's layout boxes.
+  `WindowContentHost` gains `pump()` and `send_input_event()`;
+  `bin/jawn_web.rs`'s isolated host loop pumps every wake, sleeps to the
+  guest's next wakeup deadline (clamped by the 250 ms health poll), forwards
+  typed input events and presents a frame only when the captured pixels
+  changed. Tests: `input_events_round_trip_through_kind_and_detail`,
+  `pump_runs_timers_and_reports_changes_in_the_session` and
+  `input_events_reach_page_scripts_in_the_content_process` (jawnjs) and
+  `t/2209-jawn-web-a6-live-isolation.t`. Remaining: the update-cadence hook
+  and the desktop shell's untrusted route.
+
 
