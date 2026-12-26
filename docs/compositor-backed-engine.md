@@ -6382,4 +6382,18 @@ unsupported.
   `t/2209-jawn-web-a6-live-isolation.t`. Remaining: the update-cadence hook
   and the desktop shell's untrusted route.
 
+### A9.1 live AT-SPI runner landed 2026-12-26 (job 00000389)
+
+- **A9.1 live AT-SPI runner (job 00000389):**
+  `engine/crates/jawn-web/examples/jawn_web_atspi.rs` runs the bridge on a
+  live accessibility bus: `serve --embed` connects through
+  `org.a11y.Bus.GetAddress`, registers the page's accessible root with the
+  registry (`org.a11y.atspi.Socket.Embed` at `/org/a11y/atspi/accessible/root`) and answers
+  AT-SPI calls; `probe` checks the registry for the app and walks roles,
+  names and states, activating an action (`Action.DoAction`) and focusing a
+  control (`Component.GrabFocus`). `src/atspi_bridge.rs` adds
+  `Component.GrabFocus` and `serve_with_actions` (activation and focus
+  callbacks; `serve` delegates). Tests: `t/2211-jawn-web-a9-atspi-bridge.t`
+  and `tests/a9_atspi_bridge.rs`.
+
 

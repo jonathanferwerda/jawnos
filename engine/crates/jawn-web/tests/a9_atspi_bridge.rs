@@ -77,6 +77,11 @@ fn bridge_answers_children_role_name_state_and_action() {
         .unwrap();
     assert_eq!(reply.body, vec![DbusValue::Bool(true)]);
     assert_eq!(reply.activate, Some(button_handle));
+    let focus_reply = bridge
+        .answer_call(&button_path, "org.a11y.atspi.Component", "GrabFocus", &[])
+        .unwrap();
+    assert_eq!(focus_reply.body, vec![DbusValue::Bool(true)]);
+    assert_eq!(focus_reply.focus, Some(button_handle));
 
     let prop = bridge
         .answer_call(
@@ -136,7 +141,7 @@ mod socket_tests {
     use std::os::unix::net::{UnixListener, UnixStream};
     use std::thread;
 
-    use jawn_web::{serve, BusConnection, DbusMessage, MESSAGE_METHOD_CALL, MESSAGE_METHOD_RETURN};
+    use jawn_web::{serve_with_actions, BusConnection, DbusMessage, MESSAGE_METHOD_CALL, MESSAGE_METHOD_RETURN};
 
     fn read_line(stream: &mut UnixStream) -> String {
         let mut line = Vec::new();
@@ -262,6 +267,22 @@ mod socket_tests {
             let action_reply = read_message_raw(&mut stream);
             assert_eq!(action_reply.reply_serial, Some(4));
             assert_eq!(action_reply.body, vec![DbusValue::Bool(true)]);
+
+            send_message(
+                &mut stream,
+                &DbusMessage::method_call(
+                    5,
+                    ":1.7",
+                    &button_path,
+                    "org.a11y.atspi.Component",
+                    "GrabFocus",
+                    "",
+                    Vec::new(),
+                ),
+            );
+            let focus_reply = read_message_raw(&mut stream);
+            assert_eq!(focus_reply.reply_serial, Some(5));
+            assert_eq!(focus_reply.body, vec![DbusValue::Bool(true)]);
         });
 
         let mut connection =
@@ -287,9 +308,22 @@ mod socket_tests {
             activated.push(handle);
             true
         };
-        let served = serve(&mut connection, &bridge, &mut on_activate, 2).unwrap();
-        assert_eq!(served, 2);
+        let mut focused = Vec::new();
+        let mut on_focus = |handle: usize| {
+            focused.push(handle);
+            true
+        };
+        let served = serve_with_actions(
+            &mut connection,
+            &bridge,
+            &mut on_activate,
+            &mut on_focus,
+            3,
+        )
+        .unwrap();
+        assert_eq!(served, 3);
         assert_eq!(activated, vec![button_handle]);
+        assert_eq!(focused, vec![button_handle]);
         server.join().unwrap();
         let _ = std::fs::remove_dir_all(&dir);
     }

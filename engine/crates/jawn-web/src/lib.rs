@@ -109,7 +109,7 @@ pub use atspi_bridge::{
     MESSAGE_ERROR, MESSAGE_METHOD_CALL, MESSAGE_METHOD_RETURN, MESSAGE_SIGNAL,
 };
 #[cfg(unix)]
-pub use atspi_bridge::{connect_atspi_bus, serve, BusConnection};
+pub use atspi_bridge::{connect_atspi_bus, serve, serve_with_actions, BusConnection};
 pub use audio::{
     AudioBuffer, AudioContext, AudioError, AudioSink, FilterKind, RecordingAudioSink,
     RenderedAudio, Waveform, JAWNOS_WEB_AUDIO_SHIM_JS, MAX_AUDIO_BUFFER_FRAMES,

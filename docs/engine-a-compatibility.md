@@ -3565,4 +3565,15 @@ engine:` summary (0 script failures). `t/2133` (66 assertions) and app
   `t/2209-jawn-web-a6-live-isolation.t`. Remaining: update-cadence hook and
   the desktop shell's untrusted route.
 
+### A9.1 live AT-SPI runner landed 2026-12-26 (job 00000389)
+
+- **A9.1 live AT-SPI runner (job 00000389):**
+  `examples/jawn_web_atspi.rs` runs the AT-SPI bridge over the session
+  accessibility bus (`serve --embed` registers the page with
+  `org.a11y.atspi.Socket.Embed` at `/org/a11y/atspi/accessible/root` and
+  answers calls; `probe` walks roles,
+  names and states and activates/focuses a control); `atspi_bridge.rs` adds
+  `Component.GrabFocus` and `serve_with_actions`. Tests:
+  `t/2211-jawn-web-a9-atspi-bridge.t`, `tests/a9_atspi_bridge.rs`.
+
 

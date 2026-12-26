@@ -621,6 +621,7 @@ pub struct AtspiReply {
     pub signature: String,
     pub body: Vec<DbusValue>,
     pub activate: Option<usize>,
+    pub focus: Option<usize>,
 }
 
 impl AtspiReply {
@@ -629,6 +630,7 @@ impl AtspiReply {
             signature: signature.to_string(),
             body,
             activate: None,
+            focus: None,
         }
     }
 }
@@ -846,6 +848,7 @@ impl AtspiBridge {
                                 signature: "b".to_string(),
                                 body: vec![DbusValue::Bool(true)],
                                 activate: Some(handle),
+                                focus: None,
                             })
                         } else {
                             Err(format!("action {action} is not offered by this node"))
@@ -855,6 +858,15 @@ impl AtspiBridge {
                 }
             }
             "org.a11y.atspi.Component" => match member {
+                "GrabFocus" => {
+                    let focusable = entry.states.iter().any(|state| state == "focusable");
+                    Ok(AtspiReply {
+                        signature: "b".to_string(),
+                        body: vec![DbusValue::Bool(focusable)],
+                        activate: None,
+                        focus: if focusable { Some(handle) } else { None },
+                    })
+                }
                 "GetExtents" => Ok(AtspiReply::plain(
                     "(iiii)",
                     vec![DbusValue::Struct(vec![
@@ -1342,14 +1354,16 @@ mod unix_bus {
         Ok((a11y, name))
     }
 
-    fn build_reply<F>(
+    fn build_reply<F, G>(
         bridge: &AtspiBridge,
         incoming: &DbusMessage,
         reply_serial: u32,
         on_activate: &mut F,
+        on_focus: &mut G,
     ) -> DbusMessage
     where
         F: FnMut(usize) -> bool,
+        G: FnMut(usize) -> bool,
     {
         let destination = incoming.sender.as_deref();
         let error = |name: &str, text: &str| {
@@ -1391,9 +1405,14 @@ mod unix_bus {
             );
         }
         match bridge.answer_call(&path, &interface, &member, &incoming.body) {
-            Ok(reply) => {
+            Ok(mut reply) => {
                 if let Some(handle) = reply.activate {
-                    on_activate(handle);
+                    let ok = on_activate(handle);
+                    reply.body = vec![DbusValue::Bool(ok)];
+                }
+                if let Some(handle) = reply.focus {
+                    let ok = on_focus(handle);
+                    reply.body = vec![DbusValue::Bool(ok)];
                 }
                 DbusMessage::method_return(
                     reply_serial,
@@ -1408,15 +1427,18 @@ mod unix_bus {
     }
 
     /// Serve AT-SPI method calls on `connection` until `max_messages` (0 serves
-    /// until the connection closes). Returns how many messages were served.
-    pub fn serve<F>(
+    /// until the connection closes). Activation and focus requests are handled
+    /// by `on_activate`/`on_focus`; their boolean return is the AT-SPI reply.
+    pub fn serve_with_actions<F, G>(
         connection: &mut BusConnection,
         bridge: &AtspiBridge,
         on_activate: &mut F,
+        on_focus: &mut G,
         max_messages: usize,
     ) -> Result<usize, String>
     where
         F: FnMut(usize) -> bool,
+        G: FnMut(usize) -> bool,
     {
         let mut served = 0usize;
         while max_messages == 0 || served < max_messages {
@@ -1426,15 +1448,28 @@ mod unix_bus {
                 continue;
             }
             let reply_serial = connection.take_serial();
-            let reply = build_reply(bridge, &incoming, reply_serial, on_activate);
+            let reply = build_reply(bridge, &incoming, reply_serial, on_activate, on_focus);
             connection.send(&reply)?;
         }
         Ok(served)
     }
+
+    /// Serve AT-SPI method calls with an activation callback only.
+    pub fn serve<F>(
+        connection: &mut BusConnection,
+        bridge: &AtspiBridge,
+        on_activate: &mut F,
+        max_messages: usize,
+    ) -> Result<usize, String>
+    where
+        F: FnMut(usize) -> bool,
+    {
+        serve_with_actions(connection, bridge, on_activate, &mut |_| false, max_messages)
+    }
 }
 
 #[cfg(unix)]
-pub use unix_bus::{connect_atspi_bus, serve, BusConnection};
+pub use unix_bus::{connect_atspi_bus, serve, serve_with_actions, BusConnection};
 
 #[cfg(test)]
 mod tests {

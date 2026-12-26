@@ -1,7 +1,8 @@
-# tests-for: engine/crates/jawn-web/src/atspi_bridge.rs engine/crates/jawn-web/src/lib.rs engine/crates/jawn-web/tests/a9_atspi_bridge.rs docs/compositor-backed-engine.md docs/engine-a-compatibility.md
+# tests-for: engine/crates/jawn-web/src/atspi_bridge.rs engine/crates/jawn-web/src/lib.rs engine/crates/jawn-web/tests/a9_atspi_bridge.rs engine/crates/jawn-web/examples/jawn_web_atspi.rs docs/compositor-backed-engine.md docs/engine-a-compatibility.md
 # covers:    A9.1 live AT-SPI bridge: the dependency-free D-Bus wire codec,
 #            EXTERNAL auth and Hello/GetAddress helpers, the AtspiBridge tree
-#            answers and the scripted-bus handshake/serve test.
+#            answers (including Component.GrabFocus), the scripted-bus
+#            handshake/serve test and the jawn_web_atspi serve/probe example.
 
 use strict;
 use warnings;
@@ -15,6 +16,8 @@ my $root = abs_path("$FindBin::Bin/..");
 my $bridge = read_file("$root/engine/crates/jawn-web/src/atspi_bridge.rs");
 my $lib = read_file("$root/engine/crates/jawn-web/src/lib.rs");
 my $test = read_file("$root/engine/crates/jawn-web/tests/a9_atspi_bridge.rs");
+my $example_path = "$root/engine/crates/jawn-web/examples/jawn_web_atspi.rs";
+my $example = read_file($example_path);
 my $manifest = "$root/engine/Cargo.toml";
 my $engine_doc = read_file("$root/docs/compositor-backed-engine.md");
 my $compat_doc = read_file("$root/docs/engine-a-compatibility.md");
@@ -27,13 +30,25 @@ for my $needle (qw(
     fn dbus_auth
     pub fn connect_atspi_bus
     pub fn serve
+    pub fn serve_with_actions
     pub fn answer_call
+    GrabFocus
     ATSPI_PREFIX
 )) {
     like($bridge, qr/\Q$needle\E/, "atspi_bridge.rs has $needle");
 }
 like($lib, qr/pub use atspi_bridge::/, 'lib.rs re-exports the AT-SPI bridge');
-like($lib, qr/connect_atspi_bus, serve, BusConnection/, 'and its unix connection helpers');
+like($lib, qr/connect_atspi_bus, serve, serve_with_actions, BusConnection/,
+    'and its unix connection helpers including serve_with_actions');
+for my $needle (
+    'connect_atspi_bus', 'org.a11y.atspi.Socket', 'Embed', 'DoAction',
+    'GrabFocus', 'serve_with_actions'
+) {
+    like($example, qr/\Q$needle\E/, "the example has $needle");
+}
+ok($bridge =~ /GrabFocus/ && $test =~ /GrabFocus/, 'the bridge and test cover GrabFocus');
+ok($test =~ /serve_with_actions/, 'the test covers serve_with_actions');
+like($bridge, qr/pub focus: Option<usize>/, 'an AT-SPI reply carries the focus handle');
 for my $case (qw(
     bridge_answers_children_role_name_state_and_action
     address_parsing_accepts_path_and_rejects_abstract
@@ -52,7 +67,7 @@ if (!length $cargo) {
 }
 
 SKIP: {
-    skip 'no cargo toolchain on this machine', 3 unless length $cargo;
+    skip 'no cargo toolchain on this machine', 4 unless length $cargo;
     local $ENV{PATH} = "$ENV{HOME}/.cargo/bin:$ENV{PATH}";
     my $out = `'$cargo' test --offline --manifest-path '$manifest' -p jawn-web --test a9_atspi_bridge 2>&1`;
     is($? >> 8, 0, 'cargo test a9_atspi_bridge passes') or diag($out);
@@ -60,6 +75,8 @@ SKIP: {
         'the AT-SPI bridge answer test ran');
     like($out, qr/handshake_and_serve_over_a_scripted_bus_socket \.\.\. ok/,
         'the scripted-bus handshake and serve test ran');
+    my $build = `'$cargo' build --offline --manifest-path '$manifest' -p jawn-web --example jawn_web_atspi 2>&1`;
+    is($? >> 8, 0, 'the jawn_web_atspi example builds') or diag($build);
 }
 
 done_testing();
