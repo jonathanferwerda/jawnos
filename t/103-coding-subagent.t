@@ -14,6 +14,7 @@ use FindBin;
 use lib "$FindBin::Bin/../lib";
 use lib "$FindBin::Bin/lib", "t/lib";
 use RepoSource;
+require JawnOS::Domain::Name;
 
 sub module_source {
 	my ($rel) = @_;
@@ -415,8 +416,11 @@ sub run_fake_job {
 		local *subs::setting_grabber = sub {
 			my ($arg) = @_;
 			return $subagent_max if ref $arg eq 'HASH' && ($arg->{'setting'} // '') eq 'coding_subagents';
+			my $s = ref $arg eq 'HASH' ? ($arg->{'setting'} // '') : '';
+			return undef if $s =~ /_character$/;
 			return 'fake-model';
 		};
+		local *subs::setting_setter = sub { 1 };
 		local *subs::home = sub { my $p = shift; $p = '' unless defined $p; $p =~ s{^~}{$root}; return $p };
 		local *subs::agent_host_for = sub { q(local) };
 		# Keep the shared claim board out of the test run: a real /home checkout
@@ -715,8 +719,11 @@ sub run_fake_job {
 		local *subs::setting_grabber = sub {
 			my ($arg) = @_;
 			return '9' if ref $arg eq 'HASH' && ($arg->{'setting'} // '') eq 'coding_subagents';
+			my $s = ref $arg eq 'HASH' ? ($arg->{'setting'} // '') : '';
+			return undef if $s =~ /_character$/;
 			return 'fake-model';
 		};
+		local *subs::setting_setter = sub { 1 };
 		local *subs::ai_role_thinking_effective = sub { '' };
 		local *subs::home = sub { my $p = shift; $p = '' unless defined $p; $p =~ s{^~}{$root}; return $p };
 		local *subs::agent_host_for = sub { q(local) };
@@ -824,8 +831,11 @@ sub run_fake_job {
 		local *subs::setting_grabber = sub {
 			my ($arg) = @_;
 			return '9' if ref $arg eq 'HASH' && ($arg->{'setting'} // '') eq 'coding_subagents';
+			my $s = ref $arg eq 'HASH' ? ($arg->{'setting'} // '') : '';
+			return undef if $s =~ /_character$/;
 			return 'fake-model';
 		};
+		local *subs::setting_setter = sub { 1 };
 		local *subs::home = sub { my $p = shift; $p = '' unless defined $p; $p =~ s{^~}{$root}; return $p };
 		local *subs::agent_host_for = sub { q(local) };
 		# Keep the shared claim board out of the test run: a real /home checkout
