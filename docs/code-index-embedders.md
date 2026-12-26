@@ -16,18 +16,19 @@ model, builds an index, and scores a gold set.
 ## Setup
 
 - **Host:** `dev`, local Ollama, CPU (no GPU).
-- **Corpus:** the coding surface from `@CODE_INDEX_DEFAULT` — `Domain/*.pm`,
-  `Part29.pm`, `perl/crew.pl`, `perl/help.pl`, `thejawn_companion.js`,
-  `coding.js` — plus one `job` chunk per claim-board job
+- **Corpus:** the coding surface from `@CODE_INDEX_DEFAULT` — `lib/`, `perl/`,
+  `scripts/`, `engine/` (Rust) and `public/js/` (vendor/build pruned) — plus
+  one `job` chunk per claim-board job
   (`<git-common-dir>/agent-claims/jobs/*.json`, virtual path `job:<id>`,
   kind `job`), so a plain-words ask can surface an existing job instead of a
-  duplicate. The full surface is **4,812 chunks** by the shipped chunker;
-  `--paths` samples a subtree or file list and leaves the job chunks out, and
-  `--limit N` caps by whole files, keeping any file that holds a gold target.
-- **Chunk text:** the shipped `code_index_chunk_file` (chunker 4) — one per
-  top-level `sub`/`function`, including JS `export`/arrow functions and class
-  methods and Perl `my $x = sub`; the end line follows brace depth with quoted
-  strings and comments stripped, so a nested block does not cut a chunk. A
+  duplicate. `--paths` samples a subtree or file list and leaves the job chunks
+  out, and `--limit N` caps by whole files, keeping any file that holds a gold
+  target; `--report` carries the current chunk count.
+- **Chunk text:** the shipped `code_index_chunk_file` (chunker 5) — one per
+  top-level Perl `sub`, JS `function` (including `export`/arrow functions and
+  class methods), Rust `fn`/`struct`/`enum`/`trait`/`type`/`mod`, and Perl
+  `my $x = sub`; the end line follows brace depth with quoted strings and
+  comments stripped, so a nested block does not cut a chunk. A
   header (`path kind name`; the line range lives in the row's
   columns, never in the embedded text, so a shift above a symbol does not
   re-embed it), a **words** line, the doc comment, then the body. The words line
@@ -53,10 +54,11 @@ model, builds an index, and scores a gold set.
   meaning, and an exact symbol-name query gets a direct-hit lift. The lexical
   component weights each query term by its IDF over the query's row set, and
   gives a term in the symbol name or path a small lift over one only in the
-  body. The path filter runs in SQL (`path = ? or path like ? escape`), the
-  schema/FTS flags are cached per db file shape, the path/name word split is
-  memoised per query, and on a corpus over 512 rows the vector scan is
-  narrowed to the union of the lexical and BM25 leaders. The cosine uses PDL
+  body. The query reads chunk metadata first (no vectors), filters paths in SQL
+  (`path = ? or path like ? escape`), caches schema/FTS flags per db file shape
+  and the path/name word split per query, narrows a corpus over 512 rows to the
+  union of the lexical and BM25 leaders, and fetches vector blobs only for
+  those candidates. The cosine uses PDL
   when available. Query embeddings are cached per model and text, the ledger
   connection is reused and a duplicate query in the same minute is not logged
   twice. It keeps at most four chunks per path.
@@ -86,12 +88,14 @@ Cold-load is removed by a warmup; times are wall-clock for the build of the
 
 ## Incremental writes
 
-A build computes the delta by chunk id and text hash (plus the metadata
-columns, so a line shift updates `start`/`end` without re-embedding) and
-upserts only the changed rows, deleting ids that disappeared. The `chunk_fts`
-mirror follows the same delta (or is filled from all current rows when it was
-created empty beside existing chunks). `chunk(name)` and `chunk(path, start)`
-carry indexes for by-name lookup and path filtering.
+A build loads chunk metadata only, computes the delta by id and text hash (plus
+the metadata columns, so a line shift updates `start`/`end` without
+re-embedding), fetches vectors only for changed rows reusing a hash, persists
+each embedding batch as it lands, and upserts only the changed rows, deleting
+ids that disappeared. The `chunk_fts` mirror follows the same delta (or is
+filled from all current rows when it was created empty beside existing chunks).
+`chunk(name)` and `chunk(path, start)` carry indexes for by-name lookup and path
+filtering.
 
 ## Ranking measurement (IDF + RRF)
 

@@ -80,10 +80,13 @@ my $log_enabled = 0;
 # Static tree data, filled on each lookup run (once per CLI call, once per
 # request in the serve worker so files created since the last call are seen).
 my (@manager_files, @domain_files, @controller_files, @route_files, @service_files);
-my (@tool_files, @js_files, @template_files, @embedded_files);
+my (@tool_files, @js_files, @template_files, @embedded_files, @rust_files);
 my (@perl_extra_files, @perl_extra_mention, @mention_files);
 my (%tool_path, %tool_catalog, %mapped, %basename, %FILE_EXT, %helper_part, %domain_file, %agent_entry, %grep_cand);
 my $package_map;
+my $package_at;
+my $serve_worker = 0;
+my %declared_cache;
 my $in_agent = 0;
 my $topics_cache;
 my $where_pf_state;
@@ -307,6 +310,12 @@ sub catalog_cell {
 	ext       => [qw(ino cpp cc c h hpp py)],
 	max_bytes => 131072,
 );
+# Rust is the engine (engine/src, engine/crates/*/src) and any src/app crate;
+# walking it makes a Rust function as findable as a Perl sub or JS function.
+@rust_files = source_files(
+	dirs => [qw(engine src app)],
+	ext  => [qw(rs)],
+);
 
 # lib/, perl/ and scripts/ all sit outside the name maps, so a name defined in a
 # domain part, a service script or help.pl used to fall through to "no X in the
@@ -328,6 +337,7 @@ sub catalog_cell {
 @mention_files = (
 	@manager_files, @domain_files, @controller_files, @route_files,
 	@perl_extra_mention, @js_files, @template_files, @embedded_files,
+	@rust_files,
 );
 
 # A bare filename is a real query: `watch.pl` should answer with the file, not
@@ -337,7 +347,8 @@ sub catalog_cell {
 {
 	my %seen;
 	for my $file (@manager_files, @domain_files, @controller_files, @route_files,
-		@perl_extra_files, @service_files, @js_files, @template_files, @embedded_files)
+		@perl_extra_files, @service_files, @js_files, @template_files, @embedded_files,
+		@rust_files)
 	{
 		next if $seen{$file}++;
 		my ($base) = $file =~ m{([^/]+)\z} or next;
@@ -347,14 +358,17 @@ sub catalog_cell {
 }
 # The extensions a bare filename may carry. A version string or a number is
 # not a file, so an unknown extension falls through to the symbol lookup.
-%FILE_EXT = map { $_ => 1 } qw(pm pl t js ep ino c h cc cpp hpp py);
+%FILE_EXT = map { $_ => 1 } qw(pm pl t js ep ino c h cc cpp hpp py rs);
 
 # A Perl package name (`JawnOS::Audio::SystemMix`, or `Audio::Engine` for a
 # suffix) names a file, not a sub. Build the map lazily: most lookups never ask
 # for a package, and the walk reads only the Perl sources the locator lists.
 # Tests are left out, so a fixture's `package Thing;` cannot answer a query.
-$package_map = undef;
+$package_map = undef unless $serve_worker;
 sub package_files {
+	if (defined $package_map && $serve_worker && time() - ($package_at // 0) > 30) {
+		$package_map = undef;
+	}
 	return $package_map if defined $package_map;
 	my %map;
 	for my $file (@manager_files, @domain_files, @controller_files, @route_files,
@@ -379,6 +393,7 @@ sub package_files {
 		}
 	}
 	$package_map = \%map;
+	$package_at = time();
 	return $package_map;
 }
 
@@ -451,7 +466,7 @@ sub source_files {
 				my $path = $File::Find::name;
 				if (-d $path) {
 					$File::Find::prune = 1
-						if $path =~ m{/(?:\.pio|build|__pycache__|node_modules)(?:/|\z)};
+						if $path =~ m{/(?:\.pio|build|__pycache__|node_modules|target)(?:/|\z)};
 					return;
 				}
 				return unless -f $path;
@@ -613,8 +628,10 @@ return($found ? 0 : 1);
 # --- subs -------------------------------------------------------------------
 
 # Files that contain a literal name, from git grep (native, parallel, tracked
-# plus every untracked file including ignored ones). The lookup passes still
-# apply their own regex; this only skips files the literal cannot occur in.
+# plus every untracked non-ignored file). Ignored build output, worktrees and
+# backups are intentionally left out: scanning them made one missed lookup cost
+# tens of seconds and a gigabyte of memory on a grown tree. The lookup passes
+# still apply their own regex; this only skips files the literal cannot occur in.
 # undef means git could not answer (not a checkout, or a git error), so the
 # caller scans its whole list instead of trusting a partial candidate set.
 sub candidate_set {
@@ -623,7 +640,7 @@ sub candidate_set {
 	return undef unless length $literal;
 	my $key = ($icase ? 'i' : 's') . "\0" . $literal;
 	return $grep_cand{$key} if exists $grep_cand{$key};
-	my @cmd = ('git', '-C', $root, 'grep', '--untracked', '--no-exclude-standard',
+	my @cmd = ('git', '-C', $root, 'grep', '--untracked', '--exclude-standard',
 		'-l', '-z', '-F');
 	push @cmd, '-i' if $icase;
 	push @cmd, '-e', $literal, '--', '.';
@@ -765,6 +782,22 @@ sub lookup {
 		return $pkg if $pkg;
 	}
 
+	# Rust declarations are the engine's fallback: a name already declared in
+	# Perl, JS or firmware keeps its first answer, and a Rust fn/struct is
+	# found when nothing else declares it.
+	my @rust_decl;
+	for my $file (@rust_files) {
+		next if $cand && !$cand->{$file};
+		my $line = find_definition($file, $name) or next;
+		push @rust_decl, [ $file, $line ];
+		last if @rust_decl >= $limit;
+	}
+	if (@rust_decl) {
+		my $auto = @rust_decl == 1;
+		print_declaration($name, $_->[0], $_->[1], $auto) for @rust_decl;
+		return scalar @rust_decl;
+	}
+
 	# Nothing declares it: show the lines that mention it, with their text. A
 	# bare file:line cannot be judged without opening the file - the cost this
 	# script exists to avoid - so a mention prints grep's matching line too.
@@ -804,6 +837,9 @@ sub lookup {
 # files declare, with the line it sits on. Collected only when the miss needs
 # it, so the common lookup never pays for a declaration sweep.
 sub collect_declared {
+	my $now = time();
+	my $hit = $declared_cache{$root};
+	return $hit->{'declared'} if $hit && $now - $hit->{'at'} < 30;
 	my %declared;
 	for my $file (@mention_files) {
 		my $text = slurp($file) // next;
@@ -817,6 +853,7 @@ sub collect_declared {
 			$declared{$1} //= rel($file) . ":$line";
 		}
 	}
+	$declared_cache{$root} = { at => $now, declared => \%declared };
 	return \%declared;
 }
 
@@ -1447,6 +1484,12 @@ sub is_definition {
 	if ($ext eq 'py') {
 		return $line =~ /^\s*(?:def|class)\s+$n\b/;
 	}
+	if ($ext eq 'rs') {
+		return 1 if $line =~ /^\s*(?:pub(?:\([^)]*\))?\s+)?(?:async\s+)?(?:unsafe\s+)?(?:const\s+)?fn\s+$n\b/;
+		return 1 if $line =~ /^\s*(?:pub(?:\([^)]*\))?\s+)?(?:struct|enum|trait|mod|type|union)\s+$n\b/;
+		return 1 if $line =~ /^\s*(?:pub(?:\([^)]*\))?\s+)?(?:const|static(?:\s+mut)?)\s+$n\b/;
+		return 0;
+	}
 	if ($ext eq 'ino' || $ext eq 'c' || $ext eq 'cpp' || $ext eq 'cc'
 		|| $ext eq 'h' || $ext eq 'hpp')
 	{
@@ -1948,6 +1991,14 @@ sub outline_symbol {
 		return ( [ 'class', $1 ] ) if $line =~ /^\s*class\s+([A-Za-z_]\w*)\b/;
 		return ();
 	}
+	if ($ext eq 'rs') {
+		return ( [ 'fn', $1 ] ) if $line =~ /^\s*(?:pub(?:\([^)]*\))?\s+)?(?:async\s+)?(?:unsafe\s+)?(?:const\s+)?fn\s+([A-Za-z_]\w*)\b/;
+		if ($line =~ /^\s*(?:pub(?:\([^)]*\))?\s+)?(struct|enum|trait|mod|type|union)\s+([A-Za-z_]\w*)\b/) {
+			return ( [ $1, $2 ] );
+		}
+		return ( [ 'const', $1 ] ) if $line =~ /^\s*(?:pub(?:\([^)]*\))?\s+)?(?:const|static)\s+(?:mut\s+)?([A-Za-z_]\w*)\b/;
+		return ();
+	}
 	if ($ext eq 'ino' || $ext eq 'c' || $ext eq 'cpp' || $ext eq 'cc'
 		|| $ext eq 'h' || $ext eq 'hpp')
 	{
@@ -2113,6 +2164,7 @@ sub where_serve_request {
 # gone (checked between accepts) or on SIGTERM.
 sub where_serve {
 	my $sock_path = defined $socket ? "$socket" : '';
+	$serve_worker = 1;
 	if (!length $sock_path) {
 		print STDERR "where: --serve needs --socket PATH\n";
 		return 2;

@@ -379,6 +379,25 @@ sub keys_for_path {
 
 sub doc_frequency {
 	my ($key) = @_;
+	return 0 unless defined $key && length $key;
+	# git grep counts tracked docs through C without loading the whole doc set;
+	# fall back to the in-memory text when git cannot answer.
+	if (@doc_paths) {
+		my @cmd = ('git', '-C', $root, 'grep', '-l', '-F', '-e', $key);
+		push @cmd, $opt{'rev'} if $opt{'rev'};
+		push @cmd, '--', @doc_paths;
+		if (open(my $fh, '-|', @cmd)) {
+			my %doc = map { $_ => 1 } @doc_paths;
+			my $n = 0;
+			while (my $line = <$fh>) {
+				chomp $line;
+				$n++ if $doc{$line};
+			}
+			close $fh;
+			my $st = $? >> 8;
+			return $n if $st == 0 || $st == 1;
+		}
+	}
 	my $n = 0;
 	for my $text (values %docs_text) {
 		$n++ if index($text, $key) >= 0;

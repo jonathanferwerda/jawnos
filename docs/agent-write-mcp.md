@@ -27,11 +27,16 @@ pay the JawnOS boot either, and the worker answers a repeated query from a
 short (30 s) TTL cache. `jawnos_where`, symbolic `jawnos_read` and
 `jawnos_help` use persistent `scripts/where.pl --serve` and
 `scripts/agent_help.pl --serve` workers on the same socket protocol; the help
-worker loads the tree's schema, routes, tests and topics once and compiles its
-`tests-for:` globs once, and the locator worker rebuilds its file lists per
-request and caches slurped files by mtime. A locator miss prefilters candidate
-files with `git grep --untracked --no-exclude-standard -l -z -F` when the tree
-is a checkout, falling back to the full scan when git cannot answer. A script
+worker loads the tree's schema, routes, test headers and topics once and
+compiles its `tests-for:` globs once, and the locator worker rebuilds its file
+lists per request and caches slurped files by mtime. A locator miss prefilters
+candidate files with `git grep --untracked --exclude-standard -l -z -F` when the
+tree is a checkout, so ignored build output and worktrees are never searched,
+and falls back to the full scan when git cannot answer. `tests_for.pl` reads
+only the 40-line test headers for globs and resolves body mentions with git
+grep for a small change or one pass over the test bodies for a bulk change; the
+code index reads chunk metadata before fetching vectors only for the ranked
+candidates. A script
 that does not bind a socket (a fixture stub or a missing file) falls back to
 the one-shot subprocess for the rest of the session. After `initialize` the
 server starts these workers in the background so the first call does not pay

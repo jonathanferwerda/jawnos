@@ -29,7 +29,7 @@ our $CODE_INDEX_WINDOWS_MAX = 7;
 # Bumped when the chunk text changes shape. code_index_due and the report compare
 # it, so a new chunker re-chunks once (reusing the vectors it already has) instead
 # of being skipped forever on an unchanged tree.
-our $CODE_INDEX_CHUNKER = 4;
+our $CODE_INDEX_CHUNKER = 5;
 our $CODE_INDEX_LIMIT = 8;
 our $CODE_INDEX_WORDS_MAX = 80;
 # Vector/embedding and schema caches: a Coding turn can query the same text
@@ -55,16 +55,16 @@ our %CODE_INDEX_LOG_SEEN;
 # and the first A/B use this scope so both sides see the same corpus. It covers
 # lib/, the service scripts and the shared tools because a plain-words first ask
 # lands on the Manager parts and route controllers as often as on Domain, and
-# scripts/ is what the ask then runs. The public/js tree stays out: it is twice
-# the chunk count again for a rarer query, and where.pl already returns a JS
-# declaration's body by name. The chunker reads .pm/.pl/.js only, so a template
-# page or firmware sketch adds nothing even if its folder is listed.
+# scripts/ is what the ask then runs. The engine (Rust) and the app's JavaScript
+# under public/js are part of the surface too: they are most of the recent
+# growth, and a plain-words first ask lands there as often as on Perl. Vendor
+# and generated trees are pruned in code_index_chunks.
 our @CODE_INDEX_DEFAULT = qw(
 	lib
 	perl
 	scripts
-	public/js/manager/thejawn_companion.js
-	public/js/manager/coding.js
+	engine
+	public/js
 );
 
 sub code_index_path {
@@ -259,6 +259,14 @@ sub code_index_chunk_file {
 		elsif ($path =~ /\.(?:pm|pl)$/ && $line =~ /^\s*(?:my\s+)?\$([A-Za-z_]\w*)\s*=\s*sub\b/) {
 			($name, $kind) = ($1, 'sub');
 		}
+		elsif ($path =~ /\.rs$/) {
+			if ($line =~ /^\s*(?:pub(?:\([^)]*\))?\s+)?(?:async\s+)?(?:unsafe\s+)?(?:const\s+)?fn\s+([A-Za-z_]\w*)/) {
+				($name, $kind) = ($1, 'function');
+			}
+			elsif ($line =~ /^\s*(?:pub(?:\([^)]*\))?\s+)?(struct|enum|trait|union|type|mod)\s+([A-Za-z_]\w*)/) {
+				($name, $kind) = ($2, $1);
+			}
+		}
 		elsif ($path =~ /\.js$/) {
 			if ($line =~ /^\s*(?:export\s+)?(?:default\s+)?(?:async\s+)?function\s+([A-Za-z_\$][\w\$]*)\s*\(/) {
 				($name, $kind) = ($1, 'function');
@@ -295,7 +303,7 @@ sub code_index_chunk_file {
 			}
 			$r--;
 		}
-		my $is_js = ($path =~ /\.js$/) ? 1 : 0;
+		my $is_js = ($path =~ /\.(?:js|rs)$/) ? 1 : 0;
 		my $open = () = $line =~ /\{/g;
 		my $close = () = $line =~ /\}/g;
 		my $end = $i;
@@ -522,7 +530,11 @@ sub code_index_chunks {
 			my @found;
 			File::Find::find({ no_chdir => 1, wanted => sub {
 				return unless -f $File::Find::name;
-				return unless $File::Find::name =~ /\.(?:pm|pl|js)$/;
+				my $rel = $File::Find::name;
+				$rel =~ s{^\Q$repo\E/+}{};
+				return if $rel =~ m{(?:^|/)(?:vendor|dos|target|node_modules|\.pio|build)(?:/|\z)};
+				return if $rel =~ m{^(?:public/js/)?(?:jquery|jquery-ui|jquery\.ui\.touch-punch|moment|numeral)\.js$};
+				return unless $rel =~ /\.(?:pm|pl|js|rs)$/;
 				push @found, $File::Find::name;
 			} }, $abs);
 			push @files, @found;
@@ -740,9 +752,13 @@ sub code_index_build {
 
 	my %existing;
 	my %by_hash;
-	my $rows = $dbh->selectall_arrayref('select id, path, name, kind, start, "end", words, text_hash, dim, vector from chunk', { Slice => {} });
+	# Metadata only: loading every stored vector into Perl made a delta build
+	# read the whole corpus. The vector is fetched below only for a changed row
+	# that reuses an existing hash.
+	my $rows = $dbh->selectall_arrayref('select id, path, name, kind, start, "end", words, text_hash, dim, length(cast(vector as blob)) as vlen from chunk', { Slice => {} });
 	foreach my $row ( @{ $rows || [] } ) {
-		next unless defined $row->{'vector'} && length $row->{'vector'};
+		next unless defined $row->{'vlen'} && $row->{'vlen'} > 0;
+		delete $row->{'vlen'};
 		$existing{ $row->{'id'} } = $row;
 		$by_hash{ $row->{'text_hash'} } //= $row
 			if defined $row->{'text_hash'} && length $row->{'text_hash'};
@@ -772,12 +788,45 @@ sub code_index_build {
 		elsif (length $legacy && $by_hash{$legacy}) { $reuse = $by_hash{$legacy} }
 		else { $reuse = $by_hash{$hash} }
 		if ($reuse) {
-			$chunks->[$i]{'vector'} = $reuse->{'vector'};
 			$chunks->[$i]{'dim'} = $reuse->{'dim'};
+			my $c = $chunks->[$i];
+			my $same = $old
+				&& ($old->{'text_hash'} // '') eq ($c->{'hash'} // '')
+				&& ($old->{'path'} // '') eq ($c->{'path'} // '')
+				&& ($old->{'name'} // '') eq ($c->{'name'} // '')
+				&& ($old->{'kind'} // '') eq ($c->{'kind'} // '')
+				&& int($old->{'start'} // 0) == int($c->{'start'} // 0)
+				&& int($old->{'end'} // 0) == int($c->{'end'} // 0)
+				&& ($old->{'words'} // '') eq ($c->{'words'} // '')
+				&& int($old->{'dim'} // 0) == int($c->{'dim'} // 0);
+			if ($same) { $chunks->[$i]{'same'} = 1 }
+			else { $chunks->[$i]{'reuse_id'} = $reuse->{'id'} }
 		}
 		else {
 			push @need, $i;
 			push @texts, $chunks->[$i]{'text'};
+		}
+	}
+	# Fetch the vector for each changed chunk that reuses an existing hash.
+	{
+		my %reuse_need;
+		for my $i ( 0 .. $#$chunks ) {
+			my $rid = $chunks->[$i]{'reuse_id'};
+			push @{ $reuse_need{$rid} }, $i if defined $rid && length $rid;
+		}
+		my @rids = sort keys %reuse_need;
+		for (my $i = 0; $i < @rids; $i += 400) {
+			my $last = $i + 399 < $#rids ? $i + 399 : $#rids;
+			my @slice = @rids[$i .. $last];
+			my $ph = join(',', ('?') x @slice);
+			my $vrows = $dbh->selectall_arrayref(
+				"select id, vector from chunk where id in ($ph)", { Slice => {} }, @slice) || [];
+			foreach my $vr ( @$vrows ) {
+				next unless defined $vr->{'id'};
+				for my $ci ( @{ $reuse_need{ $vr->{'id'} } || [] } ) {
+					$chunks->[$ci]{'vector'} = $vr->{'vector'};
+				}
+			}
 		}
 	}
 
@@ -818,11 +867,24 @@ sub code_index_build {
 			}
 			if ($save) {
 				$dbh->begin_work;
+				my $saved_ok = 1;
 				for my $k ( 0 .. $#slice ) {
 					my $c = $chunks->[$need[$i + $k]];
-					$save->execute($c->{'id'}, $c->{'path'}, $c->{'name'}, $c->{'kind'}, $c->{'start'}, $c->{'end'}, $c->{'words'}, $c->{'hash'}, $c->{'dim'} // 0, $c->{'vector'});
+					unless ($save->execute($c->{'id'}, $c->{'path'}, $c->{'name'}, $c->{'kind'}, $c->{'start'}, $c->{'end'}, $c->{'words'}, $c->{'hash'}, $c->{'dim'} // 0, $c->{'vector'})) {
+						$saved_ok = 0;
+						last;
+					}
 				}
 				$dbh->commit;
+				if ($saved_ok) {
+					# The row is persisted; do not hold every embedded vector in
+					# memory through a full rebuild.
+					for my $k ( 0 .. $#slice ) {
+						my $c = $chunks->[$need[$i + $k]];
+						$c->{'saved'} = 1;
+						delete $c->{'vector'};
+					}
+				}
 			}
 			&subs::subprocessor_keepalive();
 		}
@@ -834,25 +896,18 @@ sub code_index_build {
 	my $n = 0;
 	my (%current_ids, @changed_ids, @changed_rows, @written);
 	foreach my $c ( @$chunks ) {
+		my $same = $c->{'same'} ? 1 : 0;
+		my $saved = $c->{'saved'} ? 1 : 0;
 		my $vec = $c->{'vector'};
-		next unless defined $vec && length $vec;
+		next unless $same || $saved || (defined $vec && length $vec);
 		$current_ids{ $c->{'id'} } = 1;
 		push @written, $c;
 		$n++;
-		my $old = $existing{ $c->{'id'} };
-		# An unchanged chunk keeps its row; a changed metadata field (the line
-		# range after an insertion above) or a new hash updates just that row.
-		my $same = $old
-			&& ($old->{'text_hash'} // '') eq ($c->{'hash'} // '')
-			&& ($old->{'path'} // '') eq ($c->{'path'} // '')
-			&& ($old->{'name'} // '') eq ($c->{'name'} // '')
-			&& ($old->{'kind'} // '') eq ($c->{'kind'} // '')
-			&& int($old->{'start'} // 0) == int($c->{'start'} // 0)
-			&& int($old->{'end'} // 0) == int($c->{'end'} // 0)
-			&& ($old->{'words'} // '') eq ($c->{'words'} // '')
-			&& int($old->{'dim'} // 0) == int($c->{'dim'} // 0);
 		next if $same;
-		$ins->execute($c->{'id'}, $c->{'path'}, $c->{'name'}, $c->{'kind'}, $c->{'start'}, $c->{'end'}, $c->{'words'}, $c->{'hash'}, $c->{'dim'} // 0, $vec);
+		unless ($saved) {
+			next unless defined $vec && length $vec;
+			$ins->execute($c->{'id'}, $c->{'path'}, $c->{'name'}, $c->{'kind'}, $c->{'start'}, $c->{'end'}, $c->{'words'}, $c->{'hash'}, $c->{'dim'} // 0, $vec);
+		}
 		push @changed_ids, $c->{'id'};
 		push @changed_rows, $c;
 	}
@@ -1441,7 +1496,7 @@ sub code_index_query {
 		}
 	}
 	my $sql = 'select id, path, name, kind, start, "end"' . ($has_words ? ', words' : '')
-		. ', dim, vector from chunk' . $where;
+		. ', dim from chunk' . $where;
 	my $rows = $dbh->selectall_arrayref($sql, { Slice => {} }, @bind);
 	if (!defined $rows) {
 		my $err = $dbh->errstr;
@@ -1481,14 +1536,6 @@ sub code_index_query {
 			}
 		}
 	}
-	$dbh->disconnect;
-	return &_code_index_query_finish($text, $opts, { ok => 0, error => 'the code index is empty' }) unless @$rows;
-	my $emb = &_code_index_embed_cached([$query_text], $model, { batch => 1, request_timeout => 30, connect_timeout => 8 });
-	return &_code_index_query_finish($text, $opts, { ok => 0, error => ($emb->{'error'} // 'the embedding call failed'), model => $model })
-		unless ref $emb eq 'HASH' && $emb->{'ok'};
-	my @query = map { 0 + $_ } @{ $emb->{'embeddings'}[0] || [] };
-	return &_code_index_query_finish($text, $opts, { ok => 0, error => 'the query embedding is empty', model => $model }) unless @query;
-	&_semantic_normalize(\@query);
 	my $hybrid = length $fts_match ? 1 : 0;
 	# IDF-weighted lexical analysis over the rows in this query's set. A term
 	# that appears in few chunks weighs more than a common one, and each row
@@ -1610,11 +1657,40 @@ sub code_index_query {
 	else {
 		@cand = @$rows;
 	}
+	# Fetch vectors only for the candidates; a large index otherwise loaded
+	# every chunk's blob before the cap could discard it.
+	my %vec_by_id;
+	{
+		my (%seen, @ids);
+		for my $row ( @cand ) {
+			my $id = $row->{'id'};
+			next unless defined $id && length $id && !$seen{$id}++;
+			push @ids, $id;
+		}
+		for (my $i = 0; $i < @ids; $i += 400) {
+			my $last = $i + 399 < $#ids ? $i + 399 : $#ids;
+			my @slice = @ids[$i .. $last];
+			my $ph = join(',', ('?') x @slice);
+			my $vrows = $dbh->selectall_arrayref(
+				"select id, vector from chunk where id in ($ph)", { Slice => {} }, @slice) || [];
+			foreach my $vr ( @$vrows ) {
+				next unless defined $vr->{'id'};
+				$vec_by_id{ $vr->{'id'} } = $vr->{'vector'};
+			}
+		}
+	}
+	$dbh->disconnect;
+	my $emb = &_code_index_embed_cached([$query_text], $model, { batch => 1, request_timeout => 30, connect_timeout => 8 });
+	return &_code_index_query_finish($text, $opts, { ok => 0, error => ($emb->{'error'} // 'the embedding call failed'), model => $model })
+		unless ref $emb eq 'HASH' && $emb->{'ok'};
+	my @query = map { 0 + $_ } @{ $emb->{'embeddings'}[0] || [] };
+	return &_code_index_query_finish($text, $opts, { ok => 0, error => 'the query embedding is empty', model => $model }) unless @query;
+	&_semantic_normalize(\@query);
 	# Unpack and score only the candidates; PDL does the matrix product when it
 	# is installed, the pure-Perl loop is the same arithmetic.
 	my @valid;
 	foreach my $row ( @cand ) {
-		my @vec = unpack('f*', $row->{'vector'} // '');
+		my @vec = unpack('f*', $vec_by_id{ $row->{'id'} } // '');
 		next unless @vec && @vec == @query;
 		push @valid, [ $row, \@vec ];
 	}

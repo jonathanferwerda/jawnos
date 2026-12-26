@@ -116,10 +116,12 @@ a `# tests-for:` header, usually with a `# covers:` sentence beside it:
 
 `tests-for:` is required. It lists repo-relative globs (`*` within one path
 segment, `**` across segments, a trailing `/` for a whole directory).
-`scripts/tests_for.pl` matches a change against them, and also selects a test
-whose body spells the changed path out. `covers:` is the human sentence shown by
-`--list-for PATH` and `--json`; a few older files have only `tests-for:`, so
-do not rely on `covers:` being present.
+`scripts/tests_for.pl` resolves those globs through a reverse index (exact paths,
+directory prefixes and the few wildcard globs), and also selects a test whose
+body spells the changed path out: one `git grep` per path for a normal change,
+or one pass over the test bodies for a bulk change. `covers:` is the human
+sentence shown by `--list-for PATH` and `--json`; a few older files have only
+`tests-for:`, so do not rely on `covers:` being present.
 
 `t/93-test-map.t` fails when a tracked test has no `tests-for:` header or a glob
 matches nothing; that is what keeps the map from rotting as files move.

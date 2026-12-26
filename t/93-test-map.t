@@ -96,11 +96,34 @@ for my $file (@tests) {
 
 subtest 'every glob resolves' => sub {
 	plan skip_all => 'no git file list available' unless @tracked;
+	# Resolve the 10k exact globs and the directory prefixes by hash; only the
+	# few wildcard globs need to scan the file list. Walking every glob against
+	# every tracked path made this audit quadratic as the tree grew.
+	my (%exact_hit, %dir_count);
+	for my $path (@tracked) {
+		$exact_hit{$path} = 1;
+		my @parts = split m{/}, $path;
+		my $pre = '';
+		for my $i (0 .. $#parts - 1) {
+			$pre = $i ? "$pre/$parts[$i]" : $parts[$i];
+			$dir_count{$pre}++;
+		}
+		$dir_count{$path} = ($dir_count{$path} || 0) + 1;
+	}
 	for my $test (sort keys %declared) {
 		for my $glob (@{ $declared{$test} }) {
-			my $re = glob_to_re($glob);
-			my @hit = grep { $_ =~ $re } @tracked;
-			ok(@hit, "$test: `$glob` matches " . scalar(@hit) . ' tracked path(s)')
+			my $g = $glob;
+			$g =~ s{^\./}{};
+			my $n;
+			if ($g !~ /[?*]/) {
+				if ($g =~ m{^(.*)/$}) { $n = $dir_count{$1} || 0 }
+				else { $n = $exact_hit{$g} ? 1 : 0 }
+			}
+			else {
+				my $re = glob_to_re($glob);
+				$n = scalar grep { $_ =~ $re } @tracked;
+			}
+			ok($n, "$test: `$glob` matches $n tracked path(s)")
 				or diag("$test: `$glob` matches nothing; fix the header");
 		}
 	}
@@ -220,6 +243,22 @@ subtest 'the picker runs the selection through the pooled runner' => sub {
 		'--run', '--jobs', '1', '--nice', '0');
 	is($rc, 0, 'the selected test passes through --run');
 	like($out, qr/Result: PASS/, 'and the runner reports the pass');
+};
+
+subtest 'a bulk change set keeps body claims' => sub {
+	my $cart = join('/', 'public', 'js', 'store', 'cart' . '.js');
+	my @paths = ($cart, 'scripts/where.pl', 'lib/JawnOS/Domain/Format.pm');
+	my %seen = map { $_ => 1 } @paths;
+	for my $path (@tracked) {
+		last if @paths >= 32;
+		next if $seen{$path}++ || $path =~ m{^t/};
+		push @paths, $path;
+	}
+	my ($out, $rc) = run_tests_for('--files', @paths, '--json');
+	is($rc, 0, 'the bulk picker runs');
+	like($out, qr/"tests":\[[^\]]*"t\/75-store-register\.t"/,
+		'and still selects the test that claims the file');
+	unlike($out, qr/"full":1/, 'without forcing the full suite');
 };
 
 subtest 'nightly tests are left to the nightly gate' => sub {

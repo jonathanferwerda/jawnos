@@ -88,16 +88,26 @@ if (-d $docs_dir) {
 }
 @docs = sort @docs;
 
+# Read each doc once; a wave with many changed paths used to reopen every doc
+# once per path.
+my @doc_data;
+for my $doc (@docs) {
+	my $rel = $doc;
+	$rel =~ s/^\Q$root\E\/?//;
+	open my $fh, '<', $doc or next;
+	my @lines = <$fh>;
+	close $fh;
+	push @doc_data, [ $rel, \@lines ];
+}
+
 for my $path (@paths) {
 	print "$path\n";
 	my @keys = search_keys($path);
 	my $found = 0;
-	for my $doc (@docs) {
-		my $rel = $doc;
-		$rel =~ s/^\Q$root\E\/?//;
-		open my $fh, '<', $doc or next;
+	for my $d (@doc_data) {
+		my ($rel, $lines) = @$d;
 		my $line_no = 0;
-		while (my $line = <$fh>) {
+		for my $line (@$lines) {
 			$line_no++;
 			my $matched = 0;
 			for my $key (@keys) {
@@ -112,7 +122,6 @@ for my $path (@paths) {
 			print "  $rel:$line_no  $line\n";
 			$found++;
 		}
-		close $fh;
 	}
 	print "  (no doc mentions this path - search the feature words too)\n" unless $found;
 }

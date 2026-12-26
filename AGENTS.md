@@ -44,7 +44,7 @@ agent from a person.
 
 - `perl scripts/where.pl <name>` — one `file:line` for a Manager helper, domain sub, route action
   (`action_7408`), route path (`/manager/pen`, service-registered too), help topic,
-  JS/firmware/Perl declaration, or file. `--body`, `--outline FILE`, `--tech <app>` (`--routes`
+  JS/Rust/firmware/Perl declaration, or file. `--body`, `--outline FILE`, `--tech <app>` (`--routes`
   expands), `--topics`/`--tools`. A miss prints mentions and up to three `near` names; a
   `--topics`/`--tools` miss exits 1. Record with `--report <name> right --at path:line`,
   `wrong --at path:line --found path:line`, `miss --found path:line` (a report must say what

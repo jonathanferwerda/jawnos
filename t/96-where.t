@@ -59,6 +59,16 @@ for my $name (qw(subs::path_name path_name)) {
 	like($out, qr{lib/JawnOS/Domain/Format\.pm:\d+}, "$name is in Format.pm");
 }
 
+# --- a Rust function in the engine, with an outline ---------------------------
+{
+	my ($code, $out) = where('captures_wanted');
+	is($code, 0, 'a Rust function resolves');
+	like($out, qr{^captures_wanted\tengine/src/socket\.rs:\d+$}m,
+		'named with its file and line');
+	(undef, $out) = where('--outline', 'engine/src/socket.rs');
+	like($out, qr{^\d+\tfn captures_wanted$}m, '--outline lists a Rust fn');
+}
+
 # --- --terse keeps only file:line ------------------------------------------
 {
 	my ($code, $out) = where('--terse', 'path_name');

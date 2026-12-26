@@ -61,6 +61,8 @@ use warnings;
 use Cwd qw(abs_path);
 use FindBin ();
 use Getopt::Long qw(GetOptions);
+use IPC::Open3 ();
+use Symbol ();
 
 my $root = abs_path("$FindBin::Bin/..");
 
@@ -134,9 +136,10 @@ my $HEADER_LINES = 40;
 
 my %globs;    # t/foo.t => [ 'lib/…', … ]
 my %covers;   # t/foo.t => human phrase
-my %body;     # t/foo.t => whole file, for the mention tier
 my %nightly;  # t/foo.t => 1 when its header says `# suite: nightly`
 my %glob_re;
+my (%body_hits, %body_fallback);
+my @test_files;
 
 sub rel {
 	my $path = shift;
@@ -145,17 +148,14 @@ sub rel {
 }
 
 sub read_headers {
-	my @tests = sort glob("$root/t/*.t");
-	for my $file (@tests) {
+	@test_files = sort glob("$root/t/*.t");
+	for my $file (@test_files) {
 		my $rel = rel($file);
 		open(my $fh, '<', $file) or next;
-		my $text = do { local $/; <$fh> };
-		close $fh;
-		$body{$rel} = $text;
-
-		my @lines = split /\n/, $text;
-		my $last  = @lines > $HEADER_LINES ? $HEADER_LINES - 1 : $#lines;
-		for my $line (@lines[0 .. $last]) {
+		my $n = 0;
+		while (my $line = <$fh>) {
+			last if $n >= $HEADER_LINES;
+			$n++;
 			if ($line =~ /^#\s*tests-for:\s*(.*?)\s*$/) {
 				push @{ $globs{$rel} }, split ' ', $1;
 			}
@@ -166,6 +166,7 @@ sub read_headers {
 				$nightly{$rel} = 1;
 			}
 		}
+		close $fh;
 	}
 }
 read_headers();
@@ -182,28 +183,191 @@ sub glob_to_re {
 	return qr/^$re$/;
 }
 
+# Reverse the header globs once: the common exact file path and directory
+# prefix are hash lookups, and only the few wildcard globs run a regex. A
+# whole-tree audit used to test every changed path against every test header.
+my %header_index_ready;
+my (%exact_tests, %dir_tests, @wild_globs);
+sub header_index {
+	return if $header_index_ready{1}++;
+	for my $test (sort keys %globs) {
+		for my $glob (@{ $globs{$test} }) {
+			my $g = $glob;
+			$g =~ s{^\./}{};
+			if ($g !~ /[?*]/) {
+				if ($g =~ m{^(.*)/$}) {
+					push @{ $dir_tests{$1} }, $test;
+				}
+				else {
+					push @{ $exact_tests{$g} }, $test;
+				}
+				next;
+			}
+			push @wild_globs, [ $glob_re{$glob} ||= glob_to_re($glob), $test ];
+		}
+	}
+	return;
+}
+
+sub header_hits_for {
+	my ($path) = @_;
+	header_index();
+	my %hit;
+	for my $t ( @{ $exact_tests{$path} || [] } ) { $hit{$t} = 1 }
+	my $p = $path;
+	while (length $p) {
+		for my $t ( @{ $dir_tests{$p} || [] } ) { $hit{$t} = 1 }
+		last unless $p =~ s{/[^/]+$}{};
+	}
+	for my $w (@wild_globs) {
+		$hit{$w->[1]} = 1 if $path =~ $w->[0];
+	}
+	return [ sort keys %hit ];
+}
+
+# Tests that mention a path in their body (not their header). One git grep per
+# path is cheap and exact; a large change set scans the test bodies once instead
+# of reading every body for every changed path. A repo without git falls back
+# to reading the bodies for the paths it is asked about.
+sub _git_grep_body_tests {
+	my ($path) = @_;
+	return undef unless defined $path && length $path && $path !~ /[\x00-\x1f]/;
+	my ($in, $out);
+	my $err = Symbol::gensym();
+	my $pid = eval {
+		IPC::Open3::open3($in, $out, $err,
+			'git', '-C', $root, 'grep', '--untracked', '--exclude-standard',
+			'-l', '-z', '-F', '-e', $path, '--', ':(glob)t/*.t')
+	};
+	return undef unless $pid;
+	close $in;
+	local $/;
+	my $raw = <$out> // '';
+	my $e   = <$err> // '';
+	close $out;
+	close $err;
+	waitpid($pid, 0);
+	my $st = $? >> 8;
+	return undef unless $st == 0 || $st == 1;
+	my @files = grep { length } split /\0/, $raw;
+	return [ grep { m{^t/[^/]+\.t$} } sort @files ];
+}
+
+sub _load_bodies {
+	return if %body_fallback;
+	for my $file (@test_files) {
+		open(my $fh, '<', $file) or next;
+		my $rel = rel($file);
+		$body_fallback{$rel} = do { local $/; <$fh> } // '';
+		close $fh;
+	}
+	return;
+}
+
+sub _index_body_tests {
+	my ($path) = @_;
+	_load_bodies();
+	my @out;
+	for my $test (sort keys %body_fallback) {
+		push @out, $test if index($body_fallback{$test}, $path) >= 0;
+	}
+	return \@out;
+}
+
+sub body_hits_for {
+	my ($path) = @_;
+	return [] unless defined $path && length $path;
+	return $body_hits{$path} if exists $body_hits{$path};
+	my $hits = _git_grep_body_tests($path);
+	$hits = _index_body_tests($path) unless defined $hits;
+	$body_hits{$path} = $hits;
+	return $hits;
+}
+
+# When many paths change (an audit passing every tracked file), scan the test
+# bodies once and match path-safe runs from path-segment boundaries. Paths with
+# whitespace or other non-path characters, or no '/', are tested with index().
+sub prime_body_hits {
+	my ($paths) = @_;
+	my %want = map { $_ => 1 } grep { defined && length && !exists $body_hits{$_} } @$paths;
+	for my $p (keys %want) {
+		$want{"lib/$1"} = 1 if $p =~ m{^t/lib/([^/]+\.js)$};
+	}
+	return unless keys %want;
+	if (keys(%want) <= 24) {
+		body_hits_for($_) for sort keys %want;
+		return;
+	}
+	my (@lens, %lens, @fallback);
+	for my $p (keys %want) {
+		if (length($p) >= 4 && $p =~ m{\A[A-Za-z0-9_.+/-]+\z} && index($p, '/') >= 0) {
+			$lens{ length $p } = 1;
+		}
+		else {
+			push @fallback, $p;
+		}
+	}
+	@lens = sort { $b <=> $a } keys %lens;
+	my $fallback_re;
+	if (@fallback) {
+		my $alt = join('|', map { quotemeta } sort { length($b) <=> length($a) || $a cmp $b } @fallback);
+		$fallback_re = qr/($alt)/;
+	}
+	my $want_n = scalar keys %want;
+	my %hits;
+	for my $file (@test_files) {
+		open(my $fh, '<', $file) or next;
+		my $text = do { local $/; <$fh> } // '';
+		close $fh;
+		my $rel = rel($file);
+		my %got;
+		if ($fallback_re) {
+			while ($text =~ /$fallback_re/g) { $got{$1} = 1 }
+		}
+		my $got_n = scalar keys %got;
+		while ($text =~ m{([A-Za-z0-9_.+/-]{4,})}g) {
+			my $run = $1;
+			next if index($run, '/') < 0;
+			my $rlen = length $run;
+			my @starts = (0);
+			my $pos = 0;
+			while (($pos = index($run, '/', $pos)) >= 0) {
+				my $s = $pos + 1;
+				push @starts, $s if $s + 4 <= $rlen;
+				$pos++;
+			}
+			for my $s (@starts) {
+				my $avail = $rlen - $s;
+				for my $L (@lens) {
+					next if $L > $avail;
+					my $cand = substr($run, $s, $L);
+					next unless $want{$cand};
+					next if $got{$cand};
+					$got{$cand} = 1;
+					$got_n++;
+				}
+			}
+			last if $got_n >= $want_n;
+		}
+		for my $p (keys %got) {
+			$hits{$p}{$rel} = 1;
+		}
+	}
+	for my $p (keys %want) {
+		$body_hits{$p} = [ sort keys %{ $hits{$p} || {} } ];
+	}
+	return;
+}
+
 # Tests that claim a single repo-relative path, best match first.
 sub tests_for_path {
 	my $path = shift;
-	my @hit;
-	for my $test (sort keys %globs) {
-		my $claimed = 0;
-		for my $glob (@{ $globs{$test} }) {
-			my $re = $glob_re{$glob} ||= glob_to_re($glob);
-			if ($path =~ $re) { $claimed = 1; last }
-		}
-		$claimed = 1 if !$claimed && index($body{$test}, $path) >= 0;
-		# A t/lib JS fixture is loaded by its one test as
-		# "$FindBin::Bin/lib/<name>.js", which never spells the repo-relative
-		# t/lib/... the exact match above looks for - claim that idiom too.
-		# Scoped to t/lib JS fixtures, whose basenames are distinctive, so a
-		# stray "lib/<name>" mention is a load of that fixture, not a collision.
-		if (!$claimed && $path =~ m{^t/lib/([^/]+\.js)$}) {
-			$claimed = 1 if index($body{$test}, "lib/$1") >= 0;
-		}
-		push @hit, $test if $claimed;
+	my %hit = map { $_ => 1 } @{ header_hits_for($path) };
+	for my $test ( @{ body_hits_for($path) } ) { $hit{$test} = 1 }
+	if ($path =~ m{^t/lib/([^/]+\.js)$}) {
+		for my $test ( @{ body_hits_for("lib/$1") } ) { $hit{$test} = 1 }
 	}
-	return @hit;
+	return sort keys %hit;
 }
 
 # --- the landing gate (--gate) ----------------------------------------------
@@ -256,14 +420,7 @@ sub tracked_files {
 # and a sibling's own body mention of the new file would be circular anyway).
 sub header_tests_for_path {
 	my $path = shift;
-	my @hit;
-	for my $test (sort keys %globs) {
-		for my $glob (@{ $globs{$test} }) {
-			my $re = $glob_re{$glob} ||= glob_to_re($glob);
-			if ($path =~ $re) { push @hit, $test; last }
-		}
-	}
-	return @hit;
+	return @{ header_hits_for($path) };
 }
 
 # A new split file (jt/jt_15_*.ino) is claimed by nobody yet, and used to
@@ -329,6 +486,13 @@ elsif (!$all) {
 
 my %seen;
 @changed = grep { length && !$seen{$_}++ } @changed;
+if (@changed > 24) {
+	my @prime = @changed;
+	for my $p (@changed) {
+		push @prime, "lib/$1" if $p =~ m{^t/lib/([^/]+\.js)$};
+	}
+	prime_body_hits(\@prime);
+}
 
 my @every = sort keys %globs;
 

@@ -38,13 +38,15 @@ no warnings 'once';
 use Cwd qw(abs_path);
 use FindBin ();
 use File::Basename qw(basename dirname);
+use IPC::Open3 ();
+use Symbol ();
 
 my $ROOT;
 my $LOADED;
 
 my %SCHEMA;        # table => { columns => [ [ name, type ], ... ], indexes => [ 'cols', ... ] }
 my @ROUTES;        # { index, method, path, action, module, line }
-my @TESTS;         # { file, globs => [ ... ], body => '...' }
+my @TESTS;         # { file, globs => [ ... ], res => [ qr/.../ ] }
 my %TOPIC;         # id => the help topic entry
 my %APP_PAGE;      # app page basename => 1 (templates/apps/<name>.html.ep)
 
@@ -256,18 +258,18 @@ sub _test_claims {
 	my @out;
 	for my $file (sort grep { -f } glob('t/*.t')) {
 		open my $fh, '<', $file or next;
-		my (@head, $body);
-		my $n = 0;
+		my (@head, $n);
+		$n = 0;
 		while (my $line = <$fh>) {
+			last if $n >= 40;
 			$n++;
-			push @head, $line if $n <= 40;
-			$body .= $line if $n > 40;
+			push @head, $line;
 		}
 		close $fh;
 		my ($globs) = map { /^#\s*tests-for:\s*(.+)$/ ? $1 : () } @head;
 		my @globs = defined $globs ? split ' ', $globs : ();
 		push @out, { 'file' => $file, 'globs' => \@globs,
-			'res' => [ map { _glob_regex($_) } @globs ], 'body' => $body // '' };
+			'res' => [ map { _glob_regex($_) } @globs ] };
 	}
 	return @out;
 }
@@ -356,24 +358,72 @@ sub hints_in {
 }
 
 # tests_for.pl's rule, in miniature: a `tests-for:` glob that matches the path,
-# or the path spelled out in the body.
+# or the path spelled out in the body. The body is found with git grep rather
+# than keeping every test file in memory in the long-lived help worker.
+my %BODY_HITS;
+sub _body_tests_for {
+	my ($file) = @_;
+	return [] unless defined $file && length $file;
+	return $BODY_HITS{$file} if exists $BODY_HITS{$file};
+	my ($in, $out);
+	my $err = Symbol::gensym();
+	my $pid = eval {
+		IPC::Open3::open3($in, $out, $err,
+			'git', '-C', root(), 'grep', '--untracked', '--exclude-standard',
+			'-n', '-F', '-e', $file, '--', ':(glob)t/*.t')
+	};
+	if ($pid) {
+		close $in;
+		local $/;
+		my $raw = <$out> // '';
+		my $e   = <$err> // '';
+		close $out;
+		close $err;
+		waitpid($pid, 0);
+		my $st = $? >> 8;
+		if ($st == 0 || $st == 1) {
+			my %hit;
+			for my $line ( split /\n/, $raw ) {
+				next unless $line =~ m{^(t/[^:]+\.t):(\d+):};
+				next if $2 <= 40;
+				$hit{$1} = 1;
+			}
+			return $BODY_HITS{$file} = [ sort keys %hit ];
+		}
+	}
+	my @files;
+	for my $test (sort grep { -f } glob('t/*.t')) {
+		open my $fh, '<', $test or next;
+		my ($n, $body) = (0, '');
+		while (my $line = <$fh>) {
+			$n++;
+			$body .= $line if $n > 40;
+		}
+		close $fh;
+		push @files, $test if index($body, $file) >= 0;
+	}
+	return $BODY_HITS{$file} = \@files;
+}
+
 sub tests_for {
 	my (@files) = @_;
-	my @out;
+	my %claim;
 	for my $test (@TESTS) {
-		my $claim = 0;
-		for my $file (@files) {
+		my $file = $test->{'file'};
+		for my $path (@files) {
+			my $hit = 0;
 			for my $re (@{ $test->{'res'} || [] }) {
-				next unless defined $re && $file =~ $re;
-				$claim = 1;
+				next unless defined $re && $path =~ $re;
+				$hit = 1;
 				last;
 			}
-			last if $claim;
-			$claim = 1 if index($test->{'body'}, $file) >= 0;
+			if ($hit) { $claim{$file} = 1; last }
 		}
-		push @out, $test->{'file'} if $claim;
 	}
-	return @out;
+	for my $path (@files) {
+		for my $t ( @{ _body_tests_for($path) } ) { $claim{$t} = 1 }
+	}
+	return sort keys %claim;
 }
 
 # `*` within one segment, `**` across segments, a trailing / for a subtree.

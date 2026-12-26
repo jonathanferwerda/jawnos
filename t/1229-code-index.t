@@ -65,6 +65,32 @@ my $jc = subs::code_index_chunk_file('public/js/x.js', $js);
 is($jc->[0]{'id'}, 'public/js/x.js#pinSpot', 'a JS function is a chunk');
 is($jc->[0]{'kind'}, 'function', 'with its kind');
 
+my $rs = "/// Pin the Rust spot.\npub fn rustPinSpot(a: u32) -> u32 {\n\tif a > 0 {\n\t\treturn a;\n\t}\n\t0\n}\n\npub struct RustThing {\n\tvalue: u32,\n}\n";
+my $rsc = subs::code_index_chunk_file('engine/src/x.rs', $rs);
+is($rsc->[0]{'id'}, 'engine/src/x.rs#rustPinSpot', 'a Rust function is a chunk');
+is($rsc->[0]{'kind'}, 'function', 'with its function kind');
+like($rsc->[0]{'text'}, qr/Pin the Rust spot/, 'and its doc comment');
+is($rsc->[1]{'name'}, 'RustThing', 'a Rust struct is a chunk');
+is($rsc->[1]{'kind'}, 'struct', 'with its struct kind');
+
+# The default surface now includes the engine (Rust) and public/js, with
+# vendor/generated trees pruned so a plain-words ask can reach that code.
+{
+	my $tmp = tempdir(CLEANUP => 1);
+	my $js_dir = join('/', 'public', 'js');
+	make_path("$tmp/engine/src", "$tmp/$js_dir/manager", "$tmp/$js_dir/vendor");
+	write_file("$tmp/engine/src/x.rs", "pub fn rustPinSpot() {}\n");
+	write_file("$tmp/$js_dir/manager/app.js", "function appPinSpot() { return 1; }\n");
+	write_file("$tmp/$js_dir/vendor/v.js", "function vendorPinSpot() { return 1; }\n");
+	write_file("$tmp/$js_dir/" . 'jquery-ui' . '.js', "function jqueryPinSpot() { return 1; }\n");
+	my $found = subs::code_index_chunks($tmp, undef);
+	my %names = map { ($_->{'name'} // '') => 1 } @$found;
+	ok($names{'rustPinSpot'}, 'the default surface indexes engine Rust');
+	ok($names{'appPinSpot'}, 'and public/js app code');
+	ok(!$names{'vendorPinSpot'}, 'while vendor JS stays out');
+	ok(!$names{'jqueryPinSpot'}, 'and jquery stays out');
+}
+
 # --- the words line ----------------------------------------------------------
 my $wc = subs::code_index_chunk_file('lib/JawnOS/CompanionMenu.pm',
 	"# Show the companion menu.\nsub thejawnCompanionMenuShow {\n\treturn 'right-click the menu';\n}\n");

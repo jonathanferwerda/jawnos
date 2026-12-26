@@ -933,11 +933,15 @@ sub delta_script_for {
 }
 
 sub worktree_warnings {
-	my ($root, $rel) = @_;
-	return () unless defined $root && length $root && defined $rel && length $rel;
+	my ($root, $rel_or_rels) = @_;
+	my @rels = ref $rel_or_rels eq 'ARRAY' ? @$rel_or_rels : ($rel_or_rels);
+	@rels = grep { defined && length } @rels;
+	return () unless defined $root && length $root && @rels;
 	my $script = delta_script_for($root);
 	return () unless length $script;
-	my ($raw, $code) = run_in($root, 15, $^X, $script, '--json', '--worktree', $root, '--file', $rel);
+	my @args = ($script, '--json', '--worktree', $root);
+	push @args, '--file', $_ for @rels;
+	my ($raw, $code) = run_in($root, 15, $^X, @args);
 	return () if $code != 0 || !defined $raw || !length $raw;
 	my $data = eval { JSON::PP->new->utf8->decode($raw) };
 	return () unless ref $data eq 'HASH' && ref $data->{'warnings'} eq 'ARRAY';
@@ -957,13 +961,15 @@ sub claim_script_for {
 }
 
 sub claim_warnings {
-	my ($root, $rel) = @_;
-	return () unless defined $root && length $root && defined $rel && length $rel;
+	my ($root, $rel_or_rels) = @_;
+	my @rels = ref $rel_or_rels eq 'ARRAY' ? @$rel_or_rels : ($rel_or_rels);
+	@rels = grep { defined && length } @rels;
+	return () unless defined $root && length $root && @rels;
 	my $claims_dir = defined $git_common && length $git_common ? "$git_common/agent-claims" : '';
 	return () unless length $claims_dir && -d $claims_dir;
 	my $script = claim_script_for($root);
 	return () unless length $script;
-	my ($raw, $code) = run_in($root, 15, $^X, $script, 'warn', '--paths', $rel, '--worktree', $root, '--json');
+	my ($raw, $code) = run_in($root, 15, $^X, $script, 'warn', '--paths', join(',', @rels), '--worktree', $root, '--json');
 	return () if $code != 0 || !defined $raw || !length $raw;
 	my $data = eval { JSON::PP->new->utf8->decode($raw) };
 	return () unless ref $data eq 'HASH' && ref $data->{'warnings'} eq 'ARRAY';
@@ -976,12 +982,18 @@ sub claim_warnings {
 		my $goal = defined $w->{'goal'} ? $w->{'goal'} : '';
 		$goal =~ s/\s+/ /g;
 		$goal = substr($goal, 0, 120) . '...' if length $goal > 123;
-		my $msg = "claim board: $rel is being worked on by $who in claim $id";
-		$msg .= " [task $task]" if length $task;
-		$msg .= " - goal: \"$goal\"" if length $goal;
-		$msg .= ' (shared co-edit opt-in)' if $w->{'shared'};
-		$msg .= "; coordinate: jawnos_claim message --to $id --text \"...\" (or perl scripts/agent_claim.pl message --to $id --text \"...\")";
-		push @msgs, $msg;
+		my @hit = (ref $w->{'paths'} eq 'ARRAY' && @{ $w->{'paths'} })
+			? @{ $w->{'paths'} } : @rels;
+		my %seen_rel;
+		for my $rel (@hit) {
+			next if !defined $rel || !length $rel || $seen_rel{$rel}++;
+			my $msg = "claim board: $rel is being worked on by $who in claim $id";
+			$msg .= " [task $task]" if length $task;
+			$msg .= " - goal: \"$goal\"" if length $goal;
+			$msg .= ' (shared co-edit opt-in)' if $w->{'shared'};
+			$msg .= "; coordinate: jawnos_claim message --to $id --text \"...\" (or perl scripts/agent_claim.pl message --to $id --text \"...\")";
+			push @msgs, $msg;
+		}
 	}
 	return @msgs;
 }
@@ -1007,11 +1019,16 @@ sub emit_warnings {
 	my ($records) = @_;
 	return if $no_warn;
 	my (%seen, @warnings);
+	my %by_root;
 	for my $rec (@$records) {
 		my $root = $rec->{'root'};
 		my $rel = $rec->{'rel'};
 		next unless defined $root && length $root && defined $rel && length $rel;
-		for my $w (claim_warnings($root, $rel), worktree_warnings($root, $rel)) {
+		push @{ $by_root{$root} }, $rel unless grep { $_ eq $rel } @{ $by_root{$root} || [] };
+	}
+	for my $root (sort keys %by_root) {
+		my @rels = @{ $by_root{$root} };
+		for my $w (claim_warnings($root, \@rels), worktree_warnings($root, \@rels)) {
 			next unless defined $w && length $w;
 			push @warnings, $w unless $seen{$w}++;
 		}
@@ -1088,16 +1105,19 @@ sub emit_hints {
 	note_test($_) for @shown;
 	my @help_lines;
 	my %seen_help;
+	my %roots_seen;
 	for my $rec (@$records) {
 		my $root = $rec->{'root'};
+		next unless defined $root && length $root && !$roots_seen{$root}++;
 		next unless -f "$root/scripts/where.pl";
-		my ($wout) = run_in($root, 20, $^X, "$root/scripts/where.pl", $rec->{'rel'});
+		my @rels = grep { defined && length } map { $_->{'root'} eq $root ? $_->{'rel'} : () } @$records;
+		next unless @rels;
+		my ($wout) = run_in($root, 20, $^X, "$root/scripts/where.pl", @rels);
 		for my $line (split /\n/, ($wout // '')) {
 			next unless $line =~ /help::/;
 			$line =~ s/^\s+|\s+$//g;
 			next if $seen_help{$line}++;
 			push @help_lines, $line;
-			last;
 		}
 	}
 	push @j_help, @help_lines;
