@@ -2531,6 +2531,13 @@ function ideClaimsPushed(signature) {
 	ideClaimsRefresh(w);
 }
 
+// A new agent message arrived on the websocket (a claim or team note, a reply,
+// an ack/affirm/dismiss): refresh an open Claims pane at once so the mailbox and
+// the message list move without waiting for the 3 s poll.
+function jawnosAgentMessagePushed(msg) {
+	if (typeof ideClaimsPushed === 'function') { ideClaimsPushed(''); }
+}
+
 // ---- Roadmap job detail drawer ---------------------------------------------
 // The drawer sits beside #ide_claims, not inside it, so the board's own poll
 // never wipes an open job or a nested slice tree. Every node opens its own

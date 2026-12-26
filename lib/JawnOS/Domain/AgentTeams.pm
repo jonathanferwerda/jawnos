@@ -637,6 +637,7 @@ sub agent_team_send {
 			@agents = grep { defined $_ && length $_ && !$seen{$_}++ && $_ ne $from } @agents;
 			@recipients = @agents;
 			$to = @agents ? join(',', @agents) : ($parent->{'from'} // '');
+			$type = 'reply' if $type eq 'note';
 		}
 		return (undef, 'to required') unless defined $to && length $to;
 		if ($type eq 'reply' && (!defined $reply_to || !length $reply_to)) {

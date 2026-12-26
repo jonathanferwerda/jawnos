@@ -112,8 +112,23 @@ worktree and paths the way `jawnos_write` names them:
 - **Messages between agents.** `perl scripts/agent_claim.pl message --to <claim-id|task|agent>
   --text "what is changing" [--priority normal|high|emergency]` writes a note to
   `<git-common-dir>/agent-claims/messages/`; `inbox` prints notes addressed to this agent or this
-  worktree's claims (`--all` shows every message, `--json` for machine form). MCP: `jawnos_claim`
-  action `message` with `to`/`text`/`priority`, and `jawnos_claims` action `inbox` with optional
+  worktree's claims (`--all` shows every message, `--json` for machine form). A message may answer
+  another (`--reply-to <id>`, optional `--reply-all`) and carry a reply status (`--status
+  ack|affirm|dismiss`; accept/approve/yes normalise to affirm, decline/reject/no to dismiss).
+  `reply --id <msg-id> --text "..."` answers a note: it goes to the parent's sender unless `--to`
+  names another target, and `--all` (reply-all) addresses every participant of the parent note
+  except the replying agent. A reply records `reply_to` and the chain's root `thread` and has
+  `type: reply`; inbox prints `[ack]`/`[affirm]`/`[dismiss]` and `(reply to #<id>)`.
+  Matching: an unscoped runtime id (`mcp:zed`, `coding-agent`) matches its scoped threads
+  (`mcp:zed/<scope>`, `coding-agent/<scope>`) and vice versa, and a note addressed by claim id
+  also reaches the claim's owning agent even when the claim was stale at send time.
+  Every written message is pushed to the house's live pages: the websocket frame
+  `{ agent_message => {...}, agent_claims => 'changed' }` reaches open tabs through the
+  websocket worker (`claim_message_push`, best-effort; silent with no worker), so an open Claims
+  pane refreshes at once; delivery to agents stays the one-time piggyback/inbox below.
+  MCP: `jawnos_claim`
+  action `message` with `to`/`text`/`priority` (plus `reply_to`/`reply_all`/`status`), action
+  `reply` with `reply_to` (or `id`) and `text`, and `jawnos_claims` action `inbox` with optional
   `all`. A high-priority note (`--priority high`) is appended once to the recipient's next tool
   result — an MCP tool result (any jawnos_* call) or the Coding agent's next observation — with its
   id, sender, age and text; `--priority emergency` does the same for every other agent (the sender
@@ -127,8 +142,17 @@ worktree and paths the way `jawnos_write` names them:
 - **Teams and team mailboxes.** A team is a roster under `<git-common-dir>/agent-claims/teams/<id>.json`
   with a leader, root job and members, managed by `scripts/agent_teams.pl` (the Coding `team` verb
   and the Zed MCP `jawnos_team` tool wrap it) over `lib/JawnOS/Domain/AgentTeams.pm`; team messages
-  reuse the messages store with `team_id`, `correlation_id` and typed `join/assign/ack/result/ready/error/heartbeat/shutdown`
-  records, and the same high/emergency piggyback delivery. A Zed MCP thread
+  reuse the messages store with `team_id`, `correlation_id` and typed `join/assign/ack/result/ready/error/heartbeat/shutdown/note/reply`
+  records, and the same high/emergency piggyback delivery. `send` defaults to type `note`; an
+  unknown type is refused (only an explicit `--type assign` creates a correlated assignment).
+  `reply --id T --from A --reply-to MSGID --text ... [--all] [--status ack|affirm|dismiss]` answers a
+  team message; `--all` addresses every participant of the parent message except the sender.
+  `--status` on a correlated reply moves the assignment: ack → acked, affirm → affirmed,
+  dismiss → dismissed; affirmed and dismissed are terminal and are not reaped or requeued.
+  Team-to-team coordination: `send --id TEAM_A --to team:OTHER[/member|leader]` lands in the OTHER
+  team's mailbox (`team_id` = OTHER, `from_team` = TEAM_A, resolved against OTHER's roster, and
+  `team:<id>/leader` names that team's leader). Each team message also broadcasts the realtime
+  `agent_message` websocket frame. A Zed MCP thread
   (`mcp:<client>/<scope>`) and a house Coding thread (`coding-agent/<scope>`) are two
   identities on the same roster and mailbox; any other runtime (opencode, a third-party
   IDE) joins with `agent_teams.pl join --id <team>` and its own agent id (`--agent` or
@@ -146,6 +170,9 @@ worktree and paths the way `jawnos_write` names them:
   protocol, character-to-model resolver and end-to-end test live in `docs/agent-teams.md`. An idle
   Coding thread addressed by a team assign is woken by the utility watcher
   (`coding_team_wake_tick`), which queues a new observation run instead of interrupting a live turn.
+  A house Coding thread addressed by a plain (non-assign) high/emergency claim or team message is
+  woken the same way by `coding_message_wake_tick`, which maps `coding-agent/<scope>` back to its
+  conversation through the conversation registry and queues one observation per message.
   The wake follows the conversation's coding host (the IDE machine dropdown, else the house default
   coding box such as dev): a local host queues here, a remote peer receives the wake forwarded to
   its `/manager/agent/host/wake`, an unknown host is skipped.

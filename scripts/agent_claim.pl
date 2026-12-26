@@ -1691,7 +1691,9 @@ sub cmd_inbox {
 		my $age = age_text(time - ($m->{'time'} // time));
 		my $prio = $m->{'priority'} // 'normal';
 		my $tag = $prio eq 'emergency' ? '[emergency] ' : ($prio eq 'high' ? '[high] ' : '');
-		print $m->{'id'}, '  ', $tag, $age, ' ago  ', ($m->{'from'} // '?'), ' -> ', ($m->{'to'} // '?'), "\n";
+		my $st = defined $m->{'status'} && length $m->{'status'} ? "[$m->{'status'}] " : '';
+		my $rt = defined $m->{'reply_to'} && length $m->{'reply_to'} ? " (reply to #$m->{'reply_to'})" : '';
+		print $m->{'id'}, '  ', $tag, $st, $age, ' ago  ', ($m->{'from'} // '?'), ' -> ', ($m->{'to'} // '?'), "$rt\n";
 		print '  ', ($m->{'text'} // ''), "\n";
 	}
 }

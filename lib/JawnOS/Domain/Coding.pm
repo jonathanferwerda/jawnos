@@ -1807,6 +1807,7 @@ sub coding_message_wake_tick {
 		my $rows = eval { &subs::agent_store_registry() };
 		return ref $rows eq 'ARRAY' ? $rows : [];
 	};
+	my $scope_for = ref $o{'scope_for'} eq 'CODE' ? $o{'scope_for'} : \&coding_privacy_scope;
 	my $mdir = eval { &subs::claim_message_messages_dir($common) } // '';
 	my $cdir = eval { &subs::claim_message_messages_dir($common) } // '';
 	return { ok => 0, error => 'no message board', woken => 0, skipped => 0 }
@@ -1825,8 +1826,9 @@ sub coding_message_wake_tick {
 		next unless $kind eq 'coding';
 		my $name = $row->{'name'} // '';
 		next unless length $name;
-		my $scope = eval { &coding_privacy_scope($name) } // '';
-		$scope_conv{$scope} = $name if defined $scope && length $scope;
+		my $scope = eval { $scope_for->($name) } // '';
+		return '' unless defined $scope && length $scope;
+		$scope_conv{"coding-agent/$scope"} = $name;
 	}
 	return { ok => 1, woken => 0, skipped => 0, woken_list => [], skipped_list => [] }
 		unless %scope_conv;

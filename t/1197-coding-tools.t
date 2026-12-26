@@ -372,6 +372,18 @@ subtest 'claim works the shared claim board via agent_claim.pl' => sub {
 	like(act({ action => 'claim', do => 'message', to => 'all', priority => 'emergency', text => 'stop' }),
 		qr/CLAIM: message --json --to all --text stop --priority emergency --agent \S+/,
 		'an emergency message may broadcast to all');
+	like(act({ action => 'claim', do => 'message', to => 'agent-b', text => 'ok', priority => 'normal',
+		reply_to => '00000009', reply_all => 1, status => 'affirm' }),
+		qr/CLAIM: message --json --to agent-b --text ok --priority normal --agent \S+ --reply-to 00000009 --reply-all --status affirm/,
+		'message passes reply_to, reply_all and status');
+	like(act({ action => 'claim', do => 'reply', reply_to => '00000009', text => 'on it', status => 'ack' }),
+		qr/CLAIM: reply --json --id 00000009 --text on it --priority normal --agent \S+ --status ack/,
+		'reply answers a message by id with a status');
+	like(act({ action => 'claim', do => 'reply', id => '00000009', text => 'same here', reply_all => 1 }),
+		qr/CLAIM: reply --json --id 00000009 --text same here --priority normal --agent \S+ --all/,
+		'reply-all passes --all and falls back to the message id');
+	like(act({ action => 'claim', do => 'reply', text => 'no id' }), qr/^refused: claim reply wants reply_to/,
+		'reply without an id is refused');
 	like(act({ action => 'claim', do => 'inbox' }), qr/CLAIM: inbox --json --agent \S+/, 'inbox reads this agent mail');
 	like(act({ action => 'claim', do => 'inbox', all => 1 }), qr/CLAIM: inbox --json --agent \S+ --all/, 'inbox all passes --all');
 	like(act({ action => 'claim', do => 'prune', ttl => 60 }), qr/CLAIM: prune --json --ttl 60/, 'prune passes the ttl');
@@ -414,6 +426,19 @@ subtest 'team coordinates leader/worker boards via agent_teams.pl' => sub {
 	like($send, qr/--text do the roster slice/, 'send passes the text');
 	like($send, qr/--type assign/, 'send passes the type');
 	like($send, qr/--correlation-id c-1001/, 'send passes the correlation id');
+	my $send_all = act({ action => 'team', do => 'send', id => '00000007',
+		to => 'team:00000007', text => 'heads up', reply_all => 1, status => 'dismiss' });
+	like($send_all, qr/--reply-all/, 'send passes reply_all');
+	like($send_all, qr/--status dismiss/, 'send passes status');
+	my $reply = act({ action => 'team', do => 'reply', id => '00000007', reply_to => '00000009',
+		text => 'done', reply_all => 1, status => 'affirm' });
+	like($reply, qr/TEAM: reply --json --from coding-agent/, 'reply runs as the Coding agent');
+	like($reply, qr/--id 00000007/, 'reply passes the team id');
+	like($reply, qr/--reply-to 00000009/, 'reply passes the parent message id');
+	like($reply, qr/--status affirm/, 'reply passes its status');
+	like($reply, qr/--reply-all/, 'reply passes reply-all');
+	my $reply_id = act({ action => 'team', do => 'reply', id => '00000009', text => 'by id' });
+	like($reply_id, qr/--reply-to 00000009/, 'reply falls back to id for reply-to');
 
 	my $wait = act({ action => 'team', do => 'wait', id => '00000007' });
 	like($wait, qr/TEAM: wait --json --agent coding-agent/, 'wait reads the mailbox as the Coding agent');

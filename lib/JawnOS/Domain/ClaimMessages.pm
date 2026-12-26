@@ -101,6 +101,11 @@ sub claim_message_matches_agent {
 		return (defined $m->{'from'} && &claim_message_agent_match($m->{'from'}, $agent)) ? 0 : 1;
 	}
 	return 1 if defined $m->{'to'} && &claim_message_agent_match($m->{'to'}, $agent);
+	if (defined $m->{'to'} && !ref $m->{'to'}) {
+		for my $t (split /,/, "$m->{'to'}") {
+			return 1 if length $t && &claim_message_agent_match($t, $agent);
+		}
+	}
 	for my $a (@{ ref $m->{'to_agents'} eq 'ARRAY' ? $m->{'to_agents'} : [] }) {
 		return 1 if defined $a && &claim_message_agent_match($a, $agent);
 	}

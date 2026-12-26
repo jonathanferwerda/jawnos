@@ -332,6 +332,13 @@ function wsMessageDispatch(raw) {
 		if (data['agent_claims'] && typeof ideClaimsPushed === 'function') {
 			ideClaimsPushed(data['signature']);
 		}
+		// A new agent message (claim or team note, reply, ack/affirm/dismiss) was
+		// broadcast for realtime delivery: refresh an open Claims pane at once
+		// and let any page listener offer a notice.
+		if (data['agent_message']) {
+			if (typeof jawnosAgentMessagePushed === 'function') { jawnosAgentMessagePushed(data['agent_message']); }
+			else if (typeof ideClaimsPushed === 'function') { ideClaimsPushed(''); }
+		}
 		// A live charm/Oracle review request opens the same evidence dialog in
 		// every open Manager tab; the dialog itself posts feedback back.
 		if (data['charm_review']) {

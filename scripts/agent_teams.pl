@@ -92,7 +92,6 @@ GetOptions(
 	'ttl=i'            => \$opt{'ttl'},
 	'notify!'          => \$opt{'notify'},
 	'reply-all'        => \$opt{'reply-all'},
-	'status=s'         => \$opt{'status'},
 	'wait=i'           => \$opt{'wait'},
 	'timeout=i'        => \$opt{'timeout'},
 	'joins=i'          => \$opt{'joins'},
@@ -510,7 +509,8 @@ elsif ($cmd eq 'send' || $cmd eq 'reply' || $cmd eq 'ack' || $cmd eq 'result' ||
 		}
 	}
 	emit({ message => $m, (defined $returned ? (returned => $returned) : ()) },
-		"message $m->{id} $from -> $to type=$type" . ($m->{correlation_id} ? " corr=$m->{correlation_id}" : ''));
+		"message $m->{id} $from -> $to type=$type" . ($m->{correlation_id} ? " corr=$m->{correlation_id}" : '')
+		. ($m->{status} ? " status=$m->{status}" : ''));
 }
 elsif ($cmd eq 'receive' || $cmd eq 'wait') {
 	fail(2, '--id and --agent required') unless $id && $opt{'agent'};
