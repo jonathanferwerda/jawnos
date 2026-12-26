@@ -344,14 +344,9 @@ function thejawnOverlayAvoid(layout) {
 		thejawnOverlayNoteSkip('no-metrics');
 		return;
 	}
-	/* A drag or the menu's number 1 pin is the person's choice; the auto-move
-	   leaves it alone while the native window says it is manual. A manual
-	   spot is a new home, so any pending return is cancelled. */
-	if (metrics.manual) {
-		thejawnOverlayDisplacedFrom = null;
-		thejawnOverlayNoteSkip('manual');
-		return;
-	}
+	/* A drag or the menu's number 1 pin is the person's choice, but a window
+	   or a control covering it still moves him off: ChooseSpot ranks the pin
+	   first, so the return check brings him back once it clears. */
 	var page = layout.screen || {};
 	var vw = thejawnOverlayNum(page.w, thejawnOverlayNum(metrics.screenWidth, 0));
 	var vh = thejawnOverlayNum(page.h, thejawnOverlayNum(metrics.screenHeight, 0));

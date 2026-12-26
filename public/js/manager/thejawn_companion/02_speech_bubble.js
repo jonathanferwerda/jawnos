@@ -1171,13 +1171,12 @@ function thejawnCompanionAvoid() {
 		thejawnCompanionRelocate(el, target);
 		return true;
 	}
-	/* A window or a control covering a manual spot does not evict him:
-	   the person put him there deliberately. Only a manual spot he is no
-	   longer standing on (moved by a non-avoid pass) gives way here. */
-	if (thejawnCompanionManualSpot && isFinite(left) && isFinite(top)
-		&& Math.abs(thejawnCompanionManualSpot.left - left) <= 2
-		&& Math.abs(thejawnCompanionManualSpot.top - top) <= 2) {
-		return false;
+	/* A window or a control pushed him off his manual drop: the pin ends
+	   and the ranking (which still holds a clear drop and the number 1
+	   position) takes over, so the spot comes back once the desk is clear. */
+	if (thejawnCompanionManualSpot) {
+		thejawnCompanionManualSpot = null;
+		thejawnCompanionSave(el);
 	}
 	/* Look before he steps. If a usual spot is clear he lands there directly:
 	   the nearest clear cell is only a way-station he would leave again on the

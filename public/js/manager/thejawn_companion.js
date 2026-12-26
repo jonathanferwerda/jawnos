@@ -472,20 +472,20 @@ function thejawnCompanionHeld(el) {
 /* Where he should stand now. A manual drop holds even when a more-used spot
    is free, so preferred spots can drift as he is placed differently over the
    weeks. A drop on text or a picture holds too: it was the person's own
-   choice, and it counts as a usual spot. A manual drop holds even when a
-   window or a control covers it: the person put him there, and the avoid
-   pass never evicts a manual spot (see thejawnCompanionAvoid). With no
-   manual spot, the ranking takes over: most-used clear, then second, then
-   third, then nothing (out of the way). */
+   choice, and it counts as a usual spot. A window or a hard control covering
+   the manual spot takes it while it is there: he steps aside (see
+   thejawnCompanionAvoid) and the ranking brings him back once the desk is
+   clear again. With no clear manual spot, the ranking takes over: most-used
+   clear, then second, then third, then nothing (out of the way). */
 function thejawnCompanionHomeTarget(manualSpot, areas, o) {
 	o = o || {};
 	var manual = (thejawnCompanionSpotValid(manualSpot)
 		&& !thejawnCompanionHinted(manualSpot, o.hint, o.now))
-		? thejawnCompanionClampedSpot(manualSpot, o) : null;
+		? thejawnCompanionFreeSpot(manualSpot, o) : null;
 	if (manual) { return { spot: manual, manual: manual }; }
 	var home = thejawnCompanionAreaHome(areas, o);
 	if (home) { return { spot: home, manual: null }; }
-	return { spot: manual, manual: null };
+	return { spot: null, manual: null };
 }
 
 /* --- reading the room ------------------------------------------------------
@@ -1523,9 +1523,8 @@ function thejawnCompanionSave(el) {
    clickable control. Text and pictures are allowed: the person put him there
    deliberately, so the drop holds and counts, even though his own automatic
    steps prefer clear space. A drop over a window or a clickable does not
-   vote for the ranking, but it is still the manual spot: the person put him
-   there, so he stays there regardless of what it covers, until the next
-   deliberate drop or pin replaces it. Programmatic steps never reach here. */
+   vote for the ranking, but it is still the manual spot until a covering
+   window or control pushes him off it. Programmatic steps never reach here. */
 function thejawnCompanionRecordArea(el) {
 	thejawnCompanionHint = null;
 	var left = parseFloat(el.css('left')), top = parseFloat(el.css('top'));

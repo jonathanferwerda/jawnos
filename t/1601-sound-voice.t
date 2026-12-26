@@ -532,8 +532,10 @@ like($widget, qr{_glide_to\(wx, wy\)}, 'a native fling boomerangs back to the fa
 like($widget, qr{self.drag_distance > 80 and duration < 0\.25}, 'a native fling is a throw under 250 ms');
 like($widget, qr{def _drag_target}, 'a native drop follows the pointer, not the cached window position');
 like($widget, qr{if self\.manual_spot:}, 'the manual drop is kept in the ranked spots');
-like($widget, qr{if \(self\.manual_spot\n\s+and abs\(self\.manual_spot\[0\] - current\["left"\]\) <= 2\n\s+and abs\(self\.manual_spot\[1\] - current\["top"\]\) <= 2\):[\s\S]{0,400}?return True},
-	'a manual drop holds even when a window or control covers it');
+unlike($widget, qr/a window or control opening over the spot does not evict him/,
+	'a covering window or control evicts a manual drop');
+like($widget, qr/was_manual = bool\(self\.manual_spot[\s\S]{0,500}?self\.displaced_manual = was_manual/,
+	'an escape remembers the manual drop so he returns when it clears');
 like($widget, qr{def _tickle_at\(self, px, py, now=None\)}, 'rapid hover over the face fills the tickle meter');
 like($widget, qr{def _tickle_away\(self\)}, 'a full tickle meter steps him off the spot');
 like($widget, qr{placement\.tickle_step\(}, 'the widget uses the shared tickle rule');

@@ -5993,15 +5993,6 @@ class FloatingJawn:
         vw, vh = screen.get_width(), screen.get_height()
         over = self._frame_over()
         box = placement.box(current["left"], current["top"], width, height)
-        if (self.manual_spot
-                and abs(self.manual_spot[0] - current["left"]) <= 2
-                and abs(self.manual_spot[1] - current["top"]) <= 2):
-            # The person put him here; a window or control opening over the
-            # spot does not evict him. Only a tickle (which clears the pin)
-            # or another manual move changes it.
-            self.blocked_since = 0.0
-            self.manual_obstacles = signature
-            return True
         blocked = any(placement.overlaps(box, obstacle, 2)
                       for obstacle in obstacles
                       if not placement.is_soft(obstacle))

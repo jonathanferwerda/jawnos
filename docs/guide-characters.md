@@ -1014,7 +1014,12 @@ On the JawnOS compositor session the native floating Guide is the GTK
 layer-shell overlay (`widget.py`). `desktop_obstacles.compositor_windows`
 reads the compositor `list` rows (native windows and bound page-window
 content surfaces on the active desk) so the companion avoids OS windows and
-solo content views, mirroring the Sway tree reader.
+solo content views, mirroring the Sway tree reader. The page face, the GTK
+overlay and the Android overlay share one rule for avoidance: a window or a
+clickable control covering him moves him off even a manual drop or number 1
+pin, and the usual-spots ranking brings him back once the spot clears
+(`thejawnCompanionAvoid`, `_avoid_tick` in `widget.py`, and
+`companion_overlay.js`); a tickle clears the pin.
 
 ### Running on the real Manager page (job 00000283)
 
