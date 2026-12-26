@@ -6467,4 +6467,48 @@ companion/first-paint cost, job 00000294); the phone live-view row is the
 Android host run there (~108,634 kB PSS, 38 CPU ticks / 10 s), while the
 phone idle/battery baseline remains A8.4 (job 00000323).
 
+### B Slice 1 GPU present: wgpu is offscreen readback; live GPU window present deferred 2026-12-26 (job 00000405)
+
+Slice 1 exit asks for the same scene through wgpu on box/laptop and the Android
+adapter, idle zero frames, and host tests green on a machine with no GPU.
+Measured status on the `jawn-ui-wgpu` worktree (v0.1.7483):
+
+- **CPU presenters are the signed-off B checkpoint path.** The dependency-free
+  CPU/`wl_shm` Wayland host and the Android `ANativeWindow` CPU-buffer presenter
+  (`src/android.rs`, `src/wayland_buffer.rs`) are what the box Clock, phone Clock
+  pilot and live content-view/coordinator-retirement verification used (box 0
+  idle ticks / ~2.4 MB PSS; phone 0 WebViews; jobs 00000251/00000387). The Android
+  conversion/host tests and `--features android` build stay green.
+- **The wgpu backend is offscreen render + readback, not a window present.**
+  `src/gpu.rs` `GpuRenderer` draws the clear/rect scene into an offscreen
+  `wgpu::Texture` (`RENDER_ATTACHMENT | COPY_SRC`), copies it back with
+  `copy_texture_to_buffer` + `map_async`, and `paint_into` copies the RGBA pixels
+  into the CPU `FrameBuffer`. The adapter request uses `compatible_surface: None`;
+  there is no `wgpu::Surface`, no `present()`, no raw-window or dmabuf path, and
+  the Wayland/Android hosts still present CPU buffers. The opt-in `gpu` feature
+  accelerates paint/readback only; it does not scan out a GPU surface today.
+- **No GPU device or live session on the build host.** This agent run had
+  `WAYLAND_DISPLAY` empty, no Wayland/Sway socket under `/run/user/1000`, no
+  `/dev/dri` render nodes and no `vulkaninfo`; `GpuRenderer::new` tries a hardware
+  adapter then `force_fallback_adapter` and returns `None` when neither exists,
+  so the adapter-gated headless GPU test path was not exercised. The box Skylake
+  HD 530 Qt/WebEngine path is already on the software fallback
+  (`--disable-gpu-compositing --use-angle=swiftshader`).
+- **No-GPU gate is green.** `perl scripts/run_tests.pl t/2101-jawn-ui-engine.t`:
+  133 assertions, PASS at `209f18601` (v0.1.7483); the test runs
+  `cargo test --offline -p jawn-ui` (default zero-dependency features) and
+  `--features android`, plus the feature/file/static assertions, and does not
+  require the `gpu` feature.
+
+**Decision:** defer a live GPU window present past the B checkpoint. The B spine
+ships and is measured on the CPU/`wl_shm` and Android CPU-buffer presenters; the
+`gpu` feature and its adapter-gated headless test stay opt-in and the default
+build stays GPU-free. Re-entry to sign off GPU present: on the box compositor
+session (`WAYLAND_DISPLAY` + `XDG_RUNTIME_DIR`, `/dev/dri` with Vulkan or
+llvmpipe) run `cargo run -p jawn-ui --features gpu,wayland --example host` (or
+`clock`) and record the adapter, presented frames and readback on box and
+laptop; a zero-copy present additionally needs a new wgpu surface/dmabuf
+integration into `wayland_buffer.rs`, which does not exist yet. Live box/laptop
+GPU sign-off remains hardware/session-bound work, not a default-build blocker.
+
 

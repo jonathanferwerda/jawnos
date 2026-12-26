@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-26
 
+- v0.1.7485 - docs(engine): record B Slice 1 GPU-present deferral for jawn-ui (job 00000405)
 - v0.1.7484 - desktop: supervise jawn-web session recovery
 - v0.1.7483 - docs(engine): record page-surface controls landed; Slice 3 tail is view freeze
 - v0.1.7482 - search: clear the dock box after choosing a result or opening with Enter
