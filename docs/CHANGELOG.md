@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-26
 
+- v0.1.7442 - engine: jawn-web A7 WebP lossy VP8 keyframe decode
 - v0.1.7441 - coding: claim verb for the shared claim board
 - v0.1.7440 - engine: jawn-web A6 seccomp and pivot_root confinement
 - v0.1.7439 - IDE Claims: open the slice context menu again and show parent job titles

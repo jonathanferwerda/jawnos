@@ -6119,6 +6119,16 @@ WebP: predictor, cross-colour, subtract-green and colour-indexing transforms
 colour cache and meta Huffman groups, verified pixel-for-pixel against libwebp
 on real encoder fixtures in `engine/crates/jawn-web/tests/fixtures/webp/`
 (`tests/a7_webp_decode.rs`). Lossy VP8 chunks remain open under job 00000336.
+
+### A7 WebP lossy VP8 decode landed 2026-12-26 (job 00000360)
+
+`engine/crates/jawn-web/src/image_decode/vp8.rs` decodes VP8 keyframe lossy
+WebP chunks: arithmetic partitions, headers, 4x4/8x8/16x16 intra prediction,
+inverse DCT/WHT, loop filter, libwebp fancy chroma upsampling and fixed-point
+YUV-to-RGB, with the RFC 6386 probability tables in `vp8_tables.rs`. Real
+libwebp lossy fixtures match libwebp RGBA pixel-for-pixel (max channel diff 0)
+in `tests/a7_webp_decode.rs`. Inter frames and VP8X/alpha lossy files remain
+unsupported.
 ### A6 live isolation landed 2026-12-26
 
 - **A6 guest Linux namespace isolation landed 2026-12-26 (job 00000311):**

@@ -3404,6 +3404,18 @@ The live host loop now keeps a real Manager page's async work alive:
   `engine/crates/jawn-web/tests/fixtures/webp/` are compared pixel-for-pixel
   against libwebp's RGBA output in `tests/a7_webp_decode.rs`. Lossy VP8 chunks
   remain open as the child job of 00000336.
+
+## A7 WebP lossy VP8 decode landed 2026-12-26 (job 00000360)
+
+- **VP8 keyframe decode landed 2026-12-26:** `src/image_decode/vp8.rs` and
+  `src/image_decode/vp8_tables.rs` decode lossy `VP8 ` chunks for still
+  keyframes: the partition arithmetic decoder, segment/filter/quant/token
+  headers, 4x4/8x8/16x16 intra prediction, inverse DCT/WHT, the loop filter,
+  libwebp's fancy chroma upsampling and fixed-point YUV-to-RGB. Real libwebp
+  lossy fixtures (solid, split and shape) in `tests/fixtures/webp/` are
+  compared pixel-for-pixel against libwebp's RGBA output in
+  `tests/a7_webp_decode.rs` (max channel diff 0). Inter frames and extended
+  VP8X/alpha lossy WebP remain unsupported.
 ## 48. A6 live isolation landed 2026-12-26
 
 - **A6 guest Linux namespace isolation landed 2026-12-26 (job 00000311):**

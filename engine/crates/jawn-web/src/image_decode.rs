@@ -10,7 +10,9 @@
 //!
 //! WebP decodes VP8L lossless images (predictor, cross-colour, subtract-green
 //! and colour-indexing transforms, LZ77, colour cache and meta Huffman
-//! groups); lossy VP8 chunks are reported as unsupported.
+//! groups) and VP8 keyframe lossy chunks (intra prediction, inverse DCT/WHT,
+//! loop filter, fancy chroma upsampling and libwebp fixed-point YUV-to-RGB);
+//! inter frames and VP8X/alpha lossy files are reported as unsupported.
 
 use jawn_ui::{Color, ImageData};
 
@@ -22,6 +24,9 @@ use crate::canvas::CanvasHub;
 use crate::net::{Credentials, Network, RequestInit, RequestMode};
 use crate::runtime::{JsError, JsRuntime, JsValue};
 use crate::storage::CookieJar;
+
+mod vp8;
+mod vp8_tables;
 
 /// Largest accepted width or height in pixels.
 pub const MAX_IMAGE_DIMENSION: u32 = 8192;
@@ -1241,7 +1246,7 @@ fn decode_webp(bytes: &[u8]) -> Result<ImageData, String> {
         return Err("invalid WebP header".to_string());
     }
     let mut offset = 12usize;
-    let mut lossy = false;
+    let mut lossy: Option<&[u8]> = None;
     while offset + 8 <= bytes.len() {
         let tag = &bytes[offset..offset + 4];
         let size = u32::from_le_bytes([
@@ -1261,15 +1266,14 @@ fn decode_webp(bytes: &[u8]) -> Result<ImageData, String> {
             return decode_vp8l(&bytes[start..end]);
         }
         if tag == b"VP8 " {
-            lossy = true;
+            lossy = Some(&bytes[start..end]);
         }
         offset = end + (size & 1);
     }
-    if lossy {
-        Err("lossy VP8 WebP is not supported yet".to_string())
-    } else {
-        Err("WebP has no VP8L image chunk".to_string())
+    if let Some(data) = lossy {
+        return vp8::decode_vp8(data);
     }
+    Err("WebP has no VP8L image chunk".to_string())
 }
 
 fn decode_png(bytes: &[u8]) -> Result<ImageData, String> {

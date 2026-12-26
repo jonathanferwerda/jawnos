@@ -17,6 +17,9 @@ fn check(name: &str, width: u32, height: u32) {
         "palette8" => include_bytes!("fixtures/webp/palette8.webp").as_slice(),
         "plasma48" => include_bytes!("fixtures/webp/plasma48.webp").as_slice(),
         "shape32" => include_bytes!("fixtures/webp/shape32.webp").as_slice(),
+        "lossy_solid16" => include_bytes!("fixtures/webp/lossy_solid16.webp").as_slice(),
+        "lossy_split16" => include_bytes!("fixtures/webp/lossy_split16.webp").as_slice(),
+        "lossy_shape32" => include_bytes!("fixtures/webp/lossy_shape32.webp").as_slice(),
         other => panic!("unknown fixture {other}"),
     };
     let expected = match name {
@@ -25,6 +28,9 @@ fn check(name: &str, width: u32, height: u32) {
         "palette8" => include_bytes!("fixtures/webp/palette8.rgba").as_slice(),
         "plasma48" => include_bytes!("fixtures/webp/plasma48.rgba").as_slice(),
         "shape32" => include_bytes!("fixtures/webp/shape32.rgba").as_slice(),
+        "lossy_solid16" => include_bytes!("fixtures/webp/lossy_solid16.rgba").as_slice(),
+        "lossy_split16" => include_bytes!("fixtures/webp/lossy_split16.rgba").as_slice(),
+        "lossy_shape32" => include_bytes!("fixtures/webp/lossy_shape32.rgba").as_slice(),
         other => panic!("unknown fixture {other}"),
     };
     assert_eq!(ImageFormat::detect(webp), Some(ImageFormat::WebP));
@@ -63,4 +69,11 @@ fn lossless_alpha_image_matches_libwebp() {
 fn lossless_shape_and_fractal_match_libwebp() {
     check("shape32", 32, 32);
     check("plasma48", 48, 48);
+}
+
+#[test]
+fn lossy_vp8_solid_split_and_shape_match_libwebp() {
+    check("lossy_solid16", 16, 16);
+    check("lossy_split16", 16, 16);
+    check("lossy_shape32", 32, 32);
 }
