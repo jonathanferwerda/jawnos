@@ -1105,7 +1105,7 @@ sub tool_list {
 			inputSchema => {
 				type => 'object',
 				properties => {
-					action => { type => 'string', enum => ['claim', 'release', 'message'] },
+					action => { type => 'string', enum => ['claim', 'release', 'message', 'reply'] },
 					goal => { type => 'string' },
 					paths => { type => 'array', items => { type => 'string' } },
 					task => { type => 'string' },
@@ -1116,6 +1116,9 @@ sub tool_list {
 					to => { type => 'string', description => 'Message recipient: claim id, task or agent (optional for an emergency broadcast)' },
 					text => { type => 'string', description => 'Message text for the other agent' },
 					priority => { type => 'string', enum => ['normal', 'high', 'emergency'], description => 'For message: high is appended once to the recipient\'s next jawnos tool result; emergency broadcasts it to every other agent the same way; normal waits in inbox' },
+					reply_to => { type => 'string', description => 'Message/reply: the id of the message being answered' },
+					reply_all => { type => 'boolean', description => 'Message/reply: answer every participant of the parent note, not only its sender' },
+					status => { type => 'string', enum => ['ack', 'affirm', 'dismiss'], description => 'Message/reply: reply status - ack (seen), affirm (accepted) or dismiss (declined)' },
 					agent => { type => 'string' },
 					id => { type => 'string' },
 					force => { type => 'boolean' },
@@ -1196,7 +1199,7 @@ sub tool_list {
 			inputSchema => {
 				type => 'object',
 				properties => {
-					action => { type => 'string', enum => ['create','join','add','remove','leader','status','roster','list','send','receive','wait','ack','result','close','heartbeat','reap','peasant'], description => 'team subcommand; list is the default; join adds the acting agent to an existing team; peasant wraps the idle-worker pool' },
+					action => { type => 'string', enum => ['create','join','add','remove','leader','status','roster','list','send','reply','receive','wait','ack','result','close','heartbeat','reap','peasant'], description => 'team subcommand; list is the default; join adds the acting agent to an existing team; reply answers a message in the team mailbox (reply_to, reply_all, status); peasant wraps the idle-worker pool' },
 					op => { type => 'string', description => 'peasant: register/park, await (park and bounded wait), list, take/conscript, return/yield, heartbeat/ping, reap, remove/dismiss' },
 					character => { type => 'string', description => 'peasant register/await: character id for the work profile and model resolver' },
 					model => { type => 'string', description => 'peasant register/await: requested model; the character resolver names a fallback reason when unreachable' },
@@ -1212,10 +1215,12 @@ sub tool_list {
 					host => { type => 'string', description => 'add/create: worker host' },
 					leader => { type => 'string', description => 'create/add: leader agent id to designate or promote' },
 					notify => { type => 'boolean', description => 'add/join: post the high-priority "worker joined, you are leader" note to the leader (add opt-in; join on by default, notify:false suppresses it)' },
-					type => { type => 'string', description => 'send: message type, e.g. assign/ready/error (default assign)' },
-					priority => { type => 'string', description => 'send: normal/high/emergency' },
+					type => { type => 'string', description => 'send: message type, e.g. assign/note/ready/error (default note; assign creates a correlated assignment)' },
+					priority => { type => 'string', description => 'send/reply: normal/high/emergency' },
 					correlation_id => { type => 'string', description => 'assign/ack/result correlation id' },
 					reply_to => { type => 'string', description => 'reply-to / correlation fallback' },
+					reply_all => { type => 'boolean', description => 'send/reply: answer every participant of the parent message, not only its sender' },
+					status => { type => 'string', enum => ['ack', 'affirm', 'dismiss'], description => 'reply/send: reply status - ack, affirm or dismiss on a correlated assignment' },
 					root_job => { type => 'string', description => 'create: board job id the team works' },
 					task => { type => 'string', description => 'create: task slug' },
 					status => { type => 'string', description => 'status/heartbeat: member status (joined/ready/busy/done/lost) or lease state' },
@@ -4866,7 +4871,7 @@ sub call_team_tool {
 	my ($args) = @_;
 	$args = {} unless ref $args eq 'HASH';
 	my $scope = privacy_scope_arg($args);
-	my $e = check_keys($args, qw(action id op to text member role thread host leader notify type priority correlation_id reply_to root_job task status since_id wait timeout all agent worktree cwd scope character model model_reason capabilities note ttl joins if_missing));
+	my $e = check_keys($args, qw(action id op to text member role thread host leader notify type priority correlation_id reply_to reply_all status root_job task status since_id wait timeout all agent worktree cwd scope character model model_reason capabilities note ttl joins if_missing));
 	return _bad_arg($e) if defined $e;
 
 	my ($root, $err) = claim_target($args, $scope);
@@ -4880,7 +4885,7 @@ sub call_team_tool {
 	return _bad_arg('agent must be a non-empty string') unless is_str($self) && length $self;
 
 	my $do = lc(defined $args->{'action'} && !ref $args->{'action'} ? "$args->{'action'}" : 'list');
-	my @cmds = qw(create join add remove leader status roster list send receive wait ack result close heartbeat reap peasant);
+	my @cmds = qw(create join add remove leader status roster list send reply receive wait ack result close heartbeat reap peasant);
 	return _bad_arg("action must be one of: " . join(' ', @cmds))
 		unless grep { $_ eq $do } @cmds;
 
@@ -4929,7 +4934,7 @@ sub call_team_tool {
 	}
 
 	my @argv = ($do, '--json');
-	my $as_from = ($do =~ /^(?:send|ack|result|close|reap|add)$/) ? 1 : 0;
+	my $as_from = ($do =~ /^(?:send|reply|ack|result|close|reap|add)$/) ? 1 : 0;
 	my $as_self = ($do =~ /^(?:receive|wait|heartbeat|create|join)$/) ? 1 : 0;
 	push @argv, '--from', $self if $as_from;
 	push @argv, '--agent', $self if $as_self;
@@ -4950,6 +4955,8 @@ sub call_team_tool {
 		my $v = $ts->($args->{$k});
 		push @argv, "--$flag{$k}", $v if defined $v && length $v;
 	}
+	push @argv, '--reply-all' if $args->{'reply_all'} && "$args->{'reply_all'}" ne '0';
+	push @argv, '--all' if $args->{'all'} && "$args->{'all'}" ne '0';
 
 	if ($do eq 'wait' || ($do eq 'receive' && exists $args->{'wait'})) {
 		my $secs = $args->{'wait'} // $args->{'timeout'} // 25;
@@ -5198,6 +5205,7 @@ sub claim_piggyback_result {
 	}
 	my $errors = (ref $result eq 'HASH' && $result->{'isError'}) ? 1 : 0;
 	my $inbox = !$errors && $name eq 'jawnos_claims' && defined $args->{'action'} && $args->{'action'} eq 'inbox';
+	my $claims_dir = defined $GIT_COMMON && length $GIT_COMMON ? "$GIT_COMMON/agent-claims" : '';
 	my @msgs;
 	lock($CLAIM_LOCK);
 	claim_delivered_load($agent);
@@ -5208,7 +5216,7 @@ sub claim_piggyback_result {
 		my $v = $CLAIM_MSG_CACHE{$id};
 		next unless length $v > 2 && substr($v, 0, 2) eq 'H:';
 		my $m = eval { $JSON->decode(substr($v, 2)) };
-		next unless &subs::claim_message_matches_agent($m, $agent);
+		next unless &subs::claim_message_matches_agent($m, $agent, (length $claims_dir ? { claims_dir => $claims_dir } : undef));
 		next if $CLAIM_DELIVERED{"$agent|$id"};
 		push @deliver, [ $id, $m ];
 	}
@@ -5241,6 +5249,7 @@ sub claim_pending_high_for {
 		return 0 unless $ok;
 	}
 	my $pending = 0;
+	my $claims_hi_dir = defined $GIT_COMMON && length $GIT_COMMON ? "$GIT_COMMON/agent-claims" : '';
 	lock($CLAIM_LOCK);
 	claim_delivered_load($agent);
 	for my $id (claim_scan_high()) {
@@ -5251,7 +5260,7 @@ sub claim_pending_high_for {
 		my $v = $CLAIM_MSG_CACHE{$id};
 		next unless length $v > 2 && substr($v, 0, 2) eq 'H:';
 		my $m = eval { $JSON->decode(substr($v, 2)) };
-		next unless &subs::claim_message_matches_agent($m, $agent);
+		next unless &subs::claim_message_matches_agent($m, $agent, (length $claims_hi_dir ? { claims_dir => $claims_hi_dir } : undef));
 		$pending = 1;
 		last;
 	}
@@ -5261,11 +5270,12 @@ sub claim_pending_high_for {
 sub call_claim_tool {
 	my ($args) = @_;
 	my $scope = privacy_scope_arg($args);
-	my $e = check_keys($args, qw(action goal paths task next note shared exclusive to text priority agent id job worktree cwd ttl force scope));
+	my $e = check_keys($args, qw(action goal paths task next note shared exclusive to text priority agent id job worktree cwd ttl force scope reply_to reply_all status));
 	return _bad_arg($e) if defined $e;
 	my $action = defined $args->{'action'} ? $args->{'action'} : 'claim';
-	return _bad_arg('action must be claim, release or message')
-		unless is_str($action) && ($action eq 'claim' || $action eq 'release' || $action eq 'message');
+	return _bad_arg('action must be claim, release, message or reply')
+		unless is_str($action) && ($action eq 'claim' || $action eq 'release' || $action eq 'message' || $action eq 'reply');
+	return _bad_arg('reply_all must be a boolean') if exists $args->{'reply_all'} && !is_bool($args->{'reply_all'});
 	return _bad_arg('force must be a boolean') if exists $args->{'force'} && !is_bool($args->{'force'});
 	return _bad_arg('shared must be a boolean') if exists $args->{'shared'} && !is_bool($args->{'shared'});
 	return _bad_arg('exclusive must be a boolean') if exists $args->{'exclusive'} && !is_bool($args->{'exclusive'});
@@ -5280,25 +5290,50 @@ sub call_claim_tool {
 	$root = real_path($REPO) || $REPO unless defined $root && length $root;
 	return _bad_arg('the target checkout is not readable') unless -d $root;
 
-	if ($action eq 'message') {
+	if ($action eq 'message' || $action eq 'reply') {
 		my ($to, $text) = ($args->{'to'}, $args->{'text'});
 		my $priority = defined $args->{'priority'} ? $args->{'priority'} : 'normal';
 		return _bad_arg('priority must be normal, high or emergency')
 			unless is_str($priority) && ($priority eq 'normal' || $priority eq 'high' || $priority eq 'emergency');
-		$to = 'all' if !defined $to && $priority eq 'emergency';
+		my $reply_to = defined $args->{'reply_to'} ? $args->{'reply_to'} : $args->{'id'};
+		if (defined $reply_to) {
+			return _bad_arg('reply_to must be a message id') unless is_str($reply_to) && length $reply_to;
+			$reply_to = privacy_restore_text($reply_to, $scope);
+		}
+		my $reply_all = exists $args->{'reply_all'} ? ($args->{'reply_all'} && "$args->{'reply_all'}" ne '0' ? 1 : 0) : 0;
+		my $st = defined $args->{'status'} ? $args->{'status'} : '';
+		if (defined $args->{'status'}) {
+			return _bad_arg('status must be ack, affirm or dismiss')
+				unless is_str($st) && $st =~ /^(?:ack|affirm|dismiss|acknowledge|acknowledged|accept|accepted|approve|approved|yes|decline|declined|reject|rejected|no)$/i;
+			$st = lc $st;
+		}
+		$to = 'all' if $action eq 'message' && !defined $to && $priority eq 'emergency';
 		return _bad_arg('message wants to (claim id, task or agent)')
-			unless is_str($to) && length $to;
+			unless ($action eq 'reply' && ($reply_all || !defined $to)) || (is_str($to) && length $to);
+		return _bad_arg('reply wants reply_to (the message id)')
+			if $action eq 'reply' && !defined $reply_to;
 		return _bad_arg('message wants text (the change)')
 			unless is_str($text) && length $text;
-		$to = privacy_restore_text($to, $scope);
+		$to = privacy_restore_text($to, $scope) if defined $to && is_str($to);
 		$text = privacy_restore_text($text, $scope);
-		return _bad_arg('to is too long') if length $to > 400;
+		return _bad_arg('to is too long') if defined $to && length $to > 400;
 		return _bad_arg('text is too long') if length $text > 4000;
 		my $agent = defined $args->{'agent'} ? $args->{'agent'} : claim_default_agent($scope);
 		return _bad_arg('agent must be a non-empty string')
 			unless is_str($agent) && length $agent;
 		$agent = privacy_restore_text($agent, $scope);
-		return claim_run($root, $scope, 'message', '--to', $to, '--text', $text, '--priority', $priority, '--agent', $agent);
+		if ($action eq 'reply') {
+			my @r = ('reply', '--id', $reply_to, '--text', $text, '--priority', $priority, '--agent', $agent);
+			push @r, '--to', $to if defined $to && is_str($to) && length $to;
+			push @r, '--all' if $reply_all;
+			push @r, '--status', $st if length $st;
+			return claim_run($root, $scope, @r);
+		}
+		my @a = ('message', '--to', $to, '--text', $text, '--priority', $priority, '--agent', $agent);
+		push @a, '--reply-to', $reply_to if defined $reply_to && length $reply_to;
+		push @a, '--reply-all' if $reply_all;
+		push @a, '--status', $st if length $st;
+		return claim_run($root, $scope, @a);
 	}
 
 	my @argv = ($action);

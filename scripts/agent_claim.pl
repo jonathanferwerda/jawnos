@@ -11,6 +11,9 @@
 #   perl scripts/agent_claim.pl claim --goal "..." --paths lib/Coop.pm --shared
 #   perl scripts/agent_claim.pl message --to 00000001 --text "changing Coop.pm"
 #   perl scripts/agent_claim.pl message --to 00000001 --text "stop" --priority high
+#   perl scripts/agent_claim.pl message --to 00000001 --reply-to 00000009 --text "ok" --status affirm
+#   perl scripts/agent_claim.pl reply --id 00000009 --text "on it" --status ack
+#   perl scripts/agent_claim.pl reply --id 00000009 --text "same here" --all
 #   perl scripts/agent_claim.pl inbox [--all] [--json]
 #   perl scripts/agent_claim.pl release
 #   perl scripts/agent_claim.pl release --id 7
@@ -53,7 +56,14 @@
 # inbox with `inbox [--all]`; messages live beside claims in messages/. A
 # message with --priority high is delivered once to its recipient (MCP or
 # Coding agent) and one with --priority emergency is broadcast to every agent
-# on its next tool result; --to may be omitted for an emergency.
+# on its next tool result; --to may be omitted for an emergency. A message may
+# answer another (--reply-to ID, optional --reply-all) and carry a reply status
+# (--status ack|affirm|dismiss). `reply --id ID --text TEXT` answers a note: it
+# goes to the parent's sender unless --to names another target, and --all
+# addresses every participant of the parent note except the sender. Every
+# written message is pushed to the house's live pages over the websocket worker
+# (best effort: agent_message + agent_claims changed) so an open Claims pane
+# refreshes at once.
 # release --worktree PATH is the system path the lander and worktree_gc use
 # after removing a worktree (no owner check); any other release removes only
 # the caller's own claim unless --force.
@@ -67,7 +77,7 @@ use utf8;
 
 use Cwd qw(abs_path getcwd);
 use Fcntl qw(:flock);
-use File::Basename qw(basename);
+use File::Basename qw(basename dirname);
 use File::Path qw(make_path);
 use Getopt::Long qw(GetOptions);
 use IPC::Open3 qw(open3);
@@ -130,6 +140,75 @@ sub release_owner_ok {
 my $JSON     = JSON::PP->new->utf8->canonical->pretty;
 my $JSON_ONE = JSON::PP->new->utf8->canonical;
 
+# The message rules (reply status, reply-all recipients, thread, agent-family
+# match, realtime push) live in Domain/ClaimMessages.pm, shared with the MCP
+# server and the Coding agent. The script loads the module on demand so it stays
+# a standalone CLI with no house boot; a fixture repo without the file gets the
+# script's own minimal fallbacks and still runs.
+my $CLAIM_MESSAGES_LOADED = 0;
+sub claim_messages_ready {
+	return 1 if $CLAIM_MESSAGES_LOADED;
+	my $root = abs_path(dirname(abs_path($0)) . '/..');
+	for my $cand ("$root/lib/JawnOS/Domain/ClaimMessages.pm",
+		(defined $ENV{'JAWNOS_CLAIM_MESSAGES'} ? $ENV{'JAWNOS_CLAIM_MESSAGES'} : ())) {
+		next unless -f $cand;
+		my $ok = eval { require $cand; 1 };
+		$CLAIM_MESSAGES_LOADED = 1 if $ok;
+		last;
+	}
+	return $CLAIM_MESSAGES_LOADED;
+}
+
+# Fallbacks used only when Domain/ClaimMessages.pm is not beside the script (a
+# bare fixture copy): the same three rules, kept tiny on purpose.
+sub _msg_agent_match {
+	my ($target, $agent) = @_;
+	return 0 unless defined $target && defined $agent && length $target && length $agent;
+	return 1 if $target eq $agent;
+	my ($tb) = $target =~ m{^([^/]+)/};
+	my ($ab) = $agent =~ m{^([^/]+)/};
+	$tb //= $target;
+	$ab //= $agent;
+	return 0 unless $tb eq $ab;
+	return 0 unless $tb =~ m{^mcp:} || $tb eq 'coding-agent';
+	return 1 if $target !~ m{/} || $agent !~ m{/};
+	return 0;
+}
+sub _msg_status {
+	my ($v) = @_;
+	return '' unless defined $v && !ref $v;
+	my $s = lc "$v";
+	$s =~ s/^\s+|\s+$//g;
+	return 'ack' if $s eq 'ack' || $s eq 'acknowledge' || $s eq 'acknowledged';
+	return 'affirm' if $s eq 'affirm' || $s eq 'affirmed' || $s eq 'accept' || $s eq 'accepted' || $s eq 'approve' || $s eq 'approved' || $s eq 'yes';
+	return 'dismiss' if $s eq 'dismiss' || $s eq 'dismissed' || $s eq 'decline' || $s eq 'declined' || $s eq 'reject' || $s eq 'rejected' || $s eq 'no';
+	return '';
+}
+sub _msg_thread_of {
+	my ($m) = @_;
+	return '' unless ref $m eq 'HASH';
+	return "$m->{'thread'}" if defined $m->{'thread'} && length $m->{'thread'};
+	return "$m->{'id'}" if defined $m->{'id'} && length $m->{'id'};
+	return '';
+}
+sub _msg_reply_recipients {
+	my ($parent, $self) = @_;
+	return [] unless ref $parent eq 'HASH';
+	my (@out, %seen);
+	my $push = sub {
+		my ($a) = @_;
+		return unless defined $a && !ref $a && length "$a";
+		return if $a eq 'all' || $a eq 'leader' || $a =~ /^\d+$/ || $a =~ m{^team:};
+		return if defined $self && length $self && $a eq $self;
+		return if $seen{$a}++;
+		push @out, $a;
+	};
+	$push->($parent->{'from'});
+	$push->($parent->{'to'});
+	$push->($_) for @{ ref $parent->{'to_agents'} eq 'ARRAY' ? $parent->{'to_agents'} : [] };
+	return \@out;
+}
+
 # The paths docs/AGENTS-concurrency.md calls hot: nearly every task touches
 # them, so sharing one is expected and reported, not refused.
 my @HOT_EXACT = (
@@ -178,6 +257,9 @@ my %opt = (
 	'to'    => undef,
 	'text'  => undef,
 	'priority' => undef,
+	'reply-to' => undef,
+	'reply-all' => 0,
+	'status' => undef,
 	'job'   => undef,
 	'no_job' => 0,
 	'phase' => undef,
@@ -206,6 +288,9 @@ GetOptions(
 	'to=s'          => \$opt{'to'},
 	'text=s'        => \$opt{'text'},
 	'priority=s'    => \$opt{'priority'},
+	'reply-to=s'    => \$opt{'reply-to'},
+	'reply-all'     => \$opt{'reply-all'},
+	'status=s'      => \$opt{'status'},
 	'phase=s'       => \$opt{'phase'},
 	'tool=s'        => \$opt{'tool'},
 	'lease=s'       => \$opt{'lease'},
@@ -225,10 +310,11 @@ elsif ($cmd eq 'release') { cmd_release($root, $common) }
 elsif ($cmd eq 'prune')   { cmd_prune($root, $common) }
 elsif ($cmd eq 'warn')    { cmd_warn($root, $common) }
 elsif ($cmd eq 'message') { cmd_message($root, $common) }
+elsif ($cmd eq 'reply')   { cmd_reply($root, $common) }
 elsif ($cmd eq 'inbox')   { cmd_inbox($root, $common) }
 elsif ($cmd eq 'pulse')   { cmd_pulse($root, $common) }
 elsif ($cmd eq 'write-guard') { cmd_write_guard($root, $common) }
-else { fail(2, "unknown command '$cmd' (want claim, list, check, warn, release, prune, message, inbox, pulse or write-guard)") }
+else { fail(2, "unknown command '$cmd' (want claim, list, check, warn, release, prune, message, reply, inbox, pulse or write-guard)") }
 
 sub usage {
 	my ($code) = @_;
@@ -252,7 +338,12 @@ agent_claim.pl - the shared claim board for agents working this repo at once
   perl scripts/agent_claim.pl prune [--json] [--ttl SECONDS]
   perl scripts/agent_claim.pl message --to TARGET --text TEXT
                                     [--priority normal|high|emergency] [--agent ID]
+                                    [--reply-to ID] [--reply-all]
+                                    [--status ack|affirm|dismiss]
                                     (--to may be omitted when priority emergency)
+  perl scripts/agent_claim.pl reply --id ID --text TEXT [--all]
+                                    [--status ack|affirm|dismiss]
+                                    [--priority normal|high|emergency] [--to TARGET]
   perl scripts/agent_claim.pl inbox [--all] [--agent ID] [--json]
   perl scripts/agent_claim.pl pulse [--id N | --worktree PATH | --agent ID]
                                     [--phase working|landing|blocked|review]
@@ -1371,20 +1462,74 @@ sub cmd_message {
 	$priority =~ s/^\s+|\s+$//g;
 	fail(2, 'priority must be normal, high or emergency')
 		unless $priority eq 'normal' || $priority eq 'high' || $priority eq 'emergency';
-	$to = 'all' if $priority eq 'emergency' && !length $to;
-	fail(2, 'message wants --to <claim-id|task|agent>') unless length $to;
-	fail(2, 'message wants --text "the change"') unless length $text;
-	my $msg;
+	my $status = defined $opt{'status'} && length $opt{'status'} ? lc $opt{'status'} : '';
+	$status =~ s/^\s+|\s+$//g;
+	my $msg = _write_note($root, $dir, $agent, $to, $text, $priority, $status,
+		$opt{'reply-to'}, $opt{'reply-all'});
+	_print_note($msg);
+}
+
+# One written note: the shared path for `message` and `reply`. Resolves claim
+# targets under the board lock, links reply_to/thread, normalises the reply
+# status, writes the file and pushes the realtime websocket frame. Returns the
+# stored message hash.
+sub _write_note {
+	my ($root, $dir, $agent, $to, $text, $priority, $status, $reply_to, $reply_all) = @_;
+	$to = '' unless defined $to && !ref $to;
+	$to =~ s/^\s+|\s+$//g;
+	$text = '' unless defined $text && !ref $text;
+	$priority = 'normal' unless defined $priority && length $priority;
+	my $reply_id = '';
+	if (defined $reply_to && !ref $reply_to && length "$reply_to") {
+		$reply_id = lc "$reply_to";
+		$reply_id =~ s/^\s+|\s+$//g;
+		$reply_id =~ s/^#//;
+		$reply_id = pad_id($reply_id);
+	}
+	my $st = '';
+	if (defined $status && !ref $status && length "$status") {
+		$st = claim_messages_ready() && defined &subs::claim_message_reply_status
+			? &subs::claim_message_reply_status($status) : _msg_status($status);
+		fail(2, 'status must be ack, affirm or dismiss') unless length $st;
+	}
+	my $stored;
 	with_lock($dir, sub {
+		my @messages = read_messages($dir);
+		my %by_id = map { ($_->{'id'} // '') => $_ } @messages;
+		my $parent = length $reply_id ? $by_id{$reply_id} : undef;
+		if (length $reply_id && !$parent) {
+			# A parent may be in the board's messages dir reached another way
+			# (team message, padded/unpadded id): try the padded form too.
+			my $pad = pad_id($reply_id);
+			$parent = $by_id{$pad} if length $pad && $by_id{$pad};
+			$reply_id = $pad if $parent && $pad;
+		}
+		if (defined $reply_all && $reply_all) {
+			fail(2, 'reply-all wants --reply-to <message id>') unless length $reply_id && $parent;
+			my $list = claim_messages_ready() && defined &subs::claim_message_reply_recipients
+				? &subs::claim_message_reply_recipients($parent, $agent)
+				: _msg_reply_recipients($parent, $agent);
+			$to = @$list ? join(',', @$list) : ($parent->{'from'} // '');
+		}
+		if ($priority eq 'emergency' && !length $to) { $to = 'all'; }
+		fail(2, 'message wants --to <claim-id|task|agent>') unless length $to;
+		fail(2, 'message wants --text "the change"') unless length $text;
 		my $ttl = ttl($opt{'ttl'});
 		my @claims = grep { !stale_reason($_, $ttl) } read_claims($dir);
-		my @targets = grep {
-			($_->{'id'} // '') eq pad_id($to)
-				|| ($_->{'id'} // '') eq $to
-				|| ($_->{'task'} // '') eq $to
-				|| ($_->{'agent'} // '') eq $to
-		} @claims;
-		my @messages = read_messages($dir);
+		my @targets;
+		for my $t (split /,/, $to) {
+			my $one = $t;
+			$one =~ s/^\s+|\s+$//g;
+			next unless length $one;
+			push @targets, grep {
+				($_->{'id'} // '') eq pad_id($one)
+					|| ($_->{'id'} // '') eq $one
+					|| ($_->{'task'} // '') eq $one
+					|| ($_->{'agent'} // '') eq $one
+			} @claims;
+		}
+		my %seen_t = map { ($_->{'id'} // '') => $_ } @targets;
+		@targets = values %seen_t;
 		my $id = next_id(\@messages);
 		my %m = (
 			id       => $id,
@@ -1396,11 +1541,52 @@ sub cmd_message {
 			worktree => $root,
 			branch   => current_branch(),
 		);
+		if (length $reply_id) {
+			$m{'reply_to'} = $reply_id;
+			my $thread = $parent ? (claim_messages_ready() && defined &subs::claim_message_thread_of
+				? &subs::claim_message_thread_of($parent) : _msg_thread_of($parent)) : '';
+			$m{'thread'} = length $thread ? $thread : $reply_id;
+			$m{'type'} = 'reply';
+		}
+		if (length $st) {
+			$m{'status'} = $st;
+			$m{'type'} = 'reply' unless defined $m{'type'};
+		}
 		$m{'to_claims'} = [ map { $_->{'id'} } @targets ] if @targets;
 		$m{'to_agents'} = [ map { $_->{'agent'} // '' } @targets ] if @targets;
 		write_message($dir, \%m);
-		$msg = \%m;
+		$stored = \%m;
 	});
+	_push_note($common, $stored);
+	return $stored;
+}
+
+sub _push_note {
+	my ($common, $m) = @_;
+	return 0 unless ref $m eq 'HASH';
+	return 0 unless claim_messages_ready() && defined &subs::claim_message_push;
+	my $frame = {
+		agent_message => {
+			id => ($m->{'id'} // ''),
+			from => ($m->{'from'} // ''),
+			to => ($m->{'to'} // ''),
+			type => ($m->{'type'} // ''),
+			priority => ($m->{'priority'} // 'normal'),
+			status => ($m->{'status'} // ''),
+			reply_to => ($m->{'reply_to'} // ''),
+			thread => ($m->{'thread'} // ''),
+			text => substr(($m->{'text'} // ''), 0, 160),
+			time => ($m->{'time'} // time()),
+		},
+		agent_claims => 'changed',
+	};
+	my $ok = eval { &subs::claim_message_push($common, '', $frame) ? 1 : 0 };
+	return $ok ? 1 : 0;
+}
+
+sub _print_note {
+	my ($msg) = @_;
+	return unless ref $msg eq 'HASH';
 	if ($opt{'json'}) {
 		print $JSON_ONE->encode({ ok => JSON::PP::true, message => $msg }), "\n";
 		return;
@@ -1408,21 +1594,62 @@ sub cmd_message {
 	print 'message ', $msg->{'id'}, '  ', $msg->{'from'}, ' -> ', $msg->{'to'}, "\n";
 	print '  priority: ', $msg->{'priority'}, (($msg->{'priority'} // '') eq 'emergency' ? ' (broadcast to all)' : ''), "\n"
 		if ($msg->{'priority'} // 'normal') ne 'normal';
+	print '  status: ', $msg->{'status'}, "\n" if defined $msg->{'status'} && length $msg->{'status'};
+	print '  reply to: ', $msg->{'reply_to'}, "\n" if defined $msg->{'reply_to'} && length $msg->{'reply_to'};
 	print '  text: ', $msg->{'text'}, "\n";
+}
+
+sub cmd_reply {
+	my ($root, $common) = @_;
+	my $dir   = claims_dir($common);
+	my $agent = defined $opt{'agent'} && length $opt{'agent'} ? $opt{'agent'} : default_agent();
+	my $text = defined $opt{'text'} ? $opt{'text'} : '';
+	my $reply_id = defined $opt{'reply-to'} && length $opt{'reply-to'} ? $opt{'reply-to'}
+		: (defined $opt{'id'} && length $opt{'id'} ? $opt{'id'} : '');
+	fail(2, 'reply wants --id <message id> (or --reply-to)') unless length $reply_id;
+	fail(2, 'reply wants --text "..."') unless length $text;
+	my $priority = defined $opt{'priority'} && length $opt{'priority'} ? lc $opt{'priority'} : 'normal';
+	$priority =~ s/^\s+|\s+$//g;
+	fail(2, 'priority must be normal, high or emergency')
+		unless $priority eq 'normal' || $priority eq 'high' || $priority eq 'emergency';
+	my $status = defined $opt{'status'} && length $opt{'status'} ? $opt{'status'} : '';
+	my $to = defined $opt{'to'} ? $opt{'to'} : '';
+	$to =~ s/^\s+|\s+$//g;
+	my $reply_all = $opt{'reply-all'} || $opt{'all'};
+	my $clean = lc $reply_id;
+	$clean =~ s/^\s+|\s+$//g;
+	$clean =~ s/^#//;
+	$clean = pad_id($clean);
+	# Find the parent: the messages store holds claim notes; a team message
+	# might live in the same dir (AgentTeams reuses it), so the same lookup works.
+	my @messages = read_messages($dir);
+	my ($parent) = grep { ($_->{'id'} // '') eq $clean } @messages;
+	if (!$parent) { fail(1, "no message $clean to reply to"); }
+	if (!$reply_all && !length $to) {
+		my $from = $parent->{'from'} // '';
+		$to = $from if defined $from && length $from;
+	}
+	my $msg = _write_note($root, $dir, $agent, $to, $text, $priority, $status, $clean, $reply_all);
+	_print_note($msg);
 }
 
 sub inbox_matches {
 	my ($m, $agent, $mine_ids, $mine_tasks) = @_;
 	return 1 if ($m->{'priority'} // '') eq 'emergency';
 	my $to = $m->{'to'} // '';
-	return 1 if $to eq $agent;
+	my $am = claim_messages_ready() && defined &subs::claim_message_agent_match
+		? \&subs::claim_message_agent_match : \&_msg_agent_match;
+	return 1 if $am->($to, $agent);
+	for my $t (split /,/, $to) {
+		return 1 if $am->($t, $agent);
+	}
 	return 1 if $mine_ids->{$to};
 	return 1 if $mine_tasks->{$to};
 	for my $id (@{ $m->{'to_claims'} || [] }) {
 		return 1 if $mine_ids->{$id} || $mine_ids->{pad_id($id)};
 	}
 	for my $a (@{ $m->{'to_agents'} || [] }) {
-		return 1 if $a eq $agent;
+		return 1 if $am->($a, $agent);
 	}
 	return 0;
 }

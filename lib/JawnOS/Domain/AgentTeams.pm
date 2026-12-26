@@ -27,9 +27,10 @@ my $LOCK_NAME     = '.lock';
 my $JSON      = JSON::PP->new->utf8->canonical;
 my $JSON_ONE  = JSON::PP->new->utf8->canonical;
 
-my %TYPES = map { $_ => 1 } qw(join assign ack result ready error heartbeat shutdown);
-my %STATUSES = map { $_ => 1 } qw(joined ready busy acked replied done lost);
+my %TYPES = map { $_ => 1 } qw(join assign ack result ready error heartbeat shutdown note reply);
+my %STATUSES = map { $_ => 1 } qw(joined ready busy acked replied affirmed dismissed done lost);
 my %ROLES = map { $_ => 1 } qw(leader worker);
+my %REPLY_STATUS = map { $_ => 1 } qw(ack affirm dismiss);
 
 # ---- paths / io -------------------------------------------------------------
 
@@ -107,6 +108,13 @@ sub agent_team_next_numeric_id {
 
 sub agent_team_correlation_id {
 	return sprintf('corr-%d-%06d', time(), int(rand(1_000_000)));
+}
+
+sub agent_team_pad_id {
+	my ($id) = @_;
+	$id = '' unless defined $id;
+	return sprintf('%08d', $id) if $id =~ /^\d+$/;
+	return $id;
 }
 
 sub agent_team_valid_id {
@@ -412,6 +420,42 @@ sub agent_team_address_parse {
 	return { kind => 'direct', agent => $addr, raw => $addr };
 }
 
+# A reply status (ack/affirm/dismiss) with the word forms a person or agent
+# may type normalised to the three canonical values; '' when not a status.
+sub agent_team_reply_status {
+	my ($v) = @_;
+	return '' unless defined $v && !ref $v;
+	my $s = lc "$v";
+	$s =~ s/^\s+|\s+$//g;
+	return 'ack' if $s eq 'ack' || $s eq 'acknowledge' || $s eq 'acknowledged';
+	return 'affirm' if $s eq 'affirm' || $s eq 'affirmed' || $s eq 'accept' || $s eq 'accepted' || $s eq 'approve' || $s eq 'approved' || $s eq 'yes';
+	return 'dismiss' if $s eq 'dismiss' || $s eq 'dismissed' || $s eq 'decline' || $s eq 'declined' || $s eq 'reject' || $s eq 'rejected' || $s eq 'no';
+	return '';
+}
+
+# Every recipient of a team message except the replying agent, resolved from
+# the stored to_agents and the sender, for a reply-all.
+sub agent_team_reply_recipients {
+	my ($parent, $self) = @_;
+	return [] unless ref $parent eq 'HASH';
+	my @out;
+	my %seen;
+	my $push = sub {
+		my ($a) = @_;
+		return unless defined $a && !ref $a && length "$a";
+		my $v = "$a";
+		$v =~ s/^\s+|\s+$//g;
+		return unless length $v;
+		return if $v eq 'all' || $v eq 'leader' || $v =~ m{^team:};
+		return if defined $self && length $self && $v eq $self;
+		return if $seen{$v}++;
+		push @out, $v;
+	};
+	$push->($parent->{'from'});
+	for my $a (@{ ref $parent->{'to_agents'} eq 'ARRAY' ? $parent->{'to_agents'} : [] }) { $push->($a); }
+	return \@out;
+}
+
 sub agent_team_recipients {
 	my ($parsed, $roster, $sender) = @_;
 	my @agents;
@@ -427,7 +471,12 @@ sub agent_team_recipients {
 		my $id = $parsed->{'team'};
 		if ($roster && (!$roster->{'id'} || $roster->{'id'} eq $id)) {
 			my $a = $parsed->{'agent'};
-			@agents = ($a) if $roster->{'members'}{$a};
+			if (defined $a && $a eq 'leader') {
+				@agents = ($roster->{'leader'}) if defined $roster->{'leader'} && length $roster->{'leader'};
+			}
+			else {
+				@agents = ($a) if $roster->{'members'}{$a};
+			}
 		}
 	} elsif ($kind eq 'leader') {
 		if ($roster && defined $roster->{'leader'} && length $roster->{'leader'}) {
@@ -464,34 +513,87 @@ sub agent_team_message_validate {
 	} elsif ($type eq 'result' || $type eq 'ack' || $type eq 'error') {
 		my $corr = $m->{'correlation_id'} // $m->{'reply_to'};
 		return (0, "$type requires correlation_id or reply_to") unless defined $corr && length $corr;
+	} elsif ($type eq 'reply') {
+		return (0, 'reply requires reply_to') unless defined $m->{'reply_to'} && length $m->{'reply_to'};
 	}
 	return (1, '');
 }
 
 # assignment state machine: queued -> acked -> replied; error from any active.
+# affrm/dismiss come from a reply status and are terminal (never reaped).
 sub agent_team_assignment_transition {
 	my ($state, $event) = @_;
 	$state = 'queued' unless defined $state && length $state;
 	my %next = (
-		queued  => { ack => 'acked', result => 'replied', error => 'error', assign => 'queued' },
-		acked   => { result => 'replied', error => 'error', ack => 'acked' },
-		replied => { result => 'replied', ack => 'replied' },
-		error   => { result => 'error', ack => 'error', error => 'error' },
+		queued   => { ack => 'acked', result => 'replied', error => 'error', assign => 'queued', affirm => 'affirmed', dismiss => 'dismissed' },
+		acked    => { result => 'replied', error => 'error', ack => 'acked', affirm => 'affirmed', dismiss => 'dismissed' },
+		replied  => { result => 'replied', ack => 'replied', affirm => 'affirmed', dismiss => 'dismissed' },
+		affirmed => { result => 'affirmed', ack => 'affirmed', affirm => 'affirmed', dismiss => 'affirmed' },
+		dismissed => { result => 'dismissed', ack => 'dismissed', affirm => 'dismissed', dismiss => 'dismissed' },
+		error   => { result => 'error', ack => 'error', error => 'error', affirm => 'error', dismiss => 'error' },
 	);
 	my $row = $next{$state} or return undef;
 	return $row->{$event};
 }
 
+# Best-effort real time push for a team message: the same agent_message frame
+# the claim board sends, so an open Claims pane and any listener see the note
+# without waiting for the 3 s poll. Silent when no websocket worker is present.
+sub agent_team_push_message {
+	my ($common, $m) = @_; 
+	return 0 unless ref $m eq 'HASH';
+	my $mod = __FILE__;
+	$mod =~ s{[^/]+$}{ClaimMessages.pm};
+	return 0 unless -f $mod;
+	unless (defined &subs::claim_message_push) {
+		my $ok = eval { require $mod; 1 };
+		return 0 unless $ok;
+	}
+	my $frame = {
+		agent_message => {
+			id => ($m->{'id'} // ''),
+			team_id => ($m->{'team_id'} // ''),
+			from => ($m->{'from'} // ''),
+			to => ($m->{'to'} // ''),
+			type => ($m->{'type'} // ''),
+			priority => ($m->{'priority'} // 'normal'),
+			status => ($m->{'status'} // ''),
+			reply_to => ($m->{'reply_to'} // ''),
+			text => substr(($m->{'text'} // ''), 0, 160),
+			time => ($m->{'time'} // time()),
+		},
+		agent_claims => 'changed',
+	};
+	my $ok = eval { &subs::claim_message_push($common, '', $frame) ? 1 : 0 };
+	return $ok ? 1 : 0;
+}
+
 sub agent_team_send {
 	my ($common, $id, $from, $to, $text, %o) = @_;
 	return (undef, 'from required') unless defined $from && length $from;
-	return (undef, 'to required')   unless defined $to && length $to;
-	return (undef, 'text required') unless defined $text && length $text;
-	my $type = $o{'type'} // 'note';
-	$type = 'assign' unless $TYPES{$type};  # free team text is an assign? no: default to a protocol note
-	$type = $o{'type'} if $TYPES{ $o{'type'} // '' };
+	return (undef, 'text required') unless defined $text && length $text;	my $type = $o{'type'} // 'note';
+	if (defined $o{'type'} && length $o{'type'} && !$TYPES{$type}) {
+		return (undef, "unknown team message type $type (want " . join(', ', sort keys %TYPES) . ')');
+	}
+	$type = 'note' unless $TYPES{$type};
+	my $status = agent_team_reply_status($o{'status'});
+	if (defined $o{'status'} && !ref $o{'status'} && length "$o{'status'}" && !length $status) {
+		return (undef, 'status must be ack, affirm or dismiss');
+	}
+	# Cross-team: `team:<other>[/<member>]` names the other team's mailbox, so
+	# the message lands in that roster's inbox (team_id = other) and records the
+	# sending team as from_team.
+	my $owner_id = $id;
+	my $from_team = '';
+	if (defined $to && $to =~ m{^team:([^/]+)}) {
+		my $target = $1;
+		if (defined $target && length $target && $target ne $id) {
+			$owner_id = $target;
+			$from_team = $id;
+		}
+	}
 	return agent_team_with_lock($common, sub {
-		my ($roster, $err) = agent_team_load($common, $id);
+		my ($roster, $err) = agent_team_load($common, $owner_id);
 		return (undef, $err) if $err;
 		my $parsed = agent_team_address_parse($to);
 		my @recipients = agent_team_recipients($parsed, $roster, $from);
@@ -509,6 +611,37 @@ sub agent_team_send {
 			$corr = agent_team_correlation_id() if $type eq 'assign';
 		}
 		my $reply_to = $o{'reply_to'};
+		my $parent;
+		if ($type eq 'reply' || $o{'reply_all'}) {
+			my $pid = defined $reply_to && length $reply_to ? "$reply_to" : '';
+			$pid =~ s/^\#//;
+			$pid =~ s/^\s+|\s+$//g;
+			$pid = agent_team_pad_id($pid) if $pid =~ /^\d+$/;
+			return (undef, 'reply wants --reply-to <message id>') unless length $pid;
+			$parent = agent_team_read_json("$mdir/$pid.json");
+			return (undef, "no message $pid to reply to") unless ref $parent eq 'HASH';
+			$reply_to = $pid;
+			$type = 'reply' if !defined $o{'type'} || !length $o{'type'};
+			$corr = $parent->{'correlation_id'} if (!defined $corr || !length $corr) && defined $parent->{'correlation_id'};
+			if (!$o{'reply_all'} && (!defined $to || !length $to)) {
+				$to = $parent->{'from'} // '';
+				@recipients = ($to) if length $to;
+			}
+		}
+		if ($o{'reply_all'}) {
+			my $list = agent_team_reply_recipients($parent, $from);
+			@recipients = @$list if @$list;
+			my @agents = ( $parent->{'from'} // '' );
+			push @agents, @recipients;
+			my %seen;
+			@agents = grep { defined $_ && length $_ && !$seen{$_}++ && $_ ne $from } @agents;
+			@recipients = @agents;
+			$to = @agents ? join(',', @agents) : ($parent->{'from'} // '');
+		}
+		return (undef, 'to required') unless defined $to && length $to;
+		if ($type eq 'reply' && (!defined $reply_to || !length $reply_to)) {
+			return (undef, 'reply requires reply_to');
+		}
 		my $m = {
 			id        => $mid,
 			from      => $from,
@@ -516,12 +649,14 @@ sub agent_team_send {
 			text      => $text,
 			priority  => $o{'priority'} // 'normal',
 			time      => $now,
-			team_id   => $id,
+			team_id   => $owner_id,
 			type      => $type,
 			to_agents => \@recipients,
 		};
+		$m->{'from_team'} = $from_team if length $from_team;
 		$m->{'correlation_id'} = $corr if defined $corr && length $corr;
 		$m->{'reply_to'} = $reply_to if defined $reply_to && length $reply_to;
+		$m->{'status'} = $status if length $status;
 		$m->{'worktree'} = $o{'worktree'} if defined $o{'worktree'} && length $o{'worktree'};
 		$m->{'branch'}   = $o{'branch'}   if defined $o{'branch'}   && length $o{'branch'};
 		my ($ok, $verr) = agent_team_message_validate($m);
@@ -537,6 +672,17 @@ sub agent_team_send {
 			elsif ($type eq 'shutdown') { $sender_member->{'status'} = 'done'; }
 		}
 		$roster->{'assignments'} = {} unless ref $roster->{'assignments'} eq 'HASH';
+		if (length $status && defined $corr && length $corr) {
+			if (my $a = $roster->{'assignments'}{$corr}) {
+				my $next = agent_team_assignment_transition($a->{'state'}, $status);
+				if (defined $next) {
+					$a->{'state'} = $next;
+					$a->{'updated_at'} = $now;
+					$a->{'status_message_id'} = $mid;
+					$a->{'status'} = $status;
+				}
+			}
+		}
 		if ($type eq 'assign' && defined $corr) {
 			my $worker = @recipients ? $recipients[0] : undef;
 			$roster->{'assignments'}{$corr} = {
@@ -567,6 +713,7 @@ sub agent_team_send {
 			}
 		}
 		agent_team_save($common, $roster);
+		agent_team_push_message($common, $m);
 		return ($m, '');
 	});
 }
@@ -763,7 +910,7 @@ sub agent_team_reap_expired {
 				my $a = $as->{$corr};
 				next unless ref $a eq 'HASH';
 				my $state = $a->{'state'} // '';
-				next if $state eq 'replied' || $state eq 'error';
+				next if $state eq 'replied' || $state eq 'error' || $state eq 'affirmed' || $state eq 'dismissed';
 				my $worker = $a->{'worker'};
 				next unless defined $worker && length $worker;
 				my $expired = 0;

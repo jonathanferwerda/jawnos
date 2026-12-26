@@ -42,18 +42,188 @@ sub claim_message_is_piggyback {
 	return ($p eq 'high' || $p eq 'emergency') ? 1 : 0;
 }
 
+# Reply statuses a message can carry: ack (seen, no commitment), affirm
+# (accepted) and dismiss (declined). Word forms are normalised so a person or
+# agent can say accept/approve/yes or decline/reject/no without remembering the
+# exact label.
+sub claim_message_reply_statuses { return qw(ack affirm dismiss); }
+
+sub claim_message_reply_status {
+	my ($v) = @_;
+	return '' unless defined $v && !ref $v;
+	my $s = lc "$v";
+	$s =~ s/^\s+|\s+$//g;
+	return 'ack' if $s eq 'ack' || $s eq 'acknowledge' || $s eq 'acknowledged'
+		|| $s eq 'acknowledgement' || $s eq 'acknowledgment';
+	return 'affirm' if $s eq 'affirm' || $s eq 'affirmed' || $s eq 'accept'
+		|| $s eq 'accepted' || $s eq 'approve' || $s eq 'approved' || $s eq 'yes';
+	return 'dismiss' if $s eq 'dismiss' || $s eq 'dismissed' || $s eq 'decline'
+		|| $s eq 'declined' || $s eq 'reject' || $s eq 'rejected' || $s eq 'no';
+	return '';
+}
+
+# An agent id is <runtime>[/<scope>]: the MCP server uses mcp:<client>/<scope>
+# and an old or unscoped writer says just mcp:zed; a Coding thread uses
+# coding-agent/<scope>. A bare base names every thread of that runtime, so a
+# note addressed to an unscoped claim (mcp:zed) still reaches the scoped thread
+# that owns it. Other agents (crux-alpha, zed) only match exactly.
+sub claim_message_agent_family {
+	my ($a) = @_;
+	return '' unless defined $a && !ref $a;
+	my $v = "$a";
+	$v =~ s/^\s+|\s+$//g;
+	return 0 unless length $v;
+	return $v =~ m{^([^/]+)/} ? $1 : $v;
+}
+
+sub claim_message_agent_match {
+	my ($target, $agent) = @_;
+	return 0 unless defined $target && !ref $target && defined $agent && !ref $agent;
+	my $t = "$target";
+	my $a = "$agent";
+	return 0 unless length $t && length $a;
+	return 1 if $t eq $a;
+	my $tb = &claim_message_agent_family($t);
+	my $ab = &claim_message_agent_family($a);
+	return 0 unless $tb eq $ab;
+	# Only the two scoped runtimes have an unscoped legacy form; anything else
+	# matches by its exact id (a bare agent name is not a wildcard).
+	return 0 unless $tb =~ m{^mcp:} || $tb eq 'coding-agent';
+	return 1 if $t !~ m{/} || $a !~ m{/};
+	return 0;
+}
+
 sub claim_message_matches_agent {
-	my ($m, $agent) = @_;
+	my ($m, $agent, $opt) = @_;
 	return 0 unless ref $m eq 'HASH' && defined $agent && length $agent;
 	my $p = &claim_message_priority($m);
 	if ($p eq 'emergency') {
-		return (defined $m->{'from'} && $m->{'from'} eq $agent) ? 0 : 1;
+		return (defined $m->{'from'} && &claim_message_agent_match($m->{'from'}, $agent)) ? 0 : 1;
 	}
-	return 1 if defined $m->{'to'} && $m->{'to'} eq $agent;
+	return 1 if defined $m->{'to'} && &claim_message_agent_match($m->{'to'}, $agent);
 	for my $a (@{ ref $m->{'to_agents'} eq 'ARRAY' ? $m->{'to_agents'} : [] }) {
-		return 1 if defined $a && $a eq $agent;
+		return 1 if defined $a && &claim_message_agent_match($a, $agent);
+	}
+	# A note addressed by claim id reaches the claim's owner even when the
+	# claim was stale or not yet live when the note was sent (to_agents empty).
+	my $cdir = ref $opt eq 'HASH' ? ($opt->{'claims_dir'} // '') : '';
+	if (defined $cdir && length $cdir && -d $cdir) {
+		my @ids;
+		push @ids, "$m->{'to'}" if defined $m->{'to'} && !ref $m->{'to'} && "$m->{'to'}" =~ /^\d+$/;
+		for my $cid (@{ ref $m->{'to_claims'} eq 'ARRAY' ? $m->{'to_claims'} : [] }) {
+			push @ids, "$cid" if defined $cid && !ref $cid && "$cid" =~ /^\d+$/;
+		}
+		for my $cid (@ids) {
+			my $owner = &claim_message_claim_agent($cdir, $cid);
+			return 1 if length $owner && &claim_message_agent_match($owner, $agent);
+		}
 	}
 	return 0;
+}
+
+sub claim_message_claim_agent {
+	my ($claims_dir, $id) = @_;
+	return '' unless defined $claims_dir && length $claims_dir
+		&& defined $id && !ref $id && "$id" =~ /^\d+$/;
+	my $path = "$claims_dir/$id.json";
+	return '' unless -f $path;
+	open(my $fh, '<', $path) or return '';
+	local $/;
+	my $raw = <$fh>;
+	close $fh;
+	my $c = eval { $JSON->decode($raw // '') };
+	return '' unless ref $c eq 'HASH' && defined $c->{'agent'} && !ref $c->{'agent'};
+	return "$c->{'agent'}";
+}
+
+# The thread a message belongs to: the reply chain's root id. A root note's
+# thread is its own id; a reply inherits the thread of the note it answers.
+sub claim_message_thread_of {
+	my ($m) = @_;
+	return '' unless ref $m eq 'HASH';
+	return "$m->{'thread'}" if defined $m->{'thread'} && length $m->{'thread'} && !ref $m->{'thread'};
+	return "$m->{'id'}" if defined $m->{'id'} && length $m->{'id'} && !ref $m->{'id'};
+	return '';
+}
+
+# Every recipient of a note except the replying agent, for --reply-all: the
+# sender, the resolved to_agents and (when it names someone) the `to` field.
+# Claim ids and the literal 'all' are not agent addresses and are dropped.
+sub claim_message_reply_recipients {
+	my ($parent, $self) = @_;
+	return [] unless ref $parent eq 'HASH';
+	my @out;
+	my %seen;
+	my $self_id = defined $self && !ref $self ? "$self" : '';
+	my $push = sub {
+		my ($a) = @_;
+		return unless defined $a && !ref $a;
+		my $v = "$a";
+		$v =~ s/^\s+|\s+$//g;
+		return unless length $v;
+		return if $v eq 'all' || $v eq 'leader' || $v =~ /^\d+$/ || $v =~ m{^team:};
+		return if length $self_id && &claim_message_agent_match($v, $self_id);
+		return if $seen{$v}++;
+		push @out, $v;
+	};
+	$push->($parent->{'from'});
+	$push->($parent->{'to'});
+	for my $a (@{ ref $parent->{'to_agents'} eq 'ARRAY' ? $parent->{'to_agents'} : [] }) { $push->($a); }
+	return \@out;
+}
+
+# Real time push of an agent message to the house's live pages: the open
+# Claims pane and any listener sees a new note at once, not only on the next
+# board poll. Best effort and silent: when no websocket worker is listening
+# (a test checkout, a bare script host) it returns 0 and the message stays on
+# disk for the normal inbox/piggyback delivery. In a booted house process with
+# Websocket::send already loaded that function is used; a standalone CLI
+# writes the same length-prefixed Sereal envelope to the ws socket.
+sub claim_message_push {
+	my ($common, $root, $payload) = @_;
+	return 0 unless ref $payload eq 'HASH';
+	my %frame = %$payload;
+	if (defined &Websocket::send) {
+		my $ok = eval { &Websocket::send('server', \%frame) ? 1 : 0 };
+		return $ok ? 1 : 0;
+	}
+	return 0 if eval { require JawnOS::Transport; JawnOS::Transport::tcp() };
+	my @cands;
+	push @cands, $ENV{'JAWNOS_WS_SOCKET'} if defined $ENV{'JAWNOS_WS_SOCKET'} && length $ENV{'JAWNOS_WS_SOCKET'};
+	push @cands, "$root/run/ws/ws" if defined $root && length $root;
+	my $home = $ENV{'HOME'};
+	if (defined $home && length $home) {
+		push @cands, "$home/jawnos/run/ws/ws", "$home/.president/ws";
+	}
+	my $sock_path = '';
+	for my $p (@cands) { if (-S $p) { $sock_path = $p; last; } }
+	return 0 unless length $sock_path;
+	my $json = eval { $JSON->encode(\%frame) };
+	return 0 unless defined $json && length $json;
+	my $ok = eval {
+		require Sereal::Encoder;
+		require IO::Socket::UNIX;
+		require Socket;
+		require Sereal::Decoder;
+		my $enc = Sereal::Encoder->new({ compress => Sereal::Encoder::SRL_ZSTD(), compress_level => 3 });
+		my $sock = IO::Socket::UNIX->new(Type => Socket::SOCK_STREAM(), Peer => $sock_path) or die 'connect';
+		my $wsm = {
+			app => 'server', environment => 'manager', message => $json,
+			uuid => sprintf('%010d%05d', time(), $$ % 100000),
+			server_time => time() * 1000, timestamp => time() * 1000,
+		};
+		my $blob = $enc->encode($wsm);
+		my $packet = pack('N', length($blob)) . $blob;
+		my $off = 0;
+		while ($off < length $packet) {
+			my $w = syswrite($sock, $packet, length($packet) - $off, $off);
+			die 'write' unless defined $w && $w > 0;
+			$off += $w;
+		}
+		close $sock;
+		1;
+	};
+	return $ok ? 1 : 0;
 }
 
 sub claim_message_age_text {
@@ -173,10 +343,14 @@ sub claim_message_suffix {
 		my $text = defined $m->{'text'} ? "$m->{'text'}" : '';
 		$text =~ s/\s+/ /g;
 		$text = substr($text, 0, 320) . '...' if length $text > 323;
-		push @lines, "  #$id" . ($prio eq 'emergency' ? ' [emergency]' : '')
-			. " from $from ($age ago): $text";
+		my $tags = '';
+		$tags .= ' [emergency]' if $prio eq 'emergency';
+		my $st = &claim_message_reply_status($m->{'status'});
+		$tags .= " [$st]" if length $st;
+		my $rt = defined $m->{'reply_to'} && length $m->{'reply_to'} ? " (reply to #$m->{'reply_to'})" : '';
+		push @lines, "  #$id$tags$rt from $from ($age ago): $text";
 	}
-	push @lines, '  Reply: jawnos_claim message --to <agent> --text "..." (Coding: perl scripts/agent_claim.pl message); all: jawnos_claims action inbox';
+	push @lines, '  Reply: jawnos_claim message --to <agent> --reply-to <id> [--reply-all] [--status ack|affirm|dismiss] --text "..." (Coding: perl scripts/agent_claim.pl message); all: jawnos_claims action inbox';
 	return "\n" . join("\n", @lines);
 }
 
@@ -192,6 +366,8 @@ sub claim_message_unread {
 	return [] unless length $dir && length $agent && -d $dir;
 	my $cache = ref $opts->{'cache'} eq 'HASH' ? $opts->{'cache'} : {};
 	my $delivered = ref $opts->{'delivered'} eq 'HASH' ? $opts->{'delivered'} : {};
+	my $cdir = defined $opts->{'claims_dir'} ? "$opts->{'claims_dir'}" : '';
+	my $mopt = length $cdir ? { claims_dir => $cdir } : undef;
 	opendir(my $dh, $dir) or return [];
 	my @ids = sort { $a <=> $b } map { /^(\d+)\.json$/ ? $1 : () } readdir($dh);
 	closedir $dh;
@@ -213,7 +389,7 @@ sub claim_message_unread {
 		my $m = eval { $JSON->decode(substr($entry, 2)) };
 		next unless ref $m eq 'HASH';
 		$m->{'id'} = $id unless defined $m->{'id'} && length $m->{'id'};
-		next unless &claim_message_matches_agent($m, $agent);
+		next unless &claim_message_matches_agent($m, $agent, $mopt);
 		next if $delivered->{$id};
 		push @out, $m;
 	}

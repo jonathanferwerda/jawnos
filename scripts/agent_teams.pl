@@ -61,7 +61,7 @@ my %opt = (
 	status => undef, 'since-id' => undef, leader => undef, all => 0, json => 0, help => 0,
 	notify => undef, wait => undef, timeout => undef, if_missing => 0, joins => undef,
 	character => undef, model => undef, 'model-reason' => undef, capabilities => undef,
-	note => undef, ttl => undef,
+	note => undef, ttl => undef, 'reply-all' => 0, status => undef,
 );
 GetOptions(
 	'agent=s'          => \$opt{'agent'},
@@ -91,6 +91,8 @@ GetOptions(
 	'note=s'           => \$opt{'note'},
 	'ttl=i'            => \$opt{'ttl'},
 	'notify!'          => \$opt{'notify'},
+	'reply-all'        => \$opt{'reply-all'},
+	'status=s'         => \$opt{'status'},
 	'wait=i'           => \$opt{'wait'},
 	'timeout=i'        => \$opt{'timeout'},
 	'joins=i'          => \$opt{'joins'},
@@ -99,7 +101,7 @@ GetOptions(
 
 usage(0) if $opt{'help'};
 
-my @KNOWN = qw(create join add remove leader status roster list send receive ack result close close-team wait heartbeat reap prune peasant);
+my @KNOWN = qw(create join add remove leader status roster list send reply receive ack result close close-team wait heartbeat reap prune peasant);
 unless (grep { $_ eq $cmd } @KNOWN) {
 	fail(2, "unknown command '$cmd' (want @KNOWN)");
 }
@@ -131,7 +133,9 @@ agent_teams.pl - durable leader/worker teams on the claim/job board
   roster  --id T [--json]
   list    [--json]
   send    --id T --from A --to ADDR --text "..." [--type T] [--priority P]
-          [--correlation-id C] [--reply-to R] [--json]
+          [--correlation-id C] [--reply-to R] [--reply-all] [--status ack|affirm|dismiss] [--json]
+  reply   --id T --from A --reply-to MSGID --text "..." [--all]
+          [--status ack|affirm|dismiss] [--priority P] [--to ADDR] [--json]
   receive --id T --agent A [--since-id N] [--all] [--wait SECS] [--json]
   wait    --id T --agent A [--wait SECS|--timeout SECS] [--joins N] [--since-id N] [--all] [--json]
   ack     --id T --from A --corr C [--to leader] [--json]
@@ -459,14 +463,21 @@ elsif ($cmd eq 'peasant') {
 		fail(2, "unknown peasant command '$op' (want register, await, list, take, move, return, heartbeat, reap, remove)");
 	}
 }
-elsif ($cmd eq 'send' || $cmd eq 'ack' || $cmd eq 'result' || $cmd eq 'close') {
+elsif ($cmd eq 'send' || $cmd eq 'reply' || $cmd eq 'ack' || $cmd eq 'result' || $cmd eq 'close') {
 	fail(2, '--id, --from and --to/--corr/--text required') unless $id && $opt{'from'};
 	my $from = $opt{'from'};
 	my ($to, $text, $type, $corr, $reply_to);
 	if ($cmd eq 'send') {
 		fail(2, '--to and --text required') unless $opt{'to'} && defined $opt{'text'};
-		$to = $opt{'to'}; $text = $opt{'text'}; $type = $opt{'type'} // 'assign';
+		$to = $opt{'to'}; $text = $opt{'text'};
+		$type = (defined $opt{'type'} && length $opt{'type'}) ? $opt{'type'} : 'note';
 		$corr = $opt{'correlation-id'}; $reply_to = $opt{'reply-to'};
+	} elsif ($cmd eq 'reply') {
+		my $parent_id = $opt{'reply-to'} // $opt{'correlation-id'};
+		fail(2, '--reply-to required for reply') unless defined $parent_id && length $parent_id;
+		fail(2, '--text required for reply') unless defined $opt{'text'} && length $opt{'text'};
+		$to = $opt{'to'} // ''; $text = $opt{'text'}; $type = 'reply';
+		$corr = $opt{'correlation-id'}; $reply_to = $parent_id;
 	} elsif ($cmd eq 'ack') {
 		my $c = $opt{'correlation-id'} // $opt{'reply-to'};
 		fail(2, '--corr required for ack') unless defined $c && length $c;
@@ -483,6 +494,7 @@ elsif ($cmd eq 'send' || $cmd eq 'ack' || $cmd eq 'result' || $cmd eq 'close') {
 	}
 	my ($m, $err) = subs::agent_team_send($common, $id, $from, $to, $text,
 		type => $type, priority => $opt{'priority'}, correlation_id => $corr, reply_to => $reply_to,
+		status => $opt{'status'}, reply_all => ($opt{'reply-all'} || $opt{'all'}) ? 1 : 0,
 		worktree => $root, branch => $branch);
 	fail(1, $err) if $err;
 	my $returned;
