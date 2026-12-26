@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-26
 
+- v0.1.7481 - companion: align the overlay header comment with the manual-drop rule
 - v0.1.7480 - companion: a covering window or control steps off a manual drop
 - v0.1.7479 - voice: keep the wake gate live while music plays through engine AEC
 - v0.1.7478 - voice: answer identity lookups from the speaker hint, not an app dump

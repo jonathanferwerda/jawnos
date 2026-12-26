@@ -13,7 +13,8 @@
  * (desktop/jawnos_desktop/placement.py), so "automove when in the way" means
  * the same thing on both desks. A drag is the person's choice: while the
  * native window reports a drag in flight nothing relocates him, and a
- * manual drop stays where it was put regardless of what covers it.
+ * manual drop holds while clear, steps off a window or clickable control
+ * that covers it, and the ranked spots bring him back once it clears.
  */
 
 var thejawnOverlayDrag = null;
