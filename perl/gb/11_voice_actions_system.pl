@@ -1172,6 +1172,43 @@ push @gb::app_actions_fallback, (
 		},
 	},
 	{
+		# The ultrasonic chirp mesh switch the Dev panel shows. Its own route
+		# writes __president/chirp_mesh on this machine's device row; the
+		# verify reads it back through the cascade setting_read route.
+		app => 'configure', do => 'chirp_enable', kind => 'write',
+		method => 'post', route => '/manager/configure/chirp_enable',
+		params => {},
+		required => {},
+		confirm => 'I can turn the ultrasonic chirp mesh on. Confirm it and I will.',
+		desc => 'enable the ultrasonic chirp mesh',
+		verify => {
+			do => 'setting_read', app => 'configure',
+			field => 'value', equals => 'on',
+			read_params => { app => '__president', setting => 'chirp_mesh' },
+			miss => 'the chirp mesh setting did not change',
+		},
+		speech => sub {
+			return 'The ultrasonic chirp mesh is on; this machine listens for and sends chirps.';
+		},
+	},
+	{
+		app => 'configure', do => 'chirp_disable', kind => 'write',
+		method => 'post', route => '/manager/configure/chirp_disable',
+		params => {},
+		required => {},
+		confirm => 'I can turn the ultrasonic chirp mesh off. Confirm it and I will.',
+		desc => 'disable the ultrasonic chirp mesh',
+		verify => {
+			do => 'setting_read', app => 'configure',
+			field => 'value', equals => 'off',
+			read_params => { app => '__president', setting => 'chirp_mesh' },
+			miss => 'the chirp mesh setting did not change',
+		},
+		speech => sub {
+			return 'The ultrasonic chirp mesh is off; this machine holds no microphone or speaker for it.';
+		},
+	},
+	{
 		app => 'security', do => 'restart', kind => 'write',
 		method => 'post', route => '/manager/president/restart',
 		params => { json => '1 to answer with JSON instead of plain text' },

@@ -1245,4 +1245,30 @@ sub action_99833 {
 	$c->render(json => { ok => 1, range => $result });
 }
 
+# POST /manager/configure/chirp_enable
+# POST /manager/configure/chirp_disable
+# The ultrasonic chirp mesh switch the Dev panel shows. It writes __president's
+# chirp_mesh on this machine's own device row (device_setter, the row the
+# checkbox writes); unset reads as on in ChirpAudio::chirp_setting_on, so the
+# off value is what holds the microphone and speaker quiet.
+sub _configure_chirp_setting {
+	my ($c, $value) = @_;
+	my $saved = eval { &subs::setting_setter({ app => '__president', setting => 'chirp_mesh', value => $value }) };
+	unless ($saved) {
+		$c->render(json => { ok => 0, error => 'the chirp mesh setting could not be saved' });
+		return;
+	}
+	$c->render(json => { ok => 1, value => $value, setting => 'chirp_mesh', device => &subs::device_setter() });
+}
+
+sub action_99844 {
+	my $c = shift;
+	return &_configure_chirp_setting($c, 'on');
+}
+
+sub action_99845 {
+	my $c = shift;
+	return &_configure_chirp_setting($c, 'off');
+}
+
 1;

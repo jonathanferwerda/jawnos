@@ -176,6 +176,18 @@
       },
       {
          "app" : "configure",
+         "do" : "chirp_disable",
+         "name" : "configure_chirp_disable",
+         "source" : "(define-capability (configure_chirp_disable)\n  (words \"disable the ultrasonic chirp mesh\")\n  (desc \"disable the ultrasonic chirp mesh\")\n  (effect :write)\n  (group :system)\n  (route \"/manager/configure/chirp_disable\")\n  (method \"post\")\n  (surfaces :voice :guide :associate :script)\n  (returns \"the route's JSON result after it runs; never say the write happened before it does\")\n  (answers \"can you disable the ultrasonic chirp mesh?\" \"please disable the ultrasonic chirp mesh\")\n  (cost :fast)\n  (scope :local)\n  (confirm \"I can turn the ultrasonic chirp mesh off. Confirm it and I will.\")\n  (speech builtin)\n  (verify\n    (do \"setting_read\")\n    (app \"configure\")\n    (field \"value\")\n    (equals \"off\")\n    (miss \"the chirp mesh setting did not change\")\n    (read_param app \"__president\")\n    (read_param setting \"chirp_mesh\")\n  )\n  (does (app \"configure\" \"chirp_disable\"))\n)\n"
+      },
+      {
+         "app" : "configure",
+         "do" : "chirp_enable",
+         "name" : "configure_chirp_enable",
+         "source" : "(define-capability (configure_chirp_enable)\n  (words \"enable the ultrasonic chirp mesh\")\n  (desc \"enable the ultrasonic chirp mesh\")\n  (effect :write)\n  (group :system)\n  (route \"/manager/configure/chirp_enable\")\n  (method \"post\")\n  (surfaces :voice :guide :associate :script)\n  (returns \"the route's JSON result after it runs; never say the write happened before it does\")\n  (answers \"can you enable the ultrasonic chirp mesh?\" \"please enable the ultrasonic chirp mesh\")\n  (cost :fast)\n  (scope :local)\n  (confirm \"I can turn the ultrasonic chirp mesh on. Confirm it and I will.\")\n  (speech builtin)\n  (verify\n    (do \"setting_read\")\n    (app \"configure\")\n    (field \"value\")\n    (equals \"on\")\n    (miss \"the chirp mesh setting did not change\")\n    (read_param app \"__president\")\n    (read_param setting \"chirp_mesh\")\n  )\n  (does (app \"configure\" \"chirp_enable\"))\n)\n"
+      },
+      {
+         "app" : "configure",
          "do" : "database",
          "name" : "configure_database",
          "source" : "(define-capability (configure_database)\n  (words \"run the database integrity check\")\n  (desc \"run the database integrity check\")\n  (effect :read)\n  (group :system)\n  (route \"/manager/configure/database_doctor\")\n  (method \"get\")\n  (surfaces :voice :guide :associate :script)\n  (returns \"the route's JSON answer, spoken as a sentence\")\n  (answers \"can you run the database integrity check?\" \"please run the database integrity check\")\n  (cost :fast)\n  (scope :local)\n  (speech builtin)\n  (does (app \"configure\" \"database\"))\n)\n"

@@ -59,6 +59,8 @@ sub routes {
 	[99833, 'get', '/manager/configure/uwb_check', 'action_99833'],
 	[99834, 'get', '/manager/configure/device_capability', 'action_99834'],
 	[99843, 'get', '/manager/configure/activity_probe', 'action_99843'],
+	[99844, 'post', '/manager/configure/chirp_enable', 'action_99844'],
+	[99845, 'post', '/manager/configure/chirp_disable', 'action_99845'],
 	);
 }
 
