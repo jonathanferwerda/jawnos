@@ -337,11 +337,11 @@ subtest 'a NEC address and command save as a raw sequence' => sub {
 	is(scalar @added, $before, 'no refused NEC code reached the store');
 
 	my $unknown = FakeStageIrC->new({
-		endpoint => 'watch:w1', name => 'x', protocol => 'RC5', address => 1, command => 1,
+		endpoint => 'watch:w1', name => 'x', protocol => 'rc9', address => 1, command => 1,
 	});
 	Manager::action_53110($unknown);
 	is($unknown->{'json'}{'ok'}, 0, 'an unknown protocol is refused');
-	like($unknown->{'json'}{'error'}, qr/RC5/, 'naming the protocol it did not know');
+	like($unknown->{'json'}{'error'}, qr/rc9/, 'naming the protocol it did not know');
 };
 
 subtest 'delete removes a named remote and answers the list' => sub {

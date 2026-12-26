@@ -36,6 +36,9 @@ my %MODE_DEFINITIONS = (
 	party    => { layer => 'room',    volume        => 40, bass => 3 },
 	action   => { layer => 'content', volume_offset => 8,  bass => 2, drc => 'wide' },
 	dialogue => { layer => 'content', volume_offset => 4,  center => 4, drc => 'compressed' },
+	cinema   => { layer => 'picture', picture => 'cinema', motion => 'cinematic' },
+	sports   => { layer => 'picture', picture => 'sports', motion => 'smooth' },
+	game     => { layer => 'picture', picture => 'game',   motion => 'immediate' },
 	night    => { layer => 'context', max_volume    => 25, drc => 'compressed' },
 );
 
@@ -67,6 +70,8 @@ our %MODE_KEY_ROLES = (
 	bass          => 'tone',
 	center        => 'tone',
 	drc           => 'tone',
+	picture       => 'tone',
+	motion        => 'tone',
 );
 
 # A stored mode row is house data, so the resolver validates it against a closed
@@ -256,8 +261,8 @@ sub stage_mode_resolve {
 	if (defined $requested) {
 		$request_definition = $modes->{$requested};
 		return $finish->( _failure($mode, "unknown mode '$requested'") ) unless $request_definition;
-		return $finish->( _failure($mode, "mode '$requested' is not a content mode") )
-			unless ($request_definition->{'layer'} // '') eq 'content';
+		return $finish->( _failure($mode, "mode '$requested' is not a content or picture mode") )
+			unless ($request_definition->{'layer'} // '') =~ /^(?:content|picture)$/;
 	}
 
 	return $finish->( _failure($mode, "unknown house level '$house_level'") )
@@ -329,7 +334,7 @@ sub stage_mode_resolve {
 		$volume += $offset;
 		my $result = "base $base + $requested $offset = $volume";
 		push @reasons, {
-			layer  => 'content',
+			layer  => ($request_definition->{'layer'} // 'content'),
 			source => $requested,
 			value  => $offset,
 			result => $result,

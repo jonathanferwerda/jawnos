@@ -250,10 +250,10 @@ sub _button {
 # ---------------------------------------------------------------- the parsers
 
 # IRDB's CSV: functionname,protocol,device,subdevice,function. The NEC,
-# Samsung32 and Sony SIRC rows are usable by the watch's frame builder; a
-# subdevice of -1 means the address is the 8-bit device alone, as every NEC1 TV
-# row here is, and for Samsung32 it means the second address byte repeats the
-# device.
+# Samsung32, Sony SIRC, RC5 and RC6 rows are usable by the watch's frame
+# builder; a subdevice of -1 means the address is the 8-bit device alone, as
+# every NEC1 TV row here is, and for Samsung32 it means the second address byte
+# repeats the device.
 sub _parse_irdb_csv {
 	my ($text) = @_;
 	my @buttons;
@@ -264,8 +264,20 @@ sub _parse_irdb_csv {
 		my ($raw, $protocol, $device, $subdevice, $function) = @field[0 .. 4];
 		my $sony = $protocol =~ /^Sony(12|15|20)\b/i ? $1 : '';
 		my $samsung = $protocol =~ /^Samsung(?:32)?$/i ? 1 : 0;
-		next unless $sony || $samsung || $protocol =~ /^NEC/i;
+		my $rc5 = $protocol =~ /^RC5\b/i ? 1 : 0;
+		my $rc6 = $protocol =~ /^RC6\b/i ? 1 : 0;
+		next unless $sony || $samsung || $rc5 || $rc6 || $protocol =~ /^NEC/i;
 		next unless $device =~ /^\d+$/ && $function =~ /^\d+$/;
+		if ($rc5) {
+			push @buttons, _button($raw, $device, $function, 'RC5', 0, 14,
+				JawnOS::Stage::Remote::stage_ir_rc5_seq($device, $function, 0, 1));
+			next;
+		}
+		if ($rc6) {
+			push @buttons, _button($raw, $device, $function, 'RC6', 0, 21,
+				JawnOS::Stage::Remote::stage_ir_rc6_seq($device, $function, 0, 1));
+			next;
+		}
 		if ($sony) {
 			my $extended = (defined $subdevice && $subdevice =~ /^-?\d+$/ && $subdevice >= 0)
 				? 0 + $subdevice : 0;
@@ -292,8 +304,8 @@ sub _parse_irdb_csv {
 # LIRC's XML: each <code> carries a <decoding protocol="NEC" device=".."
 # subdevice=".." obc=".."> element. The `obc` is the command. A subdevice of
 # -1 is absent, so the device alone is the address (and for Samsung32 the
-# second address byte repeats the device). NEC, Samsung32 and Sony SIRC rows
-# are read.
+# second address byte repeats the device). NEC, Samsung32, Sony SIRC, RC5 and
+# RC6 rows are read.
 sub _parse_lirc_xml {
 	my ($text) = @_;
 	my @buttons;
@@ -307,11 +319,23 @@ sub _parse_lirc_xml {
 		next unless defined $protocol;
 		my $sony = $protocol =~ /^Sony(12|15|20)\b/i ? $1 : '';
 		my $samsung = $protocol =~ /^Samsung(?:32)?$/i ? 1 : 0;
-		next unless $sony || $samsung || $protocol =~ /^NEC$/i;
+		my $rc5 = $protocol =~ /^RC5\b/i ? 1 : 0;
+		my $rc6 = $protocol =~ /^RC6\b/i ? 1 : 0;
+		next unless $sony || $samsung || $rc5 || $rc6 || $protocol =~ /^NEC$/i;
 		my ($device) = $decoding =~ /\bdevice="(-?\d+)"/;
 		my ($subdevice) = $decoding =~ /\bsubdevice="(-?\d+)"/;
 		my ($command) = $decoding =~ /\bobc="(-?\d+)"/;
 		next unless defined $device && $device >= 0 && defined $command && $command >= 0;
+		if ($rc5) {
+			push @buttons, _button($raw, $device, $command, 'RC5', 0, 14,
+				JawnOS::Stage::Remote::stage_ir_rc5_seq($device, $command, 0, 1));
+			next;
+		}
+		if ($rc6) {
+			push @buttons, _button($raw, $device, $command, 'RC6', 0, 21,
+				JawnOS::Stage::Remote::stage_ir_rc6_seq($device, $command, 0, 1));
+			next;
+		}
 		if ($sony) {
 			my $extended = (defined $subdevice && $subdevice >= 0) ? 0 + $subdevice : 0;
 			push @buttons, _button($raw, $device, $command, 'SIRC', $extended, $sony,
@@ -638,7 +662,7 @@ sub stage_code_source {
 	unless (scalar @{$parsed}) {
 		return {
 			'ok' => 0, %{ _public_row($row) }, 'buttons' => [],
-			'error' => 'the source named no codes this watch can send (NEC, Samsung32 or Sony SIRC)',
+			'error' => 'the source named no codes this watch can send (NEC, Samsung32, Sony SIRC, RC5 or RC6)',
 		};
 	}
 	_store_codes($row, $parsed);
@@ -765,7 +789,7 @@ sub stage_code_paste {
 
 	my $buttons = stage_code_parse($source, $text);
 	unless (scalar @{$buttons}) {
-		return { 'ok' => 0, 'error' => 'no NEC, Samsung32 or Sony SIRC codes were found in that file' };
+		return { 'ok' => 0, 'error' => 'no NEC, Samsung32, Sony SIRC, RC5 or RC6 codes were found in that file' };
 	}
 	my $row = {
 		'uuid' => 'paste_' . &subs::random_string_creator(18),

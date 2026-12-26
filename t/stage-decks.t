@@ -163,6 +163,31 @@ is($listed->{'cue_list'}[1]{'critical'}, 0, 'and a non-critical flag');
 is($decks->{'cue'}{'states'}{'band_set'}{'last'}, 0, 'the cue row carries this machine position');
 is($decks->{'cue'}{'states'}{'band_set'}{'held'}, 1, 'and its held flag');
 
+# A two-way receiver's current state is part of the deck read model (00000204).
+{
+	JawnOS::Stage::Devices::stage_device_save({
+		name => 'Two Way Denon', room => 'Living Room', kind => 'receiver',
+		driver => 'network', protocol => 'denon', address => 'denon.test',
+		capabilities => [ 'power', 'input', 'volume' ],
+	});
+	require JawnOS::Stage::Driver;
+	local *JawnOS::Stage::Driver::_denon_read = sub {
+		return { ok => 1, state => { power => 'on', input => 'TV', volume => 35, mute => 'off' } };
+	};
+	my $read = JawnOS::Stage::Decks::stage_deck_read();
+	is(ref $read->{'receivers'} eq 'ARRAY' ? scalar @{ $read->{'receivers'} } : -1, 1,
+		'the deck read lists the two-way receiver');
+	is($read->{'receivers'}[0]{'name'}, 'two_way_denon', 'by its stored name');
+	ok($read->{'receivers'}[0]{'ok'}, 'with its read-back ok');
+	is($read->{'receivers'}[0]{'state'}{'input'}, 'TV', 'carrying its current input');
+	is($read->{'receivers'}[0]{'state'}{'volume'}, 35, 'and current volume');
+	is(scalar @{ JawnOS::Stage::Decks::stage_receiver_states('Living Room') }, 1,
+		'room narrowing finds it');
+	is(scalar @{ JawnOS::Stage::Decks::stage_receiver_states('Kitchen') }, 0,
+		'and another room has no receiver');
+	JawnOS::Stage::Devices::stage_device_delete({ name => 'Two Way Denon' });
+}
+
 # ---------------------------------------------------------------- the state route
 require 'JawnOS/Routes.pm';
 require 'JawnOS/Controller/manager_stage.pm';

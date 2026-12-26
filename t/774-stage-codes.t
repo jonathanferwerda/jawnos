@@ -152,14 +152,64 @@ my $xml = <<'XML';
 XML
 
 my $lirc = JawnOS::Stage::Codes::stage_code_parse('LIRC', $xml);
-is(scalar @{$lirc}, 5, 'the LIRC XML keeps the NEC codes and drops another protocol');
+is(scalar @{$lirc}, 6, 'the LIRC XML keeps the NEC codes and reads the RC5 code');
 is($lirc->[0]{'name'}, 'Power', 'KEY_POWER is Power');
 is($lirc->[0]{'address'}, 32, 'the LIRC device is the NEC address');
 is($lirc->[0]{'command'}, 14, 'the LIRC obc is the NEC command');
 is(button_by_name($lirc, 'Volume Up')->{'command'}, 79, 'KEY_VOLUMEUP is Volume Up');
 is(button_by_name($lirc, '1')->{'command'}, 19, 'KEY_1 is the digit 1');
 is(button_by_name($lirc, 'Play')->{'command'}, 92, 'KEY_PLAY is Play');
-ok(!button_by_name($lirc, 'KEY_RC5'), 'a non-NEC code is not offered');
+my ($rc5) = grep { ($_->{'raw_name'} // '') eq 'KEY_RC5' } @{$lirc};
+ok($rc5, 'a RC5 code is offered');
+is($rc5->{'protocol'}, 'RC5', 'with the RC5 protocol');
+is($rc5->{'address'}, 0, 'its device is the RC5 system address');
+is($rc5->{'command'}, 1, 'its obc is the RC5 command');
+is($rc5->{'bits'}, 14, 'RC5 is 14 bits');
+is($rc5->{'seq'}, JawnOS::Stage::Remote::stage_ir_rc5_seq(0, 1, 0, 1),
+	'and builds the RC5 frame');
+
+# RC5 and RC6 rows in an IRDB CSV and an RC6 LIRC XML row.
+{
+	my $rc_csv = <<'CSV';
+functionname,protocol,device,subdevice,function
+POWER,RC5,0,-1,12
+VOLUME UP,RC6,4,-1,16
+CSV
+	my $parsed = JawnOS::Stage::Codes::stage_code_parse('IRDB', $rc_csv);
+	is(scalar @{$parsed}, 2, 'the IRDB CSV parses RC5 and RC6 rows');
+	my ($r5) = grep { ($_->{'raw_name'} // '') eq 'POWER' } @{$parsed};
+	is($r5->{'protocol'}, 'RC5', 'the RC5 row keeps its protocol');
+	is($r5->{'address'}, 0, 'with its system address');
+	is($r5->{'command'}, 12, 'and command');
+	is($r5->{'bits'}, 14, 'RC5 is 14 bits');
+	is($r5->{'seq'}, JawnOS::Stage::Remote::stage_ir_rc5_seq(0, 12, 0, 1),
+		'and its frame is built');
+	my ($r6) = grep { ($_->{'raw_name'} // '') eq 'VOLUME UP' } @{$parsed};
+	is($r6->{'protocol'}, 'RC6', 'the RC6 row keeps its protocol');
+	is($r6->{'address'}, 4, 'with its control address');
+	is($r6->{'command'}, 16, 'and information command');
+	is($r6->{'bits'}, 21, 'RC6 is 21 bits');
+	is($r6->{'seq'}, JawnOS::Stage::Remote::stage_ir_rc6_seq(4, 16, 0, 1),
+		'and its frame is built');
+}
+{
+	my $rc_xml = <<'XML';
+<lircd>
+  <code name="KEY_POWER"><decoding protocol="RC5" device="0" obc="12"/></code>
+  <code name="KEY_MUTE"><decoding protocol="RC6" device="4" obc="16"/></code>
+</lircd>
+XML
+	my $parsed = JawnOS::Stage::Codes::stage_code_parse('LIRC', $rc_xml);
+	is(scalar @{$parsed}, 2, 'the LIRC XML parses RC5 and RC6 rows');
+	my ($r5) = grep { ($_->{'raw_name'} // '') eq 'KEY_POWER' } @{$parsed};
+	is($r5->{'protocol'}, 'RC5', 'the RC5 XML row keeps its protocol');
+	is($r5->{'seq'}, JawnOS::Stage::Remote::stage_ir_rc5_seq(0, 12, 0, 1),
+		'and builds the RC5 frame');
+	my ($r6) = grep { ($_->{'raw_name'} // '') eq 'KEY_MUTE' } @{$parsed};
+	is($r6->{'protocol'}, 'RC6', 'the RC6 XML row keeps its protocol');
+	is($r6->{'seq'}, JawnOS::Stage::Remote::stage_ir_rc6_seq(4, 16, 0, 1),
+		'and builds the RC6 frame');
+}
 
 # ------------------------------------------------------------------ catalogue
 
@@ -190,7 +240,7 @@ my $paste = JawnOS::Stage::Codes::stage_code_paste({
 	source => 'LIRC', text => $xml,
 });
 ok($paste->{'ok'}, 'a pasted LIRC file is stored as a source');
-is(scalar @{ $paste->{'buttons'} || [] }, 5, 'and its parsed buttons come back');
+is(scalar @{ $paste->{'buttons'} || [] }, 6, 'and its parsed buttons come back');
 my $found = JawnOS::Stage::Codes::stage_code_search('Polaroid');
 ok((grep { ($_->{'uuid'} // '') eq $paste->{'source'} } @{ $found || [] }),
 	'the pasted source is searchable by brand');
@@ -199,7 +249,7 @@ ok((grep { ($_->{'uuid'} // '') eq $paste->{'source'} } @{ $pump || [] }),
 	'and searchable by a device type');
 my $again = JawnOS::Stage::Codes::stage_code_source($paste->{'source'});
 ok($again->{'ok'}, 'the pasted source reads back from the store');
-is(scalar @{ $again->{'buttons'} || [] }, 5, 'without a network call');
+is(scalar @{ $again->{'buttons'} || [] }, 6, 'without a network call');
 my ($power) = grep { $_->{'name'} eq 'Power' } @{ $again->{'buttons'} || [] };
 ok($power, 'the stored button keeps its canonical name');
 

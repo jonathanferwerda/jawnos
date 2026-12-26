@@ -68,6 +68,36 @@ my $SAMSUNG = JawnOS::Stage::Remote::stage_ir_samsung32_seq(7, 2, 7, 1);
 	is($repeat[68], 4500, 'and the repeat frame starts with the leader mark');
 }
 
+# ------------------------------------------------------------ RC5/RC6 frames
+{
+	my $rc5 = JawnOS::Stage::Remote::stage_ir_rc5_seq(0, 1, 0, 1);
+	my @legs = split /,/, $rc5;
+	is($legs[0], 889, 'RC5 starts with an 889us mark');
+	is($legs[1], 889, 'and its 889us space (start bit 1)');
+	is($legs[2], 889, 'the second start bit continues with a mark');
+	is($legs[3], 1778, 'the start space merges with the next zero half-bit (toggle 0)');
+	my $total = 0;
+	$total += $_ for @legs;
+	is($total, 14 * 1778, 'RC5 frame duration is 14 bits of 1778us');
+	my $toggled = JawnOS::Stage::Remote::stage_ir_rc5_seq(0, 1, 1, 1);
+	isnt($toggled, $rc5, 'the RC5 toggle bit changes the frame');
+	my @repeat = split /,/, JawnOS::Stage::Remote::stage_ir_rc5_seq(0, 1, 0, 2);
+	is($repeat[scalar @legs], 89000, 'an RC5 repeat gap is 89000us');
+	is(scalar @repeat, scalar(@legs) * 2 + 1, 'one repeat is a gap and a second frame');
+
+	my $rc6 = JawnOS::Stage::Remote::stage_ir_rc6_seq(4, 16, 0, 1);
+	my @r6 = split /,/, $rc6;
+	is($r6[0], 2666, 'RC6 leader mark is 2666us');
+	is($r6[1], 888, 'RC6 leader space is 888us');
+	my $total6 = 0;
+	$total6 += $_ for @r6;
+	is($total6, 2666 + 888 + 22 * 888, 'RC6 mode 0 frame duration is the leader plus 22 half-bit units');
+	my $toggled6 = JawnOS::Stage::Remote::stage_ir_rc6_seq(4, 16, 1, 1);
+	isnt($toggled6, $rc6, 'the RC6 toggle bit changes the frame');
+	my @repeat6 = split /,/, JawnOS::Stage::Remote::stage_ir_rc6_seq(4, 16, 0, 2);
+	is($repeat6[scalar @r6], 89000, 'an RC6 repeat gap is 89000us');
+}
+
 # ------------------------------------------------------- the save route
 my @added;
 local *JawnOS::Stage::Remote::stage_ir_endpoint = sub {
@@ -106,6 +136,47 @@ local *subs::remote_store_add = sub {
 	ok($short->{'ok'}, 'the short protocol word is accepted');
 	is($added[-1]{'seq'}, $SAMSUNG, 'and repeats the device as the second address');
 }
+
+{
+	my $rc5 = JawnOS::Stage::Remote::stage_ir_save({
+		endpoint => 'watch:w1', name => 'RC5 Power',
+		protocol => 'RC5', address => 0, command => 12, toggle => 1,
+	});
+	ok($rc5->{'ok'}, 'an RC5 save is accepted');
+	is($added[-1]{'seq'}, JawnOS::Stage::Remote::stage_ir_rc5_seq(0, 12, 1, 1),
+		'the stored sequence is the RC5 frame');
+}
+{
+	my $rc6 = JawnOS::Stage::Remote::stage_ir_save({
+		endpoint => 'watch:w1', name => 'RC6 Mute',
+		protocol => 'RC6', address => 4, command => 16, toggle => 0,
+	});
+	ok($rc6->{'ok'}, 'an RC6 save is accepted');
+	is($added[-1]{'seq'}, JawnOS::Stage::Remote::stage_ir_rc6_seq(4, 16, 0, 1),
+		'the stored sequence is the RC6 frame');
+}
+
+my $before_rc = scalar @added;
+my @bad_rc = (
+	[ { protocol => 'RC5', address => 32, command => 1 }, qr/RC5 address must be 0\.\.31/, 'RC5 address above 31' ],
+	[ { protocol => 'RC5', address => 1, command => 64 }, qr/RC5 command must be 0\.\.63/, 'RC5 command above 63' ],
+	[ { protocol => 'RC5', address => 1, command => 1, toggle => 2 }, qr/RC5 toggle must be 0 or 1/, 'RC5 toggle above 1' ],
+	[ { protocol => 'RC5', address => 1, command => 1, bits => 13 }, qr/RC5 is 14 bits/, 'RC5 bits other than 14' ],
+	[ { protocol => 'RC6', address => 256, command => 1 }, qr/RC6 address must be 0\.\.255/, 'RC6 address above 255' ],
+	[ { protocol => 'RC6', address => 1, command => 256 }, qr/RC6 command must be 0\.\.255/, 'RC6 command above 255' ],
+	[ { protocol => 'RC6', address => 1, command => 1, toggle => 2 }, qr/RC6 toggle must be 0 or 1/, 'RC6 toggle above 1' ],
+	[ { protocol => 'RC6', address => 1, command => 1, bits => 20 }, qr/RC6 is 21 bits/, 'RC6 bits other than 21' ],
+);
+for my $case ( @bad_rc ) {
+	my ($fields, $pattern, $label) = @{ $case };
+	my $saved = JawnOS::Stage::Remote::stage_ir_save({
+		endpoint => 'watch:w1', name => 'bad rc',
+		%{ $fields },
+	});
+	ok(!$saved->{'ok'}, "$label is refused");
+	like($saved->{'error'}, $pattern, "$label names the field");
+}
+is(scalar @added, $before_rc, 'no refused RC5/RC6 code reached the store');
 
 {
 	my $repeat = JawnOS::Stage::Remote::stage_ir_save({

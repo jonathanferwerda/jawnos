@@ -479,7 +479,87 @@ sub stage_scene_get {
 	my $room_key = defined $room && length $room ? _scene_key($room) : '';
 	my $scenes = stage_scene_list();
 	my ($scene) = grep { _scene_match($_, $key, $room_key) } @{ $scenes };
-	return $scene;
+	return $scene if $scene;
+	return stage_all_off_scene() if $key eq 'all_off' && !length $room_key;
+	return undef;
+}
+
+# The built-in All off scene (job 00000203): one device step for every known
+# device, asking for the capability it declares to be off. It is generated from
+# the registry rather than stored so a newly registered device is included.
+sub stage_all_off_scene {
+	my $devices = eval { require JawnOS::Stage::Devices; JawnOS::Stage::Devices::stage_device_list() } || [];
+	my @steps;
+	for my $device ( @{ $devices } ) {
+		next unless ref $device eq 'HASH';
+		my $name = _text($device->{'name'});
+		next unless length $name;
+		my %declared = map { $_ => 1 }
+			grep { !ref $_ } @{ ref $device->{'capabilities'} eq 'ARRAY' ? $device->{'capabilities'} : [] };
+		my $capability = $declared{'power'} ? 'power'
+			: $declared{'state'} ? 'state'
+			: $declared{'output'} ? 'output'
+			: $declared{'screen'} ? 'screen'
+			: 'power';
+		my %step = ( type => 'device', device => $name, set => { $capability => 'off' } );
+		my $room = _text($device->{'room'});
+		$step{'room'} = $room if length $room;
+		push @steps, \%step;
+	}
+	return {
+		name      => 'all_off',
+		kind      => 'home',
+		room      => '',
+		mode      => 'movie',
+		modes     => [],
+		params    => [],
+		steps     => \@steps,
+		safety    => 'home',
+		version   => 0,
+		generated => 1,
+	};
+}
+
+# The home console read model: one card per stored room with the house player's
+# now-playing track and the room's last scene result (job 00000203).
+sub stage_room_home {
+	my $rooms = stage_room_list();
+	my $decks = eval { require JawnOS::Stage::Decks; JawnOS::Stage::Decks::stage_deck_read() };
+	my $transport = ref $decks eq 'HASH' && ref $decks->{'audio'}{'transport'} eq 'HASH'
+		? $decks->{'audio'}{'transport'} : {};
+	my $now_playing = $transport->{'playing'} ? {
+		state  => _text($transport->{'state'}),
+		title  => _text($transport->{'title'}),
+		artist => _text($transport->{'artist'}),
+		album  => _text($transport->{'album'}),
+		file   => _text($transport->{'file'}),
+	} : undef;
+	my $runs = eval { stage_run_list() } || [];
+	my @cards;
+	for my $room ( @{ $rooms } ) {
+		next unless ref $room eq 'HASH';
+		my $key = _scene_key($room->{'name'} // '');
+		my ($last) = grep { ref $_ eq 'HASH' && _scene_key($_->{'room'} // '') eq $key } @{ $runs };
+		my $last_run;
+		if ($last) {
+			my $mode = ref $last->{'mode'} eq 'HASH' ? _text($last->{'mode'}{'mode'}) : _text($last->{'mode'});
+			$last_run = {
+				scene    => _text($last->{'scene'}),
+				ok       => $last->{'ok'} ? 1 : 0,
+				mode     => $mode,
+				finished => _text($last->{'finished'}),
+			};
+		}
+		push @cards, {
+			name          => _text($room->{'name'}),
+			aliases       => ref $room->{'aliases'} eq 'ARRAY' ? [ @{ $room->{'aliases'} } ] : [],
+			default_scene => _text($room->{'default_scene'}),
+			audio_zone    => _text($room->{'audio_zone'}),
+			now_playing   => $now_playing,
+			last_run      => $last_run,
+		};
+	}
+	return { ok => 1, count => scalar @cards, cards => \@cards };
 }
 
 # A seed has no row to delete. Materialize the surviving seed with its stable

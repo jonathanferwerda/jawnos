@@ -97,7 +97,8 @@ my $RULES = <<'END';
 (rule (error unknown_mode ?s) (scene ?s) (not (mode ?s)))
 (rule (error not_room_mode ?s) (scene ?s) (mode ?s) (layer ?s ?l) (ne ?l room))
 (rule (error unknown_mode ?r) (requested ?r) (not (mode ?r)))
-(rule (error not_content_mode ?r) (requested ?r) (mode ?r) (layer ?r ?l) (ne ?l content))
+(rule (error not_content_mode ?r) (requested ?r) (mode ?r) (layer ?r ?l)
+  (ne ?l content) (ne ?l picture))
 (rule (error unknown_house ?l) (house ?l) (not (house_level ?l)))
 
 ; ---- safety/policy is the highest layer; first match wins -----------------
@@ -283,6 +284,9 @@ my @CASES = (
 	{ 'name' => 'movie+action+night 25',  'input' => { 'requested' => 'action', 'context' => ['late_night'] } },
 	{ 'name' => 'party+night 25',         'input' => { 'scene' => 'party', 'context' => ['late_night'] } },
 	{ 'name' => 'dialogue 34',            'input' => { 'requested' => 'dialogue' } },
+	{ 'name' => 'cinema picture',          'input' => { 'requested' => 'cinema' } },
+	{ 'name' => 'sports picture',          'input' => { 'requested' => 'sports' } },
+	{ 'name' => 'game picture',            'input' => { 'requested' => 'game' } },
 	{ 'name' => 'silence blocked',        'input' => { 'requested' => 'action', 'context' => ['silence'] } },
 	{ 'name' => 'mute blocked',           'input' => { 'house' => 'mute' } },
 	{ 'name' => 'call deferred',          'input' => { 'requested' => 'action', 'context' => ['call_active'] } },
@@ -294,7 +298,7 @@ my @CASES = (
 my %ERROR_TEXT = (
 	'unknown_mode'    => sub { return "unknown mode '$_[0]'" },
 	'not_room_mode'   => sub { return "mode '$_[0]' is not a room mode" },
-	'not_content_mode'=> sub { return "mode '$_[0]' is not a content mode" },
+	'not_content_mode'=> sub { return "mode '$_[0]' is not a content or picture mode" },
 	'unknown_house'   => sub { return "unknown house level '$_[0]'" },
 	'base_volume_bad' => sub { return 'base_volume must be a number' },
 	'device_max_bad'  => sub { return 'device_max must be a number' },

@@ -10,6 +10,11 @@ $(document).on('click', '.stage_refresh', function () {
 	stageLoad();
 });
 
+$(document).on('click', '.stage_all_off', function () {
+	stageWindowBind(this);
+	stageAllOff(this);
+});
+
 $(document).on('click', '.stage_new_scene', function () {
 	stageWindowBind(this);
 	stageOpenSceneEditor(null);

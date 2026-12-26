@@ -480,6 +480,83 @@ sub stage_ir_samsung32_seq {
 	return join(',', @legs);
 }
 
+# Merge Manchester half-bit slots into raw mark/space durations. each slot is
+# [state 'M'|'S', duration]; adjacent slots of the same state are merged.
+sub _manchester_legs {
+	my ($bits, $half, $leader) = @_;
+	my @slots = @{ $leader || [] };
+	for my $entry ( @{$bits} ) {
+		my ($bit, $width) = ref $entry eq 'ARRAY' ? @{$entry} : ($entry, 1);
+		my $len = $half * ($width || 1);
+		if ($bit) {
+			push @slots, [ 'M', $len ], [ 'S', $len ];
+		}
+		else {
+			push @slots, [ 'S', $len ], [ 'M', $len ];
+		}
+	}
+	my @legs;
+	for my $slot ( @slots ) {
+		my ($state, $len) = @{$slot};
+		if ( @legs && $legs[-2] eq $state ) {
+			$legs[-1] += $len;
+		}
+		else {
+			push @legs, $state, $len;
+		}
+	}
+	return map { $legs[$_ + 1] } grep { $_ % 2 == 0 } 0 .. $#legs;
+}
+
+# RC5 (Philips) is 14 Manchester-coded bits at a 36 kHz carrier: two start
+# bits (1,1), a toggle bit, a 5-bit system address and a 6-bit command, all
+# MSB-first. Each bit is 1778us (889us half-bits); a 1 is mark-then-space and
+# a 0 space-then-mark, so adjacent equal halves merge. A repeat re-sends the
+# frame after an 89000us gap.
+sub stage_ir_rc5_seq {
+	my ($system, $command, $toggle, $repeats) = @_;
+	$system = (0 + ($system // 0)) & 0x1F;
+	$command = (0 + ($command // 0)) & 0x3F;
+	$toggle = $toggle ? 1 : 0;
+	$repeats = defined $repeats ? 0 + $repeats : 1;
+	$repeats = 1 if $repeats < 1;
+	$repeats = 10 if $repeats > 10;
+	my @bits = ( 1, 1, $toggle );
+	for ( my $i = 4; $i >= 0; $i-- ) { push @bits, ($system >> $i) & 1; }
+	for ( my $i = 5; $i >= 0; $i-- ) { push @bits, ($command >> $i) & 1; }
+	my @frame = _manchester_legs(\@bits, 889);
+	my @legs = @frame;
+	for ( my $r = 1; $r < $repeats; $r++ ) {
+		push @legs, 89000;
+		push @legs, @frame;
+	}
+	return join(',', @legs);
+}
+
+# RC6 mode 0: a 2666/888 leader, then 21 Manchester-coded bits at a 36 kHz
+# carrier (half-bit 444us): start bit 1, three mode bits 000, a double-width
+# trailer/toggle bit, an 8-bit control (address) and an 8-bit information
+# (command), all MSB-first. A repeat re-sends the frame after an 89000us gap.
+sub stage_ir_rc6_seq {
+	my ($control, $command, $toggle, $repeats) = @_;
+	$control = (0 + ($control // 0)) & 0xFF;
+	$command = (0 + ($command // 0)) & 0xFF;
+	$toggle = $toggle ? 1 : 0;
+	$repeats = defined $repeats ? 0 + $repeats : 1;
+	$repeats = 1 if $repeats < 1;
+	$repeats = 10 if $repeats > 10;
+	my @bits = ( [ 1, 1 ], [ 0, 1 ], [ 0, 1 ], [ 0, 1 ], [ $toggle, 2 ] );
+	for ( my $i = 7; $i >= 0; $i-- ) { push @bits, [ ($control >> $i) & 1, 1 ]; }
+	for ( my $i = 7; $i >= 0; $i-- ) { push @bits, [ ($command >> $i) & 1, 1 ]; }
+	my @frame = _manchester_legs(\@bits, 444, [ [ 'M', 2666 ], [ 'S', 888 ] ]);
+	my @legs = @frame;
+	for ( my $r = 1; $r < $repeats; $r++ ) {
+		push @legs, 89000;
+		push @legs, @frame;
+	}
+	return join(',', @legs);
+}
+
 # Read a NEC address/command out of the request. The converter clamps bits and
 # repeats to their ranges, but a caller here is refused for a value that is not
 # a whole number or is out of range, rather than silently corrected.
@@ -572,6 +649,86 @@ sub _samsung32_seq_from_data {
 	};
 }
 
+sub _rc5_seq_from_data {
+	my ($data) = @_;
+	my $address = _text($data->{'address'});
+	my $command = _text($data->{'command'});
+	return { 'ok' => 0, 'error' => 'RC5 needs an address' } unless length $address;
+	return { 'ok' => 0, 'error' => 'RC5 needs a command' } unless length $command;
+	return { 'ok' => 0, 'error' => 'RC5 address must be a whole number' }
+		unless $address =~ /^\d+$/;
+	return { 'ok' => 0, 'error' => 'RC5 command must be a whole number' }
+		unless $command =~ /^\d+$/;
+	return { 'ok' => 0, 'error' => 'RC5 address must be 0..31' } if $address + 0 > 31;
+	return { 'ok' => 0, 'error' => 'RC5 command must be 0..63' } if $command + 0 > 63;
+	my $toggle_in = _text($data->{'toggle'});
+	my $toggle = 0;
+	if ( length $toggle_in ) {
+		return { 'ok' => 0, 'error' => 'RC5 toggle must be 0 or 1' }
+			unless $toggle_in =~ /^[01]$/;
+		$toggle = 0 + $toggle_in;
+	}
+	my $bits_in = _text($data->{'bits'});
+	if ( length $bits_in ) {
+		return { 'ok' => 0, 'error' => 'RC5 bits must be a whole number' }
+			unless $bits_in =~ /^\d+$/;
+		return { 'ok' => 0, 'error' => 'RC5 is 14 bits' } unless $bits_in + 0 == 14;
+	}
+	my $repeats_in = _text($data->{'repeats'});
+	my $repeats = 1;
+	if ( length $repeats_in ) {
+		return { 'ok' => 0, 'error' => 'RC5 repeats must be a whole number' }
+			unless $repeats_in =~ /^\d+$/;
+		$repeats = 0 + $repeats_in;
+		return { 'ok' => 0, 'error' => 'RC5 repeats must be 1..10' }
+			unless $repeats >= 1 && $repeats <= 10;
+	}
+	return {
+		'ok'  => 1,
+		'seq' => stage_ir_rc5_seq($address, $command, $toggle, $repeats),
+	};
+}
+
+sub _rc6_seq_from_data {
+	my ($data) = @_;
+	my $address = _text($data->{'address'});
+	my $command = _text($data->{'command'});
+	return { 'ok' => 0, 'error' => 'RC6 needs an address' } unless length $address;
+	return { 'ok' => 0, 'error' => 'RC6 needs a command' } unless length $command;
+	return { 'ok' => 0, 'error' => 'RC6 address must be a whole number' }
+		unless $address =~ /^\d+$/;
+	return { 'ok' => 0, 'error' => 'RC6 command must be a whole number' }
+		unless $command =~ /^\d+$/;
+	return { 'ok' => 0, 'error' => 'RC6 address must be 0..255' } if $address + 0 > 255;
+	return { 'ok' => 0, 'error' => 'RC6 command must be 0..255' } if $command + 0 > 255;
+	my $toggle_in = _text($data->{'toggle'});
+	my $toggle = 0;
+	if ( length $toggle_in ) {
+		return { 'ok' => 0, 'error' => 'RC6 toggle must be 0 or 1' }
+			unless $toggle_in =~ /^[01]$/;
+		$toggle = 0 + $toggle_in;
+	}
+	my $bits_in = _text($data->{'bits'});
+	if ( length $bits_in ) {
+		return { 'ok' => 0, 'error' => 'RC6 bits must be a whole number' }
+			unless $bits_in =~ /^\d+$/;
+		return { 'ok' => 0, 'error' => 'RC6 is 21 bits' } unless $bits_in + 0 == 21;
+	}
+	my $repeats_in = _text($data->{'repeats'});
+	my $repeats = 1;
+	if ( length $repeats_in ) {
+		return { 'ok' => 0, 'error' => 'RC6 repeats must be a whole number' }
+			unless $repeats_in =~ /^\d+$/;
+		$repeats = 0 + $repeats_in;
+		return { 'ok' => 0, 'error' => 'RC6 repeats must be 1..10' }
+			unless $repeats >= 1 && $repeats <= 10;
+	}
+	return {
+		'ok'  => 1,
+		'seq' => stage_ir_rc6_seq($address, $command, $toggle, $repeats),
+	};
+}
+
 # POST /manager/stage/ir/save
 #
 # The capture itself lives in the remote store already (a pending Pico capture
@@ -609,6 +766,12 @@ sub stage_ir_save {
 	}
 	elsif ($protocol eq 'samsung32' || $protocol eq 'samsung') {
 		$built = _samsung32_seq_from_data($data);
+	}
+	elsif ($protocol eq 'rc5') {
+		$built = _rc5_seq_from_data($data);
+	}
+	elsif ($protocol eq 'rc6') {
+		$built = _rc6_seq_from_data($data);
 	}
 	elsif (length $protocol) {
 		return {

@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-26
 
+- v0.1.7405 - stage: next five slices - rooms/All off, readback skip, Clock schedules, picture modes, RC5/RC6
 - v0.1.7404 - power log: History loads when opened from a System card (monitorStart skipLoad fix)
 - v0.1.7403 - Peasantry S7-S11: Teams board add/manage, drawing and E2E
 - v0.1.7402 - Docker follow-ups: allowlist the Music 04 TLS fallback, clear stale timer comment

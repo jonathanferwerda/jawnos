@@ -284,7 +284,7 @@ function stageLoad(win) {
 	var w = stageWindowBind(win);
 	var scope = stageScope(w);
 	if (!scope.length) { return; }
-	var pending = 2;
+	var pending = 3;
 	function done() {
 		pending--;
 		if (pending <= 0) { stageEditorRestore(w); }
@@ -309,6 +309,18 @@ function stageLoad(win) {
 		.fail(function () {
 			stageWindowBind(w);
 			stageNote(stageT('I could not read the devices.'));
+		})
+		.always(done);
+	$.ajax({ url: '/manager/stage/state', type: 'GET', dataType: 'json' })
+		.done(function (response) {
+			stageWindowBind(w);
+			stageState = (response && typeof response === 'object') ? response : {};
+			stageRenderRooms();
+		})
+		.fail(function () {
+			stageWindowBind(w);
+			stageState = {};
+			stageRenderRooms();
 		})
 		.always(done);
 }
@@ -390,5 +402,45 @@ function stageRenderDevices() {
 		row.append(actions);
 		list.append(row);
 	});
+}
+
+// One card per stored room, with the house player's now-playing track and the
+// room's last scene result. The state route carries rooms, decks and runs.
+function stageRenderRooms() {
+	var holder = stageScope().find('.stage_room_cards');
+	if (!holder.length) { return; }
+	holder.empty();
+	var state = (typeof stageState === 'object' && stageState) ? stageState : {};
+	var rooms = (state.rooms && state.rooms.length) ? state.rooms : [];
+	var transport = (state.decks && state.decks.audio && state.decks.audio.transport) || {};
+	var now = (transport.playing && (transport.title || transport.artist))
+		? [ transport.title || '', transport.artist || '' ].filter(function (part) { return !!part; }).join(' - ')
+		: '';
+	if (!rooms.length) {
+		holder.append($('<p>', { 'class': 'stage_room_empty', text: stageT('No rooms yet') }));
+		return;
+	}
+	rooms.forEach(function (room) {
+		var card = $('<div>', { 'class': 'stage_room_card', 'data-room': room.name || '' });
+		card.append(stageText('span', 'stage_room_name', room.name || ''));
+		if (room.audio_zone) { card.append(stageText('span', 'stage_room_zone', room.audio_zone)); }
+		card.append(stageText('span', 'stage_room_now_playing', now || stageT('Nothing playing')));
+		if (room.default_scene) { card.append(stageText('span', 'stage_room_scene', room.default_scene)); }
+		holder.append(card);
+	});
+}
+
+function stageAllOff(win) {
+	var w = stageWindowBind(win);
+	$.ajax({ url: '/manager/stage/run', type: 'POST', dataType: 'json', data: { scene: 'all_off' } })
+		.done(function (response) {
+			stageWindowBind(w);
+			stageShowRun(response || {}, w);
+			stageLoad(w);
+		})
+		.fail(function () {
+			stageWindowBind(w);
+			stageNote(stageT('The all off scene could not run.'));
+		});
 }
 

@@ -11,6 +11,9 @@ the app, `start` for a worker), `Websocket.pl`, `Alarm.pl`, `Music.pl`, `watch.p
 `subroutines.pl`, `gb.pl`, `hooks.pl`, `help.pl`, `language.pl`, and the rest. Every `require` of
 them is cwd-relative (`require './perl/Manager.pl'`), so the tree still runs from its root; the
 three files that derive a path from their own location know they live one level down.
+`Alarm.pl` is the Clock worker: each pass also ticks `JawnOS::Stage::Runner::stage_schedule_tick`
+and wakes for the next scheduled Stage scene, so a scene scheduled through Clock runs and writes
+its `stage_run` like any other recall.
 
 **The app is `lib/JawnOS.pm`** (`Mojo::Base 'Mojolicious'`): its `startup` publishes the app as
 `$Manager::APP` (`Manager::app`), requires the bootstrap, and registers the routes. `Manager` is the

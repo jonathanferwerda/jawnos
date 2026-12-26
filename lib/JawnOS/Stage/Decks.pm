@@ -218,16 +218,61 @@ sub _cue_deck {
 	};
 }
 
+sub _room_norm {
+	my ($value) = @_;
+	return '' if !defined $value || ref $value;
+	my $name = eval { &subs::unformat_name($value) };
+	$name = _text($value) if !defined $name || ref $name;
+	$name = lc "$name";
+	$name =~ s/[^a-z0-9]+/ /g;
+	$name =~ s/^\s+|\s+$//g;
+	return $name;
+}
+
+# The current state of every two-way network receiver (Yamaha YXC or
+# Denon/Marantz IP), optionally narrowed to one room. A read failure is a named
+# error on that entry, never a guessed state (job 00000204).
+sub stage_receiver_states {
+	my ($room) = @_;
+	my $ready = eval {
+		require JawnOS::Stage::Devices;
+		require JawnOS::Stage::Driver;
+		JawnOS::Stage::Driver->can('stage_device_state') ? 1 : 0;
+	};
+	return [] unless $ready;
+	my $devices = eval { JawnOS::Stage::Devices::stage_device_list() } || [];
+	my $want_room = defined $room && length _text($room) ? _room_norm($room) : '';
+	my @out;
+	for my $device ( @{ $devices } ) {
+		next unless ref $device eq 'HASH';
+		my $protocol = lc _text($device->{'protocol'});
+		next unless $protocol eq 'yamaha' || $protocol eq 'denon' || $protocol eq 'marantz';
+		next if length $want_room && _room_norm($device->{'room'}) ne $want_room;
+		my $state = eval { JawnOS::Stage::Driver::stage_device_state($device) };
+		$state = { 'ok' => 0, 'error' => 'no state readback' } unless ref $state eq 'HASH';
+		push @out, {
+			'name'     => _text($device->{'name'}),
+			'room'     => _text($device->{'room'}),
+			'protocol' => $protocol,
+			'ok'       => $state->{'ok'} ? 1 : 0,
+			'state'    => $state->{'state'},
+			'error'    => $state->{'error'},
+		};
+	}
+	return \@out;
+}
+
 sub stage_deck_read {
 	my ($spec) = @_;
 	$spec = {} unless ref $spec eq 'HASH';
 	return {
-		ok     => 1,
-		audio  => _audio_deck(),
-		video  => _video_deck(),
-		lights => _lights_deck(),
-		cue    => _cue_deck(),
-		source => 'stored',
+		ok        => 1,
+		audio     => _audio_deck(),
+		video     => _video_deck(),
+		lights    => _lights_deck(),
+		cue       => _cue_deck(),
+		receivers => stage_receiver_states(),
+		source    => 'stored',
 	};
 }
 

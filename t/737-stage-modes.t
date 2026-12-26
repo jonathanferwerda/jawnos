@@ -32,8 +32,8 @@ is(ref $definitions_ref, 'HASH', 'the definitions are a hash in scalar context')
 my %definitions = JawnOS::Stage::Mode::stage_mode_definitions();
 is_deeply(
 	[ sort keys %definitions ],
-	[ sort qw(action dialogue movie music night party) ],
-	'the vocabulary is closed to the six initial modes',
+	[ sort qw(action cinema dialogue game movie music night party sports) ],
+	'the vocabulary is closed to the nine modes',
 );
 
 is($definitions{'movie'}{'layer'}, 'room', 'movie is a room mode');
@@ -55,6 +55,16 @@ is($definitions{'dialogue'}{'layer'}, 'content', 'dialogue is a content mode');
 is($definitions{'dialogue'}{'volume_offset'}, 4, 'dialogue adds 4');
 is($definitions{'dialogue'}{'center'}, 4, 'dialogue lifts the center by 4');
 is($definitions{'dialogue'}{'drc'}, 'compressed', 'dialogue compresses dynamics');
+
+is($definitions{'cinema'}{'layer'}, 'picture', 'cinema is a picture mode');
+is($definitions{'cinema'}{'picture'}, 'cinema', 'cinema selects the cinema picture preset');
+is($definitions{'cinema'}{'motion'}, 'cinematic', 'cinema sets cinematic motion');
+is($definitions{'sports'}{'layer'}, 'picture', 'sports is a picture mode');
+is($definitions{'sports'}{'picture'}, 'sports', 'sports selects the sports picture preset');
+is($definitions{'sports'}{'motion'}, 'smooth', 'sports sets smooth motion');
+is($definitions{'game'}{'layer'}, 'picture', 'game is a picture mode');
+is($definitions{'game'}{'picture'}, 'game', 'game selects the game picture preset');
+is($definitions{'game'}{'motion'}, 'immediate', 'game sets immediate motion');
 
 is($definitions{'night'}{'layer'}, 'context', 'night is a context mode');
 is($definitions{'night'}{'max_volume'}, 25, 'night caps the level at 25');
@@ -123,6 +133,36 @@ is($result->{'values'}{'center'}, 4, 'values carries the dialogue center lift');
 is($result->{'values'}{'drc'}, 'compressed', 'values carries dialogue dynamics');
 is(chain($result), 'base 30 + dialogue 4 = 34', 'the trace shows the dialogue chain');
 
+# --------------------------------------------------------------- picture modes
+for my $case (
+	[ 'cinema', 'cinema', 'cinematic', 'base 30 + cinema 0 = 30' ],
+	[ 'sports', 'sports', 'smooth',    'base 30 + sports 0 = 30' ],
+	[ 'game',   'game',   'immediate', 'base 30 + game 0 = 30' ],
+) {
+	my ($mode, $preset, $motion, $trace) = @{$case};
+	$result = resolve({ 'scene_mode' => 'movie', 'requested' => $mode });
+	ok($result->{'ok'}, "movie plus $mode resolves");
+	is($result->{'mode'}, $mode, "$mode names the requested overlay");
+	is($result->{'volume'}, 30, "$mode leaves the movie base at 30");
+	is($result->{'values'}{'picture'}, $preset, "values carries the $mode picture preset");
+	is($result->{'values'}{'motion'}, $motion, "values carries the $mode motion level");
+	is(chain($result), $trace, "the trace shows the $mode picture chain");
+	my ($picture) = grep { $_->{'layer'} eq 'picture' } @{ $result->{'reasons'} };
+	ok($picture, "there is a picture reason for $mode");
+	is($picture->{'source'}, $mode, "the picture reason names $mode");
+	is($picture->{'result'}, $trace, 'the picture reason is the same sentence');
+}
+
+$result = resolve({
+	'scene_mode' => 'movie',
+	'requested'  => 'cinema',
+	'context'    => { 'late_night' => 1 },
+});
+is($result->{'volume'}, 25, 'the night cap still caps a picture mode');
+is($result->{'values'}{'picture'}, 'cinema', 'the cinema picture survives the cap');
+is($result->{'values'}{'motion'}, 'cinematic', 'the cinema motion survives the cap');
+is(chain($result), 'base 30 + cinema 0 = 30; night cap 25 => 25', 'the trace shows the capped picture chain');
+
 # --------------------------------------------------------------- party
 $result = resolve({ 'scene_mode' => 'party', 'context' => { 'late_night' => 1 } });
 is($result->{'mode'}, 'party', 'party is the effective mode with no content overlay');
@@ -188,9 +228,13 @@ $result = resolve({ 'requested' => 'loud' });
 ok(!$result->{'ok'}, 'an unknown requested mode is an error');
 like($result->{'error'}, qr/unknown mode 'loud'/, 'the error names the unknown requested mode');
 
+$result = resolve({ 'scene_mode' => 'cinema' });
+ok(!$result->{'ok'}, 'a picture mode cannot be the scene base');
+like($result->{'error'}, qr/mode 'cinema' is not a room mode/, 'the cinema error names the layer rule');
+
 $result = resolve({ 'requested' => 'night' });
 ok(!$result->{'ok'}, 'a known mode on the wrong layer is an error');
-like($result->{'error'}, qr/not a content mode/, 'the error says night is not a content mode');
+like($result->{'error'}, qr/not a content or picture mode/, 'the error says night is not a content or picture mode');
 
 $result = resolve({ 'house_level' => 'loud' });
 ok(!$result->{'ok'}, 'an unknown house level is an error');

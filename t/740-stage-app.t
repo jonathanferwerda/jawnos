@@ -108,6 +108,12 @@ like($stage_js, qr/\bstageMixerInit\(\)/, 'the shell calls stageMixerInit');
 like($stage_js, qr/\bstageRemoteInit\(\)/, 'the shell calls stageRemoteInit');
 like($stage_js, qr/stagePillInit\('mixer'\)/, 'Mixer is asked to start with the page');
 like($stage_js, qr/stagePillInit\('remote'\)/, 'and so is Remote');
+like($page, qr/class="stage_rooms"/, 'the page has a rooms section');
+like($page, qr/class="stage_room_cards"/, 'with a room card holder');
+like($page, qr/class="stage_all_off"/, 'and an All off control');
+like($stage_js, qr/function stageRenderRooms\b/, 'the script renders room cards');
+like($stage_js, qr{url: '/manager/stage/state'}, 'reading rooms and now-playing from the state route');
+like($stage_js, qr/scene: 'all_off'/, 'and All off runs the all_off scene');
 
 my $core = read_file("$root/lib/JawnOS/Manager/Core1_tables_hooks.pm");
 like($core, qr{/js/manager/stage\.js}, 'the manager bundle loads the Stage script');

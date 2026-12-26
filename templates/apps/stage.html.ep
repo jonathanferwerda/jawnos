@@ -374,6 +374,12 @@
 			<button type="button" class="stage_refresh"><%= &subs::ui('Refresh') %></button>
 		</div>
 
+		<div class="stage_rooms">
+			<h3 class="stage_rooms_title"><%= &subs::ui('Rooms') %></h3>
+			<div class="stage_room_cards"></div>
+			<button type="button" class="stage_all_off"><%= &subs::ui('All off') %></button>
+		</div>
+
 		<h3 class="stage_scenes_title"><%= &subs::ui('Scenes') %></h3>
 		<ul class="stage_scenes">
 		% for my $scene (@{ $scene_list }) {

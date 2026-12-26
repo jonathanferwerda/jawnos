@@ -944,6 +944,7 @@ Before the Stage page, land the decisions in §2.2:
 | **v0.1.5072** | Stage codes: one-press setup backend (canonical probable set, climate aliases for mode/fan/temp/humidity/swing/timer/turbo/eco/sleep, skin inference) and `POST /manager/stage/ir/codes/setup`. |
 | **v0.1.5075** | Stage setup remotes are namespaced by brand (`Toshiba Power`), so two brands coexist on one emitter. |
 | **v0.1.5085** | Stage codes: Sony SIRC (12/15/20) parses from the IRDB/LIRC trees and the watch sends it as a raw frame, so a Sony TV source is usable through the one-press setup. |
+| **2026-12-25** | Stage next five slices (jobs 00000203, 00000204, 00000205, 00000207, 00000215): room cards with now-playing and the generated All off scene; two-way receiver read-back state with already-correct steps skipped and reported; Clock-scheduled scenes writing `stage_run` with levels and reasons; picture modes cinema, sports and game with picture/motion levels in the resolver and spec; RC5/RC6 frame builders and IRDB/LIRC parsers. |
 | **v0.1.5093** | Live mixer: the engine reports per-source/route/bus/sink/output peaks in `status` (`levels`), the Mixer pill and Sound patchbay graph light from them, scenes gain a `mixer` step that patches and levels through Sound's own routes (engine refusals named as skips) with a Run-from-Mixer picker, and the Remote handset gains hold-to-repeat and a climate LCD. |
 | **v0.1.5098** | Mixer toolbar Capture: snapshot the standing mix (patch source gains and reported mutes, unmuted route gains/pans, house channel volumes/mutes, non-passive app levels) into the picker-selected scene as `mixer` steps, replacing that scene's earlier mixer steps and keeping its other steps. |
 | **v0.1.5447** | Remote send road: a watch send tries the direct address then the BLE `relay_host` bridge and reports `via => relay`; the response carries a read-only `preflight` of the address, last BLE sighting, bridge availability and named homebase so a failure names the stale road. |
@@ -1009,8 +1010,7 @@ Scheduled scenes through Clock.
 **Done when** a room's state is read back, a recall skips correct steps, and a scheduled scene
 fires and reports.
 
-**Status:** open. The input is §2.3: room cards and All off wait on the two TVs becoming real
-`stage_device` rows and on the peer-hosted endpoints being named by host.
+**Status:** under way 2026-12-25. Home room cards, now-playing and the All off scene landed (job 00000203); read-back room state and skipping already-correct steps landed (job 00000204); Clock-scheduled scenes landed (job 00000205). The two TV device rows and the peer-hosted endpoints named by host (§2.3) remain.
 
 ### Phase 3 — Stage console: audio and video decks (3 weeks)
 
@@ -1030,7 +1030,9 @@ with a watch and forearm behind it; a "Remote for" selector gives it a TV, stere
 face and the device's `remotes` map, and a code
 store that searches or pastes any brand/type (Toshiba and Polaroid seeded), and a Pico learn bench
 (2026-12-09); a watch paired to the phone is reached through the phone's BLE bridge by the
-`relay_host` path (2026-12-09). The full audio/video decks and cue row remain open.
+`relay_host` path (2026-12-09). The full audio/video decks and cue row remain open; the picture
+modes cinema, sports and game landed as picture-layer modes with picture and motion levels
+(job 00000207).
 
 ### Phase 4 — Lighting bridge (2–3 weeks)
 
@@ -1199,7 +1201,7 @@ by brand (`Toshiba Power`) so two brands share one emitter, and saves the device
 `skin` and `remotes` map. The climate vocabulary (mode/fan/temp/humidity/swing/timer/turbo/
 eco/sleep) feeds the heat-pump/AC/dehumidifier face. Sony SIRC is in (`v0.1.5085`): the
 parser builds its raw frame and the watch sends it. Samsung32 is in (2026-12-24): the IRDB/LIRC parsers, the import and the save route build its
-4500/4500 raw frame; AC, RC5/RC6 and other non-NEC sets still need the Pico learn bench or another
+4500/4500 raw frame; RC5 and RC6 are in (2026-12-25, job 00000215): the same parsers read RC5/RC6 rows and the save route builds Manchester frames; AC and other non-NEC sets still need the Pico learn bench or another
 protocol slice. Receivers, lighting
 and other vendor adapters wait until a scene changes one of those real outputs.
 
@@ -1336,9 +1338,9 @@ kitchen music scene plays on its named peer — real device state, not placehold
 | Start-menu app catalogue | `lib/JawnOS/Controller/manager_misc7.pm` (`action_26091`, the built-in fallback), `lib/JawnOS/Controller/apps_misc.pm` (`/apps/start`), `public/js/manager/manager/04_search.js` (the opener), `t/773-start-menu-search.t` |
 | Stage mode resolver | `lib/JawnOS/Stage/Mode.pm` (`stage_mode_resolve`, `stage_mode_definitions`, `stage_mode_keys`/`stage_mode_key_role`/`stage_mode_key_roles` role map, stored `definitions` validation) |
 | Stage live facts | `lib/JawnOS/Stage/Facts.pm` (`stage_facts`: silence, house level, padlock, ringing alarm, cached or live call state), `lib/JawnOS/Sco/Status.pm` (`sco_status_read`, `sco_status_live`), `lib/JawnOS/Sco/Client.pm` (the gateway socket/TCP status line) |
-| Stage store and runner | `lib/JawnOS/Stage/Store.pm` (`stage_show_list/get/save/delete`, `stage_room_list/get/save/delete`, `stage_room_match`, `stage_scene_list/get/save/delete`, `stage_mode_list/save/delete`, `stage_run_list/save/delete`, `stage_run_view`, `stage_run_keep`/`stage_run_keep_set`, table-backed), `lib/JawnOS/Stage/Devices.pm` (`stage_device_list/get/save/delete`, table-backed), `lib/JawnOS/Stage/Runner.pm` (`stage_run_scene`, resolved step list and run record), `lib/JawnOS/Stage/Show.pm` (`stage_show_go`, GO/Back/Jump/Hold/Follow and per-machine cue state), `lib/JawnOS/Stage/Decks.pm` (the console deck read model), `database/schema.sql`, `docs/stage-tables.md`, `docs/stage-shows.md` |
-| Stage devices/driver/alias | `lib/JawnOS/Stage/Devices.pm` (`stage_device_list/get/save/delete`, `dsp`/`presets`/`pin`/`component`/`aliases` validation), `lib/JawnOS/Stage/Driver.pm` (`stage_apply_step`: IR, Sound volume/mute and opt-in engine DSP, generic network, Yamaha YXC and Denon/Marantz IP control with a receiver preset adapter, pin/relay/light), `lib/JawnOS/Stage/Dsp.pm` (mode → master-rack plan), `lib/JawnOS/Stage/Alias.pm`, `docs/stage-devices.md`, `docs/stage-dsp.md`, `docs/stage-network-driver.md`, `docs/stage-yamaha.md`, `docs/stage-denon.md` |
-| Stage code library | `lib/JawnOS/Stage/Codes.pm` (IRDB CSV and LIRC XML parsers, NEC, Samsung32 and Sony SIRC mapping, canonical/climate vocabulary, `stage_code_source`/`stage_remote_code` store, brand lookup, paste and the one-press `stage_code_setup`), `GET /manager/stage/ir/codes`, `POST /manager/stage/ir/codes/{import,refresh,paste,setup}`, `t/774-stage-codes.t` |
+| Stage store and runner | `lib/JawnOS/Stage/Store.pm` (`stage_show_list/get/save/delete`, `stage_room_list/get/save/delete`, `stage_room_match`, `stage_scene_list/get/save/delete`, `stage_all_off_scene`, `stage_room_home`, `stage_mode_list/save/delete`, `stage_run_list/save/delete`, `stage_run_view`, `stage_run_keep`/`stage_run_keep_set`, table-backed), `lib/JawnOS/Stage/Devices.pm` (`stage_device_list/get/save/delete`, table-backed), `lib/JawnOS/Stage/Runner.pm` (`stage_run_scene`, `stage_scene_schedule`/`stage_schedule_tick`/`stage_schedule_next_time`, read-back skip, resolved step list and run record), `lib/JawnOS/Stage/Show.pm` (`stage_show_go`, GO/Back/Jump/Hold/Follow and per-machine cue state), `lib/JawnOS/Stage/Decks.pm` (`stage_deck_read`, `stage_receiver_states`), `database/schema.sql`, `docs/stage-tables.md`, `docs/stage-shows.md` |
+| Stage devices/driver/alias | `lib/JawnOS/Stage/Devices.pm` (`stage_device_list/get/save/delete`, `dsp`/`presets`/`pin`/`component`/`aliases` validation), `lib/JawnOS/Stage/Driver.pm` (`stage_apply_step`: IR, Sound volume/mute and opt-in engine DSP, generic network, Yamaha YXC and Denon/Marantz IP control with a receiver preset adapter, pin/relay/light; `stage_device_state`/`stage_state_matches` for read-back), `lib/JawnOS/Stage/Dsp.pm` (mode → master-rack plan), `lib/JawnOS/Stage/Alias.pm`, `docs/stage-devices.md`, `docs/stage-dsp.md`, `docs/stage-network-driver.md`, `docs/stage-yamaha.md`, `docs/stage-denon.md` |
+| Stage code library | `lib/JawnOS/Stage/Codes.pm` (IRDB CSV and LIRC XML parsers, NEC, Samsung32, Sony SIRC, RC5 and RC6 mapping, canonical/climate vocabulary, `stage_code_source`/`stage_remote_code` store, brand lookup, paste and the one-press `stage_code_setup`), `GET /manager/stage/ir/codes`, `POST /manager/stage/ir/codes/{import,refresh,paste,setup}`, `t/774-stage-codes.t` |
 | Phone-BLE relay | `lib/JawnOS/Domain/Remotes.pm` (`remote_relay_send`, the `relay_host` fallback), `lib/JawnOS/Stage/Remote.pm`/`Driver.pm` (the watch endpoint and step carry it), `t/775-stage-relay.t` |
 | Stage specification harness (development only) | `scripts/stage_logic.pl` (shared `JawnOS::Domain::Datalog` engine, vocabulary generated from the `JawnOS::Stage::Mode` role map), `docs/stage-logic.md` |
 | Stage page and scene run | `lib/JawnOS/Routes/manager_stage.pm`, `lib/JawnOS/Controller/manager_stage.pm`, `templates/apps/stage.html.ep`, `public/js/manager/stage.js` (index; the page parts are `public/js/manager/stage/01_results.js`, `02_scene_editor.js`, `03_device_editor.js`, `04_wiring.js`), `public/js/manager/stage_mixer.js`, `public/js/manager/stage_remote.js` |

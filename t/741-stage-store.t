@@ -147,7 +147,7 @@ is($omitted_scene->{'scene'}{'room'}, 'attic', 'writing the field it names');
 
 # ------------------------------------------------------------------- modes
 my $modes = JawnOS::Stage::Store::stage_mode_list();
-is(scalar @{ $modes }, 6, 'the empty mode store returns the compiled six');
+is(scalar @{ $modes }, 9, 'the empty mode store returns the compiled nine');
 my %mode = map { ($_->{'name'} // '') => $_ } @{ $modes };
 is($mode{'movie'}{'layer'}, 'room', 'movie keeps its compiled layer');
 is($mode{'movie'}{'volume'}, 30, 'and its compiled base');
@@ -165,8 +165,8 @@ my $dinner = JawnOS::Stage::Store::stage_mode_save({
 ok($dinner->{'ok'}, 'a new mode saves');
 is(JawnOS::Stage::Store::stage_mode_get('dinner')->{'volume'}, 28,
 	'and is part of the catalogue');
-is(scalar @{ JawnOS::Stage::Store::stage_mode_list() }, 7,
-	'the catalogue carries the compiled six plus the new mode');
+is(scalar @{ JawnOS::Stage::Store::stage_mode_list() }, 10,
+	'the catalogue carries the compiled nine plus the new mode');
 
 my $stale_mode = JawnOS::Stage::Store::stage_mode_save({
 	name => 'dinner', version => 0, volume => 99,
@@ -389,6 +389,117 @@ local *Manager::padlock_global_locked = sub { return 0 };
 		'and writes no run record');
 }
 
+# ------------------------------------------------------- All off and room cards (203)
+{
+	require JawnOS::Stage::Devices;
+	JawnOS::Stage::Devices::stage_device_save({
+		name => 'Off Screen', room => 'den', kind => 'tv', driver => 'ir',
+		capabilities => [ 'power' ],
+	});
+	JawnOS::Stage::Devices::stage_device_save({
+		name => 'Off Amp', room => 'den', kind => 'receiver', driver => 'ir',
+		capabilities => [ 'state' ],
+	});
+	my $all_off = JawnOS::Stage::Store::stage_scene_get('all_off');
+	ok(ref $all_off eq 'HASH', 'the built-in All off scene is offered');
+	is($all_off->{'name'}, 'all_off', 'under the all_off name');
+	is(scalar @{ $all_off->{'steps'} }, 2, 'with one step per known device');
+	is($all_off->{'steps'}[0]{'device'}, 'off_screen', 'naming the first device');
+	is($all_off->{'steps'}[0]{'set'}{'power'}, 'off', 'turning its declared power capability off');
+	is($all_off->{'steps'}[1]{'set'}{'state'}, 'off', 'and the next device its declared state');
+	local *subs::sound_house_level = sub { return 'sound' };
+	require JawnOS::Stage::Driver;
+	local *JawnOS::Stage::Driver::stage_apply_step = sub {
+		return { type => 'device', ok => 1, applied => 1, skipped => 0, speech => 'turned off' };
+	};
+	my $run = JawnOS::Stage::Runner::stage_run_scene(FakeStageStoreC->new(), 'all_off', {});
+	ok($run->{'ok'}, 'the All off scene runs through the runner');
+	is($run->{'scene'}, 'all_off', 'as the generated scene');
+	is(scalar @{ $run->{'steps'} }, 2, 'running every device step');
+
+	JawnOS::Stage::Store::stage_room_save({
+		name => 'Den', default_scene => 'watch_movie', audio_zone => 'den',
+	});
+	require JawnOS::Stage::Decks;
+	local *JawnOS::Stage::Decks::stage_deck_read = sub {
+		return {
+			ok    => 1,
+			audio => { transport => { playing => 1, state => 'playing', title => 'Den Song', artist => 'House Band' } },
+		};
+	};
+	my $home = JawnOS::Stage::Store::stage_room_home();
+	ok($home->{'ok'}, 'the room home cards read');
+	my ($den) = grep { ($_->{'name'} // '') eq 'den' } @{ $home->{'cards'} };
+	ok($den, 'one card per stored room');
+	is($den->{'now_playing'}{'title'}, 'Den Song', 'with the house now-playing title');
+	is($den->{'audio_zone'}, 'den', 'and the room audio zone');
+}
+
+# -------------------------------------------------- read-back skips correct steps (204)
+{
+	require JawnOS::Stage::Devices;
+	require JawnOS::Stage::Driver;
+	JawnOS::Stage::Devices::stage_device_save({
+		name => 'Two Way Receiver', room => 'den', kind => 'receiver', driver => 'network',
+		protocol => 'denon', address => 'denon.test',
+		capabilities => [ 'power', 'input', 'volume' ],
+	});
+	JawnOS::Stage::Store::stage_scene_save({
+		name => 'receiver_recall', room => 'den', mode => 'movie',
+		steps => [ { type => 'device', device => 'Two Way Receiver', set => { power => 'on', input => 'tv' } } ],
+	});
+	local *subs::sound_house_level = sub { return 'sound' };
+	local *JawnOS::Stage::Driver::_denon_read = sub {
+		return { ok => 1, state => { power => 'on', input => 'TV', volume => 35, mute => 'off' } };
+	};
+	my $run = JawnOS::Stage::Runner::stage_run_scene(FakeStageStoreC->new(), 'receiver_recall', {});
+	my $step = $run->{'steps'}[0];
+	is($step->{'skipped'}, 1, 'a step whose receiver state already matches is skipped');
+	is($step->{'applied'}, 0, 'and applies nothing');
+	like($step->{'reason'}, qr/already at/, 'reporting the already-correct reason');
+	is($step->{'state'}{'input'}, 'TV', 'with the read-back state recorded');
+
+	local *JawnOS::Stage::Driver::_denon_read = sub {
+		return { ok => 1, state => { power => 'standby', input => 'TV', volume => 35, mute => 'off' } };
+	};
+	my $called = 0;
+	local *JawnOS::Stage::Driver::stage_apply_step = sub {
+		$called++;
+		return { type => 'device', ok => 1, applied => 1, skipped => 0, device => 'two_way_receiver', speech => 'applied' };
+	};
+	my $run2 = JawnOS::Stage::Runner::stage_run_scene(FakeStageStoreC->new(), 'receiver_recall', {});
+	is($called, 1, 'a mismatched receiver state still reaches the driver');
+	is($run2->{'steps'}[0]{'skipped'}, 0, 'and is recorded as applied');
+}
+
+# -------------------------------------------------- scheduled scenes through Clock (205)
+{
+	local *subs::sound_house_level = sub { return 'sound' };
+	JawnOS::Stage::Store::stage_scene_save({
+		name => 'clock_scene', room => 'den', mode => 'movie', steps => [],
+	});
+	my $sched = JawnOS::Stage::Runner::stage_scene_schedule({
+		scene => 'clock_scene', room => 'den', at => 1000, mode => 'movie',
+	});
+	ok($sched->{'ok'}, 'a scene schedules a Clock time');
+	my $list = JawnOS::Stage::Runner::stage_scene_schedules();
+	is(scalar @{ $list }, 1, 'the schedule list carries it');
+	is(JawnOS::Stage::Runner::stage_schedule_next_time(), 1000, 'the next schedule time is reported');
+	my $ran = JawnOS::Stage::Runner::stage_schedule_tick(2000);
+	is(scalar @{ $ran }, 1, 'the schedule fires when its time is due');
+	ok($ran->[0]{'result'}{'ok'}, 'and the scene runs');
+	my $newest = JawnOS::Stage::Store::stage_run_list()->[0];
+	is($newest->{'scene'}, 'clock_scene', 'the firing writes a stage_run');
+	is($newest->{'resolved'}{'volume'}, 42, 'with its effective level');
+	ok(ref $newest->{'resolved'}{'reasons'} eq 'ARRAY' && @{ $newest->{'resolved'}{'reasons'} },
+		'and its reasons');
+	is(scalar @{ JawnOS::Stage::Runner::stage_scene_schedules() }, 0,
+		'a fired one-shot schedule leaves the list');
+	my $alarm = read_file("$root/perl/Alarm.pl");
+	like($alarm, qr/stage_schedule_tick/, 'Clock asks the runner for due scenes');
+	like($alarm, qr/stage_schedule_next_time/, 'and wakes for the next scheduled scene');
+}
+
 # --------------------------------------------------------- the page and routes
 # Save a distinctive scene and run it, then ask the page for its list and note.
 {
@@ -576,7 +687,7 @@ is($probe_again->{'deleted'}, 0, 'a second delete by name is idempotent');
 # than writing a tombstone the empty-table fallback would ignore.
 subs::db_query('delete from stage_mode');
 subs::db_query('delete from sync_log where tbl = ?', 'stage_mode');
-is(scalar @{ JawnOS::Stage::Store::stage_mode_list() }, 6, 'the compiled six read again');
+is(scalar @{ JawnOS::Stage::Store::stage_mode_list() }, 9, 'the compiled nine read again');
 my $compiled = JawnOS::Stage::Store::stage_mode_delete({ name => 'movie' });
 is($compiled->{'ok'}, 0, 'a compiled mode with no stored row is refused');
 is($compiled->{'compiled'}, 1, 'and marked compiled');
@@ -595,7 +706,7 @@ ok($dinner_gone->{'ok'}, 'the stored mode deletes');
 is($dinner_gone->{'deleted'}, 1, 'removing the row');
 is($dinner_gone->{'uuid'}, $dinner_uuid, 'naming the tombstoned uuid');
 ok(!JawnOS::Stage::Store::stage_mode_get('dinner'), 'and it is gone from the catalogue');
-is(scalar @{ JawnOS::Stage::Store::stage_mode_list() }, 6,
+is(scalar @{ JawnOS::Stage::Store::stage_mode_list() }, 9,
 	'while the compiled catalogue remains');
 my $dinner_again = JawnOS::Stage::Store::stage_mode_delete({ name => 'dinner' });
 is($dinner_again->{'ok'}, 1, 'a second mode delete is not an error');
@@ -618,7 +729,7 @@ ok($movie_gone->{'ok'}, 'a stored override of a compiled mode deletes');
 is($movie_gone->{'deleted'}, 1, 'removing the row');
 is($movie_gone->{'uuid'}, $movie_uuid, 'naming its uuid');
 ok(!JawnOS::Stage::Store::stage_mode_get('movie'), 'so the catalogue no longer holds it');
-is(scalar @{ JawnOS::Stage::Store::stage_mode_list() }, 5, 'with five stored modes left');
+is(scalar @{ JawnOS::Stage::Store::stage_mode_list() }, 8, 'with eight stored modes left');
 my $movie_again = JawnOS::Stage::Store::stage_mode_delete({ name => 'movie' });
 is($movie_again->{'deleted'}, 0, 'a second delete is idempotent, not a compiled refusal');
 is($movie_again->{'already'}, 1, 'and reports the completed deletion');

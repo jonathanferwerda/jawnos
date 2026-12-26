@@ -31,6 +31,12 @@ like($check_output, qr/^ok\s/m,
 	'--check prints one ok line per golden case');
 unlike($check_output, qr/\bFAIL\b/,
 	'--check prints no disagreeing case');
+like($check_output, qr/^ok\s+cinema picture\b/m,
+	'--check covers the cinema picture mode');
+like($check_output, qr/^ok\s+sports picture\b/m,
+	'--check covers the sports picture mode');
+like($check_output, qr/^ok\s+game picture\b/m,
+	'--check covers the game picture mode');
 
 my $explain_output = qx{"$^X" "$script" --explain 'movie+action+night 25' 2>&1};
 my $explain_status = $?;
@@ -70,6 +76,22 @@ ok(main->can('stage_logic_outcome'), 'the spec exposes stage_logic_outcome');
 	is($resolver->{'values'}{'sparkle'}, 2, 'the resolver passes the new tone key to values');
 	ok((grep { $_ eq 'sparkle' } @{ $spec->{'tone_keys'} || [] }),
 		'the spec generated the tone fact from the role map');
+}
+
+# The picture modes resolve through both the resolver and the spec with their
+# video levels (picture preset and motion).
+{
+	my $resolver = JawnOS::Stage::Mode::stage_mode_resolve({ 'requested' => 'cinema' });
+	my $spec = main::stage_logic_outcome({ 'requested' => 'cinema' }, 20_000, {});
+	is($spec->{'volume'}, $resolver->{'volume'}, 'resolver and spec agree on the cinema volume');
+	is($spec->{'trace'}, join('; ', @{ $resolver->{'trace'} || [] }),
+		'and on the cinema trace');
+	is($resolver->{'values'}{'picture'}, 'cinema', 'the resolver carries the picture tone');
+	is($resolver->{'values'}{'motion'}, 'cinematic', 'the resolver carries the motion tone');
+	ok((grep { $_ eq 'picture' } @{ $spec->{'tone_keys'} || [] }),
+		'the spec generated the picture tone fact');
+	ok((grep { $_ eq 'motion' } @{ $spec->{'tone_keys'} || [] }),
+		'the spec generated the motion tone fact');
 }
 
 # A role the spec cannot model fails closed instead of being ignored.

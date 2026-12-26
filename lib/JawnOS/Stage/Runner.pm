@@ -48,6 +48,7 @@ use warnings;
 use JawnOS::Stage::Facts ();
 use JawnOS::Stage::Mode ();
 use JawnOS::Stage::Store ();
+use Mojo::JSON qw(decode_json encode_json);
 
 # Scene safety levels, lowest first: a guest scene may not cut power, black out
 # the lights or lock a door; a home scene may cut power and black out; a trusted
@@ -594,9 +595,56 @@ sub _delay_step {
 # The driver also receives the resolved `values` and the effective `mode` in
 # its `$opts`, so a sound device with `dsp => 'engine'` can map the mode's tone
 # and dynamics (including a night overlay's `drc`) to the engine's master rack.
+sub _skip_current_step {
+	my ($c, $type, $step, $opts) = @_;
+	return undef unless ($type // '') eq 'device';
+	$step = {} unless ref $step eq 'HASH';
+	my $set = ref $step->{'set'} eq 'HASH' ? $step->{'set'} : {};
+	my @keys = grep { !ref $set->{$_} } keys %{ $set };
+	return undef unless @keys;
+	my $ready = eval {
+		require JawnOS::Stage::Devices;
+		require JawnOS::Stage::Driver;
+		JawnOS::Stage::Driver->can('stage_device_state')
+			&& JawnOS::Stage::Driver->can('stage_state_matches') ? 1 : 0;
+	};
+	return undef unless $ready;
+	my $name = _text($step->{'device'});
+	return undef unless length $name;
+	my $room = _text($step->{'room'});
+	$room = _text($opts->{'room'}) unless length $room;
+	my $device = eval { JawnOS::Stage::Devices::stage_device_get($name, $room) };
+	return undef unless ref $device eq 'HASH';
+	my $current = eval { JawnOS::Stage::Driver::stage_device_state($device) };
+	return undef unless ref $current eq 'HASH' && $current->{'ok'};
+	my %requested = map { $_ => $set->{$_} } @keys;
+	my $matches = eval { JawnOS::Stage::Driver::stage_state_matches($current->{'state'}, \%requested) };
+	return undef unless $matches;
+	my @parts = map { $_ . ' ' . _text($set->{$_}) } sort @keys;
+	my $stored = _text($device->{'name'}) || $name;
+	my $first = (sort @keys)[0];
+	return {
+		type       => 'device',
+		step_type  => $type,
+		ok         => 1,
+		applied    => 0,
+		assumed    => 0,
+		skipped    => 1,
+		device     => $stored,
+		capability => $first,
+		value      => _text($set->{$first}),
+		state      => $current->{'state'},
+		reason     => 'already at ' . join(', ', @parts),
+		speech     => "'$stored' is already at " . join(', ', @parts) . '; skipped',
+	};
+}
+
 sub _driver_step {
 	my ($c, $type, $step, $opts, $resolution) = @_;
 	$opts = {} unless ref $opts eq 'HASH';
+	if (my $skip = _skip_current_step($c, $type, $step, $opts)) {
+		return $skip;
+	}
 	my $ready = eval {
 		require JawnOS::Stage::Driver;
 		JawnOS::Stage::Driver->can('stage_apply_step') ? 1 : 0;
@@ -792,6 +840,103 @@ sub _music_step {
 		speech  => $speech,
 		%extra,
 	};
+}
+
+# --------------------------------------------------------- scheduled scenes
+#
+# Clock (perl/Alarm.pl) asks the runner each pass whether a scheduled scene is
+# due. The schedule list lives in one house-wide setting as JSON; a due entry is
+# removed and its scene runs through stage_run_scene, so the stage_run row
+# carries the effective values and reasons like any other recall (job 00000205).
+my $SCHEDULE_APP = 'stage';
+my $SCHEDULE_SETTING = 'scene_schedule';
+
+sub _schedule_list {
+	my $raw = eval { &subs::setting_grabber({ app => $SCHEDULE_APP, setting => $SCHEDULE_SETTING }) };
+	return [] unless defined $raw && !ref $raw && length $raw;
+	my $list = eval { decode_json($raw) };
+	return ref $list eq 'ARRAY' ? [ grep { ref $_ eq 'HASH' } @{ $list } ] : [];
+}
+
+sub _schedule_write {
+	my ($list) = @_;
+	my $ok = eval {
+		&subs::setting_setter({
+			app     => $SCHEDULE_APP,
+			setting => $SCHEDULE_SETTING,
+			value   => encode_json($list),
+		});
+		1;
+	};
+	return $ok ? 1 : 0;
+}
+
+sub stage_scene_schedule {
+	my ($spec) = @_;
+	$spec = {} unless ref $spec eq 'HASH';
+	my $scene_name = _text($spec->{'scene'});
+	my $room = _text($spec->{'room'});
+	return { 'ok' => 0, 'error' => 'a scheduled scene needs a scene' }
+		unless length $scene_name;
+	my $scene = JawnOS::Stage::Store::stage_scene_get($scene_name, $room);
+	return { 'ok' => 0, 'error' => "no scene named '$scene_name'" }
+		unless ref $scene eq 'HASH';
+	my $at = $spec->{'at'};
+	return { 'ok' => 0, 'error' => 'a scheduled scene needs an at time (epoch ms)' }
+		unless defined $at && !ref $at && $at =~ /^\d+$/;
+	my $id = _text($spec->{'id'});
+	$id = 'sched_' . _now() . '_' . int(rand(1e9)) unless length $id;
+	my $entry = {
+		id        => $id,
+		scene     => _text($scene->{'name'}),
+		room      => length $room ? $room : _text($scene->{'room'}),
+		mode      => _text($spec->{'mode'}),
+		requested => _text($spec->{'requested'}),
+		at        => 0 + $at,
+		created   => _now(),
+	};
+	my $list = _schedule_list();
+	@{$list} = grep { _text($_->{'id'}) ne $id } @{$list};
+	push @{$list}, $entry;
+	_schedule_write($list);
+	return { 'ok' => 1, 'schedule' => $entry };
+}
+
+sub stage_scene_schedules {
+	return _schedule_list();
+}
+
+sub stage_schedule_next_time {
+	my @times = sort { $a <=> $b }
+		map { 0 + ($_->{'at'} // 0) }
+		grep { ref $_ eq 'HASH' && defined $_->{'at'} }
+		@{ _schedule_list() };
+	return @times ? $times[0] : undef;
+}
+
+sub stage_schedule_tick {
+	my ($now) = @_;
+	$now = _now() unless defined $now && !ref $now && $now =~ /^\d+$/;
+	$now = 0 + $now;
+	my $list = _schedule_list();
+	my (@due, @keep);
+	for my $entry ( @{ $list } ) {
+		if ((0 + ($entry->{'at'} // 0)) <= $now) { push @due, $entry; }
+		else { push @keep, $entry; }
+	}
+	return [] unless @due;
+	_schedule_write(\@keep);
+	my @ran;
+	for my $entry ( @due ) {
+		my $opts = { room => _text($entry->{'room'}) };
+		$opts->{'mode'} = _text($entry->{'mode'}) if length _text($entry->{'mode'});
+		$opts->{'requested'} = _text($entry->{'requested'}) if length _text($entry->{'requested'});
+		my $result = eval { stage_run_scene(undef, _text($entry->{'scene'}), $opts) };
+		$result = { 'ok' => 0, 'error' => "$@" } unless ref $result eq 'HASH';
+		$result->{'scheduled'} = 1;
+		push @ran, { 'schedule' => $entry, 'result' => $result };
+	}
+	return \@ran;
 }
 
 sub _now {

@@ -322,6 +322,13 @@ sub alarm_clock() {
 		}
 
 		my $clock_next = &subs::clock_tick();
+		my $stage_next;
+		eval {
+			require JawnOS::Stage::Runner;
+			JawnOS::Stage::Runner::stage_schedule_tick($timestamp);
+			$stage_next = JawnOS::Stage::Runner::stage_schedule_next_time();
+		};
+		$log->error('stage schedule tick: ' . $@) if $@;
 		my $next_data = &subs::next_appointment_time({ now => $last_moment });
 		my $next_time = $next_data->{'next_time'};
 		$next_run = $next_data->{'next_run'};
@@ -335,6 +342,7 @@ sub alarm_clock() {
 		# the clock app's own alarms and timers may be the next thing due, even
 		# when no appointment is waiting
 		$next_run = $clock_next if $clock_next && (!$next_run || $clock_next < $next_run);
+		$next_run = $stage_next if $stage_next && (!$next_run || $stage_next < $next_run);
 		# next_time is the delay that actually wakes this loop; next_run is what
 		# the poke comparison reads. Deriving the sleep from the appointment alone
 		# left a sooner alarm or timer waiting behind it, so the ring - and the

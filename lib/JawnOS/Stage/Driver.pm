@@ -2299,6 +2299,92 @@ sub _denon_step {
 	return \%result;
 }
 
+# ------------------------------------------------------ state readback (job 00000204)
+#
+# A two-way receiver (Yamaha YXC or Denon/Marantz IP) answers its current
+# state. `stage_device_state` reads it without writing, and
+# `stage_state_matches` compares a step's requested capability values with that
+# state so the runner can skip a step that is already correct.
+sub stage_device_state {
+	my ($device) = @_;
+	$device = {} unless ref $device eq 'HASH';
+	my $protocol = lc _text($device->{'protocol'});
+	unless ($protocol eq 'yamaha' || $protocol eq 'denon' || $protocol eq 'marantz') {
+		return { 'ok' => 0, 'error' => 'the device has no state readback' };
+	}
+	my $base = $protocol eq 'yamaha' ? _yamaha_base($device) : _denon_base($device);
+	return { 'ok' => 0, 'error' => $base->{'error'}, 'protocol' => $protocol }
+		if $base->{'error'};
+	my $range = $protocol eq 'yamaha' ? _yamaha_range($device) : _denon_range($device);
+	return { 'ok' => 0, 'error' => $range->{'error'}, 'protocol' => $protocol }
+		if $range->{'error'};
+	my $zone = _text($device->{'zone'}) || ($protocol eq 'yamaha' ? 'Main_Zone' : 'MainZone');
+	my $read = $protocol eq 'yamaha'
+		? _yamaha_read($base->{'base'}, $zone, $range->{'min'}, $range->{'max'})
+		: _denon_read($base->{'base'}, $zone, $range->{'min'}, $range->{'max'});
+	unless (ref $read eq 'HASH' && $read->{'ok'}) {
+		return {
+			'ok'       => 0,
+			'protocol' => $protocol,
+			'error'    => _text($read->{'error'}) || 'no state readback',
+		};
+	}
+	return {
+		'ok'       => 1,
+		'protocol' => $protocol,
+		'zone'     => $zone,
+		'state'    => $read->{'state'},
+	};
+}
+
+sub _state_switch {
+	my ($value) = @_;
+	my $word = lc _text($value);
+	return '' unless length $word;
+	return 'on'  if $word =~ /^(?:on|true|yes|1)$/;
+	return 'off' if $word =~ /^(?:off|standby|stand-by|false|no|0)$/;
+	return $word;
+}
+
+# Whether every requested capability in `$set` already matches the receiver
+# `$state`. Unknown capabilities never match, so the step is applied normally.
+sub stage_state_matches {
+	my ($state, $set) = @_;
+	return 0 unless ref $state eq 'HASH' && ref $set eq 'HASH';
+	my @keys = grep { !ref $set->{$_} } keys %{ $set };
+	return 0 unless @keys;
+	for my $raw (@keys) {
+		my $capability = _key($raw);
+		my $want = _text($set->{$raw});
+		my $have;
+		if ($capability eq 'power' || $capability eq 'state' || $capability eq 'output') {
+			$have = $state->{'power'};
+			return 0 unless defined $have && _state_switch($want) eq _state_switch($have);
+		}
+		elsif ($capability eq 'input' || $capability eq 'source') {
+			$have = $state->{'input'};
+			return 0 unless defined $have && _key($want) eq _key($have);
+		}
+		elsif ($capability eq 'mute') {
+			$have = $state->{'mute'};
+			return 0 unless defined $have && _state_switch($want) eq _state_switch($have);
+		}
+		elsif ($capability eq 'volume') {
+			$have = $state->{'volume'};
+			return 0 unless defined $have && $want =~ /^-?\d+(?:\.\d+)?$/;
+			return 0 unless abs(($have + 0) - ($want + 0)) < 0.5;
+		}
+		elsif ($capability eq 'mode' || $capability eq 'sound_mode') {
+			$have = defined $state->{'sound_mode'} ? $state->{'sound_mode'} : $state->{'mode'};
+			return 0 unless defined $have && _key($want) eq _key($have);
+		}
+		else {
+			return 0;
+		}
+	}
+	return 1;
+}
+
 # Apply one step. The signature is fixed for the resolver:
 #   stage_apply_step($c, $step, $opts)
 # `$opts` may carry `room` to narrow the device lookup. The return shape is the
