@@ -1797,6 +1797,24 @@ and `src/layout_api.rs` reports `clip`. Tests: the crate's `parses_overflow`,
   `arrayBuffer` sources, resolving to a bitmap usable by `ctx.drawImage`; PNG
   inflate and GIF LZW were already in and WebP decode stays a tracked follow-up.
   Tests: crate `image_decode` tests and `tests/raster_image.rs`.
+- **A7 WebP VP8L decode landed 2026-12-25 (job 00000301):** `image_decode.rs`
+  adds `ImageFormat::WebP` (RIFF/WEBP) and a dependency-free VP8L reader (RIFF
+  chunk, header, simple/normal Huffman tables and literal pixels) into
+  `jawn_ui::ImageData`; the ImageMagick-validated 4x4 lossless known vector
+  decodes via `decode_image` and `decode_data_url`. VP8L transforms, color
+  cache, meta Huffman, LZ77/cache codes and lossy VP8 return explicit
+  unsupported errors. Tests: `image_decode` tests.
+- **A7 canvas 2D breadth landed 2026-12-25 (job 00000217):** `canvas.rs` adds
+  `CompositeOp` blend modes (`globalCompositeOperation` in `blend_pixel`),
+  line cap/join/miterLimit, shadowBlur/shadowColor/shadowOffsetX/Y with painted
+  shadows, `roundRect` and `createPattern` (source canvas snapshot, repeat/
+  repeat-x/repeat-y/no-repeat), with host functions, JS shim properties and
+  save/restore; gradient/pattern fills and clip stay. Tests: the canvas crate
+  tests named in `docs/compositor-backed-engine.md` and
+  `t/2190-jawn-web-canvas-breadth.t`.
+- **A7 breadth closeout landed 2026-12-25 (job 00000234):** jobs
+  00000217-00000223 are closed (218-221/223 in v0.1.7379; 222/217/301 on
+  2026-12-25); no open A7 breadth remainder.
 - **A7 WebGL shim core landed 2026-12-24:** `webgl.rs` adds
   `WebGlHub`/`WebGlContext` (shaders, programs, buffers, attributes,
   uniforms, clear/viewport, `readPixels`, software `drawArrays` rasterizing
@@ -1821,7 +1839,7 @@ and `src/layout_api.rs` reports `clip`. Tests: the crate's `parses_overflow`,
   `dispatchMessages`/`getFrame`. Tests: crate `rtc` tests and
   `t/2138-jawn-web-a7-five-slices.t`.
 
-## 24. A6 sixth five slices landed 2026-12-24
+## 27. A6 sixth five slices landed 2026-12-24
 
 - **A6 crash relaunch landed 2026-12-24:** `ProcessHost::relaunch_crashed`
   relaunches a crashed content process after its backoff cooldown, refuses
@@ -1855,7 +1873,7 @@ and `src/layout_api.rs` reports `clip`. Tests: the crate's `parses_overflow`,
   startup crash count across restarts; `UpdateError::InvalidState` names bad
   records and mismatched staged manifests. Tests: crate `update` tests and
   `t/2139-jawn-web-a6-slices-6.t`.
-## 23. A3/A9/A5/A2 next five slices landed 2026-12-24
+## 28. A3/A9/A5/A2 next five slices landed 2026-12-24
 
 - **A9 AT-SPI and Android accessibility bridge landed 2026-12-24:**
   `src/accessibility.rs` adds `Role::atspi_role_name`/`atspi_interfaces`/
@@ -1895,7 +1913,7 @@ and `src/layout_api.rs` reports `clip`. Tests: the crate's `parses_overflow`,
   `focus_within_and_has_follow_the_live_dom` and
   `t/2145-jawn-web-next-five.t`.
 
-## 27. A6 seventh five slices landed 2026-12-24
+## 29. A6 seventh five slices landed 2026-12-24
 
 - **A6 host IPC intake landed 2026-12-24:** `ProcessHost::ingest_message`
   enforces window ownership, answers `ping` with a `Pong` reply, validates and
@@ -1924,7 +1942,7 @@ and `src/layout_api.rs` reports `clip`. Tests: the crate's `parses_overflow`,
   and refuses a cross-site `Navigate` URL with a `Crash` reply
   (`refused_navigations`) while same-site and relative URLs load. Tests: crate
   `content_process` tests and `t/2152-jawn-web-a6-slices-7.t`.
-## 28. A4 error, rejection, caps, timer boundary and Promise slices landed 2026-12-24
+## 30. A4 error, rejection, caps, timer boundary and Promise slices landed 2026-12-24
 
 - **A4.0 `JsError` name/stack landed 2026-12-24:** `runtime.rs` extends
   `JsError` with `name`/`stack` and typed constructors; `jawnjs` extracts
@@ -1957,7 +1975,7 @@ and `src/layout_api.rs` reports `clip`. Tests: the crate's `parses_overflow`,
   `jawnjs_promise_constructor_and_combinators_cross_the_seam` and
   `t/2147-jawn-web-a4-five-slices-3.t`.
 
-## 29. A4/A7 next five slices landed 2026-12-24
+## 31. A4/A7 next five slices landed 2026-12-24
 
 - **A4.6 jawnjs arrow functions landed 2026-12-24:** `Expr::Arrow` with an
   expression or block body parses as `x => ...`, `(a, b) => ...` and
@@ -1993,7 +2011,7 @@ and `src/layout_api.rs` reports `clip`. Tests: the crate's `parses_overflow`,
   `canvas_stroke_text_and_ellipse_draw_outlines_and_ovals`,
   `canvas_stroke_text_and_ellipse_host_functions_cross_the_seam` and
   `t/2150-jawn-web-five-slices-5.t`.
-## 30. A7 second five slices landed 2026-12-24
+## 32. A7 second five slices landed 2026-12-24
 
 - **A7 WebGL textures landed 2026-12-24:** `webgl.rs` adds texture objects,
   upload (RGBA bytes or data URLs via `image_decode`), filters/wrap,
@@ -2020,7 +2038,7 @@ and `src/layout_api.rs` reports `clip`. Tests: the crate's `parses_overflow`,
   `videoWidth`/`videoHeight`. Tests: crate `media` tests and
   `t/2151-jawn-web-a7-slices-2.t`.
 
-## 31. A6 eighth five slices landed 2026-12-24
+## 33. A6 eighth five slices landed 2026-12-24
 
 - **A6 idle eviction at the process cap landed 2026-12-24:**
   `ProcessHost::open_view` and `navigate_view` reap idle processes and retry
@@ -2049,7 +2067,7 @@ and `src/layout_api.rs` reports `clip`. Tests: the crate's `parses_overflow`,
   failed launch crashed for the next pass. Tests: crate `process` tests and
   `t/2153-jawn-web-a6-slices-8.t`.
 
-## 32. A8 Android parity five slices landed 2026-12-24
+## 34. A8 Android parity five slices landed 2026-12-24
 
 - **A8 notifications landed 2026-12-24:** `engine/crates/jawn-web-android/src/notify.rs`
   posts first-party `Notification`/`jawnosNotifications` notices through a
@@ -2085,7 +2103,7 @@ and `src/layout_api.rs` reports `clip`. Tests: the crate's `parses_overflow`,
   `jawn_web_android_back` and `jawn_web_android_set_display`. Tests:
   `back_hides_keyboard_pops_history_and_measures_the_display` and
   `t/2145-jawn-web-a8-parity.t`.
-## 24. A2/A3/A5/A9 next five slices landed 2026-12-24
+## 35. A2/A3/A5/A9 next five slices landed 2026-12-24
 
 - **A3 CSS `:has(+ …)` and `:has(~ …)` sibling relative selectors landed
   2026-12-24:** `src/css.rs` adds `HasCombinator` and matches next/subsequent
@@ -2117,7 +2135,7 @@ and `src/layout_api.rs` reports `clip`. Tests: the crate's `parses_overflow`,
   `drag_session_transfers_data_and_respects_acceptance` and
   `t/2147-jawn-web-next-five-2.t`.
 
-## 33. A4 seam, budgets, built-ins, host boundary and privacy slices landed 2026-12-24
+## 36. A4 seam, budgets, built-ins, host boundary and privacy slices landed 2026-12-24
 
 - **A4.0 seam global/property/receiver calls landed 2026-12-24:**
   `define_global`/`get_property`/`set_property`/`call_method` seam methods
@@ -2147,7 +2165,7 @@ and `src/layout_api.rs` reports `clip`. Tests: the crate's `parses_overflow`,
   `console_privacy_filter_redacts_url_and_query_credentials` and
   `t/2153-jawn-web-a4-five-slices-4.t`.
 
-## 34. A6 ninth five slices landed 2026-12-24
+## 37. A6 ninth five slices landed 2026-12-24
 
 - **A6 host window state landed 2026-12-24:** `ProcessHost` tracks per-window
   IPC state: configured surface (`window_surface`), frame count/sequence
@@ -2209,7 +2227,7 @@ and `src/layout_api.rs` reports `clip`. Tests: the crate's `parses_overflow`,
   `windows_1252_decodes_the_c1_range_and_utf16_both_orders` and
   `t/2151-jawn-web-a5-five-slices.t`.
 
-## 35. A4/A7/A3 next five slices landed 2026-12-24
+## 38. A4/A7/A3 next five slices landed 2026-12-24
 
 - **A4.6 jawnjs default parameters landed 2026-12-24:** `Param::Default`
   parses `function f(a = 1)` and `(a = 1) => ...` (later defaults see earlier
@@ -2243,7 +2261,7 @@ and `src/layout_api.rs` reports `clip`. Tests: the crate's `parses_overflow`,
   `word_spacing_widens_spaces_in_measure_and_draw` and
   `t/2155-jawn-web-five-slices-6.t`.
 
-## 36. A7 third five slices landed 2026-12-24
+## 39. A7 third five slices landed 2026-12-24
 
 - **A7 WebGL depth blend and cull state landed 2026-12-24:** `webgl.rs` adds
   a per-pixel depth buffer with `GL_LESS`-style comparison functions,
@@ -2273,7 +2291,7 @@ and `src/layout_api.rs` reports `clip`. Tests: the crate's `parses_overflow`,
   `__jawn_rtc_take_binary_messages` and shim `binaryType`/binary `send`.
   Tests: crate `rtc` tests and `t/2152-jawn-web-a7-slices-3.t`.
 
-## 33. A3/A5/A2 next five slices 3 landed 2026-12-24
+## 40. A3/A5/A2 next five slices 3 landed 2026-12-24
 
 - **A3 CSS `em`/`rem` length units landed 2026-12-24:** `src/style.rs` adds
   `Length::Em`/`Rem`/`CalcEm` and `LinearLength`, resolves `font-size` first
@@ -2304,7 +2322,7 @@ and `src/layout_api.rs` reports `clip`. Tests: the crate's `parses_overflow`,
   their area bounds. Tests: `parses_grid_template_areas_and_area_names`,
   `named_grid_areas_place_items_in_their_cells` and
   `t/2148-jawn-web-next-five-3.t`.
-## 34. A4 script locations, exports, form/CSP/window bindings landed 2026-12-24
+## 41. A4 script locations, exports, form/CSP/window bindings landed 2026-12-24
 
 - **A4.1 script error locations landed 2026-12-24:** `ScriptFailure` carries
   `line`/`column` from `parse_error_location` and `location()`; the console and
@@ -2371,7 +2389,7 @@ and `src/layout_api.rs` reports `clip`. Tests: the crate's `parses_overflow`,
   `websocket_send_queues_while_connecting_and_reports_queue_full` and
   `t/2158-jawn-web-a5-five-slices-2.t`.
 
-## 35. A4 jawnjs ES5 built-ins and control flow landed 2026-12-24
+## 42. A4 jawnjs ES5 built-ins and control flow landed 2026-12-24
 
 - **A4.6 jawnjs `delete` operator landed 2026-12-24:** `delete` evaluates its
   target instead of returning a fixed `true`: object properties and accessors
@@ -2455,7 +2473,7 @@ and `src/layout_api.rs` reports `clip`. Tests: the crate's `parses_overflow`,
   `range_color_progress_meter_and_textarea_paint` and
   `t/2159-jawn-web-next-five-4.t`.
 
-## 36. A4 jawnjs Object/String/Array/Date breadth landed 2026-12-24
+## 43. A4 jawnjs Object/String/Array/Date breadth landed 2026-12-24
 
 - **A4.6 jawnjs `Object.prototype` methods landed 2026-12-24:** `hasOwnProperty`,
   `isPrototypeOf`, `propertyIsEnumerable`, `toString` and `valueOf` sit on a
@@ -2480,7 +2498,7 @@ and `src/layout_api.rs` reports `clip`. Tests: the crate's `parses_overflow`,
   `date_uses_the_configurable_clock_and_formats_iso` and
   `t/2160-jawn-web-a4-five-slices-7.t`.
 
-## 37. A5 next five slices (3) landed 2026-12-24
+## 44. A5 next five slices (3) landed 2026-12-24
 
 - **A5 CSP report endpoints and delivery landed 2026-12-24:**
   `ContentSecurityPolicy` parses `report-uri`/`report-to`, `CspViolation`
@@ -2554,7 +2572,7 @@ and `src/layout_api.rs` reports `clip`. Tests: the crate's `parses_overflow`,
   `host_input_clicks_focuses_types_and_composes` and
   `t/2105-jawn-web-engine.t`.
 
-## 38. A4 jawnjs classes, typed arrays, heap budgets, harness rows and module policy landed 2026-12-24
+## 45. A4 jawnjs classes, typed arrays, heap budgets, harness rows and module policy landed 2026-12-24
 
 - **A4.6 jawnjs classes and inheritance landed 2026-12-24:** class declarations
   with constructor/methods/statics/getters/setters, `extends` and `super` calls
@@ -2640,7 +2658,7 @@ and `src/layout_api.rs` reports `clip`. Tests: the crate's `parses_overflow`,
   `supports_rules_apply_only_supported_conditions` and
   `t/2105-jawn-web-engine.t`.
 
-## 38. A5 next five slices (4) landed 2026-12-24
+## 46. A5 next five slices (4) landed 2026-12-24
 
 - **A5 service worker lifecycle landed 2026-12-24:** `ServiceWorkerGuard`
   `register_with_allowed` honours `Service-Worker-Allowed`; `run_lifecycle`
@@ -2749,7 +2767,7 @@ and `src/layout_api.rs` reports `clip`. Tests: the crate's `parses_overflow`,
   `image_css_height_wins_over_the_attribute_aspect_ratio`,
   `image_alt_text_is_truncated_to_the_content_box` and
   `t/2105-jawn-web-engine.t`.
-## 39. A5 remaining two slices landed 2026-12-24
+## 47. A5 remaining two slices landed 2026-12-24
 
 - **A5 WebAuthn attestation breadth landed 2026-12-24:** packed/`android-key`/
   `fido-u2f`/`tpm` statements parse and verify with x5c leaf key extraction,

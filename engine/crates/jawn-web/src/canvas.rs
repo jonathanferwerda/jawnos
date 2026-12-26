@@ -24,6 +24,296 @@ use jawn_ui::{
 use crate::runtime::{JsError, JsRuntime, JsValue};
 use crate::style::parse_color;
 
+/// Canvas 2D `globalCompositeOperation` modes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CompositeOp {
+    SourceOver,
+    SourceIn,
+    SourceOut,
+    SourceAtop,
+    DestinationOver,
+    DestinationIn,
+    DestinationOut,
+    DestinationAtop,
+    Lighter,
+    Copy,
+    Xor,
+    Multiply,
+    Screen,
+    Overlay,
+    Darken,
+    Lighten,
+    ColorDodge,
+    ColorBurn,
+    HardLight,
+    SoftLight,
+    Difference,
+    Exclusion,
+    Hue,
+    Saturation,
+    Color,
+    Luminosity,
+}
+
+impl CompositeOp {
+    pub fn parse(name: &str) -> Option<CompositeOp> {
+        let key = name.trim().to_ascii_lowercase();
+        Some(match key.as_str() {
+            "source-over" => CompositeOp::SourceOver,
+            "source-in" => CompositeOp::SourceIn,
+            "source-out" => CompositeOp::SourceOut,
+            "source-atop" => CompositeOp::SourceAtop,
+            "destination-over" => CompositeOp::DestinationOver,
+            "destination-in" => CompositeOp::DestinationIn,
+            "destination-out" => CompositeOp::DestinationOut,
+            "destination-atop" => CompositeOp::DestinationAtop,
+            "lighter" => CompositeOp::Lighter,
+            "copy" => CompositeOp::Copy,
+            "xor" => CompositeOp::Xor,
+            "multiply" => CompositeOp::Multiply,
+            "screen" => CompositeOp::Screen,
+            "overlay" => CompositeOp::Overlay,
+            "darken" => CompositeOp::Darken,
+            "lighten" => CompositeOp::Lighten,
+            "color-dodge" => CompositeOp::ColorDodge,
+            "color-burn" => CompositeOp::ColorBurn,
+            "hard-light" => CompositeOp::HardLight,
+            "soft-light" => CompositeOp::SoftLight,
+            "difference" => CompositeOp::Difference,
+            "exclusion" => CompositeOp::Exclusion,
+            "hue" => CompositeOp::Hue,
+            "saturation" => CompositeOp::Saturation,
+            "color" => CompositeOp::Color,
+            "luminosity" => CompositeOp::Luminosity,
+            _ => return None,
+        })
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            CompositeOp::SourceOver => "source-over",
+            CompositeOp::SourceIn => "source-in",
+            CompositeOp::SourceOut => "source-out",
+            CompositeOp::SourceAtop => "source-atop",
+            CompositeOp::DestinationOver => "destination-over",
+            CompositeOp::DestinationIn => "destination-in",
+            CompositeOp::DestinationOut => "destination-out",
+            CompositeOp::DestinationAtop => "destination-atop",
+            CompositeOp::Lighter => "lighter",
+            CompositeOp::Copy => "copy",
+            CompositeOp::Xor => "xor",
+            CompositeOp::Multiply => "multiply",
+            CompositeOp::Screen => "screen",
+            CompositeOp::Overlay => "overlay",
+            CompositeOp::Darken => "darken",
+            CompositeOp::Lighten => "lighten",
+            CompositeOp::ColorDodge => "color-dodge",
+            CompositeOp::ColorBurn => "color-burn",
+            CompositeOp::HardLight => "hard-light",
+            CompositeOp::SoftLight => "soft-light",
+            CompositeOp::Difference => "difference",
+            CompositeOp::Exclusion => "exclusion",
+            CompositeOp::Hue => "hue",
+            CompositeOp::Saturation => "saturation",
+            CompositeOp::Color => "color",
+            CompositeOp::Luminosity => "luminosity",
+        }
+    }
+}
+
+fn blend_channel(op: CompositeOp, cb: f64, cs: f64) -> f64 {
+    match op {
+        CompositeOp::Multiply => cb * cs,
+        CompositeOp::Screen => cb + cs - cb * cs,
+        CompositeOp::Overlay => {
+            if cb <= 0.5 {
+                2.0 * cb * cs
+            } else {
+                1.0 - 2.0 * (1.0 - cb) * (1.0 - cs)
+            }
+        }
+        CompositeOp::Darken => cb.min(cs),
+        CompositeOp::Lighten => cb.max(cs),
+        CompositeOp::ColorDodge => {
+            if cb <= 0.0 {
+                0.0
+            } else if cs >= 1.0 {
+                1.0
+            } else {
+                (cb / (1.0 - cs)).min(1.0)
+            }
+        }
+        CompositeOp::ColorBurn => {
+            if cb >= 1.0 {
+                1.0
+            } else if cs <= 0.0 {
+                0.0
+            } else {
+                1.0 - ((1.0 - cb) / cs).min(1.0)
+            }
+        }
+        CompositeOp::HardLight => {
+            if cs <= 0.5 {
+                2.0 * cb * cs
+            } else {
+                1.0 - 2.0 * (1.0 - cb) * (1.0 - cs)
+            }
+        }
+        CompositeOp::SoftLight => {
+            if cs <= 0.5 {
+                cb - (1.0 - 2.0 * cs) * cb * (1.0 - cb)
+            } else {
+                cb + (2.0 * cs - 1.0) * (if cb <= 0.25 {
+                    ((16.0 * cb - 12.0) * cb + 4.0) * cb
+                } else {
+                    cb.sqrt()
+                } - cb)
+            }
+        }
+        CompositeOp::Difference => (cb - cs).abs(),
+        CompositeOp::Exclusion => cb + cs - 2.0 * cb * cs,
+        _ => cs,
+    }
+}
+
+fn rgb_to_hsl(r: f64, g: f64, b: f64) -> (f64, f64, f64) {
+    let max = r.max(g).max(b);
+    let min = r.min(g).min(b);
+    let l = (max + min) / 2.0;
+    let d = max - min;
+    if d == 0.0 {
+        return (0.0, 0.0, l);
+    }
+    let s = if l > 0.5 {
+        d / (2.0 - max - min)
+    } else {
+        d / (max + min)
+    };
+    let h = if max == r {
+        ((g - b) / d) % 6.0
+    } else if max == g {
+        (b - r) / d + 2.0
+    } else {
+        (r - g) / d + 4.0
+    };
+    let h = (h / 6.0).rem_euclid(1.0);
+    (h, s, l)
+}
+
+fn hsl_to_rgb(h: f64, s: f64, l: f64) -> (f64, f64, f64) {
+    if s == 0.0 {
+        return (l, l, l);
+    }
+    let q = if l < 0.5 {
+        l * (1.0 + s)
+    } else {
+        l + s - l * s
+    };
+    let p = 2.0 * l - q;
+    let channel = |t: f64| -> f64 {
+        let t = t.rem_euclid(1.0);
+        if t < 1.0 / 6.0 {
+            p + (q - p) * 6.0 * t
+        } else if t < 0.5 {
+            q
+        } else if t < 2.0 / 3.0 {
+            p + (q - p) * (2.0 / 3.0 - t) * 6.0
+        } else {
+            p
+        }
+    };
+    (channel(h + 1.0 / 3.0), channel(h), channel(h - 1.0 / 3.0))
+}
+
+fn lum(r: f64, g: f64, b: f64) -> f64 {
+    0.3 * r + 0.59 * g + 0.11 * b
+}
+
+fn clip_color(r: f64, g: f64, b: f64) -> (f64, f64, f64) {
+    let l = lum(r, g, b);
+    let n = r.min(g).min(b);
+    let x = r.max(g).max(b);
+    if n < 0.0 && l != n {
+        ((r - l) * l / (l - n) + l, (g - l) * l / (l - n) + l, (b - l) * l / (l - n) + l)
+    } else if x > 1.0 && x != l {
+        ((r - l) * (1.0 - l) / (x - l) + l, (g - l) * (1.0 - l) / (x - l) + l, (b - l) * (1.0 - l) / (x - l) + l)
+    } else {
+        (r, g, b)
+    }
+}
+
+fn composite_pixel(op: CompositeOp, dst: Color, src: Color) -> Color {
+    if src.a == 0 {
+        return dst;
+    }
+    let sa = src.a as f64 / 255.0;
+    let da = dst.a as f64 / 255.0;
+    let (sr, sg, sb) = (src.r as f64 / 255.0, src.g as f64 / 255.0, src.b as f64 / 255.0);
+    let (dr, dg, db) = (dst.r as f64 / 255.0, dst.g as f64 / 255.0, dst.b as f64 / 255.0);
+    let (out_a, cr, cg, cb) = match op {
+        CompositeOp::SourceOver => {
+            let out_a = sa + da * (1.0 - sa);
+            let mix = |cs: f64, cd: f64| if out_a <= 0.0 { 0.0 } else { (sa * cs + da * cd * (1.0 - sa)) / out_a };
+            (out_a, mix(sr, dr), mix(sg, dg), mix(sb, db))
+        }
+        CompositeOp::Copy => (sa, sr, sg, sb),
+        CompositeOp::DestinationOver => {
+            let out_a = da + sa * (1.0 - da);
+            let mix = |cs: f64, cd: f64| if out_a <= 0.0 { 0.0 } else { (da * cd + sa * cs * (1.0 - da)) / out_a };
+            (out_a, mix(sr, dr), mix(sg, dg), mix(sb, db))
+        }
+        CompositeOp::SourceIn => (sa * da, sr, sg, sb),
+        CompositeOp::DestinationIn => (da * sa, dr, dg, db),
+        CompositeOp::SourceOut => (sa * (1.0 - da), sr, sg, sb),
+        CompositeOp::DestinationOut => (da * (1.0 - sa), dr, dg, db),
+        CompositeOp::SourceAtop => {
+            let out_a = da;
+            let mix = |cs: f64, cd: f64| if out_a <= 0.0 { 0.0 } else { (sa * cs + (1.0 - sa) * cd) };
+            (out_a, mix(sr, dr), mix(sg, dg), mix(sb, db))
+        }
+        CompositeOp::DestinationAtop => {
+            let out_a = sa;
+            let mix = |cs: f64, cd: f64| if out_a <= 0.0 { 0.0 } else { (da * cd + (1.0 - da) * cs) };
+            (out_a, mix(sr, dr), mix(sg, dg), mix(sb, db))
+        }
+        CompositeOp::Xor => {
+            let out_a = sa * (1.0 - da) + da * (1.0 - sa);
+            let mix = |cs: f64, cd: f64| if out_a <= 0.0 { 0.0 } else { (sa * cs * (1.0 - da) + da * cd * (1.0 - sa)) / out_a };
+            (out_a, mix(sr, dr), mix(sg, dg), mix(sb, db))
+        }
+        CompositeOp::Lighter => {
+            let out_a = (sa + da).min(1.0);
+            let mix = |cs: f64, cd: f64| if out_a <= 0.0 { 0.0 } else { ((sa * cs + da * cd) / out_a).min(1.0) };
+            (out_a, mix(sr, dr), mix(sg, dg), mix(sb, db))
+        }
+        CompositeOp::Hue | CompositeOp::Saturation | CompositeOp::Color | CompositeOp::Luminosity => {
+            let (sh, ss, sl) = rgb_to_hsl(sr, sg, sb);
+            let (dh, ds, dl) = rgb_to_hsl(dr, dg, db);
+            let (h, s, l) = match op {
+                CompositeOp::Hue => (sh, ds, dl),
+                CompositeOp::Saturation => (dh, ss, dl),
+                CompositeOp::Color => (sh, ss, dl),
+                _ => (dh, ds, sl),
+            };
+            let (br, bg, bb) = hsl_to_rgb(h, s, l);
+            let (br, bg, bb) = clip_color(br, bg, bb);
+            let out_a = sa + da * (1.0 - sa);
+            let mix = |bs: f64, cd: f64| if out_a <= 0.0 { 0.0 } else { (sa * bs + da * cd * (1.0 - sa)) / out_a };
+            (out_a, mix(br, dr), mix(bg, dg), mix(bb, db))
+        }
+        _ => {
+            let out_a = sa + da * (1.0 - sa);
+            let mix = |cs: f64, cd: f64| {
+                let bs = blend_channel(op, cd, cs);
+                if out_a <= 0.0 { 0.0 } else { (sa * bs + da * cd * (1.0 - sa)) / out_a }
+            };
+            (out_a, mix(sr, dr), mix(sg, dg), mix(sb, db))
+        }
+    };
+    let byte = |value: f64| (value * 255.0).round().clamp(0.0, 255.0) as u8;
+    Color::rgba(byte(cr), byte(cg), byte(cb), byte(out_a))
+}
+
 /// An RGBA pixel buffer (`width * height * 4` bytes, transparent by default).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Canvas {
@@ -31,6 +321,7 @@ pub struct Canvas {
     height: u32,
     pixels: Vec<u8>,
     clip: Option<(i32, i32, i32, i32)>,
+    composite: CompositeOp,
 }
 
 impl Canvas {
@@ -40,6 +331,7 @@ impl Canvas {
             height,
             pixels: vec![0; width as usize * height as usize * 4],
             clip: None,
+            composite: CompositeOp::SourceOver,
         }
     }
 
@@ -56,6 +348,7 @@ impl Canvas {
             height: image.height,
             pixels,
             clip: None,
+            composite: CompositeOp::SourceOver,
         }
     }
 
@@ -73,6 +366,14 @@ impl Canvas {
 
     pub fn clip_bounds(&self) -> Option<(i32, i32, i32, i32)> {
         self.clip
+    }
+
+    pub fn set_composite_op(&mut self, op: CompositeOp) {
+        self.composite = op;
+    }
+
+    pub fn composite_op(&self) -> CompositeOp {
+        self.composite
     }
 
     pub fn width(&self) -> u32 {
@@ -375,30 +676,17 @@ impl Canvas {
             }
         }
         let index = ((y as u32 * self.width + x as u32) * 4) as usize;
-        if src.a == 255 {
-            self.pixels[index] = src.r;
-            self.pixels[index + 1] = src.g;
-            self.pixels[index + 2] = src.b;
-            self.pixels[index + 3] = 255;
-            return;
-        }
-        let sa = src.a as u32;
-        let da = self.pixels[index + 3] as u32;
-        let out_a = sa + da * (255 - sa) / 255;
-        if out_a == 0 {
-            return;
-        }
-        let blend = |source: u8, dest: u32| -> u8 {
-            let value = (source as u32 * sa + dest * da * (255 - sa) / 255) / out_a;
-            value.min(255) as u8
-        };
-        let dr = self.pixels[index] as u32;
-        let dg = self.pixels[index + 1] as u32;
-        let db = self.pixels[index + 2] as u32;
-        self.pixels[index] = blend(src.r, dr);
-        self.pixels[index + 1] = blend(src.g, dg);
-        self.pixels[index + 2] = blend(src.b, db);
-        self.pixels[index + 3] = out_a as u8;
+        let dst = Color::rgba(
+            self.pixels[index],
+            self.pixels[index + 1],
+            self.pixels[index + 2],
+            self.pixels[index + 3],
+        );
+        let out = composite_pixel(self.composite, dst, src);
+        self.pixels[index] = out.r;
+        self.pixels[index + 1] = out.g;
+        self.pixels[index + 2] = out.b;
+        self.pixels[index + 3] = out.a;
     }
 }
 
@@ -600,14 +888,87 @@ impl Gradient {
     }
 }
 
+/// A repeating bitmap pattern (`createPattern`) captured from another canvas.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Pattern {
+    width: u32,
+    height: u32,
+    pixels: Vec<Color>,
+    repetition: String,
+}
+
+impl Pattern {
+    pub fn new(width: u32, height: u32, pixels: Vec<Color>, repetition: &str) -> Pattern {
+        let repetition = match repetition.trim().to_ascii_lowercase().as_str() {
+            "repeat-x" => "repeat-x",
+            "repeat-y" => "repeat-y",
+            "no-repeat" => "no-repeat",
+            _ => "repeat",
+        }
+        .to_string();
+        Pattern {
+            width: width.max(1),
+            height: height.max(1),
+            pixels,
+            repetition,
+        }
+    }
+
+    pub fn repetition(&self) -> &str {
+        &self.repetition
+    }
+
+    fn color_at(&self, x: i32, y: i32) -> Option<Color> {
+        let w = self.width as i32;
+        let h = self.height as i32;
+        if w <= 0 || h <= 0 || self.pixels.is_empty() {
+            return Some(Color::TRANSPARENT);
+        }
+        let (px, py) = match self.repetition.as_str() {
+            "no-repeat" => {
+                if x < 0 || y < 0 || x >= w || y >= h {
+                    return None;
+                }
+                (x, y)
+            }
+            "repeat-x" => {
+                if y < 0 || y >= h {
+                    return None;
+                }
+                (x.rem_euclid(w), y)
+            }
+            "repeat-y" => {
+                if x < 0 || x >= w {
+                    return None;
+                }
+                (x, y.rem_euclid(h))
+            }
+            _ => (x.rem_euclid(w), y.rem_euclid(h)),
+        };
+        self.pixels
+            .get((py as u32 * self.width + px as u32) as usize)
+            .copied()
+            .or(Some(Color::TRANSPARENT))
+    }
+}
+
 /// Saved drawing state for `Canvas2D::save`/`restore`.
 #[derive(Clone, Debug, PartialEq)]
 struct Canvas2DState {
     fill_style: Color,
     fill_gradient: Option<Gradient>,
+    fill_pattern: Option<Pattern>,
     stroke_style: Color,
     line_width: i32,
+    line_cap: String,
+    line_join: String,
+    miter_limit: f64,
     global_alpha: u8,
+    composite: CompositeOp,
+    shadow_blur: f64,
+    shadow_color: Color,
+    shadow_offset_x: f64,
+    shadow_offset_y: f64,
     dash: Vec<f64>,
     dash_offset: f64,
     transform: Affine,
@@ -625,9 +986,18 @@ pub struct Canvas2D {
     canvas: Canvas,
     fill_style: Color,
     fill_gradient: Option<Gradient>,
+    fill_pattern: Option<Pattern>,
     stroke_style: Color,
     line_width: i32,
+    line_cap: String,
+    line_join: String,
+    miter_limit: f64,
     global_alpha: u8,
+    composite: CompositeOp,
+    shadow_blur: f64,
+    shadow_color: Color,
+    shadow_offset_x: f64,
+    shadow_offset_y: f64,
     dash: Vec<f64>,
     dash_offset: f64,
     transform: Affine,
@@ -647,9 +1017,18 @@ impl Canvas2D {
             canvas: Canvas::new(width, height),
             fill_style: Color::BLACK,
             fill_gradient: None,
+            fill_pattern: None,
             stroke_style: Color::BLACK,
             line_width: 1,
+            line_cap: "butt".to_string(),
+            line_join: "miter".to_string(),
+            miter_limit: 10.0,
             global_alpha: 255,
+            composite: CompositeOp::SourceOver,
+            shadow_blur: 0.0,
+            shadow_color: Color::rgba(0, 0, 0, 0),
+            shadow_offset_x: 0.0,
+            shadow_offset_y: 0.0,
             dash: Vec::new(),
             dash_offset: 0.0,
             transform: Affine::identity(),
@@ -692,12 +1071,45 @@ impl Canvas2D {
         self.fill_gradient.as_ref()
     }
 
+    pub fn line_cap(&self) -> &str {
+        &self.line_cap
+    }
+
+    pub fn line_join(&self) -> &str {
+        &self.line_join
+    }
+
+    pub fn miter_limit(&self) -> f64 {
+        self.miter_limit
+    }
+
+    pub fn composite(&self) -> CompositeOp {
+        self.composite
+    }
+
+    pub fn shadow_blur(&self) -> f64 {
+        self.shadow_blur
+    }
+
+    pub fn shadow_color(&self) -> Color {
+        self.shadow_color
+    }
+
+    pub fn shadow_offset_x(&self) -> f64 {
+        self.shadow_offset_x
+    }
+
+    pub fn shadow_offset_y(&self) -> f64 {
+        self.shadow_offset_y
+    }
+
     /// Set `fillStyle` from a CSS colour; returns false when unparsed.
     pub fn set_fill_style(&mut self, value: &str) -> bool {
         match parse_color(value) {
             Some(color) => {
                 self.fill_style = color;
                 self.fill_gradient = None;
+                self.fill_pattern = None;
                 true
             }
             None => false,
@@ -707,15 +1119,27 @@ impl Canvas2D {
     pub fn set_fill_color(&mut self, color: Color) {
         self.fill_style = color;
         self.fill_gradient = None;
+        self.fill_pattern = None;
     }
 
     /// Use a gradient as the fill style until a colour is set.
     pub fn set_fill_gradient(&mut self, gradient: Gradient) {
         self.fill_gradient = Some(gradient);
+        self.fill_pattern = None;
     }
 
     pub fn clear_fill_gradient(&mut self) {
         self.fill_gradient = None;
+    }
+
+    /// Use a repeating bitmap pattern as the fill style.
+    pub fn set_fill_pattern(&mut self, pattern: Pattern) {
+        self.fill_pattern = Some(pattern);
+        self.fill_gradient = None;
+    }
+
+    pub fn fill_pattern(&self) -> Option<&Pattern> {
+        self.fill_pattern.as_ref()
     }
 
     pub fn clip_bounds(&self) -> Option<(i32, i32, i32, i32)> {
@@ -777,6 +1201,7 @@ impl Canvas2D {
 
     fn apply_clip(&mut self) {
         self.canvas.set_clip_bounds(self.clip_bounds);
+        self.canvas.set_composite_op(self.composite);
     }
 
     /// Set `strokeStyle` from a CSS colour; returns false when unparsed.
@@ -800,8 +1225,84 @@ impl Canvas2D {
         }
     }
 
+    pub fn set_line_cap(&mut self, value: &str) -> bool {
+        let lower = value.trim().to_ascii_lowercase();
+        if matches!(lower.as_str(), "butt" | "round" | "square") {
+            self.line_cap = lower;
+            true
+        } else {
+            false
+        }
+    }
+
+    pub fn set_line_join(&mut self, value: &str) -> bool {
+        let lower = value.trim().to_ascii_lowercase();
+        if matches!(lower.as_str(), "miter" | "round" | "bevel") {
+            self.line_join = lower;
+            true
+        } else {
+            false
+        }
+    }
+
+    pub fn set_miter_limit(&mut self, value: f64) -> bool {
+        if value.is_finite() && value > 0.0 {
+            self.miter_limit = value;
+            true
+        } else {
+            false
+        }
+    }
+
     pub fn set_global_alpha(&mut self, alpha: u8) {
         self.global_alpha = alpha;
+    }
+
+    pub fn set_composite_op(&mut self, value: &str) -> bool {
+        match CompositeOp::parse(value) {
+            Some(op) => {
+                self.composite = op;
+                true
+            }
+            None => false,
+        }
+    }
+
+    pub fn set_shadow_blur(&mut self, value: f64) -> bool {
+        if value.is_finite() && value >= 0.0 {
+            self.shadow_blur = value;
+            true
+        } else {
+            false
+        }
+    }
+
+    pub fn set_shadow_color(&mut self, value: &str) -> bool {
+        match parse_color(value) {
+            Some(color) => {
+                self.shadow_color = color;
+                true
+            }
+            None => false,
+        }
+    }
+
+    pub fn set_shadow_offset_x(&mut self, value: f64) -> bool {
+        if value.is_finite() {
+            self.shadow_offset_x = value;
+            true
+        } else {
+            false
+        }
+    }
+
+    pub fn set_shadow_offset_y(&mut self, value: f64) -> bool {
+        if value.is_finite() {
+            self.shadow_offset_y = value;
+            true
+        } else {
+            false
+        }
     }
 
     /// Set the line dash segments (`setLineDash`). Returns false and leaves
@@ -1199,9 +1700,18 @@ impl Canvas2D {
         self.saved.push(Canvas2DState {
             fill_style: self.fill_style,
             fill_gradient: self.fill_gradient.clone(),
+            fill_pattern: self.fill_pattern.clone(),
             stroke_style: self.stroke_style,
             line_width: self.line_width,
+            line_cap: self.line_cap.clone(),
+            line_join: self.line_join.clone(),
+            miter_limit: self.miter_limit,
             global_alpha: self.global_alpha,
+            composite: self.composite,
+            shadow_blur: self.shadow_blur,
+            shadow_color: self.shadow_color,
+            shadow_offset_x: self.shadow_offset_x,
+            shadow_offset_y: self.shadow_offset_y,
             dash: self.dash.clone(),
             dash_offset: self.dash_offset,
             transform: self.transform,
@@ -1220,9 +1730,18 @@ impl Canvas2D {
             Some(state) => {
                 self.fill_style = state.fill_style;
                 self.fill_gradient = state.fill_gradient;
+                self.fill_pattern = state.fill_pattern;
                 self.stroke_style = state.stroke_style;
                 self.line_width = state.line_width;
+                self.line_cap = state.line_cap;
+                self.line_join = state.line_join;
+                self.miter_limit = state.miter_limit;
                 self.global_alpha = state.global_alpha;
+                self.composite = state.composite;
+                self.shadow_blur = state.shadow_blur;
+                self.shadow_color = state.shadow_color;
+                self.shadow_offset_x = state.shadow_offset_x;
+                self.shadow_offset_y = state.shadow_offset_y;
                 self.dash = state.dash;
                 self.dash_offset = state.dash_offset;
                 self.transform = state.transform;
@@ -1254,9 +1773,29 @@ impl Canvas2D {
 
     pub fn fill_rect(&mut self, x: i32, y: i32, width: i32, height: i32) {
         let corners = self.transformed_rect(x, y, width, height);
+        let pattern = self.fill_pattern.clone();
         let gradient = self.fill_gradient.clone();
         let alpha = self.global_alpha;
         self.apply_clip();
+        let min_x = corners.iter().map(|point| point.0).min().unwrap_or(0);
+        let max_x = corners.iter().map(|point| point.0).max().unwrap_or(0);
+        let min_y = corners.iter().map(|point| point.1).min().unwrap_or(0);
+        let max_y = corners.iter().map(|point| point.1).max().unwrap_or(0);
+        self.paint_rect_shadow(min_x, min_y, max_x, max_y, &corners);
+        if let Some(pattern) = pattern {
+            let paint = |px: i32, py: i32| {
+                let mut color = pattern.color_at(px, py).unwrap_or(Color::TRANSPARENT);
+                color.a = (color.a as u32 * alpha as u32 / 255) as u8;
+                color
+            };
+            if self.transform.is_axis_aligned() {
+                self.canvas
+                    .fill_rect_paint(min_x, min_y, max_x - min_x, max_y - min_y, paint);
+            } else {
+                self.canvas.fill_polygon_paint(&corners, paint);
+            }
+            return;
+        }
         if let Some(gradient) = gradient {
             let paint = |px: i32, py: i32| {
                 let mut color = gradient.color_at(px, py);
@@ -1264,10 +1803,6 @@ impl Canvas2D {
                 color
             };
             if self.transform.is_axis_aligned() {
-                let min_x = corners.iter().map(|point| point.0).min().unwrap_or(0);
-                let max_x = corners.iter().map(|point| point.0).max().unwrap_or(0);
-                let min_y = corners.iter().map(|point| point.1).min().unwrap_or(0);
-                let max_y = corners.iter().map(|point| point.1).max().unwrap_or(0);
                 self.canvas
                     .fill_rect_paint(min_x, min_y, max_x - min_x, max_y - min_y, paint);
             } else {
@@ -1277,14 +1812,57 @@ impl Canvas2D {
         }
         let color = self.applied(self.fill_style);
         if self.transform.is_axis_aligned() {
-            let min_x = corners.iter().map(|point| point.0).min().unwrap_or(0);
-            let max_x = corners.iter().map(|point| point.0).max().unwrap_or(0);
-            let min_y = corners.iter().map(|point| point.1).min().unwrap_or(0);
-            let max_y = corners.iter().map(|point| point.1).max().unwrap_or(0);
             self.canvas
                 .fill_rect(min_x, min_y, max_x - min_x, max_y - min_y, color);
         } else {
             self.canvas.fill_polygon(&corners, color);
+        }
+    }
+
+    fn shadow_enabled(&self) -> bool {
+        self.shadow_color.a > 0
+    }
+
+    fn shadow_paint_color(&self) -> Color {
+        let alpha = self.shadow_color.a as u32 * self.global_alpha as u32 / 255;
+        let alpha = if self.shadow_blur > 0.0 { alpha / 2 } else { alpha };
+        Color::rgba(
+            self.shadow_color.r,
+            self.shadow_color.g,
+            self.shadow_color.b,
+            alpha as u8,
+        )
+    }
+
+    fn paint_rect_shadow(
+        &mut self,
+        min_x: i32,
+        min_y: i32,
+        max_x: i32,
+        max_y: i32,
+        corners: &[(i32, i32); 4],
+    ) {
+        if !self.shadow_enabled() {
+            return;
+        }
+        let off_x = self.shadow_offset_x.round() as i32;
+        let off_y = self.shadow_offset_y.round() as i32;
+        let blur = self.shadow_blur.round().max(0.0) as i32;
+        let color = self.shadow_paint_color();
+        if self.transform.is_axis_aligned() {
+            self.canvas.fill_rect(
+                min_x + off_x - blur,
+                min_y + off_y - blur,
+                (max_x - min_x) + blur * 2,
+                (max_y - min_y) + blur * 2,
+                color,
+            );
+        } else {
+            let shadow: Vec<(i32, i32)> = corners
+                .iter()
+                .map(|&(x, y)| (x + off_x, y + off_y))
+                .collect();
+            self.canvas.fill_polygon(&shadow, color);
         }
     }
 
@@ -1338,6 +1916,66 @@ impl Canvas2D {
         self.push_line_device(corners[1].0, corners[1].1);
         self.push_line_device(corners[2].0, corners[2].1);
         self.push_line_device(corners[3].0, corners[3].1);
+        self.close_path();
+    }
+
+    /// Add a rounded rectangle subpath (`roundRect`). `radii` holds 1 or 4
+    /// radii (top-left, top-right, bottom-right, bottom-left).
+    pub fn round_rect(&mut self, x: i32, y: i32, width: i32, height: i32, radii: &[f64]) {
+        if width <= 0 || height <= 0 {
+            return;
+        }
+        let pick = |index: usize| -> f64 {
+            let value = match radii.len() {
+                1 => radii[0],
+                4 => radii[index],
+                _ => 0.0,
+            };
+            if value.is_finite() {
+                value.max(0.0)
+            } else {
+                0.0
+            }
+        };
+        let max_r = (width.min(height) as f64) / 2.0;
+        let tl = pick(0).min(max_r);
+        let tr = pick(1).min(max_r);
+        let br = pick(2).min(max_r);
+        let bl = pick(3).min(max_r);
+        let mut local: Vec<(f64, f64)> = Vec::new();
+        let push_point = |px: f64, py: f64, out: &mut Vec<(f64, f64)>| {
+            if out.last().map(|&(lx, ly)| (lx - px).abs() > 1e-6 || (ly - py).abs() > 1e-6).unwrap_or(true) {
+                out.push((px, py));
+            }
+        };
+        push_point(x as f64 + tl, y as f64, &mut local);
+        push_point(x as f64 + width as f64 - tr, y as f64, &mut local);
+        let arc = |cx: f64, cy: f64, r: f64, start: f64, end: f64, out: &mut Vec<(f64, f64)>| {
+            if r <= 0.0 {
+                return;
+            }
+            let steps = 8;
+            for step in 0..=steps {
+                let angle = start + (end - start) * step as f64 / steps as f64;
+                out.push((cx + r * angle.cos(), cy + r * angle.sin()));
+            }
+        };
+        arc(x as f64 + width as f64 - tr, y as f64 + tr, tr, -std::f64::consts::FRAC_PI_2, 0.0, &mut local);
+        push_point(x as f64 + width as f64, y as f64 + height as f64 - br, &mut local);
+        arc(x as f64 + width as f64 - br, y as f64 + height as f64 - br, br, 0.0, std::f64::consts::FRAC_PI_2, &mut local);
+        push_point(x as f64 + bl, y as f64 + height as f64, &mut local);
+        arc(x as f64 + bl, y as f64 + height as f64 - bl, bl, std::f64::consts::FRAC_PI_2, std::f64::consts::PI, &mut local);
+        push_point(x as f64, y as f64 + tl, &mut local);
+        arc(x as f64 + tl, y as f64 + tl, tl, std::f64::consts::PI, std::f64::consts::PI * 1.5, &mut local);
+        if local.is_empty() {
+            return;
+        }
+        let first = self.transform.apply(local[0].0, local[0].1);
+        self.push_move_device(first.0.round() as i32, first.1.round() as i32);
+        for point in local.iter().skip(1) {
+            let (px, py) = self.transform.apply(point.0, point.1);
+            self.push_line_device(px.round() as i32, py.round() as i32);
+        }
         self.close_path();
     }
 
@@ -1537,50 +2175,145 @@ impl Canvas2D {
     /// Fill the current path (open subpaths close implicitly).
     pub fn fill(&mut self) {
         self.apply_clip();
+        let polygons = path_polygons(&self.path);
+        if self.shadow_enabled() {
+            let color = self.shadow_paint_color();
+            let off_x = self.shadow_offset_x.round() as i32;
+            let off_y = self.shadow_offset_y.round() as i32;
+            let blur = self.shadow_blur.round().max(0.0) as i32;
+            for polygon in &polygons {
+                if polygon.len() < 3 {
+                    continue;
+                }
+                let shadow: Vec<(i32, i32)> = polygon
+                    .iter()
+                    .map(|&(x, y)| (x + off_x, y + off_y))
+                    .collect();
+                if blur > 0 {
+                    let min_x = shadow.iter().map(|p| p.0).min().unwrap_or(0) - blur;
+                    let max_x = shadow.iter().map(|p| p.0).max().unwrap_or(0) + blur;
+                    let min_y = shadow.iter().map(|p| p.1).min().unwrap_or(0) - blur;
+                    let max_y = shadow.iter().map(|p| p.1).max().unwrap_or(0) + blur;
+                    self.canvas
+                        .fill_rect(min_x, min_y, max_x - min_x, max_y - min_y, color);
+                } else {
+                    self.canvas.fill_polygon(&shadow, color);
+                }
+            }
+        }
+        let alpha = self.global_alpha;
+        if let Some(pattern) = self.fill_pattern.clone() {
+            let paint = |px: i32, py: i32| {
+                let mut color = pattern.color_at(px, py).unwrap_or(Color::TRANSPARENT);
+                color.a = (color.a as u32 * alpha as u32 / 255) as u8;
+                color
+            };
+            for polygon in &polygons {
+                self.canvas.fill_polygon_paint(polygon, paint);
+            }
+            return;
+        }
         if let Some(gradient) = self.fill_gradient.clone() {
-            let alpha = self.global_alpha;
             let paint = |px: i32, py: i32| {
                 let mut color = gradient.color_at(px, py);
                 color.a = (color.a as u32 * alpha as u32 / 255) as u8;
                 color
             };
-            for polygon in path_polygons(&self.path) {
-                self.canvas.fill_polygon_paint(&polygon, paint);
+            for polygon in &polygons {
+                self.canvas.fill_polygon_paint(polygon, paint);
             }
             return;
         }
         let color = self.applied(self.fill_style);
-        for polygon in path_polygons(&self.path) {
+        for polygon in polygons {
             self.canvas.fill_polygon(&polygon, color);
         }
+    }
+
+    fn stroke_round_at(&mut self, x: i32, y: i32, color: Color) {
+        let radius = (self.line_width as f64 / 2.0).max(0.5);
+        let mut points = Vec::new();
+        let steps = 12;
+        for index in 0..steps {
+            let angle = index as f64 * std::f64::consts::TAU / steps as f64;
+            points.push((
+                x + (radius * angle.cos()).round() as i32,
+                y + (radius * angle.sin()).round() as i32,
+            ));
+        }
+        self.canvas.fill_polygon(&points, color);
     }
 
     /// Stroke the current path.
     pub fn stroke(&mut self) {
         let color = self.applied(self.stroke_style);
         self.apply_clip();
-        let mut current: Option<(i32, i32)> = None;
-        let mut start: Option<(i32, i32)> = None;
+        let mut subpaths: Vec<(Vec<(i32, i32)>, bool)> = Vec::new();
+        let mut current: Vec<(i32, i32)> = Vec::new();
+        let mut closed = false;
         for command in &self.path {
             match *command {
                 PathCommand::MoveTo(x, y) => {
-                    current = Some((x, y));
-                    start = Some((x, y));
+                    if !current.is_empty() {
+                        subpaths.push((std::mem::take(&mut current), closed));
+                    }
+                    current.push((x, y));
+                    closed = false;
                 }
                 PathCommand::LineTo(x, y) => {
-                    if let Some((from_x, from_y)) = current {
-                        self.canvas
-                            .stroke_line(from_x, from_y, x, y, color, self.line_width);
-                    } else {
-                        start = Some((x, y));
-                    }
-                    current = Some((x, y));
+                    current.push((x, y));
                 }
                 PathCommand::ClosePath => {
-                    if let (Some((from_x, from_y)), Some((start_x, start_y))) = (current, start) {
-                        self.canvas
-                            .stroke_line(from_x, from_y, start_x, start_y, color, self.line_width);
-                        current = Some((start_x, start_y));
+                    if let Some(first) = current.first().copied() {
+                        current.push(first);
+                    }
+                    subpaths.push((std::mem::take(&mut current), true));
+                }
+            }
+        }
+        if !current.is_empty() {
+            subpaths.push((current, closed));
+        }
+        for (points, is_closed) in subpaths {
+            for pair in points.windows(2) {
+                self.canvas.stroke_line(
+                    pair[0].0,
+                    pair[0].1,
+                    pair[1].0,
+                    pair[1].1,
+                    color,
+                    self.line_width,
+                );
+            }
+            if self.line_join == "round" {
+                let start = if is_closed { 1 } else { 1 };
+                let end = if is_closed {
+                    points.len().saturating_sub(1)
+                } else {
+                    points.len().saturating_sub(1)
+                };
+                for index in start..end {
+                    let (x, y) = points[index];
+                    self.stroke_round_at(x, y, color);
+                }
+            }
+            if !is_closed && self.line_cap != "butt" {
+                let cap_points: Vec<(i32, i32)> = match (points.first(), points.last()) {
+                    (Some(first), Some(last)) if first != last => vec![*first, *last],
+                    _ => Vec::new(),
+                };
+                for (x, y) in cap_points {
+                    if self.line_cap == "round" {
+                        self.stroke_round_at(x, y, color);
+                    } else {
+                        let radius = (self.line_width / 2).max(1);
+                        self.canvas.fill_rect(
+                            x - radius,
+                            y - radius,
+                            radius * 2 + 1,
+                            radius * 2 + 1,
+                            color,
+                        );
                     }
                 }
             }
@@ -1637,6 +2370,8 @@ fn path_polygons(commands: &[PathCommand]) -> Vec<Vec<(i32, i32)>> {
 struct CanvasHubState {
     next_id: u32,
     contexts: BTreeMap<u32, Canvas2D>,
+    next_pattern_id: u32,
+    patterns: BTreeMap<u32, Pattern>,
 }
 
 impl Default for CanvasHubState {
@@ -1644,6 +2379,8 @@ impl Default for CanvasHubState {
         CanvasHubState {
             next_id: 1,
             contexts: BTreeMap::new(),
+            next_pattern_id: 1,
+            patterns: BTreeMap::new(),
         }
     }
 }
@@ -1785,6 +2522,36 @@ impl CanvasHub {
         })
     }
 
+    /// Snapshot a source canvas into a repeating pattern (`createPattern`).
+    pub fn create_pattern(&self, source_id: u32, repetition: &str) -> Option<u32> {
+        let mut state = self.lock();
+        let context = state.contexts.get(&source_id)?;
+        let canvas = context.canvas();
+        let pixels: Vec<Color> = canvas
+            .pixels()
+            .chunks_exact(4)
+            .map(|chunk| Color::rgba(chunk[0], chunk[1], chunk[2], chunk[3]))
+            .collect();
+        let width = canvas.width();
+        let height = canvas.height();
+        let pattern = Pattern::new(width, height, pixels, repetition);
+        let id = state.next_pattern_id.max(1);
+        state.next_pattern_id = id.wrapping_add(1).max(1);
+        state.patterns.insert(id, pattern);
+        Some(id)
+    }
+
+    pub fn set_fill_pattern(&self, context_id: u32, pattern_id: u32) -> Result<bool, JsError> {
+        let pattern = self.lock().patterns.get(&pattern_id).cloned();
+        match pattern {
+            Some(pattern) => self.with_context(context_id, |ctx| {
+                ctx.set_fill_pattern(pattern);
+                true
+            }),
+            None => Ok(false),
+        }
+    }
+
     fn with_context<R>(
         &self,
         id: u32,
@@ -1849,6 +2616,124 @@ impl CanvasHub {
                 let id = id_arg(args.first())?;
                 let alpha = i32_arg(args.get(1), "canvas globalAlpha")?.clamp(0, 255) as u8;
                 hub.with_context(id, |ctx| ctx.set_global_alpha(alpha))?;
+                Ok(JsValue::Undefined)
+            })),
+        )?;
+        let hub = self.clone();
+        runtime.define_host_function(
+            "__jawn_canvas_line_cap",
+            crate::hardening::guard_host(Box::new(move |args| {
+                let id = id_arg(args.first())?;
+                let value = string_arg(args.get(1), "canvas lineCap")?;
+                Ok(JsValue::Bool(hub.with_context(id, |ctx| ctx.set_line_cap(&value))?))
+            })),
+        )?;
+        let hub = self.clone();
+        runtime.define_host_function(
+            "__jawn_canvas_line_join",
+            crate::hardening::guard_host(Box::new(move |args| {
+                let id = id_arg(args.first())?;
+                let value = string_arg(args.get(1), "canvas lineJoin")?;
+                Ok(JsValue::Bool(hub.with_context(id, |ctx| ctx.set_line_join(&value))?))
+            })),
+        )?;
+        let hub = self.clone();
+        runtime.define_host_function(
+            "__jawn_canvas_miter_limit",
+            crate::hardening::guard_host(Box::new(move |args| {
+                let id = id_arg(args.first())?;
+                let value = number_arg(args.get(1), "canvas miterLimit")?;
+                Ok(JsValue::Bool(hub.with_context(id, |ctx| ctx.set_miter_limit(value))?))
+            })),
+        )?;
+        let hub = self.clone();
+        runtime.define_host_function(
+            "__jawn_canvas_composite",
+            crate::hardening::guard_host(Box::new(move |args| {
+                let id = id_arg(args.first())?;
+                let value = string_arg(args.get(1), "canvas globalCompositeOperation")?;
+                Ok(JsValue::Bool(hub.with_context(id, |ctx| ctx.set_composite_op(&value))?))
+            })),
+        )?;
+        let hub = self.clone();
+        runtime.define_host_function(
+            "__jawn_canvas_shadow_blur",
+            crate::hardening::guard_host(Box::new(move |args| {
+                let id = id_arg(args.first())?;
+                let value = number_arg(args.get(1), "canvas shadowBlur")?;
+                Ok(JsValue::Bool(hub.with_context(id, |ctx| ctx.set_shadow_blur(value))?))
+            })),
+        )?;
+        let hub = self.clone();
+        runtime.define_host_function(
+            "__jawn_canvas_shadow_color",
+            crate::hardening::guard_host(Box::new(move |args| {
+                let id = id_arg(args.first())?;
+                let value = string_arg(args.get(1), "canvas shadowColor")?;
+                Ok(JsValue::Bool(hub.with_context(id, |ctx| ctx.set_shadow_color(&value))?))
+            })),
+        )?;
+        let hub = self.clone();
+        runtime.define_host_function(
+            "__jawn_canvas_shadow_offset_x",
+            crate::hardening::guard_host(Box::new(move |args| {
+                let id = id_arg(args.first())?;
+                let value = number_arg(args.get(1), "canvas shadowOffsetX")?;
+                Ok(JsValue::Bool(hub.with_context(id, |ctx| ctx.set_shadow_offset_x(value))?))
+            })),
+        )?;
+        let hub = self.clone();
+        runtime.define_host_function(
+            "__jawn_canvas_shadow_offset_y",
+            crate::hardening::guard_host(Box::new(move |args| {
+                let id = id_arg(args.first())?;
+                let value = number_arg(args.get(1), "canvas shadowOffsetY")?;
+                Ok(JsValue::Bool(hub.with_context(id, |ctx| ctx.set_shadow_offset_y(value))?))
+            })),
+        )?;
+        let hub = self.clone();
+        runtime.define_host_function(
+            "__jawn_canvas_create_pattern",
+            crate::hardening::guard_host(Box::new(move |args| {
+                let source = id_arg(args.first())?;
+                let repetition = args
+                    .get(1)
+                    .and_then(JsValue::as_str)
+                    .unwrap_or("repeat")
+                    .to_string();
+                Ok(JsValue::Number(
+                    hub.create_pattern(source, &repetition).unwrap_or(0) as f64,
+                ))
+            })),
+        )?;
+        let hub = self.clone();
+        runtime.define_host_function(
+            "__jawn_canvas_fill_pattern",
+            crate::hardening::guard_host(Box::new(move |args| {
+                let id = id_arg(args.first())?;
+                let pattern = id_arg(args.get(1))?;
+                Ok(JsValue::Bool(hub.set_fill_pattern(id, pattern)?))
+            })),
+        )?;
+        let hub = self.clone();
+        runtime.define_host_function(
+            "__jawn_canvas_round_rect",
+            crate::hardening::guard_host(Box::new(move |args| {
+                let id = id_arg(args.first())?;
+                let x = i32_arg(args.get(1), "canvas roundRect x")?;
+                let y = i32_arg(args.get(2), "canvas roundRect y")?;
+                let width = i32_arg(args.get(3), "canvas roundRect width")?;
+                let height = i32_arg(args.get(4), "canvas roundRect height")?;
+                let raw = args
+                    .get(5)
+                    .and_then(JsValue::as_str)
+                    .unwrap_or("0")
+                    .to_string();
+                let radii: Vec<f64> = raw
+                    .split(',')
+                    .filter_map(|part| part.trim().parse::<f64>().ok())
+                    .collect();
+                hub.with_context(id, |ctx| ctx.round_rect(x, y, width, height, &radii))?;
                 Ok(JsValue::Undefined)
             })),
         )?;
@@ -2466,6 +3351,9 @@ pub const JAWNOS_CANVAS_SHIM_JS: &str = r##"
   Path2D.prototype.rect = function (x, y, w, h) {
     this._add("rect", [Number(x), Number(y), Number(w), Number(h)]);
   };
+  Path2D.prototype.roundRect = function (x, y, w, h, radii) {
+    this._add("roundRect", [Number(x), Number(y), Number(w), Number(h), radii]);
+  };
   Path2D.prototype.quadraticCurveTo = function (cx, cy, x, y) {
     this._add("quadraticCurveTo", [Number(cx), Number(cy), Number(x), Number(y)]);
   };
@@ -2617,7 +3505,15 @@ pub const JAWNOS_CANVAS_SHIM_JS: &str = r##"
       _fillStyle: "#000000",
       _strokeStyle: "#000000",
       _lineWidth: 1,
+      _lineCap: "butt",
+      _lineJoin: "miter",
+      _miterLimit: 10,
       _globalAlpha: 1,
+      _shadowBlur: 0,
+      _shadowColor: "rgba(0,0,0,0)",
+      _shadowOffsetX: 0,
+      _shadowOffsetY: 0,
+      _globalCompositeOperation: "source-over",
       _font: "10px sans-serif",
       _textAlign: "start",
       _textBaseline: "alphabetic",
@@ -2629,6 +3525,29 @@ pub const JAWNOS_CANVAS_SHIM_JS: &str = r##"
       },
       strokeRect: function (x, y, w, h) {
         __jawn_canvas_stroke_rect(this._id, Number(x), Number(y), Number(w), Number(h));
+      },
+      roundRect: function (x, y, w, h, radii) {
+        var list = [];
+        if (Array.isArray(radii)) { list = radii.slice(0, 4); }
+        else if (radii !== undefined && radii !== null) { list = [radii]; }
+        __jawn_canvas_round_rect(
+          this._id, Number(x), Number(y), Number(w), Number(h),
+          list.map(Number).join(",")
+        );
+      },
+      createPattern: function (source, repetition) {
+        if (!source) { return null; }
+        var sourceId = source._canvasId !== undefined ? source._canvasId : source._id;
+        if (sourceId === undefined) { return null; }
+        var patternId = Number(__jawn_canvas_create_pattern(
+          sourceId, String(repetition || "repeat")
+        ));
+        if (!patternId) { return null; }
+        return {
+          _jawnPattern: true,
+          _patternId: patternId,
+          repetition: String(repetition || "repeat")
+        };
       },
       fillText: function (text, x, y) {
         __jawn_canvas_fill_text(this._id, String(text), Number(x), Number(y));
@@ -2801,6 +3720,12 @@ pub const JAWNOS_CANVAS_SHIM_JS: &str = r##"
           this._fillStyle = "gradient";
           return;
         }
+        if (value && value._jawnPattern) {
+          if (__jawn_canvas_fill_pattern(this._id, value._patternId)) {
+            this._fillStyle = "pattern";
+          }
+          return;
+        }
         if (__jawn_canvas_fill_style(this._id, String(value))) {
           this._fillStyle = String(value);
         }
@@ -2826,6 +3751,70 @@ pub const JAWNOS_CANVAS_SHIM_JS: &str = r##"
       set: function (value) {
         __jawn_canvas_global_alpha(this._id, Math.round(Number(value) * 255));
         this._globalAlpha = Number(value);
+      }
+    });
+    Object.defineProperty(ctx, "lineCap", {
+      get: function () { return this._lineCap; },
+      set: function (value) {
+        if (__jawn_canvas_line_cap(this._id, String(value))) {
+          this._lineCap = String(value).toLowerCase();
+        }
+      }
+    });
+    Object.defineProperty(ctx, "lineJoin", {
+      get: function () { return this._lineJoin; },
+      set: function (value) {
+        if (__jawn_canvas_line_join(this._id, String(value))) {
+          this._lineJoin = String(value).toLowerCase();
+        }
+      }
+    });
+    Object.defineProperty(ctx, "miterLimit", {
+      get: function () { return this._miterLimit; },
+      set: function (value) {
+        if (__jawn_canvas_miter_limit(this._id, Number(value))) {
+          this._miterLimit = Number(value);
+        }
+      }
+    });
+    Object.defineProperty(ctx, "globalCompositeOperation", {
+      get: function () { return this._globalCompositeOperation; },
+      set: function (value) {
+        if (__jawn_canvas_composite(this._id, String(value))) {
+          this._globalCompositeOperation = String(value).toLowerCase();
+        }
+      }
+    });
+    Object.defineProperty(ctx, "shadowBlur", {
+      get: function () { return this._shadowBlur; },
+      set: function (value) {
+        if (__jawn_canvas_shadow_blur(this._id, Number(value))) {
+          this._shadowBlur = Number(value);
+        }
+      }
+    });
+    Object.defineProperty(ctx, "shadowColor", {
+      get: function () { return this._shadowColor; },
+      set: function (value) {
+        if (__jawn_canvas_shadow_color(this._id, String(value))) {
+          this._shadowColor = String(value);
+        }
+      }
+    });
+    Object.defineProperty(ctx, "shadowOffsetX", {
+      get: function () { return this._shadowOffsetX; },
+      set: function (value) {
+        if (__jawn_canvas_shadow_offset_x(this._id, Number(value))) {
+          this._shadowOffsetX = Number(value);
+        }
+      }
+    });
+    Object.defineProperty(ctx, "shadowOffsetY", {
+      get: function () { return this._shadowOffsetY; },
+      set: function (value) {
+        if (__jawn_canvas_shadow_offset_y(this._id, Number(value))) {
+          this._shadowOffsetY = Number(value);
+        }
       }
     });
     ctx.setLineDash = function (segments) {
@@ -4175,5 +5164,234 @@ mod tests {
                 ],
             )
             .is_err());
+    }
+
+    #[test]
+    fn canvas_line_cap_join_miter_and_shadow_state() {
+        let mut ctx = Canvas2D::new(16, 12);
+        assert_eq!(ctx.line_cap(), "butt");
+        assert_eq!(ctx.line_join(), "miter");
+        assert_eq!(ctx.miter_limit(), 10.0);
+        assert!(ctx.set_line_cap("round"));
+        assert!(!ctx.set_line_cap("bogus"));
+        assert!(ctx.set_line_join("bevel"));
+        assert!(!ctx.set_line_join("bogus"));
+        assert!(ctx.set_miter_limit(4.0));
+        assert!(!ctx.set_miter_limit(0.0));
+        assert!(ctx.set_shadow_blur(2.0));
+        assert!(!ctx.set_shadow_blur(-1.0));
+        assert!(ctx.set_shadow_color("#ff0000"));
+        assert!(ctx.set_shadow_offset_x(1.0));
+        assert!(ctx.set_shadow_offset_y(2.0));
+        ctx.save();
+        assert!(ctx.set_line_cap("square"));
+        assert!(ctx.set_shadow_blur(0.0));
+        assert!(ctx.restore());
+        assert_eq!(ctx.line_cap(), "round");
+        assert_eq!(ctx.line_join(), "bevel");
+        assert_eq!(ctx.miter_limit(), 4.0);
+        assert_eq!(ctx.shadow_blur(), 2.0);
+
+        let mut butt = Canvas2D::new(16, 12);
+        butt.set_stroke_style("black");
+        butt.set_line_width(4);
+        butt.begin_path();
+        butt.move_to(4, 6);
+        butt.line_to(12, 6);
+        butt.stroke();
+        assert_eq!(butt.canvas().pixel(2, 6), Some(Color::TRANSPARENT));
+        let mut round = Canvas2D::new(16, 12);
+        round.set_stroke_style("black");
+        round.set_line_width(4);
+        assert!(round.set_line_cap("round"));
+        round.begin_path();
+        round.move_to(4, 6);
+        round.line_to(12, 6);
+        round.stroke();
+        assert!(round.canvas().pixel(2, 6).unwrap().a > 0);
+    }
+
+    #[test]
+    fn canvas_shadow_paints_offset_and_blurred_shadows() {
+        let mut ctx = Canvas2D::new(12, 12);
+        ctx.set_fill_style("#00ff00");
+        assert!(ctx.set_shadow_color("#ff0000"));
+        assert!(ctx.set_shadow_offset_x(2.0));
+        assert!(ctx.set_shadow_offset_y(2.0));
+        ctx.fill_rect(1, 1, 4, 4);
+        assert_eq!(ctx.canvas().pixel(5, 5), Some(Color::rgba(255, 0, 0, 255)));
+        assert_eq!(ctx.canvas().pixel(2, 2), Some(Color::rgba(0, 255, 0, 255)));
+        assert_eq!(ctx.canvas().pixel(0, 0), Some(Color::TRANSPARENT));
+
+        let mut blurred = Canvas2D::new(12, 12);
+        blurred.set_fill_style("#00ff00");
+        assert!(blurred.set_shadow_color("rgba(255,0,0,255)"));
+        assert!(blurred.set_shadow_blur(2.0));
+        blurred.fill_rect(4, 4, 2, 2);
+        let edge = blurred.canvas().pixel(3, 4).unwrap();
+        assert!(edge.a > 0 && edge.r == 255 && edge.g == 0);
+    }
+
+    #[test]
+    fn canvas_composite_modes_change_the_blended_pixel() {
+        let mut copy = Canvas2D::new(2, 2);
+        copy.set_fill_style("#ff0000");
+        copy.fill_rect(0, 0, 2, 2);
+        assert!(copy.set_composite_op("copy"));
+        copy.set_fill_style("#0000ff");
+        copy.fill_rect(0, 0, 2, 2);
+        assert_eq!(copy.canvas().pixel(0, 0), Some(Color::rgba(0, 0, 255, 255)));
+
+        let mut multiply = Canvas2D::new(1, 1);
+        multiply.set_fill_style("#ff8000");
+        multiply.fill_rect(0, 0, 1, 1);
+        assert!(multiply.set_composite_op("multiply"));
+        multiply.set_fill_style("#0080ff");
+        multiply.fill_rect(0, 0, 1, 1);
+        assert_eq!(multiply.canvas().pixel(0, 0), Some(Color::rgba(0, 64, 0, 255)));
+        assert!(!multiply.set_composite_op("bogus"));
+        assert_eq!(multiply.composite(), CompositeOp::Multiply);
+
+        let mut under = Canvas2D::new(1, 1);
+        under.set_fill_style("#ff0000");
+        under.fill_rect(0, 0, 1, 1);
+        assert!(under.set_composite_op("destination-over"));
+        under.set_fill_style("#0000ff");
+        under.fill_rect(0, 0, 1, 1);
+        assert_eq!(under.canvas().pixel(0, 0), Some(Color::rgba(255, 0, 0, 255)));
+    }
+
+    #[test]
+    fn canvas_round_rect_clips_the_corners() {
+        let mut ctx = Canvas2D::new(12, 12);
+        ctx.set_fill_style("#00ff00");
+        ctx.begin_path();
+        ctx.round_rect(2, 2, 8, 8, &[3.0]);
+        ctx.fill();
+        assert_eq!(ctx.canvas().pixel(6, 6), Some(Color::rgba(0, 255, 0, 255)));
+        assert_eq!(ctx.canvas().pixel(2, 2), Some(Color::TRANSPARENT));
+        assert_ne!(ctx.canvas().pixel(4, 2), Some(Color::TRANSPARENT));
+    }
+
+    #[test]
+    fn canvas_create_pattern_tiles_from_a_canvas() {
+        let hub = CanvasHub::new();
+        let source = hub.create(2, 2);
+        hub.with_context(source, |ctx| {
+            ctx.set_fill_style("#ff0000");
+            ctx.fill_rect(0, 0, 1, 1);
+            ctx.set_fill_style("#0000ff");
+            ctx.fill_rect(1, 1, 1, 1);
+        })
+        .unwrap();
+        let pattern = hub.create_pattern(source, "repeat").unwrap();
+        let dest = hub.create(4, 4);
+        assert!(hub.set_fill_pattern(dest, pattern).unwrap());
+        hub.with_context(dest, |ctx| ctx.fill_rect(0, 0, 4, 4))
+            .unwrap();
+        let canvas = hub.context(dest).unwrap().canvas().clone();
+        assert_eq!(canvas.pixel(0, 0), Some(Color::rgba(255, 0, 0, 255)));
+        assert_eq!(canvas.pixel(1, 1), Some(Color::rgba(0, 0, 255, 255)));
+        assert_eq!(canvas.pixel(2, 2), Some(Color::rgba(255, 0, 0, 255)));
+        assert_eq!(canvas.pixel(3, 3), Some(Color::rgba(0, 0, 255, 255)));
+
+        let once = hub.create_pattern(source, "no-repeat").unwrap();
+        let dest2 = hub.create(4, 4);
+        assert!(hub.set_fill_pattern(dest2, once).unwrap());
+        hub.with_context(dest2, |ctx| ctx.fill_rect(0, 0, 4, 4))
+            .unwrap();
+        assert_eq!(
+            hub.context(dest2).unwrap().canvas().pixel(2, 2),
+            Some(Color::TRANSPARENT)
+        );
+        assert!(!hub.set_fill_pattern(dest2, 9999).unwrap());
+    }
+
+    #[test]
+    fn canvas_breadth_host_functions_cross_the_runtime_seam() {
+        use crate::runtime::test_support::RecordingRuntime;
+        let hub = CanvasHub::new();
+        let mut runtime = RecordingRuntime::new();
+        hub.install_host_functions(&mut runtime).unwrap();
+        for needle in [
+            "createPattern",
+            "roundRect",
+            "globalCompositeOperation",
+            "shadowBlur",
+            "lineCap",
+            "lineJoin",
+            "miterLimit",
+        ] {
+            assert!(
+                runtime.evals.iter().any(|script| script.contains(needle)),
+                "{needle} missing from the canvas shim"
+            );
+        }
+        let id = runtime
+            .call_global("__jawn_canvas_create", &[8.0.into(), 8.0.into()])
+            .unwrap()
+            .as_f64()
+            .unwrap();
+        assert_eq!(
+            runtime
+                .call_global("__jawn_canvas_line_cap", &[id.into(), "round".into()])
+                .unwrap(),
+            JsValue::Bool(true)
+        );
+        assert_eq!(
+            runtime
+                .call_global("__jawn_canvas_line_cap", &[id.into(), "bogus".into()])
+                .unwrap(),
+            JsValue::Bool(false)
+        );
+        assert_eq!(
+            runtime
+                .call_global(
+                    "__jawn_canvas_composite",
+                    &[id.into(), "multiply".into()]
+                )
+                .unwrap(),
+            JsValue::Bool(true)
+        );
+        assert_eq!(
+            runtime
+                .call_global(
+                    "__jawn_canvas_shadow_color",
+                    &[id.into(), "#ff0000".into()]
+                )
+                .unwrap(),
+            JsValue::Bool(true)
+        );
+        runtime
+            .call_global(
+                "__jawn_canvas_round_rect",
+                &[
+                    id.into(),
+                    2.0.into(),
+                    2.0.into(),
+                    4.0.into(),
+                    4.0.into(),
+                    "2".into(),
+                ],
+            )
+            .unwrap();
+        let pattern = runtime
+            .call_global(
+                "__jawn_canvas_create_pattern",
+                &[id.into(), "repeat".into()],
+            )
+            .unwrap()
+            .as_f64()
+            .unwrap();
+        assert!(pattern > 0.0);
+        assert_eq!(
+            runtime
+                .call_global(
+                    "__jawn_canvas_fill_pattern",
+                    &[id.into(), pattern.into()]
+                )
+                .unwrap(),
+            JsValue::Bool(true)
+        );
     }
 }

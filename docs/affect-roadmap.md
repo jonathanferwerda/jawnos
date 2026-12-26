@@ -70,6 +70,12 @@ notice the day before the person has to say it. Two halves matter and are differ
   to the eye, back to upper/lower back, left/right picking the side, crotch to the pelvis). An
   unknown body word is kept as `zone_raw` rather than dropped or asked back.
 
+**The Guide monitor.** The Health app's Guide pill monitor (`_health_guide_monitor` in
+`lib/JawnOS/Controller/manager_health_app.pm`, rendered by
+`templates/apps/intelligence/guide.html.ep`) reads `guide_turn` rows and shows turns, landed,
+liked of rated, mean latency and newest model per surface; `t/779-thejawn-slice8.t` pins the
+liked/rated counts against supplied rows.
+
 **The body's weather.** `public/js/manager/health_environments.js` gives the Health stage the
 same kind of place the Guide's characters stand in: a painter family (`outdoors`, `house`,
 `cave`, `underwater`), a palette, particles, an orb, and pictures from the house's own folders.

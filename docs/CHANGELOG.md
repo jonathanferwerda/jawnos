@@ -3,6 +3,10 @@
 Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 (`v<version> - ...`) mark the points where `VERSION` was bumped.
 
+## 2026-12-26
+
+- v0.1.7401 - engine: jawn-web next five (WebP VP8L, canvas 2D breadth, A1 closeout, docs renumber, Health monitor pin)
+
 ## 2026-12-25
 
 - v0.1.7400 - engine: A4.10.6 pty-backed Terminal JawnJS console session

@@ -1,4 +1,4 @@
-# tests-for: lib/JawnOS/Domain/TheJawnGrounding.pm lib/JawnOS/Domain/TheJawnMood.pm lib/JawnOS/Domain/HealthInitiative.pm lib/JawnOS/Domain/Loader.pm perl/jobs.pl lib/JawnOS/Manager/Part29.pm lib/JawnOS/Controller/manager_health_app.pm lib/JawnOS/Controller/manager_help.pm lib/JawnOS/Routes/manager_help.pm public/js/manager/thejawn_companion.js templates/manager.html.ep templates/apps/health.html.ep public/js/manager/health.js perl/help/topics_apps.pl
+# tests-for: lib/JawnOS/Domain/TheJawnGrounding.pm lib/JawnOS/Domain/TheJawnMood.pm lib/JawnOS/Domain/HealthInitiative.pm lib/JawnOS/Domain/Loader.pm perl/jobs.pl lib/JawnOS/Manager/Part29.pm lib/JawnOS/Controller/manager_health_app.pm lib/JawnOS/Controller/manager_help.pm lib/JawnOS/Routes/manager_help.pm public/js/manager/thejawn_companion.js templates/manager.html.ep templates/apps/health.html.ep public/js/manager/health.js templates/apps/intelligence/guide.html.ep perl/help/topics_apps.pl docs/affect-roadmap.md
 # covers:    Slice 8 of the personality roadmap: the utility job that keeps
 #             the grounding cache warm (the_jawn_utility_tick on the slow
 #             loop, prompts read the cache while fresh), the canned-speech
@@ -335,6 +335,32 @@ else {
 	diag('node is not installed; the JS runtime checks are skipped');
 	like($companion, qr/function thejawnCompanionSizePx\s*\(/, 'the module declares the size map');
 	like($companion, qr/function thejawnBubbleFresh\s*\(/, 'the module declares bubble freshness');
+}
+
+# The Guide pill monitor reads the liked-of-rated counts from guide_turn rows.
+{
+	require "$root/lib/JawnOS/Controller/manager_health_app.pm";
+	local *subs::guide_turn_recent = sub {
+		return [
+			{ surface => 'act', verdict => 1, outcome => 'confirmed', latency_ms => 100, model => 'm1' },
+			{ surface => 'act', verdict => 0, outcome => 'failed', latency_ms => 300, model => 'm2' },
+			{ surface => 'voice', outcome => 'verified', latency_ms => 50, model => 'm3' },
+			{ surface => '', verdict => 1 },
+		];
+	};
+	my $monitor = &Manager::_health_guide_monitor();
+	is($monitor->{'turns'}, 4, 'the monitor counts every supplied guide_turn row');
+	is($monitor->{'rated'}, 3, 'rated is every turn with a verdict');
+	is($monitor->{'liked'}, 2, 'liked is the good verdicts');
+	my %by_surface = map { $_->{'surface'} => $_ } @{$monitor->{'surfaces'} || []};
+	is($by_surface{'act'}{'turns'}, 2, 'the monitor groups turns by surface');
+	is($by_surface{'act'}{'rated'}, 2, 'and counts rated per surface');
+	is($by_surface{'act'}{'liked'}, 1, 'and liked per surface');
+	is($by_surface{'act'}{'ok'}, 1, 'landed counts the good verdict or confirmed outcome');
+	is($by_surface{'act'}{'latency_ms'}, 200, 'latency is the surface mean');
+	is($by_surface{'act'}{'model'}, 'm2', 'the newest model on the surface is kept');
+	is($by_surface{'voice'}{'ok'}, 1, 'a verified outcome lands without a verdict');
+	is($by_surface{'guide'}{'liked'}, 1, 'an unnamed surface falls back to guide');
 }
 
 done_testing();

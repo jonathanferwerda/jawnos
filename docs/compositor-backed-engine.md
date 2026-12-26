@@ -4070,6 +4070,35 @@ compiled for Android.
   PNG inflate and GIF LZW decoders were already in. WebP decode remains tracked as
   a follow-up. Tests: crate `image_decode` tests and
   `engine/crates/jawn-web/tests/raster_image.rs`.
+- **A7 WebP VP8L decode landed 2026-12-25 (job 00000301):** `image_decode.rs`
+  adds `ImageFormat::WebP` (RIFF/WEBP detection and `image/webp`) and a
+  dependency-free VP8L reader: RIFF/VP8L chunk parsing, the 5-byte width/height/
+  alpha/version header, simple and normal Huffman code tables and literal pixel
+  reconstruction into `jawn_ui::ImageData`; a known-vector 4x4 lossless WebP
+  (validated with ImageMagick) decodes through `decode_image` and
+  `decode_data_url`. VP8L transforms, color cache, meta Huffman and LZ77/cache
+  codes, and lossy VP8 chunks return explicit unsupported errors. Tests:
+  `webp_vp8l_known_vector_decodes_and_rejects_corrupt_or_lossy`.
+- **A7 canvas 2D breadth landed 2026-12-25 (job 00000217):** `canvas.rs` adds
+  `CompositeOp` with Porter-Duff and separable/non-separable blend modes
+  (`globalCompositeOperation`, applied in `Canvas::blend_pixel`), line
+  cap/join/miterLimit state and round/square cap and round join strokes,
+  shadowBlur/shadowColor/shadowOffsetX/Y with painted shadows, `roundRect`, and
+  `createPattern` over a source canvas snapshot with repeat/repeat-x/repeat-y/
+  no-repeat; gradient/pattern fills and clip stay intact and save/restore
+  covers all new state. Host functions and the JS shim expose every property,
+  roundRect and createPattern. Tests:
+  `canvas_composite_modes_change_the_blended_pixel`,
+  `canvas_line_cap_join_miter_and_shadow_state`,
+  `canvas_shadow_paints_offset_and_blurred_shadows`,
+  `canvas_round_rect_clips_the_corners`,
+  `canvas_create_pattern_tiles_from_a_canvas` and
+  `canvas_breadth_host_functions_cross_the_runtime_seam`.
+- **A7 breadth closeout landed 2026-12-25 (job 00000234):** all open A7 breadth
+  slices 00000217-00000223 are closed: 218 WebAudio, 219 media, 220 RTC, 221
+  WebGL and 223 compatibility harness landed in v0.1.7379; 222 image decode and
+  createImageBitmap, 217 canvas 2D breadth and its 00000301 WebP follow-up
+  landed 2026-12-25. No open A7 breadth remainder.
 - **A7 WebGL shim core landed 2026-12-24:** `src/webgl.rs` adds
   `WebGlHub`/`WebGlContext` with shader/program objects (attribute and uniform
   locations parsed from source), vertex buffers/attributes, a colour uniform,

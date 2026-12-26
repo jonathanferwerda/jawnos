@@ -32,6 +32,7 @@ pub enum ImageFormat {
     Bmp,
     Gif,
     Jpeg,
+    WebP,
 }
 
 impl ImageFormat {
@@ -41,6 +42,7 @@ impl ImageFormat {
             ImageFormat::Bmp => "bmp",
             ImageFormat::Gif => "gif",
             ImageFormat::Jpeg => "jpeg",
+            ImageFormat::WebP => "webp",
         }
     }
 
@@ -51,6 +53,7 @@ impl ImageFormat {
             "image/bmp" | "image/x-ms-bmp" => Some(ImageFormat::Bmp),
             "image/gif" => Some(ImageFormat::Gif),
             "image/jpeg" | "image/jpg" => Some(ImageFormat::Jpeg),
+            "image/webp" => Some(ImageFormat::WebP),
             _ => None,
         }
     }
@@ -64,6 +67,11 @@ impl ImageFormat {
             Some(ImageFormat::Gif)
         } else if bytes.starts_with(&[0xFF, 0xD8]) {
             Some(ImageFormat::Jpeg)
+        } else if bytes.len() >= 12
+            && &bytes[0..4] == b"RIFF"
+            && &bytes[8..12] == b"WEBP"
+        {
+            Some(ImageFormat::WebP)
         } else {
             None
         }
@@ -84,8 +92,10 @@ pub fn decode_image(bytes: &[u8], mime: Option<&str>) -> Result<ImageData, Strin
         ImageFormat::Bmp => decode_bmp(bytes),
         ImageFormat::Gif => decode_gif(bytes),
         ImageFormat::Jpeg => decode_jpeg(bytes),
+        ImageFormat::WebP => decode_webp(bytes),
     }
 }
+
 
 /// Decode a `data:image/...;base64,...` (or percent-encoded) image URL.
 pub fn decode_data_url(input: &str) -> Result<ImageData, String> {
@@ -478,6 +488,290 @@ fn validate_dimensions(width: u32, height: u32) -> Result<(), String> {
         ));
     }
     Ok(())
+}
+
+struct Vp8lBits<'a> {
+    data: &'a [u8],
+    pos: usize,
+}
+
+impl<'a> Vp8lBits<'a> {
+    fn new(data: &'a [u8]) -> Vp8lBits<'a> {
+        Vp8lBits { data, pos: 0 }
+    }
+
+    fn read(&mut self, count: u32) -> Result<u32, String> {
+        if count > 24 {
+            return Err("VP8L bit read is too wide".to_string());
+        }
+        if self.pos + count as usize > self.data.len() * 8 {
+            return Err("VP8L bitstream is truncated".to_string());
+        }
+        let mut value = 0u32;
+        for index in 0..count {
+            let byte = self.data[self.pos >> 3];
+            let bit = (byte >> (self.pos & 7)) & 1;
+            value |= (bit as u32) << index;
+            self.pos += 1;
+        }
+        Ok(value)
+    }
+}
+
+fn reverse_bits(mut code: u32, length: u32) -> u32 {
+    let mut out = 0u32;
+    for _ in 0..length {
+        out = (out << 1) | (code & 1);
+        code >>= 1;
+    }
+    out
+}
+
+struct Vp8lHuffman {
+    codes: HashMap<(u8, u32), u16>,
+    max_length: u8,
+    single: Option<u16>,
+}
+
+impl Vp8lHuffman {
+    fn from_lengths(lengths: &[u8]) -> Result<Vp8lHuffman, String> {
+        let mut counts = [0u32; 16];
+        let mut max_length = 0u8;
+        let mut single = None;
+        let mut symbols = 0usize;
+        for (symbol, &length) in lengths.iter().enumerate() {
+            if length > 15 {
+                return Err("VP8L Huffman code is longer than 15 bits".to_string());
+            }
+            if length > 0 {
+                counts[length as usize] += 1;
+                max_length = max_length.max(length);
+                single = Some(symbol as u16);
+                symbols += 1;
+            }
+        }
+        if max_length == 0 {
+            return Err("VP8L Huffman tree has no symbols".to_string());
+        }
+        let single = if symbols == 1 { single } else { None };
+        let mut next_code = [0u32; 16];
+        let mut code = 0u32;
+        for length in 1..=15usize {
+            code = (code + counts[length - 1]) << 1;
+            next_code[length] = code;
+            if code + counts[length] > (1u32 << length) {
+                return Err("VP8L Huffman code is oversubscribed".to_string());
+            }
+        }
+        let mut codes = HashMap::new();
+        for (symbol, &length) in lengths.iter().enumerate() {
+            if length == 0 {
+                continue;
+            }
+            let canonical = next_code[length as usize];
+            next_code[length as usize] += 1;
+            codes.insert(
+                (length, reverse_bits(canonical, length as u32)),
+                symbol as u16,
+            );
+        }
+        Ok(Vp8lHuffman {
+            codes,
+            max_length,
+            single,
+        })
+    }
+
+    fn decode(&self, bits: &mut Vp8lBits<'_>) -> Result<u16, String> {
+        if let Some(symbol) = self.single {
+            return Ok(symbol);
+        }
+        let mut code = 0u32;
+        for length in 1..=self.max_length {
+            let bit = bits.read(1)?;
+            code |= bit << (length as u32 - 1);
+            if let Some(&symbol) = self.codes.get(&(length, code)) {
+                return Ok(symbol);
+            }
+        }
+        Err("VP8L Huffman code is invalid".to_string())
+    }
+}
+
+fn read_vp8l_huffman(
+    bits: &mut Vp8lBits<'_>,
+    alphabet_size: usize,
+) -> Result<Vp8lHuffman, String> {
+    let simple = bits.read(1)?;
+    if simple != 0 {
+        let num_symbols = bits.read(1)? as usize + 1;
+        let first_symbol_len_code = bits.read(1)?;
+        let first_bits = if first_symbol_len_code == 0 { 1 } else { 8 };
+        let symbol0 = bits.read(first_bits)? as usize;
+        if symbol0 >= alphabet_size {
+            return Err("VP8L Huffman symbol is out of range".to_string());
+        }
+        let mut lengths = vec![0u8; alphabet_size];
+        lengths[symbol0] = 1;
+        if num_symbols == 2 {
+            let symbol1 = bits.read(8)? as usize;
+            if symbol1 >= alphabet_size {
+                return Err("VP8L Huffman symbol is out of range".to_string());
+            }
+            lengths[symbol1] = 1;
+        }
+        return Vp8lHuffman::from_lengths(&lengths);
+    }
+    const ORDER: [usize; 19] = [
+        17, 18, 0, 1, 2, 3, 4, 5, 16, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15,
+    ];
+    let num_codes = bits.read(4)? as usize + 4;
+    if num_codes > ORDER.len() {
+        return Err("VP8L code-length alphabet is too long".to_string());
+    }
+    let mut code_lengths = [0u8; 19];
+    for index in 0..num_codes {
+        code_lengths[ORDER[index]] = bits.read(3)? as u8;
+    }
+    let length_tree = Vp8lHuffman::from_lengths(&code_lengths)?;
+    let mut lengths: Vec<u8> = Vec::with_capacity(alphabet_size);
+    while lengths.len() < alphabet_size {
+        let symbol = length_tree.decode(bits)?;
+        match symbol {
+            0..=15 => lengths.push(symbol as u8),
+            16 => {
+                let previous = *lengths
+                    .last()
+                    .ok_or_else(|| "VP8L repeat has no previous code".to_string())?;
+                let repeat = bits.read(2)? as usize + 3;
+                if lengths.len() + repeat > alphabet_size {
+                    return Err("VP8L code-length repeat overflows the alphabet".to_string());
+                }
+                for _ in 0..repeat {
+                    lengths.push(previous);
+                }
+            }
+            17 => {
+                let repeat = bits.read(3)? as usize + 3;
+                if lengths.len() + repeat > alphabet_size {
+                    return Err("VP8L zero repeat overflows the alphabet".to_string());
+                }
+                for _ in 0..repeat {
+                    lengths.push(0);
+                }
+            }
+            18 => {
+                let repeat = bits.read(7)? as usize + 11;
+                if lengths.len() + repeat > alphabet_size {
+                    return Err("VP8L long zero repeat overflows the alphabet".to_string());
+                }
+                for _ in 0..repeat {
+                    lengths.push(0);
+                }
+            }
+            _ => return Err("VP8L code-length symbol is invalid".to_string()),
+        }
+    }
+    Vp8lHuffman::from_lengths(&lengths)
+}
+
+fn decode_vp8l(data: &[u8]) -> Result<ImageData, String> {
+    let mut bits = Vp8lBits::new(data);
+    if bits.read(8)? != 0x2f {
+        return Err("invalid VP8L signature".to_string());
+    }
+    let width = bits.read(14)? + 1;
+    let height = bits.read(14)? + 1;
+    let _alpha = bits.read(1)?;
+    let version = bits.read(3)?;
+    if version != 0 {
+        return Err("unsupported VP8L version".to_string());
+    }
+    validate_dimensions(width, height)?;
+    if (width as usize).saturating_mul(height as usize) > MAX_IMAGE_PIXELS {
+        return Err("VP8L image is too large".to_string());
+    }
+    loop {
+        if bits.read(1)? == 0 {
+            break;
+        }
+        let transform = bits.read(2)?;
+        return Err(format!(
+            "VP8L transform type {transform} is not supported yet"
+        ));
+    }
+    if bits.read(1)? != 0 {
+        return Err("VP8L color cache is not supported yet".to_string());
+    }
+    if bits.read(1)? != 0 {
+        return Err("VP8L meta Huffman is not supported yet".to_string());
+    }
+    let green = read_vp8l_huffman(&mut bits, 256 + 24)?;
+    let red = read_vp8l_huffman(&mut bits, 256)?;
+    let blue = read_vp8l_huffman(&mut bits, 256)?;
+    let alpha = read_vp8l_huffman(&mut bits, 256)?;
+    let _distance = read_vp8l_huffman(&mut bits, 40)?;
+    let count = width as usize * height as usize;
+    let mut pixels = Vec::with_capacity(count);
+    for _ in 0..count {
+        let green_symbol = green.decode(&mut bits)?;
+        if green_symbol >= 256 {
+            return Err("VP8L LZ77 and cache codes are not supported yet".to_string());
+        }
+        let red_symbol = red.decode(&mut bits)?;
+        let blue_symbol = blue.decode(&mut bits)?;
+        let alpha_symbol = alpha.decode(&mut bits)?;
+        if red_symbol >= 256 || blue_symbol >= 256 || alpha_symbol >= 256 {
+            return Err("VP8L colour symbol is out of range".to_string());
+        }
+        pixels.push(Color::rgba(
+            red_symbol as u8,
+            green_symbol as u8,
+            blue_symbol as u8,
+            alpha_symbol as u8,
+        ));
+    }
+    Ok(ImageData {
+        width,
+        height,
+        pixels,
+    })
+}
+
+fn decode_webp(bytes: &[u8]) -> Result<ImageData, String> {
+    if bytes.len() < 12 || &bytes[0..4] != b"RIFF" || &bytes[8..12] != b"WEBP" {
+        return Err("invalid WebP header".to_string());
+    }
+    let mut offset = 12usize;
+    let mut lossy = false;
+    while offset + 8 <= bytes.len() {
+        let tag = &bytes[offset..offset + 4];
+        let size = u32::from_le_bytes([
+            bytes[offset + 4],
+            bytes[offset + 5],
+            bytes[offset + 6],
+            bytes[offset + 7],
+        ]) as usize;
+        let start = offset + 8;
+        let end = start
+            .checked_add(size)
+            .ok_or_else(|| "WebP chunk size overflows".to_string())?;
+        if end > bytes.len() {
+            return Err("WebP chunk is truncated".to_string());
+        }
+        if tag == b"VP8L" {
+            return decode_vp8l(&bytes[start..end]);
+        }
+        if tag == b"VP8 " {
+            lossy = true;
+        }
+        offset = end + (size & 1);
+    }
+    if lossy {
+        Err("lossy VP8 WebP is not supported yet".to_string())
+    } else {
+        Err("WebP has no VP8L image chunk".to_string())
+    }
 }
 
 fn decode_png(bytes: &[u8]) -> Result<ImageData, String> {
@@ -2346,6 +2640,36 @@ mod tests {
         assert!(decode_image(&[0xFF, 0xD8, 0xFF, 0xD9], None).is_err());
         assert!(decode_image(&[0xFF, 0xD8], None).is_err());
         assert!(decode_image(&jpeg, Some("image/jpeg")).is_ok());
+    }
+
+    #[test]
+    fn webp_vp8l_known_vector_decodes_and_rejects_corrupt_or_lossy() {
+        // A 4x4 lossless WebP (VP8L, simple Huffman tables, no transforms)
+        // encoded by hand and validated by ImageMagick: red #ff0000 and
+        // #ff8000 in a checkerboard.
+        let webp: Vec<u8> = vec![
+            82, 73, 70, 70, 26, 0, 0, 0, 87, 69, 66, 80, 86, 80, 56, 76, 14, 0, 0, 0, 47, 3,
+            192, 0, 0, 56, 0, 96, 255, 163, 255, 161, 165, 5,
+        ];
+        assert_eq!(ImageFormat::detect(&webp), Some(ImageFormat::WebP));
+        assert_eq!(ImageFormat::from_mime("image/webp"), Some(ImageFormat::WebP));
+        assert_eq!(ImageFormat::WebP.as_str(), "webp");
+        let image = decode_image(&webp, None).unwrap();
+        assert_eq!((image.width, image.height), (4, 4));
+        assert_eq!(image.pixels[0], Color::rgba(255, 0, 0, 255));
+        assert_eq!(image.pixels[1], Color::rgba(255, 128, 0, 255));
+        assert_eq!(image.pixels[4], Color::rgba(255, 128, 0, 255));
+        assert_eq!(image.pixels[5], Color::rgba(255, 0, 0, 255));
+        let url = format!("data:image/webp;base64,{}", crate::pins::base64_encode(&webp));
+        assert_eq!(decode_data_url(&url).unwrap(), image);
+        assert!(decode_image(&webp[..webp.len() - 3], None).is_err());
+        let mut bad = Vec::from(&b"RIFF"[..]);
+        bad.extend_from_slice(&20u32.to_le_bytes());
+        bad.extend_from_slice(b"WEBP");
+        bad.extend_from_slice(b"VP8 ");
+        bad.extend_from_slice(&12u32.to_le_bytes());
+        bad.extend_from_slice(&[0u8; 12]);
+        assert!(decode_image(&bad, None).unwrap_err().contains("VP8"));
     }
 
     #[test]
