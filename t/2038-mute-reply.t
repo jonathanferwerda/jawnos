@@ -13,6 +13,7 @@ no warnings 'once';
 
 use FindBin;
 use lib "$FindBin::Bin/lib", "t/lib", "$FindBin::Bin/../lib";
+use RepoSource;
 use Test::More;
 use File::Slurp qw(read_file write_file);
 use File::Temp qw(tempdir);
@@ -93,7 +94,7 @@ like($card, qr/jawn_voice_card_mute/, 'the voice card carries a Mute button next
 like($card, qr/function jawnVoiceMute\b/, 'with a shared mute helper');
 like($card, qr{/manager/say/mute}, 'that posts to the mute route');
 
-my $companion = read_file("$root/public/js/manager/thejawn_companion.js");
+my $companion = js_source('public/js/manager/thejawn_companion.js');
 like($companion, qr/thejawn_bubble_mute/, 'the speech bubble wires its Mute button');
 like($companion, qr/jawnVoiceMute\(\)/, 'to the same mute helper');
 like($companion, qr/typeof jawnVoiceMute === 'function'/, 'and does not silently no-op when the helper is absent');

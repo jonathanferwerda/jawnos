@@ -545,3 +545,7 @@ gates drift again despite jawncode, or a plan needs search we cannot express in 
 `docs/AGENTS-facts.md` (data model) · `docs/AGENTS-records.md` (appointments and repairs) ·
 `docs/AGENTS-agent-work.md` (worktree, checkpoint, landing) ·
 `docs/personality-roadmap.md` (the character layer: one persona, its face, the Health panel).
+
+## Large-file splits (2026-12-26)
+
+Source-grep tests for the split `Coding.pm`/`VoiceFunnel.pm` modules read the index plus numbered sibling modules through `module_source()`.

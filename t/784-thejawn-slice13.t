@@ -13,6 +13,7 @@ use utf8;
 
 use FindBin;
 use lib "$FindBin::Bin/lib", "t/lib", "$FindBin::Bin/../lib";
+use RepoSource;
 use Test::More;
 use File::Slurp qw(read_file);
 use File::Temp qw(tempdir);
@@ -25,7 +26,7 @@ my $root = JawnOSTest::root();
 my $initiative = read_file("$root/lib/JawnOS/Domain/HealthInitiative.pm");
 my $help_ctl   = read_file("$root/lib/JawnOS/Controller/manager_help.pm");
 my $routes     = read_file("$root/lib/JawnOS/Routes/manager_help.pm");
-my $companion  = read_file("$root/public/js/manager/thejawn_companion.js");
+my $companion  = js_source('public/js/manager/thejawn_companion.js');
 my $topic      = read_file("$root/perl/help/topics_apps.pl");
 
 # ------------------------------------------------------------------- shape

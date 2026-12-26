@@ -10,6 +10,8 @@ use utf8;
 
 use FindBin;
 use lib "$FindBin::Bin/../lib";
+use lib "$FindBin::Bin/lib", "t/lib";
+use RepoSource;
 use File::Slurp qw(read_file);
 use Test::More;
 
@@ -66,7 +68,7 @@ my (%settings, %states);
 }
 
 # ---- the press is wired to the id and the worker checks the durable flag ----
-my $coding = read_file("$root/lib/JawnOS/Domain/Coding.pm");
+my $coding = module_source('lib/JawnOS/Domain/Coding.pm');
 like($coding, qr/sub coding_run_cancel_requested\b/, 'the worker has the durable check');
 like($coding, qr/coding_cancel_/, 'the flag has its own setting');
 like($coding, qr/&coding_run_cancel_requested\(\$id\)/, 'and the loop calls it');

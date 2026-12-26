@@ -11,6 +11,8 @@ use utf8;
 
 use FindBin;
 use lib "$FindBin::Bin/../lib";
+use lib "$FindBin::Bin/lib", "t/lib";
+use RepoSource;
 use File::Slurp qw(read_file);
 use Test::More;
 
@@ -119,7 +121,7 @@ my $help = read_file("$root/perl/help/topics_apps.pl");
 like($help, qr/'Compact this conversation'/, 'the help topic names Compact');
 like($help, qr/Compact \(or typing \/compact in the composer\) turns the thread/, 'and says what it does');
 
-my $coding = read_file("$root/lib/JawnOS/Domain/Coding.pm");
+my $coding = module_source('lib/JawnOS/Domain/Coding.pm');
 like($coding, qr/cache_rate\s+=>/, 'the run view carries the cache rate');
 like($coding, qr/tokens_cached\s+=>/, 'and the cached token count');
 like($coding, qr/coding_conversation_tokens_in\s+=>/, 'and the push frame carries the thread total');

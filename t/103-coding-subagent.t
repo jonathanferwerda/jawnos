@@ -12,6 +12,8 @@ use utf8;
 use Cwd qw(abs_path);
 use FindBin;
 use lib "$FindBin::Bin/../lib";
+use lib "$FindBin::Bin/lib", "t/lib";
+use RepoSource;
 use File::Slurp qw(read_file);
 use File::Temp qw(tempdir);
 use Mojo::JSON qw(encode_json);
@@ -215,14 +217,14 @@ ok(&subs::coding_child_allowed('agent'), 'a child may start a nested subagent (b
 		{ action => { action => 'done', text => 'd' } },
 	]), { grep => 1, read => 2, symread => 1, semantic => 1, done => 1 },
 		'tool counts tally verbs and symbol reads');
-	like(source('lib/JawnOS/Domain/Coding.pm'), qr/semantic_mode => \(eval \{ &coding_semantic_mode\(\) \}/,
+	like(module_source('lib/JawnOS/Domain/Coding.pm'), qr/semantic_mode => \(eval \{ &coding_semantic_mode\(\) \}/,
 		'the run state snapshots its semantic mode at start');
 	like(source('public/js/manager/coding.js'), qr/semantic block/,
 		'the panel summary names the semantic mode');
 
 	is(&subs::coding_run_calls('not-a-run'), 0, 'no banked calls for an id that is not a run');
 	is(&subs::coding_run_calls(undef), 0, 'no banked calls without a run id');
-	like(source('lib/JawnOS/Domain/Coding.pm'), qr/coding_calls/, 'the view and the push frame carry the banked call count');
+	like(module_source('lib/JawnOS/Domain/Coding.pm'), qr/coding_calls/, 'the view and the push frame carry the banked call count');
 	like(source('public/js/manager/coding.js'), qr/Batching: \{0\} model calls/, 'the panel summary carries the batching line');
 }
 
@@ -863,7 +865,7 @@ sub run_fake_job {
 }
 # A child's generation time comes back with its record; a forked child cannot
 # write the parent's snapshot, so the parent adds it up for the stats line.
-my $coding_src = source('lib/JawnOS/Domain/Coding.pm');
+my $coding_src = module_source('lib/JawnOS/Domain/Coding.pm');
 like(sub_body($coding_src, 'coding_run_subagent'), qr/\$record->\{'model_ms'\} = \$model_ms/,
 	'a subagent returns the time its own model calls took');
 like(sub_body($coding_src, 'coding_run_subagent'), qr/coding_child_turns_setting/,
@@ -916,7 +918,7 @@ like($tools, qr/at the same time/, 'the agent entry says a batch runs at once');
 like($tools, qr/name => 'patch'/, 'the Coding tool list offers patch');
 like($tools, qr/"symbol"\s*:\s*"coding_read_range"/, 'the read entry shows a symbol example');
 
-my $help = source('perl/help.pl');
+my $help = help_source();
 like($help, qr/Use agent for a self-contained investigation or a scoped edit/,
 	'the coding prompt tells the agent when to use a subagent');
 like($help, qr/A subagent may start its own\s+subagents/, 'the coding prompt says a subagent may nest, bounded');
@@ -1011,7 +1013,7 @@ like($help, qr/--policy-module-out/, 'and regenerates the policy module');
 
 # --- source: the live child stream and the inline guard ---------------------
 {
-	my $coding = source('lib/JawnOS/Domain/Coding.pm');
+	my $coding = module_source('lib/JawnOS/Domain/Coding.pm');
 	like($coding, qr/\$opt->\{'on_delta'\}->/, 'a child calls on_delta with its reasoning and text');
 	like($coding, qr/\$opt->\{'on_step'\}->/, 'and on_step after each action it pushes');
 	like($coding, qr/\$scratch\/\$slot\.events/, 'each child writes its own .events file');

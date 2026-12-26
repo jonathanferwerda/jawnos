@@ -10,6 +10,7 @@ use utf8;
 
 use FindBin;
 use lib "$FindBin::Bin/lib", "t/lib", "$FindBin::Bin/../lib";
+use RepoSource;
 use Test::More;
 
 require './perl/gb/03_engines_and_tools.pl';
@@ -60,7 +61,7 @@ is(&subs::coding_compact_wanted([ ( { role => 'user', content => ('x' x 30_000) 
 is(&subs::coding_compact_wanted([ ( { role => 'user', content => ('x' x 40_000) } ) x 3 ]), 1,
 	'and three turns past the size gate compact');
 
-my $coding = source('lib/JawnOS/Domain/Coding.pm');
+my $coding = module_source('lib/JawnOS/Domain/Coding.pm');
 like($coding, qr/coding_conversation_compact\(\$conversation, \{ force => 1 \}\)/,
 	'the run job compacts its own queued thread');
 like($coding, qr/coding_compact_wanted\(\$prior\)/,

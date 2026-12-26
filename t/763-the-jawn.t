@@ -12,6 +12,7 @@ use utf8;
 
 use FindBin;
 use lib "$FindBin::Bin/lib", "t/lib";
+use RepoSource;
 use Test::More;
 use File::Slurp qw(read_file);
 use JSON::PP ();
@@ -183,7 +184,7 @@ isnt($principal, $unknown, 'the relation changes the block');
 # The mood words must ride after the persona block on both prose seams, so the
 # block itself stays deterministic and the tint is a separate line. An
 # unreadable mood adds nothing.
-my $help_src = read_file("$root/perl/help.pl");
+my $help_src = help_source();
 my ($actions_tail) = $help_src =~ /(the_jawn_block\(\$surface.*?return \$prompt;)/s;
 ok(defined $actions_tail, 'the action prompt tail was found');
 my $action_block = index($actions_tail // '', 'the_jawn_block');

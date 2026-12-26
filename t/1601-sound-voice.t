@@ -12,6 +12,8 @@ use File::Temp qw(tempdir);
 use Test::More;
 
 use lib "$FindBin::Bin/../lib";
+use lib "$FindBin::Bin/lib", "t/lib";
+use RepoSource;
 
 my $root = "$FindBin::Bin/..";
 
@@ -278,7 +280,7 @@ like($shell, qr{thejawn_companion_understood}, 'understanding turns the ring gre
 like($shell, qr!thejawn_companion_understood::after \{[^}]*#35d461!, 'the understood ring is green');
 like($shell, qr!thejawn_companion_hearing::after \{[^}]*#6ecbff!, 'hearing turns the ring light blue');
 like($shell, qr!thejawn_companion_failed::after \{[^}]*#ff3b30!, 'hearing nothing or an error turns the ring red');
-my $companion = do { open my $fh, '<', "$root/public/js/manager/thejawn_companion.js" or die $!; local $/; <$fh> };
+my $companion = js_source('public/js/manager/thejawn_companion.js');
 my $widget = do { open my $fh, '<', "$root/desktop/jawnos_desktop/widget.py" or die $!; local $/; <$fh> };
 like($companion, qr{thejawnBubbleIdleMs = 10000}, 'the speech bubble hides after ten idle seconds');
 like($companion, qr{function thejawnBubbleIdleReset}, 'interacting with the bubble resets the clock');

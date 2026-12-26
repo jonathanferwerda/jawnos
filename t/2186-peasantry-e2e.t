@@ -14,6 +14,8 @@ use utf8;
 
 use FindBin;
 use lib "$FindBin::Bin/../lib";
+use lib "$FindBin::Bin/lib", "t/lib";
+use RepoSource;
 use File::Path qw(make_path);
 use File::Slurp qw(read_file);
 use File::Temp qw(tempdir);
@@ -153,7 +155,7 @@ is($roster2->{'members'}{'worker-e2e'}{'model_source'}, 'override', 'model sourc
 	is($primary, 'bound:model', 'the Coding role uses the character-resolved model');
 }
 
-my $coding = read_file("$root/lib/JawnOS/Domain/Coding.pm");
+my $coding = module_source('lib/JawnOS/Domain/Coding.pm');
 like($coding, qr/coding_assistant_character/, 'the House Coding config reads the character binding');
 like($coding, qr/agent_peasant_resolve_model\(\$house_char/, 'and resolves it through the character resolver');
 

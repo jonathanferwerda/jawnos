@@ -26,6 +26,7 @@ no warnings 'once';
 
 use FindBin;
 use lib "$FindBin::Bin/lib", "t/lib", "$FindBin::Bin/../lib";
+use RepoSource;
 use Test::More;
 use File::Temp qw(tempfile);
 use Mojo::SQLite;
@@ -261,7 +262,7 @@ sub qa {
 	like($controller, qr/sub action_37753/, 'the controller carries action_37753');
 	like($controller, qr/ide_query/, 'the controller read-verb map names ide_query');
 	like($controller, qr/&help::ide_intent_plan\(\$question\)|help::guide_intent_plan\(/, 'the controller asks the shared intent chain');
-	my $help_pm = read_file('perl/help.pl');
+	my $help_pm = help_source();
 	like($help_pm, qr/&ide_intent_plan\(\$question\)/, 'the shared intent chain asks the ide plan');
 	my $js = read_file('public/js/manager/help.js');
 	like($js, qr/ide_query/, 'the browser branch names ide_query');

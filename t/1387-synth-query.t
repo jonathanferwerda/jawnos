@@ -23,6 +23,7 @@ no warnings 'once';
 
 use FindBin;
 use lib "$FindBin::Bin/lib", "t/lib", "$FindBin::Bin/../lib";
+use RepoSource;
 use Test::More;
 use File::Slurp qw(read_file);
 use File::Temp qw(tempfile);
@@ -309,7 +310,7 @@ like($part29, qr/guide_program_read_verb.*?synth_query/s, 'programs treat it as 
 
 my $controller_pm = read_file('lib/JawnOS/Controller/manager_help.pm');
 like($controller_pm, qr/help::guide_intent_plan\(/, 'the controller intent chain is shared');
-my $help_pm = read_file('perl/help.pl');
+my $help_pm = help_source();
 like($help_pm, qr/help::synth_intent_plan|&synth_intent_plan\(\$question\)/, 'the shared intent chain consults synth_intent_plan');
 
 my $c_app = Mojolicious->new(quiet => 1);

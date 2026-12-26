@@ -10,6 +10,8 @@ use utf8;
 
 use FindBin;
 use lib "$FindBin::Bin/../lib";
+use lib "$FindBin::Bin/lib", "t/lib";
+use RepoSource;
 use File::Slurp qw(read_file);
 use Test::More;
 
@@ -32,7 +34,7 @@ my $agent_js = source('public/js/manager/ide_agent.js');
 my $panels   = source('public/js/manager/coding/02_panels.js');
 my $coding_js = source('public/js/manager/coding.js');
 my $msg_js   = source('public/js/manager/websocket/01_message_handler.js');
-my $coding   = source('lib/JawnOS/Domain/Coding.pm');
+my $coding   = module_source('lib/JawnOS/Domain/Coding.pm');
 my $agent_host = source('lib/JawnOS/Domain/AgentHost.pm');
 my $host_ctrl = source('lib/JawnOS/Controller/manager_agent_host.pm');
 my $misc11   = source('lib/JawnOS/Controller/manager_misc11.pm');

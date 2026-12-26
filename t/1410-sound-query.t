@@ -24,6 +24,7 @@ no warnings 'once';
 
 use FindBin;
 use lib "$FindBin::Bin/lib", "t/lib", "$FindBin::Bin/../lib";
+use RepoSource;
 use Test::More;
 use File::Temp qw(tempfile);
 use Mojo::SQLite;
@@ -329,7 +330,7 @@ sub qa {
 	like($controller, qr/sound_query/, 'the controller read-verb map names sound_query');
 	my $js = read_file('public/js/manager/help.js');
 	like($js, qr/sound_query/, 'the browser branch names sound_query');
-	my $help = read_file('perl/help.pl');
+	my $help = help_source();
 	like($help, qr/sub sound_intent_plan/, 'the plan layer declares sound_intent_plan');
 	my $part29 = read_file('lib/JawnOS/Manager/Part29.pm');
 	like($part29, qr/sound_query/, 'the program read-route carries sound_query');

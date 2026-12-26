@@ -76,3 +76,7 @@ The in-app guide lives in `help.pl` (a `%topic` registry) and is served by the `
   rest on demand. If the change adds a core interface label, add all sixteen translations in `language.pl`
   in the same commit. Run `perl scripts/help_audit.pl`; run `perl scripts/i18n_audit.pl` if you maintain
   the optional bulk catalogs.
+
+## Large-file splits (2026-12-26)
+
+`perl/help.pl` is the index plus `perl/help/code_*.pl`; `t/97-agent-help.t` carries the 20 KiB agent-index budget for the grown app/topic rows.

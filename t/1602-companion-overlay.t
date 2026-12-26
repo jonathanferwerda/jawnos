@@ -11,6 +11,9 @@ use Test::More;
 use File::Slurp qw(read_file);
 use Mojo::Template;
 
+use lib "$FindBin::Bin/lib";
+use RepoSource qw(js_source);
+
 my $root = "$FindBin::Bin/..";
 
 my $routes = read_file("$root/lib/JawnOS/Routes/manager_sound.pm");
@@ -109,7 +112,7 @@ like($js, qr{function thejawnOverlayMoveTo}, 'the overlay moves through the relo
 like($js, qr{bridge\.placeAt}, 'the relocation transition jumps the native window at mid-swap');
 like($js, qr{function thejawnOverlayAdoptCharacter}, 'a character change swaps in with the chosen transition');
 like($js, qr{function thejawnOverlayApplyTransitionSettings}, 'transition settings reach the live overlay without a reload');
-my $companion = read_file("$root/public/js/manager/thejawn_companion.js");
+my $companion = js_source('public/js/manager/thejawn_companion.js');
 like($companion, qr{function jawnosCompanionOverlay}, 'the page can hand the face to the overlay');
 like($companion, qr{data-voice-overlay}, 'the page stops drawing its own face in overlay mode');
 like($companion, qr{window\.jawnosCompanionOverlay}, 'the app can find the page hook');

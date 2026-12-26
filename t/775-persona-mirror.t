@@ -14,6 +14,7 @@ use utf8;
 
 use FindBin;
 use lib "$FindBin::Bin/lib", "t/lib";
+use RepoSource;
 use Test::More;
 use File::Slurp qw(read_file);
 use JSON::PP ();
@@ -230,7 +231,7 @@ my $high_rows = [
 
 # ---------------------------------------------------------------- the wiring
 
-my $help = read_file("$root/perl/help.pl");
+my $help = help_source();
 my ($actions_tail) = $help =~ /(the_jawn_block\(\$surface.*?return \$prompt;)/s;
 ok(defined $actions_tail, 'the action prompt tail was found');
 like($actions_tail, qr/the_jawn_mirror/, 'the action prompt appends the mirror');

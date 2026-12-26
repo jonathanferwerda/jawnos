@@ -6,6 +6,8 @@
 
 use strict;
 use warnings;
+use lib "$FindBin::Bin/lib", "t/lib";
+use RepoSource;
 use utf8;
 
 use FindBin;
@@ -17,7 +19,7 @@ my $root = "$FindBin::Bin/..";
 my $part24 = read_file("$root/lib/JawnOS/Manager/Part24.pm");
 like($part24, qr/home\('~\/jawnos'\)/, 'the IDE falls back to the repo, not the home');
 
-my $coding = read_file("$root/lib/JawnOS/Domain/Coding.pm");
+my $coding = module_source('lib/JawnOS/Domain/Coding.pm');
 like($coding, qr/\$now - \$last_live\) < 2000/, 'the live save/push is held to two seconds');
 
 done_testing();

@@ -539,3 +539,7 @@ just ask" and the conversation reset are already handled.
 - The recall, built-tool and shop changes landed as v0.1.4353-v0.1.4355; the travel/media/daily wave
   landed as v0.1.4358-v0.1.4362; the three remaining gaps closed in v0.1.4367-v0.1.4369. This file is
   their doc sync. **All 120 listed queries are now Runs or Runs/Confirm.**
+
+## Large-file splits (2026-12-26)
+
+`lib/JawnOS/Domain/VoiceFunnel.pm` is now the index plus `VoiceFunnel2.pm`, and `perl/help.pl` keeps its runtime in `perl/help/code_*.pl`; tests read the whole split via `module_source()`/`help_source()`.

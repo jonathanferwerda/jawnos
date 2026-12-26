@@ -11,7 +11,7 @@ use FindBin;
 use lib "$FindBin::Bin/lib", "t/lib";
 use Test::More;
 use File::Slurp qw(read_file);
-use RepoSource qw(repo_root);
+use RepoSource qw(repo_root help_source);
 
 my $root = repo_root();
 my $keys    = read_file("$root/public/js/manager/keyboard/03_editor_switcher.js");
@@ -22,7 +22,7 @@ my $ide     = read_file("$root/public/js/manager/ide.js");
 my $editor  = read_file("$root/public/js/manager/editor.js");
 my $notes   = read_file("$root/public/js/manager/notes.js");
 my $phone   = read_file("$root/public/js/manager/phone.js");
-my $help    = read_file("$root/perl/help.pl");
+my $help    = help_source();
 my $topics  = read_file("$root/perl/help/topics_apps.pl");
 my $people  = read_file("$root/perl/help/topics_people.pl");
 my $web     = read_file("$root/perl/help/topics_web.pl");

@@ -11,6 +11,7 @@ use warnings;
 
 use FindBin;
 use lib "$FindBin::Bin/lib", "t/lib";
+use RepoSource;
 use Test::More;
 use File::Slurp qw(read_file);
 
@@ -18,7 +19,7 @@ my $root = "$FindBin::Bin/..";
 
 my $zoom = read_file("$root/public/js/manager/windows/08_zoom.js");
 my $wins = read_file("$root/public/js/manager/windows.js");
-my $help = read_file("$root/perl/help.pl");
+my $help = help_source();
 my $topics = read_file("$root/perl/help/topics_apps.pl");
 my $doc  = read_file("$root/docs/KEYBOARD-SHORTCUTS.md");
 my $css  = read_file("$root/public/css/manager.css");

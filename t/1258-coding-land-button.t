@@ -11,6 +11,8 @@ use utf8;
 
 use FindBin;
 use lib "$FindBin::Bin/../lib";
+use lib "$FindBin::Bin/lib", "t/lib";
+use RepoSource;
 use File::Temp qw(tempdir);
 use File::Path qw(make_path);
 use File::Slurp qw(read_file write_file);
@@ -135,7 +137,7 @@ chmod 0755, "$wt/scripts/land_enqueue.pl";
 }
 
 # --- the press is wired on both rails and in the panel -----------------------
-my $coding = read_file("$root/lib/JawnOS/Domain/Coding.pm");
+my $coding = module_source('lib/JawnOS/Domain/Coding.pm');
 like($coding, qr/sub coding_land_run\b/, 'the domain helper exists');
 like($coding, qr/land_enqueue\.pl --trunk working --json/, 'it enqueues without waiting');
 like($coding, qr/'--count', 'origin\/working\.\.HEAD'/, 'and counts what the worktree holds');

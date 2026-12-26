@@ -15,6 +15,8 @@ use utf8;
 
 use FindBin;
 use lib "$FindBin::Bin/../lib";
+use lib "$FindBin::Bin/lib", "t/lib";
+use RepoSource;
 use File::Slurp qw(read_file);
 use Test::More;
 
@@ -266,7 +268,7 @@ for my $pair (
 	like($body, qr/agent_host_resolve/, "$action resolves the host");
 	like($body, qr#\Q$path\E#, "$action forwards to $path");
 }
-my $coding_src = source('lib/JawnOS/Domain/Coding.pm');
+my $coding_src = module_source('lib/JawnOS/Domain/Coding.pm');
 $coding_src =~ s/[^\x00-\x7F]/ /g;
 my $del_body = sub_body($coding_src, 'coding_conversation_delete');
 like($del_body, qr/agent_host_resolve/, 'action_37256 resolves the host (via coding_conversation_delete)');

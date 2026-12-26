@@ -36,6 +36,7 @@ no warnings 'redefine';
 
 use FindBin;
 use lib "$FindBin::Bin/lib", "t/lib";
+use RepoSource;
 use Test::More;
 use File::Slurp qw(read_file);
 use Mojo::JSON qw(encode_json decode_json);
@@ -526,7 +527,7 @@ is_deeply(
 
 # ------------------------------------------------------------- the prompt
 {
-	my $src = read_file("$root/perl/help.pl");
+	my $src = help_source();
 	like($src, qr/give it the person's object words/,
 		'the prompt hands capabilities the object words');
 	like($src, qr/not the command verb/,

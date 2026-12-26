@@ -334,8 +334,8 @@ my $ctl = do {
 };
 my $help_pl = do {
 	local $/;
-	open my $hfh, '<', "$root/perl/help.pl" or die $!;
-	<$hfh>;
+	require RepoSource;
+	RepoSource::help_source();
 };
 like($ctl, qr/action_apps_for/, 'the local Guide uses the shared app-action selection');
 like($help_pl, qr/capability_lines/, 'and appends the tier-3 contract');

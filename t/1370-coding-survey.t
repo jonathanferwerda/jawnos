@@ -14,6 +14,7 @@ use utf8;
 
 use FindBin;
 use lib "$FindBin::Bin/lib", "t/lib", "$FindBin::Bin/../lib";
+use RepoSource;
 use Test::More;
 
 require './perl/gb/03_engines_and_tools.pl';
@@ -86,7 +87,7 @@ ok(survey_call('coding_path_scratch', '.shots/AGENT-CHECKPOINT.md'), 'the checkp
 ok(!survey_call('coding_path_scratch', 'lib/JawnOS/Domain/Coding.pm'), 'a tracked source path is not scratch');
 
 # --- the loop uses both halves ----------------------------------------------
-my $coding = source('lib/JawnOS/Domain/Coding.pm');
+my $coding = module_source('lib/JawnOS/Domain/Coding.pm');
 like($coding, qr/coding_survey_note\(\$read_streak, \$survey_soft, \$survey_hard\)/,
 	'each turn carries the survey note at this conversation limits');
 like($coding, qr/\$read_streak >= \$survey_hard/,

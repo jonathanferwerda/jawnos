@@ -155,3 +155,7 @@ cue deck lists the shows and this machine's last cue and held flag per show.
   scene's own `delay` steps are the only timing.
 - The lighting engine, PWM cues, and the Pioneer ISCP and Sonos adapters remain
   open (`docs/stage-roadmap.md` §16 item 2).
+
+## Large-file splits (2026-12-26)
+
+The stage mode catalogue now tracks the 9 compiled Stage modes in `t/1414-stage-query.t`.

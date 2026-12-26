@@ -9,6 +9,8 @@ use utf8;
 
 use FindBin;
 use lib "$FindBin::Bin/../lib";
+use lib "$FindBin::Bin/lib", "t/lib";
+use RepoSource;
 use File::Slurp qw(read_file);
 use Test::More;
 
@@ -244,6 +246,7 @@ sub run_fake_job {
 		local *Manager::coding_system_prompt = sub { 'system' };
 		local *Manager::coding_execute = $execute || sub { 'read 42 bytes' };
 		local *Manager::agent_registry_note = sub { { title => 'A title' } };
+		local *subs::setting_setter = sub { 1 };
 		my %data = ( task => 'do it', conversation => 'selftest' );
 	$data{'note_uuid'} = $note_uuid if defined $note_uuid && length $note_uuid;
 	$data{'pen_uuid'} = $pen_uuid if defined $pen_uuid && length $pen_uuid;
@@ -486,7 +489,7 @@ sub run_fake_job {
 	is($state->{'final'}, 'retried', 'with the retry answer');
 	ok($job->{'done'}, 'the job is finished');
 }
-like(source('lib/JawnOS/Domain/Coding.pm'), qr/The previous reply contained no JSON action/,
+like(module_source('lib/JawnOS/Domain/Coding.pm'), qr/The previous reply contained no JSON action/,
 	'the empty-turn retry is in the job');
 
 # A cut-off action object is retried once, and the fragment is never the answer.
@@ -516,9 +519,9 @@ like(source('lib/JawnOS/Domain/Coding.pm'), qr/The previous reply contained no J
 	like($state->{'final'} // '', qr/I stopped: the model repeatedly returned an incomplete JSON action/,
 		'the stop is the final, and no truncated text reaches the panel as the answer');
 }
-like(source('lib/JawnOS/Domain/Coding.pm'), qr/incomplete JSON action/,
+like(module_source('lib/JawnOS/Domain/Coding.pm'), qr/incomplete JSON action/,
 	'the truncated-action guard is in the job');
-like(source('lib/JawnOS/Domain/Coding.pm'), qr/num_predict => 16384/,
+like(module_source('lib/JawnOS/Domain/Coding.pm'), qr/num_predict => 16384/,
 	'a truncated action is retried with the raised output budget, not the ceiling that cut it off');
 
 # --- the turn budget ---------------------------------------------------------
@@ -628,7 +631,7 @@ like($worker, qr/^\$[|] = 1;/m,
 	'the daemon flushes each line, so the recycle line survives _exit');
 
 # --- the run record ---------------------------------------------------------
-my $domain = source('lib/JawnOS/Domain/Coding.pm');
+my $domain = module_source('lib/JawnOS/Domain/Coding.pm');
 like($domain, qr/'coding_run_'\s*\.\s*\$id/, 'a run is a per-device setting keyed by id');
 like($domain, qr/on_delta => \$sink, run => \$id/, 'the main model calls carry the run id');
 like($domain, qr/run => \$opt->\{'run'\}/, 'the subagent model call carries the run id');
@@ -933,7 +936,7 @@ like(sub_body($controller, 'action_37582'), qr/coding_run_steer/, 'the steer rou
 like(sub_body($controller, 'action_37582'), qr{/manager/agent/host/steer}, 'and forwards it to a peer host');
 like(sub_body($controller, 'action_37338'), qr/coding_conversation_epoch_bump/,
 	'forget starts a fresh conversation cost at the same name');
-my $coding_src = source('lib/JawnOS/Domain/Coding.pm');
+my $coding_src = module_source('lib/JawnOS/Domain/Coding.pm');
 $coding_src =~ s/[^\x00-\x7F]/ /g;
 like(sub_body($coding_src, 'coding_conversation_delete_local'), qr/coding_conversation_epoch_bump/,
 	'and a deleted thread does not price the next one under that name');

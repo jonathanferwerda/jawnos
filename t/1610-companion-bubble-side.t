@@ -5,6 +5,8 @@
 # the native overlay does not come up.
 use strict;
 use warnings;
+use lib "$FindBin::Bin/lib", "t/lib";
+use RepoSource;
 use Test::More;
 use File::Spec;
 use FindBin;
@@ -23,7 +25,7 @@ sub slurp {
 
 my $widget = slurp('desktop/jawnos_desktop/widget.py');
 my $placement = slurp('desktop/jawnos_desktop/placement.py');
-my $js = slurp('public/js/manager/thejawn_companion.js');
+my $js = js_source('public/js/manager/thejawn_companion.js');
 
 # The face and the bubble stand side by side, so a long bubble uses width the
 # screen has instead of growing the window off the bottom of the glass.

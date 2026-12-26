@@ -1066,3 +1066,6 @@ been exercised. Before this is called done, in the real JawnOS WebUI:
   corrupt DB, the healthy-empty case and the recovery helper;
   `docs/code-index-embedders.md` records the behavior. Phase 6 stays `[ ]`.
 
+## Large-file splits (2026-12-26)
+
+The coding background and guide prompt code moved out of single 7k-line files: `lib/JawnOS/Domain/Coding.pm` is the index plus `Coding2.pm`, `perl/help.pl` is the index plus `perl/help/code_*.pl`, and `public/js/manager/thejawn_companion.js` is the index plus `thejawn_companion/NN_*.js`; source-grep tests read the split through `module_source()`/`help_source()`/`js_source()`. `t/97-agent-help.t` carries the 20 KiB index budget.

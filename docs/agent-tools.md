@@ -735,3 +735,7 @@ worked example of a Guide/controller write over shared app data.
 Run only your own test while iterating, then the scoped picker:
 `perl scripts/tests_for.pl --run` from the worktree root. No commits, no
 restarts, no writes outside the worktree.
+
+## Large-file splits (2026-12-26)
+
+`perl/help.pl` keeps its runtime in `perl/help/code_*.pl`; tests that pin the tier-3 prompt read it with `help_source()`.

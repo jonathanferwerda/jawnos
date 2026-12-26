@@ -140,7 +140,7 @@ like($budget, qr/\$restore_zone->\(\)/, 'the worker zone is restored after the r
 	like($agent_line, qr/model host, browser or provider location/, 'it forbids borrowing the LLM host zone');
 }
 
-my $coding_pm = read_file("$root/lib/JawnOS/Domain/Coding.pm");
+my $coding_pm = module_source('lib/JawnOS/Domain/Coding.pm');
 like($coding_pm, qr/clock_agent_time_line/, 'the coding volatile tail uses the shared agent time line');
 
 my $voice_pm = read_file("$root/lib/JawnOS/Domain/Ai.pm");

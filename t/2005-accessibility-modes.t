@@ -11,6 +11,7 @@ no warnings 'once';
 
 use FindBin;
 use lib "$FindBin::Bin/lib", "t/lib";
+use RepoSource;
 use Test::More;
 use File::Slurp qw(read_file);
 use Mojo::JSON qw(decode_json encode_json);
@@ -528,7 +529,7 @@ like($tpl, qr/aria-label="[^"]*Save transcript/, 'the transcript button has an a
 my $pill_js = read_file("$root/public/js/manager/configure/17_accessibility.js");
 like($pill_js, qr#/manager/accessibility/selection/act#, 'the pill JS posts selection actions');
 like($pill_js, qr#/manager/accessibility/transcript/save#, 'the pill JS posts transcript saves');
-my $comp_js = read_file("$root/public/js/manager/thejawn_companion.js");
+my $comp_js = js_source('public/js/manager/thejawn_companion.js');
 like($comp_js, qr/data-suggestion-app/, 'companion suggestion buttons carry the chosen app');
 like($comp_js, qr/aria-label/, 'companion suggestion buttons have accessible names');
 like($comp_js, qr/op === 'speak'/, 'companion status handles read-aloud actions');

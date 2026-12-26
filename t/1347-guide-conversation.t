@@ -26,6 +26,7 @@ no warnings 'redefine';
 
 use FindBin;
 use lib "$FindBin::Bin/lib", "t/lib", "$FindBin::Bin/../lib";
+use RepoSource;
 use Test::More;
 use File::Slurp qw(read_file);
 use JawnOSTest;
@@ -600,7 +601,7 @@ subtest 'the controller resolves the key and merges only when needed' => sub {
 };
 
 subtest 'the bubble sends only the turn in progress' => sub {
-	my $js = read_file(root() . '/public/js/manager/thejawn_companion.js');
+	my $js = js_source('public/js/manager/thejawn_companion.js');
 	my ($fn) = $js =~ /function thejawnBubbleWindow\(\)\s*\{(.*?)\n\}/s;
 	ok(defined $fn && length $fn, 'the bubble has its payload window');
 	unlike($fn, qr/users > 12/, 'it no longer carries the last twelve user turns');

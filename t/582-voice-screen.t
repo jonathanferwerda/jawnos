@@ -12,6 +12,9 @@
 
 use strict;
 use warnings;
+use FindBin;
+use lib "$FindBin::Bin/lib", "t/lib";
+use RepoSource;
 use Test::More;
 use File::Slurp qw(read_file);
 
@@ -22,7 +25,7 @@ my $win  = read_file('public/js/manager/windows.js');
 my $stack = read_file('public/js/manager/windows/03_stack.js');
 my $agents = read_file('public/js/manager/agents.js');
 my $ctl = read_file('lib/JawnOS/Controller/manager_help.pm');
-my $help_pl = read_file('perl/help.pl');
+my $help_pl = help_source();
 my $web = read_file('perl/help/topics_web.pl');
 my $dev = read_file('perl/help/topics_devices.pl');
 my $template = read_file('templates/manager.html.ep');

@@ -12,10 +12,12 @@ use File::Temp qw(tempdir);
 use Test::More;
 
 use lib "$FindBin::Bin/../lib";
+use lib "$FindBin::Bin/lib", "t/lib";
+use RepoSource;
 
 my $root = "$FindBin::Bin/..";
 
-my $companion = read_file("$root/public/js/manager/thejawn_companion.js");
+my $companion = js_source('public/js/manager/thejawn_companion.js');
 like($companion, qr{function thejawnBubbleFollowup}, 'the bubble asks the ledger for a late turn');
 like($companion, qr{followup: 1}, 'the followup flag is sent');
 like($companion, qr{since: thejawnBubbleSince}, 'the turn stamp rides the first request');

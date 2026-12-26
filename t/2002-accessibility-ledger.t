@@ -10,6 +10,7 @@ no warnings 'once';
 
 use FindBin;
 use lib "$FindBin::Bin/lib", "t/lib";
+use RepoSource;
 use Test::More;
 use File::Slurp qw(read_file);
 use Mojo::JSON qw(decode_json encode_json);
@@ -630,7 +631,7 @@ like($ctl, qr/sub action_37758\b/, 'the suggestion action exists');
 my $tpl = read_file("$root/templates/manager.html.ep");
 like($tpl, qr/class="thejawn_suggestions_badge"/, 'the companion has the quiet suggestion badge');
 like($tpl, qr/class="thejawn_suggestions"/, 'the companion has the suggestions panel');
-my $js = read_file("$root/public/js/manager/thejawn_companion.js");
+my $js = js_source('public/js/manager/thejawn_companion.js');
 like($js, qr#/manager/accessibility/suggestions/act#, 'the panel posts suggestion actions');
 like($js, qr/thejawn_companion_has_suggestions/, 'the companion gets the has-suggestions class');
 like($js, qr/disposition = 'hold'/, 'a waiting suggestion keeps the speech bubble out of the way');

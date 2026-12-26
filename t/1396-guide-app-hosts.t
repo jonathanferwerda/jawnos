@@ -11,6 +11,7 @@ use utf8;
 
 use FindBin;
 use lib "$FindBin::Bin/lib", "t/lib", "$FindBin::Bin/../lib";
+use RepoSource;
 use Test::More;
 use File::Slurp qw(read_file);
 use JawnOSTest;
@@ -185,12 +186,12 @@ subtest 'the route row and the prompt wires carry the app' => sub {
 	like($help, qr/guide_conversation_key\(\{[^}]*app\s*=>\s*\$window_app/s,
 		'the ambient conversation key follows the app host');
 
-	my $help_pl = read_file("$root/perl/help.pl");
+	my $help_pl = help_source();
 	like($help_pl, qr/\$persona_app/, 'the action prompt takes the persona app');
 };
 
 subtest 'the client adopts and follows the app host' => sub {
-	my $companion = read_file("$root/public/js/manager/thejawn_companion.js");
+	my $companion = js_source('public/js/manager/thejawn_companion.js');
 	like($companion, qr/function thejawnCompanionAdoptCharacter\s*\(/, 'the companion adopts a host reply');
 	like($companion, qr/function thejawnCompanionFollowApp\s*\(/, 'the companion follows the front app');
 	like($companion, qr/app_host=/, 'it reads the wellness app_host reply');

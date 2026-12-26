@@ -12,13 +12,14 @@ use utf8;
 
 use FindBin;
 use lib "$FindBin::Bin/lib", "t/lib";
+use RepoSource;
 use Test::More;
 use File::Slurp qw(read_file);
 use File::Temp qw(tempfile);
 use JawnOSTest;
 
 my $root = JawnOSTest::root();
-my $companion = read_file("$root/public/js/manager/thejawn_companion.js");
+my $companion = js_source('public/js/manager/thejawn_companion.js');
 my $timeshift = read_file("$root/public/js/manager/manager/07_timeshift.js");
 my $assistant = read_file("$root/public/js/chunks/assistant.js");
 my $converse  = read_file("$root/public/js/chunks/assistant/01_conversation.js");
@@ -208,9 +209,10 @@ if (bad.length) { console.log(bad.join('\n')); process.exit(1); }
 console.log('ok');
 JS
 	my ($ch, $checker) = tempfile(SUFFIX => '.js', UNLINK => 1);
+	my ($cf, $compfile) = tempfile(SUFFIX => '.js', UNLINK => 1); print $cf $companion; close $cf;
 	print $ch $check;
 	close $ch;
-	my $out = `$node "$checker" "$root/public/js/manager/thejawn_companion.js" 2>&1`;
+	my $out = `$node "$checker" "$compfile" 2>&1`;
 	is($? >> 8, 0, 'the capture and thread helpers behave') or diag($out);
 	for my $rel (qw(public/js/manager/thejawn_companion.js public/js/chunks/assistant.js public/js/chunks/assistant/01_conversation.js)) {
 		my $syn = `$node --check "$root/$rel" 2>&1`;

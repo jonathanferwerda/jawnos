@@ -13,6 +13,8 @@ use File::Temp qw(tempdir);
 use Test::More;
 
 use lib "$FindBin::Bin/../lib";
+use lib "$FindBin::Bin/lib", "t/lib";
+use RepoSource;
 
 my $root = "$FindBin::Bin/..";
 
@@ -70,7 +72,7 @@ my ($js_outfits) = $face_js =~ /var THEJAWN_OUTFITS = \[(.*?)\];/s;
 my @js_outfits = $js_outfits =~ /'([^']+)'/g;
 is_deeply(\@js_outfits, $outfits, 'persona_face.js fallback matches the server wardrobe');
 
-my $companion_js = read_file("$root/public/js/manager/thejawn_companion.js");
+my $companion_js = js_source('public/js/manager/thejawn_companion.js');
 like($companion_js, qr{function thejawnCompanionAdoptSpec}, 'the page adopts the server spec');
 like($companion_js, qr{reading\.greetings}, 'the page caches the server greetings');
 like($companion_js, qr{thejawnFaceSetOutfits\(reading\.outfits\)},

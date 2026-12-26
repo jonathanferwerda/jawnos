@@ -12,6 +12,7 @@ use utf8;
 
 use FindBin;
 use lib "$FindBin::Bin/lib", "t/lib";
+use RepoSource;
 use Test::More;
 use JSON::PP ();
 use JawnOSTest;
@@ -367,7 +368,7 @@ for my $sub (qw(health_coding_feel health_coding_feel_on health_coding_model_on 
 # ---------------------------------------------------------------- the wiring
 
 use File::Slurp qw(read_file);
-my $coding_src = read_file("$root/lib/JawnOS/Domain/Coding.pm");
+my $coding_src = module_source('lib/JawnOS/Domain/Coding.pm');
 like($coding_src, qr/health_coding_feel\(\{/, 'the run reads a feeling when it ends');
 like($coding_src, qr/cancelled => \(/, 'the run reports whether it was stopped');
 like($coding_src, qr/model_read => 1/, 'the run asks for the model tone read');

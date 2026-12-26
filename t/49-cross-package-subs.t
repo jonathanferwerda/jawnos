@@ -39,6 +39,7 @@ my $root = abs_path("$FindBin::Bin/..");
 my @rel;
 push @rel, map { 'perl/' . basename($_) } glob("$root/perl/*.pl");
 push @rel, map { 'scripts/' . basename($_) } glob("$root/scripts/*.pl");
+push @rel, map { 'perl/help/' . basename($_) } glob("$root/perl/help/*.pl");
 if (-d "$root/lib") {
 	find(
 		{
@@ -304,6 +305,9 @@ my %deferred_files;
 	# loader even though no literal `require './perl/help.pl'` remains.
 	if ($seen{'./lib/JawnOS/Manager/Deferred.pm'}) {
 		$seen{$_} = 1 for grep { $deferred_files{$_} } keys %scan;
+	}
+	if ($seen{'./perl/help.pl'}) {
+		$seen{$_} = 1 for grep { m{^\./perl/help/} } keys %scan;
 	}
 	return \%seen;
 }

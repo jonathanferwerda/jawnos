@@ -15,6 +15,7 @@ use utf8;
 
 use FindBin;
 use lib "$FindBin::Bin/lib", "t/lib", "$FindBin::Bin/../lib";
+use RepoSource;
 use Test::More;
 use File::Slurp qw(read_file);
 use JSON::PP ();
@@ -58,7 +59,7 @@ my $help = read_file("$root/perl/help/topics_apps.pl");
 my $music_speech_js = read_file("$root/public/js/manager/help/01_music_speech.js");
 my $wire_js = read_file("$root/public/js/manager/help/02_converse_coding_wiring.js");
 my $assistant_js = read_file("$root/public/js/chunks/assistant.js");
-my $companion_js = read_file("$root/public/js/manager/thejawn_companion.js");
+my $companion_js = js_source('public/js/manager/thejawn_companion.js');
 
 like($schema, qr/create table if not exists face_profile \(/i, 'schema.sql carries the face profile table');
 for my $column (qw(uuid person_uuid embedding dim model source created timestamp server_time ost)) {

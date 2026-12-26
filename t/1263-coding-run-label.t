@@ -9,6 +9,8 @@ use utf8;
 
 use FindBin;
 use lib "$FindBin::Bin/../lib";
+use lib "$FindBin::Bin/lib", "t/lib";
+use RepoSource;
 use File::Slurp qw(read_file);
 use Test::More;
 
@@ -31,7 +33,7 @@ like($panels, qr/codingChatRunNumber\(panel, run\)/, 'the poll sets it from the 
 my $idejs = read_file("$root/public/js/manager/ide_agent.js");
 like($idejs, qr/codingChatRunNumber\(panel, 0\)/, 'switching threads clears it');
 
-my $domain = read_file("$root/lib/JawnOS/Domain/Coding.pm");
+my $domain = module_source('lib/JawnOS/Domain/Coding.pm');
 like($domain, qr/on_delta => \$sink, run => \$id, json => 1/,
 	'the coding call asks the provider for JSON');
 like($domain, qr/run => \$opt->\{'run'\}, json => 1/,

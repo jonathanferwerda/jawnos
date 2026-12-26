@@ -1058,3 +1058,7 @@ when `persona_canvas.js` or a DOM parent is absent, source pins for the canvas
 wiring, bundle and script order, a headless-Chromium pixel smoke of one
 character at rest, and the cairo desktop renderer tests when `python3` and
 pycairo are available.
+
+## Large-file splits (2026-12-26)
+
+`public/js/manager/thejawn_companion.js` is now an index plus `thejawn_companion/01_desk_presence.js`, `02_speech_bubble.js` and `03_menu_events.js`; its tests read the whole script with `js_source()`.

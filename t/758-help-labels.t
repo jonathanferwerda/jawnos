@@ -15,13 +15,13 @@ use FindBin;
 use lib "$FindBin::Bin/lib", "t/lib";
 use Test::More;
 use File::Slurp qw(read_file);
-use RepoSource qw(repo_root);
+use RepoSource qw(repo_root help_source);
 
 my $root = repo_root();
 my $labels = read_file("$root/public/js/manager/help/05_labels.js");
 my $index  = read_file("$root/public/js/manager/help.js");
 my $tmpl   = read_file("$root/templates/apps/help.html.ep");
-my $hpl    = read_file("$root/perl/help.pl");
+my $hpl    = help_source();
 my $topics = read_file("$root/perl/help/topics_devices.pl");
 
 # ------------------------------------------------------------ the overlay itself

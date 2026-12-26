@@ -28,7 +28,9 @@ A manager script over roughly 550 lines is split the same way a big template pag
 - Scripts loaded outside the bundle (`websocket`, `jp`, `soft_keyboard` in the
   IME page) are expanded in the template with `subs::js_script_urls()`.
 - Source-grep tests read a split script with `js_source()` from
-  `t/lib/RepoSource.pm`; help's `resolve_files`/`hints` expand parts too.
+  `t/lib/RepoSource.pm`; help's `resolve_files`/`hints` expand parts too. A test
+  that still does a direct `read_file` on the index alone misses the moved parts,
+  so update every source-grep test in the same change.
 - A new split is checked with
   `perl scripts/js_parts_check.pl /tmp/foo.orig.js public/js/manager/foo.js`
   (byte-identical + `node --check` on every piece) and pinned by `t/63-js-parts.t`.

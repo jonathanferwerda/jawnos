@@ -18,6 +18,7 @@ no warnings 'once';
 
 use FindBin;
 use lib "$FindBin::Bin/lib", "t/lib", "$FindBin::Bin/../lib";
+use RepoSource;
 use Test::More;
 use File::Temp qw(tempfile);
 use Mojo::SQLite;
@@ -383,7 +384,7 @@ my $before = join '|', map { ($_->{'setting'} // '') . '=' . ($_->{'value'} // '
 	like($controller, qr/clock_intent_plan/, 'the controller chain reaches the clock plan');
 	my $js = read_file('public/js/manager/help.js');
 	like($js, qr/clock_query/, 'the browser branch names clock_query');
-	my $help = read_file('perl/help.pl');
+	my $help = help_source();
 	like($help, qr/sub clock_intent_plan/, 'the plan layer declares clock_intent_plan');
 	my $part29 = read_file('lib/JawnOS/Manager/Part29.pm');
 	like($part29, qr/clock_query/, 'the program read-route carries clock_query');

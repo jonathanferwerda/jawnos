@@ -16,6 +16,7 @@ no warnings 'once';
 
 use FindBin;
 use lib "$FindBin::Bin/lib", "t/lib", "$FindBin::Bin/../lib";
+use RepoSource;
 use Test::More;
 use File::Slurp qw(read_file);
 use Mojo::JSON qw(encode_json decode_json);
@@ -38,7 +39,7 @@ my $mgr  = read_file("$root/public/js/chunks/assistant.js");
 my $shell = read_file("$root/templates/manager.html.ep");
 my $help = read_file("$root/public/js/manager/help.js");
 my $ctrl = read_file("$root/lib/JawnOS/Controller/manager_help.pm");
-my $hpl  = read_file("$root/perl/help.pl");
+my $hpl  = help_source();
 
 # The associate's Brief answers tick: one setting for every panel, written by
 # the handler and read by both prompts.

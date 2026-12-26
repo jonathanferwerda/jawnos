@@ -14,6 +14,7 @@ no warnings 'once';
 
 use FindBin;
 use lib "$FindBin::Bin/lib", "t/lib", "$FindBin::Bin/../lib";
+use RepoSource;
 use Test::More;
 use JawnOSTest;
 use File::Slurp qw(read_file);
@@ -55,7 +56,7 @@ like(($measure_tool->{'desc'} // ''), qr/steps/, 'the measure tool names steps')
 like(&help::app_action_lines('market'), qr/"add_item"/,
 	'a Market turn carries its declared app actions');
 
-my $help_src = read_file('perl/help.pl');
+my $help_src = help_source();
 unlike($help_src, qr/voice_only/, 'no voice-only gate remains in the Guide registry');
 my $gb_src = read_file('perl/gb/03_engines_and_tools.pl');
 unlike($gb_src, qr/voice_only/, 'and no tool is marked voice-only');
@@ -271,7 +272,7 @@ like($js, qr/a\.action === 'agenda'/, 'and has an agenda branch');
 like($js, qr/could not read your calendar/i, 'and has a failure line for the agenda');
 
 my $ctl = read_file('lib/JawnOS/Controller/manager_help.pm');
-my $help_pl = read_file('perl/help.pl');
+my $help_pl = help_source();
 like($ctl, qr/action_apps_for/, 'the Guide prompt uses the shared app-action selection');
 like($ctl, qr/append_action_lines/, 'and the shared app-action block');
 like($help_pl, qr/app_action_lines/, 'the shared block carries the app action list');

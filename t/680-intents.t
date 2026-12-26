@@ -28,6 +28,7 @@ no warnings 'redefine';
 
 use FindBin;
 use lib "$FindBin::Bin/lib", "t/lib", "$FindBin::Bin/../lib";
+use RepoSource;
 use Test::More;
 use File::Slurp qw(read_file);
 use Mojo::JSON qw(encode_json decode_json);
@@ -896,7 +897,7 @@ sub act {
 	my $help_js = read_file(root() . '/public/js/manager/help.js');
 	like($help_js, qr/typeof a\.text === 'string' && a\.text\.length/,
 		'the create asks the plan question when it carries one');
-	my $bubble_js = read_file(root() . '/public/js/manager/thejawn_companion.js');
+	my $bubble_js = js_source('public/js/manager/thejawn_companion.js');
 	like($bubble_js, qr/thejawnBubbleAffirmative\(said\)\) \{ thejawnBubbleResolveStaged\('promote'/,
 		'a bare yes in the bubble promotes the staged proposal');
 }

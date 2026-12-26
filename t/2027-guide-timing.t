@@ -13,6 +13,7 @@ use utf8;
 
 use FindBin;
 use lib "$FindBin::Bin/lib", "t/lib", "$FindBin::Bin/../lib";
+use RepoSource;
 use Test::More;
 use File::Slurp qw(read_file);
 use Mojo::JSON qw(decode_json encode_json);
@@ -253,7 +254,7 @@ like($help_js, qr/source: jawnos_help_talking \? 'converse' : 'text'/,
 	'the Help window says whether a turn was spoken or typed');
 my $assistant_js = read_file(root() . '/public/js/chunks/assistant.js');
 like($assistant_js, qr/source: 'associate'/, 'the associate names its front door');
-my $companion_js = read_file(root() . '/public/js/manager/thejawn_companion.js');
+my $companion_js = js_source('public/js/manager/thejawn_companion.js');
 like($companion_js, qr/source: 'companion'/, 'the companion bubble names its front door');
 
 # guide_audit.pl reads the same rows and calls the same report, so the two

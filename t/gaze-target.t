@@ -14,6 +14,7 @@ use utf8;
 
 use FindBin;
 use lib "$FindBin::Bin/lib", "t/lib", "$FindBin::Bin/../lib";
+use RepoSource;
 use Test::More;
 use File::Slurp qw(read_file);
 use JSON::PP qw(encode_json decode_json);
@@ -390,7 +391,7 @@ like($help_wire, qr/data\.gaze = JSON\.stringify\(gaze_turn\)/, 'and sends it as
 my $assistant_js = read_file("$root/public/js/chunks/assistant.js");
 like($assistant_js, qr/window\.jawnosGazeTurn\(\)/, 'an associate turn asks for the gaze body');
 like($assistant_js, qr/data\.gaze = JSON\.stringify\(gaze_turn\)/, 'and sends it as gaze');
-my $companion_js = read_file("$root/public/js/manager/thejawn_companion.js");
+my $companion_js = js_source('public/js/manager/thejawn_companion.js');
 like($companion_js, qr/window\.jawnosGazeTurn\(\)/, 'the companion bubble asks for the gaze body');
 like($companion_js, qr/bubble_data\.gaze = JSON\.stringify\(gaze_turn\)/, 'and sends it as gaze');
 

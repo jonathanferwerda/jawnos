@@ -27,6 +27,7 @@ no warnings 'once';
 
 use FindBin;
 use lib "$FindBin::Bin/lib", "t/lib", "$FindBin::Bin/../lib";
+use RepoSource;
 use Test::More;
 use File::Temp qw(tempfile);
 use File::Slurp qw(read_file);
@@ -430,7 +431,7 @@ battery_cache();
 	like($controller, qr/^sub action_37754\b/m, 'the route action is defined');
 	like($controller, qr/subs::guide_power_answer\(/, 'the action calls the one domain function');
 	like($controller, qr/help::guide_intent_plan\(/, 'the controller asks the shared intent chain');
-	my $help_pm = read_file("$FindBin::Bin/../perl/help.pl");
+	my $help_pm = help_source();
 	like($help_pm, qr/&power_intent_plan\(\$question\)/, 'the shared intent chain offers the power plan');
 	my $help_js = read_file("$FindBin::Bin/../public/js/manager/help.js");
 	like($help_js, qr{/manager/help/power_query}, 'the associate fetches the power endpoint');

@@ -14,7 +14,7 @@ use FindBin;
 use lib "$FindBin::Bin/lib", "t/lib";
 use Test::More;
 use File::Slurp qw(read_file);
-use RepoSource qw(repo_root);
+use RepoSource qw(repo_root help_source);
 
 my $root  = repo_root();
 my $keys  = read_file("$root/public/js/manager/keyboard/03_editor_switcher.js");
@@ -22,7 +22,7 @@ my $wins  = read_file("$root/public/js/manager/windows.js");
 my $emerge = read_file("$root/public/js/manager/windows/06_emerge.js");
 my $css   = read_file("$root/public/css/manager.css");
 my $tpl   = read_file("$root/templates/manager.html.ep");
-my $help  = read_file("$root/perl/help.pl");
+my $help  = help_source();
 my $doc   = read_file("$root/docs/KEYBOARD-SHORTCUTS.md");
 
 # --- the placeholder is gone -------------------------------------------------

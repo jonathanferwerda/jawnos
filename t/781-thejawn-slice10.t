@@ -16,13 +16,14 @@ use utf8;
 
 use FindBin;
 use lib "$FindBin::Bin/lib", "t/lib";
+use RepoSource;
 use Test::More;
 use File::Slurp qw(read_file);
 use File::Temp qw(tempfile);
 use JawnOSTest;
 
 my $root = JawnOSTest::root();
-my $companion = read_file("$root/public/js/manager/thejawn_companion.js");
+my $companion = js_source('public/js/manager/thejawn_companion.js');
 my $manager_ep = read_file("$root/templates/manager.html.ep");
 my $converse = read_file("$root/public/js/chunks/assistant/01_conversation.js");
 my $recorder = read_file("$root/public/js/manager/help/01_music_speech.js");

@@ -17,6 +17,7 @@ use utf8;
 
 use FindBin;
 use lib "$FindBin::Bin/lib", "t/lib";
+use RepoSource;
 use Test::More;
 use File::Slurp qw(read_file write_file);
 use JSON::PP ();
@@ -571,7 +572,7 @@ like($health_js, qr/compStyleChanged/, 'a style change re-renders the same chara
 like($health_js, qr/styleNow && !followApp/, 'a follow-app companion keeps its style attribute until the follow fetch adopts the new painting (pre-setting it made style-only changes invisible to the follow tick)');
 like($health_js, qr/health_guide_style_row.*has_semi|has_semi.*health_guide_style_row/s, 'a character swap shows or hides the style picker by whether it has semi-realistic art');
 like($controller, qr/has_semi => &subs::guide_character_has_semi/, 'the swap reply carries whether the new character has semi-realistic art');
-like(read_file("$root/public/js/manager/thejawn_companion.js"), qr/data-character-style/, 'the companion remembers the style it wears');
+like(js_source('public/js/manager/thejawn_companion.js'), qr/data-character-style/, 'the companion remembers the style it wears');
 
 # --- the Guide's weather wardrobe and first-place pad -----------------------
 like($health, qr/id="health_guide_weather_clothes"/, 'the Guide pill offers the weather switch');
@@ -654,7 +655,7 @@ like($editor, qr/data-character/, 'the Guide faces read their character');
 like($editor, qr/thejawnFaceOutfitFor/, 'and use the shared outfit helper');
 like($editor, qr/#health_guide_speaking_name/, 'the editor keeps the character name');
 
-my $companion = read_file("$root/public/js/manager/thejawn_companion.js");
+my $companion = js_source('public/js/manager/thejawn_companion.js');
 like($companion, qr/data-character/, 'the desktop companion reads its character');
 like($companion, qr/thejawnFaceOutfitFor/, 'and uses the shared outfit helper');
 like($companion, qr/thejawnCompanionChaseMoodFor/, 'the companion builds the tickle mood ladder');

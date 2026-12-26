@@ -14,6 +14,7 @@ use utf8;
 
 use FindBin;
 use lib "$FindBin::Bin/lib", "t/lib", "$FindBin::Bin/../lib";
+use RepoSource;
 use Test::More;
 use File::Slurp qw(read_file);
 use File::Temp qw(tempfile);
@@ -24,7 +25,7 @@ my $root = JawnOSTest::root();
 my $grounding = read_file("$root/lib/JawnOS/Domain/TheJawnGrounding.pm");
 my $loader    = read_file("$root/lib/JawnOS/Domain/Loader.pm");
 my $help_ctl  = read_file("$root/lib/JawnOS/Controller/manager_help.pm");
-my $companion = read_file("$root/public/js/manager/thejawn_companion.js");
+my $companion = js_source('public/js/manager/thejawn_companion.js');
 my $manager_ep = read_file("$root/templates/manager.html.ep");
 my $topic     = read_file("$root/perl/help/topics_apps.pl");
 

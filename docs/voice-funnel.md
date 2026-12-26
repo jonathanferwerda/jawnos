@@ -597,3 +597,7 @@ family's speech), `t/488-history-visit.t` (a fast resolver) or
   battery/volume/OTA/rooms, the card, the Guide parity, the camera press, the
   window close and the remote machine relay; `t/494-activity-card.t` covers
   the activity stamp and the voice card.
+
+## Large-file splits (2026-12-26)
+
+`lib/JawnOS/Domain/VoiceFunnel.pm` is now the index plus `VoiceFunnel2.pm` (`%DOMAIN_MODULE` maps the moved subs); source-grep tests use `module_source()`.

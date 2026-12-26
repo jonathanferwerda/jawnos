@@ -11,6 +11,7 @@ use utf8;
 
 use FindBin;
 use lib "$FindBin::Bin/lib", "t/lib";
+use RepoSource;
 use Test::More;
 use File::Slurp qw(read_file);
 use File::Temp qw(tempdir);
@@ -420,7 +421,7 @@ sub fake_rows {
 	unlike($part29, qr/- 20 if/, 'the 20-turn truncation is gone');
 	unlike($part29, qr/- 40 if/, 'the 40-turn truncation is gone');
 
-	my $coding = source('lib/JawnOS/Domain/Coding.pm');
+	my $coding = module_source('lib/JawnOS/Domain/Coding.pm');
 	like(sub_body($coding, 'coding_run_state_save'),
 		qr/encode_json\(\$durable\)/,
 		'the live snapshot is the slim durable copy (no step list)');

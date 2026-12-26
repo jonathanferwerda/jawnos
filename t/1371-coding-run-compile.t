@@ -10,6 +10,7 @@ use utf8;
 
 use FindBin;
 use lib "$FindBin::Bin/lib", "t/lib", "$FindBin::Bin/../lib";
+use RepoSource;
 use Test::More;
 
 require JawnOS::Domain::Coding;
@@ -40,7 +41,7 @@ like($part29, qr/coding_run_command\(\$cmd\)/, 'the run executor carries the rew
 like($part29, qr/perl\\s\+\(\?:-I\[\\w\.\/-\]\+\\s\+\)\*-c/,
 	'and its whitelist accepts an explicit -I');
 
-my $coding = source('lib/JawnOS/Domain/Coding.pm');
+my $coding = module_source('lib/JawnOS/Domain/Coding.pm');
 like($coding, qr/the executor adds -Ilib/, 'the refusal names the rewrite');
 like(source('perl/gb/coding_tools.jawncode'), qr/the executor adds -Ilib/,
 	'and the run tool description says so');

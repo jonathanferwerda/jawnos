@@ -18,6 +18,7 @@ use utf8;
 
 use FindBin;
 use lib "$FindBin::Bin/lib", "t/lib", "$FindBin::Bin/../lib";
+use RepoSource;
 use File::Path qw(make_path);
 use File::Slurp qw(read_file write_file);
 use File::Temp qw(tempdir);
@@ -466,7 +467,7 @@ subtest 'the bar carries an Off/Guard/Sandbox selector per conversation' => sub 
 
 # --- auto approve skips the pauses; commands may batch -------------------------
 subtest 'auto approve skips the approval pauses and commands may batch' => sub {
-	my $coding = source('lib/JawnOS/Domain/Coding.pm');
+	my $coding = module_source('lib/JawnOS/Domain/Coding.pm');
 	like($coding, qr/&& !&coding_conversation_auto_approve\(\$conversation\)/,
 		'the commit review pause is skipped when the thread auto-approves');
 	like($coding, qr/length \$why && &coding_conversation_auto_approve\(\$conversation\)/,
@@ -719,7 +720,7 @@ subtest 'a tool that is not offered is refused hard, and a second refusal stops 
 
 	# The run loop wires the gate before dispatch, records the refusal and ends
 	# the run on the second one.
-	my $coding = source('lib/JawnOS/Domain/Coding.pm');
+	my $coding = module_source('lib/JawnOS/Domain/Coding.pm');
 	like($coding, qr/&subs::coding_tool_gate\(\$action, \$access, \$phase\)/,
 		'the run gates each action against the mode and phase');
 	like($coding, qr/&subs::coding_tool_gate_record\(\\%refused_verb, \$gate_verb\)/,
@@ -738,7 +739,7 @@ subtest 'a tool that is not offered is refused hard, and a second refusal stops 
 
 # --- the run records the mode and the jawncode guard -----------------------
 subtest 'the run record and the emitted registry' => sub {
-	my $coding = source('lib/JawnOS/Domain/Coding.pm');
+	my $coding = module_source('lib/JawnOS/Domain/Coding.pm');
 	like($coding, qr/access\s+=> \$access,/, 'the run snapshot carries the mode');
 	like($coding, qr/coding_await_terminal\(\$id, \$conversation, \$action, \$why, undef, \$ping_run\)/,
 		'a destructive terminal step pauses the run');

@@ -23,6 +23,7 @@ use utf8;
 
 use FindBin;
 use lib "$FindBin::Bin/lib", "t/lib", "$FindBin::Bin/../lib";
+use RepoSource;
 use File::Path qw(make_path);
 use File::Slurp qw(read_file write_file);
 use File::Temp qw(tempdir);
@@ -856,8 +857,8 @@ subtest 'the live page path is wired: route, CSRF marker, router and collector' 
 	like(read_file("$root/public/js/universal.js"), qr/10_webui_dom\.js/, 'and the DOM part');
 	like(read_file("$root/perl/help/topics_apps.pl"), qr/live snapshot of the actual open page/, 'the help topic mentions the live snapshot');
 	like(read_file("$root/perl/help/topics_apps.pl"), qr/DOM snapshot of the actual open page/, 'and the DOM snapshot');
-	like(read_file("$root/perl/help.pl"), qr/mode live asks the REAL connected page/, 'the coding prompt explains live mode');
-	like(read_file("$root/perl/help.pl"), qr/mode dom asks the/, 'and dom mode');
+	like(help_source(), qr/mode live asks the REAL connected page/, 'the coding prompt explains live mode');
+	like(help_source(), qr/mode dom asks the/, 'and dom mode');
 	like(read_file("$root/docs/AGENTS-web.md"), qr/`webui` mode `dom`/, 'the web doc explains dom mode');
 	my $hostctrl = read_file("$root/lib/JawnOS/Controller/manager_agent_host.pm");
 	like($hostctrl, qr/selector => scalar\(\$c->param\('selector'\)/, 'the peer webui route forwards the selector');

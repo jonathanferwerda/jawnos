@@ -10,6 +10,8 @@ use utf8;
 
 use FindBin;
 use lib "$FindBin::Bin/../lib";
+use lib "$FindBin::Bin/lib", "t/lib";
+use RepoSource;
 use File::Slurp qw(read_file);
 use Test::More;
 
@@ -39,7 +41,7 @@ my $agent_tpl  = source('templates/apps/ide_agent.html.ep');
 my $agent_js   = js_source('public/js/manager/ide_agent.js');
 my $files_tpl  = source('templates/ide.html.ep');
 my $files_js   = js_source('public/js/manager/ide.js');
-my $coding     = source('lib/JawnOS/Domain/Coding.pm');
+my $coding     = module_source('lib/JawnOS/Domain/Coding.pm');
 my $ai2        = source('lib/JawnOS/Domain/Ai2.pm');
 my $loader     = source('lib/JawnOS/Domain/Loader.pm');
 my $misc_ctrl  = source('lib/JawnOS/Controller/manager_misc11.pm');
@@ -47,7 +49,7 @@ my $host_ctrl  = source('lib/JawnOS/Controller/manager_agent_host.pm');
 my $misc_rts   = source('lib/JawnOS/Routes/manager_misc11.pm');
 my $host_rts   = source('lib/JawnOS/Routes/manager_agent_host.pm');
 my $help       = source('perl/help/topics_apps.pl');
-my $help_prompt = source('perl/help.pl');
+my $help_prompt = help_source();
 my $agent_host = source('lib/JawnOS/Domain/AgentHost.pm');
 my $panels = source('public/js/manager/coding/02_panels.js');
 

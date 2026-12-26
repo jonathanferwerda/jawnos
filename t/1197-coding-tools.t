@@ -11,6 +11,8 @@ use utf8;
 
 use FindBin;
 use lib "$FindBin::Bin/../lib";
+use lib "$FindBin::Bin/lib", "t/lib";
+use RepoSource;
 use File::Path qw(make_path);
 use File::Slurp qw(read_file write_file);
 use File::Temp qw(tempdir);
@@ -172,8 +174,8 @@ subtest 'a batch cannot grep a name or mix semantic with grep' => sub {
 subtest 'read outline maps a file in one step' => sub {
 	local *subs::coding_repo = sub { $root };
 	local *Manager::coding_repo = sub { $root };
-	my $out = act({ action => 'read', path => 'lib/JawnOS/Domain/Coding.pm', outline => 1 });
-	like($out, qr/declarations in lib\/JawnOS\/Domain\/Coding\.pm/, 'the outline names the file');
+	my $out = act({ action => 'read', path => 'lib/JawnOS/Domain/Coding2.pm', outline => 1 });
+	like($out, qr/declarations in lib\/JawnOS\/Domain\/Coding2\.pm/, 'the outline names the file');
 	like($out, qr/^\d+\tsub coding_read_range$/m, 'and lists a declaration with its line');
 	like(act({ action => 'read', path => 'no/such/file.pm', outline => 1 }), qr/^refused:/,
 		'an outline outside the repo is refused');
@@ -926,7 +928,7 @@ subtest 'write and patch honour expect_sha256' => sub {
 # --- the prompt names the definition of done --------------------------------
 # The finish - tests, the help topic, jawncode, the roadmap - used to arrive in
 # a second run; the prompt now states it so one task completes it on its own.
-my $prompt = read_file("$root/perl/help.pl");
+my $prompt = help_source();
 like($prompt, qr/Definition of done/, 'the prompt names the definition of done');
 like($prompt, qr/help topic in the same/, 'a UI change updates its help topic');
 like($prompt, qr/roadmap, audit, handoff or design doc/, 'a roadmap or doc stays current');

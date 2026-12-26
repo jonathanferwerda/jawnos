@@ -9,6 +9,8 @@ use utf8;
 
 use FindBin;
 use lib "$FindBin::Bin/../lib";
+use lib "$FindBin::Bin/lib", "t/lib";
+use RepoSource;
 use File::Slurp qw(read_file);
 use File::Temp qw(tempdir);
 use Test::More;
@@ -210,7 +212,7 @@ is(&subs::coding_shell_quote("it's"), "'it'\\''s'", 'an apostrophe cannot end th
 # An approved commit is the only verdict that reaches the toolset; rejected and
 # cancelled end the run without one.
 {
-	my $domain = source('lib/JawnOS/Domain/Coding.pm');
+	my $domain = module_source('lib/JawnOS/Domain/Coding.pm');
 	my ($body) = $domain =~ /sub\s+coding_run_job\s*(?:\([^)]*\))?\s*\{(.*?)\n\}\n\n1;/s;
 	$body //= '';
 	like($body, qr/coding_await_commit/, 'the job pauses before a reviewed commit');

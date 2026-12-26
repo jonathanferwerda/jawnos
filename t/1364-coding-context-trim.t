@@ -16,6 +16,8 @@ use utf8;
 
 use FindBin;
 use lib "$FindBin::Bin/../lib";
+use lib "$FindBin::Bin/lib", "t/lib";
+use RepoSource;
 use File::Temp ();
 use File::Slurp qw(read_file);
 use Mojo::JSON qw(encode_json);
@@ -60,7 +62,7 @@ like($again, qr/PROTOCOL-MARKER/, 'the full protocols stay in the stable head');
 like($full, qr/never tests_for --staged/, 'the per-surface tests override survives');
 like($full, qr/Working folder: \Q$tmp\E/, 'the working folder is named');
 
-my $coding_src = read_file("$root/lib/JawnOS/Domain/Coding.pm");
+my $coding_src = module_source('lib/JawnOS/Domain/Coding.pm');
 unlike($coding_src, qr/coding_protocols_call/, 'there is no per-call protocols swap');
 unlike($coding_src, qr/system_digest/, 'and no digest prompt is built');
 like($coding_src, qr/my \$system = \$system_full;/, 'the run always sends the full system prompt');

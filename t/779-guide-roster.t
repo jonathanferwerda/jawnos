@@ -18,6 +18,7 @@ no warnings 'redefine';
 
 use FindBin;
 use lib "$FindBin::Bin/lib", "t/lib", "$FindBin::Bin/../lib";
+use RepoSource;
 use Test::More;
 use File::Slurp qw(read_file);
 use Mojo::JSON qw(encode_json);
@@ -63,7 +64,7 @@ like($snapshot_body, qr/pageAgentRememberRoster\(snapshot\.app, fields\.concat\(
 	'the attached flow harvests fields and buttons together');
 
 # ---- source pins: the server prompt -----------------------------------------
-my $help = source('perl/help.pl');
+my $help = help_source();
 like($help, qr/sub guide_roster_lines \{/,
 	'help.pl defines guide_roster_lines');
 like($help, qr/setting => 'guide_roster_' \. \$safe/,

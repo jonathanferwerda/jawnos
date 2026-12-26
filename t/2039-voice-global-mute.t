@@ -13,6 +13,7 @@ no warnings 'once';
 
 use FindBin;
 use lib "$FindBin::Bin/lib", "t/lib", "$FindBin::Bin/../lib";
+use RepoSource;
 use Test::More;
 use File::Slurp qw(read_file);
 use JawnOSTest;
@@ -96,7 +97,7 @@ like($ctrl, qr/guide_speech_mute_set\(\$mute_on\)/, 'and sets the same global mu
 my $say_route = read_file("$root/lib/JawnOS/Controller/manager_misc11.pm");
 like($say_route, qr/guide_speech_muted\(\)/, 'the assistant say route refuses speech while globally muted');
 
-my $help = read_file("$root/perl/help.pl");
+my $help = help_source();
 like($help, qr/^sub speech_mute_plan\b/m, 'the phrase planner lives in help.pl');
 
 my $features = read_file("$root/perl/help/topics_features.pl");

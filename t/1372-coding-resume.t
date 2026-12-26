@@ -11,6 +11,7 @@ use utf8;
 
 use FindBin;
 use lib "$FindBin::Bin/lib", "t/lib", "$FindBin::Bin/../lib";
+use RepoSource;
 use Test::More;
 
 require JawnOS::Domain::Coding;
@@ -33,7 +34,7 @@ is_deeply([ sort keys %{$paths} ], ['lib/with space.pm'],
 
 is_deeply(&subs::coding_status_paths(''), {}, 'a clean tree names nothing');
 
-my $coding = source('lib/JawnOS/Domain/Coding.pm');
+my $coding = module_source('lib/JawnOS/Domain/Coding.pm');
 like($coding, qr/sub coding_worktree_touched\b/, 'the worktree reader exists');
 like($coding, qr/sub coding_status_paths\b/, 'and the porcelain parser');
 like($coding, qr/coding_worktree_touched\(\$subs::coding_repo_override\)/,

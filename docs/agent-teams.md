@@ -221,3 +221,7 @@ Exit: from one running agent a helper can be added, the leader is promoted by pi
 - **End-to-end test:** active leader plus dynamically added worker, piggyback leadership, assign/result, worker loss/requeue and graceful shutdown; run the landing gate with `scripts/run_tests.pl`.
 
 Exit: the team and mailbox are visible in the IDE, docs match the shipped behaviour, the end-to-end multi-thread test passes, and the change lands through the queue with the docs gate and release tier green.
+
+## Large-file splits (2026-12-26)
+
+`lib/JawnOS/Domain/Coding.pm` and `perl/help.pl` are now indexes with continuation parts (`Coding2.pm`, `perl/help/code_*.pl`); their source-grep tests read the whole split via `module_source()`/`help_source()`.

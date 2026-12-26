@@ -12,6 +12,7 @@ no warnings 'once';
 
 use FindBin;
 use lib "$FindBin::Bin/lib", "t/lib", "$FindBin::Bin/../lib";
+use RepoSource;
 use Test::More;
 use File::Temp qw(tempdir);
 use JawnOSTest;
@@ -86,7 +87,7 @@ like($prompt, qr/discouraged/, 'the prompt names the feeling');
 like($prompt, qr/lower_back/, 'and the body zone');
 my $voice = read_file_slurp("$root/lib/JawnOS/Domain/VoiceFunnel.pm");
 like($voice, qr/health_vocabulary_prompt/, 'the voice prompt reads the vocabulary');
-my $guide = read_file_slurp("$root/perl/help.pl");
+my $guide = help_source();
 like($guide, qr/health_vocabulary_prompt/, 'the typed Guide prompt reads it too');
 
 sub read_file_slurp {

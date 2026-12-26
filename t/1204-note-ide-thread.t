@@ -10,6 +10,8 @@ use utf8;
 
 use FindBin;
 use lib "$FindBin::Bin/../lib";
+use lib "$FindBin::Bin/lib", "t/lib";
+use RepoSource;
 use File::Slurp qw(read_file);
 use Test::More;
 
@@ -20,7 +22,7 @@ require JawnOS::Domain::Coding;
 require JawnOS::Domain::Notes;
 require JawnOS::Domain::AgentHost;
 
-my $coding = source('lib/JawnOS/Domain/Coding.pm');
+my $coding = module_source('lib/JawnOS/Domain/Coding.pm');
 my $notes  = source('lib/JawnOS/Domain/Notes.pm');
 my $loader = source('lib/JawnOS/Domain/Loader.pm');
 my $ctr    = source('lib/JawnOS/Controller/manager_misc11.pm');

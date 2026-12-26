@@ -476,3 +476,7 @@ instead so it stays visible over other applications:
   Cover the camera or show another face and the ring locks and the pointer stops
   within a few seconds; a gesture watch window or a Guide turn ends without
   stopping the gaze.
+
+## Large-file splits (2026-12-26)
+
+`public/js/manager/thejawn_companion.js` is now an index plus numbered parts under `thejawn_companion/`; source-grep tests read the whole script via `js_source()`.

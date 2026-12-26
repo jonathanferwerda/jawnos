@@ -10,6 +10,7 @@ use warnings;
 
 use FindBin;
 use lib "$FindBin::Bin/lib", "t/lib";
+use RepoSource;
 use Test::More;
 use File::Slurp qw(read_file);
 use JawnOSTest;
@@ -27,7 +28,7 @@ like(source('lib/JawnOS/Domain/Misc.pm'), qr/jawnos\\\.db/,
 	'the coding path has the same deny list');
 
 # --- a child cannot run a shipping script, however it is spelled ------------
-my $coding = source('lib/JawnOS/Domain/Coding.pm');
+my $coding = module_source('lib/JawnOS/Domain/Coding.pm');
 like($coding, qr/for my \$word \(split \/\\s\+\/, \$c\) \{/,
 	'a child judges each word of a run command');
 like($coding, qr/land_enqueue\|land_promote\|agent_land/,

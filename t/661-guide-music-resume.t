@@ -15,13 +15,13 @@ use FindBin;
 use lib "$FindBin::Bin/lib", "t/lib";
 use Test::More;
 use File::Slurp qw(read_file);
-use RepoSource qw(repo_root);
+use RepoSource qw(repo_root help_source);
 
 my $root  = repo_root();
 my $music = read_file("$root/public/js/manager/help/01_music_speech.js");
 my $help  = read_file("$root/public/js/manager/help.js");
 my $player = read_file("$root/public/js/music.js");
-my $intent = read_file("$root/perl/help.pl");
+my $intent = help_source();
 
 # ---------------------------------------------------------- the generic guard
 like( $music, qr/\^\(\?:the music/, 'the generic guard is anchored at the start' );

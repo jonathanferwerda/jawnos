@@ -23,6 +23,7 @@ no warnings 'once';
 
 use FindBin;
 use lib "$FindBin::Bin/lib", "t/lib", "$FindBin::Bin/../lib";
+use RepoSource;
 use Test::More;
 use File::Temp qw(tempfile);
 use Mojo::SQLite;
@@ -168,10 +169,10 @@ sub qa {
 	like($r->{'speech'}, qr/^No Stage device matches zzz\.$/, 'an unknown device says so');
 
 	$r = qa({ mode => 'modes' });
-	like($r->{'speech'}, qr/^Stage modes \(6\): Action \(content\)/, 'the mode catalogue reads');
+	like($r->{'speech'}, qr/^Stage modes \(9\): Action \(content\)/, 'the mode catalogue reads');
 	for my $alias (qw(mode catalogue catalog mode_list)) {
 		$r = qa({ mode => $alias });
-		like($r->{'speech'}, qr/^Stage modes \(6\)/, "the mode catalogue answers through '$alias'");
+		like($r->{'speech'}, qr/^Stage modes \(9\)/, "the mode catalogue answers through '$alias'");
 	}
 
 	$r = qa({ mode => 'last_run' });
@@ -203,7 +204,7 @@ sub qa {
 	$r = qa({ mode => 'status' });
 	like($r->{'speech'}, qr/^Stage: 3 scenes:/, 'the status leads with the scenes');
 	like($r->{'speech'}, qr/1 device\b/, 'the status carries the device count');
-	like($r->{'speech'}, qr/6 modes/, 'the status carries the mode count');
+	like($r->{'speech'}, qr/9 modes/, 'the status carries the mode count');
 	like($r->{'speech'}, qr/1 show\b/, 'the status carries the show count');
 	like($r->{'speech'}, qr/stored record only, not a live reading/, 'the status says it is the stored record');
 	for my $alias (qw(summary overview)) {
@@ -248,7 +249,7 @@ sub qa {
 	like($controller, qr/stage_query/, 'the controller read-verb map names stage_query');
 	my $js = read_file('public/js/manager/help.js');
 	like($js, qr/stage_query/, 'the browser branch names stage_query');
-	my $help = read_file('perl/help.pl');
+	my $help = help_source();
 	like($help, qr/sub stage_intent_plan/, 'the plan layer declares stage_intent_plan');
 	my $part29 = read_file('lib/JawnOS/Manager/Part29.pm');
 	like($part29, qr/stage_query/, 'the program read-route carries stage_query');

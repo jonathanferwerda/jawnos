@@ -19,6 +19,8 @@ use utf8;
 
 use FindBin;
 use lib "$FindBin::Bin/../lib";
+use lib "$FindBin::Bin/lib", "t/lib";
+use RepoSource;
 use File::Path qw(make_path);
 use File::Slurp qw(read_file);
 use File::Temp qw(tempdir);
@@ -263,7 +265,7 @@ like($hostroutes, qr/\[41220, 'post', '\/manager\/agent\/host\/wake', 'action_41
 my $util = read_file("$root/perl/utility_jobs.pl");
 like($util, qr/intelligence_claim_watch_tick\(\)/, 'the utility watcher keeps the board tick');
 like($util, qr/coding_team_wake_tick\(\)/, 'the utility watcher calls the idle wake tick');
-my $coding = read_file("$root/lib/JawnOS/Domain/Coding.pm");
+my $coding = module_source('lib/JawnOS/Domain/Coding.pm');
 like($coding, qr/sub coding_team_wake_tick\b/, 'Coding.pm defines the idle wake tick');
 like($coding, qr{/manager/agent/host/wake}, 'Coding.pm forwards the wake to the peer wake route');
 like($coding, qr/is already in your mailbox/, 'the wake prompt tells the worker the assign is in its mailbox');
