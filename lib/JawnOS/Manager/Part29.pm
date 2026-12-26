@@ -4001,6 +4001,61 @@ sub coding_execute($c, $action, $touched, $opt = undef) {
 		return "refused: generated build directory: do not write generated build output ($rel)" if $rel =~ m{^(?:\.pio|build)/};
 		return '';
 	};
+	# The claim-slice guard mirrors agent_write.pl: a Coding write needs an active
+	# claim linked to a live slice when the checkout has the claim board, or a
+	# slice taken by this Coding agent/worktree through the job verb. .shots and
+	# gitignored files stay exempt; fixture repos without the scripts skip it.
+	my $claim_guard_block = sub {
+		my ($rel) = @_;
+		$rel = '' unless defined $rel;
+		return '' if $rel eq '.shots' || index($rel, '.shots/') == 0;
+		my $repo = coding_repo();
+		return '' unless defined $repo && length $repo;
+		my $claim_script = "$repo/scripts/agent_claim.pl";
+		return '' unless -f $claim_script;
+		my (undef, $ignored) = $subs::coding_git_run->('git', '-C', $repo, 'check-ignore', '-q', '--', $rel);
+		return '' if $ignored;
+		my $root = &subs::coding_real_path($repo) || $repo;
+		my $agent = &subs::coding_claim_agent($claim_scope);
+		local $ENV{'JAWNOS_AGENT'} = $agent if defined $agent && length $agent;
+		my ($out) = $coding_tool_run->([ $^X, $claim_script, 'write-guard',
+			'--worktree', $root, '--paths', $rel, '--json' ], 15, $repo);
+		$out = defined $out ? &subs::coding_text_chars($out) : '';
+		my $data = eval { decode_json($out) };
+		return '' if ref $data eq 'HASH' && $data->{'ok'};
+		my $claim_err = (ref $data eq 'HASH' && defined $data->{'error'} && length $data->{'error'})
+			? "$data->{'error'}"
+			: do { my $t = $out; $t =~ s/^\s+|\s+$//g; substr($t, 0, 400) };
+		# A slice taken with the Coding job verb counts as the worktree's claimed slice.
+		my $jobs_script = "$repo/scripts/agent_jobs.pl";
+		if (-f $jobs_script) {
+			my ($jout) = $coding_tool_run->([ $^X, $jobs_script, 'list', '--status', 'active', '--json' ], 15, $repo);
+			$jout = defined $jout ? &subs::coding_text_chars($jout) : '';
+			my $jd = eval { decode_json($jout) };
+			my $jobs = (ref $jd eq 'HASH' && ref $jd->{'jobs'} eq 'ARRAY') ? $jd->{'jobs'} : [];
+			my $norm = sub {
+				my ($p) = @_;
+				$p = defined $p ? "$p" : '';
+				$p =~ s{/+$}{};
+				return $p;
+			};
+			my $repo_n = $norm->($root);
+			for my $job (@$jobs) {
+				next unless ref $job eq 'HASH';
+				my $st = lc($job->{'status'} // 'open');
+				next unless $st =~ /^(?:claimed|planning|building|testing)$/;
+				my $by = $job->{'claimed_by'} // '';
+				my $wt = $norm->($job->{'worktree'} // '');
+				next unless length $by && defined $agent && length $agent && $by eq $agent
+					&& length $wt && $wt eq $repo_n;
+				return '';
+			}
+		}
+		$claim_err = 'the claimed slice guard could not run' unless defined $claim_err && length $claim_err;
+		$claim_err =~ s/\s+/ /g;
+		return "refused: claim guard: $claim_err\n"
+			. "(claim a slice first: run `perl scripts/agent_claim.pl claim --goal <task> --paths $rel`, or take the slice with the job verb; .shots/ and gitignored files are exempt)";
+	};
 	my $added_lines = sub {
 		my ($old_text, $new_text, $is_new) = @_;
 		my $nt = defined $new_text ? $new_text : '';
@@ -4946,6 +5001,10 @@ sub coding_execute($c, $action, $touched, $opt = undef) {
 			return "refused: content looks like a secret literal ($skind) at line $sline; nothing was written."
 				if defined $skind;
 		}
+		foreach my $rel (@files) {
+			my $claim_block = $claim_guard_block->($rel);
+			return $claim_block if length $claim_block;
+		}
 		my %expect_of;
 		my $bad_hash = sub {
 			my ($want) = @_;
@@ -5072,6 +5131,8 @@ sub coding_execute($c, $action, $touched, $opt = undef) {
 		return $blocked if length $blocked;
 		my $target_block = $write_target_block->($rel);
 		return $target_block if length $target_block;
+		my $claim_block = $claim_guard_block->($rel);
+		return $claim_block if length $claim_block;
 		my $content = $action->{'content'};
 		$content = '' unless defined $content;
 		my $existed = -f $abs ? 1 : 0;
