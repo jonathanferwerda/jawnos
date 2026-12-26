@@ -1833,4 +1833,67 @@ sub action_92034 {
 	});
 }
 
+# POST /manager/intelligence/claims/team/assign_job
+#
+# Assign an existing open job to a team member from the Teams board; the reply
+# carries the correlation id and state the member's Ack/Result will use.
+sub action_92035 {
+	my $c = shift;
+	my $common = _claims_team_common();
+	$c->render(json => { ok => 0, error => 'The claims board is not in a git checkout.' }, status => 400)
+		unless length $common;
+	my $team = _claims_team_trim($c->param('team') // $c->param('id'));
+	my $worker = _claims_team_trim($c->param('worker') // $c->param('agent'));
+	my $job = _claims_team_trim($c->param('job'));
+	my $from = _claims_team_trim($c->param('from'));
+	my $text = _claims_team_trim($c->param('text'));
+	$c->render(json => { ok => 0, error => 'assign job wants a team, a member and a job id' }, status => 400)
+		unless length $team && length $worker && length $job;
+	my ($res, $err) = eval {
+		&subs::agent_team_assign_job($common, $team,
+			worker => $worker, job => $job,
+			(length($from) ? (from => $from) : ()),
+			(length($text) ? (text => $text) : ()))
+	};
+	$err ||= $@ unless defined $err && length $err;
+	$c->render(json => { ok => 0, error => ($err || 'could not assign the job') }, status => 400)
+		if !ref $res || (defined $err && length $err);
+	eval { &Websocket::send('server', { agent_claims => 'changed' }) };
+	$c->render(json => {
+		ok => 1, team => $team, worker => $worker, job => ($res->{'job'} // $job),
+		corr => $res->{'corr'}, correlation_id => $res->{'correlation_id'},
+		message => $res->{'message'},
+	});
+}
+
+# POST /manager/intelligence/claims/team/assignment
+#
+# Ack or Result an assignment from the Teams board for its correlation id.
+sub action_92036 {
+	my $c = shift;
+	my $common = _claims_team_common();
+	$c->render(json => { ok => 0, error => 'The claims board is not in a git checkout.' }, status => 400)
+		unless length $common;
+	my $team = _claims_team_trim($c->param('team') // $c->param('id'));
+	my $agent = _claims_team_trim($c->param('agent') // $c->param('worker'));
+	my $corr = _claims_team_trim($c->param('corr') // $c->param('correlation_id'));
+	my $action = lc _claims_team_trim($c->param('action'));
+	my $text = _claims_team_trim($c->param('text'));
+	$c->render(json => { ok => 0, error => 'assignment update wants a team, member, correlation and ack or result' }, status => 400)
+		unless length $team && length $agent && length $corr && ($action eq 'ack' || $action eq 'result');
+	my ($res, $err) = eval {
+		&subs::agent_team_assignment_update($common, $team,
+			from => $agent, corr => $corr, action => $action,
+			(length($text) ? (text => $text) : ()))
+	};
+	$err ||= $@ unless defined $err && length $err;
+	$c->render(json => { ok => 0, error => ($err || 'could not update the assignment') }, status => 400)
+		if !ref $res || (defined $err && length $err);
+	eval { &Websocket::send('server', { agent_claims => 'changed' }) };
+	$c->render(json => {
+		ok => 1, team => $team, corr => $corr, worker => $agent,
+		action => $action, state => $res->{'state'}, message => $res->{'message'},
+	});
+}
+
 1;

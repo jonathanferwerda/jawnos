@@ -545,6 +545,18 @@ my $search_blob = sub {
 				<% if (@members) { %><button type="button" class="claim_team_close" title="<%= &subs::ui('Close team') %>" aria-label="<%= &subs::ui('Close team') %>"><%= &subs::ui('Close team') %></button><% } %>
 			</div>
 			<% if (@members) { %>
+			<form class="claim_team_assign_form" data-claim-action="team-assign" data-team-id="<%= $t->{'id'} %>">
+				<select name="worker" aria-label="<%= &subs::ui('Worker') %>">
+					<% foreach my $m (@members) { my $who = (ref $m eq 'HASH') ? ($m->{'agent'} // '') : ''; next unless length $who; %>
+					<option value="<%= $who %>"><%= $who %></option>
+					<% } %>
+				</select>
+				<input type="text" name="job" placeholder="<%= &subs::ui('Job id') %>" required>
+				<input type="text" name="text" placeholder="<%= &subs::ui('Note (optional)') %>">
+				<button type="submit"><%= &subs::ui('Assign job') %></button>
+			</form>
+			<% } %>
+			<% if (@members) { %>
 			<table class="claim_team_members">
 				<thead><tr><th><%= &subs::ui('Agent') %></th><th><%= &subs::ui('Role') %></th><th><%= &subs::ui('Character') %></th><th><%= &subs::ui('Model') %></th><th><%= &subs::ui('Status') %></th><th><%= &subs::ui('Thread') %></th><th><%= &subs::ui('Host') %></th><th><%= &subs::ui('Last seen') %></th></tr></thead>
 				<tbody>
@@ -566,7 +578,7 @@ my $search_blob = sub {
 			<% } %>
 			<% if (@assigns) { %>
 			<table class="claim_team_assign">
-				<thead><tr><th><%= &subs::ui('Correlation') %></th><th><%= &subs::ui('State') %></th><th><%= &subs::ui('Worker') %></th><th><%= &subs::ui('Attempts') %></th><th><%= &subs::ui('Lease') %></th></tr></thead>
+				<thead><tr><th><%= &subs::ui('Correlation') %></th><th><%= &subs::ui('State') %></th><th><%= &subs::ui('Worker') %></th><th><%= &subs::ui('Attempts') %></th><th><%= &subs::ui('Lease') %></th><th><%= &subs::ui('Actions') %></th></tr></thead>
 				<tbody>
 					<% foreach my $a (@assigns) { %>
 					<% my $lease = int($a->{'lease_until'} || 0); my $left = $lease > 0 ? $lease - time() : 0; %>
@@ -576,6 +588,11 @@ my $search_blob = sub {
 						<td><%= length($a->{'worker'} // '') ? $a->{'worker'} : '-' %></td>
 						<td><%= $a->{'attempts'} %></td>
 						<td><%= $lease > 0 ? ($left > 0 ? $dur->($left) : &subs::ui('expired')) : '-' %></td>
+						<td class="claim_team_assign_actions">
+							<% my $ast = lc($a->{'state'} // ''); %>
+							<% if ($ast eq 'queued' || $ast eq 'acked') { %><button type="button" class="claim_team_ack" data-corr="<%= $a->{'corr'} %>" data-worker="<%= $a->{'worker'} // '' %>"><%= &subs::ui('Ack') %></button><% } %>
+							<% if ($ast ne 'replied' && $ast ne 'error') { %><button type="button" class="claim_team_result" data-corr="<%= $a->{'corr'} %>" data-worker="<%= $a->{'worker'} // '' %>"><%= &subs::ui('Result') %></button><% } %>
+						</td>
 					</tr>
 					<% } %>
 				</tbody>

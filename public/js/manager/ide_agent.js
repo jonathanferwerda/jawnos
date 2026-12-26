@@ -2394,6 +2394,14 @@ $(document).on('submit', '#ide_claims .claim_team_controls form', function (e) {
 		if (!data.agent) { ideTeamNotice(pane, ideAgentT('Add worker wants an agent.'), false); return; }
 		ideTeamAction('/manager/intelligence/claims/peasant/register', data, pane,
 			ideAgentT('Adding worker…'), ideAgentT('Worker added'), function () { form[0].reset(); });
+	} else if (action === 'team-assign') {
+		var team = form.attr('data-team-id') || '';
+		if (!team) { return; }
+		data.team = team;
+		if (!data.worker) { ideTeamNotice(pane, ideAgentT('Assign job wants a member.'), false); return; }
+		if (!data.job) { ideTeamNotice(pane, ideAgentT('Assign job wants a job id.'), false); return; }
+		ideTeamAction('/manager/intelligence/claims/team/assign_job', data, pane,
+			ideAgentT('Assigning…'), ideAgentT('Job assigned'), function () { form[0].reset(); });
 	}
 });
 
@@ -2426,6 +2434,23 @@ $(document).on('click', '#ide_claims .claim_team_close', function (e) {
 	if (!window.confirm(ideAgentT('Close this team? Members are marked done and their claims released.'))) { return; }
 	ideTeamAction('/manager/intelligence/claims/team/close', { team: team },
 		el.closest('#ide_claims'), ideAgentT('Closing…'), ideAgentT('Team closed'));
+});
+
+$(document).on('click', '#ide_claims .claim_team_ack, #ide_claims .claim_team_result', function (e) {
+	e.preventDefault();
+	e.stopPropagation();
+	var btn = $(this);
+	var row = btn.closest('.claim_team_assignment');
+	var team = btn.closest('.claim_team').attr('data-team-id') || '';
+	var corr = btn.attr('data-corr') || row.attr('data-corr') || '';
+	var worker = btn.attr('data-worker') || '';
+	if (!team || !corr || !worker) { return; }
+	var action = btn.hasClass('claim_team_result') ? 'result' : 'ack';
+	var text = action === 'ack' ? 'ack' : window.prompt(ideAgentT('Result for ') + corr, '');
+	if (text === null) { return; }
+	if (action === 'result' && !String(text).trim()) { return; }
+	ideTeamAction('/manager/intelligence/claims/team/assignment', { team: team, agent: worker, corr: corr, action: action, text: text },
+		btn.closest('#ide_claims'), ideAgentT('Sending…'), action === 'ack' ? ideAgentT('Acked') : ideAgentT('Result sent'));
 });
 
 $(document).on('click', '#ide_claims .claim_team_make_leader', function (e) {

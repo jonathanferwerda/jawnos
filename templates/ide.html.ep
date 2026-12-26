@@ -322,10 +322,13 @@
 	#ide_claims .claim_team_controls form { display:flex; flex-wrap:wrap; gap:6px; align-items:center; padding:7px 9px; border:1px solid var(--line); border-radius:10px; background:var(--panel-2, var(--panel)); }
 	#ide_claims .claim_team_controls form b { font-size:12.5px; }
 	#ide_claims .claim_team_controls input { min-width:86px; padding:3px 6px; border:1px solid var(--line); border-radius:6px; background:var(--panel); color:inherit; font:inherit; font-size:12px; }
-	#ide_claims .claim_team_controls button, #ide_claims .claim_peasant_remove, #ide_claims .claim_team_delete, #ide_claims .claim_team_close, #ide_claims .claim_team_make_leader { padding:2px 7px; border:1px solid var(--line); border-radius:6px; background:var(--panel-2, var(--panel)); color:inherit; font:inherit; font-size:12px; cursor:var(--jawnos-cursor-pointer, pointer); }
-	#ide_claims .claim_team_controls button:hover, #ide_claims .claim_peasant_remove:hover, #ide_claims .claim_team_delete:hover, #ide_claims .claim_team_close:hover, #ide_claims .claim_team_make_leader:hover { border-color:var(--ide-accent); }
+	#ide_claims .claim_team_controls button, #ide_claims .claim_peasant_remove, #ide_claims .claim_team_delete, #ide_claims .claim_team_close, #ide_claims .claim_team_make_leader, #ide_claims .claim_team_ack, #ide_claims .claim_team_result { padding:2px 7px; border:1px solid var(--line); border-radius:6px; background:var(--panel-2, var(--panel)); color:inherit; font:inherit; font-size:12px; cursor:var(--jawnos-cursor-pointer, pointer); }
+	#ide_claims .claim_team_controls button:hover, #ide_claims .claim_peasant_remove:hover, #ide_claims .claim_team_delete:hover, #ide_claims .claim_team_close:hover, #ide_claims .claim_team_make_leader:hover, #ide_claims .claim_team_ack:hover, #ide_claims .claim_team_result:hover { border-color:var(--ide-accent); }
 	#ide_claims .claim_peasant_remove, #ide_claims .claim_team_delete { padding:0 6px; font-size:13px; line-height:1.4; }
 	#ide_claims .claim_team_close { padding:1px 7px; font-size:12px; }
+	#ide_claims .claim_team_ack, #ide_claims .claim_team_result { padding:1px 6px; font-size:11px; }
+	#ide_claims .claim_team_assign_form { display:flex; flex-wrap:wrap; gap:6px; align-items:center; margin:6px 0; }
+	#ide_claims .claim_team_assign_form select, #ide_claims .claim_team_assign_form input { min-width:86px; padding:3px 6px; border:1px solid var(--line); border-radius:6px; background:var(--panel); color:inherit; font:inherit; font-size:12px; }
 	#ide_claims .claim_team_make_leader { padding:0 5px; font-size:11px; }
 	#ide_claims .claim_peasantry_commons { position:relative; grid-column:2; grid-row:1 / span var(--claim-commons-rows, 1); padding:12px; border:1px solid var(--line); border-radius:16px; background:radial-gradient(circle at 50% 35%, color-mix(in srgb, var(--ide-accent) 18%, transparent), var(--panel-2, var(--panel)) 68%); overflow:hidden; min-width:0; }
 	#ide_claims .claim_peasantry_commons::before { content:''; position:absolute; inset:7px; border:1px dashed var(--line); border-radius:50%; pointer-events:none; opacity:.55; }

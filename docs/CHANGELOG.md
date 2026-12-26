@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-26
 
+- v0.1.7473 - Peasantry S15: Teams board assign a job and collect ack/result
 - v0.1.7472 - Peasantry S13: team and mailbox TTL/prune
 - v0.1.7471 - Peasantry S14: team close marks members done and releases their claims
 - v0.1.7470 - landing queue: push live test progress over websocket and tick the updated age
