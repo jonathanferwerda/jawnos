@@ -299,6 +299,16 @@ microphone. The manager is the referee (`lib/JawnOS/Domain/VoiceClaim.pm`,
   rise, a natural decay (about 139 ms total) and quiet octave and twelfth
   overtones. The phone, desktop and web page's clip listener deliberately do not
   chime into their open microphones.
+- Music does not close the desktop wake gate. When the jawn-audio engine publishes
+  its echo-cancelled voice node (`jawn_voice_aec.monitor`) or the WebRTC module owns
+  the canceller, the listener uses the quiet-residual gate only; the output-monitor
+  envelope filter (`MachineAudioFilter`, the no-canceller fallback) must not also run
+  over that cleaned source. A late or stale monitor frame used to classify the
+  canceller's residual as machine-only and feed the wake helper silence for the length
+  of a song, so the wake word was missed while music played; the frame-level
+  `_echo_active()` guard now keeps near-end speech reaching the helper. Regression:
+  `EndpointTests.test_engine_aec_keeps_the_wake_gate_open_while_music_plays` in
+  `desktop/tests/test_voice.py`.
 
 ## Next steps
 

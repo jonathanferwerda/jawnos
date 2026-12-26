@@ -2389,10 +2389,18 @@ class Daemon:
             self.log.warning("the capture overran; putting the volume back")
             self._unduck()
         suppressed = False
+        echo_active = self._echo_active()
+        # The output-monitor envelope filter is the no-canceller fallback.
+        # When an echo canceller owns this microphone (the jawn-audio engine's
+        # AEC node or the WebRTC module) it must not run on top of that cleaned
+        # source: a late or stale monitor frame while music plays would classify
+        # the canceller's residual as machine-only and silence the wake gate for
+        # the whole song. The echo-active residue gate below is that path.
         if (mon_frame is not None
-                and self.settings.get("filter_machine", True)):
+                and self.settings.get("filter_machine", True)
+                and not echo_active):
             suppressed = self.machine_filter.feed(frame, mon_frame)
-        elif self._echo_active() and self.capture is None:
+        elif echo_active and self.capture is None:
             # The echo canceller leaves a quiet residual of the show; the VAD
             # feature front-end normalises that residue to full scale, so keep
             # anything under the room/echo floor out of the gate and pre-roll.

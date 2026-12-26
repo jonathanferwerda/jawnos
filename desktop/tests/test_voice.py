@@ -767,8 +767,50 @@ class EndpointTests(unittest.TestCase):
         self.daemon.machine_filter.feed.return_value = True
         frame = struct.pack("<160h", *([1000, -1000] * 80))
         self.daemon._on_frame(frame, frame)
+        self.daemon.machine_filter.feed.assert_called_once()
         self.assertEqual(gate.fed[-1], voice.SILENCE_FRAME)
         self.assertIsNone(self.daemon.capture)
+
+    def test_engine_aec_keeps_the_wake_gate_open_while_music_plays(self):
+        # The jawn-audio engine (or the WebRTC module) already echo-cancels the
+        # microphone. While music plays, a late output-monitor frame must not
+        # route the cleaned mic through the machine-only envelope filter and
+        # feed the gate silence for the whole song: near-end speech has to keep
+        # reaching the wake word helper.
+        class Aec:
+            def active(self):
+                return True
+
+        class Gate:
+            prob = 200
+            fed = []
+            events = []
+
+            def feed(self, frame):
+                self.fed.append(bytes(frame))
+                return True
+
+            def alive(self):
+                return True
+
+        gate = Gate()
+        gate.events = [250]
+        self.daemon.aec = Aec()
+        self.daemon.engine_aec = True
+        self.daemon.gate = gate
+        self.daemon.settings["notify"] = 0
+        self.daemon.machine_filter = mock.Mock()
+        # The fallback filter would call this loud music+voice "machine-only";
+        # the echo-active path must not consult it at all.
+        self.daemon.machine_filter.feed.return_value = True
+        voice_frame = struct.pack("<160h", *([1000, -1000] * 80))
+        music_frame = struct.pack("<160h", *([800, -800] * 80))
+        with mock.patch.object(self.daemon, "_request_speech_mute"), \
+                mock.patch.object(self.daemon, "_start_wake_capture") as start:
+            self.daemon._on_frame(voice_frame, music_frame)
+        self.daemon.machine_filter.feed.assert_not_called()
+        self.assertEqual(gate.fed[-1], voice_frame)
+        start.assert_called_once()
 
     def test_a_new_capture_clears_the_rolling_read(self):
         self.daemon.partial_text = "stale words"
