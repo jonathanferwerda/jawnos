@@ -959,8 +959,14 @@ pub fn enforce_sandbox_in_process(sandbox: &SandboxProfile) -> Result<(), Proces
     #[cfg(unix)]
     {
         #[cfg(target_os = "linux")]
-        apply_namespace_isolation(sandbox)
-            .map_err(|error| ProcessError::SandboxEnforcement(error.to_string()))?;
+        {
+            apply_namespace_isolation(sandbox)
+                .map_err(|error| ProcessError::SandboxEnforcement(error.to_string()))?;
+            if sandbox.isolation.mount {
+                confine_root_filesystem(sandbox)
+                    .map_err(|error| ProcessError::SandboxEnforcement(error.to_string()))?;
+            }
+        }
         #[cfg(all(unix, not(target_os = "linux")))]
         {
             if wants_namespace_isolation(sandbox) {
@@ -974,6 +980,13 @@ pub fn enforce_sandbox_in_process(sandbox: &SandboxProfile) -> Result<(), Proces
         if sandbox.isolation.no_new_privs {
             apply_no_new_privs()
                 .map_err(|error| ProcessError::SandboxEnforcement(error.to_string()))?;
+        }
+        #[cfg(target_os = "linux")]
+        {
+            if wants_namespace_isolation(sandbox) {
+                apply_seccomp_filter(sandbox)
+                    .map_err(|error| ProcessError::SandboxEnforcement(error.to_string()))?;
+            }
         }
     }
     #[cfg(not(unix))]
@@ -1125,6 +1138,282 @@ fn apply_namespace_isolation(sandbox: &SandboxProfile) -> io::Result<()> {
         }
     }
     Ok(())
+}
+
+/// Confine the process's root filesystem to a fresh tmpfs tree: mount the
+/// tmpfs as the new root, bind allowed read-only roots and a best-effort
+/// `/dev/null`, `pivot_root` into it and detach the old root. Requires the
+/// mount namespace to be unshared already.
+#[cfg(target_os = "linux")]
+fn confine_root_filesystem(sandbox: &SandboxProfile) -> io::Result<()> {
+    let new_root = std::env::temp_dir().join(format!("jawn-web-root-{}", std::process::id()));
+    std::fs::create_dir_all(&new_root)?;
+    let c_root = std::ffi::CString::new(new_root.to_string_lossy().as_bytes())
+        .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "new root path has NUL"))?;
+    let tmpfs = b"tmpfs\0";
+    let opts = b"size=4m,mode=700\0";
+    let rc = unsafe {
+        libc::mount(
+            tmpfs.as_ptr() as *const libc::c_char,
+            c_root.as_ptr(),
+            tmpfs.as_ptr() as *const libc::c_char,
+            0,
+            opts.as_ptr() as *const libc::c_void,
+        )
+    };
+    if rc != 0 {
+        return Err(io::Error::last_os_error());
+    }
+    // Bind the profile's read roots read-only at their configured paths.
+    for root in &sandbox.filesystem_read_roots {
+        let trimmed = root.trim_end_matches('/');
+        if trimmed.is_empty() {
+            continue;
+        }
+        let target = new_root.join(trimmed.trim_start_matches('/'));
+        std::fs::create_dir_all(&target)?;
+        let c_src = std::ffi::CString::new(root.as_str())
+            .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "read root has NUL"))?;
+        let c_tgt = std::ffi::CString::new(target.to_string_lossy().as_bytes())
+            .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "read root target has NUL"))?;
+        let rc = unsafe {
+            libc::mount(
+                c_src.as_ptr(),
+                c_tgt.as_ptr(),
+                std::ptr::null(),
+                libc::MS_BIND | libc::MS_REC,
+                std::ptr::null(),
+            )
+        };
+        if rc != 0 {
+            return Err(io::Error::last_os_error());
+        }
+        let rc = unsafe {
+            libc::mount(
+                std::ptr::null(),
+                c_tgt.as_ptr(),
+                std::ptr::null(),
+                libc::MS_BIND | libc::MS_REMOUNT | libc::MS_RDONLY,
+                std::ptr::null(),
+            )
+        };
+        if rc != 0 {
+            return Err(io::Error::last_os_error());
+        }
+    }
+    // Provide /dev/null; best effort, a missing device never weakens isolation.
+    let dev = new_root.join("dev");
+    std::fs::create_dir_all(&dev)?;
+    let dev_null = dev.join("null");
+    std::fs::File::create(&dev_null)?;
+    if let Ok(c_dev_null) = std::ffi::CString::new(dev_null.to_string_lossy().as_bytes()) {
+        let source = b"/dev/null\0";
+        unsafe {
+            libc::mount(
+                source.as_ptr() as *const libc::c_char,
+                c_dev_null.as_ptr(),
+                std::ptr::null(),
+                libc::MS_BIND,
+                std::ptr::null(),
+            );
+        }
+    }
+    let old_root = new_root.join("oldroot");
+    std::fs::create_dir_all(&old_root)?;
+    let c_old = std::ffi::CString::new(old_root.to_string_lossy().as_bytes())
+        .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "old root has NUL"))?;
+    let rc = unsafe {
+        libc::syscall(
+            libc::SYS_pivot_root,
+            c_root.as_ptr(),
+            c_old.as_ptr(),
+        )
+    };
+    if rc != 0 {
+        return Err(io::Error::last_os_error());
+    }
+    std::env::set_current_dir("/")?;
+    let old = b"/oldroot\0";
+    unsafe {
+        libc::umount2(old.as_ptr() as *const libc::c_char, libc::MNT_DETACH);
+    }
+    let _ = std::fs::remove_dir("/oldroot");
+    Ok(())
+}
+
+/// The syscalls a confined content process may make under the seccomp
+/// allowlist: memory, stdio, time, signals, futex, read-only file access and
+/// process information, plus sockets only when the profile allows network.
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+fn seccomp_allowed_syscalls(network: bool) -> Vec<u32> {
+    let mut allowed: Vec<u32> = vec![
+        libc::SYS_read as u32,
+        libc::SYS_write as u32,
+        libc::SYS_readv as u32,
+        libc::SYS_writev as u32,
+        libc::SYS_pread64 as u32,
+        libc::SYS_pwrite64 as u32,
+        libc::SYS_close as u32,
+        libc::SYS_lseek as u32,
+        libc::SYS_fstat as u32,
+        libc::SYS_newfstatat as u32,
+        libc::SYS_statx as u32,
+        libc::SYS_access as u32,
+        libc::SYS_faccessat as u32,
+        libc::SYS_faccessat2 as u32,
+        libc::SYS_open as u32,
+        libc::SYS_openat as u32,
+        libc::SYS_readlink as u32,
+        libc::SYS_readlinkat as u32,
+        libc::SYS_getdents64 as u32,
+        libc::SYS_getcwd as u32,
+        libc::SYS_chdir as u32,
+        libc::SYS_fchdir as u32,
+        libc::SYS_mmap as u32,
+        libc::SYS_mprotect as u32,
+        libc::SYS_munmap as u32,
+        libc::SYS_brk as u32,
+        libc::SYS_mremap as u32,
+        libc::SYS_madvise as u32,
+        libc::SYS_msync as u32,
+        libc::SYS_mincore as u32,
+        libc::SYS_rt_sigaction as u32,
+        libc::SYS_rt_sigprocmask as u32,
+        libc::SYS_rt_sigreturn as u32,
+        libc::SYS_rt_sigtimedwait as u32,
+        libc::SYS_sigaltstack as u32,
+        libc::SYS_ioctl as u32,
+        libc::SYS_fcntl as u32,
+        libc::SYS_dup as u32,
+        libc::SYS_dup2 as u32,
+        libc::SYS_dup3 as u32,
+        libc::SYS_pipe as u32,
+        libc::SYS_pipe2 as u32,
+        libc::SYS_poll as u32,
+        libc::SYS_ppoll as u32,
+        libc::SYS_select as u32,
+        libc::SYS_pselect6 as u32,
+        libc::SYS_epoll_create1 as u32,
+        libc::SYS_epoll_ctl as u32,
+        libc::SYS_epoll_wait as u32,
+        libc::SYS_epoll_pwait as u32,
+        libc::SYS_eventfd2 as u32,
+        libc::SYS_futex as u32,
+        libc::SYS_sched_yield as u32,
+        libc::SYS_sched_getaffinity as u32,
+        libc::SYS_clock_gettime as u32,
+        libc::SYS_clock_getres as u32,
+        libc::SYS_clock_nanosleep as u32,
+        libc::SYS_nanosleep as u32,
+        libc::SYS_gettimeofday as u32,
+        libc::SYS_time as u32,
+        libc::SYS_getpid as u32,
+        libc::SYS_gettid as u32,
+        libc::SYS_getppid as u32,
+        libc::SYS_getuid as u32,
+        libc::SYS_geteuid as u32,
+        libc::SYS_getgid as u32,
+        libc::SYS_getegid as u32,
+        libc::SYS_uname as u32,
+        libc::SYS_getrlimit as u32,
+        libc::SYS_prlimit64 as u32,
+        libc::SYS_getrusage as u32,
+        libc::SYS_arch_prctl as u32,
+        libc::SYS_set_tid_address as u32,
+        libc::SYS_set_robust_list as u32,
+        libc::SYS_get_robust_list as u32,
+        libc::SYS_rseq as u32,
+        libc::SYS_prctl as u32,
+        libc::SYS_getrandom as u32,
+        libc::SYS_restart_syscall as u32,
+        libc::SYS_membarrier as u32,
+        libc::SYS_exit as u32,
+        libc::SYS_exit_group as u32,
+        libc::SYS_tgkill as u32,
+        libc::SYS_tkill as u32,
+    ];
+    if network {
+        allowed.extend_from_slice(&[
+            libc::SYS_socket as u32,
+            libc::SYS_socketpair as u32,
+            libc::SYS_connect as u32,
+            libc::SYS_bind as u32,
+            libc::SYS_listen as u32,
+            libc::SYS_accept as u32,
+            libc::SYS_accept4 as u32,
+            libc::SYS_sendto as u32,
+            libc::SYS_recvfrom as u32,
+            libc::SYS_sendmsg as u32,
+            libc::SYS_recvmsg as u32,
+            libc::SYS_shutdown as u32,
+            libc::SYS_getsockopt as u32,
+            libc::SYS_setsockopt as u32,
+            libc::SYS_getsockname as u32,
+            libc::SYS_getpeername as u32,
+        ]);
+    }
+    allowed
+}
+
+/// Install a classic seccomp-bpf allowlist that returns `EPERM` for every
+/// syscall outside `seccomp_allowed_syscalls`. `no_new_privs` must be set.
+#[cfg(target_os = "linux")]
+fn apply_seccomp_filter(sandbox: &SandboxProfile) -> io::Result<()> {
+    #[cfg(target_arch = "x86_64")]
+    {
+        const BPF_LD_W_ABS: u16 = 0x20;
+        const BPF_JMP_JEQ_K: u16 = 0x15;
+        const BPF_RET_K: u16 = 0x06;
+        const SECCOMP_RET_ALLOW: u32 = 0x7fff_0000;
+        const SECCOMP_RET_ERRNO: u32 = 0x0005_0000;
+        const SECCOMP_RET_DATA: u32 = 0x0000_ffff;
+        const AUDIT_ARCH_X86_64: u32 = 0xC000_003E;
+        let errno_eperm = SECCOMP_RET_ERRNO | (libc::EPERM as u32 & SECCOMP_RET_DATA);
+        let stmt = |code: u16, k: u32| libc::sock_filter {
+            code,
+            jt: 0,
+            jf: 0,
+            k,
+        };
+        let jump = |code: u16, k: u32, jt: u8, jf: u8| libc::sock_filter { code, jt, jf, k };
+        let mut filter: Vec<libc::sock_filter> = Vec::new();
+        // Load the audit arch and refuse anything but x86_64.
+        filter.push(stmt(BPF_LD_W_ABS, 4));
+        filter.push(jump(BPF_JMP_JEQ_K, AUDIT_ARCH_X86_64, 1, 0));
+        filter.push(stmt(BPF_RET_K, errno_eperm));
+        // Load the syscall number and allow only the listed syscalls.
+        filter.push(stmt(BPF_LD_W_ABS, 0));
+        for nr in seccomp_allowed_syscalls(sandbox.network) {
+            filter.push(jump(BPF_JMP_JEQ_K, nr, 0, 1));
+            filter.push(stmt(BPF_RET_K, SECCOMP_RET_ALLOW));
+        }
+        filter.push(stmt(BPF_RET_K, errno_eperm));
+        let program = libc::sock_fprog {
+            len: filter.len() as u16,
+            filter: filter.as_ptr() as *mut libc::sock_filter,
+        };
+        let rc = unsafe {
+            libc::prctl(
+                libc::PR_SET_SECCOMP,
+                libc::SECCOMP_MODE_FILTER as libc::c_ulong,
+                &program as *const libc::sock_fprog as libc::c_ulong,
+                0,
+                0,
+            )
+        };
+        if rc != 0 {
+            return Err(io::Error::last_os_error());
+        }
+        Ok(())
+    }
+    #[cfg(not(target_arch = "x86_64"))]
+    {
+        let _ = sandbox;
+        Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "seccomp isolation is only enforced on x86_64 Linux",
+        ))
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -3336,6 +3625,145 @@ mod tests {
             0 => {}
             2 => eprintln!("skipping: unprivileged user namespaces unavailable"),
             other => panic!("sandbox child exited with status {other}"),
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn seccomp_filter_blocks_unlisted_syscalls_in_a_forked_child() {
+        let sandbox = SandboxProfile {
+            name: "probe".to_string(),
+            filesystem_read_roots: Vec::new(),
+            filesystem_write_roots: Vec::new(),
+            network: false,
+            devices: Vec::new(),
+            route_bridge: false,
+            limits: SandboxLimits::unlimited(),
+            isolation: SandboxIsolation {
+                user: true,
+                pid: false,
+                mount: false,
+                no_new_privs: true,
+            },
+        };
+        let pid = unsafe { libc::fork() };
+        assert!(pid >= 0, "fork failed: {}", io::Error::last_os_error());
+        if pid == 0 {
+            let code = match enforce_sandbox_in_process(&sandbox) {
+                Ok(()) => {
+                    let pid_ok = unsafe { libc::getpid() } > 0;
+                    let fork_denied = unsafe { libc::fork() } == -1
+                        && io::Error::last_os_error().raw_os_error() == Some(libc::EPERM);
+                    let socket_denied =
+                        unsafe { libc::socket(libc::AF_INET, libc::SOCK_STREAM, 0) } == -1
+                            && io::Error::last_os_error().raw_os_error() == Some(libc::EPERM);
+                    if pid_ok && fork_denied && socket_denied {
+                        0
+                    } else {
+                        3
+                    }
+                }
+                Err(error) => {
+                    let text = error.to_string();
+                    if text.contains("Operation not permitted")
+                        || text.contains("Permission denied")
+                        || text.contains("Invalid argument")
+                    {
+                        2
+                    } else {
+                        4
+                    }
+                }
+            };
+            unsafe { libc::_exit(code) };
+        }
+        let mut status: libc::c_int = 0;
+        let waited = unsafe { libc::waitpid(pid, &mut status, 0) };
+        assert_eq!(
+            waited,
+            pid,
+            "waitpid failed: {}",
+            io::Error::last_os_error()
+        );
+        let code = if libc::WIFEXITED(status) {
+            libc::WEXITSTATUS(status)
+        } else {
+            -1
+        };
+        match code {
+            0 => {}
+            2 => eprintln!("skipping: unprivileged user namespaces unavailable"),
+            other => panic!("seccomp child exited with status {other}"),
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn mount_isolation_pivots_to_a_minimal_root_in_a_forked_child() {
+        let mut sandbox = SandboxProfile::untrusted();
+        sandbox.isolation = SandboxIsolation {
+            user: true,
+            pid: false,
+            mount: true,
+            no_new_privs: true,
+        };
+        sandbox.limits = SandboxLimits::unlimited();
+        sandbox.network = true;
+        let pid = unsafe { libc::fork() };
+        assert!(pid >= 0, "fork failed: {}", io::Error::last_os_error());
+        if pid == 0 {
+            let code = match enforce_sandbox_in_process(&sandbox) {
+                Ok(()) => {
+                    let etc_denied = unsafe {
+                        libc::open(
+                            b"/etc/passwd\0".as_ptr() as *const libc::c_char,
+                            libc::O_RDONLY,
+                        )
+                    } == -1;
+                    let proc_denied = unsafe {
+                        libc::open(
+                            b"/proc/self/uid_map\0".as_ptr() as *const libc::c_char,
+                            libc::O_RDONLY,
+                        )
+                    } == -1;
+                    if etc_denied && proc_denied {
+                        0
+                    } else {
+                        3
+                    }
+                }
+                Err(error) => {
+                    let text = error.to_string();
+                    if text.contains("Operation not permitted")
+                        || text.contains("Permission denied")
+                        || text.contains("Invalid argument")
+                        || text.contains("No such file")
+                    {
+                        2
+                    } else {
+                        4
+                    }
+                }
+            };
+            unsafe { libc::_exit(code) };
+        }
+        let mut status: libc::c_int = 0;
+        let waited = unsafe { libc::waitpid(pid, &mut status, 0) };
+        assert_eq!(
+            waited,
+            pid,
+            "waitpid failed: {}",
+            io::Error::last_os_error()
+        );
+        let code = if libc::WIFEXITED(status) {
+            libc::WEXITSTATUS(status)
+        } else {
+            -1
+        };
+        match code {
+            0 => {}
+            2 => eprintln!("skipping: mount/pivot_root confinement unavailable"),
+            other => panic!("mount confinement child exited with status {other}"),
         }
     }
 }

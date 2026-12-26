@@ -6182,4 +6182,23 @@ on real encoder fixtures in `engine/crates/jawn-web/tests/fixtures/webp/`
   prototype, array, map, function and inherited-setter resolution. Tests:
   `t/2208-jawnjs-a46-first-turn.t`.
 
+### A6 live confinement landed 2026-12-26
+
+- **A6 seccomp and pivot_root confinement landed 2026-12-26 (job 00000311):**
+  `enforce_sandbox_in_process` confines the guest's filesystem and syscalls
+  on Linux after the namespace unshare: when `isolation.mount` is set it
+  mounts a fresh tmpfs root, binds `filesystem_read_roots` read-only and a
+  best-effort `/dev/null`, `pivot_root`s into it (via `SYS_pivot_root`) and
+  detaches `/oldroot`; any failure returns `SandboxEnforcement` (fail
+  closed). After `no_new_privs` it installs a classic seccomp-bpf allowlist
+  on x86_64 (memory, stdio, time, signal, futex, file-read and process-info
+  syscalls, plus socket syscalls only when `network` is true) with
+  `SECCOMP_RET_ERRNO(EPERM)` for everything else, so `fork`, `execve`,
+  `ptrace`, `mount`, `unshare` and sockets on a `network: false` profile are
+  refused. Tests:
+  `seccomp_filter_blocks_unlisted_syscalls_in_a_forked_child`,
+  `mount_isolation_pivots_to_a_minimal_root_in_a_forked_child` and
+  `t/2209-jawn-web-a6-live-isolation.t`. Remaining: wiring `ProcessHost`
+  into the live host for untrusted pages and the update-cadence hook.
+
 

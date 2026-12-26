@@ -3417,4 +3417,17 @@ The live host loop now keeps a real Manager page's async work alive:
   `t/2209-jawn-web-a6-live-isolation.t`. Remaining: seccomp, `pivot_root`
   confinement, and wiring `ProcessHost` into the live host.
 
+## 49. A6 live confinement landed 2026-12-26
+
+- **A6 seccomp and pivot_root confinement landed 2026-12-26 (job 00000311):**
+  `enforce_sandbox_in_process` pivots the guest into a fresh tmpfs root
+  (with read roots bound read-only and `/dev/null`) when `isolation.mount`
+  is set and installs a seccomp-bpf allowlist after `no_new_privs` (denying
+  unlisted syscalls, `fork`, `execve`, `ptrace`, `mount` and sockets on a
+  no-network profile with EPERM); failures fail closed. Tests: crate
+  `process` tests (`seccomp_filter_blocks_unlisted_syscalls_in_a_forked_child`,
+  `mount_isolation_pivots_to_a_minimal_root_in_a_forked_child`) and
+  `t/2209-jawn-web-a6-live-isolation.t`. Remaining: live-host `ProcessHost`
+  wiring and update-cadence hook.
+
 

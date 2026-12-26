@@ -33,4 +33,13 @@ like($process, qr/fn user_namespace_isolation_is_enforced_in_a_forked_child\b/, 
 like($design, qr/guest Linux namespace isolation landed 2026-12-26/, 'the design note records guest namespace isolation');
 like($acceptance, qr/guest Linux namespace isolation landed 2026-12-26/, 'and the acceptance plan records it');
 
+like($process, qr/fn confine_root_filesystem\b/, 'mount isolation pivots to a minimal root');
+like($process, qr/SYS_pivot_root/, 'using pivot_root');
+like($process, qr/fn apply_seccomp_filter\b/, 'a seccomp-bpf filter is installed');
+like($process, qr/SECCOMP_RET_ERRNO/, 'with an errno default for unlisted syscalls');
+like($process, qr/SECCOMP_RET_ALLOW/, 'and an allowlist');
+like($process, qr/fn seccomp_allowed_syscalls\b/, 'conditional on the network policy');
+like($design, qr/seccomp and pivot_root confinement landed 2026-12-26/, 'the design note records seccomp and pivot_root confinement');
+like($acceptance, qr/seccomp and pivot_root confinement landed 2026-12-26/, 'and the acceptance plan records it');
+
 done_testing();
