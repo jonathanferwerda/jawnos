@@ -1209,6 +1209,42 @@ push @gb::app_actions_fallback, (
 		},
 	},
 	{
+		# The beacon switch beside the mesh switch: it only gates the outgoing
+		# chirp, so the mesh can listen with the beacon quiet.
+		app => 'configure', do => 'chirp_beacon_enable', kind => 'write',
+		method => 'post', route => '/manager/configure/chirp_beacon_enable',
+		params => {},
+		required => {},
+		confirm => 'I can turn the chirp beacon on. Confirm it and I will.',
+		desc => 'enable the chirp beacon',
+		verify => {
+			do => 'setting_read', app => 'configure',
+			field => 'value', equals => 'on',
+			read_params => { app => '__president', setting => 'chirp_send' },
+			miss => 'the chirp beacon setting did not change',
+		},
+		speech => sub {
+			return 'The chirp beacon is on; this machine sends the ultrasonic beacon.';
+		},
+	},
+	{
+		app => 'configure', do => 'chirp_beacon_disable', kind => 'write',
+		method => 'post', route => '/manager/configure/chirp_beacon_disable',
+		params => {},
+		required => {},
+		confirm => 'I can turn the chirp beacon off. Confirm it and I will.',
+		desc => 'disable the chirp beacon',
+		verify => {
+			do => 'setting_read', app => 'configure',
+			field => 'value', equals => 'off',
+			read_params => { app => '__president', setting => 'chirp_send' },
+			miss => 'the chirp beacon setting did not change',
+		},
+		speech => sub {
+			return 'The chirp beacon is off; this machine sends no ultrasonic beacon.';
+		},
+	},
+	{
 		app => 'security', do => 'restart', kind => 'write',
 		method => 'post', route => '/manager/president/restart',
 		params => { json => '1 to answer with JSON instead of plain text' },

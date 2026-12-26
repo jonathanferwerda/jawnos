@@ -60,6 +60,9 @@
 	@keyframes network_p2p_callout { 0% { opacity:0; } 10% { opacity:1; } 70% { opacity:1; } 100% { opacity:0; } }
 	.network_p2p_pings { display:flex; flex-direction:column; gap:4px; margin-top:8px; max-height:160px; overflow-y:auto; }
 	.network_p2p_ping { display:flex; align-items:center; gap:8px; flex-wrap:wrap; border:1px solid var(--line); border-radius:calc(var(--jawnos-corner, 12px) * .35); padding:4px 8px; font-size:11px; background:var(--panel-2, var(--panel)); }
+	.network_chirp_card { display:flex; flex-wrap:wrap; align-items:center; gap:8px 14px; margin-top:8px; border:1px solid var(--line); border-radius:calc(var(--jawnos-corner, 12px) * .4); padding:8px 10px; background:var(--panel); font-size:12px; }
+	.network_chirp_card h4 { margin:0; font-size:12px; }
+	.network_chirp_card .network_status { opacity:.7; }
 	.network_p2p_ping_time { opacity:.65; min-width:58px; text-align:right; font-family:var(--mono-font, monospace); }
 	.network_tab_panel { display:flex; flex-direction:column; gap:10px; min-width:0; }
 	.network_tab_panel[hidden] { display:none !important; }
@@ -350,6 +353,20 @@
 				<div id="network_p2p_pings" class="network_p2p_pings" aria-live="polite"></div>
 				<div id="network_p2p_devices" class="network_p2p_devices"></div>
 				<p class="network_dev_note"><%= &subs::ui('The map shows this machine at the centre and every house device around it. Ultrasonic chirps are solid green when the peer is beside you and dashed amber when relayed; Bluetooth devices are dotted blue; ESP-NOW is dashed red when a board reports a direct radio peer; LAN links are solid cyan and VPN links are dashed violet. Where two transports reach the same device their links run beside each other, and every sent or heard ping sends a pulse along its line. Click a transport in the legend to hide or show its links. The ultrasonic beacon speaks once every half minute per device, so the microphone and speaker stay quiet between slots. Click or press a dot to pin its details in the panel under the map, with its transports, reporter, Bluetooth signal and recent pings; Close or Escape dismisses it. Bluetooth sightings carry their RSSI and an estimated distance in metres when the RSSI reading is fresh. While the P2P tab is open, it also reads the other house machines\' own views, so devices in another room appear with a line from the machine that hears them, even when this machine cannot hear them directly. Each verified chirp or BLE sighting makes a temporary blip on the node and adds a line with what was heard.') %></p>
+				<%# The ultrasonic chirp mesh switches. Unset reads as on; the mesh
+				    switch holds the microphone and speaker, the beacon switch gates
+				    only the outgoing chirp. %>
+				<% my $chirp_dev = &subs::device_setter(); %>
+				<% my $chirp_mesh_stored = &subs::setting_grabber({ app => '__president', setting => 'chirp_mesh', device => $chirp_dev }); %>
+				<% my $chirp_mesh_on = (defined $chirp_mesh_stored && $chirp_mesh_stored =~ /^(?:off|no|0|false|disabled)$/i) ? 0 : 1; %>
+				<% my $chirp_send_stored = &subs::setting_grabber({ app => '__president', setting => 'chirp_send', device => $chirp_dev }); %>
+				<% my $chirp_send_on = (defined $chirp_send_stored && $chirp_send_stored =~ /^(?:off|no|0|false|disabled)$/i) ? 0 : 1; %>
+				<div class="network_chirp_card" id="chirp_mesh_card">
+					<h4><%= &subs::ui('Ultrasonic chirp mesh') %></h4>
+					<span class="network_status"><%= &subs::ui('this device · off holds no microphone or speaker') %></span>
+					<label><input type="checkbox" class="chirp_setting" data-reading="network.p2p.chirp_mesh" app="__president" setting="chirp_mesh" device="<%= $chirp_dev %>"<% if ($chirp_mesh_on) { %> checked<% } %>> <%= &subs::ui('Listen for and send chirps') %></label>
+					<label><input type="checkbox" class="chirp_setting" data-reading="network.p2p.chirp_send" app="__president" setting="chirp_send" device="<%= $chirp_dev %>"<% if ($chirp_send_on) { %> checked<% } %>> <%= &subs::ui('Send the chirp beacon') %></label>
+				</div>
 			</div>
 		</section>
 	</div>

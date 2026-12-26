@@ -876,6 +876,19 @@ setInterval(function () {
 	networkP2PMaybeRefresh();
 }, 2500);
 
+$(document).on('change', '.chirp_setting', function () {
+	var input = $(this);
+	var setting = input.attr('setting') || '';
+	if (!setting) { return; }
+	if (typeof settingSetter !== 'function') { return; }
+	settingSetter({
+		app: input.attr('app') || '__president',
+		setting: setting,
+		device: input.attr('device') || '',
+		value: input.prop('checked') ? 'on' : 'off'
+	});
+});
+
 if (typeof document !== 'undefined' && document.addEventListener) {
 	document.addEventListener('visibilitychange', function () {
 		if (!document.hidden) { networkP2PMaybeRefresh(); }

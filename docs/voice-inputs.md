@@ -181,14 +181,16 @@ not blink. A stream whose name begins with `jawn-voice` (this listener) or
 capture — a call, a track — makes the chirp yield the microphone and close the
 broker for the pause. The trade: while `chirp_mesh` is on the capture stays open,
 so the indicator is steady rather than absent; turning `chirp_mesh` off holds no
-device. Configure -> Dev carries **Ultrasonic chirp mesh** for this machine, with
-**Listen for and send chirps** (`__president/chirp_mesh`, unset reads as on) and
-**Send the chirp beacon** (`__president/chirp_send`). The Guide and the voice can
-turn the mesh on or off with the jawncode capabilities `configure/chirp_enable`
-("enable the ultrasonic chirp mesh") and `configure/chirp_disable` ("disable the
-ultrasonic chirp mesh"); each writes `__president/chirp_mesh` on this machine's
-device row and verifies it through `configure/setting_read`, and `chirp_send`
-stays the Dev card's second switch.
+device. The Network app's P2P tab, under the map, carries **Ultrasonic chirp
+mesh** for this machine, with **Listen for and send chirps**
+(`__president/chirp_mesh`, unset reads as on) and **Send the chirp beacon**
+(`__president/chirp_send`). The Guide and the voice can turn the mesh on or off
+with the jawncode capabilities `configure/chirp_enable` ("enable the ultrasonic
+chirp mesh") and `configure/chirp_disable` ("disable the ultrasonic chirp
+mesh"), and the beacon with `configure/chirp_beacon_enable` ("enable the chirp
+beacon") and `configure/chirp_beacon_disable` ("disable the chirp beacon"); each
+writes its setting on this machine's device row and verifies it through
+`configure/setting_read`.
 
 **The chirp carries the place type.** A presence frame's first byte is the
 sender's place rating: 1 private, 2 public, 3 dangerous. The beacon derives it

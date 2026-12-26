@@ -61,6 +61,8 @@ sub routes {
 	[99843, 'get', '/manager/configure/activity_probe', 'action_99843'],
 	[99844, 'post', '/manager/configure/chirp_enable', 'action_99844'],
 	[99845, 'post', '/manager/configure/chirp_disable', 'action_99845'],
+	[99846, 'post', '/manager/configure/chirp_beacon_enable', 'action_99846'],
+	[99847, 'post', '/manager/configure/chirp_beacon_disable', 'action_99847'],
 	);
 }
 

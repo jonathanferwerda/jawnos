@@ -176,6 +176,18 @@
       },
       {
          "app" : "configure",
+         "do" : "chirp_beacon_disable",
+         "name" : "configure_chirp_beacon_disable",
+         "source" : "(define-capability (configure_chirp_beacon_disable)\n  (words \"disable the chirp beacon\")\n  (desc \"disable the chirp beacon\")\n  (effect :write)\n  (group :system)\n  (route \"/manager/configure/chirp_beacon_disable\")\n  (method \"post\")\n  (surfaces :voice :guide :associate :script)\n  (returns \"the route's JSON result after it runs; never say the write happened before it does\")\n  (answers \"can you disable the chirp beacon?\" \"please disable the chirp beacon\")\n  (cost :fast)\n  (scope :local)\n  (confirm \"I can turn the chirp beacon off. Confirm it and I will.\")\n  (speech builtin)\n  (verify\n    (do \"setting_read\")\n    (app \"configure\")\n    (field \"value\")\n    (equals \"off\")\n    (miss \"the chirp beacon setting did not change\")\n    (read_param app \"__president\")\n    (read_param setting \"chirp_send\")\n  )\n  (does (app \"configure\" \"chirp_beacon_disable\"))\n)\n"
+      },
+      {
+         "app" : "configure",
+         "do" : "chirp_beacon_enable",
+         "name" : "configure_chirp_beacon_enable",
+         "source" : "(define-capability (configure_chirp_beacon_enable)\n  (words \"enable the chirp beacon\")\n  (desc \"enable the chirp beacon\")\n  (effect :write)\n  (group :system)\n  (route \"/manager/configure/chirp_beacon_enable\")\n  (method \"post\")\n  (surfaces :voice :guide :associate :script)\n  (returns \"the route's JSON result after it runs; never say the write happened before it does\")\n  (answers \"can you enable the chirp beacon?\" \"please enable the chirp beacon\")\n  (cost :fast)\n  (scope :local)\n  (confirm \"I can turn the chirp beacon on. Confirm it and I will.\")\n  (speech builtin)\n  (verify\n    (do \"setting_read\")\n    (app \"configure\")\n    (field \"value\")\n    (equals \"on\")\n    (miss \"the chirp beacon setting did not change\")\n    (read_param app \"__president\")\n    (read_param setting \"chirp_send\")\n  )\n  (does (app \"configure\" \"chirp_beacon_enable\"))\n)\n"
+      },
+      {
+         "app" : "configure",
          "do" : "chirp_disable",
          "name" : "configure_chirp_disable",
          "source" : "(define-capability (configure_chirp_disable)\n  (words \"disable the ultrasonic chirp mesh\")\n  (desc \"disable the ultrasonic chirp mesh\")\n  (effect :write)\n  (group :system)\n  (route \"/manager/configure/chirp_disable\")\n  (method \"post\")\n  (surfaces :voice :guide :associate :script)\n  (returns \"the route's JSON result after it runs; never say the write happened before it does\")\n  (answers \"can you disable the ultrasonic chirp mesh?\" \"please disable the ultrasonic chirp mesh\")\n  (cost :fast)\n  (scope :local)\n  (confirm \"I can turn the ultrasonic chirp mesh off. Confirm it and I will.\")\n  (speech builtin)\n  (verify\n    (do \"setting_read\")\n    (app \"configure\")\n    (field \"value\")\n    (equals \"off\")\n    (miss \"the chirp mesh setting did not change\")\n    (read_param app \"__president\")\n    (read_param setting \"chirp_mesh\")\n  )\n  (does (app \"configure\" \"chirp_disable\"))\n)\n"

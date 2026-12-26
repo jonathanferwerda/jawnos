@@ -561,18 +561,19 @@ is(subs::chirp_place_type(3), 'dangerous', 'rating 3 names the dangerous place')
 is(subs::chirp_place_type(0), '', 'no rating names no place');
 
 
-# --- Configure -> Misc carries the mesh switches -----------------------------
-my $dev_tpl = read_file("$root/templates/configure/device_lister/body.html.ep");
-like($dev_tpl, qr/app="__president" setting="chirp_mesh" device="<%= \$chirp_dev %>"/,
-	'Configure -> Dev carries the chirp mesh switch on the __president row');
-like($dev_tpl, qr/app="__president" setting="chirp_send" device="<%= \$chirp_dev %>"/,
+# --- Network -> P2P carries the mesh switches --------------------------------
+my $net_tpl = read_file("$root/templates/apps/network.html.ep");
+like($net_tpl, qr/app="__president" setting="chirp_mesh" device="<%= \$chirp_dev %>"/,
+	'Network -> P2P carries the chirp mesh switch on the __president row');
+like($net_tpl, qr/app="__president" setting="chirp_send" device="<%= \$chirp_dev %>"/,
 	'and the beacon switch');
-like($dev_tpl, qr/id="chirp_mesh_card"/, 'as its own Dev card');
-like($dev_tpl, qr/my \$chirp_dev = &subs::device_setter\(\)/, 'bound to this machine\'s device');
-my $misc_tpl = read_file("$root/templates/configure/misc_setting_list.html.ep");
-unlike($misc_tpl, qr/setting="chirp_mesh"/, 'the chirp switch is no longer in Misc');
+like($net_tpl, qr/id="chirp_mesh_card"/, 'under the P2P map as its own card');
+like($net_tpl, qr/my \$chirp_dev = &subs::device_setter\(\)/, 'bound to this machine\'s device');
+my $dev_tpl = read_file("$root/templates/configure/device_lister/body.html.ep");
+unlike($dev_tpl, qr/setting="chirp_mesh"/, 'the chirp switch is no longer in Configure Dev');
 my $conf_help = read_file("$root/perl/help/topics_configure.pl");
-like($conf_help, qr/Ultrasonic chirp mesh, in Dev/, 'the Configure topic places the switch in Dev');
+like($conf_help, qr/Ultrasonic chirp mesh, in the Network app.*?P2P tab under the map/,
+	'the Configure topic places the switch in the Network P2P tab');
 like($conf_help, qr/Turn the mesh off on a device to hold no microphone or speaker/, 'and says what turning it off holds');
 
 done_testing();
