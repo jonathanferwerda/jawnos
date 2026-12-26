@@ -2,7 +2,7 @@
 
 **Status:** the single entry point. Deep plans are linked by status below; you do not need to read
 them to know what is happening this season.
-**Settled:** 2026-11-09 · **Updated:** 2026-12-24 on the tree at v0.1.7195 · **Baseline counts:**
+**Settled:** 2026-11-09 · **Updated:** 2026-12-25 on the tree at v0.1.7405 · **Baseline counts:**
 measured 2026-11-09 at v0.1.2491 (35–36 processes, 899 routes, 335 test files).
 
 ## The direction
@@ -10,7 +10,7 @@ measured 2026-11-09 at v0.1.2491 (35–36 processes, 899 routes, 335 test files)
 1. **Perl stays the server.** No full rewrite. The measured reasons: regex is a wash, the request
    floor is irrelevant at house volume, the monolith is already split (`Manager.pl` is 24 lines),
    and 335 test files already guard behaviour.
-2. **Windows native is the active platform lane** (`docs/platform-roadmap.md`); macOS is deferred until a Mac or macOS CI runner exists (D10).
+2. **Windows native is the active platform lane** (`docs/platform-roadmap.md`).
 3. **Engine path: B checkpoint now, A long-term.** The web UI stays the fallback while the
    compositor-backed engine is built: B is the native engine spine and one native screen on table,
    laptop and phone; A is JawnOS's own `jawn-web` engine that renders arbitrary HTML/CSS/JS
@@ -62,12 +62,12 @@ navigation applied at most every five seconds.
 |---|---|
 | Perl server | **kept** — no rewrite this season |
 | Full rewrite (Go or Rust) | **deferred**; revisit only on the triggers below |
-| Windows roadmap | **active** (`docs/platform-roadmap.md`); macOS deferred on hardware (D10) |
+| Windows roadmap | **active** (`docs/platform-roadmap.md`) |
 | Native UI / engine | **B checkpoint now; A long-term** — Rust engine spine in `engine/crates/jawn-ui`; A is JawnOS's own `jawn-web` engine in `engine/crates/jawn-web`; language-neutral seam, see `docs/compositor-backed-engine.md` |
 | OS image (`desktop/mkosi`) | **built**; VM103 runs the installed image (install evidence above); further image work not this season |
 | Prolog/Datalog reasoning layer | **first slice built** — a bounded, stratified Datalog evaluator plus the read-only Health derivation and its shared projection; the Health window renders it, the voice, Guide, associate, peer rail and wrist read it behind their own gates, the Handbook Today ghost line carries the unprompted rest hint, the clothesline rail leads with a per-request Rest? pill, and a greeting-only voice turn carries the hint. See `docs/affect-roadmap.md` |
 
-Revisit the rewrite if: third parties install it, Windows/macOS parity stays unmaintainable even
+Revisit the rewrite if: third parties install it, Windows parity stays unmaintainable even
 bundled, or one worker is a measured bottleneck. Not because the code is Perl.
 
 ## Where the roadmaps meet
@@ -87,7 +87,7 @@ this file; an existing task slug is skipped.
 | Audio engine, patchbay, zones, mixer | `docs/studio-audio-roadmap.md` | Stage §9/§10.4 recalls the plan; the Music app supplies playback |
 | Scenes, shows, cues, lighting, AV console | `docs/stage-roadmap.md` | Studio audio supplies the engine; Music supplies playback; Video supplies the picture |
 | Whisper, ASR, streaming and partials | `docs/transcription-roadmap.md` | handoff's phone-assistant section links here |
-| Native Windows/macOS, platform seams, installers | `docs/platform-roadmap.md` | handoff keeps only the multi-user identity/tenancy plan and iOS |
+| Native Windows, platform seams, installers | `docs/platform-roadmap.md` | handoff keeps only the multi-user identity/tenancy plan and iOS |
 | Hub, tailnet, VPS, containers | `docs/infrastructure-roadmap.md` | handoff's tenancy/deployment model links here for the metal |
 | Perl vs Go, per-worker port reference | `docs/migration-roadmap.md` (paused) | this file keeps the active decision: Perl stays |
 | Prolog/logic engine | `docs/affect-roadmap.md` | Stage §10.7 still uses the hand-written decision table; it does not call the Datalog evaluator |
@@ -105,7 +105,7 @@ this file; an existing task slug is skipped.
 
 | Doc | Status | Read it for |
 |---|---|---|
-| `docs/platform-roadmap.md` | **active** | Windows native install (current work); macOS deferred (D10) |
+| `docs/platform-roadmap.md` | **active** | Windows native install (current work) |
 | `docs/roadmap-slices.md` | **complete — 2026-12-24** | IDE Roadmap detail, slice tree, prompts and coding threads: all six phases landed |
 | `docs/agent-teams.md` | **active — Peasantry S1–S11 landed; runtime wake open (2026-12-25)** | dynamic leader/worker teams and the peasantry idle pool around a running agent, non-preemptive realtime messaging (tool-result piggyback plus idle wake, never a mid-turn interrupt), team roster, correlated mailboxes, mixed Zed-MCP + Coding runtime and worker lifecycle; the IDE Teams board adds workers and teams, drags/reassigns, removes idle workers and deletes empty teams over its illustrated village-green drawing; runtime idle wake/tee-fold open under job 00000031 / 00000258 |
 | `docs/desktop-wayland.md` | **under way** | the Sway desktop session for the table and laptop: decisions, session shape, native apps and windows, migration order |

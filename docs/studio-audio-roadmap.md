@@ -85,7 +85,7 @@ rather than a fixed 2×2 where the transport always owns a quarter of the desk. 
 persistence underneath already support it; what changes is how the docked cells are arranged.
 **The converter:** a **Behringer UM2** on `table.jonathanferwerda.com` — the preferred clock master.
 **Related:** `docs/reception.md` (the audio gateway the engine must not duplicate),
-`docs/platform-roadmap.md` (CoreAudio/WASAPI — the same device seam), `docs/stage-roadmap.md` (the
+`docs/platform-roadmap.md` (WASAPI — the same device seam), `docs/stage-roadmap.md` (the
 scene/cue console that recalls the plan), `docs/transcription-roadmap.md` (the ASR binary in the same
 `engine/` workspace, not an audio role), `docs/roadmap.md` (Perl stays the server).
 
@@ -410,7 +410,7 @@ is the right choice, for three reasons:
   Rust makes both compile-time problems. A codebase maintained largely by agents gains more from
   that than a human one does, because the compiler is a reviewer that never gets tired.
 - **One device API for every platform already planned.** `cpal` covers ALSA, JACK, PipeWire,
-  CoreAudio, WASAPI and Android behind one trait — the same seam `docs/platform-roadmap.md` P2/P3
+  WASAPI and Android behind one trait — the same seam `docs/platform-roadmap.md` P3
   opens, written once.
 - **The crates are small and boring.** `cpal` (device), `rtrb`/`ringbuf` (the lock-free parameter
   path), `rubato` (the resampler D6 requires), `symphonia` (decode), and the `pipewire`/`jack`
@@ -1578,8 +1578,7 @@ P3's drift work and P4's uplink being live first.
 **Windows never runs the engine.** The house there hears sound through the browser: a notification's
 chime and piper's voice cross the websocket and play in the page, and `scripts/build_engine.pl`
 refuses to build (docs/platform-roadmap.md, P3). WASAPI and ASIO are not planned; the engine stays
-the Linux box that owns the interface. CoreAudio on macOS is undecided until a Mac exists, and the
-same browser channel already gives a Mac its sound.
+the Linux box that owns the interface.
 Deliberately last: one excellent Linux engine beats three mediocre ones.
 
 ---

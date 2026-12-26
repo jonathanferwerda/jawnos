@@ -1,8 +1,8 @@
 # Platform P0 — portable mode, probe and hardware gate
 
 **Status:** slices 1–2 landed 2026-11-08. The answers are recorded in
-`docs/platform-roadmap.md` §3. No Mac or Windows hardware is present yet, so this
-runbook separates what Linux can prove now from what waits for the machines.
+`docs/platform-roadmap.md` §3. No Windows hardware was present at P0, so this
+runbook separates what Linux can prove now from what waits for the machine.
 **Related:** `docs/platform-roadmap.md` (the plan), `docs/migration-roadmap.md`
 (the Go alternative).
 
@@ -14,8 +14,8 @@ without a PTY, and without `use threads`?** If yes, the remaining work is
 platform modules and packaging (P1–P3). If no, the honest exit is the Go path in
 `docs/migration-roadmap.md`.
 
-P0 cannot prove WinRT BLE, CoreBluetooth, WASAPI, CoreAudio, the spooler, the
-serial lane, notarization or signing without the hardware. Those are P2/P3.
+P0 cannot prove WinRT BLE, WASAPI, the spooler, the serial lane or signing
+without the hardware. Those are P3.
 
 ## Slice 1 (landed)
 
@@ -30,8 +30,8 @@ serial lane, notarization or signing without the hardware. Those are P2/P3.
   the PTY otherwise.
 - Tests: `t/219-platform-capabilities.t`, `t/220-platform-probe.t`,
   `t/221-portable-entrypoints.t`.
-- CI: `.github/workflows/platform-p0.yml` probes Linux, Windows and macOS. The
-  Windows/macOS jobs are report-only until the hardware landings.
+- CI: `.github/workflows/platform-p0.yml` probes Linux and Windows. The
+  Windows job is report-only until the hardware landing.
 
 ## Run it on Linux now
 
@@ -157,7 +157,7 @@ surfaces live:
   same two files and choose the same transport.
 - **Guard:** the one-master probe at the top of `jawn` speaks the same transport,
   so a second launch stands down without a UNIX socket.
-- **Native:** AF_UNIX stays the default on Linux and macOS. `JAWNOS_TRANSPORT=tcp`
+- **Native:** AF_UNIX stays the default on Linux. `JAWNOS_TRANSPORT=tcp`
   forces TCP for the spike, so the same path is exercised on Linux before a
   Windows box exists.
 - **Tests:** `t/222-transport.t` (unit plus real control and log round trips) and
@@ -192,23 +192,20 @@ live in `lib/JawnOS/Platform/Net.pm`; `Device.pm`, `Edt.pm` and
 `manager_configure2.pm` call it. Avahi browse/publish lives in
 `lib/JawnOS/Platform/Mdns.pm`; `Edt.pm` and `Network.pm` call it. A platform
 that cannot answer gives `''`, `undef`, `[]` or `()` so the caller's fallback is
-what runs. The macOS (`ps`/`sysctl`, `route`, `dns-sd`) and Windows
-(`Win32::Process`/`tasklist`, `ipconfig`, DNS-SD) bodies, and the remaining
-direct `/proc` readers (`jawn`, `manager_misc.pm`, `crew.pl`,
-`scripts/manager_killer.pl`), are the P2/P3 work. `t/227-platform-process.t`
+what runs. The Windows (`Win32::Process`/`tasklist`, `ipconfig`, DNS-SD) body,
+and the remaining direct `/proc` readers (`jawn`, `manager_misc.pm`, `crew.pl`,
+`scripts/manager_killer.pl`), are the P3 work. `t/227-platform-process.t`
 and `t/230-platform-net.t` pin the seams and the recorded parser fixtures.
 
-What the slice moved, and what each backend replaces on P2/P3:
+What the slice moved, and what each backend replaces on P3:
 
 - start time, descendants, alive, kill: through `Platform::Process`
   (`Domain/Process.pm`, `parent_guard.pl`, `Ble/Guard.pm`, `manager_misc.pm`,
-  `crew.pl`, `scripts/manager_killer.pl`); macOS `ps -o lstart`/`sysctl`;
-  Windows `Win32::Process`/`tasklist`.
+  `crew.pl`, `scripts/manager_killer.pl`); Windows `Win32::Process`/`tasklist`.
 - interfaces, routes, neighbours: through `Platform::Net` in `Device.pm`,
-  `Edt.pm`, `Network.pm` and `manager_configure2.pm`; macOS `ifconfig`/`route`;
+  `Edt.pm`, `Network.pm` and `manager_configure2.pm`;
   Windows `ipconfig`/`Get-Net*`/`netstat -ano`.
-- mDNS: through `Platform::Mdns` in `Edt.pm` and `Network.pm` → `dns-sd`
-  (macOS) and DNS-SD (Windows).
+- mDNS: through `Platform::Mdns` in `Edt.pm` and `Network.pm` → DNS-SD (Windows).
 
 No hardware is needed for the parsing and fixture work.
 
@@ -244,8 +241,6 @@ checkout scope above is the one source change it forced.
 
 ### Machines and devices
 
-- One Apple Silicon Mac (primary), macOS current; one Intel Mac or a CI runner
-  for the x64 build.
 - One Windows 11 x64 mini-PC: BT 5.x, USB-A and USB-C, wired/wireless LAN,
   audio in/out, an IPP printer.
 - A Pico 2 W (alarmclock firmware), a watch, a deck or phone for the mesh, and a
@@ -253,7 +248,7 @@ checkout scope above is the one source change it forced.
 - A USB serial board (ESP32) for the serial lane.
 - No reception rig for v1 (Q8 is `Later`).
 
-CI covers compile and probe on `windows-latest` and a macOS runner; the
+CI covers compile and probe on `windows-latest`; the
 hardware acceptance run is recorded by hand against a version.
 
 ### Common acceptance
@@ -266,15 +261,6 @@ On a fresh machine with no Perl, Python or WSL installed by the person:
 4. the log view, backup and restore work;
 5. autostart and auto-update work; uninstall leaves no service behind;
 6. the probe reports every required module and the expected transport.
-
-### macOS
-
-- Notarized `.app`, hardened runtime, signed dylibs and bundled Perl.
-- Menu bar, LaunchAgent, Sparkle-style update.
-- CoreBluetooth watch link; CoreAudio music and TTS; `/dev/cu.*` serial and an
-  OTA; `dns-sd` discovery; CUPS print; clipboard/open.
-- Entitlements and privacy: Bluetooth, local network, microphone, camera,
-  user-selected files; Keychain for the ticket.
 
 ### Windows
 
@@ -294,10 +280,10 @@ against the `Must` rows in `docs/platform-roadmap.md` §7.
   `Platform/Server.pm`, v0.1.2530-2536), and `ReadWriteFork` sits behind the
   runner seam (`Platform/Runner.pm`, `Runner/Windows.pm`, v0.1.2508).
 - `JawnOS::Platform::Process` has a Windows backend (v0.1.2589, `tasklist` + `Get-CimInstance`,
-  fixture-tested); the live guard/killer path is not yet asserted. The macOS backend is not
-  written, and the other Windows bodies are P3.
-- `JawnOS::Platform::Net` and `::Mdns` are Linux backends; their macOS and
-  Windows bodies are P2/P3, so a non-Linux box still gets the empty fallbacks.
+  fixture-tested); the live guard/killer path is not yet asserted. The other Windows bodies
+  are P3.
+- `JawnOS::Platform::Net` and `::Mdns` are Linux backends; their Windows
+  bodies are P3, so a non-Linux box still gets the empty fallbacks.
   The same is true of the `Audio`, `Serial`, `Print` and `Shell` bodies.
 - Database and certificate cold start now exist (`Domain/Key.pm` `database_bootstrap`,
   `Platform/TLS.pm`), and setup uses the same `lib/JawnOS/Database/Bootstrap.pm` path without
@@ -305,12 +291,12 @@ against the `Must` rows in `docs/platform-roadmap.md` §7.
   Restart is the open gap: the master's accepted control stream never delivers a read, so
   `restart.pl` times out.
 - No source imports `IO::Socket::UNIX` at compile time, but the SCO client still
-  dials a UNIX socket at runtime; reception is `Later` on both native platforms.
-- No Windows or macOS packaging exists yet.
+  dials a UNIX socket at runtime; reception is `Later` on the native platforms.
+- Packaging was not part of P0.
 
 ## Definition of done for P0
 
-- the probe is green on Linux, macOS and Windows (CI at least);
+- the probe is green on Linux and Windows (CI at least);
 - a portable smoke house on Linux serves the panel, logs, and restarts;
 - the suite is green with `JAWNOS_PORTABLE=1`;
 - the written go/no-go on the Windows process model, with the fork surface

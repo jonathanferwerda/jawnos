@@ -1,7 +1,7 @@
 name: platform-p0
 
-# P0 asks whether a box can run the house. Linux must answer; Windows and macOS
-# report until the hardware landings in P2/P3, so their jobs are allowed to fail
+# P0 asks whether a box can run the house. Linux must answer; Windows
+# reports until the hardware landing in P3, so its job is allowed to fail
 # without turning the probe's finding into a red branch.
 
 on:
@@ -87,28 +87,4 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: platform-probe-windows
-          path: platform-probe.json
-
-  macos-probe:
-    runs-on: macos-14
-    continue-on-error: true
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@v4
-      - name: Perl
-        run: |
-          brew install perl
-          echo "$(brew --prefix perl)/bin" >> "$GITHUB_PATH"
-          perl -v
-      - name: modules (best effort)
-        continue-on-error: true
-        run: |
-          curl -fsSL https://cpanmin.us | perl - App::cpanminus
-          cpanm --notest Mojolicious Minion Minion::Backend::SQLite DBD::SQLite Sereal::Encoder Sereal::Decoder Net::SSLeay CryptX \
-            || echo "some modules did not build; the probe will say which"
-      - name: probe
-        run: perl scripts/platform_probe.pl --json | tee platform-probe.json
-      - uses: actions/upload-artifact@v4
-        with:
-          name: platform-probe-macos
           path: platform-probe.json

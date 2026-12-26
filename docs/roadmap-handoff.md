@@ -766,12 +766,12 @@ fallback, not the product. The platform matrix itself is
 
 ### Ports and hosting — moved
 
-The native-port plan is `docs/platform-roadmap.md` (P0–P5, the platform seams, Windows on VM200,
-macOS deferred). The stack alternative is `docs/migration-roadmap.md`, and the metal (KS-5, VPS,
+The native-port plan is `docs/platform-roadmap.md` (P0–P5, the platform seams, Windows native).
+The stack alternative is `docs/migration-roadmap.md`, and the metal (KS-5, VPS,
 tailnet, LXC/containers) is `docs/infrastructure-roadmap.md`. The 2026-10-18 findings that suggested
-WSL2 or Cygwin/MSYS2 for Windows, and a Homebrew/GTK shell for macOS, are superseded by
-platform-roadmap D4 (native, no WSL) and D9 (direct signed distribution); do not route a new task
-from them. Re-measure the seam from platform-roadmap if the counts are needed again.
+WSL2 or Cygwin/MSYS2 for Windows are superseded by platform-roadmap D4 (native, no WSL) and D9
+(direct signed distribution); do not route a new task from them. Re-measure the seam from
+platform-roadmap if the counts are needed again.
 
 What remains this document's own is the **multi-user / identity / tenancy** design below, and the
 one platform question platform-roadmap deliberately leaves open: **iOS**. iSH can run Perl, but iOS

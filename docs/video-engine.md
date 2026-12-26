@@ -213,7 +213,6 @@ default crate never links the C library (`docs/engine-asr.md:20-38`).
 | Platform | Decode | Encode | Notes |
 | --- | --- | --- | --- |
 | Linux | VA-API (Intel/AMD), NVDEC, V4L2 stateless on ARM | VA-API, NVENC | DMABUF zero-copy is the win; a CPU copy at 1080p30 costs ~250 MB/s |
-| macOS | VideoToolbox | VideoToolbox | Same platform seam as CoreAudio (`docs/platform-roadmap.md`) |
 | Android | MediaCodec | MediaCodec | The app already ships Oboe for audio; video is the same JNI/async shape |
 | Windows | Media Foundation / D3D11VA | Media Foundation | The house hears sound through the browser on Windows (`scripts/build_engine.pl:40-42`); keep video in the same “browser is the fallback” rule |
 

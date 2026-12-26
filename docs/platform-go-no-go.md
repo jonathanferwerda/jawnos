@@ -1,4 +1,4 @@
-# P0 go/no-go — native Windows and macOS
+# P0 go/no-go — native Windows
 
 **Decision: GO.** P0 asked one question (roadmap §8): can the tree boot, serve
 and restart with no Prefork, no PTY, no `use threads` and no UNIX socket? On
@@ -43,10 +43,8 @@ runners at v0.1.2482. Run detail: `docs/platform-p0.md`.
   run exposed two probe bugs — an unconditional `getpwuid`, and a local::lib scan
   that missed Windows arch names — both fixed in v0.1.2482; before that the job
   died at compile time and reported nothing.
-- **macOS CI is not available on the current plan.** `macos-14` is cancelled
-  with "The configuration ... is not supported", so the probe and suite cannot
-  run there until the account has macOS runners or a Mac is added. The macOS
-  rows are unmeasured, not failed.
+- **macOS is dropped (2026-12-25).** `macos-14` could not run on the current plan, and the
+  macOS target is no longer part of the roadmap.
 
 ## Appendix B, answered
 
@@ -61,7 +59,7 @@ runners at v0.1.2482. Run detail: `docs/platform-p0.md`.
 | 7 | Does `manager_killer` find the right processes through `Win32::Process::Info`/`tasklist`? | **Linux:** yes, and now scoped to its own checkout (`t/78`, plus the two-checkout run). **Windows:** open — the script reads `/proc` directly and the `Platform::Process` Windows backend is not written. | The P1 backend; see the checkout-identity note below. |
 | 8 | Do the XS modules build and load under the chosen Strawberry Perl? | **Proven.** The `windows-latest` runner builds and loads the set: CryptX 0.091, DBD::SQLite 1.78, Net::SSLeay 1.96, Sereal 7.001, Mojolicious 9.54, `missing_required: []`. The only modules absent are `ReadWriteFork` and `IO::Pty` — the two the P1 process layer replaces. | Nothing for P0; keep the job green as the regression guard. |
 | 9 | Do the fixed and tunnel port ranges pass Windows Firewall on a private network? | **Open.** On Linux the app's Daemons bind `0.0.0.0` (46200-46205); the master's private surfaces bind `127.0.0.1` (46207-46209), so only the app range needs a rule. | An installer rule for the app range on private networks; an acceptance run on a real LAN. |
-| 10 | Does the Qt shell's `--probe`, the app-key bridge and the plain loopback WS path all pass? | **Partial.** The shared ws port bound and the worker answered (ws round trips in `t/228`); the Qt shell and the app-key bridge ran on the house box but not against a portable tree — the smoke box had no display. | Run the desktop app against a portable tree on a Linux desktop or VM; then macOS and Windows. |
+| 10 | Does the Qt shell's `--probe`, the app-key bridge and the plain loopback WS path all pass? | **Partial.** The shared ws port bound and the worker answered (ws round trips in `t/228`); the Qt shell and the app-key bridge ran on the house box but not against a portable tree — the smoke box had no display. | Run the desktop app against a portable tree on a Linux desktop or VM; then Windows. |
 
 ### VM200 evidence (2026-11-10)
 
@@ -86,7 +84,7 @@ Windows 11 x64, 4 cores/8 GB, on ks5; `.shots/AGENT-CHECKPOINT.md` v0.1.2536-261
    (`Domain/Process.pm:374`, `Domain/Coding.pm:640`, `Domain/House.pm:552`,
    `Domain/Network.pm:511`, `Manager/Part06.pm:200,256`, `President.pl:712`,
    `parent_guard.pl:44`, `President/prefork_autoscale.pl:32`) with one supervised
-   spawn: `Win32::Process` plus a Job Object on Windows, `posix_spawn` on macOS.
+   spawn: `Win32::Process` plus a Job Object on Windows.
 2. **Checkout identity without `/proc`.** The sweeps now keep to their own
    checkout by reading `/proc/<pid>/cwd` (`jawn` `pid_in_tree`,
    `scripts/manager_killer.pl --cwd`). Windows does not hand out another
@@ -94,11 +92,10 @@ Windows 11 x64, 4 cores/8 GB, on ks5; `.shots/AGENT-CHECKPOINT.md` v0.1.2536-261
    **absolute** checkout path (the command line then names the checkout) or pass
    `JAWNOS_TREE` in the child environment. Do not rebuild the Linux trick on
    Windows.
-3. **`Platform::Process` backends.** macOS (`ps`/`sysctl`) and Windows
-   (`tasklist`/`Win32::Process`) replace the `/proc` reads in the reaper, the
-   guard and `manager_killer`.
+3. **`Platform::Process` backend.** Windows (`tasklist`/`Win32::Process`)
+   replaces the `/proc` reads in the reaper, the guard and `manager_killer`.
 4. **XS in CI.** The Windows job already proves the set builds and loads; keep
-   it green and pinned, and add the macOS job once a runner exists.
+   it green and pinned.
 5. **Qt and WS against a portable tree.** `--probe`, the app-key bridge and a ws
    round trip with no Prefork behind them.
 
@@ -135,8 +132,7 @@ the test numbers (`t/227`, `t/230`, `t/240`, `t/242`-`t/246`) are in
 One row is left as a stop condition: **Q6**, if the minimum Windows version
 gives no Job Object equivalent for the guard. That would stop the native path
 and take `docs/migration-roadmap.md` (roadmap §10). **Q8 is proven** on a real
-Windows runner, and the macOS backend is a design risk rather than a measured
-one until a Mac or macOS runners exist.
+Windows runner.
 
 ## Security hardening note
 

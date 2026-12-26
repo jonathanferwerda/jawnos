@@ -1,4 +1,4 @@
-# Native Windows and macOS Roadmap
+# Native Windows Roadmap
 
 **Status:** 2026-11-10. P0 is **done** — the go/no-go is GO and the portable suite is green
 (333 files, 14,493 assertions at v0.1.2477, `docs/platform-go-no-go.md:35-36`). P1 is **done on
@@ -8,7 +8,7 @@ and a trivially easy clean install have landed and been exercised on VM200; rest
 and the CLI is verified (four consecutive restarts, v0.1.2676), and the Windows installer bundle is
 built and verified on VM200 (v0.1.2695). P3 remains in progress for the single signed Setup.exe
 (an MSI is built, live-install verified and published; see P3), the reproducible runtime build, the Qt shell/tray and
-the remaining platform bodies. P2 (macOS) is deferred until a Mac or a macOS CI runner exists.
+the remaining platform bodies. macOS is dropped (2026-12-25); this roadmap covers Windows only.
 Runbook and acceptance checklist: `docs/platform-p0.md`.
 **Related:** `desktop/README.md` (the Qt shell and today's supervisor),
 `docs/migration-roadmap.md` (the Go path, the alternative endgame),
@@ -20,7 +20,7 @@ second native-port plan.
 
 ## 1. Charter
 
-Ship JawnOS as a **native, installable program** on Windows and macOS: the same house, the same
+Ship JawnOS as a **native, installable program** on Windows: the same house, the same
 `device=computer` capabilities as the Linux desktop, the Perl tree running on the **same loopback
 and the same filesystem** as the Qt shell, with no Docker, no WSL, and no external Perl/Python
 requirement.
@@ -36,7 +36,7 @@ Three intents, in priority order:
 3. **A normal install.** Double-click, first run, tray/menu bar, autostart, auto-update, uninstall.
    No terminal, no `perl`, no `python` for the person using it.
 
-Qt already supplies the UI engine on all three platforms. The work here is the server's
+Qt already supplies the UI engine on Linux and Windows. The work here is the server's
 **process/socket/platform layer** and the **host hardware lane** — not another UI port.
 
 ## 2. Decisions
@@ -45,22 +45,22 @@ Accepted 2026-11-08, unless marked otherwise.
 
 | # | Decision | State | Note |
 |---|---|---|---|
-| D1 | Windows and macOS are **full house machines** (`device=computer`) | **accepted** | Feature parity with the Linux desktop, not a remote client. |
+| D1 | Windows is a **full house machine** (`device=computer`) | **accepted** | Feature parity with the Linux desktop, not a remote client. |
 | D2 | The server is **local** to the shell, on the same loopback | **accepted** | No remote server and no container/VM boundary in the desktop build. |
-| D3 | macOS is **native**: a notarized `.app` with a bundled relocatable Perl 5.40 | **accepted** | POSIX means `fork`, threads, signals, PTY and UNIX sockets keep working. |
+| D3 | macOS is **dropped** (2026-12-25) | **dropped** | This roadmap covers Windows native only; macOS is not a target. |
 | D4 | Windows is **pure native**: a signed per-user `Setup.exe` (Inno Setup 6) over a bundled Perl runtime | **accepted 2026-11-11** | No WSL and no Docker dependency. Direct distribution (D9) does not need MSI. An MSI is built from the same payload (`installer/windows/jawnos.wxs`, `build-msi.ps1`; v0.1.4187, 448 MB): administrative extraction and a file-only install/uninstall match the payload, and the live seed/ticket action passed on VM200 (2026-12-02). The MSI is published alongside the v0.1.4187 Setup in the `releases` feed; the signed Setup remains the release path. MSIX is rejected because package identity fights the in-tree update and the LAN/firewall model. This is the largest risk; see §6.1 and §10. |
 | D5 | Ports are a **bounded range**: fixed base plus offsets, plus a configured tunnel range | **accepted** | Replaces the random `50000–65000` tunnel pool. |
 | D6 | Docker is not a deployment target | **accepted 2026-12-25** | The headless server runs directly from a checkout (`./jawn`); not the desktop. |
 | D7 | Qt WebEngine stays the default UI engine; WebKitGTK is an opt-in second engine behind the host seam | **amended 2026-12-12** | `docs/webengine-interface.md` §6 as taken: `engine.py` capability registry, probed RTC with a Qt sidecar where a build has none; Ladybird deferred (not embeddable, not packaged). The long-term A-engine direction with B as the current checkpoint is `docs/compositor-backed-engine.md`; Qt stays the default until that engine clears the matrix. |
 | D8 | Keep Perl for this roadmap | **accepted for now** | The Go migration is the alternative if the Windows process model proves too expensive. |
-| D9 | Direct distribution first, not the App Store or Microsoft Store | **accepted 2026-11-11** | The Windows artifact is the project's signed `Setup.exe`, not a Store package; macOS sandbox would block child processes and broad file access. |
-| D10 | **Windows first; macOS deferred** until a Mac or a macOS CI runner exists | **accepted 2026-11-10** | Windows has a real box (VM200) and carries the process-model risk that P0 named; macOS cannot be measured without hardware or runners, so P2 waits rather than blocking P3. |
+| D9 | Direct distribution first, not the Microsoft Store | **accepted 2026-11-11** | The Windows artifact is the project's signed `Setup.exe`, not a Store package. |
+| D10 | **Windows only; macOS dropped** | **accepted 2026-12-25** | The roadmap covers the Windows native install; macOS is no longer a target. |
 
 ## 3. Resolved questions (2026-11-08)
 
 The original Q1–Q10 are answered here. The reasoning and the runbook are in
 `docs/platform-p0.md`; the answers that need a real machine are proposals for the
-P2/P3 exits, not measurements.
+P3/P4 exits, not measurements.
 
 | # | Question | Answer |
 |---|---|---|
@@ -68,12 +68,11 @@ P2/P3 exits, not measurements.
 | Q2 | Prefork on a desktop | **No prefork; one `Mojo::Server::Daemon` per purpose.** Target 3 concurrent request slots (today's desktop resting count). One Daemon grows in concurrent connections, not in blocking parallel work; if the measured blocking surface is too large, the portable fallback is N Daemons behind a small loopback dispatcher (P3), or the work moves to Minion. |
 | Q3 | subprocessor fork model | **Split, do not convert.** Resident loops and servers become supervised processes; durable one-shots become Minion jobs; request-scoped work stays a fork. Windows runs one Daemon per server, one consolidated loops process, one Minion worker, and the BLE helper. |
 | Q4 | ConPTY or pipe | **Plain pipe.** The master never writes to the tree; a pipe only needs the tree's stdout autoflushed. No PTY use exists outside the master runner. |
-| Q5 | Control/log/watch transport | **Loopback TCP plus a per-boot token on Windows; AF_UNIX on macOS/Linux.** Protocols stay one JSON line (control/log) and length-prefixed Sereal (watch); only the socket constructor and token check change. Implemented in `lib/JawnOS/Transport.pm` (slice 2), and extended to the worker surfaces (alarm, memory, ws, mailws) in slice 4. |
+| Q5 | Control/log/watch transport | **Loopback TCP plus a per-boot token on Windows; AF_UNIX on Linux.** Protocols stay one JSON line (control/log) and length-prefixed Sereal (watch); only the socket constructor and token check change. Implemented in `lib/JawnOS/Transport.pm` (slice 2), and extended to the worker surfaces (alarm, memory, ws, mailws) in slice 4. |
 | Q6 | Always-on | **Tray/menu bar plus a login item, not a service.** The desktop house needs the user session for audio, camera and the GUI; the headless server keeps systemd. When no user is logged in, the desktop house is down. |
-| Q7 | macOS data directory | **Tree copy in `~/Library/Application Support/JawnOS`; runtime state in `~/.president`.** Add `JAWNOS_DIR` and `JAWNOS_DATA_DIR`; updates replace the tree copy and never the data. |
 | Q8 | Reception and hardware wallet | **Later, both.** Reception is a BlueZ/SCO/PipeWire project with a native helper; the wallet is opt-in vendor drivers. Ship "not on this platform" stubs, not implementations. |
-| Q9 | Minimum OS/CPU | **Propose Windows 10 21H2+/11 x64 and macOS 13+ arm64/x64.** Verify the PySide6 wheel minima in CI. No Windows ARM64 in v1. A pipe removes ConPTY's 1809 floor as a constraint. |
-| Q10 | Hardware test plan | **One Apple Silicon Mac, one Windows 11 x64 mini-PC, a Pico 2 W, a watch, a deck, a USB BT dongle, an IPP printer and a USB serial board.** CI probes; the hardware acceptance run is recorded per version. |
+| Q9 | Minimum OS/CPU | **Propose Windows 10 21H2+/11 x64.** Verify the PySide6 wheel minima in CI. No Windows ARM64 in v1. A pipe removes ConPTY's 1809 floor as a constraint. |
+| Q10 | Hardware test plan | **One Windows 11 x64 mini-PC, a Pico 2 W, a watch, a deck, a USB BT dongle, an IPP printer and a USB serial board.** CI probes; the hardware acceptance run is recorded per version. |
 
 ## 4. What Qt already solved
 
@@ -89,7 +88,7 @@ P2/P3 exits, not measurements.
   PySide6 is absent.
 
 The seed of this plan was the old Windows note in `desktop/README.md` (`core_win` plus a WinRT BLE
-backend). It is not enough: macOS, the server process model, paths, secrets, ports and the hardware
+backend). It is not enough: the server process model, paths, secrets, ports and the hardware
 lane all need a home.
 
 ## 5. Target shape
@@ -104,8 +103,8 @@ flowchart TB
 
   Shell <-->|"loopback: control · log · health · wss"| Server
   Server <-->|"loopback: 45999 / native API"| Helpers
-  Shell -->|"camera · mic · display"| OS["Windows / macOS"]
-  Helpers -->|"CoreBluetooth / WinRT · CoreAudio / WASAPI · CUPS / spooler"| OS
+  Shell -->|"camera · mic · display"| OS["Windows"]
+  Helpers -->|"WinRT · WASAPI · spooler"| OS
 ```
 
 The shell stays the supervisor it already is (`desktop/jawnos_desktop/core.py`): it starts the
@@ -152,10 +151,10 @@ Candidate design (confirmed or rejected by the P0 spike):
 - The master's PTY becomes ConPTY (Windows 10 1809+) or a plain pipe; the tree's output is
   line-oriented, so a pipe may be enough.
 - Control/log/watch move to loopback TCP plus a token on Windows; UNIX sockets stay on
-  macOS/Linux. The protocol is already one JSON line in, one JSON line out
+  Linux. The protocol is already one JSON line in, one JSON line out
   (`perl/control.pl:223-233`), so the transport is the only change.
-- Process listing uses `Win32::Process::Info`/`Proc::ProcessTable`/`tasklist` on Windows and
-  `ps`/`sysctl` on macOS, behind one interface.
+- Process listing uses `Win32::Process::Info`/`Proc::ProcessTable`/`tasklist` on Windows,
+  behind one interface.
 
 **P0 must prove this on Linux before a Windows box exists**: implement the no-fork, no-PTY,
 TCP-control "portable mode" on Linux and run a smoke house plus the suite. If the tree cannot boot
@@ -175,28 +174,27 @@ and serve without `fork`/PTY/UNIX sockets, native Windows is a rewrite, and the 
 - Copy the tree into the platform data directory on first run, the way `desktop/install.sh` copies
   to `~/.local/share/jawnos/desktop`, and run from there. Mutable state lives beside the copy; code
   updates replace the copy.
-- Platform paths: `%LOCALAPPDATA%\JawnOS` and `%APPDATA%\JawnOS` on Windows;
-  `~/Library/Application Support/JawnOS` on macOS. Add explicit env overrides (`JAWNOS_DIR`,
-  `JAWNOS_DATA_DIR`) instead of relying on `$HOME`.
+- Platform paths: `%LOCALAPPDATA%\JawnOS` and `%APPDATA%\JawnOS` on Windows. Add explicit env
+  overrides (`JAWNOS_DIR`, `JAWNOS_DATA_DIR`) instead of relying on `$HOME`.
 - Name rules: Windows reserved names (`CON`, `NUL`, `COM1`, …), the characters `<>:"/\|?*`, long
-  paths, and case-insensitive NTFS/APFS. `subs::path_name`, `html_name` and `http_name` are the
+  paths, and case-insensitive NTFS. `subs::path_name`, `html_name` and `http_name` are the
   existing sanitizers; add a platform-specific component check.
 - `JAWNOS_FOLDERS` uses `:` as a separator; on Windows a host path such as `C:\Music` contains a
   colon. Keep the list to container/data-dir paths, or move it to a JSON list.
 - Line endings, executable bits, symlinks and `chmod 0600` all differ. The ticket store
-  (`desktop/jawnos_desktop/secrets.py:7-10`) needs Keychain on macOS and Credential Manager/DPAPI on
-  Windows; the Fernet file remains the fallback.
+  (`desktop/jawnos_desktop/secrets.py:7-10`) needs Credential Manager/DPAPI on Windows; the
+  Fernet file remains the fallback.
 
 ### 6.3 Network and discovery
 
 - Interface parsing and neighbours live in `lib/JawnOS/Platform/Net.pm` (Linux backend) and are
   called by `Device.pm`, `Edt.pm` and `manager_configure2.pm`; the module keeps the ifconfig/ip
-  shapes and exposes parsers for fixtures. macOS has different interface names and no `ip`;
-  Windows has `ipconfig`/`Get-Net*` and `netstat -ano` (their backends are P2/P3).
+  shapes and exposes parsers for fixtures. Windows has `ipconfig`/`Get-Net*` and `netstat -ano`
+  (its backend is P3).
 - mDNS: `avahi-browse`/`avahi-publish-service` live in `lib/JawnOS/Platform/Mdns.pm`, called by
-  `Edt.pm` and `Network.pm`; macOS uses `dns-sd` and Windows the DNS-SD/WinRT API in P2/P3.
-- Tailscale: the macOS app/CLI and the Windows service replace the Linux `tailscale` binary; the
-  interface filters need `utun` and `Tailscale`. The in-app VPN controls
+  `Edt.pm` and `Network.pm`; Windows uses the DNS-SD/WinRT API in P3.
+- Tailscale: the Windows service replaces the Linux `tailscale` binary; the
+  interface filters need `Tailscale`. The in-app VPN controls
   (`Warehouse.pm:756+`, `scripts/jawnos_network.pl`) must call the platform CLI.
 - LAN scanning and presence run on the host, so they see the real LAN. There is no port publish and
   no NAT.
@@ -206,23 +204,23 @@ and serve without `fork`/PTY/UNIX sockets, native Windows is a rewrite, and the 
 ### 6.4 Hardware lane
 
 - **BLE**: `ble.py` is BlueZ/D-Bus (`ble.py:64-68`) and binds `127.0.0.1:45999`
-  (`ble.py:1485-1495`). Port it to CoreBluetooth (macOS) and WinRT (Windows) behind the same JSON
+  (`ble.py:1485-1495`). Port it to WinRT (Windows) behind the same JSON
   protocol and port. The server and the bridge are on the same loopback, so no host-agent boundary
   is needed.
 - **Audio, TTS, music**: `pactl`/`pacat` (`perl/Music/01_remote_audio_receiver.pl:177-187`,
-  `02_remote_audio_stream.pl:70-80`) and `wpctl`/`amixer` (`Pay2.pm:614-626`) become CoreAudio on
-  macOS and WASAPI on Windows. Bundle Piper/espeak/sox; macOS `say` remains a fallback. Decide
+  `02_remote_audio_stream.pl:70-80`) and `wpctl`/`amixer` (`Pay2.pm:614-626`) become WASAPI on
+  Windows. Bundle Piper/espeak/sox. Decide
   whether real-time remote audio is in the first release or later parity.
 - **Reception**: `lib/JawnOS/Sco/`, `perl/sco/sco_helper.c` and PipeWire are Linux-specific. A
-  native macOS (IOBluetooth/CoreAudio) and Windows (Bluetooth/WASAPI) implementation is a separate
+  native Windows (Bluetooth/WASAPI) implementation is a separate
   project; mark it `later` unless it is required for the first release.
 - **Serial/firmware**: `/dev/ttyACM*` and `/dev/ttyUSB*` (`Part34.pm:382-437`,
-  `manager_embedded.pm:343-353`) become `/dev/cu.usbmodem*` and `COM*`. Bundle PlatformIO; OTA is
+  `manager_embedded.pm:343-353`) become `COM*`. Bundle PlatformIO; OTA is
   unchanged.
-- **Printing**: CUPS works on macOS; Windows needs a spooler backend instead of
+- **Printing**: Windows needs a spooler backend instead of
   `lpstat`/`lp`/`lpadmin` (`Printer2.pm:58-68`).
-- **Clipboard, notifications and open-with**: `xclip`, `notify-send` and `xdg-open` become `pbcopy`
-  / `osascript` / `open` on macOS and the Win32 clipboard / toast / `ShellExecute` on Windows.
+- **Clipboard, notifications and open-with**: `xclip`, `notify-send` and `xdg-open` become the
+  Win32 clipboard / toast / `ShellExecute` on Windows.
 - **Camera, microphone, screen capture**: Qt WebEngine grants these to the house origins
   (`qt_shell.py:717-732`); the OS privacy settings and entitlements are part of packaging.
 - **Hardware wallet**: vendor drivers on each platform; opt-in as on Linux.
@@ -243,51 +241,48 @@ container. Keep them:
   install.
 - The plain WS shortcut in `ws_url_for` (`Part35.pm:532-540`) keeps working because the page and the
   server are on the same loopback. No certificate or publish workaround is needed.
-- Add installer firewall rules for the fixed range and the tunnel range on private networks; macOS
-  prompts per signed binary, so sign early and keep a stable bundle id.
+- Add installer firewall rules for the fixed range and the tunnel range on private networks.
 - Keep IPv4 for the first release; IPv6 is a later decision.
 
 ## 7. Capability matrix
 
 `Must` = first native release; `Should` = next; `Later` = parity after the core works.
 
-| Capability | Linux today | macOS target | Windows target | Priority |
-|---|---|---|---|---|
-| Qt app shell, tray/menu bar, autostart | yes | native `.app` | native `Setup.exe` + MSI | Must |
-| Web UI, app-key bridge, peer windows, Browse | yes | Qt | Qt | Must |
-| BLE bridge (watches/boards) | BlueZ | CoreBluetooth | WinRT | Must |
-| Watch/teletype HTTP+WS | yes | direct | direct | Must |
-| Chat / WebRTC / mic / camera / screen | Qt | Qt + OS permissions | Qt + OS permissions | Must |
-| Music remote audio | PipeWire | CoreAudio | browser (WebAudio) | Must |
-| TTS / voice | Piper/espeak/sox | CoreAudio + `say` | browser (WebAudio) | Must |
-| LAN discovery, presence, mDNS | ifconfig/avahi | native DNS-SD | native DNS-SD | Must |
-| Tailscale / tailnet controls | CLI | app/CLI | service/CLI | Must |
-| Notifications, clipboard, open-with | xclip/notify-send | native | native | Must |
-| File manager / Folders | yes | native paths | native paths | Must |
-| Backup / restore | yes | port | port | Must |
-| Auto-update | Linux shell | Sparkle or custom | custom updater | Must |
-| First-run + unlock code in the app | Linux shell | new | new | Must |
-| Serial / USB firmware | `/dev/tty*` | `/dev/cu.*` | `COM*` | Must |
-| Printing | CUPS | CUPS | spooler | Should |
-| Scanners / ZBar | bundled | bundled | bundled | Should |
-| Reception (screened calls) | BlueZ/SCO/PipeWire | native rewrite | native rewrite | Later |
-| Hardware wallet | opt-in | vendor | vendor | Later |
+| Capability | Linux today | Windows target | Priority |
+|---|---|---|---|
+| Qt app shell, tray/menu bar, autostart | yes | native `Setup.exe` + MSI | Must |
+| Web UI, app-key bridge, peer windows, Browse | yes | Qt | Must |
+| BLE bridge (watches/boards) | BlueZ | WinRT | Must |
+| Watch/teletype HTTP+WS | yes | direct | Must |
+| Chat / WebRTC / mic / camera / screen | Qt | Qt + OS permissions | Must |
+| Music remote audio | PipeWire | browser (WebAudio) | Must |
+| TTS / voice | Piper/espeak/sox | browser (WebAudio) | Must |
+| LAN discovery, presence, mDNS | ifconfig/avahi | native DNS-SD | Must |
+| Tailscale / tailnet controls | CLI | service/CLI | Must |
+| Notifications, clipboard, open-with | xclip/notify-send | native | Must |
+| File manager / Folders | yes | native paths | Must |
+| Backup / restore | yes | port | Must |
+| Auto-update | Linux shell | custom updater | Must |
+| First-run + unlock code in the app | Linux shell | new | Must |
+| Serial / USB firmware | `/dev/tty*` | `COM*` | Must |
+| Printing | CUPS | spooler | Should |
+| Scanners / ZBar | bundled | bundled | Should |
+| Reception (screened calls) | BlueZ/SCO/PipeWire | native rewrite | Later |
+| Hardware wallet | opt-in | vendor | Later |
 
 ## 8. Phases
 
-**Order (2026-11-10).** P0 → P1 → P3 → P2. P0 and P1 are done, so the phase order no longer
-follows the platform order in the title. Windows comes first because it has a real box (VM200)
-and carries the process-model risk; macOS cannot be measured until a Mac or a macOS CI runner
-exists (`docs/platform-go-no-go.md:46-49`), so it waits. P4 and P5 stay last.
+**Order.** P0 → P1 → P3, then P4 and P5. P0 and P1 are done; P3 is the Windows native install and
+the active lane. P2 (macOS) is dropped (2026-12-25). P4 and P5 stay last.
 
 ### P0 — decisions and spikes — DONE 2026-11-09
 
 - Answer Q1–Q10, especially Q1 (Perl runtime), Q2 (prefork), Q3 (fork/threads) and Q5 (sockets).
 - Implement **portable mode on Linux**: a capability flag turns off `fork`, Prefork, PTY and UNIX
   sockets; control/log/watch move to loopback TCP. Run a smoke house and the suite in that mode.
-- Put `/proc` and network parsing behind a module and test the macOS implementation against recorded
+- Put `/proc` and network parsing behind a module and test the parsers against recorded
   fixtures on Linux.
-- Stand up CI compile jobs for Strawberry Perl and macOS Perl; add a `scripts/platform_probe.pl`
+- Stand up a CI compile job for Strawberry Perl; add a `scripts/platform_probe.pl`
   that reports fork/PTY/socket/BLE/audio/serial capabilities.
 - Write the hardware acceptance checklist and choose the machines (or the rental).
 
@@ -299,13 +294,13 @@ exists (`docs/platform-go-no-go.md:46-49`), so it waits. P4 and P5 stay last.
 - [x] Portable servers: `Mojo::Server::Daemon` instead of Prefork, a pipe instead of a PTY, and `use threads` removed
 - [x] `lib/JawnOS/Transport.pm`: control/log/watch over loopback TCP with a per-boot token, while native keeps AF_UNIX
 - [x] Runbook and hardware acceptance checklist: `docs/platform-p0.md`
-- [x] CI probe jobs for Linux, Windows and macOS (Windows/macOS report-only until hardware)
-- [x] Process identity, state, CPU ticks and the process-group scan behind `lib/JawnOS/Platform/Process.pm` (Linux backend; macOS/Windows to follow)
+- [x] CI probe jobs for Linux and Windows (Windows report-only until hardware)
+- [x] Process identity, state, CPU ticks and the process-group scan behind `lib/JawnOS/Platform/Process.pm` (Linux backend; Windows to follow)
 - [x] The websocket worker, mailws, alarm and memory sockets off `IO::Socket::UNIX` at compile time (the worker tail rides TCP in portable mode)
-- [x] Network parsing (interfaces, routes, neighbours) and mDNS browse/publish behind `lib/JawnOS/Platform/Net.pm` and `Mdns.pm` (Linux backends; macOS/Windows to follow)
+- [x] Network parsing (interfaces, routes, neighbours) and mDNS browse/publish behind `lib/JawnOS/Platform/Net.pm` and `Mdns.pm` (Linux backends; Windows to follow)
 - [x] Portable smoke house and suite green on a spare checkout — 333 files, 14,493 assertions at v0.1.2477 (`docs/platform-go-no-go.md:35-36`)
 
-The portable path is behind `JAWNOS_PORTABLE`; native Linux/macOS behaviour is
+The portable path is behind `JAWNOS_PORTABLE`; native Linux behaviour is
 unchanged, so this is a spike, not a migration.
 
 **Exit:** a written go/no-go on the Windows process model, and a Linux house running in portable
@@ -317,19 +312,19 @@ The abstraction is real: every platform question is asked of a seam, each seam k
 behaviour, and a platform that cannot answer gets an empty result rather than a crash. `Process`,
 `Net` and `Mdns` landed in P0; P1 added `Audio`, `Serial`, `Print`, `Shell`, `Paths` and `Ports` and
 folded the remaining call sites onto the seams that already existed. Most of the platform-specific
-bodies are deliberately the P2/P3 work in the last column; the Windows runner and no-fork process
+bodies are deliberately the P3 work in the last column; the Windows runner and no-fork process
 model have already landed (P3, below).
 
 | Module | State on Linux | Platform branch |
 |---|---|---|
-| `Platform::Process` | `/proc` identity, state, CPU ticks and the group scan; P1 folded the request-side readers, the master and `manager_killer` onto it | `ps`/`sysctl` (P2), `Win32::Process`/`tasklist` (P3) |
-| `Platform::Net` | `ip`/`ifconfig`/`route`/`arp` parsers; P1 moved hostname and own-address reads here | `ifconfig`/`route`/`netstat` (P2), `ipconfig`/`Get-Net*` (P3) |
-| `Platform::Mdns` | Avahi browse and publish | `dns-sd` (P2), the DNS-SD API (P3) |
-| `Platform::Audio` | pactl, then wpctl, then amixer; devices, volume, default, player/recorder argv | CoreAudio (P2); Windows hears sound in the browser, not through this seam |
-| `Platform::Serial` | `/dev/ttyACM*` and `/dev/ttyUSB*`, stty, the shared console protocol | `/dev/cu.*` (P2), `COM*` (P3) |
-| `Platform::Print` | the CUPS client, ipptool ink, scanimage | CUPS (P2), the spooler (P3) |
-| `Platform::Shell` | clipboard, opener, notification, terminal list | `pbcopy`/`open`/`osascript` (P2), `clip`/`ShellExecute`/toasts (P3) |
-| `Platform::Paths` | XDG install roots, `tool_path`, a temp that can fall back | Application Support (P2), `LOCALAPPDATA`/`%TEMP%` (P3) |
+| `Platform::Process` | `/proc` identity, state, CPU ticks and the group scan; P1 folded the request-side readers, the master and `manager_killer` onto it | `Win32::Process`/`tasklist` (P3) |
+| `Platform::Net` | `ip`/`ifconfig`/`route`/`arp` parsers; P1 moved hostname and own-address reads here | `ipconfig`/`Get-Net*` (P3) |
+| `Platform::Mdns` | Avahi browse and publish | the DNS-SD API (P3) |
+| `Platform::Audio` | pactl, then wpctl, then amixer; devices, volume, default, player/recorder argv | Windows hears sound in the browser, not through this seam |
+| `Platform::Serial` | `/dev/ttyACM*` and `/dev/ttyUSB*`, stty, the shared console protocol | `COM*` (P3) |
+| `Platform::Print` | the CUPS client, ipptool ink, scanimage | the spooler (P3) |
+| `Platform::Shell` | clipboard, opener, notification, terminal list | `clip`/`ShellExecute`/toasts (P3) |
+| `Platform::Paths` | XDG install roots, `tool_path`, a temp that can fall back | `LOCALAPPDATA`/`%TEMP%` (P3) |
 | `Platform::Ports` | base-relative duty and transport tables, the configured tunnel range | none: the numbers are shared |
 | `Platform::Job`, `Server`, `TLS`, `Runner` | one job/server launcher, the local certificate, the runner seam (`ReadWriteFork` on Unix); the Windows runner (`Runner/Windows.pm`, v0.1.2508, `t/231`/`t/232`), no-fork servers (`Server.pm`, v0.1.2530) and named jobs (`Job.pm`, v0.1.2532) landed on VM200 | the Job Object guard remains; the Windows `Process` backend landed (v0.1.2589, `t/227`) |
 
@@ -337,7 +332,7 @@ model have already landed (P3, below).
   each Linux implementation preserves today's behaviour: `t/227` (Process), `t/230` (Net), `t/240`
   (Ports), `t/242` (Audio), `t/243` (Print), `t/244` (Paths), `t/245` (Shell), `t/246` (Serial).
 - [x] `desktop/jawnos_desktop/core.py` split into `core_paths`, `core_process`, `core_secrets`,
-  `core_autostart` and `core_shell`; their macOS/Windows branches are P2/P3.
+  `core_autostart` and `core_shell`; their Windows branches are P3.
 - [x] Every new domain sub is in `lib/JawnOS/Domain/Loader.pm` (`t/91`), every new Manager helper in
   `lib/JawnOS/Manager/Index.pm` + `Declarations.pm` (`t/54`), and every new test has a
   `# tests-for:` header (`t/99`).
@@ -497,23 +492,24 @@ shell is still to do.
 
 ### P5 — release and QA
 
-- A three-platform CI matrix (Linux, macOS, Windows), installer tests, offscreen Qt tests, and the
+- A two-platform CI matrix (Linux, Windows), installer tests, offscreen Qt tests, and the
   hardware acceptance run recorded against a version.
 - Help topics and the first-run wizard: the unlock code, ports, BLE, audio and the family of
   platform permissions belong in the app, not in a terminal or a container log.
 - A support matrix (OS versions, CPU architectures, known hardware limits).
 
-## 9. Test and hardware strategy (one Windows VM, no Mac, 2026-11-10)
+## 9. Test and hardware strategy (2026-12-25)
 
-One Windows box exists today — **VM200** (`win11-p0`, Windows 11 x64, 4 cores/8 GB, on ks5) —
-and there is no Mac. The hardware lane below stands as the acceptance rig.
+The Windows test box was **VM200** (`win11-p0`, Windows 11 x64, 4 cores/8 GB, on ks5); it was
+retired on 2026-12-25 and can be recreated when the Windows lane needs it. The hardware lane
+below stands as the acceptance rig.
 
-- **CI first.** Use macOS and Windows runners for `perl -c`, the platform unit tests and
+- **CI first.** Use a Windows runner for `perl -c`, the platform unit tests and
   `QT_QPA_PLATFORM=offscreen`. The UI acceptance still needs a real Qt WebEngine desktop view; a
   headless browser does not prove it (`docs/AGENTS-web.md`).
 - **Portable mode on Linux** is the Windows proxy: run the suite with `fork`, PTY and UNIX sockets
   disabled. This catches POSIX assumptions before a Windows machine exists.
-- **Hardware lane.** The acceptance rig: an Apple Silicon Mac, a Windows 11 x64 mini PC, a BLE 5
+- **Hardware lane.** The acceptance rig: a Windows 11 x64 mini PC, a BLE 5
   adapter with a NUS watch/board, a USB serial board, a printer and an audio device. Borrow or rent
   until the project owns one of each.
 - **Probe.** `scripts/platform_probe.pl` (and the shell's `--probe`) reports what the machine can do;
@@ -529,27 +525,27 @@ and there is no Mac. The hardware lane below stands as the acceptance rig.
 | XS modules (CryptX, Sereal, DBD::SQLite) do not build reproducibly on Windows | Medium | High | Q1; pin versions; build in CI; ship a prebuilt runtime. |
 | PTY semantics: the master relies on terminal buffering or TTY detection | Medium | Medium | ConPTY first, pipe fallback; test the master's output parsing. |
 | mDNS/firewall/LAN discovery differs or is blocked | Medium | High | Native DNS-SD, installer firewall rules, acceptance on a real LAN. |
-| macOS notarization, entitlements or App Nap | Medium | Medium | Sign early, test on a clean Mac, prevent background suspension. |
 | Audio/reception parity is much more than a backend swap | High | Medium | `Must`/`Should`/`Later` matrix; defer reception. |
-| Three platform implementations drift | Medium | High | Thin interface, shared fixtures, one probe; no copy-pasted probes. |
+| Two platform implementations drift | Medium | High | Thin interface, shared fixtures, one probe; no copy-pasted probes. |
 | Scope creep from "full house" | High | Medium | The capability matrix is the contract; `Later` is allowed. |
 | Signing/auto-update/installer friction | Medium | Medium | Choose the update mechanism early; test upgrade and uninstall. |
 | The Go migration makes this work obsolete | Medium | Medium | Keep the platform seam thin; the Go path can reuse the interfaces. |
 
 ## 11. Definition of done
 
-- A person installs a signed app on a clean macOS and a clean Windows machine, double-clicks it,
+- A person installs a signed app on a clean Windows machine, double-clicks it,
   completes first run, and the house is up as `device=computer`.
 - Every `Must` row in §7 passes on real hardware; `Should` and `Later` are recorded, not silently
   missing.
 - No WSL, Perl, Python or terminal is required by the user.
-- Linux behavior is unchanged, and the suite is green on all three platforms.
+- Linux behavior is unchanged, and the suite is green on both platforms.
 - Backup/restore, auto-update and uninstall work; the database stays per device.
 
 ## 12. Not in this roadmap
 
 - **Docker or WSL as the desktop runtime.** The headless server runs directly (`./jawn`);
   WSL is explicitly rejected for the desktop.
+- **macOS.** Dropped 2026-12-25; this roadmap covers Windows native only.
 - **The Go rewrite.** It remains the alternative if P0 fails, and the strategic endgame in
   `docs/migration-roadmap.md`.
 - **App Store or Microsoft Store distribution.** Direct, signed distribution first; sandboxing is a
