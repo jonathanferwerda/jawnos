@@ -287,9 +287,9 @@ pub use trust::{
 pub use update::{
     apply_staged_host_update, check_staged_host, host_previous_path, read_manifest_sidecar,
     rollback_staged_host, staged_host_manifest, update_manifest_path, update_state_path,
-    write_manifest_sidecar, EngineVersion, UpdateCadence, UpdateChannel, UpdateError,
-    UpdatePolicy, UpdateStatus, UpdateManifest, HOST_PREVIOUS_SUFFIX, HOUR_MS,
-    UPDATE_MANIFEST_SUFFIX, UPDATE_STATE_SUFFIX,
+    write_manifest_sidecar, EngineVersion, UpdateCadence, UpdateChannel, UpdateError, UpdatePolicy,
+    UpdateStatus, UpdateManifest, HOST_PREVIOUS_SUFFIX, HOUR_MS, UPDATE_MANIFEST_SUFFIX,
+    UPDATE_STATE_SUFFIX,
 };
 pub use websocket::{
     accept_key, close_payload, compress_permessage_deflate, connect_tcp, decode_frame,

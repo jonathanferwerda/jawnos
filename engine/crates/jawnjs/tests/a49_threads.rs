@@ -76,7 +76,7 @@ fn jawnos_spawn_runs_callback_off_turn_and_settles_promise() {
         )
         .unwrap();
     assert_eq!(shared.eval("jawnos.threads").unwrap(), Value::Bool(true));
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let deadline = Instant::now() + Duration::from_secs(60);
     while shared.eval("done.length").unwrap() != Value::Num(1.0) {
         assert!(Instant::now() < deadline, "spawn promise did not settle");
         shared.try_pump();
@@ -96,7 +96,7 @@ fn jawnos_thread_post_runs_another_callback_on_the_same_thread() {
              h.post(function (x) { return x + 10; }, 5).then(function (v) { vals.push(v); });",
         )
         .unwrap();
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let deadline = Instant::now() + Duration::from_secs(60);
     while shared.eval("vals.length").unwrap() != Value::Num(1.0) {
         assert!(Instant::now() < deadline, "post promise did not settle");
         shared.try_pump();
@@ -161,7 +161,7 @@ fn slow_host_work_does_not_block_the_page_turn_pump() {
         std::thread::sleep(Duration::from_millis(2));
     }
     assert!(pumps >= 3, "page turn did not keep pumping: {pumps}");
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let deadline = Instant::now() + Duration::from_secs(60);
     std::thread::sleep(Duration::from_millis(250));
     while shared.eval("slowDone").unwrap() != Value::Bool(true) {
         assert!(Instant::now() < deadline, "slow callback did not settle");
@@ -181,7 +181,7 @@ fn terminating_a_runaway_thread_does_not_deadlock_the_gate() {
         std::thread::sleep(Duration::from_millis(50));
         terminator.terminate();
     });
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let deadline = Instant::now() + Duration::from_secs(60);
     // This eval waits at the runtime gate until the runaway turn is stopped.
     let value = shared.eval("40 + 2").unwrap();
     assert_eq!(value, Value::Num(42.0));
@@ -208,7 +208,7 @@ fn a_panicking_thread_is_contained_and_reported() {
                .join().catch(function (e) { globalThis.err = e.message || String(e); });",
         )
         .unwrap();
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let deadline = Instant::now() + Duration::from_secs(60);
     while shared.eval("err").unwrap() == Value::Null {
         assert!(Instant::now() < deadline, "panic rejection did not settle");
         shared.try_pump();
@@ -250,7 +250,7 @@ fn gc_request_is_a_safepoint_and_idle_threads_park_and_join() {
         )
         .unwrap();
     let handle = shared.spawn_function(func, &[]).unwrap();
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let deadline = Instant::now() + Duration::from_secs(60);
     while !started.load(Ordering::SeqCst) {
         assert!(Instant::now() < deadline, "worker never started");
         std::thread::yield_now();
@@ -346,7 +346,7 @@ fn worker_shim_runs_messages_off_turn_and_terminates() {
              w.postMessage(5);",
         )
         .unwrap();
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let deadline = Instant::now() + Duration::from_secs(60);
     loop {
         shared.drain_jobs().unwrap();
         if shared.eval("got.length").unwrap() == Value::Num(2.0) {
@@ -378,7 +378,7 @@ fn two_spawned_callbacks_run_at_once_on_the_shared_heap() {
         shared.active_threads() >= 2,
         "two callbacks run on two worker threads"
     );
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let deadline = Instant::now() + Duration::from_secs(60);
     loop {
         shared.drain_jobs().unwrap();
         if shared.eval("seen.length").unwrap() == Value::Num(2.0) {

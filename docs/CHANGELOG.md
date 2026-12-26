@@ -5,6 +5,8 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-26
 
+- v0.1.7454 - engine: fix update re-export ordering and raise jawnjs thread-test deadlines
+- engine: jawn-web next five - A6.4 update cadence, A9.1 AT-SPI bridge, A10 harness rows, A11.2 live measurement, A11.3 default flip
 - v0.1.7453 - engine: record laptop jawn-web live host loop on Sway (job 00000272)
 - v0.1.7452 - land coordinator: broadcast a refused landing as an emergency note
 - v0.1.7451 - compositor: verify jawn-web content views on the table session (job 00000251, partial)
