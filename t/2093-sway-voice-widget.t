@@ -95,6 +95,10 @@ like($widget, qr/set_propagate_natural_height\(True\)/,
 	'a long menu scrolls inside its surface');
 like($widget, qr/self\._menu_close\(\)\n\s+self\._menu_act\(row_id\)/,
 	'choosing a row closes the menu first');
+like($widget, qr/GtkLayerShell\.set_namespace\(\s*win, "jawnos-voice-menu-backdrop"\)/,
+	'a fullscreen backdrop layer surface closes the menu on an outside press');
+like($widget, qr/def _menu_backdrop_press/, 'a press on the backdrop closes the menu');
+like($widget, qr/self\.menu_backdrop\.hide\(\)/, 'and _menu_close hides the backdrop');
 unlike($widget, qr/Gtk\.Menu\(\)/, 'the widget no longer builds a Gtk.Menu popup');
 unlike($widget, qr/popup_at_pointer/, 'nor pops up an unparented xdg_popup');
 

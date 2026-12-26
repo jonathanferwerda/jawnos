@@ -110,6 +110,7 @@ try:
     from PySide6.QtGui import QFontMetrics, QGuiApplication, QIcon
     from PySide6.QtWidgets import (
         QApplication,
+        QFrame,
         QHBoxLayout,
         QInputDialog,
         QLabel,
@@ -127,7 +128,7 @@ except Exception as exc:  # ImportError, or a broken Qt installation
     def Signal(*_args, **_kwargs):
         return None
 
-    QApplication = QHBoxLayout = QInputDialog = QLabel = QMenu = None
+    QApplication = QFrame = QHBoxLayout = QInputDialog = QLabel = QMenu = None
     QPushButton = QStyle = QVBoxLayout = None
     QFontMetrics = QGuiApplication = QIcon = None
     Qt = QTimer = None
@@ -136,6 +137,13 @@ except Exception as exc:  # ImportError, or a broken Qt installation
 # --------------------------------------------------------------------------
 # layer-shell-qt: a ctypes shim over the C++ interface
 # --------------------------------------------------------------------------
+
+class _QMargins(ctypes.Structure):
+    """The plain four-int QMargins layout Qt passes by const reference."""
+
+    _fields_ = [("left", ctypes.c_int), ("top", ctypes.c_int),
+                ("right", ctypes.c_int), ("bottom", ctypes.c_int)]
+
 
 class _LayerShell:
     """Attach one QWindow to wlr-layer-shell through layer-shell-qt.
@@ -162,8 +170,12 @@ class _LayerShell:
     ANCHOR_RIGHT = 8
     # LayerShellQt::Window::LayerTop
     LAYER_TOP = 2
+    # LayerShellQt::Window::LayerOverlay
+    LAYER_OVERLAY = 3
     # LayerShellQt::Window::KeyboardInteractivityNone
     KEYBOARD_NONE = 0
+    # LayerShellQt::Window::KeyboardInteractivityExclusive
+    KEYBOARD_EXCLUSIVE = 1
 
     # The mangled names are the stable Qt-style symbols from layer-shell-qt
     # 6.x (checked on the 6.3 and 6.8 libraries).
@@ -173,6 +185,7 @@ class _LayerShell:
         "zone": "_ZN12LayerShellQt6Window16setExclusiveZoneEi",
         "layer": "_ZN12LayerShellQt6Window8setLayerENS0_5LayerE",
         "keyboard": "_ZN12LayerShellQt6Window24setKeyboardInteractivityENS0_21KeyboardInteractivityE",
+        "margins": "_ZN12LayerShellQt6Window10setMarginsERK8QMargins",
     }
 
     def __init__(self):
@@ -208,6 +221,8 @@ class _LayerShell:
                 continue
             funcs = {}
             for key, symbol in self._SYMBOLS.items():
+                if key == "margins":
+                    continue
                 try:
                     funcs[key] = getattr(lib, symbol)
                 except AttributeError:
@@ -216,11 +231,19 @@ class _LayerShell:
             if not funcs:
                 LOG.debug("layer-shell-qt %s has no expected symbols", name)
                 continue
+            try:
+                funcs["margins"] = getattr(lib, self._SYMBOLS["margins"])
+            except AttributeError:
+                pass
             funcs["get"].restype = ctypes.c_void_p
             funcs["get"].argtypes = [ctypes.c_void_p]
             for key in ("anchors", "zone", "layer", "keyboard"):
                 funcs[key].restype = None
                 funcs[key].argtypes = [ctypes.c_void_p, ctypes.c_int]
+            if "margins" in funcs:
+                funcs["margins"].restype = None
+                funcs["margins"].argtypes = [
+                    ctypes.c_void_p, ctypes.POINTER(_QMargins)]
             self._lib = lib
             self._funcs = funcs
             LOG.info("using layer-shell-qt (%s)", name)
@@ -228,7 +251,7 @@ class _LayerShell:
         return False
 
     def claim(self, widget, height, anchors=None, zone=None, layer=None,
-              keyboard=None):
+              keyboard=None, margins=None):
         """Make ``widget`` a layer surface; False means use the fallback.
 
         ``height`` is the session bar's exclusive zone. The notification
@@ -269,6 +292,10 @@ class _LayerShell:
             else:
                 self._funcs["zone"](ref, int(zone))
             self._funcs["keyboard"](ref, int(self.KEYBOARD_NONE if keyboard is None else keyboard))
+            if margins is not None and "margins" in self._funcs:
+                box = _QMargins(int(margins[0]), int(margins[1]),
+                                int(margins[2]), int(margins[3]))
+                self._funcs["margins"](ref, ctypes.byref(box))
             return True
         except Exception as exc:
             LOG.warning("layer-shell-qt could not claim the bar (%s); "
@@ -331,6 +358,24 @@ QWidget#toast QPushButton#toast_close {
     padding: 0 3px; font-size: 12px;
 }
 QWidget#toast QPushButton#toast_close:hover { color: #ffffff; }
+"""
+
+# Context menus on a layer-shell window cannot be a toolkit popup (Qt/GTK make
+# an xdg_popup with no xdg_surface parent); the window menu is a layer surface.
+_MENU_QSS = """
+QWidget#jawn_menu {
+    background-color: #1b1d21;
+    border: 1px solid #3a3f47;
+    border-radius: 10px;
+}
+QWidget#jawn_menu QPushButton {
+    background-color: transparent; border: none; border-radius: 6px;
+    padding: 5px 10px; color: #ededed; font-size: 13px;
+    text-align: left;
+}
+QWidget#jawn_menu QPushButton:hover { background-color: #2b2f36; }
+QFrame#jawn_menu_sep { background-color: #3a3f47; max-height: 1px; }
+QWidget#jawn_menu_backdrop { background: transparent; }
 """
 
 # Friendly names for the app ids the session actually sees. Anything else falls
@@ -608,6 +653,77 @@ class ToastWindow(QWidget):
             self.hide()
 
 
+class _LayerMenuBackdrop(QWidget):
+    """A fullscreen transparent layer surface: a press outside closes the menu."""
+
+    def __init__(self, on_close):
+        super().__init__()
+        self._on_close = on_close
+        self.setObjectName("jawn_menu_backdrop")
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
+        self.setWindowFlags(Qt.WindowType.FramelessWindowHint
+                            | Qt.WindowType.WindowStaysOnTopHint
+                            | Qt.WindowType.Tool)
+
+    def mousePressEvent(self, event):
+        if self._on_close is not None:
+            self._on_close()
+        event.accept()
+
+
+class _LayerMenu(QWidget):
+    """The right-click window menu, drawn as its own layer-shell surface."""
+
+    def __init__(self, entries, on_close):
+        super().__init__()
+        self._on_close = on_close
+        self.setObjectName("jawn_menu")
+        self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+        self.setStyleSheet(_MENU_QSS)
+        self.setWindowFlags(Qt.WindowType.FramelessWindowHint
+                            | Qt.WindowType.WindowStaysOnTopHint
+                            | Qt.WindowType.Tool)
+        self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(4, 4, 4, 4)
+        lay.setSpacing(2)
+        for label, callback in entries or []:
+            if label is None:
+                sep = QFrame()
+                sep.setObjectName("jawn_menu_sep")
+                sep.setFixedHeight(1)
+                lay.addWidget(sep)
+                continue
+            row = QPushButton(str(label))
+            row.setFlat(True)
+            row.setCursor(Qt.CursorShape.PointingHandCursor)
+            row.clicked.connect(
+                lambda _checked=False, cb=callback: self._choose(cb))
+            lay.addWidget(row)
+
+    def _choose(self, callback):
+        if self._on_close is not None:
+            try:
+                self._on_close()
+            except Exception:
+                pass
+        try:
+            callback()
+        except Exception:
+            LOG.debug("menu action failed", exc_info=True)
+
+    def keyPressEvent(self, event):
+        try:
+            if event.key() == Qt.Key.Key_Escape:
+                if self._on_close is not None:
+                    self._on_close()
+                event.accept()
+                return
+        except Exception:
+            pass
+        super().keyPressEvent(event)
+
+
 class _Signals(QObject):
     """Worker -> GUI hand-off (Qt queues these onto the GUI thread)."""
 
@@ -636,6 +752,8 @@ class Shell(QWidget):
         self.using_layer_shell = False
         self.clock_timer = None
         self.toasts = None
+        self._menu_window = None
+        self._menu_backdrop = None
         self._notice_keys = set()
         self._notices_seeded = False
 
@@ -859,6 +977,10 @@ class Shell(QWidget):
 
     def _window_menu(self, con_id, global_pos):
         """Right-click on a window tile: the JawnOS window menu."""
+        if (self.using_layer_shell and _LAYER_SHELL.available()
+                and QMenu is not None and QWidget is not object):
+            self._show_layer_window_menu(con_id, global_pos)
+            return
         if QMenu is None:
             return
         menu = QMenu(self)
@@ -877,6 +999,92 @@ class Shell(QWidget):
             lambda checked=False, cid=con_id:
             self._window_action(cid, "close"))
         menu.exec(global_pos)
+
+    def _close_layer_menu(self):
+        for attr in ("_menu_window", "_menu_backdrop"):
+            win = getattr(self, attr, None)
+            if win is None:
+                continue
+            setattr(self, attr, None)
+            try:
+                win.hide()
+                win.deleteLater()
+            except Exception:
+                pass
+
+    def _show_layer_window_menu(self, con_id, global_pos):
+        """The window menu as a layer-shell surface (menu OVERLAY, backdrop TOP).
+
+        A QMenu opened from the layer-shell bar would be an xdg_popup without an
+        xdg_surface parent; this is its own layer surface positioned by layer
+        margins at the pointer, with a fullscreen transparent backdrop for
+        click-outside dismissal and Escape to close.
+        """
+        self._close_layer_menu()
+        entries = [
+            ("Focus", lambda cid=con_id: self._focus_window(cid)),
+            ("Fullscreen",
+             lambda cid=con_id: self._window_action(cid, "fullscreen")),
+            ("Float", lambda cid=con_id: self._window_action(cid, "floating")),
+            (None, None),
+            ("Close", lambda cid=con_id: self._window_action(cid, "close")),
+        ]
+        backdrop = _LayerMenuBackdrop(self._close_layer_menu)
+        menu = _LayerMenu(entries, self._close_layer_menu)
+        screen = None
+        try:
+            screen = QGuiApplication.screenAt(global_pos)
+        except Exception:
+            screen = None
+        if screen is None and QGuiApplication is not None:
+            try:
+                screen = QGuiApplication.primaryScreen()
+            except Exception:
+                screen = None
+        geo = screen.availableGeometry() if screen is not None else None
+        hint = menu.sizeHint()
+        width = max(150, int(hint.width()))
+        height = max(36, int(hint.height()))
+        try:
+            left, top = int(global_pos.x()), int(global_pos.y())
+        except Exception:
+            left, top = int(global_pos[0]), int(global_pos[1])
+        if geo is not None:
+            left = max(geo.x() + 6,
+                       min(left, geo.x() + geo.width() - width - 6))
+            top = max(geo.y() + 6,
+                      min(top, geo.y() + geo.height() - height - 6))
+        menu.setFixedSize(width, height)
+        bg_ok = _LAYER_SHELL.claim(
+            backdrop, 0,
+            anchors=(_LAYER_SHELL.ANCHOR_TOP | _LAYER_SHELL.ANCHOR_BOTTOM
+                     | _LAYER_SHELL.ANCHOR_LEFT | _LAYER_SHELL.ANCHOR_RIGHT),
+            zone=-1, layer=_LAYER_SHELL.LAYER_TOP,
+            keyboard=_LAYER_SHELL.KEYBOARD_NONE)
+        menu_ok = _LAYER_SHELL.claim(
+            menu, 0,
+            anchors=_LAYER_SHELL.ANCHOR_TOP | _LAYER_SHELL.ANCHOR_LEFT,
+            zone=-1, layer=_LAYER_SHELL.LAYER_OVERLAY,
+            keyboard=_LAYER_SHELL.KEYBOARD_EXCLUSIVE,
+            margins=(left, top, 0, 0))
+        if not bg_ok:
+            if geo is not None:
+                backdrop.setGeometry(geo)
+            else:
+                backdrop.resize(width, height)
+        backdrop.show()
+        backdrop.raise_()
+        if not menu_ok:
+            menu.move(left, top)
+        menu.show()
+        menu.raise_()
+        try:
+            menu.activateWindow()
+            menu.setFocus()
+        except Exception:
+            pass
+        self._menu_backdrop = backdrop
+        self._menu_window = menu
 
     def _window_action(self, con_id, name):
         def run():
@@ -1150,6 +1358,7 @@ class Shell(QWidget):
             LOG.debug("could not place the fallback bar in Sway: %s", exc)
 
     def stop(self):
+        self._close_layer_menu()
         if self.worker is not None:
             self.worker.stop_now()
             self.worker = None

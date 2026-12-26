@@ -55,6 +55,19 @@ like($src, qr/_ZN12LayerShellQt6Window8setLayerENS0_5LayerE/,
 like($src,
 	qr/_ZN12LayerShellQt6Window24setKeyboardInteractivityENS0_21KeyboardInteractivityE/,
 	'and setKeyboardInteractivity');
+like($src, qr/_ZN12LayerShellQt6Window10setMarginsERK8QMargins/,
+	'and setMargins for layer-menu placement');
+like($src, qr/LAYER_OVERLAY = 3/, 'the overlay layer for a context menu');
+like($src, qr/KEYBOARD_EXCLUSIVE = 1/, 'and exclusive keyboard while the menu is open');
+like($src, qr/def _show_layer_window_menu\(self, con_id, global_pos\):/,
+	'the window menu is its own layer-shell surface');
+like($src, qr/setObjectName\("jawn_menu"\)/, 'with its own Qt menu widget');
+like($src, qr/class _LayerMenuBackdrop/,
+	'and a fullscreen backdrop closes it on an outside press');
+like($src, qr/def _close_layer_menu\(self\):/,
+	'closing hides and deletes both surfaces');
+like($src, qr/margins=\(left, top, 0, 0\)/,
+	'the menu is placed by layer margins at the pointer');
 like($src, qr/shiboken6\.getCppPointer/, 'the QWindow PySide6 owns is passed through');
 like($src, qr/ANCHOR_TOP \| self\.ANCHOR_LEFT \| self\.ANCHOR_RIGHT/,
 	'top, left and right anchors');
@@ -148,8 +161,10 @@ shell.set_music(None)
 assert shell.music_label.isHidden() is True
 
 shim = _LayerShell()
-assert set(shim._SYMBOLS) == {"get", "anchors", "zone", "layer", "keyboard"}
+assert set(shim._SYMBOLS) == {"get", "anchors", "zone", "layer", "keyboard", "margins"}
 assert shim._SYMBOLS["get"] == "_ZN12LayerShellQt6Window3getEP7QWindow"
+assert shim.KEYBOARD_EXCLUSIVE == 1
+assert shim.LAYER_OVERLAY == 3
 
 shell.stop()
 app.quit()

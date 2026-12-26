@@ -1036,6 +1036,7 @@ class FloatingJawn:
         self.menu_window = None
         self.menu_box = None
         self.menu_scroll = None
+        self.menu_backdrop = None
         self.stop_event = threading.Event()
         self.layout_lock = threading.Lock()
         self.layout = {}
@@ -3565,8 +3566,14 @@ class FloatingJawn:
                 GtkLayerShell.set_keyboard_mode(
                     self.menu_window, GtkLayerShell.KeyboardMode.NONE)
             self.menu_window.hide()
+            if self.menu_backdrop is not None:
+                self.menu_backdrop.hide()
         except Exception:
             pass
+
+    def _menu_backdrop_press(self, *_args):
+        self._menu_close()
+        return True
 
     def _menu_key(self, _widget, event):
         try:
@@ -3646,6 +3653,55 @@ class FloatingJawn:
         self.menu_scroll = scroller
         return win
 
+    def _build_menu_backdrop(self):
+        """A full-output transparent layer surface behind the menu.
+
+        A press anywhere outside the menu hits this surface and closes it; the
+        menu itself is on the OVERLAY layer above this TOP-layer backdrop.
+        """
+        if self.menu_backdrop is not None:
+            return self.menu_backdrop
+        win = Gtk.Window(type=Gtk.WindowType.POPUP)
+        win.set_name("jawn_menu_backdrop")
+        win.set_title("JawnOS menu backdrop")
+        win.set_decorated(False)
+        win.set_resizable(False)
+        win.set_accept_focus(False)
+        win.set_focus_on_map(False)
+        win.set_can_focus(False)
+        win.set_app_paintable(True)
+        screen = win.get_screen()
+        visual = screen.get_rgba_visual()
+        if visual and screen.is_composited():
+            win.set_visual(visual)
+        win.add_events(Gdk.EventMask.BUTTON_PRESS_MASK
+                       | Gdk.EventMask.BUTTON_RELEASE_MASK)
+        win.connect("button-press-event", self._menu_backdrop_press)
+        if self.layer_shell and GtkLayerShell is not None:
+            try:
+                GtkLayerShell.init_for_window(win)
+                GtkLayerShell.set_namespace(
+                    win, "jawnos-voice-menu-backdrop")
+                GtkLayerShell.set_layer(win, GtkLayerShell.Layer.TOP)
+                GtkLayerShell.set_exclusive_zone(win, -1)
+                GtkLayerShell.set_keyboard_mode(
+                    win, GtkLayerShell.KeyboardMode.NONE)
+                for edge in (GtkLayerShell.Edge.LEFT,
+                             GtkLayerShell.Edge.RIGHT,
+                             GtkLayerShell.Edge.TOP,
+                             GtkLayerShell.Edge.BOTTOM):
+                    GtkLayerShell.set_anchor(win, edge, True)
+            except Exception as exc:
+                self.log.warning(
+                    "menu backdrop layer-shell unavailable: %s", exc)
+        else:
+            win.set_keep_above(True)
+            win.set_skip_taskbar_hint(True)
+            win.set_skip_pager_hint(True)
+            win.set_type_hint(Gdk.WindowTypeHint.NOTIFICATION)
+        self.menu_backdrop = win
+        return win
+
     def _menu(self, event):
         # Opening the menu is not a tap: a single tap still waiting out its
         # double-tap beat must not pop the bubble under the menu.
@@ -3677,6 +3733,8 @@ class FloatingJawn:
                 sep.set_margin_bottom(3)
                 box.pack_start(sep, False, False, 0)
         box.show_all()
+        backdrop = self._build_menu_backdrop()
+        backdrop.show_all()
         win.show_all()
         height = self._menu_height(spec)
         screen = win.get_screen()
@@ -3687,6 +3745,11 @@ class FloatingJawn:
         if not self.layer_shell:
             px = float(getattr(event, "x_root", px) or px)
             py = float(getattr(event, "y_root", py) or py)
+            try:
+                backdrop.move(0, 0)
+                backdrop.resize(sw, sh)
+            except Exception:
+                pass
         left = int(min(max(8, px + 4), max(8, sw - MENU_WIDTH - 8)))
         top = int(min(max(8, py + 4), max(8, sh - height - 8)))
         if self.layer_shell and GtkLayerShell is not None:
@@ -4506,6 +4569,12 @@ class FloatingJawn:
             self.menu_window = None
             self.menu_box = None
             self.menu_scroll = None
+        if self.menu_backdrop is not None:
+            try:
+                self.menu_backdrop.destroy()
+            except Exception:
+                pass
+            self.menu_backdrop = None
         if self.panel_window is not None:
             try:
                 self.panel_window.destroy()

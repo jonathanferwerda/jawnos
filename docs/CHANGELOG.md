@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-26
 
+- v0.1.7425 - wayland: context menus as layer-shell surfaces with click-outside backdrops
 - v0.1.7424 - mcp/coding: survey budget resets only on a changed tracked write
 - v0.1.7423 - perf: scale lookup, code index and test map toward 10M LOC
 - v0.1.7422 - voice widget: render the companion menu as its own layer-shell surface

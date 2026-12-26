@@ -139,7 +139,11 @@ Not started in the Sway session: `xfce4-session`, `xfwm4`, `xfce4-panel`,
   adds each native window to the in-page taskbar and the dock as an ordinary
   tile, with a right-click menu (Focus, Minimize or Restore, Fullscreen, Float,
   Close). `jawnos-shell`'s own window buttons get the
-  same right-click menu. `sway.conf` now keeps the JawnOS page as the one tiled
+  same right-click menu. On Wayland the bar's window menu is its own
+  `jawn_menu` overlay layer surface (a Qt menu widget placed by layer margins
+  at the pointer) over a fullscreen transparent backdrop that closes it on an
+  outside press; a `QMenu` from a layer-shell window would be an `xdg_popup`
+  with no `xdg_surface` parent. `sway.conf` now keeps the JawnOS page as the one tiled
   window and floats native apps over it, and sets the pointer profile
   (flat/1:1) and the `breeze-cursors-snow` cursor (seat + env). Tests:
   `t/2092-sway-native-windows.t`, `desktop/tests/test_native_windows.py`.
@@ -295,7 +299,8 @@ Not started in the Sway session: `xfce4-session`, `xfwm4`, `xfce4-panel`,
   motion events (no X11 RECORD/poll), the circle overlay is its own
   full-output layer surface, and the right-click companion menu is its own
   `jawnos-voice-menu` overlay layer surface (`Gtk.Box` rows in a scrolling
-  window, keyboard `EXCLUSIVE` while open) rather than a `Gtk.Menu` popup: a
+  window, keyboard `EXCLUSIVE` while open, over a fullscreen transparent
+  backdrop that closes it on an outside press) rather than a `Gtk.Menu` popup: a
   GTK menu popup from a layer-shell window is an `xdg_popup` with no
   `xdg_surface` parent. The X11 path stays for the XFCE fallback session.
   `sway.conf`'s `no_focus` now matches only the face title (`^Jawn$`) so the
