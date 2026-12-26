@@ -585,6 +585,12 @@ pub extern "C" fn jawn_web_android_accessibility_json() -> *const c_char {
     }
     let json = with_host(|host| {
         let nodes = host.accessibility_snapshot();
+        // Rich provider contract: className, value, description, children,
+        // level and scrollable for the Kotlin AccessibilityNodeProvider.
+        let rich = crate::accessibility::snapshot_json(&nodes);
+        if !rich.is_empty() {
+            return rich;
+        }
         let mut out = String::from("[");
         for (index, node) in nodes.iter().enumerate() {
             if index > 0 {

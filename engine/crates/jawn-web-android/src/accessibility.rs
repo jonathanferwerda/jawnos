@@ -106,6 +106,8 @@ pub struct AndroidAccessibilityNode {
     /// The live DOM node, for the host's own event and action calls.
     pub node: Option<NodeId>,
     pub role: &'static str,
+    /// The Android widget class (`android.widget.*`) for `AccessibilityNodeInfo.setClassName`.
+    pub android_class: &'static str,
     pub name: String,
     pub description: String,
     pub value: Option<String>,
@@ -118,6 +120,8 @@ pub struct AndroidAccessibilityNode {
     pub checked: bool,
     pub clickable: bool,
     pub editable: bool,
+    /// The node is a scroll container (Android `setScrollable` + scroll actions).
+    pub scrollable: bool,
     pub visible: bool,
     pub children: Vec<i32>,
 }
@@ -260,6 +264,22 @@ fn bounds_for(dom: &Dom, boxes: &[ElementBox], node: NodeId) -> AccessibilityBou
     AccessibilityBounds::from_box(element_box)
 }
 
+/// Whether the laid-out element for `node` scrolls on either axis; the Kotlin
+/// provider reports this as `setScrollable(true)` and adds scroll actions.
+fn scrollable_for(dom: &Dom, boxes: &[ElementBox], node: NodeId) -> bool {
+    let Some(path) = element_path(dom, node) else {
+        return false;
+    };
+    boxes
+        .iter()
+        .find(|element_box| element_box.path == path)
+        .map(|element_box| {
+            element_box.scroll_width > element_box.width
+                || element_box.scroll_height > element_box.height
+        })
+        .unwrap_or(false)
+}
+
 /// The flat Android accessibility tree for `page`: parent before child, every
 /// node with its role, name, states and laid-out bounds.
 pub fn snapshot(page: &Page) -> Vec<AndroidAccessibilityNode> {
@@ -300,11 +320,16 @@ fn push_android_node(
             .node
             .map(|dom_node| matches!(page.dom.kind(dom_node), Some(jawn_web::NodeKind::Text(_))))
             .unwrap_or(false);
+    let scrollable = node
+        .node
+        .map(|dom_node| scrollable_for(&page.dom, boxes, dom_node))
+        .unwrap_or(false);
     out.push(AndroidAccessibilityNode {
         id,
         parent,
         node: node.node,
         role: role_name(node.role),
+        android_class: node.role.android_class_name(),
         name: node.name.clone(),
         description: node.description.clone(),
         value: node.value.clone(),
@@ -317,6 +342,7 @@ fn push_android_node(
         checked: node.checked.unwrap_or(false),
         clickable: is_clickable(node.role) && !node.disabled,
         editable: is_editable(node.role) && !node.disabled && !node.readonly,
+        scrollable,
         visible,
         children: Vec::new(),
     });
@@ -505,5 +531,126 @@ pub fn perform_action(
                 scroll: Some(clamped),
             })
         }
+    }
+}
+
+/// Escape a string for a JSON string body (quotes, backslashes and controls).
+fn json_escape(input: &str) -> String {
+    let mut out = String::with_capacity(input.len() + 2);
+    for ch in input.chars() {
+        match ch {
+            '"' => out.push_str("\\\"") ,
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            c if (c as u32) < 0x20 => out.push_str(&format!("\\u{:04x}", c as u32)),
+            c => out.push(c),
+        }
+    }
+    out
+}
+
+/// Serialize one flat Android node as a JSON object. `children` are bridge
+/// ids; the Kotlin `AccessibilityNodeProvider` builds virtual nodes from it.
+pub fn node_json(node: &AndroidAccessibilityNode) -> String {
+    let children = node
+        .children
+        .iter()
+        .map(|id| id.to_string())
+        .collect::<Vec<_>>()
+        .join(",");
+    let level = match node.level {
+        Some(level) => level.to_string(),
+        None => "null".to_string(),
+    };
+    let value = node.value.as_deref().map(json_escape).unwrap_or_default();
+    format!(
+        "{{\"id\":{},\"parent\":{},\"role\":\"{}\",\"class\":\"{}\",\"name\":\"{}\",\"description\":\"{}\",\"value\":\"{}\",\"level\":{},\"left\":{},\"top\":{},\"right\":{},\"bottom\":{},\"focusable\":{},\"focused\":{},\"disabled\":{},\"checkable\":{},\"checked\":{},\"clickable\":{},\"editable\":{},\"scrollable\":{},\"visible\":{},\"children\":[{}]}}",
+        node.id,
+        node.parent,
+        json_escape(node.role),
+        json_escape(node.android_class),
+        json_escape(&node.name),
+        json_escape(&node.description),
+        value,
+        level,
+        node.bounds.left,
+        node.bounds.top,
+        node.bounds.right,
+        node.bounds.bottom,
+        node.focusable,
+        node.focused,
+        node.disabled,
+        node.checkable,
+        node.checked,
+        node.clickable,
+        node.editable,
+        node.scrollable,
+        node.visible,
+        children
+    )
+}
+
+/// Serialize the flat node list the host FFI returns to the Android shell.
+pub fn snapshot_json(nodes: &[AndroidAccessibilityNode]) -> String {
+    let mut out = String::from("[");
+    for (index, node) in nodes.iter().enumerate() {
+        if index > 0 {
+            out.push(',');
+        }
+        out.push_str(&node_json(node));
+    }
+    out.push(']');
+    out
+}
+
+#[cfg(test)]
+mod android_a11y_contract_tests {
+    use super::*;
+
+    fn shop_page() -> Page {
+        Page::parse(
+            "<html><head><title>Shop</title></head><body><h1>Shop</h1>\
+             <label for=q>Search</label>\
+             <input id=q type=search placeholder=Find required value=cats>\
+             <button id=go>Go</button>\
+             <input type=checkbox checked>\
+             </body></html>",
+        )
+    }
+
+    #[test]
+    fn snapshot_json_carries_android_provider_contract() {
+        let page = shop_page();
+        let nodes = snapshot(&page);
+        assert!(nodes.len() > 3, "expected a tree, got {}", nodes.len());
+        let json = snapshot_json(&nodes);
+        assert!(json.contains("\"class\":\"android.widget.EditText\""), "json={json}");
+        assert!(json.contains("\"class\":\"android.widget.Button\""), "json={json}");
+        assert!(json.contains("\"value\":"), "json={json}");
+        assert!(json.contains("\"description\":"), "json={json}");
+        assert!(json.contains("\"level\":1"), "json={json}");
+        assert!(json.contains("\"children\":["), "json={json}");
+        assert!(json.contains("\"scrollable\":false"), "json={json}");
+        assert!(json.starts_with('[') && json.ends_with(']'));
+        assert_eq!(json.matches("\"id\":").count(), nodes.len());
+        assert_eq!(json.matches("\"class\":").count(), nodes.len());
+    }
+
+    #[test]
+    fn action_constants_decode_and_name() {
+        assert_eq!(AndroidAccessibilityAction::from_action(16), Some(AndroidAccessibilityAction::Click));
+        assert_eq!(AndroidAccessibilityAction::from_action(32), Some(AndroidAccessibilityAction::SetText));
+        assert_eq!(AndroidAccessibilityAction::from_action(4096), Some(AndroidAccessibilityAction::ScrollForward));
+        assert_eq!(AndroidAccessibilityAction::from_action(1), Some(AndroidAccessibilityAction::Focus));
+        assert_eq!(AndroidAccessibilityAction::from_action(999_999), None);
+        assert_eq!(AndroidAccessibilityAction::Click.constant(), "ACTION_CLICK");
+    }
+
+    #[test]
+    fn json_escape_handles_quotes_newlines() {
+        assert_eq!(json_escape("x\ny"), "x\\ny");
+        assert_eq!(json_escape("a\"b"), "a\\\"b");
     }
 }
