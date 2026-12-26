@@ -2327,7 +2327,7 @@ $(document).on('drop', '#ide_claims .claim_peasantry_commons, #ide_claims .claim
 });
 // Keyboard / touch fallback: the → button opens a destination prompt so a
 // worker can be sent without a pointer drag.
-$(document).on('click', '#ide_claims .claim_team_sendto', function (e) {
+$(document).on('click', '#ide_claims .claim_team_sendto', async function (e) {
 	e.preventDefault();
 	e.stopPropagation();
 	var el = $(this).closest('.claim_peasant_token, .claim_team_member');
@@ -2340,7 +2340,7 @@ $(document).on('click', '#ide_claims .claim_team_sendto', function (e) {
 		if (id) { teams.push(id); }
 	});
 	var hint = ideAgentT('Send to a team id, or "peasantry" to return:');
-	var to = window.prompt(hint + ' ' + agent, teams.length ? teams[0] : 'peasantry');
+	var to = await new Promise(function (resolve) { jawnosPrompt(hint + ' ' + agent, teams.length ? teams[0] : 'peasantry', function (v) { resolve(v); }, { on_cancel: function () { resolve(null); } }); });
 	if (to === null) { return; }
 	to = String(to).trim();
 	if (!to) { return; }
@@ -2425,18 +2425,18 @@ $(document).on('click', '#ide_claims .claim_team_delete', function (e) {
 		el.closest('#ide_claims'), ideAgentT('Deleting…'), ideAgentT('Team deleted'));
 });
 
-$(document).on('click', '#ide_claims .claim_team_close', function (e) {
+$(document).on('click', '#ide_claims .claim_team_close', async function (e) {
 	e.preventDefault();
 	e.stopPropagation();
 	var el = $(this).closest('.claim_team');
 	var team = el.attr('data-team-id') || '';
 	if (!team) { return; }
-	if (!window.confirm(ideAgentT('Close this team? Members are marked done and their claims released.'))) { return; }
+	if (!(await new Promise(function (resolve) { jawnosConfirm(ideAgentT('Close this team? Members are marked done and their claims released.'), function () { resolve(true); }, { on_cancel: function () { resolve(false); } }); }))) { return; }
 	ideTeamAction('/manager/intelligence/claims/team/close', { team: team },
 		el.closest('#ide_claims'), ideAgentT('Closing…'), ideAgentT('Team closed'));
 });
 
-$(document).on('click', '#ide_claims .claim_team_ack, #ide_claims .claim_team_result', function (e) {
+$(document).on('click', '#ide_claims .claim_team_ack, #ide_claims .claim_team_result', async function (e) {
 	e.preventDefault();
 	e.stopPropagation();
 	var btn = $(this);
@@ -2446,7 +2446,7 @@ $(document).on('click', '#ide_claims .claim_team_ack, #ide_claims .claim_team_re
 	var worker = btn.attr('data-worker') || '';
 	if (!team || !corr || !worker) { return; }
 	var action = btn.hasClass('claim_team_result') ? 'result' : 'ack';
-	var text = action === 'ack' ? 'ack' : window.prompt(ideAgentT('Result for ') + corr, '');
+	var text = action === 'ack' ? 'ack' : await new Promise(function (resolve) { jawnosPrompt(ideAgentT('Result for ') + corr, '', function (v) { resolve(v); }, { on_cancel: function () { resolve(null); } }); });
 	if (text === null) { return; }
 	if (action === 'result' && !String(text).trim()) { return; }
 	ideTeamAction('/manager/intelligence/claims/team/assignment', { team: team, agent: worker, corr: corr, action: action, text: text },
