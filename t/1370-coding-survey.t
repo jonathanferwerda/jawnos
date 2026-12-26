@@ -1,10 +1,12 @@
 # tests-for: lib/JawnOS/Domain/Coding.pm perl/help.pl perl/help/topics_apps.pl perl/gb/coding_tools.jawncode
 # covers:    A write run cannot read forever. Six turns that only read earn a
 #           warning, twelve make a read-only reply refused until the agent
-#           writes; a patch, write, bump or commit resets the budget. A Guard
-#           shell does not mistake 2>/dev/null for a destructive redirect.
-#           The batch rules are stated in the prompt, custom survey limits
-#           still warn and spend, and a stopped run hands over what it read.
+#           writes; a patch, write, bump or commit to a tracked path resets the
+#           budget (a scratch/checkpoint write, a refused write or a write-scope
+#           subagent does not). A Guard shell does not mistake 2>/dev/null for
+#           a destructive redirect. The batch rules are stated in the prompt,
+#           custom survey limits still warn and spend, and a stopped run hands
+#           over what it read.
 
 use strict;
 use warnings;
@@ -66,10 +68,22 @@ ok(&subs::coding_action_progress({ action => 'patch' }), 'a patch resets the bud
 ok(&subs::coding_action_progress({ action => 'write' }), 'a write resets it');
 ok(&subs::coding_action_progress({ action => 'bump' }), 'a bump resets it');
 ok(&subs::coding_action_progress({ action => 'commit' }), 'a commit resets it');
-ok(&subs::coding_action_progress({ action => 'agent', scope => 'write' }),
-	'a write-scope subagent resets it');
+ok(!&subs::coding_action_progress({ action => 'agent', scope => 'write' }),
+	'a write-scope subagent is delegation and does not reset it');
 ok(!&subs::coding_action_progress({ action => 'read' }), 'a read does not');
 ok(!&subs::coding_action_progress({ action => 'terminal' }), 'the shell does not');
+ok(!&subs::coding_action_progress({ action => 'patch', path => '.shots/AGENT-CHECKPOINT.md' }),
+	'a patch to the .shots checkpoint does not reset the budget');
+ok(!&subs::coding_action_progress({ action => 'write', path => '.shots/AGENT-CHECKPOINT.md' }),
+	'neither does a write there');
+ok(!&subs::coding_action_progress({ action => 'write', path => '/tmp/scratch.txt' }),
+	'a write to /tmp does not reset it');
+ok(&subs::coding_action_progress({ action => 'patch', path => 'lib/Real.pm' }),
+	'a patch to a tracked file does reset it');
+ok(!&subs::coding_action_progress({ action => 'patch', path => 'lib/Real.pm' }, 'refused: no match'),
+	'a refused patch does not reset it');
+ok(survey_call('coding_path_scratch', '.shots/AGENT-CHECKPOINT.md'), 'the checkpoint path is scratch');
+ok(!survey_call('coding_path_scratch', 'lib/JawnOS/Domain/Coding.pm'), 'a tracked source path is not scratch');
 
 # --- the loop uses both halves ----------------------------------------------
 my $coding = source('lib/JawnOS/Domain/Coding.pm');
@@ -81,8 +95,8 @@ like($coding, qr/refused: the survey budget is spent/,
 	'with a refusal that says why');
 like($coding, qr/Read-only actions \(including terminal\) are closed/,
 	'and names the shell as closed too');
-like($coding, qr/coding_survey_streak\(\$read_streak, \$action, \$refused_turn\)/,
-	'the streak moves only through coding_survey_streak: progress resets, a look advances, a refusal or a check leaves it');
+like($coding, qr/coding_survey_streak\(\$read_streak, \$action, \$refused_turn, \$obs\)/,
+	'the streak moves only through coding_survey_streak with the observation: progress resets, a look advances, a refusal or a check leaves it');
 like($coding, qr/\$survey_refusals >= 2/,
 	'and two survey refusals in a row end the run');
 like($coding, qr/NOTE:/,
@@ -169,6 +183,12 @@ is(survey_call('coding_survey_streak', 3, { action => 'terminal', command => 'ca
 	'a terminal read increments the streak');
 is(survey_call('coding_survey_streak', 3, { action => 'terminal', command => 'cargo test --features serve' }, 0), 3,
 	'a terminal check leaves the streak unchanged');
+is(survey_call('coding_survey_streak', 3, { action => 'patch', path => '.shots/AGENT-CHECKPOINT.md' }, 0), 3,
+	'a scratch patch leaves the streak unchanged');
+is(survey_call('coding_survey_streak', 3, { action => 'patch', path => 'lib/Real.pm' }, 1), 3,
+	'a refused patch leaves the streak unchanged');
+is(survey_call('coding_survey_streak', 3, { action => 'agent', scope => 'write' }, 0), 3,
+	'a write-scope subagent leaves the streak unchanged');
 
 # --- the thinking level adapts per turn ---------------------------------------
 is(survey_call('coding_thinking_for_turn', 'high', undef, 0, 6), 'high',

@@ -1,11 +1,14 @@
 #!/usr/bin/perl
-# tests-for: scripts/agent_write_mcp.pl lib/JawnOS/Domain/McpSurvey.pm lib/JawnOS/Domain/Loader.pm templates/configure/plat_setting_list.html.ep perl/help/topics_configure.pl docs/agent-write-mcp.md
+# tests-for: scripts/agent_write_mcp.pl scripts/agent_write.pl lib/JawnOS/Domain/McpSurvey.pm lib/JawnOS/Domain/Loader.pm templates/configure/plat_setting_list.html.ep perl/help/topics_configure.pl docs/agent-write-mcp.md
 # covers:    the MCP survey budget - every read/run answer names the turns and
 #            minutes left before a write is required, the soft line asks for a
-#            write, the hard limit refuses read-side tools until a write, patch
-#            or claim resets it, intent "research" keeps a question-only thread
-#            counted but never refused, a third identical request is refused,
-#            and the limits come from the Configure -> Plat -> Coding rows
+#            write, the hard limit refuses read-side tools until a changed write
+#            to a tracked file resets it (a checkpoint/scratch write, a no-op,
+#            dry-run, refused write, claim or write-scope spawn does not), a
+#            lifetime ceiling bounds a thread across writes, intent "research"
+#            keeps a question-only thread counted but never refused, a third
+#            identical request is refused, and the limits come from the
+#            Configure -> Plat -> Coding rows
 
 use strict;
 use warnings;
@@ -38,16 +41,29 @@ is($C->{minutes_hard}, 11, 'a hard minute value below soft is pushed above it');
 my $C2 = subs::mcp_survey_limits({ turns_soft => 20, turns_hard => 5 });
 is($C2->{turns_hard}, 21, 'a hard turn budget not above soft is pushed above it');
 
-is(subs::mcp_survey_tool_kind('jawnos_write', {}), 'progress', 'a write is progress');
-is(subs::mcp_survey_tool_kind('jawnos_patch', {}), 'progress', 'a patch is progress');
-is(subs::mcp_survey_tool_kind('jawnos_claim', { action => 'claim' }), 'progress', 'a claim is progress');
-is(subs::mcp_survey_tool_kind('jawnos_claim', { action => 'message' }), 'read', 'a claim message is a read, not a reset');
-is(subs::mcp_survey_tool_kind('spawn_agent', { scope => 'write' }), 'progress', 'a write-scope subagent is progress');
+is(subs::mcp_survey_tool_kind('jawnos_write', {}), 'write', 'a write is a progress candidate decided after its result');
+is(subs::mcp_survey_tool_kind('jawnos_patch', {}), 'write', 'a patch is a progress candidate too');
+is(subs::mcp_survey_tool_kind('jawnos_claim', { action => 'claim' }), 'none', 'a claim is neutral bookkeeping, not a reset');
+is(subs::mcp_survey_tool_kind('jawnos_claim', { action => 'message' }), 'none', 'a claim message is neutral too');
+is(subs::mcp_survey_tool_kind('spawn_agent', { scope => 'write' }), 'read', 'a write-scope subagent is a survey turn, not a reset');
 is(subs::mcp_survey_tool_kind('spawn_agent', {}), 'read', 'a read-scope subagent is a read');
 is(subs::mcp_survey_tool_kind('jawnos_read', {}), 'read', 'a read is a read');
 is(subs::mcp_survey_tool_kind('jawnos_run', {}), 'read', 'a run is a read');
 is(subs::mcp_survey_tool_kind('jawnos_privacy_scope', {}), 'none', 'the scope tool is neutral');
 is(subs::mcp_survey_tool_kind('jawnos_time', {}), 'none', 'the clock tool is neutral');
+
+my $jp_true = JSON::PP::true;
+my $jp_false = JSON::PP::false;
+is(subs::mcp_survey_write_progress({ ok => $jp_true, files => [ { changed => $jp_true, ignored => $jp_false } ] }), 1,
+	'a changed tracked write is progress');
+is(subs::mcp_survey_write_progress({ ok => $jp_true, files => [ { changed => $jp_true, ignored => $jp_true } ] }), 0,
+	'a changed gitignored scratch write is not progress');
+is(subs::mcp_survey_write_progress({ ok => $jp_true, files => [ { changed => $jp_false, ignored => $jp_false } ] }), 0,
+	'a no-op write is not progress');
+is(subs::mcp_survey_write_progress({ ok => $jp_false, error => 'refused' }), 0,
+	'a refused write is not progress');
+is(subs::mcp_survey_write_progress({ ok => $jp_true, dry_run => $jp_true, files => [ { changed => $jp_true, ignored => $jp_false } ] }), 0,
+	'a dry-run is not progress');
 
 my $st = subs::mcp_survey_step(undef, 'read', 1000, 5);
 is($st->{turns}, 1, 'the first read is turn 1');
@@ -61,6 +77,9 @@ my $rst = subs::mcp_survey_step($st, 'progress', 1011, 5);
 is($rst->{turns}, 0, 'progress resets the turns');
 is($rst->{started}, 0, 'progress resets the clock');
 is($rst->{intent}, 'build', 'progress returns the thread to build');
+is($st->{total}, 2, 'the lifetime turn total counts the read turns');
+is($rst->{total}, 2, 'progress does not clear the lifetime turn total');
+ok($rst->{spent} > 0, 'progress folds the cycle into lifetime spent minutes');
 
 my $lim = { turns_soft => 3, turns_hard => 5, minutes_soft => 10, minutes_hard => 25 };
 is(subs::mcp_survey_verdict({ turns => 2, started => 100, last => 100, intent => 'build' }, $lim, 200), 'ok', 'below both limits is ok');
@@ -69,6 +88,12 @@ is(subs::mcp_survey_verdict({ turns => 5, started => 100, last => 100, intent =>
 is(subs::mcp_survey_verdict({ turns => 1, started => 100, last => 100, intent => 'build' }, $lim, 100 + 10 * 60), 'soft', 'at the soft minute limit is soft');
 is(subs::mcp_survey_verdict({ turns => 1, started => 100, last => 100, intent => 'build' }, $lim, 100 + 25 * 60), 'hard', 'at the hard minute limit is hard');
 is(subs::mcp_survey_verdict({ turns => 99, started => 100, last => 100, intent => 'research' }, $lim, 100 + 99 * 60), 'research', 'research never trips a limit');
+is(subs::mcp_survey_verdict({ turns => 0, started => 0, last => 0, intent => 'build', total => 20 }, $lim, 200), 'hard',
+	'the lifetime turn total trips hard even with a fresh cycle');
+is(subs::mcp_survey_verdict({ turns => 0, started => 0, last => 0, intent => 'build', spent => 100 }, $lim, 200), 'hard',
+	'the lifetime spent minutes trip hard too');
+like(subs::mcp_survey_refusal({ turns => 0, started => 0, last => 0, intent => 'build', total => 20 }, $lim, 200),
+	qr/overall survey budget/, 'the lifetime refusal names the overall budget');
 
 like(subs::mcp_survey_note({ turns => 2, started => 100, last => 100, intent => 'build' }, $lim, 160),
 	qr/^Survey: 3 turns and 24 min left before a write is required/,
@@ -77,7 +102,7 @@ like(subs::mcp_survey_note({ turns => 3, started => 100, last => 100, intent => 
 	qr/^Survey low: 2 turns and 24 min left before a write is required/,
 	'the soft line names what is left and asks for a write');
 like(subs::mcp_survey_note({ turns => 4, started => 100, last => 100, intent => 'build' }, $lim, 160),
-	qr/a write, patch or claim resets it/, 'the note says what resets the budget');
+	qr/a changed write to a tracked file resets it/, 'the note says what resets the budget');
 like(subs::mcp_survey_note({ turns => 1, started => 100, last => 100, intent => 'research' }, $lim, 160),
 	qr/^Survey \(research\): 1 turns and 1 min surveyed; no write is required/,
 	'a research thread is told its totals and that no write is required');
@@ -226,7 +251,8 @@ sub run_mcp_steps {
 	my $in;
 	my $out = gensym();
 	my $err = gensym();
-	my $pid = open3($in, $out, $err, $^X, "$repo/scripts/agent_write_mcp.pl");
+	my $mcp = -f "$cwd/scripts/agent_write_mcp.pl" ? "$cwd/scripts/agent_write_mcp.pl" : "$repo/scripts/agent_write_mcp.pl";
+	my $pid = open3($in, $out, $err, $^X, $mcp);
 	chdir($old);
 	binmode($in, ':raw');
 	binmode($out, ':raw');
@@ -332,7 +358,7 @@ like(text($msgs->[3]), qr/Survey: 3 turns and \d+ min left before a write is req
 like(text($msgs->[4]), qr/Survey low: 2 turns and \d+ min left before a write is required - write with what you have now/,
 	'the soft limit asks for a write on the read answer');
 like(text($msgs->[5]), qr/Survey low: 1 turns and \d+ min left/, 'the last turn before the hard limit is still low');
-like(text($msgs->[6]), qr/Survey budget spent: 5 turns and 0 min without a write; read-only and run tools are closed until you write, patch or claim/,
+like(text($msgs->[6]), qr/Survey budget spent: 5 turns and 0 min without a write; read-only and run tools are closed until you write a changed tracked file/,
 	'the read that spends the hard limit names it');
 is($msgs->[7]{result}{isError}, 0, 'the refusal is a plain result, not a protocol error');
 like(text($msgs->[7]), qr/^refused: survey budget spent \(5 turns and 0 min without a write\)/,
@@ -340,8 +366,8 @@ like(text($msgs->[7]), qr/^refused: survey budget spent \(5 turns and 0 min with
 like(text($msgs->[7]), qr/intent "research"/, 'the refusal names the research declaration');
 like(text($msgs->[8]), qr/^refused: survey budget spent/, 'a run is refused too');
 like(text($msgs->[9]), qr/claimed 00000001/, 'a claim is allowed and succeeds');
-like(text($msgs->[10]), qr/Survey: 4 turns and \d+ min left before a write is required/,
-	'a claim resets the survey for the next read');
+like(text($msgs->[10]), qr/^refused: survey budget spent/,
+	'a claim is neutral bookkeeping and does not reset the spent survey');
 
 like(text($msgs->[11]), qr/intent: research/, 'a research thread declares its intent');
 like(text($msgs->[12]), qr/\nSurvey \(research\): 1 turns and \d+ min surveyed; no write is required/,
@@ -375,8 +401,8 @@ like(text($m2->[2]), qr/write with what you have, change the request, or stop an
 	'and says what to do instead');
 like(text($m2->[3]), qr/Survey low: 2 turns and \d+ min left/, 'the refusal does not spend a turn and a new request still reads');
 like(text($m2->[4]), qr/claimed 00000002/, 'a claim succeeds');
-like(text($m2->[5]), qr/Survey: 4 turns and \d+ min left before a write is required/,
-	'a claim resets the repeat fingerprints too, so the request answers again');
+like(text($m2->[5]), qr/^refused: this is the same request this thread already answered 2 times \(jawnos_read\)/,
+	'a claim does not reset the repeat fingerprints, so the identical request stays refused');
 
 # --- a research thread's repeat is refused without a write instruction ------
 my ($c3, $m3, $e3) = run_mcp_steps($repo, {},
@@ -448,5 +474,80 @@ my ($c7, $m7, $e7) = run_mcp_steps($repo, {},
 is($c7, 0, 'fresh scope session exits 0') or diag("stderr: $e7");
 like(text($m7->[1]), qr/Survey: 4 turns and \d+ min left before a write is required/,
 	'a new thread scope starts with a fresh budget after unscoped calls');
+
+# --- a write resets only when it changed a tracked file ----------------------
+my $wrepo = "$tmp/writerepo";
+make_path("$wrepo/scripts", "$wrepo/lib", "$wrepo/lib/JawnOS/Domain");
+put_file("$wrepo/.gitignore", "/.worktrees/" . chr(10) . ".shots/" . chr(10));
+put_file("$wrepo/lib/Thing.txt", "line one" . chr(10));
+for my $name (qw(agent_write_mcp.pl agent_write.pl)) {
+	copy("$root/scripts/$name", "$wrepo/scripts/$name") or die "copy $name: $!";
+	chmod(0755, "$wrepo/scripts/$name");
+}
+for my $mod (qw(PrivacyFilter.pm ClaimMessages.pm McpSurvey.pm)) {
+	copy("$root/lib/JawnOS/Domain/$mod", "$wrepo/lib/JawnOS/Domain/$mod") or die "copy $mod: $!";
+}
+is(git_in($wrepo, 'init', '-q'), 0, 'write fixture repo initialised');
+git_in($wrepo, 'config', 'user.email', 'survey@test');
+git_in($wrepo, 'config', 'user.name', 'survey write');
+git_in($wrepo, 'checkout', '-q', '-b', 'working');
+git_in($wrepo, 'add', '.');
+is(git_in($wrepo, 'commit', '-q', '-m', 'seed'), 0, 'write fixture seed commit');
+is(git_in($wrepo, 'worktree', 'add', '-q', "$wrepo/.worktrees/task", '-b', 'agent/task'), 0, 'write fixture worktree');
+
+my $W1 = 'writescope00001';
+my $W2 = 'writescope00002';
+my $W3 = 'writescope00003';
+my $wread = sub {
+	my ($id, $scope, $n) = @_;
+	return call($id, 'jawnos_read', { path => 'lib/Thing.txt', offset => 1, limit => 1 + ($n // 0), scope => $scope });
+};
+my $five_reads = sub {
+	my ($scope) = @_;
+	my @r = (call(1, 'jawnos_privacy_scope', { id => $scope }));
+	push @r, $wread->(1 + $_, $scope, $_) for 1 .. 5;
+	return @r;
+};
+
+# A scratch/checkpoint write does not reset a spent budget.
+my ($w1c, $w1m, $w1e) = run_mcp_steps($wrepo, {}, $five_reads->($W1),
+	call(7, 'jawnos_write', { path => '.shots/AGENT-CHECKPOINT.md', content => 'goal: x' . chr(10) . 'next: y' . chr(10), scope => $W1 }),
+	$wread->(8, $W1, 6));
+is($w1c, 0, 'scratch write session exits 0') or diag("stderr: $w1e");
+like(text($w1m->[5]), qr/Survey budget spent: 5 turns/, 'five reads spend the hard budget');
+my $w1json = eval { JSON::PP->new->decode(text($w1m->[6])) };
+ok($w1json && $w1json->{ok}, 'the scratch write itself succeeds') or diag('text: ' . text($w1m->[6]));
+ok($w1json && $w1json->{files}[0]{changed}, 'and reports changed');
+ok($w1json && $w1json->{files}[0]{ignored}, 'and reports the path is gitignored scratch');
+like(text($w1m->[7]), qr/^refused: survey budget spent/,
+	'so the next read is still refused: the checkpoint did not buy a survey');
+
+# A changed write to a tracked file resets the budget.
+my ($w2c, $w2m, $w2e) = run_mcp_steps($wrepo, {}, $five_reads->($W2),
+	call(7, 'jawnos_write', { path => "$wrepo/.worktrees/task/lib/Thing.txt", content => 'line one' . chr(10) . 'line two' . chr(10), scope => $W2 }),
+	$wread->(8, $W2, 6));
+is($w2c, 0, 'tracked write session exits 0') or diag("stderr: $w2e");
+my $w2json = eval { JSON::PP->new->decode(text($w2m->[6])) };
+ok($w2json && $w2json->{ok}, 'the tracked write succeeds') or diag('text: ' . text($w2m->[6]));
+ok($w2json && $w2json->{files}[0]{changed}, 'and reports changed');
+ok($w2json && !$w2json->{files}[0]{ignored}, 'and that the path is tracked, not scratch');
+like(text($w2m->[7]), qr/Survey: 4 turns and \d+ min left before a write is required/,
+	'a changed tracked write resets the budget for the next read');
+
+# A no-op, a dry-run and a refused write do not reset it either.
+my ($w3c, $w3m, $w3e) = run_mcp_steps($wrepo, {}, $five_reads->($W3),
+	call(7, 'jawnos_write', { path => "$wrepo/.worktrees/task/lib/Thing.txt", content => 'line one' . chr(10) . 'line two' . chr(10), scope => $W3 }),
+	call(8, 'jawnos_write', { path => "$wrepo/.worktrees/task/lib/Thing.txt", content => 'line one' . chr(10) . 'line two' . chr(10) . 'X' . chr(10), dry_run => JSON::PP::true, scope => $W3 }),
+	call(9, 'jawnos_write', { path => "$wrepo/lib/Thing.txt", content => 'changed' . chr(10), scope => $W3 }),
+	$wread->(10, $W3, 6));
+is($w3c, 0, 'non-progress write session exits 0') or diag("stderr: $w3e");
+my $njson = eval { JSON::PP->new->decode(text($w3m->[6])) };
+ok($njson && $njson->{ok} && !$njson->{files}[0]{changed}, 'a no-op tracked write succeeds but is not a change');
+my $djson = eval { JSON::PP->new->decode(text($w3m->[7])) };
+ok($djson && $djson->{ok} && $djson->{dry_run}, 'a dry-run write reports dry_run');
+my $rjson = eval { JSON::PP->new->decode(text($w3m->[8])) };
+ok($rjson && !$rjson->{ok}, 'a refused write returns ok false');
+like(text($w3m->[9]), qr/^refused: survey budget spent/,
+	'no-op, dry-run and refused writes leave the budget spent');
 
 done_testing();

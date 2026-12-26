@@ -1077,6 +1077,7 @@ sub json_file_entry {
 		rel => $rec->{'rel'},
 		new => $rec->{'existed'} ? JSON::PP::false : JSON::PP::true,
 		changed => $rec->{'changed'} ? JSON::PP::true : JSON::PP::false,
+		ignored => $rec->{'ignored'} ? JSON::PP::true : JSON::PP::false,
 		bytes => length $text,
 		sha256 => sha256_hex($text),
 		hunks => json_hunks($text, $rec->{'hunks'}),
@@ -1086,6 +1087,7 @@ sub json_file_entry {
 sub emit_json_success {
 	print JSON::PP->new->utf8->canonical->encode({
 		ok => JSON::PP::true,
+		dry_run => $dry_run ? JSON::PP::true : JSON::PP::false,
 		files => \@j_files,
 		tests => \@j_tests,
 		help => \@j_help,
@@ -1419,6 +1421,7 @@ if ($batch) {
 			hunks => \@hunks,
 			verb => $verb,
 			changed => $changed,
+			ignored => $changed ? git_ignored($root, $rel) : 0,
 		};
 	}
 
@@ -1577,6 +1580,7 @@ else {
 my $display = display_of($abs);
 my $path_given = $arg;
 my $changed = (defined $previous && $new_text eq $previous) ? 0 : 1;
+my $ignored = $changed ? git_ignored($root, $rel) : 0;
 if ($changed) {
 	my ($skind, $sline) = secret_problem($previous, $new_text, !$existed);
 	fail("content looks like a secret literal ($skind) at line $sline; not written") if defined $skind;
@@ -1586,7 +1590,7 @@ if (!$changed) {
 	if ($json) {
 		push @j_files, json_file_entry({
 			path_given => $path_given, display => $display, rel => $rel,
-			existed => $existed, changed => 0, new_text => $new_text, hunks => $hunks,
+			existed => $existed, changed => 0, ignored => $ignored, new_text => $new_text, hunks => $hunks,
 		});
 		emit_json_success();
 	}
@@ -1601,7 +1605,7 @@ if ($dry_run) {
 	if ($json) {
 		push @j_files, json_file_entry({
 			path_given => $path_given, display => $display, rel => $rel,
-			existed => $existed, changed => 1, new_text => $new_text, hunks => $hunks,
+			existed => $existed, changed => 1, ignored => $ignored, new_text => $new_text, hunks => $hunks,
 		});
 		emit_json_success();
 	}
@@ -1635,7 +1639,7 @@ if (defined $expect_sha256) {
 if ($json) {
 	push @j_files, json_file_entry({
 		path_given => $path_given, display => $display, rel => $rel,
-		existed => $existed, changed => 1, new_text => $new_text, hunks => $hunks,
+		existed => $existed, changed => 1, ignored => $ignored, new_text => $new_text, hunks => $hunks,
 	});
 }
 else {

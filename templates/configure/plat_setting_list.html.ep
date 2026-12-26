@@ -315,11 +315,11 @@
 							[ 'mcp_survey_turns_soft', 'MCP survey turns (soft)', 12, 1, 60,
 							  'Read/run turns before a Zed MCP agent is told to write; the default is 12' ],
 							[ 'mcp_survey_turns_hard', 'MCP survey turns (hard)', 30, 2, 300,
-							  'Read/run turns before read-only tools are refused until a write, patch or claim; the default is 30' ],
+							  'Read/run turns before read-only tools are refused until a changed tracked write (a checkpoint or scratch write does not count); the default is 30' ],
 							[ 'mcp_survey_minutes_soft', 'MCP survey minutes (soft)', 10, 1, 60,
 							  'Minutes of reading before a Zed MCP agent is told to write; the default is 10' ],
 							[ 'mcp_survey_minutes_hard', 'MCP survey minutes (hard)', 25, 2, 180,
-							  'Minutes of reading before read-only tools are refused until a write, patch or claim; the default is 25' ],
+							  'Minutes of reading before read-only tools are refused until a changed tracked write (a checkpoint or scratch write does not count); the default is 25' ],
 						);
 					%>
 					<% foreach my $row (@mcp_survey) {

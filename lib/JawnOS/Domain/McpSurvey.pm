@@ -9,12 +9,16 @@ package subs;
 # Every read/run tool call on a thread scope advances a survey budget: turns
 # (calls within $mcp_survey_turn_gap seconds of the previous read are one
 # turn - one assistant message's parallel batch) and minutes (wall time since
-# the first read after the last write). Every read/run answer names the turns
-# and minutes left before a write is required. At the soft limit the line asks
-# for a write; at the hard limit the read-side tools are refused until a
-# write, patch or claim resets the budget. A thread declared research
-# (jawnos_privacy_scope intent "research") is told its totals but never
-# refused: a question was asked, not a build.
+# the first read after the last progress write). Every read/run answer names
+# the turns and minutes left before a write is required. At the soft limit the
+# line asks for a write; at the hard limit the read-side tools are refused
+# until a changed write to a tracked file resets the budget. A write is only a
+# candidate until its result is read: a checkpoint or gitignored scratch write,
+# a no-op rewrite or a refused/failed write does not reset anything, and a
+# lifetime ceiling across writes keeps alternating a trivial write with reads
+# from surveying without bound. A thread declared research (jawnos_privacy_scope
+# intent "research") is told its totals but never refused: a question was asked,
+# not a build.
 use strict;
 use warnings;
 use utf8;
@@ -29,6 +33,11 @@ our $mcp_survey_minutes_hard = 25;
 # batch from one model reply), so a wide batch does not burn the turn allowance
 # while it still costs wall-clock minutes.
 our $mcp_survey_turn_gap = 5;
+# The lifetime ceiling: progress clears the cycle's turns and clock but not the
+# cumulative read turns and minutes, so a thread that keeps making trivial
+# tracked writes to reopen its budget is still refused after this many cycles.
+our $mcp_survey_total_turns_mult = 4;
+our $mcp_survey_total_minutes_mult = 4;
 
 sub mcp_survey_num {
 	my ($v, $default, $min, $max) = @_;
@@ -39,9 +48,14 @@ sub mcp_survey_num {
 	return $n;
 }
 
-# The clamped limits. A missing or bad value uses the house default; the low
-# and high ends are clamped so a typo cannot make every read refused at once
-# or let a thread survey without bound. Hard is always above soft.
+# The clamped limits. A saved Configure -> Plat -> Coding survey row
+# (mcp_survey_turns_soft/_hard, mcp_survey_minutes_soft/_hard, mail app) is the
+# first source; an environment variable overrides it for tests or a machine:
+# JAWNOS_MCP_SURVEY_TURNS_SOFT/_HARD and JAWNOS_MCP_SURVEY_MINUTES_SOFT/_HARD.
+# The lifetime ceiling rides on the hard limits. A missing or bad value uses the
+# house default; the low and high ends are clamped so a typo cannot make every
+# read refused at once or let a thread survey without bound. Hard is always
+# above soft.
 sub mcp_survey_limits {
 	my ($raw) = @_;
 	$raw = {} unless ref $raw eq 'HASH';
@@ -56,28 +70,44 @@ sub mcp_survey_limits {
 		turns_hard => $th,
 		minutes_soft => $ms,
 		minutes_hard => $mh,
+		turns_total_hard => $th * $mcp_survey_total_turns_mult,
+		minutes_total_hard => $mh * $mcp_survey_total_minutes_mult,
 	};
 }
 
-# How one call counts: a write, patch or claim (and a write-scope subagent)
-# resets the survey; a read, grep, run, tests, help, fetch or read-scope
-# subagent is a survey turn; the scope and clock tools are neutral.
+# How one call counts. A write or patch is a *candidate* for progress: the
+# server checks its result after the write runs (mcp_survey_write_progress) and
+# only a changed tracked file resets the budget - a scratch/checkpoint file, a
+# no-op rewrite or a refused/failed write does not. A read, grep, run, tests,
+# help, fetch or subagent (any scope: delegation is a survey turn, not a tracked
+# write by this thread) is a survey turn; the scope, clock and claim-board tools
+# are neutral bookkeeping.
 sub mcp_survey_tool_kind {
 	my ($tool, $args) = @_;
 	return 'none' unless defined $tool && !ref $tool && length $tool;
 	return 'none' if $tool eq 'jawnos_privacy_scope' || $tool eq 'jawnos_time';
-	return 'progress' if $tool eq 'jawnos_write' || $tool eq 'jawnos_patch';
-	if ($tool eq 'jawnos_claim') {
-		my $action = (ref $args eq 'HASH' && defined $args->{'action'} && !ref $args->{'action'})
-			? "$args->{'action'}" : 'claim';
-		return $action eq 'claim' ? 'progress' : 'read';
-	}
-	if ($tool eq 'spawn_agent') {
-		my $scope = (ref $args eq 'HASH' && defined $args->{'scope'} && !ref $args->{'scope'})
-			? "$args->{'scope'}" : 'read';
-		return $scope eq 'write' ? 'progress' : 'read';
-	}
+	return 'write' if $tool eq 'jawnos_write' || $tool eq 'jawnos_patch';
+	return 'none' if $tool eq 'jawnos_claim';
 	return 'read';
+}
+
+# Whether a write/patch result counts as progress: the write succeeded, at
+# least one file actually changed, and the changed path is not gitignored
+# scratch (a checkpoint in .shots/, a build artifact, a release asset).
+# $result is the decoded agent_write JSON. Pure.
+sub mcp_survey_write_progress {
+	my ($result) = @_;
+	return 0 unless ref $result eq 'HASH';
+	return 0 unless $result->{'ok'};
+	return 0 if $result->{'dry_run'};
+	my $files = ref $result->{'files'} eq 'ARRAY' ? $result->{'files'} : [];
+	for my $f (@$files) {
+		next unless ref $f eq 'HASH';
+		next unless $f->{'changed'};
+		next if $f->{'ignored'};
+		return 1;
+	}
+	return 0;
 }
 
 sub mcp_survey_intent {
@@ -87,29 +117,34 @@ sub mcp_survey_intent {
 	return $i eq 'research' ? 'research' : 'build';
 }
 
-# The state after one call: progress (a write, patch or claim) resets the
-# turns and the clock and returns the thread to build; a read advances a turn
-# only when it arrives more than the gap after the previous read. Pure.
+# The state after one call: progress clears the cycle's turns and clock (folding
+# the cycle's read time into spent) and returns the thread to build, but keeps
+# the cumulative total turns and spent minutes so the lifetime ceiling holds; a
+# read advances a turn only when it arrives more than the gap after the previous
+# read. Pure.
 sub mcp_survey_step {
 	my ($state, $action, $now, $gap) = @_;
 	my $intent = &mcp_survey_intent($state);
 	my $turns = ref $state eq 'HASH' ? &mcp_survey_num($state->{'turns'}, 0, 0, undef) : 0;
 	my $started = ref $state eq 'HASH' ? &mcp_survey_num($state->{'started'}, 0, 0, undef) : 0;
 	my $last = ref $state eq 'HASH' ? &mcp_survey_num($state->{'last'}, 0, 0, undef) : 0;
+	my $total = ref $state eq 'HASH' ? &mcp_survey_num($state->{'total'}, 0, 0, undef) : 0;
+	my $spent = ref $state eq 'HASH' ? &mcp_survey_num($state->{'spent'}, 0, 0, undef) : 0;
 	$now = &mcp_survey_num($now, 0, 0, undef);
 	$gap = &mcp_survey_num($gap, $mcp_survey_turn_gap, 0, undef);
 	if (defined $action && $action eq 'progress') {
-		return { turns => 0, started => 0, last => 0, intent => 'build' };
+		$spent += ($now - $started) / 60 if $started > 0 && $now > $started;
+		return { turns => 0, started => 0, last => 0, intent => 'build', total => $total, spent => $spent };
 	}
-	return { turns => $turns, started => $started, last => $last, intent => $intent }
+	return { turns => $turns, started => $started, last => $last, intent => $intent, total => $total, spent => $spent }
 		unless defined $action && $action eq 'read';
 	if ($started <= 0 || $turns <= 0) {
-		return { turns => 1, started => $now, last => $now, intent => $intent };
+		return { turns => 1, started => $now, last => $now, intent => $intent, total => $total + 1, spent => $spent };
 	}
 	if ($now - $last > $gap) {
-		return { turns => $turns + 1, started => $started, last => $now, intent => $intent };
+		return { turns => $turns + 1, started => $started, last => $now, intent => $intent, total => $total + 1, spent => $spent };
 	}
-	return { turns => $turns, started => $started, last => $now, intent => $intent };
+	return { turns => $turns, started => $started, last => $now, intent => $intent, total => $total, spent => $spent };
 }
 
 sub mcp_survey_turns_used {
@@ -125,8 +160,29 @@ sub mcp_survey_minutes_used {
 	return ($now - $started) / 60;
 }
 
-# 'research' never refuses; otherwise 'hard' at either hard limit, 'soft' at
-# either soft limit, 'ok' below both.
+sub mcp_survey_total_turns_used {
+	my ($state) = @_;
+	return ref $state eq 'HASH' ? &mcp_survey_num($state->{'total'}, 0, 0, undef) : 0;
+}
+
+sub mcp_survey_total_minutes_used {
+	my ($state, $now) = @_;
+	my $spent = ref $state eq 'HASH' ? &mcp_survey_num($state->{'spent'}, 0, 0, undef) : 0;
+	return $spent + &mcp_survey_minutes_used($state, $now);
+}
+
+# True when the lifetime ceiling is reached: progress cannot clear total/spent,
+# so a write no longer reopens reads past it.
+sub mcp_survey_lifetime_spent {
+	my ($state, $limits, $now) = @_;
+	my $l = &mcp_survey_limits($limits);
+	return 1 if &mcp_survey_total_turns_used($state) >= $l->{'turns_total_hard'};
+	return 1 if &mcp_survey_total_minutes_used($state, $now) >= $l->{'minutes_total_hard'};
+	return 0;
+}
+
+# 'research' never refuses; otherwise 'hard' at either hard limit or the
+# lifetime ceiling, 'soft' at either cycle soft limit, 'ok' below both.
 sub mcp_survey_verdict {
 	my ($state, $limits, $now) = @_;
 	my $l = &mcp_survey_limits($limits);
@@ -134,6 +190,7 @@ sub mcp_survey_verdict {
 	my $turns = &mcp_survey_turns_used($state);
 	my $min = &mcp_survey_minutes_used($state, $now);
 	return 'hard' if $turns >= $l->{'turns_hard'} || $min >= $l->{'minutes_hard'};
+	return 'hard' if &mcp_survey_lifetime_spent($state, $l, $now);
 	return 'soft' if $turns >= $l->{'turns_soft'} || $min >= $l->{'minutes_soft'};
 	return 'ok';
 }
@@ -153,20 +210,26 @@ sub mcp_survey_note {
 	if (&mcp_survey_intent($state) eq 'research') {
 		return "Survey (research): $turns turns and " . sprintf('%.0f', $min)
 			. " min surveyed; no write is required on a research thread"
-			. " (a write, patch or claim still resets it).";
+			. " (a changed tracked write still resets the cycle).";
 	}
 	my $v = &mcp_survey_verdict($state, $l, $now);
 	if ($v eq 'hard') {
+		if (&mcp_survey_lifetime_spent($state, $l, $now)) {
+			return "Survey budget spent for this thread: "
+				. &mcp_survey_total_turns_used($state) . " turns and "
+				. sprintf('%.0f', &mcp_survey_total_minutes_used($state, $now))
+				. " min across writes; a write no longer reopens reads - write with what you have and finish, or start a fresh thread.";
+		}
 		return "Survey budget spent: $turns turns and " . sprintf('%.0f', $min)
-			. " min without a write; read-only and run tools are closed until you write, patch or claim.";
+			. " min without a write; read-only and run tools are closed until you write a changed tracked file (a checkpoint or scratch write does not count).";
 	}
 	if ($v eq 'soft') {
 		return "Survey low: $tleft turns and $mleft min left before a write is required"
 			. " - write with what you have now (or say what is still missing);"
-			. " a write, patch or claim resets it.";
+			. " a changed write to a tracked file resets it.";
 	}
 	return "Survey: $tleft turns and $mleft min left before a write is required"
-		. " (a write, patch or claim resets it).";
+		. " (a changed write to a tracked file resets it; scratch writes do not).";
 }
 
 # The refusal shown when a read/run call arrives past a hard limit. Empty below
@@ -174,13 +237,19 @@ sub mcp_survey_note {
 sub mcp_survey_refusal {
 	my ($state, $limits, $now) = @_;
 	return '' unless &mcp_survey_verdict($state, $limits, $now) eq 'hard';
+	if (&mcp_survey_lifetime_spent($state, $limits, $now)) {
+		return 'refused: this thread has spent its overall survey budget ('
+			. &mcp_survey_total_turns_used($state) . ' turns and '
+			. sprintf('%.0f', &mcp_survey_total_minutes_used($state, $now))
+			. ' min across writes). A write can no longer reopen reads; write with what you have and finish, or start a fresh thread.';
+	}
 	my $turns = &mcp_survey_turns_used($state);
 	my $min = &mcp_survey_minutes_used($state, $now);
 	return 'refused: survey budget spent (' . $turns . ' turns and ' . sprintf('%.0f', $min)
-		. ' min without a write). Read-only and run tools are closed until you write, patch'
-		. ' or claim; write with what you have, or say what is still missing. If this thread'
-		. ' is research only (no build was asked for), call jawnos_privacy_scope with'
-		. ' intent "research" to keep reading.';
+		. ' min without a write). Read-only and run tools are closed until you write a changed'
+		. ' tracked file (a checkpoint or gitignored scratch write does not count); write with'
+		. ' what you have, or say what is still missing. If this thread is research only (no'
+		. ' build was asked for), call jawnos_privacy_scope with intent "research" to keep reading.';
 }
 
 # What a write, patch or claim says back is covered by the reset; a repeat of a
@@ -240,7 +309,7 @@ sub mcp_survey_repeat_refusal {
 	$count = &mcp_survey_num($count, 0, 0, undef);
 	return '' if $count < 2;
 	my $what = defined $tool && !ref $tool && length $tool ? " ($tool)" : '';
-	my $ask = (defined $intent && !ref $intent && $intent eq 'research')
+	my $ask = (defined $intent && !ref $intent && "$intent" eq 'research')
 		? 'change the request or stop and answer with what you have.'
 		: 'write with what you have, change the request, or stop and say what is still missing.';
 	return "refused: this is the same request this thread already answered $count times$what;"

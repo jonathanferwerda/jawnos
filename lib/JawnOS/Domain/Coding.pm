@@ -205,18 +205,53 @@ sub coding_action_read_only {
 	return $read{$verb} ? 1 : 0;
 }
 
-# A turn that changes the tree (or ships it) resets the survey budget. A failed
-# patch still counts: the attempt is the work, not another look around.
-sub coding_action_progress {
+# Where a write or patch points: the top-level path plus any per-hunk paths.
+# Pure.
+sub coding_action_paths {
 	my ($action) = @_;
+	my @p;
+	push @p, $action->{'path'} if defined $action->{'path'} && !ref $action->{'path'};
+	if (ref $action->{'patches'} eq 'ARRAY') {
+		for my $h (@{ $action->{'patches'} }) {
+			push @p, $h->{'path'} if ref $h eq 'HASH' && defined $h->{'path'} && !ref $h->{'path'};
+		}
+	}
+	return @p;
+}
+
+# A path that is gitignored scratch or outside the tree: a write there does not
+# change the tracked work, so it must not reset the survey budget. Covers the
+# .shots/ checkpoint and conventional build/temp locations. Pure.
+sub coding_path_scratch {
+	my ($path) = @_;
+	return 0 unless defined $path && !ref $path && length $path;
+	my $p = "$path";
+	$p =~ s{\\}{/}g;
+	$p =~ s{^\./}{};
+	return 1 if $p =~ m{(?:^|/)\.shots(?:/|$)};
+	return 1 if $p =~ m{(?:^|/)\.pio(?:/|$)};
+	return 1 if $p =~ m{(?:^|/)node_modules(?:/|$)};
+	return 1 if $p =~ m{^/(?:tmp|var/tmp)/};
+	return 0;
+}
+
+# A turn that changes the tree (or ships it) resets the survey budget. A refused
+# write or patch does not (it changed nothing), and neither does a write to a
+# gitignored scratch/checkpoint path: those count as an ordinary turn. A
+# write-scope subagent is delegation, not a tracked write by this turn. Pure.
+sub coding_action_progress {
+	my ($action, $obs) = @_;
 	return 0 unless ref $action eq 'HASH';
 	return 0 if ref $action->{'actions'} eq 'ARRAY';
+	return 0 if defined $obs && $obs =~ /^refused:/;
 	my $verb = $action->{'action'} // '';
-	return 1 if $verb =~ /^(?:write|patch|bump|commit|learn)$/;
-	if ($verb eq 'agent') {
-		my $scope = $action->{'scope'} // 'read';
-		return $scope eq 'write' ? 1 : 0;
+	$verb = '' if ref $verb;
+	if ($verb eq 'write' || $verb eq 'patch') {
+		my @paths = &coding_action_paths($action);
+		return 0 if @paths && !grep { !&coding_path_scratch($_) } @paths;
+		return 1;
 	}
+	return 1 if $verb =~ /^(?:bump|commit|learn)$/;
 	return 0;
 }
 
@@ -241,10 +276,10 @@ sub coding_action_evicts_cache {
 # other turn (a run, a test, a non-read terminal) is work of a kind, so it
 # leaves the streak where it was rather than counting as another look. Pure.
 sub coding_survey_streak {
-	my ($streak, $action, $refused) = @_;
+	my ($streak, $action, $refused, $obs) = @_;
 	$streak = (defined $streak && !ref $streak && "$streak" =~ /^\d+$/) ? $streak + 0 : 0;
-	return 0 if &coding_action_progress($action);
 	return $streak if $refused;
+	return 0 if &coding_action_progress($action, $obs);
 	return $streak + 1 if &coding_action_read_only($action);
 	return $streak;
 }
@@ -4627,7 +4662,7 @@ sub coding_run_subagent {
 			push @lines, 'OBSERVATION: ' . (defined $obs ? $obs : '');
 			my $child_digest = &coding_reasoning_digest($reasoning);
 			push @lines, 'NOTE: ' . $child_digest if length $child_digest;
-			$child_read_streak = &coding_survey_streak($child_read_streak, $act, length $child_survey_refused ? 1 : 0)
+			$child_read_streak = &coding_survey_streak($child_read_streak, $act, length $child_survey_refused ? 1 : 0, $obs)
 				if $scope eq 'write';
 			$last_act = $act;
 		}
@@ -6953,7 +6988,7 @@ sub coding_run_job {
 			# terminal) leaves it alone — none of those looked any further.
 			my $refused_turn = ($gated || length $survey_refused
 				|| (defined $obs && $obs =~ /^refused:/)) ? 1 : 0;
-			$read_streak = &coding_survey_streak($read_streak, $action, $refused_turn);
+			$read_streak = &coding_survey_streak($read_streak, $action, $refused_turn, $obs);
 			push @lines, 'ACTION: ' . encode_json($action);
 			push @lines, 'OBSERVATION: ' . (defined $obs ? $obs : '');
 			# Carry one line of the reasoning forward: it is the plan the

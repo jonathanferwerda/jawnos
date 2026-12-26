@@ -5566,14 +5566,16 @@ sub mcp_survey_state_get {
 	my ($key) = @_;
 	lock($MCP_SURVEY_LOCK);
 	my $raw = $MCP_SURVEY{$key};
-	return { turns => 0, started => 0, last => 0, intent => 'build' }
+	return { turns => 0, started => 0, last => 0, intent => 'build', total => 0, spent => 0 }
 		unless defined $raw && length $raw;
-	my ($t, $s, $l, $i) = split /\|/, $raw, 4;
+	my ($t, $s, $l, $i, $tot, $sp) = split /\|/, $raw, 6;
 	return {
 		turns => (defined $t && $t =~ /^\d+$/) ? $t + 0 : 0,
 		started => (defined $s && $s =~ /^\d+(?:\.\d+)?$/) ? $s + 0 : 0,
 		last => (defined $l && $l =~ /^\d+(?:\.\d+)?$/) ? $l + 0 : 0,
 		intent => (defined $i && $i eq 'research') ? 'research' : 'build',
+		total => (defined $tot && $tot =~ /^\d+$/) ? $tot + 0 : 0,
+		spent => (defined $sp && $sp =~ /^\d+(?:\.\d+)?$/) ? $sp + 0 : 0,
 	};
 }
 
@@ -5584,12 +5586,14 @@ sub mcp_survey_state_put {
 	my $started = ($st->{'started'} && $st->{'started'} > 0) ? 0 + $st->{'started'} : 0;
 	my $last = ($st->{'last'} && $st->{'last'} > 0) ? 0 + $st->{'last'} : 0;
 	my $intent = (($st->{'intent'} // '') eq 'research') ? 'research' : 'build';
+	my $total = ($st->{'total'} && $st->{'total'} > 0) ? int($st->{'total'}) : 0;
+	my $spent = ($st->{'spent'} && $st->{'spent'} > 0) ? 0 + $st->{'spent'} : 0;
 	lock($MCP_SURVEY_LOCK);
-	if ($intent eq 'build' && !$turns && !$started) {
+	if ($intent eq 'build' && !$turns && !$started && !$total && !$spent) {
 		delete $MCP_SURVEY{$key};
 		return;
 	}
-	$MCP_SURVEY{$key} = join '|', $turns, $started, $last, $intent;
+	$MCP_SURVEY{$key} = join '|', $turns, $started, $last, $intent, $total, $spent;
 }
 
 # Declare the intent of a thread scope (from jawnos_privacy_scope): research
@@ -5616,7 +5620,7 @@ sub mcp_survey_scope_line {
 	my $intent = eval { subs::mcp_survey_intent($st) } // 'build';
 	$intent = 'build' unless defined $intent && length $intent;
 	return 'survey: ' . $limits->{'turns_hard'} . ' turns and ' . $limits->{'minutes_hard'}
-		. ' min of read/run time before a write is required (a write, patch or claim resets it);'
+		. ' min of read/run time before a write is required (a changed tracked write resets it);'
 		. ' intent: ' . $intent
 		. ($intent eq 'research' ? ' (no write required)'
 			: ' (pass intent "research" for a question-only thread that should not be refused a read)');
@@ -5643,13 +5647,13 @@ sub mcp_survey_begin {
 		my $note = eval { subs::mcp_survey_unscoped_note() };
 		return { kind => 'read', note => (defined $note ? $note : '') };
 	}
-	my $st = mcp_survey_state_get($key);
-	if ($kind eq 'progress') {
-		my $new = eval { subs::mcp_survey_step($st, 'progress', $now) };
-		mcp_survey_state_put($key, $new) if ref $new eq 'HASH';
-		mcp_survey_seen_reset($key);
-		return { kind => 'progress' };
+	# A write or patch is decided after its result (mcp_survey_finish): only a
+	# changed tracked file resets the budget, never a checkpoint or gitignored
+	# scratch write, a no-op, a dry-run or a refused/failed write.
+	if ($kind eq 'write') {
+		return { kind => 'write', key => $key, now => $now };
 	}
+	my $st = mcp_survey_state_get($key);
 	my $refusal = eval { subs::mcp_survey_refusal($st, $limits, $now) };
 	if (defined $refusal && length $refusal) {
 		return { kind => 'read', refused => $refusal };
@@ -5673,6 +5677,35 @@ sub mcp_survey_begin {
 	mcp_survey_state_put($key, $new);
 	my $note = eval { subs::mcp_survey_note($new, $limits, $now) };
 	return { kind => 'read', note => (defined $note ? $note : '') };
+}
+
+# Decide a write/patch after it ran: a changed tracked file resets the survey
+# (and the repeat fingerprints); a checkpoint or gitignored scratch write, a
+# no-op, a dry-run or a refused/failed write counts as a read turn instead.
+sub mcp_survey_finish {
+	my ($survey, $result, $error) = @_;
+	return $survey unless ref $survey eq 'HASH' && ($survey->{'kind'} // '') eq 'write';
+	my $key = $survey->{'key'} // '';
+	return $survey unless length $key && mcp_survey_module_loaded();
+	my $now = Time::HiRes::time();
+	my $progress = 0;
+	if (!defined $error && ref $result eq 'HASH') {
+		my $c0 = ref $result->{'content'} eq 'ARRAY' ? $result->{'content'}[0] : undef;
+		my $text = ref $c0 eq 'HASH' ? ($c0->{'text'} // '') : '';
+		my $json = (defined $text && length $text) ? eval { JSON::PP->new->decode($text) } : undef;
+		$progress = 1 if eval { subs::mcp_survey_write_progress($json) };
+	}
+	my $st = mcp_survey_state_get($key);
+	if ($progress) {
+		my $new = eval { subs::mcp_survey_step($st, 'progress', $now) };
+		mcp_survey_state_put($key, $new) if ref $new eq 'HASH';
+		mcp_survey_seen_reset($key);
+	}
+	else {
+		my $new = eval { subs::mcp_survey_step($st, 'read', $now, $ENV{'JAWNOS_MCP_SURVEY_TURN_GAP'}) };
+		mcp_survey_state_put($key, $new) if ref $new eq 'HASH';
+	}
+	return $survey;
 }
 
 # The request fingerprints one scope has answered, as a list of [count, key]
@@ -5749,6 +5782,7 @@ sub call_tool {
 		return (tool_result(privacy_filter_text($survey->{'refused'}, $scope), 0), undef);
 	}
 	my ($result, $error) = call_tool_direct($name, $args, $opts);
+	$survey = mcp_survey_finish($survey, $result, $error);
 	return ($result, $error) if defined $error;
 	return (mcp_survey_annotate($result, $name, $survey), undef);
 }
