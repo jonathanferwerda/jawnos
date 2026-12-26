@@ -7,6 +7,10 @@
 //! PNG row filters, with dimensions and decoded bytes capped so an image bomb
 //! cannot allocate unbounded memory. CRC chunks are not used for security;
 //! signature, structure, dimensions and zlib/Adler-32 are validated.
+//!
+//! WebP decodes VP8L lossless images (predictor, cross-colour, subtract-green
+//! and colour-indexing transforms, LZ77, colour cache and meta Huffman
+//! groups); lossy VP8 chunks are reported as unsupported.
 
 use jawn_ui::{Color, ImageData};
 
@@ -634,45 +638,476 @@ fn read_vp8l_huffman(
         code_lengths[ORDER[index]] = bits.read(3)? as u8;
     }
     let length_tree = Vp8lHuffman::from_lengths(&code_lengths)?;
-    let mut lengths: Vec<u8> = Vec::with_capacity(alphabet_size);
-    while lengths.len() < alphabet_size {
+    let mut max_symbols = alphabet_size;
+    if bits.read(1)? != 0 {
+        let width = bits.read(3)?;
+        let extra = bits.read(2 + 2 * width)? as usize;
+        max_symbols = extra + 2;
+        if max_symbols > alphabet_size {
+            return Err("VP8L code-length symbol count overflows the alphabet".to_string());
+        }
+    }
+    let mut lengths = vec![0u8; alphabet_size];
+    let mut symbol_index = 0usize;
+    let mut previous_non_zero = 8u8;
+    while symbol_index < alphabet_size {
+        if max_symbols == 0 {
+            break;
+        }
+        max_symbols -= 1;
         let symbol = length_tree.decode(bits)?;
-        match symbol {
-            0..=15 => lengths.push(symbol as u8),
-            16 => {
-                let previous = *lengths
-                    .last()
-                    .ok_or_else(|| "VP8L repeat has no previous code".to_string())?;
-                let repeat = bits.read(2)? as usize + 3;
-                if lengths.len() + repeat > alphabet_size {
-                    return Err("VP8L code-length repeat overflows the alphabet".to_string());
-                }
-                for _ in 0..repeat {
-                    lengths.push(previous);
-                }
+        if symbol < 16 {
+            lengths[symbol_index] = symbol as u8;
+            symbol_index += 1;
+            if symbol != 0 {
+                previous_non_zero = symbol as u8;
             }
-            17 => {
-                let repeat = bits.read(3)? as usize + 3;
-                if lengths.len() + repeat > alphabet_size {
-                    return Err("VP8L zero repeat overflows the alphabet".to_string());
-                }
-                for _ in 0..repeat {
-                    lengths.push(0);
-                }
-            }
-            18 => {
-                let repeat = bits.read(7)? as usize + 11;
-                if lengths.len() + repeat > alphabet_size {
-                    return Err("VP8L long zero repeat overflows the alphabet".to_string());
-                }
-                for _ in 0..repeat {
-                    lengths.push(0);
-                }
-            }
-            _ => return Err("VP8L code-length symbol is invalid".to_string()),
+            continue;
+        }
+        if symbol > 18 {
+            return Err("VP8L code-length symbol is invalid".to_string());
+        }
+        let group = (symbol - 16) as usize;
+        let repeat_bits = [2u32, 3, 7][group];
+        let repeat_offsets = [3usize, 3, 11][group];
+        let repeat = bits.read(repeat_bits)? as usize + repeat_offsets;
+        if symbol_index + repeat > alphabet_size {
+            return Err("VP8L code-length repeat overflows the alphabet".to_string());
+        }
+        let length = if symbol == 16 { previous_non_zero } else { 0 };
+        for _ in 0..repeat {
+            lengths[symbol_index] = length;
+            symbol_index += 1;
         }
     }
     Vp8lHuffman::from_lengths(&lengths)
+}
+
+const VP8L_DISTANCE_MAP: [u8; 120] = [
+    0x18, 0x07, 0x17, 0x19, 0x28, 0x06, 0x27, 0x29, 0x16, 0x1a, 0x26, 0x2a, 0x38, 0x05,
+    0x37, 0x39, 0x15, 0x1b, 0x36, 0x3a, 0x25, 0x2b, 0x48, 0x04, 0x47, 0x49, 0x14, 0x1c,
+    0x35, 0x3b, 0x46, 0x4a, 0x24, 0x2c, 0x58, 0x45, 0x4b, 0x34, 0x3c, 0x03, 0x57, 0x59,
+    0x13, 0x1d, 0x56, 0x5a, 0x23, 0x2d, 0x44, 0x4c, 0x55, 0x5b, 0x33, 0x3d, 0x68, 0x02,
+    0x67, 0x69, 0x12, 0x1e, 0x66, 0x6a, 0x22, 0x2e, 0x54, 0x5c, 0x43, 0x4d, 0x65, 0x6b,
+    0x32, 0x3e, 0x78, 0x01, 0x77, 0x79, 0x53, 0x5d, 0x11, 0x1f, 0x64, 0x6c, 0x42, 0x4e,
+    0x76, 0x7a, 0x21, 0x2f, 0x75, 0x7b, 0x31, 0x3f, 0x63, 0x6d, 0x52, 0x5e, 0x00, 0x74,
+    0x7c, 0x41, 0x4f, 0x10, 0x20, 0x62, 0x6e, 0x30, 0x73, 0x7d, 0x51, 0x5f, 0x40, 0x72,
+    0x7e, 0x61, 0x6f, 0x50, 0x71, 0x7f, 0x60, 0x70,
+];
+
+struct Vp8lHuffmanGroup {
+    green: Vp8lHuffman,
+    red: Vp8lHuffman,
+    blue: Vp8lHuffman,
+    alpha: Vp8lHuffman,
+    distance: Vp8lHuffman,
+}
+
+enum Vp8lTransform {
+    Predictor {
+        bits: u32,
+        width: usize,
+        image: Vec<Color>,
+    },
+    CrossColor {
+        bits: u32,
+        width: usize,
+        image: Vec<Color>,
+    },
+    SubtractGreen,
+    ColorIndexing {
+        bits: u32,
+        width: usize,
+        palette: Vec<Color>,
+    },
+}
+
+fn vp8l_tiles(size: usize, bits: u32) -> usize {
+    (size + (1usize << bits) - 1) >> bits
+}
+
+fn vp8l_lz77_param(bits: &mut Vp8lBits<'_>, symbol: u32) -> Result<u32, String> {
+    if symbol < 4 {
+        return Ok(symbol + 1);
+    }
+    let extra_bits = (symbol - 2) >> 1;
+    let offset = (2 + (symbol & 1)) << extra_bits;
+    let extra = bits.read(extra_bits)?;
+    Ok(offset + extra + 1)
+}
+
+fn vp8l_distance(width: usize, code: u32) -> usize {
+    if code == 0 {
+        return 0;
+    }
+    if code > 120 {
+        return (code - 120) as usize;
+    }
+    let dist_code = VP8L_DISTANCE_MAP[(code - 1) as usize] as isize;
+    let y_offset = dist_code >> 4;
+    let x_offset = 8 - (dist_code & 0x0f);
+    let distance = y_offset * width as isize + x_offset;
+    if distance >= 1 {
+        distance as usize
+    } else {
+        1
+    }
+}
+
+fn vp8l_decode_pixels(
+    bits: &mut Vp8lBits<'_>,
+    width: usize,
+    height: usize,
+    top_level: bool,
+) -> Result<Vec<Color>, String> {
+    let count = width
+        .checked_mul(height)
+        .ok_or_else(|| "VP8L dimensions overflow".to_string())?;
+    if count > MAX_IMAGE_PIXELS {
+        return Err("VP8L image is too large".to_string());
+    }
+    let mut cache_bits = 0u32;
+    let mut cache: Vec<Color> = Vec::new();
+    if bits.read(1)? != 0 {
+        cache_bits = bits.read(4)?;
+        if cache_bits < 1 || cache_bits > 11 {
+            return Err("VP8L color cache parameters are invalid".to_string());
+        }
+        cache = vec![Color::TRANSPARENT; 1usize << cache_bits];
+    }
+    let mut meta_bits = 0u32;
+    let mut meta_image: Vec<Color> = Vec::new();
+    let mut meta_tiles_w = 0usize;
+    let mut group_count = 1usize;
+    if top_level && bits.read(1)? != 0 {
+        meta_bits = bits.read(3)? + 2;
+        meta_tiles_w = vp8l_tiles(width, meta_bits);
+        let meta_tiles_h = vp8l_tiles(height, meta_bits);
+        meta_image = vp8l_decode_pixels(bits, meta_tiles_w, meta_tiles_h, false)?;
+        let mut max_index = 0usize;
+        for pixel in &meta_image {
+            let index = ((pixel.r as usize) << 8) | pixel.g as usize;
+            if index > max_index {
+                max_index = index;
+            }
+        }
+        if max_index >= 2600 {
+            return Err("VP8L has too many Huffman groups".to_string());
+        }
+        group_count = max_index + 1;
+    }
+    let cache_entries = if cache_bits > 0 {
+        1usize << cache_bits
+    } else {
+        0
+    };
+    let green_alphabet = 256 + 24 + cache_entries;
+    let mut groups = Vec::with_capacity(group_count);
+    for _ in 0..group_count {
+        groups.push(Vp8lHuffmanGroup {
+            green: read_vp8l_huffman(bits, green_alphabet)?,
+            red: read_vp8l_huffman(bits, 256)?,
+            blue: read_vp8l_huffman(bits, 256)?,
+            alpha: read_vp8l_huffman(bits, 256)?,
+            distance: read_vp8l_huffman(bits, 40)?,
+        });
+    }
+    let mut pixels: Vec<Color> = Vec::with_capacity(count);
+    let mut x = 0usize;
+    let mut y = 0usize;
+    let mut cached = 0usize;
+    let cache_shift = if cache_bits > 0 { 32 - cache_bits } else { 32 };
+    while pixels.len() < count {
+        let group_index = if meta_bits > 0 {
+            let tile = meta_image[(y >> meta_bits) * meta_tiles_w + (x >> meta_bits)];
+            let index = ((tile.r as usize) << 8) | tile.g as usize;
+            if index >= groups.len() {
+                return Err("VP8L Huffman group index is out of range".to_string());
+            }
+            index
+        } else {
+            0
+        };
+        let group = &groups[group_index];
+        let green = group.green.decode(bits)? as usize;
+        if green < 256 {
+            let red = group.red.decode(bits)? as u8;
+            let blue = group.blue.decode(bits)? as u8;
+            let alpha = group.alpha.decode(bits)? as u8;
+            pixels.push(Color::rgba(red, green as u8, blue, alpha));
+            x += 1;
+            if x == width {
+                x = 0;
+                y += 1;
+            }
+        } else if green < 256 + 24 {
+            let length = vp8l_lz77_param(bits, (green - 256) as u32)? as usize;
+            let distance_symbol = group.distance.decode(bits)? as u32;
+            let distance_code = vp8l_lz77_param(bits, distance_symbol)?;
+            let distance = vp8l_distance(width, distance_code);
+            let end = pixels
+                .len()
+                .checked_add(length)
+                .ok_or_else(|| "VP8L LZ77 length overflow".to_string())?;
+            if end > count || distance == 0 || distance > pixels.len() {
+                return Err("VP8L LZ77 parameters are invalid".to_string());
+            }
+            for _ in 0..length {
+                let source = pixels.len() - distance;
+                let pixel = pixels[source];
+                pixels.push(pixel);
+            }
+            x += length;
+            while x >= width {
+                x -= width;
+                y += 1;
+            }
+        } else {
+            if cache_bits == 0 {
+                return Err("VP8L color cache code without a cache".to_string());
+            }
+            for index in cached..pixels.len() {
+                let pixel = pixels[index];
+                let argb = ((pixel.a as u32) << 24)
+                    | ((pixel.r as u32) << 16)
+                    | ((pixel.g as u32) << 8)
+                    | pixel.b as u32;
+                let slot = (argb.wrapping_mul(0x1e35_a7bd) >> cache_shift) as usize;
+                cache[slot] = pixel;
+            }
+            cached = pixels.len();
+            let cache_index = green - (256 + 24);
+            if cache_index >= cache.len() {
+                return Err("VP8L color cache index is out of range".to_string());
+            }
+            let pixel = cache[cache_index];
+            pixels.push(pixel);
+            x += 1;
+            if x == width {
+                x = 0;
+                y += 1;
+            }
+        }
+    }
+    Ok(pixels)
+}
+
+fn color_add(residual: Color, pred: Color) -> Color {
+    Color::rgba(
+        residual.r.wrapping_add(pred.r),
+        residual.g.wrapping_add(pred.g),
+        residual.b.wrapping_add(pred.b),
+        residual.a.wrapping_add(pred.a),
+    )
+}
+
+fn color_avg2(a: Color, b: Color) -> Color {
+    Color::rgba(
+        ((a.r as u32 + b.r as u32) / 2) as u8,
+        ((a.g as u32 + b.g as u32) / 2) as u8,
+        ((a.b as u32 + b.b as u32) / 2) as u8,
+        ((a.a as u32 + b.a as u32) / 2) as u8,
+    )
+}
+
+fn clamp_channel(value: i32) -> u8 {
+    if value < 0 {
+        0
+    } else if value > 255 {
+        255
+    } else {
+        value as u8
+    }
+}
+
+fn clamp_add_subtract_full(a: u8, b: u8, c: u8) -> u8 {
+    clamp_channel(a as i32 + b as i32 - c as i32)
+}
+
+fn clamp_add_subtract_half(a: u8, b: u8) -> u8 {
+    let ai = a as i32;
+    clamp_channel(ai + (ai - b as i32) / 2)
+}
+
+fn select_predictor(l: Color, t: Color, tl: Color) -> Color {
+    let distance = |a: u8, b: u8| (a as i32 - b as i32).abs();
+    let tl_to_t = distance(tl.r, t.r)
+        + distance(tl.g, t.g)
+        + distance(tl.b, t.b)
+        + distance(tl.a, t.a);
+    let tl_to_l = distance(tl.r, l.r)
+        + distance(tl.g, l.g)
+        + distance(tl.b, l.b)
+        + distance(tl.a, l.a);
+    if tl_to_t < tl_to_l {
+        l
+    } else {
+        t
+    }
+}
+
+fn predictor_value(mode: u8, l: Color, t: Color, tl: Color, tr: Color) -> Color {
+    match mode {
+        0 => Color::rgba(0, 0, 0, 255),
+        1 => l,
+        2 => t,
+        3 => tr,
+        4 => tl,
+        5 => color_avg2(color_avg2(l, tr), t),
+        6 => color_avg2(l, tl),
+        7 => color_avg2(l, t),
+        8 => color_avg2(tl, t),
+        9 => color_avg2(t, tr),
+        10 => color_avg2(color_avg2(l, tl), color_avg2(t, tr)),
+        11 => select_predictor(l, t, tl),
+        12 => Color::rgba(
+            clamp_add_subtract_full(l.r, t.r, tl.r),
+            clamp_add_subtract_full(l.g, t.g, tl.g),
+            clamp_add_subtract_full(l.b, t.b, tl.b),
+            clamp_add_subtract_full(l.a, t.a, tl.a),
+        ),
+        13 => {
+            let average = color_avg2(l, t);
+            Color::rgba(
+                clamp_add_subtract_half(average.r, tl.r),
+                clamp_add_subtract_half(average.g, tl.g),
+                clamp_add_subtract_half(average.b, tl.b),
+                clamp_add_subtract_half(average.a, tl.a),
+            )
+        }
+        _ => Color::rgba(0, 0, 0, 0),
+    }
+}
+
+fn vp8l_inverse_predictor(
+    pixels: &mut [Color],
+    width: usize,
+    height: usize,
+    tile_bits: u32,
+    image: &[Color],
+) -> Result<(), String> {
+    if pixels.len() != width * height {
+        return Err("VP8L predictor image size is invalid".to_string());
+    }
+    if width == 0 || height == 0 {
+        return Ok(());
+    }
+    pixels[0].a = pixels[0].a.wrapping_add(0xff);
+    for x in 1..width {
+        let left = pixels[x - 1];
+        pixels[x] = color_add(pixels[x], left);
+    }
+    let tiles_per_row = vp8l_tiles(width, tile_bits);
+    for y in 1..height {
+        let row = y * width;
+        let top_row = (y - 1) * width;
+        pixels[row] = color_add(pixels[row], pixels[top_row]);
+        let tile_row = (y >> tile_bits) * tiles_per_row;
+        for x in 1..width {
+            let tile = image
+                .get(tile_row + (x >> tile_bits))
+                .ok_or_else(|| "VP8L predictor image is too small".to_string())?;
+            let mode = tile.g & 0x0f;
+            let l = pixels[row + x - 1];
+            let t = pixels[top_row + x];
+            let tl = pixels[top_row + x - 1];
+            let tr = if x + 1 < width {
+                pixels[top_row + x + 1]
+            } else {
+                pixels[row]
+            };
+            let prediction = predictor_value(mode, l, t, tl, tr);
+            pixels[row + x] = color_add(pixels[row + x], prediction);
+        }
+    }
+    Ok(())
+}
+
+fn vp8l_color_delta(transform: i32, channel: u8) -> i32 {
+    (transform * (channel as i8 as i32)) >> 5
+}
+
+fn vp8l_inverse_cross_color(
+    pixels: &mut [Color],
+    width: usize,
+    height: usize,
+    tile_bits: u32,
+    image: &[Color],
+) -> Result<(), String> {
+    if pixels.len() != width * height {
+        return Err("VP8L colour transform image size is invalid".to_string());
+    }
+    let tiles_per_row = vp8l_tiles(width, tile_bits);
+    for y in 0..height {
+        let tile_row = (y >> tile_bits) * tiles_per_row;
+        for x in 0..width {
+            let tile = image
+                .get(tile_row + (x >> tile_bits))
+                .ok_or_else(|| "VP8L colour transform image is too small".to_string())?;
+            let red_to_blue = tile.r as i8 as i32;
+            let green_to_blue = tile.g as i8 as i32;
+            let green_to_red = tile.b as i8 as i32;
+            let pixel = &mut pixels[y * width + x];
+            let green = pixel.g;
+            let red = (pixel.r as i32 + vp8l_color_delta(green_to_red, green)) as u8;
+            pixel.r = red;
+            let blue = (pixel.b as i32
+                + vp8l_color_delta(green_to_blue, green)
+                + vp8l_color_delta(red_to_blue, red)) as u8;
+            pixel.b = blue;
+        }
+    }
+    Ok(())
+}
+
+fn vp8l_inverse_subtract_green(pixels: &mut [Color]) {
+    for pixel in pixels.iter_mut() {
+        let green = pixel.g;
+        pixel.r = pixel.r.wrapping_add(green);
+        pixel.b = pixel.b.wrapping_add(green);
+    }
+}
+
+fn vp8l_inverse_color_indexing(
+    pixels: Vec<Color>,
+    width: usize,
+    height: usize,
+    width_bits: u32,
+    palette: &[Color],
+) -> Result<Vec<Color>, String> {
+    if width_bits == 0 {
+        let mut out = pixels;
+        for pixel in out.iter_mut() {
+            let index = pixel.g as usize;
+            *pixel = palette.get(index).copied().unwrap_or(Color::TRANSPARENT);
+        }
+        return Ok(out);
+    }
+    let input_width = vp8l_tiles(width, width_bits);
+    if pixels.len() != input_width * height {
+        return Err("VP8L palette image size is invalid".to_string());
+    }
+    let value_mask: u32 = match width_bits {
+        1 => 0x0f,
+        2 => 0x03,
+        3 => 0x01,
+        _ => return Err("VP8L palette width bits are invalid".to_string()),
+    };
+    let x_mask: usize = (1usize << width_bits) - 1;
+    let bits_per_pixel = 8u32 >> width_bits;
+    let mut out = Vec::with_capacity(width * height);
+    for y in 0..height {
+        let mut value = 0u32;
+        for x in 0..width {
+            if x & x_mask == 0 {
+                value = pixels[y * input_width + (x >> width_bits)].g as u32;
+            }
+            let index = (value & value_mask) as usize;
+            out.push(palette.get(index).copied().unwrap_or(Color::TRANSPARENT));
+            value >>= bits_per_pixel;
+        }
+    }
+    Ok(out)
 }
 
 fn decode_vp8l(data: &[u8]) -> Result<ImageData, String> {
@@ -680,60 +1115,123 @@ fn decode_vp8l(data: &[u8]) -> Result<ImageData, String> {
     if bits.read(8)? != 0x2f {
         return Err("invalid VP8L signature".to_string());
     }
-    let width = bits.read(14)? + 1;
-    let height = bits.read(14)? + 1;
+    let width = bits.read(14)? as usize + 1;
+    let height = bits.read(14)? as usize + 1;
     let _alpha = bits.read(1)?;
     let version = bits.read(3)?;
     if version != 0 {
         return Err("unsupported VP8L version".to_string());
     }
-    validate_dimensions(width, height)?;
-    if (width as usize).saturating_mul(height as usize) > MAX_IMAGE_PIXELS {
-        return Err("VP8L image is too large".to_string());
-    }
+    validate_dimensions(width as u32, height as u32)?;
+    let mut current_width = width;
+    let mut transforms: Vec<Vp8lTransform> = Vec::new();
+    let mut seen = [false; 4];
     loop {
         if bits.read(1)? == 0 {
             break;
         }
-        let transform = bits.read(2)?;
-        return Err(format!(
-            "VP8L transform type {transform} is not supported yet"
-        ));
-    }
-    if bits.read(1)? != 0 {
-        return Err("VP8L color cache is not supported yet".to_string());
-    }
-    if bits.read(1)? != 0 {
-        return Err("VP8L meta Huffman is not supported yet".to_string());
-    }
-    let green = read_vp8l_huffman(&mut bits, 256 + 24)?;
-    let red = read_vp8l_huffman(&mut bits, 256)?;
-    let blue = read_vp8l_huffman(&mut bits, 256)?;
-    let alpha = read_vp8l_huffman(&mut bits, 256)?;
-    let _distance = read_vp8l_huffman(&mut bits, 40)?;
-    let count = width as usize * height as usize;
-    let mut pixels = Vec::with_capacity(count);
-    for _ in 0..count {
-        let green_symbol = green.decode(&mut bits)?;
-        if green_symbol >= 256 {
-            return Err("VP8L LZ77 and cache codes are not supported yet".to_string());
+        let transform_type = bits.read(2)? as usize;
+        if seen[transform_type] {
+            return Err("VP8L repeated transform".to_string());
         }
-        let red_symbol = red.decode(&mut bits)?;
-        let blue_symbol = blue.decode(&mut bits)?;
-        let alpha_symbol = alpha.decode(&mut bits)?;
-        if red_symbol >= 256 || blue_symbol >= 256 || alpha_symbol >= 256 {
-            return Err("VP8L colour symbol is out of range".to_string());
+        seen[transform_type] = true;
+        match transform_type {
+            0 | 1 => {
+                let tile_bits = bits.read(3)? + 2;
+                let tiles_w = vp8l_tiles(current_width, tile_bits);
+                let tiles_h = vp8l_tiles(height, tile_bits);
+                let image = vp8l_decode_pixels(&mut bits, tiles_w, tiles_h, false)?;
+                if transform_type == 0 {
+                    transforms.push(Vp8lTransform::Predictor {
+                        bits: tile_bits,
+                        width: current_width,
+                        image,
+                    });
+                } else {
+                    transforms.push(Vp8lTransform::CrossColor {
+                        bits: tile_bits,
+                        width: current_width,
+                        image,
+                    });
+                }
+            }
+            2 => transforms.push(Vp8lTransform::SubtractGreen),
+            3 => {
+                let color_count = bits.read(8)? as usize + 1;
+                let width_bits = if color_count <= 2 {
+                    3
+                } else if color_count <= 4 {
+                    2
+                } else if color_count <= 16 {
+                    1
+                } else {
+                    0
+                };
+                let old_width = current_width;
+                current_width = vp8l_tiles(current_width, width_bits);
+                let mut palette = vp8l_decode_pixels(&mut bits, color_count, 1, false)?;
+                for index in 1..palette.len() {
+                    let previous = palette[index - 1];
+                    let entry = palette[index];
+                    palette[index] = Color::rgba(
+                        entry.r.wrapping_add(previous.r),
+                        entry.g.wrapping_add(previous.g),
+                        entry.b.wrapping_add(previous.b),
+                        entry.a.wrapping_add(previous.a),
+                    );
+                }
+                palette.resize(256, Color::TRANSPARENT);
+                transforms.push(Vp8lTransform::ColorIndexing {
+                    bits: width_bits,
+                    width: old_width,
+                    palette,
+                });
+            }
+            _ => return Err("VP8L transform is invalid".to_string()),
         }
-        pixels.push(Color::rgba(
-            red_symbol as u8,
-            green_symbol as u8,
-            blue_symbol as u8,
-            alpha_symbol as u8,
-        ));
+    }
+    let mut pixels = vp8l_decode_pixels(&mut bits, current_width, height, true)?;
+    for transform in transforms.iter().rev() {
+        match transform {
+            Vp8lTransform::Predictor {
+                bits: tile_bits,
+                width: transform_width,
+                image,
+            } => {
+                vp8l_inverse_predictor(&mut pixels, *transform_width, height, *tile_bits, image)?;
+                current_width = *transform_width;
+            }
+            Vp8lTransform::CrossColor {
+                bits: tile_bits,
+                width: transform_width,
+                image,
+            } => {
+                vp8l_inverse_cross_color(&mut pixels, *transform_width, height, *tile_bits, image)?;
+                current_width = *transform_width;
+            }
+            Vp8lTransform::SubtractGreen => vp8l_inverse_subtract_green(&mut pixels),
+            Vp8lTransform::ColorIndexing {
+                bits: width_bits,
+                width: transform_width,
+                palette,
+            } => {
+                pixels = vp8l_inverse_color_indexing(
+                    pixels,
+                    *transform_width,
+                    height,
+                    *width_bits,
+                    palette,
+                )?;
+                current_width = *transform_width;
+            }
+        }
+    }
+    if pixels.len() != width * height || current_width != width {
+        return Err("VP8L decoded image size is invalid".to_string());
     }
     Ok(ImageData {
-        width,
-        height,
+        width: width as u32,
+        height: height as u32,
         pixels,
     })
 }

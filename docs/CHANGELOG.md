@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-26
 
+- v0.1.7433 - engine: jawn-web A7 WebP VP8L decode (transforms, LZ77, colour cache, meta Huffman)
 - v0.1.7432 - webui latency log and process monitor history time scope
 - v0.1.7431 - engine: jawn-web A4.7 real Manager page exit - live host loop five slices
 - v0.1.7430 - docs: note the MCP survey lifetime cap in agent work notes

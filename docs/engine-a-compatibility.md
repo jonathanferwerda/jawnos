@@ -3353,4 +3353,18 @@ The live host loop now keeps a real Manager page's async work alive:
   `t/2191-jawn-web-a47-live-host-loop.t`, `desktop/tests/test_jawn_web_shell.py`,
   `desktop/tests/test_content_views.py`.
 
+## A7 WebP VP8L full decode landed 2026-12-26 (job 00000336)
+
+- **VP8L transforms, LZ77, colour cache and meta Huffman landed 2026-12-26:**
+  `src/image_decode.rs` decodes real libwebp lossless WebP files through the
+  header, transform loop (predictor, cross-colour, subtract-green and
+  colour-indexing with palette delta coding and pixel bundling), colour cache,
+  meta Huffman groups and LZ77 backward copies (length/distance prefix codes
+  and the 120-entry plane-distance map). The Huffman code-length reader now
+  handles the optional symbol-count limit and the previous-non-zero repeat
+  rule. Real encoder fixtures (gradient, palette, alpha, shape and fractal) in
+  `engine/crates/jawn-web/tests/fixtures/webp/` are compared pixel-for-pixel
+  against libwebp's RGBA output in `tests/a7_webp_decode.rs`. Lossy VP8 chunks
+  remain open as the child job of 00000336.
+
 

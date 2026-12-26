@@ -6103,4 +6103,13 @@ console; errors carry line/column; tests, measurements and docs are green.
   background colour to the chosen box and expands/strips text; `text.rs` adds
   `expand_tabs`. Tests in the crate and `t/2186-jawn-web-a3-css-breadth.t`.
 
+### A7 WebP lossless decode landed 2026-12-26 (job 00000336)
+
+`engine/crates/jawn-web/src/image_decode.rs` now decodes full VP8L lossless
+WebP: predictor, cross-colour, subtract-green and colour-indexing transforms
+(including palette delta coding and pixel bundling), LZ77 backward copies, the
+colour cache and meta Huffman groups, verified pixel-for-pixel against libwebp
+on real encoder fixtures in `engine/crates/jawn-web/tests/fixtures/webp/`
+(`tests/a7_webp_decode.rs`). Lossy VP8 chunks remain open under job 00000336.
+
 
