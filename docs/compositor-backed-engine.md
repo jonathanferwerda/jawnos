@@ -5938,4 +5938,12 @@ console; errors carry line/column; tests, measurements and docs are green.
   `host_frame_and_take_invalidation_clears_the_dirty_flag`; the crate's Wayland
   unit tests pass (`cargo test -p jawn-ui --lib`, 104 tests).
 
+### A3 CSS breadth landed 2026-12-25 (job 00000303)
+
+- **A3 CSS breadth landed 2026-12-25 (job 00000303):** `style.rs` adds
+  `object-fit`, `object-position`, `background-clip`, `tab-size` and `hyphens`;
+  `layout.rs` paints replaced elements with object-fit positioning, clips the
+  background colour to the chosen box and expands/strips text; `text.rs` adds
+  `expand_tabs`. Tests in the crate and `t/2186-jawn-web-a3-css-breadth.t`.
+
 

@@ -300,6 +300,30 @@ pub fn engine() -> UiTextEngine {
     UiTextEngine
 }
 
+/// Expand `\t` to the next tab stop `tab_px` pixels wide, measuring each
+/// character with the bitmap metrics for `scale` (for layout measurement and
+/// painting). A leading or empty line tab fills a full tab stop.
+pub fn expand_tabs(text: &str, scale: i32, tab_px: i32) -> String {
+    let engine = engine();
+    let tab_px = tab_px.max(1);
+    let space = engine.space_width(scale).max(1);
+    let mut out = String::with_capacity(text.len());
+    let mut column = 0i32;
+    for ch in text.chars() {
+        if ch == '\t' {
+            let target = ((column / tab_px) + 1) * tab_px;
+            while column < target {
+                out.push(' ');
+                column += space;
+            }
+        } else {
+            out.push(ch);
+            column += engine.glyph_advance(ch, scale);
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

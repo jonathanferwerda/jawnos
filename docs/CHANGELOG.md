@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-26
 
+- v0.1.7407 - engine: A3 CSS breadth - object-fit/position, background-clip, tab-size, hyphens (job 00000303)
 - v0.1.7406 - engine: jawn-web A4.8 native jQuery serialize and serializeArray
 - engine: jawn-web A1 finish - Appointments, Remote, Security, Studio, Synth and Folders/Inventory/Travel depth
 - v0.1.7405 - stage: next five slices - rooms/All off, readback skip, Clock schedules, picture modes, RC5/RC6

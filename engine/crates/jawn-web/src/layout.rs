@@ -23,11 +23,11 @@ use crate::css::{PseudoElement, StyleSheet};
 use crate::html::{Document, Element, Node as HtmlNode};
 use crate::text::{self, TextEngine, TextPiece};
 use crate::style::{
-    compute_pseudo_style, compute_style, parse_color, AlignItems, BackgroundSize, BorderStyle, BoxSizing, Clear,
+    compute_pseudo_style, compute_style, parse_color, AlignItems, BackgroundClip, BackgroundSize, BorderStyle, BoxSizing, Clear,
     ComputedStyle, Display, Edges, FlexDirection, FlexWrap, FloatSide, GradientStop, GridAreas,
-    GridAutoFlow, GridLine, GridTrack, JustifyContent, LinearGradient,
-    JustifyItems, Length, LinearLength, LineHeight, ListStyle, MAX_GRID_TRACKS, Overflow, Position,
-    TextDecoration, TextDecorationStyle, TextShadow, TextOverflow, TextTransform, VerticalAlign, Visibility, WhiteSpace, WordBreak,
+    GridAutoFlow, GridLine, GridTrack, Hyphens, JustifyContent, LinearGradient,
+    JustifyItems, Length, LinearLength, LineHeight, ListStyle, MAX_GRID_TRACKS, ObjectFit, Overflow, Position,
+    TabSize, TextDecoration, TextDecorationStyle, TextShadow, TextOverflow, TextTransform, VerticalAlign, Visibility, WhiteSpace, WordBreak,
 };
 
 /// Layout one document into a retained scene of `width` × `height` pixels.
@@ -1155,7 +1155,7 @@ impl<'a> Layout<'a> {
             let content = pseudo.content.as_str();
             if !content.is_empty() {
                 inline.push(InlineItem::Text(
-                    content.to_string(),
+                    styled_inline_text(content, &pseudo),
                     pseudo.color,
                     pseudo.font_scale,
                     None,
@@ -1174,7 +1174,7 @@ impl<'a> Layout<'a> {
             match child {
                 HtmlNode::Text(text) => {
                     inline.push(InlineItem::Text(
-                        apply_text_transform(text, parent_style.text_transform),
+                        styled_inline_text(text, parent_style),
                         parent_style.color,
                         parent_style.font_scale,
                         None,
@@ -1405,7 +1405,7 @@ impl<'a> Layout<'a> {
             let content = pseudo.content.as_str();
             if !content.is_empty() {
                 inline.push(InlineItem::Text(
-                    content.to_string(),
+                    styled_inline_text(content, &pseudo),
                     pseudo.color,
                     pseudo.font_scale,
                     None,
@@ -1674,10 +1674,15 @@ impl<'a> Layout<'a> {
                     ));
                 }
                 if let Some(background) = style.background {
-                    let inset_l = if has_border { border.left } else { 0 };
-                    let inset_t = if has_border { border.top } else { 0 };
-                    let inset_r = if has_border { border.right } else { 0 };
-                    let inset_b = if has_border { border.bottom } else { 0 };
+                    let extra = if style.background_clip == BackgroundClip::ContentBox {
+                        padding
+                    } else {
+                        Edges::default()
+                    };
+                    let inset_l = if has_border { border.left } else { 0 } + extra.left;
+                    let inset_t = if has_border { border.top } else { 0 } + extra.top;
+                    let inset_r = if has_border { border.right } else { 0 } + extra.right;
+                    let inset_b = if has_border { border.bottom } else { 0 } + extra.bottom;
                     let inner_width = (border_width - inset_l - inset_r).max(0);
                     let inner_height = (box_height - inset_t - inset_b).max(0);
                     let inner_radii = [
@@ -1697,11 +1702,18 @@ impl<'a> Layout<'a> {
             }
         } else {
             if let Some(background) = style.background {
-                if border_width > 0 && box_height > 0 {
-                    out.push(Node::fill(
-                        Rect::new(box_x, box_y, border_width, box_height),
-                        background,
-                    ));
+                let (bx, by, bw, bh) = match style.background_clip {
+                    BackgroundClip::BorderBox => (box_x, box_y, border_width, box_height),
+                    BackgroundClip::PaddingBox => (inner_x, inner_y, inner_width, inner_height),
+                    BackgroundClip::ContentBox => (
+                        inner_x + padding.left,
+                        inner_y + padding.top,
+                        (inner_width - padding.left - padding.right).max(0),
+                        (inner_height - padding.top - padding.bottom).max(0),
+                    ),
+                };
+                if bw > 0 && bh > 0 {
+                    out.push(Node::fill(Rect::new(bx, by, bw, bh), background));
                 }
             }
             if let Some(gradient) = style.background_image {
@@ -1795,15 +1807,14 @@ impl<'a> Layout<'a> {
         if paints && element.tag == "img" {
             if let Some(src) = element.attr("src") {
                 if let Ok(image) = crate::image_decode::decode_data_url(src) {
-                    out.push(Node::image(
-                        Rect::new(
-                            content_x,
-                            content_y,
-                            content_width.max(1),
-                            content_height.max(1),
-                        ),
-                        image,
-                    ));
+                    let box_rect = Rect::new(
+                        content_x,
+                        content_y,
+                        content_width.max(1),
+                        content_height.max(1),
+                    );
+                    let drawn = object_fit_rect(style, box_rect, image.width, image.height);
+                    out.push(Node::image(drawn, image).with_clip(box_rect));
                 }
             }
         }
@@ -3139,7 +3150,7 @@ impl<'a> Layout<'a> {
         for child in &element.children {
             match child {
                 HtmlNode::Text(text) => out.push(InlineItem::Text(
-                    apply_text_transform(text, style.text_transform),
+                    styled_inline_text(text, style),
                     style.color,
                     style.font_scale,
                     Some(span),
@@ -4120,6 +4131,75 @@ fn apply_text_transform(text: &str, transform: TextTransform) -> String {
             out
         }
     }
+}
+
+/// Text node content after `text-transform`, `hyphens` and `tab-size` styling.
+fn styled_inline_text(text: &str, style: &ComputedStyle) -> String {
+    let transformed = apply_text_transform(text, style.text_transform);
+    let cleaned: String = if style.hyphens == Hyphens::None {
+        transformed
+            .chars()
+            .filter(|ch| *ch != '\u{00ad}')
+            .collect()
+    } else {
+        transformed
+    };
+    if cleaned.contains('\t') {
+        let tab_px = match style.tab_size {
+            TabSize::Spaces(count) => count.max(1) * text::engine().space_width(style.font_scale).max(1),
+            TabSize::Pixels(px) => px.max(1),
+        };
+        text::expand_tabs(&cleaned, style.font_scale, tab_px)
+    } else {
+        cleaned
+    }
+}
+
+/// Paint rectangle for a replaced element (`object-fit` + `object-position`)
+/// inside `box_rect` given the image's intrinsic size.
+fn object_fit_rect(
+    style: &ComputedStyle,
+    box_rect: Rect,
+    intrinsic_w: u32,
+    intrinsic_h: u32,
+) -> Rect {
+    let box_w = box_rect.width.max(1);
+    let box_h = box_rect.height.max(1);
+    let image_w = intrinsic_w.max(1) as f64;
+    let image_h = intrinsic_h.max(1) as f64;
+    let (draw_w, draw_h) = match style.object_fit {
+        ObjectFit::Fill => (box_w as f64, box_h as f64),
+        ObjectFit::None => (image_w, image_h),
+        ObjectFit::Contain | ObjectFit::ScaleDown => {
+            let mut scale = (box_w as f64 / image_w).min(box_h as f64 / image_h);
+            if style.object_fit == ObjectFit::ScaleDown {
+                scale = scale.min(1.0);
+            }
+            (image_w * scale, image_h * scale)
+        }
+        ObjectFit::Cover => {
+            let scale = (box_w as f64 / image_w).max(box_h as f64 / image_h);
+            (image_w * scale, image_h * scale)
+        }
+    };
+    let draw_w = (draw_w.round() as i32).max(1);
+    let draw_h = (draw_h.round() as i32).max(1);
+    let position_offset = |length: Length, spare: i32| -> i32 {
+        if spare <= 0 {
+            return 0;
+        }
+        match length {
+            Length::Percent(percent) => {
+                ((spare as i64 * percent as i64) / 100) as i32
+            }
+            Length::Px(px) => px.clamp(0, spare),
+            _ => 0,
+        }
+    };
+    let (position_x, position_y) = style.object_position;
+    let x = box_rect.x + position_offset(position_x, box_w - draw_w);
+    let y = box_rect.y + position_offset(position_y, box_h - draw_h);
+    Rect::new(x, y, draw_w, draw_h)
 }
 
 fn relative_offset(style: &ComputedStyle, basis: i32) -> (i32, i32) {
@@ -7050,5 +7130,128 @@ mod tests {
         assert_eq!(y_of(Color::rgba(255, 0, 0, 255)), base - 4);
         assert_eq!(y_of(Color::rgba(0, 255, 0, 255)), base + 2);
         assert_eq!(y_of(Color::rgba(255, 0, 255, 255)), base - 4);
+    }
+
+    fn style_of_markup(markup: &str, css: &str) -> ComputedStyle {
+        let document = parse(markup);
+        let sheet = StyleSheet::parse(css);
+        let element = document
+            .children
+            .iter()
+            .find_map(|node| match node {
+                crate::html::Node::Element(element) => Some(element.clone()),
+                crate::html::Node::Text(_) => None,
+            })
+            .expect("element");
+        let parent = ComputedStyle::initial();
+        compute_style(&element, &[], &parent, &sheet)
+    }
+
+    #[test]
+    fn parses_object_fit_object_position_background_clip_tab_size_and_hyphens() {
+        let style = style_of_markup(
+            "<div class=\"a\">x</div>",
+            ".a { object-fit: contain; object-position: left top; background-clip: content-box; tab-size: 4; hyphens: none; }",
+        );
+        assert_eq!(style.object_fit, ObjectFit::Contain);
+        assert_eq!(style.object_position, (Length::Percent(0), Length::Percent(0)));
+        assert_eq!(style.background_clip, BackgroundClip::ContentBox);
+        assert_eq!(style.tab_size, TabSize::Spaces(4));
+        assert_eq!(style.hyphens, Hyphens::None);
+        let style = style_of_markup(
+            "<div class=\"b\">x</div>",
+            ".b { object-fit: cover; object-position: 25% 75%; background-clip: padding-box; tab-size: 12px; hyphens: manual; }",
+        );
+        assert_eq!(style.object_fit, ObjectFit::Cover);
+        assert_eq!(style.object_position, (Length::Percent(25), Length::Percent(75)));
+        assert_eq!(style.background_clip, BackgroundClip::PaddingBox);
+        assert_eq!(style.tab_size, TabSize::Pixels(12));
+        assert_eq!(style.hyphens, Hyphens::Manual);
+    }
+
+    #[test]
+    fn layout_places_replaced_elements_with_object_fit_and_position() {
+        let style = style_of_markup(
+            "<img class=\"fit\">",
+            ".fit { object-fit: contain; object-position: 100% 50%; }",
+        );
+        let box_rect = Rect::new(0, 0, 8, 4);
+        let contained = object_fit_rect(&style, box_rect, 2, 4);
+        assert_eq!((contained.width, contained.height), (2, 4));
+        assert_eq!((contained.x, contained.y), (6, 0));
+
+        let style = style_of_markup("<img class=\"c\">", ".c { object-fit: cover; }");
+        let covered = object_fit_rect(&style, box_rect, 2, 4);
+        assert_eq!((covered.width, covered.height), (8, 16));
+        assert_eq!(covered.x, 0);
+
+        let style = style_of_markup(
+            "<img class=\"n\">",
+            ".n { object-fit: none; object-position: left top; }",
+        );
+        let natural = object_fit_rect(&style, box_rect, 20, 30);
+        assert_eq!((natural.width, natural.height), (20, 30));
+        assert_eq!((natural.x, natural.y), (0, 0));
+    }
+
+    #[test]
+    fn layout_clips_background_to_the_selected_box() {
+        let document = parse("<div class=\"box\">Hi</div>");
+        let sheet = StyleSheet::parse(
+            ".box { width: 10px; height: 10px; background: #ff0000; border: 2px solid #000000; padding: 2px; background-clip: content-box; }",
+        );
+        let frame = render_frame(&document, &sheet, 40, 40);
+        assert_eq!(frame.pixel(0, 0), Color::rgba(0, 0, 0, 255), "border paints at the edge");
+        assert_eq!(frame.pixel(3, 3), Color::WHITE, "padding box is not painted");
+        assert_eq!(frame.pixel(5, 5), Color::rgba(255, 0, 0, 255), "content box is painted");
+        let sheet = StyleSheet::parse(
+            ".box { width: 10px; height: 10px; background: #00ff00; border: 2px solid #000000; padding: 2px; background-clip: padding-box; }",
+        );
+        let frame = render_frame(&document, &sheet, 40, 40);
+        assert_eq!(frame.pixel(3, 3), Color::rgba(0, 255, 0, 255), "padding box painted");
+        assert_eq!(frame.pixel(0, 0), Color::rgba(0, 0, 0, 255), "border paints on top");
+    }
+
+    #[test]
+    fn layout_expands_tabs_with_tab_size_in_measure_and_paint() {
+        let document = parse("<div class=\"t\">a\tb</div>");
+        let sheet = StyleSheet::parse(".t { tab-size: 4; white-space: pre; }");
+        let scene = render_scene(&document, &sheet, 80, 20);
+        let texts = scene_text_nodes(&scene);
+        let painted: String = texts.iter().map(|(_, text, _, _)| text.clone()).collect();
+        assert_eq!(painted, "a   b");
+        let wide = StyleSheet::parse(".t { tab-size: 8; white-space: pre; }");
+        let scene = render_scene(&document, &wide, 80, 20);
+        let texts = scene_text_nodes(&scene);
+        let painted: String = texts.iter().map(|(_, text, _, _)| text.clone()).collect();
+        assert_eq!(painted, "a       b");
+        let expanded = text::expand_tabs("a\tb", 1, 14);
+        assert!(expanded.starts_with("a ") && expanded.ends_with('b'), "{expanded:?}");
+        assert!(expanded.len() > 3);
+    }
+
+    #[test]
+    fn layout_hyphens_none_disables_soft_hyphen_breaks() {
+        let style_none = style_of_markup(
+            "<div class=\"n\">x</div>",
+            ".n { hyphens: none; }",
+        );
+        let style_manual = style_of_markup(
+            "<div class=\"m\">x</div>",
+            ".m { hyphens: manual; }",
+        );
+        let soft = "foo\u{00ad}bar";
+        let stripped = styled_inline_text(soft, &style_none);
+        assert_eq!(stripped, "foobar");
+        let kept = styled_inline_text(soft, &style_manual);
+        assert_eq!(kept, soft);
+        let document = parse(&format!("<div class=\"n\">{soft}</div>"));
+        let sheet = StyleSheet::parse(".n { width: 40px; hyphens: none; }");
+        let scene = render_scene(&document, &sheet, 40, 20);
+        let joined: String = scene_text_nodes(&scene)
+            .iter()
+            .map(|(_, text, _, _)| text.clone())
+            .collect();
+        assert!(!joined.contains('\u{00ad}'), "soft hyphens stripped: {joined:?}");
     }
 }

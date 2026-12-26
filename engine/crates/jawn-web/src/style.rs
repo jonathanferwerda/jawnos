@@ -796,6 +796,47 @@ pub enum BackgroundSize {
     },
 }
 
+/// `object-fit` for replaced elements (images, canvases, video).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ObjectFit {
+    #[default]
+    Fill,
+    Contain,
+    Cover,
+    None,
+    ScaleDown,
+}
+
+/// `background-clip`: which box the background colour fills.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum BackgroundClip {
+    #[default]
+    BorderBox,
+    PaddingBox,
+    ContentBox,
+}
+
+/// `tab-size`: spaces count or fixed pixel width for a tab stop.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TabSize {
+    Spaces(i32),
+    Pixels(i32),
+}
+
+impl Default for TabSize {
+    fn default() -> TabSize {
+        TabSize::Spaces(8)
+    }
+}
+
+/// `hyphens`: `manual` keeps soft-hyphen break points, `none` ignores them.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Hyphens {
+    #[default]
+    Manual,
+    None,
+}
+
 /// The resolved style for one element.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ComputedStyle {
@@ -972,6 +1013,15 @@ pub struct ComputedStyle {
     /// Attribute width/height aspect size of a replaced element; cleared when
     /// CSS `height` or `aspect-ratio` overrides it.
     pub replaced_intrinsic_size: Option<(i32, i32)>,
+    /// `object-fit` and `object-position` for replaced elements.
+    pub object_fit: ObjectFit,
+    pub object_position: (Length, Length),
+    /// `background-clip`: which box the background colour fills.
+    pub background_clip: BackgroundClip,
+    /// `tab-size` for `\t` expansion (inherited).
+    pub tab_size: TabSize,
+    /// `hyphens`: soft-hyphen break points (inherited).
+    pub hyphens: Hyphens,
 }
 
 impl Default for ComputedStyle {
@@ -1063,6 +1113,11 @@ impl ComputedStyle {
             grid_area: 0,
             aspect_ratio: None,
             replaced_intrinsic_size: None,
+            object_fit: ObjectFit::Fill,
+            object_position: (Length::Percent(50), Length::Percent(50)),
+            background_clip: BackgroundClip::BorderBox,
+            tab_size: TabSize::Spaces(8),
+            hyphens: Hyphens::Manual,
             justify_items: JustifyItems::Stretch,
             justify_self: None,
             position: Position::Static,
@@ -1160,6 +1215,11 @@ impl ComputedStyle {
             grid_area: 0,
             aspect_ratio: None,
             replaced_intrinsic_size: None,
+            object_fit: ObjectFit::Fill,
+            object_position: (Length::Percent(50), Length::Percent(50)),
+            background_clip: BackgroundClip::BorderBox,
+            tab_size: inherited.tab_size,
+            hyphens: inherited.hyphens,
             justify_items: JustifyItems::Stretch,
             justify_self: None,
             position: Position::Static,
@@ -1831,6 +1891,44 @@ fn apply_property(style: &mut ComputedStyle, property: &str, value: &str, parent
                 style.background_position = position;
             }
         }
+        "background-clip" => match value.trim().to_ascii_lowercase().as_str() {
+            "border-box" | "text" => style.background_clip = BackgroundClip::BorderBox,
+            "padding-box" => style.background_clip = BackgroundClip::PaddingBox,
+            "content-box" => style.background_clip = BackgroundClip::ContentBox,
+            _ => {}
+        },
+        "object-fit" => match value.trim().to_ascii_lowercase().as_str() {
+            "fill" => style.object_fit = ObjectFit::Fill,
+            "contain" => style.object_fit = ObjectFit::Contain,
+            "cover" => style.object_fit = ObjectFit::Cover,
+            "none" => style.object_fit = ObjectFit::None,
+            "scale-down" => style.object_fit = ObjectFit::ScaleDown,
+            _ => {}
+        },
+        "object-position" => {
+            if let Some(position) = parse_background_position(value) {
+                style.object_position = position;
+            }
+        }
+        "tab-size" => {
+            let trimmed = value.trim();
+            if let Ok(number) = trimmed.parse::<i32>() {
+                if number >= 0 {
+                    style.tab_size = TabSize::Spaces(number.min(64));
+                }
+            } else if let Some(length) = parse_length_unit(trimmed) {
+                if let Length::Px(px) = length {
+                    if px >= 0 {
+                        style.tab_size = TabSize::Pixels(px);
+                    }
+                }
+            }
+        }
+        "hyphens" => match value.trim().to_ascii_lowercase().as_str() {
+            "none" => style.hyphens = Hyphens::None,
+            "manual" | "auto" => style.hyphens = Hyphens::Manual,
+            _ => {}
+        },
         "box-shadow" => {
             style.box_shadow = parse_box_shadow(value);
         }

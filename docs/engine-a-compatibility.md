@@ -3219,4 +3219,20 @@ settings/flag change. Tests: `desktop/tests/test_jawn_web_shell.py`,
   Tests: `t/2109-web-engine-build.t` and
   `t/2185-jawnjs-repl-terminal-console.t`.
 
+## A3 CSS breadth landed 2026-12-25 (job 00000303)
+
+- **A3 CSS breadth landed 2026-12-25 (job 00000303):** `src/style.rs` parses
+  `object-fit` (fill/contain/cover/none/scale-down), `object-position`,
+  `background-clip` (border-box/padding-box/content-box), `tab-size` (number
+  or length) and `hyphens` (manual/none); `src/layout.rs` paints replaced
+  elements through `object_fit_rect`, clips the background colour to the
+  chosen box, and expands/strips text via `styled_inline_text`; `src/text.rs`
+  adds `expand_tabs`. Tests:
+  `parses_object_fit_object_position_background_clip_tab_size_and_hyphens`,
+  `layout_places_replaced_elements_with_object_fit_and_position`,
+  `layout_clips_background_to_the_selected_box`,
+  `layout_expands_tabs_with_tab_size_in_measure_and_paint`,
+  `layout_hyphens_none_disables_soft_hyphen_breaks` and
+  `t/2186-jawn-web-a3-css-breadth.t`.
+
 
