@@ -239,7 +239,7 @@ render/offscreen path. Switching back to qt/webkit is the saved engine
 setting or `--engine`, with no code change. The standalone host restores saved
 `window_width`/`window_height` from `desktop.json` when explicit `--width` or
 `--height` flags are absent; invalid or zero values fall back to the adapter
-defaults. Tests:
+defaults, and the resolved size is what the Shell passes to the host. Tests:
 `desktop/tests/test_jawn_web_shell.py` and `t/2175-jawn-web-desktop-shell.t`.
 
 **jawn-web laptop measurement (2026-12-25, job 00000249):** the real Manager

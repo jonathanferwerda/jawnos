@@ -46,6 +46,8 @@ for my $needle (
 my $launch = read_file($launcher);
 like($launch, qr/def _jawn_web_available/, 'the launcher probes the jawn-web host');
 like($launch, qr/from jawnos_desktop\.jawn_web_shell import main/, 'and dispatches to the adapter');
+unlike($adapter, qr/width=args\.width|height=args\.height/, 'main passes resolved dimensions, not unset CLI defaults');
+like($adapter, qr/width=width, height=height/, 'and the Shell receives the saved/resolved size');
 
 ok(-f $test_path, 'the adapter python test exists');
 my $tests = read_file($test_path);

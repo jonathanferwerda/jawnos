@@ -1007,7 +1007,7 @@ def main(argv=None):
         manager_url = upstream + "/manager"
     shell = Shell(host, facts["runtime"]["selected"], manager_url,
                   opener=opener, jar=jar, upstream=upstream,
-                  width=args.width, height=args.height, title=args.title,
+                  width=width, height=height, title=args.title,
                   jawn_dir=jawn_dir)
     return shell.run(timeout=args.seconds)
 
