@@ -284,8 +284,10 @@ docs/AGENTS-concurrency.md, or only doc/prose paths (docs/, *.md, AGENTS.md,
 their paths --shared (a recognized shared co-edit, reported as a shared
 overlap). One-sided --shared does not admit overlap. release removes the caller's
 own claim on this worktree (a scoped agent also owns a bare-label claim of its
-client); another agent's claim needs --force. --worktree PATH removes the claim
-of that worktree with no owner check (the path the lander and worktree_gc use);
+client) and prefers that own claim when the worktree holds several; another
+agent's claim needs --force (the refusal suggests --agent <owner>). --worktree
+PATH removes the claim of that worktree with no owner check (the path the lander
+and worktree_gc use);
 prune removes stale ones. message leaves a note for a
 claim id, task or agent; --priority high (default normal) appends the unread
 note once to the recipient's next tool result, and --priority emergency
@@ -1316,21 +1318,28 @@ sub cmd_release {
 			my $t = $opt{'task'};
 			@sel = grep { ($_->{'task'} // '') eq $t } @claims;
 		} else {
-			@sel = grep { norm_path($_->{'worktree'} // '') eq norm_path($root) } @claims;
+			my @in = grep { norm_path($_->{'worktree'} // '') eq norm_path($root) } @claims;
+			my @own = grep { release_owner_ok($_->{'agent'} // '', $caller) } @in;
+			@sel = @own ? @own : @in;
 		}
 		# release --worktree PATH is the system path the lander and worktree_gc
 		# use and has no owner check. Any other selection removes only the
 		# caller's own claim (a scoped caller also owns a bare-label claim of its
-		# client); another agent's claim needs --force.
+		# client); a worktree holding several claims prefers the caller's own, and
+		# another agent's claim needs --force.
 		if (!$by_worktree && @sel && !$opt{'force'}) {
 			my @foreign = grep {
 				!release_owner_ok($_->{'agent'} // '', $caller)
 					|| (norm_path($_->{'worktree'} // '') ne norm_path($root) && !$explicit_agent)
 			} @sel;
 			if (@foreign) {
+				my @owners = grep { defined && length } map { $_->{'agent'} // '' } @foreign;
+				my $hint = (@foreign == 1 && @owners == 1)
+					? "pass --agent $owners[0] to release it as its owner, or --force to remove another agent's claim"
+					: 'pass --force to remove';
 				fail(1, 'claim ' . join(', ', map {
 					($_->{'id'} // '?') . ' by ' . ($_->{'agent'} // '?')
-				} @foreign) . ' belongs to another agent or worktree; pass --force to remove');
+				} @foreign) . ' belongs to another agent or worktree; ' . $hint);
 			}
 		}
 		for my $c (@sel) {

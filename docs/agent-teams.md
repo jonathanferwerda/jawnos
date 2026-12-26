@@ -145,6 +145,9 @@ instead of the 12 h hard TTL. `agent_claim.pl pulse --phase landing` is the slow
 landing uses; `land_enqueue.pl` moves the worktree's claim to it, the coordinator pulses queued and
 running tickets, and `land_status.pl --wait` pulses while it watches. The Coding agent pulses from
 `coding_run_job` (each turn and each long tool wait via `Manager::coding_execute`'s ping tick).
+Claim release is owner-checked: an agent-facing release removes only the caller's own claim (and
+prefers it when a worktree holds several), and its refusal suggests `--agent <owner>`;
+`release --worktree PATH` is the lander/worktree_gc system path.
 
 The live claim-board relay frame (`intelligence_claim_watch_tick` → `agent_claims changed`) also
 carries `claim_leases`: id, agent, task, phase, pulse_age, lease_ttl and lease_remaining for every

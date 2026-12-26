@@ -201,7 +201,9 @@ worktree and paths the way `jawnos_write` names them:
   prints `perl scripts/agent_claim.pl release` as the first safe cleanup step on a landed verdict
   (before `git worktree remove`), so an agent with a remote/authority landing releases it manually.
   Any other selection removes only the caller's own claim on the worktree (a scoped agent also owns
-  a bare-label claim of its client); another agent's claim needs `--force`. The MCP `release` action
+  a bare-label claim of its client) and prefers that own claim when a worktree holds several; another
+  agent's claim needs `--force`, and the refusal names the holder and suggests `--agent <owner>`. The
+  MCP `release` action
   passes the thread's scoped agent, and a `jawnos_run` child carries that scoped `JAWNOS_AGENT`, so
   the cleanup command knows its owner.
 

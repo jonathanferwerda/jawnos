@@ -184,6 +184,7 @@ like($out, qr/HARD/, 'list reports the hard overlap');
 ($rc, $out) = claim_cmd($two, 'release');
 is($rc, 1, 'release without the owner agent is refused');
 like($out, qr/belongs to another agent or worktree/, 'names the reason');
+like($out, qr/--agent agent-b/, 'the refusal suggests the owner agent');
 ok(-f "$claims/00000002.json", 'the claim is kept');
 ($rc, $out) = claim_cmd($two, 'release', '--agent', 'agent-b');
 is($rc, 0, 'release own claim with its agent');
@@ -192,6 +193,7 @@ ok(!-f "$claims/00000002.json", 'released claim file removed');
 ($rc, $out) = claim_cmd($two, 'release', '--id', '1');
 is($rc, 1, 'releasing another agent claim by id is refused');
 like($out, qr/belongs to another agent or worktree/, 'names the reason');
+like($out, qr/--agent agent-a/, 'the cross-worktree refusal suggests the owner agent');
 ok(-f "$claims/00000001.json", 'foreign claim kept');
 ($rc, $out) = claim_cmd($two, 'release', '--id', '1', '--force');
 is($rc, 0, 'release with --force removes it');
@@ -207,6 +209,7 @@ my ($sid) = $out =~ /claimed (\d+)/;
 ($rc, $out) = claim_cmd($two, 'release', '--agent', 'mcp:zed');
 is($rc, 1, 'a bare label cannot release a scoped claim');
 like($out, qr/belongs to another agent or worktree/, 'the refusal names the reason');
+like($out, qr/--agent mcp:zed\/scopeq/, 'the refusal suggests the scoped owner');
 ok(-f "$claims/$sid.json", 'the scoped claim is kept');
 ($rc, $out) = claim_cmd($two, 'release', '--agent', 'mcp:zed/scopeq');
 is($rc, 0, 'the scoped owner releases its claim') or diag($out);
@@ -217,6 +220,23 @@ my ($bid2) = $out =~ /claimed (\d+)/;
 ($rc, $out) = claim_cmd($two, 'release', '--agent', 'mcp:zed/scopeq');
 is($rc, 0, 'a scoped caller releases a bare-label claim of its client') or diag($out);
 ok(!-f "$claims/$bid2.json", 'the bare-label claim is removed');
+
+# 7c. A worktree holding several claims prefers the caller's own claim.
+{
+	for my $c (
+		{ id => '00000077', agent => 'agent-own', task => 'two', goal => 'own claim', paths => [ 'lib/Own.pm' ], worktree => $two, branch => 'agent/two' },
+		{ id => '00000078', agent => 'agent-other', task => 'two', goal => 'other claim', paths => [ 'lib/Other2.pm' ], worktree => $two, branch => 'agent/two' },
+	) {
+		$c->{'shared'} = 0; $c->{'exclusive'} = 0; $c->{'started'} = time; $c->{'updated'} = time;
+		$c->{'phase'} = 'working'; $c->{'lease_ttl'} = 1800; $c->{'pulse'} = time; $c->{'pulse_count'} = 1;
+		write_file("$claims/$c->{'id'}.json", $JSON->encode($c));
+	}
+	($rc, $out) = claim_cmd($two, 'release', '--agent', 'agent-own');
+	is($rc, 0, 'release prefers the caller own claim on a shared worktree') or diag($out);
+	ok(!-f "$claims/00000077.json", 'the caller own claim is removed');
+	ok(-f "$claims/00000078.json", 'the other agent claim is kept');
+	unlink "$claims/00000078.json";
+}
 
 # 8. Usage: a new claim needs a goal.
 ($rc, $out) = claim_cmd($one, 'claim', '--agent', 'agent-a');

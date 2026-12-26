@@ -188,7 +188,8 @@ Tools:
 guards the slice on the job board: it links or creates a slice job, refuses a slice already done or
 claimed by another agent/worktree/claim (error result, names the holder; `force` overrides), and
 takes the linked slice. `release` removes only the calling thread's own claim on the worktree
-(another agent's claim needs `force`) and passes the thread's scoped agent automatically.
+(a worktree holding several prefers its own; another agent's claim needs `force`, and the refusal
+suggests `agent`), and passes the thread's scoped agent automatically.
 `agent_write.pl` / `jawnos_write` / `jawnos_patch` refuse a changed write
 until the worktree claim links a live slice (`.shots/` and gitignored files exempt).
 - `jawnos_claims` — arguments `action` (`list`, the default; `check`; `prune`;
