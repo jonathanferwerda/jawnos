@@ -5019,7 +5019,13 @@ sub claim_scan_high {
 	my @st = stat($dir);
 	my $sig = @st ? join(':', $st[1], $st[7], $st[9]) : '';
 	my $now = time();
-	if ($CLAIM_DIR_SIG eq $sig && $CLAIM_SCAN_AT > 0 && $now > $CLAIM_SCAN_AT + 2) {
+	# An unchanged signature is trustworthy once the directory mtime is older
+	# than the same-second add race (~2s). Anchor the window to the dir mtime,
+	# not the last readdir time: opendir/readdir/stat do not update mtime, so a
+	# confirmation scan must not slide the window forward and make a fast
+	# wait-loop poller rescan the messages directory at ~50Hz for a whole long
+	# tool call. A changed signature or a still-fresh mtime scans below.
+	if ($CLAIM_DIR_SIG eq $sig && $CLAIM_SCAN_AT > 0 && $now > ($st[9] || 0) + 2) {
 		return @CLAIM_HIGH_IDS;
 	}
 	opendir(my $dh, $dir) or return @CLAIM_HIGH_IDS;
@@ -5136,11 +5142,13 @@ sub claim_pending_high_for {
 	claim_delivered_load($agent);
 	for my $id (claim_scan_high()) {
 		next unless exists $CLAIM_MSG_CACHE{$id};
+		# A note already delivered to this agent cannot still be pending; check
+		# before decoding so a 20ms wait-loop poll skips delivered messages cheaply.
+		next if $CLAIM_DELIVERED{"$agent|$id"};
 		my $v = $CLAIM_MSG_CACHE{$id};
 		next unless length $v > 2 && substr($v, 0, 2) eq 'H:';
 		my $m = eval { $JSON->decode(substr($v, 2)) };
 		next unless &subs::claim_message_matches_agent($m, $agent);
-		next if $CLAIM_DELIVERED{"$agent|$id"};
 		$pending = 1;
 		last;
 	}
