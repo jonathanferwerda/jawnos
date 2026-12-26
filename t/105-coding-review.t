@@ -213,7 +213,7 @@ is(&subs::coding_shell_quote("it's"), "'it'\\''s'", 'an apostrophe cannot end th
 # cancelled end the run without one.
 {
 	my $domain = module_source('lib/JawnOS/Domain/Coding.pm');
-	my ($body) = $domain =~ /sub\s+coding_run_job\s*(?:\([^)]*\))?\s*\{(.*?)\n\}\n\n1;/s;
+	my ($body) = $domain =~ /sub\s+coding_run_job\s*(?:\([^)]*\))?\s*\{(.*?)\n\}\n/s;
 	$body //= '';
 	like($body, qr/coding_await_commit/, 'the job pauses before a reviewed commit');
 	like($body, qr/Stopped: the commit was rejected\./, 'a rejection has its own end');

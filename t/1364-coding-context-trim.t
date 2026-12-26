@@ -73,8 +73,9 @@ like($coding_src, qr/log_writer\('coding run ' \. \$id \. ': model window trimme
 	'a trim is logged');
 my $loader_src = read_file("$root/lib/JawnOS/Domain/Loader.pm");
 unlike($loader_src, qr/coding_protocols_call/, 'the removed swap is out of the domain map');
-like($loader_src, qr/coding_window_label coding_window_summary coding_window_budget coding_window_cap_for coding_window_trim_note coding_model_window/,
-	'and the window helpers are in it');
+for my $helper (qw(coding_window_label coding_window_summary coding_window_budget coding_window_cap_for coding_window_trim_note coding_model_window)) {
+	like($loader_src, qr/\b\Q$helper\E\b/, "the window helper $helper is in the domain map");
+}
 like($loader_src, qr/coding_thread_lines/, 'the thread/window seam is in the domain map');
 like($loader_src, qr/agent_store_window_save agent_store_window_load agent_store_window_forget/,
 	'and the window store is in the AgentStore map');
@@ -583,7 +584,8 @@ like($coding_src, qr/cap => \$window_cap, keep_from => \$window_keep_from \}/,
 like($coding_src, qr/coding_window_trim_note\(\n?\s*\$state->\{'window_trim'\}/,
 	'a trim updates the run counters');
 my $loader_now = read_file("$root/lib/JawnOS/Domain/Loader.pm");
-like($loader_now, qr/coding_window_budget coding_window_cap_for coding_window_trim_note/,
-	'the new window helpers are in the domain map');
+for my $helper (qw(coding_window_budget coding_window_cap_for coding_window_trim_note)) {
+	like($loader_now, qr/\b\Q$helper\E\b/, "the new window helper $helper is in the domain map");
+}
 
 done_testing();
