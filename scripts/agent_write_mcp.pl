@@ -590,7 +590,31 @@ sub refresh_wt_roots {
 	}
 	@roots = grep { length } @roots;
 	push @roots, $PRIMARY_REAL unless grep { $_ eq $PRIMARY_REAL } @roots;
-	@WT_ROOTS = @roots;
+	
+    # extra sibling checkouts (jawnos-app, jawnos-website) + their worktrees
+    {
+        my $house = dirname($PRIMARY_REAL);
+        my @extra = split /:/, ($ENV{JAWNOS_EXTRA_ROOTS} // '');
+        push @extra, "$house/jawnos-app/termux-app", "$house/jawnos-website"
+            if defined $house && length $house;
+        my %seen_repo;
+        for my $repo (@extra) {
+            my $r = abs_path($repo);
+            next unless defined $r && length $r && -d $r && !$seen_repo{$r}++;
+            push @roots, $r;
+            my ($code, $out) = run_cmd_capture(undef, 8, 'git', '-C', $r, 'worktree', 'list', '--porcelain');
+            next unless defined $code && $code == 0 && defined $out;
+            for my $line (split /\n/, $out) {
+                next unless $line =~ /^worktree\s+(.+)$/;
+                my $real = abs_path($1);
+                push @roots, (defined $real && length $real ? $real : $1);
+            }
+        }
+        my %seen_root;
+        @roots = grep { length && !$seen_root{$_}++ } @roots;
+    }
+
+@WT_ROOTS = @roots;
 	return @roots;
 }
 

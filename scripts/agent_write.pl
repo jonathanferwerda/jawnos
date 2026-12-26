@@ -261,6 +261,32 @@ my @wt_roots;
 @wt_roots = grep { length } @wt_roots;
 push @wt_roots, $primary_real unless grep { $_ eq $primary_real } @wt_roots;
 
+# --- extra sibling checkouts (jawnos-app, jawnos-website) + their worktrees ---
+# JAWNOS_EXTRA_ROOTS is a colon-separated list of additional repo primaries;
+# the known house siblings below are added when present.
+{
+    my $house = dirname($primary_real);
+    my @extra = split /:/, ($ENV{JAWNOS_EXTRA_ROOTS} // '');
+    push @extra, "$house/jawnos-app/termux-app", "$house/jawnos-website"
+        if defined $house && length $house;
+    my %seen_repo;
+    for my $repo (@extra) {
+        my $r = abs_path($repo);
+        next unless defined $r && length $r && -d $r && !$seen_repo{$r}++;
+        push @wt_roots, $r;
+        my ($out, $code) = run_in(undef, 8, 'git', '-C', $r, 'worktree', 'list', '--porcelain');
+        next unless defined $code && $code == 0 && defined $out;
+        for my $line (split /\n/, $out) {
+            next unless $line =~ /^worktree\s+(.+)$/;
+            my $real = abs_path($1);
+            push @wt_roots, (defined $real && length $real ? $real : $1);
+        }
+    }
+    my %seen_root;
+    @wt_roots = grep { length && !$seen_root{$_}++ } @wt_roots;
+}
+
+
 sub real_path {
 	my ($abs) = @_;
 	$abs = defined $_[0] ? "$_[0]" : '';
