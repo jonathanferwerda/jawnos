@@ -170,6 +170,26 @@ sub agent_team_create {
 	});
 }
 
+# Remove an empty team from the Teams board. A team with members is refused so a
+# person cannot drop working agents by deleting their lane; return them first.
+sub agent_team_delete {
+	my ($common, $id) = @_;
+	$id = '' unless defined $id && !ref $id;
+	$id =~ s/^\s+|\s+$//g;
+	return (undef, 'team id required') unless length $id;
+	return (undef, "invalid team id $id") unless agent_team_valid_id($id);
+	return agent_team_with_lock($common, sub {
+		my ($roster, $err) = agent_team_load($common, $id);
+		return (undef, $err) if $err;
+		my $members = (ref $roster->{'members'} eq 'HASH') ? $roster->{'members'} : {};
+		my @names = grep { defined $_ && length $_ } keys %{$members};
+		return (undef, "team $id has members; return them first") if @names;
+		my $path = agent_team_teams_dir($common) . "/$id.json";
+		unlink $path or return (undef, "could not delete team $id");
+		return ($roster, '');
+	});
+}
+
 sub agent_team_add_member {
 	my ($common, $id, $agent, %a) = @_;
 	return (undef, 'agent required') unless defined $agent && length $agent;

@@ -1,0 +1,61 @@
+# tests-for: lib/JawnOS/Controller/manager_intelligence.pm lib/JawnOS/Routes/manager_intelligence.pm lib/JawnOS/Domain/AgentTeams.pm templates/apps/intelligence/claim_board.html.ep public/js/manager/ide_agent.js perl/help/topics_apps.pl
+# covers:    Peasantry S7 (board job 00000306, epic 00000276): Add team from
+#            the merged Teams pill - the domain create with an optional id,
+#            root job and task, duplicate/missing-leader refusals, the POST
+#            /claims/team/create route (action 92029) and the inline form/JS.
+
+use strict;
+use warnings;
+use utf8;
+
+use FindBin;
+use lib "$FindBin::Bin/../lib";
+use File::Path qw(make_path);
+use File::Slurp qw(read_file);
+use File::Temp qw(tempdir);
+use Test::More;
+
+my $root = "$FindBin::Bin/..";
+chdir $root or die "cannot chdir to $root: $!";
+
+require JawnOS::Domain::Loader;
+require JawnOS::Domain::AgentTeams;
+
+my $common = tempdir(CLEANUP => 1);
+make_path("$common/agent-claims");
+
+my ($team, $err) = subs::agent_team_create($common, id => '00007701', leader => 'lead-7', root_job => '00000306', task => 'peasantry-s7');
+ok(ref $team eq 'HASH' && !$err, 'a team is created with the board form fields') or diag($err // '');
+is($team->{'id'}, '00007701', 'the explicit team id is used');
+is($team->{'leader'}, 'lead-7', 'the leader is set');
+is($team->{'root_job'}, '00000306', 'the root job is carried');
+is($team->{'task'}, 'peasantry-s7', 'the task is carried');
+ok($team->{'members'}{'lead-7'}, 'the leader joins the roster');
+
+my ($dup, $dup_err) = subs::agent_team_create($common, id => '00007701', leader => 'lead-8');
+ok(!$dup && $dup_err, 'a duplicate team id is refused');
+like($dup_err // '', qr/already exists/, 'the duplicate refusal names the team');
+
+my ($bad, $bad_err) = subs::agent_team_create($common, id => '00007702');
+ok(!$bad && $bad_err, 'a team without a leader is refused');
+like($bad_err // '', qr/leader/, 'the missing-leader refusal names the leader');
+
+my $routes = read_file("$root/lib/JawnOS/Routes/manager_intelligence.pm");
+my $ctrl = read_file("$root/lib/JawnOS/Controller/manager_intelligence.pm");
+my $board = read_file("$root/templates/apps/intelligence/claim_board.html.ep");
+my $js = read_file("$root/public/js/manager/ide_agent.js");
+my $help = read_file("$root/perl/help/topics_apps.pl");
+
+like($routes, qr/\[92029, 'post', '\/manager\/intelligence\/claims\/team\/create', 'action_92029'\]/, 'the create-team route is registered');
+like($ctrl, qr/sub action_92029\b/, 'the create-team action exists');
+like($ctrl, qr/&subs::agent_team_create\(\$common, %a\)/, 'the action calls the domain create');
+like($ctrl, qr/agent_claims => 'changed'/, 'creating a team nudges open boards');
+like($board, qr/class="claim_team_add" data-claim-action="team-create"/, 'the Teams panel has the Add team form');
+like($board, qr/name="leader"[^\n]*required/, 'the form requires a leader');
+like($board, qr/name="root_job"/, 'the form offers a root job');
+like($board, qr/name="task"/, 'the form offers a task');
+like($js, qr/\/manager\/intelligence\/claims\/team\/create/, 'the JS posts to the create-team route');
+like($js, qr/claim_team_controls form/, 'the form submit is delegated');
+like($help, qr/Add team creates a team from a leader/, 'the IDE help topic describes Add team');
+
+done_testing();

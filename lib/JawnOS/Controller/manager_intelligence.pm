@@ -659,6 +659,110 @@ sub action_92027 {
 	$c->render(json => { ok => 1, team => $team, leader => $agent, roster => $roster });
 }
 
+# POST /manager/intelligence/claims/team/create
+#
+# Create an empty team from the Teams board so it becomes a drag target. The
+# domain owns the id sequence and roster shape; this route only forwards the
+# form and nudges open board pages.
+sub action_92029 {
+	my $c = shift;
+	my $common = _claims_team_common();
+	$c->render(json => { ok => 0, error => 'The claims board is not in a git checkout.' }, status => 400)
+		unless length $common;
+	my $leader   = _claims_team_trim($c->param('leader') // $c->param('agent'));
+	my $id       = _claims_team_trim($c->param('team') // $c->param('id'));
+	my $root_job = _claims_team_trim($c->param('root_job') // $c->param('job'));
+	my $task     = _claims_team_trim($c->param('task'));
+	my $thread   = _claims_team_trim($c->param('thread'));
+	my $host     = _claims_team_trim($c->param('host'));
+	$c->render(json => { ok => 0, error => 'add team wants a leader' }, status => 400)
+		unless length $leader;
+	my %a = (leader => $leader, agent => $leader);
+	$a{'id'} = $id if length $id;
+	$a{'root_job'} = $root_job if length $root_job;
+	$a{'task'} = $task if length $task;
+	$a{'thread'} = $thread if length $thread;
+	$a{'host'} = $host if length $host;
+	my ($roster, $err) = eval { &subs::agent_team_create($common, %a) };
+	$err ||= $@ unless defined $err && length $err;
+	$c->render(json => { ok => 0, error => ($err || 'could not create the team') }, status => 400)
+		if !$roster || (defined $err && length $err);
+	eval { &Websocket::send('server', { agent_claims => 'changed' }) };
+	$c->render(json => { ok => 1, team => $roster->{'id'}, roster => $roster });
+}
+
+# POST /manager/intelligence/claims/peasant/register
+#
+# Park a new peasant worker in the commons from the Teams board. The domain
+# resolves the character's work profile and model binding; the board shows the
+# returned record on its next refresh.
+sub action_92030 {
+	my $c = shift;
+	my $common = _claims_team_common();
+	$c->render(json => { ok => 0, error => 'The claims board is not in a git checkout.' }, status => 400)
+		unless length $common;
+	my $agent = _claims_team_trim($c->param('agent'));
+	$c->render(json => { ok => 0, error => 'add worker wants an agent' }, status => 400)
+		unless length $agent;
+	my %a = (agent => $agent);
+	for my $k (qw(character model model_reason thread host capabilities note)) {
+		my $v = _claims_team_trim($c->param($k));
+		$a{$k} = $v if length $v;
+	}
+	my $ttl = _claims_team_trim($c->param('ttl'));
+	$a{'ttl'} = int($ttl) if length $ttl && $ttl =~ /^\d+$/ && int($ttl) > 0;
+	my ($rec, $err) = eval { &subs::agent_peasant_register($common, %a) };
+	$err ||= $@ unless defined $err && length $err;
+	$c->render(json => { ok => 0, error => ($err || 'could not park the worker') }, status => 400)
+		if !ref $rec || (defined $err && length $err);
+	eval { &Websocket::send('server', { agent_claims => 'changed' }) };
+	$c->render(json => {
+		ok => 1, agent => $agent, peasant => $rec,
+		model => $rec->{'model'}, model_reason => $rec->{'model_reason'},
+		work_profile => $rec->{'work_profile'},
+	});
+}
+
+# POST /manager/intelligence/claims/peasant/remove
+#
+# Remove an idle peasant from the commons (a busy or reserved worker is refused
+# by the domain and stays where it is).
+sub action_92033 {
+	my $c = shift;
+	my $common = _claims_team_common();
+	$c->render(json => { ok => 0, error => 'The claims board is not in a git checkout.' }, status => 400)
+		unless length $common;
+	my $agent = _claims_team_trim($c->param('agent'));
+	$c->render(json => { ok => 0, error => 'remove worker wants an agent' }, status => 400)
+		unless length $agent;
+	my ($rec, $err) = eval { &subs::agent_peasant_remove($common, $agent) };
+	$err ||= $@ unless defined $err && length $err;
+	$c->render(json => { ok => 0, error => ($err || 'could not remove the worker') }, status => 400)
+		if !ref $rec || (defined $err && length $err);
+	eval { &Websocket::send('server', { agent_claims => 'changed' }) };
+	$c->render(json => { ok => 1, agent => $agent, peasant => $rec });
+}
+
+# POST /manager/intelligence/claims/team/delete
+#
+# Delete an empty team from the Teams board; a team with members is refused so
+# deleting a lane cannot drop working agents.
+sub action_92032 {
+	my $c = shift;
+	my $common = _claims_team_common();
+	$c->render(json => { ok => 0, error => 'The claims board is not in a git checkout.' }, status => 400)
+		unless length $common;
+	my $team = _claims_team_trim($c->param('team') // $c->param('id'));
+	$c->render(json => { ok => 0, error => 'delete team wants a team id' }, status => 400)
+		unless length $team;
+	my ($roster, $err) = eval { &subs::agent_team_delete($common, $team) };
+	$err ||= $@ unless defined $err && length $err;
+	$c->render(json => { ok => 0, error => ($err || 'could not delete the team') }, status => 400)
+		if !$roster || (defined $err && length $err);
+	eval { &Websocket::send('server', { agent_claims => 'changed' }) };
+	$c->render(json => { ok => 1, team => $team, roster => $roster });
+}
+
 # POST /manager/intelligence/claims_peer
 #
 # A machine with the claim checkout relays its current board to a machine whose

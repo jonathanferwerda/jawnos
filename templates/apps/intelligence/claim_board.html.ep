@@ -448,6 +448,33 @@ my $search_blob = sub {
 	</div>
 
 	<div class="claim_panel" data-claim-panel="teams" role="tabpanel">
+		<% my $char_list = eval { &subs::guide_characters_list() } || []; %>
+		<datalist id="claim_character_list">
+			<% foreach my $ch (@{$char_list}) { next if ($ch->{'id'} // '') eq 'shuffle'; %>
+			<option value="<%= $ch->{'id'} %>"><%= $ch->{'name'} %></option>
+			<% } %>
+		</datalist>
+		<div class="claim_team_controls">
+			<form class="claim_team_add" data-claim-action="team-create">
+				<b><%= &subs::ui('Add team') %></b>
+				<input type="text" name="leader" placeholder="<%= &subs::ui('Leader agent') %>" required>
+				<input type="text" name="team" placeholder="<%= &subs::ui('Team id (optional)') %>">
+				<input type="text" name="root_job" placeholder="<%= &subs::ui('Root job (optional)') %>">
+				<input type="text" name="task" placeholder="<%= &subs::ui('Task (optional)') %>">
+				<button type="submit"><%= &subs::ui('Add team') %></button>
+			</form>
+			<form class="claim_peasant_add" data-claim-action="peasant-register">
+				<b><%= &subs::ui('Add worker') %></b>
+				<input type="text" name="agent" placeholder="<%= &subs::ui('Agent id') %>" required>
+				<input type="text" name="character" list="claim_character_list" placeholder="<%= &subs::ui('Character (optional)') %>">
+				<input type="text" name="thread" placeholder="<%= &subs::ui('Thread (optional)') %>">
+				<input type="text" name="host" placeholder="<%= &subs::ui('Host (optional)') %>">
+				<input type="text" name="model" placeholder="<%= &subs::ui('Model (optional)') %>">
+				<input type="number" name="ttl" min="1" max="1800" step="1" placeholder="<%= &subs::ui('Lease seconds') %>">
+				<input type="text" name="note" placeholder="<%= &subs::ui('Note (optional)') %>">
+				<button type="submit"><%= &subs::ui('Add worker') %></button>
+			</form>
+		</div>
 		<% my $rows = int((scalar(@{$teams}) + 1) / 2) || 1; %>
 		<div class="claim_peasantry_board">
 		<div class="claim_peasantry_commons" style="--claim-commons-rows:<%= $rows %>">
@@ -470,7 +497,7 @@ my $search_blob = sub {
 				<div class="claim_peasant_token claim_peasant_token_<%= $pstatus %>" data-agent="<%= $p->{'agent'} %>" data-status="<%= $pstatus %>" data-character="<%= $pchar %>" data-team-id="<%= $p->{'team_id'} // '' %>">
 					<div class="claim_peasant_figure" aria-hidden="true"><span class="claim_peasant_avatar"><%= uc(substr($pchar || $p->{'agent'} || '?', 0, 1)) %></span></div>
 					<div class="claim_peasant_body">
-						<div class="claim_peasant_head"><b><%= $p->{'agent'} %></b><span class="claim_peasant_status"><%= $pstatus %></span></div>
+						<div class="claim_peasant_head"><b><%= $p->{'agent'} %></b><span class="claim_peasant_status"><%= $pstatus %></span><% if ($pstatus eq 'idle') { %><button type="button" class="claim_peasant_remove" title="<%= &subs::ui('Remove from the peasantry') %>" aria-label="<%= &subs::ui('Remove from the peasantry') %>">×</button><% } %></div>
 						<div class="claim_peasant_meta">
 							<% if (length $pchar) { %><span class="claim_peasant_character"><%= $pchar %></span><% } %>
 							<% if (length $pmodel) { %><span class="claim_chip claim_model_chip"<% if (length $preason) { %> title="<%= $preason %>"<% } %>><%= $pmodel %></span><% } elsif (length $preason) { %><span class="claim_chip claim_model_chip is_none"><%= $preason %></span><% } %>
@@ -506,6 +533,7 @@ my $search_blob = sub {
 				<% if (length($t->{'root_job'} // '')) { %><span><%= &subs::ui('job') %> <%= $t->{'root_job'} %></span><% } %>
 				<% if (length($t->{'task'} // '')) { %><span><%= $t->{'task'} %></span><% } %>
 				<span class="claim_meta_right"><%= $dur->($age) %> <%= &subs::ui('since last update') %></span>
+				<% if (!@members) { %><button type="button" class="claim_team_delete" title="<%= &subs::ui('Delete empty team') %>" aria-label="<%= &subs::ui('Delete empty team') %>">×</button><% } %>
 			</div>
 			<% if (@members) { %>
 			<table class="claim_team_members">
@@ -514,7 +542,7 @@ my $search_blob = sub {
 					<% foreach my $m (@members) { %>
 					<% my $seen = int(($m->{'last_seen'} || 0) / 1000); my $seen_age = $seen > 0 ? time() - $seen : 0; $seen_age = 0 if $seen_age < 0; %>
 					<tr class="claim_team_member" data-agent="<%= $m->{'agent'} %>">
-						<td><%= $m->{'agent'} %></td>
+						<td><%= $m->{'agent'} %><% if (($m->{'role'} // '') ne 'leader') { %> <button type="button" class="claim_team_make_leader" title="<%= &subs::ui('Make leader') %>" aria-label="<%= &subs::ui('Make leader') %>">★</button><% } %></td>
 						<td><%= length($m->{'role'} // '') ? $m->{'role'} : '-' %></td>
 						<td><%= length($m->{'character'} // '') ? $m->{'character'} : '-' %></td>
 						<td><% if (length($m->{'model'} // '')) { %><span class="claim_chip claim_model_chip" title="<%= $m->{'model_reason'} // '' %>"><%= $m->{'model'} %></span><% } else { %>-<% } %></td>

@@ -2347,6 +2347,87 @@ $(document).on('click', '#ide_claims .claim_team_sendto', function (e) {
 	ideTeamMove(agent, from, to, pane);
 });
 
+// Add team / add worker forms and the board management buttons share one POST
+// helper: show a notice, refresh the board on completion and never overlap
+// another team action.
+function ideTeamAction(url, data, pane, sending, okMsg, onOk) {
+	if (ideTeamMoveBusy) { return; }
+	ideTeamMoveBusy = true;
+	ideTeamNotice(pane, sending || ideAgentT('Working…'), true);
+	$.ajax({
+		url: url, type: 'POST', dataType: 'json', data: data,
+		success: function (r) {
+			if (!r || !r.ok) {
+				ideTeamNotice(pane, (r && r.error) || ideAgentT('The action was refused.'), false);
+				return;
+			}
+			ideTeamNotice(pane, okMsg || ideAgentT('Done'), true);
+			if (typeof onOk === 'function') { onOk(r); }
+		},
+		error: function (xhr) {
+			var r = xhr && xhr.responseJSON;
+			ideTeamNotice(pane, (r && r.error) || ideAgentT('The action was refused.'), false);
+		},
+		complete: function () {
+			ideTeamMoveBusy = false;
+			ideClaimsRefresh(pane.closest('.wind'));
+		}
+	});
+}
+
+$(document).on('submit', '#ide_claims .claim_team_controls form', function (e) {
+	e.preventDefault();
+	e.stopPropagation();
+	var form = $(this);
+	var pane = form.closest('#ide_claims');
+	var action = form.attr('data-claim-action') || '';
+	var data = {};
+	form.serializeArray().forEach(function (f) {
+		var v = String(f.value || '').trim();
+		if (v) { data[f.name] = v; }
+	});
+	if (action === 'team-create') {
+		if (!data.leader) { ideTeamNotice(pane, ideAgentT('Add team wants a leader.'), false); return; }
+		ideTeamAction('/manager/intelligence/claims/team/create', data, pane,
+			ideAgentT('Adding team…'), ideAgentT('Team added'), function () { form[0].reset(); });
+	} else if (action === 'peasant-register') {
+		if (!data.agent) { ideTeamNotice(pane, ideAgentT('Add worker wants an agent.'), false); return; }
+		ideTeamAction('/manager/intelligence/claims/peasant/register', data, pane,
+			ideAgentT('Adding worker…'), ideAgentT('Worker added'), function () { form[0].reset(); });
+	}
+});
+
+$(document).on('click', '#ide_claims .claim_peasant_remove', function (e) {
+	e.preventDefault();
+	e.stopPropagation();
+	var el = $(this).closest('.claim_peasant_token');
+	var agent = el.attr('data-agent') || '';
+	if (!agent) { return; }
+	ideTeamAction('/manager/intelligence/claims/peasant/remove', { agent: agent },
+		el.closest('#ide_claims'), ideAgentT('Removing…'), ideAgentT('Worker removed'));
+});
+
+$(document).on('click', '#ide_claims .claim_team_delete', function (e) {
+	e.preventDefault();
+	e.stopPropagation();
+	var el = $(this).closest('.claim_team');
+	var team = el.attr('data-team-id') || '';
+	if (!team) { return; }
+	ideTeamAction('/manager/intelligence/claims/team/delete', { team: team },
+		el.closest('#ide_claims'), ideAgentT('Deleting…'), ideAgentT('Team deleted'));
+});
+
+$(document).on('click', '#ide_claims .claim_team_make_leader', function (e) {
+	e.preventDefault();
+	e.stopPropagation();
+	var row = $(this).closest('.claim_team_member');
+	var team = row.closest('.claim_team').attr('data-team-id') || '';
+	var agent = row.attr('data-agent') || '';
+	if (!team || !agent) { return; }
+	ideTeamAction('/manager/intelligence/claims/team/leader', { team: team, agent: agent },
+		row.closest('#ide_claims'), ideAgentT('Setting leader…'), ideAgentT('Leader set to ') + agent);
+});
+
 function ideClaimsRefresh(win) {
 	if (ideClaimsBusy || document.hidden) { return; }
 	if (ideTeamDragging || ideTeamMoveBusy) { setTimeout(function () { ideClaimsRefresh(win); }, 500); return; }
