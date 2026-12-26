@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-26
 
+- v0.1.7411 - engine: A4.10.7 pty console Ctrl+C interrupt/clear and Ctrl+D close
 - v0.1.7410 - engine: jawn-web re-baseline, fallback policy, seam capabilities, A9 exit, harness rows
 - v0.1.7409 - desktop: jawn-web engine choice shows not ready yet and keeps previous engine
 - v0.1.7408 - macOS drop: Windows-only platform roadmap and CI, claim board entry updated

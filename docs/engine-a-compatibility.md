@@ -3291,5 +3291,9 @@ previously saved engine (`engine.NOT_READY`/`revert_engine`). Tests:
   commits and 151k lines in ~55.5 h from v0.1.6918, 154 board jobs done —
   with ~35–45 agent-weeks remaining and a 3–6 week (8–12 if A6/A8 stalls)
   completion range instead of the original 10–13 months.
+- **A4.10.7 pty console Ctrl+C/Ctrl+D landed 2026-12-25 (job 00000338):**
+  the pty console session interrupts a running eval on Ctrl+C (globals
+  kept), clears a pending line on Ctrl+C at the prompt, and closes on Ctrl+D,
+  pinned by an IO::Pty test in `t/2185-jawnjs-repl-terminal-console.t`.
 
 

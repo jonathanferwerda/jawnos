@@ -190,6 +190,18 @@ like($topics_web, qr/choose JawnJS console/, 'the Terminal help steps open the p
 like($design, qr/A4\.10\.6 pty-backed Terminal JS console session landed 2026-12-25/, 'design doc records A4.10.6');
 like($acceptance, qr/A4\.10\.6 pty-backed Terminal JS console session landed 2026-12-25/, 'compatibility doc records A4.10.6');
 
+# A4.10.7 Ctrl+C interrupt/clear and Ctrl+D close
+like($web_bin, qr/static INTERRUPTED: AtomicBool/, 'the console binary catches SIGINT');
+like($web_bin, qr/fn install_sigint_handler/, 'the console binary installs a SIGINT handler');
+like($web_bin, qr/fn spawn_interrupt_watcher/, 'the console binary watches Ctrl+C during eval');
+like($web_bin, qr/fn spawn_input_reader/, 'the console binary reads stdin on its own thread');
+like($web_bin, qr/fn stdin_is_tty/, 'the console binary tells a pty from a pipe');
+like($web_bin, qr/ReadEvent::Close/, 'the console binary closes on Ctrl+D/EOF');
+like($web_bin, qr/console\.reset\(\)/, 'the console binary resets pending input on interrupt');
+like($topics_web, qr/Ctrl\+D closes the session/, 'the Terminal help topic explains Ctrl+C and Ctrl+D');
+like($design, qr/A4\.10\.7 pty console Ctrl\+C\/Ctrl\+D landed 2026-12-25/, 'design doc records A4.10.7');
+like($acceptance, qr/A4\.10\.7 pty console Ctrl\+C\/Ctrl\+D landed 2026-12-25/, 'compatibility doc records A4.10.7');
+
 my $cargo = $ENV{CARGO} || '';
 if (!length $cargo) {
     my $on_path = grep { -x "$_/cargo" } split /:/, ($ENV{PATH} || '');
@@ -197,8 +209,10 @@ if (!length $cargo) {
         : (-x "$ENV{HOME}/.cargo/bin/cargo" ? "$ENV{HOME}/.cargo/bin/cargo" : '');
 }
 
+my $console_bin = '';
+
 SKIP: {
-    skip 'no cargo toolchain on this machine', 12 unless length $cargo;
+    skip 'no cargo toolchain on this machine', 13 unless length $cargo;
     local $ENV{PATH} = "$ENV{HOME}/.cargo/bin:$ENV{PATH}";
     my $manifest = "$root/engine/Cargo.toml";
     my $out = `'$cargo' test --offline --manifest-path '$manifest' -p jawnjs 2>&1`;
@@ -214,9 +228,73 @@ SKIP: {
     like($console, qr/console_evaluates_lines_inspects_and_drains \.\.\. ok/, 'the console eval test ran');
     like($console, qr/console_reports_located_errors_and_interrupts \.\.\. ok/, 'the console interrupt test ran');
     like($console, qr/page_console_host_evaluates_continues_drains_and_refuses \.\.\. ok/, 'the page console host test ran');
-    my $console_bin = `printf '1 + 2\n:quit\n' | '$cargo' run --offline --manifest-path '$manifest' -p jawn-web --features jawnjs --bin jawn-web-console 2>&1`;
-    is($? >> 8, 0, 'the jawn-web-console binary exits cleanly') or diag($console_bin);
-    like($console_bin, qr/jawnjs> 3/, 'the console binary evaluates 1 + 2');
+    my $built = `'$cargo' build --offline --manifest-path '$manifest' -p jawn-web --features jawnjs --bin jawn-web-console 2>&1`;
+    is($? >> 8, 0, 'the jawn-web-console binary builds') or diag($built);
+    my $target = $ENV{CARGO_TARGET_DIR} || "$root/engine/target";
+    $console_bin = "$target/debug/jawn-web-console";
+    my $console_run = `printf '1 + 2\n' | '$console_bin' 2>&1`;
+    is($? >> 8, 0, 'the jawn-web-console binary exits cleanly at EOF') or diag($console_run);
+    like($console_run, qr/jawnjs> 3/, 'the console binary evaluates 1 + 2 and closes on EOF');
+}
+SKIP: {
+    skip 'no console binary or IO::Pty for the pty test', 6
+        unless length $console_bin && -x $console_bin && eval { require IO::Pty; 1 };
+    require POSIX;
+    my $pty = IO::Pty->new or die "IO::Pty: $!";
+    my $pid = fork();
+    die "fork: $!" unless defined $pid;
+    if (!$pid) {
+        $pty->close_slave;
+        $pty->make_slave_controlling_terminal() or POSIX::_exit(126);
+        my $slave = $pty->slave;
+        open STDIN, '<&', $slave or POSIX::_exit(125);
+        open STDOUT, '>&', $slave or POSIX::_exit(124);
+        open STDERR, '>&', $slave or POSIX::_exit(123);
+        my $quoted = $console_bin;
+        $quoted =~ s/'/'\\''/g;
+        exec('sh', '-c', "stty sane 2>/dev/null; exec '$quoted'") or POSIX::_exit(127);
+    }
+    $pty->close_slave;
+    my $buf = '';
+    my $read_until = sub {
+        my ($pat, $secs) = @_;
+        my $expires = time + $secs;
+        while (time < $expires) {
+            if ($buf =~ $pat) { $buf = $'; return 1; }
+            my $rin = '';
+            vec($rin, fileno($pty), 1) = 1;
+            if (select(my $ready = $rin, undef, undef, 0.1)) {
+                my $chunk;
+                my $n = sysread($pty, $chunk, 4096);
+                next unless defined $n && length $n;
+                $buf .= $chunk;
+            }
+        }
+        return 0;
+    };
+    ok($read_until->(qr/jawnjs> /, 5), 'the pty console shows the jawnjs prompt');
+    syswrite($pty, "while (true) {}\r");
+    select(undef, undef, undef, 0.4);
+    syswrite($pty, "\x03");
+    ok($read_until->(qr/script interrupted/, 5), 'Ctrl+C interrupts the running eval');
+    $read_until->(qr/jawnjs> /, 5);
+    syswrite($pty, "function pending() {\r");
+    ok($read_until->(qr/\.\.\. /, 5), 'an incomplete line shows the continuation prompt');
+    syswrite($pty, "\x03");
+    ok($read_until->(qr/jawnjs> /, 5), 'Ctrl+C clears the pending line and redraws the prompt');
+    syswrite($pty, "1 + 2\r");
+    ok($read_until->(qr/3\r?\n/, 5), 'the console keeps evaluating after Ctrl+C');
+    syswrite($pty, 'partial');
+    select(undef, undef, undef, 0.2);
+    syswrite($pty, "\x04");
+    my $exited = 0;
+    for (1 .. 60) {
+        my $waited = waitpid($pid, POSIX::WNOHANG());
+        if ($waited == $pid) { $exited = 1; last; }
+        select(undef, undef, undef, 0.1);
+    }
+    ok($exited, 'Ctrl+D closes the session even after partial text');
+    if (!$exited) { kill 'KILL', $pid; waitpid($pid, 0); }
 }
 
 done_testing();

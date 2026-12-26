@@ -5,11 +5,25 @@
 //! Build: `cargo build --offline -p jawn-web --features jawnjs --bin jawn-web-console`
 //! Reads a line at a time from stdin, evaluates it in one persistent runtime
 //! gated by the first-party console policy, and prints console output and the
-//! inspected result. `:quit` exits and `:reset` drops pending input.
+//! inspected result. In a pty session Ctrl+C interrupts a running eval or
+//! clears the pending line, and Ctrl+D/EOF closes the session; `:quit` exits
+//! and `:reset` drops pending input.
 
-use std::io::{self, BufRead, Write};
+use std::io::{self, Read, Write};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{self, RecvTimeoutError};
+use std::sync::Arc;
+use std::thread;
+use std::time::Duration;
 
 use jawn_web::{select_runtime, Console, JsConsoleLevel, PagePolicy};
+
+/// Set by the SIGINT handler; the watcher turns it into the runtime interrupt
+/// handle while an eval runs, and the prompt loop clears the pending line while
+/// idle.
+static INTERRUPTED: AtomicBool = AtomicBool::new(false);
+/// True while `Console::evaluate` is on the stack.
+static EVALUATING: AtomicBool = AtomicBool::new(false);
 
 fn level_prefix(level: JsConsoleLevel) -> &'static str {
     match level {
@@ -24,6 +38,99 @@ fn level_prefix(level: JsConsoleLevel) -> &'static str {
 fn usage(code: i32) -> ! {
     eprintln!("usage: jawn-web-console [--url URL] [--runtime NAME]");
     std::process::exit(code);
+}
+
+/// Catch Ctrl+C so a pty session is never killed by an interrupt: the handler
+/// only sets a flag, and the prompt loop or the eval watcher acts on it.
+#[cfg(unix)]
+fn install_sigint_handler() {
+    extern "C" fn on_sigint(_signal: libc::c_int) {
+        INTERRUPTED.store(true, Ordering::SeqCst);
+    }
+    let handler: extern "C" fn(libc::c_int) = on_sigint;
+    unsafe {
+        libc::signal(libc::SIGINT, handler as libc::sighandler_t);
+    }
+}
+
+#[cfg(not(unix))]
+fn install_sigint_handler() {}
+
+enum ReadEvent {
+    Line(String),
+    Close,
+}
+
+/// True when stdin is a terminal (a pty session rather than a pipe).
+fn stdin_is_tty() -> bool {
+    #[cfg(unix)]
+    {
+        unsafe { libc::isatty(0) != 0 }
+    }
+    #[cfg(not(unix))]
+    {
+        false
+    }
+}
+
+/// Read stdin on its own thread so the prompt loop can notice Ctrl+C while a
+/// line wait is idle. On a tty, a read that returns bytes without a newline is
+/// the canonical-pty result of Ctrl+D after typed text, so it closes the
+/// session the same way as EOF on an empty line; a pipe keeps buffering until
+/// its newline or EOF.
+fn spawn_input_reader() -> mpsc::Receiver<ReadEvent> {
+    let (sender, receiver) = mpsc::channel();
+    let tty = stdin_is_tty();
+    thread::spawn(move || {
+        let stdin = io::stdin();
+        let mut input = stdin.lock();
+        let mut pending: Vec<u8> = Vec::new();
+        loop {
+            let mut chunk = [0u8; 4096];
+            match input.read(&mut chunk) {
+                Ok(0) => {
+                    if !pending.is_empty() {
+                        let text = String::from_utf8_lossy(&pending).into_owned();
+                        let _ = sender.send(ReadEvent::Line(text));
+                    }
+                    let _ = sender.send(ReadEvent::Close);
+                    return;
+                }
+                Ok(read) => {
+                    pending.extend_from_slice(&chunk[..read]);
+                    while let Some(pos) = pending.iter().position(|&byte| byte == b'\n') {
+                        let line: Vec<u8> = pending.drain(..=pos).collect();
+                        let text = String::from_utf8_lossy(&line).into_owned();
+                        if sender.send(ReadEvent::Line(text)).is_err() {
+                            return;
+                        }
+                    }
+                    if tty && !pending.is_empty() {
+                        let _ = sender.send(ReadEvent::Close);
+                        return;
+                    }
+                }
+                Err(ref error) if error.kind() == io::ErrorKind::Interrupted => continue,
+                Err(_) => {
+                    let _ = sender.send(ReadEvent::Close);
+                    return;
+                }
+            }
+        }
+    });
+    receiver
+}
+
+/// While an eval runs, keep handing SIGINT to the runtime's interrupt handle.
+fn spawn_interrupt_watcher(handle: Option<Arc<AtomicBool>>) {
+    thread::spawn(move || loop {
+        if INTERRUPTED.load(Ordering::SeqCst) && EVALUATING.load(Ordering::SeqCst) {
+            if let Some(handle) = &handle {
+                handle.store(true, Ordering::SeqCst);
+            }
+        }
+        thread::sleep(Duration::from_millis(5));
+    });
 }
 
 /// Drop terminal key escape sequences a canonical pty leaves in an input line
@@ -97,9 +204,11 @@ fn main() {
             std::process::exit(1);
         }
     };
+    install_sigint_handler();
+    let interrupt_handle = runtime.interrupt_handle();
+    spawn_interrupt_watcher(interrupt_handle);
     let mut console = Console::new();
-    let stdin = io::stdin();
-    let mut input = stdin.lock();
+    let lines = spawn_input_reader();
     let mut out = io::stdout();
     loop {
         let _ = write!(
@@ -108,17 +217,26 @@ fn main() {
             if console.is_continuing() { "... " } else { "jawnjs> " }
         );
         let _ = out.flush();
-        let mut line = String::new();
-        match input.read_line(&mut line) {
-            Ok(0) => break,
-            Ok(_) => {}
-            Err(_) => break,
-        }
+        let line = loop {
+            if INTERRUPTED.swap(false, Ordering::SeqCst) {
+                // Ctrl+C at the prompt: drop the pending line and redraw.
+                console.reset();
+                let _ = writeln!(out);
+                break None;
+            }
+            match lines.recv_timeout(Duration::from_millis(20)) {
+                Ok(ReadEvent::Line(line)) => break Some(line),
+                Ok(ReadEvent::Close) => return,
+                Err(RecvTimeoutError::Timeout) => continue,
+                Err(RecvTimeoutError::Disconnected) => return,
+            }
+        };
+        let Some(line) = line else { continue };
         let raw = line.trim_end_matches(&['\r', '\n'][..]);
         let line = strip_terminal_keys(raw);
         if !console.is_continuing() {
             match line.trim() {
-                ":quit" | ":q" | ":exit" => break,
+                ":quit" | ":q" | ":exit" => return,
                 ":reset" => {
                     console.reset();
                     continue;
@@ -126,7 +244,18 @@ fn main() {
                 _ => {}
             }
         }
+        if INTERRUPTED.swap(false, Ordering::SeqCst) {
+            console.reset();
+            let _ = writeln!(out);
+            continue;
+        }
+        EVALUATING.store(true, Ordering::SeqCst);
         let turn = console.evaluate(runtime.as_mut(), &line);
+        EVALUATING.store(false, Ordering::SeqCst);
+        let interrupted = INTERRUPTED.swap(false, Ordering::SeqCst);
+        if interrupted {
+            console.reset();
+        }
         for entry in &turn.console {
             let _ = writeln!(out, "{}{}", level_prefix(entry.level), entry.text);
         }
@@ -137,6 +266,9 @@ fn main() {
             let _ = writeln!(out, "Uncaught {error}");
         } else if let Some(value) = &turn.value {
             let _ = writeln!(out, "{value}");
+        }
+        if interrupted {
+            let _ = writeln!(out);
         }
     }
 }

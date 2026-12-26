@@ -5889,6 +5889,16 @@ console; errors carry line/column; tests, measurements and docs are green.
   `jawn-web-console` prints the `jawnjs>` prompt and strips pty key escapes
   from a line. Tests: `t/2109-web-engine-build.t` and
   `t/2185-jawnjs-repl-terminal-console.t`.
+
+- **A4.10.7 pty console Ctrl+C/Ctrl+D landed 2026-12-25 (job 00000338):**
+  `engine/crates/jawn-web/src/bin/jawn_web_console.rs` installs a SIGINT
+  handler (the session is no longer killed by an interrupt), reads stdin on
+  its own thread and watches for the flag while an eval runs: Ctrl+C sets the
+  runtime interrupt handle so a runaway line stops with `script interrupted`
+  and globals persist, while at the prompt Ctrl+C drops the pending line and
+  redraws `jawnjs> `; Ctrl+D/EOF (including a canonical partial line without
+  a newline) closes the session. The Terminal help topic and the pty test in
+  `t/2185-jawnjs-repl-terminal-console.t` cover it.
 ### A4.6/A4.4 real Manager page fixes landed 2026-12-25 (jobs 00000270, 00000271)
 
 - **A4.6 jawnjs real Manager page fixes landed 2026-12-25 (job 00000270):**
