@@ -135,6 +135,10 @@ like($entry_src, qr/^Type=Application$/m, 'and the application type');
 like($entry_src, qr/^DesktopNames=jawnos$/m, 'and the JawnOS desktop name');
 
 like($existing_src, qr/--webview/, 'the existing session script is still the desktop launcher');
+like($existing_src, qr/status --json 2>\/dev\/null \| grep -q '"jawn_up": true'/,
+	'the session waits for the Manager health JSON, not the BLE running line');
+unlike($existing_src, qr/status 2>\/dev\/null \| grep -q 'running'/,
+	'a bare running match no longer skips the wait');
 
 ok(-f $portals, 'the JawnOS portal preference file exists');
 ok(-f $mkosi_portals, 'and the mkosi image ships it');

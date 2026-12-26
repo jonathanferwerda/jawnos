@@ -84,7 +84,7 @@ Not started in the Sway session: `xfce4-session`, `xfwm4`, `xfce4-panel`,
 |---|---|---|
 | Qt desktop window on Wayland | `desktop/jawnos_desktop/qt_shell.py` (`prepare_wayland_env`), `--webview` | ready; runs on VM103 |
 | Session bar | `desktop/jawnos_shell` / `desktop/jawnos_desktop/shell.py` | layer-shell top bar, launcher (fuzzel), focused app, native window list, today's app time, now playing, clock; JawnOS desks are the workspaces (no Sway workspace buttons) |
-| Session launcher | `desktop/wayland/jawnos-session`, `jawnos-audio` | starts audio, jawn, the view; read for the image's session |
+| Session launcher | `desktop/wayland/jawnos-session`, `jawnos-audio` | starts audio, jawn, waits for the Manager's health page (`jawnosctl status --json` `jawn_up`) and opens the view; read for the image's session |
 | Sway config | `desktop/wayland/sway.conf`, image config `desktop/mkosi/mkosi.extra/opt/jawnos/home-skel/.config/sway/config` | installed session; pinned by `t/209` |
 | App time | `desktop/jawnos_desktop/usage.py` (Sway focus source) | `swaymsg -t subscribe` + tree; systemd unit passes `WAYLAND_DISPLAY`/`SWAYSOCK` |
 | Floating Jawn obstacles | `desktop/jawnos_desktop/desktop_obstacles.py` (`sway_windows`) | Sway tree reader exists; X11 reader used when on X11 |

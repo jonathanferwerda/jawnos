@@ -25,11 +25,13 @@ fi
 # jawn (and the Bluetooth bridge, per the "BLE with jawn" setting).
 "$JAWNOSCTL" start || true
 
-# Wait for jawn's working port to answer (max ~30 s), so the view's first load
-# is not a "connection refused" page.
+# Wait for the Manager to answer its own health page (max ~30 s), so the
+# view's first load is not a "connection refused" page. Ask the JSON form:
+# the text status also prints "BLE bridge: running", which matched a bare
+# "running" even while the Manager was still booting.
 i=0
 while [ "$i" -lt 30 ]; do
-	if "$JAWNOSCTL" status 2>/dev/null | grep -q 'running'; then
+	if "$JAWNOSCTL" status --json 2>/dev/null | grep -q '"jawn_up": true'; then
 		break
 	fi
 	i=$((i + 1))

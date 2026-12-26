@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-26
 
+- v0.1.7420 - session: wait for the Manager health before opening the desktop view
 - v0.1.7419 - coding job take creates the claim; writes require a linked job
 - v0.1.7418 - compositor: survive an unparented xdg_popup instead of crashing the session
 - v0.1.7417 - coding agent: guard write and patch with the claimed slice check
