@@ -38,6 +38,8 @@ is($stamp->{'dir_mtime'}, 1_797_483_055, 'with the queue directory mtime');
 is($stamp->{'signature'}, 'sig|1', 'and the signature');
 is_deeply($stamp->{'counts'}, { queued => 1, running => 2 }, 'and the counts');
 is($stamp->{'history_total'}, 4, 'and the history total');
+ok(defined $stamp->{'structure'}, 'and the structure signature');
+is($stamp->{'progress_sig'}, '', 'with no suite progress record beside the queue');
 
 ok(subs::land_queue_stamp_matches($stamp, "$dir/queue", 1_797_483_055),
 	'a local stamp on the same mtime matches');

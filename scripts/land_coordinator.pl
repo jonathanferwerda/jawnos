@@ -37,6 +37,10 @@ use warnings;
 
 use Cwd qw(abs_path getcwd);
 use Fcntl qw(:flock);
+use IO::Select ();
+use IPC::Open3 qw(open3);
+use POSIX ();
+use Symbol qw(gensym);
 use File::Path qw(make_path rmtree);
 use File::Temp qw(tempdir tempfile);
 use FindBin;
@@ -450,11 +454,24 @@ sub run_wave {
 	logit('could not take the suite gate lease; the suite runs anyway')
 		unless $leased;
 
+	my @progress_ids = map { $_->{'ticket'}{'id'} } @integrated;
+	my $suite_progress_file = "$parent/test-progress.json";
+	unlink $suite_progress_file;
+	LandQueue::progress_clear($dir);
+	my $progress_tick = sub {
+		my ($done, $total) = @_;
+		LandQueue::progress_write($dir, {
+			tickets => [@progress_ids],
+			done => int($done // 0),
+			total => int($total // 0),
+		});
+	};
 	my ($sok, $sout);
 	# The eval is only there to clear the lease: a die in the suite must not
 	# leave iterate suites waiting on a coordinator that is gone.
 	my $suite_ran = eval {
-		($sok, $sout) = run_suite($root, $tmp, $opt->{'jobs'}, $scoped, $opt->{'suite_timeout'});
+		($sok, $sout) = run_suite($root, $tmp, $opt->{'jobs'}, $scoped, $opt->{'suite_timeout'},
+			$suite_progress_file, $progress_tick);
 		if (!$sok) {
 			# Name the files first: a targeted retry is both cheaper and the
 			# honest test of whether the box was busy or the tree is broken.
@@ -468,7 +485,8 @@ sub run_wave {
 			elsif ($opt->{'suite_retries'} > 0) {
 				if (@failed) {
 					logit('retrying only ' . scalar(@failed) . ' failed test(s)');
-					my ($rok, $rout) = run_suite($root, $tmp, $opt->{'jobs'}, \@failed, $opt->{'suite_timeout'});
+					my ($rok, $rout) = run_suite($root, $tmp, $opt->{'jobs'}, \@failed, $opt->{'suite_timeout'},
+						$suite_progress_file, $progress_tick);
 					$attempts++;
 					if ($rok) {
 						# The tree is fine; the first run lost to load.
@@ -487,7 +505,8 @@ sub run_wave {
 					while (!$sok && $attempts < $opt->{'suite_retries'}) {
 						$attempts++;
 						logit("the suite named no failing file; retrying the whole selection ($attempts)");
-						($sok, $sout) = run_suite($root, $tmp, $opt->{'jobs'}, $scoped, $opt->{'suite_timeout'});
+						($sok, $sout) = run_suite($root, $tmp, $opt->{'jobs'}, $scoped, $opt->{'suite_timeout'},
+							$suite_progress_file, $progress_tick);
 					}
 					$suite_class = $sok ? 'load' : 'unknown';
 				}
@@ -500,6 +519,7 @@ sub run_wave {
 	};
 	my $suite_err = $@;
 	TestBudget::gate_clear();
+	LandQueue::progress_clear($dir);
 	die $suite_err if !$suite_ran;
 
 	my $suite_ms = int((time - $suite_start) * 1000);
@@ -1001,21 +1021,85 @@ sub refresh_code_index {
 }
 
 sub run_suite {
-	my ($root, $tmp, $jobs, $tests, $suite_timeout) = @_;
+	my ($root, $tmp, $jobs, $tests, $suite_timeout, $progress_file, $progress_tick) = @_;
 	# An empty list is a real answer (no test observes this wave), not "run
 	# everything": run_tests.pl with no arguments boots the whole suite.
 	return (1, '') if defined $tests && !@$tests;
 	my @args = defined $tests ? @$tests : ();
+	unlink $progress_file if defined $progress_file && length $progress_file;
 	# A landing is what the agents are waiting on, so ask the runner for the
 	# reserved land role and leave the children at the caller's priority.
 	local $ENV{'JAWNOS_TEST_ROLE'} = 'land';
 	local $ENV{'JAWNOS_SUITE_TIMEOUT'};
 	$ENV{'JAWNOS_SUITE_TIMEOUT'} = $suite_timeout
 		if defined $suite_timeout && length $suite_timeout;
+	local $ENV{'JAWNOS_TEST_PROGRESS_FILE'};
+	$ENV{'JAWNOS_TEST_PROGRESS_FILE'} = $progress_file
+		if defined $progress_file && length $progress_file;
+	delete local $ENV{'GIT_DIR'};
+	delete local $ENV{'GIT_WORK_TREE'};
+	delete local $ENV{'GIT_INDEX_FILE'};
+	delete local $ENV{'GIT_OBJECT_DIRECTORY'};
+	delete local $ENV{'GIT_COMMON_DIR'};
 	my @role = LandQueue::suite_role_args("$tmp/scripts/run_tests.pl");
-	my ($rc, $out) = LandQueue::run_in($tmp, $^X, "$tmp/scripts/run_tests.pl",
-		'--jobs', $jobs, '--nice', '0', @role, @args);
-	return ($rc == 0, $out);
+	my $err = gensym;
+	my $old = getcwd();
+	chdir $tmp or return (0, "cannot enter $tmp: $!");
+	my ($in, $out);
+	my $pid = eval { open3($in, $out, $err, $^X, "$tmp/scripts/run_tests.pl",
+		'--jobs', $jobs, '--nice', '0', @role, @args) };
+	chdir $old;
+	return (0, "run_tests: " . ($@ || 'could not start')) unless $pid;
+	close $in;
+
+	# Stream the output while polling the runner's progress file. The suite
+	# reports each finished test's done/total there, so the queue's progress
+	# sidecar follows the run instead of jumping from 0 to the total at the end.
+	my ($last_done, $last_total) = ('', '');
+	my $update = sub {
+		return unless defined $progress_file && length $progress_file;
+		open(my $fh, '<:raw', $progress_file) or return;
+		local $/;
+		my $raw = <$fh>;
+		close $fh;
+		my $rec = eval { JSON::PP->new->decode($raw // '') };
+		return unless ref $rec eq 'HASH';
+		my ($done, $total) = ($rec->{'done'}, $rec->{'total'});
+		return unless defined $done && $done =~ /^\d+$/
+			&& defined $total && $total =~ /^\d+$/;
+		return if "$done/$total" eq "$last_done/$last_total";
+		($last_done, $last_total) = ($done, $total);
+		$progress_tick->($done, $total) if $progress_tick;
+	};
+	$update->();
+
+	my $sel = IO::Select->new($out, $err);
+	my ($stdout, $stderr) = ('', '');
+	my ($reaped, $status) = (0, 0);
+	my $out_fd = fileno($out);
+	while ($sel->count || !$reaped) {
+		for my $fh ($sel->can_read(0.25)) {
+			my $n = sysread($fh, my $buf, 65536);
+			if (!defined $n || $n == 0) { $sel->remove($fh); next; }
+			if (fileno($fh) == $out_fd) { $stdout .= $buf }
+			else { $stderr .= $buf }
+		}
+		$update->();
+		if (!$reaped) {
+			my $p = waitpid($pid, POSIX::WNOHANG());
+			if ($p == $pid || $p < 0) { $reaped = 1; $status = $?; }
+		}
+	}
+	close $out;
+	close $err;
+	if (!$reaped) { waitpid($pid, 0); $status = $?; }
+	$update->();
+	unlink $progress_file if defined $progress_file && length $progress_file;
+	$stdout =~ s/\s+$//;
+	$stderr =~ s/\s+$//;
+	my $all = $stdout;
+	$all .= (length $all ? "\n" : '') . $stderr if length $stderr;
+	return (($status >> 8) == 0, $all);
 }
 
 # Which tests observe this wave: LandQueue::suite_scope_for (the shared

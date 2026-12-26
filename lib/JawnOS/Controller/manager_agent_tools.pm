@@ -496,7 +496,14 @@ sub action_86209 {
 	my $result = eval { &subs::land_queue_peer_accept($snapshot, $peer_sig) }
 		|| { ok => 0, error => 'could not store the landing snapshot' };
 	if ($result->{'ok'}) {
-		eval { &Websocket::send('tab', { land_queue => 'changed' }) };
+		my $progress = eval { &subs::land_queue_progress_frame($snapshot) };
+		if (!$result->{'structural'} && $progress) {
+			eval { &Websocket::send('tab', $progress) };
+		}
+		else {
+			eval { &Websocket::send('tab', { land_queue => 'changed',
+				($progress ? %$progress : ()) }) };
+		}
 	}
 	$c->render(json => {
 		ok => ($result->{'ok'} ? 1 : 0),

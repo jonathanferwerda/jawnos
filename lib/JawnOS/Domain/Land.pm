@@ -211,8 +211,87 @@ sub land_queue_ticket {
 		my $tests = $ticket->{'result'}{'tests'};
 		$row{'tests'} = int($tests)
 			if defined $tests && $tests =~ /^\d+$/;
+		my $done = $ticket->{'result'}{'done'};
+		$row{'tests_done'} = int($done)
+			if defined $done && $done =~ /^\d+$/;
 	}
 	return \%row;
+}
+
+# Live progress for a running wave's suite: the coordinator writes a tiny sidecar
+# beside the queue directory (not inside it, so test completions never move the
+# directory mtime) naming the wave's ticket ids and how many tests have finished.
+# The watcher reads it on the stamp fast path and overlays tests_done on the live
+# rows; a dead coordinator's record is ignored by its pid.
+sub land_queue_progress_path {
+	my ($dir) = @_;
+	return undef unless defined $dir && length $dir;
+	return "$dir.progress";
+}
+
+sub land_queue_progress_read {
+	my ($dir) = @_;
+	my $path = &land_queue_progress_path($dir);
+	return undef unless defined $path;
+	open(my $fh, '<:raw', $path) or return undef;
+	local $/;
+	my $raw = <$fh>;
+	close $fh;
+	my $rec = eval { decode_json($raw) };
+	return undef unless ref $rec eq 'HASH';
+	my $pid = int($rec->{'pid'} // 0);
+	return undef if $pid > 0 && !&land_queue_pid_alive($pid);
+	return $rec;
+}
+
+sub land_queue_progress_signature {
+	my ($dir) = @_;
+	my $rec = &land_queue_progress_read($dir);
+	return '' unless ref $rec eq 'HASH';
+	my @ids = sort grep { defined && length } @{ (ref $rec->{'tickets'} eq 'ARRAY') ? $rec->{'tickets'} : [] };
+	return join('/', int($rec->{'done'} // 0), int($rec->{'total'} // 0)) . ':' . join(',', @ids);
+}
+
+sub land_queue_apply_progress {
+	my ($snap) = @_;
+	return $snap unless ref $snap eq 'HASH' && ref $snap->{'live'} eq 'ARRAY';
+	return $snap unless ($snap->{'source'} // '') eq 'local';
+	my $rec = &land_queue_progress_read($snap->{'dir'});
+	return $snap unless ref $rec eq 'HASH';
+	my %tick = map { ($_ => 1) } grep { defined && length } @{ (ref $rec->{'tickets'} eq 'ARRAY') ? $rec->{'tickets'} : [] };
+	my $done  = int($rec->{'done'} // 0);
+	my $total = int($rec->{'total'} // 0);
+	for my $row (@{ $snap->{'live'} }) {
+		next unless ref $row eq 'HASH';
+		next unless %tick && $tick{$row->{'id'} // ''};
+		next unless ($row->{'state'} // '') eq 'running' && ($row->{'phase'} // '') eq 'suite';
+		$row->{'tests_done'} = $done;
+		$row->{'tests'} = $total if $total > 0;
+	}
+	return $snap;
+}
+
+# The small data a websocket frame carries while a suite runs: only the running
+# tickets' test counters, so a watching screen updates in place instead of
+# fetching the whole summary page.
+sub land_queue_progress_frame {
+	my ($snap) = @_;
+	my @rows;
+	if (ref $snap eq 'HASH' && ref $snap->{'live'} eq 'ARRAY') {
+		for my $row (@{ $snap->{'live'} }) {
+			next unless ref $row eq 'HASH';
+			next unless ($row->{'state'} // '') eq 'running';
+			next unless defined $row->{'tests_done'};
+			push @rows, {
+				id         => $row->{'id'} // '',
+				tests_done => int($row->{'tests_done'} // 0),
+				tests      => int($row->{'tests'} // 0),
+				phase      => $row->{'phase'} // 'suite',
+				($row->{'scope'} ? (scope => $row->{'scope'}) : ()),
+			};
+		}
+	}
+	return @rows ? { land_queue_progress => \@rows } : undef;
 }
 
 # Read the queue and shape it. This is the only full read; a route calls it
@@ -432,11 +511,13 @@ sub land_queue_live_rows {
 sub land_queue_summary {
 	my ($snap) = @_;
 	$snap = {} unless ref $snap eq 'HASH';
+	my $live = &land_queue_live_rows($snap);
+	&land_queue_apply_progress({ %$snap, live => $live });
 	return {
 		ok            => ($snap->{'ok'} // 1),
 		empty         => ($snap->{'empty'} ? 1 : 0),
 		counts        => $snap->{'counts'} || { map { $_ => 0 } @STATES },
-		live          => &land_queue_live_rows($snap),
+		live          => $live,
 		recent        => $snap->{'recent'} || [],
 		total         => ($snap->{'total'} // 0),
 		history_total => ($snap->{'history_total'} // 0),
@@ -448,15 +529,14 @@ sub land_queue_summary {
 	};
 }
 
-# A cheap identity for "did the queue change". The card never needs the exact
-# delta; a changed count, branch id or finished row is enough to tell the house.
-sub land_queue_signature {
+sub land_queue_structure_signature {
 	my ($snap) = @_;
 	$snap = {} unless ref $snap eq 'HASH';
 	my $counts = $snap->{'counts'} || {};
 	my $live = join(',', map {
 		($_->{'id'} // '') . ':' . ($_->{'state'} // '')
-			. ':' . ($_->{'phase'} // '') . ':' . ($_->{'attempts'} // 0)
+			. ':' . ($_->{'phase'} // '') . ':' . ($_->{'scope'} // '')
+			. ':' . ($_->{'tests'} // '') . ':' . ($_->{'attempts'} // 0)
 			. ':' . (defined $_->{'pid_alive'} ? $_->{'pid_alive'} : '')
 	} @{ $snap->{'live'} || [] });
 	my $recent = join(',', map { ($_->{'id'} // '') . ':' . ($_->{'state'} // '') }
@@ -468,6 +548,19 @@ sub land_queue_signature {
 		$live,
 		$recent,
 	);
+}
+
+# A cheap identity for "did the queue change". The card never needs the exact
+# delta; a changed count, branch id or finished row is enough to tell the house.
+# The test counter is part of the signature so a suite's progress moves it; the
+# structure signature omits the counter so the watcher can send just that data.
+sub land_queue_signature {
+	my ($snap) = @_;
+	$snap = {} unless ref $snap eq 'HASH';
+	my $progress = join(',', map {
+		($_->{'id'} // '') . ':' . (defined $_->{'tests_done'} ? $_->{'tests_done'} : '')
+	} @{ $snap->{'live'} || [] });
+	return &land_queue_structure_signature($snap) . '|done=' . $progress;
 }
 
 # The machine chosen for the nightly QA run owns the queue. An empty setting,
@@ -640,10 +733,16 @@ sub land_queue_peer_accept {
 	$snap->{'fetched_at'} = time;
 	my $auth = ref $snap->{'authority'} eq 'HASH' ? $snap->{'authority'} : {};
 	$snap->{'authority'} = { %{$auth}, local => 0, signatorial => ($auth->{'signatorial'} || $source || '') };
+	my $prev = &land_queue_stamp_read($path);
+	my $prev_structure = ref $prev eq 'HASH' ? ($prev->{'structure'} // '') : '';
+	my $prev_source = ref $prev eq 'HASH' ? ($prev->{'source'} // '') : '';
+	my $structure = &land_queue_structure_signature($snap);
+	my $structural = (!length $prev_structure || $prev_structure ne $structure
+		|| $prev_source ne 'remote') ? 1 : 0;
 	my $sig = &land_queue_signature($snap);
 	return { ok => 0, error => 'could not store the landing queue' }
 		unless &land_queue_cache_write($snap, $sig, $path);
-	return { ok => 1, signature => $sig };
+	return { ok => 1, signature => $sig, structural => $structural };
 }
 
 # The few bytes a quick tick needs beside the snapshot: which queue
@@ -676,6 +775,9 @@ sub land_queue_stamp_write {
 		dir           => ($snap->{'dir'} || ''),
 		dir_mtime     => ($snap->{'dir_mtime'} || 0),
 		source        => ($snap->{'source'} || 'local'),
+		structure     => &land_queue_structure_signature($snap),
+		progress_sig  => (($snap->{'source'} // 'local') eq 'local')
+			? &land_queue_progress_signature($snap->{'dir'}) : '',
 		signature     => ($signature // &land_queue_signature($snap)),
 		fetched_at    => ($snap->{'fetched_at'} || time),
 		counts        => ($snap->{'counts'} || {}),
@@ -846,11 +948,15 @@ sub land_queue_watch_tick {
 	my $snap;
 	if ($authority->{'local'}) {
 		# The directory's mtime is the change signal, and the stamp carries the
-		# signature it produced. When it matches, the card is current and the
-		# history need not be decoded just to say so.
+		# signature it produced. When it matches, check the tiny test-progress
+		# sidecar too: a suite reports progress without touching the queue
+		# directory. An unchanged queue and progress need no rebuild.
 		my $dir = &land_queue_dir();
 		my $mtime = (defined $dir && length $dir) ? ((stat($dir))[9] // 0) : 0;
-		if (&land_queue_stamp_matches($stamp, $dir, $mtime)) {
+		my $progress_sig = &land_queue_progress_signature($dir);
+		my $stamp_matches = &land_queue_stamp_matches($stamp, $dir, $mtime);
+		if ($stamp_matches
+			&& (($stamp->{'progress_sig'} // '') eq $progress_sig)) {
 			# The queue is quiet, but a screen may have just opened Land: the
 			# small sidecar already says what is live, so a new target gets
 			# the current summary without rebuilding the snapshot.
@@ -864,10 +970,20 @@ sub land_queue_watch_tick {
 			my $live = ($counts->{'queued'} // 0) + ($counts->{'running'} // 0);
 			return 'land queue: ' . $live . ' live, unchanged' . ($sent ? ', sent to ' . $sent : '');
 		}
+		if ($stamp_matches) {
+			# Only the suite progress moved: reuse the summary sidecar instead
+			# of decoding the whole queue for a counter.
+			my $summary = &land_queue_summary_cached(undef, $dir, $mtime);
+			if (ref $summary eq 'HASH') {
+				$snap = $summary;
+				$snap->{'summary_only'} = 1;
+			}
+		}
 		# The stamp proved the queue moved. Build only the summary rows (counts,
 		# live, recent) and refresh the cache/stamp; the history is rebuilt on
 		# demand by a route that actually pages through it.
-		$snap = &land_queue_snapshot({ cache => 1, summary => 1, refresh => 1 });
+		$snap = &land_queue_snapshot({ cache => 1, summary => 1, refresh => 1 })
+			unless ref $snap eq 'HASH';
 	}
 	else {
 		# The authority relays changes here when this machine has an IDE Land
@@ -887,20 +1003,40 @@ sub land_queue_watch_tick {
 
 	$snap->{'authority'} = $authority;
 	$snap->{'source'} = $authority->{'local'} ? 'local' : 'remote';
+	&land_queue_apply_progress($snap);
 	$snap->{'fetched_at'} = time;
 	my $signature = &land_queue_signature($snap);
+	my $structure = &land_queue_structure_signature($snap);
 	my $previous = ref $stamp eq 'HASH' ? $stamp : undef;
 	my $previous_mtime = $previous ? ($previous->{'dir_mtime'} // -1) : -1;
+	my $previous_structure = $previous ? ($previous->{'structure'} // '') : '';
 	my $changed = !$previous
 		|| (($previous->{'signature'} // '') ne $signature)
+		|| (($previous->{'source'} // '') ne $snap->{'source'});
+	my $structural = !$previous || !length $previous_structure
+		|| $previous_structure ne $structure
 		|| (($previous->{'source'} // '') ne $snap->{'source'});
 	my $needs_write = $changed
 		|| ($authority->{'local'} && ($previous_mtime != ($snap->{'dir_mtime'} // -2)));
 	&land_queue_cache_write($snap, $signature) if $needs_write;
-	# A quiet remote read still advances the throttle stamp so the fallback
-	# stays at one authority request every 25 seconds.
-	&land_queue_stamp_write($snap, $signature) if !$needs_write && !$authority->{'local'};
-	eval { &Websocket::send('tab', { land_queue => 'changed' }) } if $changed;
+	# A quiet remote read still advances the throttle stamp, and a local tick
+	# whose progress record was cleared settles its stamp without a nudge.
+	&land_queue_stamp_write($snap, $signature) if !$needs_write;
+	if ($changed) {
+		my $progress = &land_queue_progress_frame($snap);
+		if ($structural) {
+			eval { &Websocket::send('tab', { land_queue => 'changed',
+				($progress ? %$progress : ()) }) };
+		}
+		elsif ($progress) {
+			# Only the suite counter moved: push the new row data and leave
+			# the rest of the card alone (no summary re-fetch).
+			eval { &Websocket::send('tab', $progress) };
+		}
+		else {
+			eval { &Websocket::send('tab', { land_queue => 'changed' }) };
+		}
+	}
 	# The QA machine pushes the summary to machines whose IDE Land pane is
 	# open; a target receives the fresh snapshot on its own signed rail and
 	# nudges its tabs, so the laptop does not wait out the fallback poll.

@@ -597,9 +597,11 @@ function wsMessageDispatch(raw) {
 			console.log(data);
 			if (typeof terminalDataReceiver === 'function') { terminalDataReceiver(data); }
 		}
-		else if ( data['land_queue'] ) {
-
-			if (typeof landQueueNudge === 'function') { landQueueNudge(); }
+		else if ( data['land_queue_progress'] || data['land_queue'] ) {
+			if ( data['land_queue_progress'] && typeof landQueueProgress === 'function' ) {
+				landQueueProgress(data['land_queue_progress']);
+			}
+			if ( data['land_queue'] && typeof landQueueNudge === 'function' ) { landQueueNudge(); }
 		}
 		else if ( data['utility_controller'] ) {
 			

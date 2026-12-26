@@ -513,7 +513,10 @@ duplicate indexes, and that every action is routed. Use indexes `86200..86209`.
 
 The landing queue watcher slot (`land_queue_watch`, five seconds) in `perl/gb/01_state_and_defaults.pl` checks the
 QA authority's local directory cheaply and pushes a changed summary to machines whose IDE Land pane is open over
-`landing_queue_peer`; a remote machine's fallback read is throttled to 25 seconds.
+`landing_queue_peer`; a remote machine's fallback read is throttled to 25 seconds. While a wave is in its suite, the
+coordinator mirrors the runner's finished/total test count to `<git-common-dir>/land-queue.progress`; the watcher and
+`landing_queue_peer` push that counter as a `land_queue_progress` websocket frame and the Land pane updates the running
+row in place without fetching the summary.
 
 Controller actions live in `lib/JawnOS/Controller/manager_agent_tools.pm`
 (package `Manager`). Every action renders JSON. The routes never accept an

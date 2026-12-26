@@ -949,6 +949,37 @@ sub suite_jobs {
 	return TestBudget::lander_jobs();
 }
 
+# Per-suite test progress, written beside the queue directory (not inside it,
+# so test completions never move the queue's mtime) and read cheaply by the
+# landing-queue watcher while a wave is in its suite. A dead coordinator's
+# record is ignored by its pid on the reader side.
+sub progress_path {
+	my ($dir) = @_;
+	return undef unless defined $dir && length $dir;
+	return "$dir.progress";
+}
+
+sub progress_write {
+	my ($dir, $rec) = @_;
+	my $path = progress_path($dir);
+	return 0 unless defined $path && ref $rec eq 'HASH';
+	my %out = %{$rec};
+	$out{'pid'} = $$;
+	$out{'at'} = time;
+	my $tmp = "$path.$$.tmp";
+	open(my $fh, '>:raw', $tmp) or return 0;
+	print $fh json()->encode(\%out);
+	close $fh;
+	return rename($tmp, $path) ? 1 : 0;
+}
+
+sub progress_clear {
+	my ($dir) = @_;
+	my $path = progress_path($dir);
+	return 0 unless defined $path;
+	return unlink($path) ? 1 : 0;
+}
+
 # Which test failed, and where. run_tests_fork prints a `--- <file> failed`
 # block whose `not ok` lines are followed by `#   at <file> line <n>`; prove
 # prints the same `not ok` lines without the block. A refusal that says only

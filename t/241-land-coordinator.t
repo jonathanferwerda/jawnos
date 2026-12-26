@@ -86,6 +86,25 @@ if (-e 'BREAK') {
 		exit 1;
 	}
 }
+if (defined $ENV{'LAND_SUITE_PROGRESS'} && length $ENV{'LAND_SUITE_PROGRESS'}) {
+	my $pf = $ENV{'JAWNOS_TEST_PROGRESS_FILE'};
+	if (defined $pf && length $pf) {
+		open(my $prog, '>', $pf) or die $!;
+		print $prog '{"done":1,"total":2}';
+		close $prog;
+		select(undef, undef, undef, 1.0);
+		my $common = `git rev-parse --path-format=absolute --git-common-dir 2>/dev/null`;
+		$common =~ s/\s+$//;
+		if (length $common && open(my $pin, '<', "$common/land-queue.progress")) {
+			local $/;
+			my $raw = <$pin>;
+			close $pin;
+			open(my $pout, '>', $ENV{'LAND_SUITE_PROGRESS'}) or die $!;
+			print $pout $raw;
+			close $pout;
+		}
+	}
+}
 exit 0;
 PL
 
@@ -387,6 +406,11 @@ like($promote_src, qr/JAWNOS_LAND_PROMOTE/,
 my $status_src = read_file("$real/scripts/land_status.pl");
 like($status_src, qr/ticket_by_id/,
 	'the status wait loop reads one ticket file, not the whole queue');
+my $coord_src = read_file("$real/scripts/land_coordinator.pl");
+like($coord_src, qr/JAWNOS_TEST_PROGRESS_FILE/,
+	'the coordinator hands the runner a progress file');
+like($coord_src, qr/LandQueue::progress_write/,
+	'and mirrors its test progress into the queue progress sidecar');
 
 subtest 'two branches land in one wave, with one suite and one restart' => sub {
 	my $f = fixture();
@@ -2196,6 +2220,21 @@ subtest 'a job named only on the ticket still lands when the board lacks it' => 
 	my @jres = @{ $st->{'ticket'}{'result'}{'jobs'} || [] };
 	ok(!$jres[0]{'ok'}, 'the missing job is reported, not fatal');
 	like($jres[0]{'message'} // '', qr/no job 99999999/, 'and the reason names the job');
+};
+
+subtest 'a running suite reports its test progress' => sub {
+	my $f = fixture();
+	commit_file($f->{'wt1'}, 'one.txt', "one\n", 'one: add a branch');
+	enqueue($f, $f->{'wt1'});
+	my $seen = "$f->{'marker'}/progress-seen.json";
+	local $ENV{'LAND_SUITE_PROGRESS'} = $seen;
+	my ($rc, $out) = coordinator($f, '--train-size', '1', '--jobs', '1', '--no-restart');
+	is($rc, 0, 'the coordinator drains') or diag($out);
+	ok(-f $seen, 'the coordinator mirrored the runner progress to the queue sidecar');
+	my $rec = eval { JSON::PP->new->decode(read_file($seen)) } || {};
+	is($rec->{'done'}, 1, 'with the finished test count');
+	is($rec->{'total'}, 2, 'and the wave\'s test total');
+	ok(ref $rec->{'tickets'} eq 'ARRAY' && @{ $rec->{'tickets'} }, 'naming the running ticket');
 };
 
 done_testing();

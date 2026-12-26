@@ -236,4 +236,37 @@ like($out, qr/3 live, unchanged, sent to 1/, 'a screen that opens IDE Land later
 is(scalar @relay, 1, 'only the new target is sent to');
 is($relay[0][0], 'sig-phone', 'and it is the new screen');
 
+# A suite's progress sidecar is read on the stamp fast path: only the counter
+# moves, so the watcher sends a progress-only frame (no summary fetch, no nudge).
+$AUTHORITY = { ok => 1, local => 1 };
+$QUEUE_DIR = $queue;
+write_ticket('00000007', state => 'running', submitted_at => 1600, started_at => 1650,
+	pid => $$, result => { phase => 'suite', scope => 'paths', tests => 10 });
+bump_mtime(time + 20);
+@NUDGES = ();
+my $builds = scalar @build_opts;
+$out = subs::land_queue_watch_tick();
+like($out, qr/4 live, changed/, 'a new running suite ticket is picked up');
+ok(@build_opts > $builds && $build_opts[-1]{summary}, 'as a summary-only snapshot');
+is(scalar @NUDGES, 1, 'with one frame');
+my $progress_file = "$queue.progress";
+open(my $pfh, '>:raw', $progress_file) or die "write $progress_file: $!";
+print $pfh encode_json({ pid => $$, done => 4, total => 10, tickets => [ '00000007' ] });
+close $pfh;
+@NUDGES = ();
+$builds = scalar @build_opts;
+$out = subs::land_queue_watch_tick();
+like($out, qr/4 live, changed/, 'the suite progress reports changed');
+is(scalar @build_opts, $builds, 'without rebuilding the queue snapshot');
+is(scalar @NUDGES, 1, 'with one frame');
+ok(!exists $NUDGES[0]{'land_queue'}, 'the progress frame carries no changed nudge');
+is($NUDGES[0]{'land_queue_progress'}[0]{'id'}, '00000007', 'and names the running ticket');
+is($NUDGES[0]{'land_queue_progress'}[0]{'tests_done'}, 4, 'with its finished count');
+is($NUDGES[0]{'land_queue_progress'}[0]{'tests'}, 10, 'and its total');
+@NUDGES = ();
+$out = subs::land_queue_watch_tick();
+is($out, 'land queue: 4 live, unchanged', 'an unchanged counter answers from the stamp');
+is(scalar @NUDGES, 0, 'with no second frame');
+unlink $progress_file;
+
 done_testing();

@@ -100,6 +100,7 @@ use File::Spec ();
 use File::Temp qw(tempfile);
 use FindBin ();
 use Getopt::Long qw(GetOptions);
+use JSON::PP ();
 use POSIX ();
 use Time::HiRes qw(time sleep);
 
@@ -366,6 +367,7 @@ my $suite_deadline = $suite_timeout > 0 ? $started + $suite_timeout : 0;
 my $suite_timed_out = 0;
 my @not_run;
 my (%running, @failed, @passed, %durations);
+my $progress_done = 0;
 
 # Each child is its own process group so a timeout can stop what it spawned;
 # that also takes it out of the terminal's foreground group, so a Ctrl-C must be
@@ -376,6 +378,7 @@ $SIG{'INT'} = $SIG{'TERM'} = sub {
 };
 my $assertions = 0;
 
+progress_write();
 run_batch($limit, @parallel);
 run_batch(1, @exclusive) if @exclusive && !$suite_timed_out;
 
@@ -636,8 +639,10 @@ sub start_test {
 		# Drop our copies of the slot descriptors: the parent owns the lock, and
 		# a test that leaks an fd must not hold a slot past its release.
 		close($_) for grep { defined } @slot_fh;
-		# A suite started from inside this test is nested; it must not pool.
+		# A suite started from inside this test is nested; it must not pool,
+		# and it must never overwrite the outer run's progress file.
 		$ENV{'JAWNOS_IN_SUITE'} = 1;
+		delete $ENV{'JAWNOS_TEST_PROGRESS_FILE'};
 		# Give the editor, manager and websocket the CPU first when the box is
 		# busy; on an idle box this changes nothing. nice() only lowers priority
 		# and never needs privilege; a platform without it just leaves this alone.
@@ -748,6 +753,24 @@ sub finish_test {
 		$result->{'timed_out'} = $timed_out;
 		push @failed, $result;
 	}
+	$progress_done++;
+	progress_write();
+	return;
+}
+
+# Write the running test count where the landing coordinator can read it while
+# the suite runs. The coordinator names the path; an ordinary run has none.
+sub progress_write {
+	my $path = $ENV{'JAWNOS_TEST_PROGRESS_FILE'};
+	return unless defined $path && length $path;
+	my $tmp = "$path.$$.tmp";
+	open(my $fh, '>', $tmp) or return;
+	print $fh JSON::PP->new->canonical->encode({
+		done  => $progress_done,
+		total => scalar(@tests),
+	}), "\n";
+	close $fh;
+	rename($tmp, $path) or unlink $tmp;
 	return;
 }
 

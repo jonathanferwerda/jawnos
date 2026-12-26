@@ -16,6 +16,7 @@ use Fcntl qw(:flock);
 use IPC::Open3 qw(open3);
 use POSIX ();
 use Symbol qw(gensym);
+use JSON::PP ();
 use Test::More;
 
 # scripts/run_tests.pl boots the harness once and forks one child per test
@@ -481,6 +482,31 @@ subtest 'the fork engine reports pass and failure' => sub {
 	like($out, qr/fail\.t\s+FAIL/, 'the failing test is reported FAIL');
 	like($out, qr/not ok 1 - broken/, 'the failing assertion is printed');
 	like($out, qr/boom/, 'a test that dies shows its error');
+};
+
+# 8a2. the runner writes its done/total counter where the landing coordinator
+# can read it while the suite runs.
+subtest 'the runner writes its test progress' => sub {
+	my $dir = tempdir(CLEANUP => 1);
+	my $one = "$dir/one.t";
+	my $two = "$dir/two.t";
+	for my $p ($one, $two) {
+		open(my $fh, '>', $p) or die "$p: $!";
+		print $fh "use Test::More; ok(1, 'fine'); done_testing;\n";
+		close $fh;
+	}
+	my $progress = "$dir/progress.json";
+	local $ENV{JAWNOS_TEST_PROGRESS_FILE} = $progress;
+	my ($rc, $out) = run_engine('--no-pool', '--jobs', 1, $one, $two);
+	is($rc, 0, 'the run passes') or diag($out);
+	ok(-f $progress, 'the runner wrote its progress file');
+	open(my $pfh, '<:raw', $progress) or die "$progress: $!";
+	local $/;
+	my $raw = <$pfh>;
+	close $pfh;
+	my $rec = eval { JSON::PP->new->decode($raw // '') } || {};
+	is($rec->{'done'}, 2, 'and reports both finished tests');
+	is($rec->{'total'}, 2, 'out of the selection size');
 };
 
 # 8b. a test that runs past the limit is killed and reported, not waited out:

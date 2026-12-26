@@ -117,8 +117,13 @@ function landQueuePhaseNote(ticket) {
 	if (!word) { return ''; }
 	var note = landQueueT(word);
 	if (ticket.phase === 'suite') {
-		if (ticket.scope === 'full') { note += ' (' + landQueueT('full') + ')'; }
-		else if (ticket.tests) { note += ' · ' + ticket.tests + ' ' + landQueueT('tests'); }
+		var total = landQueueNumber(ticket.tests, 0);
+		var done = (ticket.tests_done === 0 || ticket.tests_done) ? landQueueNumber(ticket.tests_done, 0) : -1;
+		if (done >= 0 && total > 0) {
+			note = landQueueT('Tests') + ' ' + done + '/' + total;
+		}
+		else if (ticket.scope === 'full') { note += ' (' + landQueueT('full') + ')'; }
+		else if (total) { note += ' · ' + total + ' ' + landQueueT('tests'); }
 	}
 	return note;
 }
@@ -137,6 +142,11 @@ function landQueueSay(text, win) {
 
 function landQueueRow(ticket, withTimes) {
 	var row = $('<div>').addClass('landing_queue_row');
+	row.attr('data-landing-id', ticket.id || '');
+	if (ticket.phase) { row.attr('data-phase', ticket.phase); }
+	if (ticket.scope) { row.attr('data-scope', ticket.scope); }
+	if (ticket.tests !== undefined && ticket.tests !== null) { row.attr('data-tests', ticket.tests); }
+	if (ticket.tests_done !== undefined && ticket.tests_done !== null) { row.attr('data-tests-done', ticket.tests_done); }
 	var head = $('<div>').addClass('landing_queue_row_head');
 	if (ticket.position) {
 		$('<span>').addClass('landing_queue_note').text('#' + ticket.position).appendTo(head);
@@ -157,7 +167,7 @@ function landQueueRow(ticket, withTimes) {
 	}
 	if (ticket.state === 'running') {
 		var phase = landQueuePhaseNote(ticket);
-		if (phase) { meta.push(phase); }
+		if (phase) { meta.push({ cls: 'landing_queue_phase', text: phase }); }
 		var elapsed = landQueueElapsed(ticket.started_at || ticket.start_time);
 		if (elapsed) { meta.push(landQueueT('for') + ' ' + elapsed); }
 		if (Number(ticket.attempts) > 1) {
@@ -176,9 +186,46 @@ function landQueueRow(ticket, withTimes) {
 	if (withTimes) { meta.push(landQueueTime(ticket.start_time) + ' - ' + landQueueTime(ticket.end_time)); }
 	if (ticket.reason) { meta.push(ticket.reason); }
 	if (meta.length) {
-		$('<div>').addClass('landing_queue_note').css({ margin: '1px 0 0' }).text(meta.join(' · ')).appendTo(row);
+		var metaLine = $('<div>').addClass('landing_queue_note landing_queue_meta').css({ margin: '1px 0 0' });
+		meta.forEach(function(part, i) {
+			if (i) { metaLine.append(document.createTextNode(' · ')); }
+			if (typeof part === 'string') { metaLine.append(document.createTextNode(part)); }
+			else { metaLine.append($('<span>').addClass(part.cls).text(part.text)); }
+		});
+		metaLine.appendTo(row);
 	}
 	return row;
+}
+
+// Apply the small websocket progress frame in place: no summary fetch, no
+// rebuilding of the other rows. Each entry names a ticket and its test counts.
+function landQueueProgress(rows) {
+	if (!Array.isArray(rows)) { return; }
+	$('.wind[app="ide"]').each(function() {
+		var w = $(this);
+		if (!w.find('#ide_land').length) { return; }
+		rows.forEach(function(item) {
+			if (!item || !item.id) { return; }
+			var id = String(item.id).replace(/"/g, '');
+			var row = w.find('.landing_queue_row[data-landing-id="' + id + '"]');
+			if (!row.length) { return; }
+			var done = landQueueNumber(item.tests_done, -1);
+			var total = landQueueNumber(item.tests, 0);
+			if (done < 0) { return; }
+			if (total > 0) { row.attr('data-tests', total); }
+			row.attr('data-tests-done', done);
+			var note = row.find('.landing_queue_phase');
+			if (note.length) {
+				var ticket = {
+					phase: row.attr('data-phase') || item.phase || 'suite',
+					scope: row.attr('data-scope') || item.scope || '',
+					tests: total,
+					tests_done: done
+				};
+				note.text(landQueuePhaseNote(ticket));
+			}
+		});
+	});
 }
 
 function landQueuePaintList(win, selector, tickets, emptyText, withTimes) {
@@ -212,11 +259,21 @@ function landQueuePaintSummary(data, win) {
 	}
 	landQueueFind(win, '#landing_queue_source').text(source);
 
-	var line = landQueueCounts(data);
+	var countsBox = landQueueFind(win, '#landing_queue_counts');
+	countsBox.empty();
+	var countsText = landQueueCounts(data);
+	if (countsText) { countsBox.append(document.createTextNode(countsText)); }
 	if (data.generated_at) {
-		line += (line ? ' · ' : '') + landQueueT('updated') + ' ' + landQueueAge(data.generated_at) + ' ' + landQueueT('ago');
+		if (countsText) { countsBox.append(document.createTextNode(' · ')); }
+		countsBox.append(document.createTextNode(landQueueT('updated') + ' '));
+		// A .time span is repainted every second by the house clock, so the
+		// age keeps moving between thirty-second polls instead of freezing.
+		var stamp = $('<span>').addClass('time')
+			.attr('timestamp', landQueueNumber(data.generated_at, 0) * 1000)
+			.text(landQueueAge(data.generated_at));
+		countsBox.append(stamp);
+		countsBox.append(document.createTextNode(' ' + landQueueT('ago')));
 	}
-	landQueueFind(win, '#landing_queue_counts').text(line);
 	landQueueFind(win, '#landing_queue_history_status').text(
 		data.history_total ? landQueueNumber(data.history_total, 0).toLocaleString() + ' ' + landQueueT('tickets') : ''
 	);

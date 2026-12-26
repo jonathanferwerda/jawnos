@@ -196,7 +196,9 @@ like($controller, qr/land_queue_summary_cached/,
 like($controller, qr/sub action_86209\b/, 'the landing queue peer push action exists');
 like($controller, qr/peer_verify/, 'the peer push action verifies the signed peer');
 like($controller, qr/land_queue_peer_accept/, 'the peer push stores the summary snapshot');
-like($controller, qr/Websocket::send\('tab', \{ land_queue => 'changed' \}\)/, 'the peer push nudges local tabs');
+like($controller, qr/land_queue_progress_frame/, 'the peer push shapes the running ticket progress');
+like($controller, qr/Websocket::send\('tab', \$progress\)/, 'and sends a progress-only frame when only the counter moved');
+like($controller, qr/land_queue => 'changed'/, 'nudging local tabs on a real queue change');
 my $template = read_file("$FindBin::Bin/../templates/ide.html.ep");
 like($template, qr/id="landing_queue_live"/, 'the Land pane has a live list');
 like($template, qr/id="landing_queue_history"/, 'the Land pane has a history drawer');
@@ -216,7 +218,7 @@ die "fork: $!" unless defined $kid;
 if (!$kid) { exit 0; }
 waitpid($kid, 0);
 write_ticket('00000080', state => 'running', submitted_at => 4000, started_at => 4100,
-	pid => $$, attempts => 3, result => { phase => 'suite', scope => 'full', tests => 42 });
+	pid => $$, attempts => 3, result => { phase => 'suite', scope => 'full', tests => 42, done => 17 });
 write_ticket('00000081', state => 'running', submitted_at => 4001, started_at => 4101,
 	pid => $kid, attempts => 1, result => { phase => 'bogus', scope => 'weird', tests => 'x' });
 
@@ -229,12 +231,42 @@ is($alive->{'pid_alive'}, 1, 'a running ticket on a live pid reads alive');
 is($alive->{'phase'}, 'suite', 'its stamped suite phase is carried');
 is($alive->{'scope'}, 'full', 'and the suite scope');
 is($alive->{'tests'}, 42, 'and the suite size');
+is($alive->{'tests_done'}, 17, 'and the ticket result\'s own finished-test count');
 is($alive->{'attempts'}, 3, 'and its attempt count');
 is($dead->{'pid_alive'}, 0, 'a running ticket on a reaped pid reads not alive (stale)');
 ok(!exists $dead->{'phase'}, 'an unrecognised phase is dropped, not forwarded');
 ok(!exists $dead->{'scope'}, 'an unrecognised scope is dropped');
 ok(!exists $dead->{'tests'}, 'a non-numeric test count is dropped');
 ok(!defined $wait->{'pid_alive'}, 'a queued ticket has no pid liveness to claim');
+
+# The coordinator's progress sidecar (beside the queue, not inside it) overlays
+# the running ticket's test counter; the websocket frame carries only that.
+my $progress_path = $queue . '.progress';
+open(my $pfh, '>:raw', $progress_path) or die "write $progress_path: $!";
+print $pfh encode_json({ pid => $$, done => 23, total => 42, tickets => [ '00000080' ] });
+close $pfh;
+my $progress_snap = &subs::land_queue_build($queue);
+&subs::land_queue_apply_progress($progress_snap);
+my ($prog_live) = grep { $_->{'id'} eq '00000080' } @{ $progress_snap->{'live'} };
+is($prog_live->{'tests_done'}, 23, 'the progress sidecar overlays the running ticket');
+is($prog_live->{'tests'}, 42, 'and keeps its suite total');
+my $frame = &subs::land_queue_progress_frame($progress_snap);
+ok($frame && ref $frame->{'land_queue_progress'} eq 'ARRAY', 'the progress frame is small and keyed for the row');
+is($frame->{'land_queue_progress'}[0]{'id'}, '00000080', 'naming the running ticket');
+is($frame->{'land_queue_progress'}[0]{'tests_done'}, 23, 'with its finished count');
+my $prog_summary = &subs::land_queue_summary({ %$progress_snap, source => 'local' });
+my ($sum_live) = grep { $_->{'id'} eq '00000080' } @{ $prog_summary->{'live'} };
+is($sum_live->{'tests_done'}, 23, 'and a summary carries the live progress');
+my $sig_before = &subs::land_queue_signature($progress_snap);
+open(my $pfh2, '>:raw', $progress_path) or die "write $progress_path: $!";
+print $pfh2 encode_json({ pid => $$, done => 24, total => 42, tickets => [ '00000080' ] });
+close $pfh2;
+my $progress_after = &subs::land_queue_build($queue);
+&subs::land_queue_apply_progress($progress_after);
+isnt($sig_before, &subs::land_queue_signature($progress_after), 'a moved test counter changes the signature');
+is(&subs::land_queue_structure_signature($progress_snap), &subs::land_queue_structure_signature($progress_after),
+	'while the structure signature stays put');
+unlink $progress_path;
 
 # The summary re-checks liveness at serve time (a snapshot cached by dir
 # mtime cannot notice a coordinator dying mid-suite), unless the snapshot's
@@ -255,5 +287,10 @@ like($js, qr/landQueuePhaseNote/, 'and the wave phase a running ticket is in');
 like($js, qr/function landQueueLoadingShow\b/, 'the Land pane paints the loading pane while its first summary is read');
 like($js, qr/ide_land_loading/, 'the Land loading pane is marked apart from the mode-switch overlay');
 like($js, qr/data-landed/, 'once a summary lands the pane stops showing the loading overlay');
+like($js, qr/function landQueueProgress\b/, 'the card applies a websocket test-progress frame in place');
+like($js, qr/landQueueT\('Tests'\)/, 'a running suite names its finished/total test counter');
+like($js, qr/addClass\('time'\)/, 'the updated age is a live house-clock time span');
+my $ws_handler = read_file("$FindBin::Bin/../public/js/manager/websocket/01_message_handler.js");
+like($ws_handler, qr/landQueueProgress\(data\['land_queue_progress'\]\)/, 'the websocket handler applies the progress frame');
 
 done_testing();

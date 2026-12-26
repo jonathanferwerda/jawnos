@@ -176,7 +176,7 @@ knowing by name when a change moves one:
 
 | Test | Keeps honest |
 | --- | --- |
-| `43-test-runner.t` | `scripts/run_tests.pl`: the fork engine, its job cap, the suite-timeout cap and the prove fallback |
+| `43-test-runner.t` | `scripts/run_tests.pl`: the fork engine, its job cap, its test-progress file, the suite-timeout cap and the prove fallback |
 | `54-manager-split.t` | the Manager split: `lib/JawnOS*`, `Routes*`, `Controller/*` and the `Index.pm`/`Declarations.pm` name maps |
 | `58-route-contract.t` | every route path has one action, and the table is registered in a fixed order |
 | `63-js-parts.t` | a split browser script keeps its index and parts, and a lazy app's files, entry functions and toggle are mapped |
