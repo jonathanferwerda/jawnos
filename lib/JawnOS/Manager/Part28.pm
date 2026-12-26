@@ -1383,7 +1383,28 @@ sub remote_command_execute($c, $action, $opts = undef) {
 		my $flat = lc $q;
 		$flat =~ s/[^\p{L}\p{N}\s]+/ /g;
 		$flat =~ s/^\s+|\s+$//g;
-		if ($flat =~ /\baddress\b/ && $flat !~ /\b(?:email|e mail|ip|web|url|site|host|machine|network)\b/) {
+		if ($flat =~ /\bmy name\b/ || $flat =~ /\bwho am i\b/ || $flat =~ /\bwho i am\b/ || $flat =~ /\bwhat am i called\b/ || $flat =~ /\bwho is (?:this|speaking)\b/) {
+				my $speaker_name = '';
+				my @speaker_meta;
+				push @speaker_meta, $opts->{'speaker'}, $opts->{'voice_speaker'} if ref $opts eq 'HASH';
+				push @speaker_meta, $action->{'speaker'}, $action->{'voice_speaker'} if ref $action eq 'HASH';
+				for my $h ( grep { ref $_ eq 'HASH' } @speaker_meta ) {
+					my $n = $h->{'name'} // $h->{'speaker_name'} // '';
+					if (length $n) { $speaker_name = $n; last; }
+				}
+				if (!length $speaker_name) {
+					my @flat;
+					push @flat, $opts if ref $opts eq 'HASH';
+					push @flat, $action if ref $action eq 'HASH';
+					for my $src (@flat) {
+						my $n = $src->{'speaker_name'} // '';
+						if (length $n) { $speaker_name = $n; last; }
+					}
+				}
+				return "You're $speaker_name." if length $speaker_name;
+				return "I can't confirm who's speaking from voice alone here. Tell me your name, or enrol each voice in Sound so I can tell you apart.";
+			}
+			if ($flat =~ /\baddress\b/ && $flat !~ /\b(?:email|e mail|ip|web|url|site|host|machine|network)\b/) {
 			my $row = eval { &subs::db_query("select value from settings where app = 'me' and setting = 'address' and value != '' order by cast(server_time as integer) desc limit 1")->hash };
 			my $addr = $row ? ($row->{'value'} // '') : '';
 			return length $addr ? ('Your home address is ' . $addr . '.') : 'I do not have a home address saved.';

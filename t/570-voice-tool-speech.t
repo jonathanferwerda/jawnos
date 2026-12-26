@@ -179,6 +179,16 @@ like($obs // '', qr/Language1/, 'and a sample of the names');
 $obs = Manager::remote_command_execute($c, { action => 'lookup', query => 'address' });
 is($obs // '', 'Your home address is 1 Test Street.', 'lookup answers the saved home address');
 
+# lookup: a first-person identity question is clarified, never dumped as an app list.
+$obs = Manager::remote_command_execute($c, { action => 'lookup', query => "what's my name?" });
+like($obs // '', qr/Tell me your name|enrol each voice|confirm who/i, 'an identity lookup clarifies instead of broad-searching records');
+unlike($obs // '', qr/apps:|river_trail|cottage/, 'the identity clarification carries no raw app list');
+
+# a confident speaker hint passed on the turn names the recognized voice.
+$obs = Manager::remote_command_execute($c, { action => 'lookup', query => 'who am I?' }, { speaker => { name => 'Jasper' } });
+is($obs // '', "You're Jasper.", 'a passed speaker hint names the voice on an identity lookup');
+unlike($obs // '', qr/apps:|river_trail/, 'the hinted identity answer also carries no app list');
+
 # page: no attached window on a voice turn, so nothing is claimed.
 $obs = Manager::remote_command_execute($c, { action => 'page', do => 'read' });
 ok(!defined $obs, 'a page read with no attached window leaves the turn');

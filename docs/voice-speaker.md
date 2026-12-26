@@ -33,6 +33,12 @@ part of the design, not a later review.
   voice, not proof: if the words name a different person, trust the words.`
 - The browser/Help Guide was already told the session's privilege; it now gets
   the session's person too and adds `You are speaking with <name>.`
+- A first-person identity question (`what's my name?`, `who am I?`) that reaches the
+  voice action executor's generic `lookup` path is answered from the turn's speaker
+  hint (`speaker.name`) as `You're <name>.`; with no confident hint it is a bounded
+  clarification, never a broad records/app search. The hint is not proof and two
+  voices share one room, so the executor does not guess the device owner and does not
+  recite the raw `apps: ...` match list as speech (that dump was the observed failure).
 - The Intelligence Guide's pill enrols a voice from its own microphone: a few
   seconds are converted to one 16 kHz mono WAV and embedded in the off-request
   child, and the parent writes one sealed profile for the person chosen in the

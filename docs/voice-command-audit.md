@@ -442,7 +442,7 @@ just ask" and the conversation reset are already handled.
   counts and large apps still need SQL `ORDER BY` and `type` filters.
 - **`lookup` reads contacts, not arbitrary settings.** Appointment notes come from `appointments`,
   and phone/email come from the contact lines through `contact_lines()`; the `address` setting and
-  other house values are still not exposed. A hidden app is never included.
+  other house values are still not exposed. A hidden app is never included. A first-person identity question (`what's my name?`, `who am I?`) is not a records search: the executor answers from the turn's passed speaker hint (`You're <name>.`) or, with no confident hint, a bounded clarification, and never falls through to the broad `help_search` list that recited raw `apps: ...` rows.
 - **Birthday names now bridge app keys and display names.** `saved_birthday_ms` turns underscores
   into spaces (v0.1.4299), so an app key like `alex_morgan` matches `Alex Morgan = …` in the
   Configure → App → Birthdays list; a saved name whose words differ still relies on the existing
