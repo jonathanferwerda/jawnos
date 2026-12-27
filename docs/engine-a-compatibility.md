@@ -3769,6 +3769,38 @@ open on job 00000418.
   pixels are painted. Table 10.6 s CPU / 1227 MB RSS, laptop 7.7 s CPU / 1294 MB
   RSS for the settled snapshot (job 00000418 remains for the cost).
 
+## 56. Full-bleed desk and printer canvases checked 2026-12-27 (job 00000468)
+
+- **Whitespace-only inline runs:** `layout.rs` `layout_children` no longer
+  finishes a line box for an inline run whose text collapses to whitespace
+  (CSS block formatting). The Manager template's newlines between
+  html/head/body/... had made ~8px empty lines that pushed html to y=8, body to
+  y=16 and #desk to y=24.
+- **Absolute containing block:** an absolutely positioned box with no
+  positioned ancestor now uses the initial containing block (viewport at 0,0)
+  instead of the parent's current offset, so `#desk { left:0; top:0 }` is
+  1280x800@0,0.
+- **DOM shim offsets:** `offsetWidth`/`offsetHeight`/`offsetLeft`/`offsetTop`
+  are now exposed (from the bounding rect), which jQuery's dimension helpers
+  read.
+- **Printer canvases:** a probe inlined `printer_common.js` plus the
+  leaderboard/clockface/calendar/narrator/timeline/continent printers into the
+  real Manager page and called each with a synthetic `__specs` payload. All six
+  ran with no console or pump errors and painted; calendar and continent
+  painted at 1280x800 (800/5120 and 5120/5120 sampled pixels). The four
+  printers that size from `$('#background').width()` still got a 1px canvas
+  because that canvas is hidden/released in desk mode and jQuery's `.width()`
+  returned 1; loading the page in that layout mode (so #background is visible)
+  is the next check.
+- **CPU/PSS (job 00000418):** not reduced by this slice. A teammate measured the
+  live laptop view at 11.19% early CPU / 1299 MB RSS; the settle probe showed
+  one `pump_async_at` turn spending ~24 s on the Manager's due timers, so the
+  timer/rAF/GC and heap-bytes profile is the next slice.
+- Tests: `layout::tests::whitespace_between_blocks_makes_no_line_box`,
+  `layout::tests::absolute_without_positioned_ancestor_uses_the_viewport`;
+  t/2105 source pins.
+
+
 
 
 

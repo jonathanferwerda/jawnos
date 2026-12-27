@@ -1896,4 +1896,16 @@ like(read_file("$crate/src/layout.rs"),
 	qr/fn a_canvas_without_a_picture_shows_what_is_behind_it/,
 	'a canvas with no picture is transparent');
 
+# Full-bleed desk and printer canvases (job 00000468).
+like(read_file("$crate/src/layout.rs"), qr/fn inline_run_has_content/,
+	'whitespace-only inline runs make no line box between blocks');
+like(read_file("$crate/src/layout.rs"),
+	qr/fn whitespace_between_blocks_makes_no_line_box/,
+	'with a regression test for the Manager template newlines');
+like(read_file("$crate/src/layout.rs"),
+	qr/fn absolute_without_positioned_ancestor_uses_the_viewport/,
+	'an absolute box with no positioned ancestor anchors at the viewport');
+like(read_file("$crate/src/dom_bindings.rs"), qr/get offsetWidth\(\)/,
+	'the DOM shim exposes offsetWidth/offsetHeight for jQuery dimension helpers');
+
  done_testing();

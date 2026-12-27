@@ -1277,7 +1277,11 @@ impl<'a> Layout<'a> {
                             (Position::Fixed, _) => {
                                 (0, 0, self.viewport.0, Some(self.viewport.1))
                             }
-                            _ => (x, y, width, parent_style.height),
+                            // No positioned ancestor: the initial containing
+                            // block is the viewport at (0, 0), not the parent's
+                            // current offset (the desk sits at 0,0 like a
+                            // browser, job 00000468).
+                            _ => (0, 0, self.viewport.0, Some(self.viewport.1)),
                         };
                         let vertical_basis = ch.unwrap_or(cw);
                         let left = style.left.map(|value| resolve_length(value, cw));
@@ -1340,20 +1344,22 @@ impl<'a> Layout<'a> {
                     }
                     if style.float != FloatSide::None {
                         if !inline.is_empty() {
-                            cursor += self.finish_inline(
-                                &inline,
-                                x,
-                                y + cursor,
-                                width,
-                                parent_style.text_align,
-                                parent_style.direction,
-                                parent_style.unicode_bidi,
-                                LineTextStyle::from_style(parent_style),
-                                &spans,
-                                parent_style.text_indent,
-                                ellipsis,
-                                out,
-                            );
+                            if inline_run_has_content(&inline) {
+                                cursor += self.finish_inline(
+                                    &inline,
+                                    x,
+                                    y + cursor,
+                                    width,
+                                    parent_style.text_align,
+                                    parent_style.direction,
+                                    parent_style.unicode_bidi,
+                                    LineTextStyle::from_style(parent_style),
+                                    &spans,
+                                    parent_style.text_indent,
+                                    ellipsis,
+                                    out,
+                                );
+                            }
                             inline.clear();
                             prev_margin_bottom = 0;
                         }
@@ -1385,20 +1391,22 @@ impl<'a> Layout<'a> {
                     }
                     if matches!(style.display, Display::Block | Display::Flex | Display::Grid) {
                         if !inline.is_empty() {
-                            cursor += self.finish_inline(
-                                &inline,
-                                x,
-                                y + cursor,
-                                width,
-                                parent_style.text_align,
-                                parent_style.direction,
-                                parent_style.unicode_bidi,
-                                LineTextStyle::from_style(parent_style),
-                                &spans,
-                                parent_style.text_indent,
-                                ellipsis,
-                                out,
-                            );
+                            if inline_run_has_content(&inline) {
+                                cursor += self.finish_inline(
+                                    &inline,
+                                    x,
+                                    y + cursor,
+                                    width,
+                                    parent_style.text_align,
+                                    parent_style.direction,
+                                    parent_style.unicode_bidi,
+                                    LineTextStyle::from_style(parent_style),
+                                    &spans,
+                                    parent_style.text_indent,
+                                    ellipsis,
+                                    out,
+                                );
+                            }
                             inline.clear();
                             prev_margin_bottom = 0;
                         }
@@ -1522,7 +1530,7 @@ impl<'a> Layout<'a> {
                 ));
             }
         }
-        if !inline.is_empty() {
+        if !inline.is_empty() && inline_run_has_content(&inline) {
             cursor += self.finish_inline(
                 &inline,
                 x,
@@ -3300,6 +3308,17 @@ impl<'a> Layout<'a> {
             }
         }
     }
+}
+
+/// True when an inline run carries visible content: non-whitespace text, a
+/// forced break or another item. A whitespace-only run between block boxes
+/// must not create an empty line box (job 00000468: leading newlines in the
+/// Manager template pushed html/body/#desk down 8px each).
+fn inline_run_has_content(items: &[InlineItem]) -> bool {
+    items.iter().any(|item| match item {
+        InlineItem::Text(text, ..) => !text.trim().is_empty(),
+        _ => true,
+    })
 }
 
 enum InlineItem {
@@ -7376,6 +7395,35 @@ mod tests {
             frame.pixel(39, 39),
             Color::rgba(23, 17, 10, 255),
             "body background fills the canvas, not just the body box"
+        );
+    }
+
+    #[test]
+    fn whitespace_between_blocks_makes_no_line_box() {
+        // Leading/trailing newlines in the Manager template made empty 8px
+        // line boxes that pushed html/body/#desk down (job 00000468).
+        let document = parse(
+            "<!doctype html>\n<html>\n<head><style>#x { width: 10px; height: 10px; background: #ff0000; }</style></head>\n<body>\n<div id=\"x\"></div>\n</body>\n</html>",
+        );
+        let sheet = StyleSheet::parse(&document_text(&document));
+        let frame = render_frame(&document, &sheet, 40, 30);
+        assert_eq!(
+            frame.pixel(5, 5),
+            Color::rgba(255, 0, 0, 255),
+            "whitespace-only text between blocks must not push the first block down"
+        );
+    }
+
+    #[test]
+    fn absolute_without_positioned_ancestor_uses_the_viewport() {
+        let document = parse(
+            "<body><div style=\"position:absolute;left:0;top:0;width:10px;height:10px;background:#00ff00\"></div></body>",
+        );
+        let frame = render_frame(&document, &StyleSheet::default(), 40, 30);
+        assert_eq!(
+            frame.pixel(5, 5),
+            Color::rgba(0, 255, 0, 255),
+            "an absolute box with no positioned ancestor anchors at the viewport (0,0)"
         );
     }
 

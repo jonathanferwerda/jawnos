@@ -139,6 +139,18 @@ pub const DOM_SHIM_JS: &str = r#"
       get clientHeight() {
         return Number(JSON.parse(String(__jawn_dom_client_metrics(id))).height);
       },
+      get offsetWidth() {
+        return Number(JSON.parse(String(__jawn_dom_bounding_rect(id))).width);
+      },
+      get offsetHeight() {
+        return Number(JSON.parse(String(__jawn_dom_bounding_rect(id))).height);
+      },
+      get offsetLeft() {
+        return Number(JSON.parse(String(__jawn_dom_bounding_rect(id))).left) || 0;
+      },
+      get offsetTop() {
+        return Number(JSON.parse(String(__jawn_dom_bounding_rect(id))).top) || 0;
+      },
       get scrollLeft() {
         return Number(JSON.parse(String(__jawn_dom_scroll(id))).left);
       },
