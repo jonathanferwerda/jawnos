@@ -74,6 +74,8 @@ copy("$root/lib/JawnOS/Domain/AgentTeams.pm", "$repo/lib/JawnOS/Domain/AgentTeam
 	or die "copy AgentTeams.pm: $!";
 copy("$root/lib/JawnOS/Domain/AgentTeamsFeedback.pm", "$repo/lib/JawnOS/Domain/AgentTeamsFeedback.pm")
 	or die "copy AgentTeamsFeedback.pm: $!";
+copy("$root/lib/JawnOS/Domain/AgentTeamsAssign.pm", "$repo/lib/JawnOS/Domain/AgentTeamsAssign.pm")
+	or die "copy AgentTeamsAssign.pm: $!";
 copy_exe("$root/scripts/agent_jobs.pl", "$repo/scripts/agent_jobs.pl");
 
 is(git_in($repo, 'init', '-q'), 0, 'temp repo initialised');
@@ -191,7 +193,7 @@ my ($code, $msgs, $err) = run_mcp_steps($repo,
 		worktree => 'task', scope => 'teamscope01',
 	}),
 	call(14, 'jawnos_team', {
-		action => 'feedback', op => 'promote', feedback_id => '00000002',
+		action => 'feedback', op => 'promote', feedback_id => '00000002', queue => 1,
 		worktree => 'task', scope => 'teamscope01',
 	}),
 	call(15, 'jawnos_team', {
@@ -261,6 +263,11 @@ like($fb_promote, qr/"created":1/, 'feedback promote reports created=1');
 like($fb_promote, qr/"job":"00000001"/, 'feedback promote returns the new board job id');
 like($fb_promote, qr/"status":"addressed"/, 'feedback promote marks the record addressed');
 ok(-f "$repo/.git/agent-claims/jobs/00000001.json", 'the promoted feedback job is on the shared temp board');
+like($fb_promote, qr/"queued":1/, 'feedback promote queues the job on the feedback team');
+like($fb_promote, qr/"queue_team":"web"/, 'feedback promote names the queued team');
+my $web_roster = eval { $JSON->decode(read_raw("$repo/.git/agent-claims/teams/web.json")) } || {};
+my @web_q = grep { ($_->{job} // '') eq '00000001' } @{ $web_roster->{queue} || [] };
+is(scalar @web_q, 1, 'the promoted job is queued on the team roster');
 my $fb_list2 = $msgs->[14]{result}{content}[0]{text} // '';
 is($msgs->[14]{result}{isError}, 0, 'addressed feedback list succeeds through MCP') or diag($fb_list2);
 like($fb_list2, qr/"count":2/, 'the addressed filter finds both triaged records');
@@ -280,6 +287,7 @@ ok(exists $team_tool->{inputSchema}{properties}{kind}, 'the schema offers kind f
 ok(exists $team_tool->{inputSchema}{properties}{limit}, 'the schema offers limit for feedback list');
 ok(exists $team_tool->{inputSchema}{properties}{feedback_id}, 'the schema offers feedback_id for feedback status/promote');
 ok(exists $team_tool->{inputSchema}{properties}{job}, 'the schema offers job for feedback status');
+ok(exists $team_tool->{inputSchema}{properties}{queue}, 'the schema offers queue for feedback promote');
 like($team_tool->{description} // '', qr/agent_teams\.pl/, 'the description names the team CLI');
 
 done_testing;

@@ -296,10 +296,37 @@ sub _team_feedback_post_job {
 	return ({ ok => 1, id => ($ans->{'job'}{'id'} // ''), job => $ans->{'job'}, similar => $ans->{'similar'} }, '');
 }
 
+# Optionally queue the promoted job on the feedback's team (or an explicit
+# queue_team) through agent_team_queue_job, which is idempotent. A queue
+# failure never undoes the posted job or the addressed status: it comes back as
+# queue_error beside the job id.
+sub _team_feedback_queue_result {
+	my ($common, $rec, $job, $from, %o) = @_;
+	return () unless $o{'queue'};
+	my $team = _team_feedback_trim($o{'queue_team'});
+	$team = _team_feedback_trim($rec->{'team'}) unless length $team;
+	return (queue_error => 'feedback has no team to queue on') unless length $team;
+	my $lib = __FILE__;
+	$lib =~ s{[^/]+$}{AgentTeamsAssign.pm};
+	require $lib if !defined &agent_team_queue_job && -f $lib;
+	return (queue_team => $team, queue_error => 'the team queue is not available')
+		unless defined &agent_team_queue_job;
+	my $by = length $from ? $from : _team_feedback_trim($rec->{'from'});
+	$by = 'owner' unless length $by;
+	my ($q, $qe) = eval { agent_team_queue_job($common, $team, $job, from => $by) };
+	$qe = $@ if (!defined $qe || !length "$qe") && $@;
+	if ($qe || ref $q ne 'HASH' || !$q->{'ok'}) {
+		return (queue_team => $team, queue_error => (defined $qe && length "$qe" ? "$qe" : 'could not queue the job on the team'));
+	}
+	return (queued => 1, queue_team => $team);
+}
+
 # Turn one recommendation into a board job and mark it addressed with the job
 # id linked. A record that already has a job returns that job without posting
 # a second one. `job_post` may be injected for tests; otherwise agent_jobs.pl
-# runs as the only job writer.
+# runs as the only job writer. With `queue => 1` the job is also queued on the
+# feedback's team (or `queue_team`) and the answer carries queued/queue_team or
+# queue_error.
 sub agent_team_feedback_promote {
 	my ($common, $fid, %o) = @_;
 	return (undef, 'common dir required') unless defined $common && !ref $common && length $common;
@@ -312,9 +339,10 @@ sub agent_team_feedback_promote {
 	my $rec = agent_team_read_json("$fdir/$fid.json");
 	return (undef, "no feedback $fid") unless ref $rec eq 'HASH';
 	if (defined $rec->{'job'} && !ref $rec->{'job'} && length "$rec->{'job'}") {
+		my %q = _team_feedback_queue_result($common, $rec, "$rec->{'job'}", _team_feedback_trim($o{'from'}), %o);
 		return ({
 			ok => 1, job => "$rec->{'job'}", feedback => $rec,
-			created => 0, existing => JSON::PP::true,
+			created => 0, existing => JSON::PP::true, %q,
 		}, '');
 	}
 	my $post_opt = $o{'job_post'};
@@ -348,10 +376,12 @@ sub agent_team_feedback_promote {
 		return ($r, '');
 	});
 	return (undef, $uerr) if $uerr;
+	my %q = _team_feedback_queue_result($common, $updated, "$job", $from, %o);
 	return ({
 		ok => 1, job => "$job", feedback => $updated,
 		created => 1,
 		(ref $ans->{'similar'} eq 'ARRAY' ? (similar => $ans->{'similar'}) : ()),
+		%q,
 	}, '');
 }
 

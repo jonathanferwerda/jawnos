@@ -5735,6 +5735,9 @@ sub coding_execute($c, $action, $touched, $opt = undef) {
 			if ($op eq 'status' && defined $action->{'job'} && !ref $action->{'job'} && length "$action->{'job'}") {
 				push @fargv, '--job', "$action->{'job'}";
 			}
+			if ($op eq 'promote' && $action->{'queue'} && "$action->{'queue'}" ne '0') {
+				push @fargv, '--queue';
+			}
 			if ($op eq 'list' && defined $action->{'limit'} && !ref $action->{'limit'}
 				&& "$action->{'limit'}" =~ /^\d+$/ && $action->{'limit'} > 0) {
 				push @fargv, '--limit', "$action->{'limit'}";

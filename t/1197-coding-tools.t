@@ -573,6 +573,10 @@ subtest 'team coordinates leader/worker boards via agent_teams.pl' => sub {
 	like($fb_promote, qr/TEAM: feedback promote --json --from coding-agent/,
 		'feedback promote runs as the Coding agent');
 	like($fb_promote, qr/--feedback 00000002/, 'feedback promote passes the feedback id');
+	unlike($fb_promote, qr/--queue/, 'feedback promote omits --queue by default');
+	my $fb_promote_q = act({ action => 'team', do => 'feedback', op => 'promote',
+		feedback_id => '00000002', queue => 1 });
+	like($fb_promote_q, qr/--queue/, 'feedback promote passes --queue when asked');
 	like(act({ action => 'team', do => 'feedback', op => 'promote', id => '00000003' }),
 		qr/--feedback 00000003/, 'feedback promote falls back to id for feedback_id');
 	like(act({ action => 'team', do => 'feedback', op => 'status', id => '00000003', status => 'open' }),

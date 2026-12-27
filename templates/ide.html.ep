@@ -360,6 +360,8 @@
 	#ide_claims .claim_team_feedback_actions { display:flex; flex-wrap:wrap; gap:4px; align-items:center; margin-left:auto; }
 	#ide_claims .claim_team_feedback_job, #ide_claims .claim_team_feedback_status { padding:1px 6px; border:1px solid var(--line); border-radius:6px; background:var(--panel-2, var(--panel)); color:inherit; font:inherit; font-size:11px; cursor:var(--jawnos-cursor-pointer, pointer); }
 	#ide_claims .claim_team_feedback_job:hover, #ide_claims .claim_team_feedback_status:hover { border-color:var(--ide-accent); }
+	#ide_claims .claim_team_feedback_queue { display:inline-flex; align-items:center; gap:3px; font-size:11px; opacity:.85; cursor:var(--jawnos-cursor-pointer, pointer); }
+	#ide_claims .claim_team_feedback_queue input { margin:0; }
 	#ide_claims .claim_peasantry_board { display:grid; grid-template-columns:repeat(auto-fill, minmax(320px, 1fr)); gap:10px; align-items:start; margin:8px 0; padding:8px; border:1px solid var(--line); border-radius:18px; background-image:linear-gradient(color-mix(in srgb, var(--panel) 84%, transparent), color-mix(in srgb, var(--panel) 84%, transparent)), url('/images/peasantry/board.svg'); background-size:cover; background-position:center; }
 	#ide_claims .claim_team_controls { display:flex; flex-wrap:wrap; gap:8px; margin:8px 0; }
 	#ide_claims .claim_team_controls form { display:flex; flex-wrap:wrap; gap:6px; align-items:center; padding:7px 9px; border:1px solid var(--line); border-radius:10px; background:var(--panel-2, var(--panel)); }

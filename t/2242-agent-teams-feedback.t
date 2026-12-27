@@ -1,6 +1,6 @@
 #!/usr/bin/perl
 # suite: fresh-perl
-# tests-for: lib/JawnOS/Domain/AgentTeamsFeedback.pm lib/JawnOS/Domain/AgentTeams.pm lib/JawnOS/Domain/AgentTeamsClose.pm lib/JawnOS/Domain/AgentTeamsPrune.pm lib/JawnOS/Domain/Loader.pm lib/JawnOS/Domain/Intelligence.pm lib/JawnOS/Controller/manager_intelligence.pm lib/JawnOS/Routes/manager_intelligence.pm scripts/agent_teams.pl scripts/agent_jobs.pl scripts/agent_write_mcp.pl lib/JawnOS/Manager/Part29.pm public/js/manager/ide_agent.js perl/gb/03_engines_and_tools.pl templates/apps/intelligence/claim_board.html.ep templates/ide.html.ep perl/help/topics_apps.pl docs/agent-teams.md docs/AGENTS-concurrency.md docs/agent-write-mcp.md
+# tests-for: lib/JawnOS/Domain/AgentTeamsFeedback.pm lib/JawnOS/Domain/AgentTeamsAssign.pm lib/JawnOS/Domain/AgentTeams.pm lib/JawnOS/Domain/AgentTeamsClose.pm lib/JawnOS/Domain/AgentTeamsPrune.pm lib/JawnOS/Domain/Loader.pm lib/JawnOS/Domain/Intelligence.pm lib/JawnOS/Controller/manager_intelligence.pm lib/JawnOS/Routes/manager_intelligence.pm scripts/agent_teams.pl scripts/agent_jobs.pl scripts/agent_write_mcp.pl lib/JawnOS/Manager/Part29.pm public/js/manager/ide_agent.js perl/gb/03_engines_and_tools.pl templates/apps/intelligence/claim_board.html.ep templates/ide.html.ep perl/help/topics_apps.pl docs/agent-teams.md docs/AGENTS-concurrency.md docs/agent-write-mcp.md
 # covers:    Team-system feedback (board job 00000477, docs/agent-teams.md):
 #            the durable recommendation store, CLI feedback add/list/prune, the
 #            join and close nudge, the Coding/MCP/board wiring pins, and the
@@ -25,6 +25,7 @@ require "$root/lib/JawnOS/Domain/AgentTeams.pm";
 require "$root/lib/JawnOS/Domain/AgentTeamsFeedback.pm";
 require "$root/lib/JawnOS/Domain/AgentTeamsClose.pm";
 require "$root/lib/JawnOS/Domain/AgentTeamsPrune.pm";
+require "$root/lib/JawnOS/Domain/AgentTeamsAssign.pm";
 
 my $JSON = JSON::PP->new->utf8->canonical;
 
@@ -144,6 +145,41 @@ my ($prf, $perrf) = subs::agent_team_feedback_promote($common, $p4->{'id'},
 ok(!$prf && $perrf =~ /job board refused/, 'a refused job post reports the error');
 ($rows, $lerr) = subs::agent_team_feedback_list($common, from => 'worker-2', status => 'open');
 ok((grep { $_->{'id'} eq $p4->{'id'} } @$rows), 'the failed promotion keeps its feedback open');
+
+# ---- optional queue of the promoted job on the feedback's team ---------------
+make_path("$common/agent-claims/jobs");
+my ($p5, $p5e) = subs::agent_team_feedback_add($common, from => 'worker-1', team => 'web',
+	text => 'Queue this promoted feedback job.');
+ok(ref $p5 eq 'HASH' && !$p5e, 'feedback for queued promotion added') or diag($p5e // '');
+my ($pq, $perrq) = subs::agent_team_feedback_promote($common, $p5->{'id'}, from => 'owner', queue => 1,
+	job_post => sub {
+		subs::agent_team_write_json_atomic("$common/agent-claims/jobs/00000890.json",
+			{ id => '00000890', title => 'promoted', status => 'open' });
+		return { ok => 1, id => '00000890', job => { id => '00000890' } };
+	});
+ok(ref $pq eq 'HASH' && !$perrq && $pq->{'ok'}, 'queued promote ok') or diag($perrq // '');
+is($pq->{'queued'}, 1, 'promote reports queued=1');
+is($pq->{'queue_team'}, 'web', 'promote names the queued team');
+ok(!exists $pq->{'queue_error'}, 'queued promote has no queue_error');
+my ($roster_after) = subs::agent_team_load($common, 'web');
+my @q = grep { ($_->{'job'} // '') eq '00000890' } @{ $roster_after->{'queue'} || [] };
+is(scalar @q, 1, 'the promoted job is queued on the feedback team');
+my ($pq2, $perrq2) = subs::agent_team_feedback_promote($common, $p5->{'id'}, queue => 1);
+ok(ref $pq2 eq 'HASH' && !$perrq2 && $pq2->{'existing'}, 'second queued promote returns existing');
+is($pq2->{'queued'}, 1, 'second queued promote reports the job queued');
+($roster_after) = subs::agent_team_load($common, 'web');
+@q = grep { ($_->{'job'} // '') eq '00000890' } @{ $roster_after->{'queue'} || [] };
+is(scalar @q, 1, 'queueing an already queued job does not duplicate it');
+my ($p6, $p6e) = subs::agent_team_feedback_add($common, from => 'worker-2', text => 'Queue a teamless feedback job.');
+my ($pq3, $perrq3) = subs::agent_team_feedback_promote($common, $p6->{'id'}, queue => 1,
+	job_post => sub {
+		subs::agent_team_write_json_atomic("$common/agent-claims/jobs/00000891.json",
+			{ id => '00000891', title => 'promoted', status => 'open' });
+		return { ok => 1, id => '00000891', job => { id => '00000891' } };
+	});
+ok(ref $pq3 eq 'HASH' && !$perrq3 && $pq3->{'created'}, 'teamless queued promote still posts the job');
+ok(!$pq3->{'queued'}, 'teamless queued promote reports no queue');
+like($pq3->{'queue_error'} // '', qr/no team to queue on/, 'teamless queued promote names the missing team');
 
 # ---- nudges: join and close notes remind members to leave feedback ----------
 my ($join, $jerr) = subs::agent_team_join($common, 'web', 'worker-3');
@@ -275,6 +311,28 @@ is($pr_cli_rc, 0, 'cli second feedback promote rc=0') or diag($pr_cli_err // '')
 ok($d2->{'existing'}, 'cli second promote reports existing');
 is($d2->{'job'}, $d->{'job'}, 'cli second promote keeps the same job');
 
+($rc, $d, $err) = run_cli('feedback', 'add', '--id', 'web-cli', '--from', 'worker-cli',
+	'--text', 'Queue the promoted job on this team.', '--json');
+is($rc, 0, 'cli feedback for queued promote rc=0') or diag($err // '');
+my $fb_qid = $d->{'feedback'}{'id'} // '';
+ok(length $fb_qid, 'cli feedback for queued promote has an id');
+($rc, $d, $err) = run_cli('feedback', 'promote', '--feedback', $fb_qid, '--from', 'lead-cli', '--queue', '--json');
+is($rc, 0, 'cli queued feedback promote rc=0') or diag($err // '');
+ok($d && $d->{'ok'}, 'cli queued feedback promote ok');
+is($d->{'queued'}, 1, 'cli queued promote reports queued=1');
+is($d->{'queue_team'}, 'web-cli', 'cli queued promote names the queue team');
+ok(length($d->{'job'} // ''), 'cli queued promote returns the job id');
+my $team_after = eval { $JSON->decode(slurp_abs("$cli_common/agent-claims/teams/web-cli.json")) } || {};
+my @tq = grep { ($_->{'job'} // '') eq ($d->{'job'} // '') } @{ $team_after->{'queue'} || [] };
+is(scalar @tq, 1, 'cli queued promote queues the job on the team roster');
+($rc, $d, $err) = run_cli('feedback', 'add', '--from', 'lead-cli', '--text', 'A teamless one.', '--json');
+my $fb_tl = $d->{'feedback'}{'id'} // '';
+($rc, $d, $err) = run_cli('feedback', 'promote', '--feedback', $fb_tl, '--queue', '--json');
+is($rc, 0, 'cli teamless queued promote rc=0') or diag($err // '');
+ok($d && $d->{'ok'}, 'cli teamless queued promote still posts the job');
+ok(!$d->{'queued'}, 'cli teamless queued promote reports no queue');
+like($d->{'queue_error'} // '', qr/no team to queue on/, 'cli teamless queued promote names the missing team');
+
 ($rc, $d, $err) = run_cli('feedback', 'add', '--id', 'no-team', '--from', 'x', '--text', 'nope', '--json');
 cmp_ok($rc, '!=', 0, 'cli feedback refuses an unknown team');
 like($d->{'error'} // '', qr/no team/, 'the refusal names the missing team');
@@ -315,6 +373,8 @@ like($script, qr/qw\([^)]*\bfeedback\b[^)]*\)/, 'the CLI knows the feedback comm
 like($script, qr/agent_team_feedback_add/, 'the CLI calls the feedback domain sub');
 like($script, qr/agent_team_feedback_status/, 'the CLI calls the feedback status domain sub');
 like($script, qr/agent_team_feedback_promote/, 'the CLI calls the feedback promote domain sub');
+like($script, qr/'queue!'/, 'the CLI defines the queue option');
+like($script, qr/--queue/, 'the CLI usage names --queue');
 like($script, qr/--feedback-days/, 'the CLI prune accepts feedback-days');
 
 my $mcp = slurp('scripts/agent_write_mcp.pl');
@@ -329,6 +389,7 @@ like($part29, qr/\$do eq 'feedback'/, 'the Coding team verb builds the feedback 
 my $tools_gb = slurp('perl/gb/03_engines_and_tools.pl');
 like($tools_gb, qr/feedback with op add/, 'the team tool description names feedback');
 like($tools_gb, qr/op promote posts an ordinary board job/, 'the team tool description names feedback promotion');
+like($tools_gb, qr/with queue:true also queues the job on the feedback team/, 'the team tool description names the queue option');
 my $coding_src = slurp('perl/gb/coding_tools.jawncode');
 like($coding_src, qr/feedback with op add/, 'the generated jawncode registry carries feedback');
 like($coding_src, qr/op promote posts an ordinary board job/, 'the generated jawncode registry carries feedback promotion');
@@ -342,12 +403,16 @@ like($intel, qr/team_feedback => scalar \@team_feedback/, 'the counts carry the 
 like($intel, qr/status => \$_claim_text->\(\$f->\{'status'\} \/\/ 'open'\)/, 'the shaped feedback carries its status');
 like($intel, qr/intelligence_claim_feedback_status/, 'the domain has the feedback status wrapper');
 like($intel, qr/intelligence_claim_feedback_promote/, 'the domain has the feedback promote wrapper');
+like($intel, qr/queue => \(\$p\{'queue'\}/, 'the promote wrapper forwards the queue option');
+like($intel, qr/queue_team => \(\$res->\{'queue_team'\}/, 'the promote wrapper returns queue_team');
 my $routes = slurp('lib/JawnOS/Routes/manager_intelligence.pm');
 like($routes, qr{92042.*claims/feedback/job}, 'route 92042 posts a feedback job');
 like($routes, qr{92043.*claims/feedback/status}, 'route 92043 sets feedback status');
 my $controller = slurp('lib/JawnOS/Controller/manager_intelligence.pm');
 like($controller, qr/sub\s+action_92042\b/, 'the controller defines the feedback job action');
 like($controller, qr/intelligence_claim_feedback_promote/, 'action 92042 calls the promote wrapper');
+like($controller, qr/\$c->param\('queue'\)/, 'action 92042 reads the queue field');
+like($controller, qr/queue => \$queue/, 'action 92042 forwards the queue option');
 like($controller, qr/sub\s+action_92043\b/, 'the controller defines the feedback status action');
 like($controller, qr/intelligence_claim_feedback_status/, 'action 92043 calls the status wrapper');
 
@@ -359,6 +424,8 @@ like($board, qr/claim_team_feedback_job/, 'a feedback row has a Make job button'
 like($board, qr/claim_team_feedback_status/, 'a feedback row has status buttons');
 like($board, qr/&subs::ui\('Make job'\)/, 'the Make job label is translatable');
 like($board, qr/&subs::ui\('Mark addressed'\)/, 'the Mark addressed label is translatable');
+like($board, qr/claim_team_feedback_queue_box/, 'a feedback row has a Queue on team checkbox');
+like($board, qr/&subs::ui\('Queue on team'\)/, 'the Queue on team label is translatable');
 
 my $ide = slurp('templates/ide.html.ep');
 like($ide, qr/#ide_claims \.claim_team_feedback/, 'the Teams pill styles team feedback');
@@ -369,6 +436,8 @@ like($js, qr/claim_team_feedback_job/, 'the JS binds the feedback Make job butto
 like($js, qr{/manager/intelligence/claims/feedback/job}, 'the JS posts to the feedback job route');
 like($js, qr/claim_team_feedback_status/, 'the JS binds the feedback status buttons');
 like($js, qr{/manager/intelligence/claims/feedback/status}, 'the JS posts to the feedback status route');
+like($js, qr/claim_team_feedback_queue_box/, 'the JS reads the Queue on team checkbox');
+like($js, qr/data\.queue = 1/, 'the JS sends queue=1 when ticked');
 
 my $help = slurp('perl/help/topics_apps.pl');
 like($help, qr/'Team feedback', 'recommendations'/, 'the help controls list team feedback');
@@ -376,6 +445,8 @@ like($help, qr/'Make job', 'Mark addressed', 'Dismiss', 'Reopen'/, 'the help con
 like($help, qr/Team feedback lists the recommendations agents leave about the team system/,
 	'the help topic describes team feedback');
 like($help, qr/Make job posts the recommendation as an ordinary board job/, 'the help topic describes promoting feedback to a job');
+like($help, qr/'Queue on team'/, 'the help controls list Queue on team');
+like($help, qr/tick Queue on team before Make job to also queue the new job on the feedback team/, 'the help topic describes the queue option');
 
 my $docs = slurp('docs/agent-teams.md');
 like($docs, qr/agent_team_feedback_add/, 'docs/agent-teams.md records the feedback domain sub');
@@ -386,5 +457,6 @@ my $mcpdoc = slurp('docs/agent-write-mcp.md');
 like($mcpdoc, qr/feedback.*records a recommendation about the team system/s,
 	'docs/agent-write-mcp.md describes the feedback action');
 like($mcpdoc, qr/`op` `promote` posts an ordinary board job/, 'docs/agent-write-mcp.md describes feedback promotion');
+like($mcpdoc, qr/with `queue` true also queueing the job on the feedback team/, 'docs/agent-write-mcp.md describes the queue option');
 
 done_testing();

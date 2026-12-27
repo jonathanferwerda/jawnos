@@ -638,7 +638,10 @@ my $prog_all_pct = $prog_all_total > 0 ? int($prog_all_done * 100 / $prog_all_to
 					<span class="claim_meta_right"><%= $ft > 0 ? $dur->($ft_age) : '' %></span>
 					<% if (length($f->{'text'} // '')) { %><span class="claim_team_feedback_text"><%= $f->{'text'} %></span><% } %>
 					<div class="claim_team_feedback_actions">
-						<% if (!length $fjob && $fstatus ne 'dismissed') { %><button type="button" class="claim_team_feedback_job" data-feedback-id="<%= $f->{'id'} %>" title="<%= &subs::ui('Post this recommendation as a board job') %>" aria-label="<%= &subs::ui('Post this recommendation as a board job') %>"><%= &subs::ui('Make job') %></button><% } %>
+						<% if (!length $fjob && $fstatus ne 'dismissed') { %>
+							<% if (length($f->{'team'} // '')) { %><label class="claim_team_feedback_queue" title="<%= &subs::ui('Queue the new job on this team') %>"><input type="checkbox" class="claim_team_feedback_queue_box"><%= &subs::ui('Queue on team') %></label><% } %>
+							<button type="button" class="claim_team_feedback_job" data-feedback-id="<%= $f->{'id'} %>" title="<%= &subs::ui('Post this recommendation as a board job') %>" aria-label="<%= &subs::ui('Post this recommendation as a board job') %>"><%= &subs::ui('Make job') %></button>
+						<% } %>
 						<% if ($fstatus eq 'open') { %>
 							<button type="button" class="claim_team_feedback_status" data-feedback-id="<%= $f->{'id'} %>" data-status="addressed"><%= &subs::ui('Mark addressed') %></button>
 							<button type="button" class="claim_team_feedback_status" data-feedback-id="<%= $f->{'id'} %>" data-status="dismissed"><%= &subs::ui('Dismiss') %></button>

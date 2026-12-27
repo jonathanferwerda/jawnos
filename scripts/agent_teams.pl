@@ -64,7 +64,7 @@ my %opt = (
 	notify => undef, wait => undef, timeout => undef, if_missing => 0, joins => undef,
 	character => undef, model => undef, 'model-reason' => undef, capabilities => undef,
 	note => undef, ttl => undef, 'reply-all' => 0, status => undef,
-	kind => undef, limit => undef, feedback => undef, job => undef,
+	kind => undef, limit => undef, feedback => undef, job => undef, queue => 0,
 );
 GetOptions(
 	'agent=s'          => \$opt{'agent'},
@@ -103,6 +103,7 @@ GetOptions(
 	'limit=i'          => \$opt{'limit'},
 	'feedback=s'       => \$opt{'feedback'},
 	'job=s'            => \$opt{'job'},
+	'queue!'           => \$opt{'queue'},
 ) or usage(2);
 
 usage(0) if $opt{'help'};
@@ -154,7 +155,7 @@ agent_teams.pl - durable leader/worker teams on the claim/job board
   feedback [add] --from A [--id T] --text "..." [--kind suggestion|bug|praise|workflow] [--json]
   feedback list [--id T] [--from A] [--kind K] [--status open|addressed|dismissed] [--limit N] [--json]
   feedback status --feedback ID --status open|addressed|dismissed [--from A] [--job J] [--json]
-  feedback promote --feedback ID [--from A] [--json]   # post an ordinary board job, mark addressed
+  feedback promote --feedback ID [--from A] [--queue] [--json]   # post a board job, mark addressed; --queue also queues it on the feedback's team
 
 Peasantry (idle pool, lease capped at 1800s):
   peasant register --agent A [--character C] [--model M] [--thread N] [--host H] [--ttl SECS] [--json]
@@ -635,14 +636,19 @@ elsif ($op eq 'list') {
 		my $fid = $opt{'feedback'} // (@ARGV ? shift(@ARGV) : undef);
 		my $who = $opt{'from'} // $opt{'agent'} // default_agent();
 		my ($res, $err) = subs::agent_team_feedback_promote($common, $fid,
-			common => $common, root => $root, from => $who);
+			common => $common, root => $root, from => $who, queue => ($opt{'queue'} ? 1 : 0));
 		fail(1, $err) if $err;
 		my $rec = $res->{'feedback'} || {};
 		emit({ feedback => $rec, job => $res->{'job'}, created => ($res->{'created'} || 0) + 0,
 			($res->{'existing'} ? (existing => JSON::PP::true) : ()),
-			(ref $res->{'similar'} eq 'ARRAY' ? (similar => $res->{'similar'}) : ()) },
+			(ref $res->{'similar'} eq 'ARRAY' ? (similar => $res->{'similar'}) : ()),
+			($res->{'queued'} ? (queued => 1) : ()),
+			(length($res->{'queue_team'} // '') ? (queue_team => $res->{'queue_team'}) : ()),
+			(length($res->{'queue_error'} // '') ? (queue_error => $res->{'queue_error'}) : ()) },
 			'feedback ' . ($rec->{'id'} // $fid) . ' -> job ' . $res->{'job'}
-			. ($res->{'existing'} ? ' (already linked)' : '') . ' status=' . ($rec->{'status'} // 'addressed'));
+			. ($res->{'existing'} ? ' (already linked)' : '') . ' status=' . ($rec->{'status'} // 'addressed')
+			. ($res->{'queued'} ? ' queued on team ' . $res->{'queue_team'} : '')
+			. (length($res->{'queue_error'} // '') ? ' queue error: ' . $res->{'queue_error'} : ''));
 	}
 	else {
 		fail(2, "unknown feedback command '$op' (want add, list, status, promote)");

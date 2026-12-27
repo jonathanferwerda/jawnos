@@ -2528,12 +2528,16 @@ sub intelligence_claim_feedback_promote {
 	return { ok => 0, error => 'The claim board is not in a git checkout.' } unless $repo;
 	my $from = (defined $p{'from'} && !ref $p{'from'} && length "$p{'from'}") ? "$p{'from'}" : 'owner';
 	my ($res, $err) = subs::agent_team_feedback_promote($repo->{'common'}, $fid,
-		common => $repo->{'common'}, root => $repo->{'root'}, from => $from);
+		common => $repo->{'common'}, root => $repo->{'root'}, from => $from,
+		queue => ($p{'queue'} ? 1 : 0));
 	return { ok => 0, error => $err } if $err;
 	return {
 		ok => 1, id => ($res->{'feedback'}{'id'} // ''), job => ($res->{'job'} // ''),
 		created => ($res->{'created'} || 0), existing => ($res->{'existing'} ? 1 : 0),
 		feedback => $res->{'feedback'}, similar => ($res->{'similar'} || []),
+		queued => ($res->{'queued'} ? 1 : 0),
+		queue_team => ($res->{'queue_team'} // ''),
+		queue_error => ($res->{'queue_error'} // ''),
 	};
 }
 

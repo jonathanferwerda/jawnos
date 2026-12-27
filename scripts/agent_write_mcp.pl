@@ -1262,7 +1262,7 @@ sub tool_list {
 		},
 		{
 			name => 'jawnos_team',
-			description => 'Durable leader/worker agent teams on the shared claim/job board (scripts/agent_teams.pl): dynamic roster, correlated assign/ack/result mailboxes, leases and wake. Actions: create (optional id and if_missing to reuse an existing team), join (any runtime - Zed MCP, opencode, Coding thread or third-party IDE - adds itself to an existing team and notifies the leader), add (with leader+notify for the dynamic "you are leader" join piggyback), remove, leader, status, roster, list, send, receive, wait (bounded long-poll; joins:N waits until N other agents have joined), ack, result, close, heartbeat, reap, peasant (op: register/park, await (park and bounded wait up to 1800s), list, take/conscript, return, heartbeat, reap, remove), feedback (op add with text and optional kind and team id records a recommendation for the team system; op list reads them newest first, with optional kind, status and limit; op status sets open/addressed/dismissed for feedback_id with optional job link; op promote posts an ordinary board job labelled team-feedback for feedback_id and marks it addressed). Peasantry is the idle-worker pool merged into the Teams board; result/close returns a busy peasant to the pool. Team messages reuse the claim high/emergency piggyback and reach this thread at the next tool result; there is no mid-turn inject. Zed MCP and house Coding threads address the same roster via agent/thread/host. Pass worktree/cwd to target a checkout and scope on every call.',
+			description => 'Durable leader/worker agent teams on the shared claim/job board (scripts/agent_teams.pl): dynamic roster, correlated assign/ack/result mailboxes, leases and wake. Actions: create (optional id and if_missing to reuse an existing team), join (any runtime - Zed MCP, opencode, Coding thread or third-party IDE - adds itself to an existing team and notifies the leader), add (with leader+notify for the dynamic "you are leader" join piggyback), remove, leader, status, roster, list, send, receive, wait (bounded long-poll; joins:N waits until N other agents have joined), ack, result, close, heartbeat, reap, peasant (op: register/park, await (park and bounded wait up to 1800s), list, take/conscript, return, heartbeat, reap, remove), feedback (op add with text and optional kind and team id records a recommendation for the team system; op list reads them newest first, with optional kind, status and limit; op status sets open/addressed/dismissed for feedback_id with optional job link; op promote posts an ordinary board job labelled team-feedback for feedback_id, marks it addressed, and with queue:true also queues the job on the feedback team). Peasantry is the idle-worker pool merged into the Teams board; result/close returns a busy peasant to the pool. Team messages reuse the claim high/emergency piggyback and reach this thread at the next tool result; there is no mid-turn inject. Zed MCP and house Coding threads address the same roster via agent/thread/host. Pass worktree/cwd to target a checkout and scope on every call.',
 			inputSchema => {
 				type => 'object',
 				properties => {
@@ -1277,6 +1277,7 @@ sub tool_list {
 					limit => { type => 'integer', description => 'feedback list: cap the newest records returned (default 100)' },
 					feedback_id => { type => 'string', description => 'feedback status/promote: the feedback record id (e.g. 00000001)' },
 					job => { type => 'string', description => 'feedback status: optional board job id to link' },
+					queue => { type => 'boolean', description => 'feedback promote: also queue the promoted job on the feedback team (default false)' },
 					id => { type => 'string', description => 'team id' },
 					to => { type => 'string', description => 'recipient address: team:<id>, team:<id>/<agent>, leader, all or an agent id' },
 					text => { type => 'string', description => 'message text (send/result/close)' },
@@ -5189,7 +5190,7 @@ sub call_team_tool {
 	my ($args) = @_;
 	$args = {} unless ref $args eq 'HASH';
 	my $scope = privacy_scope_arg($args);
-	my $e = check_keys($args, qw(action id op to text member role thread host leader notify type priority correlation_id reply_to reply_all status root_job task status since_id wait timeout all agent worktree cwd scope character model model_reason capabilities note ttl joins if_missing kind limit feedback_id job));
+	my $e = check_keys($args, qw(action id op to text member role thread host leader notify type priority correlation_id reply_to reply_all status root_job task status since_id wait timeout all agent worktree cwd scope character model model_reason capabilities note ttl joins if_missing kind limit feedback_id job queue));
 	return _bad_arg($e) if defined $e;
 
 	my ($root, $err) = claim_target($args, $scope);
@@ -5276,6 +5277,7 @@ sub call_team_tool {
 		push @fargv, '--status', $fstatus if defined $fstatus && length $fstatus && $op =~ /^(?:list|status)$/;
 		my $fjob = $ts->($args->{'job'});
 		push @fargv, '--job', $fjob if defined $fjob && length $fjob && $op eq 'status';
+		push @fargv, '--queue' if $op eq 'promote' && $args->{'queue'} && "$args->{'queue'}" ne '0';
 		my $flimit = $args->{'limit'};
 		push @fargv, '--limit', "$flimit" if $op eq 'list' && defined $flimit && !ref $flimit && "$flimit" =~ /^\d+$/ && $flimit > 0;
 		return team_run($root, $scope, @fargv);

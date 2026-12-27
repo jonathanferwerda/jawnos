@@ -2468,9 +2468,14 @@ $(document).on('click', '#ide_claims .claim_team_feedback_job', function (e) {
 	var pane = btn.closest('#ide_claims');
 	var fid = btn.attr('data-feedback-id') || '';
 	if (!fid) { return; }
-	ideTeamAction('/manager/intelligence/claims/feedback/job', { feedback: fid }, pane,
+	var data = { feedback: fid };
+	if (btn.closest('.claim_team_feedback_actions').find('.claim_team_feedback_queue_box').prop('checked')) {
+		data.queue = 1;
+	}
+	ideTeamAction('/manager/intelligence/claims/feedback/job', data, pane,
 		ideAgentT('Posting job…'), ideAgentT('Feedback job posted'), function (r) {
 			if (!r || !r.job) { return; }
+			if (r.queue_error) { ideTeamNotice(pane, r.queue_error, false); }
 			var win = pane.closest('.wind');
 			ideClaimAgentNote(ideAgentT('Reported job ') + r.job);
 			if (win && win.length) {

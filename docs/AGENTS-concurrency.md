@@ -179,7 +179,9 @@ worktree and paths the way `jawnos_write` names them:
   status open/addressed/dismissed and an optional linked job; the Teams pill's Make job button
   (`POST /manager/intelligence/claims/feedback/job`, action 92042) posts an ordinary board job
   labelled team-feedback and marks the record addressed, and `/claims/feedback/status` (92043) sets
-  the triage status; the join note and the Close team shutdown note remind members to leave one. The model and
+  the triage status (the Queue on team option or `feedback promote --queue` also queues the new job on the
+  feedback team through `agent_team_queue_job`); the join note and the Close team shutdown note remind
+  members to leave one. The model and
   lifecycle live in `docs/agent-teams.md`. The merged Teams pill's drag/drop is served by
   `POST /manager/intelligence/claims/team/{assign,return,move,leader}` (actions 92024–92027,
   `lib/JawnOS/Controller/manager_intelligence.pm`) over the same pool/roster domain; a drop changes

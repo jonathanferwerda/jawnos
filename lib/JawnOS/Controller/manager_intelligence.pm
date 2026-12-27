@@ -2038,7 +2038,9 @@ sub action_92042 {
 	my $fid = _claims_team_trim($c->param('feedback') // $c->param('id'));
 	$c->render(json => { ok => 0, error => 'make job wants a feedback id' }, status => 400)
 		unless length $fid;
-	my $res = eval { &subs::intelligence_claim_feedback_promote($fid) }
+	my $queue_raw = $c->param('queue');
+	my $queue = (defined $queue_raw && "$queue_raw" =~ /^(?:1|true|on|yes)$/i) ? 1 : 0;
+	my $res = eval { &subs::intelligence_claim_feedback_promote($fid, queue => $queue) }
 		|| { ok => 0, error => 'the feedback job could not be posted' };
 	if ($res->{'ok'}) {
 		eval { &Websocket::send('server', { agent_claims => 'changed' }) };
@@ -2048,6 +2050,9 @@ sub action_92042 {
 			job => ($res->{'job'} // ''),
 			created => ($res->{'created'} || 0),
 			existing => ($res->{'existing'} ? 1 : 0),
+			queued => ($res->{'queued'} ? 1 : 0),
+			queue_team => ($res->{'queue_team'} // ''),
+			queue_error => ($res->{'queue_error'} // ''),
 		});
 		return;
 	}
