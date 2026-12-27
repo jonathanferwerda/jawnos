@@ -96,21 +96,29 @@ def login_ticket(jawn_dir=None):
     return candidates[0] if candidates else None
 
 
+def manager_session_ok(opener, base, timeout):
+    """True when the jar holds a session the Manager accepts (``/manager`` 200)."""
+    try:
+        request = urllib.request.Request(base + "/manager")
+        with opener.open(request, timeout=timeout) as response:
+            response.read(200000)
+            return response.getcode() == 200
+    except Exception:
+        return False
+
+
 def login_session(jawn_dir=None, timeout=6.0):
     """Mint the Manager session cookie from the stored ticket.
 
     Returns ``(opener, jar, base)``: a urllib opener whose cookie jar holds the
     session, and the https Manager origin.  Each ticket candidate is tried (and
-    its loopback address), exactly like ``usage.ManagerClient``; a missing or
-    refused ticket falls back to loopback for a live boot and the caller sees
-    an empty jar.
+    its loopback address), exactly like ``usage.ManagerClient``; a candidate
+    only wins when the Manager answers its ``/manager`` page to that session (a
+    rotated or installed ticket still sets a cookie, so a cookie alone is not a
+    login).  A missing or refused ticket falls back to loopback for a live boot
+    and the caller sees an empty jar.
     """
     from . import qt_shell
-    jar = http.cookiejar.CookieJar()
-    opener = urllib.request.build_opener(
-        urllib.request.HTTPCookieProcessor(jar),
-        urllib.request.HTTPSHandler(context=ssl._create_unverified_context()),
-    )
     try:
         candidates = list(qt_shell.ticket_candidates(jawn_dir))
     except Exception:
@@ -127,8 +135,13 @@ def login_session(jawn_dir=None, timeout=6.0):
                     netloc="127.0.0.1:%d" % (parts.port or port))))
         except ValueError:
             pass
-    base_host = ""
     for url in urls:
+        jar = http.cookiejar.CookieJar()
+        opener = urllib.request.build_opener(
+            urllib.request.HTTPCookieProcessor(jar),
+            urllib.request.HTTPSHandler(
+                context=ssl._create_unverified_context()),
+        )
         try:
             request = urllib.request.Request(
                 url, headers={"X-Requested-With": "jawnos-usage"})
@@ -136,12 +149,22 @@ def login_session(jawn_dir=None, timeout=6.0):
                 response.read(200000)
         except Exception:
             continue
-        if len(jar):
-            base_host = urllib.parse.urlsplit(url).hostname or ""
-            break
-    if not base_host:
-        base_host = "127.0.0.1"
-    return opener, jar, "https://%s:%d" % (base_host, port)
+        if not len(jar):
+            continue
+        parts = urllib.parse.urlsplit(url)
+        host = parts.hostname or "127.0.0.1"
+        if host in ("localhost", "::1"):
+            host = "127.0.0.1"
+        scheme = parts.scheme or "https"
+        base = "%s://%s:%d" % (scheme, host, port)
+        if manager_session_ok(opener, base, timeout):
+            return opener, jar, base
+    jar = http.cookiejar.CookieJar()
+    opener = urllib.request.build_opener(
+        urllib.request.HTTPCookieProcessor(jar),
+        urllib.request.HTTPSHandler(context=ssl._create_unverified_context()),
+    )
+    return opener, jar, "https://%s:%d" % ("127.0.0.1", port)
 
 
 # --------------------------------------------------------------------------
@@ -1265,7 +1288,7 @@ def capture_app_query(timestamp_ms=None):
     })
 
 
-def capture_app_windows(origin, apps, timeout=20.0):
+def capture_app_windows(origin, apps, timeout=20.0, folder=""):
     """Fetch each app's Manager window HTML through the authenticated proxy.
 
     The render path's XHR does not complete yet, so the capture tool asks
@@ -1282,7 +1305,7 @@ def capture_app_windows(origin, apps, timeout=20.0):
         if app == "folders":
             form = urllib.parse.urlencode({
                 "timestamp": str(timestamp), "window_id": "f1",
-                "tab_id": "t1", "folder": "", "command": "",
+                "tab_id": "t1", "folder": folder, "command": "",
                 "remote_uuid": "", "show_hidden": "0",
                 "device_uuid": "", "browser_tab_id": "", "unlock": "",
             }).encode("utf-8")
@@ -1454,7 +1477,7 @@ def capture_page(out_path, host, runtime, manager_url, *,
                  width=CAPTURE_DEFAULT_WIDTH,
                  height=CAPTURE_DEFAULT_HEIGHT,
                  settle_ms=DEFAULT_CAPTURE_SETTLE_MS, mode="", jawn_dir="",
-                 opener=None, jar=None, upstream="", apps=(),
+                 opener=None, jar=None, upstream="", apps=(), folder="",
                  timeout=240.0):
     """Render the authenticated Manager page once through the jawn-web host.
 
@@ -1493,7 +1516,8 @@ def capture_page(out_path, host, runtime, manager_url, *,
         if payload is not None:
             record["payload"] = True
             record["payload_bytes"] = len(json.dumps(payload))
-        windows = capture_app_windows(origin, apps) if apps else []
+        windows = (capture_app_windows(origin, apps, folder=folder)
+                   if apps else [])
         record["apps"] = [w["name"] for w in windows]
         page = shell.injected_page()
         page = inject_capture_mode(page, mode or ("desk" if windows else ""),
@@ -1602,7 +1626,8 @@ def capture_main(args):
                           width=width, height=height,
                           settle_ms=settle_ms, mode=args.mode or "",
                           jawn_dir=jawn_dir, opener=opener, jar=jar,
-                          upstream=upstream, apps=tuple(args.app or ()))
+                          upstream=upstream, apps=tuple(args.app or ()),
+                          folder=args.folder or "")
     if args.json:
         print(json.dumps(record))
     elif record.get("ok"):
@@ -1670,6 +1695,9 @@ def main(argv=None):
                         default=[],
                         help="open this Manager app's window in the --capture "
                              "frame (repeatable: music, gallery, folders)")
+    parser.add_argument("--folder", default="",
+                        help="folder the --app folders window lists (default: "
+                             "the Manager's saved folder)")
     parser.add_argument("--settle-ms", type=int, default=None,
                         help="page settle window in ms for --capture "
                              "(default %d, or %d for a canvas --mode)"

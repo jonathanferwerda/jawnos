@@ -788,6 +788,7 @@ class JawnWebProgressCaptureTests(unittest.TestCase):
 
     def test_capture_app_windows_posts_for_folders(self):
         upstream_server = None
+        bodies = []
         try:
             class Handler(http.server.BaseHTTPRequestHandler):
                 protocol_version = "HTTP/1.1"
@@ -797,7 +798,7 @@ class JawnWebProgressCaptureTests(unittest.TestCase):
 
                 def do_POST(self):
                     length = int(self.headers.get("Content-Length") or 0)
-                    self.rfile.read(length)
+                    bodies.append(self.rfile.read(length).decode("utf-8"))
                     body = json.dumps({
                         "html": '<div class="wind" app="folders">f</div>',
                     }).encode("utf-8")
@@ -812,9 +813,12 @@ class JawnWebProgressCaptureTests(unittest.TestCase):
             threading.Thread(target=upstream_server.serve_forever,
                              daemon=True).start()
             origin = "http://127.0.0.1:%d" % upstream_server.server_address[1]
-            windows = shell.capture_app_windows(origin, ("folders",))
+            windows = shell.capture_app_windows(origin, ("folders",),
+                                                folder="/tmp/demo")
             self.assertEqual([w["name"] for w in windows], ["folders"])
             self.assertIn('app="folders"', windows[0]["html"])
+            self.assertEqual(len(bodies), 1)
+            self.assertIn("folder=%2Ftmp%2Fdemo", bodies[0])
         finally:
             if upstream_server is not None:
                 upstream_server.shutdown()
@@ -848,13 +852,66 @@ class JawnWebProgressCaptureTests(unittest.TestCase):
             with contextlib.redirect_stdout(out):
                 code = shell.main(["--capture", "/tmp/x.png", "--mode",
                                    "desk", "--settle-ms", "1200",
-                                   "--app", "music", "--json"])
+                                   "--app", "music", "--folder", "/tmp/demo",
+                                   "--json"])
         self.assertEqual(code, 0)
         self.assertEqual(json.loads(out.getvalue())["out"], "/tmp/x.png")
         self.assertEqual(captured.call_args.args[0], "/tmp/x.png")
         self.assertEqual(captured.call_args.kwargs["mode"], "desk")
         self.assertEqual(captured.call_args.kwargs["settle_ms"], 1200)
         self.assertEqual(captured.call_args.kwargs["apps"], ("music",))
+        self.assertEqual(captured.call_args.kwargs["folder"], "/tmp/demo")
+
+    def test_login_session_skips_a_ticket_the_manager_refuses(self):
+        upstream_server = None
+        try:
+            class Handler(http.server.BaseHTTPRequestHandler):
+                protocol_version = "HTTP/1.1"
+
+                def log_message(self, fmt, *args):
+                    return
+
+                def _send(self, code, body, cookie=None):
+                    self.send_response(code)
+                    if cookie:
+                        self.send_header("Set-Cookie", cookie)
+                    self.send_header("Content-Length", str(len(body)))
+                    self.end_headers()
+                    self.wfile.write(body)
+
+                def do_GET(self):
+                    cookie = self.headers.get("Cookie") or ""
+                    if self.path == "/box_office/stale":
+                        self._send(200, b"denied", "session=stale; Path=/")
+                    elif self.path == "/box_office/live":
+                        self._send(200, b"minted", "session=live; Path=/")
+                    elif self.path == "/manager":
+                        if "session=live" in cookie:
+                            self._send(200, b"manager")
+                        else:
+                            self._send(401, b"denied")
+                    else:
+                        self._send(404, b"")
+
+            upstream_server = http.server.ThreadingHTTPServer(
+                ("127.0.0.1", 0), Handler)
+            threading.Thread(target=upstream_server.serve_forever,
+                             daemon=True).start()
+            port = upstream_server.server_address[1]
+            origin = "http://127.0.0.1:%d" % port
+            with unittest.mock.patch(
+                    "jawnos_desktop.qt_shell.ticket_candidates",
+                    return_value=[origin + "/box_office/stale",
+                                  origin + "/box_office/live"]), \
+                 unittest.mock.patch.object(
+                    shell.core, "jawn_working_port", return_value=port):
+                _opener, jar, base = shell.login_session()
+            self.assertEqual(base, "http://127.0.0.1:%d" % port)
+            self.assertEqual([c.value for c in jar], ["live"])
+        finally:
+            if upstream_server is not None:
+                upstream_server.shutdown()
+                upstream_server.server_close()
 
 
 if __name__ == "__main__":

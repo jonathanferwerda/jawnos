@@ -281,7 +281,11 @@ fragment built by `document.createDocumentFragment()` — jawn-web has no
 `<template>.content`, which `windowResponseFragment()` relies on — and runs
 `musicInit()` after the Music window. The capture record also carries `apps`,
 `wall_ms`, `cpu_ms`, `cpu_pct` and `maxrss_mb` (the render host's CPU/RSS over
-the capture) so an app view's CPU cost is visible. Tests:
+the capture) so an app view's CPU cost is visible. `--folder PATH` sets the
+directory the `folders` window lists (default: the Manager's saved folder).
+`login_session` tries every ticket candidate and accepts one only when the
+Manager answers `/manager` 200 to its session — a rotated or installed ticket
+still sets a cookie, so a cookie alone is not a login. Tests:
 `desktop/tests/test_jawn_web_shell.py`.
 
 **jawn-web laptop measurement (2026-12-25, job 00000249):** the real Manager
