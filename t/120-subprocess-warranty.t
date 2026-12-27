@@ -1,3 +1,4 @@
+#!/usr/bin/perl
 # tests-for: lib/JawnOS/Domain/Process.pm lib/JawnOS/Domain/Calendar.pm lib/JawnOS/Domain/Lan.pm lib/JawnOS/Domain/Loader.pm lib/JawnOS/Domain/Render.pm lib/JawnOS/Domain/Say.pm lib/JawnOS/Domain/Notify.pm lib/JawnOS/Manager/Part02.pm lib/JawnOS/Manager/Part08.pm perl/President.pl perl/jobs.pl jawn
 # covers:    a subprocessor stamps a warranty, the reaper forgets a dead pid and kills a job past its
 #            finite warranty, and a resident loop or a tunnel holder declared 'forever' is never touched.
@@ -70,6 +71,27 @@ is(&subs::subprocessor_heartbeat_for('tunnel holder wss 4 ports'), undef,
 	local *subs::subprocessor_heartbeat = sub { $calls++; return 1 };
 	is(&subs::subprocessor_keepalive(), 1, 'a resident child renews its lease');
 	is($calls, 1, 'through the ordinary heartbeat');
+}
+
+# Heartbeats are throttled far below the shortest lease (2m): a phone's resident
+# loops used to send one every second each, waking the master ~25 times a second.
+{
+	my @sent;
+	my $now = $NOW;
+	local *JawnOS::Transport::tcp = sub { return 1 };
+	local *subs::unix_socket_sender = sub { push @sent, $_[1]; return 1 };
+	local *subs::rightNow = sub { return $now };
+	local $subs::heartbeat_sent_at;
+	local $gb::subprocessor_uuid = 'u1';
+	local $gb::subprocessor_name = 'house levels';
+	ok($subs::heartbeat_interval_ms >= 5000, 'the heartbeat throttle is many beats inside the shortest lease');
+	is(&subs::subprocessor_heartbeat('house levels'), 1, 'the first heartbeat sends');
+	$now += 2000;
+	is(&subs::subprocessor_heartbeat('house levels'), 0, 'a repeat two seconds later is throttled');
+	$now += 9000;
+	is(&subs::subprocessor_heartbeat('house levels'), 1, 'eleven seconds after the last it sends again');
+	is(scalar @sent, 2, 'two heartbeats went down the socket');
+	is($sent[0]->{'status'}, 'heartbeat', 'with the heartbeat status');
 }
 
 # Every resident job President starts is in the map: a missing entry would still

@@ -1,3 +1,4 @@
+#!/usr/bin/perl
 package subs;
 
 # Process: the warranty and heartbeat a subprocessor stamps on its record, and
@@ -360,13 +361,19 @@ sub subprocessor_lost_resident {
 
 # Prove this subprocessor is still working. A resident loop calls this once per
 # turn; the master stamps heartbeat_at on the record and the reaper expires a
-# lease that has gone quiet. Throttled to once a second, so a tight loop does not
-# flood the socket. The wrapper sets $gb::subprocessor_uuid/name for the child.
+# lease that has gone quiet. Throttled to once every ten seconds: the shortest
+# lease in %HEARTBEAT is two minutes, and a phone's resident loops otherwise
+# woke the master about twenty-five times a second, costing it several percent
+# of a core to decode heartbeats the leases did not need. The wrapper sets
+# $gb::subprocessor_uuid/name for the child.
 our $heartbeat_sent_at;
+our $heartbeat_interval_ms = 10_000;
 sub subprocessor_heartbeat {
 	my ($name) = @_;
 	my $now = &subs::rightNow();
-	return 0 if defined $heartbeat_sent_at && $now - $heartbeat_sent_at < 1000;
+	my $interval = (defined $heartbeat_interval_ms && $heartbeat_interval_ms =~ /^\d+$/ && $heartbeat_interval_ms > 0)
+		? $heartbeat_interval_ms : 10_000;
+	return 0 if defined $heartbeat_sent_at && $now - $heartbeat_sent_at < $interval;
 	$heartbeat_sent_at = $now;
 	my $file = &subs::home('~/.process_watch');
 	return 0 unless $file && (JawnOS::Transport::tcp() || -e $file);

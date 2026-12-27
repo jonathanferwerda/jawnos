@@ -409,6 +409,13 @@ sub utility_functions() {
 	# the guard never matched and the blob was rewritten, and every tab pinged,
 	# every five seconds.
 	our $utility_controls_json;
+	# The same blob's meaningful state (no per-run stamps) and when it was last
+	# persisted, so a volatile stamp alone waits for the slower refresh below.
+	our $utility_controls_stable;
+	our $utility_controls_saved_at;
+	# A volatile-only change is still written at this cadence, so the panel's
+	# run times stay fresh without a settings write every five seconds.
+	our $utility_controls_refresh_ms = 60_000;
 	# The last navigation toggle the worker stored, so it can name the change in
 	# the log (see the store below) - the other half of tracing a job that reads
 	# off with nobody touching it.
@@ -611,30 +618,39 @@ sub utility_functions() {
 				}
 			}
 			if ($writable == 1) {
-				my $jcontrols = encode_json $controls;
-				# Only persist + broadcast when something actually changed. This used
-				# to rewrite the setting and message every tab several times a minute
-				# even when nothing had moved.
-				if (!defined $utility_controls_json || $jcontrols ne $utility_controls_json) {
-					# Stamp our own row's age before persisting so a peer merging this blob
-					# keeps OUR copy of our row over its staler one (merge_database merges
-					# the utility blob per key by __settings.last_change), and so the
-					# last-run time a peer's card shows tracks us.
-					$controls->{$signatorial}->{'__settings'}->{'last_change'} = &subs::rightNow();
-					# This row is the runtime's own now: record the stamp just written, or
-					# the next tick sees a newer stored value and adopts its own row back
-					# over the live one - throwing away the last_run/lasted_run a worker had
-					# just set, and re-attaching every job's subroutine, every few seconds.
-					&subs::utility_runtime_stamped($gb::timeouts, $controls->{$signatorial}->{'__settings'}->{'last_change'});
-					$jcontrols = encode_json $controls;
-					my $navnow = $controls->{$signatorial}->{'navigation'}->{'toggle'} // '-';
-					if (($utility_nav_seen{$signatorial} // '') ne $navnow) {
-						&subs::log_writer('utility worker store: navigation=' . $navnow . ' for ' . substr($signatorial, 0, 8));
-						$utility_nav_seen{$signatorial} = $navnow;
+				my $stable = &subs::utility_controller_fingerprint($controls);
+				my $saved_now = &subs::rightNow();
+				my $stable_changed = !defined $utility_controls_stable || $stable ne $utility_controls_stable;
+				my $refresh = $utility_controls_refresh_ms > 0 ? $utility_controls_refresh_ms : 60_000;
+				my $stale = !defined $utility_controls_saved_at || ($saved_now - $utility_controls_saved_at) >= $refresh;
+				if ($dirty || $stable_changed || $stale) {
+					my $jcontrols = encode_json $controls;
+					# Only persist + broadcast when something actually changed. This used
+					# to rewrite the setting and message every tab several times a minute
+					# even when nothing had moved.
+					if (!defined $utility_controls_json || $jcontrols ne $utility_controls_json) {
+						# Stamp our own row's age before persisting so a peer merging this blob
+						# keeps OUR copy of our row over its staler one (merge_database merges
+						# the utility blob per key by __settings.last_change), and so the
+						# last-run time a peer's card shows tracks us.
+						$controls->{$signatorial}->{'__settings'}->{'last_change'} = &subs::rightNow();
+						# This row is the runtime's own now: record the stamp just written, or
+						# the next tick sees a newer stored value and adopts its own row back
+						# over the live one - throwing away the last_run/lasted_run a worker had
+						# just set, and re-attaching every job's subroutine, every few seconds.
+						&subs::utility_runtime_stamped($gb::timeouts, $controls->{$signatorial}->{'__settings'}->{'last_change'});
+						$jcontrols = encode_json $controls;
+						my $navnow = $controls->{$signatorial}->{'navigation'}->{'toggle'} // '-';
+						if (($utility_nav_seen{$signatorial} // '') ne $navnow) {
+							&subs::log_writer('utility worker store: navigation=' . $navnow . ' for ' . substr($signatorial, 0, 8));
+							$utility_nav_seen{$signatorial} = $navnow;
+						}
+						$utility_controls_json = $jcontrols;
+						&subs::setting_setter({ app => '__president', setting => 'utility_controller', value => $jcontrols });
+						&Websocket::send('tab', { utility_controller => 'yes' });
 					}
-					$utility_controls_json = $jcontrols;
-					&subs::setting_setter({ app => '__president', setting => 'utility_controller', value => $jcontrols });
-					&Websocket::send('tab', { utility_controller => 'yes' });
+					$utility_controls_stable = $stable;
+					$utility_controls_saved_at = $saved_now;
 				}
 			}
 		}

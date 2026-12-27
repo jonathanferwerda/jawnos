@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-27
 
+- v0.1.7563 - phone idle CPU: throttle subprocessor heartbeats and stop the 5s utility_controller rewrite
 - v0.1.7562 - land-warden: send the CSRF Origin/Referer + XHR headers with the Handbook note (job 00000385)
 - v0.1.7561 - jawn-web: capture canvas layouts with an injected appointment payload
 - v0.1.7560 - jawn-web Android: A8.2 multiprocess content process host, surface frame binding and crash relaunch

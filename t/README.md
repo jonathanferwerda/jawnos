@@ -164,7 +164,7 @@ because the number orders the directory, it does not classify it.
 | `14-warranty.t` | a warranty is one value for the house, not one per device; a renewal re-anchors every record |
 | `15-tier.t` | the privilege tiers behind `hooks.pl`'s `before_dispatch`, anchoring, the unknown privilege |
 | `16-sync-lock.t` | the pull marker: claim vs live pid bounds, dead and legacy markers, idle values |
-| `17-utility-runtime.t` | utility adoption: `lasted_run` is process state, and the tunnels stall bound |
+| `17-utility-runtime.t` | utility adoption: `lasted_run` is process state, the tunnels stall bound, and the controller fingerprint that ignores per-run stamps |
 | `18-serving-probe.t` | `probe.pl` answers the master's liveness question for `./jawn`'s watchdog |
 | `19-ai-limits.t` | a rate limit is not "out of credit": it clears in seconds, or at a clock time the provider states |
 | `22-peer-address.t` | peer manager candidates: a stale LAN/loopback manager falls back to the fqdn, tunnel rows keep theirs |

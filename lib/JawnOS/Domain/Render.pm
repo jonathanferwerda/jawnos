@@ -1,3 +1,4 @@
+#!/usr/bin/perl
 package subs;
 
 # Render: extracted from subroutines.pl (package subs). Loaded on
@@ -1151,6 +1152,42 @@ sub utility_runtime_window {
 	$sum += $_ for @window;
 	my $average = @window ? int($sum / scalar(@window) + 0.5) : undef;
 	return (\@window, $average);
+}
+
+# The utility_controller blob is written whenever its JSON changes, but the
+# runtime stamps change every time a job runs - even a watcher that returned
+# without doing anything. A phone running the 4s claim watcher rewrote the 9 KB
+# synced settings row every five seconds for that alone. This fingerprint keeps
+# the fields a person or a peer acts on (toggles, schedules, status, effect,
+# pools, intervals) and drops the per-run stamps, so the same blob can wait for
+# the slower runtime refresh. __settings is only a sync stamp and is dropped too.
+our @UTILITY_CONTROLLER_VOLATILE = qw(
+	last_run last_attempt last_runtime last_runtimes runtime_avg
+	last_cpu last_cpus cpu_avg lasted_run
+);
+sub utility_controller_fingerprint {
+	my ($controls) = @_;
+	return '' unless ref $controls eq 'HASH';
+	my %stable;
+	for my $machine (sort keys %{$controls}) {
+		my $row = $controls->{$machine};
+		next unless ref $row eq 'HASH';
+		my %out;
+		for my $key (sort keys %{$row}) {
+			next if $key eq '__settings';
+			my $v = $row->{$key};
+			if (ref $v eq 'HASH') {
+				my %job = %{$v};
+				delete @job{@UTILITY_CONTROLLER_VOLATILE};
+				$out{$key} = \%job;
+			}
+			else {
+				$out{$key} = $v;
+			}
+		}
+		$stable{$machine} = \%out;
+	}
+	return JSON::PP->new->utf8->canonical->encode(\%stable);
 }
 
 # One tick's job costs, as the log names them: `name wall/cpums` for every job

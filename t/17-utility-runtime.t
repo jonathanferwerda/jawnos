@@ -1,3 +1,4 @@
+#!/usr/bin/perl
 # tests-for: lib/JawnOS/Domain/Render.pm
 # covers:    `subs::utility_adopt_runtime` and `subs::tunnels_stall_duty` decide what a stored utility row means to a fresh...
 
@@ -96,5 +97,39 @@ is($average, 3000, 'and averages the window');
 ($window, $average) = subs::utility_runtime_window('nonsense', 'x', 0);
 is_deeply($window, [], 'an absent history and a non-number add nothing');
 ok(!defined $average, 'and there is no average yet');
+
+# The utility controller's fingerprint ignores per-run stamps and the sync stamp,
+# so a watcher that runs every few seconds does not force a settings write for
+# the whole 9 KB blob; a real status, effect, toggle or pool change still does.
+{
+	my $controls = {
+		sig1 => {
+			__settings => { last_change => 10 },
+			claim_watch => { toggle => 'on', interval => 4, status => 'good',
+				last_run => 100, last_attempt => 100, last_runtime => 0, last_effect => 'not in view',
+				last_runtimes => [0], runtime_avg => 0, last_cpu => 0, cpu_avg => 0, lasted_run => 100 },
+			other => { toggle => 'off', interval => 60 },
+		},
+	};
+	my $base = subs::utility_controller_fingerprint($controls);
+	ok(length $base, 'the fingerprint is a JSON string');
+	$controls->{'sig1'}{'claim_watch'}{'last_run'} = 5000;
+	$controls->{'sig1'}{'claim_watch'}{'last_attempt'} = 5000;
+	$controls->{'sig1'}{'claim_watch'}{'last_runtime'} = 12;
+	$controls->{'sig1'}{'claim_watch'}{'runtime_avg'} = 4;
+	$controls->{'sig1'}{'claim_watch'}{'cpu_avg'} = 2;
+	$controls->{'sig1'}{'claim_watch'}{'lasted_run'} = 5000;
+	$controls->{'sig1'}{'__settings'}{'last_change'} = 5050;
+	is(subs::utility_controller_fingerprint($controls), $base,
+		'run stamps and the sync stamp do not change the fingerprint');
+	$controls->{'sig1'}{'claim_watch'}{'status'} = 'bad';
+	isnt(subs::utility_controller_fingerprint($controls), $base, 'a status change does');
+	$controls->{'sig1'}{'claim_watch'}{'status'} = 'good';
+	$controls->{'sig1'}{'claim_watch'}{'last_effect'} = 'claim board: not a computer or server';
+	isnt(subs::utility_controller_fingerprint($controls), $base, 'an effect change does');
+	$controls->{'sig1'}{'claim_watch'}{'last_effect'} = 'not in view';
+	$controls->{'sig1'}{'claim_watch'}{'toggle'} = 'off';
+	isnt(subs::utility_controller_fingerprint($controls), $base, 'a toggle change does');
+}
 
 done_testing();

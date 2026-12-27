@@ -187,7 +187,9 @@ hint for the dispatcher, not a Prefork pool.
 Process identity, state, CPU ticks and the process-group scan live in
 `lib/JawnOS/Platform/Process.pm` with the Linux `/proc` backend;
 `parent_guard.pl`, `Domain/Process.pm` and `Ble/Guard.pm` call it and keep
-their own rules. Interfaces, the default gateway, the gateway MAC and `ip neigh`
+their own rules. A resident loop's process-watch heartbeat is throttled to once
+every ten seconds (the shortest heartbeat lease is two minutes), so a phone's
+resident loops do not wake the master once a second each. Interfaces, the default gateway, the gateway MAC and `ip neigh`
 live in `lib/JawnOS/Platform/Net.pm`; `Device.pm`, `Edt.pm` and
 `manager_configure2.pm` call it. Avahi browse/publish lives in
 `lib/JawnOS/Platform/Mdns.pm`; `Edt.pm` and `Network.pm` call it. A platform
