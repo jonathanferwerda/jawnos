@@ -5650,7 +5650,7 @@ sub coding_execute($c, $action, $touched, $opt = undef) {
 		my $do = $action->{'do'};
 		$do = 'list' unless defined $do && !ref $do && length "$do";
 		$do = lc "$do";
-		my @team_cmds = qw(create join add start remove leader status roster list send reply receive wait ack result close heartbeat reap peasant);
+		my @team_cmds = qw(create join add start remove leader status roster list send reply receive wait ack result close heartbeat reap peasant feedback);
 		return 'refused: team do must be one of ' . join(', ', @team_cmds)
 			unless grep { $_ eq $do } @team_cmds;
 		my $agent = &subs::coding_claim_agent($claim_scope);
@@ -5693,6 +5693,35 @@ sub coding_execute($c, $action, $touched, $opt = undef) {
 			push @pargv, '--notify' if $action->{'notify'} && "$action->{'notify'}" ne '0';
 			local $ENV{'JAWNOS_AGENT'} = $agent;
 			my ($out) = $coding_tool_run->([ $^X, $script, @pargv ], 30, $repo);
+			$out = defined $out ? &subs::coding_text_chars($out) : '';
+			if (length $out > 8000) { $out = substr($out, 0, 8000) . "\n... [trimmed]"; }
+			return $out =~ /\S/ ? $out : '(no output)';
+		}
+		if ($do eq 'feedback') {
+			my $op = lc(defined $action->{'op'} && !ref $action->{'op'} ? "$action->{'op'}" : '');
+			$op =~ s/^\s+|\s+$//g if defined $op;
+			if (!length $op) {
+				my $t = $action->{'text'};
+				$op = (defined $t && !ref $t && length "$t") ? 'add' : 'list';
+			}
+			return 'refused: feedback op must be add or list' unless $op eq 'add' || $op eq 'list';
+			my @fargv = ('feedback', $op, '--json');
+			push @fargv, '--from', $agent if $op eq 'add';
+			if (defined $action->{'id'} && !ref $action->{'id'} && length "$action->{'id'}") {
+				push @fargv, '--id', "$action->{'id'}";
+			}
+			if ($op eq 'add' && defined $action->{'text'} && !ref $action->{'text'} && length "$action->{'text'}") {
+				push @fargv, '--text', "$action->{'text'}";
+			}
+			if (defined $action->{'kind'} && !ref $action->{'kind'} && length "$action->{'kind'}") {
+				push @fargv, '--kind', "$action->{'kind'}";
+			}
+			if ($op eq 'list' && defined $action->{'limit'} && !ref $action->{'limit'}
+				&& "$action->{'limit'}" =~ /^\d+$/ && $action->{'limit'} > 0) {
+				push @fargv, '--limit', "$action->{'limit'}";
+			}
+			local $ENV{'JAWNOS_AGENT'} = $agent;
+			my ($out) = $coding_tool_run->([ $^X, $script, @fargv ], 30, $repo);
 			$out = defined $out ? &subs::coding_text_chars($out) : '';
 			if (length $out > 8000) { $out = substr($out, 0, 8000) . "\n... [trimmed]"; }
 			return $out =~ /\S/ ? $out : '(no output)';

@@ -271,7 +271,8 @@ sub agent_team_join_note_text {
 	return "team $id: worker $worker joined$where. You are the leader ($lead) of team $id$job. "
 		. "Delegate a disjoint slice: agent_teams.pl send --id $id --from $lead --to team:$id/$worker --type assign --corr <corr> --text \"...\"; "
 		. "collect ack/result with: agent_teams.pl wait --id $id --agent $lead; "
-		. "heartbeat and lease/reap recover a lost worker. Addresses: leader, all, team:$id, team:$id/<agent>.";
+		. "heartbeat and lease/reap recover a lost worker. Addresses: leader, all, team:$id, team:$id/<agent>. "
+		. "When the team finishes, leave recommendations for the team system: agent_teams.pl feedback add --id $id --from <agent> --text \"...\".";
 }
 
 # Self-join: any runtime (Zed MCP, opencode, a Coding thread, a third-party

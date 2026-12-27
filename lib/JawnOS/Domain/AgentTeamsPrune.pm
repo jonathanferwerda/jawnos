@@ -148,15 +148,18 @@ sub agent_team_prune {
 		? int($o{'dead_grace'}) : 3600;
 	my $claim_ttl = (defined $o{'claim_ttl'} && !ref $o{'claim_ttl'} && "$o{'claim_ttl'}" =~ /^\d+$/)
 		? int($o{'claim_ttl'}) : 12 * 3600;
+	my $f_days = (defined $o{'feedback_days'} && !ref $o{'feedback_days'} && "$o{'feedback_days'}" =~ /^\d+$/)
+		? int($o{'feedback_days'}) : 90;
 	my $dry = $o{'dry_run'} ? 1 : 0;
 	my $m_cut = $now - $m_days * 86400;
 	my $t_cut = $now - $t_days * 86400;
+	my $f_cut = $now - $f_days * 86400;
 	my $board = agent_team_board_dir($common);
 	my $tdir = agent_team_teams_dir($common);
 	my $mdir = agent_team_messages_dir($common);
 	my $ddir = "$board/delivered";
 	my $info = agent_team_with_lock($common, sub {
-		my (@teams, @msgs, @del);
+		my (@teams, @msgs, @del, @feedback);
 		my $del_removed = 0;
 		my $live = _prune_live_recipients($board, $now, $claim_ttl);
 		# 1. old abandoned team rosters
@@ -245,11 +248,27 @@ sub agent_team_prune {
 				}
 			}
 		}
+		my $fdir = "$board/team-feedback";
+		if (opendir(my $dh, $fdir)) {
+			my @names = sort grep { /^\d+[.]json$/ } readdir($dh);
+			closedir $dh;
+			for my $name (@names) {
+				my $row = agent_team_read_json("$fdir/$name");
+				next unless ref $row eq 'HASH';
+				my $when = int($row->{'created_at'} || $row->{'updated_at'} || 0);
+				next unless $when > 0 && $when < $f_cut;
+				my $fid = (defined $row->{'id'} && !ref $row->{'id'} && length "$row->{'id'}")
+					? "$row->{'id'}" : do { (my $n = $name) =~ s/[.]json$//; $n };
+				push @feedback, $fid;
+				unlink "$fdir/$name" unless $dry;
+			}
+		}
 		return {
 			teams => [ sort @teams ],
 			messages => [ sort @msgs ],
 			delivered => \@del,
 			delivered_removed => $del_removed,
+			feedback => [ sort @feedback ],
 		};
 	});
 	my $ans = {
@@ -258,12 +277,15 @@ sub agent_team_prune {
 		now => $now,
 		messages_days => $m_days,
 		teams_days => $t_days,
+		feedback_days => $f_days,
 		teams_removed => scalar(@{ $info->{'teams'} || [] }),
 		messages_removed => scalar(@{ $info->{'messages'} || [] }),
 		delivered_removed => ($info->{'delivered_removed'} // 0),
+		feedback_removed => scalar(@{ $info->{'feedback'} || [] }),
 		teams => ($info->{'teams'} || []),
 		messages => ($info->{'messages'} || []),
 		delivered => ($info->{'delivered'} || []),
+		feedback => ($info->{'feedback'} || []),
 	};
 	return ($ans, '');
 }

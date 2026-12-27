@@ -39,7 +39,7 @@ if (@ARGV && $ARGV[0] !~ /^-/) {
 	$cmd = shift @ARGV;
 }
 
-my ($prune_messages_days, $prune_teams_days, $prune_dry_run);
+my ($prune_messages_days, $prune_teams_days, $prune_feedback_days, $prune_dry_run);
 {
 	my @keep;
 	for (my $i = 0; $i < @ARGV; $i++) {
@@ -48,6 +48,8 @@ my ($prune_messages_days, $prune_teams_days, $prune_dry_run);
 		if ($a =~ /^--messages-days=(.*)$/) { $prune_messages_days = $1; next; }
 		if ($a eq '--teams-days' && defined $ARGV[$i + 1]) { $prune_teams_days = $ARGV[++$i]; next; }
 		if ($a =~ /^--teams-days=(.*)$/) { $prune_teams_days = $1; next; }
+		if ($a eq '--feedback-days' && defined $ARGV[$i + 1]) { $prune_feedback_days = $ARGV[++$i]; next; }
+		if ($a =~ /^--feedback-days=(.*)$/) { $prune_feedback_days = $1; next; }
 		if ($a eq '--dry-run') { $prune_dry_run = 1; next; }
 		push @keep, $a;
 	}
@@ -62,6 +64,7 @@ my %opt = (
 	notify => undef, wait => undef, timeout => undef, if_missing => 0, joins => undef,
 	character => undef, model => undef, 'model-reason' => undef, capabilities => undef,
 	note => undef, ttl => undef, 'reply-all' => 0, status => undef,
+	kind => undef, limit => undef,
 );
 GetOptions(
 	'agent=s'          => \$opt{'agent'},
@@ -96,11 +99,13 @@ GetOptions(
 	'timeout=i'        => \$opt{'timeout'},
 	'joins=i'          => \$opt{'joins'},
 	'if-missing'       => \$opt{'if_missing'},
+	'kind=s'           => \$opt{'kind'},
+	'limit=i'          => \$opt{'limit'},
 ) or usage(2);
 
 usage(0) if $opt{'help'};
 
-my @KNOWN = qw(create join add remove leader status roster list send reply receive ack result close close-team wait heartbeat reap prune peasant);
+my @KNOWN = qw(create join add remove leader status roster list send reply receive ack result close close-team wait heartbeat reap prune peasant feedback);
 unless (grep { $_ eq $cmd } @KNOWN) {
 	fail(2, "unknown command '$cmd' (want @KNOWN)");
 }
@@ -143,7 +148,9 @@ agent_teams.pl - durable leader/worker teams on the claim/job board
   reap    [--id T] [--from A] [--json]   # requeue expired leases, notify leaders
   close   --id T --from A [--text "..."] [--json]   # graceful shutdown message
   close-team --id T --from A [--text "..."] [--json]   # close team: members done, claims released
-  prune   [--messages-days N] [--teams-days N] [--dry-run] [--json]   # team/mailbox TTL prune
+  prune   [--messages-days N] [--teams-days N] [--feedback-days N] [--dry-run] [--json]   # team/mailbox/feedback TTL prune
+  feedback [add] --from A [--id T] --text "..." [--kind suggestion|bug|praise|workflow] [--json]
+  feedback list [--id T] [--from A] [--kind K] [--limit N] [--json]
 
 Peasantry (idle pool, lease capped at 1800s):
   peasant register --agent A [--character C] [--model M] [--thread N] [--host H] [--ttl SECS] [--json]
@@ -159,6 +166,7 @@ Peasantry (idle pool, lease capped at 1800s):
 Addresses: team:<id>, team:<id>/<agent>, leader, all, or a direct agent/claim/task.
 Teams and messages persist under <git-common-dir>/agent-claims/ (teams/, messages/).
 Peasants persist under <git-common-dir>/agent-claims/peasants/.
+Team feedback persists under <git-common-dir>/agent-claims/team-feedback/.
 USAGE
 	exit $code;
 }
@@ -218,6 +226,8 @@ my $close_lib = "$root/lib/JawnOS/Domain/AgentTeamsClose.pm";
 require $close_lib if -f $close_lib;
 my $prune_lib = "$root/lib/JawnOS/Domain/AgentTeamsPrune.pm";
 require $prune_lib if -f $prune_lib;
+my $feedback_lib = "$root/lib/JawnOS/Domain/AgentTeamsFeedback.pm";
+require $feedback_lib if -f $feedback_lib;
 
 my $agent = $opt{'agent'} // $opt{'from'} // default_agent();
 my $branch = current_branch();
@@ -572,12 +582,44 @@ elsif ($cmd eq 'prune') {
 	my ($res, $err) = subs::agent_team_prune($common,
 		(defined $prune_messages_days && $prune_messages_days =~ /^\d+$/ ? (messages_days => int($prune_messages_days)) : ()),
 		(defined $prune_teams_days && $prune_teams_days =~ /^\d+$/ ? (teams_days => int($prune_teams_days)) : ()),
+		(defined $prune_feedback_days && $prune_feedback_days =~ /^\d+$/ ? (feedback_days => int($prune_feedback_days)) : ()),
 		($prune_dry_run ? (dry_run => 1) : ()));
 	fail(1, $err) if $err;
 	my %out = %$res; delete $out{'ok'};
 	emit(\%out, "pruned " . ($res->{'teams_removed'} // 0) . " team(s), "
 		. ($res->{'messages_removed'} // 0) . " message(s), "
-		. ($res->{'delivered_removed'} // 0) . " delivered id(s)" . ($res->{'dry_run'} ? ' (dry run)' : ''));
+		. ($res->{'delivered_removed'} // 0) . " delivered id(s), "
+		. ($res->{'feedback_removed'} // 0) . " feedback record(s)" . ($res->{'dry_run'} ? ' (dry run)' : ''));
+}
+elsif ($cmd eq 'feedback') {
+	my $op = @ARGV ? lc shift(@ARGV) : '';
+	$op = (defined $opt{'text'} && !ref $opt{'text'} && length $opt{'text'}) ? 'add' : 'list' unless length $op;
+	if ($op eq 'add' || $op eq 'submit' || $op eq 'note') {
+		my $who = $opt{'from'} // $opt{'agent'} // default_agent();
+		my ($rec, $err) = subs::agent_team_feedback_add($common,
+			from => $who, text => $opt{'text'}, kind => $opt{'kind'},
+			(defined $id && length $id ? (team => $id) : ()));
+		fail(1, $err) if $err;
+		my $label = $rec->{'duplicate'} ? 'already recorded as' : 'recorded as';
+		emit({ feedback => $rec }, "team feedback $label $rec->{id} from $rec->{from}"
+			. (length($rec->{'team'} // '') ? " team=$rec->{'team'}" : '')
+			. ($rec->{'kind'} ? " kind=$rec->{'kind'}" : ''));
+	}
+elsif ($op eq 'list') {
+		my ($rows, $err) = subs::agent_team_feedback_list($common,
+			team => $id, from => $opt{'from'}, kind => $opt{'kind'}, limit => $opt{'limit'});
+		fail(1, $err) if $err;
+		my @lines = map {
+			'  ' . ($_->{'id'} // '') . ' [' . ($_->{'kind'} // 'suggestion') . '] '
+				. ($_->{'from'} // '') . (length($_->{'team'} // '') ? ' team=' . $_->{'team'} : '')
+				. ': ' . ($_->{'text'} // '')
+		} @$rows;
+		emit({ feedback => $rows, count => scalar(@$rows) },
+			'team feedback: ' . scalar(@$rows) . (@lines ? "\n" . join("\n", @lines) : ''));
+	}
+	else {
+		fail(2, "unknown feedback command '$op' (want add, list)");
+	}
 }
 
 exit 0;

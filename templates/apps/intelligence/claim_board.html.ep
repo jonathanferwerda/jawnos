@@ -11,6 +11,7 @@
 <% my $jobs = (ref $b->{'jobs'} eq 'ARRAY') ? $b->{'jobs'} : []; %>
 <% my $teams = (ref $b->{'teams'} eq 'ARRAY') ? $b->{'teams'} : []; %>
 <% my $peasants = (ref $b->{'peasants'} eq 'ARRAY') ? $b->{'peasants'} : []; %>
+<% my $team_feedback = (ref $b->{'team_feedback'} eq 'ARRAY') ? $b->{'team_feedback'} : []; %>
 <% my $counts = (ref $b->{'counts'} eq 'HASH') ? $b->{'counts'} : {}; %>
 <% my $ttl = (defined $b->{'ttl'} && $b->{'ttl'} =~ /^\d+$/) ? int($b->{'ttl'}) : 12 * 3600; %>
 <% my $dur = sub {
@@ -570,6 +571,27 @@ my $prog_all_pct = $prog_all_total > 0 ? int($prog_all_done * 100 / $prog_all_to
 		</div>
 		</div>
 		<% } %>
+		</div>
+		<div class="claim_team_feedback">
+			<b><%= &subs::ui('Team feedback') %></b>
+			<span class="intelligence_sub"><%= scalar @{$team_feedback} %> <%= &subs::ui('recommendations') %></span>
+			<% if (!@{$team_feedback}) { %>
+				<p class="intelligence_empty"><%= &subs::ui('No team feedback yet.') %></p>
+			<% } else { %>
+			<ul class="claim_team_feedback_list">
+				<% foreach my $f (@{$team_feedback}) { %>
+				<% my $ft = int($f->{'created_at'} || 0); my $ft_age = $ft > 0 ? time() - $ft : 0; $ft_age = 0 if $ft_age < 0; %>
+				<li class="claim_team_feedback_row" data-feedback-id="<%= $f->{'id'} %>">
+					<b><%= $f->{'from'} || '?' %></b>
+					<% if (length($f->{'team'} // '')) { %><span class="claim_path">team <%= $f->{'team'} %></span><% } %>
+					<% if (length($f->{'role'} // '')) { %><span class="claim_path"><%= $f->{'role'} %></span><% } %>
+					<% if (length($f->{'kind'} // '')) { %><span class="claim_path"><%= $f->{'kind'} %></span><% } %>
+					<span class="claim_meta_right"><%= $ft > 0 ? $dur->($ft_age) : '' %></span>
+					<% if (length($f->{'text'} // '')) { %><span class="claim_team_feedback_text"><%= $f->{'text'} %></span><% } %>
+				</li>
+				<% } %>
+			</ul>
+			<% } %>
 		</div>
 	</div>
 	<% } %>

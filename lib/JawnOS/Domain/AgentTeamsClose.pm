@@ -23,6 +23,8 @@ sub agent_team_close {
 	$from =~ s/^\s+|\s+$//g if defined $from;
 	return (undef, 'from required') unless defined $from && length $from;
 	my $text = (defined $o{'text'} && !ref $o{'text'} && length $o{'text'}) ? "$o{'text'}" : 'team closed';
+	my $feedback_nudge = "Record any team-system feedback: agent_teams.pl feedback add --id $id --from <agent> --text \"...\".";
+	$text .= " $feedback_nudge" unless index($text, 'agent_teams.pl feedback') >= 0;
 	# The advisory shutdown note goes to the other members (or all of them when
 	# the closer is not a member, such as the board). No threads are stopped.
 	my ($note, $serr) = agent_team_send($common, $id, $from, 'all', $text, type => 'shutdown', priority => 'high');

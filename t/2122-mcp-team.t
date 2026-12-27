@@ -72,6 +72,8 @@ copy("$root/lib/JawnOS/Domain/ClaimMessages.pm", "$repo/lib/JawnOS/Domain/ClaimM
 	or die "copy ClaimMessages.pm: $!";
 copy("$root/lib/JawnOS/Domain/AgentTeams.pm", "$repo/lib/JawnOS/Domain/AgentTeams.pm")
 	or die "copy AgentTeams.pm: $!";
+copy("$root/lib/JawnOS/Domain/AgentTeamsFeedback.pm", "$repo/lib/JawnOS/Domain/AgentTeamsFeedback.pm")
+	or die "copy AgentTeamsFeedback.pm: $!";
 
 is(git_in($repo, 'init', '-q'), 0, 'temp repo initialised');
 git_in($repo, 'config', 'user.email', 'team-mcp@example.test');
@@ -169,6 +171,15 @@ my ($code, $msgs, $err) = run_mcp_steps($repo,
 		action => 'wait', id => 'web', agent => 'lead-web', joins => 1, wait => 1,
 		worktree => 'task', scope => 'teamscope01',
 	}),
+	call(10, 'jawnos_team', {
+		action => 'feedback', op => 'add', id => 'web', kind => 'suggestion',
+		text => 'leases should default to ten minutes',
+		worktree => 'task', scope => 'teamscope01',
+	}),
+	call(11, 'jawnos_team', {
+		action => 'feedback', op => 'list', id => 'web', kind => 'suggestion',
+		worktree => 'task', scope => 'teamscope01',
+	}),
 );
 
 is($code, 0, 'team MCP session exits 0') or diag("stderr: $err");
@@ -210,6 +221,15 @@ my $wj = $msgs->[8]{result}{content}[0]{text} // '';
 is($msgs->[8]{result}{isError}, 0, 'wait --joins succeeds through MCP') or diag($wj);
 like($wj, qr/"ready":true/, 'wait --joins reports ready');
 like($wj, qr/"joined":1/, 'wait --joins counts the helper');
+my $fb_add = $msgs->[9]{result}{content}[0]{text} // '';
+is($msgs->[9]{result}{isError}, 0, 'feedback add succeeds through MCP') or diag($fb_add);
+like($fb_add, qr/"kind":"suggestion"/, 'feedback add records the kind');
+like($fb_add, qr/"team":"web"/, 'feedback add records the team');
+like($fb_add, qr/"from":"[^"]*teamscope01"/, 'feedback add attributes the MCP thread');
+my $fb_list = $msgs->[10]{result}{content}[0]{text} // '';
+is($msgs->[10]{result}{isError}, 0, 'feedback list succeeds through MCP') or diag($fb_list);
+like($fb_list, qr/leases should default to ten minutes/, 'feedback list returns the recommendation');
+like($fb_list, qr/"count":1/, 'feedback list reports the count');
 
 my @team_files = glob("$repo/.git/agent-claims/teams/*.json");
 ok(@team_files >= 1, 'team roster persisted to the shared temp board');
@@ -220,6 +240,9 @@ ok((grep { $_ eq 'reap' } @$action_enum), 'the schema offers the reap action');
 ok((grep { $_ eq 'join' } @$action_enum), 'the schema offers the join action');
 ok(exists $team_tool->{inputSchema}{properties}{joins}, 'the schema offers joins');
 ok(exists $team_tool->{inputSchema}{properties}{if_missing}, 'the schema offers if_missing');
+ok((grep { $_ eq 'feedback' } @$action_enum), 'the schema offers the feedback action');
+ok(exists $team_tool->{inputSchema}{properties}{kind}, 'the schema offers kind for feedback');
+ok(exists $team_tool->{inputSchema}{properties}{limit}, 'the schema offers limit for feedback list');
 like($team_tool->{description} // '', qr/agent_teams\.pl/, 'the description names the team CLI');
 
 done_testing;

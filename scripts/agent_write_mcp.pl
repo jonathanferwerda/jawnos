@@ -1262,17 +1262,19 @@ sub tool_list {
 		},
 		{
 			name => 'jawnos_team',
-			description => 'Durable leader/worker agent teams on the shared claim/job board (scripts/agent_teams.pl): dynamic roster, correlated assign/ack/result mailboxes, leases and wake. Actions: create (optional id and if_missing to reuse an existing team), join (any runtime - Zed MCP, opencode, Coding thread or third-party IDE - adds itself to an existing team and notifies the leader), add (with leader+notify for the dynamic "you are leader" join piggyback), remove, leader, status, roster, list, send, receive, wait (bounded long-poll; joins:N waits until N other agents have joined), ack, result, close, heartbeat, reap, peasant (op: register/park, await (park and bounded wait up to 1800s), list, take/conscript, return, heartbeat, reap, remove). Peasantry is the idle-worker pool merged into the Teams board; result/close returns a busy peasant to the pool. Team messages reuse the claim high/emergency piggyback and reach this thread at the next tool result; there is no mid-turn inject. Zed MCP and house Coding threads address the same roster via agent/thread/host. Pass worktree/cwd to target a checkout and scope on every call.',
+			description => 'Durable leader/worker agent teams on the shared claim/job board (scripts/agent_teams.pl): dynamic roster, correlated assign/ack/result mailboxes, leases and wake. Actions: create (optional id and if_missing to reuse an existing team), join (any runtime - Zed MCP, opencode, Coding thread or third-party IDE - adds itself to an existing team and notifies the leader), add (with leader+notify for the dynamic "you are leader" join piggyback), remove, leader, status, roster, list, send, receive, wait (bounded long-poll; joins:N waits until N other agents have joined), ack, result, close, heartbeat, reap, peasant (op: register/park, await (park and bounded wait up to 1800s), list, take/conscript, return, heartbeat, reap, remove), feedback (op add with text and optional kind and team id records a recommendation for the team system; op list reads them newest first, with optional kind and limit). Peasantry is the idle-worker pool merged into the Teams board; result/close returns a busy peasant to the pool. Team messages reuse the claim high/emergency piggyback and reach this thread at the next tool result; there is no mid-turn inject. Zed MCP and house Coding threads address the same roster via agent/thread/host. Pass worktree/cwd to target a checkout and scope on every call.',
 			inputSchema => {
 				type => 'object',
 				properties => {
-					action => { type => 'string', enum => ['create','join','add','remove','leader','status','roster','list','send','reply','receive','wait','ack','result','close','heartbeat','reap','peasant'], description => 'team subcommand; list is the default; join adds the acting agent to an existing team; reply answers a message in the team mailbox (reply_to, reply_all, status); peasant wraps the idle-worker pool' },
+					action => { type => 'string', enum => ['create','join','add','remove','leader','status','roster','list','send','reply','receive','wait','ack','result','close','heartbeat','reap','peasant','feedback'], description => 'team subcommand; list is the default; join adds the acting agent to an existing team; reply answers a message in the team mailbox (reply_to, reply_all, status); peasant wraps the idle-worker pool; feedback records or lists recommendations for the team system' },
 					op => { type => 'string', description => 'peasant: register/park, await (park and bounded wait), list, take/conscript, return/yield, heartbeat/ping, reap, remove/dismiss' },
 					character => { type => 'string', description => 'peasant register/await: character id for the work profile and model resolver' },
 					model => { type => 'string', description => 'peasant register/await: requested model; the character resolver names a fallback reason when unreachable' },
 					capabilities => { type => 'string', description => 'peasant register/await: comma or space separated capabilities' },
 					note => { type => 'string', description => 'peasant register/await: short note' },
 					ttl => { type => 'integer', description => 'peasant register/await/heartbeat/return: lease seconds, capped at 1800' },
+					kind => { type => 'string', description => 'feedback add/list: suggestion (default), bug, praise or workflow' },
+					limit => { type => 'integer', description => 'feedback list: cap the newest records returned (default 100)' },
 					id => { type => 'string', description => 'team id' },
 					to => { type => 'string', description => 'recipient address: team:<id>, team:<id>/<agent>, leader, all or an agent id' },
 					text => { type => 'string', description => 'message text (send/result/close)' },
@@ -5186,7 +5188,7 @@ sub call_team_tool {
 	my ($args) = @_;
 	$args = {} unless ref $args eq 'HASH';
 	my $scope = privacy_scope_arg($args);
-	my $e = check_keys($args, qw(action id op to text member role thread host leader notify type priority correlation_id reply_to reply_all status root_job task status since_id wait timeout all agent worktree cwd scope character model model_reason capabilities note ttl joins if_missing));
+	my $e = check_keys($args, qw(action id op to text member role thread host leader notify type priority correlation_id reply_to reply_all status root_job task status since_id wait timeout all agent worktree cwd scope character model model_reason capabilities note ttl joins if_missing kind limit));
 	return _bad_arg($e) if defined $e;
 
 	my ($root, $err) = claim_target($args, $scope);
@@ -5200,7 +5202,7 @@ sub call_team_tool {
 	return _bad_arg('agent must be a non-empty string') unless is_str($self) && length $self;
 
 	my $do = lc(defined $args->{'action'} && !ref $args->{'action'} ? "$args->{'action'}" : 'list');
-	my @cmds = qw(create join add remove leader status roster list send reply receive wait ack result close heartbeat reap peasant);
+	my @cmds = qw(create join add remove leader status roster list send reply receive wait ack result close heartbeat reap peasant feedback);
 	return _bad_arg("action must be one of: " . join(' ', @cmds))
 		unless grep { $_ eq $do } @cmds;
 
@@ -5246,6 +5248,25 @@ sub call_team_tool {
 		}
 		push @pargv, '--notify' if $args->{'notify'} && "$args->{'notify'}" ne '0';
 		return team_run($root, $scope, @pargv);
+	}
+
+	if ($do eq 'feedback') {
+		my $op = lc(defined $args->{'op'} && !ref $args->{'op'} ? "$args->{'op'}" : '');
+		if (!length $op) {
+			my $t = $ts->($args->{'text'});
+			$op = (defined $t && length $t) ? 'add' : 'list';
+		}
+		return _bad_arg('feedback op must be add or list') unless $op eq 'add' || $op eq 'list';
+		my @fargv = ('feedback', $op, '--json');
+		push @fargv, '--from', $self if $op eq 'add';
+		push @fargv, '--id', $id if defined $id && length $id;
+		my $ftext = $ts->($args->{'text'});
+		push @fargv, '--text', $ftext if $op eq 'add' && defined $ftext && length $ftext;
+		my $fkind = $ts->($args->{'kind'});
+		push @fargv, '--kind', $fkind if defined $fkind && length $fkind;
+		my $flimit = $args->{'limit'};
+		push @fargv, '--limit', "$flimit" if $op eq 'list' && defined $flimit && !ref $flimit && "$flimit" =~ /^\d+$/ && $flimit > 0;
+		return team_run($root, $scope, @fargv);
 	}
 
 	my @argv = ($do, '--json');

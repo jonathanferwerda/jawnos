@@ -476,6 +476,16 @@ my $_teams_token = sub {
 			push @parts, 'm/' . $name . ':' . $st[7] . ':' . $st[9];
 		}
 	}
+	my $fdir = $dir . '/team-feedback';
+	if (opendir(my $dh, $fdir)) {
+		my @names = sort grep { /^[0-9]+[.]json$/ } readdir($dh);
+		closedir $dh;
+		for my $name (@names) {
+			my @st = stat($fdir . '/' . $name);
+			next unless @st;
+			push @parts, 'f/' . $name . ':' . $st[7] . ':' . $st[9];
+		}
+	}
 	return @parts ? join('|', @parts) : 'none';
 };
 
@@ -567,6 +577,33 @@ my $_teams_run = sub {
 		@{ $msgs } = @{$msgs}[ -60 .. -1 ] if @$msgs > 60;
 	}
 	return [ map { $teams{$_} } @ids ];
+};
+
+# Team-system feedback records for the Teams panel (AgentTeamsFeedback.pm owns
+# the store; the board only reads them, newest first, capped for the payload).
+my $_team_feedback_run = sub {
+	my ($dir) = @_;
+	return [] unless defined $dir && length $dir;
+	my $fdir = $dir . '/team-feedback';
+	opendir(my $dh, $fdir) or return [];
+	my @names = sort grep { /^[0-9]+[.]json$/ } readdir($dh);
+	closedir $dh;
+	my @rows;
+	for my $name (@names) {
+		open(my $fh, '<:raw', $fdir . '/' . $name) or next;
+		local $/;
+		my $raw = <$fh> // '';
+		close $fh;
+		my $r = eval { decode_json($raw) };
+		next unless ref $r eq 'HASH';
+		push @rows, $r;
+	}
+	@rows = sort {
+		int($b->{'created_at'} || 0) <=> int($a->{'created_at'} || 0)
+			|| (($b->{'id'} // '') cmp ($a->{'id'} // ''))
+	} @rows;
+	@rows = @rows[0 .. 79] if @rows > 80;
+	return \@rows;
 };
 
 # --- the claim board's remote copy ------------------------------------------
@@ -873,6 +910,24 @@ my $_claim_view = sub {
 		};
 	}
 	@peasants = sort { ($a->{'status'} cmp $b->{'status'}) || ($a->{'agent'} cmp $b->{'agent'}) } @peasants;
+	my @team_feedback;
+	for my $f ( @{ (ref $raw->{'team_feedback'} eq 'ARRAY') ? $raw->{'team_feedback'} : [] } ) {
+		next unless ref $f eq 'HASH';
+		push @team_feedback, {
+			id => $_claim_text->($f->{'id'}),
+			team => $_claim_text->($f->{'team'}),
+			from => $_claim_text->($f->{'from'}),
+			role => $_claim_text->($f->{'role'}),
+			kind => $_claim_text->($f->{'kind'} // 'suggestion'),
+			root_job => $_claim_text->($f->{'root_job'}),
+			text => substr($_claim_text->($f->{'text'}), 0, 400),
+			created_at => int($f->{'created_at'} || 0),
+		};
+	}
+	@team_feedback = sort {
+		($b->{'created_at'} || 0) <=> ($a->{'created_at'} || 0)
+			|| (($b->{'id'} // '') cmp ($a->{'id'} // ''))
+	} @team_feedback;
 	my $unclaimed = scalar grep { !length ($_->{'claim'} // '') } @worktrees;
 	my $hard = scalar grep { $_->{'kind'} eq 'hard' } @overlaps;
 	my $strip = sub {
@@ -890,6 +945,7 @@ my $_claim_view = sub {
 		jobs => \@jobs,
 		teams => \@teams,
 		peasants => \@peasants,
+		team_feedback => \@team_feedback,
 	}));
 	my $ok = (exists $raw->{'ok'} && !$raw->{'ok'}) ? 0 : 1;
 	return {
@@ -904,12 +960,14 @@ my $_claim_view = sub {
 		jobs => \@jobs,
 		teams => \@teams,
 		peasants => \@peasants,
+		team_feedback => \@team_feedback,
 		counts => {
 			active => scalar @active, stale => scalar @stale,
 			overlaps => scalar @overlaps, hard => $hard,
 			hot => scalar(@overlaps) - $hard,
 			worktrees => scalar @worktrees, unclaimed => $unclaimed,
 			teams => scalar @teams, peasants => scalar @peasants,
+			team_feedback => scalar @team_feedback,
 		},
 		signature => $signature,
 	};
@@ -2526,6 +2584,7 @@ sub intelligence_claim_board {
 					$raw->{'jobs'} = (ref $jobs_raw eq 'HASH' && ref $jobs_raw->{'jobs'} eq 'ARRAY') ? $jobs_raw->{'jobs'} : [];
 						$raw->{'teams'} = $_teams_run->($dir);
 						$raw->{'peasants'} = $_peasants_run->($dir);
+						$raw->{'team_feedback'} = $_team_feedback_run->($dir);
 				}
 				my $expires = $now + 60;
 				my @wts;

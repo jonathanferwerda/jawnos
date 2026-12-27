@@ -183,6 +183,28 @@ like($board->{'jobs'}->[0]{'created_at'}, qr/^\d+$/, 'created_at is an epoch num
 		isnt(&subs::intelligence_claim_board(raw => $teams_moved, now => $now, ttl => 100)->{'signature'}, $teams_board->{'signature'}, 'a team change changes the signature');
 	}
 
+	# --- team-system feedback on the Teams board ---
+	{
+		my $fb_raw = {
+			ttl => 100,
+			team_feedback => [
+				{ id => '00000002', team => 'web1', from => 'worker-1', role => 'worker', kind => 'bug', root_job => '00000035', text => 'lease too short', created_at => $now - 5 },
+				{ id => '00000001', team => '', from => 'lead-1', kind => 'suggestion', text => 'add a roster search', created_at => $now - 50 },
+			],
+		};
+		my $fb_board = &subs::intelligence_claim_board(raw => $fb_raw, now => $now, ttl => 100);
+		is(ref $fb_board->{'team_feedback'}, 'ARRAY', 'the board carries the team feedback');
+		is(scalar @{ $fb_board->{'team_feedback'} }, 2, 'two feedback records are shaped');
+		is($fb_board->{'team_feedback'}->[0]->{'id'}, '00000002', 'newest feedback comes first');
+		is($fb_board->{'team_feedback'}->[0]->{'kind'}, 'bug', 'the feedback kind is carried');
+		is($fb_board->{'team_feedback'}->[0]->{'role'}, 'worker', 'the feedback author role is carried');
+		is($fb_board->{'team_feedback'}->[0]->{'root_job'}, '00000035', 'the feedback root job is carried');
+		is($fb_board->{'team_feedback'}->[0]->{'created_at'}, $now - 5, 'the feedback time is carried');
+		is($fb_board->{'counts'}->{'team_feedback'}, 2, 'the feedback count is carried');
+		my $fb_moved = { %$fb_raw, team_feedback => [ { %{ $fb_raw->{'team_feedback'}->[0] }, text => 'changed' }, $fb_raw->{'team_feedback'}->[1] ] };
+		isnt(&subs::intelligence_claim_board(raw => $fb_moved, now => $now, ttl => 100)->{'signature'}, $fb_board->{'signature'}, 'a feedback change changes the signature');
+	}
+
 	# --- peasantry pool on the merged Teams board ---
 	{
 		my $praw = {

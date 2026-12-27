@@ -545,6 +545,23 @@ subtest 'team coordinates leader/worker boards via agent_teams.pl' => sub {
 	like($wait_joins, qr/--joins 3/, 'wait passes the wanted join count');
 	like($wait_joins, qr/--wait 25/, 'wait --joins is bounded under the runner timeout');
 
+	my $fb_add = act({ action => 'team', do => 'feedback', id => 'web',
+		text => 'leases should be longer', kind => 'bug' });
+	like($fb_add, qr/TEAM: feedback add --json --from coding-agent/,
+		'feedback add runs as the Coding agent');
+	like($fb_add, qr/--id web/, 'feedback add passes the team id');
+	like($fb_add, qr/--text leases should be longer/, 'feedback add passes the text');
+	like($fb_add, qr/--kind bug/, 'feedback add passes the kind');
+	my $fb_list = act({ action => 'team', do => 'feedback', op => 'list', id => 'web',
+		kind => 'suggestion', limit => 5 });
+	like($fb_list, qr/TEAM: feedback list --json/, 'feedback list runs the list op');
+	like($fb_list, qr/--kind suggestion/, 'feedback list filters by kind');
+	like($fb_list, qr/--limit 5/, 'feedback list passes the limit');
+	like(act({ action => 'team', do => 'feedback' }), qr/TEAM: feedback list --json/,
+		'feedback defaults to list without text');
+	like(act({ action => 'team', do => 'feedback', op => 'fly' }), qr/^refused: feedback op must be/,
+		'an unknown feedback op is refused');
+
 	like(act({ action => 'team', do => 'fly' }), qr/^refused: team do must be/,
 		'an unknown team action is refused');
 	like(act({ action => 'team', do => 'add', id => '00000007' }), qr/^refused: team add wants a member/,
