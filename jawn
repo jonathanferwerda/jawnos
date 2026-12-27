@@ -107,6 +107,21 @@ my $encoder = Sereal::Encoder->new({ compress => SRL_ZSTD, compress_level => 3 }
 my $decoder = Sereal::Decoder->new();
 no warnings 'uninitialized';
 
+# ReadWriteFork waits for its child through Mojo::IOLoop::ReadWriteFork::SIGCHLD,
+# whose waitpid(WNOHANG) runs on a recurring 0.05s timer (its WAIT_PID_INTERVAL
+# constant, read when the module loads). The tree child lives for hours, so the
+# module default woke the master 20 times a second for the whole session -
+# measured ~4% of one phone core screen-off (job 492). The tree's death is also
+# seen on the pty's close and by the liveness watchdog, so take its exit once a
+# second instead; the Windows backend does not use ReadWriteFork, and the
+# module default stays for the tree's own short-lived commands. The env is
+# local to this load so no worker inherits the slower poll.
+unless ($^O eq 'MSWin32') {
+	local $ENV{WAIT_PID_INTERVAL} = $ENV{WAIT_PID_INTERVAL};
+	$ENV{WAIT_PID_INTERVAL} = 1 unless defined $ENV{WAIT_PID_INTERVAL};
+	require Mojo::IOLoop::ReadWriteFork;
+}
+
 # ---- put back code a half-applied update deleted ---------------------------
 # An update can advance HEAD and then die before it writes the working tree.
 # Observed on the tablet: the APK install killed the tree mid-checkout and 273

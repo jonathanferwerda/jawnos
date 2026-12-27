@@ -118,6 +118,27 @@ like($out, qr/INT/, 'an explicit INT reaches the pty child (the shutdown path)')
 is($exit, 7, 'the child exit status reaches the master');
 is($sig, 0, 'and it is an exit, not a signal');
 
+# ReadWriteFork's child watcher polls waitpid(WNOHANG) on a recurring 0.05s
+# timer (WAIT_PID_INTERVAL, read when the module loads). The tree child lives
+# for hours, so the default woke the master 20 times a second all session
+# (job 492). The master loads the module under a local 1s interval.
+like($src, qr/local \$ENV\{WAIT_PID_INTERVAL\}/, 'the master localises the waitpid poll interval');
+like($src, qr/\$ENV\{WAIT_PID_INTERVAL\} = 1 unless defined \$ENV\{WAIT_PID_INTERVAL\}/,
+	'defaulting to a 1s waitpid poll');
+like($src, qr/require Mojo::IOLoop::ReadWriteFork;/, 'and loads ReadWriteFork under it');
+my $load_at   = index($src, 'require Mojo::IOLoop::ReadWriteFork;');
+my $looper_at = index($src, '&master_time_looper();');
+my $runner_at = index($src, 'my $fork = JawnOS::Platform::Runner->new;');
+ok($load_at >= 0 && $runner_at > $load_at && $looper_at > $load_at,
+	'ReadWriteFork loads before the master starts its ticker or the tree');
+my $const = '';
+if (open(my $p, '-|', $^X, '-e',
+	'local $ENV{WAIT_PID_INTERVAL} = 1; require Mojo::IOLoop::ReadWriteFork::SIGCHLD; print Mojo::IOLoop::ReadWriteFork::SIGCHLD::WAIT_PID_INTERVAL()')) {
+	$const = do { local $/; <$p> } // '';
+	close $p;
+}
+is($const, '1', 'WAIT_PID_INTERVAL is read at module load and yields a 1s poll');
+
 # A pull builds the JavaScript and the compressed/WebP mirrors before its
 # restart. The ~/.president wipe used to delete them, so the first page load
 # rebuilt a two-megabyte bundle on a few workers. Each is keyed by its source

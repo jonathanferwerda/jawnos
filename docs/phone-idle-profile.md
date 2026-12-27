@@ -1,0 +1,54 @@
+# Phone screen-off idle profile
+
+How the phone's idle CPU was measured and what each slice removed (jobs 451, 464,
+471, 472, 482, 492). Use `perl scripts/remote_machine.pl ssh phone` and read
+`/proc/<pid>/io`, `/proc/<pid>/status` and `/proc/<pid>/stat` of the app's own
+pids (the ssh user is the app uid). The phone has no strace/perf, so deltas over
+a short window are the tool: `rchar`, `syscr`, `syscw`, `voluntary_ctxt_switches`
+and the utime/stime ticks in field 14/15 of `stat`.
+
+## What was fixed
+
+- **464** — the claim-board watcher skips non-coding-box machines before the
+  roster scan, and the utility slot returns on `claim board: not a computer or
+  server` before the four sibling sweeps (`utility_jobs.pl`). Phone
+  `intelligence_claim_watch` dropped to 0 rows / 0 ms.
+- **471** — baseline screen-off measurement on battery: 25.6% CPU of one core,
+  ~3%/h drain, top workers peer, `./jawn`, utility, lan presence, slow loops.
+- **472** — `subprocessor_heartbeat` throttled 1s → 10s (shortest lease is 2m),
+  and the 9 KB `utility_controller` settings row is fingerprinted so it is only
+  rewritten when it changes instead of every 5s.
+- **482** — appointments sync keeps the stored baseline even when it equals the
+  peer summary and compares by total row count when no baseline exists, so the
+  hub no longer reads the whole appointments table every cycle.
+
+## Master wake rate
+
+Measured on the phone's `./jawn` master (per-second deltas, screen off, battery):
+
+- Before 492: ~20–26 voluntary context switches/s in a ~50 ms cadence, 4–5
+  reads/s (~31 B/s, the 1s tick's status/pid reads), ~0.02–0.04 s CPU per second
+  (~2–4% of one core). `syscw` was 0.
+- Cause: `Mojo::IOLoop::ReadWriteFork::SIGCHLD` waits for its child with
+  `waitpid(WNOHANG)` on a recurring 0.05s timer (`WAIT_PID_INTERVAL`, read when
+  the module loads). The master awaits its pty tree child that way for the
+  whole session, so the event loop woke 20 times/s to reap a child that lives
+  for hours.
+- Fix (492): `jawn` loads `Mojo::IOLoop::ReadWriteFork` under a local
+  `$ENV{WAIT_PID_INTERVAL} = 1` before any runner exists, so the master polls
+  once a second and no worker inherits the slower poll. Reproduced on dev in
+  isolation: default 38 switches/2s, `WAIT_PID_INTERVAL=1` 2 switches/2s.
+
+The `ps` `%CPU` column is the lifetime average (5+ hours at last check), so it
+lags a fix by hours; measure `stat`/`status` deltas over a short window instead,
+and identify the process by its arguments: the `jawn` master is the parent of
+`./perl/President.pl`, while a pid named `... guard` under `President.pl` is a
+verify guard, not the master.
+
+## Reading the numbers
+
+`voluntary_ctxt_switches` counts blocking calls (the event loop's poll and any
+blocking read); `syscr` counts read/open on files and sockets; `syscw` is writes.
+A steady 20 switches/s with almost no reads on an idle master is a polling
+timer, not I/O: sample the switch times at ~8 ms resolution to see the cadence
+(a 50 ms interval points at a 0.05s recurring timer).
