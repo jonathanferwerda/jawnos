@@ -216,6 +216,7 @@ sub fake_rows {
 	is($ide->{'title'}, 'Fix the parser', 'the old registry title is carried over');
 	is($ide->{'host'}, 'peerbox', 'a coding row records its host');
 	is($ide->{'turns'}, 3, 'the turn count is the stored turns');
+	ok(length $ide->{'uuid'}, 'a registry row carries its uuid for host-list tombstone matching');
 	my ($guide) = grep { $_->{'kind'} eq 'guide' && $_->{'name'} eq 'assistant' } @{$registry};
 	is($guide->{'host'}, '', 'a guide row has no host');
 
@@ -278,11 +279,12 @@ sub fake_rows {
 	is(scalar(grep { ($_->{'scope'} // '') eq 'single' && ($_->{'app'} // '') eq '__president' } @TOMBSTONES), scalar @TOMBSTONES,
 		'every tombstone is a single-row record for the sync rail');
 
-	# A thread restarted under the same name gets a new uuid, so the old
-	# tombstone does not hold the fresh row back.
+	# A re-created thread keeps the shared deterministic uuid, so every
+	# machine's copy (and the gateway's row for a remote-hosted run) matches the
+	# one tombstone.
 	subs::agent_store_save_turns('coding', 'noted', [ { role => 'user', content => 'start again', created_at => 5000 } ]);
 	my ($fresh_row) = grep { $_->{'kind'} eq 'coding' && $_->{'name'} eq 'noted' } @{ $TABLES{'agent_conversation'} };
-	isnt($fresh_row->{'uuid'}, $noted_row->{'uuid'}, 'a re-created thread takes a fresh conversation uuid');
+	is($fresh_row->{'uuid'}, $noted_row->{'uuid'}, 'a re-created thread keeps the shared conversation uuid');
 
 	# ---- run and step dual-write -----------------------------------------
 	# Raw steps now live in a per-run JSONL transcript; the DB rows are digests.

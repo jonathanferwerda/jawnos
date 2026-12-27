@@ -1,3 +1,4 @@
+#!/usr/bin/perl
 # tests-for: lib/JawnOS/Domain/AgentHost.pm lib/JawnOS/Domain/Loader.pm lib/JawnOS/Routes.pm lib/JawnOS/Routes/manager_agent_host.pm lib/JawnOS/Controller/manager_agent_host.pm lib/JawnOS/Controller/manager_misc11.pm
 # covers:    the coding agent's explicit host (agentic mode, phase 3): the
 #           agent_host_* domain subs and their loader map, the peer route group,
@@ -240,6 +241,7 @@ like($peer_list, qr/coding_run_current/, 'a coding row carries its run state');
 like($peer_list, qr/agent_host_sig/, 'a row carries the host identity');
 like($peer_list, qr/\bstate\s*=>/, 'the shaped row has a state field');
 like($peer_list, qr/\bhost\s*=>/, 'the shaped row has a host field');
+like($peer_list, qr/\buuid\s*=>/, 'a shaped row carries its uuid for the gateway tombstone filter');
 like($peer_list, qr/eq 'coding' \? 'coding' : 'guide'/, 'guide rows are told from coding rows');
 like($peer_list, qr/peer_verify\s*\(/, 'the host list still verifies the peer');
 like($peer_list, qr/peer_allows\s*\([^)]*'trusted'/, 'the host list still requires Trusted');
@@ -319,6 +321,9 @@ like($list, qr/host => \$host/, 'merged rows name their host');
 like($list, qr/\$kind \. ':' \. \$name/, 'peer rows dedupe by kind:name');
 like($list, qr/local_at{\$key}/, 'a local row wins a name clash');
 like($list, qr/\$local->{'host'}/, 'and carries the peer title when it points at that host');
+like($list, qr/tombstoned/, 'the list drops host rows whose conversation is tombstoned locally');
+like($list, qr/sync_log/, 'reading the durable single-row tombstones');
+like($list, qr/agent_conversation/, 'for the agent conversation table');
 
 # --- a non-JSON answer names the reason -----------------------------------
 # The agent-host rail requires the Trusted rung, so a signed machine below it

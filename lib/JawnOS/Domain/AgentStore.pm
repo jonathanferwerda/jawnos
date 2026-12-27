@@ -200,6 +200,7 @@ sub agent_store_registry {
 			updated => ($_->{'updated_at'} // ''),
 			created => ($_->{'created_at'} // ''),
 			host    => ($_->{'host'} // ''),
+			uuid    => ($_->{'uuid'} // ''),
 		}
 	} @{$raw};
 	@rows = sort {
@@ -955,12 +956,12 @@ sub _agent_store_conversation_upsert {
 	$fields = {} unless ref $fields eq 'HASH';
 	my $existing = &_agent_store_conversation_row($kind, $name);
 	my $now = &_agent_store_now();
-	# A fresh row names the moment it was made: a deleted thread leaves a
-	# single-row tombstone on its uuid for good, so a thread later started
-	# under the same name must not reuse that uuid.
+	# The uuid is shared by every machine (the gateway's row for a
+	# remote-hosted thread and the host's own row fold to the same key), so a
+	# single-row deletion tombstone matches each copy.
 	my $uuid = ($existing && length($existing->{'uuid'} // ''))
 		? $existing->{'uuid'}
-		: &_agent_store_uuid('conversation', $kind, $name, $now);
+		: &_agent_store_uuid('conversation', $kind, $name);
 	my %row = (
 		uuid       => $uuid,
 		kind       => $kind,

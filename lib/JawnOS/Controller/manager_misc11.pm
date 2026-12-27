@@ -1,3 +1,4 @@
+#!/usr/bin/perl
 package Manager;
 
 # manager_misc11: route actions moved out of Manager.pl, one sub per route so a
@@ -374,6 +375,20 @@ sub action_37193 {
 			$index{$key} = $i;
 			$local_at{$key} = $i;
 		}
+		# A conversation deleted here is tombstoned locally at once, but a
+		# host may still carry its copy until the tombstone reaches it. Drop
+		# those host rows now so the thread the person just deleted does not
+		# flash back into the rail while the peer catches up.
+		my %tombstoned;
+		{
+			my $tq = eval {
+				&subs::db_query(q{select uuid from sync_log where tbl = ? and coalesce(scope, '') = 'single'}, 'agent_conversation');
+			};
+			foreach my $trow ( @{ $tq ? $tq->hashes : [] } ) {
+				next unless ref $trow eq 'HASH' && defined $trow->{'uuid'} && length $trow->{'uuid'};
+				$tombstoned{ $trow->{'uuid'} } = 1;
+			}
+		}
 		foreach my $host ( @merge_hosts ) {
 			my $rows = $host_rows{$host};
 			next unless $rows;
@@ -382,6 +397,7 @@ sub action_37193 {
 				my $kind = (($row->{'kind'} || '') eq 'coding' ? 'coding' : 'guide');
 				my $name = ($row->{'name'} || '');
 				next unless length $name;
+				next if length($row->{'uuid'} // '') && $tombstoned{ $row->{'uuid'} };
 				my $key = $kind . ':' . $name;
 				my $fresh = {
 					kind => $kind,

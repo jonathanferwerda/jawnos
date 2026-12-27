@@ -285,6 +285,7 @@ sub action_41209 {
 			state => $state,
 			host => $me,
 			archived => ($kind eq 'coding' ? &subs::coding_conversation_archived($name) : 0),
+			uuid => ($r->{'uuid'} // ''),
 		};
 	}
 	@out = sort { ($b->{'updated'} || 0) <=> ($a->{'updated'} || 0) } @out;

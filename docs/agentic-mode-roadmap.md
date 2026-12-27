@@ -1084,5 +1084,8 @@ The coding background and guide prompt code moved out of single 7k-line files: `
   (`deletion_registration_many`, `scope => 'single'`); without the tombstone the
   hub handed the deleted rows back on the next pull and the thread reappeared in
   the IDE rail. A turn rewrite (the 200-turn cap, compaction) tombstones only the
-  uuids it dropped, and a re-created conversation takes a fresh uuid (creation
-  moment in the uuid) so the old tombstone does not hold it back. `t/1196`.
+  uuids it dropped. The conversation uuid stays the shared deterministic one so
+  the gateway's row and the host's row match the same tombstone, and the
+  desktop agents list drops host rows whose uuid is tombstoned locally so a
+  just-deleted thread does not flash back from a host before the tombstone
+  reaches it. `t/1196`, `t/1193`.
