@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-27
 
+- v0.1.7578 - downloads: the app release names 0.118.563 (jawnos-app-1561-0.118.563.apk)
 - v0.1.7577 - downloads: the app release names 0.118.562 (jawnos-app-1560-0.118.562.apk)
 - v0.1.7576 - Teams board: open a team as a centered overlay dialog (agents, jobs, mailbox)
 - v0.1.7575 - docs: A8.2 content-process ABI app-side wiring landed in app 0.118.561
