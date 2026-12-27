@@ -665,6 +665,20 @@ var coding_chat_min_nodes = 40;
 var coding_chat_text_budget = 160000;
 var coding_step_uid = 0;
 
+// The log remembers whether the reader is at its live end. Scroll events carry
+// intent - a person scrolled up, or a programmatic follow reached the foot -
+// while content growth fires no scroll, so one tall streamed chunk can no
+// longer read as "scrolled away" and disengage follow. A fresh log is undefined,
+// which counts as following.
+function codingChatFollowNode(node) {
+	if (node && node.codingPinned !== false) { node.scrollTop = node.scrollHeight; }
+}
+document.addEventListener('scroll', function (e) {
+	var t = e.target;
+	if (!t || t.nodeType !== 1 || !t.classList || !t.classList.contains('coding_chat_log')) { return; }
+	t.codingPinned = codingChatAtBottom($(t));
+}, true);
+
 // Near the live end, where new work is appended, so the window can follow it.
 function codingChatAtBottom(log) {
 	var node = log && log[0];
@@ -1071,7 +1085,7 @@ function codingChatNow(mount, current) {
 	codingChatWrite(line.find('.coding_chat_now_head').first(), text);
 	codingChatWrite(line.find('.coding_chat_now_ms').first(),
 		acting && since ? codingChatDuration(Date.now() - since) : '');
-	if (node && !scroll) { scroll = (node.scrollHeight - node.scrollTop - node.clientHeight) < 60; }
+	if (node && !scroll) { scroll = node.codingPinned !== false; }
 	if (scroll && node) { node.scrollTop = node.scrollHeight; }
 	if (typeof codingChatTrim === 'function') { codingChatTrim(mount); }
 }
@@ -1147,7 +1161,7 @@ function codingChatLive(mount, current) {
 	// a step appended below it leaves the live block above: bring it back down
 	if (block.next().length) { log.append(block); }
 	var node = log[0];
-	if (node && (node.scrollHeight - node.scrollTop - node.clientHeight) < 60) { node.scrollTop = node.scrollHeight; }
+	codingChatFollowNode(node);
 	if (typeof codingChatTrim === 'function') { codingChatTrim(mount); }
 }
 
@@ -1306,7 +1320,7 @@ function codingChatSubagents(mount, current) {
 	// a step appended below it leaves the block above: bring it back down
 	if (block.next().length) { log.append(block); }
 	var node = log[0];
-	if (node && (node.scrollHeight - node.scrollTop - node.clientHeight) < 60) { node.scrollTop = node.scrollHeight; }
+	codingChatFollowNode(node);
 	if (typeof codingChatTrim === 'function') { codingChatTrim(mount); }
 }
 
@@ -1583,7 +1597,7 @@ function codingChatLandShow(mount, run, r) {
 	if (status.text() !== word) { status.text(word); }
 	if (block.next().length) { log.append(block); }
 	var node = log[0];
-	if (node && (node.scrollHeight - node.scrollTop - node.clientHeight) < 60) { node.scrollTop = node.scrollHeight; }
+	codingChatFollowNode(node);
 	if (typeof codingChatTrim === 'function') { codingChatTrim(mount); }
 }
 
@@ -1694,7 +1708,7 @@ function codingChatReviewShow(mount, run, r) {
 	// a step appended below it leaves the offer above: bring it back down
 	if (block.next().length) { log.append(block); }
 	var node = log[0];
-	if (node && (node.scrollHeight - node.scrollTop - node.clientHeight) < 60) { node.scrollTop = node.scrollHeight; }
+	codingChatFollowNode(node);
 	if (typeof codingChatTrim === 'function') { codingChatTrim(mount); }
 }
 
