@@ -949,14 +949,107 @@ def capture_mode_script(mode):
         return ""
     if mode not in CAPTURE_MODES:
         raise ValueError("unknown Manager layout mode: %s" % mode)
+    printer = {
+        "leaderboard": "leaderboardPrinter",
+        "clockface": "clockfacePrinter",
+        "timeline": "timelinePrinter",
+        "calendar": "calendarPrinter",
+        "continent": "continentPrinter",
+        "narrator": "narratorPrinter",
+    }.get(mode)
+    ready = ("typeof graphicalize === 'function'"
+             " && typeof headerPrinter === 'function'")
+    if printer:
+        ready += " && typeof %s === 'function'" % printer
     return (
         "<script>\n(function(){\n"
         "  var mode = %s;\n"
+        "  try { if (!window.jawnos_app_scripts && typeof jawnos_app_scripts !== 'undefined') { window.jawnos_app_scripts = jawnos_app_scripts; } } catch (e) {}\n"
+        "  try { if (!window.jawnos_app_entry && typeof jawnos_app_entry !== 'undefined') { window.jawnos_app_entry = jawnos_app_entry; } } catch (e) {}\n"
+        "  try { if (!window.jawnos_chunk_apps && typeof jawnos_chunk_apps !== 'undefined') { window.jawnos_chunk_apps = jawnos_chunk_apps; } } catch (e) {}\n"
+        "  try { if (!window.jawnos_page_parts && typeof jawnos_page_parts !== 'undefined') { window.jawnos_page_parts = jawnos_page_parts; } } catch (e) {}\n"
+        "  try { if (!window.jawnos_toggle_apps && typeof jawnos_toggle_apps !== 'undefined') { window.jawnos_toggle_apps = jawnos_toggle_apps; } } catch (e) {}\n"
+        "  function arcToShim(ctx) {\n"
+        "    if (!ctx || typeof ctx.arcTo === 'function') { return ctx; }\n"
+        "    function cap(name, fx, fy) {\n"
+        "      if (typeof ctx[name] !== 'function') { return; }\n"
+        "      var orig = ctx[name];\n"
+        "      ctx[name] = function () {\n"
+        "        try { var a = arguments; ctx._capX = fx(a); ctx._capY = fy(a); } catch (e) {}\n"
+        "        return orig.apply(this, arguments);\n"
+        "      };\n"
+        "    }\n"
+        "    cap('moveTo', function(a){ return Number(a[0]); }, function(a){ return Number(a[1]); });\n"
+        "    cap('lineTo', function(a){ return Number(a[0]); }, function(a){ return Number(a[1]); });\n"
+        "    cap('quadraticCurveTo', function(a){ return Number(a[2]); }, function(a){ return Number(a[3]); });\n"
+        "    cap('bezierCurveTo', function(a){ return Number(a[4]); }, function(a){ return Number(a[5]); });\n"
+        "    cap('closePath', function(){ return undefined; }, function(){ return undefined; });\n"
+        "    ctx.arcTo = function (x1, y1, x2, y2, r) {\n"
+        "      x1 = Number(x1); y1 = Number(y1); x2 = Number(x2); y2 = Number(y2); r = Number(r) || 0;\n"
+        "      var x0 = (typeof ctx._capX === 'number') ? ctx._capX : x1;\n"
+        "      var y0 = (typeof ctx._capY === 'number') ? ctx._capY : y1;\n"
+        "      var v1x = x0 - x1, v1y = y0 - y1, v2x = x2 - x1, v2y = y2 - y1;\n"
+        "      var l1 = Math.sqrt(v1x * v1x + v1y * v1y), l2 = Math.sqrt(v2x * v2x + v2y * v2y);\n"
+        "      if (!l1 || !l2 || r < 0) {\n"
+        "        if (l1) { ctx.lineTo(x1, y1); }\n"
+        "        ctx.lineTo(x2, y2); ctx._capX = x2; ctx._capY = y2; return;\n"
+        "      }\n"
+        "      var u1x = v1x / l1, u1y = v1y / l1, u2x = v2x / l2, u2y = v2y / l2;\n"
+        "      var cosA = u1x * u2x + u1y * u2y;\n"
+        "      if (cosA <= -0.999) {\n"
+        "        ctx.lineTo(x1, y1); ctx.lineTo(x2, y2); ctx._capX = x2; ctx._capY = y2; return;\n"
+        "      }\n"
+        "      var sinHalf = Math.sqrt(Math.max(0, (1 - cosA) / 2));\n"
+        "      var cosHalf = Math.sqrt(Math.max(0, (1 + cosA) / 2));\n"
+        "      var d = (sinHalf > 0.0001) ? Math.min(r * cosHalf / sinHalf, l1, l2) : 0;\n"
+        "      var t1x = x1 + u1x * d, t1y = y1 + u1y * d;\n"
+        "      var t2x = x1 + u2x * d, t2y = y1 + u2y * d;\n"
+        "      ctx.lineTo(t1x, t1y);\n"
+        "      if (typeof ctx.quadraticCurveTo === 'function') { ctx.quadraticCurveTo(x1, y1, t2x, t2y); }\n"
+        "      else { ctx.lineTo(x1, y1); ctx.lineTo(t2x, t2y); }\n"
+        "      ctx._capX = t2x; ctx._capY = t2y;\n"
+        "    };\n"
+        "    return ctx;\n"
+        "  }\n"
+        "  try {\n"
+        "    var jc = globalThis.jawnosCanvas;\n"
+        "    if (jc && typeof jc.create === 'function' && !jc.create.__arcToShim) {\n"
+        "      var origCreate = jc.create;\n"
+        "      var wrappedCreate = function () {\n"
+        "        var backing = origCreate.apply(this, arguments);\n"
+        "        try {\n"
+        "          if (backing && typeof backing.getContext === 'function' && !backing.getContext.__arcToShim) {\n"
+        "            var origGet = backing.getContext;\n"
+        "            var wrappedGet = function (type) { return arcToShim(origGet.apply(this, arguments)); };\n"
+        "            wrappedGet.__arcToShim = true;\n"
+        "            backing.getContext = wrappedGet;\n"
+        "          }\n"
+        "        } catch (e) {}\n"
+        "        return backing;\n"
+        "      };\n"
+        "      wrappedCreate.__arcToShim = true;\n"
+        "      jc.create = wrappedCreate;\n"
+        "    }\n"
+        "  } catch (e) {}\n"
+        "  try {\n"
+        "    var cids = ['background','leaderboard','clockface','timeline','calendar','continent','narrator','desk'];\n"
+        "    for (var ci = 0; ci < cids.length; ci++) {\n"
+        "      var cel = document.getElementById(cids[ci]);\n"
+        "      if (!cel) { continue; }\n"
+        "      if (cel._ctx) { arcToShim(cel._ctx); }\n"
+        "      if (typeof cel.getContext === 'function' && !cel.getContext.__arcToShim) {\n"
+        "        var origElGet = cel.getContext;\n"
+        "        var wrappedElGet = function (type) { return arcToShim(origElGet.apply(this, arguments)); };\n"
+        "        wrappedElGet.__arcToShim = true;\n"
+        "        cel.getContext = wrappedElGet;\n"
+        "      }\n"
+        "    }\n"
+        "  } catch (e) {}\n"
         "  function saved() {\n"
         "    try { localStorage.setItem('layout', mode); } catch (e) {}\n"
         "  }\n"
         "  saved();\n"
-        "  var asked = false;\n"
+        "  var asked = 0;\n"
         "  function apply() {\n"
         "    try {\n"
         "      saved();\n"
@@ -981,16 +1074,17 @@ def capture_mode_script(mode):
         "        if (typeof deskShow === 'function') { deskShow(); return true; }\n"
         "        return false;\n"
         "      }\n"
-        "      var loaded = (typeof jawnos_layout_loaded === 'boolean')\n"
-        "        ? jawnos_layout_loaded : true;\n"
-        "      if (!loaded) {\n"
-        "        if (!asked && typeof jawnosLoadLayout === 'function') {\n"
-        "          asked = true;\n"
+        "      var ready = (%s);\n"
+        "      if (!ready) {\n"
+        "        var nowT = Date.now();\n"
+        "        if (typeof jawnosLoadLayout === 'function'\n"
+        "            && (!asked || nowT - asked > 5000)) {\n"
+        "          asked = nowT;\n"
         "          try {\n"
         "            jawnosLoadLayout(function () {\n"
         "              try { if (typeof calculator === 'function') { calculator(); } } catch (e) {}\n"
         "            });\n"
-        "          } catch (e) { asked = false; }\n"
+        "          } catch (e) { asked = 0; }\n"
         "        }\n"
         "        return false;\n"
         "      }\n"
@@ -1016,19 +1110,18 @@ def capture_mode_script(mode):
         "        return true;\n"
         "      }\n"
         "      if (!asked && typeof calculator === 'function') {\n"
-        "        asked = true;\n"
-        "        try { calculator(); } catch (e) { asked = false; }\n"
+        "        asked = Date.now();\n"
+        "        try { calculator(); } catch (e) { asked = 0; }\n"
         "      }\n"
         "    } catch (e) {}\n"
         "    return false;\n"
         "  }\n"
         "  var tries = 0;\n"
         "  var timer = setInterval(function(){\n"
-        "    if (apply() || ++tries >= 96) { clearInterval(timer); }\n"
+        "    if (apply() || ++tries >= 2400) { clearInterval(timer); }\n"
         "  }, 120);\n"
-        "  setTimeout(function(){ clearInterval(timer); }, 13000);\n"
         "})();\n</script>"
-    ) % json.dumps(mode)
+    ) % (json.dumps(mode), ready)
 
 
 def inject_capture_mode(html, mode="", payload=None):
@@ -1171,13 +1264,17 @@ def capture_page(out_path, host, runtime, manager_url, *,
         "mode": mode, "width": int(width), "height": int(height),
         "settle_ms": int(settle_ms), "out": out_path, "format": "",
         "bytes": 0, "scripts_executed": 0, "scripts_skipped": 0,
-        "scripts_failed": 0, "pump_errors": [],
+        "scripts_failed": 0, "pump_errors": [], "payload": False,
+        "payload_bytes": 0,
     }
     page_path = None
     origin = shell.start_proxy()
     try:
         payload = (capture_page_payload(origin, mode)
                    if mode and mode != "desk" else None)
+        if payload is not None:
+            record["payload"] = True
+            record["payload_bytes"] = len(json.dumps(payload))
         page = inject_capture_mode(shell.injected_page(), mode, payload)
         handle, page_path = tempfile.mkstemp(prefix="jawn-web-capture-",
                                              suffix=".html")

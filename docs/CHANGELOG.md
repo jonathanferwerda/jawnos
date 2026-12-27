@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-27
 
+- v0.1.7573 - jawn-web capture: paint canvas layouts on the laptop
 - v0.1.7572 - IDE Teams board: summary row, compact team grid and click-to-open detail (agents, jobs, mailbox)
 - v0.1.7571 - phone: a blocked number later named keeps the block and shows the person's name (job 00000144)
 - v0.1.7570 - jawn-web: load and paint same-origin img images so Manager icon_set icons show

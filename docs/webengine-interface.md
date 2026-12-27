@@ -253,9 +253,19 @@ the desk (2500 ms). For a canvas mode the capture fetches the
 `appointment_viewer` JSON through its loopback proxy and injects it as
 `window.__jawnCapturePayload` for the page's own `graphicalize()` to paint (the
 render path's XHR does not complete today), and the capture page holds
-`clothesLineAtRest()` true and `jawn_painting_resting()` false. `--settle-ms N`
-overrides the settle window and `--json` prints the capture record
-(out/format/bytes, mode, size, the page's script counts and pump errors). The
+`clothesLineAtRest()` true and `jawn_painting_resting()` false. Because a top-level
+`var` is not a `window` property under jawnjs, the mode script mirrors the
+Manager's `jawnos_app_scripts`/`jawnos_app_entry`/`jawnos_chunk_apps`/
+`jawnos_page_parts`/`jawnos_toggle_apps` onto `window` before the lazy switch
+runs, so the `displaypaint` chunk (`headerPrinter` and the shared printer
+state) loads ahead of the layout printers. The engine's canvas shim has no
+`arcTo` yet, so the same script adds a `ctx.arcTo` polyfill (tangent points and
+a `quadraticCurveTo` corner) to every context it can reach, which the Manager's
+`roundRectPath` (texture rows and click effects) needs. The mode script
+keeps retrying until the layout has drawn (no short settle stop; the host's
+`--settle-ms` bounds it); `--settle-ms N` overrides the settle window and
+`--json` prints the capture record (out/format/bytes, mode, size, `payload`/
+`payload_bytes`, the page's script counts and pump errors). The
 capture default size is 1280x800; `--width`/`--height` override it, and
 `--runtime` picks the host's JS backend. A canvas mode whose layout the page
 cannot draw in the current render path stays on the saved layout and the
