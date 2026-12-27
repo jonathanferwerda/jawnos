@@ -290,6 +290,33 @@ function codingChatRunNumber(panel, run) {
 		.text(label)
 		.attr('title', hint)
 		.attr('hint', hint);
+	if (!n && typeof codingChatDiffShow === 'function') {
+		codingChatDiffShow(panel, { added: 0, removed: 0, files: 0 });
+	}
+}
+
+// The running line tally beside the run number: lines added and removed in the
+// thread's worktree, so a run that has only surveyed reads +0 −0 at a glance.
+function codingChatDiffShow(panel, diff) {
+	if (!panel || !panel.length) { return; }
+	var d = diff || {};
+	var added = parseInt(d.added, 10) || 0;
+	var removed = parseInt(d.removed, 10) || 0;
+	var files = parseInt(d.files, 10) || 0;
+	var box = panel.find('.coding_chat_diff, .ide_agent_chat_diff');
+	if (!box.length) { return; }
+	box.empty();
+	box.append($('<span class="coding_chat_diff_add"></span>')
+		.text('+' + added)
+		.css('color', added ? '#2e7d32' : 'inherit'));
+	box.append(' ');
+	box.append($('<span class="coding_chat_diff_del"></span>')
+		.text('−' + removed)
+		.css('color', removed ? '#c62828' : 'inherit'));
+	var hint = files
+		? codingT('Lines added and removed in this thread: +{0} / -{1} ({2} files)', added, removed, files)
+		: codingT('Lines added and removed in this thread: +{0} / -{1}', added, removed);
+	box.attr('title', hint).attr('hint', hint);
 }
 
 function codingChatSend(mount) {
@@ -424,6 +451,7 @@ function codingChatPollApply(mount, run, r) {
 	if (r.run) { panel.data('coding_run', r.run); }
 	else if (run) { panel.data('coding_run', run); }
 	codingChatRunNumber(panel, r.run || run);
+	if (r.diff) { codingChatDiffShow(panel, r.diff); }
 	var steps = r.steps || [];
 	// The poll asks from the step it already holds; the answer is that tail and
 	// where it starts, so a long run is not re-drawn or re-sent every second.
@@ -534,6 +562,7 @@ function codingChatReattach(panel) {
 			var total = parseInt(r.steps_len, 10);
 			if (!isFinite(total) || total < start + steps.length) { total = start + steps.length; }
 			codingChatAccessApply(p, r.access);
+			if (r.diff) { codingChatDiffShow(p, r.diff); }
 			// the run's own clock and tokens are part of what a re-opened panel
 			// shows; a conversation that never ran keeps an empty line
 			if (typeof codingChatStatsShow === 'function') {

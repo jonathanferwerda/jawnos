@@ -1,3 +1,4 @@
+#!/usr/bin/perl
 # tests-for: lib/JawnOS/Domain/Coding.pm lib/JawnOS/Domain/Misc.pm perl/Coding.pl lib/JawnOS/Manager/Part29.pm t/100-coding-background.t t/103-coding-subagent.t t/1195-coding-worktree.t
 # covers:    one coding conversation, one git worktree. The name is sanitised
 #           before it becomes a path, the tree is added under .worktrees from
@@ -137,6 +138,33 @@ SKIP: {
 		'a worktree that cannot be created is a clear error');
 	like($died, qr/origin\/working|not a valid|fatal/i,
 		'and it names why, instead of silently using the shared checkout');
+}
+
+# --- the running line tally beside the run number ---------------------------
+SKIP: {
+	skip 'git is not installed', 6 unless $have_git;
+
+	my $dir = tempdir(CLEANUP => 1);
+	must_run('git', '-C', $dir, 'init', '-q');
+	must_run('git', '-C', $dir, 'symbolic-ref', 'HEAD', 'refs/heads/working');
+	open(my $seed, '>', "$dir/a.txt") or die "a: $!";
+	print $seed "one\ntwo\nthree\n";
+	close $seed;
+	must_run('git', '-C', $dir, 'add', 'a.txt');
+	must_run('git', '-C', $dir, '-c', 'user.name=Test', '-c', 'user.email=email_test',
+		'commit', '-q', '-m', 'seed');
+	open($seed, '>', "$dir/a.txt") or die "a: $!";
+	print $seed "one\nTWO\nthree\nfour\n";
+	close $seed;
+	open($seed, '>', "$dir/b.txt") or die "b: $!";
+	print $seed "x\ny\n";
+	close $seed;
+	local $subs::coding_diff_tally_ttl = 0;
+	my $tally = subs::coding_diff_tally($dir);
+	is($tally->{'added'}, 4, 'the two added lines and the two-line new file count as added');
+	is($tally->{'removed'}, 1, 'the replaced line counts as removed');
+	is($tally->{'files'}, 2, 'both files are counted');
+	is(subs::coding_diff_tally("$dir/missing")->{'added'}, 0, 'a missing directory is the zero tally');
 }
 
 done_testing();

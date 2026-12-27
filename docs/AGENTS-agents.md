@@ -176,6 +176,9 @@ working tree vs HEAD; the pre-push hook still runs the full suite.
   instead of looping. The IDE's **Agent** mode
   (`templates/apps/ide_agent.html.ep`, `public/js/manager/ide_agent.js`) is the
   whole-window surface for the same run: a conversation rail and inline chat;
+  the chat header carries the run number `#N` and, beside it, a running line
+  tally (`+N −M` lines added and removed in the conversation worktree, from
+  `coding_diff_tally`), so a run that has only read still shows `+0 −0`;
   the machine picker rides the IDE toolbar beside the Files/Agent/Claims/Land
   switch, so every pill shows it (and the rail's New conversation button is the
   theme icon set add icon); its **Defaults** panel (navbar, beside Detach; an overlay under the button, model

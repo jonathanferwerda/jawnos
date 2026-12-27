@@ -3284,6 +3284,68 @@ sub coding_run_restart_waiting {
 	return $run_version eq $tree_version ? 0 : 1;
 }
 
+# Lines added and removed in a conversation worktree since its base commit: the
+# running tally beside the run number. Tracked changes (working tree plus any
+# branch commits) come from `git diff --numstat <base>`; untracked files count
+# their lines as added. The base is the merge-base of HEAD and origin/working,
+# so a worktree left behind the trunk does not count trunk changes; a plain
+# folder with no origin/working compares with HEAD and counts only uncommitted
+# work. A missing directory or a git failure is the zero tally, never an error.
+# Cached for a couple of seconds so the 1s panel poll does not spawn git every
+# time; set $coding_diff_tally_ttl to 0 in a test that wants every call fresh.
+our $coding_diff_tally_ttl = 2;
+our %coding_diff_tally_cache;
+sub coding_diff_tally {
+	my ($dir) = @_;
+	my $empty = { added => 0, removed => 0, files => 0 };
+	return $empty unless defined $dir && !ref $dir && length $dir && -d $dir;
+	my $now = time();
+	if ($coding_diff_tally_ttl > 0 && ref $coding_diff_tally_cache{$dir} eq 'HASH'
+		&& $now - ($coding_diff_tally_cache{$dir}{'at'} // 0) < $coding_diff_tally_ttl) {
+		my $hit = $coding_diff_tally_cache{$dir};
+		return { added => $hit->{'added'}, removed => $hit->{'removed'}, files => $hit->{'files'} };
+	}
+	my $quoted = &coding_shell_quote($dir);
+	my $base = `cd $quoted && git merge-base HEAD origin/working 2>/dev/null`;
+	$base = defined $base ? "$base" : '';
+	$base =~ s/\s+$//;
+	$base = 'HEAD' unless $base =~ /^[0-9a-fA-F]{7,40}$/;
+	my ($added, $removed, $files) = (0, 0, 0);
+	my $numstat = `cd $quoted && git diff --numstat $base 2>/dev/null`;
+	for my $line (split /\n/, (defined $numstat ? $numstat : '')) {
+		next unless $line =~ /^(\d+|-)\t(\d+|-)\t(.+)$/;
+		my ($a, $r, $path) = ($1, $2, $3);
+		next unless length $path;
+		$files++;
+		$added += $a if $a =~ /^\d+$/;
+		$removed += $r if $r =~ /^\d+$/;
+	}
+	my $untracked = `cd $quoted && git ls-files --others --exclude-standard -z 2>/dev/null`;
+	for my $path (split /\0/, (defined $untracked ? $untracked : '')) {
+		next unless length $path;
+		my $full = "$dir/$path";
+		next unless -f $full && -r $full;
+		$files++;
+		next if (-s $full // 0) > 2_000_000;
+		my $n = eval {
+			open(my $fh, '<:raw', $full) or return 0;
+			local $/;
+			my $data = <$fh>;
+			close $fh;
+			return 0 unless defined $data && length $data;
+			return 0 if index(substr($data, 0, 8192), "\0") >= 0;
+			my $c = ($data =~ tr/\n//);
+			$c++ if $data !~ /\n$/;
+			return $c;
+		};
+		$n = 0 unless defined $n && $n =~ /^\d+$/;
+		$added += $n;
+	}
+	my $tally = { added => $added + 0, removed => $removed + 0, files => $files + 0 };
+	$coding_diff_tally_cache{$dir} = { %$tally, at => $now } if $coding_diff_tally_ttl > 0;
+	return $tally;
+}
+
 sub coding_run_view {
 	my ($id, $opts) = @_;
 	$opts = {} unless ref $opts eq 'HASH';
@@ -3353,6 +3415,7 @@ sub coding_run_view {
 		finished     => ($state->{'finished'} // 0) + 0,
 		cancel       => ($state->{'cancel'} // 0) ? 1 : 0,
 		worker       => &coding_worker_alive(),
+		diff         => &coding_diff_tally($state->{'worktree'} // ''),
 	};
 	# The run's own spend and the thread's lifetime spend, both priced from the
 	# balance readings, sit beside the token counts: the line says what this run

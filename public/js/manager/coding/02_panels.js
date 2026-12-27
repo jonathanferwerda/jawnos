@@ -1923,6 +1923,7 @@ function codingChatPushApply(mount, run, f) {
 		batch_steps: parseInt(f.coding_steps_len, 10) || 0,
 		semantic_mode: f.coding_semantic_mode || '',
 		tools: f.coding_tools || null,
+		diff: f.coding_diff || null,
 		title: f.coding_title || '',
 		pending_commit: f.coding_pending_commit || {},
 		pending_terminal: f.coding_pending_terminal || {},

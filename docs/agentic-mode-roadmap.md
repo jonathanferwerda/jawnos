@@ -91,6 +91,10 @@ The visible product, using today's run API.
 - `[x]` `templates/apps/ide_agent.html.ep`: conversation rail + inline chat.
 - `[x]` `public/js/manager/ide_agent.js`: list, select, hydrate, reattach,
   mode toggle; reuse the `codingChat*` renderers.
+- `[x]` The chat header names the run number `#N` and, beside it, the
+  conversation worktree's lines added and removed (`+N −M`; `+0 −0` before
+  any write), from `coding_run_view`'s `diff` (`coding_diff_tally`) and the
+  push frame's `coding_diff`.
 - `[x]` In agent mode, do not mount the floating `apps/coding_chat`; keep the
   floating panel for other apps (terminal) for now.
 - `[x]` Help topic (`perl/help/topics_apps.pl`, `ide`) updated in the same

@@ -1,3 +1,4 @@
+#!/usr/bin/perl
 package subs;
 
 use strict;
@@ -2511,6 +2512,7 @@ sub coding_run_push {
 		coding_model_ms     => ($state->{'model_ms'} // 0) + 0,
 		coding_semantic_mode => ($state->{'semantic_mode'} // ''),
 		coding_tools        => &coding_tool_counts($steps),
+		coding_diff         => &subs::coding_diff_tally($state->{'worktree'} // ''),
 		coding_steps        => [ @tail ],
 		coding_current      => (ref $state->{'current'} eq 'HASH' ? $state->{'current'} : {}),
 		coding_final        => ($state->{'final'} // ''),
@@ -2855,6 +2857,8 @@ sub coding_run_job {
 		# there; a failure to create it becomes the run's error, never a silent
 		# fall back to the shared checkout.
 		$subs::coding_repo_override = $coding_conversation_repo->($conversation);
+		$state->{'worktree'} = $subs::coding_repo_override
+			if defined $subs::coding_repo_override && length $subs::coding_repo_override;
 		my $child_max = &coding_child_max_setting();
 		my $child_note = $child_max > 0
 			? "\nYou may use at most $child_max subagents in this run; use them only for self-contained work."
