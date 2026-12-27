@@ -1064,7 +1064,8 @@ sub action_30892 {
 }
 
 # POST /manager/ide/claims/delete
-# Remove a job from the shared board (the Claims pane's trash can, double-click).
+# Remove a job and its slices from the shared board (the Claims pane's trash can,
+# after its confirmation).
 sub action_30893 {
 	my $c = shift;
 	my $id = $c->param('id') // '';
@@ -1076,7 +1077,8 @@ sub action_30893 {
 	$r = { ok => 0, error => 'could not remove the job' } unless ref $r eq 'HASH';
 	if ($r->{'ok'}) {
 		eval { &Websocket::send('server', { agent_claims => 'changed' }) };
-		$c->render(json => { ok => 1, id => ($r->{'id'} // $id) });
+		my $removed = ref $r->{'removed'} eq 'ARRAY' ? $r->{'removed'} : [ ($r->{'id'} // $id) ];
+		$c->render(json => { ok => 1, id => ($r->{'id'} // $id), removed => $removed });
 		return;
 	}
 	$c->render(json => { ok => 0, error => ($r->{'error'} // 'could not remove the job') }, status => 400);

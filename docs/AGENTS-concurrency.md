@@ -351,8 +351,9 @@ are the shared playbook for what agents should build, fix, verify or watch for.
   report; the former Roadmap, Graph and Audit pills were condensed into it), **Claims** (live
   claims) and **Teams** (the peasantry commons and agent teams). Each project, slice and claim
   carries thumbs up/down (`agent_jobs.pl vote --id N --vote up|down|none`, kept on the job as
-  `vote`) and a trash can whose double-click removes the job (`agent_jobs.pl delete --id N`); a
-  removed id is not given to the next posted job (`jobs/.seq`). The person uses the votes to
+  `vote`) and a trash can that asks once and removes the job together with its slices
+  (`agent_jobs.pl delete --id N`); each removed job leaves a tombstone in
+  `jobs/.tombstones/` and a removed id is not given to the next posted job (`jobs/.seq`). The person uses the votes to
   prioritize and the trash to prune work the house does not need; agents keep to the post, take,
   status and complete commands.
 - **Entanglement is explicit and safe.** Posting accepts `--parent JOB_ID` to link a caveat, risk,

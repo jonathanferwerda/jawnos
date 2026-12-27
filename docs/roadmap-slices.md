@@ -151,7 +151,12 @@ read is added and the 3-second poll swap keeps it current.
   menu the right-click (long-press) context menu shows: **Send to Agent**,
   **Prompt to Agent** (or **View Agent** once a slice has a thread) and
   **Assign to team** with the team submenu. Thumbs up/down and the delete
-  button stay on each row; the delete button asks before removing the job.
+  button stay on each row; the delete button asks once, then removes the job
+  with its slices (each tombstoned under `jobs/.tombstones/`) and drops them
+  from the report at once. It posts `/manager/ide/claims/delete`
+  (`action_30893`, `lib/JawnOS/Controller/manager_misc9.pm`), which runs
+  `agent_jobs.pl delete` and returns every `removed` id so the pane drops the
+  project and its slice rows before the next poll.
 - Each project and sub-slice group has its own progress bar and done / total
   count. A chevron on the project card or group row collapses its slices; the
   state is kept in this browser's `localStorage` (`ide_claims_collapsed`, keyed

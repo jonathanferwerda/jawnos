@@ -68,6 +68,7 @@ like($vote_action, qr/intelligence_claim_job_vote/, 'the vote action saves throu
 like($vote_action, qr/vote eq 'up' \|\| \$vote eq 'down'/, 'the vote is a closed set');
 my $del_action = sub_body($controller, 'action_30893');
 like($del_action, qr/intelligence_claim_job_delete/, 'the delete action removes through the domain');
+like($del_action, qr/removed =>/, 'the delete answer names every removed job');
 
 # --- the IDE lazy chunk names the new script, after coding.js ----------------
 my $core = source('lib/JawnOS/Manager/Core1_tables_hooks.pm');
@@ -299,7 +300,9 @@ like($js, qr/claim_progress_others/, 'the other jobs list follows the filter');
 like($js, qr{/manager/ide/claims/vote}, 'a thumb posts the vote route');
 like($js, qr{/manager/ide/claims/delete}, 'the trash posts the delete route');
 like($js, qr/\$\(document\)\.on\('click', '\.ide_claim_trash'/, 'the trash removes on a single click');
-like($js, qr/jawnosConfirm\(ideAgentT\('Remove this job from the board\?'\)/, 'the trash asks before removing the job');
+like($js, qr/jawnosConfirm\(ideAgentT\('Remove this job and its slices from the board\?'\)/, 'the trash asks before removing the job and its slices');
+like($js, qr/var win = btn\.closest\('\.wind'\);/, 'the trash keeps the window across a board poll and the confirm');
+like($js, qr/claim_progress_project\[data-project-id=.*?claim_progress_node\[data-job-id=/, 'a deleted roadmap and its slices leave the pane at once');
 like($js, qr/\.attr\('aria-pressed', on \? 'true' : 'false'\)/, 'a vote paints its buttons before the board poll returns');
 like($js, qr/ideAgentNoteError\(\(xhr && xhr\.responseJSON\) \|\| \{\}, 'could not save the vote'\)/, 'a failed vote says so instead of failing silently');
 like($js, qr/ideAgentNoteError\(\(xhr && xhr\.responseJSON\) \|\| \{\}, 'could not remove the job'\)/, 'a failed delete says so instead of failing silently');

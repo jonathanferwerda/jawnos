@@ -680,4 +680,30 @@ is($rc, 0, '--allow-duplicate posts the duplicate');
 ($rc, $out) = job_cmd($repo, 'post', '--title', 'dup guard job', '--task', 'dup-guard-other', '--agent', 'dup-b');
 is($rc, 0, 'the same title at another parent is allowed');
 
+# 25. Deleting a roadmap removes its slices and leaves tombstones.
+($rc, $out) = job_cmd($repo, 'post', '--json', '--title', 'cascade root', '--label', 'roadmap', '--agent', 'cascade-a');
+is($rc, 0, 'cascade root posted');
+my $croot = $JSON->decode($out)->{job}{id};
+($rc, $out) = job_cmd($repo, 'post', '--json', '--title', 'cascade slice', '--parent', $croot, '--agent', 'cascade-a');
+my $cslice = $JSON->decode($out)->{job}{id};
+($rc, $out) = job_cmd($repo, 'post', '--json', '--title', 'cascade grandchild', '--parent', $cslice, '--agent', 'cascade-a');
+my $cgrand = $JSON->decode($out)->{job}{id};
+($rc, $out) = job_cmd($repo, 'delete', '--id', $croot, '--json', '--agent', 'cascade-a');
+is($rc, 0, 'deleting a roadmap succeeds');
+my $cdel = $JSON->decode($out);
+is($cdel->{deleted}, $croot, 'delete names the root');
+is($cdel->{count}, 3, 'delete removes the root, slice and grandchild');
+is_deeply([ sort @{ $cdel->{deleted_ids} || [] } ], [ sort ($croot, $cslice, $cgrand) ], 'deleted_ids names every removed job');
+for my $cid ($croot, $cslice, $cgrand) {
+	ok(!-f "$jobs_dir/$cid.json", "$cid file is gone");
+	my $tomb = json_file("$jobs_dir/.tombstones/$cid.json");
+	ok(ref $tomb eq 'HASH', "$cid has a tombstone");
+	is($tomb->{id} // '', $cid, 'the tombstone names its job');
+	is($tomb->{deleted_root} // '', $croot, 'the tombstone names the deleted root');
+	is($tomb->{deleted_by} // '', 'cascade-a', 'the tombstone names who deleted it');
+}
+($rc, $out) = job_cmd($repo, 'list', '--all', '--json');
+my $cafter = $JSON->decode($out);
+ok(!grep({ $_->{id} eq $croot || $_->{id} eq $cslice || $_->{id} eq $cgrand } @{ $cafter->{jobs} || [] }), 'the list has no cascade jobs');
+
 done_testing;

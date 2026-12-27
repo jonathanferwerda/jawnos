@@ -2456,7 +2456,8 @@ sub intelligence_claim_job_delete {
 		$err =~ s/\s+$// if defined $err;
 		return { ok => 0, error => (length($err // '') ? $err : (length($out // '') ? $out : 'could not remove the job')) };
 	}
-	return { ok => 1, id => ($ans->{'deleted'} // $id) };
+	my $removed = ref $ans->{'deleted_ids'} eq 'ARRAY' ? $ans->{'deleted_ids'} : [ ($ans->{'deleted'} // $id) ];
+	return { ok => 1, id => ($ans->{'deleted'} // $id), removed => $removed };
 }
 
 # The Agents pill's claim board, read live. raw is a test seam; a normal call

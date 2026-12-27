@@ -1809,19 +1809,50 @@ sub cmd_delete {
 	my $id    = defined $opt{'id'} && length $opt{'id'} ? pad_id($opt{'id'}) : undef;
 	fail(2, 'delete wants --id JOB_ID') unless defined $id;
 
-	my $job;
+	my ($job, @removed);
 	with_lock($board, sub {
 		my @jobs = read_jobs($jdir);
-		($job) = grep { ($_->{'id'} // '') eq $id } @jobs;
+		my %by = map { ($_->{'id'} // '') => $_ } @jobs;
+		$job = $by{$id};
 		fail(1, "no job $id") unless $job;
-		seq_bump($jdir, $id);
-		my $path = "$jdir/$id.json";
-		unlink($path) or fail(2, "cannot remove $path: $!");
+		# Removing a roadmap or a slice group also removes its slices: an
+		# orphaned child would otherwise come back as a root card on the next board read.
+		my @ids = ($id);
+		my %seen = ($id => 1);
+		for (my $i = 0; $i < @ids; $i++) {
+			my $cur = $ids[$i];
+			for my $j (@jobs) {
+				next unless ($j->{'parent_id'} // '') eq $cur;
+				my $jid = $j->{'id'} // '';
+				next unless length $jid && $by{$jid} && !$seen{$jid}++;
+				push @ids, $jid;
+			}
+		}
+		my $tomb_dir = "$jdir/.tombstones";
+		make_path($tomb_dir) unless -d $tomb_dir;
+		my $now = time;
+		my $by_agent = defined $opt{'agent'} && length $opt{'agent'} ? $opt{'agent'} : default_agent();
+		for my $jid (@ids) {
+			my $j = $by{$jid} or next;
+			seq_bump($jdir, $jid);
+			my $path = "$jdir/$jid.json";
+			unlink($path) or fail(2, "cannot remove $path: $!");
+			my %tomb = %{$j};
+			$tomb{'deleted_at'} = $now;
+			$tomb{'deleted_by'} = $by_agent;
+			$tomb{'deleted_root'} = $id;
+			open(my $tf, '>', "$tomb_dir/$jid.json") or fail(2, "cannot write tombstone $jid: $!");
+			print $tf $JSON->encode(\%tomb);
+			close($tf) or fail(2, "cannot close tombstone $jid: $!");
+			push @removed, $jid;
+		}
 	});
+	@removed = ($id) unless @removed;
 
 	if ($opt{'json'}) {
-		print $JSON_ONE->encode({ ok => JSON::PP::true, deleted => $id, title => ($job->{'title'} // '') }), "\n";
+		print $JSON_ONE->encode({ ok => JSON::PP::true, deleted => $id, title => ($job->{'title'} // ''),
+			deleted_ids => \@removed, count => scalar(@removed), tombstones => scalar(@removed) }), "\n";
 		return;
 	}
-	print "deleted job $id  ", ($job->{'title'} // ''), "\n";
+	print "deleted job $id  ", ($job->{'title'} // ''), (@removed > 1 ? '  (+' . (@removed - 1) . ' slices)' : ''), "\n";
 }

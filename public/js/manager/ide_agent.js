@@ -3430,6 +3430,9 @@ $(document).on('click', '.ide_claim_trash', function (e) {
 	if (btn.data('ide_claim_busy')) { return; }
 	var id = btn.attr('data-job-id') || '';
 	if (!id) { return; }
+	// Keep the window, not the button: a board poll while the confirm is open
+	// replaces the pane's HTML, so btn.closest('.wind') would be empty afterward.
+	var win = btn.closest('.wind');
 	btn.data('ide_claim_busy', 1);
 	var remove = function () {
 		btn.prop('disabled', true);
@@ -3440,8 +3443,13 @@ $(document).on('click', '.ide_claim_trash', function (e) {
 			data: { id: id },
 			success: function (r) {
 				if (r && r.ok) {
-					if (ideClaimDetailId === id) { ideClaimDetailClose(btn.closest('.wind')); }
-					ideClaimsNudge(btn.closest('.wind'));
+					var ids = ($.isArray(r.removed) && r.removed.length) ? r.removed : [id];
+					var pane = win.length ? win.find('#ide_claims') : $('#ide_claims');
+					$.each(ids, function (_, rid) {
+						pane.find('.claim_progress_project[data-project-id="' + rid + '"], .claim_progress_node[data-job-id="' + rid + '"]').remove();
+					});
+					if (ids.indexOf(ideClaimDetailId) !== -1) { ideClaimDetailClose(win); }
+					ideClaimsNudge(win);
 				}
 				else { ideAgentNoteError(r, 'could not remove the job'); }
 			},
@@ -3454,7 +3462,7 @@ $(document).on('click', '.ide_claim_trash', function (e) {
 		});
 	};
 	if (typeof jawnosConfirm === 'function') {
-		jawnosConfirm(ideAgentT('Remove this job from the board?'), remove, {
+		jawnosConfirm(ideAgentT('Remove this job and its slices from the board?'), remove, {
 			on_cancel: function () { btn.data('ide_claim_busy', 0); }
 		});
 		return;
