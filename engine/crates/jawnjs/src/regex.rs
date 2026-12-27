@@ -542,6 +542,12 @@ struct Matcher<'a> {
     limit: usize,
 }
 
+/// JS line terminators (LF, CR, LS, PS): `^`/`$` in multiline mode and `.`
+/// (without `s`) treat every one of them as a line break.
+fn is_line_terminator(ch: char) -> bool {
+    matches!(ch, '\n' | '\r' | '\u{2028}' | '\u{2029}')
+}
+
 impl<'a> Matcher<'a> {
     fn tick(&mut self) -> bool {
         self.steps += 1;
@@ -570,7 +576,9 @@ impl<'a> Matcher<'a> {
                 }
             }
             Node::Any => {
-                if pos < self.chars.len() && (self.flags.dot_all || self.chars[pos] != '\n') {
+                if pos < self.chars.len()
+                    && (self.flags.dot_all || !is_line_terminator(self.chars[pos]))
+                {
                     vec![(pos + 1, caps.clone())]
                 } else {
                     Vec::new()
@@ -586,8 +594,13 @@ impl<'a> Matcher<'a> {
                 }
             }
             Node::Start => {
+                // In multiline mode `^` follows any JS line terminator, \r\n
+                // included: jQuery's header parser (/^(.*?): ...$/gm) relies on
+                // it over CRLF HTTP headers (job 00000483).
                 let ok = pos == 0
-                    || (self.flags.multiline && pos > 0 && self.chars[pos - 1] == '\n');
+                    || (self.flags.multiline
+                        && pos > 0
+                        && is_line_terminator(self.chars[pos - 1]));
                 if ok {
                     vec![(pos, caps.clone())]
                 } else {
@@ -596,7 +609,9 @@ impl<'a> Matcher<'a> {
             }
             Node::End => {
                 let ok = pos == self.chars.len()
-                    || (self.flags.multiline && pos < self.chars.len() && self.chars[pos] == '\n');
+                    || (self.flags.multiline
+                        && pos < self.chars.len()
+                        && is_line_terminator(self.chars[pos]));
                 if ok {
                     vec![(pos, caps.clone())]
                 } else {
@@ -765,6 +780,33 @@ mod tests {
             Some(text) => text,
             None => String::new(),
         })
+    }
+
+    #[test]
+    fn multiline_anchors_accept_crlf_line_breaks() {
+        // jQuery 3.6's response-header parser is /^(.*?):[ \t]*([^\r\n]*)$/gm
+        // over CRLF headers; `$` before \r must match or every Ajax reply
+        // without an explicit dataType falls back to text (job 00000483).
+        let regex = Regex::compile(r"^(.*?):[ \t]*([^\r\n]*)$", "gm").unwrap();
+        let chars: Vec<char> =
+            "Server: BaseHTTP\r\nContent-Type: application/json\r\n"
+                .chars()
+                .collect();
+        let first = regex.find_from(&chars, 0).expect("first header");
+        assert_eq!(first.group_text(&chars, 1).as_deref(), Some("Server"));
+        assert_eq!(first.group_text(&chars, 2).as_deref(), Some("BaseHTTP"));
+        let second = regex.find_from(&chars, first.end).expect("second header");
+        assert_eq!(
+            second.group_text(&chars, 1).as_deref(),
+            Some("Content-Type")
+        );
+        assert_eq!(
+            second.group_text(&chars, 2).as_deref(),
+            Some("application/json")
+        );
+        // `.` excludes \r like every other line terminator.
+        assert_eq!(find("a.b", "", "a\rb"), None);
+        assert_eq!(find("^b$", "m", "a\r\nb"), Some("b".to_string()));
     }
 
     #[test]

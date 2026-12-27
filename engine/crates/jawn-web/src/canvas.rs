@@ -3394,6 +3394,9 @@ pub const JAWNOS_CANVAS_SHIM_JS: &str = r##"
   Path2D.prototype.arc = function (cx, cy, r, start, end, ccw) {
     this._add("arc", [Number(cx), Number(cy), Number(r), Number(start), Number(end), !!ccw]);
   };
+  Path2D.prototype.arcTo = function (x1, y1, x2, y2, radius) {
+    this._add("arcTo", [Number(x1), Number(y1), Number(x2), Number(y2), Number(radius)]);
+  };
   Path2D.prototype.ellipse = function (cx, cy, rx, ry, rot, start, end, ccw) {
     this._add("ellipse", [Number(cx), Number(cy), Number(rx), Number(ry), Number(rot), Number(start), Number(end), !!ccw]);
   };
@@ -3409,7 +3412,7 @@ pub const JAWNOS_CANVAS_SHIM_JS: &str = r##"
           args[0] = rx; args[1] = ry;
           args[2] = transform.a * args[2];
           args[3] = transform.d * args[3];
-        } else if (op[0] === "moveTo" || op[0] === "lineTo" || op[0] === "quadraticCurveTo" || op[0] === "bezierCurveTo") {
+        } else if (op[0] === "moveTo" || op[0] === "lineTo" || op[0] === "quadraticCurveTo" || op[0] === "bezierCurveTo" || op[0] === "arcTo") {
           for (var j = 0; j + 1 < args.length; j += 2) {
             var px = args[j], py = args[j + 1];
             args[j] = transform.a * px + transform.c * py + transform.e;
@@ -3546,6 +3549,9 @@ pub const JAWNOS_CANVAS_SHIM_JS: &str = r##"
       _font: "10px sans-serif",
       _textAlign: "start",
       _textBaseline: "alphabetic",
+      _pathX: 0,
+      _pathY: 0,
+      _pathOpen: false,
       fillRect: function (x, y, w, h) {
         __jawn_canvas_fill_rect(this._id, Number(x), Number(y), Number(w), Number(h));
       },
@@ -3559,6 +3565,7 @@ pub const JAWNOS_CANVAS_SHIM_JS: &str = r##"
         var list = [];
         if (Array.isArray(radii)) { list = radii.slice(0, 4); }
         else if (radii !== undefined && radii !== null) { list = [radii]; }
+        this._pathX = Number(x); this._pathY = Number(y); this._pathOpen = true;
         __jawn_canvas_round_rect(
           this._id, Number(x), Number(y), Number(w), Number(h),
           list.map(Number).join(",")
@@ -3644,23 +3651,31 @@ pub const JAWNOS_CANVAS_SHIM_JS: &str = r##"
           args[4], args[5], args[6], args[7]
         );
       },
-      beginPath: function () { __jawn_canvas_begin_path(this._id); },
+      beginPath: function () {
+        this._pathOpen = false;
+        __jawn_canvas_begin_path(this._id);
+      },
       moveTo: function (x, y) {
+        this._pathX = Number(x); this._pathY = Number(y); this._pathOpen = true;
         __jawn_canvas_move_to(this._id, Number(x), Number(y));
       },
       lineTo: function (x, y) {
+        this._pathX = Number(x); this._pathY = Number(y); this._pathOpen = true;
         __jawn_canvas_line_to(this._id, Number(x), Number(y));
       },
       closePath: function () { __jawn_canvas_close_path(this._id); },
       rect: function (x, y, w, h) {
+        this._pathX = Number(x); this._pathY = Number(y); this._pathOpen = true;
         __jawn_canvas_rect(this._id, Number(x), Number(y), Number(w), Number(h));
       },
       quadraticCurveTo: function (cx, cy, x, y) {
+        this._pathX = Number(x); this._pathY = Number(y); this._pathOpen = true;
         __jawn_canvas_quadratic_curve(
           this._id, Number(cx), Number(cy), Number(x), Number(y)
         );
       },
       bezierCurveTo: function (cx1, cy1, cx2, cy2, x, y) {
+        this._pathX = Number(x); this._pathY = Number(y); this._pathOpen = true;
         __jawn_canvas_bezier_curve(
           this._id, Number(cx1), Number(cy1), Number(cx2), Number(cy2),
           Number(x), Number(y)
@@ -3671,12 +3686,52 @@ pub const JAWNOS_CANVAS_SHIM_JS: &str = r##"
           this._id, Number(cx), Number(cy), Number(radius),
           Number(start), Number(end), !!anticlockwise
         );
+        this._pathX = Number(cx) + Number(radius) * Math.cos(Number(start));
+        this._pathY = Number(cy) + Number(radius) * Math.sin(Number(start));
+        this._pathOpen = true;
       },
       ellipse: function (cx, cy, rx, ry, rotation, start, end, anticlockwise) {
         __jawn_canvas_ellipse(
           this._id, Number(cx), Number(cy), Number(rx), Number(ry),
           Number(rotation), Number(start), Number(end), !!anticlockwise
         );
+        this._pathX = Number(cx) + Number(rx) * Math.cos(Number(start));
+        this._pathY = Number(cy) + Number(ry) * Math.sin(Number(start));
+        this._pathOpen = true;
+      },
+      // arcTo(x1, y1, x2, y2, r): the tangent arc between the two lines from
+      // the current point. roundRectPath in clickfx.js / clothesline.js builds
+      // every pill and rounded card with it (job 00000483); derived here from
+      // the current point and drawn with lineTo + arc.
+      arcTo: function (x1, y1, x2, y2, radius) {
+        x1 = Number(x1); y1 = Number(y1); x2 = Number(x2); y2 = Number(y2);
+        radius = Number(radius);
+        if (!this._pathOpen) { this.moveTo(x1, y1); return; }
+        var x0 = this._pathX, y0 = this._pathY;
+        if (!(radius >= 0)) { this.lineTo(x1, y1); return; }
+        var v1x = x0 - x1, v1y = y0 - y1, v2x = x2 - x1, v2y = y2 - y1;
+        var len1 = Math.sqrt(v1x * v1x + v1y * v1y);
+        var len2 = Math.sqrt(v2x * v2x + v2y * v2y);
+        var cross = v1x * v2y - v1y * v2x;
+        if (len1 === 0 || len2 === 0 || radius === 0 || Math.abs(cross) < 1e-9) {
+          this.lineTo(x1, y1);
+          return;
+        }
+        var dot = (v1x * v2x + v1y * v2y) / (len1 * len2);
+        var theta = Math.acos(Math.max(-1, Math.min(1, dot)));
+        var dist = Math.min(radius / Math.tan(theta / 2), len1, len2);
+        var rr = dist * Math.tan(theta / 2);
+        var t1x = x1 + v1x / len1 * dist, t1y = y1 + v1y / len1 * dist;
+        var t2x = x1 + v2x / len2 * dist, t2y = y1 + v2y / len2 * dist;
+        this.lineTo(t1x, t1y);
+        var bx = v1x / len1 + v2x / len2, by = v1y / len1 + v2y / len2;
+        var blen = Math.sqrt(bx * bx + by * by);
+        var cdist = rr / Math.sin(theta / 2);
+        var acx = x1 + bx / blen * cdist, acy = y1 + by / blen * cdist;
+        var a1 = Math.atan2(t1y - acy, t1x - acx);
+        var a2 = Math.atan2(t2y - acy, t2x - acx);
+        this.arc(acx, acy, rr, a1, a2, cross > 0);
+        this._pathX = t2x; this._pathY = t2y;
       },
       save: function () { __jawn_canvas_save(this._id); },
       restore: function () { return !!__jawn_canvas_restore(this._id); },
@@ -5345,6 +5400,7 @@ mod tests {
         for needle in [
             "createPattern",
             "roundRect",
+            "arcTo",
             "globalCompositeOperation",
             "shadowBlur",
             "lineCap",

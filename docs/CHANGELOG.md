@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-27
 
+- v0.1.7624 - jawn-web: settle the Manager XHRs and paint the real desk (job 00000483)
 - v0.1.7623 - jawn-web: CSS transitions, signed insets and DOM siblings fix the Manager dock
 - v0.1.7622 - tests: keep the AGENTS.md map within budget and pin the queue-lander wording
 - docs: fix lander contradiction in AGENTS.md (owner direction)

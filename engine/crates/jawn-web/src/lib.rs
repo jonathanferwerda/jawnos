@@ -1678,6 +1678,13 @@ impl Page {
             || self.websockets.has_open_socket()
     }
 
+    /// Whether an XMLHttpRequest is queued or still streaming. The render
+    /// settle loop drains these replies after its deadline; an open WebSocket
+    /// does not keep it waiting (a live page's socket never closes).
+    pub fn has_pending_xhr(&self) -> bool {
+        self.xhr.has_pending()
+    }
+
     /// The next monotonic deadline the host loop must wake for, or `None` when
     /// the page is idle/hidden and can sleep with zero frames.
     ///

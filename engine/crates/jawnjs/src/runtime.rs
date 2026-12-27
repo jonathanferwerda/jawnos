@@ -467,13 +467,17 @@ impl Runtime {
         let function_call = rt.native_function(Some("call"), function_call_native);
         let function_apply = rt.native_function(Some("apply"), function_apply_native);
         let function_bind = rt.native_function(Some("bind"), function_bind_native);
+        let function_to_string = rt.native_function(Some("toString"), function_proto_to_string);
         rt.set_prop(function_proto, "call", Value::Obj(function_call));
         rt.set_prop(function_proto, "apply", Value::Obj(function_apply));
         rt.set_prop(function_proto, "bind", Value::Obj(function_bind));
+        rt.set_prop(function_proto, "toString", Value::Obj(function_to_string));
         let function_ctor = rt.native_function(Some("Function"), function_constructor);
         rt.set_prop(function_ctor, "prototype", Value::Obj(function_proto));
+        rt.set_prop(function_proto, "constructor", Value::Obj(function_ctor));
 
         let object_ctor = rt.native_function(Some("Object"), object_constructor);
+        rt.set_prop(object_proto, "constructor", Value::Obj(object_ctor));
         let define_property = rt.native_function(Some("defineProperty"), object_define_property);
         let define_properties = rt.native_function(Some("defineProperties"), object_define_properties);
         let create = rt.native_function(Some("create"), object_create);
@@ -543,6 +547,7 @@ impl Runtime {
         let array_values = rt.native_function(Some("values"), array_proto_values);
         rt.set_prop(array_proto, "values", Value::Obj(array_values));
         rt.set_prop(array_ctor, "prototype", Value::Obj(array_proto));
+        rt.set_prop(array_proto, "constructor", Value::Obj(array_ctor));
         let error_proto = rt.alloc(ObjKind::Object);
         rt.error_proto = error_proto;
         rt.set_prop(error_proto, "name", Value::Str("Error".to_string()));
@@ -610,6 +615,7 @@ impl Runtime {
         rt.set_prop(string_ctor, "fromCharCode", Value::Obj(from_char_code));
         let string_proto = rt.alloc(ObjKind::Object);
         rt.set_prop(string_ctor, "prototype", Value::Obj(string_proto));
+        rt.set_prop(string_proto, "constructor", Value::Obj(string_ctor));
         let str_code_point_at = rt.native_function(Some("codePointAt"), string_proto_code_point_at);
         let str_replace_all = rt.native_function(Some("replaceAll"), string_proto_replace_all);
         let str_match_all = rt.native_function(Some("matchAll"), string_proto_match_all);
@@ -698,6 +704,7 @@ impl Runtime {
         rt.set_prop(number_ctor, "parseFloat", Value::Obj(parse_float_fn));
         let number_proto = rt.alloc(ObjKind::Object);
         rt.set_prop(number_ctor, "prototype", Value::Obj(number_proto));
+        rt.set_prop(number_proto, "constructor", Value::Obj(number_ctor));
         let number_to_fixed = rt.native_function(Some("toFixed"), number_proto_to_fixed);
         let number_to_string = rt.native_function(Some("toString"), number_proto_to_string);
         rt.set_prop(number_proto, "toFixed", Value::Obj(number_to_fixed));
@@ -4672,7 +4679,18 @@ impl Runtime {
         self.bind_params(&user.params, args, &call_env)?;
         let this_value = if is_new {
             let object = self.alloc(ObjKind::Object);
-            let proto = self.get_prop(id, "prototype");
+            // `new Foo()` must link to Foo.prototype even when the caller never
+            // read `.prototype` before: read_member materializes the lazy
+            // prototype (with its own `constructor`, which jQuery's
+            // isPlainObject checks) while the raw get_prop saw undefined and
+            // left instances on Object.prototype (job 00000483).
+            let proto = match self.read_member(Value::Obj(id), "prototype") {
+                Ok(proto) => proto,
+                Err(signal) => {
+                    self.call_depth = self.call_depth.saturating_sub(1);
+                    return Err(signal);
+                }
+            };
             if let Value::Obj(pid) = proto {
                 self.heap[object.0].lock().unwrap_or_else(|p| p.into_inner()).prototype = Some(pid);
             }
@@ -5220,6 +5238,21 @@ impl Runtime {
             "endsWith" => {
                 let needle = to_string_value(&arg0);
                 Ok(Value::Bool(text.ends_with(&needle)))
+            }
+            // Collation without ICU: case-insensitive first, then code order.
+            // The Manager's deskRender sorts labels with localeCompare (job
+            // 00000483); Chrome's locale collation also orders case-insensitively.
+            "localeCompare" => {
+                let other = to_string_value(&arg0);
+                let order = match text.to_lowercase().cmp(&other.to_lowercase()) {
+                    std::cmp::Ordering::Equal => text.cmp(&other),
+                    ordering => ordering,
+                };
+                Ok(Value::Num(match order {
+                    std::cmp::Ordering::Less => -1.0,
+                    std::cmp::Ordering::Equal => 0.0,
+                    std::cmp::Ordering::Greater => 1.0,
+                }))
             }
             "repeat" => {
                 let count = to_number(&arg0);
@@ -7385,6 +7418,44 @@ fn array_is_array(
     Ok(Value::Bool(yes))
 }
 
+fn function_proto_to_string(
+    rt: &mut Runtime,
+    _args: &[Value],
+    this: Value,
+    _new: bool,
+) -> Result<Value, Signal> {
+    let Value::Obj(id) = this else {
+        return Err(Signal::Throw(rt.error_value(
+            "TypeError",
+            "Function.prototype.toString requires a function",
+        )));
+    };
+    let text = {
+        let object = rt.heap[id.0].lock().unwrap_or_else(|p| p.into_inner());
+        match &object.kind {
+            ObjKind::Function { f, name } => {
+                let name = name.as_deref().unwrap_or("");
+                // Built-ins and host callbacks have no JS source. The ES2018
+                // `[native code]` form is what jQuery's isPlainObject compares
+                // (`fnToString.call(Ctor) === fnToString.call(Object)`), so a
+                // native built-in must not read like a user constructor.
+                Some(match f {
+                    Func::Native(_) => format!("function {name}() {{ [native code] }}"),
+                    Func::User(_) => format!("function {name}() {{ [code] }}"),
+                })
+            }
+            _ => None,
+        }
+    };
+    match text {
+        Some(text) => Ok(Value::Str(text)),
+        None => Err(Signal::Throw(rt.error_value(
+            "TypeError",
+            "Function.prototype.toString requires a function",
+        ))),
+    }
+}
+
 fn function_call_native(
     rt: &mut Runtime,
     args: &[Value],
@@ -8628,6 +8699,11 @@ fn object_proto_to_string(
             ObjKind::WeakMap(_) => "WeakMap",
             ObjKind::WeakSet(_) => "WeakSet",
             ObjKind::Date(_) => "Date",
+            // The global object is the window: `[object Window]` keeps
+            // jQuery.isPlainObject(window) false (jQuery UI's widget options
+            // carry `position.of = window`; deep-extending it recursed through
+            // window.window forever — job 00000483).
+            ObjKind::Global => "Window",
             _ => "Object",
         },
     };
@@ -10876,6 +10952,90 @@ mod tests {
         assert_eq!(rt.eval("5 | 2").unwrap(), Value::Num(7.0));
         assert_eq!(rt.eval("6 ^ 3").unwrap(), Value::Num(5.0));
         assert_eq!(rt.eval("-16 >>> 28").unwrap(), Value::Num(15.0));
+    }
+
+    #[test]
+    fn string_locale_compare_orders_case_insensitively() {
+        let mut rt = Runtime::new();
+        assert_eq!(rt.eval("'a'.localeCompare('a')").unwrap(), Value::Num(0.0));
+        assert_eq!(rt.eval("'a'.localeCompare('B')").unwrap(), Value::Num(-1.0));
+        assert_eq!(rt.eval("'B'.localeCompare('a')").unwrap(), Value::Num(1.0));
+        assert_eq!(rt.eval("'10'.localeCompare('2')").unwrap(), Value::Num(-1.0));
+        assert_eq!(
+            rt.eval("'alpha'.localeCompare('beta')").unwrap(),
+            Value::Num(-1.0)
+        );
+    }
+
+    #[test]
+    fn function_prototype_to_string_and_prototype_constructors() {
+        let mut rt = Runtime::new();
+        assert_eq!(
+            rt.eval("Function.prototype.toString.call(Object)").unwrap(),
+            Value::Str("function Object() { [native code] }".to_string())
+        );
+        assert_eq!(
+            rt.eval("Function.prototype.toString.call(Array)").unwrap(),
+            Value::Str("function Array() { [native code] }".to_string())
+        );
+        assert_eq!(
+            rt.eval("Function.prototype.toString.call(function foo(){})")
+                .unwrap(),
+            Value::Str("function foo() { [code] }".to_string())
+        );
+        // jQuery's isPlainObject needs an own `constructor` on the prototype
+        // and a native Function.prototype.toString distinct from user code.
+        assert_eq!(
+            rt.eval(
+                "Object.prototype.hasOwnProperty('constructor')\n\
+                 && Object.prototype.constructor === Object\n\
+                 && Array.prototype.constructor === Array\n\
+                 && Function.prototype.constructor === Function\n\
+                 && String.prototype.constructor === String\n\
+                 && Number.prototype.constructor === Number"
+            )
+            .unwrap(),
+            Value::Bool(true)
+        );
+        assert_eq!(
+            rt.eval(
+                "var fnToString = Function.prototype.toString;\n\
+                 fnToString.call(function Foo(){}) !== fnToString.call(Object)"
+            )
+            .unwrap(),
+            Value::Bool(true)
+        );
+    }
+
+    #[test]
+    fn global_object_is_window_and_the_plain_object_shape_holds() {
+        let mut rt = Runtime::new();
+        assert_eq!(
+            rt.eval("Object.prototype.toString.call(globalThis)")
+                .unwrap(),
+            Value::Str("[object Window]".to_string())
+        );
+        // The exact predicate jQuery.isPlainObject runs: an object literal is
+        // plain, the window is not and a user-built constructor's instance is
+        // not (jQuery UI's widget.extend deep-cloned `position.of = window` and
+        // recursed through window.window forever without these — job 00000483).
+        let script = "(function() {\n\
+            var fnToString = Function.prototype.toString;\n\
+            var hasOwn = Object.prototype.hasOwnProperty;\n\
+            function isPlain(o) {\n\
+              if (!o || Object.prototype.toString.call(o) !== '[object Object]') return false;\n\
+              var p = Object.getPrototypeOf(o);\n\
+              if (!p) return true;\n\
+              var C = hasOwn.call(p, 'constructor') && p.constructor;\n\
+              return typeof C === 'function' && fnToString.call(C) === fnToString.call(Object);\n\
+            }\n\
+            function Foo() {}\n\
+            return [isPlain({}), isPlain(globalThis), isPlain([]), isPlain(new Foo())].join(',');\n\
+          })()";
+        assert_eq!(
+            rt.eval(script).unwrap(),
+            Value::Str("true,false,false,false".to_string())
+        );
     }
 
     #[test]

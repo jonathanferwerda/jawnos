@@ -31,7 +31,9 @@ for my $needle (
     'self.heap[id.0].lock().unwrap_or_else(|p| p.into_inner()).prototype',
     '"prototype"',
     'Object.create',
-    'self.get_prop(id, "prototype")',
+    # `new F()` links the lazily created F.prototype through read_member; the
+    # raw get_prop missed it until job 00000483.
+    'self.read_member(Value::Obj(id), "prototype")',
     'fn object_create',
 ) {
     like($src, qr/\Q$needle\E/, "jawnjs provides $needle");

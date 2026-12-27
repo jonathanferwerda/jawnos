@@ -31,6 +31,12 @@ pub const DOM_SHIM_JS: &str = r#"
   var DOCUMENT = __jawn_dom_document();
   var wrappers = Object.create(null);
   var listeners = Object.create(null);
+  // DOM nodes are host objects, not plain objects: real nodes sit on a Node
+  // prototype whose constructor is not Object, so jQuery's isPlainObject(node)
+  // is false and a deep jQuery.extend does not walk parentNode cycles
+  // (jQuery UI's feature tests extend nodes; job 00000483).
+  var nodeProto = Object.create(Object.prototype);
+  nodeProto.constructor = function Node() {};
 
   function kindOf(id) { return String(__jawn_dom_kind(id)); }
 
@@ -690,6 +696,7 @@ pub const DOM_SHIM_JS: &str = r#"
         return node._ctx;
       };
     }
+    Object.setPrototypeOf(node, nodeProto);
     wrappers[id] = node;
     return node;
   }

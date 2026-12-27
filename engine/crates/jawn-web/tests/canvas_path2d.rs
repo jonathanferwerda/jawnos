@@ -73,6 +73,42 @@ fn path2d_stroke_clip_and_curves_reach_the_canvas() {
 }
 
 #[test]
+fn arc_to_rounds_a_corner_on_the_context_and_path2d() {
+    let (hub, mut runtime) = hub_with_runtime();
+    // roundRectPath in clickfx.js/clothesline.js draws every rounded card and
+    // pill as moveTo + four arcTo corners (job 00000483).
+    let path = "ctx.beginPath(); ctx.moveTo(5, 2); \
+         ctx.arcTo(10, 2, 10, 10, 3); ctx.arcTo(10, 10, 2, 10, 3); \
+         ctx.arcTo(2, 10, 2, 2, 3); ctx.arcTo(2, 2, 10, 2, 3); \
+         ctx.closePath();";
+    let id = created_id(
+        &mut *runtime,
+        &format!(
+            "var c = jawnosCanvas.create(12, 12); var ctx = c.getContext('2d'); \
+             ctx.fillStyle = '#00ff00'; {path} ctx.fill();"
+        ),
+    );
+    let context = hub.context(id).expect("canvas exists");
+    assert_eq!(context.canvas().pixel(6, 6), Some(Color::rgba(0, 255, 0, 255)));
+    assert_eq!(context.canvas().pixel(2, 2), Some(Color::TRANSPARENT));
+    assert_ne!(context.canvas().pixel(5, 2), Some(Color::TRANSPARENT));
+
+    let id2 = created_id(
+        &mut *runtime,
+        &format!(
+            "var c = jawnosCanvas.create(12, 12); var ctx = c.getContext('2d'); \
+             ctx.fillStyle = '#0000ff'; var p = new Path2D(); p.moveTo(5, 2); \
+             p.arcTo(10, 2, 10, 10, 3); p.arcTo(10, 10, 2, 10, 3); \
+             p.arcTo(2, 10, 2, 2, 3); p.arcTo(2, 2, 10, 2, 3); p.closePath(); \
+             ctx.fill(p);"
+        ),
+    );
+    let context2 = hub.context(id2).expect("canvas exists");
+    assert_eq!(context2.canvas().pixel(6, 6), Some(Color::rgba(0, 0, 255, 255)));
+    assert_eq!(context2.canvas().pixel(2, 2), Some(Color::TRANSPARENT));
+}
+
+#[test]
 fn path2d_add_path_copies_ops_and_respects_a_transform() {
     let (hub, mut runtime) = hub_with_runtime();
     let id = created_id(

@@ -6897,4 +6897,18 @@ Tests: crate `image_decode`/`layout` tests, `tests/icon_images.rs`
   Verified by 856 lib tests, 5 `window_animations` tests and laptop Manager
   captures (visible / tucked / mid-transition).
 
+### jawn-web settles the Manager's XHRs and paints the desk clothesline (job 00000483)
+
+`render --settle-ms` now drains XHR replies past its deadline: `Page` exposes
+`has_pending_xhr()` (at most two extra pumps with 4 MiB chunks; an open
+WebSocket or a re-arming timer does not keep render pumping), and
+`XhrHub::pump_at` delivers every collected event even when one page handler
+throws. The real Manager page's `$.getJSON`/`$.ajax` now work because jawnjs
+has `Function.prototype.toString`, own `constructor` properties, `[object
+Window]` for `globalThis`, CRLF-aware multiline regex anchors,
+`String.prototype.localeCompare` and `arcTo` on the canvas 2D context and
+`Path2D`; DOM node wrappers sit on a `Node` prototype so `jQuery.isPlainObject`
+returns false for them. The desk canvas paints the clothesline pill row on the
+laptop against the live Manager. Details: `docs/engine-a-compatibility.md` §59.
+
 

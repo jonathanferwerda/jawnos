@@ -972,10 +972,25 @@ impl XhrHub {
             }
         }
         let count = events.len();
+        // Deliver every collected event even when one page handler throws: a
+        // throwing handler on an earlier request (the Manager's debrief store
+        // handler) must not starve the later requests' readystatechange/load
+        // events in the same turn (job 00000483). The first error still
+        // surfaces after the whole batch, matching `pump_async_at`'s timers.
+        let mut first_error: Option<JsError> = None;
         for (handler, event) in events {
-            runtime.call_global(&handler, &[JsValue::String(event.to_string())])?;
+            if let Err(error) =
+                runtime.call_global(&handler, &[JsValue::String(event.to_string())])
+            {
+                if first_error.is_none() {
+                    first_error = Some(error);
+                }
+            }
         }
-        Ok(count)
+        match first_error {
+            Some(error) => Err(error),
+            None => Ok(count),
+        }
     }
 
     pub fn abort(&self, id: u32) {
@@ -1531,6 +1546,56 @@ mod tests {
             "{events:?}"
         );
         assert!(events.iter().any(|event| event == "error"), "{events:?}");
+    }
+
+    #[test]
+    fn xhr_pump_delivers_sibling_events_after_a_throwing_handler() {
+        let (hub, _requests, _cookies) = configured_hub(vec![
+            response(200, &[], "first"),
+            response(200, &[], "second"),
+        ]);
+        let mut runtime = RecordingRuntime::new();
+        runtime
+            .define_host_function(
+                "xhr_boom",
+                crate::hardening::guard_host(Box::new(|_args| Err(JsError::new("boom")))),
+            )
+            .unwrap();
+        let events = Arc::new(Mutex::new(Vec::<String>::new()));
+        let captured = events.clone();
+        runtime
+            .define_host_function(
+                "xhr_ok",
+                crate::hardening::guard_host(Box::new(move |args| {
+                    if let Some(event) = args.first().and_then(JsValue::as_str) {
+                        captured.lock().unwrap().push(event.to_string());
+                    }
+                    Ok(JsValue::Undefined)
+                })),
+            )
+            .unwrap();
+        let first = hub.create();
+        hub.open(first, "GET", "/one").unwrap();
+        hub.set_handler(first, "xhr_boom");
+        hub.send_async(first, None, 100).unwrap();
+        let second = hub.create();
+        hub.open(second, "GET", "/two").unwrap();
+        hub.set_handler(second, "xhr_ok");
+        hub.send_async(second, None, 100).unwrap();
+        let error = hub.pump(&mut runtime, 64).unwrap_err();
+        assert!(error.message.contains("boom"), "{}", error.message);
+        // The first pump only reaches HeadersReceived; the next one delivers
+        // the bodies, where the throwing handler comes first in id order.
+        let error = hub.pump(&mut runtime, 64).unwrap_err();
+        assert!(error.message.contains("boom"), "{}", error.message);
+        let events = events.lock().unwrap().clone();
+        assert!(events.iter().any(|event| event == "load"), "{events:?}");
+        assert_eq!(
+            events.last().map(String::as_str),
+            Some("loadend"),
+            "{events:?}"
+        );
+        assert_eq!(hub.ready_state(second), XhrReadyState::Done);
     }
 
     fn probe_runtime() -> (RecordingRuntime, Arc<Mutex<Vec<String>>>) {

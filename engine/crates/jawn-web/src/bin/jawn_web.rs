@@ -937,10 +937,20 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     let settle_policy = jawn_web::host_page_policy(first_party);
                     let end = Instant::now() + Duration::from_millis(ms);
                     let mut settle_log = LogThrottle::new(10_000);
-                    while Instant::now() < end {
+                    // A single pump can outlast the whole settle window: the
+                    // first turn runs every timer that fell due while the page
+                    // loaded (and fetching the page's queued XHRs can itself
+                    // take seconds), while their replies are only delivered on
+                    // later turns (job 00000483). Once the deadline passes,
+                    // keep pumping while XHRs are pending so those replies
+                    // land before the snapshot, bounded by pump count so a
+                    // persistent socket or long poll cannot hang render.
+                    let mut pumps = 0u32;
+                    let mut drain_limit: Option<u32> = None;
+                    loop {
                         let now_ms = unix_ms();
                         if let Err(error) =
-                            page.pump_async_at(&mut **rt, 4096, now_ms)
+                            page.pump_async_at(&mut **rt, 1 << 22, now_ms)
                         {
                             let message = format!("jawn-web: settle pump: {error}");
                             if let Some(line) = settle_log.record(&message, now_ms) {
@@ -957,10 +967,21 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         if invalidation.style {
                             page.refresh_styles();
                         }
-                        let remain = end.saturating_duration_since(Instant::now());
-                        if remain.is_zero() {
-                            break;
+                        pumps += 1;
+                        let now = Instant::now();
+                        if now >= end {
+                            // Past the window: give the in-flight XHRs two more
+                            // pumps (one fetches the queued batch, the next
+                            // delivers their bodies and fires the handlers) and
+                            // stop, so the page's own polling timers and open
+                            // socket cannot keep render pumping forever.
+                            let limit = *drain_limit.get_or_insert(pumps + 2);
+                            if !page.has_pending_xhr() || pumps >= limit {
+                                break;
+                            }
+                            continue;
                         }
+                        let remain = end.saturating_duration_since(now);
                         let wait = match page.next_wakeup_ms() {
                             Some(wake) => Duration::from_millis(wake.saturating_sub(unix_ms())),
                             None => Duration::from_millis(50),
