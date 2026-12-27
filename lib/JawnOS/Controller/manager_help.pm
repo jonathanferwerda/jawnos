@@ -1,3 +1,4 @@
+#!/usr/bin/perl
 package Manager;
 
 # manager_help: route actions moved out of Manager.pl, one sub per route so a
@@ -426,7 +427,7 @@ sub action_34775 {
 			unless ($gate->{'allowed'}) {
 				my $owner = eval { &subs::self_name() } || ($gate->{'owner'} // '');
 				my $why = length $owner
-					? "Only $owner's voice answers here."
+					? "Only ${owner}'s voice answers here."
 					: 'That did not sound like the house owner, so I did not answer.';
 				$c->render(json => {
 					ok      => 0,

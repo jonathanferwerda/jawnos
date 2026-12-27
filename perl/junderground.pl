@@ -13,7 +13,7 @@
 package Manager;
 use strict;
 use warnings;
-use JSON::PP;
+use JSON::PP ();
 use MIME::Base64;
 use Digest::SHA qw(sha256_hex);
 use Crypt::PK::Ed25519;
@@ -144,7 +144,7 @@ sub jg_call {
 	# answer, which is an error for the caller, not a crash here.
 	return { error => 'the switch did not answer', http => 0 } unless $res;
 	my $http = $res->code;
-	my $decoded = eval { decode_json($res->body) } || {};
+	my $decoded = eval { JSON::PP::decode_json($res->body) } || {};
 	$decoded->{'http'} = $http;
 	if ($http >= 400 && !$decoded->{'error'}) {
 		$decoded->{'error'} = 'http ' . $http;

@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-27
 
+- v0.1.7568 - engine clock bridge: clean Manager startup (no warnings) (job 00000417)
 - v0.1.7567 - jawnjs: share function AST bodies across instances; heap stats and capacity shrink
 - v0.1.7566 - devices: scheduled full scan cadence on the background tick (job 00000149)
 - v0.1.7565 - agent teams: feedback recommendations for the team system

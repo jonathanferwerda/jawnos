@@ -97,7 +97,7 @@ sub music_engine_ready_now {
 	my $binary = 'perl/video/jawn-video';
 	my @st = stat($binary);
 	my $key = @st
-		? join(':', $binary, @st[0], @st[1], @st[7], @st[9], ($ENV{'PATH'} // ''))
+		? join(':', $binary, $st[0], $st[1], $st[7], $st[9], ($ENV{'PATH'} // ''))
 		: join(':', $binary, 'missing', ($ENV{'PATH'} // ''));
 	return $music_engine_ready
 		if defined $music_engine_ready_key && $music_engine_ready_key eq $key;
