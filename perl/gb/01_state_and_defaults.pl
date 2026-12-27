@@ -158,6 +158,12 @@ our $timeouts = {
 	# removes them. The sweep keeps anything unfinished (see worktree_gc.pl), so
 	# it is safe on a machine where someone is mid-task.
 	'worktree_gc' => { interval => 24 * 60 * 60, toggle => 'on', timeout => 120, group => 'daily' },
+	# Build and test helpers whose launcher died: a fake-cargo shell, a
+	# fake_model server, a runner left standing in a deleted temp checkout. The
+	# sweep only touches an orphan (ppid 1) that is recorded in the process
+	# ledger or matches a known leak shape, and never the house itself. Hourly
+	# and on by default so a leak costs minutes, not an afternoon of CPU.
+	'orphan_reaper' => { interval => 60 * 60, toggle => 'on', timeout => 30 },
 	# The doctor and the notifications retention pass leave a safety copy beside
 	# the database with a one-day warranty. Check hourly (outside the daily pool)
 	# so an old copy and an abandoned doctor scratch dir expire even on a machine

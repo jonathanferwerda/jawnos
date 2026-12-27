@@ -105,6 +105,30 @@ use POSIX ();
 use Time::HiRes qw(time sleep);
 
 require "$FindBin::Bin/test_budget.pl";
+require "$FindBin::Bin/process_ledger.pl" if -f "$FindBin::Bin/process_ledger.pl";
+
+# Record each test child we start so orphan_reaper.pl can stop it if this
+# runner dies without cleaning up. A child's start time and command line go in
+# the same record, so a reused pid is never signalled by mistake. The ledger
+# is best-effort: a read-only or removed ledger directory changes nothing.
+sub ledger_record {
+	# A nested run (JAWNOS_IN_SUITE) skips the pool too, and must not create the
+	# shared slot directory just to leave a record beside it: a test that pins
+	# "a nested run never touches the pool" depends on that directory staying
+	# absent (t/43-test-runner.t).
+	return if $ENV{'JAWNOS_IN_SUITE'};
+	my ($pid, $kind) = @_;
+	return unless defined &ProcessLedger::record;
+	eval { ProcessLedger::record(pid => $pid, kind => $kind, owner => $$) };
+	return;
+}
+
+sub ledger_forget {
+	my ($pid) = @_;
+	return unless defined &ProcessLedger::remove;
+	eval { ProcessLedger::remove($pid) };
+	return;
+}
 
 my $root = abs_path("$FindBin::Bin/..");
 die "run_tests_fork: cannot find the repo root\n"
@@ -376,6 +400,16 @@ $SIG{'INT'} = $SIG{'TERM'} = sub {
 	signal_child($_, 'TERM') for keys %running;
 	exit 1;
 };
+# A normal exit or a die inside this runner leaves no live test records
+# behind; a hard kill cannot run this and leaves them for orphan_reaper.pl.
+# Only the runner itself forgets: a forked test child inherits %running with
+# its siblings' pids and must not remove their records.
+my $runner_pid = $$;
+END {
+	if ($$ == $runner_pid) {
+		ledger_forget($_) for keys %running;
+	}
+}
 my $assertions = 0;
 
 progress_write();
@@ -698,8 +732,10 @@ sub start_test {
 	# Put the child in its own group from here too (the child does the same):
 	# whichever call lands first makes the group exist for the timeout kill.
 	eval { POSIX::setpgid($pid, $pid) };
+	ledger_record($pid, 'test');
 
 	$running{$pid} = {
+		pid     => $pid,
 		test    => $test,
 		display => $display,
 		tap     => $tap,
@@ -712,6 +748,7 @@ sub start_test {
 
 sub finish_test {
 	my ($result, $status) = @_;
+	ledger_forget($result->{'pid'}) if defined $result->{'pid'};
 	release_slots($result->{'slots'});
 	my $tap = slurp($result->{'tap'});
 	unlink $result->{'tap'};

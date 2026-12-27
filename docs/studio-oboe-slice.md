@@ -382,7 +382,11 @@ perl scripts/build_engine.pl --android [--ndk PATH] [--out-dir DIR]
 
 `t/332` needs no assertion change because it pins the build script, not the
 backend set. Add one line to its `# covers:` header only if the Android build
-path changes what the script promises.
+path changes what the script promises. Its `--android` fixture wraps
+`fake-cargo` to log arguments: the wrapper must exec the real script and never
+itself (an earlier expansion spun `fake-cargo --version` as an orphan at ~70 %
+CPU), so it names the real path literally and exits 99 if it is ever invoked as
+its own target; `scripts/orphan_reaper.pl` is the safety net for a leak.
 
 The feature-on build (an actual Oboe stream) cannot be tested on this Linux
 machine; §9 lists the on-device checks that stand in for it.

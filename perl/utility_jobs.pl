@@ -1044,6 +1044,21 @@ sub utility_functions() {
 			return $summary;
 		};
 
+		# Stop build/test helpers whose launcher died: an orphaned fake-cargo,
+		# fake_model or runner in a deleted temp checkout. The sweep is safe
+		# beside live work (it never touches the house or a process whose
+		# launcher is alive); a leak is reported so it shows in the timer's
+		# notes, and a clean box says nothing.
+		$gb::timeouts->{'orphan_reaper'}->{'subroutine'} = sub {
+			my $repo = &subs::home('~/jawnos');
+			return undef unless -d "$repo/.git" && -f "$repo/scripts/orphan_reaper.pl";
+			my $out = qx{cd "$repo" && $^X scripts/orphan_reaper.pl 2>&1};
+			my ($summary) = $out =~ /^(orphan_reaper: .*)$/m;
+			return undef unless defined $summary;
+			return undef if $summary =~ /reaped 0,\s*/;
+			return $summary;
+		};
+
 		# The doctor and notifications retention safety copies have a one-day
 		# warranty; expire them (and abandoned doctor scratch dirs) hourly so a
 		# machine that never restarts still cleans up.

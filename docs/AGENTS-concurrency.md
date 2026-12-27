@@ -986,6 +986,19 @@ being listed here: an overlap on only prose is reported as `shares doc path` and
   run while someone is mid-task. It also deletes `origin/agent/*` backup branches whose work is on the
   trunk (`--remote-only` for just that), which is what keeps GitHub's branch list clean. A worktree
   whose directory is gone is reclaimed with `git worktree prune` (the sweep does that too).
+- **Leaked helpers are reaped hourly.** A runner or launcher that dies without cleaning up leaves
+  its child reparented to init: a fake-cargo shell at 70% CPU, a fake_model server, a test binary in a
+  temp checkout. `scripts/process_ledger.pl` is the ledger — `run_tests_fork.pl` records each test
+  child's pid, start time and command line (owner `$$`) and forgets it when the child finishes.
+  `scripts/orphan_reaper.pl` reaps (a) a recorded child whose owner pid is gone, after checking the
+  pid's start time and command line still match, or (b) an orphan (`ppid 1`) matching a known leak
+  shape (fake-cargo, fake_model, `http.server` in `/tmp`, an MCP server or scratch whose cwd is a
+  deleted temp directory), never younger than `--min-age` (600 s). The house and the machinery that
+  survives a dead parent (`jawn`, `Manager.pl`, `Coding.pl`, `land_coordinator.pl`, ssh, systemd, the
+  desktop, QtWebEngine) are never signalled, and a process with a live launcher is left alone. It
+  is the `orphan_reaper` utility job (hourly, on by default) and safe beside live work; the sweep is
+  safe by hand too (`--dry-run`, `--json`), and `--ledger-dir`/`--proc-root` are the hermetic
+  overrides for `t/2251-orphan-reaper.t`.
 - `config.json` is **not tracked** (it is gitignored) and `database/jawnos.db` is not in git, so a
   worktree starts with neither. You do not copy or build them by hand: `scripts/worktree_seed.pl`
   writes `config.json` from the tracked `config.json.example` and builds `database/jawnos.db` from

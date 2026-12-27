@@ -778,10 +778,18 @@ SH
 	my $base     = fake_cargo($dir);
 	my $real     = "$dir/fake-cargo.real";
 	rename( $base, $real ) or die "rename $base: $!";
+	# The wrapper must never exec itself: an earlier version expanded a wrong
+	# path and spun `fake-cargo --version` forever as an orphan (three such
+	# shells held ~70% CPU each for hours on 2026-12-27). Name the real script
+	# literally and fail loudly if it is not there.
 	open( my $wrap, '>', $cargo ) or die "$cargo: $!";
-	print {$wrap} "#!/bin/sh\nif [ \"\$1\" = \"build\" ]; then printf '%s\\n' \"\$*\" >> \"$args_log\"; fi\nexec \"$real\" \"\$@\"\n";
+	print {$wrap} "#!/bin/sh\n"
+		. "if [ \"\$1\" = \"build\" ]; then printf '%s\\n' \"\$*\" >> \"$args_log\"; fi\n"
+		. "if [ \"\$0\" = \"$real\" ]; then exit 99; fi\n"
+		. "exec \"$real\" \"\$@\"\n";
 	close $wrap;
 	chmod( 0755, $cargo ) or die "chmod $cargo: $!";
+	ok( -x $real && $real ne $cargo, 'the fake cargo wrapper execs the real script, never itself' );
 
 	my $ware = tempdir( CLEANUP => 1 );
 	local $ENV{'CARGO'}             = $cargo;
