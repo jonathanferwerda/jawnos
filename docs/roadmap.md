@@ -86,7 +86,7 @@ this file; an existing task slug is skipped.
 |---|---|---|
 | Audio engine, patchbay, zones, mixer | `docs/studio-audio-roadmap.md` | Stage §9/§10.4 recalls the plan; the Music app supplies playback |
 | Scenes, shows, cues, lighting, AV console | `docs/stage-roadmap.md` | Studio audio supplies the engine; Music supplies playback; Video supplies the picture |
-| Whisper, ASR, streaming and partials | `docs/transcription-roadmap.md` | handoff's phone-assistant section links here |
+| Whisper, ASR, streaming and partials | `docs/transcription-roadmap.md` | handoff points here for ASR |
 | Native Windows, platform seams, installers | `docs/platform-roadmap.md` | handoff keeps only the multi-user identity/tenancy plan and iOS |
 | Hub, tailnet, VPS, containers | `docs/infrastructure-roadmap.md` | handoff's tenancy/deployment model links here for the metal |
 | Perl vs Go, per-worker port reference | `docs/migration-roadmap.md` (paused) | this file keeps the active decision: Perl stays |

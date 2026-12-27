@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-27
 
+- v0.1.7601 - docs: drop the stale phone digital-assistant deferred plan
 - v0.1.7600 - chat: list webrtc in the transport dropdown, mark it, name it not connected (job 00000139)
 - v0.1.7599 - windows: seed verify-manifest at install time so first restart is fast (job 00000109)
 - v0.1.7598 - jawn-web: window animation follow-ups (scene transforms, frame-turn events, reduced motion, matchMedia) (job 00000490)

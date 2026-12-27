@@ -5,9 +5,8 @@ picked up cold. Design rationale lives in `docs/voice-inputs.md`; this file is t
 of work. Everything below assumes the house rules in `AGENTS.md` (worktree per task,
 `tests_for.pl --staged --run` before a commit, `land_enqueue.pl --wait` to land).
 
-**Canonical home:** the ASR engine, streaming/partials and the OEM-versus-file split. The phone
-assistant's press-to-talk plan is `docs/roadmap-handoff.md`; it links here for the transcription
-half. The `engine/` workspace also builds `jawn-audio`, whose roadmap is
+**Canonical home:** the ASR engine, streaming/partials and the OEM-versus-file split.
+The `engine/` workspace also builds `jawn-audio`, whose roadmap is
 `docs/studio-audio-roadmap.md`; that document owns the audio engine, this one the ASR binary.
 
 ## Status: complete — 2026-11-27
