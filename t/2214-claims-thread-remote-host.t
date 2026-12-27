@@ -14,6 +14,7 @@ use JawnOSTest;
 
 subs::preload(qw(
 	intelligence_claim_job intelligence_claim_prompt intelligence_claim_remote_host
+	intelligence_claim_job_vote intelligence_claim_job_delete
 	intelligence_claim_thread_start intelligence_claim_thread_link
 	intelligence_claim_ready_slices intelligence_claim_ready_start
 ));
@@ -52,6 +53,10 @@ like($host_ctrl, qr/peer_allows\s*\([^)]*'trusted'/, 'the claims relay requires 
 			if $op eq 'thread';
 		return { ok => 1, id => '00000123', conversation => 'ide_agent_1', host => 'devbox', linked => 1 }
 			if $op eq 'link';
+		return { ok => 1, id => '00000123', vote => 'up' }
+			if $op eq 'vote';
+		return { ok => 1, id => '00000123', removed => ['00000123'] }
+			if $op eq 'delete';
 		return { ok => 0, error => 'unexpected op' };
 	};
 	my $job = &subs::intelligence_claim_job('00000123', claim_host => 'devbox', claim_forward => $fake);
@@ -78,6 +83,30 @@ like($host_ctrl, qr/peer_allows\s*\([^)]*'trusted'/, 'the claims relay requires 
 	is($link->{'ok'}, 1, 'the prompt-to-agent link relays');
 	is($calls[-1]->{'form'}->{'op'}, 'link', 'the link carries its operation');
 	is($calls[-1]->{'form'}->{'conversation'}, 'ide_agent_1', 'the conversation rides the relay');
+
+	# An over-padded id (ten digits) names the same 8-digit job, so the relayed
+	# form always carries the board's id and never the padding.
+	my $vote = &subs::intelligence_claim_job_vote('0000000123', 'up',
+		claim_host => 'devbox', claim_forward => $fake);
+	is($vote->{'ok'}, 1, 'the vote relays to the host that owns the job files');
+	is($calls[-1]->{'form'}->{'op'}, 'vote', 'the vote carries its operation');
+	is($calls[-1]->{'form'}->{'id'}, '00000123', 'a ten-digit id is normalized before it relays');
+	is($calls[-1]->{'form'}->{'vote'}, 'up', 'the chosen thumb rides the relay');
+
+	my $del = &subs::intelligence_claim_job_delete('0000000123',
+		claim_host => 'devbox', claim_forward => $fake);
+	is($del->{'ok'}, 1, 'the delete relays to the host that owns the job files');
+	is($calls[-1]->{'form'}->{'op'}, 'delete', 'the delete carries its operation');
+	is($calls[-1]->{'form'}->{'id'}, '00000123', 'a ten-digit id is normalized before the delete relays');
+	is_deeply($del->{'removed'}, ['00000123'], 'the removed ids travel back');
+
+	# The host side runs both ops against its own board without bouncing back.
+	like($host_ctrl, qr/\$op eq 'vote'/, 'the host claims route handles a relayed vote');
+	like($host_ctrl, qr/\$op eq 'delete'/, 'the host claims route handles a relayed delete');
+	like($host_ctrl, qr/intelligence_claim_job_vote\(\$id, \$vote, no_relay => 1\)/,
+		'the relayed vote runs locally with no bounce');
+	like($host_ctrl, qr/intelligence_claim_job_delete\(\$id, no_relay => 1\)/,
+		'the relayed delete runs locally with no bounce');
 }
 
 done_testing();

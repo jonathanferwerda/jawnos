@@ -152,7 +152,7 @@
 **Peasantry S15 (Teams board assign and collect) — implemented 2026-12-26, board job `00000378` (roadmap `00000373`).**
 
 - `lib/JawnOS/Domain/AgentTeamsAssign.pm` (continuation of `AgentTeams.pm`): `agent_team_assign_job($common, $id, from => A, worker => W, job => N, text => ...)` validates the member and the job (an existing open job in agent-claims/jobs, refusing a done or missing job), mints a correlation id and sends a high `assign` message to `team:<id>/<worker>` (text names the job). `agent_team_assignment_update($common, $id, from => W, corr => C, action => ack|result, text => ...)` checks the correlation and that the sender is the assigned worker, then sends the ack/result and returns the new state. Loader maps both (t/91). Routes `POST /manager/intelligence/claims/team/assign_job` (92035) and `/claims/team/assignment` (92036) forward the board controls; the team card has an Assign job form (member, job id, note) and each queued/acked assignment row has Ack and Result. Help topic and docs describe both.
-- `t/2213-teams-board-assign.t`: domain assign/ack/result, refusals (non-member, done job, missing job, unknown team, wrong worker, unknown correlation), and route/controller/template/JS/help/Loader pins.
+- `t/2213-teams-board-assign.t`: domain assign/ack/result, refusals (non-member, done job, missing job, unknown team, wrong worker, unknown correlation), and route/controller/template/JS/help/Loader pins. Job ids are normalized to the board's 8 digits, so an over-padded `0000000001` in the Assign job box names `00000001` instead of reporting `no job 0000000001` (`_assign_job_pad`).
 
 **Team feedback (recommendations for the team system) — implemented 2026-12-27, board job `00000477`.**
 

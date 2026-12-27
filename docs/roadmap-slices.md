@@ -336,9 +336,11 @@ executed. "Break further" is the same button on any child node.
   `lib/JawnOS/Controller/manager_agent_host.pm`), and the peer runs it against
   its own board with `no_relay` and `store_host`
   so a slice thread records that host's signatorial. The prompt, job detail,
-  ready slices, thread start, thread link and ready start all travel this way;
-  the IDE's Send to Agent and Prompt to Agent now work from the laptop with
-  the dev box selected (`t/2214`).
+  ready slices, thread start, thread link, ready start, the thumb vote and the
+  trash delete all travel this way, and a padded job id (0000000001) is
+  normalized to the board's 8-digit id before it relays; the IDE's Send to
+  Agent, Prompt to Agent, vote and Remove work from the laptop with the dev box
+  selected (`t/2214`).
 
 ### Phase 6 — Scheduling (landed)
 

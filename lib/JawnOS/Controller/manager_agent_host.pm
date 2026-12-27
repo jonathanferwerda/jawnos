@@ -426,6 +426,17 @@ sub action_41221 {
 		$c->render(json => $ans);
 		return;
 	}
+	if ($op eq 'vote') {
+		my $vote = $c->param('vote') // '';
+		my $ans = eval { &subs::intelligence_claim_job_vote($id, $vote, no_relay => 1) } || { ok => 0, error => 'could not save the vote' };
+		$c->render(json => $ans);
+		return;
+	}
+	if ($op eq 'delete') {
+		my $ans = eval { &subs::intelligence_claim_job_delete($id, no_relay => 1) } || { ok => 0, error => 'could not remove the job' };
+		$c->render(json => $ans);
+		return;
+	}
 	my %opts = ( no_relay => 1 );
 	if ($op eq 'thread') {
 		$opts{'store_host'} = $me if length $me;

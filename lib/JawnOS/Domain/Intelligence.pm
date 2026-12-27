@@ -2541,17 +2541,31 @@ sub intelligence_claim_feedback_promote {
 	};
 }
 
+# A job id is the board's 8-digit number. A caller can hand a zero-padded one
+# (0000000001) or an unpadded one (1); both name the same job, so normalize
+# before the script's own pad_id sees it and before any relay carries it.
+my $_claim_job_id = sub {
+	my ($id) = @_;
+	$id = '' unless defined $id && !ref $id;
+	$id =~ s/^\s+|\s+$//g;
+	return '' unless $id =~ /^\d{1,12}$/;
+	return sprintf('%08d', $id);
+};
+
 # A house-side thumb on a job: up or down (none clears it). The job board stays
 # the owner of the file and lock; this only runs its vote command.
 sub intelligence_claim_job_vote {
-	my ($id, $vote) = @_;
-	$id = '' unless defined $id && !ref $id;
-	$id =~ s/^\s+|\s+$//g;
-	return { ok => 0, error => 'job id is required' } unless $id =~ /^\d{1,12}$/;
+	my ($id, $vote, %opts) = @_;
+	$id = $_claim_job_id->($id);
+	return { ok => 0, error => 'job id is required' } unless length $id;
 	$vote = lc(defined $vote && !ref $vote ? "$vote" : '');
 	$vote = 'none' if $vote eq '' || $vote eq 'clear';
 	return { ok => 0, error => 'vote must be up, down or none' }
 		unless $vote eq 'up' || $vote eq 'down' || $vote eq 'none';
+	if (!$opts{'no_relay'} && ref $opts{'repo'} ne 'HASH') {
+		my $host = &intelligence_claim_remote_host(claim_host => $opts{'claim_host'});
+		return $_claim_relay->($host, 'vote', { id => $id, vote => $vote }, \%opts) if length $host;
+	}
 	my $repo = $_claim_repo->();
 	return { ok => 0, error => 'The job board is not in a git checkout.' } unless $repo;
 	my ($rc, $out, $err) = $_job_exec->($repo, 'vote', '--id', $id, '--vote', $vote, '--json');
@@ -2567,10 +2581,13 @@ sub intelligence_claim_job_vote {
 # Remove a job from the shared board (the person's trash can). The board script
 # keeps the id from being reused for the next posted job.
 sub intelligence_claim_job_delete {
-	my ($id) = @_;
-	$id = '' unless defined $id && !ref $id;
-	$id =~ s/^\s+|\s+$//g;
-	return { ok => 0, error => 'job id is required' } unless $id =~ /^\d{1,12}$/;
+	my ($id, %opts) = @_;
+	$id = $_claim_job_id->($id);
+	return { ok => 0, error => 'job id is required' } unless length $id;
+	if (!$opts{'no_relay'} && ref $opts{'repo'} ne 'HASH') {
+		my $host = &intelligence_claim_remote_host(claim_host => $opts{'claim_host'});
+		return $_claim_relay->($host, 'delete', { id => $id }, \%opts) if length $host;
+	}
 	my $repo = $_claim_repo->();
 	return { ok => 0, error => 'The job board is not in a git checkout.' } unless $repo;
 	my ($rc, $out, $err) = $_job_exec->($repo, 'delete', '--id', $id, '--json');

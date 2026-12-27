@@ -23,7 +23,9 @@ sub _assign_trim {
 sub _assign_job_pad {
 	my ($job) = @_;
 	return $job unless $job =~ /^\d{1,12}$/;
-	return length($job) >= 8 ? $job : sprintf('%08d', $job);
+	# The board's ids are 8-digit numbers: an over-padded 0000000001 from the
+	# Assign job box names the same job as 00000001, so always normalize.
+	return sprintf('%08d', $job);
 }
 
 sub agent_team_assign_job {
