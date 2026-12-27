@@ -82,9 +82,41 @@ values to the element's inline style on `requestAnimationFrame`.
   The Manager's window effects, health canvas and companion motion checks read
   it.
 
+## CSS transitions and the Manager dock
+
+- `engine/crates/jawn-web/src/style.rs` parses the `transition` shorthand
+  (`property duration timing-function delay`, comma lists, `cubic-bezier()`,
+  `calc()` over custom properties, `none`) and the four longhands into
+  `ComputedStyle.transitions` / `transition_count` (eight slots, `Copy + Eq`,
+  default property `all`). `TransitionProperty` covers `top`, `right`,
+  `bottom`, `left`, `transform` and `opacity`; other names keep their slot and
+  snap, as a zero-duration transition would.
+- `engine/crates/jawn-web/src/anim.rs` `CssAnimations::sync` compares each
+  transition-carrying element's base style with the previous sync and starts,
+  retargets or drops a transition for a changed supported property. Overrides
+  paint `bottom`/`top`/`left`/`right`, `transform` and `opacity` through
+  `AnimationOverride`, bump the style generation and wake the host every
+  `ANIMATION_FRAME_MS` while a transition runs. CSS animations still win where
+  both touch the same property. This is what runs the dock's `bottom` tuck and
+  each face's `transform`/`opacity` feather (the real `manager.css` rules at
+  the `body.jawnos_shell_ready` level).
+- Signed inset offsets are required end to end: `style::parse_length_unit`
+  clamps box sizes to zero, so `style::parse_offset_length` keeps a negative
+  `top`/`right`/`bottom`/`left` and `layout::resolve_offset_length` resolves it
+  signed instead of clamping at layout. The dock's `bottom: -77px` tuck had
+  been clamped to 0, leaving the backing fixed on screen.
+- `dom_bindings.rs` adds `nextSibling`/`previousSibling`/
+  `firstElementChild`/`lastElementChild`/`childElementCount`/
+  `nextElementSibling`/`previousElementSibling`/`hasChildNodes` to the DOM
+  wrapper; real jQuery 3.6.1's `.children()` walks `firstChild` + `nextSibling`,
+  so its absence left `.children()` empty and `jawnosDockAppsRender` could not
+  remove the previous faces (ten dock icons instead of five). `LIFECYCLE_JS`
+  now sets `document.readyState` to `interactive` then `complete` around the
+  lifecycle events.
+
 ## Verification
 
-- `cargo test -p jawn-web --lib --features jawnjs` (851 tests) covers
+- `cargo test -p jawn-web --lib --features jawnjs` (856 tests) covers
   keyframe/animation/transform parsing, media/reduced-motion queries, easing
   curves, transform interpolation, window bounce/crumble sampling, scene
   transform paint/hit-test, `animationend`/`animationstart` delivery (including
@@ -95,7 +127,10 @@ values to the element's inline style on `requestAnimationFrame`.
   and transformed scene paint/damage/hit-test.
 - `engine/crates/jawn-web/tests/window_animations.rs` parses the real
   `public/css/manager.css` (all window-effect keyframes and classes, Window
-  Effects levels scaling, the reduced-motion 1ms rule) and plays a real
-  `.wind.jawnos_effect_in` bounce with `animationend` and class re-add restart.
+  Effects levels scaling, the reduced-motion 1ms rule, and the dock's
+  `bottom`/`transform`/`opacity` transitions), plays a real
+  `.wind.jawnos_effect_in` bounce with `animationend` and class re-add restart,
+  and renders a real `#pseudonym_home[position=bottom]` halfway through its
+  `bottom` transition.
 - `a47_real_page` (6) and `a49_real_manager_js` (5) pass on the real Manager
   page with the new shim and render paths.

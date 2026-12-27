@@ -6885,5 +6885,16 @@ Tests: crate `image_decode`/`layout` tests, `tests/icon_images.rs`
   `test_capability_js_advertises_the_jawn_web_video_host`,
   `test_host_argv_names_the_desktop_window_for_the_compositor`), `t/185-desktop-qt-shell.t`,
   `t/2175-jawn-web-desktop-shell.t`.
+- **CSS transitions and the Manager dock landed 2026-12-27
+  (jobs 00000514/00000517):** `style.rs` parses `transition` shorthand and
+  longhands into `TransitionSpec`; `anim.rs` diffs each element's base style
+  between syncs and samples running transitions into `AnimationOverride`
+  (transform, opacity and the four insets). Signed `parse_offset_length` +
+  `layout::resolve_offset_length` let the dock's negative `bottom`/`top`/
+  `left`/`right` tuck actually move; `dom_bindings.rs` adds the missing DOM
+  sibling getters (real jQuery `.children()` needs `nextSibling`, fixing
+  duplicated dock faces) and `LIFECYCLE_JS` advances `document.readyState`.
+  Verified by 856 lib tests, 5 `window_animations` tests and laptop Manager
+  captures (visible / tucked / mid-transition).
 
 

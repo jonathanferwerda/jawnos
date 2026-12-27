@@ -1256,7 +1256,19 @@ fn shift_node(node: &mut Node, dx: i32, dy: i32) {
 }
 
 fn resolve_length(length: Length, basis: i32) -> i32 {
-    let value = match length {
+    resolve_length_raw(length, basis).max(0).min(i32::MAX as i64) as i32
+}
+
+/// Like `resolve_length` but keeps a negative result: inset offsets (`top`,
+/// `right`, `bottom`, `left`) and transforms use negative values (the dock's
+/// `bottom: -77px` tuck).
+fn resolve_offset_length(length: Length, basis: i32) -> i32 {
+    resolve_length_raw(length, basis)
+        .clamp(i32::MIN as i64, i32::MAX as i64) as i32
+}
+
+fn resolve_length_raw(length: Length, basis: i32) -> i64 {
+    match length {
         Length::Px(px) => px as i64,
         Length::Percent(pct) => (((basis as i64) * (pct as i64)) / 100),
         Length::Calc { px, percent } => px as i64 + (((basis as i64) * (percent as i64)) / 100),
@@ -1269,11 +1281,10 @@ fn resolve_length(length: Length, basis: i32) -> i32 {
         Length::Em(value) | Length::Rem(value) => (value as i64 * 7) / 100,
         Length::Min(a, b) => resolve_linear(a, basis).min(resolve_linear(b, basis)),
         Length::Max(a, b) => resolve_linear(a, basis).max(resolve_linear(b, basis)),
-        Length::Clamp(low, value, high) => resolve_linear(value, basis)
-            .max(resolve_linear(low, basis))
-            .min(resolve_linear(high, basis)),
-    };
-    value.max(0).min(i32::MAX as i64) as i32
+        Length::Clamp(low, value, high) => {
+            resolve_linear(value, basis).max(resolve_linear(low, basis)).min(resolve_linear(high, basis))
+        }
+    }
 }
 
 /// Resolve margin/padding sides declared in pixels or as a percentage of
@@ -1750,11 +1761,12 @@ impl<'a> Layout<'a> {
                             _ => (0, 0, self.viewport.0, Some(self.viewport.1)),
                         };
                         let vertical_basis = ch.unwrap_or(cw);
-                        let left = style.left.map(|value| resolve_length(value, cw));
-                        let right = style.right.map(|value| resolve_length(value, cw));
-                        let top = style.top.map(|value| resolve_length(value, vertical_basis));
-                        let bottom =
-                            style.bottom.map(|value| resolve_length(value, vertical_basis));
+                        let left = style.left.map(|value| resolve_offset_length(value, cw));
+                        let right = style.right.map(|value| resolve_offset_length(value, cw));
+                        let top = style.top.map(|value| resolve_offset_length(value, vertical_basis));
+                        let bottom = style
+                            .bottom
+                            .map(|value| resolve_offset_length(value, vertical_basis));
                         // left+right (or top+bottom) with an auto size stretches
                         // the box instead of hugging its content; the fixed
                         // #taskbar spans left:0 right:0 (job 00000447).

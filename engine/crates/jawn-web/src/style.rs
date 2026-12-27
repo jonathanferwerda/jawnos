@@ -960,6 +960,47 @@ impl Default for AnimationSpec {
     }
 }
 
+/// Most CSS transitions kept on one element. The dock row wears four (its
+/// faces) and the dock backing several colour edges; eight is room for both.
+pub const MAX_CSS_TRANSITIONS: usize = 8;
+
+/// The properties the engine can interpolate for a CSS transition. Unsupported
+/// names parse as `Other` so a shorthand's slot count stays honest; they snap
+/// like a zero-duration transition.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum TransitionProperty {
+    #[default]
+    All,
+    Top,
+    Right,
+    Bottom,
+    Left,
+    Transform,
+    Opacity,
+    Other,
+}
+
+/// One CSS transition (`transition` shorthand or its longhands). Times are
+/// milliseconds; `duration_ms == 0` means the property changes immediately.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TransitionSpec {
+    pub property: TransitionProperty,
+    pub duration_ms: i32,
+    pub delay_ms: i32,
+    pub timing: TimingFunction,
+}
+
+impl Default for TransitionSpec {
+    fn default() -> TransitionSpec {
+        TransitionSpec {
+            property: TransitionProperty::All,
+            duration_ms: 0,
+            delay_ms: 0,
+            timing: TimingFunction::Ease,
+        }
+    }
+}
+
 /// One 2D transform function from a `transform` list. Values are fixed
 /// point so `ComputedStyle` stays `Copy + Eq`: translations in thousandths
 /// of a pixel, scales in thousandths (1000 = 1), rotations in thousandths
@@ -1227,6 +1268,10 @@ pub struct ComputedStyle {
     pub animations: [AnimationSpec; MAX_CSS_ANIMATIONS],
     /// How many entries of `animations` are active.
     pub animation_count: u8,
+    /// CSS transitions from `transition`/longhands (not inherited).
+    pub transitions: [TransitionSpec; MAX_CSS_TRANSITIONS],
+    /// How many entries of `transitions` are active.
+    pub transition_count: u8,
 }
 
 impl Default for ComputedStyle {
@@ -1339,6 +1384,8 @@ impl ComputedStyle {
             left: None,
             animations: [AnimationSpec::default(); MAX_CSS_ANIMATIONS],
             animation_count: 0,
+            transitions: [TransitionSpec::default(); MAX_CSS_TRANSITIONS],
+            transition_count: 0,
         }
     }
 
@@ -1446,6 +1493,8 @@ impl ComputedStyle {
             left: None,
             animations: [AnimationSpec::default(); MAX_CSS_ANIMATIONS],
             animation_count: 0,
+            transitions: [TransitionSpec::default(); MAX_CSS_TRANSITIONS],
+            transition_count: 0,
         };
         apply_ua_typography(tag, &mut style);
         style
@@ -1878,6 +1927,23 @@ fn apply_property(style: &mut ComputedStyle, property: &str, value: &str, parent
         | "animation-fill-mode" | "animation-play-state" => {
             apply_animation_longhand(style, property, value);
         }
+        "transition" => {
+            let value = value.trim();
+            if value.eq_ignore_ascii_case("none") || value.is_empty() {
+                style.transition_count = 0;
+            } else {
+                let specs = parse_transition_list(value);
+                let count = specs.len().min(MAX_CSS_TRANSITIONS);
+                for (index, spec) in specs.into_iter().take(MAX_CSS_TRANSITIONS).enumerate() {
+                    style.transitions[index] = spec;
+                }
+                style.transition_count = count as u8;
+            }
+        }
+        "transition-property" | "transition-duration" | "transition-timing-function"
+        | "transition-delay" => {
+            apply_transition_longhand(style, property, value);
+        }
         "z-index" => {
             let lower = value.to_ascii_lowercase();
             if lower == "auto" {
@@ -1896,22 +1962,22 @@ fn apply_property(style: &mut ComputedStyle, property: &str, value: &str, parent
             _ => {}
         },
         "top" => {
-            if let Some(length) = parse_length_unit(value) {
+            if let Some(length) = parse_offset_length(value) {
                 style.top = Some(length);
             }
         }
         "right" => {
-            if let Some(length) = parse_length_unit(value) {
+            if let Some(length) = parse_offset_length(value) {
                 style.right = Some(length);
             }
         }
         "bottom" => {
-            if let Some(length) = parse_length_unit(value) {
+            if let Some(length) = parse_offset_length(value) {
                 style.bottom = Some(length);
             }
         }
         "left" => {
-            if let Some(length) = parse_length_unit(value) {
+            if let Some(length) = parse_offset_length(value) {
                 style.left = Some(length);
             }
         }
@@ -3180,6 +3246,109 @@ fn apply_animation_longhand(style: &mut ComputedStyle, property: &str, value: &s
     }
 }
 
+fn parse_transition_list(value: &str) -> Vec<TransitionSpec> {
+    split_css_top_level(value, &[','])
+        .into_iter()
+        .map(|item| parse_transition_item(&item))
+        .collect()
+}
+
+fn parse_transition_item(item: &str) -> TransitionSpec {
+    let mut spec = TransitionSpec::default();
+    let mut property_set = false;
+    let mut time_index = 0;
+    for token in split_css_top_level(item, &[' ', '\t', '\n', '\r']) {
+        let lower = token.to_ascii_lowercase();
+        if let Some(timing) = parse_timing_function(&lower) {
+            spec.timing = timing;
+            continue;
+        }
+        if let Some(ms) = parse_css_time_ms(&token) {
+            if time_index == 0 {
+                spec.duration_ms = ms.max(0);
+            } else if time_index == 1 {
+                spec.delay_ms = ms;
+            }
+            time_index += 1;
+            continue;
+        }
+        if !property_set {
+            spec.property = parse_transition_property(&lower);
+            property_set = true;
+        }
+    }
+    spec
+}
+
+fn parse_transition_property(name: &str) -> TransitionProperty {
+    match name {
+        "all" => TransitionProperty::All,
+        "top" => TransitionProperty::Top,
+        "right" => TransitionProperty::Right,
+        "bottom" => TransitionProperty::Bottom,
+        "left" => TransitionProperty::Left,
+        "transform" => TransitionProperty::Transform,
+        "opacity" => TransitionProperty::Opacity,
+        _ => TransitionProperty::Other,
+    }
+}
+
+fn apply_transition_longhand(style: &mut ComputedStyle, property: &str, value: &str) {
+    let items = split_css_top_level(value, &[',']);
+    if items.is_empty() {
+        return;
+    }
+    if property == "transition-property"
+        && items.len() == 1
+        && items[0].trim().eq_ignore_ascii_case("none")
+    {
+        style.transition_count = 0;
+        return;
+    }
+    let count = items.len().min(MAX_CSS_TRANSITIONS);
+    if style.transition_count == 0 {
+        for index in 0..count {
+            style.transitions[index] = TransitionSpec::default();
+        }
+        style.transition_count = count as u8;
+    } else if (style.transition_count as usize) < count {
+        for index in style.transition_count as usize..count {
+            style.transitions[index] = TransitionSpec::default();
+        }
+        style.transition_count = count as u8;
+    }
+    for (index, item) in items.iter().enumerate() {
+        if index >= MAX_CSS_TRANSITIONS {
+            break;
+        }
+        if index >= style.transition_count as usize {
+            style.transitions[index] = TransitionSpec::default();
+            style.transition_count = (index + 1) as u8;
+        }
+        let lower = item.trim().to_ascii_lowercase();
+        let spec = &mut style.transitions[index];
+        match property {
+            "transition-property" => spec.property = parse_transition_property(&lower),
+            "transition-duration" => {
+                if let Some(ms) = parse_css_time_ms(&lower) {
+                    spec.duration_ms = ms.max(0);
+                }
+            }
+            "transition-delay" => {
+                if let Some(ms) = parse_css_time_ms(&lower) {
+                    spec.delay_ms = ms;
+                }
+            }
+            "transition-timing-function" => {
+                if let Some(timing) = parse_timing_function(&lower) {
+                    spec.timing = timing;
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
 fn parse_timing_function(token: &str) -> Option<TimingFunction> {
     match token {
         "ease" => Some(TimingFunction::Ease),
@@ -4398,6 +4567,45 @@ pub fn parse_length_unit(value: &str) -> Option<Length> {
         return None;
     }
     parse_length(value).map(|px| Length::Px(px.max(0)))
+}
+
+/// Parse an inset offset (`top`/`right`/`bottom`/`left`) as a signed length.
+/// The dock tucks by setting a negative `bottom`/`top`/`left`/`right`, which
+/// `parse_length_unit` deliberately clamps to zero for box sizes.
+pub fn parse_offset_length(value: &str) -> Option<Length> {
+    let value = value.trim();
+    let lower = value.to_ascii_lowercase();
+    if lower.starts_with("calc(") && value.ends_with(')') {
+        return parse_calc_length(value);
+    }
+    for name in ["min(", "max(", "clamp("] {
+        if lower.starts_with(name) && value.ends_with(')') {
+            return parse_length_function(
+                &lower[..name.len() - 1],
+                &value[name.len()..value.len() - 1],
+            );
+        }
+    }
+    if lower.ends_with("rem") && lower.len() > 3 {
+        if let Ok(factor) = value[..value.len() - 3].parse::<f64>() {
+            if factor.is_finite() {
+                return Some(Length::Rem((factor * 100.0).round() as i32));
+            }
+        }
+        return None;
+    }
+    if lower.ends_with("em") && lower.len() > 2 {
+        if let Ok(factor) = value[..value.len() - 2].parse::<f64>() {
+            if factor.is_finite() {
+                return Some(Length::Em((factor * 100.0).round() as i32));
+            }
+        }
+        return None;
+    }
+    if let Some(percent) = value.strip_suffix('%') {
+        return percent.parse::<i32>().ok().map(Length::Percent);
+    }
+    parse_length(value).map(Length::Px)
 }
 
 /// Parse a CSS length in pixels (`0`, `12px`, `-2px`); other units are ignored.

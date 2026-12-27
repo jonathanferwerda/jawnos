@@ -13,8 +13,8 @@ use crate::dom::NodeId;
 use crate::html::{Document, Element, Node as HtmlNode};
 use crate::style::{
     compute_style, parse_transform_list, resolve_custom_properties, AnimationDirection,
-    AnimationFill, AnimationPlayState, AnimationSpec, ComputedStyle, TimingFunction,
-    TransformList, TransformOp,
+    AnimationFill, AnimationPlayState, AnimationSpec, ComputedStyle, Length, TimingFunction,
+    TransformList, TransformOp, TransitionProperty, TransitionSpec, MAX_CSS_TRANSITIONS,
 };
 
 /// How long the host waits between animation samples while a CSS animation
@@ -31,11 +31,16 @@ pub struct AnimationStop {
     pub opacity: Option<i32>,
 }
 
-/// Per-element animated style override from the running CSS animations.
+/// Per-element animated style override from the running CSS animations and
+/// transitions.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct AnimationOverride {
     pub transform: Option<TransformList>,
     pub opacity: Option<i32>,
+    pub top: Option<Length>,
+    pub right: Option<Length>,
+    pub bottom: Option<Length>,
+    pub left: Option<Length>,
 }
 
 impl AnimationOverride {
@@ -45,6 +50,18 @@ impl AnimationOverride {
         }
         if let Some(opacity) = self.opacity {
             style.opacity = opacity;
+        }
+        if let Some(top) = self.top {
+            style.top = Some(top);
+        }
+        if let Some(right) = self.right {
+            style.right = Some(right);
+        }
+        if let Some(bottom) = self.bottom {
+            style.bottom = Some(bottom);
+        }
+        if let Some(left) = self.left {
+            style.left = Some(left);
         }
     }
 }
@@ -104,11 +121,151 @@ impl ActiveAnimation {
     }
 }
 
+/// A transitioned value: an inset length (possibly `auto`), a transform list
+/// or opacity in hundredths.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum TransitionValue {
+    Length(Option<Length>),
+    Transform(TransformList),
+    Opacity(i32),
+}
+
+impl TransitionValue {
+    fn apply_to(self, property: TransitionProperty, entry: &mut AnimationOverride) {
+        match (self, property) {
+            (TransitionValue::Length(value), TransitionProperty::Top) => {
+                entry.top = Some(value.unwrap_or(Length::Px(0)));
+            }
+            (TransitionValue::Length(value), TransitionProperty::Right) => {
+                entry.right = Some(value.unwrap_or(Length::Px(0)));
+            }
+            (TransitionValue::Length(value), TransitionProperty::Bottom) => {
+                entry.bottom = Some(value.unwrap_or(Length::Px(0)));
+            }
+            (TransitionValue::Length(value), TransitionProperty::Left) => {
+                entry.left = Some(value.unwrap_or(Length::Px(0)));
+            }
+            (TransitionValue::Transform(value), TransitionProperty::Transform) => {
+                entry.transform = Some(value);
+            }
+            (TransitionValue::Opacity(value), TransitionProperty::Opacity) => {
+                entry.opacity = Some(value);
+            }
+            _ => {}
+        }
+    }
+
+    fn interpolate(self, target: TransitionValue, t: f64) -> TransitionValue {
+        match (self, target) {
+            (TransitionValue::Length(a), TransitionValue::Length(b)) => {
+                TransitionValue::Length(interpolate_optional_length(a, b, t))
+            }
+            (TransitionValue::Transform(a), TransitionValue::Transform(b)) => {
+                TransitionValue::Transform(interpolate_transform(a, b, t))
+            }
+            (TransitionValue::Opacity(a), TransitionValue::Opacity(b)) => {
+                TransitionValue::Opacity(lerp(a, b, t))
+            }
+            _ => {
+                if t < 0.5 {
+                    self
+                } else {
+                    target
+                }
+            }
+        }
+    }
+}
+
+fn interpolate_optional_length(a: Option<Length>, b: Option<Length>, t: f64) -> Option<Length> {
+    let left = a.unwrap_or(Length::Px(0));
+    let right = b.unwrap_or(Length::Px(0));
+    match (left, right) {
+        (Length::Px(x), Length::Px(y)) => Some(Length::Px(lerp(x, y, t))),
+        (Length::Percent(x), Length::Percent(y)) => Some(Length::Percent(lerp(x, y, t))),
+        _ => {
+            if t < 0.5 {
+                a
+            } else {
+                b
+            }
+        }
+    }
+}
+
+/// The transitioned baseline properties of one element, compared between
+/// sync turns to notice a change that starts a transition.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct TransitionBase {
+    top: Option<Length>,
+    right: Option<Length>,
+    bottom: Option<Length>,
+    left: Option<Length>,
+    transform: TransformList,
+    opacity: i32,
+}
+
+impl TransitionBase {
+    fn of(style: &ComputedStyle) -> TransitionBase {
+        TransitionBase {
+            top: style.top,
+            right: style.right,
+            bottom: style.bottom,
+            left: style.left,
+            transform: style.transform,
+            opacity: style.opacity,
+        }
+    }
+
+    fn value(&self, property: TransitionProperty) -> TransitionValue {
+        match property {
+            TransitionProperty::Top => TransitionValue::Length(self.top),
+            TransitionProperty::Right => TransitionValue::Length(self.right),
+            TransitionProperty::Bottom => TransitionValue::Length(self.bottom),
+            TransitionProperty::Left => TransitionValue::Length(self.left),
+            TransitionProperty::Transform => TransitionValue::Transform(self.transform),
+            _ => TransitionValue::Opacity(self.opacity),
+        }
+    }
+}
+
+/// One element's transition specs and base values sampled during a sync turn.
+#[derive(Clone, Debug)]
+struct TransitionSample {
+    node: u64,
+    base: TransitionBase,
+    specs: [TransitionSpec; MAX_CSS_TRANSITIONS],
+    count: u8,
+}
+
+#[derive(Clone, Debug)]
+struct ActiveTransition {
+    node: u64,
+    property: TransitionProperty,
+    from: TransitionValue,
+    to: TransitionValue,
+    started_ms: u64,
+    delay_ms: i32,
+    duration_ms: i32,
+    timing: TimingFunction,
+}
+
+const TRANSITION_PROPERTIES: [TransitionProperty; 6] = [
+    TransitionProperty::Top,
+    TransitionProperty::Right,
+    TransitionProperty::Bottom,
+    TransitionProperty::Left,
+    TransitionProperty::Transform,
+    TransitionProperty::Opacity,
+];
+
 /// The page's CSS animation timeline: which animations are active, their
 /// start times, and the sampled overrides for the current frame.
 #[derive(Clone, Debug, Default)]
 pub struct CssAnimations {
     active: Vec<ActiveAnimation>,
+    transitions: Vec<ActiveTransition>,
+    previous: Vec<(u64, TransitionBase)>,
     overrides: AnimationOverrides,
     next_frame_ms: Option<u64>,
     generation: u64,
@@ -151,6 +308,7 @@ impl CssAnimations {
     ) -> Vec<(NodeId, &'static str)> {
         let mut found: Vec<(u64, AnimationSpec, Vec<AnimationStop>, TransformList, i32)> =
             Vec::new();
+        let mut samples: Vec<TransitionSample> = Vec::new();
         let root = ComputedStyle::initial();
         let mut ancestors: Vec<&Element> = Vec::new();
         collect_animations(
@@ -159,6 +317,7 @@ impl CssAnimations {
             &root,
             sheet,
             &mut found,
+            &mut samples,
         );
 
         let mut next_active: Vec<ActiveAnimation> = Vec::new();
@@ -202,6 +361,69 @@ impl CssAnimations {
         let mut events: Vec<(NodeId, &'static str)> = Vec::new();
         let mut overrides = AnimationOverrides::default();
         let mut running = false;
+        // Compare each transition-carrying element's base style with the last
+        // sync and start, retarget or drop a transition for every changed
+        // supported property.
+        let mut next_previous: Vec<(u64, TransitionBase)> = Vec::with_capacity(samples.len());
+        for sample in &samples {
+            let previous = self
+                .previous
+                .iter()
+                .find(|(node, _)| *node == sample.node)
+                .map(|(_, base)| *base);
+            next_previous.push((sample.node, sample.base));
+            let Some(previous) = previous else {
+                continue;
+            };
+            for property in TRANSITION_PROPERTIES {
+                let old = previous.value(property);
+                let new = sample.base.value(property);
+                if old == new {
+                    continue;
+                }
+                let mut from = old;
+                if let Some(index) = self
+                    .transitions
+                    .iter()
+                    .position(|t| t.node == sample.node && t.property == property)
+                {
+                    from = transition_value_at(&self.transitions[index], now_ms);
+                    self.transitions.remove(index);
+                }
+                let specs = &sample.specs[..sample.count as usize];
+                if let Some(spec) = find_transition_spec(specs, property) {
+                    if spec.duration_ms > 0 {
+                        self.transitions.push(ActiveTransition {
+                            node: sample.node,
+                            property,
+                            from,
+                            to: new,
+                            started_ms: now_ms,
+                            delay_ms: spec.delay_ms,
+                            duration_ms: spec.duration_ms,
+                            timing: spec.timing,
+                        });
+                    }
+                }
+            }
+        }
+        self.transitions
+            .retain(|t| samples.iter().any(|sample| sample.node == t.node));
+        self.previous = next_previous;
+        let active_transitions = std::mem::take(&mut self.transitions);
+        let mut kept_transitions = Vec::with_capacity(active_transitions.len());
+        for active in active_transitions {
+            let (value, done) = sample_transition(&active, now_ms);
+            if done {
+                continue;
+            }
+            let mut entry = overrides.get(active.node).copied().unwrap_or_default();
+            value.apply_to(active.property, &mut entry);
+            overrides.set(active.node, entry);
+            running = true;
+            kept_transitions.push(active);
+        }
+        self.transitions = kept_transitions;
         for animation in &mut self.active {
             let spec = animation.spec;
             if spec.name.is_none() || spec.iterations_milli == 0 {
@@ -534,6 +756,47 @@ fn direction_at(direction: AnimationDirection, iteration: i32, frac: f64) -> f64
     }
 }
 
+fn find_transition_spec(
+    specs: &[TransitionSpec],
+    property: TransitionProperty,
+) -> Option<TransitionSpec> {
+    specs
+        .iter()
+        .find(|spec| spec.property == property || spec.property == TransitionProperty::All)
+        .copied()
+}
+
+fn transition_value_at(active: &ActiveTransition, now_ms: u64) -> TransitionValue {
+    let elapsed = now_ms as i64 - active.started_ms as i64 - active.delay_ms as i64;
+    if elapsed < 0 {
+        return active.from;
+    }
+    if active.duration_ms <= 0 || elapsed >= active.duration_ms as i64 {
+        return active.to;
+    }
+    let t = elapsed as f64 / active.duration_ms as f64;
+    active
+        .from
+        .interpolate(active.to, apply_timing(active.timing, t))
+}
+
+fn sample_transition(active: &ActiveTransition, now_ms: u64) -> (TransitionValue, bool) {
+    let elapsed = now_ms as i64 - active.started_ms as i64 - active.delay_ms as i64;
+    if elapsed < 0 {
+        return (active.from, false);
+    }
+    if active.duration_ms <= 0 || elapsed >= active.duration_ms as i64 {
+        return (active.to, true);
+    }
+    let t = elapsed as f64 / active.duration_ms as f64;
+    (
+        active
+            .from
+            .interpolate(active.to, apply_timing(active.timing, t)),
+        false,
+    )
+}
+
 fn sample_animation(
     animation: &ActiveAnimation,
     progress: f64,
@@ -562,12 +825,21 @@ fn collect_animations<'a>(
     parent: &ComputedStyle,
     sheet: &StyleSheet,
     out: &mut Vec<(u64, AnimationSpec, Vec<AnimationStop>, TransformList, i32)>,
+    transitions: &mut Vec<TransitionSample>,
 ) {
     for node in nodes {
         let HtmlNode::Element(element) = node else {
             continue;
         };
         let style = compute_style(element, ancestors, parent, sheet);
+        if style.transition_count > 0 {
+            transitions.push(TransitionSample {
+                node: element.dom_node,
+                base: TransitionBase::of(&style),
+                specs: style.transitions,
+                count: style.transition_count,
+            });
+        }
         if style.animation_count > 0 {
             for index in 0..style.animation_count as usize {
                 let spec = style.animations[index];
@@ -596,7 +868,7 @@ fn collect_animations<'a>(
             }
         }
         ancestors.push(element);
-        collect_animations(&element.children, ancestors, &style, sheet, out);
+        collect_animations(&element.children, ancestors, &style, sheet, out, transitions);
         ancestors.pop();
     }
 }
@@ -665,6 +937,76 @@ mod tests {
             0.25,
         );
         assert_eq!(rotated.ops(), &[TransformOp::Rotate(2500)]);
+    }
+
+    #[test]
+    #[test]
+    fn css_transition_animates_changed_bottom_transform_and_opacity() {
+        let css = "#dock { position: fixed; bottom: 0px; transition: bottom 100ms linear; } \
+                   #dock.tucked { bottom: -40px; } \
+                   .face { transform: translateY(0px); opacity: 1; \
+                           transition: transform 100ms linear, opacity 100ms linear; } \
+                   .face.hidden { transform: translateY(20px); opacity: 0; }";
+        let mut dock = Element::new("div");
+        dock.attrs = vec![
+            ("id".to_string(), "dock".to_string()),
+            ("class".to_string(), "dock".to_string()),
+        ];
+        dock.dom_node = 7;
+        let mut face = Element::new("div");
+        face.attrs = vec![("class".to_string(), "face".to_string())];
+        face.dom_node = 9;
+        let mut wrapper = Element::new("div");
+        wrapper.dom_node = 5;
+        wrapper.children = vec![HtmlNode::Element(dock), HtmlNode::Element(face)];
+        let sheet = StyleSheet::parse(css);
+        let mut document = Document {
+            children: vec![HtmlNode::Element(wrapper)],
+        };
+        let mut animations = CssAnimations::new();
+        let _ = animations.sync(&document, &sheet, 1000);
+        assert!(
+            animations.overrides().get(7).is_none(),
+            "the first style pass sets the baseline without animating"
+        );
+        let HtmlNode::Element(wrapper) = &mut document.children[0] else {
+            panic!("wrapper element");
+        };
+        let HtmlNode::Element(dock) = &mut wrapper.children[0] else {
+            panic!("dock element");
+        };
+        dock.attrs[1].1 = "dock tucked".to_string();
+        let HtmlNode::Element(face) = &mut wrapper.children[1] else {
+            panic!("face element");
+        };
+        face.attrs[0].1 = "face hidden".to_string();
+
+        let _ = animations.sync(&document, &sheet, 1000);
+        assert_eq!(
+            animations.overrides().get(7).and_then(|entry| entry.bottom),
+            Some(Length::Px(0)),
+            "the transition starts from the old bottom"
+        );
+        let _ = animations.sync(&document, &sheet, 1050);
+        assert_eq!(
+            animations.overrides().get(7).and_then(|entry| entry.bottom),
+            Some(Length::Px(-20)),
+            "halfway through the bottom transition"
+        );
+        let face_mid = animations.overrides().get(9).copied().expect("face transition");
+        assert_eq!(face_mid.opacity, Some(50));
+        assert_eq!(
+            face_mid.transform.map(|list| list.ops().to_vec()),
+            Some(vec![TransformOp::Translate { x: 0, y: 10000 }])
+        );
+        assert_eq!(animations.next_frame_ms(), Some(1066));
+
+        let _ = animations.sync(&document, &sheet, 1200);
+        assert!(
+            animations.overrides().get(7).is_none(),
+            "the finished transition hands back to the base style"
+        );
+        assert_eq!(animations.next_frame_ms(), None);
     }
 
     #[test]

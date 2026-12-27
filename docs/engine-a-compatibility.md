@@ -4108,8 +4108,9 @@ open on job 00000418.
   rules and the animation sync reads the filtered sheet. `window.matchMedia`
   is a DOM shim over `__jawn_match_media` (`layout_api::match_media_json`).
 - Tests: `cargo test -p jawn-ui --lib` (106 passed), `cargo test -p jawn-web
-  --lib --features jawnjs` (851 passed), `tests/window_animations.rs` (3
-  passed incl. the 1ms reduced-motion rule), `a47_real_page` (6) and
+  --lib --features jawnjs` (856 passed), `tests/window_animations.rs` (5
+  passed incl. the 1ms reduced-motion rule and the dock transitions),
+  `a47_real_page` (6) and
   `a49_real_manager_js` (5).
 - Gallery app ported to a read-only protocol screen (`UiGallery`, t/2111): album home and album tile view over the existing GuideGallery tile reader, with Back/Refresh and scroll/key navigation.
 
@@ -4143,6 +4144,33 @@ open on job 00000418.
   the compositor `move` IPC at the page picture rect). Windowed/theatre play; fullscreen
   "behind" is refused with a named error; `video_embed` answers `unavailable`. Tests:
   `desktop/tests/test_video_wayland.py`, `desktop/tests/test_jawn_web_shell.py`, `t/185`, `t/2175`.
+
+## 62. CSS transitions and the Manager dock on jawn-web 2026-12-27 (jobs 00000514/00000517)
+
+- **CSS transitions:** `style.rs` parses the `transition` shorthand and
+  longhands (`top`/`right`/`bottom`/`left`/`transform`/`opacity`/`all`, times,
+  timing functions, custom properties, `none`) into `TransitionSpec` slots;
+  `anim.rs` compares each transition-carrying element's base style between
+  syncs and samples running transitions into the existing `AnimationOverride`
+  (now also insets), bumping the style generation and waking the host while
+  running. The Manager's `body.jawnos_shell_ready` dock rules therefore animate
+  the home's `bottom`/`top` and each face's `transform`/`opacity`.
+- **Signed insets:** `style::parse_offset_length` keeps a negative inset and
+  `layout::resolve_offset_length` resolves it without the zero clamp, so the
+  dock's `bottom: -77px` tuck actually moves the backing and a reveal animates
+  back.
+- **DOM siblings:** `dom_bindings.rs` exposes `nextSibling`/`previousSibling`,
+  element-sibling helpers and `hasChildNodes`. Real jQuery 3.6.1's `.children()`
+  returned empty without `nextSibling`, so `jawnosDockAppsRender`'s
+  `bar.children('.draggable_icon.dock_taskbar_face').remove()` left the previous
+  faces behind (ten dock icons wrapping to a second row). `LIFECYCLE_JS` also
+  advances `document.readyState` to `interactive` then `complete`.
+- **Verified:** `cargo test -p jawn-web --lib --features wayland,jawnjs` (856
+  passed), `tests/window_animations.rs` (5 passed: real dock transition specs
+  and a render halfway through a 240ms `bottom` transition), and laptop Manager
+  captures at 1280x800 (`web1-dock-before-duplicate-icons.png`,
+  `web1-dock-fixed-visible.png`, `web1-dock-fixed-tucked.png`,
+  `web1-dock-fixed-mid-transition.png`). Details: `docs/window-animations.md`.
 
 
 

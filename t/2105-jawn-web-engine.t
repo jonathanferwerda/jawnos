@@ -1928,4 +1928,27 @@ like(read_file("$crate/src/runtime.rs"), qr/fn heap_stats\(&self\)/,
 like(read_file("$crate/src/bin/jawn_web.rs"), qr/JAWN_WEB_STATS/,
 	'the host prints heap stats when JAWN_WEB_STATS is set');
 
+# CSS transitions, signed insets and DOM siblings for the Manager dock (web1-dock).
+like(read_file("$crate/src/style.rs"), qr/pub enum TransitionProperty/,
+	'style.rs parses transition properties into TransitionProperty');
+like(read_file("$crate/src/style.rs"), qr/pub fn parse_offset_length/,
+	'a negative inset offset is kept instead of clamped to zero');
+like(read_file("$crate/src/layout.rs"), qr/fn resolve_offset_length/,
+	'layout resolves a negative inset offset for the dock tuck');
+like(read_file("$crate/src/anim.rs"), qr/struct ActiveTransition/,
+	'anim.rs samples running CSS transitions');
+like(read_file("$crate/src/anim.rs"),
+	qr/fn css_transition_animates_changed_bottom_transform_and_opacity/,
+	'with a unit test for bottom/transform/opacity transitions');
+like(read_file("$crate/src/dom_bindings.rs"), qr/get nextSibling\(\)/,
+	'the DOM shim exposes nextSibling/previousSibling for real jQuery .children()');
+like(read_file("$crate/src/dom_bindings.rs"),
+	qr/fn jawnjs_sibling_getters_follow_the_dom/,
+	'with a regression test for the sibling getters');
+like(read_file("$crate/src/scripts.rs"), qr/__jawn_set_ready_state\('interactive'\)/,
+	'document.readyState advances to interactive then complete');
+like(read_file("$crate/tests/window_animations.rs"),
+	qr/fn real_dock_bottom_transition_renders_midway/,
+	'the real Manager dock renders halfway through its bottom transition');
+
  done_testing();

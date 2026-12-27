@@ -98,6 +98,113 @@ fn manager_css_declares_every_window_effect_keyframe_and_animation() {
 }
 
 #[test]
+fn manager_css_declares_dock_tuck_transitions() {
+    use jawn_web::{TransitionProperty, TransitionSpec};
+
+    let css = manager_css();
+    let sheet = StyleSheet::parse(&css);
+    let html = Element::new("html");
+    let html_style = compute_style(&html, &[], &ComputedStyle::initial(), &sheet);
+    let mut body = Element::new("body");
+    body.attrs = vec![
+        ("class".to_string(), "jawnos_shell_ready".to_string()),
+        ("data-window-effects".to_string(), "maximum".to_string()),
+    ];
+    let body_style = compute_style(&body, &[&html], &html_style, &sheet);
+    let mut home = Element::new("div");
+    home.attrs = vec![
+        ("id".to_string(), "pseudonym_home".to_string()),
+        ("class".to_string(), "theme_surface jawnos_bar jawnos_dock".to_string()),
+        ("position".to_string(), "bottom".to_string()),
+    ];
+    let home_style = compute_style(&home, &[&html, &body], &body_style, &sheet);
+    let specs: Vec<TransitionSpec> = home_style.transitions[..home_style.transition_count as usize]
+        .to_vec();
+    assert!(
+        specs.iter().any(|spec| spec.property == TransitionProperty::Bottom
+            && spec.duration_ms == 240),
+        "position:bottom dock transitions its bottom edge at the maximum level: {specs:?}"
+    );
+    let mut bar = Element::new("span");
+    bar.attrs = vec![("id".to_string(), "pseudonym_bar".to_string())];
+    let bar_style = compute_style(&bar, &[&html, &body, &home], &home_style, &sheet);
+    let mut face = Element::new("img");
+    face.attrs = vec![(
+        "class".to_string(),
+        "ps bar pseudonym keyboard hover theme_surface".to_string(),
+    )];
+    let face_style = compute_style(
+        &face,
+        &[&html, &body, &home, &bar],
+        &bar_style,
+        &sheet,
+    );
+    let face_specs: Vec<TransitionSpec> =
+        face_style.transitions[..face_style.transition_count as usize].to_vec();
+    assert!(
+        face_specs
+            .iter()
+            .any(|spec| spec.property == TransitionProperty::Transform && spec.duration_ms == 240),
+        "a dock face transitions its transform: {face_specs:?}"
+    );
+    assert!(
+        face_specs
+            .iter()
+            .any(|spec| spec.property == TransitionProperty::Opacity && spec.duration_ms == 240),
+        "a dock face transitions its opacity: {face_specs:?}"
+    );
+}
+
+#[test]
+fn real_dock_bottom_transition_renders_midway() {
+    let css = manager_css();
+    let html = format!(
+        "<html><head><style>{css}</style></head>\
+         <body class=\"jawnos_shell_ready\" data-window-effects=\"maximum\" \
+           style=\"margin:0;width:200px;height:200px\">\
+         <div id=\"pseudonym_home\" class=\"theme_surface jawnos_bar jawnos_dock\" \
+           position=\"bottom\" \
+           style=\"position:fixed;left:0px;bottom:0px;width:100px;height:40px !important;padding:0px !important;border:0px !important;transition:bottom 240ms linear !important;background:#ff0000\">\
+         </div></body></html>"
+    );
+    let mut page = Page::parse(&html);
+    page.set_clock_fixed_ms(Some(5000));
+    let red = jawn_ui::Color::rgba(255, 0, 0, 255);
+    let span = |frame: &jawn_ui::FrameBuffer| -> (i32, i32) {
+        let mut lo = 9999;
+        let mut hi = -1;
+        for y in 0..200 {
+            if frame.pixel(10, y) == red {
+                lo = lo.min(y);
+                hi = hi.max(y);
+            }
+        }
+        (lo, hi)
+    };
+    let baseline = page.frame(200, 200);
+    assert_eq!(span(&baseline), (160, 199), "baseline dock sits at bottom 0");
+    let home = page.dom.get_element_by_id("pseudonym_home").unwrap();
+    page.dom
+        .set_attribute(
+            home,
+            "style",
+            "position:fixed;left:0px;bottom:-40px;width:100px;height:40px !important;padding:0px !important;border:0px !important;transition:bottom 240ms linear !important;background:#ff0000",
+        )
+        .unwrap();
+    let _ = page.frame(200, 200);
+    page.set_clock_fixed_ms(Some(5120));
+    let midway = page.frame(200, 200);
+    assert_eq!(
+        span(&midway),
+        (180, 199),
+        "halfway through a 240ms bottom transition the dock is at -20px"
+    );
+    page.set_clock_fixed_ms(Some(6000));
+    let done = page.frame(200, 200);
+    assert_eq!(span(&done), (9999, -1), "the tuck finishes below the viewport");
+}
+
+#[test]
 fn real_window_bounce_in_renders_and_fires_animationend() {
     let css = manager_css();
     let html = format!(

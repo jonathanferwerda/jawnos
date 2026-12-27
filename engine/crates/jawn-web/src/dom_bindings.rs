@@ -223,6 +223,54 @@ pub const DOM_SHIM_JS: &str = r#"
         var count = Number(__jawn_dom_child_count(id));
         return count > 0 ? wrap(__jawn_dom_child(id, count - 1)) : null;
       },
+      get nextSibling() {
+        var parent = Number(__jawn_dom_parent(id));
+        if (!isFinite(parent) || parent < 0) return null;
+        var all = JSON.parse(String(__jawn_dom_children(parent)));
+        for (var i = 0; i < all.length - 1; i++) {
+          if (Number(all[i]) === id) return wrap(all[i + 1]);
+        }
+        return null;
+      },
+      get previousSibling() {
+        var parent = Number(__jawn_dom_parent(id));
+        if (!isFinite(parent) || parent < 0) return null;
+        var all = JSON.parse(String(__jawn_dom_children(parent)));
+        for (var i = 1; i < all.length; i++) {
+          if (Number(all[i]) === id) return wrap(all[i - 1]);
+        }
+        return null;
+      },
+      get firstElementChild() {
+        var list = JSON.parse(String(__jawn_dom_element_children(id)));
+        return list.length ? wrap(list[0]) : null;
+      },
+      get lastElementChild() {
+        var list = JSON.parse(String(__jawn_dom_element_children(id)));
+        return list.length ? wrap(list[list.length - 1]) : null;
+      },
+      get childElementCount() {
+        return JSON.parse(String(__jawn_dom_element_children(id))).length;
+      },
+      get nextElementSibling() {
+        var parent = Number(__jawn_dom_parent(id));
+        if (!isFinite(parent) || parent < 0) return null;
+        var all = JSON.parse(String(__jawn_dom_element_children(parent)));
+        for (var i = 0; i < all.length - 1; i++) {
+          if (Number(all[i]) === id) return wrap(all[i + 1]);
+        }
+        return null;
+      },
+      get previousElementSibling() {
+        var parent = Number(__jawn_dom_parent(id));
+        if (!isFinite(parent) || parent < 0) return null;
+        var all = JSON.parse(String(__jawn_dom_element_children(parent)));
+        for (var i = 1; i < all.length; i++) {
+          if (Number(all[i]) === id) return wrap(all[i - 1]);
+        }
+        return null;
+      },
+      hasChildNodes: function () { return Number(__jawn_dom_child_count(id)) > 0; },
       getAttribute: function (name) {
         var value = __jawn_dom_get_attr(id, String(name));
         return value === null || value === undefined ? null : String(value);
@@ -5361,5 +5409,39 @@ mod tests {
             JsValue::String("18,12,true".into()),
             "a cached image reports its natural size and complete"
         );
+    }
+
+    #[cfg(feature = "jawnjs")]
+    #[test]
+    fn jawnjs_sibling_getters_follow_the_dom() {
+        use crate::Page;
+
+        let mut page = Page::parse(
+            "<div id=\"wrap\"><div id=\"a\"></div><span id=\"b\"></span><i id=\"c\"></i></div>\
+             <script>\
+               var wrap = document.getElementById('wrap');\
+               var a = document.getElementById('a');\
+               var b = document.getElementById('b');\
+               var c = document.getElementById('c');\
+               globalThis.ns = b.nextSibling && b.nextSibling.id;\
+               globalThis.ps = c.previousSibling && c.previousSibling.id;\
+               globalThis.nes = a.nextElementSibling && a.nextElementSibling.id;\
+               globalThis.pes = c.previousElementSibling && c.previousElementSibling.id;\
+               globalThis.fec = wrap.firstElementChild && wrap.firstElementChild.id;\
+               globalThis.lec = wrap.lastElementChild && wrap.lastElementChild.tagName;\
+               globalThis.cec = wrap.childElementCount;\
+             </script>",
+        );
+        let mut runtime = crate::JawnJsRuntime::new().expect("jawnjs runtime");
+        let policy = crate::policy::PagePolicy::untrusted();
+        page.run_page("https://example.com/test", &mut runtime, &policy, 1000)
+            .unwrap();
+        assert_eq!(runtime.eval("ns").unwrap(), JsValue::String("c".into()));
+        assert_eq!(runtime.eval("ps").unwrap(), JsValue::String("b".into()));
+        assert_eq!(runtime.eval("nes").unwrap(), JsValue::String("b".into()));
+        assert_eq!(runtime.eval("pes").unwrap(), JsValue::String("b".into()));
+        assert_eq!(runtime.eval("fec").unwrap(), JsValue::String("a".into()));
+        assert_eq!(runtime.eval("lec").unwrap(), JsValue::String("I".into()));
+        assert_eq!(runtime.eval("cec").unwrap(), JsValue::Number(3.0));
     }
 }

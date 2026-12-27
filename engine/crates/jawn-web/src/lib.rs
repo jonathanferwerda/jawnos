@@ -280,6 +280,7 @@ pub use style::{
     compute_style, parse_transform_list, parse_transform_origin, AlignItems, AnimationDirection,
     AnimationFill, AnimationName, AnimationPlayState, AnimationSpec, ComputedStyle, Display,
     Edges, FlexDirection, JustifyContent, TimingFunction, TransformList, TransformOp,
+    TransitionProperty, TransitionSpec, MAX_CSS_TRANSITIONS,
 };
 pub use timers::{
     clamp_delay_ms, install_host_functions as install_timer_host_functions, FramePacer,

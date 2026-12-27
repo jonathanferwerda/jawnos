@@ -885,8 +885,10 @@ pub const LIFECYCLE_JS: &str = r#"
 (function () {
   if (typeof document === 'undefined') return;
   try {
+    if (typeof __jawn_set_ready_state === 'function') { __jawn_set_ready_state('interactive'); }
     if (typeof Event === 'function') {
       document.dispatchEvent(new Event('DOMContentLoaded', { bubbles: true }));
+      if (typeof __jawn_set_ready_state === 'function') { __jawn_set_ready_state('complete'); }
       document.dispatchEvent(new Event('load', { bubbles: false }));
     }
   } catch (error) {}
