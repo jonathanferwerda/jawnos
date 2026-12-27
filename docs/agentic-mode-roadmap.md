@@ -67,13 +67,14 @@ The visible product, using today's run API.
   pane (`ideClaimsPushed`); the roster target check now watches both Intelligence on `agents` and
   the IDE on `claims`. Switching pills paints a loading pane with a spinner at once
   (`ideModeLoadingPaint`); the Claims first paint on a machine without the checkout takes the last
-  relayed board (`prefer_cache`) and its poll brings the live board. Its job board is a whiteboard with To do, Ongoing (planning,
-  building, testing) and Completed columns. Agents post discovered work automatically: the Coding
+  relayed board (`prefer_cache`) and its poll brings the live board. Its job board is a **Progress**
+  report: one card per project (a root job with children, or a roadmap root) with its slice tree
+  rolled up into done, in progress and open counts and a bar. Agents post discovered work automatically: the Coding
   agent's `job` verb and the `jawnos_jobs` MCP tool post, phase and complete jobs. The Claims
-  pane's pills split Claims, Roadmap and Audit; each job has thumbs up/down and a double-click
-  trash can (`vote`/`delete`). Pressing a Roadmap card opens its job and slice tree in a detail
+  pane's pills split Progress, Claims and Teams; each project, slice and claim has thumbs up/down and a double-click
+  trash can (`vote`/`delete`). Pressing a project or slice opens its job and slice tree in a detail
   drawer beside the polled board (`GET /manager/intelligence/claims/job`, action `92015`);
-  slice-labelled children stay in the tree instead of the whiteboard columns. **Break into
+  sub-slices nest inside their parent's progress row. **Break into
   slices** in the drawer asks the coding-assistant role for child slices, shows a ticked
   preview and posts only the accepted slices. **Make prompt** builds an editable deterministic
   prompt and **Start thread** queues it on the coding agent, links the slice job and opens the

@@ -4,12 +4,12 @@
 IDE Roadmap detail drawer, the deterministic doc slicer, model decomposition
 with preview/accept, the prompt builder / coding thread start and dependency /
 path-overlap scheduling).
-**Single home:** the IDE Claims → Roadmap tree, its slice records and the path
+**Single home:** the IDE Claims → Progress report, the slice detail drawer, its slice records and the path
 from a slice to a coding thread.
 
 ## The goal
 
-From the IDE's Claims → Roadmap panel, click a roadmap item, read it, break it
+From the IDE's Claims → Progress report, click a roadmap item, read it, break it
 into slices, break a slice into further slices, turn a slice into a reviewable
 prompt and start a coding-agent thread for it. The job board already carries
 roadmap items seeded from `docs/roadmap.md` by `scripts/roadmap_jobs_seed.pl`
@@ -24,9 +24,14 @@ and the domain call it with `--json`, as the vote and delete actions already do
 (`lib/JawnOS/Domain/Intelligence.pm`, `intelligence_claim_job_vote` /
 `intelligence_claim_job_delete`).
 
-The Roadmap whiteboard shows root jobs (and caveats/risks); jobs labelled
-`slice` stay in their parent's tree and carry a `Slices: N` count on the parent
-card.
+The IDE Claims → Progress report shows one card per project (a root job with
+children, or a root labelled `roadmap`), rolls its slice tree up into done, in
+progress and open counts with a bar, and nests sub-slices inside expandable
+rows. Every project and slice has a menu button (or right-click) for Send to
+Agent, Prompt to Agent and Assign to team, and opens its detail drawer. The
+Claims pill keeps live agent claims and the Teams pill keeps the peasantry
+commons; the former Roadmap, Graph and Audit pills were condensed into
+Progress. A saved legacy pill choice lands on Progress.
 
 ### Slice fields (optional, backward-compatible)
 
@@ -117,41 +122,42 @@ parent; pass `--allow-duplicate` to post anyway.
   of looking like a missing job. Regression assertions:
   `t/1194-ide-agent-mode.t`.
 
-## The Claims Graph panel (kanban)
+## The Progress report panel
 
-Claims → Graph is the fourth pill beside Claims, Roadmap and Audit
-(`templates/apps/intelligence/claim_board.html.ep`, `claim_graph_node.html.ep`,
-styles in `templates/ide.html.ep`). It draws the roadmap → job → subjob tree as
-kanban lanes:
+Claims → Progress is the single project report that replaced the Roadmap,
+Graph and Audit pills (`templates/apps/intelligence/claim_board.html.ep`,
+`claim_progress_node.html.ep`, styles in `templates/ide.html.ep`). It draws
+from the same board payload the other pills use, so no new route or domain
+read is added and the 3-second poll swap keeps it current.
 
-- one lane per root job (a job whose `parent_id` is empty or names no job in the
-  board payload); roots labelled `roadmap` come first, then roots that have
-  children, then open before done;
-- inside a lane the root card carries a done/total count over its whole subtree,
-  and its child jobs sit in three status columns — **To do** (`open`),
-  **Ongoing** (claimed, planning, building or testing) and **Completed**
-  (`done`) — each column in `order` then id with its own count;
-- each job card nests its children (and their children) below it through the
-  self-recursive `claim_graph_node` partial, bounded at depth 6 with a seen-set
-  cycle guard;
-- a card carries its `order` badge, and an open job with `depends_on` reads
-  **Blocked by** the ids whose status is not `done`, or **Ready** when every
-  dependency is done. The check reads the same board payload, so it matches
-  `scripts/agent_jobs.pl gate` for the status half; path overlap is checked
-  only when a slice starts. The board carries one `data-edges="blocked>dep;..."`
-  layer (kept only when both ends are on the board) and the browser draws a
-  curved arrow from each blocked card to the card it waits on, in its own lane
-  or on another lane (dashed red while the dependency is not done). Connector
-  geometry lives in `public/js/manager/ide_agent.js` (`ideClaimsGraphEdges`),
-  sized to the board's scrolled width and height and drawn on panel paint, poll
-  swap and window resize.
-
-The graph is drawn from the same board payload the other pills use, so no new
-route or domain read is added and the 3-second poll swap keeps it current. A
-card carries `data-job-detail`, so clicking a subjob opens the nearest card's
-detail drawer (`ideClaimDetailOpen`); a click on a nested card does not open its
-ancestor.
-
+- A **project** is a root job (its `parent_id` is empty or names no job in the
+  board payload) that has children or carries the `roadmap` label; a root job
+  with no children is listed under the collapsed **other jobs** section.
+- Each project card shows a done / total count and percentage for its whole
+  subtree, a progress bar, and done, in progress and open counts. A project
+  whose subtree is all done reads Complete and sorts after the active ones;
+  progress never depends on the root job's own status, so a roadmap root that
+  stays open still shows completion.
+- Its direct slices render beneath it, ordered by `order` then id. A slice with
+  children shows its own done / total and bar and keeps its sub-slices in an
+  expandable `<details>` list; depth is bounded at 6 with a seen-set cycle
+  guard.
+- Each slice row shows its status, order badge, claimed-by line and, when it
+  has dependencies, **Blocked by** the ids whose status is not `done` or
+  **Ready** once they are all done. Clicking the row or a project card opens
+  its detail drawer (`ideClaimDetailOpen`); the nearest card answers, so a
+  nested slice opens itself.
+- The visible `⋯` menu button on a project card or slice opens the same job
+  menu the right-click (long-press) context menu shows: **Send to Agent**,
+  **Prompt to Agent** (or **View Agent** once a slice has a thread) and
+  **Assign to team** with the team submenu. Thumbs up/down and double-click
+  delete stay on each row.
+- The search box matches every part of a project or slice (its `data-search`
+  includes the whole subtree for a project), Status narrows to All, In
+  progress, Not started or Done, and Sort orders the project cards by Priority,
+  Newest or Oldest. A filter keeps the ancestor path of any matching slice.
+- The overall summary at the top totals every job on the board (done / total,
+  percentage, projects, in progress, open).
 ## Similar-job search (duplicate guard)
 
 `scripts/agent_jobs.pl similar --title/--body/--paths/--label/--task [--all]
@@ -184,18 +190,13 @@ refuses another agent's active job unless `--force` is passed. Coverage: `t/2202
 edge, or the same explicit task slug. Doc-only matches need `--docs`; ancestor/descendant
 pairs are skipped. Coverage: `t/2120-agent-jobs-board.t`, `t/2121-mcp-jobs.t`,
 `t/1197-coding-tools.t`.
-Claims, Roadmap and Graph each carry the Audit panel's search box, Type and
-Status button rows and Sort row (`Priority`, `Newest`, `Oldest`). Every card -
-`claim_row` / `claim_stale_row`, `wb_card` and `claim_graph_node` - emits
-`data-search`, `data-type`, `data-status-group`, `data-date` and `data-priority`,
-so one comparator and one matcher in `ide_agent.js` (`idePanelMatch`,
-`idePanelSortCmp`, `idePanelApplyClaims` / `idePanelApplyRoadmap` /
-`idePanelApplyGraph`) serve all three. Filter state lives in `idePanelFilter`,
-survives the poll swap, and the Graph redraws its arrows after a filter.
-
-The Audit panel keeps its own search, Type and Status controls and adds a Sort row (`Priority`,
-`Newest`, `Oldest`) over its rows, which emit `data-date` and `data-priority`; lists over 100
-matches reveal 100 at a time as the list scrolls, with a `Load more` button as a fallback.
+Claims and Progress each carry a search box, a Status button row and a Sort row
+(`Priority`, `Newest`, `Oldest`). Every card row emits `data-search`,
+`data-status-group`, `data-date` and `data-priority`, so one comparator and one
+matcher in `ide_agent.js` (`idePanelMatch`, `idePanelSortCmp`,
+`idePanelApplyClaims`, `idePanelApplyProgress`) serve both. Filter state lives
+in `idePanelFilter`, survives the poll swap, and Progress keeps the ancestor
+path of a matching slice visible.
 
 ## The rest of the system
 
@@ -333,7 +334,7 @@ executed. "Break further" is the same button on any child node.
 ## First example
 
 `00000005` (`Roadmap: compositor-backed-engine (active)`) is the first roadmap
-used in IDE → Claims → Roadmap, sliced by `scripts/roadmap_slices.pl` into its
+used in IDE → Claims → Progress, sliced by `scripts/roadmap_slices.pl` into its
 Slice 0–6 children (Slice 4 covers `jawn-web`, Slice 1 the `jawn-ui` spine).
 The roadmap-slices work itself is also a slice tree under job `00000014`
 (`Roadmap: roadmap-slices (active)`): all six phases landed, with a nested level

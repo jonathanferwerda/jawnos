@@ -96,7 +96,7 @@ this file; an existing task slug is skipped.
 | Desktop session (Sway), native apps and windows | `docs/desktop-wayland.md` | `desktop/wayland/README.md` is the setup guide; `docs/workspace-per-window-apps.md` owns in-page windows |
 | Compositor-backed engine (B spine, A web engine) | `docs/compositor-backed-engine.md` | `docs/jawnos-compositor-handoff.md` owns compositor contracts; `docs/webengine-interface.md` owns the capability seam |
 | Page refreshes after a code update | `docs/refresh-roadmap.md` | `docs/AGENTS-restart.md` owns when a landing restarts the tree; this file owns how few landings still make a refresh |
-| Roadmap slices, prompts and coding threads | `docs/roadmap-slices.md` | the IDE Claims → Roadmap detail tree, slice fields and the prompt-to-thread path |
+| Roadmap slices, prompts and coding threads | `docs/roadmap-slices.md` | the IDE Claims → Progress report, slice fields and the prompt-to-thread path |
 | Agent teams, leader/worker coordination and live agent messaging | `docs/agent-teams.md` | `docs/AGENTS-concurrency.md` owns claims, one-way messages and landing; `docs/roadmap-slices.md` owns slice-to-thread start; this doc owns dynamic teams, mailboxes, wake and worker lifecycle |
 | Deferred operational items | `docs/AGENTS-roadmap.md` | handoff links here for the house key |
 | Battery/power logging and the week history graph | `docs/power-log.md` | the start menu's System page opens the history view; Process Monitor owns the chart |

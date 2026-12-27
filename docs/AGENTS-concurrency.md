@@ -276,13 +276,15 @@ are the shared playbook for what agents should build, fix, verify or watch for.
   completed jobs, `--status open|claimed|planning|building|testing|done|all` filters by state, `--label NAME` narrows by
   label, `--id N` selects one job, `--parent ID` selects direct children, `--roots` keeps only
   jobs with no parent, and `--json` returns machine form. The default active list hides
-  completed jobs; it does not delete them. The IDE's Claims pane renders them as a whiteboard:
-  **To do** (open), **Ongoing** (planning, building, testing and claimed) and **Completed** (done).
-  Pressing a Roadmap card opens `GET /manager/intelligence/claims/job` (action `92015`) in a
+  completed jobs; it does not delete them. The IDE's Claims pane renders the board as a **Progress**
+  report: one card per project (a root job with children, or a roadmap root), with its slice tree
+  rolled up into done, in progress and open counts and a bar. Pressing a project or slice opens
+  `GET /manager/intelligence/claims/job` (action `92015`) in a
   detail drawer beside the polled board; the drawer shows the full body, `acceptance`, `verify`
   commands, `paths`, `source_ref`, `order`, `depends_on`, linked `thread` and the nested slice
-  tree (`children --id N` / `tree --id N [--depth D]`). Jobs labelled `slice` stay inside their
-  parent's tree instead of the whiteboard columns; the parent card counts them. The detail reader
+  tree (`children --id N` / `tree --id N [--depth D]`). Sub-slices nest inside their parent's
+  progress row; a visible menu button (or right-click) carries Send to Agent, Prompt to Agent and
+  Assign to team. The detail reader
   is `intelligence_claim_job` in `lib/JawnOS/Domain/Intelligence.pm`; its templates are
   `templates/apps/intelligence/claim_job.html.ep` and `claim_job_node.html.ep`.
 - **Slice fields on a job:** `post` accepts `--acceptance "done when"`, `--verify COMMAND`
@@ -339,9 +341,10 @@ are the shared playbook for what agents should build, fix, verify or watch for.
   or not found is logged and recorded as `ok: false` and never fails the landing. A **partial**
   branch (some of the job's slices, the rest still open) carries no trailer and no `--job`: it
   completes nothing when it lands, and the job stays on the board for the rest.
-- **Vote and remove (the auditor).** The IDE Claims pane's pills split **Claims** (live claims),
-  **Roadmap** (the job whiteboard) and **Audit** (every job for review). In Roadmap and Audit each
-  job carries thumbs up/down (`agent_jobs.pl vote --id N --vote up|down|none`, kept on the job as
+- **Vote and remove (the auditor).** The IDE Claims pane's pills split **Progress** (the project
+  report; the former Roadmap, Graph and Audit pills were condensed into it), **Claims** (live
+  claims) and **Teams** (the peasantry commons and agent teams). Each project, slice and claim
+  carries thumbs up/down (`agent_jobs.pl vote --id N --vote up|down|none`, kept on the job as
   `vote`) and a trash can whose double-click removes the job (`agent_jobs.pl delete --id N`); a
   removed id is not given to the next posted job (`jobs/.seq`). The person uses the votes to
   prioritize and the trash to prune work the house does not need; agents keep to the post, take,
@@ -356,9 +359,10 @@ are the shared playbook for what agents should build, fix, verify or watch for.
 - **Current surface:** agents can use the `jawnos_jobs` MCP tool (`list` with `parent`/`roots`, `tree`
   with optional `depth`, `children`, `ready`, `gate`, `similar`, `overlaps`, `post`, `take`, `status`
   and `complete`, including the `planning`/`building`/`testing` phases), the Coding agent's `job` verb
-  (same actions), the house person's Audit panel (thumbs up/down and a double-click trash can),
+  (same actions), the house person's Progress report (project roll-ups, thumbs up/down and a
+  double-click trash can),
   `jawnos_run`, or a plain shell (`perl scripts/agent_jobs.pl ...`).
-  `jawnos_claim` / `jawnos_claims` cover claims, messages, check, prune and inbox, and the Coding agent's `claim` verb (do: claim, release, message, list, check, prune or inbox) wraps the same CLI; the IDE's Claims pane renders the whiteboard (To do, Ongoing with planning/building/testing, Completed). Job files are ignored by claim list, prune and
+  `jawnos_claim` / `jawnos_claims` cover claims, messages, check, prune and inbox, and the Coding agent's `claim` verb (do: claim, release, message, list, check, prune or inbox) wraps the same CLI; the IDE's Claims pane renders the Progress report (project cards with done/in progress/open counts and nested slices) beside Claims and Teams. Job files are ignored by claim list, prune and
   release.
 
 ## The changelog is written by the lander

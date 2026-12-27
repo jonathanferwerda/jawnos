@@ -224,18 +224,7 @@
 	#ide_claims .claim_job_status { font-size:11px; padding:1px 7px; border-radius:999px; border:1px solid var(--line); background:var(--panel); white-space:nowrap; }
 	#ide_claims .claim_job_status_claimed, #ide_claims .claim_job_status_planning, #ide_claims .claim_job_status_building, #ide_claims .claim_job_status_testing { border-color:var(--accent, #3b7ddd); }
 	#ide_claims .claim_job_status_done { opacity:.7; }
-	#ide_claims .claim_whiteboard { display:grid; grid-template-columns:repeat(auto-fit, minmax(210px, 1fr)); gap:12px; align-items:start; margin-top:8px; }
-	#ide_claims .wb_col { display:flex; flex-direction:column; gap:8px; min-width:0; padding:8px; border:1px solid var(--line); border-radius:10px; background:var(--panel-2, var(--panel)); }
-	#ide_claims .wb_col_head { display:flex; align-items:center; justify-content:space-between; font-weight:600; font-size:13px; }
-	#ide_claims .wb_count { font-variant-numeric:tabular-nums; opacity:.7; font-weight:normal; }
-	#ide_claims .wb_empty { font-size:12px; opacity:.55; padding:2px 2px 4px; }
-	#ide_claims .wb_card { display:flex; flex-direction:column; gap:5px; padding:8px 10px; border:1px solid var(--line); border-left:3px solid var(--line); border-radius:8px; background:var(--panel); min-width:0; }
-	#ide_claims .wb_col_ongoing .wb_card { border-left-color:var(--accent, #3b7ddd); }
-	#ide_claims .wb_col_done .wb_card { opacity:.82; }
-	#ide_claims .wb_card_head { display:flex; align-items:baseline; justify-content:space-between; gap:8px; }
 	#ide_claims .wb_id { font-family:monospace; font-size:11.5px; opacity:.7; }
-	#ide_claims .wb_title { font-size:13.5px; overflow-wrap:anywhere; }
-	#ide_claims .wb_card_head { flex-wrap:wrap; }
 	#ide_claims .ide_claim_pills { display:flex; flex-wrap:wrap; gap:6px; margin:8px 0 10px; }
 	#ide_claims .ide_claim_pill { display:inline-flex; align-items:center; gap:5px; padding:3px 12px; border:1px solid var(--line); border-radius:999px; background:var(--panel-2, var(--panel)); color:inherit; font:inherit; font-size:13px; line-height:1.25; cursor:var(--jawnos-cursor-pointer, pointer); }
 	#ide_claims .ide_claim_pill:hover { border-color:var(--ide-accent); }
@@ -243,6 +232,44 @@
 	#ide_claims .ide_claim_pill_count { font-size:11.5px; opacity:.75; font-variant-numeric:tabular-nums; }
 	#ide_claims .claim_panel { display:none; }
 	#ide_claims .claim_panel.is_active { display:block; }
+	#ide_claims .claim_progress_summary { display:flex; flex-wrap:wrap; gap:12px 18px; align-items:flex-end; justify-content:space-between; margin:4px 0 12px; padding:10px 12px; border:1px solid var(--line); border-radius:10px; background:var(--panel-2, var(--panel)); }
+	#ide_claims .claim_progress_overall { flex:1 1 260px; display:flex; flex-direction:column; gap:5px; font-size:13px; }
+	#ide_claims .claim_progress_overall b { font-variant-numeric:tabular-nums; font-size:15px; }
+	#ide_claims .claim_progress_totals { display:flex; flex-wrap:wrap; gap:12px; font-size:12.5px; opacity:.88; }
+	#ide_claims .claim_progress_totals b { font-variant-numeric:tabular-nums; }
+	#ide_claims .claim_progress_list { display:flex; flex-direction:column; gap:12px; }
+	#ide_claims .claim_progress_project { display:flex; flex-direction:column; gap:6px; padding:10px 12px; border:1px solid var(--line); border-radius:10px; background:var(--panel-2, var(--panel)); min-width:0; }
+	#ide_claims .claim_progress_project_done { opacity:.86; }
+	#ide_claims .claim_progress_project_head { display:flex; flex-wrap:wrap; align-items:baseline; gap:7px; cursor:var(--jawnos-cursor-pointer, pointer); }
+	#ide_claims .claim_progress_project_head:hover, #ide_claims .claim_progress_project_head:focus-visible { border-color:var(--ide-accent); outline:none; }
+	#ide_claims .claim_progress_title { font-size:14px; font-weight:600; overflow-wrap:anywhere; }
+	#ide_claims .claim_progress_ratio { margin-left:auto; font-size:12px; font-variant-numeric:tabular-nums; opacity:.8; white-space:nowrap; }
+	#ide_claims .claim_progress_pct { font-size:12px; font-variant-numeric:tabular-nums; font-weight:600; min-width:3em; text-align:right; }
+	#ide_claims .claim_progress_bar { height:8px; border-radius:999px; background:var(--line); overflow:hidden; }
+	#ide_claims .claim_progress_bar > span { display:block; height:100%; border-radius:999px; background:var(--accent, #3b7ddd); }
+	#ide_claims .claim_progress_bar_overall { height:10px; }
+	#ide_claims .claim_progress_meta { display:flex; flex-wrap:wrap; gap:10px; font-size:12px; opacity:.82; }
+	#ide_claims .claim_progress_meta b { font-variant-numeric:tabular-nums; }
+	#ide_claims .claim_progress_done b { color:var(--accent, #3b7ddd); }
+	#ide_claims .claim_progress_active b { color:var(--warning, #b7791f); }
+	#ide_claims .claim_progress_complete { color:var(--accent, #3b7ddd); font-weight:600; }
+	#ide_claims .claim_progress_slices { display:flex; flex-direction:column; gap:5px; margin-top:2px; }
+	#ide_claims .claim_progress_node { display:flex; flex-direction:column; gap:4px; padding:5px 8px; border:1px solid var(--line); border-left:3px solid var(--line); border-radius:7px; background:var(--panel); min-width:0; cursor:var(--jawnos-cursor-pointer, pointer); }
+	#ide_claims .claim_progress_node:hover, #ide_claims .claim_progress_node:focus-visible { border-color:var(--ide-accent); outline:none; }
+	#ide_claims .claim_progress_node[data-status="done"] { opacity:.78; }
+	#ide_claims .claim_progress_node_head { display:flex; flex-wrap:wrap; align-items:baseline; gap:6px; }
+	#ide_claims .claim_progress_order { font-family:monospace; font-size:11px; opacity:.65; padding:0 4px; border:1px solid var(--line); border-radius:999px; }
+	#ide_claims .claim_progress_node .claim_progress_title { font-size:13px; font-weight:500; }
+	#ide_claims .claim_progress_actions { display:inline-flex; align-items:center; gap:2px; margin-left:auto; flex:0 0 auto; }
+	#ide_claims .claim_progress_menu_btn { display:inline-flex; align-items:center; justify-content:center; min-width:24px; height:24px; padding:0 5px; border:1px solid var(--line); border-radius:6px; background:var(--panel-2, var(--panel)); color:inherit; font:inherit; font-size:14px; line-height:1; cursor:var(--jawnos-cursor-pointer, pointer); }
+	#ide_claims .claim_progress_menu_btn:hover { border-color:var(--ide-accent); }
+	#ide_claims .claim_progress_children { margin:2px 0 0 8px; padding-left:8px; border-left:2px solid var(--line); }
+	#ide_claims .claim_progress_children > summary { font-size:12px; opacity:.75; cursor:var(--jawnos-cursor-pointer, pointer); padding:1px 0; }
+	#ide_claims .claim_progress_children_list { display:flex; flex-direction:column; gap:5px; margin-top:4px; }
+	#ide_claims .claim_progress_no_slices { font-size:12px; opacity:.65; padding:2px 0; }
+	#ide_claims .claim_progress_others { margin-top:4px; padding:8px 10px; border:1px dashed var(--line); border-radius:10px; background:var(--panel-2, var(--panel)); }
+	#ide_claims .claim_progress_others > summary { font-size:12.5px; font-weight:600; opacity:.85; cursor:var(--jawnos-cursor-pointer, pointer); }
+	#ide_claims .claim_progress_others_list { display:flex; flex-direction:column; gap:5px; margin-top:8px; }
 	#ide_claims .ide_claim_actions { display:inline-flex; align-items:center; gap:2px; margin-left:auto; flex:0 0 auto; }
 	#ide_claims .ide_claim_vote, #ide_claims .ide_claim_trash { display:inline-flex; align-items:center; justify-content:center; width:24px; height:24px; padding:0; border:1px solid transparent; border-radius:6px; background:transparent; color:var(--ink-muted); cursor:var(--jawnos-cursor-pointer, pointer); }
 	#ide_claims .ide_claim_vote:hover, #ide_claims .ide_claim_trash:hover { background:var(--panel-2, var(--panel)); border-color:var(--line); color:var(--ink); }
@@ -251,63 +278,27 @@
 	#ide_claims .ide_claim_vote.is_down { color:var(--danger, #c53030); border-color:var(--danger, #c53030); background:var(--panel); }
 	#ide_claims .ide_claim_trash img.tiny_thumb { height:16px; width:16px; max-width:16px; }
 	#ide_claims .ide_claim_vote:disabled, #ide_claims .ide_claim_trash:disabled { opacity:.4; cursor:var(--jawnos-cursor-default, default); }
-	/* Audit search + type/status filter bar */
+	/* Claims and Progress search and filter filter bar */
 	#ide_claims .claim_audit_filters { display:flex; flex-direction:column; gap:8px; margin:6px 0 8px; }
 	#ide_claims .claim_audit_search_row { display:flex; }
-	#ide_claims .claim_audit_search, #ide_claims .claim_filter_search { flex:1 1 auto; min-width:0; font:inherit; font-size:13px; padding:6px 10px; border:1px solid var(--line); border-radius:8px; background:var(--panel); color:inherit; }
-	#ide_claims .claim_audit_search:focus, #ide_claims .claim_filter_search:focus { border-color:var(--ide-accent, var(--accent, #3b7ddd)); outline:none; }
+	#ide_claims .claim_filter_search { flex:1 1 auto; min-width:0; font:inherit; font-size:13px; padding:6px 10px; border:1px solid var(--line); border-radius:8px; background:var(--panel); color:inherit; }
+	#ide_claims .claim_filter_search:focus { border-color:var(--ide-accent, var(--accent, #3b7ddd)); outline:none; }
 	#ide_claims .claim_audit_filter_row { display:flex; flex-wrap:wrap; align-items:center; gap:6px; }
 	#ide_claims .claim_audit_filter_label { font-size:11.5px; text-transform:uppercase; letter-spacing:.04em; opacity:.6; margin-right:2px; }
 	#ide_claims .claim_audit_chip { display:inline-flex; align-items:center; gap:4px; padding:2px 10px; border:1px solid var(--line); border-radius:999px; background:var(--panel-2, var(--panel)); color:inherit; font:inherit; font-size:12px; line-height:1.3; cursor:var(--jawnos-cursor-pointer, pointer); }
 	#ide_claims .claim_audit_chip:hover { border-color:var(--ide-accent, var(--accent, #3b7ddd)); }
 	#ide_claims .claim_audit_chip.is_active { background:var(--ide-accent, var(--accent, #3b7ddd)); border-color:var(--ide-accent, var(--accent, #3b7ddd)); color:#fff; font-weight:600; }
 	#ide_claims .claim_audit_chip_count { font-size:11px; opacity:.75; font-variant-numeric:tabular-nums; }
-	#ide_claims .claim_audit_no_match, #ide_claims .claim_filter_no_match { margin:6px 0; }
+	#ide_claims .claim_filter_no_match { margin:6px 0; }
 	#ide_claims .claim_audit_filters.claim_filter_bar { margin:6px 0 10px; }
 	#ide_claims .claim_stale_row[hidden] { display:none; }
 	#ide_claims .claim_audit_sort_row { margin-top:8px; }
-	#ide_claims .claim_audit_more { display:flex; align-items:center; justify-content:center; gap:10px; flex-wrap:wrap; margin:10px 0 4px; padding:8px 10px; border:1px dashed var(--line); border-radius:8px; background:var(--panel-2, var(--panel)); }
-	#ide_claims .claim_audit_more[hidden] { display:none; }
-	#ide_claims .claim_audit_more_btn { font:inherit; font-size:12.5px; padding:4px 14px; border:1px solid var(--ide-accent, var(--accent, #3b7ddd)); border-radius:999px; background:var(--ide-accent, var(--accent, #3b7ddd)); color:#fff; cursor:var(--jawnos-cursor-pointer, pointer); }
-	#ide_claims .claim_audit_more_btn:hover { filter:brightness(1.06); }
-	#ide_claims .claim_audit_more_note { font-size:12px; opacity:.72; font-variant-numeric:tabular-nums; }
-	/* Graph mode: kanban lanes, one per roadmap root, with its jobs as columns and each job's subjobs nested below. */
-	#ide_claims .claim_graph_summary { display:flex; flex-wrap:wrap; gap:12px; font-size:12.5px; opacity:.85; margin:4px 0 8px; }
-	#ide_claims .claim_graph_summary b { font-variant-numeric:tabular-nums; }
-	#ide_claims .claim_graph_board { position:relative; display:flex; flex-direction:column; gap:12px; overflow-x:auto; padding-bottom:4px; }
-	#ide_claims .claim_graph_lane { position:relative; display:flex; flex-direction:column; gap:8px; min-width:0; padding:8px 10px; border:1px solid var(--line); border-radius:10px; background:var(--panel-2, var(--panel)); }
-	#ide_claims .claim_graph_edges { position:absolute; inset:0; width:100%; height:100%; pointer-events:none; overflow:visible; }
-	#ide_claims .claim_graph_board_edges { z-index:2; }
-	#ide_claims .claim_graph_cols { position:relative; z-index:1; }
-	#ide_claims .claim_graph_edge { fill:none; stroke:var(--line); stroke-width:1.5; }
-	#ide_claims .claim_graph_edge.is_open { stroke:var(--danger, #c53030); stroke-dasharray:4 3; }
-	#ide_claims .claim_graph_edge_head { fill:var(--line); }
-	#ide_claims .claim_graph_edge_head.is_open { fill:var(--danger, #c53030); }
-	#ide_claims .claim_graph_root { border-left:3px solid var(--ide-accent, var(--accent, #3b7ddd)); }
-	#ide_claims .claim_graph_cols { display:grid; grid-template-columns:repeat(3, minmax(190px, 1fr)); gap:10px; align-items:start; }
-	#ide_claims .claim_graph_col { display:flex; flex-direction:column; gap:8px; min-width:0; padding:8px; border:1px solid var(--line); border-radius:10px; background:var(--panel); }
-	#ide_claims .claim_graph_col_head { display:flex; align-items:center; justify-content:space-between; font-weight:600; font-size:13px; }
-	#ide_claims .claim_graph_col_ongoing { border-top:2px solid var(--ide-accent, var(--accent, #3b7ddd)); }
-	#ide_claims .claim_graph_col_done { opacity:.86; }
 	#ide_claims .claim_graph_node { display:flex; flex-direction:column; gap:5px; padding:8px 10px; border:1px solid var(--line); border-left:3px solid var(--line); border-radius:8px; background:var(--panel); min-width:0; }
 	#ide_claims .claim_graph_node[data-status="done"] { opacity:.82; }
-	#ide_claims .claim_graph_depth_0 { min-width:0; }
-	#ide_claims .claim_graph_node_head { display:flex; flex-wrap:wrap; align-items:baseline; gap:6px; }
-	#ide_claims .claim_graph_title { font-size:13px; font-weight:600; overflow-wrap:anywhere; }
-	#ide_claims .claim_graph_progress { margin-left:auto; font-size:11.5px; opacity:.7; font-variant-numeric:tabular-nums; }
-	#ide_claims .claim_graph_children { display:flex; flex-direction:column; gap:6px; margin-top:2px; padding-left:8px; border-left:2px solid var(--line); }
-	#ide_claims .claim_graph_children .claim_graph_node { padding:6px 8px; }
-	#ide_claims .claim_graph_children .claim_graph_title { font-weight:500; font-size:12.5px; }
-	#ide_claims .claim_graph_order { font-family:monospace; font-size:11px; opacity:.6; padding:0 4px; border:1px solid var(--line); border-radius:999px; }
 	#ide_claims .claim_graph_blocked { font-size:11.5px; color:var(--danger, #c53030); overflow-wrap:anywhere; }
 	#ide_claims .claim_graph_ready { font-size:11.5px; color:var(--accent, #3b7ddd); }
 	#ide_claims .claim_graph_node[data-job-detail] { cursor:var(--jawnos-cursor-pointer, pointer); }
 	#ide_claims .claim_graph_node[data-job-detail]:hover, #ide_claims .claim_graph_node[data-job-detail]:focus-visible { border-color:var(--ide-accent); outline:none; }
-	#ide_claims .claim_audit_summary { display:flex; flex-wrap:wrap; gap:12px; font-size:12.5px; opacity:.85; margin:4px 0 10px; }
-	#ide_claims .claim_audit_summary b { font-variant-numeric:tabular-nums; }
-	#ide_claims .claim_audit_up b { color:var(--accent, #3b7ddd); }
-	#ide_claims .claim_audit_down b { color:var(--danger, #c53030); }
-	#ide_claims .claim_audit_list { display:flex; flex-direction:column; gap:8px; }
 	#ide_claims .claim_team { margin:10px 0; padding:8px 10px; border:1px solid var(--line); border-radius:8px; background:var(--panel-2, var(--panel)); }
 	#ide_claims .claim_team_head { display:flex; flex-wrap:wrap; gap:8px; align-items:baseline; margin-bottom:6px; }
 	#ide_claims .claim_team table { width:100%; border-collapse:collapse; font-size:12.5px; margin:6px 0; }
@@ -370,14 +361,6 @@
 		#ide_claims .claim_peasantry_commons { grid-column:1; grid-row:1; }
 		#ide_claims .claim_peasantry_team_slot_l, #ide_claims .claim_peasantry_team_slot_r { grid-column:1; grid-row:auto; }
 	}
-	#ide_claims .claim_audit_row { display:flex; flex-direction:column; gap:5px; padding:8px 10px; border:1px solid var(--line); border-left:3px solid var(--line); border-radius:8px; background:var(--panel-2, var(--panel)); min-width:0; }
-	#ide_claims .claim_audit_row[data-vote="up"] { border-left-color:var(--accent, #3b7ddd); }
-	#ide_claims .claim_audit_row[data-vote="down"] { border-left-color:var(--danger, #c53030); opacity:.82; }
-	#ide_claims .claim_audit_head { display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
-	#ide_claims .claim_audit_title { flex:1 1 160px; font-size:14px; overflow-wrap:anywhere; }
-	#ide_claims .claim_audit_body { font-size:12.5px; opacity:.78; overflow-wrap:anywhere; }
-	#ide_claims .wb_card[data-job-detail] { cursor:var(--jawnos-cursor-pointer, pointer); }
-	#ide_claims .wb_card[data-job-detail]:hover, #ide_claims .wb_card[data-job-detail]:focus-visible { border-color:var(--ide-accent); outline:none; }
 	/* The Roadmap detail drawer is a sibling of the polled board so a 3s board
 	   swap never replaces it or loses the selected job. */
 	#ide_claim_detail { flex:0 0 auto; box-sizing:border-box; padding:14px 18px; border-top:2px solid var(--line); background:var(--panel); max-height:55%; overflow:auto; }

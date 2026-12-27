@@ -1727,16 +1727,18 @@ var ideClaimsTimer = null;
 var ideClaimsBusy = false;
 var ideClaimsInterval = 3000;
 var ideClaimsPanel = '';
-var ideClaimsPanelNames = { claims: 1, roadmap: 1, graph: 1, audit: 1, teams: 1 };
+var ideClaimsPanelNames = { claims: 1, progress: 1, teams: 1 };
 
-// The pill chosen in the Claims pane (Claims, Roadmap, Graph, Audit or Teams) is kept in this
-// browser so a reload or a poll swap comes back to the same panel. Teams is the merged
-// peasantry-and-teams view; there is no separate Peasants pill.
+// The pill chosen in the Claims pane (Progress, Claims or Teams) is kept in this
+// browser so a reload or a poll swap comes back to the same panel. Progress is
+// the consolidated project report. Teams is the merged peasantry-and-teams view; there is no separate Peasants pill.
+// A saved legacy Roadmap, Graph or Audit choice lands on Progress.
 function ideClaimsPanelSaved() {
 	if (ideClaimsPanel && ideClaimsPanelNames[ideClaimsPanel]) { return ideClaimsPanel; }
 	var saved = '';
 	try { saved = localStorage.getItem('ide_claims_panel') || ''; } catch (e) {}
-	ideClaimsPanel = ideClaimsPanelNames[saved] ? saved : 'claims';
+	if (saved === 'roadmap' || saved === 'graph' || saved === 'audit') { saved = 'progress'; }
+	ideClaimsPanel = ideClaimsPanelNames[saved] ? saved : 'progress';
 	return ideClaimsPanel;
 }
 
@@ -1756,79 +1758,7 @@ function ideClaimsPanelPaint(win) {
 	});
 	idePanelFiltersApply(w);
 	ideTeamMarkDraggable(pane);
-	if (name === 'graph') { ideClaimsGraphEdges(w); }
 }
-
-// ---- Claims Graph dependency connectors -----------------------------------
-// The board carries data-edges="blocked>dep;..." straight from the board render.
-// The connector runs from the blocked card to the card it waits on, in its own
-// lane or another lane on the board, dashed and red while the dependency is not
-// done. Cards in a lane that is scrolled out of view still attach at the nearest
-// edge of the visible board.
-var ideClaimsEdgeSeq = 0;
-function ideClaimsGraphEdges(win) {
-	var w = ideWind(win);
-	if (!w || !w.length) { w = ideFrontWindow(); }
-	if (!w || !w.length) { w = $(document); }
-	w.find('.claim_graph_board_edges').each(function () {
-		var layer = $(this);
-		var board = layer.parent();
-		if (!board.length) { return; }
-		var spec = layer.attr('data-edges') || '';
-		var pairs = spec ? spec.split(';') : [];
-		var layerNode = layer[0];
-		var base = layerNode.getBoundingClientRect();
-		var baseLeft = base.left, baseTop = base.top;
-		var scrollW = board[0].scrollWidth || base.width || 0;
-		var scrollH = board[0].scrollHeight || base.height || 0;
-		if (scrollW || scrollH) {
-			layer.css({ width: (scrollW || base.width) + 'px', height: (scrollH || base.height) + 'px' });
-		}
-		if (!pairs.length) { layer.empty(); return; }
-		var markerId = 'ide_claim_edge_arrow_b' + (++ideClaimsEdgeSeq);
-		var paths = [];
-		var seen = {};
-		for (var i = 0; i < pairs.length; i++) {
-			if (seen[pairs[i]]) { continue; }
-			seen[pairs[i]] = 1;
-			var bits = pairs[i].split('>');
-			if (bits.length !== 2 || !bits[0] || !bits[1]) { continue; }
-			var from = board.find('.claim_graph_node[data-job-id="' + bits[0] + '"]').first();
-			var to = board.find('.claim_graph_node[data-job-id="' + bits[1] + '"]').first();
-			if (!from.length || !to.length || from[0] === to[0]) { continue; }
-			var a = from[0].getBoundingClientRect();
-			var b = to[0].getBoundingClientRect();
-			if (!a.width || !b.width) { continue; }
-			var ax, ay, bx, by, d;
-			if (b.left >= a.right) {
-				ax = a.right - baseLeft; ay = a.top + a.height / 2 - baseTop;
-				bx = b.left - baseLeft; by = b.top + b.height / 2 - baseTop;
-				var mx = (ax + bx) / 2;
-				d = 'M ' + ax + ' ' + ay + ' C ' + mx + ' ' + ay + ' ' + mx + ' ' + by + ' ' + bx + ' ' + by;
-			} else if (a.left >= b.right) {
-				ax = a.left - baseLeft; ay = a.top + a.height / 2 - baseTop;
-				bx = b.right - baseLeft; by = b.top + b.height / 2 - baseTop;
-				var mx2 = (ax + bx) / 2;
-				d = 'M ' + ax + ' ' + ay + ' C ' + mx2 + ' ' + ay + ' ' + mx2 + ' ' + by + ' ' + bx + ' ' + by;
-			} else if (b.top + b.height <= a.top) {
-				ax = a.left + a.width / 2 - baseLeft; ay = a.top - baseTop;
-				bx = b.left + b.width / 2 - baseLeft; by = b.bottom - baseTop;
-				var my = (ay + by) / 2;
-				d = 'M ' + ax + ' ' + ay + ' C ' + ax + ' ' + my + ' ' + bx + ' ' + my + ' ' + bx + ' ' + by;
-			} else {
-				ax = a.left + a.width / 2 - baseLeft; ay = a.bottom - baseTop;
-				bx = b.left + b.width / 2 - baseLeft; by = b.top - baseTop;
-				var my2 = (ay + by) / 2;
-				d = 'M ' + ax + ' ' + ay + ' C ' + ax + ' ' + my2 + ' ' + bx + ' ' + my2 + ' ' + bx + ' ' + by;
-			}
-			var open = (to.attr('data-status') || '') !== 'done';
-			paths.push('<path class="claim_graph_edge' + (open ? ' is_open' : '') + '" d="' + d + '" marker-end="url(#' + markerId + ')"/>');
-		}
-		if (!paths.length) { layer.empty(); return; }
-		layer.html('<svg class="claim_graph_edges_svg" aria-hidden="true" focusable="false"><defs><marker id="' + markerId + '" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="claim_graph_edge_head" d="M 0 0 L 8 4 L 0 8 z"/></marker></defs>' + paths.join('') + '</svg>');
-	});
-}
-
 function ideClaimsPanelSet(name, win) {
 	if (!ideClaimsPanelNames[name]) { return; }
 	ideClaimsPanel = name;
@@ -1845,148 +1775,13 @@ function ideClaimsStop() {
 	if (ideClaimsTimer) { clearInterval(ideClaimsTimer); ideClaimsTimer = null; }
 }
 
-// ---- Audit search + type/status filters -----------------------------------
-// The Audit panel is re-rendered by every board poll, so filter state lives
-// here and is re-applied after each swap (ideAuditApply), including the search
-// text and chip selection. Search matches every flattened job field.
-var IDE_AUDIT_PAGE = 100;
-var ideAuditObserver = null;
-var ideAuditFilter = { q: '', type: 'all', status: 'all', sort: 'priority', limit: IDE_AUDIT_PAGE };
-
-function ideAuditApply(win) {
-	var w = ideWind(win);
-	if (!w.length) { w = ideFrontWindow(); }
-	if (!w.length) { return; }
-	var pane = w.find('#ide_claims');
-	if (!pane.length) { return; }
-	var q = (ideAuditFilter.q || '').trim().toLowerCase();
-	var terms = q ? q.split(/\s+/) : [];
-	var type = ideAuditFilter.type || 'all';
-	var status = ideAuditFilter.status || 'all';
-	var total = 0;
-	var matching = [];
-	var listEl = pane.find('.claim_audit_list');
-	listEl.find('.claim_audit_row').each(function () {
-		total++;
-		var row = $(this);
-		var hay = row.attr('data-search') || '';
-		var typeTokens = (row.attr('data-type') || '').split(/\s+/);
-		var group = row.attr('data-status-group') || 'open';
-		var show = true;
-		for (var i = 0; i < terms.length; i++) {
-			if (hay.indexOf(terms[i]) === -1) { show = false; break; }
-		}
-		if (show && type !== 'all') {
-			if (type === 'other') {
-				show = typeTokens.join('') === '';
-			} else {
-				show = typeTokens.indexOf(type) !== -1;
-			}
-		}
-		if (show && status !== 'all') {
-			show = (group === status);
-		}
-		if (show) {
-			matching.push({ row: row, pri: parseInt(row.attr('data-priority'), 10) || 1, date: parseInt(row.attr('data-date'), 10) || 0, id: String(row.attr('data-job-id') || '') });
-		} else {
-			row.hide();
-		}
-	});
-	var sort = ideAuditFilter.sort || 'priority';
-	var idCmp = function (a, b) { return a < b ? -1 : (a > b ? 1 : 0); };
-	matching.sort(function (a, b) {
-		if (sort === 'newest') { return (b.date - a.date) || (b.pri - a.pri) || idCmp(b.id, a.id); }
-		if (sort === 'oldest') { return (a.date - b.date) || (b.pri - a.pri) || idCmp(b.id, a.id); }
-		return (b.pri - a.pri) || (b.date - a.date) || idCmp(b.id, a.id);
-	});
-	var limit = ideAuditFilter.limit || IDE_AUDIT_PAGE;
-	var shown = Math.min(limit, matching.length);
-	for (var mi = 0; mi < matching.length; mi++) {
-		var item = matching[mi];
-		listEl.append(item.row);
-		item.row.toggle(mi < shown);
-	}
-
-	pane.find('.claim_audit_chip[data-filter-type]').each(function () {
-		var on = ($(this).attr('data-filter-type') || '') === type;
-		$(this).toggleClass('is_active', on).attr('aria-pressed', on ? 'true' : 'false');
-	});
-	pane.find('.claim_audit_chip[data-filter-status]').each(function () {
-		var on = ($(this).attr('data-filter-status') || '') === status;
-		$(this).toggleClass('is_active', on).attr('aria-pressed', on ? 'true' : 'false');
-	});
-	pane.find('.claim_audit_chip[data-filter-sort]').each(function () {
-		var on = ($(this).attr('data-filter-sort') || '') === sort;
-		$(this).toggleClass('is_active', on).attr('aria-pressed', on ? 'true' : 'false');
-	});
-	var input = pane.find('.claim_audit_search');
-	if (input.length && input.val() !== ideAuditFilter.q) { input.val(ideAuditFilter.q); }
-	var noMatch = pane.find('.claim_audit_no_match');
-	if (noMatch.length) { noMatch.prop('hidden', !(total > 0 && matching.length === 0)); }
-
-	ideAuditMore(pane, w, matching.length, shown);
-}
-
-$(document).on('input', '#ide_claims .claim_audit_search', function () {
-	ideAuditFilter.q = $(this).val() || '';
-	ideAuditApply($(this).closest('.wind'));
-});
-$(document).on('click', '#ide_claims .claim_audit_chip[data-filter-type]', function (e) {
-	e.preventDefault();
-	ideAuditFilter.type = $(this).attr('data-filter-type') || 'all';
-	ideAuditApply($(this).closest('.wind'));
-});
-$(document).on('click', '#ide_claims .claim_audit_chip[data-filter-status]', function (e) {
-	e.preventDefault();
-	ideAuditFilter.status = $(this).attr('data-filter-status') || 'all';
-	ideAuditApply($(this).closest('.wind'));
-});
-$(document).on('click', '#ide_claims .claim_audit_chip[data-filter-sort]', function (e) {
-	e.preventDefault();
-	ideAuditFilter.sort = $(this).attr('data-filter-sort') || 'priority';
-	ideAuditFilter.limit = IDE_AUDIT_PAGE;
-	ideAuditApply($(this).closest('.wind'));
-});
-$(document).on('click', '#ide_claims .claim_audit_more_btn', function (e) {
-	e.preventDefault();
-	ideAuditFilter.limit = (ideAuditFilter.limit || IDE_AUDIT_PAGE) + IDE_AUDIT_PAGE;
-	ideAuditApply($(this).closest('.wind'));
-});
-function ideAuditMore(pane, win, matchCount, shown) {
-	var listEl = pane.find('.claim_audit_list');
-	var footer = pane.find('.claim_audit_more');
-	var hasMore = matchCount > shown;
-	if (ideAuditObserver) { try { ideAuditObserver.disconnect(); } catch (e) {} ideAuditObserver = null; }
-	if (!hasMore) { if (footer.length) { footer.remove(); } return; }
-	if (!footer.length) {
-		footer = $('<div class="claim_audit_more"><button type="button" class="claim_audit_more_btn"></button><span class="claim_audit_more_note intelligence_sub"></span></div>');
-		listEl.after(footer);
-	}
-	var hiddenN = matchCount - shown;
-	footer.find('.claim_audit_more_btn').text(ideAgentT('Load more'));
-	footer.find('.claim_audit_more_note').text(shown + ' / ' + matchCount + '  (+' + hiddenN + ')');
-	if (typeof IntersectionObserver !== 'undefined' && footer[0]) {
-		ideAuditObserver = new IntersectionObserver(function (entries) {
-			for (var k = 0; k < entries.length; k++) {
-				if (entries[k].isIntersecting) {
-					ideAuditFilter.limit = (ideAuditFilter.limit || IDE_AUDIT_PAGE) + IDE_AUDIT_PAGE;
-					ideAuditApply(win);
-					break;
-				}
-			}
-		}, { rootMargin: '240px' });
-		ideAuditObserver.observe(footer[0]);
-	}
-}
-
-// ---- Claims, Roadmap and Graph search / filter / sort ----------------------
+// ---- Claims and Progress search / filter / sort ----------------------
 // The same tools the Audit panel has, in a bar on each of the other three
 // panels. State lives here and is re-applied after every board poll swap
 // (idePanelFiltersApply), which the poll calls beside ideAuditApply.
 var idePanelFilter = {
-	claims:  { q: '', status: 'all', sort: 'priority' },
-	roadmap: { q: '', type: 'all', status: 'all', sort: 'priority' },
-	graph:   { q: '', type: 'all', status: 'all', sort: 'priority' }
+	claims:   { q: '', status: 'all', sort: 'priority' },
+	progress: { q: '', status: 'all', sort: 'priority' }
 };
 
 function idePanelState(which) {
@@ -2082,84 +1877,60 @@ function idePanelApplyClaims(pane, w) {
 	var noMatch = panel.find('[data-panel-filter-no-match="claims"]');
 	if (noMatch.length) { noMatch.prop('hidden', !(total > 0 && visible + staleVisible === 0)); }
 }
-
-function idePanelApplyRoadmap(pane, w) {
-	var panel = pane.find('.claim_panel[data-claim-panel="roadmap"]');
+// The Progress report filters and sorts its project cards; a project shows
+// when it matches by status or search, or when any slice in its tree matches.
+function idePanelApplyProgress(pane, w) {
+	var panel = pane.find('.claim_panel[data-claim-panel="progress"]');
 	if (!panel.length) { return; }
-	var state = idePanelState('roadmap');
-	var total = 0, visible = 0;
-	panel.find('.wb_col').each(function () {
-		var col = $(this);
-		var cards = col.find('.wb_card');
-		var shown = [];
-		cards.each(function () {
-			total++;
-			var show = idePanelMatch(this, state);
-			$(this).toggle(show);
-			if (show) { visible++; shown.push(this); }
-		});
-		shown.sort(idePanelSortCmp(state.sort));
-		for (var i = 0; i < shown.length; i++) { col.append(shown[i]); }
-		var count = col.find('.wb_col_head .wb_count');
-		if (count.length) { count.text(shown.length); }
-		var empty = col.find('.wb_empty').filter(':not(.wb_empty_made)');
-		if (empty.length) { empty.toggle(shown.length === 0); }
-		if (shown.length === 0 && !empty.length && !col.find('.wb_empty_made').length) {
-			col.append($('<div class="wb_empty wb_empty_made"></div>').text(ideAgentT('Nothing here')));
-		}
-		if (shown.length > 0) { col.find('.wb_empty_made').remove(); }
-	});
-	var noMatch = panel.find('[data-panel-filter-no-match="roadmap"]');
-	if (noMatch.length) { noMatch.prop('hidden', !(total > 0 && visible === 0)); }
-}
-
-function idePanelApplyGraph(pane, w) {
-	var panel = pane.find('.claim_panel[data-claim-panel="graph"]');
-	if (!panel.length) { return; }
-	var state = idePanelState('graph');
-	var board = panel.find('.claim_graph_board');
-	if (!board.length) { return; }
+	var state = idePanelState('progress');
 	var applyNode = function (node) {
 		var self = idePanelMatch(node, state);
 		var anyKid = false;
-		$(node).children('.claim_graph_children').children('.claim_graph_node').each(function () {
+		var kids = $(node).children('.claim_progress_children').children('.claim_progress_children_list').children('.claim_progress_node');
+		if (!kids.length) { kids = $(node).find('.claim_progress_children_list').first().children('.claim_progress_node'); }
+		kids.each(function () {
 			if (applyNode(this)) { anyKid = true; }
 		});
 		var show = self || anyKid;
 		$(node).toggle(show);
 		return show;
 	};
-	var lanesShown = 0, lanes = board.children('.claim_graph_lane');
-	lanes.each(function () {
-		var lane = $(this);
-		var root = lane.children('.claim_graph_root');
-		var show = root.length ? applyNode(root[0]) : false;
-		lane.toggle(show);
-		if (show) { lanesShown++; }
-	});
-	if (lanes.length) {
-		var sorted = lanes.get();
-		sorted.sort(function (a, b) {
-			var ra = $(a).children('.claim_graph_root')[0] || a;
-			var rb = $(b).children('.claim_graph_root')[0] || b;
-			return idePanelSortCmp(state.sort)(ra, rb);
+	var projects = panel.find('.claim_progress_project');
+	var shown = 0;
+	projects.each(function () {
+		var proj = $(this);
+		var pself = idePanelMatch(this, state);
+		var anyKid = false;
+		proj.find('.claim_progress_direct').children('.claim_progress_node').each(function () {
+			if (applyNode(this)) { anyKid = true; }
 		});
-		for (var i = 0; i < sorted.length; i++) { board.append(sorted[i]); }
-	}
-	panel.find('.claim_graph_col').each(function () {
-		var col = $(this);
-		var nodes = col.children('.claim_graph_node');
-		if (!nodes.length) { return; }
-		var sorted = nodes.get();
-		sorted.sort(idePanelSortCmp(state.sort));
-		for (var i = 0; i < sorted.length; i++) { col.append(sorted[i]); }
-		var shown = col.find('.claim_graph_node:visible').length;
-		var count = col.find('.claim_graph_col_head .wb_count');
-		if (count.length) { count.text(shown); }
+		var show = pself || anyKid;
+		if (pself && state.q && (state.status || 'all') === 'all') { proj.find('.claim_progress_node').show(); }
+		proj.toggle(show);
+		if (show) { shown++; }
 	});
-	var noMatch = panel.find('[data-panel-filter-no-match="graph"]');
-	if (noMatch.length) { noMatch.prop('hidden', !(lanes.length > 0 && lanesShown === 0)); }
-	if (typeof ideClaimsGraphEdges === 'function') { ideClaimsGraphEdges(w); }
+	var others = panel.find('.claim_progress_others');
+	if (others.length) {
+		var oAny = false;
+		others.find('.claim_progress_others_list').children('.claim_progress_node').each(function () {
+			if (applyNode(this)) { oAny = true; }
+		});
+		var filtering = !!(state.q || (state.status || 'all') !== 'all');
+		others.toggle(oAny || !filtering);
+		if (filtering && oAny) { others.attr('open', 'open'); }
+	}
+	if (projects.length) {
+		var list = panel.find('.claim_progress_list');
+		var anchor = list.children('.claim_progress_others');
+		var sorted = projects.get();
+		sorted.sort(function (a, b) { return idePanelSortCmp(state.sort)(a, b); });
+		for (var i = 0; i < sorted.length; i++) {
+			if (anchor.length) { anchor.before(sorted[i]); }
+			else { list.append(sorted[i]); }
+		}
+	}
+	var noMatch = panel.find('[data-panel-filter-no-match="progress"]');
+	if (noMatch.length) { noMatch.prop('hidden', !(projects.length > 0 && shown === 0)); }
 }
 
 function idePanelFiltersApply(win) {
@@ -2169,8 +1940,7 @@ function idePanelFiltersApply(win) {
 	var pane = w.find('#ide_claims');
 	if (!pane.length) { return; }
 	idePanelApplyClaims(pane, w);
-	idePanelApplyRoadmap(pane, w);
-	idePanelApplyGraph(pane, w);
+	idePanelApplyProgress(pane, w);
 	pane.find('.claim_filter_bar').each(function () {
 		var bar = $(this);
 		var which = bar.attr('data-panel-filter-bar') || '';
@@ -2540,7 +2310,6 @@ function ideClaimsRefresh(win) {
 				searchHad.push({ key: key, focus: had, caret: had ? { start: this.selectionStart, end: this.selectionEnd } : null });
 			});
 			target.html(response.html);
-			ideAuditApply(w);
 			idePanelFiltersApply(w);
 			for (var si = 0; si < searchHad.length; si++) {
 				if (!searchHad[si].focus) { continue; }
@@ -2653,7 +2422,7 @@ function ideClaimDetailOpen(id, win) {
 // A graph card nests its subjobs, so only the nearest card to the target opens:
 // a click on a subjob opens that subjob, not the roadmap root around it.
 $(document).on('click', '.wb_card[data-job-detail], .claim_graph_node[data-job-detail]', function (e) {
-	if ($(e.target).closest('button, a, input, select, textarea').length) { return; }
+	if ($(e.target).closest('button, a, input, select, textarea, summary, details').length) { return; }
 	var card = $(e.target).closest('[data-job-detail]');
 	if (card.length && card[0] !== this) { return; }
 	e.preventDefault();
@@ -2680,7 +2449,7 @@ $(document).on('click', '.claim_slice_open, .claim_job_ancestor', function (e) {
 // The selector must be assigned before the delegated binding below: a var
 // hoists its declaration, not its value, so a later assignment would bind as a
 // plain document handler and the menu would never open on a card.
-var ide_claim_menu_sel = '.wb_card[data-job-id], .claim_graph_node[data-job-id], .claim_slice[data-job-id], .claim_audit_row[data-job-id], .claim_job_detail_inner[data-job-id]';
+var ide_claim_menu_sel = '.claim_graph_node[data-job-id], .claim_slice[data-job-id], .claim_job_detail_inner[data-job-id]';
 
 // Right-click (or long-press) a Roadmap card, a Graph node/slice, an Audit row
 // or a drawer slice to send it to the Agent pane. Delegated so the 3-second
@@ -2696,6 +2465,21 @@ $(document).on('contextmenu', ide_claim_menu_sel, function (e) {
 	e.preventDefault();
 	e.stopPropagation();
 	ideClaimMenuShow(e.clientX || 0, e.clientY || 0, id, el.attr('data-thread') || '', el.attr('data-host') || '');
+});
+
+// A visible menu button on a Progress project or slice opens the same job menu
+// the right-click context menu shows (Send/Prompt to Agent, Assign to team).
+$(document).on('click', '.claim_progress_menu_btn', function (e) {
+	e.preventDefault();
+	e.stopPropagation();
+	var btn = $(this);
+	var row = btn.closest('[data-job-id]');
+	var id = btn.attr('data-job-id') || row.attr('data-job-id') || '';
+	if (!id) { return; }
+	var r = this.getBoundingClientRect();
+	ideClaimMenuShow(r.left, r.bottom + 2, id,
+		btn.attr('data-thread') || row.attr('data-thread') || '',
+		btn.attr('data-host') || row.attr('data-host') || '');
 });
 
 // Ask the coding-assistant role for child slices and show a reviewable preview;
@@ -3667,7 +3451,6 @@ $(window).on('resize', function () {
 	if (ide_agent_menu) { ideAgentMenuClose(); }
 	if (ide_claim_menu) { ideClaimMenuClose(); }
 	ideAgentDefaultsClose();
-	if (typeof ideClaimsGraphEdges === 'function') { ideClaimsGraphEdges(); }
 });
 
 $(document).on('click', function (e) {

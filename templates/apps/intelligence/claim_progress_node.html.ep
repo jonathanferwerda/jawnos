@@ -1,0 +1,54 @@
+<%# One slice row in the IDE Claims Progress report: status, rolled-up
+   done/total when it has children, a blocked/ready line and a job menu button
+   that opens Send to Agent, Prompt to Agent and Assign to team. Children
+   nest inside a <details> so a project stays readable at a glance; the
+   self-include recurses with the seen map as its cycle guard. %>
+<% my $n = (ref $node eq 'HASH') ? $node : {}; %>
+<% my $by = (ref $by eq 'HASH') ? $by : {}; %>
+<% my $all = (ref $all eq 'HASH') ? $all : {}; %>
+<% my $seen = (ref $seen eq 'HASH') ? $seen : {}; %>
+<% my $depth = (defined $depth && $depth =~ /^\d+$/) ? int($depth) : 0; %>
+<% my $id = $n->{'id'} // ''; %>
+<% my $status = lc($n->{'status'} // 'open'); %>
+<% my @deps = grep { defined && !ref && length } @{ (ref $n->{'depends_on'} eq 'ARRAY') ? $n->{'depends_on'} : [] }; %>
+<% my @blocked = grep { my $d = $all->{$_}; !$d || lc($d->{'status'} // 'open') ne 'done' } @deps; %>
+<% my $ready = ($status eq 'open' && !@blocked) ? 1 : 0; %>
+<% my @kids = ($by->{$id} && ref $by->{$id} eq 'ARRAY') ? @{ $by->{$id} } : (); %>
+<% my $type_keys = (ref $type_keys eq 'CODE') ? $type_keys : sub { return [] }; %>
+<% my $search_blob = (ref $search_blob eq 'CODE') ? $search_blob : sub { return '' }; %>
+<% my $status_group = (ref $status_group eq 'CODE') ? $status_group : sub { return 'open' }; %>
+<% my $rollup = (ref $rollup eq 'CODE') ? $rollup : sub { return (0, 0, 0, 1) }; %>
+<% my ($done, $active, $open, $total) = $rollup->($n); %>
+<% my $eff = ($total > 0 && $done == $total) ? 'done' : $status; %>
+<% my $eff_group = ($total > 0 && $done == $total) ? 'done' : ($status eq 'open' ? 'open' : 'active'); %>
+<% my $pct = $total > 0 ? int($done * 100 / $total + 0.5) : 0; %>
+<% my $vote = $n->{'vote'} // ''; %>
+<% my $priority = $vote eq 'up' ? 2 : $vote eq 'down' ? 0 : 1; %>
+<% my @show = $depth < 6 ? grep { ref $_ eq 'HASH' && !$seen->{ $_->{'id'} // '' } } @kids : (); %>
+<% $seen->{$id} = 1 if length $id; %>
+<div class="claim_progress_node claim_graph_node claim_progress_depth_<%= $depth %>" data-job-id="<%= $id %>" data-job-detail="<%= $id %>" data-thread="<%= $n->{'thread'} // '' %>" data-host="<%= $n->{'host'} // '' %>" data-status="<%= $status %>" data-status-group="<%= $eff_group %>" data-type="<%= join(' ', @{ $type_keys->($n) }) %>" data-date="<%= $n->{'created_at'} // 0 %>" data-priority="<%= $priority %>" data-search="<%= $search_blob->($n) %>" role="button" tabindex="0">
+	<div class="claim_progress_node_head">
+		<% if (defined $n->{'order'}) { %><span class="claim_progress_order" hint="<%= &subs::ui('Order') %>"><%= $n->{'order'} %></span><% } %>
+		<span class="wb_id"><%= $id %></span>
+		<span class="claim_job_status claim_job_status_<%= $eff %>"><%= $eff %></span>
+		<span class="claim_progress_title"><%= $n->{'title'} %></span>
+		<% if (@kids) { %><span class="claim_progress_ratio"><%= $done %>/<%= $total %></span><% } %>
+		<span class="claim_progress_actions">
+			<button type="button" class="claim_progress_menu_btn" data-job-id="<%= $id %>" data-thread="<%= $n->{'thread'} // '' %>" data-host="<%= $n->{'host'} // '' %>" hint="<%= &subs::ui('Send to Agent, prompt or assign to a team') %>" aria-label="<%= &subs::ui('Job actions') %>">⋯</button>
+			<button type="button" class="ide_claim_vote<%= $vote eq 'up' ? ' is_up' : '' %>" data-job-id="<%= $id %>" data-vote="up" data-current-vote="<%= $vote %>" aria-pressed="<%= $vote eq 'up' ? 'true' : 'false' %>" hint="<%= &subs::ui('Thumbs up') %>" aria-label="<%= &subs::ui('Thumbs up') %>">▲</button>
+			<button type="button" class="ide_claim_vote<%= $vote eq 'down' ? ' is_down' : '' %>" data-job-id="<%= $id %>" data-vote="down" data-current-vote="<%= $vote %>" aria-pressed="<%= $vote eq 'down' ? 'true' : 'false' %>" hint="<%= &subs::ui('Thumbs down') %>" aria-label="<%= &subs::ui('Thumbs down') %>">▼</button>
+			<button type="button" class="ide_claim_trash" data-job-id="<%= $id %>" hint="<%= &subs::ui('Double-click to remove this job') %>" aria-label="<%= &subs::ui('Double-click to remove this job') %>">🗑</button>
+		</span>
+	</div>
+	<% if (@kids) { %><div class="claim_progress_bar" title="<%= $done %> / <%= $total %>"><span style="width:<%= $pct %>%"></span></div><% } %>
+	<% if (@blocked) { %><div class="claim_graph_blocked"><%= &subs::ui('Blocked by') %> <%= join(', ', @blocked) %></div><% } elsif ($ready && @deps) { %><div class="claim_graph_ready"><%= &subs::ui('Ready') %></div><% } %>
+	<% if (length($n->{'claimed_by'} // '')) { %><div class="claim_meta"><%= &subs::ui('claimed by') %> <%= $n->{'claimed_by'} %></div><% } %>
+	<% if (@kids && @show) { %>
+	<details class="claim_progress_children"<%= ($done < $total) ? ' open' : '' %>>
+		<summary><%= scalar @show %> <%= &subs::ui('sub-slices') %> · <%= $done %>/<%= $total %></summary>
+		<div class="claim_progress_children_list">
+			<% foreach my $k (@show) { %><%= include 'apps/intelligence/claim_progress_node', node => $k, by => $by, all => $all, seen => $seen, depth => $depth + 1, rollup => $rollup, type_keys => $type_keys, search_blob => $search_blob, status_group => $status_group %><% } %>
+		</div>
+	</details>
+	<% } %>
+</div>

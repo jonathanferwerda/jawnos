@@ -1,5 +1,5 @@
 #!/usr/bin/perl
-# tests-for: templates/apps/intelligence/claim_job.html.ep templates/apps/intelligence/claim_job_node.html.ep templates/apps/intelligence/claim_job_proposal.html.ep templates/apps/intelligence/claim_job_ready.html.ep templates/apps/intelligence/claim_graph_node.html.ep docs/roadmap-slices.md scripts/roadmap_slices.pl
+# tests-for: templates/apps/intelligence/claim_job.html.ep templates/apps/intelligence/claim_job_node.html.ep templates/apps/intelligence/claim_job_proposal.html.ep templates/apps/intelligence/claim_job_ready.html.ep templates/apps/intelligence/claim_progress_node.html.ep docs/roadmap-slices.md scripts/roadmap_slices.pl
 # covers:    the Roadmap slice detail reader and templates, the doc slicer,
 #            the model decomposition parser/prompt/seams, and the prompt builder,
 #            local/remote coding thread start and job link.
@@ -14,6 +14,7 @@ use File::Temp qw(tempdir);
 use FindBin;
 use IPC::Open3 qw(open3);
 use JSON::PP ();
+use Mojo::Template;
 use Symbol qw(gensym);
 use lib "$FindBin::Bin/lib", "t/lib";
 use Test::More;
@@ -63,51 +64,84 @@ like($node, qr/data-thread=/, 'a slice node carries its linked thread for the Vi
 like($node, qr/data-host=/, 'a slice node carries its linked host');
 like($node, qr/include 'apps\/intelligence\/claim_job_node'/, 'a slice node recurses for children');
 
-# The Graph panel draws the roadmap -> job -> subjob kanban and opens detail on click.
-my $graph_node = read_file("$root/templates/apps/intelligence/claim_graph_node.html.ep");
-like($board, qr/data-claim-pill="graph"/, 'the Graph pill exists');
-like($board, qr/data-claim-panel="graph"/, 'the Graph panel exists');
-like($board, qr/claim_graph_board/, 'the Graph panel draws a kanban board');
-like($board, qr/claim_graph_lane/, 'each roadmap root gets a lane');
-like($board, qr/claim_graph_cols/, 'a lane lays its jobs out in To do, Ongoing and Completed columns');
-like($board, qr/data-graph-col=/, 'each graph column carries its key');
-like($board, qr/key => 'todo'/, 'the To do column exists');
-like($board, qr/key => 'ongoing'/, 'the Ongoing column exists');
-like($board, qr/key => 'done'/, 'the Completed column exists');
-like($board, qr/'To do'.*'Ongoing'.*'Completed'/s, 'the graph columns run To do, Ongoing and Completed');
-like($board, qr/claim_graph_col_<%=/, 'each graph column carries its status class');
-like($board, qr/graph_kids/, 'the graph groups jobs by parent_id');
-like($board, qr!include 'apps/intelligence/claim_graph_node'!, 'the graph nests subjobs through the node partial');
-like($board, qr/claim_graph_progress/, 'the root carries a done/total count');
-like($graph_node, qr/claim_graph_node/, 'a graph node is a card');
-like($graph_node, qr/data-job-detail=/, 'a graph node opens its detail');
-like($graph_node, qr/role="button" tabindex="0"/, 'a graph node is a keyboard button');
-like($graph_node, qr!include 'apps/intelligence/claim_graph_node'!, 'a graph node recurses for subjobs');
-like($graph_node, qr/claim_graph_depth_/, 'nested subjobs carry their depth');
-like($graph_node, qr/claim_graph_order/, 'a graph card shows its order badge when it has one');
-like($graph_node, qr/claim_graph_blocked/, 'a graph card names the jobs blocking it');
-like($graph_node, qr/claim_graph_ready/, 'a card whose dependencies are done reads Ready');
-like($graph_node, qr/Blocked by/, 'the blocker line names the blocked wording');
-like($graph_node, qr/depends_on/, 'the card reads the job depends_on list');
-like($board, qr/jobs => \\%graph_by/, 'the graph passes the job map for the ready/blocked check');
-like($board, qr/claim_graph_board_edges/, 'the board carries one dependency-edge layer across every lane');
-like($board, qr/data-edges=/, 'the board hands its depends_on pairs to the connector drawer');
-like($board, qr/&& \$graph_by\{\$_\}/, 'an edge is kept only when both ends are on the board');
-like($board, qr/\"\$jid>\$_\"/, 'the edge spec is blocked>dependency');
+# The Progress panel is the consolidated project report: project cards with
+# rolled-up done/total counts, slice rows through the recursive partial, and
+# the menu actions on each row.
+my $prog_node = read_file("$root/templates/apps/intelligence/claim_progress_node.html.ep");
+like($board, qr/data-claim-pill="progress"/, 'the Progress pill exists');
+like($board, qr/data-claim-panel="progress"/, 'the Progress panel exists');
+like($board, qr/claim_progress_project/, 'the panel draws a project card per project');
+like($board, qr/data-project-id=/, 'each project card names its job id');
+like($board, qr/claim_progress_bar/, 'the project carries a progress bar');
+like($board, qr/claim_progress_ratio/, 'the project carries a done / total ratio');
+like($board, qr/prog_rollup/, 'the panel rolls slice counts up through the tree');
+like($board, qr/prog_kids/, 'the panel groups jobs by parent_id');
+like($board, qr!include 'apps/intelligence/claim_progress_node'!, 'the panel nests slices through the progress node partial');
+like($board, qr/claim_progress_summary/, 'the report has an overall summary');
+like($board, qr/claim_progress_others/, 'single root jobs live in the other jobs list');
+like($board, qr/claim_progress_menu_btn/, 'each project and slice has a visible job menu button');
+like($board, qr/data-panel-filter-bar="progress"/, 'Progress carries the search and filter bar');
+like($board, qr/data-panel-filter-status="active" data-panel-filter-for="progress"/, 'Progress filters by status');
+like($prog_node, qr/claim_progress_node/, 'a progress node is a slice row');
+like($prog_node, qr/data-job-detail=/, 'a progress node opens its detail');
+like($prog_node, qr/role="button" tabindex="0"/, 'a progress node is a keyboard button');
+like($prog_node, qr!include 'apps/intelligence/claim_progress_node'!, 'a progress node recurses for sub-slices');
+like($prog_node, qr/claim_progress_depth_/, 'nested sub-slices carry their depth');
+like($prog_node, qr/claim_progress_order/, 'a slice row shows its order badge when it has one');
+like($prog_node, qr/claim_graph_blocked/, 'a slice row names the jobs blocking it');
+like($prog_node, qr/claim_graph_ready/, 'a slice whose dependencies are done reads Ready');
+like($prog_node, qr/Blocked by/, 'the blocker line names the blocked wording');
+like($prog_node, qr/depends_on/, 'the card reads the job depends_on list');
+like($prog_node, qr/claim_progress_children/, 'sub-slices sit in an expandable details list');
+like($prog_node, qr/claim_progress_menu_btn/, 'a slice row has a visible job menu button');
+like($prog_node, qr/data-thread=/, 'a slice row carries its thread for the menu');
+like($board, qr/rollup => \$prog_rollup/, 'the panel passes the roll-up to the slice partial');
 
-# The roadmap board only shows roots in the columns and opens detail on click.
-like($board, qr/data-job-detail=/, 'a roadmap card opens its detail');
-like($board, qr/role="button" tabindex="0"/, 'a roadmap card is a keyboard button');
-like($board, qr/eq 'slice'/, 'slice-labelled children stay out of the whiteboard');
-like($board, qr/slice_children/, 'the roadmap counts slice children');
+# The real partials render with a synthetic project tree: the project rolls
+# done/active/open counts through the subtree, a nested slice nests inside its
+# details, dependencies read Ready or Blocked by, and the menu button is there.
+{
+	my $mt = Mojo::Template->new(vars => 1, namespace => 'ClaimProgressRenderTest');
+	{
+		no warnings 'redefine';
+		*ClaimProgressRenderTest::include = sub {
+			my ($name, @pairs) = @_;
+			my %stash = @pairs;
+			my $part = Mojo::Template->new(vars => 1, namespace => 'ClaimProgressRenderTest');
+			return $part->render(scalar read_file("$root/templates/$name.html.ep"), \%stash);
+		};
+	}
+	my @jobs = (
+		{ id => '00000013', title => 'Roadmap: stage-roadmap (under way)', status => 'open', labels => [ 'roadmap' ] },
+		{ id => '00000014', title => 'Slice 1 - one', status => 'done', labels => [ 'slice' ], parent_id => '00000013', order => 1 },
+		{ id => '00000015', title => 'Slice 2 - two', status => 'open', labels => [ 'slice' ], parent_id => '00000013', order => 2, depends_on => [ '00000014' ] },
+		{ id => '00000016', title => 'Slice 3 - three', status => 'building', labels => [ 'slice' ], parent_id => '00000013', order => 3, depends_on => [ '00000015' ] },
+		{ id => '00000017', title => 'Slice 4 - jawn-web', status => 'open', labels => [ 'slice' ], parent_id => '00000013', order => 4 },
+		{ id => '00000018', title => 'Sub-slice - nested', status => 'done', labels => [ 'slice' ], parent_id => '00000017', order => 1 },
+	);
+	my $html = eval {
+		$mt->render(scalar read_file("$root/templates/apps/intelligence/claim_board.html.ep"), {
+			board => { ok => 1, active => [], stale => [], overlaps => [], worktrees => [], teams => [], peasants => [], counts => {}, jobs => \@jobs, ttl => 3600 },
+		});
+	};
+	is($@, '', 'the claim board with the Progress panel renders');
+	like($html // '', qr/data-claim-panel="progress"/, 'the Progress panel is on the rendered board');
+	like($html // '', qr/2 \/ 6/, 'the stage project rolls up 2 done of 6 jobs');
+	like($html // '', qr/claim_progress_project/, 'the stage project card is rendered');
+	like($html // '', qr/Slice 2 - two/, 'a direct slice is listed');
+	like($html // '', qr/claim_graph_ready/, 'a slice whose dependency is done reads Ready');
+	like($html // '', qr/claim_graph_blocked[^>]*>Blocked by 00000015/, 'a slice waiting on an open slice is blocked by it');
+	like($html // '', qr/claim_progress_children/, 'a nested slice opens its sub-slices');
+	like($html // '', qr/Sub-slice - nested/, 'the nested sub-slice is rendered');
+	like($html // '', qr/claim_progress_menu_btn/, 'each row carries the job menu button');
+}
 
-# The IDE carries a stable drawer beside the polled board.
 like($ide, qr/id="ide_claim_detail"/, 'the IDE carries the detail drawer');
 like($ide, qr/id="ide_claim_detail"[^>]*hidden/, 'the drawer starts hidden');
 like($ide, qr/#ide_claim_detail \.claim_job_title/, 'the drawer has its own styles');
 
 # The help topic describes the Roadmap click-through in the on-screen words.
-like($help, qr/Clicking a Roadmap card|Press a Roadmap card/i, 'the IDE help names opening a Roadmap card');
+like($help, qr/Press a Progress project or slice/i, 'the IDE help names opening a Progress row');
 
 # The design doc keeps its implemented status and remaining phases.
 like($doc, qr/\*\*Status:\*\* complete/, 'the design doc is complete');
