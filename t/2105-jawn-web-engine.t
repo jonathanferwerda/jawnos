@@ -1791,6 +1791,10 @@ like(read_file("$crate/src/lib.rs"), qr/pub fn paint_frame/,
 	'the scene cache repaints canvas-only frames by damage without relayout');
 like(read_file("$crate/src/lib.rs"), qr/fn refresh_styles_inner/,
 	'the stylesheet parse is reused when its source did not change');
+like(read_file("$crate/src/lib.rs"), qr/fn pump_error_text/,
+	'pump errors carry the JS call frames of the failed callback');
+like(read_file("$root/engine/crates/jawnjs/src/runtime.rs"), qr/fn error_stack/,
+	'jawnjs writes the calling function names into an error stack');
 like(read_file("$crate/src/lib.rs"), qr/fn handle_input_to_js/,
 	'the host forwards pointer input to JS page listeners');
 like(read_file("$crate/src/lib.rs"), qr/install_canvas_host_functions\(runtime\)/,

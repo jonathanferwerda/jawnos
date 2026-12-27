@@ -6618,4 +6618,21 @@ remain unmet and **job 00000418** tracks the remaining CPU/PSS profile and
 the two pump errors the faster page now reaches (`createDocumentFragment`
 on a non-object in timers, xhr `value is not a function`).
 
+### Labelled pump errors 2026-12-26 (job 00000418, diagnostics)
+
+`jawnjs` errors now carry the JS call frames they were thrown through: the
+runtime keeps the user-function object ids on a call stack (no name clone on
+the hot path) and `error_value` writes them into the error's `stack`
+(`error_stack_names_the_calling_functions`). `jawn_web::Page::pump_async_at`
+labels contained timer/rAF/XHR/WebSocket/job failures with up to six of
+those frames (`pump_error_text`), so the host's `jawn-web: pump:` lines name
+the page callers. First live run on the laptop names the
+`createDocumentFragment` stop as `at xe <- at He <- at <anonymous> <- at
+jawnosShellHandleEnsure` and `... <- at jawnosWorkspaceWidgetSync` — jQuery's
+`domManip` (`He`) passing `n[0].ownerDocument` to `buildFragment` (`xe`),
+which is null/undefined for the element wrapper those functions append to
+(so `X.createDocumentFragment()` runs on a non-object). The xhr
+`value is not a function` frames are all anonymous jQuery callbacks. The
+root cause and the remaining CPU/PSS profile stay open on **job 00000418**.
+
 

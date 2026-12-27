@@ -3678,4 +3678,15 @@ CPU / 1,292 MB PSS**, so the late CPU varies 20-83% across runs of the same
 build. The targets remain unmet; **job 00000418** tracks the remaining
 CPU/PSS profile and the pump errors the faster page now reaches.
 
+Pump errors now carry the JS call frames `jawnjs` recorded: `Runtime` keeps
+the user-function object ids on a call stack and writes their names into an
+error's `stack`, and `jawn_web::Page::pump_async_at` (`pump_error_text`)
+appends up to six frames to a contained timer/rAF/XHR/WebSocket/job
+failure. On the laptop this names the `createDocumentFragment` error's
+callers as `jawnosShellHandleEnsure` and `jawnosWorkspaceWidgetSync` through
+jQuery's `He`/`xe` (`domManip`/`buildFragment`), with a null/undefined
+`ownerDocument` on the target element wrapper; the xhr `value is not a
+function` frames are anonymous jQuery callbacks. The root cause remains
+open on job 00000418.
+
 

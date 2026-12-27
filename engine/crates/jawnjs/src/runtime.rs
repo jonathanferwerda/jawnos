@@ -341,6 +341,8 @@ pub struct Runtime {
     max_time_ms: u64,
     started_at: Instant,
     call_depth: usize,
+    /// Function object ids currently on the call stack, for error stacks.
+    call_stack: Vec<ObjId>,
     max_call_depth: usize,
     rng_state: u64,
     symbol_counter: u64,
@@ -407,6 +409,7 @@ impl Runtime {
             max_time_ms: 0,
             started_at: Instant::now(),
             call_depth: 0,
+            call_stack: Vec::new(),
             max_call_depth: DEFAULT_MAX_CALL_DEPTH,
             rng_state: 0x9E37_79B9_7F4A_7C15,
             symbol_counter: 1,
@@ -2093,11 +2096,8 @@ impl Runtime {
         }
         self.set_prop(id, "name", Value::Str(kind.to_string()));
         self.set_prop(id, "message", Value::Str(message.to_string()));
-        self.set_prop(
-            id,
-            "stack",
-            Value::Str(format!("{}: {}", kind, message)),
-        );
+        let stack = self.error_stack(kind, message);
+        self.set_prop(id, "stack", Value::Str(stack));
         Value::Obj(id)
     }
 
@@ -2281,6 +2281,26 @@ impl Runtime {
     }
 
     /// Allocate a fresh unique symbol value.
+    fn error_stack(&self, kind: &str, message: &str) -> String {
+        let mut trace = format!("{kind}: {message}");
+        for frame in self.call_stack.iter().rev().take(8) {
+            let name = self
+                .heap
+                .get(frame.0)
+                .and_then(|cell| cell.lock().ok())
+                .and_then(|object| match &object.kind {
+                    ObjKind::Function { name, .. } => {
+                        Some(name.clone().unwrap_or_else(|| "<anonymous>".to_string()))
+                    }
+                    _ => None,
+                })
+                .unwrap_or_else(|| "<opaque>".to_string());
+            trace.push_str("\n    at ");
+            trace.push_str(&name);
+        }
+        trace
+    }
+
     fn symbol_value(&mut self, description: String) -> Value {
         let id = self.symbol_counter;
         self.symbol_counter = self.symbol_counter.wrapping_add(1).max(1);
@@ -4561,70 +4581,84 @@ impl Runtime {
         match f {
             Func::Native(native) => native(self, args, this, is_new),
             Func::User(user) => {
-                self.call_depth += 1;
-                if self.call_depth > self.max_call_depth {
-                    self.call_depth = self.call_depth.saturating_sub(1);
-                    return Err(Signal::fatal("call stack budget exceeded"));
-                }
-                let call_env = Self::child_env(user.env.clone());
-                call_env.lock().unwrap_or_else(|p| p.into_inner()).var_scope = true;
-                if !user.arrow {
-                    let arguments = Value::Obj(self.alloc(ObjKind::Array(args.to_vec())));
-                    call_env
-                        .lock().unwrap_or_else(|p| p.into_inner())
-                        .vars
-                        .insert("arguments".to_string(), arguments);
-                }
-                self.bind_params(&user.params, args, &call_env)?;
-                let this_value = if is_new {
-                    let object = self.alloc(ObjKind::Object);
-                    let proto = self.get_prop(id, "prototype");
-                    if let Value::Obj(pid) = proto {
-                        self.heap[object.0].lock().unwrap_or_else(|p| p.into_inner()).prototype = Some(pid);
-                    }
-                    Value::Obj(object)
-                } else if matches!(this, Value::Undefined | Value::Null) {
-                    Value::Obj(self.global_obj)
-                } else {
-                    this
-                };
-                // `this` is exposed as an identifier binding for user methods.
-                // Arrows keep the defining environment's `this` binding.
-                if !user.arrow {
-                    call_env
-                        .lock().unwrap_or_else(|p| p.into_inner())
-                        .vars
-                        .insert("this".to_string(), this_value.clone());
-                }
+                self.call_stack.push(id);
+                let outcome = self.call_user_fn(user, id, this, args, is_new);
+                self.call_stack.pop();
+                outcome
+            }
+        }
+    }
 
-                if user.generator {
-                    let generator = suspend::make_generator_object(self, &user, call_env);
-                    self.call_depth = self.call_depth.saturating_sub(1);
-                    return Ok(Value::Obj(generator));
-                }
-                if user.is_async {
-                    let outcome = suspend::eval_user_async(self, &user, call_env);
-                    self.call_depth = self.call_depth.saturating_sub(1);
-                    return outcome;
-                }
-                let result = self.exec_stmts(&user.body, call_env);
-                self.call_depth = self.call_depth.saturating_sub(1);
-                match result {
-                    Err(Signal::Return(value)) => {
-                        if is_new {
-                            if matches!(value, Value::Obj(_)) {
-                                Ok(value)
-                            } else {
-                                Ok(this_value)
-                            }
-                        } else {
-                            Ok(value)
-                        }
+    fn call_user_fn(
+        &mut self,
+        user: UserFn,
+        id: ObjId,
+        this: Value,
+        args: &[Value],
+        is_new: bool,
+    ) -> Result<Value, Signal> {
+        self.call_depth += 1;
+        if self.call_depth > self.max_call_depth {
+            self.call_depth = self.call_depth.saturating_sub(1);
+            return Err(Signal::fatal("call stack budget exceeded"));
+        }
+        let call_env = Self::child_env(user.env.clone());
+        call_env.lock().unwrap_or_else(|p| p.into_inner()).var_scope = true;
+        if !user.arrow {
+            let arguments = Value::Obj(self.alloc(ObjKind::Array(args.to_vec())));
+            call_env
+                .lock().unwrap_or_else(|p| p.into_inner())
+                .vars
+                .insert("arguments".to_string(), arguments);
+        }
+        self.bind_params(&user.params, args, &call_env)?;
+        let this_value = if is_new {
+            let object = self.alloc(ObjKind::Object);
+            let proto = self.get_prop(id, "prototype");
+            if let Value::Obj(pid) = proto {
+                self.heap[object.0].lock().unwrap_or_else(|p| p.into_inner()).prototype = Some(pid);
+            }
+            Value::Obj(object)
+        } else if matches!(this, Value::Undefined | Value::Null) {
+            Value::Obj(self.global_obj)
+        } else {
+            this
+        };
+        // `this` is exposed as an identifier binding for user methods.
+        // Arrows keep the defining environment's `this` binding.
+        if !user.arrow {
+            call_env
+                .lock().unwrap_or_else(|p| p.into_inner())
+                .vars
+                .insert("this".to_string(), this_value.clone());
+        }
+
+        if user.generator {
+            let generator = suspend::make_generator_object(self, &user, call_env);
+            self.call_depth = self.call_depth.saturating_sub(1);
+            return Ok(Value::Obj(generator));
+        }
+        if user.is_async {
+            let outcome = suspend::eval_user_async(self, &user, call_env);
+            self.call_depth = self.call_depth.saturating_sub(1);
+            return outcome;
+        }
+        let result = self.exec_stmts(&user.body, call_env);
+        self.call_depth = self.call_depth.saturating_sub(1);
+        match result {
+            Err(Signal::Return(value)) => {
+                if is_new {
+                    if matches!(value, Value::Obj(_)) {
+                        Ok(value)
+                    } else {
+                        Ok(this_value)
                     }
-                    Ok(_) if is_new => Ok(this_value),
-                    other => other,
+                } else {
+                    Ok(value)
                 }
             }
+            Ok(_) if is_new => Ok(this_value),
+            other => other,
         }
     }
 
@@ -10039,6 +10073,21 @@ fn rewrite_stmt_private(stmt: &mut Stmt, map: &BTreeMap<String, String>) {
 mod tests {
     use super::*;
     use crate::parser::{parse_with_options, ParseOptions};
+
+    #[test]
+    fn error_stack_names_the_calling_functions() {
+        let mut rt = Runtime::new();
+        let error = rt
+            .eval("function inner() { missing.method(); } function outer() { inner(); } outer();")
+            .unwrap_err();
+        let stack = error.stack.unwrap_or_default();
+        assert!(
+            stack.contains("TypeError: method call 'method' on a non-object"),
+            "{stack}"
+        );
+        assert!(stack.contains("at inner"), "{stack}");
+        assert!(stack.contains("at outer"), "{stack}");
+    }
 
     #[test]
     fn user_function_clone_shares_the_ast_between_calls() {

@@ -308,6 +308,26 @@ pub use xhr::{XhrHub, XhrReadyState, XmlHttpRequest, XHR_SHIM_JS};
 /// a streaming XHR) when no timer is due sooner.
 pub const ASYNC_POLL_MS: u64 = 50;
 
+/// The pump error label: the message plus the JS call frames `jawnjs` recorded
+/// on the thrown error, so a contained timer/rAF/XHR failure names its callers.
+fn pump_error_text(error: &JsError) -> String {
+    let Some(stack) = error.stack.as_deref() else {
+        return error.message.clone();
+    };
+    let frames: Vec<&str> = stack
+        .lines()
+        .skip(1)
+        .map(|line| line.trim())
+        .filter(|line| !line.is_empty())
+        .take(6)
+        .collect();
+    if frames.is_empty() {
+        error.message.clone()
+    } else {
+        format!("{} [{}]", error.message, frames.join(" <- "))
+    }
+}
+
 /// A parsed page: its live DOM and the CSS collected from `<style>` elements.
 pub struct Page {
     pub dom: Dom,
@@ -1315,7 +1335,7 @@ impl Page {
         }) {
             Ok(Ok(events)) => events,
             Ok(Err(error)) => {
-                pump_errors.push(format!("[xhr] {}", error.message));
+                pump_errors.push(format!("[xhr] {}", pump_error_text(&error)));
                 0
             }
             Err(message) => {
@@ -1328,7 +1348,7 @@ impl Page {
         }) {
             Ok(Ok(events)) => events,
             Ok(Err(error)) => {
-                pump_errors.push(format!("[websocket] {}", error.message));
+                pump_errors.push(format!("[websocket] {}", pump_error_text(&error)));
                 0
             }
             Err(message) => {
@@ -1346,7 +1366,7 @@ impl Page {
                     timer_events += 1;
                 }
                 Ok(Err(error)) => {
-                    pump_errors.push(format!("[timer id={:?}] {}", id, error.message));
+                    pump_errors.push(format!("[timer id={:?}] {}", id, pump_error_text(&error)));
                 }
                 Err(message) => {
                     self.crashes.record("timer", message);
@@ -1364,7 +1384,7 @@ impl Page {
                     timer_events += 1;
                 }
                 Ok(Err(error)) => {
-                    pump_errors.push(format!("[raf id={:?}] {}", id, error.message));
+                    pump_errors.push(format!("[raf id={:?}] {}", id, pump_error_text(&error)));
                 }
                 Err(message) => {
                     self.crashes.record("raf", message);
@@ -1374,7 +1394,7 @@ impl Page {
         match crate::containment::contain("jobs", || runtime.drain_jobs()) {
             Ok(Ok(_)) => {}
             Ok(Err(error)) => {
-                pump_errors.push(format!("[jobs] {}", error.message));
+                pump_errors.push(format!("[jobs] {}", pump_error_text(&error)));
             }
             Err(message) => {
                 self.crashes.record("jobs", message);
