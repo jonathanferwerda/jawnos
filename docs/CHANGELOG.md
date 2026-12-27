@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-27
 
+- v0.1.7513 - teams continuous Play: refills free slots up to concurrency until a minutes deadline, with Stop
 - v0.1.7511 - coding/MCP: share the Turns per run and Minutes per run budget
 - v0.1.7510 - taste: accept pre-existing colour_update select-distinct false positive in manager_configure4
 - utility: trim peer device/signatorial keys so remote cards show schedules

@@ -149,6 +149,41 @@ sub agent_team_queue_mark {
 	});
 }
 
+# ---- continuous Play: the team's play window -------------------------------
+# A continuous Play keeps a team playing until a deadline: the roster keeps
+# play => { active, concurrency, until, started_at }, and the utility tick
+# (intelligence_team_play_tick) starts the next queued job whenever a slot
+# frees. A press with no window clears it (a plain Play).
+sub agent_team_play_get {
+	my ($common, $id) = @_;
+	my ($roster, $err) = agent_team_load($common, $id);
+	return ({}, $err) if $err;
+	my $p = (ref $roster->{'play'} eq 'HASH') ? $roster->{'play'} : {};
+	return ({%$p}, '');
+}
+
+sub agent_team_play_set {
+	my ($common, $id, %f) = @_;
+	$id = _assign_trim($id);
+	return (undef, 'team id required') unless length $id;
+	return agent_team_with_lock($common, sub {
+		my ($roster, $err) = agent_team_load($common, $id);
+		return (undef, $err) if $err;
+		if ($f{'clear'}) {
+			delete $roster->{'play'};
+		}
+		else {
+			my $p = (ref $roster->{'play'} eq 'HASH') ? $roster->{'play'} : {};
+			for my $k (qw(active concurrency until started_at)) {
+				$p->{$k} = $f{$k} if defined $f{$k};
+			}
+			$roster->{'play'} = $p;
+		}
+		agent_team_save($common, $roster);
+		return ({ ok => 1, team => $id, play => ($roster->{'play'} || {}) }, '');
+	});
+}
+
 sub agent_team_assignment_update {
 	my ($common, $id, %o) = @_;
 	$id = _assign_trim($id);

@@ -1955,6 +1955,9 @@ sub action_92039 {
 	my $conc = $c->param('concurrency');
 	$conc =~ s/^\s+|\s+$//g if defined $conc && !ref $conc;
 	$opts{'concurrency'} = $conc if defined $conc && $conc =~ /^\d+$/ && $conc > 0;
+	my $minutes = $c->param('minutes');
+	$minutes =~ s/^\s+|\s+$//g if defined $minutes && !ref $minutes;
+	$opts{'minutes'} = $minutes if defined $minutes && $minutes =~ /^\d+$/ && $minutes > 0;
 	my $ans = eval { &subs::intelligence_claim_team_play($team, %opts) }
 		|| { ok => 0, error => 'the team could not play', started => [], skipped => [], failed => [] };
 	if (@{ $ans->{'started'} || [] }) {
@@ -1968,6 +1971,27 @@ sub action_92039 {
 		failed => ($ans->{'failed'} || []),
 		count => ($ans->{'count'} // 0),
 		concurrency => ($ans->{'concurrency'} // 1),
+		($ans->{'minutes'} ? (minutes => $ans->{'minutes'}, until => $ans->{'until'}) : ()),
+		($ans->{'error'} ? (error => $ans->{'error'}) : ()),
+	}, status => ($ans->{'ok'} ? 200 : 400));
+}
+
+# POST /manager/intelligence/claims/team/stop
+#
+# Stop a team's continuous Play window (the deadline ends at once; jobs already
+# started are not cancelled).
+sub action_92040 {
+	my $c = shift;
+	my $team = _claims_team_trim($c->param('team') // $c->param('id'));
+	$c->render(json => { ok => 0, error => 'stop wants a team id' }, status => 400)
+		unless length $team;
+	my $ans = eval { &subs::intelligence_claim_team_stop($team) }
+		|| { ok => 0, error => 'the team could not be stopped' };
+	if ($ans->{'ok'}) {
+		eval { &Websocket::send('server', { agent_claims => 'changed' }) };
+	}
+	$c->render(json => {
+		ok => ($ans->{'ok'} ? 1 : 0), team => $team,
 		($ans->{'error'} ? (error => $ans->{'error'}) : ()),
 	}, status => ($ans->{'ok'} ? 200 : 400));
 }

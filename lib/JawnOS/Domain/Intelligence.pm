@@ -838,6 +838,12 @@ my $_claim_view = sub {
 			members => \@members,
 			assignments => \@assigns,
 			queue => \@queue,
+			play => (ref $t->{'play'} eq 'HASH' ? {
+				active => ($t->{'play'}{'active'} ? 1 : 0),
+				concurrency => int($t->{'play'}{'concurrency'} || 0),
+				until => int($t->{'play'}{'until'} || 0),
+				started_at => int($t->{'play'}{'started_at'} || 0),
+			} : {}),
 			mailbox => \@mailbox,
 		};
 	}
@@ -1942,6 +1948,16 @@ sub intelligence_claim_team_play {
 	my ($roster, $lerr) = eval { &subs::agent_team_load($common, $team) };
 	return { ok => 0, error => (length($lerr // '') ? $lerr : "no team $team"), started => [], skipped => [], failed => [] }
 		unless ref $roster eq 'HASH';
+	my $minutes = (defined $opts{'minutes'} && !ref $opts{'minutes'} && "$opts{'minutes'}" =~ /^\d+$/) ? int($opts{'minutes'}) : 0;
+	my $play_until = 0;
+	if ($minutes > 0) {
+		$play_until = time() + $minutes * 60;
+		eval { &subs::agent_team_play_set($common, $team, active => 1, concurrency => $conc,
+			until => $play_until, started_at => time()) };
+	}
+	elsif (!$opts{'keep_window'}) {
+		eval { &subs::agent_team_play_set($common, $team, clear => 1) };
+	}
 	# Ordered job ids: queue first, then open worker assignments not already queued.
 	my @jobs;
 	my %seen;
@@ -2020,7 +2036,95 @@ sub intelligence_claim_team_play {
 		ok => 1, team => $team,
 		started => \@started, skipped => \@skipped, failed => \@failed,
 		count => scalar(@jobs), concurrency => $conc,
+		($minutes > 0 ? (minutes => $minutes, until => $play_until) : ()),
 	};
+}
+
+# ---- continuous Play window ------------------------------------------------
+# Continuous Play keeps filling free slots on a team until the window's
+# deadline: the roster's play => { active, concurrency, until, started_at } is
+# set by intelligence_claim_team_play with minutes > 0 and cleared by stop or a
+# plain Play. intelligence_team_play_tick runs from the utility tick (like the
+# team idle wake) and starts the next queued jobs whenever a started job's run
+# has finished, up to the concurrency, while now < until.
+sub intelligence_claim_team_stop {
+	my ($team, %opts) = @_;
+	$team = '' unless defined $team && !ref $team;
+	$team =~ s/^\s+|\s+$//g;
+	return { ok => 0, error => 'team required' } unless length $team;
+	my $common = (ref $opts{'repo'} eq 'HASH' && defined $opts{'repo'}->{'common'})
+		? "$opts{'repo'}->{'common'}" : (defined $opts{'common'} && !ref $opts{'common'} ? "$opts{'common'}" : _claims_intel_common());
+	return { ok => 0, error => 'The claims board is not in a git checkout.' } unless length $common;
+	my ($res, $err) = eval { &subs::agent_team_play_set($common, $team, clear => 1) };
+	$err ||= $@ unless defined $err && length $err;
+	return { ok => 0, error => (length($err // '') ? $err : 'could not stop the team') }
+		if !ref $res || (defined $err && length $err);
+	return { ok => 1, team => $team, play => {} };
+}
+
+# How many of a team's started queue jobs still have a live coding run. A job
+# whose run finished (or was never started) no longer holds a slot.
+sub _team_play_live {
+	my ($roster) = @_;
+	my $live = 0;
+	my $q = (ref $roster->{'queue'} eq 'ARRAY') ? $roster->{'queue'} : [];
+	for my $e (@$q) {
+		next unless ref $e eq 'HASH';
+		my $st = lc($e->{'state'} // '');
+		next unless $st eq 'started' || $st eq 'existing';
+		my $th = $e->{'thread'} // '';
+		next unless length $th;
+		my $cur = eval { &subs::coding_run_current($th) } || {};
+		my $cst = ref $cur eq 'HASH' ? ($cur->{'state'} // '') : '';
+		$live++ if $cst eq 'queued' || $cst eq 'active' || $cst eq 'thinking' || $cst eq 'subagents' || $cst eq 'awaiting_approval';
+	}
+	return $live;
+}
+
+sub intelligence_team_play_tick {
+	my (%opts) = @_;
+	my $common = (ref $opts{'repo'} eq 'HASH' && defined $opts{'repo'}->{'common'})
+		? "$opts{'repo'}->{'common'}" : (defined $opts{'common'} && !ref $opts{'common'} ? "$opts{'common'}" : _claims_intel_common());
+	return 'team play: not a checkout' unless length $common;
+	my $now = (defined $opts{'now'} && "$opts{'now'}" =~ /^\d+$/) ? int($opts{'now'}) : time();
+	my $tdir = eval { &subs::agent_team_teams_dir($common) } // '';
+	return 'team play: no board' unless length $tdir && -d $tdir;
+	opendir(my $dh, $tdir) or return 'team play: no board';
+	my @names = sort grep { /^[A-Za-z0-9_.-]+\.json$/ } readdir($dh);
+	closedir $dh;
+	my (@filled, @stopped);
+	for my $name (@names) {
+		my $roster = eval { &subs::agent_team_read_json("$tdir/$name") };
+		next unless ref $roster eq 'HASH';
+		my $p = (ref $roster->{'play'} eq 'HASH') ? $roster->{'play'} : {};
+		next unless $p->{'active'};
+		my $tid = $roster->{'id'} // '';
+		next unless length $tid;
+		my $until = int($p->{'until'} || 0);
+		if ($until > 0 && $now >= $until) {
+			eval { &subs::agent_team_play_set($common, $tid, clear => 1) };
+			push @stopped, $tid;
+			next;
+		}
+		my $conc = int($p->{'concurrency'} || 1);
+		$conc = 1 if $conc < 1;
+		my $live = _team_play_live($roster);
+		my $slots = $conc - $live;
+		next if $slots <= 0;
+		my $ans = eval {
+			&intelligence_claim_team_play($tid,
+				concurrency => $slots, keep_window => 1, common => $common,
+				(defined $opts{'source'} ? (source => $opts{'source'}) : ()),
+				(defined $opts{'host'} ? (host => $opts{'host'}) : ()))
+		};
+		if (ref $ans eq 'HASH' && @{ $ans->{'started'} || [] }) {
+			push @filled, { team => $tid, started => scalar @{ $ans->{'started'} },
+				started_ids => [ map { $_->{'id'} } @{ $ans->{'started'} } ], slots => $slots };
+			eval { &Websocket::send('server', { agent_claims => 'changed' }) } if defined &Websocket::send;
+		}
+	}
+	return { ok => 1, filled => \@filled, stopped => \@stopped,
+		(@filled ? (summary => 'team play: ' . scalar(@filled) . ' team(s) refilled') : ()) };
 }
 
 # Link a coding conversation started from Prompt to Agent to its slice once the

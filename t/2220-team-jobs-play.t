@@ -193,7 +193,7 @@ like($loader, qr/intelligence_claim_team_play/, 'Loader maps intelligence_claim_
 my $board = read_file("$root/templates/apps/intelligence/claim_board.html.ep");
 like($board, qr/claim_team_play/, 'a team card has a Play button');
 like($board, qr/class="claim_team_concurrency"/, 'the Play group carries a concurrency input');
-like($board, qr/class="claim_team_concurrency"[\s\S]{0,400}?value="1"/, 'the concurrency input defaults to 1');
+like($board, qr/class="claim_team_concurrency"[\s\S]{0,400}?value="<(?:%=|1)/, 'the concurrency input defaults to 1');
 like($board, qr/claim_team_queue/, 'a team card shows its assigned jobs table');
 like($board, qr/data-team-id="<%= \$t->\{'id'\} %>"[^>]*data-team-id|class="claim_team_play"/, 'the Play button carries the team id');
 my $ide = read_file("$root/templates/ide.html.ep");

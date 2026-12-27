@@ -2446,8 +2446,22 @@ $(document).on('click', '#ide_claims .claim_team_play', function (e) {
 	var conc = parseInt(concInput.val(), 10);
 	if (!(conc > 0)) { conc = 1; }
 	if (conc > 50) { conc = 50; }
-	ideClaimPlayTeam(team, btn.closest('#ide_claims'), conc);
+	var minInput = btn.closest('.claim_team_play_group').find('.claim_team_play_minutes').first();
+	var mins = parseInt(minInput.val(), 10);
+	if (!(mins > 0)) { mins = 0; }
+	if (mins > 1440) { mins = 1440; }
+	ideClaimPlayTeam(team, btn.closest('#ide_claims'), conc, mins);
 	setTimeout(function () { btn.data('busy', 0).prop('disabled', false); }, 1200);
+});
+
+$(document).on('click', '#ide_claims .claim_team_stop', function (e) {
+	e.preventDefault();
+	e.stopPropagation();
+	var btn = $(this);
+	var team = btn.attr('data-team-id') || btn.closest('.claim_team').attr('data-team-id') || '';
+	if (!team) { return; }
+	ideTeamAction('/manager/intelligence/claims/team/stop', { team: team },
+		btn.closest('#ide_claims'), ideAgentT('Stopping…'), ideAgentT('Stopped'));
 });
 
 $(document).on('click', '#ide_claims .claim_team_delete', function (e) {
@@ -3121,14 +3135,17 @@ function ideClaimTeamQueue(team, id) {
 	});
 }
 
-function ideClaimPlayTeam(team, pane, concurrency) {
+function ideClaimPlayTeam(team, pane, concurrency, minutes) {
 	team = String(team || '');
 	if (!team) { return; }
 	var conc = parseInt(concurrency, 10);
 	if (!(conc > 0)) { conc = 1; }
 	if (conc > 50) { conc = 50; }
+	var mins = parseInt(minutes, 10);
+	if (!(mins > 0)) { mins = 0; }
 	ideTeamNotice(pane, ideAgentT('Sending the team\'s assigned jobs to the coding agent…'), true);
 	var data = { team: team, concurrency: conc };
+	if (mins > 0) { data.minutes = mins; }
 	var host = $('#ide .ide_agent_host_pick').val() || '';
 	if (host) { data.host = host; }
 	var source = ideClaimSourceConversation();
@@ -3145,6 +3162,7 @@ function ideClaimPlayTeam(team, pane, concurrency) {
 			var failed = (r.failed || []);
 			var msg = ideAgentT('Started ') + started + ideAgentT(' assigned job(s)');
 			if (conc > 1) { msg += ' (' + ideAgentT('concurrency') + ' ' + conc + ')'; }
+			if (mins > 0) { msg += ' · ' + ideAgentT('playing for') + ' ' + mins + ' ' + ideAgentT('min'); }
 			if (skipped) { msg += ', ' + skipped + ' ' + ideAgentT('skipped'); }
 			if (failed.length) {
 				msg += ' · ' + failed.map(function (f) { return (f.id || '') + ': ' + (f.error || ''); }).join('; ');
