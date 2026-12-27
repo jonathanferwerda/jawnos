@@ -542,6 +542,9 @@ impl ContentProcessSession {
                     .filter(|(width, height)| *width > 0 && *height > 0)
                     .unwrap_or((480, 320));
                 let mut page = Page::parse(html);
+                // Scripts read innerWidth/innerHeight and the layout APIs; give the
+                // page its surface size before run_page (job 00000447).
+                page.set_viewport(width as i32, height as i32);
                 // The content process owns the page's network transport; the
                 // sandbox profile (network namespace / seccomp) enforces access.
                 #[cfg(feature = "native-tls")]

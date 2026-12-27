@@ -1110,7 +1110,7 @@ fn split_selector(text: &str) -> Option<Vec<SelectorPiece>> {
     for ch in text.chars() {
         if let Some(open) = quote {
             current.push(ch);
-            if ch == open {
+            if ch == open || ch == '\n' || ch == '\r' {
                 quote = None;
             }
             continue;
@@ -1450,7 +1450,11 @@ fn parse_rule_list(
         while index < bytes.len() {
             let byte = bytes[index];
             if let Some(q) = quote {
-                if byte == q {
+                // CSS Syntax 4.3.5: a newline ends an unclosed string as a
+                // bad-string token (browsers recover at the line break). A
+                // stray quote must drop one rule, not swallow the rest of the
+                // page's stylesheet (universal.css .disabled did).
+                if byte == q || byte == b'\n' || byte == b'\r' || byte == b'\x0c' {
                     quote = None;
                 }
                 index += 1;
@@ -1482,7 +1486,7 @@ fn parse_rule_list(
         while index < bytes.len() && depth > 0 {
             let byte = bytes[index];
             if let Some(q) = quote {
-                if byte == q {
+                if byte == q || byte == b'\n' || byte == b'\r' || byte == b'\x0c' {
                     quote = None;
                 }
                 index += 1;
@@ -1599,7 +1603,7 @@ fn split_top_level(input: &str, delimiter: u8) -> Vec<&str> {
     while index < bytes.len() {
         let byte = bytes[index];
         if let Some(q) = quote {
-            if byte == q {
+            if byte == q || byte == b'\n' || byte == b'\r' || byte == b'\x0c' {
                 quote = None;
             }
         } else if byte == b'"' || byte == b'\'' {
@@ -1809,7 +1813,7 @@ fn find_matching_paren(word: &str, open: usize) -> Option<usize> {
     while index < bytes.len() {
         let byte = bytes[index];
         if let Some(q) = quote {
-            if byte == q {
+            if byte == q || byte == b'\n' || byte == b'\r' || byte == b'\x0c' {
                 quote = None;
             }
         } else if byte == b'"' || byte == b'\'' {
@@ -1836,7 +1840,7 @@ fn parse_compound_list(text: &str) -> Option<Vec<CompoundSelector>> {
     for index in 0..bytes.len() {
         let byte = bytes[index];
         if let Some(q) = quote {
-            if byte == q {
+            if byte == q || byte == b'\n' || byte == b'\r' || byte == b'\x0c' {
                 quote = None;
             }
             continue;
@@ -2575,5 +2579,30 @@ mod tests {
         assert!(dom.matches(box_id, "div:has(input)"));
         assert!(!dom.matches(box_id, "div:has(> span)"));
         assert!(dom.matches(other_id, "div:has(> input:not(:placeholder-shown))"));
+    }
+
+    #[test]
+    fn unterminated_string_recovers_at_newline_and_keeps_later_rules() {
+        // universal.css .disabled had stray quotes around none/0.5/grayscale(1);
+        // a scanner that lets a quote run to EOF swallows every later rule and
+        // linked stylesheet (the Manager page rendered unstyled, job 00000447).
+        let sheet = StyleSheet::parse(
+            ".bad { pointer-events: 'none;\n opacity: '0.5;\n filter: 'grayscale(1);\n }\n.after { color: blue; }",
+        );
+        assert!(
+            sheet.rules.iter().any(|rule| rule
+                .declarations
+                .iter()
+                .any(|d| d.property == "color" && d.value == "blue")),
+            "a rule after an unterminated string is still parsed: {:?}",
+            sheet.rules.len()
+        );
+        let inline = StyleSheet::parse(
+            ".bad { background: url('x.png);\n color: red; }\n.two { color: green; }",
+        );
+        assert!(inline
+            .rules
+            .iter()
+            .any(|rule| rule.declarations.iter().any(|d| d.value == "green")));
     }
 }

@@ -64,7 +64,8 @@ sub newest_source_mtime {
 	my $newest = 0;
 	my @roots = grep { -e $_ }
 		( "$root/engine/Cargo.toml", "$root/engine/Cargo.lock",
-		  "$root/engine/crates/jawn-ui", "$root/engine/crates/jawn-web" );
+		  "$root/engine/crates/jawn-ui", "$root/engine/crates/jawn-web",
+		  "$root/engine/crates/jawnjs" );
 	foreach my $path (@roots) {
 		if ( -d $path ) {
 			File::Find::find(

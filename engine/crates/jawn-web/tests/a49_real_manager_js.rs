@@ -86,6 +86,29 @@ globalThis.__clear_probe = err;
     }
 
     #[test]
+    fn jquery_collection_double_wrap_and_prepend_work() {
+        // jawnosShellHandleEnsure does el = $(el) on a collection the caller
+        // passes as $(this) or $('<div ...>'); makeArray calls Object(e) to test
+        // array-likeness, and a non-identity Object made $(collection) wrap the
+        // jQuery object itself, so prepend threw "createDocumentFragment on a
+        // non-object" (jobs 00000418/00000420, fixed in job 00000447).
+        let jquery = page_script(include_str!("../../../../public/js/jquery.js"));
+        let html = format!(
+            r#"<html><body><div class="jawnos_bar" id="a"></div><script>{jquery}</script><script>
+var res = [];
+function t(name, fn) {{ try {{ fn(); res.push(name + ':ok'); }} catch (e) {{ res.push(name + ':' + String((e && e.message) || e)); }} }}
+t('object_identity', function () {{ var o = {{a:1}}; if (Object(o) !== o) {{ throw new Error('Object is not identity'); }} }});
+t('double_wrap', function () {{ var jq = $('.jawnos_bar'); var x = $(jq); if (x.length !== 1 || x[0] !== jq[0]) {{ throw new Error('wrapped ' + x.length + ' ' + (x[0] && x[0].tagName)); }} }});
+t('ensure_double_prepend', function () {{ $('.jawnos_bar').each(function () {{ var el = $(this); el = $(el); el.prepend($('<span class="jawnos_bar_handle"></span>')); }}); }});
+globalThis.__probe = res.join('|');
+</script></body></html>"#
+        );
+        let (values, _executed, failures) = run_html(&html, &["globalThis.__probe"]);
+        assert!(failures.is_empty(), "page script failures: {failures:?}");
+        assert_eq!(values[0], "object_identity:ok|double_wrap:ok|ensure_double_prepend:ok");
+    }
+
+    #[test]
     fn house_parse_budget_covers_the_real_manager_bundle() {
         let house = jawnjs::ParseOptions::house();
         assert!(house.max_tokens >= 2_000_000, "house token cap {}", house.max_tokens);

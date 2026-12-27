@@ -64,6 +64,50 @@ pub fn render_scene_with_canvases(
     render_scene_with_canvas_slots(document, stylesheet, width, height, canvases).0
 }
 
+/// The first element with `tag` under `nodes`, depth-first.
+fn find_first_tag<'a>(nodes: &'a [HtmlNode], tag: &str) -> Option<&'a Element> {
+    for node in nodes {
+        if let HtmlNode::Element(element) = node {
+            if element.tag == tag {
+                return Some(element);
+            }
+            if let Some(found) = find_first_tag(&element.children, tag) {
+                return Some(found);
+            }
+        }
+    }
+    None
+}
+
+/// The canvas background a browser paints behind the page: html's background
+/// when it paints one, else body's, else white. The boxes themselves still
+/// paint their own backgrounds, so a body shorter than the viewport keeps the
+/// propagated colour below it.
+fn canvas_background(document: &Document, sheet: &StyleSheet) -> Color {
+    let initial = ComputedStyle::initial();
+    let html = find_first_tag(&document.children, "html");
+    let html_style = html.map(|element| compute_style(element, &[], &initial, sheet));
+    if let Some(color) = html_style
+        .as_ref()
+        .and_then(|style| style.background)
+        .filter(|color| color.a > 0)
+    {
+        return color;
+    }
+    let body = html
+        .and_then(|element| find_first_tag(&element.children, "body"))
+        .or_else(|| find_first_tag(&document.children, "body"));
+    if let Some(body) = body {
+        let parent = html_style.unwrap_or_else(|| ComputedStyle::initial());
+        let ancestors: Vec<&Element> = html.into_iter().collect();
+        let body_style = compute_style(body, &ancestors, &parent, sheet);
+        if let Some(color) = body_style.background.filter(|color| color.a > 0) {
+            return color;
+        }
+    }
+    Color::WHITE
+}
+
 /// Like [`render_scene_with_canvases`], also returning each live canvas node's
 /// scene placement so a retained host can refresh canvas pixels in place.
 pub fn render_scene_with_canvas_slots(
@@ -76,9 +120,14 @@ pub fn render_scene_with_canvas_slots(
     let width = width.max(1);
     let height = height.max(1);
     let mut nodes = Vec::new();
-    // The default browser canvas is white.
-    nodes.push(Node::fill(Rect::new(0, 0, width, height), Color::WHITE));
     let filtered = stylesheet.for_viewport(width, height);
+    // CSS propagates html's background, else body's, to the whole canvas; the
+    // default browser canvas is white when neither paints one (job 00000447:
+    // the Manager body is dark but the page painted white around its boxes).
+    nodes.push(Node::fill(
+        Rect::new(0, 0, width, height),
+        canvas_background(document, &filtered),
+    ));
     let mut slots = Vec::new();
     let mut layout = Layout {
         sheet: &filtered,
@@ -1230,21 +1279,47 @@ impl<'a> Layout<'a> {
                             }
                             _ => (x, y, width, parent_style.height),
                         };
-                        let atomic = self.inline_block_atomic(element, ancestors, &style, cw);
                         let vertical_basis = ch.unwrap_or(cw);
-                        let ax = if let Some(left) = style.left {
-                            cx + resolve_length(left, cw)
-                        } else if let Some(right) = style.right {
-                            cx + cw - resolve_length(right, cw) - atomic.width
+                        let left = style.left.map(|value| resolve_length(value, cw));
+                        let right = style.right.map(|value| resolve_length(value, cw));
+                        let top = style.top.map(|value| resolve_length(value, vertical_basis));
+                        let bottom =
+                            style.bottom.map(|value| resolve_length(value, vertical_basis));
+                        // left+right (or top+bottom) with an auto size stretches
+                        // the box instead of hugging its content; the fixed
+                        // #taskbar spans left:0 right:0 (job 00000447).
+                        let mut positioned_style = style;
+                        if style.width.is_none() && left.is_some() && right.is_some() {
+                            let stretched = (cw
+                                - left.unwrap_or(0)
+                                - right.unwrap_or(0)
+                                - outer_horizontal(&style, cw))
+                            .max(0);
+                            positioned_style.width = Some(Length::Px(stretched));
+                        }
+                        if style.height.is_none() && top.is_some() && bottom.is_some() {
+                            if let Some(containing_height) = ch {
+                                let stretched = (containing_height
+                                    - top.unwrap_or(0)
+                                    - bottom.unwrap_or(0)
+                                    - outer_vertical(&style, containing_height))
+                                .max(0);
+                                positioned_style.height = Some(stretched);
+                            }
+                        }
+                        let atomic =
+                            self.inline_block_atomic(element, ancestors, &positioned_style, cw);
+                        let ax = if let Some(left) = left {
+                            cx + left
+                        } else if let Some(right) = right {
+                            cx + cw - right - atomic.width
                         } else {
                             x
                         };
-                        let ay = if let Some(top) = style.top {
-                            cy + resolve_length(top, vertical_basis)
-                        } else if let Some(bottom) = style.bottom {
-                            cy + ch.unwrap_or(0)
-                                - resolve_length(bottom, vertical_basis)
-                                - atomic.height
+                        let ay = if let Some(top) = top {
+                            cy + top
+                        } else if let Some(bottom) = bottom {
+                            cy + ch.unwrap_or(0) - bottom - atomic.height
                         } else {
                             y + cursor
                         };
@@ -7288,5 +7363,39 @@ mod tests {
             .map(|(_, text, _, _)| text.clone())
             .collect();
         assert!(!joined.contains('\u{00ad}'), "soft hyphens stripped: {joined:?}");
+    }
+
+    #[test]
+    fn body_background_propagates_to_the_canvas() {
+        let document = parse(
+            "<style>body { background: #17110a; margin: 0; }</style><body><p>Hi</p></body>",
+        );
+        let sheet = StyleSheet::parse(&document_text(&document));
+        let frame = render_frame(&document, &sheet, 40, 40);
+        assert_eq!(
+            frame.pixel(39, 39),
+            Color::rgba(23, 17, 10, 255),
+            "body background fills the canvas, not just the body box"
+        );
+    }
+
+    #[test]
+    fn fixed_left_right_and_top_bottom_stretch_the_box() {
+        let document = parse(
+            "<style>#bar { position: fixed; left: 0; right: 0; top: 0; bottom: 0; background: #ff0000; }</style><body><div id=\"bar\"></div></body>",
+        );
+        let sheet = StyleSheet::parse(&document_text(&document));
+        let frame = render_frame(&document, &sheet, 50, 30);
+        assert_eq!(frame.pixel(0, 0), Color::rgba(255, 0, 0, 255));
+        assert_eq!(
+            frame.pixel(49, 0),
+            Color::rgba(255, 0, 0, 255),
+            "left:0 right:0 stretches the box across the viewport"
+        );
+        assert_eq!(
+            frame.pixel(25, 29),
+            Color::rgba(255, 0, 0, 255),
+            "top:0 bottom:0 stretches the box down the viewport"
+        );
     }
 }

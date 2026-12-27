@@ -6367,12 +6367,23 @@ impl Runtime {
 
 fn object_constructor(
     rt: &mut Runtime,
-    _args: &[Value],
+    args: &[Value],
     _this: Value,
     _new: bool,
 ) -> Result<Value, Signal> {
-    let id = rt.alloc(ObjKind::Object);
-    Ok(Value::Obj(id))
+    // ToObject: an existing object (including arrays, functions, DOM wrappers
+    // and jQuery collections) passes through unchanged. A missing, null or
+    // undefined argument makes a new empty object. jQuery's makeArray calls
+    // Object(e) to test array-likeness, so returning a fresh object here turned
+    // $(collection) into a single-element collection holding the jQuery object
+    // itself (job 00000447).
+    match args.first() {
+        Some(Value::Obj(id)) => Ok(Value::Obj(*id)),
+        _ => {
+            let id = rt.alloc(ObjKind::Object);
+            Ok(Value::Obj(id))
+        }
+    }
 }
 
 fn typed_or_array_values(rt: &mut Runtime, value: &Value) -> Vec<Value> {
@@ -10530,6 +10541,26 @@ mod tests {
         );
         assert!(rt.eval("Object.freeze(o)").is_ok());
         assert!(rt.eval("Object.getOwnPropertyDescriptor(o,'x')").is_ok());
+    }
+
+    #[test]
+    fn object_constructor_passes_objects_through() {
+        let mut rt = Runtime::new();
+        // ToObject(Obj) is identity: jQuery's makeArray calls Object(e) to test
+        // array-likeness, and a fresh empty object made $(collection) double-wrap
+        // the jQuery object itself (job 00000447).
+        let same = rt.eval("var o={a:1}; Object(o) === o").unwrap();
+        assert_eq!(same, Value::Bool(true));
+        let arr = rt
+            .eval("var a=[1,2]; Object(a) === a && Object(a).length === 2 && Object(a)[1] === 2")
+            .unwrap();
+        assert_eq!(arr, Value::Bool(true));
+        let like = rt
+            .eval("var c={0:'x',length:1}; var w=Object(c); w === c && w.length === 1 && w[0] === 'x'")
+            .unwrap();
+        assert_eq!(like, Value::Bool(true));
+        let fresh = rt.eval("var x=Object(); x.a=1; Object(x) === x && Object() !== x").unwrap();
+        assert_eq!(fresh, Value::Bool(true));
     }
 
     #[test]

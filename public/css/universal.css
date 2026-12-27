@@ -714,9 +714,9 @@ select {
 }
 
 .disabled {
-	pointer-events: 'none';
-	opacity: '0.5';
-	filter: 'grayscale(1);
+	pointer-events: none;
+	opacity: 0.5;
+	filter: grayscale(1);
 }
 
 /* ---- the desk's material ---------------------------------------------------

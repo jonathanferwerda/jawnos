@@ -3693,4 +3693,51 @@ jQuery's `He`/`xe` (`domManip`/`buildFragment`), with a null/undefined
 function` frames are anonymous jQuery callbacks. The root cause remains
 open on job 00000418.
 
+## 54. Real Manager page load fixes landed 2026-12-27 (job 00000447)
+
+- **CSS bad-string recovery and the malformed `.disabled` rule:**
+  `public/css/universal.css:716` had stray quotes (`pointer-events: 'none';
+  opacity: '0.5'; filter: 'grayscale(1);`). The engine's CSS scanners let an
+  unclosed quote run to EOF, so that rule swallowed every later rule and all
+  eight linked stylesheets; the real Manager page rendered unstyled (the eight
+  300x150 default canvases and theme bands only). `src/css.rs` now ends a
+  string at a newline in the rule-header, rule-body, declaration, selector and
+  parenthesis scanners (CSS Syntax 4.3.5 bad-string), and the `.disabled` rule
+  is repaired; the combined parse of the real inline styles + 8 sheets went
+  from 492 to 3376 rules. Test:
+  `css::tests::unterminated_string_recovers_at_newline_and_keeps_later_rules`.
+- **`jawnjs` `Object(x)` identity:** `engine/crates/jawnjs/src/runtime.rs`
+  `object_constructor` ignored its argument and returned a fresh `{}`, so
+  jQuery 3.6.1's `makeArray`/`isArrayLike(Object(e))` misclassified a jQuery
+  collection and `$(collection)` double-wrapped the jQuery object;
+  `jawnosShellHandleEnsure`/`jawnosWorkspaceWidgetSync` then threw
+  `createDocumentFragment on a non-object` (jobs 00000418/00000420).
+  `Object(obj)` now passes the object through; `Object()`/null/undefined still
+  make a fresh object. Tests: `object_constructor_passes_objects_through` in
+  `jawnjs` and `jquery_collection_double_wrap_and_prepend_work` in
+  `tests/a49_real_manager_js.rs`.
+- **Viewport before scripts:** the host (`render`/`host`) and the content
+  process now call `page.set_viewport(width, height)` before `run_page`, so
+  `innerWidth`/`innerHeight` and layout APIs see the real window (the Manager
+  previously ran its scripts at the 480x320 default).
+- **Canvas background propagation:** `layout.rs` fills the frame with `html`'s
+  background, else `body`'s, else white, matching CSS canvas propagation; the
+  dark theme body no longer leaves white around a short body box.
+- **Fixed/absolute stretch:** `left:0; right:0` (and `top`/`bottom`) with auto
+  width/height stretch the box to the containing block, so `#taskbar` is full
+  width instead of hugging its content.
+- **`render --settle-ms N`** pumps timers, animation frames, XHR/WebSocket and
+  dynamic assets before the snapshot; the Manager sizes and paints its
+  background canvases asynchronously after load.
+- **`scripts/build_web.pl --if-stale`** now includes `engine/crates/jawnjs` in
+  the staleness roots (a `jawnjs` change rebuilds the staged web host);
+  `t/2109-web-engine-build.t` covers it.
+- Result on the `table` (1280x800, `render --settle-ms 2000`, 16 scripts 0
+  failures): dark-themed page, full-width taskbar with its icon/clock row,
+  desk panels and companion visible. Still open for the next slice: the
+  wallpaper/desk canvas 2D drawings, the `[xhr] value is not a function` pump
+  error (job 00000418) and the CPU/PSS cost (14 s CPU / 1223 MB RSS for the 2 s
+  settle on the table, job 00000418).
+
+
 

@@ -1849,4 +1849,31 @@ like(read_file("$root/docs/engine-a-compatibility.md"),
 	qr/A3 real font stack landed 2026-12-25 \(job 00000334\)/,
 	'the compatibility matrix records the real font stack');
 
+# Real Manager page load: CSS recovery, viewport, canvas background and fixed
+# stretch (job 00000447).
+like(read_file("$crate/src/css.rs"), qr/bad-string token/,
+	'CSS string scanning recovers at a newline like a browser bad-string');
+like(read_file("$crate/src/css.rs"),
+	qr/fn unterminated_string_recovers_at_newline_and_keeps_later_rules/,
+	'with a regression test for an unterminated quote');
+like(read_file("$root/public/css/universal.css"), qr/pointer-events: none;/,
+	'the .disabled rule has valid values, not stray quotes');
+like(read_file("$crate/src/bin/jawn_web.rs"),
+	qr/page\.set_viewport\(width as i32, height as i32\)/,
+	'the host sets the viewport before page scripts run');
+like(read_file("$crate/src/content_process.rs"),
+	qr/page\.set_viewport\(width as i32, height as i32\)/,
+	'and the content process does too');
+like(read_file("$crate/src/layout.rs"),
+	qr/fn canvas_background\(document: &Document, sheet: &StyleSheet\)/,
+	'the canvas background propagates from html/body');
+like(read_file("$crate/src/layout.rs"),
+	qr/positioned_style\.width = Some\(Length::Px\(stretched\)\)/,
+	'fixed/absolute left+right stretches the box');
+like(read_file("$crate/src/bin/jawn_web.rs"), qr/--settle-ms/,
+	'render can settle timers and async work before the snapshot');
+like(read_file("$root/engine/crates/jawnjs/src/runtime.rs"),
+	qr/fn object_constructor_passes_objects_through/,
+	'jawnjs Object(x) is identity for objects so jQuery $(collection) works');
+
  done_testing();

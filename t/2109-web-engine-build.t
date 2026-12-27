@@ -95,12 +95,13 @@ sub fixture {
 		"$dir/scripts",
 		"$dir/engine/crates/jawn-ui/src",
 		"$dir/engine/crates/jawn-web/src",
+		"$dir/engine/crates/jawnjs/src",
 	);
 	copy( $script, "$dir/scripts/build_web.pl" ) or die "copy: $!";
 	open( my $man, '>', "$dir/engine/Cargo.toml" ) or die $!;
 	print {$man} "[package]\nname = \"fixture\"\nversion = \"0.0.0\"\nedition = \"2021\"\n";
 	close $man;
-	for my $crate (qw(jawn-ui jawn-web)) {
+	for my $crate (qw(jawn-ui jawn-web jawnjs)) {
 		open( my $lib, '>', "$dir/engine/crates/$crate/src/lib.rs" ) or die $!;
 		print {$lib} "pub fn fixture() {}\n";
 		close $lib;
@@ -211,6 +212,15 @@ like( $out, qr/^built: .*jawn-ui-coordinator/m, 'and the coordinator host' );
 	isnt( ( stat "$dir/perl/web/jawn-web" )[1], $web_first, 'staging a new web host' );
 	isnt( ( stat "$dir/perl/web/jawn-web-console" )[1], $console_first, 'and a new JS console host' );
 	isnt( ( stat "$dir/perl/ui/jawn-ui-host" )[1], $ui_first, 'and a new UI host' );
+
+	# A jawnjs runtime change is linked into the web host (feature jawnjs), so
+	# it must make the staged hosts stale too (job 00000447).
+	my $web_js = ( stat "$dir/perl/web/jawn-web" )[1];
+	utime( $future, $future, "$dir/engine/crates/jawnjs/src/lib.rs" ) or die "utime: $!";
+	( $status, $stdout, $stderr ) = run_in( $dir, '--if-stale' );
+	is( $status, 0, '--if-stale rebuilds after a jawnjs source changes' ) or diag( $stdout . $stderr );
+	like( $stdout, qr/^built: /m, 'and reports the jawnjs rebuild' );
+	isnt( ( stat "$dir/perl/web/jawn-web" )[1], $web_js, 'staging a new web host for the runtime change' );
 }
 
 done_testing();

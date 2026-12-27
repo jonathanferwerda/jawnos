@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-27
 
+- v0.1.7540 - jawn-web: load the real Manager WebUI — CSS recovery, jawnjs Object(), viewport, canvas background, fixed stretch
 - v0.1.7539 - IDE Claims Progress: collapse slice rows to two lines
 - v0.1.7538 - Keep the shared conversation uuid and hide tombstoned host rows in the agents list
 - v0.1.7537 - mcp survey: owner continue tops up the read cycle only (lifetime carries)

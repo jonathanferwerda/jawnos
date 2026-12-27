@@ -1,6 +1,7 @@
 //! `jawn-web`: render an HTML/CSS document with JawnOS's own web engine.
 //!
-//!   jawn-web render [--width N] [--height N] [--out FILE] [--url URL] [--runtime NAME] [FILE]
+//!   jawn-web render [--width N] [--height N] [--out FILE] [--url URL] [--runtime NAME]
+//!                   [--settle-ms N] [FILE]
 //!   jawn-web host   [--width N] [--height N] [--seconds N] [--title TEXT] [--url URL]
 //!                   [--runtime NAME] [--first-party] [--route-bridge] [FILE]
 //!   jawn-web --content-process --ipc-stdio --site ORIGIN --profile PROFILE
@@ -28,7 +29,7 @@ use jawn_ui::{Color, FrameBuffer};
 fn usage() {
     println!(
         "usage: jawn-web [render|host] [--width N] [--height N] [--out FILE] \
-         [--seconds N] [--title TEXT] [--runtime NAME] [--url URL] \
+         [--seconds N] [--settle-ms N] [--title TEXT] [--runtime NAME] [--url URL] \
          [--first-party] [--route-bridge] [--content-view --app-id ID] \
          [--rect X,Y,W,H] [FILE]"
     );
@@ -532,6 +533,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut content_view = false;
     let mut content_app_id_arg: Option<String> = None;
     let mut rect_size: Option<(u32, u32)> = None;
+    let mut settle_ms: Option<u64> = None;
 
     let mut args = raw_args.into_iter();
     while let Some(arg) = args.next() {
@@ -554,6 +556,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             "--seconds" => {
                 let value = args.next().ok_or("--seconds wants a number")?;
                 seconds = Some(value.parse().map_err(|_| "--seconds wants a number")?);
+            }
+            "--settle-ms" => {
+                let value = args.next().ok_or("--settle-ms wants milliseconds")?;
+                settle_ms = Some(
+                    value
+                        .parse()
+                        .map_err(|_| "--settle-ms wants milliseconds")?,
+                );
             }
             "--title" => {
                 title = args.next().ok_or("--title wants text")?;
@@ -656,6 +666,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         );
     }
     let mut page = jawn_web::Page::parse(&html);
+    // The viewport is what window.innerWidth/innerHeight and the layout APIs read
+    // while page scripts run; set it before run_page so a Manager page sizes its
+    // canvases and taskbar to the real window (job 00000447).
+    page.set_viewport(width as i32, height as i32);
     // The standalone host supplies the wire transport: plain HTTP over TCP by
     // default, or native-tls when that feature is compiled. The library default
     // is OfflineTransport until a host installs one.
@@ -723,6 +737,46 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
 
     if mode == "render" {
+        // `--settle-ms` pumps due timers, animation frames, XHR/WebSocket and
+        // dynamic assets before the snapshot, so a page whose layout is built
+        // asynchronously (the Manager sizes its background canvases after
+        // load) is captured in its settled state rather than at first paint
+        // (job 00000447).
+        if let Some(ms) = settle_ms {
+            if scriptable {
+                if let (Some(url), Some(rt)) = (url_arg.as_deref(), js_runtime.as_mut()) {
+                    let settle_policy = jawn_web::host_page_policy(first_party);
+                    let end = Instant::now() + Duration::from_millis(ms);
+                    while Instant::now() < end {
+                        let now_ms = unix_ms();
+                        if let Err(error) =
+                            page.pump_async_at(&mut **rt, 4096, now_ms)
+                        {
+                            eprintln!("jawn-web: settle pump: {error}");
+                        }
+                        let _ = page.pump_dynamic_assets(
+                            &mut **rt,
+                            url,
+                            &settle_policy.scripts,
+                            now_ms,
+                        );
+                        let invalidation = page.take_invalidation();
+                        if invalidation.style {
+                            page.refresh_styles();
+                        }
+                        let remain = end.saturating_duration_since(Instant::now());
+                        if remain.is_zero() {
+                            break;
+                        }
+                        let wait = match page.next_wakeup_ms() {
+                            Some(wake) => Duration::from_millis(wake.saturating_sub(unix_ms())),
+                            None => Duration::from_millis(50),
+                        };
+                        std::thread::sleep(wait.min(remain).min(Duration::from_millis(50)));
+                    }
+                }
+            }
+        }
         let frame = page.frame(width as i32, height as i32);
         let bytes = ppm(&frame);
         match out {
