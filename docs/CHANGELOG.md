@@ -5,6 +5,8 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-27
 
+- v0.1.7510 - taste: accept pre-existing colour_update select-distinct false positive in manager_configure4
+- utility: trim peer device/signatorial keys so remote cards show schedules
 - v0.1.7509 - teams Play concurrency input (default 1) caps how many assigned jobs one press starts
 - v0.1.7507 - Coding agent: wall-clock budget and finite run timeout
 - v0.1.7506 - teams board: Assign to team submenu in the Claims menu and a Play button that sends the team's assigned jobs to the coding agent
