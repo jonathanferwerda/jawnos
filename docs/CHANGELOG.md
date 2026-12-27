@@ -5,6 +5,8 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-27
 
+- v0.1.7581 - jawn-web: accept the combined images+animations render entry in the image pin
+- jawn-web: window effect animations parity with QtWebEngine and Chromium (job 00000476)
 - v0.1.7580 - engine: jawn-web A6.3 site-isolation process switch on cross-site navigation (job 00000318)
 - v0.1.7579 - tests: follow the phone saver delay in the LAN beacon and house levels cadence pins
 - docs: app 0.118.562 release note for the phone power saver bridge

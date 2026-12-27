@@ -50,7 +50,7 @@ like($lib, qr/pub fn preload_page_images\b/, 'and preloads the page images befor
 like(read_file("$crate/src/bin/jawn_web.rs"), qr/page\.set_page_url\(url\)/,
 	'the host remembers --url for a static render too');
 like($lib, qr/self\.preload_page_images\(\)/, 'scene/frame preload images');
-like($lib, qr/render_scene_with_images\(/, 'and pass the cache to layout');
+like($lib, qr/render_scene_with_images(?:_and_animations)?\(/, 'and pass the cache to layout');
 like($dynamic, qr/self\.set_page_url\(url\)/, 'the dynamic asset pump keeps the URL current');
 like($test, qr/fn page_frame_fetches_and_paints_a_same_origin_icon\b/,
 	'a Page frame fetches and paints a same-origin icon once');
