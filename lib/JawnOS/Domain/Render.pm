@@ -1029,7 +1029,7 @@ sub utility_relay_ungroup {
 sub utility_pools_apply {
 	my (%arg) = @_ == 1 && ref $_[0] eq 'HASH' ? %{ $_[0] } : @_;
 	my $device = $arg{'device'} // '';
-	return { ok => 0, error => 'bad device' } unless $device =~ /^[0-9a-f]{32}$/i;
+	$device =~ s/^\s+|\s+$//g; return { ok => 0, error => 'bad device' } unless $device =~ /^[0-9a-f]{32}\z/i;
 	my $pools = ref $arg{'pools'} eq 'ARRAY' ? $arg{'pools'} : [];
 	my $members = ref $arg{'members'} eq 'HASH' ? $arg{'members'} : {};
 
@@ -1083,7 +1083,7 @@ sub utility_pools_apply {
 sub utility_control_apply {
 	my (%arg) = @_ == 1 && ref $_[0] eq 'HASH' ? %{ $_[0] } : @_;
 	my $device = $arg{'device'} // '';
-	return { ok => 0, error => 'bad device' } unless $device =~ /^[0-9a-f]{32}$/i;
+	$device =~ s/^\s+|\s+$//g; return { ok => 0, error => 'bad device' } unless $device =~ /^[0-9a-f]{32}\z/i;
 	my $control = $arg{'control'} // '';
 	return { ok => 0, error => 'bad control' }
 		unless $control =~ /^[A-Za-z0-9_]+$/ && $control !~ /^__/ && ref $gb::timeouts->{$control} eq 'HASH';

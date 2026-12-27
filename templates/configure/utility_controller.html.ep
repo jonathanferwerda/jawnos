@@ -106,7 +106,7 @@
 		<% $add_device->($m->{'signatorial'}, $name_for_key{$m->{'signatorial'}}, 0); %>
 	<% } %>
 	<% foreach my $key ( sort keys %{$controls} ) { %>
-		<% next unless $key =~ /^[0-9a-f]{32}$/i; %>
+		<% next unless $key =~ /^[0-9a-f]{32}\z/i; %>
 		<% $add_device->($key, $name_for_key{$key} || (&subs::ui('Unknown device') . ' (' . substr($key, 0, 8) . ')'), 0); %>
 	<% } %>
 

@@ -322,6 +322,21 @@ require "$root/lib/JawnOS/Domain/Render.pm";
 	my $bad = subs::utility_pools_apply({ device => 'not-a-key', pools => [] });
 	is( $bad->{'ok'}, 0, 'a device key the blob cannot hold is refused' );
 
+	# A peer key relayed or pasted with surrounding whitespace (a trailing newline
+	# reached the blob in production and split one machine's row into a len-33 key):
+	# it trims to the clean signatorial, so schedules never land under a key the
+	# roster chip and its card do not match.
+	my $padded = subs::utility_pools_apply({ device => $peer . chr(10), pools => [], members => {}, change_time => 1700000000400 });
+	is( $padded->{'ok'}, 1, 'a whitespace/newline-padded peer key is accepted after trimming' );
+	is( $padded->{'device'}, $peer, 'and the pool applier reports the clean key' );
+	$blob = decode_json($STORED{'utility_controller'});
+	ok( exists $blob->{$peer}, 'the padded pool save lands on the clean row' );
+	ok( (!grep { /\s/ } keys %$blob), 'no whitespace-corrupted blob key is left behind' );
+
+	my $padded_ctl = subs::utility_control_apply({ device => " $peer ", control => 'sms', setting => 'toggle', value => 'off', change_time => 1700000000500 });
+	is( $padded_ctl->{'ok'}, 1, 'a control change for a padded peer key is accepted' );
+	is( $padded_ctl->{'device'}, $peer, 'and the control applier reports the clean key' );
+
 	# ---- a switch and an interval take the same road ----------------------
 	# The peer door and the panel's own route both store a single job change
 	# through utility_control_apply, so a switch flipped on a peer's card is

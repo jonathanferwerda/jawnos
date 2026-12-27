@@ -637,7 +637,7 @@ sub action_19236 {
 # POST /manager/configure/utility_controller/save
 sub action_19245 {
 	my $c = shift;
-	my $device = $c->param('device');
+	my $device = $c->param('device'); $device =~ s/^\s+|\s+$//g;
 	my $control = $c->param('control');
 	my $setting = $c->param('setting');
 	my $value = $c->param('value');
@@ -716,7 +716,7 @@ sub action_19305 {
 	# the pool each job sits in (an empty id means the regular list), plus the
 	# machine whose card is open. Saving the whole thing keeps drag-and-drop, add,
 	# remove and rename to one route.
-	my $device = $c->param('device') // '';
+	my $device = $c->param('device') // ''; $device =~ s/^\s+|\s+$//g;
 	# The bar names a machine by its signatorial; a request that names nothing (a
 	# page from before the bar) keeps the old meaning and edits this machine's row.
 	$device = &subs::signatorial_designer() unless $device =~ /^[0-9a-f]{32}$/i;
@@ -786,7 +786,7 @@ sub action_19305 {
 # machine's own page uses.
 sub action_19422 {
 	my $c = shift;
-	my $signatorial = $c->param('signatorial') || '';
+	my $signatorial = $c->param('signatorial') || ''; $signatorial =~ s/^\s+|\s+$//g;
 	my $rm = ($signatorial && &subs::db_select('remote_machines', undef, { signatorial => $signatorial })->hashes->[0]);
 	unless ($rm && $rm->{'pubkey'} && &subs::peer_verify($c, $rm) && &subs::peer_allows($c, $rm, 'trusted')) {
 		return $c->rendered(403);
@@ -954,7 +954,7 @@ sub action_19442 {
 # service.
 sub action_19443 {
 	my $c = shift;
-	my $signatorial = $c->param('signatorial') || '';
+	my $signatorial = $c->param('signatorial') || ''; $signatorial =~ s/^\s+|\s+$//g;
 	my $rm = ($signatorial && &subs::db_select('remote_machines', undef, { signatorial => $signatorial })->hashes->[0]);
 	unless ($rm && $rm->{'pubkey'} && &subs::peer_verify($c, $rm) && &subs::peer_allows($c, $rm, 'trusted')) {
 		return $c->rendered(403);
