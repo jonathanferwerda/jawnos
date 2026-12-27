@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-27
 
+- v0.1.7503 - docs(engine): table Clock parity re-run idle result; laptop parity deferred (00000403 record)
 - v0.1.7502 - engine: label contained pump errors with jawnjs call frames (stack names) — job 00000418 diagnostics
 - v0.1.7501 - docs: claim adopt/transfer verb and MCP owner-turn survey reset
 - claim: atomic adopt/transfer for an abandoned or foreign claim
