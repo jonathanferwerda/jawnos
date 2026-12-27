@@ -244,4 +244,14 @@ ok(index($help, 'points the app it is filed under, its vendor and each item at t
 	'and that the app, vendor and items point at the same page');
 
 # --- what done_testing is for -----------------------------------------
+# --- low-confidence receipt lines and the items-total flag (job 00000151) ---
+ok(index($receipt_js, 'marketReceiptLineUnsure') >= 0, 'the pane decides which receipt names to check');
+ok(index($receipt_js, 'market_receipt_line_unsure') >= 0, 'an unsure line is highlighted with its class');
+ok(index($receipt_js, 'market_receipt_flag_unsure') >= 0, 'and carries a check-name badge');
+ok(index($receipt_js, 'marketReceiptSumPaint') >= 0, 'included line prices are summed against the receipt total');
+ok(index($receipt_js, 'market_receipt_sum_delta') >= 0, 'the sum mismatch has its own flag box');
+ok(index($receipt_js, "removeClass('market_receipt_line_unsure')") >= 0, 'editing a flagged line clears the highlight');
+ok(index($receipt_js, ".market_receipt_flag_unsure').remove()") >= 0, 'and removes its badge');
+ok(index($receipt_js, 'marketReceiptSumPaint(w)') >= 0, 'the sum check paints when the receipt renders');
+
 done_testing();

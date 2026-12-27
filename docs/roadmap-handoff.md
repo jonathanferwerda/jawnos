@@ -711,9 +711,7 @@ Still to do:
   failed pull leaves it needing a clear/reset); load a real receipt, press
   Receipt → Scan (ADF), and confirm a long one arrives as its pages in order.
 
-- **Low-confidence lines** — the confirm panel trusts the names; mark a line the
-  batch naming was unsure of, or one whose prices do not sum to the printed total,
-  so it is the one a person checks.
+- **Low-confidence lines** — landed 2026-12-27 (job 00000151): the confirm panel no longer just trusts the names. A line the house named from the receipt text (the batch/model fold, `matched_by` of `name`, not a barcode/known/list match) is highlighted with a `check name` badge, and included line prices are summed against the printed subtotal/total in a mismatch box; each flag clears as the person edits that line. Tax reconciliation stays in the tax delta box.
 - **Vendor ↔ list "shops at"** — currently learned only by adding an item with
   both set; make it an explicit, editable section.
 - **`market_cart_watcher`** — the forgot-to-check-out reminder (`Alarm.pl`) is

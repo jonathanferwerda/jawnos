@@ -342,16 +342,16 @@ function marketReceiptShow(response, win) {
 	h += '<div style="margin-top:6px;">';
 	if (!lines.length) { h += '<div style="padding:8px;font-size:15px;opacity:.7;">No lines were read.</div>'; }
 	lines.forEach(function(l) {
-		var selected = (l.tax_codes || []).map(String);
+		var selected = (l.tax_codes || []).map(String); var unsure = marketReceiptLineUnsure(l); var nameFlag = unsure ? ('<span class="market_receipt_flag market_receipt_flag_unsure" title="' + ((typeof jawnosT === 'function') ? jawnosT('The house named this line from the receipt text; check the name.') : 'The house named this line from the receipt text; check the name.') + '">' + ((typeof jawnosT === 'function') ? jawnosT('check name') : 'check name') + '</span> ') : '';
 		var tax_options = '<option value="">(tax?)</option>'
 			+ '<option value="none"' + (l.tax_known && !selected.length ? ' selected' : '') + '>No tax</option>';
 		catalog.forEach(function(t) {
 			var rate = (t.rate === null || t.rate === undefined) ? '' : ' ' + t.rate + '%';
 			tax_options += '<option value="' + marketEsc(t.code) + '"' + (selected.indexOf(String(t.code)) !== -1 ? ' selected' : '') + '>' + marketEsc((t.name || t.code) + rate) + '</option>';
 		});
-		h += '<div class="market_receipt_line" data-description="' + marketEsc(l.description) + '" data-code="' + marketEsc(l.code || '') + '" data-marker="' + marketEsc(l.tax_marker || '') + '" style="border-bottom:1px solid var(--line);padding:4px;font-size:16px;">';
+		h += '<div class="market_receipt_line' + (unsure ? ' market_receipt_line_unsure' : '') + '" data-description="' + marketEsc(l.description) + '" data-code="' + marketEsc(l.code || '') + '" data-marker="' + marketEsc(l.tax_marker || '') + '" style="border-bottom:1px solid var(--line);padding:4px;font-size:16px;">';
 		h += '<input class="market_receipt_include" type="checkbox" checked style="vertical-align:middle;"> ';
-		h += '<input class="market_receipt_item" type="text" value="' + marketEsc(l.item_formatted || l.item) + '" style="width:34%;"> ';
+		h += nameFlag + '<input class="market_receipt_item" type="text" value="' + marketEsc(l.item_formatted || l.item) + '" style="width:34%;"> ';
 		h += 'x<input class="market_receipt_qty" type="text" value="' + marketEsc(l.qty) + '" style="width:9%;"> ';
 		h += '@<input class="market_receipt_price" type="text" value="' + marketEsc(l.price === null || l.price === undefined ? '' : l.price) + '" style="width:14%;"> ';
 		h += '<select class="market_receipt_tax" title="' + ((typeof jawnosT === 'function') ? jawnosT('Tax on this line') : 'Tax on this line') + '" style="max-width:34%;">' + tax_options + '</select> ';
@@ -364,7 +364,7 @@ function marketReceiptShow(response, win) {
 		}
 		h += '</div>';
 	});
-	h += '<div id="market_receipt_tax_delta" class="market_receipt_tax_delta" style="margin-top:8px;padding:6px;border:1px solid var(--line);border-radius:4px;font-size:14px;"></div>';
+	h += '<div id="market_receipt_tax_delta" class="market_receipt_tax_delta" style="margin-top:8px;padding:6px;border:1px solid var(--line);border-radius:4px;font-size:14px;"></div>' + '<div id="market_receipt_sum_delta" class="market_receipt_sum_delta" style="margin-top:6px;padding:6px;border:1px solid var(--line);border-radius:4px;font-size:14px;"></div>';
 	h += '</div></div></div>';
 	marketReceiptPanel(h, w);
 	marketSelect(w, '#market_receipt_panel').attr('data-files', JSON.stringify(response.files || [])).attr('data-vendor', response.vendor || '')
@@ -373,7 +373,7 @@ function marketReceiptShow(response, win) {
 		.attr('data-taxes', JSON.stringify(response.taxes || []))
 		.attr('data-tax-legend', JSON.stringify(response.tax_legend || []))
 		.attr('data-tax-included', response.tax_included ? '1' : '0');
-	marketReceiptTaxPaint(w);
+	marketReceiptTaxPaint(w); marketReceiptSumPaint(w);
 }
 
 function marketReceiptCatalog() {
@@ -484,7 +484,69 @@ $(document).on('change', '.market_receipt_tax', function() {
 	marketReceiptTaxPaint(win);
 });
 
-$(document).on('input change', '.market_receipt_price, .market_receipt_include', function() { marketReceiptTaxPaint(marketWindowFor(this)); });
+$(document).on('input change', '.market_receipt_price, .market_receipt_qty, .market_receipt_include, #market_receipt_total', function() { var win = marketWindowFor(this); marketReceiptTaxPaint(win); marketReceiptSumPaint(win); });
+
+// Which receipt lines the house named itself (the batch/model fold) rather than
+// matching a barcode or a known list/app item. Those model names are the ones a
+// person checks; the flag clears as soon as the line is edited.
+function marketReceiptLineUnsure(l) {
+  if (l && l.on_list) { return false; }
+  var how = String((l && l.matched_by) || '').toLowerCase();
+  if (how === 'barcode' || how === 'known') { return false; }
+  return true;
+}
+
+// Do the read line prices add up to the paper's items total? Tax is reconciled
+// separately by marketReceiptTaxPaint, so compare to the printed subtotal when the
+// house read one, else total minus tax (tax extra) or the total (tax included).
+function marketReceiptSumPaint(win) {
+  var w = marketWind(win) || marketFrontWindow();
+  var panel = marketSelect(w, '#market_receipt_panel');
+  var box = marketSelect(w, '#market_receipt_sum_delta');
+  if (!panel.length || !box.length) { return; }
+  var totalRaw = marketSelect(w, '#market_receipt_total').val();
+  if (totalRaw === undefined || totalRaw === null || String(totalRaw).trim() === '') { box.html('').attr('data-ok', '1'); return; }
+  var printed = numeral(totalRaw).value();
+  if (!isFinite(printed)) { box.html('').attr('data-ok', '1'); return; }
+  var includedTax = marketSelect(w, '#market_receipt_tax_included').val() === '1';
+  var taxTotal = numeral(marketSelect(w, '#market_receipt_tax_total').val()).value() || 0;
+  var subtotalRaw = marketSelect(w, '#market_receipt_subtotal').val();
+  var subtotal = (subtotalRaw !== undefined && subtotalRaw !== null && String(subtotalRaw).trim() !== '') ? numeral(subtotalRaw).value() : null;
+  var sum = 0, count = 0;
+  panel.find('.market_receipt_line').each(function() {
+    var r = $(this);
+    if (!r.find('.market_receipt_include').prop('checked')) { return; }
+    var p = numeral(r.find('.market_receipt_price').val()).value();
+    if (isFinite(p)) { sum += p; count++; }
+  });
+  if (!count) { box.html('').attr('data-ok', '1'); return; }
+  sum = Math.round(sum * 100) / 100;
+  var expected;
+  if (subtotal !== null && isFinite(subtotal)) { expected = subtotal; }
+  else if (!includedTax) { expected = Math.round((printed - taxTotal) * 100) / 100; }
+  else { expected = printed; }
+  var diff = Math.round((sum - expected) * 100) / 100;
+  var ok = Math.abs(diff) < 0.05;
+  var msg;
+  if (ok) {
+    msg = (typeof jawnosT === 'function') ? jawnosT('Line prices add up to the receipt.') : 'Line prices add up to the receipt.';
+  } else {
+    msg = ((typeof jawnosT === 'function') ? jawnosT('Line prices sum to') : 'Line prices sum to') + ' ' + numeral(sum).format('0.00')
+      + ', ' + ((typeof jawnosT === 'function') ? jawnosT('but the receipt items total is') : 'but the receipt items total is') + ' ' + numeral(expected).format('0.00')
+      + ' (' + ((typeof jawnosT === 'function') ? jawnosT('difference') : 'difference') + ' ' + numeral(diff).format('0.00') + '). '
+      + ((typeof jawnosT === 'function') ? jawnosT('Check a line price or quantity.') : 'Check a line price or quantity.');
+  }
+  box.html('<div' + (ok ? '' : ' style="color:var(--danger,#b00);"') + '>' + marketEsc(msg) + '</div>').attr('data-ok', ok ? '1' : '0');
+}
+
+// Editing a flagged line is the review: drop its check-name badge and highlight.
+$(document).on('input change', '.market_receipt_item, .market_receipt_qty, .market_receipt_price', function() {
+  var r = $(this).closest('.market_receipt_line');
+  if (r.hasClass('market_receipt_line_unsure')) {
+    r.removeClass('market_receipt_line_unsure');
+    r.find('.market_receipt_flag_unsure').remove();
+  }
+});
 
 function marketEsc(s) {
 	return $('<div></div>').text(s === null || s === undefined ? '' : String(s)).html();

@@ -164,7 +164,7 @@ $topic{'market'} = {
 		'On a computer, press Scan and pick a phone (or This machine); each read comes back here, and Done puts the run on the list while Cancel (or the phone\'s Back) throws it away.',
 			'Set an account\'s Payment type once in its Configure panel, so a receipt\'s tender finds that account.',
 			'After a shop, press Receipt and scan the whole receipt in the ADF, then Add to cart and Checkout.',
-			'In the confirm, check the date and time, category, paid-by and account against the page (fix them if the read is off), tick the lines, set each line\'s Tax (or No tax) where the paper is clear, and watch the footer until the receipt\'s tax and the lines agree, then Add to cart.',
+			'In the confirm, check the date and time, category, paid-by and account against the page (fix them if the read is off), tick the lines, set each line\'s Tax (or No tax) where the paper is clear, and watch the footer until the receipt\'s tax and the lines agree, then Add to cart. Lines the house named from the receipt text carry a check name flag; editing the name clears it. If the included line prices do not sum to the printed subtotal or total, the panel flags the difference, and editing a price or quantity recomputes and clears it.',
 			'After Checkout, the chosen category opens with the expense transaction filled in and backdated to the receipt - set each line\'s quantity and packaging, check the amounts, then press Save; that is when the purchase and its stock move are written.',
 			'When a line needs a packaging the house does not know, press + beside Unit, name it, and say how many each it holds.',
 			'Press Receipts to reopen a kept receipt: its pages open, and Add to list puts its lines back on the list.'
