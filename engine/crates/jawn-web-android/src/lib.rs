@@ -42,8 +42,8 @@ pub use chooser::{
     HostIoError, RecordingDownloadTransport, MAX_DELIVERY_BYTES, REQUEST_FILE_CHOOSER,
 };
 pub use content_process::{
-    android_content_launch, rgb24_frame, AndroidContentHost, ANDROID_CONTENT_RUNTIME,
-    ANDROID_PROFILE,
+    android_content_launch, android_content_launch_for_url, rgb24_frame, AndroidContentHost,
+    ANDROID_CONTENT_RUNTIME, ANDROID_PROFILE,
 };
 pub use host::{load_result_abi, AndroidPageHost, FrameTarget, RecordingFrameTarget};
 pub use ime::{AndroidImeEvent, ImeBridge, ImeOutcome};

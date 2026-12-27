@@ -18,7 +18,7 @@
 use jawn_ui::{Color, FrameBuffer};
 use jawn_web::{
     ContentHostStep, ProcessError, ProcessId, ProcessLaunch, ProcessSpec, PumpStatus,
-    SandboxProfile, SiteKey, WindowContentHost, CONTENT_PROCESS_FLAG,
+    SandboxProfile, SiteKey, WindowContentHost,
 };
 
 use crate::FrameTarget;
@@ -58,6 +58,19 @@ pub fn android_content_launch(
     launch.args.push("--runtime".to_string());
     launch.args.push(ANDROID_CONTENT_RUNTIME.to_string());
     launch
+}
+
+/// Build the content-process launch for the page at `url`: the URL's origin
+/// (http/https) keys the sandbox and the IPC handshake, so an invalid URL is
+/// refused instead of defaulting to an untrusted blank site.
+pub fn android_content_launch_for_url(
+    program: impl Into<String>,
+    url: &str,
+    first_party: bool,
+) -> Result<ProcessLaunch, String> {
+    let site = SiteKey::from_url(url, ANDROID_PROFILE)
+        .ok_or_else(|| format!("content load needs an http(s) page url, got {url:?}"))?;
+    Ok(android_content_launch(program, &site.origin, first_party))
 }
 
 /// Convert a captured RGB24 frame from a content process into a `FrameBuffer`.
@@ -215,6 +228,12 @@ impl AndroidContentHost {
     /// The SurfaceView went away; the guest keeps running for a later attach.
     pub fn detach(&mut self) {
         self.target = None;
+    }
+
+    /// Take the attached SurfaceView target back so a reloaded page can bind
+    /// the same `ANativeWindow` to its new guest.
+    pub fn take_target(&mut self) -> Option<Box<dyn FrameTarget>> {
+        self.target.take()
     }
 
     pub fn is_attached(&self) -> bool {

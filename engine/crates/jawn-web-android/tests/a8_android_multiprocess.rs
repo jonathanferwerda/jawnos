@@ -54,6 +54,34 @@ fn android_content_launch_builds_a_sandboxed_content_process() {
 }
 
 #[test]
+fn content_launch_for_url_keys_the_site_on_the_url_origin() {
+    let launch = android_content_launch_for_url(
+        "libjawn_web_host.so",
+        "https://jawnos.test/manager/",
+        true,
+    )
+    .expect("url launch");
+    assert_eq!(launch.site.origin, "https://jawnos.test");
+    assert_eq!(launch.site.profile, ANDROID_PROFILE);
+    assert_eq!(launch.sandbox.name, "first-party");
+    assert!(launch
+        .args
+        .windows(2)
+        .any(|pair| pair == ["--site", "https://jawnos.test"]));
+
+    let untrusted =
+        android_content_launch_for_url("libjawn_web_host.so", "https://example.test/page", false)
+            .expect("untrusted url launch");
+    assert_eq!(untrusted.sandbox.name, "untrusted");
+    assert!(!untrusted.sandbox.allows_route_bridge());
+
+    assert!(
+        android_content_launch_for_url("libjawn_web_host.so", "about:blank", false).is_err(),
+        "an opaque url has no origin to sandbox"
+    );
+}
+
+#[test]
 fn rgb24_frames_convert_to_opaque_rgba_pixels() {
     let frame = rgb24_frame(2, 1, &[255, 0, 0, 0, 255, 0]).expect("rgb24 frame");
     assert_eq!((frame.width(), frame.height()), (2, 1));

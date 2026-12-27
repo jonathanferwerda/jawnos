@@ -6709,4 +6709,20 @@ app's JNI shim (`abi.rs`) wiring to this host is the follow-up.
   `docs/engine-a-compatibility.md` section 57.
 
 
+### A8.2 Android content-process ABI wiring landed 2026-12-27 (job 00000321)
+
+`engine/crates/jawn-web-android/src/abi.rs` exports the content-process host:
+`jawn_web_android_content_attach` stashes the Surface,
+`jawn_web_android_content_load(program, url, html, first_party)` opens the guest
+through `android_content_launch_for_url` + `AndroidContentHost::open_with_launch`,
+`_resize`/`_present`/`_input`/`_pump`/`_step`/`_json`/`_detach` drive, poll and
+report it. `[[bin]] jawn-web-content` (`src/bin/jawn_web_content.rs`) is the
+guest: it applies `enforce_sandbox()` then serves one page window over stdio;
+`scripts/build_engine.pl --android` builds it for aarch64 and stages it as
+executable `libjawn_web_host.so` in the app's jniLibs. Host tests:
+`tests/a8_android_multiprocess.rs` (url-derived launch) and
+`tests/a8_android_content_bin.rs` (real guest handshake/navigate/capture/shutdown,
+2 passed); `t/2215-jawn-web-a8-content-abi.t` pins it. App shim/Java wiring and
+phone verification remain open (A8.1 blocker job 00000368).
+
 

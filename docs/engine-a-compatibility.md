@@ -3879,6 +3879,43 @@ open on job 00000418.
   from the app tailnet) must clear first. ABI wiring in `abi.rs` for the app's
   JNI shim to drive `AndroidContentHost` is the next step after that.
 
+## 58. A8.2 Android content-process ABI wiring landed 2026-12-27 (job 00000321)
+
+- **C ABI (`engine/crates/jawn-web-android/src/abi.rs`):** the content-process
+  host is exported beside the in-process host: `jawn_web_android_content_attach`
+  stashes the Java Surface/ANativeWindow for the next page,
+  `jawn_web_android_content_load(program, url, html, first_party)` opens the guest
+  with `AndroidContentHost::open_with_launch` and
+  `android_content_launch_for_url` (the URL's canonical origin keys the sandbox
+  and the IPC handshake; `first_party` picks the Manager sandbox),
+  `jawn_web_android_content_resize`/`_present`/`_input`/`_pump` drive the window,
+  `jawn_web_android_content_step(now_ms)` returns 0 healthy, 1 crashed (error()
+  names the reason) or 2 restarted, `jawn_web_android_content_json()` reports
+  attached/window/geometry/frames/restarts/processId/lastCrash, and
+  `jawn_web_android_content_detach()` shuts the guest down and releases the
+  Surface. Errors go through `jawn_web_android_error()`. The in-process
+  `jawn_web_android_attach`/`load_html`/`present` surface is unchanged.
+- **Guest binary:** `engine/crates/jawn-web-android/src/bin/jawn_web_content.rs`
+  (`[[bin]] jawn-web-content`) parses the same `--content-process --ipc-stdio
+  --site ORIGIN --profile android --sandbox NAME --runtime jawnjs` arguments the
+  host's `ProcessLaunch` emits, applies `config.enforce_sandbox()` (exit 3 and
+  fail closed when refused), then serves one page window over stdin/stdout with
+  `run_content_process_stdio`. `scripts/build_engine.pl --android` builds it for
+  `aarch64-linux-android` and stages it into the app's `jniLibs/arm64-v8a` as
+  executable `libjawn_web_host.so`, the program path the app hands
+  `content_load`.
+- **Tests:** `tests/a8_android_multiprocess.rs` adds the url-derived launch
+  (canonical origin, profile, sandbox, opaque-url refusal);
+  `tests/a8_android_content_bin.rs` runs the real guest binary (2 passed):
+  missing `--content-process` exits 2, and a full handshake -> surface ->
+  navigate -> capture returns 2x1 `rgb24` pixels before a clean shutdown exit 0.
+  `t/2215-jawn-web-a8-content-abi.t` pins the ABI symbols, crate bin, staging
+  and docs. `cargo test -p jawn-web-android` stays green.
+- **App-side wiring pending:** the app's `JawnWebAndroidJni.cpp` shim and
+  `JawnWebEngine.java` facade do not `dlsym` the new `jawn_web_android_content_*`
+  symbols yet, and the phone run stays blocked by the A8.1 endpoint
+  (job 00000368).
+
 
 
 

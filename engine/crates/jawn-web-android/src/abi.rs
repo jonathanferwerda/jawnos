@@ -14,8 +14,8 @@ use std::os::raw::{c_char, c_void};
 use jawn_ui::{AndroidSurface, FrameBuffer, ANDROID_FORMAT_RGBA_8888};
 
 use crate::{
-    AndroidImeEvent, AndroidPageHost, AndroidTouchPhase, BridgeTransport, FrameTarget,
-    JniClassContract, LifecycleEvent, TouchEvent,
+    AndroidContentHost, AndroidImeEvent, AndroidPageHost, AndroidTouchPhase, BridgeTransport,
+    FrameTarget, JniClassContract, LifecycleEvent, TouchEvent,
 };
 
 struct SurfaceTarget {
@@ -97,6 +97,12 @@ thread_local! {
     static HOST: RefCell<Option<AndroidPageHost>> = RefCell::new(None);
     static LAST_ERROR: RefCell<CString> =
         RefCell::new(CString::new("").expect("empty CString"));
+    // A8.2 content-process host: the Surface waits for `content_load` to open
+    // the guest, then the host owns the window until `content_detach`.
+    static CONTENT_SURFACE: RefCell<Option<(Box<dyn FrameTarget>, u32, u32)>> = RefCell::new(None);
+    static CONTENT: RefCell<Option<AndroidContentHost>> = RefCell::new(None);
+    static CONTENT_JSON: RefCell<CString> =
+        RefCell::new(CString::new("null").expect("null CString"));
 }
 
 fn set_error(message: &str) {
@@ -692,4 +698,286 @@ pub extern "C" fn jawn_web_android_set_display(
         set_error("no Android page host attached");
         0
     })
+}
+
+// --- A8.2 content process ---------------------------------------------------
+// The page runs in a separate content process spawned from `program` (the
+// app's staged `libjawn_web_host.so`, or the desktop `jawn-web` host in
+// tests), the guest ships RGB24 frames and the host posts them into the
+// attached SurfaceView target. The in-process HOST above stays untouched; the
+// app picks this path explicitly.
+
+/// Stash the Java Surface for the next content-process page. The content host
+/// takes it when `jawn_web_android_content_load` opens the guest, matching the
+/// Activity's attach-before-load order. Returns 1 on success, 0 with
+/// `jawn_web_android_error()` set on failure.
+#[no_mangle]
+pub extern "C" fn jawn_web_android_content_attach(
+    env: *mut c_void,
+    surface: *mut c_void,
+    width: i32,
+    height: i32,
+) -> i32 {
+    if surface.is_null() || width <= 0 || height <= 0 {
+        set_error("content attach wants a Java Surface and a positive width/height");
+        return 0;
+    }
+    let Some(surface) = AndroidSurface::from_surface(env, surface) else {
+        set_error("ANativeWindow_fromSurface failed");
+        return 0;
+    };
+    let target: Box<dyn FrameTarget> = Box::new(SurfaceTarget { surface });
+    CONTENT_SURFACE.with(|cell| {
+        *cell.borrow_mut() = Some((target, width as u32, height as u32));
+    });
+    1
+}
+
+/// Open `url`/`html` in a separate content process launched from `program` and
+/// bind the attached Surface to its rendered frames. `first_party` selects the
+/// Manager sandbox (`first-party`), anything else the untrusted one. Returns 1
+/// on success, 0 with the error set on failure.
+#[no_mangle]
+pub extern "C" fn jawn_web_android_content_load(
+    program: *const c_char,
+    url: *const c_char,
+    html: *const c_char,
+    first_party: i32,
+) -> i32 {
+    let program = c_text(program);
+    let url = c_text(url);
+    let html = c_text(html);
+    if program.is_empty() || url.is_empty() {
+        set_error("content load wants a program path and a page url");
+        return 0;
+    }
+    let pending = CONTENT_SURFACE.with(|cell| cell.borrow_mut().take());
+    let mut previous = CONTENT.with(|cell| cell.borrow_mut().take());
+    let reuse = previous.as_mut().and_then(|host| {
+        host.take_target()
+            .map(|target| (target, host.width(), host.height()))
+    });
+    if let Some(mut host) = previous.take() {
+        host.shutdown();
+    }
+    let Some((target, width, height)) = pending.or(reuse) else {
+        set_error("content load needs an attached Surface");
+        return 0;
+    };
+    let launch = match crate::android_content_launch_for_url(&program, &url, first_party != 0) {
+        Ok(launch) => launch,
+        Err(error) => {
+            set_error(&error);
+            return 0;
+        }
+    };
+    let mut host = match AndroidContentHost::open_with_launch(
+        1,
+        &url,
+        &html,
+        launch,
+        width,
+        height,
+        crate::now_ms(),
+    ) {
+        Ok(host) => host,
+        Err(error) => {
+            set_error(&error.to_string());
+            return 0;
+        }
+    };
+    if let Err(error) = host.attach(target, width, height) {
+        set_error(&error);
+        return 0;
+    }
+    CONTENT.with(|cell| *cell.borrow_mut() = Some(host));
+    1
+}
+
+/// Resize the content-process viewport and the SurfaceView buffer geometry.
+/// Returns 1 on success, 0 with the error set on failure.
+#[no_mangle]
+pub extern "C" fn jawn_web_android_content_resize(width: i32, height: i32) -> i32 {
+    if width <= 0 || height <= 0 {
+        set_error("resize wants a positive width/height");
+        return 0;
+    }
+    CONTENT.with(|cell| {
+        let mut guard = cell.borrow_mut();
+        match guard.as_mut() {
+            Some(host) => match host.resize(width as u32, height as u32) {
+                Ok(()) => 1,
+                Err(error) => {
+                    set_error(&error.to_string());
+                    0
+                }
+            },
+            None => {
+                set_error("no Android content host attached");
+                0
+            }
+        }
+    })
+}
+
+/// Present the guest's current frame into the SurfaceView: 1 presented,
+/// 0 idle/no pixels, -1 error.
+#[no_mangle]
+pub extern "C" fn jawn_web_android_content_present() -> i32 {
+    CONTENT.with(|cell| {
+        let mut guard = cell.borrow_mut();
+        match guard.as_mut() {
+            Some(host) => match host.present() {
+                Ok(true) => 1,
+                Ok(false) => 0,
+                Err(error) => {
+                    set_error(&error.to_string());
+                    -1
+                }
+            },
+            None => 0,
+        }
+    })
+}
+
+/// Forward one `(kind, detail)` input pair (`pointer-move 10,20`,
+/// `pointer-button 10,20,left,true`, ...) to the content process.
+#[no_mangle]
+pub extern "C" fn jawn_web_android_content_input(
+    kind: *const c_char,
+    detail: *const c_char,
+) -> i32 {
+    let kind = c_text(kind);
+    let detail = c_text(detail);
+    CONTENT.with(|cell| {
+        let mut guard = cell.borrow_mut();
+        match guard.as_mut() {
+            Some(host) => match host.input_kind(&kind, &detail) {
+                Ok(()) => 1,
+                Err(error) => {
+                    set_error(&error.to_string());
+                    0
+                }
+            },
+            None => {
+                set_error("no Android content host attached");
+                0
+            }
+        }
+    })
+}
+
+/// Ask the content process to run due timers/async work: 1 changed,
+/// 0 idle, -1 error.
+#[no_mangle]
+pub extern "C" fn jawn_web_android_content_pump() -> i32 {
+    CONTENT.with(|cell| {
+        let mut guard = cell.borrow_mut();
+        match guard.as_mut() {
+            Some(host) => match host.pump() {
+                Ok(status) => {
+                    if status.changed {
+                        1
+                    } else {
+                        0
+                    }
+                }
+                Err(error) => {
+                    set_error(&error.to_string());
+                    -1
+                }
+            },
+            None => 0,
+        }
+    })
+}
+
+/// Poll the content process: 0 healthy, 1 crashed (error() names the reason),
+/// 2 restarted (the guest was relaunched and the page re-navigated), -1 error.
+#[no_mangle]
+pub extern "C" fn jawn_web_android_content_step(now_ms: u64) -> i32 {
+    CONTENT.with(|cell| {
+        let mut guard = cell.borrow_mut();
+        match guard.as_mut() {
+            Some(host) => match host.step(now_ms) {
+                Ok(jawn_web::ContentHostStep::Healthy) => 0,
+                Ok(jawn_web::ContentHostStep::Crashed { reason, .. }) => {
+                    set_error(&reason);
+                    1
+                }
+                Ok(jawn_web::ContentHostStep::Restarted) => 2,
+                Err(error) => {
+                    set_error(&error.to_string());
+                    -1
+                }
+            },
+            None => 0,
+        }
+    })
+}
+
+fn json_escape(value: &str) -> String {
+    let mut out = String::with_capacity(value.len() + 8);
+    for ch in value.chars() {
+        match ch {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            c if (c as u32) < 0x20 => out.push_str(&format!("\\u{:04x}", c as u32)),
+            c => out.push(c),
+        }
+    }
+    out
+}
+
+/// The content host's facts as one JSON object for the app's log and checks;
+/// `null` before a guest opens.
+#[no_mangle]
+pub extern "C" fn jawn_web_android_content_json() -> *const c_char {
+    let body = CONTENT.with(|cell| match cell.borrow().as_ref() {
+        Some(host) => {
+            let process = host
+                .process_id()
+                .map(|id| id.0.to_string())
+                .unwrap_or_else(|| "null".to_string());
+            let crash = match host.last_crash() {
+                Some(reason) => format!("\"{}\"", json_escape(reason)),
+                None => "null".to_string(),
+            };
+            format!(
+                "{{\"attached\":{},\"windowId\":{},\"width\":{},\"height\":{},\"framesPresented\":{},\"restarts\":{},\"processId\":{},\"lastCrash\":{}}}",
+                host.is_attached(),
+                host.window_id(),
+                host.width(),
+                host.height(),
+                host.frames_presented(),
+                host.restarts(),
+                process,
+                crash,
+            )
+        }
+        None => "null".to_string(),
+    });
+    CONTENT_JSON.with(|cell| {
+        if let Ok(value) = CString::new(body) {
+            *cell.borrow_mut() = value;
+        }
+        cell.borrow().as_ptr()
+    })
+}
+
+/// Shut the content process down, drop the host and release the Surface.
+#[no_mangle]
+pub extern "C" fn jawn_web_android_content_detach() -> i32 {
+    CONTENT_SURFACE.with(|cell| {
+        cell.borrow_mut().take();
+    });
+    CONTENT.with(|cell| {
+        if let Some(mut host) = cell.borrow_mut().take() {
+            host.shutdown();
+        }
+    });
+    1
 }

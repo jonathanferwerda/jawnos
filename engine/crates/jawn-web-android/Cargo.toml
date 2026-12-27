@@ -17,3 +17,10 @@ crate-type = ["rlib", "cdylib"]
 [dependencies]
 jawn-web = { path = "../jawn-web", features = ["jawnjs"] }
 jawn-ui = { path = "../jawn-ui", features = ["android"] }
+
+# The content-process guest binary (A8.2): the app spawns it from
+# nativeLibraryDir as `libjawn_web_host.so` and serves one page window over
+# stdin/stdout IPC.
+[[bin]]
+name = "jawn-web-content"
+path = "src/bin/jawn_web_content.rs"

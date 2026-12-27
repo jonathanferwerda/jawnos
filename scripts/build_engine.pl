@@ -363,6 +363,25 @@ if ($android) {
 	stage_file( $web_library, $web_staged, 0644 );
 	print "built: $web_staged\n";
 
+	# The content-process guest binary (A8.2): the app spawns it from its
+	# native library directory as `libjawn_web_host.so` so a page runs in a
+	# separate content process and its frames bind back into the SurfaceView.
+	my @guest_cmd = (
+		$cargo, 'build', '--manifest-path', $manifest, '--bin', 'jawn-web-content',
+		'--target', 'aarch64-linux-android', '-p', 'jawn-web-android', '-j', '4'
+	);
+	push @guest_cmd, '--release' unless $debug;
+	print "+ @guest_cmd\n";
+	die "cargo build (Android content guest) failed\n" unless system(@guest_cmd) == 0;
+
+	my $guest_binary = File::Spec->catfile(
+		$target, 'aarch64-linux-android', $profile, 'jawn-web-content'
+	);
+	die "cargo reported success but $guest_binary is missing\n" unless -f $guest_binary;
+	my $guest_staged = File::Spec->catfile( $abi_dir, 'libjawn_web_host.so' );
+	stage_file( $guest_binary, $guest_staged, 0755 );
+	print "built: $guest_staged\n";
+
 	# The app's loader resolves DT_NEEDED by soname from the same native
 	# library directory, so the sherpa `.so`s sit beside libjawn_audio.so.
 	if ( defined $android_sherpa_dir ) {
