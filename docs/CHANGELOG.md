@@ -5,6 +5,9 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-27
 
+- v0.1.7501 - docs: claim adopt/transfer verb and MCP owner-turn survey reset
+- claim: atomic adopt/transfer for an abandoned or foreign claim
+- mcp survey: reopen the interactive cycle on an owner-turn idle
 - v0.1.7500 - engine: jawn-web A6.1 headless content-process spawn/IPC lifecycle test
 - v0.1.7499 - power: show reported charge threshold mismatch
 - v0.1.7498 - docs(engine): record v0.1.7495 landed companion-CPU re-measurement variance and job 00000418

@@ -235,7 +235,7 @@ worktree and paths the way `jawnos_write` names them:
   agent's claim needs `--force`, and the refusal names the holder and suggests `--agent <owner>`. The
   MCP `release` action
   passes the thread's scoped agent, and a `jawnos_run` child carries that scoped `JAWNOS_AGENT`, so
-  the cleanup command knows its owner.
+  the cleanup command knows its owner. To take over stale or foreign work without losing continuity, `perl scripts/agent_claim.pl adopt --id N|--task S|--worktree P [--force] [--note reason] [--job J]` (MCP: `jawnos_claim` action `adopt`) transfers a claim atomically instead of release plus re-claim: it keeps the claim id, paths, goal, `job_id`, worktree and branch, reassigns the agent and resets pulse/lease/phase, records an adoption history entry (from, to, at, reason, force and stale/lease/worktree-missing evidence), notifies the previous holder, and best-effort relinks the linked job slice (`agent_jobs.pl take --force --claim`). The same owner/`--force` guard as release applies: a foreign or live claim requires `--force` (the override is recorded), and adopting an already-owned claim is a no-op refresh. This is the supported path for the abandoned `claimed` job and expired-lease family whose worktrees and pulses are gone but whose board entries still block the slice guard.
 
 The board is advisory state for agents, not a gate: the pre-commit hook, the landing queue and the
 `VERSION` lock still enforce the rules they own. A thread that crashes leaves a claim that goes

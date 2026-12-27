@@ -163,7 +163,7 @@ Tools:
   registered worktree is refused rather than falling back to the primary
   checkout. A
   long run yields with a job id; wait with `jawnos_run` and `{"job":"<id>"}`.
-- `jawnos_claim` — arguments `action` (`claim`, the default; `release`; `message`),
+- `jawnos_claim` — arguments `action` (`claim`, the default; `adopt`; `release`; `message`),
   `goal` (required for a new claim), `paths` (array of repo paths, directories
   or `*` globs, relative to the worktree; worktree-prefixed paths such as
   `.worktrees/<task>/lib/Foo.pm` are accepted and stripped), `task`, `next`,
@@ -196,7 +196,7 @@ guards the slice on the job board: it links or creates a slice job, refuses a sl
 claimed by another agent/worktree/claim (error result, names the holder; `force` overrides), and
 takes the linked slice. `release` removes only the calling thread's own claim on the worktree
 (a worktree holding several prefers its own; another agent's claim needs `force`, and the refusal
-suggests `agent`), and passes the thread's scoped agent automatically.
+suggests `agent`), and passes the thread's scoped agent automatically. To take over an abandoned or foreign claim without deleting and re-creating it, `adopt` atomically transfers it to the caller: the claim id, paths, goal, linked job, worktree and branch are preserved, the agent and lease/pulse transfer, an adoption history record (from/to/reason/force plus stale, lease-expired and worktree-missing evidence) is appended, the previous holder is notified, and the job slice is relinked with `agent_jobs.pl take --force --claim`; like `release`, a foreign or live claim needs `force`, while an already-owned claim just refreshes. The MCP `adopt` action wraps `agent_claim.pl adopt`.
 `agent_write.pl` / `jawnos_write` / `jawnos_patch` refuse a changed write
 until the worktree claim links a live slice (`.shots/` and gitignored files exempt).
 - `jawnos_claims` — arguments `action` (`list`, the default; `check`; `prune`;
@@ -465,6 +465,8 @@ not counted and never refused either: the budget is per thread scope, and one
 process-wide unscoped bucket would let every thread in the server process share
 it (a new thread hit an exhausted budget before it declared its own scope). The
 answer says the call carried no scope and asks for `jawnos_privacy_scope`.
+
+An interactive owner turn or a single long build, publish or run also reopens the cycle window: when at least the owner-turn idle gap (default 600 s) has elapsed since the previous tool call, `McpSurvey::mcp_survey_owner_turn_reset` clears the per-cycle turns and clock before the hard-refusal gate, so an owner go/continue message after a blocked or long-op thread is not kept locked. This is a time and idle boundary, not a write-progress reset: the lifetime total turns and spent minutes carry over (the overall runaway ceiling still holds), research and fresh/post-progress cycles are untouched, and a tight automated loop never idles this long, so scratch, claim or spawn activity cannot invoke it.
 
 A read the scope already answered twice is refused too, whatever the budget:
 `refused: this is the same request this thread already answered N times (tool);
