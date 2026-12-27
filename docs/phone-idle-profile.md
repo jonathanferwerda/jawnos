@@ -21,6 +21,10 @@ and the utime/stime ticks in field 14/15 of `stat`.
 - **482** — appointments sync keeps the stored baseline even when it equals the
   peer summary and compares by total row count when no baseline exists, so the
   hub no longer reads the whole appointments table every cycle.
+- **492** — `jawn` loads `Mojo::IOLoop::ReadWriteFork` under a local
+  `WAIT_PID_INTERVAL=1`, so the tree child's exit is polled once a second
+  instead of 20 times; `t/54-jawn-launcher.t` pins the setting and the module
+  constant.
 
 ## Master wake rate
 
@@ -52,3 +56,18 @@ blocking read); `syscr` counts read/open on files and sockets; `syscw` is writes
 A steady 20 switches/s with almost no reads on an idle master is a polling
 timer, not I/O: sample the switch times at ~8 ms resolution to see the cadence
 (a 50 ms interval points at a 0.05s recurring timer).
+
+## Re-measure after landing
+
+Once the phone runs the landed version and the app has restarted, find the
+master by its arguments - the `jawn` process that is the parent of
+`./perl/President.pl`, not a `... guard` under `President.pl`:
+
+    perl scripts/remote_machine.pl ssh phone -- \
+      'ps -eo pid,ppid,pcpu,etime,args | awk "/jawn|President/ && !/awk/ {print}"'
+
+Read `voluntary_ctxt_switches` (status) and `rchar`/`syscr`/`syscw` (io) over a
+10 s window: expect 1-3 switches/s instead of ~20/s, ~4-5 reads/s for the 1 s
+tick, and the master's CPU share near its tick cost rather than 2-4% of a core.
+On the hub, `~/sync.log` should show the appointments pull with `moved:0` (the
+count-only bootstrap) and no whole-table read.
