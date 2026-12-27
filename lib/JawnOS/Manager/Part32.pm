@@ -1,3 +1,4 @@
+#!/usr/bin/perl
 package Manager;
 
 # Manager helpers, part 32 of 37. Moved out of Manager.pl so a
@@ -520,7 +521,27 @@ sub deletion_performer($json) {
 			# A settings record that does not name its key is not one this mesh
 			# wrote; deleting by a missing uuid would be a broad `uuid IS NULL`.
 			next if ($deletion->{'table'} || '') eq 'settings';
-			&subs::db_delete($deletion->{'table'}, { uuid => $deletion->{'uuid'} });
+			my $table = $deletion->{'table'} || '';
+			my $uuid = $deletion->{'uuid'} || '';
+			next unless length $table && length $uuid;
+			# Whether the row is really here decides if this machine records its
+			# own tombstone: a repeated deletion must not grow the log.
+			my $had = eval {
+				my $rows = &subs::db_select($table, ['uuid'], { uuid => $uuid })->hashes;
+				scalar( @{ $rows || [] } );
+			} || 0;
+			&subs::db_delete($table, { uuid => $uuid });
+			# Keep a durable single-row tombstone here too: a machine that
+			# applied a peer's deletion must refuse the row from a stale peer
+			# and pass the deletion on, or a third machine hands it back.
+			if ($had > 0 && ($deletion->{'scope'} || '') eq 'single') {
+				eval {
+					&subs::tombstone_writer({
+						table => $table, app => $deletion->{'app'},
+						uuid => $uuid, scope => 'single',
+					});
+				};
+			}
 		}
 		push @{$returner}, $deletion;
 	}

@@ -1093,5 +1093,5 @@ The coding background and guide prompt code moved out of single 7k-line files: `
   desktop agents list drops host rows whose uuid is tombstoned locally so a
   just-deleted thread does not flash back from a host before the tombstone
   reaches it. The tombstone rows pass the record's `table` key (not `tbl`), so
-  `sync_log.tbl` names the table and peers apply them by uuid. `t/1196`,
+  `sync_log.tbl` names the table and peers apply them by uuid. A peer that applies a single-row uuid deletion writes its own durable tombstone (only when the row was still there), so the deletion is transitive and a stale third machine cannot hand the row back. `t/164`. `t/1196`,
   `t/1193`.

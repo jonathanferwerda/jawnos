@@ -1,3 +1,4 @@
+#!/usr/bin/perl
 # tests-for: lib/JawnOS/Domain/Notify.pm lib/JawnOS/Domain/Name.pm lib/JawnOS/Domain/Loader.pm lib/JawnOS/Manager/Part17.pm lib/JawnOS/Manager/Part32.pm t/162-settings-key-doubling.t
 # covers:    a deleted settings key is tombstoned by (app, setting, subsetting,
 #            device), an older peer row cannot bring it back on the next merge,
@@ -283,6 +284,19 @@ $db->query('insert into notes (uuid, app, text, timestamp, server_time, ost) '
 Manager::deletion_performer(encode_json([ { table => 'notes', uuid => 'note-2' } ]));
 is(scalar @{ &subs::db_query("select * from notes where uuid = 'note-2'")->hashes }, 0,
 	'a legacy uuid/table deletion still removes the row');
+
+# A single-row deletion that really removed a row leaves a durable tombstone
+# here too, so a stale peer cannot hand it back and the deletion travels on.
+$db->query('insert into notes (uuid, app, text, timestamp, server_time, ost) '
+	. 'values (?,?,?,?,?,?)', 'note-3', 'notes', 'delete me too', '100', '100', '100');
+Manager::deletion_performer(encode_json([ { table => 'notes', app => 'notes', uuid => 'note-3', scope => 'single' } ]));
+is(scalar @{ &subs::db_query("select * from notes where uuid = 'note-3'")->hashes }, 0,
+	'a single-row deletion removes the row');
+is(scalar @{ &subs::db_query("select * from sync_log where tbl = 'notes' and uuid = 'note-3' and scope = 'single'")->hashes }, 1,
+	'and leaves a durable single-row tombstone on this machine');
+Manager::deletion_performer(encode_json([ { table => 'notes', app => 'notes', uuid => 'note-3', scope => 'single' } ]));
+is(scalar @{ &subs::db_query("select * from sync_log where tbl = 'notes' and uuid = 'note-3' and scope = 'single'")->hashes }, 1,
+	'a repeated deletion adds no second tombstone');
 
 # ---------------------------------------- a readings-only app retirement
 # The old web Weather and the new Weather UI share an app key, so retiring the
