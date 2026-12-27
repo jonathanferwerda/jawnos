@@ -166,3 +166,56 @@ fn real_window_bounce_in_renders_and_fires_animationend() {
         "a re-added class restarts the opening motion"
     );
 }
+
+#[test]
+fn reduced_motion_shortens_window_effects_to_one_millisecond() {
+    let css = manager_css();
+    let mut sheet = StyleSheet::parse(&css);
+    sheet.set_reduced_motion(true);
+    let filtered = sheet.for_viewport(1280, 800);
+    let html = Element::new("html");
+    let mut body = Element::new("body");
+    body.attrs = vec![("data-window-effects".to_string(), "medium".to_string())];
+    let body_style = compute_style(&body, &[&html], &ComputedStyle::initial(), &filtered);
+    let style = compute_style(
+        &element_with_class("wind jawnos_effect_in"),
+        &[&html, &body],
+        &body_style,
+        &filtered,
+    );
+    assert_eq!(style.animation_count, 1);
+    assert_eq!(
+        style.animations[0].duration_ms, 1,
+        "manager.css @media (prefers-reduced-motion: reduce) sets 1ms"
+    );
+
+    let html = format!(
+        "<html><head><style>{css}</style></head>\
+         <body data-window-effects=\"medium\" style=\"margin:0;width:220px;height:160px\">\
+         <div id=\"w\" class=\"wind\" \
+           style=\"position:fixed;left:10px;top:10px;width:100px;height:60px;background:#ff0000\">\
+         </div></body></html>"
+    );
+    let mut page = Page::parse(&html);
+    page.set_prefers_reduced_motion(true);
+    assert!(page.prefers_reduced_motion());
+    page.set_clock_fixed_ms(Some(5000));
+    let window = page.dom.get_element_by_id("w").unwrap();
+    let red = jawn_ui::Color::rgba(255, 0, 0, 255);
+    page.dom
+        .set_attribute(window, "class", "wind jawnos_effect_in")
+        .unwrap();
+    let frame = page.frame(220, 160);
+    assert_ne!(
+        frame.pixel(12, 30),
+        red,
+        "frame 0 still shows the start keyframe"
+    );
+    page.advance_clock_ms(2);
+    let frame = page.frame(220, 160);
+    assert_eq!(
+        frame.pixel(12, 30),
+        red,
+        "the 1ms reduced-motion motion has finished by 2ms"
+    );
+}

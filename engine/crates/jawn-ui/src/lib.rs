@@ -43,7 +43,7 @@ pub use clock::{
     LocalTime,
 };
 pub use coordinator::{CoordinatorRow, CoordinatorScreen};
-pub use geometry::{Point, Rect, Size};
+pub use geometry::{Affine2D, Point, Rect, Size};
 pub use host::Host;
 pub use image::{decode_base64, decode_rgba_base64, ImageData};
 pub use input::{

@@ -570,6 +570,7 @@ pub(crate) struct BoxRecorder {
     boxes: RefCell<HashMap<usize, Rect>>,
     scopes: RefCell<Vec<Vec<(usize, Rect)>>>,
     scrolls: RefCell<HashMap<usize, (i32, i32)>>,
+    transforms: RefCell<HashMap<usize, jawn_ui::Affine2D>>,
 }
 
 impl BoxRecorder {
@@ -583,9 +584,9 @@ impl BoxRecorder {
             boxes: RefCell::new(HashMap::new()),
             scopes: RefCell::new(Vec::new()),
             scrolls: RefCell::new(HashMap::new()),
+            transforms: RefCell::new(HashMap::new()),
         }
     }
-
     pub(crate) fn record(&self, element: &Element, rect: Rect) {
         if !self.enabled {
             return;
@@ -627,9 +628,29 @@ impl BoxRecorder {
         }
     }
 
+    pub(crate) fn record_transform(&self, element: &Element, transform: jawn_ui::Affine2D) {
+        if !self.enabled {
+            return;
+        }
+        let key = element as *const Element as usize;
+        self.transforms.borrow_mut().insert(key, transform);
+    }
+
+    pub(crate) fn finish_transforms(&self) -> HashMap<usize, jawn_ui::Affine2D> {
+        self.transforms.borrow().clone()
+    }
+
     pub(crate) fn merge_shifted(&self, items: Vec<(usize, Rect)>, dx: i32, dy: i32) {
         if !self.enabled || items.is_empty() {
             return;
+        }
+        {
+            let mut transforms = self.transforms.borrow_mut();
+            for (key, _) in &items {
+                if let Some(transform) = transforms.get_mut(key) {
+                    *transform = transform.conjugated_shift(dx, dy);
+                }
+            }
         }
         let shifted = items
             .into_iter()
@@ -687,6 +708,18 @@ pub fn layout_element_boxes(
     width: i32,
     height: i32,
 ) -> Vec<ElementBox> {
+    layout_element_boxes_with_animations(document, stylesheet, width, height, None)
+}
+
+/// Like [`layout_element_boxes`], with running CSS animation overrides so
+/// `getBoundingClientRect`/`elementsFromPoint` follow a transform animation.
+pub fn layout_element_boxes_with_animations(
+    document: &Document,
+    stylesheet: &StyleSheet,
+    width: i32,
+    height: i32,
+    animations: Option<&AnimationOverrides>,
+) -> Vec<ElementBox> {
     let width = width.max(1);
     let height = height.max(1);
     let filtered = stylesheet.for_viewport(width, height);
@@ -704,7 +737,7 @@ pub fn layout_element_boxes(
         canvas_slots: None,
         images: None,
         viewport: (width, height),
-        animations: None,
+        animations,
     };
     let mut nodes = Vec::new();
     let root_style = ComputedStyle::initial();
@@ -721,9 +754,19 @@ pub fn layout_element_boxes(
     );
     let boxes = layout.recorder.finish();
     let scrolls = layout.recorder.finish_scrolls();
+    let transforms = layout.recorder.finish_transforms();
+    let mut parents: HashMap<usize, Option<usize>> = HashMap::new();
+    collect_element_parents(&document.children, None, &mut parents);
+    let mut memo: HashMap<usize, jawn_ui::Affine2D> = HashMap::new();
     let mut out = Vec::new();
     for (pointer, rect) in boxes {
         if let Some(path) = paths.get(&pointer) {
+            let accumulated = accumulated_transform(pointer, &transforms, &parents, &mut memo);
+            let rect = if accumulated.is_identity() {
+                rect
+            } else {
+                accumulated.map_rect(rect)
+            };
             let (scroll_width, scroll_height) = scrolls
                 .get(&pointer)
                 .copied()
@@ -741,6 +784,43 @@ pub fn layout_element_boxes(
     }
     out.sort_by(|a, b| a.path.cmp(&b.path));
     out
+}
+
+fn collect_element_parents(
+    nodes: &[HtmlNode],
+    parent: Option<usize>,
+    out: &mut HashMap<usize, Option<usize>>,
+) {
+    for node in nodes {
+        if let HtmlNode::Element(element) = node {
+            let key = element as *const Element as usize;
+            out.insert(key, parent);
+            collect_element_parents(&element.children, Some(key), out);
+        }
+    }
+}
+
+fn accumulated_transform(
+    key: usize,
+    transforms: &HashMap<usize, jawn_ui::Affine2D>,
+    parents: &HashMap<usize, Option<usize>>,
+    memo: &mut HashMap<usize, jawn_ui::Affine2D>,
+) -> jawn_ui::Affine2D {
+    if let Some(value) = memo.get(&key) {
+        return *value;
+    }
+    let own = transforms
+        .get(&key)
+        .copied()
+        .unwrap_or(jawn_ui::Affine2D::IDENTITY);
+    let value = match parents.get(&key).copied().flatten() {
+        Some(parent) => {
+            accumulated_transform(parent, transforms, parents, memo).multiply(own)
+        }
+        None => own,
+    };
+    memo.insert(key, value);
+    value
 }
 
 struct Layout<'a> {
@@ -1076,19 +1156,34 @@ impl Affine2D {
             .multiply(matrix)
             .multiply(Affine2D::translate(-ox, -oy))
     }
+
+    /// Convert to the scene's fixed-point affine (`jawn-ui`).
+    fn to_ui(&self) -> jawn_ui::Affine2D {
+        let milli = |value: f64| -> i32 { (value * 1000.0).round() as i32 };
+        jawn_ui::Affine2D {
+            a: milli(self.a),
+            b: milli(self.b),
+            c: milli(self.c),
+            d: milli(self.d),
+            e: milli(self.e),
+            f: milli(self.f),
+        }
+    }
 }
 
 /// Apply an element's opacity and `transform` to the nodes it laid out.
 ///
-/// Translation-only transforms shift the nodes in place. Scale and rotation
-/// rasterize the element's subtree and re-sample it through the inverse
-/// matrix (the CSS transform is paint-only, around `transform-origin`), and
-/// return the replacement image node so the caller can swap it in.
+/// Translation-only lists shift the nodes in place. Scale and rotation keep
+/// the real scene nodes and attach the affine transform to each (the scene
+/// paints them transformed and hit-tests by the inverse), so actions, clips
+/// and geometry metadata survive; the applied matrix is returned so the
+/// recorder can map the element's box for `getBoundingClientRect`/
+/// `elementsFromPoint`.
 fn apply_element_paint(
     style: &ComputedStyle,
     box_rect: Rect,
     nodes: &mut [Node],
-) -> Option<Node> {
+) -> Option<jawn_ui::Affine2D> {
     let opacity = style.opacity.clamp(0, 100);
     let apply_opacity = |nodes: &mut [Node]| {
         if opacity < 100 {
@@ -1115,133 +1210,49 @@ fn apply_element_paint(
         let dy = (total_y / 1000) as i32;
         if dx != 0 || dy != 0 {
             for node in nodes.iter_mut() {
-                let bounds = node.bounds;
-                node.bounds = Rect::new(
-                    bounds.x + dx,
-                    bounds.y + dy,
-                    bounds.width,
-                    bounds.height,
-                );
-                if let Some(clip) = node.clip {
-                    node.clip = Some(Rect::new(
-                        clip.x + dx,
-                        clip.y + dy,
-                        clip.width,
-                        clip.height,
-                    ));
-                }
+                shift_node(node, dx, dy);
             }
         }
         apply_opacity(nodes);
-        return None;
+        return if dx != 0 || dy != 0 {
+            Some(jawn_ui::Affine2D::translate(dx, dy))
+        } else {
+            None
+        };
     }
     let (ox_len, oy_len) = style.transform_origin;
     let ox = box_rect.x + resolve_length(ox_len, box_rect.width.max(1));
     let oy = box_rect.y + resolve_length(oy_len, box_rect.height.max(1));
-    let matrix = Affine2D::from_transform(list, ox as f64, oy as f64);
-    let mut min_x = i32::MAX;
-    let mut min_y = i32::MAX;
-    let mut max_x = i32::MIN;
-    let mut max_y = i32::MIN;
-    for node in nodes.iter() {
-        if !node.visible || node.bounds.is_empty() {
-            continue;
-        }
-        min_x = min_x.min(node.bounds.x);
-        min_y = min_y.min(node.bounds.y);
-        max_x = max_x.max(node.bounds.x + node.bounds.width);
-        max_y = max_y.max(node.bounds.y + node.bounds.height);
+    let matrix = Affine2D::from_transform(list, ox as f64, oy as f64).to_ui();
+    for node in nodes.iter_mut() {
+        node.transform = Some(match node.transform {
+            Some(existing) => matrix.multiply(existing),
+            None => matrix,
+        });
     }
-    if min_x >= max_x || min_y >= max_y {
-        apply_opacity(nodes);
-        return None;
+    apply_opacity(nodes);
+    Some(matrix)
+}
+
+/// Shift one laid-out node by `(dx, dy)` in output pixels, keeping any affine
+/// transform conjugated so the painted result moves with the box.
+fn shift_node(node: &mut Node, dx: i32, dy: i32) {
+    if dx == 0 && dy == 0 {
+        return;
     }
-    let width = max_x - min_x;
-    let height = max_y - min_y;
-    // Cap the offscreen work so a pathological box falls back to opacity.
-    if (width as i64).saturating_mul(height as i64) > 4_000_000 {
-        apply_opacity(nodes);
-        return None;
+    let bounds = node.bounds;
+    node.bounds = Rect::new(bounds.x + dx, bounds.y + dy, bounds.width, bounds.height);
+    if let Some(clip) = node.clip {
+        node.clip = Some(Rect::new(
+            clip.x + dx,
+            clip.y + dy,
+            clip.width,
+            clip.height,
+        ));
     }
-    let mut scene = Scene::new();
-    for node in nodes.iter() {
-        let mut shifted = node.clone();
-        shifted.bounds = Rect::new(
-            node.bounds.x - min_x,
-            node.bounds.y - min_y,
-            node.bounds.width,
-            node.bounds.height,
-        );
-        if let Some(clip) = node.clip {
-            shifted.clip = Some(Rect::new(
-                clip.x - min_x,
-                clip.y - min_y,
-                clip.width,
-                clip.height,
-            ));
-        }
-        scene.insert(shifted);
+    if let Some(transform) = node.transform {
+        node.transform = Some(transform.conjugated_shift(dx, dy));
     }
-    let mut buffer = FrameBuffer::new(width as u32, height as u32);
-    scene.render(&mut buffer);
-    let corners = [
-        matrix.apply(min_x as f64, min_y as f64),
-        matrix.apply(max_x as f64, min_y as f64),
-        matrix.apply(min_x as f64, max_y as f64),
-        matrix.apply(max_x as f64, max_y as f64),
-    ];
-    let mut dmin_x = f64::INFINITY;
-    let mut dmin_y = f64::INFINITY;
-    let mut dmax_x = f64::NEG_INFINITY;
-    let mut dmax_y = f64::NEG_INFINITY;
-    for (x, y) in corners {
-        dmin_x = dmin_x.min(x);
-        dmin_y = dmin_y.min(y);
-        dmax_x = dmax_x.max(x);
-        dmax_y = dmax_y.max(y);
-    }
-    let dest_x = dmin_x.floor() as i32;
-    let dest_y = dmin_y.floor() as i32;
-    let dest_w = (dmax_x.ceil() as i32 - dest_x).max(1);
-    let dest_h = (dmax_y.ceil() as i32 - dest_y).max(1);
-    if (dest_w as i64).saturating_mul(dest_h as i64) > 16_000_000 {
-        apply_opacity(nodes);
-        return None;
-    }
-    let inverse = matrix.invert()?;
-    let mut pixels = vec![Color::TRANSPARENT; (dest_w as usize) * (dest_h as usize)];
-    for py in 0..dest_h {
-        for px in 0..dest_w {
-            let (sx, sy) = inverse.apply(
-                (dest_x + px) as f64 + 0.5,
-                (dest_y + py) as f64 + 0.5,
-            );
-            let lx = (sx.floor() as i32) - min_x;
-            let ly = (sy.floor() as i32) - min_y;
-            if lx < 0 || ly < 0 || lx >= width || ly >= height {
-                continue;
-            }
-            let color = buffer.pixel(lx, ly);
-            if color.a == 0 {
-                continue;
-            }
-            let alpha = if opacity < 100 {
-                ((color.a as i32 * opacity) / 100) as u8
-            } else {
-                color.a
-            };
-            pixels[(py as usize) * (dest_w as usize) + (px as usize)] =
-                Color::rgba(color.r, color.g, color.b, alpha);
-        }
-    }
-    Some(Node::image(
-        Rect::new(dest_x, dest_y, dest_w, dest_h),
-        ImageData {
-            width: dest_w as u32,
-            height: dest_h as u32,
-            pixels,
-        },
-    ))
 }
 
 fn resolve_length(length: Length, basis: i32) -> i32 {
@@ -1784,13 +1795,7 @@ impl<'a> Layout<'a> {
                         };
                         let mut z_nodes = Vec::new();
                         for mut node in atomic.nodes {
-                            let bounds = node.bounds;
-                            node.bounds = Rect::new(
-                                bounds.x + ax,
-                                bounds.y + ay,
-                                bounds.width,
-                                bounds.height,
-                            );
+                            shift_node(&mut node, ax, ay);
                             z_nodes.push(node);
                         }
                         positioned_nodes.push((style.z_index, z_nodes));
@@ -1832,13 +1837,7 @@ impl<'a> Layout<'a> {
                             width,
                         );
                         for mut node in atomic.nodes {
-                            let bounds = node.bounds;
-                            node.bounds = Rect::new(
-                                bounds.x + fx,
-                                bounds.y + fy,
-                                bounds.width,
-                                bounds.height,
-                            );
+                            shift_node(&mut node, fx, fy);
                             out.push(node);
                         }
                         self.recorder.merge_shifted(atomic.boxes, fx, fy);
@@ -1903,21 +1902,7 @@ impl<'a> Layout<'a> {
                             let (dx, dy) = relative_offset(&style, width);
                             if dx != 0 || dy != 0 {
                                 for node in &mut out[start..] {
-                                    let bounds = node.bounds;
-                                    node.bounds = Rect::new(
-                                        bounds.x + dx,
-                                        bounds.y + dy,
-                                        bounds.width,
-                                        bounds.height,
-                                    );
-                                    if let Some(clip) = node.clip {
-                                        node.clip = Some(Rect::new(
-                                            clip.x + dx,
-                                            clip.y + dy,
-                                            clip.width,
-                                            clip.height,
-                                        ));
-                                    }
+                                    shift_node(node, dx, dy);
                                 }
                                 self.recorder.merge_shifted(placed, dx, dy);
                             } else {
@@ -2493,21 +2478,7 @@ impl<'a> Layout<'a> {
             let dx = -scroll_x;
             let dy = -scroll_y;
             for node in &mut children {
-                let bounds = node.bounds;
-                node.bounds = Rect::new(
-                    bounds.x + dx,
-                    bounds.y + dy,
-                    bounds.width,
-                    bounds.height,
-                );
-                if let Some(clip) = node.clip {
-                    node.clip = Some(Rect::new(
-                        clip.x + dx,
-                        clip.y + dy,
-                        clip.width,
-                        clip.height,
-                    ));
-                }
+                shift_node(node, dx, dy);
             }
             for (_, rect) in &mut child_boxes {
                 *rect = Rect::new(rect.x + dx, rect.y + dy, rect.width, rect.height);
@@ -2584,13 +2555,12 @@ impl<'a> Layout<'a> {
                 }
             }
         }
-        if let Some(image) = apply_element_paint(
+        if let Some(matrix) = apply_element_paint(
             style,
             Rect::new(box_x, box_y, border_width, box_height),
             &mut out[node_start..],
         ) {
-            out.truncate(node_start);
-            out.push(image);
+            self.recorder.record_transform(element, matrix);
         }
         self.positioned = saved_positioned;
         self.parent_height = saved_parent_height;
@@ -2642,21 +2612,7 @@ impl<'a> Layout<'a> {
             let (dx, dy) = relative_offset(style, basis);
             if dx != 0 || dy != 0 {
                 for node in &mut nodes {
-                    let bounds = node.bounds;
-                    node.bounds = Rect::new(
-                        bounds.x + dx,
-                        bounds.y + dy,
-                        bounds.width,
-                        bounds.height,
-                    );
-                    if let Some(clip) = node.clip {
-                        node.clip = Some(Rect::new(
-                            clip.x + dx,
-                            clip.y + dy,
-                            clip.width,
-                            clip.height,
-                        ));
-                    }
+                    shift_node(node, dx, dy);
                 }
                 for (_, rect) in &mut boxes {
                     *rect = Rect::new(rect.x + dx, rect.y + dy, rect.width, rect.height);
@@ -4218,12 +4174,10 @@ impl LineState {
                 }
                 if let Some(nodes) = piece.nodes.take() {
                     for mut node in nodes {
-                        let bounds = node.bounds;
-                        node.bounds = Rect::new(
-                            bounds.x + start + offset_x,
-                            bounds.y + y + align_offset + offset_y,
-                            bounds.width,
-                            bounds.height,
+                        shift_node(
+                            &mut node,
+                            start + offset_x,
+                            y + align_offset + offset_y,
                         );
                         out.push(node);
                     }
@@ -7511,6 +7465,27 @@ mod tests {
             "the rotated box stands tall"
         );
         assert_eq!(frame.pixel(3, 3), Color::WHITE, "the unrotated long edge is empty");
+    }
+
+    #[test]
+    fn transform_scales_recorded_box_and_keeps_scene_nodes() {
+        let document = parse("<div class=\"s\"></div>");
+        let sheet = StyleSheet::parse(
+            ".s { margin: 2px; width: 10px; height: 10px; background: #ff0000; transform: scale(.5); }",
+        );
+        let boxes = layout_element_boxes(&document, &sheet, 20, 20);
+        let s = boxes.iter().find(|b| b.path == vec![0]).unwrap();
+        // 2..12 scaled .5 around (7,7): 4.5..9.5 -> bounding box 4..10.
+        assert_eq!((s.x, s.y, s.width, s.height), (4, 4, 6, 6));
+        let scene = render_scene(&document, &sheet, 20, 20);
+        let transformed: Vec<_> = scene
+            .nodes()
+            .filter(|(_, node)| node.transform.is_some())
+            .collect();
+        assert!(
+            transformed.iter().any(|(_, node)| node.bounds.width == 10),
+            "the scene keeps the real nodes and attaches the transform"
+        );
     }
 
     #[test]

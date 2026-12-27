@@ -38,11 +38,21 @@ Chromium.
   scene cache repaints while an animation runs), wakes the host at
   `ANIMATION_FRAME_MS` (16ms) while running, and dispatches the animation events
   in `pump_async_at` to both DOM and JS listeners (`ev.target` checked by the
-  window scripts, bubbling from the animated window).
-- `layout.rs` applies an element's opacity and transform to its painted
-  subtree: translation-only lists shift nodes in place; scale/rotation
-  rasterize the subtree and resample it through the inverse affine matrix
-  around `transform-origin` (capped in size, falling back to opacity).
+  window scripts, bubbling from the animated window). Events sampled during a
+  `frame`/`scene` turn are queued on the page and delivered on the next
+  `pump_async_at`, so a host that paints between pumps never drops
+  `animationstart`/`animationiteration`/`animationend`.
+- `layout.rs` applies an element's opacity and transform without rasterising:
+  translation-only lists shift nodes in place; scale/rotation attach the
+  affine transform to the real scene nodes (`jawn_ui::Node.transform`, a
+  fixed-point `Affine2D` around `transform-origin`). `jawn-ui` paints a
+  transformed node through a transform target (axis-aligned fills stay one
+  fill; rotated shapes scan-convert per row), damages its visual bounds, and
+  hit-tests by the inverse transform, so actions and clips survive. The same
+  matrix is recorded per element and accumulated down the DOM so
+  `layout_element_boxes`/`getBoundingClientRect`/`elementsFromPoint` follow
+  the transform (including a running animation's overrides via
+  `LayoutBindings`).
 
 ## Web Animations API
 
@@ -55,15 +65,37 @@ Chromium.
 `effect.getTiming()`/`getKeyframes()`/`setKeyframes()`, writing the sampled
 values to the element's inline style on `requestAnimationFrame`.
 
+## Reduced motion and matchMedia
+
+- `css.rs` supports `prefers-reduced-motion: reduce|no-preference`,
+  `hover`, `pointer`/`any-pointer`, `min-height`/`max-height`/`height` media
+  features. `StyleSheet.reduced_motion` (default off) is read by
+  `for_viewport`; `Page::set_prefers_reduced_motion(bool)` updates the page
+  stylesheet, the DOM style snapshot and the style generation, so the
+  Manager's `@media (prefers-reduced-motion: reduce)` rules shorten its
+  window effects to 1ms and CSS animation sync reads the filtered sheet.
+- `window.matchMedia(query)` is implemented in the DOM shim over the host
+  function `__jawn_match_media` (`layout_api::match_media_json`): it evaluates
+  the same media-query list against the current viewport and the reduced-motion
+  flag (desktop hover/fine-pointer defaults) and returns
+  `{ media, matches, onchange, add|removeEventListener, add|removeListener }`.
+  The Manager's window effects, health canvas and companion motion checks read
+  it.
+
 ## Verification
 
-- `cargo test -p jawn-web --lib --features jawnjs` (842 tests green before the
-  custom-property capacity change) covers keyframe/animation/transform parsing,
-  easing curves, transform interpolation, window bounce/crumble sampling,
-  `animationend` dispatch and the `el.animate` shim.
+- `cargo test -p jawn-web --lib --features jawnjs` (851 tests) covers
+  keyframe/animation/transform parsing, media/reduced-motion queries, easing
+  curves, transform interpolation, window bounce/crumble sampling, scene
+  transform paint/hit-test, `animationend`/`animationstart` delivery (including
+  events sampled on a frame turn and delivered by the next pump), bounding-box
+  and elementFromPoint following a transform animation, and the `el.animate`
+  and `matchMedia` shims.
+- `cargo test -p jawn-ui --lib` (106 tests) covers the fixed-point `Affine2D`
+  and transformed scene paint/damage/hit-test.
 - `engine/crates/jawn-web/tests/window_animations.rs` parses the real
   `public/css/manager.css` (all window-effect keyframes and classes, Window
-  Effects levels scaling) and plays a real `.wind.jawnos_effect_in` bounce with
-  `animationend` and class re-add restart.
-- Re-run after the capacity change: `cargo test -p jawn-web --test
-  window_animations` and the `a47_real_page` integration test.
+  Effects levels scaling, the reduced-motion 1ms rule) and plays a real
+  `.wind.jawnos_effect_in` bounce with `animationend` and class re-add restart.
+- `a47_real_page` (6) and `a49_real_manager_js` (5) pass on the real Manager
+  page with the new shim and render paths.

@@ -18,6 +18,174 @@ pub struct Size {
     pub height: i32,
 }
 
+/// A 2D affine transform in output pixels, stored in thousandths so scene
+/// nodes stay `Copy + Eq`: `x' = (a*x + c*y)/1000 + e/1000`, same for `y'`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Affine2D {
+    pub a: i32,
+    pub b: i32,
+    pub c: i32,
+    pub d: i32,
+    pub e: i32,
+    pub f: i32,
+}
+
+impl Affine2D {
+    pub const IDENTITY: Affine2D = Affine2D {
+        a: 1000,
+        b: 0,
+        c: 0,
+        d: 1000,
+        e: 0,
+        f: 0,
+    };
+
+    pub const fn translate(dx: i32, dy: i32) -> Affine2D {
+        Affine2D {
+            a: 1000,
+            b: 0,
+            c: 0,
+            d: 1000,
+            e: dx.saturating_mul(1000),
+            f: dy.saturating_mul(1000),
+        }
+    }
+
+    pub const fn scale(sx_milli: i32, sy_milli: i32) -> Affine2D {
+        Affine2D {
+            a: sx_milli,
+            b: 0,
+            c: 0,
+            d: sy_milli,
+            e: 0,
+            f: 0,
+        }
+    }
+
+    pub fn rotate(deg_milli: i32) -> Affine2D {
+        let radians = (deg_milli as f64 / 1000.0).to_radians();
+        let (sin, cos) = (radians.sin(), radians.cos());
+        Affine2D {
+            a: (cos * 1000.0).round() as i32,
+            b: (sin * 1000.0).round() as i32,
+            c: (-sin * 1000.0).round() as i32,
+            d: (cos * 1000.0).round() as i32,
+            e: 0,
+            f: 0,
+        }
+    }
+
+    /// Matrix product `self * other`: `other` applies first, then `self`.
+    pub fn multiply(self, other: Affine2D) -> Affine2D {
+        let div = |value: i64| -> i32 { (value as f64 / 1000.0).round() as i32 };
+        Affine2D {
+            a: div(self.a as i64 * other.a as i64 + self.c as i64 * other.b as i64),
+            b: div(self.b as i64 * other.a as i64 + self.d as i64 * other.b as i64),
+            c: div(self.a as i64 * other.c as i64 + self.c as i64 * other.d as i64),
+            d: div(self.b as i64 * other.c as i64 + self.d as i64 * other.d as i64),
+            e: div(self.a as i64 * other.e as i64 + self.c as i64 * other.f as i64)
+                + self.e,
+            f: div(self.b as i64 * other.e as i64 + self.d as i64 * other.f as i64)
+                + self.f,
+        }
+    }
+
+    /// Apply the transform to a point in pixels.
+    pub fn apply(&self, x: f64, y: f64) -> (f64, f64) {
+        let px = (self.a as f64 * x + self.c as f64 * y) / 1000.0 + self.e as f64 / 1000.0;
+        let py = (self.b as f64 * x + self.d as f64 * y) / 1000.0 + self.f as f64 / 1000.0;
+        (px, py)
+    }
+
+    pub fn invert(&self) -> Option<Affine2D> {
+        let a = self.a as f64 / 1000.0;
+        let b = self.b as f64 / 1000.0;
+        let c = self.c as f64 / 1000.0;
+        let d = self.d as f64 / 1000.0;
+        let det = a * d - b * c;
+        if det.abs() < 1e-9 {
+            return None;
+        }
+        let ia = d / det;
+        let ib = -b / det;
+        let ic = -c / det;
+        let id = a / det;
+        let e = self.e as f64 / 1000.0;
+        let f = self.f as f64 / 1000.0;
+        let ie = -(ia * e + ic * f);
+        let iff = -(ib * e + id * f);
+        Some(Affine2D {
+            a: (ia * 1000.0).round() as i32,
+            b: (ib * 1000.0).round() as i32,
+            c: (ic * 1000.0).round() as i32,
+            d: (id * 1000.0).round() as i32,
+            e: (ie * 1000.0).round() as i32,
+            f: (iff * 1000.0).round() as i32,
+        })
+    }
+
+    pub fn is_identity(&self) -> bool {
+        *self == Affine2D::IDENTITY
+    }
+
+    pub fn is_axis_aligned(&self) -> bool {
+        self.b == 0 && self.c == 0
+    }
+
+    /// The smallest axis-aligned rectangle covering the transformed `rect`.
+    pub fn map_rect(&self, rect: Rect) -> Rect {
+        if rect.is_empty() {
+            return Rect::EMPTY;
+        }
+        let corners = [
+            self.apply(rect.x as f64, rect.y as f64),
+            self.apply(rect.right() as f64, rect.y as f64),
+            self.apply(rect.right() as f64, rect.bottom() as f64),
+            self.apply(rect.x as f64, rect.bottom() as f64),
+        ];
+        let mut min_x = f64::INFINITY;
+        let mut min_y = f64::INFINITY;
+        let mut max_x = f64::NEG_INFINITY;
+        let mut max_y = f64::NEG_INFINITY;
+        for (x, y) in corners {
+            min_x = min_x.min(x);
+            min_y = min_y.min(y);
+            max_x = max_x.max(x);
+            max_y = max_y.max(y);
+        }
+        let left = min_x.floor() as i32;
+        let top = min_y.floor() as i32;
+        let right = max_x.ceil() as i32;
+        let bottom = max_y.ceil() as i32;
+        Rect::new(left, top, right - left, bottom - top)
+    }
+
+    /// Compose a translation on the left (`T(dx, dy) * self`).
+    pub fn translated(&self, dx: i32, dy: i32) -> Affine2D {
+        Affine2D {
+            e: self.e.saturating_add(dx.saturating_mul(1000)),
+            f: self.f.saturating_add(dy.saturating_mul(1000)),
+            ..*self
+        }
+    }
+
+    /// Adjust for coordinates shifted by `(dx, dy)` on the right:
+    /// `T(dx, dy) * self * T(-dx, -dy)`.
+    pub fn conjugated_shift(&self, dx: i32, dy: i32) -> Affine2D {
+        let e = self.e as i64 + dx as i64 * 1000
+            - self.a as i64 * dx as i64
+            - self.c as i64 * dy as i64;
+        let f = self.f as i64 + dy as i64 * 1000
+            - self.b as i64 * dx as i64
+            - self.d as i64 * dy as i64;
+        Affine2D {
+            e: e.clamp(i32::MIN as i64, i32::MAX as i64) as i32,
+            f: f.clamp(i32::MIN as i64, i32::MAX as i64) as i32,
+            ..*self
+        }
+    }
+}
+
 /// A rectangle in output pixels. The right and bottom edges are exclusive.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Rect {

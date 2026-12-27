@@ -1542,6 +1542,27 @@ pub const DOM_SHIM_JS: &str = r#"
       return computedStyleApi({});
     }
   };
+  // Media queries (prefers-reduced-motion, viewport bounds, hover/pointer):
+  // the host evaluates the same MediaQuery rules the CSS viewport filter uses.
+  globalThis.matchMedia = function (query) {
+    var text = String(query === null || query === undefined ? '' : query);
+    var matches = false;
+    if (typeof __jawn_match_media === 'function') {
+      try {
+        matches = !!(JSON.parse(String(__jawn_match_media(text) || '{}')).matches);
+      } catch (error) { matches = false; }
+    }
+    return {
+      media: text,
+      matches: matches,
+      onchange: null,
+      addListener: function () {},
+      removeListener: function () {},
+      addEventListener: function () {},
+      removeEventListener: function () {},
+      dispatchEvent: function () { return false; }
+    };
+  };
   Object.defineProperty(globalThis, 'innerWidth', {
     get: function () { return Number(JSON.parse(String(__jawn_dom_viewport())).width); },
     enumerable: true,
@@ -3350,6 +3371,16 @@ pub(crate) fn install_dom_host_functions_with_policy_and_console(
                     crate::layout_api::elements_from_point_json(dom, context, x, y)
                 }
                 None => "[]".to_string(),
+            }))
+        });
+    }
+    {
+        let layout_context = layout.clone();
+        dom_host!(runtime, slot, "__jawn_match_media", |_dom, args| {
+            let query = arg_str(args, 0, "media query")?;
+            Ok(JsValue::String(match layout_context.as_ref() {
+                Some(context) => crate::layout_api::match_media_json(context, &query),
+                None => "{\"matches\":false}".to_string(),
             }))
         });
     }
@@ -5213,5 +5244,38 @@ mod tests {
             runtime.eval("boxAnim.currentTime").unwrap(),
             JsValue::Number(100.0)
         );
+    }
+
+    #[cfg(feature = "jawnjs")]
+    #[test]
+    fn jawnjs_match_media_reads_viewport_and_reduced_motion() {
+        use crate::Page;
+
+        let mut page = Page::parse(
+            "<script>\
+               window.mm = [\
+                 matchMedia('(max-width: 600px)').matches,\
+                 matchMedia('(min-width: 600px)').matches,\
+                 matchMedia('(hover: hover)').matches,\
+                 matchMedia('(prefers-reduced-motion: reduce)').matches\
+               ].join(',');\
+               setTimeout(function () {\
+                 window.mmReduced = matchMedia('(prefers-reduced-motion: reduce)').matches;\
+               }, 0);\
+             </script>",
+        );
+        let mut runtime = crate::JawnJsRuntime::new().expect("jawnjs runtime");
+        let policy = crate::policy::PagePolicy::untrusted();
+        page.run_page("https://example.com/test", &mut runtime, &policy, 1000)
+            .unwrap();
+        assert_eq!(
+            runtime.eval("mm").unwrap(),
+            JsValue::String("true,false,true,false".into())
+        );
+        page.set_prefers_reduced_motion(true);
+        for now in [1000, 1001, 1002, 1010] {
+            page.pump_async_at(&mut runtime, 4096, now).unwrap();
+        }
+        assert_eq!(runtime.eval("mmReduced").unwrap(), JsValue::Bool(true));
     }
 }

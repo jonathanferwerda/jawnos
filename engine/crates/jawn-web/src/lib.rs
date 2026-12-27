@@ -168,7 +168,8 @@ pub use anim::{
     AnimationOverride, AnimationOverrides, AnimationStop, CssAnimations, ANIMATION_FRAME_MS,
 };
 pub use layout::{
-    document_height, layout_element_boxes, render_frame, render_frame_with_canvases,
+    document_height, layout_element_boxes, layout_element_boxes_with_animations, render_frame,
+    render_frame_with_canvases,
     render_frame_with_images, render_frame_with_images_and_animations, render_scene,
     render_scene_with_canvas_slots, render_scene_with_canvas_slots_and_images,
     render_scene_with_canvas_slots_and_images_and_animations, render_scene_with_canvases,
@@ -401,6 +402,9 @@ pub struct Page {
     /// Running CSS animations (`@keyframes`/`animation`) and their sampled
     /// transform/opacity overrides, keyed by DOM node id.
     css_animations: Arc<Mutex<crate::anim::CssAnimations>>,
+    /// Animation events sampled during a frame/scene turn, waiting for the
+    /// next `pump_async_at` to dispatch them to DOM and JS listeners.
+    pending_animation_events: Arc<Mutex<Vec<(crate::dom::NodeId, &'static str)>>>,
 }
 
 /// Best-effort local timezone offset in minutes east of UTC (the host's zone).
@@ -552,6 +556,7 @@ impl Default for Page {
             report_endpoints: std::collections::BTreeMap::new(),
             visible: Arc::new(std::sync::atomic::AtomicBool::new(true)),
             css_animations: Arc::new(Mutex::new(crate::anim::CssAnimations::new())),
+            pending_animation_events: Arc::new(Mutex::new(Vec::new())),
         }
     }
 }
@@ -615,6 +620,7 @@ impl Page {
             report_endpoints: std::collections::BTreeMap::new(),
             visible: Arc::new(std::sync::atomic::AtomicBool::new(true)),
             css_animations: Arc::new(Mutex::new(crate::anim::CssAnimations::new())),
+            pending_animation_events: Arc::new(Mutex::new(Vec::new())),
         }
     }
 
@@ -852,12 +858,14 @@ impl Page {
         document: &Document,
         now_ms: u64,
     ) -> Vec<(crate::dom::NodeId, &'static str)> {
+        let (width, height) = self.viewport();
+        let sheet = self.stylesheet.for_viewport(width, height);
         let mut animations = match self.css_animations.lock() {
             Ok(guard) => guard,
             Err(poison) => poison.into_inner(),
         };
         let before = animations.generation();
-        let events = animations.sync(document, &self.stylesheet, now_ms);
+        let events = animations.sync(document, &sheet, now_ms);
         if animations.generation() != before {
             self.style_generation
                 .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -865,10 +873,26 @@ impl Page {
         events
     }
 
+    /// Take animation events sampled during a frame/scene turn so the next
+    /// host pump delivers them to DOM and JS listeners in order.
+    fn take_pending_animation_events(&self) -> Vec<(crate::dom::NodeId, &'static str)> {
+        match self.pending_animation_events.lock() {
+            Ok(mut pending) => std::mem::take(&mut *pending),
+            Err(poison) => std::mem::take(&mut *poison.into_inner()),
+        }
+    }
+
     /// Advance animations to the page clock and snapshot the overrides for a
     /// layout pass.
     fn sample_css_animations(&self, document: &Document) -> crate::anim::AnimationOverrides {
-        self.sync_css_animations_at(document, self.clock_now_ms());
+        let events = self.sync_css_animations_at(document, self.clock_now_ms());
+        if !events.is_empty() {
+            let mut pending = match self.pending_animation_events.lock() {
+                Ok(guard) => guard,
+                Err(poison) => poison.into_inner(),
+            };
+            pending.extend(events);
+        }
         let animations = match self.css_animations.lock() {
             Ok(guard) => guard,
             Err(poison) => poison.into_inner(),
@@ -909,6 +933,27 @@ impl Page {
             self.style_generation.clone(),
         )
         .with_visible(self.visible.clone())
+        .with_animations(self.css_animations.clone())
+    }
+
+    /// Set the host's `prefers-reduced-motion` preference. CSS media rules,
+    /// CSS animations (manager.css shortens its window effects to 1ms) and
+    /// `window.matchMedia` read it; the style generation bumps so cached
+    /// layouts and box queries refresh.
+    pub fn set_prefers_reduced_motion(&mut self, reduced: bool) {
+        if self.stylesheet.reduced_motion == reduced {
+            return;
+        }
+        self.stylesheet.set_reduced_motion(reduced);
+        if let Ok(mut snapshot) = self.style_snapshot.lock() {
+            snapshot.set_reduced_motion(reduced);
+        }
+        self.style_generation
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    pub fn prefers_reduced_motion(&self) -> bool {
+        self.stylesheet.reduced_motion
     }
 
     /// Re-read `<style>` elements after DOM mutation (drops the old sheet),
@@ -930,6 +975,7 @@ impl Page {
         if !force && self.style_house == self.house_stylesheet && css == self.style_source {
             return;
         }
+        let reduced_motion = self.stylesheet.reduced_motion;
         let mut sheet = StyleSheet::parse_limited(
             &css,
             self.style_policy.max_stylesheet_bytes,
@@ -939,6 +985,7 @@ impl Page {
         if self.house_stylesheet {
             sheet.apply_house_sheet();
         }
+        sheet.set_reduced_motion(reduced_motion);
         self.stylesheet = sheet.clone();
         if let Ok(mut snapshot) = self.style_snapshot.lock() {
             *snapshot = sheet;
@@ -1426,8 +1473,10 @@ impl Page {
            script, and its events are dispatched below once the DOM host slot
            is linked so JS listeners see the live DOM. */
         let animation_events = {
+            let mut events = self.take_pending_animation_events();
             let document = self.document();
-            self.sync_css_animations_at(&document, now_ms)
+            events.extend(self.sync_css_animations_at(&document, now_ms));
+            events
         };
         /* Timers, animation frames and promise jobs run page script that may
            touch the DOM, so keep the DOM host slot linked for the turn. */
@@ -3242,6 +3291,11 @@ mod tests {
         page.dom.add_event_listener(w, "animationend", false, move |_, _| {
             *hits_clone.lock().unwrap() += 1;
         });
+        let starts = Arc::new(Mutex::new(0usize));
+        let starts_clone = Arc::clone(&starts);
+        page.dom.add_event_listener(w, "animationstart", false, move |_, _| {
+            *starts_clone.lock().unwrap() += 1;
+        });
         page.dom.set_attribute(w, "class", "go").unwrap();
         let frame = page.frame(30, 30);
         assert_eq!(frame.pixel(1, 1), jawn_ui::Color::rgba(255, 0, 0, 255));
@@ -3258,11 +3312,17 @@ mod tests {
             "the centre stays painted"
         );
         page.advance_clock_ms(60);
+        // A frame turn samples the animation end; the event waits for the
+        // next pump so DOM and JS listeners receive it in order.
+        let _ = page.frame(30, 30);
+        assert_eq!(*hits.lock().unwrap(), 0, "events wait for the pump");
         let mut runtime = RecordingRuntime::new();
         page.pump_async_at(&mut runtime, 4096, 1110).unwrap();
+        assert_eq!(*starts.lock().unwrap(), 1, "animationstart dispatches once");
         assert_eq!(*hits.lock().unwrap(), 1, "animationend dispatches once");
         page.pump_async_at(&mut runtime, 4096, 1120).unwrap();
         assert_eq!(*hits.lock().unwrap(), 1, "animationend is not repeated");
+        assert_eq!(*starts.lock().unwrap(), 1, "animationstart is not repeated");
         let frame = page.frame(30, 30);
         assert_eq!(frame.pixel(1, 1), jawn_ui::Color::WHITE);
         assert_eq!(
@@ -3275,5 +3335,43 @@ mod tests {
             None,
             "a finished animation leaves the page idle"
         );
+    }
+
+    #[test]
+    fn bounding_rect_and_hit_boxes_follow_a_transform_animation() {
+        let mut page = Page::parse(
+            "<style>\
+             @keyframes shrink { from { transform: scale(1); } to { transform: scale(0.5); } }\
+             #w { width: 20px; height: 20px; background: #ff0000; }\
+             #w.go { animation: shrink 100ms linear forwards; }\
+             </style><div id=\"w\"></div>",
+        );
+        page.set_clock_fixed_ms(Some(1000));
+        let w = page.dom.get_element_by_id("w").unwrap();
+        page.dom.set_attribute(w, "class", "go").unwrap();
+        let _ = page.frame(40, 40);
+        page.advance_clock_ms(50);
+        let frame = page.frame(40, 40);
+        assert_eq!(
+            frame.pixel(1, 1),
+            jawn_ui::Color::WHITE,
+            "the scaled box no longer covers its old corner"
+        );
+        let layout = page.layout_bindings();
+        let rect = crate::layout_api::bounding_rect_json(&page.dom, &layout, w);
+        // 20x20 scaled to .75 around its centre: 2.5..17.5 -> floor/ceil bbox 2..18.
+        assert!(rect.contains("\"x\":2"), "{rect}");
+        assert!(rect.contains("\"width\":16"), "{rect}");
+        let stack = crate::layout_api::elements_from_point_json(&page.dom, &layout, 1, 1);
+        assert_eq!(stack, "[]", "the old corner no longer hit-tests the window");
+        let centre = crate::layout_api::elements_from_point_json(&page.dom, &layout, 10, 10);
+        assert!(centre.contains(&w.to_string()), "{centre}");
+        page.advance_clock_ms(60);
+        let _ = page.frame(40, 40);
+        let layout = page.layout_bindings();
+        let rect = crate::layout_api::bounding_rect_json(&page.dom, &layout, w);
+        // Forwards fill at scale .5 around the centre: 5..15.
+        assert!(rect.contains("\"x\":5"), "{rect}");
+        assert!(rect.contains("\"width\":10"), "{rect}");
     }
 }

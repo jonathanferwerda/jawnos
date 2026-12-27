@@ -15,7 +15,7 @@ use jawn_ui::{Color, TextAlign};
 use crate::css::StyleSheet;
 use crate::dom::{Dom, NodeId, DOCUMENT};
 use crate::html::{Document, Element, Node as HtmlNode};
-use crate::layout::{layout_element_boxes, ElementBox};
+use crate::layout::{layout_element_boxes_with_animations, ElementBox};
 use crate::style::{
     compute_style, AlignItems, BorderStyle, BoxSizing, ComputedStyle, Display, FlexDirection,
     FlexWrap, JustifyContent, Length, Overflow, Position, TextTransform, WhiteSpace,
@@ -37,6 +37,9 @@ pub(crate) struct LayoutBindings {
     boxes: Arc<Mutex<Option<LayoutBoxCache>>>,
     /// How many full layout passes the cache has run (diagnostics/tests).
     layout_runs: Arc<AtomicU64>,
+    /// The Page's CSS animation timeline, so DOM box queries see a running
+    /// transform animation's overrides.
+    animations: Option<Arc<Mutex<crate::anim::CssAnimations>>>,
 }
 
 struct LayoutBoxCache {
@@ -60,6 +63,7 @@ impl LayoutBindings {
             style_version,
             boxes: Arc::new(Mutex::new(None)),
             layout_runs: Arc::new(AtomicU64::new(0)),
+            animations: None,
         }
     }
 
@@ -68,6 +72,14 @@ impl LayoutBindings {
         visible: Arc<std::sync::atomic::AtomicBool>,
     ) -> LayoutBindings {
         self.visible = Some(visible);
+        self
+    }
+
+    pub(crate) fn with_animations(
+        mut self,
+        animations: Arc<Mutex<crate::anim::CssAnimations>>,
+    ) -> LayoutBindings {
+        self.animations = Some(animations);
         self
     }
 
@@ -96,11 +108,16 @@ fn layout_boxes(dom: &Dom, layout: &LayoutBindings) -> Arc<Vec<ElementBox>> {
     }
     let document = dom.to_document();
     let sheet = lock_style(layout);
-    let boxes = Arc::new(layout_element_boxes(
+    let overrides = layout
+        .animations
+        .as_ref()
+        .and_then(|animations| animations.lock().ok().map(|state| state.overrides().clone()));
+    let boxes = Arc::new(layout_element_boxes_with_animations(
         &document,
         &sheet,
         viewport_width,
         viewport_height,
+        overrides.as_ref(),
     ));
     layout.layout_runs.fetch_add(1, Ordering::Relaxed);
     if let Ok(mut guard) = layout.boxes.lock() {
@@ -113,6 +130,16 @@ fn layout_boxes(dom: &Dom, layout: &LayoutBindings) -> Arc<Vec<ElementBox>> {
         });
     }
     boxes
+}
+
+/// `window.matchMedia(query)` result against the current viewport and media
+/// preferences (`prefers-reduced-motion`, desktop hover/pointer defaults).
+pub(crate) fn match_media_json(layout: &LayoutBindings, query: &str) -> String {
+    let (width, height) = lock_viewport(layout);
+    let reduced = lock_style(layout).reduced_motion;
+    let matches = crate::css::match_media_list(query, width, height, reduced, true, true, true)
+        .unwrap_or(false);
+    format!("{{\"matches\":{}}}", matches)
 }
 
 pub(crate) fn visible_json(layout: &LayoutBindings) -> String {

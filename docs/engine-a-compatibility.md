@@ -4073,6 +4073,35 @@ open on job 00000418.
   rules in source order instead of scanning every stylesheet rule per element
   (job 00000494: ~1,400 elements with the Manager sheet took >40 s).
 
+## 60. Window animation follow-ups 2026-12-27 (job 00000490)
+
+- **Scene transforms instead of per-frame raster:** `jawn-ui` adds a
+  fixed-point `Affine2D` and `Node.transform`; `Scene` damages a node's visual
+  bounds, paints transformed nodes through a transform target (axis-aligned
+  fills stay one fill; rotated shapes scan-convert per row) and hit-tests by
+  the inverse transform. `layout.rs` attaches the element matrix to the real
+  scene nodes (translation fast path shifts bounds), keeping clips/actions;
+  `shift_node` conjugates a node's transform when layout moves its box.
+- **Hit-testing and boxes:** `BoxRecorder` records each element matrix and
+  accumulates ancestor transforms in `layout_element_boxes`;
+  `layout_element_boxes_with_animations` plus `LayoutBindings` feed live
+  animation overrides, so `getBoundingClientRect` and `elementsFromPoint`
+  follow a scaling animation.
+- **Animation events on frame turns:** `Page` queues events sampled during
+  `frame`/`scene` turns and `pump_async_at` dispatches them (queued first, then
+  the current sync) to DOM and JS listeners; `animationstart` is covered with
+  `animationend`.
+- **prefers-reduced-motion and matchMedia:** `css.rs` parses
+  `prefers-reduced-motion`, `hover`, `pointer`/`any-pointer` and height media
+  features; `StyleSheet.reduced_motion` and
+  `Page::set_prefers_reduced_motion` filter the Manager's 1ms reduced-motion
+  rules and the animation sync reads the filtered sheet. `window.matchMedia`
+  is a DOM shim over `__jawn_match_media` (`layout_api::match_media_json`).
+- Tests: `cargo test -p jawn-ui --lib` (106 passed), `cargo test -p jawn-web
+  --lib --features jawnjs` (851 passed), `tests/window_animations.rs` (3
+  passed incl. the 1ms reduced-motion rule), `a47_real_page` (6) and
+  `a49_real_manager_js` (5).
+
 
 
 

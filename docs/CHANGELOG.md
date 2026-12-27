@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-27
 
+- v0.1.7598 - jawn-web: window animation follow-ups (scene transforms, frame-turn events, reduced motion, matchMedia) (job 00000490)
 - v0.1.7597 - jawn-web A10.4: Intelligence protocol screen over intelligence_summary (job 00000502)
 - v0.1.7596 - claim board: relay job delete and vote to the host that owns the board, and normalize padded job ids
 - v0.1.7595 - jawn-web: index stylesheet rules by rightmost compound

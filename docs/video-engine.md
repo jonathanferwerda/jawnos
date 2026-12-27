@@ -1012,7 +1012,9 @@ absent on the house box. The remaining unmeasured items are listed there.
   and forwards its `position` × `rate` as `master_sample`. A stopped or absent
   audio engine sends the clear form, so the worker falls back to its wall
   deadline. The audio engine is only read; never started, stopped or owned here.
-- `src/geometry.rs` and `src/timeline.rs`: `crop`, `scale` (fit/fill/stretch)
+- `src/geometry.rs` and `src/timeline.rs`: the video-effects geometry module
+  (distinct from the UI scene's `engine/crates/jawn-ui/src/geometry.rs`, whose
+  `Affine2D` is the retained-scene node transform); `crop`, `scale` (fit/fill/stretch)
   and `rotate` change dimensions in their own stage; `freeze`, `crossfade` and
   `wipe` blend the previous and current frames. The worker order is
   source → geometry → inserts → timeline → sinks. Timeline transitions are

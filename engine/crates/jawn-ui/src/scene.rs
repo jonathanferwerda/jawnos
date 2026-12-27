@@ -26,7 +26,9 @@ impl NodeId {
 }
 
 /// One retained scene node. The bounds stay the damage-tracking contract;
-/// `paint` selects how the node fills them.
+/// `paint` selects how the node fills them. An optional affine `transform`
+/// maps the node's local coordinates to output pixels (layout keeps the
+/// untransformed bounds so hit/test and actions stay on the real geometry).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Node {
     pub bounds: Rect,
@@ -40,6 +42,8 @@ pub struct Node {
     /// Optional clip rectangle (list rows, inline fields); hit-testing and
     /// painting both honour it.
     pub clip: Option<Rect>,
+    /// Optional affine transform around the node's own coordinate space.
+    pub transform: Option<crate::geometry::Affine2D>,
 }
 
 /// The kinds of mark one node can paint.
@@ -62,6 +66,7 @@ impl Node {
             action: None,
             item_id: None,
             clip: None,
+            transform: None,
         }
     }
 
@@ -118,6 +123,20 @@ impl Node {
         self.item_id = Some(id.to_string());
         self
     }
+
+    pub fn with_transform(mut self, transform: crate::geometry::Affine2D) -> Node {
+        self.transform = Some(transform);
+        self
+    }
+
+    /// The output-pixel rectangle the node actually paints, including its
+    /// transform (used for damage and redraws).
+    pub fn visual_bounds(&self) -> Rect {
+        match self.transform {
+            Some(transform) => transform.map_rect(self.bounds),
+            None => self.bounds,
+        }
+    }
 }
 
 /// The retained scene, painted in insertion order (later nodes are on top).
@@ -136,7 +155,7 @@ impl Scene {
     pub fn insert(&mut self, node: Node) -> NodeId {
         let id = NodeId(self.nodes.len() as u32);
         if node.visible {
-            self.add_damage(node.bounds);
+            self.add_damage(node.visual_bounds());
         }
         self.nodes.push(Some(node));
         id
@@ -156,8 +175,12 @@ impl Scene {
             Some(entry) => (
                 entry
                     .as_ref()
-                    .and_then(|old| if old.visible { Some(old.bounds) } else { None }),
-                if node.visible { Some(node.bounds) } else { None },
+                    .and_then(|old| if old.visible { Some(old.visual_bounds()) } else { None }),
+                if node.visible {
+                    Some(node.visual_bounds())
+                } else {
+                    None
+                },
             ),
         };
         self.nodes[index] = Some(node);
@@ -181,7 +204,7 @@ impl Scene {
                 return false;
             }
             node.visible = visible;
-            node.bounds
+            node.visual_bounds()
         };
         self.add_damage(bounds);
         true
@@ -193,7 +216,7 @@ impl Scene {
         let entry = self.nodes.get_mut(index)?;
         let removed = entry.take()?;
         if removed.visible {
-            self.add_damage(removed.bounds);
+            self.add_damage(removed.visual_bounds());
         }
         Some(removed)
     }
@@ -213,11 +236,7 @@ impl Scene {
             .enumerate()
             .rev()
             .find_map(|(index, entry)| match entry {
-                Some(node)
-                    if node.visible
-                        && node.bounds.contains(x, y)
-                        && node.clip.map_or(true, |clip| clip.contains(x, y)) =>
-                {
+                Some(node) if node.visible && node_hit(node, x, y) => {
                     Some(NodeId(index as u32))
                 }
                 _ => None,
@@ -231,8 +250,8 @@ impl Scene {
             if let Some(node) = entry.take() {
                 if node.visible {
                     damage = Some(match damage {
-                        Some(current) => current.union(node.bounds),
-                        None => node.bounds,
+                        Some(current) => current.union(node.visual_bounds()),
+                        None => node.visual_bounds(),
                     });
                 }
             }
@@ -294,12 +313,22 @@ impl Scene {
             if !node.visible {
                 continue;
             }
-            match node.clip {
-                Some(clip) => {
-                    let mut clipped = ClippedTarget { inner: target, clip };
-                    paint_node(&mut clipped, node);
+            match node.transform {
+                Some(transform) => {
+                    let mut transformed = TransformTarget {
+                        inner: target,
+                        transform,
+                        clip: node.clip,
+                    };
+                    paint_node(&mut transformed, node);
                 }
-                None => paint_node(target, node),
+                None => match node.clip {
+                    Some(clip) => {
+                        let mut clipped = ClippedTarget { inner: target, clip };
+                        paint_node(&mut clipped, node);
+                    }
+                    None => paint_node(target, node),
+                },
             }
         }
     }
@@ -327,6 +356,124 @@ impl Scene {
             Some(current) => current.union(rect),
             None => rect,
         });
+    }
+}
+
+fn node_hit(node: &Node, x: i32, y: i32) -> bool {
+    match node.transform {
+        None => {
+            node.bounds.contains(x, y)
+                && node.clip.map_or(true, |clip| clip.contains(x, y))
+        }
+        Some(transform) => {
+            let Some(inverse) = transform.invert() else {
+                return false;
+            };
+            let (lx, ly) = inverse.apply(x as f64 + 0.5, y as f64 + 0.5);
+            let inside = lx >= node.bounds.x as f64
+                && lx < node.bounds.right() as f64
+                && ly >= node.bounds.y as f64
+                && ly < node.bounds.bottom() as f64;
+            let clipped = node.clip.map_or(true, |clip| {
+                lx >= clip.x as f64
+                    && lx < clip.right() as f64
+                    && ly >= clip.y as f64
+                    && ly < clip.bottom() as f64
+            });
+            inside && clipped
+        }
+    }
+}
+
+/// A target that maps local fill rectangles through a node's affine transform
+/// into the output pixels (and honours the node's local clip first).
+struct TransformTarget<'a, R: RenderTarget + ?Sized> {
+    inner: &'a mut R,
+    transform: crate::geometry::Affine2D,
+    clip: Option<Rect>,
+}
+
+impl<R: RenderTarget + ?Sized> RenderTarget for TransformTarget<'_, R> {
+    fn clear(&mut self, _color: Color) {}
+
+    fn clear_rect(&mut self, _rect: Rect, _color: Color) {}
+
+    fn fill_rect(&mut self, rect: Rect, color: Color) {
+        let rect = match self.clip {
+            Some(clip) => rect.intersect(clip),
+            None => rect,
+        };
+        if rect.is_empty() {
+            return;
+        }
+        paint_transformed_rect(self.inner, rect, self.transform, color);
+    }
+}
+
+/// Paint one local rectangle through `transform` into `target`. Axis-aligned
+/// transforms stay a single destination fill; rotated shapes scan-convert the
+/// transformed quad one row at a time.
+fn paint_transformed_rect<R: RenderTarget + ?Sized>(
+    target: &mut R,
+    rect: Rect,
+    transform: crate::geometry::Affine2D,
+    color: Color,
+) {
+    if transform.is_axis_aligned() {
+        let x0 = transform.a as f64 * rect.x as f64 / 1000.0 + transform.e as f64 / 1000.0;
+        let x1 = transform.a as f64 * rect.right() as f64 / 1000.0 + transform.e as f64 / 1000.0;
+        let y0 = transform.d as f64 * rect.y as f64 / 1000.0 + transform.f as f64 / 1000.0;
+        let y1 =
+            transform.d as f64 * rect.bottom() as f64 / 1000.0 + transform.f as f64 / 1000.0;
+        // A destination pixel is covered when its centre maps inside the
+        // transformed rectangle, matching the nearest-neighbour sampler the
+        // scene transform replaces.
+        let left = (x0.min(x1) - 0.5).ceil() as i32;
+        let right = (x0.max(x1) - 0.5).ceil() as i32;
+        let top = (y0.min(y1) - 0.5).ceil() as i32;
+        let bottom = (y0.max(y1) - 0.5).ceil() as i32;
+        if right > left && bottom > top {
+            target.fill_rect(Rect::new(left, top, right - left, bottom - top), color);
+        }
+        return;
+    }
+    let corners = [
+        transform.apply(rect.x as f64, rect.y as f64),
+        transform.apply(rect.right() as f64, rect.y as f64),
+        transform.apply(rect.right() as f64, rect.bottom() as f64),
+        transform.apply(rect.x as f64, rect.bottom() as f64),
+    ];
+    let min_y = corners
+        .iter()
+        .map(|(_, y)| *y)
+        .fold(f64::INFINITY, f64::min)
+        .floor() as i32;
+    let max_y = corners
+        .iter()
+        .map(|(_, y)| *y)
+        .fold(f64::NEG_INFINITY, f64::max)
+        .ceil() as i32;
+    for y in min_y..max_y {
+        let sample = y as f64 + 0.5;
+        let mut xs: Vec<f64> = Vec::with_capacity(4);
+        for index in 0..4 {
+            let (x1, y1) = corners[index];
+            let (x2, y2) = corners[(index + 1) % 4];
+            if (y1 <= sample && y2 > sample) || (y2 <= sample && y1 > sample) {
+                let t = (sample - y1) / (y2 - y1);
+                xs.push(x1 + (x2 - x1) * t);
+            }
+        }
+        xs.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+        for pair in xs.chunks(2) {
+            if pair.len() == 2 {
+                let left = pair[0].floor() as i32;
+                let right = pair[1].ceil() as i32;
+                if right > left {
+                    target.fill_rect(Rect::new(left, y, right - left, 1), color);
+                }
+            }
+        }
     }
 }
 
@@ -628,5 +775,44 @@ mod tests {
         assert_eq!(target.pixel(1, 1), Color::RED);
         assert_eq!(target.pixel(2, 0), Color::rgba(0, 0, 255, 255));
         assert_eq!(target.pixel(3, 1), Color::rgba(0, 0, 255, 255));
+    }
+
+    #[test]
+    fn a_transformed_node_paints_damages_and_hit_tests_in_its_mapped_place() {
+        use crate::geometry::Affine2D;
+        let mut scene = Scene::new();
+        let id = scene.insert(
+            Node::fill(rect(0, 0, 10, 10), Color::RED).with_transform(
+                Affine2D::translate(5, 0).multiply(Affine2D::scale(500, 500)),
+            ),
+        );
+        // translate(5,0) * scale(.5,.5): 0..10 -> 0..5 -> 5..10 in x, 0..5 in y.
+        assert_eq!(scene.damage(), Some(rect(5, 0, 5, 5)));
+        let mut target = FrameBuffer::new(20, 10);
+        assert!(scene.render(&mut target));
+        assert_eq!(target.pixel(6, 2), Color::RED);
+        assert_eq!(target.pixel(1, 2), Color::TRANSPARENT);
+        assert_eq!(target.pixel(12, 2), Color::TRANSPARENT);
+        assert_eq!(scene.hit_test(6, 2), Some(id));
+        assert_eq!(scene.hit_test(2, 2), None);
+    }
+
+    #[test]
+    fn a_rotated_node_maps_its_hit_test_and_paints_its_quad() {
+        use crate::geometry::Affine2D;
+        let mut scene = Scene::new();
+        let id = scene.insert(
+            Node::fill(rect(0, 0, 10, 2), Color::RED).with_transform(
+                Affine2D::translate(5, 5).multiply(Affine2D::rotate(90000)),
+            ),
+        );
+        // Rotated 90 degrees then translated: 0..10 x 0..2 -> 3..5 x 5..15.
+        assert_eq!(scene.damage(), Some(rect(3, 5, 2, 10)));
+        let mut target = FrameBuffer::new(20, 20);
+        assert!(scene.render(&mut target));
+        assert_eq!(target.pixel(4, 8), Color::RED);
+        assert_eq!(target.pixel(8, 4), Color::TRANSPARENT);
+        assert_eq!(scene.hit_test(4, 8), Some(id));
+        assert_eq!(scene.hit_test(8, 4), None);
     }
 }

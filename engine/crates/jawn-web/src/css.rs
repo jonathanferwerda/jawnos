@@ -1177,14 +1177,25 @@ fn split_selector(text: &str) -> Option<Vec<SelectorPiece>> {
     Some(pieces)
 }
 
-/// One media query (a media type and/or width bounds), e.g.
-/// `screen and (min-width: 600px)`.
+/// One media query (a media type, width/height bounds and preference
+/// features), e.g. `screen and (min-width: 600px)`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MediaQuery {
     pub not: bool,
     pub media_type: Option<String>,
     pub min_width: Option<i32>,
     pub max_width: Option<i32>,
+    pub min_height: Option<i32>,
+    pub max_height: Option<i32>,
+    /// `prefers-reduced-motion`: `Some(true)` is `reduce`, `Some(false)` is
+    /// `no-preference`.
+    pub prefers_reduced_motion: Option<bool>,
+    /// `hover: hover` (`true`) or `hover: none` (`false`).
+    pub hover: Option<bool>,
+    /// `pointer: fine` (`true`) or `coarse`/`none` (`false`).
+    pub pointer_fine: Option<bool>,
+    /// `any-pointer: fine` (`true`) or `coarse`/`none` (`false`).
+    pub any_pointer_fine: Option<bool>,
 }
 
 impl MediaQuery {
@@ -1198,6 +1209,12 @@ impl MediaQuery {
             media_type: None,
             min_width: None,
             max_width: None,
+            min_height: None,
+            max_height: None,
+            prefers_reduced_motion: None,
+            hover: None,
+            pointer_fine: None,
+            any_pointer_fine: None,
         };
         let mut rest = lower.as_str();
         if let Some(after) = rest.strip_prefix("not ") {
@@ -1221,18 +1238,58 @@ impl MediaQuery {
                 let close = rest.find(')')?;
                 let feature = &rest[1..close];
                 let (name, value) = feature.split_once(':')?;
-                let pixels = parse_media_px(value)?;
+                let value = value.trim();
                 match name.trim() {
                     "min-width" => {
-                        query.min_width = Some(query.min_width.map_or(pixels, |cur| cur.max(pixels)))
+                        let pixels = parse_media_px(value)?;
+                        query.min_width =
+                            Some(query.min_width.map_or(pixels, |cur| cur.max(pixels)));
                     }
                     "max-width" => {
-                        query.max_width = Some(query.max_width.map_or(pixels, |cur| cur.min(pixels)))
+                        let pixels = parse_media_px(value)?;
+                        query.max_width =
+                            Some(query.max_width.map_or(pixels, |cur| cur.min(pixels)));
                     }
                     "width" => {
+                        let pixels = parse_media_px(value)?;
                         query.min_width = Some(pixels);
                         query.max_width = Some(pixels);
                     }
+                    "min-height" => {
+                        let pixels = parse_media_px(value)?;
+                        query.min_height =
+                            Some(query.min_height.map_or(pixels, |cur| cur.max(pixels)));
+                    }
+                    "max-height" => {
+                        let pixels = parse_media_px(value)?;
+                        query.max_height =
+                            Some(query.max_height.map_or(pixels, |cur| cur.min(pixels)));
+                    }
+                    "height" => {
+                        let pixels = parse_media_px(value)?;
+                        query.min_height = Some(pixels);
+                        query.max_height = Some(pixels);
+                    }
+                    "prefers-reduced-motion" => match value {
+                        "reduce" => query.prefers_reduced_motion = Some(true),
+                        "no-preference" => query.prefers_reduced_motion = Some(false),
+                        _ => return None,
+                    },
+                    "hover" => match value {
+                        "hover" => query.hover = Some(true),
+                        "none" => query.hover = Some(false),
+                        _ => return None,
+                    },
+                    "pointer" => match value {
+                        "fine" => query.pointer_fine = Some(true),
+                        "coarse" | "none" => query.pointer_fine = Some(false),
+                        _ => return None,
+                    },
+                    "any-pointer" => match value {
+                        "fine" => query.any_pointer_fine = Some(true),
+                        "coarse" | "none" => query.any_pointer_fine = Some(false),
+                        _ => return None,
+                    },
                     _ => return None,
                 }
                 rest = &rest[close + 1..];
@@ -1256,15 +1313,47 @@ impl MediaQuery {
         Some(query)
     }
 
-    /// True when a screen viewport of `width` matches this query.
+    /// True when a screen viewport of `width` matches this query (reduced
+    /// motion off, desktop hover/fine-pointer defaults).
     pub fn matches(&self, width: i32) -> bool {
+        self.matches_viewport(width, i32::MAX, false, true, true, true)
+    }
+
+    /// True when this query matches the viewport size and media preferences.
+    pub fn matches_viewport(
+        &self,
+        width: i32,
+        height: i32,
+        reduced_motion: bool,
+        hover: bool,
+        pointer_fine: bool,
+        any_pointer_fine: bool,
+    ) -> bool {
         let type_matches = match self.media_type.as_deref() {
             None | Some("all") | Some("screen") => true,
             _ => false,
         };
         let width_matches = self.min_width.map_or(true, |min| width >= min)
             && self.max_width.map_or(true, |max| width <= max);
-        let matched = type_matches && width_matches;
+        let height_matches = self.min_height.map_or(true, |min| height >= min)
+            && self.max_height.map_or(true, |max| height <= max);
+        let motion_matches = self
+            .prefers_reduced_motion
+            .map_or(true, |want| want == reduced_motion);
+        let hover_matches = self.hover.map_or(true, |want| want == hover);
+        let pointer_matches = self
+            .pointer_fine
+            .map_or(true, |want| want == pointer_fine);
+        let any_pointer_matches = self
+            .any_pointer_fine
+            .map_or(true, |want| want == any_pointer_fine);
+        let matched = type_matches
+            && width_matches
+            && height_matches
+            && motion_matches
+            && hover_matches
+            && pointer_matches
+            && any_pointer_matches;
         if self.not {
             !matched
         } else {
@@ -1303,6 +1392,31 @@ fn parse_media_list(text: &str) -> Option<Vec<MediaQuery>> {
     } else {
         Some(queries)
     }
+}
+
+/// Evaluate a `window.matchMedia` query list (`a, b` is OR) at the viewport
+/// and media preferences. Returns `None` for a query the engine cannot parse.
+pub fn match_media_list(
+    text: &str,
+    width: i32,
+    height: i32,
+    reduced_motion: bool,
+    hover: bool,
+    pointer_fine: bool,
+    any_pointer_fine: bool,
+) -> Option<bool> {
+    let queries = parse_media_list(text)?;
+    let height = height.max(1);
+    Some(queries.iter().any(|query| {
+        query.matches_viewport(
+            width,
+            height,
+            reduced_motion,
+            hover,
+            pointer_fine,
+            any_pointer_fine,
+        )
+    }))
 }
 
 /// One CSS rule: selectors and declarations.
@@ -1351,6 +1465,8 @@ pub struct StyleSheet {
     pub keyframes: Vec<Keyframes>,
     /// Candidate rules by rightmost compound (kept in step with `rules`).
     pub rule_index: RuleIndex,
+    /// Host `prefers-reduced-motion` preference for `for_viewport`.
+    pub reduced_motion: bool,
 }
 
 /// The house user stylesheet: JawnOS's own readable defaults applied after
@@ -1398,6 +1514,7 @@ impl StyleSheet {
             user_rules: Vec::new(),
             keyframes,
             rule_index: RuleIndex::default(),
+            reduced_motion: false,
         };
         sheet.rebuild_rule_index();
         sheet
@@ -1407,13 +1524,18 @@ impl StyleSheet {
     /// and matching `@media` rules in source order, with the media guards
     /// cleared.
     pub fn for_viewport(&self, width: i32, height: i32) -> StyleSheet {
-        let _ = height;
+        let reduced = self.reduced_motion;
+        let height_basis = if height <= 0 { i32::MAX } else { height };
         let filter = |rules: &[Rule]| -> Vec<Rule> {
             rules
                 .iter()
                 .filter_map(|rule| match &rule.media {
                     None => Some(rule.clone()),
-                    Some(queries) if queries.iter().any(|query| query.matches(width)) => {
+                    Some(queries)
+                        if queries.iter().any(|query| {
+                            query.matches_viewport(width, height_basis, reduced, true, true, true)
+                        }) =>
+                    {
                         let mut plain = rule.clone();
                         plain.media = None;
                         Some(plain)
@@ -1427,6 +1549,7 @@ impl StyleSheet {
             user_rules: filter(&self.user_rules),
             keyframes: self.keyframes.clone(),
             rule_index: RuleIndex::default(),
+            reduced_motion: reduced,
         };
         sheet.rebuild_rule_index();
         sheet
@@ -1500,6 +1623,13 @@ impl StyleSheet {
         out.sort_unstable();
         out.dedup();
         out
+    }
+
+    /// Set the host's `prefers-reduced-motion` preference used by
+    /// `for_viewport` (the Manager's `@media (prefers-reduced-motion: reduce)`
+    /// rules shorten its window effects to 1ms).
+    pub fn set_reduced_motion(&mut self, reduced: bool) {
+        self.reduced_motion = reduced;
     }
 
     /// Parse the house user stylesheet into `user_rules`, which the cascade
@@ -2391,7 +2521,23 @@ mod tests {
         assert!(MediaQuery::parse("not print").unwrap().matches(400));
         assert!(!MediaQuery::parse("print").unwrap().matches(400));
         assert_eq!(parse_media_list("screen, print").unwrap().len(), 2);
-        assert!(MediaQuery::parse("(min-height: 100px)").is_none());
+        let tall = MediaQuery::parse("(min-height: 100px)").unwrap();
+        assert!(tall.matches_viewport(400, 120, false, true, true, true));
+        assert!(!tall.matches_viewport(400, 80, false, true, true, true));
+        let reduced = MediaQuery::parse("(prefers-reduced-motion: reduce)").unwrap();
+        assert!(reduced.matches_viewport(400, 300, true, true, true, true));
+        assert!(!reduced.matches_viewport(400, 300, false, true, true, true));
+        assert_eq!(
+            match_media_list("(prefers-reduced-motion: reduce)", 400, 300, true, true, true, true),
+            Some(true)
+        );
+        let motion_sheet = StyleSheet::parse(
+            "@media (prefers-reduced-motion: reduce) { p { animation-duration: 1ms; } }",
+        );
+        assert_eq!(motion_sheet.for_viewport(400, 300).rules.len(), 0);
+        let mut with_motion = motion_sheet;
+        with_motion.set_reduced_motion(true);
+        assert_eq!(with_motion.for_viewport(400, 300).rules.len(), 1);
         assert!(MediaQuery::parse("bogus").is_none());
     }
 

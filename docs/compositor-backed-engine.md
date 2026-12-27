@@ -6814,4 +6814,19 @@ Tests: crate `image_decode`/`layout` tests, `tests/icon_images.rs`
   `test_run_untrusted_view_fetches_and_omits_the_manager_session`,
   `test_main_routes_an_external_url_through_the_isolated_host`).
 
+### Window animation follow-ups 2026-12-27 (job 00000490)
+
+- `jawn-ui` scene nodes carry a fixed-point `Node.transform` (`Affine2D`):
+  `Scene` damages visual bounds, paints transformed nodes through a transform
+  target (axis-aligned fills or rotated scanline quads) and hit-tests by the
+  inverse. `jawn-web` layout attaches transforms to the real nodes instead of
+  rasterising a subtree per frame, `shift_node` keeps a transform consistent
+  across layout shifts, and `BoxRecorder` accumulates transforms so
+  `getBoundingClientRect`/`elementsFromPoint` follow an animated transform.
+- Animation events sampled during `Page::frame`/`scene` turns are queued and
+  delivered on the next `pump_async_at`; `prefers-reduced-motion` media support
+  (`StyleSheet.reduced_motion`, `Page::set_prefers_reduced_motion`) shortens
+  `manager.css` window effects to 1ms, and `window.matchMedia` is implemented
+  over `__jawn_match_media`. Details: `docs/window-animations.md`.
+
 
