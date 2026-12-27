@@ -5,6 +5,16 @@ this file, adds the release date and the version codes that are actually
 staged, and writes it back to the release. Keep the newest release at the top
 under a dated heading; older sections stay as history.
 
+## 2026-12-27 — phone Battery saver bridge for the idle saver
+
+- **The house's idle power saver can switch Android Battery saver.**
+  `DeviceService` answers `power.battery_saver`: `{enabled: true|false}` writes
+  Android's global `low_power` setting and no argument reads
+  `PowerManager.isPowerSaveMode()`. It requires `WRITE_SECURE_SETTINGS` and
+  answers `permission_denied` when the grant is missing. The Power app's idle
+  saver turns it on after the screen has been off for the chosen minutes and
+  restores the prior state on wake. Build 1560 / 0.118.562.
+
 ## 2026-12-26 — native web session remint and failure log
 
 - **The Rust web engine view signs in again after a stale session.**
