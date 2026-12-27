@@ -1,3 +1,4 @@
+#!/usr/bin/perl
 package Manager;
 
 # Manager helpers, part 9 of 37. Moved out of Manager.pl so a
@@ -207,7 +208,12 @@ sub sync_rows_pull {
 		# would not have asked. It is the stale baseline of a short pull, so read
 		# against our own table instead of re-confirming it.
 		my $peer_pic = (ref $params->{'remote_digest'} eq 'HASH') ? $params->{'remote_digest'}->{$map_table} : undef;
-		my $base_is_peer = ($table ne 'settings' && ref $base eq 'HASH' && ref $peer_pic eq 'HASH'
+		# An appointment's server_time is machine-specific after a re-stamp (the same
+		# row can sit in a different hour on each side), so a stored baseline equal
+		# to the peer's summary is still a real baseline, not the stale baseline of
+		# a short pull. Keep it for appointments or the hub re-reads all ~131k rows
+		# every sync cycle.
+		my $base_is_peer = ($table ne 'settings' && $table ne 'appointments' && ref $base eq 'HASH' && ref $peer_pic eq 'HASH'
 			&& (($base->{'count'} || 0) + 0) == (($peer_pic->{'count'} || 0) + 0)
 			&& (($base->{'sum'} || 0) + 0) == (($peer_pic->{'sum'} || 0) + 0)
 			&& (($base->{'max'} || 0) + 0) == (($peer_pic->{'max'} || 0) + 0)) ? 1 : 0;
@@ -246,9 +252,13 @@ sub sync_rows_pull {
 					$moved = $changed;
 					if (scalar @{$changed}) {
 						my $local = &subs::sync_table_buckets($map_table, $bmap->{'band'});
-						$moved = &subs::sync_bucket_gaps($local->{'buckets'}, $bmap->{'buckets'}, $changed);
-						my $settled = scalar(@{$changed}) - scalar(@{$moved});
-						&subs::log_writer('sync bucket covered ' . $table . ': settled=' . $settled . '/' . scalar(@{$changed}) . ' band=' . $bmap->{'band'}) if $settled;
+						# Appointments cannot be filtered by band stats (server_time is
+						# machine-specific after a re-stamp): read the peer's changed hours.
+						if ($table ne 'appointments') {
+							$moved = &subs::sync_bucket_gaps($local->{'buckets'}, $bmap->{'buckets'}, $changed);
+							my $settled = scalar(@{$changed}) - scalar(@{$moved});
+							&subs::log_writer('sync bucket covered ' . $table . ': settled=' . $settled . '/' . scalar(@{$changed}) . ' band=' . $bmap->{'band'}) if $settled;
+						}
 					}
 				}
 				else {
@@ -257,7 +267,29 @@ sub sync_rows_pull {
 					# a band we already cover has nothing to fetch even when the two
 					# pictures differ in their newer copies.
 					my $local = &subs::sync_table_buckets($map_table, $bmap->{'band'});
-					$moved = &subs::sync_bucket_gaps($local->{'buckets'}, $bmap->{'buckets'});
+					if ($table eq 'appointments') {
+						# A re-stamp moves rows between hours, so per-band stats cannot
+						# localise this table. Count-only: holding as many rows as the peer
+						# means nothing is missing; otherwise read the peer's whole table.
+						my ($peer_n, $local_n) = (0, 0);
+						for my $b (keys %{ $bmap->{'buckets'} }) {
+							my $p = $bmap->{'buckets'}->{$b};
+							$peer_n += ($p->{'count'} || 0) if ref $p eq 'HASH';
+						}
+						for my $b (keys %{ $local->{'buckets'} }) {
+							my $l = $local->{'buckets'}->{$b};
+							$local_n += ($l->{'count'} || 0) if ref $l eq 'HASH';
+						}
+						if ($local_n >= $peer_n) {
+							$moved = [];
+						}
+						else {
+							$moved = &subs::sync_bucket_gaps($local->{'buckets'}, $bmap->{'buckets'});
+						}
+					}
+					else {
+						$moved = &subs::sync_bucket_gaps($local->{'buckets'}, $bmap->{'buckets'});
+					}
 					&subs::log_writer('sync bucket bootstrap ' . $table . ': moved=' . scalar(@{$moved}) . ' band=' . $bmap->{'band'});
 				}
 				my $moved_n = scalar @{$moved};

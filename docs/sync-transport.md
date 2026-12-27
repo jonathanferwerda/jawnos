@@ -18,7 +18,12 @@ snapshot remains the **full-migration / deep-gimme / v2 / archive** path.
 - `Manager::sync_rows_pull` reads only the bands this machine does not already
   hold: a peer that is merely behind has nothing to fetch even when its picture
   moved. A peer's own write coming back through a merge is not a reason to
-  re-read the block.
+  re-read the block. Appointments are compared by total row count when no peer
+  baseline exists (a re-stamp moves the same row between hours on each machine,
+  so per-band count/sum/max cannot localise them), and a stored appointments
+  baseline equal to the peer's summary is kept rather than treated as a stale
+  short-pull baseline, so a hub does not pull the whole ~131k-row table every
+  sync cycle.
 - `Manager::sync_rows_pull` asks `GET /manager/sync_rows` for one table at a time,
   500 rows per batch, cursor = the last rowid received. A dropped link retries the
   batch; a 4xx is the peer's answer and is not retried.

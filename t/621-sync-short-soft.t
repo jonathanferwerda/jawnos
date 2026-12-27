@@ -1,10 +1,14 @@
+#!/usr/bin/perl
 # tests-for: lib/JawnOS/Manager/Part09.pm
 # covers:    a band can return one row fewer than the peer's map named because
 #            the peer edited or deleted a row between the map and the read. The
 #            map and the read are not atomic for ANY band - past or present - so
 #            a short band read is soft everywhere: it is logged and the pull
 #            carries on instead of aborting the remaining tables. A read that
-#            truly failed (the batch is undef) still fails the pull.
+#            truly failed (the batch is undef) still fails the pull. Appointments
+#            compare by total row count when no peer baseline exists (their
+#            server_time moves between hours on a re-stamp), so holding at least
+#            the peer's count skips the band/whole read.
 
 use strict;
 use warnings;
@@ -54,6 +58,7 @@ sub run_pull {
 		past_short   => { $OPEN => 3, $PAST => 5 },
 		open_short   => { $OPEN => 5, $PAST => 3 },
 		failed_batch => { $OPEN => 3, $PAST => 3 },
+		covered      => { $OPEN => 3, $PAST => 3 },
 	}->{$mode};
 	my $peer = 'e9ce731a06afcab8f8b4b502637a717d';
 	my $me   = 'de3f1c63ba2b3cfe3910ad2742c5a556';
@@ -85,7 +90,15 @@ sub run_pull {
 	local *subs::sync_seen_set = sub { };
 	local *subs::sync_bucket_band_for = sub { $BAND };
 	local *subs::sync_bucket_normalize = sub { $_[0] };
-	local *subs::sync_table_buckets = sub { { band => $BAND, buckets => {} } };
+	local *subs::sync_table_buckets = sub {
+		return { band => $BAND, buckets => {} } unless $mode eq 'covered';
+		return { band => $BAND, buckets => {
+			$OPEN      => { count => 20, sum => 20, max => 20 },
+			$PAST      => { count => 20, sum => 20, max => 20 },
+			$OPEN + 10 => { count => 20, sum => 20, max => 20 },
+			$OPEN + 11 => { count => 20, sum => 20, max => 20 },
+		} };
+	};
 	local *subs::sync_bucket_gaps = sub { [ $OPEN, $PAST ] };
 	local *subs::sync_bucket_diff = sub { [ $OPEN, $PAST ] };
 	local *subs::sync_job_step = sub { };
@@ -175,5 +188,13 @@ is($status, 'failed', 'a failed batch read still fails the pull');
 is($sync->{state}, 'failed', 'the sync job reports the failure');
 like($sync->{note}, qr/^appointments: batch exploded/,
 	'and names the failed read, not a short count');
+
+# A machine holding at least the peer's number of appointments needs no band walk:
+# the same rows sit in different hours on each side after a re-stamp.
+($status, $sync, $merged, $log) = run_pull('covered');
+is($status, 'done', 'a covered appointment table completes');
+ok(!$merged->{'appointments'}, 'holding the peer count skips the whole appointment read');
+like(join("\n", @{$log}), qr/sync bucket bootstrap appointments: moved=0/,
+	'and the bootstrap compares appointments by total count');
 
 done_testing();
