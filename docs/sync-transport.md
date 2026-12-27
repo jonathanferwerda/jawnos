@@ -98,6 +98,11 @@ that made the change):
 - A priority item is held for thirty days (the ordinary headless bound stays
   thirty minutes / thirty tries), is retried with a required JSON ack, and is
   never replayed as a broadcast.
+- A silence message or a `/manager/reset` movement (a music stop, an app
+  start) is a transient press, not a durable setting: a queued copy older than
+  the press window (`stale_action_ms`, fifteen minutes) is retired before
+  selection instead of applying hours later. A drain that delivers, drops and
+  receives nothing keeps the queue row it already wrote for the bumped attempts.
 - The queue drains every 60s in the `remote_relay` utility, and at once when a
   peer is seen back: the reconnector's pass, a tunnel dial-in, a LAN beacon, an
   address report, and `POST /manager/available`. The waking device's
@@ -111,7 +116,8 @@ that made the change):
   for one machine and is always tried; a real answer - a relay, a probe, an
   inbound peer frame (`/manager/available`, a health push, a tunnel dial-in) -
   clears the hold at once. While the peer is held its priority change stays on
-  the queue, and a newer change still supersedes it by key.
+  the queue, and a newer change still supersedes it by key. A 404 for the relayed
+  route holds the peer too: it lacks the route, so the drain stops re-dialling it.
 - The queue lives in `settings` but stays machine-local (`__president` is
   protected and every `remote_*` name is in `@house_local_settings`), so it
   survives a restart without riding the export.

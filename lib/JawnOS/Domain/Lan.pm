@@ -1,3 +1,4 @@
+#!/usr/bin/perl
 package subs;
 
 # Lan: extracted from subroutines.pl (package subs). Loaded on
@@ -1054,19 +1055,20 @@ sub remote_relay_queue_run {
 		return 0;
 	}
 	my $now = &subs::rightNow();
-	# A silence message is a transient mixer state, not a durable setting. The
-	# authoritative answer is the shared silence_state row, which the settings
-	# sync carries; a queued copy older than the press window is a replay, and
-	# applying it hours later re-mutes a house that has already woken (or
-	# re-silences a session the person stopped). Retire it before selection so
-	# it is neither delivered nor queued again.
+	# A silence message or a /manager/reset movement (a music stop, an app
+	# start) is a transient press, not a durable setting. A queued copy older
+	# than the press window is a replay, and applying it hours later re-mutes a
+	# house that already woke or stops something the person already stopped.
+	# Retire it before selection so it is neither delivered nor queued again.
 	my @kept;
 	my $retired = 0;
 	foreach my $item ( @{$queue} ) {
-		if (ref $item eq 'HASH' && ($item->{'path'} // '') eq '/manager/silence/peer') {
+		my $path = (ref $item eq 'HASH') ? ($item->{'path'} // '') : '';
+		if ($path eq '/manager/silence/peer' || $path eq '/manager/reset') {
 			my $sent = $item->{'server_time'};
 			$sent = $item->{'extra'}->{'server_time'}
 				if (!defined $sent || !length $sent) && ref $item->{'extra'} eq 'HASH';
+			$sent = $item->{'queued_at'} if (!defined $sent || !length $sent);
 			if (defined $sent && $sent =~ /^\s*\d+\s*$/
 				&& $now - (0 + $sent) > &subs::stale_action_ms()) {
 				$retired = 1;
@@ -1201,7 +1203,23 @@ sub remote_relay_queue_run {
 		push @final, $item;
 		$have{$id} = 1;
 	}
-	&subs::setting_setter({ app => '__president', setting => 'remote_relay_queue', value => encode_json(\@final) });
+	# A no-op drain (nothing delivered, dropped, or pushed mid-flight) already
+	# persisted the bumped attempts above; rewriting the whole queue again is
+	# pure I/O. Only write when the queue really changed.
+	my $queue_changed = ($n || scalar keys %drop_id) ? 1 : 0;
+	unless ($queue_changed) {
+		my %final_id = map { ($_->{'queued_id'} // '') => 1 } grep { ref $_ eq 'HASH' } @final;
+		my %current_id = map { ($_->{'queued_id'} // '') => 1 } grep { ref $_ eq 'HASH' } @{$current};
+		if (scalar(keys %final_id) != scalar(keys %current_id)) { $queue_changed = 1; }
+		else {
+			for my $id ( keys %final_id ) { $queue_changed = 1, last unless $current_id{$id}; }
+			unless ($queue_changed) {
+				for my $id ( keys %current_id ) { $queue_changed = 1, last unless $final_id{$id}; }
+			}
+		}
+	}
+	&subs::setting_setter({ app => '__president', setting => 'remote_relay_queue', value => encode_json(\@final) })
+		if $queue_changed;
 	&_relay_queue_release();
 	return $n;
 }

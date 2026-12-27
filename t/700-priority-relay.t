@@ -1,3 +1,4 @@
+#!/usr/bin/perl
 # tests-for: lib/JawnOS/Domain/Lan.pm lib/JawnOS/Domain/Remote.pm lib/JawnOS/Domain/Backup.pm
 # covers:    The priority relay queue: a newer change to the same setting
 #            replaces the queued copy, a priority item is held past the headless
@@ -151,6 +152,32 @@ sub queue {
 			server_time => $now - 60 * 1000,
 		});
 		is(subs::remote_relay_queue_run(), 1, 'a fresh silence message is still delivered');
+		is($asked, 1, 'through the relay');
+		is(scalar @{queue()}, 0, 'and leaves the queue');
+
+		# A stale movement reset is a replay too; a fresh one still delivers.
+		$asked = 0;
+		$store{'remote_relay_queue'} = encode_json([]);
+		subs::remote_relay_queue_push({
+			path => '/manager/reset', remote_uuid => 'uuid-a', signatorial => 'a' x 32,
+			key => 'music/stop|stale', params => { app => 'music', type => 'stop' },
+			expect_json => 1, priority => 1,
+			server_time => $now - 16 * 60 * 1000,
+		});
+		is(subs::remote_relay_queue_run(), 0,
+			'a movement reset older than the press window is not delivered');
+		is($asked, 0, 'and the peer is never asked');
+		is(scalar @{queue()}, 0, 'the stale movement is retired from the queue');
+
+		$asked = 0;
+		$store{'remote_relay_queue'} = encode_json([]);
+		subs::remote_relay_queue_push({
+			path => '/manager/reset', remote_uuid => 'uuid-a', signatorial => 'a' x 32,
+			key => 'music/stop|fresh', params => { app => 'music', type => 'stop' },
+			expect_json => 1, priority => 1,
+			server_time => $now - 60 * 1000,
+		});
+		is(subs::remote_relay_queue_run(), 1, 'a fresh movement reset is still delivered');
 		is($asked, 1, 'through the relay');
 		is(scalar @{queue()}, 0, 'and leaves the queue');
 	}

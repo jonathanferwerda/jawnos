@@ -1,3 +1,4 @@
+#!/usr/bin/perl
 # tests-for: lib/JawnOS/Domain/Remote.pm lib/JawnOS/Domain/Lan.pm lib/JawnOS/Domain/Embedded.pm lib/JawnOS/Domain/Loader.pm lib/JawnOS/Manager/Part36.pm lib/JawnOS/Controller/manager_misc4.pm
 # covers:    A peer that just failed a relay or a probe is held off for minutes
 #            (five, doubling, capped, with jitter) instead of being dialled on
@@ -5,7 +6,7 @@
 #            reconnect pass; a priority change stays queued while the peer is
 #            held, a targeted action and a successful inbound frame clear the
 #            hold at once, and an HTTP answer or a refusal is a live peer, not a
-#            transport miss.
+#            transport miss, except a 404 for the relayed route, which holds it.
 
 use strict;
 use warnings;
@@ -22,6 +23,7 @@ use RepoSource;
 my $root = repo_root();
 require "$root/lib/JawnOS/Domain/Remote.pm";
 require "$root/lib/JawnOS/Domain/Lan.pm";
+subs::preload('stale_action_ms');
 
 # --- the helper's own window -------------------------------------------------
 {
@@ -153,8 +155,10 @@ like($remote, qr/if \(!\$remote_uuid && length \$rsig && &peer_retry_blocked\(\$
 	'the broadcast relay passes over a held peer');
 like($remote, qr/\$priority_enqueue->\(\$rm\) if \$priority_key && \$relay_origin;/,
 	'a held peer still keeps its priority change on the queue');
-like($remote, qr/&peer_retry_failed\(\$rsig\)\s*\n\s*if length \$rsig && \(\$failure =~ \/\^transport:\/ \|\| \$failure eq 'no answer'\);/,
-	'only a transport miss (not an HTTP error or refusal) earns the hold');
+like($remote, qr/&peer_retry_failed\(\$rsig\)\s*\n\s*if length \$rsig && \(.*\$failure eq 'no answer'.*HTTP 404.*\);/s,
+	'a transport miss or a 404 for the relayed route earns the hold');
+like($remote, qr/&peer_retry_failed\(\$rsig\) if length \$rsig && \$refused =~ \/\^HTTP 404\\b\/;/,
+	'a GET relay holds a peer that answers 404 for the route');
 like($remote, qr/if \(length \$answered\) \{\s*&peer_retry_ok\(\$rsig\)/s,
 	'an answering route clears the hold');
 

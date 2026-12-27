@@ -1,3 +1,4 @@
+#!/usr/bin/perl
 package subs;
 
 # Remote half of the domain layer: functions subroutines.pl calls that used
@@ -508,11 +509,13 @@ sub remote_relay_request($c, $extra_params = {}) {
 						eval { &subs::log_writer($line) };
 						eval { $log->info($line) } if $log;
 						# A transport miss - including a TLS certificate failure - proves
-						# no route reached the peer. Hold it off like the manual path
-						# does, instead of re-dialling every drain (the hub's wildcard
-						# manager certificate failed verification on every pass).
+						# no route reached the peer. A 404 for the relayed route means the
+						# peer does not have that route, so hold it too instead of
+						# re-dialling every drain (the hub's wildcard manager certificate
+						# failed verification on every pass).
 						&peer_retry_failed($rsig)
-							if length $rsig && ($failure =~ /^transport:/ || $failure eq 'no answer');
+							if length $rsig && ($failure =~ /^transport:/ || $failure eq 'no answer'
+								|| $failure =~ /^HTTP 404\b/ || $refused =~ /^HTTP 404\b/);
 						$priority_enqueue->($rm);
 					}
 					return $body if $remote_uuid;
@@ -616,6 +619,7 @@ sub remote_relay_request($c, $extra_params = {}) {
 							my $line = 'relay: ' . $peer . ' ' . $path . ' refused the request (' . $refused . ')';
 							eval { &subs::log_writer($line) };
 							eval { $log->info($line) } if $log;
+							&peer_retry_failed($rsig) if length $rsig && $refused =~ /^HTTP 404\b/;
 							$priority_enqueue->($rm);
 						}
 						return $body if $remote_uuid && defined $body;
