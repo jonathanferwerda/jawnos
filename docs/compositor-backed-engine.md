@@ -514,6 +514,25 @@ machines and beats the current idle cost. After this, effort moves to A.
 - A single-window Manager route/mode and a small coordinator page keep sockets
   alive while hidden app views throttle/freeze instead of the mains no-throttle
   rule.
+  **Landed 2026-12-26 (job 00000404):** the first-party solo content-view host
+  loop (`engine/crates/jawn-web/src/bin/jawn_web.rs`) now freezes its JavaScript
+  timer/async/rAF pump while the bound compositor row is hidden, occluded,
+  minimized or off-desk. A pure `content_view_js_pump_allowed(content_view,
+  visible)` gate skips `page.pump_async_at` and page-timer wakeups for a frozen
+  hidden view; the content process, bridge/transport, compositor `list` +
+  `page-actions` poll, Wayland event loop and close/minimize/fullscreen handling
+  stay alive at the slow 500ms `content_refresh` control poll, and showing the
+  row resumes pump, input and presentation. Legacy/demo toplevels are not
+  row-bound and always pump (`visible` stays true). The untrusted isolated
+  `WindowContentHost`/ProcessHost path (`run_isolated_host`, `ipc.rs`) has no
+  compositor row/app_id binding yet, so its row-visibility freeze is deferred to
+  the A6.1 live-host and A6.3 site-isolation slices (jobs 00000316/00000318);
+  `t/2209` keeps the isolated host's always-on pump/timers/input contract.
+  `content_views.py`/`qt_shell.py` already report visible/occluded rows and
+  unmap hidden views, so no Python lifecycle change was needed. Unit coverage:
+  `hidden_content_views_freeze_their_js_pump_but_legacy_hosts_do_not` in the
+  jawn-web binary target; the row/actions/unmap compositor behavior is covered
+  by the headless/content-view suites from jobs 00000247/00000251/00000387.
 
 **Exit:** two app windows and one native window interleave; hidden or occluded
 views produce no frames; closing all apps leaves no web-engine process. All

@@ -3,6 +3,10 @@
 Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 (`v<version> - ...`) mark the points where `VERSION` was bumped.
 
+## 2026-12-27
+
+- v0.1.7493 - jawn-web: freeze hidden solo content-view JS pump, keep control plane alive (job 00000404)
+
 ## 2026-12-26
 
 - v0.1.7492 - ide: use house prompt/confirm dialogs for team send-to, close and result (job 00000370)

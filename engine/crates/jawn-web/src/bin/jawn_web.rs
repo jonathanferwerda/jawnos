@@ -356,6 +356,19 @@ fn present_pixels_changed(
     present_pixels(window, pixels)
 }
 
+/// Whether a bound solo content view may run its page JavaScript pump.
+///
+/// A hidden, occluded, minimized or off-desk content view freezes its
+/// timer/async/rAF pump: the compositor has unmapped the row, while the host
+/// keeps the content process, bridge/transport, compositor list/page-actions
+/// channel and Wayland event loop alive at the slow control poll so close,
+/// minimize, fullscreen and show/resume still work. Legacy toplevel hosts are
+/// not bound to a compositor row (`content_view == false`, `visible` stays
+/// true) and keep pumping exactly as before.
+fn content_view_js_pump_allowed(content_view: bool, visible: bool) -> bool {
+    !content_view || visible
+}
+
 /// Run an untrusted page in a sandboxed content process (A6) and present its
 /// frames in a Wayland toplevel. The guest renders the page, the host routes
 /// input, captures frames over IPC and restarts the guest after a crash.
@@ -844,9 +857,18 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             None => None,
         };
 
+        // Bound solo content views freeze their JS timer/async/rAF pump while
+        // the compositor hides, occludes or minimizes the row; the control
+        // plane (list + page-actions poll, Wayland events, process/transport)
+        // stays alive at the slow content_refresh poll. Legacy/demo toplevels
+        // are not row-bound and always pump (visible stays true for them).
+        let pump_js = content_view_js_pump_allowed(content_view, visible);
+
         // Sleep to the next timer/rAF/XHR wakeup; None means the page is idle
-        // and the host blocks on input with zero timed frames.
-        if scriptable {
+        // and the host blocks on input with zero timed frames. A frozen hidden
+        // view has no JS timers to service, so it keeps the slow control poll
+        // (content_refresh) rather than a page-timer deadline.
+        if scriptable && pump_js {
             if let Some(wake_ms) = page.next_wakeup_ms() {
                 let wait = Duration::from_millis(wake_ms.saturating_sub(unix_ms()));
                 timeout = Some(timeout.map(|t| t.min(wait)).unwrap_or(wait));
@@ -865,10 +887,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         if scriptable {
             if let Some(rt) = js_runtime.as_mut() {
                 let now_ms = unix_ms();
-                if let Err(error) = page.pump_async_at(&mut **rt, 1024, now_ms) {
-                    // A throwing timer/job is contained per turn; the host and
-                    // compositor keep running (A4.1 watchdog/error containment).
-                    eprintln!("jawn-web: pump: {error}");
+                if pump_js {
+                    if let Err(error) = page.pump_async_at(&mut **rt, 1024, now_ms) {
+                        // A throwing timer/job is contained per turn; the host and
+                        // compositor keep running (A4.1 watchdog/error containment).
+                        eprintln!("jawn-web: pump: {error}");
+                    }
                 }
                 if page.is_dirty() && visible {
                     let invalidation = page.take_invalidation();
@@ -910,6 +934,16 @@ mod tests {
         assert_eq!(parse_rect_parts("10,20,0,400"), None);
         assert_eq!(parse_rect_parts("10,20,500"), None);
         assert_eq!(parse_rect_parts("bad"), None);
+    }
+
+    #[test]
+    fn hidden_content_views_freeze_their_js_pump_but_legacy_hosts_do_not() {
+        // Bound solo content view: pump page JS only while the row is shown.
+        assert!(content_view_js_pump_allowed(true, true));
+        assert!(!content_view_js_pump_allowed(true, false));
+        // Legacy/demo toplevels are not bound to a compositor row and always pump.
+        assert!(content_view_js_pump_allowed(false, true));
+        assert!(content_view_js_pump_allowed(false, false));
     }
 
     #[test]
