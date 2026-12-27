@@ -290,7 +290,10 @@ sub run_mcp_steps {
 		my $buf = '';
 		my $sel = IO::Select->new($out, $err);
 		while ($buf !~ /\n/) {
-			my @ready = $sel->can_read(25);
+			# The max_turns clamp test runs 300 turns through the bridge; each turn
+			# costs a file round-trip, so a loaded house takes ~50s for that one
+			# spawn. Other MCP tests allow 20-25s.
+			my @ready = $sel->can_read(180);
 			die 'timed out waiting for MCP response' unless @ready;
 			for my $fh (@ready) {
 				my $n = sysread($fh, my $chunk, 65536);
