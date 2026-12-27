@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-27
 
+- v0.1.7595 - jawn-web: index stylesheet rules by rightmost compound
 - v0.1.7594 - agent teams: optional queue of a promoted feedback job on its team
 - v0.1.7593 - engine: jawn-web A6 desktop shell untrusted route through the isolated host (job 00000311)
 - v0.1.7592 - jawn-web: resolve percent/calc height against a static parent's definite height

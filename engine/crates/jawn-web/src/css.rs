@@ -15,6 +15,8 @@
 //! `Dom::matches`) resolves sibling combinators, sibling pseudo-classes, live
 //! form state and focus.
 
+use std::collections::BTreeMap;
+
 use crate::html::{Element, Node as HtmlNode};
 
 /// One `property: value` declaration.
@@ -1327,6 +1329,17 @@ pub struct Keyframes {
     pub frames: Vec<Keyframe>,
 }
 
+/// Rightmost-compound rule index: candidate rule indices by id, class, tag and
+/// universal, so `compute_style_for` does not scan the whole stylesheet for
+/// every element (job 00000494).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct RuleIndex {
+    pub by_id: BTreeMap<String, Vec<usize>>,
+    pub by_class: BTreeMap<String, Vec<usize>>,
+    pub by_tag: BTreeMap<String, Vec<usize>>,
+    pub universal: Vec<usize>,
+}
+
 /// A parsed stylesheet in source order.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct StyleSheet {
@@ -1336,6 +1349,8 @@ pub struct StyleSheet {
     /// `@keyframes` rules by source order (the last rule of a name wins at
     /// animation time).
     pub keyframes: Vec<Keyframes>,
+    /// Candidate rules by rightmost compound (kept in step with `rules`).
+    pub rule_index: RuleIndex,
 }
 
 /// The house user stylesheet: JawnOS's own readable defaults applied after
@@ -1378,11 +1393,14 @@ impl StyleSheet {
             &mut remaining_declarations,
             &mut keyframes,
         );
-        StyleSheet {
+        let mut sheet = StyleSheet {
             rules,
             user_rules: Vec::new(),
             keyframes,
-        }
+            rule_index: RuleIndex::default(),
+        };
+        sheet.rebuild_rule_index();
+        sheet
     }
 
     /// The rules that apply at a viewport of `width` × `height`: plain rules
@@ -1404,11 +1422,84 @@ impl StyleSheet {
                 })
                 .collect()
         };
-        StyleSheet {
+        let mut sheet = StyleSheet {
             rules: filter(&self.rules),
             user_rules: filter(&self.user_rules),
             keyframes: self.keyframes.clone(),
+            rule_index: RuleIndex::default(),
+        };
+        sheet.rebuild_rule_index();
+        sheet
+    }
+
+    /// Build the rightmost-compound rule index from the current rules
+    /// (source order kept; media-guarded rules are excluded like
+    /// `compute_style_for` skips them).
+    pub fn rebuild_rule_index(&mut self) {
+        let mut index = RuleIndex::default();
+        for (order, rule) in self.rules.iter().enumerate() {
+            if rule.media.is_some() {
+                continue;
+            }
+            for selector in &rule.selectors {
+                let Some(part) = selector.parts.last() else {
+                    continue;
+                };
+                if let Some(id) = &part.id {
+                    index.by_id.entry(id.clone()).or_default().push(order);
+                } else if !part.classes.is_empty() {
+                    for class in &part.classes {
+                        index.by_class.entry(class.clone()).or_default().push(order);
+                    }
+                } else if let Some(tag) = &part.tag {
+                    index.by_tag.entry(tag.clone()).or_default().push(order);
+                } else {
+                    index.universal.push(order);
+                }
+            }
         }
+        for bucket in index
+            .by_id
+            .values_mut()
+            .chain(index.by_class.values_mut())
+            .chain(index.by_tag.values_mut())
+        {
+            bucket.sort_unstable();
+            bucket.dedup();
+        }
+        index.universal.sort_unstable();
+        index.universal.dedup();
+        self.rule_index = index;
+    }
+
+    /// Rule indices whose rightmost compound can match an element with this
+    /// id, class attribute and tag, ascending in source order.
+    pub fn candidate_rule_indices(
+        &self,
+        id: Option<&str>,
+        class_attr: Option<&str>,
+        tag: &str,
+    ) -> Vec<usize> {
+        let mut out: Vec<usize> = Vec::new();
+        if let Some(id) = id {
+            if let Some(bucket) = self.rule_index.by_id.get(id) {
+                out.extend_from_slice(bucket);
+            }
+        }
+        if let Some(classes) = class_attr {
+            for class in classes.split_whitespace() {
+                if let Some(bucket) = self.rule_index.by_class.get(class) {
+                    out.extend_from_slice(bucket);
+                }
+            }
+        }
+        if let Some(bucket) = self.rule_index.by_tag.get(tag) {
+            out.extend_from_slice(bucket);
+        }
+        out.extend_from_slice(&self.rule_index.universal);
+        out.sort_unstable();
+        out.dedup();
+        out
     }
 
     /// Parse the house user stylesheet into `user_rules`, which the cascade
@@ -2750,6 +2841,26 @@ mod tests {
             sheet.for_viewport(800, 600).keyframes.len(),
             3,
             "viewport filtering keeps @keyframes"
+        );
+    }
+
+    #[test]
+    fn rule_index_lists_candidates_by_rightmost_compound() {
+        let sheet = StyleSheet::parse(
+            "#x { color: red } .a { color: blue } .a.b { color: green } \
+             div { color: black } div span { color: gray } [data-x] { color: red }",
+        );
+        assert_eq!(
+            sheet.candidate_rule_indices(Some("x"), None, "div"),
+            vec![0, 3, 5]
+        );
+        assert_eq!(
+            sheet.candidate_rule_indices(None, Some("a b"), "div"),
+            vec![1, 2, 3, 5]
+        );
+        assert_eq!(
+            sheet.candidate_rule_indices(None, None, "span"),
+            vec![4, 5]
         );
     }
 }

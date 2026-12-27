@@ -1567,7 +1567,8 @@ fn compute_style_for(
         style.display = Display::None;
     }
     let mut matched: Vec<(u32, usize, &Declaration)> = Vec::new();
-    for (order, rule) in sheet.rules.iter().enumerate() {
+    for order in sheet.candidate_rule_indices(element.id(), element.attr("class"), &element.tag) {
+        let rule = &sheet.rules[order];
         if rule.media.is_some() {
             continue;
         }

@@ -4061,6 +4061,10 @@ open on job 00000418.
   children (`parent_height`), so `height: percent` and `height: calc(...)`
   resolve against a plain fixed-height parent too, not only a positioned
   ancestor (job 00000495).
+- `StyleSheet` builds a rightmost-compound rule index (`RuleIndex`: id, class,
+  tag, universal buckets) and `compute_style_for` iterates only those candidate
+  rules in source order instead of scanning every stylesheet rule per element
+  (job 00000494: ~1,400 elements with the Manager sheet took >40 s).
 
 
 
