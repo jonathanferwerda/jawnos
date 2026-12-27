@@ -143,7 +143,8 @@ worktree and paths the way `jawnos_write` names them:
   past their warranty, older than `messages_days`, or targeted non-emergency notes whose
   resolved recipients are all dead (no live claim or live team member) after one hour; it also
   clears delivered ids whose message is gone. Messages are indexed by meaning as virtual
-  `msg:<id>` chunks beside the claim-board jobs.
+  `msg:<id>` chunks beside the claim-board jobs; `show --id ID` prints one stored
+  message by id (including a `msg:<id>` hit from the semantic index).
 - **Teams and team mailboxes.** A team is a roster under `<git-common-dir>/agent-claims/teams/<id>.json`
   with a leader, root job and members, managed by `scripts/agent_teams.pl` (the Coding `team` verb
   and the Zed MCP `jawnos_team` tool wrap it) over `lib/JawnOS/Domain/AgentTeams.pm`; team messages

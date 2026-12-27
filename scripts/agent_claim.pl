@@ -317,9 +317,10 @@ elsif ($cmd eq 'warn')    { cmd_warn($root, $common) }
 elsif ($cmd eq 'message') { cmd_message($root, $common) }
 elsif ($cmd eq 'reply')   { cmd_reply($root, $common) }
 elsif ($cmd eq 'inbox')   { cmd_inbox($root, $common) }
+elsif ($cmd eq 'show')    { cmd_show($root, $common) }
 elsif ($cmd eq 'pulse')   { cmd_pulse($root, $common) }
 elsif ($cmd eq 'write-guard') { cmd_write_guard($root, $common) }
-else { fail(2, "unknown command '$cmd' (want claim, list, check, warn, release, prune, message, reply, inbox, pulse or write-guard)") }
+else { fail(2, "unknown command '$cmd' (want claim, list, check, warn, release, prune, message, reply, inbox, show, pulse or write-guard)") }
 
 sub usage {
 	my ($code) = @_;
@@ -352,6 +353,7 @@ agent_claim.pl - the shared claim board for agents working this repo at once
                                     [--priority normal|high|emergency] [--to TARGET]
                                     [--warranty SECONDS | --no-warranty]
   perl scripts/agent_claim.pl inbox [--all] [--agent ID] [--json]
+  perl scripts/agent_claim.pl show --id ID [--json]
   perl scripts/agent_claim.pl pulse [--id N | --worktree PATH | --agent ID]
                                     [--phase working|landing|blocked|review]
                                     [--tool NAME] [--lease SECONDS]
@@ -1731,6 +1733,26 @@ sub _print_note {
 	print '  status: ', $msg->{'status'}, "\n" if defined $msg->{'status'} && length $msg->{'status'};
 	print '  reply to: ', $msg->{'reply_to'}, "\n" if defined $msg->{'reply_to'} && length $msg->{'reply_to'};
 	print '  text: ', $msg->{'text'}, "\n";
+}
+
+sub cmd_show {
+	my ($root, $common) = @_;
+	my $dir = claims_dir($common);
+	my $raw = defined $opt{'id'} ? $opt{'id'} : '';
+	$raw =~ s/^\s+|\s+$//g;
+	$raw =~ s/^#//;
+	fail(2, 'show wants --id <message id>') unless length $raw;
+	my $id = pad_id($raw);
+	my @messages = read_messages($dir);
+	my ($m) = grep { ($_->{'id'} // '') eq $id || ($_->{'id'} // '') eq $raw } @messages;
+	fail(1, "no message $id") unless $m;
+	if ($opt{'json'}) {
+		print $JSON_ONE->encode({ ok => JSON::PP::true, message => $m }), "\n";
+		return;
+	}
+	_print_note($m);
+	print '  warranty: ', $m->{'warranty'}, "\n"
+		if defined $m->{'warranty'} && !ref $m->{'warranty'} && $m->{'warranty'} =~ /^\d+$/ && $m->{'warranty'} > 0;
 }
 
 sub cmd_reply {

@@ -30,6 +30,7 @@ my @subs = qw(
 	code_index_chunks code_index_build code_index_query code_index_get_by_name code_index_context code_index_report
 	_code_index_git_head _code_index_db _code_index_fts_present _code_index_error_kind _code_index_read_error _code_index_recover_stale_journal _code_index_probe_recover _code_index_cosine code_index_due code_index_tick
 	_code_index_jobs_dir _code_index_jobs_sig code_index_job_chunks
+	_code_index_messages_dir _code_index_messages_sig code_index_message_chunks
 );
 is_deeply(
 	[ grep { !subs::provides($_) } @subs ],
@@ -665,6 +666,60 @@ like(read_file("$root/scripts/code_index.pl"), qr/'build'/, 'the CLI can build t
 	ok($found->{'ok'}, 'a job path-filtered query runs');
 	is($found->{'matches'}[0]{'kind'}, 'job', 'the match is a job chunk');
 	is($found->{'matches'}[0]{'path'}, 'job:00000001', 'and names the job virtual path');
+}
+
+# --- the claim-board messages join the corpus as msg chunks ----------------
+{
+	my $tmp = tempdir(CLEANUP => 1);
+	make_path("$tmp/.git/agent-claims/messages");
+	write_file("$tmp/.git/agent-claims/messages/00000001.json", JSON::PP->new->canonical->encode({
+		id => '00000001', from => 'mcp:zed/a', to => '00000002', priority => 'high',
+		status => 'ack', time => 1700000000, warranty => 1701209600,
+		text => 'camera shutter note: the preview does not stop',
+	}));
+	write_file("$tmp/.git/agent-claims/messages/00000002.json", JSON::PP->new->canonical->encode({
+		id => '00000002', from => 'a', to => 'all', priority => 'emergency',
+		team_id => 'web', correlation_id => 'corr-1', reply_to => '00000001',
+		thread => '00000001', type => 'reply', time => 1700000100,
+		text => 'broadcast about the lens',
+	}));
+	my $mc = subs::code_index_message_chunks($tmp);
+	is(scalar @$mc, 2, 'one message chunk per claim-board message');
+	my ($first) = grep { $_->{'kind'} eq 'message' && $_->{'path'} eq 'msg:00000001' } @$mc;
+	ok($first, 'a message chunk carries kind message and the virtual msg: path');
+	is($first->{'id'}, 'msg:00000001#00000001', 'the id names the virtual path and the message id');
+	like($first->{'name'}, qr/^00000001 /, 'the name carries the message id and route');
+	like($first->{'words'}, qr/\bcamera\b/, 'the text words are indexed');
+	like($first->{'text'}, qr/priority: high/, 'the text carries the priority line');
+	like($first->{'text'}, qr/from: mcp:zed\/a/, 'and the sender line');
+	like($first->{'text'}, qr/the preview does not stop/i, 'and the message text');
+	my ($second) = grep { $_->{'kind'} eq 'message' && $_->{'path'} eq 'msg:00000002' } @$mc;
+	ok($second, 'the second message is its own chunk');
+	like($second->{'text'}, qr/team: web/, 'a team message records its team');
+	ok(length($first->{'text'}) <= 1600, 'a message chunk respects the embedder window cap');
+	my $sig = subs::_code_index_messages_sig($tmp);
+	like($sig, qr/00000001\.json:/, 'the message digest names the file');
+	is(subs::code_index_message_chunks(tempdir(CLEANUP => 1))->[0], undef, 'a repo with no message board yields no message chunks');
+
+	no warnings 'once';
+	make_path("$tmp/lib");
+	write_file("$tmp/lib/Menu.pm", "sub companionMenuShow {\n\treturn 'open the companion overlay';\n}\n");
+	local *subs::rightNow = sub { 'now' };
+	local *subs::_semantic_normalize = sub { };
+	local *subs::_semantic_embed = sub {
+		my ($texts) = @_;
+		return { ok => 1, dim => 2, embeddings => [ map { [1, 0] } @$texts ] };
+	};
+	my $db = "$tmp/index.db";
+	my $built = subs::code_index_build({ repo => $tmp, model => 'stub', path => $db, indexed_commit => 'abc' });
+	ok($built->{'ok'}, 'the build with message chunks succeeds');
+	my $rep = subs::code_index_report({ path => $db });
+	is($rep->{'messages'}, 2, 'the report counts the message chunks');
+	like($rep->{'messages_hash'}, qr/00000001\.json:/, 'and records the message digest');
+	my $found = subs::code_index_query('camera shutter preview', { path => $db, limit => 3, paths => [ 'msg:00000001' ] });
+	ok($found->{'ok'}, 'a message path-filtered query runs');
+	is($found->{'matches'}[0]{'kind'}, 'message', 'the match is a message chunk');
+	is($found->{'matches'}[0]{'path'}, 'msg:00000001', 'and names the message virtual path');
 }
 
 # --- a repeated query reuses its embedding; a rebuild only touches the delta

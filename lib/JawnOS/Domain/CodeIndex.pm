@@ -517,6 +517,117 @@ sub code_index_job_chunks {
 	return \@out;
 }
 
+# --- claim-board messages ----------------------------------------------------
+# Agent messages (<git-common-dir>/agent-claims/messages/*.json) join the corpus
+# too, so an agent can find a past note by meaning. One chunk per message, kind
+# 'message', path 'msg:<id>'; the virtual path is not a repo file, so
+# code_index_context skips it and `agent_claim.pl show --id <id>` reads the note.
+
+sub _code_index_messages_dir {
+	my ($repo) = @_;
+	return '' unless defined $repo && length $repo;
+	return '' unless -e "$repo/.git";
+	my $common = '';
+	if (open(my $fh, '-|', 'git', '-C', $repo, 'rev-parse', '--path-format=absolute', '--git-common-dir')) {
+		local $/;
+		$common = <$fh> // '';
+		close $fh;
+	}
+	$common =~ s/\s+$//;
+	$common = "$repo/$common" if length $common && $common !~ m{^/};
+	my @cands = grep { defined $_ && length $_ && -d "$_/agent-claims/messages" }
+		((length $common ? $common : ()), "$repo/.git");
+	return '' unless @cands;
+	return "$cands[0]/agent-claims/messages";
+}
+
+sub _code_index_messages_sig {
+	my ($repo) = @_;
+	my $dir = &_code_index_messages_dir($repo);
+	return 'none' unless length $dir;
+	opendir(my $dh, $dir) or return 'none';
+	my @names = sort grep { /^\d+\.json$/ } readdir($dh);
+	closedir $dh;
+	return 'none' unless @names;
+	my @parts;
+	for my $name (@names) {
+		my @st = stat("$dir/$name");
+		push @parts, $name . ':' . ($st[7] // 0) . ':' . ($st[9] // 0);
+	}
+	return join('|', @parts);
+}
+
+sub code_index_message_chunks {
+	my ($repo) = @_;
+	require JSON::PP;
+	my $dir = &_code_index_messages_dir($repo);
+	return [] unless length $dir;
+	opendir(my $dh, $dir) or return [];
+	my @names = sort grep { /^\d+\.json$/ } readdir($dh);
+	closedir $dh;
+	my $json = JSON::PP->new->utf8;
+	my %seen_id;
+	my @out;
+	for my $name (@names) {
+		open(my $fh, '<:raw', "$dir/$name") or next;
+		local $/;
+		my $raw = <$fh>;
+		close $fh;
+		my $m = eval { $json->decode($raw // '') };
+		next unless ref $m eq 'HASH';
+		my $id = defined $m->{'id'} && length $m->{'id'} ? "$m->{'id'}" : do { (my $n = $name) =~ s/\.json$//; $n };
+		next unless length $id && !$seen_id{$id}++;
+		my $from = defined $m->{'from'} ? "$m->{'from'}" : '';
+		my $to = defined $m->{'to'} ? "$m->{'to'}" : '';
+		my $prio = defined $m->{'priority'} && length $m->{'priority'} ? lc "$m->{'priority'}" : 'normal';
+		my $status = defined $m->{'status'} ? "$m->{'status'}" : '';
+		my $type = defined $m->{'type'} ? "$m->{'type'}" : '';
+		my $team = defined $m->{'team_id'} ? "$m->{'team_id'}" : '';
+		my $corr = defined $m->{'correlation_id'} ? "$m->{'correlation_id'}" : '';
+		my $reply = defined $m->{'reply_to'} ? "$m->{'reply_to'}" : '';
+		my $thread = defined $m->{'thread'} ? "$m->{'thread'}" : '';
+		my $when = (defined $m->{'time'} && $m->{'time'} =~ /^\d+$/) ? "$m->{'time'}" : '';
+		my $text = defined $m->{'text'} ? "$m->{'text'}" : '';
+		$text =~ s/\r\n?/\n/g;
+		my $path = "msg:$id";
+		my $cname = "$id $from -> $to";
+		$cname =~ s/\s+/ /g;
+		$cname =~ s/^\s+|\s+$//g;
+		$cname = substr($cname, 0, 160);
+		my $sig = join ' ', $id, $from, $to, $prio, $status, $type, $team, $corr, $reply, $thread, $text;
+		my (%wseen, @w);
+		for my $word (&_code_index_words($sig)) {
+			next if $wseen{$word}++;
+			push @w, $word;
+			last if @w >= $CODE_INDEX_WORDS_MAX;
+		}
+		my $words = join ' ', @w;
+		my @meta = ('priority: ' . $prio);
+		push @meta, 'status: ' . $status if length $status;
+		push @meta, 'type: ' . $type if length $type;
+		push @meta, 'team: ' . $team if length $team;
+		push @meta, 'correlation: ' . $corr if length $corr;
+		push @meta, 'reply-to: ' . $reply if length $reply;
+		push @meta, 'thread: ' . $thread if length $thread;
+		push @meta, 'time: ' . $when if length $when;
+		my $head = "$path message $cname";
+		my @parts = ((length $words ? "words: $words" : ()), "from: $from", "to: $to", @meta, $text);
+		my $full = join "\n", $head, @parts;
+		my $end = scalar split /\n/, $full, -1;
+		push @out, {
+			id    => "$path#$id",
+			path  => $path,
+			name  => $cname,
+			kind  => 'message',
+			start => 1,
+			end   => $end,
+			words => $words,
+			text  => substr($full, 0, $CODE_INDEX_MAX_CHARS),
+		};
+	}
+	return \@out;
+}
+
 # Every chunk under the given repo paths (default: the coding surface).
 sub code_index_chunks {
 	my ($repo, $paths) = @_;
@@ -746,6 +857,8 @@ sub code_index_build {
 	# the code tree and leaves the jobs out so the sample stays comparable.
 	my $job_chunks = (ref $opts->{'paths'} eq 'ARRAY' && @{ $opts->{'paths'} }) ? [] : &code_index_job_chunks($repo);
 	push @{$chunks}, @{$job_chunks} if ref $job_chunks eq 'ARRAY' && @{$job_chunks};
+	my $msg_chunks = (ref $opts->{'paths'} eq 'ARRAY' && @{ $opts->{'paths'} }) ? [] : &code_index_message_chunks($repo);
+	push @{$chunks}, @{$msg_chunks} if ref $msg_chunks eq 'ARRAY' && @{$msg_chunks};
 	return { ok => 0, error => 'no chunks to index' } unless ref $chunks eq 'ARRAY' && @$chunks;
 	my $dbh = &_code_index_db($path, 1);
 	return { ok => 0, error => 'could not open the index database' } unless $dbh;
@@ -959,6 +1072,8 @@ sub code_index_build {
 		chunker => $CODE_INDEX_CHUNKER,
 		jobs => scalar(@{$job_chunks || []}),
 		jobs_hash => &_code_index_jobs_sig($repo),
+		messages => scalar(@{$msg_chunks || []}),
+		messages_hash => &_code_index_messages_sig($repo),
 	);
 	foreach my $k ( sort keys %meta ) {
 		$dbh->do('insert or replace into meta (k,v) values (?,?)', undef, $k, $meta{$k});
@@ -1027,6 +1142,17 @@ sub code_index_due {
 			return 1 if $jobs ne 'none';
 		}
 		elsif (($report->{'jobs_hash'} // '') ne $jobs) {
+			return 1;
+		}
+	}
+	# The same for claim-board messages: an index built before message chunks
+	# existed is due once a message board exists, then new or pruned notes are due.
+	{
+		my $msgs = &_code_index_messages_sig($repo);
+		if (!defined $report->{'messages_hash'}) {
+			return 1 if $msgs ne 'none';
+		}
+		elsif (($report->{'messages_hash'} // '') ne $msgs) {
 			return 1;
 		}
 	}

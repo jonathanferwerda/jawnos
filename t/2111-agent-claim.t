@@ -445,6 +445,15 @@ is($m_nowarranty->{'warranty'}, 0, '--no-warranty stores a zero warranty');
 is($rc, 0, 'message --warranty SECONDS sends');
 my $m_shortwarranty = json_file("$claims/messages/00000006.json");
 is($m_shortwarranty->{'warranty'}, $m_shortwarranty->{'time'} + 60, '--warranty sets the expiry from the write time');
+($rc, $out) = claim_cmd($repo, 'show', '--id', '00000001', '--json');
+is($rc, 0, 'show prints a stored message');
+my $shown = $JSON->decode($out);
+is($shown->{'message'}{'id'}, '00000001', 'show --json returns the message');
+($rc, $out) = claim_cmd($repo, 'show', '--id', '00000001');
+like($out, qr/changing lib\/Coop\.pm next/, 'show prints the message text');
+like($out, qr/warranty: \d+/, 'show prints the warranty');
+($rc, $out) = claim_cmd($repo, 'show', '--id', '00009999');
+is($rc, 1, 'show refuses an unknown message id');
 
 # 16. Doc/prose paths are shared like hot files: overlap is reported, never refused.
 my $doc_a = "$repo/.worktrees/doc-a";

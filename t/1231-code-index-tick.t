@@ -96,6 +96,23 @@ like(read_file("$root/lib/JawnOS/Domain/CodeIndex.pm"),
 			'a new job file makes the index due');
 	}
 
+	# A claim-board message moves the messages digest the same way.
+	{
+		make_path("$tmp/.git/agent-claims/messages");
+		write_file("$tmp/.git/agent-claims/messages/00000001.json", '{"id":"00000001","from":"a","to":"b","text":"note one"}');
+		$report = { ok => 1, model => 'm1', indexed_commit => 'new',
+			chunker => $subs::CODE_INDEX_CHUNKER, fts => 0,
+			jobs_hash => &subs::_code_index_jobs_sig($tmp) };
+		ok(&subs::code_index_due({ repo => $tmp, path => $db }),
+			'an index with no messages digest is due once a message board exists');
+		$report = { %$report, messages_hash => &subs::_code_index_messages_sig($tmp) };
+		ok(!&subs::code_index_due({ repo => $tmp, path => $db }),
+			'a matching messages digest is not due');
+		write_file("$tmp/.git/agent-claims/messages/00000002.json", '{"id":"00000002","from":"a","to":"b","text":"note two"}');
+		ok(&subs::code_index_due({ repo => $tmp, path => $db }),
+			'a new message file makes the index due');
+	}
+
 	# An index that is not built is not due either.
 	$report = { ok => 0 };
 	ok(!&subs::code_index_due({ repo => $tmp, path => $db }), 'an unbuilt index is not due');

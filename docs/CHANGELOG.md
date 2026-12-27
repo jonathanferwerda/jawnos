@@ -5,6 +5,8 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-27
 
+- v0.1.7530 - agent messages: index as msg:<id> chunks and add claim show
+- claim messages: stamp warranty and prune all stale messages
 - v0.1.7529 - fix(clothesline): read waves and the head on the house clock
 - v0.1.7528 - coding ask auto-answer (standing rule, recommendation, oracle) and paused continuous Play
 - v0.1.7527 - IDE Claims Progress: collapsible projects with remembered state and stable ordering

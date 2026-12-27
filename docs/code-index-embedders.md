@@ -21,8 +21,11 @@ model, builds an index, and scores a gold set.
   one `job` chunk per claim-board job
   (`<git-common-dir>/agent-claims/jobs/*.json`, virtual path `job:<id>`,
   kind `job`), so a plain-words ask can surface an existing job instead of a
-  duplicate. `--paths` samples a subtree or file list and leaves the job chunks
-  out, and `--limit N` caps by whole files, keeping any file that holds a gold
+  duplicate, and one `message` chunk per claim-board message
+  (`<git-common-dir>/agent-claims/messages/*.json`, virtual path `msg:<id>`,
+  kind `message`, read back with `agent_claim.pl show --id <id>`). `--paths`
+  samples a subtree or file list and leaves the job and message chunks out, and
+  `--limit N` caps by whole files, keeping any file that holds a gold
   target; `--report` carries the current chunk count.
 - **Chunk text:** the shipped `code_index_chunk_file` (chunker 5) — one per
   top-level Perl `sub`, JS `function` (including `export`/arrow functions and
