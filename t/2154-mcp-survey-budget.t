@@ -176,6 +176,35 @@ like(subs::mcp_survey_refusal({ turns => 5, started => 100, last => 100, intent 
 	like(subs::mcp_survey_refusal($lt_reset, $lim2, 100 + 99 * 60), qr/overall survey budget/, 'lifetime exhaustion is not rescued by owner idle');
 }
 
+# --- an explicit owner-continue grant reopens the cycle without an idle wait -
+{
+	local $subs::mcp_survey_owner_turn_gap = 600;
+	my $lim = { turns_soft => 3, turns_hard => 5, minutes_soft => 10, minutes_hard => 25 };
+	my $busy = { turns => 5, started => 100, last => 100, intent => 'build', total => 9, spent => 0 };
+	is(subs::mcp_survey_owner_turn_reset($busy, 120), $busy, 'precondition: a quick gap is not an idle reset');
+	my $grant = subs::mcp_survey_owner_grant($busy, 120);
+	is(ref $grant, 'HASH', 'owner grant returns a state');
+	isnt($grant, $busy, 'owner grant returns a fresh state ref');
+	is($grant->{turns}, 0, 'owner grant clears cycle turns');
+	is($grant->{started}, 0, 'owner grant clears the cycle clock');
+	is($grant->{last}, 0, 'owner grant clears last');
+	is($grant->{total}, 9, 'owner grant preserves lifetime turn total');
+	is($grant->{spent}, 0, 'owner grant preserves lifetime spent');
+	is($grant->{intent}, 'build', 'owner grant stays a build thread');
+	is(subs::mcp_survey_refusal($grant, $lim, 120), '', 'the granted cycle no longer refuses reads');
+	my $res = { turns => 9, started => 100, last => 100, intent => 'research', total => 9, spent => 0 };
+	is(subs::mcp_survey_owner_grant($res, 120), $res, 'research threads are unchanged by owner grant');
+	my $fresh = { turns => 0, started => 0, last => 0, intent => 'build', total => 9, spent => 3 };
+	is(subs::mcp_survey_owner_grant($fresh, 120), $fresh, 'a fresh/post-progress cycle is unchanged by owner grant');
+	my $life = { turns => 5, started => 100, last => 100, intent => 'build', total => 999, spent => 999 };
+	my $lg = subs::mcp_survey_owner_grant($life, 120);
+	is($lg->{total}, 999, 'owner grant keeps the lifetime turn total');
+	is($lg->{spent}, 999, 'owner grant keeps the lifetime spent');
+	like(subs::mcp_survey_refusal($lg, $lim, 120), qr/overall survey budget/, 'lifetime exhaustion is not rescued by owner grant');
+	like(subs::mcp_survey_refusal({ turns => 5, started => 100, last => 100, intent => 'build' }, $lim, 160),
+		qr/owner_continue/, 'the hard refusal tells a blocked agent how to record the owner continue');
+}
+
 # --- the repeat-answer breaker ----------------------------------------------
 my $rk1 = subs::mcp_survey_repeat_key('jawnos_read', { path => 'a.txt', offset => 1, scope => 's' });
 my $rk2 = subs::mcp_survey_repeat_key('jawnos_read', { scope => 's', offset => 1, path => 'a.txt' });

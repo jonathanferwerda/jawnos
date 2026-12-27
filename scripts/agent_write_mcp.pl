@@ -1281,12 +1281,13 @@ sub tool_list {
 		},
 		{
 			name => 'jawnos_privacy_scope',
-			description => 'Set or mint the privacy scope for this agent thread: a unique identifier used only by this thread. Call it once at the start of a thread (omit id to have one minted), pass scope on every jawnos_* call, and include the scope id in any subagent brief so the child inherits the thread\'s sealed placeholder vault. Tokens never resolve across scopes. intent defaults to build (read/run tools are refused once the survey budget is spent until a write, patch or claim); intent research declares a question-only thread that is counted but never refused.',
+			description => 'Set or mint the privacy scope for this agent thread: a unique identifier used only by this thread. Call it once at the start of a thread (omit id to have one minted); after a survey-budget stop, call it again with owner_continue true only to relay an explicit owner go-ahead or continue and reopen the read cycle, pass scope on every jawnos_* call, and include the scope id in any subagent brief so the child inherits the thread\'s sealed placeholder vault. Tokens never resolve across scopes. intent defaults to build (read/run tools are refused once the survey budget is spent until a write, patch or claim); intent research declares a question-only thread that is counted but never refused.',
 			inputSchema => {
 				type => 'object',
 				properties => {
 					id => { type => 'string', description => 'A unique id for this agent thread (4-120 chars of letters, digits, . _ : -); omit to mint a random one' },
 					intent => { type => 'string', description => 'build (default): read/run tools are refused after the survey budget is spent until a write, patch or claim; research: a question-only thread with no build asked for, reads are never refused but still counted' },
+					owner_continue => { type => 'boolean', description => 'Set true only when the owner just sent a new message telling you to go ahead or continue after a survey-budget stop: records the owner turn and reopens the read cycle immediately (the lifetime cap still applies). Not a general reset; a scratch, claim or spawn action never sets it.' },
 				},
 				additionalProperties => JSON::PP::false(),
 			},
@@ -4633,7 +4634,7 @@ sub mcp_time_snapshot {
 
 sub call_privacy_scope_tool {
 	my ($args) = @_;
-	my $e = check_keys($args, qw(id intent));
+	my $e = check_keys($args, qw(id intent owner_continue));
 	return _bad_arg($e) if defined $e;
 	my $id = $args->{id};
 	if (defined $id && (!is_str($id) || !length $id)) {
@@ -4643,6 +4644,7 @@ sub call_privacy_scope_tool {
 	if (defined $intent && (!is_str($intent) || ($intent ne 'build' && $intent ne 'research'))) {
 		return _bad_arg('intent must be "build" or "research"');
 	}
+	my $owner_continue = $args->{owner_continue} ? 1 : 0;
 	my $scope = defined $id ? privacy_scope_valid($id) : privacy_scope_mint();
 	unless (defined $scope) {
 		return _bad_arg('id must be 4-120 characters of letters, digits, . _ : -');
@@ -4652,6 +4654,24 @@ sub call_privacy_scope_tool {
 		$PRIVACY_SCOPE = $scope;
 	}
 	mcp_survey_declare($scope, $intent);
+	my $grant_note = '';
+	if ($owner_continue && mcp_survey_module_loaded()) {
+		my $gkey = $scope;
+		my $gnow = Time::HiRes::time();
+		my $gst = mcp_survey_state_get($gkey);
+		my $grst = eval { subs::mcp_survey_owner_grant($gst, $gnow) };
+		if (ref $grst eq 'HASH' && "$grst" ne "$gst") {
+			my $glimits = mcp_survey_limits();
+			my $gafter = eval { subs::mcp_survey_refusal($grst, $glimits, $gnow) };
+			if (!defined $gafter || !length $gafter) {
+				mcp_survey_state_put($gkey, $grst);
+				$grant_note = "owner continue recorded: the read cycle is reopened (turns and minutes reset; the lifetime total still counts).";
+			}
+			else {
+				$grant_note = "owner continue recorded, but reads stay closed: " . $gafter;
+			}
+		}
+	}
 	my $state = privacy_state($scope);
 	my $status = eval { subs::privacy_vault_status($scope) } || {};
 	my $vault = (ref $status eq 'HASH' && $status->{'enabled'}) ? 'on' : 'off';
@@ -4669,6 +4689,7 @@ sub call_privacy_scope_tool {
 	if (ref $time eq 'HASH' && $time->{'ok'}) {
 		$text .= "\nHouse time context:\n" . $time->{'line'} . "\n";
 	}
+	$text .= "\n" . $grant_note . "\n" if length $grant_note;
 	my $survey = mcp_survey_scope_line($scope);
 	$text .= "\n$survey\n" if length $survey;
 	return (tool_result($text, 0), undef);

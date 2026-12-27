@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-27
 
+- v0.1.7519 - mcp survey: explicit owner-continue grant reopens the read cycle
 - v0.1.7518 - coding: ask the person a multiple-choice question from a notification (web + phone pills, one answer)
 - v0.1.7516 - windows: active pile joining, minimized slot release, Misc checkbox face
 - v0.1.7515 - ide agent: Send/View Agent opens the started slice thread on a live panel

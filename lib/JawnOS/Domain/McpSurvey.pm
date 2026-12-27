@@ -220,6 +220,29 @@ sub mcp_survey_owner_turn_reset {
 	return { turns => 0, started => 0, last => 0, intent => 'build', total => $total, spent => $spent };
 }
 
+# An explicit owner turn: the person sent a new message ("go ahead/continue")
+# after a budget stop. The MCP server cannot see chat turns, so the blocked
+# agent relays the owner's continue on the scope tool (owner_continue); unlike
+# the passive idle reset this needs no long gap, so a prompt reply reopens the
+# cycle. It is still not a lifetime reset: cumulative total turns and spent
+# minutes carry over (the overall runaway ceiling, job 00000349, still holds),
+# research and fresh/post-progress cycles are untouched, and it is an explicit
+# logged owner-turn signal, never a scratch/claim/spawn self-reset. Returns the
+# same $state ref when nothing changes so the server can detect "unchanged".
+sub mcp_survey_owner_grant {
+	my ($state) = @_;
+	return $state unless ref $state eq 'HASH';
+	my $intent = &mcp_survey_intent($state);
+	return $state if $intent eq 'research';
+	my $started = &mcp_survey_num($state->{'started'}, 0, 0, undef);
+	my $turns   = &mcp_survey_num($state->{'turns'}, 0, 0, undef);
+	my $last    = &mcp_survey_num($state->{'last'}, 0, 0, undef);
+	my $total   = &mcp_survey_num($state->{'total'}, 0, 0, undef);
+	my $spent   = &mcp_survey_num($state->{'spent'}, 0, 0, undef);
+	return $state unless $started > 0 && $turns > 0 && $last > 0;
+	return { turns => 0, started => 0, last => 0, intent => 'build', total => $total, spent => $spent };
+}
+
 sub mcp_survey_turns_used {
 	my ($state) = @_;
 	return ref $state eq 'HASH' ? &mcp_survey_num($state->{'turns'}, 0, 0, undef) : 0;
@@ -321,7 +344,7 @@ sub mcp_survey_refusal {
 	return 'refused: survey budget spent (' . $turns . ' turns and ' . sprintf('%.0f', $min)
 		. ' min without a write). Read-only and run tools are closed until you write a changed'
 		. ' tracked or new file (a checkpoint or gitignored scratch write does not count); write with'
-		. ' what you have, or say what is still missing. If this thread is research only (no'
+		. ' what you have, or say what is still missing. If the owner just sent a new message telling you to go ahead or continue, call jawnos_privacy_scope with your scope id and owner_continue true to record the owner turn and reopen the read cycle, then retry (the overall lifetime cap still applies). If this thread is research only (no'
 		. ' build was asked for), call jawnos_privacy_scope with intent "research" to keep reading.';
 }
 
