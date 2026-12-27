@@ -39,7 +39,7 @@
 #            to follow the last two, from a banked 90-day model or the recent
 #            sessions, and the rest keep their order. A one-off is not a routine
 #            step, a weekly or monthly step is offered on its due day, and an
-#            every-other-day task or a stale rhythm is not.
+#            every-other-day task, a stale rhythm or a bursty rare item is not.
 
 use strict;
 use warnings;
@@ -1644,7 +1644,38 @@ my $habit_scan = subs::clothesline_routine_scan(\@habit_rows, JawnOSTest::ts(202
 is($habit_scan->{'apps'}{'oneoff_habit'}{'due'}, 0, 'a one-off is not a routine step');
 is($habit_scan->{'apps'}{'monthly_habit'}{'hour'}, 14, 'a monthly step keeps its hour from the wider window');
 is($habit_scan->{'apps'}{'monthly_habit'}{'days'}, 2, 'and its two sightings');
+is($habit_scan->{'apps'}{'monthly_habit'}{'rhythm_episodes'}, 2, 'a monthly step is two separate episodes');
+is($habit_scan->{'apps'}{'monthly_habit'}{'rhythm_cadence'}, 28, 'with the episode gap as its robust cadence');
+is($habit_scan->{'apps'}{'monthly_habit'}{'rhythm_regular'}, 1, 'and a steady rhythm');
 is($habit_scan->{'apps'}{'stale_every2'}{'due'}, 0, 'a rhythm unseen for its own span is stale');
+
+# A rare burst is not a rhythm: consecutive-day pairs (dinner then leftovers)
+# collapse to one episode each and their gaps are irregular.
+my @burst_rows;
+for my $d ( [2026,10,30], [2026,10,31], [2026,11,7], [2026,11,8], [2026,11,26], [2026,11,27], [2026,12,17] ) {
+	push @burst_rows, row('peameal_bacon', JawnOSTest::ts(@{$d}, 23, 0));
+}
+my $burst_now = JawnOSTest::ts(2026, 12, 27, 12, 0);
+my $burst_scan = subs::clothesline_routine_scan(\@burst_rows, $burst_now, window_days => 60, session_days => 14);
+is($burst_scan->{'apps'}{'peameal_bacon'}{'rhythm_episodes'}, 4, 'consecutive burst days collapse into episodes');
+is($burst_scan->{'apps'}{'peameal_bacon'}{'rhythm_cadence'}, 19, 'the episode gap median is the robust rhythm cadence');
+is($burst_scan->{'apps'}{'peameal_bacon'}{'rhythm_regular'}, 0, 'bursty gaps are not a regular rhythm');
+my $burst_rail = subs::clothesline_anticipatory_habits([], $burst_scan, rhythms_only => 1);
+ok(!(grep { $_->{'app'} eq 'peameal_bacon' } @{$burst_rail}), 'a rare burst is not pulled into the anticipatory head');
+my $burst_week = subs::clothesline_anticipatory_habits([], $burst_scan);
+ok(!(grep { $_->{'app'} eq 'peameal_bacon' } @{$burst_week}), 'nor shown as a habit in the whole-day settings week');
+
+# A steady weekly step is a rhythm and still joins the head.
+my @week_rows;
+for my $d ( 4, 11, 18, 25 ) { push @week_rows, row('weekly_thing', JawnOSTest::ts(2026, 10, $d, 10, 0)); }
+for my $d ( 1, 8, 15 ) { push @week_rows, row('weekly_thing', JawnOSTest::ts(2026, 11, $d, 10, 0)); }
+my $week_now = JawnOSTest::ts(2026, 11, 15, 12, 0);
+my $week_scan = subs::clothesline_routine_scan(\@week_rows, $week_now, window_days => 60, session_days => 14);
+is($week_scan->{'apps'}{'weekly_thing'}{'rhythm_episodes'}, 7, 'a steady weekly step has one episode per week');
+is($week_scan->{'apps'}{'weekly_thing'}{'rhythm_cadence'}, 7, 'and a weekly robust cadence');
+is($week_scan->{'apps'}{'weekly_thing'}{'rhythm_regular'}, 1, 'and regular gaps');
+my $week_rail = subs::clothesline_anticipatory_habits([], $week_scan, rhythms_only => 1);
+ok(scalar(grep { $_->{'app'} eq 'weekly_thing' } @{$week_rail}), 'a steady weekly rhythm stays in the anticipatory head');
 
 # A weekly and a monthly step due today are added to the learned day; a daily
 # habit and an every-other-day task are not the rail's rhythm.
@@ -1652,9 +1683,15 @@ my $rhythm_scan = { apps => {
 	daily_in_row => { due => 1, hour => 9, recent_days => 14, days => 14, cadence => 1 },
 	daily_missed => { due => 1, hour => 10, recent_days => 10, days => 14, cadence => 1 },
 	every2 => { due => 1, hour => 12, recent_days => 2, days => 10, cadence => 2 },
-	weekly => { due => 1, hour => 16, recent_days => 1, days => 6, cadence => 7 },
-	monthly => { due => 1, hour => 14, recent_days => 0, days => 2, cadence => 28 },
+	weekly => { due => 1, hour => 16, recent_days => 1, days => 6, cadence => 7,
+		rhythm_cadence => 7, rhythm_episodes => 6, rhythm_regular => 1, rhythm_fresh => 1 },
+	monthly => { due => 1, hour => 14, recent_days => 0, days => 2, cadence => 28,
+		rhythm_cadence => 28, rhythm_episodes => 2, rhythm_regular => 1, rhythm_fresh => 1 },
 	oneoff => { due => 1, hour => 11, recent_days => 0, days => 1, cadence => 1 },
+	peameal_bacon => { due => 1, hour => 18, recent_days => 1, days => 4, cadence => 8,
+		rhythm_cadence => 19, rhythm_episodes => 4, rhythm_regular => 0, rhythm_fresh => 1 },
+	stale_weekly => { due => 1, hour => 16, recent_days => 2, days => 6, cadence => 7,
+		rhythm_cadence => 7, rhythm_episodes => 6, rhythm_regular => 1, rhythm_fresh => 0 },
 } };
 my $rhythm_rows = [ { app => 'daily_in_row', wave => 0 } ];
 my $all_habits = subs::clothesline_anticipatory_habits($rhythm_rows, $rhythm_scan);
@@ -1664,10 +1701,14 @@ ok($all_have{'weekly'}, 'and a weekly step due today');
 ok($all_have{'monthly'}, 'and a monthly step due today');
 ok(!$all_have{'every2'}, 'an every-other-day task is not a weekly/monthly rhythm');
 ok(!$all_have{'oneoff'}, 'and a one-off is never a habit');
+ok(!$all_have{'peameal_bacon'}, 'a bursty rare item with irregular gaps is not a habit');
+ok(!$all_have{'stale_weekly'}, 'nor is a rhythm too stale for its cadence');
 my $rail_habits = subs::clothesline_anticipatory_habits($rhythm_rows, $rhythm_scan, rhythms_only => 1);
 my %rail_have = map { $_->{'app'} => 1 } @{$rail_habits};
 ok(!$rail_have{'daily_missed'}, 'the rail leaves the daily habits to the settings week');
 ok($rail_have{'weekly'} && $rail_have{'monthly'}, 'but keeps the weekly and monthly rhythms');
+ok(!$rail_have{'peameal_bacon'}, 'and never pulls a bursty rare item into the head');
+ok(!$rail_have{'stale_weekly'}, 'or a stale rhythm');
 
 # A rhythm already completed in the remaining run is not added again; the
 # whole-day settings week still shows it.

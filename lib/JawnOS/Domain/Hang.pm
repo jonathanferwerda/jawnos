@@ -2157,8 +2157,10 @@ sub clothesline_anticipatory_forecast {
 # invisible - the yogurt at noon the chosen day happened to miss. A daily habit
 # is a step the person starts and stops themselves, due today, and seen on five
 # of the last fourteen days. A weekly or monthly step is a rhythm instead: a
-# cadence of five days or longer, due today, seen at least twice, and not stale
-# (the scan has already dropped a rhythm unseen for its own span). Either is
+# cadence of five days or longer, due today, at least two separate episodes
+# (consecutive days are one burst), whose gaps keep a steady multiple of the
+# median cadence, not stale for its span, and recent enough for its cadence.
+# Either is
 # placed by its own hour, in the routine of the step it falls before, so the day
 # still reads in its own order. A one-off is never a habit. A caller may ask for
 # rhythms only (the rail's head), leaving the daily habits to the settings week
@@ -2181,8 +2183,22 @@ sub clothesline_anticipatory_habits {
 		# A weekly or monthly rhythm is a cadence of five days or longer. An
 		# every-other-day bathroom task is not the weekly/monthly step the line
 		# was missing, and the rail asks for rhythms only so its head stays the
-		# routine in hand rather than every habit the chosen day missed.
-		my $rhythm = $cadence >= 5 && ($row->{'days'} || 0) >= 2;
+		# routine in hand rather than every habit the chosen day missed. The scan
+		# keeps the rhythm evidence too: consecutive days are one burst episode,
+		# the gaps between episodes must be a steady multiple of their median
+		# cadence, and the rhythm must be recent enough for its span. A rare burst
+		# (peameal bacon at dinner and the leftovers next day) fails that bar and
+		# stays out of the head and the whole-day list.
+		my $rhythm;
+		if (defined $row->{'rhythm_cadence'}) {
+			$rhythm = ($row->{'rhythm_cadence'} >= 5 && $row->{'rhythm_cadence'} <= 31
+				&& ($row->{'rhythm_episodes'} || 0) >= 2
+				&& $row->{'rhythm_regular'}
+				&& (!defined $row->{'rhythm_fresh'} || $row->{'rhythm_fresh'})) ? 1 : 0;
+		}
+		else {
+			$rhythm = $cadence >= 5 && ($row->{'days'} || 0) >= 2;
+		}
 		next unless $opt{'rhythms_only'} ? $rhythm : ($daily_habit || $rhythm);
 		# the line is a public surface: a private app and a caller's number are not
 		# habits, however often they happen

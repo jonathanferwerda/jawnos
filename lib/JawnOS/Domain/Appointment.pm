@@ -2480,6 +2480,7 @@ sub clothesline_routine_scan {
 			($best_hour, $best_days) = ($t[2], 1);
 		}
 		my $days = scalar keys %{$app_days{$app}};
+		my @app_day_list = sort { $a <=> $b } keys %{$app_days{$app}};
 		# A weekday habit is read from how often each weekday was offered: a
 		# clear split (a weekday that holds on most of its chances and one that
 		# never does) names the days it keeps. With no clear split, the gaps
@@ -2550,6 +2551,47 @@ sub clothesline_routine_scan {
 			my $grace = ($cadence > 14 ? $cadence : 14) * 2;
 			$due = 0 if !defined $last_seen{$app} || $last_seen{$app} < $now - ($grace * 86400 * 1000);
 		}
+		# A rhythm is a periodic return, not a burst. Consecutive days are one
+		# episode (bacon at dinner and the leftovers the next day), and the gaps
+		# between episodes must sit near a multiple of their median cadence: a
+		# handful of paired days across a month is irregular, while a weekly or
+		# monthly step keeps a steady gap. Rhythm evidence is kept apart from the
+		# scan's own cadence so a weekday or daily habit is read as before.
+		my @episodes;
+		foreach my $d ( @app_day_list ) {
+			if (@episodes && $d - $episodes[-1]{'end'} <= 1) {
+				$episodes[-1]{'end'} = $d;
+				$episodes[-1]{'days'}++;
+			}
+			else {
+				push @episodes, { start => $d, end => $d, days => 1 };
+			}
+		}
+		my @episode_gaps = map { $episodes[$_]{'start'} - $episodes[$_ - 1]{'start'} } (1 .. $#episodes);
+		my $rhythm_cadence = 0;
+		if (@episode_gaps) {
+			my @sg = sort { $a <=> $b } @episode_gaps;
+			my $mid = int($#sg / 2);
+			$rhythm_cadence = (@sg % 2) ? $sg[$mid]
+				: int((($sg[$mid] + $sg[$mid + 1]) / 2) + 0.5);
+		}
+		my $rhythm_regular = (@episodes >= 2) ? 1 : 0;
+		if ($rhythm_cadence > 0 && @episode_gaps >= 2) {
+			my $tol = int($rhythm_cadence * 0.25);
+			$tol = 2 if $tol < 2;
+			my $ok = 0;
+			foreach my $g ( @episode_gaps ) {
+				my $k = int(($g / $rhythm_cadence) + 0.5);
+				$k = 1 if $k < 1;
+				$ok++ if abs($g - ($k * $rhythm_cadence)) <= $tol;
+			}
+			$rhythm_regular = ($ok / scalar(@episode_gaps)) >= 0.75 ? 1 : 0;
+		}
+		my $rhythm_fresh = 1;
+		if ($rhythm_cadence > 0 && defined $last_seen{$app}) {
+			my $rgrace = ($rhythm_cadence > 14 ? $rhythm_cadence : 14) * 2;
+			$rhythm_fresh = 0 if $last_seen{$app} < $now - ($rgrace * 86400 * 1000);
+		}
 		# how many of the last two weeks the step happened on, which is what tells
 		# a habit apart from a thing done once in a while
 		my $max_daily_count = 1;
@@ -2561,6 +2603,8 @@ sub clothesline_routine_scan {
 		$apps->{$app} = { hour => $best_hour, hour_days => $best_days, days => $days,
 			recent_days => scalar keys %{ $recent_days{$app} || {} },
 			due => $due, cadence => $cadence, last_seen => $last_seen{$app},
+			rhythm_cadence => $rhythm_cadence, rhythm_episodes => scalar @episodes,
+			rhythm_regular => $rhythm_regular, rhythm_fresh => $rhythm_fresh,
 			max_daily_count => $max_daily_count };
 		# the middle length, so one runaway session does not stretch the step
 		if (ref $lengths{$app} eq 'ARRAY' && @{$lengths{$app}}) {
