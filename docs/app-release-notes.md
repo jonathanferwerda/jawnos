@@ -5,6 +5,14 @@ this file, adds the release date and the version codes that are actually
 staged, and writes it back to the release. Keep the newest release at the top
 under a dated heading; older sections stay as history.
 
+## 2026-12-27 — phone media state for the idle saver guard
+
+- **The idle saver stands down while audio or video plays.** `device.state`
+  now includes `media_playing` (`AudioManager.isMusicActive()`), so the house's
+  idle power saver does not switch Android Battery saver or the phone saver on
+  during playback, and restores the saved plan when playback starts or ends.
+  Build 1562 / 0.118.564.
+
 ## 2026-12-27 — phone Battery saver bridge for the idle saver
 
 - **The house's idle power saver can switch Android Battery saver.**

@@ -1323,6 +1323,15 @@ sub idle_probe {
 		$ENV{'XAUTHORITY'} = "$HOME/.Xauthority";
 	}
 	my $python = command_path('python3') || command_path('python');
+	# Any idle inhibitor is a media/screen-keep request (the JawnOS desktop
+	# holds one while audio or video plays). It keeps the idle saver off.
+	my $media_playing = 0;
+	my $inhibit_bin = command_path('systemd-inhibit');
+	if ($inhibit_bin) {
+		my $list = read_command($inhibit_bin, '--list', '--no-pager', '--no-legend', '--what=idle');
+		my $out = trim($list->{'output'});
+		$media_playing = 1 if $list->{'ok'} && length $out && $out !~ /^No inhibitors/i;
+	}
 	my $dir = $0;
 	$dir =~ s{/[^/]+$}{};
 	$dir = '.' unless length $dir;
@@ -1334,6 +1343,7 @@ sub idle_probe {
 			$data->{'ok'} = 1;
 			$data->{'method'} ||= 'x11';
 			$data->{'display'} = $display;
+			$data->{'media_playing'} = $media_playing;
 			emit($data);
 		}
 	}
@@ -1356,6 +1366,7 @@ sub idle_probe {
 		idle_ms => $idle,
 		dpms_on => ($monitor eq 'on') ? 1 : 0,
 		screen_off => ($monitor eq 'off') ? 1 : 0,
+		media_playing => $media_playing,
 	});
 }
 

@@ -1015,6 +1015,7 @@ sub power_idle_probe {
 			method => 'phone',
 			screen_off => $state->{'screen_on'} ? 0 : 1,
 			battery_saver => $state->{'battery_saver'} ? 1 : 0,
+			media_playing => $state->{'media_playing'} ? 1 : 0,
 		};
 	}
 	my $answer = &power_helper('idle');
@@ -1030,6 +1031,7 @@ sub power_idle_probe {
 		method => $answer->{'method'} || 'x11',
 		screen_off => $answer->{'screen_off'} ? 1 : 0,
 		idle_ms => $answer->{'idle_ms'},
+		media_playing => $answer->{'media_playing'} ? 1 : 0,
 	};
 }
 
@@ -1218,6 +1220,25 @@ sub power_idle_tick {
 			plan => $active ? 'saver' : '',
 			reason => ref $probe eq 'HASH' ? ($probe->{'reason'} || '') : '',
 		};
+	}
+	if ($probe->{'media_playing'}) {
+		# Audio or video playing is not idle: hold the saved plan and restart
+		# the clock once playback stops.
+		if ($active) {
+			my $restored = &power_idle_restore('media playing', {
+				source => $source,
+				wanted => $wanted,
+				battery => $params->{'battery'},
+				mobile => $mobile,
+				reset_screen_off => 1,
+			});
+			return { ok => 1, active => 0, skipped => 'media playing', restored => $restored, source => $source };
+		}
+		if (($state->{'screen_off_since'} || 0) != 0) {
+			$state->{'screen_off_since'} = 0;
+			&power_idle_state_save($state);
+		}
+		return { ok => 1, active => 0, skipped => 'media playing', source => $source };
 	}
 	if ($probe->{'screen_off'}) {
 		my $since = $state->{'screen_off_since'} ? $state->{'screen_off_since'} + 0 : 0;

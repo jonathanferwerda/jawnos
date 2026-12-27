@@ -196,7 +196,9 @@ into `webui_visible`, and the bucket builder splits `webui_on_hours` and the
   not mains) and the laptop's applied row is ignored for it; the Power app's
   idle saver (`POST /manager/power/idle`) applies the saver plan or Android
   Battery saver plus the house phone saver after the screen has been off for
-  the chosen minutes, restoring the saved plan on wake;
+  the chosen minutes, restoring the saved plan on wake; it stays off while
+  audio or video is playing (the laptop probe sees an active idle inhibitor and
+  the phone reports `media_playing` in `device.state`);
 - `embedded_levels_scan` readings for boards (`kind='board'`) on the existing
   levels pass.
 

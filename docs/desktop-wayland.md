@@ -166,7 +166,9 @@ Not started in the Sway session: `xfce4-session`, `xfwm4`, `xfce4-panel`,
   time and DPMS state with `scripts/jawnos_idle_x11.py` (XScreenSaver +
   libXext DPMS) and the XFCE session writes `Screen off after` to
   `xfce4-power-manager`'s `dpms-on-ac-off`/`dpms-on-battery-off` xfconf keys
-  instead of GNOME's gsettings key. Tests: `t/2230-power-idle.t`.
+  instead of GNOME's gsettings key. The idle saver stays off while an idle
+  inhibitor is held (audio or video playing) or the phone reports
+  `media_playing`. Tests: `t/2230-power-idle.t`.
 
 ## Building blocks to add
 

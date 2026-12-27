@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-27
 
+- v0.1.7584 - power: idle saver stands down while audio or video plays (job 00000489)
 - v0.1.7583 - downloads: the app release names 0.118.564 (jawnos-app-1562-0.118.564.apk)
 - v0.1.7582 - Teams board: fix team overlay close (close button, backdrop, Escape) and animate open/close
 - v0.1.7581 - jawn-web: accept the combined images+animations render entry in the image pin

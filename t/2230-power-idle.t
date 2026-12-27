@@ -54,11 +54,12 @@ my $now = 1_790_000_000_000;
 *subs::rightNow = sub { $now };
 
 my $screen_off = 0;
+my $media_playing = 0;
 my @calls;
 *subs::power_helper = sub {
 	my ($command, @args) = @_;
 	push @calls, [ $command, @args ];
-	return { ok => 1, supported => 1, method => 'x11', screen_off => $screen_off, idle_ms => 0 }
+	return { ok => 1, supported => 1, method => 'x11', screen_off => $screen_off, idle_ms => 0, media_playing => $media_playing }
 		if $command eq 'idle';
 	return { ok => 1, supported => 1, plan => $args[0], limit => $args[1] }
 		if $command eq 'apply';
@@ -148,6 +149,39 @@ subs::power_idle_set({ enabled => 1, minutes => 10 });
 	is($after->{'idle'}, 0, 'and is not an idle override');
 	is(subs::power_idle_state()->{'screen_off_since'}, 0, 'the screen-off clock is cleared');
 
+	# Audio or video playing holds the saver off and ends an active override.
+	unlink "$scratch/idle.json";
+	subs::power_config_save($config);
+	subs::power_last_applied_save($base_state);
+	$screen_off = 1;
+	$media_playing = 0;
+	subs::power_idle_tick({ config => $config, source => 'battery', wanted => $wanted, last => $base_state, mobile => 0 });
+	$now += 10 * 60_000;
+	my $playing_before = subs::power_idle_tick({ config => $config, source => 'battery', wanted => $wanted, last => $base_state, mobile => 0 });
+	is($playing_before->{'active'}, 1, 'the override starts before playback');
+	@calls = ();
+	$media_playing = 1;
+	my $media_end = subs::power_idle_tick({ config => $config, source => 'battery', wanted => $wanted, last => subs::power_last_applied(), mobile => 0 });
+	is($media_end->{'active'}, 0, 'media playing ends the idle override');
+	is($media_end->{'skipped'}, 'media playing', 'and says why');
+	my @media_restored = grep { $_->[0] eq 'apply' } @calls;
+	is_deeply($media_restored[0], [ 'apply', 'balanced', 60 ], 'restoring the saved plan');
+	is(subs::power_idle_state()->{'screen_off_since'}, 0, 'and clearing the screen-off clock');
+	@calls = ();
+	$now += 10 * 60_000;
+	my $media_wait = subs::power_idle_tick({ config => $config, source => 'battery', wanted => $wanted, last => subs::power_last_applied(), mobile => 0 });
+	is($media_wait->{'active'}, 0, 'a dark screen with media playing does not start the saver');
+	is($media_wait->{'skipped'}, 'media playing', 'still because media is playing');
+	@calls = ();
+	$media_playing = 0;
+	subs::power_idle_tick({ config => $config, source => 'battery', wanted => $wanted, last => subs::power_last_applied(), mobile => 0 });
+	$now += 10 * 60_000;
+	my $after_media = subs::power_idle_tick({ config => $config, source => 'battery', wanted => $wanted, last => subs::power_last_applied(), mobile => 0 });
+	is($after_media->{'active'}, 1, 'the saver starts ten minutes after playback ends');
+	$screen_off = 0;
+	$media_playing = 0;
+	subs::power_idle_tick({ config => $config, source => 'battery', wanted => $wanted, last => subs::power_last_applied(), mobile => 0 });
+
 	# A plan that is already Power saver, or an Auto plan, is left alone.
 	$screen_off = 1;
 	subs::power_idle_tick({ config => $config, source => 'battery', wanted => $wanted, last => $base_state, mobile => 0 });
@@ -209,6 +243,7 @@ subs::power_idle_set({ enabled => 1, minutes => 10 });
 	$ENV{'JAWNOS_POWER_SYSFS'} = $empty_sys;
 	my $phone_screen_on = 0;
 	my $phone_saver = 0;
+	my $phone_media = 0;
 	my @device_calls;
 	*subs::device_setter = sub { 'mobile' };
 	*subs::battery_sample = sub {
@@ -221,7 +256,7 @@ subs::power_idle_set({ enabled => 1, minutes => 10 });
 		my ($method, $args) = @_;
 		push @device_calls, [ $method, { %{ $args || {} } } ];
 		if ($method eq 'device.state') {
-			return { screen_on => $phone_screen_on, battery_saver => $phone_saver };
+			return { screen_on => $phone_screen_on, battery_saver => $phone_saver, media_playing => $phone_media };
 		}
 		if ($method eq 'power.battery_saver') {
 			my $want = $args && $args->{'enabled'} ? 1 : 0;
@@ -334,6 +369,35 @@ subs::power_idle_set({ enabled => 1, minutes => 10 });
 	@sets = grep { $_->[0] eq 'power.battery_saver' } @device_calls;
 	is(scalar @sets, 0, 'and never touches Android Battery saver');
 
+	# Media playing holds the phone saver off and ends an active one.
+	$phone_saver = 0;
+	$phone_media = 0;
+	unlink "$scratch/idle.json", "$scratch/phone_saver";
+	$phone_screen_on = 0;
+	subs::power_idle_tick({ config => $phone_config, source => 'battery', wanted => $wanted, battery => $battery, mobile => 1 });
+	$now += 10 * 60_000;
+	subs::power_idle_tick({ config => $phone_config, source => 'battery', wanted => $wanted, battery => $battery, mobile => 1 });
+	is(subs::power_idle_state()->{'active'}, 1, 'the phone override is active before playback');
+	$phone_media = 1;
+	@device_calls = ();
+	my $phone_media_tick = subs::power_idle_tick({ config => $phone_config, source => 'battery', wanted => $wanted, battery => $battery, mobile => 1 });
+	is($phone_media_tick->{'active'}, 0, 'media playing ends the phone idle saver');
+	is($phone_media_tick->{'skipped'}, 'media playing', 'and says why');
+	@sets = grep { $_->[0] eq 'power.battery_saver' } @device_calls;
+	is(scalar @sets, 1, 'restoring Android Battery saver');
+	is($sets[0][1]{'enabled'}, 0, 'enabled 0');
+	ok(!subs::power_phone_saver_active(), 'the phone saver marker is gone');
+	@device_calls = ();
+	$now += 10 * 60_000;
+	my $phone_media_wait = subs::power_idle_tick({ config => $phone_config, source => 'battery', wanted => $wanted, battery => $battery, mobile => 1 });
+	is($phone_media_wait->{'active'}, 0, 'a dark screen with media playing does not start the phone saver');
+	is($phone_media_wait->{'skipped'}, 'media playing', 'still because media is playing');
+	@sets = grep { $_->[0] eq 'power.battery_saver' } @device_calls;
+	is(scalar @sets, 0, 'without writing Battery saver');
+	$phone_media = 0;
+	$phone_screen_on = 1;
+	$now += 10_000;
+
 	# A stale marker is ignored.
 	write_file("$scratch/phone_saver", time() . "\n");
 	utime(time() - 500, time() - 500, "$scratch/phone_saver");
@@ -398,6 +462,7 @@ subs::power_idle_set({ enabled => 1, minutes => 10 });
 	like($help, qr/XFCE\\'s own power manager \(xfconf\)/, 'and the XFCE screen timer');
 	my $power_src = read_file("$root/lib/JawnOS/Domain/Power.pm");
 	like($power_src, qr/power_idle_tick\(\{/, 'the watch calls the idle turn');
+	like($power_src, qr/\$probe->\{'media_playing'\}/, 'the idle turn skips while media plays');
 	like($power_src, qr/idle => \{ enabled => 1, minutes => 10 \}/, 'the idle config is in the defaults');
 	my $jobs = read_file("$root/perl/jobs.pl");
 	like($jobs, qr/power_phone_saver_delay\(5\)/, 'the LAN listener stretches while the phone saves');
@@ -406,6 +471,8 @@ subs::power_idle_set({ enabled => 1, minutes => 10 });
 	like($utility, qr/\$phone_saver && \$t ne 'navigation'/, 'the utility scheduler stretches non-navigation jobs');
 	my $helper = read_file("$root/scripts/jawnos_power.pl");
 	like($helper, qr/sub idle_probe\b/, 'the helper has an idle probe');
+	like($helper, qr/media_playing/, 'the helper reports media playing');
+	like($helper, qr/systemd-inhibit/, 'from an active idle inhibitor');
 	like($helper, qr/method => 'xfce'/, 'and prefers XFCE xfconf for the screen timer');
 	like($helper, qr/elsif \(\$command eq 'idle'\)/, 'and dispatches the idle command');
 	like($helper, qr/dpms-on-ac-off/, 'setting the XFCE DPMS off time');
