@@ -1,3 +1,4 @@
+#!/usr/bin/perl
 package JawnOS::Stage::Show;
 
 # Stage's show cue runner: a show is a named cue list, each cue a scene with its
@@ -170,6 +171,188 @@ sub _follow_position {
 		position => ($pos < 0 ? 0 : $pos),
 		playing  => $player->{'state'} ? 1 : 0,
 		explicit => 0,
+	};
+}
+
+my $SHOW_FILE_FORMAT = 'jawnos-stage-show';
+my $SHOW_FILE_VERSION = 1;
+
+# Build the portable show file for one stored show: the show's cue list plus the
+# stored definition and version of every scene its cues name. A scene missing
+# from the store is named in `missing_scenes` rather than invented. With `path`
+# the file JSON is also written there.
+sub stage_show_export {
+	my ($spec) = @_;
+	$spec = { name => $spec } unless ref $spec eq 'HASH';
+	my $name = _key($spec->{'name'});
+	return { ok => 0, error => 'the show file export names no show' } unless length $name;
+	my $show = JawnOS::Stage::Store::stage_show_get($name);
+	unless (ref $show eq 'HASH') {
+		return { ok => 0, show => $name, error => "no show named '$name'" };
+	}
+	my $stored = _text($show->{'name'});
+	my $cues = ref $show->{'cues'} eq 'ARRAY' ? $show->{'cues'} : [];
+	my (@scenes, @missing, %seen);
+	for my $cue ( @{ $cues } ) {
+		next unless ref $cue eq 'HASH';
+		my $scene_name = _text($cue->{'scene'});
+		next unless length $scene_name;
+		my $key = _key($scene_name);
+		next if $seen{$key}++;
+		my $scene = JawnOS::Stage::Store::stage_scene_get($scene_name);
+		if (ref $scene eq 'HASH' && !$scene->{'generated'}) {
+			my %copy = %{ $scene };
+			delete @copy{qw(uuid server_time ost)};
+			push @scenes, \%copy;
+		}
+		else {
+			push @missing, $scene_name;
+		}
+	}
+	my $bundle = {
+		format         => $SHOW_FILE_FORMAT,
+		format_version => $SHOW_FILE_VERSION,
+		show           => {
+			name    => $stored,
+			room    => _text($show->{'room'}),
+			cues    => $cues,
+			version => 0 + ($show->{'version'} // 0),
+		},
+		scenes          => \@scenes,
+		missing_scenes  => \@missing,
+	};
+	my $json = encode_json($bundle);
+	my $path = $spec->{'path'};
+	if (defined $path && !ref $path && length _text($path)) {
+		$path = _text($path);
+		my $ok = eval {
+			open my $fh, '>', $path or die "open: $!";
+			print {$fh} $json;
+			close $fh or die "close: $!";
+			1;
+		};
+		return { ok => 0, show => $stored, error => 'the show file could not be written: ' . ($@ || 'unknown error') }
+			unless $ok;
+		return {
+			ok => 1, show => $stored, path => $path, bytes => length $json,
+			file => $bundle, json => $json,
+		};
+	}
+	return { ok => 1, show => $stored, file => $bundle, json => $json };
+}
+
+# Read a portable show file back into this house: the file's scenes are saved
+# when absent (or when `replace` is set) and the show is saved with its cue
+# list. An existing show of the same name is refused unless `replace`, so an
+# import never overwrites a show by accident. The answer names every scene
+# imported, kept or refused and every cue reference resolved afterwards.
+sub stage_show_import {
+	my ($spec) = @_;
+	$spec = { file => $spec } unless ref $spec eq 'HASH';
+	my $bundle;
+	my $path = $spec->{'path'};
+	if (defined $path && !ref $path && length _text($path)) {
+		$path = _text($path);
+		my $text = eval {
+			open my $fh, '<', $path or die "open: $!";
+			local $/;
+			my $body = <$fh>;
+			close $fh;
+			$body;
+		};
+		return { ok => 0, error => 'the show file could not be read: ' . ($@ || 'unknown error') }
+			unless defined $text;
+		$bundle = eval { decode_json($text) };
+		return { ok => 0, error => 'the show file is not valid JSON' } if $@;
+	}
+	elsif (ref $spec->{'file'} eq 'HASH') {
+		$bundle = $spec->{'file'};
+	}
+	elsif (defined $spec->{'json'} && !ref $spec->{'json'}) {
+		$bundle = eval { decode_json($spec->{'json'}) };
+		return { ok => 0, error => 'the show file is not valid JSON' } if $@;
+	}
+	return { ok => 0, error => 'the import names no show file' } unless ref $bundle eq 'HASH';
+	my $format = _text($bundle->{'format'});
+	return { ok => 0, error => "the file is not a stage show file (format '$format')" }
+		unless $format eq $SHOW_FILE_FORMAT;
+	my $version = $bundle->{'format_version'};
+	return { ok => 0, error => 'the show file names no format version' }
+		unless defined $version && !ref $version && "$version" =~ /^\d+$/;
+	return { ok => 0, error => "show file version $version is not supported (this house reads version $SHOW_FILE_VERSION)" }
+		unless 0 + $version == $SHOW_FILE_VERSION;
+
+	my $show_in = ref $bundle->{'show'} eq 'HASH' ? $bundle->{'show'} : {};
+	my $name = _key($show_in->{'name'});
+	return { ok => 0, error => 'the show file names no show' } unless length $name;
+	my $replace = _flag($spec->{'replace'}, 0);
+
+	my $existing = JawnOS::Stage::Store::stage_show_get($name);
+	if (ref $existing eq 'HASH' && !$replace) {
+		return {
+			ok => 0, show => $name, exists => 1,
+			error => "a show named '$name' already exists in this house",
+		};
+	}
+
+	my (@imported, @kept, @refused);
+	my $scene_in = ref $bundle->{'scenes'} eq 'ARRAY' ? $bundle->{'scenes'} : [];
+	for my $scene ( @{ $scene_in } ) {
+		next unless ref $scene eq 'HASH';
+		my $scene_name = _key($scene->{'name'} // '');
+		next unless length $scene_name;
+		my $current = JawnOS::Stage::Store::stage_scene_get($scene_name);
+		if (ref $current eq 'HASH' && !$current->{'generated'} && !$replace) {
+			push @kept, $scene_name;
+			next;
+		}
+		my %write = %{ $scene };
+		$write{'name'} = $scene_name;
+		delete $write{'version'};
+		my $saved = JawnOS::Stage::Store::stage_scene_save(\%write);
+		if ($saved->{'ok'}) {
+			push @imported, $scene_name;
+		}
+		else {
+			push @refused, { name => $scene_name, error => _text($saved->{'error'}) || 'the scene could not be saved' };
+		}
+	}
+
+	my %show_write = (
+		name => $name,
+		cues => ref $show_in->{'cues'} eq 'ARRAY' ? $show_in->{'cues'} : [],
+	);
+	$show_write{'room'} = _text($show_in->{'room'})
+		if defined $show_in->{'room'} && !ref $show_in->{'room'};
+	my $saved = JawnOS::Stage::Store::stage_show_save(\%show_write);
+	unless ($saved->{'ok'}) {
+		return {
+			ok => 0, show => $name, imported_scenes => \@imported, kept_scenes => \@kept,
+			refused_scenes => \@refused,
+			error => _text($saved->{'error'}) || 'the show could not be imported',
+		};
+	}
+	my $stored = $saved->{'show'};
+	my (@resolved, @unresolved, %ref_seen);
+	for my $cue ( @{ ref $stored->{'cues'} eq 'ARRAY' ? $stored->{'cues'} : [] } ) {
+		next unless ref $cue eq 'HASH';
+		my $scene_name = _key($cue->{'scene'} // '');
+		next unless length $scene_name;
+		next if $ref_seen{$scene_name}++;
+		my $scene = JawnOS::Stage::Store::stage_scene_get($scene_name);
+		if (ref $scene eq 'HASH') { push @resolved, $scene_name }
+		else                      { push @unresolved, $scene_name }
+	}
+	return {
+		ok                => 1,
+		show              => $stored,
+		cue_count         => scalar @{ ref $stored->{'cues'} eq 'ARRAY' ? $stored->{'cues'} : [] },
+		imported_scenes   => \@imported,
+		kept_scenes       => \@kept,
+		refused_scenes    => \@refused,
+		resolved_scenes   => \@resolved,
+		unresolved_scenes => \@unresolved,
+		replaced          => (ref $existing eq 'HASH' ? 1 : 0),
 	};
 }
 

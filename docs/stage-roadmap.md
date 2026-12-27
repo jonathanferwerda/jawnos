@@ -277,8 +277,18 @@ transport; `GET /manager/stage/shows`, `POST /manager/stage/show`,
 `POST /manager/stage/show/go`, `POST /manager/stage/show/back` and `GET /manager/stage/state` are
 live (`docs/stage-shows.md`); the Guide has confirmed `show_go`/`show_back` capabilities and
 `stage_query` reads shows. A failed critical cue stops the show where it stands; a non-critical
-failure is reported and the show moves on. The cue UI, wall-clock/timecode cues and show files
-remain open.
+failure is reported and the show moves on. The cue UI and wall-clock/timecode cues remain
+open.
+
+**Show files landed 2026-12-27.** `JawnOS::Stage::Show::stage_show_export` builds a portable
+show file (`format => 'jawnos-stage-show'`, `format_version => 1`): the show's cue list plus
+the stored definition and version of every scene its cues name, with a scene the store does
+not hold named in `missing_scenes` rather than invented; a `path` also writes the JSON
+file. `stage_show_import` reads a file, JSON string or bundle into this house: absent scenes
+are saved (an existing scene is kept unless `replace => 1`), an existing show name is refused
+unless `replace => 1`, and the answer names `imported_scenes`, `kept_scenes`,
+`refused_scenes`, `resolved_scenes` and `unresolved_scenes`; the round trip is pinned by
+`t/stage-show-files.t` (`docs/stage-shows.md`).
 
 - A **look** is the lighting half of a cue: fixture/group values with a fade time.
 - A **show file** is the whole bundle: cue list, scenes, fixtures, audio plan reference, video
@@ -1301,7 +1311,8 @@ The remaining work, in order (check an item when it lands):
   the Follow action), the Guide `show_go`/`show_back` capabilities and `stage_query` shows,
   and the stored console deck read model (`JawnOS::Stage::Decks` through `/manager/stage/state`,
   covering the Audio plan/Music transport, Video screen map and Lights device list) also landed
-  on 2026-12-24. The console UI, deck UI, wall-clock/timecode cues and show files remain open.
+  on 2026-12-24, and the portable show file export/import on 2026-12-27
+  (`t/stage-show-files.t`). The console UI, deck UI and wall-clock/timecode cues remain open.
 - [ ] **7. Retire the legacy Stage settings rows** once no peer carries the pre-table build; the
   cross-version window is in `docs/stage-tables.md`.
 - [x] **8. Scene safety levels (2026-12-24).** A scene stores `safety` (`guest`, `home`, `trusted`;

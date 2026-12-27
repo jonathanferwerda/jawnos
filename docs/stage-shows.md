@@ -145,12 +145,43 @@ map with each quality cap, the `video` producer choice and its screens; the
 Lights deck lists the pin/relay/pwm/light devices and says `engine => 0`; the
 cue deck lists the shows and this machine's last cue and held flag per show.
 
+## Show files
+
+`stage_show_export($spec)` (in `JawnOS::Stage::Show`) turns a stored show into a portable
+show file. `$spec` names the show (`name`, or a bare name) and an optional `path` to write
+the JSON to. The file is:
+
+```json
+{
+  "format": "jawnos-stage-show",
+  "format_version": 1,
+  "show": { "name": "band_set", "room": "stage", "cues": [ ... ], "version": 4 },
+  "scenes": [ { "name": "party", "version": 2, "steps": [ ... ], ... } ],
+  "missing_scenes": [ "a_scene_the_store_does_not_hold" ]
+}
+```
+
+Every scene a cue names is carried as its stored definition and version; a scene the store
+does not hold is named in `missing_scenes`, never invented. The answer carries `file`, `json`
+and, when `path` was given, `path` and `bytes`.
+
+`stage_show_import($spec)` reads a show file back: `path` (a file), `file` (a decoded
+bundle) or `json` (the text), with an optional `replace => 1`. A wrong format, an unknown
+`format_version`, a missing show name or invalid JSON is refused with a named error. An
+existing show of the same name is refused (`exists => 1`) unless `replace` is set. The
+file's scenes are saved when absent; a scene the house already holds is kept (listed in
+`kept_scenes`) unless `replace` is set. The saved show is answered with `cue_count`, the
+scenes `imported_scenes`, `kept_scenes` and any `refused_scenes`, and every cue scene
+reference checked afterwards: `resolved_scenes` (the scene now exists here) and
+`unresolved_scenes` (the file named it but no scene is stored).
+
 ## What remains open
 
 - The show UI and the Audio/Video console deck UI; the staged confirmation for a
   loud cue is not split from the general show confirmation yet.
-- Wall-clock/timecode cues, show files pinning audio/video plan versions, and a
-  cross-machine show view.
+- Wall-clock/timecode cues, show files pinning the audio/video plan versions (the export
+  carries the show and its scene snapshots; the audio/video plan references remain to be
+  added), and a cross-machine show view.
 - Per-cue `delay_ms` waits; a cue currently runs its scene immediately and the
   scene's own `delay` steps are the only timing.
 - The lighting engine, PWM cues, and the Pioneer ISCP and Sonos adapters remain
