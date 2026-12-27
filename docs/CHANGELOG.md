@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-27
 
+- v0.1.7571 - phone: a blocked number later named keeps the block and shows the person's name (job 00000144)
 - v0.1.7570 - jawn-web: load and paint same-origin img images so Manager icon_set icons show
 - v0.1.7569 - jawn-web Android: A8.2 content-process ABI, guest binary and staging
 - v0.1.7568 - engine clock bridge: clean Manager startup (no warnings) (job 00000417)

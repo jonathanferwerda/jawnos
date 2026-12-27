@@ -404,16 +404,21 @@ sub phone_caller_choices {
 }
 
 # The desk's blacklist seen as calls: the numbers to refuse, each with whatever
-# the desk knew about it (a name when the request carried one, the note).
+# the desk knew about it (a name when the request carried one, the note). A
+# blocked number that is later named to a person keeps its block on the number
+# and shows that person's current name here, so the block reads the same as the
+# person's directory row and their cancelled calls.
 sub phone_blocked() {
+	my $names = &phone_names();
 	my @blocked;
 	foreach my $b ( @{&ticket_blacklist()} ) {
 		next unless ref $b eq 'HASH';
 		my $number = &ticket_contact_clean('phone', $b->{'phone'});
 		next unless $number;
+		my $known = $names->{$number} || '';
 		push @blocked, {
 			number => $number,
-			name => $b->{'name'} || '',
+			name => length $known ? &subs::format_name($known) : ($b->{'name'} || ''),
 			note => $b->{'note'} || '',
 			stamp => $b->{'timestamp'} || '',
 		};

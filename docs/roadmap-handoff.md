@@ -223,14 +223,16 @@ phone's own address book through the native `contact.save` bridge, and the
 phone's telephone check writes person lines added on another machine into the
 address book and folds any bare-number ghost into the person; an unchanged tick
 is only a local cache digest compare, so the sync costs nothing between real
-changes.
+changes. A blocked number that is later named keeps the block on the number:
+`phone_blocked` shows the person's current name (over a blank or stale blacklist
+label), the phone is still handed the number, the number's cancelled calls stay
+out of Recent, and the `ignore` event files the call as a cancelled phone
+appointment under the person's app (`t/phone-blacklist-named.t`).
 
 Still to do:
 - Unknown→known flow polish: the number-app → person rename/merge is in place;
   make the "keep existing vs keep new per setting" screen reachable on mobile
   (it is; verify) and consider the select-all shortcut above.
-- Blacklist: blocked-number calls are filed as cancelled; confirm naming/blacklist
-  edge cases (a blocked number that is later named).
 
 ## Native app (Android) — `~/jawnos-app/termux-app` (branch `jawnos`, remote `fork`)
 
