@@ -1,3 +1,4 @@
+#!/usr/bin/perl
 # tests-for: perl/jobs.pl
 # covers:    the LAN presence beacon sends promptly after start, then repeats
 #            on a low-power cadence, still heartbeating and sending each pass.
@@ -17,8 +18,8 @@ ok($beacon, 'the LAN presence beacon is still one named job');
 like($beacon, qr/^\tsleep 6;/m,
 	'the first notice goes out promptly after start');
 like($beacon,
-	qr/while \(1\) \{\s*&subs::subprocessor_heartbeat\(\);\s*eval \{ &subs::lan_presence_send\(\); \};\s*sleep 15;\s*\}/s,
-	'the loop heartbeats, sends a notice, then waits the fifteen-second cadence');
+	qr/while \(1\) \{\s*&subs::subprocessor_heartbeat\(\);\s*eval \{ &subs::lan_presence_send\(\); \};\s*sleep &subs::power_phone_saver_delay\(15\);\s*\}/s,
+	'the loop heartbeats, sends a notice, then waits the fifteen-second cadence (four times with the phone saver)');
 unlike($beacon, qr/\bsleep 5;/,
 	'and no longer wakes the LAN every five seconds');
 like($jobs, qr/'lan presence beacon' => \\&job_lan_presence_beacon/,

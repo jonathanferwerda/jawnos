@@ -5,6 +5,9 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-27
 
+- v0.1.7579 - tests: follow the phone saver delay in the LAN beacon and house levels cadence pins
+- docs: app 0.118.562 release note for the phone power saver bridge
+- power: idle saver after screen off, phone battery saver and phone saver, XFCE screen timer (job 00000479)
 - v0.1.7578 - downloads: the app release names 0.118.563 (jawnos-app-1561-0.118.563.apk)
 - v0.1.7577 - downloads: the app release names 0.118.562 (jawnos-app-1560-0.118.562.apk)
 - v0.1.7576 - Teams board: open a team as a centered overlay dialog (agents, jobs, mailbox)

@@ -1,3 +1,4 @@
+#!/usr/bin/perl
 # tests-for: lib/JawnOS/Domain/Lan.pm lib/JawnOS/Domain/House.pm perl/President.pl perl/jobs.pl
 use strict;
 use warnings;
@@ -34,7 +35,7 @@ like($house, qr/\$quiet > 10000/, 'a returning peer wakes the reconnector');
 my $jobs = read_file("$root/perl/jobs.pl");
 my ($levels) = $jobs =~ /(sub job_house_levels \{.*?\n\})/s;
 ok($levels, 'the house levels loop is still one block');
-like($levels, qr/\bsleep 5;/, 'the fast levels slice waits five seconds');
+like($levels, qr/\bsleep &subs::power_phone_saver_delay\(5\);/, 'the fast levels slice waits five seconds (four times with the phone saver)');
 unlike($levels, qr/\bsleep 2;/, 'and no longer wakes every two seconds');
 
 done_testing();
