@@ -6857,4 +6857,33 @@ Tests: crate `image_decode`/`layout` tests, `tests/icon_images.rs`
   still to be measured with the new numbers; this slice stops the log spam and makes the
   next table run name the numbers.
 
+### jawnos-compositor + jawn-web: window identity/geometry and the video engine native picture landed 2026-12-27 (job 00000513 fixes 2-3)
+
+- **Desktop window identity and saved geometry:** `jawn_web_shell` passes `--window-id jawnos-desktop`
+  to the host (`engine/crates/jawn-web/src/bin/jawn_web.rs`: `--window-id` opens the Wayland
+  toplevel with that xdg app_id via `open_with_app_id`, without a page-row binding), so the
+  compositor lists the Manager view as a native window with app `jawnos-desktop` and its own
+  JawnOS titlebar and native controls. After spawning the host, `Shell.run` starts
+  `place_desktop_window`, which finds that row in the compositor `list` and restores
+  `desktop.json` (`window_x/y/width/height` inside the usable area, or `fullscreen` /
+  maximised) through the compositor `move` IPC instead of the floating 956x516 default.
+- **Video engine native picture on Wayland:** `jawn_web_shell.capability_js()` injects
+  `window.JawnDesktop.videoHost = {kind: "jawn-web", api: 1, canEmbed: false, embedded: false,
+  native: <available>, captions: false}` (via `bridge.video_host_js(..., native=...,
+  kind="jawn-web")`) when GStreamer's `waylandsink`, `qtdemux`, `h264parse`, `videoconvert`
+  and an H.264 decoder are present. `BridgeActions` handles the Music `video_native`
+  contract with `video_wayland.WaylandVideoHost`: the engine's loopback stream is decoded by a
+  `jawnos-video-picture` GStreamer helper (its own xdg toplevel, app `jawnos-video-picture`)
+  and placed at the page's picture rect with the compositor `move` IPC
+  (`page_to_screen_rect` maps viewport CSS px to compositor layout px using the desktop
+  window row). `hide`/`pause`/`resume`/`rect`/`behind` are answered; windowed and theatre
+  modes show the picture and fullscreen "behind" is refused with a named error (the jawn-web
+  surface is opaque and the compositor has no lower-than-page video row), so fullscreen keeps
+  the page fallback. `video_embed` answers `unavailable` (no child QWebEngineView exists).
+  Tests: `desktop/tests/test_video_wayland.py`, `desktop/tests/test_jawn_web_shell.py`
+  (`test_video_native_bridge_shows_the_wayland_picture`, `test_place_desktop_window_*`,
+  `test_capability_js_advertises_the_jawn_web_video_host`,
+  `test_host_argv_names_the_desktop_window_for_the_compositor`), `t/185-desktop-qt-shell.t`,
+  `t/2175-jawn-web-desktop-shell.t`.
+
 

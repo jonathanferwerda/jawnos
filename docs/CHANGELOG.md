@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-27
 
+- v0.1.7618 - desktop: jawn-web compositor window identity/geometry and video engine native picture on Wayland (job 00000520)
 - v0.1.7617 - Coding: budget-free team wait (team wait / receive --wait / peasant await)
 - v0.1.7616 - ide claims: per-team system prompt saved on the roster, sent with Play and assign
 - v0.1.7615 - jawn-web: HTMLImageElement size properties and computed visibility/opacity

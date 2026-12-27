@@ -31,7 +31,7 @@ fn usage() {
         "usage: jawn-web [render|host] [--width N] [--height N] [--out FILE] \
          [--seconds N] [--settle-ms N] [--title TEXT] [--runtime NAME] [--url URL] \
          [--first-party] [--route-bridge] [--content-view --app-id ID] \
-         [--rect X,Y,W,H] [FILE]"
+         [--window-id ID] [--rect X,Y,W,H] [FILE]"
     );
 }
 
@@ -216,6 +216,18 @@ fn content_view_page_id(app_id: &str) -> String {
         .next()
         .unwrap_or("")
         .to_string()
+}
+
+/// The Wayland app_id (xdg identity) a host toplevel opens with, or '' when
+/// the toplevel has no identity. A content-view row uses the page-surface
+/// app_id (`--app-id`); `--window-id` names a plain window (for example the
+/// desktop Manager view) so the compositor can remember its app and geometry.
+fn host_window_identity(content_view: bool, content_app_id: &str, window_id: &str) -> String {
+    if content_view {
+        content_app_id.to_string()
+    } else {
+        window_id.trim().to_string()
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -695,6 +707,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut route_bridge = false;
     let mut content_view = false;
     let mut content_app_id_arg: Option<String> = None;
+    let mut window_id_arg: Option<String> = None;
     let mut rect_size: Option<(u32, u32)> = None;
     let mut settle_ms: Option<u64> = None;
 
@@ -745,6 +758,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
             "--content-view" | "--view" => {
                 content_view = true;
+            }
+            "--window-id" | "--app-identity" => {
+                window_id_arg = Some(args.next().ok_or("--window-id wants an id")?);
             }
             "--app-id" | "--page-window" => {
                 let value = args.next().ok_or("--app-id wants an id")?;
@@ -966,8 +982,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         return Ok(());
     }
 
-    let mut window = if content_view {
-        jawn_ui::WaylandWindow::open_with_app_id(&title, &content_app_id, width, height)?
+    let window_identity = host_window_identity(
+        content_view,
+        &content_app_id,
+        window_id_arg.as_deref().unwrap_or(""),
+    );
+    let mut window = if !window_identity.is_empty() {
+        jawn_ui::WaylandWindow::open_with_app_id(&title, &window_identity, width, height)?
     } else {
         jawn_ui::WaylandWindow::open(&title, width, height)?
     };
@@ -1177,6 +1198,19 @@ mod tests {
             throttle.record("b", 22_000).as_deref(),
             Some("b (repeated 2 more time(s) since the last line)")
         );
+    }
+
+    #[test]
+    fn window_identity_follows_the_content_view_or_window_id() {
+        assert_eq!(
+            host_window_identity(true, "jawnos-window:window_10", "x"),
+            "jawnos-window:window_10"
+        );
+        assert_eq!(
+            host_window_identity(false, "jawnos-window:window_10", " jawnos-desktop "),
+            "jawnos-desktop"
+        );
+        assert_eq!(host_window_identity(false, "", ""), "");
     }
 
     #[test]

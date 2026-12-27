@@ -1661,3 +1661,13 @@ cargo test -p jawn-video
 The default `jawn-audio` build is unchanged. Phase 0's measurement is complete
 (`docs/video-engine-phase0.md`); the live gate and the remaining work are in §8
 and §9.
+
+**jawn-web + jawnos-compositor native picture (2026-12-27, job 00000513):** the Qt shell's
+`video_native` host was unavailable on Wayland (xvimagesink is X11). The jawn-web desktop
+shell now advertises `JawnDesktop.videoHost.native` when GStreamer's `waylandsink` pipeline is
+available and answers Music's `video_native` contract with `desktop/jawnos_desktop/video_wayland.py`:
+a `jawnos-video-picture` helper decodes the engine's loopback stream onto waylandsink and the
+shell places that toplevel at the page's picture rect with the jawnos-compositor `move` IPC.
+Windowed and theatre modes play; fullscreen "behind" and captions are refused with named
+reasons (the jawn-web surface is opaque, the compositor has no lower-than-page video row, and
+the waylandsink shell draws no caption overlay), so those runs keep the page fallback.

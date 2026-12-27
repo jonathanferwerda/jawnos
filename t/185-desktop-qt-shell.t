@@ -233,9 +233,9 @@ like($bridge, qr/MEDIA_MONITOR_JS/, 'and the media monitor the keep-awake uses')
 # whether this build can place a child QWebEngineView over it. The marker is
 # absent on an external page, so Music keeps its in-page <video>; inside the
 # shell it is present, and canEmbed is the effective (env-gated) capability.
-like($bridge, qr/def video_host_flags\(hostable, embed_supported=False\)/,
+like($bridge, qr/def video_host_flags\(hostable, embed_supported=False[^)]*\)/,
 	'one pure decision for the video-host marker');
-like($bridge, qr/def video_host_js\(hostable, embed_supported=False\)/,
+like($bridge, qr/def video_host_js\(hostable, embed_supported=False[^)]*\)/,
 	'and one page script built from it');
 like($qt, qr/bridge\.video_host_js\(True, video_embed_enabled\(\)\)/,
 	'the shell injects the marker with the effective capability');

@@ -4129,6 +4129,20 @@ open on job 00000418.
   `layout_api::tests::image_info_reports_cached_natural_size_and_complete`,
   `dom_bindings::tests::jawnjs_image_element_props_and_computed_visibility_opacity`;
   `cargo test -p jawn-web --lib --features jawnjs` (856 passed).
+### jawn-web desktop shell window identity/geometry and video native picture landed 2026-12-27 (job 00000513 fixes 2-3)
+
+- **Window identity and saved geometry:** the desktop jawn-web host opens with `--window-id
+  jawnos-desktop` (an xdg app identity, no page-row binding); the compositor lists it as
+  native app `jawnos-desktop` and `jawn_web_shell.place_desktop_window` restores the
+  `desktop.json` geometry (x/y/w/h inside the usable area, fullscreen, maximised) through the
+  compositor `move`/`fullscreen` IPC instead of the floating 956x516 default.
+- **Video engine native picture on the compositor:** `JawnDesktop.videoHost` is injected with
+  `kind: "jawn-web"` and `native: true` when `video_wayland.available()` finds GStreamer's
+  `waylandsink` pipeline; `BridgeActions` answers Music's `video_native` ops with
+  `video_wayland.WaylandVideoHost` (a `jawnos-video-picture` waylandsink xdg toplevel placed by
+  the compositor `move` IPC at the page picture rect). Windowed/theatre play; fullscreen
+  "behind" is refused with a named error; `video_embed` answers `unavailable`. Tests:
+  `desktop/tests/test_video_wayland.py`, `desktop/tests/test_jawn_web_shell.py`, `t/185`, `t/2175`.
 
 
 

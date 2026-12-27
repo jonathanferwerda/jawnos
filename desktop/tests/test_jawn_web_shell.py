@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# tests-for: desktop/jawnos_desktop/jawn_web_shell.py desktop/jawnos_desktop/bridge.py desktop/jawnos_desktop/video_wayland.py desktop/jawnos_desktop/video_native.py
 """Tests for the jawn-web desktop shell adapter (job 00000248).
 
 Pure checks of the injected record/bridge shim, the host argv, the bridge
@@ -140,6 +141,156 @@ class ShellAdapterTests(unittest.TestCase):
         self.assertEqual(argv[argv.index("--width") + 1], "900")
         self.assertEqual(argv[argv.index("--height") + 1], "600")
         self.assertEqual(argv[argv.index("--title") + 1], "JawnOS")
+
+    def test_host_argv_names_the_desktop_window_for_the_compositor(self):
+        view = shell.Shell("/opt/perl/web/jawn-web", "jawnjs",
+                           "https://host:3000/manager")
+        argv = view.host_argv()
+        self.assertEqual(argv[argv.index("--window-id") + 1], "jawnos-desktop")
+        self.assertNotIn("--content-view", argv)
+
+    def test_capability_js_advertises_the_jawn_web_video_host(self):
+        with unittest.mock.patch("jawnos_desktop.video_wayland.available",
+                                 return_value=True):
+            js = shell.capability_js()
+        self.assertIn("window.jawnosVideoHost", js)
+        self.assertIn('"kind": "jawn-web"', js)
+        self.assertIn('"native": true', js)
+        self.assertIn('"captions": false', js)
+        self.assertIn('"canEmbed": false', js)
+        with unittest.mock.patch("jawnos_desktop.video_wayland.available",
+                                 return_value=False):
+            plain = shell.capability_js()
+        self.assertNotIn('"native": true', plain)
+
+    def test_place_desktop_window_restores_the_saved_geometry(self):
+        calls = []
+        responses = [
+            {"ok": True, "usable": [0, 30, 1366, 738],
+             "windows": [{"kind": "native", "id": 3, "app": "other"}]},
+            {"ok": True, "usable": [0, 30, 1366, 738],
+             "windows": [{"kind": "native", "id": 5, "app": "jawnos-desktop",
+                          "x": 205, "y": 141, "w": 956, "h": 516}]},
+            {"ok": True},
+        ]
+
+        def request(cmd):
+            calls.append(cmd)
+            return responses.pop(0) if len(responses) > 1 else responses[0]
+
+        settings = {"window_x": 0, "window_y": 0,
+                    "window_width": 1366, "window_height": 738}
+        out = shell.place_desktop_window(settings, request=request, timeout=10.0,
+                                         sleep=lambda s: None,
+                                         now=iter(range(0, 100)).__next__)
+        self.assertTrue(out["ok"])
+        self.assertEqual(out["window"], 5)
+        self.assertIn("move 5 0 30 1366 738", calls)
+
+    def test_place_desktop_window_fullscreen_and_maximized(self):
+        def fake_request(calls):
+            def request(cmd):
+                calls.append(cmd)
+                if cmd == "list":
+                    return {"ok": True, "usable": [0, 30, 1366, 738],
+                            "windows": [{"kind": "native", "id": 5,
+                                         "app": "jawnos-desktop"}]}
+                return {"ok": True}
+            return request
+
+        calls = []
+        out = shell.place_desktop_window({"fullscreen": True},
+                                         request=fake_request(calls), timeout=0.5,
+                                         sleep=lambda s: None,
+                                         now=iter(range(0, 100)).__next__)
+        self.assertTrue(out["fullscreen"])
+        self.assertIn("fullscreen 5", calls)
+        calls = []
+        out = shell.place_desktop_window(
+            {"maximized": True, "window_width": 400, "window_height": 300},
+            request=fake_request(calls), timeout=0.5, sleep=lambda s: None,
+            now=iter(range(0, 100)).__next__)
+        self.assertEqual(out["rect"], [0, 30, 1366, 738])
+        calls = []
+        out = shell.place_desktop_window({}, request=fake_request(calls),
+                                         timeout=0.5, sleep=lambda s: None,
+                                         now=iter(range(0, 100)).__next__)
+        self.assertFalse(out["ok"])
+        self.assertIn("geometry", out["error"])
+
+    def test_video_native_bridge_shows_the_wayland_picture(self):
+        class Host:
+            def __init__(self):
+                self.shown = []
+                self.moved = []
+                self.hidden = 0
+                self.paused = []
+            def show(self, port, rect, behind=False, start_test=False):
+                self.shown.append((port, rect, behind))
+                return {"ok": True, "sink": "waylandsink"}
+            def move(self, rect):
+                self.moved.append(rect)
+                return True
+            def set_behind(self, on):
+                return not on
+            def set_paused(self, on):
+                self.paused.append(on)
+                return True
+            def hide(self):
+                self.hidden += 1
+
+        host = Host()
+        token = "a" * 40
+        record = {"v": 1, "port": 8123, "stream": "fmp4",
+                  "exp": 9999999999.0, "route": "/manager/music/video/mse",
+                  "token": token}
+
+        def request(cmd):
+            if cmd == "list":
+                return {"ok": True, "windows": [{
+                    "kind": "native", "id": 5, "app": "jawnos-desktop",
+                    "x": 100, "y": 40, "w": 1000, "h": 800}]}
+            return {"ok": True}
+
+        def read_record(tok, *args, **kwargs):
+            return record if tok == token else None
+
+        actions = shell.BridgeActions(view_size=(1000, 800),
+                                      video_host=lambda: host, request=request)
+        with unittest.mock.patch("jawnos_desktop.video_native.read_native_record",
+                                 side_effect=read_record):
+            shown = actions.handle({
+                "action": "video_native", "op": "show", "port": 8123,
+                "stream": "fmp4", "token": token,
+                "rect": {"x": 10, "y": 20, "width": 300, "height": 200},
+                "dpr": 1.0})
+            self.assertTrue(shown["ok"])
+            self.assertEqual(host.shown[0], (8123, (110, 60, 300, 200), False))
+            rect = actions.handle({
+                "action": "video_native", "op": "rect", "token": token,
+                "dpr": 1.0,
+                "rect": {"x": 30, "y": 40, "width": 200, "height": 100}})
+            self.assertTrue(rect["ok"])
+            self.assertEqual(host.moved[-1], (130, 80, 200, 100))
+            behind = actions.handle({
+                "action": "video_native", "op": "behind", "behind": True,
+                "token": token})
+            self.assertFalse(behind["ok"])
+            self.assertIn("behind", behind["error"])
+            paused = actions.handle({
+                "action": "video_native", "op": "pause", "token": token})
+            self.assertTrue(paused["ok"])
+            self.assertEqual(host.paused[-1], True)
+            hidden = actions.handle({
+                "action": "video_native", "op": "hide", "token": token})
+            self.assertTrue(hidden["ok"])
+            self.assertEqual(host.hidden, 1)
+            unauthorized = actions.handle({
+                "action": "video_native", "op": "show", "port": 1,
+                "stream": "x", "token": "bad"})
+            self.assertFalse(unauthorized["ok"])
+            embed = actions.handle({"action": "video_embed", "op": "show"})
+            self.assertFalse(embed["ok"])
 
     def test_untrusted_argv_never_uses_first_party_or_the_route_bridge(self):
         argv = shell.untrusted_host_argv(

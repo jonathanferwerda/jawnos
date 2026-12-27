@@ -143,7 +143,8 @@ VIDEO_HOST_KIND = "qwebengine"
 VIDEO_HOST_API = 1
 
 
-def video_host_flags(hostable, embed_supported=False):
+def video_host_flags(hostable, embed_supported=False, *, native=False,
+                     captions=False, kind=VIDEO_HOST_KIND):
     """The capability record advertised by the shell, or None.
 
     ``hostable`` is False for any page not hosted by the desktop shell (a plain
@@ -151,19 +152,27 @@ def video_host_flags(hostable, embed_supported=False):
     ``embed_supported`` is the shell's own capability: this build can place a
     native child QWebEngineView over the page. The marker is still exposed when
     it is false, so the web app can tell "inside our shell, but no embed" from
-    "not our shell at all".
+    "not our shell at all". ``kind`` names the hosting engine (``jawn-web`` for
+    the standalone Wayland shell), and ``native``/``captions`` advertise the
+    native video picture host (windowed/theatre) and an over-picture caption
+    line.
     """
     if not hostable:
         return None
-    return {
-        "kind": VIDEO_HOST_KIND,
+    flags = {
+        "kind": kind,
         "api": VIDEO_HOST_API,
         "canEmbed": bool(embed_supported),
         "embedded": False,
     }
+    if native:
+        flags["native"] = True
+        flags["captions"] = bool(captions)
+    return flags
 
 
-def video_host_js(hostable, embed_supported=False):
+def video_host_js(hostable, embed_supported=False, *, native=False,
+                  captions=False, kind=VIDEO_HOST_KIND):
     """The page script that advertises native video hosting, or ''.
 
     Two globals, both absent on an external page:
@@ -180,12 +189,13 @@ def video_host_js(hostable, embed_supported=False):
     ``canEmbed`` is the build capability. The script is idempotent and runs at
     document creation, after the desktop marker, so JawnDesktop already exists.
     """
-    flags = video_host_flags(hostable, embed_supported)
+    flags = video_host_flags(hostable, embed_supported, native=native,
+                             captions=captions, kind=kind)
     if flags is None:
         return ""
     return (
         "(function () {\n"
-        "  window.jawnosVideoHost = " + json.dumps(VIDEO_HOST_KIND) + ";\n"
+        "  window.jawnosVideoHost = " + json.dumps(kind) + ";\n"
         "  window.JawnDesktop = window.JawnDesktop || {};\n"
         "  window.JawnDesktop.videoHost = " + json.dumps(flags) + ";\n"
         "})();\n"

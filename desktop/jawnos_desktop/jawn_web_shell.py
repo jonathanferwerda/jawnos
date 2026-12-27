@@ -62,6 +62,9 @@ DEFAULT_WIDTH = 1100
 DEFAULT_HEIGHT = 820
 BRIDGE_PREFIX = "/__jawn_bridge/"
 WS_TUNNEL_PREFIX = "/__jawn_ws/"
+# The Wayland app_id of the desktop jawn-web toplevel: the compositor lists it as
+# a native window with this app, and the shell places it at the saved geometry.
+DESKTOP_WINDOW_APP_ID = "jawnos-desktop"
 
 # Request/response headers the proxy never forwards; Host and Content-Length
 # are rewritten for the upstream request, Content-Length for the reply.
@@ -174,13 +177,23 @@ def login_session(jawn_dir=None, timeout=6.0):
 def capability_js():
     """The marker, capability floor and bridge detection the page starts with."""
     caps = engine.declared_capabilities("jawn-web")
-    return "\n".join([
+    try:
+        from . import video_wayland
+        native_video = video_wayland.available()
+    except Exception:
+        native_video = False
+    lines = [
         bridge.DESKTOP_MARKER_JS,
         engine.caps_js("jawn-web", caps),
         degrade_js(caps),
         bridge.BROWSE_BRIDGE_JS,
         bridge.MEDIA_MONITOR_JS,
-    ])
+        # Advertise this engine and its native video picture host so Music (and
+        # any other page) feature-detects the jawn-web way, not a plain browser.
+        bridge.video_host_js(True, False, native=native_video, captions=False,
+                             kind="jawn-web"),
+    ]
+    return "\n".join(lines)
 
 
 def degrade_js(caps):
@@ -303,6 +316,77 @@ def _spawn(argv, log_name="jawn-web-bridge.log"):
         return False
 
 
+def place_desktop_window(settings, app_id=DESKTOP_WINDOW_APP_ID, request=None,
+                         timeout=3.0, sleep=time.sleep, now=time.monotonic):
+    """Place the desktop jawn-web window at the saved desktop.json geometry.
+
+    The host opens a native toplevel with ``--window-id <app_id>``; the
+    compositor lists it as a native row whose ``app`` is that id. This finds the
+    row once it maps and asks the compositor to move/size it to the saved
+    window_x/window_y/window_width/window_height inside the usable area (or
+    fullscreen/maximised when the settings say so). Returns the placement
+    record without raising.
+    """
+    from . import compositor_ipc
+    req = request if request is not None else compositor_ipc.request
+    settings = settings if isinstance(settings, dict) else {}
+    deadline = now() + float(timeout or 0)
+    data = None
+    row = None
+    while True:
+        reply = req("list")
+        data = reply if isinstance(reply, dict) else None
+        for candidate in (data or {}).get("windows") or []:
+            if not isinstance(candidate, dict):
+                continue
+            if str(candidate.get("kind") or "") != "native":
+                continue
+            if str(candidate.get("app") or "") == app_id:
+                row = candidate
+                break
+        if row is not None or now() >= deadline:
+            break
+        sleep(0.08)
+    if row is None or row.get("id") is None:
+        return {"ok": False, "error": "no desktop window row"}
+    row_id = row["id"]
+    if settings.get("fullscreen"):
+        req("fullscreen %s" % row_id)
+        return {"ok": True, "window": row_id, "fullscreen": True}
+    try:
+        usable = list((data or {}).get("usable") or [])
+        ux = int(usable[0] or 0) if len(usable) > 0 else 0
+        uy = int(usable[1] or 0) if len(usable) > 1 else 0
+        uw = int(usable[2] or 0) if len(usable) > 2 else 0
+        uh = int(usable[3] or 0) if len(usable) > 3 else 0
+    except (TypeError, ValueError):
+        ux = uy = uw = uh = 0
+    try:
+        wx = int(settings.get("window_x") or 0)
+        wy = int(settings.get("window_y") or 0)
+        ww = int(settings.get("window_width") or 0)
+        wh = int(settings.get("window_height") or 0)
+    except (TypeError, ValueError):
+        wx = wy = ww = wh = 0
+    if ww <= 0 or wh <= 0:
+        return {"ok": False, "error": "no saved window geometry", "window": row_id}
+    if settings.get("maximized") and uw > 0 and uh > 0:
+        wx, wy, ww, wh = 0, 0, uw, uh
+    if uw > 0 and ww > uw:
+        ww = uw
+    if uh > 0 and wh > uh:
+        wh = uh
+    x = ux + max(0, wx)
+    y = uy + max(0, wy)
+    if uw > 0 and x + ww > ux + uw:
+        x = max(ux, ux + uw - ww)
+    if uh > 0 and y + wh > uy + uh:
+        y = max(uy, uy + uh - wh)
+    reply = req("move %s %d %d %d %d" % (row_id, x, y, ww, wh))
+    ok = bool(reply.get("ok")) if isinstance(reply, dict) else True
+    return {"ok": ok, "window": row_id, "rect": [x, y, ww, wh]}
+
+
 class BridgeActions:
     """Answers to the page's house bridge messages (``BridgeActions.handle``).
 
@@ -312,7 +396,8 @@ class BridgeActions:
 
     def __init__(self, manager_url="", spawn=None, launcher=None, pubkey=None,
                  sign=None, sidecar=None, native=None, apps=None,
-                 inhibitor=None):
+                 inhibitor=None, video_host=None, view_size=None,
+                 window_app=DESKTOP_WINDOW_APP_ID, request=None):
         self.manager_url = manager_url
         self.spawn = spawn or _spawn
         self.launcher = launcher or bridge.browse_launcher
@@ -323,6 +408,11 @@ class BridgeActions:
         self.apps = apps
         self.inhibitor = inhibitor
         self.media = {"audio": False, "video": False}
+        self.video_host_factory = video_host or self._default_video_host
+        self.video_state = {}
+        self.view_size = view_size
+        self.window_app = window_app
+        self.request = request
 
     def _apps_module(self):
         if self.apps is not None:
@@ -357,6 +447,10 @@ class BridgeActions:
             if action in ("native_apps", "native_launch", "sway_windows",
                           "sway_window_action", "sway_desk", "page_windows"):
                 return self._native(action, args)
+            if action == "video_native":
+                return self._video_native(message)
+            if action == "video_embed":
+                return {"ok": False, "error": "unavailable"}
             if action == "open_manager":
                 return {"ok": False, "error": "unavailable"}
         except Exception:
@@ -378,12 +472,101 @@ class BridgeActions:
             pass
 
     def shutdown(self):
-        """Release the media inhibitor when the view ends."""
+        """Release the media inhibitor and any native picture when the view ends."""
+        try:
+            host = (self.video_state or {}).get("host")
+            if host is not None:
+                host.hide()
+            self.video_state.clear()
+        except Exception:
+            pass
         try:
             if self.inhibitor is not None:
                 self.inhibitor.uninhibit()
         except Exception:
             pass
+
+    # ------------------------------------------------------------------
+    # video engine native picture (Music's video_native bridge contract)
+    # ------------------------------------------------------------------
+
+    def _default_video_host(self):
+        from . import video_wayland
+        return video_wayland.WaylandVideoHost(request=self.request)
+
+    def _video_rect(self, message):
+        """The page's picture rect (viewport CSS px) in compositor layout px."""
+        from . import video_wayland
+        rect = message.get("rect")
+        dpr = message.get("dpr") or 1.0
+        view = self.view_size() if callable(self.view_size) else self.view_size
+        view = view or (0, 0)
+        row = None
+        if self.window_app:
+            row = video_wayland.window_row(self.window_app, self.request)
+        if row is None:
+            return None
+        return video_wayland.page_to_screen_rect(rect, dpr, view, row)
+
+    def _video_native(self, message):
+        from . import video_native
+        state = self.video_state if isinstance(self.video_state, dict) else {}
+        request, refusal = video_native.authorize_native_request(message, state)
+        if refusal is not None:
+            return refusal
+        op = request["op"]
+        host = state.get("host")
+        if op == "hide":
+            if host is not None:
+                host.hide()
+            video_native.unpin_native_state(state)
+            return {"ok": True}
+        if op in ("pause", "resume"):
+            if host is None or not host.set_paused(op == "pause"):
+                return {"ok": False, "error": "not showing"}
+            return {"ok": True}
+        if op == "caption":
+            return {"ok": False, "error": "unavailable"}
+        if op == "behind":
+            if host is None:
+                return {"ok": False, "error": "not showing"}
+            if not host.set_behind(bool(message.get("behind"))):
+                return {"ok": False,
+                        "error": "behind is not supported on the Wayland compositor"}
+            return {"ok": True}
+        if op == "rect":
+            if host is None:
+                return {"ok": False, "error": "not showing"}
+            rect = self._video_rect(message)
+            if rect is None:
+                return {"ok": False, "error": "bad rect"}
+            host.move(rect)
+            return {"ok": True}
+        if op == "show":
+            if bool(message.get("behind")):
+                return {"ok": False,
+                        "error": "behind is not supported on the Wayland compositor"}
+            rect = self._video_rect(message)
+            if rect is None:
+                return {"ok": False, "error": "bad rect"}
+            if host is None:
+                host = self.video_host_factory()
+                state["host"] = host
+            if request.get("rebuild"):
+                host.hide()
+            video_native.unpin_native_state(state)
+            try:
+                result = host.show(request["port"], rect, False,
+                                   start_test=bool(request.get("test")))
+            except Exception as error:  # noqa: BLE001 - the bridge answers one line
+                return {"ok": False, "error": str(error)}
+            if result.get("ok"):
+                if request.get("test"):
+                    state["native_test"] = True
+                elif request.get("record"):
+                    video_native.pin_native_state(state, request["record"])
+            return result
+        return {"ok": False, "error": "bad op"}
 
     def _browse(self, message):
         url = str(message.get("url") or "")
@@ -804,7 +987,18 @@ class Shell:
         self.title = title
         self.jawn_dir = jawn_dir
         self.token = token or secrets.token_urlsafe(18)
-        self.actions = actions or BridgeActions(manager_url=manager_url)
+        self.actions = actions or BridgeActions(
+            manager_url=manager_url,
+            view_size=lambda: (self.width, self.height),
+            window_app=DESKTOP_WINDOW_APP_ID)
+        try:
+            self.actions.window_app = getattr(self.actions, "window_app", "") or DESKTOP_WINDOW_APP_ID
+            self.actions.view_size = (getattr(self.actions, "view_size", None)
+                                      or (lambda: (self.width, self.height)))
+        except Exception:
+            pass
+        self.settings = None
+        self.place_window = True
         self.local_origin = ""
         self._server = None
         self._thread = None
@@ -886,6 +1080,7 @@ class Shell:
             "--runtime", self.runtime,
             "--first-party",
             "--route-bridge",
+            "--window-id", DESKTOP_WINDOW_APP_ID,
             "--title", self.title,
             "--width", str(self.width),
             "--height", str(self.height),
@@ -902,6 +1097,17 @@ class Shell:
             if self.jawn_dir:
                 env.setdefault("JAWNOS_ROOT", self.jawn_dir)
             proc = subprocess.Popen(self.host_argv() + [path], env=env)
+            if getattr(self, "place_window", True):
+                try:
+                    from . import compositor_ipc
+                    if compositor_ipc.available():
+                        settings = (self.settings if isinstance(self.settings, dict)
+                                    else core.load_settings())
+                        threading.Thread(
+                            target=place_desktop_window, args=(settings,),
+                            name="jawn-web-window-place", daemon=True).start()
+                except Exception:
+                    pass
             try:
                 return proc.wait(timeout=timeout)
             except subprocess.TimeoutExpired:
@@ -1775,6 +1981,7 @@ def main(argv=None):
                   opener=opener, jar=jar, upstream=upstream,
                   width=width, height=height, title=args.title,
                   jawn_dir=jawn_dir)
+    shell.settings = settings
     return shell.run(timeout=args.seconds)
 
 
