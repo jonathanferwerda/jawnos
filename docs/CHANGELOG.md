@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-27
 
+- v0.1.7615 - jawn-web: HTMLImageElement size properties and computed visibility/opacity
 - v0.1.7614 - job take refuses a path already covered by a live claim or job
 - v0.1.7613 - Clothesline: tighten anticipatory habit confidence and near-future horizon
 - v0.1.7612 - downloads: the app release names 0.118.569 (jawnos-app-1567-0.118.569.apk)

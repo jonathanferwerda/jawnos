@@ -6832,6 +6832,14 @@ Tests: crate `image_decode`/`layout` tests, `tests/icon_images.rs`
 
 `UiGallery` (lib/JawnOS/Domain/UiGallery.pm) ports the Gallery app (gallery_home/gallery_album) to a read-only protocol screen: home lists the appointment-file albums from `GuideGallery::_guide_gallery_tiles` (images/videos; audio recordings stay in the spoken answer), opening an album lists its tiles with Back/Refresh and scroll/key navigation. It reuses the existing controller/session-free tile reader, registers through `UiProtocol`, and is covered in t/2111-engine-ui-apps.t.
 
+### HTMLImageElement size properties and computed visibility/opacity landed 2026-12-27 (job 00000519)
+
+- The DOM element shim reports `img` `width`/`height` (content attribute or the cached
+  natural size), `naturalWidth`/`naturalHeight` and `complete` from the Page's image cache
+  (`__jawn_dom_image_info`, `layout_api::image_info_json`, `LayoutBindings::with_images`),
+  and `getComputedStyle` adds `visibility` and `opacity`. Details:
+  `docs/engine-a-compatibility.md` section 61.
+
 ### jawn-web host pump-error log throttle and heap diagnostics landed 2026-12-27 (job 00000513)
 
 - **Live table finding:** the jawn-web Manager host left running on the jawnos-compositor

@@ -934,6 +934,7 @@ impl Page {
         )
         .with_visible(self.visible.clone())
         .with_animations(self.css_animations.clone())
+        .with_images(self.image_cache.clone())
     }
 
     /// Set the host's `prefers-reduced-motion` preference. CSS media rules,

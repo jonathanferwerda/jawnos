@@ -4113,6 +4113,23 @@ open on job 00000418.
   `a49_real_manager_js` (5).
 - Gallery app ported to a read-only protocol screen (`UiGallery`, t/2111): album home and album tile view over the existing GuideGallery tile reader, with Back/Refresh and scroll/key navigation.
 
+## 61. HTMLImageElement size properties and computed visibility/opacity landed 2026-12-27 (job 00000519)
+
+- The DOM element shim reports `HTMLImageElement` `width`/`height` (the content
+  attribute parsed as a number, else the cached natural size, else 0),
+  `naturalWidth`/`naturalHeight` and `complete` (true for an empty `src` or a
+  source the Page's image cache has resolved, success or failure). A new
+  `__jawn_dom_image_info` host function reads the cache through
+  `layout_api::image_info_json`; `LayoutBindings` carries the Page's
+  `ImageCache` (`with_images`). `canvas` keeps its own width/height properties.
+- `getComputedStyle()` reports `visibility` (`visible`/`hidden`) and `opacity`
+  (`1`, `0.5`, `0`) from `ComputedStyle.visibility`/`opacity` in
+  `layout_api::computed_style_json`.
+- Tests: `layout_api::tests::computed_style_reports_visibility_and_opacity`,
+  `layout_api::tests::image_info_reports_cached_natural_size_and_complete`,
+  `dom_bindings::tests::jawnjs_image_element_props_and_computed_visibility_opacity`;
+  `cargo test -p jawn-web --lib --features jawnjs` (856 passed).
+
 
 
 

@@ -1722,6 +1722,15 @@ like($doc, qr/A4\.3 layout-visible API landed 2026-12-24/,
 like(read_file("$root/docs/engine-a-compatibility.md"),
 	qr/A4\.3 layout-visible API landed 2026-12-24/,
 	'and the acceptance plan records the layout-visible API');
+# HTMLImageElement size properties and computed visibility/opacity (job 00000519).
+like(read_file("$crate/src/dom_bindings.rs"), qr/__jawn_dom_image_info/,
+	'the DOM shim reports image natural size and complete');
+like(read_file("$crate/src/dom_bindings.rs"), qr/get naturalWidth\(\)/,
+	'and exposes HTMLImageElement naturalWidth');
+like(read_file("$crate/src/layout_api.rs"), qr/\\"visibility\\":/,
+	'computed style reports visibility');
+like(read_file("$crate/src/layout_api.rs"), qr/\\"opacity\\":/,
+	'and opacity');
 # A3 grid track spans and explicit placement slice.
 like(read_file("$crate/src/style.rs"), qr/pub enum GridLine/,
 	'grid item placement lines and spans are modelled');

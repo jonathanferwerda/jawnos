@@ -94,6 +94,13 @@ pub const DOM_SHIM_JS: &str = r#"
         return value === null || value === undefined ? '' : String(value);
       },
       set src(value) { __jawn_dom_set_attr(id, 'src', String(value)); },
+      get width() { return imageDimension(id, 'width'); },
+      set width(value) { __jawn_dom_set_attr(id, 'width', String(value)); },
+      get height() { return imageDimension(id, 'height'); },
+      set height(value) { __jawn_dom_set_attr(id, 'height', String(value)); },
+      get naturalWidth() { return Number(imageInfo(id).width) || 0; },
+      get naturalHeight() { return Number(imageInfo(id).height) || 0; },
+      get complete() { return !!imageInfo(id).complete; },
       get href() {
         var value = __jawn_dom_get_attr(id, 'href');
         return value === null || value === undefined ? '' : String(value);
@@ -666,6 +673,24 @@ pub const DOM_SHIM_JS: &str = r#"
       }
     }
     return out;
+  }
+
+  function imageInfo(id) {
+    try {
+      if (typeof __jawn_dom_image_info === 'function') {
+        return JSON.parse(String(__jawn_dom_image_info(id))) || {};
+      }
+    } catch (error) { }
+    return { complete: true, width: 0, height: 0 };
+  }
+  function imageDimension(id, name) {
+    var attr = __jawn_dom_get_attr(id, name);
+    if (attr !== null && attr !== undefined && String(attr) !== '') {
+      var value = parseInt(String(attr), 10);
+      if (!isNaN(value)) { return value; }
+    }
+    var info = imageInfo(id);
+    return name === 'width' ? (Number(info.width) || 0) : (Number(info.height) || 0);
   }
 
   function classListFor(id) {
@@ -3353,11 +3378,19 @@ pub(crate) fn install_dom_host_functions_with_policy_and_console(
     }
     {
         let layout_context = layout.clone();
+        let image_context = layout.clone();
         dom_host!(runtime, slot, "__jawn_dom_computed_style", |dom, args| {
             let node = arg_id(args, 0, "node")?;
             Ok(JsValue::String(match layout_context.as_ref() {
                 Some(context) => crate::layout_api::computed_style_json(dom, context, node),
                 None => "{}".to_string(),
+            }))
+        });
+        dom_host!(runtime, slot, "__jawn_dom_image_info", |dom, args| {
+            let node = arg_id(args, 0, "node")?;
+            Ok(JsValue::String(match image_context.as_ref() {
+                Some(context) => crate::layout_api::image_info_json(dom, context, node),
+                None => "{\"complete\":true,\"width\":0,\"height\":0}".to_string(),
             }))
         });
     }
@@ -5277,5 +5310,56 @@ mod tests {
             page.pump_async_at(&mut runtime, 4096, now).unwrap();
         }
         assert_eq!(runtime.eval("mmReduced").unwrap(), JsValue::Bool(true));
+    }
+
+    #[cfg(feature = "jawnjs")]
+    #[test]
+    fn jawnjs_image_element_props_and_computed_visibility_opacity() {
+        use crate::Page;
+
+        let mut page = Page::parse(
+            "<style>#v { visibility: hidden; opacity: 0.5; }</style>\
+             <div id=\"v\"></div>\
+             <img id=\"i\" src=\"/icons/a.svg\" width=\"12\">\
+             <img id=\"n\" src=\"/icons/b.svg\">\
+             <script>\
+               var v = document.getElementById('v');\
+               var cs = getComputedStyle(v);\
+               window.cssProps = [cs.visibility, cs.opacity].join(',');\
+               var i = document.getElementById('i');\
+               window.imgAttr = i.width + ',' + i.height + ',' + i.naturalWidth + ',' + i.complete;\
+               var n = document.getElementById('n');\
+               window.nEl = n;\
+               window.imgNatural = n.naturalWidth + ',' + n.naturalHeight + ',' + n.complete;\
+             </script>",
+        );
+        let mut runtime = crate::JawnJsRuntime::new().expect("jawnjs runtime");
+        let policy = crate::policy::PagePolicy::untrusted();
+        page.image_cache.insert(
+            "/icons/b.svg",
+            Some(jawn_ui::ImageData {
+                width: 18,
+                height: 12,
+                pixels: Vec::new(),
+            }),
+        );
+        page.run_page("https://example.com/test", &mut runtime, &policy, 1000)
+            .unwrap();
+        assert_eq!(
+            runtime.eval("cssProps").unwrap(),
+            JsValue::String("hidden,0.5".into()),
+            "getComputedStyle reports visibility and opacity"
+        );
+        // The width attribute reflects as a number; height/naturalWidth are 0
+        // until the image cache resolves the src.
+        assert_eq!(
+            runtime.eval("imgAttr").unwrap(),
+            JsValue::String("12,0,0,false".into())
+        );
+        assert_eq!(
+            runtime.eval("imgNatural").unwrap(),
+            JsValue::String("18,12,true".into()),
+            "a cached image reports its natural size and complete"
+        );
     }
 }

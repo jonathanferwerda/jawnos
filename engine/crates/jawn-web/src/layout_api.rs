@@ -18,7 +18,7 @@ use crate::html::{Document, Element, Node as HtmlNode};
 use crate::layout::{layout_element_boxes_with_animations, ElementBox};
 use crate::style::{
     compute_style, AlignItems, BorderStyle, BoxSizing, ComputedStyle, Display, FlexDirection,
-    FlexWrap, JustifyContent, Length, Overflow, Position, TextTransform, WhiteSpace,
+    FlexWrap, JustifyContent, Length, Overflow, Position, TextTransform, Visibility, WhiteSpace,
 };
 
 /// Shared style viewport + stylesheet snapshot the DOM bindings query.
@@ -40,6 +40,9 @@ pub(crate) struct LayoutBindings {
     /// The Page's CSS animation timeline, so DOM box queries see a running
     /// transform animation's overrides.
     animations: Option<Arc<Mutex<crate::anim::CssAnimations>>>,
+    /// The Page's decoded image cache, so `HTMLImageElement` reports its
+    /// natural size and `complete` for a fetched `<img src>`.
+    images: Option<crate::image_decode::ImageCache>,
 }
 
 struct LayoutBoxCache {
@@ -64,6 +67,7 @@ impl LayoutBindings {
             boxes: Arc::new(Mutex::new(None)),
             layout_runs: Arc::new(AtomicU64::new(0)),
             animations: None,
+            images: None,
         }
     }
 
@@ -80,6 +84,14 @@ impl LayoutBindings {
         animations: Arc<Mutex<crate::anim::CssAnimations>>,
     ) -> LayoutBindings {
         self.animations = Some(animations);
+        self
+    }
+
+    pub(crate) fn with_images(
+        mut self,
+        images: crate::image_decode::ImageCache,
+    ) -> LayoutBindings {
+        self.images = Some(images);
         self
     }
 
@@ -184,6 +196,19 @@ fn json_escape(text: &str) -> String {
 
 fn color_hex(color: Color) -> String {
     format!("#{:02x}{:02x}{:02x}{:02x}", color.r, color.g, color.b, color.a)
+}
+
+fn visibility_name(visibility: Visibility) -> &'static str {
+    match visibility {
+        Visibility::Visible => "visible",
+        Visibility::Hidden => "hidden",
+    }
+}
+
+/// `opacity` as `getComputedStyle` reports it (`1`, `0.5`, `0`).
+fn opacity_text(opacity: i32) -> String {
+    let value = opacity.clamp(0, 100) as f64 / 100.0;
+    format!("{value}")
 }
 
 fn display_name(display: Display) -> &'static str {
@@ -509,9 +534,11 @@ pub(crate) fn computed_style_json(dom: &Dom, layout: &LayoutBindings, node: Node
         custom.push('"');
     }
     format!(
-        "{{\"display\":\"{}\",\"position\":\"{}\",\"color\":\"{}\",\"backgroundColor\":\"{}\",\"fontSize\":\"{}px\",\"textAlign\":\"{}\",\"textDecoration\":\"{}\",\"textTransform\":\"{}\",\"whiteSpace\":\"{}\",\"marginTop\":\"{}px\",\"marginRight\":\"{}px\",\"marginBottom\":\"{}px\",\"marginLeft\":\"{}px\",\"paddingTop\":\"{}px\",\"paddingRight\":\"{}px\",\"paddingBottom\":\"{}px\",\"paddingLeft\":\"{}px\",\"borderTopWidth\":\"{}px\",\"borderRightWidth\":\"{}px\",\"borderBottomWidth\":\"{}px\",\"borderLeftWidth\":\"{}px\",\"borderColor\":\"{}\",\"borderStyle\":\"{}\",\"borderRadius\":\"{}px\",\"width\":\"{}\",\"height\":\"{}\",\"boxSizing\":\"{}\",\"overflow\":\"{}\",\"top\":\"{}\",\"right\":\"{}\",\"bottom\":\"{}\",\"left\":\"{}\",\"zIndex\":\"{}\",\"flexDirection\":\"{}\",\"flexWrap\":\"{}\",\"justifyContent\":\"{}\",\"alignItems\":\"{}\",\"rowGap\":\"{}px\",\"columnGap\":\"{}px\"{custom}}}",
+        "{{\"display\":\"{}\",\"position\":\"{}\",\"visibility\":\"{}\",\"opacity\":\"{}\",\"color\":\"{}\",\"backgroundColor\":\"{}\",\"fontSize\":\"{}px\",\"textAlign\":\"{}\",\"textDecoration\":\"{}\",\"textTransform\":\"{}\",\"whiteSpace\":\"{}\",\"marginTop\":\"{}px\",\"marginRight\":\"{}px\",\"marginBottom\":\"{}px\",\"marginLeft\":\"{}px\",\"paddingTop\":\"{}px\",\"paddingRight\":\"{}px\",\"paddingBottom\":\"{}px\",\"paddingLeft\":\"{}px\",\"borderTopWidth\":\"{}px\",\"borderRightWidth\":\"{}px\",\"borderBottomWidth\":\"{}px\",\"borderLeftWidth\":\"{}px\",\"borderColor\":\"{}\",\"borderStyle\":\"{}\",\"borderRadius\":\"{}px\",\"width\":\"{}\",\"height\":\"{}\",\"boxSizing\":\"{}\",\"overflow\":\"{}\",\"top\":\"{}\",\"right\":\"{}\",\"bottom\":\"{}\",\"left\":\"{}\",\"zIndex\":\"{}\",\"flexDirection\":\"{}\",\"flexWrap\":\"{}\",\"justifyContent\":\"{}\",\"alignItems\":\"{}\",\"rowGap\":\"{}px\",\"columnGap\":\"{}px\"{custom}}}",
         display_name(style.display),
         position_name(style.position),
+        visibility_name(style.visibility),
+        opacity_text(style.opacity),
         color_hex(style.color),
         background,
         style.font_scale * 7,
@@ -549,6 +576,29 @@ pub(crate) fn computed_style_json(dom: &Dom, layout: &LayoutBindings, node: Node
         align_name(style.align_items),
         style.row_gap,
         style.column_gap,
+    )
+}
+
+/// `HTMLImageElement.naturalWidth`/`naturalHeight`/`complete` as JSON from the
+/// Page's image cache, keyed by the element's `src` attribute. A source the
+/// cache has not resolved yet reports `complete: false` and zero size; an
+/// empty `src` is complete (as in a browser).
+pub(crate) fn image_info_json(dom: &Dom, layout: &LayoutBindings, node: NodeId) -> String {
+    let src = dom.attr(node, "src").unwrap_or("").trim().to_string();
+    let (mut width, mut height, mut known) = (0u32, 0u32, false);
+    if !src.is_empty() {
+        if let Some(images) = layout.images.as_ref() {
+            known = images.is_known(&src);
+            if let Some(image) = images.get(&src) {
+                width = image.width;
+                height = image.height;
+            }
+        }
+    }
+    let complete = src.is_empty() || known;
+    format!(
+        "{{\"src\":\"{}\",\"known\":{known},\"complete\":{complete},\"width\":{width},\"height\":{height}}}",
+        json_escape(&src)
     )
 }
 
@@ -702,6 +752,49 @@ mod tests {
             Arc::new(Mutex::new((width, height))),
             Arc::new(AtomicU64::new(0)),
         )
+    }
+
+    #[test]
+    fn computed_style_reports_visibility_and_opacity() {
+        let dom = Dom::parse("<div id=\"v\"></div>");
+        let v = dom.get_element_by_id("v").unwrap();
+        let layout = bindings("#v { visibility: hidden; opacity: 0.5; }", 100, 40);
+        let computed = computed_style_json(&dom, &layout, v);
+        assert!(computed.contains("\"visibility\":\"hidden\""), "{computed}");
+        assert!(computed.contains("\"opacity\":\"0.5\""), "{computed}");
+        let plain = bindings("", 100, 40);
+        let computed = computed_style_json(&dom, &plain, v);
+        assert!(computed.contains("\"visibility\":\"visible\""), "{computed}");
+        assert!(computed.contains("\"opacity\":\"1\""), "{computed}");
+    }
+
+    #[test]
+    fn image_info_reports_cached_natural_size_and_complete() {
+        let dom = Dom::parse(
+            "<img id=\"i\" src=\"/icons/a.svg\"><img id=\"e\" src=\"\">",
+        );
+        let i = dom.get_element_by_id("i").unwrap();
+        let e = dom.get_element_by_id("e").unwrap();
+        let layout = bindings("", 100, 40);
+        let empty = image_info_json(&dom, &layout, e);
+        assert!(empty.contains("\"complete\":true"), "{empty}");
+        let missing = image_info_json(&dom, &layout, i);
+        assert!(missing.contains("\"complete\":false"), "{missing}");
+        assert!(missing.contains("\"width\":0"), "{missing}");
+        let cache = crate::image_decode::ImageCache::new();
+        cache.insert(
+            "/icons/a.svg",
+            Some(jawn_ui::ImageData {
+                width: 18,
+                height: 18,
+                pixels: Vec::new(),
+            }),
+        );
+        let layout = layout.with_images(cache);
+        let ready = image_info_json(&dom, &layout, i);
+        assert!(ready.contains("\"complete\":true"), "{ready}");
+        assert!(ready.contains("\"width\":18"), "{ready}");
+        assert!(ready.contains("\"height\":18"), "{ready}");
     }
 
     #[test]
