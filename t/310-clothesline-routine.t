@@ -1,3 +1,4 @@
+#!/usr/bin/perl
 # tests-for: lib/JawnOS/Domain/Appointment.pm lib/JawnOS/Domain/Hang.pm lib/JawnOS/Domain/Backup.pm lib/JawnOS/Manager/Part14.pm lib/JawnOS/Manager/Part32.pm lib/JawnOS/Controller/manager_misc6.pm lib/JawnOS/Controller/manager_misc8.pm lib/JawnOS/Controller/manager_misc12.pm templates/apps/clothesline.html.ep templates/apps/clothesline/schedules.html.ep templates/apps/clothesline/settings.html.ep public/js/manager/manager/09_app_back.js public/js/manager/clothesline.js public/js/manager/clothesline/01_timeline.js
 # covers:    The clothesline leads with the most common recent day's sequence,
 #            not the latest day: a step moved earlier or later leaves the rest
@@ -1692,6 +1693,8 @@ my $rhythm_scan = { apps => {
 		rhythm_cadence => 19, rhythm_episodes => 4, rhythm_regular => 0, rhythm_fresh => 1 },
 	stale_weekly => { due => 1, hour => 16, recent_days => 2, days => 6, cadence => 7,
 		rhythm_cadence => 7, rhythm_episodes => 6, rhythm_regular => 1, rhythm_fresh => 0 },
+	fortnightly => { due => 1, hour => 15, recent_days => 1, days => 4, cadence => 14,
+		rhythm_cadence => 14, rhythm_episodes => 4, rhythm_regular => 1, rhythm_confidence => 1, rhythm_fresh => 1 },
 } };
 my $rhythm_rows = [ { app => 'daily_in_row', wave => 0 } ];
 my $all_habits = subs::clothesline_anticipatory_habits($rhythm_rows, $rhythm_scan);
@@ -1706,7 +1709,8 @@ ok(!$all_have{'stale_weekly'}, 'nor is a rhythm too stale for its cadence');
 my $rail_habits = subs::clothesline_anticipatory_habits($rhythm_rows, $rhythm_scan, rhythms_only => 1);
 my %rail_have = map { $_->{'app'} => 1 } @{$rail_habits};
 ok(!$rail_have{'daily_missed'}, 'the rail leaves the daily habits to the settings week');
-ok($rail_have{'weekly'} && $rail_have{'monthly'}, 'but keeps the weekly and monthly rhythms');
+ok($rail_have{'weekly'} && $rail_have{'fortnightly'}, 'the rail keeps high-evidence weekly and periodic rhythms');
+	ok(!$rail_have{'monthly'}, 'a two-episode monthly rhythm stays in the settings week, not the rail head');
 ok(!$rail_have{'peameal_bacon'}, 'and never pulls a bursty rare item into the head');
 ok(!$rail_have{'stale_weekly'}, 'or a stale rhythm');
 
@@ -1716,7 +1720,8 @@ my $done_scan = { %{$rhythm_scan}, done => { weekly => 1 } };
 my $done_rail = subs::clothesline_anticipatory_habits($rhythm_rows, $done_scan, rhythms_only => 1, skip_done => 1);
 my %done_rail_have = map { $_->{'app'} => 1 } @{$done_rail};
 ok(!$done_rail_have{'weekly'}, 'a completed rhythm is not re-added to the remaining head');
-ok($done_rail_have{'monthly'}, 'other due rhythms still join the head');
+ok($done_rail_have{'fortnightly'}, 'other high-evidence due rhythms still join the head');
+	ok(!$done_rail_have{'monthly'}, 'the low-evidence monthly rhythm is not promoted after another rhythm is done');
 my $done_week = subs::clothesline_anticipatory_habits($rhythm_rows, $done_scan);
 my %done_week_have = map { $_->{'app'} => 1 } @{$done_week};
 ok($done_week_have{'weekly'}, 'the whole-day settings week still shows a completed habit');
@@ -1863,7 +1868,12 @@ is_deeply($fc->{'routines'}[1]{'head'}, [qw(dinner)], 'the evening opens with th
 is_deeply($fc->{'routines'}[2]{'head'}, [qw(bed)], 'and the night opens with the night pill');
 
 # The learned build the rail and the forecast share: the day's own order, with
-# the ranker's prior deciding among pills the history cannot separate.
+# the ranker's prior deciding among pills the history cannot separate. These
+# order/subwave fixtures use UTC epochs and nominal UTC hours; house-zone
+# arithmetic is covered by the timezone tests and t/1242.
+{
+local *subs::clock_zone_adopt = sub { return undef };
+local *subs::clock_zone_house = sub { return 'UTC' };
 my $build_at = JawnOSTest::ts(2026, 11, 16, 9, 5);
 my $build_scan = {
 	apps => { pee => { hour => 9, due => 1 }, water => { hour => 9, due => 1 }, dinner => { hour => 18, due => 1 } },
@@ -1897,6 +1907,7 @@ my $nb = subs::clothesline_head_build($nb_scan, $nb_at, line => [], next_wave =>
 is($nb->{'subwave'}, 0, 'the build reports the current Night subwave');
 is_deeply([ map { $_->{'app'} } @{ $nb->{'head'} } ], [qw(a b)],
     'the head carries the evening Night subwave, not the far small-hours burst');
+}
 
 # A start left open past the longest routine pause is forgotten, not a running
 # pill; the tail query bounds the start at six hours.

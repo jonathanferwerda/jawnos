@@ -1,3 +1,4 @@
+#!/usr/bin/perl
 # tests-for: lib/JawnOS/Domain/Hang.pm lib/JawnOS/Domain/Budget2.pm lib/JawnOS/Domain/Evaluation.pm lib/JawnOS/Controller/manager_misc12.pm public/js/manager/clothesline/01_timeline.js public/js/manager/intelligence.js templates/apps/clothesline/settings.html.ep templates/apps/intelligence.html.ep templates/apps/intelligence/evaluations.html.ep
 # covers:    The rail as an evaluation scope. The briefing carries the learned
 #            waves with their hours, the head actually hung enriched with each
@@ -315,8 +316,8 @@ use Mojo::Collection;
 		[ { app => 'night_step', wave => 16 }, { app => 'future_step', wave => 18 } ],
 		$daily, $now, {}, 16,
 	);
-	is_deeply([ map { $_->{'app'} } @{$head2} ], [ 'night_step' ],
-		'the current wave is kept even when its own hour is far ahead');
+	is_deeply([ map { $_->{'app'} } @{$head2} ], [],
+		'a far future wave waits for its hour even when it carries the current wave stamp');
 }
 
 # ------------------------------------------------------------ the reach floor

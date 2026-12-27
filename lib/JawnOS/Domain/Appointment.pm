@@ -1,3 +1,4 @@
+#!/usr/bin/perl
 package subs;
 
 # Appointment: extracted from subroutines.pl (package subs). Loaded on
@@ -2576,6 +2577,7 @@ sub clothesline_routine_scan {
 				: int((($sg[$mid] + $sg[$mid + 1]) / 2) + 0.5);
 		}
 		my $rhythm_regular = (@episodes >= 2) ? 1 : 0;
+		my $rhythm_confidence = (@episodes >= 2) ? 1.0 : 0;
 		if ($rhythm_cadence > 0 && @episode_gaps >= 2) {
 			my $tol = int($rhythm_cadence * 0.25);
 			$tol = 2 if $tol < 2;
@@ -2585,7 +2587,9 @@ sub clothesline_routine_scan {
 				$k = 1 if $k < 1;
 				$ok++ if abs($g - ($k * $rhythm_cadence)) <= $tol;
 			}
-			$rhythm_regular = ($ok / scalar(@episode_gaps)) >= 0.75 ? 1 : 0;
+			my $rhythm_ratio = $ok / scalar(@episode_gaps);
+			$rhythm_confidence = $rhythm_ratio;
+			$rhythm_regular = $rhythm_ratio >= 0.75 ? 1 : 0;
 		}
 		my $rhythm_fresh = 1;
 		if ($rhythm_cadence > 0 && defined $last_seen{$app}) {
@@ -2604,7 +2608,7 @@ sub clothesline_routine_scan {
 			recent_days => scalar keys %{ $recent_days{$app} || {} },
 			due => $due, cadence => $cadence, last_seen => $last_seen{$app},
 			rhythm_cadence => $rhythm_cadence, rhythm_episodes => scalar @episodes,
-			rhythm_regular => $rhythm_regular, rhythm_fresh => $rhythm_fresh,
+			rhythm_regular => $rhythm_regular, rhythm_confidence => $rhythm_confidence, rhythm_fresh => $rhythm_fresh,
 			max_daily_count => $max_daily_count };
 		# the middle length, so one runaway session does not stretch the step
 		if (ref $lengths{$app} eq 'ARRAY' && @{$lengths{$app}}) {

@@ -1,3 +1,4 @@
+#!/usr/bin/perl
 package subs;
 
 # Hang: extracted from subroutines.pl (package subs). Loaded on
@@ -684,7 +685,7 @@ sub hang_to_dry {
 	my $anticipated = [];
 	my ($daily, $reused);
 	my $head_rebuilt = 0;
-	my ($head_source, $head_wave) = ('learned', undef);
+	my ($head_source, $head_wave, $head_subwave) = ('learned', undef, undef);
 	my $curated_day = 0;
 	$reused = 0;
 	if ($anticipatory->{'on'}) {
@@ -708,7 +709,7 @@ sub hang_to_dry {
 			my $build = &clothesline_head_build($daily, $server_time,
 				line => $returner, say => \%say, next_wave => $anticipatory->{'next_wave'});
 			$anticipated = $build->{'head'};
-			$head_wave = $build->{'wave'};
+			$head_wave = $build->{'wave'}; $head_subwave = $build->{'subwave'};
 		}
 	}
 	# The sequence, the habits and the predictor each choose a pill; the last two
@@ -716,7 +717,7 @@ sub hang_to_dry {
 	# read against the day once more. A running step and one the person included are
 	# never trimmed.
 	if ($daily && !$reused) {
-		$anticipated = &clothesline_head_horizon($anticipated, $daily, $server_time, \%say, $head_wave);
+		$anticipated = &clothesline_head_horizon($anticipated, $daily, $server_time, \%say, $head_wave, $head_subwave);
 		$anticipated = &clothesline_night_guard($anticipated, $daily, $server_time, \%say);
 	}
 	my %have = map { $_->{'app'} => $_ } @{$returner};
@@ -923,14 +924,16 @@ sub clothesline_head_build {
 	my $anticipation = &clothesline_sequence_anticipate($scan, $server_time, limit => 40, next_wave => $next_wave);
 	my $current_wave = $anticipation->{'current_wave'} || 0;
     my $current_subwave = defined $anticipation->{'current_subwave'} ? $anticipation->{'current_subwave'} : 0;
-	my $anticipated = &clothesline_anticipatory_habits($anticipation->{'list'} || [], $scan, rhythms_only => 1, skip_done => 1);
+	my $head_rows = &clothesline_rail_filter_rows($anticipation->{'list'} || [], $scan);
+	$anticipation->{'list'} = $head_rows;
+	my $anticipated = &clothesline_anticipatory_habits($head_rows, $scan, rhythms_only => 1, skip_done => 1);
 	# The line leads with the step the person is most likely to press next. The
 	# transitions of their own recent days re-rank the head, and a learned habit
 	# or a pill from the alphabetical rest is promoted when it is the likelier
 	# next step. The rest of the routine keeps its order. A habit the clothesline
 	# puts at another hour is not in the pool: the ranker may not pull the
 	# evening's dinner into a midday head.
-	my $pool = &clothesline_head_pool($anticipation->{'list'} || [], $scan, $line);
+	my $pool = &clothesline_head_pool($head_rows, $scan, $line);
 	my %pool_seen = map { $_->{'app'} => 1 } grep { ref $_ eq 'HASH' && defined $_->{'app'} } @{$pool};
 	foreach my $item ( @{$line} ) {
 		next unless ref $item eq 'HASH' && defined $item->{'app'} && length $item->{'app'};
@@ -996,8 +999,7 @@ sub clothesline_head_horizon {
 		if (defined $app && length $app) {
 			my $wave = ref $_ eq 'HASH' && defined $_->{'wave'} && $_->{'wave'} =~ /^\d+$/ ? 0 + $_->{'wave'} : undef;
             my $sub = ref $_ eq 'HASH' && defined $_->{'sub'} && $_->{'sub'} =~ /^\d+$/ ? 0 + $_->{'sub'} : undef;
-			if ($running->{$app} || ($say->{$app} || '') eq 'include') { $keep = 1; }
-			elsif (defined $wave && defined $current_wave && $wave <= $current_wave && (!defined $sub || !defined $current_subwave || $sub <= $current_subwave)) { $keep = 1; }
+			if ($running->{$app} || ($say->{$app} || '') eq 'include' || $_->{'keep'}) { $keep = 1; }
 			else {
 				my $row = $daily->{'apps'}{$app};
 				my $hour = ref $row eq 'HASH' ? $row->{'hour'} : undef;
@@ -2152,6 +2154,64 @@ sub clothesline_anticipatory_forecast {
 	return \@out;
 }
 
+# The rail's high-evidence habit bar. Whole-day settings can still show a
+# two-episode rhythm or a daily habit seen five of fourteen days; the rail
+# head is stricter. Missing episode segmentation keeps the legacy cadence
+# bar for older scans and focused unit fixtures; explicit low evidence fails.
+sub clothesline_rail_periodic_ok {
+    my ($row) = @_;
+    return 0 unless ref $row eq 'HASH';
+    my $cadence = (defined $row->{'rhythm_cadence'} && $row->{'rhythm_cadence'} > 0)
+        ? $row->{'rhythm_cadence'} : $row->{'cadence'};
+    return 0 unless defined $cadence && $cadence =~ /^\d+$/ && $cadence >= 5 && $cadence <= 31;
+    return 0 if defined $row->{'due'} && !$row->{'due'};
+    return 0 if defined $row->{'rhythm_fresh'} && !$row->{'rhythm_fresh'};
+    my $episodes = $row->{'rhythm_episodes'};
+    if (defined $episodes) {
+        return 0 unless $episodes >= 4;
+        return 0 unless $row->{'rhythm_regular'};
+        my $confidence = defined $row->{'rhythm_confidence'} ? $row->{'rhythm_confidence'}
+            : ($row->{'rhythm_regular'} ? 1 : 0);
+        return 0 unless $confidence >= 0.8;
+    }
+    else {
+        return 0 unless ($row->{'days'} || 0) >= 2;
+    }
+    return 1;
+}
+
+sub clothesline_rail_candidate_ok {
+    my ($app, $row) = @_;
+    return 1 unless ref $row eq 'HASH';
+    my $cadence = defined $row->{'cadence'} ? (0 + $row->{'cadence'}) : 1;
+    $cadence = 1 if $cadence < 1;
+    my $rhythm_cadence = $row->{'rhythm_cadence'};
+    my $periodic = (defined $rhythm_cadence && $rhythm_cadence >= 5)
+        || ((!defined $rhythm_cadence || $rhythm_cadence == 0) && $cadence >= 5);
+    if ($periodic) {
+        return &clothesline_rail_periodic_ok($row);
+    }
+    return 1 unless defined $row->{'recent_days'};
+    my $expected = int(14 / $cadence);
+    $expected = 1 if $expected < 1;
+    my $confidence = (0 + $row->{'recent_days'}) / $expected;
+    $confidence = 1 if $confidence > 1;
+    return $confidence >= 0.8 ? 1 : 0;
+}
+
+sub clothesline_rail_filter_rows {
+    my ($rows, $scan) = @_;
+    $rows = [] unless ref $rows eq 'ARRAY';
+    my $apps = (ref $scan eq 'HASH' && ref $scan->{'apps'} eq 'HASH') ? $scan->{'apps'} : {};
+    return [ grep {
+        my $item = $_;
+        my $app = ref $item eq 'HASH' ? $item->{'app'} : undef;
+        my $row = defined $app ? $apps->{$app} : undef;
+        !defined $app || !ref $row || $item->{'keep'}
+            || &clothesline_rail_candidate_ok($app, $row);
+    } @{$rows} ];
+}
+
 # The habits one day's shape leaves out. The routine is read from the one day
 # most like the others, so a step that happens most days but not on that day is
 # invisible - the yogurt at noon the chosen day happened to miss. A daily habit
@@ -2200,6 +2260,7 @@ sub clothesline_anticipatory_habits {
 			$rhythm = $cadence >= 5 && ($row->{'days'} || 0) >= 2;
 		}
 		next unless $opt{'rhythms_only'} ? $rhythm : ($daily_habit || $rhythm);
+		next if $opt{'rhythms_only'} && !&clothesline_rail_candidate_ok($app, $row);
 		# the line is a public surface: a private app and a caller's number are not
 		# habits, however often they happen
 		next if &clothesline_app_off_line($app);

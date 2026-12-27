@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-27
 
+- v0.1.7613 - Clothesline: tighten anticipatory habit confidence and near-future horizon
 - v0.1.7612 - downloads: the app release names 0.118.569 (jawnos-app-1567-0.118.569.apk)
 - v0.1.7611 - MCP: budget-free long team wait for the leader (jawnos_team wait)
 - v0.1.7610 - engine: jawn-web host heap-budget diagnostics and pump-error log throttle (job 00000513 fix 1)
