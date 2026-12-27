@@ -366,16 +366,16 @@ local *Manager::padlock_global_locked = sub { return 0 };
 {
 	local *subs::sound_house_level = sub { return 'sound' };
 	JawnOS::Stage::Store::stage_scene_save({
-		name  => 'light_probe',
+		name  => 'dmx_probe',
 		room  => 'den',
 		mode  => 'movie',
-		steps => [ { type => 'light', look => 'movie' } ],
+		steps => [ { type => 'dmx', look => 'movie' } ],
 	});
-	my $run = JawnOS::Stage::Runner::stage_run_scene(FakeStageStoreC->new(), 'light_probe', {});
+	my $run = JawnOS::Stage::Runner::stage_run_scene(FakeStageStoreC->new(), 'dmx_probe', {});
 	is($run->{'ok'}, 0, 'an unsupported step fails the run');
 	is($run->{'steps'}[0]{'unsupported'}, 1, 'the step is marked unsupported');
-	is($run->{'steps'}[0]{'type'}, 'light', 'with the type named');
-	like($run->{'steps'}[0]{'error'}, qr/unsupported step type 'light'/, 'in the error');
+	is($run->{'steps'}[0]{'type'}, 'dmx', 'with the type named');
+	like($run->{'steps'}[0]{'error'}, qr/unsupported step type 'dmx'/, 'in the error');
 }
 
 # A missing scene is refused without writing a run.

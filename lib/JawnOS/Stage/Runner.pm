@@ -20,7 +20,7 @@ package JawnOS::Stage::Runner;
 #                  a step that names no such target fails with its reason.
 #   mode/volume    the resolved values are recorded (applied => 0, skipped => 1
 #                  until a receiver/engine driver exists)
-#   device/ir/pin  handed to JawnOS::Stage::Driver::stage_apply_step when that
+#   device/ir/pin/light  handed to JawnOS::Stage::Driver::stage_apply_step when that
 #                  module is present and the policy gate is open; skipped when the
 #                  scene is blocked or deferred; unsupported otherwise
 #   delay/noop     ok; a delay is clamped to 50 ms so a request is never held
@@ -243,7 +243,7 @@ sub _run_step {
 	elsif ($type eq 'noop') {
 		$result = { type => 'noop', ok => 1, applied => 1, skipped => 0 };
 	}
-	elsif ($type eq 'device' || $type eq 'ir' || $type eq 'pin') {
+	elsif ($type eq 'device' || $type eq 'ir' || $type eq 'pin' || $type eq 'light') {
 		my $required = _required_safety($type, $resolved_step);
 		if ($required && _safety_rank($safety) < _safety_rank($required->{'level'})) {
 			$result = _safety_blocked_step($type, $resolved_step, $safety, $required);
@@ -338,7 +338,7 @@ sub _safe_key {
 # closed vocabulary in a device step's `set` hash.
 sub _required_safety {
 	my ($type, $step) = @_;
-	return undef unless ($type // '') eq 'device' || $type eq 'ir' || $type eq 'pin';
+	return undef unless ($type // '') eq 'device' || $type eq 'ir' || $type eq 'pin' || $type eq 'light';
 	my $set = ref $step->{'set'} eq 'HASH' ? $step->{'set'} : {};
 	for my $raw ( sort keys %{ $set } ) {
 		next if ref $raw;
@@ -353,6 +353,13 @@ sub _required_safety {
 		if ($capability eq 'look' || $capability eq 'light') {
 			return { level => 'home', reason => 'black out the lights' }
 				if $text =~ /^(?:blackout|off)$/;
+		}
+		if ($capability eq 'pwm' || $capability eq 'level' || $capability eq 'brightness') {
+			my $pct = $text;
+			$pct =~ s/\s+//g;
+			$pct =~ s/%$//;
+			return { level => 'home', reason => 'black out the lights' }
+				if $pct =~ /^(?:0+(?:\.0+)?|blackout|off)$/;
 		}
 		if ($capability eq 'lock' || $capability eq 'unlock' || $capability eq 'padlock' || $capability eq 'door') {
 			return { level => 'trusted', reason => 'work a lock' };
@@ -731,7 +738,7 @@ sub _step_resolved {
 		$resolved{'values'} = _values_copy($resolution);
 	}
 	if ($type eq 'mode' || $type eq 'volume'
-		|| $type eq 'device' || $type eq 'ir' || $type eq 'pin') {
+		|| $type eq 'device' || $type eq 'ir' || $type eq 'pin' || $type eq 'light') {
 		$resolved{'reasons'} = _list_copy($resolution, 'reasons');
 		$resolved{'trace'} = _list_copy($resolution, 'trace');
 	}

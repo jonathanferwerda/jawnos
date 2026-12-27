@@ -443,7 +443,7 @@ capabilities. The manager owns the registry and the credentials.
 | Driver | Backend | State | First use |
 |---|---|---|---|
 | `ir` | A board's learned sequence via `subs::remote_send` (`lib/JawnOS/Domain/Remotes.pm:139`). | One-way; `assumed`. | TV, receiver, fan, legacy amp. |
-| `pin` / `relay` / `pwm` | Board GPIO via `/manager/embedded/toggle`, board pins. | Digital send is one-way (`assumed`); PWM is not built. | Relays, dumb lights, projector trigger, screen mask. |
+| `pin` / `relay` / `pwm` | Board GPIO via `/manager/embedded/toggle`, board pins. | Digital send and the PWM level (0..100) are one-way (`assumed`). | Relays, dumb lights, dimmable lights, projector trigger, screen mask. |
 | `network` | HTTP/TCP/UDP: Yamaha YXC/ISCP, Pioneer ISCP, Denon/Marantz, Sonos, smart TVs. | Two-way where the device answers. | Receiver input/volume/state; TV input/power. |
 | `music` | `/music/transport`, `/music/remote_output`, `/music/remote_device`, the library resolver. | Read from the player cache; two-way enough. | Kitchen/living-room playback, zones. |
 | `video` | `mvo`, the video engine's plan, Studio's switcher. | Engine status per screen. | Programme to screens, per-screen cap. |
@@ -456,9 +456,12 @@ Sound, plus the opt-in `dsp => 'engine'` mode mapping, live patch recall and nex
 through `JawnOS::Stage::Dsp`), the `network` row (a per-device HTTP command map, plus the Yamaha YXC
 adapter and the Denon/Marantz IP control adapter (`docs/stage-denon.md`), each with a status
 readback and a receiver's own `dsp => 'receiver'` preset map), and the
-`pin`/`relay`/`light` rows (a digital output through `subs::embedded_toggle`). The PWM layer, music,
-video, DMX and CEC rows remain drivers to add behind the same contract, and other vendor adapters
-remain open.
+`pin`/`relay`/`light` rows (a digital output through `subs::embedded_toggle`) plus the PWM
+light cue layer (a `pwm` device or a light device declaring `pwm` sends a level 0..100 as
+the numeric board state, one-way `assumed`; a scene `light` step reaches the driver and a
+level 0 blackout needs the home safety; `t/stage-light-cue.t`). The music, video, DMX and
+CEC rows remain drivers to add behind the same contract, and other vendor adapters remain
+open.
 
 Rules:
 
@@ -1293,8 +1296,12 @@ The remaining work, in order (check an item when it lands):
     `remote_machines` peers, and the general `devices` registry holds only the dev server,
     so no manager-local device stands in for peer hardware. This audit performed no live
     send and no store write.
-- [ ] **2. Lighting and vendor adapters.** Add the PWM/light cue layer and the lighting engine
-  (DMX/Art-Net/sACN). The next vendor network adapter landed (2026-12-24): Denon/Marantz IP control
+- [x] **2. Lighting and vendor adapters.** PWM/light cue layer landed 2026-12-27: a `pwm`
+  device (or a light device declaring `pwm`) sets a board level 0..100 through
+  `subs::embedded_toggle` and reports applied + assumed, and a scene `light` step runs
+  through the runner (`t/stage-light-cue.t`). The lighting engine (DMX/Art-Net/sACN) and
+  the remaining vendor adapters stay open. The next vendor network adapter landed
+  (2026-12-24): Denon/Marantz IP control
   (`docs/stage-denon.md`); Pioneer ISCP and Sonos remain.
 - [x] **3. Room matcher (2026-12-24).** The `stage_room` record carries a room's aliases; the
   shared `stage_room_match` lets a room alias reach the stored scene and device, and a device's

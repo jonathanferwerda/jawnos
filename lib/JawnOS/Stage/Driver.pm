@@ -42,11 +42,16 @@ package JawnOS::Stage::Driver;
 # why it did not. A missing device, an undeclared capability, a missing address
 # or a writer that refused returns ok => 0 with a named error.
 #
-# Only the IR, sound, network, video and pin/relay/light drivers are
-# implemented. A device may be registered with pwm, music, cec or DMX, but a
+# Only the IR, sound, network, video, pin/relay/light and pwm drivers are
+# implemented. A device may be registered with music, cec or DMX, but a
 # step that reaches one of those returns unsupported rather than pretending to
 # run it. The driver name is the closed vocabulary; a new protocol is code and
 # follows the proposal path, not a scene write.
+#
+# A `pwm` device (or any pin device declaring the `pwm` capability) takes a
+# level from 0 to 100 (a bare number or with `%`) and sends it as the numeric
+# state through the same embedded board toggle path; like a digital pin it is
+# one-way and reports applied => 1, assumed => 1.
 
 use strict;
 use warnings;
@@ -56,7 +61,7 @@ use Mojo::JSON qw(decode_json encode_json);
 require JawnOS::Stage::Devices;
 require JawnOS::Stage::Dsp;
 
-my %STEP_TYPE = map { $_ => 1 } qw(device ir pin);
+my %STEP_TYPE = map { $_ => 1 } qw(device ir pin light);
 
 sub _text {
 	my ($value) = @_;
@@ -1032,7 +1037,7 @@ sub _pin_step {
 	}
 	my $edt = _text($device->{'edt'}) || 'microcontroller';
 	my $component = lc _text($device->{'component'});
-	$component = $driver eq 'light' ? 'led' : 'relay' unless length $component;
+	$component = ($driver eq 'light' || $driver eq 'pwm') ? 'led' : 'relay' unless length $component;
 	unless ($component =~ /^(?:relay|led|servo)$/) {
 		return _fail($type, $stored_name, '', '', '', undef,
 			"device '$stored_name' names an unknown component '$component'", $driver);
@@ -1049,12 +1054,27 @@ sub _pin_step {
 		}
 
 		my $value = _text($set->{$raw_cap});
-		my $state = _pin_state($value, $device);
-		unless (defined $state) {
-			return _fail($type, $stored_name, $capability, $value, '',
-				scalar @applied,
-				"the $driver driver does not understand '$value' on '$stored_name' "
-					. '(use on, off or toggle)', $driver);
+		my $pwm = $capability eq 'pwm'
+			|| ($driver eq 'pwm' && ($capability eq 'level' || $capability eq 'brightness' || $capability eq 'pwm'));
+		my ($state, $level);
+		if ($pwm) {
+			$level = _pwm_level($value);
+			unless (defined $level) {
+				return _fail($type, $stored_name, $capability, $value, '',
+					scalar @applied,
+					"the $driver driver does not understand '$value' as a PWM level on '$stored_name' "
+						. '(use 0 to 100)', $driver);
+			}
+			$state = $level;
+		}
+		else {
+			$state = _pin_state($value, $device);
+			unless (defined $state) {
+				return _fail($type, $stored_name, $capability, $value, '',
+					scalar @applied,
+					"the $driver driver does not understand '$value' on '$stored_name' "
+						. '(use on, off or toggle)', $driver);
+			}
 		}
 
 		my $reply = eval {
@@ -1081,18 +1101,23 @@ sub _pin_step {
 
 		my $sent = _text($reply->{'formatted_state'});
 		$sent = $state unless length $sent;
-		push @applied, {
+		my %done = (
 			capability => $capability,
 			value      => $value,
 			pin        => $pin,
 			component  => $component,
 			state      => $sent,
-		};
+		);
+		$done{'pwm'} = $level if defined $level;
+		push @applied, \%done;
 	}
 
 	my $first = $applied[0];
-	my $speech = "set '$stored_name' $first->{'state'} on pin $first->{'pin'} "
-		. "(sent to the board; the board's own state is the confirmation)";
+	my $speech = defined $first->{'pwm'}
+		? "set '$stored_name' to $first->{'pwm'}% on pin $first->{'pin'} "
+			. "(sent to the board; the board's own state is the confirmation)"
+		: "set '$stored_name' $first->{'state'} on pin $first->{'pin'} "
+			. "(sent to the board; the board's own state is the confirmation)";
 	my %result = (
 		type         => 'device',
 		step_type    => $type,
@@ -1112,6 +1137,7 @@ sub _pin_step {
 		driver       => $driver,
 		speech       => $speech,
 	);
+	$result{'pwm'} = $first->{'pwm'} if defined $first->{'pwm'};
 	$result{'host'} = _text($device->{'host'}) if length _text($device->{'host'});
 	return \%result;
 }
@@ -1128,6 +1154,21 @@ sub _pin_state {
 	my $state = ref $device->{'state'} eq 'HASH' ? $device->{'state'} : {};
 	my $was = lc _text($state->{'formatted_state'} || $state->{'state'});
 	return $was eq 'on' ? 'off' : 'on';
+}
+
+# A PWM light level as a number from 0 to 100 (percent). A bare number or a
+# trailing percent sign is accepted; anything else is refused so a bad level
+# never reaches the board.
+sub _pwm_level {
+	my ($value) = @_;
+	my $text = lc _text($value);
+	return undef unless length $text;
+	$text =~ s/\s+//g;
+	$text =~ s/%$//;
+	return undef unless $text =~ /^\d+(?:\.\d+)?$/;
+	my $level = 0 + $text;
+	return undef if $level < 0 || $level > 100;
+	return $level;
 }
 
 # One network step. The device's `address` is the base URL; `commands` is a
@@ -2446,7 +2487,7 @@ sub stage_apply_step {
 	return _sound_step($type, $device, $step, $opts) if $driver eq 'sound';
 	return _video_step($type, $device, $step, $opts) if $driver eq 'video';
 	return _pin_step($type, $device, $step)
-		if $driver eq 'pin' || $driver eq 'relay' || $driver eq 'light';
+		if $driver eq 'pin' || $driver eq 'relay' || $driver eq 'light' || $driver eq 'pwm';
 	if ($driver ne 'ir') {
 		my $error = "the '$driver' driver is not implemented";
 		return {
