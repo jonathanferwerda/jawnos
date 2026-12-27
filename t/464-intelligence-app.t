@@ -1070,6 +1070,10 @@ like($board->{'jobs'}->[0]{'created_at'}, qr/^\d+$/, 'created_at is an epoch num
 	like $gb, qr/'intelligence_claim_watch' =>/, 'the claim board watcher is a utility job';
 	my $util = read_file("$FindBin::Bin/../perl/utility_jobs.pl");
 	like $util, qr/intelligence_claim_watch_tick/, 'and the utility runner attaches it';
+	like $util, qr/return \$line if \$line eq 'claim board: not a computer or server'/, 'the slot returns the non-coding-box verdict before the agent-board sweeps';
+	my $guard_at = index($util, q{return $line if $line eq 'claim board: not a computer or server'});
+	my $wake_at = index($util, 'coding_team_wake_tick()');
+	ok($guard_at >= 0 && $wake_at > $guard_at, 'so the wake, lifecycle, play and message sweeps skip the git scans on a phone');
 }
 
 done_testing();

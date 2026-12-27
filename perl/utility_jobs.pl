@@ -1,3 +1,4 @@
+#!/usr/bin/perl
 # Part of perl/President.pl (package President). The utility scheduler and the
 # helpers it drives now live here so the scheduler can run in its own process on
 # a box without fork as well as in a forked child on Unix (see
@@ -745,11 +746,15 @@ sub utility_functions() {
 			return eval { &subs::land_queue_watch_tick() } // 'land queue: no answer';
 		};
 
-		# The claim board watcher: on the machine with the checkout it nudges
-		# the screens there and relays changes to machines whose roster has
-		# the Agents pill open; elsewhere it stays idle.
+		# The claim board watcher: on the designated coding box it nudges the
+		# screens there and relays changes to machines whose roster has the
+		# Agents pill open; elsewhere the board tick returns its gate verdict
+		# and the agent-board sweeps below are skipped too, so a phone pays for
+		# neither the roster scan nor their git and board scans every four seconds.
 		$gb::timeouts->{'intelligence_claim_watch'}->{'subroutine'} = sub {
 			my $line = eval { &subs::intelligence_claim_watch_tick() } // 'claim board: no answer';
+			return $line if $line eq 'claim board: not a computer or server'
+				|| $line eq 'claim board: not the coding box';
 			# An idle house Coding thread addressed by a team assign is woken by a
 			# new observation run; a live turn is never interrupted.
 			eval { &subs::coding_team_wake_tick() };

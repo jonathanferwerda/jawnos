@@ -177,7 +177,9 @@ phone or tablet returns `claim board: not a computer or server` and any other pe
 `claim board: not the coding box`, both before the house roster read, so every other machine takes
 the signed relay push instead. On the coding box it returns `claim board: not in view` before
 reading the board while no machine's workspace roster shows the claim view (Intelligence Agents or
-the IDE Claims pill, not hidden), so an idle house pays nothing for it.
+the IDE Claims pill, not hidden), so an idle house pays nothing for it. The utility slot returns on
+that non-coding-box verdict before its coding-thread wake, peasant lifecycle, team-play and
+message-wake sweeps, so their git and board scans also stay on the coding box.
 
 ## Why
 
