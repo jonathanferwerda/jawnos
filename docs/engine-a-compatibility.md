@@ -4072,6 +4072,16 @@ open on job 00000418.
   tag, universal buckets) and `compute_style_for` iterates only those candidate
   rules in source order instead of scanning every stylesheet rule per element
   (job 00000494: ~1,400 elements with the Manager sheet took >40 s).
+- **Measured on the table (2026-12-27, release host at v0.1.7596, 1280×800,
+  jawnjs, `jawn_web_shell --capture --app`; box load average ~20):** the
+  Folders window with the 221-file home listing finished in 53.0 s wall /
+  36.3 s CPU (68.5 % of a core; it hung past 240 s before the index); Music
+  24.3 s wall / 13.8 s CPU (56.9 %, was 18–27 s CPU); Gallery 44.2 s wall /
+  13.0 s CPU (29.5 %, was 15–16 s CPU); the 3-file demo folder 21.4 s wall /
+  12.6 s CPU; RSS 706 MB (822 MB on the home listing), 19 scripts executed,
+  0 failed, 0 pump errors. Remaining render-path gap seen in the DOM probe:
+  every `<img>` in Gallery (16) and Folders (42) reports no loaded size
+  (`naturalWidth` undefined), so icons/thumbnails stay blank in a capture.
 
 ## 60. Window animation follow-ups 2026-12-27 (job 00000490)
 
