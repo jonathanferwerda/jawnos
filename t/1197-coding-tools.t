@@ -498,7 +498,9 @@ subtest 'team coordinates leader/worker boards via agent_teams.pl' => sub {
 
 	my $wait = act({ action => 'team', do => 'wait', id => '00000007' });
 	like($wait, qr/TEAM: wait --json --agent coding-agent/, 'wait reads the mailbox as the Coding agent');
-	like($wait, qr/--wait 25/, 'wait bounds the long-poll under the runner timeout');
+	like($wait, qr/--wait 25/, 'wait defaults to the short 25 s long-poll');
+	my $wait_long = act({ action => 'team', do => 'wait', id => '00000007', wait => 900 });
+	like($wait_long, qr/--wait 600/, 'an explicit wait is bounded to the 600 s team wait cap');
 
 	my $ack = act({ action => 'team', do => 'ack', id => '00000007', correlation_id => 'c-1001' });
 	like($ack, qr/TEAM: ack --json --from coding-agent/, 'ack runs as the Coding agent');
@@ -543,7 +545,7 @@ subtest 'team coordinates leader/worker boards via agent_teams.pl' => sub {
 
 	my $wait_joins = act({ action => 'team', do => 'wait', id => 'web', joins => 3 });
 	like($wait_joins, qr/--joins 3/, 'wait passes the wanted join count');
-	like($wait_joins, qr/--wait 25/, 'wait --joins is bounded under the runner timeout');
+	like($wait_joins, qr/--wait 25/, 'wait --joins defaults to the short 25 s long-poll');
 
 	my $fb_add = act({ action => 'team', do => 'feedback', id => 'web',
 		text => 'leases should be longer', kind => 'bug' });

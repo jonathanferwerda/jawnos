@@ -1,3 +1,4 @@
+#!/usr/bin/perl
 package Manager;
 
 # Manager helpers, part 29 of 37. Moved out of Manager.pl so a
@@ -3802,6 +3803,10 @@ our $coding_tool_wall_exempt;
 # shorter. The landing queue's own --wait defaults to 300 seconds, so this bends
 # above a default landing wait while still bounding a hung script.
 our $coding_run_tool_seconds = 600;
+# The longest a Coding team wait blocks: a leader sits for agents' messages and
+# the wait is refunded from the run's turn and wall-clock budgets (a test run or
+# a landing is the same kind of exempt work).
+our $coding_team_wait_max = 600;
 
 # Run an argv list with no shell, merge stdout and stderr, and bound it. This is
 # the one runner the read-only tools share; a pattern, a ref or a test filename
@@ -3962,7 +3967,8 @@ sub coding_execute($c, $action, $touched, $opt = undef) {
 		&& !ref $opt->{'wall_deadline'} && "$opt->{'wall_deadline'}" =~ /^\d+(?:\.\d+)?$/ && $opt->{'wall_deadline'} > 0)
 		? $opt->{'wall_deadline'} + 0 : undef;
 	if (defined $coding_tool_wall_deadline && $coding_tool_wall_deadline > 0
-		&& time() >= $coding_tool_wall_deadline && $a ne 'say' && $a ne 'done' && $a ne 'test' && $a ne 'land') {
+		&& time() >= $coding_tool_wall_deadline && $a ne 'say' && $a ne 'done' && $a ne 'test' && $a ne 'land'
+		&& !&subs::coding_action_wait($action)) {
 		return 'refused: the run wall-clock budget is spent; no further tools run in this run.';
 	}
 	# The run's keep-warm ping while a long command waits. The runner calls the
@@ -5684,15 +5690,27 @@ sub coding_execute($c, $action, $touched, $opt = undef) {
 				next unless defined $v && !ref $v && length "$v";
 				push @pargv, "--$pflag{$j}", "$v";
 			}
+			my $wait_secs = 0;
 			if ($op eq 'await' || $op eq 'park_and_wait') {
 				my $secs = $action->{'wait'} // $action->{'timeout'} // 25;
 				$secs = 25 unless defined $secs && "$secs" =~ /^\d+$/ && $secs > 0;
-				$secs = 25 if $secs > 25;
+				$secs = $coding_team_wait_max if $secs > $coding_team_wait_max;
+				$wait_secs = $secs;
 				push @pargv, '--wait', "$secs";
 			}
 			push @pargv, '--notify' if $action->{'notify'} && "$action->{'notify'}" ne '0';
 			local $ENV{'JAWNOS_AGENT'} = $agent;
-			my ($out) = $coding_tool_run->([ $^X, $script, @pargv ], 30, $repo);
+			my ($out);
+			if ($wait_secs > 0) {
+				# A team wait is idle time, not the run's wall budget: the wait is
+				# not clipped to the deadline, and the run's claim lease keeps
+				# pulsing through the ping tick while it blocks.
+				local $coding_tool_wall_exempt = 1;
+				($out) = $coding_tool_run->([ $^X, $script, @pargv ], $wait_secs + 15, $repo, $ping_tick->('long team wait'));
+			}
+			else {
+				($out) = $coding_tool_run->([ $^X, $script, @pargv ], 30, $repo);
+			}
 			$out = defined $out ? &subs::coding_text_chars($out) : '';
 			if (length $out > 8000) { $out = substr($out, 0, 8000) . "\n... [trimmed]"; }
 			return $out =~ /\S/ ? $out : '(no output)';
@@ -5803,10 +5821,12 @@ sub coding_execute($c, $action, $touched, $opt = undef) {
 			my $rid = $action->{'id'};
 			push @argv, '--reply-to', "$rid" if defined $rid && !ref $rid && length "$rid";
 		}
+		my $wait_secs = 0;
 		if ($do eq 'wait' || ($do eq 'receive' && defined $action->{'wait'})) {
 			my $secs = $action->{'wait'} // $action->{'timeout'} // 25;
 			$secs = 25 unless defined $secs && "$secs" =~ /^\d+$/ && $secs > 0;
-			$secs = 25 if $secs > 25;
+			$secs = $coding_team_wait_max if $secs > $coding_team_wait_max;
+			$wait_secs = $secs;
 			push @argv, '--wait', "$secs";
 		}
 		if ($do eq 'wait' && defined $action->{'joins'} && !ref $action->{'joins'} && "$action->{'joins'}" =~ /^\d+$/) {
@@ -5819,7 +5839,17 @@ sub coding_execute($c, $action, $touched, $opt = undef) {
 		}
 		push @argv, '--if-missing' if $action->{'if_missing'} && "$action->{'if_missing'}" ne '0';
 		local $ENV{'JAWNOS_AGENT'} = $agent;
-		my ($out) = $coding_tool_run->([ $^X, $script, @argv ], 30, $repo);
+		my ($out);
+		if ($wait_secs > 0) {
+			# A team wait is idle time, not the run's wall budget (see the peasant
+			# await above): not clipped to the deadline, and the claim lease keeps
+			# pulsing through the ping tick while it blocks.
+			local $coding_tool_wall_exempt = 1;
+			($out) = $coding_tool_run->([ $^X, $script, @argv ], $wait_secs + 15, $repo, $ping_tick->('long team wait'));
+		}
+		else {
+			($out) = $coding_tool_run->([ $^X, $script, @argv ], 30, $repo);
+		}
 		$out = defined $out ? &subs::coding_text_chars($out) : '';
 		if (length $out > 8000) { $out = substr($out, 0, 8000) . "\n... [trimmed]"; }
 		return $out =~ /\S/ ? $out : '(no output)';

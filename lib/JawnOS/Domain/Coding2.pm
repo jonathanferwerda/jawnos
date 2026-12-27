@@ -2794,6 +2794,9 @@ sub coding_run_job {
 	# Wall-clock seconds spent in a test run or a landing (exempt from the run's
 	# budget: finishing the work is not surveying). Added back by $wall_left.
 	my $wall_exempt = 0;
+	# Wall-clock seconds refunded for team waits in this run, capped by
+	# coding_wait_refund so a waiting leader cannot hold the run open forever.
+	my $wait_exempt = 0;
 	# The phase is written back below, after the model check: nothing before
 	# that point may write a setting (a first write can load modules whose
 	# reads the config below has not made yet).
@@ -3747,9 +3750,20 @@ sub coding_run_job {
 			my $tool_ms = int((Time::HiRes::time() - $tool_t0) * 1000);
 			# A test run or a landing is exempt from the run's turns and wall
 			# clock: free its turn and add the time it took back to the budget.
-			if (!ref $action->{'actions'} && ($action->{'action'} // '') =~ /^(?:test|land)$/
+			# A team wait (the leader sitting for a message) is the same idle
+			# time, capped per run (coding_wait_refund).
+			my $is_wait = &subs::coding_action_wait($action);
+			if (!ref $action->{'actions'} && (($action->{'action'} // '') =~ /^(?:test|land)$/ || $is_wait)
 				&& (defined $obs ? $obs : '') !~ /^refused:/) {
-				$wall_exempt += (Time::HiRes::time() - $tool_t0);
+				my $elapsed = Time::HiRes::time() - $tool_t0;
+				if ($is_wait) {
+					my $add = &subs::coding_wait_refund($elapsed, $wait_exempt);
+					$wall_exempt += $add;
+					$wait_exempt += $add;
+				}
+				else {
+					$wall_exempt += $elapsed;
+				}
 				$tries-- if $tries > 0;
 			}
 			# One step per batch item and per child, so a batch reads as the

@@ -292,6 +292,43 @@ sub coding_action_read_only {
 	return $read{$verb} ? 1 : 0;
 }
 
+# A team wait action: the Coding agent sitting for a team message (team wait,
+# receive with wait, peasant await/park_and_wait). Waiting is idle time, not
+# work on the tree, so the run refunds the turn and adds the wall time back
+# (Coding2's refund block and Part29's wall-deadline exemption) and the wait is
+# not clipped to the wall deadline. A plain receive, list or status is not a
+# wait. Pure.
+sub coding_action_wait {
+	my ($action) = @_;
+	return 0 unless ref $action eq 'HASH';
+	return 0 if ref $action->{'actions'} eq 'ARRAY';
+	my $verb = $action->{'action'} // '';
+	$verb = '' if ref $verb;
+	return 0 unless $verb eq 'team';
+	my $do = (defined $action->{'do'} && !ref $action->{'do'}) ? lc "$action->{'do'}" : 'list';
+	return 1 if $do eq 'wait';
+	return 1 if $do eq 'receive' && defined $action->{'wait'} && !ref $action->{'wait'};
+	if ($do eq 'peasant') {
+		my $op = (defined $action->{'op'} && !ref $action->{'op'}) ? lc "$action->{'op'}" : 'list';
+		return ($op eq 'await' || $op eq 'park_and_wait') ? 1 : 0;
+	}
+	return 0;
+}
+
+# The most wall seconds of team waiting one run refunds in total: a leader that
+# waits out long silences must not hold the run open forever, so past this cap a
+# wait counts against the run's wall budget like any other tool. Pure.
+our $coding_wait_refund_cap = 1800;
+sub coding_wait_refund {
+	my ($elapsed, $used, $cap) = @_;
+	$elapsed = (defined $elapsed && "$elapsed" =~ /^\d+(?:\.\d+)?$/ && $elapsed > 0) ? $elapsed + 0 : 0;
+	$used = (defined $used && "$used" =~ /^\d+(?:\.\d+)?$/ && $used > 0) ? $used + 0 : 0;
+	$cap = (defined $cap && "$cap" =~ /^\d+(?:\.\d+)?$/ && $cap >= 0) ? $cap + 0 : $coding_wait_refund_cap;
+	my $room = $cap - $used;
+	$room = 0 if $room < 0;
+	return $elapsed < $room ? $elapsed : $room;
+}
+
 # Where a write or patch points: the top-level path plus any per-hunk paths.
 # Pure.
 sub coding_action_paths {
