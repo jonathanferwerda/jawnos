@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-27
 
+- v0.1.7498 - docs(engine): record v0.1.7495 landed companion-CPU re-measurement variance and job 00000418
 - v0.1.7497 - docs(engine): table ssh B-checkpoint probe; laptop parity deferred (slice 00000403 record)
 - v0.1.7496 - ide: show the landed version on Land panel rows (job 00000414)
 - v0.1.7495 - jawn-web: cut companion animation CPU (share jawnjs AST, incremental rejections, layout cache, retained canvas frames)

@@ -6609,4 +6609,13 @@ or CSS-variable write no longer re-parses the whole sheet. Tests:
 `t/2105-jawn-web-engine.t` pins; `cargo test -p jawnjs` (97 + 7 + 2 + 12)
 and the scoped `jawn-web --features jawnjs --lib` tests are green.
 
+**Landed-build re-measurement (v0.1.7495, staged host rebuilt 20:09:48
+EST):** the same script gave early 9-13 s 61.05% CPU / 1,282 MB PSS / 19.4
+wakeups/s and late 17-21 s **83.21% CPU / 1,292 MB PSS** / 173.6 wakeups/s
+(16 scripts, 0 failures). Late CPU therefore varies 20-83% across runs of
+the same build as the page's timer/activity cadence varies; the targets
+remain unmet and **job 00000418** tracks the remaining CPU/PSS profile and
+the two pump errors the faster page now reaches (`createDocumentFragment`
+on a non-object in timers, xhr `value is not a function`).
+
 

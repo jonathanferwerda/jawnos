@@ -3672,4 +3672,10 @@ the parsed stylesheet when its source is unchanged. Tests:
 `t/2105-jawn-web-engine.t`, `cargo test -p jawnjs`,
 `cargo test -p jawn-web --features jawnjs --lib`.
 
+A second run against the landed v0.1.7495 staged host (rebuilt 20:09:48
+EST) gave early 9-13 s 61.05% CPU / 1,282 MB PSS and late 17-21 s **83.21%
+CPU / 1,292 MB PSS**, so the late CPU varies 20-83% across runs of the same
+build. The targets remain unmet; **job 00000418** tracks the remaining
+CPU/PSS profile and the pump errors the faster page now reaches.
+
 
