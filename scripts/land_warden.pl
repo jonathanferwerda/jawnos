@@ -546,9 +546,18 @@ sub notify_report {
 		push @lines, '', 'Failing lines:', map { "    $_" } @{ $w->{'failing'} };
 	}
 	my $text = join("\n", @lines);
-	my $post = eval { $ua->post($live . '/manager/note_save' => form => { text => $text, category => 'journal' }) };
+	# Same-origin CSRF: a cookie-authenticated post from a server-side client
+	# must carry the house page's Origin/Referer and X-Requested-With proof,
+	# the same headers jawnos-promote-watch sends (perl/hooks.pl CSRF gate).
+	my %post_h = (
+		'X-Requested-With' => 'XMLHttpRequest',
+		'Origin'           => $live,
+		'Referer'          => "$live/manager",
+	);
+	my $post = eval { $ua->post($live . '/manager/note_save' => \%post_h => form => { text => $text, category => 'journal' }) };
 	unless ($post && $post->res->is_success) {
-		print STDERR "land_warden: the Handbook note was not filed\n";
+		my $code = $post ? ($post->res->code // 'no answer') : 'no answer';
+		print STDERR "land_warden: the Handbook note was not filed ($code)\n";
 	}
 }
 

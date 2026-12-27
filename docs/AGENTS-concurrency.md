@@ -775,7 +775,10 @@ checkout and the master — the authority:
   seconds (default 3600, one hour) and nobody has touched: the daytime agent gets first refusal and
   the warden catches what it came back to too late. It also stands down for a tick while the
   coordinator is draining (it probes `land-coordinator.lock`), so a rescue suite never competes with
-  a landing suite for the box's shared test slots.
+  a landing suite for the box's shared test slots. Its Handbook/journal note (`/manager/note_save`)
+  carries the same-origin `Origin`/`Referer` and `X-Requested-With: XMLHttpRequest` CSRF headers
+  the promote watcher sends (`perl/hooks.pl` CSRF gate); a cookie-authenticated post without them
+  is answered 403.
 - **The queue is a snapshot.** Re-enqueueing the same branch updates its sha and keeps its place.
   A branch that still carries a commit already on the trunk under another sha (a re-enqueued ticket)
   is not a conflict: the coordinator skips the empty patch and lands the rest. A branch with nothing

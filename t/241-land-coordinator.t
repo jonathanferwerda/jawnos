@@ -1,3 +1,4 @@
+#!/usr/bin/perl
 # tests-for: scripts/land_lib.pl scripts/land_enqueue.pl scripts/land_status.pl scripts/land_coordinator.pl scripts/land_warden.pl scripts/land_promote.pl scripts/agent_jobs.pl scripts/systemd/jawnos-land-coordinator.service scripts/systemd/jawnos-land-coordinator.timer scripts/systemd/jawnos-land-warden.service scripts/systemd/jawnos-land-warden.timer scripts/systemd/jawnos-land-promote.service scripts/systemd/jawnos-land-promote.timer scripts/systemd/jawnos-land-testing.service scripts/systemd/jawnos-land-testing.timer
 # suite: slots 4
 # covers:    the landing queue - enqueue validation and the backup push, the
@@ -1408,6 +1409,9 @@ subtest 'the warden reads the QA panel switch' => sub {
 	my $src = read_file("$real/scripts/land_warden.pl");
 	like($src, qr/qa_warden_report/, 'it reads the setting the QA panel saves');
 	like($src, qr{/manager/note_save}, 'and files the report through the app note route');
+	like($src, qr{X-Requested-With.*XMLHttpRequest}, 'with the house XHR proof the CSRF gate requires');
+	like($src, qr{Origin.*=>.*\$live}, 'and the same-origin Origin');
+	like($src, qr{Referer.*\$live/manager}, 'and the Referer of the Manager page');
 };
 
 subtest 'the systemd units run the coordinator and point the timer at it' => sub {
