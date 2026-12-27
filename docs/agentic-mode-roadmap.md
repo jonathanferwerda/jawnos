@@ -264,7 +264,10 @@ Tools:
   and a thread past 24 turns (or 96k characters, at any turn count) is compacted
   on its own before the next run. Stop, compact and forget are buttons. Each turn's instruction
   names the turn and the budget (capped at 300), and past half it tells the
-  agent to write and finish instead of surveying; with Guard or Off one
+  agent to write and finish instead of surveying; the run also has a wall-clock budget
+  (Configure → Plat → Coding → Minutes per run, 30 minutes by default, capped at 240) whose
+  time left rides the same instruction, with tools and model calls clipped to it, subagents
+  inheriting the deadline and a wait for the person's yes pausing the clock; with Guard or Off one
   `terminal` call may chain a whole survey, so several reads cost one turn. A
   write task also has a survey budget: six read-only turns earn a warning and
   twelve refuse a read-only reply (a shell survey included); a changed write to a

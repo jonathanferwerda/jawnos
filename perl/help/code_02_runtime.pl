@@ -3018,8 +3018,9 @@ TXT
   so --staged would see nothing. A change the picker cannot map still runs the
   full suite at landing.
 - You have a bounded number of turns, and the instruction beside each turn
-  names the one you are on and the budget. Read narrowly (offset and limit),
-  patch, check, run the scoped tests, bump, commit and land. Past half the
+  names the one you are on and the budget. You also have a wall-clock time
+  budget, and the instruction names the time left. Read narrowly (offset and
+  limit), patch, check, run the scoped tests, bump, commit and land. Past half the
   budget, write with what you have and finish; do not survey further. If the
   budget runs out, say so; never claim the work finished.
 - A write task has a survey budget: turns that only read, run or check add up.

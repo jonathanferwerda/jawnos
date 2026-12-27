@@ -86,6 +86,26 @@ sub coding_run_turn_max {
 	return $n;
 }
 
+# The wall-clock budget for one run: Configure -> Plat -> Coding -> Minutes per
+# run. A missing, empty or non-numeric value uses the default thirty minutes,
+# and the ends are clamped so a typo cannot make a run tiny or unbounded.
+our $coding_run_minutes = 30;
+our $coding_run_minutes_min = 1;
+our $coding_run_minutes_max = 240;
+
+sub coding_run_minutes_setting {
+	my $n = &subs::setting_grabber({ app => 'mail', setting => 'coding_run_minutes' });
+	return $coding_run_minutes unless defined $n && "$n" =~ /^\d+$/;
+	$n = $n + 0;
+	return $coding_run_minutes_min if $n < $coding_run_minutes_min;
+	return $coding_run_minutes_max if $n > $coding_run_minutes_max;
+	return $n;
+}
+
+sub coding_run_wall_seconds {
+	return &coding_run_minutes_setting() * 60;
+}
+
 # The instruction beside the history names the turn and its budget. A model
 # cannot manage a budget it cannot see: past the halfway mark it is told to
 # write with what it has and finish, rather than survey the tree for another
@@ -102,6 +122,55 @@ sub coding_turn_note {
 			. " something is still missing, say what it is and stop.";
 	}
 	return $note;
+}
+
+# The wall-clock line the instruction carries beside the turn count. A model
+# cannot manage a deadline it cannot see either: it always knows the time left,
+# and past half the time budget it is told to write and finish this run.
+sub coding_wall_note {
+	my ($left, $budget) = @_;
+	$left = (defined $left && "$left" =~ /^-?\d+(?:\.\d+)?$/) ? $left + 0 : 0;
+	$budget = (defined $budget && "$budget" =~ /^\d+$/) ? $budget + 0 : 0;
+	return '' unless $budget > 0;
+	return '' if $left <= 0;
+	my $left_m = int(($left + 59) / 60);
+	$left_m = 1 if $left_m < 1;
+	my $budget_m = int(($budget + 59) / 60);
+	my $note = "Time left in this run: ${left_m}m of ${budget_m}m.";
+	if ($left * 2 <= $budget) {
+		$note .= " You are past half the time budget: write what you have now"
+			. " and finish this run; do not survey further.";
+	}
+	return $note;
+}
+
+# What a run that spent its wall-clock budget without finishing says. One
+# wording for the loop stop and the foot check.
+sub coding_wall_stop_text {
+	my ($seconds) = @_;
+	$seconds = (defined $seconds && "$seconds" =~ /^\d+$/ && $seconds > 0)
+		? $seconds + 0 : &coding_run_wall_seconds();
+	my $m = int(($seconds + 59) / 60);
+	$m = 1 if $m < 1;
+	return "the run used its ${m}-minute wall-clock budget without finishing; the worktree may hold a partial change";
+}
+
+# Clip a model call's timeouts to the run's remaining wall budget. The role
+# default is 600s; a call that starts near the deadline must not outlive it by
+# that whole ceiling.
+sub coding_wall_model_opt {
+	my ($opt, $deadline) = @_;
+	$opt = {} unless ref $opt eq 'HASH';
+	$deadline = (defined $deadline && !ref $deadline && "$deadline" =~ /^\d+(?:\.\d+)?$/) ? $deadline + 0 : 0;
+	return $opt unless $deadline > 0;
+	my $left = $deadline - time();
+	return $opt if $left <= 0;
+	my %copy = %$opt;
+	my $cap = int($left);
+	$cap = 1 if $cap < 1;
+	$copy{'request_timeout'} = $cap if !defined $copy{'request_timeout'} || $copy{'request_timeout'} > $cap;
+	$copy{'inactivity_timeout'} = $cap if !defined $copy{'inactivity_timeout'} || $copy{'inactivity_timeout'} > $cap;
+	return \%copy;
 }
 
 # The survey budget for a write task: turns that only read do not change the

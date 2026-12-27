@@ -73,7 +73,13 @@ working tree vs HEAD; the pre-push hook still runs the full suite.
   (`rg …; sed …; git log …`), which replaces several turns. The locator rules do not relax
   there: a bare-name `grep` still bounces once until `locate` answers that name, and the run's
   first `grep` waits for `locate` or `semantic` in every access mode; the prompt says not to
-  route around it with terminal `rg`. The configured budget is capped at 300.
+  route around it with terminal `rg`. The configured budget is capped at 300. A run also has a
+  wall-clock budget (Configure → Plat → Coding → Minutes per run, 30 minutes by default, capped
+  at 240): the instruction beside each turn names the time left and past half tells the agent
+  to write and finish, every tool and model call is clipped to the remaining time (the `run`
+  verb gets a 600-second timeout of its own), subagents inherit the deadline, waiting for a
+  person's yes pauses the clock, and a run that spends the clock stops with `stop_reason`
+  `wall clock` and says the worktree may hold a partial change.
   A write task also has a **survey budget**: after six turns that only read, the
   instruction says to stop surveying; after twelve, a read-only reply (including a shell survey) is refused. Only
   read-only turns advance it — checks (`run`/`test`, a build-shaped `terminal`) and refused turns leave it

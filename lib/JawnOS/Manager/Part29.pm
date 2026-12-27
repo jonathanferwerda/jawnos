@@ -3789,6 +3789,16 @@ sub coding_rel($rel) {
 	return $rel;
 }
 
+# The wall-clock deadline (epoch seconds, from the run loop) of the coding run
+# executing an action. Every tool timeout below is clipped to it, so a long
+# tool cannot outlive the run's budget.
+our $coding_tool_wall_deadline;
+
+# The finite timeout the `run` verb gets; the run loop's wall clock can clip it
+# shorter. The landing queue's own --wait defaults to 300 seconds, so this bends
+# above a default landing wait while still bounding a hung script.
+our $coding_run_tool_seconds = 600;
+
 # Run an argv list with no shell, merge stdout and stderr, and bound it. This is
 # the one runner the read-only tools share; a pattern, a ref or a test filename
 # is always its own word, so none of them can become part of a command. A
@@ -3803,6 +3813,11 @@ our $coding_tool_run = sub {
 	require IO::Select;
 	my @cmd = @{$args || []};
 	return ('no command to run', 0, 0) unless @cmd;
+	if (defined $coding_tool_wall_deadline && $coding_tool_wall_deadline > 0) {
+		my $left = $coding_tool_wall_deadline - time();
+		return ('refused: the run wall-clock budget is spent', 0, 1) if $left <= 0;
+		$timeout = $left if !$timeout || $timeout > $left;
+	}
 	if (defined $cwd && length $cwd) {
 		@cmd = ($^X, '-e',
 			'chdir $ARGV[0] or die "chdir $ARGV[0]: $!"; exec { $ARGV[1] } @ARGV[1..$#ARGV];',
@@ -3937,6 +3952,15 @@ my $coding_privacy_outbound = sub {
 
 sub coding_execute($c, $action, $touched, $opt = undef) {
 	my $a = $action->{'action'} // '';
+	# The run loop's wall-clock deadline clips every tool below and refuses a
+	# new action once the budget is spent (a final say/done still passes).
+	local $coding_tool_wall_deadline = (ref $opt eq 'HASH' && defined $opt->{'wall_deadline'}
+		&& !ref $opt->{'wall_deadline'} && "$opt->{'wall_deadline'}" =~ /^\d+(?:\.\d+)?$/ && $opt->{'wall_deadline'} > 0)
+		? $opt->{'wall_deadline'} + 0 : undef;
+	if (defined $coding_tool_wall_deadline && $coding_tool_wall_deadline > 0
+		&& time() >= $coding_tool_wall_deadline && $a ne 'say' && $a ne 'done') {
+		return 'refused: the run wall-clock budget is spent; no further tools run in this run.';
+	}
 	# The run's keep-warm ping while a long command waits. The runner calls the
 	# tick from its wait loop; the closure throttles itself, so passing it to
 	# every wait adds no model call unless the tool stays quiet past the interval.
@@ -5614,9 +5638,19 @@ sub coding_execute($c, $action, $touched, $opt = undef) {
 		$cmd = &subs::coding_run_command($cmd);
 		my $repo = coding_repo();
 		local $ENV{'JAWNOS_AGENT'} = &subs::coding_claim_agent($claim_scope);
-		my ($out) = $coding_tool_run->([ '/bin/sh', '-c', $cmd ], 0, $repo, $ping_tick->('long run'));
+		# A whitelisted script can still hang (a wait or a runaway test), so the
+		# run verb carries a finite timeout; the runner clips it to the run's
+		# remaining wall clock as well.
+		my $run_timeout = $coding_run_tool_seconds;
+		if (defined $coding_tool_wall_deadline && $coding_tool_wall_deadline > 0) {
+			my $left = int($coding_tool_wall_deadline - time());
+			$left = 1 if $left < 1;
+			$run_timeout = $left if $run_timeout > $left;
+		}
+		my ($out, $ok, $run_timed_out) = $coding_tool_run->([ '/bin/sh', '-c', $cmd ], $run_timeout, $repo, $ping_tick->('long run'));
 		$out = '' unless defined $out;
 		$out = &subs::coding_text_chars($out);
+		$out .= "\n... [timed out after ${run_timeout}s]" if $run_timed_out;
 		if (length $out > 8000) { $out = substr($out, 0, 8000) . "\n... [trimmed]"; }
 		return $out =~ /\S/ ? $out : '(no output)';
 	}
@@ -5647,6 +5681,12 @@ sub coding_execute($c, $action, $touched, $opt = undef) {
 		$timeout += 0;
 		$timeout = 300 if $timeout > 300;
 		$timeout = 1 if $timeout < 1;
+		# The run's wall clock caps the terminal too.
+		if (defined $coding_tool_wall_deadline && $coding_tool_wall_deadline > 0) {
+			my $left = int($coding_tool_wall_deadline - time());
+			$left = 1 if $left < 1;
+			$timeout = $left if $timeout > $left;
+		}
 		# Host is local (the machine the conversation runs on) or a known peer.
 		# A peer command rides the signed agent-host rail to /exec there, with the
 		# same access mode and confirmed flag; the shell, database and files are

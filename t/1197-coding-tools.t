@@ -1020,6 +1020,50 @@ subtest 'write and patch honour expect_sha256' => sub {
 	like($multi, qr/^sha256 lib\/OtherHash\.pm: [0-9a-f]{64}$/m, 'for every guarded file');
 };
 
+# --- a spent wall-clock deadline stops tools, but a final answer passes ------
+{
+	local *subs::coding_repo = sub { $root };
+	local *Manager::coding_repo = sub { $root };
+	my $refused = Manager::coding_execute(undef,
+		{ action => 'read', path => 'lib/JawnOS/Domain/Coding.pm' }, {},
+		{ access => 'sandbox', wall_deadline => time() - 5 });
+	like($refused, qr/^refused: the run wall-clock budget is spent/,
+		'a spent wall-clock deadline refuses a tool before it runs');
+	my $said = Manager::coding_execute(undef, { action => 'done', text => 'bye' }, {},
+		{ wall_deadline => time() - 5 });
+	is($said, 'bye', 'a final say/done still passes after the deadline');
+}
+{
+	local $Manager::coding_tool_wall_deadline = time() - 5;
+	my ($out) = $Manager::coding_tool_run->([ '/bin/sh', '-c', 'echo ran' ], 30);
+	like($out, qr/^refused: the run wall-clock budget is spent/,
+		'the shared tool runner refuses a spent wall-clock deadline');
+}
+{
+	local $Manager::coding_tool_wall_deadline = time() + 1;
+	my ($out, $ok, $timed_out) = $Manager::coding_tool_run->(
+		[ $^X, '-e', 'select(undef, undef, undef, 4); print "late"' ], 30);
+	ok($timed_out, 'a tool timeout is clipped to the wall-clock deadline');
+}
+
+subtest 'run carries a finite timeout clipped to the wall clock' => sub {
+	my $tmp = tempdir(CLEANUP => 1);
+	my $repo = "$tmp/repo";
+	make_path("$repo/scripts");
+	write_file("$repo/scripts/slow.pl", 'select(undef, undef, undef, 4); print "late";');
+	no warnings 'redefine';
+	local *subs::coding_repo = sub { $repo };
+	local *Manager::coding_repo = sub { $repo };
+	local $Manager::coding_run_tool_seconds = 1;
+	my $out = act({ action => 'run', command => 'perl scripts/slow.pl' });
+	like($out, qr/timed out after 1s/, 'a run command that outlives its timeout is killed and says so');
+	unlike($out, qr/\blate\b/, 'and the slow script did not run to completion');
+	local $Manager::coding_run_tool_seconds = 30;
+	my $clipped = Manager::coding_execute(undef, { action => 'run', command => 'perl scripts/slow.pl' }, {},
+		{ access => 'sandbox', wall_deadline => time() + 1 });
+	like($clipped, qr/timed out after \d+s/, 'the run wall clock clips a longer run timeout');
+};
+
 # --- the prompt names the definition of done --------------------------------
 # The finish - tests, the help topic, jawncode, the roadmap - used to arrive in
 # a second run; the prompt now states it so one task completes it on its own.

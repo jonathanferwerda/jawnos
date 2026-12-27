@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-27
 
+- v0.1.7507 - Coding agent: wall-clock budget and finite run timeout
 - v0.1.7506 - teams board: Assign to team submenu in the Claims menu and a Play button that sends the team's assigned jobs to the coding agent
 - v0.1.7504 - ide agent: keep defaults panel open on model pick; dedup portaled row
 - v0.1.7503 - docs(engine): table Clock parity re-run idle result; laptop parity deferred (00000403 record)

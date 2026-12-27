@@ -1,4 +1,4 @@
-# tests-for: lib/JawnOS/Domain/Coding.pm lib/JawnOS/Manager/Part29.pm perl/help.pl templates/apps/ide_agent.html.ep templates/apps/coding_chat.html.ep templates/configure/plat_setting_list.html.ep public/js/manager/coding.js public/js/manager/ide_agent.js perl/help/topics_apps.pl
+# tests-for: lib/JawnOS/Domain/Coding.pm lib/JawnOS/Domain/Coding2.pm lib/JawnOS/Domain/Loader.pm lib/JawnOS/Manager/Part29.pm perl/help.pl perl/help/code_02_runtime.pl perl/help/topics_configure.pl templates/apps/ide_agent.html.ep templates/apps/coding_chat.html.ep templates/configure/plat_setting_list.html.ep public/js/manager/coding.js public/js/manager/ide_agent.js perl/help/topics_apps.pl
 # covers:    The coding run's turn budget is visible to the model, the shell can
 #           carry a whole survey in Guard/Off, a long thread compacts itself
 #           before a run, and the handoff reads like a checkpoint. `/compact`
@@ -62,6 +62,42 @@ is(&subs::coding_turn_note(3, 0), '', 'no budget is no note');
 	is(&subs::coding_run_turn_max(), 250, 'a saved 250 runs at 250');
 }
 
+# --- the wall-clock budget: note, setting, stop wording ----------------------
+is(&subs::coding_wall_note(0, 1800), '', 'no time left is no note');
+is(&subs::coding_wall_note(300, 0), '', 'no wall budget is no note');
+like(&subs::coding_wall_note(1700, 1800), qr/Time left in this run: 29m of 30m\./,
+	'the note names the time left and the budget');
+unlike(&subs::coding_wall_note(1700, 1800), qr/past half/,
+	'most of the budget left is not past half');
+like(&subs::coding_wall_note(900, 1800), qr/past half the time budget/,
+	'past half the time budget says so');
+like(&subs::coding_wall_note(900, 1800), qr/write what you have now/,
+	'and tells the agent to write');
+like(&subs::coding_wall_stop_text(1800), qr/30-minute wall-clock budget without finishing/,
+	'a spent wall clock says which budget ran out');
+{
+	local *subs::setting_grabber = sub { '999' };
+	is(&subs::coding_run_wall_seconds(), 240 * 60, 'a saved minutes budget is capped at 240 minutes');
+}
+{
+	local *subs::setting_grabber = sub { '45' };
+	is(&subs::coding_run_wall_seconds(), 45 * 60, 'a saved 45 minutes runs at 45 minutes');
+}
+{
+	local *subs::setting_grabber = sub { 'nope' };
+	is(&subs::coding_run_wall_seconds(), 30 * 60, 'a bad minutes value falls back to 30 minutes');
+}
+{
+	my $opt = &subs::coding_wall_model_opt({ privacy_scope => 's' }, time() + 40);
+	is($opt->{'privacy_scope'}, 's', 'the wall opt keeps the caller options');
+	ok($opt->{'request_timeout'} && $opt->{'request_timeout'} <= 40,
+		'and clips the model request timeout to the time left');
+	is(&subs::coding_wall_model_opt({ request_timeout => 30 }, time() + 600)->{'request_timeout'}, 30,
+		'a short caller timeout is left alone');
+	is(&subs::coding_wall_model_opt({ request_timeout => 30 }, 0)->{'request_timeout'}, 30,
+		'no deadline leaves the options unchanged');
+}
+
 # --- a long thread compacts itself before the run ----------------------------
 is(&subs::coding_compact_wanted([ ( { role => 'user', content => 'x' } ) x 19 ]), 0,
 	'a thread under twenty turns is left alone');
@@ -89,6 +125,27 @@ like($coding, qr/coding_turn_note\(\$tries, \$turn_max\)/,
 	'every run call carries the turn note');
 like($coding, qr/coding_turn_note\(\$turns, \$child_turns\)/,
 	'and a subagent call carries its own');
+like($coding, qr/coding_run_wall_seconds\(\)/, 'the run job reads the wall-clock budget');
+like($coding, qr/coding_wall_note\(\$wall_left->\(\), \$wall_budget\)/, 'every run call carries the time-left note');
+like($coding, qr/coding_wall_note\(\$child_wall_left->\(\), \$child_wall_budget\)/, 'and every subagent call carries it too');
+like($coding, qr/wall_stop_now/, 'the loop has a wall-clock stop helper');
+like($coding, qr/'stop_reason'\}\s*=\s*'wall clock'/, 'a spent wall clock is recorded on the run');
+like($coding, qr/wall_deadline => \$wall_deadline->\(\)/, 'tool calls carry the run deadline');
+like($coding, qr/wall_deadline => \$child_wall_deadline/, 'subagent tool calls carry it too');
+like($coding, qr/\$wall_pause->\(sub \{ &coding_await_terminal/, 'a terminal approval wait pauses the wall clock');
+like($coding, qr/\$wall_pause->\(sub \{ &coding_await_commit/, 'a commit review wait pauses the wall clock');
+my $part29 = source('lib/JawnOS/Manager/Part29.pm');
+like($part29, qr/our \$coding_tool_wall_deadline;/, 'the tool runner has a wall-clock deadline');
+like($part29, qr/\$timeout = \$left if !\$timeout \|\| \$timeout > \$left;/, 'every tool timeout is clipped to the time left');
+like($part29, qr/our \$coding_run_tool_seconds = 600;/, 'the run verb has a finite timeout');
+like($part29, qr/\$coding_tool_run->\(\[ '\/bin\/sh', '-c', \$cmd \], \$run_timeout/, 'and run passes it instead of zero');
+like($part29, qr/refused: the run wall-clock budget is spent/, 'a spent wall clock refuses new actions');
+my $plat = source('templates/configure/plat_setting_list.html.ep');
+like($plat, qr/Minutes per run/, 'Plat offers the coding run wall-clock budget');
+like($plat, qr/setting="coding_run_minutes"/, 'and saves it as coding_run_minutes');
+like(source('lib/JawnOS/Domain/Loader.pm'), qr/coding_run_wall_seconds/, 'the wall-clock helpers are in the domain map');
+like(source('perl/help/topics_configure.pl'), qr/Minutes per run/, 'the Configure topic names the wall-clock row');
+like(source('perl/help/code_02_runtime.pl'), qr/wall-clock time\s+budget/, 'the prompt says the run has a wall-clock budget');
 like($coding, qr/Objective; Requirements; Decisions; Work state; Next move; Files; Context/,
 	'the handoff prompt asks for a checkpoint, not a paragraph');
 

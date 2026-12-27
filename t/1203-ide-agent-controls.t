@@ -344,6 +344,11 @@ like($plat, qr/setting="coding_turns"/, 'and saves it as coding_turns');
 like($loader, qr/coding_run_turn_max/, 'the turn budget helper is in the domain map');
 like($coding, qr/coding_run_turns = 60/, 'the default budget is 60 turns');
 like($coding, qr/turn budget without finishing/, 'a capped run says it ran out rather than finishing silently');
+like($plat, qr/Minutes per run/, 'Plat offers the coding run wall-clock budget');
+like($plat, qr/setting="coding_run_minutes"/, 'and saves it as coding_run_minutes');
+like($loader, qr/coding_run_wall_seconds/, 'the wall-clock helper is in the domain map');
+like($coding, qr/coding_run_minutes = 30/, 'the default wall-clock budget is 30 minutes');
+like($coding, qr/wall-clock budget without finishing/, 'a run that spends the clock says so');
 
 # ---- the conversation's choices are shared and the poll survives a restart --
 like($coding, qr/sub coding_conv_setting\b/, 'conversation choices are read house-wide');

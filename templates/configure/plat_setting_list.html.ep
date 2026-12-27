@@ -311,6 +311,16 @@
 						<input type="number" min="8" max="300" class="configure_input" data-reading="configure.plat.coding_turns" app="mail" setting="coding_turns" value="<%= $turns %>" hint="<%= &subs::ui('How many model turns one coding run gets before it stops; the default is 60 and the most is 300') %>">
 					</div>
 					<%
+						my $run_minutes = &subs::setting_grabber({ app => 'mail', setting => 'coding_run_minutes' });
+						$run_minutes = 30 unless defined $run_minutes && $run_minutes =~ /^\d+$/;
+						$run_minutes = 1 if $run_minutes < 1;
+						$run_minutes = 240 if $run_minutes > 240;
+					%>
+					<div class="cfg-row">
+						<label><%= &subs::ui('Minutes per run') %></label>
+						<input type="number" min="1" max="240" class="configure_input" data-reading="configure.plat.coding_run_minutes" app="mail" setting="coding_run_minutes" value="<%= $run_minutes %>" hint="<%= &subs::ui('How long one coding run may take before it stops; the default is 30 minutes and the most is 240') %>">
+					</div>
+					<%
 						my @mcp_survey = (
 							[ 'mcp_survey_turns_soft', 'MCP survey turns (soft)', 12, 1, 60,
 							  'Read/run turns before a Zed MCP agent is told to write; the default is 12' ],
