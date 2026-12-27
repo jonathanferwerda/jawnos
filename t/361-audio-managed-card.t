@@ -1,3 +1,4 @@
+#!/usr/bin/perl
 # tests-for: lib/JawnOS/Domain/Audio.pm lib/JawnOS/Audio/SystemMix.pm
 # covers:    the card rule's mode: a local input routed to a bus or bound
 #            interface/speakers needs duplex (both nodes), while a plan whose
@@ -48,6 +49,22 @@ local $ENV{JAWNOS_AUDIO_PLAN} = "$scratch/audio-plan.json";
 local $ENV{JAWNOS_WIREPLUMBER_DIR} = "$scratch/wireplumber";
 local $ENV{JAWNOS_SYSTEMCTL} = '';
 local $ENV{PATH} = tempdir(CLEANUP => 1);
+
+# The manage switch is this machine's own device row, not the shared house
+# row: two machines keep different values, a stored off is not shadowed by
+# the old global on, and a machine with no own row inherits the house value.
+{
+	%STORE = (
+		'sound/audio_manage/machine-a' => '1',
+		'sound/audio_manage/machine-b' => '0',
+		'sound/audio_manage/all'       => '1',
+	);
+	is(subs::audio_manage_read('machine-a'), 1, 'machine A reads its own on row');
+	is(subs::audio_manage_read('machine-b'), 0, 'a stored off is that machine value, not the global on');
+	is(subs::audio_manage_read('machine-c'), 1, 'a machine with no own row inherits the house-wide switch');
+	my @devices = subs::_audio_manage_devices('machine-a');
+	is($devices[0], 'machine-a', 'the resolver targets the explicit device first');
+}
 
 # --- the plan's mode mirrors Patchbay::wants_input ---------------------------
 {

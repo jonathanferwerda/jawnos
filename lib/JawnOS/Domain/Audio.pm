@@ -1,3 +1,4 @@
+#!/usr/bin/perl
 package subs;
 
 # Audio: the saved house plan and the mixer's master switch.
@@ -58,12 +59,43 @@ sub audio_plan_read {
 }
 
 sub audio_manage_read {
-	my $raw = &subs::setting_grabber({
-		app    => 'sound',
-		setting => $audio_manage_setting,
-		device => 'all',
-	});
-	return (defined $raw && $raw =~ /^(?:1|on|true|yes)$/i) ? 1 : 0;
+	my ($device) = @_;
+	my @devices = &_audio_manage_devices($device);
+	push @devices, 'all' unless defined $device && $device eq 'all';
+	my %seen;
+	foreach my $row (@devices) {
+		next unless defined $row && length $row && !$seen{$row}++;
+		my $raw = &subs::setting_grabber({
+			app     => 'sound',
+			setting => $audio_manage_setting,
+			device  => $row,
+		});
+		next unless defined $raw;
+		return ($raw =~ /^(?:1|on|true|yes)$/i) ? 1 : 0;
+	}
+	return 0;
+}
+
+# The switch is this machine's own, unlike the plan/uplink which the whole
+# house shares. The order is: an explicit device (the two-machine test seam),
+# this machine's unique signatorial row, then its device class row. The read
+# appends the legacy house-wide 'all' row after these, so an install upgraded
+# from the single global switch keeps its choice until a machine sets its own.
+# The signatorial lookup is best-effort: a worker/test that only loaded
+# Audio.pm still resolves the (stubbed) class row.
+sub _audio_manage_devices {
+	my ($explicit) = @_;
+	return ($explicit) if defined $explicit && length $explicit;
+	my @raw = (
+		eval { &subs::signatorial_designer() },
+		eval { &subs::device_setter() },
+	);
+	my (@devices, %seen);
+	foreach my $d (@raw) {
+		next unless defined $d && length $d && !$seen{$d}++;
+		push @devices, $d;
+	}
+	return @devices;
 }
 
 # The house's uplink is one address, not a per-device choice: the machine that
@@ -1123,12 +1155,17 @@ sub _audio_profile_repoint {
 # The master switch. On applies the saved plan now; off stops the engine's
 # patch and hands the outputs back. The plan itself is never removed.
 sub audio_manage_set {
-	my ($on) = @_;
+	my ($on, $device) = @_;
 	my $want = $on ? 1 : 0;
+	# Write the local machine's own row (signatorial/class), never the shared
+	# house row, so one machine can hand its device back while another keeps
+	# the engine. An explicit device is the two-machine test seam.
+	my ($write_device) = &_audio_manage_devices($device);
+	$write_device = 'all' unless defined $write_device && length $write_device;
 	&subs::setting_setter({
 		app     => 'sound',
 		setting => $audio_manage_setting,
-		device  => 'all',
+		device  => $write_device,
 		value   => $want ? '1' : '0',
 	});
 	my $choice = &audio_engine_device_read();

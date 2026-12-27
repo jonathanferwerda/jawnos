@@ -1327,8 +1327,11 @@ it, and skips the loop check
 because nothing is capturing. An idle house therefore pays no monitor wakeups, and a video nobody
 sent the engine a command about is still heard.
 
-**Still owed:** delegation of a route to a peer machine's engine (P3), and a per-machine `manage`
-setting (the switch is house-wide today). The `default` picker choice was checked on `table`
+**Still owed:** delegation of a route to a peer machine's engine (P3). The per-machine `manage`
+switch landed 2026-12-27 (job 00000196): it is stored on each machine's own device row
+(signatorial/class, falling back to the legacy house-wide `all` row), the Sound page and the engine
+supervisor boot file read that local value, and `t/361-audio-managed-card.t` covers two machines
+with different switches; the mixer plan and uplink stay one house document. The `default` picker choice was checked on `table`
 (2026-11-21): the supervisor resolves the mix's playback device before every spawn and the guard
 refuses the mix sink, so the engine patches cleanly on a fresh mix and after a quit with the mix
 still in place. The earlier ALSA I/O error 5 was not a routing decision, and on 2026-11-21 it
