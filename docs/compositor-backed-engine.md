@@ -6722,8 +6722,10 @@ guest: it applies `enforce_sandbox()` then serves one page window over stdio;
 executable `libjawn_web_host.so` in the app's jniLibs. Host tests:
 `tests/a8_android_multiprocess.rs` (url-derived launch) and
 `tests/a8_android_content_bin.rs` (real guest handshake/navigate/capture/shutdown,
-2 passed); `t/2215-jawn-web-a8-content-abi.t` pins it. App shim/Java wiring and
-phone verification remain open (A8.1 blocker job 00000368).
+2 passed); `t/2215-jawn-web-a8-content-abi.t` pins it. The app shim/Java/Activity
+wiring landed in app 0.118.561 (versionCode 1559, termux-app commit d3981173);
+the APK carries `libjawn_web_host.so` beside `libjawn_web_android.so`. Phone
+verification remains open (A8.1 blocker job 00000368).
 ### jawn-web same-origin img icons landed 2026-12-27 (job 00000475)
 
 `jawn-web` layout now paints same-origin `<img src>` and CSS background images

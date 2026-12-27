@@ -3911,10 +3911,20 @@ open on job 00000418.
   navigate -> capture returns 2x1 `rgb24` pixels before a clean shutdown exit 0.
   `t/2215-jawn-web-a8-content-abi.t` pins the ABI symbols, crate bin, staging
   and docs. `cargo test -p jawn-web-android` stays green.
-- **App-side wiring pending:** the app's `JawnWebAndroidJni.cpp` shim and
-  `JawnWebEngine.java` facade do not `dlsym` the new `jawn_web_android_content_*`
-  symbols yet, and the phone run stays blocked by the A8.1 endpoint
-  (job 00000368).
+- **App-side wiring landed (app 0.118.561 / versionCode 1559, termux-app commit
+  d3981173):** `JawnWebAndroidJni.cpp` dlsym()s the `jawn_web_android_content_*`
+  ABI and `JawnWebEngine` exposes contentAvailable/contentAttach/contentLoad/
+  contentResize/contentPresent/contentInput/contentPump/contentStep/
+  contentDetach/contentJson; `JawnNativeWebActivity` uses the content process
+  when the ABI is present and the staged `libjawn_web_host.so` sits in
+  nativeLibraryDir (intent boolean `content_process` forces the choice),
+  attaches the Surface, loads `origin + /manager/` first-party, forwards touch
+  as pointer input, ticks pump/step/present and logs crash/restart JSON; the
+  launch falls back to the A8.1 in-process host otherwise. `native-web.t` pins
+  the symbols; the release APK 0.118.561 carries the guest binary from
+  `build_engine.pl --android` and was published as `jawnos-app-1559-0.118.561.apk`
+  with engine runtime part 0.1.7569. Phone verification stays blocked by the
+  A8.1 endpoint (job 00000368).
 ## 58. jawn-web same-origin img icons landed 2026-12-27 (job 00000475)
 
 - **`img` and CSS backgrounds load same-origin URLs:** `image_decode.rs` adds

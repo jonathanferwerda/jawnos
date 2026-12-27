@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-27
 
+- v0.1.7575 - docs: A8.2 content-process ABI app-side wiring landed in app 0.118.561
 - v0.1.7574 - downloads: the app release names 0.118.561 (jawnos-app-1559-0.118.561.apk)
 - v0.1.7573 - jawn-web capture: paint canvas layouts on the laptop
 - v0.1.7572 - IDE Teams board: summary row, compact team grid and click-to-open detail (agents, jobs, mailbox)
