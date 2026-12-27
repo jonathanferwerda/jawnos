@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-27
 
+- v0.1.7515 - ide agent: Send/View Agent opens the started slice thread on a live panel
 - v0.1.7514 - coding: follow streamed agent output as the panel expands
 - v0.1.7513 - teams continuous Play: refills free slots up to concurrency until a minutes deadline, with Stop
 - v0.1.7511 - coding/MCP: share the Turns per run and Minutes per run budget

@@ -374,6 +374,8 @@ like($js, qr/ideAgentModeSet\('agent', win \|\| undefined\)/, 'Prompt to Agent s
 like($js, qr/\$\(document\)\.on\('keydown', function \(e\) \{/, 'the claim menu shares the document key handler');
 like($ide, qr/\.ide_claim_menu\b/, 'the Claims mode styles the context menu on body');
 like($js, qr/ideClaimThreadOpen\(r\.conversation, r\.host \|\| 'local'\)/, 'Send to Agent opens the started slice thread in Agent mode');
+like($js, qr/ideAgentRegister\(conversation, host\)/, 'Send-to-Agent open registers the slice thread and host before the pane mounts');
+like($js, qr/ideAgentSelect\(conversation, host\)/, 'Send-to-Agent open selects the started thread on a live Agent panel instead of leaving the old conversation on screen');
 unlike($js, qr/function ideClaimPromptToAgent[\s\S]{0,1800}ai_chat_raw/, 'Prompt to Agent makes no model call');
 like($js, qr/function ideAgentClaimJobSet\b/, 'Prompt to Agent remembers the slice for the conversation');
 like($js, qr/function ideAgentClaimJobLink\b/, 'the first send links that conversation back to the slice');

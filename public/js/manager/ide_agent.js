@@ -2841,8 +2841,17 @@ function ideClaimThreadOpen(conversation, host) {
 	conversation = String(conversation || '');
 	if (!conversation) { return; }
 	host = String(host || 'local');
+	if (typeof ideAgentRegister === 'function') { ideAgentRegister(conversation, host); }
 	if (typeof ideAgentRemember === 'function') { ideAgentRemember({ name: conversation, host: host }); }
-	if (typeof ideAgentModeSet === 'function') { ideAgentModeSet('agent'); }
+	// The Agent pane can already be live in agent mode (a split or background wind);
+	// modeSet('agent') then early-returns and the old conversation stays on screen.
+	// Select the started slice thread on a live panel; otherwise modeSet mounts Agent
+	// mode and the boot restore opens the Remember-ed thread (ideAgentStored).
+	var panelLive = (typeof ideAgentMode === 'function' && ideAgentMode() === 'agent'
+		&& typeof ideAgentPanel === 'function' && ideAgentPanel().length
+		&& typeof ideAgentSelect === 'function');
+	if (panelLive) { ideAgentSelect(conversation, host); }
+	else if (typeof ideAgentModeSet === 'function') { ideAgentModeSet('agent'); }
 	else { location.reload(); }
 }
 
