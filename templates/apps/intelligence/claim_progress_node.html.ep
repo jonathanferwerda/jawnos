@@ -28,6 +28,7 @@
 <% my $nkey = $nprio ? $nprio->{'key'} : 'none'; %>
 <% my $priority = $nprio ? 30 + $nprio->{'rank'} : ($vote eq 'up' ? 2 : $vote eq 'down' ? 0 : 1); %>
 <% my @show = $depth < 6 ? grep { ref $_ eq 'HASH' && !$seen->{ $_->{'id'} // '' } } @kids : (); %>
+<% my $node_meta = (@kids || @blocked || ($ready && @deps) || length($n->{'claimed_by'} // '')) ? 1 : 0; %>
 <% $seen->{$id} = 1 if length $id; %>
 <div class="claim_progress_node claim_graph_node claim_progress_depth_<%= $depth %>" data-job-id="<%= $id %>" data-sort-id="<%= $id %>"<% if (@kids) { %> data-collapse-id="<%= $id %>" data-collapse-default="<%= ($done >= $total) ? 1 : 0 %>"<% } %> data-job-detail="<%= $id %>" data-thread="<%= $n->{'thread'} // '' %>" data-host="<%= $n->{'host'} // '' %>" data-status="<%= $status %>" data-status-group="<%= $eff_group %>" data-priority-level="<%= $nkey %>" data-type="<%= join(' ', @{ $type_keys->($n) }) %>" data-date="<%= $n->{'created_at'} // 0 %>" data-priority="<%= $priority %>" data-search="<%= $search_blob->($n) %>" role="button" tabindex="0">
 	<div class="claim_progress_node_head">
@@ -45,9 +46,13 @@
 			<button type="button" class="ide_claim_trash" data-job-id="<%= $id %>" hint="<%= &subs::ui('Double-click to remove this job') %>" aria-label="<%= &subs::ui('Double-click to remove this job') %>">🗑</button>
 		</span>
 	</div>
-	<% if (@kids) { %><div class="claim_progress_bar" title="<%= $done %> / <%= $total %>"><span style="width:<%= $pct %>%"></span></div><% } %>
-	<% if (@blocked) { %><div class="claim_graph_blocked"><%= &subs::ui('Blocked by') %> <%= join(', ', @blocked) %></div><% } elsif ($ready && @deps) { %><div class="claim_graph_ready"><%= &subs::ui('Ready') %></div><% } %>
-	<% if (length($n->{'claimed_by'} // '')) { %><div class="claim_meta"><%= &subs::ui('claimed by') %> <%= $n->{'claimed_by'} %></div><% } %>
+	<% if ($node_meta) { %>
+	<div class="claim_progress_node_row">
+		<% if (@kids) { %><div class="claim_progress_bar" title="<%= $done %> / <%= $total %>"><span style="width:<%= $pct %>%"></span></div><% } %>
+		<% if (@blocked) { %><div class="claim_graph_blocked"><%= &subs::ui('Blocked by') %> <%= join(', ', @blocked) %></div><% } elsif ($ready && @deps) { %><div class="claim_graph_ready"><%= &subs::ui('Ready') %></div><% } %>
+		<% if (length($n->{'claimed_by'} // '')) { %><div class="claim_meta claim_progress_claimed"><%= &subs::ui('claimed by') %> <%= $n->{'claimed_by'} %></div><% } %>
+	</div>
+	<% } %>
 	<% if (@kids && @show) { %>
 	<div class="claim_progress_children">
 		<div class="claim_progress_children_summary"><%= scalar @show %> <%= &subs::ui('sub-slices') %> · <%= $done %>/<%= $total %></div>

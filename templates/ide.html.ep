@@ -285,15 +285,26 @@
 	#ide_claims .claim_progress_project.is_collapsed .claim_progress_bar_row .claim_progress_meta .claim_progress_claimed { flex:0 1 auto; min-width:0; overflow:hidden; text-overflow:ellipsis; }
 	#ide_claims .claim_progress_project.is_collapsed > .claim_progress_no_slices { display:none; }
 	@media (max-width:480px) {
-		#ide_claims .claim_progress_project.is_collapsed .claim_progress_bar_row .claim_progress_bar { min-width:32px; }
+		#ide_claims .claim_progress_project.is_collapsed .claim_progress_bar_row .claim_progress_bar,
+		#ide_claims .claim_progress_node.is_collapsed .claim_progress_node_row .claim_progress_bar { min-width:32px; }
 		#ide_claims .claim_progress_project.is_collapsed > .claim_progress_project_head .wb_id,
 		#ide_claims .claim_progress_project.is_collapsed > .claim_progress_project_head .claim_progress_ratio,
-		#ide_claims .claim_progress_project.is_collapsed > .claim_progress_project_head .claim_progress_pct { display:none; }
+		#ide_claims .claim_progress_project.is_collapsed > .claim_progress_project_head .claim_progress_pct,
+		#ide_claims .claim_progress_node.is_collapsed > .claim_progress_node_head .wb_id,
+		#ide_claims .claim_progress_node.is_collapsed > .claim_progress_node_head .claim_progress_ratio { display:none; }
 	}
 	@media (max-width:340px) {
-		#ide_claims .claim_progress_project.is_collapsed > .claim_progress_project_head .claim_priority_chip { display:none; }
+		#ide_claims .claim_progress_project.is_collapsed > .claim_progress_project_head .claim_priority_chip,
+		#ide_claims .claim_progress_node.is_collapsed > .claim_progress_node_head .claim_priority_chip { display:none; }
 	}
+	#ide_claims .claim_progress_node_row { display:flex; flex-direction:column; gap:5px; min-width:0; }
+	#ide_claims .claim_progress_node.is_collapsed { gap:4px; padding:5px 8px; }
 	#ide_claims .claim_progress_node.is_collapsed .claim_progress_children { display:none; }
+	#ide_claims .claim_progress_node.is_collapsed > .claim_progress_node_head { flex-wrap:nowrap; gap:4px; min-width:0; }
+	#ide_claims .claim_progress_node.is_collapsed > .claim_progress_node_head .claim_progress_title { flex:1 1 auto; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+	#ide_claims .claim_progress_node.is_collapsed .claim_progress_node_row { flex-direction:row; align-items:center; gap:8px; white-space:nowrap; min-width:0; }
+	#ide_claims .claim_progress_node.is_collapsed .claim_progress_node_row .claim_progress_bar { flex:1 1 60px; min-width:48px; }
+	#ide_claims .claim_progress_node.is_collapsed .claim_progress_node_row > div:not(.claim_progress_bar) { flex:0 1 auto; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 	#ide_claims .claim_progress_collapse { display:inline-flex; align-items:center; justify-content:center; width:22px; height:22px; padding:0; border:1px solid var(--line); border-radius:6px; background:var(--panel-2, var(--panel)); color:inherit; font:inherit; font-size:12px; line-height:1; cursor:var(--jawnos-cursor-pointer, pointer); transition:transform .12s ease; }
 	#ide_claims .claim_progress_collapse:hover { border-color:var(--ide-accent); }
 	#ide_claims .is_collapsed > .claim_progress_node_head .claim_progress_collapse, #ide_claims .is_collapsed > .claim_progress_project_head .claim_progress_collapse { transform:rotate(-90deg); }

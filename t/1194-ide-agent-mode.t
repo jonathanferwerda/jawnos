@@ -272,6 +272,11 @@ like($prog_board_line, qr/data-status-group=/, 'project cards carry a status gro
 like($prog_board_line, qr/data-date=/, 'project cards carry a created date');
 like($audit_board, qr/data-panel-filter-no-match="progress"/, 'the Progress panel has a no-match message');
 my $graph_node = source('templates/apps/intelligence/claim_progress_node.html.ep');
+like($graph_node, qr/class="claim_progress_node_row"/, 'slice rows group the bar, dependencies and claimed-by as one row');
+like($ide, qr/\.claim_progress_node\.is_collapsed > \.claim_progress_node_head \{ flex-wrap:nowrap;/, 'a collapsed slice keeps its header on one line');
+like($ide, qr/\.claim_progress_node\.is_collapsed > \.claim_progress_node_head \.claim_progress_title \{[^}]*text-overflow:ellipsis;/, 'a collapsed slice ellipsises its title on one line');
+like($ide, qr/\.claim_progress_node\.is_collapsed \.claim_progress_node_row \{ flex-direction:row;/, 'a collapsed slice puts its bar and notes on a second line');
+like($ide, qr/\.claim_progress_node\.is_collapsed \.claim_progress_node_row > div:not\(\.claim_progress_bar\) \{[^}]*text-overflow:ellipsis;/, 'a collapsed slice ellipsises a long blocked or claimed note');
 like($graph_node, qr/data-search=/, 'slice rows carry a search blob');
 like($graph_node, qr/data-type=/, 'slice rows carry their job type');
 like($graph_node, qr/data-status-group=/, 'slice rows carry a status group');

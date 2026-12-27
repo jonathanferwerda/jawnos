@@ -161,8 +161,11 @@ read is added and the 3-second poll swap keeps it current.
   title ellipsised, and the progress bar beside the done, in progress and
   open counts on the second. Under a 480px viewport the job id, done/total
   and percentage drop from the collapsed first line (and priority under
-  340px) so the bar stays two lines. Project bars and counts stay visible
-  while collapsed.
+  340px) so the bar stays two lines. A collapsed sub-slice group follows
+  the same two-line shape: its header on one line and its bar beside any
+  Blocked by, Ready or claimed-by note on the second, hiding its id and
+  ratio on a narrow screen the same way. Project bars and counts stay
+  visible while collapsed.
 - The project order is stable: the server sorts by priority (an explicit
   `priority-<key>` label first, else the vote), then `created_at`, then job id,
   and `idePanelSortCmp` uses `data-sort-id` as the final tie-break, so the
