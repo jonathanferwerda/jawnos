@@ -141,6 +141,123 @@ class ShellAdapterTests(unittest.TestCase):
         self.assertEqual(argv[argv.index("--height") + 1], "600")
         self.assertEqual(argv[argv.index("--title") + 1], "JawnOS")
 
+    def test_untrusted_argv_never_uses_first_party_or_the_route_bridge(self):
+        argv = shell.untrusted_host_argv(
+            "/opt/perl/web/jawn-web", "https://example.test/page", "jawnjs",
+            title="example", width=900, height=600)
+        self.assertEqual(argv[0], "/opt/perl/web/jawn-web")
+        self.assertEqual(argv[1], "host")
+        self.assertEqual(argv[argv.index("--url") + 1], "https://example.test/page")
+        self.assertEqual(argv[argv.index("--runtime") + 1], "jawnjs")
+        self.assertNotIn("--first-party", argv)
+        self.assertNotIn("--route-bridge", argv)
+        self.assertNotIn("--content-view", argv)
+        self.assertEqual(argv[argv.index("--width") + 1], "900")
+        self.assertEqual(argv[argv.index("--height") + 1], "600")
+
+    def test_untrusted_argv_binds_a_content_view_row(self):
+        argv = shell.untrusted_host_argv(
+            "/opt/perl/web/jawn-web", "https://example.test/page", "jawnjs",
+            app_id="window_10")
+        self.assertIn("--content-view", argv)
+        self.assertEqual(argv[argv.index("--app-id") + 1], "window_10")
+        self.assertNotIn("--first-party", argv)
+        self.assertNotIn("--route-bridge", argv)
+
+    def test_url_is_manager_classifies_origins(self):
+        manager = "https://house.example:3000"
+        self.assertTrue(shell.url_is_manager("https://house.example:3000/manager", manager))
+        self.assertTrue(shell.url_is_manager("https://HOUSE.example:3000/manager/x", manager))
+        self.assertFalse(shell.url_is_manager("https://example.test/", manager))
+        self.assertFalse(shell.url_is_manager("http://house.example:3000/manager", manager))
+        self.assertFalse(shell.url_is_manager("https://house.example:3001/manager", manager))
+        self.assertFalse(shell.url_is_manager("javascript:alert(1)", manager))
+        self.assertFalse(shell.url_is_manager("", manager))
+        self.assertFalse(shell.url_is_manager("https://house.example:3000/manager", ""))
+
+    def test_run_untrusted_view_fetches_and_omits_the_manager_session(self):
+        spawned = []
+
+        def fake_popen(argv, env=None, **kwargs):
+            spawned.append((argv, env))
+
+            class _Proc:
+                def wait(self, timeout=None):
+                    return 0
+            return _Proc()
+
+        with tempfile.TemporaryDirectory() as tmp:
+            with unittest.mock.patch.object(shell.subprocess, "Popen", side_effect=fake_popen), \
+                 unittest.mock.patch.object(shell, "state_dir", return_value=tmp):
+                rc = shell.run_untrusted_view(
+                    "/opt/perl/web/jawn-web", "jawnjs", "https://example.test/page",
+                    html="<p>hello</p>", timeout=1, app_id="window_10")
+            self.assertEqual(rc, 0)
+            self.assertEqual(len(spawned), 1)
+            argv, _env = spawned[0]
+            self.assertNotIn("--first-party", argv)
+            self.assertNotIn("--route-bridge", argv)
+            self.assertIn("--content-view", argv)
+            page = argv[-1]
+            self.assertTrue(page.endswith(".html"))
+            self.assertFalse(os.path.exists(page), "the temp page is removed")
+
+        fetched = []
+
+        def fake_fetch(url):
+            fetched.append(url)
+            return "<p>remote</p>"
+
+        seen = {}
+
+        def capture_popen(argv, env=None, **kwargs):
+            with open(argv[-1], encoding="utf-8") as fh:
+                seen["html"] = fh.read()
+
+            class _Proc:
+                def wait(self, timeout=None):
+                    return 0
+            return _Proc()
+
+        with tempfile.TemporaryDirectory() as tmp:
+            with unittest.mock.patch.object(shell.subprocess, "Popen", side_effect=capture_popen), \
+                 unittest.mock.patch.object(shell, "state_dir", return_value=tmp):
+                rc = shell.run_untrusted_view(
+                    "/opt/perl/web/jawn-web", "jawnjs", "https://example.test/",
+                    fetch=fake_fetch, timeout=1)
+        self.assertEqual(rc, 0)
+        self.assertEqual(fetched, ["https://example.test/"])
+        self.assertEqual(seen.get("html"), "<p>remote</p>")
+
+    def test_main_routes_an_external_url_through_the_isolated_host(self):
+        seen = {}
+
+        def fake_run(host, runtime, url, **kwargs):
+            seen["host"] = host
+            seen["url"] = url
+            seen["app_id"] = kwargs.get("app_id")
+            return 0
+
+        env = dict(os.environ)
+        env["WAYLAND_DISPLAY"] = "wayland-test"
+        env["JAWNOS_PAGE_ID"] = "window_7"
+        facts = {"available": True, "runtime": {"selected": "jawnjs"}}
+        with unittest.mock.patch.dict(os.environ, env, clear=False), \
+             unittest.mock.patch.object(shell.engine, "jawn_web_host",
+                                       return_value="/opt/perl/web/jawn-web"), \
+             unittest.mock.patch.object(shell, "probe_facts", return_value=facts), \
+             unittest.mock.patch.object(shell, "manager_base",
+                                       return_value="https://house.example:3000"), \
+             unittest.mock.patch.object(shell, "run_untrusted_view",
+                                       side_effect=fake_run) as mocked:
+            rc = shell.main(["--url", "https://example.test/page",
+                             "--width", "800", "--height", "600"])
+        self.assertEqual(rc, 0)
+        self.assertEqual(seen.get("host"), "/opt/perl/web/jawn-web")
+        self.assertEqual(seen.get("url"), "https://example.test/page")
+        self.assertEqual(seen.get("app_id"), "window_7")
+        self.assertTrue(mocked.called)
+
     def test_bridge_actions_answer_the_house_contract(self):
         spawned = []
 

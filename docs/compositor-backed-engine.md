@@ -6784,6 +6784,24 @@ Tests: crate `image_decode`/`layout` tests, `tests/icon_images.rs`
   occluded, minimized or off-desk, keeping the content process, 250ms health poll, Wayland
   loop and page-actions poll alive at the 500ms `content_refresh` cadence. Showing the row
   resumes pump, input and presentation. Tests: `isolated_host_binds_to_a_row_only_with_a_page_id`
-  and `t/2209-jawn-web-a6-live-isolation.t`. Remaining: the desktop shell's untrusted route.
+  and `t/2209-jawn-web-a6-live-isolation.t`. Remaining: live device/privileged verification
+  and the production update channel.
+
+### A6 desktop shell untrusted route landed 2026-12-27 (job 00000311)
+
+- **A6.1 desktop shell untrusted route:** `desktop/jawnos_desktop/jawn_web_shell.py` now
+  routes a non-Manager `--url` (or any `--url` with `--untrusted`) through the isolated
+  sandboxed jawn-web host instead of the first-party Manager view. `url_is_manager(url,
+  manager_origin)` classifies an origin; `untrusted_host_argv(host, url, runtime, title,
+  width, height, app_id)` is the host argv with no `--first-party` and no `--route-bridge`
+  (with `--content-view --app-id` when a page id is given, from `JAWNOS_PAGE_ID`, so the row
+  is bound and freezes while hidden); `fetch_untrusted_page` fetches the HTML with plain
+  urllib (no Manager session, ticket or cookie jar); `run_untrusted_view` writes the page to
+  a temp file and runs the host with it, cleaning up. `main` sends a Manager-origin `--url`
+  to the existing first-party `Shell` path unchanged. Tests: `desktop/tests/
+  test_jawn_web_shell.py` (`test_untrusted_argv_never_uses_first_party_or_the_route_bridge`,
+  `test_untrusted_argv_binds_a_content_view_row`, `test_url_is_manager_classifies_origins`,
+  `test_run_untrusted_view_fetches_and_omits_the_manager_session`,
+  `test_main_routes_an_external_url_through_the_isolated_host`).
 
 

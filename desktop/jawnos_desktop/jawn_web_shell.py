@@ -657,6 +657,110 @@ class _ProxyServer(http.server.ThreadingHTTPServer):
         super().__init__(("127.0.0.1", 0), _ProxyHandler)
 
 
+def url_is_manager(url, manager_origin):
+    """Whether `url` is the Manager page's own first-party origin.
+
+    First-party only when the scheme and host:port match the Manager origin
+    (`manager_base`), its loopback proxy or the stored manager URL; an
+    external, malformed or origin-less URL is untrusted.
+    """
+    try:
+        u = urllib.parse.urlsplit((url or "").strip())
+        m = urllib.parse.urlsplit((manager_origin or "").strip())
+    except ValueError:
+        return False
+    if not (u.scheme and u.netloc and m.scheme and m.netloc):
+        return False
+    return (u.scheme.lower() == m.scheme.lower()
+            and u.netloc.lower() == m.netloc.lower())
+
+
+def untrusted_host_argv(host, url, runtime, title="JawnOS",
+                        width=DEFAULT_WIDTH, height=DEFAULT_HEIGHT, app_id=""):
+    """The staged host argv for an untrusted page (A6).
+
+    The page runs in the sandboxed content process: never `--first-party` and
+    never `--route-bridge`. With `app_id` the view is bound to its compositor
+    row (`--content-view --app-id`) so a hidden row freezes its pump.
+    """
+    argv = [
+        host, "host",
+        "--url", url,
+        "--runtime", runtime,
+        "--title", title,
+        "--width", str(int(width)),
+        "--height", str(int(height)),
+    ]
+    if app_id:
+        argv += ["--content-view", "--app-id", app_id]
+    return argv
+
+
+def fetch_untrusted_page(url, limit=4 * 1024 * 1024, timeout=15):
+    """Fetch an untrusted page's HTML with plain urllib: no Manager session,
+    ticket or cookie jar is involved."""
+    request = urllib.request.Request(url, headers={"User-Agent": "JawnOS-jawn-web"})
+    with urllib.request.urlopen(request, timeout=timeout) as response:
+        return response.read(limit).decode("utf-8", "replace")
+
+
+def run_untrusted_view(host, runtime, url, html=None, title="JawnOS",
+                       width=DEFAULT_WIDTH, height=DEFAULT_HEIGHT, timeout=None,
+                       app_id="", jawn_dir="", fetch=None):
+    """Run an untrusted URL in the isolated sandboxed jawn-web host.
+
+    No Manager proxy or login session is started. The page HTML is fetched with
+    plain urllib (when not supplied) and handed to the host, which parses and
+    runs it under the untrusted policy in a content process. Returns the host
+    process exit status.
+    """
+    if html is None:
+        html = (fetch or fetch_untrusted_page)(url)
+    directory = state_dir() or tempfile.gettempdir()
+    try:
+        os.makedirs(directory, exist_ok=True)
+    except OSError:
+        directory = tempfile.gettempdir()
+    handle, path = tempfile.mkstemp(prefix="jawn-web-untrusted-", suffix=".html",
+                                    dir=directory)
+    try:
+        with os.fdopen(handle, "w", encoding="utf-8") as fh:
+            fh.write(html)
+    except Exception:
+        try:
+            os.unlink(path)
+        except OSError:
+            pass
+        raise
+    env = dict(os.environ)
+    if jawn_dir:
+        env.setdefault("JAWNOS_ROOT", jawn_dir)
+    argv = untrusted_host_argv(host, url, runtime, title=title, width=width,
+                               height=height, app_id=app_id) + [path]
+    proc = subprocess.Popen(argv, env=env)
+    try:
+        return proc.wait(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        proc.terminate()
+        try:
+            return proc.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            return proc.wait()
+    except KeyboardInterrupt:
+        proc.terminate()
+        try:
+            return proc.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            return proc.wait()
+    finally:
+        try:
+            os.unlink(path)
+        except OSError:
+            pass
+
+
 class Shell:
     """One jawn-web view: the authenticated proxy plus the staged host process."""
 
@@ -1537,6 +1641,9 @@ def main(argv=None):
         prog="jawn-web-shell",
         description="JawnOS in the own jawn-web engine view")
     parser.add_argument("--url", help="override the Manager page URL")
+    parser.add_argument("--untrusted", action="store_true",
+                        help="open --url as untrusted content in the isolated "
+                             "sandboxed host (no first-party policy or route bridge)")
     parser.add_argument("--runtime",
                         help="jawn-web JS backend (auto, jawnjs, none)")
     parser.add_argument("--width", type=int, default=None,
@@ -1619,6 +1726,20 @@ def main(argv=None):
     upstream = ""
     if args.url:
         manager_url = args.url
+        try:
+            manager_origin = manager_base(jawn_dir)
+        except Exception:
+            manager_origin = ""
+        if args.untrusted or not url_is_manager(args.url, manager_origin):
+            # Not the Manager page: an untrusted page goes through the isolated
+            # sandboxed content-process host, never the first-party policy or
+            # the house route bridge.
+            return run_untrusted_view(
+                host, facts["runtime"]["selected"], args.url,
+                title=args.title, width=width, height=height,
+                timeout=args.seconds,
+                app_id=os.environ.get("JAWNOS_PAGE_ID") or "",
+                jawn_dir=jawn_dir)
     else:
         opener, jar, upstream = login_session(jawn_dir)
         manager_url = upstream + "/manager"

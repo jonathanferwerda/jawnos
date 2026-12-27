@@ -4028,6 +4028,17 @@ open on job 00000418.
   `isolated_host_binds_to_a_row_only_with_a_page_id` and
   `t/2209-jawn-web-a6-live-isolation.t`.
 
+### A6 desktop shell untrusted route landed 2026-12-27 (job 00000311)
+
+- **A6.1 desktop shell untrusted route:** `desktop/jawnos_desktop/jawn_web_shell.py` routes a
+  non-Manager `--url` (or `--url --untrusted`) to the isolated sandboxed jawn-web host:
+  `url_is_manager(url, manager_origin)` classifies the origin, `untrusted_host_argv` drops
+  `--first-party` and `--route-bridge` (adding `--content-view --app-id` when `JAWNOS_PAGE_ID`
+  names a row), `fetch_untrusted_page` fetches the HTML with plain urllib (no Manager session),
+  and `run_untrusted_view` writes the temp page and runs the host. Manager-origin URLs keep the
+  first-party `Shell` path. Tests: `desktop/tests/test_jawn_web_shell.py` (untrusted argv,
+  row binding, origin classifier, run/fetch and the `main` external-URL routing).
+
 ### jawn-web getComputedStyle offsets and window mount (2026-12-27, job 00000488)
 
 - `layout_api.rs` `computed_style_json` now reports `top`, `right`, `bottom`,
