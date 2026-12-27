@@ -2442,7 +2442,11 @@ $(document).on('click', '#ide_claims .claim_team_play', function (e) {
 	if (!team) { return; }
 	if (btn.data('busy')) { return; }
 	btn.data('busy', 1).prop('disabled', true);
-	ideClaimPlayTeam(team, btn.closest('#ide_claims'));
+	var concInput = btn.closest('.claim_team_play_group').find('.claim_team_concurrency').first();
+	var conc = parseInt(concInput.val(), 10);
+	if (!(conc > 0)) { conc = 1; }
+	if (conc > 50) { conc = 50; }
+	ideClaimPlayTeam(team, btn.closest('#ide_claims'), conc);
 	setTimeout(function () { btn.data('busy', 0).prop('disabled', false); }, 1200);
 });
 
@@ -3117,11 +3121,14 @@ function ideClaimTeamQueue(team, id) {
 	});
 }
 
-function ideClaimPlayTeam(team, pane) {
+function ideClaimPlayTeam(team, pane, concurrency) {
 	team = String(team || '');
 	if (!team) { return; }
+	var conc = parseInt(concurrency, 10);
+	if (!(conc > 0)) { conc = 1; }
+	if (conc > 50) { conc = 50; }
 	ideTeamNotice(pane, ideAgentT('Sending the team\'s assigned jobs to the coding agent…'), true);
-	var data = { team: team };
+	var data = { team: team, concurrency: conc };
 	var host = $('#ide .ide_agent_host_pick').val() || '';
 	if (host) { data.host = host; }
 	var source = ideClaimSourceConversation();
@@ -3137,6 +3144,7 @@ function ideClaimPlayTeam(team, pane) {
 			var skipped = (r.skipped || []).length;
 			var failed = (r.failed || []);
 			var msg = ideAgentT('Started ') + started + ideAgentT(' assigned job(s)');
+			if (conc > 1) { msg += ' (' + ideAgentT('concurrency') + ' ' + conc + ')'; }
 			if (skipped) { msg += ', ' + skipped + ' ' + ideAgentT('skipped'); }
 			if (failed.length) {
 				msg += ' · ' + failed.map(function (f) { return (f.id || '') + ': ' + (f.error || ''); }).join('; ');

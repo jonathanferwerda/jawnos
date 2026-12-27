@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-27
 
+- v0.1.7509 - teams Play concurrency input (default 1) caps how many assigned jobs one press starts
 - v0.1.7507 - Coding agent: wall-clock budget and finite run timeout
 - v0.1.7506 - teams board: Assign to team submenu in the Claims menu and a Play button that sends the team's assigned jobs to the coding agent
 - v0.1.7504 - ide agent: keep defaults panel open on model pick; dedup portaled row

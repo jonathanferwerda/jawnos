@@ -43,6 +43,9 @@ sub write_json {
 write_json("$base/jobs/00000500.json", { id => '00000500', title => 'first job', status => 'open' });
 write_json("$base/jobs/00000501.json", { id => '00000501', title => 'second job', status => 'open' });
 write_json("$base/jobs/00000502.json", { id => '00000502', title => 'done job', status => 'done' });
+write_json("$base/jobs/00000503.json", { id => '00000503', title => 'third job', status => 'open' });
+write_json("$base/jobs/00000504.json", { id => '00000504', title => 'fourth job', status => 'open' });
+write_json("$base/jobs/00000505.json", { id => '00000505', title => 'fifth job', status => 'open' });
 
 my ($team, $terr) = subs::agent_team_create($common, id => 'web', leader => 'lead-play', root_job => '00000500');
 ok(ref $team eq 'HASH' && !$terr, 'team web created') or diag($terr // '');
@@ -84,7 +87,7 @@ local *subs::intelligence_claim_thread_start = sub {
 	return { ok => 1, id => $id, conversation => 'slice-' . $id, host => 'local', run => 900 + length($id), queued => 1 };
 };
 
-my $played = subs::intelligence_claim_team_play('web', common => $common);
+my $played = subs::intelligence_claim_team_play('web', common => $common, concurrency => 2);
 is($played->{ok}, 1, 'play is ok') or diag($played->{error} // '');
 is(scalar(@started), 2, 'play called thread start for both queued jobs');
 is($started[0]{id}, '00000500', 'the first queued job was started first');
@@ -101,7 +104,7 @@ is($qlist2->[0]{thread}, 'slice-00000500', 'the started job records its thread')
 is($qlist2->[1]{state}, 'queued', 'the blocked job stays queued for the next Play');
 
 # A second Play does not restart the job that already started.
-my $played2 = subs::intelligence_claim_team_play('web', common => $common);
+my $played2 = subs::intelligence_claim_team_play('web', common => $common, concurrency => 2);
 is($played2->{ok}, 1, 'second play is ok');
 is(scalar(@started), 3, 'only the still-pending job was attempted again');
 is($started[2]{id}, '00000501', 'the second play retried the blocked job');
@@ -109,6 +112,49 @@ is(scalar(@{ $played2->{skipped} }), 2, 'the started job and the still-blocked j
 my @reasons2 = map { $_->{reason} // '' } @{ $played2->{skipped} };
 like($reasons2[0] // '', qr/already started/, 'the skip says already started for the finished job');
 like($reasons2[1] // '', qr/Not ready/i, 'the still-blocked job keeps its gate reason');
+
+# ---- Play concurrency: a fresh team with three pending jobs -------------------
+subs::agent_team_create($common, id => 'team2', leader => 'lead-two');
+subs::intelligence_claim_team_queue('team2', '00000503', common => $common);
+subs::intelligence_claim_team_queue('team2', '00000504', common => $common);
+subs::intelligence_claim_team_queue('team2', '00000505', common => $common);
+my @t2_started;
+PLAY_CONC: {
+	no warnings 'redefine';
+	local *subs::intelligence_claim_thread_start = sub {
+		my ($id, %o) = @_;
+		push @t2_started, $id;
+		return { ok => 1, id => $id, conversation => 'slice-' . $id, host => 'local', run => 123, queued => 1 };
+	};
+	my $p1 = subs::intelligence_claim_team_play('team2', common => $common, concurrency => 2);
+	is($p1->{ok}, 1, 'concurrency play is ok');
+	is($p1->{concurrency}, 2, 'the answer echoes the concurrency');
+	is(scalar(@t2_started), 2, 'concurrency 2 starts only two jobs');
+	is_deeply(\@t2_started, [ '00000503', '00000504' ], 'the first two queued jobs started in order');
+	is(scalar(@{ $p1->{started} }), 2, 'two jobs reported started');
+	my @cap = grep { ($_->{reason} // '') =~ /concurrency 2 reached/ } @{ $p1->{skipped} };
+	is(scalar(@cap), 1, 'the job past the limit is skipped for concurrency');
+	is($cap[0]{id}, '00000505', 'the skipped job is the third one');
+	my ($ql) = subs::agent_team_queue_list($common, 'team2');
+	is_deeply([ map { $_->{state} } @$ql ], [ 'started', 'started', 'queued' ], 'two jobs started, the third stays queued');
+	my $p2 = subs::intelligence_claim_team_play('team2', common => $common, concurrency => 2);
+	is(scalar(@t2_started), 3, 'a second press starts the remaining pending job');
+	is($t2_started[2], '00000505', 'the remaining job is the third one');
+	is(scalar(@{ $p2->{started} }), 1, 'one more job started');
+}
+{
+	no warnings 'redefine';
+	local *subs::intelligence_claim_thread_start = sub {
+		my ($id, %o) = @_;
+		return { ok => 1, id => $id, conversation => 'slice-' . $id, host => 'local', run => 123, queued => 1 };
+	};
+	my $pdef = subs::intelligence_claim_team_play('team2', common => $common);
+	is($pdef->{concurrency}, 1, 'concurrency defaults to 1');
+	my $phis = subs::intelligence_claim_team_play('team2', common => $common, concurrency => 999);
+	is($phis->{concurrency}, 50, 'concurrency is clamped to 50');
+	my $pzero = subs::intelligence_claim_team_play('team2', common => $common, concurrency => 0);
+	is($pzero->{concurrency}, 1, 'concurrency 0 falls back to 1');
+}
 
 # ---- the board payload shapes the queue and the job on assignments -----------
 my $board_probe = do {
@@ -146,11 +192,14 @@ like($loader, qr/intelligence_claim_team_play/, 'Loader maps intelligence_claim_
 
 my $board = read_file("$root/templates/apps/intelligence/claim_board.html.ep");
 like($board, qr/claim_team_play/, 'a team card has a Play button');
+like($board, qr/class="claim_team_concurrency"/, 'the Play group carries a concurrency input');
+like($board, qr/class="claim_team_concurrency"[\s\S]{0,400}?value="1"/, 'the concurrency input defaults to 1');
 like($board, qr/claim_team_queue/, 'a team card shows its assigned jobs table');
 like($board, qr/data-team-id="<%= \$t->\{'id'\} %>"[^>]*data-team-id|class="claim_team_play"/, 'the Play button carries the team id');
 my $ide = read_file("$root/templates/ide.html.ep");
 like($ide, qr/\.ide_claim_submenu\b/, 'the IDE styles the Assign to team submenu');
 like($ide, qr/\.claim_team_play\b/, 'the IDE styles the Play button');
+like($ide, qr/\.claim_team_concurrency\b/, 'the IDE styles the concurrency input');
 my $js = read_file("$root/public/js/manager/ide_agent.js");
 like($js, qr/Assign to team/, 'the Claims menu offers Assign to team');
 like($js, qr/ideClaimTeamSubmenuToggle/, 'the submenu has one open function');
@@ -161,6 +210,8 @@ like($js, qr/\/manager\/intelligence\/claims\/team\/play/, 'the Play button post
 like($js, qr/a\.right \+ 2/, 'the submenu prefers the right side');
 like($js, qr/a\.left - w - 2/, 'the submenu mirrors to the left when there is no room');
 like($js, qr/claim_team_play/, 'the JS binds the Play button');
+like($js, qr/claim_team_concurrency/, 'the JS reads the concurrency input');
+like($js, qr/data = \{ team: team, concurrency: conc \}/, 'the Play POST carries the concurrency');
 my $help = read_file("$root/perl/help/topics_apps.pl");
 like($help, qr/'Play'/, 'the help topic lists the Play control');
 like($help, qr/Assign to team/, 'the help topic names Assign to team');

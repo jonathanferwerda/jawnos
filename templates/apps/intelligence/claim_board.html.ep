@@ -543,7 +543,7 @@ my $search_blob = sub {
 				<% if (length($t->{'task'} // '')) { %><span><%= $t->{'task'} %></span><% } %>
 				<span class="claim_meta_right"><%= $dur->($age) %> <%= &subs::ui('since last update') %></span>
 				<% if (!@members) { %><button type="button" class="claim_team_delete" title="<%= &subs::ui('Delete empty team') %>" aria-label="<%= &subs::ui('Delete empty team') %>">×</button><% } %>
-				<% if (@members) { %><button type="button" class="claim_team_play" data-team-id="<%= $t->{'id'} %>" title="<%= &subs::ui('Send the assigned jobs to the coding agent') %>" aria-label="<%= &subs::ui('Play assigned jobs') %>"><%= &subs::ui('Play') %></button><% } %>
+				<% if (@members) { %><span class="claim_team_play_group"><input type="number" class="claim_team_concurrency" data-team-id="<%= $t->{'id'} %>" min="1" max="50" step="1" value="1" title="<%= &subs::ui('How many assigned jobs Play starts at once') %>" aria-label="<%= &subs::ui('Concurrency') %>"><button type="button" class="claim_team_play" data-team-id="<%= $t->{'id'} %>" title="<%= &subs::ui('Send the assigned jobs to the coding agent') %>" aria-label="<%= &subs::ui('Play assigned jobs') %>"><%= &subs::ui('Play') %></button></span><% } %>
 				<% if (@members) { %><button type="button" class="claim_team_close" title="<%= &subs::ui('Close team') %>" aria-label="<%= &subs::ui('Close team') %>"><%= &subs::ui('Close team') %></button><% } %>
 			</div>
 			<% if (@members) { %>

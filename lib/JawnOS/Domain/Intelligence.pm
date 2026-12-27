@@ -1925,12 +1925,17 @@ sub intelligence_claim_team_queue {
 # assignments) and start a coding slice thread for each pending one. A job
 # already done, already threaded or with a live run is skipped; an already
 # queued job with an in-flight thread is reported as existing. Each started job
-# is marked on the queue so a second Play does not restart it.
+# is marked on the queue so a second Play does not restart it. concurrency
+# (default 1, clamped to 1..50) caps how many threads this Play starts at once;
+# the remaining pending jobs stay queued for the next press.
 sub intelligence_claim_team_play {
 	my ($team, %opts) = @_;
 	$team = '' unless defined $team && !ref $team;
 	$team =~ s/^\s+|\s+$//g;
 	return { ok => 0, error => 'team required', started => [], skipped => [], failed => [] } unless length $team;
+	my $conc = (defined $opts{'concurrency'} && !ref $opts{'concurrency'} && "$opts{'concurrency'}" =~ /^\d+$/) ? int($opts{'concurrency'}) : 1;
+	$conc = 1 if $conc < 1;
+	$conc = 50 if $conc > 50;
 	my $common = (ref $opts{'repo'} eq 'HASH' && defined $opts{'repo'}->{'common'})
 		? "$opts{'repo'}->{'common'}" : (defined $opts{'common'} && !ref $opts{'common'} ? "$opts{'common'}" : _claims_intel_common());
 	return { ok => 0, error => 'The claims board is not in a git checkout.', started => [], skipped => [], failed => [] } unless length $common;
@@ -1965,6 +1970,10 @@ sub intelligence_claim_team_play {
 	$call_opts{'team'} = $team;
 	for my $it (@jobs) {
 		my $jid = $it->{'job'};
+		if (scalar(@started) >= $conc) {
+			push @skipped, { id => $jid, reason => "concurrency $conc reached" };
+			next;
+		}
 		if ($it->{'from_queue'} && ($it->{'state'} eq 'started' || $it->{'state'} eq 'existing') && length($it->{'thread'} // '')) {
 			push @skipped, { id => $jid, reason => 'already started', conversation => $it->{'thread'} };
 			next;
@@ -2010,7 +2019,7 @@ sub intelligence_claim_team_play {
 	return {
 		ok => 1, team => $team,
 		started => \@started, skipped => \@skipped, failed => \@failed,
-		count => scalar(@jobs),
+		count => scalar(@jobs), concurrency => $conc,
 	};
 }
 

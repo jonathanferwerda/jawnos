@@ -1938,7 +1938,8 @@ sub action_92038 {
 #
 # Play the team's assigned jobs: run through the queue (and open worker
 # assignments) and start a coding slice thread for each pending job, with the
-# coding worker joining the team roster. Reports started, skipped and failed.
+# coding worker joining the team roster. concurrency (default 1) caps how many
+# jobs this press starts at once. Reports started, skipped and failed.
 sub action_92039 {
 	my $c = shift;
 	my $team = _claims_team_trim($c->param('team') // $c->param('id'));
@@ -1951,6 +1952,9 @@ sub action_92039 {
 	my $host = $c->param('host') // '';
 	$host =~ s/^\s+|\s+$//g;
 	$opts{'host'} = $host if length $host;
+	my $conc = $c->param('concurrency');
+	$conc =~ s/^\s+|\s+$//g if defined $conc && !ref $conc;
+	$opts{'concurrency'} = $conc if defined $conc && $conc =~ /^\d+$/ && $conc > 0;
 	my $ans = eval { &subs::intelligence_claim_team_play($team, %opts) }
 		|| { ok => 0, error => 'the team could not play', started => [], skipped => [], failed => [] };
 	if (@{ $ans->{'started'} || [] }) {
@@ -1963,6 +1967,7 @@ sub action_92039 {
 		skipped => ($ans->{'skipped'} || []),
 		failed => ($ans->{'failed'} || []),
 		count => ($ans->{'count'} // 0),
+		concurrency => ($ans->{'concurrency'} // 1),
 		($ans->{'error'} ? (error => $ans->{'error'}) : ()),
 	}, status => ($ans->{'ok'} ? 200 : 400));
 }
