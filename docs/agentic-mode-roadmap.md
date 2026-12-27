@@ -1088,4 +1088,6 @@ The coding background and guide prompt code moved out of single 7k-line files: `
   the gateway's row and the host's row match the same tombstone, and the
   desktop agents list drops host rows whose uuid is tombstoned locally so a
   just-deleted thread does not flash back from a host before the tombstone
-  reaches it. `t/1196`, `t/1193`.
+  reaches it. The tombstone rows pass the record's `table` key (not `tbl`), so
+  `sync_log.tbl` names the table and peers apply them by uuid. `t/1196`,
+  `t/1193`.

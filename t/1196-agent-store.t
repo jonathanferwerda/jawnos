@@ -247,9 +247,9 @@ sub fake_rows {
 	# rows so a peer cannot hand them back.
 	@TOMBSTONES = ();
 	subs::agent_store_save_turns('coding', 'big', [ { role => 'user', content => 'save 250', created_at => 2250 } ]);
-	ok(scalar(grep { ($_->{'tbl'} // '') eq 'agent_turn' && ($_->{'scope'} // '') eq 'single' } @TOMBSTONES),
+	ok(scalar(grep { ($_->{'table'} // '') eq 'agent_turn' && ($_->{'scope'} // '') eq 'single' } @TOMBSTONES),
 		'a turn rewrite tombstones the turns it dropped');
-	is(scalar(grep { ($_->{'tbl'} // '') eq 'agent_turn' && $before{ $_->{'uuid'} // '' } } @TOMBSTONES), 200,
+	is(scalar(grep { ($_->{'table'} // '') eq 'agent_turn' && $before{ $_->{'uuid'} // '' } } @TOMBSTONES), 200,
 		'one tombstone for each of the 200 dropped turn uuids');
 
 	subs::agent_store_save_turns('guide', 'helper', [ { role => 'user', content => 'hi' } ]);
@@ -273,7 +273,7 @@ sub fake_rows {
 		'the conversation row is gone');
 	ok(!scalar(grep { $_->{'kind'} eq 'coding' && $_->{'name'} eq 'noted' } @{ $TABLES{'agent_turn'} }),
 		'and so are its turns');
-	my @gone = sort map { ($_->{'tbl'} // '') . ':' . ($_->{'uuid'} // '') } @TOMBSTONES;
+	my @gone = sort map { ($_->{'table'} // '') . ':' . ($_->{'uuid'} // '') } @TOMBSTONES;
 	my @want = sort ('agent_conversation:' . ($noted_row->{'uuid'} // ''), map { 'agent_turn:' . $_ } @noted_turn_uuids);
 	is_deeply(\@gone, \@want, 'forget tombstones the conversation row and its turns so a peer cannot hand them back');
 	is(scalar(grep { ($_->{'scope'} // '') eq 'single' && ($_->{'app'} // '') eq '__president' } @TOMBSTONES), scalar @TOMBSTONES,

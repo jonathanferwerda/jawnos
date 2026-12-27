@@ -265,7 +265,7 @@ sub agent_store_registry_forget {
 		} || [];
 		foreach my $row ( @{$rows} ) {
 			next unless ref $row eq 'HASH' && defined $row->{'uuid'} && length $row->{'uuid'};
-			push @gone, { tbl => $table, app => '__president', uuid => $row->{'uuid'}, scope => 'single' };
+			push @gone, { table => $table, app => '__president', uuid => $row->{'uuid'}, scope => 'single' };
 		}
 	}
 	my $ok = eval {
@@ -1034,7 +1034,7 @@ sub _agent_store_turns_write {
 	# for good too: without a tombstone the hub hands them back on the next pull.
 	my %kept = map { $_ => 1 } @kept;
 	my @gone = map {
-		{ tbl => 'agent_turn', app => '__president', uuid => $_->{'uuid'}, scope => 'single' }
+		{ table => 'agent_turn', app => '__president', uuid => $_->{'uuid'}, scope => 'single' }
 	} grep {
 		ref $_ eq 'HASH' && defined $_->{'uuid'} && length $_->{'uuid'} && !$kept{ $_->{'uuid'} }
 	} @{$held};
