@@ -261,6 +261,62 @@ subtest 'test runs files under t/ through the scoped runner' => sub {
 		'test refuses an escaping path');
 };
 
+# --- land --------------------------------------------------------------------
+subtest 'land commits and queues the branch on working, rebasing when needed' => sub {
+	my $tmp = tempdir(CLEANUP => 1);
+	my $repo = "$tmp/repo";
+	make_path("$repo/scripts");
+	write_file("$repo/scripts/land_enqueue.pl", <<'LAND');
+use strict;
+use warnings;
+my $count = $ENV{LAND_COUNT} // '';
+my $n = 0;
+if (length $count && open(my $fh, '<', $count)) { local $/; my $v = <$fh> // ''; $v =~ s/\s+//g; $n = $v + 0; close $fh; }
+if (length $count) { open(my $w, '>', $count) or die $!; print $w $n + 1; close $w; }
+print "LAND: ", join(' ', @ARGV), "\n";
+if ($ENV{LAND_REFUSE} && $n == 0) {
+	print STDERR "land_enqueue: refused: the branch conflicts with the train (lib/Thing.txt); rebase it onto the new trunk and enqueue again (perl scripts/coding_rebase.pl fetches and rebases the worktree; resolve its named files, then run it with --continue)\n";
+	exit 1;
+}
+print "land_enqueue: landed at v1.2.3\n";
+exit 0;
+LAND
+	write_file("$repo/scripts/coding_rebase.pl", <<'REBASE');
+use strict;
+use warnings;
+if (my $mark = $ENV{LAND_REBASE_MARK}) { open(my $fh, '>', $mark) or die $!; print $fh "ran\n"; close $fh; }
+print qq({"message":"rebased onto origin/working","ok":1}\n);
+exit 0;
+REBASE
+
+	ok((grep { ($_->{name} // '') eq 'land' } @gb::coding_tools),
+		'land has a row in @gb::coding_tools');
+
+	no warnings 'redefine';
+	local *subs::coding_repo = sub { $repo };
+	local *Manager::coding_repo = sub { $repo };
+	local $ENV{LAND_COUNT} = "$tmp/land.count";
+	local $ENV{LAND_REBASE_MARK} = "$tmp/rebase.mark";
+	local $ENV{LAND_REFUSE};
+
+	my $got = act({ action => 'land', message => 'fix the thing' });
+	like($got, qr/LAND: --trunk working --wait --timeout \d+/, 'land queues the branch on working with --wait');
+	like($got, qr/land_enqueue: landed at v1\.2\.3/, 'and returns the landing verdict');
+	ok(!-e "$tmp/rebase.mark", 'no rebase runs when the branch lands cleanly');
+
+	unlink "$tmp/land.count", "$tmp/rebase.mark";
+	$ENV{LAND_REFUSE} = 1;
+	my $reb = act({ action => 'land', message => 'needs rebase' });
+	like($reb, qr/rebased onto origin\/working/, 'land rebases when the preflight says the branch needs it');
+	like($reb, qr/land_enqueue: landed at v1\.2\.3/, 'and enqueues again after the rebase');
+	ok(-e "$tmp/rebase.mark", 'coding_rebase.pl ran');
+
+	unlink "$tmp/land.count", "$tmp/rebase.mark";
+	my $noreb = act({ action => 'land', message => 'no rebase', rebase => 0 });
+	like($noreb, qr/needs a rebase onto origin\/working/, 'rebase false reports the needed rebase');
+	ok(!-e "$tmp/rebase.mark", 'and does not run coding_rebase.pl');
+};
+
 # --- job ---------------------------------------------------------------------
 subtest 'job records and tracks work on the shared board' => sub {
 	my $tmp = tempdir(CLEANUP => 1);
@@ -1102,6 +1158,30 @@ subtest 'write and patch honour expect_sha256' => sub {
 	my ($out, $ok, $timed_out) = $Manager::coding_tool_run->(
 		[ $^X, '-e', 'select(undef, undef, undef, 4); print "late"' ], 30);
 	ok($timed_out, 'a tool timeout is clipped to the wall-clock deadline');
+}
+
+# --- a test run and a landing are exempt from a spent wall clock ------------
+{
+	my $tmp = tempdir(CLEANUP => 1);
+	my $repo = "$tmp/repo";
+	make_path("$repo/scripts", "$repo/t");
+	write_file("$repo/t/stub.t", "use Test::More; ok(1); done_testing;\n");
+	write_file("$repo/scripts/run_tests.pl", 'print "RAN ", join(" ", @ARGV), "\n";');
+	write_file("$repo/scripts/land_enqueue.pl", 'print "LANDED ", join(" ", @ARGV), "\n"; exit 0;');
+	no warnings 'redefine';
+	local *subs::coding_repo = sub { $repo };
+	local *Manager::coding_repo = sub { $repo };
+	my $deadline = { wall_deadline => time() - 5 };
+	my $test_out = Manager::coding_execute(undef, { action => 'test', files => ['t/stub.t'] }, {}, $deadline);
+	like($test_out, qr/^RAN /, 'test is exempt from a spent wall-clock deadline');
+	unlike($test_out, qr/^refused:/, 'and is not refused');
+	my $land_out = Manager::coding_execute(undef, { action => 'land', message => 'x' }, {}, $deadline);
+	like($land_out, qr/^LANDED /, 'land is exempt from a spent wall-clock deadline');
+	unlike($land_out, qr/^refused:/, 'and is not refused');
+	local $Manager::coding_tool_wall_deadline = time() - 5;
+	local $Manager::coding_tool_wall_exempt = 1;
+	my ($out) = $Manager::coding_tool_run->([ '/bin/sh', '-c', 'echo exempt-ran' ], 30);
+	like($out, qr/exempt-ran/, 'the shared runner skips the wall refusal for an exempt tool');
 }
 
 subtest 'run carries a finite timeout clipped to the wall clock' => sub {

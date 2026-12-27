@@ -816,8 +816,9 @@ sub coding_run_subagent {
 		&& "$opt->{'wall_deadline'}" =~ /^\d+(?:\.\d+)?$/ && $opt->{'wall_deadline'} > 0) ? $opt->{'wall_deadline'} + 0 : 0;
 	my $child_wall_budget = (defined $opt->{'wall_budget'} && !ref $opt->{'wall_budget'}
 		&& "$opt->{'wall_budget'}" =~ /^\d+$/ && $opt->{'wall_budget'} > 0) ? $opt->{'wall_budget'} + 0 : 0;
+	my $child_wall_extra = 0;
 	my $child_wall_left = sub {
-		return $child_wall_deadline > 0 ? $child_wall_deadline - time() : -1;
+		return $child_wall_deadline > 0 ? $child_wall_deadline + $child_wall_extra - time() : -1;
 	};
 	eval {
 		my $timed_model = sub {
@@ -894,7 +895,7 @@ sub coding_run_subagent {
 			# A child outlives nothing: if the process that started it is gone,
 			# it must not keep writing to the tree for a run nobody is watching.
 			die "the parent process is gone\n" if $parent && !kill(0, $parent);
-			if ($child_wall_deadline > 0 && time() >= $child_wall_deadline) {
+			if ($child_wall_deadline > 0 && time() >= $child_wall_deadline + $child_wall_extra) {
 				$record->{'error'} = 'the run wall-clock budget is spent';
 				last;
 			}
@@ -1016,6 +1017,7 @@ sub coding_run_subagent {
 				last;
 			}
 			my $obs;
+			my $child_action_t0 = Time::HiRes::time();
 			my @batch_steps;
 			my $child_survey_refused = '';
 			if ($scope eq 'write' && $child_read_streak >= $child_survey_hard
@@ -1041,7 +1043,7 @@ sub coding_run_subagent {
 					my @items;
 					foreach my $batch_idx (0 .. $#{$batch_list}) {
 						my $sub = $batch_list->[$batch_idx];
-						my $sobs = &Manager::coding_execute(undef, $sub, \%touched, { ping => $child_ping, run => $opt->{'run'}, privacy_scope => $opt->{'privacy_scope'}, wall_deadline => $child_wall_deadline });
+						my $sobs = &Manager::coding_execute(undef, $sub, \%touched, { ping => $child_ping, run => $opt->{'run'}, privacy_scope => $opt->{'privacy_scope'}, wall_deadline => ($child_wall_deadline > 0 ? $child_wall_deadline + $child_wall_extra : 0) });
 						push @items, { action => $sub, obs => (defined $sobs ? $sobs : '') };
 						# Labelled like the combined answer the model sees, so the
 						# stored step itself shows it rode in a batch - unlabelled,
@@ -1071,7 +1073,7 @@ sub coding_run_subagent {
 					$write_ok = 0 unless &coding_child_write_ok($p, \@paths);
 				}
 				$obs = $write_ok
-					? &Manager::coding_execute(undef, $act, \%touched, { ping => $child_ping, run => $opt->{'run'}, privacy_scope => $opt->{'privacy_scope'}, wall_deadline => $child_wall_deadline })
+					? &Manager::coding_execute(undef, $act, \%touched, { ping => $child_ping, run => $opt->{'run'}, privacy_scope => $opt->{'privacy_scope'}, wall_deadline => ($child_wall_deadline > 0 ? $child_wall_deadline + $child_wall_extra : 0) })
 					: 'refused: that path is not one of this subagent\'s allowed paths';
 			}
 			elsif ($verb eq 'write' || $verb eq 'patch') {
@@ -1096,7 +1098,7 @@ sub coding_run_subagent {
 				if ($verb eq 'run' && !&coding_child_run_ok($act->{'command'})) {
 					$obs = 'refused: a subagent may not ship or restart the tree';
 				}
-				else { $obs = &Manager::coding_execute(undef, $act, \%touched, { ping => $child_ping, run => $opt->{'run'}, privacy_scope => $opt->{'privacy_scope'}, wall_deadline => $child_wall_deadline }); }
+				else { $obs = &Manager::coding_execute(undef, $act, \%touched, { ping => $child_ping, run => $opt->{'run'}, privacy_scope => $opt->{'privacy_scope'}, wall_deadline => ($child_wall_deadline > 0 ? $child_wall_deadline + $child_wall_extra : 0) }); }
 			}
 			else {
 				$obs = 'refused: a subagent may not ' . ($verb || 'do that')
@@ -1124,6 +1126,13 @@ sub coding_run_subagent {
 			push @lines, 'NOTE: ' . $child_digest if length $child_digest;
 			$child_read_streak = &coding_survey_streak($child_read_streak, $act, length $child_survey_refused ? 1 : 0, $obs)
 				if $scope eq 'write';
+			# A test run or a landing is exempt from the child's turn and
+			# wall-clock budget: free its turn and add the time it took back.
+			if (!ref $act->{'actions'} && ($verb eq 'test' || $verb eq 'land')
+				&& (defined $obs ? $obs : '') !~ /^refused:/) {
+				$child_wall_extra += (Time::HiRes::time() - $child_action_t0);
+				$turns-- if $turns > 0;
+			}
 			$last_act = $act;
 		}
 		1;
@@ -2646,6 +2655,9 @@ sub coding_run_job {
 	my $wall_budget = &coding_run_wall_seconds();
 	my $wall_start = time();
 	my $wall_paused = 0;
+	# Wall-clock seconds spent in a test run or a landing (exempt from the run's
+	# budget: finishing the work is not surveying). Added back by $wall_left.
+	my $wall_exempt = 0;
 	# The phase is written back below, after the model check: nothing before
 	# that point may write a setting (a first write can load modules whose
 	# reads the config below has not made yet).
@@ -2673,7 +2685,7 @@ sub coding_run_job {
 	&coding_run_push($id, $conversation, $state);
 
 	my $wall_left = sub {
-		return $wall_budget - ((time() - $wall_start) - $wall_paused);
+		return $wall_budget - ((time() - $wall_start) - $wall_paused - $wall_exempt);
 	};
 	my $wall_deadline = sub {
 		my $left = $wall_left->();
@@ -3529,9 +3541,10 @@ sub coding_run_job {
 						? 'refused: ask needs a brief question and 2-4 options, each with a short key and a label.'
 						: 'the person answered: ' . $answer;
 				}
-				# A commit that follows a review uses the same touched set: the
-				# diff a person approved is the one the commit stages.
-				elsif (($action->{'action'} // '') eq 'commit' && &coding_review_setting()
+				# A commit or a landing that follows a review uses the same touched
+				# set: the diff a person approved is the one the commit stages.
+				elsif ((($action->{'action'} // '') eq 'commit' || ($action->{'action'} // '') eq 'land')
+					&& &coding_review_setting()
 					&& !&coding_conversation_auto_approve($conversation)) {
 					my @files = &coding_review_files(\%touched);
 					$staged_turn{ $tries - 1 } = 1;
@@ -3589,6 +3602,13 @@ sub coding_run_job {
 				$obs = (defined $obs ? $obs : '') . $claim_note if length $claim_note;
 			}
 			my $tool_ms = int((Time::HiRes::time() - $tool_t0) * 1000);
+			# A test run or a landing is exempt from the run's turns and wall
+			# clock: free its turn and add the time it took back to the budget.
+			if (!ref $action->{'actions'} && ($action->{'action'} // '') =~ /^(?:test|land)$/
+				&& (defined $obs ? $obs : '') !~ /^refused:/) {
+				$wall_exempt += (Time::HiRes::time() - $tool_t0);
+				$tries-- if $tries > 0;
+			}
 			# One step per batch item and per child, so a batch reads as the
 			# parallel work it was; the reasoning belongs to the turn, so only
 			# its first step carries it. Each step keeps how long its tool took,

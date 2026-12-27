@@ -338,11 +338,12 @@ my ($code, $mlist, $err) = run_mcp_steps($repo,
 	{ jsonrpc => '2.0', id => 1, method => 'tools/list' });
 is($code, 0, 'tools/list exits 0') or diag("stderr: $err");
 my $tools = $mlist->[0]{result}{tools} || [];
-is(scalar(@$tools), 19, 'tools/list returns nineteen tools including spawn_agent, jawnos_fetch, jawnos_time, jawnos_claim, jawnos_cat and jawnos_privacy_scope');
+is(scalar(@$tools), 20, 'tools/list returns twenty tools including spawn_agent, jawnos_fetch, jawnos_time, jawnos_claim, jawnos_cat and jawnos_privacy_scope');
 my %by_name = map { $_->{name} => $_ } @$tools;
 ok($by_name{jawnos_focus}, 'jawnos_focus is listed');
 ok($by_name{jawnos_help}, 'jawnos_help is listed');
 ok($by_name{jawnos_tests}, 'jawnos_tests is listed');
+ok($by_name{jawnos_land}, 'jawnos_land is listed');
 ok($by_name{jawnos_claim}, 'jawnos_claim is listed');
 ok($by_name{jawnos_cat}, 'jawnos_cat is listed');
 ok($by_name{jawnos_claims}, 'jawnos_claims is listed');

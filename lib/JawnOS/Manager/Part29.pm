@@ -3793,6 +3793,10 @@ sub coding_rel($rel) {
 # executing an action. Every tool timeout below is clipped to it, so a long
 # tool cannot outlive the run's budget.
 our $coding_tool_wall_deadline;
+# Set while a test run or a landing executes: those actions are exempt from the
+# run's wall-clock budget, so the runner neither refuses them past the deadline
+# nor clips their timeout to the time left.
+our $coding_tool_wall_exempt;
 
 # The finite timeout the `run` verb gets; the run loop's wall clock can clip it
 # shorter. The landing queue's own --wait defaults to 300 seconds, so this bends
@@ -3813,7 +3817,7 @@ our $coding_tool_run = sub {
 	require IO::Select;
 	my @cmd = @{$args || []};
 	return ('no command to run', 0, 0) unless @cmd;
-	if (defined $coding_tool_wall_deadline && $coding_tool_wall_deadline > 0) {
+	if (!$coding_tool_wall_exempt && defined $coding_tool_wall_deadline && $coding_tool_wall_deadline > 0) {
 		my $left = $coding_tool_wall_deadline - time();
 		return ('refused: the run wall-clock budget is spent', 0, 1) if $left <= 0;
 		$timeout = $left if !$timeout || $timeout > $left;
@@ -3958,7 +3962,7 @@ sub coding_execute($c, $action, $touched, $opt = undef) {
 		&& !ref $opt->{'wall_deadline'} && "$opt->{'wall_deadline'}" =~ /^\d+(?:\.\d+)?$/ && $opt->{'wall_deadline'} > 0)
 		? $opt->{'wall_deadline'} + 0 : undef;
 	if (defined $coding_tool_wall_deadline && $coding_tool_wall_deadline > 0
-		&& time() >= $coding_tool_wall_deadline && $a ne 'say' && $a ne 'done') {
+		&& time() >= $coding_tool_wall_deadline && $a ne 'say' && $a ne 'done' && $a ne 'test' && $a ne 'land') {
 		return 'refused: the run wall-clock budget is spent; no further tools run in this run.';
 	}
 	# The run's keep-warm ping while a long command waits. The runner calls the
@@ -4465,6 +4469,8 @@ sub coding_execute($c, $action, $touched, $opt = undef) {
 		return $out =~ /\S/ ? $out : '(no test needs to run for this change)';
 	}
 	if ($a eq 'test') {
+		# Running tests is exempt from the run's wall-clock budget.
+		local $coding_tool_wall_exempt = 1;
 		my $files = $action->{'files'};
 		$files = [ $files ] if defined $files && ref $files ne 'ARRAY';
 		return 'refused: test needs "files", a list of test files under t/'
@@ -6025,6 +6031,129 @@ sub coding_execute($c, $action, $touched, $opt = undef) {
 			1;
 		};
 		return $out =~ /\S/ ? $out : '(committed)';
+	}
+	if ($a eq 'land') {
+		# Landing is exempt from the run's wall-clock budget: it is the finish
+		# of the task, not surveying.
+		local $coding_tool_wall_exempt = 1;
+		my $repo = coding_repo();
+		my $enq = "$repo/scripts/land_enqueue.pl";
+		return 'refused: no landing queue in this project (scripts/land_enqueue.pl is absent)'
+			unless -f $enq;
+		my $rebase = "$repo/scripts/coding_rebase.pl";
+		my $msg = (defined $action->{'message'} && !ref $action->{'message'}) ? "$action->{'message'}" : 'coding agent change';
+		$msg =~ s/["`\$\\]/ /g;
+		$msg =~ s/\s+/ /g;
+		$msg =~ s/^\s+|\s+$//g;
+		my $rebase_ok = 1;
+		if (exists $action->{'rebase'}) {
+			my $rv = $action->{'rebase'};
+			$rebase_ok = ($rv && "$rv" ne '0') ? 1 : 0;
+		}
+		my $land_wait = 600;
+		if (defined $action->{'timeout'} && !ref $action->{'timeout'} && "$action->{'timeout'}" =~ /^\d+$/) {
+			$land_wait = $action->{'timeout'} + 0;
+			$land_wait = 5 if $land_wait < 5;
+			$land_wait = 900 if $land_wait > 900;
+		}
+
+		# 1. Commit the run's uncommitted work first, with the same verifier and
+		# pathspec the commit verb uses, so the queue sees a clean tree.
+		my $pre = '';
+		my @check = sort keys %{ $touched || {} };
+		if (@check && -f "$repo/scripts/verify_change.pl") {
+			my ($vout, $vok) = $coding_tool_run->([ $^X, "$repo/scripts/verify_change.pl", @check ], 60, $repo);
+			$vout = '' unless defined $vout;
+			return 'refused: the change does not pass the verifier - fix it before landing:' . "\n" . substr($vout, 0, 1500) unless $vok;
+		}
+		my @review = &subs::coding_review_files($touched);
+		if (@review) {
+			my ($st_out) = $coding_tool_run->([ 'git', '-C', $repo, 'status', '--porcelain', '--', @review ], 20, $repo);
+			$st_out = '' unless defined $st_out;
+			if (length $st_out) {
+				my $proj = eval { &subs::coding_project_for_path($repo) } || {};
+				my $plain = (ref $proj eq 'HASH' && ($proj->{'kind'}//'') eq 'plain') ? 1 : 0;
+				my $v = $plain ? '' : &subs::jawn_version();
+				my $commit_msg = length $v ? "v$v - $msg" : $msg;
+				my $auto_env = '';
+				if (ref $opt eq 'HASH' && defined $opt->{'run'}) {
+					my $run_state = eval { &subs::coding_run_state_load($opt->{'run'}) };
+					my $run_conv = (ref $run_state eq 'HASH') ? ($run_state->{'conversation'} // '') : '';
+					$auto_env = 'JAWNOS_ALLOW_DIRTY_PRIMARY=1 '
+						if length $run_conv && eval { &subs::coding_conversation_auto_approve($run_conv) };
+				}
+				my @files = map { &subs::coding_shell_quote($_) } @review;
+				my $paths = join(' ', @files);
+				my $cmd = 'git add -- ' . $paths . ' 2>&1'
+					. ' && ' . $auto_env . 'git commit -m ' . &subs::coding_shell_quote($commit_msg) . ' -- ' . $paths . ' 2>&1';
+				my ($cout, $cok) = $coding_tool_run->([ '/bin/sh', '-c', $cmd ], 120, $repo);
+				$cout = '' unless defined $cout;
+				return 'refused: the commit failed before landing: ' . substr($cout, 0, 1500) unless $cok;
+				$pre .= ($cout =~ /\S/ ? $cout : '(committed)') . "\n";
+			}
+		}
+
+		# 2. Continue a rebase left in progress (the agent resolved its files)
+		# before queueing.
+		if (-f $rebase) {
+			my ($gd) = $coding_tool_run->([ 'git', '-C', $repo, 'rev-parse', '--git-dir' ], 15, $repo);
+			$gd = '' unless defined $gd;
+			$gd =~ s/\s+$//;
+			$gd = "$repo/$gd" if length $gd && $gd !~ m{^(?:/|[A-Za-z]:[\\/])};
+			if (length $gd && (-d "$gd/rebase-merge" || -d "$gd/rebase-apply")) {
+				my ($rout, $rok) = $coding_tool_run->([ $^X, $rebase, '--continue', '--json' ], 120, $repo, $ping_tick->('landing rebase'));
+				my $rdata = eval { decode_json(&subs::coding_text_chars($rout // '')) };
+				unless ($rok && ref $rdata eq 'HASH' && $rdata->{'ok'}) {
+					my $why = (ref $rdata eq 'HASH' && defined $rdata->{'error'} && length $rdata->{'error'}) ? $rdata->{'error'} : (&subs::coding_text_chars($rout // '') || 'the rebase could not continue');
+					return $pre . 'refused: ' . $why . (ref $rdata eq 'HASH' && $rdata->{'conflict'} ? "\nresolve the conflicted files with read/patch, then call land again to continue and land." : '');
+				}
+				$pre .= ($rdata->{'message'} // 'rebase continued') . "\n";
+			}
+		}
+
+		# 3. Queue the branch and wait for the verdict; rebase when the preflight
+		# says the branch conflicts or carries merge commits, then enqueue again.
+		my $enqueue = sub {
+			my ($out, $ok, $timed) = $coding_tool_run->(
+				[ $^X, $enq, '--trunk', 'working', '--wait', '--timeout', $land_wait ],
+				$land_wait + 60, $repo, $ping_tick->('landing queue'));
+			$out = '' unless defined $out;
+			$out .= "\n... [timed out after " . ($land_wait + 60) . "s]" if $timed;
+			return ($out, $ok);
+		};
+		my ($out, $ok) = $enqueue->();
+		my $need_rebase = (!$ok && $out =~ /refused:.*(?:contains merge commits; rebase it linear|conflicts with the train \()/s) ? 1 : 0;
+		if ($need_rebase && !$rebase_ok) {
+			$out .= "\nland: the branch needs a rebase onto origin/working; call land again with rebase true (or run perl scripts/coding_rebase.pl)";
+			$ok = 0;
+		}
+		elsif ($need_rebase) {
+			if (-f $rebase) {
+				my ($rout, $rok) = $coding_tool_run->([ $^X, $rebase, '--json' ], 180, $repo, $ping_tick->('landing rebase'));
+				my $rtext = &subs::coding_text_chars($rout // '');
+				my $rdata = eval { decode_json($rtext) };
+				if ($rok && ref $rdata eq 'HASH' && $rdata->{'ok'}) {
+					my ($out2, $ok2) = $enqueue->();
+					$out = ($out2 // $out) . "\nrebased: " . ($rdata->{'message'} // 'rebased onto origin/working');
+					$ok = $ok2;
+				}
+				else {
+					my $why = (ref $rdata eq 'HASH' && defined $rdata->{'error'} && length $rdata->{'error'}) ? $rdata->{'error'} : ($rtext || 'the rebase failed');
+					$out .= "\nland: rebase needed - " . $why;
+					$out .= "\nresolve the conflicted files with read/patch, then call land again to continue and land."
+						if ref $rdata eq 'HASH' && $rdata->{'conflict'};
+					$ok = 0;
+				}
+			}
+			else {
+				$out .= "\nland: no scripts/coding_rebase.pl in this project";
+				$ok = 0;
+			}
+		}
+		$out = $pre . (length($pre) && length($out) && $out !~ /\n\z/ ? "\n" : '') . $out;
+		$out = &subs::coding_text_chars($out);
+		if (length $out > 8000) { $out = substr($out, 0, 8000) . "\n... [trimmed]"; }
+		return $out =~ /\S/ ? $out : ($ok ? 'landed' : '(no output)');
 	}
 	if ($a eq 'push') {
 		my $repo = coding_repo();

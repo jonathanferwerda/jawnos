@@ -538,6 +538,8 @@ our @coding_tools_fallback = (
 		desc => 'bump the patch version in ./VERSION (the normal step before a commit)' },
 	{ name => 'commit', example => '{"action":"commit","message":"fix the help header"}',
 		desc => 'stage every change and commit it as "v<version> - <message>"' },
+	{ name => 'land', example => '{"action":"land","message":"fix the help header"}',
+		desc => 'commit any uncommitted changes, then queue the worktree branch to land on working (scripts/land_enqueue.pl --trunk working --wait), rebasing onto origin/working when the branch needs it; exempt from the turn and wall-clock budget' },
 	{ name => 'learn', example => '{"action":"learn","name":"house_lights_off","desc":"turn the house lights off","primitive":"set_setting","params":{"app":"house","setting":"toggle","value":"off"}}',
 		desc => 'teach the Guide a new runtime command: a name, a description, and a primitive (say, open_app, set_setting, run_command, toggle, stage, find, play_music) with its params; saved to the shared setting so every machine learns it' },
 	{ name => 'job', example => '{"action":"job","do":"post","title":"fix the camera shutter timeout","body":"preview stays open on timeout","labels":["bug"],"paths":["public/js/manager/camera.js"]}',

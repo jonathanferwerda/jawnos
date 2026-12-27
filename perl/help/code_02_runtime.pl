@@ -3029,13 +3029,18 @@ TXT
   budget, and the instruction names the time left. Read narrowly (offset and
   limit), patch, check, run the scoped tests, bump, commit and land. Past half the
   budget, write with what you have and finish; do not survey further. If the
-  budget runs out, say so; never claim the work finished.
+  budget runs out, say so; never claim the work finished. Running tests (test)
+  and landing (land) are exempt from the turn and wall-clock budget, so a long
+  suite or a landing queue wait does not spend the budget or stop the run.
 - A write task has a survey budget: turns that only read, run or check add up.
   After a few, the instruction beside the turn says to stop surveying; when it
   says the budget is spent, a read-only reply (including a terminal survey) is
   refused. Write or patch with what you have, then read again to check the change.
   cat mode read is a look and does not reset the budget; cat write/append does.
-- The finishing routine is: bump, then commit with a short message. A
+- The finishing routine is: bump, then commit with a short message and land
+  with the land verb: it commits any uncommitted touched work, queues the
+  branch on working and waits for the verdict, and rebases onto origin/working
+  when the preflight says the branch conflicts or carries merge commits. A
   conversation runs in its own worktree, so after the commit ship with
   `perl scripts/land_enqueue.pl --trunk working --wait` through run; push and
   restart are refused there, and the lander runs the suite and lands the branch.

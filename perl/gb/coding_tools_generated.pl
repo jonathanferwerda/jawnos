@@ -143,6 +143,12 @@ our @coding_tools_generated = (
 		surfaces => [qw(coding)],
 	},
 	{
+		name => 'land',
+		desc => 'commit any uncommitted changes, then queue the worktree branch to land on working (scripts/land_enqueue.pl --trunk working --wait), rebasing onto origin/working when the branch needs it; exempt from the turn and wall-clock budget',
+		example => '{"action":"land","message":"fix the help header"}',
+		surfaces => [qw(coding)],
+	},
+	{
 		name => 'learn',
 		desc => 'teach the Guide a new runtime command: a name, a description, and a primitive (say, open_app, set_setting, run_command, toggle, stage, find, play_music) with its params; saved to the shared setting so every machine learns it',
 		example => '{"action":"learn","name":"house_lights_off","desc":"turn the house lights off","primitive":"set_setting","params":{"app":"house","setting":"toggle","value":"off"}}',

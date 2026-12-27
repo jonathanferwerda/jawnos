@@ -131,7 +131,7 @@ like($coding, qr/coding_wall_note\(\$child_wall_left->\(\), \$child_wall_budget\
 like($coding, qr/wall_stop_now/, 'the loop has a wall-clock stop helper');
 like($coding, qr/'stop_reason'\}\s*=\s*'wall clock'/, 'a spent wall clock is recorded on the run');
 like($coding, qr/wall_deadline => \$wall_deadline->\(\)/, 'tool calls carry the run deadline');
-like($coding, qr/wall_deadline => \$child_wall_deadline/, 'subagent tool calls carry it too');
+like($coding, qr/wall_deadline => \(\$child_wall_deadline > 0 \? \$child_wall_deadline \+ \$child_wall_extra : 0\)/, 'subagent tool calls carry it too, with the exempt test/land time added back');
 like($coding, qr/\$wall_pause->\(sub \{ &coding_await_terminal/, 'a terminal approval wait pauses the wall clock');
 like($coding, qr/\$wall_pause->\(sub \{ &coding_await_commit/, 'a commit review wait pauses the wall clock');
 my $part29 = source('lib/JawnOS/Manager/Part29.pm');
@@ -140,6 +140,12 @@ like($part29, qr/\$timeout = \$left if !\$timeout \|\| \$timeout > \$left;/, 'ev
 like($part29, qr/our \$coding_run_tool_seconds = 600;/, 'the run verb has a finite timeout');
 like($part29, qr/\$coding_tool_run->\(\[ '\/bin\/sh', '-c', \$cmd \], \$run_timeout/, 'and run passes it instead of zero');
 like($part29, qr/refused: the run wall-clock budget is spent/, 'a spent wall clock refuses new actions');
+like($part29, qr/\$a ne 'test' && \$a ne 'land'/, 'test and land are not refused by a spent wall clock');
+like($part29, qr/if \(!\$coding_tool_wall_exempt && defined \$coding_tool_wall_deadline/, 'the shared runner skips the wall clip for an exempt tool');
+like($part29, qr/local \$coding_tool_wall_exempt = 1;/, 'test and land set the exempt flag');
+like($coding, qr/\$wall_exempt \+= \(Time::HiRes::time\(\) - \$tool_t0\)/, 'a test run or landing adds its time back to the wall budget');
+like($coding, qr/\$tries-- if \$tries > 0;/, 'and frees its turn');
+like($coding, qr/\$wall_budget - \(\(time\(\) - \$wall_start\) - \$wall_paused - \$wall_exempt\)/, 'the wall clock subtracts the exempt time');
 my $plat = source('templates/configure/plat_setting_list.html.ep');
 like($plat, qr/Minutes per run/, 'Plat offers the coding run wall-clock budget');
 like($plat, qr/setting="coding_run_minutes"/, 'and saves it as coding_run_minutes');

@@ -128,6 +128,19 @@ sub mcp_survey_limits {
 # a read, grep, run, tests, help, fetch or subagent (any scope: delegation is a
 # survey turn, not a tracked write by this thread); the scope, clock and
 # claim-board tools are neutral bookkeeping.
+# A call that is exempt from the survey budget entirely: the landing tool
+# (shipping is not surveying) and a test RUN (a suite's wall time and turn are
+# the work, not a look at the tree). Exempt calls are neither counted, refused,
+# repeat-tracked nor clocked: the server pauses the survey clock for their wall
+# time.
+sub mcp_survey_exempt_time {
+	my ($tool, $args) = @_;
+	return 0 unless defined $tool && !ref $tool && length $tool;
+	return 1 if $tool eq 'jawnos_land';
+	return 0 unless $tool eq 'jawnos_tests' && ref $args eq 'HASH' && $args->{'run'};
+	return 0 if "$args->{'run'}" eq '0' || "$args->{'run'}" eq 'false';
+	return 1;
+}
 sub mcp_survey_tool_kind {
 	my ($tool, $args) = @_;
 	return 'none' unless defined $tool && !ref $tool && length $tool;
@@ -140,7 +153,27 @@ sub mcp_survey_tool_kind {
 	}
 	return 'progress' if $tool eq 'jawnos_write' || $tool eq 'jawnos_patch';
 	return 'none' if $tool eq 'jawnos_claim';
+	return 'none' if &mcp_survey_exempt_time($tool, $args);
 	return 'read';
+}
+
+# Pause the survey clock for a call whose wall time is exempt (a test run or a
+# landing): advance the cycle start and last-call stamps by the elapsed seconds
+# so the next read does not count that time as surveying. Lifetime totals and
+# spent minutes are untouched. Returns the same state ref when there is nothing
+# to pause. Pure.
+sub mcp_survey_pause {
+	my ($state, $elapsed) = @_;
+	return $state unless ref $state eq 'HASH';
+	my $e = &mcp_survey_num($elapsed, 0, 0, undef);
+	return $state if $e <= 0;
+	my $started = &mcp_survey_num($state->{'started'}, 0, 0, undef);
+	my $last = &mcp_survey_num($state->{'last'}, 0, 0, undef);
+	return $state if $started <= 0 && $last <= 0;
+	my %next = %{$state};
+	$next{'started'} = $started + $e if $started > 0;
+	$next{'last'} = $last + $e if $last > 0;
+	return \%next;
 }
 
 # Whether a write/patch/cat write result counts as progress: the write succeeded, at

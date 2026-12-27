@@ -1068,6 +1068,34 @@ sub tool_list {
 			},
 		},
 		{
+			name => 'jawnos_land',
+			description => 'Commit any uncommitted work in a worktree and land the branch on '
+				. 'the shared working trunk, then wait for the verdict. Arguments: message '
+				. '(optional commit message), cwd (repo folder or worktree root) or worktree '
+				. '(a .worktrees/<task> name), rebase (boolean, default true: rebase onto '
+				. 'origin/working when the branch needs it), timeout seconds for the verdict '
+				. '(5..900, default 300), scope. Commits uncommitted changes in the named '
+				. 'worktree, then queues scripts/land_enqueue.pl --trunk working --wait. When '
+				. 'the preflight says the branch needs a rebase (a conflict or merge commits) '
+				. 'it fetches and rebases with scripts/coding_rebase.pl and enqueues again; a '
+				. 'conflict leaves the rebase in place and names the conflicted files - resolve '
+				. 'them, then call jawnos_land again to continue and land. Exempt from the '
+				. 'survey budget and its clock (landing is not surveying). Reports landed, '
+				. 'refused (with the failing tests or gate reason) or no verdict.',
+			inputSchema => {
+				type => 'object',
+				properties => {
+					message => { type => 'string', description => 'Optional commit message for uncommitted work' },
+					cwd => { type => 'string', description => 'Repo folder or worktree root to land from' },
+					worktree => { type => 'string', description => 'A .worktrees/<task> name to land from' },
+					rebase => { type => 'boolean', description => 'Rebase onto origin/working when the branch needs it (default true)' },
+					timeout => { type => 'integer', description => 'Seconds to wait for the landing verdict (5..900, default 300)' },
+					scope => { type => 'string', description => 'Agent-thread privacy scope id from jawnos_privacy_scope; pass the same id on every call' },
+				},
+				additionalProperties => JSON::PP::false(),
+			},
+		},
+		{
 			name => 'jawnos_run',
 			description => 'Run one shell command on the conversation host through the JawnOS '
 				. 'privacy filter and return its combined output (capped). Optional cwd is a repo '
@@ -3033,6 +3061,212 @@ sub call_tests_tool {
 	return (tool_result($text, ($rcode == 0 && !$rtimed) ? 0 : 1), undef);
 }
 
+my $LAND_WAIT_DEFAULT = 300;
+my $LAND_WAIT_MAX = 900;
+
+# The real git dir for a worktree (a linked worktree's .git is a file, so ask
+# git). Empty when the checkout does not answer.
+sub land_git_dir {
+	my ($root) = @_;
+	my ($code, $out) = run_cmd_capture($root, 20, 'git', '-C', $root, 'rev-parse', '--git-dir');
+	$out = decode_text($out);
+	$out =~ s/^\s+|\s+$//g;
+	return '' unless $code == 0 && length $out;
+	$out = "$root/$out" if $out !~ m{^(?:/|[A-Za-z]:[\\/])};
+	return $out;
+}
+
+sub land_rebase_in_progress {
+	my ($root) = @_;
+	my $gd = land_git_dir($root);
+	return 0 unless length $gd;
+	return (-d "$gd/rebase-merge" || -d "$gd/rebase-apply") ? 1 : 0;
+}
+
+# Run scripts/coding_rebase.pl (--continue or a fresh rebase) and decode its
+# JSON answer. The script owns the worktree checks (primary/dirty refusal) and
+# leaves the conflicted files named on a conflict.
+sub land_rebase_json {
+	my ($root, @extra) = @_;
+	my $script = "$root/scripts/coding_rebase.pl";
+	return { ok => 0, error => 'no scripts/coding_rebase.pl in this checkout' } unless -f $script;
+	my ($code, $out, $err, $timed) = run_cmd_capture($root, 180, $^X, $script, @extra, '--json');
+	my $raw = length $out ? $out : $err;
+	my $decoded = eval { JSON::PP->new->decode(decode_text($raw)) };
+	$decoded = { ok => 0, error => (decode_text($raw) || 'the rebase failed') } unless ref $decoded eq 'HASH';
+	$decoded->{'code'} = $code;
+	$decoded->{'timed'} = $timed if $timed;
+	return $decoded;
+}
+
+# jawnos_land: commit uncommitted work in a worktree and queue the branch to
+# land on the shared working trunk, rebasing onto origin/working when the
+# preflight says it must. Exempt from the survey budget (mcp_survey_exempt_time)
+# and its clock (mcp_survey_pause in call_tool).
+sub call_land_tool {
+	my ($args) = @_;
+	my $scope = privacy_scope_arg($args);
+	my $e = check_keys($args, qw(message cwd worktree rebase timeout scope));
+	return _bad_arg($e) if defined $e;
+
+	my $have_cwd = defined $args->{cwd};
+	my $have_wt = defined $args->{worktree};
+	return _bad_arg('give only one of cwd or worktree') if $have_cwd && $have_wt;
+
+	my $rebase_ok = 1;
+	if (exists $args->{rebase}) {
+		return _bad_arg('rebase must be a boolean') unless is_bool($args->{rebase});
+		$rebase_ok = ($args->{rebase} && "$args->{rebase}" ne '0') ? 1 : 0;
+	}
+	my $wait = $LAND_WAIT_DEFAULT;
+	if (defined $args->{timeout}) {
+		my $tv = $args->{timeout};
+		return _bad_arg('timeout must be an integer') unless is_str($tv) && "$tv" =~ /^\d+$/;
+		$wait = $tv + 0;
+		$wait = 5 if $wait < 5;
+		$wait = $LAND_WAIT_MAX if $wait > $LAND_WAIT_MAX;
+	}
+	my $message;
+	if (defined $args->{message}) {
+		$message = $args->{message};
+		return _bad_arg('message must be a non-empty string') unless is_str($message) && length $message;
+		$message = privacy_restore_text($message, $scope);
+		$message =~ s/[\r\n]+/ /g;
+		$message =~ s/^\s+|\s+$//g;
+		return _bad_arg('message is too long') if length $message > 500;
+	}
+
+	# Resolve the worktree to land from.
+	my $root;
+	if ($have_wt) {
+		my $task = $args->{worktree};
+		return _bad_arg('worktree must be a non-empty string') unless is_str($task) && length $task;
+		$task = privacy_restore_text($task, $scope);
+		$root = tests_worktree_root($task);
+		return _bad_arg(privacy_filter_text("no such worktree: .worktrees/$task", $scope)) unless defined $root;
+	}
+	elsif ($have_cwd) {
+		my $c = $args->{cwd};
+		return _bad_arg('cwd must be a non-empty string') unless is_str($c) && length $c;
+		$c = privacy_restore_text($c, $scope);
+		my ($r, $cerr) = tests_resolve_cwd($c);
+		return _bad_arg(privacy_filter_text($cerr, $scope)) if defined $cerr;
+		$root = $r;
+	}
+	else {
+		$root = real_path($REPO) || $REPO;
+	}
+	return _bad_arg('the target checkout is not readable')
+		unless defined $root && length $root && -d $root;
+	my $root_real = real_path($root) || $root;
+	if (defined $PRIMARY_REAL && length $PRIMARY_REAL && $root_real eq $PRIMARY_REAL) {
+		return (tool_result(privacy_filter_text(
+			'refused: land works from a worktree branch, not the primary checkout; pass worktree '
+			. '(a .worktrees/<task> name) or cwd (that worktree folder)', $scope), 1), undef);
+	}
+	my $enq = "$root/scripts/land_enqueue.pl";
+	return (tool_result(privacy_filter_text('no scripts/land_enqueue.pl in ' . tests_root_label($root), $scope), 1), undef)
+		unless -f $enq;
+
+	my @log;
+	my $say = sub { push @log, $_[0] if defined $_[0] && length $_[0]; };
+
+	# 1. Commit any uncommitted work in the worktree first.
+	my ($sc, $sout) = run_cmd_capture($root, 30, 'git', '-C', $root, 'status', '--porcelain');
+	my $dirty = decode_text($sout);
+	if ($sc == 0 && length $dirty) {
+		my $msg = $message;
+		if (!defined $msg || !length $msg) {
+			my $ver = '';
+			if (open(my $vfh, '<', "$root/VERSION")) {
+				local $/;
+				my $v = <$vfh>;
+				close $vfh;
+				$v = '' unless defined $v;
+				$v =~ s/\s+//g;
+				$ver = $v if $v =~ /^\d+\.\d+\.\d+$/;
+			}
+			$msg = length $ver ? "v$ver - agent change" : 'agent change';
+		}
+		my ($ac, $aout, $aerr) = run_cmd_capture($root, 60, 'git', '-C', $root, 'add', '-A');
+		if ($ac != 0) {
+			my $t = decode_text($aerr) || decode_text($aout) || 'git add failed';
+			return (tool_result(privacy_filter_text("refused: could not stage the worktree: $t", $scope), 1), undef);
+		}
+		my ($cc, $cout, $cerr) = run_cmd_capture($root, 120, 'git', '-C', $root, 'commit', '-m', $msg);
+		my $ctext = decode_text($cout);
+		my $cerr_t = decode_text($cerr);
+		$ctext .= (length $ctext && length $cerr_t ? "\n" : '') . $cerr_t if length $cerr_t;
+		if ($cc != 0) {
+			$ctext =~ s/\s+$//;
+			return (tool_result(privacy_filter_text('refused: the commit failed: ' . ($ctext || 'git commit failed'), $scope), 1), undef);
+		}
+		my (undef, $hout) = run_cmd_capture($root, 20, 'git', '-C', $root, 'rev-parse', '--short', 'HEAD');
+		$hout = decode_text($hout);
+		$hout =~ s/\s+//g;
+		$say->('committed ' . (length $hout ? $hout : 'the worktree change'));
+	}
+
+	# 2. If a rebase was left in progress (a previous conflict), continue it first.
+	if (land_rebase_in_progress($root)) {
+		my $r = land_rebase_json($root, '--continue');
+		unless ($r->{ok}) {
+			my $m = (defined $r->{error} && length $r->{error}) ? $r->{error} : 'the rebase could not continue';
+			$m .= "\nresolve the conflicted files with jawnos_read/jawnos_patch, then call jawnos_land again to continue.";
+			$say->("land: $m");
+			my $text = privacy_filter_text(join("\n", @log), $scope);
+			$text = clip_text($text, $MAX_OUT, 'land output truncated');
+			return (tool_result($text, 1), undef);
+		}
+		$say->(defined $r->{message} ? $r->{message} : 'rebase continued');
+	}
+
+	# 3. Queue the branch and wait for the verdict.
+	my $run_enq = sub {
+		my ($c, $out, $err, $timed) = run_cmd_capture($root, $wait + 60,
+			$^X, $enq, '--trunk', 'working', '--wait', '--timeout', $wait);
+		my $o = decode_text($out);
+		my $e2 = decode_text($err);
+		my $t = $o;
+		$t .= (length $t && length $e2 ? "\n" : '') . $e2 if length $e2;
+		$t .= "\n(land_enqueue timed out after " . ($wait + 60) . "s)" if $timed;
+		return ($c, $t);
+	};
+	my ($c1, $t1) = $run_enq->();
+	my $need_rebase = ($c1 != 0 && $t1 =~ /refused:.*(?:contains merge commits; rebase it linear|conflicts with the train \()/s) ? 1 : 0;
+
+	if ($need_rebase && !$rebase_ok) {
+		$say->($t1);
+		$say->('land: the branch needs a rebase onto origin/working; call jawnos_land again with rebase true (or run perl scripts/coding_rebase.pl)');
+		my $text = privacy_filter_text(join("\n", @log), $scope);
+		$text = clip_text($text, $MAX_OUT, 'land output truncated');
+		return (tool_result($text, 1), undef);
+	}
+	if ($need_rebase) {
+		my $r = land_rebase_json($root);
+		unless ($r->{ok}) {
+			$say->($t1);
+			my $m = (defined $r->{error} && length $r->{error}) ? $r->{error} : 'the rebase failed';
+			$m .= "\nresolve the conflicted files with jawnos_read/jawnos_patch, then call jawnos_land again to continue." if $r->{conflict};
+			$say->("land: rebase needed - $m");
+			my $text = privacy_filter_text(join("\n", @log), $scope);
+			$text = clip_text($text, $MAX_OUT, 'land output truncated');
+			return (tool_result($text, 1), undef);
+		}
+		$say->('rebased: ' . (defined $r->{message} ? $r->{message} : 'rebased onto origin/working'));
+		my ($c2, $t2) = $run_enq->();
+		$say->($t2);
+		my $text = privacy_filter_text(join("\n", @log), $scope);
+		$text = clip_text($text, $MAX_OUT, 'land output truncated');
+		return (tool_result($text, ($c2 == 0) ? 0 : 1), undef);
+	}
+
+	$say->($t1);
+	my $text = privacy_filter_text(join("\n", @log), $scope);
+	$text = clip_text($text, $MAX_OUT, 'land output truncated');
+	return (tool_result($text, ($c1 == 0) ? 0 : 1), undef);
+}
+
 sub focus_norm_rel {
 	my ($p) = @_;
 	my $n = defined $p ? "$p" : '';
@@ -4316,6 +4550,7 @@ sub spawn_loop {
 				$obs = 'refused: that action did not map to a tool';
 			}
 			else {
+				my $call_t0 = time();
 				my ($res, $terr) = call_tool($tool, $targs, {
 					survey_key => $opt->{survey_key},
 					depth => $opt->{depth},
@@ -4323,6 +4558,13 @@ sub spawn_loop {
 					parent_scope => $scope,
 					parent_paths => \@paths,
 				});
+				# A test run or a landing is exempt from the subagent's turn and
+				# wall-clock budget: free the turn and add the time it took back.
+				my $exempt = (mcp_survey_module_loaded() && eval { subs::mcp_survey_exempt_time($tool, $targs) }) ? 1 : 0;
+				if ($exempt) {
+					$deadline += (time() - $call_t0);
+					$turns-- if $turns > 0;
+				}
 				if ($terr) {
 					$obs = 'tool error: ' . ($terr->{message} // 'bad arguments');
 				}
@@ -5950,6 +6192,23 @@ sub mcp_survey_finish {
 # The request fingerprints one scope has answered, as a list of [count, key]
 # pairs kept in a shared string (count \x1f key, entries \x1e-joined; a
 # canonical JSON key never holds a raw control byte).
+# Pause the survey clock for an exempt call (a test run or a landing): shift the
+# cycle start and last-call stamps forward by the elapsed seconds so the next
+# read does not count that wall time as surveying. Lifetime totals and spent
+# minutes stay as they were (mcp_survey_pause).
+sub mcp_survey_clock_pause {
+	my ($args, $survey_key, $elapsed) = @_;
+	return unless defined $elapsed && $elapsed > 0 && mcp_survey_module_loaded();
+	my $key = (defined $survey_key && !ref $survey_key && length $survey_key)
+		? $survey_key : mcp_survey_key($args);
+	return unless defined $key && length $key;
+	my $st = mcp_survey_state_get($key);
+	return unless ref $st eq 'HASH';
+	my $new = eval { subs::mcp_survey_pause($st, $elapsed) };
+	mcp_survey_state_put($key, $new) if ref $new eq 'HASH' && "$new" ne "$st";
+	return;
+}
+
 sub mcp_survey_seen_get {
 	my ($key) = @_;
 	lock($MCP_SURVEY_SEEN_LOCK);
@@ -6015,12 +6274,17 @@ sub call_tool {
 	my $survey_key = (ref $opts eq 'HASH' && defined $opts->{'survey_key'} && !ref $opts->{'survey_key'})
 		? "$opts->{'survey_key'}" : undef;
 	claim_pulse_this_thread($args, $name);
+	# A call whose wall time is exempt from the survey budget (a test run or a
+	# landing) records its start so the survey clock can be paused for it below.
+	my $exempt_time = (mcp_survey_module_loaded() && eval { subs::mcp_survey_exempt_time($name, $args) }) ? 1 : 0;
+	my $call_t0 = $exempt_time ? Time::HiRes::time() : 0;
 	my $survey = mcp_survey_begin($name, $args, $survey_key);
 	if (ref $survey eq 'HASH' && defined $survey->{'refused'} && length $survey->{'refused'}) {
 		my $scope = privacy_scope_arg($args);
 		return (tool_result(privacy_filter_text($survey->{'refused'}, $scope), 0), undef);
 	}
 	my ($result, $error) = call_tool_direct($name, $args, $opts);
+	mcp_survey_clock_pause($args, $survey_key, Time::HiRes::time() - $call_t0) if $exempt_time;
 	$survey = mcp_survey_finish($survey, $result, $error);
 	return ($result, $error) if defined $error;
 	return (mcp_survey_annotate($result, $name, $survey), undef);
@@ -6040,6 +6304,7 @@ sub call_tool_direct {
 	return call_focus_tool($args) if $name eq 'jawnos_focus';
 	return call_help_tool($args) if $name eq 'jawnos_help';
 	return call_tests_tool($args) if $name eq 'jawnos_tests';
+	return call_land_tool($args) if $name eq 'jawnos_land';
 	return call_fetch_tool($args) if $name eq 'jawnos_fetch';
 	return call_claim_tool($args) if $name eq 'jawnos_claim';
 	return call_claims_tool($args) if $name eq 'jawnos_claims';

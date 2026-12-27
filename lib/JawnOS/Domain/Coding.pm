@@ -352,7 +352,7 @@ sub coding_action_progress {
 		return 0 if @paths && !grep { !&coding_path_scratch($_) } @paths;
 		return 1;
 	}
-	return 1 if $verb =~ /^(?:bump|commit|learn)$/;
+	return 1 if $verb =~ /^(?:bump|commit|land|learn)$/;
 	return 0;
 }
 
@@ -2506,9 +2506,9 @@ sub coding_task_phase {
 # `cat` is offered in both phases: cat mode read is a look available to a
 # read-only task, while cat write/append is gated to a write task in
 # coding_tool_gate.
-our @CODING_VERB_ORDER = qw(list read cat grep git tests_for test locate help sql web_search web_fetch semantic write patch run terminal screen webui agent bump commit learn claim job team ask say done);
+our @CODING_VERB_ORDER = qw(list read cat grep git tests_for test locate help sql web_search web_fetch semantic write patch run terminal screen webui agent bump commit land learn claim job team ask say done);
 our @CODING_READ_VERBS = qw(list read cat grep git tests_for test locate help semantic run claim job team ask say done);
-our @CODING_WRITE_VERBS = qw(write patch agent bump commit learn);
+our @CODING_WRITE_VERBS = qw(write patch agent bump commit land learn);
 
 sub coding_tool_offers {
 	my ($access, $phase) = @_;

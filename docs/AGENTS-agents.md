@@ -60,7 +60,11 @@ working tree vs HEAD; the pre-push hook still runs the full suite.
   worktree left ahead of the trunk (read-only). A branch that conflicts with the trunk is refused
   by the enqueue preflight (`rebase`) before a ticket, so the agent rebases its own worktree with
   `scripts/coding_rebase.pl` (fetch, name the conflicted files, `--continue`/`--abort`) and enqueues
-  again; `run` still refuses a raw `git rebase`. Its tool shells carry the thread's agent id
+  again; `run` still refuses a raw `git rebase`. The `land` verb does the whole finish in
+  one step: it commits any uncommitted touched work, runs `scripts/land_enqueue.pl --trunk
+  working --wait`, and rebases with `scripts/coding_rebase.pl` when the preflight says the
+  branch conflicts or carries merge commits (a conflict leaves the rebase in place and names
+  the files to resolve and call `land` again). Its tool shells carry the thread's agent id
   `coding-agent/<privacy scope>` on the shared claim board, and unread high-priority or emergency
   board messages ride on the run's next observation (`Domain/ClaimMessages.pm`). **Compact** (the bar's button or `/compact` in the
   composer) replaces a long thread's earlier turns with a handoff note and keeps its last two, and
@@ -79,7 +83,10 @@ working tree vs HEAD; the pre-push hook still runs the full suite.
   to write and finish, every tool and model call is clipped to the remaining time (the `run`
   verb gets a 600-second timeout of its own), subagents inherit the deadline, waiting for a
   person's yes pauses the clock, and a run that spends the clock stops with `stop_reason`
-  `wall clock` and says the worktree may hold a partial change.
+  `wall clock` and says the worktree may hold a partial change. Running tests (`test`) and
+  landing (`land`) are exempt from the turn and wall-clock budgets: their turn is free and
+  their wall time is added back, so a long suite or a landing queue wait does not spend the
+  budget or stop the run.
   A write task also has a **survey budget**: after six turns that only read, the
   instruction says to stop surveying; after twelve, a read-only reply (including a shell survey) is refused. Only
   read-only turns advance it — checks (`run`/`test`, a build-shaped `terminal`) and refused turns leave it
@@ -214,6 +221,7 @@ the same change.
 | `webui` (errors/logs/live headless Chromium probe + screenshot, local or `"host"` peer) | `scripts/webui_probe.js`, `~/manager.log`, `~/pty.log`, `staged_fixes` |
 | `agent` | `subagent` |
 | `bump`, `commit` | edit `VERSION`, `git commit` |
+| `land` | commit, `scripts/land_enqueue.pl --trunk working --wait`, `scripts/coding_rebase.pl` when needed; exempt from the turn and wall-clock budget |
 | `learn` | edit `perl/gb/*.jawncode` and regenerate |
 | `land_enqueue` through `run` | `perl scripts/land_enqueue.pl --trunk working --wait` |
 | `push`, `restart` | not a verb: the queue, and `perl scripts/restart.pl` under the rules in `AGENTS.md` |

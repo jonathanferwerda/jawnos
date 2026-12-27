@@ -83,6 +83,13 @@ is(subs::mcp_survey_tool_kind('jawnos_read', {}), 'read', 'a read is a read');
 is(subs::mcp_survey_tool_kind('jawnos_run', {}), 'read', 'a run is a read');
 is(subs::mcp_survey_tool_kind('jawnos_privacy_scope', {}), 'none', 'the scope tool is neutral');
 is(subs::mcp_survey_tool_kind('jawnos_time', {}), 'none', 'the clock tool is neutral');
+is(subs::mcp_survey_tool_kind('jawnos_land', {}), 'none', 'the landing tool is neutral bookkeeping and exempt from the survey budget');
+is(subs::mcp_survey_tool_kind('jawnos_tests', { run => 1 }), 'none', 'running tests is exempt from the survey budget');
+is(subs::mcp_survey_tool_kind('jawnos_tests', { run => 0 }), 'read', 'listing tests is still a survey read');
+is(subs::mcp_survey_exempt_time('jawnos_land', {}), 1, 'landing time is exempt from the survey clock');
+is(subs::mcp_survey_exempt_time('jawnos_tests', { run => 1 }), 1, 'test-run time is exempt from the survey clock');
+is(subs::mcp_survey_exempt_time('jawnos_tests', { run => 0 }), 0, 'a test list is not clock-exempt');
+is(subs::mcp_survey_exempt_time('jawnos_read', {}), 0, 'a read is not clock-exempt');
 
 my $jp_true = JSON::PP::true;
 my $jp_false = JSON::PP::false;
@@ -118,6 +125,20 @@ is($rst->{intent}, 'build', 'progress returns the thread to build');
 is($st->{total}, 2, 'the lifetime turn total counts the read turns');
 is($rst->{total}, 2, 'progress does not clear the lifetime turn total');
 ok($rst->{spent} > 0, 'progress folds the cycle into lifetime spent minutes');
+
+# --- a test run or a landing pauses the survey clock -------------------------
+{
+	my $cycle = subs::mcp_survey_step(undef, 'read', 1000, 5);
+	my $paused = subs::mcp_survey_pause($cycle, 60);
+	is($paused->{started}, 1060, 'a pause advances the cycle start by the elapsed seconds');
+	is($paused->{last}, 1060, 'and the last-call stamp');
+	is($cycle->{started}, 1000, 'and does not mutate the old state');
+	is(subs::mcp_survey_minutes_used($paused, 1120), 1, 'a 60s exempt call does not count its wall time as surveying');
+	is(subs::mcp_survey_minutes_used($cycle, 1120), 2, 'the same 60s not paused would count');
+	is(subs::mcp_survey_pause({ turns => 0, started => 0, last => 0, total => 0, spent => 0 }, 60)->{started}, 0,
+		'a fresh or post-progress cycle is not paused');
+	is(subs::mcp_survey_pause($cycle, 0)->{started}, 1000, 'a zero-second pause changes nothing');
+}
 
 my $lim = { turns_soft => 3, turns_hard => 5, minutes_soft => 10, minutes_hard => 25 };
 is(subs::mcp_survey_verdict({ turns => 2, started => 100, last => 100, intent => 'build' }, $lim, 200), 'ok', 'below both limits is ok');
@@ -492,6 +513,28 @@ like(text($msgs->[18]), qr/Survey \(research\): 7 turns/, 'the research thread k
 
 ok($msgs->[19]{error}, 'an unknown intent is a protocol error');
 like($msgs->[19]{error}{message} // '', qr/intent must be "build" or "research"/, 'and names the two intents');
+
+# --- landing and a test run are exempt from the spent survey -----------------
+my $S2 = 'landscope0001';
+my ($c4, $m4, $e4) = run_mcp_steps($repo, {},
+	call(1, 'jawnos_privacy_scope', { id => $S2 }),
+	$read->(2, $S2, 1),
+	$read->(3, $S2, 2),
+	$read->(4, $S2, 3),
+	$read->(5, $S2, 4),
+	$read->(6, $S2, 5),
+	call(7, 'jawnos_land', { worktree => 'task', scope => $S2 }),
+	call(8, 'jawnos_tests', { cwd => "$repo/.worktrees/task", run => JSON::PP::true, scope => $S2 }),
+	$read->(9, $S2, 6),
+);
+is($c4, 0, 'exempt survey session exits 0') or diag("stderr: $e4");
+like(text($m4->[5]), qr/Survey budget spent: 5 turns/, 'the budget is spent after five reads');
+like(text($m4->[6]), qr/no scripts\/land_enqueue\.pl/, 'jawnos_land is not refused by a spent survey');
+unlike(text($m4->[6]), qr/survey budget spent/, 'and its answer does not mention the survey refusal');
+like(text($m4->[7]), qr/no tests_for\.pl/, 'a jawnos_tests run is not refused by a spent survey');
+unlike(text($m4->[7]), qr/survey budget spent/, 'and its answer does not mention the survey refusal either');
+like(text($m4->[8]), qr/^refused: survey budget spent/,
+	'the next read is still refused - neither exempt call reset the survey');
 
 # --- the same request is answered twice, then refused ------------------------
 my ($c2, $m2, $e2) = run_mcp_steps($repo, {},

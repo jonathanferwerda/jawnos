@@ -179,6 +179,18 @@ Tools:
   registered worktree is refused rather than falling back to the primary
   checkout. A
   long run yields with a job id; wait with `jawnos_run` and `{"job":"<id>"}`.
+- `jawnos_land` — arguments `message` (optional commit message), `cwd` or
+  `worktree` (a `.worktrees/<task>` name), `rebase` (boolean, default true),
+  `timeout` seconds for the verdict (5..900, default 300), `scope`. Commits any
+  uncommitted changes in the named worktree and queues its branch on the shared
+  working trunk (`scripts/land_enqueue.pl --trunk working --wait`), then waits
+  for the verdict. When the preflight refuses because the branch needs a rebase
+  (a conflict or merge commits) it fetches and rebases onto `origin/working`
+  with `scripts/coding_rebase.pl` and enqueues again; a conflict leaves the
+  rebase in place and names the conflicted files so they can be resolved and
+  `jawnos_land` called again to continue and land. A paused rebase is continued
+  first. Refuses the primary checkout (pass the worktree). Exempt from the
+  survey budget and its clock (landing is not surveying).
 - `jawnos_claim` — arguments `action` (`claim`, the default; `adopt`; `release`; `message`),
   `goal` (required for a new claim), `paths` (array of repo paths, directories
   or `*` globs, relative to the worktree; worktree-prefixed paths such as
@@ -456,13 +468,18 @@ do not).`; at the soft limit (default 12 turns or 10 min) it becomes `Survey low
 `jawnos_where`, `jawnos_semantic`, `jawnos_focus`, `jawnos_help`, `jawnos_fetch`,
 `jawnos_tests`, `jawnos_run`, `jawnos_claims`, a `jawnos_cat` in `mode: "read"`, and a `spawn_agent` of either scope)
 are refused with `refused: survey budget spent (N turns and M min without a
-write)` until a changed write to a tracked or new file resets the budget. A write is
+write)` until a changed write to a tracked or new file resets the budget.
+`jawnos_land` and a `jawnos_tests` run (`run: true`) are exempt from the turns
+and time budget: they are never refused, do not advance a survey turn, and the
+server pauses the survey clock for their wall time (`mcp_survey_pause`), so a
+long suite or a landing queue wait does not spend the budget. A `jawnos_tests`
+list (`run` absent or false) is still an ordinary read. A write is
 decided after its result: only a `jawnos_write`/`jawnos_patch`/`jawnos_cat` write or append that reported `ok`,
 `changed` (or a newly created file) and a path that is not gitignored scratch
 counts as progress - a
 checkpoint in `.shots/`, a no-op rewrite, a `--dry-run`, a refused or failed
-write, a `jawnos_claim` (neutral bookkeeping) and a `spawn_agent` (a survey turn
-in either scope) do not reset it. The pure rule reports a write, patch or cat write/append as the
+write, a `jawnos_claim` (neutral bookkeeping), `jawnos_land` or a test run
+(exempt) and a `spawn_agent` (a survey turn in either scope) do not reset it. The pure rule reports a write, patch or cat write/append as the
 legacy `progress` kind so a server script started before an update still resets
 as before, while the current server accepts both `progress` and `write` and
 decides from the result; a `jawnos_cat` in `read` mode is a survey `read` kind
@@ -618,6 +635,7 @@ the MCP tools (name the built-in tools exactly as your Zed version lists them;
               "jawnos_focus": true,
               "jawnos_help": true,
               "jawnos_tests": true,
+              "jawnos_land": true,
               "jawnos_claim": true,
               "jawnos_claims": true,
               "jawnos_jobs": true,
@@ -654,6 +672,7 @@ Optionally allow the MCP tools explicitly through tool permissions:
         "mcp:jawnos-write:jawnos_focus": { "default": "allow" },
         "mcp:jawnos-write:jawnos_help": { "default": "allow" },
         "mcp:jawnos-write:jawnos_tests": { "default": "allow" },
+        "mcp:jawnos-write:jawnos_land": { "default": "allow" },
         "mcp:jawnos-write:jawnos_claim": { "default": "allow" },
         "mcp:jawnos-write:jawnos_claims": { "default": "allow" },
         "mcp:jawnos-write:jawnos_jobs": { "default": "allow" },
