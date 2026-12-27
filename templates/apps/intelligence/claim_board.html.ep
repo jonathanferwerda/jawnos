@@ -147,10 +147,11 @@ foreach my $pj ( @prog_roots ) {
 	push @prog_projects, { %$pj, '__done' => $d, '__active' => $a, '__open' => $o, '__total' => $t, '__done_all' => ($t > 0 && $d == $t) ? 1 : 0, '__group' => ($t > 0 && $d == $t) ? 'done' : (($a > 0 || $d > 0) ? 'active' : 'open') };
 }
 @prog_projects = sort {
-	$a->{'__done_all'} <=> $b->{'__done_all'}
-		|| $b->{'__active'} <=> $a->{'__active'}
-		|| $b->{'__done'} <=> $a->{'__done'}
-		|| ($a->{'id'} <=> $b->{'id'})
+	my $pa = ($a->{'vote'} // '') eq 'up' ? 2 : ($a->{'vote'} // '') eq 'down' ? 0 : 1;
+	my $pb = ($b->{'vote'} // '') eq 'up' ? 2 : ($b->{'vote'} // '') eq 'down' ? 0 : 1;
+	($pb <=> $pa)
+		|| (($b->{'created_at'} // 0) <=> ($a->{'created_at'} // 0))
+		|| ($a->{'id'} cmp $b->{'id'})
 } @prog_projects;
 my @prog_singles = grep {
 	ref $_ eq 'HASH' && length($_->{'id'} // '')
@@ -225,7 +226,7 @@ my $prog_all_pct = $prog_all_total > 0 ? int($prog_all_done * 100 / $prog_all_to
 			<% foreach my $c (@{$active}) { %>
 			<% my $id = $c->{'id'} // ''; my $pct = $c->{'percent'} // '0'; %>
 			<% my $wt = $c->{'worktree'} // ''; my $wt_name = $wt; $wt_name =~ s{.*/}{}; %>
-			<div class="claim_row<%= $overlap_ids{$id} ? ' is_overlap' : '' %>" data-claim-id="<%= $id %>" data-search="<%= lc join(' ', grep { defined && length } $c->{'id'}, $c->{'agent'}, $c->{'task'}, $c->{'goal'}, $c->{'next'}, $c->{'note'}, $c->{'branch'}, $c->{'worktree'}, @{ (ref $c->{'paths'} eq 'ARRAY') ? $c->{'paths'} : [] }) %>" data-state="active" data-date="<%= $c->{'updated'} // 0 %>" data-priority="<%= $overlap_ids{$id} ? 2 : 1 %>">
+			<div class="claim_row<%= $overlap_ids{$id} ? ' is_overlap' : '' %>" data-claim-id="<%= $id %>" data-sort-id="<%= $id %>" data-search="<%= lc join(' ', grep { defined && length } $c->{'id'}, $c->{'agent'}, $c->{'task'}, $c->{'goal'}, $c->{'next'}, $c->{'note'}, $c->{'branch'}, $c->{'worktree'}, @{ (ref $c->{'paths'} eq 'ARRAY') ? $c->{'paths'} : [] }) %>" data-state="active" data-date="<%= $c->{'updated'} // 0 %>" data-priority="<%= $overlap_ids{$id} ? 2 : 1 %>">
 				<div class="claim_row_head">
 					<span class="claim_agent"><%= $c->{'agent'} || &subs::ui('Unknown') %></span>
 					<span class="claim_task"><%= $c->{'task'} || $id %></span>
@@ -262,7 +263,7 @@ my $prog_all_pct = $prog_all_total > 0 ? int($prog_all_done * 100 / $prog_all_to
 			<div class="intelligence_sub"><%= &subs::ui('Stale claims (they do not block a new claim)') %></div>
 			<ul class="intelligence_list">
 				<% foreach my $c (@{$stale}) { %>
-				<li class="claim_stale_row" data-search="<%= lc join(' ', grep { defined && length } $c->{'id'}, $c->{'agent'}, $c->{'task'}, $c->{'goal'}, $c->{'next'}, $c->{'note'}, $c->{'branch'}, $c->{'worktree'}, @{ (ref $c->{'paths'} eq 'ARRAY') ? $c->{'paths'} : [] }) %>" data-state="stale" data-date="<%= $c->{'updated'} // 0 %>" data-priority="0">
+				<li class="claim_stale_row" data-sort-id="<%= $c->{'id'} // '' %>" data-search="<%= lc join(' ', grep { defined && length } $c->{'id'}, $c->{'agent'}, $c->{'task'}, $c->{'goal'}, $c->{'next'}, $c->{'note'}, $c->{'branch'}, $c->{'worktree'}, @{ (ref $c->{'paths'} eq 'ARRAY') ? $c->{'paths'} : [] }) %>" data-state="stale" data-date="<%= $c->{'updated'} // 0 %>" data-priority="0">
 					<span class="intelligence_name"><%= ($c->{'task'} || $c->{'id'} || '?') %> · <%= $c->{'agent'} || &subs::ui('Unknown') %></span>
 					<span><%= ($c->{'stale_kind'} // '') eq 'worktree_gone' ? &subs::ui('worktree gone') : &subs::ui('overdue') %></span>
 				</li>
@@ -309,8 +310,9 @@ my $prog_all_pct = $prog_all_total > 0 ? int($prog_all_done * 100 / $prog_all_to
 		<div class="claim_progress_list">
 			<% foreach my $pj (@prog_projects) { %>
 			<% my $pid = $pj->{'id'}; my $done = $pj->{'__done'}; my $active = $pj->{'__active'}; my $open = $pj->{'__open'}; my $total = $pj->{'__total'}; my $pct = $total > 0 ? int($done * 100 / $total + 0.5) : 0; my $pst = lc($pj->{'status'} // 'open'); my $pgroup = $pj->{'__group'}; my $vote = $pj->{'vote'} // ''; my $priority = $vote eq 'up' ? 2 : $vote eq 'down' ? 0 : 1; my $eff_status = $pj->{'__done_all'} ? 'done' : $pst; %>
-			<div class="claim_progress_project<%= $pj->{'__done_all'} ? ' claim_progress_project_done' : '' %>" data-project-id="<%= $pid %>" data-status-group="<%= $pgroup %>" data-type="<%= join(' ', @{ $job_type_keys->($pj) }) %>" data-date="<%= $pj->{'created_at'} // 0 %>" data-priority="<%= $priority %>" data-search="<%= $prog_blob->($pj) %>">
+			<div class="claim_progress_project<%= $pj->{'__done_all'} ? ' claim_progress_project_done' : '' %>" data-project-id="<%= $pid %>" data-sort-id="<%= $pid %>" data-collapse-id="<%= $pid %>" data-collapse-default="0" data-status-group="<%= $pgroup %>" data-type="<%= join(' ', @{ $job_type_keys->($pj) }) %>" data-date="<%= $pj->{'created_at'} // 0 %>" data-priority="<%= $priority %>" data-search="<%= $prog_blob->($pj) %>">
 				<div class="claim_progress_project_head claim_graph_node" data-job-id="<%= $pid %>" data-job-detail="<%= $pid %>" data-thread="<%= $pj->{'thread'} // '' %>" data-host="<%= $pj->{'host'} // '' %>" data-status="<%= $pst %>" data-status-group="<%= $pgroup %>" data-type="<%= join(' ', @{ $job_type_keys->($pj) }) %>" data-date="<%= $pj->{'created_at'} // 0 %>" data-priority="<%= $priority %>" data-search="<%= $search_blob->($pj) %>" role="button" tabindex="0">
+					<button type="button" class="claim_progress_collapse" data-collapse-for="<%= $pid %>" aria-expanded="true" hint="<%= &subs::ui('Collapse or expand the slices') %>" aria-label="<%= &subs::ui('Collapse or expand the slices') %>">▾</button>
 					<span class="wb_id"><%= $pid %></span>
 					<span class="claim_job_status claim_job_status_<%= $eff_status %>"><%= $eff_status %></span>
 					<span class="claim_progress_title"><%= $prog_name->($pj->{'title'}) %></span>

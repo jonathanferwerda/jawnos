@@ -1742,6 +1742,52 @@ function ideClaimsPanelSaved() {
 	return ideClaimsPanel;
 }
 
+// Collapsed projects and sub-slice groups are remembered in this browser. A
+// poll swap rebuilds the board HTML, so ideClaimsCollapsedApply runs on every
+// paint and restores each group's saved state; a group with no saved entry uses
+// its data-collapse-default (projects open, complete groups closed).
+var ideClaimsCollapsedKey = 'ide_claims_collapsed';
+function ideClaimsCollapsedMap() {
+	var map = {};
+	try {
+		var raw = localStorage.getItem(ideClaimsCollapsedKey) || '';
+		var parsed = raw ? JSON.parse(raw) : {};
+		if (parsed && typeof parsed === 'object') { map = parsed; }
+	} catch (e) { map = {}; }
+	return map;
+}
+function ideClaimsCollapsedSave(map) {
+	try { localStorage.setItem(ideClaimsCollapsedKey, JSON.stringify(map)); } catch (e) {}
+}
+function ideClaimsCollapsedPaint(el, collapsed) {
+	$(el).toggleClass('is_collapsed', !!collapsed);
+	$(el).children('.claim_progress_project_head, .claim_progress_node_head')
+		.find('.claim_progress_collapse').attr('aria-expanded', collapsed ? 'false' : 'true');
+}
+function ideClaimsCollapsedApply(pane) {
+	var map = ideClaimsCollapsedMap();
+	pane.find('[data-collapse-id]').each(function () {
+		var el = $(this);
+		var id = el.attr('data-collapse-id') || '';
+		if (!id) { return; }
+		var collapsed = Object.prototype.hasOwnProperty.call(map, id)
+			? !!map[id]
+			: (el.attr('data-collapse-default') === '1');
+		ideClaimsCollapsedPaint(el, collapsed);
+	});
+}
+function ideClaimsCollapsedToggle(id, pane) {
+	id = String(id || '');
+	if (!id) { return; }
+	var map = ideClaimsCollapsedMap();
+	var el = pane.find('[data-collapse-id="' + id + '"]').first();
+	if (!el.length) { return; }
+	var collapsed = !el.hasClass('is_collapsed');
+	map[id] = collapsed ? 1 : 0;
+	ideClaimsCollapsedSave(map);
+	ideClaimsCollapsedPaint(el, collapsed);
+}
+
 function ideClaimsPanelPaint(win) {
 	var w = ideWind(win);
 	if (!w.length) { w = ideFrontWindow(); }
@@ -1757,6 +1803,7 @@ function ideClaimsPanelPaint(win) {
 		$(this).toggleClass('is_active', ($(this).attr('data-claim-panel') || '') === name);
 	});
 	idePanelFiltersApply(w);
+	ideClaimsCollapsedApply(pane);
 	ideTeamMarkDraggable(pane);
 }
 function ideClaimsPanelSet(name, win) {
@@ -1826,9 +1873,12 @@ function idePanelSortCmp(sort) {
 		var pb = parseInt($(b).attr('data-priority'), 10); if (isNaN(pb)) { pb = 1; }
 		var da = parseInt($(a).attr('data-date'), 10) || 0;
 		var db = parseInt($(b).attr('data-date'), 10) || 0;
-		if (sort === 'newest') { return (db - da) || (pb - pa); }
-		if (sort === 'oldest') { return (da - db) || (pb - pa); }
-		return (pb - pa) || (db - da);
+		var ia = $(a).attr('data-sort-id') || '';
+		var ib = $(b).attr('data-sort-id') || '';
+		var icmp = ia < ib ? -1 : (ia > ib ? 1 : 0);
+		if (sort === 'newest') { return (db - da) || (pb - pa) || icmp; }
+		if (sort === 'oldest') { return (da - db) || (pb - pa) || icmp; }
+		return (pb - pa) || (db - da) || icmp;
 	};
 }
 
@@ -1922,11 +1972,18 @@ function idePanelApplyProgress(pane, w) {
 	if (projects.length) {
 		var list = panel.find('.claim_progress_list');
 		var anchor = list.children('.claim_progress_others');
-		var sorted = projects.get();
-		sorted.sort(function (a, b) { return idePanelSortCmp(state.sort)(a, b); });
-		for (var i = 0; i < sorted.length; i++) {
-			if (anchor.length) { anchor.before(sorted[i]); }
-			else { list.append(sorted[i]); }
+		var current = projects.get();
+		var cmp = idePanelSortCmp(state.sort);
+		var sorted = current.slice().sort(cmp);
+		var inOrder = true;
+		for (var cj = 0; cj < sorted.length; cj++) {
+			if (current[cj] !== sorted[cj]) { inOrder = false; break; }
+		}
+		if (!inOrder) {
+			for (var i = 0; i < sorted.length; i++) {
+				if (anchor.length) { anchor.before(sorted[i]); }
+				else { list.append(sorted[i]); }
+			}
 		}
 	}
 	var noMatch = panel.find('[data-panel-filter-no-match="progress"]');
@@ -1968,6 +2025,14 @@ $(document).on('input', '#ide_claims .claim_filter_search', function () {
 	idePanelState(which).q = $(this).val() || '';
 	idePanelFiltersApply($(this).closest('.wind'));
 });
+$(document).on('click', '.claim_progress_collapse', function (e) {
+	e.preventDefault();
+	e.stopPropagation();
+	var btn = $(this);
+	var id = btn.attr('data-collapse-for') || '';
+	ideClaimsCollapsedToggle(id, btn.closest('#ide_claims'));
+});
+
 $(document).on('click', '#ide_claims .claim_audit_chip[data-panel-filter-type]', function (e) {
 	e.preventDefault();
 	var which = $(this).attr('data-panel-filter-for') || '';

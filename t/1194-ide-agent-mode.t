@@ -211,6 +211,16 @@ like($js, qr/closest\('button, a, input, select, textarea, summary, details'\)/,
 like($js, qr/ideClaimsPanelSet/, 'the pill switch remembers the panel');
 like($js, qr/\.claim_progress_menu_btn/, 'a visible job menu button is bound');
 like($js, qr/ideClaimMenuShow\(r\.left, r\.bottom \+ 2, id/, 'the menu button opens the shared job menu beside the button');
+like($js, qr/function ideClaimsCollapsedApply/, 'collapsed project and group state is restored on paint');
+like($js, qr/function ideClaimsCollapsedToggle/, 'a collapse toggle is remembered in localStorage');
+like($js, qr/ide_claims_collapsed/, 'the collapse map has its own localStorage key');
+like($js, qr/\.claim_progress_collapse/, 'the collapse button clicks are bound');
+like($js, qr/data-sort-id/, 'the sort comparator falls back to a stable job id');
+like($js, qr/if \(!inOrder\)/, 'an already ordered project list is not moved on a poll');
+like($audit_board, qr/data-collapse-id=/, 'project cards and group rows carry their collapse id');
+like($audit_board, qr/data-collapse-default="0"/, 'projects default to expanded');
+like($ide, qr/\.claim_progress_project\.is_collapsed \.claim_progress_slices/, 'a collapsed project hides its slices');
+like($ide, qr/\.claim_progress_collapse/, 'the collapse toggle is styled');
 # --- Claims and Progress carry the same search/filter/sort tools -------------
 like($audit_board, qr/data-panel-filter-bar="claims"/, 'the Claims panel has a filter bar');
 like($audit_board, qr/data-panel-filter-bar="progress"/, 'the Progress panel has a filter bar');
@@ -240,6 +250,8 @@ my $graph_node = source('templates/apps/intelligence/claim_progress_node.html.ep
 like($graph_node, qr/data-search=/, 'slice rows carry a search blob');
 like($graph_node, qr/data-type=/, 'slice rows carry their job type');
 like($graph_node, qr/data-status-group=/, 'slice rows carry a status group');
+like($graph_node, qr/claim_progress_collapse/, 'a slice group carries its collapse toggle');
+like($graph_node, qr/data-sort-id=/, 'slice rows carry a stable sort id');
 like($js, qr/var idePanelFilter = \{/, 'the panel filter state is kept across poll swaps');
 like($js, qr/function idePanelFiltersApply\b/, 'the panel filters have one apply function');
 like($js, qr/function idePanelApplyClaims\b/, 'the Claims panel filters and sorts its claims');
@@ -580,7 +592,7 @@ like($help, qr/conversation rail/, 'the IDE topic names the rail');
 like($help, qr/'Files', 'Agent'/, 'the controls list the switch labels');
 like($help, qr/'Files', 'Agent', 'Claims'/, 'the controls list the Claims tab');
 like($help, qr/claim board/i, 'the IDE topic describes the Claims board');
-like($help, qr/'Progress', 'Not started'/, 'the controls list the Progress report');
+like($help, qr/'Progress', 'Collapse or expand the slices'/, 'the controls list the Progress report');
 like($help, qr/'sub-slices', 'Teams'/, 'the controls list the Teams pill');
 like($help, qr/'Teams', 'Peasantry'/, 'the controls list Peasantry in the merged Teams pill');
 like($help, qr/Claims mode has a Progress report, Claims and Teams panels/, 'the IDE topic summary names the Progress and Teams panels');

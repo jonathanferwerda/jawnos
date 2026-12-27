@@ -132,6 +132,12 @@ like($board, qr/rollup => \$prog_rollup/, 'the panel passes the roll-up to the s
 	like($html // '', qr/claim_graph_ready/, 'a slice whose dependency is done reads Ready');
 	like($html // '', qr/claim_graph_blocked[^>]*>Blocked by 00000015/, 'a slice waiting on an open slice is blocked by it');
 	like($html // '', qr/claim_progress_children/, 'a nested slice opens its sub-slices');
+	like($html // '', qr/claim_progress_children_summary/, 'the nested group names its sub-slices');
+	like($html // '', qr/data-collapse-id="00000013"/, 'the project card carries a collapse id');
+	like($html // '', qr/claim_progress_collapse[^>]*data-collapse-for="00000013"/, 'the project has a collapse button');
+	like($html // '', qr/data-collapse-id="00000017"/, 'a nested slice group carries a collapse id');
+	like($html // '', qr/data-sort-id="00000013"/, 'the project carries a stable sort id');
+	like($html // '', qr/claim_progress_bar[^>]*title="2 \/ 6"/, 'the project draws its own progress bar');
 	like($html // '', qr/Sub-slice - nested/, 'the nested sub-slice is rendered');
 	like($html // '', qr/claim_progress_menu_btn/, 'each row carries the job menu button');
 }

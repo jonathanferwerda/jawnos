@@ -152,6 +152,16 @@ read is added and the 3-second poll swap keeps it current.
   **Prompt to Agent** (or **View Agent** once a slice has a thread) and
   **Assign to team** with the team submenu. Thumbs up/down and double-click
   delete stay on each row.
+- Each project and sub-slice group has its own progress bar and done / total
+  count. A chevron on the project card or group row collapses its slices; the
+  state is kept in this browser's `localStorage` (`ide_claims_collapsed`, keyed
+  by job id) and re-applied on every paint and poll swap, so a poll never
+  re-opens or reorders the tree. Project bars and counts stay visible while
+  collapsed.
+- The project order is stable: the server sorts by vote priority, then
+  `created_at`, then job id, and `idePanelSortCmp` uses `data-sort-id` as the
+  final tie-break, so the 3-second poll does not re-sort cards whose priority
+  and date are equal.
 - The search box matches every part of a project or slice (its `data-search`
   includes the whole subtree for a project), Status narrows to All, In
   progress, Not started or Done, and Sort orders the project cards by Priority,
