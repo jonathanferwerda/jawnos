@@ -2802,6 +2802,11 @@ sub coding_run_job {
 		conversation => $conversation,
 		task         => $task,
 		state        => 'active',
+		# The Minion job child this run performs in, and the start token that
+		# proves the pid is still this process when a Stop arrives. The cancel
+		# route kills this tree, so a Stop ends the step in flight at once.
+		pid          => $$,
+		pid_start    => (eval { JawnOS::Platform::Process::start_time($$) } // ''),
 		steps        => [],
 		access       => $access,
 		phase        => $phase,
@@ -3937,6 +3942,9 @@ sub coding_run_job {
 	# showing the last step as still acting, nor a commit still waiting.
 	delete $state->{'current'};
 	delete $state->{'pending_commit'};
+	# No live process is left to stop: a later cancel must not signal a recycled pid.
+	delete $state->{'pid'};
+	delete $state->{'pid_start'};
 	$state->{'final'} = $final;
 	$state->{'error'} = $error if length $error;
 	$state->{'version'} = &subs::jawn_version();

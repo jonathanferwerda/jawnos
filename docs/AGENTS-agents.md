@@ -70,7 +70,10 @@ working tree vs HEAD; the pre-push hook still runs the full suite.
   composer) replaces a long thread's earlier turns with a handoff note and keeps its last two, and
   a thread past 24 turns (or 96k characters, at any turn count) is compacted on its own before the
   next run starts; the prompt also caps the thread head and each observation so one long run cannot
-  send the whole transcript. Stop, compact and forget are buttons in its bar, and Access is a
+  send the whole transcript. Stop ends the run at once: the snapshot records the Minion job
+  child's pid and start token, and `/manager/coding/cancel` signals that process tree (TERM
+  then KILL) and settles the run, so the step in flight, its commands and any subagent stop
+  with it while what was already written stays. Compact and forget are buttons in its bar, and Access is a
   dropdown. The instruction beside
   each turn names it (`Turn 37 of 250`), and past half the budget it tells the agent to write and
   finish rather than survey; **Guard** and **Off** let one `terminal` call chain a whole survey

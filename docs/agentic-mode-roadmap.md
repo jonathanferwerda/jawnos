@@ -1095,3 +1095,13 @@ The coding background and guide prompt code moved out of single 7k-line files: `
   reaches it. The tombstone rows pass the record's `table` key (not `tbl`), so
   `sync_log.tbl` names the table and peers apply them by uuid. A peer that applies a single-row uuid deletion writes its own durable tombstone (only when the row was still there), so the deletion is transitive and a stale third machine cannot hand the row back. `t/164`. `t/1196`,
   `t/1193`.
+
+- 2026-12-27 — IDE Stop is a hard stop, not a wait for the step in flight
+  (worktree `agent/coding-hard-stop`). `coding_run_job` records the Minion job
+  child's pid and `/proc` start token in the run snapshot; `/manager/coding/cancel`
+  sends TERM then KILL to that process tree (`JawnOS::Platform::Process::kill_tree`,
+  children first, so a command or forked subagent dies with it) and settles the
+  snapshot as finished here — the worker's own loop would never reach its
+  finish. A recycled pid fails the start-token check and falls back to the
+  cooperative flag. The floating chat and IDE stop hints read Stop now, and the
+  `ide` and `ide_agent` help topics say it ends the run at once. `t/1262`.

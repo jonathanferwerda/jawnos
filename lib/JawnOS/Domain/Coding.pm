@@ -3451,8 +3451,11 @@ sub coding_run_view {
 	return $view;
 }
 
-# Ask a running job to stop after the step it is on. Minion has no cross-process
-# cancel for a job already executing; the loop reads this flag between steps.
+# Ask a running job to stop. The flag is written first, so a worker that
+# outlives the kill (or an older worker with no pid in its snapshot) still
+# stops between steps; when the snapshot carries the Minion job child's pid,
+# the whole tree is signalled at once and the snapshot settled here instead of
+# waiting for the step in flight to finish.
 sub coding_run_cancel {
 	my ($id) = @_;
 	return 0 unless defined $id && $id =~ /^[0-9]+$/;
@@ -3471,6 +3474,55 @@ sub coding_run_cancel {
 	$state->{'updated'} = &subs::rightNow();
 	&coding_run_state_save($id, $state);
 	&coding_run_push($id, $state->{'conversation'}, $state);
+	# Hard stop. Only a run that is still going has a live process to end, and
+	# the start token guards against a recycled pid. kill_tree signals every
+	# descendant (the model call, a command, a forked subagent) before the job
+	# child itself.
+	my $run_state = $state->{'state'} // '';
+	my $pid = $state->{'pid'};
+	if ($run_state !~ /^(?:finished|failed|stale|none)$/
+		&& defined $pid && $pid =~ /^[0-9]+$/ && $pid > 1
+		&& JawnOS::Platform::Process::same_process($pid, $state->{'pid_start'})) {
+		my $sent = JawnOS::Platform::Process::kill_tree($pid, 'TERM');
+		if ($sent) {
+			# TERM reaches a command that handles it cleanly; a short wait and
+			# then KILL on the whole tree keeps a child that ignores TERM from
+			# holding the Stop open.
+			my $give_up = time() + 0.5;
+			while (time() < $give_up && JawnOS::Platform::Process::same_process($pid, $state->{'pid_start'})) {
+				select(undef, undef, undef, 0.02);
+			}
+			JawnOS::Platform::Process::kill_tree($pid, 'KILL');
+			delete $state->{'current'};
+			delete $state->{'pending_commit'};
+			delete $state->{'pid'};
+			delete $state->{'pid_start'};
+			$state->{'state'} = 'finished';
+			$state->{'final'} = 'Stopped at your request.';
+			$state->{'cancel'} = 1;
+			$state->{'finished'} = &subs::rightNow();
+			$state->{'updated'} = &subs::rightNow();
+			&coding_run_state_save($id, $state);
+			&coding_run_push($id, $state->{'conversation'}, $state);
+			# The killed loop never reaches its own finish, so the thread's
+			# memory and the queue job are settled here.
+			eval {
+				my $conversation = $state->{'conversation'} // 'coding';
+				my $remembered = &Manager::coding_conversation_load($conversation);
+				$remembered = [] unless ref $remembered eq 'ARRAY';
+				my $last = @{$remembered} ? $remembered->[-1] : undef;
+				unless (ref $last eq 'HASH' && ($last->{'content'} // '') =~ /^Stopped at your request\./) {
+					my $said = 'Stopped at your request.';
+					my $handoff = eval { &coding_run_handoff($state->{'steps'}, $said) } // '';
+					$said .= "\n\n" . $handoff if length $handoff;
+					push @{$remembered}, { role => 'assistant', content => $said, run_id => $id };
+					&Manager::coding_conversation_save($conversation, $remembered);
+				}
+			};
+			eval { my $job = &coding_minion()->job($id); $job->fail('stopped at your request') if $job };
+			eval { &subs::setting_setter({ app => '__president', setting => 'coding_cancel_' . $id, value => '' }) };
+		}
+	}
 	return 1;
 }
 

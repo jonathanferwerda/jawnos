@@ -1487,8 +1487,8 @@ function ideAgentStop() {
 		success: function () {},
 		error: function () {}
 	});
-	// a stop is a request, not an instant: the run stops after the step it is on
-	codingChatAdd('ide_agent', 'step', ideAgentT('Stopping — it stops after the step it is on.'));
+	// the server ends the running job tree at once; the poll picks up the settled run
+	codingChatAdd('ide_agent', 'step', ideAgentT('Stopping now.'));
 }
 
 function ideAgentForget() {

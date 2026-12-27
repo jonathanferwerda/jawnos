@@ -646,8 +646,8 @@ $(document).on('click', '.coding_chat_auto_approve', function () {
 });
 $(document).on('click', '.coding_chat_stop', function () {
 	var panel = $(this).closest('.coding_chat');
-	// the run stops after the step it is on, so running stays true until the poll
-	// sees it settle - a stop is a request, not an instant
+	// the server ends the running job tree at once; running stays true until the
+	// poll sees the settled run
 	var run = parseInt(panel.data('coding_run'), 10) || 0;
 	$.ajax({
 		url: '/manager/coding/cancel',
@@ -663,7 +663,7 @@ $(document).on('click', '.coding_chat_stop', function () {
 		success: function () {},
 		error: function () {}
 	});
-	codingChatAdd(panel, 'step', codingT('Stopping — it stops after the step it is on.'));
+	codingChatAdd(panel, 'step', codingT('Stopping now.'));
 });
 $(document).on('click', '.coding_chat_forget', function () {
 	var panel = $(this).closest('.coding_chat');
