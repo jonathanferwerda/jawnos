@@ -1876,4 +1876,24 @@ like(read_file("$root/engine/crates/jawnjs/src/runtime.rs"),
 	qr/fn object_constructor_passes_objects_through/,
 	'jawnjs Object(x) is identity for objects so jQuery $(collection) works');
 
+# Manager desk canvas and xhr pump error (job 00000458).
+like(read_file("$crate/src/layout_api.rs"),
+	qr/dom\.parent\(node\) == Some\(DOCUMENT\)/,
+	'documentElement.clientHeight is the viewport like a browser');
+like(read_file("$root/engine/crates/jawnjs/src/runtime.rs"),
+	qr/self-binding/,
+	'named function expressions bind their own name in the IIFE path');
+like(read_file("$root/engine/crates/jawnjs/src/runtime.rs"),
+	qr/\{name\} is not a function/,
+	'a bare identifier call names the callee when it is not a function');
+like(read_file("$crate/tests/a49_real_manager_js.rs"),
+	qr/fn jquery_callbacks_named_recursive_helper_works/,
+	'jQuery Callbacks.add recursion is covered under jawnjs');
+like(read_file("$crate/tests/a4_layout_api.rs"),
+	qr/fn document_element_client_height_is_the_viewport/,
+	'and documentElement.clientHeight is pinned');
+like(read_file("$crate/src/layout.rs"),
+	qr/fn a_canvas_without_a_picture_shows_what_is_behind_it/,
+	'a canvas with no picture is transparent');
+
  done_testing();

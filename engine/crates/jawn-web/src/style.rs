@@ -1473,7 +1473,10 @@ fn apply_replaced_ua(element: &Element, style: &mut ComputedStyle) {
     if style.height.is_none() {
         style.height = Some(attr_dimension(element, "height").unwrap_or(default_height));
     }
-    if style.background.is_none() {
+    if style.background.is_none() && element.tag != "canvas" {
+        // A canvas is transparent until something paints it; the grey box was a
+        // placeholder that showed around transparent canvas pixels (the
+        // companion face, job 00000458).
         style.background = Some(Color::rgba(224, 224, 224, 255));
     }
     if let (Some(width), Some(height)) = (

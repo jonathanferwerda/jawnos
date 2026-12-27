@@ -584,6 +584,16 @@ pub(crate) fn elements_from_point_json(
 /// `element.clientWidth`/`clientHeight` as JSON (padding box: border box
 /// minus borders, the layout jawn-web actually placed).
 pub(crate) fn client_metrics_json(dom: &Dom, layout: &LayoutBindings, node: NodeId) -> String {
+    // In a browser the root element is the scrolling element: its client box is
+    // the viewport, not the laid-out html box. jQuery's $(window).height() reads
+    // documentElement.clientHeight, which had sized the Manager's desk canvas
+    // to the html box height (job 00000458).
+    let is_root = node == DOCUMENT
+        || (dom.parent(node) == Some(DOCUMENT)
+            && matches!(dom.tag(node), Some("html") | Some("body")));
+    if is_root {
+        return viewport_json(layout);
+    }
     let (_, _, width, height) = bounding_rect_parts(dom, layout, node);
     let border = computed_style_for(dom, layout, node)
         .map(|style| style.border)

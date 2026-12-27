@@ -290,6 +290,36 @@ fn percentage_and_fixed_heights_hold_the_companion_box() {
     );
 }
 
+#[cfg(feature = "jawnjs")]
+#[test]
+fn document_element_client_height_is_the_viewport() {
+    // jQuery's $(window).height() reads documentElement.clientHeight; it must be
+    // the viewport, not the laid-out html box (the Manager's desk canvas was
+    // sized to 72px — job 00000458).
+    let mut page = Page::parse(
+        "<body style=\"margin:0\"><div id=\"short\">x</div>\
+           <script>\
+             var d = document.documentElement;\
+             globalThis.__client = d.clientWidth + 'x' + d.clientHeight;\
+           </script></body>",
+    );
+    page.set_viewport(1280, 800);
+    let mut runtime = jawn_web::select_runtime(Some("jawnjs")).unwrap();
+    let policy = PagePolicy::first_party();
+    let report = page
+        .run_page("https://jawnos.test/manager", &mut *runtime, &policy, 0)
+        .unwrap();
+    assert!(report.ok(), "script failures: {:?}", report.failures);
+    assert_eq!(
+        runtime
+            .eval("globalThis.__client")
+            .unwrap()
+            .as_str()
+            .map(str::to_string),
+        Some("1280x800".to_string())
+    );
+}
+
 #[test]
 fn viewport_tracks_scene_frame_and_height_and_shim_exposes_the_api() {
     let page = Page::parse("<body><div id=\"box\"></div></body>");

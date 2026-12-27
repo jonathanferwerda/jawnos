@@ -109,6 +109,29 @@ globalThis.__probe = res.join('|');
     }
 
     #[test]
+    fn jquery_callbacks_named_recursive_helper_works() {
+        // S.Callbacks.add recurses through its named helper n(t); without the
+        // self-binding n resolved to the Callbacks var n object and threw
+        // "n is not a function" (job 00000458).
+        let jquery = page_script(include_str!("../../../../public/js/jquery.js"));
+        let html = format!(
+            r#"<html><body><script>{jquery}</script><script>
+var threw = 'none';
+var ran = '';
+try {{
+  var cb = $.Callbacks('once memory');
+  cb.add([[function () {{ ran = 'ran'; }}]]);
+  cb.fire();
+}} catch (e) {{ threw = String((e && e.message) || e); }}
+globalThis.__probe = threw + '|' + ran;
+</script></body></html>"#
+        );
+        let (values, _executed, failures) = run_html(&html, &["globalThis.__probe"]);
+        assert!(failures.is_empty(), "page script failures: {failures:?}");
+        assert_eq!(values[0], "none|ran");
+    }
+
+    #[test]
     fn house_parse_budget_covers_the_real_manager_bundle() {
         let house = jawnjs::ParseOptions::house();
         assert!(house.max_tokens >= 2_000_000, "house token cap {}", house.max_tokens);

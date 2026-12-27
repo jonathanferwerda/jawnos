@@ -4541,6 +4541,26 @@ impl Runtime {
             let values = self.eval_args(args, env)?;
             return self.call_value(Value::Obj(id), Value::Undefined, &values, is_new);
         }
+        // A bare identifier call names the callee when it is not a function;
+        // "value is not a function" hid which global was missing (job 00000458).
+        if let Expr::Ident(name) = callee {
+            let func = self.eval_expr(callee, env)?;
+            let values = self.eval_args(args, env)?;
+            if let Value::Obj(id) = &func {
+                let is_function = {
+                    let object = self.heap[id.0].lock().unwrap_or_else(|p| p.into_inner());
+                    matches!(object.kind, ObjKind::Function { .. })
+                };
+                if !is_function {
+                    return Err(Signal::Throw(self.error_value(
+                        "TypeError",
+                        &format!("{name} is not a function"),
+                    )));
+                }
+            }
+            let this = Value::Obj(self.global_obj);
+            return self.call_value(func, this, &values, is_new);
+        }
         let func = self.eval_expr(callee, env)?;
         let values = self.eval_args(args, env)?;
         let this = Value::Obj(self.global_obj);
@@ -4604,6 +4624,26 @@ impl Runtime {
         }
         let call_env = Self::child_env(user.env.clone());
         call_env.lock().unwrap_or_else(|p| p.into_inner()).var_scope = true;
+        // A named function expression sees its own name in scope (jQuery's
+        // Callbacks.add recurses through its named helper n(t); without the
+        // self-binding n resolved to an enclosing var n object — job 00000458).
+        // Bound before the parameters so a same-named parameter still shadows it.
+        let self_name = {
+            let object = self.heap[id.0].lock().unwrap_or_else(|p| p.into_inner());
+            match &object.kind {
+                ObjKind::Function {
+                    name: Some(name), ..
+                } => Some(name.clone()),
+                _ => None,
+            }
+        };
+        if let Some(name) = self_name {
+            call_env
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .vars
+                .insert(name, Value::Obj(id));
+        }
         if !user.arrow {
             let arguments = Value::Obj(self.alloc(ObjKind::Array(args.to_vec())));
             call_env
@@ -10617,6 +10657,20 @@ mod tests {
         assert_eq!(
             rt.eval("typeof recur").unwrap(),
             Value::Str("undefined".to_string())
+        );
+        // An immediately-invoked named function expression sees its own name:
+        // jQuery's Callbacks.add calls function n(e){...}(arguments) and its
+        // recursion must not resolve to an enclosing var n object (job 00000458).
+        assert_eq!(
+            rt.eval("var n = {a:1}; var f = function n(x){ return x > 0 ? n(x - 1) + 1 : 0; }(3); f")
+                .unwrap(),
+            Value::Num(3.0)
+        );
+        // A same-named parameter still shadows the function name.
+        assert_eq!(
+            rt.eval("var g = function m(m){ return typeof m; }; g(7)")
+                .unwrap(),
+            Value::Str("number".to_string())
         );
         // A closure created inside the named expression still sees itself.
         assert_eq!(

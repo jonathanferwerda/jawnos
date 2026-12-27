@@ -3739,5 +3739,36 @@ open on job 00000418.
   error (job 00000418) and the CPU/PSS cost (14 s CPU / 1223 MB RSS for the 2 s
   settle on the table, job 00000418).
 
+## 55. Manager desk canvas and xhr pump error landed 2026-12-27 (job 00000458)
+
+- **`documentElement.clientHeight` is the viewport:** `layout_api.rs`
+  `client_metrics_json` returns the viewport for the root element/document (the
+  browser's scrolling element). jQuery's `$(window).height()` reads
+  `documentElement.clientHeight`; it was returning the laid-out html box, so the
+  Manager's `deskPrinter` sized `#desk` to 1280x72. `#desk` is now 1280x800 and
+  fully painted (glow, vignette, dot grid); the other printer canvases are
+  hidden by `deskShow` as in a browser.
+- **Named function expressions in the immediate-call path:** `call_expr`'s IIFE
+  branch (`function n(e){...}(arguments)`, jQuery `S.Callbacks.add`'s recursive
+  helper) skipped the self-binding env and resolved `n` to an enclosing
+  `var n` object, throwing `n is not a function` — the `jQuery.Deferred
+  exception: value is not a function` / `[xhr] value is not a function` pump
+  error (job 00000418). `call_user_fn` now binds the function's own name (a
+  same-named parameter still shadows it) and a bare identifier call names the
+  callee in the TypeError (`n is not a function`).
+- **Transparent canvas default:** `apply_replaced_ua` no longer gives `<canvas>`
+  a grey `#e0e0e0` placeholder; transparent canvas pixels (the companion face)
+  show the desk instead of a grey box.
+- Tests: `named_function_expression_binds_its_own_name` (IIFE + parameter
+  shadow), `jquery_callbacks_named_recursive_helper_works`,
+  `document_element_client_height_is_the_viewport`,
+  `layout::tests::a_canvas_without_a_picture_shows_what_is_behind_it`; t/2105
+  source pins.
+- Live check (1280x800, `render --settle-ms` 2000/2500): 16 scripts, 0 failures,
+  no pump or console errors; the desk canvas is 1280x800 and 4096/4096 sampled
+  pixels are painted. Table 10.6 s CPU / 1227 MB RSS, laptop 7.7 s CPU / 1294 MB
+  RSS for the settled snapshot (job 00000418 remains for the cost).
+
+
 
 

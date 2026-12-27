@@ -7380,6 +7380,20 @@ mod tests {
     }
 
     #[test]
+    fn a_canvas_without_a_picture_shows_what_is_behind_it() {
+        let document = parse(
+            "<style>body { background: #ff0000; margin: 0; }</style><body><canvas width=\"20\" height=\"10\"></canvas></body>",
+        );
+        let sheet = StyleSheet::parse(&document_text(&document));
+        let frame = render_frame(&document, &sheet, 40, 20);
+        assert_eq!(
+            frame.pixel(5, 5),
+            Color::rgba(255, 0, 0, 255),
+            "a canvas with no picture is transparent, not a grey box"
+        );
+    }
+
+    #[test]
     fn fixed_left_right_and_top_bottom_stretch_the_box() {
         let document = parse(
             "<style>#bar { position: fixed; left: 0; right: 0; top: 0; bottom: 0; background: #ff0000; }</style><body><div id=\"bar\"></div></body>",
