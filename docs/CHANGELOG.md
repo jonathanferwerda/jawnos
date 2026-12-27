@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-27
 
+- v0.1.7543 - IDE Claims Progress: delete and vote buttons feedback
 - v0.1.7542 - Use the table key when registering agent conversation deletion tombstones
 - v0.1.7541 - watchers: gate claim/landing on an in-view page and the coding box
 - v0.1.7540 - jawn-web: load the real Manager WebUI — CSS recovery, jawnjs Object(), viewport, canvas background, fixed stretch

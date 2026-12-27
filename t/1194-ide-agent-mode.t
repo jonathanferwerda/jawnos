@@ -298,7 +298,11 @@ like($js, qr/claim_progress_children/, 'a filter walks nested sub-slices');
 like($js, qr/claim_progress_others/, 'the other jobs list follows the filter');
 like($js, qr{/manager/ide/claims/vote}, 'a thumb posts the vote route');
 like($js, qr{/manager/ide/claims/delete}, 'the trash posts the delete route');
-like($js, qr/dblclick[^\n]*ide_claim_trash/, 'the trash removes on a double click');
+like($js, qr/\$\(document\)\.on\('click', '\.ide_claim_trash'/, 'the trash removes on a single click');
+like($js, qr/jawnosConfirm\(ideAgentT\('Remove this job from the board\?'\)/, 'the trash asks before removing the job');
+like($js, qr/\.attr\('aria-pressed', on \? 'true' : 'false'\)/, 'a vote paints its buttons before the board poll returns');
+like($js, qr/ideAgentNoteError\(\(xhr && xhr\.responseJSON\) \|\| \{\}, 'could not save the vote'\)/, 'a failed vote says so instead of failing silently');
+like($js, qr/ideAgentNoteError\(\(xhr && xhr\.responseJSON\) \|\| \{\}, 'could not remove the job'\)/, 'a failed delete says so instead of failing silently');
 like($js, qr{/manager/intelligence/claims/job}, 'a roadmap card asks for its job detail');
 like($js, qr{/manager/intelligence/claims/job.*?error: function \(xhr\).*?responseJSON}s, 'a failed job read surfaces the server error body instead of only a generic message');
 like($js, qr/xhr\.status/, 'a failed job read names the HTTP status when the response carries no error body');
@@ -632,7 +636,7 @@ like($help, qr/Teams shows the peasantry commons and the agent teams together/, 
 like($help, qr/no separate Peasants pill/, 'the IDE topic says the peasantry pill was merged into Teams');
 like($help, qr/Progress is the project report/, 'the help topic explains the Progress panel');
 like($help, qr/'Thumbs up', 'Thumbs down'/, 'the controls list the thumbs');
-like($help, qr/Double-click to remove this job/, 'the controls name the trash can');
+like($help, qr/Remove this job/, 'the controls name the trash can');
 like($help, qr/Status row narrows to All, In progress, Not started or Done/, 'the help topic explains the Progress filters');
 like($help, qr/The machine this agent runs on/, 'the controls list the machine picker');
 

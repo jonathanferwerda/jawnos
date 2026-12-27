@@ -43,7 +43,7 @@
 			<button type="button" class="claim_progress_menu_btn" data-job-id="<%= $id %>" data-thread="<%= $n->{'thread'} // '' %>" data-host="<%= $n->{'host'} // '' %>" hint="<%= &subs::ui('Send to Agent, prompt or assign to a team') %>" aria-label="<%= &subs::ui('Job actions') %>">⋯</button>
 			<button type="button" class="ide_claim_vote<%= $vote eq 'up' ? ' is_up' : '' %>" data-job-id="<%= $id %>" data-vote="up" data-current-vote="<%= $vote %>" aria-pressed="<%= $vote eq 'up' ? 'true' : 'false' %>" hint="<%= &subs::ui('Thumbs up') %>" aria-label="<%= &subs::ui('Thumbs up') %>">▲</button>
 			<button type="button" class="ide_claim_vote<%= $vote eq 'down' ? ' is_down' : '' %>" data-job-id="<%= $id %>" data-vote="down" data-current-vote="<%= $vote %>" aria-pressed="<%= $vote eq 'down' ? 'true' : 'false' %>" hint="<%= &subs::ui('Thumbs down') %>" aria-label="<%= &subs::ui('Thumbs down') %>">▼</button>
-			<button type="button" class="ide_claim_trash" data-job-id="<%= $id %>" hint="<%= &subs::ui('Double-click to remove this job') %>" aria-label="<%= &subs::ui('Double-click to remove this job') %>">🗑</button>
+			<button type="button" class="ide_claim_trash" data-job-id="<%= $id %>" hint="<%= &subs::ui('Remove this job') %>" aria-label="<%= &subs::ui('Remove this job') %>">🗑</button>
 		</span>
 	</div>
 	<% if ($node_meta) { %>

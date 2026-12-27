@@ -3395,13 +3395,28 @@ $(document).on('click', '.ide_claim_vote', function (e) {
 	var cur = btn.attr('data-current-vote') || '';
 	var vote = cur === want ? 'none' : want;
 	btn.data('ide_claim_busy', 1).prop('disabled', true);
+	var paint = function (now) {
+		var wrap = btn.closest('.claim_progress_actions, .ide_claim_actions');
+		wrap.find('.ide_claim_vote').each(function () {
+			var b = $(this);
+			var dir = b.attr('data-vote') || '';
+			var on = (dir === now);
+			b.toggleClass('is_up', on && dir === 'up').toggleClass('is_down', on && dir === 'down')
+				.attr('data-current-vote', now === 'none' ? '' : now)
+				.attr('aria-pressed', on ? 'true' : 'false');
+		});
+	};
 	$.ajax({
 		url: '/manager/ide/claims/vote',
 		type: 'POST',
 		dataType: 'json',
 		data: { id: id, vote: vote },
 		success: function (r) {
-			if (r && r.ok) { ideClaimsNudge(btn.closest('.wind')); }
+			if (r && r.ok) { paint(r.vote || vote); ideClaimsNudge(btn.closest('.wind')); }
+			else { ideAgentNoteError(r, 'could not save the vote'); }
+		},
+		error: function (xhr) {
+			ideAgentNoteError((xhr && xhr.responseJSON) || {}, 'could not save the vote');
 		},
 		complete: function () {
 			btn.data('ide_claim_busy', 0).prop('disabled', false);
@@ -3411,30 +3426,40 @@ $(document).on('click', '.ide_claim_vote', function (e) {
 $(document).on('click', '.ide_claim_trash', function (e) {
 	e.preventDefault();
 	e.stopPropagation();
-});
-$(document).on('dblclick', '.ide_claim_trash', function (e) {
-	e.preventDefault();
-	e.stopPropagation();
 	var btn = $(this);
 	if (btn.data('ide_claim_busy')) { return; }
 	var id = btn.attr('data-job-id') || '';
 	if (!id) { return; }
-	btn.data('ide_claim_busy', 1).prop('disabled', true);
-	$.ajax({
-		url: '/manager/ide/claims/delete',
-		type: 'POST',
-		dataType: 'json',
-		data: { id: id },
-		success: function (r) {
-			if (r && r.ok) {
-				if (ideClaimDetailId === id) { ideClaimDetailClose(btn.closest('.wind')); }
-				ideClaimsNudge(btn.closest('.wind'));
+	btn.data('ide_claim_busy', 1);
+	var remove = function () {
+		btn.prop('disabled', true);
+		$.ajax({
+			url: '/manager/ide/claims/delete',
+			type: 'POST',
+			dataType: 'json',
+			data: { id: id },
+			success: function (r) {
+				if (r && r.ok) {
+					if (ideClaimDetailId === id) { ideClaimDetailClose(btn.closest('.wind')); }
+					ideClaimsNudge(btn.closest('.wind'));
+				}
+				else { ideAgentNoteError(r, 'could not remove the job'); }
+			},
+			error: function (xhr) {
+				ideAgentNoteError((xhr && xhr.responseJSON) || {}, 'could not remove the job');
+			},
+			complete: function () {
+				btn.data('ide_claim_busy', 0).prop('disabled', false);
 			}
-		},
-		complete: function () {
-			btn.data('ide_claim_busy', 0).prop('disabled', false);
-		}
-	});
+		});
+	};
+	if (typeof jawnosConfirm === 'function') {
+		jawnosConfirm(ideAgentT('Remove this job from the board?'), remove, {
+			on_cancel: function () { btn.data('ide_claim_busy', 0); }
+		});
+		return;
+	}
+	remove();
 });
 
 function ideAgentBoot() {

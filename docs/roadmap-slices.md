@@ -150,8 +150,8 @@ read is added and the 3-second poll swap keeps it current.
 - The visible `⋯` menu button on a project card or slice opens the same job
   menu the right-click (long-press) context menu shows: **Send to Agent**,
   **Prompt to Agent** (or **View Agent** once a slice has a thread) and
-  **Assign to team** with the team submenu. Thumbs up/down and double-click
-  delete stay on each row.
+  **Assign to team** with the team submenu. Thumbs up/down and the delete
+  button stay on each row; the delete button asks before removing the job.
 - Each project and sub-slice group has its own progress bar and done / total
   count. A chevron on the project card or group row collapses its slices; the
   state is kept in this browser's `localStorage` (`ide_claims_collapsed`, keyed

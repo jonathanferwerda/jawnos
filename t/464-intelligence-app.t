@@ -768,7 +768,7 @@ like($board->{'jobs'}->[0]{'created_at'}, qr/^\d+$/, 'created_at is an epoch num
 	like $partial, qr/data-vote="up"/, 'the thumb-up control is named';
 	like $partial, qr/data-vote="down"/, 'the thumb-down control is named';
 	like $partial, qr/ide_claim_trash/, 'each job has a trash can control';
-	like $partial, qr/Double-click to remove this job/, 'the trash can explains the double click';
+	like $partial, qr/Remove this job/, 'the trash can names its action';
 	like $partial, qr/refreshed.*expires/s, 'the bars name their axis';
 	my $domain = read_file("$FindBin::Bin/../lib/JawnOS/Domain/Intelligence.pm");
 	like $domain, qr/sub intelligence_claim_board/, 'the domain defines the claim board reader';
