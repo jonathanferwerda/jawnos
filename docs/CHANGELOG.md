@@ -5,6 +5,9 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-27
 
+- v0.1.7622 - tests: keep the AGENTS.md map within budget and pin the queue-lander wording
+- docs: fix lander contradiction in AGENTS.md (owner direction)
+- market: flag low-confidence receipt lines and price total mismatch (job 00000151)
 - v0.1.7621 - job board guard: shared co-edit claims and orphan holder jobs do not cover a slice path
 - v0.1.7620 - tests: pin configure's 178-route brief count
 - sound: store the manage switch per machine, not house-wide (job 00000196)

@@ -34,13 +34,7 @@ scripts/agent_write.pl` (resolves the path, checks the write, prints tests/help 
 
 The locators read the tree's test-checked indexes; a third ranks code by meaning. **Reach for them
 before `grep`** — a grep answers "this string appears here", not "this is where that lives".
-Agents with the MCP server should use `jawnos_where` and `jawnos_semantic` rather than shelling out to
-the scripts; the Coding agent uses `locate` and `semantic`. A bare identifier is never a grep: both
-surfaces refuse a name grep once until the locator has answered that name, in every access mode,
-`jawnos_run` refuses a shell grep/rg of a bare name once too, and the Coding agent's first grep of
-a run waits for locate or semantic. Search files with `jawnos_grep`, not shell grep. An agent that
-must run a script through a plain shell sets `JAWNOS_AGENT=<agent-name>` so the ledger can tell an
-agent from a person.
+Agents with MCP use `jawnos_where` and `jawnos_semantic`; the Coding agent uses `locate` and `semantic`. A bare identifier is never a grep: both surfaces refuse a name grep once until the locator answers it, `jawnos_run` refuses a shell grep/rg of a bare name once too, and the Coding agent's first grep waits for locate or semantic. Search files with `jawnos_grep`. An agent running a script through a plain shell sets `JAWNOS_AGENT=<agent-name>`.
 
 - `perl scripts/where.pl <name>` — one `file:line` for a Manager helper, domain sub, route action
   (`action_7408`), route path (`/manager/pen`, service-registered too), help topic,
@@ -156,9 +150,7 @@ for the exact file/folder/name. A wrong guess costs far more tokens than a quest
   agent or not. Agents never land on `main` or `testing`.
 - **Never run `scripts/agent_land.pl`** — it pushes `main` directly and starves the queue — unless
   the human owner has explicitly expressed permission for that specific landing, then only with
-  `--owner-permission` (refused otherwise; `--dry-run` excepted). Sole agent? The worktree rule still holds: the owner's word, not your judgement. Land through the queue with `scripts/land_enqueue.pl --trunk working --wait` from the worktree; the
-  primary checkout's copy is `perl ~/jawnos/scripts/land_enqueue.pl`. `agent_land.pl` is the direct
-  `main` pusher, not the queue lander.
+  `--owner-permission` (refused otherwise; `--dry-run` excepted). Sole agent? The worktree rule still holds: the owner's word, not your judgement. Land through the queue: `scripts/land_enqueue.pl --trunk working --wait` from the worktree (primary copy `perl ~/jawnos/scripts/land_enqueue.pl`). `agent_land.pl` is the direct `main` pusher, not the queue lander.
 - Promoter `scripts/land_promote.pl`: `working` → `testing` daily, `testing` → `main` on release. A
   test machine can follow `testing` in Dev → Update branch. The pre-push hook refuses a
   `main`/`testing` push neither tool marked. Never push or restart by hand.

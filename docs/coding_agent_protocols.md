@@ -71,9 +71,7 @@ for the exact file/folder/name. A wrong guess costs far more tokens than a quest
   agent or not. Agents never land on `main` or `testing`.
 - **Never run `scripts/agent_land.pl`** — it pushes `main` directly and starves the queue — unless
   the human owner has explicitly expressed permission for that specific landing, then only with
-  `--owner-permission` (refused otherwise; `--dry-run` excepted). Sole agent? The worktree rule still holds: the owner's word, not your judgement. Land through the queue with `scripts/land_enqueue.pl --trunk working --wait` from the worktree; the
-  primary checkout's copy is `perl ~/jawnos/scripts/land_enqueue.pl`. `agent_land.pl` is the direct
-  `main` pusher, not the queue lander.
+  `--owner-permission` (refused otherwise; `--dry-run` excepted). Sole agent? The worktree rule still holds: the owner's word, not your judgement. Land through the queue: `scripts/land_enqueue.pl --trunk working --wait` from the worktree (primary copy `perl ~/jawnos/scripts/land_enqueue.pl`). `agent_land.pl` is the direct `main` pusher, not the queue lander.
 - Promoter `scripts/land_promote.pl`: `working` → `testing` daily, `testing` → `main` on release. A
   test machine can follow `testing` in Dev → Update branch. The pre-push hook refuses a
   `main`/`testing` push neither tool marked. Never push or restart by hand.

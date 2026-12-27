@@ -1,3 +1,4 @@
+#!/usr/bin/perl
 # tests-for: AGENTS.md .gitignore docs/ lib/JawnOS/Domain/Records.pm lib/JawnOS/Controller/manager_configure5.pm scripts/records_audit.pl scripts/records_recover.pl
 # covers:    the per-request map stays a map - a hard size budget, every
 #           reference doc it points at exists, and the two safety rules keep
@@ -83,8 +84,10 @@ like($text, qr/Sole agent\? The worktree rule still holds/,
 	'and the landing section does not read as an exemption');
 like($text, qr/primary checkout is\s+read-only for agents/s,
 	'and that the primary checkout is read-only, not merely the place to land from');
-like($text, qr{perl ~/jawnos/scripts/agent_land\.pl},
-	'the map names the primary checkout lander, not the worktree copy');
+like($text, qr{perl ~/jawnos/scripts/land_enqueue\.pl},
+	'the map names the primary checkout queue lander, not the worktree copy');
+like($text, qr{`agent_land\.pl` is the direct `main` pusher, not the queue lander},
+	'and says agent_land.pl is the direct main pusher, not the queue lander');
 
 my $concurrency = read_file("$root/docs/AGENTS-concurrency.md");
 like($concurrency, qr/before your first edit/,
