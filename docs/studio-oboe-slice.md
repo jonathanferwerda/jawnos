@@ -358,6 +358,10 @@ perl scripts/build_engine.pl --android [--ndk PATH] [--out-dir DIR]
   `engine/src`).
 - A machine without the NDK keeps the sentence-style refusal: the engine is
   optional, and the desktop path is unaffected.
+- `--android` adopts `sherpa` only from an explicit `SHERPA_ONNX_LIB_DIR`
+  holding an Android aarch64 asset; the host x86_64 runtime auto-staged in
+  `perl/audio` is never borrowed for the cross-build (pinned by
+  `t/332-engine-build.t`).
 
 ### 2.8 `t/428-oboe-backend.t` (new) and `t/332-engine-build.t`
 

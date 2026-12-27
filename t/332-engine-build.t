@@ -149,8 +149,16 @@ if [ "$1" = "test" ]; then
 fi
 if [ "$1" = "build" ]; then
 	profile=debug
+	target=""
+	bin_name=""
+	prev=""
 	for arg in "$@"; do
 		[ "$arg" = "--release" ] && profile=release
+		case "$prev" in
+		--target) target="$arg" ;;
+		--bin) bin_name="$arg" ;;
+		esac
+		prev="$arg"
 	done
 	case " $* " in
 	*sherpa*)
@@ -163,6 +171,18 @@ if [ "$1" = "build" ]; then
 	if [ -z "$CARGO_TARGET_DIR" ]; then
 		echo "fake cargo: CARGO_TARGET_DIR is unset" >&2
 		exit 1
+	fi
+	if [ -n "$target" ]; then
+		out="$CARGO_TARGET_DIR/$target/$profile"
+		mkdir -p "$out" || exit 1
+		case " $* " in
+		*" --bin "*) printf '#!/bin/sh\necho "fake-guest-%s"\n' "$profile" > "$out/$bin_name" ;;
+		*" -p jawn-ui "*) printf '#!/bin/sh\nexit 0\n' > "$out/libjawn_ui.so" ;;
+		*" -p jawn-web-android "*) printf '#!/bin/sh\nexit 0\n' > "$out/libjawn_web_android.so" ;;
+		*) printf '#!/bin/sh\nexit 0\n' > "$out/libjawn_audio.so" ;;
+		esac
+		chmod 0755 "$out"/* 2>/dev/null
+		exit 0
 	fi
 	mkdir -p "$CARGO_TARGET_DIR/$profile" || exit 1
 	bin="$CARGO_TARGET_DIR/$profile/jawn-audio"
@@ -730,6 +750,74 @@ SH
 	like( $face, qr/pub fn gaze_features/, 'reads the eye-reading gaze features' );
 	like( $face_model, qr/face_detector\.tflite/, 'the face pipeline loads the face detector' );
 	like( $face_model, qr/face_landmarks_detector\.tflite/, 'and the face landmark model' );
+}
+
+# --- --android adopts sherpa only from an explicit Android aarch64 asset ----
+# The default build borrows the host x86_64 runtime staged beside the desktop
+# engine; the Android cross-build must not link those libraries, so it uses
+# sherpa only when SHERPA_ONNX_LIB_DIR explicitly holds an asset.
+{
+	my $dir = fixture();
+	for my $name ( 'libsherpa-onnx-c-api.so', 'libonnxruntime.so' ) {
+		open( my $fh, '>', "$dir/perl/audio/$name" )
+			or die "$dir/perl/audio/$name: $!";
+		print {$fh} "host-x86-fixture";
+		close $fh;
+	}
+	my $ndk   = "$dir/fake-ndk";
+	my $tools = "$ndk/toolchains/llvm/prebuilt/linux-x86_64/bin";
+	make_path($tools);
+	for my $tool ( 'aarch64-linux-android26-clang', 'aarch64-linux-android26-clang++', 'llvm-ar' ) {
+		open( my $fh, '>', "$tools/$tool" ) or die "$tools/$tool: $!";
+		print {$fh} "#!/bin/sh\nexit 0\n";
+		close $fh;
+		chmod( 0755, "$tools/$tool" ) or die "chmod $tools/$tool: $!";
+	}
+	my $args_log = "$dir/cargo-args.log";
+	my $cargo    = "$dir/fake-cargo";
+	my $base     = fake_cargo($dir);
+	my $real     = "$dir/fake-cargo.real";
+	rename( $base, $real ) or die "rename $base: $!";
+	open( my $wrap, '>', $cargo ) or die "$cargo: $!";
+	print {$wrap} "#!/bin/sh\nif [ \"\$1\" = \"build\" ]; then printf '%s\\n' \"\$*\" >> \"$args_log\"; fi\nexec \"$real\" \"\$@\"\n";
+	close $wrap;
+	chmod( 0755, $cargo ) or die "chmod $cargo: $!";
+
+	my $ware = tempdir( CLEANUP => 1 );
+	local $ENV{'CARGO'}             = $cargo;
+	local $ENV{'CARGO_TARGET_DIR'}  = $ware;
+	local $ENV{'ANDROID_NDK_HOME'}  = $ndk;
+	local $ENV{'SHERPA_ONNX_LIB_DIR'} = '';
+	{
+		my ( $status, $out, $err ) = run_in( $dir, '--android', '--out-dir', "$dir/jniLibs" );
+		is( $status, 0, '--android builds without an explicit sherpa asset' )
+			or diag( $out . $err );
+		my $log = -f $args_log ? do { local (@ARGV, $/) = ($args_log); <> } : '';
+		like( $log, qr/--features oboe /, 'the android build asks for oboe only' );
+		unlike( $log, qr/oboe,sherpa/, 'and never links the host x86_64 sherpa runtime' );
+		ok( -f "$dir/jniLibs/arm64-v8a/libjawn_audio.so", 'and stages libjawn_audio.so' );
+		ok( -x "$dir/jniLibs/arm64-v8a/libjawn_web_host.so",
+			'and the executable content-process guest as libjawn_web_host.so' );
+	}
+	{
+		my $android_libs = "$dir/android-sherpa-lib";
+		make_path($android_libs);
+		for my $name ( 'libsherpa-onnx-c-api.so', 'libonnxruntime.so' ) {
+			open( my $fh, '>', "$android_libs/$name" )
+				or die "$android_libs/$name: $!";
+			print {$fh} "android-arm64-fixture";
+			close $fh;
+		}
+		unlink $args_log;
+		local $ENV{'SHERPA_ONNX_LIB_DIR'} = $android_libs;
+		my ( $status, $out, $err ) = run_in( $dir, '--android', '--out-dir', "$dir/jniLibs" );
+		is( $status, 0, '--android with an explicit Android sherpa asset builds' )
+			or diag( $out . $err );
+		my $log = -f $args_log ? do { local (@ARGV, $/) = ($args_log); <> } : '';
+		like( $log, qr/--features oboe,sherpa/, 'an explicit Android asset adds sherpa' );
+		ok( -f "$dir/jniLibs/arm64-v8a/libsherpa-onnx-c-api.so",
+			'and stages its libraries into jniLibs' );
+	}
 }
 
 done_testing();

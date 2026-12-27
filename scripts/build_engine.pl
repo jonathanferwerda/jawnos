@@ -87,6 +87,12 @@ my $build_features = defined $features ? $features : 'alsa,jack';
 # links them without an env var or --features, mirroring build_video.pl's
 # staged LiteRT rule. An explicit --features list stays exact.
 my $staged_sherpa_dir = File::Spec->catdir( $root, 'perl', 'audio' );
+# The caller's explicit sherpa directory, captured before the staged host
+# runtime below may fill SHERPA_ONNX_LIB_DIR: the Android build adopts sherpa
+# only from an explicit variable pointing at an Android aarch64 asset, never
+# from the host x86_64 libraries staged beside the desktop engine.
+my $explicit_sherpa_dir = ( defined $ENV{'SHERPA_ONNX_LIB_DIR'}
+	&& length $ENV{'SHERPA_ONNX_LIB_DIR'} ) ? $ENV{'SHERPA_ONNX_LIB_DIR'} : undef;
 my $auto_sherpa = 0;
 if ( !defined $features && sherpa_libs_present($staged_sherpa_dir) ) {
 	$auto_sherpa = 1;
@@ -274,8 +280,8 @@ if ($android) {
 	# (docs/engine-asr.md).
 	my $android_features = 'oboe';
 	my $android_sherpa_dir;
-	if ( sherpa_libs_present( $ENV{'SHERPA_ONNX_LIB_DIR'} ) ) {
-		$android_sherpa_dir = $ENV{'SHERPA_ONNX_LIB_DIR'};
+	if ( defined $explicit_sherpa_dir && sherpa_libs_present( $explicit_sherpa_dir ) ) {
+		$android_sherpa_dir = $explicit_sherpa_dir;
 		$android_features .= ',sherpa';
 	}
 

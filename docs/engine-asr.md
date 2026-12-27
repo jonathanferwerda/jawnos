@@ -154,8 +154,10 @@ and `jack` may be retried with fewer backends. Once the shared libraries are
 staged beside the engine, the default and `--if-stale` builds adopt `sherpa`
 without the variable or flag, so a pull rebuilds the recogniser with the
 audio engine; an explicit `--features` list stays exact. `--android` adds
-`--features oboe,sherpa` only when `SHERPA_ONNX_LIB_DIR` already contains the
-Android aarch64 libraries, and copies them into `jniLibs/arm64-v8a/`.
+`--features oboe,sherpa` only when `SHERPA_ONNX_LIB_DIR` is set explicitly and
+already contains the Android aarch64 libraries (the host x86_64 runtime staged
+beside the desktop engine is never borrowed), and copies them into
+`jniLibs/arm64-v8a/`.
 
 ### 3. A WAV through `jawn-asr`
 
