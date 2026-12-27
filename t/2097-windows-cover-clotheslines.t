@@ -63,4 +63,20 @@ like($help, qr/windows may cover the clothesline and clear only the top bar/,
 like($clothes_help, qr/tick Windows Cover Clotheslines under Configure → Misc/,
 	'the clothesline help points at the per-device switch');
 
+# ---- Misc checkbox face + minimised/active pile placement -----------------
+# The grid's text-field rule used to stretch the one checkbox in it into a
+# full-width rectangle; check/radio inputs draw their own box and lay out in a row.
+ok(index($misc, ':not([type=checkbox]):not([type=radio])') >= 0, 'the full-width field rule does not reach checkboxes or radios');
+ok(index($misc, 'label:has(input[type=') >= 0 && index($misc, 'flex-direction:row') >= 0, 'a checkbox label puts the box and its text side by side');
+
+# A hidden minimised window must not keep holding a cascade slot: with one
+# window minimised, opening another used to step it down as if the hidden one
+# were still visible. Minimizing releases the slot, and restoring an un-anchored
+# window joins the active pile - the one worked in most recently.
+ok(index($windows, 'function windowTiledActiveStack()') >= 0, 'the active stack is the pile worked in most recently');
+ok(index($windows, 'a === active_stack && b !== active_stack') >= 0, 'new-window placement prefers the active pile');
+ok(index($windows, 'function windowTiledJoinActive(win)') >= 0, 'a restored un-anchored window joins the active pile');
+ok(index($fit, 'windowTiledLeave(win, false)') >= 0, 'minimizing releases the window pile slot so hidden windows are not counted');
+ok(index($fit, 'windowTiledJoinActive(win)') >= 0, 'restoring a minimized window joins it to the active pile');
+
 done_testing();

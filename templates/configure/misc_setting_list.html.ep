@@ -166,7 +166,10 @@
 	.misc_grid { grid-template-columns:repeat(auto-fit,minmax(320px,1fr)); }
 	.misc_grid label { display:flex; flex-direction:column; gap:3px; }
 	.misc_grid label > b { font-size:13px; opacity:.85; }
-	.misc_grid label > select, .misc_grid label > input:not([type=color]) { width:100%; box-sizing:border-box; padding:7px 9px; border-radius:calc(var(--jawnos-corner, 12px) * .6); border:1px solid var(--line); background:var(--panel); color:var(--ink); font:inherit; }
+	.misc_grid label > select, .misc_grid label > input:not([type=color]):not([type=checkbox]):not([type=radio]) { width:100%; box-sizing:border-box; padding:7px 9px; border-radius:calc(var(--jawnos-corner, 12px) * .6); border:1px solid var(--line); background:var(--panel); color:var(--ink); font:inherit; }
+	/* a check/radio and its wording sit side by side on one row, not stacked as a full-width field: the text-input rule above deliberately does not reach [type=checkbox]/[type=radio], which draw their own box, so give those labels the horizontal layout the inline align-items alone cannot. */
+	.misc_grid label:has(input[type="checkbox"]), .misc_grid label:has(input[type="radio"]) { flex-direction:row; align-items:center; gap:8px; }
+	.misc_grid label > input[type="checkbox"], .misc_grid label > input[type="radio"] { flex:0 0 auto; margin:0; }
 	/* ---- named themes: a gallery of whole dressings ---------------------- */
 	.theme_gallery { display:grid; grid-template-columns:repeat(auto-fill,minmax(164px,1fr)); gap:10px; margin:4px 0 10px; }
 	.theme_card { position:relative; display:flex; flex-direction:column; gap:7px; padding:10px 10px 34px; min-height:116px; box-sizing:border-box; border:1px solid var(--line); border-radius:var(--jawnos-corner, 14px); background:var(--panel); cursor:var(--jawnos-cursor-pointer, pointer); text-align:left; color:var(--ink); box-shadow:0 1px 2px rgba(0,0,0,.06); transition:border-color .15s ease, box-shadow .15s ease, transform .15s ease; }

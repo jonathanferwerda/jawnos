@@ -1476,6 +1476,47 @@ function windowTiledStackRaise(stack) {
 	windowTiledFront();
 }
 
+// The pile worked in most recently is the active stack. New windows and a
+// restored minimised one join it (unless they own a place of their own). The
+// touch is the timestamp a press, join or raise last gave the pile, or its
+// saved z on a reload - the same order windowTiledFront paints the piles by.
+function windowTiledActiveStack() {
+	var ids = windowTiledStackIds();
+	if (!ids.length) { return windowTiledDefaultStack; }
+	var active = ids[0];
+	var best = windowTiledStackTouch[active];
+	if (best === undefined) { best = -Infinity; }
+	$.each(ids, function(i, id) {
+		var t = windowTiledStackTouch[id];
+		if (t === undefined) { t = -Infinity; }
+		if (t > best) { best = t; active = id; }
+	});
+	return active;
+}
+
+// A window coming back from the taskbar joins the active pile at its foot,
+// unless it owns a place of its own: pinned (pre_dimensioned), snapped or
+// floated free. Minimizing a tiled window released its old slot, so it has
+// none; insert it into the pile worked in most recently and raise that pile.
+// A window already in a pile is just raised with it, so a second call is a no-op.
+function windowTiledJoinActive(win) {
+	if (windowPhoneChecker()) { return; }
+	win = $(win);
+	if (!win.length) { return; }
+	if (windowTiledSlot(win) >= 0) {
+		windowTiledStackRaise(windowTiledStackId(win));
+		return;
+	}
+	// anchored to a saved place, or snapped/floated to its own spot: leave it
+	if (win.attr('pre_dimensioned') == 1 || win.attr('free') == '1') { return; }
+	var stack = windowTiledActiveStack();
+	var to = windowNextTileSlot(stack);
+	windowTiledInsertAt(win, to, stack);
+	windowTiledStackRaise(stack);
+	if (typeof windowDimensionSetter === 'function' && win.attr('data-tile-kind') !== 'assistant') { windowDimensionSetter(win); }
+	if (typeof windowSaver === 'function') { windowSaver(); }
+}
+
 // A window's own identity, so a reload can find it again after the server has
 // minted a new timestamp: the app, its instance id when it is one of several
 // (a Terminal session, a Folders window), and the desk that holds this copy.
@@ -1646,7 +1687,14 @@ function windowTiledCascadePlace(win, geom) {
 	var limit = (1 - windowStackVisible) * height;
 	var ids = windowTiledStackIds();
 	if (!ids.length) { ids = [windowTiledDefaultStack]; }
-	ids.sort(function (a, b) { return windowTiledAnchor(b).left - windowTiledAnchor(a).left; });
+	// the active pile (worked in most recently) is the one a new window joins;
+	// among the rest keep the right-most-first order the cascade always used
+	var active_stack = windowTiledActiveStack();
+	ids.sort(function (a, b) {
+		if (a === active_stack && b !== active_stack) { return -1; }
+		if (b === active_stack && a !== active_stack) { return 1; }
+		return windowTiledAnchor(b).left - windowTiledAnchor(a).left;
+	});
 	for (var i = 0; i < ids.length; i++) {
 		var slot = windowNextTileSlot(ids[i]);
 		if (slot * step <= limit) {

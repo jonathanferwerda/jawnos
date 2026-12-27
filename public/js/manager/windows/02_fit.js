@@ -36,6 +36,10 @@ function windowMinimizer(timestamp,app) {
 
 		jawnosWindowSizeSet(timestamp, 'h', tnh);
 		jawnosWindowSizeSet(timestamp, 'w', tnw);
+		// a minimised window leaves the visible pile: release its slot so the pile
+		// closes up and a new window is not stepped down by a hidden one; restoring
+		// joins it to the active pile. No-op on a phone, or a pinned/free window.
+		if (typeof windowTiledLeave === 'function') { windowTiledLeave(win, false); }
 
 	} else { 
 		$('#window_contents_' + timestamp).show();
@@ -50,6 +54,7 @@ function windowMinimizer(timestamp,app) {
 		$('#window_' + timestamp).css({'height': tnh, 'width': (windowPhoneChecker() ? '100%' : tnw) });
 		if (typeof jawnosWindowRestoreIn == 'function') { jawnosWindowRestoreIn(win); }
 		if (win.length && typeof windowEventSend == 'function') { windowEventSend('restore', win.attr('app'), win.attr('id')); }
+		if (typeof windowTiledJoinActive === 'function') { windowTiledJoinActive(win); }
 	}
 	windowDimensionSetter(win);
 	// the window that steps forward or away from the front owns the keyboard cue
@@ -531,12 +536,14 @@ function windowRestorer(timestamp,app) {
 			win.show();
 		}
 		win.attr('visible', 'yes');
+		if (typeof windowTiledJoinActive === 'function') { windowTiledJoinActive(win); }
 		if (typeof jawnosWindowRestoreIn == 'function') { jawnosWindowRestoreIn(win); }
 	}
 	else {
 		// the taskbar tile's own toggle hides through here too
 		if (!(typeof jawnosWindowMinimizeOut == 'function' && jawnosWindowMinimizeOut(win))) { win.hide(); }
 		win.attr('visible', 'no');
+		if (typeof windowTiledLeave === 'function') { windowTiledLeave(win, false); }
 	}
 	windowDimensionSetter(win);
 	if (typeof jawnosWindowFocusApply == 'function') { jawnosWindowFocusApply(); }
