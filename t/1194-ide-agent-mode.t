@@ -530,6 +530,15 @@ like($js, qr/function ideAgentDefaultsPlace\b/, 'and it is placed under the navb
 like($js, qr/getBoundingClientRect/, 'by the toggle own rect');
 like($js, qr/click\.ide_agent_defaults/, 'and a click elsewhere closes it');
 like($js, qr/keydown\.ide_agent_defaults/, 'as does Escape');
+like($js, qr/\$\(e\.target\)\.closest\('\.ide_agent_defaults, \.ide_agent_defaults_toggle, \.model_picker_panel'\)\.length/,
+	'choosing a model in the portaled picker panel is not an outside click that shuts the defaults overlay');
+like($js, qr/function ideAgentDefaultsUniqueRow\b/, 'a canonical-row helper collapses duplicate portaled defaults rows');
+like($js, qr/bodyRows\.length \? bodyRows\.first\(\) : rows\.first\(\)/,
+	'keeping the portaled body row drops a fresh in-app duplicate after a template re-render');
+like($defaults_paint_body // '', qr/var row = ideAgentDefaultsUniqueRow\(\);/,
+	'the paint portals the single canonical row');
+like($defaults_toggle_body // '', qr/var row = ideAgentDefaultsUniqueRow\(\);/,
+	'and the toggle dedups before it opens, so two stacked panels cannot both un-hide');
 like($defaults_paint_body // '', qr/\.ide_agent_defaults_think'\)\.val\(\s*defaults\.thinking === 'on'/s,
 	'the paint sets the defaults thinking switch from the stored defaults');
 like($defaults_paint_body // '', qr/defaults\.thinking === 'off' \? 'off' : ''\)/,

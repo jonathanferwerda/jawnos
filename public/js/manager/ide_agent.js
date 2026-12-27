@@ -288,6 +288,22 @@ function ideAgentDefaultsAutoPaint(mode) {
 	btn.attr('aria-pressed', mode === 'on' ? 'true' : 'false');
 }
 
+// Exactly one defaults row. The row is portaled to <body> (see
+// ideAgentDefaultsPaint), so a re-render of the IDE app template recreates an
+// in-app copy while the portaled row survives on <body>; two copies then stack
+// as two panels. Keep the portaled body row (the canonical overlay) and drop a
+// fresh in-app duplicate; before the first portal there is no body row, so keep
+// the in-app row and let paint portal it. Bindings are delegated on document,
+// so removing a duplicate loses none of them.
+function ideAgentDefaultsUniqueRow() {
+	var rows = $('.ide_agent_defaults');
+	if (rows.length <= 1) { return rows; }
+	var bodyRows = rows.filter(function () { return this.parentElement === document.body; });
+	var keep = bodyRows.length ? bodyRows.first() : rows.first();
+	rows.not(keep).remove();
+	return keep;
+}
+
 function ideAgentDefaultsPaint() {
 	// Portal the row to <body> once: inside the rail it sits under
 	// overflow:hidden ancestors (and a stacking context the conversation
@@ -295,7 +311,7 @@ function ideAgentDefaultsPaint() {
 	// level the fixed positioning and z-index mean what they say, exactly
 	// as the row menus already rely on. Selectors for the row's controls
 	// are therefore document-scoped, not '#ide_agent ...'.
-	var row = $('.ide_agent_defaults');
+	var row = ideAgentDefaultsUniqueRow();
 	if (row.length && row.parent()[0] !== document.body) { $('body').append(row); }
 	var dmodel = $('.ide_agent_defaults_model');
 	if (!dmodel.length) { return; }
@@ -349,7 +365,7 @@ function ideAgentDefaultsPaint() {
 }
 
 function ideAgentDefaultsToggle() {
-	var row = $('.ide_agent_defaults');
+	var row = ideAgentDefaultsUniqueRow();
 	if (!row.length) { return; }
 	var open = row.hasClass('closed');
 	row.toggleClass('closed', !open);
@@ -367,7 +383,7 @@ function ideAgentDefaultsToggle() {
 // on open, kept inside the viewport. Re-placed on each open; a resize while
 // open leaves it where it was (the next open re-places it).
 function ideAgentDefaultsPlace() {
-	var row = $('.ide_agent_defaults');
+	var row = ideAgentDefaultsUniqueRow();
 	var btn = $('.ide_agent_defaults_toggle')[0];
 	if (!row.length || !btn || !btn.getBoundingClientRect) { return; }
 	var rect = btn.getBoundingClientRect();
@@ -377,7 +393,7 @@ function ideAgentDefaultsPlace() {
 }
 
 function ideAgentDefaultsClose() {
-	var row = $('.ide_agent_defaults');
+	var row = ideAgentDefaultsUniqueRow();
 	if (!row.length || row.hasClass('closed')) { return; }
 	row.addClass('closed');
 	$('.ide_agent_defaults_toggle').attr('aria-expanded', 'false');
@@ -450,9 +466,12 @@ $(document).on('click', '.ide_agent_defaults_toggle', function () {
 });
 
 // An overlay closes on the next click elsewhere (or Escape), like a menu:
-// clicks inside the panel or on its toggle are the toggle's business.
+// clicks inside the panel or on its toggle are the toggle's business. The
+// model picker portals its option list to <body>, outside the row, so choosing
+// a model clicks inside a .model_picker_panel that closest('.ide_agent_defaults')
+// cannot reach; allow it too or the overlay shuts before Save defaults is hit.
 $(document).on('click.ide_agent_defaults', function (e) {
-	if ($(e.target).closest('.ide_agent_defaults, .ide_agent_defaults_toggle').length) { return; }
+	if ($(e.target).closest('.ide_agent_defaults, .ide_agent_defaults_toggle, .model_picker_panel').length) { return; }
 	ideAgentDefaultsClose();
 });
 $(document).on('keydown.ide_agent_defaults', function (e) {
