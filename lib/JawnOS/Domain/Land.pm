@@ -1,3 +1,4 @@
+#!/usr/bin/perl
 package subs;
 
 # Land: the landing queue's read-only view for Configure -> Plat -> QA.
@@ -646,6 +647,21 @@ sub land_queue_fetch {
 	return { ok => 0, error => 'the landing authority refused the request (is this machine paired with it?)' };
 }
 
+# Is the IDE Land pane actually in view? A window's roster entry says when it
+# is hidden, and its data-workspace-section names the current pill.
+my $_land_view_open = sub {
+	my ($windows) = @_;
+	return 0 unless ref $windows eq 'ARRAY';
+	for my $w ( @{$windows} ) {
+		next unless ref $w eq 'HASH';
+		my $visible = lc($w->{'visible'} // '');
+		next if $visible eq 'no' || $visible eq '0' || $visible eq 'false';
+		next unless (($w->{'app'} // '') eq 'ide');
+		return 1 if lc($w->{'section'} // '') eq 'land';
+	}
+	return 0;
+};
+
 # Which machines have the IDE Land pane open? Each machine's workspace roster
 # carries the window's current sub-screen (the IDE stamps its mode as
 # data-workspace-section); only those screens need the authority's push.
@@ -662,17 +678,6 @@ sub land_queue_watch_targets {
 		$t =~ s/^\s+|\s+$//g;
 		return lc $t;
 	};
-	my $has_land = sub {
-		my ($windows) = @_;
-		return 0 unless ref $windows eq 'ARRAY';
-		for my $w ( @{$windows} ) {
-			next unless ref $w eq 'HASH';
-			next unless (($w->{'app'} // '') eq 'ide');
-			my $section = lc($w->{'section'} // '');
-			return 1 if $section eq 'land' || $section eq '';
-		}
-		return 0;
-	};
 	my %seen;
 	for my $desk ( @{ (ref $house->{'workspaces'} eq 'ARRAY') ? $house->{'workspaces'} : [] } ) {
 		next unless ref $desk eq 'HASH';
@@ -684,17 +689,44 @@ sub land_queue_watch_targets {
 				next unless length $sig && $sig ne $self;
 				my $updated = $r->{'updated'} // 0;
 				next if $updated && $updated =~ /^\d+$/ && $updated < $stale_cut;
-				$seen{$sig} = 1 if $has_land->($r->{'windows'});
+				$seen{$sig} = 1 if $_land_view_open->($r->{'windows'});
 			}
 		}
 		else {
 			my $host = $text->($desk->{'host'});
 			next unless length $host && $host ne $self;
-			$seen{$host} = 1 if $has_land->($desk->{'windows'});
+			$seen{$host} = 1 if $_land_view_open->($desk->{'windows'});
 		}
 	}
 	return [ sort keys %seen ];
 }
+
+# Does this machine's own roster show the IDE Land pane? The watcher skips the
+# queue read while nobody is looking at it.
+my $_land_self_view = sub {
+	my (%opts) = @_;
+	my $house = ref $opts{'house'} eq 'HASH' ? $opts{'house'} : (eval { &subs::workspace_house_read() } || {});
+	my $self = lc(defined $opts{'self'} ? $opts{'self'} : (eval { &subs::signatorial_designer() } || ''));
+	return 0 unless length $self;
+	for my $desk ( @{ (ref $house->{'workspaces'} eq 'ARRAY') ? $house->{'workspaces'} : [] } ) {
+		next unless ref $desk eq 'HASH';
+		my $rosters = ref $desk->{'rosters'} eq 'ARRAY' ? $desk->{'rosters'} : [];
+		if (@{$rosters}) {
+			for my $r ( @{$rosters} ) {
+				next unless ref $r eq 'HASH';
+				my $sig = lc(defined $r->{'signatorial'} ? "$r->{'signatorial'}" : '');
+				$sig =~ s/^\s+|\s+$//g;
+				return 1 if length $sig && $sig eq $self && $_land_view_open->($r->{'windows'});
+			}
+		}
+		else {
+			my $host = lc(defined $desk->{'host'} ? "$desk->{'host'}" : '');
+			$host =~ s/^\s+|\s+$//g;
+			return 1 if length $host && $host eq $self && $_land_view_open->($desk->{'windows'});
+		}
+	}
+	return 0;
+};
 
 # Signed POST to one machine's landing_queue_peer route, the same signed rail
 # the claim board relay and remote_relay use. The snapshot is the shaped
@@ -948,6 +980,20 @@ sub land_queue_watch_tick {
 	return 'land queue: not a computer or server' unless &qa_device_kind_eligible($kind);
 	my $authority = &land_queue_authority();
 	return 'land queue: ' . ($authority->{'error'} || 'no authority') unless $authority->{'ok'};
+	# Only the designated coding box (the QA nightly / landing authority) owns
+	# the queue. Every other machine is served by its signed push, so it skips
+	# the watcher instead of polling the authority.
+	return 'land queue: not the coding box' unless $authority->{'local'};
+	my $self = defined $opts{'self'} ? $opts{'self'} : (eval { &subs::signatorial_designer() } || '');
+	my $house = ref $opts{'house'} eq 'HASH' ? $opts{'house'} : (eval { &subs::workspace_house_read() } || {});
+	my %gate = (self => $self, house => $house);
+	my $targets = ref $opts{'targets'} eq 'ARRAY' ? $opts{'targets'} : &land_queue_watch_targets(%gate);
+	my $local_view = exists $opts{'local_view'} ? ($opts{'local_view'} ? 1 : 0)
+		: $_land_self_view->(%gate);
+	# Only run while the IDE Land pane is in view somewhere (this machine or a
+	# target); an open pane later gets the current summary on the next tick.
+	return 'land queue: not in view' unless $local_view || (ref $targets eq 'ARRAY' && @{$targets});
+	$opts{'targets'} = $targets;
 
 	# The stamp is the small change record: previous signature, source and mtime
 	# without decoding the megabyte snapshot cache on either path.
@@ -991,19 +1037,6 @@ sub land_queue_watch_tick {
 		# demand by a route that actually pages through it.
 		$snap = &land_queue_snapshot({ cache => 1, summary => 1, refresh => 1 })
 			unless ref $snap eq 'HASH';
-	}
-	else {
-		# The authority relays changes here when this machine has an IDE Land
-		# pane open; this remote read is the fallback. Do not ask the authority
-		# on every quick tick: once every 25 seconds keeps a quiet laptop cheap.
-		my $stamp_source = ref $stamp eq 'HASH' ? ($stamp->{'source'} // '') : '';
-		my $fetched_at = ref $stamp eq 'HASH' ? ($stamp->{'fetched_at'} // 0) : 0;
-		if ($stamp_source eq 'remote' && $fetched_at && time - $fetched_at < 25) {
-			my $counts = (ref $stamp eq 'HASH' && ref $stamp->{'counts'} eq 'HASH') ? $stamp->{'counts'} : {};
-			my $live = ($counts->{'queued'} // 0) + ($counts->{'running'} // 0);
-			return 'land queue: ' . $live . ' live, unchanged';
-		}
-		$snap = &land_queue_fetch({ target => $authority->{'target'}, summary => 1 });
 	}
 	return 'land queue: ' . ($snap->{'error'} || 'no answer')
 		unless ref $snap eq 'HASH' && $snap->{'ok'};
@@ -1049,7 +1082,6 @@ sub land_queue_watch_tick {
 	# nudges its tabs, so the laptop does not wait out the fallback poll.
 	my $sent = 0;
 	if ($authority->{'local'}) {
-		my $self = defined $opts{'self'} ? $opts{'self'} : (eval { &subs::signatorial_designer() } || '');
 		$sent = $_land_watch_relay->($snap, $signature, $self, \%opts);
 	}
 

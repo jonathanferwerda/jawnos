@@ -1,3 +1,4 @@
+#!/usr/bin/perl
 # tests-for: lib/JawnOS/Domain/Intelligence.pm lib/JawnOS/Controller/manager_intelligence.pm lib/JawnOS/Routes/manager_intelligence.pm lib/JawnOS/Routes.pm lib/JawnOS/Domain/Loader.pm templates/apps/intelligence.html.ep templates/apps/intelligence/overview.html.ep templates/apps/intelligence/agents.html.ep templates/apps/intelligence/evaluations.html.ep templates/apps/intelligence/providers.html.ep templates/apps/intelligence/cost.html.ep templates/apps/intelligence/cost_plot.html.ep templates/apps/intelligence/code_chart.html.ep templates/apps/intelligence/claim_board.html.ep templates/apps/intelligence/claim_job.html.ep templates/apps/intelligence/claim_job_node.html.ep templates/apps/intelligence/claim_job_proposal.html.ep templates/apps/intelligence/claim_job_ready.html.ep templates/apps/intelligence/rules.html.ep templates/apps/intelligence/history.html.ep public/js/manager/intelligence.js public/js/manager/websocket/01_message_handler.js public/js/manager/shell_workspaces.js lib/JawnOS/Controller/manager_misc13.pm public/js/manager/configure/03_platform_misc.js perl/gb/01_state_and_defaults.pl perl/utility_jobs.pl templates/start_menu/start_menu.html.ep public/js/manager/manager/05_start_menu.js lib/JawnOS/Manager/Core1_tables_hooks.pm perl/gb/02_labels_and_collectives.pl perl/help/topics_apps.pl public/icons/sets/build.js public/icons/intelligence.svg t/460-icon-sets-generation.t
 # covers:    The Intelligence app (lazy pills): its seven domain panels, the role grouping,
 #            empty-database tolerance, evaluation scope/cadence and history range
@@ -862,6 +863,8 @@ like($board->{'jobs'}->[0]{'created_at'}, qr/^\d+$/, 'created_at is an epoch num
 			{ signatorial => 'sig-ide', name => 'ide-laptop', updated => $now_ms - 1000, windows => [ { app => 'ide', section => 'claims' } ] },
 			{ signatorial => 'sig-ideland', name => 'ide-land', updated => $now_ms - 1000, windows => [ { app => 'ide', section => 'land' } ] },
 			{ signatorial => 'sig-idefiles', name => 'ide-files', updated => $now_ms - 1000, windows => [ { app => 'ide', section => 'files' } ] },
+			{ signatorial => 'sig-hidden', name => 'hidden', updated => $now_ms - 1000, windows => [ { app => 'ide', section => 'claims', visible => 'no' } ] },
+			{ signatorial => 'sig-nosection', name => 'nosection', updated => $now_ms - 1000, windows => [ { app => 'ide', section => '' } ] },
 		] },
 	] };
 	my $targets = &subs::intelligence_claim_board_targets(house => $house, self => 'sig-self', now => $now_ms);
@@ -942,6 +945,22 @@ like($board->{'jobs'}->[0]{'created_at'}, qr/^\d+$/, 'created_at is an epoch num
 	my $send = sub { my ($target, $params) = @_; push @sent, [ $target, $params ]; return 1; };
 	my $notify = sub { push @notes, $_[0]; return 1; };
 	my $board1 = { ok => 1, active => [ { id => '00000020' } ], stale => [], signature => 'sig-one' };
+	my $closed = &subs::intelligence_claim_watch_tick(
+		board => $board1, targets => [], local_view => 0, send => $send, notify => $notify,
+		state_path => $state_path, self => 'sig-server');
+	is($closed, 'claim board: not in view', 'no claim view open skips the board watcher');
+	is(scalar @sent, 0, 'and sends no relay');
+	is(scalar @notes, 0, 'and nudges no screens');
+	my $open_house = { workspaces => [ { id => 'desk-1', rosters => [
+		{ signatorial => 'sig-server', updated => $now_ms - 1000, windows => [ { app => 'ide', section => 'claims' } ] },
+	] } ] };
+	my $local_line = &subs::intelligence_claim_watch_tick(
+		board => $board1, house => $open_house, send => $send, notify => $notify,
+		state_path => "$dir/watch-local.json", self => 'sig-server');
+	like($local_line, qr/changed/, 'a local IDE Claims view runs the watcher without remote targets');
+	is(scalar @notes, 1, 'and nudges this machine\'s screens');
+	@sent = (); @notes = ();
+
 	my $line = &subs::intelligence_claim_watch_tick(
 		board => $board1, targets => [ 'sig-laptop' ], send => $send, notify => $notify,
 		state_path => $state_path, self => 'sig-server');

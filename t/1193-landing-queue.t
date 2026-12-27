@@ -1,3 +1,4 @@
+#!/usr/bin/perl
 # tests-for: lib/JawnOS/Domain/Land.pm lib/JawnOS/Controller/manager_agent_tools.pm lib/JawnOS/Routes/manager_agent_tools.pm lib/JawnOS/Domain/Loader.pm templates/ide.html.ep public/js/manager/ide_land.js
 # covers:    The landing queue card reads the ticket directory on the QA nightly machine: counts, live tickets, the last few finished ones, and a history drawer of 50 at a time capped at 1,000. A ticket's binary suite excerpt must never reach the snapshot, and an unchanged queue must not be read twice.
 
@@ -189,6 +190,8 @@ my $target_house = { workspaces => [ { id => 'desk-1', rosters => [
 	{ signatorial => 'sig-files', updated => $targets_now - 1000, windows => [ { app => 'ide', section => 'files' } ] },
 	{ signatorial => 'sig-old', updated => $targets_now - 20 * 60 * 1000, windows => [ { app => 'ide', section => 'land' } ] },
 	{ signatorial => 'sig-self', updated => $targets_now - 1000, windows => [ { app => 'ide', section => 'land' } ] },
+	{ signatorial => 'sig-hidden', updated => $targets_now - 1000, windows => [ { app => 'ide', section => 'land', visible => 'no' } ] },
+	{ signatorial => 'sig-nosection', updated => $targets_now - 1000, windows => [ { app => 'ide', section => '' } ] },
 ] } ] };
 is_deeply(&subs::land_queue_watch_targets(house => $target_house, self => 'sig-self', now => $targets_now), [ 'sig-land' ],
 	'only fresh remote rosters with the IDE Land pane open are relay targets');

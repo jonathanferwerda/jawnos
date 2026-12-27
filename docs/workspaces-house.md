@@ -117,7 +117,11 @@ out for itself.
   (`data-workspace-section`) and asks the roster to sync on a pill change, so a house-wide live view
   can tell which machines have a particular screen open - the claim board watches for `agents` on
   Intelligence and `claims` on the IDE, and the landing queue watches for `land` on the IDE. The IDE
-  stamps its current mode as `data-workspace-section` and syncs on every mode switch.
+  stamps its current mode as `data-workspace-section` and syncs on every mode switch. A window
+  marked `visible: no` is not in view. The claim board watcher skips its board read and relay while
+  no machine shows the claim view; the landing queue watcher runs only on the designated coding box
+  (the QA nightly / landing authority, `qa_nightly_device`) and only while the IDE Land pane is in
+  view on some roster - every other machine is served by the authority's signed push.
 
 The machine builds each roster from the windows whose own desk is that one (`jawnosWorkspaceRoster`),
 and `jawnosWorkspaceRosterPush` posts one roster per desk to

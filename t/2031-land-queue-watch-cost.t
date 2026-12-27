@@ -1,3 +1,4 @@
+#!/usr/bin/perl
 # tests-for: lib/JawnOS/Domain/Land.pm
 # covers:    the quick watcher keeps a quiet queue on the stamp
 #            fast-path, and a changed local queue builds only the summary
@@ -116,7 +117,7 @@ my $default_cache = "$HOME_BASE/.president/land_queue.json";
 $cache_read_calls = 0;
 @build_opts = ();
 @NUDGES = ();
-my $out = subs::land_queue_watch_tick();
+my $out = subs::land_queue_watch_tick(local_view => 1);
 like($out, qr/2 live, changed/, 'the first tick reports the live count and a change');
 is($cache_read_calls, 0, 'the local watcher does not decode the full cache');
 ok(@build_opts && $build_opts[-1]{summary}, 'the watcher builds a summary-only snapshot');
@@ -136,7 +137,7 @@ ok(!exists $cache_doc->{'snapshot'}{'history'}, 'and carries no history rows');
 # building or decoding anything, and without a second nudge.
 my $builds_before = scalar @build_opts;
 $cache_read_calls = 0;
-$out = subs::land_queue_watch_tick();
+$out = subs::land_queue_watch_tick(local_view => 1);
 is($out, 'land queue: 2 live, unchanged', 'a quiet queue answers from the stamp');
 is($cache_read_calls, 0, 'the stamp fast-path decodes no cache');
 is(scalar @build_opts, $builds_before, 'and builds no snapshot');
@@ -147,7 +148,7 @@ is(scalar @NUDGES, 1, 'and sends no extra nudge');
 write_ticket('00000005', state => 'landed', submitted_at => 1300, finished_at => 1400);
 bump_mtime(time + 5);
 $cache_read_calls = 0;
-$out = subs::land_queue_watch_tick();
+$out = subs::land_queue_watch_tick(local_view => 1);
 like($out, qr/2 live, changed/, 'a new ticket reports changed');
 is($cache_read_calls, 0, 'the changed local watcher decodes no full cache');
 ok($build_opts[-1]{summary}, 'and still builds summary rows only');
@@ -173,7 +174,7 @@ write_ticket('00000006', state => 'queued', submitted_at => 1500);
 bump_mtime(time + 10);
 $cache_read_calls = 0;
 my $build_count = scalar @build_opts;
-$out = subs::land_queue_watch_tick();
+$out = subs::land_queue_watch_tick(local_view => 1);
 like($out, qr/3 live, changed/, 'another new ticket reports changed');
 is($cache_read_calls, 0, 'the watcher leaves the full cache undecoded');
 ok(@build_opts > $build_count && $build_opts[-1]{summary}, 'and uses summary rows');
@@ -192,29 +193,24 @@ $fetch_response = {
 };
 $cache_read_calls = 0;
 @NUDGES = ();
-$out = subs::land_queue_watch_tick();
-like($out, qr/1 live, changed/, 'the first remote summary reports changed');
-is($cache_read_calls, 0, 'the remote watcher decodes no full cache');
-ok($fetch_opts && $fetch_opts->{'summary'}, 'and fetches only the summary');
-is(scalar @NUDGES, 1, 'and nudges once');
+$out = subs::land_queue_watch_tick(local_view => 1);
+is($out, 'land queue: not the coding box', 'a non-coding box skips the landing watcher');
+is($cache_read_calls, 0, 'a skipped tick reads no cache');
+ok(!$fetch_opts, 'and never fetches the authority summary');
+is(scalar @NUDGES, 0, 'and sends no nudge');
 
+$AUTHORITY = { ok => 1, local => 1 };
 $cache_read_calls = 0;
-$out = subs::land_queue_watch_tick();
-is($out, 'land queue: 1 live, unchanged', 'an unchanged remote summary answers from the stamp');
-is($cache_read_calls, 0, 'the unchanged remote tick decodes no cache');
-is(scalar @NUDGES, 1, 'and sends no extra nudge');
-# Age the remote stamp so the next tick is allowed to ask the authority again.
-my $aged = subs::land_queue_stamp_read();
-subs::land_queue_stamp_write({ %$aged, fetched_at => time - 60 }, $aged->{'signature'});
+@NUDGES = ();
+my $builds_closed = scalar @build_opts;
+$out = subs::land_queue_watch_tick(targets => [], local_view => 0);
+is($out, 'land queue: not in view', 'no Land pane in view skips the queue read');
+is($cache_read_calls, 0, 'without reading the cache');
+is(scalar @build_opts, $builds_closed, 'or building a snapshot');
+is(scalar @NUDGES, 0, 'and without a nudge');
 
-$fetch_response->{'counts'}{'landed'} = 5;
-$fetch_response->{'total'} = 6;
-$fetch_response->{'history_total'} = 6;
-$cache_read_calls = 0;
-$out = subs::land_queue_watch_tick();
-like($out, qr/1 live, changed/, 'a changed remote summary reports changed');
-is($cache_read_calls, 0, 'the changed remote tick decodes no full cache');
-is(scalar @NUDGES, 2, 'and nudges the tabs');
+# The next authority tick rebuilds and relays once the stamp is cleared.
+unlink "$default_cache.stamp";
 
 # On the QA authority a changed summary is relayed to the screens whose IDE
 # Land pane is open; a screen that opens Land later gets the quiet summary.
@@ -245,7 +241,7 @@ write_ticket('00000007', state => 'running', submitted_at => 1600, started_at =>
 bump_mtime(time + 20);
 @NUDGES = ();
 my $builds = scalar @build_opts;
-$out = subs::land_queue_watch_tick();
+$out = subs::land_queue_watch_tick(local_view => 1);
 like($out, qr/4 live, changed/, 'a new running suite ticket is picked up');
 ok(@build_opts > $builds && $build_opts[-1]{summary}, 'as a summary-only snapshot');
 is(scalar @NUDGES, 1, 'with one frame');
@@ -255,7 +251,7 @@ print $pfh encode_json({ pid => $$, done => 4, total => 10, tickets => [ '000000
 close $pfh;
 @NUDGES = ();
 $builds = scalar @build_opts;
-$out = subs::land_queue_watch_tick();
+$out = subs::land_queue_watch_tick(local_view => 1);
 like($out, qr/4 live, changed/, 'the suite progress reports changed');
 is(scalar @build_opts, $builds, 'without rebuilding the queue snapshot');
 is(scalar @NUDGES, 1, 'with one frame');
@@ -264,7 +260,7 @@ is($NUDGES[0]{'land_queue_progress'}[0]{'id'}, '00000007', 'and names the runnin
 is($NUDGES[0]{'land_queue_progress'}[0]{'tests_done'}, 4, 'with its finished count');
 is($NUDGES[0]{'land_queue_progress'}[0]{'tests'}, 10, 'and its total');
 @NUDGES = ();
-$out = subs::land_queue_watch_tick();
+$out = subs::land_queue_watch_tick(local_view => 1);
 is($out, 'land queue: 4 live, unchanged', 'an unchanged counter answers from the stamp');
 is(scalar @NUDGES, 0, 'with no second frame');
 unlink $progress_file;

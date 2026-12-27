@@ -1,3 +1,4 @@
+#!/usr/bin/perl
 package subs;
 
 # Intelligence: the token and spend view. It reads the per-call ledger
@@ -2526,29 +2527,34 @@ sub intelligence_claim_board {
 	return $board;
 }
 
+# Is the claim view actually on screen? A window is in view when its roster
+# entry is not hidden and its current section is the claim board: Intelligence
+# -> Agents, or the IDE Claims pill (its data-workspace-section).
+my $_claim_board_in_view = sub {
+	my ($windows) = @_;
+	return 0 unless ref $windows eq 'ARRAY';
+	for my $w ( @{$windows} ) {
+		next unless ref $w eq 'HASH';
+		my $visible = lc($w->{'visible'} // '');
+		next if $visible eq 'no' || $visible eq '0' || $visible eq 'false';
+		my $app = $w->{'app'} // '';
+		my $section = lc($w->{'section'} // '');
+		return 1 if $app eq 'intelligence' && $section eq 'agents';
+		return 1 if $app eq 'ide' && $section eq 'claims';
+	}
+	return 0;
+};
+
 # Which machines have the claim board on screen? Each machine's workspace
 # roster carries its current sub-screen, so this reads the house rosters and
 # returns the signatorials with an intelligence window on agents or an IDE
-# window on its Claims pill (the IDE template stamps its mode as
-# data-workspace-section).
+# window on its Claims pill.
 sub intelligence_claim_board_targets {
 	my (%opts) = @_;
 	my $house = ref $opts{'house'} eq 'HASH' ? $opts{'house'} : (eval { &subs::workspace_house_read() } || {});
-	my $self = defined $opts{'self'} ? $opts{'self'} : (eval { &subs::signatorial_designer() } || '');
+	my $self = lc($_claim_text->(defined $opts{'self'} ? $opts{'self'} : (eval { &subs::signatorial_designer() } || '')));
 	my $now = (defined $opts{'now'} && $opts{'now'} =~ /^\d+$/) ? int($opts{'now'}) : (eval { &subs::rightNow() } || time * 1000);
 	my $stale_cut = $now - 15 * 60 * 1000;
-	my $has_board = sub {
-		my ($windows) = @_;
-		return 0 unless ref $windows eq 'ARRAY';
-		for my $w ( @{$windows} ) {
-			next unless ref $w eq 'HASH';
-			my $app = $w->{'app'} // '';
-			my $section = lc($w->{'section'} // '');
-			return 1 if $app eq 'intelligence' && $section eq 'agents';
-			return 1 if $app eq 'ide' && ($section eq 'claims' || $section eq '');
-		}
-		return 0;
-	};
 	my %seen;
 	for my $desk ( @{ (ref $house->{'workspaces'} eq 'ARRAY') ? $house->{'workspaces'} : [] } ) {
 		next unless ref $desk eq 'HASH';
@@ -2560,17 +2566,42 @@ sub intelligence_claim_board_targets {
 				next unless length $sig && $sig ne $self;
 				my $updated = $r->{'updated'} // 0;
 				next if $updated && $updated =~ /^\d+$/ && $updated < $stale_cut;
-				$seen{$sig} = 1 if $has_board->($r->{'windows'});
+				$seen{$sig} = 1 if $_claim_board_in_view->($r->{'windows'});
 			}
 		}
 		else {
 			my $host = $_claim_text->($desk->{'host'});
 			next unless length $host && $host ne $self;
-			$seen{$host} = 1 if $has_board->($desk->{'windows'});
+			$seen{$host} = 1 if $_claim_board_in_view->($desk->{'windows'});
 		}
 	}
 	return [ sort keys %seen ];
 }
+
+# Does this machine's own roster have the claim view in view? The watcher uses
+# it to skip the board read and its local nudge when no screen shows it.
+my $_claim_board_self_view = sub {
+	my (%opts) = @_;
+	my $house = ref $opts{'house'} eq 'HASH' ? $opts{'house'} : (eval { &subs::workspace_house_read() } || {});
+	my $self = lc($_claim_text->(defined $opts{'self'} ? $opts{'self'} : (eval { &subs::signatorial_designer() } || '')));
+	return 0 unless length $self;
+	for my $desk ( @{ (ref $house->{'workspaces'} eq 'ARRAY') ? $house->{'workspaces'} : [] } ) {
+		next unless ref $desk eq 'HASH';
+		my $rosters = ref $desk->{'rosters'} eq 'ARRAY' ? $desk->{'rosters'} : [];
+		if (@{$rosters}) {
+			for my $r ( @{$rosters} ) {
+				next unless ref $r eq 'HASH';
+				my $sig = lc($_claim_text->($r->{'signatorial'}));
+				return 1 if length $sig && $sig eq $self && $_claim_board_in_view->($r->{'windows'});
+			}
+		}
+		else {
+			my $host = lc($_claim_text->($desk->{'host'}));
+			return 1 if length $host && $host eq $self && $_claim_board_in_view->($desk->{'windows'});
+		}
+	}
+	return 0;
+};
 
 # Store a board another machine relayed here for this machine's open Agents
 # pills. The payload is the shaped board, so a screen without the checkout can
@@ -2652,6 +2683,15 @@ my $_claim_watch_state_write = sub {
 # machine's own screens.
 sub intelligence_claim_watch_tick {
 	my (%opts) = @_;
+	my $self = defined $opts{'self'} ? $opts{'self'} : (eval { &subs::signatorial_designer() } || '');
+	my $house = ref $opts{'house'} eq 'HASH' ? $opts{'house'} : (eval { &subs::workspace_house_read() } || {});
+	my %gate = (self => $self, house => $house);
+	my $targets = ref $opts{'targets'} eq 'ARRAY' ? $opts{'targets'} : intelligence_claim_board_targets(%gate);
+	my $local_view = exists $opts{'local_view'} ? ($opts{'local_view'} ? 1 : 0)
+		: $_claim_board_self_view->(%gate);
+	# The board is only needed while someone is looking at the claim view: no
+	# view open means no board read, no relay and no local nudge.
+	return 'claim board: not in view' unless $local_view || (ref $targets eq 'ARRAY' && @{$targets});
 	my $board = ref $opts{'board'} eq 'HASH' ? $opts{'board'} : (eval { intelligence_claim_board() } || { ok => 0 });
 	return 'claim board: not a checkout' unless $board->{'ok'};
 	my $state_path = (defined $opts{'state_path'} && length $opts{'state_path'})
@@ -2663,8 +2703,6 @@ sub intelligence_claim_watch_tick {
 	return 'claim board: idle' unless $source;
 	my $sig = $board->{'signature'} // '';
 	my $changed = (($state->{'signature'} // '') ne $sig) ? 1 : 0;
-	my $self = defined $opts{'self'} ? $opts{'self'} : (eval { &subs::signatorial_designer() } || '');
-	my $targets = ref $opts{'targets'} eq 'ARRAY' ? $opts{'targets'} : intelligence_claim_board_targets(self => $self);
 	my %is_target = map { ($_ => 1) } grep { defined && length } @{$targets};
 	delete $_claim_watch_sent{$_} for grep { !$is_target{$_} } keys %_claim_watch_sent;
 	my $send = ref $opts{'send'} eq 'CODE' ? $opts{'send'} : $_claim_peer_post;
