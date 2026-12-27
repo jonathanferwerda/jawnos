@@ -1,3 +1,4 @@
+#!/usr/bin/env python3
 """jawn-web in a standalone Wayland view -- the own engine's desktop shell adapter.
 
 The launcher (``desktop/jawnos-desktop --engine jawn-web``) dispatches here
@@ -42,6 +43,7 @@ import json
 import os
 import re
 import secrets
+import shutil
 import socket
 import ssl
 import subprocess
@@ -917,6 +919,289 @@ def sample_host(pid, seconds=4.0, proc_root="/proc", clock_ticks=100,
     return sample
 
 
+# --------------------------------------------------------------------------
+# progress capture (--capture): the real Manager page through jawn-web render
+# --------------------------------------------------------------------------
+
+# The Manager layouts --mode can pick (public/js/manager/manager/08_handbook.js,
+# graphicalize()).
+CAPTURE_MODES = ("desk", "leaderboard", "clockface", "calendar", "narrator",
+                 "timeline", "continent")
+
+CAPTURE_DEFAULT_WIDTH = 1280
+CAPTURE_DEFAULT_HEIGHT = 800
+DEFAULT_CAPTURE_SETTLE_MS = 2500
+# A canvas layout loads its printers lazily (/js/manager/displaypaint then
+# layout.js) and then asks appointment_viewer; that first draw takes seconds in
+# jawnjs, so --mode gives it a longer settle unless --settle-ms says otherwise.
+CAPTURE_LAYOUT_SETTLE_MS = 12000
+
+
+def capture_mode_script(mode):
+    """The settle script that switches the Manager to one layout mode.
+
+    ``graphicalize`` is the page's own layout switch: it hides the other
+    layouts' canvases and calls the matching printer (``deskShow`` for the
+    desk).  The script saves the layout and retries until the first real
+    response payload has been drawn.  No mode returns an empty string.
+    """
+    if not mode:
+        return ""
+    if mode not in CAPTURE_MODES:
+        raise ValueError("unknown Manager layout mode: %s" % mode)
+    return (
+        "<script>\n(function(){\n"
+        "  var mode = %s;\n"
+        "  function saved() {\n"
+        "    try { localStorage.setItem('layout', mode); } catch (e) {}\n"
+        "  }\n"
+        "  saved();\n"
+        "  var asked = false;\n"
+        "  function apply() {\n"
+        "    try {\n"
+        "      saved();\n"
+        "      if (mode === 'desk') {\n"
+        "        if (typeof deskShow === 'function') { deskShow(); return true; }\n"
+        "        return false;\n"
+        "      }\n"
+        "      var loaded = (typeof jawnos_layout_loaded === 'boolean')\n"
+        "        ? jawnos_layout_loaded : true;\n"
+        "      if (!loaded) {\n"
+        "        if (!asked && typeof jawnosLoadLayout === 'function') {\n"
+        "          asked = true;\n"
+        "          try {\n"
+        "            jawnosLoadLayout(function () {\n"
+        "              try { if (typeof calculator === 'function') { calculator(); } } catch (e) {}\n"
+        "            });\n"
+        "          } catch (e) { asked = false; }\n"
+        "        }\n"
+        "        return false;\n"
+        "      }\n"
+        "      if (typeof graphicalize === 'function'\n"
+        "          && typeof response === 'object' && response\n"
+        "          && response.appts && response.appts['__specs']) {\n"
+        "        graphicalize(response);\n"
+        "        return true;\n"
+        "      }\n"
+        "      if (!asked && typeof calculator === 'function') {\n"
+        "        asked = true;\n"
+        "        try { calculator(); } catch (e) { asked = false; }\n"
+        "      }\n"
+        "    } catch (e) {}\n"
+        "    return false;\n"
+        "  }\n"
+        "  var tries = 0;\n"
+        "  var timer = setInterval(function(){\n"
+        "    if (apply() || ++tries >= 96) { clearInterval(timer); }\n"
+        "  }, 120);\n"
+        "  setTimeout(function(){ clearInterval(timer); }, 13000);\n"
+        "})();\n</script>"
+    ) % json.dumps(mode)
+
+
+def inject_capture_mode(html, mode=""):
+    """Insert the --mode layout script before </body> (or append it)."""
+    if not mode:
+        return html
+    script = capture_mode_script(mode)
+    index = html.lower().rfind("</body>")
+    if index < 0:
+        return html + script
+    return html[:index] + script + html[index:]
+
+
+def capture_argv(host, runtime, page_url, out_path, page_path,
+                 width=CAPTURE_DEFAULT_WIDTH, height=CAPTURE_DEFAULT_HEIGHT,
+                 settle_ms=DEFAULT_CAPTURE_SETTLE_MS):
+    """The ``jawn-web render`` argv that paints the injected page to a PPM."""
+    return [
+        host, "render",
+        "--width", str(int(width)),
+        "--height", str(int(height)),
+        "--runtime", runtime,
+        "--url", page_url,
+        "--first-party",
+        "--settle-ms", str(int(settle_ms)),
+        "--out", out_path,
+        page_path,
+    ]
+
+
+def parse_capture_output(text):
+    """The script counts and pump errors in a jawn-web host's stderr."""
+    record = {"scripts_executed": 0, "scripts_skipped": 0, "scripts_failed": 0,
+              "pump_errors": []}
+    for line in (text or "").splitlines():
+        match = re.search(
+            r"page scripts:\s*(\d+)\s+executed,\s*(\d+)\s+skipped,\s*"
+            r"(\d+)\s+failures", line)
+        if match:
+            record["scripts_executed"] = int(match.group(1))
+            record["scripts_skipped"] = int(match.group(2))
+            record["scripts_failed"] = int(match.group(3))
+        elif line.startswith("jawn-web: pump:"):
+            record["pump_errors"].append(
+                line[len("jawn-web: pump:"):].strip()[:400])
+    return record
+
+
+def convert_ppm(ppm_path, out_path):
+    """Write OUT as PNG from the host's PPM, using ImageMagick when present.
+
+    Returns the path actually written: OUT when the conversion worked (or OUT
+    itself is a .ppm path), else OUT plus ".ppm" so the capture is not lost.
+    """
+    if out_path.lower().endswith(".ppm"):
+        if os.path.abspath(ppm_path) != os.path.abspath(out_path):
+            shutil.copyfile(ppm_path, out_path)
+        return out_path
+    for tool in ("magick", "convert"):
+        path = shutil.which(tool)
+        if not path:
+            continue
+        try:
+            proc = subprocess.run([path, ppm_path, out_path],
+                                  capture_output=True, timeout=60)
+        except (OSError, subprocess.SubprocessError):
+            continue
+        if proc.returncode == 0 and os.path.isfile(out_path) and os.path.getsize(out_path):
+            return out_path
+    fallback = out_path + ".ppm"
+    if os.path.abspath(ppm_path) != os.path.abspath(fallback):
+        shutil.copyfile(ppm_path, fallback)
+    return fallback
+
+
+def capture_page(out_path, host, runtime, manager_url, *,
+                 width=CAPTURE_DEFAULT_WIDTH,
+                 height=CAPTURE_DEFAULT_HEIGHT,
+                 settle_ms=DEFAULT_CAPTURE_SETTLE_MS, mode="", jawn_dir="",
+                 opener=None, jar=None, upstream="", timeout=240.0):
+    """Render the authenticated Manager page once through the jawn-web host.
+
+    Returns the capture record (the same JSON --capture --json prints): OK,
+    out/format/bytes, the layout mode and the page's script counts and pump
+    errors.  No Wayland session is needed: this is the engine's render path.
+    """
+    if mode and mode not in CAPTURE_MODES:
+        raise ValueError("unknown Manager layout mode: %s" % mode)
+    out_path = os.path.abspath(os.path.expanduser(out_path))
+    directory = os.path.dirname(out_path)
+    if directory:
+        os.makedirs(directory, exist_ok=True)
+    ppm_path = out_path if out_path.lower().endswith(".ppm") else out_path + ".ppm"
+    shell = Shell(host, runtime,
+                  manager_url or (upstream + "/manager" if upstream else ""),
+                  opener=opener, jar=jar, upstream=upstream,
+                  width=width, height=height, jawn_dir=jawn_dir)
+    record = {
+        "ok": False, "engine": "jawn-web", "host": host, "runtime": runtime,
+        "mode": mode, "width": int(width), "height": int(height),
+        "settle_ms": int(settle_ms), "out": out_path, "format": "",
+        "bytes": 0, "scripts_executed": 0, "scripts_skipped": 0,
+        "scripts_failed": 0, "pump_errors": [],
+    }
+    page_path = None
+    origin = shell.start_proxy()
+    try:
+        page = inject_capture_mode(shell.injected_page(), mode)
+        handle, page_path = tempfile.mkstemp(prefix="jawn-web-capture-",
+                                             suffix=".html")
+        with os.fdopen(handle, "w", encoding="utf-8") as fh:
+            fh.write(page)
+        argv = capture_argv(host, runtime, origin + "/manager", ppm_path,
+                            page_path, width=width, height=height,
+                            settle_ms=settle_ms)
+        env = dict(os.environ)
+        if jawn_dir:
+            env.setdefault("JAWNOS_ROOT", jawn_dir)
+        proc = subprocess.run(argv, env=env, capture_output=True, text=True,
+                              timeout=timeout)
+        stderr = proc.stderr or ""
+        record.update(parse_capture_output(stderr))
+        record["exit"] = proc.returncode
+        if stderr.strip():
+            record["stderr_tail"] = "\n".join(stderr.strip().splitlines()[-6:])
+        if proc.returncode != 0:
+            record["error"] = "jawn-web render exited %d" % proc.returncode
+            return record
+        if not os.path.isfile(ppm_path) or os.path.getsize(ppm_path) == 0:
+            record["error"] = "jawn-web render wrote no image"
+            return record
+        written = convert_ppm(ppm_path, out_path)
+        if os.path.abspath(written) != os.path.abspath(ppm_path):
+            try:
+                os.unlink(ppm_path)
+            except OSError:
+                pass
+        record["out"] = written
+        record["format"] = "png" if written.lower().endswith(".png") else "ppm"
+        record["bytes"] = os.path.getsize(written)
+        record["ok"] = True
+        return record
+    finally:
+        if page_path:
+            try:
+                os.unlink(page_path)
+            except OSError:
+                pass
+        if os.path.abspath(ppm_path) != os.path.abspath(out_path):
+            try:
+                os.unlink(ppm_path)
+            except OSError:
+                pass
+        shell.stop_proxy()
+
+
+def capture_main(args):
+    """The --capture CLI: login session, one render, a record or a line."""
+    settings = core.load_settings()
+    jawn_dir = os.path.expanduser(
+        settings.get("jawn_dir") or core.default_jawn_dir() or "")
+    host = engine.jawn_web_host(jawn_dir)
+    if not host:
+        failure(engine.JAWN_WEB_HINT)
+        return 2
+    requested = (args.runtime or os.environ.get("JAWNOS_JAWN_WEB_RUNTIME")
+                 or "auto")
+    facts = probe_facts(host, requested)
+    if not facts["available"]:
+        failure(engine.JAWN_WEB_HINT)
+        return 2
+    runtime = facts["runtime"]["selected"]
+    if runtime == "none":
+        failure(facts["runtime"].get("reason")
+                or "no JavaScript backend is compiled in this jawn-web host")
+        return 2
+    opener, jar, upstream = login_session(jawn_dir)
+    width = (args.width if getattr(args, "width", None) is not None
+             else CAPTURE_DEFAULT_WIDTH)
+    height = (args.height if getattr(args, "height", None) is not None
+              else CAPTURE_DEFAULT_HEIGHT)
+    settle_ms = args.settle_ms
+    if settle_ms is None:
+        settle_ms = (CAPTURE_LAYOUT_SETTLE_MS
+                     if args.mode and args.mode != "desk"
+                     else DEFAULT_CAPTURE_SETTLE_MS)
+    record = capture_page(args.capture, host, runtime, upstream + "/manager",
+                          width=width, height=height,
+                          settle_ms=settle_ms, mode=args.mode or "",
+                          jawn_dir=jawn_dir, opener=opener, jar=jar,
+                          upstream=upstream)
+    if args.json:
+        print(json.dumps(record))
+    elif record.get("ok"):
+        print("captured %s (%s, %d bytes, mode=%s, runtime=%s, "
+              "scripts=%d failures=%d, pump errors=%d)" % (
+                  record["out"], record["format"], record["bytes"],
+                  record["mode"] or "saved", record["runtime"],
+                  record["scripts_executed"], record["scripts_failed"],
+                  len(record["pump_errors"])))
+    else:
+        failure(record.get("error") or "capture failed")
+    return 0 if record.get("ok") else 1
+
+
 def positive_dimension(value, fallback):
     """Return a positive int dimension, falling back for bad/zero values."""
     try:
@@ -956,6 +1241,20 @@ def main(argv=None):
                         help="sample this live jawn-web host pid's idle cost as JSON and exit (A11.2)")
     parser.add_argument("--measure-seconds", type=float, default=4.0,
                         help="sample window for --measure-pid (default 4)")
+    parser.add_argument("--capture", metavar="OUT", default="",
+                        help="render the real Manager page once through "
+                             "jawn-web to OUT (PNG, or PPM for a .ppm path) "
+                             "and exit")
+    parser.add_argument("--mode", choices=CAPTURE_MODES, default="",
+                        help="Manager layout mode to switch to before the "
+                             "--capture frame")
+    parser.add_argument("--settle-ms", type=int, default=None,
+                        help="page settle window in ms for --capture "
+                             "(default %d, or %d for a canvas --mode)"
+                             % (DEFAULT_CAPTURE_SETTLE_MS,
+                                CAPTURE_LAYOUT_SETTLE_MS))
+    parser.add_argument("--json", action="store_true",
+                        help="print the --capture record as one JSON line")
     # Shell flags the other engines take (--webview, --no-start, --call, ...)
     # are engine-specific; ignore them so the same session line works for all.
     args, _unknown = parser.parse_known_args(argv)
@@ -968,6 +1267,9 @@ def main(argv=None):
         sample = sample_host(args.measure_pid, seconds=seconds)
         print(json.dumps(sample))
         return 0 if sample.get("ok") else 1
+
+    if args.capture:
+        return capture_main(args)
 
     settings = core.load_settings()
     jawn_dir = os.path.expanduser(

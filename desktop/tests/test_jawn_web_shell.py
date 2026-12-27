@@ -1,3 +1,4 @@
+#!/usr/bin/env python3
 """Tests for the jawn-web desktop shell adapter (job 00000248).
 
 Pure checks of the injected record/bridge shim, the host argv, the bridge
@@ -434,6 +435,151 @@ class WindowDimensionTests(unittest.TestCase):
         args = unittest.mock.Mock(width=None, height=None)
         self.assertEqual(shell.resolve_window_dimensions(args, None),
                          (shell.DEFAULT_WIDTH, shell.DEFAULT_HEIGHT))
+
+
+class JawnWebProgressCaptureTests(unittest.TestCase):
+    """--capture: the repeatable WebUI progress screenshot path."""
+
+    def test_capture_mode_script_saves_the_layout_and_draws_it(self):
+        js = shell.capture_mode_script("desk")
+        self.assertIn("localStorage.setItem('layout', mode)", js)
+        self.assertIn('var mode = "desk"', js)
+        self.assertIn("graphicalize(response)", js)
+        self.assertIn("deskShow()", js)
+        self.assertIn("jawnos_layout_loaded", js)
+        self.assertIn("jawnosLoadLayout", js)
+        self.assertIn("calculator()", js)
+        self.assertEqual(shell.capture_mode_script(""), "")
+        with self.assertRaises(ValueError):
+            shell.capture_mode_script("nope")
+
+    def test_inject_capture_mode_places_the_script_before_body(self):
+        html = "<html><body><p>x</p></body></html>"
+        out = shell.inject_capture_mode(html, "leaderboard")
+        self.assertIn('var mode = "leaderboard"', out)
+        self.assertLess(out.index("<script>"), out.index("</body>"))
+        self.assertEqual(shell.inject_capture_mode(html), html)
+        self.assertTrue(
+            shell.inject_capture_mode("<p>x</p>", "desk").endswith("</script>"))
+
+    def test_capture_argv_is_a_first_party_render_of_the_manager(self):
+        argv = shell.capture_argv(
+            "/opt/perl/web/jawn-web", "jawnjs",
+            "http://127.0.0.1:1234/manager", "/tmp/shot.ppm",
+            "/tmp/page.html", width=1280, height=800, settle_ms=2500)
+        self.assertEqual(argv[:2], ["/opt/perl/web/jawn-web", "render"])
+        self.assertEqual(argv[argv.index("--width") + 1], "1280")
+        self.assertEqual(argv[argv.index("--height") + 1], "800")
+        self.assertEqual(argv[argv.index("--runtime") + 1], "jawnjs")
+        self.assertEqual(argv[argv.index("--url") + 1],
+                         "http://127.0.0.1:1234/manager")
+        self.assertEqual(argv[argv.index("--settle-ms") + 1], "2500")
+        self.assertEqual(argv[argv.index("--out") + 1], "/tmp/shot.ppm")
+        self.assertEqual(argv[-1], "/tmp/page.html")
+        self.assertIn("--first-party", argv)
+
+    def test_parse_capture_output_reads_scripts_and_pump_errors(self):
+        record = shell.parse_capture_output(
+            "jawn-web: JS runtime jawnjs ready\n"
+            "jawn-web: page scripts: 16 executed, 1 skipped, 2 failures\n"
+            "jawn-web: pump: [timer id=1] boom\n")
+        self.assertEqual(record["scripts_executed"], 16)
+        self.assertEqual(record["scripts_skipped"], 1)
+        self.assertEqual(record["scripts_failed"], 2)
+        self.assertEqual(record["pump_errors"], ["[timer id=1] boom"])
+        self.assertEqual(shell.parse_capture_output(""), {
+            "scripts_executed": 0, "scripts_skipped": 0,
+            "scripts_failed": 0, "pump_errors": []})
+
+    def test_capture_page_renders_and_records_mode_and_scripts(self):
+        tmp = tempfile.mkdtemp()
+        upstream_server = None
+        try:
+            class Upstream(http.server.BaseHTTPRequestHandler):
+                protocol_version = "HTTP/1.1"
+
+                def log_message(self, fmt, *args):
+                    return
+
+                def do_GET(self):
+                    body = b"<html><body><p>manager</p></body></html>"
+                    self.send_response(200)
+                    self.send_header("Content-Type", "text/html")
+                    self.send_header("Content-Length", str(len(body)))
+                    self.end_headers()
+                    self.wfile.write(body)
+
+            upstream_server = http.server.ThreadingHTTPServer(
+                ("127.0.0.1", 0), Upstream)
+            threading.Thread(target=upstream_server.serve_forever,
+                             daemon=True).start()
+            upstream = "http://127.0.0.1:%d" % upstream_server.server_address[1]
+            host = os.path.join(tmp, "jawn-web")
+            with open(host, "w", encoding="utf-8") as handle:
+                handle.write(
+                    "#!/bin/sh\nout=''; last=''\n"
+                    "while [ $# -gt 0 ]; do\n"
+                    "  case \"$1\" in --out) out=\"$2\"; shift 2;;\n"
+                    "    *) last=\"$1\"; shift;; esac\n"
+                    "done\n"
+                    "cp \"$last\" \"$out.page.html\"\n"
+                    "printf 'P6\\n1 1\\n255\\n\\377\\0\\0' > \"$out\"\n"
+                    "echo 'jawn-web: page scripts: 16 executed, 0 skipped, "
+                    "0 failures' >&2\n")
+            os.chmod(host, 0o755)
+            jar = http.cookiejar.CookieJar()
+            opener = urllib.request.build_opener(
+                urllib.request.HTTPCookieProcessor(jar))
+            out = os.path.join(tmp, "progress.png")
+            record = shell.capture_page(
+                out, host, "jawnjs", upstream + "/manager", width=1280,
+                height=800, settle_ms=600, mode="desk", opener=opener,
+                jar=jar, upstream=upstream)
+            self.assertTrue(record["ok"], record)
+            self.assertEqual(record["mode"], "desk")
+            self.assertEqual(record["scripts_executed"], 16)
+            self.assertEqual(record["scripts_failed"], 0)
+            self.assertIn(record["format"], ("png", "ppm"))
+            self.assertGreater(record["bytes"], 0)
+            self.assertTrue(record["out"].startswith(out))
+            with open(out + ".ppm.page.html", encoding="utf-8") as handle:
+                page = handle.read()
+            self.assertIn('var mode = "desk"', page)
+            self.assertIn("window.JawnDesktop.engine", page)
+        finally:
+            if upstream_server is not None:
+                upstream_server.shutdown()
+                upstream_server.server_close()
+            shutil.rmtree(tmp, ignore_errors=True)
+
+    def test_cli_capture_prints_the_json_record(self):
+        record = {"ok": True, "out": "/tmp/x.png", "format": "png",
+                  "bytes": 12, "mode": "desk", "runtime": "jawnjs",
+                  "scripts_executed": 16, "scripts_failed": 0,
+                  "pump_errors": []}
+        with unittest.mock.patch.object(
+                shell.core, "load_settings",
+                return_value={"jawn_dir": "/tmp"}), \
+             unittest.mock.patch.object(
+                 engine, "jawn_web_host", return_value="/opt/jawn-web"), \
+             unittest.mock.patch.object(
+                 shell, "probe_facts",
+                 return_value={"available": True,
+                               "runtime": {"selected": "jawnjs"}}), \
+             unittest.mock.patch.object(
+                 shell, "login_session",
+                 return_value=(None, None, "https://host:3000")), \
+             unittest.mock.patch.object(
+                 shell, "capture_page", return_value=record) as captured:
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                code = shell.main(["--capture", "/tmp/x.png", "--mode",
+                                   "desk", "--settle-ms", "1200", "--json"])
+        self.assertEqual(code, 0)
+        self.assertEqual(json.loads(out.getvalue())["out"], "/tmp/x.png")
+        self.assertEqual(captured.call_args.args[0], "/tmp/x.png")
+        self.assertEqual(captured.call_args.kwargs["mode"], "desk")
+        self.assertEqual(captured.call_args.kwargs["settle_ms"], 1200)
 
 
 if __name__ == "__main__":

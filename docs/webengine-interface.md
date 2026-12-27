@@ -242,6 +242,21 @@ setting or `--engine`, with no code change. The standalone host restores saved
 defaults, and the resolved size is what the Shell passes to the host. Tests:
 `desktop/tests/test_jawn_web_shell.py` and `t/2175-jawn-web-desktop-shell.t`.
 
+**jawn-web progress capture (2026-12-27, job 00000470):** `jawn_web_shell
+--capture OUT` renders the authenticated Manager page once through the staged
+host's `render` path (no Wayland session needed) and writes OUT as PNG when
+ImageMagick is installed, else OUT.ppm. `--mode NAME` saves the Manager layout
+and drives the page's own layout switch (`desk`, `leaderboard`, `clockface`,
+`calendar`, `narrator`, `timeline`, `continent`); a canvas layout loads its
+printers lazily, so a canvas mode gets a longer default settle (12000 ms) than
+the desk (2500 ms). `--settle-ms N` overrides it and `--json` prints the
+capture record (out/format/bytes, mode, size, the page's script counts and pump
+errors). The capture default size is 1280x800; `--width`/`--height` override it,
+and `--runtime` picks the host's JS backend. A canvas mode whose layout the
+page cannot draw in the current render path stays on the saved layout and the
+record's `pump_errors`/`stderr_tail` names the page error. Tests:
+`desktop/tests/test_jawn_web_shell.py`.
+
 **jawn-web laptop measurement (2026-12-25, job 00000249):** the real Manager
 page was loaded on the laptop through the adapter's render/offscreen path
 (XFCE/X11; no Wayland compositor there): ticket login and a 164 KB Manager
