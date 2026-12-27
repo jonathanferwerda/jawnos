@@ -910,6 +910,9 @@ sub clothesline_head_build {
 	my ($scan, $server_time, %opt) = @_;
 	$scan = {} unless ref $scan eq 'HASH';
 	$server_time = &rightNow() unless defined $server_time && $server_time =~ /^\d+$/;
+	# The head's clock is the house clock: the wave parts, the horizon and the
+	# night guard are the person's day, not the worker's zone.
+	my $restore = &clock_zone_adopt(&clock_zone_house());
 	my $line = ref $opt{'line'} eq 'ARRAY' ? $opt{'line'} : [];
 	my $say = ref $opt{'say'} eq 'HASH' ? $opt{'say'} : {};
 	my $next_wave = $opt{'next_wave'} ? 1 : 0;
@@ -959,6 +962,7 @@ sub clothesline_head_build {
 	# are never trimmed.
 	$anticipated = &clothesline_head_horizon($anticipated, $scan, $server_time, $say, $current_wave, $current_subwave);
 	$anticipated = &clothesline_night_guard($anticipated, $scan, $server_time, $say);
+	$restore->() if $restore;
 	return { head => $anticipated, wave => $current_wave, subwave => $current_subwave, list => $anticipation->{'list'} || [] };
 }
 
@@ -2082,7 +2086,14 @@ sub clothesline_anticipatory_forecast {
 			($seq, $waves, $times, $start) = (\@sq, \@wv, \@tm, $tm[0]);
 		}
 		else {
-			my $canon = &clothesline_sequence_canonical($scan->{'sessions'}, $scan->{'start_app'});
+			my $wake_hour;
+			if (ref $scan->{'apps'} eq 'HASH' && defined $scan->{'start_app'}) {
+				my $wake_row = $scan->{'apps'}{ $scan->{'start_app'} };
+				$wake_hour = 0 + $wake_row->{'hour'}
+					if ref $wake_row eq 'HASH' && defined $wake_row->{'hour'} && $wake_row->{'hour'} =~ /^\d+$/;
+			}
+			my $canon = &clothesline_sequence_canonical($scan->{'sessions'}, $scan->{'start_app'}, undef,
+				(defined $wake_hour ? (wake_hour => $wake_hour) : ()));
 			next unless ref $canon eq 'HASH' && ref $canon->{'seq'} eq 'ARRAY' && @{ $canon->{'seq'} }
 				&& ref $canon->{'times'} eq 'ARRAY' && @{ $canon->{'times'} };
 			$seq = $canon->{'seq'};

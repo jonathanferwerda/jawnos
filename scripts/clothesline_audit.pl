@@ -484,7 +484,14 @@ if ($replay) {
 			my $scan = &subs::clothesline_routine_scan(\@past, $t, live => $live, %opt);
 			my $ant = &subs::clothesline_sequence_anticipate($scan, $t, limit => 8, next_wave => $next_wave);
 			$ant->{'list'} = $head_order->($scan, $t, $ant);
-			my $canon = &subs::clothesline_sequence_canonical($scan->{'sessions'}, $scan->{'start_app'});
+			my $wake_hour;
+			if (ref $scan->{'apps'} eq 'HASH' && defined $scan->{'start_app'}) {
+				my $wake_row = $scan->{'apps'}{ $scan->{'start_app'} };
+				$wake_hour = 0 + $wake_row->{'hour'}
+					if ref $wake_row eq 'HASH' && defined $wake_row->{'hour'} && $wake_row->{'hour'} =~ /^\d+$/;
+			}
+			my $canon = &subs::clothesline_sequence_canonical($scan->{'sessions'}, $scan->{'start_app'}, undef,
+				(defined $wake_hour ? (wake_hour => $wake_hour) : ()));
 			my $day_start = (ref $scan->{'day'} eq 'HASH' && defined $scan->{'day'}{'start'}) ? $scan->{'day'}{'start'}
 				: (ref $scan->{'current'} eq 'HASH' && defined $scan->{'current'}{'start'}) ? $scan->{'current'}{'start'} : undef;
 			my $elapsed = defined $day_start ? $t - $day_start : undef;

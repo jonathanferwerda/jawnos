@@ -52,6 +52,7 @@ use Mojo::Collection;
 use JawnOSTest ();
 use RepoSource;
 use Mojo::JSON ();
+use POSIX ();
 {
     package FakeClotheslineRows;
     sub new { my ($class, $rows) = @_; bless { rows => $rows }, $class }
@@ -171,6 +172,49 @@ is_deeply($samecanon->{'waves'}, [0, 0, 0, 1],
 my $samesub = subs::clothesline_sequence_subwaves($samecanon->{'times'}, $samecanon->{'waves'}, 90 * 60 * 1000);
 is_deeply($samecanon->{'waves'}, [0, 0, 0, 1], 'the main wave shape is still the five parts');
 is_deeply($samesub, [0, 0, 1, 2], 'a long same-part pause is a subwave, and the part change is another');
+
+# --- the wave parts are the house clock, not the host's ----------------------
+# 16:30 and 17:15 in the house zone cross Afternoon into Evening: two waves.
+# Read on a UTC host the same two moments (21:30 and 22:15) both look like
+# Night and collapse into one wave. The head build adopts the house zone so the
+# rail, the forecast and the audit agree on wave numbering.
+my $tzbase = JawnOSTest::ts(2026, 11, 16, 21, 30);
+my $tz_head = sub {
+	my $sc = {
+		apps => { a => { due => 1, hour => 16 }, b => { due => 1, hour => 17 } },
+		sessions => [ { seq => [qw(a b)], times => [ $tzbase, $tzbase + (45 * 60000) ], start => $tzbase } ],
+		start_app => 'a',
+		current => { start => $tzbase }, day => { start => $tzbase },
+		done => {}, done_ms => {}, running => {}, pause => 90 * 60 * 1000,
+	};
+	my $built = subs::clothesline_head_build($sc, $tzbase, line => [], next_wave => 1,
+		model => { gtotal => 1, trans => {}, from => {} });
+	return [ map { $_->{'wave'} } @{ $built->{'list'} || [] } ];
+};
+is_deeply($tz_head->(), [0, 1], 'the head reads the wave parts on the house clock, not the box UTC');
+{
+	local $ENV{TZ} = 'Asia/Tokyo';
+	POSIX::tzset();
+	is_deeply($tz_head->(), [0, 1], 'and the same wave numbering in another host zone');
+}
+POSIX::tzset();
+
+# A slice whose first steps fall before the learned wake hour keeps them in the
+# Night wave: the wake hour comes from the day's learned opener, not the slice's
+# own first time (06:30 would read as Morning against a 06:00 wake).
+my $wkh_base = JawnOSTest::ts(2026, 11, 16, 10, 0);   # 05:00 in the house zone
+my $wkh_scan = {
+	apps => { early => { due => 1, hour => 5 }, wake_up => { due => 1, hour => 7 }, coffee => { due => 1, hour => 7 } },
+	start_app => 'wake_up',
+	sessions => [ { seq => [qw(early wake_up coffee)],
+		times => [ $wkh_base, $wkh_base + (90 * 60000), $wkh_base + (135 * 60000) ], start => $wkh_base } ],
+	current => { start => $wkh_base }, day => { start => $wkh_base },
+	done => {}, done_ms => {}, running => {}, pause => 90 * 60 * 1000,
+};
+my $wkh = subs::clothesline_head_build($wkh_scan, $wkh_base, line => [], next_wave => 1,
+	model => { gtotal => 1, trans => {}, from => {} });
+is_deeply([ map { $_->{'wave'} } @{ $wkh->{'list'} || [] } ], [0, 1],
+	'the learned wake hour keeps a pre-wake step in the Night wave');
 
 # An evening burst and a small-hours waking are one Night main wave but two
 # subwaves. The far waking pills are not pulled into the evening head; after the

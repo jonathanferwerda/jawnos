@@ -2261,7 +2261,11 @@ sub clothesline_day_segments {
 		@sessions = @sessions[-$keep .. -1] if @sessions > $keep;
 		$p->{'sessions'} = \@sessions;
 		$p->{'start_app'} = &clothesline_sequence_start_app(\@sessions);
-		$p->{'canonical'} = &clothesline_sequence_canonical(\@sessions, $p->{'start_app'});
+		# the profile's learned night end is the wake hour, so a pre-wake step keeps its Night wave
+		my $wake_hour = (defined $p->{'stop_hour'} && $p->{'stop_hour'} =~ /^\d+(?:\.\d+)?$/)
+			? int($p->{'stop_hour'} + 0.5) % 24 : undef;
+		$p->{'canonical'} = &clothesline_sequence_canonical(\@sessions, $p->{'start_app'}, undef,
+			(defined $wake_hour ? (wake_hour => $wake_hour) : ()));
 		my $pause = 6 * 3600 * 1000;
 		if (@gaps) {
 			my @sorted = sort { $a <=> $b } @gaps;
@@ -2709,17 +2713,23 @@ sub clothesline_sequence_pause {
 # gave no clock at all still splits on the day's own pause. `$count` is the
 # day's step count, which may outrun the times when a caller handed some only.
 sub clothesline_sequence_waves {
-	my ($times, $gap, $count) = @_;
+	my ($times, $gap, $count, $wake_hour) = @_;
 	my @waves;
 	return \@waves unless ref $times eq 'ARRAY';
 	$count = scalar @{$times} unless defined $count;
 	$gap = 90 * 60 * 1000 unless defined $gap && $gap > 0;
-	my ($wave, $last, $wake_hour);
+	$wake_hour = undef unless defined $wake_hour && $wake_hour =~ /^\d+$/;
+	# The learned wake hour is passed in from the day's opener; a bare slice
+	# falls back to its own first time. The caller reads the clock in the house
+	# zone (clothesline_head_build, the week and the forecast adopt it).
+	my ($wave, $last);
 	$wave = 0;
-	for my $ms ( @{$times} ) {
-		next unless defined $ms && $ms =~ /^\d/ && $ms > 0;
-		$wake_hour = (localtime(int($ms / 1000)))[2];
-		last;
+	if (!defined $wake_hour) {
+		for my $ms ( @{$times} ) {
+			next unless defined $ms && $ms =~ /^\d/ && $ms > 0;
+			$wake_hour = (localtime(int($ms / 1000)))[2];
+			last;
+		}
 	}
 	for my $i ( 0 .. $count - 1 ) {
 		my $part;
@@ -2840,7 +2850,8 @@ sub clothesline_sequence_canonical {
 		# day pauses before the next. The pause is the day's own (see
 		# clothesline_sequence_pause), unless the caller pinned the gap.
 		my $gap = &clothesline_sequence_pause(\@times, $wave_gap);
-		my $waves = &clothesline_sequence_waves(\@times, $gap, scalar @seq);
+		my $wake_hour = (defined $opt{'wake_hour'} && $opt{'wake_hour'} =~ /^\d+$/) ? 0 + $opt{'wake_hour'} : undef;
+		my $waves = &clothesline_sequence_waves(\@times, $gap, scalar @seq, $wake_hour);
 		push @full, \@seq;
 		push @full_times, \@times;
 		push @full_waves, $waves;
@@ -3090,7 +3101,14 @@ sub clothesline_sequence_anticipate {
 		$canonical_times = $opt{'times'};
 	}
 	else {
-		my $canonical = $opt{'canonical'} || &clothesline_sequence_canonical($sessions, $scan->{'start_app'});
+		my $wake_hour;
+		if (ref $scan->{'apps'} eq 'HASH' && defined $scan->{'start_app'}) {
+			my $wake_row = $scan->{'apps'}{ $scan->{'start_app'} };
+			$wake_hour = 0 + $wake_row->{'hour'}
+				if ref $wake_row eq 'HASH' && defined $wake_row->{'hour'} && $wake_row->{'hour'} =~ /^\d+$/;
+		}
+		my $canonical = $opt{'canonical'} || &clothesline_sequence_canonical($sessions, $scan->{'start_app'}, undef,
+			(defined $wake_hour ? (wake_hour => $wake_hour) : ()));
 		$seq = ref $canonical eq 'HASH' ? $canonical->{'seq'} : $canonical;
 		$waves = (ref $canonical eq 'HASH' && ref $canonical->{'waves'} eq 'ARRAY') ? $canonical->{'waves'} : undef;
 		$canonical_times = (ref $canonical eq 'HASH' && ref $canonical->{'times'} eq 'ARRAY') ? $canonical->{'times'} : undef;

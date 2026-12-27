@@ -864,7 +864,10 @@ sub action_99725 {
 		});
 	}
 	my $now = &subs::rightNow();
+	# the wave parts read the house clock, not the worker's zone
+	my $zone_restore = eval { &subs::clock_zone_adopt(&subs::clock_zone_house()) };
 	my $anticipation = eval { &subs::clothesline_sequence_anticipate($daily, $now, limit => 5) } || {};
+	$zone_restore->() if ref $zone_restore eq 'CODE';
 	my $head = ref $anticipation->{'list'} eq 'ARRAY' ? $anticipation->{'list'} : [];
 	my @items;
 	foreach my $row ( @{$head} ) {
