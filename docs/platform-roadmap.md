@@ -499,6 +499,19 @@ shell is still to do.
   platform permissions belong in the app, not in a terminal or a container log.
 - A support matrix (OS versions, CPU architectures, known hardware limits).
 
+#### Windows support matrix (2026-12-27)
+
+| Area | Verified / supported | Minimum or in progress | Not in v1 / not yet |
+|---|---|---|---|
+| Operating system | Windows 11 x64, exercised on VM200 (`win11-p0`, 4 cores/8 GB) through installer v0.1.2695 and MSI v0.1.4187; VM retired 2026-12-25 and can be recreated for the next run | Windows 10 21H2+ x64 is the proposed minimum (Q9); CI wheel minima still to verify; the pipe fallback removes the ConPTY 1809 floor | Windows 10 pre-21H2 is below the proposed minimum |
+| CPU architecture | x64 (x86_64) | - | Windows ARM64 and 32-bit x86 (Q9: no ARM64 in v1) |
+| Install and runtime | Per-user `Setup.exe` (Inno Setup 6) and an MSI for managed deployment; bundled Strawberry Perl plus local speech (Piper) and the VC++ 2015-2022 x64 runtime; no WSL or Docker | Authenticode signing via SignPath when the certificate/token is set; reproducible Strawberry runtime build (P3) | MSIX is rejected (D4); no system-wide installer |
+| House ports and network | Default house port 45545 plus the wss, watch/arm, bestow and coms companions; program-scoped private firewall rule; LAN, tailnet and loopback | Third-party firewall prompts allowed on private networks | Exposing the house port to the public internet |
+| Devices and radio | IPP printers, USB serial boards and the BLE bridge architecture; acceptance rig: Windows 11 x64 mini PC, BLE 5 adapter, NUS watch/board, USB serial board, printer and audio device | Native WinRT BLE central backend and the remaining P4 platform backends (spooler, notifications, serial, DNS-SD); until WinRT BLE lands, the bridge runs on a phone or Linux peer | Windows PC as the BLE central for watch, deck or Pico before the WinRT backend ships |
+| Audio and voice | Default Windows playback device; bundled TTS (Piper) and VC++ 2015-2022 x64 runtime; microphone for the Guide and voice commands | Microphone and Bluetooth permissions in Windows Settings | Pro-audio/ASIO is the separate studio-audio lane, not part of first-run |
+
+The matrix records what was actually exercised rather than a blanket guarantee: the VM200 install, upgrade, uninstall and seed/ticket checks are dated in P3, and the hardware-lane row is the acceptance rig for the next real-machine run. Headless coverage is the Windows CI runner (`perl -c`, platform unit tests, offscreen Qt) and `scripts/platform_probe.pl --probe`; a real Qt WebEngine view and the hardware lane remain the UI and device acceptance.
+
 ## 9. Test and hardware strategy (2026-12-25)
 
 The Windows test box was **VM200** (`win11-p0`, Windows 11 x64, 4 cores/8 GB, on ks5); it was
