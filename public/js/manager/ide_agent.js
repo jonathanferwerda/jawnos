@@ -2082,6 +2082,8 @@ $(document).on('click', '#ide_claims .claim_audit_chip[data-panel-filter-sort]',
 // The chosen team is remembered in this browser and re-applied after each
 // three-second board poll swap, so an open team stays open.
 var ideTeamOpenKey = 'ide_team_open';
+var ideTeamOpenShown = '';
+var ideTeamOpenAnimTimer = null;
 function ideTeamOpenSaved() {
 	var id = '';
 	try { id = localStorage.getItem(ideTeamOpenKey) || ''; } catch (e) {}
@@ -2092,21 +2094,54 @@ function ideTeamOpenPaint(pane, id) {
 	pane.find('.claim_team').each(function () {
 		var card = $(this);
 		var open = !!id && (card.attr('data-team-id') || '') === id;
+		var was = card.hasClass('is_open');
 		card.toggleClass('is_open', open);
 		card.closest('.claim_peasantry_team_slot').toggleClass('is_open', open);
 		card.find('.claim_team_open').first().attr('aria-expanded', open ? 'true' : 'false');
+		if (open && !was && ideTeamOpenShown !== id) {
+			ideTeamOpenShown = id;
+			card.removeClass('is_closing').addClass('is_opening');
+		}
+		if (!open) { card.removeClass('is_closing is_opening'); }
 	});
+	if (ideTeamOpenAnimTimer) { clearTimeout(ideTeamOpenAnimTimer); ideTeamOpenAnimTimer = null; }
+	if (id) {
+		ideTeamOpenAnimTimer = setTimeout(function () {
+			ideTeamOpenAnimTimer = null;
+			pane.find('.claim_team.is_opening').removeClass('is_opening');
+		}, 260);
+	}
 }
 function ideTeamOpenApply(pane) {
 	if (!pane || !pane.length) { pane = $('#ide_claims'); }
 	if (!pane.length) { return; }
 	ideTeamOpenPaint(pane, ideTeamOpenSaved());
 }
+function ideTeamOpenClose(pane) {
+	if (!pane || !pane.length) { pane = $('#ide_claims'); }
+	var open = pane.find('.claim_team.is_open');
+	try { localStorage.removeItem(ideTeamOpenKey); } catch (e) {}
+	ideTeamOpenShown = '';
+	if (!open.length) { return; }
+	open.each(function () {
+		var card = $(this);
+		card.removeClass('is_opening is_open').addClass('is_closing');
+		card.closest('.claim_peasantry_team_slot').removeClass('is_open');
+		card.find('.claim_team_open').first().attr('aria-expanded', 'false');
+	});
+	var finished = false;
+	var done = function () {
+		if (finished) { return; }
+		finished = true;
+		open.each(function () { $(this).removeClass('is_closing'); });
+	};
+	open.find('.claim_team_detail').one('animationend', done);
+	setTimeout(done, 360);
+}
 function ideTeamOpenToggle(team, pane) {
 	team = String(team || '');
-	if (!team) { return; }
-	var next = ideTeamOpenSaved() === team ? '' : team;
-	try { localStorage.setItem(ideTeamOpenKey, next); } catch (e) {}
+	if (!team || ideTeamOpenSaved() === team) { ideTeamOpenClose(pane); return; }
+	try { localStorage.setItem(ideTeamOpenKey, team); } catch (e) {}
 	ideTeamOpenApply(pane);
 }
 $(document).on('click', '#ide_claims .claim_team_open', function (e) {
@@ -2130,14 +2165,14 @@ $(document).on('click', '#ide_claims .claim_team_detail', function (e) {
 });
 $(document).on('click', '#ide_claims .claim_team.is_open', function (e) {
 	if ($(e.target).closest('.claim_team_detail').length) { return; }
-	ideTeamOpenToggle('', $(this).closest('#ide_claims'));
+	ideTeamOpenClose($(this).closest('#ide_claims'));
 });
 $(document).on('keydown', function (e) {
 	if (e.key !== 'Escape') { return; }
 	var open = $('#ide_claims .claim_team.is_open');
 	if (!open.length) { return; }
 	e.preventDefault();
-	ideTeamOpenToggle('', open.closest('#ide_claims'));
+	ideTeamOpenClose(open.closest('#ide_claims'));
 });
 var ideTeamDragAgent = '';
 var ideTeamDragFrom = '';
