@@ -374,6 +374,14 @@
 	#ide_claims .claim_team_ack, #ide_claims .claim_team_result { padding:1px 6px; font-size:11px; }
 	#ide_claims .claim_team_assign_form { display:flex; flex-wrap:wrap; gap:6px; align-items:center; margin:6px 0; }
 	#ide_claims .claim_team_assign_form select, #ide_claims .claim_team_assign_form input { min-width:86px; padding:3px 6px; border:1px solid var(--line); border-radius:6px; background:var(--panel); color:inherit; font:inherit; font-size:12px; }
+  #ide_claims .claim_team_prompt { margin:8px 0 4px; }
+  #ide_claims .claim_team_prompt_form { display:flex; flex-direction:column; gap:5px; }
+  #ide_claims .claim_team_prompt_label { font-size:12px; font-weight:600; }
+  #ide_claims .claim_team_prompt_form textarea { width:100%; min-height:54px; resize:vertical; padding:6px 8px; border:1px solid var(--line); border-radius:8px; background:var(--panel); color:inherit; font:inherit; font-size:12.5px; line-height:1.4; box-sizing:border-box; }
+  #ide_claims .claim_team_prompt_form textarea:focus { border-color:var(--ide-accent); outline:none; }
+  #ide_claims .claim_team_prompt_row { display:flex; flex-wrap:wrap; align-items:center; gap:8px; }
+  #ide_claims .claim_team_prompt_row button { padding:3px 10px; font-size:12px; }
+  #ide_claims .claim_team_prompt_row .intelligence_sub { font-size:11.5px; }
 	#ide_claims .claim_team_make_leader { padding:0 5px; font-size:11px; }
 	#ide_claims .claim_team_play { padding:1px 7px; font-size:12px; }
 	#ide_claims .claim_team_play:hover { border-color:var(--ide-accent); }

@@ -331,6 +331,8 @@ sub action_92019 {
 	my $team = $c->param('team') // '';
 	$team =~ s/[^A-Za-z0-9_-]//g;
 	$opts{'team'} = $team if length $team;
+	my $team_prompt = $c->param('team_prompt');
+	$opts{'team_prompt'} = $team_prompt if defined $team_prompt && !ref $team_prompt && length $team_prompt;
 	my %config;
 	for my $key (qw(model thinking thinking_level folder access auto_approve)) {
 		my $value = $c->param($key);
@@ -412,6 +414,8 @@ sub action_92021 {
 	my $team = $c->param('team') // '';
 	$team =~ s/[^A-Za-z0-9_-]//g;
 	$opts{'team'} = $team if length $team;
+	my $team_prompt = $c->param('team_prompt');
+	$opts{'team_prompt'} = $team_prompt if defined $team_prompt && !ref $team_prompt && length $team_prompt;
 	my %config;
 	for my $key (qw(model thinking thinking_level folder access auto_approve)) {
 		my $value = $c->param($key);
@@ -1994,6 +1998,38 @@ sub action_92040 {
 		ok => ($ans->{'ok'} ? 1 : 0), team => $team,
 		($ans->{'error'} ? (error => $ans->{'error'}) : ()),
 	}, status => ($ans->{'ok'} ? 200 : 400));
+}
+
+# POST /manager/intelligence/claims/team/prompt
+#
+# Save (or clear when prompt is empty) a team's system prompt: the mission
+# context prepended to every job Play starts and to manual assignments, so each
+# agent on the team is told what the team is doing. Nudges open board pages.
+sub action_92044 {
+	my $c = shift;
+	my $common = _claims_team_common();
+	unless (length $common) {
+		$c->render(json => { ok => 0, error => 'The claims board is not in a git checkout.' }, status => 400);
+		return;
+	}
+	my $team = _claims_team_trim($c->param('team') // $c->param('id'));
+	unless (length $team) {
+		$c->render(json => { ok => 0, error => 'prompt wants a team id' }, status => 400);
+		return;
+	}
+	my $prompt = $c->param('prompt');
+	$prompt = '' unless defined $prompt && !ref $prompt;
+	my ($res, $err) = eval { &subs::agent_team_prompt_set($common, $team, $prompt) };
+	$err ||= $@ unless defined $err && length $err;
+	if (!ref $res || (defined $err && length $err)) {
+		$c->render(json => { ok => 0, error => ($err || 'could not save the team prompt') }, status => 400);
+		return;
+	}
+	eval { &Websocket::send('server', { agent_claims => 'changed' }) };
+	$c->render(json => {
+		ok => 1, team => $team,
+		system_prompt => ($res->{'system_prompt'} // ''),
+	});
 }
 
 # POST /manager/intelligence/claims/report

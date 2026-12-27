@@ -57,6 +57,10 @@ sub agent_team_assign_job {
 	$corr = agent_team_correlation_id() unless length $corr;
 	my $text = _assign_trim($o{'text'});
 	my $body = length $text ? "job $jid: $text" : "job $jid";
+	my $brief = _assign_trim($roster->{'system_prompt'});
+	if (length $brief) {
+		$body = "Team context: " . $brief . "\n\n" . $body;
+	}
 	my ($m, $serr) = agent_team_send($common, $id, $from, "team:$id/$worker", $body,
 		type => 'assign', priority => 'high', correlation_id => $corr, job => $jid);
 	return (undef, $serr) if $serr;
@@ -183,6 +187,25 @@ sub agent_team_play_set {
 		}
 		agent_team_save($common, $roster);
 		return ({ ok => 1, team => $id, play => ($roster->{'play'} || {}) }, '');
+	});
+}
+
+sub agent_team_prompt_set {
+	my ($common, $id, $prompt) = @_;
+	$id = _assign_trim($id);
+	return (undef, 'team id required') unless length $id;
+	return agent_team_with_lock($common, sub {
+		my ($roster, $err) = agent_team_load($common, $id);
+		return (undef, $err) if $err;
+		$prompt = _assign_trim($prompt);
+		if (length $prompt) {
+			$roster->{'system_prompt'} = substr($prompt, 0, 4000);
+		}
+		else {
+			delete $roster->{'system_prompt'};
+		}
+		agent_team_save($common, $roster);
+		return ({ ok => 1, team => $id, system_prompt => ($roster->{'system_prompt'} // '') }, '');
 	});
 }
 

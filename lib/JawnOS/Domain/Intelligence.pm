@@ -870,6 +870,7 @@ my $_claim_view = sub {
 			leader => $_claim_text->($t->{'leader'}),
 			root_job => $_claim_text->($t->{'root_job'}),
 			task => $_claim_text->($t->{'task'}),
+			system_prompt => $_claim_block->($t->{'system_prompt'}, 4000),
 			epoch => int($t->{'epoch'} || 0),
 			created_at => int($t->{'created_at'} || 0),
 			updated_at => int($t->{'updated_at'} || 0),
@@ -1749,7 +1750,7 @@ sub intelligence_claim_thread_start {
 		my $host = &intelligence_claim_remote_host(claim_host => $opts{'claim_host'});
 		if (length $host) {
 			my %p = ( id => $id );
-			for my $k (qw(prompt source host team agent)) {
+			for my $k (qw(prompt source host team team_prompt agent)) {
 				$p{$k} = $opts{$k} if defined $opts{$k} && !ref $opts{$k} && length $opts{$k};
 			}
 			my %copy;
@@ -1817,6 +1818,16 @@ sub intelligence_claim_thread_start {
 	return { ok => 0, error => 'the prompt is empty' } unless length $prompt;
 	$prompt = substr($prompt, 0, 16000);
 
+	if (defined $opts{'team_prompt'} && !ref $opts{'team_prompt'} && length $opts{'team_prompt'}) {
+		my $brief = "$opts{'team_prompt'}";
+		$brief =~ s/^\s+|\s+$//g;
+		if (length $brief) {
+			my $prefix = "Team system prompt:\n" . $brief . "\n\n";
+			my $room = 16000 - length($prefix);
+			$room = 1000 if $room < 1000;
+			$prompt = $prefix . substr($prompt, 0, $room);
+		}
+	}
 	my ($host, $rm, $host_err) = ('local', undef, undef);
 	if (ref $opts{'host_resolve'} eq 'CODE') {
 		($host, $rm, $host_err) = $opts{'host_resolve'}->($conversation, $opts{'host'});
@@ -2049,6 +2060,9 @@ sub intelligence_claim_team_play {
 		$call_opts{$k} = $opts{$k} if exists $opts{$k};
 	}
 	$call_opts{'team'} = $team;
+	my $team_prompt = (defined $roster->{'system_prompt'} && !ref $roster->{'system_prompt'}) ? "$roster->{'system_prompt'}" : '';
+	$team_prompt =~ s/^\s+|\s+$//g;
+	$call_opts{'team_prompt'} = $team_prompt if length $team_prompt;
 	for my $it (@jobs) {
 		my $jid = $it->{'job'};
 		if (scalar(@started) >= $conc) {

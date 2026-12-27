@@ -220,4 +220,54 @@ my $docs = read_file("$root/docs/agent-teams.md");
 like($docs, qr/Peasantry S17/, 'docs/agent-teams.md records the S17 work');
 like($docs, qr/intelligence_claim_team_play/, 'docs/agent-teams.md records intelligence_claim_team_play');
 
+# ---- team system prompt: brief saved on the roster and sent to agents --------
+{
+	no warnings 'redefine';
+	my ($pset, $perr) = subs::agent_team_prompt_set($common, 'web', 'Build the Teams brief feature; keep slices disjoint.');
+	ok($pset && $pset->{ok}, 'team prompt saved') or diag($perr // '');
+	my ($wroster) = subs::agent_team_load($common, 'web');
+	is($wroster->{system_prompt}, 'Build the Teams brief feature; keep slices disjoint.', 'the prompt persists on the roster');
+
+	subs::agent_team_create($common, id => 'team3', leader => 'lead-three');
+	subs::intelligence_claim_team_queue('team3', '00000503', common => $common);
+	subs::agent_team_prompt_set($common, 'team3', 'Shared mission for team3.');
+	my @prompt_started;
+	local *subs::intelligence_claim_thread_start = sub {
+		my ($id, %o) = @_;
+		push @prompt_started, { id => $id, team_prompt => ($o{team_prompt} // '') };
+		return { ok => 1, id => $id, conversation => 'slice-' . $id, host => 'local', run => 1, queued => 1 };
+	};
+	my $pp = subs::intelligence_claim_team_play('team3', common => $common, concurrency => 1);
+	is($pp->{ok}, 1, 'prompt play is ok') or diag($pp->{error} // '');
+	is(scalar(@prompt_started), 1, 'one job started for the prompt team');
+	is($prompt_started[0]{team_prompt}, 'Shared mission for team3.', 'Play passes the team system prompt to thread start');
+
+	File::Path::make_path("$common/agent-claims/messages");
+	my ($ares, $aerr) = subs::agent_team_assign_job($common, 'web', worker => 'worker-a', job => '00000500', text => 'do the queue slice');
+	ok($ares && $ares->{ok}, 'assign_job with a brief sends') or diag($aerr // '');
+	my $amsg = '';
+	if (ref $ares && ref $ares->{message} eq 'HASH') { $amsg = $ares->{message}{text} // $ares->{message}{body} // ''; }
+	elsif (ref $ares && !ref $ares->{message}) { $amsg = $ares->{message}; }
+	like($amsg, qr/Team context:[\s\S]*?Build the Teams brief/, 'the assign message includes the team brief');
+
+	my ($clr, $clerr) = subs::agent_team_prompt_set($common, 'web', '   ');
+	ok($clr && $clr->{ok}, 'clearing the prompt is ok') or diag($clerr // '');
+	my ($wafter) = subs::agent_team_load($common, 'web');
+	ok(!exists $wafter->{system_prompt}, 'a blank prompt deletes the roster field');
+}
+
+# Route, controller, view, template, JS and Loader map for the prompt feature.
+like($routes, qr/\[\s*92044\s*,\s*'post'\s*,\s*'\/manager\/intelligence\/claims\/team\/prompt'\s*,\s*'action_92044'\s*\]/,
+	'the prompt route is 92044 POST /manager/intelligence/claims/team/prompt');
+like($controller, qr/sub\s+action_92044\b/, 'the controller defines the prompt action');
+like($controller, qr/agent_team_prompt_set/, 'the prompt action calls agent_team_prompt_set');
+like($intel, qr/system_prompt/, 'the board view shapes the team system prompt');
+like($intel, qr/team_prompt/, 'Play passes the team prompt to thread start');
+like($intel, qr/Team system prompt/, 'thread start prepends the brief to the agent prompt');
+like($loader, qr/agent_team_prompt_set/, 'Loader maps agent_team_prompt_set');
+like($board, qr/claim_team_prompt_form/, 'the team detail has a system prompt form');
+like($board, qr/name="prompt"/, 'the prompt form has a prompt textarea');
+like($js, qr/claims\/team\/prompt/, 'the JS posts the prompt route');
+like($js, qr/claim_team_prompt_form/, 'the JS binds the prompt form');
+
 done_testing();

@@ -2382,6 +2382,24 @@ $(document).on('click', '#ide_claims .claim_peasant_remove', function (e) {
 		el.closest('#ide_claims'), ideAgentT('Removing…'), ideAgentT('Worker removed'));
 });
 
+// Team system prompt: the per-team brief saved from the team detail drawer and
+// prepended to every job Play starts (and to manual assignments). The form lives
+// in the team detail, outside the .claim_team_controls forms the shared
+// create/assign submit handler binds, so it gets its own delegated handler.
+$(document).on('submit', '#ide_claims .claim_team_prompt_form', function (e) {
+	e.preventDefault();
+	e.stopPropagation();
+	var form = $(this);
+	var pane = form.closest('#ide_claims');
+	var team = form.attr('data-team-id') || '';
+	if (!team) { return; }
+	var ta = form.find('textarea[name="prompt"]');
+	var prompt = ta.length ? String(ta.val() || '') : '';
+	ideTeamAction('/manager/intelligence/claims/team/prompt', { team: team, prompt: prompt }, pane,
+		ideAgentT('Saving prompt…'), ideAgentT('Team prompt saved'),
+		function () { if (ta.length) { ta.trigger('blur'); } });
+});
+
 $(document).on('click', '#ide_claims .claim_team_play', function (e) {
 	e.preventDefault();
 	e.stopPropagation();
@@ -2522,6 +2540,19 @@ function ideClaimsRefresh(win) {
 				var had = document.activeElement === this;
 				searchHad.push({ key: key, focus: had, caret: had ? { start: this.selectionStart, end: this.selectionEnd } : null });
 			});
+			var promptDrafts = {};
+			var promptFocus = null;
+			target.find('.claim_team_prompt_form').each(function () {
+				var pf = $(this);
+				var ptid = pf.attr('data-team-id') || '';
+				var pta = pf.find('textarea[name="prompt"]');
+				if (!ptid || !pta.length) { return; }
+				var pel = pta[0];
+				promptDrafts[ptid] = pta.val();
+				if (document.activeElement === pel) {
+					promptFocus = { team: ptid, caret: { start: pel.selectionStart, end: pel.selectionEnd } };
+				}
+			});
 			target.html(response.html);
 			idePanelFiltersApply(w);
 			for (var si = 0; si < searchHad.length; si++) {
@@ -2537,6 +2568,24 @@ function ideClaimsRefresh(win) {
 			target.attr('data-signature', sig);
 			ideClaimsPanelPaint(w);
 			ideTeamMarkDraggable(target);
+			if (promptDrafts && Object.keys(promptDrafts).length) {
+				target.find('.claim_team_prompt_form').each(function () {
+					var rf = $(this);
+					var rtid = rf.attr('data-team-id') || '';
+					var rta = rf.find('textarea[name="prompt"]');
+					if (!rtid || !(rtid in promptDrafts) || !rta.length) { return; }
+					var rv = promptDrafts[rtid];
+					if (String(rta.val() || '') !== String(rv)) { rta.val(rv); }
+				});
+				if (promptFocus) {
+					var rsel = '.claim_team_prompt_form[data-team-id="' + promptFocus.team + '"] textarea[name="prompt"]';
+					var rel = target.find(rsel)[0];
+					if (rel) {
+						rel.focus();
+						try { rel.setSelectionRange(promptFocus.caret.start, promptFocus.caret.end); } catch (e) {}
+					}
+				}
+			}
 		},
 		complete: function () { ideClaimsBusy = false; }
 	});

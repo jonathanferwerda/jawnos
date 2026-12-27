@@ -43,6 +43,7 @@ sub routes {
 		[92041, 'post', '/manager/intelligence/claims/report', 'action_92041'],
 		[92042, 'post', '/manager/intelligence/claims/feedback/job', 'action_92042'],
 		[92043, 'post', '/manager/intelligence/claims/feedback/status', 'action_92043'],
+		[92044, 'post', '/manager/intelligence/claims/team/prompt', 'action_92044'],
 		# The Guide pill, moved out of the fingerprint-locked Health window.
 		[92401, 'get', '/manager/intelligence/persona', 'action_92401'],
 		[92402, 'post', '/manager/intelligence/persona/save', 'action_92402'],
