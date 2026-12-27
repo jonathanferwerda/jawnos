@@ -940,7 +940,7 @@ is green; their builds are comparisons, not the base.
    screens (`UiStage.pm`, `UiHelp.pm`, `UiGames.pm`, `UiPhone.pm`,
    `UiSearch.pm`); Office, Display, Sound, Email and Camera are ported to
    protocol screens (`UiOffice.pm`, `UiDisplay.pm`, `UiSound.pm`,
-   `UiEmail.pm`, `UiCamera.pm`); Health, Reminders, Embedded, Crypto and Process Monitor are ported to protocol screens (`UiHealth.pm`, `UiReminders.pm`, `UiEmbedded.pm`, `UiCrypto.pm`, `UiProcesses.pm`); Market, Warehouse, Accounting, Cards and Scan are ported to protocol screens (`UiMarket.pm`, `UiWarehouse.pm`, `UiBudget.pm`, `UiCards.pm`, `UiScan.pm`); Travel, Inventory, Folders, Chat and Measures are ported to protocol screens (`UiTravel.pm`, `UiInventory.pm`, `UiFolders.pm`, `UiChat.pm`, `UiMeasures.pm`); Appointments, Remote, Security, Studio and Synth are ported to protocol screens (`UiAppointments.pm`, `UiRemote.pm`, `UiSecurity.pm`, `UiStudio.pm`, `UiSynth.pm`); Evaluation headlines, Evaluation reports, Handbook journal, Appointment activity and Tracked apps are ported to protocol screens (`UiEvalHeadlines.pm`, `UiEvalReports.pm`, `UiHandbookJournal.pm`, `UiApptRollup.pm`, `UiApptNames.pm`); Mailbox messages, People relationships, People duplicates, Appointment stats and Video sources are ported to protocol screens (`UiMailbox.pm`, `UiPeopleRels.pm`, `UiPeopleDupes.pm`, `UiApptStats.pm`, `UiVideo.pm`); Folders can open a child folder, Inventory cycles an app's measures and Travel selects a trip window with route detail; see
+   `UiEmail.pm`, `UiCamera.pm`); Health, Reminders, Embedded, Crypto and Process Monitor are ported to protocol screens (`UiHealth.pm`, `UiReminders.pm`, `UiEmbedded.pm`, `UiCrypto.pm`, `UiProcesses.pm`); Market, Warehouse, Accounting, Cards and Scan are ported to protocol screens (`UiMarket.pm`, `UiWarehouse.pm`, `UiBudget.pm`, `UiCards.pm`, `UiScan.pm`); Travel, Inventory, Folders, Chat and Measures are ported to protocol screens (`UiTravel.pm`, `UiInventory.pm`, `UiFolders.pm`, `UiChat.pm`, `UiMeasures.pm`); Appointments, Remote, Security, Studio and Synth are ported to protocol screens (`UiAppointments.pm`, `UiRemote.pm`, `UiSecurity.pm`, `UiStudio.pm`, `UiSynth.pm`); Evaluation headlines, Evaluation reports, Handbook journal, Appointment activity and Tracked apps are ported to protocol screens (`UiEvalHeadlines.pm`, `UiEvalReports.pm`, `UiHandbookJournal.pm`, `UiApptRollup.pm`, `UiApptNames.pm`); Mailbox messages, People relationships, People duplicates, Appointment stats and Video sources are ported to protocol screens (`UiMailbox.pm`, `UiPeopleRels.pm`, `UiPeopleDupes.pm`, `UiApptStats.pm`, `UiVideo.pm`); Intelligence is ported to a protocol screen (`UiIntelligence.pm`, over `intelligence_summary`, `t/2197-jawn-web-ui-a10-screens3.t`); Folders can open a child folder, Inventory cycles an app's measures and Travel selects a trip window with route detail; see
    `docs/compositor-backed-engine.md` slice 4);
    finishing `jawnjs`; the remaining A4 items
    (layout-visible APIs, per-machine measurements); CSS
@@ -3339,6 +3339,13 @@ previously saved engine (`engine.NOT_READY`/`revert_engine`). Tests:
   had a `printf` argument mismatch (one `%-12s` too many for the row and the
   verify line) that printed `Missing argument in printf` — fixed in the same
   change.
+- **A10.1 harness rows on the table hardware (2026-12-27):**
+  `perl scripts/jawn_web_harness.pl --run` on the table (Manjaro, Wayland
+  session, `~/jawnos` at v0.1.7592) reported the same verdicts as the dev box:
+  21 of 22 `jawnjs` rows PASS (`a7_get_user_media` the only recorded host-grant
+  `SHIM-NEEDED`), `runtime_seam`/`hardening`/`backend_wiring` PASS on `none`
+  with the other `none` rows `SHIM-NEEDED` by design, no `UNKNOWN` rows and no
+  failed rows.
 - **A10.3 legacy fallback policy (job 00000329):** the per-row fallback
   selection is recorded in `docs/compositor-backed-engine.md` §6 (Risks and
   open questions) and in this document's matrix reading: Qt WebEngine stays
