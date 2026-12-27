@@ -3979,6 +3979,19 @@ sub coding_execute($c, $action, $touched, $opt = undef) {
 	# thread's own Coding identity, matching coding_run_job's message pickup.
 	my $claim_scope = (ref $opt eq 'HASH' && defined $opt->{'privacy_scope'} && !ref $opt->{'privacy_scope'})
 		? "$opt->{'privacy_scope'}" : '';
+	# The conversation this call belongs to (an explicit opt or the run record's
+	# conversation). The claim and job verbs pass it as --thread so a slice
+	# linked to this coding thread counts as the thread's own job.
+	my $thread_conversation = sub {
+		my $conv = (ref $opt eq 'HASH' && defined $opt->{'conversation'} && !ref $opt->{'conversation'})
+			? "$opt->{'conversation'}" : '';
+		if (!length $conv && ref $opt eq 'HASH' && defined $opt->{'run'} && !ref $opt->{'run'} && $opt->{'run'} =~ /^\d+$/) {
+			my $st = eval { &subs::coding_run_state_load($opt->{'run'}) };
+			$conv = (ref $st eq 'HASH' && defined $st->{'conversation'} && !ref $st->{'conversation'}) ? "$st->{'conversation'}" : '';
+		}
+		$conv =~ s/[^A-Za-z0-9_-]//g;
+		return $conv;
+	};
 	# The primary checkout is read-only for agents at every access level:
 	# a write there cannot be landed over and blocks other landings. The
 	# run's worktree is where writes belong; .shots/ scratch and gitignored
@@ -5377,6 +5390,8 @@ sub coding_execute($c, $action, $touched, $opt = undef) {
 			}
 			push @argv, '--paths', join(',', @paths) if @paths;
 			push @argv, '--agent', $agent;
+			my $thread = $thread_conversation->();
+			push @argv, '--thread', $thread if length $thread;
 			my $shared = $flag->('shared');
 			push @argv, $shared ? '--shared' : '--no-shared' if defined $shared;
 			my $exclusive = $flag->('exclusive');
@@ -5469,6 +5484,7 @@ sub coding_execute($c, $action, $touched, $opt = undef) {
 		my @argv = ($do, '--json', '--agent', $agent);
 		my @labels = map { "$_" } grep { defined && !ref && length "$_" } @{ (ref $action->{'labels'} eq 'ARRAY') ? $action->{'labels'} : [] };
 		my @paths = map { "$_" } grep { defined && !ref && length "$_" } @{ (ref $action->{'paths'} eq 'ARRAY') ? $action->{'paths'} : [] };
+		my $thread = $thread_conversation->();
 		if ($do eq 'post') {
 			my $title = $action->{'title'};
 			return 'refused: job post wants a title'
@@ -5560,6 +5576,7 @@ sub coding_execute($c, $action, $touched, $opt = undef) {
 			my $claim = $action->{'claim'};
 			push @argv, '--claim', "$claim" if defined $claim && !ref $claim && length "$claim";
 			push @argv, '--paths', join(',', @paths) if @paths;
+			push @argv, '--thread', $thread if length $thread;
 			push @argv, '--force' if $action->{'force'} && "$action->{'force'}" ne '0';
 		}
 		else {
@@ -5591,6 +5608,7 @@ sub coding_execute($c, $action, $touched, $opt = undef) {
 						my @jpaths = grep { defined && !ref && length "$_" }
 							@{ (ref $jobj->{'paths'} eq 'ARRAY') ? $jobj->{'paths'} : [] };
 						my @cargv = ($claim_script, 'claim', '--goal', $title, '--agent', $agent, '--job', "$id");
+						push @cargv, '--thread', $thread if length $thread;
 						push @cargv, '--task', "$jobj->{'task'}"
 							if defined $jobj->{'task'} && !ref $jobj->{'task'} && length "$jobj->{'task'}";
 						push @cargv, '--paths', join(',', @jpaths) if @jpaths;
@@ -5613,6 +5631,7 @@ sub coding_execute($c, $action, $touched, $opt = undef) {
 				my $claim = length($auto_claim) ? $auto_claim
 					: (defined $action->{'claim'} && !ref $action->{'claim'} && length "$action->{'claim'}" ? "$action->{'claim'}" : '');
 				push @argv, '--claim', "$claim" if length $claim;
+				push @argv, '--thread', $thread if length $thread;
 				push @argv, '--status', "$status" if defined $status && !ref $status && length "$status";
 				push @argv, '--force' if $action->{'force'} && "$action->{'force'}" ne '0';
 			}

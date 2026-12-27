@@ -72,7 +72,12 @@ worktree and paths the way `jawnos_write` names them:
   overrides), a matching open or own slice is linked, and when none matches claim creates a slice
   job (title from `--goal`, paths, task, label `job`, `generated_by: claim`) and links it. `--job N`
   links an explicit slice (refused when done or held by someone else); `--no-job` skips the slice
-  guard. After the claim is written, the linked slice is taken (`agent_jobs.pl take --claim`).
+  guard. A job linked to a Coding conversation (`thread`) belongs to that thread: `guard` and
+  `take` accept `--thread NAME` and treat a job whose `thread` matches as the caller's own, and
+  the Coding agent's `claim` and `job` verbs pass their conversation's thread. Linking or
+  starting a slice records the coding thread's agent id (`coding-agent/<privacy scope>`) as the
+  planning owner, so the thread's own claim is not refused as someone else's job. After the
+  claim is written, the linked slice is taken (`agent_jobs.pl take --claim`).
 - **Writes require a claimed slice.** `agent_write.pl`, `jawnos_write`, `jawnos_patch` and `jawnos_cat` run
   `agent_claim.pl write-guard` before changing a file: the writing worktree must hold an active
   claim whose linked slice is not done and not held by another agent/worktree/claim, otherwise the
@@ -329,6 +334,8 @@ are the shared playbook for what agents should build, fix, verify or watch for.
 - **Take, phase and complete:** make the normal file claim first, then `take --id N`; the job links to
   this worktree's active claim, or to `--claim ID`, and becomes `claimed`. `take` refuses an active job
   already held by another agent/worktree/claim (exit 1, names the holder) unless `--force` is passed.
+  A job linked to the caller's coding conversation is its own: pass `--thread NAME` (the Coding
+  agent's `claim` and `job` verbs do) and `guard`/`take` accept it without `--force`.
   `guard --job N` (or probe with `--title`/`--paths`/`--task`) is the read-only slice check that
   `claim` uses: done and other-holder matches refuse, an open or own match is returned, and no
   match answers `post`. `take --status

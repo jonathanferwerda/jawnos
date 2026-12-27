@@ -178,7 +178,7 @@ agent_jobs.pl - persistent jobs/issues on the shared claim board
                                     [--prompt TEXT] [--json]
   perl scripts/agent_jobs.pl link --id N --thread NAME [--host HOST] [--json]
   perl scripts/agent_jobs.pl take --id N [--claim CLAIM_ID] [--status planning|building|testing]
-                                     [--agent ID] [--force] [--json]
+                                     [--agent ID] [--thread NAME] [--force] [--json]
   perl scripts/agent_jobs.pl complete --id N [--agent ID] [--json]
   perl scripts/agent_jobs.pl status --id N --status open|claimed|planning|building|testing
                                      [--agent ID] [--json]
@@ -191,7 +191,7 @@ agent_jobs.pl - persistent jobs/issues on the shared claim board
                                     [--docs] [--limit N] [--json]
   perl scripts/agent_jobs.pl guard [--job JOB_ID | --goal "TEXT" | --title "TEXT"]
                                     [--paths a,b] [--task slug] [--agent ID]
-                                    [--worktree PATH] [--claim CLAIM_ID] [--force] [--json]
+                                    [--worktree PATH] [--claim CLAIM_ID] [--thread NAME] [--force] [--json]
 
 similar ranks existing jobs against a probe (the same title, body, paths, labels
 and task slug a post would carry) by shared paths, title words, task slug and
@@ -908,11 +908,12 @@ sub print_job {
 # Whether an in-progress job belongs to someone other than this agent,
 # worktree or claim.
 sub job_owner_differs {
-	my ($job, $agent, $worktree, $claim_id) = @_;
+	my ($job, $agent, $worktree, $claim_id, $thread) = @_;
 	my $st = lc($job->{'status'} // 'open');
 	return 0 if $st eq 'open' || $st eq 'done';
 	my $by = $job->{'claimed_by'} // '';
 	return 0 if length $by && defined $agent && length $agent && $by eq $agent;
+	return 0 if defined $thread && length $thread && (($job->{'thread'} // '') eq $thread);
 	my $wt = norm_path($job->{'worktree'} // '');
 	my $mywt = norm_path($worktree // '');
 	return 0 if length $wt && length $mywt && $wt eq $mywt;
@@ -926,7 +927,7 @@ sub job_owner_differs {
 # One refusal record for a job that cannot be worked now (done, or held by
 # another agent/worktree/claim), or undef when it is open or ours.
 sub job_guard_blocker {
-	my ($job, $agent, $worktree, $claim_id) = @_;
+	my ($job, $agent, $worktree, $claim_id, $thread) = @_;
 	my $st = lc($job->{'status'} // 'open');
 	my $id = $job->{'id'} // '';
 	my $title = $job->{'title'} // '';
@@ -938,7 +939,7 @@ sub job_guard_blocker {
 			claim_id => ($job->{'claim_id'} // ''),
 			reason => "slice $id is already done" };
 	}
-	if (job_owner_differs($job, $agent, $worktree, $claim_id)) {
+	if (job_owner_differs($job, $agent, $worktree, $claim_id, $thread)) {
 		return { kind => 'claimed', id => $id, title => $title, status => $st,
 			claimed_by => ($job->{'claimed_by'} // ''),
 			worktree => ($job->{'worktree'} // ''),
@@ -1027,6 +1028,7 @@ sub cmd_guard {
 	my $board = board_dir($common);
 	my $jdir  = jobs_dir($board);
 	my $agent = defined $opt{'agent'} && length $opt{'agent'} ? $opt{'agent'} : default_agent();
+	my $thread = defined $opt{'thread'} && length $opt{'thread'} ? "$opt{'thread'}" : '';
 	my $wt    = defined $opt{'worktree'} && length $opt{'worktree'} ? $opt{'worktree'} : $root;
 	my $claim_id = defined $opt{'claim'} && length $opt{'claim'} ? pad_id($opt{'claim'}) : undef;
 	my @paths = split_paths(@{ $opt{'paths'} || [] });
@@ -1047,7 +1049,7 @@ sub cmd_guard {
 				reason => "no job $explicit" }, 1);
 			return;
 		}
-		my $b = job_guard_blocker($job, $agent, $wt, $claim_id);
+		my $b = job_guard_blocker($job, $agent, $wt, $claim_id, $thread);
 		push @blockers, $b if $b;
 		$action = @blockers ? ($opt{'force'} ? 'force' : 'refuse') : 'use';
 	}
@@ -1057,7 +1059,7 @@ sub cmd_guard {
 		my @matches = guard_matching_jobs(\@jobs, $probe);
 		my (@usable_mine, @usable_open);
 		for my $m (@matches) {
-			my $b = job_guard_blocker($m, $agent, $wt, $claim_id);
+			my $b = job_guard_blocker($m, $agent, $wt, $claim_id, $thread);
 			if ($b) { push @blockers, $b; next; }
 			my $st = lc($m->{'status'} // 'open');
 			if ($st eq 'open') { push @usable_open, $m; }
@@ -1329,6 +1331,7 @@ sub cmd_take {
 			unless $in_progress{$phase};
 	}
 	my $explicit_claim = defined $opt{'claim'} && length $opt{'claim'} ? pad_id($opt{'claim'}) : undef;
+	my $thread = defined $opt{'thread'} && length $opt{'thread'} ? "$opt{'thread'}" : '';
 	my $branch = current_branch();
 
 	my ($job, $claim_id, $found_claim);
@@ -1347,7 +1350,8 @@ sub cmd_take {
 			my $jc = $job->{'claim_id'} // '';
 			my $same = (length $by && $by eq $agent)
 				|| (length $wt && length $mywt && $wt eq $mywt)
-				|| (defined $explicit_claim && length $explicit_claim && length $jc && pad_id($jc) eq $explicit_claim);
+				|| (defined $explicit_claim && length $explicit_claim && length $jc && pad_id($jc) eq $explicit_claim)
+				|| (length $thread && (($job->{'thread'} // '') eq $thread));
 			fail(1, "job $id is already $st by " . (length $by ? $by : 'another agent')
 				. (length $wt ? " in worktree $wt" : '') . '; pass --force to take it over') unless $same;
 		}

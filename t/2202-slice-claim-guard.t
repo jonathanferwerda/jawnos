@@ -278,6 +278,40 @@ is($rc, 0, 'claim links a new live slice') or diag("$out$err");
 is($rc, 0, 'write with a claim linked to a claimed slice succeeds') or diag("stderr: $err");
 like(read_raw("$one/lib/Camera.pm"), qr/sub shoot \{ return 2; \}/, 'the write landed');
 
+# 7b. a job linked to a coding thread is owned by that thread's agent.
+($rc) = git_in($repo, 'worktree', 'add', '-q', "$repo/.worktrees/five", '-b', 'agent/five');
+is($rc, 0, 'worktree five');
+my $five = "$repo/.worktrees/five";
+($rc, $out) = job_cmd($two, 'post', '--json', '--title', 'prompt thread slice',
+	'--paths', 'lib/Prompt.pm', '--agent', 'agent-b');
+my $tjid = JSON::PP->new->utf8->decode($out)->{job}{id};
+($rc, $out) = job_cmd($two, 'link', '--id', $tjid, '--thread', 'ide_agent_abc', '--host', 'local', '--json');
+is($rc, 0, 'slice links to its coding thread') or diag($out);
+($rc, $out) = job_cmd($two, 'status', '--id', $tjid, '--status', 'planning', '--agent', 'prompt-to-agent', '--json');
+is($rc, 0, 'slice is planning under prompt-to-agent');
+($rc, $out) = job_cmd($five, 'guard', '--job', $tjid, '--agent', 'coding-agent/scopeabc', '--worktree', $five, '--json');
+is($rc, 1, 'another agent cannot guard the linked slice');
+($rc, $out) = job_cmd($five, 'guard', '--job', $tjid, '--agent', 'coding-agent/scopeabc', '--worktree', $five, '--thread', 'ide_agent_abc', '--json');
+is($rc, 0, 'the thread own guard accepts its linked slice') or diag($out);
+is(JSON::PP->new->utf8->decode($out)->{action}, 'use', 'guard returns use for the thread own slice');
+($rc, $out, $err) = job_cmd($five, 'take', '--id', $tjid, '--agent', 'coding-agent/scopeabc', '--json');
+is($rc, 1, 'take without the thread is still refused');
+($rc, $out, $err) = job_cmd($five, 'take', '--id', $tjid, '--agent', 'coding-agent/scopeabc', '--thread', 'ide_agent_abc', '--json');
+is($rc, 0, 'take with the thread takes the linked slice') or diag("$out$err");
+is(json_file("$jobs/$tjid.json")->{claimed_by}, 'coding-agent/scopeabc', 'the taken slice records the coding agent');
+
+# 7c. agent_claim --thread links and takes the job linked to that thread.
+($rc, $out) = job_cmd($two, 'post', '--json', '--title', 'thread claim work',
+	'--paths', 'lib/PromptClaim.pm', '--agent', 'prompt-to-agent');
+my $cjid = JSON::PP->new->utf8->decode($out)->{job}{id};
+job_cmd($two, 'link', '--id', $cjid, '--thread', 'ide_agent_claim', '--host', 'local', '--json');
+job_cmd($two, 'status', '--id', $cjid, '--status', 'planning', '--agent', 'prompt-to-agent', '--json');
+($rc, $out, $err) = claim_cmd($five, 'claim', '--goal', 'thread claim work',
+	'--paths', 'lib/PromptClaim.pm', '--agent', 'coding-agent/scopeclaim', '--thread', 'ide_agent_claim');
+is($rc, 0, 'claim --thread matches the job linked to its thread') or diag("$out$err");
+like($out, qr/slice: $cjid/, 'claim names the linked thread slice');
+is(json_file("$jobs/$cjid.json")->{claimed_by}, 'coding-agent/scopeclaim', 'the claim take records the coding agent');
+
 # 8. .shots checkpoints do not need a claim.
 ($rc, $out, $err) = run_aw($three, "# checkpoint\n", '.shots/AGENT-CHECKPOINT.md');
 is($rc, 0, 'a .shots checkpoint write is exempt from the claim guard') or diag("stderr: $err");

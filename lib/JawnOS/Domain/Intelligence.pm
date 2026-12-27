@@ -1777,7 +1777,7 @@ sub intelligence_claim_thread_start {
 		if (ref $opts{'config_set'} eq 'CODE') { $opts{'config_set'}->($conversation, $opts{'config'}); }
 		else { &subs::coding_conversation_config_set($conversation, $opts{'config'}); }
 	}
-	my $agent = defined $opts{'agent'} && length $opts{'agent'} ? $opts{'agent'} : 'slice-thread';
+	my $agent = defined $opts{'agent'} && length $opts{'agent'} ? $opts{'agent'} : &_claim_thread_agent($conversation);
 	my ($run, $queued) = ('', 0);
 
 	if ($host ne 'local' && ref $rm eq 'HASH') {
@@ -2161,6 +2161,27 @@ sub intelligence_team_play_tick {
 # the coding chat already did - so it only records the thread and host, stores
 # the prompt and moves an unfinished slice to planning. An existing different
 # thread is left alone and returned, so a concurrent Send wins.
+# The claim-board agent id a Coding thread for this conversation uses: the
+# same value its tool shells carry (coding-agent/<thread privacy scope>,
+# Domain/Coding.pm). A slice linked to a Prompt to Agent or slice conversation
+# records this owner, so the thread's own claim and job take are not refused as
+# someone else's job.
+sub _claim_thread_agent {
+	my ($conversation) = @_;
+	my $conv = defined $conversation && !ref $conversation ? "$conversation" : '';
+	$conv =~ s/[^A-Za-z0-9_-]//g;
+	my $name = length $conv ? $conv : 'coding';
+	my $scope = eval { &subs::coding_privacy_scope($conv) };
+	if (!defined $scope || ref $scope || !length $scope) {
+		$scope = eval { &subs::privacy_scope_for_thread('coding', $name) };
+	}
+	if (!defined $scope || ref $scope || !length $scope) {
+		require Digest::SHA;
+		$scope = substr(Digest::SHA::sha256_hex("jawnos-coding-scope\0" . $name), 0, 32);
+	}
+	return length $scope ? "coding-agent/$scope" : 'prompt-to-agent';
+}
+
 sub intelligence_claim_thread_link {
 	my ($id, %opts) = @_;
 	$id = '' unless defined $id && !ref $id;
@@ -2196,7 +2217,7 @@ sub intelligence_claim_thread_link {
 	my $prompt = defined $opts{'prompt'} && !ref $opts{'prompt'} ? "$opts{'prompt'}" : '';
 	$prompt =~ s/^\s+|\s+$//g;
 	$prompt = substr($prompt, 0, 16000);
-	my $agent = (defined $opts{'agent'} && !ref $opts{'agent'} && length $opts{'agent'}) ? "$opts{'agent'}" : 'prompt-to-agent';
+	my $agent = (defined $opts{'agent'} && !ref $opts{'agent'} && length $opts{'agent'}) ? "$opts{'agent'}" : &_claim_thread_agent($conversation);
 	my @warnings;
 	my ($lrc, $lout, $lerr) = $_job_exec->($repo, 'link', '--id', $id, '--thread', $conversation, '--host', $host, '--json');
 	my $lans = eval { decode_json($lout) };

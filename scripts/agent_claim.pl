@@ -286,6 +286,7 @@ GetOptions(
 	'shared!'       => \$opt{'shared'},
 	'exclusive!'    => \$opt{'exclusive'},
 	'job=s'         => \$opt{'job'},
+	'thread=s'      => \$opt{'thread'},
 	'no-job'        => \$opt{'no_job'},
 	'to=s'          => \$opt{'to'},
 	'text=s'        => \$opt{'text'},
@@ -900,6 +901,7 @@ sub cmd_claim {
 		my @gargv = ('guard', '--agent', $agent, '--worktree', $guard_wt, '--json');
 		push @gargv, '--claim', $guard_claim_id if defined $guard_claim_id && length $guard_claim_id;
 		push @gargv, '--force' if $opt{'force'};
+		push @gargv, '--thread', "$opt{'thread'}" if defined $opt{'thread'} && length $opt{'thread'};
 		if (defined $want_job && length $want_job) {
 			push @gargv, '--job', $want_job;
 		}
@@ -1077,6 +1079,7 @@ sub cmd_claim {
 		}
 		my @targv = ('take', '--id', $slice_job_id, '--claim', ($claim->{'id'} // ''),
 			'--agent', ($claim->{'agent'} // $agent), '--json');
+		push @targv, '--thread', "$opt{'thread'}" if defined $opt{'thread'} && length $opt{'thread'};
 		push @targv, '--force' if $slice_force;
 		my ($tcode, $tdata, $traw) = run_jobs_json($root, $jobs_script, @targv);
 		if ($tcode != 0 || ref $tdata ne 'HASH' || !$tdata->{'ok'}) {

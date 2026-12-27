@@ -216,6 +216,26 @@ like($out, qr/^wrote /, 'write succeeds after the claim verb created the claim')
 $out = act({ action => 'claim', do => 'release' }, $opt2);
 like($out, qr/"released"/, 'the claim verb releases the worktree claim') or diag($out);
 
+# 4e. a job linked to this coding thread is the thread own job.
+$active_repo = $wt4;
+$out = act({ action => 'job', do => 'post', title => 'prompt planned slice',
+	paths => ['lib/Prompt4.pm'], task => 'prompt-planned' }, $opt2);
+my $pjob = eval { decode_json($out) };
+my $pjid = ref $pjob eq 'HASH' && ref $pjob->{job} eq 'HASH' ? ($pjob->{job}{id} // '') : '';
+ok(length $pjid, 'the prompt planned slice posts');
+($rc, my $jout) = sh($wt4, $^X, "$repo/scripts/agent_jobs.pl", 'link', '--id', $pjid,
+	'--thread', 'ide_agent_prompt4', '--host', 'local', '--json');
+is($rc, 0, 'the slice links to its coding thread');
+($rc, $jout) = sh($wt4, $^X, "$repo/scripts/agent_jobs.pl", 'status', '--id', $pjid,
+	'--status', 'planning', '--agent', 'prompt-to-agent', '--json');
+is($rc, 0, 'the slice is planning under prompt-to-agent');
+$out = act({ action => 'job', do => 'take', id => $pjid },
+	{ privacy_scope => 'codingguard04', conversation => 'ide_agent_prompt4' });
+my $ptake = eval { decode_json($out) };
+is(ref $ptake eq 'HASH' ? $ptake->{job}{status} : '', 'claimed', 'the coding thread takes its linked slice');
+my $pc = claim_for($wt4);
+is(ref $pc eq 'HASH' ? ($pc->{'job_id'} // '') : 'missing', $pjid, 'the claim links the thread slice');
+
 $active_repo = $wt2;
 $out = act({ action => 'write', path => 'lib/Two.pm',
 	content => "package Two;\nour \$v = 2;\n1;\n" });

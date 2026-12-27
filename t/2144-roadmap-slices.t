@@ -28,6 +28,7 @@ subs::preload(qw(
 	intelligence_claim_job_decompose intelligence_claim_slices_post
 	intelligence_claim_prompt intelligence_claim_thread_start intelligence_claim_thread_link
 	intelligence_claim_slice_gate intelligence_claim_ready_slices intelligence_claim_ready_start
+	_claim_thread_agent
 ));
 
 my $root = repo_root();
@@ -534,6 +535,9 @@ my $th_after = job_by_id($th_id);
 is($th_after->{thread}, 'slice-' . $th_id, 'the job records its thread');
 is($th_after->{host}, 'local', 'the job records the host');
 is($th_after->{status}, 'planning', 'the job moves to planning');
+is($th_after->{claimed_by}, &subs::_claim_thread_agent('slice-' . $th_id),
+	'the started slice is owned by its coding thread agent');
+like($th_after->{claimed_by}, qr/^coding-agent\//, 'not by the synthetic slice-thread label');
 like($th_after->{prompt}, qr/thread slice/, 'the job stores the prompt');
 my $existing = &subs::intelligence_claim_thread_start($th_id,
 	repo => $repo_ref,
@@ -563,6 +567,9 @@ is($lk_after->{thread}, 'ide_agent_123', 'the job records the Prompt-to-Agent co
 is($lk_after->{host}, 'local', 'the job records the host');
 is($lk_after->{status}, 'planning', 'the linked job moves to planning');
 is($lk_after->{prompt}, 'prompt from plugin', 'the linked job stores the prompt');
+is($lk_after->{claimed_by}, &subs::_claim_thread_agent('ide_agent_123'),
+	'the linked Prompt to Agent slice is owned by its coding thread agent');
+like($lk_after->{claimed_by}, qr/^coding-agent\//, 'not by the synthetic prompt-to-agent label');
 my $lk_other = &subs::intelligence_claim_thread_link($lk_id, repo => $repo_ref,
 	detail => { ok => 1, id => $lk_id, ancestors => [], job => {
 		id => $lk_id, thread => 'ide_agent_123', host => 'local', status => 'planning',

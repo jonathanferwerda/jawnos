@@ -295,7 +295,8 @@ executed. "Break further" is the same button on any child node.
   the existing heal path (`agent_host_resolve`, source-conversation config copy,
   `agent_host_forward` or `coding_run_enqueue`, registry note) under the
   conversation name `slice-<jobid>`, links the job (`thread`, `host`), stores the
-  edited prompt and moves the job to `planning`. It broadcasts
+  edited prompt and moves the job to `planning`, owned by the slice thread's coding agent id
+  (`coding-agent/<privacy scope>`), so the thread's own `claim` and `job take` accept it. It broadcasts
   `agent_claims changed` and returns the conversation and host; the IDE opens
   Agent mode on that conversation. One live thread per slice: an existing job
   thread returns without queueing another run, and **View Agent** jumps to it.
@@ -311,8 +312,9 @@ executed. "Break further" is the same button on any child node.
   path (`POST /manager/coding/heal`). On that send the IDE links the slice to
   the new conversation through `POST /manager/intelligence/claims/link` (action
   `92028`, `intelligence_claim_thread_link`), which records the thread and host,
-  stores the prompt and moves the slice to `planning` without queueing another
-  run. When **Make prompt** is open, both use the
+  stores the prompt and moves the slice to `planning` without queueing another run, owned by the
+  conversation's coding agent id (`coding-agent/<privacy scope>`); a thread already linked to an
+  older job still marked `prompt-to-agent` claims it with `--thread`. When **Make prompt** is open, both use the
   edited textarea. Once a slice has a thread, **View Agent** replaces **Send to
   Agent** and **Prompt to Agent** in both the drawer and the card/slice menu
   (the job rows carry `data-thread` and `data-host`). Both entry points reuse the

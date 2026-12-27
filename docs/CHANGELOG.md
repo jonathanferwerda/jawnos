@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-27
 
+- v0.1.7551 - jobs: a slice linked to a coding thread belongs to that thread's coding agent
 - v0.1.7550 - jawn-web test: expect the named callee in the readyException pump error (job 00000458)
 - jawn-web: paint the Manager desk canvas and fix the xhr value-is-not-a-function pump error
 - v0.1.7549 - claim board watcher: skip phones and other non-coding-box machines before the roster scan
