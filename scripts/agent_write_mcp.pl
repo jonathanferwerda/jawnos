@@ -5814,7 +5814,20 @@ sub mcp_survey_begin {
 	my $st = mcp_survey_state_get($key);
 	my $refusal = eval { subs::mcp_survey_refusal($st, $limits, $now) };
 	if (defined $refusal && length $refusal) {
-		return { kind => 'read', refused => $refusal };
+		# Hard close after a long build/publish or while the owner was away: an
+		# authenticated interactive owner-turn / long-op idle reopens the cycle
+		# window before giving up. Lifetime totals carry, so an overall runaway
+		# budget is not rescued; time/idle based, never a scratch/claim/spawn reset.
+		my $rst = eval { subs::mcp_survey_owner_turn_reset($st, $now) };
+		if (ref $rst eq 'HASH' && "$rst" ne "$st") {
+			my $refusal2 = eval { subs::mcp_survey_refusal($rst, $limits, $now) };
+			if (!defined $refusal2 || !length $refusal2) {
+				$st = $rst;
+				mcp_survey_state_put($key, $st);
+				$refusal = '';
+			}
+		}
+		return { kind => 'read', refused => $refusal } if length $refusal;
 	}
 	my $rkey = eval { subs::mcp_survey_repeat_key($name, $args) };
 	$rkey = '' unless defined $rkey && !ref $rkey;

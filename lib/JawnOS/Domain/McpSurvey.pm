@@ -40,6 +40,9 @@ our $mcp_survey_turn_gap = 5;
 # the multiple.
 our $mcp_survey_total_turns_mult = 4;
 our $mcp_survey_total_minutes_mult = 4;
+# Seconds of idle between two read/run calls that marks a new interactive
+# owner-turn / long-build phase; see mcp_survey_owner_turn_reset.
+our $mcp_survey_owner_turn_gap = 600;
 
 sub mcp_survey_num {
 	my ($v, $default, $min, $max) = @_;
@@ -163,6 +166,33 @@ sub mcp_survey_step {
 		return { turns => $turns + 1, started => $started, last => $now, intent => $intent, total => $total + 1, spent => $spent };
 	}
 	return { turns => $turns, started => $started, last => $now, intent => $intent, total => $total, spent => $spent };
+}
+
+# A new interactive phase after a large gap since the previous tool call: the
+# person sent another message (the MCP server cannot see chat turns, so human
+# think/type/away time is the available signal) or a single long
+# build/publish/run elapsed. The server applies this BEFORE the hard-refusal
+# gate, so an owner "go/continue" after a blocked or long-op thread reopens the
+# cycle window. It is deliberately NOT a progress-write reset: cumulative
+# lifetime total turns and spent minutes carry over (the overall ceiling still
+# hard-stops a runaway thread, job 00000349), research threads and fresh/post-
+# progress cycles are untouched, and a tight automated loop never idles this
+# long, so scratch/claim/spawn activity cannot invoke it. Returns the same
+# $state ref when no boundary applies so the server can detect "unchanged".
+sub mcp_survey_owner_turn_reset {
+	my ($state, $now) = @_;
+	return $state unless ref $state eq 'HASH';
+	my $intent = &mcp_survey_intent($state);
+	return $state if $intent eq 'research';
+	my $started = &mcp_survey_num($state->{'started'}, 0, 0, undef);
+	my $turns   = &mcp_survey_num($state->{'turns'}, 0, 0, undef);
+	my $last    = &mcp_survey_num($state->{'last'}, 0, 0, undef);
+	my $total   = &mcp_survey_num($state->{'total'}, 0, 0, undef);
+	my $spent   = &mcp_survey_num($state->{'spent'}, 0, 0, undef);
+	$now = &mcp_survey_num($now, 0, 0, undef);
+	return $state unless $started > 0 && $turns > 0 && $last > 0;
+	return $state unless $now > $last && ($now - $last) >= $mcp_survey_owner_turn_gap;
+	return { turns => 0, started => 0, last => 0, intent => 'build', total => $total, spent => $spent };
 }
 
 sub mcp_survey_turns_used {

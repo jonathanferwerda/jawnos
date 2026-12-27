@@ -129,6 +129,35 @@ like(subs::mcp_survey_refusal({ turns => 5, started => 100, last => 100, intent 
 like(subs::mcp_survey_refusal({ turns => 5, started => 100, last => 100, intent => 'build' }, $lim, 160),
 	qr/intent "research"/, 'the refusal names the research declaration');
 
+# --- an owner turn / long-op idle reopens the cycle window -----------------
+{
+	local $subs::mcp_survey_owner_turn_gap = 600;
+	my $busy = { turns => 5, started => 100, last => 100, intent => 'build', total => 9, spent => 0 };
+	my $idle = subs::mcp_survey_owner_turn_reset($busy, 100 + 20 * 60);
+	is(ref $idle, 'HASH', 'a long idle returns a state');
+	isnt($idle, $busy, 'a long idle returns a fresh state ref');
+	is($idle->{turns}, 0, 'owner-turn reset clears cycle turns');
+	is($idle->{started}, 0, 'owner-turn reset clears the cycle clock');
+	is($idle->{last}, 0, 'owner-turn reset clears last');
+	is($idle->{total}, 9, 'owner-turn reset preserves lifetime turn total');
+	is($idle->{spent}, 0, 'owner-turn reset preserves lifetime spent');
+	is($idle->{intent}, 'build', 'owner-turn reset stays a build thread');
+	my $quick = subs::mcp_survey_owner_turn_reset($busy, 100 + 120);
+	is($quick, $busy, 'a short gap does not reset (same state ref)');
+	my $fresh = { turns => 0, started => 0, last => 0, intent => 'build', total => 9, spent => 3 };
+	is(subs::mcp_survey_owner_turn_reset($fresh, 5000), $fresh, 'a fresh/post-progress cycle is unchanged');
+	my $res = { turns => 9, started => 100, last => 100, intent => 'research', total => 9, spent => 0 };
+	is(subs::mcp_survey_owner_turn_reset($res, 100 + 99 * 60), $res, 'research threads are unchanged');
+	my $lim2 = { turns_soft => 3, turns_hard => 5, minutes_soft => 10, minutes_hard => 25 };
+	my $hard_cycle = { turns => 5, started => 100, last => 100, intent => 'build', total => 9, spent => 0 };
+	like(subs::mcp_survey_refusal($hard_cycle, $lim2, 100 + 26 * 60), qr/survey budget spent/, 'precondition: a hard cycle refuses');
+	my $rescued = subs::mcp_survey_owner_turn_reset($hard_cycle, 100 + 26 * 60 + 600);
+	is(subs::mcp_survey_refusal($rescued, $lim2, 100 + 26 * 60 + 600), '', 'a long owner idle clears the cycle refusal');
+	my $lifetime = { turns => 5, started => 100, last => 100, intent => 'build', total => 999, spent => 999 };
+	my $lt_reset = subs::mcp_survey_owner_turn_reset($lifetime, 100 + 99 * 60);
+	like(subs::mcp_survey_refusal($lt_reset, $lim2, 100 + 99 * 60), qr/overall survey budget/, 'lifetime exhaustion is not rescued by owner idle');
+}
+
 # --- the repeat-answer breaker ----------------------------------------------
 my $rk1 = subs::mcp_survey_repeat_key('jawnos_read', { path => 'a.txt', offset => 1, scope => 's' });
 my $rk2 = subs::mcp_survey_repeat_key('jawnos_read', { scope => 's', offset => 1, path => 'a.txt' });
