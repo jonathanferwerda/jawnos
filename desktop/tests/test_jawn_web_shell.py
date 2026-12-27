@@ -584,6 +584,130 @@ class JawnWebProgressCaptureTests(unittest.TestCase):
                 upstream_server.server_close()
             shutil.rmtree(tmp, ignore_errors=True)
 
+    def test_inject_capture_apps_mounts_prefetched_windows(self):
+        html = "<html><body><p>x</p></body></html>"
+        out = shell.inject_capture_apps(
+            html, [{"name": "music",
+                    "html": '<div class="wind">m</div>'}])
+        self.assertIn("window.__jawnCaptureApps", out)
+        self.assertIn("createDocumentFragment", out)
+        self.assertIn("windowMaker(", out)
+        self.assertIn("musicInit()", out)
+        self.assertLess(out.index("__jawnCaptureApps"), out.index("</body>"))
+        self.assertEqual(shell.inject_capture_apps(html, []), html)
+
+    def test_capture_page_mounts_an_app_window_and_records_cpu(self):
+        tmp = tempfile.mkdtemp()
+        upstream_server = None
+        try:
+            class Upstream(http.server.BaseHTTPRequestHandler):
+                protocol_version = "HTTP/1.1"
+
+                def log_message(self, fmt, *args):
+                    return
+
+                def do_GET(self):
+                    if self.path.startswith("/manager/music"):
+                        body = json.dumps({
+                            "locked": 0,
+                            "window": '<div class="wind" id="window_1" '
+                                      'app="music">Music</div>',
+                        }).encode("utf-8")
+                        self.send_response(200)
+                        self.send_header("Content-Type", "application/json")
+                        self.send_header("Content-Length", str(len(body)))
+                        self.end_headers()
+                        self.wfile.write(body)
+                        return
+                    body = b"<html><body><p>manager</p></body></html>"
+                    self.send_response(200)
+                    self.send_header("Content-Type", "text/html")
+                    self.send_header("Content-Length", str(len(body)))
+                    self.end_headers()
+                    self.wfile.write(body)
+
+            upstream_server = http.server.ThreadingHTTPServer(
+                ("127.0.0.1", 0), Upstream)
+            threading.Thread(target=upstream_server.serve_forever,
+                             daemon=True).start()
+            upstream = "http://127.0.0.1:%d" % upstream_server.server_address[1]
+            host = os.path.join(tmp, "jawn-web")
+            with open(host, "w", encoding="utf-8") as handle:
+                handle.write(
+                    "#!/bin/sh\nout=''; last=''\n"
+                    "while [ $# -gt 0 ]; do\n"
+                    "  case \"$1\" in --out) out=\"$2\"; shift 2;;\n"
+                    "    *) last=\"$1\"; shift;; esac\n"
+                    "done\n"
+                    "cp \"$last\" \"$out.page.html\"\n"
+                    "printf 'P6\\n1 1\\n255\\n\\377\\0\\0' > \"$out\"\n"
+                    "echo 'jawn-web: page scripts: 16 executed, 0 skipped, "
+                    "0 failures' >&2\n")
+            os.chmod(host, 0o755)
+            jar = http.cookiejar.CookieJar()
+            opener = urllib.request.build_opener(
+                urllib.request.HTTPCookieProcessor(jar))
+            out = os.path.join(tmp, "app.png")
+            record = shell.capture_page(
+                out, host, "jawnjs", upstream + "/manager", width=1280,
+                height=800, settle_ms=100, apps=("music",), opener=opener,
+                jar=jar, upstream=upstream)
+            self.assertTrue(record["ok"], record)
+            self.assertEqual(record["apps"], ["music"])
+            self.assertIn("wall_ms", record)
+            self.assertGreaterEqual(record["wall_ms"], 0)
+            self.assertIn("cpu_ms", record)
+            self.assertIn("cpu_pct", record)
+            with open(out + ".ppm.page.html", encoding="utf-8") as handle:
+                page = handle.read()
+            self.assertIn("window.__jawnCaptureApps", page)
+            self.assertIn("windowMaker(", page)
+            self.assertIn('app=\\"music\\"', page)
+        finally:
+            if upstream_server is not None:
+                upstream_server.shutdown()
+                upstream_server.server_close()
+            shutil.rmtree(tmp, ignore_errors=True)
+
+    def test_capture_app_windows_posts_for_folders(self):
+        upstream_server = None
+        try:
+            class Handler(http.server.BaseHTTPRequestHandler):
+                protocol_version = "HTTP/1.1"
+
+                def log_message(self, fmt, *args):
+                    return
+
+                def do_POST(self):
+                    length = int(self.headers.get("Content-Length") or 0)
+                    self.rfile.read(length)
+                    body = json.dumps({
+                        "html": '<div class="wind" app="folders">f</div>',
+                    }).encode("utf-8")
+                    self.send_response(200)
+                    self.send_header("Content-Type", "application/json")
+                    self.send_header("Content-Length", str(len(body)))
+                    self.end_headers()
+                    self.wfile.write(body)
+
+            upstream_server = http.server.ThreadingHTTPServer(
+                ("127.0.0.1", 0), Handler)
+            threading.Thread(target=upstream_server.serve_forever,
+                             daemon=True).start()
+            origin = "http://127.0.0.1:%d" % upstream_server.server_address[1]
+            windows = shell.capture_app_windows(origin, ("folders",))
+            self.assertEqual([w["name"] for w in windows], ["folders"])
+            self.assertIn('app="folders"', windows[0]["html"])
+        finally:
+            if upstream_server is not None:
+                upstream_server.shutdown()
+                upstream_server.server_close()
+
+    def test_capture_page_rejects_an_unknown_app(self):
+        with self.assertRaises(ValueError):
+            shell.capture_page("/tmp/x.png", "/bin/true", "jawnjs",
+                               "https://host:3000/manager", apps=("nope",))
+
     def test_cli_capture_prints_the_json_record(self):
         record = {"ok": True, "out": "/tmp/x.png", "format": "png",
                   "bytes": 12, "mode": "desk", "runtime": "jawnjs",
@@ -606,12 +730,14 @@ class JawnWebProgressCaptureTests(unittest.TestCase):
             out = io.StringIO()
             with contextlib.redirect_stdout(out):
                 code = shell.main(["--capture", "/tmp/x.png", "--mode",
-                                   "desk", "--settle-ms", "1200", "--json"])
+                                   "desk", "--settle-ms", "1200",
+                                   "--app", "music", "--json"])
         self.assertEqual(code, 0)
         self.assertEqual(json.loads(out.getvalue())["out"], "/tmp/x.png")
         self.assertEqual(captured.call_args.args[0], "/tmp/x.png")
         self.assertEqual(captured.call_args.kwargs["mode"], "desk")
         self.assertEqual(captured.call_args.kwargs["settle_ms"], 1200)
+        self.assertEqual(captured.call_args.kwargs["apps"], ("music",))
 
 
 if __name__ == "__main__":

@@ -272,6 +272,18 @@ cannot draw in the current render path stays on the saved layout and the
 record's `pump_errors`/`stderr_tail` names the page error. Tests:
 `desktop/tests/test_jawn_web_shell.py`.
 
+**jawn-web app capture (2026-12-27, job 00000488):** `--app NAME` (repeatable:
+`music`, `gallery`, `folders`) opens the app's real Manager window in the
+`--capture` frame. Because the render path's XHR does not complete, the capture
+tool fetches `/manager/<app>?window_maker=yes` through its proxy (unwrapping a
+JSON `window` envelope) and the page mounts the window with `windowMaker()` on a
+fragment built by `document.createDocumentFragment()` — jawn-web has no
+`<template>.content`, which `windowResponseFragment()` relies on — and runs
+`musicInit()` after the Music window. The capture record also carries `apps`,
+`wall_ms`, `cpu_ms`, `cpu_pct` and `maxrss_mb` (the render host's CPU/RSS over
+the capture) so an app view's CPU cost is visible. Tests:
+`desktop/tests/test_jawn_web_shell.py`.
+
 **jawn-web laptop measurement (2026-12-25, job 00000249):** the real Manager
 page was loaded on the laptop through the adapter's render/offscreen path
 (XFCE/X11; no Wayland compositor there): ticket login and a 164 KB Manager

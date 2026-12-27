@@ -935,6 +935,11 @@ DEFAULT_CAPTURE_SETTLE_MS = 2500
 # layout.js) and then asks appointment_viewer; that first draw takes seconds in
 # jawnjs, so --mode gives it a longer settle unless --settle-ms says otherwise.
 CAPTURE_LAYOUT_SETTLE_MS = 12000
+# The app windows a --capture can open (each mounts from its prefetched
+# /manager/<app>?window_maker=yes window HTML).
+CAPTURE_APPS = ("music", "gallery", "folders")
+CAPTURE_APP_SETTLE_MS = 8000
+CAPTURE_APP_MOUNT_DELAY_MS = 1500
 
 
 def capture_mode_script(mode):
@@ -1145,6 +1150,110 @@ def inject_capture_mode(html, mode="", payload=None):
     return html[:index] + script + html[index:]
 
 
+def capture_app_query(timestamp_ms=None):
+    """The Manager window query for an app's own window HTML."""
+    stamp = int(timestamp_ms if timestamp_ms is not None
+                else time.time() * 1000)
+    return urllib.parse.urlencode({
+        "timestamp": str(stamp), "scope": "fifteenminute",
+        "article_uuid": "", "window_maker": "yes", "picker": "{}",
+        "mail_contact": "",
+    })
+
+
+def capture_app_windows(origin, apps, timeout=20.0):
+    """Fetch each app's Manager window HTML through the authenticated proxy.
+
+    The render path's XHR does not complete yet, so the capture tool asks
+    /manager/<app>?window_maker=yes here (the request the Manager's app opener
+    makes) and hands the page the window HTML; a JSON envelope's ``window``
+    field is unwrapped.  Apps that refuse or answer no markup are left out.
+    """
+    timestamp = int(time.time() * 1000)
+    query = capture_app_query(timestamp)
+    windows = []
+    for app in apps:
+        if app not in CAPTURE_APPS:
+            raise ValueError("unknown Manager app: %s" % app)
+        if app == "folders":
+            form = urllib.parse.urlencode({
+                "timestamp": str(timestamp), "window_id": "f1",
+                "tab_id": "t1", "folder": "", "command": "",
+                "remote_uuid": "", "show_hidden": "0",
+                "device_uuid": "", "browser_tab_id": "", "unlock": "",
+            }).encode("utf-8")
+            request = urllib.request.Request(
+                origin + "/manager/folders", data=form,
+                headers={"X-Requested-With": "XMLHttpRequest",
+                         "Content-Type": "application/x-www-form-urlencoded"})
+        else:
+            url = origin + "/manager/" + app + "?" + query
+            request = urllib.request.Request(
+                url, headers={"X-Requested-With": "XMLHttpRequest"})
+        try:
+            with urllib.request.urlopen(request, timeout=timeout) as response:
+                body = response.read(4 * 1024 * 1024).decode("utf-8", "replace")
+        except Exception:
+            continue
+        html = body
+        try:
+            data = json.loads(body)
+        except Exception:
+            data = None
+        if isinstance(data, dict):
+            if isinstance(data.get("window"), str):
+                html = data["window"]
+            elif isinstance(data.get("html"), str):
+                html = data["html"]
+        if not html or "<" not in html:
+            continue
+        windows.append({"name": app, "html": html})
+    return windows
+
+
+def capture_app_script(windows, delay_ms=CAPTURE_APP_MOUNT_DELAY_MS):
+    """The page script that mounts prefetched app windows.
+
+    windowMaker() takes a parsed fragment; jawn-web's <template>.content is
+    undefined, so the fragment is built with document.createDocumentFragment()
+    (which jawn-web supports) instead of windowResponseFragment().  Music's
+    own musicInit() runs after its window; a failed mount is recorded in
+    window.__jawnCaptureAppError.
+    """
+    payload = json.dumps([{"name": w["name"], "html": w["html"]}
+                          for w in windows]).replace("</", "<\\/")
+    return (
+        "<script>window.__jawnCaptureApps = " + payload + ";</script>\n"
+        "<script>(function(){\n"
+        "  function mount() {\n"
+        "    var apps = window.__jawnCaptureApps || [];\n"
+        "    for (var i = 0; i < apps.length; i++) {\n"
+        "      var a = apps[i];\n"
+        "      try {\n"
+        "        var fr = document.createDocumentFragment();\n"
+        "        fr.innerHTML = a.html;\n"
+        "        windowMaker(a.html, fr, null, null);\n"
+        "        if (typeof appointment_chron === 'function') { appointment_chron(); }\n"
+        "        if (a.name === 'music' && typeof musicInit === 'function') { musicInit(); }\n"
+        "      } catch (e) { window.__jawnCaptureAppError = String((e && e.message) || e); }\n"
+        "    }\n"
+        "  }\n"
+        "  setTimeout(mount, " + str(int(delay_ms)) + ");\n"
+        "})();</script>"
+    )
+
+
+def inject_capture_apps(html, windows, delay_ms=CAPTURE_APP_MOUNT_DELAY_MS):
+    """Insert the app-window mount script before </body> (or append it)."""
+    if not windows:
+        return html
+    script = capture_app_script(windows, delay_ms)
+    index = html.lower().rfind("</body>")
+    if index < 0:
+        return html + script
+    return html[:index] + script + html[index:]
+
+
 def capture_argv(host, runtime, page_url, out_path, page_path,
                  width=CAPTURE_DEFAULT_WIDTH, height=CAPTURE_DEFAULT_HEIGHT,
                  settle_ms=DEFAULT_CAPTURE_SETTLE_MS):
@@ -1241,7 +1350,8 @@ def capture_page(out_path, host, runtime, manager_url, *,
                  width=CAPTURE_DEFAULT_WIDTH,
                  height=CAPTURE_DEFAULT_HEIGHT,
                  settle_ms=DEFAULT_CAPTURE_SETTLE_MS, mode="", jawn_dir="",
-                 opener=None, jar=None, upstream="", timeout=240.0):
+                 opener=None, jar=None, upstream="", apps=(),
+                 timeout=240.0):
     """Render the authenticated Manager page once through the jawn-web host.
 
     Returns the capture record (the same JSON --capture --json prints): OK,
@@ -1250,6 +1360,9 @@ def capture_page(out_path, host, runtime, manager_url, *,
     """
     if mode and mode not in CAPTURE_MODES:
         raise ValueError("unknown Manager layout mode: %s" % mode)
+    for app in apps:
+        if app not in CAPTURE_APPS:
+            raise ValueError("unknown Manager app: %s" % app)
     out_path = os.path.abspath(os.path.expanduser(out_path))
     directory = os.path.dirname(out_path)
     if directory:
@@ -1265,7 +1378,8 @@ def capture_page(out_path, host, runtime, manager_url, *,
         "settle_ms": int(settle_ms), "out": out_path, "format": "",
         "bytes": 0, "scripts_executed": 0, "scripts_skipped": 0,
         "scripts_failed": 0, "pump_errors": [], "payload": False,
-        "payload_bytes": 0,
+        "payload_bytes": 0, "apps": [], "wall_ms": 0, "cpu_ms": 0,
+        "cpu_pct": 0.0, "maxrss_mb": 0.0,
     }
     page_path = None
     origin = shell.start_proxy()
@@ -1275,7 +1389,13 @@ def capture_page(out_path, host, runtime, manager_url, *,
         if payload is not None:
             record["payload"] = True
             record["payload_bytes"] = len(json.dumps(payload))
-        page = inject_capture_mode(shell.injected_page(), mode, payload)
+        windows = capture_app_windows(origin, apps) if apps else []
+        record["apps"] = [w["name"] for w in windows]
+        page = shell.injected_page()
+        page = inject_capture_mode(page, mode or ("desk" if windows else ""),
+                                   payload)
+        if windows:
+            page = inject_capture_apps(page, windows)
         handle, page_path = tempfile.mkstemp(prefix="jawn-web-capture-",
                                              suffix=".html")
         with os.fdopen(handle, "w", encoding="utf-8") as fh:
@@ -1286,8 +1406,25 @@ def capture_page(out_path, host, runtime, manager_url, *,
         env = dict(os.environ)
         if jawn_dir:
             env.setdefault("JAWNOS_ROOT", jawn_dir)
+        try:
+            import resource as _resource
+        except ImportError:
+            _resource = None
+        started = time.monotonic()
+        usage0 = (_resource.getrusage(_resource.RUSAGE_CHILDREN)
+                  if _resource is not None else None)
         proc = subprocess.run(argv, env=env, capture_output=True, text=True,
                               timeout=timeout)
+        wall_ms = int((time.monotonic() - started) * 1000)
+        record["wall_ms"] = wall_ms
+        if usage0 is not None:
+            usage1 = _resource.getrusage(_resource.RUSAGE_CHILDREN)
+            cpu_s = ((usage1.ru_utime - usage0.ru_utime)
+                     + (usage1.ru_stime - usage0.ru_stime))
+            record["cpu_ms"] = int(cpu_s * 1000)
+            record["cpu_pct"] = round(
+                cpu_s / max(wall_ms / 1000.0, 0.001) * 100.0, 1)
+            record["maxrss_mb"] = round(usage1.ru_maxrss / 1024.0, 1)
         stderr = proc.stderr or ""
         record.update(parse_capture_output(stderr))
         record["exit"] = proc.returncode
@@ -1351,14 +1488,17 @@ def capture_main(args):
               else CAPTURE_DEFAULT_HEIGHT)
     settle_ms = args.settle_ms
     if settle_ms is None:
-        settle_ms = (CAPTURE_LAYOUT_SETTLE_MS
-                     if args.mode and args.mode != "desk"
-                     else DEFAULT_CAPTURE_SETTLE_MS)
+        if args.mode and args.mode != "desk":
+            settle_ms = CAPTURE_LAYOUT_SETTLE_MS
+        elif args.app:
+            settle_ms = CAPTURE_APP_SETTLE_MS
+        else:
+            settle_ms = DEFAULT_CAPTURE_SETTLE_MS
     record = capture_page(args.capture, host, runtime, upstream + "/manager",
                           width=width, height=height,
                           settle_ms=settle_ms, mode=args.mode or "",
                           jawn_dir=jawn_dir, opener=opener, jar=jar,
-                          upstream=upstream)
+                          upstream=upstream, apps=tuple(args.app or ()))
     if args.json:
         print(json.dumps(record))
     elif record.get("ok"):
@@ -1419,6 +1559,10 @@ def main(argv=None):
     parser.add_argument("--mode", choices=CAPTURE_MODES, default="",
                         help="Manager layout mode to switch to before the "
                              "--capture frame")
+    parser.add_argument("--app", action="append", choices=CAPTURE_APPS,
+                        default=[],
+                        help="open this Manager app's window in the --capture "
+                             "frame (repeatable: music, gallery, folders)")
     parser.add_argument("--settle-ms", type=int, default=None,
                         help="page settle window in ms for --capture "
                              "(default %d, or %d for a canvas --mode)"
