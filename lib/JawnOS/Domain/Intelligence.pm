@@ -2081,6 +2081,27 @@ sub _team_play_live {
 	return $live;
 }
 
+# True when a team job is paused on a question to the person (the person must
+# answer before the team may start another agent: a job that still has to ask
+# is not done, so continuous play must not add more work on top).
+sub _team_play_question_wait {
+	my ($roster) = @_;
+	my $q = (ref $roster->{'queue'} eq 'ARRAY') ? $roster->{'queue'} : [];
+	for my $e (@$q) {
+		next unless ref $e eq 'HASH';
+		my $th = $e->{'thread'} // '';
+		next unless length $th;
+		my $cur = eval { &subs::coding_run_current($th) } || {};
+		next unless ref $cur eq 'HASH';
+		next unless (($cur->{'state'} // '') eq 'awaiting_approval');
+		my $pq = ref $cur->{'pending_question'} eq 'HASH' ? $cur->{'pending_question'} : {};
+		return $th if scalar keys %$pq;
+		my $st = eval { &subs::coding_run_state_load($cur->{'run'} // '') } || {};
+		return $th if ref $st eq 'HASH' && ref $st->{'pending_question'} eq 'HASH' && scalar keys %{ $st->{'pending_question'} };
+	}
+	return '';
+}
+
 sub intelligence_team_play_tick {
 	my (%opts) = @_;
 	my $common = (ref $opts{'repo'} eq 'HASH' && defined $opts{'repo'}->{'common'})
@@ -2092,7 +2113,7 @@ sub intelligence_team_play_tick {
 	opendir(my $dh, $tdir) or return 'team play: no board';
 	my @names = sort grep { /^[A-Za-z0-9_.-]+\.json$/ } readdir($dh);
 	closedir $dh;
-	my (@filled, @stopped);
+	my (@filled, @stopped, @paused);
 	for my $name (@names) {
 		my $roster = eval { &subs::agent_team_read_json("$tdir/$name") };
 		next unless ref $roster eq 'HASH';
@@ -2104,6 +2125,13 @@ sub intelligence_team_play_tick {
 		if ($until > 0 && $now >= $until) {
 			eval { &subs::agent_team_play_set($common, $tid, clear => 1) };
 			push @stopped, $tid;
+			next;
+		}
+		# A job paused on a question to the person holds the team: continuous
+		# play starts no new agent until the answer is in.
+		my $waiting = _team_play_question_wait($roster);
+		if (length $waiting) {
+			push @paused, { team => $tid, conversation => $waiting, reason => 'waiting for the person\'s answer' };
 			next;
 		}
 		my $conc = int($p->{'concurrency'} || 1);
@@ -2123,7 +2151,7 @@ sub intelligence_team_play_tick {
 			eval { &Websocket::send('server', { agent_claims => 'changed' }) } if defined &Websocket::send;
 		}
 	}
-	return { ok => 1, filled => \@filled, stopped => \@stopped,
+	return { ok => 1, filled => \@filled, stopped => \@stopped, paused => \@paused,
 		(@filled ? (summary => 'team play: ' . scalar(@filled) . ' team(s) refilled') : ()) };
 }
 

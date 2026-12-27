@@ -3320,6 +3320,7 @@ sub coding_run_view {
 		current      => (ref $state->{'current'} eq 'HASH' ? $state->{'current'} : {}),
 		pending_commit => (ref $state->{'pending_commit'} eq 'HASH' ? $state->{'pending_commit'} : {}),
 		pending_terminal => (ref $state->{'pending_terminal'} eq 'HASH' ? $state->{'pending_terminal'} : {}),
+		pending_question => (ref $state->{'pending_question'} eq 'HASH' ? $state->{'pending_question'} : {}),
 		access       => ($state->{'access'} // 'sandbox'),
 		phase        => ($state->{'phase'} // 'write'),
 		refused_tools => (ref $state->{'refused_tools'} eq 'HASH' ? $state->{'refused_tools'} : {}),

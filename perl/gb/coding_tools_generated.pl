@@ -180,8 +180,8 @@ our @coding_tools_generated = (
 	},
 	{
 		name => 'ask',
-		desc => 'ask the person a multiple-choice question (one brief line and 2-4 options, each a short key and a button label) and wait for their answer, which comes back as the chosen key; the run pauses until they answer, so only use it when a decision is theirs to make',
-		example => '{"action":"ask","question":"Which branch should I land into?","options":[{"key":"working","label":"working"},{"key":"main","label":"main"}]}',
+		desc => 'ask the person a multiple-choice question (one brief line, 2-4 options each a short key and a button label, and "recommend" naming the key you advise); set "recommend" to the best option: a standing rule, that recommendation or the oracle answers a routine question automatically and only an unsettled (or oracle-vetoed) question waits for the person; the run pauses until answered and the chosen key comes back',
+		example => '{"action":"ask","question":"Which branch should I land into?","options":[{"key":"working","label":"working"},{"key":"main","label":"main"}],"recommend":"working"}',
 		surfaces => [qw(coding)],
 	},
 	{

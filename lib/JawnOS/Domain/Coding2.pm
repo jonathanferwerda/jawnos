@@ -2202,6 +2202,118 @@ sub coding_await_terminal {
 	}
 }
 
+# ---- auto-answer for ask questions ------------------------------------------
+# A routine question should not stop continuous play: a standing rule, the
+# asking agent's own recommendation, or the oracle decides it. The person is
+# asked only when none of those can settle it (the oracle turns the answer
+# away, or nobody named a recommendation and no rule matches).
+#
+# Standing rules live in __president/coding_ask_rules as a JSON list of
+# { match => [words...], answer => key, why => later }; a guide rule
+# (guide_rules_read) whose rule text names "answer <key>" also matches when
+# the question carries one of its match words. The first match wins.
+my @CODING_ASK_SACRED = (
+	qr/\b(?:delete|drop|truncate|destroy|wipe|force[- ]push|reset --hard)\b/i,
+	qr/\b(?:security|password|secret|credential|token|key|unlock|padlock)\b/i,
+	qr/\b(?:money|pay|payment|refund|price|cost|budget|spend)\b/i,
+	qr/\b(?:send|email|sms|text|call|phone|message)\b/i,
+	qr/\b(?:main|production|release|publish|deploy)\b/i,
+);
+
+sub coding_ask_rules_read {
+	my $raw = eval { &subs::setting_grabber({ app => '__president', setting => 'coding_ask_rules', device => 'all' }) } || '';
+	my $rows = eval { decode_json($raw) } || [];
+	$rows = [] unless ref $rows eq 'ARRAY';
+	my @out;
+	foreach my $r ( @{$rows} ) {
+		next unless ref $r eq 'HASH';
+		my $answer = defined $r->{'answer'} ? "$r->{'answer'}" : '';
+		$answer =~ s/[^A-Za-z0-9_-]//g;
+		next unless length $answer;
+		my @match = ref $r->{'match'} eq 'ARRAY' ? grep { defined && length } @{ $r->{'match'} } : ();
+		@match = grep { length } map { my $w = lc "$_"; $w =~ s/^\s+|\s+$//g; $w } @match;
+		next unless @match;
+		my $why = defined $r->{'why'} ? "$r->{'why'}" : '';
+		$why =~ s/\s+/ /g;
+		push @out, { match => \@match, answer => $answer, why => substr($why, 0, 160) };
+	}
+	return \@out;
+}
+
+sub coding_ask_rules_write {
+	my ($rows) = @_;
+	$rows = [] unless ref $rows eq 'ARRAY';
+	&subs::setting_setter({ app => '__president', setting => 'coding_ask_rules', device => 'all', value => encode_json($rows) });
+	return 1;
+}
+
+sub coding_ask_rule_match {
+	my ($question, $opts) = @_;
+	my $q = lc(defined $question ? "$question" : '');
+	$q =~ s/\s+/ /g;
+	my %keys = map { $_->{'key'} => 1 } grep { ref $_ eq 'HASH' } @{ ref $opts eq 'ARRAY' ? $opts : [] };
+	for my $r ( @{ &coding_ask_rules_read() } ) {
+		next unless $keys{ $r->{'answer'} };
+		for my $w ( @{ $r->{'match'} } ) {
+			return { key => $r->{'answer'}, why => 'standing rule' . (length $r->{'why'} ? ': ' . $r->{'why'} : '') }
+				if index($q, $w) >= 0;
+		}
+	}
+	# A Guide rule ("answer <key> ...") is a standing rule too: its match words
+	# are the trigger and the key is named after "answer".
+	my $rules = eval { &subs::guide_rules_read() } || [];
+	for my $g ( @{$rules} ) {
+		next unless ref $g eq 'HASH';
+		my $txt = lc($g->{'rule'} // '');
+		next unless $txt =~ /\banswer\s+([a-z0-9_-]{1,40})/;
+		my $key = $1;
+		next unless $keys{$key};
+		for my $w ( @{ $g->{'match'} || [] } ) {
+			my $lw = lc "$w";
+			return { key => $key, why => 'standing rule: ' . substr($g->{'rule'}, 0, 120) }
+				if length $lw && index($q, $lw) >= 0;
+		}
+	}
+	return undef;
+}
+
+# The oracle's veto over an auto-answer. Default rules turn away a question
+# about something sacred or risky (money, security, deleting, sending, main);
+# an oracle_call seam lets a caller ask the house oracle role instead. Returns
+# { ok => 1 } to allow the auto-answer or { ok => 0, why => ... } to turn it
+# away so the person is asked.
+sub coding_ask_oracle {
+	my ($question, $opts, $key, $recommend, %opt) = @_;
+	if (ref $opt{'oracle_call'} eq 'CODE') {
+		my $v = $opt{'oracle_call'}->($question, $opts, $key, $recommend);
+		return { ok => 1 } if ref $v eq 'HASH' && $v->{'ok'};
+		return { ok => 0, why => (ref $v eq 'HASH' && length($v->{'why'} // '')) ? "$v->{'why'}" : 'the oracle turned it away' };
+	}
+	my $blob = defined $question ? "$question" : '';
+	my ($chosen) = grep { ref $_ eq 'HASH' && ($_->{'key'} // '') eq (defined $key ? "$key" : '') } @{ ref $opts eq 'ARRAY' ? $opts : [] };
+	$blob .= ' ' . ($chosen ? (($chosen->{'label'} // '') . ' ' . ($chosen->{'key'} // '')) : (defined $key ? "$key" : ''));
+	for my $re ( @CODING_ASK_SACRED ) {
+		if ($blob =~ $re) {
+			return { ok => 0, why => 'the oracle turned it away: that decision is the person\'s to make' };
+		}
+	}
+	return { ok => 1 };
+}
+
+sub coding_ask_auto_answer {
+	my ($conversation, $question, $opts, $recommend, %opt) = @_;
+	$opts = [] unless ref $opts eq 'ARRAY';
+	my %keys = map { $_->{'key'} => 1 } grep { ref $_ eq 'HASH' } @$opts;
+	my $rule = &coding_ask_rule_match($question, $opts);
+	if ($rule) { return $rule; }
+	my $key = defined $recommend ? "$recommend" : '';
+	$key =~ s/[^A-Za-z0-9_-]//g;
+	return undef unless length $key && $keys{$key};
+	my $oracle = &coding_ask_oracle($question, $opts, $key, $key, %opt);
+	return undef unless ref $oracle eq 'HASH' && $oracle->{'ok'};
+	return { key => $key, why => 'recommendation: ' . $key };
+}
+
 # Pause and ask the person a multiple-choice question. Returns the chosen key,
 # or 'cancelled', 'orphaned', 'timeout' or 'invalid'. The question is one brief
 # line (under 400 characters) and 2-4 options; the run waits in the same
@@ -2209,8 +2321,9 @@ sub coding_await_terminal {
 # the web panel's pills or the phone notification's actions. Only the first
 # answer is taken: the verdict is consumed once, and a key that was not offered
 # answers nothing.
-*coding_await_choice = sub {
-	my ($id, $conversation, $question, $options, $deadline, $ping) = @_;
+sub coding_await_choice {
+	my ($id, $conversation, $question, $options, $deadline, $ping, $recommend, $auto_opts) = @_;
+	$auto_opts = {} unless ref $auto_opts eq 'HASH';
 	$options = [] unless ref $options eq 'ARRAY';
 	my @opts;
 	foreach my $o ( @{$options} ) {
@@ -2250,8 +2363,30 @@ sub coding_await_terminal {
 	$state->{'updated'} = $now;
 	&coding_run_state_save($id, $state);
 	&coding_run_push($id, $conversation, $state);
-	# The handle the answer route reads: a uuid that does not name this run
-	# cannot answer it, and the phone replaces its own notice by that name.
+	my %valid = map { $_->{'key'} => 1 } @opts;
+	# Auto-answer: a standing rule, the agent's own recommendation or the oracle
+	# decide a routine question so continuous play keeps moving and the person is
+	# only asked when neither a rule, the recommendation nor the oracle can settle
+	# it. The recommendation is the option key the asking agent named; a standing
+	# rule (__president/coding_ask_rules, or a guide rule naming "answer <key>")
+	# matched by the question's words wins over it, and the oracle can turn the
+	# answer away (sacred or risky) so the person still gets the question. An
+	# auto-answered question posts no notice: the person has nothing to press.
+	my $auto = &coding_ask_auto_answer($conversation, $line, \@opts, $recommend, %$auto_opts);
+	if (ref $auto eq 'HASH' && defined $auto->{'key'} && $valid{ $auto->{'key'} }) {
+		$state->{'pending_question'}{'auto'} = $auto->{'why'};
+		$state->{'pending_question'}{'auto_key'} = $auto->{'key'};
+		$state->{'pending_question'}{'auto_at'} = &subs::rightNow();
+		# The auto-answer is on the run state (pending_question auto/auto_key/
+		# auto_at) so the panel and the audit can see why it was answered.
+		&coding_run_state_save($id, $state);
+		&coding_run_push($id, $conversation, $state);
+		&coding_await_resume($id, $conversation);
+		return $auto->{'key'};
+	}
+	# Not auto-answered: the question goes to the person. The handle the answer
+	# route reads: a uuid that does not name this run cannot answer it, and the
+	# phone replaces its own notice by that name.
 	my $seed = 'coding-ask-' . $id;
 	my $uuid = eval { &subs::notification_event_uuid($seed) };
 	unless (defined $uuid && length $uuid) {
@@ -2280,7 +2415,6 @@ sub coding_await_terminal {
 			actions      => \@acts,
 		}, undef);
 	};
-	my %valid = map { $_->{'key'} => 1 } @opts;
 	my $master = $ENV{JAWNOS_MASTER_PID} || 0;
 	while (1) {
 		select(undef, undef, undef, $coding_approve_poll);
@@ -2306,7 +2440,7 @@ sub coding_await_terminal {
 		}
 		if (ref $ping eq 'CODE') { eval { $ping->('waiting for your answer') }; }
 	}
-};
+}
 
 # Tell an open panel that a run it may be watching just changed. The worker has
 # Websocket.pl loaded; a test or a process without the socket must never have a
@@ -3526,7 +3660,7 @@ sub coding_run_job {
 				# tool's observation.
 				elsif (($action->{'action'} // '') eq 'ask') {
 					my @ask_opts = ref $action->{'options'} eq 'ARRAY' ? @{$action->{'options'}} : ();
-					my $answer = $wall_pause->(sub { &coding_await_choice($id, $conversation, ($action->{'question'} // $action->{'text'} // ''), \@ask_opts, undef, $ping_run) });
+					my $answer = $wall_pause->(sub { &coding_await_choice($id, $conversation, ($action->{'question'} // $action->{'text'} // ''), \@ask_opts, undef, $ping_run, ($action->{'recommend'} // '')) });
 					if ($answer eq 'cancelled') {
 						$final = 'Stopped at your request.';
 						last;

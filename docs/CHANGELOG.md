@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-27
 
+- v0.1.7528 - coding ask auto-answer (standing rule, recommendation, oracle) and paused continuous Play
 - v0.1.7527 - IDE Claims Progress: collapsible projects with remembered state and stable ordering
 - v0.1.7526 - land tool: MCP jawnos_land and Coding land verb; exempt jawnos_tests/land budgets
 - v0.1.7525 - oracle next five slices: jawn-web charm facts, contrast/focus rules, all-engine baselines, notify wiring, promoted report rules
