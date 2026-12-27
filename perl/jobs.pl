@@ -226,6 +226,10 @@ sub job_device_mdns_sync {
 	while (1) {
 		&subs::subprocessor_heartbeat();
 		eval { &subs::device_mdns_sync(); };
+		# The mDNS tick only names devices that advertise themselves; the
+		# configured cadence also runs the full Scan so a subnet appliance that
+		# never advertises mDNS still appears without a manual Scan.
+		eval { &subs::device_scan_cadence_tick(); };
 		sleep 15;
 	}
 }

@@ -780,6 +780,59 @@ sub neighbour_own_ip {
 	return '';
 }
 
+# A scheduled full device scan on the house cadence. The mDNS tick names a
+# device that advertises itself; a full scan also sweeps each local subnet so
+# an appliance that never advertises mDNS (a printer, a TV) shows up without a
+# manual Scan. The cadence is the `devices` app setting `scan_cadence` in
+# minutes (default 30; 0 or `off` turns the sweep off); the last sweep time is
+# remembered in the same app's `scan_last` setting (epoch ms).
+sub device_scan_cadence_minutes {
+	my $raw = eval { &subs::setting_grabber({ app => 'devices', setting => 'scan_cadence' }) };
+	my $text = defined $raw && !ref $raw ? lc "$raw" : '';
+	$text =~ s/^\s+|\s+$//g;
+	return 30 unless length $text;
+	return 0 if $text =~ /^(?:0|off|no|never|none)$/;
+	return $text =~ /^\d+$/ ? 0 + $text : 30;
+}
+
+sub device_scan_cadence_due {
+	my ($now, $last, $minutes) = @_;
+	$minutes = &device_scan_cadence_minutes() unless defined $minutes && !ref $minutes;
+	return 0 if !defined $minutes || $minutes <= 0;
+	$now = &subs::rightNow() unless defined $now && !ref $now && "$now" =~ /^\d+$/;
+	$last = defined $last && !ref $last && "$last" =~ /^\d+$/ ? 0 + $last : 0;
+	return 1 if $last <= 0;
+	return (0 + $now - $last) >= ($minutes * 60000) ? 1 : 0;
+}
+
+# Run the full Scan (the same path the Scan button uses, so the subnet sweep
+# runs and locked, mesh and purposeful devices are kept) when the cadence is
+# due. `$opts->{scan}` replaces the sweep for tests.
+sub device_scan_cadence_tick {
+	my ($now, $opts) = @_;
+	$opts = {} unless ref $opts eq 'HASH';
+	$now = &subs::rightNow() unless defined $now && !ref $now && "$now" =~ /^\d+$/;
+	$now = 0 + $now;
+	my $minutes = &device_scan_cadence_minutes();
+	return { ok => 1, ran => 0, cadence_minutes => $minutes, reason => 'the scan cadence is off' }
+		if $minutes <= 0;
+	my $last = eval { &subs::setting_grabber({ app => 'devices', setting => 'scan_last' }) };
+	my $last_ms = defined $last && !ref $last && "$last" =~ /^\d+$/ ? 0 + $last : 0;
+	return {
+		ok => 1, ran => 0, cadence_minutes => $minutes, last => $last_ms,
+		reason => 'not due',
+	} unless &device_scan_cadence_due($now, $last_ms, $minutes);
+	my $scan = $opts->{'scan'};
+	$scan = sub { &device_lister(&subs::rightNow(), 'scan') } unless ref $scan eq 'CODE';
+	my $out = eval { $scan->($now) };
+	if (my $error = $@) {
+		$error =~ s/\s+\z//;
+		return { ok => 0, ran => 0, cadence_minutes => $minutes, error => "the scheduled scan failed: $error" };
+	}
+	eval { &subs::setting_setter({ app => 'devices', setting => 'scan_last', value => $now, source => 'cadence' }) };
+	return { ok => 1, ran => 1, at => $now, cadence_minutes => $minutes };
+}
+
 sub device_lister {
 	my ($timestamp,$load_type,$ip_range,$chip_id) = @_;
 	$load_type = defined $load_type ? $load_type : '';

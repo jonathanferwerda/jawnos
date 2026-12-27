@@ -530,9 +530,14 @@ and abilities within seconds and without a Scan. A device with **no WiFi** at al
 advertising the Nordic UART service and the server adopts it the moment it names
 itself over the link (see T-Deck parity).
 
+**A full scan cadence.** `subs::device_scan_cadence_tick` runs the full Scan (`device_lister(..., 'scan')`, the
+same path the Scan button uses, so the subnet sweep runs and locked, mesh and purposeful devices
+are kept) on the configured house cadence: the `devices` app setting `scan_cadence` in minutes
+(default 30; `0` or `off` turns it off), remembering the sweep time in `scan_last`. The
+15-second `'device mdns sync'` job (`perl/jobs.pl`) calls the tick after the mDNS sync, so an
+appliance that never advertises mDNS still appears without a manual Scan (`t/device-scan-cadence.t`).
+
 Still to do:
-- A full scan **cadence** (the mDNS tick covers the devices; the nmap sweep still
-  runs only on Scan).
 - A device's abilities are shown but not yet acted on (the `App`/Embedded panels
   do not yet read `capabilities` to offer only what a device can do).
 
