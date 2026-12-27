@@ -70,6 +70,8 @@ copy("$root/lib/JawnOS/Domain/PrivacyFilter.pm", "$repo/lib/JawnOS/Domain/Privac
 	or die "copy PrivacyFilter.pm: $!";
 copy("$root/lib/JawnOS/Domain/ClaimMessages.pm", "$repo/lib/JawnOS/Domain/ClaimMessages.pm")
 	or die "copy ClaimMessages.pm: $!";
+copy("$root/lib/JawnOS/Domain/McpSurvey.pm", "$repo/lib/JawnOS/Domain/McpSurvey.pm")
+	or die "copy McpSurvey.pm: $!";
 copy("$root/lib/JawnOS/Domain/AgentTeams.pm", "$repo/lib/JawnOS/Domain/AgentTeams.pm")
 	or die "copy AgentTeams.pm: $!";
 copy("$root/lib/JawnOS/Domain/AgentTeamsFeedback.pm", "$repo/lib/JawnOS/Domain/AgentTeamsFeedback.pm")
@@ -93,7 +95,19 @@ sub mcp_line {
 }
 
 sub run_mcp_steps {
-	my ($cwd, @requests) = @_;
+	my ($cwd, $env, @requests) = @_;
+	$env = {} unless ref $env eq 'HASH';
+	my %want = (
+		JAWNOS_MCP_LOG_OFF => '1',
+		JAWNOS_WHERE_DB => undef,
+	);
+	$want{$_} = $env->{$_} for keys %{$env};
+	my @saved;
+	for my $k (keys %want) {
+		push @saved, [ $k, defined $ENV{$k} ? $ENV{$k} : undef ];
+		if (defined $want{$k}) { $ENV{$k} = $want{$k} }
+		else { delete $ENV{$k} }
+	}
 	my $old = Cwd::getcwd();
 	chdir($cwd) or die "chdir $cwd: $!";
 	my $in;
@@ -131,6 +145,10 @@ sub run_mcp_steps {
 	}
 	close $in;
 	waitpid($pid, 0);
+	for my $s (@saved) {
+		if (defined $s->[1]) { $ENV{$s->[0]} = $s->[1] }
+		else { delete $ENV{$s->[0]} }
+	}
 	return ($? >> 8, \@msgs, $se);
 }
 
@@ -142,7 +160,9 @@ sub call {
 	};
 }
 
-my ($code, $msgs, $err) = run_mcp_steps($repo,
+sub text { my ($m) = @_; return $m && $m->{result}{content}[0]{text} // '' }
+
+my ($code, $msgs, $err) = run_mcp_steps($repo, {},
 	{ jsonrpc => '2.0', id => 1, method => 'tools/list' },
 	call(2, 'jawnos_team', {
 		action => 'create', leader => 'lead-1', root_job => '00000031',
@@ -289,5 +309,35 @@ ok(exists $team_tool->{inputSchema}{properties}{feedback_id}, 'the schema offers
 ok(exists $team_tool->{inputSchema}{properties}{job}, 'the schema offers job for feedback status');
 ok(exists $team_tool->{inputSchema}{properties}{queue}, 'the schema offers queue for feedback promote');
 like($team_tool->{description} // '', qr/agent_teams\.pl/, 'the description names the team CLI');
+
+# --- a team wait is exempt from the survey budget and the repeat breaker ----
+my $WS = 'waitscope0001';
+my ($wcode, $wmsgs, $werr) = run_mcp_steps($repo,
+	{
+		JAWNOS_MCP_SURVEY_TURNS_SOFT => '2',
+		JAWNOS_MCP_SURVEY_TURNS_HARD => '3',
+		JAWNOS_MCP_SURVEY_TURN_GAP => '0',
+	},
+	call(1, 'jawnos_privacy_scope', { id => $WS }),
+	call(2, 'jawnos_read', { path => 'README', offset => 1, limit => 1, scope => $WS }),
+	call(3, 'jawnos_read', { path => 'README', offset => 1, limit => 2, scope => $WS }),
+	call(4, 'jawnos_read', { path => 'README', offset => 1, limit => 3, scope => $WS }),
+	call(5, 'jawnos_team', { action => 'wait', id => 'web', agent => 'lead-web', wait => 1, worktree => 'task', scope => $WS }),
+	call(6, 'jawnos_team', { action => 'wait', id => 'web', agent => 'lead-web', wait => 1, worktree => 'task', scope => $WS }),
+	call(7, 'jawnos_team', { action => 'wait', id => 'web', agent => 'lead-web', wait => 1, worktree => 'task', scope => $WS }),
+	call(8, 'jawnos_read', { path => 'README', offset => 1, limit => 4, scope => $WS }),
+);
+is($wcode, 0, 'team wait survey session exits 0') or diag("stderr: $werr");
+like(text($wmsgs->[3]), qr/Survey budget spent: 3 turns/, 'three reads spend the three-turn survey budget');
+for my $i (4, 5, 6) {
+	my $t = text($wmsgs->[$i]);
+	unlike($t, qr/\Arefused:/, 'a team wait is not refused after the survey is spent');
+	like($t, qr/"messages"/, 'the wait still answers the team mailbox');
+	unlike($t, qr/\ASurvey/, 'the exempt wait answer carries no survey line');
+}
+unlike(text($wmsgs->[6]), qr/already answered/, 'repeated identical team waits are not refused as repeats');
+like(text($wmsgs->[7]), qr/\Arefused: survey budget spent/,
+	'the next read is still refused - a team wait neither resets nor spends the survey');
+
 
 done_testing;

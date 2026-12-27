@@ -138,15 +138,38 @@ sub mcp_survey_limits {
 # a read, grep, run, tests, help, fetch or subagent (any scope: delegation is a
 # survey turn, not a tracked write by this thread); the scope, clock and
 # claim-board tools are neutral bookkeeping.
+# A team wait: a leader sitting for agents' mail, not surveying the tree. Only
+# the blocking waits count - jawnos_team wait (including a joins wait), receive
+# with a wait key (the server sends --wait for it) and peasant await/
+# park_and_wait. A plain receive, a list or an inbox reads the mailbox and is
+# still a survey call. Pure.
+sub mcp_survey_team_wait {
+	my ($tool, $args) = @_;
+	return 0 unless defined $tool && !ref $tool && $tool eq 'jawnos_team';
+	return 0 unless ref $args eq 'HASH';
+	my $action = (defined $args->{'action'} && !ref $args->{'action'}) ? lc "$args->{'action'}" : 'list';
+	return 1 if $action eq 'wait';
+	if ($action eq 'receive') {
+		return (defined $args->{'wait'} && !ref $args->{'wait'}) ? 1 : 0;
+	}
+	if ($action eq 'peasant') {
+		my $op = (defined $args->{'op'} && !ref $args->{'op'}) ? lc "$args->{'op'}" : 'list';
+		return ($op eq 'await' || $op eq 'park_and_wait') ? 1 : 0;
+	}
+	return 0;
+}
+
 # A call that is exempt from the survey budget entirely: the landing tool
-# (shipping is not surveying) and a test RUN (a suite's wall time and turn are
-# the work, not a look at the tree). Exempt calls are neither counted, refused,
-# repeat-tracked nor clocked: the server pauses the survey clock for their wall
-# time.
+# (shipping is not surveying), a test RUN (a suite's wall time and turn are
+# the work, not a look at the tree) and a team wait (idle time waiting for an
+# agent's message, not a look at the repo). Exempt calls are neither counted,
+# refused, repeat-tracked nor clocked: the server pauses the survey clock for
+# their wall time.
 sub mcp_survey_exempt_time {
 	my ($tool, $args) = @_;
 	return 0 unless defined $tool && !ref $tool && length $tool;
 	return 1 if $tool eq 'jawnos_land';
+	return 1 if &mcp_survey_team_wait($tool, $args);
 	return 0 unless $tool eq 'jawnos_tests' && ref $args eq 'HASH' && $args->{'run'};
 	return 0 if "$args->{'run'}" eq '0' || "$args->{'run'}" eq 'false';
 	return 1;

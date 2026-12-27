@@ -277,7 +277,7 @@ until the worktree claim links a live slice (`.shots/` and gitignored files exem
   the Coding agent shares the same rules and sees the note on its next
   observation (its run identity is `coding-agent/<thread privacy scope>`).
 - `jawnos_jobs` — persistent agent job/issues whiteboard. Actions: `guard` (checks a proposed slice with `id`/`goal`/`title`, `body`, `paths`, `task`, `claim` and `force`: a matching done or other-holder job refuses, an open or own job returns `use`, no match answers `post`), `similar` (find duplicate jobs for `title`, `body`, `paths`, `labels` or `task` before posting; optional `status`, `all`, and `id` to exclude a job), `overlaps` (list every pair of jobs that shares code paths, a `depends_on` edge or an explicit `task` slug; optional `status`, `all`, `file` to narrow to one file and `docs` to include doc-only matches), `tree` (`id` required; the job and its nested slice tree, optional `depth` 0..8), `children` (`id` required; direct child slices), `ready` (`parent` required; child slices with ready/blocked state and blockers), `gate` (`id` required; checks `depends_on` and path overlaps), `list` (the default; active jobs — open and the in-progress phases — with `all`, `status`, `labels`, `id`, `parent` and `roots` filters), `post` (`title` required; optional `body`, `labels` array, `paths`, `task`, `parent` job id and `auto_close` boolean; the answer carries any similar jobs already on the board), `take` (`id`; links the job to this worktree's active claim or an explicit `claim` id; optional `status` planning, building or testing starts it in that phase; refuses another agent's active job unless `force`), `status` (`id` and `status` open, claimed, planning, building or testing; moves a job through its phases, and `open` reopens a done job), and `complete` (`id`; marks the job done and auto-closes explicit auto-close children). Run `guard` or `similar` before posting when the work may already be on the board, and check the `post` answer, so a duplicate is linked, taken or outweighed rather than posted twice. Post a job for any work you find or defer that needs completing — a bug, gap, caveat, risk, follow-up or feature, even one outside this task — with `parent` when it belongs to an existing job. `worktree`, `cwd`, `agent` and `scope` behave like the claim tools. Wraps `scripts/agent_jobs.pl`; job records live in `<git-common-dir>/agent-claims/jobs/`, persist after claim release, and output is privacy filtered.
-- `jawnos_team` - durable leader/worker agent teams on the shared claim/job board (`scripts/agent_teams.pl`): `create` (optional `id`, `if_missing` reuses an existing team), `join` (any runtime adds itself and notifies the leader), `add` (with `leader` and `notify` for the dynamic join piggyback), `send`, `reply` (`reply_to` and `text`; `reply_all` answers every participant of the parent message, `status` `ack`/`affirm`/`dismiss` sets the reply status and moves a correlated assignment to acked/affirmed/dismissed), `receive`, bounded long-poll `wait` (`joins` waits until that many other agents have joined), `ack`, `result`, `heartbeat`, `reap`, `feedback` (`op` `add` with `text`, optional `kind` `suggestion`/`bug`/`praise`/`workflow` and team `id` records a recommendation about the team system; `op` `list` reads them newest first, with optional `kind`, `status` and `limit`; `op` `status` sets `open`/`addressed`/`dismissed` for `feedback_id` with optional `job` link; `op` `promote` posts an ordinary board job labelled `team-feedback` for `feedback_id` and marks it addressed, with `queue` true also queueing the job on the feedback team), plus `roster`, `status`, `leader`, `remove` and `close`. `send` defaults to type `note` (only `type: assign` creates a correlated assignment) and `to: team:<other>` sends into another team's mailbox. Zed MCP and house Coding-thread agents address one roster via agent/thread/host; high-priority join notes and replies arrive at the next tool result, never mid-turn. `worktree`, `cwd`, `agent` and `scope` behave like the claim/jobs tools.
+- `jawnos_team` - durable leader/worker agent teams on the shared claim/job board (`scripts/agent_teams.pl`): `create` (optional `id`, `if_missing` reuses an existing team), `join` (any runtime adds itself and notifies the leader), `add` (with `leader` and `notify` for the dynamic join piggyback), `send`, `reply` (`reply_to` and `text`; `reply_all` answers every participant of the parent message, `status` `ack`/`affirm`/`dismiss` sets the reply status and moves a correlated assignment to acked/affirmed/dismissed), `receive`, `wait` (long-poll up to 600 s, returning as soon as mail lands; exempt from the survey budget and yields after the keep-warm slice, so a yielded wait is collected with `jawnos_run` `{"job":"..."}`; `joins` waits until that many other agents have joined), `ack`, `result`, `heartbeat`, `reap`, `feedback` (`op` `add` with `text`, optional `kind` `suggestion`/`bug`/`praise`/`workflow` and team `id` records a recommendation about the team system; `op` `list` reads them newest first, with optional `kind`, `status` and `limit`; `op` `status` sets `open`/`addressed`/`dismissed` for `feedback_id` with optional `job` link; `op` `promote` posts an ordinary board job labelled `team-feedback` for `feedback_id` and marks it addressed, with `queue` true also queueing the job on the feedback team), plus `roster`, `status`, `leader`, `remove` and `close`. `send` defaults to type `note` (only `type: assign` creates a correlated assignment) and `to: team:<other>` sends into another team's mailbox. Zed MCP and house Coding-thread agents address one roster via agent/thread/host; high-priority join notes and replies arrive at the next tool result, never mid-turn. `worktree`, `cwd`, `agent` and `scope` behave like the claim/jobs tools.
 - `jawnos_run` — arguments `command` (required unless `job` is given), optional
   `cwd` (repo folder), `timeout` seconds (1..300, default 60), `job`, `scope`.
   Runs one shell command on the
@@ -298,7 +298,8 @@ until the worktree claim links a live slice (`.shots/` and gitignored files exem
   printing command such as `echo`/`printf` that merely mentions grep is not treated as an
   invocation. The description and `initialize`
   instructions tell agents to use `jawnos_grep` rather than shell grep for file searches.
-  A long `jawnos_run`, `jawnos_tests` run, `spawn_agent` or tested
+  A long `jawnos_run`, `jawnos_tests` run, `jawnos_team` wait (`wait`, `receive` with
+  `wait`, or `peasant await`), `spawn_agent` or tested
   `jawnos_write`/`jawnos_patch`/`jawnos_cat` yields after about two minutes with a job id
   (`still running ... job <id>`);
   call `jawnos_run` with only `{"job":"<id>"}` to keep waiting, repeating
@@ -469,10 +470,16 @@ do not).`; at the soft limit (default 12 turns or 10 min) it becomes `Survey low
 `jawnos_tests`, `jawnos_run`, `jawnos_claims`, a `jawnos_cat` in `mode: "read"`, and a `spawn_agent` of either scope)
 are refused with `refused: survey budget spent (N turns and M min without a
 write)` until a changed write to a tracked or new file resets the budget.
-`jawnos_land` and a `jawnos_tests` run (`run: true`) are exempt from the turns
-and time budget: they are never refused, do not advance a survey turn, and the
-server pauses the survey clock for their wall time (`mcp_survey_pause`), so a
-long suite or a landing queue wait does not spend the budget. A `jawnos_tests`
+`jawnos_land`, a `jawnos_tests` run (`run: true`) and a `jawnos_team` wait
+(`wait`, `receive` with `wait`, or `peasant await`/`park_and_wait`)
+are exempt from the turns and time budget: they are never refused, do not
+advance a survey turn, and the server pauses the survey clock for their wall
+time (`mcp_survey_pause`), so a long suite, a landing queue wait or a leader
+sitting for its team's messages does not spend the budget; the job-poll slices
+(`jawnos_run` with `{"job":"..."}`) of such a yielded wait are exempt too, and
+the wait is not repeat-tracked. The exemption is only the blocking wait: a
+`jawnos_team` `receive` without `wait`, `list`, `inbox` or any other action
+still reads the mailbox and counts like any read. A `jawnos_tests`
 list (`run` absent or false) is still an ordinary read. A write is
 decided after its result: only a `jawnos_write`/`jawnos_patch`/`jawnos_cat` write or append that reported `ok`,
 `changed` (or a newly created file) and a path that is not gitignored scratch
@@ -514,8 +521,8 @@ stop and say what is still missing.` The fingerprint is the tool name and its
 arguments without `scope` (canonical JSON), kept per scope for the last 60
 distinct requests and cleared by a changed write to a tracked or new file; a first repeat is
 still answered (the file may have changed outside), the third is refused. A
-`jawnos_run` job wait (`{"job":"..."}`) is not tracked - it repeats by
-design. A research thread's repeat refusal drops the write instruction.
+`jawnos_run` job wait (`{"job":"..."}`) and a `jawnos_team` wait (exempt, and
+it repeats by design) are not tracked. A research thread's repeat refusal drops the write instruction.
 
 Limits follow the Coding agent's own Configure → Plat → Coding **Turns per run**
 (`mail/coding_turns`, default 60, 8–300) and **Minutes per run**

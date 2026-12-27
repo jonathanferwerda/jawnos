@@ -94,6 +94,23 @@ is(subs::mcp_survey_exempt_time('jawnos_land', {}), 1, 'landing time is exempt f
 is(subs::mcp_survey_exempt_time('jawnos_tests', { run => 1 }), 1, 'test-run time is exempt from the survey clock');
 is(subs::mcp_survey_exempt_time('jawnos_tests', { run => 0 }), 0, 'a test list is not clock-exempt');
 is(subs::mcp_survey_exempt_time('jawnos_read', {}), 0, 'a read is not clock-exempt');
+is(subs::mcp_survey_team_wait('jawnos_team', { action => 'wait' }), 1, 'a team wait is a blocking wait');
+is(subs::mcp_survey_team_wait('jawnos_team', { action => 'wait', joins => 2 }), 1, 'a wait for joiners is a blocking wait too');
+is(subs::mcp_survey_team_wait('jawnos_team', { action => 'receive', wait => 30 }), 1, 'receive with wait is a blocking wait');
+is(subs::mcp_survey_team_wait('jawnos_team', { action => 'receive' }), 0, 'a plain receive reads the mailbox and is not a wait');
+is(subs::mcp_survey_team_wait('jawnos_team', { action => 'peasant', op => 'await' }), 1, 'peasant await is a blocking wait');
+is(subs::mcp_survey_team_wait('jawnos_team', { action => 'peasant', op => 'park_and_wait' }), 1, 'peasant park_and_wait is a blocking wait too');
+is(subs::mcp_survey_team_wait('jawnos_team', { action => 'peasant', op => 'list' }), 0, 'peasant list is not a wait');
+is(subs::mcp_survey_team_wait('jawnos_team', { action => 'list' }), 0, 'a team list is not a wait');
+is(subs::mcp_survey_team_wait('jawnos_team', {}), 0, 'an actionless jawnos_team call defaults to list and is not a wait');
+is(subs::mcp_survey_team_wait('jawnos_claims', { action => 'inbox' }), 0, 'a claims inbox is not a wait');
+is(subs::mcp_survey_tool_kind('jawnos_team', { action => 'wait' }), 'none', 'a team wait is exempt from the survey budget');
+is(subs::mcp_survey_tool_kind('jawnos_team', { action => 'receive' }), 'read', 'a plain receive is still a survey read');
+is(subs::mcp_survey_tool_kind('jawnos_team', { action => 'receive', wait => 20 }), 'none', 'receive with wait is exempt');
+is(subs::mcp_survey_tool_kind('jawnos_team', { action => 'peasant', op => 'await' }), 'none', 'peasant await is exempt');
+is(subs::mcp_survey_exempt_time('jawnos_team', { action => 'wait' }), 1, 'a team wait does not spend survey minutes');
+is(subs::mcp_survey_exempt_time('jawnos_team', { action => 'list' }), 0, 'a team list still does');
+is(subs::mcp_survey_repeat_key('jawnos_team', { action => 'wait', id => 'web' }), '', 'a team wait is not repeat-tracked');
 
 my $jp_true = JSON::PP::true;
 my $jp_false = JSON::PP::false;

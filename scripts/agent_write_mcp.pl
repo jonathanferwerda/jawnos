@@ -1262,7 +1262,7 @@ sub tool_list {
 		},
 		{
 			name => 'jawnos_team',
-			description => 'Durable leader/worker agent teams on the shared claim/job board (scripts/agent_teams.pl): dynamic roster, correlated assign/ack/result mailboxes, leases and wake. Actions: create (optional id and if_missing to reuse an existing team), join (any runtime - Zed MCP, opencode, Coding thread or third-party IDE - adds itself to an existing team and notifies the leader), add (with leader+notify for the dynamic "you are leader" join piggyback), remove, leader, status, roster, list, send, receive, wait (bounded long-poll; joins:N waits until N other agents have joined), ack, result, close, heartbeat, reap, peasant (op: register/park, await (park and bounded wait up to 1800s), list, take/conscript, return, heartbeat, reap, remove), feedback (op add with text and optional kind and team id records a recommendation for the team system; op list reads them newest first, with optional kind, status and limit; op status sets open/addressed/dismissed for feedback_id with optional job link; op promote posts an ordinary board job labelled team-feedback for feedback_id, marks it addressed, and with queue:true also queues the job on the feedback team). Peasantry is the idle-worker pool merged into the Teams board; result/close returns a busy peasant to the pool. Team messages reuse the claim high/emergency piggyback and reach this thread at the next tool result; there is no mid-turn inject. Zed MCP and house Coding threads address the same roster via agent/thread/host. Pass worktree/cwd to target a checkout and scope on every call.',
+			description => 'Durable leader/worker agent teams on the shared claim/job board (scripts/agent_teams.pl): dynamic roster, correlated assign/ack/result mailboxes, leases and wake. Actions: create (optional id and if_missing to reuse an existing team), join (any runtime - Zed MCP, opencode, Coding thread or third-party IDE - adds itself to an existing team and notifies the leader), add (with leader+notify for the dynamic "you are leader" join piggyback), remove, leader, status, roster, list, send, receive, wait (long-poll up to 600s, exempt from the survey budget, yields after the keep-warm slice for collection with jawnos_run {"job":...}; joins:N waits until N other agents have joined), ack, result, close, heartbeat, reap, peasant (op: register/park, await (park and bounded wait up to 1800s), list, take/conscript, return, heartbeat, reap, remove), feedback (op add with text and optional kind and team id records a recommendation for the team system; op list reads them newest first, with optional kind, status and limit; op status sets open/addressed/dismissed for feedback_id with optional job link; op promote posts an ordinary board job labelled team-feedback for feedback_id, marks it addressed, and with queue:true also queues the job on the feedback team). Peasantry is the idle-worker pool merged into the Teams board; result/close returns a busy peasant to the pool. Team messages reuse the claim high/emergency piggyback and reach this thread at the next tool result; there is no mid-turn inject. Zed MCP and house Coding threads address the same roster via agent/thread/host. Pass worktree/cwd to target a checkout and scope on every call.',
 			inputSchema => {
 				type => 'object',
 				properties => {
@@ -1296,7 +1296,7 @@ sub tool_list {
 					task => { type => 'string', description => 'create: task slug' },
 					status => { type => 'string', description => 'send/reply: ack, affirm or dismiss; feedback status/list: open, addressed or dismissed; status/heartbeat: member status (joined/ready/busy/done/lost) or lease state' },
 					since_id => { type => 'string', description => 'receive/wait: only mail after this id' },
-					wait => { type => 'integer', description => 'wait/receive: long-poll seconds, bounded to 25 under the 30s runner cap' },
+					wait => { type => 'integer', description => 'wait/receive: long-poll seconds, up to 600; the wait is exempt from the survey budget and yields after the keep-warm slice - collect a yielded wait with jawnos_run {"job":...}' },
 					timeout => { type => 'integer', description => 'alias for wait seconds' },
 					joins => { type => 'integer', description => 'wait: wait until at least this many other agents (excluding the acting agent) have joined the team, returning ready/pending' },
 					if_missing => { type => 'boolean', description => 'create: reuse an existing team id instead of refusing' },
@@ -5186,6 +5186,12 @@ sub team_run {
 # mailbox/--agent identity), while add/remove/leader/status name a target
 # member via the CLI's --agent flag. Team traffic is advisory board coordination
 # over the whitelisted CLI, like jawnos_jobs/jawnos_claim, never a shell.
+# The longest a jawnos_team wait blocks in the server: a leader sits for agents'
+# messages, the call yields after the keep-warm slice (answer_yielding_tool_call)
+# and returns as soon as mail lands. The wait is exempt from the survey budget
+# (mcp_survey_team_wait in McpSurvey.pm): no turn, no minutes, no repeat refusal.
+our $mcp_team_wait_max = 600;
+
 sub call_team_tool {
 	my ($args) = @_;
 	$args = {} unless ref $args eq 'HASH';
@@ -5245,7 +5251,7 @@ sub call_team_tool {
 		if ($op eq 'await' || $op eq 'park_and_wait') {
 			my $secs = $args->{'wait'} // $args->{'timeout'} // 25;
 			$secs = 25 unless defined $secs && "$secs" =~ /^\d+$/ && $secs > 0;
-			$secs = 25 if $secs > 25;
+			$secs = $mcp_team_wait_max if $secs > $mcp_team_wait_max;
 			push @pargv, '--wait', "$secs";
 		}
 		push @pargv, '--notify' if $args->{'notify'} && "$args->{'notify'}" ne '0';
@@ -5311,7 +5317,7 @@ sub call_team_tool {
 	if ($do eq 'wait' || ($do eq 'receive' && exists $args->{'wait'})) {
 		my $secs = $args->{'wait'} // $args->{'timeout'} // 25;
 		$secs = 25 unless defined $secs && "$secs" =~ /^\d+$/ && $secs > 0;
-		$secs = 25 if $secs > 25;
+		$secs = $mcp_team_wait_max if $secs > $mcp_team_wait_max;
 		push @argv, '--wait', "$secs";
 	}
 	if ($do eq 'wait' && defined $args->{'joins'} && !ref $args->{'joins'} && "$args->{'joins'}" =~ /^\d+$/) {
@@ -6148,12 +6154,26 @@ sub mcp_survey_scope_line {
 		. '; thread cap: ' . $cap . ' across writes' . $topup;
 }
 
+# A jawnos_run job wait for a yielded job whose own call was exempt from the
+# survey budget (a team wait, a test run): each slice poll is the idle wait
+# continuing, so it is not a survey turn and does not advance the clock.
+sub team_wait_job_poll {
+	my ($name, $args) = @_;
+	return 0 unless defined $name && !ref $name && $name eq 'jawnos_run' && ref $args eq 'HASH';
+	my $job = $args->{'job'};
+	return 0 unless defined $job && !ref $job && length $job;
+	my $st = eval { job_state($job) };
+	return (ref $st eq 'HASH' && $st->{'exempt'}) ? 1 : 0;
+}
+
 # Advance the budget for one tool call. Returns a hashref: kind, and either
 # refused (the read-side budget is spent or the same request was already
 # answered twice: the caller shows this instead of the tool answer) or note
-# (the line appended to a read/run answer).
+# (the line appended to a read/run answer). $exempt is a server-side exemption
+# for a job-poll wait (team_wait_job_poll): not counted, not refused, no note.
 sub mcp_survey_begin {
-	my ($name, $args, $survey_key) = @_;
+	my ($name, $args, $survey_key, $exempt) = @_;
+	return { kind => 'none' } if $exempt;
 	return { kind => 'none' } unless mcp_survey_module_loaded();
 	my $kind = eval { subs::mcp_survey_tool_kind($name, $args) };
 	return { kind => 'none' } unless defined $kind && length $kind && $kind ne 'none';
@@ -6329,11 +6349,16 @@ sub call_tool {
 	my $survey_key = (ref $opts eq 'HASH' && defined $opts->{'survey_key'} && !ref $opts->{'survey_key'})
 		? "$opts->{'survey_key'}" : undef;
 	claim_pulse_this_thread($args, $name);
-	# A call whose wall time is exempt from the survey budget (a test run or a
-	# landing) records its start so the survey clock can be paused for it below.
-	my $exempt_time = (mcp_survey_module_loaded() && eval { subs::mcp_survey_exempt_time($name, $args) }) ? 1 : 0;
+	# A call whose wall time is exempt from the survey budget (a test run, a
+	# landing or a team wait) records its start so the survey clock can be paused
+	# for it below. A wait for a yielded job whose own call was exempt is the
+	# same idle time: not a survey turn, and no second pause here (the waiting
+	# call pauses its own full wall time when it finishes).
+	my $wait_job = team_wait_job_poll($name, $args);
+	my $exempt_time = (!$wait_job && mcp_survey_module_loaded()
+		&& eval { subs::mcp_survey_exempt_time($name, $args) }) ? 1 : 0;
 	my $call_t0 = $exempt_time ? Time::HiRes::time() : 0;
-	my $survey = mcp_survey_begin($name, $args, $survey_key);
+	my $survey = mcp_survey_begin($name, $args, $survey_key, $wait_job);
 	if (ref $survey eq 'HASH' && defined $survey->{'refused'} && length $survey->{'refused'}) {
 		my $scope = privacy_scope_arg($args);
 		return (tool_result(privacy_filter_text($survey->{'refused'}, $scope), 0), undef);
@@ -6854,11 +6879,12 @@ sub tool_can_yield {
 	return 1 if $name eq 'jawnos_write' || $name eq 'jawnos_patch' || $name eq 'jawnos_cat';
 	return 1 if $name eq 'jawnos_tests' && ref $args eq 'HASH' && exists $args->{'run'}
 		&& is_bool($args->{'run'}) && $args->{'run'} && "$args->{'run'}" ne '0';
+	return 1 if mcp_survey_module_loaded() && eval { subs::mcp_survey_team_wait($name, $args) };
 	return 0;
 }
 
 sub job_create {
-	my ($tool, $started, $scope, $wt) = @_;
+	my ($tool, $started, $scope, $wt, $exempt) = @_;
 	lock($JOBS_LOCK);
 	$JOB_SEQ++;
 	my $id = sprintf('%x%04x%04x%04x', time(), $$ & 0xffff, $JOB_SEQ & 0xffff, int(rand(65536)));
@@ -6868,6 +6894,7 @@ sub job_create {
 	$JOBS{"$id:started"} = $started;
 	$JOBS{"$id:scope"} = defined $scope && length $scope ? "$scope" : '';
 	$JOBS{"$id:worktree"} = defined $wt && length $wt ? "$wt" : '';
+	$JOBS{"$id:exempt"} = $exempt ? 1 : 0;
 	$JOBS{"$id:done"} = 0;
 	return $id;
 }
@@ -6875,7 +6902,7 @@ sub job_create {
 sub job_discard {
 	my ($id) = @_;
 	lock($JOBS_LOCK);
-	for my $k (qw(exists tool started scope worktree done result error)) {
+	for my $k (qw(exists tool started scope worktree exempt done result error)) {
 		delete $JOBS{"$id:$k"};
 	}
 }
@@ -6895,6 +6922,7 @@ sub job_state {
 		$state{'scope'} = defined $scope ? "$scope" : '';
 		my $wt = $JOBS{"$id:worktree"};
 		$state{'worktree'} = defined $wt ? "$wt" : '';
+		$state{'exempt'} = $JOBS{"$id:exempt"} ? 1 : 0;
 	}
 	return \%state;
 }
@@ -6920,7 +6948,7 @@ sub job_take {
 		my $e = $JOBS{"$id:error"};
 		$rj = defined $r ? "$r" : '';
 		$ej = defined $e ? "$e" : '';
-		for my $k (qw(exists tool started scope worktree done result error)) {
+		for my $k (qw(exists tool started scope worktree exempt done result error)) {
 			delete $JOBS{"$id:$k"};
 		}
 	}
@@ -7006,7 +7034,8 @@ sub answer_yielding_tool_call {
 	my ($id, $name, $args, $started) = @_;
 	my $slice = keep_warm_seconds();
 	my $scope = privacy_scope_arg($args);
-	my $job = job_create($name, $started, $scope, claim_args_worktree($args, $scope));
+	my $exempt = (mcp_survey_module_loaded() && eval { subs::mcp_survey_exempt_time($name, $args) }) ? 1 : 0;
+	my $job = job_create($name, $started, $scope, claim_args_worktree($args, $scope), $exempt);
 	my $inner = eval { thread_create(\&job_runner, $job, $name, $args, $started) };
 	if (!$inner) {
 		job_discard($job);
