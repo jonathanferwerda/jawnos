@@ -217,7 +217,11 @@ the linked slice for the claim. `--job N` links an explicit slice; `--no-job` sk
 `agent_claim.pl write-guard` is what `agent_write.pl`, `jawnos_write` and `jawnos_patch` run
 before changing a file: the writing worktree must hold an active claim linked to a slice that
 is not done and not held by another agent (`.shots/` and gitignored files are exempt). `take`
-refuses another agent's active job unless `--force` is passed. Coverage: `t/2202-slice-claim-guard.t`.
+refuses another agent's active job unless `--force` is passed, and refuses a job whose code paths
+another live claim or another agent's in-progress job already covers (`kind: covered`; hot and prose
+paths ignored, a stale claim with a gone worktree or expired pulse lease does not block) so the agent
+learns before working instead of after; `--force` names the displaced holders and messages each
+displaced claim. Coverage: `t/2202-slice-claim-guard.t`.
 
 ## Overlap report
 

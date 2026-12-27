@@ -212,10 +212,18 @@ every job not done).
 
 guard checks a slice before work starts: a matching job that is done or is
 claimed by another agent/worktree/claim refuses (exit 1, names the job and
-holder) unless --force; a matching open or own job is returned to use; when
+holder) unless --force; a job whose code paths are already covered by another
+live claim or another agent's in-progress job also refuses (kind covered).
+a matching open or own job is returned to use; when
 nothing matches the answer is post (no slice exists yet). agent_claim.pl claim
 calls guard, links or creates the slice, and agent_write.pl refuses a write
 until the worktree claim carries a live slice.
+
+take refuses (exit 1) a job whose code paths another live claim or another
+agent's in-progress job already covers (hot and prose paths are ignored, a
+stale claim with a gone worktree or expired pulse lease does not block), so an
+agent learns before starting work instead of after. --force takes it anyway,
+names the displaced holders (one message each), and prints them.
 
 Jobs are stored in <git-common-dir>/agent-claims/jobs/, beside the ephemeral
 claim files. Claims still answer who is editing which paths; jobs answer what
@@ -341,6 +349,153 @@ sub find_worktree_claim {
 		return $c if norm_path($c->{'worktree'} // '') eq norm_path($root);
 	}
 	return undef;
+}
+
+sub read_claims {
+	my ($board) = @_;
+	opendir(my $dh, $board) or return ();
+	my @claims;
+	for my $name (sort readdir($dh)) {
+		next unless $name =~ /^\d+\.json$/;
+		open(my $fh, '<', "$board/$name") or next;
+		local $/;
+		my $text = <$fh>;
+		close $fh;
+		my $c = eval { $JSON_ONE->decode($text // '') };
+		next unless ref $c eq 'HASH';
+		$c->{'paths'} = [] unless ref $c->{'paths'} eq 'ARRAY';
+		$c->{'id'} = pad_id($1) if !defined $c->{'id'} && $name =~ /^(\d+)\.json$/;
+		push @claims, $c;
+	}
+	closedir $dh;
+	return @claims;
+}
+
+sub take_path_shared {
+	my ($p) = @_;
+	$p = norm_path($p);
+	return 1 if $p =~ /\.md$/;
+	# Kept inside the sub: file-level assignments after the command dispatch
+	# have not run yet when a command handler is entered.
+	my @hot_exact = (
+		'lib/JawnOS/Manager/Index.pm',
+		'lib/JawnOS/Manager/Declarations.pm',
+		'lib/JawnOS/Domain/Loader.pm',
+		'perl/language.pl',
+	);
+	my @hot_prefix = (
+		'lib/JawnOS/Routes/',
+		'perl/help/topics_',
+	);
+	my @hot_test = (
+		qr{^t/54(?:[-.]|$)},
+		qr{^t/58(?:[-.]|$)},
+		qr{^t/91(?:[-.]|$)},
+		qr{^t/11(?:[-.]|$)},
+		qr{^t/99(?:[-.]|$)},
+	);
+	my @prose_prefix = ('docs/', '.agents/', '.shots/');
+	my @prose_exact  = ('docs', '.agents', '.shots', 'LICENSE');
+	for my $e (@hot_exact) { return 1 if $p eq $e }
+	for my $pre (@hot_prefix) { return 1 if index($p, $pre) == 0 }
+	for my $re (@hot_test) { return 1 if $p =~ $re }
+	for my $e (@prose_exact) { return 1 if $p eq $e }
+	for my $pre (@prose_prefix) { return 1 if index($p, $pre) == 0 }
+	return 0;
+}
+
+sub take_claim_stale {
+	my ($c) = @_;
+	my $wt = $c->{'worktree'};
+	return 1 if defined $wt && length $wt && !-d $wt;
+	my $now = time;
+	my $updated = $c->{'updated'} // $c->{'started'} // 0;
+	my $ttl = defined $ENV{'JAWNOS_CLAIM_TTL'} && $ENV{'JAWNOS_CLAIM_TTL'} =~ /^\d+$/
+		? int($ENV{'JAWNOS_CLAIM_TTL'}) : 12 * 3600;
+	return 1 if $now - $updated >= $ttl;
+	if (exists $c->{'pulse'} || exists $c->{'lease_ttl'}) {
+		my $lease = $c->{'lease_ttl'};
+		$lease = (defined $lease && $lease =~ /^\d+$/ && $lease > 0) ? int($lease) : 1800;
+		my $at = defined $c->{'pulse'} && $c->{'pulse'} =~ /^\d+$/ ? int($c->{'pulse'}) : int($updated);
+		return 1 if $now - $at >= $lease;
+	}
+	return 0;
+}
+
+# What already covers this job's paths before it is taken: another live claim
+# working on a shared code path, or another agent's in-progress job with a
+# shared code path. Hot and prose paths are ignored, the caller's own claim
+# and worktree are ignored, and a stale claim (gone worktree, expired pulse
+# lease, or over ttl) does not block. Returns blocker records for take.
+sub take_other_cover {
+	my ($board, $job, $siblings, $agent, $worktree, $claim_id, $thread) = @_;
+	my @jpaths = grep { defined && length } @{ $job->{'paths'} || [] };
+	return () unless @jpaths;
+	my $mywt = norm_path($worktree // '');
+	my (@out, %seen, %seen_holder);
+	for my $c (read_claims($board)) {
+		my $cid = $c->{'id'} // '';
+		next if defined $claim_id && length $claim_id && pad_id($cid) eq pad_id($claim_id);
+		next if length $mywt && norm_path($c->{'worktree'} // '') eq $mywt;
+		next if take_claim_stale($c);
+		my @hit;
+		for my $a (@jpaths) {
+			for my $b (@{ $c->{'paths'} || [] }) {
+				next unless job_path_matches($a, $b);
+				next if take_path_shared($a) && take_path_shared($b);
+				push @hit, $a unless grep { $_ eq $a } @hit;
+			}
+		}
+		next unless @hit;
+		next if $seen{"claim:$cid"}++;
+		my $who = $c->{'agent'} // '';
+		$seen_holder{$who . "\0" . norm_path($c->{'worktree'} // '')}++ if length $who;
+		push @out, {
+			kind => 'claim',
+			id => $cid,
+			agent => $who,
+			task => ($c->{'task'} // ''),
+			goal => ($c->{'goal'} // ''),
+			worktree => ($c->{'worktree'} // ''),
+			claim_id => $cid,
+			paths => \@hit,
+			reason => 'claim ' . $cid . ' (' . (length $who ? $who : 'another agent')
+				. ') is already working on ' . join(', ', @hit),
+		};
+	}
+	for my $other (@{ $siblings || [] }) {
+		next unless ref $other eq 'HASH';
+		my $oid = $other->{'id'} // '';
+		next unless length $oid && $oid ne ($job->{'id'} // '');
+		my $ost = lc($other->{'status'} // 'open');
+		next if $ost eq 'done' || $ost eq 'open';
+		next unless job_owner_differs($other, $agent, $worktree, $claim_id, $thread);
+		my @hit;
+		for my $a (@jpaths) {
+			for my $b (@{ $other->{'paths'} || [] }) {
+				next unless job_path_matches($a, $b);
+				next if take_path_shared($a) && take_path_shared($b);
+				push @hit, $a unless grep { $_ eq $a } @hit;
+			}
+		}
+		next unless @hit;
+		next if $seen{"job:$oid"}++;
+		my $who = $other->{'claimed_by'} // '';
+		next if $seen_holder{$who . "\0" . norm_path($other->{'worktree'} // '')};
+		push @out, {
+			kind => 'job',
+			id => $oid,
+			agent => $who,
+			task => ($other->{'task'} // ''),
+			goal => ($other->{'title'} // ''),
+			worktree => ($other->{'worktree'} // ''),
+			claim_id => ($other->{'claim_id'} // ''),
+			paths => \@hit,
+			reason => "job $oid is already $ost by " . (length $who ? $who : 'another agent'),
+			status => $ost,
+		};
+	}
+	return @out;
 }
 
 sub pad_id {
@@ -1056,6 +1211,18 @@ sub cmd_guard {
 		}
 		my $b = job_guard_blocker($job, $agent, $wt, $claim_id, $thread);
 		push @blockers, $b if $b;
+		if (!$b || $b->{'kind'} ne 'done') {
+			my @cover = take_other_cover($board, $job, \@jobs, $agent, $wt, $claim_id, $thread);
+			for my $c (@cover) {
+				push @blockers, {
+					kind => 'covered', id => ($c->{'id'} // ''), title => ($c->{'goal'} // ''),
+					status => ($c->{'status'} // ''), claimed_by => ($c->{'agent'} // ''),
+					worktree => ($c->{'worktree'} // ''), claim_id => ($c->{'claim_id'} // ''),
+					paths => ($c->{'paths'} || []), covered_kind => ($c->{'kind'} // ''),
+					reason => ($c->{'reason'} // 'already covered'),
+				};
+			}
+		}
 		$action = @blockers ? ($opt{'force'} ? 'force' : 'refuse') : 'use';
 	}
 	else {
@@ -1338,8 +1505,10 @@ sub cmd_take {
 	my $explicit_claim = defined $opt{'claim'} && length $opt{'claim'} ? pad_id($opt{'claim'}) : undef;
 	my $thread = defined $opt{'thread'} && length $opt{'thread'} ? "$opt{'thread'}" : '';
 	my $branch = current_branch();
+	my $more_help = (defined $ENV{'JAWNOS_CLAIM_TTL'} && $ENV{'JAWNOS_CLAIM_TTL'} =~ /^\d+$/)
+		? int($ENV{'JAWNOS_CLAIM_TTL'}) : 12 * 3600;
 
-	my ($job, $claim_id, $found_claim);
+	my ($job, $claim_id, $found_claim, @displaced);
 	with_lock($board, sub {
 		my @jobs = read_jobs($jdir);
 		($job) = grep { ($_->{'id'} // '') eq $id } @jobs;
@@ -1357,13 +1526,52 @@ sub cmd_take {
 				|| (length $wt && length $mywt && $wt eq $mywt)
 				|| (defined $explicit_claim && length $explicit_claim && length $jc && pad_id($jc) eq $explicit_claim)
 				|| (length $thread && (($job->{'thread'} // '') eq $thread));
-			fail(1, "job $id is already $st by " . (length $by ? $by : 'another agent')
-				. (length $wt ? " in worktree $wt" : '') . '; pass --force to take it over') unless $same;
+			if (!$same) {
+				# A holder whose worktree is gone or whose pulse lease ran out is
+				# not still doing the work: say so, so the agent knows --force is
+				# the supported path for stale work.
+				my $holder_stale = 1;
+				my $hw = $job->{'worktree'} // '';
+				if (length $hw && -d $hw) {
+					my ($hc) = defined $jc && length $jc ? (grep { pad_id($_->{'id'} // '') eq pad_id($jc) } read_claims($board)) : ();
+					$holder_stale = 0 if $hc && !take_claim_stale($hc);
+					$holder_stale = 0 if !$hc && $job->{'claimed_at'} && time - $job->{'claimed_at'} < $more_help;
+				}
+				my $hint = $holder_stale
+					? " (its holder looks stale: worktree gone or pulse expired; run agent_claim.pl adopt --id $id --job $id or pass --force)"
+					: '';
+				fail(1, "job $id is already $st by " . (length $by ? $by : 'another agent')
+					. (length $wt ? " in worktree $wt" : '') . "; pass --force to take it over$hint");
+			}
 		}
 		$claim_id = $explicit_claim;
 		if (!defined $claim_id) {
 			$found_claim = find_worktree_claim($board, $root);
 			$claim_id = $found_claim->{'id'} if $found_claim;
+		}
+		# Before any work starts: another live claim working on a shared code
+		# path, or another agent's in-progress job with a shared code path,
+		# means this job is already covered. Refuse unless --force so the agent
+		# finds out now instead of after doing the job.
+		my @cover = take_other_cover($board, $job, \@jobs, $agent, $root, $claim_id, $thread);
+		if (@cover) {
+			my $why = join('; ', map { $_->{'reason'} . ($_->{'worktree'} ? " in worktree $_->{'worktree'}" : '') } @cover);
+			if (!$opt{'force'}) {
+				if ($opt{'json'}) {
+					print $JSON_ONE->encode({ ok => JSON::PP::false, action => 'refuse',
+						blockers => \@cover, reason => "job $id is already covered: $why" }), "\n";
+					exit 1;
+				}
+				print STDERR "agent_jobs: refused: job $id is already covered\n";
+				for my $b (@cover) {
+					print STDERR "  $b->{'reason'}", ($b->{'worktree'} ? " in worktree $b->{'worktree'}" : ''), "\n";
+					print STDERR "    paths: " . join(', ', @{ $b->{'paths'} || [] }) . "\n" if @{ $b->{'paths'} || [] };
+					print STDERR "    coordinate: agent_claim.pl message --to $b->{'id'} --text \"...\"\n" if ($b->{'kind'} // '') eq 'claim';
+				}
+				print STDERR "  Take the existing slice/job, message its holder, or pass --force to take it anyway.\n";
+				exit 1;
+			}
+			@displaced = @cover;
 		}
 		my $now = time;
 		$job->{'status'}     = $phase;
@@ -1376,8 +1584,13 @@ sub cmd_take {
 		write_job($jdir, $job);
 	});
 
+	if (@displaced) {
+		notify_displaced_take($root, $agent, $job, \@displaced);
+	}
+
 	if ($opt{'json'}) {
-		print $JSON_ONE->encode({ ok => JSON::PP::true, job => $job, claim_id => $claim_id }), "\n";
+		print $JSON_ONE->encode({ ok => JSON::PP::true, job => $job, claim_id => $claim_id,
+			displaced => (@displaced ? \@displaced : undef) }), "\n";
 		return;
 	}
 	print "took job $id  ", ($job->{'title'} // ''), "\n";
@@ -1385,6 +1598,37 @@ sub cmd_take {
 		print "  linked claim $claim_id\n";
 	} else {
 		print "  no active claim linked; run agent_claim.pl claim --goal \"$job->{'title'}\" --paths ... before editing\n";
+	}
+	if (@displaced) {
+		print "  forced over ", scalar(@displaced), " existing cover(s); notified their holders:\n";
+		print "    $_->{'reason'}", ($_->{'worktree'} ? " in worktree $_->{'worktree'}" : ''), "\n" for @displaced;
+	}
+}
+
+# Tell the holders a --force take displaced that another agent is now on the
+# job. Best effort: the claim script's message path resolves claim targets and
+# pushes the realtime note; a fixture checkout without it skips quietly.
+sub notify_displaced_take {
+	my ($root, $agent, $job, $displaced) = @_;
+	my $self_dir = $0;
+	$self_dir =~ s{/[^/]+$}{};
+	my $script = "$root/scripts/agent_claim.pl";
+	$script = "$self_dir/agent_claim.pl" unless -f $script;
+	return unless -f $script;
+	my $text = "took job " . ($job->{'id'} // '?') . " ('" . substr(($job->{'title'} // ''), 0, 80)
+		. "') over claim/job cover; I am working on it now. Reply if you already have work in progress.";
+	for my $b (@$displaced) {
+		next unless ($b->{'kind'} // '') eq 'claim' && length($b->{'id'} // '');
+		my $err = gensym;
+		my ($in, $out);
+		my $pid = eval { open3($in, $out, $err, $^X, $script,
+			'message', '--to', $b->{'id'}, '--text', $text, '--agent', $agent, '--json') };
+		next unless $pid;
+		close $in;
+		local $/;
+		my $o = <$out> // '';
+		my $e = <$err> // '';
+		waitpid($pid, 0);
 	}
 }
 

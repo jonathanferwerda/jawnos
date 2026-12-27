@@ -315,5 +315,102 @@ is(json_file("$jobs/$cjid.json")->{claimed_by}, 'coding-agent/scopeclaim', 'the 
 # 8. .shots checkpoints do not need a claim.
 ($rc, $out, $err) = run_aw($three, "# checkpoint\n", '.shots/AGENT-CHECKPOINT.md');
 is($rc, 0, 'a .shots checkpoint write is exempt from the claim guard') or diag("stderr: $err");
+# 9. take refuses a job whose paths another live claim or another agent's
+# in-progress job already covers, before any work starts.
+($rc) = git_in($repo, 'worktree', 'add', '-q', "$repo/.worktrees/six", '-b', 'agent/six');
+is($rc, 0, 'worktree six');
+($rc) = git_in($repo, 'worktree', 'add', '-q', "$repo/.worktrees/seven", '-b', 'agent/seven');
+is($rc, 0, 'worktree seven');
+my $six   = "$repo/.worktrees/six";
+my $seven = "$repo/.worktrees/seven";
+put_file("$repo/lib/Covered.pm", "package Covered;\n1;\n");
+put_file("$repo/lib/SharedJob.pm", "package SharedJob;\n1;\n");
+make_path("$repo/lib/JawnOS/Manager");
+put_file("$repo/lib/JawnOS/Manager/Index.pm", "package JawnOS::Manager::Index;\n1;\n");
+git_in($repo, 'add', 'lib');
+git_in($repo, 'commit', '-q', '-m', 'cover fixtures');
+($rc, $out, $err) = claim_cmd($six, 'claim', '--goal', 'cover worker',
+	'--paths', 'lib/Covered.pm', '--task', 'cover-worker', '--agent', 'agent-f');
+is($rc, 0, 'cover worker claim succeeds') or diag("$out$err");
+my ($cov_claim) = grep { ($_->{'worktree'} // '') eq $six } map { json_file($_) } glob("$claims/*.json");
+ok($cov_claim && $cov_claim->{'id'}, 'cover claim id found');
+my $cov_claim_id = $cov_claim ? $cov_claim->{'id'} : '';
+($rc, $out) = job_cmd($one, 'post', '--json', '--title', 'taken elsewhere work',
+	'--paths', 'lib/Covered.pm', '--task', 'taken-elsewhere', '--agent', 'agent-g');
+is($rc, 0, 'job on the covered path posted') or diag($out);
+my $cov_job = JSON::PP->new->utf8->decode($out)->{job}{id};
+($rc, $out, $err) = job_cmd($seven, 'take', '--id', $cov_job, '--agent', 'agent-g');
+is($rc, 1, 'take refuses a job whose path another live claim covers');
+like($out . $err, qr/already covered/, 'take refusal says the job is already covered');
+like($out . $err, qr/claim $cov_claim_id .*already working on lib\/Covered\.pm/, 'take refusal names the claim and path');
+like($out . $err, qr/agent-f/, 'take refusal names the claim holder');
+is(json_file("$jobs/$cov_job.json")->{status}, 'open', 'refused take leaves the job open');
+($rc, $out) = job_cmd($seven, 'guard', '--job', $cov_job, '--agent', 'agent-g',
+	'--worktree', $seven, '--json');
+is($rc, 1, 'guard refuses a covered job too');
+my $cov_gd = JSON::PP->new->utf8->decode($out);
+is($cov_gd->{action}, 'refuse', 'guard action is refuse for covered');
+is($cov_gd->{blockers}[0]{kind}, 'covered', 'guard blocker kind is covered');
+is($cov_gd->{blockers}[0]{id}, $cov_claim_id, 'guard covered blocker names the claim');
+($rc, $out, $err) = job_cmd($seven, 'take', '--id', $cov_job, '--agent', 'agent-g', '--force');
+is($rc, 0, 'take --force takes the covered job') or diag("$out$err");
+like($out, qr/forced over 1 existing cover/, 'take --force names the displaced cover');
+is(json_file("$jobs/$cov_job.json")->{status}, 'claimed', 'forced take claims the job');
+my @notes = map { json_file($_) } glob("$claims/messages/*.json");
+my ($displaced_note) = grep { ($_->{'text'} // '') =~ /took job \Q$cov_job\E/ } @notes;
+ok($displaced_note, 'take --force leaves a message for the displaced claim holder');
+ok(grep { $_ eq $cov_claim_id } @{ $displaced_note->{'to_claims'} || [] },
+	'the message targets the displaced claim');
+# A hot path is shared by design and does not refuse a take.
+($rc) = git_in($repo, 'worktree', 'add', '-q', "$repo/.worktrees/eight", '-b', 'agent/eight');
+is($rc, 0, 'worktree eight');
+my $eight = "$repo/.worktrees/eight";
+($rc, $out, $err) = claim_cmd($eight, 'claim', '--goal', 'hot path worker',
+	'--paths', 'lib/JawnOS/Manager/Index.pm', '--task', 'hot-path-worker', '--agent', 'agent-h');
+is($rc, 0, 'hot path claim succeeds') or diag("$out$err");
+($rc, $out) = job_cmd($one, 'post', '--json', '--title', 'hot path work',
+	'--paths', 'lib/JawnOS/Manager/Index.pm', '--task', 'hot-path-work', '--agent', 'agent-g');
+my $hot_job = JSON::PP->new->utf8->decode($out)->{job}{id};
+($rc, $out, $err) = job_cmd($seven, 'take', '--id', $hot_job, '--agent', 'agent-g');
+is($rc, 0, 'take ignores a shared (hot) path claim') or diag("$out$err");
+# A stale claim (worktree gone, expired pulse) does not cover a job.
+my $stale_id = sprintf('%08d', 900);
+put_file("$claims/$stale_id.json", JSON::PP->new->utf8->pretty->encode({
+	id => $stale_id, agent => 'agent-stale', task => 'stale-work', goal => 'stale work',
+	paths => ['lib/Stale.pm'], worktree => "$repo/.worktrees/gone",
+	updated => time, started => time - 60, pulse => time, lease_ttl => 1800,
+}));
+($rc, $out) = job_cmd($one, 'post', '--json', '--title', 'stale path work',
+	'--paths', 'lib/Stale.pm', '--task', 'stale-path-work', '--agent', 'agent-g');
+my $stale_job = JSON::PP->new->utf8->decode($out)->{job}{id};
+($rc, $out, $err) = job_cmd($seven, 'take', '--id', $stale_job, '--agent', 'agent-g');
+is($rc, 0, 'a stale claim does not refuse a take') or diag("$out$err");
+# Another agent's in-progress job on a shared path refuses a take too.
+($rc, $out) = job_cmd($one, 'post', '--json', '--title', 'shared path alpha',
+	'--paths', 'lib/SharedJob.pm', '--task', 'shared-alpha', '--agent', 'agent-b');
+my $sja = JSON::PP->new->utf8->decode($out)->{job}{id};
+($rc, $out, $err) = job_cmd($two, 'take', '--id', $sja, '--agent', 'agent-b', '--status', 'building');
+is($rc, 0, 'alpha job taken by agent-b') or diag("$out$err");
+($rc, $out) = job_cmd($one, 'post', '--json', '--title', 'shared path beta',
+	'--paths', 'lib/SharedJob.pm', '--task', 'shared-beta', '--agent', 'agent-g');
+my $sjb = JSON::PP->new->utf8->decode($out)->{job}{id};
+($rc, $out, $err) = job_cmd($seven, 'take', '--id', $sjb, '--agent', 'agent-g');
+is($rc, 1, 'take refuses a job whose path another agent in-progress job covers');
+like($out . $err, qr/job $sja is already building by agent-b/, 'take refusal names the covering job and holder');
+# A take refusal whose holder looks stale says so and points at --force.
+($rc, $out) = job_cmd($one, 'post', '--json', '--title', 'stale holder work',
+	'--paths', 'lib/StaleHolder.pm', '--task', 'stale-holder', '--agent', 'agent-g');
+my $sjh = JSON::PP->new->utf8->decode($out)->{job}{id};
+my $stale_job_path = "$jobs/$sjh.json";
+my $sjh_data = json_file($stale_job_path);
+$sjh_data->{'status'} = 'claimed';
+$sjh_data->{'claimed_by'} = 'agent-ghost';
+$sjh_data->{'claimed_at'} = time - 3 * 86400;
+$sjh_data->{'worktree'} = "$repo/.worktrees/ghost";
+put_file($stale_job_path, JSON::PP->new->utf8->pretty->encode($sjh_data));
+($rc, $out, $err) = job_cmd($seven, 'take', '--id', $sjh, '--agent', 'agent-g');
+is($rc, 1, 'take still refuses another holder job');
+like($out . $err, qr/holder looks stale/, 'the refusal says the holder looks stale');
+like($out . $err, qr/--force/, 'the stale refusal points at --force');
 
 done_testing;
