@@ -5,6 +5,8 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-27
 
+- v0.1.7550 - jawn-web test: expect the named callee in the readyException pump error (job 00000458)
+- jawn-web: paint the Manager desk canvas and fix the xhr value-is-not-a-function pump error
 - v0.1.7549 - claim board watcher: skip phones and other non-coding-box machines before the roster scan
 - v0.1.7548 - IDE Claims Progress: deleting a roadmap removes its slices and tombstones them
 - v0.1.7547 - Persist a durable tombstone when applying a peer single-row deletion

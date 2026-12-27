@@ -428,7 +428,7 @@ fn ready_exception_timer_throw_is_contained_and_does_not_starve_siblings() {
 
     let joined = pump_errors.join(" | ");
     assert!(
-        joined.contains("value is not a function"),
+        joined.contains("notCallable is not a function"),
         "the readyException timer re-threw the original TypeError: {joined}"
     );
     assert!(
