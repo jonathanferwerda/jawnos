@@ -89,7 +89,7 @@ mod xhr;
 
 use std::sync::{Arc, Mutex};
 
-use jawn_ui::{FrameBuffer, Scene};
+use jawn_ui::{FrameBuffer, Paint, Rect, Scene};
 
 pub use bidi::{paragraph_direction, visual_runs, Direction, VisualRun};
 pub use cache::{CacheLookup, HttpCache};
@@ -162,7 +162,7 @@ pub use content_process::{
 pub use ipc::{IpcChannel, IpcError, IpcMessage, IPC_PROTOCOL_VERSION, MAX_IPC_LINE_BYTES};
 pub use layout::{
     document_height, layout_element_boxes, render_frame, render_frame_with_canvases, render_scene,
-    render_scene_with_canvases, ElementBox,
+    render_scene_with_canvas_slots, render_scene_with_canvases, CanvasPlacement, ElementBox,
 };
 pub use media::{
     DecodedTrackKind, MediaDecoder, MediaElement, MediaError, MediaEvent, MediaFrame, MediaHub,
@@ -329,6 +329,14 @@ pub struct Page {
     style_policy: StylePolicy,
     jquery_policy: JQueryPolicy,
     style_snapshot: Arc<Mutex<StyleSheet>>,
+    /// The CSS source and house-sheet flag the stylesheet was last parsed
+    /// from, so an element style/attribute write reuses the parsed sheet.
+    style_source: String,
+    style_house: bool,
+    /// Bumped whenever `refresh_styles` actually parses the stylesheet.
+    style_generation: Arc<std::sync::atomic::AtomicU64>,
+    /// Stylesheet parses run so far (diagnostics/tests).
+    style_parses: usize,
     viewport: Arc<Mutex<(i32, i32)>>,
     pub crashes: CrashLog,
     pub webauthn: WebAuthn,
@@ -477,6 +485,10 @@ impl Default for Page {
             style_policy: StylePolicy::unlimited(),
             jquery_policy: JQueryPolicy::house(),
             style_snapshot: Arc::new(Mutex::new(StyleSheet::default())),
+            style_source: String::new(),
+            style_house: false,
+            style_generation: Arc::new(std::sync::atomic::AtomicU64::new(0)),
+            style_parses: 0,
             viewport: Arc::new(Mutex::new((480, 320))),
             crashes: CrashLog::new(),
             webauthn: WebAuthn::new(),
@@ -506,7 +518,8 @@ impl Page {
     /// Parse an HTML document into a live DOM and its embedded `<style>` rules.
     pub fn parse(html_text: &str) -> Page {
         let dom = Dom::parse(html_text);
-        let stylesheet = StyleSheet::parse(&dom.style_text());
+        let css = dom.style_text();
+        let stylesheet = StyleSheet::parse(&css);
         let style_snapshot = Arc::new(Mutex::new(stylesheet.clone()));
         let (csp, _csp_report_only) = csp_from_meta(&dom);
         let network = Network::offline();
@@ -532,6 +545,10 @@ impl Page {
             style_policy: StylePolicy::unlimited(),
             jquery_policy: JQueryPolicy::house(),
             style_snapshot,
+            style_source: css,
+            style_house: false,
+            style_generation: Arc::new(std::sync::atomic::AtomicU64::new(1)),
+            style_parses: 1,
             viewport: Arc::new(Mutex::new((480, 320))),
             crashes: CrashLog::new(),
             webauthn: WebAuthn::new(),
@@ -720,6 +737,29 @@ impl Page {
         )
     }
 
+    /// Lay the page out into a retained scene and report where each live canvas
+    /// node landed, so a host can refresh canvas pixels without a full relayout
+    /// (A4.7 canvas-only frames).
+    pub fn scene_with_canvas_slots(
+        &self,
+        width: i32,
+        height: i32,
+    ) -> (Scene, Vec<layout::CanvasPlacement>) {
+        self.set_viewport(width, height);
+        layout::render_scene_with_canvas_slots(
+            &self.document(),
+            &self.stylesheet,
+            width,
+            height,
+            Some(&self.canvases),
+        )
+    }
+
+    /// A scene image node for canvas `canvas_id` scaled into `bounds`, if live.
+    pub fn canvas_scene_node(&self, canvas_id: u32, bounds: Rect) -> Option<jawn_ui::Node> {
+        self.canvases.scene_node(canvas_id, bounds)
+    }
+
     /// The laid-out document height at a given viewport width.
     pub fn height(&self, width: i32) -> i32 {
         let current = self.viewport();
@@ -742,17 +782,32 @@ impl Page {
     }
 
     pub(crate) fn layout_bindings(&self) -> crate::layout_api::LayoutBindings {
-        crate::layout_api::LayoutBindings::new(self.style_snapshot.clone(), self.viewport.clone())
-            .with_visible(self.visible.clone())
+        crate::layout_api::LayoutBindings::new(
+            self.style_snapshot.clone(),
+            self.viewport.clone(),
+            self.style_generation.clone(),
+        )
+        .with_visible(self.visible.clone())
     }
 
     /// Re-read `<style>` elements after DOM mutation (drops the old sheet),
     /// reapplying the house user stylesheet when the page policy enabled it.
     pub fn refresh_styles(&mut self) {
+        self.refresh_styles_inner(false);
+    }
+
+    /// Re-read `<style>` elements with an optional forced parse. An unchanged
+    /// stylesheet (same `<style>` text and house-sheet flag) is reused: an
+    /// element attribute or CSS custom-property write marks the dirty style flag
+    /// but does not need the whole sheet parsed again (A4.7 live companion).
+    fn refresh_styles_inner(&mut self, force: bool) {
         let mut css = self.dom.style_text();
         for fragment in self.dynamic_assets.linked_css() {
             css.push_str(fragment);
             css.push('\n');
+        }
+        if !force && self.style_house == self.house_stylesheet && css == self.style_source {
+            return;
         }
         let mut sheet = StyleSheet::parse_limited(
             &css,
@@ -767,6 +822,20 @@ impl Page {
         if let Ok(mut snapshot) = self.style_snapshot.lock() {
             *snapshot = sheet;
         }
+        self.style_source = css;
+        self.style_house = self.house_stylesheet;
+        self.style_generation.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        self.style_parses += 1;
+    }
+
+    /// The stylesheet generation (bumped by every real stylesheet parse).
+    pub fn style_generation(&self) -> u64 {
+        self.style_generation.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    /// How many stylesheet parses `refresh_styles` has run (diagnostics/tests).
+    pub fn style_parse_count(&self) -> usize {
+        self.style_parses
     }
 
     /// Apply the house policy to the page: cookie/storage rules, timer budget
@@ -793,7 +862,7 @@ impl Page {
             policy.console_messages,
         );
         self.house_stylesheet = policy.house_stylesheet;
-        self.refresh_styles();
+        self.refresh_styles_inner(true);
     }
 
     /// Whether the house user stylesheet is applied to this page.
@@ -1905,14 +1974,20 @@ impl Page {
     }
 }
 
-/// Caches the laid-out scene for one viewport size.
+/// Caches the laid-out scene for one viewport size and a retained frame.
 ///
 /// A clean page at the same size reuses the cached scene; a DOM mutation
 /// advances the revision and rebuilds it. The cache consumes the DOM's
 /// invalidation flags and refreshes the stylesheet when style work is queued.
+/// A canvas-only change (the Guide companion's paint loop) replaces the cached
+/// canvas nodes' images in place and repaints only their damage rectangles, so
+/// a live host does not re-snapshot, re-style, re-lay out and repaint the whole
+/// page for a 72×86 canvas frame (A4.7, job 00000411).
 #[derive(Default)]
 pub struct SceneCache {
-    cached: Option<(i32, i32, u64, Scene)>,
+    cached: Option<(i32, i32, u64, u64, Scene)>,
+    canvas_slots: Vec<(u32, jawn_ui::NodeId, Rect)>,
+    canvas_generation: u64,
     rebuilds: usize,
 }
 
@@ -1923,6 +1998,7 @@ impl SceneCache {
 
     pub fn invalidate(&mut self) {
         self.cached = None;
+        self.canvas_slots.clear();
     }
 
     pub fn is_cached(&self) -> bool {
@@ -1930,7 +2006,7 @@ impl SceneCache {
     }
 
     pub fn cached_revision(&self) -> Option<u64> {
-        self.cached.as_ref().map(|(_, _, revision, _)| *revision)
+        self.cached.as_ref().map(|(_, _, revision, _, _)| *revision)
     }
 
     /// How many times the scene has been laid out since construction.
@@ -1938,26 +2014,123 @@ impl SceneCache {
         self.rebuilds
     }
 
-    /// The scene for `page` at this size, rebuilt only when the revision or
-    /// viewport changed.
-    pub fn scene(&mut self, page: &mut Page, width: i32, height: i32) -> &Scene {
-        let invalidation = page.dom.invalidation();
-        if invalidation.style {
+    /// How many canvas nodes the cached scene tracks for in-place refresh.
+    pub fn canvas_slot_count(&self) -> usize {
+        self.canvas_slots.len()
+    }
+
+    fn needs_rebuild(&self, page: &Page, width: i32, height: i32) -> bool {
+        match self.cached.as_ref() {
+            None => true,
+            Some((cached_width, cached_height, cached_revision, cached_style, _)) => {
+                *cached_width != width
+                    || *cached_height != height
+                    || *cached_revision != page.dom.revision()
+                    || *cached_style != page.style_generation()
+            }
+        }
+    }
+
+    fn map_canvas_slots(
+        scene: &Scene,
+        slots: Vec<layout::CanvasPlacement>,
+    ) -> Vec<(u32, jawn_ui::NodeId, Rect)> {
+        let mut mapped = Vec::new();
+        for slot in slots {
+            let found = scene.nodes().find_map(|(id, node)| match &node.paint {
+                Paint::Image { data } if Arc::ptr_eq(data, &slot.image) => Some(id),
+                _ => None,
+            });
+            if let Some(id) = found {
+                mapped.push((slot.canvas_id, id, slot.bounds));
+            }
+        }
+        mapped
+    }
+
+    fn rebuild(&mut self, page: &mut Page, width: i32, height: i32) {
+        let (scene, placements) = page.scene_with_canvas_slots(width, height);
+        page.take_invalidation();
+        self.canvas_slots = Self::map_canvas_slots(&scene, placements);
+        self.canvas_generation = page.canvases.generation();
+        self.cached = Some((
+            width,
+            height,
+            page.dom.revision(),
+            page.style_generation(),
+            scene,
+        ));
+        self.rebuilds += 1;
+    }
+
+    fn sync_style(page: &mut Page) {
+        if page.dom.invalidation().style {
             page.refresh_styles();
         }
-        let revision = page.dom.revision();
-        let rebuild = self.cached.as_ref().map_or(true, |(cached_width, cached_height, cached_revision, _)| {
-            *cached_width != width || *cached_height != height || *cached_revision != revision
-        });
-        if rebuild {
-            let scene = page.scene(width, height);
-            page.take_invalidation();
-            self.cached = Some((width, height, revision, scene));
-            self.rebuilds += 1;
+    }
+
+    /// The scene for `page` at this size, rebuilt only when the revision,
+    /// stylesheet generation or viewport changed.
+    pub fn scene(&mut self, page: &mut Page, width: i32, height: i32) -> &Scene {
+        Self::sync_style(page);
+        if self.needs_rebuild(page, width, height) {
+            self.rebuild(page, width, height);
         } else {
             page.take_invalidation();
         }
-        &self.cached.as_ref().unwrap().3
+        &self.cached.as_ref().unwrap().4
+    }
+
+    /// Paint `page` into `frame`, reusing the cached scene and repainting only
+    /// damaged regions when only canvases changed since the last paint. A DOM
+    /// mutation, stylesheet change or resize lays the page out again and paints
+    /// the whole frame. Returns true when `frame` changed.
+    pub fn paint_frame(
+        &mut self,
+        page: &mut Page,
+        width: i32,
+        height: i32,
+        frame: &mut FrameBuffer,
+    ) -> bool {
+        let width = width.max(1);
+        let height = height.max(1);
+        Self::sync_style(page);
+        if self.needs_rebuild(page, width, height) {
+            self.rebuild(page, width, height);
+            if frame.width() != width as u32 || frame.height() != height as u32 {
+                *frame = FrameBuffer::new(width as u32, height as u32);
+            }
+            let scene = &mut self.cached.as_mut().unwrap().4;
+            scene.paint(frame);
+            let _ = scene.take_damage();
+            return true;
+        }
+        page.take_invalidation();
+        let generation = page.canvases.generation();
+        if generation != self.canvas_generation {
+            self.canvas_generation = generation;
+            let slots = self.canvas_slots.clone();
+            if let Some((_, _, _, _, scene)) = self.cached.as_mut() {
+                for (canvas_id, node_id, bounds) in slots {
+                    if let Some(node) = page.canvas_scene_node(canvas_id, bounds) {
+                        if scene.node(node_id) != Some(&node) {
+                            scene.replace(node_id, node);
+                        }
+                    }
+                }
+            }
+        }
+        let damage = match self.cached.as_mut() {
+            Some((_, _, _, _, scene)) => scene.take_damage(),
+            None => None,
+        };
+        if let Some(damage) = damage {
+            if let Some((_, _, _, _, scene)) = self.cached.as_ref() {
+                scene.paint_damage(frame, damage);
+            }
+            return true;
+        }
+        false
     }
 }
 
@@ -2412,6 +2585,84 @@ mod tests {
         cache.scene(&mut page, 40, 20).paint(&mut wide);
         assert_eq!(wide.pixel(30, 5), jawn_ui::Color::rgba(0, 0, 255, 255));
         assert_eq!(cache.rebuild_count(), 4);
+    }
+
+    #[test]
+    fn refresh_styles_reuses_an_unchanged_sheet_and_parses_a_changed_one() {
+        let mut page = Page::parse(
+            "<style id=\"s\">#x { color: #ff0000; }</style><div id=\"x\"></div>",
+        );
+        assert_eq!(page.style_parse_count(), 1, "the initial sheet is parsed once");
+        let generation = page.style_generation();
+        let x = page.dom.get_element_by_id("x").unwrap();
+        page.dom
+            .set_attribute(x, "style", "position: relative")
+            .unwrap();
+        assert!(page.take_invalidation().style, "an attribute dirties style");
+        page.refresh_styles();
+        assert_eq!(
+            page.style_parse_count(),
+            1,
+            "unchanged <style> text is not re-parsed"
+        );
+        assert_eq!(page.style_generation(), generation);
+
+        let style = page.dom.get_element_by_id("s").unwrap();
+        page.dom
+            .set_text_content(style, "#x { color: #0000ff; }")
+            .unwrap();
+        page.refresh_styles();
+        assert_eq!(
+            page.style_parse_count(),
+            2,
+            "changed <style> text re-parses the sheet"
+        );
+        assert_ne!(page.style_generation(), generation);
+    }
+
+    #[test]
+    fn scene_cache_paints_canvas_only_frames_without_relayout() {
+        let mut page = Page::parse(
+            "<style>html, body { margin: 0; padding: 0; } \
+             canvas { display: block; width: 10px; height: 10px; }</style>\
+             <canvas id=\"c\" data-jawn-canvas=\"1\"></canvas>",
+        );
+        let canvas_id = page.canvases.create(10, 10);
+        assert_eq!(canvas_id, 1);
+        let mut cache = SceneCache::new();
+        let mut frame = jawn_ui::FrameBuffer::new(20, 20);
+        assert!(cache.paint_frame(&mut page, 20, 20, &mut frame));
+        assert_eq!(cache.rebuild_count(), 1);
+        assert_eq!(cache.canvas_slot_count(), 1, "the canvas node is tracked");
+        let before = frame.pixel(5, 5);
+        assert_ne!(before, jawn_ui::Color::rgba(255, 0, 0, 255));
+
+        let red = jawn_ui::ImageData {
+            width: 10,
+            height: 10,
+            pixels: vec![jawn_ui::Color::rgba(255, 0, 0, 255); 100],
+        };
+        page.canvases
+            .draw_image_data(canvas_id, &red, 0, 0, 10, 10, 0, 0, 10, 10)
+            .unwrap();
+        assert!(cache.paint_frame(&mut page, 20, 20, &mut frame));
+        assert_eq!(
+            cache.rebuild_count(),
+            1,
+            "a canvas-only frame is not a relayout"
+        );
+        assert_eq!(frame.pixel(5, 5), jawn_ui::Color::rgba(255, 0, 0, 255));
+        assert!(
+            !cache.paint_frame(&mut page, 20, 20, &mut frame),
+            "an unchanged canvas is a no-op"
+        );
+
+        let c = page.dom.get_element_by_id("c").unwrap();
+        page.dom
+            .set_attribute(c, "style", "width: 10px; height: 10px")
+            .unwrap();
+        assert!(cache.paint_frame(&mut page, 20, 20, &mut frame));
+        assert_eq!(cache.rebuild_count(), 2, "a DOM change still relayouts");
     }
 
     fn scene_text_contains(scene: &Scene, needle: &str) -> bool {

@@ -114,10 +114,16 @@ pub enum Func {
 }
 
 /// A closure defined by page script.
+///
+/// The AST is shared through `Arc`: `Runtime::call_value` clones the `Func` on
+/// every call, and a deep body clone there made each JS call copy the whole
+/// function AST (the Guide companion's per-frame paint loop spent nearly a core
+/// in `Stmt::clone`; job 00000411). Function definitions still clone the AST
+/// once when they are created; calls only bump refcounts.
 #[derive(Clone)]
 pub struct UserFn {
-    params: Vec<Param>,
-    body: Vec<Stmt>,
+    params: Arc<Vec<Param>>,
+    body: Arc<Vec<Stmt>>,
     env: Arc<Mutex<Env>>,
     arrow: bool,
     is_async: bool,
@@ -322,6 +328,9 @@ pub struct Runtime {
     error_proto: ObjId,
     error_protos: BTreeMap<String, ObjId>,
     jobs: VecDeque<PromiseJob>,
+    /// Promises rejected since the last `drain_jobs`; unhandled-rejection
+    /// collection walks only these instead of scanning the whole heap (job 00000411).
+    rejected_promises: Vec<ObjId>,
     free_list: Vec<usize>,
     gc_collections: u64,
     gc_reclaimed: usize,
@@ -387,6 +396,7 @@ impl Runtime {
             error_proto: ObjId(0),
             error_protos: BTreeMap::new(),
             jobs: VecDeque::new(),
+            rejected_promises: Vec::new(),
             free_list: Vec::new(),
             gc_collections: 0,
             gc_reclaimed: 0,
@@ -2324,9 +2334,10 @@ impl Runtime {
     }
 
     fn collect_unhandled_rejections(&mut self) {
-        for index in 0..self.heap.len() {
+        let candidates = std::mem::take(&mut self.rejected_promises);
+        for index in candidates {
             let reason_value = {
-                let object = self.heap[index].lock().unwrap_or_else(|p| p.into_inner());
+                let object = self.heap[index.0].lock().unwrap_or_else(|p| p.into_inner());
                 if object.promise_handled {
                     None
                 } else {
@@ -2338,7 +2349,7 @@ impl Runtime {
             };
             if let Some(value) = reason_value {
                 let reason = self.rejection_reason(&value);
-                self.heap[index].lock().unwrap_or_else(|p| p.into_inner()).promise_handled = true;
+                self.heap[index.0].lock().unwrap_or_else(|p| p.into_inner()).promise_handled = true;
                 self.unhandled_rejections.push(reason);
             }
         }
@@ -2516,8 +2527,8 @@ impl Runtime {
             body = field_init;
         }
         let user = UserFn {
-            params,
-            body: body.clone(),
+            params: Arc::new(params),
+            body: Arc::new(body),
             env: class_env.clone(),
             arrow: false,
             is_async: false,
@@ -2543,8 +2554,8 @@ impl Runtime {
             let mut method_body = method.body.clone();
             rewrite_stmts_private(&mut method_body, &private_map);
             let user = UserFn {
-                params: method.params.clone(),
-                body: method_body,
+                params: Arc::new(method.params.clone()),
+                body: Arc::new(method_body),
                 env: class_env.clone(),
                 arrow: false,
                 is_async: method.is_async,
@@ -3178,8 +3189,8 @@ impl Runtime {
             } = stmt
             {
                 let user = UserFn {
-                    params: params.clone(),
-                    body: body.clone(),
+                    params: Arc::new(params.clone()),
+                    body: Arc::new(body.clone()),
                     env: env.clone(),
                     arrow: false,
                     is_async: *is_async,
@@ -3699,8 +3710,8 @@ impl Runtime {
                     }))
                 });
                 let user = UserFn {
-                    params: params.clone(),
-                    body: body.clone(),
+                    params: Arc::new(params.clone()),
+                    body: Arc::new(body.clone()),
                     env: self_env
                         .as_ref()
                         .map(|scope| scope.clone())
@@ -3727,8 +3738,8 @@ impl Runtime {
                     ArrowBody::Expr(expr) => vec![Stmt::Return(Some((**expr).clone()))],
                 };
                 let user = UserFn {
-                    params: params.clone(),
-                    body,
+                    params: Arc::new(params.clone()),
+                    body: Arc::new(body),
                     env: env.clone(),
                     arrow: true,
                     is_async: *is_async,
@@ -3779,6 +3790,7 @@ impl Runtime {
                 let Value::Str(spec) = value else {
                     let error = self.error_value("TypeError", "import() specifier must be a string");
                     let promise = self.alloc(ObjKind::Promise(PromiseState::Rejected(error)));
+                    self.rejected_promises.push(promise);
                     return Ok(Value::Obj(promise));
                 };
                 match self.dynamic_import(&spec) {
@@ -3791,6 +3803,7 @@ impl Runtime {
                         let error_value = self.error_value(&error.name, &error.message);
                         let promise =
                             self.alloc(ObjKind::Promise(PromiseState::Rejected(error_value)));
+                        self.rejected_promises.push(promise);
                         Ok(Value::Obj(promise))
                     }
                 }
@@ -4494,8 +4507,8 @@ impl Runtime {
 
         if let Expr::Function { name, params, body, is_async, generator } = callee {
             let user = UserFn {
-                params: params.clone(),
-                body: body.clone(),
+                params: Arc::new(params.clone()),
+                body: Arc::new(body.clone()),
                 env: env.clone(),
                 arrow: false,
                 is_async: *is_async,
@@ -4532,12 +4545,12 @@ impl Runtime {
         let extracted = {
             let object = self.heap[id.0].lock().unwrap_or_else(|p| p.into_inner());
             match &object.kind {
-                ObjKind::Function { f, name } => Some((f.clone(), name.clone())),
+                ObjKind::Function { f, .. } => Some(f.clone()),
                 _ => None,
             }
         };
-        let (f, _name) = match extracted {
-            Some(pair) => pair,
+        let f = match extracted {
+            Some(f) => f,
             None => {
                 return Err(Signal::Throw(
                     self.error_value("TypeError", "value is not a function"),
@@ -5492,12 +5505,14 @@ impl Runtime {
     }
 
     fn settle_promise(&mut self, id: ObjId, fulfilled: bool, value: Value) {
+        let mut rejected = false;
         let reactions = {
             let mut object = self.heap[id.0].lock().unwrap_or_else(|p| p.into_inner());
             match &mut object.kind {
                 ObjKind::Promise(state) => match state {
                     PromiseState::Pending { reactions } => {
                         let taken = std::mem::take(reactions);
+                        rejected = !fulfilled;
                         *state = if fulfilled {
                             PromiseState::Fulfilled(value.clone())
                         } else {
@@ -5510,6 +5525,9 @@ impl Runtime {
                 _ => None,
             }
         };
+        if rejected {
+            self.rejected_promises.push(id);
+        }
         if let Some(reactions) = reactions {
             for reaction in reactions {
                 self.schedule_reaction(fulfilled, value.clone(), reaction);
@@ -7441,8 +7459,8 @@ fn function_constructor(
         }
     };
     let user = UserFn {
-        params,
-        body: program.body,
+        params: Arc::new(params),
+        body: Arc::new(program.body),
         env: rt.global_env.clone(),
         arrow: false,
         is_async: false,
@@ -10021,6 +10039,37 @@ fn rewrite_stmt_private(stmt: &mut Stmt, map: &BTreeMap<String, String>) {
 mod tests {
     use super::*;
     use crate::parser::{parse_with_options, ParseOptions};
+
+    #[test]
+    fn user_function_clone_shares_the_ast_between_calls() {
+        let env = Arc::new(Mutex::new(Env {
+            vars: BTreeMap::new(),
+            parent: None,
+            var_scope: true,
+            imports: BTreeMap::new(),
+            export_targets: BTreeMap::new(),
+        }));
+        let user = UserFn {
+            params: Arc::new(Vec::<Param>::new()),
+            body: Arc::new(vec![Stmt::Empty]),
+            env,
+            arrow: false,
+            is_async: false,
+            generator: false,
+        };
+        let func = Func::User(user.clone());
+        let Func::User(called) = func.clone() else {
+            panic!("expected a user function");
+        };
+        assert!(
+            Arc::ptr_eq(&user.body, &called.body),
+            "a call's Func clone shares the body AST"
+        );
+        assert!(
+            Arc::ptr_eq(&user.params, &called.params),
+            "and its parameter list"
+        );
+    }
 
     struct MapLoader {
         files: BTreeMap<String, String>,

@@ -6562,4 +6562,49 @@ unchanged. Live companion CPU/heap and first-paint numbers on box/laptop/phone
 are still pending the next device run; job 00000397 stays open for that
 measurement and any threshold tuning.
 
+### A4.7 companion animation CPU cost cut 2026-12-26 (job 00000411)
+
+**Laptop device measurement (2026-12-26, vivotop, git ef512f937 v0.1.7494,
+headless Sway, `jawn_web_shell --runtime jawnjs --seconds 22`, host rebuilt
+from the branch):** the real Manager page runs **16 scripts, 0 skipped, 0
+failures** at **20.38% CPU / 1,295 MB PSS** late (17-21 s; early 9-13 s
+66.26% / 1,282 MB, 31.3 wakeups/s). The same page and script against the
+staged v0.1.7490 host measured **99.15% CPU / 825.8 MB PSS** late (98.03%
+early, 43.8 wakeups/s), so the interpreter/layout cost is down about five
+times; the <3% CPU / <800 MB targets are still unmet, and PSS rose because
+the faster build boots the page much further (timers/XHR it previously
+never reached).
+
+**As built:** live-host gdb stacks found three hot paths and fixed them.
+(1) `jawnjs` `Runtime::call_value` cloned `Func`, and `UserFn` owned
+`params: Vec<Param>`/`body: Vec<Stmt>`, so every JS call deep-cloned the
+whole function AST (`Stmt::clone`); both are now `Arc<Vec<...>>` shared by
+the function object, so a call is a refcount bump and the function name is
+no longer cloned (`user_function_clone_shares_the_ast_between_calls`).
+(2) `Runtime::drain_jobs` ran `collect_unhandled_rejections` over the whole
+heap on every host pump turn; rejected promises are now tracked in a
+`rejected_promises` candidate list filled by `settle_promise` and the
+direct dynamic-import rejections. (3) `getBoundingClientRect()`,
+`clientWidth` and `scrollWidth`/`scrollHeight` recomputed
+`layout_element_boxes` for the whole document on every call, which the
+Guide companion does on every paint frame; `LayoutBindings` now caches the
+element boxes keyed by DOM revision + viewport + stylesheet generation
+(`layout_cache_reuses_boxes_until_the_dom_or_viewport_changes`).
+
+The host's live loop paints through `SceneCache::paint_frame`:
+`render_scene_with_canvas_slots` records each `<canvas data-jawn-canvas>`
+node's scene identity and shared image (`CanvasPlacement`,
+`Canvas::scene_node_shared`), `CanvasHub::generation` tells a call that a
+canvas moved, and a canvas-only frame replaces the cached canvas node's
+image and repaints only its damage rectangle (no DOM snapshot, stylesheet
+or full-page layout); a DOM/style/viewport change still lays out and paints
+the whole frame. `refresh_styles` reuses the parsed stylesheet when the
+`<style>` text and house-sheet flag are unchanged, so an element attribute
+or CSS-variable write no longer re-parses the whole sheet. Tests:
+`refresh_styles_reuses_an_unchanged_sheet_and_parses_a_changed_one`,
+`scene_cache_paints_canvas_only_frames_without_relayout`,
+`layout_cache_reuses_boxes_until_the_dom_or_viewport_changes`, and the new
+`t/2105-jawn-web-engine.t` pins; `cargo test -p jawnjs` (97 + 7 + 2 + 12)
+and the scoped `jawn-web --features jawnjs --lib` tests are green.
+
 

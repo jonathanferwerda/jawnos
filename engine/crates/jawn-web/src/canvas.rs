@@ -13,11 +13,11 @@
 //! (`clip()` from the current path's bounds).
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use jawn_ui::{
-    draw_text_styled, text_size_styled, Color, FontFamily, ImageData, Node, NodeId, Rect, Scene,
+    draw_text_styled, text_size_styled, Color, FontFamily, ImageData, Node, NodeId, Paint, Rect, Scene,
     TextAlign, TextStyle, GLYPH_HEIGHT,
 };
 
@@ -419,6 +419,18 @@ impl Canvas {
     /// A scene image node that paints this canvas into `bounds`.
     pub fn scene_node(&self, bounds: Rect) -> Node {
         Node::image(bounds, self.image_data())
+    }
+
+    /// A scene image node for this canvas plus the shared image buffer, so a
+    /// retained host can replace the node's pixels without re-laying out the
+    /// page (A4.7 canvas-only frames).
+    pub fn scene_node_shared(&self, bounds: Rect) -> (Node, Arc<ImageData>) {
+        let data = Arc::new(self.image_data());
+        let node = Node {
+            paint: Paint::Image { data: data.clone() },
+            ..Node::fill(bounds, Color::TRANSPARENT)
+        };
+        (node, data)
     }
 
     /// Read a rectangular pixel region (`getImageData`); pixels outside the
@@ -2390,6 +2402,7 @@ impl Default for CanvasHubState {
 pub struct CanvasHub {
     inner: Arc<Mutex<CanvasHubState>>,
     dirty: Arc<AtomicBool>,
+    generation: Arc<AtomicU64>,
 }
 
 impl CanvasHub {
@@ -2419,6 +2432,12 @@ impl CanvasHub {
         self.dirty.load(Ordering::Relaxed)
     }
 
+    /// Monotonic counter bumped by every canvas write (create, resize, remove,
+    /// draw); a retained host uses it to refresh only canvases that moved.
+    pub fn generation(&self) -> u64 {
+        self.generation.load(Ordering::Relaxed)
+    }
+
     /// Read and clear the canvas dirty flag.
     pub fn take_dirty(&self) -> bool {
         self.dirty.swap(false, Ordering::Relaxed)
@@ -2426,6 +2445,7 @@ impl CanvasHub {
 
     fn mark_dirty(&self) {
         self.dirty.store(true, Ordering::Relaxed);
+        self.generation.fetch_add(1, Ordering::Relaxed);
     }
 
     pub fn context(&self, id: u32) -> Option<Canvas2D> {
@@ -2462,6 +2482,15 @@ impl CanvasHub {
             .contexts
             .get(&id)
             .map(|context| context.canvas().scene_node(bounds))
+    }
+
+    /// The scene node and its shared image buffer for canvas `id` scaled into
+    /// `bounds`, if live.
+    pub fn scene_node_shared(&self, id: u32, bounds: Rect) -> Option<(Node, Arc<ImageData>)> {
+        self.lock()
+            .contexts
+            .get(&id)
+            .map(|context| context.canvas().scene_node_shared(bounds))
     }
 
     /// Insert canvas `id` into `scene` at `bounds`; returns the node id.

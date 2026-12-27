@@ -23,7 +23,7 @@
 use std::io::{self, Read, Write};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use jawn_ui::Color;
+use jawn_ui::{Color, FrameBuffer};
 
 fn usage() {
     println!(
@@ -754,7 +754,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut hidden_by_action = false;
     let mut visible = row_state.visible && !hidden_by_action;
     let mut last_visible = visible;
-    let mut frame = page.frame(window.width() as i32, window.height() as i32);
+    let mut retained = jawn_web::SceneCache::new();
+    let mut frame = FrameBuffer::new(window.width(), window.height());
+    retained.paint_frame(
+        &mut page,
+        window.width() as i32,
+        window.height() as i32,
+        &mut frame,
+    );
     let _ = page.take_invalidation();
     if visible {
         present_frame(&mut window, &frame)?;
@@ -798,20 +805,20 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
         if force_present && visible {
             let (w, h) = (window.width() as i32, window.height() as i32);
-            frame = page.frame(w, h);
             let invalidation = page.take_invalidation();
             if invalidation.style {
                 page.refresh_styles();
             }
+            retained.paint_frame(&mut page, w, h, &mut frame);
             present_frame(&mut window, &frame)?;
         }
         if let Some((new_width, new_height)) = window.take_resize() {
             if new_width > 0 && new_height > 0 {
-                frame = page.frame(new_width as i32, new_height as i32);
                 let invalidation = page.take_invalidation();
                 if invalidation.style {
                     page.refresh_styles();
                 }
+                retained.paint_frame(&mut page, new_width as i32, new_height as i32, &mut frame);
                 if visible {
                     present_frame(&mut window, &frame)?;
                 }
@@ -841,7 +848,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 if invalidation.style {
                     page.refresh_styles();
                 }
-                frame = page.frame(w, h);
+                retained.paint_frame(&mut page, w, h, &mut frame);
                 let _ = present_frame(&mut window, &frame);
             }
         }
@@ -900,7 +907,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         page.refresh_styles();
                     }
                     let (w, h) = (window.width(), window.height());
-                    frame = page.frame(w as i32, h as i32);
+                    retained.paint_frame(&mut page, w as i32, h as i32, &mut frame);
                     let _ = present_frame(&mut window, &frame);
                 }
             }

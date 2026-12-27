@@ -4264,6 +4264,7 @@ mod tests {
         let layout = LayoutBindings::new(
             std::sync::Arc::new(std::sync::Mutex::new(sheet)),
             std::sync::Arc::new(std::sync::Mutex::new((40, 40))),
+            std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0)),
         );
         let mut runtime = RecordingRuntime::new();
         let guard = install_dom_host_functions_with_policy_and_console(

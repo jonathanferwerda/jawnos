@@ -3646,4 +3646,30 @@ companion ~99% of one core and 864 MB PSS; phone Android host ~108,634 kB
 PSS and 38 ticks / 10 s) stay recorded in the A4.7 section; the phone
 idle/battery baseline remains A8.4 (job 00000323).
 
+### A4.7 companion animation CPU cost cut 2026-12-26 (job 00000411)
+
+Laptop `vivotop` (headless Sway, `jawn_web_shell --runtime jawnjs --seconds
+22`, real Manager page, host built from the branch on git `ef512f937`
+v0.1.7494): 16 scripts, 0 skipped, 0 failures; late 17-21 s sample **20.38%
+CPU / 1,295 MB PSS / 31.3 wakeups/s** (early 9-13 s **66.26% / 1,282 MB**).
+The same page and script with the staged v0.1.7490 host measured **99.15%
+CPU / 825.8 MB PSS** late (98.03% early), so the interpreter and layout cost
+is down about five times; the <3% CPU / <800 MB targets are still unmet, and
+PSS rose because the faster build boots the page further than the slow one
+reached.
+
+Fixed by three profiling findings: `jawnjs` `UserFn` shares its AST
+(`Arc<Vec<Param>>`/`Arc<Vec<Stmt>>`) so `Runtime::call_value` no longer
+deep-clones the function body per call; `drain_jobs` no longer scans the
+whole heap for unhandled rejections every turn (a `rejected_promises`
+candidate list is filled at settlement); and `LayoutBindings` caches the
+element boxes for `getBoundingClientRect`/client/scroll metrics keyed by
+DOM revision + viewport + stylesheet generation instead of re-running
+`layout_element_boxes` per call. The host's live loop uses
+`SceneCache::paint_frame`: canvas-only frames replace the cached canvas
+node's image and repaint only its damage rect, and `refresh_styles` reuses
+the parsed stylesheet when its source is unchanged. Tests:
+`t/2105-jawn-web-engine.t`, `cargo test -p jawnjs`,
+`cargo test -p jawn-web --features jawnjs --lib`.
+
 

@@ -14,8 +14,9 @@
 
 use std::cell::RefCell;
 use std::collections::HashMap;
+use std::sync::Arc;
 
-use jawn_ui::{Color, FrameBuffer, Node, Rect, Scene, TextAlign, GLYPH_HEIGHT};
+use jawn_ui::{Color, FrameBuffer, ImageData, Node, Rect, Scene, TextAlign, GLYPH_HEIGHT};
 
 use crate::bidi::{self, Direction, UnicodeBidi};
 use crate::canvas::CanvasHub;
@@ -40,6 +41,17 @@ pub fn render_scene(
     render_scene_with_canvases(document, stylesheet, width, height, None)
 }
 
+/// Where one `<canvas data-jawn-canvas>` node was placed during layout, with
+/// the shared image buffer that node paints. A retained host can replace only
+/// that node's image (and repaint its damage rect) when the page's DOM and
+/// stylesheet did not change but its canvas did (A4.7 canvas-only frames).
+#[derive(Clone, Debug)]
+pub struct CanvasPlacement {
+    pub canvas_id: u32,
+    pub bounds: Rect,
+    pub image: Arc<ImageData>,
+}
+
 /// Like [`render_scene`], also painting `<canvas data-jawn-canvas="N">`
 /// elements from the page's canvas hub.
 pub fn render_scene_with_canvases(
@@ -49,12 +61,25 @@ pub fn render_scene_with_canvases(
     height: i32,
     canvases: Option<&CanvasHub>,
 ) -> Scene {
+    render_scene_with_canvas_slots(document, stylesheet, width, height, canvases).0
+}
+
+/// Like [`render_scene_with_canvases`], also returning each live canvas node's
+/// scene placement so a retained host can refresh canvas pixels in place.
+pub fn render_scene_with_canvas_slots(
+    document: &Document,
+    stylesheet: &StyleSheet,
+    width: i32,
+    height: i32,
+    canvases: Option<&CanvasHub>,
+) -> (Scene, Vec<CanvasPlacement>) {
     let width = width.max(1);
     let height = height.max(1);
     let mut nodes = Vec::new();
     // The default browser canvas is white.
     nodes.push(Node::fill(Rect::new(0, 0, width, height), Color::WHITE));
     let filtered = stylesheet.for_viewport(width, height);
+    let mut slots = Vec::new();
     let mut layout = Layout {
         sheet: &filtered,
         floats: RefCell::new(FloatContext::new()),
@@ -62,6 +87,7 @@ pub fn render_scene_with_canvases(
         positioned: None,
         recorder: BoxRecorder::disabled(),
         canvases,
+        canvas_slots: Some(&mut slots),
         viewport: (width, height),
     };
     let root_style = ComputedStyle::initial();
@@ -80,7 +106,7 @@ pub fn render_scene_with_canvases(
     for node in nodes {
         scene.insert(node);
     }
-    scene
+    (scene, slots)
 }
 
 /// Render a document into a CPU frame (the fallback target).
@@ -122,6 +148,7 @@ pub fn document_height(document: &Document, stylesheet: &StyleSheet, width: i32)
         positioned: None,
         recorder: BoxRecorder::disabled(),
         canvases: None,
+        canvas_slots: None,
         viewport: (width, 0),
     };
     let root_style = ComputedStyle::initial();
@@ -494,6 +521,7 @@ pub fn layout_element_boxes(
         positioned: None,
         recorder,
         canvases: None,
+        canvas_slots: None,
         viewport: (width, height),
     };
     let mut nodes = Vec::new();
@@ -544,6 +572,8 @@ struct Layout<'a> {
     recorder: BoxRecorder,
     /// Page canvas hub for `<canvas data-jawn-canvas="N">` elements.
     canvases: Option<&'a CanvasHub>,
+    /// Where each painted canvas node landed, for retained canvas-only frames.
+    canvas_slots: Option<&'a mut Vec<CanvasPlacement>>,
     /// The viewport size, so `position: fixed` boxes anchor to it rather than
     /// to the body's content origin.
     viewport: (i32, i32),
@@ -1823,15 +1853,20 @@ impl<'a> Layout<'a> {
                 (self.canvases, element.attr("data-jawn-canvas"))
             {
                 if let Ok(canvas_id) = id.trim().parse::<u32>() {
-                    if let Some(node) = canvases.scene_node(
-                        canvas_id,
-                        Rect::new(
-                            content_x,
-                            content_y,
-                            content_width.max(1),
-                            content_height.max(1),
-                        ),
-                    ) {
+                    let bounds = Rect::new(
+                        content_x,
+                        content_y,
+                        content_width.max(1),
+                        content_height.max(1),
+                    );
+                    if let Some((node, image)) = canvases.scene_node_shared(canvas_id, bounds) {
+                        if let Some(slots) = self.canvas_slots.as_deref_mut() {
+                            slots.push(CanvasPlacement {
+                                canvas_id,
+                                bounds,
+                                image,
+                            });
+                        }
                         out.push(node);
                     }
                 }

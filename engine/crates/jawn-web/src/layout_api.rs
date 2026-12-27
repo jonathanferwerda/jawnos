@@ -7,6 +7,7 @@
 //! element, and `style::compute_style` resolves the house CSS subset (including
 //! the viewport media filter and the house user stylesheet).
 
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use jawn_ui::{Color, TextAlign};
@@ -27,11 +28,39 @@ pub(crate) struct LayoutBindings {
     pub viewport: Arc<Mutex<(i32, i32)>>,
     /// View visibility (for `document.hidden`/`visibilityState`).
     pub visible: Option<Arc<std::sync::atomic::AtomicBool>>,
+    /// Stylesheet generation shared with the Page (bumped by `refresh_styles`).
+    pub style_version: Arc<AtomicU64>,
+    /// Cached element boxes for the last layout, keyed by DOM revision, viewport
+    /// and stylesheet generation (A4.7, job 00000411). The Guide companion and
+    /// jQuery call `getBoundingClientRect()` many times per frame; laying the
+    /// whole page out on every call was the live companion's largest CPU cost.
+    boxes: Arc<Mutex<Option<LayoutBoxCache>>>,
+    /// How many full layout passes the cache has run (diagnostics/tests).
+    layout_runs: Arc<AtomicU64>,
+}
+
+struct LayoutBoxCache {
+    revision: u64,
+    width: i32,
+    height: i32,
+    style_version: u64,
+    boxes: Arc<Vec<ElementBox>>,
 }
 
 impl LayoutBindings {
-    pub(crate) fn new(stylesheet: Arc<Mutex<StyleSheet>>, viewport: Arc<Mutex<(i32, i32)>>) -> LayoutBindings {
-        LayoutBindings { stylesheet, viewport, visible: None }
+    pub(crate) fn new(
+        stylesheet: Arc<Mutex<StyleSheet>>,
+        viewport: Arc<Mutex<(i32, i32)>>,
+        style_version: Arc<AtomicU64>,
+    ) -> LayoutBindings {
+        LayoutBindings {
+            stylesheet,
+            viewport,
+            visible: None,
+            style_version,
+            boxes: Arc::new(Mutex::new(None)),
+            layout_runs: Arc::new(AtomicU64::new(0)),
+        }
     }
 
     pub(crate) fn with_visible(
@@ -41,6 +70,49 @@ impl LayoutBindings {
         self.visible = Some(visible);
         self
     }
+
+    /// Full layout passes run so far (test/diagnostic hook for the box cache).
+    pub(crate) fn layout_runs(&self) -> u64 {
+        self.layout_runs.load(Ordering::Relaxed)
+    }
+}
+
+/// The element boxes for the current DOM revision, viewport and stylesheet
+/// generation, reusing the cached layout when none of them changed.
+fn layout_boxes(dom: &Dom, layout: &LayoutBindings) -> Arc<Vec<ElementBox>> {
+    let (viewport_width, viewport_height) = lock_viewport(layout);
+    let revision = dom.revision();
+    let style_version = layout.style_version.load(Ordering::Relaxed);
+    if let Ok(guard) = layout.boxes.lock() {
+        if let Some(cache) = guard.as_ref() {
+            if cache.revision == revision
+                && cache.width == viewport_width
+                && cache.height == viewport_height
+                && cache.style_version == style_version
+            {
+                return cache.boxes.clone();
+            }
+        }
+    }
+    let document = dom.to_document();
+    let sheet = lock_style(layout);
+    let boxes = Arc::new(layout_element_boxes(
+        &document,
+        &sheet,
+        viewport_width,
+        viewport_height,
+    ));
+    layout.layout_runs.fetch_add(1, Ordering::Relaxed);
+    if let Ok(mut guard) = layout.boxes.lock() {
+        *guard = Some(LayoutBoxCache {
+            revision,
+            width: viewport_width,
+            height: viewport_height,
+            style_version,
+            boxes: boxes.clone(),
+        });
+    }
+    boxes
 }
 
 pub(crate) fn visible_json(layout: &LayoutBindings) -> String {
@@ -445,10 +517,11 @@ fn element_box_for(
             scroll_height: viewport_height,
         });
     }
-    let document = dom.to_document();
-    let sheet = lock_style(layout);
-    let boxes = layout_element_boxes(&document, &sheet, viewport_width, viewport_height);
-    boxes.into_iter().find(|element_box| element_box.path == path)
+    let boxes = layout_boxes(dom, layout);
+    boxes
+        .iter()
+        .find(|element_box| element_box.path == path)
+        .cloned()
 }
 
 fn bounding_rect_parts(dom: &Dom, layout: &LayoutBindings, node: NodeId) -> (i32, i32, i32, i32) {
@@ -488,12 +561,9 @@ pub(crate) fn elements_from_point_json(
     x: i32,
     y: i32,
 ) -> String {
-    let (viewport_width, viewport_height) = lock_viewport(layout);
-    let document = dom.to_document();
-    let sheet = lock_style(layout);
-    let boxes = layout_element_boxes(&document, &sheet, viewport_width, viewport_height);
+    let boxes = layout_boxes(dom, layout);
     let mut ids: Vec<NodeId> = Vec::new();
-    let mut current = dom.element_at_point(&boxes, x, y);
+    let mut current = dom.element_at_point(boxes.as_slice(), x, y);
     while let Some(node) = current {
         if dom.is_element(node) {
             ids.push(node);
@@ -567,7 +637,34 @@ mod tests {
         LayoutBindings::new(
             Arc::new(Mutex::new(StyleSheet::parse(sheet))),
             Arc::new(Mutex::new((width, height))),
+            Arc::new(AtomicU64::new(0)),
         )
+    }
+
+    #[test]
+    fn layout_cache_reuses_boxes_until_the_dom_or_viewport_changes() {
+        let mut dom = Dom::parse("<div id=\"a\"></div>");
+        let a = dom.get_element_by_id("a").unwrap();
+        let layout = bindings("#a { width: 10px; height: 6px; }", 40, 40);
+        assert_eq!(bounding_rect_parts(&dom, &layout, a), (0, 0, 10, 6));
+        assert_eq!(layout.layout_runs(), 1);
+        // Repeated metrics calls (the companion measures every frame) reuse the
+        // layout instead of laying the whole page out each time.
+        assert_eq!(bounding_rect_parts(&dom, &layout, a), (0, 0, 10, 6));
+        assert_eq!(
+            client_metrics_json(&dom, &layout, a),
+            "{\"width\":10,\"height\":6}"
+        );
+        assert_eq!(layout.layout_runs(), 1, "no DOM change reuses the cached boxes");
+        // A DOM mutation advances the revision and re-lays out.
+        dom.set_attribute(a, "style", "width: 12px; height: 6px")
+            .unwrap();
+        assert_eq!(bounding_rect_parts(&dom, &layout, a), (0, 0, 12, 6));
+        assert_eq!(layout.layout_runs(), 2, "a DOM change re-lays out");
+        // A viewport change re-lays out too.
+        *layout.viewport.lock().unwrap() = (60, 40);
+        let _ = bounding_rect_parts(&dom, &layout, a);
+        assert_eq!(layout.layout_runs(), 3);
     }
 
     #[test]

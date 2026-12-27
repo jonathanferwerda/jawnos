@@ -1406,8 +1406,8 @@ fn hoist_functions(rt: &mut Runtime, stmts: &[Stmt], env: &Arc<Mutex<Env>>) {
     for stmt in stmts {
         if let Stmt::Function { name, params, body, is_async, generator } = stmt {
             let user = UserFn {
-                params: params.clone(),
-                body: body.clone(),
+                params: Arc::new(params.clone()),
+                body: Arc::new(body.clone()),
                 env: env.clone(),
                 arrow: false,
                 is_async: *is_async,
@@ -2412,7 +2412,7 @@ pub(super) fn eval_user_async(
     let body = user.body.clone();
     let flow = exec_stmts_cps(
         rt,
-        &body,
+        body.as_slice(),
         call_env,
         sc(|_rt, result| SuspendFlow::Done(result)),
     );
@@ -2502,7 +2502,7 @@ pub(super) fn make_generator_object(
     let start: SuspendCont = Box::new(move |rt, _input| {
         exec_stmts_cps(
             rt,
-            &body,
+            body.as_slice(),
             call_env,
             sc(|_rt, result| SuspendFlow::Done(result)),
         )

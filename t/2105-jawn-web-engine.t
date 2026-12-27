@@ -1785,6 +1785,12 @@ like(read_file("$crate/src/dom_bindings.rs"), qr/data-jawn-canvas/,
 	'document.createElement(canvas) wires getContext to the canvas hub');
 like(read_file("$crate/src/layout.rs"), qr/render_scene_with_canvases/,
 	'layout paints canvas elements into the page scene');
+like(read_file("$crate/src/layout.rs"), qr/render_scene_with_canvas_slots/,
+	'layout reports canvas placements for retained canvas-only frames');
+like(read_file("$crate/src/lib.rs"), qr/pub fn paint_frame/,
+	'the scene cache repaints canvas-only frames by damage without relayout');
+like(read_file("$crate/src/lib.rs"), qr/fn refresh_styles_inner/,
+	'the stylesheet parse is reused when its source did not change');
 like(read_file("$crate/src/lib.rs"), qr/fn handle_input_to_js/,
 	'the host forwards pointer input to JS page listeners');
 like(read_file("$crate/src/lib.rs"), qr/install_canvas_host_functions\(runtime\)/,
