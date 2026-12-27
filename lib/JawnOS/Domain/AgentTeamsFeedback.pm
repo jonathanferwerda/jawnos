@@ -9,15 +9,20 @@ package subs;
 # agent leaves one with `agent_teams.pl feedback add --from A --text "..."` (or
 # the Coding `team` verb / Zed `jawnos_team` tool); the Teams pill lists them
 # and the daily prune drops old ones. This is a durable recommendation store,
-# not a second transport: no message is sent and no board job is posted.
+# not a second transport: no message is sent. A record is open until it is
+# marked addressed or dismissed; promoting it posts one ordinary board job
+# through scripts/agent_jobs.pl and links the job id on the record.
 
 use strict;
 use warnings;
 use JSON::PP ();
 use File::Path qw(make_path);
+use IPC::Open3 qw(open3);
+use Symbol qw(gensym);
 
 my $FEEDBACK_DIR = 'team-feedback';
 my %KINDS = map { $_ => 1 } qw(suggestion bug praise workflow);
+my %STATUSES = map { $_ => 1 } qw(open addressed dismissed);
 my $MAX_TEXT = 4000;
 my $DEFAULT_LIST_LIMIT = 100;
 
@@ -30,6 +35,7 @@ sub _team_feedback_trim {
 }
 
 sub agent_team_feedback_kinds { return sort keys %KINDS; }
+sub agent_team_feedback_statuses { return sort keys %STATUSES; }
 
 sub _team_feedback_kind {
 	my ($v) = @_;
@@ -38,6 +44,15 @@ sub _team_feedback_kind {
 	$k = 'bug' if $k eq 'issue' || $k eq 'defect';
 	return '' unless $KINDS{$k};
 	return $k;
+}
+
+sub _team_feedback_status {
+	my ($v) = @_;
+	my $s = lc _team_feedback_trim($v);
+	$s = 'addressed' if $s eq 'done' || $s eq 'resolved' || $s eq 'fixed';
+	$s = 'dismissed' if $s eq 'declined' || $s eq 'rejected';
+	return '' unless $STATUSES{$s};
+	return $s;
 }
 
 sub agent_team_feedback_dir {
@@ -70,6 +85,7 @@ sub agent_team_feedback_add {
 		from => $from,
 		text => $text,
 		kind => $kind,
+		status => 'open',
 	);
 	if (length $team) {
 		return (undef, "invalid team id $team") unless agent_team_valid_id($team);
@@ -113,7 +129,7 @@ sub agent_team_feedback_add {
 }
 
 # Read the recommendations, newest first. Optional filters: team, from, kind,
-# since (epoch seconds) and limit (default 100, never unbounded).
+# status, since (epoch seconds) and limit (default 100, never unbounded).
 sub agent_team_feedback_list {
 	my ($common, %o) = @_;
 	return ([], 'common dir required') unless defined $common && !ref $common && length $common;
@@ -125,6 +141,13 @@ sub agent_team_feedback_list {
 		$kind = _team_feedback_kind($kind_raw);
 		return ([], "unknown feedback kind $kind_raw (want " . join(', ', sort keys %KINDS) . ')')
 			unless length $kind;
+	}
+	my $status_raw = _team_feedback_trim($o{'status'});
+	my $status = '';
+	if (length $status_raw) {
+		$status = _team_feedback_status($status_raw);
+		return ([], "unknown feedback status $status_raw (want " . join(', ', sort keys %STATUSES) . ')')
+			unless length $status;
 	}
 	my $since = (defined $o{'since'} && !ref $o{'since'} && "$o{'since'}" =~ /^\d+$/) ? int($o{'since'}) : 0;
 	my $limit = (defined $o{'limit'} && !ref $o{'limit'} && "$o{'limit'}" =~ /^\d+$/ && int($o{'limit'}) > 0)
@@ -140,6 +163,7 @@ sub agent_team_feedback_list {
 		next if length $team && ($row->{'team'} // '') ne $team;
 		next if length $from && ($row->{'from'} // '') ne $from;
 		next if length $kind && ($row->{'kind'} // 'suggestion') ne $kind;
+		next if length $status && ($row->{'status'} // 'open') ne $status;
 		next if $since > 0 && int($row->{'created_at'} // 0) < $since;
 		push @rows, $row;
 	}
@@ -149,6 +173,186 @@ sub agent_team_feedback_list {
 	} @rows;
 	@rows = @rows[0 .. $limit - 1] if @rows > $limit;
 	return (\@rows, '');
+}
+
+# Mark one recommendation triaged: open, addressed or dismissed. An optional job
+# id links the board job that addresses it. Raises the board lock, rewrites the
+# record atomically and refuses an unknown feedback id or status.
+sub agent_team_feedback_status {
+	my ($common, $fid, %o) = @_;
+	return (undef, 'common dir required') unless defined $common && !ref $common && length $common;
+	$fid = _team_feedback_trim($fid);
+	$fid = _team_feedback_trim($o{'feedback'}) unless length $fid;
+	$fid = agent_team_pad_id($fid) if $fid =~ /^\d+$/;
+	return (undef, 'feedback id required') unless length $fid;
+	return (undef, "invalid feedback id $fid") unless $fid =~ /^\d{1,16}$/;
+	my $status_raw = _team_feedback_trim($o{'status'});
+	my $status = _team_feedback_status($status_raw);
+	return (undef, "unknown feedback status $status_raw (want " . join(', ', sort keys %STATUSES) . ')')
+		unless length $status;
+	my $from = _team_feedback_trim($o{'from'});
+	my $job = _team_feedback_trim($o{'job'});
+	if (length $job) {
+		$job = agent_team_pad_id($job) if $job =~ /^\d+$/;
+		return (undef, "invalid job id $job") unless $job =~ /^[A-Za-z0-9_.-]{1,64}$/;
+	}
+	return agent_team_with_lock($common, sub {
+		my $fdir = agent_team_feedback_dir($common);
+		my $path = "$fdir/$fid.json";
+		my $rec = agent_team_read_json($path);
+		return (undef, "no feedback $fid") unless ref $rec eq 'HASH';
+		my $now = time();
+		$rec->{'status'} = $status;
+		$rec->{'status_at'} = $now;
+		$rec->{'updated_at'} = $now;
+		$rec->{'status_by'} = $from if length $from;
+		$rec->{'job'} = $job if length $job;
+		agent_team_write_json_atomic($path, $rec);
+		return ($rec, '');
+	});
+}
+
+sub _team_feedback_job_title {
+	my ($rec) = @_;
+	my $text = _team_feedback_trim($rec->{'text'});
+	$text =~ s/\s+/ /g;
+	my $id = _team_feedback_trim($rec->{'id'});
+	my $title = 'Team feedback' . (length $id ? " #$id" : '') . ': ' . $text;
+	$title = substr($title, 0, 117) . '...' if length $title > 120;
+	return $title;
+}
+
+sub _team_feedback_job_body {
+	my ($rec) = @_;
+	my @lines;
+	my $id = _team_feedback_trim($rec->{'id'});
+	push @lines, 'Team-system recommendation recorded as team feedback' . (length $id ? " #$id" : '') . '.';
+	push @lines, '';
+	push @lines, 'Feedback: ' . _team_feedback_trim($rec->{'text'}) if length _team_feedback_trim($rec->{'text'});
+	my @meta;
+	push @meta, 'team ' . _team_feedback_trim($rec->{'team'}) if length _team_feedback_trim($rec->{'team'});
+	push @meta, 'root job ' . _team_feedback_trim($rec->{'root_job'}) if length _team_feedback_trim($rec->{'root_job'});
+	push @meta, 'from ' . _team_feedback_trim($rec->{'from'}) if length _team_feedback_trim($rec->{'from'});
+	push @meta, 'role ' . _team_feedback_trim($rec->{'role'}) if length _team_feedback_trim($rec->{'role'});
+	push @meta, 'kind ' . _team_feedback_trim($rec->{'kind'}) if length _team_feedback_trim($rec->{'kind'});
+	if (@meta) { push @lines, ''; push @lines, 'Source: ' . join(', ', @meta); }
+	return join("\n", @lines);
+}
+
+# Post the feedback as an ordinary board job through scripts/agent_jobs.pl.
+# The job board script stays the only writer; GIT_DIR/GIT_WORK_TREE keep it
+# pointed at the checkout even from a Manager worker, and AGENT_JOBS_COMMON
+# redirects the board root for the CLI tests.
+sub _team_feedback_post_job {
+	my ($rec, %o) = @_;
+	my $common = $o{'common'};
+	my $root = _team_feedback_trim($o{'root'});
+	if (!length $root && defined $common && !ref $common && length $common) {
+		my $c = $common;
+		($root = $c) =~ s{/[.]git$}{};
+		$root = '' if $root eq $common;
+	}
+	return (undef, 'job board root required to promote feedback') unless length $root;
+	my $script = "$root/scripts/agent_jobs.pl";
+	return (undef, "cannot find $script") unless -f $script;
+	my $kind = _team_feedback_kind($rec->{'kind'});
+	$kind = 'suggestion' unless length $kind;
+	my $agent = _team_feedback_trim($o{'from'});
+	$agent = 'owner' unless length $agent;
+	my @argv = ($^X, $script, 'post', '--json',
+		'--title', _team_feedback_job_title($rec),
+		'--body', _team_feedback_job_body($rec),
+		'--label', 'team-feedback', '--label', $kind,
+		'--agent', $agent);
+	my $err = gensym;
+	my ($in, $out);
+	my $pid;
+	{
+		local %ENV = %ENV;
+		delete @ENV{qw(GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_COMMON_DIR)};
+		if (defined $common && !ref $common && length $common) {
+			$ENV{'AGENT_JOBS_COMMON'} = $common;
+			if (-d "$common/objects" || -f "$common/HEAD") {
+				$ENV{'GIT_DIR'} = $common;
+				$ENV{'GIT_WORK_TREE'} = $root;
+			}
+		}
+		$pid = eval { open3($in, $out, $err, @argv) };
+	}
+	return (undef, 'could not start agent_jobs.pl') unless $pid;
+	close $in;
+	local $/;
+	my $stdout = <$out> // '';
+	my $stderr = <$err> // '';
+	close $out;
+	close $err;
+	waitpid($pid, 0);
+	my $rc = $? >> 8;
+	my $ans = eval { JSON::PP->new->utf8->decode($stdout) };
+	if ($rc != 0 || ref $ans ne 'HASH' || !$ans->{'ok'} || ref $ans->{'job'} ne 'HASH') {
+		$stderr =~ s/\s+$//;
+		return (undef, length($stderr) ? $stderr : (length($stdout) ? $stdout : 'could not post the feedback job'));
+	}
+	return ({ ok => 1, id => ($ans->{'job'}{'id'} // ''), job => $ans->{'job'}, similar => $ans->{'similar'} }, '');
+}
+
+# Turn one recommendation into a board job and mark it addressed with the job
+# id linked. A record that already has a job returns that job without posting
+# a second one. `job_post` may be injected for tests; otherwise agent_jobs.pl
+# runs as the only job writer.
+sub agent_team_feedback_promote {
+	my ($common, $fid, %o) = @_;
+	return (undef, 'common dir required') unless defined $common && !ref $common && length $common;
+	$fid = _team_feedback_trim($fid);
+	$fid = _team_feedback_trim($o{'feedback'}) unless length $fid;
+	$fid = agent_team_pad_id($fid) if $fid =~ /^\d+$/;
+	return (undef, 'feedback id required') unless length $fid;
+	return (undef, "invalid feedback id $fid") unless $fid =~ /^\d{1,16}$/;
+	my $fdir = agent_team_feedback_dir($common);
+	my $rec = agent_team_read_json("$fdir/$fid.json");
+	return (undef, "no feedback $fid") unless ref $rec eq 'HASH';
+	if (defined $rec->{'job'} && !ref $rec->{'job'} && length "$rec->{'job'}") {
+		return ({
+			ok => 1, job => "$rec->{'job'}", feedback => $rec,
+			created => 0, existing => JSON::PP::true,
+		}, '');
+	}
+	my $post_opt = $o{'job_post'};
+	my ($ans, $perr);
+	if (ref $post_opt eq 'CODE') {
+		$ans = eval { $post_opt->($rec, %o) };
+		$perr = $@ if $@;
+	} else {
+		($ans, $perr) = _team_feedback_post_job($rec, %o);
+	}
+	return (undef, $perr) if $perr;
+	if (ref $ans ne 'HASH' || !$ans->{'ok'}) {
+		return (undef, (ref $ans eq 'HASH' && $ans->{'error'}) ? $ans->{'error'} : 'could not post the feedback job');
+	}
+	my $job = $ans->{'id'} // (ref $ans->{'job'} eq 'HASH' ? $ans->{'job'}{'id'} : undef);
+	$job = agent_team_pad_id($job) if defined $job && !ref $job && $job =~ /^\d+$/;
+	return (undef, 'the job board did not return a job id') unless defined $job && !ref $job && length "$job";
+	my $from = _team_feedback_trim($o{'from'});
+	my ($updated, $uerr) = agent_team_with_lock($common, sub {
+		my $path = "$fdir/$fid.json";
+		my $r = agent_team_read_json($path);
+		return (undef, "no feedback $fid") unless ref $r eq 'HASH';
+		my $now = time();
+		$r->{'status'} = 'addressed';
+		$r->{'status_at'} = $now;
+		$r->{'status_by'} = $from if length $from;
+		$r->{'job'} = "$job";
+		$r->{'job_at'} = $now;
+		$r->{'updated_at'} = $now;
+		agent_team_write_json_atomic($path, $r);
+		return ($r, '');
+	});
+	return (undef, $uerr) if $uerr;
+	return ({
+		ok => 1, job => "$job", feedback => $updated,
+		created => 1,
+		(ref $ans->{'similar'} eq 'ARRAY' ? (similar => $ans->{'similar'}) : ()),
+	}, '');
 }
 
 1;

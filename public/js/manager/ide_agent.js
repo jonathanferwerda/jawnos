@@ -2461,6 +2461,36 @@ $(document).on('click', '#ide_claims .claim_team_make_leader', function (e) {
 		row.closest('#ide_claims'), ideAgentT('Setting leader…'), ideAgentT('Leader set to ') + agent);
 });
 
+$(document).on('click', '#ide_claims .claim_team_feedback_job', function (e) {
+	e.preventDefault();
+	e.stopPropagation();
+	var btn = $(this);
+	var pane = btn.closest('#ide_claims');
+	var fid = btn.attr('data-feedback-id') || '';
+	if (!fid) { return; }
+	ideTeamAction('/manager/intelligence/claims/feedback/job', { feedback: fid }, pane,
+		ideAgentT('Posting job…'), ideAgentT('Feedback job posted'), function (r) {
+			if (!r || !r.job) { return; }
+			var win = pane.closest('.wind');
+			ideClaimAgentNote(ideAgentT('Reported job ') + r.job);
+			if (win && win.length) {
+				ideClaimsPanelSet('progress', win);
+				ideClaimDetailOpen(r.job, win);
+			}
+		});
+});
+
+$(document).on('click', '#ide_claims .claim_team_feedback_status', function (e) {
+	e.preventDefault();
+	e.stopPropagation();
+	var btn = $(this);
+	var fid = btn.attr('data-feedback-id') || '';
+	var status = btn.attr('data-status') || '';
+	if (!fid || !status) { return; }
+	ideTeamAction('/manager/intelligence/claims/feedback/status', { feedback: fid, status: status },
+		btn.closest('#ide_claims'), ideAgentT('Saving…'), ideAgentT('Feedback updated'));
+});
+
 function ideClaimsRefresh(win) {
 	if (ideClaimsBusy || document.hidden) { return; }
 	if (ideTeamDragging || ideTeamMoveBusy) { setTimeout(function () { ideClaimsRefresh(win); }, 500); return; }

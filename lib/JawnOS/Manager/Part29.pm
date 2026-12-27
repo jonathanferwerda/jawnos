@@ -5704,17 +5704,36 @@ sub coding_execute($c, $action, $touched, $opt = undef) {
 				my $t = $action->{'text'};
 				$op = (defined $t && !ref $t && length "$t") ? 'add' : 'list';
 			}
-			return 'refused: feedback op must be add or list' unless $op eq 'add' || $op eq 'list';
+			$op = 'add' if $op eq 'submit' || $op eq 'note';
+			$op = 'status' if $op eq 'set';
+			$op = 'promote' if $op eq 'job';
+			return 'refused: feedback op must be add, list, status or promote'
+				unless $op =~ /^(?:add|list|status|promote)$/;
+			my $tid = $action->{'id'};
+			$tid = "$tid" if defined $tid && !ref $tid && length "$tid";
 			my @fargv = ('feedback', $op, '--json');
-			push @fargv, '--from', $agent if $op eq 'add';
-			if (defined $action->{'id'} && !ref $action->{'id'} && length "$action->{'id'}") {
-				push @fargv, '--id', "$action->{'id'}";
+			push @fargv, '--from', $agent if $op =~ /^(?:add|status|promote)$/;
+			if (defined $tid && length $tid && $op =~ /^(?:add|list)$/) {
+				push @fargv, '--id', $tid;
+			}
+			my $ffid = $action->{'feedback_id'};
+			$ffid = "$ffid" if defined $ffid && !ref $ffid && length "$ffid";
+			$ffid = $tid if (!defined $ffid || !length $ffid) && $op =~ /^(?:status|promote)$/ && defined $tid && length $tid;
+			if (defined $ffid && length $ffid) {
+				push @fargv, '--feedback', $ffid;
 			}
 			if ($op eq 'add' && defined $action->{'text'} && !ref $action->{'text'} && length "$action->{'text'}") {
 				push @fargv, '--text', "$action->{'text'}";
 			}
 			if (defined $action->{'kind'} && !ref $action->{'kind'} && length "$action->{'kind'}") {
 				push @fargv, '--kind', "$action->{'kind'}";
+			}
+			if (defined $action->{'status'} && !ref $action->{'status'} && length "$action->{'status'}"
+				&& $op =~ /^(?:list|status)$/) {
+				push @fargv, '--status', "$action->{'status'}";
+			}
+			if ($op eq 'status' && defined $action->{'job'} && !ref $action->{'job'} && length "$action->{'job'}") {
+				push @fargv, '--job', "$action->{'job'}";
 			}
 			if ($op eq 'list' && defined $action->{'limit'} && !ref $action->{'limit'}
 				&& "$action->{'limit'}" =~ /^\d+$/ && $action->{'limit'} > 0) {

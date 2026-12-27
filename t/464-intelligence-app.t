@@ -190,17 +190,24 @@ like($board->{'jobs'}->[0]{'created_at'}, qr/^\d+$/, 'created_at is an epoch num
 			team_feedback => [
 				{ id => '00000002', team => 'web1', from => 'worker-1', role => 'worker', kind => 'bug', root_job => '00000035', text => 'lease too short', created_at => $now - 5 },
 				{ id => '00000001', team => '', from => 'lead-1', kind => 'suggestion', text => 'add a roster search', created_at => $now - 50 },
+				{ id => '00000003', team => 'web1', from => 'lead-1', kind => 'workflow', status => 'addressed', job => '00000040', status_at => $now - 10, status_by => 'owner', text => 'already promoted', created_at => $now - 1 },
 			],
 		};
 		my $fb_board = &subs::intelligence_claim_board(raw => $fb_raw, now => $now, ttl => 100);
 		is(ref $fb_board->{'team_feedback'}, 'ARRAY', 'the board carries the team feedback');
-		is(scalar @{ $fb_board->{'team_feedback'} }, 2, 'two feedback records are shaped');
-		is($fb_board->{'team_feedback'}->[0]->{'id'}, '00000002', 'newest feedback comes first');
+		is(scalar @{ $fb_board->{'team_feedback'} }, 3, 'three feedback records are shaped');
+		is($fb_board->{'team_feedback'}->[0]->{'id'}, '00000002', 'open feedback comes before addressed and newest first');
 		is($fb_board->{'team_feedback'}->[0]->{'kind'}, 'bug', 'the feedback kind is carried');
+		is($fb_board->{'team_feedback'}->[0]->{'status'}, 'open', 'a record without status defaults to open');
 		is($fb_board->{'team_feedback'}->[0]->{'role'}, 'worker', 'the feedback author role is carried');
 		is($fb_board->{'team_feedback'}->[0]->{'root_job'}, '00000035', 'the feedback root job is carried');
 		is($fb_board->{'team_feedback'}->[0]->{'created_at'}, $now - 5, 'the feedback time is carried');
-		is($fb_board->{'counts'}->{'team_feedback'}, 2, 'the feedback count is carried');
+		is($fb_board->{'team_feedback'}->[2]->{'id'}, '00000003', 'addressed feedback sorts after open feedback');
+		is($fb_board->{'team_feedback'}->[2]->{'status'}, 'addressed', 'the feedback status is carried');
+		is($fb_board->{'team_feedback'}->[2]->{'job'}, '00000040', 'the linked feedback job is carried');
+		is($fb_board->{'team_feedback'}->[2]->{'status_at'}, $now - 10, 'the feedback status time is carried');
+		is($fb_board->{'team_feedback'}->[2]->{'status_by'}, 'owner', 'the feedback status author is carried');
+		is($fb_board->{'counts'}->{'team_feedback'}, 3, 'the feedback count is carried');
 		my $fb_moved = { %$fb_raw, team_feedback => [ { %{ $fb_raw->{'team_feedback'}->[0] }, text => 'changed' }, $fb_raw->{'team_feedback'}->[1] ] };
 		isnt(&subs::intelligence_claim_board(raw => $fb_moved, now => $now, ttl => 100)->{'signature'}, $fb_board->{'signature'}, 'a feedback change changes the signature');
 	}

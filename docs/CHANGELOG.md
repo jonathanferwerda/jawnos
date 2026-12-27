@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-27
 
+- v0.1.7588 - agent teams: feedback triage status and promotion to a board job
 - v0.1.7587 - jawn-web capture: --app mounts Music, Gallery and Folders windows
 - v0.1.7586 - tests: pin the appointments baseline exception in t/144
 - sync: stop whole-table appointments pulls (count-only coverage, keep baseline)

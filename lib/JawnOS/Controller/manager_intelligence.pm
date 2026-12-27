@@ -2027,4 +2027,62 @@ sub action_92041 {
 	$c->render(json => { ok => 0, error => ($res->{'error'} // 'the report could not be posted') }, status => 400);
 }
 
+# POST /manager/intelligence/claims/feedback/job
+#
+# Turn one team feedback recommendation into an ordinary board job and mark
+# the recommendation addressed with the job id linked; the job board script
+# remains the only job writer. The reply carries the job id so the pane can
+# open it.
+sub action_92042 {
+	my $c = shift;
+	my $fid = _claims_team_trim($c->param('feedback') // $c->param('id'));
+	$c->render(json => { ok => 0, error => 'make job wants a feedback id' }, status => 400)
+		unless length $fid;
+	my $res = eval { &subs::intelligence_claim_feedback_promote($fid) }
+		|| { ok => 0, error => 'the feedback job could not be posted' };
+	if ($res->{'ok'}) {
+		eval { &Websocket::send('server', { agent_claims => 'changed' }) };
+		$c->render(json => {
+			ok => 1,
+			id => ($res->{'id'} // ''),
+			job => ($res->{'job'} // ''),
+			created => ($res->{'created'} || 0),
+			existing => ($res->{'existing'} ? 1 : 0),
+		});
+		return;
+	}
+	$c->render(json => { ok => 0, error => ($res->{'error'} // 'the feedback job could not be posted') }, status => 400);
+}
+
+# POST /manager/intelligence/claims/feedback/status
+#
+# Triage one team feedback record: open, addressed or dismissed, with an
+# optional linked job id. The feedback store owns the file.
+sub action_92043 {
+	my $c = shift;
+	my $fid = _claims_team_trim($c->param('feedback') // $c->param('id'));
+	$c->render(json => { ok => 0, error => 'feedback status wants a feedback id' }, status => 400)
+		unless length $fid;
+	my $status = _claims_team_trim($c->param('status'));
+	$c->render(json => { ok => 0, error => 'feedback status wants a status' }, status => 400)
+		unless length $status;
+	my $job = _claims_team_trim($c->param('job'));
+	my $from = _claims_team_trim($c->param('from') // $c->param('agent') // 'owner');
+	my $res = eval {
+		&subs::intelligence_claim_feedback_status($fid,
+			status => $status, from => $from, (length $job ? (job => $job) : ()))
+	} || { ok => 0, error => 'the feedback status could not be saved' };
+	if ($res->{'ok'}) {
+		eval { &Websocket::send('server', { agent_claims => 'changed' }) };
+		$c->render(json => {
+			ok => 1,
+			id => ($res->{'id'} // $fid),
+			status => ($res->{'status'} // $status),
+			job => ($res->{'job'} // ''),
+		});
+		return;
+	}
+	$c->render(json => { ok => 0, error => ($res->{'error'} // 'the feedback status could not be saved') }, status => 400);
+}
+
 1;

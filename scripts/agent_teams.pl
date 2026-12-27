@@ -64,7 +64,7 @@ my %opt = (
 	notify => undef, wait => undef, timeout => undef, if_missing => 0, joins => undef,
 	character => undef, model => undef, 'model-reason' => undef, capabilities => undef,
 	note => undef, ttl => undef, 'reply-all' => 0, status => undef,
-	kind => undef, limit => undef,
+	kind => undef, limit => undef, feedback => undef, job => undef,
 );
 GetOptions(
 	'agent=s'          => \$opt{'agent'},
@@ -101,6 +101,8 @@ GetOptions(
 	'if-missing'       => \$opt{'if_missing'},
 	'kind=s'           => \$opt{'kind'},
 	'limit=i'          => \$opt{'limit'},
+	'feedback=s'       => \$opt{'feedback'},
+	'job=s'            => \$opt{'job'},
 ) or usage(2);
 
 usage(0) if $opt{'help'};
@@ -150,7 +152,9 @@ agent_teams.pl - durable leader/worker teams on the claim/job board
   close-team --id T --from A [--text "..."] [--json]   # close team: members done, claims released
   prune   [--messages-days N] [--teams-days N] [--feedback-days N] [--dry-run] [--json]   # team/mailbox/feedback TTL prune
   feedback [add] --from A [--id T] --text "..." [--kind suggestion|bug|praise|workflow] [--json]
-  feedback list [--id T] [--from A] [--kind K] [--limit N] [--json]
+  feedback list [--id T] [--from A] [--kind K] [--status open|addressed|dismissed] [--limit N] [--json]
+  feedback status --feedback ID --status open|addressed|dismissed [--from A] [--job J] [--json]
+  feedback promote --feedback ID [--from A] [--json]   # post an ordinary board job, mark addressed
 
 Peasantry (idle pool, lease capped at 1800s):
   peasant register --agent A [--character C] [--model M] [--thread N] [--host H] [--ttl SECS] [--json]
@@ -607,7 +611,8 @@ elsif ($cmd eq 'feedback') {
 	}
 elsif ($op eq 'list') {
 		my ($rows, $err) = subs::agent_team_feedback_list($common,
-			team => $id, from => $opt{'from'}, kind => $opt{'kind'}, limit => $opt{'limit'});
+			team => $id, from => $opt{'from'}, kind => $opt{'kind'},
+			status => $opt{'status'}, limit => $opt{'limit'});
 		fail(1, $err) if $err;
 		my @lines = map {
 			'  ' . ($_->{'id'} // '') . ' [' . ($_->{'kind'} // 'suggestion') . '] '
@@ -617,8 +622,30 @@ elsif ($op eq 'list') {
 		emit({ feedback => $rows, count => scalar(@$rows) },
 			'team feedback: ' . scalar(@$rows) . (@lines ? "\n" . join("\n", @lines) : ''));
 	}
+	elsif ($op eq 'status' || $op eq 'set') {
+		my $fid = $opt{'feedback'} // (@ARGV ? shift(@ARGV) : undef);
+		my $who = $opt{'from'} // $opt{'agent'} // default_agent();
+		my ($rec, $err) = subs::agent_team_feedback_status($common, $fid,
+			status => $opt{'status'}, from => $who, job => $opt{'job'});
+		fail(1, $err) if $err;
+		emit({ feedback => $rec }, "feedback $rec->{'id'} status=$rec->{'status'}"
+			. (length($rec->{'job'} // '') ? " job=$rec->{'job'}" : ''));
+	}
+	elsif ($op eq 'promote' || $op eq 'job') {
+		my $fid = $opt{'feedback'} // (@ARGV ? shift(@ARGV) : undef);
+		my $who = $opt{'from'} // $opt{'agent'} // default_agent();
+		my ($res, $err) = subs::agent_team_feedback_promote($common, $fid,
+			common => $common, root => $root, from => $who);
+		fail(1, $err) if $err;
+		my $rec = $res->{'feedback'} || {};
+		emit({ feedback => $rec, job => $res->{'job'}, created => ($res->{'created'} || 0) + 0,
+			($res->{'existing'} ? (existing => JSON::PP::true) : ()),
+			(ref $res->{'similar'} eq 'ARRAY' ? (similar => $res->{'similar'}) : ()) },
+			'feedback ' . ($rec->{'id'} // $fid) . ' -> job ' . $res->{'job'}
+			. ($res->{'existing'} ? ' (already linked)' : '') . ' status=' . ($rec->{'status'} // 'addressed'));
+	}
 	else {
-		fail(2, "unknown feedback command '$op' (want add, list)");
+		fail(2, "unknown feedback command '$op' (want add, list, status, promote)");
 	}
 }
 

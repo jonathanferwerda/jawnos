@@ -919,13 +919,19 @@ my $_claim_view = sub {
 			from => $_claim_text->($f->{'from'}),
 			role => $_claim_text->($f->{'role'}),
 			kind => $_claim_text->($f->{'kind'} // 'suggestion'),
+			status => $_claim_text->($f->{'status'} // 'open'),
+			job => $_claim_text->($f->{'job'}),
+			status_at => int($f->{'status_at'} || 0),
+			status_by => $_claim_text->($f->{'status_by'}),
 			root_job => $_claim_text->($f->{'root_job'}),
 			text => substr($_claim_text->($f->{'text'}), 0, 400),
 			created_at => int($f->{'created_at'} || 0),
 		};
 	}
+	my %fb_rank = ( open => 0, addressed => 1, dismissed => 2 );
 	@team_feedback = sort {
-		($b->{'created_at'} || 0) <=> ($a->{'created_at'} || 0)
+		($fb_rank{ lc($a->{'status'} // 'open') } // 0) <=> ($fb_rank{ lc($b->{'status'} // 'open') } // 0)
+			|| ($b->{'created_at'} || 0) <=> ($a->{'created_at'} || 0)
 			|| (($b->{'id'} // '') cmp ($a->{'id'} // ''))
 	} @team_feedback;
 	my $unclaimed = scalar grep { !length ($_->{'claim'} // '') } @worktrees;
@@ -2494,6 +2500,40 @@ sub intelligence_claim_job_report {
 		(length $team ? (team => $team) : ()),
 		(length $team && $queued ? (queued => 1) : ()),
 		(defined $team_error ? (team_error => $team_error) : ()),
+	};
+}
+
+# Triage one team feedback record from the Teams pill: open, addressed or
+# dismissed, with an optional linked job id. The feedback store owns the file.
+sub intelligence_claim_feedback_status {
+	my ($fid, %p) = @_;
+	my $repo = ref $p{'repo'} eq 'HASH' ? $p{'repo'} : $_claim_repo->();
+	return { ok => 0, error => 'The claim board is not in a git checkout.' } unless $repo;
+	my $from = (defined $p{'from'} && !ref $p{'from'} && length "$p{'from'}") ? "$p{'from'}" : 'owner';
+	my ($rec, $err) = subs::agent_team_feedback_status($repo->{'common'}, $fid,
+		status => (defined $p{'status'} ? $p{'status'} : ''), from => $from,
+		(defined $p{'job'} && !ref $p{'job'} && length "$p{'job'}" ? (job => $p{'job'}) : ()));
+	return { ok => 0, error => $err } if $err;
+	return {
+		ok => 1, id => ($rec->{'id'} // ''), status => ($rec->{'status'} // ''),
+		job => ($rec->{'job'} // ''), feedback => $rec,
+	};
+}
+
+# Promote one team feedback record to an ordinary board job (agent_jobs.pl is
+# the only job writer) and mark it addressed with the job id linked.
+sub intelligence_claim_feedback_promote {
+	my ($fid, %p) = @_;
+	my $repo = ref $p{'repo'} eq 'HASH' ? $p{'repo'} : $_claim_repo->();
+	return { ok => 0, error => 'The claim board is not in a git checkout.' } unless $repo;
+	my $from = (defined $p{'from'} && !ref $p{'from'} && length "$p{'from'}") ? "$p{'from'}" : 'owner';
+	my ($res, $err) = subs::agent_team_feedback_promote($repo->{'common'}, $fid,
+		common => $repo->{'common'}, root => $repo->{'root'}, from => $from);
+	return { ok => 0, error => $err } if $err;
+	return {
+		ok => 1, id => ($res->{'feedback'}{'id'} // ''), job => ($res->{'job'} // ''),
+		created => ($res->{'created'} || 0), existing => ($res->{'existing'} ? 1 : 0),
+		feedback => $res->{'feedback'}, similar => ($res->{'similar'} || []),
 	};
 }
 

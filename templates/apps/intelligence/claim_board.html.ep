@@ -625,14 +625,27 @@ my $prog_all_pct = $prog_all_total > 0 ? int($prog_all_done * 100 / $prog_all_to
 			<% } else { %>
 			<ul class="claim_team_feedback_list">
 				<% foreach my $f (@{$team_feedback}) { %>
-				<% my $ft = int($f->{'created_at'} || 0); my $ft_age = $ft > 0 ? time() - $ft : 0; $ft_age = 0 if $ft_age < 0; %>
-				<li class="claim_team_feedback_row" data-feedback-id="<%= $f->{'id'} %>">
+				<% my $ft = int($f->{'created_at'} || 0); my $ft_age = $ft > 0 ? time() - $ft : 0; $ft_age = 0 if $ft_age < 0;
+				   my $fstatus = lc(length($f->{'status'} // '') ? $f->{'status'} : 'open');
+				   my $fjob = $f->{'job'} // ''; %>
+				<li class="claim_team_feedback_row is_<%= $fstatus %>" data-feedback-id="<%= $f->{'id'} %>" data-status="<%= $fstatus %>">
 					<b><%= $f->{'from'} || '?' %></b>
 					<% if (length($f->{'team'} // '')) { %><span class="claim_path">team <%= $f->{'team'} %></span><% } %>
 					<% if (length($f->{'role'} // '')) { %><span class="claim_path"><%= $f->{'role'} %></span><% } %>
 					<% if (length($f->{'kind'} // '')) { %><span class="claim_path"><%= $f->{'kind'} %></span><% } %>
+					<span class="claim_chip claim_team_feedback_state is_<%= $fstatus %>"><%= $fstatus %></span>
+					<% if (length $fjob) { %><span class="claim_path claim_team_feedback_job_link">job <%= $fjob %></span><% } %>
 					<span class="claim_meta_right"><%= $ft > 0 ? $dur->($ft_age) : '' %></span>
 					<% if (length($f->{'text'} // '')) { %><span class="claim_team_feedback_text"><%= $f->{'text'} %></span><% } %>
+					<div class="claim_team_feedback_actions">
+						<% if (!length $fjob && $fstatus ne 'dismissed') { %><button type="button" class="claim_team_feedback_job" data-feedback-id="<%= $f->{'id'} %>" title="<%= &subs::ui('Post this recommendation as a board job') %>" aria-label="<%= &subs::ui('Post this recommendation as a board job') %>"><%= &subs::ui('Make job') %></button><% } %>
+						<% if ($fstatus eq 'open') { %>
+							<button type="button" class="claim_team_feedback_status" data-feedback-id="<%= $f->{'id'} %>" data-status="addressed"><%= &subs::ui('Mark addressed') %></button>
+							<button type="button" class="claim_team_feedback_status" data-feedback-id="<%= $f->{'id'} %>" data-status="dismissed"><%= &subs::ui('Dismiss') %></button>
+						<% } else { %>
+							<button type="button" class="claim_team_feedback_status" data-feedback-id="<%= $f->{'id'} %>" data-status="open"><%= &subs::ui('Reopen') %></button>
+						<% } %>
+					</div>
 				</li>
 				<% } %>
 			</ul>

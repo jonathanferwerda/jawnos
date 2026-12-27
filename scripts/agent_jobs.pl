@@ -130,6 +130,11 @@ GetOptions(
 usage(0) if $opt{'help'};
 
 my ($root, $common) = repo();
+# Test seam: redirect the board root to an isolated temp board (used by the
+# team feedback promotion tests through agent_teams.pl).
+if (defined $ENV{'AGENT_JOBS_COMMON'} && length $ENV{'AGENT_JOBS_COMMON'} && -d $ENV{'AGENT_JOBS_COMMON'}) {
+	$common = abs_path($ENV{'AGENT_JOBS_COMMON'});
+}
 if    ($cmd eq 'post')               { cmd_post($root, $common) }
 elsif ($cmd eq 'list' || $cmd eq 'jobs') { cmd_list($root, $common) }
 elsif ($cmd eq 'take')               { cmd_take($root, $common) }

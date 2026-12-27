@@ -74,6 +74,7 @@ copy("$root/lib/JawnOS/Domain/AgentTeams.pm", "$repo/lib/JawnOS/Domain/AgentTeam
 	or die "copy AgentTeams.pm: $!";
 copy("$root/lib/JawnOS/Domain/AgentTeamsFeedback.pm", "$repo/lib/JawnOS/Domain/AgentTeamsFeedback.pm")
 	or die "copy AgentTeamsFeedback.pm: $!";
+copy_exe("$root/scripts/agent_jobs.pl", "$repo/scripts/agent_jobs.pl");
 
 is(git_in($repo, 'init', '-q'), 0, 'temp repo initialised');
 git_in($repo, 'config', 'user.email', 'team-mcp@example.test');
@@ -180,6 +181,23 @@ my ($code, $msgs, $err) = run_mcp_steps($repo,
 		action => 'feedback', op => 'list', id => 'web', kind => 'suggestion',
 		worktree => 'task', scope => 'teamscope01',
 	}),
+	call(12, 'jawnos_team', {
+		action => 'feedback', op => 'status', feedback_id => '00000001',
+		status => 'addressed', worktree => 'task', scope => 'teamscope01',
+	}),
+	call(13, 'jawnos_team', {
+		action => 'feedback', op => 'add', id => 'web', kind => 'suggestion',
+		text => 'Second recommendation for promotion',
+		worktree => 'task', scope => 'teamscope01',
+	}),
+	call(14, 'jawnos_team', {
+		action => 'feedback', op => 'promote', feedback_id => '00000002',
+		worktree => 'task', scope => 'teamscope01',
+	}),
+	call(15, 'jawnos_team', {
+		action => 'feedback', op => 'list', status => 'addressed',
+		worktree => 'task', scope => 'teamscope01',
+	}),
 );
 
 is($code, 0, 'team MCP session exits 0') or diag("stderr: $err");
@@ -230,6 +248,23 @@ my $fb_list = $msgs->[10]{result}{content}[0]{text} // '';
 is($msgs->[10]{result}{isError}, 0, 'feedback list succeeds through MCP') or diag($fb_list);
 like($fb_list, qr/leases should default to ten minutes/, 'feedback list returns the recommendation');
 like($fb_list, qr/"count":1/, 'feedback list reports the count');
+my $fb_status = $msgs->[11]{result}{content}[0]{text} // '';
+is($msgs->[11]{result}{isError}, 0, 'feedback status succeeds through MCP') or diag($fb_status);
+like($fb_status, qr/"status":"addressed"/, 'feedback status saves addressed');
+like($fb_status, qr/"id":"00000001"/, 'feedback status names the record');
+my $fb_add2 = $msgs->[12]{result}{content}[0]{text} // '';
+is($msgs->[12]{result}{isError}, 0, 'second feedback add succeeds through MCP') or diag($fb_add2);
+like($fb_add2, qr/"id":"00000002"/, 'second feedback gets the next id');
+my $fb_promote = $msgs->[13]{result}{content}[0]{text} // '';
+is($msgs->[13]{result}{isError}, 0, 'feedback promote succeeds through MCP') or diag($fb_promote);
+like($fb_promote, qr/"created":1/, 'feedback promote reports created=1');
+like($fb_promote, qr/"job":"00000001"/, 'feedback promote returns the new board job id');
+like($fb_promote, qr/"status":"addressed"/, 'feedback promote marks the record addressed');
+ok(-f "$repo/.git/agent-claims/jobs/00000001.json", 'the promoted feedback job is on the shared temp board');
+my $fb_list2 = $msgs->[14]{result}{content}[0]{text} // '';
+is($msgs->[14]{result}{isError}, 0, 'addressed feedback list succeeds through MCP') or diag($fb_list2);
+like($fb_list2, qr/"count":2/, 'the addressed filter finds both triaged records');
+like($fb_list2, qr/Second recommendation for promotion/, 'the list includes the promoted recommendation');
 
 my @team_files = glob("$repo/.git/agent-claims/teams/*.json");
 ok(@team_files >= 1, 'team roster persisted to the shared temp board');
@@ -243,6 +278,8 @@ ok(exists $team_tool->{inputSchema}{properties}{if_missing}, 'the schema offers 
 ok((grep { $_ eq 'feedback' } @$action_enum), 'the schema offers the feedback action');
 ok(exists $team_tool->{inputSchema}{properties}{kind}, 'the schema offers kind for feedback');
 ok(exists $team_tool->{inputSchema}{properties}{limit}, 'the schema offers limit for feedback list');
+ok(exists $team_tool->{inputSchema}{properties}{feedback_id}, 'the schema offers feedback_id for feedback status/promote');
+ok(exists $team_tool->{inputSchema}{properties}{job}, 'the schema offers job for feedback status');
 like($team_tool->{description} // '', qr/agent_teams\.pl/, 'the description names the team CLI');
 
 done_testing;

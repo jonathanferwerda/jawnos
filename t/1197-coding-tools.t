@@ -561,6 +561,23 @@ subtest 'team coordinates leader/worker boards via agent_teams.pl' => sub {
 		'feedback defaults to list without text');
 	like(act({ action => 'team', do => 'feedback', op => 'fly' }), qr/^refused: feedback op must be/,
 		'an unknown feedback op is refused');
+	my $fb_status = act({ action => 'team', do => 'feedback', op => 'status',
+		feedback_id => '00000001', status => 'addressed', job => '00000042' });
+	like($fb_status, qr/TEAM: feedback status --json --from coding-agent/,
+		'feedback status runs as the Coding agent');
+	like($fb_status, qr/--feedback 00000001/, 'feedback status passes the feedback id');
+	like($fb_status, qr/--status addressed/, 'feedback status passes the status');
+	like($fb_status, qr/--job 00000042/, 'feedback status passes the job link');
+	my $fb_promote = act({ action => 'team', do => 'feedback', op => 'promote',
+		feedback_id => '00000002' });
+	like($fb_promote, qr/TEAM: feedback promote --json --from coding-agent/,
+		'feedback promote runs as the Coding agent');
+	like($fb_promote, qr/--feedback 00000002/, 'feedback promote passes the feedback id');
+	like(act({ action => 'team', do => 'feedback', op => 'promote', id => '00000003' }),
+		qr/--feedback 00000003/, 'feedback promote falls back to id for feedback_id');
+	like(act({ action => 'team', do => 'feedback', op => 'status', id => '00000003', status => 'open' }),
+		qr/TEAM: feedback status --json --from coding-agent --feedback 00000003 --status open/,
+		'feedback status falls back to id and passes only the status');
 
 	like(act({ action => 'team', do => 'fly' }), qr/^refused: team do must be/,
 		'an unknown team action is refused');
