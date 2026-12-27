@@ -1473,10 +1473,14 @@ fn apply_replaced_ua(element: &Element, style: &mut ComputedStyle) {
     if style.height.is_none() {
         style.height = Some(attr_dimension(element, "height").unwrap_or(default_height));
     }
-    if style.background.is_none() && element.tag != "canvas" {
-        // A canvas is transparent until something paints it; the grey box was a
-        // placeholder that showed around transparent canvas pixels (the
-        // companion face, job 00000458).
+    if style.background.is_none()
+        && element.tag != "canvas"
+        && element.tag != "img"
+        && element.tag != "svg"
+    {
+        // A transparent canvas, img or inline svg shows what is behind it; the
+        // grey box was a placeholder that showed around transparent pixels
+        // (the companion face, job 00000458; icon-set images, job 00000475).
         style.background = Some(Color::rgba(224, 224, 224, 255));
     }
     if let (Some(width), Some(height)) = (
@@ -4662,7 +4666,7 @@ mod tests {
         assert_eq!(style.display, Display::InlineBlock);
         assert_eq!(style.width, Some(Length::Px(20)));
         assert_eq!(style.height, Some(10));
-        assert!(style.background.is_some());
+        assert!(style.background.is_none(), "an img box has no grey UA background");
 
         // CSS rules override the presentational attributes.
         let overridden = el("img", &[("id", "css"), ("width", "20")]);

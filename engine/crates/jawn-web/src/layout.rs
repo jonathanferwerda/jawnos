@@ -22,6 +22,7 @@ use crate::bidi::{self, Direction, UnicodeBidi};
 use crate::canvas::CanvasHub;
 use crate::css::{PseudoElement, StyleSheet};
 use crate::html::{Document, Element, Node as HtmlNode};
+use crate::image_decode::ImageCache;
 use crate::text::{self, TextEngine, TextPiece};
 use crate::style::{
     compute_pseudo_style, compute_style, parse_color, AlignItems, BackgroundClip, BackgroundSize, BorderStyle, BoxSizing, Clear,
@@ -108,6 +109,28 @@ fn canvas_background(document: &Document, sheet: &StyleSheet) -> Color {
     Color::WHITE
 }
 
+/// Like [`render_scene_with_canvases`], also painting `<img src>` and CSS
+/// background images resolved through `images` (a Page's fetched/decoded
+/// cache).
+pub fn render_scene_with_images(
+    document: &Document,
+    stylesheet: &StyleSheet,
+    width: i32,
+    height: i32,
+    canvases: Option<&CanvasHub>,
+    images: Option<&ImageCache>,
+) -> Scene {
+    render_scene_with_canvas_slots_and_images(
+        document,
+        stylesheet,
+        width,
+        height,
+        canvases,
+        images,
+    )
+    .0
+}
+
 /// Like [`render_scene_with_canvases`], also returning each live canvas node's
 /// scene placement so a retained host can refresh canvas pixels in place.
 pub fn render_scene_with_canvas_slots(
@@ -116,6 +139,19 @@ pub fn render_scene_with_canvas_slots(
     width: i32,
     height: i32,
     canvases: Option<&CanvasHub>,
+) -> (Scene, Vec<CanvasPlacement>) {
+    render_scene_with_canvas_slots_and_images(document, stylesheet, width, height, canvases, None)
+}
+
+/// Like [`render_scene_with_canvas_slots`], also painting cached page images
+/// for `<img src>` and CSS `url(...)`.
+pub fn render_scene_with_canvas_slots_and_images(
+    document: &Document,
+    stylesheet: &StyleSheet,
+    width: i32,
+    height: i32,
+    canvases: Option<&CanvasHub>,
+    images: Option<&ImageCache>,
 ) -> (Scene, Vec<CanvasPlacement>) {
     let width = width.max(1);
     let height = height.max(1);
@@ -137,6 +173,7 @@ pub fn render_scene_with_canvas_slots(
         recorder: BoxRecorder::disabled(),
         canvases,
         canvas_slots: Some(&mut slots),
+        images,
         viewport: (width, height),
     };
     let root_style = ComputedStyle::initial();
@@ -185,6 +222,23 @@ pub fn render_frame_with_canvases(
     frame
 }
 
+/// Like [`render_frame_with_canvases`], also painting cached page images.
+pub fn render_frame_with_images(
+    document: &Document,
+    stylesheet: &StyleSheet,
+    width: i32,
+    height: i32,
+    canvases: Option<&CanvasHub>,
+    images: Option<&ImageCache>,
+) -> FrameBuffer {
+    let width = width.max(1);
+    let height = height.max(1);
+    let scene = render_scene_with_images(document, stylesheet, width, height, canvases, images);
+    let mut frame = FrameBuffer::new(width as u32, height as u32);
+    scene.paint(&mut frame);
+    frame
+}
+
 /// The laid-out document height for a given viewport width.
 pub fn document_height(document: &Document, stylesheet: &StyleSheet, width: i32) -> i32 {
     let width = width.max(1);
@@ -198,6 +252,7 @@ pub fn document_height(document: &Document, stylesheet: &StyleSheet, width: i32)
         recorder: BoxRecorder::disabled(),
         canvases: None,
         canvas_slots: None,
+        images: None,
         viewport: (width, 0),
     };
     let root_style = ComputedStyle::initial();
@@ -571,6 +626,7 @@ pub fn layout_element_boxes(
         recorder,
         canvases: None,
         canvas_slots: None,
+        images: None,
         viewport: (width, height),
     };
     let mut nodes = Vec::new();
@@ -623,9 +679,25 @@ struct Layout<'a> {
     canvases: Option<&'a CanvasHub>,
     /// Where each painted canvas node landed, for retained canvas-only frames.
     canvas_slots: Option<&'a mut Vec<CanvasPlacement>>,
+    /// Decoded page images (same-origin `<img src>` and CSS `url(...)`).
+    images: Option<&'a ImageCache>,
     /// The viewport size, so `position: fixed` boxes anchor to it rather than
     /// to the body's content origin.
     viewport: (i32, i32),
+}
+
+impl<'a> Layout<'a> {
+    /// The decoded image for an `<img src>` or CSS `url(...)`: a page URL comes
+    /// from the Page image cache (fetched with WebP sidecar negotiation); a
+    /// data URL decodes inline when no cache supplied it.
+    fn image_for_src(&self, src: &str) -> Option<Arc<ImageData>> {
+        if let Some(images) = self.images {
+            if let Some(image) = images.get(src) {
+                return Some(image);
+            }
+        }
+        crate::image_decode::decode_data_url(src).ok().map(Arc::new)
+    }
 }
 
 /// The content box of the nearest positioned ancestor (`position: relative` or
@@ -1845,7 +1917,7 @@ impl<'a> Layout<'a> {
                     );
                 }
             }
-            if let Ok(image) = crate::image_decode::decode_data_url(style.background_url.as_str()) {
+            if let Some(image) = self.image_for_src(style.background_url.as_str()) {
                 let inner_w = (border_width - border.left - border.right).max(0);
                 let inner_h = (box_height - border.top - border.bottom).max(0);
                 if inner_w > 0 && inner_h > 0 {
@@ -1919,7 +1991,7 @@ impl<'a> Layout<'a> {
         }
         if paints && element.tag == "img" {
             if let Some(src) = element.attr("src") {
-                if let Ok(image) = crate::image_decode::decode_data_url(src) {
+                if let Some(image) = self.image_for_src(src) {
                     let box_rect = Rect::new(
                         content_x,
                         content_y,
@@ -1927,7 +1999,7 @@ impl<'a> Layout<'a> {
                         content_height.max(1),
                     );
                     let drawn = object_fit_rect(style, box_rect, image.width, image.height);
-                    out.push(Node::image(drawn, image).with_clip(box_rect));
+                    out.push(Node::image(drawn, (*image).clone()).with_clip(box_rect));
                 }
             }
         }
@@ -7458,6 +7530,51 @@ mod tests {
             frame.pixel(25, 29),
             Color::rgba(255, 0, 0, 255),
             "top:0 bottom:0 stretches the box down the viewport"
+        );
+    }
+
+    #[test]
+    fn img_src_and_background_paint_from_the_image_cache() {
+        let mut bmp = Vec::new();
+        bmp.extend_from_slice(b"BM");
+        bmp.extend_from_slice(&58u32.to_le_bytes());
+        bmp.extend_from_slice(&[0, 0, 0, 0]);
+        bmp.extend_from_slice(&54u32.to_le_bytes());
+        bmp.extend_from_slice(&40u32.to_le_bytes());
+        bmp.extend_from_slice(&1i32.to_le_bytes());
+        bmp.extend_from_slice(&1i32.to_le_bytes());
+        bmp.extend_from_slice(&1u16.to_le_bytes());
+        bmp.extend_from_slice(&24u16.to_le_bytes());
+        bmp.extend_from_slice(&0u32.to_le_bytes());
+        bmp.extend_from_slice(&4u32.to_le_bytes());
+        bmp.extend_from_slice(&[0u8; 16]);
+        bmp.extend_from_slice(&[0, 0, 255, 0]);
+        let icon = crate::image_decode::decode_image(&bmp, None).unwrap();
+        let cache = ImageCache::new();
+        cache.insert("/icons/sets/outline/trash.svg", Some(icon));
+
+        let document = parse("<img width=\"4\" height=\"4\" src=\"/icons/sets/outline/trash.svg\">");
+        let sheet = StyleSheet::parse("img { margin: 0; }");
+        let frame = render_frame_with_images(&document, &sheet, 8, 8, None, Some(&cache));
+        assert_eq!(frame.pixel(2, 2), Color::rgba(255, 0, 0, 255));
+        assert_eq!(frame.pixel(6, 2), Color::WHITE);
+
+        let document = parse("<div class=\"b\"></div>");
+        let sheet = StyleSheet::parse(
+            ".b { width: 4px; height: 4px; background-image: url(\"/icons/sets/outline/trash.svg\"); }",
+        );
+        let frame = render_frame_with_images(&document, &sheet, 8, 8, None, Some(&cache));
+        assert_eq!(frame.pixel(2, 2), Color::rgba(255, 0, 0, 255));
+        assert_eq!(frame.pixel(6, 2), Color::WHITE);
+
+        let document = parse(
+            "<body style=\"margin:0;background:#0000ff\"><img width=\"4\" height=\"4\" src=\"/icons/missing.svg\"></body>",
+        );
+        let frame = render_frame_with_images(&document, &sheet, 8, 8, None, Some(&cache));
+        assert_eq!(
+            frame.pixel(2, 2),
+            Color::rgba(0, 0, 255, 255),
+            "an unpainted img box shows the page behind it, not a grey placeholder"
         );
     }
 }

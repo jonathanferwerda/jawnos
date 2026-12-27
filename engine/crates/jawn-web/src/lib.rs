@@ -151,7 +151,10 @@ pub use hardening::{
 pub use html::{
     count_nodes, parse_with_limit, truncate_document, Document, Element, Node, DEFAULT_MAX_NODES,
 };
-pub use image_decode::{decode_data_url, decode_image, ImageFormat, ImageHub, IMAGE_SHIM_JS};
+pub use image_decode::{
+    decode_data_url, decode_image, load_image_source, ImageCache, ImageFormat, ImageHub,
+    IMAGE_ACCEPT, IMAGE_SHIM_JS, MAX_PAGE_IMAGES,
+};
 pub use indexeddb::{IndexedDb, IndexedDbError, StoreOptions, INDEXEDDB_SHIM_JS};
 pub use content_process::{
     decode_input_event, encode_input_event, parse_content_process_args,
@@ -161,8 +164,10 @@ pub use content_process::{
 };
 pub use ipc::{IpcChannel, IpcError, IpcMessage, IPC_PROTOCOL_VERSION, MAX_IPC_LINE_BYTES};
 pub use layout::{
-    document_height, layout_element_boxes, render_frame, render_frame_with_canvases, render_scene,
-    render_scene_with_canvas_slots, render_scene_with_canvases, CanvasPlacement, ElementBox,
+    document_height, layout_element_boxes, render_frame, render_frame_with_canvases,
+    render_frame_with_images, render_scene, render_scene_with_canvas_slots,
+    render_scene_with_canvas_slots_and_images, render_scene_with_canvases,
+    render_scene_with_images, CanvasPlacement, ElementBox,
 };
 pub use media::{
     DecodedTrackKind, MediaDecoder, MediaElement, MediaError, MediaEvent, MediaFrame, MediaHub,
@@ -364,6 +369,10 @@ pub struct Page {
     pub audio: AudioContext,
     pub canvases: CanvasHub,
     pub images: ImageHub,
+    /// Decoded page images for `<img src>` and CSS `url(...)`, fetched once.
+    pub image_cache: ImageCache,
+    /// The URL the current document was loaded from, for relative image URLs.
+    page_url: Arc<Mutex<Option<String>>>,
     pub webgl: WebGlHub,
     dynamic_assets: dynamic_assets::DynamicAssetState,
     dom_slot: Option<dom_bindings::DomSlot>,
@@ -516,6 +525,8 @@ impl Default for Page {
             audio: AudioContext::new(48_000),
             canvases: CanvasHub::new(),
             images: ImageHub::new(),
+            image_cache: ImageCache::new(),
+            page_url: Arc::new(Mutex::new(None)),
             webgl: WebGlHub::new(),
             dynamic_assets: dynamic_assets::DynamicAssetState::default(),
             dom_slot: None,
@@ -576,6 +587,8 @@ impl Page {
             audio: AudioContext::new(48_000),
             canvases: CanvasHub::new(),
             images: ImageHub::new(),
+            image_cache: ImageCache::new(),
+            page_url: Arc::new(Mutex::new(None)),
             webgl: WebGlHub::new(),
             dynamic_assets: dynamic_assets::DynamicAssetState::default(),
             dom_slot: None,
@@ -736,24 +749,28 @@ impl Page {
     /// Lay the page out into a retained scene for the given viewport size.
     pub fn scene(&self, width: i32, height: i32) -> Scene {
         self.set_viewport(width, height);
-        render_scene_with_canvases(
+        self.preload_page_images();
+        render_scene_with_images(
             &self.document(),
             &self.stylesheet,
             width,
             height,
             Some(&self.canvases),
+            Some(&self.image_cache),
         )
     }
 
     /// Render the page into a CPU frame buffer.
     pub fn frame(&self, width: i32, height: i32) -> FrameBuffer {
         self.set_viewport(width, height);
-        render_frame_with_canvases(
+        self.preload_page_images();
+        render_frame_with_images(
             &self.document(),
             &self.stylesheet,
             width,
             height,
             Some(&self.canvases),
+            Some(&self.image_cache),
         )
     }
 
@@ -766,13 +783,43 @@ impl Page {
         height: i32,
     ) -> (Scene, Vec<layout::CanvasPlacement>) {
         self.set_viewport(width, height);
-        layout::render_scene_with_canvas_slots(
+        self.preload_page_images();
+        layout::render_scene_with_canvas_slots_and_images(
             &self.document(),
             &self.stylesheet,
             width,
             height,
             Some(&self.canvases),
+            Some(&self.image_cache),
         )
+    }
+
+    /// Remember which URL this page was loaded from so relative `<img src>`
+    /// values fetch against the same origin. `run_page` and
+    /// `run_page_scripts` call this; a host or test can set it directly.
+    pub fn set_page_url(&self, url: &str) {
+        if let Ok(mut slot) = self.page_url.lock() {
+            *slot = Some(url.to_string());
+        }
+    }
+
+    /// The URL the current document was loaded from, if known.
+    pub fn loaded_page_url(&self) -> Option<String> {
+        self.page_url
+            .lock()
+            .ok()
+            .and_then(|slot| slot.clone())
+    }
+
+    /// Fetch and decode this page's `<img src>` images into the shared cache,
+    /// advertising the WebP sidecar so icon-set SVGs arrive as decoded rasters.
+    pub fn preload_page_images(&self) -> usize {
+        let Some(url) = self.loaded_page_url() else {
+            return 0;
+        };
+        let document = self.document();
+        self.image_cache
+            .preload_document(&url, &document, &self.network, &self.cookies)
     }
 
     /// A scene image node for canvas `canvas_id` scaled into `bounds`, if live.
@@ -1606,6 +1653,7 @@ impl Page {
         policy: &ScriptPolicy,
         now: u64,
     ) -> ScriptReport {
+        self.set_page_url(url);
         crate::scripts::run_document_scripts(self, url, runtime, policy, now)
     }
 
@@ -1622,6 +1670,7 @@ impl Page {
         now: u64,
     ) -> Result<ScriptReport, JsError> {
         self.apply_policy(policy);
+        self.set_page_url(url);
         runtime.set_thread_admission(policy.allows_threads_for(url))?;
         runtime.set_console_admission(policy.allows_console_for(url))?;
         self.mark_initial_dynamic_assets();

@@ -691,6 +691,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // while page scripts run; set it before run_page so a Manager page sizes its
     // canvases and taskbar to the real window (job 00000447).
     page.set_viewport(width as i32, height as i32);
+    // Relative image URLs (`/icons/sets/...`) resolve against the page origin
+    // even for a static render with no script runtime.
+    if let Some(url) = url_arg.as_deref() {
+        page.set_page_url(url);
+    }
     // The standalone host supplies the wire transport: plain HTTP over TCP by
     // default, or native-tls when that feature is compiled. The library default
     // is OfflineTransport until a host installs one.

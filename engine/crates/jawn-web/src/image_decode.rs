@@ -21,6 +21,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::canvas::CanvasHub;
+use crate::html::{Document, Node as HtmlNode};
 use crate::net::{Credentials, Network, RequestInit, RequestMode};
 use crate::runtime::{JsError, JsRuntime, JsValue};
 use crate::storage::CookieJar;
@@ -127,6 +128,49 @@ pub fn decode_data_url(input: &str) -> Result<ImageData, String> {
     decode_image(&bytes, mime)
 }
 
+/// The `Accept` header sent for an image request. The Manager answers an
+/// icon-set `.svg` with its lossless WebP sidecar for a client that advertises
+/// `image/webp` (lib/JawnOS.pm `negotiate_public_webp`), and this engine decodes
+/// bitmaps rather than SVG documents, so an `<img src="/icons/sets/...svg">`
+/// paints a real glyph instead of staying blank.
+pub const IMAGE_ACCEPT: &str =
+    "image/webp,image/png,image/jpeg,image/gif,image/*;q=0.8,*/*;q=0.5";
+
+/// Decode a data URL or fetch a same-origin image URL and decode its body.
+/// Shared by `new Image()` and the layout's `<img src>` / CSS `url(...)` cache.
+pub fn load_image_source(
+    page_url: &str,
+    target: &str,
+    network: &Network,
+    cookies: &CookieJar,
+) -> Result<ImageData, String> {
+    let target = target.trim();
+    if target.is_empty() {
+        return Err("empty image URL".to_string());
+    }
+    if target.starts_with("data:") {
+        return decode_data_url(target);
+    }
+    if target.starts_with("blob:") || target.starts_with("file:") {
+        return Err(format!("unsupported image URL scheme: {target}"));
+    }
+    let mut init = RequestInit::default();
+    init.mode = RequestMode::NoCors;
+    init.credentials = Credentials::SameOrigin;
+    init.headers.insert("accept", IMAGE_ACCEPT);
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|elapsed| elapsed.as_secs())
+        .unwrap_or(0);
+    let response = network
+        .fetch(page_url, target, &init, cookies, now)
+        .map_err(|error| error.to_string())?;
+    if !response.is_ok() {
+        return Err(format!("image request returned HTTP {}", response.status));
+    }
+    decode_image(&response.body, response.header("content-type"))
+}
+
 /// Per-page decoded image store behind `new Image()` and `ctx.drawImage(Image)`.
 #[derive(Clone)]
 pub struct ImageHub {
@@ -189,30 +233,7 @@ impl ImageHub {
         network: &Network,
         cookies: &CookieJar,
     ) -> Result<(u32, u32, u32), String> {
-        let target = target.trim();
-        if target.is_empty() {
-            return Err("empty image URL".to_string());
-        }
-        let image = if target.starts_with("data:") {
-            decode_data_url(target)?
-        } else if target.starts_with("blob:") || target.starts_with("file:") {
-            return Err(format!("unsupported image URL scheme: {target}"));
-        } else {
-            let mut init = RequestInit::default();
-            init.mode = RequestMode::NoCors;
-            init.credentials = Credentials::SameOrigin;
-            let now = SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .map(|elapsed| elapsed.as_secs())
-                .unwrap_or(0);
-            let response = network
-                .fetch(page_url, target, &init, cookies, now)
-                .map_err(|error| error.to_string())?;
-            if !response.is_ok() {
-                return Err(format!("image request returned HTTP {}", response.status));
-            }
-            decode_image(&response.body, response.header("content-type"))?
-        };
+        let image = load_image_source(page_url, target, network, cookies)?;
         let width = image.width;
         let height = image.height;
         let id = self.store(image);
@@ -279,6 +300,110 @@ impl ImageHub {
         }
         runtime.eval(IMAGE_SHIM_JS)?;
         Ok(())
+    }
+}
+
+/// Largest number of distinct `<img src>` values one page render will fetch.
+pub const MAX_PAGE_IMAGES: usize = 256;
+
+/// Decoded page images keyed by the raw element `src`/CSS `url(...)` string.
+/// `Page` keeps one cache for its lifetime so layout paints a same-origin icon
+/// from memory after the first fetch instead of refetching and re-decoding it
+/// on every frame. A failed source is remembered as `None`, so a missing icon
+/// is requested once rather than on every frame.
+#[derive(Clone, Default)]
+pub struct ImageCache {
+    inner: Arc<Mutex<HashMap<String, Option<Arc<ImageData>>>>>,
+}
+
+impl ImageCache {
+    pub fn new() -> ImageCache {
+        ImageCache::default()
+    }
+
+    fn lock(&self) -> MutexGuard<'_, HashMap<String, Option<Arc<ImageData>>>> {
+        self.inner
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+    }
+
+    pub fn get(&self, src: &str) -> Option<Arc<ImageData>> {
+        self.lock().get(src.trim()).cloned().flatten()
+    }
+
+    pub fn is_known(&self, src: &str) -> bool {
+        self.lock().contains_key(src.trim())
+    }
+
+    pub fn insert(&self, src: &str, image: Option<ImageData>) -> Option<Arc<ImageData>> {
+        let stored = image.map(Arc::new);
+        self.lock().insert(src.trim().to_string(), stored.clone());
+        stored
+    }
+
+    /// Resolve one source once: decode a data URL or fetch the same-origin URL
+    /// (advertising the WebP sidecar) and remember the result.
+    pub fn resolve(
+        &self,
+        page_url: &str,
+        src: &str,
+        network: &Network,
+        cookies: &CookieJar,
+    ) -> Option<Arc<ImageData>> {
+        let key = src.trim();
+        if let Some(entry) = self.lock().get(key) {
+            return entry.clone();
+        }
+        let stored = load_image_source(page_url, key, network, cookies)
+            .ok()
+            .map(Arc::new);
+        self.lock().insert(key.to_string(), stored.clone());
+        stored
+    }
+
+    /// Fetch and decode every `<img src>` in `document`, bounded so a hostile
+    /// page cannot make the renderer issue unbounded requests. Returns how many
+    /// sources were newly resolved.
+    pub fn preload_document(
+        &self,
+        page_url: &str,
+        document: &Document,
+        network: &Network,
+        cookies: &CookieJar,
+    ) -> usize {
+        let mut sources = Vec::new();
+        collect_image_sources(&document.children, &mut sources, MAX_PAGE_IMAGES);
+        let mut loaded = 0usize;
+        for src in sources {
+            if self.is_known(&src) {
+                continue;
+            }
+            self.resolve(page_url, &src, network, cookies);
+            loaded += 1;
+        }
+        loaded
+    }
+}
+
+fn collect_image_sources(nodes: &[HtmlNode], out: &mut Vec<String>, limit: usize) {
+    if out.len() >= limit {
+        return;
+    }
+    for node in nodes {
+        if let HtmlNode::Element(element) = node {
+            if element.tag == "img" {
+                if let Some(src) = element.attr("src") {
+                    let src = src.trim();
+                    if !src.is_empty() && !out.iter().any(|seen| seen == src) {
+                        out.push(src.to_string());
+                        if out.len() >= limit {
+                            return;
+                        }
+                    }
+                }
+            }
+            collect_image_sources(&element.children, out, limit);
+        }
     }
 }
 
@@ -3206,5 +3331,106 @@ mod tests {
         let last = bad.len() - 1;
         bad[last] ^= 0xff;
         assert!(inflate_zlib(&bad, 16).is_err());
+    }
+
+    fn tiny_webp_icon() -> Vec<u8> {
+        // A 4x4 VP8L lossless WebP (red/#ff8000 checker), the known vector above.
+        vec![
+            82, 73, 70, 70, 26, 0, 0, 0, 87, 69, 66, 80, 86, 80, 56, 76, 14, 0, 0, 0, 47, 3,
+            192, 0, 0, 56, 0, 96, 255, 163, 255, 161, 165, 5,
+        ]
+    }
+
+    #[test]
+    fn load_image_source_advertises_webp_and_decodes_the_sidecar() {
+        use std::io::{Read, Write};
+        use std::net::TcpListener;
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let body = tiny_webp_icon();
+        let handle = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut buf = [0u8; 4096];
+            let n = stream.read(&mut buf).unwrap();
+            let req = String::from_utf8_lossy(&buf[..n]).to_string();
+            assert!(
+                req.starts_with("GET /icons/sets/outline/trash.svg "),
+                "{req}"
+            );
+            assert!(
+                req.to_ascii_lowercase().contains("accept: image/webp"),
+                "{req}"
+            );
+            let head = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: image/webp\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                body.len()
+            );
+            stream.write_all(head.as_bytes()).unwrap();
+            stream.write_all(&body).unwrap();
+            stream.flush().unwrap();
+        });
+        let network = Network::with_transport(crate::net::TcpTransport::default());
+        let cookies = CookieJar::new();
+        let page = format!("http://{addr}/manager");
+        let image = load_image_source(&page, "/icons/sets/outline/trash.svg", &network, &cookies)
+            .unwrap();
+        assert_eq!((image.width, image.height), (4, 4));
+        assert_eq!(image.pixels[0], Color::rgba(255, 0, 0, 255));
+        handle.join().unwrap();
+    }
+
+    #[test]
+    fn image_cache_preloads_distinct_img_sources_once() {
+        use std::io::{Read, Write};
+        use std::net::TcpListener;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let hits = std::sync::Arc::new(AtomicUsize::new(0));
+        let seen = hits.clone();
+        let body = tiny_webp_icon();
+        std::thread::spawn(move || {
+            for _ in 0..2 {
+                let Ok((mut stream, _)) = listener.accept() else {
+                    break;
+                };
+                let mut buf = [0u8; 4096];
+                let n = stream.read(&mut buf).unwrap();
+                let req = String::from_utf8_lossy(&buf[..n]).to_string();
+                seen.fetch_add(1, Ordering::SeqCst);
+                let missing = req.contains("/missing.svg");
+                let status = if missing { "404 Not Found" } else { "200 OK" };
+                let payload: &[u8] = if missing { &[] } else { &body };
+                let head = format!(
+                    "HTTP/1.1 {status}\r\nContent-Type: image/webp\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    payload.len()
+                );
+                let _ = stream.write_all(head.as_bytes());
+                let _ = stream.write_all(payload);
+                let _ = stream.flush();
+            }
+        });
+        let cache = ImageCache::new();
+        let network = Network::with_transport(crate::net::TcpTransport::default());
+        let cookies = CookieJar::new();
+        let page = format!("http://{addr}/manager");
+        let document = crate::html::parse(
+            "<body><img src=\"/icons/sets/outline/trash.svg\"><img src=\"/icons/sets/outline/trash.svg\"><img src=\"/icons/sets/outline/missing.svg\"></body>",
+        );
+        assert_eq!(
+            cache.preload_document(&page, &document, &network, &cookies),
+            2
+        );
+        assert!(cache.get("/icons/sets/outline/trash.svg").is_some());
+        assert!(cache.is_known("/icons/sets/outline/missing.svg"));
+        assert!(cache
+            .get("/icons/sets/outline/missing.svg")
+            .is_none());
+        // A second pass resolves nothing: successes and failures are remembered.
+        assert_eq!(
+            cache.preload_document(&page, &document, &network, &cookies),
+            0
+        );
+        assert_eq!(hits.load(Ordering::SeqCst), 2);
     }
 }

@@ -6724,5 +6724,17 @@ executable `libjawn_web_host.so` in the app's jniLibs. Host tests:
 `tests/a8_android_content_bin.rs` (real guest handshake/navigate/capture/shutdown,
 2 passed); `t/2215-jawn-web-a8-content-abi.t` pins it. App shim/Java wiring and
 phone verification remain open (A8.1 blocker job 00000368).
+### jawn-web same-origin img icons landed 2026-12-27 (job 00000475)
+
+`jawn-web` layout now paints same-origin `<img src>` and CSS background images
+(the Manager's `/icons/sets/...svg` icon-set icons) instead of only `data:`
+URLs: `image_decode.rs` `load_image_source` advertises `Accept: image/webp` so
+`lib/JawnOS.pm` answers an icon SVG with its lossless WebP sidecar,
+`ImageCache` preloads the document's distinct `<img src>` values once per page
+(bounded, failures remembered), and `Page::scene`/`frame`/
+`scene_with_canvas_slots` pass the cache to `render_scene_with_images`.
+Tests: crate `image_decode`/`layout` tests, `tests/icon_images.rs`
+(`page_frame_fetches_and_paints_a_same_origin_icon`) and
+`t/2180-jawn-web-images.t`.
 
 

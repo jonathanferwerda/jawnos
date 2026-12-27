@@ -3915,6 +3915,34 @@ open on job 00000418.
   `JawnWebEngine.java` facade do not `dlsym` the new `jawn_web_android_content_*`
   symbols yet, and the phone run stays blocked by the A8.1 endpoint
   (job 00000368).
+## 58. jawn-web same-origin img icons landed 2026-12-27 (job 00000475)
+
+- **`img` and CSS backgrounds load same-origin URLs:** `image_decode.rs` adds
+  `load_image_source` (data URL decode or same-origin GET with
+  `Accept: image/webp,image/png,...`), `IMAGE_ACCEPT` and a per-page
+  `ImageCache` keyed by the raw `src`/`url(...)`; failures are remembered as
+  `None` and one render preloads at most `MAX_PAGE_IMAGES` (256) distinct
+  `<img src>` values. `layout.rs` adds `render_scene_with_images`,
+  `render_scene_with_canvas_slots_and_images`, `render_frame_with_images` and
+  `Layout::image_for_src`, so `<img src>` and `background-image: url(...)`
+  paint from the cache (a data URL still decodes inline). `Page` owns
+  `image_cache`, remembers its URL via `set_page_url` (`run_page`,
+  `run_page_scripts`, `pump_dynamic_assets`, and the host's static `--url`
+  render) and preloads in `scene`/`frame`/
+  `scene_with_canvas_slots`. `style.rs` `apply_replaced_ua` no longer gives
+  `<img>` (or inline `<svg>`) a grey `#e0e0e0` UA background, so a transparent
+  icon shows the page behind it instead of a grey square.
+- **Why the icons were blank:** Manager icon-set icons are
+  `/icons/sets/<set>/<name>.svg`; layout previously only decoded `data:` URLs.
+  `lib/JawnOS.pm` `negotiate_public_webp` answers an SVG with its lossless
+  WebP sidecar when the client advertises `image/webp` (both the table and
+  laptop have the `~/.president/asset_webp` cache), and the existing VP8L
+  decoder paints it.
+- Tests: `image_decode::tests::load_image_source_advertises_webp_and_decodes_the_sidecar`,
+  `image_decode::tests::image_cache_preloads_distinct_img_sources_once`,
+  `layout::tests::img_src_and_background_paint_from_the_image_cache`,
+  `tests/icon_images.rs::page_frame_fetches_and_paints_a_same_origin_icon`,
+  and `t/2180-jawn-web-images.t` source pins.
 
 
 

@@ -230,6 +230,7 @@ impl Page {
         policy: &ScriptPolicy,
         now: u64,
     ) -> Result<DynamicAssetReport, JsError> {
+        self.set_page_url(url);
         if self.dom_slot.is_none() {
             let console = self.console.clone();
             let layout_bindings = self.layout_bindings();
