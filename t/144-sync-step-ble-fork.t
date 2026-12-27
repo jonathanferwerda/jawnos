@@ -1,3 +1,4 @@
+#!/usr/bin/perl
 # tests-for: lib/JawnOS/Domain/Sync.pm lib/JawnOS/Domain/Loader.pm lib/JawnOS/Domain/Backup.pm lib/JawnOS/Domain/Ble.pm lib/JawnOS/Domain/Notify.pm lib/JawnOS/Domain/Say.pm lib/JawnOS/Manager/Part09.pm lib/JawnOS/Manager/Part17.pm lib/JawnOS/Manager/Part35.pm lib/JawnOS/Manager/Part36.pm scripts/sync_trace_report.pl
 # covers:    A mobile sync pass takes one table at a time, so a nine-table plan
 #            no longer merges all nine in one request and runs the gauge hot for
@@ -379,8 +380,8 @@ like( $part17, qr/settings_time_backfilled\(\$r->\{'server_time'\}\)/,
 like( $part17, qr/appointment_time_bulk\(\$r->\{'server_time'\}\)/,
 	'a peer appointment wearing a bulk stamp cannot overwrite a restored ost' );
 like( $part09, qr/sync_bucket_band_for\(\$table\)/, 'the pull measures each table at its own band' );
-like( $part09, qr/\$table ne 'settings' && ref \$base eq 'HASH'/,
-	'a settled settings baseline is not mistaken for a stale short-pull one' );
+like( $part09, qr/\$table ne 'settings' && \$table ne 'appointments' && ref \$base eq 'HASH'/,
+	'a settled settings or appointments baseline is not mistaken for a stale short-pull one' );
 like( $part09, qr/\$have_base = 0 if \$have_base && .*\$table_band/,
 	'a baseline from another band is not diffed against this map' );
 my $carry = subs::sync_carry_tables();
