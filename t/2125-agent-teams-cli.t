@@ -95,6 +95,12 @@ is(scalar @{ $d->{messages} }, 0, 'worker-1 does not get the leader-only note');
 is($rc, 0, 'heartbeat rc=0') or diag('stderr=' . $err);
 is($d->{team}{members}{'worker-1'}{status}, 'ready', 'heartbeat records status');
 
+($rc, $d, $err) = run_cli('status', '--id', $tid, '--agent', 'worker-1', '--status', 'standby', '--json');
+is($rc, 0, 'status standby rc=0') or diag('stderr=' . $err);
+is($d->{team}{members}{'worker-1'}{status}, 'standby', 'status records standby');
+($rc, $d, $err) = run_cli('status', '--id', $tid, '--agent', 'worker-1', '--status', 'joined', '--json');
+is($rc, 0, 'status joined rc=0') or diag('stderr=' . $err);
+
 ($rc, $d, $err) = run_cli('reap', '--json');
 is($rc, 0, 'reap rc=0') or diag('stderr=' . $err);
 is(ref $d->{reaped}, 'ARRAY', 'reap returns an array');

@@ -218,6 +218,54 @@ is($plain->{type}, 'assign', 'assign persisted with its type');
 	is(scalar( grep { ($_->{reason} // '') eq 'no_model' } @{ $nomodel->{skipped_list} || [] }), 1, 'the no-model skip names its reason');
 }
 
+# ---- standby: a normal team message wakes a member standing by --------------
+{
+	my $scommon = tempdir(CLEANUP => 1);
+	my $sclaims = "$scommon/agent-claims";
+	make_path("$sclaims/messages", "$sclaims/teams");
+	my ($team, $terr) = subs::agent_team_create($scommon, leader => 'coding-agent/scope-9');
+	ok(ref $team eq 'HASH' && !$terr, 'standby fixture team created') or diag($terr // '');
+	my $tid9 = $team->{id};
+	subs::agent_team_add_member($scommon, $tid9, 'coding-agent/scope-9', role => 'leader', status => 'ready');
+	my ($sst, $serr) = subs::agent_team_set_member_status($scommon, $tid9, 'coding-agent/scope-9', 'standby');
+	ok(ref $sst eq 'HASH' && !$serr, 'a member can be set to standby') or diag($serr // '');
+	my $on = subs::agent_team_standby_agents($scommon);
+	is(($on->{'coding-agent/scope-9'}[0]{team} // ''), $tid9, 'the standby helper lists the member by team');
+	my ($note, $nserr) = subs::agent_team_send($scommon, $tid9, 'coding-agent/scope-8', 'leader',
+		'please ack the slice', type => 'note', priority => 'normal');
+	ok(ref $note eq 'HASH' && !$nserr, 'a normal team note is sent to the standby leader') or diag($nserr // '');
+	my @senq;
+	my $sres = subs::coding_message_wake_tick(
+		common => $scommon, now => time(),
+		registry => sub { return [ { kind => 'coding', name => 'thread-9' } ] },
+		scope_for => sub { return 'scope-9' },
+		current => sub { return {} },
+		config => sub { return { model => 'local:test' } },
+		enqueue => sub { my ($p, $c) = @_; push @senq, [ $p, $c ]; return 'run-9'; },
+	);
+	is($sres->{woken}, 1, 'a normal team note wakes a standby member') or diag(JSON::PP->new->canonical->encode($sres));
+	is($senq[0][1], 'thread-9', 'the standby wake goes to the mapped conversation');
+	like($senq[0][0], qr/please ack the slice/, 'the standby wake carries the message text inline');
+	like($senq[0][0], qr/\Q$tid9\E/, 'and names the team');
+	like($senq[0][0], qr/standing by for team mail/, 'the prompt says the agent was standing by');
+	my ($sr) = subs::agent_team_load($scommon, $tid9);
+	is($sr->{members}{'coding-agent/scope-9'}{status}, 'joined', 'standby is cleared once the wake starts a run');
+	subs::agent_team_add_member($scommon, $tid9, 'coding-agent/scope-10', role => 'worker', status => 'ready');
+	subs::agent_team_send($scommon, $tid9, 'coding-agent/scope-8', "team:$tid9/coding-agent/scope-10",
+		'just fyi', type => 'note', priority => 'normal');
+	my @enq2;
+	my $nres = subs::coding_message_wake_tick(
+		common => $scommon, now => time(),
+		registry => sub { return [ { kind => 'coding', name => 'thread-10' } ] },
+		scope_for => sub { return 'scope-10' },
+		current => sub { return {} },
+		config => sub { return { model => 'local:test' } },
+		enqueue => sub { my ($p, $c) = @_; push @enq2, [ $p, $c ]; return 'run-10'; },
+	);
+	is($nres->{woken}, 0, 'a normal note does not wake a thread that is not standing by');
+	is(scalar @enq2, 0, 'no run queued for the non-standby thread');
+}
+
 # ---- claim_message_push writes the Sereal envelope to a real socket -----------
 {
 	my $sdir = tempdir(CLEANUP => 1);

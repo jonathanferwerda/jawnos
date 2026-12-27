@@ -1953,6 +1953,10 @@ sub coding_message_wake_tick {
 	}
 	return { ok => 1, woken => 0, skipped => 0, woken_list => [], skipped_list => [] }
 		unless %scope_conv;
+	# Team members standing by (roster status 'standby') are woken by any team
+	# message addressed to them, not only high/emergency mail.
+	my $standby = eval { &subs::agent_team_standby_agents($common) } || {};
+	$standby = {} unless ref $standby eq 'HASH';
 	opendir(my $dh, $mdir) or return { ok => 1, woken => 0, skipped => 0, woken_list => [], skipped_list => [] };
 	my @ids = sort { $a <=> $b } map { /^(\d+)\.json$/ ? $1 : () } readdir($dh);
 	closedir $dh;
@@ -1962,8 +1966,11 @@ sub coding_message_wake_tick {
 	for my $id (@ids) {
 		my $m = eval { &subs::agent_team_read_json("$mdir/$id.json") };
 		next unless ref $m eq 'HASH';
-		next unless &subs::claim_message_is_piggyback($m);
+		my $piggy = &subs::claim_message_is_piggyback($m);
+		next unless $piggy || %$standby;
 		for my $agent (sort keys %scope_conv) {
+			my $is_standby = $standby->{$agent} ? 1 : 0;
+			next unless $piggy || $is_standby;
 			next unless &subs::claim_message_matches_agent($m, $agent, { claims_dir => $cdir });
 			my $thread = $scope_conv{$agent};
 			my $key = "$id|$agent";
@@ -1985,10 +1992,20 @@ sub coding_message_wake_tick {
 			my $text = $m->{'text'} // '';
 			$text =~ s/\s+/ /g;
 			$text = substr($text, 0, 1200) . '...' if length $text > 1200;
-			my $prompt = "Unread claim-board message #$id from " . (length($from) ? $from : 'another agent')
-				. ' (' . ($m->{'priority'} // 'high') . '): ' . (length $text ? $text : '(see the inbox)')
-				. "\nYou are $agent. Read your inbox now (jawnos_claims action inbox, or perl scripts/agent_claim.pl inbox)"
-				. " and act on it; reply with jawnos_claim action reply (or agent_claim.pl reply --id $id).";
+			my $team = ($m->{'team_id'} // '');
+			my $prompt;
+			if (!$piggy && $is_standby && length $team) {
+				$prompt = "Unread team message #$id in team $team from " . (length($from) ? $from : 'another agent')
+					. ' (' . ($m->{'priority'} // 'normal') . '): ' . (length $text ? $text : '(see the team mailbox)')
+					. "\nYou are $agent and you are standing by for team mail. Read the team mailbox now (scripts/agent_teams.pl receive --id $team --agent $agent --json)"
+					. " and reply or act on it (scripts/agent_teams.pl reply --id $team --from $agent --reply-to $id --text ...).";
+			}
+			else {
+				$prompt = "Unread claim-board message #$id from " . (length($from) ? $from : 'another agent')
+					. ' (' . ($m->{'priority'} // 'high') . '): ' . (length $text ? $text : '(see the inbox)')
+					. "\nYou are $agent. Read your inbox now (jawnos_claims action inbox, or perl scripts/agent_claim.pl inbox)"
+					. " and act on it; reply with jawnos_claim action reply (or agent_claim.pl reply --id $id).";
+			}
 			my $run = eval { $enqueue->($prompt, $thread, undef, '') };
 			my $erre = $@ ? "$@" : '';
 			if (length $erre) {
@@ -1999,7 +2016,11 @@ sub coding_message_wake_tick {
 			next unless defined $run && length $run;
 			$seen->{$key} = $now;
 			$changed = 1;
-			push @woken, { message => $id, thread => $thread, agent => $agent, run => $run, via => 'local' };
+			if ($is_standby) {
+				eval { &subs::agent_team_standby_clear($common, $agent) };
+			}
+			push @woken, { message => $id, thread => $thread, agent => $agent, run => $run, via => 'local',
+				(($is_standby && !$piggy) ? (standby => 1, team => $team) : ()) };
 		}
 	}
 	if ($changed) {

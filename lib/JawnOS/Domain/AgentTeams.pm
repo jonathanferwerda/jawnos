@@ -1,3 +1,4 @@
+#!/usr/bin/perl
 package subs;
 # AgentTeams.pm - durable leader/worker teams on the shared claim/job board.
 #
@@ -28,7 +29,7 @@ my $JSON      = JSON::PP->new->utf8->canonical;
 my $JSON_ONE  = JSON::PP->new->utf8->canonical;
 
 my %TYPES = map { $_ => 1 } qw(join assign ack result ready error heartbeat shutdown note reply);
-my %STATUSES = map { $_ => 1 } qw(joined ready busy acked replied affirmed dismissed done lost);
+my %STATUSES = map { $_ => 1 } qw(joined ready busy acked replied affirmed dismissed done lost standby);
 my %ROLES = map { $_ => 1 } qw(leader worker);
 my %REPLY_STATUS = map { $_ => 1 } qw(ack affirm dismiss);
 
@@ -392,6 +393,48 @@ sub agent_team_set_member_status {
 		agent_team_save($common, $roster);
 		return ($roster, '');
 	});
+}
+
+# Agents on a roster that are in standby: a member whose status is 'standby'
+# (team status --id T --member A --status standby, set when a leader finishes
+# its turn waiting for team mail). Returns { agent => [ { team, role }, ... ] };
+# an unreadable roster is skipped, never thrown.
+sub agent_team_standby_agents {
+	my ($common) = @_;
+	my %out;
+	my $teams = eval { agent_team_list($common) };
+	$teams = [] unless ref $teams eq 'ARRAY';
+	for my $t (@$teams) {
+		next unless ref $t eq 'HASH';
+		my $id = $t->{'id'} // '';
+		next unless length $id;
+		my ($r) = eval { agent_team_load($common, $id) };
+		next unless ref $r eq 'HASH' && ref $r->{'members'} eq 'HASH';
+		for my $a (sort keys %{ $r->{'members'} }) {
+			my $m = $r->{'members'}{$a};
+			next unless ref $m eq 'HASH';
+			next unless lc($m->{'status'} // '') eq 'standby';
+			push @{ $out{$a} }, { team => $id, role => ($m->{'role'} // 'worker') };
+		}
+	}
+	return \%out;
+}
+
+# End an agent's standby: every roster member for the agent that is in standby
+# goes back to 'joined' (the wake tick started its run). Returns how many
+# rosters changed.
+sub agent_team_standby_clear {
+	my ($common, $agent) = @_;
+	return 0 unless defined $agent && length $agent;
+	my $on = agent_team_standby_agents($common);
+	my $rows = ref $on eq 'HASH' ? ($on->{$agent} || []) : [];
+	my $n = 0;
+	for my $row (@$rows) {
+		next unless ref $row eq 'HASH' && length($row->{'team'} // '');
+		my ($r) = eval { agent_team_set_member_status($common, $row->{'team'}, $agent, 'joined') };
+		$n++ if $r;
+	}
+	return $n;
 }
 
 sub agent_team_list {

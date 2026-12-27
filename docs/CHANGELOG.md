@@ -11,6 +11,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-27
 
+- v0.1.7629 - Standby idle mode: wake an idle leader on any team message addressed to it
 - docs: how to re-measure the phone master after job 492 lands
 - tests: give t/2080's MCP response wait 180s for the 300-turn clamp spawn
 - jawn: take the tree child's exit once a second instead of 20 times
