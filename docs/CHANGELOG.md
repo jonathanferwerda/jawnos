@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-27
 
+- v0.1.7626 - jawn-web: top_navbar title bar — background, box-sizing, flex and custom-property fixes
 - v0.1.7625 - jawn-web capture: probe the Manager session as XHR so the Gate page's 200 is not a login
 - v0.1.7624 - jawn-web: settle the Manager XHRs and paint the real desk (job 00000483)
 - v0.1.7623 - jawn-web: CSS transitions, signed insets and DOM siblings fix the Manager dock

@@ -2085,10 +2085,14 @@ impl<'a> Layout<'a> {
         let calc_height = style.height_calc.and_then(|length| {
             containing_height.map(|basis| resolve_length(length, basis).max(0))
         });
+        let border_box_inset = if style.box_sizing == BoxSizing::BorderBox {
+            border.top + border.bottom + padding.top + padding.bottom
+        } else {
+            0
+        };
+        let css_height = percent_height.or(calc_height).or(style.height);
         let declared_height = replaced_height
-            .or(percent_height)
-            .or(calc_height)
-            .or(style.height)
+            .or_else(|| css_height.map(|height| (height - border_box_inset).max(0)))
             .or(aspect_height);
         // Auto horizontal margins centre a block that declares a width.
         let margin_left = if style.width.is_some() && style.margin_left_auto {
@@ -2114,10 +2118,10 @@ impl<'a> Layout<'a> {
         }
         let definite_content_height = declared_height.map(|mut height| {
             if let Some(min_height) = style.min_height {
-                height = height.max(min_height);
+                height = height.max((min_height - border_box_inset).max(0));
             }
             if let Some(max_height) = style.max_height {
-                height = height.min(max_height);
+                height = height.min((max_height - border_box_inset).max(0));
             }
             height.max(0)
         });
@@ -2191,10 +2195,10 @@ impl<'a> Layout<'a> {
         // unless overflow clips them. `min-height` below still raises it.
         let mut content_height = declared_height.unwrap_or(content_height);
         if let Some(min_height) = style.min_height {
-            content_height = content_height.max(min_height);
+            content_height = content_height.max((min_height - border_box_inset).max(0));
         }
         if let Some(max_height) = style.max_height {
-            content_height = content_height.min(max_height);
+            content_height = content_height.min((max_height - border_box_inset).max(0));
         }
         let box_height = border.top + padding.top + content_height + padding.bottom + border.bottom;
         let mut child_boxes = self.recorder.end_scope();
@@ -2589,20 +2593,45 @@ impl<'a> Layout<'a> {
         basis: i32,
     ) -> InlineAtomic {
         let intrinsic = self.intrinsic_content_width(element, style, ancestors, basis);
+        let outer = outer_horizontal(style, basis);
         let mut content_width = match style.width {
-            Some(width) => resolve_length(width, basis),
+            Some(width) => {
+                let declared = resolve_length(width, basis);
+                if style.box_sizing == BoxSizing::BorderBox {
+                    (declared - outer).max(0)
+                } else {
+                    declared
+                }
+            }
             None => intrinsic,
         };
         if let Some(min_width) = style.min_width {
-            content_width = content_width.max(resolve_length(min_width, basis));
+            let minimum = resolve_length(min_width, basis);
+            let minimum = if style.box_sizing == BoxSizing::BorderBox {
+                (minimum - outer).max(0)
+            } else {
+                minimum
+            };
+            content_width = content_width.max(minimum);
         }
         if let Some(max_width) = style.max_width {
-            content_width = content_width.min(resolve_length(max_width, basis));
+            let maximum = resolve_length(max_width, basis);
+            let maximum = if style.box_sizing == BoxSizing::BorderBox {
+                (maximum - outer).max(0)
+            } else {
+                maximum
+            };
+            content_width = content_width.min(maximum);
         }
-        let fit = (basis - outer_horizontal(style, basis)).max(0);
+        let fit = (basis - outer).max(0);
         let content_width = content_width.min(fit);
+        let used_width = if style.box_sizing == BoxSizing::BorderBox {
+            content_width + outer
+        } else {
+            content_width
+        };
         let mut sized = *style;
-        sized.width = Some(Length::Px(content_width));
+        sized.width = Some(Length::Px(used_width));
         let mut next = ancestors.to_vec();
         next.push(element);
         let mut nodes = Vec::new();
@@ -3065,6 +3094,29 @@ impl<'a> Layout<'a> {
         if let Some(width) = style.width {
             return resolve_length(width, basis);
         }
+        // A replaced element sized only by height keeps its intrinsic aspect
+        // ratio (`width: auto` on an icon with a CSS height). Without this the
+        // UA 16px default width squashed the title-bar icon.
+        if matches!(
+            element.tag.as_str(),
+            "img" | "canvas" | "video" | "iframe" | "embed" | "object" | "svg"
+        ) {
+            let (default_width, default_height) = if element.tag == "img" {
+                (16, 16)
+            } else {
+                (300, 150)
+            };
+            let (intrinsic_width, intrinsic_height) = style
+                .replaced_intrinsic_size
+                .unwrap_or((default_width, default_height));
+            if let Some(height) = style.height {
+                if intrinsic_width > 0 && intrinsic_height > 0 {
+                    return ((height as i64 * intrinsic_width as i64) / intrinsic_height as i64)
+                        .max(1) as i32;
+                }
+            }
+            return intrinsic_width;
+        }
         if element.tag == "input" || element.tag == "select" {
             return control_label(element)
                 .map(|label| collapsed_text_width(&label, style.font_scale))
@@ -3072,12 +3124,30 @@ impl<'a> Layout<'a> {
         }
         let mut next = ancestors.to_vec();
         next.push(element);
+        // A row flex container lays its items out side by side, so its
+        // max-content width is the sum of the items, not the widest one.
+        let flex_row = style.display == Display::Flex
+            && matches!(style.flex_direction, FlexDirection::Row | FlexDirection::RowReverse);
+        let gap = style.column_gap.max(0);
+        let mut row_total = 0i32;
+        let mut row_items = 0i32;
         let mut line = 0i32;
         let mut max_line = 0i32;
         for child in &element.children {
             match child {
                 HtmlNode::Text(text) => {
-                    line += collapsed_text_width(text, style.font_scale);
+                    if flex_row {
+                        if text.trim().is_empty() {
+                            continue;
+                        }
+                        if row_items > 0 {
+                            row_total += gap;
+                        }
+                        row_total += collapsed_text_width(text, style.font_scale);
+                        row_items += 1;
+                    } else {
+                        line += collapsed_text_width(text, style.font_scale);
+                    }
                 }
                 HtmlNode::Element(child_element) => {
                     let child_style = self.style_for(child_element, &next, style);
@@ -3091,7 +3161,13 @@ impl<'a> Layout<'a> {
                         basis,
                     );
                     let outer = inner + outer_horizontal(&child_style, basis);
-                    if child_style.display == Display::Inline {
+                    if flex_row {
+                        if row_items > 0 {
+                            row_total += gap;
+                        }
+                        row_total += outer;
+                        row_items += 1;
+                    } else if child_style.display == Display::Inline {
                         line += outer;
                     } else {
                         max_line = max_line.max(line);
@@ -3100,6 +3176,9 @@ impl<'a> Layout<'a> {
                     }
                 }
             }
+        }
+        if flex_row {
+            return row_total;
         }
         max_line.max(line)
     }
@@ -5937,6 +6016,26 @@ mod tests {
     }
 
     #[test]
+    fn flex_row_intrinsic_width_sums_its_items() {
+        let document = parse(
+            "<div class=\"row\"><div class=\"buttons\"><div class=\"btn\"></div><div class=\"btn\"></div><div class=\"btn\"></div></div><div class=\"fill\"></div></div>",
+        );
+        let sheet = StyleSheet::parse(
+            ".row { display: flex; width: 100px; height: 10px; } \
+             .buttons { display: flex; flex: 0 0 auto; } \
+             .btn { width: 20px; height: 10px; background: #ff0000; } \
+             .fill { flex: 1 1 auto; height: 10px; background: #00ff00; }",
+        );
+        let frame = render_frame(&document, &sheet, 120, 20);
+        // The nested flex row is as wide as its three 20px buttons, so the
+        // growing tile starts at 60 rather than at 20.
+        assert_eq!(frame.pixel(59, 5), Color::rgba(255, 0, 0, 255));
+        assert_eq!(frame.pixel(60, 5), Color::rgba(0, 255, 0, 255));
+        assert_eq!(frame.pixel(99, 5), Color::rgba(0, 255, 0, 255));
+        assert_eq!(frame.pixel(100, 5), Color::WHITE);
+    }
+
+    #[test]
     fn justify_content_center_and_space_between() {
         let document = parse(
             "<div class=\"c\"><div class=\"a\"></div></div><div class=\"s\"><div class=\"a\"></div><div class=\"b\"></div></div>",
@@ -6340,6 +6439,15 @@ mod tests {
     }
 
     #[test]
+    fn auto_width_img_with_definite_height_uses_its_intrinsic_ratio() {
+        let document = parse("<img class=\"pic\" width=\"10\" height=\"10\" alt=\"\">");
+        let sheet = StyleSheet::parse(".pic { width: auto; height: 20px; background: #ff0000; }");
+        let frame = render_frame(&document, &sheet, 60, 30);
+        assert_eq!(frame.pixel(19, 19), Color::rgba(255, 0, 0, 255));
+        assert_eq!(frame.pixel(20, 0), Color::WHITE);
+    }
+
+    #[test]
     fn image_scales_height_from_its_attribute_aspect_ratio() {
         let document = parse("<img class=\"pic\" width=\"20\" height=\"10\" alt=\"\">");
         let sheet = StyleSheet::parse(".pic { width: 40px; background: #ff0000; }");
@@ -6430,6 +6538,38 @@ mod tests {
         assert_eq!(frame.pixel(20, 0), Color::WHITE);
         assert_eq!(frame.pixel(5, 5), Color::rgba(255, 0, 0, 255));
         assert_eq!(frame.pixel(14, 5), Color::rgba(255, 0, 0, 255));
+    }
+
+    #[test]
+    fn border_box_height_includes_padding_and_border() {
+        let document = parse("<div class=\"b\"></div>");
+        let sheet = StyleSheet::parse(
+            ".b { box-sizing: border-box; width: 20px; height: 20px; padding: 3px; border: 2px solid #000000; background: #ff0000; }",
+        );
+        let frame = render_frame(&document, &sheet, 40, 40);
+        // Total border box is 20 tall: 2 border + 3 padding each side, 10 content.
+        assert_eq!(frame.pixel(0, 0), Color::rgba(0, 0, 0, 255));
+        assert_eq!(frame.pixel(0, 19), Color::rgba(0, 0, 0, 255));
+        assert_eq!(frame.pixel(0, 20), Color::WHITE);
+        assert_eq!(frame.pixel(10, 5), Color::rgba(255, 0, 0, 255));
+        assert_eq!(frame.pixel(10, 14), Color::rgba(255, 0, 0, 255));
+        assert_eq!(frame.pixel(10, 18), Color::rgba(0, 0, 0, 255));
+    }
+
+    #[test]
+    fn absolute_border_box_width_uses_the_containing_width() {
+        let document = parse("<div class=\"p\"><div class=\"b\"></div></div>");
+        let sheet = StyleSheet::parse(
+            ".p { position: relative; width: 40px; height: 20px; background: #0000ff; } \
+             .b { position: absolute; width: 100%; height: 10px; box-sizing: border-box; border: 2px solid #000000; background: #00ff00; }",
+        );
+        let frame = render_frame(&document, &sheet, 50, 30);
+        // 100% of the 40px parent is the border box, not the content box.
+        assert_eq!(frame.pixel(0, 5), Color::rgba(0, 0, 0, 255));
+        assert_eq!(frame.pixel(2, 5), Color::rgba(0, 255, 0, 255));
+        assert_eq!(frame.pixel(37, 5), Color::rgba(0, 255, 0, 255));
+        assert_eq!(frame.pixel(38, 5), Color::rgba(0, 0, 0, 255));
+        assert_eq!(frame.pixel(39, 5), Color::rgba(0, 0, 0, 255));
     }
 
     #[test]

@@ -654,7 +654,7 @@ impl ContentString {
     }
 }
 
-const MAX_CUSTOM_PROPERTIES: usize = 48;
+const MAX_CUSTOM_PROPERTIES: usize = 64;
 const MAX_CUSTOM_NAME: usize = 32;
 const MAX_CUSTOM_VALUE: usize = 96;
 
@@ -688,12 +688,16 @@ impl CustomProperty {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct CustomProperties {
     entries: [Option<CustomProperty>; MAX_CUSTOM_PROPERTIES],
+    /// Round-robin victim for an overflowed store, so adding two new local
+    /// properties never overwrites the one added just before it.
+    next_victim: u8,
 }
 
 impl CustomProperties {
     pub const fn new() -> CustomProperties {
         CustomProperties {
             entries: [None; MAX_CUSTOM_PROPERTIES],
+            next_victim: 0,
         }
     }
 
@@ -732,7 +736,9 @@ impl CustomProperties {
                 return;
             }
         }
-        self.entries[0] = Some(entry);
+        let index = (self.next_victim as usize) % MAX_CUSTOM_PROPERTIES;
+        self.entries[index] = Some(entry);
+        self.next_victim = ((index + 1) % MAX_CUSTOM_PROPERTIES) as u8;
     }
 }
 
@@ -2197,7 +2203,27 @@ fn apply_property(style: &mut ComputedStyle, property: &str, value: &str, parent
                 style.color = color;
             }
         }
-        "background" | "background-color" => {
+        "background" => {
+            let lower = value.trim().to_ascii_lowercase();
+            if lower == "none" {
+                style.background = None;
+                style.background_image = None;
+                style.background_url = ContentString::EMPTY;
+            } else if let Some(gradient) = parse_linear_gradient(value) {
+                style.background = None;
+                style.background_image = Some(gradient);
+                style.background_url = ContentString::EMPTY;
+            } else if let Some(color) = parse_color(value) {
+                style.background = Some(color);
+                style.background_image = None;
+                style.background_url = ContentString::EMPTY;
+            } else if let Some(url) = parse_css_url(value) {
+                style.background = None;
+                style.background_image = None;
+                style.background_url = url;
+            }
+        }
+        "background-color" => {
             if let Some(gradient) = parse_linear_gradient(value) {
                 style.background_image = Some(gradient);
             } else if let Some(color) = parse_color(value) {
@@ -2578,7 +2604,9 @@ fn apply_property(style: &mut ComputedStyle, property: &str, value: &str, parent
             );
         }
         "width" => {
-            if let Some(length) = parse_length_unit(value) {
+            if value.eq_ignore_ascii_case("auto") {
+                style.width = None;
+            } else if let Some(length) = parse_length_unit(value) {
                 style.width = Some(length);
             }
         }
@@ -5873,6 +5901,57 @@ mod tests {
         );
         assert_eq!(content.box_sizing, BoxSizing::ContentBox);
         assert_eq!(content.min_height, None);
+    }
+
+    #[test]
+    fn background_none_clears_the_color_and_image() {
+        let sheet = StyleSheet::parse(
+            ".chip { background-color: #ff0000; background-image: linear-gradient(#ffffff, #000000); } \
+             .plain { background: none; }",
+        );
+        let style = compute_style(
+            &el("div", &[("class", "chip plain")]),
+            &[],
+            &ComputedStyle::initial(),
+            &sheet,
+        );
+        assert!(style.background.is_none());
+        assert!(style.background_image.is_none());
+        assert_eq!(style.background_url, ContentString::EMPTY);
+    }
+
+    #[test]
+    fn custom_properties_keep_new_values_when_the_store_is_full() {
+        let mut custom = CustomProperties::new();
+        for i in 0..MAX_CUSTOM_PROPERTIES {
+            custom.set(&format!("--v{i}"), &format!("{i}"));
+        }
+        custom.set("--appt-dark", "#2fca48");
+        custom.set("--appt-dark-ink", "#000000");
+        assert_eq!(custom.get("--appt-dark"), Some("#2fca48"));
+        assert_eq!(custom.get("--appt-dark-ink"), Some("#000000"));
+    }
+
+    #[test]
+    fn dark_theme_appt_tint_beats_an_inline_background() {
+        let sheet = StyleSheet::parse(
+            "body.dark_theme [data-appt-tint] { background-color: var(--appt-dark) !important; color: var(--appt-dark-ink) !important; }",
+        );
+        let body = el("body", &[("class", "dark_theme")]);
+        let bar = el(
+            "div",
+            &[
+                ("class", "top_navbar"),
+                ("data-appt-tint", "yes"),
+                (
+                    "style",
+                    "--appt-dark:#2fca48;--appt-dark-ink:#000000;background-color:#c5f1f1;",
+                ),
+            ],
+        );
+        let style = compute_style(&bar, &[&body], &ComputedStyle::initial(), &sheet);
+        assert_eq!(style.background, Some(Color::rgba(47, 202, 72, 255)));
+        assert_eq!(style.color, Color::rgba(0, 0, 0, 255));
     }
 
     #[test]

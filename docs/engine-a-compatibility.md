@@ -4083,6 +4083,42 @@ open on job 00000418.
   every `<img>` in Gallery (16) and Folders (42) reports no loaded size
   (`naturalWidth` undefined), so icons/thumbnails stay blank in a capture.
 
+### top_navbar title-bar children unrendered in jawn-web (2026-12-27)
+
+- Capturing the Manager with `--app music` at 1280x800 through jawn-web and
+  comparing it with the same page in headless Chromium showed the Music
+  window's `.top_navbar` painted wrong: the left app icon and window controls
+  were clipped/mis-sized and the title panel covered the bar. Five engine
+  fixes, each with a unit test:
+  - `style.rs` `background: none` now clears `background`, `background-image`
+    and `background-url`, so `.top_navbar .appointment_name { background: none }`
+    drops the panel fill and border from manager.css:472
+    (`style::tests::background_none_clears_the_color_and_image`).
+  - `layout.rs` `intrinsic_content_width` sums the items of a row flex
+    container (`flex-direction: row`) instead of taking the widest child, so
+    `.navbar_buttons` measures its three 30px controls (90px) rather than 30px
+    and no longer overflows the bar
+    (`layout::tests::flex_row_intrinsic_width_sums_its_items`).
+  - `layout.rs` `inline_block_atomic` treats a border-box `width` as the border
+    box, so `.top_navbar { width: 100%; box-sizing: border-box }` fills the
+    240px window instead of 234px
+    (`layout::tests::absolute_border_box_width_uses_the_containing_width`).
+  - `layout.rs` `layout_block` subtracts padding and border from a border-box
+    `height` (and `min/max-height`), so the bar is 36px instead of 38px
+    (`layout::tests::border_box_height_includes_padding_and_border`).
+  - `style.rs` `width: auto` clears the replaced-element UA default width and
+    `layout.rs` `intrinsic_content_width` derives an auto width from a definite
+    height and the intrinsic ratio, so the square app icon is 26x26 rather than
+    16x26 (`layout::tests::auto_width_img_with_definite_height_uses_its_intrinsic_ratio`).
+- The dark-theme tint (`body.dark_theme [data-appt-tint]` in universal.css) is
+  restored too: the fixed-size `CustomProperties` store held 48 slots and the
+  real Manager page inherits 47 custom properties, so when the bar added
+  `--appt-dark` and `--appt-dark-ink` the second new property overwrote the
+  same overflow slot as the first and `--appt-dark` vanished. The store is now
+  64 slots and overflows round-robin (no new property evicts the one added
+  just before it); the bar paints `--appt-dark` as Chromium does
+  (`style::tests::custom_properties_keep_new_values_when_the_store_is_full`).
+
 ## 60. Window animation follow-ups 2026-12-27 (job 00000490)
 
 - **Scene transforms instead of per-frame raster:** `jawn-ui` adds a
