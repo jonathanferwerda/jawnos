@@ -39,6 +39,8 @@ sub routes {
 	[58311, 'get', '/manager/notes/categories', 'action_58311'],
 	[99836, 'get', '/manager/camera/ocr', 'action_99836'],
 	[99841, 'post', '/manager/notifications/progress', 'action_99841'],
+	[99848, 'post', '/manager/notifications/choice', 'action_99848'],
+	[99849, 'get', '/manager/notifications/choice', 'action_99849'],
 	);
 }
 

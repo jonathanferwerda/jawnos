@@ -1997,10 +1997,11 @@ sub coding_verdict_set {
 	my ($id, $verdict) = @_;
 	return 0 unless defined $id && $id =~ /^[0-9]+$/;
 	$verdict = defined $verdict ? "$verdict" : '';
-	$verdict = '' unless $verdict eq 'approve' || $verdict eq 'reject';
+	$verdict = '' unless $verdict eq 'approve' || $verdict eq 'reject' || $verdict eq 'cancel' || $verdict =~ /^choice:[A-Za-z0-9_-]{1,40}$/;
 	&subs::setting_setter({ app => '__president', setting => 'coding_verdict_' . $id, value => $verdict });
 	return 1;
 }
+
 
 # Read the verdict and clear it in one step, so one answer is consumed once and
 # a stale verdict from an earlier pause cannot answer the next one.
@@ -2009,7 +2010,11 @@ sub coding_verdict_take {
 	return '' unless defined $id && $id =~ /^[0-9]+$/;
 	my $v = &subs::setting_grabber({ app => '__president', setting => 'coding_verdict_' . $id });
 	$v = defined $v ? "$v" : '';
-	return '' unless $v eq 'approve' || $v eq 'reject';
+	# One answer vocabulary for every pause: approve, reject, a bare cancel, or
+	# the key of a multiple-choice question (`choice:<key>`). The key is a short
+	# word, so the setting stays one short value and a pasted blob cannot name a
+	# choice.
+	return '' unless length $v && ($v eq 'approve' || $v eq 'reject' || $v eq 'cancel' || $v =~ /^choice:[A-Za-z0-9_-]{1,40}$/);
 	&subs::setting_setter({ app => '__president', setting => 'coding_verdict_' . $id, value => '' });
 	return $v;
 }
@@ -2027,6 +2032,7 @@ sub coding_await_resume {
 	$state = {} unless ref $state eq 'HASH';
 	delete $state->{'pending_commit'};
 	delete $state->{'pending_terminal'};
+	delete $state->{'pending_question'};
 	$state->{'state'} = 'active';
 	$state->{'current'} = { state => 'active', at => &subs::rightNow() };
 	$state->{'updated'} = &subs::rightNow();
@@ -2171,6 +2177,112 @@ sub coding_await_terminal {
 		if (ref $ping eq 'CODE') { eval { $ping->('waiting for approval') }; }
 	}
 }
+
+# Pause and ask the person a multiple-choice question. Returns the chosen key,
+# or 'cancelled', 'orphaned', 'timeout' or 'invalid'. The question is one brief
+# line (under 400 characters) and 2-4 options; the run waits in the same
+# awaiting_approval state the commit review uses, and the person answers from
+# the web panel's pills or the phone notification's actions. Only the first
+# answer is taken: the verdict is consumed once, and a key that was not offered
+# answers nothing.
+*coding_await_choice = sub {
+	my ($id, $conversation, $question, $options, $deadline, $ping) = @_;
+	$options = [] unless ref $options eq 'ARRAY';
+	my @opts;
+	foreach my $o ( @{$options} ) {
+		next unless ref $o eq 'HASH';
+		my $key = defined $o->{'key'} ? "$o->{'key'}" : '';
+		$key =~ s/[^A-Za-z0-9_-]//g;
+		$key = substr($key, 0, 40);
+		next unless length $key;
+		next if grep { $_->{'key'} eq $key } @opts;
+		my $label = defined $o->{'label'} ? "$o->{'label'}" : $key;
+		$label =~ s/\s+/ /g;
+		$label =~ s/^\s+|\s+$//g;
+		$label = substr($label, 0, 60);
+		next unless length $label;
+		push @opts, { key => $key, label => $label };
+		last if scalar @opts >= 4;
+	}
+	return 'invalid' unless scalar @opts >= 2;
+	my $line = defined $question ? "$question" : '';
+	$line =~ s/\x00//g;
+	$line =~ s/\s+/ /g;
+	$line =~ s/^\s+|\s+$//g;
+	$line = substr($line, 0, 399) if length($line) > 399;
+	$line = 'Which one?' unless length $line;
+	&coding_verdict_set($id, '');
+	my $now = &subs::rightNow();
+	$deadline = $now + $coding_approve_timeout * 1000 unless defined $deadline;
+	my $state = &coding_run_state_load($id);
+	$state = {} unless ref $state eq 'HASH';
+	$state->{'state'} = 'awaiting_approval';
+	$state->{'pending_question'} = {
+		question => $line,
+		options  => [ map { { key => $_->{'key'}, label => $_->{'label'} } } @opts ],
+		at       => $now,
+	};
+	$state->{'current'} = { state => 'awaiting_question', at => $now };
+	$state->{'updated'} = $now;
+	&coding_run_state_save($id, $state);
+	&coding_run_push($id, $conversation, $state);
+	# The handle the answer route reads: a uuid that does not name this run
+	# cannot answer it, and the phone replaces its own notice by that name.
+	my $seed = 'coding-ask-' . $id;
+	my $uuid = eval { &subs::notification_event_uuid($seed) };
+	unless (defined $uuid && length $uuid) {
+		require Mojo::Util;
+		$uuid = 'notevent-' . Mojo::Util::md5_sum($seed);
+	}
+	eval { &subs::setting_setter({ app => '__president', setting => 'coding_choice_' . $uuid,
+		value => encode_json({ run => $id + 0, conversation => "$conversation", options => \@opts, at => $now }) }) };
+	my $brief = $line;
+	$brief = substr($brief, 0, 117) . '...' if length($brief) > 120;
+	my @acts = map {
+		{ label => $_->{'label'}, url => '/manager/notifications/choice?uuid=' . $uuid . '&choice=' . $_->{'key'} . '&run=' . ($id + 0) }
+	} @opts[ 0 .. (scalar(@opts) > 3 ? 2 : scalar(@opts) - 1) ];
+	eval {
+		&subs::notification_sender({
+			app          => 'ide',
+			role         => 'citizen',
+			title        => 'Coding agent asks',
+			message      => $brief,
+			silent       => 1,
+			chime        => 0,
+			speak        => 0,
+			uuid         => $uuid,
+			dedupe       => 'coding-ask-' . $id,
+			conversation => "$conversation",
+			actions      => \@acts,
+		}, undef);
+	};
+	my %valid = map { $_->{'key'} => 1 } @opts;
+	my $master = $ENV{JAWNOS_MASTER_PID} || 0;
+	while (1) {
+		select(undef, undef, undef, $coding_approve_poll);
+		if ($master && !kill(0, $master)) { return 'orphaned'; }
+		my $verdict = &coding_verdict_take($id);
+		if ($verdict =~ /^choice:(.+)$/) {
+			my $key = $1;
+			if ($valid{$key}) {
+				&coding_await_resume($id, $conversation);
+				return $key;
+			}
+		}
+		elsif ($verdict eq 'reject' || $verdict eq 'cancel') {
+			&coding_await_resume($id, $conversation);
+			return 'cancelled';
+		}
+		my $fresh = &coding_run_state_load($id);
+		if (ref $fresh eq 'HASH' && $fresh->{'cancel'}) {
+			return 'cancelled';
+		}
+		if (&subs::rightNow() > $deadline) {
+			return 'timeout';
+		}
+		if (ref $ping eq 'CODE') { eval { $ping->('waiting for your answer') }; }
+	}
+};
 
 # Tell an open panel that a run it may be watching just changed. The worker has
 # Websocket.pl loaded; a test or a process without the socket must never have a
@@ -3377,6 +3489,26 @@ sub coding_run_job {
 				elsif (length $bounce) {
 					$batch_bounced = 1;
 					$obs = $bounce;
+				}
+				# A question for the person pauses the run the way a commit review
+				# does; the answer comes back as the chosen key and rides on as the
+				# tool's observation.
+				elsif (($action->{'action'} // '') eq 'ask') {
+					my @ask_opts = ref $action->{'options'} eq 'ARRAY' ? @{$action->{'options'}} : ();
+					my $answer = $wall_pause->(sub { &coding_await_choice($id, $conversation, ($action->{'question'} // $action->{'text'} // ''), \@ask_opts, undef, $ping_run) });
+					if ($answer eq 'cancelled') {
+						$final = 'Stopped at your request.';
+						last;
+					}
+					if ($answer eq 'timeout' || $answer eq 'orphaned') {
+						$error = $answer eq 'timeout'
+							? 'the question waited more than 30 minutes for an answer'
+							: 'the master that owns this worker is gone';
+						last;
+					}
+					$obs = $answer eq 'invalid'
+						? 'refused: ask needs a brief question and 2-4 options, each with a short key and a label.'
+						: 'the person answered: ' . $answer;
 				}
 				# A commit that follows a review uses the same touched set: the
 				# diff a person approved is the one the commit stages.

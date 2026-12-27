@@ -127,12 +127,79 @@ function jawnosNotificationsTaskbarFill(panel) {
 		var when = jawnosNotificationsTaskbarWhen(notice.timestamp);
 		if (when) { row.append($('<span class="taskbar_notifications_when"></span>').text(when)); }
 		list.append(row);
+		jawnosNotificationsTaskbarChoices(list, notice);
 	}
 	if (!shown) {
 		list.append($('<div class="taskbar_panel_empty"></div>').text(
 			query ? jawnosT('No notifications match.') : jawnosT('No notifications')
 		));
 	}
+}
+
+// A coding agent can ask the person a multiple-choice question. The notice
+// carries its options; the pills sit under the row, answer once, and never open
+// the row's own window. An answered question stays on screen disabled so a
+// reload cannot answer it a second time.
+function jawnosNotificationsTaskbarChoices(list, notice) {
+	var question = notice && notice.question;
+	if (!question || !question.options || !question.options.length) { return; }
+	var uuid = String(notice.uuid || '');
+	var answered = parseInt(question.answered, 10) === 1;
+	var box = $('<div class="taskbar_notifications_choices"></div>');
+	if (answered) { box.addClass('taskbar_notifications_choices_answered'); }
+	for (var i = 0; i < question.options.length; i++) {
+		var option = question.options[i] || {};
+		var pill = $('<button type="button" class="taskbar_notifications_choice"></button>')
+			.attr('data-uuid', uuid)
+			.attr('data-choice', String(option.key || ''))
+			.text(String(option.label || option.key || ''));
+		if (answered) { pill.addClass('answered').prop('disabled', true); }
+		box.append(pill);
+	}
+	list.append(box);
+}
+
+// Another screen answered the question (or the panel's own answer was taken):
+// drop that row at once so the pills cannot be pressed a second time.
+function jawnosNotificationsTaskbarDrop(uuid) {
+	uuid = String(uuid || '');
+	if (!uuid) { return; }
+	var data = jawnosNotificationsTaskbarData || {};
+	var rows = data.notifications || [];
+	var left = rows.filter(function(n) { return String((n && n.uuid) || '') !== uuid; });
+	if (left.length === rows.length) { return; }
+	data.notifications = left;
+	jawnosNotificationsTaskbarPaint();
+	jawnosNotificationsTaskbarPanelRefresh();
+}
+
+function jawnosNotificationsTaskbarChoicePick(pill) {
+	var uuid = String(pill.attr('data-uuid') || '');
+	var choice = String(pill.attr('data-choice') || '');
+	if (!uuid || !choice) { return; }
+	if (pill.data('busy')) { return; }
+	pill.data('busy', 1).prop('disabled', true);
+	$.ajax({
+		url: '/manager/notifications/choice',
+		type: 'POST',
+		dataType: 'json',
+		data: { uuid: uuid, choice: choice },
+		success: function(response) {
+			if (response && response.ok) {
+				// The answer is taken: drop the row (and repaint the open panel).
+				jawnosNotificationsTaskbarDrop(uuid);
+				return;
+			}
+			// Already answered elsewhere: hold the pills shut rather than re-offer them.
+			pill.addClass('answered').prop('disabled', true).data('busy', 0);
+			var rows = (jawnosNotificationsTaskbarData && jawnosNotificationsTaskbarData.notifications) || [];
+			for (var i = 0; i < rows.length; i++) {
+				if (rows[i] && String(rows[i].uuid || '') === uuid && rows[i].question) { rows[i].question.answered = 1; }
+			}
+			jawnosNotificationsTaskbarFill($('#taskbar_notifications_panel'));
+		},
+		error: function() { pill.data('busy', 0).prop('disabled', false); }
+	});
 }
 
 function jawnosNotificationsTaskbarPanelBuild(panel) {
@@ -175,6 +242,13 @@ $(document).on('input', '#taskbar_notifications_panel .taskbar_panel_search', fu
 
 // A row in the panel is a door too: the press closes the panel and opens the
 // appointment window the notice names, the same window the app's list opens.
+$(document).on('click', '#taskbar_notifications_panel .taskbar_notifications_choice', function(e) {
+	e.stopPropagation();
+	e.preventDefault();
+	jawnosNotificationsTaskbarChoicePick($(this));
+	return false;
+});
+
 $(document).on('click', '#taskbar_notifications_panel .taskbar_notifications_row', function() {
 	jawnosTaskbarPanelClose();
 	if (typeof jawnosNotificationOpener === 'function') {

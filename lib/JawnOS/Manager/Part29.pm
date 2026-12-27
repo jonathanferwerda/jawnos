@@ -5936,6 +5936,12 @@ sub coding_execute($c, $action, $touched, $opt = undef) {
 	if ($a eq 'say' || $a eq 'done') {
 		return $action->{'text'} // '';
 	}
+	if ($a eq 'ask') {
+		# A multiple-choice question for the person. The run loop pauses on it
+		# (coding_await_choice) and reads the chosen key back as the answer; a
+		# caller outside that loop only sees the question it would have asked.
+		return $action->{'question'} // $action->{'text'} // '';
+	}
 	return 'unknown action: ' . $a;
 }
 

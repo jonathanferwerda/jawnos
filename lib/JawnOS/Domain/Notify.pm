@@ -202,7 +202,16 @@ sub notification_sender($m,$db) {
 		# The event uuid is the handle a later reading updates: the same id makes
 		# Android replace its own notification instead of stacking a second one.
 		my $id = $m->{'uuid'};
+		# A notice that is about one conversation says so in its tap target, so a
+		# press on the phone opens that thread rather than the app's front door.
 		my $url = 'https://127.0.0.1:' . $ENV{PORT_AHOY} . '/manager?app=' . $m->{'app'} . '&timestamp=' . $m->{'timestamp'};
+		if (defined $m->{'notify_url'} && length $m->{'notify_url'}) {
+			$url = $m->{'notify_url'};
+		}
+		elsif (defined $m->{'conversation'} && length $m->{'conversation'}) {
+			(my $conv = $m->{'conversation'}) =~ s/[^A-Za-z0-9_-]//g;
+			$url .= '&conversation=' . $conv if length $conv;
+		}
 		# The app posts it (JawnNotifyReceiver), so the badge lands on the app's
 		# own launcher icon. Native first: the app builds and posts it through the
 		# device bridge, so the caller controls the small icon, the large picture,

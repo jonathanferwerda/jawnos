@@ -452,8 +452,13 @@ function wsMessageDispatch(raw) {
 		else if (data['type'] == 'notification_seen') {
 			// Another machine opened the list: the mark is the House's, so this
 			// bell clears now instead of at the next status poll.
-			if (typeof jawnosNotificationsTaskbarSeenPushed === 'function') {
+			if (typeof jawnosNotificationsTaskbarSeenPushed === 'function' && data['seen'] !== undefined) {
 				jawnosNotificationsTaskbarSeenPushed(data['seen']);
+			}
+			// A coding question answered on another screen (or the phone): drop
+			// the row here too, so this panel cannot offer a second answer.
+			if (data['uuid'] && typeof jawnosNotificationsTaskbarDrop === 'function') {
+				jawnosNotificationsTaskbarDrop(String(data['uuid']));
 			}
 		}
 		else if (data['type'] == 'sound') {

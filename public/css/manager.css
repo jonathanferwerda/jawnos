@@ -6672,6 +6672,10 @@ body.full_app_mode .wind.full_app_window .window_contents { padding-top:0 !impor
 .taskbar_panel .taskbar_notifications_row b { font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .taskbar_panel .taskbar_notifications_message { max-width: 100%; font-size: 11px; opacity: .72; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .taskbar_panel .taskbar_notifications_when { font-size: 10px; opacity: .55; }
+.taskbar_panel .taskbar_notifications_choices { display: flex; flex-wrap: wrap; gap: 4px; padding: 0 6px 6px; }
+.taskbar_panel .taskbar_notifications_choice { padding: 2px 8px; border: 1px solid var(--line); border-radius: 999px; background: var(--panel-2, var(--panel)); color: inherit; font: inherit; font-size: 11px; cursor: var(--jawnos-cursor-pointer, pointer); }
+.taskbar_panel .taskbar_notifications_choice:hover { border-color: var(--accent, #3b7ddd); }
+.taskbar_panel .taskbar_notifications_choice.answered, .taskbar_panel .taskbar_notifications_choices_answered .taskbar_notifications_choice { opacity: .5; cursor: var(--jawnos-cursor-default, default); }
 
 /* ---- the shell layer: extra taskbars, extra docks, workspaces ---------------
    The first taskbar and dock keep their id rules above. A bar beyond them wears

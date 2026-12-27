@@ -167,6 +167,12 @@ our @coding_tools_generated = (
 		surfaces => [qw(coding watch)],
 	},
 	{
+		name => 'ask',
+		desc => 'ask the person a multiple-choice question (one brief line and 2-4 options, each a short key and a button label) and wait for their answer, which comes back as the chosen key; the run pauses until they answer, so only use it when a decision is theirs to make',
+		example => '{"action":"ask","question":"Which branch should I land into?","options":[{"key":"working","label":"working"},{"key":"main","label":"main"}]}',
+		surfaces => [qw(coding)],
+	},
+	{
 		name => 'done',
 		desc => 'you have finished; say briefly what changed (and the new version)',
 		example => '{"action":"done","text":"..."}',

@@ -3705,6 +3705,37 @@ $(document).on('change.ide_agent', '.ide_agent_host_pick', function () {
 	ideAgentConfigSave({ host: host });
 });
 
+// Open the IDE's Agent mode at one coding conversation - the tap target of a
+// coding agent's question notice. The IDE window may still be switching mode
+// and the panel is redrawn by that switch, so after the switch the panel is
+// waited for and the conversation is selected once it is there. Returns 1 once
+// the open was started (or done), 0 when this chunk cannot open it yet.
+function ideAgentOpenConversation(name) {
+	name = String(name || '').replace(/[^A-Za-z0-9_.-]/g, '');
+	if (!name) { return 0; }
+	var pick = function () {
+		var panel = ideAgentPanel();
+		if (!panel.length) { return 0; }
+		var known = $('#ide_agent .ide_agent_row').filter(function () {
+			return ($(this).attr('data-name') || '') === name;
+		}).first();
+		var host = known.length ? (known.attr('data-host') || 'local') : 'local';
+		ideAgentSelect(name, host, '');
+		return 1;
+	};
+	if (ideAgentMode() === 'agent' && ideAgentPanel().length) { pick(); return 1; }
+	if (typeof ideAgentModeSet === 'function') {
+		ideAgentModeSet('agent');
+		var tries = 0;
+		var timer = setInterval(function () {
+			tries += 1;
+			if (pick() || tries > 80) { clearInterval(timer); }
+		}, 100);
+		return 1;
+	}
+	return 0;
+}
+
 // The chunk usually arrives before the IDE window, whose own script boots the
 // pane; this covers a window already on the page when the chunk loads.
 $(function () {

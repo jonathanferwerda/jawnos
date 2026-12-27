@@ -580,6 +580,7 @@ $topic{'notifications'} = {
 			'A notice also rises as a small card in the top-right corner of the desk while you work, with its title and line. Press the card to open the app it came from, press its X to dismiss it, or let it fade after a few seconds; hovering a card holds it. This is the house\'s own card, not the browser\'s notification, so it follows the theme and can always be seen.',
 			'A machine with no local sound player - a Windows computer - plays the chime and the spoken notification in the JawnOS window that is open instead. The desktop app lets that sound start on its own, so an alarm still rings with no one at the screen; a plain browser tab waits for a touch before it may make a sound, so keep the window open there. Music, calls and screening already play in the browser on every machine. With no window open, a machine with no player has no sound.',
 			'The taskbar can carry a Notifications widget: a bell with a count of what has arrived since the list was last opened. A press opens a small panel with the newest notices and a search box; press a notice there to open its appointment window, and Open Notifications at the foot opens this app. The count clears when the panel or the app is opened, on every machine: the mark belongs to the house, not to one browser. Add items -> Widgets puts the bell on the bar or takes it off, its right-click menu chooses Icon, Icon and status, or Disabled.',
+			'A coding agent can ask you a multiple-choice question. Its notice carries the question and its answers as pills under the row in the bell\'s panel; the same answers ride on the phone notification as its own buttons, up to three of them. Pressing an answer is one-shot: the first answer counts, the notice is removed and the run goes on, and a pill already answered stays on screen but shut so the same question cannot be answered twice after a reload. The row\'s own press still opens the app it came from, and a phone notification for a question names the agent\'s thread so a tap opens that conversation.',
 		],
 		steps => [
 			'Open Notifications from the start menu, or press the bell widget in the taskbar and then Open Notifications.',
@@ -589,6 +590,7 @@ $topic{'notifications'} = {
 			'Press a notice, or a row in the bell\'s panel, to open that app\'s appointment window; press its X to remove it, or Remove all to clear the filtered list.',
 			'Press a rising notice card to open the app it came from, or its X to dismiss it.',
 			'Add the Notifications widget under the taskbar\'s Add items -> Widgets; its count clears on every machine when you open the list.',
+			'When a coding agent asks a question, press one of the pills under its notice in the bell\'s panel, or one of the answers on the phone notification; only the first answer counts and the notice then goes away.',
 		],
 		related => [ 'taskbar', 'configure', 'clock' ]
 	};

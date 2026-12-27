@@ -600,6 +600,14 @@ sub action_25150 {
 	# The mark is the house's, so every machine's bell counts from the same
 	# moment: a notice read on the phone is read on the laptop too.
 	my $seen = eval { &subs::setting_grabber({ app => 'notifications', setting => 'seen', device => 'all' }) } || 0;
+	# A notice a coding agent's question posted carries the question too, so the
+	# panel can draw the pills under its row; a notice no run is asking about
+	# carries nothing extra.
+	foreach my $row ( @{$rows} ) {
+		next unless ref $row eq 'HASH';
+		my $q = _notification_choice_question($row->{'uuid'});
+		$row->{'question'} = $q if ref $q eq 'HASH';
+	}
 	$c->render(json => { ok => 1, total => scalar(@{$rows}), seen => $seen + 0, notifications => $rows });
 }
 
@@ -1225,6 +1233,110 @@ sub action_99841 {
 		return $c->render(json => { ok => 0, error => 'bridge_unavailable' });
 	}
 	$c->render(json => { ok => 1, started => 1, result => $result });
+}
+
+# The question a notification uuid is asking, joined into the status route: the
+# run, its options and whether the person has answered (so a reload cannot offer
+# the same pills again). Nothing is returned for a uuid no run is asking under.
+sub _notification_choice_question {
+	my ($uuid) = @_;
+	return undef unless defined $uuid && $uuid =~ /^[A-Za-z0-9_-]+$/;
+	my $raw = eval { &subs::setting_grabber({ app => '__president', setting => 'coding_choice_' . $uuid }) };
+	return undef unless defined $raw && length $raw;
+	my $rec = eval { decode_json($raw) };
+	return undef unless ref $rec eq 'HASH' && defined $rec->{'run'} && $rec->{'run'} =~ /^[0-9]+$/;
+	my $run = $rec->{'run'} + 0;
+	my $state = eval { &subs::coding_run_state_load($run) };
+	return undef unless ref $state eq 'HASH';
+	my $pq = $state->{'pending_question'};
+	return undef unless ref $pq eq 'HASH' && ref $pq->{'options'} eq 'ARRAY';
+	# Answered once the run has moved on, or once a verdict is sitting in the slot.
+	my $answered = ($rec->{'answered'} ? 1 : 0)
+		|| ((($state->{'state'} // '') eq 'awaiting_approval') ? 0 : 1);
+	my $verdict = eval { &subs::setting_grabber({ app => '__president', setting => 'coding_verdict_' . $run }) } || '';
+	$answered = 1 if defined $verdict && length $verdict;
+	return {
+		run          => $run,
+		conversation => $rec->{'conversation'} // '',
+		options      => [ map { { key => $_->{'key'}, label => $_->{'label'} } } grep { ref $_ eq 'HASH' } @{$pq->{'options'}} ],
+		answered     => $answered ? 1 : 0,
+	};
+}
+
+# POST (or GET) /manager/notifications/choice
+#
+# The person answers a coding agent's multiple-choice question: from a pill
+# under the notice in the taskbar panel, or from one of the phone notification's
+# own buttons (which opens this path in the app's web view). The notification
+# uuid names the run that asked, so a forged uuid cannot answer another thread;
+# the choice must be one the run is still offering; and only the first answer
+# is taken, so a reloaded panel or a second press cannot overwrite it. The
+# notice is cleared and the open panels are told, so the row goes away at once.
+sub action_99848 { return _notification_choice_answer(shift); }
+sub action_99849 { return _notification_choice_answer(shift); }
+
+sub _notification_choice_answer {
+	my $c = shift;
+	my $uuid   = $c->param('uuid')   // '';
+	my $choice = $c->param('choice') // '';
+	my $run    = $c->param('run')    // '';
+	$uuid =~ s/^\s+|\s+$//g;
+	$choice =~ s/[^A-Za-z0-9_-]//g;
+	$choice = substr($choice, 0, 40);
+	my $wants_json = $c->param('json') ? 1 : 0;
+	my $accept = $c->req->headers->accept // '';
+	$wants_json = 1 if !$c->param('json') && $accept =~ /json/i;
+	$wants_json = 1 if $c->req->method eq 'POST';
+	my $answer = sub {
+		my ($out) = @_;
+		if ($wants_json) {
+			return $c->render(json => $out);
+		}
+		my $status = $out->{'ok'} ? '200 OK' : '409 Conflict';
+		my $words = $out->{'ok'} ? 'Answered - you can close this.' : 'That answer was not taken.';
+		$c->render(text => '<!doctype html><meta charset="utf-8"><title>' . $words
+			. '</title><p>' . $words . '</p>', status => $status);
+		return;
+	};
+	return $answer->({ ok => 0, error => 'uuid_required' }) unless $uuid =~ /^notevent-[0-9a-f]{32}$/;
+	my $raw = eval { &subs::setting_grabber({ app => '__president', setting => 'coding_choice_' . $uuid }) };
+	return $answer->({ ok => 0, error => 'not waiting for that answer' }) unless defined $raw && length $raw;
+	my $rec = eval { decode_json($raw) };
+	return $answer->({ ok => 0, error => 'not waiting for that answer' })
+		unless ref $rec eq 'HASH' && defined $rec->{'run'} && $rec->{'run'} =~ /^[0-9]+$/;
+	my $id = $rec->{'run'} + 0;
+	return $answer->({ ok => 0, error => 'not waiting for that answer' })
+		if length $run && $run !~ /^[0-9]+$/;
+	return $answer->({ ok => 0, error => 'not waiting for that answer' })
+		if length $run && ($run + 0) != $id;
+	if ($rec->{'answered'}) {
+		return $answer->({ ok => 0, error => 'already answered', run => $id, choice => $rec->{'answered'} });
+	}
+	my $state = &subs::coding_run_state_load($id);
+	my $pq = (ref $state eq 'HASH') ? $state->{'pending_question'} : undef;
+	return $answer->({ ok => 0, error => 'not waiting for that answer' })
+		unless ref $state eq 'HASH' && ($state->{'state'} // '') eq 'awaiting_approval'
+			&& ref $pq eq 'HASH' && ref $pq->{'options'} eq 'ARRAY';
+	my $ok_choice = grep { ref $_ eq 'HASH' && defined $_->{'key'} && $_->{'key'} eq $choice } @{$pq->{'options'}};
+	return $answer->({ ok => 0, error => 'not waiting for that answer' }) unless $ok_choice && length $choice;
+	# Claim the slot: the first answer wins, and a slot already holding one
+	# means somebody answered before this press landed.
+	my $slot = 'coding_verdict_' . $id;
+	my $had = eval { &subs::setting_grabber({ app => '__president', setting => $slot }) };
+	$had = defined $had ? "$had" : '';
+	if (length $had) {
+		return $answer->({ ok => 0, error => 'already answered', run => $id, choice => $rec->{'answered'} // '' });
+	}
+	&subs::coding_verdict_set($id, 'choice:' . $choice);
+	$rec->{'answered'} = $choice;
+	$rec->{'answered_at'} = &subs::rightNow();
+	eval { &subs::setting_setter({ app => '__president', setting => 'coding_choice_' . $uuid, value => encode_json($rec) }) };
+	# Clear the shade and the house row, and tell the open taskbar panel to drop
+	# the row it drew.
+	eval { &subs::device_call('notification.remove', { id => $uuid }) };
+	eval { &subs::db_delete('notifications', { uuid => $uuid }) };
+	eval { &Websocket::send('server', { type => 'notification_seen', uuid => $uuid, choice => $choice, run => $id }) };
+	return $answer->({ ok => 1, run => $id, choice => $choice, conversation => $rec->{'conversation'} // '' });
 }
 
 1;

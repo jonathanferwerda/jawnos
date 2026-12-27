@@ -1098,20 +1098,38 @@ $(function () {
 $(function () {
 	var app = '';
 	var timestamp = '';
+	var conversation = '';
 	try {
 		var params = new URLSearchParams(location.search);
 		app = params.get('app') || '';
 		timestamp = params.get('timestamp') || '';
+		conversation = params.get('conversation') || '';
 	} catch (e) { return; }
 	if (!app) { return; }
 	timestamp = parseInt(timestamp, 10) || '';
+	// A notice about one coding conversation names it, so the desk opens that
+	// thread rather than the app's front door: keep the name for the IDE chunk
+	// (which loads lazily) and drop it from the address with app and timestamp.
+	conversation = String(conversation || '').replace(/[^A-Za-z0-9_.-]/g, '');
 	try {
 		var u = new URL(location.href);
 		u.searchParams.delete('app');
 		u.searchParams.delete('timestamp');
+		u.searchParams.delete('conversation');
 		history.replaceState(null, '', u.pathname + (u.searchParams.toString() ? '?' + u.searchParams.toString() : ''));
 	} catch (e) { }
 	if (typeof appointmentGrabber === 'function') { appointmentGrabber(app, timestamp, 'notification'); }
+	if (conversation) {
+		var convTries = 0;
+		var convTimer = setInterval(function () {
+			convTries += 1;
+			if (typeof ideAgentOpenConversation === 'function') {
+				clearInterval(convTimer);
+				ideAgentOpenConversation(conversation);
+			}
+			else if (convTries > 120) { clearInterval(convTimer); }
+		}, 100);
+	}
 });
 
 /* The handheld's Home button is KEY_HOME (the input daemon sends it). One press
