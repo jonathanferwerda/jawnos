@@ -532,6 +532,7 @@ my $search_blob = sub {
 		<div class="claim_peasantry_team_slot claim_peasantry_team_slot_<%= $tcol %>" style="--claim-team-row:<%= $trow %>">
 		<% my @members = @{ (ref $t->{'members'} eq 'ARRAY') ? $t->{'members'} : [] };
 		   my @assigns = @{ (ref $t->{'assignments'} eq 'ARRAY') ? $t->{'assignments'} : [] };
+		   my @queue = @{ (ref $t->{'queue'} eq 'ARRAY') ? $t->{'queue'} : [] };
 		   my @mailbox = @{ (ref $t->{'mailbox'} eq 'ARRAY') ? $t->{'mailbox'} : [] };
 		   my $age = time() - int($t->{'updated_at'} || 0); $age = 0 if $age < 0; %>
 		<div class="claim_team" data-team-id="<%= $t->{'id'} %>">
@@ -542,6 +543,7 @@ my $search_blob = sub {
 				<% if (length($t->{'task'} // '')) { %><span><%= $t->{'task'} %></span><% } %>
 				<span class="claim_meta_right"><%= $dur->($age) %> <%= &subs::ui('since last update') %></span>
 				<% if (!@members) { %><button type="button" class="claim_team_delete" title="<%= &subs::ui('Delete empty team') %>" aria-label="<%= &subs::ui('Delete empty team') %>">×</button><% } %>
+				<% if (@members) { %><button type="button" class="claim_team_play" data-team-id="<%= $t->{'id'} %>" title="<%= &subs::ui('Send the assigned jobs to the coding agent') %>" aria-label="<%= &subs::ui('Play assigned jobs') %>"><%= &subs::ui('Play') %></button><% } %>
 				<% if (@members) { %><button type="button" class="claim_team_close" title="<%= &subs::ui('Close team') %>" aria-label="<%= &subs::ui('Close team') %>"><%= &subs::ui('Close team') %></button><% } %>
 			</div>
 			<% if (@members) { %>
@@ -571,6 +573,20 @@ my $search_blob = sub {
 						<td><%= length($m->{'thread'} // '') ? $m->{'thread'} : '-' %></td>
 						<td><%= length($m->{'host'} // '') ? $m->{'host'} : '-' %></td>
 						<td><%= $seen > 0 ? $dur->($seen_age) : '-' %></td>
+					</tr>
+					<% } %>
+				</tbody>
+			</table>
+			<% } %>
+			<% if (@queue) { %>
+			<table class="claim_team_queue">
+				<thead><tr><th><%= &subs::ui('Assigned job') %></th><th><%= &subs::ui('State') %></th><th><%= &subs::ui('Thread') %></th></tr></thead>
+				<tbody>
+					<% foreach my $qe (@queue) { %>
+					<tr class="claim_team_queue_row" data-job-id="<%= $qe->{'job'} %>">
+						<td><%= $qe->{'job'} %></td>
+						<td class="claim_team_status"><%= length($qe->{'state'} // '') ? $qe->{'state'} : 'queued' %></td>
+						<td><%= length($qe->{'thread'} // '') ? $qe->{'thread'} : '-' %></td>
 					</tr>
 					<% } %>
 				</tbody>

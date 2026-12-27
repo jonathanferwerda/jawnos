@@ -1,0 +1,172 @@
+#!/usr/bin/perl
+# tests-for: lib/JawnOS/Domain/Intelligence.pm lib/JawnOS/Domain/AgentTeamsAssign.pm lib/JawnOS/Domain/AgentTeams.pm lib/JawnOS/Domain/Loader.pm lib/JawnOS/Controller/manager_intelligence.pm lib/JawnOS/Routes/manager_intelligence.pm templates/apps/intelligence/claim_board.html.ep templates/ide.html.ep public/js/manager/ide_agent.js perl/help/topics_apps.pl docs/agent-teams.md
+# covers:    Peasantry S17 (board job 00000424): the Claims context menu's
+#            Assign to team submenu (prefer right, fall back left) and the
+#            Teams board Play button that runs through a team's assigned jobs
+#            sending each pending job to the coding agent.
+#
+# suite: fresh-perl
+# The queue/play helpers take the shared board lock; run in a clean interpreter.
+
+use strict;
+use warnings;
+use utf8;
+
+use Cwd qw(abs_path);
+use File::Path qw(make_path);
+use File::Slurp qw(read_file write_file);
+use File::Temp qw(tempdir);
+use FindBin;
+use JSON::PP ();
+use Test::More;
+
+my $root = abs_path("$FindBin::Bin/..");
+chdir $root or die "cannot chdir to $root: $!";
+require "$root/lib/JawnOS/Domain/Loader.pm";
+require "$root/lib/JawnOS/Domain/AgentTeams.pm";
+require "$root/lib/JawnOS/Domain/AgentTeamsAssign.pm";
+require "$root/lib/JawnOS/Domain/Intelligence.pm";
+
+my $JSON = JSON::PP->new->utf8->canonical;
+my $common = tempdir(CLEANUP => 1);
+my $base = "$common/agent-claims";
+make_path("$base/jobs");
+
+sub write_json {
+	my ($path, $data) = @_;
+	open(my $fh, '>:raw', $path) or die "cannot write $path: $!";
+	print $fh $JSON->encode($data);
+	close $fh;
+	return $path;
+}
+
+write_json("$base/jobs/00000500.json", { id => '00000500', title => 'first job', status => 'open' });
+write_json("$base/jobs/00000501.json", { id => '00000501', title => 'second job', status => 'open' });
+write_json("$base/jobs/00000502.json", { id => '00000502', title => 'done job', status => 'done' });
+
+my ($team, $terr) = subs::agent_team_create($common, id => 'web', leader => 'lead-play', root_job => '00000500');
+ok(ref $team eq 'HASH' && !$terr, 'team web created') or diag($terr // '');
+subs::agent_team_add_member($common, 'web', 'worker-a', role => 'worker');
+
+# ---- list teams for the submenu ---------------------------------------------
+my $tl = subs::intelligence_claim_team_list(common => $common);
+is($tl->{ok}, 1, 'team list is ok');
+my @ids = map { $_->{id} } @{ $tl->{teams} || [] };
+is_deeply(\@ids, ['web'], 'the team list names web');
+is($tl->{teams}[0]{leader}, 'lead-play', 'the team list carries the leader');
+is($tl->{teams}[0]{members}, 2, 'the team list counts members');
+
+# ---- queue a job on the team (Assign to team) --------------------------------
+my $q1 = subs::intelligence_claim_team_queue('web', '00000500', common => $common);
+is($q1->{ok}, 1, 'job 00000500 queued on web') or diag($q1->{error} // '');
+my $q2 = subs::intelligence_claim_team_queue('web', '00000501', common => $common);
+is($q2->{ok}, 1, 'job 00000501 queued on web') or diag($q2->{error} // '');
+my $q1again = subs::intelligence_claim_team_queue('web', '00000500', common => $common);
+is($q1again->{ok}, 1, 're-queuing is accepted');
+my ($qlist) = subs::agent_team_queue_list($common, 'web');
+is_deeply([ map { $_->{job} } @$qlist ], [ '00000500', '00000501' ], 'the queue is ordered and deduplicated');
+my $qdone = subs::intelligence_claim_team_queue('web', '00000502', common => $common);
+is($qdone->{ok}, 0, 'a done job is refused');
+like($qdone->{error} // '', qr/done/i, 'the done refusal says why');
+my $qmissing = subs::intelligence_claim_team_queue('web', '00000599', common => $common);
+is($qmissing->{ok}, 0, 'a missing job is refused');
+my $qnoteam = subs::intelligence_claim_team_queue('no-team', '00000500', common => $common);
+is($qnoteam->{ok}, 0, 'an unknown team is refused');
+
+# ---- Play runs through the queue sending each pending job to the agent ------
+my @started;
+local *subs::intelligence_claim_thread_start = sub {
+	my ($id, %o) = @_;
+	push @started, { id => $id, team => ($o{team} // '') };
+	if ($id eq '00000501') {
+		return { ok => 0, id => $id, error => 'Not ready: blocked on 00000500', blockers => [ { id => '00000500' } ] };
+	}
+	return { ok => 1, id => $id, conversation => 'slice-' . $id, host => 'local', run => 900 + length($id), queued => 1 };
+};
+
+my $played = subs::intelligence_claim_team_play('web', common => $common);
+is($played->{ok}, 1, 'play is ok') or diag($played->{error} // '');
+is(scalar(@started), 2, 'play called thread start for both queued jobs');
+is($started[0]{id}, '00000500', 'the first queued job was started first');
+is($started[0]{team}, 'web', 'thread start received the team so the worker joins the roster');
+is($started[1]{id}, '00000501', 'the second queued job was attempted next');
+is(scalar(@{ $played->{started} }), 1, 'one job started');
+is(scalar(@{ $played->{skipped} }), 1, 'the blocked job is skipped with its reason');
+like($played->{skipped}[0]{reason} // '', qr/Not ready/i, 'the skipped reason is the gate message');
+is(scalar(@{ $played->{failed} }), 0, 'no job failed');
+
+my ($qlist2) = subs::agent_team_queue_list($common, 'web');
+is($qlist2->[0]{state}, 'started', 'the started job is marked on the queue');
+is($qlist2->[0]{thread}, 'slice-00000500', 'the started job records its thread');
+is($qlist2->[1]{state}, 'queued', 'the blocked job stays queued for the next Play');
+
+# A second Play does not restart the job that already started.
+my $played2 = subs::intelligence_claim_team_play('web', common => $common);
+is($played2->{ok}, 1, 'second play is ok');
+is(scalar(@started), 3, 'only the still-pending job was attempted again');
+is($started[2]{id}, '00000501', 'the second play retried the blocked job');
+is(scalar(@{ $played2->{skipped} }), 2, 'the started job and the still-blocked job are reported skipped');
+my @reasons2 = map { $_->{reason} // '' } @{ $played2->{skipped} };
+like($reasons2[0] // '', qr/already started/, 'the skip says already started for the finished job');
+like($reasons2[1] // '', qr/Not ready/i, 'the still-blocked job keeps its gate reason');
+
+# ---- the board payload shapes the queue and the job on assignments -----------
+my $board_probe = do {
+	# Shape a team from the roster the same way the board does.
+	my ($roster) = subs::agent_team_load($common, 'web');
+	my $q = (ref $roster->{'queue'} eq 'ARRAY') ? $roster->{'queue'} : [];
+	$q;
+};
+ok(@$board_probe >= 2, 'the roster carries the queue the board reads');
+
+# ---- routes, controller, template, JS, styles, help and docs -----------------
+my $routes = read_file("$root/lib/JawnOS/Routes/manager_intelligence.pm");
+like($routes, qr/\[\s*92037\s*,\s*'get'\s*,\s*'\/manager\/intelligence\/claims\/teams'\s*,\s*'action_92037'\s*\]/,
+	'the teams route is 92037 GET /manager/intelligence/claims/teams');
+like($routes, qr/\[\s*92038\s*,\s*'post'\s*,\s*'\/manager\/intelligence\/claims\/team\/queue'\s*,\s*'action_92038'\s*\]/,
+	'the queue route is 92038 POST /manager/intelligence/claims/team/queue');
+like($routes, qr/\[\s*92039\s*,\s*'post'\s*,\s*'\/manager\/intelligence\/claims\/team\/play'\s*,\s*'action_92039'\s*\]/,
+	'the play route is 92039 POST /manager/intelligence/claims/team/play');
+my $controller = read_file("$root/lib/JawnOS/Controller/manager_intelligence.pm");
+like($controller, qr/sub\s+action_92037\b/, 'the controller defines the teams action');
+like($controller, qr/sub\s+action_92038\b/, 'the controller defines the queue action');
+like($controller, qr/sub\s+action_92039\b/, 'the controller defines the play action');
+like($controller, qr/intelligence_claim_team_list/, 'the teams action calls intelligence_claim_team_list');
+like($controller, qr/intelligence_claim_team_queue/, 'the queue action calls intelligence_claim_team_queue');
+like($controller, qr/intelligence_claim_team_play/, 'the play action calls intelligence_claim_team_play');
+
+my $intel = read_file("$root/lib/JawnOS/Domain/Intelligence.pm");
+like($intel, qr/sub intelligence_claim_team_list\b/, 'Intelligence.pm defines intelligence_claim_team_list');
+like($intel, qr/sub intelligence_claim_team_queue\b/, 'Intelligence.pm defines intelligence_claim_team_queue');
+like($intel, qr/sub intelligence_claim_team_play\b/, 'Intelligence.pm defines intelligence_claim_team_play');
+like($intel, qr/queue => \\\@queue/, 'the shaped team carries its queue');
+my $loader = read_file("$root/lib/JawnOS/Domain/Loader.pm");
+like($loader, qr/agent_team_queue_job/, 'Loader maps agent_team_queue_job');
+like($loader, qr/intelligence_claim_team_play/, 'Loader maps intelligence_claim_team_play');
+
+my $board = read_file("$root/templates/apps/intelligence/claim_board.html.ep");
+like($board, qr/claim_team_play/, 'a team card has a Play button');
+like($board, qr/claim_team_queue/, 'a team card shows its assigned jobs table');
+like($board, qr/data-team-id="<%= \$t->\{'id'\} %>"[^>]*data-team-id|class="claim_team_play"/, 'the Play button carries the team id');
+my $ide = read_file("$root/templates/ide.html.ep");
+like($ide, qr/\.ide_claim_submenu\b/, 'the IDE styles the Assign to team submenu');
+like($ide, qr/\.claim_team_play\b/, 'the IDE styles the Play button');
+my $js = read_file("$root/public/js/manager/ide_agent.js");
+like($js, qr/Assign to team/, 'the Claims menu offers Assign to team');
+like($js, qr/ideClaimTeamSubmenuToggle/, 'the submenu has one open function');
+like($js, qr/ideClaimPlayTeam/, 'the Play button has one handler');
+like($js, qr/\/manager\/intelligence\/claims\/teams/, 'the submenu loads the teams route');
+like($js, qr/\/manager\/intelligence\/claims\/team\/queue/, 'a team click posts the queue route');
+like($js, qr/\/manager\/intelligence\/claims\/team\/play/, 'the Play button posts the play route');
+like($js, qr/a\.right \+ 2/, 'the submenu prefers the right side');
+like($js, qr/a\.left - w - 2/, 'the submenu mirrors to the left when there is no room');
+like($js, qr/claim_team_play/, 'the JS binds the Play button');
+my $help = read_file("$root/perl/help/topics_apps.pl");
+like($help, qr/'Play'/, 'the help topic lists the Play control');
+like($help, qr/Assign to team/, 'the help topic names Assign to team');
+like($help, qr/Play the team's assigned jobs|Play the team\\'s assigned jobs/, 'the help summary names playing the assigned jobs');
+my $docs = read_file("$root/docs/agent-teams.md");
+like($docs, qr/Peasantry S17/, 'docs/agent-teams.md records the S17 work');
+like($docs, qr/intelligence_claim_team_play/, 'docs/agent-teams.md records intelligence_claim_team_play');
+
+done_testing();

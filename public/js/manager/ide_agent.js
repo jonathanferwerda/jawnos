@@ -2434,6 +2434,18 @@ $(document).on('click', '#ide_claims .claim_peasant_remove', function (e) {
 		el.closest('#ide_claims'), ideAgentT('Removing…'), ideAgentT('Worker removed'));
 });
 
+$(document).on('click', '#ide_claims .claim_team_play', function (e) {
+	e.preventDefault();
+	e.stopPropagation();
+	var btn = $(this);
+	var team = btn.attr('data-team-id') || btn.closest('.claim_team').attr('data-team-id') || '';
+	if (!team) { return; }
+	if (btn.data('busy')) { return; }
+	btn.data('busy', 1).prop('disabled', true);
+	ideClaimPlayTeam(team, btn.closest('#ide_claims'));
+	setTimeout(function () { btn.data('busy', 0).prop('disabled', false); }, 1200);
+});
+
 $(document).on('click', '#ide_claims .claim_team_delete', function (e) {
 	e.preventDefault();
 	e.stopPropagation();
@@ -2993,8 +3005,150 @@ function ideClaimPromptToAgent(id, win, prompt) {
 	ideClaimPromptFetch(id, go);
 }
 
+var ide_claim_submenu = null;
+var ide_claim_submenu_timer = null;
+
+function ideClaimSubmenuClose() {
+	if (ide_claim_submenu_timer) { clearTimeout(ide_claim_submenu_timer); ide_claim_submenu_timer = null; }
+	if (ide_claim_submenu) { ide_claim_submenu.remove(); ide_claim_submenu = null; }
+}
+
 function ideClaimMenuClose() {
+	ideClaimSubmenuClose();
 	if (ide_claim_menu) { ide_claim_menu.remove(); ide_claim_menu = null; }
+}
+
+// The Assign to team submenu loads every team from the claims teams route and
+// opens beside the item: to the right when there is room, else mirrored to the
+// left. A team click posts the job to the team's job queue; the Teams board
+// Play button then runs through that queue.
+function ideClaimTeamSubmenuToggle(id, anchor) {
+	anchor = anchor && anchor.length ? anchor : $();
+	if (ide_claim_submenu) {
+		if (anchor.length && ide_claim_submenu.data('anchor') === anchor[0]) { return; }
+		ideClaimSubmenuClose();
+	}
+	id = String(id || '');
+	var sub = $('<div class="ide_claim_submenu" role="menu"></div>');
+	sub.append($('<div class="ide_claim_submenu_title"></div>').text(ideAgentT('Assign to team')));
+	var loading = $('<div class="ide_claim_submenu_empty"></div>').text(ideAgentT('Loading teams…'));
+	sub.append(loading);
+	$('body').append(sub);
+	ide_claim_submenu = sub;
+	sub.data('anchor', anchor.length ? anchor[0] : null);
+	var place = function () {
+		var a = anchor && anchor.length ? anchor[0].getBoundingClientRect() : null;
+		var w = sub.outerWidth() || 190;
+		var h = sub.outerHeight() || 120;
+		var vw = window.innerWidth || 0;
+		var vh = window.innerHeight || 0;
+		var left = a ? (a.right + 2) : 0;
+		if (!a || left + w > vw - 6) { left = a ? (a.left - w - 2) : 0; }
+		left = Math.max(6, Math.min(left, vw - w - 6));
+		var top = a ? a.top : 0;
+		top = Math.max(6, Math.min(top, vh - h - 6));
+		sub.css({ left: left + 'px', top: top + 'px' });
+	};
+	place();
+	var hoverIn = function () {
+		if (ide_claim_submenu_timer) { clearTimeout(ide_claim_submenu_timer); ide_claim_submenu_timer = null; }
+	};
+	sub.on('mouseenter', hoverIn);
+	$.ajax({
+		url: '/manager/intelligence/claims/teams',
+		type: 'GET',
+		dataType: 'json',
+		cache: false,
+		success: function (r) {
+			if (ide_claim_submenu !== sub) { return; }
+			var teams = (r && r.ok && r.teams) ? r.teams : [];
+			loading.remove();
+			if (!teams.length) {
+				sub.append($('<div class="ide_claim_submenu_empty"></div>').text(ideAgentT('No teams yet.')));
+				place();
+				return;
+			}
+			$.each(teams, function (i, t) {
+				var tid = String((t && t.id) || '');
+				if (!tid) { return; }
+				var b = $('<button type="button" role="menuitem" class="ide_claim_submenu_team"></button>')
+					.text(tid)
+					.attr('title', ideAgentT('Assign to team') + ' ' + tid)
+					.on('click', function (e) {
+						e.preventDefault();
+						e.stopPropagation();
+						ideClaimMenuClose();
+						ideClaimTeamQueue(tid, id);
+					});
+				sub.append(b);
+			});
+			place();
+		},
+		error: function () {
+			if (ide_claim_submenu !== sub) { return; }
+			loading.remove();
+			sub.append($('<div class="ide_claim_submenu_empty"></div>').text(ideAgentT('The teams could not be read.')));
+			place();
+		}
+	});
+}
+
+function ideClaimTeamQueue(team, id) {
+	team = String(team || '');
+	id = String(id || '');
+	if (!team || !id) { return; }
+	$.ajax({
+		url: '/manager/intelligence/claims/team/queue',
+		type: 'POST',
+		dataType: 'json',
+		data: { team: team, job: id },
+		success: function (r) {
+			if (r && r.ok) {
+				ideClaimAgentNote(ideAgentT('Assigned job ') + id + ' → ' + team);
+				ideClaimsNudge();
+			} else {
+				ideClaimAgentNote((r && r.error) || ideAgentT('The job could not be assigned to the team.'));
+			}
+		},
+		error: function (xhr) {
+			var r = xhr && xhr.responseJSON;
+			ideClaimAgentNote((r && r.error) || ideAgentT('The job could not be assigned to the team.'));
+		}
+	});
+}
+
+function ideClaimPlayTeam(team, pane) {
+	team = String(team || '');
+	if (!team) { return; }
+	ideTeamNotice(pane, ideAgentT('Sending the team\'s assigned jobs to the coding agent…'), true);
+	var data = { team: team };
+	var host = $('#ide .ide_agent_host_pick').val() || '';
+	if (host) { data.host = host; }
+	var source = ideClaimSourceConversation();
+	if (source) { data.source = source; }
+	$.ajax({
+		url: '/manager/intelligence/claims/team/play',
+		type: 'POST',
+		dataType: 'json',
+		data: data,
+		success: function (r) {
+			if (!r) { ideTeamNotice(pane, ideAgentT('The team could not play.'), false); return; }
+			var started = (r.started || []).length;
+			var skipped = (r.skipped || []).length;
+			var failed = (r.failed || []);
+			var msg = ideAgentT('Started ') + started + ideAgentT(' assigned job(s)');
+			if (skipped) { msg += ', ' + skipped + ' ' + ideAgentT('skipped'); }
+			if (failed.length) {
+				msg += ' · ' + failed.map(function (f) { return (f.id || '') + ': ' + (f.error || ''); }).join('; ');
+			}
+			ideTeamNotice(pane, msg, !failed.length);
+			ideClaimsNudge(pane.closest('.wind'));
+		},
+		error: function (xhr) {
+			var r = xhr && xhr.responseJSON;
+			ideTeamNotice(pane, (r && r.error) || ideAgentT('The team could not play.'), false);
+		}
+	});
 }
 
 function ideClaimMenuButton(label, hint, handler) {
@@ -3007,6 +3161,19 @@ function ideClaimMenuButton(label, hint, handler) {
 			ideClaimMenuClose();
 			handler();
 		});
+}
+
+function ideClaimMenuSubmenuButton(label, hint, id, handler) {
+	var b = $('<button type="button" role="menuitem" class="ide_claim_submenu_item" aria-haspopup="menu" aria-expanded="false"></button>')
+		.text(ideAgentT(label) + ' ▸')
+		.attr('hint', ideAgentT(hint));
+	b.on('mouseenter', function () { handler(id, b); });
+	b.on('click', function (e) {
+		e.preventDefault();
+		e.stopPropagation();
+		handler(id, b);
+	});
+	return b;
 }
 
 function ideClaimMenuShow(x, y, id, thread, host) {
@@ -3022,6 +3189,7 @@ function ideClaimMenuShow(x, y, id, thread, host) {
 		menu.append(ideClaimMenuButton('Send to Agent', 'Start a coding thread for this slice now', function () { ideClaimSendToAgent(id); }));
 		menu.append(ideClaimMenuButton('Prompt to Agent', 'Fill a new agent conversation with this slice prompt', function () { ideClaimPromptToAgent(id); }));
 	}
+	menu.append(ideClaimMenuSubmenuButton('Assign to team', 'Add this job to a team\'s assigned jobs', id, function (jid, anchor) { ideClaimTeamSubmenuToggle(jid, anchor); }));
 	$('body').append(menu);
 	var w = menu.outerWidth() || 170;
 	var h = menu.outerHeight() || 80;
@@ -3468,10 +3636,10 @@ $(window).on('resize', function () {
 });
 
 $(document).on('click', function (e) {
-	if (ide_claim_menu && !$(e.target).closest('.ide_claim_menu').length) { ideClaimMenuClose(); }
+	if (ide_claim_menu && !$(e.target).closest('.ide_claim_menu').length && !$(e.target).closest('.ide_claim_submenu').length) { ideClaimMenuClose(); }
 });
 $(document).on('contextmenu', function (e) {
-	if (ide_claim_menu && !$(e.target).closest(ide_claim_menu_sel).length && !$(e.target).closest('.ide_claim_menu').length) { ideClaimMenuClose(); }
+	if (ide_claim_menu && !$(e.target).closest(ide_claim_menu_sel).length && !$(e.target).closest('.ide_claim_menu').length && !$(e.target).closest('.ide_claim_submenu').length) { ideClaimMenuClose(); }
 });
 $(document).on('keydown', function (e) {
 	if (e.key === 'Escape' && ide_claim_menu) { ideClaimMenuClose(); }

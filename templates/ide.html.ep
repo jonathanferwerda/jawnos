@@ -330,6 +330,8 @@
 	#ide_claims .claim_team_assign_form { display:flex; flex-wrap:wrap; gap:6px; align-items:center; margin:6px 0; }
 	#ide_claims .claim_team_assign_form select, #ide_claims .claim_team_assign_form input { min-width:86px; padding:3px 6px; border:1px solid var(--line); border-radius:6px; background:var(--panel); color:inherit; font:inherit; font-size:12px; }
 	#ide_claims .claim_team_make_leader { padding:0 5px; font-size:11px; }
+	#ide_claims .claim_team_play { padding:1px 7px; font-size:12px; }
+	#ide_claims .claim_team_play:hover { border-color:var(--ide-accent); }
 	#ide_claims .claim_peasantry_commons { position:relative; grid-column:2; grid-row:1 / span var(--claim-commons-rows, 1); padding:12px; border:1px solid var(--line); border-radius:16px; background:radial-gradient(circle at 50% 35%, color-mix(in srgb, var(--ide-accent) 18%, transparent), var(--panel-2, var(--panel)) 68%); overflow:hidden; min-width:0; }
 	#ide_claims .claim_peasantry_commons::before { content:''; position:absolute; inset:7px; border:1px dashed var(--line); border-radius:50%; pointer-events:none; opacity:.55; }
 	#ide_claims .claim_peasantry_commons_head { display:flex; flex-wrap:wrap; gap:8px; align-items:baseline; justify-content:center; margin-bottom:4px; }
@@ -441,6 +443,11 @@
 	.ide_claim_menu { position: fixed; z-index: 4000; min-width: 170px; padding: 4px; background: var(--panel); border: 1px solid var(--line); border-radius: 9px; box-shadow: 0 8px 26px rgba(0,0,0,.28); }
 	.ide_claim_menu button { display: block; width: 100%; box-sizing: border-box; text-align: left; border: 0; background: transparent; color: var(--ink); font: inherit; font-size: 13px; padding: 7px 9px; border-radius: 6px; cursor: var(--jawnos-cursor-pointer, pointer); }
 	.ide_claim_menu button:hover { background: var(--panel-2); }
+	.ide_claim_submenu { position: fixed; z-index: 4001; min-width: 190px; max-height: 60vh; overflow-y: auto; padding: 4px; background: var(--panel); border: 1px solid var(--line); border-radius: 9px; box-shadow: 0 8px 26px rgba(0,0,0,.28); }
+	.ide_claim_submenu_title { padding: 5px 9px; font-size: 11.5px; opacity: .7; text-transform: uppercase; letter-spacing: .04em; }
+	.ide_claim_submenu button { display: block; width: 100%; box-sizing: border-box; text-align: left; border: 0; background: transparent; color: var(--ink); font: inherit; font-size: 13px; padding: 7px 9px; border-radius: 6px; cursor: var(--jawnos-cursor-pointer, pointer); }
+	.ide_claim_submenu button:hover { background: var(--panel-2); }
+	.ide_claim_submenu_empty { padding: 6px 9px; font-size: 12px; opacity: .75; }
 	/* Land mode: the developer landing queue fills the pane. The card styles live
 	   here because the Configure card styles it used to borrow exist only while
 	   that window is open. */

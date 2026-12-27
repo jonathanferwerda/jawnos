@@ -1896,4 +1896,75 @@ sub action_92036 {
 	});
 }
 
+# GET /manager/intelligence/claims/teams
+#
+# The team ids for the Claims context menu's Assign to team submenu. Read only:
+# it loads the same roster list the Teams pill draws.
+sub action_92037 {
+	my $c = shift;
+	my $ans = eval { &subs::intelligence_claim_team_list() }
+		|| { ok => 0, teams => [], error => 'the teams could not be read' };
+	$c->render(json => {
+		ok => ($ans->{'ok'} ? 1 : 0),
+		teams => ($ans->{'teams'} || []),
+		($ans->{'error'} ? (error => $ans->{'error'}) : ()),
+	}, status => ($ans->{'ok'} ? 200 : 400));
+}
+
+# POST /manager/intelligence/claims/team/queue
+#
+# Assign a job to a team's job list (the context menu's Assign to team).
+# Adds the job to the roster's ordered queue so the Teams board Play button
+# can run through the list and start a coding thread for each pending job.
+sub action_92038 {
+	my $c = shift;
+	my $team = _claims_team_trim($c->param('team') // $c->param('id'));
+	my $job  = _claims_team_trim($c->param('job') // $c->param('job_id'));
+	$c->render(json => { ok => 0, error => 'assign wants a team and a job id' }, status => 400)
+		unless length $team && length $job;
+	my $from = _claims_team_trim($c->param('from'));
+	my $ans = eval {
+		&subs::intelligence_claim_team_queue($team, $job, (length $from ? (from => $from) : ()))
+	} || { ok => 0, error => 'could not assign the job to the team' };
+	if ($ans->{'ok'}) {
+		eval { &Websocket::send('server', { agent_claims => 'changed' }) };
+		$c->render(json => { ok => 1, team => $team, job => ($ans->{'job'} // $job), queue => ($ans->{'queue'} || []) });
+		return;
+	}
+	$c->render(json => { ok => 0, error => ($ans->{'error'} || 'could not assign the job to the team') }, status => 400);
+}
+
+# POST /manager/intelligence/claims/team/play
+#
+# Play the team's assigned jobs: run through the queue (and open worker
+# assignments) and start a coding slice thread for each pending job, with the
+# coding worker joining the team roster. Reports started, skipped and failed.
+sub action_92039 {
+	my $c = shift;
+	my $team = _claims_team_trim($c->param('team') // $c->param('id'));
+	$c->render(json => { ok => 0, error => 'play wants a team id', started => [], skipped => [], failed => [] }, status => 400)
+		unless length $team;
+	my %opts;
+	my $source = $c->param('source') // '';
+	$source =~ s/[^A-Za-z0-9_-]//g;
+	$opts{'source'} = $source if length $source;
+	my $host = $c->param('host') // '';
+	$host =~ s/^\s+|\s+$//g;
+	$opts{'host'} = $host if length $host;
+	my $ans = eval { &subs::intelligence_claim_team_play($team, %opts) }
+		|| { ok => 0, error => 'the team could not play', started => [], skipped => [], failed => [] };
+	if (@{ $ans->{'started'} || [] }) {
+		eval { &Websocket::send('server', { agent_claims => 'changed' }) };
+	}
+	$c->render(json => {
+		ok => ($ans->{'ok'} ? 1 : 0),
+		team => $team,
+		started => ($ans->{'started'} || []),
+		skipped => ($ans->{'skipped'} || []),
+		failed => ($ans->{'failed'} || []),
+		count => ($ans->{'count'} // 0),
+		($ans->{'error'} ? (error => $ans->{'error'}) : ()),
+	}, status => ($ans->{'ok'} ? 200 : 400));
+}
+
 1;

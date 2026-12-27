@@ -817,6 +817,16 @@ my $_claim_view = sub {
 				created_at => int($m->{'time'} || $m->{'created_at'} || 0),
 			};
 		}
+		my @queue;
+		for my $qe ( @{ (ref $t->{'queue'} eq 'ARRAY') ? $t->{'queue'} : [] } ) {
+			next unless ref $qe eq 'HASH' && length($qe->{'job'} // '');
+			push @queue, {
+				job => $_claim_text->($qe->{'job'}),
+				state => $_claim_text->($qe->{'state'} // 'queued'),
+				thread => $_claim_text->($qe->{'thread'}),
+				added_at => int($qe->{'added_at'} || 0),
+			};
+		}
 		push @teams, {
 			id => $tid,
 			leader => $_claim_text->($t->{'leader'}),
@@ -827,6 +837,7 @@ my $_claim_view = sub {
 			updated_at => int($t->{'updated_at'} || 0),
 			members => \@members,
 			assignments => \@assigns,
+			queue => \@queue,
 			mailbox => \@mailbox,
 		};
 	}
@@ -1850,6 +1861,156 @@ sub intelligence_claim_thread_start {
 		run => $run, queued => $queued,
 		($team_join ? (team => $team_join) : ()),
 		(@warnings ? (warning => join('; ', @warnings)) : ()),
+	};
+}
+
+# ---- Teams: list, queue an assigned job, and Play ---------------------------
+# The Claims context menu's Assign to team submenu lists the teams and adds a
+# job to a team's job queue; the Teams board Play button runs through the queue
+# (and any open worker assignments) sending each pending job to the coding agent
+# through the same slice thread path as Send to Agent, with team => <id> so the
+# coding worker joins the roster.
+sub intelligence_claim_team_list {
+	my (%opts) = @_;
+	my $common = '';
+	if (ref $opts{'repo'} eq 'HASH' && defined $opts{'repo'}->{'common'}) {
+		$common = "$opts{'repo'}->{'common'}";
+	}
+	elsif (defined $opts{'common'} && !ref $opts{'common'}) {
+		$common = "$opts{'common'}";
+	}
+	else {
+		$common = _claims_intel_common();
+	}
+	return { ok => 0, teams => [], error => 'The claims board is not in a git checkout.' } unless length $common;
+	my $list = eval { &subs::agent_team_list($common) } || [];
+	my @teams = map {
+		{
+			id => ($_->{'id'} // ''), leader => ($_->{'leader'} // ''),
+			root_job => ($_->{'root_job'} // ''), task => ($_->{'task'} // ''),
+			members => int($_->{'members'} || 0),
+		}
+	} grep { ref $_ eq 'HASH' && length($_->{'id'} // '') } @{ ref $list eq 'ARRAY' ? $list : [] };
+	return { ok => 1, teams => \@teams };
+}
+
+sub _claims_intel_common {
+	my ($rc, $root) = eval { &subs::land_queue_git('rev-parse', '--show-toplevel') };
+	$root =~ s/\s+$// if defined $root;
+	return '' unless $rc == 0 && defined $root && length $root;
+	my $common = eval { &subs::claim_message_common_dir($root) } // '';
+	return defined $common ? $common : '';
+}
+
+# Queue an existing open job on a team (the context menu's Assign to team).
+sub intelligence_claim_team_queue {
+	my ($team, $job, %opts) = @_;
+	$team = '' unless defined $team && !ref $team;
+	$team =~ s/^\s+|\s+$//g;
+	$job = '' unless defined $job && !ref $job;
+	$job =~ s/^\s+|\s+$//g;
+	return { ok => 0, error => 'team required' } unless length $team;
+	return { ok => 0, error => 'job required' } unless length $job;
+	my $common = (ref $opts{'repo'} eq 'HASH' && defined $opts{'repo'}->{'common'})
+		? "$opts{'repo'}->{'common'}" : (defined $opts{'common'} && !ref $opts{'common'} ? "$opts{'common'}" : _claims_intel_common());
+	return { ok => 0, error => 'The claims board is not in a git checkout.' } unless length $common;
+	my ($res, $err) = eval { &subs::agent_team_queue_job($common, $team, $job, (defined $opts{'from'} ? (from => $opts{'from'}) : ())) };
+	$err ||= $@ unless defined $err && length $err;
+	return { ok => 0, error => (length($err // '') ? $err : 'could not assign the job to the team') }
+		if !ref $res || (defined $err && length $err);
+	return { ok => 1, team => $team, job => ($res->{'job'} // $job), queue => ($res->{'queue'} || []) };
+}
+
+# Play: run through a team's assigned jobs (its queue plus open worker
+# assignments) and start a coding slice thread for each pending one. A job
+# already done, already threaded or with a live run is skipped; an already
+# queued job with an in-flight thread is reported as existing. Each started job
+# is marked on the queue so a second Play does not restart it.
+sub intelligence_claim_team_play {
+	my ($team, %opts) = @_;
+	$team = '' unless defined $team && !ref $team;
+	$team =~ s/^\s+|\s+$//g;
+	return { ok => 0, error => 'team required', started => [], skipped => [], failed => [] } unless length $team;
+	my $common = (ref $opts{'repo'} eq 'HASH' && defined $opts{'repo'}->{'common'})
+		? "$opts{'repo'}->{'common'}" : (defined $opts{'common'} && !ref $opts{'common'} ? "$opts{'common'}" : _claims_intel_common());
+	return { ok => 0, error => 'The claims board is not in a git checkout.', started => [], skipped => [], failed => [] } unless length $common;
+	my ($roster, $lerr) = eval { &subs::agent_team_load($common, $team) };
+	return { ok => 0, error => (length($lerr // '') ? $lerr : "no team $team"), started => [], skipped => [], failed => [] }
+		unless ref $roster eq 'HASH';
+	# Ordered job ids: queue first, then open worker assignments not already queued.
+	my @jobs;
+	my %seen;
+	my $q = (ref $roster->{'queue'} eq 'ARRAY') ? $roster->{'queue'} : [];
+	for my $e (@$q) {
+		next unless ref $e eq 'HASH';
+		my $jid = $e->{'job'} // '';
+		next unless length $jid && !$seen{$jid}++;
+		push @jobs, { job => $jid, state => lc($e->{'state'} // 'queued'), thread => ($e->{'thread'} // ''), from_queue => 1 };
+	}
+	my $as = (ref $roster->{'assignments'} eq 'HASH') ? $roster->{'assignments'} : {};
+	for my $corr (sort keys %$as) {
+		my $a = $as->{$corr};
+		next unless ref $a eq 'HASH';
+		my $st = lc($a->{'state'} // 'queued');
+		next if $st eq 'replied' || $st eq 'error' || $st eq 'affirmed' || $st eq 'dismissed';
+		my $jid = $a->{'job'} // '';
+		next unless length $jid && !$seen{$jid}++;
+		push @jobs, { job => $jid, state => $st, corr => $corr, from_queue => 0 };
+	}
+	my (@started, @skipped, @failed);
+	my %call_opts;
+	for my $k (qw(source host team config claim_host no_relay repo actor worker_agent enqueue config_get config_set host_resolve host_forward host_set run_set)) {
+		$call_opts{$k} = $opts{$k} if exists $opts{$k};
+	}
+	$call_opts{'team'} = $team;
+	for my $it (@jobs) {
+		my $jid = $it->{'job'};
+		if ($it->{'from_queue'} && ($it->{'state'} eq 'started' || $it->{'state'} eq 'existing') && length($it->{'thread'} // '')) {
+			push @skipped, { id => $jid, reason => 'already started', conversation => $it->{'thread'} };
+			next;
+		}
+		my $jdir = $common . '/agent-claims/jobs';
+		if (-d $jdir) {
+			my $jfile = "$jdir/$jid.json";
+			my $jrow = -f $jfile ? eval { &subs::agent_team_read_json($jfile) } : undef;
+			if (ref $jrow eq 'HASH' && lc($jrow->{'status'} // 'open') eq 'done') {
+				push @skipped, { id => $jid, reason => 'job is done' };
+				next;
+			}
+		}
+		my $res = eval { &intelligence_claim_thread_start($jid, %call_opts) };
+		$res = { ok => 0, error => 'could not start' } unless ref $res eq 'HASH';
+		if ($res->{'ok'}) {
+			push @started, {
+				id => $jid, conversation => ($res->{'conversation'} // ''), host => ($res->{'host'} // 'local'),
+				run => ($res->{'run'} // ''), queued => ($res->{'queued'} ? 1 : 0),
+				existing => ($res->{'existing'} ? 1 : 0),
+			};
+			if ($it->{'from_queue'}) {
+				eval { &subs::agent_team_queue_mark($common, $team, $jid,
+					state => ($res->{'existing'} ? 'existing' : 'started'),
+					thread => ($res->{'conversation'} // ''),
+					run => ($res->{'run'} // ''),
+					started_at => time()) };
+			}
+		}
+		else {
+			my $err = $res->{'error'} // 'could not start';
+			if ($err =~ /^Not ready:/i) {
+				push @skipped, { id => $jid, reason => $err, blockers => ($res->{'blockers'} || []) };
+			}
+			else {
+				push @failed, { id => $jid, error => $err };
+			}
+			if ($it->{'from_queue'}) {
+				eval { &subs::agent_team_queue_mark($common, $team, $jid, state => 'queued', error => $err) };
+			}
+		}
+	}
+	return {
+		ok => 1, team => $team,
+		started => \@started, skipped => \@skipped, failed => \@failed,
+		count => scalar(@jobs),
 	};
 }
 

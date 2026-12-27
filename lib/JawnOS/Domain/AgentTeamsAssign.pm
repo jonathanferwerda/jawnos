@@ -56,7 +56,7 @@ sub agent_team_assign_job {
 	my $text = _assign_trim($o{'text'});
 	my $body = length $text ? "job $jid: $text" : "job $jid";
 	my ($m, $serr) = agent_team_send($common, $id, $from, "team:$id/$worker", $body,
-		type => 'assign', priority => 'high', correlation_id => $corr);
+		type => 'assign', priority => 'high', correlation_id => $corr, job => $jid);
 	return (undef, $serr) if $serr;
 	return ({
 		ok => 1,
@@ -68,6 +68,85 @@ sub agent_team_assign_job {
 		correlation_id => $corr,
 		message => $m,
 	}, '');
+}
+
+# ---- team job queue (Assign to team, then Play) -----------------------------
+# The Teams board Play button runs through the team's assigned jobs and sends
+# each to the coding agent. A job assigned from the Claims context menu lands
+# here: the roster keeps an ordered queue[] of {job, state, added_at, thread},
+# deduplicated by job id and validated against the job board (the job must
+# exist and not be done). Existing worker assignments (agent_team_assign_job)
+# are also read so a manual assign is in the same list.
+sub agent_team_queue_job {
+	my ($common, $id, $job, %o) = @_;
+	$id = _assign_trim($id);
+	return (undef, 'team id required') unless length $id;
+	return (undef, "invalid team id $id") unless agent_team_valid_id($id);
+	my $jid = _assign_trim($job);
+	return (undef, 'job required') unless length $jid;
+	return (undef, "invalid job id $job") unless $jid =~ /^\d{1,12}$/;
+	$jid = _assign_job_pad($jid);
+	return agent_team_with_lock($common, sub {
+		my ($roster, $err) = agent_team_load($common, $id);
+		return (undef, $err) if $err;
+		my $jdir = agent_team_board_dir($common) . '/jobs';
+		if (-d $jdir) {
+			my $j = -f "$jdir/$jid.json" ? agent_team_read_json("$jdir/$jid.json") : undef;
+			return (undef, "no job $jid") unless ref $j eq 'HASH';
+			my $st = lc($j->{'status'} // 'open');
+			return (undef, "job $jid is done") if $st eq 'done';
+		}
+		my $q = (ref $roster->{'queue'} eq 'ARRAY') ? $roster->{'queue'} : [];
+		my ($had) = grep { ref $_ eq 'HASH' && ($_->{'job'} // '') eq $jid } @$q;
+		unless ($had) {
+			my $by = _assign_trim($o{'from'});
+			$by = $roster->{'leader'} // '' unless length $by;
+			push @$q, { job => $jid, state => 'queued', added_at => time(), by => $by };
+			$roster->{'queue'} = $q;
+			agent_team_save($common, $roster);
+		}
+		return ({ ok => 1, team => $id, job => $jid, queue => $q }, '');
+	});
+}
+
+sub agent_team_queue_list {
+	my ($common, $id) = @_;
+	my ($roster, $err) = agent_team_load($common, $id);
+	return ([], $err) if $err;
+	my $q = (ref $roster->{'queue'} eq 'ARRAY') ? $roster->{'queue'} : [];
+	my @out;
+	for my $e (@$q) {
+		next unless ref $e eq 'HASH' && length($e->{'job'} // '');
+		push @out, {
+			job => $e->{'job'}, state => ($e->{'state'} // 'queued'),
+			added_at => int($e->{'added_at'} || 0), thread => ($e->{'thread'} // ''),
+		};
+	}
+	return (\@out, '');
+}
+
+# Record what Play did with a queued job: started (with its thread), failed or
+# existing. A caller passes the job id and the fields to merge.
+sub agent_team_queue_mark {
+	my ($common, $id, $job, %f) = @_;
+	$id = _assign_trim($id);
+	my $jid = _assign_job_pad(_assign_trim($job));
+	return (undef, 'team id required') unless length $id;
+	return (undef, 'job required') unless length $jid;
+	return agent_team_with_lock($common, sub {
+		my ($roster, $err) = agent_team_load($common, $id);
+		return (undef, $err) if $err;
+		my $q = (ref $roster->{'queue'} eq 'ARRAY') ? $roster->{'queue'} : [];
+		for my $e (@$q) {
+			next unless ref $e eq 'HASH' && ($e->{'job'} // '') eq $jid;
+			for my $k (qw(state thread run error started_at)) {
+				$e->{$k} = $f{$k} if defined $f{$k};
+			}
+		}
+		$roster->{'queue'} = $q;
+		agent_team_save($common, $roster);
+		return ({ ok => 1, team => $id, job => $jid }, '');
+	});
 }
 
 sub agent_team_assignment_update {

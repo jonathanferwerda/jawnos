@@ -660,6 +660,7 @@ sub agent_team_send {
 		$m->{'status'} = $status if length $status;
 		$m->{'worktree'} = $o{'worktree'} if defined $o{'worktree'} && length $o{'worktree'};
 		$m->{'branch'}   = $o{'branch'}   if defined $o{'branch'}   && length $o{'branch'};
+		$m->{'job'} = $o{'job'} if defined $o{'job'} && !ref $o{'job'} && length $o{'job'};
 		my ($ok, $verr) = agent_team_message_validate($m);
 		return (undef, $verr) unless $ok;
 		agent_team_write_json_atomic("$mdir/$mid.json", $m);
@@ -690,6 +691,7 @@ sub agent_team_send {
 				corr => $corr, state => 'queued', worker => $worker,
 				message_id => $mid, created_at => $now, updated_at => $now,
 				attempts => 1, lease_ttl => agent_team_lease_ttl(), lease_until => $now + agent_team_lease_ttl(),
+				(defined $o{'job'} && !ref $o{'job'} && length $o{'job'} ? (job => $o{'job'}) : ()),
 			};
 			if ($worker && $roster->{'members'}{$worker}) {
 				$roster->{'members'}{$worker}{'status'} = 'busy';
