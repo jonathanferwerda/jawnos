@@ -5,7 +5,7 @@ description: Writing or patching a file in a JawnOS worktree through scripts/age
 
 # Writing a worktree file
 
-If the `jawnos_write` / `jawnos_patch` MCP tools are available (see
+If the `jawnos_write` / `jawnos_patch` / `jawnos_cat` MCP tools are available (see
 `docs/agent-write-mcp.md`), prefer them; otherwise use
 `scripts/agent_write.pl` via terminal as documented below.
 
@@ -53,6 +53,20 @@ perl scripts/agent_write.pl --patch jawnos/.worktrees/<task>/lib/JawnOS/Domain/T
 [{"old":"old text","new":"new text"}]
 JSON
 ```
+
+Append instead of replacing (cat-style), optionally in a programming language
+(`python`, `perl`, `sh` or `bash`). `--lang` adds the language shebang to a new,
+empty or replaced file and syntax-checks the whole result (`python3` ast.parse,
+`perl -c`, `sh -n`, `bash -n`), and `--append` is refused together with
+`--patch`, `--diff` and `--batch`:
+
+```sh
+perl scripts/agent_write.pl --append --lang python jawnos/.worktrees/<task>/scripts/foo.py <<'EOF'
+print('more')
+EOF
+```
+
+`--batch` entries accept `append` and `lang` too.
 
 Several files in one all-or-nothing call with `--batch`: stdin is a JSON array
 (or `{"files":[...]}`); each entry has `path` plus either `content` (whole

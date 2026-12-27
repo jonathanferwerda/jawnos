@@ -98,7 +98,7 @@ END {
 	$flush->($AW_ERR_BUF, $AW_ORIG_ERR);
 }
 
-my ($patch, $batch, $diff_mode, $dry_run, $no_check, $no_hints, $no_warn, $run_test, $json, $quiet, $help, $expect_sha256);
+my ($patch, $batch, $diff_mode, $append, $lang, $dry_run, $no_check, $no_hints, $no_warn, $run_test, $json, $quiet, $help, $expect_sha256);
 my (@j_files, @j_tests, @j_help, @j_hints, @j_warnings, @j_diff);
 my %j_tests_seen;
 my $HINT_TEST_CAP = 20;
@@ -107,6 +107,8 @@ GetOptions(
 	'patch'    => \$patch,
 	'batch'    => \$batch,
 	'diff'     => \$diff_mode,
+	'append'   => \$append,
+	'lang=s'   => \$lang,
 	'dry-run'  => \$dry_run,
 	'no-check' => \$no_check,
 	'no-hints' => \$no_hints,
@@ -121,6 +123,10 @@ usage(0) if $help;
 fail('--patch and --batch are mutually exclusive') if $patch && $batch;
 fail('--diff and --patch are mutually exclusive') if $diff_mode && $patch;
 fail('--diff and --batch are mutually exclusive') if $diff_mode && $batch;
+fail('--append and --patch are mutually exclusive') if $append && $patch;
+fail('--append and --diff are mutually exclusive') if $append && $diff_mode;
+fail('--append and --batch are mutually exclusive') if $append && $batch;
+fail('--lang is for a single file; put lang on each batch entry') if defined $lang && $batch;
 fail('--expect-sha256 is for a single file; use expect_sha256 in --batch') if defined $expect_sha256 && $batch;
 
 my $arg;
@@ -135,15 +141,19 @@ else {
 sub usage {
 	my ($code) = @_;
 	print <<'TXT';
-usage: perl scripts/agent_write.pl [--patch|--diff] [--json] [--quiet] [--dry-run] [--no-check] [--no-hints] [--no-warn] [--test] [--expect-sha256 HEX] PATH
+usage: perl scripts/agent_write.pl [--patch|--diff|--append] [--lang LANG] [--json] [--quiet] [--dry-run] [--no-check] [--no-hints] [--no-warn] [--test] [--expect-sha256 HEX] PATH
        perl scripts/agent_write.pl --batch [--json] [--quiet] [--dry-run] [--no-check] [--no-hints] [--no-warn] [--test]
   Reads the whole file from stdin, or with --patch a JSON list of {old,new}
-  hunks, with --diff a unified diff for PATH, or with --batch a JSON array or
-  {"files":[...]} of entries each with path plus content (whole file) or
+  hunks, with --diff a unified diff for PATH, with --append appends stdin to
+  the end of PATH, or with --batch a JSON array or {"files":[...]} of entries
+  each with path plus content (whole file, or appended with "append":true) or
   edits/patches (JSON hunk list). Resolves PATH inside the repo or its
   worktrees, writes atomically, checks syntax, and prints hunks (for patches),
   tests/help/follow-up hints, and with --test the scoped test result. --patch,
-  --diff and --batch are mutually exclusive. --dry-run validates and prints a
+  --diff, --append and --batch are mutually exclusive. --lang python|perl|sh|bash
+  adds that language's shebang to a new or empty (or replaced) file and
+  syntax-checks the result with python3 ast.parse, perl -c, sh -n or bash -n;
+  --batch entries accept lang and append too. --dry-run validates and prints a
   bounded unified diff per changed file without writing, checking syntax or
   running tests. --no-warn skips the claim-board and trunk-delta warnings. --json prints one JSON object and no human lines (refusals
   become {"ok":false,"error":...} on stdout; a --test failure is ok:false with
@@ -690,8 +700,61 @@ sub print_dry_run_diff {
 	return $out;
 }
 
+my %LANG_SHEBANG = (
+	python => '#!/usr/bin/env python3',
+	perl   => '#!/usr/bin/perl',
+	sh     => '#!/bin/sh',
+	bash   => '#!/usr/bin/env bash',
+);
+my %LANG_ALIAS = ( py => 'python', python3 => 'python', pl => 'perl', shell => 'sh' );
+
+sub normalize_lang {
+	my ($raw) = @_;
+	my $l = defined $raw ? lc "$raw" : '';
+	$l =~ s/^\s+|\s+$//g;
+	$l = $LANG_ALIAS{$l} if exists $LANG_ALIAS{$l};
+	return exists $LANG_SHEBANG{$l} ? $l : '';
+}
+
+# Add the language's shebang when the result is a new script (write replaces the
+# body; append onto an existing non-empty file leaves its first line alone).
+sub apply_lang_shebang {
+	my ($text, $lang, $existing_body) = @_;
+	return $text unless defined $lang && length $lang;
+	return $text unless defined $text && length $text;
+	return $text if $text =~ /\A#!/;
+	return $text if defined $existing_body && length $existing_body;
+	return $LANG_SHEBANG{$lang} . "\n" . $text;
+}
+
 sub syntax_problem {
-	my ($abs, $content, $root) = @_;
+	my ($abs, $content, $root, $lang) = @_;
+	$lang = '' unless defined $lang;
+	my $lang_check = sub {
+		my ($out, $code, $timed_out) = @_;
+		return '' if $code == 0 && !$timed_out;
+		return "$lang check timed out" if $timed_out;
+		my ($line) = grep { /\S/ } split /\n/, ($out // '');
+		$line = "$lang syntax check failed" unless defined $line;
+		$line =~ s/^\s+|\s+$//g;
+		return substr($line, 0, 300);
+	};
+	if ($lang eq 'python') {
+		my $prog = 'import ast,sys; ast.parse(open(sys.argv[1], encoding="utf-8").read(), filename=sys.argv[1])';
+		my ($out, $code, $timed_out) = run_in($root, 30, 'python3', '-c', $prog, $abs);
+		if (!$timed_out && $code == 127) {
+			($out, $code, $timed_out) = run_in($root, 30, 'python', '-c', $prog, $abs);
+		}
+		return '' if !$timed_out && $code == 127;
+		return $lang_check->($out, $code, $timed_out);
+	}
+	if ($lang eq 'perl') {
+		return $lang_check->(run_in($root, 30, $^X, '-Ilib', '-c', $abs));
+	}
+	if ($lang eq 'sh' || $lang eq 'bash') {
+		return $lang_check->(run_in($root, 30, $lang, '-n', $abs));
+	}
+	return '' if $lang;
 	return '' if $abs =~ /\.(?:md|txt|ep|js|mjs|cjs|css|html|svg|png|jpg|webp|sh|py|jawncode)$/;
 	if ($abs =~ /\.(?:pm|pl|t)$/) {
 		my ($out, $code, $timed_out) = run_in($root, 30, $^X, '-Ilib', '-c', $abs);
@@ -1409,6 +1472,12 @@ if ($batch) {
 		fail("$label has both content and edits") if $has_content && $has_edits;
 		fail("$label needs content or edits") unless $has_content || $has_edits;
 
+		my $elang = '';
+		if (exists $e->{'lang'} && defined $e->{'lang'}) {
+			$elang = normalize_lang($e->{'lang'});
+			fail("$label: unknown lang '$e->{'lang'}' (use python, perl, sh or bash)") unless length $elang;
+		}
+		my $eappend = $e->{'append'} ? 1 : 0;
 		my $new_text;
 		my @hunks;
 		my $verb;
@@ -1416,9 +1485,17 @@ if ($batch) {
 			fail("$label: content must be a string") if ref $e->{'content'};
 			$new_text = defined $e->{'content'} ? "$e->{'content'}" : '';
 			utf8::encode($new_text) if utf8::is_utf8($new_text);
-			$verb = 'wrote';
+			if ($eappend) {
+				$new_text = (defined $previous ? $previous : '') . $new_text;
+				$verb = 'appended';
+			}
+			else {
+				$verb = 'wrote';
+			}
+			$new_text = apply_lang_shebang($new_text, $elang, $eappend ? ($previous // '') : '');
 		}
 		else {
+			fail("$label: append needs content") if $eappend;
 			fail("$label: edits need an existing file: $rel (use content to create one)") unless $existed;
 			fail("$label: edits must be a non-empty list of {old,new} hunks")
 				unless ref $edits eq 'ARRAY' && @$edits;
@@ -1446,6 +1523,7 @@ if ($batch) {
 			new_text => $new_text,
 			hunks => \@hunks,
 			verb => $verb,
+			lang => $elang,
 			changed => $changed,
 			ignored => $changed ? git_ignored($root, $rel) : 0,
 		};
@@ -1504,7 +1582,7 @@ if ($batch) {
 	unless ($no_check) {
 		for my $plan (@plans) {
 			next unless $plan->{'changed'};
-			my $problem = syntax_problem($plan->{'abs'}, $plan->{'new_text'}, $plan->{'root'});
+			my $problem = syntax_problem($plan->{'abs'}, $plan->{'new_text'}, $plan->{'root'}, $plan->{'lang'});
 			if (length $problem) {
 				$rollback->();
 				fail("batch entry $plan->{'index'} ($plan->{'path_given'}): writing $plan->{'rel'} breaks it: $problem; all files were restored");
@@ -1577,6 +1655,12 @@ if (defined $expect_sha256) {
 	fail("stale write: $rel current sha256 $cur != expected $want") if $cur ne $want;
 }
 
+my $lang_norm = '';
+if (defined $lang && length $lang) {
+	$lang_norm = normalize_lang($lang);
+	fail("unknown --lang '$lang' (use python, perl, sh or bash)") unless length $lang_norm;
+}
+
 my $new_text;
 my $hunks = [];
 if ($patch) {
@@ -1599,9 +1683,13 @@ elsif ($diff_mode) {
 	$new_text = $new_text_p;
 	$hunks = $hs;
 }
+elsif ($append) {
+	$new_text = (defined $previous ? $previous : '') . $stdin;
+}
 else {
 	$new_text = $stdin;
 }
+$new_text = apply_lang_shebang($new_text, $lang_norm, $append ? ($previous // '') : '');
 
 my $display = display_of($abs);
 my $path_given = $arg;
@@ -1642,7 +1730,7 @@ my $write_error = write_atomic($abs, $new_text, $mode);
 fail($write_error) if length $write_error;
 
 unless ($no_check) {
-	my $problem = syntax_problem($abs, $new_text, $root);
+	my $problem = syntax_problem($abs, $new_text, $root, $lang_norm);
 	if (length $problem) {
 		if ($existed) {
 			write_atomic($abs, $previous, $mode);
@@ -1654,8 +1742,8 @@ unless ($no_check) {
 }
 unlock_paths($locks);
 
-my $verb = ($patch || $diff_mode) ? 'patched' : 'wrote';
-my $bytes = length $new_text;
+my $verb = $append ? 'appended' : (($patch || $diff_mode) ? 'patched' : 'wrote');
+my $bytes = $append ? length $stdin : length $new_text;
 print "$verb $bytes byte" . ($bytes == 1 ? '' : 's') . " to $display (" . ($existed ? 'updated' : 'new') . ")\n"
 	unless $json;
 if (defined $expect_sha256) {

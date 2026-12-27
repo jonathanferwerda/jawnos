@@ -117,7 +117,7 @@ sub mcp_survey_limits {
 	};
 }
 
-# How one call counts. A write or patch is a *candidate* for progress: the
+# How one call counts. A write, patch or cat is a *candidate* for progress: the
 # server checks its result after the write runs (mcp_survey_write_progress) and
 # only a changed tracked or new (untracked) file resets the budget - a
 # scratch/checkpoint file, a no-op rewrite or a refused/failed write does not.
@@ -131,12 +131,12 @@ sub mcp_survey_tool_kind {
 	my ($tool, $args) = @_;
 	return 'none' unless defined $tool && !ref $tool && length $tool;
 	return 'none' if $tool eq 'jawnos_privacy_scope' || $tool eq 'jawnos_time';
-	return 'progress' if $tool eq 'jawnos_write' || $tool eq 'jawnos_patch';
+	return 'progress' if $tool eq 'jawnos_write' || $tool eq 'jawnos_patch' || $tool eq 'jawnos_cat';
 	return 'none' if $tool eq 'jawnos_claim';
 	return 'read';
 }
 
-# Whether a write/patch result counts as progress: the write succeeded, at
+# Whether a write/patch/cat result counts as progress: the write succeeded, at
 # least one file was created or changed, and the path is not gitignored
 # scratch (a checkpoint in .shots/, a build artifact, a release asset). A new
 # file in a worktree is untracked in git but still counts: it is the work.
@@ -348,7 +348,7 @@ sub mcp_survey_refusal {
 		. ' build was asked for), call jawnos_privacy_scope with intent "research" to keep reading.';
 }
 
-# What a write, patch or claim says back is covered by the reset; a repeat of a
+# What a write, patch, cat or claim says back is covered by the reset; a repeat of a
 # read the thread already answered twice is refused by request fingerprint.
 # The key is the tool name and its arguments (without scope), canonically
 # encoded; an empty string means the call is not repeat-tracked (writes, the

@@ -50,7 +50,7 @@ worktree and paths the way `jawnos_write` names them:
 - **Every agent calls the board.** Zed agents call `jawnos_claims` (list, or check --paths a,b) and
   claim through `jawnos_claim` with `worktree` or `cwd`; the Coding agent and a plain shell run
   `perl scripts/agent_claim.pl`. A claim that is never made is a collision the board cannot see.
-- **Writes warn automatically.** `jawnos_write`, `jawnos_patch` and `agent_write.pl` ask the board
+- **Writes warn automatically.** `jawnos_write`, `jawnos_patch`, `jawnos_cat` and `agent_write.pl` ask the board
   (`agent_claim.pl warn --paths <file> --worktree <root>`) before reporting a write and print a
   `warning:` line (and a `warnings` entry in `--json`) naming the claim id, agent, task and goal of
   every other worktree's active claim on that file, with the `jawnos_claim message --to <id>` /
@@ -73,7 +73,7 @@ worktree and paths the way `jawnos_write` names them:
   job (title from `--goal`, paths, task, label `job`, `generated_by: claim`) and links it. `--job N`
   links an explicit slice (refused when done or held by someone else); `--no-job` skips the slice
   guard. After the claim is written, the linked slice is taken (`agent_jobs.pl take --claim`).
-- **Writes require a claimed slice.** `agent_write.pl`, `jawnos_write` and `jawnos_patch` run
+- **Writes require a claimed slice.** `agent_write.pl`, `jawnos_write`, `jawnos_patch` and `jawnos_cat` run
   `agent_claim.pl write-guard` before changing a file: the writing worktree must hold an active
   claim whose linked slice is not done and not held by another agent/worktree/claim, otherwise the
   write is refused (exit 1) before anything is written. The Coding agent's own `write` and `patch`
@@ -902,8 +902,8 @@ being listed here: an overlap on only prose is reported as `shares doc path` and
 - A worktree is a **checkout, not a clone**: it shares the one object store (`.git` stays one copy)
   and adds a full checkout of the tracked files — about 170 MB here, with the firmware fonts and
   images. History is never duplicated.
-- **An old worktree is told what landed.** A write through `agent_write.pl`, `jawnos_write` or
-  `jawnos_patch` compares the worktree with `origin/working` (falling back to `origin/main`,
+- **An old worktree is told what landed.** A write through `agent_write.pl`, `jawnos_write`,
+  `jawnos_patch` or `jawnos_cat` compares the worktree with `origin/working` (falling back to `origin/main`,
   `origin/testing`, `working`, `main`, `testing`). When the branch tip's subject is already on the
   trunk (a landing preserves the subject past its rebase and `v<version> - ` prefix), it prints
   `warning: worktree [branch] is already landed on origin/working`; when the written file changed
@@ -914,7 +914,7 @@ being listed here: an overlap on only prose is reported as `shares doc path` and
   the same trunk delta on its own, without editing: it reports the worktree, branch, HEAD, base and
   trunk, whether the tip is already landed, the commits that changed each path (or every changed
   file and trunk commit when no path is given), and with `--diff` the unified diff. `--no-warn` on
-  `agent_write.pl` / `no_warn` on `jawnos_write` and `jawnos_patch` skips both warning kinds.
+  `agent_write.pl` / `no_warn` on `jawnos_write`, `jawnos_patch` and `jawnos_cat` skips both warning kinds.
 - **A landed worktree is deleted by the lander.** Removal is the default: the branch's work is on the
   trunk and on origin, and nothing else ever deletes the directory. `--keep` spares it and prints
   the command that would drop it. **An open `.shots/AGENT-CHECKPOINT.md` spares it too** — that file

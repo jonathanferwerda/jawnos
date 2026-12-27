@@ -346,6 +346,36 @@ isnt($code, 0, 'a missing old text is refused');
 like($err, qr/not found/, 'names the missing old text');
 is(read_raw("$wt/lib/Thing.pm"), $thing, 'the file is unchanged');
 
+# --- append and language modes across python, perl, sh and bash -------------
+put_file("$wt/lib/Notes.txt", "first\n");
+($code, $out, $err) = run_aw($wt, "second\n", '--append', 'lib/Notes.txt');
+is($code, 0, '--append exits 0') or diag("stderr: $err");
+is(read_raw("$wt/lib/Notes.txt"), "first\nsecond\n", '--append adds stdin to the end of the file');
+($code, $out, $err) = run_aw($wt, "print('hi')\n", '--append', '--lang', 'python', 'lib/CatFirst.py');
+is($code, 0, '--append --lang python creates a python script') or diag("stderr: $err");
+is(read_raw("$wt/lib/CatFirst.py"), "#!/usr/bin/env python3\nprint('hi')\n", '--lang python adds the shebang to a new file');
+($code, $out, $err) = run_aw($wt, "print('more')\n", '--append', '--lang', 'python', 'lib/CatFirst.py');
+is($code, 0, '--append --lang python appends to the existing script') or diag("stderr: $err");
+is(read_raw("$wt/lib/CatFirst.py"), "#!/usr/bin/env python3\nprint('hi')\nprint('more')\n", 'append keeps the first shebang and adds the new line');
+put_file("$wt/lib/CatBad.py", "x = 1\n");
+($code, $out, $err) = run_aw($wt, "def broken(:\n", '--append', '--lang', 'python', 'lib/CatBad.py');
+isnt($code, 0, 'a broken python append is refused');
+like($err, qr/breaks it/, 'the refusal says the write breaks the file');
+is(read_raw("$wt/lib/CatBad.py"), "x = 1\n", 'the broken py append restores the previous content');
+($code, $out, $err) = run_aw($wt, "echo hi\n", '--lang', 'bash', 'lib/CatOk.bash');
+is($code, 0, '--lang bash checks a new bash script') or diag("stderr: $err");
+like(read_raw("$wt/lib/CatOk.bash"), qr{\A#!/usr/bin/env bash\n}, 'the bash shebang is added');
+($code, $out, $err) = run_aw($wt, "if then\n", '--lang', 'sh', 'lib/CatBad.sh');
+isnt($code, 0, 'a broken sh script is refused');
+ok(!-f "$wt/lib/CatBad.sh", 'the broken new shell script was removed');
+($code, $out, $err) = run_aw($wt, "x = 1\n", '--lang', 'perl', 'lib/CatBadPerl.pl');
+isnt($code, 0, 'a broken perl script is refused under --lang perl');
+($code, $out, $err) = run_aw($wt, "x\n", '--lang', 'ruby', 'lib/CatRuby.txt');
+isnt($code, 0, 'an unknown --lang is refused');
+like($err, qr/unknown --lang/, 'the refusal names the language option');
+($code, $out, $err) = run_aw($wt, "x\n", '--append', '--patch', 'lib/Notes.txt');
+isnt($code, 0, '--append and --patch are mutually exclusive');
+
 # --- primary checkout source writes are refused; gitignored scratch is fine -
 ($code, $out, $err) = run_aw($wt, "x\n", 'jawnos/lib/Thing.pm');
 isnt($code, 0, 'a primary checkout source write is refused');
@@ -903,7 +933,7 @@ is($mres->[0]{result}{protocolVersion}, '2024-11-05', 'MCP initialize defaults p
 my $mlist;
 ($code, $mlist, $err) = run_mcp($repo, mcp_line({ jsonrpc => '2.0', id => 3, method => 'tools/list' }));
 my $tools = $mlist->[0]{result}{tools};
-is(scalar(@$tools), 18, 'MCP tools/list returns eighteen tools');
+is(scalar(@$tools), 19, 'MCP tools/list returns nineteen tools');
 my %tool_by_name = map { $_->{name} => $_ } @$tools;
 ok($tool_by_name{jawnos_privacy_scope}, 'MCP tools/list has jawnos_privacy_scope');
 ok($tool_by_name{jawnos_time}, 'MCP tools/list has jawnos_time');
@@ -916,6 +946,7 @@ ok($tool_by_name{jawnos_read}{inputSchema}{properties}{scope}, 'jawnos_read sche
 ok($tool_by_name{jawnos_write}{inputSchema}{properties}{scope}, 'jawnos_write schema accepts a scope');
 ok($tool_by_name{jawnos_write}, 'MCP tools/list has jawnos_write');
 ok($tool_by_name{jawnos_patch}, 'MCP tools/list has jawnos_patch');
+ok($tool_by_name{jawnos_cat}, 'MCP tools/list has jawnos_cat');
 ok($tool_by_name{jawnos_read}, 'MCP tools/list has jawnos_read');
 ok($tool_by_name{jawnos_grep}, 'MCP tools/list has jawnos_grep');
 ok($tool_by_name{jawnos_where}, 'MCP tools/list has jawnos_where');
@@ -959,8 +990,15 @@ ok($tool_by_name{jawnos_semantic}{inputSchema}{properties}{paths}, 'jawnos_seman
 like($tool_by_name{jawnos_semantic}{description}, qr/path or paths filter narrows/, 'jawnos_semantic description names the path filter');
 is_deeply($tool_by_name{jawnos_write}{inputSchema}{required}, ['path', 'content'], 'jawnos_write schema requires path and content');
 is_deeply($tool_by_name{jawnos_patch}{inputSchema}{required}, ['path'], 'jawnos_patch schema requires path');
+is_deeply($tool_by_name{jawnos_cat}{inputSchema}{required}, ['path', 'content'], 'jawnos_cat schema requires path and content');
 ok(!$tool_by_name{jawnos_write}{inputSchema}{additionalProperties}, 'jawnos_write schema forbids extra properties');
 ok(!$tool_by_name{jawnos_patch}{inputSchema}{additionalProperties}, 'jawnos_patch schema forbids extra properties');
+ok(!$tool_by_name{jawnos_cat}{inputSchema}{additionalProperties}, 'jawnos_cat schema forbids extra properties');
+is_deeply($tool_by_name{jawnos_cat}{inputSchema}{properties}{lang}{enum}, ['python', 'perl', 'sh', 'bash'], 'jawnos_cat offers python, perl, sh and bash');
+is_deeply($tool_by_name{jawnos_cat}{inputSchema}{properties}{mode}{enum}, ['write', 'append'], 'jawnos_cat offers write and append modes');
+like($tool_by_name{jawnos_cat}{description}, qr/survey budget/, 'jawnos_cat describes the survey budget reset');
+ok($tool_by_name{jawnos_write}{inputSchema}{properties}{lang}, 'jawnos_write schema accepts lang');
+ok($tool_by_name{jawnos_patch}{inputSchema}{properties}{lang}, 'jawnos_patch schema accepts lang');
 
 # The tool schema is the model's cached prefix: two fresh processes must emit
 # the exact same bytes, or a server restart costs the provider cache hit.
@@ -1079,6 +1117,66 @@ $pjson = eval { JSON::PP->new->decode($mpatch->[0]{result}{content}[0]{text}) };
 ok($pjson && $pjson->{ok}, 'MCP patch diff returns parseable JSON ok true')
 	or diag("text: " . ($mpatch->[0]{result}{content}[0]{text} // ''));
 like(read_raw("$wt/lib/McpPatch.pm"), qr/^my \$x = 3;$/m, 'MCP patch diff edits the worktree file');
+
+# jawnos_cat writes and appends in a language
+my $caterr;
+($code, $mcall, $err) = run_mcp($repo, mcp_line({
+	jsonrpc => '2.0', id => 61, method => 'tools/call',
+	params => {
+		name => 'jawnos_cat',
+		arguments => {
+			path => 'jawnos/.worktrees/task/lib/McpCat.py',
+			content => "print('one')\n",
+			mode => 'write',
+			lang => 'python',
+		},
+	},
+}));
+is($code, 0, 'MCP cat write call exits 0') or diag("stderr: $err");
+ok(!$mcall->[0]{result}{isError}, 'MCP cat write reports isError false');
+my $cjson = eval { JSON::PP->new->decode($mcall->[0]{result}{content}[0]{text}) };
+ok($cjson && $cjson->{ok}, 'MCP cat write returns parseable JSON ok true')
+	or diag("text: " . ($mcall->[0]{result}{content}[0]{text} // ''));
+is(read_raw("$wt/lib/McpCat.py"), "#!/usr/bin/env python3\nprint('one')\n",
+	'MCP cat write adds the python shebang');
+($code, $mcall, $err) = run_mcp($repo, mcp_line({
+	jsonrpc => '2.0', id => 62, method => 'tools/call',
+	params => {
+		name => 'jawnos_cat',
+		arguments => {
+			path => 'jawnos/.worktrees/task/lib/McpCat.py',
+			content => "print('two')\n",
+		},
+	},
+}));
+is($code, 0, 'MCP cat default append call exits 0') or diag("stderr: $err");
+ok(!$mcall->[0]{result}{isError}, 'MCP cat append reports isError false');
+is(read_raw("$wt/lib/McpCat.py"), "#!/usr/bin/env python3\nprint('one')\nprint('two')\n",
+	'MCP cat defaults to append and infers python from the .py path');
+($code, $mcall, $err) = run_mcp($repo, mcp_line({
+	jsonrpc => '2.0', id => 63, method => 'tools/call',
+	params => {
+		name => 'jawnos_cat',
+		arguments => {
+			path => 'jawnos/.worktrees/task/lib/McpCat.py',
+			content => "print('reset')\n",
+			mode => 'write',
+		},
+	},
+}));
+is($code, 0, 'MCP cat write mode call exits 0') or diag("stderr: $err");
+is(read_raw("$wt/lib/McpCat.py"), "#!/usr/bin/env python3\nprint('reset')\n",
+	'MCP cat mode write replaces the file');
+($code, $caterr, $err) = run_mcp($repo, mcp_line({
+	jsonrpc => '2.0', id => 64, method => 'tools/call',
+	params => { name => 'jawnos_cat', arguments => { path => 'lib/X.txt', content => 'x', lang => 'ruby' } },
+}));
+is($caterr->[0]{error}{code}, -32602, 'jawnos_cat unknown lang returns -32602');
+($code, $caterr, $err) = run_mcp($repo, mcp_line({
+	jsonrpc => '2.0', id => 65, method => 'tools/call',
+	params => { name => 'jawnos_cat', arguments => { path => 'lib/X.txt', content => 'x', mode => 'replace' } },
+}));
+is($caterr->[0]{error}{code}, -32602, 'jawnos_cat bad mode returns -32602');
 
 # refusal in the primary checkout
 my $thing_before = read_raw("$repo/lib/Thing.pm");

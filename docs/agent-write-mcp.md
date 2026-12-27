@@ -73,17 +73,29 @@ the wrapper sets it.
 
 Tools:
 
-- `jawnos_write` — arguments `path` (required), `content` (required), `test`,
-  `dry_run`, `expect_sha256`, `no_warn`. Writes a whole file exactly like
-  `agent_write.pl PATH` with content on stdin. The result carries `warnings`
+- `jawnos_write` — arguments `path` (required), `content` (required), optional
+  `lang` (`python`, `perl`, `sh`, `bash`), `test`, `dry_run`, `expect_sha256`,
+  `no_warn`. Writes a whole file exactly like `agent_write.pl PATH` with content
+  on stdin. `lang` adds that language's shebang to a new or replaced file and
+  syntax-checks it with the language's own checker. The result carries `warnings`
   when the claim board shows another worktree on the file (naming its claim id)
   or when the worktree is already landed or the file changed on the trunk since
   its base; `no_warn: true` skips them.
 - `jawnos_patch` — arguments `path` (required), plus exactly one of `edits`
   (non-empty array of `{old, new, all?}`) or `diff` (non-empty unified diff
-  string), plus optional `test`, `dry_run`, `expect_sha256`, `no_warn`. Patches
-  an existing file like `--patch` / `--diff`; it carries the same `warnings` as
-  `jawnos_write`.
+  string), plus optional `lang`, `test`, `dry_run`, `expect_sha256`, `no_warn`.
+  Patches an existing file like `--patch` / `--diff`; it carries the same
+  `warnings` as `jawnos_write`.
+- `jawnos_cat` — arguments `path` (required), `content` (required), optional
+  `mode` (`write` replaces the file; `append`, the default, adds content to its
+  end like `cat >>`), `lang` (`python`, `perl`, `sh`, `bash`; inferred from a
+  `.py`/`.pl`/`.sh`/`.bash` path when omitted), `test`, `dry_run`,
+  `expect_sha256`, `no_warn`. Cat-style write or append through
+  `agent_write.pl --append --lang LANG`: `lang` adds the language shebang to a
+  new, empty or replaced file and syntax-checks the whole result (`python3`
+  `ast.parse`, `perl -c`, `sh -n`, `bash -n`). It carries the same `warnings` as
+  `jawnos_write`, and a changed or newly created tracked file counts as write
+  progress for the survey budget exactly like `jawnos_write`/`jawnos_patch`.
 - `jawnos_read` — arguments `path` or `symbol` (at least one), optional
   `offset` (1-based line), `limit` (line count), `max_bytes`, `scope`. Reads the
   file or range through `PrivacyFilter`; secret/personal/anatomy/profanity/sensitive
@@ -197,7 +209,7 @@ claimed by another agent/worktree/claim (error result, names the holder; `force`
 takes the linked slice. `release` removes only the calling thread's own claim on the worktree
 (a worktree holding several prefers its own; another agent's claim needs `force`, and the refusal
 suggests `agent`), and passes the thread's scoped agent automatically. To take over an abandoned or foreign claim without deleting and re-creating it, `adopt` atomically transfers it to the caller: the claim id, paths, goal, linked job, worktree and branch are preserved, the agent and lease/pulse transfer, an adoption history record (from/to/reason/force plus stale, lease-expired and worktree-missing evidence) is appended, the previous holder is notified, and the job slice is relinked with `agent_jobs.pl take --force --claim`; like `release`, a foreign or live claim needs `force`, while an already-owned claim just refreshes. The MCP `adopt` action wraps `agent_claim.pl adopt`.
-`agent_write.pl` / `jawnos_write` / `jawnos_patch` refuse a changed write
+`agent_write.pl` / `jawnos_write` / `jawnos_patch` / `jawnos_cat` refuse a changed write
 until the worktree claim links a live slice (`.shots/` and gitignored files exempt).
 - `jawnos_claims` — arguments `action` (`list`, the default; `check`; `prune`;
   `inbox`), `paths` (array; for check, and worktree-prefixed paths pick the
@@ -271,7 +283,7 @@ until the worktree claim links a live slice (`.shots/` and gitignored files exem
   invocation. The description and `initialize`
   instructions tell agents to use `jawnos_grep` rather than shell grep for file searches.
   A long `jawnos_run`, `jawnos_tests` run, `spawn_agent` or tested
-  `jawnos_write`/`jawnos_patch` yields after about two minutes with a job id
+  `jawnos_write`/`jawnos_patch`/`jawnos_cat` yields after about two minutes with a job id
   (`still running ... job <id>`);
   call `jawnos_run` with only `{"job":"<id>"}` to keep waiting, repeating
   until the result arrives. Each wait returns within the slice, so the agent
@@ -305,7 +317,7 @@ until the worktree claim links a live slice (`.shots/` and gitignored files exem
   subagent loop in the calling worker thread with `jawnos_read`,
   `jawnos_grep`, `jawnos_where`, `jawnos_semantic`, `jawnos_focus`, `jawnos_help`,
   `jawnos_tests`, `jawnos_claims`, `jawnos_time`, `jawnos_fetch` and `jawnos_run` (shipping
-  and restarting commands refused), plus `jawnos_write` and `jawnos_patch`
+  and restarting commands refused), plus `jawnos_write`, `jawnos_patch` and `jawnos_cat`
   inside `paths` when `scope` is `write`. Tools run in process, so the subagent
   inherits the thread's privacy scope and placeholder vault, and the same tokens
   resolve across parent and child. The
@@ -390,7 +402,7 @@ cross-process `flock` under `<git-common-dir>/jawnos-agent-write-locks/`; batch
 calls lock all their targets in sorted path order. Path arguments on the read
 and write tools (`path`, `paths`, `outline`, `cwd`) and a subagent action's
 path fields restore placeholders before resolving, so a placeholder copied from
-an observation still names a real file. `jawnos_write` and `jawnos_patch`
+an observation still names a real file. `jawnos_write`, `jawnos_patch` and `jawnos_cat`
 restore those placeholders back to the original terms before invoking
 `agent_write.pl`, and the write/patch result text is filtered on the way back to
 the agent, so an edit never writes a placeholder and the agent never sees the
@@ -417,7 +429,7 @@ the same read-only check on its own. `scripts/worktree_delta.pl [PATH ...]
 old-worktree warnings, without editing: worktree, branch, HEAD, base and trunk,
 landed state, the commits that changed each path (or every changed file and
 trunk commit with no path) and an optional unified diff. `--no-warn` on
-`agent_write.pl` or `no_warn: true` on `jawnos_write` / `jawnos_patch` skips
+`agent_write.pl` or `no_warn: true` on `jawnos_write` / `jawnos_patch` / `jawnos_cat` skips
 the claim-board and trunk-delta warnings.
 
 ## Survey budget
@@ -441,12 +453,12 @@ do not).`; at the soft limit (default 12 turns or 10 min) it becomes `Survey low
 `jawnos_tests`, `jawnos_run`, `jawnos_claims`, and a `spawn_agent` of either scope)
 are refused with `refused: survey budget spent (N turns and M min without a
 write)` until a changed write to a tracked or new file resets the budget. A write is
-decided after its result: only a `jawnos_write`/`jawnos_patch` that reported `ok`,
+decided after its result: only a `jawnos_write`/`jawnos_patch`/`jawnos_cat` that reported `ok`,
 `changed` (or a newly created file) and a path that is not gitignored scratch
 counts as progress - a
 checkpoint in `.shots/`, a no-op rewrite, a `--dry-run`, a refused or failed
 write, a `jawnos_claim` (neutral bookkeeping) and a `spawn_agent` (a survey turn
-in either scope) do not reset it. The pure rule reports a write/patch as the
+in either scope) do not reset it. The pure rule reports a write, patch or cat as the
 legacy `progress` kind so a server script started before an update still resets
 as before, while the current server accepts both `progress` and `write` and
 decides from the result; a script and library from different versions therefore
@@ -592,6 +604,7 @@ the MCP tools (name the built-in tools exactly as your Zed version lists them;
             "tools": {
               "jawnos_write": true,
               "jawnos_patch": true,
+              "jawnos_cat": true,
               "jawnos_read": true,
               "jawnos_grep": true,
               "jawnos_where": true,
@@ -627,6 +640,7 @@ Optionally allow the MCP tools explicitly through tool permissions:
       "tools": {
         "mcp:jawnos-write:jawnos_write": { "default": "allow" },
         "mcp:jawnos-write:jawnos_patch": { "default": "allow" },
+        "mcp:jawnos-write:jawnos_cat": { "default": "allow" },
         "mcp:jawnos-write:jawnos_read": { "default": "allow" },
         "mcp:jawnos-write:jawnos_grep": { "default": "allow" },
         "mcp:jawnos-write:jawnos_where": { "default": "allow" },
@@ -649,7 +663,7 @@ Optionally allow the MCP tools explicitly through tool permissions:
 }
 ```
 
-Allow the write and patch tools here, not only in the profile: with the default
+Allow the write, patch and cat tools here, not only in the profile: with the default
 `confirm` policy every edit waits for a click, and a pause longer than the
 provider's prefix-cache lifetime makes the next model call a full cache miss.
 The server's own payload is the same deterministic JSON on every call; the

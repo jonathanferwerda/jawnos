@@ -70,6 +70,7 @@ is($CT2->{minutes_total_hard}, 26, 'a total minute cap at or below hard is pushe
 
 is(subs::mcp_survey_tool_kind('jawnos_write', {}), 'progress', 'a write keeps the legacy progress label so old scripts understand it');
 is(subs::mcp_survey_tool_kind('jawnos_patch', {}), 'progress', 'a patch keeps it too');
+is(subs::mcp_survey_tool_kind('jawnos_cat', {}), 'progress', 'jawnos_cat gets the same progress label as write and patch');
 is(subs::mcp_survey_tool_kind('jawnos_claim', { action => 'claim' }), 'none', 'a claim is neutral bookkeeping, not a reset');
 is(subs::mcp_survey_tool_kind('jawnos_claim', { action => 'message' }), 'none', 'a claim message is neutral too');
 is(subs::mcp_survey_tool_kind('spawn_agent', { scope => 'write' }), 'read', 'a write-scope subagent is a survey turn, not a reset');
@@ -650,6 +651,17 @@ ok($w4json && $w4json->{files}[0]{changed}, 'and changed');
 ok($w4json && !$w4json->{files}[0]{ignored}, 'and that a worktree new file is not scratch');
 like(text($w4m->[7]), qr/Survey: 4 turns and \d+ min left before a write is required/,
 	'a new file written in the worktree resets the budget for the next read');
+
+my $W5 = 'writescope00005';
+my ($w5c, $w5m, $w5e) = run_mcp_steps($wrepo, {}, $five_reads->($W5),
+	call(7, 'jawnos_cat', { path => "$wrepo/.worktrees/task/lib/Cat.txt", content => 'cat tail' . chr(10), mode => 'append', scope => $W5 }),
+	$wread->(8, $W5, 6));
+is($w5c, 0, 'cat append session exits 0') or diag("stderr: $w5e");
+my $w5json = eval { JSON::PP->new->decode(text($w5m->[6])) };
+ok($w5json && $w5json->{ok}, 'the cat append succeeds') or diag('text: ' . text($w5m->[6]));
+ok($w5json && $w5json->{files}[0]{new} && $w5json->{files}[0]{changed}, 'and reports a new changed file');
+like(text($w5m->[7]), qr/Survey: 4 turns and \d+ min left before a write is required/,
+	'a changed jawnos_cat write/append resets the budget for the next read');
 
 # A no-op, a dry-run and a refused write do not reset it either.
 my ($w3c, $w3m, $w3e) = run_mcp_steps($wrepo, {}, $five_reads->($W3),
