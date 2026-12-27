@@ -787,6 +787,7 @@ like($board->{'jobs'}->[0]{'created_at'}, qr/^\d+$/, 'created_at is an epoch num
 	like $partial, qr/ide_claim_pill/, 'the claims pane has a pill row';
 	like $partial, qr/data-claim-pill="progress"/, 'the Progress pill exists';
 	like $partial, qr/data-claim-pill="claims"/, 'the Claims pill exists';
+	like $partial, qr/data-claim-pill="claims".*?ide_claim_pill_count.*?\@\{\$active\}/, 'the Claims pill shows the number of active claims running now';
 	like $partial, qr/data-claim-pill="teams"/, 'the Teams pill exists';
 	like $partial, qr/data-claim-panel="progress"/, 'the Progress panel exists';
 	like $partial, qr/data-claim-panel="claims"/, 'the Claims panel exists';
