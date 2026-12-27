@@ -25,7 +25,7 @@ use warnings;
 our @RULES = qw(
 	console_errors bad_assets failed_requests overflow
 	unlabeled_controls unlabeled_inputs image_alt small_targets
-	copy_help_bloat visual_flat_palette
+	copy_help_bloat visual_flat_palette low_contrast focus_not_visible
 );
 
 my %REMEDIATION = (
@@ -39,6 +39,8 @@ my %REMEDIATION = (
 	'small_targets'       => 'make clickable targets at least 24px in each dimension',
 	'copy_help_bloat'     => 'cut repeated or verbose help to one short line per control',
 	'visual_flat_palette' => 'add a deliberate accent colour instead of an all-neutral palette',
+	'low_contrast'        => 'raise text/background contrast to at least 4.5:1 (3:1 for large text)',
+	'focus_not_visible'   => 'add a visible :focus-visible outline or ring to controls',
 );
 
 sub _short {
@@ -195,6 +197,36 @@ sub judge {
 				if @{$colors};
 			$add->('visual_flat_palette', $detail, $distinct, $ev);
 		}
+
+		if (defined $palette->{'focusVisible'} && !ref $palette->{'focusVisible'}
+			&& !$palette->{'focusVisible'}) {
+			my $ev = $evidence->({});
+			$ev->{'colors'} = [ map { $_->{'value'} } grep { ref $_ eq 'HASH' } @{$colors} ]
+				if @{$colors};
+			$add->('focus_not_visible', 'no :focus-visible style on the page', 1, $ev);
+		}
+
+		my $contrast = $palette->{'contrast'};
+		if (ref $contrast eq 'HASH' && ref $contrast->{'pairs'} eq 'ARRAY') {
+			my @low = sort { ($a->{'ratio'} // 99) <=> ($b->{'ratio'} // 99) }
+				grep {
+					ref $_ eq 'HASH' && defined $_->{'ratio'} && !ref $_->{'ratio'}
+						&& $_->{'ratio'} + 0 < 4.5
+				} @{ $contrast->{'pairs'} };
+			if (@low) {
+				my $worst = $low[0];
+				my $ratio = sprintf('%.2f', $worst->{'ratio'});
+				my $detail = "contrast $ratio:1 below 4.5:1 on " . scalar(@low) . ' pair(s)';
+				$detail .= " (foreground $worst->{'foreground'} on $worst->{'background'})"
+					if defined $worst->{'foreground'} && defined $worst->{'background'};
+				my $ev = $evidence->({});
+				$ev->{'selector'} = $worst->{'selector'} if defined $worst->{'selector'};
+				$ev->{'foreground'} = $worst->{'foreground'} if defined $worst->{'foreground'};
+				$ev->{'background'} = $worst->{'background'} if defined $worst->{'background'};
+				$ev->{'ratio'} = $worst->{'ratio'} + 0;
+				$add->('low_contrast', $detail, scalar(@low), $ev);
+			}
+		}
 	}
 
 	return \@findings;
@@ -208,6 +240,96 @@ sub format_finding {
 	my $detail = defined $finding->{'detail'} ? $finding->{'detail'} : '';
 	my $where = (defined $path && length "$path") ? " $path" : '';
 	return "warn $rule$where: $detail";
+}
+
+# The form payload one finding sends to the live charm review route.
+sub notify_payload {
+	my ($finding, %opt) = @_;
+	$finding = {} unless ref $finding eq 'HASH';
+	my $ev = ref $finding->{'evidence'} eq 'HASH' ? $finding->{'evidence'} : {};
+	my $route = defined $opt{'route'} ? $opt{'route'}
+		: ($finding->{'route'} // $finding->{'path'} // '');
+	my $rule = $finding->{'rule'} // '';
+	my %form = (
+		title => defined $opt{'title'} ? $opt{'title'}
+			: ($rule . (length $route ? " on $route" : '')),
+		rule => $rule,
+		route => $route,
+		detail => $finding->{'detail'} // '',
+		count => defined $finding->{'count'} ? int($finding->{'count'}) : 0,
+		engine => $opt{'engine'} // '',
+		url => $opt{'url_label'} // '',
+		artifact => $ev->{'screenshot'} // $opt{'artifact'} // '',
+		report => $opt{'report'} // '',
+		baseline_status => $opt{'baseline_status'} // '',
+		baseline_reason => $opt{'baseline_reason'} // '',
+		baseline_expires => $opt{'baseline_expires'} // '',
+		job => $opt{'job'} // '',
+		claim_id => $opt{'claim_id'} // '',
+		to => $opt{'to'} // '',
+		task => $opt{'task'} // '',
+		agent => $opt{'agent'} // '',
+	);
+	for my $k (keys %form) {
+		$form{$k} = '' unless defined $form{$k} && !ref $form{$k};
+		$form{$k} = "$form{$k}";
+	}
+	return \%form;
+}
+
+sub notify_endpoint {
+	my ($url) = @_;
+	$url = defined $url ? "$url" : '';
+	return '' unless length $url;
+	return $url if $url =~ m{/manager/intelligence/claims/charm/notify/?$};
+	$url =~ s{/+$}{};
+	return "$url/manager/intelligence/claims/charm/notify";
+}
+
+# Opt-in push of oracle findings to the live Manager charm review dialog.
+# No URL configured (--notify-url or JAWNOS_ORACLE_NOTIFY_URL) means nothing is
+# sent; isolated test/CI runs stay silent unless a caller asks.
+sub notify_findings {
+	my ($findings, %opt) = @_;
+	my $url = defined $opt{'url'} && length $opt{'url'}
+		? "$opt{'url'}"
+		: ($ENV{'JAWNOS_ORACLE_NOTIFY_URL'} // '');
+	unless (length $url) {
+		return {
+			ok => 0, skipped => 1, sent => 0, errors => [],
+			reason => 'no charm notify URL (pass --notify-url or set JAWNOS_ORACLE_NOTIFY_URL)',
+		};
+	}
+	my $endpoint = notify_endpoint($url);
+	require HTTP::Tiny;
+	my $cookie = defined $opt{'cookie'} && length $opt{'cookie'}
+		? "$opt{'cookie'}"
+		: ($ENV{'JAWNOS_ORACLE_NOTIFY_COOKIE'} // '');
+	my $http = HTTP::Tiny->new(timeout => (defined $opt{'timeout'} ? $opt{'timeout'} : 5));
+	my @sent;
+	my @errors;
+	my $limit = defined $opt{'limit'} ? int($opt{'limit'}) : 20;
+	for my $f (@{ ref $findings eq 'ARRAY' ? $findings : [] }) {
+		last if $limit >= 0 && @sent >= $limit;
+		my $form = notify_payload($f, %opt);
+		my %args = length $cookie ? (headers => { Cookie => $cookie }) : ();
+		my $res = $http->post_form($endpoint, $form, \%args);
+		if ($res->{'success'}) {
+			push @sent, { rule => $form->{'rule'}, route => $form->{'route'} };
+		}
+		else {
+			my $status = defined $res->{'status'} ? $res->{'status'} : '?';
+			my $body = defined $res->{'content'} ? _short($res->{'content'}, 160) : '';
+			push @errors, "$form->{'rule'}: HTTP $status $body";
+		}
+	}
+	return {
+		ok => (@errors ? 0 : 1),
+		skipped => 0,
+		sent => scalar(@sent),
+		errors => \@errors,
+		url => $endpoint,
+	};
 }
 
 1;

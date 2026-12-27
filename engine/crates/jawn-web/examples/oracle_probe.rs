@@ -25,15 +25,18 @@
 //! The report carries the same keys the Chromium and Qt probes emit (`title`,
 //! `url`, `hasMenu`, `buttons`, `unlabeled`, `inputs`, `unlabeledInputs`,
 //! `imgsNoAlt`, `smallTargets`, `overflow`, `nodes`) plus the boxes, the
-//! accessibility role summary and, when asked, the PPM frame path.
+//! accessibility role summary, the optional `help` and `palette` facts (the
+//! same shape as `qa/ui/probe.js` and `qa/ui/webkit_probe.py`) and, when asked,
+//! the PPM frame path.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs;
 use std::process;
 
+use jawn_ui::Color;
 use jawn_web::{
-    build_accessibility_tree, layout_element_boxes, Document, Element, ElementBox, Node as HtmlNode,
-    Page,
+    build_accessibility_tree, compute_style, layout_element_boxes, ComputedStyle, Document, Element,
+    ElementBox, Node as HtmlNode, Page, StyleSheet,
 };
 
 const USAGE: &str = "usage: oracle_probe <page.html> [--width N] [--height N] [--out FILE] [--ppm FILE] [--url LABEL]\n       oracle_probe --state <state.json> [--width N] [--height N] [--out FILE]";
@@ -131,12 +134,14 @@ fn bool_str(value: bool) -> &'static str {
 struct Found<'a> {
     path: Vec<usize>,
     el: &'a Element,
+    ancestors: Vec<&'a Element>,
     in_label: bool,
 }
 
 fn walk<'a>(
     nodes: &'a [HtmlNode],
     path: &mut Vec<usize>,
+    ancestors: &mut Vec<&'a Element>,
     in_label: bool,
     out: &mut Vec<Found<'a>>,
 ) {
@@ -148,13 +153,419 @@ fn walk<'a>(
             out.push(Found {
                 path: path.clone(),
                 el: element,
+                ancestors: ancestors.clone(),
                 in_label: in_label || is_label,
             });
-            walk(&element.children, path, in_label || is_label, out);
+            ancestors.push(element);
+            walk(&element.children, path, ancestors, in_label || is_label, out);
+            ancestors.pop();
             path.pop();
             index += 1;
         }
     }
+}
+
+fn resolved_style(found: &Found, sheet: &StyleSheet) -> ComputedStyle {
+    let mut style = ComputedStyle::initial();
+    let mut chain: Vec<&Element> = Vec::new();
+    for &el in &found.ancestors {
+        style = compute_style(el, &chain, &style, sheet);
+        chain.push(el);
+    }
+    compute_style(found.el, &chain, &style, sheet)
+}
+
+fn effective_background(found: &Found, self_style: &ComputedStyle, sheet: &StyleSheet) -> Color {
+    let mut style = ComputedStyle::initial();
+    let mut chain: Vec<&Element> = Vec::new();
+    let mut bg: Option<Color> = None;
+    for &el in &found.ancestors {
+        style = compute_style(el, &chain, &style, sheet);
+        if let Some(color) = style.background {
+            if color.a > 0 {
+                bg = Some(color);
+            }
+        }
+        chain.push(el);
+    }
+    if let Some(color) = self_style.background {
+        if color.a > 0 {
+            bg = Some(color);
+        }
+    }
+    bg.unwrap_or(Color::WHITE)
+}
+
+fn color_hex(color: Color) -> String {
+    if color.a == 0 {
+        return String::new();
+    }
+    format!("#{:02x}{:02x}{:02x}", color.r, color.g, color.b)
+}
+
+/// HSL hue (degrees), saturation and lightness (0..1), matching probe.js.
+fn color_hsl(color: Color) -> (i32, f64, f64) {
+    let r = color.r as f64 / 255.0;
+    let g = color.g as f64 / 255.0;
+    let b = color.b as f64 / 255.0;
+    let max = r.max(g).max(b);
+    let min = r.min(g).min(b);
+    let l = (max + min) / 2.0;
+    let d = max - min;
+    if d <= 0.0 {
+        return (0, 0.0, (l * 1000.0).round() / 1000.0);
+    }
+    let s = if l > 0.5 {
+        d / (2.0 - max - min)
+    } else {
+        d / (max + min)
+    };
+    let mut h = if max == r {
+        (g - b) / d + if g < b { 6.0 } else { 0.0 }
+    } else if max == g {
+        (b - r) / d + 2.0
+    } else {
+        (r - g) / d + 4.0
+    };
+    h *= 60.0;
+    (
+        h.round() as i32,
+        (s * 1000.0).round() / 1000.0,
+        (l * 1000.0).round() / 1000.0,
+    )
+}
+
+fn color_luminance(color: Color) -> f64 {
+    let channel = |v: u8| {
+        let x = v as f64 / 255.0;
+        if x <= 0.03928 {
+            x / 12.92
+        } else {
+            ((x + 0.055) / 1.055).powf(2.4)
+        }
+    };
+    0.2126 * channel(color.r) + 0.7152 * channel(color.g) + 0.0722 * channel(color.b)
+}
+
+fn contrast_ratio(a: Color, b: Color) -> f64 {
+    let la = color_luminance(a);
+    let lb = color_luminance(b);
+    let hi = la.max(lb);
+    let lo = la.min(lb);
+    ((hi + 0.05) / (lo + 0.05) * 100.0).round() / 100.0
+}
+
+fn selector_of(found: &Found) -> String {
+    let el = found.el;
+    let tag = el.tag.as_str();
+    if let Some(id) = el.attr("id") {
+        if !id.is_empty() {
+            return format!("{tag}#{id}");
+        }
+    }
+    if let Some(class) = el.attr("class") {
+        if let Some(first) = class.split_whitespace().next() {
+            if !first.is_empty() {
+                return format!("{tag}.{first}");
+            }
+        }
+    }
+    let last = found.path.last().copied().unwrap_or(0);
+    format!("{tag}:nth-of-type({})", last + 1)
+}
+
+fn is_help_element(el: &Element) -> bool {
+    if el
+        .attr("data-help")
+        .map(|v| !v.trim().is_empty())
+        .unwrap_or(false)
+    {
+        return true;
+    }
+    if let Some(class) = el.attr("class") {
+        for token in class.split_whitespace() {
+            let token = token.to_ascii_lowercase();
+            if matches!(token.as_str(), "help" | "hint" | "help-text" | "hint-text") {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+fn help_text_for(found: &[Found], entry: &Found) -> String {
+    let mut parts: Vec<String> = Vec::new();
+    let el = entry.el;
+    if let Some(ids) = el.attr("aria-describedby") {
+        for id in ids.split_whitespace() {
+            for f in found {
+                if f.el.attr("id") == Some(id) {
+                    let text = clean_text(&f.el.text_content());
+                    if !text.is_empty() {
+                        parts.push(text);
+                    }
+                }
+            }
+        }
+    }
+    if let Some(data) = el.attr("data-help") {
+        let text = clean_text(data);
+        if !text.is_empty() {
+            parts.push(text);
+        }
+    }
+    if entry.path.len() >= 2 {
+        let parent = &entry.path[..entry.path.len() - 1];
+        let last = entry.path[entry.path.len() - 1];
+        for f in found {
+            if f.path.len() != entry.path.len() {
+                continue;
+            }
+            if f.path[..f.path.len() - 1] != *parent || f.path[f.path.len() - 1] == last {
+                continue;
+            }
+            if is_help_element(f.el) {
+                let text = if let Some(data) = f.el.attr("data-help") {
+                    clean_text(data)
+                } else {
+                    clean_text(&f.el.text_content())
+                };
+                if !text.is_empty() {
+                    parts.push(text);
+                }
+            }
+        }
+    }
+    parts.join(" ")
+}
+
+struct HelpControl {
+    selector: String,
+    tag: String,
+    rect: [i32; 4],
+    name: String,
+    placeholder: String,
+    title: String,
+    description: String,
+}
+
+fn help_controls_json(controls: &[HelpControl]) -> String {
+    let mut out = String::from("[");
+    for (i, c) in controls.iter().enumerate() {
+        if i > 0 {
+            out.push(',');
+        }
+        out.push_str(&format!(
+            "{{\"selector\":{},\"tag\":{},\"rect\":[{},{},{},{}],\"name\":{},\"placeholder\":{},\"title\":{},\"description\":{}}}",
+            json_str(&c.selector),
+            json_str(&c.tag),
+            c.rect[0],
+            c.rect[1],
+            c.rect[2],
+            c.rect[3],
+            json_str(&c.name),
+            json_str(&c.placeholder),
+            json_str(&c.title),
+            json_str(&c.description)
+        ));
+    }
+    out.push(']');
+    out
+}
+
+fn help_json(controls: &[HelpControl]) -> String {
+    let count = controls.len();
+    let with_help = controls.iter().filter(|c| !c.description.is_empty()).count();
+    let total_chars: usize = controls.iter().map(|c| c.description.chars().count()).sum();
+    let max_chars = controls
+        .iter()
+        .map(|c| c.description.chars().count())
+        .max()
+        .unwrap_or(0);
+    let avg_chars = if count > 0 {
+        ((total_chars as f64 / count as f64) * 10.0).round() / 10.0
+    } else {
+        0.0
+    };
+    let mut name_seen: HashMap<String, usize> = HashMap::new();
+    let mut desc_seen: HashMap<String, usize> = HashMap::new();
+    for c in controls {
+        if !c.name.is_empty() {
+            *name_seen.entry(c.name.to_lowercase()).or_insert(0) += 1;
+        }
+        if !c.description.is_empty() {
+            *desc_seen.entry(c.description.to_lowercase()).or_insert(0) += 1;
+        }
+    }
+    let duplicate_names = controls
+        .iter()
+        .filter(|c| !c.name.is_empty() && name_seen[&c.name.to_lowercase()] > 1)
+        .count();
+    let duplicate_descriptions = controls
+        .iter()
+        .filter(|c| {
+            !c.description.is_empty() && desc_seen[&c.description.to_lowercase()] > 1
+        })
+        .count();
+    let duplicate_label_help = controls
+        .iter()
+        .filter(|c| {
+            !c.name.is_empty()
+                && !c.description.is_empty()
+                && c.name.to_lowercase() == c.description.to_lowercase()
+        })
+        .count();
+    format!(
+        "{{\"controls\":{},\"count\":{},\"withHelp\":{},\"totalChars\":{},\"maxChars\":{},\"avgChars\":{:.1},\"duplicateNames\":{},\"duplicateDescriptions\":{},\"duplicateLabelHelp\":{}}}",
+        help_controls_json(controls),
+        count,
+        with_help,
+        total_chars,
+        max_chars,
+        avg_chars,
+        duplicate_names,
+        duplicate_descriptions,
+        duplicate_label_help
+    )
+}
+
+fn opt_string_json(value: &Option<String>) -> String {
+    match value {
+        Some(v) => json_str(v),
+        None => String::from("null"),
+    }
+}
+
+fn most_count(map: &BTreeMap<String, usize>) -> Option<String> {
+    let mut best: Option<(&String, &usize)> = None;
+    for (k, v) in map {
+        if best.map(|(_, n)| v > n).unwrap_or(true) {
+            best = Some((k, v));
+        }
+    }
+    best.map(|(k, _)| k.clone())
+}
+
+fn palette_json(
+    color_counts: &BTreeMap<String, usize>,
+    bg_counts: &BTreeMap<String, usize>,
+    text_counts: &BTreeMap<String, usize>,
+    border_counts: &BTreeMap<String, usize>,
+    pair_colors: &[Color],
+    pairs: &[(f64, String, String, String)],
+    focus_visible: bool,
+) -> String {
+    let mut colors: Vec<(String, usize, i32, f64, f64, bool)> = Vec::new();
+    for (value, count) in color_counts {
+        let mut rgb = [0u8; 3];
+        if value.len() == 7 && value.starts_with('#') {
+            for i in 0..3 {
+                rgb[i] = u8::from_str_radix(&value[1 + i * 2..3 + i * 2], 16).unwrap_or(0);
+            }
+        }
+        let color = Color {
+            r: rgb[0],
+            g: rgb[1],
+            b: rgb[2],
+            a: 255,
+        };
+        let (hue, saturation, lightness) = color_hsl(color);
+        colors.push((value.clone(), *count, hue, saturation, lightness, saturation <= 0.15));
+    }
+    colors.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
+    let distinct = colors.len();
+    let neutral = colors.iter().filter(|c| c.5).count();
+    let neutral_ratio = if distinct > 0 {
+        (neutral as f64 / distinct as f64 * 1000.0).round() / 1000.0
+    } else {
+        0.0
+    };
+    let sat_list: Vec<f64> = colors.iter().map(|c| c.3).collect();
+    let sat_mean = if sat_list.is_empty() {
+        0.0
+    } else {
+        ((sat_list.iter().sum::<f64>() / sat_list.len() as f64) * 1000.0).round() / 1000.0
+    };
+    let sat_max = sat_list.iter().cloned().fold(0.0_f64, f64::max);
+    let hue_list: Vec<i32> = colors
+        .iter()
+        .filter(|c| !c.5)
+        .map(|c| c.2)
+        .collect();
+    let accent = colors
+        .iter()
+        .filter(|c| !c.5)
+        .max_by(|a, b| {
+            a.3.partial_cmp(&b.3)
+                .unwrap_or(std::cmp::Ordering::Equal)
+                .then(a.1.cmp(&b.1))
+        })
+        .map(|c| c.0.clone());
+
+    let mut color_items = String::from("[");
+    for (i, c) in colors.iter().enumerate() {
+        if i > 0 {
+            color_items.push(',');
+        }
+        color_items.push_str(&format!(
+            "{{\"value\":{},\"count\":{},\"hue\":{},\"saturation\":{:.3},\"lightness\":{:.3},\"neutral\":{}}}",
+            json_str(&c.0),
+            c.1,
+            c.2,
+            c.3,
+            c.4,
+            bool_str(c.5)
+        ));
+    }
+    color_items.push(']');
+
+    let mut sorted_pairs: Vec<&(f64, String, String, String)> = pairs.iter().collect();
+    sorted_pairs.sort_by(|a, b| {
+        a.0.partial_cmp(&b.0)
+            .unwrap_or(std::cmp::Ordering::Equal)
+            .then(a.3.cmp(&b.3))
+    });
+    let top: Vec<&(f64, String, String, String)> = sorted_pairs.into_iter().take(3).collect();
+    let mut pair_items = String::from("[");
+    for (i, p) in top.iter().enumerate() {
+        if i > 0 {
+            pair_items.push(',');
+        }
+        pair_items.push_str(&format!(
+            "{{\"foreground\":{},\"background\":{},\"ratio\":{:.2},\"selector\":{}}}",
+            json_str(&p.1),
+            json_str(&p.2),
+            p.0,
+            json_str(&p.3)
+        ));
+    }
+    pair_items.push(']');
+    let min_ratio = top.first().map(|p| format!("{:.2}", p.0)).unwrap_or_else(|| String::from("null"));
+    let _ = pair_colors;
+    let hue_min = hue_list.iter().min().copied();
+    let hue_max = hue_list.iter().max().copied();
+    let opt_i32 = |v: Option<i32>| match v {
+        Some(n) => n.to_string(),
+        None => String::from("null"),
+    };
+    format!(
+        "{{\"colors\":{},\"distinct\":{},\"neutralRatio\":{:.3},\"saturation\":{{\"mean\":{:.3},\"max\":{:.3}}},\"hueSpread\":{{\"count\":{},\"min\":{},\"max\":{}}},\"background\":{},\"text\":{},\"border\":{},\"accent\":{},\"contrast\":{{\"min\":{},\"pairs\":{}}},\"focusVisible\":{}}}",
+        color_items,
+        distinct,
+        neutral_ratio,
+        sat_mean,
+        sat_max,
+        hue_list.len(),
+        opt_i32(hue_min),
+        opt_i32(hue_max),
+        opt_string_json(&most_count(bg_counts)),
+        opt_string_json(&most_count(text_counts)),
+        opt_string_json(&most_count(border_counts)),
+        opt_string_json(&accent),
+        min_ratio,
+        pair_items,
+        bool_str(focus_visible)
+    )
 }
 
 fn element_name(el: &Element) -> String {
@@ -264,7 +675,8 @@ fn html_report(
 
     let mut found = Vec::new();
     let mut path = Vec::new();
-    walk(&document.children, &mut path, false, &mut found);
+    let mut ancestors: Vec<&Element> = Vec::new();
+    walk(&document.children, &mut path, &mut ancestors, false, &mut found);
 
     let mut label_for: HashSet<String> = HashSet::new();
     for entry in &found {
@@ -287,6 +699,13 @@ fn html_report(
     let mut small_targets = 0usize;
     let mut max_right = width;
     let mut out_boxes: Vec<BoxJson> = Vec::new();
+    let mut help_controls: Vec<HelpControl> = Vec::new();
+    let mut color_counts: BTreeMap<String, usize> = BTreeMap::new();
+    let mut bg_counts: BTreeMap<String, usize> = BTreeMap::new();
+    let mut text_counts: BTreeMap<String, usize> = BTreeMap::new();
+    let mut border_counts: BTreeMap<String, usize> = BTreeMap::new();
+    let mut pairs: Vec<(f64, String, String, String)> = Vec::new();
+    let focus_visible = html.contains(":focus-visible");
 
     for entry in &found {
         let el = entry.el;
@@ -321,6 +740,68 @@ fn html_report(
             || tag == "textarea";
         let is_link = tag == "a" || is_button;
         let name = element_name(el);
+
+        let style = resolved_style(entry, &page.stylesheet);
+        let is_control = is_button || tag == "a" || is_input;
+        if visible && is_control && help_controls.len() < 400 {
+            help_controls.push(HelpControl {
+                selector: selector_of(entry),
+                tag: tag.to_string(),
+                rect: [x, y, w, h],
+                name: name.clone(),
+                placeholder: el.attr("placeholder").unwrap_or("").to_string(),
+                title: el.attr("title").unwrap_or("").to_string(),
+                description: help_text_for(&found, entry),
+            });
+        }
+        if visible {
+            let bump = |map: &mut BTreeMap<String, usize>, value: String| {
+                if !value.is_empty() {
+                    *map.entry(value).or_insert(0) += 1;
+                }
+            };
+            let text_hex = color_hex(style.color);
+            if !text_hex.is_empty() {
+                bump(&mut text_counts, text_hex.clone());
+                bump(&mut color_counts, text_hex.clone());
+            }
+            if let Some(bg) = style.background {
+                let hex = color_hex(bg);
+                if !hex.is_empty() {
+                    bump(&mut bg_counts, hex.clone());
+                    bump(&mut color_counts, hex);
+                }
+            }
+            let border_color = style
+                .border_color
+                .or_else(|| style.border_colors.iter().flatten().next().copied());
+            if let Some(bc) = border_color {
+                let hex = color_hex(bc);
+                if !hex.is_empty() {
+                    bump(&mut border_counts, hex.clone());
+                    bump(&mut color_counts, hex);
+                }
+            }
+            if let Some(oc) = style.outline_color {
+                let hex = color_hex(oc);
+                if !hex.is_empty() {
+                    bump(&mut color_counts, hex);
+                }
+            }
+            if !clean_text(&el.text_content()).is_empty() {
+                let bg = effective_background(entry, &style, &page.stylesheet);
+                let fg_hex = color_hex(style.color);
+                let bg_hex = color_hex(bg);
+                if !fg_hex.is_empty() && !bg_hex.is_empty() {
+                    pairs.push((
+                        contrast_ratio(style.color, bg),
+                        fg_hex,
+                        bg_hex,
+                        selector_of(entry),
+                    ));
+                }
+            }
+        }
 
         if is_button && visible {
             buttons += 1;
@@ -402,8 +883,18 @@ fn html_report(
 
     let nodes = found.len();
     let overflow = max_right > width + 2;
+    let help = help_json(&help_controls);
+    let palette = palette_json(
+        &color_counts,
+        &bg_counts,
+        &text_counts,
+        &border_counts,
+        &[],
+        &pairs,
+        focus_visible,
+    );
     Ok(format!(
-        "{{\"engine\":\"jawnweb\",\"mode\":\"html\",\"url\":{},\"title\":{},\"width\":{},\"height\":{},\"hasMenu\":{},\"buttons\":{},\"unlabeled\":{},\"inputs\":{},\"unlabeledInputs\":{},\"imgsNoAlt\":{},\"smallTargets\":{},\"overflow\":{},\"nodes\":{},\"boxes\":{},\"accessibility\":{{\"nodes\":{},\"namedControls\":{},\"unnamedControls\":{},\"roles\":{}}},\"screenshot\":{}}}",
+        "{{\"engine\":\"jawnweb\",\"mode\":\"html\",\"url\":{},\"title\":{},\"width\":{},\"height\":{},\"hasMenu\":{},\"buttons\":{},\"unlabeled\":{},\"inputs\":{},\"unlabeledInputs\":{},\"imgsNoAlt\":{},\"smallTargets\":{},\"overflow\":{},\"nodes\":{},\"boxes\":{},\"accessibility\":{{\"nodes\":{},\"namedControls\":{},\"unnamedControls\":{},\"roles\":{}}},\"help\":{},\"palette\":{},\"screenshot\":{}}}",
         json_str(label),
         json_str(&title),
         width,
@@ -422,6 +913,8 @@ fn html_report(
         named_controls,
         unnamed_controls,
         roles_json(&roles),
+        help,
+        palette,
         screenshot
     ))
 }

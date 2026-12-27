@@ -117,6 +117,8 @@ oracle_parity.pl - one jawn-oracle verdict from every available UI engine
   --bin      oracle_probe binary (default <root>/engine/target/debug/examples/oracle_probe)
   --out      keep reports and logs under DIR (default a temp dir that is removed)
   --expect   comma list of rule names the verdict must equal, or `none` for clean
+  --notify-url URL  push findings to the live charm review dialog (opt-in; never on by default)
+  --notify-cookie C  Cookie header for that POST (or JAWNOS_ORACLE_NOTIFY_COOKIE)
   --json     print one JSON object
   --help     this text
 USAGE
@@ -131,6 +133,8 @@ sub parse_args {
 		bin => "$root/engine/target/debug/examples/oracle_probe",
 		out => '',
 		expect => undef,
+		notify_url => '',
+		notify_cookie => '',
 		json => 0,
 		help => 0,
 	);
@@ -144,6 +148,8 @@ sub parse_args {
 		elsif ($arg eq '--bin') { $opt{'bin'} = shift @argv // ''; }
 		elsif ($arg eq '--out') { $opt{'out'} = shift @argv // ''; }
 		elsif ($arg eq '--expect') { $opt{'expect'} = shift @argv // ''; }
+		elsif ($arg eq '--notify-url') { $opt{'notify_url'} = shift @argv // ''; }
+		elsif ($arg eq '--notify-cookie') { $opt{'notify_cookie'} = shift @argv // ''; }
 		elsif ($arg eq '--json') { $opt{'json'} = 1; }
 		elsif ($arg eq '--help' || $arg eq '-h') { $opt{'help'} = 1; }
 		else { die "oracle_parity: unknown option $arg\n"; }
@@ -313,6 +319,23 @@ sub main {
 		$expect_ok = (@available && $agree && $verdict eq join(',', @expected)) ? 1 : 0;
 	}
 
+	my $notified;
+	if (length $opt->{'notify_url'} || length($ENV{'JAWNOS_ORACLE_NOTIFY_URL'} // '')) {
+		my (@flat, %seen);
+		for my $name (@engines) {
+			my $res = $results{$name};
+			next unless $res->{'available'} && !$res->{'error'};
+			for my $f (@{ $res->{'findings'} || [] }) {
+				my $key = ($f->{'rule'} // '') . '|' . ($f->{'detail'} // '') . '|' . $label;
+				next if $seen{$key}++;
+				push @flat, { %$f, route => $label };
+			}
+		}
+		$notified = Oracle::notify_findings(\@flat,
+			url => $opt->{'notify_url'}, cookie => $opt->{'notify_cookie'},
+			engine => join(',', @engines), report => $label);
+	}
+
 	my $exit = 0;
 	$exit = 1 if length $error || !$agree || (defined $expect_ok && !$expect_ok);
 	$exit = 2 unless @available || length $error;
@@ -327,6 +350,7 @@ sub main {
 			expected => (defined $opt->{'expect'} ? \@expected : undef),
 			expect_ok => (defined $expect_ok ? ($expect_ok ? JSON::PP::true : JSON::PP::false) : undef),
 			error => (length $error ? $error : undef),
+			(defined $notified ? (notified => $notified) : ()),
 			exit => $exit,
 		};
 		print JSON::PP->new->canonical->encode($doc), "\n";
@@ -353,6 +377,10 @@ sub main {
 		' (' . scalar(@available) . " engine(s))", (length $verdict ? ": $verdict" : ''), "\n";
 	print "expect: FAILED (want $opt->{'expect'})\n" if defined $expect_ok && !$expect_ok;
 	print "error: $error\n" if length $error;
+	if ($notified && !$notified->{'skipped'}) {
+		print "notify: sent $notified->{'sent'} finding(s) to $notified->{'url'}\n";
+		print "notify error: $_\n" for @{ $notified->{'errors'} || [] };
+	}
 	return $exit;
 }
 

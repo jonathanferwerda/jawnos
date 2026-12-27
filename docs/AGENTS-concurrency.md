@@ -633,7 +633,10 @@ They also run `scripts/charm_gate.pl` over that range. Its promoted fast source
 rules (`no-flat-error-copy`, `no-corporate-error-copy`) block new or changed flat
 or corporate error copy; a refusal names the file or route, line and rule,
 evidence and the acceptance path (`scripts/charm_baseline.pl add/update` into
-`qa/ui/charm_baseline.json`). Accepted legacy findings pass with their explicit
+`qa/ui/charm_baseline.json`). The promoted Oracle report rules
+(`visual_flat_palette`, `copy_help_bloat`, `low_contrast`, `focus_not_visible`)
+block new findings from an existing Oracle findings or `oracle_baselines.pl`
+report judged with `--findings FILE`. Accepted legacy findings pass with their explicit
 reason, owner and expiry, an expired entry never accepts a finding, and an update
 keeps `first_seen`. The charm gate is a fast source check only and never starts a
 browser/UI oracle probe; an existing Oracle findings report can be judged with

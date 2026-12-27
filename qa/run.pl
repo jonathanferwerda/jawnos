@@ -70,6 +70,8 @@ my %opt = (
 	image => undef,
 	contract => 0,
 	ux_limit => 5,
+	notify_url => '',
+	notify_cookie => '',
 );
 my @argv = @ARGV;
 while (my $arg = shift @argv) {
@@ -93,6 +95,10 @@ while (my $arg = shift @argv) {
 	if ($arg eq '--device-contract') { $opt{'contract'} = 1; next }
 	if ($arg eq '--ux-limit')    { $opt{'ux_limit'} = shift @argv // 5; next }
 	if ($arg =~ /^--ux-limit=(.*)$/) { $opt{'ux_limit'} = $1; next }
+	if ($arg eq '--notify-url')  { $opt{'notify_url'} = shift @argv // ''; next }
+	if ($arg =~ /^--notify-url=(.*)$/) { $opt{'notify_url'} = $1; next }
+	if ($arg eq '--notify-cookie') { $opt{'notify_cookie'} = shift @argv // ''; next }
+	if ($arg =~ /^--notify-cookie=(.*)$/) { $opt{'notify_cookie'} = $1; next }
 	if ($arg eq '--help' || $arg eq '-h') { usage(); exit 0 }
 	die "qa: unknown argument: $arg\n";
 }
@@ -112,6 +118,7 @@ if ($ENV{'JAWNOS_QA_PLAN_ONLY'}) {
 }
 
 my $say = sub { print $_[0], "\n" };
+my @oracle_notify;
 
 $say->('JawnOS QA ' . ($ENV{'JAWNOS_QA_NS'} ? '[namespaced]' : '[unfenced]'));
 $say->('profile=' . $opt{'profile'} . ' layers=' . join(',', @layers)
@@ -547,6 +554,7 @@ if ($want_l3) {
 			for my $finding (@{ Oracle::judge($w) }) {
 				$report{'warnings'}++;
 				$say->('  ' . Oracle::format_finding($finding, 'qtwebengine'));
+				push @oracle_notify, { %$finding, route => '/manager' };
 			}
 		}
 
@@ -608,6 +616,7 @@ if ($want_l3) {
 				for my $finding (@{ Oracle::judge($p) }) {
 					$report{'warnings'}++;
 					$say->('  ' . Oracle::format_finding($finding, $path));
+					push @oracle_notify, { %$finding, route => $path };
 				}
 			}
 			if ($r->{'partial'}) {
@@ -616,6 +625,14 @@ if ($want_l3) {
 			}
 		}
 
+		if (@oracle_notify && (length $opt{'notify_url'} || length($ENV{'JAWNOS_ORACLE_NOTIFY_URL'} // ''))) {
+			my $notified = Oracle::notify_findings(\@oracle_notify,
+				url => $opt{'notify_url'}, cookie => $opt{'notify_cookie'},
+				engine => 'chromium,qtwebengine');
+			$say->('  notify: sent ' . $notified->{'sent'} . ' finding(s) to ' . $notified->{'url'})
+				unless $notified->{'skipped'};
+			$say->('  notify error: ' . $_) for @{ $notified->{'errors'} || [] };
+		}
 		$h->stop('ui');
 		$say->('[l3] ' . scalar(@{ $report{'ui'} }) . ' UI checks');
 	}

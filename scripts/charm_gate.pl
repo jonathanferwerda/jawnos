@@ -19,8 +19,11 @@
 # scripts/voice_charm_eval.pl - they are not a blocking regex.
 #
 # The gate is fast and source-only: it never starts a browser or UI oracle probe.
-# To judge an existing Oracle findings report with the same baseline, pass
-# --findings FILE; the report is compared, no probe is launched.
+# To judge an existing Oracle findings report (or an oracle_baselines.pl
+# record) with the same baseline, pass --findings FILE; the report is
+# compared, no probe is launched. The promoted report rules are
+# visual_flat_palette, copy_help_bloat, low_contrast and focus_not_visible:
+# new ones block until fixed or accepted in the expiring baseline.
 #
 # Accepted legacy findings live in qa/ui/charm_baseline.json (reviewed, expiring)
 # and are classified by qa/lib's comparator (scripts/charm_baseline.pl compare):
@@ -103,6 +106,10 @@ my @PROMOTED_RULES = (
 		detail => 'corporate apology or ritual instead of a person saying what happened next',
 		fix => 'replace the corporate apology with the concrete cause and the next step',
 	},
+);
+
+my @PROMOTED_REPORT_RULES = qw(
+	visual_flat_palette copy_help_bloat low_contrast focus_not_visible
 );
 
 # --- the reviewed baseline ---------------------------------------------------
@@ -236,6 +243,7 @@ my $report = {
 	source_hits => scalar @source_hits,
 	findings_source => $findings_source,
 	source_rules => [ map { $_->{'rule'} } @PROMOTED_RULES ],
+	report_rules => [@PROMOTED_REPORT_RULES],
 	violations => \@violations,
 	new => ($cmp->{'new'} || []),
 	accepted => ($cmp->{'accepted'} || []),
@@ -486,10 +494,18 @@ sub extract_findings {
 	if (ref $doc->{'pages'} eq 'ARRAY') {
 		for my $pg (@{ $doc->{'pages'} }) {
 			next unless ref $pg eq 'HASH';
-			my $route = $pg->{'route'} // $pg->{'path'} // $pg->{'url'} // '';
+			my $route = $pg->{'route'} // $pg->{'path'} // $pg->{'url'} // $pg->{'key'} // '';
 			$push->($_, $route) for @{ ref $pg->{'findings'} eq 'ARRAY' ? $pg->{'findings'} : [] };
 			if (ref $pg->{'probe'} eq 'HASH' && ref $pg->{'probe'}{'findings'} eq 'ARRAY') {
 				$push->($_, $route) for @{ $pg->{'probe'}{'findings'} };
+			}
+			if (!ref $pg->{'findings'} && ref $pg->{'rules'} eq 'ARRAY') {
+				for my $rule (@{ $pg->{'rules'} }) {
+					next unless defined $rule && length "$rule";
+					$push->({ rule => "$rule", count => 1,
+						detail => 'oracle baseline finding',
+						evidence => "recorded rule $rule" }, $route);
+				}
 			}
 		}
 		return @out;
@@ -537,7 +553,9 @@ charm_gate.pl - the promoted Ferwerda Charm landing comparator
 
 Promoted blocking rules: no-flat-error-copy and no-corporate-error-copy (stable
 error-copy rules only; humor/sarcasm and the rest of the voice corpus stay
-advisory in scripts/voice_charm_eval.pl). New or changed violations are refused;
+advisory in scripts/voice_charm_eval.pl). Promoted report rules (visual_flat_palette,
+copy_help_bloat, low_contrast, focus_not_visible) block new findings from an
+existing Oracle findings or oracle_baselines report with the same expiring baseline. New or changed violations are refused;
 accepted baseline entries pass with their reason and expiry, and expired entries
 never accept a finding. Review or accept with scripts/charm_baseline.pl.
 

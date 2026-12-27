@@ -127,6 +127,44 @@ $calm->{'palette'} = { distinct => 5, neutralRatio => 0.4, accent => '#2563eb',
 	contrast => { min => 4.5, pairs => [] } };
 is_deeply(Oracle::judge($calm), [], 'a restrained, accented report stays clean');
 
+my $palette_bad = { %$calm };
+$palette_bad->{'palette'} = {
+	distinct => 6, neutralRatio => 0.3, accent => '#2563eb', focusVisible => 0,
+	saturation => { mean => 0.4, max => 0.8 },
+	colors => [ { value => '#777777', count => 2, saturation => 0, neutral => 1 } ],
+	contrast => { min => 1.5, pairs => [ {
+		foreground => '#777777', background => '#888888', ratio => 1.5, selector => '#note',
+	} ] },
+};
+my %pby = map { ($_->{'rule'} => $_) } @{ Oracle::judge($palette_bad) };
+is_deeply([ sort keys %pby ], [ 'focus_not_visible', 'low_contrast' ],
+	'palette contrast and focus facts yield the two accessibility charm rules');
+like($pby{'low_contrast'}{'detail'}, qr/1\.50:1/, 'the low-contrast detail names the ratio');
+is($pby{'low_contrast'}{'count'}, 1, 'with the pair count');
+is($pby{'low_contrast'}{'evidence'}{'selector'}, '#note', 'and the pair selector as evidence');
+like($pby{'low_contrast'}{'remediation'}, qr/contrast/i, 'and a contrast remediation hint');
+like($pby{'focus_not_visible'}{'remediation'}, qr/focus-visible/, 'the focus rule names :focus-visible');
+
+# --- the opt-in charm review notify helper --------------------------------
+my $payload = Oracle::notify_payload({ rule => 'visual_flat_palette', detail => 'all grey',
+	count => 2, evidence => { screenshot => '/tmp/x.png' } },
+	route => '/manager', engine => 'chromium');
+is($payload->{'rule'}, 'visual_flat_palette', 'notify_payload carries the rule');
+is($payload->{'route'}, '/manager', 'the route');
+is($payload->{'count'}, 2, 'the count');
+is($payload->{'artifact'}, '/tmp/x.png', 'the screenshot artifact');
+is($payload->{'title'}, 'visual_flat_palette on /manager', 'and a readable title');
+is(Oracle::notify_endpoint('http://127.0.0.1:9'),
+	'http://127.0.0.1:9/manager/intelligence/claims/charm/notify', 'notify_endpoint appends the route');
+is(Oracle::notify_endpoint('http://x/manager/intelligence/claims/charm/notify'),
+	'http://x/manager/intelligence/claims/charm/notify', 'and keeps a full route URL');
+{
+	local $ENV{'JAWNOS_ORACLE_NOTIFY_URL'} = '';
+	my $n = Oracle::notify_findings([ { rule => 'visual_flat_palette' } ]);
+	is($n->{'skipped'}, 1, 'no configured notify URL skips the push');
+	is($n->{'sent'}, 0, 'and sends nothing');
+}
+
 # --- one report shape across the probes -------------------------------------
 my @keys = qw(title url hasMenu buttons unlabeled inputs unlabeledInputs
 	imgsNoAlt smallTargets overflow nodes);
@@ -141,6 +179,7 @@ for my $key (@keys) {
 for my $key (qw(help palette)) {
 	like($js, qr/\b\Q$key\E\s*[:,]/, "the Chromium probe emits $key facts");
 	like($py, qr/\b\Q$key\E\s*[:,]/, "the Qt WebEngine probe emits $key facts");
+	like($rs, qr/\\"\Q$key\E\\":/, "the jawn-web probe emits $key facts");
 }
 like($rs, qr/layout_element_boxes/, 'the probe takes boxes from the jawn-web layout');
 like($rs, qr/build_accessibility_tree/, 'and roles/labels from the accessibility tree');

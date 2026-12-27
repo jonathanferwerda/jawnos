@@ -1,0 +1,57 @@
+{
+   "baselines" : {
+      "charm" : {
+         "counts" : {
+            "buttons" : 2,
+            "imgsNoAlt" : 0,
+            "inputs" : 1,
+            "nodes" : 18,
+            "overflow" : 0,
+            "smallTargets" : 0,
+            "unlabeled" : 0,
+            "unlabeledInputs" : 0
+         },
+         "mode" : "html",
+         "rules" : [
+            "copy_help_bloat",
+            "visual_flat_palette"
+         ]
+      },
+      "clean" : {
+         "counts" : {
+            "buttons" : 1,
+            "imgsNoAlt" : 0,
+            "inputs" : 1,
+            "nodes" : 10,
+            "overflow" : 0,
+            "smallTargets" : 0,
+            "unlabeled" : 0,
+            "unlabeledInputs" : 0
+         },
+         "mode" : "html",
+         "rules" : []
+      },
+      "dirty" : {
+         "counts" : {
+            "buttons" : 2,
+            "imgsNoAlt" : 1,
+            "inputs" : 2,
+            "nodes" : 12,
+            "overflow" : 1,
+            "smallTargets" : 3,
+            "unlabeled" : 1,
+            "unlabeledInputs" : 1
+         },
+         "mode" : "html",
+         "rules" : [
+            "image_alt",
+            "overflow",
+            "small_targets",
+            "unlabeled_controls",
+            "unlabeled_inputs"
+         ]
+      }
+   },
+   "engine" : "chromium",
+   "harness" : "jawn-oracle-baselines"
+}

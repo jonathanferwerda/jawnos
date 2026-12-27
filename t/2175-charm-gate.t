@@ -198,6 +198,36 @@ is($rc, 0, 'an accepted baseline covers the UI findings report');
 my $ua = eval { JSON::PP->new->utf8->decode($out) };
 is($ua->{'accepted_count'}, 1, 'one accepted UI finding');
 
+my $pages_file = "$dir/pages-findings.json";
+write_json($pages_file, {
+	harness => 'jawn-oracle-baselines', engine => 'jawnweb',
+	pages => [
+		{ key => '/manager', rules => [ 'copy_help_bloat', 'low_contrast' ], counts => {} },
+	],
+});
+($rc, $out) = run_gate('--root', $dir, '--range', "$bad..$bad", '--rev', $bad,
+	'--baseline', $empty_file, '--findings', $pages_file, '--today', '2026-12-25', '--json');
+is($rc, 1, 'an oracle_baselines-shaped report blocks its unpromoted/new rules');
+my $pr = eval { JSON::PP->new->utf8->decode($out) };
+is(scalar(@{ $pr->{'violations'} || [] }), 2, 'both recorded page rules become violations');
+is($pr->{'violations'}[0]{'route'}, '/manager', 'the page key is the route');
+is($pr->{'violations'}[0]{'rule'}, 'copy_help_bloat', 'and the recorded rule is named');
+is_deeply({ map { ($_ => 1) } @{ $pr->{'report_rules'} || [] } },
+	{ map { ($_ => 1) } qw(copy_help_bloat focus_not_visible low_contrast visual_flat_palette) },
+	'the gate lists the promoted report rules');
+
+my $visual_accept = "$dir/baseline-visual.json";
+write_json($visual_accept, baseline_doc(
+	route => '/manager', rule => 'copy_help_bloat', count => 1,
+	evidence => 'recorded rule copy_help_bloat', accepted_reason => 'old verbose help before the copy pass',
+	owner => 'owner', expires => '2027-01-31',
+));
+($rc, $out) = run_gate('--root', $dir, '--range', "$bad..$bad", '--rev', $bad,
+	'--baseline', $visual_accept, '--findings', $pages_file, '--today', '2026-12-25', '--json');
+my $vr = eval { JSON::PP->new->utf8->decode($out) };
+is($vr->{'accepted_count'}, 1, 'an accepted visual rule passes with its reason/expiry');
+is($vr->{'new_count'}, 1, 'while the other new visual rule still blocks');
+
 # --- an invalid baseline is a configuration error -----------------------------
 my $invalid = "$dir/baseline-invalid.json";
 write_json($invalid, { version => 1, entries => [ {

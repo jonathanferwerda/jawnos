@@ -266,7 +266,7 @@ pub use storage::{
     StorageError, StoragePolicy, DEFAULT_STORAGE_QUOTA_BYTES, STORAGE_SHIM_JS,
 };
 pub use style::{
-    AlignItems, ComputedStyle, Display, Edges, FlexDirection, JustifyContent,
+    compute_style, AlignItems, ComputedStyle, Display, Edges, FlexDirection, JustifyContent,
 };
 pub use timers::{
     clamp_delay_ms, install_host_functions as install_timer_host_functions, FramePacer,

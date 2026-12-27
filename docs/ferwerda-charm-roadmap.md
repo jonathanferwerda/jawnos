@@ -1,6 +1,6 @@
 # Ferwerda Charm roadmap
 
-Status: seed, 2026-12-24 · updated 2026-12-25 (Slices 1-6 landed)
+Status: seed, 2026-12-24 · updated 2026-12-27 (Slices 1-6 and the Oracle follow-up landed)
 Source: docs/ferwerda-charm-roadmap.md
 Claim: 00000020 / `ferwerda-charm`
 
@@ -254,3 +254,42 @@ with the same baseline without launching a probe. Humor, sarcasm and the rest of
 the Slice 4 voice corpus stay advisory in `scripts/voice_charm_eval.pl`. Docs,
 the IDE Claims help topic and tests describe the warn -> baseline -> block
 lifecycle. Tests: `t/2175-charm-gate.t`, `t/2157-jawn-oracle-taste.t`.
+
+## Oracle follow-up slices — 2026-12-27
+
+Goal: close the five gaps left after Slice 6.
+
+- [x] Slice 7 — jawn-web charm facts: `engine/crates/jawn-web/examples/oracle_probe.rs`
+      emits the optional `help` and `palette` facts (help density, duplicates,
+      computed colours, contrast pairs, focus-visible) from jawn-web's computed
+      styles and layout; the charm parity fixture now includes jawn-web and all
+      three engines agree.
+- [x] Slice 8 — Contrast and focus rules: `qa/lib/Oracle.pm` adds warn-level
+      `low_contrast` (from the probes' contrast pairs) and `focus_not_visible`
+      (explicit no `:focus-visible`), with remediation, evidence and fixture
+      coverage.
+- [x] Slice 9 — All-engine and live-route baselines: `qa/ui/oracle_baselines.pl
+      --engine chromium|qtwebengine` records/checks
+      `qa/ui/baselines/chromium.json` and `qtwebengine.json`; `--url` judges a
+      live page; jawn-web keeps `jawn-web.json` (clean/dirty/charm/ui-clock).
+- [x] Slice 10 — Opt-in charm review notification: `Oracle::notify_findings`
+      POSTs findings to `/manager/intelligence/claims/charm/notify`, wired to
+      `--notify-url`/`--notify-cookie` (or `JAWNOS_ORACLE_NOTIFY_URL`/
+      `JAWNOS_ORACLE_NOTIFY_COOKIE`) in `oracle_parity.pl`,
+      `oracle_baselines.pl` and `qa/run.pl`; no URL means nothing is sent.
+- [x] Slice 11 — Promoted report rules and burn-down: `scripts/charm_gate.pl`
+      names `visual_flat_palette`, `copy_help_bloat`, `low_contrast` and
+      `focus_not_visible` as promoted report rules, accepts the
+      `oracle_baselines.pl` pages shape, and blocks new findings against the
+      expiring baseline.
+
+As built 2026-12-27: `oracle_probe.rs` emits `help` and `palette` facts so
+jawn-web matches Chromium and Qt WebEngine on the `charm` parity fixture
+(`t/2156` now runs jawn-web there too); `Oracle::judge` adds `low_contrast`
+and `focus_not_visible` (`t/2154`); `oracle_baselines.pl` records/checks
+per-engine baselines and `--url` pages, with tracked `chromium.json` and
+`qtwebengine.json` alongside `jawn-web.json` (`t/2207`); `Oracle::notify_findings`
+posts to the live charm route behind `--notify-url` and is wired into the
+parity/baselines/QA runners, tested over loopback by `t/2211-oracle-notify.t`;
+`charm_gate.pl` lists the promoted report rules and reads `oracle_baselines.pl`
+reports (`t/2175`).

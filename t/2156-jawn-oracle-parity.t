@@ -85,12 +85,12 @@ SKIP: {
 	ok($c->{'agreement'}, 'the clean verdict agrees across engines');
 }
 
-my $have_charm = $have_chromium + $have_qt;
+my $have_charm = 1 + $have_chromium + $have_qt;
 SKIP: {
 	skip 'oracle_probe example is not built', 5 + 2 * $have_charm unless $built;
 	skip 'no charm-fact engine is installed', 5 + 2 * $have_charm unless $have_charm;
 	my $expect_charm = 'copy_help_bloat,visual_flat_palette';
-	my @charm_engines = (($have_chromium ? 'chromium' : ()),
+	my @charm_engines = ('jawnweb', ($have_chromium ? 'chromium' : ()),
 		($have_qt ? 'qtwebengine' : ()));
 	my ($crc, $cout) = run_parity('--engine', join(',', @charm_engines),
 		'--fixture', 'charm', '--json', '--expect', $expect_charm);

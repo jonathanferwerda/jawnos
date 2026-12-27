@@ -2247,8 +2247,11 @@ run is recorded in `docs/jawnos-compositor-handoff.md`.
 - Next slices: finishing the protocol screen platform (remaining app ports),
   the remaining A4 items (per-machine measurements), finishing `jawnjs`, CSS breadth,
   form control layout/focus/IME, native RTC/capture transport and the Android
-  host/bridges, and growing the jawn-oracle (cross-engine parity fixtures,
-  per-page baselines and protocol-screen sweeps).
+  host/bridges. The jawn-oracle follow-up landed 2026-12-27: jawn-web emits the
+  optional help/palette facts (charm parity now includes all three engines),
+  `low_contrast` and `focus_not_visible` rules, per-engine/live-URL baselines,
+  opt-in charm review notification and promoted report rules (see
+  `docs/ferwerda-charm-roadmap.md` and `qa/ui/NOTES.md`).
 - Keep the reference engines (Servo, WPE WebKit, WebKitGTK, Qt WebEngine,
   Android WebView) as measured oracles and fallbacks for matrix rows; their
   probes are comparisons, not a choice of foundation.
@@ -2596,9 +2599,11 @@ answer (not as a standards-shaped promise).
   WebEngine, jawn-web) emits one report shape and `qa/lib/Oracle.pm` judges
   console errors, bad assets, failed requests, overflow, unlabelled
   controls/inputs, missing alt text and small targets, plus optional charm
-  facts (help bloat, flat palette) with remediation and evidence; the jawn-web probe
-  (`examples/oracle_probe.rs`) also exposes boxes and the accessibility tree.
-  Baselines and protocol-screen sweeps remain.
+  facts (help bloat, flat palette, low contrast, focus-visible) with remediation
+  and evidence; the jawn-web probe
+  (`examples/oracle_probe.rs`) also exposes boxes, the accessibility tree and
+  the optional help/palette facts. Per-engine baselines (`qa/ui/baselines/`),
+  `--url` live pages and the protocol-screen sweep landed 2026-12-27.
 - Fuzz/soak corpus: malformed HTML+script, hostile host calls, fuzzed shims and
   a long-running page that must stay idle at rest.
 

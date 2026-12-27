@@ -12,7 +12,10 @@
             "unlabeledInputs" : 0
          },
          "mode" : "html",
-         "rules" : []
+         "rules" : [
+            "copy_help_bloat",
+            "visual_flat_palette"
+         ]
       },
       "clean" : {
          "counts" : {

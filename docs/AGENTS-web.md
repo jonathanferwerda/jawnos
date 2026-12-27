@@ -81,5 +81,10 @@ Read this when a change is visible in the WebUI.
   `qa/ui/NOTES.md` lists the keys. Cross-engine parity is
   `qa/ui/oracle_parity.pl` (the same fixture in jawn-web, Chromium and Qt
   WebEngine, one verdict). `Oracle::judge` also turns optional `help`/`palette`
-  facts (emitted by the Chromium and Qt probes) into `copy_help_bloat` and
-  `visual_flat_palette`; the `charm` fixture covers them.
+  facts (emitted by the Chromium, Qt and jawn-web probes) into
+  `copy_help_bloat`, `visual_flat_palette`, `low_contrast` and
+  `focus_not_visible`; the `charm` fixture covers them and all three engines
+  agree. `qa/ui/oracle_baselines.pl --engine chromium|qtwebengine` records and
+  checks per-engine baselines (`qa/ui/baselines/*.json`), with `--url` for a
+  live page; `--notify-url`/`--notify-cookie` (or `JAWNOS_ORACLE_NOTIFY_URL`)
+  opt a run into pushing findings to the charm review dialog.

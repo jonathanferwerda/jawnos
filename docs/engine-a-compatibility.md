@@ -3394,7 +3394,11 @@ previously saved engine (`engine.NOT_READY`/`revert_engine`). Tests:
   jawn-web oracle probe's finding rules and counts per page in the tracked
   `qa/ui/baselines/jawn-web.json` for the clean/dirty/charm HTML fixtures and
   the `ui-clock` protocol UiState screen (`--sweep`, extra screens `--state
-  FILE`). Tests: `t/2207-jawn-web-a4-oracle-baselines.t`.
+  FILE`). Follow-up 2026-12-27: `--engine chromium|qtwebengine` records and
+  checks `qa/ui/baselines/chromium.json` and `qtwebengine.json`; `--url URL`
+  judges a live page; `Oracle::judge` adds `low_contrast` and
+  `focus_not_visible`, and jawn-web emits the optional `help`/`palette` facts.
+  Tests: `t/2207-jawn-web-a4-oracle-baselines.t`.
 - **A4.6 jawnjs first-turn cost landed 2026-12-26 (job 00000357):**
   `read_member`/`write_member` share one heap lock per prototype level for
   accessor, data and prototype lookup; `tests/a46_first_turn.rs` records a

@@ -1,4 +1,4 @@
-# tests-for: qa/ui/oracle_baselines.pl qa/ui/baselines/jawn-web.json docs/compositor-backed-engine.md docs/engine-a-compatibility.md
+# tests-for: qa/ui/oracle_baselines.pl qa/ui/baselines/jawn-web.json qa/ui/baselines/chromium.json qa/ui/baselines/qtwebengine.json docs/compositor-backed-engine.md docs/engine-a-compatibility.md
 # covers:    A4.5 jawn-oracle per-page baselines and the protocol-screen
 #            sweep: the tracked baseline JSON, the recorder/checker script,
 #            and a live check against the jawn-web oracle probe.
@@ -41,6 +41,20 @@ like($engine_doc, qr/A4\.5 jawn-oracle per-page baselines/,
     'the engine design doc records the per-page baselines');
 like($compat_doc, qr/A4\.5 jawn-oracle per-page baselines/,
     'the compatibility doc records the per-page baselines');
+
+my $script_src = read_file($script);
+like($script_src, qr/--engine/, 'the baseline recorder accepts another engine');
+like($script_src, qr/--url/, 'and live page URLs');
+like($script_src, qr/run_browser_page/, 'with Chromium/Qt WebEngine runners');
+for my $eng (qw(chromium qtwebengine)) {
+    my $path = "$root/qa/ui/baselines/$eng.json";
+    ok(-f $path, "the tracked $eng baseline JSON exists");
+    my $ed = eval { JSON::PP->new->utf8->decode(scalar read_file($path)) };
+    is(ref $ed eq 'HASH' ? $ed->{'engine'} : undef, $eng, "the $eng baseline names its engine");
+    like(join(',', @{ $ed->{'baselines'}{'charm'}{'rules'} || [] }), qr/visual_flat_palette/,
+        "the $eng charm baseline records the flat palette rule");
+    is_deeply($ed->{'baselines'}{'clean'}{'rules'}, [], "the $eng clean fixture has no findings");
+}
 
 my $cargo = $ENV{CARGO} || '';
 if (!length $cargo) {

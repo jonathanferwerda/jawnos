@@ -129,7 +129,7 @@ forces the software path.
 function over the probe report shape and returns warn-level findings
 (`console_errors`, `bad_assets`, `failed_requests`, `overflow`,
 `unlabeled_controls`, `unlabeled_inputs`, `image_alt`, `small_targets`,
-`copy_help_bloat`, `visual_flat_palette`). Each finding carries a
+`copy_help_bloat`, `visual_flat_palette`, `low_contrast`, `focus_not_visible`). Each finding carries a
 `remediation` hint and, where the rule has one, `evidence` (selector, rect,
 screenshot or report reference, palette colours).
 `qa/run.pl` l3 uses it for both the Chromium page report and the Qt WebEngine
@@ -140,13 +140,16 @@ The keys every probe emits are `title`, `url`, `hasMenu`, `buttons`,
 `help` facts (per-control selector/rect/name/placeholder/title/description,
 help density and duplicate label/help strings) and `palette` facts (computed
 colors with saturation/hue, neutral ratio, background/text/border/accent,
-contrast pairs and `focusVisible`). Missing optional facts are no finding, so
-an engine that does not emit them still joins parity.
+contrast pairs and `focusVisible`). The jawn-web probe emits the same optional
+`help` and `palette` facts from its computed styles and layout, so all three
+engines take part in the charm-fact parity fixture. Missing optional facts are
+no finding, so an engine that does not emit them still joins parity.
 
 `engine/crates/jawn-web/examples/oracle_probe.rs` is the jawn-web probe: it
 renders an HTML page with jawn-web's own layout and accessibility tree (no
 browser or CDP) and prints the same report, plus the laid-out `boxes`, the
-accessibility role/name summary and an optional PPM frame (`--ppm FILE`):
+accessibility role/name summary, optional `help`/`palette` facts and an
+optional PPM frame (`--ppm FILE`):
 
 ```sh
 cargo run --offline -p jawn-web --example oracle_probe -- page.html --ppm out.ppm
@@ -167,8 +170,8 @@ them. `--fixture clean` must have no findings; `--fixture dirty` must yield
 `small_targets`; `--fixture charm` must yield `copy_help_bloat` and
 `visual_flat_palette` from duplicated verbose help and a neutral palette. The
 clean and dirty fixtures carry an accent palette so they stay on their original
-verdicts; the charm fixture is checked on the probes that emit the optional
-facts (Chromium and Qt WebEngine). A missing engine is reported as unavailable
+verdicts; the charm fixture is checked on all three engines (jawn-web, Chromium
+and Qt WebEngine). A missing engine is reported as unavailable
 and skipped; exit 1 on a disagreement or an engine error.
 
 ```sh
@@ -207,6 +210,26 @@ expiry and sends them with the feedback note, so the owning agent, job or claim
 receives `Baseline: ...` and `Baseline reason: ...` in
 `charm_feedback_message_text`.
 
+## All-engine and URL baselines
+
+`qa/ui/oracle_baselines.pl --engine jawnweb|chromium|qtwebengine` records and
+checks the same fixture set for each engine in a per-engine tracked baseline
+(`qa/ui/baselines/jawn-web.json`, `qa/ui/baselines/chromium.json`,
+`qa/ui/baselines/qtwebengine.json`; the default path follows `--engine`).
+`--url URL` (repeatable) adds a live page for the browser engines, so a real
+`/manager` route can be recorded and checked with the same baseline shape.
+`--sweep`/`--state` protocol screens remain jawn-web only.
+
+## Opt-in charm review notification
+
+Oracle producers stay silent unless a URL is configured: `--notify-url URL`
+(or `JAWNOS_ORACLE_NOTIFY_URL`) makes `qa/ui/oracle_parity.pl`,
+`qa/ui/oracle_baselines.pl` and `qa/run.pl` push their findings to
+`/manager/intelligence/claims/charm/notify` through `Oracle::notify_findings`
+(`--notify-cookie C` or `JAWNOS_ORACLE_NOTIFY_COOKIE` supplies the session
+Cookie). Without a URL the helper returns `skipped` and sends nothing, so
+isolated tests and CI never pop the live Manager.
+
 ## Promotion and landing gate (Slice 6)
 
 `scripts/charm_gate.pl` is the landing comparator the three landing paths run
@@ -219,8 +242,11 @@ refusal names file/route, line/rule, evidence and the acceptance path
 (`scripts/charm_baseline.pl add/update` into `qa/ui/charm_baseline.json`).
 Accepted baseline entries pass with their reason, owner and expiry; an expired
 entry never accepts a finding, and an update keeps `first_seen`. An existing
-Oracle findings report can be judged with the same baseline by
-`scripts/charm_gate.pl --findings FILE` without launching a probe. Humor, sarcasm
+Oracle findings or an `oracle_baselines.pl` report can be judged with the same
+baseline by `scripts/charm_gate.pl --findings FILE` without launching a
+probe. The promoted report rules are `visual_flat_palette`,
+`copy_help_bloat`, `low_contrast` and `focus_not_visible`: new ones block until
+fixed or accepted in the expiring baseline. Humor, sarcasm
 and the rest of the Slice 4 voice corpus stay advisory in
 `scripts/voice_charm_eval.pl`, never a blocking regex. The lifecycle is warn ->
 review feedback dialog -> reviewed expiring baseline -> promoted source gate at

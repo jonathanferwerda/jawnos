@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-27
 
+- v0.1.7525 - oracle next five slices: jawn-web charm facts, contrast/focus rules, all-engine baselines, notify wiring, promoted report rules
 - v0.1.7524 - Coding agent: add cat verb (read/write/append); MCP jawnos_cat read mode is a survey read
 - v0.1.7523 - mcp survey: refill the lifetime ceiling on an explicit owner continue
 - v0.1.7522 - IDE Claims: condense Roadmap, Graph and Audit into one Progress report
