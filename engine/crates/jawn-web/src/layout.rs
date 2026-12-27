@@ -216,6 +216,7 @@ pub fn render_scene_with_canvas_slots_and_images_and_animations(
         floats: RefCell::new(FloatContext::new()),
         pending_marker: None,
         positioned: None,
+        parent_height: None,
         recorder: BoxRecorder::disabled(),
         canvases,
         canvas_slots: Some(&mut slots),
@@ -321,6 +322,7 @@ pub fn document_height(document: &Document, stylesheet: &StyleSheet, width: i32)
         floats: RefCell::new(FloatContext::new()),
         pending_marker: None,
         positioned: None,
+        parent_height: None,
         recorder: BoxRecorder::disabled(),
         canvases: None,
         canvas_slots: None,
@@ -696,6 +698,7 @@ pub fn layout_element_boxes(
         floats: RefCell::new(FloatContext::new()),
         pending_marker: None,
         positioned: None,
+        parent_height: None,
         recorder,
         canvases: None,
         canvas_slots: None,
@@ -748,6 +751,9 @@ struct Layout<'a> {
     pending_marker: Option<String>,
     /// Nearest positioned ancestor's content box for absolute descendants.
     positioned: Option<PositionedBlock>,
+    /// Definite content height of the parent block being laid out, for a
+    /// child's percentage/calc height (a static parent counts too, job 00000495).
+    parent_height: Option<i32>,
     recorder: BoxRecorder,
     /// Page canvas hub for `<canvas data-jawn-canvas="N">` elements.
     canvases: Option<&'a CanvasHub>,
@@ -2070,7 +2076,12 @@ impl<'a> Layout<'a> {
         // `height: N%` resolves against the nearest positioned containing
         // block's definite content height (the companion's fixed 72x86 box
         // holds its `height: 100%` canvas host and canvas).
-        let containing_height = self.positioned.and_then(|block| block.height);
+        let containing_height = if matches!(style.position, Position::Absolute | Position::Fixed) {
+            self.positioned.and_then(|block| block.height)
+        } else {
+            self.parent_height
+                .or_else(|| self.positioned.and_then(|block| block.height))
+        };
         let percent_height = style.height_percent.and_then(|pct| {
             containing_height.map(|basis| ((basis as i64 * pct as i64) / 100).max(0) as i32)
         });
@@ -2104,6 +2115,17 @@ impl<'a> Layout<'a> {
                 height: declared_height,
             });
         }
+        let definite_content_height = declared_height.map(|mut height| {
+            if let Some(min_height) = style.min_height {
+                height = height.max(min_height);
+            }
+            if let Some(max_height) = style.max_height {
+                height = height.min(max_height);
+            }
+            height.max(0)
+        });
+        let saved_parent_height = self.parent_height;
+        self.parent_height = definite_content_height;
         let mut children = Vec::new();
         let content_height = if let Some(mut label) = control_label(element) {
             if element.tag == "img" {
@@ -2571,6 +2593,7 @@ impl<'a> Layout<'a> {
             out.push(image);
         }
         self.positioned = saved_positioned;
+        self.parent_height = saved_parent_height;
         margin.top + box_height + margin.bottom
     }
 

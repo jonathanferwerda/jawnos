@@ -804,4 +804,16 @@ mod tests {
         let layout = bindings("", 100, 100);
         assert_eq!(bounding_rect_parts(&dom, &layout, c), (0, 0, 50, 166));
     }
+
+    #[test]
+    fn calc_height_resolves_against_a_static_parent_height() {
+        let dom = Dom::parse(
+            "<div id=\"p\" style=\"height: 200px; width: 50px\">\
+             <div id=\"c\" style=\"height: calc(100% - 34px)\"></div>\
+             </div>",
+        );
+        let c = dom.get_element_by_id("c").unwrap();
+        let layout = bindings("", 100, 100);
+        assert_eq!(bounding_rect_parts(&dom, &layout, c), (0, 0, 50, 166));
+    }
 }

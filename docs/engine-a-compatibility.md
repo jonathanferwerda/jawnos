@@ -4046,6 +4046,10 @@ open on job 00000418.
   dropping it (only `percent == 0` was read before): `.window_contents` uses
   `height: calc(100% - var(--navbar_h, 36px) + 2px)`, so its height was auto
   and the Music window's 240x317 content spilled out of the 240x210 frame.
+- `layout_block` also carries a static block's definite content height to its
+  children (`parent_height`), so `height: percent` and `height: calc(...)`
+  resolve against a plain fixed-height parent too, not only a positioned
+  ancestor (job 00000495).
 
 
 
