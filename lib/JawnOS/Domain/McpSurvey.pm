@@ -1,3 +1,4 @@
+#!/usr/bin/perl
 package subs;
 
 # McpSurvey: the pure-core rules behind the MCP server's survey budget.
@@ -238,12 +239,13 @@ sub mcp_survey_step {
 # think/type/away time is the available signal) or a single long
 # build/publish/run elapsed. The server applies this BEFORE the hard-refusal
 # gate, so an owner "go/continue" after a blocked or long-op thread reopens the
-# cycle window. It is deliberately NOT a progress-write reset: cumulative
-# lifetime total turns and spent minutes carry over (the overall ceiling still
-# hard-stops a runaway thread, job 00000349), research threads and fresh/post-
-# progress cycles are untouched, and a tight automated loop never idles this
-# long, so scratch/claim/spawn activity cannot invoke it. Returns the same
-# $state ref when no boundary applies so the server can detect "unchanged".
+# cycle window. It is deliberately NOT a progress-write reset: the cycle's
+# elapsed minutes fold into spent and the cumulative lifetime total turns and
+# spent minutes carry over (the overall ceiling still hard-stops a runaway
+# thread, job 00000349), research threads and fresh/post-progress cycles are
+# untouched, and a tight automated loop never idles this long, so
+# scratch/claim/spawn activity cannot invoke it. Returns the same $state ref
+# when no boundary applies so the server can detect "unchanged".
 sub mcp_survey_owner_turn_reset {
 	my ($state, $now) = @_;
 	return $state unless ref $state eq 'HASH';
@@ -257,23 +259,29 @@ sub mcp_survey_owner_turn_reset {
 	$now = &mcp_survey_num($now, 0, 0, undef);
 	return $state unless $started > 0 && $turns > 0 && $last > 0;
 	return $state unless $now > $last && ($now - $last) >= $mcp_survey_owner_turn_gap;
+	# Fold the cycle's elapsed minutes into the lifetime spent total so an idle
+	# rescue cannot erase used minutes from the overall minute ceiling.
+	$spent += ($now - $started) / 60 if $started > 0 && $now > $started;
 	return { turns => 0, started => 0, last => 0, intent => 'build', total => $total, spent => $spent };
 }
 
-# An explicit owner turn: the person sent a new message ("go ahead/continue")
-# after a budget stop. The MCP server cannot see chat turns, so the blocked
-# agent relays the owner's continue on the scope tool (owner_continue); unlike
-# the passive idle reset this needs no long gap, so a prompt reply reopens the
-# cycle. Unlike the passive idle reset, an explicit owner request also refills
-# the lifetime ceiling: cumulative total turns and spent minutes clear for the
-# new supervised window, so a long conversation is not forced to a fresh thread.
-# The unattended-runaway backstop still holds within one unsupervised run
-# (progress writes keep lifetime totals; the passive idle reset is cycle-only),
-# research and fully-fresh states are no-ops, and it is an explicit
-# logged owner-turn signal, never a scratch/claim/spawn self-reset. Returns the
-# same $state ref when nothing changes so the server can detect "unchanged".
+# An explicit owner turn: the person sent a new message (a new request or
+# "go ahead/continue") and the thread relays it on the scope tool
+# (owner_continue). It tops up the read cycle immediately, without waiting for
+# the idle gap, so a prompt reply after a budget stop reopens the configured
+# 30-turn / 30-minute cycle. It is a cycle-only top-up: the cycle's elapsed
+# minutes fold into spent and the cumulative lifetime total turns and spent
+# minutes carry over, so the overall thread ceiling (four times the hard
+# limits) still bounds a long conversation; once it is spent the owner starts
+# a fresh thread (a new scope) instead of the thread granting an endless
+# lifetime. The unattended-runaway backstop still holds within one unsupervised
+# run (progress writes keep lifetime totals; the passive idle reset is
+# cycle-only), research and fresh/post-progress states are no-ops, and it is an
+# explicit logged owner-turn signal, never a scratch/claim/spawn self-reset.
+# Returns the same $state ref when nothing changes so the server can detect
+# "unchanged".
 sub mcp_survey_owner_grant {
-	my ($state) = @_;
+	my ($state, $now) = @_;
 	return $state unless ref $state eq 'HASH';
 	my $intent = &mcp_survey_intent($state);
 	return $state if $intent eq 'research';
@@ -282,15 +290,13 @@ sub mcp_survey_owner_grant {
 	my $last    = &mcp_survey_num($state->{'last'}, 0, 0, undef);
 	my $total   = &mcp_survey_num($state->{'total'}, 0, 0, undef);
 	my $spent   = &mcp_survey_num($state->{'spent'}, 0, 0, undef);
+	$now = &mcp_survey_num($now, 0, 0, undef);
 	my $active_cycle = ($started > 0 && $turns > 0 && $last > 0);
-	my $lifetime_used = ($total > 0 || $spent > 0);
-	# A fully fresh/post-progress thread with no accumulated budget is a no-op.
-	return $state unless $active_cycle || $lifetime_used;
-	# A new owner request starts a fresh supervised window: clear the cycle and
-	# refill the cumulative lifetime totals so the conversation continues in-thread.
-	# Progress writes still keep total/spent (unattended backstop, job 00000349);
-	# only this explicit logged owner-turn signal refills lifetime.
-	return { turns => 0, started => 0, last => 0, intent => 'build', total => 0, spent => 0 };
+	# A fresh or post-progress cycle has nothing to top up; the lifetime ceiling
+	# is not refilled by an owner turn.
+	return $state unless $active_cycle;
+	$spent += ($now - $started) / 60 if $started > 0 && $now > $started;
+	return { turns => 0, started => 0, last => 0, intent => 'build', total => $total, spent => $spent };
 }
 
 sub mcp_survey_turns_used {
@@ -387,14 +393,14 @@ sub mcp_survey_refusal {
 		return 'refused: this thread has spent its overall survey budget ('
 			. &mcp_survey_total_turns_used($state) . ' turns and '
 			. sprintf('%.0f', &mcp_survey_total_minutes_used($state, $now))
-			. ' min across writes). A write alone no longer reopens reads on the spent budget; if the owner just sent a new request or go-ahead, call jawnos_privacy_scope with your scope id and owner_continue true to record the owner turn, refill the overall budget and continue; otherwise write with what you have and finish, or start a fresh thread.';
+			. ' min across writes). A write or a new owner message no longer reopens reads on the spent thread budget; write with what you have and finish, or start a fresh thread.';
 	}
 	my $turns = &mcp_survey_turns_used($state);
 	my $min = &mcp_survey_minutes_used($state, $now);
 	return 'refused: survey budget spent (' . $turns . ' turns and ' . sprintf('%.0f', $min)
 		. ' min without a write). Read-only and run tools are closed until you write a changed'
 		. ' tracked or new file (a checkpoint or gitignored scratch write does not count); write with'
-		. ' what you have, or say what is still missing. If the owner just sent a new message telling you to go ahead or continue, call jawnos_privacy_scope with your scope id and owner_continue true to record the owner turn, reopen the read cycle and refill the overall thread budget for the new owner request, then retry. If this thread is research only (no'
+		. ' what you have, or say what is still missing. If the owner just sent a new message telling you to go ahead or continue, call jawnos_privacy_scope with your scope id and owner_continue true to record the owner turn and reopen the read cycle (the overall thread budget still applies), then retry. If this thread is research only (no'
 		. ' build was asked for), call jawnos_privacy_scope with intent "research" to keep reading.';
 }
 

@@ -304,7 +304,7 @@
 						my $turns = &subs::setting_grabber({ app => 'mail', setting => 'coding_turns' });
 						$turns = 60 unless defined $turns && $turns =~ /^\d+$/;
 						$turns = 8 if $turns < 8;
-						$turns = 200 if $turns > 200;
+						$turns = 300 if $turns > 300;
 					%>
 					<div class="cfg-row">
 						<label><%= &subs::ui('Turns per run') %></label>

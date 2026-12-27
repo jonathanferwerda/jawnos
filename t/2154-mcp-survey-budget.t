@@ -184,7 +184,7 @@ like(subs::mcp_survey_refusal({ turns => 5, started => 100, last => 100, intent 
 	is($idle->{started}, 0, 'owner-turn reset clears the cycle clock');
 	is($idle->{last}, 0, 'owner-turn reset clears last');
 	is($idle->{total}, 9, 'owner-turn reset preserves lifetime turn total');
-	is($idle->{spent}, 0, 'owner-turn reset preserves lifetime spent');
+	is($idle->{spent}, 20, 'owner-turn reset folds the cycle minutes into lifetime spent');
 	is($idle->{intent}, 'build', 'owner-turn reset stays a build thread');
 	my $quick = subs::mcp_survey_owner_turn_reset($busy, 100 + 120);
 	is($quick, $busy, 'a short gap does not reset (same state ref)');
@@ -197,6 +197,7 @@ like(subs::mcp_survey_refusal({ turns => 5, started => 100, last => 100, intent 
 	like(subs::mcp_survey_refusal($hard_cycle, $lim2, 100 + 26 * 60), qr/survey budget spent/, 'precondition: a hard cycle refuses');
 	my $rescued = subs::mcp_survey_owner_turn_reset($hard_cycle, 100 + 26 * 60 + 600);
 	is(subs::mcp_survey_refusal($rescued, $lim2, 100 + 26 * 60 + 600), '', 'a long owner idle clears the cycle refusal');
+	is($rescued->{spent}, 36, 'and its elapsed cycle minutes fold into lifetime spent');
 	my $lifetime = { turns => 5, started => 100, last => 100, intent => 'build', total => 999, spent => 999 };
 	my $lt_reset = subs::mcp_survey_owner_turn_reset($lifetime, 100 + 99 * 60);
 	like(subs::mcp_survey_refusal($lt_reset, $lim2, 100 + 99 * 60), qr/overall survey budget/, 'lifetime exhaustion is not rescued by owner idle');
@@ -214,8 +215,9 @@ like(subs::mcp_survey_refusal({ turns => 5, started => 100, last => 100, intent 
 	is($grant->{turns}, 0, 'owner grant clears cycle turns');
 	is($grant->{started}, 0, 'owner grant clears the cycle clock');
 	is($grant->{last}, 0, 'owner grant clears last');
-	is($grant->{total}, 0, 'owner grant refills the lifetime turn total');
-	is($grant->{spent}, 0, 'owner grant refills the lifetime spent minutes');
+	is($grant->{total}, 9, 'owner grant keeps the lifetime turn total');
+	cmp_ok($grant->{spent}, '>', 0, 'owner grant folds the cycle minutes into lifetime spent');
+	cmp_ok(abs($grant->{spent} - 20 / 60), '<', 0.000001, 'the folded minutes are the cycle elapsed time');
 	is($grant->{intent}, 'build', 'owner grant stays a build thread');
 	is(subs::mcp_survey_refusal($grant, $lim, 120), '', 'the granted cycle no longer refuses reads');
 	my $res = { turns => 9, started => 100, last => 100, intent => 'research', total => 9, spent => 0 };
@@ -223,25 +225,24 @@ like(subs::mcp_survey_refusal({ turns => 5, started => 100, last => 100, intent 
 	my $zero = { turns => 0, started => 0, last => 0, intent => 'build', total => 0, spent => 0 };
 	is(subs::mcp_survey_owner_grant($zero, 120), $zero, 'a fully fresh state with no lifetime use is unchanged by owner grant');
 	my $midlife = { turns => 0, started => 0, last => 0, intent => 'build', total => 9, spent => 3 };
-	my $mg = subs::mcp_survey_owner_grant($midlife, 120);
-	isnt($mg, $midlife, 'an owner request refills a post-progress mid-life window');
-	is($mg->{total}, 0, 'mid-life lifetime turn total refills');
-	is($mg->{spent}, 0, 'mid-life lifetime spent refills');
+	is(subs::mcp_survey_owner_grant($midlife, 120), $midlife, 'a post-progress window with no active cycle is unchanged by owner grant');
 	my $life = { turns => 5, started => 100, last => 100, intent => 'build', total => 999, spent => 999 };
 	my $lg = subs::mcp_survey_owner_grant($life, 120);
 	isnt($lg, $life, 'owner grant returns a fresh state for a lifetime-capped thread');
 	is($lg->{turns}, 0, 'lifetime grant clears the cycle');
-	is($lg->{total}, 0, 'owner grant refills the lifetime turn total');
-	is($lg->{spent}, 0, 'owner grant refills the lifetime spent');
-	is(subs::mcp_survey_refusal($lg, $lim, 120), '', 'lifetime exhaustion is rescued by an explicit owner grant');
+	is($lg->{total}, 999, 'owner grant keeps the lifetime turn total');
+	cmp_ok($lg->{spent}, '>=', 999, 'owner grant keeps the lifetime spent');
+	like(subs::mcp_survey_refusal($lg, $lim, 120), qr/overall survey budget/, 'lifetime exhaustion is not rescued by an explicit owner grant');
+	like(subs::mcp_survey_refusal($lg, $lim, 120), qr/start a fresh thread/, 'the lifetime refusal tells the thread to start fresh');
 	my $after_write = { turns => 0, started => 0, last => 0, intent => 'build', total => 999, spent => 999 };
-	my $aw = subs::mcp_survey_owner_grant($after_write, 120);
-	isnt($aw, $after_write, 'lifetime-only exhaustion after a progress write still refills on owner request');
-	is(subs::mcp_survey_refusal($aw, $lim, 120), '', 'the post-write lifetime-capped state reads again after owner grant');
+	is(subs::mcp_survey_owner_grant($after_write, 120), $after_write, 'lifetime-only exhaustion after a progress write is unchanged by owner grant');
+	like(subs::mcp_survey_refusal($after_write, $lim, 120), qr/overall survey budget/, 'the post-write lifetime-capped state still refuses after owner grant');
 	like(subs::mcp_survey_refusal({ turns => 5, started => 100, last => 100, intent => 'build' }, $lim, 160),
 		qr/owner_continue/, 'the hard refusal tells a blocked agent how to record the owner continue');
 	like(subs::mcp_survey_refusal({ turns => 0, started => 0, last => 0, intent => 'build', total => 999, spent => 999 }, $lim, 200),
-		qr/owner_continue/, 'the lifetime refusal names the owner-continue refill');
+		qr/start a fresh thread/, 'the lifetime refusal tells the thread to start fresh');
+	unlike(subs::mcp_survey_refusal({ turns => 0, started => 0, last => 0, intent => 'build', total => 999, spent => 999 }, $lim, 200),
+		qr/owner_continue/, 'the lifetime refusal no longer promises an owner_continue refill');
 }
 
 # --- the repeat-answer breaker ----------------------------------------------
@@ -292,6 +293,8 @@ unlike($plat, qr/mcp_survey_minutes_hard/, 'or a separate MCP survey minute row'
 unlike($plat, qr/mcp_survey_turns_total/, 'or a lifetime MCP survey row');
 like($plat, qr/MCP survey budget/, 'Plat notes the MCP survey budget');
 like($plat, qr/Follows Turns per run and Minutes per run/, 'and names the coding settings it follows');
+like($plat, qr/\$turns = 300 if \$turns > 300/, 'Plat displays a saved turn budget up to the 300 runtime cap');
+unlike($plat, qr/\$turns = 200 if \$turns > 200/, 'and no longer hides a saved turn budget above 200');
 my $help = '';
 {
 	open(my $fh, '<', "$root/perl/help/topics_configure.pl") or die $!;
@@ -302,6 +305,8 @@ my $help = '';
 like($help, qr/follows Turns per run and Minutes per run/, 'the Configure help topic says the MCP survey follows the run settings');
 like($help, qr/soft warning is 40% of each/, 'and names the soft warning ratio');
 like($help, qr/lifetime cap across writes is four times the hard limits/, 'and names the lifetime cap');
+like($help, qr/owner_continue/, 'the Configure help topic names the owner_continue cycle top-up');
+like($help, qr/thread lifetime totals carry/, 'and says the lifetime totals carry across owner turns');
 
 # --- the server end to end ---------------------------------------------------
 my $git = '';
