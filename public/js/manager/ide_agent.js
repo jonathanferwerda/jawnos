@@ -2120,6 +2120,25 @@ $(document).on('click', '#ide_claims .claim_team_head', function (e) {
 	var head = $(this);
 	ideTeamOpenToggle(head.closest('.claim_team').attr('data-team-id') || '', head.closest('#ide_claims'));
 });
+$(document).on('click', '#ide_claims .claim_team_detail_close', function (e) {
+	e.preventDefault();
+	e.stopPropagation();
+	ideTeamOpenToggle('', $(this).closest('#ide_claims'));
+});
+$(document).on('click', '#ide_claims .claim_team_detail', function (e) {
+	e.stopPropagation();
+});
+$(document).on('click', '#ide_claims .claim_team.is_open', function (e) {
+	if ($(e.target).closest('.claim_team_detail').length) { return; }
+	ideTeamOpenToggle('', $(this).closest('#ide_claims'));
+});
+$(document).on('keydown', function (e) {
+	if (e.key !== 'Escape') { return; }
+	var open = $('#ide_claims .claim_team.is_open');
+	if (!open.length) { return; }
+	e.preventDefault();
+	ideTeamOpenToggle('', open.closest('#ide_claims'));
+});
 var ideTeamDragAgent = '';
 var ideTeamDragFrom = '';
 var ideTeamDragging = false;

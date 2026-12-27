@@ -51,6 +51,10 @@ like($js, qr/ide_team_open/, 'the open team is remembered in localStorage');
 like($js, qr/claim_team_open/, 'clicks on the open button are bound');
 like($ide, qr/claim_team_cols/, 'the IDE lays the team detail out in columns');
 like($ide, qr/claim_team_scroll/, 'the IDE caps each detail list with a scroll');
+like($board, qr/claim_team_detail_close/, 'the team overlay has a close button');
+like($ide, qr/\.claim_team\.is_open \.claim_team_detail \{[^}]*position:fixed;/, 'an open team detail is a fixed overlay dialog');
+like($js, qr/claim_team_detail_close/, 'the JS binds the overlay close button');
+like($js, qr/e\.key !== 'Escape'/, 'Escape closes the open team overlay');
 
 # Team, member, lease and mailbox timestamps are stored as epoch seconds; the
 # board must not divide them by 1000 (that showed a fresh team as days old).

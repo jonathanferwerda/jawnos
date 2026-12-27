@@ -399,7 +399,8 @@
 	#ide_claims .claim_peasantry_team_slot_l { grid-column:auto; grid-row:auto; }
 	#ide_claims .claim_peasantry_team_slot_r { grid-column:auto; grid-row:auto; }
 	#ide_claims .claim_peasantry_team_slot .claim_team { margin:0; width:100%; }
-	#ide_claims .claim_peasantry_team_slot.is_open { grid-column:1 / -1; }
+	#ide_claims .claim_teams_cols, #ide_claims .claim_team_cols { grid-column:auto; grid-row:auto; }
+	#ide_claims .claim_peasantry_team_slot.is_open { grid-column:auto; }
 	#ide_claims .claim_peasantry_no_teams { grid-column:1 / -1; margin:0; }
 	#ide_claims .claim_team_notice { margin:4px 0 8px; padding:5px 8px; border:1px solid var(--line); border-radius:8px; background:var(--panel-2, var(--panel)); font-size:12.5px; }
 	#ide_claims .claim_team_notice.is_error { border-color:var(--danger, #c53030); color:var(--danger, #c53030); }
@@ -411,7 +412,7 @@
 		#ide_claims .claim_peasantry_team_slot_l, #ide_claims .claim_peasantry_team_slot_r { grid-column:auto; grid-row:auto; }
 	}
 	/* Teams board: a summary row, a compact grid of team cards and a click-to-open
-	   full-width detail panel (Agents, Jobs, Mailbox columns). */
+	   overlay dialog (Agents, Jobs, Mailbox columns). */
 	#ide_claims .claim_team_summary { display:flex; flex-wrap:wrap; gap:8px 18px; align-items:center; margin:6px 0 8px; padding:8px 12px; border:1px solid var(--line); border-radius:10px; background:var(--panel-2, var(--panel)); font-size:13px; }
 	#ide_claims .claim_team_summary b { font-variant-numeric:tabular-nums; font-size:15px; margin-right:2px; }
 	#ide_claims .claim_team_summary_playing b { color:var(--warning, #b7791f); }
@@ -427,8 +428,14 @@
 	#ide_claims .claim_team_counts { font-size:11.5px; opacity:.75; white-space:nowrap; font-variant-numeric:tabular-nums; }
 	#ide_claims .claim_team_brief { display:flex; flex-wrap:wrap; gap:5px; align-items:center; }
 	#ide_claims .claim_team.is_open .claim_team_brief { display:none; }
-	#ide_claims .claim_team_detail { display:none; flex-direction:column; gap:8px; border-top:1px solid var(--line); padding-top:8px; }
-	#ide_claims .claim_team.is_open .claim_team_detail { display:flex; }
+	#ide_claims .claim_team_detail_head { display:flex; flex-wrap:wrap; align-items:baseline; gap:8px; }
+	#ide_claims .claim_team_detail_title { display:inline-flex; flex-wrap:wrap; align-items:baseline; gap:6px; min-width:0; }
+	#ide_claims .claim_team_detail_title b { font-size:16px; overflow-wrap:anywhere; }
+	#ide_claims .claim_team_detail_close { display:inline-flex; align-items:center; justify-content:center; width:26px; height:26px; padding:0; border:1px solid var(--line); border-radius:6px; background:transparent; color:inherit; font:inherit; cursor:var(--jawnos-cursor-pointer, pointer); }
+	#ide_claims .claim_team_detail_close:hover { border-color:var(--ide-accent); }
+	#ide_claims .claim_team_detail { display:none; flex-direction:column; gap:8px; }
+	#ide_claims .claim_team.is_open::before { content:''; position:fixed; inset:0; z-index:4490; background:rgba(0,0,0,.45); }
+	#ide_claims .claim_team.is_open .claim_team_detail { display:flex; position:fixed; z-index:4491; top:50%; left:50%; transform:translate(-50%, -50%); width:min(1180px, calc(100vw - 32px)); max-height:86vh; overflow:auto; box-sizing:border-box; padding:14px 16px; border:1px solid var(--line); border-radius:14px; background:var(--panel); box-shadow:0 18px 50px rgba(0,0,0,.4); }
 	#ide_claims .claim_team_cols { display:grid; grid-template-columns:minmax(0, 1fr) minmax(0, 1.15fr) minmax(0, 1.15fr); gap:10px; align-items:start; }
 	#ide_claims .claim_team_section { display:flex; flex-direction:column; gap:6px; min-width:0; padding:8px 10px; border:1px solid var(--line); border-radius:10px; background:var(--panel, var(--panel-2, #fff)); }
 	#ide_claims .claim_team_section_head { margin:0; display:flex; align-items:center; gap:6px; font-size:11.5px; font-weight:700; letter-spacing:.04em; text-transform:uppercase; opacity:.75; }

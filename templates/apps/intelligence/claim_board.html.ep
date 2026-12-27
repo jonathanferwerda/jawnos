@@ -499,6 +499,12 @@ my $prog_all_pct = $prog_all_total > 0 ? int($prog_all_done * 100 / $prog_all_to
 			</div>
 			<% } %>
 			<div class="claim_team_detail">
+			<div class="claim_team_detail_head">
+				<span class="claim_team_detail_title"><b><%= $t->{'id'} %></b> <span class="claim_team_leader"><%= &subs::ui('leader') %>: <%= $t->{'leader'} || '-' %></span></span>
+				<span class="claim_team_counts"><%= scalar @members %> <%= &subs::ui('agents') %> · <%= scalar @queue + scalar @assigns %> <%= &subs::ui('jobs') %> · <%= scalar @mailbox %> <%= &subs::ui('notes') %></span>
+				<span class="claim_meta_right"><%= $dur->($age) %> <%= &subs::ui('since last update') %></span>
+				<button type="button" class="claim_team_detail_close" title="<%= &subs::ui('Close') %>" aria-label="<%= &subs::ui('Close') %>">✕</button>
+			</div>
 			<div class="claim_team_cols">
 			<section class="claim_team_section claim_team_section_agents">
 				<h5 class="claim_team_section_head"><%= &subs::ui('Agents') %> <span class="claim_team_section_count"><%= scalar @members %></span></h5>
