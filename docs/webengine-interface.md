@@ -284,8 +284,9 @@ fragment built by `document.createDocumentFragment()` — jawn-web has no
 the capture) so an app view's CPU cost is visible. `--folder PATH` sets the
 directory the `folders` window lists (default: the Manager's saved folder).
 `login_session` tries every ticket candidate and accepts one only when the
-Manager answers `/manager` 200 to its session — a rotated or installed ticket
-still sets a cookie, so a cookie alone is not a login. Tests:
+Manager answers `/manager` 200 to an XHR from its session — a rotated or
+installed ticket still sets a cookie, and the HTML Gate page also answers 200,
+so neither a cookie nor a plain GET is a login. Tests:
 `desktop/tests/test_jawn_web_shell.py`.
 
 **jawn-web laptop measurement (2026-12-25, job 00000249):** the real Manager

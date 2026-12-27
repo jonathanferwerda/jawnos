@@ -1037,10 +1037,15 @@ class JawnWebProgressCaptureTests(unittest.TestCase):
                     elif self.path == "/box_office/live":
                         self._send(200, b"minted", "session=live; Path=/")
                     elif self.path == "/manager":
-                        if "session=live" in cookie:
+                        xhr = "XMLHttpRequest" in (
+                            self.headers.get("X-Requested-With") or "")
+                        if xhr and "session=live" in cookie:
                             self._send(200, b"manager")
+                        elif xhr:
+                            self._send(401, b'{"error": "session lapsed"}')
                         else:
-                            self._send(401, b"denied")
+                            # The Gate page also answers 200 to a plain GET.
+                            self._send(200, b"<title>Gate</title>")
                     else:
                         self._send(404, b"")
 

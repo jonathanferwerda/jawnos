@@ -100,9 +100,16 @@ def login_ticket(jawn_dir=None):
 
 
 def manager_session_ok(opener, base, timeout):
-    """True when the jar holds a session the Manager accepts (``/manager`` 200)."""
+    """True when the jar holds a session the Manager accepts.
+
+    ``/manager`` answers the Gate page with HTTP 200 to a cookieless or
+    lapsed request, so the check asks the way the page's own XHR does: with
+    ``X-Requested-With: XMLHttpRequest`` a lapsed session gets 401 JSON and the
+    real Manager page gets 200.
+    """
     try:
-        request = urllib.request.Request(base + "/manager")
+        request = urllib.request.Request(
+            base + "/manager", headers={"X-Requested-With": "XMLHttpRequest"})
         with opener.open(request, timeout=timeout) as response:
             response.read(200000)
             return response.getcode() == 200
@@ -116,10 +123,10 @@ def login_session(jawn_dir=None, timeout=6.0):
     Returns ``(opener, jar, base)``: a urllib opener whose cookie jar holds the
     session, and the https Manager origin.  Each ticket candidate is tried (and
     its loopback address), exactly like ``usage.ManagerClient``; a candidate
-    only wins when the Manager answers its ``/manager`` page to that session (a
-    rotated or installed ticket still sets a cookie, so a cookie alone is not a
-    login).  A missing or refused ticket falls back to loopback for a live boot
-    and the caller sees an empty jar.
+    only wins when the Manager answers its ``/manager`` page 200 to an XHR
+    request from that session (a rotated or installed ticket still sets a
+    cookie, so a cookie alone is not a login).  A missing or refused ticket
+    falls back to loopback for a live boot and the caller sees an empty jar.
     """
     from . import qt_shell
     try:
