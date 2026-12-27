@@ -1312,12 +1312,30 @@ pub struct Rule {
     pub media: Option<Vec<MediaQuery>>,
 }
 
+/// One stop inside a `@keyframes` rule. `offset` is in basis points
+/// (0..=10000), so `from` is 0, `to` is 10000 and 55% is 5500.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Keyframe {
+    pub offset: i32,
+    pub declarations: Vec<Declaration>,
+}
+
+/// A parsed `@keyframes <name> { ... }` rule, kept in source order.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Keyframes {
+    pub name: String,
+    pub frames: Vec<Keyframe>,
+}
+
 /// A parsed stylesheet in source order.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct StyleSheet {
     pub rules: Vec<Rule>,
     /// House user-origin rules that override site CSS and inline styles.
     pub user_rules: Vec<Rule>,
+    /// `@keyframes` rules by source order (the last rule of a name wins at
+    /// animation time).
+    pub keyframes: Vec<Keyframes>,
 }
 
 /// The house user stylesheet: JawnOS's own readable defaults applied after
@@ -1352,10 +1370,18 @@ impl StyleSheet {
             css
         };
         let mut remaining_declarations = max_declarations;
-        let rules = parse_rule_list(&css, None, max_rules, &mut remaining_declarations);
+        let mut keyframes = Vec::new();
+        let rules = parse_rule_list(
+            &css,
+            None,
+            max_rules,
+            &mut remaining_declarations,
+            &mut keyframes,
+        );
         StyleSheet {
             rules,
             user_rules: Vec::new(),
+            keyframes,
         }
     }
 
@@ -1381,6 +1407,7 @@ impl StyleSheet {
         StyleSheet {
             rules: filter(&self.rules),
             user_rules: filter(&self.user_rules),
+            keyframes: self.keyframes.clone(),
         }
     }
 
@@ -1430,6 +1457,7 @@ fn parse_rule_list(
     media: Option<&Vec<MediaQuery>>,
     max_rules: usize,
     remaining_declarations: &mut usize,
+    keyframes: &mut Vec<Keyframes>,
 ) -> Vec<Rule> {
     let bytes = css.as_bytes();
     let mut rules = Vec::new();
@@ -1518,6 +1546,7 @@ fn parse_rule_list(
                             Some(&queries),
                             budget,
                             remaining_declarations,
+                            keyframes,
                         );
                         if inner.len() > budget {
                             inner.truncate(budget);
@@ -1533,11 +1562,26 @@ fn parse_rule_list(
                         media,
                         budget,
                         remaining_declarations,
+                        keyframes,
                     );
                     if inner.len() > budget {
                         inner.truncate(budget);
                     }
                     rules.append(&mut inner);
+                }
+            } else if let Some(rest) = header
+                .strip_prefix("@keyframes")
+                .or_else(|| header.strip_prefix("@-webkit-keyframes"))
+            {
+                let name = rest.trim();
+                if !name.is_empty() && media.is_none() {
+                    let frames = parse_keyframes_body(&body);
+                    if !frames.is_empty() {
+                        keyframes.push(Keyframes {
+                            name: name.to_string(),
+                            frames,
+                        });
+                    }
                 }
             }
             continue;
@@ -1564,6 +1608,81 @@ fn parse_rule_list(
         });
     }
     rules
+}
+
+/// Parse the blocks inside `@keyframes name { ... }`: each `0%`, `from`,
+/// `to` or comma-separated list of stops with its declaration block.
+fn parse_keyframes_body(body: &str) -> Vec<Keyframe> {
+    let mut frames = Vec::new();
+    let bytes = body.as_bytes();
+    let mut index = 0usize;
+    while index < bytes.len() {
+        while index < bytes.len() && bytes[index].is_ascii_whitespace() {
+            index += 1;
+        }
+        if index >= bytes.len() {
+            break;
+        }
+        let header_start = index;
+        while index < bytes.len() && bytes[index] != b'{' {
+            index += 1;
+        }
+        if index >= bytes.len() {
+            break;
+        }
+        let header = body[header_start..index].trim().to_string();
+        index += 1;
+        let body_start = index;
+        let mut depth = 1i32;
+        while index < bytes.len() && depth > 0 {
+            match bytes[index] {
+                b'{' => depth += 1,
+                b'}' => {
+                    depth -= 1;
+                    if depth == 0 {
+                        break;
+                    }
+                }
+                _ => {}
+            }
+            index += 1;
+        }
+        let declarations =
+            parse_declarations(body[body_start..index.min(body.len())].trim());
+        if index < bytes.len() && bytes[index] == b'}' {
+            index += 1;
+        }
+        for offset in parse_keyframe_offsets(&header) {
+            frames.push(Keyframe {
+                offset,
+                declarations: declarations.clone(),
+            });
+        }
+    }
+    frames
+}
+
+fn parse_keyframe_offsets(header: &str) -> Vec<i32> {
+    let mut out = Vec::new();
+    for part in header.split(',') {
+        let token = part.trim().to_ascii_lowercase();
+        let offset = if token == "from" {
+            Some(0)
+        } else if token == "to" {
+            Some(10000)
+        } else if let Some(pct) = token.strip_suffix('%') {
+            pct.trim()
+                .parse::<f64>()
+                .ok()
+                .map(|value| (value.clamp(0.0, 100.0) * 100.0).round() as i32)
+        } else {
+            None
+        };
+        if let Some(offset) = offset {
+            out.push(offset);
+        }
+    }
+    out
 }
 
 /// Parse a declaration block (`color: red; padding: 4px`) or an inline style.
@@ -2604,5 +2723,33 @@ mod tests {
             .rules
             .iter()
             .any(|rule| rule.declarations.iter().any(|d| d.value == "green")));
+    }
+
+    #[test]
+    fn parses_keyframes_stops_and_webkit_prefix() {
+        let sheet = StyleSheet::parse(
+            "@keyframes spin { from { transform: scale(0.5); } 55% { opacity: .5; } \
+             82%, to { transform: scale(1); } } \
+             @-webkit-keyframes fade { 0% { opacity: 0 } 100% { opacity: 1 } } \
+             @keyframes spin { to { transform: none } }",
+        );
+        assert_eq!(sheet.keyframes.len(), 3);
+        let spin = &sheet.keyframes[0];
+        assert_eq!(spin.name, "spin");
+        assert_eq!(
+            spin.frames.iter().map(|frame| frame.offset).collect::<Vec<_>>(),
+            vec![0, 5500, 8200, 10000]
+        );
+        assert_eq!(spin.frames[0].declarations[0].property, "transform");
+        assert_eq!(spin.frames[0].declarations[0].value, "scale(0.5)");
+        assert_eq!(sheet.keyframes[1].name, "fade");
+        assert_eq!(sheet.keyframes[1].frames[0].offset, 0);
+        assert_eq!(sheet.keyframes[1].frames[1].offset, 10000);
+        assert_eq!(sheet.keyframes[2].frames[0].offset, 10000);
+        assert_eq!(
+            sheet.for_viewport(800, 600).keyframes.len(),
+            3,
+            "viewport filtering keeps @keyframes"
+        );
     }
 }

@@ -136,6 +136,7 @@ fn node_element(dom: &Dom, node: NodeId) -> Element {
         children: Vec::new(),
         scroll_left: 0,
         scroll_top: 0,
+        dom_node: node as u64,
     }
 }
 

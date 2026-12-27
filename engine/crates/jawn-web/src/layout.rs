@@ -18,6 +18,7 @@ use std::sync::Arc;
 
 use jawn_ui::{Color, FrameBuffer, ImageData, Node, Rect, Scene, TextAlign, GLYPH_HEIGHT};
 
+use crate::anim::AnimationOverrides;
 use crate::bidi::{self, Direction, UnicodeBidi};
 use crate::canvas::CanvasHub;
 use crate::css::{PseudoElement, StyleSheet};
@@ -29,7 +30,8 @@ use crate::style::{
     ComputedStyle, Display, Edges, FlexDirection, FlexWrap, FloatSide, GradientStop, GridAreas,
     GridAutoFlow, GridLine, GridTrack, Hyphens, JustifyContent, LinearGradient,
     JustifyItems, Length, LinearLength, LineHeight, ListStyle, MAX_GRID_TRACKS, ObjectFit, Overflow, Position,
-    TabSize, TextDecoration, TextDecorationStyle, TextShadow, TextOverflow, TextTransform, VerticalAlign, Visibility, WhiteSpace, WordBreak,
+    TabSize, TextDecoration, TextDecorationStyle, TextShadow, TextOverflow, TextTransform, TransformList,
+    TransformOp, VerticalAlign, Visibility, WhiteSpace, WordBreak,
 };
 
 /// Layout one document into a retained scene of `width` × `height` pixels.
@@ -62,7 +64,29 @@ pub fn render_scene_with_canvases(
     height: i32,
     canvases: Option<&CanvasHub>,
 ) -> Scene {
-    render_scene_with_canvas_slots(document, stylesheet, width, height, canvases).0
+    render_scene_with_images(document, stylesheet, width, height, canvases, None)
+}
+
+/// Like [`render_scene_with_images`], with running CSS animation overrides.
+pub fn render_scene_with_images_and_animations(
+    document: &Document,
+    stylesheet: &StyleSheet,
+    width: i32,
+    height: i32,
+    canvases: Option<&CanvasHub>,
+    images: Option<&ImageCache>,
+    animations: Option<&AnimationOverrides>,
+) -> Scene {
+    render_scene_with_canvas_slots_and_images_and_animations(
+        document,
+        stylesheet,
+        width,
+        height,
+        canvases,
+        images,
+        animations,
+    )
+    .0
 }
 
 /// The first element with `tag` under `nodes`, depth-first.
@@ -153,6 +177,28 @@ pub fn render_scene_with_canvas_slots_and_images(
     canvases: Option<&CanvasHub>,
     images: Option<&ImageCache>,
 ) -> (Scene, Vec<CanvasPlacement>) {
+    render_scene_with_canvas_slots_and_images_and_animations(
+        document,
+        stylesheet,
+        width,
+        height,
+        canvases,
+        images,
+        None,
+    )
+}
+
+/// Like [`render_scene_with_canvas_slots_and_images`], with running CSS
+/// animation overrides keyed by DOM node id.
+pub fn render_scene_with_canvas_slots_and_images_and_animations(
+    document: &Document,
+    stylesheet: &StyleSheet,
+    width: i32,
+    height: i32,
+    canvases: Option<&CanvasHub>,
+    images: Option<&ImageCache>,
+    animations: Option<&AnimationOverrides>,
+) -> (Scene, Vec<CanvasPlacement>) {
     let width = width.max(1);
     let height = height.max(1);
     let mut nodes = Vec::new();
@@ -175,6 +221,7 @@ pub fn render_scene_with_canvas_slots_and_images(
         canvas_slots: Some(&mut slots),
         images,
         viewport: (width, height),
+        animations,
     };
     let root_style = ComputedStyle::initial();
     layout.layout_children(
@@ -214,12 +261,7 @@ pub fn render_frame_with_canvases(
     height: i32,
     canvases: Option<&CanvasHub>,
 ) -> FrameBuffer {
-    let width = width.max(1);
-    let height = height.max(1);
-    let scene = render_scene_with_canvases(document, stylesheet, width, height, canvases);
-    let mut frame = FrameBuffer::new(width as u32, height as u32);
-    scene.paint(&mut frame);
-    frame
+    render_frame_with_images(document, stylesheet, width, height, canvases, None)
 }
 
 /// Like [`render_frame_with_canvases`], also painting cached page images.
@@ -231,9 +273,39 @@ pub fn render_frame_with_images(
     canvases: Option<&CanvasHub>,
     images: Option<&ImageCache>,
 ) -> FrameBuffer {
+    render_frame_with_images_and_animations(
+        document,
+        stylesheet,
+        width,
+        height,
+        canvases,
+        images,
+        None,
+    )
+}
+
+/// Like [`render_frame_with_images`], with running CSS animation overrides.
+pub fn render_frame_with_images_and_animations(
+    document: &Document,
+    stylesheet: &StyleSheet,
+    width: i32,
+    height: i32,
+    canvases: Option<&CanvasHub>,
+    images: Option<&ImageCache>,
+    animations: Option<&AnimationOverrides>,
+) -> FrameBuffer {
     let width = width.max(1);
     let height = height.max(1);
-    let scene = render_scene_with_images(document, stylesheet, width, height, canvases, images);
+    let scene = render_scene_with_canvas_slots_and_images_and_animations(
+        document,
+        stylesheet,
+        width,
+        height,
+        canvases,
+        images,
+        animations,
+    )
+    .0;
     let mut frame = FrameBuffer::new(width as u32, height as u32);
     scene.paint(&mut frame);
     frame
@@ -254,6 +326,7 @@ pub fn document_height(document: &Document, stylesheet: &StyleSheet, width: i32)
         canvas_slots: None,
         images: None,
         viewport: (width, 0),
+        animations: None,
     };
     let root_style = ComputedStyle::initial();
     layout.layout_children(
@@ -628,6 +701,7 @@ pub fn layout_element_boxes(
         canvas_slots: None,
         images: None,
         viewport: (width, height),
+        animations: None,
     };
     let mut nodes = Vec::new();
     let root_style = ComputedStyle::initial();
@@ -684,6 +758,8 @@ struct Layout<'a> {
     /// The viewport size, so `position: fixed` boxes anchor to it rather than
     /// to the body's content origin.
     viewport: (i32, i32),
+    /// Running CSS animation overrides (transform/opacity) by DOM node id.
+    animations: Option<&'a AnimationOverrides>,
 }
 
 impl<'a> Layout<'a> {
@@ -876,6 +952,290 @@ fn resolve_linear(linear: LinearLength, basis: i32) -> i64 {
         + (((basis as i64) * (linear.percent as i64)) / 100)
         + ((linear.em as i64 * 7) / 100)
         + ((linear.rem as i64 * 7) / 100)
+}
+
+/// A 2D affine matrix in pixel units: `x' = a*x + c*y + e`, `y' = b*x + d*y + f`.
+#[derive(Clone, Copy)]
+struct Affine2D {
+    a: f64,
+    b: f64,
+    c: f64,
+    d: f64,
+    e: f64,
+    f: f64,
+}
+
+impl Affine2D {
+    fn identity() -> Affine2D {
+        Affine2D {
+            a: 1.0,
+            b: 0.0,
+            c: 0.0,
+            d: 1.0,
+            e: 0.0,
+            f: 0.0,
+        }
+    }
+
+    fn translate(x: f64, y: f64) -> Affine2D {
+        Affine2D {
+            a: 1.0,
+            b: 0.0,
+            c: 0.0,
+            d: 1.0,
+            e: x,
+            f: y,
+        }
+    }
+
+    fn scale(x: f64, y: f64) -> Affine2D {
+        Affine2D {
+            a: x,
+            b: 0.0,
+            c: 0.0,
+            d: y,
+            e: 0.0,
+            f: 0.0,
+        }
+    }
+
+    fn rotate(deg: f64) -> Affine2D {
+        let radians = deg.to_radians();
+        let (sin, cos) = (radians.sin(), radians.cos());
+        Affine2D {
+            a: cos,
+            b: sin,
+            c: -sin,
+            d: cos,
+            e: 0.0,
+            f: 0.0,
+        }
+    }
+
+    /// Matrix product `self * other`: `other` applies first, then `self`.
+    fn multiply(self, other: Affine2D) -> Affine2D {
+        Affine2D {
+            a: self.a * other.a + self.c * other.b,
+            b: self.b * other.a + self.d * other.b,
+            c: self.a * other.c + self.c * other.d,
+            d: self.b * other.c + self.d * other.d,
+            e: self.a * other.e + self.c * other.f + self.e,
+            f: self.b * other.e + self.d * other.f + self.f,
+        }
+    }
+
+    fn apply(&self, x: f64, y: f64) -> (f64, f64) {
+        (
+            self.a * x + self.c * y + self.e,
+            self.b * x + self.d * y + self.f,
+        )
+    }
+
+    fn invert(&self) -> Option<Affine2D> {
+        let det = self.a * self.d - self.b * self.c;
+        if det.abs() < 1e-9 {
+            return None;
+        }
+        let ia = self.d / det;
+        let ib = -self.b / det;
+        let ic = -self.c / det;
+        let id = self.a / det;
+        Some(Affine2D {
+            a: ia,
+            b: ib,
+            c: ic,
+            d: id,
+            e: -(ia * self.e + ic * self.f),
+            f: -(ib * self.e + id * self.f),
+        })
+    }
+
+    /// Build the element matrix from its transform list, wrapped around the
+    /// `transform-origin` point `(ox, oy)`.
+    fn from_transform(list: TransformList, ox: f64, oy: f64) -> Affine2D {
+        let mut matrix = Affine2D::identity();
+        for op in list.ops() {
+            let next = match *op {
+                TransformOp::Translate { x, y } => {
+                    Affine2D::translate(x as f64 / 1000.0, y as f64 / 1000.0)
+                }
+                TransformOp::Scale { x, y } => {
+                    Affine2D::scale(x as f64 / 1000.0, y as f64 / 1000.0)
+                }
+                TransformOp::Rotate(deg) => Affine2D::rotate(deg as f64 / 1000.0),
+            };
+            matrix = matrix.multiply(next);
+        }
+        Affine2D::translate(ox, oy)
+            .multiply(matrix)
+            .multiply(Affine2D::translate(-ox, -oy))
+    }
+}
+
+/// Apply an element's opacity and `transform` to the nodes it laid out.
+///
+/// Translation-only transforms shift the nodes in place. Scale and rotation
+/// rasterize the element's subtree and re-sample it through the inverse
+/// matrix (the CSS transform is paint-only, around `transform-origin`), and
+/// return the replacement image node so the caller can swap it in.
+fn apply_element_paint(
+    style: &ComputedStyle,
+    box_rect: Rect,
+    nodes: &mut [Node],
+) -> Option<Node> {
+    let opacity = style.opacity.clamp(0, 100);
+    let apply_opacity = |nodes: &mut [Node]| {
+        if opacity < 100 {
+            for node in nodes.iter_mut() {
+                node.color.a = ((node.color.a as i32 * opacity) / 100) as u8;
+            }
+        }
+    };
+    let list = style.transform;
+    if list.is_identity() {
+        apply_opacity(nodes);
+        return None;
+    }
+    if list.is_translation_only() {
+        let mut total_x = 0i64;
+        let mut total_y = 0i64;
+        for op in list.ops() {
+            if let TransformOp::Translate { x, y } = op {
+                total_x += *x as i64;
+                total_y += *y as i64;
+            }
+        }
+        let dx = (total_x / 1000) as i32;
+        let dy = (total_y / 1000) as i32;
+        if dx != 0 || dy != 0 {
+            for node in nodes.iter_mut() {
+                let bounds = node.bounds;
+                node.bounds = Rect::new(
+                    bounds.x + dx,
+                    bounds.y + dy,
+                    bounds.width,
+                    bounds.height,
+                );
+                if let Some(clip) = node.clip {
+                    node.clip = Some(Rect::new(
+                        clip.x + dx,
+                        clip.y + dy,
+                        clip.width,
+                        clip.height,
+                    ));
+                }
+            }
+        }
+        apply_opacity(nodes);
+        return None;
+    }
+    let (ox_len, oy_len) = style.transform_origin;
+    let ox = box_rect.x + resolve_length(ox_len, box_rect.width.max(1));
+    let oy = box_rect.y + resolve_length(oy_len, box_rect.height.max(1));
+    let matrix = Affine2D::from_transform(list, ox as f64, oy as f64);
+    let mut min_x = i32::MAX;
+    let mut min_y = i32::MAX;
+    let mut max_x = i32::MIN;
+    let mut max_y = i32::MIN;
+    for node in nodes.iter() {
+        if !node.visible || node.bounds.is_empty() {
+            continue;
+        }
+        min_x = min_x.min(node.bounds.x);
+        min_y = min_y.min(node.bounds.y);
+        max_x = max_x.max(node.bounds.x + node.bounds.width);
+        max_y = max_y.max(node.bounds.y + node.bounds.height);
+    }
+    if min_x >= max_x || min_y >= max_y {
+        apply_opacity(nodes);
+        return None;
+    }
+    let width = max_x - min_x;
+    let height = max_y - min_y;
+    // Cap the offscreen work so a pathological box falls back to opacity.
+    if (width as i64).saturating_mul(height as i64) > 4_000_000 {
+        apply_opacity(nodes);
+        return None;
+    }
+    let mut scene = Scene::new();
+    for node in nodes.iter() {
+        let mut shifted = node.clone();
+        shifted.bounds = Rect::new(
+            node.bounds.x - min_x,
+            node.bounds.y - min_y,
+            node.bounds.width,
+            node.bounds.height,
+        );
+        if let Some(clip) = node.clip {
+            shifted.clip = Some(Rect::new(
+                clip.x - min_x,
+                clip.y - min_y,
+                clip.width,
+                clip.height,
+            ));
+        }
+        scene.insert(shifted);
+    }
+    let mut buffer = FrameBuffer::new(width as u32, height as u32);
+    scene.render(&mut buffer);
+    let corners = [
+        matrix.apply(min_x as f64, min_y as f64),
+        matrix.apply(max_x as f64, min_y as f64),
+        matrix.apply(min_x as f64, max_y as f64),
+        matrix.apply(max_x as f64, max_y as f64),
+    ];
+    let mut dmin_x = f64::INFINITY;
+    let mut dmin_y = f64::INFINITY;
+    let mut dmax_x = f64::NEG_INFINITY;
+    let mut dmax_y = f64::NEG_INFINITY;
+    for (x, y) in corners {
+        dmin_x = dmin_x.min(x);
+        dmin_y = dmin_y.min(y);
+        dmax_x = dmax_x.max(x);
+        dmax_y = dmax_y.max(y);
+    }
+    let dest_x = dmin_x.floor() as i32;
+    let dest_y = dmin_y.floor() as i32;
+    let dest_w = (dmax_x.ceil() as i32 - dest_x).max(1);
+    let dest_h = (dmax_y.ceil() as i32 - dest_y).max(1);
+    if (dest_w as i64).saturating_mul(dest_h as i64) > 16_000_000 {
+        apply_opacity(nodes);
+        return None;
+    }
+    let inverse = matrix.invert()?;
+    let mut pixels = vec![Color::TRANSPARENT; (dest_w as usize) * (dest_h as usize)];
+    for py in 0..dest_h {
+        for px in 0..dest_w {
+            let (sx, sy) = inverse.apply(
+                (dest_x + px) as f64 + 0.5,
+                (dest_y + py) as f64 + 0.5,
+            );
+            let lx = (sx.floor() as i32) - min_x;
+            let ly = (sy.floor() as i32) - min_y;
+            if lx < 0 || ly < 0 || lx >= width || ly >= height {
+                continue;
+            }
+            let color = buffer.pixel(lx, ly);
+            if color.a == 0 {
+                continue;
+            }
+            let alpha = if opacity < 100 {
+                ((color.a as i32 * opacity) / 100) as u8
+            } else {
+                color.a
+            };
+            pixels[(py as usize) * (dest_w as usize) + (px as usize)] =
+                Color::rgba(color.r, color.g, color.b, alpha);
+        }
+    }
+    Some(Node::image(
+        Rect::new(dest_x, dest_y, dest_w, dest_h),
+        ImageData {
+            width: dest_w as u32,
+            height: dest_h as u32,
+            pixels,
+        },
+    ))
 }
 
 fn resolve_length(length: Length, basis: i32) -> i32 {
@@ -1234,6 +1594,23 @@ fn place_grid_items(
 }
 
 impl<'a> Layout<'a> {
+    /// Compute an element's style and apply any running CSS animation
+    /// override for its DOM node.
+    fn style_for(
+        &self,
+        element: &Element,
+        ancestors: &[&Element],
+        parent: &ComputedStyle,
+    ) -> ComputedStyle {
+        let mut style = compute_style(element, ancestors, parent, self.sheet);
+        if let Some(animations) = self.animations {
+            if let Some(sample) = animations.get(element.dom_node) {
+                sample.apply(&mut style);
+            }
+        }
+        style
+    }
+
     fn finish_inline(
         &self,
         items: &[InlineItem],
@@ -1337,7 +1714,7 @@ impl<'a> Layout<'a> {
                     ));
                 }
                 HtmlNode::Element(element) => {
-                    let style = compute_style(element, ancestors, parent_style, self.sheet);
+                    let style = self.style_for(element, ancestors, parent_style);
                     if style.display == Display::None {
                         continue;
                     }
@@ -1516,18 +1893,8 @@ impl<'a> Layout<'a> {
                             out,
                         );
                         let placed = self.recorder.end_scope();
-                        let (tx, ty) = style.transform_translate.unwrap_or((0, 0));
-                        if matches!(style.position, Position::Relative | Position::Sticky)
-                            || tx != 0
-                            || ty != 0
-                        {
-                            let (rx, ry) = if matches!(style.position, Position::Relative | Position::Sticky)
-                            {
-                                relative_offset(&style, width)
-                            } else {
-                                (0, 0)
-                            };
-                            let (dx, dy) = (rx + tx, ry + ty);
+                        if matches!(style.position, Position::Relative | Position::Sticky) {
+                            let (dx, dy) = relative_offset(&style, width);
                             if dx != 0 || dy != 0 {
                                 for node in &mut out[start..] {
                                     let bounds = node.bounds;
@@ -2191,11 +2558,13 @@ impl<'a> Layout<'a> {
                 }
             }
         }
-        if style.opacity < 100 {
-            let opacity = style.opacity.clamp(0, 100);
-            for node in &mut out[node_start..] {
-                node.color.a = ((node.color.a as i32 * opacity) / 100) as u8;
-            }
+        if let Some(image) = apply_element_paint(
+            style,
+            Rect::new(box_x, box_y, border_width, box_height),
+            &mut out[node_start..],
+        ) {
+            out.truncate(node_start);
+            out.push(image);
         }
         self.positioned = saved_positioned;
         margin.top + box_height + margin.bottom
@@ -2242,17 +2611,8 @@ impl<'a> Layout<'a> {
         self.positioned = saved_positioned;
         self.floats.replace(saved);
         let mut boxes = self.recorder.end_scope();
-        let (tx, ty) = style.transform_translate.unwrap_or((0, 0));
-        if matches!(style.position, Position::Relative | Position::Sticky)
-            || tx != 0
-            || ty != 0
-        {
-            let (rx, ry) = if matches!(style.position, Position::Relative | Position::Sticky) {
-                relative_offset(style, basis)
-            } else {
-                (0, 0)
-            };
-            let (dx, dy) = (rx + tx, ry + ty);
+        if matches!(style.position, Position::Relative | Position::Sticky) {
+            let (dx, dy) = relative_offset(style, basis);
             if dx != 0 || dy != 0 {
                 for node in &mut nodes {
                     let bounds = node.bounds;
@@ -2314,7 +2674,7 @@ impl<'a> Layout<'a> {
                     });
                 }
                 HtmlNode::Element(element) => {
-                    let style = compute_style(element, ancestors, container, self.sheet);
+                    let style = self.style_for(element, ancestors, container);
                     if style.display == Display::None {
                         continue;
                     }
@@ -2665,7 +3025,7 @@ impl<'a> Layout<'a> {
                     });
                 }
                 HtmlNode::Element(element) => {
-                    let style = compute_style(element, ancestors, container, self.sheet);
+                    let style = self.style_for(element, ancestors, container);
                     if style.display == Display::None {
                         continue;
                     }
@@ -2725,8 +3085,7 @@ impl<'a> Layout<'a> {
                     line += collapsed_text_width(text, style.font_scale);
                 }
                 HtmlNode::Element(child_element) => {
-                    let child_style =
-                        compute_style(child_element, &next, style, self.sheet);
+                    let child_style = self.style_for(child_element, &next, style);
                     if child_style.display == Display::None {
                         continue;
                     }
@@ -3351,8 +3710,7 @@ impl<'a> Layout<'a> {
                     style.visibility == Visibility::Visible,
                 )),
                 HtmlNode::Element(child_element) => {
-                    let child_style =
-                        compute_style(child_element, &next, style, self.sheet);
+                    let child_style = self.style_for(child_element, &next, style);
                     if child_style.display == Display::None {
                         continue;
                     }
@@ -7094,6 +7452,38 @@ mod tests {
         let frame = render_frame(&document, &sheet, 12, 8);
         assert_eq!(frame.pixel(1, 1), Color::WHITE);
         assert_eq!(frame.pixel(6, 3), Color::rgba(255, 0, 0, 255));
+    }
+
+    #[test]
+    fn transform_scale_rasterizes_around_origin() {
+        let document = parse("<div class=\"s\"></div>");
+        let sheet = StyleSheet::parse(
+            ".s { margin: 2px; width: 10px; height: 10px; background: #ff0000; transform: scale(.5); }",
+        );
+        let frame = render_frame(&document, &sheet, 20, 20);
+        assert_eq!(
+            frame.pixel(4, 4),
+            Color::rgba(255, 0, 0, 255),
+            "inside the half-size box"
+        );
+        assert_eq!(
+            frame.pixel(8, 8),
+            Color::rgba(255, 0, 0, 255),
+            "the far corner still paints"
+        );
+        assert_eq!(frame.pixel(2, 2), Color::WHITE, "the old corner is empty");
+        assert_eq!(frame.pixel(9, 9), Color::WHITE, "outside the scaled box");
+        let document = parse("<div class=\"r\"></div>");
+        let sheet = StyleSheet::parse(
+            ".r { margin: 3px; width: 10px; height: 4px; background: #00ff00; transform: rotate(90deg); }",
+        );
+        let frame = render_frame(&document, &sheet, 24, 24);
+        assert_eq!(
+            frame.pixel(8, 4),
+            Color::rgba(0, 255, 0, 255),
+            "the rotated box stands tall"
+        );
+        assert_eq!(frame.pixel(3, 3), Color::WHITE, "the unrotated long edge is empty");
     }
 
     #[test]

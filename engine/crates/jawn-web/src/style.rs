@@ -654,7 +654,7 @@ impl ContentString {
     }
 }
 
-const MAX_CUSTOM_PROPERTIES: usize = 8;
+const MAX_CUSTOM_PROPERTIES: usize = 48;
 const MAX_CUSTOM_NAME: usize = 32;
 const MAX_CUSTOM_VALUE: usize = 96;
 
@@ -736,7 +736,7 @@ impl CustomProperties {
     }
 }
 
-fn resolve_custom_properties(value: &str, custom: &CustomProperties) -> String {
+pub(crate) fn resolve_custom_properties(value: &str, custom: &CustomProperties) -> String {
     if !value.contains("var(") {
         return value.to_string();
     }
@@ -835,6 +835,200 @@ pub enum Hyphens {
     #[default]
     Manual,
     None,
+}
+
+/// Most CSS animations tracked on one element. The Manager's window effects
+/// use one motion per window; two covers a base rule plus a modifier.
+pub const MAX_CSS_ANIMATIONS: usize = 2;
+/// Longest `animation-name` kept (the longest Manager keyframe is 26 bytes).
+pub const MAX_ANIMATION_NAME: usize = 40;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct AnimationName {
+    bytes: [u8; MAX_ANIMATION_NAME],
+    len: u8,
+}
+
+impl AnimationName {
+    pub const NONE: AnimationName = AnimationName {
+        bytes: [0; MAX_ANIMATION_NAME],
+        len: 0,
+    };
+
+    pub fn new(name: &str) -> AnimationName {
+        let trimmed = name.trim();
+        if trimmed.eq_ignore_ascii_case("none") {
+            return AnimationName::NONE;
+        }
+        let mut out = AnimationName::NONE;
+        let mut len = 0usize;
+        for ch in trimmed.chars() {
+            if len + ch.len_utf8() > MAX_ANIMATION_NAME {
+                break;
+            }
+            let mut buf = [0u8; 4];
+            let encoded = ch.encode_utf8(&mut buf).as_bytes();
+            out.bytes[len..len + encoded.len()].copy_from_slice(encoded);
+            len += encoded.len();
+        }
+        out.len = len as u8;
+        out
+    }
+
+    pub fn as_str(&self) -> &str {
+        std::str::from_utf8(&self.bytes[..self.len as usize]).unwrap_or("")
+    }
+
+    pub fn is_none(&self) -> bool {
+        self.len == 0
+    }
+}
+
+impl Default for AnimationName {
+    fn default() -> Self {
+        AnimationName::NONE
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum TimingFunction {
+    #[default]
+    Ease,
+    Linear,
+    EaseIn,
+    EaseOut,
+    EaseInOut,
+    /// Control points in thousandths (`cubic-bezier(x1, y1, x2, y2)`).
+    CubicBezier(i32, i32, i32, i32),
+    /// Step count and whether the last step holds the end value.
+    Steps(i32, bool),
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum AnimationDirection {
+    #[default]
+    Normal,
+    Reverse,
+    Alternate,
+    AlternateReverse,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum AnimationFill {
+    #[default]
+    None,
+    Forwards,
+    Backwards,
+    Both,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum AnimationPlayState {
+    #[default]
+    Running,
+    Paused,
+}
+
+/// One CSS animation (`animation` shorthand or its longhands). Durations are
+/// milliseconds; the iteration count and cubic-bezier coordinates are
+/// thousandths so the style stays `Copy + Eq`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct AnimationSpec {
+    pub name: AnimationName,
+    pub duration_ms: i32,
+    pub delay_ms: i32,
+    pub timing: TimingFunction,
+    /// Iteration count in thousandths; `-1` means `infinite`.
+    pub iterations_milli: i32,
+    pub direction: AnimationDirection,
+    pub fill: AnimationFill,
+    pub play_state: AnimationPlayState,
+}
+
+impl Default for AnimationSpec {
+    fn default() -> Self {
+        AnimationSpec {
+            name: AnimationName::NONE,
+            duration_ms: 0,
+            delay_ms: 0,
+            timing: TimingFunction::Ease,
+            iterations_milli: 1000,
+            direction: AnimationDirection::Normal,
+            fill: AnimationFill::None,
+            play_state: AnimationPlayState::Running,
+        }
+    }
+}
+
+/// One 2D transform function from a `transform` list. Values are fixed
+/// point so `ComputedStyle` stays `Copy + Eq`: translations in thousandths
+/// of a pixel, scales in thousandths (1000 = 1), rotations in thousandths
+/// of a degree.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TransformOp {
+    Translate { x: i32, y: i32 },
+    Scale { x: i32, y: i32 },
+    Rotate(i32),
+}
+
+/// Most transform functions kept on one element. The Manager's window
+/// effects use at most two (`translate(...) scale(...)`).
+pub const MAX_TRANSFORM_OPS: usize = 4;
+
+/// A parsed `transform` list, applied left to right around `transform-origin`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TransformList {
+    ops: [TransformOp; MAX_TRANSFORM_OPS],
+    count: u8,
+}
+
+impl TransformList {
+    pub const IDENTITY: TransformList = TransformList {
+        ops: [TransformOp::Translate { x: 0, y: 0 }; MAX_TRANSFORM_OPS],
+        count: 0,
+    };
+
+    pub fn is_identity(&self) -> bool {
+        self.count == 0
+    }
+
+    pub fn ops(&self) -> &[TransformOp] {
+        &self.ops[..self.count as usize]
+    }
+
+    pub fn len(&self) -> usize {
+        self.count as usize
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.count == 0
+    }
+
+    fn push(&mut self, op: TransformOp) {
+        if (self.count as usize) < MAX_TRANSFORM_OPS {
+            self.ops[self.count as usize] = op;
+            self.count += 1;
+        }
+    }
+
+    pub fn from_ops(ops: &[TransformOp]) -> TransformList {
+        let mut list = TransformList::default();
+        for op in ops {
+            list.push(*op);
+        }
+        list
+    }
+
+    /// True when the list is only translations (no scale or rotation).
+    pub fn is_translation_only(&self) -> bool {
+        self.ops().iter().all(|op| matches!(op, TransformOp::Translate { .. }))
+    }
+}
+
+impl Default for TransformList {
+    fn default() -> Self {
+        TransformList::IDENTITY
+    }
 }
 
 /// The resolved style for one element.
@@ -986,6 +1180,10 @@ pub struct ComputedStyle {
     pub position: Position,
     /// `transform: translate(dx, dy)` offset in pixels (not inherited).
     pub transform_translate: Option<(i32, i32)>,
+    /// Full `transform` list (translate/scale/rotate); not inherited.
+    pub transform: TransformList,
+    /// `transform-origin` x/y; not inherited, default 50% 50%.
+    pub transform_origin: (Length, Length),
     /// `z-index` (0 for `auto`; not inherited).
     pub z_index: i32,
     /// `align-content` for multi-line flex/grid containers.
@@ -1022,6 +1220,10 @@ pub struct ComputedStyle {
     pub tab_size: TabSize,
     /// `hyphens`: soft-hyphen break points (inherited).
     pub hyphens: Hyphens,
+    /// CSS animations from `animation`/longhands (not inherited).
+    pub animations: [AnimationSpec; MAX_CSS_ANIMATIONS],
+    /// How many entries of `animations` are active.
+    pub animation_count: u8,
 }
 
 impl Default for ComputedStyle {
@@ -1122,6 +1324,8 @@ impl ComputedStyle {
             justify_self: None,
             position: Position::Static,
             transform_translate: None,
+            transform: TransformList::IDENTITY,
+            transform_origin: (Length::Percent(50), Length::Percent(50)),
             z_index: 0,
             align_content: JustifyContent::FlexStart,
             grid_auto_flow: GridAutoFlow::Row,
@@ -1129,6 +1333,8 @@ impl ComputedStyle {
             right: None,
             bottom: None,
             left: None,
+            animations: [AnimationSpec::default(); MAX_CSS_ANIMATIONS],
+            animation_count: 0,
         }
     }
 
@@ -1224,6 +1430,8 @@ impl ComputedStyle {
             justify_self: None,
             position: Position::Static,
             transform_translate: None,
+            transform: TransformList::IDENTITY,
+            transform_origin: (Length::Percent(50), Length::Percent(50)),
             z_index: 0,
             align_content: JustifyContent::FlexStart,
             grid_auto_flow: GridAutoFlow::Row,
@@ -1231,6 +1439,8 @@ impl ComputedStyle {
             right: None,
             bottom: None,
             left: None,
+            animations: [AnimationSpec::default(); MAX_CSS_ANIMATIONS],
+            animation_count: 0,
         };
         apply_ua_typography(tag, &mut style);
         style
@@ -1639,6 +1849,28 @@ fn apply_property(style: &mut ComputedStyle, property: &str, value: &str, parent
         },
         "transform" => {
             style.transform_translate = parse_transform_translate(value);
+            style.transform = parse_transform_list(value);
+        }
+        "transform-origin" => {
+            style.transform_origin = parse_transform_origin(value);
+        }
+        "animation" => {
+            let value = value.trim();
+            if value.eq_ignore_ascii_case("none") || value.is_empty() {
+                style.animation_count = 0;
+            } else {
+                let specs = parse_animation_list(value);
+                let count = specs.len().min(MAX_CSS_ANIMATIONS);
+                for (index, spec) in specs.into_iter().take(MAX_CSS_ANIMATIONS).enumerate() {
+                    style.animations[index] = spec;
+                }
+                style.animation_count = count as u8;
+            }
+        }
+        "animation-name" | "animation-duration" | "animation-timing-function"
+        | "animation-delay" | "animation-iteration-count" | "animation-direction"
+        | "animation-fill-mode" | "animation-play-state" => {
+            apply_animation_longhand(style, property, value);
         }
         "z-index" => {
             let lower = value.to_ascii_lowercase();
@@ -2721,6 +2953,635 @@ fn parse_text_shadow(value: &str) -> Option<TextShadow> {
     })
 }
 
+/// Split a CSS value on top-level separators, keeping function arguments
+/// (`calc(300ms * 1)`, `cubic-bezier(.2,.9,.25,1.2)`) and quoted strings whole.
+fn split_css_top_level(value: &str, separators: &[char]) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut current = String::new();
+    let mut depth = 0i32;
+    let mut quote: Option<char> = None;
+    for ch in value.chars() {
+        if let Some(q) = quote {
+            current.push(ch);
+            if ch == q {
+                quote = None;
+            }
+            continue;
+        }
+        match ch {
+            '"' | '\'' => {
+                quote = Some(ch);
+                current.push(ch);
+            }
+            '(' => {
+                depth += 1;
+                current.push(ch);
+            }
+            ')' => {
+                depth -= 1;
+                current.push(ch);
+            }
+            _ if depth <= 0 && separators.contains(&ch) => {
+                let token = current.trim().to_string();
+                if !token.is_empty() {
+                    out.push(token);
+                }
+                current.clear();
+            }
+            _ => current.push(ch),
+        }
+    }
+    let token = current.trim().to_string();
+    if !token.is_empty() {
+        out.push(token);
+    }
+    out
+}
+
+fn parse_animation_list(value: &str) -> Vec<AnimationSpec> {
+    split_css_top_level(value, &[','])
+        .into_iter()
+        .map(|item| parse_animation_item(&item))
+        .collect()
+}
+
+fn parse_animation_item(item: &str) -> AnimationSpec {
+    let mut spec = AnimationSpec::default();
+    let mut name_set = false;
+    let mut time_index = 0;
+    for token in split_css_top_level(item, &[' ', '\t', '\n', '\r']) {
+        let lower = token.to_ascii_lowercase();
+        if let Some(timing) = parse_timing_function(&lower) {
+            spec.timing = timing;
+            continue;
+        }
+        if let Some(ms) = parse_css_time_ms(&token) {
+            if time_index == 0 {
+                spec.duration_ms = ms.max(0);
+            } else if time_index == 1 {
+                spec.delay_ms = ms;
+            }
+            time_index += 1;
+            continue;
+        }
+        match lower.as_str() {
+            "infinite" => {
+                spec.iterations_milli = -1;
+                continue;
+            }
+            "normal" => {
+                spec.direction = AnimationDirection::Normal;
+                continue;
+            }
+            "reverse" => {
+                spec.direction = AnimationDirection::Reverse;
+                continue;
+            }
+            "alternate" => {
+                spec.direction = AnimationDirection::Alternate;
+                continue;
+            }
+            "alternate-reverse" => {
+                spec.direction = AnimationDirection::AlternateReverse;
+                continue;
+            }
+            "forwards" => {
+                spec.fill = AnimationFill::Forwards;
+                continue;
+            }
+            "backwards" => {
+                spec.fill = AnimationFill::Backwards;
+                continue;
+            }
+            "both" => {
+                spec.fill = AnimationFill::Both;
+                continue;
+            }
+            "running" => {
+                spec.play_state = AnimationPlayState::Running;
+                continue;
+            }
+            "paused" => {
+                spec.play_state = AnimationPlayState::Paused;
+                continue;
+            }
+            "none" => {
+                if !name_set {
+                    spec.name = AnimationName::NONE;
+                    name_set = true;
+                } else {
+                    spec.fill = AnimationFill::None;
+                }
+                continue;
+            }
+            _ => {}
+        }
+        if let Ok(count) = lower.parse::<f64>() {
+            spec.iterations_milli = (count * 1000.0).round() as i32;
+            continue;
+        }
+        if !name_set {
+            spec.name = AnimationName::new(&token);
+            name_set = true;
+        }
+    }
+    spec
+}
+
+fn apply_animation_longhand(style: &mut ComputedStyle, property: &str, value: &str) {
+    let items = split_css_top_level(value, &[',']);
+    if items.is_empty() {
+        return;
+    }
+    if style.animation_count == 0 {
+        let count = items.len().min(MAX_CSS_ANIMATIONS);
+        for index in 0..count {
+            style.animations[index] = AnimationSpec::default();
+        }
+        style.animation_count = count as u8;
+    }
+    for (index, item) in items.iter().enumerate() {
+        if index >= MAX_CSS_ANIMATIONS {
+            break;
+        }
+        if index >= style.animation_count as usize {
+            style.animations[index] = AnimationSpec::default();
+            style.animation_count = (index + 1) as u8;
+        }
+        let token = item.trim();
+        let lower = token.to_ascii_lowercase();
+        let spec = &mut style.animations[index];
+        match property {
+            "animation-name" => {
+                spec.name = if lower == "none" {
+                    AnimationName::NONE
+                } else {
+                    AnimationName::new(token)
+                };
+            }
+            "animation-duration" => {
+                if let Some(ms) = parse_css_time_ms(token) {
+                    spec.duration_ms = ms.max(0);
+                }
+            }
+            "animation-delay" => {
+                if let Some(ms) = parse_css_time_ms(token) {
+                    spec.delay_ms = ms;
+                }
+            }
+            "animation-timing-function" => {
+                if let Some(timing) = parse_timing_function(&lower) {
+                    spec.timing = timing;
+                }
+            }
+            "animation-iteration-count" => {
+                if lower == "infinite" {
+                    spec.iterations_milli = -1;
+                } else if let Ok(count) = lower.parse::<f64>() {
+                    spec.iterations_milli = (count * 1000.0).round() as i32;
+                }
+            }
+            "animation-direction" => match lower.as_str() {
+                "normal" => spec.direction = AnimationDirection::Normal,
+                "reverse" => spec.direction = AnimationDirection::Reverse,
+                "alternate" => spec.direction = AnimationDirection::Alternate,
+                "alternate-reverse" => spec.direction = AnimationDirection::AlternateReverse,
+                _ => {}
+            },
+            "animation-fill-mode" => match lower.as_str() {
+                "none" => spec.fill = AnimationFill::None,
+                "forwards" => spec.fill = AnimationFill::Forwards,
+                "backwards" => spec.fill = AnimationFill::Backwards,
+                "both" => spec.fill = AnimationFill::Both,
+                _ => {}
+            },
+            "animation-play-state" => match lower.as_str() {
+                "running" => spec.play_state = AnimationPlayState::Running,
+                "paused" => spec.play_state = AnimationPlayState::Paused,
+                _ => {}
+            },
+            _ => {}
+        }
+    }
+}
+
+fn parse_timing_function(token: &str) -> Option<TimingFunction> {
+    match token {
+        "ease" => Some(TimingFunction::Ease),
+        "linear" => Some(TimingFunction::Linear),
+        "ease-in" => Some(TimingFunction::EaseIn),
+        "ease-out" => Some(TimingFunction::EaseOut),
+        "ease-in-out" => Some(TimingFunction::EaseInOut),
+        "step-start" => Some(TimingFunction::Steps(1, false)),
+        "step-end" => Some(TimingFunction::Steps(1, true)),
+        _ => {
+            if let Some(inner) = token
+                .strip_prefix("cubic-bezier(")
+                .and_then(|rest| rest.strip_suffix(')'))
+            {
+                let parts: Vec<f64> = inner
+                    .split(',')
+                    .map(|part| part.trim().parse::<f64>().ok())
+                    .collect::<Option<Vec<f64>>>()?;
+                if parts.len() != 4 {
+                    return None;
+                }
+                return Some(TimingFunction::CubicBezier(
+                    (parts[0] * 1000.0).round() as i32,
+                    (parts[1] * 1000.0).round() as i32,
+                    (parts[2] * 1000.0).round() as i32,
+                    (parts[3] * 1000.0).round() as i32,
+                ));
+            }
+            if let Some(inner) = token
+                .strip_prefix("steps(")
+                .and_then(|rest| rest.strip_suffix(')'))
+            {
+                let mut parts = inner.split(',').map(|part| part.trim());
+                let steps = parts.next()?.parse::<i32>().ok()?;
+                let jump = parts.next().unwrap_or("end");
+                let end = !matches!(jump, "start" | "jump-start");
+                return Some(TimingFunction::Steps(steps.max(1), end));
+            }
+            None
+        }
+    }
+}
+
+/// Parse a CSS time (`300ms`, `.7s`) or a `calc()` over times and numbers,
+/// returning milliseconds. A unitless non-zero value is not a time.
+fn parse_css_time_ms(token: &str) -> Option<i32> {
+    let trimmed = token.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let lower = trimmed.to_ascii_lowercase();
+    if let Some(inner) = lower
+        .strip_prefix("calc(")
+        .and_then(|rest| rest.strip_suffix(')'))
+    {
+        return eval_time_calc(inner);
+    }
+    if let Some(number) = lower.strip_suffix("ms") {
+        return number
+            .trim()
+            .parse::<f64>()
+            .ok()
+            .map(|value| value.round() as i32);
+    }
+    if let Some(number) = lower.strip_suffix('s') {
+        return number
+            .trim()
+            .parse::<f64>()
+            .ok()
+            .map(|value| (value * 1000.0).round() as i32);
+    }
+    None
+}
+
+#[derive(Clone, Copy)]
+struct TimeValue {
+    value: f64,
+    /// True when `value` is milliseconds; false when dimensionless.
+    is_time: bool,
+}
+
+struct TimeCalcParser<'a> {
+    bytes: &'a [u8],
+    pos: usize,
+}
+
+fn eval_time_calc(inner: &str) -> Option<i32> {
+    let mut parser = TimeCalcParser {
+        bytes: inner.as_bytes(),
+        pos: 0,
+    };
+    let value = parser.expression()?;
+    parser.skip_ws();
+    if parser.pos != parser.bytes.len() || !value.is_time {
+        return None;
+    }
+    Some(value.value.round() as i32)
+}
+
+impl<'a> TimeCalcParser<'a> {
+    fn skip_ws(&mut self) {
+        while self.pos < self.bytes.len() && self.bytes[self.pos].is_ascii_whitespace() {
+            self.pos += 1;
+        }
+    }
+
+    fn peek(&mut self) -> Option<u8> {
+        self.skip_ws();
+        self.bytes.get(self.pos).copied()
+    }
+
+    fn expression(&mut self) -> Option<TimeValue> {
+        let mut left = self.term()?;
+        loop {
+            match self.peek() {
+                Some(b'+') => {
+                    self.pos += 1;
+                    let right = self.term()?;
+                    if left.is_time != right.is_time {
+                        return None;
+                    }
+                    left.value += right.value;
+                }
+                Some(b'-') => {
+                    self.pos += 1;
+                    let right = self.term()?;
+                    if left.is_time != right.is_time {
+                        return None;
+                    }
+                    left.value -= right.value;
+                }
+                _ => break,
+            }
+        }
+        Some(left)
+    }
+
+    fn term(&mut self) -> Option<TimeValue> {
+        let mut left = self.factor()?;
+        loop {
+            match self.peek() {
+                Some(b'*') => {
+                    self.pos += 1;
+                    let right = self.factor()?;
+                    if left.is_time && right.is_time {
+                        return None;
+                    }
+                    left = TimeValue {
+                        value: left.value * right.value,
+                        is_time: left.is_time || right.is_time,
+                    };
+                }
+                Some(b'/') => {
+                    self.pos += 1;
+                    let right = self.factor()?;
+                    if right.value == 0.0 || right.is_time {
+                        return None;
+                    }
+                    left = TimeValue {
+                        value: left.value / right.value,
+                        is_time: left.is_time,
+                    };
+                }
+                _ => break,
+            }
+        }
+        Some(left)
+    }
+
+    fn factor(&mut self) -> Option<TimeValue> {
+        match self.peek()? {
+            b'(' => {
+                self.pos += 1;
+                let value = self.expression()?;
+                if self.peek() != Some(b')') {
+                    return None;
+                }
+                self.pos += 1;
+                Some(value)
+            }
+            b'-' => {
+                self.pos += 1;
+                let mut value = self.factor()?;
+                value.value = -value.value;
+                Some(value)
+            }
+            b'+' => {
+                self.pos += 1;
+                self.factor()
+            }
+            _ => self.number_or_time(),
+        }
+    }
+
+    fn number_or_time(&mut self) -> Option<TimeValue> {
+        self.skip_ws();
+        let start = self.pos;
+        while self.pos < self.bytes.len() {
+            let byte = self.bytes[self.pos];
+            if byte.is_ascii_digit() || byte == b'.' {
+                self.pos += 1;
+            } else {
+                break;
+            }
+        }
+        if self.pos == start {
+            return None;
+        }
+        let number: f64 = std::str::from_utf8(&self.bytes[start..self.pos])
+            .ok()?
+            .parse()
+            .ok()?;
+        let unit_start = self.pos;
+        while self.pos < self.bytes.len() && self.bytes[self.pos].is_ascii_alphabetic() {
+            self.pos += 1;
+        }
+        let unit = std::str::from_utf8(&self.bytes[unit_start..self.pos])
+            .ok()?
+            .to_ascii_lowercase();
+        match unit.as_str() {
+            "" => Some(TimeValue {
+                value: number,
+                is_time: false,
+            }),
+            "ms" => Some(TimeValue {
+                value: number,
+                is_time: true,
+            }),
+            "s" => Some(TimeValue {
+                value: number * 1000.0,
+                is_time: true,
+            }),
+            _ => None,
+        }
+    }
+}
+
+/// Parse a full `transform` list: `translate`, `translateX`, `translateY`,
+/// `scale`, `scaleX`, `scaleY` and `rotate`. Arguments accept `calc()` and
+/// resolved custom properties; `none` is the identity list.
+pub fn parse_transform_list(value: &str) -> TransformList {
+    let mut list = TransformList::default();
+    let value = value.trim();
+    if value.is_empty() || value.eq_ignore_ascii_case("none") {
+        return list;
+    }
+    let bytes = value.as_bytes();
+    let mut index = 0usize;
+    while index < bytes.len() {
+        while index < bytes.len()
+            && (bytes[index].is_ascii_whitespace() || bytes[index] == b',')
+        {
+            index += 1;
+        }
+        if index >= bytes.len() {
+            break;
+        }
+        let name_start = index;
+        while index < bytes.len()
+            && (bytes[index].is_ascii_alphabetic() || bytes[index] == b'-')
+        {
+            index += 1;
+        }
+        if index >= bytes.len() || bytes[index] != b'(' {
+            break;
+        }
+        let name = value[name_start..index].to_ascii_lowercase();
+        let open = index;
+        let mut depth = 0i32;
+        while index < bytes.len() {
+            match bytes[index] {
+                b'(' => depth += 1,
+                b')' => {
+                    depth -= 1;
+                    if depth == 0 {
+                        break;
+                    }
+                }
+                _ => {}
+            }
+            index += 1;
+        }
+        if index >= bytes.len() {
+            break;
+        }
+        let inner = &value[open + 1..index];
+        index += 1;
+        let args = split_css_top_level(inner, &[',']);
+        let op = match name.as_str() {
+            "translate" => {
+                let x = args.first().and_then(|v| parse_translate_milli_px(v));
+                let y = args
+                    .get(1)
+                    .and_then(|v| parse_translate_milli_px(v))
+                    .unwrap_or(0);
+                x.map(|x| TransformOp::Translate { x, y })
+            }
+            "translatex" => args
+                .first()
+                .and_then(|v| parse_translate_milli_px(v))
+                .map(|x| TransformOp::Translate { x, y: 0 }),
+            "translatey" => args
+                .first()
+                .and_then(|v| parse_translate_milli_px(v))
+                .map(|y| TransformOp::Translate { x: 0, y }),
+            "scale" => {
+                let sx = args.first().and_then(|v| parse_scale_milli(v));
+                let sy = match args.get(1) {
+                    Some(v) => parse_scale_milli(v),
+                    None => sx,
+                };
+                match (sx, sy) {
+                    (Some(x), Some(y)) => Some(TransformOp::Scale { x, y }),
+                    _ => None,
+                }
+            }
+            "scalex" => args
+                .first()
+                .and_then(|v| parse_scale_milli(v))
+                .map(|x| TransformOp::Scale { x, y: 1000 }),
+            "scaley" => args
+                .first()
+                .and_then(|v| parse_scale_milli(v))
+                .map(|y| TransformOp::Scale { x: 1000, y }),
+            "rotate" => args
+                .first()
+                .and_then(|v| eval_css_angle_deg(v))
+                .map(|deg| TransformOp::Rotate((deg * 1000.0).round() as i32)),
+            _ => None,
+        };
+        if let Some(op) = op {
+            list.push(op);
+        }
+    }
+    list
+}
+
+/// Parse `transform-origin` (one or two lengths/percentages or keywords) into
+/// its x and y components; default `50% 50%`.
+pub fn parse_transform_origin(value: &str) -> (Length, Length) {
+    let default = (Length::Percent(50), Length::Percent(50));
+    let tokens = split_css_top_level(value.trim(), &[' ', '\t', '\n', '\r']);
+    if tokens.is_empty() {
+        return default;
+    }
+    let axis = |token: &str, vertical: bool| -> Option<Length> {
+        match token.trim().to_ascii_lowercase().as_str() {
+            "left" => Some(Length::Percent(0)),
+            "center" => Some(Length::Percent(50)),
+            "right" => Some(Length::Percent(100)),
+            "top" if vertical => Some(Length::Percent(0)),
+            "bottom" if vertical => Some(Length::Percent(100)),
+            other => parse_length_unit(other),
+        }
+    };
+    let x = axis(&tokens[0], false).unwrap_or(Length::Percent(50));
+    let y = match tokens.get(1) {
+        Some(token) => axis(token, true).unwrap_or(Length::Percent(50)),
+        None => Length::Percent(50),
+    };
+    (x, y)
+}
+
+/// A translate argument in thousandths of a pixel (`10px`, `0`, `calc(...)`).
+fn parse_translate_milli_px(value: &str) -> Option<i32> {
+    let trimmed = value.trim().to_ascii_lowercase();
+    if trimmed.starts_with("calc(") && trimmed.ends_with(')') {
+        let inner = &trimmed[5..trimmed.len() - 1];
+        return match eval_calc_expression(inner)? {
+            CalcValue::Length {
+                px,
+                pct,
+                em,
+                rem,
+            } if pct == 0.0 && em == 0.0 && rem == 0.0 => Some((px * 1000.0).round() as i32),
+            CalcValue::Number(number) if number == 0.0 => Some(0),
+            _ => None,
+        };
+    }
+    parse_length(&trimmed).map(|px| px * 1000)
+}
+
+/// A scale argument in thousandths (1000 = 1), accepting `calc()`.
+fn parse_scale_milli(value: &str) -> Option<i32> {
+    let trimmed = value.trim();
+    let lower = trimmed.to_ascii_lowercase();
+    if lower.starts_with("calc(") && trimmed.ends_with(')') {
+        let inner = &trimmed[5..trimmed.len() - 1];
+        return match eval_calc_expression(inner)? {
+            CalcValue::Number(number) => Some((number * 1000.0).round() as i32),
+            _ => None,
+        };
+    }
+    trimmed
+        .parse::<f64>()
+        .ok()
+        .filter(|number| number.is_finite())
+        .map(|number| (number * 1000.0).round() as i32)
+}
+
+/// A rotate argument in degrees, accepting `calc()` and `deg`/`rad`/`turn`/
+/// `grad` units.
+fn eval_css_angle_deg(value: &str) -> Option<f64> {
+    let trimmed = value.trim();
+    let lower = trimmed.to_ascii_lowercase();
+    let inner = if lower.starts_with("calc(") && trimmed.ends_with(')') {
+        &trimmed[5..trimmed.len() - 1]
+    } else {
+        trimmed
+    };
+    match eval_calc_expression(inner)? {
+        CalcValue::Angle(deg) => Some(deg),
+        CalcValue::Number(number) if number == 0.0 => Some(0.0),
+        _ => None,
+    }
+}
+
 fn parse_transform_translate(value: &str) -> Option<(i32, i32)> {
     let value = value.trim();
     if value.eq_ignore_ascii_case("none") {
@@ -3550,12 +4411,17 @@ enum CalcValue {
         em: f64,
         rem: f64,
     },
+    /// An angle in degrees.
+    Angle(f64),
 }
 
 impl CalcValue {
     fn add(self, other: CalcValue, sign: f64) -> Option<CalcValue> {
         match (self, other) {
             (CalcValue::Number(a), CalcValue::Number(b)) => Some(CalcValue::Number(a + sign * b)),
+            (CalcValue::Angle(a), CalcValue::Angle(b)) => {
+                Some(CalcValue::Angle(a + sign * b))
+            }
             (
                 CalcValue::Length {
                     px: apx,
@@ -3582,6 +4448,8 @@ impl CalcValue {
     fn multiply(self, other: CalcValue) -> Option<CalcValue> {
         match (self, other) {
             (CalcValue::Number(a), CalcValue::Number(b)) => Some(CalcValue::Number(a * b)),
+            (CalcValue::Angle(a), CalcValue::Number(b))
+            | (CalcValue::Number(b), CalcValue::Angle(a)) => Some(CalcValue::Angle(a * b)),
             (CalcValue::Number(a), CalcValue::Length { px, pct, em, rem })
             | (CalcValue::Length { px, pct, em, rem }, CalcValue::Number(a)) => {
                 Some(CalcValue::Length {
@@ -3600,6 +4468,9 @@ impl CalcValue {
             (CalcValue::Number(a), CalcValue::Number(b)) if b != 0.0 => {
                 Some(CalcValue::Number(a / b))
             }
+            (CalcValue::Angle(a), CalcValue::Number(b)) if b != 0.0 => {
+                Some(CalcValue::Angle(a / b))
+            }
             (CalcValue::Length { px, pct, em, rem }, CalcValue::Number(b)) if b != 0.0 => {
                 Some(CalcValue::Length {
                     px: px / b,
@@ -3615,6 +4486,7 @@ impl CalcValue {
     fn is_finite(self) -> bool {
         match self {
             CalcValue::Number(value) => value.is_finite(),
+            CalcValue::Angle(value) => value.is_finite(),
             CalcValue::Length { px, pct, em, rem } => {
                 px.is_finite() && pct.is_finite() && em.is_finite() && rem.is_finite()
             }
@@ -3757,6 +4629,10 @@ impl<'a> CalcParser<'a> {
                 em: 0.0,
                 rem: number,
             }),
+            "deg" => Some(CalcValue::Angle(number)),
+            "rad" => Some(CalcValue::Angle(number.to_degrees())),
+            "turn" => Some(CalcValue::Angle(number * 360.0)),
+            "grad" => Some(CalcValue::Angle(number * 0.9)),
             _ => None,
         }
     }
@@ -3794,7 +4670,7 @@ fn calc_value_to_length(result: CalcValue) -> Option<Length> {
             (rem * 100.0).round() as i32,
         ),
         CalcValue::Number(number) if number == 0.0 => (0, 0, 0, 0),
-        CalcValue::Number(_) => return None,
+        CalcValue::Number(_) | CalcValue::Angle(_) => return None,
     };
     if em == 0 && rem == 0 {
         Some(Length::Calc { px, percent })
@@ -3853,7 +4729,7 @@ fn calc_value_to_linear(value: CalcValue) -> Option<LinearLength> {
             rem: (rem * 100.0).round() as i32,
         }),
         CalcValue::Number(number) if number == 0.0 => Some(LinearLength::default()),
-        CalcValue::Number(_) => None,
+        CalcValue::Number(_) | CalcValue::Angle(_) => None,
     }
 }
 
@@ -5911,5 +6787,98 @@ mod tests {
             &bad,
         );
         assert!(bad_style.grid_areas.is_empty());
+    }
+
+    #[test]
+    fn parses_animation_shorthand_longhands_and_calc_times() {
+        let sheet = StyleSheet::parse(
+            ".wind { --je-time: 1.2; } \
+             .wind.jawnos_effect_in { animation: jawnos_window_bounce_in calc(320ms * var(--je-time)) cubic-bezier(.2,.9,.25,1.2); } \
+             .wind.jawnos_effect_travel { animation: jawnos_window_travel 300ms ease-in 50ms infinite alternate both paused; } \
+             .wind.jawnos_effect_out { animation-name: jawnos_window_bounce_out; animation-duration: 190ms; animation-timing-function: cubic-bezier(.4,.05,.85,.4); } \
+             .wind.none { animation: none; } \
+             .wind.burst { animation: spin 160ms linear forwards; animation-duration: 150ms; animation-name: spin_burst; }",
+        );
+        let with_class = |name: &str| {
+            compute_style(
+                &el("div", &[("class", name)]),
+                &[],
+                &ComputedStyle::initial(),
+                &sheet,
+            )
+        };
+        let style = with_class("wind jawnos_effect_in");
+        assert_eq!(style.animation_count, 1);
+        let anim = style.animations[0];
+        assert_eq!(anim.name.as_str(), "jawnos_window_bounce_in");
+        assert_eq!(anim.duration_ms, 384, "calc(320ms * 1.2)");
+        assert_eq!(anim.delay_ms, 0);
+        assert_eq!(anim.timing, TimingFunction::CubicBezier(200, 900, 250, 1200));
+        assert_eq!(anim.iterations_milli, 1000);
+        assert_eq!(anim.fill, AnimationFill::None);
+
+        let long = with_class("wind jawnos_effect_travel");
+        let anim = long.animations[0];
+        assert_eq!(anim.name.as_str(), "jawnos_window_travel");
+        assert_eq!(anim.duration_ms, 300);
+        assert_eq!(anim.delay_ms, 50);
+        assert_eq!(anim.timing, TimingFunction::EaseIn);
+        assert_eq!(anim.iterations_milli, -1);
+        assert_eq!(anim.direction, AnimationDirection::Alternate);
+        assert_eq!(anim.fill, AnimationFill::Both);
+        assert_eq!(anim.play_state, AnimationPlayState::Paused);
+
+        let out = with_class("wind jawnos_effect_out");
+        let anim = out.animations[0];
+        assert_eq!(anim.name.as_str(), "jawnos_window_bounce_out");
+        assert_eq!(anim.duration_ms, 190);
+        assert_eq!(anim.timing, TimingFunction::CubicBezier(400, 50, 850, 400));
+
+        let none = with_class("wind none");
+        assert_eq!(none.animation_count, 0);
+
+        let burst = with_class("wind burst");
+        let anim = burst.animations[0];
+        assert_eq!(anim.name.as_str(), "spin_burst", "longhand overrides the shorthand slot");
+        assert_eq!(anim.duration_ms, 150);
+        assert_eq!(anim.fill, AnimationFill::Forwards);
+
+        assert_eq!(parse_css_time_ms("0.7s"), Some(700));
+        assert_eq!(parse_css_time_ms("calc(300ms * 1)"), Some(300));
+        assert_eq!(parse_css_time_ms("calc(190ms / 2 + 30ms)"), Some(125));
+        assert_eq!(parse_css_time_ms("2"), None, "a unitless number is not a time");
+    }
+
+    #[test]
+    fn parses_transform_lists_and_origin() {
+        let sheet = StyleSheet::parse(
+            ".a { --je-bounce: 1.2; --je-travel: 1; --je-out-x: -120px; \
+                  transform: translate(calc(var(--je-out-x) * .4 * var(--je-travel)), 10px) scale(calc(1 - .07 * var(--je-bounce)), calc(1 - .04 * var(--je-bounce))); \
+                  transform-origin: 50% 60%; } \
+             .b { transform: rotate(calc(-.4deg * 1.2)) scale(1) translateY(8px); transform-origin: 0 0; } \
+             .c { transform: none; transform-origin: left top; }",
+        );
+        let style = compute_style(&el("div", &[("class", "a")]), &[], &ComputedStyle::initial(), &sheet);
+        let ops = style.transform.ops();
+        assert_eq!(ops.len(), 2);
+        assert_eq!(ops[0], TransformOp::Translate { x: -48000, y: 10000 });
+        assert_eq!(ops[1], TransformOp::Scale { x: 916, y: 952 });
+        assert_eq!(style.transform_origin, (Length::Percent(50), Length::Percent(60)));
+        assert!(!style.transform.is_translation_only());
+
+        let b = compute_style(&el("div", &[("class", "b")]), &[], &ComputedStyle::initial(), &sheet);
+        assert_eq!(
+            b.transform.ops(),
+            &[
+                TransformOp::Rotate(-480),
+                TransformOp::Scale { x: 1000, y: 1000 },
+                TransformOp::Translate { x: 0, y: 8000 }
+            ]
+        );
+        assert_eq!(b.transform_origin, (Length::Px(0), Length::Px(0)));
+
+        let c = compute_style(&el("div", &[("class", "c")]), &[], &ComputedStyle::initial(), &sheet);
+        assert!(c.transform.is_identity());
+        assert_eq!(c.transform_origin, (Length::Percent(0), Length::Percent(0)));
     }
 }

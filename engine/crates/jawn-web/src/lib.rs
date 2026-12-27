@@ -23,6 +23,7 @@
 //! slices while the legacy engines stay the fallback.
 
 mod accessibility;
+mod anim;
 mod atspi_bridge;
 mod audio;
 mod bidi;
@@ -123,8 +124,8 @@ pub use console_log::{
 };
 pub use history::{History, HistoryEntry, HistoryError, JAWNOS_HISTORY_SHIM_JS};
 pub use css::{
-    AnPlusB, AttributeOperator, AttributeSelector, Combinator, Declaration, MediaQuery, PseudoClass,
-    Rule, Selector, SelectorTarget, StyleSheet, HOUSE_STYLESHEET,
+    AnPlusB, AttributeOperator, AttributeSelector, Combinator, Declaration, Keyframe, Keyframes,
+    MediaQuery, PseudoClass, Rule, Selector, SelectorTarget, StyleSheet, HOUSE_STYLESHEET,
 };
 pub use dom::{
     Dom, DomElement, DomError, Invalidation, MutationKind, MutationObserverId, MutationObserverInit,
@@ -163,11 +164,15 @@ pub use content_process::{
     SurfaceInfo, WindowContentHost, WindowNavigation,
 };
 pub use ipc::{IpcChannel, IpcError, IpcMessage, IPC_PROTOCOL_VERSION, MAX_IPC_LINE_BYTES};
+pub use anim::{
+    AnimationOverride, AnimationOverrides, AnimationStop, CssAnimations, ANIMATION_FRAME_MS,
+};
 pub use layout::{
     document_height, layout_element_boxes, render_frame, render_frame_with_canvases,
-    render_frame_with_images, render_scene, render_scene_with_canvas_slots,
-    render_scene_with_canvas_slots_and_images, render_scene_with_canvases,
-    render_scene_with_images, CanvasPlacement, ElementBox,
+    render_frame_with_images, render_frame_with_images_and_animations, render_scene,
+    render_scene_with_canvas_slots, render_scene_with_canvas_slots_and_images,
+    render_scene_with_canvas_slots_and_images_and_animations, render_scene_with_canvases,
+    render_scene_with_images, render_scene_with_images_and_animations, CanvasPlacement, ElementBox,
 };
 pub use media::{
     DecodedTrackKind, MediaDecoder, MediaElement, MediaError, MediaEvent, MediaFrame, MediaHub,
@@ -271,7 +276,9 @@ pub use storage::{
     StorageError, StoragePolicy, DEFAULT_STORAGE_QUOTA_BYTES, STORAGE_SHIM_JS,
 };
 pub use style::{
-    compute_style, AlignItems, ComputedStyle, Display, Edges, FlexDirection, JustifyContent,
+    compute_style, parse_transform_list, parse_transform_origin, AlignItems, AnimationDirection,
+    AnimationFill, AnimationName, AnimationPlayState, AnimationSpec, ComputedStyle, Display,
+    Edges, FlexDirection, JustifyContent, TimingFunction, TransformList, TransformOp,
 };
 pub use timers::{
     clamp_delay_ms, install_host_functions as install_timer_host_functions, FramePacer,
@@ -391,6 +398,9 @@ pub struct Page {
     report_endpoints: std::collections::BTreeMap<String, String>,
     /// Whether the view is visible (mirrors `timers` for the JS visibility API).
     visible: Arc<std::sync::atomic::AtomicBool>,
+    /// Running CSS animations (`@keyframes`/`animation`) and their sampled
+    /// transform/opacity overrides, keyed by DOM node id.
+    css_animations: Arc<Mutex<crate::anim::CssAnimations>>,
 }
 
 /// Best-effort local timezone offset in minutes east of UTC (the host's zone).
@@ -541,6 +551,7 @@ impl Default for Page {
             csp_enforce_reports: crate::csp::CspReportLog::new(),
             report_endpoints: std::collections::BTreeMap::new(),
             visible: Arc::new(std::sync::atomic::AtomicBool::new(true)),
+            css_animations: Arc::new(Mutex::new(crate::anim::CssAnimations::new())),
         }
     }
 }
@@ -603,6 +614,7 @@ impl Page {
             csp_enforce_reports: crate::csp::CspReportLog::new(),
             report_endpoints: std::collections::BTreeMap::new(),
             visible: Arc::new(std::sync::atomic::AtomicBool::new(true)),
+            css_animations: Arc::new(Mutex::new(crate::anim::CssAnimations::new())),
         }
     }
 
@@ -750,13 +762,16 @@ impl Page {
     pub fn scene(&self, width: i32, height: i32) -> Scene {
         self.set_viewport(width, height);
         self.preload_page_images();
-        render_scene_with_images(
-            &self.document(),
+        let document = self.document();
+        let overrides = self.sample_css_animations(&document);
+        render_scene_with_images_and_animations(
+            &document,
             &self.stylesheet,
             width,
             height,
             Some(&self.canvases),
             Some(&self.image_cache),
+            Some(&overrides),
         )
     }
 
@@ -764,13 +779,16 @@ impl Page {
     pub fn frame(&self, width: i32, height: i32) -> FrameBuffer {
         self.set_viewport(width, height);
         self.preload_page_images();
-        render_frame_with_images(
-            &self.document(),
+        let document = self.document();
+        let overrides = self.sample_css_animations(&document);
+        layout::render_frame_with_images_and_animations(
+            &document,
             &self.stylesheet,
             width,
             height,
             Some(&self.canvases),
             Some(&self.image_cache),
+            Some(&overrides),
         )
     }
 
@@ -784,13 +802,16 @@ impl Page {
     ) -> (Scene, Vec<layout::CanvasPlacement>) {
         self.set_viewport(width, height);
         self.preload_page_images();
-        layout::render_scene_with_canvas_slots_and_images(
-            &self.document(),
+        let document = self.document();
+        let overrides = self.sample_css_animations(&document);
+        layout::render_scene_with_canvas_slots_and_images_and_animations(
+            &document,
             &self.stylesheet,
             width,
             height,
             Some(&self.canvases),
             Some(&self.image_cache),
+            Some(&overrides),
         )
     }
 
@@ -820,6 +841,39 @@ impl Page {
         let document = self.document();
         self.image_cache
             .preload_document(&url, &document, &self.network, &self.cookies)
+    }
+
+    /// Advance the page's CSS animation timeline to `now_ms` and return the
+    /// animation events to dispatch. Bumps the style generation when the
+    /// sampled overrides change so the scene cache repaints while an
+    /// animation runs.
+    fn sync_css_animations_at(
+        &self,
+        document: &Document,
+        now_ms: u64,
+    ) -> Vec<(crate::dom::NodeId, &'static str)> {
+        let mut animations = match self.css_animations.lock() {
+            Ok(guard) => guard,
+            Err(poison) => poison.into_inner(),
+        };
+        let before = animations.generation();
+        let events = animations.sync(document, &self.stylesheet, now_ms);
+        if animations.generation() != before {
+            self.style_generation
+                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        }
+        events
+    }
+
+    /// Advance animations to the page clock and snapshot the overrides for a
+    /// layout pass.
+    fn sample_css_animations(&self, document: &Document) -> crate::anim::AnimationOverrides {
+        self.sync_css_animations_at(document, self.clock_now_ms());
+        let animations = match self.css_animations.lock() {
+            Ok(guard) => guard,
+            Err(poison) => poison.into_inner(),
+        };
+        animations.overrides().clone()
     }
 
     /// A scene image node for canvas `canvas_id` scaled into `bounds`, if live.
@@ -1368,10 +1422,27 @@ impl Page {
         chunk_bytes: usize,
         now_ms: u64,
     ) -> Result<usize, JsError> {
+        /* Advance the CSS animation timeline first: sampling runs no page
+           script, and its events are dispatched below once the DOM host slot
+           is linked so JS listeners see the live DOM. */
+        let animation_events = {
+            let document = self.document();
+            self.sync_css_animations_at(&document, now_ms)
+        };
         /* Timers, animation frames and promise jobs run page script that may
            touch the DOM, so keep the DOM host slot linked for the turn. */
         let slot = self.dom_slot.clone();
         let _link = slot.as_ref().map(|slot| slot.link(&mut self.dom));
+        for (target, kind) in animation_events {
+            let event = self.dom.dispatch_event(
+                target,
+                crate::events::Event::new(kind).with_bubbles(true),
+            );
+            if let Err(message) = crate::dom_bindings::forward_event_to_js(runtime, target, &event)
+            {
+                self.crashes.record("animation", message);
+            }
+        }
         // Page-callback JS errors (a throwing timer/XHR/raf/job) are collected
         // with their source label and contained per turn instead of propagating
         // through `?` on the first failure, which aborted the turn and dropped
@@ -1569,18 +1640,30 @@ impl Page {
         if !self.is_visible() {
             return timer;
         }
+        let animation = self
+            .css_animations
+            .lock()
+            .ok()
+            .and_then(|animations| animations.next_frame_ms());
         let immediate = self.xhr.has_pending() || self.websockets.needs_immediate_pump();
         let open_socket = self.websockets.has_open_socket();
-        if !immediate && !open_socket {
-            return timer;
-        }
-        let now = self.timers.now();
-        let poll = if immediate {
-            now
+        let deadline = if immediate || open_socket {
+            let now = self.timers.now();
+            let poll = if immediate {
+                now
+            } else {
+                now.saturating_add(ASYNC_POLL_MS)
+            };
+            Some(timer.map_or(poll, |deadline| deadline.min(poll)))
         } else {
-            now.saturating_add(ASYNC_POLL_MS)
+            timer
         };
-        Some(timer.map_or(poll, |deadline| deadline.min(poll)))
+        match (deadline, animation) {
+            (Some(deadline), Some(animation)) => Some(deadline.min(animation)),
+            (Some(deadline), None) => Some(deadline),
+            (None, Some(animation)) => Some(animation),
+            (None, None) => None,
+        }
     }
 
     pub fn has_animation_frames(&self) -> bool {
@@ -3138,5 +3221,59 @@ mod tests {
         ] {
             assert!(shim.contains(needle), "{needle} missing from DOM shim");
         }
+    }
+
+    #[test]
+    fn css_animation_runs_transform_pixels_and_fires_animationend() {
+        use crate::runtime::test_support::RecordingRuntime;
+        use std::sync::{Arc, Mutex};
+
+        let mut page = Page::parse(
+            "<style>\
+             @keyframes shrink { from { transform: scale(1); } to { transform: scale(0.5); } }\
+             #w { width: 20px; height: 20px; background: #ff0000; }\
+             #w.go { animation: shrink 100ms linear forwards; }\
+             </style><div id=\"w\"></div>",
+        );
+        page.set_clock_fixed_ms(Some(1000));
+        let w = page.dom.get_element_by_id("w").unwrap();
+        let hits = Arc::new(Mutex::new(0usize));
+        let hits_clone = Arc::clone(&hits);
+        page.dom.add_event_listener(w, "animationend", false, move |_, _| {
+            *hits_clone.lock().unwrap() += 1;
+        });
+        page.dom.set_attribute(w, "class", "go").unwrap();
+        let frame = page.frame(30, 30);
+        assert_eq!(frame.pixel(1, 1), jawn_ui::Color::rgba(255, 0, 0, 255));
+        page.advance_clock_ms(50);
+        let frame = page.frame(30, 30);
+        assert_eq!(
+            frame.pixel(1, 1),
+            jawn_ui::Color::WHITE,
+            "halfway through the scale the old corner is empty"
+        );
+        assert_eq!(
+            frame.pixel(10, 10),
+            jawn_ui::Color::rgba(255, 0, 0, 255),
+            "the centre stays painted"
+        );
+        page.advance_clock_ms(60);
+        let mut runtime = RecordingRuntime::new();
+        page.pump_async_at(&mut runtime, 4096, 1110).unwrap();
+        assert_eq!(*hits.lock().unwrap(), 1, "animationend dispatches once");
+        page.pump_async_at(&mut runtime, 4096, 1120).unwrap();
+        assert_eq!(*hits.lock().unwrap(), 1, "animationend is not repeated");
+        let frame = page.frame(30, 30);
+        assert_eq!(frame.pixel(1, 1), jawn_ui::Color::WHITE);
+        assert_eq!(
+            frame.pixel(10, 10),
+            jawn_ui::Color::rgba(255, 0, 0, 255),
+            "forwards fill keeps the end scale"
+        );
+        assert_eq!(
+            page.next_wakeup_ms(),
+            None,
+            "a finished animation leaves the page idle"
+        );
     }
 }

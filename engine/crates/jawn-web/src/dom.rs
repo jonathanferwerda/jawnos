@@ -1679,6 +1679,7 @@ impl Dom {
                     let (scroll_left, scroll_top) = self.scroll_offset(child);
                     element.scroll_left = scroll_left;
                     element.scroll_top = scroll_top;
+                    element.dom_node = child as u64;
                     self.bake_control_state(child, &mut element);
                     out.push(HtmlNode::Element(element));
                 }

@@ -3953,6 +3953,52 @@ open on job 00000418.
   `layout::tests::img_src_and_background_paint_from_the_image_cache`,
   `tests/icon_images.rs::page_frame_fetches_and_paints_a_same_origin_icon`,
   and `t/2180-jawn-web-images.t` source pins.
+## 59. Window effect animations parity 2026-12-27 (job 00000476)
+
+- **CSS keyframes and animation properties:** `css.rs` parses `@keyframes`
+  (`StyleSheet.keyframes`: `Keyframes`/`Keyframe` stops in basis points,
+  `from`/`to`/percentages, comma lists, `@-webkit-keyframes`) and keeps them
+  through `for_viewport`. `style.rs` parses the `animation` shorthand and
+  longhands into `ComputedStyle.animations`/`animation_count` (two fixed-point
+  slots: name, duration, delay, timing function, iteration count, direction,
+  fill, play-state), including `calc()` times over resolved custom properties
+  (`calc(320ms * var(--je-time))`). Timing functions cover `linear`, `ease*`,
+  `cubic-bezier()` and `steps()`.
+- **Transforms:** `transform` parses the full function list (`translate`,
+  `translateX/Y`, `scale`, `scaleX/Y`, `rotate`, `calc()` arguments) into a
+  `Copy + Eq` `TransformList`; `transform-origin` parses keywords, lengths and
+  percentages. `layout.rs` `apply_element_paint` applies opacity and the
+  transform to an element subtree around its origin: translation shifts nodes,
+  scale/rotation rasterize the subtree and resample it through the inverse
+  affine matrix (size-capped, falling back to opacity).
+- **Animation timeline:** `anim.rs` `CssAnimations::sync` finds active
+  animations per DOM node, resolves keyframe stops against custom properties,
+  restarts on class/spec change, tracks delay/iterations/direction/fill/play
+  state, samples transform/opacity with the timing function and returns
+  `animationstart`/`animationiteration`/`animationend`. `Page` syncs before
+  layout (`lib.rs`), passes `AnimationOverrides` by `dom_node` id, bumps
+  `style_generation` when overrides change (scene cache repaint), wakes the
+  host every `ANIMATION_FRAME_MS` (16ms), and dispatches the events in
+  `pump_async_at` to DOM and JS listeners.
+- **Web Animations API:** the DOM shim in `dom_bindings.rs` provides
+  `Element.animate` (`waapiAnimate`): keyframe offsets, transform/opacity
+  interpolation, `duration`/`delay`/`easing`/`fill`, `playbackRate`,
+  `cancel`/`finish`, `onfinish`/`oncancel`, `currentTime`, `playState`,
+  `finished`, `effect.getTiming/getKeyframes/setKeyframes`, writing inline
+  style on `requestAnimationFrame`.
+- **Custom-property capacity:** the fixed `CustomProperties` table was 8 slots
+  and the real Manager body defines more, evicting `--je-time`/`--je-bounce`
+  so every window effect ran at 0ms; raised to 48 slots (`style.rs`).
+- **Verified:** `cargo test -p jawn-web --lib --features jawnjs` (842 passed),
+  `cargo test -p jawn-web --test window_animations` (real
+  `public/css/manager.css`: 15 keyframes, every effect class at each Window
+  Effects level, a real `.wind.jawnos_effect_in` bounce with `animationend`
+  and class re-add restart) and `a47_real_page` (6 passed). Details and
+  follow-ups: `docs/window-animations.md`. Remaining: a true rotated-subtree
+  layer path (current scale/rotation rasterizes per frame), `animationstart`/
+  `animationiteration` delivery to JS listeners during `Page::frame` turns
+  (currently delivered on `pump_async_at`), and `prefers-reduced-motion`
+  matching.
 
 ### A6 site-isolation process switch landed 2026-12-27 (job 00000318)
 

@@ -30,6 +30,9 @@ pub struct Element {
     /// Live scroll offset baked into layout snapshots by `Dom::to_document`.
     pub scroll_left: i32,
     pub scroll_top: i32,
+    /// The live DOM node id this snapshot element came from (0 for parsed
+    /// elements outside a `Dom`), so CSS animations and events can key to it.
+    pub dom_node: u64,
 }
 
 impl Element {
@@ -40,6 +43,7 @@ impl Element {
             children: Vec::new(),
             scroll_left: 0,
             scroll_top: 0,
+            dom_node: 0,
         }
     }
 

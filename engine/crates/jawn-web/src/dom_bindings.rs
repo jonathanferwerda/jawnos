@@ -133,6 +133,7 @@ pub const DOM_SHIM_JS: &str = r#"
         var rect = this.getBoundingClientRect();
         return (rect.width || rect.height) ? [rect] : [];
       },
+      animate: function (keyframes, options) { return waapiAnimate(id, keyframes, options); },
       get clientWidth() {
         return Number(JSON.parse(String(__jawn_dom_client_metrics(id))).width);
       },
@@ -1551,6 +1552,316 @@ pub const DOM_SHIM_JS: &str = r#"
     enumerable: true,
     configurable: true
   });
+  // ---- Web Animations API (Element.animate) -----------------------------
+  // The Manager's window emerge and half-snap motions animate transform and
+  // opacity with el.animate(); this shim samples the keyframes on
+  // requestAnimationFrame and writes the sampled values to the element's
+  // inline style, matching Chromium's timing, fill and cancel behaviour for
+  // those properties.
+  var WAAPI_EASING = {
+    linear: [0, 0, 1, 1],
+    ease: [0.25, 0.1, 0.25, 1],
+    'ease-in': [0.42, 0, 1, 1],
+    'ease-out': [0, 0, 0.58, 1],
+    'ease-in-out': [0.42, 0, 0.58, 1]
+  };
+
+  function waapiBezier(x1, y1, x2, y2, x) {
+    if (x <= 0) return 0;
+    if (x >= 1) return 1;
+    function sample(a, b, u) {
+      var inv = 1 - u;
+      return 3 * inv * inv * u * a + 3 * inv * u * u * b + u * u * u;
+    }
+    var low = 0;
+    var high = 1;
+    var u = x;
+    for (var i = 0; i < 32; i++) {
+      var guess = sample(x1, x2, u);
+      if (Math.abs(guess - x) < 1e-6) break;
+      if (guess < x) low = u;
+      else high = u;
+      u = (low + high) / 2;
+    }
+    return sample(y1, y2, u);
+  }
+
+  function waapiEase(easing, t) {
+    t = t < 0 ? 0 : (t > 1 ? 1 : t);
+    if (typeof easing !== 'string' || !easing) return t;
+    var text = easing.trim().toLowerCase();
+    var points = WAAPI_EASING[text];
+    if (points) return waapiBezier(points[0], points[1], points[2], points[3], t);
+    if (text.indexOf('cubic-bezier(') === 0 && text.charAt(text.length - 1) === ')') {
+      var inner = text.slice(13, -1).split(',');
+      if (inner.length === 4) {
+        var v = [];
+        for (var i = 0; i < 4; i++) v.push(parseFloat(inner[i]));
+        if (isFinite(v[0]) && isFinite(v[1]) && isFinite(v[2]) && isFinite(v[3])) {
+          return waapiBezier(v[0], v[1], v[2], v[3], t);
+        }
+      }
+    }
+    return t;
+  }
+
+  function waapiNumber(value) {
+    var n = parseFloat(value);
+    return isFinite(n) ? n : 0;
+  }
+
+  function waapiParseTransform(value) {
+    var text = String(value === null || value === undefined ? '' : value).trim().toLowerCase();
+    if (!text || text === 'none') return [];
+    var out = [];
+    var re = /([a-z-]+)\(([^)]*)\)/g;
+    var match;
+    while ((match = re.exec(text))) {
+      var fn = match[1];
+      var parts = match[2].split(',');
+      var args = [];
+      for (var i = 0; i < parts.length; i++) {
+        var raw = parts[i].trim();
+        if (raw) args.push(waapiNumber(raw));
+      }
+      if (fn === 'translate' || fn === 'translatex' || fn === 'translatey') {
+        var tx = fn === 'translatey' ? 0 : (args[0] || 0);
+        var ty = fn === 'translatex' ? 0 : (fn === 'translatey' ? (args[0] || 0) : (args[1] || 0));
+        out.push({ fn: 'translate', args: [tx, ty] });
+      } else if (fn === 'scale' || fn === 'scalex' || fn === 'scaley') {
+        var sx = fn === 'scaley' ? 1 : (args.length ? args[0] : 1);
+        var sy = fn === 'scalex' ? 1 : (args.length > 1 ? args[1] : sx);
+        out.push({ fn: 'scale', args: [sx, sy] });
+      } else if (fn === 'rotate') {
+        out.push({ fn: 'rotate', args: [args[0] || 0] });
+      }
+    }
+    return out;
+  }
+
+  function waapiIdentityArgs(fn) {
+    if (fn === 'translate') return [0, 0];
+    if (fn === 'scale') return [1, 1];
+    return [0];
+  }
+
+  function waapiInterpolateTransform(a, b, t) {
+    var left = waapiParseTransform(a);
+    var right = waapiParseTransform(b);
+    var len = Math.max(left.length, right.length);
+    if (!len) return 'none';
+    var parts = [];
+    for (var i = 0; i < len; i++) {
+      var l = left[i];
+      var r = right[i];
+      if (!l) l = { fn: r.fn, args: waapiIdentityArgs(r.fn) };
+      if (!r) r = { fn: l.fn, args: waapiIdentityArgs(l.fn) };
+      if (l.fn !== r.fn) return t < 0.5 ? String(a === undefined || a === null ? 'none' : a) : String(b === undefined || b === null ? 'none' : b);
+      var identity = waapiIdentityArgs(l.fn);
+      var args = [];
+      for (var j = 0; j < l.args.length; j++) {
+        var av = l.args[j];
+        var bv = j < r.args.length ? r.args[j] : identity[j];
+        args.push(Math.round((av + (bv - av) * t) * 1000) / 1000);
+      }
+      if (l.fn === 'translate') parts.push('translate(' + args[0] + 'px, ' + args[1] + 'px)');
+      else if (l.fn === 'scale') parts.push('scale(' + args[0] + ', ' + args[1] + ')');
+      else parts.push('rotate(' + args[0] + 'deg)');
+    }
+    return parts.join(' ');
+  }
+
+  function waapiNormalizeFrames(keyframes) {
+    var list = [];
+    var entries = (keyframes && keyframes.length !== undefined) ? keyframes : [];
+    for (var i = 0; i < entries.length; i++) {
+      var entry = entries[i] || {};
+      var offset = (entry.offset !== undefined && entry.offset !== null)
+        ? Number(entry.offset)
+        : (entries.length > 1 ? i / (entries.length - 1) : 0);
+      list.push({
+        offset: isFinite(offset) ? offset : 0,
+        transform: entry.transform,
+        opacity: entry.opacity
+      });
+    }
+    list.sort(function (a, b) { return a.offset - b.offset; });
+    return list;
+  }
+
+  function waapiSample(frames, baseTransform, baseOpacity, easing, progress) {
+    if (!frames.length) return null;
+    var position = progress < 0 ? 0 : (progress > 1 ? 1 : progress);
+    var resolved = [];
+    if (frames[0].offset > 0) {
+      resolved.push({ offset: 0, transform: baseTransform, opacity: baseOpacity });
+    }
+    for (var i = 0; i < frames.length; i++) {
+      var f = frames[i];
+      resolved.push({
+        offset: f.offset,
+        transform: (f.transform === undefined || f.transform === null) ? baseTransform : String(f.transform),
+        opacity: (f.opacity === undefined || f.opacity === null) ? baseOpacity : Number(f.opacity)
+      });
+    }
+    var lastFrame = frames[frames.length - 1];
+    if (lastFrame.offset < 1) {
+      resolved.push({ offset: 1, transform: baseTransform, opacity: baseOpacity });
+    }
+    if (position <= resolved[0].offset) return resolved[0];
+    var last = resolved[resolved.length - 1];
+    if (position >= last.offset) return last;
+    for (var k = 0; k + 1 < resolved.length; k++) {
+      var a = resolved[k];
+      var b = resolved[k + 1];
+      if (position >= a.offset && position <= b.offset) {
+        var span = b.offset - a.offset;
+        var local = span <= 0 ? 1 : (position - a.offset) / span;
+        var eased = waapiEase(easing, local);
+        return {
+          offset: position,
+          transform: waapiInterpolateTransform(a.transform, b.transform, eased),
+          opacity: a.opacity + (b.opacity - a.opacity) * eased
+        };
+      }
+    }
+    return last;
+  }
+
+  function waapiAnimate(nodeId, keyframes, options) {
+    var opts = (typeof options === 'number') ? { duration: options } : (options || {});
+    var duration = Math.max(0, Number(opts.duration === undefined ? 0 : opts.duration) || 0);
+    var delay = Number(opts.delay || 0) || 0;
+    var easing = opts.easing || 'linear';
+    var fill = opts.fill || 'none';
+    var style = styleFor(nodeId);
+    var originalTransform = style.getPropertyValue('transform');
+    var originalOpacity = style.getPropertyValue('opacity');
+    var baseTransform = originalTransform || 'none';
+    var baseOpacity = (originalOpacity === '' || originalOpacity === null || originalOpacity === undefined)
+      ? 1 : waapiNumber(originalOpacity);
+    var anim = {
+      _finished: false,
+      _cancelled: false,
+      _startTime: null,
+      _elapsed: 0,
+      _frames: waapiNormalizeFrames(keyframes),
+      currentTime: 0,
+      playbackRate: 1,
+      playState: 'running',
+      onfinish: null,
+      oncancel: null
+    };
+    var finishedResolve = null;
+    if (typeof Promise === 'function') {
+      anim.finished = new Promise(function (resolve) { finishedResolve = resolve; });
+    }
+    anim.effect = {
+      getTiming: function () {
+        return {
+          duration: duration, delay: delay, easing: easing, fill: fill,
+          iterations: 1, direction: 'normal'
+        };
+      },
+      getKeyframes: function () {
+        var out = [];
+        for (var i = 0; i < anim._frames.length; i++) {
+          var f = anim._frames[i];
+          var entry = { offset: f.offset, computedOffset: f.offset };
+          if (f.transform !== undefined && f.transform !== null) entry.transform = String(f.transform);
+          if (f.opacity !== undefined && f.opacity !== null) entry.opacity = String(f.opacity);
+          out.push(entry);
+        }
+        return out;
+      },
+      setKeyframes: function (next) {
+        anim._frames = waapiNormalizeFrames(next);
+        waapiApply(anim, anim._elapsed);
+      }
+    };
+    function clearApplied() {
+      if (originalTransform) style.setProperty('transform', originalTransform);
+      else style.removeProperty('transform');
+      if (originalOpacity !== '' && originalOpacity !== null && originalOpacity !== undefined) {
+        style.setProperty('opacity', originalOpacity);
+      } else {
+        style.removeProperty('opacity');
+      }
+    }
+    function waapiApply(self, elapsed) {
+      var active = elapsed - delay;
+      if (active < 0) {
+        if (fill === 'backwards' || fill === 'both') {
+          var first = waapiSample(self._frames, baseTransform, baseOpacity, easing, 0);
+          if (first) {
+            if (first.transform !== undefined) style.setProperty('transform', first.transform);
+            if (first.opacity !== undefined && isFinite(first.opacity)) style.setProperty('opacity', String(first.opacity));
+          }
+        }
+        return;
+      }
+      if (duration <= 0 || active >= duration) {
+        if (fill === 'forwards' || fill === 'both') {
+          var end = waapiSample(self._frames, baseTransform, baseOpacity, easing, 1);
+          if (end) {
+            if (end.transform !== undefined) style.setProperty('transform', end.transform);
+            if (end.opacity !== undefined && isFinite(end.opacity)) style.setProperty('opacity', String(end.opacity));
+          }
+        } else {
+          clearApplied();
+        }
+        return;
+      }
+      var value = waapiSample(self._frames, baseTransform, baseOpacity, easing, active / duration);
+      if (value) {
+        if (value.transform !== undefined) style.setProperty('transform', value.transform);
+        if (value.opacity !== undefined && isFinite(value.opacity)) style.setProperty('opacity', String(value.opacity));
+      }
+    }
+    function schedule() {
+      if (typeof requestAnimationFrame === 'function') requestAnimationFrame(tick);
+      else if (typeof setTimeout === 'function') setTimeout(function () { tick(Date.now()); }, 16);
+    }
+    function tick(timestamp) {
+      if (anim._finished || anim._cancelled) return;
+      if (anim._startTime === null) anim._startTime = timestamp;
+      var rate = Number(anim.playbackRate);
+      if (!isFinite(rate) || rate <= 0) rate = 1;
+      var elapsed = (timestamp - anim._startTime) * rate;
+      anim._elapsed = elapsed;
+      anim.currentTime = elapsed;
+      waapiApply(anim, elapsed);
+      if (elapsed >= delay + duration) {
+        anim._finished = true;
+        anim.currentTime = delay + duration;
+        anim.playState = 'finished';
+        if (typeof anim.onfinish === 'function') { try { anim.onfinish(); } catch (e) {} }
+        if (finishedResolve) { try { finishedResolve(anim); } catch (e) {} }
+        return;
+      }
+      schedule();
+    }
+    anim.cancel = function () {
+      if (anim._cancelled || anim._finished) return;
+      anim._cancelled = true;
+      anim.playState = 'idle';
+      clearApplied();
+      if (typeof anim.oncancel === 'function') { try { anim.oncancel(); } catch (e) {} }
+      if (finishedResolve) { try { finishedResolve(anim); } catch (e) {} }
+    };
+    anim.finish = function () {
+      anim._finished = true;
+      anim.currentTime = delay + duration;
+      anim.playState = 'finished';
+      waapiApply(anim, delay + duration);
+      if (typeof anim.onfinish === 'function') { try { anim.onfinish(); } catch (e) {} }
+      if (finishedResolve) { try { finishedResolve(anim); } catch (e) {} }
+    };
+    waapiApply(anim, 0);
+    schedule();
+    return anim;
+  }
+
   // Bridge for the native jQuery-compatible core (A4.8): ids -> wrappers.
   globalThis.__jawn_wrap = wrap;
   globalThis.__jawn_window_target = true;
@@ -4837,5 +5148,70 @@ mod tests {
         assert!(error.is_named("SecurityError"), "{}", error.message);
         assert!(error.message.contains("main-thread-only"));
         assert_eq!(slot.with_dom(|_dom| Ok(2u8)).unwrap(), 2);
+    }
+
+    #[cfg(feature = "jawnjs")]
+    #[test]
+    fn jawnjs_element_animate_samples_transform_and_opacity() {
+        use crate::Page;
+
+        let mut page = Page::parse(
+            "<style>#box { width: 20px; height: 20px; background: #ff0000; }</style>\
+             <div id=\"box\"></div>\
+             <script>\
+               var el = document.getElementById('box');\
+               window.boxEl = el;\
+               window.boxAnim = el.animate([\
+                 { transform: 'translate(0px, 0px) scale(1, 1)', opacity: 0, offset: 0 },\
+                 { transform: 'translate(10px, 0px) scale(0.5, 0.5)', opacity: 1, offset: 1 }\
+               ], { duration: 100, easing: 'linear', fill: 'both' });\
+               window.timing = window.boxAnim.effect.getTiming().duration;\
+             </script>",
+        );
+        page.set_clock_fixed_ms(Some(1000));
+        let mut runtime = crate::JawnJsRuntime::new().expect("jawnjs runtime");
+        let policy = crate::policy::PagePolicy::untrusted();
+        page.run_page("https://example.com/test", &mut runtime, &policy, 1000)
+            .unwrap();
+        assert_eq!(
+            runtime.eval("timing").unwrap(),
+            JsValue::Number(100.0),
+            "effect.getTiming().duration is the animation duration"
+        );
+        let box_node = page.dom.get_element_by_id("box").unwrap();
+        let initial_style = page.dom.attr(box_node, "style").unwrap_or("").to_string();
+        assert!(
+            initial_style.contains("opacity"),
+            "fill both shows the first keyframe immediately: {initial_style}"
+        );
+
+        page.pump_async_at(&mut runtime, 4096, 1000).unwrap();
+        assert_eq!(
+            runtime.eval("boxAnim.currentTime").unwrap(),
+            JsValue::Number(0.0)
+        );
+
+        page.pump_async_at(&mut runtime, 4096, 1050).unwrap();
+        let style = page.dom.attr(box_node, "style").unwrap_or("").to_string();
+        assert!(style.contains("translate(5px, 0px)"), "{style}");
+        assert!(style.contains("scale(0.75, 0.75)"), "{style}");
+        let frame = page.frame(40, 40);
+        let painted = frame.pixel(15, 10);
+        assert_eq!(painted.r, 255, "the animated box paints at its new rect");
+        assert!(
+            painted.g > 110 && painted.g < 145,
+            "opacity 0.5 blends the red over white: {painted:?}"
+        );
+        assert_eq!(frame.pixel(2, 2), jawn_ui::Color::WHITE);
+
+        page.pump_async_at(&mut runtime, 4096, 1100).unwrap();
+        assert_eq!(
+            runtime.eval("boxAnim.playState").unwrap(),
+            JsValue::String("finished".into())
+        );
+        assert_eq!(
+            runtime.eval("boxAnim.currentTime").unwrap(),
+            JsValue::Number(100.0)
+        );
     }
 }

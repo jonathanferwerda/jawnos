@@ -6738,6 +6738,24 @@ URLs: `image_decode.rs` `load_image_source` advertises `Accept: image/webp` so
 Tests: crate `image_decode`/`layout` tests, `tests/icon_images.rs`
 (`page_frame_fetches_and_paints_a_same_origin_icon`) and
 `t/2180-jawn-web-images.t`.
+### Window effect animations on jawn-web 2026-12-27 (job 00000476)
+
+- The Manager's window effects (`public/js/manager/windows/05_effects.js`,
+  `06_emerge.js`, `02_fit.js` + `public/css/manager.css`) now animate on
+  `jawn-web` with the Qt WebEngine/Chromium contract: `@keyframes` and
+  `animation` shorthand/longhands parse (`css.rs`, `style.rs`), the timeline in
+  `anim.rs` samples transform/opacity and returns `animationstart`/
+  `animationiteration`/`animationend`, `layout.rs` paints all transform lists
+  around `transform-origin`, `Page` (`lib.rs`) syncs overrides per frame and
+  wakes the host every 16 ms while running, and the DOM shim provides
+  `Element.animate` (`dom_bindings.rs`). Details: `docs/window-animations.md`
+  and `docs/engine-a-compatibility.md` §59.
+- Fixed the custom-property table (`style.rs`): 8 slots evicted the Manager's
+  `--je-*` window-effect variables on the real page; raised to 48.
+- Verified: `cargo test -p jawn-web --lib --features jawnjs` (842 passed),
+  `cargo test -p jawn-web --test window_animations` (real `manager.css`: all
+  keyframes/effect classes, a real bounce with `animationend` and class re-add
+  restart) and `a47_real_page` (6 passed).
 
 ### A6 site-isolation process switch landed 2026-12-27 (job 00000318)
 
