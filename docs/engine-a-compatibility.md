@@ -4028,6 +4028,20 @@ open on job 00000418.
   `isolated_host_binds_to_a_row_only_with_a_page_id` and
   `t/2209-jawn-web-a6-live-isolation.t`.
 
+### jawn-web getComputedStyle offsets and window mount (2026-12-27, job 00000488)
+
+- `layout_api.rs` `computed_style_json` now reports `top`, `right`, `bottom`,
+  `left` and `zIndex` (from the style's `Length`s and `z_index`). Manager
+  `windowPlaceRestore` (`public/js/manager/windows/02_fit.js`) reads a pinned
+  window's `top`/`left` through `win.css(...)`; with those absent it treated
+  them as 0 and moved a pre-dimensioned window to the top-left corner (the
+  Music window opened at 0,0 instead of its saved place).
+- `windowResponseFragment` (`public/js/manager/windows.js`) falls back to
+  `document.createDocumentFragment()` when `<template>.content` is absent, so
+  the real app-window mount path works in jawn-web.
+- Tests: `layout_api::tests::computed_style_reports_offsets_and_z_index` and
+  `t/1226-window-refresh.t`.
+
 
 
 

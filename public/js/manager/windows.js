@@ -701,8 +701,15 @@ function jawnosLastGestureWindow(app, terminal, instance, desk) {
 // exactly when it did before.
 function windowResponseFragment(response) {
 	var template = document.createElement('template');
-	template.innerHTML = response;
-	return template.content;
+	if (template && template.content) {
+		template.innerHTML = response;
+		return template.content;
+	}
+	// jawn-web has no <template>.content: a document fragment parses the same
+	// inert DOM, so the window still mounts there (job 00000488).
+	var fragment = document.createDocumentFragment();
+	fragment.innerHTML = response;
+	return fragment;
 }
 
 // $(response).filter('.wind') only ever matched a top-level element.

@@ -38,6 +38,10 @@ like($windows, qr/fragment = null;/,
 	'reparsing the restamped render so the exact-id match refreshes in place');
 like($windows, qr/var freshId = proot \? proot\.getAttribute\('id'\) : undefined;/,
 	'reading the stamp from the render\'s own root');
+like($windows, qr/if \(template && template\.content\)/,
+	'windowResponseFragment uses the template parse when the engine has it');
+like($windows, qr/document\.createDocumentFragment\(\)/,
+	'and falls back to a document fragment when <template>.content is absent (jawn-web)');
 
 # --- mailMaker: in-window commands refresh, start-menu presses open ----------
 like($mailbox, qr/var in_window = \(el !== undefined && el !== null && win && win\.length\) \? win : null;/,

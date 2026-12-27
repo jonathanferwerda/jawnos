@@ -440,6 +440,22 @@ pub(crate) fn computed_style_json(dom: &Dom, layout: &LayoutBindings, node: Node
         .height
         .map(|value| format!("{value}px"))
         .unwrap_or_else(|| "auto".to_string());
+    let top = style
+        .top
+        .map(length_text)
+        .unwrap_or_else(|| "auto".to_string());
+    let right = style
+        .right
+        .map(length_text)
+        .unwrap_or_else(|| "auto".to_string());
+    let bottom = style
+        .bottom
+        .map(length_text)
+        .unwrap_or_else(|| "auto".to_string());
+    let left = style
+        .left
+        .map(length_text)
+        .unwrap_or_else(|| "auto".to_string());
     let overflow = if style.overflow_x == style.overflow_y {
         overflow_name(style.overflow_x).to_string()
     } else {
@@ -461,7 +477,7 @@ pub(crate) fn computed_style_json(dom: &Dom, layout: &LayoutBindings, node: Node
         custom.push('"');
     }
     format!(
-        "{{\"display\":\"{}\",\"position\":\"{}\",\"color\":\"{}\",\"backgroundColor\":\"{}\",\"fontSize\":\"{}px\",\"textAlign\":\"{}\",\"textDecoration\":\"{}\",\"textTransform\":\"{}\",\"whiteSpace\":\"{}\",\"marginTop\":\"{}px\",\"marginRight\":\"{}px\",\"marginBottom\":\"{}px\",\"marginLeft\":\"{}px\",\"paddingTop\":\"{}px\",\"paddingRight\":\"{}px\",\"paddingBottom\":\"{}px\",\"paddingLeft\":\"{}px\",\"borderTopWidth\":\"{}px\",\"borderRightWidth\":\"{}px\",\"borderBottomWidth\":\"{}px\",\"borderLeftWidth\":\"{}px\",\"borderColor\":\"{}\",\"borderStyle\":\"{}\",\"borderRadius\":\"{}px\",\"width\":\"{}\",\"height\":\"{}\",\"boxSizing\":\"{}\",\"overflow\":\"{}\",\"flexDirection\":\"{}\",\"flexWrap\":\"{}\",\"justifyContent\":\"{}\",\"alignItems\":\"{}\",\"rowGap\":\"{}px\",\"columnGap\":\"{}px\"{custom}}}",
+        "{{\"display\":\"{}\",\"position\":\"{}\",\"color\":\"{}\",\"backgroundColor\":\"{}\",\"fontSize\":\"{}px\",\"textAlign\":\"{}\",\"textDecoration\":\"{}\",\"textTransform\":\"{}\",\"whiteSpace\":\"{}\",\"marginTop\":\"{}px\",\"marginRight\":\"{}px\",\"marginBottom\":\"{}px\",\"marginLeft\":\"{}px\",\"paddingTop\":\"{}px\",\"paddingRight\":\"{}px\",\"paddingBottom\":\"{}px\",\"paddingLeft\":\"{}px\",\"borderTopWidth\":\"{}px\",\"borderRightWidth\":\"{}px\",\"borderBottomWidth\":\"{}px\",\"borderLeftWidth\":\"{}px\",\"borderColor\":\"{}\",\"borderStyle\":\"{}\",\"borderRadius\":\"{}px\",\"width\":\"{}\",\"height\":\"{}\",\"boxSizing\":\"{}\",\"overflow\":\"{}\",\"top\":\"{}\",\"right\":\"{}\",\"bottom\":\"{}\",\"left\":\"{}\",\"zIndex\":\"{}\",\"flexDirection\":\"{}\",\"flexWrap\":\"{}\",\"justifyContent\":\"{}\",\"alignItems\":\"{}\",\"rowGap\":\"{}px\",\"columnGap\":\"{}px\"{custom}}}",
         display_name(style.display),
         position_name(style.position),
         color_hex(style.color),
@@ -490,6 +506,11 @@ pub(crate) fn computed_style_json(dom: &Dom, layout: &LayoutBindings, node: Node
         height,
         box_sizing_name(style.box_sizing),
         overflow,
+        top,
+        right,
+        bottom,
+        left,
+        style.z_index,
         flex_direction_name(style.flex_direction),
         flex_wrap_name(style.flex_wrap),
         justify_name(style.justify_content),
@@ -749,5 +770,21 @@ mod tests {
         let plain = bindings("#w { width: calc(10px * 2); }", 100, 40);
         let computed = computed_style_json(&dom, &plain, w);
         assert!(computed.contains("\"width\":\"20px\""), "{computed}");
+    }
+
+    #[test]
+    fn computed_style_reports_offsets_and_z_index() {
+        let dom = Dom::parse("<div id=\"p\"></div>");
+        let p = dom.get_element_by_id("p").unwrap();
+        let layout = bindings(
+            "#p { position: fixed; top: 85px; left: 12%; z-index: 7; }",
+            100,
+            40,
+        );
+        let computed = computed_style_json(&dom, &layout, p);
+        assert!(computed.contains("\"top\":\"85px\""), "{computed}");
+        assert!(computed.contains("\"left\":\"12%\""), "{computed}");
+        assert!(computed.contains("\"right\":\"auto\""), "{computed}");
+        assert!(computed.contains("\"zIndex\":\"7\""), "{computed}");
     }
 }
