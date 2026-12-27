@@ -82,4 +82,13 @@ like($content_process, qr/fn window_content_host_switches_process_on_cross_site_
 like($design, qr/site-isolation process switch landed 2026-12-27/, 'the design note records the cross-site switch');
 like($acceptance, qr/site-isolation process switch landed 2026-12-27/, 'and the acceptance plan records it');
 
+like($host_bin, qr/fn isolated_host_row_bound\b/, 'the isolated host checks its compositor row binding');
+like($host_bin, qr/open_with_app_id\(title, content_app_id/, 'and opens a bound row for a content view');
+like($host_bin, qr/let pump_js = content_view_js_pump_allowed\(row_bound, visible\)/,
+	'freezing the guest pump while the row is hidden');
+like($host_bin, qr/fn isolated_host_binds_to_a_row_only_with_a_page_id\b/,
+	'pinned by the row-binding unit test');
+like($design, qr/isolated host row binding landed 2026-12-27/, 'the design note records the isolated row binding');
+like($acceptance, qr/isolated host row binding landed 2026-12-27/, 'and the acceptance plan records it');
+
 done_testing();

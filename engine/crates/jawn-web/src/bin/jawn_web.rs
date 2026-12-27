@@ -391,9 +391,19 @@ fn content_view_js_pump_allowed(content_view: bool, visible: bool) -> bool {
     !content_view || visible
 }
 
+/// Whether the isolated untrusted host is bound to a compositor row: a
+/// `--content-view` host with a page id, the same binding the first-party
+/// content-view path uses. A bound hidden view freezes its JS pump and frames.
+fn isolated_host_row_bound(content_view: bool, page_id: &str) -> bool {
+    content_view && !page_id.is_empty()
+}
+
 /// Run an untrusted page in a sandboxed content process (A6) and present its
 /// frames in a Wayland toplevel. The guest renders the page, the host routes
-/// input, captures frames over IPC and restarts the guest after a crash.
+/// input, captures frames over IPC and restarts the guest after a crash. When
+/// bound to a compositor row (`--content-view` + `--app-id`), a hidden,
+/// occluded or minimized row freezes the guest JS pump and presentation while
+/// the content process, health poll and page-actions channel stay alive.
 fn run_isolated_host(
     title: &str,
     url: Option<&str>,
@@ -402,6 +412,8 @@ fn run_isolated_host(
     width: u32,
     height: u32,
     seconds: Option<f32>,
+    content_view: bool,
+    content_app_id: &str,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let program = std::env::current_exe()?.to_string_lossy().to_string();
     let page_url = url.unwrap_or("https://localhost/");
@@ -415,22 +427,91 @@ fn run_isolated_host(
         height,
         unix_ms(),
     )?;
-    let mut window = jawn_ui::WaylandWindow::open(title, width, height)?;
+    let content_page_id = content_view_page_id(content_app_id);
+    let row_bound = isolated_host_row_bound(content_view, &content_page_id);
+    let mut window = if row_bound {
+        jawn_ui::WaylandWindow::open_with_app_id(title, content_app_id, width, height)?
+    } else {
+        jawn_ui::WaylandWindow::open(title, width, height)?
+    };
     let _ = window.take_resize();
+    let compositor_socket = if row_bound {
+        compositor_socket_path()
+    } else {
+        None
+    };
+    let mut row_state = PageRowState::default();
+    if row_bound {
+        if let Some(socket) = compositor_socket.as_deref() {
+            if let Some(line) = compositor_request(socket, "list") {
+                row_state = page_row_state(&line, &content_page_id);
+            }
+        }
+    }
+    let mut hidden_by_action = false;
+    let mut visible = row_state.visible && !hidden_by_action;
+    let mut last_visible = visible;
     let mut pixels = host.capture().unwrap_or(None);
     let mut presented: Option<(u32, u32, Vec<u8>)> = None;
-    present_pixels_changed(&mut window, &pixels, &mut presented)?;
+    if visible {
+        present_pixels_changed(&mut window, &pixels, &mut presented)?;
+    }
     let deadline = seconds.map(|s| Instant::now() + Duration::from_secs_f32(s.max(0.0)));
+    let content_refresh = Duration::from_millis(500);
     while window.is_running() {
+        let mut force_present = false;
+        if row_bound {
+            if let Some(socket) = compositor_socket.as_deref() {
+                if let Some(line) = compositor_request(socket, "list") {
+                    row_state = page_row_state(&line, &content_page_id);
+                }
+                let command = if content_page_id.is_empty() {
+                    "page-actions".to_string()
+                } else {
+                    format!("page-actions {}", content_page_id)
+                };
+                if let Some(line) = compositor_request(socket, &command) {
+                    for action in actions_for_page(&line, &content_page_id) {
+                        match action {
+                            ViewAction::Close => {
+                                host.shutdown();
+                                return Ok(());
+                            }
+                            ViewAction::Minimize => {
+                                hidden_by_action = !hidden_by_action;
+                                force_present = !hidden_by_action;
+                            }
+                            ViewAction::Fullscreen => {
+                                force_present = true;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        visible = row_state.visible && !hidden_by_action;
+        if visible != last_visible {
+            if visible {
+                force_present = true;
+            }
+            last_visible = visible;
+        }
+        let pump_js = content_view_js_pump_allowed(row_bound, visible);
+        if force_present && visible {
+            pixels = host.capture().unwrap_or(None);
+            present_pixels_changed(&mut window, &pixels, &mut presented)?;
+        }
         if let Some((new_width, new_height)) = window.take_resize() {
             if new_width > 0 && new_height > 0 {
                 let _ = host.resize(new_width, new_height);
-                pixels = host.capture().unwrap_or(None);
-                present_pixels_changed(&mut window, &pixels, &mut presented)?;
+                if visible {
+                    pixels = host.capture().unwrap_or(None);
+                    present_pixels_changed(&mut window, &pixels, &mut presented)?;
+                }
             }
         }
         let events = window.take_input();
-        if !events.is_empty() {
+        if !events.is_empty() && pump_js && visible {
             let mut forwarded = false;
             for event in &events {
                 if host.send_input_event(event).is_ok() {
@@ -443,16 +524,19 @@ fn run_isolated_host(
             }
         }
         // Run due timers/async work in the guest; capture only when the page changed.
+        // A hidden bound row freezes the guest pump (control/health stay alive).
         let mut next_wakeup = None;
-        match host.pump() {
-            Ok(pumped) => {
-                next_wakeup = pumped.next_wakeup_ms;
-                if pumped.changed {
-                    pixels = host.capture().unwrap_or(None);
-                    present_pixels_changed(&mut window, &pixels, &mut presented)?;
+        if pump_js {
+            match host.pump() {
+                Ok(pumped) => {
+                    next_wakeup = pumped.next_wakeup_ms;
+                    if pumped.changed && visible {
+                        pixels = host.capture().unwrap_or(None);
+                        present_pixels_changed(&mut window, &pixels, &mut presented)?;
+                    }
                 }
+                Err(error) => eprintln!("jawn-web: content process pump: {error}"),
             }
-            Err(error) => eprintln!("jawn-web: content process pump: {error}"),
         }
         match host.step(unix_ms()) {
             Ok(jawn_web::ContentHostStep::Crashed {
@@ -488,6 +572,13 @@ fn run_isolated_host(
         if let Some(wakeup) = next_wakeup {
             let wait = Duration::from_millis(wakeup.saturating_sub(unix_ms()).max(1));
             timeout = Some(timeout.map(|t| t.min(wait)).unwrap_or(wait));
+        }
+        if row_bound {
+            timeout = Some(
+                timeout
+                    .map(|t| t.min(content_refresh))
+                    .unwrap_or(content_refresh),
+            );
         }
         window.poll(timeout)?;
     }
@@ -684,6 +775,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             width,
             height,
             seconds,
+            content_view,
+            &content_app_id,
         );
     }
     let mut page = jawn_web::Page::parse(&html);
@@ -1037,6 +1130,22 @@ mod tests {
         // Legacy/demo toplevels are not bound to a compositor row and always pump.
         assert!(content_view_js_pump_allowed(false, true));
         assert!(content_view_js_pump_allowed(false, false));
+    }
+
+    #[test]
+    fn isolated_host_binds_to_a_row_only_with_a_page_id() {
+        assert!(isolated_host_row_bound(true, "window_10"));
+        assert!(!isolated_host_row_bound(true, ""));
+        assert!(!isolated_host_row_bound(false, "window_10"));
+        // A bound isolated view freezes exactly like the first-party content view.
+        assert!(!content_view_js_pump_allowed(
+            isolated_host_row_bound(true, "window_10"),
+            false
+        ));
+        assert!(content_view_js_pump_allowed(
+            isolated_host_row_bound(false, "window_10"),
+            false
+        ));
     }
 
     #[test]

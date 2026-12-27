@@ -527,11 +527,15 @@ machines and beats the current idle cost. After this, effort moves to A.
   `page-actions` poll, Wayland event loop and close/minimize/fullscreen handling
   stay alive at the slow 500ms `content_refresh` control poll, and showing the
   row resumes pump, input and presentation. Legacy/demo toplevels are not
-  row-bound and always pump (`visible` stays true). The untrusted isolated
-  `WindowContentHost`/ProcessHost path (`run_isolated_host`, `ipc.rs`) has no
-  compositor row/app_id binding yet, so its row-visibility freeze is deferred to
-  the A6.1 live-host and A6.3 site-isolation slices (jobs 00000316/00000318);
-  `t/2209` keeps the isolated host's always-on pump/timers/input contract.
+  row-bound and always pump (`visible` stays true). **Landed 2026-12-27 (job
+  00000316):** the untrusted isolated `WindowContentHost`/ProcessHost path
+  (`run_isolated_host`) binds to a compositor row when launched with
+  `--content-view` + `--app-id` (`WaylandWindow::open_with_app_id`, `PageRowState`
+  from compositor `list`, `page-actions` for close/minimize/fullscreen) and freezes
+  its guest pump, input and presentation while the row is hidden, occluded or
+  minimized, keeping the content process, health poll and page-actions channel
+  alive; `isolated_host_binds_to_a_row_only_with_a_page_id` covers the binding gate
+  and `t/2209` pins it.
   `content_views.py`/`qt_shell.py` already report visible/occluded rows and
   unmap hidden views, so no Python lifecycle change was needed. Unit coverage:
   `hidden_content_views_freeze_their_js_pump_but_legacy_hosts_do_not` in the
@@ -6768,5 +6772,18 @@ Tests: crate `image_decode`/`layout` tests, `tests/icon_images.rs`
   Tests: `window_content_host_switches_process_on_cross_site_navigation`,
   `window_content_host_captures_frames_and_restarts_after_a_crash` and
   `t/2209-jawn-web-a6-live-isolation.t`.
+
+### A6 isolated host row binding landed 2026-12-27 (job 00000316)
+
+- **A6.1 isolated host row binding (job 00000316):** `run_isolated_host` in
+  `engine/crates/jawn-web/src/bin/jawn_web.rs` accepts `--content-view` and `--app-id`:
+  `isolated_host_row_bound(content_view, page_id)` binds the untrusted toplevel to the
+  compositor row (`WaylandWindow::open_with_app_id`), reads `PageRowState` from the
+  compositor `list` line, drains `page-actions <id>` (close/minimize/fullscreen) and freezes
+  the guest JS pump, input forwarding and frame presentation while the row is hidden,
+  occluded, minimized or off-desk, keeping the content process, 250ms health poll, Wayland
+  loop and page-actions poll alive at the 500ms `content_refresh` cadence. Showing the row
+  resumes pump, input and presentation. Tests: `isolated_host_binds_to_a_row_only_with_a_page_id`
+  and `t/2209-jawn-web-a6-live-isolation.t`. Remaining: the desktop shell's untrusted route.
 
 

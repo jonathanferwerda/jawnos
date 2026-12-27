@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-27
 
+- v0.1.7585 - engine: jawn-web A6.1 isolated host binds to a compositor row and freezes while hidden (job 00000316)
 - v0.1.7584 - power: idle saver stands down while audio or video plays (job 00000489)
 - v0.1.7583 - downloads: the app release names 0.118.564 (jawnos-app-1562-0.118.564.apk)
 - v0.1.7582 - Teams board: fix team overlay close (close button, backdrop, Escape) and animate open/close

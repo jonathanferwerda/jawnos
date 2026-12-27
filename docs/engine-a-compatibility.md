@@ -4014,8 +4014,19 @@ open on job 00000418.
   `window_content_host_switches_process_on_cross_site_navigation` (two scripted guests: site A
   never receives site B's document, the new guest renders its own pixels, same-site navigation
   stays in the process) and `window_content_host_captures_frames_and_restarts_after_a_crash`;
-  `t/2209-jawn-web-a6-live-isolation.t` pins the source. Remaining: binding the isolated window
-  host to a compositor row for the hidden-view freeze, and the desktop shell's untrusted route.
+  `t/2209-jawn-web-a6-live-isolation.t` pins the source. Remaining: the desktop shell's
+  untrusted route.
+
+### A6 isolated host row binding landed 2026-12-27 (job 00000316)
+
+- **A6.1 isolated host row binding (job 00000316):** `run_isolated_host` accepts
+  `--content-view` and `--app-id`; `isolated_host_row_bound` binds the untrusted toplevel to
+  the compositor row (`open_with_app_id`), reads `PageRowState` from `list`, drains
+  `page-actions <id>` (close/minimize/fullscreen) and freezes the guest JS pump, input and
+  presentation while the row is hidden/occluded/minimized/off-desk, keeping the content
+  process, health poll and page-actions poll alive at `content_refresh`. Tests:
+  `isolated_host_binds_to_a_row_only_with_a_page_id` and
+  `t/2209-jawn-web-a6-live-isolation.t`.
 
 
 
