@@ -360,13 +360,15 @@ my $prog_all_pct = $prog_all_total > 0 ? int($prog_all_done * 100 / $prog_all_to
 						<button type="button" class="ide_claim_trash" data-job-id="<%= $pid %>" hint="<%= &subs::ui('Double-click to remove this job') %>" aria-label="<%= &subs::ui('Double-click to remove this job') %>">🗑</button>
 					</span>
 				</div>
-				<div class="claim_progress_bar claim_progress_bar_project" title="<%= $done %> / <%= $total %>"><span style="width:<%= $pct %>%"></span></div>
-				<div class="claim_progress_meta">
-					<span class="claim_progress_done"><b><%= $done %></b> <%= &subs::ui('done') %></span>
-					<span class="claim_progress_active"><b><%= $active %></b> <%= &subs::ui('in progress') %></span>
-					<span class="claim_progress_open"><b><%= $open %></b> <%= &subs::ui('open') %></span>
-					<% if (length($pj->{'claimed_by'} // '')) { %><span><%= &subs::ui('claimed by') %> <%= $pj->{'claimed_by'} %></span><% } %>
-					<% if ($pj->{'__done_all'}) { %><span class="claim_progress_complete"><%= &subs::ui('Complete') %></span><% } %>
+				<div class="claim_progress_bar_row">
+					<div class="claim_progress_bar claim_progress_bar_project" title="<%= $done %> / <%= $total %>"><span style="width:<%= $pct %>%"></span></div>
+					<div class="claim_progress_meta">
+						<span class="claim_progress_done"><b><%= $done %></b> <%= &subs::ui('done') %></span>
+						<span class="claim_progress_active"><b><%= $active %></b> <%= &subs::ui('in progress') %></span>
+						<span class="claim_progress_open"><b><%= $open %></b> <%= &subs::ui('open') %></span>
+						<% if (length($pj->{'claimed_by'} // '')) { %><span class="claim_progress_claimed"><%= &subs::ui('claimed by') %> <%= $pj->{'claimed_by'} %></span><% } %>
+						<% if ($pj->{'__done_all'}) { %><span class="claim_progress_complete"><%= &subs::ui('Complete') %></span><% } %>
+					</div>
 				</div>
 				<% my @pkids = @{ $prog_kids{$pid} || [] }; %>
 				<% if (@pkids) { %>

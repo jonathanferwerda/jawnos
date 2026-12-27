@@ -156,8 +156,13 @@ read is added and the 3-second poll swap keeps it current.
   count. A chevron on the project card or group row collapses its slices; the
   state is kept in this browser's `localStorage` (`ide_claims_collapsed`, keyed
   by job id) and re-applied on every paint and poll swap, so a poll never
-  re-opens or reorders the tree. Project bars and counts stay visible while
-  collapsed.
+  re-opens or reorders the tree. A collapsed project stays two lines: its
+  header (title, done/total and percentage, actions) on one line with the
+  title ellipsised, and the progress bar beside the done, in progress and
+  open counts on the second. Under a 480px viewport the job id, done/total
+  and percentage drop from the collapsed first line (and priority under
+  340px) so the bar stays two lines. Project bars and counts stay visible
+  while collapsed.
 - The project order is stable: the server sorts by priority (an explicit
   `priority-<key>` label first, else the vote), then `created_at`, then job id,
   and `idePanelSortCmp` uses `data-sort-id` as the final tie-break, so the

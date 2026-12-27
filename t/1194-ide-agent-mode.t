@@ -235,6 +235,16 @@ like($ide, qr/name="team"/, 'the overlay has a team field');
 like($audit_board, qr/data-collapse-id=/, 'project cards and group rows carry their collapse id');
 like($audit_board, qr/data-collapse-default="0"/, 'projects default to expanded');
 like($ide, qr/\.claim_progress_project\.is_collapsed \.claim_progress_slices/, 'a collapsed project hides its slices');
+like($audit_board, qr/class="claim_progress_bar_row"/, 'project cards group the bar and counts as one row');
+like($ide, qr/#ide_claims \.claim_progress_project > \.claim_progress_project_head \{[^}]*flex-direction:row;/, 'a project header lays its controls out in a row, not the graph node column');
+like($ide, qr/\.claim_progress_project\.is_collapsed > \.claim_progress_project_head \{ flex-wrap:nowrap;/, 'a collapsed project keeps its header on one line');
+like($ide, qr/\.claim_progress_project\.is_collapsed > \.claim_progress_project_head \.claim_progress_title \{[^}]*text-overflow:ellipsis;/, 'a collapsed project ellipsises its title on one line');
+like($ide, qr/\.claim_progress_project\.is_collapsed \.claim_progress_bar_row \{ flex-direction:row;/, 'a collapsed project puts the bar and counts on its second line');
+like($ide, qr/\.claim_progress_project\.is_collapsed \.claim_progress_bar_row \.claim_progress_meta \{[^}]*flex-wrap:nowrap;/, 'a collapsed project keeps its counts on one line');
+like($ide, qr/\.claim_progress_project\.is_collapsed > \.claim_progress_no_slices \{ display:none;/, 'a collapsed project hides its no-slices line too');
+like($audit_board, qr/class="claim_progress_claimed"/, 'the claimed-by meta span is marked for truncation');
+like($ide, qr/\.claim_progress_project\.is_collapsed \.claim_progress_bar_row \.claim_progress_meta \.claim_progress_claimed \{[^}]*text-overflow:ellipsis;/, 'a collapsed project ellipsises a long claimed-by name');
+like($ide, qr/\@media \(max-width:480px\)/, 'a narrow collapsed project hides its secondary header detail');
 like($ide, qr/\.claim_progress_collapse/, 'the collapse toggle is styled');
 # --- Claims and Progress carry the same search/filter/sort tools -------------
 like($audit_board, qr/data-panel-filter-bar="claims"/, 'the Claims panel has a filter bar');
