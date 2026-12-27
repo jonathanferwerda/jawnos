@@ -1675,6 +1675,42 @@ sub power_boost_apply {
 	};
 }
 
+# UPower's hwdb/udev charge tuple. Some kernels expose only the end threshold
+# while the model hwdb still carries a start,end pair; UPower reports that pair
+# even when the writable sysfs end attribute disagrees. This is read-only: the
+# helper writes only charge_control_end_threshold, and a hwdb tuple is not a
+# saved JawnOS ceiling.
+sub power_charge_reported_read {
+	my ($battery, $root) = @_;
+	return unless defined $battery && length $battery;
+	my $name = $battery;
+	$name =~ s{.*/}{};
+	my $data_dir = (defined $root && $root ne '/sys') ? "$root/run/udev/data" : '/run/udev/data';
+	my $path = "$data_dir/+power_supply:$name";
+	return unless -f $path && -r _;
+	open my $fh, '<', $path or return;
+	my $limit;
+	while (my $line = <$fh>) {
+		if ($line =~ /^(?:E:)?CHARGE_LIMIT=(.+?)\s*$/) {
+			$limit = $1;
+			last;
+		}
+	}
+	close $fh;
+	return unless defined $limit && length $limit;
+
+	my ($start, $end) = split /,/, $limit, 2;
+	$start = undef if !defined $start || $start eq '_' || $start !~ /^\d+$/;
+	$start += 0 if defined $start;
+	$end = undef if !defined $end || $end eq '_' || $end !~ /^\d+$/;
+	$end += 0 if defined $end;
+
+	my %reported = (source => 'udev', raw => $limit);
+	$reported{'start'} = $start if defined $start;
+	$reported{'end'} = $end if defined $end;
+	return \%reported;
+}
+
 # The laptop battery's own charge ceiling. Not every pack exposes one, so a
 # machine without charge_control_end_threshold reports unsupported rather than
 # offering a control that writes nowhere.
@@ -1690,7 +1726,28 @@ sub power_charge_read {
 	return { supported => 0 } unless -e $path;
 	my $end = &power_number($path);
 	return { supported => 0 } unless defined $end;
-	return { supported => 1, end => $end, min => 50, max => 100, path => $path };
+
+	my $result = { supported => 1, end => $end, min => 50, max => 100, path => $path };
+	my $start_path = "$battery/charge_control_start_threshold";
+	if (-e $start_path) {
+		my $start = &power_number($start_path);
+		$result->{'start'} = $start if defined $start;
+	}
+
+	my $reported = &power_charge_reported_read($battery, $root);
+	if ($reported) {
+		$result->{'reported_source'} = 'udev';
+		$result->{'reported_raw'} = $reported->{'raw'} if defined $reported->{'raw'};
+		$result->{'reported_start'} = $reported->{'start'} if defined $reported->{'start'};
+		$result->{'reported_end'} = $reported->{'end'} if defined $reported->{'end'};
+		if (defined $reported->{'end'} && $reported->{'end'} != $end) {
+			$result->{'reported_end_mismatch'} = 1;
+		}
+		if (defined $reported->{'start'} && !defined $result->{'start'}) {
+			$result->{'start_reported_only'} = 1;
+		}
+	}
+	return $result;
 }
 
 sub power_charge_set {

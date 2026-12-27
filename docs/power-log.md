@@ -198,6 +198,12 @@ into `webui_visible`, and the bucket builder splits `webui_on_hours` and the
 A machine's `device` key is `subs::signatorial_designer()`; a board's is its
 `chip_id`. The System page already has these keys on its cards.
 
+Charge reads keep the writable sysfs end threshold separate from the
+udev/UPower `CHARGE_LIMIT` tuple. UPower's hwdb can report a start/end pair the
+kernel does not expose, or one that differs from the current end value; JawnOS
+reports both and flags the mismatch, but only the saved sysfs end threshold is
+ever written back.
+
 ## Rollup and retention
 
 Rollups are additive: a bucket stores `drop_pct` and `discharge_hours` (plus

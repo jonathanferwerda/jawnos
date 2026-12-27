@@ -611,6 +611,34 @@ sub helper {
 	*subs::power_helper = $real_helper;
 }
 
+# --- udev/UPower reported charge tuple is read, not written ----------------
+# UPower's hwdb can report a start,end pair while the kernel exposes only the
+# writable end threshold. The live ASUS laptop reports CHARGE_LIMIT=75,80 from
+# udev while charge_control_end_threshold reads 95; status must show both and
+# flag the disagreement without applying the hwdb tuple.
+{
+	my $ceiling = "$sys/class/power_supply/BAT0/charge_control_end_threshold";
+	my $udev_dir = "$sys/run/udev/data";
+	make_path($udev_dir);
+	my $udev_file = "$udev_dir/+power_supply:BAT0";
+	write_file($udev_file, "E:CHARGE_LIMIT=75,80\n");
+	write_file($ceiling, "95\n");
+
+	my $charge = subs::power_charge_read();
+	ok($charge->{'supported'}, 'the sysfs charge ceiling remains supported');
+	is($charge->{'end'}, 95, 'the writable kernel end threshold is the current value');
+	is($charge->{'reported_source'}, 'udev', 'the udev/UPower reported tuple is read');
+	is($charge->{'reported_start'}, 75, 'the reported start threshold is exposed');
+	is($charge->{'reported_end'}, 80, 'the reported end threshold is exposed');
+	is($charge->{'reported_end_mismatch'}, 1, 'a reported end different from sysfs is flagged');
+	is($charge->{'start_reported_only'}, 1, 'a reported start without a writable start attribute is named');
+
+	write_file($ceiling, "80\n");
+	my $settled = subs::power_charge_read();
+	is($settled->{'end'}, 80, 'the settled kernel end threshold is read back');
+	is($settled->{'reported_end_mismatch'}, undef, 'the mismatch flag clears when sysfs matches the reported end');
+}
+
 # --- who is managing power --------------------------------------------------
 # A fake systemctl that reports auto-cpufreq running and the others absent:
 # the manager answer must name exactly the daemon that would race JawnOS.
