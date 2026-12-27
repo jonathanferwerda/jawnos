@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-27
 
+- v0.1.7536 - power log: reset the cached CPU sample after a reboot
 - v0.1.7535 - IDE Claims Progress: collapse project bars to two lines
 - v0.1.7534 - Tombstone deleted agent conversations and turns so sync does not resurrect them
 - v0.1.7533 - Fix remote-hosted IDE conversation delete lingering on the gateway rail

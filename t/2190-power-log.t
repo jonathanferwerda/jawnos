@@ -1,3 +1,4 @@
+#!/usr/bin/perl
 # tests-for: lib/JawnOS/Domain/PowerLog.pm lib/JawnOS/Domain/Loader.pm lib/JawnOS/Domain/Migrations.pm lib/JawnOS/Domain/Sync.pm lib/JawnOS/Domain/Embedded.pm database/schema.sql perl/gb/01_state_and_defaults.pl perl/jobs.pl scripts/power_log_retention.pl scripts/db_maintenance.pl
 # covers:    the battery/power log: additive bucket building and coarsening,
 #            the PPH history summary and takeoff marker, the 60s sample tick with
@@ -146,6 +147,45 @@ local *subs::power_plan_valid = sub { my $p = shift; return (defined $p && $p =~
 local *subs::cache_get = sub { undef };
 local *subs::cache_set = sub { 1 };
 local *subs::device_call = sub { { screen_on => 1, battery_saver => 0, thermal_status => 0 } };
+
+# --- system_usage_sample: a reboot resets the /proc/stat counters --------------
+{
+	require "$root/lib/JawnOS/Domain/Embedded.pm";
+	my $stored;
+	my $writes = 0;
+	my $clock = $NOW + 60_000;
+	local *subs::rightNow = sub { $clock };
+	local *subs::cache_get = sub { return ref $stored eq 'HASH' ? { %$stored } : undef };
+	local *subs::cache_set = sub { my ($params, $data) = @_; $writes++; $stored = { %{$data || {}} }; return 1; };
+
+	# A row saved before a reboot: its counters are larger than today's
+	# /proc/stat, so the delta would be negative and the stale row kept forever.
+	$stored = { at => $NOW, total => 9_000_000_000_000, idle => 8_000_000_000_000,
+		scope => 'system', boot => 'pre-boot', pct => 0 };
+	my $s1 = &subs::system_usage_sample();
+	ok(defined $s1->{'cpu'}, 'a pre-boot cache row does not wedge the CPU sample at null');
+	is($s1->{'cpu_scope'}, 'system', 'the CPU scope stays system');
+	ok(defined $s1->{'cpu'} && $s1->{'cpu'} >= 0 && $s1->{'cpu'} <= 100, 'the reset sample is a percentage');
+	ok($writes >= 1, 'the stale row is refreshed in the cache');
+	ok(($stored->{'total'} || 0) < 9_000_000_000_000, 'the refreshed row holds the post-boot counter');
+	if (-r '/proc/sys/kernel/random/boot_id') {
+		open(my $boot_fh, '<', '/proc/sys/kernel/random/boot_id');
+		my $current = <$boot_fh>;
+		close $boot_fh;
+		$current = '' unless defined $current;
+		$current =~ s/^\s+|\s+$//g;
+		is($stored->{'boot'}, $current, 'the refreshed row carries the current boot id');
+	}
+
+	# A changed boot id alone is a reboot too (counters that look forward).
+	$writes = 0;
+	$clock += 60_000;
+	$stored = { at => $NOW, total => 1, idle => 0, scope => 'system', boot => 'a-different-boot', pct => 0 };
+	my $s2 = &subs::system_usage_sample();
+	ok(defined $s2->{'cpu'}, 'a changed boot id resets the CPU sample');
+	ok($writes >= 1, 'and refreshes the cache row');
+	ok(($stored->{'total'} || 0) > 1, 'with the current counter');
+}
 
 my $clicked = {};
 sub subs::db_insert_ok { return 1; }

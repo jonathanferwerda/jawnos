@@ -1,3 +1,4 @@
+#!/usr/bin/perl
 package subs;
 
 # Embedded: extracted from subroutines.pl (package subs). Loaded on
@@ -371,14 +372,34 @@ sub system_usage_sample {
 		$stored = {} unless ref $stored eq 'HASH';
 		my $elapsed = $now - ($stored->{'at'} || 0);
 		my $fresh = 0;
-		# No usable previous reading (first call, or the scope changed): take a
-		# short sample now, so the card has a number on its first read.
-		if (!defined $stored->{'at'} || ($stored->{'scope'} || '') ne $scope) {
+		my $boot = '';
+		if ($scope eq 'system' && open(my $boot_fh, '<', '/proc/sys/kernel/random/boot_id')) {
+			my $line = <$boot_fh>;
+			close $boot_fh;
+			$boot = $line if defined $line;
+			$boot =~ s/^\s+|\s+$//g;
+		}
+		# A reboot restarts /proc/stat's counters and changes the boot id. A
+		# stored sample from before the reboot makes the delta negative, and
+		# because the cache is only written while a cpu value is defined that
+		# stale row would be kept forever (every later sample stayed null).
+		# Treat a rolled-back counter or a changed boot as no previous reading.
+		my $reset = 0;
+		if (defined $stored->{'at'} && $scope eq 'system') {
+			my $old_boot = $stored->{'boot'} || '';
+			$reset = 1 if length $boot && length $old_boot && $boot ne $old_boot;
+			$reset = 1 if defined $stored->{'total'} && defined $total && $total < $stored->{'total'};
+			$reset = 1 if defined $stored->{'idle'} && defined $idle && $idle < $stored->{'idle'};
+		}
+		# No usable previous reading (first call, the scope changed, or the
+		# machine rebooted): take a short sample now, so the card has a number
+		# on its first read.
+		if ($reset || !defined $stored->{'at'} || ($stored->{'scope'} || '') ne $scope) {
 			my ($t0, $i0, $p0) = ($total, $idle, $pids);
 			select(undef, undef, undef, 0.25);
 			my ($t1, $i1, $p1, $s1) = &usage_cpu_sample();
 			if ($s1 eq $scope) {
-				$stored = { at => $now, total => $t0, idle => $i0, pids => (ref $p0 eq 'HASH' ? $p0 : undef), scope => $scope };
+				$stored = { at => $now, total => $t0, idle => $i0, pids => (ref $p0 eq 'HASH' ? $p0 : undef), scope => $scope, boot => $boot };
 				($total, $idle, $pids) = ($t1, $i1, $p1);
 				$elapsed = 250;
 				$fresh = 1;
@@ -408,11 +429,11 @@ sub system_usage_sample {
 			}
 			if (defined $cpu) { $cpu = 0 if $cpu < 0; $cpu = 100 if $cpu > 100; }
 		}
-		if (defined $cpu && ($fresh || $elapsed >= 500)) {
+		if ($fresh || (defined $cpu && $elapsed >= 500)) {
 			&cache_set({ app => '__president', context => 'usage', subcontext => 'cpu', warranty => '-1h' }, {
 				at => $now, total => $total, idle => $idle,
 				pids => (ref $pids eq 'HASH' ? $pids : undef),
-				scope => $scope, pct => $cpu,
+				scope => $scope, boot => $boot, pct => $cpu,
 			});
 		}
 	}

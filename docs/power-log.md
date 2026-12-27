@@ -195,6 +195,13 @@ into `webui_visible`, and the bucket builder splits `webui_on_hours` and the
 - `embedded_levels_scan` readings for boards (`kind='board'`) on the existing
   levels pass.
 
+`system_usage_sample()` keeps one cached CPU reading per window and compares
+`/proc/stat` counters; a reboot changes the boot id and restarts those
+counters, so a sample whose counters went backwards (or whose boot id
+changed) takes a fresh short reading and overwrites the cache instead of
+keeping a pre-boot row that would make the delta negative and leave every
+later sample null.
+
 A machine's `device` key is `subs::signatorial_designer()`; a board's is its
 `chip_id`. The System page already has these keys on its cards.
 
